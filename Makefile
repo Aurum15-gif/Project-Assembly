@@ -2,7 +2,8 @@
 
 check:
 	python3 tools/check_source.py
-	python3 -m py_compile tools/check_source.py tools/verify_artifacts.py
+	python3 tools/test_aml_pkglen.py
+	python3 -m py_compile tools/check_source.py tools/verify_artifacts.py tools/test_aml_pkglen.py
 	bash -n build.sh tools/run_qemu.sh
 
 build: check

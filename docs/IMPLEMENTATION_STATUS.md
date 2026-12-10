@@ -1,6 +1,6 @@
 # Implementation Status
 
-## Current milestone — bounded SSDT inventory and DSDT AML range discovery
+## Current milestone — bounded AML PkgLength decoder foundation
 
 Source additions for this milestone:
 
@@ -24,6 +24,8 @@ Source additions for this milestone:
    FACS address retention, and DSDT signature/length/checksum validation.
 9. Distinct, checksum-valid SSDT table inventory, plus a validated DSDT AML
    payload address/length descriptor; generic SDT and RSDP end-pointer checks.
+10. Isolated AML PkgLength decoding for all four encoded widths, with strict
+    enclosing-range, field-width, minimum-size, and pointer-overflow checks.
 
 ## Current source milestone history
 
@@ -37,13 +39,15 @@ Source additions for this milestone:
 - Milestone 8: MADT NMI-source and processor-local NMI inventory.
 - Milestone 9: FADT metadata discovery and DSDT SDT-envelope validation.
 - Milestone 10: bounded SSDT inventory and DSDT AML payload range discovery.
+- Milestone 11: bounded AML PkgLength decoder foundation; no opcode evaluation.
 
 ## Validation performed in this workspace
 
-- `python3 tools/check_source.py` — passed for Milestone 10.
-- `make check` — passed for Milestone 10 (source checks, Python bytecode
-  compilation, shell syntax checks, and ACPI/FADT ABI layout checks).
-- `git diff --check` — passed for Milestone 10.
+- `python3 tools/check_source.py` — passed for Milestone 11.
+- `make check` — passed for Milestone 11 (source checks, AML reference vectors,
+  Python bytecode compilation, shell syntax checks, and ABI layout checks).
+- `git diff --check` — passed for Milestone 11.
+- `tools/test_aml_pkglen.py` — Milestone 11 Python reference vectors pass; this does not execute NASM.
 - The checks are source-structure checks only. They do not assemble or execute
   NASM source.
 
@@ -65,7 +69,8 @@ Source additions for this milestone:
   ACPI pointers must be checked against the memory map and mapped explicitly
   before the kernel introduces its own page tables.
 - ACPI support includes root-table discovery, bounded MADT topology extraction,
-  and selected read-only FADT metadata parsing. It does not interpret AML,
+  selected read-only FADT metadata parsing, and an isolated AML PkgLength
+  decoder. It does not walk AML opcodes, build a namespace, evaluate AML,
   initialize HPET or APIC hardware, program ACPI power registers, or map PCIe
   ECAM apertures. Only the MADT record types listed in `docs/MADT_TOPOLOGY.md`
   are decoded; unknown records are skipped.
@@ -152,3 +157,30 @@ initialize power-management hardware, or enter sleep/reboot/shutdown states.
 No AML opcode decoding, package-length parsing, namespace construction,
 method evaluation, or device initialization is performed. SSDT and DSDT AML
 remain opaque byte streams.
+
+
+## Milestone 11 — bounded AML PkgLength decoder foundation
+
+**Source integrated into build:** yes
+**Python reference vectors:** passed (12 valid cases, 8 invalid cases)
+**Assembly source checks:** pending final run
+**Assembled:** not yet
+**Boot-tested in a VM:** not yet
+**Tested on target hardware:** not yet
+
+### Implemented in source
+
+1. Added `aml_decode_pkg_length`, a read-only NASM helper for AML's 1–4 byte
+   package-length encoding.
+2. It bounds the continuation bytes before reading them and enforces that the
+   encoded total length includes at least its own field.
+3. It checks start/end pointer arithmetic and requires the complete package to
+   fit in the caller-supplied AML byte range.
+4. The helper returns the total package length, encoded-field width, payload
+   start, and exclusive package end, or a carry-flag error with zero outputs.
+5. Added a Python reference-vector test covering encoding boundaries, maximum
+   28-bit length, nonzero offsets, truncation, invalid lengths, and overruns.
+
+This milestone does not walk AML opcodes, build a namespace, evaluate methods,
+execute firmware code, or initialize devices. The helper is linked but not
+called from kernel startup. The Python tests do not execute the NASM routine.

@@ -19,6 +19,7 @@ ACPI = (ROOT / "kernel/firmware/acpi.asm").read_text()
 FADT = (ROOT / "kernel/firmware/fadt.asm").read_text()
 PCI = (ROOT / "kernel/bus/pci.asm").read_text()
 MADT = (ROOT / "kernel/firmware/madt.asm").read_text()
+AML = (ROOT / "kernel/firmware/aml.asm").read_text()
 BUILD = (ROOT / "build.sh").read_text()
 
 
@@ -370,4 +371,22 @@ print("ACPI discovery: bounded RSDP/RSDT/XSDT validation, key table pointers, an
 print("FADT discovery: checksum-validated metadata and a bounded DSDT AML byte-range descriptor; read-only.")
 print("PCI discovery: read-only mechanism #1 inventory, 128-function cap.")
 print("MADT discovery: bounded CPU / I/O APIC / interrupt-override / NMI inventory.")
+
+# AML PkgLength decoding is an isolated, bounded primitive. It must not grow
+# into method execution, hardware access, or an implicit firmware interpreter.
+for token in ("GLOBAL aml_decode_pkg_length", "cmp rdi, rsi", "shr edx, 6",
+              "cmp r10, rdx", "and eax, 0x3F", "and eax, 0x0F",
+              "shl r10, cl", "cmp eax, edx", "add r8, rdx",
+              "add r9, rax", "cmp r9, rsi", "stc", "clc"):
+    if token not in AML:
+        raise AssertionError(f"AML package-length decoder is missing bound check or decode step: {token}")
+for forbidden in ("wrmsr", "out dx", "in al", "in eax", "eval_method", "aml_execute"):
+    if forbidden in AML.lower():
+        raise AssertionError(f"AML package-length primitive contains forbidden execution/hardware operation: {forbidden}")
+if "kernel/firmware/aml.asm" not in BUILD or "kernel-aml.o" not in BUILD:
+    raise AssertionError("AML package-length module is not assembled into the kernel")
+if '"$BUILD/obj/kernel-aml.o"' not in BUILD:
+    raise AssertionError("AML package-length object is not linked into the kernel")
+
+print("AML foundation: bounded PkgLength decoding only; no opcode evaluation or AML execution.")
 print("Note: these checks do not assemble, link, emulate, or validate firmware behavior.")
