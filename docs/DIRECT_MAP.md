@@ -47,10 +47,17 @@ from handing out pages that the prospective normal-RAM direct map deliberately
 omits.
 
 The EFI WB descriptor attribute is only an eligibility/capability filter. It
-does not prove the *effective* memory type of a future mapping. A real direct
-map installer must configure and verify compatible PAT/PTE and MTRR behavior
-before any direct-map alias is used. The map builder must also preserve the
-project's W^X and page-ownership policies.
+does not prove the *effective* memory type of a future mapping. Milestone 29
+adds a read-only PAT/MTRR snapshot and validates that every planned interval
+resolves to MTRR WB while PAT entry zero is WB and CR0 caching is enabled. A
+successful verification sets `DIRECT_MAP_FLAG_CACHE_WB_VERIFIED`, but the plan
+remains `DIRECT_MAP_FLAG_PLAN_ONLY`: no direct-map PTE exists and the returned
+VA is still not dereferenceable. See `docs/CACHE_POLICY.md`.
+
+A future installer must use PAT index zero (PWT=PCD=PAT=0) for each normal-RAM
+leaf, recheck cache policy on every CPU that will access the map, and prevent
+conflicting aliases. It must also preserve the project's W^X and page-ownership
+policies.
 
 ## Operations
 
@@ -90,9 +97,10 @@ and a separate verifier checks each translation and effective cache policy.
 | `DIRECT_MAP_INFO` | 72 bytes | Status, mode, totals, range-array pointer and capacity |
 
 The direct-map module does not modify CR0, CR3, CR4, EFER, page-table entries,
-PAT, MTRRs, or TLB state. It does not register `PAGE_ACCESS_RANGE` records and
-does not enable guarded page zeroing. Startup only logs that the layout was
-planned, not installed.
+PAT, MTRRs, or TLB state. Its cache verifier only reads PAT/MTRR MSRs and adds
+a proof marker; it does not install a mapping. It does not register
+`PAGE_ACCESS_RANGE` records and does not enable guarded page zeroing. Startup
+logs the layout as planned and cache-verified, not installed.
 
 ## Validation
 
@@ -101,6 +109,8 @@ physical-width and canonical bounds, byte-range lookup, holes, coalesced-range
 requirements, empty plans, aggregate consistency, capacity, overflow, and
 ledger corruption. `tools/test_memory_planner.py` also verifies that
 non-WB/unsupported conventional descriptors are withheld from the allocator.
-These are Python reference models; they do not execute the NASM routines.
+`tools/test_cache_policy.py` models effective PAT/MTRR WB proof for each
+planned interval. These are Python reference models; they do not execute the
+NASM routines.
 NASM assembly/link validation, QEMU/OVMF boot testing, and physical hardware
 validation remain outstanding.

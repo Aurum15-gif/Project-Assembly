@@ -1,6 +1,55 @@
 # Implementation Status
 
-## Current milestone — inactive-root 4-KiB page-table commit (Milestone 24)
+## Current milestone — effective PAT/MTRR cache-policy verification (Milestone 29)
+
+**Source integrated into build:** yes
+**Python reference tests:** added and passing (`make check`)
+**Source/ABI checks:** passing (`make check`)
+**Assembled and linked:** not yet — NASM is unavailable
+**Boot-tested in a VM:** not yet — QEMU/OVMF are unavailable
+**Tested on target hardware:** not yet
+
+### Implemented in source
+
+1. Added a bounded 152-byte cache-policy record and normalized 24-byte
+   variable-MTRR range records. CPU discovery now records CPUID.MTRR and
+   CPUID.PAT support.
+2. Added `cache_policy_capture`, which reads IA32_PAT, IA32_MTRRCAP,
+   IA32_MTRR_DEF_TYPE, enabled fixed MTRRs, and bounded variable MTRRs using
+   RDMSR only. It validates address masks, range sizes, alignment, reserved
+   encodings, variable-range capacity, and the active paging/physical-width
+   context.
+3. Added `cache_policy_range_is_wb`, which segments requested physical
+   intervals at fixed- and variable-MTRR boundaries, applies the defined MTRR
+   overlap rules, and accepts only intervals whose MTRR type is WB when PAT
+   entry zero is WB.
+4. Requires CR0.PG=1 and CR0.CD=CR0.NW=0, and rechecks those live bits against
+   the captured snapshot before each range proof. PAT UC- is accepted as a PAT
+   type; MTRR fields accept only UC, WC, WT, WP, or WB. PAT WC is independent
+   of MTRR WC capability.
+5. Added `direct_map_validate_cache`, which revalidates every planned allocator
+   extent, checks metadata non-aliasing and physical-width consistency, and
+   sets `DIRECT_MAP_FLAG_CACHE_WB_VERIFIED` only after every interval passes.
+
+### Runtime boundary
+
+This is a read-only cache-policy snapshot and a proof over the current
+processor's MTRR/PAT state. It does not write PAT or MTRRs, change CRs, install
+PTEs, activate a direct map, modify TLB state, or authorize dereferencing any
+prospective direct-map address. The direct-map record remains
+`DIRECT_MAP_FLAG_PLAN_ONLY` even when its effective-WB proof flag is set. A
+future mapping/activation backend must recapture and compare cache policy on
+each processor that will access the range, enforce PAT index zero in the leaf
+entries (PWT=PCD=PAT=0), and revalidate cache mode immediately before use.
+
+Python tests model policy decisions; they do not execute RDMSR or the NASM
+implementation. NASM is unavailable and package-repository DNS resolution
+failed, so assembly/link validation is outstanding. QEMU/OVMF and physical
+hardware testing are also outstanding.
+
+---
+
+## Milestone 24 — inactive-root 4-KiB page-table commit
 
 **Source integrated into build:** yes
 **Python reference tests:** added and passing (`make check`)

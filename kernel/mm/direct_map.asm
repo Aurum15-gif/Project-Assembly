@@ -20,10 +20,12 @@ DEFAULT REL
 %include "include/memory_info.inc"
 %include "include/paging.inc"
 %include "include/direct_map.inc"
+%include "include/cache_policy.inc"
 
 SECTION .text
 GLOBAL direct_map_plan_build
 GLOBAL direct_map_plan_address
+GLOBAL direct_map_validate_cache
 
 %macro DM_BUILD_DISJOINT 4
     mov rax, [rsp + %1]
@@ -44,6 +46,17 @@ GLOBAL direct_map_plan_address
     cmp rax, [rsp + %2]
     jae %%disjoint
     jmp .address_alias
+%%disjoint:
+%endmacro
+
+%macro DM_CACHE_DISJOINT 4
+    mov rax, [rsp + %1]
+    cmp rax, [rsp + %4]
+    jae %%disjoint
+    mov rax, [rsp + %3]
+    cmp rax, [rsp + %2]
+    jae %%disjoint
+    jmp .cache_alias
 %%disjoint:
 %endmacro
 
@@ -440,11 +453,13 @@ direct_map_plan_address:
     and ecx, (DIRECT_MAP_FLAG_VALID | DIRECT_MAP_FLAG_PLAN_ONLY)
     cmp ecx, (DIRECT_MAP_FLAG_VALID | DIRECT_MAP_FLAG_PLAN_ONLY)
     jne .address_ledger
-    test eax, ~(DIRECT_MAP_FLAG_VALID | DIRECT_MAP_FLAG_PLAN_ONLY | DIRECT_MAP_FLAG_LA57)
+    test eax, ~(DIRECT_MAP_FLAG_VALID | DIRECT_MAP_FLAG_PLAN_ONLY | DIRECT_MAP_FLAG_LA57 | DIRECT_MAP_FLAG_CACHE_WB_VERIFIED)
     jnz .address_ledger
     cmp dword [rbx + DIRECT_MAP_INFO.reserved], 0
     jne .address_ledger
     mov eax, [rbx + DIRECT_MAP_INFO.range_count]
+    test eax, eax
+    jz .address_ledger
     cmp eax, [rbx + DIRECT_MAP_INFO.range_capacity]
     ja .address_ledger
     cmp dword [rbx + DIRECT_MAP_INFO.range_capacity], DIRECT_MAP_MAX_RANGES
@@ -553,6 +568,9 @@ direct_map_plan_address:
     mov r8, [rdi + DIRECT_MAP_RANGE.physical_base]
     mov r9, [rdi + DIRECT_MAP_RANGE.virtual_base]
     mov r10, [rdi + DIRECT_MAP_RANGE.page_count]
+    mov [rsp + DMC_LOCAL_RANGE_BASE], r8
+    mov [rsp + DMC_LOCAL_RANGE_VA], r9
+    mov [rsp + DMC_LOCAL_RANGE_PAGES], r10
     test r10, r10
     jz .address_ledger
     test r8, (DIRECT_MAP_PAGE_SIZE - 1)
@@ -645,6 +663,251 @@ direct_map_plan_address:
     mov eax, DIRECT_MAP_ERROR_INPUT
 .address_return:
     add rsp, 144
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+
+; Validate the effective cache type of every planned allocator-RAM interval.
+; direct_map_plan_build only applies UEFI WB eligibility filters. This second
+; pass proves that the current PAT[0] is WB and that the captured MTRR rules
+; resolve every byte in every extent to WB. It still does not install PTEs.
+;
+; ABI: direct_map_validate_cache(RDI=DIRECT_MAP_INFO *, RSI=CACHE_POLICY_INFO *)
+; EAX=0 on success. CACHE_WB_VERIFIED is added only after all ranges pass.
+
+%define DMC_LOCAL_INFO_START  0
+%define DMC_LOCAL_INFO_END    8
+%define DMC_LOCAL_RANGES_START 16
+%define DMC_LOCAL_RANGES_END  24
+%define DMC_LOCAL_COUNT       32
+%define DMC_LOCAL_INDEX       40
+%define DMC_LOCAL_PAGES       48
+%define DMC_LOCAL_BYTES       56
+%define DMC_LOCAL_HIGHEST     64
+%define DMC_LOCAL_PHYS_END    72
+%define DMC_LOCAL_VA          80
+%define DMC_LOCAL_RANGE_BASE   88
+%define DMC_LOCAL_RANGE_VA     96
+%define DMC_LOCAL_RANGE_PAGES 104
+
+direct_map_validate_cache:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 200                ; locals and 16-byte alignment for nested calls
+    mov qword [rsp + 160], 0        ; output record is not safe to mutate yet
+
+    mov rbx, rdi                    ; DIRECT_MAP_INFO
+    mov r12, rsi                    ; CACHE_POLICY_INFO
+    test rbx, rbx
+    jz .cache_input
+    test rbx, 7
+    jnz .cache_input
+    test r12, r12
+    jz .cache_input
+    test r12, 7
+    jnz .cache_input
+    mov eax, [rbx + DIRECT_MAP_INFO.flags]
+    mov ecx, eax
+    and ecx, (DIRECT_MAP_FLAG_VALID | DIRECT_MAP_FLAG_PLAN_ONLY)
+    cmp ecx, (DIRECT_MAP_FLAG_VALID | DIRECT_MAP_FLAG_PLAN_ONLY)
+    jne .cache_ledger
+    test eax, ~(DIRECT_MAP_FLAG_VALID | DIRECT_MAP_FLAG_PLAN_ONLY | DIRECT_MAP_FLAG_LA57 | DIRECT_MAP_FLAG_CACHE_WB_VERIFIED)
+    jnz .cache_ledger
+    cmp dword [rbx + DIRECT_MAP_INFO.reserved], 0
+    jne .cache_ledger
+    mov eax, [r12 + CACHE_POLICY_INFO.flags]
+    mov ecx, eax
+    and ecx, (CACHE_POLICY_FLAG_VALID | CACHE_POLICY_FLAG_MTRR_ENABLED | CACHE_POLICY_FLAG_PAT0_WB)
+    cmp ecx, (CACHE_POLICY_FLAG_VALID | CACHE_POLICY_FLAG_MTRR_ENABLED | CACHE_POLICY_FLAG_PAT0_WB)
+    jne .cache_policy
+    test eax, ~(CACHE_POLICY_FLAG_VALID | CACHE_POLICY_FLAG_MTRR_ENABLED | CACHE_POLICY_FLAG_FIXED_ENABLED | CACHE_POLICY_FLAG_PAT0_WB | CACHE_POLICY_FLAG_WC_SUPPORTED)
+    jnz .cache_policy
+    ; The cache snapshot must describe the same physical address width as the
+    ; direct-map plan, and all metadata extents must be mutually disjoint.
+    mov eax, [r12 + CACHE_POLICY_INFO.physical_address_bits]
+    cmp eax, [rbx + DIRECT_MAP_INFO.physical_address_bits]
+    jne .cache_policy
+    mov [rsp + 112], r12
+    mov rax, r12
+    add rax, CACHE_POLICY_INFO_size
+    jc .cache_overflow
+    mov [rsp + 120], rax
+    mov r14, [r12 + CACHE_POLICY_INFO.ranges_pointer]
+    test r14, r14
+    jz .cache_policy
+    test r14, 7
+    jnz .cache_policy
+    mov [rsp + 128], r14
+    mov eax, [r12 + CACHE_POLICY_INFO.variable_capacity]
+    cmp eax, CACHE_POLICY_MAX_VARIABLE_MTRRS
+    ja .cache_policy
+    imul rax, CACHE_MTRR_RANGE_size
+    add rax, r14
+    jc .cache_overflow
+    mov [rsp + 136], rax
+
+    mov eax, [rbx + DIRECT_MAP_INFO.range_capacity]
+    cmp eax, DIRECT_MAP_MAX_RANGES
+    ja .cache_ledger
+    mov eax, [rbx + DIRECT_MAP_INFO.range_count]
+    cmp eax, [rbx + DIRECT_MAP_INFO.range_capacity]
+    ja .cache_ledger
+    cmp eax, DIRECT_MAP_MAX_RANGES
+    ja .cache_ledger
+    mov [rsp + DMC_LOCAL_COUNT], rax
+    mov r14, [rbx + DIRECT_MAP_INFO.ranges_pointer]
+    test r14, r14
+    jz .cache_ledger
+    test r14, 7
+    jnz .cache_ledger
+    mov [rsp + DMC_LOCAL_RANGES_START], r14
+    mov eax, [rbx + DIRECT_MAP_INFO.range_capacity]
+    imul rax, DIRECT_MAP_RANGE_size
+    add rax, r14
+    jc .cache_overflow
+    mov [rsp + DMC_LOCAL_RANGES_END], rax
+    mov [rsp + DMC_LOCAL_INFO_START], rbx
+    mov rax, rbx
+    add rax, DIRECT_MAP_INFO_size
+    jc .cache_overflow
+    mov [rsp + DMC_LOCAL_INFO_END], rax
+    cmp rbx, [rsp + DMC_LOCAL_RANGES_END]
+    jae .cache_storage_disjoint
+    cmp r14, rax
+    jae .cache_storage_disjoint
+    jmp .cache_alias
+.cache_storage_disjoint:
+    DM_CACHE_DISJOINT 0, 8, 112, 120
+    DM_CACHE_DISJOINT 0, 8, 128, 136
+    DM_CACHE_DISJOINT 16, 24, 112, 120
+    DM_CACHE_DISJOINT 16, 24, 128, 136
+    mov qword [rsp + 160], 1        ; disjoint writable output record is safe
+
+    mov qword [rsp + DMC_LOCAL_PAGES], 0
+    mov qword [rsp + DMC_LOCAL_BYTES], 0
+    mov qword [rsp + DMC_LOCAL_HIGHEST], 0
+    mov qword [rsp + DMC_LOCAL_INDEX], 0
+.cache_validate_loop:
+    mov rax, [rsp + DMC_LOCAL_INDEX]
+    cmp rax, [rsp + DMC_LOCAL_COUNT]
+    jae .cache_ranges_done
+    mov rdi, rax
+    shl rdi, 5
+    add rdi, r14
+    cmp dword [rdi + DIRECT_MAP_RANGE.flags], DIRECT_MAP_RANGE_FLAG_VALID
+    jne .cache_ledger
+    cmp dword [rdi + DIRECT_MAP_RANGE.reserved], 0
+    jne .cache_ledger
+    mov r8, [rdi + DIRECT_MAP_RANGE.physical_base]
+    mov r9, [rdi + DIRECT_MAP_RANGE.virtual_base]
+    mov r10, [rdi + DIRECT_MAP_RANGE.page_count]
+    mov [rsp + DMC_LOCAL_RANGE_BASE], r8
+    mov [rsp + DMC_LOCAL_RANGE_VA], r9
+    mov [rsp + DMC_LOCAL_RANGE_PAGES], r10
+    test r10, r10
+    jz .cache_ledger
+    test r8, (DIRECT_MAP_PAGE_SIZE - 1)
+    jnz .cache_ledger
+    mov rax, r10
+    shr rax, 52
+    test rax, rax
+    jnz .cache_overflow
+    mov rax, r10
+    shl rax, DIRECT_MAP_PAGE_SHIFT
+    mov r11, r8
+    add r11, rax
+    jc .cache_overflow
+    mov [rsp + DMC_LOCAL_PHYS_END], r11
+    cmp qword [rsp + DMC_LOCAL_INDEX], 0
+    je .cache_first_range
+    mov rax, [rsp + DMC_LOCAL_HIGHEST]
+    cmp r8, rax
+    jbe .cache_ledger
+.cache_first_range:
+    mov [rsp + DMC_LOCAL_HIGHEST], r11
+    mov rax, [rbx + DIRECT_MAP_INFO.virtual_base]
+    add rax, r8
+    jc .cache_overflow
+    cmp rax, r9
+    jne .cache_ledger
+    ; direct_map_plan_address revalidates the complete bounded ledger and
+    ; confirms this entire physical interval has exactly one prospective VA.
+    mov rdi, rbx
+    mov rsi, r8
+    mov rdx, [rsp + DMC_LOCAL_PHYS_END]
+    sub rdx, r8
+    lea rcx, [rsp + DMC_LOCAL_VA]
+    call direct_map_plan_address
+    test eax, eax
+    jnz .cache_ledger
+    mov rax, [rsp + DMC_LOCAL_VA]
+    cmp rax, [rsp + DMC_LOCAL_RANGE_VA]
+    jne .cache_ledger
+
+    ; The cache verifier segments the interval at every MTRR boundary.
+    mov rdi, r12
+    mov rsi, [rsp + DMC_LOCAL_RANGE_BASE]
+    mov rdx, [rsp + DMC_LOCAL_PHYS_END]
+    sub rdx, [rsp + DMC_LOCAL_RANGE_BASE]
+    call cache_policy_range_is_wb
+    test eax, eax
+    jnz .cache_policy
+
+    mov rax, [rsp + DMC_LOCAL_RANGE_PAGES]
+    add [rsp + DMC_LOCAL_PAGES], rax
+    jc .cache_overflow
+    mov rax, [rsp + DMC_LOCAL_RANGE_PAGES]
+    shl rax, DIRECT_MAP_PAGE_SHIFT
+    add [rsp + DMC_LOCAL_BYTES], rax
+    jc .cache_overflow
+    inc qword [rsp + DMC_LOCAL_INDEX]
+    jmp .cache_validate_loop
+
+.cache_ranges_done:
+    mov rax, [rsp + DMC_LOCAL_PAGES]
+    cmp rax, [rbx + DIRECT_MAP_INFO.total_pages]
+    jne .cache_ledger
+    mov rax, [rsp + DMC_LOCAL_BYTES]
+    cmp rax, [rbx + DIRECT_MAP_INFO.total_bytes]
+    jne .cache_ledger
+    mov rax, [rsp + DMC_LOCAL_HIGHEST]
+    cmp rax, [rbx + DIRECT_MAP_INFO.highest_physical_end]
+    jne .cache_ledger
+    or dword [rbx + DIRECT_MAP_INFO.flags], DIRECT_MAP_FLAG_CACHE_WB_VERIFIED
+    mov dword [rbx + DIRECT_MAP_INFO.last_error], DIRECT_MAP_ERROR_NONE
+    xor eax, eax
+    jmp .cache_return
+
+.cache_policy:
+    mov eax, DIRECT_MAP_ERROR_CACHE_POLICY
+    jmp .cache_fail
+.cache_alias:
+    mov eax, DIRECT_MAP_ERROR_ALIAS
+    jmp .cache_fail
+.cache_overflow:
+    mov eax, DIRECT_MAP_ERROR_OVERFLOW
+    jmp .cache_fail
+.cache_ledger:
+    mov eax, DIRECT_MAP_ERROR_LEDGER
+.cache_fail:
+    cmp qword [rsp + 160], 1
+    jne .cache_return              ; overlapping/untrusted output must not be mutated
+    and dword [rbx + DIRECT_MAP_INFO.flags], ~DIRECT_MAP_FLAG_CACHE_WB_VERIFIED
+    mov [rbx + DIRECT_MAP_INFO.last_error], eax
+    jmp .cache_return
+.cache_input:
+    mov eax, DIRECT_MAP_ERROR_INPUT
+.cache_return:
+    add rsp, 200
     pop r15
     pop r14
     pop r13

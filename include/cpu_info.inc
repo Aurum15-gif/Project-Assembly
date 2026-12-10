@@ -20,6 +20,8 @@
 %define CPU_FEAT_RDTSCP          15
 %define CPU_FEAT_LONG_MODE       16
 %define CPU_FEAT_INVARIANT_TSC   17
+%define CPU_FEAT_MTRR             18
+%define CPU_FEAT_PAT              19
 
 struc CPU_INFO
     .vendor:                 resb 12

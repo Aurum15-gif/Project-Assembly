@@ -25,6 +25,8 @@ PAGE_ACCESS_INFO = (ROOT / "include/page_access.inc").read_text()
 PAGE_ACCESS = (ROOT / "kernel/mm/page_access.asm").read_text()
 DIRECT_MAP_INFO = (ROOT / "include/direct_map.inc").read_text()
 DIRECT_MAP = (ROOT / "kernel/mm/direct_map.asm").read_text()
+CACHE_POLICY_INFO = (ROOT / "include/cache_policy.inc").read_text()
+CACHE_POLICY = (ROOT / "kernel/mm/cache_policy.asm").read_text()
 PAGING_INFO = (ROOT / "include/paging.inc").read_text()
 PAGING = (ROOT / "kernel/mm/paging.asm").read_text()
 PAGING_COMMIT = (ROOT / "kernel/mm/paging_commit.asm").read_text()
@@ -1311,3 +1313,78 @@ for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b", r"\binvpc
     if re.search(forbidden, direct_map_code, re.IGNORECASE):
         raise AssertionError(f"Direct-map planner must not change live CPU/TLB state: {forbidden}")
 print("Direct map: validated WB-eligible allocator-RAM layout and prospective address queries only; no PTEs, active mapping, or TLB state changes.")
+
+
+# Read-only PAT/MTRR capture and effective-WB proof gate the prospective
+# direct-map plan. The cache snapshot is never used to write cache state.
+for token in (
+    "GLOBAL cache_policy_capture", "GLOBAL cache_policy_range_is_wb",
+    "rdmsr", "0x277", "0xFE", "0x2FF", "CACHE_POLICY_INFO.cr0_snapshot",
+    "CACHE_TYPE_UC_MINUS", "CACHE_POLICY_FLAG_PAT0_WB",
+    ".capture_variable_loop", ".type_variable_loop", ".wb_segment_loop",
+):
+    if token not in CACHE_POLICY:
+        raise AssertionError(f"Cache-policy verifier is missing: {token}")
+cache_policy_code = "\n".join(line.split(";", 1)[0] for line in CACHE_POLICY.splitlines())
+for forbidden in (r"\bwrmsr\b", r"\bmov\s+cr[0-4]\s*,", r"\binvlpg\b", r"\binvpcid\b"):
+    if re.search(forbidden, cache_policy_code, re.IGNORECASE):
+        raise AssertionError(f"Cache-policy verifier must be read-only: {forbidden}")
+if "test rax, ((1 << 29) | (1 << 30))" not in CACHE_POLICY or "test rax, (1 << 31)" not in CACHE_POLICY:
+    raise AssertionError("Cache policy must require CR0.PG and clear CR0.CD/NW")
+if ".wb_pat_wc:\n    ; PAT has its own WC encoding; MTRR_CAP.WC is unrelated to PAT entries.\n    jmp .wb_pat_type_ok" not in CACHE_POLICY:
+    raise AssertionError("PAT WC validation must not depend on MTRR WC capability")
+for label, end_label in (
+    (".capture_default_ok:", ".capture_fixed_done:"),
+    (".capture_fixed_type_loop:", ".capture_fixed_done:"),
+    (".capture_variable_type_ok:", ".capture_variable_next:"),
+):
+    body = CACHE_POLICY.split(label, 1)[1].split(end_label, 1)[0]
+    if "CACHE_TYPE_UC_MINUS" in body:
+        raise AssertionError(f"UC- is reserved in MTRRs and must not be accepted in {label}")
+cache_structs = {
+    "CACHE_MTRR_RANGE": (24, {"base": 0, "end": 8, "memory_type": 16, "flags": 20}),
+    "CACHE_POLICY_INFO": (152, {
+        "flags": 0, "last_error": 4, "physical_address_bits": 8,
+        "variable_count": 12, "variable_capacity": 16, "reserved0": 20,
+        "ranges_pointer": 24, "pat_msr": 32, "mtrr_cap": 40,
+        "mtrr_def_type": 48, "fixed_mtrrs": 56, "cr0_snapshot": 144,
+    }),
+}
+for struct_name, (expected_size, expected_fields) in cache_structs.items():
+    match = re.search(rf"struc {struct_name}\n(.*?)endstruc", CACHE_POLICY_INFO, re.S)
+    if not match:
+        raise AssertionError(f"Missing cache-policy structure {struct_name}")
+    actual = {}
+    offset = 0
+    for field, width, count in re.findall(r"^\s+\.(\w+):\s+res([bwdq])\s+(\d+)(?:\s*;.*)?$", match.group(1), re.M):
+        actual[field] = offset
+        offset += {"b": 1, "w": 2, "d": 4, "q": 8}[width] * int(count)
+    if actual != expected_fields or offset != expected_size:
+        raise AssertionError(f"Unexpected {struct_name} layout: size={offset}, fields={actual}")
+if "CPU_FEAT_MTRR             18" not in CPU_INFO or "CPU_FEAT_PAT              19" not in CPU_INFO:
+    raise AssertionError("CPU capability ABI lacks MTRR/PAT feature bits")
+if "test edx, (1 << 12)" not in CPUID or "test edx, (1 << 16)" not in CPUID:
+    raise AssertionError("CPUID leaf 1 does not detect MTRR/PAT support")
+if "kernel/mm/cache_policy.asm" not in BUILD or "kernel-cache-policy.o" not in BUILD:
+    raise AssertionError("Cache-policy module is not assembled and linked")
+if "tools/test_cache_policy.py" not in MAKEFILE or "tools/test_cache_policy.py" not in MAKEFILE.split("py_compile", 1)[1]:
+    raise AssertionError("Cache-policy reference tests are not in make check/py_compile")
+if "DIRECT_MAP_FLAG_CACHE_WB_VERIFIED" not in DIRECT_MAP_INFO:
+    raise AssertionError("Direct-map ABI is missing its effective-WB proof marker")
+if "GLOBAL direct_map_validate_cache" not in DIRECT_MAP or "cache_policy_range_is_wb" not in DIRECT_MAP:
+    raise AssertionError("Direct-map cache-policy validation is missing")
+for token in ("DM_CACHE_DISJOINT 0, 8, 112, 120", "DM_CACHE_DISJOINT 16, 24, 128, 136",
+              "CACHE_POLICY_INFO.physical_address_bits", "DIRECT_MAP_FLAG_CACHE_WB_VERIFIED"):
+    if token not in DIRECT_MAP:
+        raise AssertionError(f"Direct-map/cache-policy metadata validation missing: {token}")
+for token in ("extern cache_policy_capture", "call cache_policy_capture",
+              "extern direct_map_validate_cache", "call direct_map_validate_cache",
+              "cache_policy_info_record:", "cache_mtrr_ranges:",
+              "serial_direct_map_cache_verified", "serial_direct_map_cache_unavailable"):
+    if token not in KERNEL:
+        raise AssertionError(f"Cache-policy startup integration missing: {token}")
+if not (KERNEL.index("call direct_map_plan_build") < KERNEL.index("call cache_policy_capture") < KERNEL.index("call direct_map_validate_cache") < KERNEL.index("call page_allocator_init")):
+    raise AssertionError("Cache policy must verify the direct-map plan after planning and before allocator startup")
+if "call direct_map_install" in KERNEL or "call paging_commit_map_4k_full" in KERNEL:
+    raise AssertionError("Cache-policy verification must not activate direct-map installation during startup")
+print("Cache policy: read-only PAT/MTRR snapshot, CR0 normal-cache gate, MTRR/PAT type validation, effective-WB interval checks, and direct-map proof marker; no cache-state or page-table writes.")

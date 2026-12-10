@@ -20,6 +20,7 @@ default rel
 %include "include/page_access.inc"
 %include "include/paging.inc"
 %include "include/direct_map.inc"
+%include "include/cache_policy.inc"
 
 global kernel_entry
 extern __bss_start
@@ -37,6 +38,8 @@ extern aml_inventory_system_tables
 extern memory_map_inventory
 extern memory_map_plan_usable
 extern direct_map_plan_build
+extern direct_map_validate_cache
+extern cache_policy_capture
 extern page_allocator_init
 extern page_access_init
 extern paging_capture_context
@@ -197,6 +200,28 @@ kernel_entry:
     test eax, eax
     jnz .direct_map_unavailable
     lea rdi, [rel serial_direct_map_planned]
+    call arch_serial_write
+    ; UEFI WB capability attributes are only an eligibility hint. Capture the
+    ; live PAT/MTRR state read-only and prove effective WB for every planned
+    ; allocator interval before a future PTE installer is allowed to proceed.
+    lea rdi, [rel cpu_info_record]
+    lea rsi, [rel paging_info_record]
+    lea rdx, [rel cache_policy_info_record]
+    lea rcx, [rel cache_mtrr_ranges]
+    mov r8d, CACHE_POLICY_MAX_VARIABLE_MTRRS
+    call cache_policy_capture
+    test eax, eax
+    jnz .direct_map_cache_unavailable
+    lea rdi, [rel direct_map_info_record]
+    lea rsi, [rel cache_policy_info_record]
+    call direct_map_validate_cache
+    test eax, eax
+    jnz .direct_map_cache_unavailable
+    lea rdi, [rel serial_direct_map_cache_verified]
+    call arch_serial_write
+    jmp .direct_map_done
+.direct_map_cache_unavailable:
+    lea rdi, [rel serial_direct_map_cache_unavailable]
     call arch_serial_write
     jmp .direct_map_done
 .direct_map_unavailable:
@@ -672,6 +697,10 @@ serial_direct_map_planned:
     db 'Project Assembly: allocator-RAM direct-map layout planned; not installed', 13, 10, 0
 serial_direct_map_unavailable:
     db 'Project Assembly: allocator-RAM direct-map layout unavailable', 13, 10, 0
+serial_direct_map_cache_verified:
+    db 'Project Assembly: direct-map effective WB policy verified; mapping not installed', 13, 10, 0
+serial_direct_map_cache_unavailable:
+    db 'Project Assembly: direct-map cache policy unavailable; mapping remains disabled', 13, 10, 0
 serial_page_allocator_ready:
     db 'Project Assembly: physical page allocator metadata initialized', 13, 10, 0
 serial_page_allocator_unavailable:
@@ -767,6 +796,12 @@ direct_map_info_record:
 align 16
 direct_map_ranges:
     resb DIRECT_MAP_MAX_RANGES * DIRECT_MAP_RANGE_size
+align 16
+cache_policy_info_record:
+    resb CACHE_POLICY_INFO_size
+align 16
+cache_mtrr_ranges:
+    resb CACHE_POLICY_MAX_VARIABLE_MTRRS * CACHE_MTRR_RANGE_size
 align 16
 page_allocator_info_record:
     resb PAGE_ALLOCATOR_INFO_size

@@ -20,7 +20,7 @@ UEFI boot-information ABI.
 - Physical and virtual address-width fields from extended leaf 0x80000008.
 - A 64-bit summary bitset for selected features such as FPU, TSC, MSR, PAE,
   APIC/x2APIC, SSE2, XSAVE, AVX/AVX2, SYSCALL, NX, 1 GiB pages, RDTSCP,
-  long mode, and invariant TSC.
+  long mode, invariant TSC, MTRR support, and PAT support.
 
 The exact record offsets are defined in `include/cpu_info.inc`. Its size is
 compile-time constrained to 64 bytes.
@@ -41,6 +41,10 @@ the kernel has enabled the feature or is ready to execute it. In particular:
   count of processors the kernel has started or verified online.
 - The address-width fields are architectural limits, not proof that the
   current paging implementation uses those widths.
+- MTRR/PAT bits report CPUID support only. They do not prove that MTRRs are
+  enabled, that the current PAT entries are valid for a proposed mapping, or
+  that a physical interval resolves to write-back. The read-only cache-policy
+  snapshot and effective-WB checks are documented in `docs/CACHE_POLICY.md`.
 - This module records a selected subset of features and is not an exhaustive
   CPU feature database.
 

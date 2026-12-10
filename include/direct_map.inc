@@ -11,6 +11,7 @@
 %define DIRECT_MAP_FLAG_VALID          (1 << 0)
 %define DIRECT_MAP_FLAG_PLAN_ONLY      (1 << 1)
 %define DIRECT_MAP_FLAG_LA57           (1 << 2)
+%define DIRECT_MAP_FLAG_CACHE_WB_VERIFIED (1 << 3)
 
 %define DIRECT_MAP_RANGE_FLAG_VALID    (1 << 0)
 
@@ -25,6 +26,7 @@
 %define DIRECT_MAP_ERROR_NOT_COVERED   8
 %define DIRECT_MAP_ERROR_LEDGER        9
 %define DIRECT_MAP_ERROR_ADDRESS_WIDTH 10
+%define DIRECT_MAP_ERROR_CACHE_POLICY 11
 
 ; One coalesced, page-aligned allocator-managed RAM extent.
 struc DIRECT_MAP_RANGE

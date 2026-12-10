@@ -75,6 +75,14 @@ cpu_detect:
     jz   .no_apic
     bts  r9, CPU_FEAT_APIC
 .no_apic:
+    test edx, (1 << 12)
+    jz   .no_mtrr
+    bts  r9, CPU_FEAT_MTRR
+.no_mtrr:
+    test edx, (1 << 16)
+    jz   .no_pat
+    bts  r9, CPU_FEAT_PAT
+.no_pat:
     test edx, (1 << 26)
     jz   .no_sse2
     bts  r9, CPU_FEAT_SSE2
