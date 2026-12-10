@@ -52,6 +52,9 @@ nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/mm/page_allocator.asm" \
     -o "$BUILD/obj/kernel-page-allocator.o"
 nasm -f elf64 -I "$ROOT/" \
+    "$ROOT/kernel/mm/page_access.asm" \
+    -o "$BUILD/obj/kernel-page-access.o"
+nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/firmware/acpi.asm" \
     -o "$BUILD/obj/kernel-acpi.o"
 nasm -f elf64 -I "$ROOT/" \
@@ -73,7 +76,7 @@ ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary \
     -o "$ESP/EFI/PROJECT/KERNEL.BIN" \
     "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o" "$BUILD/obj/kernel-serial.o" \
     "$BUILD/obj/kernel-cpuid.o" "$BUILD/obj/kernel-memory-map.o" \
-    "$BUILD/obj/kernel-page-allocator.o" \
+    "$BUILD/obj/kernel-page-allocator.o" "$BUILD/obj/kernel-page-access.o" \
     "$BUILD/obj/kernel-acpi.o" "$BUILD/obj/kernel-fadt.o" \
     "$BUILD/obj/kernel-pci.o" "$BUILD/obj/kernel-madt.o" "$BUILD/obj/kernel-aml.o"
 

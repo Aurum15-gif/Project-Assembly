@@ -1,39 +1,53 @@
 # Implementation Status
 
-## Current milestone — physical page allocator metadata (Milestone 18)
+## Current milestone — verified physical access contract and guarded zeroing (Milestone 20)
 
 **Source integrated:** yes
-**Python reference tests:** passed (`make check`)
-**Assembly source and ABI checks:** passed (`make check`)
+**Python reference tests:** added and passing (`make check`)
+**Assembly source and ABI checks:** passing (`make check`)
 **Assembled:** not yet — NASM is unavailable
 **Boot-tested in a VM:** not yet — QEMU/OVMF are unavailable
 **Tested on target hardware:** not yet
 
 ### Implemented in source
 
-1. Added fixed 64-byte allocator summary, 16-byte free-extent records, and
-   24-byte owner-extent records. Limits are 1,024 free extents and 256 owner
-   records; all metadata is statically reserved in kernel BSS.
-2. Added `page_allocator_init`, which accepts only a valid complete usable-range
-   plan, validates canonical sorted/disjoint/page-aligned ranges and byte/page
-   totals, copies them into the free-extent table, and initializes an empty
-   owner ledger.
-3. Added `page_allocator_claim`, a metadata-only claim routine that requires a
-   complete extent to fit inside one free range. It removes, trims, or splits
-   free ranges and appends a typed owner record after checking capacities,
-   arithmetic, counters, and existing ownership records.
-4. Interior free-list shifts use a backward overlapping copy; exact removals
-   compact forward. Capacity checks happen before any free/owner table mutation.
-5. Integrated metadata initialization immediately after usable-range planning.
-   A failed/partial planner result cannot initialize the allocator.
-6. Added Python reference tests, ABI/source checks, build integration, serial
-   status messages, and `docs/PAGE_ALLOCATOR.md`.
+1. Expanded `PAGE_ALLOCATOR_INFO` to 72 bytes with a 64-bit mutation generation.
+   Initialization sets generation 1; every successful claim/release increments
+   it, and mutations fail rather than wrap at `UINT64_MAX`.
+2. Added `PAGE_ACCESS_INFO` and a bounded 256-entry physical-to-virtual access
+   registry. Each entry records virtual base, physical base, page count, owner
+   ID, and required access properties.
+3. Added `page_access_register_verified`, a trusted paging-backend interface.
+   Its caller must verify every active page-table translation as present,
+   writable, normal RAM, and write-back before registering the window. The
+   routine independently checks canonical virtual bounds, page alignment,
+   physical overflow, owner-ledger containment, registry ordering, and virtual
+   overlap.
+4. Added `page_access_zero_owned`. It requires a current allocator generation,
+   exact owner containment, one unambiguous registered mapping covering the
+   complete physical request, writable/WB/normal-RAM registry flags, and
+   canonical virtual bounds before zeroing pages through the resolved virtual
+   address.
+5. Any successful allocator claim or release invalidates all old mapping
+   registrations by changing the generation. Stale mappings are rejected;
+   the next verified registration starts a fresh registry epoch.
+6. Integrated an empty access registry into kernel startup and added static BSS
+   storage, build integration, ABI/source checks, and Python reference tests.
 
-The allocator is extent-based, not a per-page bitmap. Its claim API changes only
-kernel-owned metadata. It does not access, zero, map, release, or otherwise use
-physical page contents. Callers must serialize mutations; the current kernel is
-single-CPU with interrupts disabled. The NASM implementation has not yet been
-assembled, and the Python reference tests do not execute it.
+### Runtime boundary
+
+The registry initializes empty. There is no paging backend yet, no code verifies
+active PTEs or calls `page_access_register_verified`, and the startup path never
+calls `page_access_zero_owned`. Therefore no physical page is zeroed by this
+milestone. The zero routine becomes usable only after a real paging component
+verifies each PTE and registers the exact writable WB normal-RAM window. Changes
+to mappings must be coordinated with registry invalidation; SMP locking is not
+implemented.
+
+The Python reference tests model the ownership, mapping-window, generation,
+canonical-address, ambiguous-alias, and all-pages-preflight policies. They do
+not execute the NASM routines. The NASM source has not yet been assembled or
+linked, and no VM or physical boot has occurred.
 
 ---
 
@@ -179,18 +193,21 @@ Source additions for this milestone:
 - Milestone 17: fail-closed, page-aligned usable physical-memory range planning.
 - Milestone 18: bounded physical allocator metadata and range-granular owner
   tracking with metadata-only claims.
+- Milestone 19: owner-checked page release, partial-release splitting, and
+  adjacent free-range coalescing.
+- Milestone 20: allocator mutation generations, verified mapping-window registry,
+  and guarded owner-checked page zeroing.
 
 ## Validation performed in this workspace
 
-- `python3 tools/check_source.py` — passed for Milestone 15.
-- `make check` — passed for Milestone 15 (source checks, AML and UEFI memory-map
-  reference vectors, Python bytecode compilation, shell syntax checks, and
-  64-byte namespace plus 76-byte system-summary ABI layout checks).
-- `tools/test_aml_pkglen.py`, `tools/test_aml_walker.py`,
-  `tools/test_aml_namespace.py`, `tools/test_aml_system.py`, and
-  `tools/test_memory_map.py` — Python reference tests pass; they do not execute
-  NASM.
-- `git diff --check` — passed for Milestone 15.
+- `python3 tools/check_source.py` — passed for Milestone 20.
+- `make check` — passed for Milestone 20 (source checks, allocator and verified
+  page-access reference tests, AML and UEFI memory-map reference vectors,
+  Python bytecode compilation, shell syntax checks, and fixed ABI layout checks).
+- `tools/test_page_allocator.py` and `tools/test_page_access.py` — generation,
+  ownership, mapping invalidation, alias rejection, and all-or-nothing zeroing
+  reference tests pass. These tests do not execute NASM.
+- `git diff --check` — passed for Milestone 20.
 - The checks are source-structure checks only. They do not assemble or execute
   NASM source.
 
@@ -208,10 +225,11 @@ Source additions for this milestone:
 ## Important technical limitations
 
 - The kernel still executes under the firmware's existing paging context and
-  assumes accepted UEFI physical addresses remain directly accessible. ACPI
-  pointers are now checked against ACPI Reclaim/NVS memory descriptors, but
-  explicit virtual mappings are still required before the kernel installs its
-  own page tables. The memory-map buffer itself is trusted as bootloader-owned.
+  has no page-table manager. The new access registry only records mappings after
+  a trusted paging backend verifies them; no such backend exists yet. ACPI
+  pointers are checked against ACPI Reclaim/NVS memory descriptors, but the
+  kernel still relies on firmware bootstrap mappings for those reads. The
+  memory-map buffer itself is trusted as bootloader-owned.
 - ACPI support includes root-table discovery, bounded MADT topology extraction,
   selected read-only FADT metadata parsing, and bounded AML PkgLength,
   NameString, package-term, namespace, and DSDT/SSDT system-inventory helpers.
@@ -463,6 +481,41 @@ loader-produced memory-map buffer is trusted, and the kernel still relies on the
 firmware's current bootstrap identity mapping. NASM assembly and UEFI VM boot
 testing remain blocked by unavailable tooling.
 
+
+## Milestone 20 — verified physical access registry and guarded page zeroing
+
+**Source integrated:** yes
+**Python reference tests:** passed
+**Assembly source and ABI checks:** passed (`make check`)
+**Assembled:** not yet — NASM is unavailable
+**Boot-tested in a VM:** not yet — QEMU/OVMF are unavailable
+**Tested on target hardware:** not yet
+
+### Implemented in source
+
+1. Expanded allocator metadata with a monotonically increasing generation. Every
+   successful claim/release changes the generation; it cannot wrap.
+2. Added a bounded mapping registry for allocator-owned physical extents. It
+   requires the paging backend to verify actual PTE presence, write permission,
+   normal-RAM classification, and write-back cache policy before calling the
+   trusted registration function.
+3. Validates canonical 48-bit virtual ranges, page alignment, arithmetic,
+   owner-ledger containment, sorted virtual windows, and overlap rejection.
+4. Added guarded page zeroing through exactly one registered virtual window.
+   It rechecks current ownership, allocator generation, mapping flags, complete
+   range containment, and canonical virtual endpoints before writing.
+5. Every allocator mutation invalidates older mapping registrations. Ambiguous
+   physical aliases are rejected for zeroing. Missing page coverage fails
+   before the reference model mutates any backing page.
+6. Initializes the registry empty at startup and adds build, ABI, source, and
+   Python reference-test integration.
+
+No mapping is registered by current startup code and `page_access_zero_owned`
+is not called at boot. Thus the project still does not zero physical pages at
+runtime. A real page-table manager must verify PTEs and register mappings before
+this API can be used. These source checks do not assemble or execute NASM.
+
+---
 
 ## Milestone 19 — owner-checked physical page release and coalescing
 

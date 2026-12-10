@@ -17,6 +17,7 @@ default rel
 %include "include/aml_info.inc"
 %include "include/memory_info.inc"
 %include "include/page_allocator.inc"
+%include "include/page_access.inc"
 
 global kernel_entry
 extern __bss_start
@@ -34,6 +35,7 @@ extern aml_inventory_system_tables
 extern memory_map_inventory
 extern memory_map_plan_usable
 extern page_allocator_init
+extern page_access_init
 
 section .kernel_header progbits alloc noexec nowrite align=8
     dq KERNEL_IMAGE_MAGIC
@@ -139,6 +141,22 @@ kernel_entry:
     test eax, eax
     jz .page_allocator_unavailable
     lea rdi, [rel serial_page_allocator_ready]
+    call arch_serial_write
+    ; Initialize an empty verified-access registry tied to the allocator epoch.
+    ; No physical mapping is asserted here; zeroing remains unavailable until
+    ; a future paging backend verifies actual writable WB PTE translations.
+    lea rdi, [rel page_access_info_record]
+    lea rsi, [rel page_access_ranges]
+    mov edx, PAGE_ACCESS_MAX_MAPPINGS
+    lea rcx, [rel page_allocator_info_record]
+    call page_access_init
+    test eax, eax
+    jz .page_access_unavailable
+    lea rdi, [rel serial_page_access_ready]
+    call arch_serial_write
+    jmp .memory_map_done
+.page_access_unavailable:
+    lea rdi, [rel serial_page_access_unavailable]
     call arch_serial_write
     jmp .memory_map_done
 .page_allocator_unavailable:
@@ -579,6 +597,10 @@ serial_page_allocator_ready:
     db 'Project Assembly: physical page allocator metadata initialized', 13, 10, 0
 serial_page_allocator_unavailable:
     db 'Project Assembly: physical page allocator metadata unavailable', 13, 10, 0
+serial_page_access_ready:
+    db 'Project Assembly: verified page-access registry initialized; no mappings yet', 13, 10, 0
+serial_page_access_unavailable:
+    db 'Project Assembly: verified page-access registry unavailable', 13, 10, 0
 
 ; 8 rows per uppercase ASCII letter A-Z. Bit 7 is the leftmost pixel.
 font8x8:
@@ -652,6 +674,12 @@ page_allocator_free_ranges:
 align 16
 page_allocator_owners:
     resb PAGE_ALLOCATOR_MAX_OWNERS * PAGE_OWNER_RANGE_size
+align 16
+page_access_info_record:
+    resb PAGE_ACCESS_INFO_size
+align 16
+page_access_ranges:
+    resb PAGE_ACCESS_MAX_MAPPINGS * PAGE_ACCESS_RANGE_size
 align 16
 kernel_stack_bottom:
     resb 16384

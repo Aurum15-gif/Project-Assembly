@@ -1,0 +1,51 @@
+; Project Assembly verified physical-to-virtual access registry.
+; A mapping is trusted only when a future paging backend has checked every PTE
+; and calls page_access_register_verified. Allocator mutations invalidate all
+; registrations through PAGE_ALLOCATOR_INFO.generation.
+
+%define PAGE_ACCESS_MAX_MAPPINGS       256
+%define PAGE_ACCESS_PAGE_SHIFT         12
+%define PAGE_ACCESS_PAGE_SIZE          4096
+
+%define PAGE_ACCESS_FLAG_VALID         (1 << 0)
+
+%define PAGE_ACCESS_RANGE_VALID        (1 << 0)
+%define PAGE_ACCESS_RANGE_PRESENT      (1 << 1)
+%define PAGE_ACCESS_RANGE_WRITABLE     (1 << 2)
+%define PAGE_ACCESS_RANGE_NORMAL_RAM   (1 << 3)
+%define PAGE_ACCESS_RANGE_WRITE_BACK   (1 << 4)
+%define PAGE_ACCESS_RANGE_REQUIRED     0x1F
+
+%define PAGE_ACCESS_ERROR_NONE          0
+%define PAGE_ACCESS_ERROR_INPUT         1
+%define PAGE_ACCESS_ERROR_CAPACITY      2
+%define PAGE_ACCESS_ERROR_OVERFLOW      3
+%define PAGE_ACCESS_ERROR_NOT_OWNED     4
+%define PAGE_ACCESS_ERROR_OWNER_MISMATCH 5
+%define PAGE_ACCESS_ERROR_NOT_MAPPED    6
+%define PAGE_ACCESS_ERROR_LEDGER        7
+
+struc PAGE_ACCESS_RANGE
+    .virtual_base:  resq 1
+    .physical_base: resq 1
+    .page_count:    resq 1
+    .owner_id:      resd 1
+    .flags:         resd 1
+endstruc
+
+%if PAGE_ACCESS_RANGE_size != 32
+    %error "PAGE_ACCESS_RANGE must remain exactly 32 bytes"
+%endif
+
+struc PAGE_ACCESS_INFO
+    .flags:                 resd 1
+    .last_error:            resd 1
+    .mapping_count:         resd 1
+    .mapping_capacity:      resd 1
+    .mappings_pointer:      resq 1
+    .allocator_generation:  resq 1
+endstruc
+
+%if PAGE_ACCESS_INFO_size != 32
+    %error "PAGE_ACCESS_INFO must remain exactly 32 bytes"
+%endif

@@ -44,6 +44,7 @@ class Allocator:
     free: list[tuple[int, int]] = field(default_factory=list)  # base, pages
     owners: list[Owner] = field(default_factory=list)
     last_error: int = ERR_NONE
+    generation: int = 1
 
 
 def init_allocator(plan: Plan, free_capacity=MAX_FREE_RANGES,
@@ -118,7 +119,8 @@ def _consistent(state: Allocator) -> bool:
     return (free_sum == state.free_pages and owner_sum == state.owned_pages
             and state.free_pages + state.owned_pages == state.total_pages
             and len(state.free) <= state.free_capacity
-            and len(state.owners) <= state.owner_capacity)
+            and len(state.owners) <= state.owner_capacity
+            and 0 < state.generation <= U64_MAX)
 
 
 def claim(state: Allocator, base: int, pages: int, owner_id: int) -> bool:
@@ -137,6 +139,8 @@ def claim(state: Allocator, base: int, pages: int, owner_id: int) -> bool:
         return fail(ERR_OVERFLOW)
     if not _consistent(state):
         return fail(ERR_LEDGER)
+    if state.generation == U64_MAX:
+        return fail(ERR_OVERFLOW)
     if len(state.owners) >= state.owner_capacity:
         return fail(ERR_CAPACITY)
     if pages > state.free_pages:
@@ -174,6 +178,7 @@ def claim(state: Allocator, base: int, pages: int, owner_id: int) -> bool:
     state.owners.append(Owner(base, pages, owner_id))
     state.free_pages -= pages
     state.owned_pages += pages
+    state.generation += 1
     state.last_error = ERR_NONE
     assert _consistent(state)
     return True
@@ -197,6 +202,8 @@ def release(state: Allocator, base: int, pages: int, owner_id: int) -> bool:
         return fail(ERR_OVERFLOW)
     if not _consistent(state):
         return fail(ERR_LEDGER)
+    if state.generation == U64_MAX:
+        return fail(ERR_OVERFLOW)
     if pages > state.owned_pages:
         return fail(ERR_NOT_OWNED)
 
@@ -263,6 +270,7 @@ def release(state: Allocator, base: int, pages: int, owner_id: int) -> bool:
     state.owners = new_owners
     state.free_pages += pages
     state.owned_pages -= pages
+    state.generation += 1
     state.last_error = ERR_NONE
     assert _consistent(state)
     return True
@@ -272,10 +280,10 @@ def expect_release_failure_without_mutation(state: Allocator, base: int,
                                             pages: int, owner_id: int,
                                             expected_error: int) -> None:
     before = (list(state.free), list(state.owners), state.free_pages,
-              state.owned_pages, state.total_pages)
+              state.owned_pages, state.total_pages, state.generation)
     assert not release(state, base, pages, owner_id)
     after = (list(state.free), list(state.owners), state.free_pages,
-             state.owned_pages, state.total_pages)
+             state.owned_pages, state.total_pages, state.generation)
     assert before == after
     assert state.last_error == expected_error
 
@@ -284,10 +292,10 @@ def expect_failure_without_mutation(state: Allocator, base: int,
                                     pages: int, owner_id: int,
                                     expected_error: int) -> None:
     before = (list(state.free), list(state.owners), state.free_pages,
-              state.owned_pages, state.total_pages)
+              state.owned_pages, state.total_pages, state.generation)
     assert not claim(state, base, pages, owner_id)
     after = (list(state.free), list(state.owners), state.free_pages,
-             state.owned_pages, state.total_pages)
+             state.owned_pages, state.total_pages, state.generation)
     assert before == after
     assert state.last_error == expected_error
 
@@ -301,6 +309,7 @@ def main() -> None:
     assert state.free == [(0x100000, 10), (0x200000, 4)]
     assert state.total_pages == state.free_pages == 14
     assert state.owned_pages == 0 and state.owners == []
+    assert state.generation == 1
 
     # Left-edge trim, right-edge trim, and an interior split.
     assert claim(state, 0x100000, 2, 1)
@@ -316,6 +325,7 @@ def main() -> None:
         (0x104000, 2, 3), (0x200000, 4, 4),
     ]
     assert state.free_pages == 4 and state.owned_pages == 10
+    assert state.generation == 5  # one increment per successful claim
 
     # A repeated claim cannot alias an already-owned extent.
     expect_failure_without_mutation(state, 0x104000, 1, 9, ERR_NOT_FREE)
@@ -371,6 +381,7 @@ def main() -> None:
     assert state.free == [(0x100000, 10), (0x200000, 4)]
     assert state.free_pages == state.total_pages == 14
     assert state.owned_pages == 0 and state.owners == []
+    assert state.generation == 9  # four successful releases also invalidate mappings
     expect_release_failure_without_mutation(state, 0x100000, 1, 1, ERR_NOT_OWNED)
 
     # Partial release trims either edge or splits an owner record in the middle.
@@ -428,7 +439,15 @@ def main() -> None:
     corrupt_owner.owners[0] = Owner(0x800000, 0, 31)
     expect_release_failure_without_mutation(corrupt_owner, 0x800000, 1, 31, ERR_LEDGER)
 
-    print("Physical page allocator: bounded claims, owner-checked release, safe split/trim, coalescing, and transactional failure checks passed.")
+    # Generation is monotonic and cannot wrap into an old mapping epoch.
+    generation_full = init_allocator(Plan(True, [(0x900000, 4 * PAGE_SIZE)],
+                                          4 * PAGE_SIZE, 4))
+    assert generation_full is not None and claim(generation_full, 0x900000, 1, 51)
+    generation_full.generation = U64_MAX
+    expect_failure_without_mutation(generation_full, 0x901000, 1, 52, ERR_OVERFLOW)
+    expect_release_failure_without_mutation(generation_full, 0x900000, 1, 51, ERR_OVERFLOW)
+
+    print("Physical page allocator: bounded claims/releases, coalescing, generation invalidation, and transactional failure checks passed.")
 
 
 if __name__ == "__main__":

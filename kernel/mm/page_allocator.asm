@@ -215,6 +215,7 @@ page_allocator_init:
     cld
     rep stosq
     mov dword [rbx + PAGE_ALLOCATOR_INFO.last_error], PAGE_ALLOCATOR_ERROR_NONE
+    mov qword [rbx + PAGE_ALLOCATOR_INFO.generation], 1
     mov dword [rbx + PAGE_ALLOCATOR_INFO.flags], PAGE_ALLOCATOR_FLAG_VALID
     mov eax, 1
     jmp .init_return
@@ -285,6 +286,10 @@ page_allocator_claim:
     jc .claim_fail_no_info
     cmp dword [rbx + PAGE_ALLOCATOR_INFO.flags], PAGE_ALLOCATOR_FLAG_VALID
     jne .claim_fail_input
+    cmp qword [rbx + PAGE_ALLOCATOR_INFO.generation], 0
+    je .claim_fail_ledger
+    cmp qword [rbx + PAGE_ALLOCATOR_INFO.generation], -1
+    je .claim_fail_overflow
 
     test r12, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
     jnz .claim_fail_input
@@ -606,6 +611,7 @@ page_allocator_claim:
 
     sub [rbx + PAGE_ALLOCATOR_INFO.free_pages], r13
     add [rbx + PAGE_ALLOCATOR_INFO.owned_pages], r13
+    inc qword [rbx + PAGE_ALLOCATOR_INFO.generation]
     mov dword [rbx + PAGE_ALLOCATOR_INFO.last_error], PAGE_ALLOCATOR_ERROR_NONE
     mov eax, 1
     jmp .claim_return
@@ -706,6 +712,10 @@ page_allocator_release:
     jc .release_fail_no_info
     cmp dword [rbx + PAGE_ALLOCATOR_INFO.flags], PAGE_ALLOCATOR_FLAG_VALID
     jne .release_fail_input
+    cmp qword [rbx + PAGE_ALLOCATOR_INFO.generation], 0
+    je .release_fail_ledger
+    cmp qword [rbx + PAGE_ALLOCATOR_INFO.generation], -1
+    je .release_fail_overflow
 
     test r12, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
     jnz .release_fail_input
@@ -1228,6 +1238,7 @@ page_allocator_release:
 .release_counters:
     add [rbx + PAGE_ALLOCATOR_INFO.free_pages], r13
     sub [rbx + PAGE_ALLOCATOR_INFO.owned_pages], r13
+    inc qword [rbx + PAGE_ALLOCATOR_INFO.generation]
     mov dword [rbx + PAGE_ALLOCATOR_INFO.last_error], PAGE_ALLOCATOR_ERROR_NONE
     mov eax, 1
     jmp .release_return

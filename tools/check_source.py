@@ -21,6 +21,8 @@ MEMORY_MAP = (ROOT / "kernel/firmware/memory_map.asm").read_text()
 MEMORY_INFO = (ROOT / "include/memory_info.inc").read_text()
 PAGE_ALLOCATOR_INFO = (ROOT / "include/page_allocator.inc").read_text()
 PAGE_ALLOCATOR = (ROOT / "kernel/mm/page_allocator.asm").read_text()
+PAGE_ACCESS_INFO = (ROOT / "include/page_access.inc").read_text()
+PAGE_ACCESS = (ROOT / "kernel/mm/page_access.asm").read_text()
 PCI = (ROOT / "kernel/bus/pci.asm").read_text()
 MADT = (ROOT / "kernel/firmware/madt.asm").read_text()
 AML = (ROOT / "kernel/firmware/aml.asm").read_text()
@@ -409,7 +411,7 @@ for token in (
         raise AssertionError(f"Physical page allocator is missing: {token}")
 for token in (
     "%if PAGE_FREE_RANGE_size != 16", "%if PAGE_OWNER_RANGE_size != 24",
-    "%if PAGE_ALLOCATOR_INFO_size != 64",
+    "%if PAGE_ALLOCATOR_INFO_size != 72",
     "%define PAGE_ALLOCATOR_MAX_FREE_RANGES 1024",
     "%define PAGE_ALLOCATOR_MAX_OWNERS      256",
     "PAGE_ALLOCATOR_ERROR_INPUT", "PAGE_ALLOCATOR_ERROR_OVERFLOW",
@@ -459,11 +461,11 @@ if "tools/test_page_allocator.py" not in (ROOT / "Makefile").read_text().split("
 page_structs = {
     "PAGE_FREE_RANGE": (16, {"base": 0, "page_count": 8}),
     "PAGE_OWNER_RANGE": (24, {"base": 0, "page_count": 8, "owner_id": 16, "flags": 20}),
-    "PAGE_ALLOCATOR_INFO": (64, {
+    "PAGE_ALLOCATOR_INFO": (72, {
         "flags": 0, "last_error": 4, "free_range_count": 8,
         "free_range_capacity": 12, "owner_count": 16, "owner_capacity": 20,
         "total_pages": 24, "free_pages": 32, "owned_pages": 40,
-        "free_ranges_pointer": 48, "owners_pointer": 56,
+        "free_ranges_pointer": 48, "owners_pointer": 56, "generation": 64,
     }),
 }
 for struct_name, (expected_size, expected_fields) in page_structs.items():
@@ -479,7 +481,69 @@ for struct_name, (expected_size, expected_fields) in page_structs.items():
     if actual != expected_fields or offset != expected_size:
         raise AssertionError(f"Unexpected {struct_name} layout: size={offset}, fields={actual}")
 
-print("Physical page allocator: bounded metadata, owner-checked claims/releases, coalescing, and no physical page access or mapping.")
+print("Physical page allocator: bounded metadata, owner-checked claims/releases, coalescing, and mutation generations.")
+
+# Verified page-access windows are populated only by a future paging backend
+# after checking active PTEs. Allocator generations make old windows unusable
+# after any claim/release mutation; page zeroing uses only a contained window.
+for token in (
+    "GLOBAL page_access_init", "GLOBAL page_access_register_verified",
+    "GLOBAL page_access_zero_owned", "page_access_owner_contains",
+    "PAGE_ACCESS_RANGE_REQUIRED", "PAGE_ACCESS_INFO.allocator_generation",
+    "PAGE_ALLOCATOR_INFO.generation", "rep stosq", ".zero_fail_not_mapped",
+    ".reg_validate_loop", "page_access_is_canonical",
+):
+    if token not in PAGE_ACCESS:
+        raise AssertionError(f"Verified page-access layer is missing: {token}")
+for token in (
+    "%if PAGE_ACCESS_RANGE_size != 32", "%if PAGE_ACCESS_INFO_size != 32",
+    "%define PAGE_ACCESS_MAX_MAPPINGS       256",
+    "PAGE_ACCESS_RANGE_PRESENT", "PAGE_ACCESS_RANGE_WRITABLE",
+    "PAGE_ACCESS_RANGE_NORMAL_RAM", "PAGE_ACCESS_RANGE_WRITE_BACK",
+    "PAGE_ACCESS_ERROR_OWNER_MISMATCH", "PAGE_ACCESS_ERROR_NOT_MAPPED",
+):
+    if token not in PAGE_ACCESS_INFO:
+        raise AssertionError(f"Page-access ABI/flags are missing: {token}")
+if "kernel/mm/page_access.asm" not in BUILD or "kernel-page-access.o" not in BUILD:
+    raise AssertionError("Verified page-access module is not in the kernel build")
+if "extern page_access_init" not in KERNEL or "call page_access_init" not in KERNEL:
+    raise AssertionError("Kernel startup does not initialize the page-access registry")
+if KERNEL.index("call page_allocator_init") > KERNEL.index("call page_access_init"):
+    raise AssertionError("Access registry must initialize after the physical allocator")
+for token in (
+    "%include \"include/page_access.inc\"",
+    "page_access_info_record:", "resb PAGE_ACCESS_INFO_size",
+    "page_access_ranges:", "PAGE_ACCESS_MAX_MAPPINGS * PAGE_ACCESS_RANGE_size",
+    "serial_page_access_ready", "serial_page_access_unavailable",
+):
+    if token not in KERNEL:
+        raise AssertionError(f"Page-access startup/BSS integration is missing: {token}")
+access_code = "\n".join(line.split(";", 1)[0] for line in PAGE_ACCESS.splitlines())
+for forbidden in (r"\bmov\s+cr[0-4]", r"\binvlpg\b", r"\bwrmsr\b"):
+    if re.search(forbidden, access_code, re.IGNORECASE):
+        raise AssertionError(f"Page-access registry unexpectedly changes paging state: {forbidden}")
+access_structs = {
+    "PAGE_ACCESS_RANGE": (32, {"virtual_base": 0, "physical_base": 8, "page_count": 16, "owner_id": 24, "flags": 28}),
+    "PAGE_ACCESS_INFO": (32, {"flags": 0, "last_error": 4, "mapping_count": 8, "mapping_capacity": 12, "mappings_pointer": 16, "allocator_generation": 24}),
+}
+for struct_name, (expected_size, expected_fields) in access_structs.items():
+    match = re.search(rf"struc {struct_name}\n(.*?)endstruc", PAGE_ACCESS_INFO, re.S)
+    if not match:
+        raise AssertionError(f"{struct_name} structure is missing")
+    field_matches = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+1(?:\s*;.*)?$", match.group(1), re.M)
+    offset = 0
+    actual = {}
+    for field, width in field_matches:
+        actual[field] = offset
+        offset += {"d": 4, "q": 8}[width]
+    if actual != expected_fields or offset != expected_size:
+        raise AssertionError(f"Unexpected {struct_name} layout: size={offset}, fields={actual}")
+if "tools/test_page_access.py" not in (ROOT / "Makefile").read_text():
+    raise AssertionError("Page-access reference tests are not in make check")
+if "tools/test_page_access.py" not in (ROOT / "Makefile").read_text().split("py_compile", 1)[1]:
+    raise AssertionError("Page-access reference tests are not bytecode-compiled")
+
+print("Physical page access: owner-checked verified mapping registry, allocator-epoch invalidation, and guarded page zeroing.")
 
 print("Source structure checks passed.")
 print(f"Boot information protocol: version {macro('BOOTINFO_VERSION')}, {size} bytes")

@@ -21,13 +21,16 @@ record. It does not maintain one metadata byte or bit for every physical page.
 
 | Record | Size | Maximum | Purpose |
 |---|---:|---:|---|
-| `PAGE_ALLOCATOR_INFO` | 64 bytes | 1 | Counters, status, and metadata pointers |
+| `PAGE_ALLOCATOR_INFO` | 72 bytes | 1 | Counters, status, metadata pointers, and mutation generation |
 | `PAGE_FREE_RANGE` | 16 bytes | 1,024 | Base address and page count |
 | `PAGE_OWNER_RANGE` | 24 bytes | 256 | Base, page count, owner ID, and validity |
 
 The initial owner tags distinguish kernel pages, page-table pages, boot
 metadata, drivers, and generic callers. They are tags only, not pointers or
-process identifiers.
+process identifiers. The 64-bit generation starts at 1 and increments after
+every successful claim or release. It never wraps: mutations fail with an
+overflow error at `UINT64_MAX`. The generation allows the physical-access
+registry to reject mappings that may have become stale after ownership changed.
 
 ## Initialization
 
@@ -52,7 +55,7 @@ entire extent must fit inside one current free range. The routine validates
 free/owned counters and current table records before changing metadata.
 
 A successful claim removes pages from the free table and appends an owner
-record. The matching free range is removed, trimmed at either edge, or split
+record, then increments the allocator generation. The matching free range is removed, trimmed at either edge, or split
 for an interior claim. An interior split checks free-table capacity before
 mutating either table. Owner-ledger exhaustion, free-table exhaustion,
 non-free pages, malformed metadata, and arithmetic overflow leave the free and
@@ -77,7 +80,8 @@ interior release into the two remaining owned extents. An interior split
 requires one spare owner slot. The returned pages are inserted into the sorted
 free-range list. The insertion coalesces with the previous range, the next
 range, or both; a disjoint insertion requires one spare free-range slot.
-Adjacent free records are never intentionally left unmerged.
+Adjacent free records are never intentionally left unmerged. A successful
+release also increments the allocator generation.
 
 Before mutation, release validates the aggregate page counters, every free
 record, every owner record, owner-owner overlap, owner-free overlap, and the
@@ -94,7 +98,7 @@ substitute for a future SMP lock.
 
 ## Safety boundary
 
-These operations modify only kernel-owned BSS metadata. They do not:
+Claim and release modify only kernel-owned BSS metadata. They do not:
 
 - Read from or write to the physical pages represented by a claim.
 - Zero page contents or initialize page-table contents.
@@ -105,10 +109,7 @@ These operations modify only kernel-owned BSS metadata. They do not:
   non-conventional firmware ranges.
 - Enable interrupts, start additional processors, or provide synchronization.
 
-Consequently, `page_allocator_claim` is an ownership/accounting operation only.
-A later milestone must define the physical-to-virtual access policy, safe page
-zeroing, locking, release semantics, and the bootstrap mapping model before
-claimed pages are used as memory.
+Consequently, `page_allocator_claim` and `page_allocator_release` are ownership/accounting operations only. `docs/PAGE_ACCESS.md` defines the generation-bound verified mapping contract and guarded zero routine. No current boot path supplies verified mappings, so the zero routine remains unavailable at runtime until a paging backend is implemented. Locking/SMP synchronization and the firmware bootstrap mapping model remain future work.
 
 ## Validation
 

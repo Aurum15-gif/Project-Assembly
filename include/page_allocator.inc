@@ -61,8 +61,9 @@ struc PAGE_ALLOCATOR_INFO
     .owned_pages:            resq 1
     .free_ranges_pointer:   resq 1
     .owners_pointer:        resq 1
+    .generation:            resq 1   ; increments after every successful claim/release
 endstruc
 
-%if PAGE_ALLOCATOR_INFO_size != 64
+%if PAGE_ALLOCATOR_INFO_size != 72
     %error "PAGE_ALLOCATOR_INFO layout changed without ABI review"
 %endif
