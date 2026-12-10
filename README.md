@@ -73,3 +73,5 @@ The `KERNEL.BIN` format is a temporary flat, position-independent bootstrap imag
 ## Safety
 
 Do not use this build on a computer containing important data without first testing it in a virtual machine and using a separate, disposable USB device. The current code has not been validated on physical hardware. Secure Boot must be disabled for this unsigned custom EFI application.
+
+Boot-continuity mapping policy and activation limitations are documented in `docs/BOOT_CONTINUITY_MAP.md`. Startup generates a read-only plan; it does not install it or switch CR3.

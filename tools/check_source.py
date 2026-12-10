@@ -35,6 +35,9 @@ PAGING_COMMIT = (ROOT / "kernel/mm/paging_commit.asm").read_text()
 PAGING_FULL_COMMIT = (ROOT / "kernel/mm/paging_commit_full.asm").read_text()
 PAGING_SPACE = (ROOT / "kernel/mm/paging_space.asm").read_text()
 PAGING_UNMAP = (ROOT / "kernel/mm/paging_unmap.asm").read_text()
+BOOT_MAP_INFO = (ROOT / "include/boot_map.inc").read_text()
+BOOT_MAP = (ROOT / "kernel/mm/boot_map.asm").read_text()
+LINKER = (ROOT / "kernel/linker.ld").read_text()
 PCI = (ROOT / "kernel/bus/pci.asm").read_text()
 MADT = (ROOT / "kernel/firmware/madt.asm").read_text()
 AML = (ROOT / "kernel/firmware/aml.asm").read_text()
@@ -97,8 +100,14 @@ if "section .kernel_header" not in KERNEL:
     raise AssertionError("Kernel image header is not emitted")
 if "dq __kernel_memory_size" not in KERNEL:
     raise AssertionError("Kernel image header does not declare its in-memory footprint")
-if "__kernel_memory_size = __bss_end - __image_start" not in (ROOT / "kernel/linker.ld").read_text():
+if "__kernel_memory_size = __kernel_memory_end - __image_start" not in LINKER:
     raise AssertionError("Linker script does not calculate the complete kernel footprint")
+for token in (".kernel_header ALIGN(4096)", ".text ALIGN(4096)", ".rodata ALIGN(4096)",
+              ".data ALIGN(4096)", ".bss ALIGN(4096) (NOLOAD)",
+              "__kernel_header_start", "__kernel_text_start", "__kernel_rodata_start",
+              "__kernel_data_start", "__kernel_memory_end"):
+    if token not in LINKER:
+        raise AssertionError(f"Page-separated kernel layout is missing {token}")
 if "rep stosb" not in KERNEL or "__bss_start" not in KERNEL or "__bss_end" not in KERNEL:
     raise AssertionError("Kernel BSS is not explicitly initialized")
 if "js .fail_gop" not in BOOT or ".no_gop:" in BOOT:
@@ -1481,3 +1490,99 @@ if not (KERNEL.index("call direct_map_plan_build") < KERNEL.index("call cache_po
 if "call direct_map_install" in KERNEL or "call paging_commit_map_4k_full" in KERNEL:
     raise AssertionError("Cache-policy verification must not activate direct-map installation during startup")
 print("Cache policy: read-only PAT/MTRR snapshot, CR0 normal-cache gate, MTRR/PAT type validation, effective-WB interval checks, and direct-map proof marker; no cache-state or page-table writes.")
+
+# Boot-continuity mapping plan preserves kernel execution resources in a future
+# address space. Startup builds only a PLAN_ONLY record; no root installation
+# or CR3 transition occurs until a complete target space is assembled/tested.
+boot_map_structs = {
+    "BOOT_MAP_RANGE": (24, {
+        "base": 0, "length": 8, "map_flags": 16, "owner_id": 20,
+    }),
+    "BOOT_MAP_PLAN_INFO": (88, {
+        "flags": 0, "last_error": 4, "range_count": 8, "range_capacity": 12,
+        "level_count": 16, "reserved": 20, "ranges_pointer": 24,
+        "total_pages": 32, "total_bytes": 40, "table_pages": 48,
+        "kernel_pages": 56, "loader_pages": 64, "acpi_pages": 72,
+        "framebuffer_pages": 80,
+    }),
+    "BOOT_MAP_INSTALL_INFO": (72, {
+        "flags": 0, "last_error": 4, "root_physical": 8,
+        "expected_pages": 16, "committed_pages": 24, "committed_bytes": 32,
+        "estimated_table_pages": 40, "failed_physical": 48,
+        "current_range": 56, "reserved": 60, "allocator_generation": 64,
+    }),
+    "BOOT_MAP_CONTEXT": (120, {
+        "boot_info": 0, "memory_map_info": 8, "cache_policy_info": 16,
+        "target_paging_info": 24, "direct_map_install_info": 32,
+        "edit_context": 40, "commit_context": 48, "table_alloc_context": 56,
+        "page_allocator_info": 64, "plan_info": 72, "install_info": 80,
+        "install_lock": 88, "ranges_pointer": 96, "ranges_capacity": 104,
+        "flags": 108, "reserved": 112,
+    }),
+}
+for struct_name, (expected_size, expected_fields) in boot_map_structs.items():
+    match = re.search(rf"struc {struct_name}\n(.*?)endstruc", BOOT_MAP_INFO, re.S)
+    if not match:
+        raise AssertionError(f"Missing boot-map structure {struct_name}")
+    actual = {}
+    offset = 0
+    for field, width, count in re.findall(r"^\s+\.(\w+):\s+res([bwdq])\s+(\d+)(?:\s*;.*)?$", match.group(1), re.M):
+        actual[field] = offset
+        offset += {"b": 1, "w": 2, "d": 4, "q": 8}[width] * int(count)
+    if actual != expected_fields or offset != expected_size:
+        raise AssertionError(f"Unexpected {struct_name} layout: size={offset}, fields={actual}")
+if "%if BOOT_MAP_PLAN_INFO_size != 88" not in BOOT_MAP_INFO:
+    raise AssertionError("Boot-map plan info must include all eight qword counters")
+for token in (
+    "GLOBAL boot_map_descriptor_find", "GLOBAL boot_map_target_validate",
+    "GLOBAL boot_map_plan_build", "GLOBAL boot_map_install",
+    "BOOT_MAP_FLAG_PLAN_ONLY", "PAGING_MAP_FLAG_NX",
+    "EFI_ACPI_RECLAIM_MEMORY", "EFI_ACPI_MEMORY_NVS",
+    "EFI_MEMORY_MAPPED_IO", "CACHE_TYPE_UC", "MEMORY_MAP_DESCRIPTOR_MIN",
+    "MEMORY_MAP_DESCRIPTOR_MAX", "BI_MEMORY_DESCRIPTOR_SIZE",
+    "BI_MEMORY_DESCRIPTOR_VERSION", "__kernel_header_start",
+    "__kernel_text_start", "__kernel_rodata_start", "__kernel_data_start",
+    "__kernel_memory_end", "boot_map_normalize_ranges", "boot_map_estimate_tables",
+    "paging_plan_map_4k", "paging_commit_map_full", "paging_walk_virtual",
+):
+    if token not in BOOT_MAP:
+        raise AssertionError(f"Boot-continuity mapping source is missing {token}")
+for token in (".kernel_header ALIGN(4096)", ".text ALIGN(4096)",
+              ".rodata ALIGN(4096)", ".data ALIGN(4096)",
+              ".bss ALIGN(4096) (NOLOAD)",
+              "__kernel_memory_size = __kernel_memory_end - __image_start;"):
+    if token not in LINKER:
+        raise AssertionError(f"Kernel section protection layout is missing {token}")
+if "kernel/mm/boot_map.asm" not in BUILD or "kernel-boot-map.o" not in BUILD:
+    raise AssertionError("Boot-continuity module is not assembled and linked")
+if '"$BUILD/obj/kernel-boot-map.o"' not in BUILD.split("ld.lld", 1)[1]:
+    raise AssertionError("Boot-continuity module is not linked into the kernel")
+if "tools/test_boot_map.py" not in MAKEFILE or "tools/test_boot_map.py" not in MAKEFILE.split("py_compile", 1)[1]:
+    raise AssertionError("Boot-continuity reference tests are not in make check/py_compile")
+for token in (
+    '%include "include/boot_map.inc"', "extern boot_map_plan_build",
+    "call boot_map_plan_build", "boot_map_plan_info_record:",
+    "boot_map_context_record:", "boot_map_ranges:",
+    "serial_boot_map_planned", "not installed",
+):
+    if token not in KERNEL:
+        raise AssertionError(f"Boot-continuity startup planning is missing {token}")
+if "call boot_map_install" in KERNEL:
+    raise AssertionError("Boot-continuity installer must remain disconnected until target-root preparation is complete")
+if not (KERNEL.index("call direct_map_validate_cache") < KERNEL.index("call boot_map_plan_build") < KERNEL.index("call page_allocator_init")):
+    raise AssertionError("Boot-continuity plan must follow memory/cache discovery and precede allocator startup")
+boot_map_code = "\n".join(line.split(";", 1)[0] for line in BOOT_MAP.splitlines())
+for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b", r"\binvpcid\b"):
+    if re.search(forbidden, boot_map_code, re.IGNORECASE):
+        raise AssertionError(f"Boot-continuity subsystem must not alter active CPU/TLB state: {forbidden}")
+for token in (
+    "cmp eax, [r13 + MEMORY_MAP_INFO.descriptor_count]",
+    "cmp rax, MEMORY_MAP_DESCRIPTOR_MIN", "cmp rax, MEMORY_MAP_DESCRIPTOR_MAX",
+    "cmp rcx, MEMORY_MAP_BUFFER_CAPACITY", "mov ecx, PAGING_MAP_FLAG_NX",
+    "BOOT_MAP_OWNER_KERNEL_TEXT", "BOOT_MAP_OWNER_KERNEL_RODATA",
+    "BOOT_MAP_OWNER_KERNEL_DATA", "BOOT_MAP_OWNER_FRAMEBUFFER",
+    "mov rbp, [rsp + 32]", "mov dword [rbp + BOOT_MAP_PLAN_INFO.flags], (BOOT_MAP_FLAG_VALID | BOOT_MAP_FLAG_PLAN_ONLY)",
+):
+    if token not in BOOT_MAP:
+        raise AssertionError(f"Boot-map validation/permission invariant is missing: {token}")
+print("Boot continuity: page-separated W^X kernel sections, read-only boot metadata/ACPI, UC framebuffer, bounded descriptor ABI checks, and PLAN_ONLY startup; no target-root install or CR3/TLB change.")

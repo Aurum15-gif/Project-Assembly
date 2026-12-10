@@ -1,5 +1,61 @@
 # Implementation Status
 
+## Current milestone — boot-continuity mapping plan (Milestone 32)
+
+**Source integrated into build:** yes
+**Startup plan-only integration:** yes
+**Python reference tests:** passing (`make check`)
+**Source/ABI/linker checks:** passing (`make check`)
+**Assembled and linked:** not yet — NASM is unavailable
+**Boot-tested in a VM:** not yet — QEMU/OVMF are unavailable
+**Tested on target hardware:** not yet
+
+### Implemented in source
+
+1. Added a bounded boot-continuity mapping ABI and `boot_map_plan_build`. It
+   plans identity mappings for the page-separated kernel header/text/rodata/
+   data+BSS sections, boot info, the preserved UEFI memory-map buffer, ACPI
+   Reclaim/NVS descriptors, and the GOP framebuffer.
+2. Kernel section permissions follow W^X: header and rodata are read-only/NX,
+   text is read-only/executable, and data+BSS are writable/NX. Boot info and
+   the memory-map buffer become read-only/NX after early discovery. ACPI is
+   read-only/NX; the framebuffer is writable/NX using PAT index 3 only when it
+   is proven UC. Normal RAM uses PAT index zero only after effective WB proof.
+3. The planner validates boot-info ABI and raw UEFI memory-map descriptor
+   version, stride, byte-count divisibility, buffer capacity, descriptor count,
+   memory inventory completeness, cache policy, paging mode, canonical/physical
+   bounds, and metadata non-aliasing before clearing its output records.
+4. Range normalization sorts, merges only matching owner/permission ranges,
+   preserves physical holes, and rejects conflicting overlaps. It records page,
+   byte, owner-class, and intermediate-table totals for both four- and
+   five-level paging.
+5. Corrected `BOOT_MAP_PLAN_INFO` to 88 bytes to include the framebuffer-page
+   counter, and corrected the early invalid-context return to avoid touching
+   stack locals before the function prologue. The source checks lock down both
+   the ABI offsets and that early-return path.
+6. Added `boot_map_install`, which can augment a previously built direct-map
+   root with the identity ranges, but startup deliberately does not call it.
+   It requires an exclusive inactive root, revalidates table ownership and
+   aliases, uses the full paging commit backend, independently walks every
+   mapping, and permanently marks partial roots failed.
+
+### Runtime boundary
+
+Startup currently calls only `boot_map_plan_build`, producing a `VALID |
+PLAN_ONLY` record. It does not call `boot_map_install`, does not create a
+complete replacement root, and does not switch CR3. The direct-map RAM root and
+boot-continuity plan remain separate prerequisites that a later integration
+stage must combine. Active firmware page tables, CR0/CR3/CR4/EFER, PAT/MTRRs,
+and TLB state are unchanged. Guarded page zeroing remains unavailable until
+verified writable direct-map aliases are installed and tested.
+
+`tools/test_boot_map.py` and `tools/check_source.py` use reference models and
+source/ABI inspection; they do not execute NASM. NASM is unavailable, so no
+assembly or link validation has been performed. QEMU/OVMF and physical-hardware
+boot tests remain outstanding. Do not use this source on the target PC yet.
+
+---
+
 ## Current milestone — effective PAT/MTRR cache-policy verification (Milestone 29)
 
 **Source integrated into build:** yes

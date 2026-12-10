@@ -21,6 +21,7 @@ default rel
 %include "include/paging.inc"
 %include "include/direct_map.inc"
 %include "include/cache_policy.inc"
+%include "include/boot_map.inc"
 
 global kernel_entry
 extern __bss_start
@@ -40,6 +41,7 @@ extern memory_map_plan_usable
 extern direct_map_plan_build
 extern direct_map_validate_cache
 extern cache_policy_capture
+extern boot_map_plan_build
 extern page_allocator_init
 extern page_access_init
 extern paging_capture_context
@@ -219,6 +221,35 @@ kernel_entry:
     jnz .direct_map_cache_unavailable
     lea rdi, [rel serial_direct_map_cache_verified]
     call arch_serial_write
+
+    ; Construct a page-granular identity plan for everything required to keep
+    ; executing after a future CR3 transition: W^X kernel sections, boot-info,
+    ; the saved UEFI map, ACPI RAM, and a UC framebuffer mapping. This is still
+    ; a plan only: no inactive root is yet created or installed here.
+    mov [rel boot_map_context_record + BOOT_MAP_CONTEXT.boot_info], r12
+    lea rax, [rel memory_map_info_record]
+    mov [rel boot_map_context_record + BOOT_MAP_CONTEXT.memory_map_info], rax
+    lea rax, [rel cache_policy_info_record]
+    mov [rel boot_map_context_record + BOOT_MAP_CONTEXT.cache_policy_info], rax
+    lea rax, [rel paging_info_record]
+    mov [rel boot_map_context_record + BOOT_MAP_CONTEXT.target_paging_info], rax
+    lea rax, [rel boot_map_plan_info_record]
+    mov [rel boot_map_context_record + BOOT_MAP_CONTEXT.plan_info], rax
+    lea rax, [rel boot_map_ranges]
+    mov [rel boot_map_context_record + BOOT_MAP_CONTEXT.ranges_pointer], rax
+    mov dword [rel boot_map_context_record + BOOT_MAP_CONTEXT.ranges_capacity], BOOT_MAP_MAX_RANGES
+    mov dword [rel boot_map_context_record + BOOT_MAP_CONTEXT.flags], BOOT_MAP_CONTEXT_VALID
+    lea rdi, [rel boot_map_context_record]
+    call boot_map_plan_build
+    test eax, eax
+    jnz .boot_map_plan_unavailable
+    lea rdi, [rel serial_boot_map_planned]
+    call arch_serial_write
+    jmp .boot_map_plan_done
+.boot_map_plan_unavailable:
+    lea rdi, [rel serial_boot_map_unavailable]
+    call arch_serial_write
+.boot_map_plan_done:
     jmp .direct_map_done
 .direct_map_cache_unavailable:
     lea rdi, [rel serial_direct_map_cache_unavailable]
@@ -701,6 +732,10 @@ serial_direct_map_cache_verified:
     db 'Project Assembly: direct-map effective WB policy verified; mapping not installed', 13, 10, 0
 serial_direct_map_cache_unavailable:
     db 'Project Assembly: direct-map cache policy unavailable; mapping remains disabled', 13, 10, 0
+serial_boot_map_planned:
+    db 'Project Assembly: kernel/boot/ACPI/framebuffer identity-map plan complete; not installed', 13, 10, 0
+serial_boot_map_unavailable:
+    db 'Project Assembly: boot-continuity identity-map plan unavailable', 13, 10, 0
 serial_page_allocator_ready:
     db 'Project Assembly: physical page allocator metadata initialized', 13, 10, 0
 serial_page_allocator_unavailable:
@@ -817,6 +852,21 @@ page_access_info_record:
 align 16
 page_access_ranges:
     resb PAGE_ACCESS_MAX_MAPPINGS * PAGE_ACCESS_RANGE_size
+align 16
+boot_map_plan_info_record:
+    resb BOOT_MAP_PLAN_INFO_size
+align 16
+boot_map_install_info_record:
+    resb BOOT_MAP_INSTALL_INFO_size
+align 16
+boot_map_context_record:
+    resb BOOT_MAP_CONTEXT_size
+align 16
+boot_map_ranges:
+    resb BOOT_MAP_MAX_RANGES * BOOT_MAP_RANGE_size
+align 16
+boot_map_install_lock:
+    resq 1
 align 16
 kernel_stack_bottom:
     resb 16384

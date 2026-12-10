@@ -675,6 +675,16 @@ paging_plan_map_4k:
     ; Cache-control, global, PAT, and software bits are never caller-selectable.
     test r14d, ~PAGING_MAP_FLAG_MASK
     jnz .plan_input_error
+    ; This first cache-control extension intentionally exposes only PAT index
+    ; zero (PWT=PCD=0, WB) and index three (PWT=PCD=1, UC when PAT[3]=UC).
+    ; Partial PWT/PCD combinations and the PAT bit remain unavailable.
+    mov eax, r14d
+    and eax, PAGING_MAP_FLAG_CACHE_MASK
+    cmp eax, 0
+    je .plan_cache_flags_valid
+    cmp eax, PAGING_MAP_FLAG_CACHE_MASK
+    jne .plan_input_error
+.plan_cache_flags_valid:
     test r14d, PAGING_MAP_FLAG_LARGE_2M
     jz .plan_4k_alignment
     mov dword [rsp + 88], 2
@@ -819,6 +829,14 @@ paging_plan_map_4k:
     jz .plan_leaf_no_user
     or rax, 4
 .plan_leaf_no_user:
+    test r14d, PAGING_MAP_FLAG_PWT
+    jz .plan_leaf_no_pwt
+    or rax, (1 << 3)
+.plan_leaf_no_pwt:
+    test r14d, PAGING_MAP_FLAG_PCD
+    jz .plan_leaf_no_pcd
+    or rax, (1 << 4)
+.plan_leaf_no_pcd:
     test r14d, PAGING_MAP_FLAG_NX
     jz .plan_leaf_done
     bts rax, 63

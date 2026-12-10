@@ -74,7 +74,10 @@ endstruc
 %define PAGING_MAP_FLAG_USER        (1 << 1)
 %define PAGING_MAP_FLAG_NX          (1 << 2)
 %define PAGING_MAP_FLAG_LARGE_2M    (1 << 3) ; request a 2-MiB PDE leaf
-%define PAGING_MAP_FLAG_MASK        0xF
+%define PAGING_MAP_FLAG_PWT         (1 << 4) ; PAT index bit 0
+%define PAGING_MAP_FLAG_PCD         (1 << 5) ; PAT index bit 1
+%define PAGING_MAP_FLAG_CACHE_MASK  (PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD)
+%define PAGING_MAP_FLAG_MASK        0x3F
 
 %define PAGING_EDIT_CONTEXT_VALID   (1 << 0)
 
