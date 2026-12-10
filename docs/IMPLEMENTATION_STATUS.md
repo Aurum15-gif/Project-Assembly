@@ -1,6 +1,40 @@
 # Implementation Status
 
-## Current milestone — boot-continuity mapping plan (Milestone 32)
+## Current milestone — boot-map installer callback-state preservation (Milestone 33)
+
+**Source integrated into build:** yes (existing boot-map installer)
+**Python reference tests:** passing (`make check`)
+**Source/ABI/linker checks:** passing (`make check`)
+**Assembled and linked:** not yet — NASM is unavailable
+**Boot-tested in a VM:** not yet — QEMU/OVMF are unavailable
+**Tested on target hardware:** not yet
+
+### Implemented in source
+
+1. Fixed an early-failure state-corruption path in `boot_map_install`. Once
+   `PAGING_EDIT_CONTEXT` passes its structural checks, the installer now saves
+   the caller's target validator, cookie, and owner before validating later
+   callback contexts, allocator capacity, interrupt state, or acquiring the
+   install lock.
+2. The common epilogue can therefore restore the original callback policy on
+   every later validation or installation return, including failures before
+   lock acquisition. The previous ordering could restore zero-initialized
+   locals and erase the caller's policy.
+3. Added a source-order regression test proving all three caller-policy fields
+   are saved before later validation and lock acquisition.
+
+### Runtime boundary
+
+This is a correctness fix to the opt-in inactive-root installer. Startup still
+calls only `boot_map_plan_build`; it does not invoke `boot_map_install`, create
+or activate a replacement root, or change CR3/TLB state. The regression test
+checks source ordering and does not execute NASM. `make check` passes. Assembly,
+linking, QEMU/OVMF boot, and physical-hardware validation remain outstanding.
+Do not use this source on the target PC yet.
+
+---
+
+## Previous milestone — boot-continuity mapping plan (Milestone 32)
 
 **Source integrated into build:** yes
 **Startup plan-only integration:** yes

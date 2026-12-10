@@ -1646,6 +1646,16 @@ boot_map_install:
     je .install_context
     mov [rsp + BMINST_EDIT_CONTEXT], rax
 
+    ; Save caller policy immediately after accepting the edit context. Every
+    ; subsequent validation path may return through the common restoration
+    ; epilogue, so the saved values must exist before any such failure branch.
+    mov rcx, [rax + PAGING_EDIT_CONTEXT.target_validator]
+    mov [rsp + BMINST_SAVED_VALIDATOR], rcx
+    mov rcx, [rax + PAGING_EDIT_CONTEXT.target_cookie]
+    mov [rsp + BMINST_SAVED_COOKIE], rcx
+    mov ecx, [rax + PAGING_EDIT_CONTEXT.target_owner_id]
+    mov [rsp + BMINST_SAVED_OWNER], ecx
+
     mov rdx, [rbx + BOOT_MAP_CONTEXT.commit_context]
     test rdx, rdx
     jz .install_context
@@ -1715,14 +1725,7 @@ boot_map_install:
     jne .install_locked
     mov qword [rsp + BMINST_LOCK_HELD], 1
 
-    ; Save caller policy before temporarily binding each plan range as target.
-    mov rax, [rsp + BMINST_EDIT_CONTEXT]
-    mov rcx, [rax + PAGING_EDIT_CONTEXT.target_validator]
-    mov [rsp + BMINST_SAVED_VALIDATOR], rcx
-    mov rcx, [rax + PAGING_EDIT_CONTEXT.target_cookie]
-    mov [rsp + BMINST_SAVED_COOKIE], rcx
-    mov ecx, [rax + PAGING_EDIT_CONTEXT.target_owner_id]
-    mov [rsp + BMINST_SAVED_OWNER], ecx
+    ; Caller policy is already saved; range-specific policy is temporary.
 
     mov rax, [rbp + BOOT_MAP_PLAN_INFO.total_pages]
     mov [r13 + BOOT_MAP_INSTALL_INFO.expected_pages], rax

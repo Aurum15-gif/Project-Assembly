@@ -6,6 +6,7 @@ NASM planner/installer or prove that any page-table mapping is installed.
 """
 from dataclasses import dataclass
 import unittest
+from pathlib import Path
 
 PAGE = 0x1000
 EFI_LOADER_DATA = 2
@@ -225,6 +226,25 @@ def build_plan(*, sections, descriptors, boot_info, memory_map, acpi_ranges,
         "levels": levels,
         "plan_only": True,
     }
+
+
+class BootMapInstallerSourceTests(unittest.TestCase):
+    def test_caller_policy_is_saved_before_later_validation_can_fail(self):
+        source = (Path(__file__).resolve().parents[1] / "kernel/mm/boot_map.asm").read_text()
+        installer = source.split("boot_map_install:", 1)[1]
+        save_context = installer.index("mov [rsp + BMINST_EDIT_CONTEXT], rax")
+        save_validator = installer.index("mov [rsp + BMINST_SAVED_VALIDATOR], rcx")
+        save_cookie = installer.index("mov [rsp + BMINST_SAVED_COOKIE], rcx")
+        save_owner = installer.index("mov [rsp + BMINST_SAVED_OWNER], ecx")
+        validate_commit = installer.index("mov rdx, [rbx + BOOT_MAP_CONTEXT.commit_context]")
+        validate_allocator = installer.index("mov rax, [rbx + BOOT_MAP_CONTEXT.table_alloc_context]")
+        acquire_lock = installer.index("lock cmpxchg qword [r12], rdx")
+        self.assertLess(save_context, save_validator)
+        self.assertLess(save_validator, save_cookie)
+        self.assertLess(save_cookie, save_owner)
+        self.assertLess(save_owner, validate_commit)
+        self.assertLess(save_owner, validate_allocator)
+        self.assertLess(save_owner, acquire_lock)
 
 
 class BootMapTests(unittest.TestCase):
