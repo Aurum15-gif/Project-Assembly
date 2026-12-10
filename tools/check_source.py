@@ -28,6 +28,7 @@ PAGING = (ROOT / "kernel/mm/paging.asm").read_text()
 PAGING_COMMIT = (ROOT / "kernel/mm/paging_commit.asm").read_text()
 PAGING_FULL_COMMIT = (ROOT / "kernel/mm/paging_commit_full.asm").read_text()
 PAGING_SPACE = (ROOT / "kernel/mm/paging_space.asm").read_text()
+PAGING_UNMAP = (ROOT / "kernel/mm/paging_unmap.asm").read_text()
 PCI = (ROOT / "kernel/bus/pci.asm").read_text()
 MADT = (ROOT / "kernel/firmware/madt.asm").read_text()
 AML = (ROOT / "kernel/firmware/aml.asm").read_text()
@@ -1165,3 +1166,72 @@ if not re.search(r"\.locked:\s+mov eax, PAGING_SPACE_ERROR_LOCKED\s+jmp \.done",
 print("Address spaces: verified mapping ledger, post-unmap cleanup, generation-bound sealing, PCID-0 flush requirement; no active root/TLB changes.")
 
 print("Source structure checks passed.")
+
+
+# Actual one-page unmapping is restricted to a never-activated inactive root.
+# It clears one verified 4-KiB leaf, prunes only provably empty tables, and
+# splits the verified mapping ledger while retaining the data page's ownership.
+for token in (
+    "GLOBAL paging_space_unmap_page", "PAGING_SPACE_UNMAP_CONTEXT_size",
+    "PAGING_SPACE_UNMAP_CONTEXT_VALID", "paging_space_validate_pair",
+    "paging_space_validate_ledger", "paging_space_check_active_snapshot",
+    "paging_space_checked_table_resolver", "paging_unmap_verify_writable_alias",
+    "PAGING_SPACE_FLAG_EVER_ACTIVATED", "PAGING_SPACE_FLAG_SEALED",
+    "PAGING_SPACE_ERROR_UNMAP_ALIAS", "PAGING_SPACE_ERROR_UNMAP_TABLE",
+    "PAGING_SPACE_ERROR_UNMAP_POLICY", "PAGE_OWNER_PAGE_TABLE",
+    "PATH_PRUNE", "mfence", "PAGING_SPACE_MAPPING.page_count",
+    "PAGING_SPACE_UNMAP_CONTEXT.reclaimed_count",
+    "PAGING_SPACE_UNMAP_CONTEXT.leaked_count", "release_table_page",
+):
+    if token not in PAGING_UNMAP:
+        raise AssertionError(f"Address-space unmap backend is missing: {token}")
+
+unmap_struct = re.search(r"struc PAGING_SPACE_UNMAP_CONTEXT\n(.*?)endstruc", PAGING_INFO, re.S)
+if not unmap_struct:
+    raise AssertionError("PAGING_SPACE_UNMAP_CONTEXT ABI is missing")
+unmap_fields = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+1(?:\s*;.*)?$", unmap_struct.group(1), re.M)
+unmap_offsets = {}
+unmap_size = 0
+for field, width in unmap_fields:
+    unmap_offsets[field] = unmap_size
+    unmap_size += {"d": 4, "q": 8}[width]
+expected_unmap_offsets = {"space_context": 0, "writable_alias_resolver": 8,
+                          "writable_cookie": 16, "release_table_page": 24,
+                          "release_cookie": 32, "reclaimed_count": 40,
+                          "leaked_count": 44, "flags": 48, "reserved": 52}
+if unmap_size != 56 or unmap_offsets != expected_unmap_offsets:
+    raise AssertionError(f"Unexpected PAGING_SPACE_UNMAP_CONTEXT layout: {unmap_size}, {unmap_offsets}")
+
+unmap_code = "\n".join(line.split(";", 1)[0] for line in PAGING_UNMAP.splitlines())
+for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b",
+                  r"\binvlpg\b", r"\binvpcid\b"):
+    if re.search(forbidden, unmap_code, re.IGNORECASE):
+        raise AssertionError(f"Inactive never-activated unmap must not change live CPU/TLB state: {forbidden}")
+if "kernel/mm/paging_unmap.asm" not in BUILD or "kernel-paging-unmap.o" not in BUILD:
+    raise AssertionError("Address-space unmap module is not assembled and linked")
+if "kernel-paging-unmap.o" not in BUILD.split("ld.lld", 1)[1]:
+    raise AssertionError("Address-space unmap object is not linked into the kernel")
+if "call paging_space_unmap_page" in KERNEL:
+    raise AssertionError("Actual address-space unmapping must remain opt-in, not run during startup")
+if "tools/test_paging_unmap.py" not in makefile or "tools/test_paging_unmap.py" not in makefile.split("py_compile", 1)[1]:
+    raise AssertionError("Address-space unmap reference tests are missing from make check/py_compile")
+# No allocator release callback may receive the data page: only detached page-table
+# pages are released, and data ownership must remain with the caller.
+if "mov rdi, [rsp + UNMAP_LOCAL_PA]" in PAGING_UNMAP[PAGING_UNMAP.index(".release_detached_tables:"):]:
+    raise AssertionError("Unmap backend must not release the mapped data page")
+recheck_block = PAGING_UNMAP.split(".recheck_tables:", 1)[1].split(".recheck_walk:", 1)[0]
+recheck_code = "\n".join(line.split(";", 1)[0] for line in recheck_block.splitlines())
+if not re.search(r"call paging_space_checked_table_resolver\s+test rax, rax\s+jz \.table_error\s+mov ecx, \[rsp \+ UNMAP_LOCAL_DEPTH\]", recheck_code):
+    raise AssertionError("Unmap must reload path depth after the caller-clobbering table resolver callback")
+if "PAGING_SPACE_UNMAP_CONTEXT.writable_alias_resolver" not in recheck_block or "PAGING_SPACE_UNMAP_CONTEXT.writable_cookie" not in recheck_block:
+    raise AssertionError("Unmap must re-resolve writable aliases immediately before page-table mutation")
+if not re.search(r"lea rsi, \[rdi \+ rax \+ PAGING_SPACE_MAPPING_size - 8\]\s+lea rdi, \[rsi \+ PAGING_SPACE_MAPPING_size\]\s+imul ecx, PAGING_SPACE_MAPPING_size / 8\s+std\s+rep movsq\s+cld", unmap_code):
+    raise AssertionError("Interior mapping-ledger split must shift records backward from the final qword")
+first_pte_clear = PAGING_UNMAP.index("mov qword [rdx + rcx * 8], 0       ; Clear the one verified leaf PTE.")
+release_start = PAGING_UNMAP.index(".release_detached_tables:", first_pte_clear)
+mutation_code = PAGING_UNMAP[first_pte_clear:release_start]
+if re.search(r"\bcall\b", "\n".join(line.split(";", 1)[0] for line in mutation_code), re.IGNORECASE):
+    raise AssertionError("Unmap must perform no callbacks between the first PTE clear and ledger completion")
+if "paging_space_unmap_page" in KERNEL:
+    raise AssertionError("The inactive unmap backend must not be enabled on the boot path")
+print("Paging unmap: verified single-page PTE clear, empty-table pruning, ledger split, table-page reclamation, no active-root/TLB operation.")

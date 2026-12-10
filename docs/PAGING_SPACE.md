@@ -85,10 +85,12 @@ context is rechecked before the record is removed.
 
 This is intentionally a *post-unmap bookkeeping operation*. It does not clear
 PTEs, issue `INVLPG`/`INVPCID`, perform a CR3 reload, reclaim empty page-table
-pages, or release the physical data pages. A future unmap backend must clear
-entries, apply the appropriate local/remote TLB invalidation, reclaim empty
-intermediate tables safely, and only then call this routine to discard the
-ledger record and later release the data pages.
+pages, or release the physical data pages. For one-page unmapping of a never-activated root, use
+`paging_space_unmap_page`, which couples the PTE clear, empty-table pruning,
+and ledger trim/split/removal under one lock. It needs no TLB invalidation
+because that root has never been loaded and global leaves are rejected. The
+mapped data page remains owned by the caller. Active or previously activated
+address spaces require a different TLB-shootdown backend and are rejected here.
 
 ## Sealing and future activation
 

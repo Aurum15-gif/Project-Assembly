@@ -41,6 +41,10 @@ GLOBAL paging_space_register_verified
 GLOBAL paging_space_unregister_unmapped
 GLOBAL paging_space_seal_for_activation
 GLOBAL paging_space_checked_table_resolver
+GLOBAL paging_space_validate_pair
+GLOBAL paging_space_validate_ledger
+GLOBAL paging_space_check_active_snapshot
+GLOBAL paging_space_ranges_disjoint
 
 %define SPACE_LOCAL_VA_END       0
 %define SPACE_LOCAL_PA_END       8

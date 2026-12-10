@@ -754,3 +754,45 @@ The new 23-case Python suite is a reference model and does not execute NASM.
 Native assembly/link validation and QEMU/OVMF boot testing remain outstanding.
 No active firmware page tables are changed by this module, and it is not called
 by the boot path.
+
+## Milestone 27 — one-page inactive address-space unmap and table reclamation
+
+**Source integrated:** yes
+**Python reference tests:** passed (27 cases)
+**Source/ABI/build-script checks:** passed (`make check`)
+**Assembled:** not yet — NASM is unavailable
+**Boot-tested in a VM:** not yet — QEMU/OVMF are unavailable
+**Tested on target hardware:** not yet
+
+### Implemented in source
+
+1. Added `PAGING_SPACE_UNMAP_CONTEXT` and `paging_space_unmap_page` for one
+   exact 4-KiB virtual page inside an existing mapping-ledger record.
+2. The backend requires an inactive, unsealed, never-activated exclusive root,
+   disabled interrupts, and the same shared address-space serialization lock.
+   It rejects global leaves, huge pages, stale generations, wrong owners, and
+   mismatched effective permissions.
+3. It captures and independently verifies writable aliases for each table
+   page, validates the root-to-leaf link path, and precomputes which intermediate
+   tables will be empty after the target leaf is cleared.
+4. It clears the leaf PTE, unlinks only fully empty child tables, and preserves
+   the root. It then trims, removes, or splits the corresponding mapping-ledger
+   record and increments the address-space generation. The interior split shifts
+   the tail backward from its final qword to avoid overwriting adjacent records.
+5. Immediately before mutation, the table resolver and writable-alias resolver
+   are called again; aliases must match the captured pages exactly. Alias
+   callbacks are required to return permanent kernel direct-map aliases, not
+   transient mapping windows. Caller-saved registers are reloaded after
+   callbacks. Detached exclusive page-table pages
+   are released from leaf toward root. Failed releases remain owned leaks
+   reported via `leaked_count`. The mapped
+   data page is never released by this routine; the caller retains ownership.
+6. Because only never-activated roots are accepted and global leaves are
+   rejected, no target TLB entry can exist. No TLB invalidation or CR3 change is
+   performed; the future PCID-0 activation flush requirement remains set.
+7. The module is linked but not called during startup. It remains BSP-only and
+   requires trusted exclusive-owner, writable-alias, and release callbacks.
+
+The reference model does not execute NASM. Native assembly/link validation and
+QEMU/OVMF/physical hardware testing remain outstanding. Do not use this source
+on the target PC yet.

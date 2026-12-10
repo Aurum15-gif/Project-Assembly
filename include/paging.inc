@@ -243,7 +243,7 @@ struc PAGING_SPACE_CONTEXT
     .active_paging_info:    resq 1
     .table_resolver:        resq 1
     .resolver_cookie:       resq 1
-    .table_owner_validator: resq 1 ; RDI=table PA, RSI=PAGE_OWNER_PAGE_TABLE, RDX=cookie
+    .table_owner_validator: resq 1 ; RDI=table PA, RSI=PAGE_OWNER_PAGE_TABLE, RDX=cookie; proves exclusive one-parent ownership
     .table_owner_cookie:    resq 1
     .target_validator:      resq 1 ; RDI=PA, RSI=owner, RDX=map flags, RCX=cookie
     .target_cookie:         resq 1
@@ -266,4 +266,33 @@ endstruc
 
 %if PAGING_SPACE_MAP_REQUEST_size != 32
     %error "PAGING_SPACE_MAP_REQUEST must remain exactly 32 bytes"
+%endif
+
+
+; Actual one-page unmap for a private inactive address space. The target root
+; must never have been activated and must remain inactive throughout. The
+; backend clears one verified 4-KiB leaf, prunes only tables proven empty, and
+; updates/splits the mapping ledger under the same serialization lock. Data-page
+; ownership is retained for the caller; only detached page-table pages are
+; offered to the release callback.
+%define PAGING_SPACE_UNMAP_CONTEXT_VALID (1 << 0)
+%define PAGING_SPACE_ERROR_UNMAP_CONTEXT 39
+%define PAGING_SPACE_ERROR_UNMAP_ALIAS   40
+%define PAGING_SPACE_ERROR_UNMAP_TABLE   41
+%define PAGING_SPACE_ERROR_UNMAP_POLICY  42
+
+struc PAGING_SPACE_UNMAP_CONTEXT
+    .space_context:          resq 1 ; existing PAGING_SPACE_CONTEXT *
+    .writable_alias_resolver: resq 1 ; RDI=table PA, RSI=cookie -> RAX=permanent kernel RW/WB alias (not a temporary window)
+    .writable_cookie:        resq 1
+    .release_table_page:     resq 1 ; RDI=detached PA, RSI=PAGE_OWNER_PAGE_TABLE, RDX=cookie -> EAX=1
+    .release_cookie:         resq 1
+    .reclaimed_count:        resd 1 ; output: successfully reclaimed table pages
+    .leaked_count:           resd 1 ; output: detached pages whose release failed
+    .flags:                  resd 1
+    .reserved:               resd 1
+endstruc
+
+%if PAGING_SPACE_UNMAP_CONTEXT_size != 56
+    %error "PAGING_SPACE_UNMAP_CONTEXT must remain exactly 56 bytes"
 %endif
