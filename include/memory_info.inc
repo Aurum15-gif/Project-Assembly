@@ -5,6 +5,7 @@
 %define MEMORY_MAP_MAX_RANGES          512
 %define MEMORY_MAP_MAX_BYTES           0x00100000
 %define MEMORY_MAP_BUFFER_CAPACITY     0x00100000
+%define MEMORY_MAP_DESCRIPTOR_VERSION 1
 %define MEMORY_MAP_DESCRIPTOR_MIN      40
 %define MEMORY_MAP_DESCRIPTOR_MAX      4096
 %define MEMORY_MAP_PAGE_SHIFT          12
@@ -49,6 +50,24 @@
 %define EFI_PAL_CODE                       13
 %define EFI_PERSISTENT_MEMORY              14
 %define EFI_UNACCEPTED_MEMORY              15
+
+; UEFI memory descriptor attributes. These are descriptor capabilities, not
+; necessarily the active settings. Paging uses WB only as an eligibility filter.
+%define EFI_MEMORY_UC                       (1 << 0)
+%define EFI_MEMORY_WC                       (1 << 1)
+%define EFI_MEMORY_WT                       (1 << 2)
+%define EFI_MEMORY_WB                       (1 << 3)
+%define EFI_MEMORY_UCE                      (1 << 4)
+%define EFI_MEMORY_WP                       (1 << 8)
+%define EFI_MEMORY_XP                       (1 << 10)
+%define EFI_MEMORY_NV                       (1 << 11)
+%define EFI_MEMORY_MORE_RELIABLE             (1 << 12)
+%define EFI_MEMORY_RO                       (1 << 13)
+%define EFI_MEMORY_RP                       (1 << 9)
+%define EFI_MEMORY_SP                       (1 << 14)
+%define EFI_MEMORY_CPU_CRYPTO               (1 << 15)
+%define EFI_MEMORY_HOT_PLUGGABLE             (1 << 16)
+%define EFI_MEMORY_ISA_VALID                (1 << 62)
 
 struc MEMORY_RANGE
     .type:          resd 1

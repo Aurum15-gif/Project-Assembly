@@ -547,40 +547,67 @@ if "tools/test_page_access.py" not in (ROOT / "Makefile").read_text().split("py_
 
 print("Physical page access: owner-checked verified mapping registry, allocator-epoch invalidation, and guarded page zeroing.")
 
-# Read-only paging context capture and page-table walking. The walker requires
-# an explicit trusted physical-table-page resolver; it never assumes identity
-# mapping and never changes control registers, page tables, or TLB state.
+# Read-only paging context capture, page-table walking, and the UEFI identity
+# resolver. The callback is limited to complete WB RAM descriptor pages and
+# remains read-only; UEFI identity mapping is valid until SetVirtualAddressMap.
 for token in (
     "GLOBAL paging_capture_context", "GLOBAL paging_walk_virtual",
-    "mov rax, cr0", "mov rax, cr3", "mov rax, cr4", "rdmsr",
-    "PAGING_FLAG_LA57", "PAGING_FLAG_NXE", "PAGING_FLAG_PAGE_1G",
-    "PAGING_INFO.root_physical", "PAGING_INFO.level_count",
-    "call r14", "PAGING_ERROR_NOT_PRESENT", "PAGING_ERROR_RESERVED",
-    ".walk_huge_leaf", ".walk_finish_leaf", ".walk_noncanonical",
+    "GLOBAL paging_resolve_uefi_identity", "mov rax, cr0", "mov rax, cr3",
+    "mov rax, cr4", "rdmsr", "PAGING_FLAG_LA57", "PAGING_FLAG_NXE",
+    "PAGING_FLAG_PAGE_1G", "PAGING_INFO.root_physical", "PAGING_INFO.level_count", "call r14",
+    "PAGING_ERROR_NOT_PRESENT", "PAGING_ERROR_RESERVED", ".walk_huge_leaf",
+    ".walk_finish_leaf", ".walk_noncanonical", ".resolve_descriptor_loop",
+    "EFI_MEMORY_WB", "EFI_MEMORY_RP", "EFI_MEMORY_NV", "EFI_MEMORY_SP",
+    "EFI_MEMORY_CPU_CRYPTO", "EFI_MEMORY_HOT_PLUGGABLE",
+    "EFI_MEMORY_ISA_VALID", "EFI_ACPI_RECLAIM_MEMORY",
+    "EFI_ACPI_MEMORY_NVS", "BI_MEMORY_MAP", "BI_MEMORY_DESCRIPTOR_SIZE",
+    ".resolve_identity",
 ):
-    if token not in PAGING:
-        raise AssertionError(f"Read-only paging inspection is missing: {token}")
+    if token not in (PAGING + MEMORY_INFO):
+        raise AssertionError(f"Paging/resolver source is missing: {token}")
+if "PAGING_FLAG_UEFI_IDENTITY_VALIDATED" not in PAGING_INFO:
+    raise AssertionError("Paging ABI is missing its UEFI resolver validation flag")
 paging_code = "\n".join(line.split(";", 1)[0] for line in PAGING.splitlines())
 for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b"):
     if re.search(forbidden, paging_code, re.IGNORECASE):
         raise AssertionError(f"Read-only paging module unexpectedly changes machine state: {forbidden}")
 if "kernel/mm/paging.asm" not in BUILD or "kernel-paging.o" not in BUILD:
-    raise AssertionError("Paging inspection module is not in the kernel build")
+    raise AssertionError("Paging inspection/resolver module is not in the kernel build")
 if 'extern paging_capture_context' not in KERNEL or 'call paging_capture_context' not in KERNEL:
     raise AssertionError("Kernel does not capture its active paging context")
+if 'extern paging_walk_virtual' not in KERNEL or 'call paging_walk_virtual' not in KERNEL:
+    raise AssertionError("Kernel does not exercise the trusted paging resolver")
+if 'extern paging_resolve_uefi_identity' not in KERNEL or 'paging_resolve_uefi_identity]' not in KERNEL:
+    raise AssertionError("Kernel does not supply the UEFI identity resolver callback")
 if KERNEL.index("call cpu_detect") > KERNEL.index("call paging_capture_context"):
     raise AssertionError("Paging context capture must follow CPU capability discovery")
-if "call paging_walk_virtual" in KERNEL:
-    raise AssertionError("Paging walker must remain resolver-gated until a trusted table-page resolver exists")
+if KERNEL.index("cmp dword [r12 + BI_SIZE], BOOTINFO_SIZE") > KERNEL.index("call paging_walk_virtual"):
+    raise AssertionError("Paging resolver must only run after boot-info validation")
+if KERNEL.index("call paging_walk_virtual") > KERNEL.index("call memory_map_inventory"):
+    raise AssertionError("Bootstrap paging verification must precede memory inventory consumers")
+if "SetVirtualAddressMap" in BOOT:
+    raise AssertionError("Bootloader must not call SetVirtualAddressMap while using UEFI identity mappings")
 for token in (
     '%include "include/paging.inc"', "paging_info_record:",
-    "resb PAGING_INFO_size", "serial_paging_context_ready",
-    "serial_paging_context_unavailable",
+    "resb PAGING_INFO_size", "paging_uefi_resolver_context:",
+    "resb PAGING_UEFI_RESOLVER_CONTEXT_size", "paging_bootstrap_result_record:",
+    "serial_paging_context_ready", "serial_paging_context_unavailable",
+    "serial_paging_resolver_ready", "serial_paging_resolver_unavailable",
+    "PAGING_RESULT_PRESENT", "PAGING_RESULT_USER",
+    "PAGING_FLAG_UEFI_IDENTITY_VALIDATED",
 ):
     if token not in KERNEL:
-        raise AssertionError(f"Paging context startup/BSS integration is missing: {token}")
-if "tools/test_paging.py" not in (ROOT / "Makefile").read_text():
-    raise AssertionError("Paging reference tests are not in make check")
+        raise AssertionError(f"Paging context/resolver startup integration is missing: {token}")
+for token in ("%define EFI_MEMORY_WB", "%define EFI_MEMORY_RP",
+              "%define EFI_MEMORY_NV", "%define EFI_MEMORY_SP",
+              "%define EFI_MEMORY_CPU_CRYPTO", "%define EFI_MEMORY_HOT_PLUGGABLE",
+              "%define EFI_MEMORY_ISA_VALID"):
+    if token not in MEMORY_INFO:
+        raise AssertionError(f"UEFI identity resolver is missing attribute definition: {token}")
+makefile = (ROOT / "Makefile").read_text()
+for test_path in ("tools/test_paging.py", "tools/test_paging_resolver.py"):
+    if test_path not in makefile or test_path not in makefile.split("py_compile", 1)[1]:
+        raise AssertionError(f"Paging reference test is missing from make check/py_compile: {test_path}")
 
 paging_structs = {
     "PAGING_INFO": (64, {"flags": 0, "last_error": 4, "cr0": 8, "cr3_raw": 16,
@@ -589,6 +616,7 @@ paging_structs = {
                          "level_count": 56, "reserved": 60}),
     "PAGING_RESULT": (32, {"physical_address": 0, "page_size": 8,
                            "leaf_entry": 16, "effective_flags": 24}),
+    "PAGING_UEFI_RESOLVER_CONTEXT": (16, {"boot_info": 0, "paging_info": 8}),
 }
 for struct_name, (expected_size, expected_fields) in paging_structs.items():
     match = re.search(rf"struc {struct_name}\n(.*?)endstruc", PAGING_INFO, re.S)
@@ -603,7 +631,7 @@ for struct_name, (expected_size, expected_fields) in paging_structs.items():
     if actual != expected_fields or offset != expected_size:
         raise AssertionError(f"Unexpected {struct_name} layout: size={offset}, fields={actual}")
 
-print("Paging inspection: CR0/CR3/CR4/EFER snapshot and resolver-gated 4/5-level read-only page-table walker.")
+print("Paging: CR0/CR3/CR4/EFER capture, read-only 4/5-level walking, and UEFI-map-verified WB identity resolver.")
 
 print("Source structure checks passed.")
 print(f"Boot information protocol: version {macro('BOOTINFO_VERSION')}, {size} bytes")
@@ -754,7 +782,7 @@ for token in (
     "GLOBAL memory_map_inventory", "EFI_CONVENTIONAL_MEMORY",
     "MEMORY_MAP_INFO.ranges_pointer", "MEMORY_MAP_INFO.reservations_pointer",
     "MEMORY_MAP_INFO.conventional_bytes", "MEMORY_MAP_INFO.reserved_bytes",
-    "BI_MEMORY_DESCRIPTOR_VERSION", "cmp dword [r12 + BI_MEMORY_DESCRIPTOR_VERSION], 1",
+    "BI_MEMORY_DESCRIPTOR_VERSION", "cmp dword [r12 + BI_MEMORY_DESCRIPTOR_VERSION], MEMORY_MAP_DESCRIPTOR_VERSION",
     "MEMORY_MAP_FLAG_PARTIAL", "MEMORY_MAP_FLAG_TRUNCATED",
     "MEMORY_MAP_FLAG_ENTRY_REJECTED", "MEMORY_MAP_FLAG_COUNTER_OVERFLOW",
     "MEMORY_RANGE_FLAG_RUNTIME", "MEMORY_RANGE_FLAG_UNUSABLE",

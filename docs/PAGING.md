@@ -1,87 +1,115 @@
-# Read-only paging inspection — Milestone 21
+# x86-64 paging inspection and UEFI bootstrap resolver — Milestone 22
 
-## Scope and runtime state
+## Captured paging context
 
-The kernel now captures the active x86-64 paging state and contains a bounded,
-read-only page-table walker. It does not build or replace page tables, change
-CR0/CR3/CR4/EFER, write page-table entries, or invalidate TLB entries.
+`paging_capture_context` reads CR0, CR3, CR4, and IA32_EFER after CPUID
+capability discovery. It verifies active paging, PAE, and long mode; validates
+the reported physical-address width; and selects four-level/48-bit or
+five-level/57-bit paging from CR4.LA57. It records NXE, PCID, CR0.WP,
+global-page support, and 1-GiB-page capability. No control register is written.
 
-`paging_capture_context` reads CR0, CR3, CR4, and IA32_EFER after CPU discovery.
-It verifies that paging, PAE, and long mode are active; accepts physical
-address widths from 32 through 52 bits; and selects the active canonical width
-and walk depth from CR4.LA57 (48-bit/four-level or 57-bit/five-level). It
-records NXE, PCID, CR0.WP, global-page support, and 1-GiB-page capability. This
-is a snapshot of firmware-established state, not proof that the root page can
-currently be dereferenced.
+## UEFI identity resolver
 
-Startup captures this context for diagnostics, but does not walk the tables.
+The UEFI x64 boot handoff specifies that, while paging is enabled and
+`SetVirtualAddressMap()` has not been called, memory spaces described by the
+UEFI memory map are identity mapped. This project does not call
+`SetVirtualAddressMap()`. See UEFI Specification 2.11, x64 platform execution
+mode requirements (section 2.3.4), and UEFI Specification 2.10A, section 2.3.4.
 
-## Trusted table-page resolver
+`paging_resolve_uefi_identity` uses that contract narrowly. It accepts a
+physical page-table page only when the complete 4-KiB page is contained in one
+well-formed UEFI descriptor of a known RAM-like type:
 
-A physical address from CR3 is not a C/assembly pointer. UEFI has not supplied a
-contract that makes every page-table physical address identity-mapped, so the
-walker refuses to dereference those values directly.
+- Loader code/data, boot-services code/data, runtime-services code/data, or
+  conventional memory (types 1–7).
+- ACPI Reclaim or ACPI NVS memory (types 9–10).
 
-`paging_walk_virtual` therefore requires a resolver callback:
+The descriptor version must be 1, its stride must be valid, and the descriptor
+must be page-aligned, nonempty, and non-overflowing. The attribute field must
+advertise WB as the only cacheability capability, and EFI read-protect (RP)
+must be clear. NV, specific-purpose (SP), CPU-crypto, and ISA-specific
+attributes are rejected because this bootstrap resolver does not implement
+their semantics. Hot-pluggable memory is rejected because page-table backing
+must not disappear dynamically. Write-protected, read-only, execute-protected,
+and more-reliable capability bits do not prevent reads and are not rejected.
+Reserved, unusable, MMIO, MMIO-port, PAL, persistent, unaccepted, unknown,
+non-WB, and read-protected descriptors are also rejected.
+The requested identity address must be canonical in the captured 48-bit or
+57-bit paging mode.
 
-- Input `RDI`: physical base of the required page-table page, 4-KiB aligned.
-- Input `RSI`: caller-provided resolver cookie.
-- Return `RAX`: canonical, 4-KiB-aligned virtual alias of the complete,
-  supervisor-readable 4-KiB table page; zero means unavailable.
+**The WB attribute is an eligibility filter, not proof of the current cache
+configuration.** UEFI defines descriptor attributes as memory-region
+capabilities and explicitly notes that they do not necessarily describe the
+current settings. This resolver does not derive effective cache type from
+active PTE/PAT/MTRR state. It is read-only and does not change caching; it must
+not be used as evidence that a mapping is correctly configured for later
+writable access. See UEFI Specification 2.11, §7.2, `EFI_MEMORY_DESCRIPTOR`.
 
-The callback must independently guarantee that the returned alias really
-maps the requested physical page, is stable for the duration of the walk, is
-normal readable RAM rather than MMIO, and cannot fault when read. The walker
-can check the alias's canonicality and alignment, but cannot prove that the
-alias translates to the requested physical page. The callback is a trusted
-backend boundary, not an untrusted input parser.
+This is a fail-closed resolver: if the firmware places the CR3 root or any
+intermediate table outside an accepted descriptor, the walk fails and the
+kernel leaves the page-access registry empty. It never probes arbitrary
+physical addresses and does not treat the memory map as permission to write.
 
-## Walk behavior
+## Startup verification
 
-The walker handles four-level and five-level paging, 4-KiB leaves, 2-MiB
-leaves, and 1-GiB leaves when CPUID reports support. It checks canonical linear
-addresses, present bits, physical-address bits above MAXPHYADDR, NX use against
-EFER.NXE, huge-page placement, and huge-page alignment. It aggregates effective
-present, writable, user, and no-execute permissions across the path and returns
-the translated physical address, leaf size, raw leaf entry, and effective
-permission flags.
+After validating the boot-information header, startup creates a resolver
+cookie containing the boot-information and paging-context pointers. It then
+walks the kernel's own `paging_info_record` BSS address through the active
+firmware page tables. Startup marks the resolver validated only when the
+translation is present, supervisor-only, and maps the address to itself.
 
-The walker does not calculate effective cache type from PAT/MTRR, does not
-resolve protection-key or SMEP/SMAP policy, and does not handle memory
--encryption address attributes. A caller must not use the result alone to
-register a writable write-back normal-RAM window. That still requires separate
-memory-map classification, cache-type analysis, access-policy checks, and a
-trusted resolver.
+This proves that the resolver can access each page-table page required for
+that one translation under the inherited UEFI identity-mapping state. It does
+not prove that every memory-map page is accessible or authorize writes. The
+serial diagnostic reports only this one kernel-BSS translation, not the entire
+page-table tree. No page-access mapping is registered by this step.
 
-The resolver must also be callable in the current address space and must not
-mutate paging state. The bootstrap is single-processor with interrupts disabled;
-concurrent page-table mutation and SMP synchronization are not implemented.
+## Read-only page-table walker
+
+`paging_walk_virtual` uses the resolver callback for every table page. It
+supports four-level and five-level paging, 4-KiB leaves, 2-MiB leaves, and
+1-GiB leaves when CPUID reports support. It checks canonical linear addresses,
+present bits, MAXPHYADDR, NX use against EFER.NXE, huge-page placement and
+alignment, and aggregates effective present/write/user/NX permissions.
+
+The walker and resolver do not write CR0/CR3/CR4/EFER, page-table entries, or
+TLB state. The resolver does not zero memory. The page-access registry remains
+empty and `page_access_zero_owned` is not called.
+
+## Remaining limitations
+
+The resolver is based on the identity mappings inherited from the UEFI x64
+boot environment before `SetVirtualAddressMap` and a conservative
+descriptor/type/attribute filter. The WB attribute is only a capability filter;
+it does not prove the effective PAT/MTRR/PTE cache mode. Hot-pluggable and
+CPU-crypto-capable memory are excluded pending explicit support. The resolver has not
+yet been tested against real firmware or OVMF. It does not analyze SMEP/SMAP
+or protection-key policy, and it does not handle memory-encryption address
+attributes. It cannot be used to register writable normal-RAM mappings without
+further cache-type, ownership, and access-policy validation.
+
+The Python reference tests cover descriptor eligibility/version, map layout,
+range containment, cacheability capability filtering, read protection,
+canonical address limits, and overflow. The complete `make check` suite also
+validates source/ABI structure.
+These checks do not execute NASM. NASM is unavailable in the current workspace,
+so assembly and link validation remain outstanding. QEMU/OVMF and physical
+hardware boot tests have not been run. Until those tests pass, page zeroing and
+page-table modification must remain disabled.
 
 ## ABI
 
 `include/paging.inc` defines:
 
-- `PAGING_INFO`, 64 bytes: captured control state, CR3 root physical address,
-  active virtual width, physical width, level count, capability flags, and last
-  error.
-- `PAGING_RESULT`, 32 bytes: translated physical address, leaf page size, raw
-  leaf entry, and aggregated access flags.
+- `PAGING_INFO` (64 bytes): captured paging state, CR3 root, address widths,
+  level count, capability flags, and last error.
+- `PAGING_RESULT` (32 bytes): translated physical address, leaf size, raw leaf
+  entry, and effective permission flags.
+- `PAGING_UEFI_RESOLVER_CONTEXT` (16 bytes): validated boot-information and
+  paging-context pointers used as the resolver cookie.
 
-`paging_capture_context` takes `RDI=PAGING_INFO *`, `RSI=CPU_INFO *`, and returns
-zero on success. `paging_walk_virtual` takes `RDI=PAGING_INFO *`, `RSI=linear
-address`, `RDX=resolver function`, `RCX=resolver cookie`, and `R8=PAGING_RESULT *`.
-Both use the System V AMD64 calling convention.
-
-## Validation and limitations
-
-`tools/test_paging.py` is a Python reference model covering four/five-level
-walks, permission aggregation, large pages, canonicality, missing resolver
-aliases, non-present entries, NXE, MAXPHYADDR, and huge-page alignment. The
-source checks verify ABI layouts, build integration, read-only control-state
-use, and that the walker is not called before a trusted resolver exists.
-
-These tests do not execute the NASM walker. NASM is unavailable in the current
-workspace, so assembly and link validation remain outstanding. QEMU/OVMF and
-physical-hardware boot tests have not been run. Until those tests are complete,
-the page-table walker must remain disconnected from page-access registration
-and the page-zeroing API must remain unused.
+`paging_resolve_uefi_identity` takes `RDI=physical page base` and
+`RSI=PAGING_UEFI_RESOLVER_CONTEXT *`; it returns the same numeric address as an
+identity virtual alias only when descriptor validation succeeds, or zero on
+failure. `paging_walk_virtual` retains its prior ABI and accepts the resolver
+function plus cookie.

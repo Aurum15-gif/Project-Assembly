@@ -211,7 +211,7 @@ memory_map_inventory:
     add rax, r10
     jc .inventory_fatal
 
-    cmp dword [r12 + BI_MEMORY_DESCRIPTOR_VERSION], 1
+    cmp dword [r12 + BI_MEMORY_DESCRIPTOR_VERSION], MEMORY_MAP_DESCRIPTOR_VERSION
     jb .inventory_fatal
     mov r13, [r12 + BI_MEMORY_MAP]
     mov r14, [r12 + BI_MEMORY_MAP_SIZE]

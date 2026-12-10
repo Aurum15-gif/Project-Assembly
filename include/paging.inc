@@ -9,6 +9,7 @@
 %define PAGING_FLAG_WRITE_PROTECT   (1 << 4)
 %define PAGING_FLAG_GLOBAL_PAGES    (1 << 5)
 %define PAGING_FLAG_PAGE_1G         (1 << 6)
+%define PAGING_FLAG_UEFI_IDENTITY_VALIDATED (1 << 7)
 
 %define PAGING_RESULT_PRESENT       (1 << 0)
 %define PAGING_RESULT_WRITABLE      (1 << 1)
@@ -54,4 +55,15 @@ endstruc
 
 %if PAGING_RESULT_size != 32
     %error "PAGING_RESULT must remain exactly 32 bytes"
+%endif
+
+; Cookie for the conservative UEFI identity resolver. The boot-information
+; block must remain valid, and PAGING_INFO must be a validated capture.
+struc PAGING_UEFI_RESOLVER_CONTEXT
+    .boot_info:                 resq 1
+    .paging_info:               resq 1
+endstruc
+
+%if PAGING_UEFI_RESOLVER_CONTEXT_size != 16
+    %error "PAGING_UEFI_RESOLVER_CONTEXT must remain 16 bytes"
 %endif

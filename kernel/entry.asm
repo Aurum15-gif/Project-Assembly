@@ -38,6 +38,8 @@ extern memory_map_plan_usable
 extern page_allocator_init
 extern page_access_init
 extern paging_capture_context
+extern paging_walk_virtual
+extern paging_resolve_uefi_identity
 
 section .kernel_header progbits alloc noexec nowrite align=8
     dq KERNEL_IMAGE_MAGIC
@@ -84,9 +86,9 @@ kernel_entry:
     lea rdi, [rel serial_cpu_discovery]
     call arch_serial_write
 
-    ; Capture the active CR0/CR3/CR4/EFER state without changing it. The
-    ; read-only walker remains dormant until a trusted resolver can provide
-    ; verified virtual aliases for physical page-table pages.
+    ; Capture active CR0/CR3/CR4/EFER without changing them. The read-only
+    ; walker is exercised below only after boot-info validation, using the
+    ; constrained UEFI identity resolver for its page-table reads.
     lea rdi, [rel paging_info_record]
     lea rsi, [rel cpu_info_record]
     call paging_capture_context
@@ -112,6 +114,41 @@ kernel_entry:
     jne kernel_halt
     cmp dword [r12 + BI_SIZE], BOOTINFO_SIZE
     jne kernel_halt
+
+    ; Construct a resolver cookie from the validated boot block and captured
+    ; paging context. This relies on the inherited UEFI x64 boot-time identity
+    ; mappings; this loader never calls SetVirtualAddressMap. The resolver
+    ; restricts aliases to complete RAM pages passing its descriptor filters.
+    mov [rel paging_uefi_resolver_context + PAGING_UEFI_RESOLVER_CONTEXT.boot_info], r12
+    lea rax, [rel paging_info_record]
+    mov [rel paging_uefi_resolver_context + PAGING_UEFI_RESOLVER_CONTEXT.paging_info], rax
+
+    ; Prove the resolver can walk a known kernel BSS address. Require the
+    ; returned translation to be identity, present, and supervisor-only.
+    lea rdi, [rel paging_info_record]
+    lea rsi, [rel paging_info_record]
+    lea rdx, [rel paging_resolve_uefi_identity]
+    lea rcx, [rel paging_uefi_resolver_context]
+    lea r8, [rel paging_bootstrap_result_record]
+    call paging_walk_virtual
+    test eax, eax
+    jnz .paging_resolver_unavailable
+    lea rax, [rel paging_info_record]
+    cmp [rel paging_bootstrap_result_record + PAGING_RESULT.physical_address], rax
+    jne .paging_resolver_unavailable
+    mov rax, [rel paging_bootstrap_result_record + PAGING_RESULT.effective_flags]
+    test eax, PAGING_RESULT_PRESENT
+    jz .paging_resolver_unavailable
+    test eax, PAGING_RESULT_USER
+    jnz .paging_resolver_unavailable
+    or dword [rel paging_info_record + PAGING_INFO.flags], PAGING_FLAG_UEFI_IDENTITY_VALIDATED
+    lea rdi, [rel serial_paging_resolver_ready]
+    call arch_serial_write
+    jmp .paging_resolver_done
+.paging_resolver_unavailable:
+    lea rdi, [rel serial_paging_resolver_unavailable]
+    call arch_serial_write
+.paging_resolver_done:
 
     ; Build a bounded, read-only inventory of every valid UEFI memory range.
     ; Non-conventional types are reserved; conventional ranges are only
@@ -623,6 +660,10 @@ serial_paging_context_ready:
     db 'Project Assembly: active x86-64 paging context captured; walking is resolver-gated', 13, 10, 0
 serial_paging_context_unavailable:
     db 'Project Assembly: active paging context could not be validated', 13, 10, 0
+serial_paging_resolver_ready:
+    db 'Project Assembly: UEFI resolver verified kernel BSS translation', 13, 10, 0
+serial_paging_resolver_unavailable:
+    db 'Project Assembly: trusted UEFI identity resolver unavailable; paging inspection remains disabled', 13, 10, 0
 
 ; 8 rows per uppercase ASCII letter A-Z. Bit 7 is the leftmost pixel.
 font8x8:
@@ -657,6 +698,12 @@ section .bss nobits alloc noexec write align=16
 align 16
 paging_info_record:
     resb PAGING_INFO_size
+align 16
+paging_uefi_resolver_context:
+    resb PAGING_UEFI_RESOLVER_CONTEXT_size
+align 16
+paging_bootstrap_result_record:
+    resb PAGING_RESULT_size
 align 16
 cpu_info_record:
     resb CPU_INFO_size
