@@ -48,6 +48,9 @@ acpi_discover:
     jne .return
 
     ; Legacy 20-byte checksum applies to every RSDP revision.
+    mov rax, r12
+    add rax, 20
+    jc .return                    ; reject legacy RSDP end-pointer overflow
     mov rdi, r12
     mov ecx, 20
     call acpi_checksum
@@ -70,6 +73,9 @@ acpi_discover:
     cmp eax, 4096
     ja .return
     mov ecx, eax
+    mov rax, r12
+    add rax, rcx
+    jc .return                    ; reject RSDP end-pointer overflow
     mov rdi, r12
     call acpi_checksum
     test al, al
@@ -165,9 +171,36 @@ acpi_discover:
     jmp .table_loop
 .check_fadt:
     cmp eax, 0x50434146             ; "FACP" (FADT)
-    jne .table_loop
+    jne .check_ssdt
     mov [r13 + ACPI_INFO.fadt_address], r10
     bts dword [r13 + ACPI_INFO.flags], ACPI_FLAG_FADT_FOUND
+    jmp .table_loop
+.check_ssdt:
+    cmp eax, 0x54445353             ; "SSDT"
+    jne .table_loop
+
+    ; Retain a bounded, duplicate-free list of checksum-valid SSDTs. AML is
+    ; opaque at this stage; consumers receive only validated table pointers.
+    mov ecx, [r13 + ACPI_INFO.ssdt_count]
+    lea rdx, [r13 + ACPI_INFO.ssdt_addresses]
+    xor eax, eax
+.scan_ssdt:
+    cmp eax, ecx
+    jae .record_ssdt
+    cmp [rdx + rax * 8], r10
+    je .table_loop                  ; ignore duplicate root references
+    inc eax
+    jmp .scan_ssdt
+.record_ssdt:
+    cmp ecx, ACPI_MAX_SSDT
+    jae .ssdt_capacity
+    mov [rdx + rcx * 8], r10
+    inc dword [r13 + ACPI_INFO.ssdt_count]
+    bts dword [r13 + ACPI_INFO.flags], ACPI_FLAG_SSDT_FOUND
+    jmp .table_loop
+.ssdt_capacity:
+    mov dword [r13 + ACPI_INFO.ssdt_truncated], 1
+    bts dword [r13 + ACPI_INFO.flags], ACPI_FLAG_SSDT_TRUNCATED
     jmp .table_loop
 
 .done:
@@ -190,6 +223,9 @@ acpi_validate_sdt:
     jb .invalid
     cmp ecx, 0x00100000
     ja .invalid
+    mov rax, rdi
+    add rax, rcx
+    jc .invalid                    ; reject SDT end-pointer overflow
     xor r8d, r8d
 .sum_loop:
     add r8b, [rdi]

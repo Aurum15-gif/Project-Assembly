@@ -2,8 +2,8 @@
 
 ## Scope
 
-Milestone 9 adds a read-only parser for the Fixed ACPI Description Table
-(`FACP`). It accepts a firmware physical pointer and fills a fixed 72-byte
+Milestone 9 introduced a read-only parser for the Fixed ACPI Description Table
+(`FACP`). It accepts a firmware physical pointer and fills a fixed 88-byte
 `FADT_INFO` record. It does not access ACPI I/O ports, MMIO registers, the
 Firmware ACPI Control Structure (FACS), or AML methods.
 
@@ -24,6 +24,8 @@ reading its fields.
 - DSDT pointer, preferring nonzero `X_DSDT` over the legacy 32-bit pointer.
   The referenced DSDT must have a valid `DSDT` signature, bounded length, no
   pointer-end overflow, and a valid SDT checksum before `DSDT_VALID` is set.
+  For a valid DSDT, the record also exposes the AML payload address (immediately
+  after the 36-byte SDT header), total DSDT length, and AML payload length.
 - FACS pointer, preferring nonzero `X_FirmwareCtrl` over the legacy pointer.
   The pointer remains opaque; FACS has a distinct format and is not checked as
   an SDT.
@@ -36,7 +38,7 @@ ready for use.
 
 ## ABI
 
-`include/fadt_info.inc` defines a 72-byte `FADT_INFO` record. Its `flags` field
+`include/fadt_info.inc` defines an 88-byte `FADT_INFO` record. Its `flags` field
 contains parser results (`VALID`, `HW_REDUCED`, `DSDT_VALID`, and
 `PM_TIMER_GAS`). The distinct `fadt_flags` field retains the raw 32-bit flags
 from the firmware table. All addresses are firmware physical addresses and
@@ -49,9 +51,12 @@ record size, build inclusion, and absence of hardware I/O instructions. These
 checks do not execute the assembly parser. NASM assembly, synthetic binary
 fixture tests, OVMF/QEMU boot, and target hardware comparison remain required.
 
-The parser does not interpret AML, validate the contents of the DSDT AML
-bytecode, validate or use FACS, derive sleep-state packages, set ACPI enable,
-program fixed registers, or enter a power state.
+The DSDT payload range is a descriptor only. The parser does not interpret AML,
+validate AML opcodes or package lengths, validate or use FACS, derive
+sleep-state packages, set ACPI enable, program fixed registers, or enter a
+power state. SSDT root-table inventory is documented in
+`docs/ACPI_DISCOVERY.md`; those tables are checksum-validated but their AML
+payloads are not interpreted.
 
 ## Specification reference
 

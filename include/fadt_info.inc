@@ -32,8 +32,11 @@ struc FADT_INFO
     .pm_timer_gas_access_size:    resb 1
     .reserved2:                  resd 1
     .pm_timer_gas_address:        resq 1
+    .dsdt_length:                 resd 1
+    .dsdt_aml_length:             resd 1
+    .dsdt_aml_address:            resq 1
 endstruc
 
-%if FADT_INFO_size != 72
+%if FADT_INFO_size != 88
     %error "FADT_INFO layout changed; update the ABI documentation"
 %endif

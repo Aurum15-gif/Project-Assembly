@@ -117,6 +117,11 @@ fadt_parse:
     call fadt_validate_dsdt
     test eax, eax
     jz .dsdt_done
+    mov [r13 + FADT_INFO.dsdt_length], ecx
+    lea rax, [r15 + 36]             ; AML payload starts after the SDT header
+    mov [r13 + FADT_INFO.dsdt_aml_address], rax
+    sub ecx, 36
+    mov [r13 + FADT_INFO.dsdt_aml_length], ecx
     bts dword [r13 + FADT_INFO.flags], FADT_FLAG_DSDT_VALID
 .dsdt_done:
 
@@ -172,6 +177,7 @@ fadt_validate_dsdt:
     mov rax, rdi
     add rax, rcx
     jc .invalid
+    mov r9d, ecx                   ; return validated table length in ECX
     xor r8d, r8d
 .sum_loop:
     add r8b, [rdi]
@@ -180,6 +186,7 @@ fadt_validate_dsdt:
     jnz .sum_loop
     test r8b, r8b
     jnz .invalid
+    mov ecx, r9d
     mov eax, 1
     ret
 .invalid:

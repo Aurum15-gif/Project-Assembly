@@ -15,12 +15,16 @@ boot information block. The parser validates:
 - Every non-null child SDT referenced by the root, with each child length
   constrained to 36 bytes–1 MiB and checksum verified.
 
-Valid root entries are scanned for `APIC` (MADT), `MCFG`, `HPET`, and `FACP`
-(FADT). A bounded summary is stored in `ACPI_INFO` in kernel BSS. When a MADT
-is found, the separate parser described in `docs/MADT_TOPOLOGY.md` extracts a
-bounded CPU / I/O APIC / interrupt-override / NMI inventory. When an FADT is
-found, `fadt_parse` extracts the metadata documented in
-`docs/FADT_METADATA.md` and validates its referenced DSDT table.
+Valid root entries are scanned for `APIC` (MADT), `MCFG`, `HPET`, `FACP`
+(FADT), and `SSDT`. The `ACPI_INFO` record retains up to 32 distinct,
+checksum-valid SSDT physical addresses. Duplicate root references are ignored;
+additional SSDTs set an explicit truncation flag. A bounded summary is stored
+in kernel BSS. When a MADT is found, the separate parser described in
+`docs/MADT_TOPOLOGY.md` extracts a bounded CPU / I/O APIC /
+interrupt-override / NMI inventory. When an FADT is found, `fadt_parse`
+extracts the metadata documented in `docs/FADT_METADATA.md`, validates its
+referenced DSDT table, and reports the validated AML payload's address and
+length without decoding it.
 
 ## Deliberate limits
 
@@ -39,10 +43,11 @@ memory map and mapped explicitly. Firmware-provided SDTs remain untrusted data.
 
 ## Record layout
 
-`include/acpi_info.inc` defines a 72-byte `ACPI_INFO` record with flags,
+`include/acpi_info.inc` defines a 336-byte `ACPI_INFO` record with flags,
 revision, root pointer, root length/count, number of checksum-valid child
-SDTs, and optional pointers to MADT, MCFG, HPET, and FADT. The record is an
-internal kernel ABI, not a userspace API.
+SDTs, optional pointers to MADT/MCFG/HPET/FADT, and a fixed 32-entry SSDT
+address array with count and truncation state. The record is an internal
+kernel ABI, not a userspace API.
 
 ## Validation still required
 
@@ -54,6 +59,6 @@ internal kernel ABI, not a userspace API.
 
 ## FADT metadata
 
-The FADT metadata parser, its read-only scope, its 72-byte output record, and
+The FADT metadata parser, its read-only scope, its 88-byte output record, and
 its validation status are documented in `docs/FADT_METADATA.md`. It is not an
 ACPI power-management implementation.

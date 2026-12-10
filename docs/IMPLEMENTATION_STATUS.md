@@ -1,11 +1,11 @@
 # Implementation Status
 
-## Current milestone — read-only FADT metadata discovery integrated
+## Current milestone — bounded SSDT inventory and DSDT AML range discovery
 
 Source additions for this milestone:
 
-1. A 72-byte `ACPI_INFO` record with explicit flags and pointers for the RSDP,
-   RSDT/XSDT, MADT, MCFG, HPET, and FADT.
+1. A 336-byte `ACPI_INFO` record with explicit flags and pointers for the RSDP,
+   RSDT/XSDT, MADT, MCFG, HPET, and FADT, plus a bounded 32-entry SSDT list.
 2. RSDP signature and checksum validation, including bounded extended checksum
    handling for ACPI revision 2 or later.
 3. Bounded SDT header, length, signature, and checksum validation for the root
@@ -22,6 +22,8 @@ Source additions for this milestone:
 8. Bounded FADT metadata parsing with whole-table checksum validation,
    HW-reduced flag capture, legacy PM block metadata, extended PM-timer GAS,
    FACS address retention, and DSDT signature/length/checksum validation.
+9. Distinct, checksum-valid SSDT table inventory, plus a validated DSDT AML
+   payload address/length descriptor; generic SDT and RSDP end-pointer checks.
 
 ## Current source milestone history
 
@@ -34,14 +36,14 @@ Source additions for this milestone:
 - Milestone 7: MADT processor and interrupt-controller topology inventory.
 - Milestone 8: MADT NMI-source and processor-local NMI inventory.
 - Milestone 9: FADT metadata discovery and DSDT SDT-envelope validation.
+- Milestone 10: bounded SSDT inventory and DSDT AML payload range discovery.
 
 ## Validation performed in this workspace
 
-- `python3 tools/check_source.py` — passed for Milestone 9.
-- `make check` — passed for Milestone 9 (source checks, Python bytecode
-  compilation, and shell syntax checks).
-- `git diff --check` — passed for Milestone 9.
-- `git diff --check` — passed.
+- `python3 tools/check_source.py` — passed for Milestone 10.
+- `make check` — passed for Milestone 10 (source checks, Python bytecode
+  compilation, shell syntax checks, and ACPI/FADT ABI layout checks).
+- `git diff --check` — passed for Milestone 10.
 - The checks are source-structure checks only. They do not assemble or execute
   NASM source.
 
@@ -107,7 +109,7 @@ routing or NMI delivery, start additional processors, or enable interrupts.
 ## Milestone 9 — read-only FADT metadata parser
 
 **Source integrated:** yes
-**Source checks:** pending
+**Source checks:** passed in subsequent `make check`
 **Assembled:** not yet
 **Boot-tested in a VM:** not yet
 **Tested on target hardware:** not yet
@@ -122,7 +124,31 @@ routing or NMI delivery, start additional processors, or enable interrupts.
 4. Selection of nonzero extended DSDT/FACS pointers ahead of legacy pointers.
 5. Independent DSDT signature, length, pointer-end, and checksum validation.
 6. Kernel startup integration, a fixed 72-byte output record, build integration,
-   and dedicated documentation.
+   and dedicated documentation. The record was extended in Milestone 10 with
+   validated DSDT AML payload bounds.
 
 This milestone does not access ACPI hardware registers, use FACS, interpret AML,
 initialize power-management hardware, or enter sleep/reboot/shutdown states.
+
+## Milestone 10 — bounded SSDT inventory and DSDT AML range discovery
+
+**Source integrated:** yes
+**Source checks:** passed (`make check`)
+**Assembled:** not yet
+**Boot-tested in a VM:** not yet
+**Tested on target hardware:** not yet
+
+### Implemented in source
+
+1. ACPI root discovery retains up to 32 distinct checksum-valid SSDT pointers.
+2. Duplicate SSDT references are ignored; capacity exhaustion is explicitly
+   reported through count, truncation state, and flags.
+3. Generic SDT validation rejects pointer-end overflow before checksumming.
+4. Both legacy and extended RSDP checksum ranges receive end-pointer checks.
+5. A valid DSDT now exposes a bounded AML payload address and byte length in
+   the expanded 88-byte `FADT_INFO` record.
+6. `ACPI_INFO` has an expanded, compile-time-constrained 336-byte layout.
+
+No AML opcode decoding, package-length parsing, namespace construction,
+method evaluation, or device initialization is performed. SSDT and DSDT AML
+remain opaque byte streams.

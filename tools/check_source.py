@@ -206,13 +206,42 @@ if "mov rdi, [r12 + BI_ACPI_RSDP]" not in KERNEL:
 for token in ("acpi_checksum", "acpi_validate_sdt", "cmp ecx, 36", "cmp ecx, 0x00100000",
               "0x20445352", "0x20525450", "0x54445358", "0x54445352",
               "ACPI_FLAG_MADT_FOUND", "ACPI_FLAG_MCFG_FOUND", "ACPI_FLAG_HPET_FOUND",
-              "ACPI_FLAG_FADT_FOUND", "ACPI_MAX_ROOT_ENTRIES"):
+              "ACPI_FLAG_FADT_FOUND", "ACPI_MAX_ROOT_ENTRIES",
+              "ACPI_FLAG_SSDT_FOUND", "ACPI_FLAG_SSDT_TRUNCATED", "ACPI_MAX_SSDT",
+              "ACPI_INFO.ssdt_addresses", "ACPI_INFO.ssdt_truncated"):
     if token not in ACPI and token not in ACPI_INFO:
         raise AssertionError(f"ACPI validation/discovery is missing: {token}")
 if "cmp eax, ACPI_MAX_ROOT_ENTRIES" not in ACPI:
     raise AssertionError("ACPI root-table traversal is not bounded by the configured limit")
-if "%if ACPI_INFO_size != 72" not in ACPI_INFO:
+if "cmp eax, 0x54445353" not in ACPI or "jne .check_ssdt" not in ACPI:
+    raise AssertionError("ACPI root traversal does not route SSDT signatures to inventory")
+if "cmp ecx, ACPI_MAX_SSDT" not in ACPI or "cmp [rdx + rax * 8], r10" not in ACPI:
+    raise AssertionError("SSDT inventory is not bounded and duplicate-free")
+if "ACPI_FLAG_SSDT_TRUNCATED" not in ACPI or "mov dword [r13 + ACPI_INFO.ssdt_truncated], 1" not in ACPI:
+    raise AssertionError("SSDT inventory does not report capacity exhaustion")
+if "add rax, rcx" not in ACPI or "jc .invalid" not in ACPI:
+    raise AssertionError("Generic ACPI SDT validation lacks an end-pointer overflow check")
+if "add rax, 20" not in ACPI or "jc .return" not in ACPI:
+    raise AssertionError("Legacy RSDP checksum range lacks an end-pointer overflow check")
+if "add rax, rcx" not in ACPI or "jc .return" not in ACPI:
+    raise AssertionError("Extended RSDP validation lacks an end-pointer overflow check")
+if "%if ACPI_INFO_size != 336" not in ACPI_INFO:
     raise AssertionError("ACPI_INFO layout is not compile-time constrained")
+acpi_widths = {"b": 1, "w": 2, "d": 4, "q": 8}
+acpi_layout = {}
+acpi_offset = 0
+for field, width, count in re.findall(
+    r"^\s+\.(\w+):\s+res([bwdq])\s+(1|ACPI_MAX_SSDT)$", ACPI_INFO, re.M
+):
+    acpi_layout[field] = acpi_offset
+    acpi_offset += acpi_widths[width] * (1 if count == "1" else 32)
+expected_acpi_layout = {
+    "flags": 0, "rsdp_address": 8, "root_address": 16,
+    "madt_address": 40, "fadt_address": 64, "ssdt_count": 72,
+    "ssdt_truncated": 76, "ssdt_addresses": 80,
+}
+if acpi_offset != 336 or any(acpi_layout.get(k) != v for k, v in expected_acpi_layout.items()):
+    raise AssertionError(f"Unexpected ACPI_INFO binary layout: size={acpi_offset}, fields={acpi_layout}")
 if "kernel/firmware/acpi.asm" not in BUILD or "kernel-acpi.o" not in BUILD:
     raise AssertionError("ACPI discovery module is not included in the build")
 
@@ -242,7 +271,7 @@ if "%include \"include/fadt_info.inc\"" not in KERNEL:
     raise AssertionError("Kernel does not include the FADT_INFO record layout")
 if "extern fadt_parse" not in KERNEL or "call fadt_parse" not in KERNEL:
     raise AssertionError("FADT parsing is not integrated into kernel startup")
-if "FADT_INFO_size != 72" not in FADT_INFO:
+if "FADT_INFO_size != 88" not in FADT_INFO:
     raise AssertionError("FADT_INFO layout is not compile-time constrained")
 field_sizes = {"b": 1, "w": 2, "d": 4, "q": 8}
 fadt_layout = {}
@@ -255,14 +284,19 @@ expected_fadt_layout = {
     "pm1a_event_block": 16, "pm_timer_block": 32,
     "dsdt_address": 40, "facs_address": 48,
     "pm_timer_gas_space_id": 56, "pm_timer_gas_address": 64,
+    "dsdt_length": 72, "dsdt_aml_length": 76, "dsdt_aml_address": 80,
 }
-if fadt_offset != 72 or any(fadt_layout.get(k) != v for k, v in expected_fadt_layout.items()):
+if fadt_offset != 88 or any(fadt_layout.get(k) != v for k, v in expected_fadt_layout.items()):
     raise AssertionError(f"Unexpected FADT_INFO binary layout: size={fadt_offset}, fields={fadt_layout}")
 for token in ("0x50434146", "cmp r14d, 116", "cmp r14d, 0x00100000",
               "fadt_checksum", "fadt_validate_dsdt", "0x54445344",
+              "mov [r13 + FADT_INFO.dsdt_length], ecx",
+              "lea rax, [r15 + 36]", "sub ecx, 36",
               "FADT_FLAG_HW_REDUCED", "FADT_FLAG_DSDT_VALID",
               "FADT_FLAG_PM_TIMER_GAS", "[r12 + 112]", "[r12 + 208]",
-              "[r12 + 212]", "[r12 + 140]", "[r12 + 132]"):
+              "[r12 + 212]", "[r12 + 140]", "[r12 + 132]",
+              "FADT_INFO.dsdt_length", "FADT_INFO.dsdt_aml_length",
+              "FADT_INFO.dsdt_aml_address", "mov ecx, r9d"):
     if token not in FADT:
         raise AssertionError(f"FADT parser is missing validation or metadata extraction: {token}")
 for forbidden in ("out dx", "out dx,", "wrmsr", "in al,", "in eax,"):
@@ -332,8 +366,8 @@ print("Source structure checks passed.")
 print(f"Boot information protocol: version {macro('BOOTINFO_VERSION')}, {size} bytes")
 print("Serial diagnostics: optional COM1, bounded polling.")
 print("CPU discovery: guarded CPUID leaves, read-only capability capture.")
-print("ACPI discovery: bounded RSDP/RSDT/XSDT validation and key table pointers.")
-print("FADT discovery: checksum-validated power metadata and DSDT pointer validation; read-only.")
+print("ACPI discovery: bounded RSDP/RSDT/XSDT validation, key table pointers, and SSDT inventory.")
+print("FADT discovery: checksum-validated metadata and a bounded DSDT AML byte-range descriptor; read-only.")
 print("PCI discovery: read-only mechanism #1 inventory, 128-function cap.")
 print("MADT discovery: bounded CPU / I/O APIC / interrupt-override / NMI inventory.")
 print("Note: these checks do not assemble, link, emulate, or validate firmware behavior.")

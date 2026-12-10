@@ -11,7 +11,10 @@
 %define ACPI_FLAG_MCFG_FOUND       4
 %define ACPI_FLAG_HPET_FOUND       5
 %define ACPI_FLAG_FADT_FOUND       6
+%define ACPI_FLAG_SSDT_FOUND       7
+%define ACPI_FLAG_SSDT_TRUNCATED   8
 %define ACPI_MAX_ROOT_ENTRIES      256
+%define ACPI_MAX_SSDT              32
 
 struc ACPI_INFO
     .flags:                 resd 1
@@ -28,8 +31,11 @@ struc ACPI_INFO
     .mcfg_address:          resq 1
     .hpet_address:          resq 1
     .fadt_address:          resq 1
+    .ssdt_count:            resd 1
+    .ssdt_truncated:        resd 1
+    .ssdt_addresses:        resq ACPI_MAX_SSDT
 endstruc
 
-%if ACPI_INFO_size != 72
+%if ACPI_INFO_size != 336
     %error "ACPI_INFO layout changed; update the ABI documentation"
 %endif
