@@ -12,6 +12,7 @@ default rel
 %include "include/cpu_info.inc"
 %include "include/acpi_info.inc"
 %include "include/pci_info.inc"
+%include "include/madt_info.inc"
 
 global kernel_entry
 extern __bss_start
@@ -23,6 +24,7 @@ extern arch_serial_write
 extern cpu_detect
 extern acpi_discover
 extern pci_enumerate
+extern madt_parse
 
 section .kernel_header progbits alloc noexec nowrite align=8
     dq KERNEL_IMAGE_MAGIC
@@ -93,6 +95,27 @@ kernel_entry:
     lea rdi, [rel serial_acpi_discovery]
     call arch_serial_write
 .acpi_unavailable:
+
+    ; Parse the validated MADT into a bounded CPU / I/O APIC / IRQ-override
+    ; inventory. This is discovery only; interrupt controllers remain disabled.
+    mov rdi, [rel acpi_info_record + ACPI_INFO.madt_address]
+    test rdi, rdi
+    jz .madt_unavailable
+    lea rsi, [rel madt_info_record]
+    call madt_parse
+    test eax, eax
+    jnz .madt_invalid
+    lea rdi, [rel serial_madt_discovery]
+    call arch_serial_write
+    jmp .madt_done
+.madt_invalid:
+    lea rdi, [rel serial_madt_invalid]
+    call arch_serial_write
+    jmp .madt_done
+.madt_unavailable:
+    lea rdi, [rel serial_madt_unavailable]
+    call arch_serial_write
+.madt_done:
 
     ; Inventory PCI functions using configuration mechanism #1. The scan only
     ; reads configuration space and never enables bus mastering or changes BARs.
@@ -425,6 +448,12 @@ serial_acpi_discovery:
     db 'Project Assembly: ACPI root tables validated', 13, 10, 0
 serial_pci_discovery:
     db 'Project Assembly: PCI configuration scan complete', 13, 10, 0
+serial_madt_discovery:
+    db 'Project Assembly: MADT topology parsed', 13, 10, 0
+serial_madt_invalid:
+    db 'Project Assembly: MADT parse failed validation', 13, 10, 0
+serial_madt_unavailable:
+    db 'Project Assembly: MADT not present', 13, 10, 0
 
 ; 8 rows per uppercase ASCII letter A-Z. Bit 7 is the leftmost pixel.
 font8x8:
@@ -465,6 +494,9 @@ acpi_info_record:
 align 16
 pci_info_record:
     resb PCI_INFO_size
+align 16
+madt_info_record:
+    resb MADT_INFO_size
 align 16
 kernel_stack_bottom:
     resb 16384

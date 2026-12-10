@@ -1,6 +1,6 @@
 # Implementation Status
 
-## Current milestone — ACPI and PCI discovery integrated
+## Current milestone — MADT topology discovery integrated
 
 Source additions for this milestone:
 
@@ -16,6 +16,8 @@ Source additions for this milestone:
 5. A fixed 128-function inventory with an explicit truncation indicator.
 6. Kernel startup integration, BSS records, build-script integration, and
    dedicated implementation/limitations documentation.
+7. Bounded MADT parsing for xAPIC/x2APIC processors, I/O APICs, interrupt-source
+   overrides, and the optional Local APIC address override.
 
 ## Current source milestone history
 
@@ -25,10 +27,12 @@ Source additions for this milestone:
 - Milestone 4: bounded COM1 diagnostics.
 - Milestone 5: guarded CPUID capability discovery.
 - Milestone 6: ACPI table discovery and read-only PCI inventory.
+- Milestone 7: MADT processor and interrupt-controller topology inventory.
 
 ## Validation performed in this workspace
 
 - `python3 tools/check_source.py` — passed.
+- `make check` — passed after Milestone 7 integration.
 - `make check` — passed (source checks, Python bytecode compilation, shell
   syntax checks).
 - `bash -n build.sh tools/run_qemu.sh` — passed.
@@ -65,3 +69,27 @@ Source additions for this milestone:
 - The source still has not passed a complete NASM compile/link, a UEFI VM boot,
   or a physical hardware test. Passing structural checks is not evidence of a
   bootable OS.
+
+
+## Milestone 7 — MADT topology parser
+
+**Source integrated:** yes
+**Source checks:** passed (`make check`)
+**Assembled:** not yet
+**Boot-tested in a VM:** not yet
+**Tested on target hardware:** not yet
+
+### Implemented in source
+
+1. Bounded validation of MADT signature, 44-byte minimum header, 1 MiB maximum
+   table length, pointer arithmetic, and full-table checksum.
+2. Parsing of Local APIC processor records (type 0) and x2APIC processor
+   records (type 9), preserving ACPI UID, APIC ID, flags, and source type.
+3. Parsing of I/O APIC records (type 1), interrupt-source overrides (type 2),
+   and 64-bit Local APIC address overrides (type 5).
+4. Hard caps of 4,096 subtables, 64 processors, 16 I/O APICs, and 32 interrupt
+   overrides; capacity exhaustion is reflected in a truncation flag.
+5. Kernel startup integration and a fixed 1,832-byte summary record.
+
+This milestone does not map or initialize APIC hardware, configure interrupt
+routing, start additional processors, or enable interrupts.

@@ -10,11 +10,12 @@ Project Assembly is a custom x86-64 desktop operating system project. The initia
 - Validates the kernel image header, entry offset, and complete runtime footprint (including BSS).
 - Closes filesystem handles, captures the final memory map, exits UEFI boot services, and transfers control to the kernel.
 - Kernel validates the versioned boot information block, records basic CPUID information, clears BSS including its private stack, and draws a basic status screen using the correct RGB/BGR palette.
-- Kernel replaces firmware descriptor state with a private GDT, loads a 64-bit TSS, and installs a 256-entry IDT with distinct stubs for all 32 architectural exception vectors. Double fault, NMI, and machine-check exceptions use dedicated IST stacks. Fatal exceptions record vector, error code, RIP, CS, RFLAGS, and CR2, emit a bounded diagnostic message to COM1 when available, then halt. The kernel also emits a startup line through the same optional polling UART.
+- Kernel replaces firmware descriptor state with a private GDT, loads a 64-bit TSS, and installs a 256-entry IDT with distinct stubs for all 32 architectural exception vectors. Double fault, NMI, and machine-check exceptions use dedicated IST stacks. Fatal exceptions record vector, error code, RIP, CS, RFLAGS, and CR2, emit a bounded diagnostic message to COM1 when available, then halt. The kernel also emits startup diagnostics through the same optional polling UART.
+- Kernel parses MADT topology after validating the ACPI root tables. It records xAPIC/x2APIC processor entries, I/O APIC addresses and GSI bases, ISA interrupt-source overrides, and an optional 64-bit Local APIC address override. The parser is bounded and does not initialize or program interrupt controllers.
 
 **Validation status:** the project source has not yet been assembled or executed. NASM and QEMU are unavailable in the current build workspace. Structural checks passed, and the linker configuration was smoke-tested with temporary stub objects, but that is not a boot test. Do not use this source on the target PC yet.
 
-This is a minimal boot milestone, not a usable desktop operating system. It has no scheduler, interrupt-controller routing, enabled hardware interrupts, device drivers, filesystem implementation, graphics driver, networking, audio, installer, or application support yet. The current TSS/IST setup is limited to the bootstrap processor. Serial diagnostics use legacy COM1 I/O ports and are optional; a missing UART is not treated as a boot failure.
+This is a minimal boot milestone, not a usable desktop operating system. It has no scheduler, interrupt-controller routing, enabled hardware interrupts, device drivers, filesystem implementation, graphics driver, networking, audio, installer, or application support yet. MADT data is only inventoried; APIC MMIO has not been mapped or initialized. The current TSS/IST setup is limited to the bootstrap processor. Serial diagnostics use legacy COM1 I/O ports and are optional; a missing UART is not treated as a boot failure.
 
 ## Build
 
@@ -43,8 +44,7 @@ directory as a virtual FAT drive. It does not access physical disks.
 
 ## Firmware and PCI discovery
 
-The ACPI summary ABI is documented in `docs/ACPI_DISCOVERY.md`; the PCI
-inventory ABI and its safety limits are documented in `docs/PCI_ENUMERATION.md`.
+The ACPI summary ABI is documented in `docs/ACPI_DISCOVERY.md`; MADT CPU and interrupt-controller topology is documented in `docs/MADT_TOPOLOGY.md`; the PCI inventory ABI and its safety limits are documented in `docs/PCI_ENUMERATION.md`.
 These modules depend on the bootstrap firmware mapping and have not yet been
 assembled or exercised. Neither is a replacement for complete ACPI or PCI
 subsystem support.

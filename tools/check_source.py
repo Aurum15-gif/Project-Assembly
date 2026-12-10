@@ -13,8 +13,10 @@ CPUID = (ROOT / "kernel/cpu/cpuid.asm").read_text()
 CPU_INFO = (ROOT / "include/cpu_info.inc").read_text()
 ACPI_INFO = (ROOT / "include/acpi_info.inc").read_text()
 PCI_INFO = (ROOT / "include/pci_info.inc").read_text()
+MADT_INFO = (ROOT / "include/madt_info.inc").read_text()
 ACPI = (ROOT / "kernel/firmware/acpi.asm").read_text()
 PCI = (ROOT / "kernel/bus/pci.asm").read_text()
+MADT = (ROOT / "kernel/firmware/madt.asm").read_text()
 BUILD = (ROOT / "build.sh").read_text()
 
 
@@ -234,10 +236,46 @@ if "acpi_info_record:" not in KERNEL or "resb ACPI_INFO_size" not in KERNEL:
 if "pci_info_record:" not in KERNEL or "resb PCI_INFO_size" not in KERNEL:
     raise AssertionError("PCI inventory record is not reserved in kernel BSS")
 
+# MADT parsing creates a bounded topology inventory without touching APIC MMIO
+# or programming interrupt routing. Every variable-length entry is range-checked.
+if "%include \"include/madt_info.inc\"" not in KERNEL:
+    raise AssertionError("Kernel does not include the MADT_INFO record layout")
+if "extern madt_parse" not in KERNEL or "call madt_parse" not in KERNEL:
+    raise AssertionError("MADT parser is not integrated into kernel startup")
+if "MADT_INFO_size != 1832" not in MADT_INFO:
+    raise AssertionError("MADT_INFO fixed record size changed")
+for token in ("MADT_MAX_ENTRIES            4096", "MADT_MAX_PROCESSORS         64",
+              "MADT_MAX_IOAPICS            16", "MADT_MAX_ISO                32",
+              "MADT_INFO_PROCESSORS_OFFSET 40",
+              "MADT_INFO_IOAPICS_OFFSET    (MADT_INFO_PROCESSORS_OFFSET + MADT_MAX_PROCESSORS * 16)",
+              "MADT_INFO_ISO_OFFSET        (MADT_INFO_IOAPICS_OFFSET + MADT_MAX_IOAPICS * 16)"):
+    if token not in MADT_INFO:
+        raise AssertionError(f"MADT inventory layout or bounds are missing: {token}")
+for token in ("0x43495041", "cmp eax, 44", "cmp eax, 0x00100000",
+              "add r13, r15", "add r10, rax", "jc .invalid",
+              "MADT_INFO.local_apic_address", "MADT_INFO.processor_count",
+              "MADT_INFO.ioapic_count", "MADT_INFO.iso_count",
+              "MADT_FLAG_LAPIC_OVERRIDE", "MADT_FLAG_TRUNCATED",
+              "MADT_MAX_ENTRIES", "MADT_MAX_PROCESSORS", "MADT_MAX_IOAPICS", "MADT_MAX_ISO"):
+    if token not in MADT:
+        raise AssertionError(f"MADT parser is missing bounds or topology field: {token}")
+for entry_type in (".local_apic:", ".io_apic:", ".interrupt_override:",
+                   ".local_apic_override:", ".local_x2apic:"):
+    if entry_type not in MADT:
+        raise AssertionError(f"MADT parser does not handle {entry_type}")
+for forbidden in ("out dx", "wrmsr", "mov [rax],", "mov [r8 + 0x10]"):
+    if forbidden in MADT:
+        raise AssertionError(f"MADT discovery unexpectedly configures hardware: {forbidden}")
+if "kernel/firmware/madt.asm" not in BUILD or "kernel-madt.o" not in BUILD:
+    raise AssertionError("MADT parser is not included in the kernel build")
+if "madt_info_record:" not in KERNEL or "resb MADT_INFO_size" not in KERNEL:
+    raise AssertionError("MADT summary record is not reserved in kernel BSS")
+
 print("Source structure checks passed.")
 print(f"Boot information protocol: version {macro('BOOTINFO_VERSION')}, {size} bytes")
 print("Serial diagnostics: optional COM1, bounded polling.")
 print("CPU discovery: guarded CPUID leaves, read-only capability capture.")
 print("ACPI discovery: bounded RSDP/RSDT/XSDT validation and key table pointers.")
 print("PCI discovery: read-only mechanism #1 inventory, 128-function cap.")
+print("MADT discovery: bounded CPU / I/O APIC / interrupt-override inventory.")
 print("Note: these checks do not assemble, link, emulate, or validate firmware behavior.")

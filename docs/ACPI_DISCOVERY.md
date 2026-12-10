@@ -16,12 +16,14 @@ boot information block. The parser validates:
   constrained to 36 bytes–1 MiB and checksum verified.
 
 Valid root entries are scanned for `APIC` (MADT), `MCFG`, `HPET`, and `FACP`
-(FADT). A bounded summary is stored in `ACPI_INFO` in kernel BSS.
+(FADT). A bounded summary is stored in `ACPI_INFO` in kernel BSS. When a MADT
+is found, the separate parser described in `docs/MADT_TOPOLOGY.md` extracts a
+bounded CPU / I/O APIC / interrupt-override inventory.
 
 ## Deliberate limits
 
 This is table discovery, not full ACPI support. It does not interpret AML,
-parse MADT interrupt-controller subtables, inspect FADT reset/PM timer fields,
+initialize APIC interrupt controllers, inspect FADT reset/PM timer fields,
 map MCFG ECAM apertures, initialize HPET, or invoke ACPI methods. A firmware
 pointer can still fault if it is not mapped or points to inaccessible memory;
 checksums are integrity checks, not proof that an address is mapped or safe.
