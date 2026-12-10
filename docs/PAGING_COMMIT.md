@@ -1,0 +1,97 @@
+# Inactive-root 4-KiB page-table commit — Milestone 24
+
+## Scope and intentionally narrow operation
+
+Milestone 24 adds the first page-table write operation, but it is not a general
+virtual-memory mapper. `paging_commit_map_4k` installs exactly one 4-KiB leaf
+PTE into a **kernel-owned, inactive page-table tree** when the complete parent
+hierarchy already exists and the selected PT slot is exactly zero.
+
+It rejects a target whose root physical page matches the current CR3 root,
+even if the current CR3 uses another PCID. It rejects plans with a missing
+intermediate table, huge-page demotion, a present or nonzero leaf slot, and an
+already committed plan. It does not allocate intermediate tables, replace a
+mapping, unmap a page, switch CR3, or invalidate the TLB.
+
+Because the tree must be inactive and the modified parent table must be
+exclusive to that tree, the single leaf store does not change the translations
+of the currently active address space. Loading the new root is a later
+operation and must use a deliberate CR3/PCID flush policy.
+
+## Commit context and callbacks
+
+`PAGING_COMMIT_CONTEXT` is 72 bytes and provides:
+
+- `edit_context`: the original `PAGING_EDIT_CONTEXT` used to regenerate the
+  read-only plan.
+- `active_paging_info`: a captured snapshot of the *currently active* paging
+  context. The backend compares its raw CR3 to the live CR3 before and after
+  callbacks and uses it to validate the writable alias.
+- `table_owner_validator`: callback with `RDI=physical page`, `RSI=owner ID`,
+  `RDX=cookie`; it must return exactly `EAX=1` only when the full page is
+  `PAGE_OWNER_PAGE_TABLE`, eligible normal WB RAM, and exclusive to this
+  inactive tree (not reachable as a page table from any active or other root).
+- `writable_alias_resolver`: callback with `RDI=physical page`, `RSI=cookie`;
+  it returns a stable, aligned alias in the currently active address space.
+  Its contract must guarantee normal WB RAM and supervisor-writable access.
+  The backend then walks that alias through `active_paging_info` and verifies
+  exact physical translation, present, writable, and supervisor-only effective
+  permissions.
+- `serialization_lock`: a shared, aligned qword lock used by all writers of
+  this inactive tree. The backend uses a non-blocking atomic compare/exchange.
+- `table_owner_id`: must equal `PAGE_OWNER_PAGE_TABLE`; flags and reserved
+  fields must match their defined values.
+
+The writable-alias callback is trusted to enforce cache-type policy because
+the current paging walker does not decode PAT/MTRR effective cache type. The
+walker independently proves only the translated physical address and
+architectural present/RW/US permissions. The callback must not treat a UEFI
+WB descriptor capability as proof of current cache configuration.
+
+## Transaction order and failure behavior
+
+The caller must enter with local interrupts disabled. This prevents an
+interrupt on the same CPU from re-entering and deadlocking on the lock. The
+atomic lock serializes cooperating CPUs; every page-table writer for the
+inactive tree must use the same lock, and callbacks must not re-enter this
+backend.
+
+Under the lock, the backend:
+
+1. Verifies the captured active CR3 still matches hardware and differs from
+the target root.
+2. Reruns `paging_plan_map_4k` and compares all 112 bytes of the fresh plan to
+the caller's snapshot.
+3. Verifies ownership/exclusivity of the root and parent PT page.
+4. Obtains a writable alias and walks it through the active root to prove that
+   it maps the exact parent page with present, supervisor, effective RW
+   permission.
+5. Rechecks the active CR3 and requires the selected leaf qword to remain zero.
+6. Performs one aligned 64-bit PTE store, fences it, and sets
+   `PAGING_PLAN_FLAG_COMMITTED` in the plan.
+
+All failure-capable checks precede the PTE store. Any failure releases the
+lock and leaves the page table unchanged. The implementation has no rollback
+path because it performs no allocation and has exactly one final store.
+
+The backend requires IF=0 and a lock pointer. A busy lock returns an error
+rather than spinning. It does not execute `CLI`, modify CR0/CR3/CR4/EFER, or
+execute `INVLPG`. It is not called during startup.
+
+## Explicit limitations and next steps
+
+The current backend only commits into a preconstructed tree with an existing
+empty PT entry. It does not create missing PDPT/PD/PT pages, reclaim allocated
+tables on rollback, install writable access windows into the page-access
+registry, unmap, handle huge-page demotion, share/clone kernel mappings, or
+activate a new root. The exclusive-ownership callback is a trust boundary and
+must be implemented by a future kernel address-space owner manager before
+this backend can be used in a runtime allocator.
+
+`tools/test_paging_commit.py` is a Python reference model. It covers active-root
+rejection, interrupt and lock policy, stale-plan detection, root/parent
+ownership, writable alias translation and permissions, existing leaf conflicts,
+one-store success, and failure atomicity. These tests do not execute NASM.
+NASM remains unavailable in the current workspace, so the module has not been
+assembled or linked. QEMU/OVMF and physical-hardware testing have not been run.
+The commit routine is opt-in and not called during startup.

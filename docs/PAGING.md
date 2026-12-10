@@ -1,4 +1,4 @@
-# x86-64 paging inspection, UEFI bootstrap resolver, and map preflight — Milestone 23
+# x86-64 paging inspection, UEFI resolver, map preflight, and inactive-root commit — Milestone 24
 
 ## Captured paging context
 
@@ -135,3 +135,35 @@ page-table modification must remain disabled.
 identity virtual alias only when descriptor validation succeeds, or zero on
 failure. `paging_walk_virtual` retains its prior ABI and accepts the resolver
 function plus cookie.
+
+
+## Controlled inactive-root leaf commit — Milestone 24
+
+`paging_commit_map_4k` is the first operation that writes a page-table entry.
+It is deliberately restricted to one empty 4-KiB PT slot in a fully existing,
+kernel-owned **inactive** page-table tree. It rejects the live CR3 root, missing
+intermediate tables, already-present plans, and nonzero leaf slots. It does
+not allocate table pages, unmap, activate CR3, or invalidate the TLB.
+
+The commit path re-runs the read-only planner under a shared non-blocking lock,
+compares the complete plan snapshot, verifies the captured active CR0/CR3/CR4/EFER
+state, validates ownership/exclusivity of the target root and parent PT page, and obtains a writable alias for the parent
+through a trusted callback. The alias is independently walked using the
+currently active paging context and must resolve to the exact physical parent
+page with effective present, supervisor, writable permissions. The callback
+must additionally guarantee normal WB RAM; the walker does not infer effective
+PAT/MTRR cache type from UEFI descriptor capabilities.
+
+The caller must have interrupts disabled. All failure-capable checks occur
+before one aligned 64-bit PTE store. A failed operation releases the lock and
+leaves the tree unchanged. The plan is marked committed after the store. Since
+the root is inactive and the parent table is exclusive to it, this operation
+does not alter the active address space and does not require `INVLPG`. A future
+CR3 activation must implement an explicit PCID/translation-flush policy.
+
+See `docs/PAGING_COMMIT.md` for callback contracts and limits. The backend is
+linked but not called during startup. Missing-table allocation, rollback,
+unmapping, access-registry registration, address-space activation, and SMP TLB
+shootdown remain future work. `tools/test_paging_commit.py` validates a Python
+reference model; it does not execute the NASM module. NASM remains unavailable,
+so assembly/link validation and all VM/physical boot testing remain outstanding.

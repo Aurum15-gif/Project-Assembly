@@ -25,6 +25,7 @@ PAGE_ACCESS_INFO = (ROOT / "include/page_access.inc").read_text()
 PAGE_ACCESS = (ROOT / "kernel/mm/page_access.asm").read_text()
 PAGING_INFO = (ROOT / "include/paging.inc").read_text()
 PAGING = (ROOT / "kernel/mm/paging.asm").read_text()
+PAGING_COMMIT = (ROOT / "kernel/mm/paging_commit.asm").read_text()
 PCI = (ROOT / "kernel/bus/pci.asm").read_text()
 MADT = (ROOT / "kernel/firmware/madt.asm").read_text()
 AML = (ROOT / "kernel/firmware/aml.asm").read_text()
@@ -649,6 +650,60 @@ for struct_name, (expected_size, expected_fields) in paging_structs.items():
         offset += {"d": 4, "q": 8}[width] * int(count)
     if actual != expected_fields or offset != expected_size:
         raise AssertionError(f"Unexpected {struct_name} layout: size={offset}, fields={actual}")
+
+# Controlled paging commit support is intentionally restricted to a private,
+# inactive root with an existing empty PT slot. It performs one leaf store only.
+for token in (
+    "GLOBAL paging_commit_map_4k", "PAGING_COMMIT_CONTEXT_VALID",
+    "PAGING_COMMIT_CONTEXT.table_owner_validator",
+    "PAGING_COMMIT_CONTEXT.writable_alias_resolver",
+    "PAGING_COMMIT_CONTEXT.serialization_lock",
+    "PAGING_PLAN_FLAG_COMMITTED", "PAGING_ERROR_COMMIT_ACTIVE_ROOT",
+    "PAGING_ERROR_COMMIT_IF_ENABLED", "PAGING_ERROR_COMMIT_LOCKED",
+    "PAGING_ERROR_COMMIT_STALE", "PAGING_ERROR_COMMIT_OWNER",
+    "PAGING_ERROR_COMMIT_ALIAS", "PAGING_ERROR_COMMIT_UNSUPPORTED",
+    "PAGING_PLAN_FLAG_MISSING", "call paging_plan_map_4k",
+    "repe cmpsq", "mov rax, cr3", "mov rax, cr0", "mov rax, cr4", "rdmsr", "pushfq", "lock cmpxchg",
+    "call paging_walk_virtual", "PAGING_RESULT_WRITABLE",
+    "PAGING_RESULT_USER", "cmp qword [rdx], 0", "mov [rdx], rax", "mfence",
+):
+    if token not in PAGING_COMMIT:
+        raise AssertionError(f"Paging commit backend is missing a required guard/action: {token}")
+commit_code = "\n".join(line.split(";", 1)[0] for line in PAGING_COMMIT.splitlines())
+for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b"):
+    if re.search(forbidden, commit_code, re.IGNORECASE):
+        raise AssertionError(f"Inactive-root page commit unexpectedly changes machine/TLB state: {forbidden}")
+if len(re.findall(r"\bmov\s+\[rdx\],\s*rax\b", commit_code, re.IGNORECASE)) != 1:
+    raise AssertionError("Inactive-root commit must have exactly one page-table qword store")
+if PAGING_COMMIT.index("lock cmpxchg") > PAGING_COMMIT.index("call paging_plan_map_4k"):
+    raise AssertionError("Mapping plan must be revalidated while the page-table lock is held")
+if PAGING_COMMIT.index("cmp qword [rdx], 0") > PAGING_COMMIT.index("mov [rdx], rax"):
+    raise AssertionError("The selected PTE must be rechecked empty before the commit store")
+if "kernel/mm/paging_commit.asm" not in BUILD or "kernel-paging-commit.o" not in BUILD:
+    raise AssertionError("Paging commit module is not included in the kernel build")
+if "kernel-paging-commit.o" not in (ROOT / "build.sh").read_text():
+    raise AssertionError("Paging commit object is not linked into the kernel")
+if "call paging_commit_map_4k" in KERNEL:
+    raise AssertionError("Inactive-root page-table commit must remain opt-in, not run at startup")
+if "tools/test_paging_commit.py" not in makefile or "tools/test_paging_commit.py" not in makefile.split("py_compile", 1)[1]:
+    raise AssertionError("Paging commit reference tests are missing from make check/py_compile")
+commit_struct = re.search(r"struc PAGING_COMMIT_CONTEXT\n(.*?)endstruc", PAGING_INFO, re.S)
+if not commit_struct:
+    raise AssertionError("PAGING_COMMIT_CONTEXT ABI is missing")
+commit_fields = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+(\d+)(?:\s*;.*)?$", commit_struct.group(1), re.M)
+commit_offsets = {}
+commit_size = 0
+for field, width, count in commit_fields:
+    commit_offsets[field] = commit_size
+    commit_size += {"d": 4, "q": 8}[width] * int(count)
+expected_commit_fields = {"edit_context": 0, "active_paging_info": 8,
+                          "table_owner_validator": 16, "table_owner_cookie": 24,
+                          "writable_alias_resolver": 32, "writable_cookie": 40,
+                          "serialization_lock": 48, "flags": 56,
+                          "table_owner_id": 60, "reserved": 64}
+if commit_size != 72 or commit_offsets != expected_commit_fields:
+    raise AssertionError(f"Unexpected PAGING_COMMIT_CONTEXT layout: size={commit_size}, fields={commit_offsets}")
+print("Paging commit: serialized single-leaf install into exclusive inactive roots; no allocation, CR3 switch, or TLB operation.")
 
 print("Paging: read-only 4/5-level walker, UEFI identity resolver, and 4-KiB map preflight planner.")
 

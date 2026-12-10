@@ -97,3 +97,16 @@ NASM is unavailable in the current workspace, so assembly and link validation
 remain outstanding. QEMU/OVMF and physical-hardware tests have not been run.
 The planner is not called during startup and does not make page zeroing or
 writable mapping available.
+
+
+## Follow-on commit stage
+
+Milestone 24 adds `paging_commit_map_4k`, a deliberately limited backend for
+one empty leaf slot in an existing kernel-owned inactive page-table tree. It
+reruns and compares the complete plan under a shared lock, checks the live
+active CR0/CR3/CR4/EFER snapshot, validates exclusive ownership of the target
+root and parent PT page, and verifies a writable supervisor alias through the
+active root before one 64-bit store. It rejects missing intermediate tables
+and any attempt to edit the active root. It does not allocate tables, activate
+the root, or invalidate the TLB. See `docs/PAGING_COMMIT.md` for the separate
+commit ABI and trust boundaries.

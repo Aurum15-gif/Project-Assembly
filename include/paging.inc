@@ -79,11 +79,22 @@ endstruc
 
 %define PAGING_PLAN_FLAG_VALID      (1 << 0)
 %define PAGING_PLAN_FLAG_MISSING    (1 << 1)
+%define PAGING_PLAN_FLAG_COMMITTED  (1 << 2)
 
 %define PAGING_ERROR_MAP_CONFLICT   11
 %define PAGING_ERROR_MAP_PERMISSION 12
 %define PAGING_ERROR_MAP_TARGET     13
 %define PAGING_ERROR_MAP_CONTEXT    14
+%define PAGING_ERROR_COMMIT_ACTIVE_ROOT 15
+%define PAGING_ERROR_COMMIT_IF_ENABLED 16
+%define PAGING_ERROR_COMMIT_LOCKED  17
+%define PAGING_ERROR_COMMIT_STALE   18
+%define PAGING_ERROR_COMMIT_OWNER   19
+%define PAGING_ERROR_COMMIT_ALIAS   20
+%define PAGING_ERROR_COMMIT_UNSUPPORTED 21
+%define PAGING_ERROR_COMMIT_CONTEXT 22
+
+%define PAGING_COMMIT_CONTEXT_VALID (1 << 0)
 
 struc PAGING_EDIT_CONTEXT
     .paging_info:           resq 1
@@ -118,4 +129,27 @@ endstruc
 
 %if PAGING_EDIT_PLAN_size != 112
     %error "PAGING_EDIT_PLAN must remain exactly 112 bytes"
+%endif
+
+
+; Controlled first-stage commit backend. This ABI deliberately supports only
+; an already-existing hierarchy with one empty PT slot, and only in a
+; kernel-owned page-table tree that is NOT the currently active CR3 root.
+; The backend performs a single aligned 64-bit leaf store. No intermediate
+; tables are allocated, and no TLB invalidation is needed for an inactive root.
+struc PAGING_COMMIT_CONTEXT
+    .edit_context:              resq 1 ; original PAGING_EDIT_CONTEXT
+    .active_paging_info:        resq 1 ; freshly captured current CR3 context
+    .table_owner_validator:     resq 1 ; exclusive table-page owner/policy callback
+    .table_owner_cookie:        resq 1
+    .writable_alias_resolver:   resq 1 ; alias in the currently active address space
+    .writable_cookie:           resq 1
+    .serialization_lock:        resq 1 ; shared qword lock, initially zero
+    .flags:                     resd 1
+    .table_owner_id:            resd 1 ; must be PAGE_OWNER_PAGE_TABLE
+    .reserved:                  resq 1
+endstruc
+
+%if PAGING_COMMIT_CONTEXT_size != 72
+    %error "PAGING_COMMIT_CONTEXT must remain exactly 72 bytes"
 %endif

@@ -1,5 +1,50 @@
 # Implementation Status
 
+## Current milestone — inactive-root 4-KiB page-table commit (Milestone 24)
+
+**Source integrated into build:** yes
+**Python reference tests:** added and passing (`make check`)
+**Source/ABI checks:** passing (`make check`)
+**Assembled and linked:** not yet — NASM is unavailable
+**Boot-tested in a VM:** not yet — QEMU/OVMF are unavailable
+**Tested on target hardware:** not yet
+
+### Implemented in source
+
+1. Added a 72-byte `PAGING_COMMIT_CONTEXT` ABI with explicit callbacks for the
+   inactive-tree edit context, live active paging snapshot, exclusive table
+   ownership validation, writable alias resolution, and serialization lock.
+2. Added `paging_commit_map_4k`, which revalidates the full 112-byte mapping
+   plan under a shared non-blocking lock and checks that the target root is not
+   the currently active CR3 root.
+3. Requires interrupts disabled, validates root and parent page-table
+   ownership/exclusivity, obtains a writable alias, and independently walks
+   the alias through the active address space to verify exact physical
+   translation and present/supervisor/RW permissions.
+4. Installs one aligned 64-bit leaf PTE only when the existing hierarchy is
+   complete and the selected leaf qword is exactly zero. Marks the plan
+   committed after the single store. No failure-capable step follows the store.
+5. Rejects active-root edits, missing intermediate tables, stale plans, owner
+   failures, busy locks, IF-enabled callers, and invalid writable aliases.
+6. Adds a Python reference model, source/ABI checks, build integration, and
+   `docs/PAGING_COMMIT.md`.
+
+### Runtime boundary
+
+This is an actual page-table write, but only to an inactive, kernel-owned tree
+with an already-existing PT page. It does not allocate intermediate tables,
+unmap, demote huge pages, activate CR3, or invalidate the TLB. The table-owner
+callback must prove that the root and modified parent page are exclusive to
+the inactive tree. The writable-alias callback must guarantee WB normal RAM;
+the walker independently verifies translation and architectural RW/supervisor
+permissions but does not derive PAT/MTRR cache type. The backend is linked but
+not called at startup. No new access-registry entry is registered and page
+zeroing remains disabled. Python reference tests and source checks do not
+execute the NASM code. NASM is unavailable, so assembly/link validation and
+QEMU/OVMF/physical boot tests remain outstanding.
+
+---
+
 ## Current milestone — read-only 4-KiB page-map preflight (Milestone 23)
 
 **Source integrated:** yes
