@@ -17,11 +17,13 @@
 5. Boot information block construction.
 6. UEFI memory-map capture and `ExitBootServices` retry loop.
 7. Kernel handoff using `RDI` for the boot information pointer.
-8. Kernel-side validation, CPUID capture, conventional-memory map scan, private bootstrap stack, framebuffer clear, and status banner.
+8. Kernel-side validation, CPUID capture, conventional-memory map scan, explicit BSS clearing (including the bootstrap stack), framebuffer clear, and RGB/BGR-correct status banner.
+9. Kernel header declares its complete runtime footprint, including BSS; loader rejects footprints larger than its 4 MiB allocation.
+10. Loader closes open filesystem handles before its final memory-map query and rejects absent/unsupported GOP framebuffers.
 
 ### Known limitations and follow-up work
 
-- The project NASM source has not yet been assembled or linked in this environment because NASM is not installed. A package-manager toolchain installation attempt timed out.
+- The project NASM source has not yet been assembled or linked in this environment because NASM is not installed. The package-manager installation attempt timed out, and outbound DNS is unavailable from this workspace.
 - Linker-script and EFI PE-link flag smoke tests passed using tiny temporary GNU/COFF assembly stubs; these do not validate the NASM source or the bootloader behavior.
 - QEMU is not installed, so virtual boot testing is not currently available.
 - The bootloader uses a provisional flat kernel image format and a 4 MiB maximum image size.
@@ -35,8 +37,9 @@
 
 - `python3 tools/check_source.py` — passed.
 - `bash -n build.sh` — passed.
-- `python3 -m py_compile tools/check_source.py` — passed.
-- Kernel linker-script smoke test with a temporary non-project object — passed.
-- UEFI PE linker-flag smoke test with a temporary COFF stub — passed.
+- `python3 -m py_compile tools/check_source.py tools/verify_artifacts.py` — passed.
+- Kernel linker-script smoke test with a temporary non-project object, including the new BSS footprint field — passed.
+- UEFI PE linker-flag smoke test with a temporary COFF stub, confirming AMD64 PE32+ and EFI Application subsystem — passed.
+- Artifact-verifier logic is included in the build pipeline; it can only validate the actual image after NASM is available.
 
-These checks do not compile the project NASM files and do not demonstrate that the firmware can boot the image.
+These checks do not compile the project NASM files and do not demonstrate that the firmware can boot the image. No claim is made that the current bootloader or kernel is bootable yet.

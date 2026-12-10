@@ -12,9 +12,9 @@ This document describes the first implementation's handoff. It is intentionally 
 | 8 | 4 | Version | `1` |
 | 12 | 4 | Header size | `32` bytes |
 | 16 | 8 | Entry offset | Byte offset from image base |
-| 24 | 8 | Reserved | Must be zero |
+| 24 | 8 | Image memory size | Complete runtime footprint including BSS; must not exceed the loader allocation limit |
 
-The entry offset must be at least the header size and less than the number of bytes read. The current loader allocates 4 MiB and rejects an image that fills the entire buffer. A future image format may replace this container.
+The entry offset must be at least the header size and less than the number of bytes read. The declared image memory size must be at least the file size and no more than 4 MiB. The loader allocates a 4 MiB region, and the kernel clears its BSS range (including its bootstrap stack) before using it. The loader rejects a file that fills the entire buffer. A future image format may replace this container.
 
 ## Entry convention
 

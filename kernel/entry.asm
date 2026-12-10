@@ -10,15 +10,18 @@ default rel
 %include "bootinfo.inc"
 
 global kernel_entry
+extern __bss_start
+extern __bss_end
+extern __kernel_memory_size
 
-section .kernel_header align=8
+section .kernel_header progbits alloc noexec nowrite align=8
     dq KERNEL_IMAGE_MAGIC
     dd KERNEL_IMAGE_VERSION
     dd KERNEL_IMAGE_HEADER_SIZE
     dq kernel_entry
-    dq 0
+    dq __kernel_memory_size
 
-section .text align=16
+section .text progbits alloc exec nowrite align=16
 
 kernel_entry:
     cli
@@ -27,6 +30,15 @@ kernel_entry:
     mov r12, rdi
     lea rsp, [rel kernel_stack_top]
     and rsp, -16
+
+    ; The flat image omits NOLOAD BSS bytes. Clear the complete BSS range,
+    ; including the bootstrap stack, before any code relies on it.
+    lea rdi, [rel __bss_start]
+    lea rax, [rel __bss_end]
+    sub rax, rdi
+    mov rcx, rax
+    xor eax, eax
+    rep stosb
 
     ; Refuse to use an unknown boot protocol version or malformed block.
     test r12, r12
@@ -117,6 +129,9 @@ kernel_entry:
     jb kernel_halt
     mov eax, ebx
     imul rax, r15
+    mov rcx, 0x3FFFFFFFFFFFFFFF
+    cmp rax, rcx
+    ja kernel_halt
     shl rax, 2
     cmp rax, [r12 + BI_FRAMEBUFFER_SIZE]
     ja kernel_halt
@@ -133,10 +148,22 @@ kernel_entry:
 .clear_screen:
     mov rdi, r13
     mov ecx, ebx
-    imul ecx, r15d                       ; stride * height pixels
+    imul rcx, r15                        ; stride * height pixels (64-bit count)
     rep stosd
 
-    ; Draw a small cyan title and a second-line boot status message.
+    ; Text and the accent rule are only drawn when the complete fixed layout
+    ; fits. The framebuffer can be smaller than the target monitor resolution.
+    cmp r14d, 704
+    jb kernel_idle
+    cmp r15d, 147
+    jb kernel_idle
+
+    ; Draw the same RGB palette on either GOP pixel format. The packed pixel
+    ; constants differ because RGB and BGR modes place red/blue in opposite
+    ; byte lanes in little-endian framebuffer memory.
+    cmp dword [r12 + BI_FRAMEBUFFER_PIXEL_FORMAT], 0
+    jne .bgr_palette
+
     mov rdi, r13
     mov esi, ebx
     mov edx, 64
@@ -152,7 +179,28 @@ kernel_entry:
     lea r8, [rel status_text]
     mov r9d, 0x00D0E8F0
     call draw_text
+    mov eax, 0x00E0B840
+    jmp .draw_rule
 
+.bgr_palette:
+    mov rdi, r13
+    mov esi, ebx
+    mov edx, 64
+    mov ecx, 64
+    lea r8, [rel title_text]
+    mov r9d, 0x0050D0F0
+    call draw_text
+
+    mov rdi, r13
+    mov esi, ebx
+    mov edx, 64
+    mov ecx, 104
+    lea r8, [rel status_text]
+    mov r9d, 0x00F0E8D0
+    call draw_text
+    mov eax, 0x0040B8E0
+
+.draw_rule:
     ; Draw an accent rule below the text.
     mov rdi, r13
     mov esi, ebx
@@ -160,7 +208,6 @@ kernel_entry:
     mov ecx, 144
     mov r8d, 640
     mov r9d, 3
-    mov eax, 0x00E0B840
     call draw_rectangle
 
     ; This milestone intentionally stops here. No scheduler, device drivers,
@@ -225,8 +272,8 @@ draw_text:
 
     mov rdi, r12
     mov esi, r13d
-    lea edx, [r14d + r11d * 2]
-    lea ecx, [r15d + r9d * 2]
+    lea edx, [r14 + r11 * 2]
+    lea ecx, [r15 + r9 * 2]
     mov r8d, [rbp - 48]
     call put_pixel
 
@@ -266,8 +313,8 @@ draw_text:
 ; Clobbers EAX only.
 put_pixel:
     mov eax, ecx
-    imul eax, esi
-    add eax, edx
+    imul rax, rsi
+    add rax, rdx
     shl rax, 2
     mov [rdi + rax], r8d
     ret
@@ -296,8 +343,8 @@ draw_rectangle:
 .column:
     mov rdi, r12
     mov esi, r13d
-    lea edx, [r14d + r11d]
-    lea ecx, [r15d + r10d]
+    lea edx, [r14 + r11]
+    lea ecx, [r15 + r10]
     mov r8d, [rbp - 52]
     call put_pixel
     inc r11d
@@ -315,7 +362,7 @@ draw_rectangle:
     pop rbp
     ret
 
-section .rdata align=8
+section .rdata progbits alloc noexec nowrite align=8
 
 title_text:
     db 'PROJECT ASSEMBLY', 0
@@ -351,7 +398,7 @@ font8x8:
     db 0x41,0x41,0x22,0x14,0x08,0x08,0x08,0x00 ; Y
     db 0x7E,0x02,0x04,0x18,0x20,0x40,0x7E,0x00 ; Z
 
-section .bss align=16
+section .bss nobits alloc noexec write align=16
 align 16
 kernel_stack_bottom:
     resb 16384

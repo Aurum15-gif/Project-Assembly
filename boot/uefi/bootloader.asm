@@ -24,6 +24,7 @@ section .text align=16
 global efi_main
 
 efi_main:
+    cld
     ; Microsoft x64 ABI is used by UEFI. Preserve nonvolatile registers and
     ; keep 32 bytes of shadow space plus room for the fifth stack argument.
     push rbp
@@ -126,21 +127,50 @@ efi_main:
     jb .fail_kernel_header
     cmp rdx, [rel g_kernel_read_size]
     jae .fail_kernel_header
-    cmp qword [rax + 24], 0
-    jne .fail_kernel_header
     mov [rel g_kernel_entry_offset], rdx
+    mov rdx, [rax + 24]                 ; total image memory size including BSS
+    cmp rdx, [rel g_kernel_read_size]
+    jb .fail_kernel_header
+    cmp rdx, KERNEL_MAX_BYTES
+    ja .fail_kernel_header
 
-    ; Discover the Graphics Output Protocol. A missing GOP is non-fatal; the
-    ; kernel will still receive CPU, memory-map and ACPI information.
+    ; Discover and validate the Graphics Output Protocol required by this
+    ; framebuffer-only kernel milestone.
     lea rcx, [rel guid_gop]
     xor edx, edx                        ; Registration = NULL
     lea r8, [rel g_gop]                 ; Interface output
     mov rax, [r13 + 320]                ; EFI_BOOT_SERVICES.LocateProtocol
     call rax
     test rax, rax
-    js .no_gop
+    js .fail_gop
     call capture_gop
-.no_gop:
+    ; The first kernel milestone depends on a directly addressable GOP
+    ; framebuffer in one of the two standard 32-bit RGB/BGR formats.
+    cmp qword [rel g_fb_base], 0
+    je .fail_gop
+    cmp dword [rel g_fb_width], 0
+    je .fail_gop
+    cmp dword [rel g_fb_height], 0
+    je .fail_gop
+    mov eax, [rel g_fb_stride]
+    cmp eax, [rel g_fb_width]
+    jb .fail_gop
+    mov eax, [rel g_fb_pixel_format]
+    cmp eax, 0
+    je .gop_format_ok
+    cmp eax, 1
+    jne .fail_gop
+.gop_format_ok:
+    mov eax, [rel g_fb_stride]
+    mul dword [rel g_fb_height]
+    test rdx, rdx
+    jnz .fail_gop
+    mov rcx, 0x3FFFFFFFFFFFFFFF
+    cmp rax, rcx
+    ja .fail_gop
+    shl rax, 2
+    cmp rax, [rel g_fb_size]
+    ja .fail_gop
 
     ; Find the ACPI 2.0 RSDP in the UEFI configuration table.
     call find_acpi_rsdp
@@ -202,6 +232,20 @@ efi_main:
     jz .skip_acpi_flag
     or qword [rdi + BI_FLAGS], BOOTINFO_FLAG_ACPI_20
 .skip_acpi_flag:
+
+    ; Close the filesystem handles before the final memory-map capture.
+    mov rcx, [rel g_kernel_file]
+    test rcx, rcx
+    jz .skip_kernel_close
+    mov rax, [rcx + 16]                 ; EFI_FILE_PROTOCOL.Close
+    call rax
+.skip_kernel_close:
+    mov rcx, [rel g_root]
+    test rcx, rcx
+    jz .skip_root_close
+    mov rax, [rcx + 16]
+    call rax
+.skip_root_close:
 
     ; Disable the firmware watchdog so it cannot reset the machine while the
     ; developing kernel is running without a watchdog service of its own.
@@ -296,6 +340,9 @@ efi_main:
 .fail_kernel_header:
     lea rdx, [rel msg_kernel_header_error]
     jmp fatal
+.fail_gop:
+    lea rdx, [rel msg_gop_error]
+    jmp fatal
 .fail_boot_info:
     lea rdx, [rel msg_boot_info_error]
     jmp fatal
@@ -338,6 +385,8 @@ capture_gop:
     mov rax, [rax + 24]                 ; GOP.Mode
     test rax, rax
     jz .done
+    cmp qword [rax + 16], 36            ; SizeOfInfo >= sizeof mode info
+    jb .done
     mov rbx, [rax + 8]                  ; GOP_MODE.Info
     test rbx, rbx
     jz .done
@@ -409,6 +458,8 @@ msg_kernel_size_error:
     dw 'E', 'R', 'R', 'O', 'R', ':', ' ', 'K', 'E', 'R', 'N', 'E', 'L', '.', 'B', 'I', 'N', ' ', 'e', 'x', 'c', 'e', 'e', 'd', 's', ' ', '4', ' ', 'M', 'i', 'B', '.', 0
 msg_kernel_header_error:
     dw 'E', 'R', 'R', 'O', 'R', ':', ' ', 'K', 'E', 'R', 'N', 'E', 'L', '.', 'B', 'I', 'N', ' ', 'h', 'e', 'a', 'd', 'e', 'r', ' ', 'i', 's', ' ', 'i', 'n', 'v', 'a', 'l', 'i', 'd', '.', 0
+msg_gop_error:
+    dw 'E', 'R', 'R', 'O', 'R', ':', ' ', 'N', 'o', ' ', 's', 'u', 'p', 'p', 'o', 'r', 't', 'e', 'd', ' ', 'G', 'O', 'P', ' ', 'f', 'r', 'a', 'm', 'e', 'b', 'u', 'f', 'f', 'e', 'r', '.', 0
 msg_boot_info_error:
     dw 'E', 'R', 'R', 'O', 'R', ':', ' ', 'C', 'a', 'n', 'n', 'o', 't', ' ', 'a', 'l', 'l', 'o', 'c', 'a', 't', 'e', ' ', 'b', 'o', 'o', 't', ' ', 'i', 'n', 'f', 'o', '.', 0
 msg_map_buffer_error:

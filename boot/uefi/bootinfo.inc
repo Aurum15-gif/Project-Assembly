@@ -4,6 +4,7 @@
 %define BOOTINFO_MAGIC                 0x314D53412D4A5250 ; "PRJ-ASM1"
 
 ; Flat kernel image header, located at byte offset zero in KERNEL.BIN.
+; Offset +24 is the total in-memory footprint, including the NOLOAD BSS.
 %define KERNEL_IMAGE_MAGIC             0x314E52454B534150 ; "PASKERN1"
 %define KERNEL_IMAGE_VERSION           1
 %define KERNEL_IMAGE_HEADER_SIZE       32

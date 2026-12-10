@@ -15,6 +15,9 @@ require_tool() {
 require_tool nasm
 require_tool lld-link
 require_tool ld.lld
+require_tool python3
+
+python3 "$ROOT/tools/check_source.py"
 
 rm -rf "$BUILD"
 mkdir -p "$BUILD/obj" "$ESP/EFI/BOOT" "$ESP/EFI/PROJECT"
@@ -47,4 +50,5 @@ fi
 printf '\nBuild output: %s\n' "$ESP"
 printf 'UEFI loader:  %s\n' "$ESP/EFI/BOOT/BOOTX64.EFI"
 printf 'Kernel image: %s (%s bytes)\n' "$ESP/EFI/PROJECT/KERNEL.BIN" "$KERNEL_BYTES"
+python3 "$ROOT/tools/verify_artifacts.py"
 printf '\nCopy the contents of build/esp to the root of a FAT32 UEFI boot device.\n'

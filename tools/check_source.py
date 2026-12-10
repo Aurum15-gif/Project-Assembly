@@ -59,6 +59,25 @@ if "KERNEL_IMAGE_MAGIC" not in BOOTINFO or "KERNEL_IMAGE_MAGIC" not in BOOT:
     raise AssertionError("Kernel image header validation is missing")
 if "section .kernel_header" not in KERNEL:
     raise AssertionError("Kernel image header is not emitted")
+if "dq __kernel_memory_size" not in KERNEL:
+    raise AssertionError("Kernel image header does not declare its in-memory footprint")
+if "__kernel_memory_size = __bss_end - __image_start" not in (ROOT / "kernel/linker.ld").read_text():
+    raise AssertionError("Linker script does not calculate the complete kernel footprint")
+if "rep stosb" not in KERNEL or "__bss_start" not in KERNEL or "__bss_end" not in KERNEL:
+    raise AssertionError("Kernel BSS is not explicitly initialized")
+if "js .fail_gop" not in BOOT or ".no_gop:" in BOOT:
+    raise AssertionError("Framebuffer-required boot path does not reject missing GOP")
+for bad_address in ("[r14d +", "[r15d +"):
+    if bad_address in KERNEL:
+        raise AssertionError(f"Invalid extended-register address form remains: {bad_address}")
+if "EFI_FILE_PROTOCOL.Close" not in BOOT:
+    raise AssertionError("Filesystem handles are not closed before ExitBootServices")
+if "SizeOfInfo >= sizeof mode info" not in BOOT:
+    raise AssertionError("GOP mode information size is not validated")
+if "mov rcx, 0x3FFFFFFFFFFFFFFF" not in KERNEL:
+    raise AssertionError("Kernel framebuffer byte-size multiplication is not overflow-checked")
+if "section .kernel_header progbits alloc" not in KERNEL or "section .bss nobits alloc" not in KERNEL:
+    raise AssertionError("Kernel custom ELF sections do not declare allocation/NOLOAD attributes")
 
 print("Source structure checks passed.")
 print(f"Boot information protocol: version {macro('BOOTINFO_VERSION')}, {size} bytes")
