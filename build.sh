@@ -39,12 +39,15 @@ nasm -f elf64 -I "$ROOT/boot/uefi/" \
 nasm -f elf64 \
     "$ROOT/kernel/arch/x86_64/descriptors.asm" \
     -o "$BUILD/obj/kernel-descriptors.o"
+nasm -f elf64 \
+    "$ROOT/kernel/arch/x86_64/serial.asm" \
+    -o "$BUILD/obj/kernel-serial.o"
 
 printf '[4/4] Linking flat kernel image...\n'
 ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary \
     -Map "$BUILD/kernel.map" \
     -o "$ESP/EFI/PROJECT/KERNEL.BIN" \
-    "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o"
+    "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o" "$BUILD/obj/kernel-serial.o"
 
 KERNEL_BYTES="$(wc -c < "$ESP/EFI/PROJECT/KERNEL.BIN")"
 if (( KERNEL_BYTES == 0 || KERNEL_BYTES >= 4 * 1024 * 1024 )); then

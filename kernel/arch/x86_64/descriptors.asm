@@ -7,6 +7,7 @@ default rel
 
 global arch_init_descriptors
 global kernel_exception_dispatch
+extern arch_serial_write
 
 %define TSS_SIZE                    104
 %define TSS_LIMIT                   (TSS_SIZE - 1)
@@ -276,9 +277,18 @@ kernel_exception_dispatch:
     ; raw diagnostic register value, without assuming it is otherwise valid.
     mov rax, cr2
     mov [rel last_exception_cr2], rax
+    ; Diagnostic output is optional and bounded. Stack alignment follows the
+    ; System V AMD64 ABI expected by the serial routine.
+    sub rsp, 8
+    lea rdi, [rel exception_halt_message]
+    call arch_serial_write
 .exception_halt:
     hlt
     jmp .exception_halt
+
+section .rdata progbits alloc noexec nowrite align=1
+exception_halt_message:
+    db 'Project Assembly: fatal CPU exception; system halted', 13, 10, 0
 
 section .data progbits alloc noexec write align=8
 

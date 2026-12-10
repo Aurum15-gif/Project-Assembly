@@ -15,6 +15,8 @@ extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
 extern arch_init_descriptors
+extern arch_serial_init
+extern arch_serial_write
 
 section .kernel_header progbits alloc noexec nowrite align=8
     dq KERNEL_IMAGE_MAGIC
@@ -44,6 +46,12 @@ kernel_entry:
 
     ; Replace firmware descriptor tables before installing our own IDT.
     call arch_init_descriptors
+
+    ; Optional COM1 diagnostics. The UART uses bounded polling and can be
+    ; absent without affecting the normal boot path.
+    call arch_serial_init
+    lea rdi, [rel serial_kernel_start]
+    call arch_serial_write
 
     ; Refuse to use an unknown boot protocol version or malformed block.
     test r12, r12
@@ -373,6 +381,8 @@ title_text:
     db 'PROJECT ASSEMBLY', 0
 status_text:
     db 'KERNEL ONLINE', 0
+serial_kernel_start:
+    db 'Project Assembly: kernel entry reached', 13, 10, 0
 
 ; 8 rows per uppercase ASCII letter A-Z. Bit 7 is the leftmost pixel.
 font8x8:

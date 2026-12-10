@@ -8,6 +8,8 @@ BOOTINFO = (ROOT / "boot/uefi/bootinfo.inc").read_text()
 BOOT = (ROOT / "boot/uefi/bootloader.asm").read_text()
 KERNEL = (ROOT / "kernel/entry.asm").read_text()
 ARCH = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text()
+SERIAL = (ROOT / "kernel/arch/x86_64/serial.asm").read_text()
+BUILD = (ROOT / "build.sh").read_text()
 
 
 def macro(name: str) -> int:
@@ -139,6 +141,19 @@ for token in ("last_exception_cs", "last_exception_rflags", "last_exception_cr2"
     if token not in ARCH:
         raise AssertionError(f"Exception diagnostics missing field: {token}")
 
+# Optional polling UART diagnostics must be bounded and included in the build.
+for token in ("arch_serial_init", "arch_serial_write", "UART_POLL_LIMIT", "loop .wait",
+              "cmp al, 0xFF", "UART_LSR_THRE"):
+    if token not in SERIAL:
+        raise AssertionError(f"Serial diagnostics are missing required behavior: {token}")
+if "kernel/arch/x86_64/serial.asm" not in BUILD or "kernel-serial.o" not in BUILD:
+    raise AssertionError("Serial diagnostics object is not part of the kernel build")
+if "call arch_serial_init" not in KERNEL or "call arch_serial_write" not in KERNEL:
+    raise AssertionError("Kernel startup does not initialize and use optional serial diagnostics")
+if "extern arch_serial_write" not in ARCH or "call arch_serial_write" not in ARCH:
+    raise AssertionError("Fatal exception path does not emit optional serial diagnostics")
+
 print("Source structure checks passed.")
 print(f"Boot information protocol: version {macro('BOOTINFO_VERSION')}, {size} bytes")
+print("Serial diagnostics: optional COM1, bounded polling.")
 print("Note: these checks do not assemble, link, emulate, or validate firmware behavior.")

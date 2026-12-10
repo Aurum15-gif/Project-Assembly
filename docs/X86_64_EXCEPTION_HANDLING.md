@@ -74,8 +74,9 @@ snapshot rather than interpreted. No recovery or resume is attempted.
   and user-mode privilege transitions are not implemented.
 - The kernel has not yet installed paging or established a higher-half virtual
   memory layout; TSS and IST pointers are currently physical/identity addresses.
-- Fatal diagnostics are stored in memory only. Serial output and graphical
-  panic reporting are future work.
+- Fatal diagnostics are stored in memory and a generic message is sent to the
+  optional COM1 console. Structured hexadecimal register output and graphical
+  panic reporting remain future work.
 
 Before enabling external interrupts or entering user mode, the kernel still
 needs interrupt-controller configuration, proper IRQ handlers, per-CPU TSS
@@ -89,3 +90,8 @@ Source-structure checks verify GDT/TSS/IDT setup, the three IST assignments, all
 in the current workspace, so this module has not yet been assembled, linked, or
 executed. The structural checks are not a substitute for an assembler or VM
 validation.
+
+
+## Fatal diagnostic output
+
+The exception dispatcher records the fault state in kernel BSS and writes a short fatal message to COM1 when the optional 16550 UART probe succeeds. The serial writer uses polling with a finite per-character limit and drops characters on timeout. It does not enable UART interrupts, does not provide a general serial driver, and does not guarantee output on hardware where COM1 is absent or routed differently.
