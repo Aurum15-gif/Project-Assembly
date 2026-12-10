@@ -87,6 +87,22 @@ and does not prove a PTE currently maps it. Callers must not dereference the
 value until a future paging commit/activation stage installs the complete map
 and a separate verifier checks each translation and effective cache policy.
 
+## Page-size strategy for the future installer
+
+Milestone 30 adds 2-MiB PDE leaf preflight and inactive-root commit support.
+The future direct-map installer should use aligned 2-MiB leaves for fully
+covered interior extents and 4-KiB PTEs only for unaligned boundary fragments.
+This matters for the target's 16-GiB memory configuration: mapping the entire
+range with 4-KiB leaves would require 8,192 PT pages, exceeding the current
+256-record page-table ownership ledger. A contiguous 16-GiB region needs only
+16 page-directory pages for 2-MiB leaves, plus the upper-level tables. Fragmented
+extents may require more tables, so the installer must still count allocations
+before commit and fail closed on metadata-capacity exhaustion.
+
+The 2-MiB commit primitive remains inactive-root-only. It does not make the
+prospective direct-map addresses dereferenceable, and no direct-map PTEs are
+installed by the current startup path.
+
 ## ABI
 
 `include/direct_map.inc` defines:

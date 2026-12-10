@@ -5,7 +5,7 @@ from typing import Callable
 
 from test_paging_edit import (
     Context, Plan, PlanError, plan_map_4k, table,
-    MAP_WRITE, MAP_USER, MAP_NX, PRESENT, WRITABLE, USER, NX,
+    MAP_WRITE, MAP_USER, MAP_NX, MAP_LARGE_2M, PRESENT, WRITABLE, USER, HUGE, NX,
     PLAN_VALID, PLAN_MISSING,
 )
 
@@ -73,14 +73,20 @@ class State:
         return True
 
 
-def make_plan(levels: int = 4, missing_level: int = 4, map_flags: int = MAP_WRITE | MAP_NX):
-    if levels == 4:
-        virtual = 0x0000_1234_5678_9000
-        virtual_bits = 48
+def make_plan(
+    levels: int = 4,
+    missing_level: int = 4,
+    map_flags: int = MAP_WRITE | MAP_NX,
+    *,
+    large_2m: bool = False,
+):
+    if large_2m:
+        virtual = 0x0000_0000_4000_0000 if levels == 4 else 0x0001_0000_4000_0000
+        physical = 0x0080_0000
     else:
-        virtual = 0x0001_0000_1234_5000
-        virtual_bits = 57
-    physical = 0x0045_6000
+        virtual = 0x0000_1234_5678_9000 if levels == 4 else 0x0001_0000_1234_5000
+        physical = 0x0045_6000
+    virtual_bits = 48 if levels == 4 else 57
     owner = 5
     context = Context(root=0x1000, levels=levels, virtual_bits=virtual_bits)
     tables: dict[int, list[int]] = {}
@@ -133,7 +139,8 @@ def commit_full(
     """Model the two-phase prepare/publish contract of the assembly backend."""
     if plan.plan_flags != (PLAN_VALID | PLAN_MISSING):
         raise FullCommitError(ERR_TABLE)
-    if plan.level_count not in (4, 5) or not (2 <= plan.missing_level <= plan.level_count):
+    leaf_level = 2 if plan.map_flags & MAP_LARGE_2M else 1
+    if plan.level_count not in (4, 5) or not (leaf_level <= plan.missing_level <= plan.level_count):
         raise FullCommitError(ERR_TABLE)
     if not plan.root_physical or not plan.parent_table_physical or not plan.owner_id:
         raise FullCommitError(ERR_TABLE)
@@ -156,6 +163,11 @@ def commit_full(
             True,
         )
 
+    alignment_mask = 0x1F_FFFF if leaf_level == 2 else 0xFFF
+    if (plan.virtual_address & alignment_mask) or (plan.physical_address & alignment_mask):
+        raise FullCommitError(ERR_TABLE)
+    if bool(plan.leaf_entry & HUGE) != (leaf_level == 2):
+        raise FullCommitError(ERR_TABLE)
     parent_before = list(state.tables[plan.parent_table_physical])
     writes_before = state.writes
     allocated_this_call: list[int] = []
@@ -178,7 +190,7 @@ def commit_full(
             return alias, state.tables[pa]
 
         verify_alias(plan.parent_table_physical)
-        table_count = plan.missing_level - 1
+        table_count = plan.missing_level - leaf_level
         for _ in range(table_count):
             physical = state.allocate(2)
             if physical is None:
@@ -214,8 +226,9 @@ def commit_full(
             index = plan.indices[start + i]
             if state.tables[parent_pa][index] != 0:
                 raise FullCommitError(ERR_STALE)
-        leaf_index = plan.indices[plan.level_count - 1]
-        if state.tables[allocated_this_call[-1]][leaf_index] != 0:
+        leaf_index = plan.indices[plan.level_count - leaf_level]
+        leaf_table_pa = allocated_this_call[-1] if allocated_this_call else plan.parent_table_physical
+        if state.tables[leaf_table_pa][leaf_index] != 0:
             raise FullCommitError(ERR_STALE)
 
         link_flags = PRESENT
@@ -232,12 +245,12 @@ def commit_full(
             index = plan.indices[start + i]
             state.tables[parent_pa][index] = child_pa | link_flags
             state.writes += 1
-        state.tables[allocated_this_call[-1]][leaf_index] = plan.leaf_entry
+        state.tables[leaf_table_pa][leaf_index] = plan.leaf_entry
         state.writes += 1
         state.tlb_invalidations += 0
         return replace(
             plan,
-            parent_table_physical=allocated_this_call[-1],
+            parent_table_physical=leaf_table_pa,
             missing_level=0,
             plan_flags=PLAN_VALID | PLAN_COMMITTED,
         )
@@ -312,6 +325,39 @@ def run() -> None:
     done2 = commit_full(plan2, state2)
     assert done2.missing_level == 0 and len(state2.allocated) == 1 and state2.writes == 2
 
+    # 2-MiB leaves: an existing PD needs no allocation; a missing PD needs
+    # one table page, and a missing high-level path allocates only the required
+    # intermediate pages (three maximum in a five-level tree).
+    large_flags = MAP_LARGE_2M | MAP_WRITE | MAP_NX
+    plan2m, state2m, *_ = make_plan(4, 2, large_flags, large_2m=True)
+    done2m = commit_full(plan2m, state2m)
+    assert done2m.missing_level == 0 and not state2m.allocated
+    assert state2m.writes == 1 and state2m.tlb_invalidations == 0
+    assert state2m.tables[plan2m.parent_table_physical][plan2m.indices[2]] == plan2m.leaf_entry
+
+    plan2m_pd, state2m_pd, *_ = make_plan(4, 3, MAP_LARGE_2M | MAP_WRITE, large_2m=True)
+    done2m_pd = commit_full(plan2m_pd, state2m_pd)
+    assert done2m_pd.missing_level == 0 and len(state2m_pd.allocated) == 1
+    assert state2m_pd.writes == 2
+    new_pd = next(iter(state2m_pd.allocated))
+    assert state2m_pd.tables[new_pd][plan2m_pd.indices[2]] == plan2m_pd.leaf_entry
+
+    plan2m_high, state2m_high, *_ = make_plan(4, 4, MAP_LARGE_2M, large_2m=True)
+    done2m_high = commit_full(plan2m_high, state2m_high)
+    assert len(state2m_high.allocated) == 2 and state2m_high.writes == 3
+    assert sum(
+        state2m_high.tables[pa][plan2m_high.indices[2]] == plan2m_high.leaf_entry
+        for pa in state2m_high.allocated
+    ) == 1
+
+    plan2m_5, state2m_5, *_ = make_plan(5, 5, MAP_LARGE_2M | MAP_USER, large_2m=True)
+    done2m_5 = commit_full(plan2m_5, state2m_5)
+    assert len(state2m_5.allocated) == 3 and state2m_5.writes == 4
+    assert sum(
+        state2m_5.tables[pa][plan2m_5.indices[plan2m_5.level_count - 2]] == plan2m_5.leaf_entry
+        for pa in state2m_5.allocated
+    ) == 1
+
     # Preparation failures release every successfully claimed table page.
     plan, state, *_ = make_plan(4, 4)
     state.fail_allocate_at = 2
@@ -373,7 +419,7 @@ def run() -> None:
     assert 0xA000 in state.allocated
 
     print(
-        "Full paging commit reference tests passed: 4/5-level missing-table depth, "
+        "Full paging commit reference tests passed: 4/5-level 4-KiB and 2-MiB leaves, "
         "page allocation/zeroing, owner and writable-alias validation, final plan/slot "
         "revalidation, top-down publication, rollback/release failure, inactive-root "
         "guard, and no TLB operation."

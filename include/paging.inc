@@ -68,12 +68,13 @@ endstruc
     %error "PAGING_UEFI_RESOLVER_CONTEXT must remain 16 bytes"
 %endif
 
-; Read-only preflight for a future 4-KiB mapping transaction. The preflight
-; never writes a page-table entry or allocates an intermediate table.
+; Read-only preflight for future 4-KiB or 2-MiB mapping transactions. The
+; preflight never writes a page-table entry or allocates an intermediate table.
 %define PAGING_MAP_FLAG_WRITE       (1 << 0)
 %define PAGING_MAP_FLAG_USER        (1 << 1)
 %define PAGING_MAP_FLAG_NX          (1 << 2)
-%define PAGING_MAP_FLAG_MASK        0x7
+%define PAGING_MAP_FLAG_LARGE_2M    (1 << 3) ; request a 2-MiB PDE leaf
+%define PAGING_MAP_FLAG_MASK        0xF
 
 %define PAGING_EDIT_CONTEXT_VALID   (1 << 0)
 
@@ -103,7 +104,7 @@ struc PAGING_EDIT_CONTEXT
     .paging_info:           resq 1
     .table_resolver:        resq 1
     .resolver_cookie:       resq 1
-    .target_validator:      resq 1
+    .target_validator:      resq 1 ; validates full 4-KiB or 2-MiB target extent
     .target_cookie:         resq 1
     .target_owner_id:       resd 1
     .flags:                 resd 1
@@ -121,7 +122,7 @@ struc PAGING_EDIT_PLAN
     .parent_table_physical: resq 1
     .indices:               resq 5 ; root level through PT, unused entries zero
     .level_count:           resd 1
-    .missing_level:         resd 1 ; first absent parent level, zero if PT exists
+    .missing_level:         resd 1 ; first absent parent; 4-KiB existing PT=0, 2-MiB existing PD=2
     .map_flags:             resd 1
     .owner_id:              resd 1
     .plan_flags:            resd 1
@@ -135,11 +136,8 @@ endstruc
 %endif
 
 
-; Controlled first-stage commit backend. This ABI deliberately supports only
-; an already-existing hierarchy with one empty PT slot, and only in a
-; kernel-owned page-table tree that is NOT the currently active CR3 root.
-; The backend performs a single aligned 64-bit leaf store. No intermediate
-; tables are allocated, and no TLB invalidation is needed for an inactive root.
+; Controlled inactive-root commit backend. It supports 4-KiB PTEs and 2-MiB
+; PDE leaves. It never edits the active CR3 root or demotes a present large page.
 struc PAGING_COMMIT_CONTEXT
     .edit_context:              resq 1 ; original PAGING_EDIT_CONTEXT
     .active_paging_info:        resq 1 ; freshly captured current CR3 context
@@ -159,7 +157,7 @@ endstruc
 
 
 ; Optional allocator callbacks for constructing missing intermediate tables.
-; The allocation callback claims exactly one fresh page as PAGE_OWNER_PAGE_TABLE
+; The callback claims exactly one fresh 4-KiB page as PAGE_OWNER_PAGE_TABLE
 ; and returns EAX=1, RDX=physical page base. EAX=0 means no allocation occurred.
 ; The release callback returns EAX=1 only after releasing that exact page/owner.
 %define PAGING_TABLE_ALLOC_CONTEXT_VALID (1 << 0)
@@ -203,7 +201,7 @@ endstruc
 %define PAGING_SPACE_ERROR_LEDGER       38
 
 %define PAGING_SPACE_CONTEXT_VALID      (1 << 0)
-%define PAGING_SPACE_MAP_MASK           PAGING_MAP_FLAG_MASK
+%define PAGING_SPACE_MAP_MASK           0x7 ; lifecycle ledger/unmap currently tracks 4-KiB pages only
 
 struc PAGING_SPACE_INFO
     .flags:                 resd 1

@@ -1,4 +1,4 @@
-; Project Assembly - transactional construction of missing 4-KiB page tables.
+; Project Assembly - transactional construction of 4-KiB and 2-MiB mappings.
 ;
 ; This backend operates only on an exclusive kernel-owned INACTIVE root. It
 ; allocates and zeroes every required intermediate page before linking any of
@@ -9,8 +9,8 @@
 ; a leak, never hidden as success.
 ;
 ; ABI (System V AMD64):
-;   paging_commit_map_4k_full(RDI=PAGING_COMMIT_CONTEXT *,
-;                            RSI=PAGING_EDIT_PLAN *,
+;   paging_commit_map_full (also exported as paging_commit_map_4k_full)
+;                            RDI=PAGING_COMMIT_CONTEXT *, RSI=PAGING_EDIT_PLAN *,
 ;                            RDX=PAGING_TABLE_ALLOC_CONTEXT *)
 ;   EAX = PAGING_ERROR_* (zero on success).
 ;
@@ -46,6 +46,7 @@ EXTERN paging_walk_virtual
 EXTERN paging_commit_map_4k
 
 SECTION .text
+GLOBAL paging_commit_map_full
 GLOBAL paging_commit_map_4k_full
 
 %define FULL_LOCAL_FRESH_PLAN      0
@@ -65,6 +66,7 @@ GLOBAL paging_commit_map_4k_full
 %define FULL_LOCAL_ERROR         264
 %define FULL_LOCAL_ROLLBACK_FAIL 268
 %define FULL_LOCAL_DUP_INDEX     272
+%define FULL_LOCAL_LEAF_LEVEL    276
 
 ; Internal helper:
 ;   RDI=physical page base, RSI=active virtual alias,
@@ -211,6 +213,7 @@ paging_full_check_active_snapshot:
     pop rbx
     ret
 
+paging_commit_map_full:
 paging_commit_map_4k_full:
     test rdi, rdi
     jz .full_input
@@ -239,6 +242,8 @@ paging_commit_map_4k_full:
     jne .full_missing_dispatch
     cmp dword [rsi + PAGING_EDIT_PLAN.missing_level], 0
     jne .full_missing_dispatch
+    test dword [rsi + PAGING_EDIT_PLAN.map_flags], PAGING_MAP_FLAG_LARGE_2M
+    jnz .full_missing_dispatch
     jmp paging_commit_map_4k
 .full_missing_dispatch:
     cmp dword [rsi + PAGING_EDIT_PLAN.plan_flags], (PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING)
@@ -327,18 +332,24 @@ paging_commit_map_4k_full:
     cmp eax, 5
     jne .full_context_error
 .full_level_count_ok:
-    mov ecx, [rbp + PAGING_EDIT_PLAN.missing_level]
-    cmp ecx, 2
+    ; The requested leaf level is 1 for 4-KiB PTEs or 2 for 2-MiB PDEs.
+    mov ecx, 1
+    test dword [rbp + PAGING_EDIT_PLAN.map_flags], PAGING_MAP_FLAG_LARGE_2M
+    jz .full_leaf_level_ready
+    mov ecx, 2
+.full_leaf_level_ready:
+    mov [rsp + FULL_LOCAL_LEAF_LEVEL], ecx
+    mov edx, [rbp + PAGING_EDIT_PLAN.missing_level]
+    cmp edx, ecx
     jb .full_context_error
-    cmp ecx, eax
+    cmp edx, eax
     ja .full_context_error
-    mov [rsp + FULL_LOCAL_MISSING_LEVEL], ecx
-    mov edx, ecx
-    dec edx
+    mov [rsp + FULL_LOCAL_MISSING_LEVEL], edx
+    sub edx, ecx
     cmp edx, 4
     ja .full_context_error
     mov [rsp + FULL_LOCAL_TABLE_COUNT], edx
-    sub eax, ecx
+    sub eax, [rsp + FULL_LOCAL_MISSING_LEVEL]
     mov [rsp + FULL_LOCAL_START_INDEX], eax
     cmp dword [rbp + PAGING_EDIT_PLAN.owner_id], 0
     je .full_context_error
@@ -352,11 +363,25 @@ paging_commit_map_4k_full:
     test rax, 0xFFF
     jnz .full_context_error
     mov rax, [rbp + PAGING_EDIT_PLAN.physical_address]
+    cmp dword [rsp + FULL_LOCAL_LEAF_LEVEL], 2
+    jne .full_validate_4k_alignment
+    test rax, 0x1FFFFF
+    jnz .full_context_error
+    mov rax, [rbp + PAGING_EDIT_PLAN.leaf_entry]
+    mov rdx, rax
+    and edx, 0x81
+    cmp edx, 0x81
+    jne .full_context_error
+    jmp .full_leaf_entry_valid
+.full_validate_4k_alignment:
     test rax, 0xFFF
     jnz .full_context_error
     mov rax, [rbp + PAGING_EDIT_PLAN.leaf_entry]
+    test rax, 0x80
+    jnz .full_context_error
     test rax, 1
     jz .full_context_error
+.full_leaf_entry_valid:
 
     ; Every root-to-leaf index must be in [0,511].
     mov dword [rsp + FULL_LOCAL_INDEX], 0
@@ -639,10 +664,16 @@ paging_commit_map_4k_full:
     jmp .full_check_link_slots
 .full_check_leaf_slot:
     mov eax, [rsp + FULL_LOCAL_TABLE_COUNT]
+    test eax, eax
+    jz .full_leaf_slot_parent_alias
     dec eax
     mov r8, [rsp + FULL_LOCAL_ALIAS_ARRAY + rax * 8]
+    jmp .full_leaf_slot_alias_ready
+.full_leaf_slot_parent_alias:
+    mov r8, [rsp + FULL_LOCAL_PARENT_ALIAS]
+.full_leaf_slot_alias_ready:
     mov ecx, [rbp + PAGING_EDIT_PLAN.level_count]
-    dec ecx
+    sub ecx, [rsp + FULL_LOCAL_LEAF_LEVEL]
     mov rdx, [rbp + PAGING_EDIT_PLAN.indices + rcx * 8]
     cmp rdx, 511
     ja .full_context_error
@@ -690,20 +721,31 @@ paging_commit_map_4k_full:
     jmp .full_publish_links
 .full_publish_leaf:
     mov eax, [rsp + FULL_LOCAL_TABLE_COUNT]
+    test eax, eax
+    jz .full_publish_leaf_parent_alias
     dec eax
     mov r8, [rsp + FULL_LOCAL_ALIAS_ARRAY + rax * 8]
+    jmp .full_publish_leaf_alias_ready
+.full_publish_leaf_parent_alias:
+    mov r8, [rsp + FULL_LOCAL_PARENT_ALIAS]
+.full_publish_leaf_alias_ready:
     mov ecx, [rbp + PAGING_EDIT_PLAN.level_count]
-    dec ecx
+    sub ecx, [rsp + FULL_LOCAL_LEAF_LEVEL]
     mov rdx, [rbp + PAGING_EDIT_PLAN.indices + rcx * 8]
     mov rax, [rbp + PAGING_EDIT_PLAN.leaf_entry]
     mov [r8 + rdx * 8], rax
     mfence
 
     ; Publish the completed plan for diagnostics; it is not reusable as a plan.
+    ; If the leaf table already existed (2-MiB mapping at an existing PD),
+    ; retain that parent address instead of indexing an empty allocation array.
+    cmp dword [rsp + FULL_LOCAL_TABLE_COUNT], 0
+    je .full_keep_existing_parent
     mov eax, [rsp + FULL_LOCAL_TABLE_COUNT]
     dec eax
     mov rax, [rsp + FULL_LOCAL_PHYS_ARRAY + rax * 8]
     mov [rbp + PAGING_EDIT_PLAN.parent_table_physical], rax
+.full_keep_existing_parent:
     mov dword [rbp + PAGING_EDIT_PLAN.missing_level], 0
     mov dword [rbp + PAGING_EDIT_PLAN.plan_flags], (PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_COMMITTED)
 

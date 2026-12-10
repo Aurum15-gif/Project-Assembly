@@ -566,9 +566,11 @@ for token in (
     "PAGING_FLAG_PAGE_1G", "PAGING_INFO.root_physical", "PAGING_INFO.level_count", "call r14",
     "PAGING_ERROR_NOT_PRESENT", "PAGING_ERROR_RESERVED", ".walk_huge_leaf",
     ".walk_finish_leaf", ".walk_noncanonical", ".resolve_descriptor_loop",
-    "GLOBAL paging_plan_map_4k", "PAGING_EDIT_CONTEXT.target_validator",
-    "PAGING_EDIT_CONTEXT.table_resolver", "PAGING_MAP_FLAG_WRITE",
-    "PAGING_MAP_FLAG_USER", "PAGING_MAP_FLAG_NX", ".plan_precompute_indices",
+    "GLOBAL paging_plan_map", "GLOBAL paging_plan_map_4k",
+    "PAGING_EDIT_CONTEXT.target_validator", "PAGING_EDIT_CONTEXT.table_resolver",
+    "PAGING_MAP_FLAG_WRITE", "PAGING_MAP_FLAG_USER", "PAGING_MAP_FLAG_NX",
+    "PAGING_MAP_FLAG_LARGE_2M", "mov dword [rsp + 88], 2",
+    "sub rsp, 104", "or rax, 0x80", ".plan_precompute_indices",
     ".plan_check_parent_permissions", "PAGING_PLAN_FLAG_MISSING",
     "PAGING_ERROR_MAP_CONFLICT", "PAGING_ERROR_MAP_PERMISSION",
     "PAGING_INFO.cr3_raw", "PAGING_INFO.reserved", "PAGING_EDIT_PLAN.cr3_raw",
@@ -586,6 +588,8 @@ paging_code = "\n".join(line.split(";", 1)[0] for line in PAGING.splitlines())
 for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b"):
     if re.search(forbidden, paging_code, re.IGNORECASE):
         raise AssertionError(f"Read-only paging module unexpectedly changes machine state: {forbidden}")
+if "[rsp + 68]" in PAGING:
+    raise AssertionError("Paging leaf-level local overlaps the 64-bit entry scratch slot")
 if "kernel/mm/paging.asm" not in BUILD or "kernel-paging.o" not in BUILD:
     raise AssertionError("Paging inspection/resolver module is not in the kernel build")
 if 'extern paging_capture_context' not in KERNEL or 'call paging_capture_context' not in KERNEL:
@@ -716,7 +720,7 @@ if commit_size != 72 or commit_offsets != expected_commit_fields:
     raise AssertionError(f"Unexpected PAGING_COMMIT_CONTEXT layout: size={commit_size}, fields={commit_offsets}")
 print("Paging commit: serialized single-leaf install into exclusive inactive roots; no allocation, CR3 switch, or TLB operation.")
 
-print("Paging: read-only 4/5-level walker, UEFI identity resolver, and 4-KiB map preflight planner.")
+print("Paging: read-only 4/5-level walker, UEFI identity resolver, and 4-KiB/2-MiB map preflight planner.")
 
 print(f"Boot information protocol: version {macro('BOOTINFO_VERSION')}, {size} bytes")
 print("Serial diagnostics: optional COM1, bounded polling.")
@@ -1036,11 +1040,12 @@ print("UEFI memory map: bounded ACPI Reclaim/NVS range validation before SDT acc
 print("Note: these checks do not assemble, link, emulate, or validate firmware behavior.")
 
 
-# Full page-table commit is opt-in and constructs only missing 4-KiB table
-# levels beneath an exclusive inactive root. It allocates/zeros first, then
+# Full page-table commit is opt-in and constructs missing 4-KiB or 2-MiB leaf
+# hierarchies beneath an exclusive inactive root. It allocates/zeros first, then
 # publishes all links with no callback or failure path after the first store.
 for token in (
-    "GLOBAL paging_commit_map_4k_full", "PAGING_TABLE_ALLOC_CONTEXT_VALID",
+    "GLOBAL paging_commit_map_full", "GLOBAL paging_commit_map_4k_full",
+    "PAGING_TABLE_ALLOC_CONTEXT_VALID",
     "PAGING_TABLE_ALLOC_CONTEXT.allocate_page", "PAGING_TABLE_ALLOC_CONTEXT.release_page",
     "PAGING_ERROR_COMMIT_ALLOC", "PAGING_ERROR_COMMIT_ROLLBACK",
     "PAGING_ERROR_COMMIT_TABLE", "paging_full_verify_writable_alias",
@@ -1048,7 +1053,9 @@ for token in (
     "call paging_walk_virtual", "rep stosq",
     "FULL_LOCAL_TABLE_COUNT", "FULL_LOCAL_PHYS_ARRAY", "FULL_LOCAL_ALIAS_ARRAY",
     "FULL_LOCAL_ROLLBACK_FAIL", "call rax", "lock cmpxchg", "mfence",
-    "FULL_LOCAL_START_INDEX", "mov [r8 + rdx * 8], rax",
+    "FULL_LOCAL_START_INDEX", "FULL_LOCAL_LEAF_LEVEL",
+    "PAGING_MAP_FLAG_LARGE_2M", ".full_leaf_slot_parent_alias",
+    ".full_publish_leaf_parent_alias", "mov [r8 + rdx * 8], rax",
     "PAGING_PLAN_FLAG_COMMITTED", "PAGING_ERROR_COMMIT_ACTIVE_ROOT",
 ):
     if token not in PAGING_FULL_COMMIT:
@@ -1066,11 +1073,13 @@ if "kernel/mm/paging_commit_full.asm" not in BUILD or "kernel-paging-commit-full
     raise AssertionError("Full paging commit module is not included in the kernel build")
 if "kernel-paging-commit-full.o" not in (ROOT / "build.sh").read_text():
     raise AssertionError("Full paging commit object is not linked into the kernel")
-if "call paging_commit_map_4k_full" in KERNEL:
+if "call paging_commit_map_4k_full" in KERNEL or "call paging_commit_map_full" in KERNEL:
     raise AssertionError("Full inactive-root page-table commit must remain opt-in, not run at startup")
+if "PAGING_SPACE_MAP_MASK           0x7" not in PAGING_INFO:
+    raise AssertionError("The 4-KiB address-space ledger must not accept 2-MiB map flags")
 if "tools/test_paging_full_commit.py" not in makefile or "tools/test_paging_full_commit.py" not in makefile.split("py_compile", 1)[1]:
     raise AssertionError("Full paging commit reference tests are missing from make check/py_compile")
-print("Paging full commit: allocate/zero/verify first; transactional top-down publication into exclusive inactive roots; rollback before publication; no CR3/TLB operation.")
+print("Paging full commit: 4-KiB PTE and 2-MiB PDE leaves; allocate/zero/verify first; transactional publication into exclusive inactive roots; rollback before publication; no CR3/TLB operation.")
 
 
 # Address-space lifecycle metadata is separate from page-table mutation. It

@@ -597,7 +597,9 @@ paging_walk_virtual:
 ; A successful plan is only a snapshot/preflight. A future commit backend must
 ; revalidate CR3, table entries, target ownership, writable aliases, effective
 ; cache type, serialization, and TLB/PCID/global-page requirements before edits.
+GLOBAL paging_plan_map
 GLOBAL paging_plan_map_4k
+paging_plan_map:
 paging_plan_map_4k:
     test rdi, rdi
     jz .plan_input
@@ -620,7 +622,7 @@ paging_plan_map_4k:
     push r13
     push r14
     push r15
-    sub rsp, 88                  ; Aligned before callback invocations.
+    sub rsp, 104                 ; Aligned; leaf-level local is separate from entry scratch.
     mov qword [rsp + 72], 0      ; Safe error path until paging_info is validated.
 
     mov rbx, rdi                 ; edit context
@@ -669,14 +671,25 @@ paging_plan_map_4k:
     test eax, eax
     jz .plan_context_error
 
-    ; The 4-KiB mapper supports only P/RW/US/NX policy. Cache-control,
-    ; global, PAT, and software bits are intentionally not caller-selectable.
+    ; The mapper supports 4-KiB leaves or explicit 2-MiB PDE leaves.
+    ; Cache-control, global, PAT, and software bits are never caller-selectable.
     test r14d, ~PAGING_MAP_FLAG_MASK
     jnz .plan_input_error
+    test r14d, PAGING_MAP_FLAG_LARGE_2M
+    jz .plan_4k_alignment
+    mov dword [rsp + 88], 2
+    test r12, 0x1FFFFF
+    jnz .plan_alignment_error
+    test r13, 0x1FFFFF
+    jnz .plan_alignment_error
+    jmp .plan_alignment_valid
+.plan_4k_alignment:
+    mov dword [rsp + 88], 1
     test r12, 0xFFF
     jnz .plan_alignment_error
     test r13, 0xFFF
     jnz .plan_alignment_error
+.plan_alignment_valid:
 
     mov rax, [rsp + 72]
     mov ecx, [rax + PAGING_INFO.level_count]
@@ -791,9 +804,13 @@ paging_plan_map_4k:
     mov rax, [rax + PAGING_INFO.cr3_raw]
     mov [rbp + PAGING_EDIT_PLAN.cr3_raw], rax
 
-    ; Compose a present 4-KiB PTE using only the supported policy bits.
+    ; Compose the requested leaf using only supported policy bits.
     mov rax, r13
     or rax, 1
+    test r14d, PAGING_MAP_FLAG_LARGE_2M
+    jz .plan_leaf_size_ready
+    or rax, 0x80             ; PS=1 denotes a 2-MiB PDE leaf
+.plan_leaf_size_ready:
     test r14d, PAGING_MAP_FLAG_WRITE
     jz .plan_leaf_no_write
     or rax, 2
@@ -907,7 +924,7 @@ paging_plan_map_4k:
     test r10, r10
     jnz .plan_reserved_error
     mov eax, [rsp + 36]
-    cmp eax, 1
+    cmp eax, [rsp + 88]
     je .plan_leaf_slot_available
     mov rdx, [rsp]
     mov [rbp + PAGING_EDIT_PLAN.parent_table_physical], rdx
@@ -917,6 +934,11 @@ paging_plan_map_4k:
 .plan_leaf_slot_available:
     mov rdx, [rsp]
     mov [rbp + PAGING_EDIT_PLAN.parent_table_physical], rdx
+    ; 4-KiB PTE slots need no new table here. A 2-MiB request deliberately
+    ; enters the full commit path with missing_level=2 and zero new tables.
+    cmp dword [rsp + 88], 2
+    jne .plan_check_parent_permissions
+    mov dword [rbp + PAGING_EDIT_PLAN.missing_level], 2
     jmp .plan_check_parent_permissions
 
 .plan_present_entry:
@@ -945,16 +967,17 @@ paging_plan_map_4k:
     test rdx, rax
     jnz .plan_reserved_error
 
-    ; A present leaf is a conflict. This preflight will not replace mappings.
+    ; A present requested leaf is always a conflict. A 2-MiB request also
+    ; rejects an existing PT pointer rather than attempting huge-page demotion.
     mov eax, [rsp + 36]
-    cmp eax, 1
+    cmp eax, [rsp + 88]
     je .plan_conflict_error
 
     ; Dirty and Global are reserved in the non-leaf entries traversed here.
     test r10, ((1 << 6) | (1 << 8))
     jnz .plan_reserved_error
 
-    ; Large-page entries are not demoted by this 4-KiB planner.
+    ; Existing large-page ancestors are never demoted by this planner.
     test r10, 0x80
     jz .plan_nonleaf_size_valid
     cmp eax, 2
@@ -1042,7 +1065,7 @@ paging_plan_map_4k:
     jz .plan_done
     mov [rdx + PAGING_INFO.last_error], eax
 .plan_done:
-    add rsp, 88
+    add rsp, 104
     pop r15
     pop r14
     pop r13

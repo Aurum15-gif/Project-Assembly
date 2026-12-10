@@ -77,16 +77,17 @@ TLB state. The resolver does not zero memory. The page-access registry remains
 empty and `page_access_zero_owned` is not called.
 
 
-## Read-only 4-KiB mapping preflight — Milestone 23
+## Read-only 4-KiB / 2-MiB mapping preflight — Milestones 23 and 30
 
-`paging_plan_map_4k` validates one future 4-KiB mapping without committing it.
-It requires a trusted target-page validator that confirms allocator ownership
-and target-page/cache policy, and a trusted read-only table-page resolver. It
-walks the current four-/five-level hierarchy, records all indices, identifies
-the first absent parent level, builds the proposed leaf PTE, and rejects
-existing mappings, nonzero non-present software slots, huge-page paths,
-reserved bits, and ancestor permissions that would block the requested
-mapping. The output snapshots the root physical address and raw CR3 so a
+`paging_plan_map` (also exported as `paging_plan_map_4k` for compatibility)
+validates one future 4-KiB or 2-MiB mapping without committing it. The default
+is a 4-KiB PTE. `PAGING_MAP_FLAG_LARGE_2M` requests a 2-MiB PDE leaf and requires
+2-MiB virtual/physical alignment. Its target validator must verify ownership
+and eligibility of the entire 2-MiB physical extent, not just the first 4-KiB
+page. The planner records all indices, identifies the first absent parent
+level, builds the proposed leaf entry (including PS for 2 MiB), and rejects
+existing mappings, nonzero non-present software slots, unsupported huge-page
+demotion, reserved bits, and ancestor permissions that would block the request. The output snapshots the root physical address and raw CR3 so a
 future commit backend can detect at least some forms of stale plan; the backend
 must still revalidate the complete path and allocator generation.
 
@@ -96,6 +97,21 @@ CR4/EFER, invalidate the TLB, or register writable page-access windows. The
 current UEFI resolver is read-only and is not a valid writable-table backend.
 See `docs/PAGING_MAP_PREFLIGHT.md` for callback contracts, ABI layouts, and
 commit-stage requirements.
+
+## Inactive-root 2-MiB leaf commit — Milestone 30
+
+The full inactive-root commit backend now supports a 2-MiB PDE leaf as well as
+4-KiB PTEs. The 2-MiB path uses the existing PD when available and can commit
+with zero intermediate-table allocations; when a PD or higher table is
+missing, it allocates only the required hierarchy. It validates 2-MiB alignment
+and the full target extent through the mandatory target-validator callback.
+Existing 4-KiB subtrees are not demoted, and 1-GiB leaves are not split. The
+legacy `paging_commit_map_4k_full` symbol remains as an ABI-compatible alias of
+`paging_commit_map_full`. The address-space mapping ledger and unmap backend
+remain 4-KiB-only and continue to reject the large-page flag.
+
+This still edits only an exclusive, kernel-owned inactive root. It is not
+called at startup, does not activate CR3, and performs no TLB operation.
 
 ## Remaining limitations
 
@@ -111,7 +127,7 @@ further cache-type, ownership, and access-policy validation.
 
 The Python reference tests cover descriptor eligibility/version, map layout,
 range containment, cacheability capability filtering, read protection,
-canonical address limits, overflow, and the read-only 4-KiB mapping preflight.
+canonical address limits, overflow, and 4-KiB/2-MiB mapping preflight and inactive-root commit.
 The complete `make check` suite also validates source/ABI structure. These
 reference checks do not assemble or execute the NASM implementation.
 These checks do not execute NASM. NASM is unavailable in the current workspace,

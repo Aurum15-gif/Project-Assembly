@@ -895,3 +895,42 @@ capacity checks, overflow, and corrupted-ledger rejection. The memory-planner
 reference model also tests cache-ineligible conventional descriptors. These
 models do not execute NASM. Native assembly/link validation and QEMU/OVMF/target
 hardware testing remain outstanding.
+
+
+## Current milestone — 2-MiB leaf mapping support (Milestone 30)
+
+**Source integrated:** yes
+**Python reference tests:** passing (`make check`)
+**Assembly source and ABI checks:** passing (`make check`)
+**Assembled and linked:** not yet — NASM is unavailable
+**Boot-tested in a VM:** not yet — QEMU/OVMF are unavailable
+**Tested on target hardware:** not yet
+
+### Implemented in source
+
+1. Added `PAGING_MAP_FLAG_LARGE_2M` and a generic `paging_plan_map` entry point
+   while retaining `paging_plan_map_4k` as a compatibility alias.
+2. The preflight validates 2-MiB virtual/physical alignment, constructs a PDE
+   leaf with PS set, checks ancestor permissions, and rejects present mappings,
+   existing PT subtrees that would require demotion, and 1-GiB huge ancestors.
+3. Generalized `paging_commit_map_full` (legacy alias
+   `paging_commit_map_4k_full`) to allocate only the intermediate tables needed
+   to reach the requested leaf level. A 2-MiB map with an existing PD commits
+   directly into that PD with zero table allocations.
+4. Retained the 4-KiB mapping path and explicitly prevented the 4-KiB-only
+   address-space ledger/unmap backend from accepting the large-page flag.
+5. Added reference tests for existing-PD zero-allocation commits, missing-PD
+   allocation, four-/five-level table depths, alignment, conflict, and huge-page
+   rejection.
+
+### Runtime boundary
+
+The new 2-MiB leaf path remains opt-in and is not called during startup. It
+operates only on exclusive, kernel-owned inactive roots and performs no CR3
+activation or TLB operation. The target-validator callback must prove ownership
+and effective cache eligibility of the complete 2-MiB physical extent. The
+physical-address-space ledger and unmap path remain 4-KiB-only.
+
+`make check` passes, but these are source checks and Python reference models.
+NASM is unavailable, so no assembly or link verification has been performed;
+QEMU/OVMF and physical-hardware boot tests remain outstanding.

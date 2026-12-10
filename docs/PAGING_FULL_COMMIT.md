@@ -1,12 +1,15 @@
-# Transactional missing-table construction — Milestone 25
+# Transactional 4-KiB / 2-MiB page-table commit — Milestones 25 and 30
 
 ## Scope
 
-`paging_commit_map_4k_full` extends the existing inactive-root page-table commit
-path to plans that report a missing intermediate table. It creates only the
-missing 4-KiB tables needed for one 4-KiB mapping. The maximum is four new pages
-for a five-level root. A plan whose path already reaches a PT is delegated to
-`paging_commit_map_4k`.
+`paging_commit_map_full` is the generic symbol;
+`paging_commit_map_4k_full` remains an ABI-compatible alias for the generalized
+inactive-root commit path. It commits either one 4-KiB PTE or one 2-MiB PDE.
+For a 4-KiB leaf, it creates the missing PT hierarchy as before. For a 2-MiB
+leaf, it stops at the PD: it may allocate up to three intermediate table pages
+in a five-level tree, or allocate no table at all when the PD already exists.
+A 2-MiB request always uses the full commit path, including the zero-allocation
+case, and is never delegated to the 4-KiB leaf-store backend.
 
 The target tree must be kernel-owned, exclusive, inactive, and not concurrently
 modified except by writers using the same serialization lock. This API does not
@@ -49,27 +52,31 @@ Its owner callback must recognize each new page as an exclusive, unlinked
    root matches the currently active CR3, including PCID-independent root bits.
 3. Require local interrupts disabled and acquire the shared inactive-tree lock
    with a non-blocking atomic compare/exchange.
-4. Re-run `paging_plan_map_4k` and compare the complete 112-byte plan. Verify
-   ownership of the inactive root and existing parent table.
+4. Re-run `paging_plan_map` (compatibility symbol `paging_plan_map_4k`) and
+   compare the complete 112-byte plan. Verify ownership of the inactive root
+   and existing parent table.
 5. Obtain the existing parent table's writable alias and independently walk it
    through the active root. Require exact physical translation, present,
    supervisor, and effective RW permissions. The alias callback separately
    guarantees normal WB cache policy.
-6. Allocate `missing_level - 1` fresh table pages. For each, verify alignment and
-   physical width, validate owner state, resolve and walk a writable alias, then
-   zero all 512 entries. No table is linked into the inactive root during this
-   preparation phase.
+6. Allocate `missing_level - leaf_level` fresh table pages, where
+   `leaf_level=1` for 4 KiB and `leaf_level=2` for 2 MiB. A 2-MiB plan with
+   `missing_level=2` allocates zero tables and commits directly into the existing
+   PD. For each allocated page, verify alignment and physical width, validate
+   owner state, resolve and walk a writable alias, then zero all 512 entries.
+   No table is linked into the inactive root during this preparation phase.
 7. Recheck active architectural state, regenerate and compare the full plan,
    revalidate root/parent/new-page ownership and writable aliases, and verify
    that every parent link slot and the final leaf slot remain exactly zero.
 8. Issue a memory fence, publish the new parent links from the existing parent
-   toward the new PT, install the final leaf PTE, and fence again. No callback or
+   toward the requested leaf table, install the final PTE/PDE, and fence again. No callback or
    failure-capable operation follows the first link store.
 
 The new parent entries receive P/RW/US/NX restrictions matching the requested
-leaf mapping; they do not widen the requested effective permissions. The new
+leaf mapping; 2-MiB leaf entries set PS and require 2-MiB alignment. The new
 page tables are fully zeroed before any link is published. The operation creates
-only 4-KiB leaves and never replaces a present mapping.
+4-KiB or 2-MiB leaves and never replaces a present mapping, demotes an existing
+large page, or edits the live root.
 
 ## Rollback and TLB policy
 
@@ -91,7 +98,8 @@ modify CR registers, write EFER, or switch CR3.
 ## Validation boundary
 
 `tools/test_paging_full_commit.py` is a Python reference model. It covers four-
-and five-level table creation, variable missing depth, owner and writable-alias
+and five-level 4-KiB and 2-MiB leaf creation, zero-table 2-MiB commits, variable
+missing depth, owner and writable-alias
 validation, zero-before-link, final plan and empty-slot revalidation, callback
 allocation failure, reverse rollback, failed release/leak reporting, stale
 context, inactive-root rejection, IF/lock policy, and absence of TLB operations.

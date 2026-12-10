@@ -138,6 +138,9 @@ paging_commit_map_4k:
     jne .commit_context_error
     cmp dword [rbp + PAGING_EDIT_PLAN.missing_level], 0
     jne .commit_unsupported
+    ; This leaf-store backend is intentionally limited to 4-KiB PTEs.
+    test dword [rbp + PAGING_EDIT_PLAN.map_flags], PAGING_MAP_FLAG_LARGE_2M
+    jnz .commit_unsupported
     mov eax, [rbp + PAGING_EDIT_PLAN.level_count]
     cmp eax, 4
     je .commit_level_count_valid
