@@ -390,7 +390,7 @@ if "madt_info_record:" not in KERNEL or "resb MADT_INFO_size" not in KERNEL:
 # validated usable-range plan. Its claim path removes pages from free extents
 # and appends an owner extent, without touching physical page contents.
 for token in (
-    "GLOBAL page_allocator_init", "GLOBAL page_allocator_claim",
+    "GLOBAL page_allocator_init", "GLOBAL page_allocator_claim", "GLOBAL page_allocator_release",
     "PAGE_ALLOCATOR_FLAG_VALID", "PAGE_ALLOCATOR_INFO.free_ranges_pointer",
     "PAGE_ALLOCATOR_INFO.owners_pointer", "PAGE_ALLOCATOR_INFO.total_pages",
     "PAGE_ALLOCATOR_INFO.free_pages", "PAGE_ALLOCATOR_INFO.owned_pages",
@@ -400,7 +400,10 @@ for token in (
     ".claim_trim_left", ".claim_check_right_edge", ".claim_split",
     ".claim_append_owner", "PAGE_ALLOCATOR_ERROR_NOT_FREE",
     "PAGE_ALLOCATOR_ERROR_CAPACITY", "PAGE_ALLOCATOR_ERROR_LEDGER",
-    "rep movsq",
+    ".release_validate_owners", ".release_fail_owner_mismatch",
+    ".release_free_merge_both", ".release_free_merge_next",
+    ".release_owner_split", "PAGE_ALLOCATOR_ERROR_NOT_OWNED",
+    "PAGE_ALLOCATOR_ERROR_OWNER_MISMATCH", "rep movsq",
 ):
     if token not in PAGE_ALLOCATOR:
         raise AssertionError(f"Physical page allocator is missing: {token}")
@@ -433,11 +436,18 @@ for token in (
 if "kernel/mm/page_allocator.asm" not in BUILD:
     raise AssertionError("Page allocator source is not assembled")
 allocator_code = "\n".join(line.split(";", 1)[0] for line in PAGE_ALLOCATOR.splitlines())
-claim_body = allocator_code.split("page_allocator_claim:", 1)[1]
-if re.search(r"\[[^]]*\br12\b", claim_body):
-    raise AssertionError("Page claims must treat the requested physical base as a number, not dereference it")
+claim_body = allocator_code.split("page_allocator_claim:", 1)[1].split("page_allocator_release:", 1)[0]
+release_body = allocator_code.split("page_allocator_release:", 1)[1]
+for name, body in (("claim", claim_body), ("release", release_body)):
+    if re.search(r"\[[^]]*\br12\b", body):
+        raise AssertionError(f"Page {name}s must treat the requested physical base as a number, not dereference it")
 if not re.search(r"std\s+rep movsq\s+cld", claim_body):
     raise AssertionError("Interior free-range shifts must copy backward and restore the direction flag")
+if not re.search(r"std\s+rep movsq\s+cld", release_body):
+    raise AssertionError("Release split shifts must copy backward and restore the direction flag")
+for token in ("PAGE_ALLOCATOR_ERROR_NOT_OWNED", "PAGE_ALLOCATOR_ERROR_OWNER_MISMATCH"):
+    if token not in PAGE_ALLOCATOR_INFO:
+        raise AssertionError(f"Release ownership failure code is missing: {token}")
 for forbidden in (r"\bmov\s+cr[0-4]", r"\binvlpg\b", r"\bwrmsr\b"):
     if re.search(forbidden, allocator_code, re.IGNORECASE):
         raise AssertionError(f"Metadata allocator modifies machine state: {forbidden}")
@@ -469,7 +479,7 @@ for struct_name, (expected_size, expected_fields) in page_structs.items():
     if actual != expected_fields or offset != expected_size:
         raise AssertionError(f"Unexpected {struct_name} layout: size={offset}, fields={actual}")
 
-print("Physical page allocator: bounded metadata initialization and range-granular ownership claims; no page access or mapping.")
+print("Physical page allocator: bounded metadata, owner-checked claims/releases, coalescing, and no physical page access or mapping.")
 
 print("Source structure checks passed.")
 print(f"Boot information protocol: version {macro('BOOTINFO_VERSION')}, {size} bytes")

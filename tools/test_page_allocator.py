@@ -14,6 +14,8 @@ ERR_OVERFLOW = 3
 ERR_NOT_FREE = 4
 ERR_LEDGER = 5
 ERR_COUNTER = 6
+ERR_NOT_OWNED = 7
+ERR_OWNER_MISMATCH = 8
 
 
 @dataclass(frozen=True)
@@ -177,6 +179,107 @@ def claim(state: Allocator, base: int, pages: int, owner_id: int) -> bool:
     return True
 
 
+
+def release(state: Allocator, base: int, pages: int, owner_id: int) -> bool:
+    """Release one wholly owned extent; model free-list insertion/coalescing."""
+    def fail(code: int) -> bool:
+        state.last_error = code
+        return False
+
+    if not state.valid:
+        return fail(ERR_INPUT)
+    if (base < 0 or base > U64_MAX or base % PAGE_SIZE or pages <= 0
+            or owner_id <= 0 or pages > (U64_MAX >> 12)):
+        return fail(ERR_INPUT)
+    byte_count = pages * PAGE_SIZE
+    end = base + byte_count
+    if end > U64_MAX:
+        return fail(ERR_OVERFLOW)
+    if not _consistent(state):
+        return fail(ERR_LEDGER)
+    if pages > state.owned_pages:
+        return fail(ERR_NOT_OWNED)
+
+    owner_index = None
+    owner = None
+    for index, candidate in enumerate(state.owners):
+        candidate_end = candidate.base + candidate.pages * PAGE_SIZE
+        if base >= candidate.base and end <= candidate_end:
+            owner_index, owner = index, candidate
+            break
+    if owner is None:
+        return fail(ERR_NOT_OWNED)
+    if owner.owner_id != owner_id:
+        return fail(ERR_OWNER_MISMATCH)
+
+    owner_end = owner.base + owner.pages * PAGE_SIZE
+    left_pages = (base - owner.base) // PAGE_SIZE
+    right_pages = (owner_end - end) // PAGE_SIZE
+    new_owners = list(state.owners)
+    if left_pages and right_pages:
+        if len(new_owners) >= state.owner_capacity:
+            return fail(ERR_CAPACITY)
+        new_owners[owner_index:owner_index + 1] = [
+            Owner(owner.base, left_pages, owner_id),
+            Owner(end, right_pages, owner_id),
+        ]
+    elif left_pages:
+        new_owners[owner_index] = Owner(owner.base, left_pages, owner_id)
+    elif right_pages:
+        new_owners[owner_index] = Owner(end, right_pages, owner_id)
+    else:
+        del new_owners[owner_index]
+
+    insert_index = 0
+    while insert_index < len(state.free) and state.free[insert_index][0] < base:
+        insert_index += 1
+    prev_adjacent = False
+    next_adjacent = False
+    if insert_index:
+        prev_base, prev_pages = state.free[insert_index - 1]
+        prev_adjacent = prev_base + prev_pages * PAGE_SIZE == base
+    if insert_index < len(state.free):
+        next_base, _next_pages = state.free[insert_index]
+        next_adjacent = end == next_base
+
+    new_free = list(state.free)
+    if prev_adjacent and next_adjacent:
+        prev_base, prev_pages = new_free[insert_index - 1]
+        _next_base, next_pages = new_free[insert_index]
+        new_free[insert_index - 1] = (prev_base, prev_pages + pages + next_pages)
+        del new_free[insert_index]
+    elif prev_adjacent:
+        prev_base, prev_pages = new_free[insert_index - 1]
+        new_free[insert_index - 1] = (prev_base, prev_pages + pages)
+    elif next_adjacent:
+        next_base, next_pages = new_free[insert_index]
+        new_free[insert_index] = (base, next_pages + pages)
+    else:
+        if len(new_free) >= state.free_capacity:
+            return fail(ERR_CAPACITY)
+        new_free.insert(insert_index, (base, pages))
+
+    state.free = new_free
+    state.owners = new_owners
+    state.free_pages += pages
+    state.owned_pages -= pages
+    state.last_error = ERR_NONE
+    assert _consistent(state)
+    return True
+
+
+def expect_release_failure_without_mutation(state: Allocator, base: int,
+                                            pages: int, owner_id: int,
+                                            expected_error: int) -> None:
+    before = (list(state.free), list(state.owners), state.free_pages,
+              state.owned_pages, state.total_pages)
+    assert not release(state, base, pages, owner_id)
+    after = (list(state.free), list(state.owners), state.free_pages,
+             state.owned_pages, state.total_pages)
+    assert before == after
+    assert state.last_error == expected_error
+
+
 def expect_failure_without_mutation(state: Allocator, base: int,
                                     pages: int, owner_id: int,
                                     expected_error: int) -> None:
@@ -256,7 +359,76 @@ def main() -> None:
     corrupt.free_pages -= 1
     expect_failure_without_mutation(corrupt, 0x100000, 1, 7, ERR_LEDGER)
 
-    print("Physical page allocator: bounded free extents, metadata-only claims, ownership ledger and fail-closed checks passed.")
+    # Release exact claims in an order that exercises next-only, both-neighbor,
+    # previous-only, and isolated free-range insertion/coalescing.
+    assert release(state, 0x100000, 2, 1)  # merge with next range
+    assert state.free[0] == (0x100000, 4)
+    assert release(state, 0x104000, 2, 3)  # bridge previous and next ranges
+    assert state.free[0] == (0x100000, 8)
+    assert release(state, 0x108000, 2, 2)  # merge with previous range
+    assert state.free[0] == (0x100000, 10)
+    assert release(state, 0x200000, 4, 4)  # isolated range insertion
+    assert state.free == [(0x100000, 10), (0x200000, 4)]
+    assert state.free_pages == state.total_pages == 14
+    assert state.owned_pages == 0 and state.owners == []
+    expect_release_failure_without_mutation(state, 0x100000, 1, 1, ERR_NOT_OWNED)
+
+    # Partial release trims either edge or splits an owner record in the middle.
+    partial = init_allocator(Plan(True, [(0x300000, 8 * PAGE_SIZE)],
+                                  8 * PAGE_SIZE, 8))
+    assert partial is not None and claim(partial, 0x300000, 8, 77)
+    assert release(partial, 0x300000, 2, 77)
+    assert partial.owners == [Owner(0x302000, 6, 77)]
+    assert release(partial, 0x306000, 2, 77)
+    assert partial.owners == [Owner(0x302000, 4, 77)]
+    assert partial.free == [(0x300000, 2), (0x306000, 2)]
+    assert release(partial, 0x303000, 2, 77)
+    assert partial.owners == [Owner(0x302000, 1, 77), Owner(0x305000, 1, 77)]
+    assert partial.free == [(0x300000, 2), (0x303000, 2), (0x306000, 2)]
+    assert release(partial, 0x302000, 1, 77)
+    assert release(partial, 0x305000, 1, 77)
+    assert partial.free == [(0x300000, 8)]
+    assert partial.owners == [] and partial.free_pages == 8
+
+    # Wrong-owner, double-free, out-of-range, and boundary-crossing releases fail.
+    wrong = init_allocator(Plan(True, [(0x400000, 8 * PAGE_SIZE)],
+                                8 * PAGE_SIZE, 8))
+    assert wrong is not None and claim(wrong, 0x400000, 4, 11)
+    expect_release_failure_without_mutation(wrong, 0x400000, 1, 12, ERR_OWNER_MISMATCH)
+    assert release(wrong, 0x400000, 4, 11)
+    expect_release_failure_without_mutation(wrong, 0x400000, 1, 11, ERR_NOT_OWNED)
+    crossing = init_allocator(Plan(True, [(0x500000, 8 * PAGE_SIZE)],
+                                   8 * PAGE_SIZE, 8))
+    assert crossing is not None
+    assert claim(crossing, 0x500000, 2, 1)
+    assert claim(crossing, 0x502000, 2, 2)
+    expect_release_failure_without_mutation(crossing, 0x500000, 4, 1, ERR_NOT_OWNED)
+
+    # Owner-ledger and free-range capacity failures are transactional.
+    owner_limited = init_allocator(Plan(True, [(0x600000, 8 * PAGE_SIZE)],
+                                        8 * PAGE_SIZE, 8), owner_capacity=1)
+    assert owner_limited is not None and claim(owner_limited, 0x600000, 8, 9)
+    expect_release_failure_without_mutation(owner_limited, 0x602000, 2, 9, ERR_CAPACITY)
+    free_limited = init_allocator(Plan(True, [(0x700000, 8 * PAGE_SIZE)],
+                                       8 * PAGE_SIZE, 8), free_capacity=2)
+    assert free_limited is not None and claim(free_limited, 0x701000, 6, 5)
+    # Claim leaves two free fragments; releasing an interior owner fragment
+    # would need a third free record and a second owner record.
+    expect_release_failure_without_mutation(free_limited, 0x703000, 2, 5, ERR_CAPACITY)
+
+    # Invalid arguments and overflow are rejected without touching ownership.
+    assert free_limited.last_error == ERR_CAPACITY
+    expect_release_failure_without_mutation(owner_limited, 0x600001, 1, 9, ERR_INPUT)
+    expect_release_failure_without_mutation(owner_limited, 0x600000, 0, 9, ERR_INPUT)
+    expect_release_failure_without_mutation(owner_limited, U64_MAX - 0xFFF, 2, 9, ERR_OVERFLOW)
+
+    corrupt_owner = init_allocator(Plan(True, [(0x800000, 4 * PAGE_SIZE)],
+                                        4 * PAGE_SIZE, 4))
+    assert corrupt_owner is not None and claim(corrupt_owner, 0x800000, 2, 31)
+    corrupt_owner.owners[0] = Owner(0x800000, 0, 31)
+    expect_release_failure_without_mutation(corrupt_owner, 0x800000, 1, 31, ERR_LEDGER)
+
+    print("Physical page allocator: bounded claims, owner-checked release, safe split/trim, coalescing, and transactional failure checks passed.")
 
 
 if __name__ == "__main__":

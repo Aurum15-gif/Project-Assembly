@@ -1,4 +1,4 @@
-# Physical page allocator metadata — Milestone 18
+# Physical page allocator metadata — Milestones 18–19
 
 ## Purpose
 
@@ -60,9 +60,37 @@ owner records unchanged; only `last_error` is updated.
 
 The caller must serialize metadata mutations. The current kernel is
 single-processor with interrupts disabled; this is not an SMP-safe allocator or
-lock implementation. There is no release/free API yet. The owner ledger is
-bounded and append-only until a later milestone adds carefully validated
-release and coalescing.
+lock implementation.
+
+## Owner-checked page release — Milestone 19
+
+`page_allocator_release` accepts an initialized allocator, page-aligned base,
+nonzero page count, and expected nonzero owner ID. The complete interval must be
+contained within one owner record. The owner tag must match exactly; a request
+that crosses two owner records, targets an unowned/free range, or supplies the
+wrong owner tag is rejected. This deliberately keeps the release ABI narrow:
+callers release one claimed extent or a subrange of one claim at a time.
+
+A successful release updates the owner ledger using one of four operations:
+remove an exact record, trim its left edge, trim its right edge, or split an
+interior release into the two remaining owned extents. An interior split
+requires one spare owner slot. The returned pages are inserted into the sorted
+free-range list. The insertion coalesces with the previous range, the next
+range, or both; a disjoint insertion requires one spare free-range slot.
+Adjacent free records are never intentionally left unmerged.
+
+Before mutation, release validates the aggregate page counters, every free
+record, every owner record, owner-owner overlap, owner-free overlap, and the
+requested containment/owner tag. It computes all capacity and arithmetic
+requirements before changing either table. Failed requests update only the
+`last_error` field; both ledgers and page counters remain unchanged. Double
+release is reported as not-owned, and owner-tag mismatch has its own error
+code.
+
+`page_allocator_claim` and `page_allocator_release` remain metadata-only. They
+never touch page contents, page tables, CR3, or TLB state. Claims and releases
+must be externally serialized; interrupt disabling at bootstrap is not a
+substitute for a future SMP lock.
 
 ## Safety boundary
 
@@ -86,13 +114,15 @@ claimed pages are used as memory.
 
 `tools/test_page_allocator.py` is a Python reference model covering
 initialization, total/capacity mismatches, canonical-range validation, empty
-plans, left/right trimming, interior splitting, exact removal and compaction,
-owner IDs, duplicate/non-free claims, arithmetic overflow, owner/free metadata
-capacity failure, and counter corruption. `tools/check_source.py` checks the
-ABI layouts, build integration, startup ordering, bounded capacities, and the
-absence of control-register/TLB changes.
+plans, claim trimming/splitting/removal, exact owner-matched release, partial
+release trimming/splitting, previous/next/both-neighbor coalescing, disjoint
+insertion, wrong-owner and double-release rejection, crossing-owner rejection,
+metadata capacity failures, arithmetic overflow, and transactional failure
+behavior. `tools/check_source.py` checks the ABI layouts, build integration,
+startup ordering, both mutation APIs, backward shifts with direction-flag
+restoration, and the absence of control-register/TLB changes.
 
 These tests do not execute the NASM routines. NASM is not installed in the
-current workspace, so the new module has not been assembled or linked. QEMU and
+current workspace, so the module has not been assembled or linked. QEMU and
 OVMF are also unavailable, so no virtual boot or target-hardware validation
 has been performed.

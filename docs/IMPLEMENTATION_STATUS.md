@@ -462,3 +462,32 @@ This validates physical range ownership, not the active virtual mapping. The
 loader-produced memory-map buffer is trusted, and the kernel still relies on the
 firmware's current bootstrap identity mapping. NASM assembly and UEFI VM boot
 testing remain blocked by unavailable tooling.
+
+
+## Milestone 19 — owner-checked physical page release and coalescing
+
+**Source integrated:** yes
+**Python reference tests:** passed
+**Assembly source and ABI checks:** passed (`make check`)
+**Assembled:** not yet — NASM is unavailable
+**Boot-tested in a VM:** not yet — QEMU/OVMF are unavailable
+**Tested on target hardware:** not yet
+
+### Implemented in source
+
+1. Added `page_allocator_release`, which requires the released interval to be
+   contained in one owner record and requires the caller's owner tag to match.
+2. Exact release removes the owner record; left/right edge releases trim it;
+   interior releases split it and fail before mutation when owner capacity is full.
+3. Released pages are inserted into the sorted free list and coalesced with the
+   previous extent, next extent, or both. A disjoint insertion is capacity-checked.
+4. Before mutation, validates free/owned totals, every free and owner record,
+   owner-owner overlap, owner-free overlap, range arithmetic, and target ownership.
+5. Double-free/unowned ranges and owner mismatches have distinct error results.
+   Failed operations change only `last_error`, not the ledgers or page counters.
+6. Expanded the Python reference model and source checks for trims, splits,
+   owner validation, coalescing, capacity failures, and transactional rejection.
+
+This remains an extent-based metadata allocator. It does not zero pages, map
+physical memory, create page tables, or provide locking/SMP synchronization.
+The NASM routines are not assembled or executed by the Python reference tests.
