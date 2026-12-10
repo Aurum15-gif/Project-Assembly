@@ -106,10 +106,16 @@ madt_parse:
     je .io_apic
     cmp eax, 2
     je .interrupt_override
+    cmp eax, 3
+    je .nmi_source
+    cmp eax, 4
+    je .local_apic_nmi
     cmp eax, 5
     je .local_apic_override
     cmp eax, 9
     je .local_x2apic
+    cmp eax, 10
+    je .local_x2apic_nmi
     jmp .ignored_entry
 
 .local_apic:
@@ -194,6 +200,76 @@ madt_parse:
     jmp .advance
 
 .iso_capacity:
+    bts dword [r14 + MADT_INFO.flags], MADT_FLAG_TRUNCATED
+    jmp .advance
+
+; NMI records share a compact 16-byte output layout:
+; type, processor UID (or 0xFFFFFFFF), GSI (or 0xFFFFFFFF), flags, LINT#.
+; Type 3 describes an NMI source; types 4 and 10 target a processor/LINT pin.
+.nmi_source:
+    cmp byte [rbx + 1], 8
+    jb .invalid
+    mov eax, [r14 + MADT_INFO.nmi_count]
+    cmp eax, MADT_MAX_NMI
+    jae .nmi_capacity
+    shl eax, 4
+    lea r8, [r14 + MADT_INFO_NMI_OFFSET + rax]
+    mov dword [r8 + 0], 3
+    mov dword [r8 + 4], 0xFFFFFFFF
+    mov edx, [rbx + 4]             ; global system interrupt
+    mov [r8 + 8], edx
+    movzx edx, word [rbx + 2]      ; polarity / trigger flags
+    mov [r8 + 12], dx
+    mov byte [r8 + 14], 0xFF       ; no processor LINT pin
+    mov byte [r8 + 15], 0
+    inc dword [r14 + MADT_INFO.nmi_count]
+    jmp .advance
+
+.local_apic_nmi:
+    cmp byte [rbx + 1], 6
+    jb .invalid
+    mov eax, [r14 + MADT_INFO.nmi_count]
+    cmp eax, MADT_MAX_NMI
+    jae .nmi_capacity
+    shl eax, 4
+    lea r8, [r14 + MADT_INFO_NMI_OFFSET + rax]
+    mov dword [r8 + 0], 4
+    movzx edx, byte [rbx + 2]      ; processor UID; 0xFF means all processors
+    cmp edx, 0xFF
+    jne .local_apic_nmi_uid_ready
+    mov edx, 0xFFFFFFFF           ; normalize broadcast target sentinel
+.local_apic_nmi_uid_ready:
+    mov [r8 + 4], edx
+    mov dword [r8 + 8], 0xFFFFFFFF
+    movzx edx, word [rbx + 3]      ; polarity / trigger flags
+    mov [r8 + 12], dx
+    movzx edx, byte [rbx + 5]      ; LINT input
+    mov [r8 + 14], dl
+    mov byte [r8 + 15], 0
+    inc dword [r14 + MADT_INFO.nmi_count]
+    jmp .advance
+
+.local_x2apic_nmi:
+    cmp byte [rbx + 1], 12
+    jb .invalid
+    mov eax, [r14 + MADT_INFO.nmi_count]
+    cmp eax, MADT_MAX_NMI
+    jae .nmi_capacity
+    shl eax, 4
+    lea r8, [r14 + MADT_INFO_NMI_OFFSET + rax]
+    mov dword [r8 + 0], 10
+    mov edx, [rbx + 4]             ; 32-bit ACPI processor UID
+    mov [r8 + 4], edx
+    mov dword [r8 + 8], 0xFFFFFFFF
+    movzx edx, word [rbx + 2]      ; polarity / trigger flags
+    mov [r8 + 12], dx
+    movzx edx, byte [rbx + 8]      ; LINT input
+    mov [r8 + 14], dl
+    mov byte [r8 + 15], 0
+    inc dword [r14 + MADT_INFO.nmi_count]
+    jmp .advance
+
+.nmi_capacity:
     bts dword [r14 + MADT_INFO.flags], MADT_FLAG_TRUNCATED
     jmp .advance
 

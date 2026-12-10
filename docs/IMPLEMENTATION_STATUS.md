@@ -1,6 +1,6 @@
 # Implementation Status
 
-## Current milestone — MADT topology discovery integrated
+## Current milestone — extended MADT topology discovery integrated
 
 Source additions for this milestone:
 
@@ -16,8 +16,9 @@ Source additions for this milestone:
 5. A fixed 128-function inventory with an explicit truncation indicator.
 6. Kernel startup integration, BSS records, build-script integration, and
    dedicated implementation/limitations documentation.
-7. Bounded MADT parsing for xAPIC/x2APIC processors, I/O APICs, interrupt-source
-   overrides, and the optional Local APIC address override.
+7. Bounded MADT parsing for xAPIC/x2APIC processors, I/O APICs,
+   interrupt-source overrides, NMI records, and the optional Local APIC address
+   override.
 
 ## Current source milestone history
 
@@ -28,14 +29,14 @@ Source additions for this milestone:
 - Milestone 5: guarded CPUID capability discovery.
 - Milestone 6: ACPI table discovery and read-only PCI inventory.
 - Milestone 7: MADT processor and interrupt-controller topology inventory.
+- Milestone 8: MADT NMI-source and processor-local NMI inventory.
 
 ## Validation performed in this workspace
 
 - `python3 tools/check_source.py` — passed.
-- `make check` — passed after Milestone 7 integration.
-- `make check` — passed (source checks, Python bytecode compilation, shell
-  syntax checks).
-- `bash -n build.sh tools/run_qemu.sh` — passed.
+- `make check` — passed after Milestone 8 integration (source checks, Python
+  bytecode compilation, and shell syntax checks).
+- `git diff --check` — passed.
 - The checks are source-structure checks only. They do not assemble or execute
   NASM source.
 
@@ -56,9 +57,10 @@ Source additions for this milestone:
   assumes the relevant UEFI physical addresses remain directly accessible.
   ACPI pointers must be checked against the memory map and mapped explicitly
   before the kernel introduces its own page tables.
-- ACPI support is limited to root-table discovery and checksum validation. It
-  does not interpret AML, parse MADT interrupt-controller entries, or initialize
-  HPET, APIC, or PCIe ECAM.
+- ACPI support is limited to root-table discovery and checksum validation plus
+  bounded MADT record extraction. It does not interpret AML, initialize HPET or
+  APIC hardware, or map PCIe ECAM apertures. Only the MADT record types listed in
+  `docs/MADT_TOPOLOGY.md` are decoded; unknown records are skipped.
 - PCI support is an inventory scan using legacy configuration mechanism #1.
   It does not use MCFG/ECAM, configure bridges, assign resources, map BARs,
   enable bus mastering, route interrupts, or initialize devices.
@@ -71,7 +73,7 @@ Source additions for this milestone:
   bootable OS.
 
 
-## Milestone 7 — MADT topology parser
+## Milestone 8 — extended MADT topology parser
 
 **Source integrated:** yes
 **Source checks:** passed (`make check`)
@@ -86,10 +88,11 @@ Source additions for this milestone:
 2. Parsing of Local APIC processor records (type 0) and x2APIC processor
    records (type 9), preserving ACPI UID, APIC ID, flags, and source type.
 3. Parsing of I/O APIC records (type 1), interrupt-source overrides (type 2),
-   and 64-bit Local APIC address overrides (type 5).
-4. Hard caps of 4,096 subtables, 64 processors, 16 I/O APICs, and 32 interrupt
-   overrides; capacity exhaustion is reflected in a truncation flag.
-5. Kernel startup integration and a fixed 1,832-byte summary record.
+   NMI source (type 3), Local APIC NMI (type 4), and x2APIC NMI (type 10).
+4. Parsing of 64-bit Local APIC address overrides (type 5).
+5. Hard caps of 4,096 subtables, 64 processors, 16 I/O APICs, 32 interrupt
+   overrides, and 64 NMI records; capacity exhaustion sets a truncation flag.
+6. Kernel startup integration and a fixed 2,856-byte summary record.
 
 This milestone does not map or initialize APIC hardware, configure interrupt
-routing, start additional processors, or enable interrupts.
+routing or NMI delivery, start additional processors, or enable interrupts.

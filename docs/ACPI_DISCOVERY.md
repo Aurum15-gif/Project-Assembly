@@ -18,7 +18,7 @@ boot information block. The parser validates:
 Valid root entries are scanned for `APIC` (MADT), `MCFG`, `HPET`, and `FACP`
 (FADT). A bounded summary is stored in `ACPI_INFO` in kernel BSS. When a MADT
 is found, the separate parser described in `docs/MADT_TOPOLOGY.md` extracts a
-bounded CPU / I/O APIC / interrupt-override inventory.
+bounded CPU / I/O APIC / interrupt-override / NMI inventory.
 
 ## Deliberate limits
 
