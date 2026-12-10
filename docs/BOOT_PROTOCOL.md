@@ -44,7 +44,7 @@ The block is little-endian, naturally aligned, and currently 160 bytes. The exac
 | 84 | 4 | GOP pixel format |
 | 88 | 8 | ACPI 2.0 RSDP pointer, if found |
 | 96 | 8 | Kernel image base |
-| 104 | 8 | Kernel image byte length |
+| 104 | 8 | Kernel complete in-memory footprint, including BSS |
 | 112 | 12 | CPUID vendor string, filled by kernel |
 | 124 | 4 | CPUID leaf 1 signature |
 | 128 | 4 | CPUID leaf 1 ECX feature bits |
@@ -55,7 +55,7 @@ The block is little-endian, naturally aligned, and currently 160 bytes. The exac
 | 152 | 4 | Number of conventional-memory descriptors |
 | 156 | 4 | Reserved, zero |
 
-The memory-map pointer remains valid after `ExitBootServices`; the kernel currently totals only `EfiConventionalMemory` (type 7). It also passes the map pointer, byte length, and descriptor stride to ACPI discovery so firmware table ranges can be checked against ACPI Reclaim/NVS descriptors before dereference. This is a conservative early measurement, not the final physical-memory manager's allocation policy. The CPUID fields are diagnostic information and do not authorize use of every reported CPU feature.
+The memory-map pointer remains valid after `ExitBootServices`. The kernel validates the map metadata and builds a bounded typed-range inventory. It records up to 512 descriptor details while counting all valid entries, classifies only `EfiConventionalMemory` (type 7) as a future allocator candidate, and treats all other types as reserved. Four explicit reservation overlays describe the kernel image's complete in-memory footprint, boot information block, full 1 MiB UEFI map-buffer allocation, and GOP framebuffer. The overlay ranges are not assumed to be disjoint; a future allocator must page-round and subtract them before allocating. ACPI discovery independently checks firmware table ranges against ACPI Reclaim/NVS descriptors before dereference. This is not yet a physical-memory manager. The CPUID fields are diagnostic information and do not authorize use of every reported CPU feature.
 
 ## Ownership and lifetime
 

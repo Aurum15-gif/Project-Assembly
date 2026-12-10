@@ -27,7 +27,7 @@
 %define BI_FRAMEBUFFER_PIXEL_FORMAT    84      ; u32, EFI GOP PixelFormat
 %define BI_ACPI_RSDP                   88      ; pointer, ACPI 2.0 RSDP when found
 %define BI_KERNEL_BASE                 96      ; pointer
-%define BI_KERNEL_SIZE                 104     ; u64, bytes read from KERNEL.BIN
+%define BI_KERNEL_SIZE                 104     ; u64, complete in-memory footprint including BSS
 %define BI_CPU_VENDOR                  112     ; 12 bytes, CPUID vendor string
 %define BI_CPU_SIGNATURE               124     ; u32, CPUID leaf 1 EAX
 %define BI_CPU_FEATURES_ECX            128     ; u32, CPUID leaf 1 ECX

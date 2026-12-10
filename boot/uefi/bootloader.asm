@@ -219,8 +219,8 @@ efi_main:
     mov [rdi + BI_ACPI_RSDP], rax
     mov rax, [rel g_kernel_base]
     mov [rdi + BI_KERNEL_BASE], rax
-    mov rax, [rel g_kernel_read_size]
-    mov [rdi + BI_KERNEL_SIZE], rax
+    mov rdx, [rax + 24]                 ; validated complete footprint including BSS
+    mov [rdi + BI_KERNEL_SIZE], rdx
 
     mov rax, [rel g_fb_base]
     test rax, rax

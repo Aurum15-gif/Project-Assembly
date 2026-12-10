@@ -18,6 +18,7 @@ MADT_INFO = (ROOT / "include/madt_info.inc").read_text()
 ACPI = (ROOT / "kernel/firmware/acpi.asm").read_text()
 FADT = (ROOT / "kernel/firmware/fadt.asm").read_text()
 MEMORY_MAP = (ROOT / "kernel/firmware/memory_map.asm").read_text()
+MEMORY_INFO = (ROOT / "include/memory_info.inc").read_text()
 PCI = (ROOT / "kernel/bus/pci.asm").read_text()
 MADT = (ROOT / "kernel/firmware/madt.asm").read_text()
 AML = (ROOT / "kernel/firmware/aml.asm").read_text()
@@ -73,6 +74,8 @@ if "cpuid" not in KERNEL.lower() or "ExitBootServices" not in BOOT:
     raise AssertionError("CPU identification or UEFI handoff code is missing")
 if "KERNEL_IMAGE_MAGIC" not in BOOTINFO or "KERNEL_IMAGE_MAGIC" not in BOOT:
     raise AssertionError("Kernel image header validation is missing")
+if "mov rdx, [rax + 24]" not in BOOT or "mov [rdi + BI_KERNEL_SIZE], rdx" not in BOOT:
+    raise AssertionError("Boot information does not retain the full kernel memory footprint including BSS")
 if "section .kernel_header" not in KERNEL:
     raise AssertionError("Kernel image header is not emitted")
 if "dq __kernel_memory_size" not in KERNEL:
@@ -224,12 +227,12 @@ if "ACPI_FLAG_SSDT_TRUNCATED" not in ACPI or "mov dword [r13 + ACPI_INFO.ssdt_tr
     raise AssertionError("SSDT inventory does not report capacity exhaustion")
 if "call uefi_acpi_range_valid" not in ACPI or "add r9, r8" not in MEMORY_MAP or "jc .invalid" not in MEMORY_MAP:
     raise AssertionError("Generic ACPI SDT validation lacks mapped-range/end-pointer checks")
-for token in ("EFI_ACPI_RECLAIM_MEMORY       9", "EFI_ACPI_MEMORY_NVS           10",
-              "EFI_MEMORY_DESCRIPTOR_MIN    40", "EFI_MEMORY_MAP_MAX_BYTES     0x00100000",
-              "test rdx, 7",
-              "mov rax, [rdi + 8]", "mov rdx, [rdi + 24]", "test rax, 0xFFF",
-              "shl rdx, EFI_PAGE_SHIFT", "add rdx, rax", "div r10"):
-    if token not in MEMORY_MAP:
+for token in ("EFI_ACPI_RECLAIM_MEMORY", "EFI_ACPI_MEMORY_NVS",
+              "MEMORY_MAP_DESCRIPTOR_MIN", "MEMORY_MAP_DESCRIPTOR_MAX",
+              "MEMORY_MAP_MAX_BYTES", "test rdx, 7", "mov rax, [rdi + 8]",
+              "mov rdx, [rdi + 24]", "test rax, 0xFFF",
+              "MEMORY_MAP_PAGE_SHIFT", "add rdx, rax", "div r10"):
+    if token not in MEMORY_MAP and token not in MEMORY_INFO:
         raise AssertionError(f"UEFI memory-map validator is missing: {token}")
 if "kernel/firmware/memory_map.asm" not in BUILD or "kernel-memory-map.o" not in BUILD:
     raise AssertionError("UEFI memory-map validator is not included in the build")
@@ -498,12 +501,12 @@ print("AML foundation: bounded package parsing, namespace and whole-system inven
 # Reclaim or ACPI NVS memory, not arbitrary physical addresses.
 for token in (
     "GLOBAL uefi_acpi_range_valid", "EFI_ACPI_RECLAIM_MEMORY",
-    "EFI_ACPI_MEMORY_NVS", "EFI_MEMORY_DESCRIPTOR_MIN",
-    "EFI_MEMORY_DESCRIPTOR_MAX", "EFI_MEMORY_MAP_MAX_BYTES",
+    "EFI_ACPI_MEMORY_NVS", "MEMORY_MAP_DESCRIPTOR_MIN",
+    "MEMORY_MAP_DESCRIPTOR_MAX", "MEMORY_MAP_MAX_BYTES",
     "[rdi + 8]", "[rdi + 24]", "div r10", "shr rax, 52",
-    "add r9, r8", "EFI_PAGE_SHIFT", ".descriptor_loop:",
+    "add r9, r8", "MEMORY_MAP_PAGE_SHIFT", ".descriptor_loop:",
 ):
-    if token not in MEMORY_MAP:
+    if token not in MEMORY_MAP and token not in MEMORY_INFO:
         raise AssertionError(f"UEFI memory-map validator is missing a required guard: {token}")
 for source, label in ((ACPI, "ACPI"), (FADT, "FADT")):
     if "EXTERN uefi_acpi_range_valid" not in source or "call uefi_acpi_range_valid" not in source:
@@ -521,6 +524,100 @@ if '"$BUILD/obj/kernel-memory-map.o"' not in BUILD:
     raise AssertionError("UEFI memory-map validator object is not linked into the kernel")
 if "tools/test_memory_map.py" not in (ROOT / "Makefile").read_text():
     raise AssertionError("UEFI memory-map reference tests are not part of make check")
+
+
+# Physical-memory inventory preserves typed UEFI ranges and records explicit
+# boot-owned overlays. It is observational only: no page allocation or mapping.
+for token in (
+    "GLOBAL memory_map_inventory", "EFI_CONVENTIONAL_MEMORY",
+    "MEMORY_MAP_INFO.ranges_pointer", "MEMORY_MAP_INFO.reservations_pointer",
+    "MEMORY_MAP_INFO.conventional_bytes", "MEMORY_MAP_INFO.reserved_bytes",
+    "BI_MEMORY_DESCRIPTOR_VERSION", "cmp dword [r12 + BI_MEMORY_DESCRIPTOR_VERSION], 1",
+    "MEMORY_MAP_FLAG_PARTIAL", "MEMORY_MAP_FLAG_TRUNCATED",
+    "MEMORY_MAP_FLAG_ENTRY_REJECTED", "MEMORY_MAP_FLAG_COUNTER_OVERFLOW",
+    "MEMORY_RANGE_FLAG_RUNTIME", "MEMORY_RANGE_FLAG_UNUSABLE",
+    "MEMORY_RANGE_FLAG_MMIO", "MEMORY_RANGE_FLAG_ACPI",
+    "ADD_MEMORY_RESERVATION MEMORY_RESERVATION_KERNEL",
+    "ADD_MEMORY_RESERVATION MEMORY_RESERVATION_BOOTINFO",
+    "ADD_MEMORY_RESERVATION MEMORY_RESERVATION_MEMORY_MAP",
+    "ADD_MEMORY_RESERVATION MEMORY_RESERVATION_FRAMEBUFFER",
+):
+    if token not in MEMORY_MAP:
+        raise AssertionError(f"Physical-memory inventory is missing: {token}")
+if "%if MEMORY_MAP_INFO_size != 104" not in MEMORY_INFO:
+    raise AssertionError("MEMORY_MAP_INFO ABI is not compile-time constrained")
+if "%if MEMORY_RANGE_size != 32" not in MEMORY_INFO or "%if MEMORY_RESERVATION_size != 24" not in MEMORY_INFO:
+    raise AssertionError("Physical-memory range/reservation record sizes changed")
+if "%define MEMORY_MAP_MAX_RANGES          512" not in MEMORY_INFO:
+    raise AssertionError("Physical-memory descriptor storage limit changed without review")
+if "%define MEMORY_MAP_MAX_RESERVATIONS    4" not in MEMORY_INFO:
+    raise AssertionError("Explicit reservation capacity changed without review")
+if "%define MEMORY_MAP_BUFFER_CAPACITY     0x00100000" not in MEMORY_INFO:
+    raise AssertionError("Explicit memory-map reservation no longer covers its full allocation")
+if not re.search(r"^%define MEMORY_MAP_CAPACITY\s+\(1024 \* 1024\)$", BOOT, re.M):
+    raise AssertionError("Bootloader map-buffer allocation changed without updating its reservation")
+if "MEMORY_MAP_BUFFER_CAPACITY" not in MEMORY_MAP:
+    raise AssertionError("Memory-map allocation is not explicitly reserved")
+if "cmp dword [r12 + BI_SIZE], BOOTINFO_SIZE\n    jne kernel_halt" not in KERNEL:
+    raise AssertionError("Version-1 boot information size must match its fixed ABI exactly")
+if "%include \"include/memory_info.inc\"" not in KERNEL:
+    raise AssertionError("Kernel does not include the physical-memory inventory ABI")
+for token in (
+    "extern memory_map_inventory", "call memory_map_inventory",
+    "memory_map_info_record:", "resb MEMORY_MAP_INFO_size",
+    "memory_map_ranges:", "MEMORY_MAP_MAX_RANGES * MEMORY_RANGE_size",
+    "memory_reservations:", "MEMORY_MAP_MAX_RESERVATIONS * MEMORY_RESERVATION_size",
+):
+    if token not in KERNEL:
+        raise AssertionError(f"Kernel physical-memory inventory wiring is missing: {token}")
+if KERNEL.index("call memory_map_inventory") > KERNEL.index("call acpi_discover"):
+    raise AssertionError("Physical-memory inventory must run before ACPI discovery")
+for token in ("serial_memory_map_complete", "serial_memory_map_partial", "serial_memory_map_unavailable"):
+    if token not in KERNEL:
+        raise AssertionError(f"Physical-memory inventory lacks status reporting: {token}")
+if "alloc_page" in MEMORY_MAP or "mov cr3" in MEMORY_MAP or "invlpg" in MEMORY_MAP:
+    raise AssertionError("Read-only memory inventory unexpectedly allocates pages or changes mappings")
+if "tools/test_memory_inventory.py" not in (ROOT / "Makefile").read_text():
+    raise AssertionError("Physical-memory inventory reference tests are not part of make check")
+
+memory_info_match = re.search(r"struc MEMORY_MAP_INFO\n(.*?)endstruc", MEMORY_INFO, re.S)
+if not memory_info_match:
+    raise AssertionError("MEMORY_MAP_INFO structure is missing")
+widths = {"d": 4, "q": 8}
+fields = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+1$", memory_info_match.group(1), re.M)
+layout = {}
+offset = 0
+for name, width in fields:
+    layout[name] = offset
+    offset += widths[width]
+expected_layout = {
+    "flags": 0, "descriptor_count": 4, "valid_count": 8, "rejected_count": 12,
+    "stored_count": 16, "truncated_count": 20, "conventional_count": 24,
+    "reserved_count": 28, "conventional_bytes": 32, "reserved_bytes": 40,
+    "unusable_bytes": 48, "mmio_bytes": 56, "highest_physical_end": 64,
+    "ranges_pointer": 72, "reservations_pointer": 80, "ranges_capacity": 88,
+    "reservation_count": 92, "reservations_capacity": 96, "reserved0": 100,
+}
+if layout != expected_layout or offset != 104:
+    raise AssertionError(f"Unexpected MEMORY_MAP_INFO layout: size={offset}, fields={layout}")
+
+for struct_name, expected_size, expected in (
+    ("MEMORY_RANGE", 32, {"type": 0, "flags": 4, "base": 8, "length": 16, "attributes": 24}),
+    ("MEMORY_RESERVATION", 24, {"kind": 0, "flags": 4, "base": 8, "length": 16}),
+):
+    match = re.search(rf"struc {struct_name}\n(.*?)endstruc", MEMORY_INFO, re.S)
+    if not match:
+        raise AssertionError(f"{struct_name} structure is missing")
+    fields = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+1$", match.group(1), re.M)
+    actual = {}
+    current_offset = 0
+    for field, width in fields:
+        actual[field] = current_offset
+        current_offset += widths[width]
+    if actual != expected or current_offset != expected_size:
+        raise AssertionError(f"Unexpected {struct_name} layout: size={current_offset}, fields={actual}")
+
+print("Physical memory: bounded typed-range inventory and explicit boot reservation overlays.")
 
 print("UEFI memory map: bounded ACPI Reclaim/NVS range validation before SDT access.")
 print("Note: these checks do not assemble, link, emulate, or validate firmware behavior.")

@@ -1,6 +1,44 @@
 # Implementation Status
 
-## Current milestone — UEFI memory-map validation for firmware tables (Milestone 15)
+## Current milestone — physical-memory inventory (Milestone 16)
+
+**Source integrated:** yes
+**Python reference tests:** passed (`make check`)
+**Assembly source and ABI checks:** passed (`make check`)
+**Assembled:** not yet — NASM is unavailable
+**Boot-tested in a VM:** not yet — QEMU/OVMF are unavailable
+**Tested on target hardware:** not yet
+
+### Implemented in source
+
+1. Replaced the old conventional-memory-only summation loop with a bounded
+   descriptor inventory that validates the map size, pointer arithmetic,
+   descriptor stride, entry page counts, page alignment, and physical-end math.
+2. Preserves up to 512 typed EFI descriptor records (type, flags, base, length,
+   attributes) while continuing to count and total all valid descriptors when
+   the detail array reaches capacity.
+3. Classifies only `EfiConventionalMemory` as a future allocation candidate;
+   all other and unknown memory types remain reserved. Captures unusable,
+   MMIO, ACPI, persistent, unaccepted, and runtime classifications.
+4. Tracks rejected entries, truncation, aggregate byte totals, and counter
+   overflow without silently wrapping summary values.
+5. Adds explicit reservation overlays for the kernel image including BSS, the
+   boot information block, the UEFI memory-map buffer, and the GOP framebuffer.
+6. Integrates the inventory before ACPI startup consumers and uses its
+   conventional-memory total to populate the existing boot-information summary.
+7. Adds the fixed 104-byte summary, 32-byte range, and 24-byte reservation ABIs,
+   Python reference tests, source-layout checks, startup diagnostics, and
+   dedicated documentation.
+
+This is an inventory only. It does not subtract the overlays, sort/merge ranges,
+create an allocation bitmap, allocate/free pages, reclaim memory, or change page
+tables. A later allocator must handle overlaps and page-round reservations before
+using any conventional range. The Python tests model the policy and do not
+execute the NASM code.
+
+---
+
+## Milestone 15 — UEFI memory-map validation for firmware tables
 
 Source additions for this milestone:
 

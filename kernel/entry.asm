@@ -15,6 +15,7 @@ default rel
 %include "include/pci_info.inc"
 %include "include/madt_info.inc"
 %include "include/aml_info.inc"
+%include "include/memory_info.inc"
 
 global kernel_entry
 extern __bss_start
@@ -29,6 +30,7 @@ extern fadt_parse
 extern pci_enumerate
 extern madt_parse
 extern aml_inventory_system_tables
+extern memory_map_inventory
 
 section .kernel_header progbits alloc noexec nowrite align=8
     dq KERNEL_IMAGE_MAGIC
@@ -86,7 +88,41 @@ kernel_entry:
     cmp dword [r12 + BI_VERSION], BOOTINFO_VERSION
     jne kernel_halt
     cmp dword [r12 + BI_SIZE], BOOTINFO_SIZE
-    jb kernel_halt
+    jne kernel_halt
+
+    ; Build a bounded, read-only inventory of every valid UEFI memory range.
+    ; Non-conventional types are reserved; conventional ranges are only
+    ; allocator candidates. Explicit boot-owned overlays are recorded separately.
+    mov rdi, r12
+    lea rsi, [rel memory_map_info_record]
+    lea rdx, [rel memory_map_ranges]
+    mov ecx, MEMORY_MAP_MAX_RANGES
+    lea r8, [rel memory_reservations]
+    mov r9d, MEMORY_MAP_MAX_RESERVATIONS
+    call memory_map_inventory
+    test eax, eax
+    jz .memory_map_unavailable
+    mov rax, [rel memory_map_info_record + MEMORY_MAP_INFO.conventional_bytes]
+    mov [r12 + BI_CONVENTIONAL_MEMORY_BYTES], rax
+    mov eax, [rel memory_map_info_record + MEMORY_MAP_INFO.conventional_count]
+    mov [r12 + BI_CONVENTIONAL_DESC_COUNT], eax
+    mov dword [r12 + BI_RESERVED], 0
+    test dword [rel memory_map_info_record + MEMORY_MAP_INFO.flags], MEMORY_MAP_FLAG_PARTIAL
+    jnz .memory_map_partial
+    lea rdi, [rel serial_memory_map_complete]
+    call arch_serial_write
+    jmp .memory_map_done
+.memory_map_partial:
+    lea rdi, [rel serial_memory_map_partial]
+    call arch_serial_write
+    jmp .memory_map_done
+.memory_map_unavailable:
+    mov qword [r12 + BI_CONVENTIONAL_MEMORY_BYTES], 0
+    mov dword [r12 + BI_CONVENTIONAL_DESC_COUNT], 0
+    mov dword [r12 + BI_RESERVED], 0
+    lea rdi, [rel serial_memory_map_unavailable]
+    call arch_serial_write
+.memory_map_done:
 
     ; Parse the firmware ACPI root pointer before any device-specific driver
     ; work. The saved UEFI memory map is passed so each RSDP/root/child table
@@ -208,36 +244,6 @@ kernel_entry:
 .no_leaf7:
     mov dword [r12 + BI_CPU_EXT_FEATURES_EBX], 0
 .cpu_done:
-
-    ; Sum conventional-memory pages from the UEFI memory map. Other memory
-    ; classes are intentionally not counted as immediately available RAM.
-    mov rsi, [r12 + BI_MEMORY_MAP]
-    mov rcx, [r12 + BI_MEMORY_MAP_SIZE]
-    mov rdx, [r12 + BI_MEMORY_DESCRIPTOR_SIZE]
-    test rsi, rsi
-    jz .memory_map_done
-    cmp rdx, 40                          ; minimum EFI_MEMORY_DESCRIPTOR size
-    jb .memory_map_done
-    xor r8, r8                           ; total conventional bytes
-    xor r9d, r9d                         ; matching descriptor count
-.memory_map_loop:
-    cmp rcx, rdx
-    jb .memory_map_finish
-    cmp dword [rsi], 7                   ; EfiConventionalMemory
-    jne .memory_map_next
-    mov rax, [rsi + 24]                  ; NumberOfPages
-    shl rax, 12                          ; 4 KiB pages -> bytes
-    add r8, rax
-    inc r9d
-.memory_map_next:
-    add rsi, rdx
-    sub rcx, rdx
-    jmp .memory_map_loop
-.memory_map_finish:
-    mov [r12 + BI_CONVENTIONAL_MEMORY_BYTES], r8
-    mov [r12 + BI_CONVENTIONAL_DESC_COUNT], r9d
-.memory_map_done:
-    mov dword [r12 + BI_RESERVED], 0
 
     ; The first visual milestone requires a GOP framebuffer in one of the two
     ; standard 32-bit RGB/BGR pixel formats. Other formats remain unsupported.
@@ -522,6 +528,12 @@ serial_aml_partial:
     db 'Project Assembly: AML namespace inventory partial or limited', 13, 10, 0
 serial_aml_unavailable:
     db 'Project Assembly: no validated AML tables available', 13, 10, 0
+serial_memory_map_complete:
+    db 'Project Assembly: physical memory inventory complete', 13, 10, 0
+serial_memory_map_partial:
+    db 'Project Assembly: physical memory inventory partial or truncated', 13, 10, 0
+serial_memory_map_unavailable:
+    db 'Project Assembly: physical memory inventory unavailable', 13, 10, 0
 
 ; 8 rows per uppercase ASCII letter A-Z. Bit 7 is the leftmost pixel.
 font8x8:
@@ -571,6 +583,15 @@ madt_info_record:
 align 16
 aml_system_info_record:
     resb AML_SYSTEM_INFO_size
+align 16
+memory_map_info_record:
+    resb MEMORY_MAP_INFO_size
+align 16
+memory_map_ranges:
+    resb MEMORY_MAP_MAX_RANGES * MEMORY_RANGE_size
+align 16
+memory_reservations:
+    resb MEMORY_MAP_MAX_RESERVATIONS * MEMORY_RESERVATION_size
 align 16
 kernel_stack_bottom:
     resb 16384

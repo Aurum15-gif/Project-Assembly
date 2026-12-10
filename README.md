@@ -14,8 +14,9 @@ Project Assembly is a custom x86-64 desktop operating system project. The initia
 - Kernel parses MADT topology after validating the ACPI root tables. It records xAPIC/x2APIC processor entries, I/O APIC addresses and GSI bases, interrupt-source overrides, NMI source and processor-local NMI records, and an optional 64-bit Local APIC address override. The parser is bounded and does not initialize or program interrupt controllers.
 - Kernel parses selected FADT power metadata read-only, including SCI interrupt, legacy PM block addresses and lengths, HW-reduced ACPI flag, extended PM-timer GAS, and DSDT/FACS pointers. It validates the FADT checksum and referenced DSDT SDT envelope and exposes the bounded AML byte range without interpreting it.
 - ACPI root discovery checks RSDP, root-table, and child-table ranges against the preserved UEFI memory map before dereferencing them, including the DSDT referenced by the FADT. ACPI
-tables must fit inside one `EfiACPIReclaimMemory` or `EfiACPIMemoryNVS`
-descriptor. It inventories up to 32 distinct, checksum-valid SSDTs and reports truncation. At startup, a bounded, read-only inventory scans the validated DSDT and SSDTs (1 MiB per table, 4 MiB combined), using PkgLength and NameString parsing plus a recursive-but-limited namespace walker for selected Scope/Device/Processor/PowerResource/ThermalZone containers, Alias, External, and simple scalar Name objects. Per-table outcomes and namespace counts are aggregated. Method bodies remain opaque; unsupported terms stop only that table's scan. This is not a general AML interpreter.
+  tables must fit inside one `EfiACPIReclaimMemory` or `EfiACPIMemoryNVS`
+  descriptor. It inventories up to 32 distinct, checksum-valid SSDTs and reports truncation. At startup, a bounded, read-only inventory scans the validated DSDT and SSDTs (1 MiB per table, 4 MiB combined), using PkgLength and NameString parsing plus a recursive-but-limited namespace walker for selected Scope/Device/Processor/PowerResource/ThermalZone containers, Alias, External, and simple scalar Name objects. Per-table outcomes and namespace counts are aggregated. Method bodies remain opaque; unsupported terms stop only that table's scan. This is not a general AML interpreter.
+- The kernel builds a bounded physical-memory inventory from every structurally valid UEFI descriptor. It retains up to 512 typed ranges, totals conventional and reserved regions, tracks MMIO/unusable memory and runtime attributes, and records explicit reservations for the kernel image, boot information, UEFI map buffer, and GOP framebuffer. Conventional ranges are only candidates for a later allocator; no pages are allocated and no page tables are changed.
 
 **Validation status:** the project source has not yet been assembled or executed. NASM and QEMU are unavailable in the current build workspace. Structural checks passed, and the linker configuration was smoke-tested with temporary stub objects, but that is not a boot test. Do not use this source on the target PC yet.
 
@@ -48,7 +49,7 @@ directory as a virtual FAT drive. It does not access physical disks.
 
 ## Firmware and PCI discovery
 
-UEFI ACPI range validation is documented in `docs/UEFI_MEMORY_MAP_VALIDATION.md`.
+Physical-memory classification and explicit reservation overlays are documented in `docs/PHYSICAL_MEMORY_INVENTORY.md`. UEFI ACPI range validation is documented in `docs/UEFI_MEMORY_MAP_VALIDATION.md`.
 The ACPI summary ABI is documented in `docs/ACPI_DISCOVERY.md`; FADT metadata extraction is documented in `docs/FADT_METADATA.md`; SSDT inventory and AML-range limitations are covered in `docs/ACPI_DISCOVERY.md`; the bounded AML package parser and namespace inventory are documented in `docs/AML_FOUNDATION.md`; MADT CPU and interrupt-controller topology is documented in `docs/MADT_TOPOLOGY.md`; the PCI inventory ABI and its safety limits are documented in `docs/PCI_ENUMERATION.md`.
 These modules depend on the bootstrap firmware mapping and have not yet been
 assembled or exercised. Neither is a replacement for complete ACPI or PCI
@@ -56,9 +57,9 @@ subsystem support.
 
 ## Boot protocol
 
-The boot information block is defined in `boot/uefi/bootinfo.inc`. Its magic value, version, size, and field offsets are shared by the bootloader and kernel. The kernel totals UEFI conventional-memory descriptors for an initial RAM-capacity measurement. The kernel entry convention is `RDI = boot information pointer`. The current exception-frame layout is documented in `docs/X86_64_EXCEPTION_HANDLING.md`. The CPU capability record and interpretation limits are documented in `docs/CPU_CAPABILITY_DISCOVERY.md`.
+The boot information block is defined in `boot/uefi/bootinfo.inc`. Its magic value, version, size, and field offsets are shared by the bootloader and kernel. The kernel obtains its conventional-memory capacity summary from the validated, typed UEFI physical-memory inventory; conventional ranges are candidates only and are not yet allocated. The kernel entry convention is `RDI = boot information pointer`. The current exception-frame layout is documented in `docs/X86_64_EXCEPTION_HANDLING.md`. The CPU capability record and interpretation limits are documented in `docs/CPU_CAPABILITY_DISCOVERY.md`.
 
-The `KERNEL.BIN` format is a temporary flat, position-independent bootstrap image. It begins with a 32-byte versioned header containing a magic value, entry offset, and complete in-memory size including BSS; the loader validates these fields before transferring control. Both the file and its runtime footprint must fit within the 4 MiB allocation. The long-term executable format and relocation model remain open engineering decisions.
+The `KERNEL.BIN` format is a temporary flat, position-independent bootstrap image. It begins with a 32-byte versioned header containing a magic value, entry offset, and complete in-memory size including BSS; the loader validates these fields before transferring control. Both the file and its runtime footprint must fit within the 4 MiB allocation. The boot information block records the complete in-memory footprint for the physical-memory reservation overlay. The long-term executable format and relocation model remain open engineering decisions.
 
 ## Safety
 
