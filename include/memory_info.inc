@@ -98,3 +98,37 @@ endstruc
 %if MEMORY_MAP_INFO_size != 104
     %error "MEMORY_MAP_INFO layout changed without ABI review"
 %endif
+
+; Canonical page-aligned candidate ranges after removing every reserved type and
+; boot-owned overlay. This remains a plan only; no physical page is allocated.
+%define MEMORY_USABLE_MAX_RANGES          1024
+%define MEMORY_USABLE_FLAG_VALID          (1 << 0)
+%define MEMORY_USABLE_FLAG_CAPACITY       (1 << 1)
+%define MEMORY_USABLE_FLAG_OVERLAP        (1 << 2)
+%define MEMORY_USABLE_FLAG_INPUT_INVALID  (1 << 3)
+%define MEMORY_USABLE_FLAG_OVERFLOW       (1 << 4)
+
+struc MEMORY_USABLE_RANGE
+    .base:          resq 1
+    .length:        resq 1
+endstruc
+
+%if MEMORY_USABLE_RANGE_size != 16
+    %error "MEMORY_USABLE_RANGE layout changed without ABI review"
+%endif
+
+struc MEMORY_USABLE_INFO
+    .flags:                 resd 1
+    .candidate_count:       resd 1
+    .blocked_count:         resd 1
+    .output_count:          resd 1
+    .usable_bytes:          resq 1
+    .page_count:            resq 1
+    .ranges_pointer:        resq 1
+    .ranges_capacity:       resd 1
+    .reserved0:             resd 1
+endstruc
+
+%if MEMORY_USABLE_INFO_size != 48
+    %error "MEMORY_USABLE_INFO layout changed without ABI review"
+%endif

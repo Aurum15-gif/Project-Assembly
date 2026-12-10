@@ -1,6 +1,45 @@
 # Implementation Status
 
-## Current milestone — physical-memory inventory (Milestone 16)
+## Current milestone — physical usable-range planning (Milestone 17)
+
+**Source integrated:** yes
+**Python reference tests:** passed (`make check`)
+**Assembly source and ABI checks:** passed (`make check`)
+**Assembled:** not yet — NASM is unavailable
+**Boot-tested in a VM:** not yet — QEMU/OVMF are unavailable
+**Tested on target hardware:** not yet
+
+### Implemented in source
+
+1. Added a bounded `MEMORY_USABLE_INFO` summary and 16-byte usable-range ABI,
+   with a maximum of 1024 output ranges.
+2. Added `memory_map_plan_usable`, which accepts only a complete, non-partial,
+   non-truncated inventory with every descriptor record retained and all four
+   explicit boot reservations present.
+3. Subtracts every non-conventional or EFI-runtime-attributed firmware
+   descriptor and all boot overlays from each conventional-memory candidate.
+   Runtime-attributed regions are withheld even if an inconsistent descriptor
+   also carries the conventional type. Explicit reservations are rounded
+   outward to 4 KiB page boundaries before subtraction.
+4. Handles whole-range removal, left/right trimming, and interior splitting.
+   Overlapping conventional descriptors are rejected instead of producing
+   duplicate physical-page candidates.
+5. Sorts successful output by physical address, merges adjacent intervals, and
+   records checked total bytes/pages. Overflow, malformed metadata, or output
+   capacity exhaustion leaves the result invalid.
+6. Integrates the planner after memory-map inventory and before ACPI startup
+   consumers; adds serial status messages, a Python reference model, source/ABI
+   checks, and dedicated documentation.
+
+This produces only a candidate-range plan. It does not allocate or free pages,
+zero memory, reclaim firmware memory, prove active virtual mappings, or modify
+page tables, CR3, or TLB state. The Python tests model the policy and do not
+execute NASM code.
+
+---
+
+## Milestone 16 — typed physical-memory inventory and boot reservations
+
 
 **Source integrated:** yes
 **Python reference tests:** passed (`make check`)

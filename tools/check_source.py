@@ -617,7 +617,69 @@ for struct_name, expected_size, expected in (
     if actual != expected or current_offset != expected_size:
         raise AssertionError(f"Unexpected {struct_name} layout: size={current_offset}, fields={actual}")
 
-print("Physical memory: bounded typed-range inventory and explicit boot reservation overlays.")
+# The usable-range planner is fail-closed and produces only a page-aligned
+# candidate list. It subtracts all reserved descriptors and page-rounded
+# explicit overlays, rejects overlapping conventional descriptors, and does
+# not allocate or map pages.
+for token in (
+    "GLOBAL memory_map_plan_usable", "APPLY_USABLE_BLOCK",
+    "MEMORY_USABLE_INFO.output_count", "MEMORY_USABLE_INFO.usable_bytes",
+    "MEMORY_USABLE_FLAG_CAPACITY", "MEMORY_USABLE_FLAG_OVERLAP",
+    "MEMORY_USABLE_FLAG_INPUT_INVALID", "MEMORY_USABLE_FLAG_OVERFLOW",
+    "MEMORY_MAP_FLAG_PARTIAL", "MEMORY_RANGE_FLAG_CONVENTIONAL",
+    "MEMORY_RANGE_FLAG_RESERVED", "MEMORY_RANGE_FLAG_RUNTIME",
+    "test dword [rdi + MEMORY_RANGE.flags], MEMORY_RANGE_FLAG_RUNTIME",
+    "test dword [rsi + MEMORY_RANGE.flags], MEMORY_RANGE_FLAG_RUNTIME",
+    "add r9, 0xFFF",
+    "and r8, -4096", "and r9, -4096", ".plan_check_conventional_overlaps_start",
+    ".plan_sort_start", ".plan_merge_start",
+):
+    if token not in MEMORY_MAP:
+        raise AssertionError(f"Usable physical-range planner is missing: {token}")
+if "%if MEMORY_USABLE_RANGE_size != 16" not in MEMORY_INFO or "%if MEMORY_USABLE_INFO_size != 48" not in MEMORY_INFO:
+    raise AssertionError("Usable-range planner ABI sizes changed without review")
+if "%define MEMORY_USABLE_MAX_RANGES          1024" not in MEMORY_INFO:
+    raise AssertionError("Usable-range planner output bound changed without review")
+for token in (
+    "extern memory_map_plan_usable", "call memory_map_plan_usable",
+    "memory_usable_info_record:", "resb MEMORY_USABLE_INFO_size",
+    "memory_usable_ranges:", "MEMORY_USABLE_MAX_RANGES * MEMORY_USABLE_RANGE_size",
+    "serial_memory_usable_complete", "serial_memory_usable_unavailable",
+):
+    if token not in KERNEL:
+        raise AssertionError(f"Usable-range planner startup integration is missing: {token}")
+if KERNEL.index("call memory_map_inventory") > KERNEL.index("call memory_map_plan_usable"):
+    raise AssertionError("Usable-range planning must follow physical inventory construction")
+if KERNEL.index("call memory_map_plan_usable") > KERNEL.index("call acpi_discover"):
+    raise AssertionError("Usable-range planning must complete before ACPI startup consumers")
+if "test eax, eax\n    jz .memory_usable_unavailable" not in KERNEL:
+    raise AssertionError("Kernel does not reject an invalid usable-range plan")
+if any(token in MEMORY_MAP.lower() for token in ("mov cr3", "invlpg", "alloc_page", "free_page")):
+    raise AssertionError("Read-only usable-range planning must not allocate or change mappings")
+makefile = (ROOT / "Makefile").read_text()
+if "tools/test_memory_planner.py" not in makefile:
+    raise AssertionError("Usable-range planner reference tests are not part of make check")
+if "tools/test_memory_planner.py" not in makefile.split("py_compile", 1)[1]:
+    raise AssertionError("Usable-range planner test is not syntax-compiled by make check")
+
+usable_info_match = re.search(r"struc MEMORY_USABLE_INFO\n(.*?)endstruc", MEMORY_INFO, re.S)
+if not usable_info_match:
+    raise AssertionError("MEMORY_USABLE_INFO structure is missing")
+fields = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+1$", usable_info_match.group(1), re.M)
+layout = {}
+offset = 0
+for name, width in fields:
+    layout[name] = offset
+    offset += widths[width]
+expected_usable_layout = {
+    "flags": 0, "candidate_count": 4, "blocked_count": 8, "output_count": 12,
+    "usable_bytes": 16, "page_count": 24, "ranges_pointer": 32,
+    "ranges_capacity": 40, "reserved0": 44,
+}
+if layout != expected_usable_layout or offset != 48:
+    raise AssertionError(f"Unexpected MEMORY_USABLE_INFO layout: size={offset}, fields={layout}")
+
+print("Physical memory: bounded typed inventory, boot reservations, and fail-closed usable-range planning.")
 
 print("UEFI memory map: bounded ACPI Reclaim/NVS range validation before SDT access.")
 print("Note: these checks do not assemble, link, emulate, or validate firmware behavior.")

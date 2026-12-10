@@ -31,6 +31,7 @@ extern pci_enumerate
 extern madt_parse
 extern aml_inventory_system_tables
 extern memory_map_inventory
+extern memory_map_plan_usable
 
 section .kernel_header progbits alloc noexec nowrite align=8
     dq KERNEL_IMAGE_MAGIC
@@ -110,6 +111,22 @@ kernel_entry:
     test dword [rel memory_map_info_record + MEMORY_MAP_INFO.flags], MEMORY_MAP_FLAG_PARTIAL
     jnz .memory_map_partial
     lea rdi, [rel serial_memory_map_complete]
+    call arch_serial_write
+    ; Convert the complete typed inventory into sorted, page-aligned candidate
+    ; ranges after subtracting every reserved descriptor and all boot overlays.
+    ; This is a plan only; the kernel still does not hand out physical pages.
+    lea rdi, [rel memory_map_info_record]
+    lea rsi, [rel memory_usable_info_record]
+    lea rdx, [rel memory_usable_ranges]
+    mov ecx, MEMORY_USABLE_MAX_RANGES
+    call memory_map_plan_usable
+    test eax, eax
+    jz .memory_usable_unavailable
+    lea rdi, [rel serial_memory_usable_complete]
+    call arch_serial_write
+    jmp .memory_map_done
+.memory_usable_unavailable:
+    lea rdi, [rel serial_memory_usable_unavailable]
     call arch_serial_write
     jmp .memory_map_done
 .memory_map_partial:
@@ -534,6 +551,10 @@ serial_memory_map_partial:
     db 'Project Assembly: physical memory inventory partial or truncated', 13, 10, 0
 serial_memory_map_unavailable:
     db 'Project Assembly: physical memory inventory unavailable', 13, 10, 0
+serial_memory_usable_complete:
+    db 'Project Assembly: physical memory candidate plan complete', 13, 10, 0
+serial_memory_usable_unavailable:
+    db 'Project Assembly: physical memory candidate plan unavailable', 13, 10, 0
 
 ; 8 rows per uppercase ASCII letter A-Z. Bit 7 is the leftmost pixel.
 font8x8:
@@ -592,6 +613,12 @@ memory_map_ranges:
 align 16
 memory_reservations:
     resb MEMORY_MAP_MAX_RESERVATIONS * MEMORY_RESERVATION_size
+align 16
+memory_usable_info_record:
+    resb MEMORY_USABLE_INFO_size
+align 16
+memory_usable_ranges:
+    resb MEMORY_USABLE_MAX_RANGES * MEMORY_USABLE_RANGE_size
 align 16
 kernel_stack_bottom:
     resb 16384
