@@ -13,7 +13,9 @@ Project Assembly is a custom x86-64 desktop operating system project. The initia
 - Kernel replaces firmware descriptor state with a private GDT, loads a 64-bit TSS, and installs a 256-entry IDT with distinct stubs for all 32 architectural exception vectors. Double fault, NMI, and machine-check exceptions use dedicated IST stacks. Fatal exceptions record vector, error code, RIP, CS, RFLAGS, and CR2, emit a bounded diagnostic message to COM1 when available, then halt. The kernel also emits startup diagnostics through the same optional polling UART.
 - Kernel parses MADT topology after validating the ACPI root tables. It records xAPIC/x2APIC processor entries, I/O APIC addresses and GSI bases, interrupt-source overrides, NMI source and processor-local NMI records, and an optional 64-bit Local APIC address override. The parser is bounded and does not initialize or program interrupt controllers.
 - Kernel parses selected FADT power metadata read-only, including SCI interrupt, legacy PM block addresses and lengths, HW-reduced ACPI flag, extended PM-timer GAS, and DSDT/FACS pointers. It validates the FADT checksum and referenced DSDT SDT envelope and exposes the bounded AML byte range without interpreting it.
-- ACPI root discovery inventories up to 32 distinct, checksum-valid SSDTs and reports truncation. SDT and RSDP checksum ranges are checked for pointer-end overflow. DSDT/SSDT AML remains unexecuted; bounded PkgLength and NameString parsers plus a recursive-but-limited namespace inventory cover selected Scope/Device/Processor/PowerResource/ThermalZone containers, Alias, External, and simple scalar Name objects. Method bodies remain opaque; unsupported terms stop the pass. This is not a general AML interpreter.
+- ACPI root discovery checks RSDP, root-table, and child-table ranges against the preserved UEFI memory map before dereferencing them, including the DSDT referenced by the FADT. ACPI
+tables must fit inside one `EfiACPIReclaimMemory` or `EfiACPIMemoryNVS`
+descriptor. It inventories up to 32 distinct, checksum-valid SSDTs and reports truncation. At startup, a bounded, read-only inventory scans the validated DSDT and SSDTs (1 MiB per table, 4 MiB combined), using PkgLength and NameString parsing plus a recursive-but-limited namespace walker for selected Scope/Device/Processor/PowerResource/ThermalZone containers, Alias, External, and simple scalar Name objects. Per-table outcomes and namespace counts are aggregated. Method bodies remain opaque; unsupported terms stop only that table's scan. This is not a general AML interpreter.
 
 **Validation status:** the project source has not yet been assembled or executed. NASM and QEMU are unavailable in the current build workspace. Structural checks passed, and the linker configuration was smoke-tested with temporary stub objects, but that is not a boot test. Do not use this source on the target PC yet.
 
@@ -29,10 +31,10 @@ Build on a host with:
 
 QEMU with x86-64 UEFI firmware is required for virtual boot testing. Neither QEMU nor NASM is available in this workspace. The package repository did not provide NASM, and external downloads are blocked by DNS resolution failure.
 
-Run the structural checks, then build:
+Run the full source/reference checks, then build:
 
 ```sh
-python3 tools/check_source.py
+make check
 ./build.sh
 ```
 
@@ -46,6 +48,7 @@ directory as a virtual FAT drive. It does not access physical disks.
 
 ## Firmware and PCI discovery
 
+UEFI ACPI range validation is documented in `docs/UEFI_MEMORY_MAP_VALIDATION.md`.
 The ACPI summary ABI is documented in `docs/ACPI_DISCOVERY.md`; FADT metadata extraction is documented in `docs/FADT_METADATA.md`; SSDT inventory and AML-range limitations are covered in `docs/ACPI_DISCOVERY.md`; the bounded AML package parser and namespace inventory are documented in `docs/AML_FOUNDATION.md`; MADT CPU and interrupt-controller topology is documented in `docs/MADT_TOPOLOGY.md`; the PCI inventory ABI and its safety limits are documented in `docs/PCI_ENUMERATION.md`.
 These modules depend on the bootstrap firmware mapping and have not yet been
 assembled or exercised. Neither is a replacement for complete ACPI or PCI

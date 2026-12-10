@@ -14,6 +14,7 @@ default rel
 %include "include/fadt_info.inc"
 %include "include/pci_info.inc"
 %include "include/madt_info.inc"
+%include "include/aml_info.inc"
 
 global kernel_entry
 extern __bss_start
@@ -27,6 +28,7 @@ extern acpi_discover
 extern fadt_parse
 extern pci_enumerate
 extern madt_parse
+extern aml_inventory_system_tables
 
 section .kernel_header progbits alloc noexec nowrite align=8
     dq KERNEL_IMAGE_MAGIC
@@ -87,10 +89,13 @@ kernel_entry:
     jb kernel_halt
 
     ; Parse the firmware ACPI root pointer before any device-specific driver
-    ; work. ACPI discovery validates checksums and records key table addresses;
-    ; it does not interpret AML or initialize controllers.
+    ; work. The saved UEFI memory map is passed so each RSDP/root/child table
+    ; range is checked against ACPI Reclaim/NVS descriptors before dereference.
     mov rdi, [r12 + BI_ACPI_RSDP]
     lea rsi, [rel acpi_info_record]
+    mov rdx, [r12 + BI_MEMORY_MAP]
+    mov rcx, [r12 + BI_MEMORY_MAP_SIZE]
+    mov r8, [r12 + BI_MEMORY_DESCRIPTOR_SIZE]
     call acpi_discover
     test dword [rel acpi_info_record + ACPI_INFO.flags], (1 << ACPI_FLAG_ROOT_VALID)
     jz .acpi_unavailable
@@ -98,12 +103,16 @@ kernel_entry:
     call arch_serial_write
 .acpi_unavailable:
 
-    ; Parse selected FADT power-management metadata. This validates the table
-    ; and referenced DSDT but does not touch PM registers or execute AML.
+    ; Parse selected FADT power-management metadata. The FADT was range-checked
+    ; during ACPI discovery; its DSDT is independently checked against the same
+    ; saved map before its header or AML payload is read.
     mov rdi, [rel acpi_info_record + ACPI_INFO.fadt_address]
     test rdi, rdi
     jz .fadt_unavailable
     lea rsi, [rel fadt_info_record]
+    mov rdx, [r12 + BI_MEMORY_MAP]
+    mov rcx, [r12 + BI_MEMORY_MAP_SIZE]
+    mov r8, [r12 + BI_MEMORY_DESCRIPTOR_SIZE]
     call fadt_parse
     test eax, eax
     jnz .fadt_invalid
@@ -118,6 +127,30 @@ kernel_entry:
     lea rdi, [rel serial_fadt_unavailable]
     call arch_serial_write
 .fadt_done:
+
+    ; Inventory the validated DSDT and SSDT AML byte ranges. This pass is
+    ; strictly read-only, bounded to 4 MiB total, and never evaluates AML.
+    lea rdi, [rel acpi_info_record]
+    lea rsi, [rel fadt_info_record]
+    lea rdx, [rel aml_system_info_record]
+    call aml_inventory_system_tables
+    test eax, eax
+    jnz .aml_unavailable
+    cmp dword [rel aml_system_info_record + AML_SYSTEM_INFO.table_count], 0
+    je .aml_unavailable
+    test dword [rel aml_system_info_record + AML_SYSTEM_INFO.flags], (1 << AML_SYSTEM_FLAG_PARTIAL)
+    jnz .aml_partial
+    lea rdi, [rel serial_aml_complete]
+    call arch_serial_write
+    jmp .aml_done
+.aml_partial:
+    lea rdi, [rel serial_aml_partial]
+    call arch_serial_write
+    jmp .aml_done
+.aml_unavailable:
+    lea rdi, [rel serial_aml_unavailable]
+    call arch_serial_write
+.aml_done:
 
     ; Parse the validated MADT into a bounded CPU / I/O APIC / IRQ-override
     ; inventory. This is discovery only; interrupt controllers remain disabled.
@@ -483,6 +516,12 @@ serial_fadt_invalid:
     db 'Project Assembly: FADT parse failed validation', 13, 10, 0
 serial_fadt_unavailable:
     db 'Project Assembly: FADT not present', 13, 10, 0
+serial_aml_complete:
+    db 'Project Assembly: AML namespace inventory complete', 13, 10, 0
+serial_aml_partial:
+    db 'Project Assembly: AML namespace inventory partial or limited', 13, 10, 0
+serial_aml_unavailable:
+    db 'Project Assembly: no validated AML tables available', 13, 10, 0
 
 ; 8 rows per uppercase ASCII letter A-Z. Bit 7 is the leftmost pixel.
 font8x8:
@@ -529,6 +568,9 @@ pci_info_record:
 align 16
 madt_info_record:
     resb MADT_INFO_size
+align 16
+aml_system_info_record:
+    resb AML_SYSTEM_INFO_size
 align 16
 kernel_stack_bottom:
     resb 16384

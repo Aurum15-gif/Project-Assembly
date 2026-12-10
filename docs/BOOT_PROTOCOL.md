@@ -55,11 +55,11 @@ The block is little-endian, naturally aligned, and currently 160 bytes. The exac
 | 152 | 4 | Number of conventional-memory descriptors |
 | 156 | 4 | Reserved, zero |
 
-The memory-map pointer remains valid after `ExitBootServices`; the kernel currently totals only `EfiConventionalMemory` (type 7). This is a conservative early measurement, not the final physical-memory manager's allocation policy. The CPUID fields are diagnostic information and do not authorize use of every reported CPU feature.
+The memory-map pointer remains valid after `ExitBootServices`; the kernel currently totals only `EfiConventionalMemory` (type 7). It also passes the map pointer, byte length, and descriptor stride to ACPI discovery so firmware table ranges can be checked against ACPI Reclaim/NVS descriptors before dereference. This is a conservative early measurement, not the final physical-memory manager's allocation policy. The CPUID fields are diagnostic information and do not authorize use of every reported CPU feature.
 
 ## Ownership and lifetime
 
 - The loader owns all UEFI protocol calls and memory allocation until `ExitBootServices` succeeds.
-- The boot information block, kernel image buffer, and memory-map buffer are allocated as UEFI loader data and remain available to the kernel after the handoff.
+- The boot information block, kernel image buffer, and memory-map buffer are allocated as UEFI loader data and remain available to the kernel after the handoff. The kernel trusts this bootloader-produced buffer but bounds its advertised length and descriptor stride before scanning it.
 - The GOP framebuffer and ACPI RSDP are borrowed firmware-discovered resources; the kernel must validate them before use.
 - No UEFI boot-service function may be called after a successful `ExitBootServices`.

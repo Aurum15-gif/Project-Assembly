@@ -7,11 +7,14 @@ BITS 64
 DEFAULT REL
 
 %include "include/aml_info.inc"
+%include "include/acpi_info.inc"
+%include "include/fadt_info.inc"
 
 GLOBAL aml_decode_pkg_length
 GLOBAL aml_parse_namestring
 GLOBAL aml_walk_package_terms
 GLOBAL aml_walk_namespace_terms
+GLOBAL aml_inventory_system_tables
 
 SECTION .text
 
@@ -726,6 +729,224 @@ aml_walk_list_internal:
     stc
     ret
 
+
+; aml_inventory_system_tables(RDI=ACPI_INFO*, RSI=FADT_INFO*, RDX=AML_SYSTEM_INFO*)
+;   EAX=0: arguments accepted and aggregate summary populated.
+;   EAX=1: a required pointer was null; output is cleared when available.
+;
+; The input records must be outputs of acpi_discover/fadt_parse. Those parsers
+; validate complete SDT checksums. This routine rechecks signatures, lengths,
+; and end-pointer arithmetic before passing AML payload ranges to the walker.
+; DSDT is scanned first, followed by the bounded, duplicate-free SSDT list.
+; The combined AML payload budget is 4 MiB; each table is capped at 1 MiB.
+; Unsupported terms stop only their own table. No AML is executed.
+
+aml_inventory_system_tables:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 80                    ; 64-byte summary plus local table metadata
+
+    mov r12, rdi                   ; ACPI_INFO
+    mov r13, rsi                   ; FADT_INFO
+    mov r14, rdx                   ; AML_SYSTEM_INFO
+    test r14, r14
+    jz .system_bad_arguments
+
+    ; Always return a deterministic aggregate, even if an input is missing.
+    mov rdi, r14
+    xor eax, eax
+    mov ecx, AML_SYSTEM_INFO_size / 4
+    rep stosd
+    test r12, r12
+    jz .system_bad_arguments
+    test r13, r13
+    jz .system_bad_arguments
+
+    ; DSDT: FADT parsing already verified its SDT checksum and AML offset.
+    test dword [r13 + FADT_INFO.flags], (1 << FADT_FLAG_VALID)
+    jz .system_ssdt_setup
+    test dword [r13 + FADT_INFO.flags], (1 << FADT_FLAG_DSDT_VALID)
+    jz .system_ssdt_setup
+    bts dword [r14 + AML_SYSTEM_INFO.flags], AML_SYSTEM_FLAG_DSDT_FOUND
+    mov rdi, [r13 + FADT_INFO.dsdt_address]
+    mov esi, 0x54445344             ; "DSDT"
+    xor edx, edx                    ; table kind 0 = DSDT
+    call .system_scan_table
+    test eax, eax
+    jnz .system_finish              ; combined byte budget exhausted
+
+.system_ssdt_setup:
+    ; SSDT table pointers were checksum-validated and deduplicated by ACPI.
+    test dword [r12 + ACPI_INFO.flags], (1 << ACPI_FLAG_ROOT_VALID)
+    jz .system_finish
+    mov ebx, [r12 + ACPI_INFO.ssdt_count]
+    test ebx, ebx
+    jz .system_finish
+    bts dword [r14 + AML_SYSTEM_INFO.flags], AML_SYSTEM_FLAG_SSDT_FOUND
+    cmp dword [r12 + ACPI_INFO.ssdt_truncated], 0
+    jne .system_ssdt_truncated
+    test dword [r12 + ACPI_INFO.flags], (1 << ACPI_FLAG_SSDT_TRUNCATED)
+    jnz .system_ssdt_truncated
+    jmp .system_ssdt_bound
+.system_ssdt_truncated:
+    bts dword [r14 + AML_SYSTEM_INFO.flags], AML_SYSTEM_FLAG_TABLES_TRUNCATED
+    bts dword [r14 + AML_SYSTEM_INFO.flags], AML_SYSTEM_FLAG_PARTIAL
+.system_ssdt_bound:
+    cmp ebx, ACPI_MAX_SSDT
+    jbe .system_ssdt_loop_start
+    mov ebx, ACPI_MAX_SSDT
+    bts dword [r14 + AML_SYSTEM_INFO.flags], AML_SYSTEM_FLAG_TABLES_TRUNCATED
+    bts dword [r14 + AML_SYSTEM_INFO.flags], AML_SYSTEM_FLAG_PARTIAL
+.system_ssdt_loop_start:
+    xor r15d, r15d
+.system_ssdt_loop:
+    cmp r15d, ebx
+    jae .system_finish
+    mov rdi, [r12 + ACPI_INFO.ssdt_addresses + r15 * 8]
+    mov esi, 0x54445353             ; "SSDT"
+    mov edx, 1                      ; table kind 1 = SSDT
+    call .system_scan_table
+    test eax, eax
+    jnz .system_finish              ; combined byte budget exhausted
+    inc r15d
+    jmp .system_ssdt_loop
+
+; Local helper: validate one SDT envelope, invoke the namespace walker, and
+; fold the per-table result into AML_SYSTEM_INFO. Uses only caller-saved regs
+; plus the local stack and preserves RBX/R12-R15 for the outer traversal.
+.system_scan_table:
+    sub rsp, 72                    ; 64-byte summary, length slot, call alignment
+    test rdi, rdi
+    jz .system_table_malformed
+    cmp [rdi], esi
+    jne .system_table_malformed
+    mov ecx, [rdi + 4]
+    cmp ecx, 36
+    jb .system_table_malformed
+    cmp ecx, AML_SYSTEM_MAX_TABLE_LENGTH
+    ja .system_table_malformed
+    mov rax, rdi
+    add rax, rcx
+    jc .system_table_malformed
+
+    ; Enforce a total payload budget before reading AML bytes.
+    mov eax, ecx
+    sub eax, 36
+    mov edx, AML_SYSTEM_MAX_BYTES
+    sub edx, [r14 + AML_SYSTEM_INFO.total_bytes]
+    cmp eax, edx
+    ja .system_byte_budget
+
+    mov [rsp + 64], ecx            ; table length, outside the 64-byte summary
+    lea rdi, [rdi + 36]
+    mov rsi, rdi
+    mov eax, [rsp + 64]
+    sub eax, 36
+    add rsi, rax                   ; end pointer; base+length was checked above
+    mov rdx, rsp                   ; AML_NAMESPACE_INFO scratch
+    call aml_walk_namespace_terms
+    jc .system_table_malformed
+
+    inc dword [r14 + AML_SYSTEM_INFO.table_count]
+    mov eax, [rsp + AML_NAMESPACE_INFO.status]
+    cmp eax, AML_WALK_STATUS_COMPLETE
+    je .system_table_complete
+    cmp eax, AML_WALK_STATUS_UNSUPPORTED
+    je .system_table_unsupported
+    cmp eax, AML_WALK_STATUS_MALFORMED
+    je .system_table_malformed_count
+    cmp eax, AML_WALK_STATUS_LIMIT
+    je .system_table_limited
+    jmp .system_table_malformed_count
+
+.system_table_complete:
+    inc dword [r14 + AML_SYSTEM_INFO.complete_count]
+    jmp .system_table_aggregate
+.system_table_unsupported:
+    inc dword [r14 + AML_SYSTEM_INFO.unsupported_count]
+    bts dword [r14 + AML_SYSTEM_INFO.flags], AML_SYSTEM_FLAG_PARTIAL
+    jmp .system_table_aggregate
+.system_table_malformed_count:
+    inc dword [r14 + AML_SYSTEM_INFO.malformed_count]
+    bts dword [r14 + AML_SYSTEM_INFO.flags], AML_SYSTEM_FLAG_PARTIAL
+    jmp .system_table_aggregate
+.system_table_limited:
+    inc dword [r14 + AML_SYSTEM_INFO.limit_count]
+    bts dword [r14 + AML_SYSTEM_INFO.flags], AML_SYSTEM_FLAG_PARTIAL
+
+.system_table_aggregate:
+    ; Include this table's bounded AML payload length in the aggregate.
+    mov eax, [rsp + 64]
+    sub eax, 36
+    add [r14 + AML_SYSTEM_INFO.total_bytes], eax
+
+    mov eax, [rsp + AML_NAMESPACE_INFO.term_count]
+    add [r14 + AML_SYSTEM_INFO.term_count], eax
+    mov eax, [rsp + AML_NAMESPACE_INFO.scope_count]
+    add [r14 + AML_SYSTEM_INFO.scope_count], eax
+    mov eax, [rsp + AML_NAMESPACE_INFO.method_count]
+    add [r14 + AML_SYSTEM_INFO.method_count], eax
+    mov eax, [rsp + AML_NAMESPACE_INFO.device_count]
+    add [r14 + AML_SYSTEM_INFO.device_count], eax
+    mov eax, [rsp + AML_NAMESPACE_INFO.processor_count]
+    add [r14 + AML_SYSTEM_INFO.processor_count], eax
+    mov eax, [rsp + AML_NAMESPACE_INFO.power_resource_count]
+    add [r14 + AML_SYSTEM_INFO.power_resource_count], eax
+    mov eax, [rsp + AML_NAMESPACE_INFO.thermal_zone_count]
+    add [r14 + AML_SYSTEM_INFO.thermal_zone_count], eax
+    mov eax, [rsp + AML_NAMESPACE_INFO.alias_count]
+    add [r14 + AML_SYSTEM_INFO.alias_count], eax
+    mov eax, [rsp + AML_NAMESPACE_INFO.name_count]
+    add [r14 + AML_SYSTEM_INFO.name_count], eax
+    mov eax, [rsp + AML_NAMESPACE_INFO.external_count]
+    add [r14 + AML_SYSTEM_INFO.external_count], eax
+    mov eax, [rsp + AML_NAMESPACE_INFO.nested_container_count]
+    add [r14 + AML_SYSTEM_INFO.nested_container_count], eax
+    mov eax, [rsp + AML_NAMESPACE_INFO.max_depth]
+    cmp eax, [r14 + AML_SYSTEM_INFO.max_depth]
+    jbe .system_table_done
+    mov [r14 + AML_SYSTEM_INFO.max_depth], eax
+.system_table_done:
+    xor eax, eax
+    add rsp, 72
+    ret
+
+.system_table_malformed:
+    inc dword [r14 + AML_SYSTEM_INFO.table_count]
+    inc dword [r14 + AML_SYSTEM_INFO.malformed_count]
+    bts dword [r14 + AML_SYSTEM_INFO.flags], AML_SYSTEM_FLAG_PARTIAL
+    xor eax, eax
+    add rsp, 72
+    ret
+.system_byte_budget:
+    bts dword [r14 + AML_SYSTEM_INFO.flags], AML_SYSTEM_FLAG_BYTE_BUDGET
+    bts dword [r14 + AML_SYSTEM_INFO.flags], AML_SYSTEM_FLAG_TABLES_TRUNCATED
+    bts dword [r14 + AML_SYSTEM_INFO.flags], AML_SYSTEM_FLAG_PARTIAL
+    mov eax, 1
+    add rsp, 72
+    ret
+
+.system_finish:
+    xor eax, eax
+    add rsp, 80
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.system_bad_arguments:
+    mov eax, 1
+    add rsp, 80
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
 
 ; aml_skip_scalar_data_object(RDI=start, RSI=exclusive end)
 ; Supports only Zero/One/Ones, fixed-width integer literals, and StringPrefix.

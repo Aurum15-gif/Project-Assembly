@@ -1,8 +1,9 @@
 ; Project Assembly ACPI discovery record.
-; Internal kernel ABI: acpi_discover(RDI=RSDP address, RSI=ACPI_INFO*).
-; All pointers are firmware physical addresses and are usable only while the
-; bootstrap identity mapping remains in effect. This record does not claim
-; that AML has been interpreted or that any device is initialized.
+; Internal kernel ABI: acpi_discover(RDI=RSDP, RSI=ACPI_INFO*,
+;   RDX=UEFI memory-map pointer, RCX=map bytes, R8=descriptor size).
+; Firmware table ranges are accepted only when wholly contained in one
+; EFI_ACPI_RECLAIM_MEMORY or EFI_ACPI_MEMORY_NVS descriptor. This membership
+; check does not itself install virtual mappings.
 
 %define ACPI_FLAG_RSDP_VALID       0
 %define ACPI_FLAG_ROOT_VALID       1
@@ -13,6 +14,8 @@
 %define ACPI_FLAG_FADT_FOUND       6
 %define ACPI_FLAG_SSDT_FOUND       7
 %define ACPI_FLAG_SSDT_TRUNCATED   8
+%define ACPI_FLAG_TABLE_REJECTED    9
+%define ACPI_FLAG_RSDP_RANGE_REJECTED 10
 %define ACPI_MAX_ROOT_ENTRIES      256
 %define ACPI_MAX_SSDT              32
 

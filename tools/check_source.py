@@ -17,6 +17,7 @@ PCI_INFO = (ROOT / "include/pci_info.inc").read_text()
 MADT_INFO = (ROOT / "include/madt_info.inc").read_text()
 ACPI = (ROOT / "kernel/firmware/acpi.asm").read_text()
 FADT = (ROOT / "kernel/firmware/fadt.asm").read_text()
+MEMORY_MAP = (ROOT / "kernel/firmware/memory_map.asm").read_text()
 PCI = (ROOT / "kernel/bus/pci.asm").read_text()
 MADT = (ROOT / "kernel/firmware/madt.asm").read_text()
 AML = (ROOT / "kernel/firmware/aml.asm").read_text()
@@ -221,12 +222,25 @@ if "cmp ecx, ACPI_MAX_SSDT" not in ACPI or "cmp [rdx + rax * 8], r10" not in ACP
     raise AssertionError("SSDT inventory is not bounded and duplicate-free")
 if "ACPI_FLAG_SSDT_TRUNCATED" not in ACPI or "mov dword [r13 + ACPI_INFO.ssdt_truncated], 1" not in ACPI:
     raise AssertionError("SSDT inventory does not report capacity exhaustion")
-if "add rax, rcx" not in ACPI or "jc .invalid" not in ACPI:
-    raise AssertionError("Generic ACPI SDT validation lacks an end-pointer overflow check")
+if "call uefi_acpi_range_valid" not in ACPI or "add r9, r8" not in MEMORY_MAP or "jc .invalid" not in MEMORY_MAP:
+    raise AssertionError("Generic ACPI SDT validation lacks mapped-range/end-pointer checks")
+for token in ("EFI_ACPI_RECLAIM_MEMORY       9", "EFI_ACPI_MEMORY_NVS           10",
+              "EFI_MEMORY_DESCRIPTOR_MIN    40", "EFI_MEMORY_MAP_MAX_BYTES     0x00100000",
+              "test rdx, 7",
+              "mov rax, [rdi + 8]", "mov rdx, [rdi + 24]", "test rax, 0xFFF",
+              "shl rdx, EFI_PAGE_SHIFT", "add rdx, rax", "div r10"):
+    if token not in MEMORY_MAP:
+        raise AssertionError(f"UEFI memory-map validator is missing: {token}")
+if "kernel/firmware/memory_map.asm" not in BUILD or "kernel-memory-map.o" not in BUILD:
+    raise AssertionError("UEFI memory-map validator is not included in the build")
+if "uefi_acpi_range_valid" not in ACPI or "uefi_acpi_range_valid" not in FADT:
+    raise AssertionError("ACPI/FADT consumers do not use the range validator")
+if "mov rdx, [r12 + BI_MEMORY_MAP]" not in KERNEL or "mov rcx, [r12 + BI_MEMORY_MAP_SIZE]" not in KERNEL or "mov r8, [r12 + BI_MEMORY_DESCRIPTOR_SIZE]" not in KERNEL:
+    raise AssertionError("Kernel does not pass the UEFI memory map to ACPI discovery")
 if "add rax, 20" not in ACPI or "jc .return" not in ACPI:
     raise AssertionError("Legacy RSDP checksum range lacks an end-pointer overflow check")
-if "add rax, rcx" not in ACPI or "jc .return" not in ACPI:
-    raise AssertionError("Extended RSDP validation lacks an end-pointer overflow check")
+if "mov r8d, eax" not in ACPI or "call uefi_acpi_range_valid" not in ACPI:
+    raise AssertionError("Extended RSDP validation lacks full-range containment validation")
 if "%if ACPI_INFO_size != 336" not in ACPI_INFO:
     raise AssertionError("ACPI_INFO layout is not compile-time constrained")
 acpi_widths = {"b": 1, "w": 2, "d": 4, "q": 8}
@@ -273,6 +287,8 @@ if "%include \"include/fadt_info.inc\"" not in KERNEL:
     raise AssertionError("Kernel does not include the FADT_INFO record layout")
 if "extern fadt_parse" not in KERNEL or "call fadt_parse" not in KERNEL:
     raise AssertionError("FADT parsing is not integrated into kernel startup")
+if KERNEL.count("mov rdx, [r12 + BI_MEMORY_MAP]") < 2:
+    raise AssertionError("Kernel does not pass the memory map to both ACPI and FADT")
 if "FADT_INFO_size != 88" not in FADT_INFO:
     raise AssertionError("FADT_INFO layout is not compile-time constrained")
 field_sizes = {"b": 1, "w": 2, "d": 4, "q": 8}
@@ -298,7 +314,7 @@ for token in ("0x50434146", "cmp r14d, 116", "cmp r14d, 0x00100000",
               "FADT_FLAG_PM_TIMER_GAS", "[r12 + 112]", "[r12 + 208]",
               "[r12 + 212]", "[r12 + 140]", "[r12 + 132]",
               "FADT_INFO.dsdt_length", "FADT_INFO.dsdt_aml_length",
-              "FADT_INFO.dsdt_aml_address", "mov ecx, r9d"):
+              "FADT_INFO.dsdt_aml_address", "mov ecx, [rsp + 40]", "call uefi_acpi_range_valid"):
     if token not in FADT:
         raise AssertionError(f"FADT parser is missing validation or metadata extraction: {token}")
 for forbidden in ("out dx", "out dx,", "wrmsr", "in al,", "in eax,"):
@@ -429,5 +445,82 @@ if len(namespace_fields) != 16 or namespace_layout != {**expected_namespace,
 if "tools/test_aml_namespace.py" not in (ROOT / "Makefile").read_text():
     raise AssertionError("AML namespace reference tests are not part of make check")
 
-print("AML foundation: bounded package parsing, namespace inventory, scalar Name objects; no AML execution.")
+# Whole-system inventory scans validated DSDT/SSDT payloads at startup. It
+# aggregates bounded per-table namespace results without evaluating AML.
+for token in (
+    "GLOBAL aml_inventory_system_tables", "AML_SYSTEM_MAX_BYTES",
+    "AML_SYSTEM_MAX_TABLE_LENGTH", "ACPI_MAX_SSDT",
+    "call aml_walk_namespace_terms", ".system_scan_table:",
+    "AML_SYSTEM_INFO.total_bytes", "AML_SYSTEM_FLAG_BYTE_BUDGET",
+    "AML_SYSTEM_FLAG_TABLES_TRUNCATED", "AML_SYSTEM_FLAG_PARTIAL",
+    "AML_WALK_STATUS_UNSUPPORTED", "AML_WALK_STATUS_MALFORMED",
+    "AML_WALK_STATUS_LIMIT", "add rax, rcx", "jc .system_table_malformed",
+):
+    if token not in AML:
+        raise AssertionError(f"AML system inventory is missing a required bound/status check: {token}")
+if "%define AML_SYSTEM_MAX_BYTES           0x00400000" not in AML_INFO:
+    raise AssertionError("AML aggregate byte budget changed without review")
+if "%define AML_SYSTEM_MAX_TABLE_LENGTH    0x00100000" not in AML_INFO:
+    raise AssertionError("AML per-table byte cap changed without review")
+if "AML_SYSTEM_INFO_size != 76" not in AML_INFO:
+    raise AssertionError("AML system summary ABI size changed without review")
+system_match = re.search(r"struc AML_SYSTEM_INFO\n(.*?)endstruc", AML_INFO, re.S)
+if not system_match:
+    raise AssertionError("AML_SYSTEM_INFO structure is missing")
+system_fields = re.findall(r"^\s+\.(\w+):\s+resd 1$", system_match.group(1), re.M)
+system_layout = {name: index * 4 for index, name in enumerate(system_fields)}
+expected_system_fields = (
+    "flags", "table_count", "complete_count", "unsupported_count",
+    "malformed_count", "limit_count", "total_bytes", "term_count",
+    "scope_count", "method_count", "device_count", "processor_count",
+    "power_resource_count", "thermal_zone_count", "alias_count",
+    "name_count", "external_count", "nested_container_count", "max_depth",
+)
+expected_system_layout = {name: index * 4 for index, name in enumerate(expected_system_fields)}
+if tuple(system_fields) != expected_system_fields or system_layout != expected_system_layout:
+    raise AssertionError(f"Unexpected AML_SYSTEM_INFO layout: {system_layout}")
+for token in (
+    '%include "include/aml_info.inc"',
+    "extern aml_inventory_system_tables",
+    "call aml_inventory_system_tables",
+    "aml_system_info_record:",
+    "resb AML_SYSTEM_INFO_size",
+):
+    if token not in KERNEL:
+        raise AssertionError(f"AML system inventory is not wired into kernel startup: {token}")
+if "tools/test_aml_system.py" not in (ROOT / "Makefile").read_text():
+    raise AssertionError("AML system inventory reference tests are not part of make check")
+
+print("AML foundation: bounded package parsing, namespace and whole-system inventory; no AML execution.")
+
+# Firmware table pointers are checked against the UEFI memory map before their
+# headers or payloads are consumed. ACPI tables are boot-time data in ACPI
+# Reclaim or ACPI NVS memory, not arbitrary physical addresses.
+for token in (
+    "GLOBAL uefi_acpi_range_valid", "EFI_ACPI_RECLAIM_MEMORY",
+    "EFI_ACPI_MEMORY_NVS", "EFI_MEMORY_DESCRIPTOR_MIN",
+    "EFI_MEMORY_DESCRIPTOR_MAX", "EFI_MEMORY_MAP_MAX_BYTES",
+    "[rdi + 8]", "[rdi + 24]", "div r10", "shr rax, 52",
+    "add r9, r8", "EFI_PAGE_SHIFT", ".descriptor_loop:",
+):
+    if token not in MEMORY_MAP:
+        raise AssertionError(f"UEFI memory-map validator is missing a required guard: {token}")
+for source, label in ((ACPI, "ACPI"), (FADT, "FADT")):
+    if "EXTERN uefi_acpi_range_valid" not in source or "call uefi_acpi_range_valid" not in source:
+        raise AssertionError(f"{label} parser does not validate firmware table ranges")
+for token in (
+    "mov rdx, [r12 + BI_MEMORY_MAP]",
+    "mov rcx, [r12 + BI_MEMORY_MAP_SIZE]",
+    "mov r8, [r12 + BI_MEMORY_DESCRIPTOR_SIZE]",
+):
+    if KERNEL.count(token) < 2:
+        raise AssertionError(f"Kernel does not pass UEFI memory-map metadata to both ACPI parsers: {token}")
+if "kernel/firmware/memory_map.asm" not in BUILD or "kernel-memory-map.o" not in BUILD:
+    raise AssertionError("UEFI memory-map validator is missing from the build")
+if '"$BUILD/obj/kernel-memory-map.o"' not in BUILD:
+    raise AssertionError("UEFI memory-map validator object is not linked into the kernel")
+if "tools/test_memory_map.py" not in (ROOT / "Makefile").read_text():
+    raise AssertionError("UEFI memory-map reference tests are not part of make check")
+
+print("UEFI memory map: bounded ACPI Reclaim/NVS range validation before SDT access.")
 print("Note: these checks do not assemble, link, emulate, or validate firmware behavior.")

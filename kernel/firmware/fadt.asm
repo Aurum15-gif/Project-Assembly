@@ -5,8 +5,11 @@
 ; present, validates the referenced DSDT SDT signature/length/checksum. The
 ; FACS pointer is retained as an opaque physical address: FACS is not an SDT.
 ;
-; ABI: fadt_parse(RDI=FADT physical address, RSI=FADT_INFO*).
-; EAX=0 on success, EAX=1 on invalid FADT. No hardware I/O or writes occur.
+; ABI: fadt_parse(RDI=FADT physical address, RSI=FADT_INFO*,
+;                 RDX=UEFI memory map, RCX=map bytes, R8=descriptor size).
+; EAX=0 on success, EAX=1 on invalid FADT. The FADT itself was range-checked
+; by ACPI discovery; the referenced DSDT is checked here before dereferencing.
+; No hardware I/O or writes occur.
 
 BITS 64
 DEFAULT REL
@@ -14,6 +17,7 @@ DEFAULT REL
 %include "include/fadt_info.inc"
 
 GLOBAL fadt_parse
+EXTERN uefi_acpi_range_valid
 
 SECTION .text
 
@@ -23,7 +27,11 @@ fadt_parse:
     push r13
     push r14
     push r15
+    sub rsp, 32                     ; preserved UEFI memory-map arguments
 
+    mov [rsp + 0], rdx              ; memory-map pointer
+    mov [rsp + 8], rcx              ; memory-map byte length
+    mov [rsp + 16], r8              ; descriptor size
     mov r12, rdi                    ; FADT base
     mov r13, rsi                    ; output record
     test r13, r13
@@ -156,6 +164,7 @@ fadt_parse:
 .invalid:
     mov eax, 1
 .return:
+    add rsp, 32
     pop r15
     pop r14
     pop r13
@@ -163,34 +172,55 @@ fadt_parse:
     pop rbx
     ret
 
-; fadt_validate_dsdt(RDI=DSDT physical pointer) -> EAX=1 if valid SDT.
+; fadt_validate_dsdt(RDI=DSDT physical pointer) -> EAX=1 if valid SDT and
+; ECX=the validated table length. The parent frame supplies the saved map.
 fadt_validate_dsdt:
-    test rdi, rdi
+    push rbx
+    mov rbx, rdi
+    test rbx, rbx
     jz .invalid
-    cmp dword [rdi], 0x54445344     ; "DSDT"
+
+    ; Validate the fixed SDT header before reading its signature or length.
+    mov rdi, [rsp + 16]             ; parent memory-map pointer
+    mov rsi, [rsp + 24]             ; parent map byte length
+    mov rdx, [rsp + 32]             ; parent descriptor size
+    mov rcx, rbx
+    mov r8d, 36
+    call uefi_acpi_range_valid
+    test eax, eax
+    jz .invalid
+
+    cmp dword [rbx], 0x54445344     ; "DSDT"
     jne .invalid
-    mov ecx, [rdi + 4]
+    mov ecx, [rbx + 4]
     cmp ecx, 36
     jb .invalid
     cmp ecx, 0x00100000
     ja .invalid
-    mov rax, rdi
-    add rax, rcx
-    jc .invalid
-    mov r9d, ecx                   ; return validated table length in ECX
-    xor r8d, r8d
-.sum_loop:
-    add r8b, [rdi]
-    inc rdi
-    dec ecx
-    jnz .sum_loop
-    test r8b, r8b
+    mov [rsp + 40], ecx             ; parent local slot +24
+
+    ; Validate the complete DSDT before reading the AML payload/checksum.
+    mov rdi, [rsp + 16]
+    mov rsi, [rsp + 24]
+    mov rdx, [rsp + 32]
+    mov rcx, rbx
+    mov r8, [rsp + 40]
+    call uefi_acpi_range_valid
+    test eax, eax
+    jz .invalid
+
+    mov rdi, rbx
+    mov ecx, [rsp + 40]
+    call fadt_checksum
+    test al, al
     jnz .invalid
-    mov ecx, r9d
+    mov ecx, [rsp + 40]
     mov eax, 1
+    pop rbx
     ret
 .invalid:
     xor eax, eax
+    pop rbx
     ret
 
 ; fadt_checksum(RDI=table bytes, ECX=byte count) -> AL=sum modulo 256.

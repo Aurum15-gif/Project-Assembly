@@ -7,6 +7,8 @@ Milestone 9 introduced a read-only parser for the Fixed ACPI Description Table
 `FADT_INFO` record. It does not access ACPI I/O ports, MMIO registers, the
 Firmware ACPI Control Structure (FACS), or AML methods.
 
+The FADT pointer is accepted by ACPI discovery only after the complete SDT
+range has been contained in one ACPI Reclaim or ACPI NVS memory descriptor.
 The parser validates the `FACP` signature, requires the table to extend through
 the FADT Flags field (116 bytes), limits the table to 1 MiB, rejects pointer
 addition overflow, and verifies the checksum of the complete table before
@@ -22,8 +24,10 @@ reading its fields.
 - Extended `X_PM_TMR_BLK` Generic Address Structure (GAS), when the complete
   field exists and its address is nonzero.
 - DSDT pointer, preferring nonzero `X_DSDT` over the legacy 32-bit pointer.
-  The referenced DSDT must have a valid `DSDT` signature, bounded length, no
-  pointer-end overflow, and a valid SDT checksum before `DSDT_VALID` is set.
+  The referenced DSDT's 36-byte header is range-checked before reading its
+  signature or length. Its complete declared range must then fit one ACPI
+  Reclaim/NVS descriptor and pass checksum validation before `DSDT_VALID` is
+  set.
   For a valid DSDT, the record also exposes the AML payload address (immediately
   after the 36-byte SDT header), total DSDT length, and AML payload length.
 - FACS pointer, preferring nonzero `X_FirmwareCtrl` over the legacy pointer.
@@ -41,8 +45,11 @@ ready for use.
 `include/fadt_info.inc` defines an 88-byte `FADT_INFO` record. Its `flags` field
 contains parser results (`VALID`, `HW_REDUCED`, `DSDT_VALID`, and
 `PM_TIMER_GAS`). The distinct `fadt_flags` field retains the raw 32-bit flags
-from the firmware table. All addresses are firmware physical addresses and
-remain subject to the current bootstrap identity-mapping assumption.
+from the firmware table. The FADT and referenced DSDT ranges are checked against the preserved UEFI
+memory map before access. The FACS pointer and register/GAS addresses remain
+opaque physical addresses; this milestone does not map or access them. Accepted
+firmware memory still relies on the current bootstrap mapping until the kernel
+installs its own page tables.
 
 ## Validation status and remaining work
 

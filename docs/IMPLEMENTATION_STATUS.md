@@ -1,6 +1,6 @@
 # Implementation Status
 
-## Current milestone — bounded AML namespace inventory (Milestone 13)
+## Current milestone — UEFI memory-map validation for firmware tables (Milestone 15)
 
 Source additions for this milestone:
 
@@ -32,6 +32,13 @@ Source additions for this milestone:
     ThermalZone containers, Alias/External declarations, and scalar Name data.
     Method bodies remain opaque; the walker caps traversal at 256 terms and
     16 namespace levels.
+13. Startup aggregation across the validated DSDT and up to 32 distinct SSDTs,
+    with a 1 MiB per-table limit, a 4 MiB combined AML payload budget, per-table
+    outcome counts, and a fixed 76-byte system summary record.
+14. UEFI memory-map checks before RSDP/root/child SDT and DSDT dereferences,
+    accepting only complete ranges contained in one ACPI Reclaim or ACPI NVS
+    descriptor. The scan validates descriptor stride, size, page counts,
+    alignment, and overflow before checking table-range containment.
 
 ## Current source milestone history
 
@@ -49,17 +56,22 @@ Source additions for this milestone:
 - Milestone 12: bounded AML package-term inventory and NameString parser.
 - Milestone 13: bounded AML namespace inventory with nested containers and
   selected non-package namespace terms; no method execution.
+- Milestone 14: startup DSDT/SSDT namespace inventory with per-table failure
+  isolation, aggregate counters, and explicit input/work budgets.
+- Milestone 15: UEFI memory-map range validation for the RSDP and ACPI SDTs,
+  including the DSDT referenced by FADT.
 
 ## Validation performed in this workspace
 
-- `python3 tools/check_source.py` — passed for Milestone 13.
-- `make check` — passed for Milestone 13 (source checks, AML reference vectors,
-  Python bytecode compilation, shell syntax checks, and 64-byte namespace ABI
-  layout calculation).
-- `git diff --check` — passed for Milestone 13.
-- `tools/test_aml_pkglen.py`, `tools/test_aml_walker.py`, and
-  `tools/test_aml_namespace.py` — Python reference tests pass; they do not
-  execute NASM.
+- `python3 tools/check_source.py` — passed for Milestone 15.
+- `make check` — passed for Milestone 15 (source checks, AML and UEFI memory-map
+  reference vectors, Python bytecode compilation, shell syntax checks, and
+  64-byte namespace plus 76-byte system-summary ABI layout checks).
+- `tools/test_aml_pkglen.py`, `tools/test_aml_walker.py`,
+  `tools/test_aml_namespace.py`, `tools/test_aml_system.py`, and
+  `tools/test_memory_map.py` — Python reference tests pass; they do not execute
+  NASM.
+- `git diff --check` — passed for Milestone 15.
 - The checks are source-structure checks only. They do not assemble or execute
   NASM source.
 
@@ -77,16 +89,17 @@ Source additions for this milestone:
 ## Important technical limitations
 
 - The kernel still executes under the firmware's existing paging context and
-  assumes the relevant UEFI physical addresses remain directly accessible.
-  ACPI pointers must be checked against the memory map and mapped explicitly
-  before the kernel introduces its own page tables.
+  assumes accepted UEFI physical addresses remain directly accessible. ACPI
+  pointers are now checked against ACPI Reclaim/NVS memory descriptors, but
+  explicit virtual mappings are still required before the kernel installs its
+  own page tables. The memory-map buffer itself is trusted as bootloader-owned.
 - ACPI support includes root-table discovery, bounded MADT topology extraction,
   selected read-only FADT metadata parsing, and bounded AML PkgLength,
-  NameString, package-term, and namespace-inventory helpers. The namespace
-  inventory descends into selected namespace containers, skips Method bodies,
-  and supports only simple scalar Name initializers. It is not invoked at
-  startup and stops at unsupported terms. It does not build a complete
-  namespace, evaluate AML,
+  NameString, package-term, namespace, and DSDT/SSDT system-inventory helpers.
+  The startup inventory descends into selected namespace containers, skips
+  Method bodies, and supports only simple scalar Name initializers. Each table
+  stops at unsupported terms while later tables continue. The pass does not
+  build a complete namespace or evaluate AML,
   initialize HPET or APIC hardware, program ACPI power registers, or map PCIe
   ECAM apertures. Only the MADT record types listed in `docs/MADT_TOPOLOGY.md`
   are decoded; unknown records are skipped.
@@ -260,7 +273,73 @@ remain outstanding.
 6. Added Python reference tests for nested containers, literal types, opaque
    method bodies, malformed data, unsupported initializers, and both limits.
 
-The namespace inventory helper is linked into the kernel object but is not
-called at startup. It does not resolve namespace paths, evaluate AML, invoke
-methods, parse arbitrary named objects or FieldLists, or access hardware. The
-Python tests model the accepted subset and do not execute the NASM implementation.
+At Milestone 13, the namespace inventory helper was linked but not called at
+startup. Milestone 14 adds a separate system-table aggregator and startup call;
+the underlying parser still does not resolve namespace paths, evaluate AML,
+invoke methods, parse arbitrary named objects or FieldLists, or access hardware.
+The Python tests model the accepted subset and do not execute the NASM implementation.
+
+
+## Milestone 14 — bounded DSDT/SSDT namespace inventory integration
+
+**Source integrated:** yes
+**Python reference tests:** passed
+**Assembly source and ABI checks:** passed (`make check`)
+**Assembled:** not yet — NASM is unavailable
+**Boot-tested in a VM:** not yet — QEMU/OVMF are unavailable
+**Tested on target hardware:** not yet
+
+### Implemented in source
+
+1. Added a startup call that scans the DSDT followed by ACPI discovery's bounded,
+   duplicate-free SSDT list.
+2. Revalidates each table signature, length, and pointer-end arithmetic before
+   invoking the non-executing namespace walker. The input parsers remain
+   responsible for full SDT checksum validation.
+3. Caps each SDT at 1 MiB and combined AML payload bytes at 4 MiB; the SSDT list
+   remains capped at 32 entries.
+4. Aggregates per-table complete, unsupported, malformed, and limit outcomes,
+   plus namespace object counts and maximum depth, into a 76-byte ABI record.
+5. Contains unsupported or malformed AML to its own table so later SSDTs can
+   still be inventoried. Aggregate-budget exhaustion is explicitly reported as
+   partial/truncated.
+6. Added DSDT/SSDT integration reference vectors and source checks for the
+   summary layout, startup call, limits, and non-execution contract.
+
+This pass is diagnostic only. AML method bodies are opaque and are never
+evaluated. Python tests exercise a reference model, not the NASM implementation.
+No NASM assembly, UEFI virtual boot, or physical hardware test has been
+performed.
+
+
+## Milestone 15 — UEFI memory-map validation for ACPI ranges
+
+**Source integrated:** yes
+**Python reference tests:** passed
+**Assembly source checks:** passed (`make check`)
+**Assembled:** not yet — NASM is unavailable
+**Boot-tested in a VM:** not yet — QEMU/OVMF are unavailable
+**Tested on target hardware:** not yet
+
+### Implemented in source
+
+1. Added `uefi_acpi_range_valid`, which validates descriptor metadata, map size,
+   descriptor stride, pointer arithmetic, page counts, alignment, and complete
+   containment in one ACPI Reclaim (type 9) or ACPI NVS (type 10) descriptor.
+2. ACPI discovery now receives the preserved UEFI memory map. It validates the
+   first 20 RSDP bytes before reading them, then validates the extended prefix
+   and full declared length for revision 2 or later.
+3. Root and child SDTs have their fixed headers range-checked before their
+   lengths are read, then their complete table ranges are checked before
+   checksumming. Invalid optional child tables are skipped.
+4. FADT receives the map metadata and applies the same header/full-range
+   sequence to the referenced DSDT before exposing the AML byte range.
+5. Added a reference test suite for descriptor strides, ACPI/NVS membership,
+   cross-descriptor ranges, malformed map metadata, page-count errors, and
+   address overflow.
+6. Updated build integration, source checks, and firmware-memory documentation.
+
+This validates physical range ownership, not the active virtual mapping. The
+loader-produced memory-map buffer is trusted, and the kernel still relies on the
+firmware's current bootstrap identity mapping. NASM assembly and UEFI VM boot
+testing remain blocked by unavailable tooling.

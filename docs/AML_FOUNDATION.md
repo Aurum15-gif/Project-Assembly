@@ -1,4 +1,4 @@
-# AML Foundation — Milestone 13
+# AML Foundation — Milestone 14
 
 ## Scope
 
@@ -32,6 +32,21 @@ counts of Scope/Method/Device/Processor/PowerResource/ThermalZone/Alias/Name/
 External objects, nested-container count, and maximum observed depth. Processing
 is limited to 256 terms and 16 namespace nesting levels.
 
+A system-level pass, `aml_inventory_system_tables`, now runs during kernel
+startup after ACPI root discovery and FADT parsing. It scans the validated DSDT
+first, then the duplicate-free SSDT pointers retained by ACPI discovery. It
+rechecks each SDT signature, length, and pointer-end arithmetic before passing
+the AML payload to the namespace walker. Each SDT is limited to 1 MiB and the
+combined AML payload budget is 4 MiB. At most 32 SSDTs are considered, matching
+the ACPI discovery inventory cap.
+
+The 76-byte `AML_SYSTEM_INFO` record aggregates per-table outcomes and namespace
+counts. Unsupported, malformed, and term/depth-limited tables are recorded as
+partial results; one such table does not prevent later tables from being
+scanned. Exhausting the aggregate byte budget marks the result truncated and
+stops the scan. A DSDT or SSDT may be absent without preventing the other table
+type from being inventoried. The pass never evaluates AML or accesses hardware.
+
 ## Deliberate limits
 
 This is still not a general AML parser or interpreter. NameOp initializers are
@@ -43,20 +58,22 @@ arbitrary operand bytes for opcode-looking values.
 
 Method bodies remain opaque. The walker does not execute AML, resolve names,
 build a complete ACPI namespace, parse field lists or OperationRegions, perform
-hardware I/O, or initialize power-management hardware. It is compiled into the
-kernel object list but is not called during startup. The caller must supply a
-validated, mapped AML byte range; these helpers do not establish mappings or
-validate physical memory ownership.
+hardware I/O, or initialize power-management hardware. The startup caller passes
+only tables already validated by the ACPI discovery and FADT parsers. These
+helpers do not establish physical-memory mappings or independently validate
+memory ownership; they rely on the bootstrap identity mapping documented in the
+implementation status.
 
 ## Validation
 
-`tools/test_aml_pkglen.py`, `tools/test_aml_walker.py`, and
-`tools/test_aml_namespace.py` exercise Python reference models, not the NASM
-implementation. The namespace tests cover nested namespace containers,
-Alias/Name/External terms, scalar literal widths, strings, opaque Method bodies,
-malformed fields, unsupported complex initializers, and both caps.
-`tools/check_source.py` separately checks the Assembly source contract, bounds,
-ABI sizes, build/link inclusion, and absence of AML execution or hardware I/O.
+`tools/test_aml_pkglen.py`, `tools/test_aml_walker.py`,
+`tools/test_aml_namespace.py`, and `tools/test_aml_system.py` exercise Python
+reference models, not the NASM implementation. The system tests cover DSDT/SSDT
+aggregation, per-table failure isolation, malformed SDT envelopes, individual
+and aggregate byte caps, and the 32-SSDT inventory cap. `tools/check_source.py`
+separately checks the Assembly source contract, bounds, summary ABI layouts,
+startup integration, build/link inclusion, and absence of AML execution or
+hardware I/O.
 
 `make check` is a source-level validation suite. NASM assembly/linking,
 execution-level tests of the Assembly helpers, fuzzing, UEFI VM boot, and physical

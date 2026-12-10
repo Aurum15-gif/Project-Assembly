@@ -4,10 +4,11 @@
 ; then records pointers to APIC (MADT), MCFG, HPET and FACP (FADT). It does not
 ; execute AML, parse MADT entries, map MMIO, or initialize any device.
 ;
-; ABI: acpi_discover(RDI=RSDP physical address, RSI=ACPI_INFO*), EAX=0.
-; Firmware-provided pointers are dereferenced under the current bootstrap
-; identity-mapping assumption. Later paging must replace this with validated
-; physical-memory mappings before arbitrary firmware tables are accessed.
+; ABI: acpi_discover(RDI=RSDP, RSI=ACPI_INFO*, RDX=memory map,
+;                    RCX=map bytes, R8=descriptor size), EAX=0.
+; RSDP/root/child SDTs must each fit inside one ACPI Reclaim or ACPI NVS
+; descriptor before any bytes beyond the validated range are dereferenced.
+; This validates physical ownership, not the active virtual mapping.
 
 BITS 64
 DEFAULT REL
@@ -15,6 +16,7 @@ DEFAULT REL
 %include "include/acpi_info.inc"
 
 GLOBAL acpi_discover
+EXTERN uefi_acpi_range_valid
 
 SECTION .text
 
@@ -24,7 +26,11 @@ acpi_discover:
     push r13
     push r14
     push r15
+    sub rsp, 32                     ; preserved UEFI memory-map arguments
 
+    mov [rsp + 0], rdx              ; memory-map pointer
+    mov [rsp + 8], rcx              ; memory-map byte length
+    mov [rsp + 16], r8              ; descriptor size
     mov r12, rdi                    ; RSDP
     mov r13, rsi                    ; ACPI_INFO output
     test r13, r13
@@ -40,6 +46,20 @@ acpi_discover:
     test r12, r12
     jz .return
     mov [r13 + ACPI_INFO.rsdp_address], r12
+
+    ; Validate the legacy RSDP bytes against the firmware map before reading
+    ; its signature or checksum fields.
+    mov rdi, [rsp + 0]
+    mov rsi, [rsp + 8]
+    mov rdx, [rsp + 16]
+    mov rcx, r12
+    mov r8d, 20
+    call uefi_acpi_range_valid
+    test eax, eax
+    jnz .rsdp_range_ok
+    bts dword [r13 + ACPI_INFO.flags], ACPI_FLAG_RSDP_RANGE_REJECTED
+    jmp .return
+.rsdp_range_ok:
 
     ; RSDP signature is the eight-byte ASCII string "RSD PTR ".
     cmp dword [r12 + 0], 0x20445352
@@ -66,6 +86,20 @@ acpi_discover:
     cmp al, 2
     jb .root_selected
 
+    ; Prove the complete fixed extended-RSDP prefix is in ACPI memory before
+    ; reading the length field at offset 20.
+    mov rdi, [rsp + 0]
+    mov rsi, [rsp + 8]
+    mov rdx, [rsp + 16]
+    mov rcx, r12
+    mov r8d, 36
+    call uefi_acpi_range_valid
+    test eax, eax
+    jnz .rsdp_extended_prefix_ok
+    bts dword [r13 + ACPI_INFO.flags], ACPI_FLAG_RSDP_RANGE_REJECTED
+    jmp .return
+.rsdp_extended_prefix_ok:
+
     ; Extended RSDP: bound the declared length before checksumming it.
     mov eax, [r12 + 20]
     cmp eax, 36
@@ -73,9 +107,18 @@ acpi_discover:
     cmp eax, 4096
     ja .return
     mov ecx, eax
-    mov rax, r12
-    add rax, rcx
-    jc .return                    ; reject RSDP end-pointer overflow
+    mov rdi, [rsp + 0]
+    mov rsi, [rsp + 8]
+    mov rdx, [rsp + 16]
+    mov rcx, r12
+    mov r8d, eax
+    call uefi_acpi_range_valid
+    test eax, eax
+    jnz .rsdp_full_range_ok
+    bts dword [r13 + ACPI_INFO.flags], ACPI_FLAG_RSDP_RANGE_REJECTED
+    jmp .return
+.rsdp_full_range_ok:
+    mov ecx, [r12 + 20]
     mov rdi, r12
     call acpi_checksum
     test al, al
@@ -97,7 +140,10 @@ acpi_discover:
     mov rdi, r14
     call acpi_validate_sdt
     test eax, eax
-    jz .return
+    jnz .root_sdt_valid
+    bts dword [r13 + ACPI_INFO.flags], ACPI_FLAG_TABLE_REJECTED
+    jmp .return
+.root_sdt_valid:
 
     ; Require root signature to match the RSDP-selected pointer type.
     test r15d, r15d
@@ -148,7 +194,10 @@ acpi_discover:
     mov rdi, r10
     call acpi_validate_sdt
     test eax, eax
-    jz .table_loop
+    jnz .child_sdt_valid
+    bts dword [r13 + ACPI_INFO.flags], ACPI_FLAG_TABLE_REJECTED
+    jmp .table_loop
+.child_sdt_valid:
     inc dword [r13 + ACPI_INFO.valid_table_count]
 
     mov eax, [r10]
@@ -206,6 +255,7 @@ acpi_discover:
 .done:
 .return:
     xor eax, eax
+    add rsp, 32
     pop r15
     pop r14
     pop r13
@@ -213,31 +263,59 @@ acpi_discover:
     pop rbx
     ret
 
-; acpi_validate_sdt(RDI=SDT pointer) -> EAX=1 when length and checksum valid.
-; ACPI SDT header is 36 bytes. 1 MiB is a conservative bootstrap bound.
+; acpi_validate_sdt(RDI=SDT pointer) -> EAX=1 when the complete SDT range is
+; contained in one ACPI descriptor and its checksum is valid. The caller's
+; saved memory-map arguments are used to check the header before reading it.
 acpi_validate_sdt:
-    test rdi, rdi
+    push rbx
+    push r10                        ; callers keep child-table address in R10
+    sub rsp, 8                      ; maintain 16-byte call alignment
+    mov rbx, rdi                    ; retain table pointer across helper calls
+    test rbx, rbx
     jz .invalid
-    mov ecx, [rdi + 4]
+
+    ; First establish that the fixed 36-byte SDT header is safe to read.
+    mov rdi, [rsp + 32]             ; caller's memory-map pointer
+    mov rsi, [rsp + 40]             ; caller's map byte length
+    mov rdx, [rsp + 48]             ; caller's descriptor size
+    mov rcx, rbx
+    mov r8d, 36
+    call uefi_acpi_range_valid
+    test eax, eax
+    jz .invalid
+
+    mov ecx, [rbx + 4]
     cmp ecx, 36
     jb .invalid
     cmp ecx, 0x00100000
     ja .invalid
-    mov rax, rdi
-    add rax, rcx
-    jc .invalid                    ; reject SDT end-pointer overflow
-    xor r8d, r8d
-.sum_loop:
-    add r8b, [rdi]
-    inc rdi
-    dec ecx
-    jnz .sum_loop
-    test r8b, r8b
+    mov [rsp + 56], ecx             ; parent local slot +24
+
+    ; Validate the entire declared SDT before checksumming any payload bytes.
+    mov rdi, [rsp + 32]
+    mov rsi, [rsp + 40]
+    mov rdx, [rsp + 48]
+    mov rcx, rbx
+    mov r8, [rsp + 56]
+    call uefi_acpi_range_valid
+    test eax, eax
+    jz .invalid
+
+    mov rdi, rbx
+    mov ecx, [rsp + 56]
+    call acpi_checksum
+    test al, al
     jnz .invalid
     mov eax, 1
+    add rsp, 8
+    pop r10
+    pop rbx
     ret
 .invalid:
     xor eax, eax
+    add rsp, 8
+    pop r10
+    pop rbx
     ret
 
 ; acpi_checksum(RDI=bytes, ECX=count) -> AL=sum modulo 256.

@@ -31,15 +31,18 @@ length without decoding it.
 This is table discovery, not full ACPI support. It does not interpret AML,
 initialize APIC interrupt controllers, program FADT-described registers, map
 MCFG ECAM apertures, initialize HPET, or invoke ACPI methods. The FADT parser
-records selected PM metadata and validates the DSDT SDT envelope, but it does
-not validate or execute DSDT AML bytecode. A firmware
-pointer can still fault if it is not mapped or points to inaccessible memory;
-checksums are integrity checks, not proof that an address is mapped or safe.
+records selected PM metadata and validates the DSDT SDT envelope against the
+same memory map, but AML parsing remains limited to the separate diagnostic
+inventory. Memory-map membership is not a virtual mapping: a firmware pointer
+can still fault if its physical range is not accessible in the current address
+space. Checksums are integrity checks, not proof that table contents are safe.
 
 The bootstrap currently relies on firmware's current physical/virtual mapping
-remaining usable after `ExitBootServices`. Before the kernel installs its own
-page tables, physical addresses from ACPI must be range-checked against the
-memory map and mapped explicitly. Firmware-provided SDTs remain untrusted data.
+remaining usable after `ExitBootServices`. RSDP and SDT byte ranges are now
+checked against ACPI Reclaim/NVS descriptors before dereference, but this does
+not establish a virtual mapping. Before the kernel installs its own page tables,
+it must explicitly map every retained physical range. Firmware-provided SDTs
+remain untrusted data.
 
 ## Record layout
 
@@ -62,3 +65,8 @@ kernel ABI, not a userspace API.
 The FADT metadata parser, its read-only scope, its 88-byte output record, and
 its validation status are documented in `docs/FADT_METADATA.md`. It is not an
 ACPI power-management implementation.
+
+
+The memory-map range validation policy and its limits are documented in
+`docs/UEFI_MEMORY_MAP_VALIDATION.md`. The same helper is used for the DSDT
+range by `docs/FADT_METADATA.md`.
