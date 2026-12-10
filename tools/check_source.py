@@ -11,6 +11,10 @@ ARCH = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text()
 SERIAL = (ROOT / "kernel/arch/x86_64/serial.asm").read_text()
 CPUID = (ROOT / "kernel/cpu/cpuid.asm").read_text()
 CPU_INFO = (ROOT / "include/cpu_info.inc").read_text()
+ACPI_INFO = (ROOT / "include/acpi_info.inc").read_text()
+PCI_INFO = (ROOT / "include/pci_info.inc").read_text()
+ACPI = (ROOT / "kernel/firmware/acpi.asm").read_text()
+PCI = (ROOT / "kernel/bus/pci.asm").read_text()
 BUILD = (ROOT / "build.sh").read_text()
 
 
@@ -186,8 +190,54 @@ for forbidden in (r"\bxgetbv\b", r"\bwrmsr\b", r"\bmov\s+cr[0-4]\b"):
 if "push rbx" not in CPUID or "pop  rbx" not in CPUID or "rep  stosq" not in CPUID:
     raise AssertionError("CPU discovery does not preserve RBX or initialize its output record")
 
+
+# ACPI discovery must validate both RSDP checksums and bounded SDT checksums,
+# and it must be compiled into the kernel rather than left as a loose module.
+if "%include \"include/acpi_info.inc\"" not in KERNEL:
+    raise AssertionError("Kernel does not include the ACPI_INFO record layout")
+if "extern acpi_discover" not in KERNEL or "call acpi_discover" not in KERNEL:
+    raise AssertionError("ACPI discovery is not integrated into kernel startup")
+if "mov rdi, [r12 + BI_ACPI_RSDP]" not in KERNEL:
+    raise AssertionError("Kernel does not pass the bootloader's ACPI RSDP pointer")
+for token in ("acpi_checksum", "acpi_validate_sdt", "cmp ecx, 36", "cmp ecx, 0x00100000",
+              "0x20445352", "0x20525450", "0x54445358", "0x54445352",
+              "ACPI_FLAG_MADT_FOUND", "ACPI_FLAG_MCFG_FOUND", "ACPI_FLAG_HPET_FOUND",
+              "ACPI_FLAG_FADT_FOUND", "ACPI_MAX_ROOT_ENTRIES"):
+    if token not in ACPI and token not in ACPI_INFO:
+        raise AssertionError(f"ACPI validation/discovery is missing: {token}")
+if "cmp eax, ACPI_MAX_ROOT_ENTRIES" not in ACPI:
+    raise AssertionError("ACPI root-table traversal is not bounded by the configured limit")
+if "%if ACPI_INFO_size != 72" not in ACPI_INFO:
+    raise AssertionError("ACPI_INFO layout is not compile-time constrained")
+if "kernel/firmware/acpi.asm" not in BUILD or "kernel-acpi.o" not in BUILD:
+    raise AssertionError("ACPI discovery module is not included in the build")
+
+# PCI enumeration is read-only and bounded. No BAR programming, bus mastering,
+# or interrupt routing is allowed in this first inventory-only stage.
+if "%include \"include/pci_info.inc\"" not in KERNEL:
+    raise AssertionError("Kernel does not include the PCI_INFO record layout")
+if "extern pci_enumerate" not in KERNEL or "call pci_enumerate" not in KERNEL:
+    raise AssertionError("PCI enumeration is not integrated into kernel startup")
+for token in ("PCI_MAX_FUNCTIONS         128", "PCI_DEVICE_RECORD_SIZE    16",
+              "mov dx, 0x0CF8", "mov dx, 0x0CFC", "cmp ax, 0xFFFF",
+              "test r15b, 0x80", "cmp r12d, 256", "cmp r13d, 32",
+              "mov dword [rbx + PCI_INFO.truncated], 1"):
+    if token not in PCI and token not in PCI_INFO:
+        raise AssertionError(f"PCI inventory is missing bounded scan behavior: {token}")
+for forbidden in ("out dx, eax ; BAR", "mov dword [r8 + 0x04]", "bus_master_enable"):
+    if forbidden in PCI:
+        raise AssertionError(f"PCI inventory unexpectedly modifies configuration: {forbidden}")
+if "kernel/bus/pci.asm" not in BUILD or "kernel-pci.o" not in BUILD:
+    raise AssertionError("PCI inventory module is not included in the build")
+if "acpi_info_record:" not in KERNEL or "resb ACPI_INFO_size" not in KERNEL:
+    raise AssertionError("ACPI discovery record is not reserved in kernel BSS")
+if "pci_info_record:" not in KERNEL or "resb PCI_INFO_size" not in KERNEL:
+    raise AssertionError("PCI inventory record is not reserved in kernel BSS")
+
 print("Source structure checks passed.")
 print(f"Boot information protocol: version {macro('BOOTINFO_VERSION')}, {size} bytes")
 print("Serial diagnostics: optional COM1, bounded polling.")
 print("CPU discovery: guarded CPUID leaves, read-only capability capture.")
+print("ACPI discovery: bounded RSDP/RSDT/XSDT validation and key table pointers.")
+print("PCI discovery: read-only mechanism #1 inventory, 128-function cap.")
 print("Note: these checks do not assemble, link, emulate, or validate firmware behavior.")

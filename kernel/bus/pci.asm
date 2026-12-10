@@ -1,0 +1,159 @@
+; Project Assembly - early PCI inventory using Configuration Mechanism #1.
+;
+; Scans all 256 buses. It tests function zero first and checks the
+; multifunction bit in the header type before examining functions 1..7.
+; A fixed 128-function inventory avoids dynamic allocation in the bootstrap
+; kernel. Enumeration is read-only with respect to PCI configuration space.
+;
+; ABI: pci_enumerate(RDI=PCI_INFO*), EAX=record count.
+; Requires ring 0 and x86 PCI config mechanism #1 (I/O ports CF8/CFC).
+; Does not enable bus mastering, alter BARs, route interrupts, or touch MMIO.
+
+BITS 64
+DEFAULT REL
+
+%include "include/pci_info.inc"
+
+GLOBAL pci_enumerate
+
+SECTION .text
+
+pci_enumerate:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    mov rbx, rdi                    ; summary pointer
+    test rbx, rbx
+    jz .no_output
+    mov rdi, rbx
+    xor eax, eax
+    mov ecx, PCI_INFO_size / 8
+    cld
+    rep stosq
+    mov dword [rbx + 8], PCI_CONFIG_MECHANISM_1
+    mov dword [rbx + 12], PCI_DEVICE_RECORD_SIZE
+
+    xor r12d, r12d                  ; bus 0..255
+.bus_loop:
+    xor r13d, r13d                  ; device 0..31
+.device_loop:
+    ; Probe function zero. Vendor ID 0xFFFF means no function is present.
+    mov edi, r12d
+    mov esi, r13d
+    xor edx, edx
+    xor ecx, ecx                    ; offset 0x00: vendor/device ID
+    call pci_config_read32
+    cmp ax, 0xFFFF
+    je .next_device
+
+    ; Header type is byte 0x0E (bits 16..23 of dword at offset 0x0C).
+    mov edi, r12d
+    mov esi, r13d
+    xor edx, edx
+    mov ecx, 0x0C
+    call pci_config_read32
+    mov r15d, eax
+    shr r15d, 16
+    and r15d, 0xFF
+    xor r14d, r14d                  ; function zero always exists
+    test r15b, 0x80
+    jnz .multifunction
+    xor r15d, r15d                  ; single-function device: function zero only
+    jmp .function_loop
+.multifunction:
+    mov r15d, 7                     ; multifunction device: function 0..7
+
+.function_loop:
+    mov edi, r12d
+    mov esi, r13d
+    mov edx, r14d
+    xor ecx, ecx
+    call pci_config_read32
+    cmp ax, 0xFFFF
+    je .next_function
+    mov r9d, eax                    ; vendor/device ID
+
+    mov edi, r12d
+    mov esi, r13d
+    mov edx, r14d
+    mov ecx, 0x08                   ; revision/progIF/subclass/class
+    call pci_config_read32
+    mov r10d, eax
+
+    mov edi, r12d
+    mov esi, r13d
+    mov edx, r14d
+    mov ecx, 0x0C                   ; header type
+    call pci_config_read32
+    shr eax, 16
+    and eax, 0xFF
+    mov r11d, eax
+
+    ; Refuse to write past the bounded inventory. Truncation is explicit.
+    mov eax, [rbx + PCI_INFO.device_count]
+    cmp eax, PCI_MAX_FUNCTIONS
+    jae .inventory_full
+    shl eax, 4
+    lea r8, [rbx + PCI_INFO_RECORDS_OFFSET + rax]
+    mov [r8 + 0], r9d
+    mov [r8 + 4], r10d
+    mov [r8 + 8], r12b
+    mov [r8 + 9], r13b
+    mov [r8 + 10], r14b
+    mov [r8 + 11], r11b
+    mov dword [r8 + 12], 0
+    inc dword [rbx + PCI_INFO.device_count]
+
+.next_function:
+    inc r14d
+    cmp r14d, r15d
+    jbe .function_loop
+.next_device:
+    inc r13d
+    cmp r13d, 32
+    jb .device_loop
+    inc r12d
+    cmp r12d, 256
+    jb .bus_loop
+    jmp .complete
+
+.inventory_full:
+    mov dword [rbx + PCI_INFO.truncated], 1
+.complete:
+    mov eax, [rbx + PCI_INFO.device_count]
+    jmp .exit
+.no_output:
+    xor eax, eax
+.exit:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; pci_config_read32(EDI=bus, ESI=device, EDX=function, ECX=register offset)
+; -> EAX=configuration dword. Uses legacy PCI configuration mechanism #1.
+; The I/O address is naturally dword-aligned; low register bits are masked.
+pci_config_read32:
+    mov eax, edi
+    shl eax, 16
+    or eax, 0x80000000
+    mov r8d, esi
+    and r8d, 0x1F
+    shl r8d, 11
+    or eax, r8d
+    mov r8d, edx
+    and r8d, 0x07
+    shl r8d, 8
+    or eax, r8d
+    and ecx, 0xFC
+    or eax, ecx
+    mov dx, 0x0CF8
+    out dx, eax
+    mov dx, 0x0CFC
+    in eax, dx
+    ret

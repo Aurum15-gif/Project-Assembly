@@ -1,0 +1,35 @@
+; Project Assembly ACPI discovery record.
+; Internal kernel ABI: acpi_discover(RDI=RSDP address, RSI=ACPI_INFO*).
+; All pointers are firmware physical addresses and are usable only while the
+; bootstrap identity mapping remains in effect. This record does not claim
+; that AML has been interpreted or that any device is initialized.
+
+%define ACPI_FLAG_RSDP_VALID       0
+%define ACPI_FLAG_ROOT_VALID       1
+%define ACPI_FLAG_XSDT             2
+%define ACPI_FLAG_MADT_FOUND       3
+%define ACPI_FLAG_MCFG_FOUND       4
+%define ACPI_FLAG_HPET_FOUND       5
+%define ACPI_FLAG_FADT_FOUND       6
+%define ACPI_MAX_ROOT_ENTRIES      256
+
+struc ACPI_INFO
+    .flags:                 resd 1
+    .revision:              resb 1
+    .root_entry_width:      resb 1
+    .reserved0:             resw 1
+    .rsdp_address:          resq 1
+    .root_address:          resq 1
+    .root_length:           resd 1
+    .root_entry_count:      resd 1
+    .valid_table_count:     resd 1
+    .reserved1:             resd 1
+    .madt_address:          resq 1
+    .mcfg_address:          resq 1
+    .hpet_address:          resq 1
+    .fadt_address:          resq 1
+endstruc
+
+%if ACPI_INFO_size != 72
+    %error "ACPI_INFO layout changed; update the ABI documentation"
+%endif

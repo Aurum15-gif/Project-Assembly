@@ -41,6 +41,14 @@ To launch the build in QEMU, set `OVMF_CODE` and `OVMF_VARS` to your system's OV
 firmware-variable template into the build directory and uses the generated ESP
 directory as a virtual FAT drive. It does not access physical disks.
 
+## Firmware and PCI discovery
+
+The ACPI summary ABI is documented in `docs/ACPI_DISCOVERY.md`; the PCI
+inventory ABI and its safety limits are documented in `docs/PCI_ENUMERATION.md`.
+These modules depend on the bootstrap firmware mapping and have not yet been
+assembled or exercised. Neither is a replacement for complete ACPI or PCI
+subsystem support.
+
 ## Boot protocol
 
 The boot information block is defined in `boot/uefi/bootinfo.inc`. Its magic value, version, size, and field offsets are shared by the bootloader and kernel. The kernel totals UEFI conventional-memory descriptors for an initial RAM-capacity measurement. The kernel entry convention is `RDI = boot information pointer`. The current exception-frame layout is documented in `docs/X86_64_EXCEPTION_HANDLING.md`. The CPU capability record and interpretation limits are documented in `docs/CPU_CAPABILITY_DISCOVERY.md`.

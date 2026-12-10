@@ -10,6 +10,8 @@ default rel
 
 %include "bootinfo.inc"
 %include "include/cpu_info.inc"
+%include "include/acpi_info.inc"
+%include "include/pci_info.inc"
 
 global kernel_entry
 extern __bss_start
@@ -19,6 +21,8 @@ extern arch_init_descriptors
 extern arch_serial_init
 extern arch_serial_write
 extern cpu_detect
+extern acpi_discover
+extern pci_enumerate
 
 section .kernel_header progbits alloc noexec nowrite align=8
     dq KERNEL_IMAGE_MAGIC
@@ -65,7 +69,8 @@ kernel_entry:
     lea rdi, [rel serial_cpu_discovery]
     call arch_serial_write
 
-    ; Refuse to use an unknown boot protocol version or malformed block.
+    ; Refuse to use an unknown boot protocol version or malformed block
+    ; before following any firmware-provided pointers from it.
     test r12, r12
     jz kernel_halt
     mov rax, [r12 + BI_MAGIC]
@@ -76,6 +81,25 @@ kernel_entry:
     jne kernel_halt
     cmp dword [r12 + BI_SIZE], BOOTINFO_SIZE
     jb kernel_halt
+
+    ; Parse the firmware ACPI root pointer before any device-specific driver
+    ; work. ACPI discovery validates checksums and records key table addresses;
+    ; it does not interpret AML or initialize controllers.
+    mov rdi, [r12 + BI_ACPI_RSDP]
+    lea rsi, [rel acpi_info_record]
+    call acpi_discover
+    test dword [rel acpi_info_record + ACPI_INFO.flags], (1 << ACPI_FLAG_ROOT_VALID)
+    jz .acpi_unavailable
+    lea rdi, [rel serial_acpi_discovery]
+    call arch_serial_write
+.acpi_unavailable:
+
+    ; Inventory PCI functions using configuration mechanism #1. The scan only
+    ; reads configuration space and never enables bus mastering or changes BARs.
+    lea rdi, [rel pci_info_record]
+    call pci_enumerate
+    lea rdi, [rel serial_pci_discovery]
+    call arch_serial_write
 
     ; Capture basic processor identity and feature information directly from
     ; CPUID. These fields are diagnostic hints; feature use remains gated by
@@ -397,6 +421,10 @@ serial_kernel_start:
     db 'Project Assembly: kernel entry reached', 13, 10, 0
 serial_cpu_discovery:
     db 'Project Assembly: CPU capability discovery complete', 13, 10, 0
+serial_acpi_discovery:
+    db 'Project Assembly: ACPI root tables validated', 13, 10, 0
+serial_pci_discovery:
+    db 'Project Assembly: PCI configuration scan complete', 13, 10, 0
 
 ; 8 rows per uppercase ASCII letter A-Z. Bit 7 is the leftmost pixel.
 font8x8:
@@ -431,6 +459,12 @@ section .bss nobits alloc noexec write align=16
 align 16
 cpu_info_record:
     resb CPU_INFO_size
+align 16
+acpi_info_record:
+    resb ACPI_INFO_size
+align 16
+pci_info_record:
+    resb PCI_INFO_size
 align 16
 kernel_stack_bottom:
     resb 16384

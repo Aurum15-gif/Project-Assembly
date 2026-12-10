@@ -1,0 +1,47 @@
+# ACPI Discovery — Bootstrap Milestone
+
+## Scope
+
+The kernel now consumes the ACPI 2.0 RSDP pointer supplied in the version-1
+boot information block. The parser validates:
+
+- The eight-byte RSDP signature.
+- The legacy 20-byte RSDP checksum.
+- The extended RSDP checksum for revision 2 or later, with a declared length
+  constrained to 36–4096 bytes.
+- The root payload is limited to 256 table pointers in this bootstrap stage.
+- The root table's SDT header, length, checksum, and matching `RSDT`/`XSDT`
+  signature.
+- Every non-null child SDT referenced by the root, with each child length
+  constrained to 36 bytes–1 MiB and checksum verified.
+
+Valid root entries are scanned for `APIC` (MADT), `MCFG`, `HPET`, and `FACP`
+(FADT). A bounded summary is stored in `ACPI_INFO` in kernel BSS.
+
+## Deliberate limits
+
+This is table discovery, not full ACPI support. It does not interpret AML,
+parse MADT interrupt-controller subtables, inspect FADT reset/PM timer fields,
+map MCFG ECAM apertures, initialize HPET, or invoke ACPI methods. A firmware
+pointer can still fault if it is not mapped or points to inaccessible memory;
+checksums are integrity checks, not proof that an address is mapped or safe.
+
+The bootstrap currently relies on firmware's current physical/virtual mapping
+remaining usable after `ExitBootServices`. Before the kernel installs its own
+page tables, physical addresses from ACPI must be range-checked against the
+memory map and mapped explicitly. Firmware-provided SDTs remain untrusted data.
+
+## Record layout
+
+`include/acpi_info.inc` defines a 72-byte `ACPI_INFO` record with flags,
+revision, root pointer, root length/count, number of checksum-valid child
+SDTs, and optional pointers to MADT, MCFG, HPET, and FADT. The record is an
+internal kernel ABI, not a userspace API.
+
+## Validation still required
+
+- Assemble and link with NASM.
+- Run synthetic valid and invalid RSDP/RSDT/XSDT fixtures in a test harness.
+- Boot under OVMF and compare discovered tables against firmware tables.
+- Test on the target motherboard and validate every table address against the
+  UEFI memory map before relying on it for interrupt or timer setup.
