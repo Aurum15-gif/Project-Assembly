@@ -1,0 +1,50 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
+BUILD="$ROOT/build"
+ESP="$BUILD/esp"
+
+require_tool() {
+    if ! command -v "$1" >/dev/null 2>&1; then
+        printf 'Missing required build tool: %s\n' "$1" >&2
+        exit 127
+    fi
+}
+
+require_tool nasm
+require_tool lld-link
+require_tool ld.lld
+
+rm -rf "$BUILD"
+mkdir -p "$BUILD/obj" "$ESP/EFI/BOOT" "$ESP/EFI/PROJECT"
+
+printf '[1/4] Assembling UEFI bootloader...\n'
+nasm -f win64 -I "$ROOT/boot/uefi/" \
+    "$ROOT/boot/uefi/bootloader.asm" \
+    -o "$BUILD/obj/bootloader.obj"
+
+printf '[2/4] Linking UEFI application...\n'
+lld-link /nologo /subsystem:efi_application /entry:efi_main \
+    /machine:x64 /nodefaultlib /fixed:no \
+    /out:"$ESP/EFI/BOOT/BOOTX64.EFI" "$BUILD/obj/bootloader.obj"
+
+printf '[3/4] Assembling kernel...\n'
+nasm -f elf64 -I "$ROOT/boot/uefi/" \
+    "$ROOT/kernel/entry.asm" \
+    -o "$BUILD/obj/kernel.o"
+
+printf '[4/4] Linking flat kernel image...\n'
+ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary \
+    -o "$ESP/EFI/PROJECT/KERNEL.BIN" "$BUILD/obj/kernel.o"
+
+KERNEL_BYTES="$(wc -c < "$ESP/EFI/PROJECT/KERNEL.BIN")"
+if (( KERNEL_BYTES == 0 || KERNEL_BYTES >= 4 * 1024 * 1024 )); then
+    printf 'Kernel image size is outside the bootloader limit: %s bytes\n' "$KERNEL_BYTES" >&2
+    exit 1
+fi
+
+printf '\nBuild output: %s\n' "$ESP"
+printf 'UEFI loader:  %s\n' "$ESP/EFI/BOOT/BOOTX64.EFI"
+printf 'Kernel image: %s (%s bytes)\n' "$ESP/EFI/PROJECT/KERNEL.BIN" "$KERNEL_BYTES"
+printf '\nCopy the contents of build/esp to the root of a FAT32 UEFI boot device.\n'

@@ -1,0 +1,65 @@
+# Project Assembly Bootstrap Protocol
+
+This document describes the first implementation's handoff. It is intentionally versioned and may be extended only with an explicit version/size policy.
+
+## Kernel image container
+
+`KERNEL.BIN` is a temporary flat x86-64 image. The loader reads it into a UEFI-allocated region and validates the header before jumping to the entry point.
+
+| Offset | Size | Field | Value / meaning |
+|---:|---:|---|---|
+| 0 | 8 | Magic | `PASKERN1` |
+| 8 | 4 | Version | `1` |
+| 12 | 4 | Header size | `32` bytes |
+| 16 | 8 | Entry offset | Byte offset from image base |
+| 24 | 8 | Reserved | Must be zero |
+
+The entry offset must be at least the header size and less than the number of bytes read. The current loader allocates 4 MiB and rejects an image that fills the entire buffer. A future image format may replace this container.
+
+## Entry convention
+
+After successful `ExitBootServices`, the loader disables interrupts, clears the direction flag, places the boot information pointer in `RDI`, and jumps to `image_base + entry_offset`.
+
+The kernel must establish its own stack before using stack memory. The current kernel does this with a small bootstrap stack included in its BSS reservation. Interrupts remain disabled until the IDT and interrupt-controller setup exist.
+
+## Boot information block, version 1
+
+The block is little-endian, naturally aligned, and currently 160 bytes. The exact offsets are defined in `boot/uefi/bootinfo.inc` and shared by the loader and kernel.
+
+| Offset | Size | Field |
+|---:|---:|---|
+| 0 | 8 | Magic `PRJ-ASM1` |
+| 8 | 4 | Version |
+| 12 | 4 | Structure size |
+| 16 | 8 | Flags |
+| 24 | 8 | UEFI memory-map pointer |
+| 32 | 8 | Memory-map byte length |
+| 40 | 8 | Memory descriptor size |
+| 48 | 4 | Memory descriptor version |
+| 56 | 8 | GOP framebuffer base |
+| 64 | 8 | GOP framebuffer byte length |
+| 72 | 4 | Framebuffer width |
+| 76 | 4 | Framebuffer height |
+| 80 | 4 | Pixels per scan line |
+| 84 | 4 | GOP pixel format |
+| 88 | 8 | ACPI 2.0 RSDP pointer, if found |
+| 96 | 8 | Kernel image base |
+| 104 | 8 | Kernel image byte length |
+| 112 | 12 | CPUID vendor string, filled by kernel |
+| 124 | 4 | CPUID leaf 1 signature |
+| 128 | 4 | CPUID leaf 1 ECX feature bits |
+| 132 | 4 | CPUID leaf 1 EDX feature bits |
+| 136 | 4 | CPUID leaf 7 subleaf 0 EBX feature bits |
+| 140 | 4 | CPUID logical-processor hint |
+| 144 | 8 | Total bytes in UEFI conventional-memory descriptors |
+| 152 | 4 | Number of conventional-memory descriptors |
+| 156 | 4 | Reserved, zero |
+
+The memory-map pointer remains valid after `ExitBootServices`; the kernel currently totals only `EfiConventionalMemory` (type 7). This is a conservative early measurement, not the final physical-memory manager's allocation policy. The CPUID fields are diagnostic information and do not authorize use of every reported CPU feature.
+
+## Ownership and lifetime
+
+- The loader owns all UEFI protocol calls and memory allocation until `ExitBootServices` succeeds.
+- The boot information block, kernel image buffer, and memory-map buffer are allocated as UEFI loader data and remain available to the kernel after the handoff.
+- The GOP framebuffer and ACPI RSDP are borrowed firmware-discovered resources; the kernel must validate them before use.
+- No UEFI boot-service function may be called after a successful `ExitBootServices`.

@@ -1,0 +1,358 @@
+; Project Assembly - initial x86-64 kernel entry
+; The bootloader jumps here with RDI = boot information block.
+; This first kernel milestone is intentionally small: it validates the handoff,
+; initializes a private stack, clears the UEFI framebuffer, and draws a status
+; banner. Interrupts remain disabled until an IDT and interrupt controllers exist.
+
+bits 64
+default rel
+
+%include "bootinfo.inc"
+
+global kernel_entry
+
+section .kernel_header align=8
+    dq KERNEL_IMAGE_MAGIC
+    dd KERNEL_IMAGE_VERSION
+    dd KERNEL_IMAGE_HEADER_SIZE
+    dq kernel_entry
+    dq 0
+
+section .text align=16
+
+kernel_entry:
+    cli
+    cld
+    mov rbp, 0
+    mov r12, rdi
+    lea rsp, [rel kernel_stack_top]
+    and rsp, -16
+
+    ; Refuse to use an unknown boot protocol version or malformed block.
+    test r12, r12
+    jz kernel_halt
+    mov rax, [r12 + BI_MAGIC]
+    mov rdx, BOOTINFO_MAGIC
+    cmp rax, rdx
+    jne kernel_halt
+    cmp dword [r12 + BI_VERSION], BOOTINFO_VERSION
+    jne kernel_halt
+    cmp dword [r12 + BI_SIZE], BOOTINFO_SIZE
+    jb kernel_halt
+
+    ; Capture basic processor identity and feature information directly from
+    ; CPUID. These fields are diagnostic hints; feature use remains gated by
+    ; later architecture initialization.
+    xor eax, eax
+    cpuid
+    mov [r12 + BI_CPU_VENDOR], ebx
+    mov [r12 + BI_CPU_VENDOR + 4], edx
+    mov [r12 + BI_CPU_VENDOR + 8], ecx
+    mov r10d, eax                       ; highest supported basic CPUID leaf
+    mov eax, 1
+    xor ecx, ecx
+    cpuid
+    mov [r12 + BI_CPU_SIGNATURE], eax
+    mov [r12 + BI_CPU_FEATURES_ECX], ecx
+    mov [r12 + BI_CPU_FEATURES_EDX], edx
+    shr ebx, 16
+    and ebx, 0xFF
+    mov [r12 + BI_CPU_LOGICAL_HINT], ebx
+    cmp r10d, 7
+    jb .no_leaf7
+    mov eax, 7
+    xor ecx, ecx
+    cpuid
+    mov [r12 + BI_CPU_EXT_FEATURES_EBX], ebx
+    jmp .cpu_done
+.no_leaf7:
+    mov dword [r12 + BI_CPU_EXT_FEATURES_EBX], 0
+.cpu_done:
+
+    ; Sum conventional-memory pages from the UEFI memory map. Other memory
+    ; classes are intentionally not counted as immediately available RAM.
+    mov rsi, [r12 + BI_MEMORY_MAP]
+    mov rcx, [r12 + BI_MEMORY_MAP_SIZE]
+    mov rdx, [r12 + BI_MEMORY_DESCRIPTOR_SIZE]
+    test rsi, rsi
+    jz .memory_map_done
+    cmp rdx, 40                          ; minimum EFI_MEMORY_DESCRIPTOR size
+    jb .memory_map_done
+    xor r8, r8                           ; total conventional bytes
+    xor r9d, r9d                         ; matching descriptor count
+.memory_map_loop:
+    cmp rcx, rdx
+    jb .memory_map_finish
+    cmp dword [rsi], 7                   ; EfiConventionalMemory
+    jne .memory_map_next
+    mov rax, [rsi + 24]                  ; NumberOfPages
+    shl rax, 12                          ; 4 KiB pages -> bytes
+    add r8, rax
+    inc r9d
+.memory_map_next:
+    add rsi, rdx
+    sub rcx, rdx
+    jmp .memory_map_loop
+.memory_map_finish:
+    mov [r12 + BI_CONVENTIONAL_MEMORY_BYTES], r8
+    mov [r12 + BI_CONVENTIONAL_DESC_COUNT], r9d
+.memory_map_done:
+    mov dword [r12 + BI_RESERVED], 0
+
+    ; The first visual milestone requires a GOP framebuffer in one of the two
+    ; standard 32-bit RGB/BGR pixel formats. Other formats remain unsupported.
+    mov r13, [r12 + BI_FRAMEBUFFER_BASE]
+    test r13, r13
+    jz kernel_halt
+    mov r14d, [r12 + BI_FRAMEBUFFER_WIDTH]
+    mov r15d, [r12 + BI_FRAMEBUFFER_HEIGHT]
+    mov ebx, [r12 + BI_FRAMEBUFFER_STRIDE]
+    test r14d, r14d
+    jz kernel_halt
+    test r15d, r15d
+    jz kernel_halt
+    test ebx, ebx
+    jz kernel_halt
+    cmp ebx, r14d
+    jb kernel_halt
+    mov eax, ebx
+    imul rax, r15
+    shl rax, 2
+    cmp rax, [r12 + BI_FRAMEBUFFER_SIZE]
+    ja kernel_halt
+
+    mov eax, [r12 + BI_FRAMEBUFFER_PIXEL_FORMAT]
+    cmp eax, 0                           ; PixelRedGreenBlueReserved8BitPerColor
+    je .rgb_format
+    cmp eax, 1                           ; PixelBlueGreenRedReserved8BitPerColor
+    jne kernel_halt
+    mov eax, 0x000C141F                  ; B,G,R byte order for BGR format
+    jmp .clear_screen
+.rgb_format:
+    mov eax, 0x001F140C                  ; R,G,B byte order for RGB format
+.clear_screen:
+    mov rdi, r13
+    mov ecx, ebx
+    imul ecx, r15d                       ; stride * height pixels
+    rep stosd
+
+    ; Draw a small cyan title and a second-line boot status message.
+    mov rdi, r13
+    mov esi, ebx
+    mov edx, 64
+    mov ecx, 64
+    lea r8, [rel title_text]
+    mov r9d, 0x00F0D050
+    call draw_text
+
+    mov rdi, r13
+    mov esi, ebx
+    mov edx, 64
+    mov ecx, 104
+    lea r8, [rel status_text]
+    mov r9d, 0x00D0E8F0
+    call draw_text
+
+    ; Draw an accent rule below the text.
+    mov rdi, r13
+    mov esi, ebx
+    mov edx, 64
+    mov ecx, 144
+    mov r8d, 640
+    mov r9d, 3
+    mov eax, 0x00E0B840
+    call draw_rectangle
+
+    ; This milestone intentionally stops here. No scheduler, device drivers,
+    ; IDT, or user processes exist yet.
+kernel_idle:
+    hlt
+    jmp kernel_idle
+
+kernel_halt:
+    cli
+.halt:
+    hlt
+    jmp .halt
+
+; draw_text input:
+;   RDI = framebuffer base, RSI = pixels per scan line,
+;   EDX = x, ECX = y, R8 = NUL-terminated ASCII uppercase text,
+;   R9D = 32-bit framebuffer pixel value.
+; Glyphs are 8x8, enlarged to 2x2 physical pixels.
+draw_text:
+    push rbp
+    mov rbp, rsp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 40
+
+    mov r12, rdi                         ; framebuffer base
+    mov r13d, esi                        ; stride
+    mov r14d, edx                        ; cursor x
+    mov r15d, ecx                        ; cursor y
+    mov rbx, r8                          ; text pointer
+    mov [rbp - 48], r9d                  ; color
+
+.next_character:
+    movzx eax, byte [rbx]
+    test al, al
+    jz .done
+    inc rbx
+    cmp al, ' '
+    je .space
+    cmp al, 'A'
+    jb .advance
+    cmp al, 'Z'
+    ja .advance
+
+    sub eax, 'A'
+    shl eax, 3
+    lea r10, [rel font8x8]
+    add r10, rax
+    mov [rbp - 64], r10                  ; preserve glyph base across rows
+    xor r9d, r9d                         ; row 0..7
+.row_loop:
+    mov rax, [rbp - 64]
+    movzx r10d, byte [rax + r9]
+    xor r11d, r11d                       ; column 0..7
+.column_loop:
+    test r10d, 0x80
+    jz .pixel_off
+
+    mov rdi, r12
+    mov esi, r13d
+    lea edx, [r14d + r11d * 2]
+    lea ecx, [r15d + r9d * 2]
+    mov r8d, [rbp - 48]
+    call put_pixel
+
+    inc edx
+    call put_pixel
+    inc ecx
+    call put_pixel
+    dec edx
+    call put_pixel
+
+.pixel_off:
+    shl r10d, 1
+    inc r11d
+    cmp r11d, 8
+    jb .column_loop
+    inc r9d
+    cmp r9d, 8
+    jb .row_loop
+
+.advance:
+    add r14d, 20
+    jmp .next_character
+.space:
+    add r14d, 12
+    jmp .next_character
+.done:
+    add rsp, 40
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+    ret
+
+; put_pixel input: RDI=base, RSI=stride, EDX=x, ECX=y, R8D=pixel.
+; Clobbers EAX only.
+put_pixel:
+    mov eax, ecx
+    imul eax, esi
+    add eax, edx
+    shl rax, 2
+    mov [rdi + rax], r8d
+    ret
+
+; draw_rectangle input: RDI=base, RSI=stride, EDX=x, ECX=y,
+; R8D=width, R9D=height, EAX=pixel.
+draw_rectangle:
+    push rbp
+    mov rbp, rsp
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 40
+    mov r12, rdi
+    mov r13d, esi
+    mov r14d, edx
+    mov r15d, ecx
+    mov ebx, r8d
+    mov [rbp - 48], r9d
+    mov [rbp - 52], eax
+    xor r10d, r10d
+.row:
+    xor r11d, r11d
+.column:
+    mov rdi, r12
+    mov esi, r13d
+    lea edx, [r14d + r11d]
+    lea ecx, [r15d + r10d]
+    mov r8d, [rbp - 52]
+    call put_pixel
+    inc r11d
+    cmp r11d, ebx
+    jb .column
+    inc r10d
+    cmp r10d, [rbp - 48]
+    jb .row
+    add rsp, 40
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    pop rbp
+    ret
+
+section .rdata align=8
+
+title_text:
+    db 'PROJECT ASSEMBLY', 0
+status_text:
+    db 'KERNEL ONLINE', 0
+
+; 8 rows per uppercase ASCII letter A-Z. Bit 7 is the leftmost pixel.
+font8x8:
+    db 0x18,0x24,0x42,0x7E,0x42,0x42,0x42,0x00 ; A
+    db 0x7C,0x42,0x42,0x7C,0x42,0x42,0x7C,0x00 ; B
+    db 0x3C,0x42,0x40,0x40,0x40,0x42,0x3C,0x00 ; C
+    db 0x78,0x44,0x42,0x42,0x42,0x44,0x78,0x00 ; D
+    db 0x7E,0x40,0x40,0x7C,0x40,0x40,0x7E,0x00 ; E
+    db 0x7E,0x40,0x40,0x7C,0x40,0x40,0x40,0x00 ; F
+    db 0x3C,0x42,0x40,0x4E,0x42,0x42,0x3C,0x00 ; G
+    db 0x42,0x42,0x42,0x7E,0x42,0x42,0x42,0x00 ; H
+    db 0x3E,0x08,0x08,0x08,0x08,0x08,0x3E,0x00 ; I
+    db 0x1E,0x04,0x04,0x04,0x44,0x44,0x38,0x00 ; J
+    db 0x42,0x44,0x48,0x70,0x48,0x44,0x42,0x00 ; K
+    db 0x40,0x40,0x40,0x40,0x40,0x40,0x7E,0x00 ; L
+    db 0x42,0x66,0x5A,0x5A,0x42,0x42,0x42,0x00 ; M
+    db 0x42,0x62,0x52,0x4A,0x46,0x42,0x42,0x00 ; N
+    db 0x3C,0x42,0x42,0x42,0x42,0x42,0x3C,0x00 ; O
+    db 0x7C,0x42,0x42,0x7C,0x40,0x40,0x40,0x00 ; P
+    db 0x3C,0x42,0x42,0x42,0x4A,0x44,0x3A,0x00 ; Q
+    db 0x7C,0x42,0x42,0x7C,0x48,0x44,0x42,0x00 ; R
+    db 0x3C,0x42,0x40,0x3C,0x02,0x42,0x3C,0x00 ; S
+    db 0x7F,0x08,0x08,0x08,0x08,0x08,0x08,0x00 ; T
+    db 0x42,0x42,0x42,0x42,0x42,0x42,0x3C,0x00 ; U
+    db 0x42,0x42,0x42,0x42,0x42,0x24,0x18,0x00 ; V
+    db 0x42,0x42,0x42,0x5A,0x5A,0x66,0x42,0x00 ; W
+    db 0x42,0x42,0x24,0x18,0x24,0x42,0x42,0x00 ; X
+    db 0x41,0x41,0x22,0x14,0x08,0x08,0x08,0x00 ; Y
+    db 0x7E,0x02,0x04,0x18,0x20,0x40,0x7E,0x00 ; Z
+
+section .bss align=16
+align 16
+kernel_stack_bottom:
+    resb 16384
+kernel_stack_top:
