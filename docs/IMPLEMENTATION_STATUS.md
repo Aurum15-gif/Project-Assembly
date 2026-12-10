@@ -1,6 +1,6 @@
 # Implementation Status
 
-## Current milestone — verified physical access contract and guarded zeroing (Milestone 20)
+## Current milestone — read-only x86-64 paging inspection (Milestone 21)
 
 **Source integrated:** yes
 **Python reference tests:** added and passing (`make check`)
@@ -11,43 +11,52 @@
 
 ### Implemented in source
 
-1. Expanded `PAGE_ALLOCATOR_INFO` to 72 bytes with a 64-bit mutation generation.
-   Initialization sets generation 1; every successful claim/release increments
-   it, and mutations fail rather than wrap at `UINT64_MAX`.
-2. Added `PAGE_ACCESS_INFO` and a bounded 256-entry physical-to-virtual access
-   registry. Each entry records virtual base, physical base, page count, owner
-   ID, and required access properties.
-3. Added `page_access_register_verified`, a trusted paging-backend interface.
-   Its caller must verify every active page-table translation as present,
-   writable, normal RAM, and write-back before registering the window. The
-   routine independently checks canonical virtual bounds, page alignment,
-   physical overflow, owner-ledger containment, registry ordering, and virtual
-   overlap.
-4. Added `page_access_zero_owned`. It requires a current allocator generation,
-   exact owner containment, one unambiguous registered mapping covering the
-   complete physical request, writable/WB/normal-RAM registry flags, and
-   canonical virtual bounds before zeroing pages through the resolved virtual
-   address.
-5. Any successful allocator claim or release invalidates all old mapping
-   registrations by changing the generation. Stale mappings are rejected;
-   the next verified registration starts a fresh registry epoch.
-6. Integrated an empty access registry into kernel startup and added static BSS
-   storage, build integration, ABI/source checks, and Python reference tests.
+1. Added `PAGING_INFO` and `PAGING_RESULT` ABIs, plus `paging_capture_context`,
+   which reads CR0, CR3, CR4, and IA32_EFER after CPUID discovery. It validates
+   active paging, PAE, long mode, supported physical-address width, and the
+   active 48-bit/four-level or 57-bit/five-level mode selected by CR4.LA57.
+2. Captures the physical CR3 root address and relevant interpretation flags,
+   including NXE, PCID, CR0.WP, global pages, and 1-GiB-page support. The kernel
+   emits a startup diagnostic but does not change the active paging state.
+3. Added `paging_walk_virtual`, a read-only four-/five-level walker for 4-KiB,
+   2-MiB, and supported 1-GiB leaves. It validates canonical addresses,
+   present bits, MAXPHYADDR, NXE, huge-page placement/alignment, and aggregates
+   effective present/write/user/NX permissions.
+4. The walker requires a trusted resolver callback for every physical
+   page-table page. It does not assume identity mappings and checks that each
+   returned alias is canonical and page-aligned before reading entries.
+5. Added a Python reference model covering 4/5-level walks, permissions, large
+   pages, missing aliases, non-present entries, NXE, physical width, and
+   alignment. Added ABI/source checks and build integration.
 
 ### Runtime boundary
 
-The registry initializes empty. There is no paging backend yet, no code verifies
-active PTEs or calls `page_access_register_verified`, and the startup path never
-calls `page_access_zero_owned`. Therefore no physical page is zeroed by this
-milestone. The zero routine becomes usable only after a real paging component
-verifies each PTE and registers the exact writable WB normal-RAM window. Changes
-to mappings must be coordinated with registry invalidation; SMP locking is not
-implemented.
+The active paging context is captured during startup, but the walker is not
+called because no trusted table-page resolver exists. The resolver must
+independently guarantee that each virtual alias maps the requested physical
+page, is stable, readable, and does not point to MMIO. The walker cannot prove
+that property itself. It also does not resolve PAT/MTRR effective cache type,
+protection keys, SMEP/SMAP policy, or encrypted-memory address attributes.
 
-The Python reference tests model the ownership, mapping-window, generation,
-canonical-address, ambiguous-alias, and all-pages-preflight policies. They do
-not execute the NASM routines. The NASM source has not yet been assembled or
-linked, and no VM or physical boot has occurred.
+The page-access registry remains empty and `page_access_zero_owned` is not
+called. The walker performs no writes to page tables or control registers and
+never invalidates TLB entries. The tests are a Python reference model and do
+not execute NASM. NASM is unavailable, and no VM or physical boot has occurred.
+
+---
+
+## Milestone 20 — verified physical access contract and guarded zeroing
+
+**Source integrated:** yes
+**Python reference tests:** passed (`make check`)
+**Assembled:** not yet — NASM unavailable
+**Boot-tested:** not yet — QEMU/OVMF unavailable
+
+Milestone 20 added a 256-entry physical-to-virtual access registry tied to the
+allocator generation. A trusted backend must verify mappings as present,
+writable, normal RAM, and write-back before registration. The guarded zero
+routine requires current ownership and one unambiguous mapping covering the
+entire request. The registry initializes empty, and no boot path zeroes pages.
 
 ---
 

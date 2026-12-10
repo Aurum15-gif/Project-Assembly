@@ -63,8 +63,9 @@ It computes the virtual alias, validates canonical endpoints again, then zeros
 window, with stale ownership, wrong owner, invalid mappings, or ambiguous
 aliases fail without writing memory.
 
-Current source initializes the registry but does not register any mapping or
-call the zero routine. Consequently, no physical page is zeroed at boot by this
+Current source captures CR0/CR3/CR4/EFER and includes a resolver-gated
+read-only page-table walker, but no trusted table-page resolver is integrated.
+The registry is initialized but does not register any mapping or call the zero routine. Consequently, no physical page is zeroed at boot by this
 milestone. The API remains unavailable until the real paging backend exists.
 
 ## Concurrency and invalidation
@@ -82,5 +83,4 @@ invalidation mechanism remains future work.
 canonical ranges, overlap rejection, stale-generation invalidation, unique
 mapping resolution, and a preflight of every page before the model zeroes any
 backing storage. These Python tests do not execute the NASM implementation.
-NASM, QEMU, and OVMF are unavailable in the current workspace; the assembly is
-not yet assembled, linked, or boot-tested.
+NASM, QEMU, and OVMF are unavailable in the current workspace; both the page-access and paging assembly are not yet assembled, linked, or boot-tested. See `docs/PAGING.md` for the resolver contract and walker limits.

@@ -1,0 +1,57 @@
+; Project Assembly read-only x86-64 paging context and page-table walker ABI.
+; The walker never assumes physical addresses are directly dereferenceable: a
+; trusted caller supplies a resolver for each physical page-table page.
+
+%define PAGING_FLAG_VALID          (1 << 0)
+%define PAGING_FLAG_NXE            (1 << 1)
+%define PAGING_FLAG_LA57            (1 << 2)
+%define PAGING_FLAG_PCID            (1 << 3)
+%define PAGING_FLAG_WRITE_PROTECT   (1 << 4)
+%define PAGING_FLAG_GLOBAL_PAGES    (1 << 5)
+%define PAGING_FLAG_PAGE_1G         (1 << 6)
+
+%define PAGING_RESULT_PRESENT       (1 << 0)
+%define PAGING_RESULT_WRITABLE      (1 << 1)
+%define PAGING_RESULT_USER          (1 << 2)
+%define PAGING_RESULT_NO_EXECUTE    (1 << 3)
+
+%define PAGING_ERROR_NONE           0
+%define PAGING_ERROR_INPUT          1
+%define PAGING_ERROR_CPU            2
+%define PAGING_ERROR_INACTIVE       3
+%define PAGING_ERROR_UNSUPPORTED    4
+%define PAGING_ERROR_NONCANONICAL   5
+%define PAGING_ERROR_RESOLVER       6
+%define PAGING_ERROR_NOT_PRESENT    7
+%define PAGING_ERROR_RESERVED       8
+%define PAGING_ERROR_ALIGNMENT      9
+%define PAGING_ERROR_OVERFLOW       10
+
+struc PAGING_INFO
+    .flags:                     resd 1
+    .last_error:                resd 1
+    .cr0:                       resq 1
+    .cr3_raw:                   resq 1
+    .root_physical:             resq 1
+    .cr4:                       resq 1
+    .efer:                      resq 1
+    .physical_address_bits:     resd 1
+    .virtual_address_bits:      resd 1
+    .level_count:               resd 1
+    .reserved:                  resd 1
+endstruc
+
+%if PAGING_INFO_size != 64
+    %error "PAGING_INFO must remain exactly 64 bytes"
+%endif
+
+struc PAGING_RESULT
+    .physical_address:          resq 1
+    .page_size:                 resq 1
+    .leaf_entry:                resq 1
+    .effective_flags:           resq 1
+endstruc
+
+%if PAGING_RESULT_size != 32
+    %error "PAGING_RESULT must remain exactly 32 bytes"
+%endif

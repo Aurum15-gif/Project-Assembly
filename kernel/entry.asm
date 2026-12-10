@@ -18,6 +18,7 @@ default rel
 %include "include/memory_info.inc"
 %include "include/page_allocator.inc"
 %include "include/page_access.inc"
+%include "include/paging.inc"
 
 global kernel_entry
 extern __bss_start
@@ -36,6 +37,7 @@ extern memory_map_inventory
 extern memory_map_plan_usable
 extern page_allocator_init
 extern page_access_init
+extern paging_capture_context
 
 section .kernel_header progbits alloc noexec nowrite align=8
     dq KERNEL_IMAGE_MAGIC
@@ -81,6 +83,22 @@ kernel_entry:
     jnz kernel_halt
     lea rdi, [rel serial_cpu_discovery]
     call arch_serial_write
+
+    ; Capture the active CR0/CR3/CR4/EFER state without changing it. The
+    ; read-only walker remains dormant until a trusted resolver can provide
+    ; verified virtual aliases for physical page-table pages.
+    lea rdi, [rel paging_info_record]
+    lea rsi, [rel cpu_info_record]
+    call paging_capture_context
+    test eax, eax
+    jnz .paging_context_unavailable
+    lea rdi, [rel serial_paging_context_ready]
+    call arch_serial_write
+    jmp .paging_context_done
+.paging_context_unavailable:
+    lea rdi, [rel serial_paging_context_unavailable]
+    call arch_serial_write
+.paging_context_done:
 
     ; Refuse to use an unknown boot protocol version or malformed block
     ; before following any firmware-provided pointers from it.
@@ -601,6 +619,10 @@ serial_page_access_ready:
     db 'Project Assembly: verified page-access registry initialized; no mappings yet', 13, 10, 0
 serial_page_access_unavailable:
     db 'Project Assembly: verified page-access registry unavailable', 13, 10, 0
+serial_paging_context_ready:
+    db 'Project Assembly: active x86-64 paging context captured; walking is resolver-gated', 13, 10, 0
+serial_paging_context_unavailable:
+    db 'Project Assembly: active paging context could not be validated', 13, 10, 0
 
 ; 8 rows per uppercase ASCII letter A-Z. Bit 7 is the leftmost pixel.
 font8x8:
@@ -632,6 +654,9 @@ font8x8:
     db 0x7E,0x02,0x04,0x18,0x20,0x40,0x7E,0x00 ; Z
 
 section .bss nobits alloc noexec write align=16
+align 16
+paging_info_record:
+    resb PAGING_INFO_size
 align 16
 cpu_info_record:
     resb CPU_INFO_size

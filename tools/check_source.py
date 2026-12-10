@@ -23,6 +23,8 @@ PAGE_ALLOCATOR_INFO = (ROOT / "include/page_allocator.inc").read_text()
 PAGE_ALLOCATOR = (ROOT / "kernel/mm/page_allocator.asm").read_text()
 PAGE_ACCESS_INFO = (ROOT / "include/page_access.inc").read_text()
 PAGE_ACCESS = (ROOT / "kernel/mm/page_access.asm").read_text()
+PAGING_INFO = (ROOT / "include/paging.inc").read_text()
+PAGING = (ROOT / "kernel/mm/paging.asm").read_text()
 PCI = (ROOT / "kernel/bus/pci.asm").read_text()
 MADT = (ROOT / "kernel/firmware/madt.asm").read_text()
 AML = (ROOT / "kernel/firmware/aml.asm").read_text()
@@ -544,6 +546,64 @@ if "tools/test_page_access.py" not in (ROOT / "Makefile").read_text().split("py_
     raise AssertionError("Page-access reference tests are not bytecode-compiled")
 
 print("Physical page access: owner-checked verified mapping registry, allocator-epoch invalidation, and guarded page zeroing.")
+
+# Read-only paging context capture and page-table walking. The walker requires
+# an explicit trusted physical-table-page resolver; it never assumes identity
+# mapping and never changes control registers, page tables, or TLB state.
+for token in (
+    "GLOBAL paging_capture_context", "GLOBAL paging_walk_virtual",
+    "mov rax, cr0", "mov rax, cr3", "mov rax, cr4", "rdmsr",
+    "PAGING_FLAG_LA57", "PAGING_FLAG_NXE", "PAGING_FLAG_PAGE_1G",
+    "PAGING_INFO.root_physical", "PAGING_INFO.level_count",
+    "call r14", "PAGING_ERROR_NOT_PRESENT", "PAGING_ERROR_RESERVED",
+    ".walk_huge_leaf", ".walk_finish_leaf", ".walk_noncanonical",
+):
+    if token not in PAGING:
+        raise AssertionError(f"Read-only paging inspection is missing: {token}")
+paging_code = "\n".join(line.split(";", 1)[0] for line in PAGING.splitlines())
+for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b"):
+    if re.search(forbidden, paging_code, re.IGNORECASE):
+        raise AssertionError(f"Read-only paging module unexpectedly changes machine state: {forbidden}")
+if "kernel/mm/paging.asm" not in BUILD or "kernel-paging.o" not in BUILD:
+    raise AssertionError("Paging inspection module is not in the kernel build")
+if 'extern paging_capture_context' not in KERNEL or 'call paging_capture_context' not in KERNEL:
+    raise AssertionError("Kernel does not capture its active paging context")
+if KERNEL.index("call cpu_detect") > KERNEL.index("call paging_capture_context"):
+    raise AssertionError("Paging context capture must follow CPU capability discovery")
+if "call paging_walk_virtual" in KERNEL:
+    raise AssertionError("Paging walker must remain resolver-gated until a trusted table-page resolver exists")
+for token in (
+    '%include "include/paging.inc"', "paging_info_record:",
+    "resb PAGING_INFO_size", "serial_paging_context_ready",
+    "serial_paging_context_unavailable",
+):
+    if token not in KERNEL:
+        raise AssertionError(f"Paging context startup/BSS integration is missing: {token}")
+if "tools/test_paging.py" not in (ROOT / "Makefile").read_text():
+    raise AssertionError("Paging reference tests are not in make check")
+
+paging_structs = {
+    "PAGING_INFO": (64, {"flags": 0, "last_error": 4, "cr0": 8, "cr3_raw": 16,
+                         "root_physical": 24, "cr4": 32, "efer": 40,
+                         "physical_address_bits": 48, "virtual_address_bits": 52,
+                         "level_count": 56, "reserved": 60}),
+    "PAGING_RESULT": (32, {"physical_address": 0, "page_size": 8,
+                           "leaf_entry": 16, "effective_flags": 24}),
+}
+for struct_name, (expected_size, expected_fields) in paging_structs.items():
+    match = re.search(rf"struc {struct_name}\n(.*?)endstruc", PAGING_INFO, re.S)
+    if not match:
+        raise AssertionError(f"{struct_name} structure is missing")
+    field_matches = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+1(?:\s*;.*)?$", match.group(1), re.M)
+    offset = 0
+    actual = {}
+    for field, width in field_matches:
+        actual[field] = offset
+        offset += {"d": 4, "q": 8}[width]
+    if actual != expected_fields or offset != expected_size:
+        raise AssertionError(f"Unexpected {struct_name} layout: size={offset}, fields={actual}")
+
+print("Paging inspection: CR0/CR3/CR4/EFER snapshot and resolver-gated 4/5-level read-only page-table walker.")
 
 print("Source structure checks passed.")
 print(f"Boot information protocol: version {macro('BOOTINFO_VERSION')}, {size} bytes")
