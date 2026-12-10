@@ -29,6 +29,8 @@ def decode_pkg_length(data: bytes, start: int = 0) -> Decoded:
     if following == 0:
         total = lead & 0x3F
     else:
+        if lead & 0x30:
+            raise ValueError("reserved PkgLength lead bits are nonzero")
         total = lead & 0x0F
         for index in range(following):
             total |= data[start + 1 + index] << (4 + 8 * index)
@@ -90,8 +92,9 @@ def main() -> None:
     expect_reject(b"\x05abc")               # package range overruns input
     expect_reject(b"\x01", 1)               # pointer at exclusive end
     expect_reject(b"\x00")                  # zero-length package
+    expect_reject(b"\x70\x01")              # reserved bits in two-byte form
 
-    print(f"AML PkgLength reference vectors passed: {len(vectors)} valid, 8 invalid")
+    print(f"AML PkgLength reference vectors passed: {len(vectors)} valid, 9 invalid")
     print("Note: reference vectors do not execute the NASM decoder.")
 
 

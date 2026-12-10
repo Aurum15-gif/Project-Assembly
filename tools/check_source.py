@@ -20,6 +20,7 @@ FADT = (ROOT / "kernel/firmware/fadt.asm").read_text()
 PCI = (ROOT / "kernel/bus/pci.asm").read_text()
 MADT = (ROOT / "kernel/firmware/madt.asm").read_text()
 AML = (ROOT / "kernel/firmware/aml.asm").read_text()
+AML_INFO = (ROOT / "include/aml_info.inc").read_text()
 BUILD = (ROOT / "build.sh").read_text()
 
 
@@ -372,21 +373,31 @@ print("FADT discovery: checksum-validated metadata and a bounded DSDT AML byte-r
 print("PCI discovery: read-only mechanism #1 inventory, 128-function cap.")
 print("MADT discovery: bounded CPU / I/O APIC / interrupt-override / NMI inventory.")
 
-# AML PkgLength decoding is an isolated, bounded primitive. It must not grow
-# into method execution, hardware access, or an implicit firmware interpreter.
-for token in ("GLOBAL aml_decode_pkg_length", "cmp rdi, rsi", "shr edx, 6",
-              "cmp r10, rdx", "and eax, 0x3F", "and eax, 0x0F",
-              "shl r10, cl", "cmp eax, edx", "add r8, rdx",
-              "add r9, rax", "cmp r9, rsi", "stc", "clc"):
+# AML parsing is deliberately non-executing. It validates PkgLength fields,
+# supported NameString forms, and a narrow package-opcode subset. Unknown
+# top-level opcodes stop the pass rather than being skipped by guessed lengths.
+for token in ("GLOBAL aml_decode_pkg_length", "GLOBAL aml_parse_namestring",
+              "GLOBAL aml_walk_package_terms", "cmp rdi, rsi", "shr edx, 6",
+              "cmp r10, rdx", "test ecx, 0x30", "and eax, 0x3F",
+              "and eax, 0x0F", "shl r10, cl", "cmp eax, edx",
+              "add r8, rdx", "add r9, rax", "cmp r9, rsi",
+              "cmp al, 0x10", "cmp al, 0x14", "cmp al, 0x5B",
+              "cmp al, 0x82", "cmp al, 0x83", "cmp al, 0x84",
+              "cmp al, 0x85", "aml_parse_namestring", ".unsupported:",
+              "AML_WALK_MAX_TERMS", "AML_WALK_STATUS_MALFORMED"):
     if token not in AML:
-        raise AssertionError(f"AML package-length decoder is missing bound check or decode step: {token}")
-for forbidden in ("wrmsr", "out dx", "in al", "in eax", "eval_method", "aml_execute"):
+        raise AssertionError(f"AML parser is missing a required bound/structure check: {token}")
+if "%define AML_WALK_MAX_TERMS             256" not in AML_INFO or "AML_WALK_INFO_size != 32" not in AML_INFO:
+    raise AssertionError("AML walker ABI or term-count bound changed without review")
+for forbidden in ("wrmsr", "out dx", "in al", "in eax", "eval_method", "aml_execute", "method_dispatch"):
     if forbidden in AML.lower():
-        raise AssertionError(f"AML package-length primitive contains forbidden execution/hardware operation: {forbidden}")
+        raise AssertionError(f"AML parser contains forbidden execution/hardware operation: {forbidden}")
 if "kernel/firmware/aml.asm" not in BUILD or "kernel-aml.o" not in BUILD:
-    raise AssertionError("AML package-length module is not assembled into the kernel")
+    raise AssertionError("AML parser is not assembled into the kernel")
 if '"$BUILD/obj/kernel-aml.o"' not in BUILD:
-    raise AssertionError("AML package-length object is not linked into the kernel")
+    raise AssertionError("AML parser object is not linked into the kernel")
+if "tools/test_aml_walker.py" not in (ROOT / "Makefile").read_text():
+    raise AssertionError("AML walker reference tests are not part of make check")
 
-print("AML foundation: bounded PkgLength decoding only; no opcode evaluation or AML execution.")
+print("AML foundation: bounded PkgLength, NameString and package-term inventory; no AML execution.")
 print("Note: these checks do not assemble, link, emulate, or validate firmware behavior.")

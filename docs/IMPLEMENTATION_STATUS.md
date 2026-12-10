@@ -69,8 +69,10 @@ Source additions for this milestone:
   ACPI pointers must be checked against the memory map and mapped explicitly
   before the kernel introduces its own page tables.
 - ACPI support includes root-table discovery, bounded MADT topology extraction,
-  selected read-only FADT metadata parsing, and an isolated AML PkgLength
-  decoder. It does not walk AML opcodes, build a namespace, evaluate AML,
+  selected read-only FADT metadata parsing, and bounded AML PkgLength,
+  NameString, and six-opcode package-term inventory helpers. The inventory is
+  not invoked at startup and stops safely at unsupported top-level opcodes. It
+  does not build a namespace, evaluate AML,
   initialize HPET or APIC hardware, program ACPI power registers, or map PCIe
   ECAM apertures. Only the MADT record types listed in `docs/MADT_TOPOLOGY.md`
   are decoded; unknown records are skipped.
@@ -154,16 +156,15 @@ initialize power-management hardware, or enter sleep/reboot/shutdown states.
    the expanded 88-byte `FADT_INFO` record.
 6. `ACPI_INFO` has an expanded, compile-time-constrained 336-byte layout.
 
-No AML opcode decoding, package-length parsing, namespace construction,
-method evaluation, or device initialization is performed. SSDT and DSDT AML
-remain opaque byte streams.
+No AML namespace construction, method evaluation, or device initialization
+is performed. SSDT and DSDT AML remain opaque byte streams to kernel startup.
 
 
 ## Milestone 11 — bounded AML PkgLength decoder foundation
 
 **Source integrated into build:** yes
-**Python reference vectors:** passed (12 valid cases, 8 invalid cases)
-**Assembly source checks:** pending final run
+**Python reference vectors:** passed (12 valid cases, 9 invalid cases)
+**Assembly source checks:** passed in subsequent `make check`
 **Assembled:** not yet
 **Boot-tested in a VM:** not yet
 **Tested on target hardware:** not yet
@@ -184,3 +185,36 @@ remain opaque byte streams.
 This milestone does not walk AML opcodes, build a namespace, evaluate methods,
 execute firmware code, or initialize devices. The helper is linked but not
 called from kernel startup. The Python tests do not execute the NASM routine.
+
+
+## Milestone 12 — bounded AML package-term inventory
+
+**Source integrated into build:** yes
+**Python reference tests:** passed
+**Assembly source checks:** passed (`make check`)
+**Assembled:** not yet
+**Boot-tested in a VM:** not yet
+**Tested on target hardware:** not yet
+
+### Implemented in source
+
+1. Hardened multi-byte PkgLength decoding by rejecting nonzero reserved lead
+   bits, in addition to the existing length and enclosing-range checks.
+2. Added bounded NameString parsing for root/parent prefixes, NullName,
+   NameSeg, DualNamePrefix, and MultiNamePrefix, including character validation.
+3. Added a non-executing package-term inventory for Scope, Method, Device,
+   Processor, PowerResource, and ThermalZone package forms.
+4. Validates each package length and name; validates the fixed MethodFlags,
+   Processor, and PowerResource header bytes; skips each recognized package
+   atomically without interpreting its body.
+5. Adds a 32-byte AML_WALK_INFO summary and a hard cap of 256 top-level terms.
+6. Unknown top-level opcodes stop the pass with an explicit unsupported status;
+   the walker does not guess operand lengths or scan arbitrary bytes. Package
+   bodies are not recursively traversed.
+7. Adds Python reference-model tests for supported forms, NameString variants,
+   malformed records, unsupported opcodes, and term-count limits.
+
+The parser is linked into the kernel object list but is not invoked at startup.
+The Python tests do not execute the NASM routines. NASM compilation, helper-level
+execution tests, fuzzing, UEFI VM boot testing, and physical hardware testing
+remain outstanding.

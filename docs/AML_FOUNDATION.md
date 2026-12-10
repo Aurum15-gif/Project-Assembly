@@ -1,49 +1,57 @@
-# AML Foundation — Milestone 11
+# AML Foundation — Milestone 12
 
 ## Scope
 
-The kernel source now includes an isolated NASM primitive for decoding the
-ACPI AML `PkgLength` field. It handles the one- through four-byte encodings,
-including the distinct six-bit single-byte form and four-bit plus following
-bytes multi-byte form.
+The kernel source now contains three bounded, read-only AML parsing helpers:
 
-The helper ABI is:
+1. `aml_decode_pkg_length` decodes the one- through four-byte AML `PkgLength`
+   form. It validates continuation-byte availability, rejects nonzero reserved
+   lead bits in multi-byte forms, enforces the encoded-width minimum, checks
+   pointer arithmetic, and bounds the complete package within the caller's
+   enclosing byte range.
+2. `aml_parse_namestring` validates root and parent prefixes, `NullName`,
+   `NameSeg`, `DualNamePrefix`, and `MultiNamePrefix`. It checks each four-byte
+   name segment's characters and ensures every byte is within the supplied
+   package range.
+3. `aml_walk_package_terms` performs a deliberately narrow inventory pass over
+   a TermList containing supported package-bearing opcodes: `ScopeOp` (0x10),
+   `MethodOp` (0x14), `DeviceOp` (ExtOp 0x82), `ProcessorOp` (ExtOp 0x83),
+   `PowerResourceOp` (ExtOp 0x84), and `ThermalZoneOp` (ExtOp 0x85).
 
-- Input: `RDI` points to the first PkgLength byte; `RSI` is the exclusive end
-  of the enclosing, already-validated AML byte range.
-- Success (`CF=0`): `EAX` is the total package length, including the encoded
-  PkgLength bytes; `EDX` is the encoding width; `R8` points to the first byte
-  after the PkgLength field; `R9` is the exclusive package end.
-- Failure (`CF=1`): all four output registers are zero.
-
-The decoder verifies that the complete PkgLength field is present before
-reading continuation bytes, rejects a decoded size smaller than the encoding
-itself, checks pointer additions for overflow, and requires the complete
-package to fit within the supplied AML range. The caller remains responsible
-for supplying a valid, mapped enclosing range.
+For each recognized package, the walker validates `PkgLength`, its `NameString`,
+and the known fixed header bytes for Method, Processor, and PowerResource. It
+then skips the entire validated package as one unit and records a count. The
+32-byte `AML_WALK_INFO` ABI carries the completion status and per-opcode counts;
+processing is capped at 256 top-level terms.
 
 ## Deliberate limits
 
-This is a parsing primitive, not an AML interpreter. The project does not yet
-walk AML opcodes, build a namespace, resolve names, parse method bodies,
-evaluate control flow, invoke control methods, or perform AML device
-initialization. The helper is listed in the kernel assembly/link manifest but has not yet
-been assembled or linked in this environment. It is not called from startup
-until a bounded opcode walker and executable test environment exist.
+This is not a general AML parser or interpreter. The walker only accepts lists
+whose top-level terms are from the six supported package forms. On an unknown
+opcode it stops with `UNSUPPORTED` at that byte. It does not guess operand
+lengths, scan arbitrary operand bytes for opcode-looking values, or attempt to
+skip an unrecognized term. Package bodies are treated as opaque and are not
+walked recursively, so nested namespace objects are not inventoried yet.
 
-AML is firmware-provided input and is treated as untrusted data. No AML bytes
-are written, and this module contains no hardware I/O or MSR access. No power,
-thermal, battery, PCI, or device method is evaluated.
+The walker is compiled into the kernel object list but is not called during
+startup. It does not build a namespace, parse arbitrary DataRefObjects, evaluate
+control flow, invoke methods, execute firmware-provided code, or initialize
+hardware. AML remains untrusted, read-only input. The caller must supply a
+validated, mapped AML byte range; these helpers do not establish mappings or
+validate physical memory ownership.
 
 ## Validation
 
-`tools/test_aml_pkglen.py` exercises a Python reference model with valid
-boundary values from 1 byte through the maximum 28-bit PkgLength, all four
-encoding widths, nonzero input offsets, truncated fields, impossible lengths,
-and enclosing-range overruns. These vectors validate the reference model and
-wire-format assumptions; they do not execute the NASM implementation.
+`tools/test_aml_pkglen.py` tests a Python reference model with encoding boundary
+values, all four field widths, the maximum 28-bit package length, nonzero input
+offsets, truncation, reserved bits, impossible lengths, and range overruns.
+`tools/test_aml_walker.py` tests a separate Python reference model for the six
+supported forms, NameString prefixes, malformed fixed headers, unsupported
+opcodes, malformed bounds, and the 256-term cap. Both scripts explicitly state
+that they do not execute the NASM implementation.
 
-`tools/check_source.py` checks the Assembly source contract and confirms that
-the new object is included in the build and link. A real NASM assemble/link,
-unit execution of the Assembly helper, fuzz testing, and UEFI VM boot testing
-remain required.
+`tools/check_source.py` verifies the assembly source contract, ABI size, bound
+checks, opcode set, absence of execution/hardware operations, and build/link
+inclusion. `make check` passes. A NASM assemble/link, execution-level testing of
+the assembly helpers, fuzzing, and UEFI VM/physical boot testing are still
+required. NASM and QEMU are not available in the current build environment.
