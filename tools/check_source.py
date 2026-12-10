@@ -7,6 +7,7 @@ ROOT = Path(__file__).resolve().parents[1]
 BOOTINFO = (ROOT / "boot/uefi/bootinfo.inc").read_text()
 BOOT = (ROOT / "boot/uefi/bootloader.asm").read_text()
 KERNEL = (ROOT / "kernel/entry.asm").read_text()
+ARCH = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text()
 
 
 def macro(name: str) -> int:
@@ -78,6 +79,38 @@ if "mov rcx, 0x3FFFFFFFFFFFFFFF" not in KERNEL:
     raise AssertionError("Kernel framebuffer byte-size multiplication is not overflow-checked")
 if "section .kernel_header progbits alloc" not in KERNEL or "section .bss nobits alloc" not in KERNEL:
     raise AssertionError("Kernel custom ELF sections do not declare allocation/NOLOAD attributes")
+
+
+# Validate that the early kernel owns its descriptor tables and has a handler
+# for each architectural exception vector. This is structural validation only.
+if "extern arch_init_descriptors" not in KERNEL or "call arch_init_descriptors" not in KERNEL:
+    raise AssertionError("Kernel does not install its private descriptor tables")
+if "lgdt [rel gdtr]" not in ARCH or "lidt [rel idtr]" not in ARCH:
+    raise AssertionError("GDT or IDT is not loaded")
+if "mov [rel gdtr + 2], rax" not in ARCH or "mov [rel idtr + 2], rax" not in ARCH:
+    raise AssertionError("Descriptor-table bases are not set to runtime addresses")
+if "dq 0x00AF9A000000FFFF" not in ARCH or "dq 0x00CF92000000FFFF" not in ARCH:
+    raise AssertionError("Expected flat 64-bit kernel GDT descriptors are missing")
+if "resb 256 * 16" not in ARCH or "dw (256 * 16) - 1" not in ARCH:
+    raise AssertionError("IDT does not contain 256 16-byte entries")
+for vector in range(32):
+    if f"INSTALL_ISR {vector}, {vector}" not in ARCH:
+        raise AssertionError(f"IDT installation is missing exception vector {vector}")
+
+stub_types = {}
+for kind, number in re.findall(r"^\s*(ISR_ERROR_CODE|ISR_NO_ERROR_CODE)\s+(\d+)\s*$", ARCH, re.M):
+    stub_types[int(number)] = kind
+if set(stub_types) != set(range(32)):
+    raise AssertionError("Exception stub definitions do not cover vectors 0 through 31")
+error_code_vectors = {8, 10, 11, 12, 13, 14, 17, 21, 29, 30}
+for vector in range(32):
+    expected = "ISR_ERROR_CODE" if vector in error_code_vectors else "ISR_NO_ERROR_CODE"
+    if stub_types[vector] != expected:
+        raise AssertionError(f"Exception {vector} has an unexpected error-code stub type")
+if "mov [rel last_exception_vector], rax" not in ARCH or "mov [rel last_exception_error], rax" not in ARCH:
+    raise AssertionError("Fatal exception path does not preserve exception diagnostics")
+if "iretq" not in ARCH or "and rsp, -16" not in ARCH:
+    raise AssertionError("Exception common entry lacks aligned dispatch and iretq")
 
 print("Source structure checks passed.")
 print(f"Boot information protocol: version {macro('BOOTINFO_VERSION')}, {size} bytes")

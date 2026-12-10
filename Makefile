@@ -1,12 +1,15 @@
-.PHONY: check build clean
+.PHONY: check build test clean
 
 check:
 	python3 tools/check_source.py
 	python3 -m py_compile tools/check_source.py tools/verify_artifacts.py
-	bash -n build.sh
+	bash -n build.sh tools/run_qemu.sh
 
 build: check
 	./build.sh
+
+test: build
+	./tools/run_qemu.sh
 
 clean:
 	rm -rf build

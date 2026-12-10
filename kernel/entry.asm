@@ -2,7 +2,7 @@
 ; The bootloader jumps here with RDI = boot information block.
 ; This first kernel milestone is intentionally small: it validates the handoff,
 ; initializes a private stack, clears the UEFI framebuffer, and draws a status
-; banner. Interrupts remain disabled until an IDT and interrupt controllers exist.
+; banner. A private GDT and IDT are installed; hardware interrupts remain disabled.
 
 bits 64
 default rel
@@ -13,6 +13,7 @@ global kernel_entry
 extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
+extern arch_init_descriptors
 
 section .kernel_header progbits alloc noexec nowrite align=8
     dq KERNEL_IMAGE_MAGIC
@@ -39,6 +40,9 @@ kernel_entry:
     mov rcx, rax
     xor eax, eax
     rep stosb
+
+    ; Replace firmware descriptor tables before installing our own IDT.
+    call arch_init_descriptors
 
     ; Refuse to use an unknown boot protocol version or malformed block.
     test r12, r12

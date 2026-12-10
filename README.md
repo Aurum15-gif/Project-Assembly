@@ -10,10 +10,11 @@ Project Assembly is a custom x86-64 desktop operating system project. The initia
 - Validates the kernel image header, entry offset, and complete runtime footprint (including BSS).
 - Closes filesystem handles, captures the final memory map, exits UEFI boot services, and transfers control to the kernel.
 - Kernel validates the versioned boot information block, records basic CPUID information, clears BSS including its private stack, and draws a basic status screen using the correct RGB/BGR palette.
+- Kernel replaces firmware descriptor state with a private flat GDT and installs a 256-entry IDT with distinct stubs for all 32 architectural exception vectors. Fatal exceptions record the vector, error code, and saved instruction pointer, then halt.
 
 **Validation status:** the project source has not yet been assembled or executed. NASM and QEMU are unavailable in the current build workspace. Structural checks passed, and the linker configuration was smoke-tested with temporary stub objects, but that is not a boot test. Do not use this source on the target PC yet.
 
-This is a minimal boot milestone, not a usable desktop operating system. It has no scheduler, interrupt descriptor table, device drivers, filesystem implementation, graphics driver, networking, audio, installer, or application support yet.
+This is a minimal boot milestone, not a usable desktop operating system. It has no scheduler, interrupt-controller routing, TSS/IST stacks, enabled hardware interrupts, device drivers, filesystem implementation, graphics driver, networking, audio, installer, or application support yet.
 
 ## Build
 
@@ -23,7 +24,7 @@ Build on a host with:
 - LLVM `lld-link` and `ld.lld`
 - Python 3 and Bash
 
-QEMU with x86-64 UEFI firmware is also required for virtual boot testing; the current workspace does not have it installed.
+QEMU with x86-64 UEFI firmware is required for virtual boot testing. Neither QEMU nor NASM is available in this workspace. The package repository did not provide NASM, and external downloads are blocked by DNS resolution failure.
 
 Run the structural checks, then build:
 
@@ -36,9 +37,13 @@ The build script runs source checks, assembles and links both images, then valid
 
 The current build script does not format USB drives or write to physical storage.
 
+To launch the build in QEMU, set `OVMF_CODE` and `OVMF_VARS` to your system's OVMF firmware files, then run `make test`. The test script copies the writable
+firmware-variable template into the build directory and uses the generated ESP
+directory as a virtual FAT drive. It does not access physical disks.
+
 ## Boot protocol
 
-The boot information block is defined in `boot/uefi/bootinfo.inc`. Its magic value, version, size, and field offsets are shared by the bootloader and kernel. The kernel totals UEFI conventional-memory descriptors for an initial RAM-capacity measurement. The kernel entry convention is `RDI = boot information pointer`.
+The boot information block is defined in `boot/uefi/bootinfo.inc`. Its magic value, version, size, and field offsets are shared by the bootloader and kernel. The kernel totals UEFI conventional-memory descriptors for an initial RAM-capacity measurement. The kernel entry convention is `RDI = boot information pointer`. The current exception-frame layout is documented in `docs/X86_64_EXCEPTION_HANDLING.md`.
 
 The `KERNEL.BIN` format is a temporary flat, position-independent bootstrap image. It begins with a 32-byte versioned header containing a magic value, entry offset, and complete in-memory size including BSS; the loader validates these fields before transferring control. Both the file and its runtime footprint must fit within the 4 MiB allocation. The long-term executable format and relocation model remain open engineering decisions.
 
