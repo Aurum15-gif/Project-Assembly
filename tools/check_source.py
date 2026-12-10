@@ -19,6 +19,8 @@ ACPI = (ROOT / "kernel/firmware/acpi.asm").read_text()
 FADT = (ROOT / "kernel/firmware/fadt.asm").read_text()
 MEMORY_MAP = (ROOT / "kernel/firmware/memory_map.asm").read_text()
 MEMORY_INFO = (ROOT / "include/memory_info.inc").read_text()
+PAGE_ALLOCATOR_INFO = (ROOT / "include/page_allocator.inc").read_text()
+PAGE_ALLOCATOR = (ROOT / "kernel/mm/page_allocator.asm").read_text()
 PCI = (ROOT / "kernel/bus/pci.asm").read_text()
 MADT = (ROOT / "kernel/firmware/madt.asm").read_text()
 AML = (ROOT / "kernel/firmware/aml.asm").read_text()
@@ -383,6 +385,92 @@ if "kernel/firmware/madt.asm" not in BUILD or "kernel-madt.o" not in BUILD:
 if "madt_info_record:" not in KERNEL or "resb MADT_INFO_size" not in KERNEL:
     raise AssertionError("MADT summary record is not reserved in kernel BSS")
 
+
+# The bounded page allocator initializes only kernel-owned metadata from the
+# validated usable-range plan. Its claim path removes pages from free extents
+# and appends an owner extent, without touching physical page contents.
+for token in (
+    "GLOBAL page_allocator_init", "GLOBAL page_allocator_claim",
+    "PAGE_ALLOCATOR_FLAG_VALID", "PAGE_ALLOCATOR_INFO.free_ranges_pointer",
+    "PAGE_ALLOCATOR_INFO.owners_pointer", "PAGE_ALLOCATOR_INFO.total_pages",
+    "PAGE_ALLOCATOR_INFO.free_pages", "PAGE_ALLOCATOR_INFO.owned_pages",
+    "PAGE_FREE_RANGE.base", "PAGE_FREE_RANGE.page_count",
+    "PAGE_OWNER_RANGE.base", "PAGE_OWNER_RANGE.page_count",
+    "PAGE_OWNER_RANGE.owner_id", "PAGE_OWNER_FLAG_VALID",
+    ".claim_trim_left", ".claim_check_right_edge", ".claim_split",
+    ".claim_append_owner", "PAGE_ALLOCATOR_ERROR_NOT_FREE",
+    "PAGE_ALLOCATOR_ERROR_CAPACITY", "PAGE_ALLOCATOR_ERROR_LEDGER",
+    "rep movsq",
+):
+    if token not in PAGE_ALLOCATOR:
+        raise AssertionError(f"Physical page allocator is missing: {token}")
+for token in (
+    "%if PAGE_FREE_RANGE_size != 16", "%if PAGE_OWNER_RANGE_size != 24",
+    "%if PAGE_ALLOCATOR_INFO_size != 64",
+    "%define PAGE_ALLOCATOR_MAX_FREE_RANGES 1024",
+    "%define PAGE_ALLOCATOR_MAX_OWNERS      256",
+    "PAGE_ALLOCATOR_ERROR_INPUT", "PAGE_ALLOCATOR_ERROR_OVERFLOW",
+):
+    if token not in PAGE_ALLOCATOR_INFO:
+        raise AssertionError(f"Page allocator ABI/limit is missing: {token}")
+if "kernel/mm/page_allocator.asm" not in BUILD or "kernel-page-allocator.o" not in BUILD:
+    raise AssertionError("Physical page allocator module is not part of the kernel build")
+if "extern page_allocator_init" not in KERNEL or "call page_allocator_init" not in KERNEL:
+    raise AssertionError("Kernel startup does not initialize page allocator metadata")
+if KERNEL.index("call memory_map_plan_usable") > KERNEL.index("call page_allocator_init"):
+    raise AssertionError("Page allocator metadata must initialize after the usable-range plan")
+for token in (
+    "%include \"include/page_allocator.inc\"",
+    "page_allocator_info_record:", "resb PAGE_ALLOCATOR_INFO_size",
+    "page_allocator_free_ranges:",
+    "PAGE_ALLOCATOR_MAX_FREE_RANGES * PAGE_FREE_RANGE_size",
+    "page_allocator_owners:",
+    "PAGE_ALLOCATOR_MAX_OWNERS * PAGE_OWNER_RANGE_size",
+    "serial_page_allocator_ready", "serial_page_allocator_unavailable",
+):
+    if token not in KERNEL:
+        raise AssertionError(f"Page allocator startup/BSS integration is missing: {token}")
+if "kernel/mm/page_allocator.asm" not in BUILD:
+    raise AssertionError("Page allocator source is not assembled")
+allocator_code = "\n".join(line.split(";", 1)[0] for line in PAGE_ALLOCATOR.splitlines())
+claim_body = allocator_code.split("page_allocator_claim:", 1)[1]
+if re.search(r"\[[^]]*\br12\b", claim_body):
+    raise AssertionError("Page claims must treat the requested physical base as a number, not dereference it")
+if not re.search(r"std\s+rep movsq\s+cld", claim_body):
+    raise AssertionError("Interior free-range shifts must copy backward and restore the direction flag")
+for forbidden in (r"\bmov\s+cr[0-4]", r"\binvlpg\b", r"\bwrmsr\b"):
+    if re.search(forbidden, allocator_code, re.IGNORECASE):
+        raise AssertionError(f"Metadata allocator modifies machine state: {forbidden}")
+if "tools/test_page_allocator.py" not in (ROOT / "Makefile").read_text():
+    raise AssertionError("Page allocator reference tests are not in make check")
+if "tools/test_page_allocator.py" not in (ROOT / "Makefile").read_text().split("py_compile", 1)[1]:
+    raise AssertionError("Page allocator reference tests are not bytecode-compiled")
+
+page_structs = {
+    "PAGE_FREE_RANGE": (16, {"base": 0, "page_count": 8}),
+    "PAGE_OWNER_RANGE": (24, {"base": 0, "page_count": 8, "owner_id": 16, "flags": 20}),
+    "PAGE_ALLOCATOR_INFO": (64, {
+        "flags": 0, "last_error": 4, "free_range_count": 8,
+        "free_range_capacity": 12, "owner_count": 16, "owner_capacity": 20,
+        "total_pages": 24, "free_pages": 32, "owned_pages": 40,
+        "free_ranges_pointer": 48, "owners_pointer": 56,
+    }),
+}
+for struct_name, (expected_size, expected_fields) in page_structs.items():
+    match = re.search(rf"struc {struct_name}\n(.*?)endstruc", PAGE_ALLOCATOR_INFO, re.S)
+    if not match:
+        raise AssertionError(f"{struct_name} structure is missing")
+    field_matches = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+1(?:\s*;.*)?$", match.group(1), re.M)
+    offset = 0
+    actual = {}
+    for field, width in field_matches:
+        actual[field] = offset
+        offset += {"d": 4, "q": 8}[width]
+    if actual != expected_fields or offset != expected_size:
+        raise AssertionError(f"Unexpected {struct_name} layout: size={offset}, fields={actual}")
+
+print("Physical page allocator: bounded metadata initialization and range-granular ownership claims; no page access or mapping.")
+
 print("Source structure checks passed.")
 print(f"Boot information protocol: version {macro('BOOTINFO_VERSION')}, {size} bytes")
 print("Serial diagnostics: optional COM1, bounded polling.")
@@ -584,7 +672,7 @@ memory_info_match = re.search(r"struc MEMORY_MAP_INFO\n(.*?)endstruc", MEMORY_IN
 if not memory_info_match:
     raise AssertionError("MEMORY_MAP_INFO structure is missing")
 widths = {"d": 4, "q": 8}
-fields = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+1$", memory_info_match.group(1), re.M)
+fields = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+1(?:\s*;.*)?$", memory_info_match.group(1), re.M)
 layout = {}
 offset = 0
 for name, width in fields:
@@ -608,7 +696,7 @@ for struct_name, expected_size, expected in (
     match = re.search(rf"struc {struct_name}\n(.*?)endstruc", MEMORY_INFO, re.S)
     if not match:
         raise AssertionError(f"{struct_name} structure is missing")
-    fields = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+1$", match.group(1), re.M)
+    fields = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+1(?:\s*;.*)?$", match.group(1), re.M)
     actual = {}
     current_offset = 0
     for field, width in fields:
@@ -665,7 +753,7 @@ if "tools/test_memory_planner.py" not in makefile.split("py_compile", 1)[1]:
 usable_info_match = re.search(r"struc MEMORY_USABLE_INFO\n(.*?)endstruc", MEMORY_INFO, re.S)
 if not usable_info_match:
     raise AssertionError("MEMORY_USABLE_INFO structure is missing")
-fields = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+1$", usable_info_match.group(1), re.M)
+fields = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+1(?:\s*;.*)?$", usable_info_match.group(1), re.M)
 layout = {}
 offset = 0
 for name, width in fields:

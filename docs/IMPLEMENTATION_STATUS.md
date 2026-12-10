@@ -1,6 +1,43 @@
 # Implementation Status
 
-## Current milestone — physical usable-range planning (Milestone 17)
+## Current milestone — physical page allocator metadata (Milestone 18)
+
+**Source integrated:** yes
+**Python reference tests:** passed (`make check`)
+**Assembly source and ABI checks:** passed (`make check`)
+**Assembled:** not yet — NASM is unavailable
+**Boot-tested in a VM:** not yet — QEMU/OVMF are unavailable
+**Tested on target hardware:** not yet
+
+### Implemented in source
+
+1. Added fixed 64-byte allocator summary, 16-byte free-extent records, and
+   24-byte owner-extent records. Limits are 1,024 free extents and 256 owner
+   records; all metadata is statically reserved in kernel BSS.
+2. Added `page_allocator_init`, which accepts only a valid complete usable-range
+   plan, validates canonical sorted/disjoint/page-aligned ranges and byte/page
+   totals, copies them into the free-extent table, and initializes an empty
+   owner ledger.
+3. Added `page_allocator_claim`, a metadata-only claim routine that requires a
+   complete extent to fit inside one free range. It removes, trims, or splits
+   free ranges and appends a typed owner record after checking capacities,
+   arithmetic, counters, and existing ownership records.
+4. Interior free-list shifts use a backward overlapping copy; exact removals
+   compact forward. Capacity checks happen before any free/owner table mutation.
+5. Integrated metadata initialization immediately after usable-range planning.
+   A failed/partial planner result cannot initialize the allocator.
+6. Added Python reference tests, ABI/source checks, build integration, serial
+   status messages, and `docs/PAGE_ALLOCATOR.md`.
+
+The allocator is extent-based, not a per-page bitmap. Its claim API changes only
+kernel-owned metadata. It does not access, zero, map, release, or otherwise use
+physical page contents. Callers must serialize mutations; the current kernel is
+single-CPU with interrupts disabled. The NASM implementation has not yet been
+assembled, and the Python reference tests do not execute it.
+
+---
+
+## Milestone 17 — physical usable-range planning
 
 **Source integrated:** yes
 **Python reference tests:** passed (`make check`)
@@ -137,6 +174,11 @@ Source additions for this milestone:
   isolation, aggregate counters, and explicit input/work budgets.
 - Milestone 15: UEFI memory-map range validation for the RSDP and ACPI SDTs,
   including the DSDT referenced by FADT.
+- Milestone 16: typed UEFI physical-memory inventory and explicit boot-owned
+  reservation records.
+- Milestone 17: fail-closed, page-aligned usable physical-memory range planning.
+- Milestone 18: bounded physical allocator metadata and range-granular owner
+  tracking with metadata-only claims.
 
 ## Validation performed in this workspace
 

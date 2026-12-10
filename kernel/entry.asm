@@ -16,6 +16,7 @@ default rel
 %include "include/madt_info.inc"
 %include "include/aml_info.inc"
 %include "include/memory_info.inc"
+%include "include/page_allocator.inc"
 
 global kernel_entry
 extern __bss_start
@@ -32,6 +33,7 @@ extern madt_parse
 extern aml_inventory_system_tables
 extern memory_map_inventory
 extern memory_map_plan_usable
+extern page_allocator_init
 
 section .kernel_header progbits alloc noexec nowrite align=8
     dq KERNEL_IMAGE_MAGIC
@@ -123,6 +125,24 @@ kernel_entry:
     test eax, eax
     jz .memory_usable_unavailable
     lea rdi, [rel serial_memory_usable_complete]
+    call arch_serial_write
+    ; Initialize the bounded metadata allocator from the validated plan. This
+    ; copies only numeric physical extents into kernel BSS and starts an empty
+    ; owner ledger; it does not access or map any candidate physical page.
+    lea rdi, [rel memory_usable_info_record]
+    lea rsi, [rel page_allocator_info_record]
+    lea rdx, [rel page_allocator_free_ranges]
+    mov ecx, PAGE_ALLOCATOR_MAX_FREE_RANGES
+    lea r8, [rel page_allocator_owners]
+    mov r9d, PAGE_ALLOCATOR_MAX_OWNERS
+    call page_allocator_init
+    test eax, eax
+    jz .page_allocator_unavailable
+    lea rdi, [rel serial_page_allocator_ready]
+    call arch_serial_write
+    jmp .memory_map_done
+.page_allocator_unavailable:
+    lea rdi, [rel serial_page_allocator_unavailable]
     call arch_serial_write
     jmp .memory_map_done
 .memory_usable_unavailable:
@@ -555,6 +575,10 @@ serial_memory_usable_complete:
     db 'Project Assembly: physical memory candidate plan complete', 13, 10, 0
 serial_memory_usable_unavailable:
     db 'Project Assembly: physical memory candidate plan unavailable', 13, 10, 0
+serial_page_allocator_ready:
+    db 'Project Assembly: physical page allocator metadata initialized', 13, 10, 0
+serial_page_allocator_unavailable:
+    db 'Project Assembly: physical page allocator metadata unavailable', 13, 10, 0
 
 ; 8 rows per uppercase ASCII letter A-Z. Bit 7 is the leftmost pixel.
 font8x8:
@@ -619,6 +643,15 @@ memory_usable_info_record:
 align 16
 memory_usable_ranges:
     resb MEMORY_USABLE_MAX_RANGES * MEMORY_USABLE_RANGE_size
+align 16
+page_allocator_info_record:
+    resb PAGE_ALLOCATOR_INFO_size
+align 16
+page_allocator_free_ranges:
+    resb PAGE_ALLOCATOR_MAX_FREE_RANGES * PAGE_FREE_RANGE_size
+align 16
+page_allocator_owners:
+    resb PAGE_ALLOCATOR_MAX_OWNERS * PAGE_OWNER_RANGE_size
 align 16
 kernel_stack_bottom:
     resb 16384

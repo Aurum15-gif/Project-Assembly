@@ -1,0 +1,66 @@
+; Project Assembly bounded physical-page allocator metadata ABI.
+; Metadata lives in the kernel's statically reserved BSS. Physical page ranges
+; remain numeric addresses: claiming an extent never dereferences, zeros, or maps
+; the pages it describes.
+
+%define PAGE_ALLOCATOR_MAX_FREE_RANGES 1024
+%define PAGE_ALLOCATOR_MAX_OWNERS      256
+%define PAGE_ALLOCATOR_PAGE_SHIFT      12
+%define PAGE_ALLOCATOR_PAGE_SIZE       4096
+
+%define PAGE_ALLOCATOR_FLAG_VALID      (1 << 0)
+
+%define PAGE_ALLOCATOR_ERROR_NONE          0
+%define PAGE_ALLOCATOR_ERROR_INPUT         1
+%define PAGE_ALLOCATOR_ERROR_CAPACITY      2
+%define PAGE_ALLOCATOR_ERROR_OVERFLOW      3
+%define PAGE_ALLOCATOR_ERROR_NOT_FREE      4
+%define PAGE_ALLOCATOR_ERROR_LEDGER        5
+%define PAGE_ALLOCATOR_ERROR_COUNTER       6
+
+%define PAGE_OWNER_FLAG_VALID          (1 << 0)
+
+; Owner IDs are stable tags, not pointers or process identifiers.
+%define PAGE_OWNER_KERNEL               1
+%define PAGE_OWNER_PAGE_TABLE           2
+%define PAGE_OWNER_BOOT_METADATA        3
+%define PAGE_OWNER_DRIVER               4
+%define PAGE_OWNER_GENERIC              5
+
+struc PAGE_FREE_RANGE
+    .base:          resq 1   ; physical byte address, page-aligned
+    .page_count:    resq 1
+endstruc
+
+%if PAGE_FREE_RANGE_size != 16
+    %error "PAGE_FREE_RANGE must remain exactly 16 bytes"
+%endif
+
+struc PAGE_OWNER_RANGE
+    .base:          resq 1   ; first physical page in this owned extent
+    .page_count:    resq 1
+    .owner_id:      resd 1
+    .flags:         resd 1
+endstruc
+
+%if PAGE_OWNER_RANGE_size != 24
+    %error "PAGE_OWNER_RANGE must remain exactly 24 bytes"
+%endif
+
+struc PAGE_ALLOCATOR_INFO
+    .flags:                 resd 1
+    .last_error:            resd 1
+    .free_range_count:      resd 1
+    .free_range_capacity:   resd 1
+    .owner_count:           resd 1
+    .owner_capacity:        resd 1
+    .total_pages:            resq 1
+    .free_pages:             resq 1
+    .owned_pages:            resq 1
+    .free_ranges_pointer:   resq 1
+    .owners_pointer:        resq 1
+endstruc
+
+%if PAGE_ALLOCATOR_INFO_size != 64
+    %error "PAGE_ALLOCATOR_INFO layout changed without ABI review"
+%endif

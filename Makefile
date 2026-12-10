@@ -9,7 +9,8 @@ check:
 	python3 tools/test_memory_map.py
 	python3 tools/test_memory_inventory.py
 	python3 tools/test_memory_planner.py
-	python3 -m py_compile tools/check_source.py tools/verify_artifacts.py tools/test_aml_pkglen.py tools/test_aml_walker.py tools/test_aml_namespace.py tools/test_aml_system.py tools/test_memory_map.py tools/test_memory_inventory.py tools/test_memory_planner.py
+	python3 tools/test_page_allocator.py
+	python3 -m py_compile tools/check_source.py tools/verify_artifacts.py tools/test_aml_pkglen.py tools/test_aml_walker.py tools/test_aml_namespace.py tools/test_aml_system.py tools/test_memory_map.py tools/test_memory_inventory.py tools/test_memory_planner.py tools/test_page_allocator.py
 	bash -n build.sh tools/run_qemu.sh
 
 build: check
