@@ -10,11 +10,11 @@ Project Assembly is a custom x86-64 desktop operating system project. The initia
 - Validates the kernel image header, entry offset, and complete runtime footprint (including BSS).
 - Closes filesystem handles, captures the final memory map, exits UEFI boot services, and transfers control to the kernel.
 - Kernel validates the versioned boot information block, records basic CPUID information, clears BSS including its private stack, and draws a basic status screen using the correct RGB/BGR palette.
-- Kernel replaces firmware descriptor state with a private flat GDT and installs a 256-entry IDT with distinct stubs for all 32 architectural exception vectors. Fatal exceptions record the vector, error code, and saved instruction pointer, then halt.
+- Kernel replaces firmware descriptor state with a private GDT, loads a 64-bit TSS, and installs a 256-entry IDT with distinct stubs for all 32 architectural exception vectors. Double fault, NMI, and machine-check exceptions use dedicated IST stacks. Fatal exceptions record vector, error code, RIP, CS, RFLAGS, and CR2, then halt.
 
 **Validation status:** the project source has not yet been assembled or executed. NASM and QEMU are unavailable in the current build workspace. Structural checks passed, and the linker configuration was smoke-tested with temporary stub objects, but that is not a boot test. Do not use this source on the target PC yet.
 
-This is a minimal boot milestone, not a usable desktop operating system. It has no scheduler, interrupt-controller routing, TSS/IST stacks, enabled hardware interrupts, device drivers, filesystem implementation, graphics driver, networking, audio, installer, or application support yet.
+This is a minimal boot milestone, not a usable desktop operating system. It has no scheduler, interrupt-controller routing, enabled hardware interrupts, device drivers, filesystem implementation, graphics driver, networking, audio, installer, or application support yet. The current TSS/IST setup is limited to the bootstrap processor.
 
 ## Build
 

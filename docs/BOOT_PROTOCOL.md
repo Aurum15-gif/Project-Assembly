@@ -20,7 +20,7 @@ The entry offset must be at least the header size and less than the number of by
 
 After successful `ExitBootServices`, the loader disables interrupts, clears the direction flag, places the boot information pointer in `RDI`, and jumps to `image_base + entry_offset`.
 
-The kernel must establish its own stack before using stack memory. The current kernel does this with a small bootstrap stack included in its BSS reservation. Interrupts remain disabled until the IDT and interrupt-controller setup exist.
+The kernel must establish its own stack before using stack memory. The current kernel does this with a small bootstrap stack included in its BSS reservation. The kernel now installs a private GDT, TSS, IDT, and bootstrap IST stacks during early initialization. External interrupts remain disabled until interrupt-controller routing and validated IRQ handlers are implemented.
 
 ## Boot information block, version 1
 

@@ -93,9 +93,23 @@ if "dq 0x00AF9A000000FFFF" not in ARCH or "dq 0x00CF92000000FFFF" not in ARCH:
     raise AssertionError("Expected flat 64-bit kernel GDT descriptors are missing")
 if "resb 256 * 16" not in ARCH or "dw (256 * 16) - 1" not in ARCH:
     raise AssertionError("IDT does not contain 256 16-byte entries")
+idt_installations = {
+    int(vector): (int(stub), int(ist))
+    for vector, stub, ist in re.findall(
+        r"^\s*INSTALL_ISR\s+(\d+),\s*(\d+),\s*(\d+)(?:\s*;.*)?\s*$", ARCH, re.M
+    )
+}
+if set(idt_installations) != set(range(32)):
+    missing = sorted(set(range(32)) - set(idt_installations))
+    raise AssertionError(f"IDT installation is missing exception vectors: {missing}")
+for vector, (stub, _ist) in idt_installations.items():
+    if stub != vector:
+        raise AssertionError(f"IDT vector {vector} points to exception stub {stub}")
+expected_ist = {2: 2, 8: 1, 18: 3}
 for vector in range(32):
-    if f"INSTALL_ISR {vector}, {vector}" not in ARCH:
-        raise AssertionError(f"IDT installation is missing exception vector {vector}")
+    _stub, ist = idt_installations[vector]
+    if ist != expected_ist.get(vector, 0):
+        raise AssertionError(f"Exception vector {vector} has unexpected IST index {ist}")
 
 stub_types = {}
 for kind, number in re.findall(r"^\s*(ISR_ERROR_CODE|ISR_NO_ERROR_CODE)\s+(\d+)\s*$", ARCH, re.M):
@@ -111,6 +125,19 @@ if "mov [rel last_exception_vector], rax" not in ARCH or "mov [rel last_exceptio
     raise AssertionError("Fatal exception path does not preserve exception diagnostics")
 if "iretq" not in ARCH or "and rsp, -16" not in ARCH:
     raise AssertionError("Exception common entry lacks aligned dispatch and iretq")
+
+# TSS and IST stacks are required before relying on an emergency fault stack.
+for token in ("%define TSS_SIZE                    104", "ltr ax", "mov byte [rel gdt_tss_descriptor + 5], 0x89",
+              "mov [rel tss64 + TSS_IST1], rax", "mov [rel tss64 + TSS_IST2], rax",
+              "mov [rel tss64 + TSS_IST3], rax", "mov word [rel tss64 + TSS_IO_MAP_BASE], TSS_SIZE"):
+    if token not in ARCH:
+        raise AssertionError(f"TSS initialization is missing: {token}")
+for stack in ("privilege_stack_top", "double_fault_stack_top", "nmi_stack_top", "machine_check_stack_top"):
+    if stack not in ARCH:
+        raise AssertionError(f"Missing dedicated TSS stack: {stack}")
+for token in ("last_exception_cs", "last_exception_rflags", "last_exception_cr2"):
+    if token not in ARCH:
+        raise AssertionError(f"Exception diagnostics missing field: {token}")
 
 print("Source structure checks passed.")
 print(f"Boot information protocol: version {macro('BOOTINFO_VERSION')}, {size} bytes")

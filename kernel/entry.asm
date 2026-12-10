@@ -2,7 +2,8 @@
 ; The bootloader jumps here with RDI = boot information block.
 ; This first kernel milestone is intentionally small: it validates the handoff,
 ; initializes a private stack, clears the UEFI framebuffer, and draws a status
-; banner. A private GDT and IDT are installed; hardware interrupts remain disabled.
+; banner. A private GDT, TSS, IDT, and emergency IST stacks are installed;
+; hardware interrupts remain disabled.
 
 bits 64
 default rel
@@ -214,8 +215,8 @@ kernel_entry:
     mov r9d, 3
     call draw_rectangle
 
-    ; This milestone intentionally stops here. No scheduler, device drivers,
-    ; IDT, or user processes exist yet.
+    ; This milestone intentionally stops here. No scheduler, external IRQ
+    ; routing, device drivers, or user processes exist yet.
 kernel_idle:
     hlt
     jmp kernel_idle

@@ -8,6 +8,14 @@ default rel
 global arch_init_descriptors
 global kernel_exception_dispatch
 
+%define TSS_SIZE                    104
+%define TSS_LIMIT                   (TSS_SIZE - 1)
+%define TSS_RSP0                    4
+%define TSS_IST1                    36
+%define TSS_IST2                    44
+%define TSS_IST3                    52
+%define TSS_IO_MAP_BASE              102
+
 section .text progbits alloc exec nowrite align=16
 
 arch_init_descriptors:
@@ -15,24 +23,45 @@ arch_init_descriptors:
     ; enters with RSP modulo 16 = 8; align before its helper calls.
     sub rsp, 8
 
-    ; Build a runtime-correct GDTR base. The kernel is a flat image loaded at
-    ; an arbitrary physical address, so link-time absolute pointers are invalid.
+    ; Initialize a 64-bit TSS. Separate IST stacks keep catastrophic faults
+    ; from depending on the potentially damaged current kernel stack.
+    lea rdi, [rel tss64]
+    xor eax, eax
+    mov ecx, TSS_SIZE / 8
+    rep stosq
+    lea rax, [rel privilege_stack_top]
+    mov [rel tss64 + TSS_RSP0], rax
+    lea rax, [rel double_fault_stack_top]
+    mov [rel tss64 + TSS_IST1], rax
+    lea rax, [rel nmi_stack_top]
+    mov [rel tss64 + TSS_IST2], rax
+    lea rax, [rel machine_check_stack_top]
+    mov [rel tss64 + TSS_IST3], rax
+    mov word [rel tss64 + TSS_IO_MAP_BASE], TSS_SIZE
+
+    ; A 64-bit TSS system descriptor occupies two adjacent GDT slots.
+    ; Encode its base at runtime because the flat image has no relocations.
+    lea rax, [rel tss64]
+    mov word [rel gdt_tss_descriptor], TSS_LIMIT
+    mov word [rel gdt_tss_descriptor + 2], ax
+    shr rax, 16
+    mov byte [rel gdt_tss_descriptor + 4], al
+    mov byte [rel gdt_tss_descriptor + 5], 0x89 ; Present, ring 0, available TSS
+    mov byte [rel gdt_tss_descriptor + 6], 0
+    mov byte [rel gdt_tss_descriptor + 7], ah
+    shr rax, 16
+    mov dword [rel gdt_tss_descriptor + 8], eax
+    mov dword [rel gdt_tss_descriptor + 12], 0
+
+    ; Build the runtime GDTR and IDTR bases. The kernel is a flat image loaded
+    ; at an arbitrary physical address, so link-time absolute pointers are invalid.
     lea rax, [rel gdt64]
     mov [rel gdtr + 2], rax
-    lgdt [rel gdtr]
+    lea rax, [rel idt_table]
+    mov [rel idtr + 2], rax
 
-    ; Reload CS with our own 64-bit code descriptor and install kernel data
-    ; segments. This removes dependence on firmware-owned descriptor tables.
-    push qword 0x08
-    lea rax, [rel .reload_cs]
-    push rax
-    retfq
-.reload_cs:
-    mov ax, 0x10
-    mov ds, ax
-    mov es, ax
-    mov ss, ax
-
+    ; Build the complete IDT in memory before changing descriptor tables.
+    ; This keeps the interval using the firmware IDT as short as possible.
     ; First make every vector point to a safe fatal handler. Specific CPU
     ; exception stubs below replace vectors 0..31 with correct error handling.
     lea rax, [rel isr_default]
@@ -54,59 +83,73 @@ arch_init_descriptors:
 
     ; Install real exception stubs. Error-code exceptions are distinguished
     ; from exceptions for which the processor does not push an error code.
-%macro INSTALL_ISR 2
+%macro INSTALL_ISR 3
     lea rdi, [rel idt_table + (%1 * 16)]
     lea rsi, [rel isr_%2]
+    mov edx, %3                         ; IST index: 0=current stack, 1..7=TSS IST
     call idt_set_gate
 %endmacro
-    INSTALL_ISR 0, 0
-    INSTALL_ISR 1, 1
-    INSTALL_ISR 2, 2
-    INSTALL_ISR 3, 3
-    INSTALL_ISR 4, 4
-    INSTALL_ISR 5, 5
-    INSTALL_ISR 6, 6
-    INSTALL_ISR 7, 7
-    INSTALL_ISR 8, 8
-    INSTALL_ISR 9, 9
-    INSTALL_ISR 10, 10
-    INSTALL_ISR 11, 11
-    INSTALL_ISR 12, 12
-    INSTALL_ISR 13, 13
-    INSTALL_ISR 14, 14
-    INSTALL_ISR 15, 15
-    INSTALL_ISR 16, 16
-    INSTALL_ISR 17, 17
-    INSTALL_ISR 18, 18
-    INSTALL_ISR 19, 19
-    INSTALL_ISR 20, 20
-    INSTALL_ISR 21, 21
-    INSTALL_ISR 22, 22
-    INSTALL_ISR 23, 23
-    INSTALL_ISR 24, 24
-    INSTALL_ISR 25, 25
-    INSTALL_ISR 26, 26
-    INSTALL_ISR 27, 27
-    INSTALL_ISR 28, 28
-    INSTALL_ISR 29, 29
-    INSTALL_ISR 30, 30
-    INSTALL_ISR 31, 31
+    INSTALL_ISR 0, 0, 0
+    INSTALL_ISR 1, 1, 0
+    INSTALL_ISR 2, 2, 2                  ; NMI -> IST2
+    INSTALL_ISR 3, 3, 0
+    INSTALL_ISR 4, 4, 0
+    INSTALL_ISR 5, 5, 0
+    INSTALL_ISR 6, 6, 0
+    INSTALL_ISR 7, 7, 0
+    INSTALL_ISR 8, 8, 1                  ; Double fault -> IST1
+    INSTALL_ISR 9, 9, 0
+    INSTALL_ISR 10, 10, 0
+    INSTALL_ISR 11, 11, 0
+    INSTALL_ISR 12, 12, 0
+    INSTALL_ISR 13, 13, 0
+    INSTALL_ISR 14, 14, 0
+    INSTALL_ISR 15, 15, 0
+    INSTALL_ISR 16, 16, 0
+    INSTALL_ISR 17, 17, 0
+    INSTALL_ISR 18, 18, 3                 ; Machine check -> IST3
+    INSTALL_ISR 19, 19, 0
+    INSTALL_ISR 20, 20, 0
+    INSTALL_ISR 21, 21, 0
+    INSTALL_ISR 22, 22, 0
+    INSTALL_ISR 23, 23, 0
+    INSTALL_ISR 24, 24, 0
+    INSTALL_ISR 25, 25, 0
+    INSTALL_ISR 26, 26, 0
+    INSTALL_ISR 27, 27, 0
+    INSTALL_ISR 28, 28, 0
+    INSTALL_ISR 29, 29, 0
+    INSTALL_ISR 30, 30, 0
+    INSTALL_ISR 31, 31, 0
 %undef INSTALL_ISR
 
-    ; Publish the IDT only after all gates are complete.
-    lea rax, [rel idt_table]
-    mov [rel idtr + 2], rax
+    ; Switch to the private GDT, reload CS and data segments, then load the
+    ; already prepared TSS and IDT. The old firmware IDT remains active for
+    ; only this short descriptor-transition sequence.
+    lgdt [rel gdtr]
+    push qword 0x08
+    lea rax, [rel .reload_cs]
+    push rax
+    retfq
+.reload_cs:
+    mov ax, 0x10
+    mov ds, ax
+    mov es, ax
+    mov ss, ax
+    mov ax, 0x18
+    ltr ax
     lidt [rel idtr]
+
     add rsp, 8
     ret
 
-; RDI = IDT entry address, RSI = 64-bit handler address.
-; Caller-saved registers only are modified.
+; RDI = IDT entry address, RSI = 64-bit handler address,
+; EDX = IST index (0..7). Caller-saved registers only are modified.
 idt_set_gate:
     mov rax, rsi
     mov [rdi], ax
     mov word [rdi + 2], 0x08
-    mov byte [rdi + 4], 0
+    mov byte [rdi + 4], dl
     mov byte [rdi + 5], 0x8E
     shr rax, 16
     mov [rdi + 6], ax
@@ -171,8 +214,8 @@ isr_default:
 ; Common stack at entry to kernel_exception_dispatch (RDI points here):
 ; +0..+112: R15,R14,R13,R12,R11,R10,R9,R8,RDI,RSI,RBP,RDX,RCX,RBX,RAX
 ; +120: vector, +128: error code, +136: RIP, +144: CS, +152: RFLAGS.
-; The current implementation handles same-privilege exceptions only. A TSS
-; and IST stacks will be added before enabling interrupts or user mode.
+; IST stack switches additionally save old RSP and SS at +160 and +168.
+; Only the three designated catastrophic vectors use IST in this milestone.
 isr_common:
     cld
     push rax
@@ -225,20 +268,29 @@ kernel_exception_dispatch:
     mov [rel last_exception_error], rax
     mov rax, [rdi + 136]
     mov [rel last_exception_rip], rax
+    mov rax, [rdi + 144]
+    mov [rel last_exception_cs], rax
+    mov rax, [rdi + 152]
+    mov [rel last_exception_rflags], rax
+    ; CR2 is meaningful for a page fault; record it for every exception as a
+    ; raw diagnostic register value, without assuming it is otherwise valid.
+    mov rax, cr2
+    mov [rel last_exception_cr2], rax
 .exception_halt:
     hlt
     jmp .exception_halt
 
-section .rodata progbits alloc noexec nowrite align=8
+section .data progbits alloc noexec write align=8
 
 gdt64:
     dq 0x0000000000000000          ; Null descriptor
     dq 0x00AF9A000000FFFF          ; Ring 0, 64-bit code
     dq 0x00CF92000000FFFF          ; Ring 0, data
+gdt_tss_descriptor:
+    dq 0                            ; TSS descriptor low qword (filled at runtime)
+    dq 0                            ; TSS descriptor high qword
 
 gdt64_end:
-
-section .data progbits alloc noexec write align=8
 
 gdtr:
     dw gdt64_end - gdt64 - 1
@@ -261,3 +313,36 @@ last_exception_error:
     resq 1
 last_exception_rip:
     resq 1
+last_exception_cs:
+    resq 1
+last_exception_rflags:
+    resq 1
+last_exception_cr2:
+    resq 1
+
+align 16
+tss64:
+    resb TSS_SIZE
+
+; Separate, page-aligned stacks. These are intentionally modest bootstrap
+; stacks; future SMP setup will allocate a per-CPU TSS and stack set.
+%define EARLY_STACK_BYTES 16384
+align 4096
+privilege_stack_bottom:
+    resb EARLY_STACK_BYTES
+privilege_stack_top:
+
+align 4096
+double_fault_stack_bottom:
+    resb EARLY_STACK_BYTES
+double_fault_stack_top:
+
+align 4096
+nmi_stack_bottom:
+    resb EARLY_STACK_BYTES
+nmi_stack_top:
+
+align 4096
+machine_check_stack_bottom:
+    resb EARLY_STACK_BYTES
+machine_check_stack_top:

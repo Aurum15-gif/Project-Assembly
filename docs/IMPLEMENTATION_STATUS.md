@@ -20,6 +20,7 @@
 8. Kernel-side validation, CPUID capture, conventional-memory map scan, explicit BSS clearing (including the bootstrap stack), framebuffer clear, and RGB/BGR-correct status banner.
 9. Kernel header declares its complete runtime footprint, including BSS; loader rejects footprints larger than its 4 MiB allocation.
 10. Loader closes open filesystem handles before its final memory-map query and rejects absent/unsupported GOP framebuffers.
+11. Kernel installs a private GDT, 64-bit TSS, 256-entry IDT, and separate IST stacks for double fault, NMI, and machine check; fatal diagnostics retain vector, error code, RIP, CS, RFLAGS, and CR2.
 
 ### Known limitations and follow-up work
 
@@ -28,7 +29,8 @@
 - QEMU is not installed, so virtual boot testing is not currently available.
 - The bootloader uses a provisional flat kernel image format and a 4 MiB maximum image size.
 - The first kernel only supports standard 32-bit RGB/BGR GOP pixel formats.
-- No IDT is installed and interrupts remain disabled.
+- A private GDT, TSS, IDT, and three IST stacks are present in source. Hardware interrupts remain disabled, and there is no PIC/APIC/x2APIC routing or IRQ handling.
+- The TSS/IST stack set is for the bootstrap processor only; SMP requires one per logical processor.
 - The memory-map buffer and bootloader allocations need review under real UEFI firmware.
 - ACPI discovery only passes the RSDP pointer; it does not parse ACPI tables yet.
 - Physical hardware testing is required before using this on the target PC.

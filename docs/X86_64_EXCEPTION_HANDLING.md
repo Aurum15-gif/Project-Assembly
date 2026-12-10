@@ -2,15 +2,29 @@
 
 ## Implemented in the source milestone
 
-The kernel now installs its own three-entry flat GDT: null, ring-0 64-bit code,
-and ring-0 data. The descriptor-table base is written at runtime using RIP-
-relative address calculation because the bootstrap kernel is loaded at a
-runtime-selected address.
+The kernel installs a private flat GDT containing a null descriptor, ring-0
+64-bit code and data descriptors, and a 64-bit TSS descriptor. The GDT and TSS
+addresses are populated at runtime with RIP-relative calculations because the
+bootstrap kernel is loaded at a runtime-selected physical address. The kernel
+loads the TSS with `LTR` after reloading its code and data segments.
+
+The 104-byte TSS currently contains a ring-transition `RSP0`, an I/O-map base
+that points just beyond the TSS limit (so no I/O bitmap is present), and three
+IST stack pointers. The bootstrap allocates distinct 16 KiB stacks for the
+privilege-transition stack, double faults, NMIs, and machine-check exceptions.
+The stacks are page-aligned. These are single-CPU bootstrap allocations; SMP
+will require one TSS and stack set per logical processor.
 
 A 256-entry IDT is allocated in kernel BSS. Each entry is a 16-byte 64-bit
-interrupt gate with selector `0x08`, IST index zero, and present interrupt-gate
+interrupt gate with selector `0x08` and present ring-0 interrupt-gate
 attributes (`0x8E`). All vectors initially target a fatal default handler.
 Vectors 0 through 31 are then replaced with dedicated exception stubs.
+
+The IDT assigns IST1 to double fault (vector 8), IST2 to NMI (vector 2), and
+IST3 to machine check (vector 18). These faults therefore switch to a known
+emergency stack even if the interrupted stack is damaged. Other exceptions
+continue to use the current ring-0 stack. This is not a general nested-NMI
+stacking design; the present handlers are fatal and halt immediately.
 
 The exception stubs account for the CPU error-code distinction. The current
 error-code vector set is 8, 10, 11, 12, 13, 14, 17, 21, 29, and 30. All other
@@ -18,7 +32,7 @@ architectural exception stubs push a synthetic zero error code. The common
 entry saves the general-purpose registers, aligns the stack for the System V
 AMD64 call convention, and passes a pointer to the saved frame in `RDI`.
 
-The saved-frame offsets are:
+The common saved-frame offsets are:
 
 | Offset | Field |
 |---:|---|
@@ -42,27 +56,36 @@ The saved-frame offsets are:
 | 136 | Saved RIP |
 | 144 | Saved CS |
 | 152 | Saved RFLAGS |
+| 160 | Previous RSP (only when the CPU switched stacks) |
+| 168 | Previous SS (only when the CPU switched stacks) |
 
-The fatal path records the exception vector, error code, and saved RIP in
-kernel data symbols and halts. It does not attempt to recover or resume.
+The fatal path records the exception vector, error code, saved RIP, CS,
+RFLAGS, and CR2 register value in kernel data symbols, then halts. CR2 is most
+useful for page faults; for other exceptions it is retained as a raw register
+snapshot rather than interpreted. No recovery or resume is attempted.
 
 ## Explicit limitations
 
 - Hardware interrupts remain disabled; `STI` is not executed.
 - PIC/APIC/x2APIC programming and interrupt routing are not implemented.
-- There is no TSS or Interrupt Stack Table (IST) configuration. In particular,
-  the double-fault path does not yet have an independent emergency stack.
-- The frame layout currently documents same-privilege ring-0 exceptions. User
-  mode and privilege-transition frames are not supported.
+- The current TSS and IST stacks are for the bootstrap processor only. Each
+  additional logical processor will require its own TSS and stack allocation.
+- The handlers are fatal. NMI nesting, recoverable machine checks, IRQ dispatch,
+  and user-mode privilege transitions are not implemented.
+- The kernel has not yet installed paging or established a higher-half virtual
+  memory layout; TSS and IST pointers are currently physical/identity addresses.
 - Fatal diagnostics are stored in memory only. Serial output and graphical
   panic reporting are future work.
 
-Before enabling external interrupts or entering user mode, the kernel must add
-TSS setup, IST stacks (at minimum for double fault and NMI), interrupt-controller
-configuration, proper IRQ handlers, and validated interrupt return paths.
+Before enabling external interrupts or entering user mode, the kernel still
+needs interrupt-controller configuration, proper IRQ handlers, per-CPU TSS
+management, user-mode stack policy, syscall entry/exit design, and validated
+interrupt return paths.
 
 ## Validation status
 
-Source-structure checks verify the GDT/IDT setup, all 32 exception stubs, and
-the selected error-code vector set. NASM is unavailable in the current
-workspace, so this module has not yet been assembled, linked, or executed.
+Source-structure checks verify GDT/TSS/IDT setup, the three IST assignments, all
+32 exception stubs, and the selected error-code vector set. NASM is unavailable
+in the current workspace, so this module has not yet been assembled, linked, or
+executed. The structural checks are not a substitute for an assembler or VM
+validation.
