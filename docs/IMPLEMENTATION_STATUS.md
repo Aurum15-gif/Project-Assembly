@@ -1,5 +1,9 @@
 # Implementation Status
 
+## Current milestone
+
+Milestone 5 — CPU capability discovery integrated into kernel startup. The detector is called after descriptor-table initialization and records a bounded CPUID capability snapshot in kernel BSS.
+
 ## Milestone 1 — UEFI loader and kernel handoff
 
 **Source drafted:** yes  
@@ -23,10 +27,11 @@
 11. Kernel installs a private GDT, 64-bit TSS, 256-entry IDT, and separate IST stacks for double fault, NMI, and machine check; fatal diagnostics retain vector, error code, RIP, CS, RFLAGS, and CR2.
 12. Optional COM1 16550 UART diagnostics configure 115200 8N1, keep UART interrupts disabled, and bound transmit polling so an absent or wedged UART cannot block boot indefinitely.
 13. Kernel startup emits a serial marker after descriptor initialization; fatal exception dispatch emits a generic fatal-exception message when COM1 is available.
+14. Kernel startup calls `cpu_detect` and stores its 64-byte CPU_INFO record; the module checks the maximum CPUID leaf before querying optional leaves and does not enable optional CPU state.
 
 ### Known limitations and follow-up work
 
-- The project NASM source has not yet been assembled or linked in this environment because NASM is not installed. The package-manager installation attempt timed out, and outbound DNS is unavailable from this workspace.
+- The project NASM source has not yet been assembled or linked in this environment because NASM is not installed. A package-index refresh was attempted; it failed because DNS resolution for the configured Debian mirrors is unavailable from this workspace.
 - Linker-script and EFI PE-link flag smoke tests passed using tiny temporary GNU/COFF assembly stubs; these do not validate the NASM source or the bootloader behavior.
 - QEMU is not installed, so virtual boot testing is not currently available.
 - The bootloader uses a provisional flat kernel image format and a 4 MiB maximum image size.
@@ -36,13 +41,15 @@
 - The COM1 serial code probes only for an unmapped-port read of `0xFF`; legacy UART hardware with unusual port behavior may not be detected correctly. Serial output is diagnostic only and is not a persistent log.
 - The memory-map buffer and bootloader allocations need review under real UEFI firmware.
 - ACPI discovery only passes the RSDP pointer; it does not parse ACPI tables yet.
+- The CPU capability record is discovery data, not an enablement policy. AVX/AVX2 must not be used until OSXSAVE/XCR0 state is deliberately configured and validated. The OSXSAVE bit reported by CPUID is state-dependent. The logical-processor count is a CPUID topology hint, not an enumeration of online processors.
 - Physical hardware testing is required before using this on the target PC.
 
 ## Validation performed in this workspace
 
-- `python3 tools/check_source.py` — passed (including structural checks for bounded optional serial output).
+- `python3 tools/check_source.py` — passed (including structural checks for bounded optional serial output and integrated CPU capability discovery).
 - `bash -n build.sh` — passed.
 - `python3 -m py_compile tools/check_source.py tools/verify_artifacts.py` — passed.
+- `bash -n build.sh tools/run_qemu.sh` — passed.
 - Kernel linker-script smoke test with a temporary non-project object, including the new BSS footprint field — passed.
 - UEFI PE linker-flag smoke test with a temporary COFF stub, confirming AMD64 PE32+ and EFI Application subsystem — passed.
 - Artifact-verifier logic is included in the build pipeline; it can only validate the actual image after NASM is available.

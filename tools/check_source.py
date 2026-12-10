@@ -9,6 +9,8 @@ BOOT = (ROOT / "boot/uefi/bootloader.asm").read_text()
 KERNEL = (ROOT / "kernel/entry.asm").read_text()
 ARCH = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text()
 SERIAL = (ROOT / "kernel/arch/x86_64/serial.asm").read_text()
+CPUID = (ROOT / "kernel/cpu/cpuid.asm").read_text()
+CPU_INFO = (ROOT / "include/cpu_info.inc").read_text()
 BUILD = (ROOT / "build.sh").read_text()
 
 
@@ -153,7 +155,39 @@ if "call arch_serial_init" not in KERNEL or "call arch_serial_write" not in KERN
 if "extern arch_serial_write" not in ARCH or "call arch_serial_write" not in ARCH:
     raise AssertionError("Fatal exception path does not emit optional serial diagnostics")
 
+# CPU discovery is integrated into startup but must remain read-only. Every
+# optional CPUID leaf is guarded by its reported maximum leaf.
+if "%include \"include/cpu_info.inc\"" not in KERNEL:
+    raise AssertionError("Kernel does not include the CPU information record layout")
+if "extern cpu_detect" not in KERNEL or "call cpu_detect" not in KERNEL:
+    raise AssertionError("Kernel startup does not call CPU capability discovery")
+if "cpu_info_record:" not in KERNEL or "resb CPU_INFO_size" not in KERNEL:
+    raise AssertionError("Kernel does not reserve a CPU_INFO record")
+if "kernel/cpu/cpuid.asm" not in BUILD or "kernel-cpuid.o" not in BUILD:
+    raise AssertionError("CPU discovery module is not included in the kernel build")
+if "%if CPU_INFO_size != 64" not in CPU_INFO:
+    raise AssertionError("CPU_INFO binary layout is not compile-time constrained")
+for token in ("CPU_INFO.vendor", "CPU_INFO.max_basic_leaf", "CPU_INFO.max_extended_leaf",
+              "CPU_INFO.leaf1_ecx", "CPU_INFO.leaf1_edx", "CPU_INFO.leaf7_ebx",
+              "CPU_INFO.ext1_edx", "CPU_INFO.ext7_edx", "CPU_INFO.features"):
+    if token not in CPUID:
+        raise AssertionError(f"CPU discovery does not populate {token}")
+for token in ("cmp  dword [r8 + CPU_INFO.max_basic_leaf], 1",
+              "cmp  dword [r8 + CPU_INFO.max_basic_leaf], 7",
+              "cmp  eax, 0x80000001",
+              "cmp  dword [r8 + CPU_INFO.max_extended_leaf], 0x80000007",
+              "cmp  dword [r8 + CPU_INFO.max_extended_leaf], 0x80000008"):
+    if token not in CPUID:
+        raise AssertionError(f"CPUID leaf is not guarded by a maximum-leaf check: {token}")
+cpuid_code = "\n".join(line.split(";", 1)[0] for line in CPUID.splitlines())
+for forbidden in (r"\bxgetbv\b", r"\bwrmsr\b", r"\bmov\s+cr[0-4]\b"):
+    if re.search(forbidden, cpuid_code, re.IGNORECASE):
+        raise AssertionError(f"CPU discovery performs forbidden CPU-state modification: {forbidden}")
+if "push rbx" not in CPUID or "pop  rbx" not in CPUID or "rep  stosq" not in CPUID:
+    raise AssertionError("CPU discovery does not preserve RBX or initialize its output record")
+
 print("Source structure checks passed.")
 print(f"Boot information protocol: version {macro('BOOTINFO_VERSION')}, {size} bytes")
 print("Serial diagnostics: optional COM1, bounded polling.")
+print("CPU discovery: guarded CPUID leaves, read-only capability capture.")
 print("Note: these checks do not assemble, link, emulate, or validate firmware behavior.")

@@ -43,7 +43,7 @@ directory as a virtual FAT drive. It does not access physical disks.
 
 ## Boot protocol
 
-The boot information block is defined in `boot/uefi/bootinfo.inc`. Its magic value, version, size, and field offsets are shared by the bootloader and kernel. The kernel totals UEFI conventional-memory descriptors for an initial RAM-capacity measurement. The kernel entry convention is `RDI = boot information pointer`. The current exception-frame layout is documented in `docs/X86_64_EXCEPTION_HANDLING.md`.
+The boot information block is defined in `boot/uefi/bootinfo.inc`. Its magic value, version, size, and field offsets are shared by the bootloader and kernel. The kernel totals UEFI conventional-memory descriptors for an initial RAM-capacity measurement. The kernel entry convention is `RDI = boot information pointer`. The current exception-frame layout is documented in `docs/X86_64_EXCEPTION_HANDLING.md`. The CPU capability record and interpretation limits are documented in `docs/CPU_CAPABILITY_DISCOVERY.md`.
 
 The `KERNEL.BIN` format is a temporary flat, position-independent bootstrap image. It begins with a 32-byte versioned header containing a magic value, entry offset, and complete in-memory size including BSS; the loader validates these fields before transferring control. Both the file and its runtime footprint must fit within the 4 MiB allocation. The long-term executable format and relocation model remain open engineering decisions.
 

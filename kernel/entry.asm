@@ -9,6 +9,7 @@ bits 64
 default rel
 
 %include "bootinfo.inc"
+%include "include/cpu_info.inc"
 
 global kernel_entry
 extern __bss_start
@@ -17,6 +18,7 @@ extern __kernel_memory_size
 extern arch_init_descriptors
 extern arch_serial_init
 extern arch_serial_write
+extern cpu_detect
 
 section .kernel_header progbits alloc noexec nowrite align=8
     dq KERNEL_IMAGE_MAGIC
@@ -51,6 +53,16 @@ kernel_entry:
     ; absent without affecting the normal boot path.
     call arch_serial_init
     lea rdi, [rel serial_kernel_start]
+    call arch_serial_write
+
+    ; Read the architectural CPU capability leaves into a private kernel
+    ; record. This is discovery only: no control registers are changed and no
+    ; optional instruction set is enabled or executed by this routine.
+    lea rdi, [rel cpu_info_record]
+    call cpu_detect
+    test eax, eax
+    jnz kernel_halt
+    lea rdi, [rel serial_cpu_discovery]
     call arch_serial_write
 
     ; Refuse to use an unknown boot protocol version or malformed block.
@@ -383,6 +395,8 @@ status_text:
     db 'KERNEL ONLINE', 0
 serial_kernel_start:
     db 'Project Assembly: kernel entry reached', 13, 10, 0
+serial_cpu_discovery:
+    db 'Project Assembly: CPU capability discovery complete', 13, 10, 0
 
 ; 8 rows per uppercase ASCII letter A-Z. Bit 7 is the leftmost pixel.
 font8x8:
@@ -414,6 +428,9 @@ font8x8:
     db 0x7E,0x02,0x04,0x18,0x20,0x40,0x7E,0x00 ; Z
 
 section .bss nobits alloc noexec write align=16
+align 16
+cpu_info_record:
+    resb CPU_INFO_size
 align 16
 kernel_stack_bottom:
     resb 16384

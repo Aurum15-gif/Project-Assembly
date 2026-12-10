@@ -33,7 +33,7 @@ lld-link /nologo /subsystem:efi_application /entry:efi_main \
     /out:"$ESP/EFI/BOOT/BOOTX64.EFI" "$BUILD/obj/bootloader.obj"
 
 printf '[3/4] Assembling kernel...\n'
-nasm -f elf64 -I "$ROOT/boot/uefi/" \
+nasm -f elf64 -I "$ROOT/" -I "$ROOT/boot/uefi/" \
     "$ROOT/kernel/entry.asm" \
     -o "$BUILD/obj/kernel-entry.o"
 nasm -f elf64 \
@@ -42,12 +42,15 @@ nasm -f elf64 \
 nasm -f elf64 \
     "$ROOT/kernel/arch/x86_64/serial.asm" \
     -o "$BUILD/obj/kernel-serial.o"
+nasm -f elf64 -I "$ROOT/" \
+    "$ROOT/kernel/cpu/cpuid.asm" \
+    -o "$BUILD/obj/kernel-cpuid.o"
 
 printf '[4/4] Linking flat kernel image...\n'
 ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary \
     -Map "$BUILD/kernel.map" \
     -o "$ESP/EFI/PROJECT/KERNEL.BIN" \
-    "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o" "$BUILD/obj/kernel-serial.o"
+    "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o" "$BUILD/obj/kernel-serial.o" "$BUILD/obj/kernel-cpuid.o"
 
 KERNEL_BYTES="$(wc -c < "$ESP/EFI/PROJECT/KERNEL.BIN")"
 if (( KERNEL_BYTES == 0 || KERNEL_BYTES >= 4 * 1024 * 1024 )); then
