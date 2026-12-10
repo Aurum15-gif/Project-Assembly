@@ -49,6 +49,9 @@ nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/firmware/acpi.asm" \
     -o "$BUILD/obj/kernel-acpi.o"
 nasm -f elf64 -I "$ROOT/" \
+    "$ROOT/kernel/firmware/fadt.asm" \
+    -o "$BUILD/obj/kernel-fadt.o"
+nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/bus/pci.asm" \
     -o "$BUILD/obj/kernel-pci.o"
 nasm -f elf64 -I "$ROOT/" \
@@ -60,8 +63,8 @@ ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary \
     -Map "$BUILD/kernel.map" \
     -o "$ESP/EFI/PROJECT/KERNEL.BIN" \
     "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o" "$BUILD/obj/kernel-serial.o" \
-    "$BUILD/obj/kernel-cpuid.o" "$BUILD/obj/kernel-acpi.o" "$BUILD/obj/kernel-pci.o" \
-    "$BUILD/obj/kernel-madt.o"
+    "$BUILD/obj/kernel-cpuid.o" "$BUILD/obj/kernel-acpi.o" "$BUILD/obj/kernel-fadt.o" \
+    "$BUILD/obj/kernel-pci.o" "$BUILD/obj/kernel-madt.o"
 
 KERNEL_BYTES="$(wc -c < "$ESP/EFI/PROJECT/KERNEL.BIN")"
 if (( KERNEL_BYTES == 0 || KERNEL_BYTES >= 4 * 1024 * 1024 )); then

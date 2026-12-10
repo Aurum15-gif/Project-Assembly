@@ -1,0 +1,197 @@
+; Project Assembly - bounded, read-only FADT metadata parser.
+;
+; Extracts selected legacy fixed-register metadata and the extended PM timer
+; Generic Address Structure. It validates the complete FADT checksum and, when
+; present, validates the referenced DSDT SDT signature/length/checksum. The
+; FACS pointer is retained as an opaque physical address: FACS is not an SDT.
+;
+; ABI: fadt_parse(RDI=FADT physical address, RSI=FADT_INFO*).
+; EAX=0 on success, EAX=1 on invalid FADT. No hardware I/O or writes occur.
+
+BITS 64
+DEFAULT REL
+
+%include "include/fadt_info.inc"
+
+GLOBAL fadt_parse
+
+SECTION .text
+
+fadt_parse:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    mov r12, rdi                    ; FADT base
+    mov r13, rsi                    ; output record
+    test r13, r13
+    jz .invalid
+
+    ; The output is always deterministic, including on parse failure.
+    mov rdi, r13
+    xor eax, eax
+    mov ecx, FADT_INFO_size / 8
+    cld
+    rep stosq
+
+    test r12, r12
+    jz .invalid
+    cmp dword [r12], 0x50434146     ; "FACP"
+    jne .invalid
+
+    ; FADT fields through Flags (offset 112, width 4) are required.
+    mov r14d, [r12 + 4]
+    cmp r14d, 116
+    jb .invalid
+    cmp r14d, 0x00100000
+    ja .invalid
+    mov rax, r12
+    add rax, r14
+    jc .invalid                    ; reject table-end pointer overflow
+
+    ; Verify checksum before consuming any table fields.
+    mov rdi, r12
+    mov ecx, r14d
+    call fadt_checksum
+    test al, al
+    jnz .invalid
+
+    mov al, [r12 + 8]               ; FADT revision
+    mov [r13 + FADT_INFO.revision], al
+    mov eax, [r12 + 112]            ; FADT capability flags
+    mov [r13 + FADT_INFO.fadt_flags], eax
+    test eax, (1 << 20)             ; HW_REDUCED_ACPI
+    jz .not_hw_reduced
+    bts dword [r13 + FADT_INFO.flags], FADT_FLAG_HW_REDUCED
+.not_hw_reduced:
+
+    ; Legacy fixed hardware metadata. These values are only recorded; no I/O
+    ; port is accessed and HW-reduced systems must not use these blocks.
+    mov ax, [r12 + 46]              ; SCI interrupt
+    mov [r13 + FADT_INFO.sci_interrupt], ax
+    mov eax, [r12 + 56]             ; PM1a event block
+    mov [r13 + FADT_INFO.pm1a_event_block], eax
+    mov eax, [r12 + 60]             ; PM1b event block
+    mov [r13 + FADT_INFO.pm1b_event_block], eax
+    mov eax, [r12 + 64]             ; PM1a control block
+    mov [r13 + FADT_INFO.pm1a_control_block], eax
+    mov eax, [r12 + 68]             ; PM1b control block
+    mov [r13 + FADT_INFO.pm1b_control_block], eax
+    mov eax, [r12 + 76]             ; legacy PM timer block
+    mov [r13 + FADT_INFO.pm_timer_block], eax
+    mov al, [r12 + 88]              ; PM1 event block length
+    mov [r13 + FADT_INFO.pm1_event_length], al
+    mov al, [r12 + 89]              ; PM1 control block length
+    mov [r13 + FADT_INFO.pm1_control_length], al
+    mov al, [r12 + 91]              ; PM timer block length
+    mov [r13 + FADT_INFO.pm_timer_length], al
+
+    ; FACS uses a distinct format and has no SDT checksum. Keep its address
+    ; opaque; prefer the extended 64-bit field when that field is present.
+    mov eax, [r12 + 36]             ; FirmwareCtrl (legacy FACS address)
+    mov [r13 + FADT_INFO.facs_address], rax
+    cmp r14d, 140
+    jb .facs_done
+    mov rax, [r12 + 132]            ; X_FirmwareCtrl
+    test rax, rax
+    jz .facs_done
+    mov [r13 + FADT_INFO.facs_address], rax
+.facs_done:
+
+    ; The DSDT is an SDT. Prefer X_DSDT when it is present and nonzero.
+    mov eax, [r12 + 40]             ; legacy DSDT address
+    mov r15, rax
+    cmp r14d, 148
+    jb .dsdt_selected
+    mov rax, [r12 + 140]            ; X_DSDT
+    test rax, rax
+    jz .dsdt_selected
+    mov r15, rax
+.dsdt_selected:
+    mov [r13 + FADT_INFO.dsdt_address], r15
+    test r15, r15
+    jz .dsdt_done
+    mov rdi, r15
+    call fadt_validate_dsdt
+    test eax, eax
+    jz .dsdt_done
+    bts dword [r13 + FADT_INFO.flags], FADT_FLAG_DSDT_VALID
+.dsdt_done:
+
+    ; Minor FADT version was added at offset 131. X_PM_TMR_BLK is a 12-byte
+    ; Generic Address Structure at offset 208, present in tables >= 220 bytes.
+    cmp r14d, 132
+    jb .minor_done
+    mov al, [r12 + 131]
+    mov [r13 + FADT_INFO.minor_version], al
+.minor_done:
+    cmp r14d, 220
+    jb .mark_valid
+    mov al, [r12 + 208]             ; Address Space ID
+    mov [r13 + FADT_INFO.pm_timer_gas_space_id], al
+    mov al, [r12 + 209]             ; Register Bit Width
+    mov [r13 + FADT_INFO.pm_timer_gas_bit_width], al
+    mov al, [r12 + 210]             ; Register Bit Offset
+    mov [r13 + FADT_INFO.pm_timer_gas_bit_offset], al
+    mov al, [r12 + 211]             ; Access Size
+    mov [r13 + FADT_INFO.pm_timer_gas_access_size], al
+    mov rax, [r12 + 212]            ; 64-bit register address
+    mov [r13 + FADT_INFO.pm_timer_gas_address], rax
+    test rax, rax
+    jz .mark_valid
+    bts dword [r13 + FADT_INFO.flags], FADT_FLAG_PM_TIMER_GAS
+
+.mark_valid:
+    bts dword [r13 + FADT_INFO.flags], FADT_FLAG_VALID
+    xor eax, eax
+    jmp .return
+
+.invalid:
+    mov eax, 1
+.return:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; fadt_validate_dsdt(RDI=DSDT physical pointer) -> EAX=1 if valid SDT.
+fadt_validate_dsdt:
+    test rdi, rdi
+    jz .invalid
+    cmp dword [rdi], 0x54445344     ; "DSDT"
+    jne .invalid
+    mov ecx, [rdi + 4]
+    cmp ecx, 36
+    jb .invalid
+    cmp ecx, 0x00100000
+    ja .invalid
+    mov rax, rdi
+    add rax, rcx
+    jc .invalid
+    xor r8d, r8d
+.sum_loop:
+    add r8b, [rdi]
+    inc rdi
+    dec ecx
+    jnz .sum_loop
+    test r8b, r8b
+    jnz .invalid
+    mov eax, 1
+    ret
+.invalid:
+    xor eax, eax
+    ret
+
+; fadt_checksum(RDI=table bytes, ECX=byte count) -> AL=sum modulo 256.
+fadt_checksum:
+    xor eax, eax
+.sum:
+    add al, [rdi]
+    inc rdi
+    dec ecx
+    jnz .sum
+    ret

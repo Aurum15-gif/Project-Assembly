@@ -11,6 +11,7 @@ default rel
 %include "bootinfo.inc"
 %include "include/cpu_info.inc"
 %include "include/acpi_info.inc"
+%include "include/fadt_info.inc"
 %include "include/pci_info.inc"
 %include "include/madt_info.inc"
 
@@ -23,6 +24,7 @@ extern arch_serial_init
 extern arch_serial_write
 extern cpu_detect
 extern acpi_discover
+extern fadt_parse
 extern pci_enumerate
 extern madt_parse
 
@@ -95,6 +97,27 @@ kernel_entry:
     lea rdi, [rel serial_acpi_discovery]
     call arch_serial_write
 .acpi_unavailable:
+
+    ; Parse selected FADT power-management metadata. This validates the table
+    ; and referenced DSDT but does not touch PM registers or execute AML.
+    mov rdi, [rel acpi_info_record + ACPI_INFO.fadt_address]
+    test rdi, rdi
+    jz .fadt_unavailable
+    lea rsi, [rel fadt_info_record]
+    call fadt_parse
+    test eax, eax
+    jnz .fadt_invalid
+    lea rdi, [rel serial_fadt_discovery]
+    call arch_serial_write
+    jmp .fadt_done
+.fadt_invalid:
+    lea rdi, [rel serial_fadt_invalid]
+    call arch_serial_write
+    jmp .fadt_done
+.fadt_unavailable:
+    lea rdi, [rel serial_fadt_unavailable]
+    call arch_serial_write
+.fadt_done:
 
     ; Parse the validated MADT into a bounded CPU / I/O APIC / IRQ-override
     ; inventory. This is discovery only; interrupt controllers remain disabled.
@@ -454,6 +477,12 @@ serial_madt_invalid:
     db 'Project Assembly: MADT parse failed validation', 13, 10, 0
 serial_madt_unavailable:
     db 'Project Assembly: MADT not present', 13, 10, 0
+serial_fadt_discovery:
+    db 'Project Assembly: FADT metadata parsed', 13, 10, 0
+serial_fadt_invalid:
+    db 'Project Assembly: FADT parse failed validation', 13, 10, 0
+serial_fadt_unavailable:
+    db 'Project Assembly: FADT not present', 13, 10, 0
 
 ; 8 rows per uppercase ASCII letter A-Z. Bit 7 is the leftmost pixel.
 font8x8:
@@ -491,6 +520,9 @@ cpu_info_record:
 align 16
 acpi_info_record:
     resb ACPI_INFO_size
+align 16
+fadt_info_record:
+    resb FADT_INFO_size
 align 16
 pci_info_record:
     resb PCI_INFO_size

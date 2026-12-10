@@ -12,9 +12,11 @@ SERIAL = (ROOT / "kernel/arch/x86_64/serial.asm").read_text()
 CPUID = (ROOT / "kernel/cpu/cpuid.asm").read_text()
 CPU_INFO = (ROOT / "include/cpu_info.inc").read_text()
 ACPI_INFO = (ROOT / "include/acpi_info.inc").read_text()
+FADT_INFO = (ROOT / "include/fadt_info.inc").read_text()
 PCI_INFO = (ROOT / "include/pci_info.inc").read_text()
 MADT_INFO = (ROOT / "include/madt_info.inc").read_text()
 ACPI = (ROOT / "kernel/firmware/acpi.asm").read_text()
+FADT = (ROOT / "kernel/firmware/fadt.asm").read_text()
 PCI = (ROOT / "kernel/bus/pci.asm").read_text()
 MADT = (ROOT / "kernel/firmware/madt.asm").read_text()
 BUILD = (ROOT / "build.sh").read_text()
@@ -233,6 +235,43 @@ if "kernel/bus/pci.asm" not in BUILD or "kernel-pci.o" not in BUILD:
     raise AssertionError("PCI inventory module is not included in the build")
 if "acpi_info_record:" not in KERNEL or "resb ACPI_INFO_size" not in KERNEL:
     raise AssertionError("ACPI discovery record is not reserved in kernel BSS")
+
+# FADT extraction is a bounded, read-only parser. It must validate the full
+# table checksum and DSDT SDT before marking those records valid.
+if "%include \"include/fadt_info.inc\"" not in KERNEL:
+    raise AssertionError("Kernel does not include the FADT_INFO record layout")
+if "extern fadt_parse" not in KERNEL or "call fadt_parse" not in KERNEL:
+    raise AssertionError("FADT parsing is not integrated into kernel startup")
+if "FADT_INFO_size != 72" not in FADT_INFO:
+    raise AssertionError("FADT_INFO layout is not compile-time constrained")
+field_sizes = {"b": 1, "w": 2, "d": 4, "q": 8}
+fadt_layout = {}
+fadt_offset = 0
+for field, width in re.findall(r"^\s+\.(\w+):\s+res([bwdq]) 1$", FADT_INFO, re.M):
+    fadt_layout[field] = fadt_offset
+    fadt_offset += field_sizes[width]
+expected_fadt_layout = {
+    "flags": 0, "fadt_flags": 4, "revision": 8, "sci_interrupt": 14,
+    "pm1a_event_block": 16, "pm_timer_block": 32,
+    "dsdt_address": 40, "facs_address": 48,
+    "pm_timer_gas_space_id": 56, "pm_timer_gas_address": 64,
+}
+if fadt_offset != 72 or any(fadt_layout.get(k) != v for k, v in expected_fadt_layout.items()):
+    raise AssertionError(f"Unexpected FADT_INFO binary layout: size={fadt_offset}, fields={fadt_layout}")
+for token in ("0x50434146", "cmp r14d, 116", "cmp r14d, 0x00100000",
+              "fadt_checksum", "fadt_validate_dsdt", "0x54445344",
+              "FADT_FLAG_HW_REDUCED", "FADT_FLAG_DSDT_VALID",
+              "FADT_FLAG_PM_TIMER_GAS", "[r12 + 112]", "[r12 + 208]",
+              "[r12 + 212]", "[r12 + 140]", "[r12 + 132]"):
+    if token not in FADT:
+        raise AssertionError(f"FADT parser is missing validation or metadata extraction: {token}")
+for forbidden in ("out dx", "out dx,", "wrmsr", "in al,", "in eax,"):
+    if forbidden in FADT.lower():
+        raise AssertionError(f"FADT metadata parser unexpectedly accesses hardware: {forbidden}")
+if "kernel/firmware/fadt.asm" not in BUILD or "kernel-fadt.o" not in BUILD:
+    raise AssertionError("FADT parser is not included in the build")
+if "fadt_info_record:" not in KERNEL or "resb FADT_INFO_size" not in KERNEL:
+    raise AssertionError("FADT summary record is not reserved in kernel BSS")
 if "pci_info_record:" not in KERNEL or "resb PCI_INFO_size" not in KERNEL:
     raise AssertionError("PCI inventory record is not reserved in kernel BSS")
 
@@ -294,6 +333,7 @@ print(f"Boot information protocol: version {macro('BOOTINFO_VERSION')}, {size} b
 print("Serial diagnostics: optional COM1, bounded polling.")
 print("CPU discovery: guarded CPUID leaves, read-only capability capture.")
 print("ACPI discovery: bounded RSDP/RSDT/XSDT validation and key table pointers.")
+print("FADT discovery: checksum-validated power metadata and DSDT pointer validation; read-only.")
 print("PCI discovery: read-only mechanism #1 inventory, 128-function cap.")
 print("MADT discovery: bounded CPU / I/O APIC / interrupt-override / NMI inventory.")
 print("Note: these checks do not assemble, link, emulate, or validate firmware behavior.")

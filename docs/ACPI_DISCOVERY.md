@@ -18,13 +18,17 @@ boot information block. The parser validates:
 Valid root entries are scanned for `APIC` (MADT), `MCFG`, `HPET`, and `FACP`
 (FADT). A bounded summary is stored in `ACPI_INFO` in kernel BSS. When a MADT
 is found, the separate parser described in `docs/MADT_TOPOLOGY.md` extracts a
-bounded CPU / I/O APIC / interrupt-override / NMI inventory.
+bounded CPU / I/O APIC / interrupt-override / NMI inventory. When an FADT is
+found, `fadt_parse` extracts the metadata documented in
+`docs/FADT_METADATA.md` and validates its referenced DSDT table.
 
 ## Deliberate limits
 
 This is table discovery, not full ACPI support. It does not interpret AML,
-initialize APIC interrupt controllers, inspect FADT reset/PM timer fields,
-map MCFG ECAM apertures, initialize HPET, or invoke ACPI methods. A firmware
+initialize APIC interrupt controllers, program FADT-described registers, map
+MCFG ECAM apertures, initialize HPET, or invoke ACPI methods. The FADT parser
+records selected PM metadata and validates the DSDT SDT envelope, but it does
+not validate or execute DSDT AML bytecode. A firmware
 pointer can still fault if it is not mapped or points to inaccessible memory;
 checksums are integrity checks, not proof that an address is mapped or safe.
 
@@ -47,3 +51,9 @@ internal kernel ABI, not a userspace API.
 - Boot under OVMF and compare discovered tables against firmware tables.
 - Test on the target motherboard and validate every table address against the
   UEFI memory map before relying on it for interrupt or timer setup.
+
+## FADT metadata
+
+The FADT metadata parser, its read-only scope, its 72-byte output record, and
+its validation status are documented in `docs/FADT_METADATA.md`. It is not an
+ACPI power-management implementation.

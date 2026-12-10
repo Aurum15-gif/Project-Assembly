@@ -1,6 +1,6 @@
 # Implementation Status
 
-## Current milestone — extended MADT topology discovery integrated
+## Current milestone — read-only FADT metadata discovery integrated
 
 Source additions for this milestone:
 
@@ -19,6 +19,9 @@ Source additions for this milestone:
 7. Bounded MADT parsing for xAPIC/x2APIC processors, I/O APICs,
    interrupt-source overrides, NMI records, and the optional Local APIC address
    override.
+8. Bounded FADT metadata parsing with whole-table checksum validation,
+   HW-reduced flag capture, legacy PM block metadata, extended PM-timer GAS,
+   FACS address retention, and DSDT signature/length/checksum validation.
 
 ## Current source milestone history
 
@@ -30,12 +33,14 @@ Source additions for this milestone:
 - Milestone 6: ACPI table discovery and read-only PCI inventory.
 - Milestone 7: MADT processor and interrupt-controller topology inventory.
 - Milestone 8: MADT NMI-source and processor-local NMI inventory.
+- Milestone 9: FADT metadata discovery and DSDT SDT-envelope validation.
 
 ## Validation performed in this workspace
 
-- `python3 tools/check_source.py` — passed.
-- `make check` — passed after Milestone 8 integration (source checks, Python
-  bytecode compilation, and shell syntax checks).
+- `python3 tools/check_source.py` — passed for Milestone 9.
+- `make check` — passed for Milestone 9 (source checks, Python bytecode
+  compilation, and shell syntax checks).
+- `git diff --check` — passed for Milestone 9.
 - `git diff --check` — passed.
 - The checks are source-structure checks only. They do not assemble or execute
   NASM source.
@@ -57,10 +62,11 @@ Source additions for this milestone:
   assumes the relevant UEFI physical addresses remain directly accessible.
   ACPI pointers must be checked against the memory map and mapped explicitly
   before the kernel introduces its own page tables.
-- ACPI support is limited to root-table discovery and checksum validation plus
-  bounded MADT record extraction. It does not interpret AML, initialize HPET or
-  APIC hardware, or map PCIe ECAM apertures. Only the MADT record types listed in
-  `docs/MADT_TOPOLOGY.md` are decoded; unknown records are skipped.
+- ACPI support includes root-table discovery, bounded MADT topology extraction,
+  and selected read-only FADT metadata parsing. It does not interpret AML,
+  initialize HPET or APIC hardware, program ACPI power registers, or map PCIe
+  ECAM apertures. Only the MADT record types listed in `docs/MADT_TOPOLOGY.md`
+  are decoded; unknown records are skipped.
 - PCI support is an inventory scan using legacy configuration mechanism #1.
   It does not use MCFG/ECAM, configure bridges, assign resources, map BARs,
   enable bus mastering, route interrupts, or initialize devices.
@@ -96,3 +102,27 @@ Source additions for this milestone:
 
 This milestone does not map or initialize APIC hardware, configure interrupt
 routing or NMI delivery, start additional processors, or enable interrupts.
+
+
+## Milestone 9 — read-only FADT metadata parser
+
+**Source integrated:** yes
+**Source checks:** pending
+**Assembled:** not yet
+**Boot-tested in a VM:** not yet
+**Tested on target hardware:** not yet
+
+### Implemented in source
+
+1. FADT signature, minimum/maximum length, pointer-end overflow, and complete
+   checksum validation.
+2. Capture of FADT revision, minor version, raw flags, `HW_REDUCED_ACPI`, SCI
+   interrupt, and selected legacy PM register block addresses and lengths.
+3. Capture of the extended PM-timer Generic Address Structure when present.
+4. Selection of nonzero extended DSDT/FACS pointers ahead of legacy pointers.
+5. Independent DSDT signature, length, pointer-end, and checksum validation.
+6. Kernel startup integration, a fixed 72-byte output record, build integration,
+   and dedicated documentation.
+
+This milestone does not access ACPI hardware registers, use FACS, interpret AML,
+initialize power-management hardware, or enter sleep/reboot/shutdown states.
