@@ -26,6 +26,7 @@ PAGE_ACCESS = (ROOT / "kernel/mm/page_access.asm").read_text()
 PAGING_INFO = (ROOT / "include/paging.inc").read_text()
 PAGING = (ROOT / "kernel/mm/paging.asm").read_text()
 PAGING_COMMIT = (ROOT / "kernel/mm/paging_commit.asm").read_text()
+PAGING_FULL_COMMIT = (ROOT / "kernel/mm/paging_commit_full.asm").read_text()
 PCI = (ROOT / "kernel/bus/pci.asm").read_text()
 MADT = (ROOT / "kernel/firmware/madt.asm").read_text()
 AML = (ROOT / "kernel/firmware/aml.asm").read_text()
@@ -637,6 +638,9 @@ paging_structs = {
                                "owner_id": 84, "plan_flags": 88,
                                "reserved": 92, "root_physical": 96,
                                "cr3_raw": 104}),
+    "PAGING_TABLE_ALLOC_CONTEXT": (40, {"allocate_page": 0, "allocate_cookie": 8,
+                                         "release_page": 16, "release_cookie": 24,
+                                         "flags": 32, "reserved": 36}),
 }
 for struct_name, (expected_size, expected_fields) in paging_structs.items():
     match = re.search(rf"struc {struct_name}\n(.*?)endstruc", PAGING_INFO, re.S)
@@ -1007,3 +1011,40 @@ print("Physical memory: bounded typed inventory, boot reservations, and fail-clo
 
 print("UEFI memory map: bounded ACPI Reclaim/NVS range validation before SDT access.")
 print("Note: these checks do not assemble, link, emulate, or validate firmware behavior.")
+
+
+# Full page-table commit is opt-in and constructs only missing 4-KiB table
+# levels beneath an exclusive inactive root. It allocates/zeros first, then
+# publishes all links with no callback or failure path after the first store.
+for token in (
+    "GLOBAL paging_commit_map_4k_full", "PAGING_TABLE_ALLOC_CONTEXT_VALID",
+    "PAGING_TABLE_ALLOC_CONTEXT.allocate_page", "PAGING_TABLE_ALLOC_CONTEXT.release_page",
+    "PAGING_ERROR_COMMIT_ALLOC", "PAGING_ERROR_COMMIT_ROLLBACK",
+    "PAGING_ERROR_COMMIT_TABLE", "paging_full_verify_writable_alias",
+    "paging_full_check_active_snapshot", "call paging_plan_map_4k",
+    "call paging_walk_virtual", "rep stosq",
+    "FULL_LOCAL_TABLE_COUNT", "FULL_LOCAL_PHYS_ARRAY", "FULL_LOCAL_ALIAS_ARRAY",
+    "FULL_LOCAL_ROLLBACK_FAIL", "call rax", "lock cmpxchg", "mfence",
+    "FULL_LOCAL_START_INDEX", "mov [r8 + rdx * 8], rax",
+    "PAGING_PLAN_FLAG_COMMITTED", "PAGING_ERROR_COMMIT_ACTIVE_ROOT",
+):
+    if token not in PAGING_FULL_COMMIT:
+        raise AssertionError(f"Full paging commit backend is missing: {token}")
+full_commit_code = "\n".join(line.split(";", 1)[0] for line in PAGING_FULL_COMMIT.splitlines())
+for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b"):
+    if re.search(forbidden, full_commit_code, re.IGNORECASE):
+        raise AssertionError(f"Full inactive-root commit changes machine/TLB state: {forbidden}")
+publish_start = PAGING_FULL_COMMIT.index(".full_publish_links:")
+publish_end = PAGING_FULL_COMMIT.index(".full_active_root:")
+publish_code = PAGING_FULL_COMMIT[publish_start:publish_end]
+if re.search(r"\bcall\b", "\n".join(line.split(";", 1)[0] for line in publish_code), re.IGNORECASE):
+    raise AssertionError("Full commit must not call callbacks after the first table-link store")
+if "kernel/mm/paging_commit_full.asm" not in BUILD or "kernel-paging-commit-full.o" not in BUILD:
+    raise AssertionError("Full paging commit module is not included in the kernel build")
+if "kernel-paging-commit-full.o" not in (ROOT / "build.sh").read_text():
+    raise AssertionError("Full paging commit object is not linked into the kernel")
+if "call paging_commit_map_4k_full" in KERNEL:
+    raise AssertionError("Full inactive-root page-table commit must remain opt-in, not run at startup")
+if "tools/test_paging_full_commit.py" not in makefile or "tools/test_paging_full_commit.py" not in makefile.split("py_compile", 1)[1]:
+    raise AssertionError("Full paging commit reference tests are missing from make check/py_compile")
+print("Paging full commit: allocate/zero/verify first; transactional top-down publication into exclusive inactive roots; rollback before publication; no CR3/TLB operation.")

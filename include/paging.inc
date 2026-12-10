@@ -93,6 +93,9 @@ endstruc
 %define PAGING_ERROR_COMMIT_ALIAS   20
 %define PAGING_ERROR_COMMIT_UNSUPPORTED 21
 %define PAGING_ERROR_COMMIT_CONTEXT 22
+%define PAGING_ERROR_COMMIT_ALLOC 23
+%define PAGING_ERROR_COMMIT_ROLLBACK 24
+%define PAGING_ERROR_COMMIT_TABLE 25
 
 %define PAGING_COMMIT_CONTEXT_VALID (1 << 0)
 
@@ -152,4 +155,23 @@ endstruc
 
 %if PAGING_COMMIT_CONTEXT_size != 72
     %error "PAGING_COMMIT_CONTEXT must remain exactly 72 bytes"
+%endif
+
+
+; Optional allocator callbacks for constructing missing intermediate tables.
+; The allocation callback claims exactly one fresh page as PAGE_OWNER_PAGE_TABLE
+; and returns EAX=1, RDX=physical page base. EAX=0 means no allocation occurred.
+; The release callback returns EAX=1 only after releasing that exact page/owner.
+%define PAGING_TABLE_ALLOC_CONTEXT_VALID (1 << 0)
+struc PAGING_TABLE_ALLOC_CONTEXT
+    .allocate_page:       resq 1 ; RDI=owner ID, RSI=cookie -> EAX=1, RDX=PA
+    .allocate_cookie:     resq 1
+    .release_page:        resq 1 ; RDI=PA, RSI=owner ID, RDX=cookie -> EAX=1
+    .release_cookie:      resq 1
+    .flags:               resd 1
+    .reserved:            resd 1
+endstruc
+
+%if PAGING_TABLE_ALLOC_CONTEXT_size != 40
+    %error "PAGING_TABLE_ALLOC_CONTEXT must remain exactly 40 bytes"
 %endif

@@ -14,7 +14,10 @@
 ;                         RDX=cookie) -> EAX exactly 1 on success.
 ;     It must prove the page is PAGE_OWNER_PAGE_TABLE, ordinary WB RAM under
 ;     platform policy, and exclusive to the requested inactive page-table
-;     tree (not reachable as a page table from any active/other root).
+;     tree (not reachable as a page table from any active/other root). For the
+;     root it must additionally prove this address space has never been loaded
+;     into CR3, or that its next activation is guaranteed to flush every PCID
+;     translation associated with it. Merely being inactive now is insufficient.
 ;   writable_alias_resolver(RDI=table page physical, RSI=cookie) -> RAX alias.
 ;     It must return a stable, canonical, aligned, supervisor-writable alias
 ;     in the *currently active* address space, with normal WB cache policy.

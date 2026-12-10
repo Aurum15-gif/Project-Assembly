@@ -61,6 +61,9 @@ nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/mm/paging_commit.asm" \
     -o "$BUILD/obj/kernel-paging-commit.o"
 nasm -f elf64 -I "$ROOT/" \
+    "$ROOT/kernel/mm/paging_commit_full.asm" \
+    -o "$BUILD/obj/kernel-paging-commit-full.o"
+nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/firmware/acpi.asm" \
     -o "$BUILD/obj/kernel-acpi.o"
 nasm -f elf64 -I "$ROOT/" \
@@ -83,7 +86,7 @@ ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary \
     "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o" "$BUILD/obj/kernel-serial.o" \
     "$BUILD/obj/kernel-cpuid.o" "$BUILD/obj/kernel-memory-map.o" \
     "$BUILD/obj/kernel-page-allocator.o" "$BUILD/obj/kernel-page-access.o" "$BUILD/obj/kernel-paging.o" \
-    "$BUILD/obj/kernel-paging-commit.o" \
+    "$BUILD/obj/kernel-paging-commit.o" "$BUILD/obj/kernel-paging-commit-full.o" \
     "$BUILD/obj/kernel-acpi.o" "$BUILD/obj/kernel-fadt.o" \
     "$BUILD/obj/kernel-pci.o" "$BUILD/obj/kernel-madt.o" "$BUILD/obj/kernel-aml.o"
 

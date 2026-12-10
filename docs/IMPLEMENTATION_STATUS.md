@@ -671,3 +671,40 @@ this API can be used. These source checks do not assemble or execute NASM.
 This remains an extent-based metadata allocator. It does not zero pages, map
 physical memory, create page tables, or provide locking/SMP synchronization.
 The NASM routines are not assembled or executed by the Python reference tests.
+
+
+## Milestone 25 — transactional missing-table page-map commit
+
+**Source integrated:** yes
+**Python reference tests:** passed
+**Source/ABI/build-script checks:** passed (`make check`)
+**Assembled:** not yet — NASM is unavailable
+**Boot-tested in a VM:** not yet — QEMU/OVMF are unavailable
+**Tested on target hardware:** not yet
+
+### Implemented in source
+
+1. Added `PAGING_TABLE_ALLOC_CONTEXT` with explicit allocate and rollback-release
+   callbacks for one fresh `PAGE_OWNER_PAGE_TABLE` page at a time.
+2. Added `paging_commit_map_4k_full`, which supports missing intermediate-table
+   depths in both four-level and five-level page tables, up to four new tables.
+3. Every new page is owner-validated, resolved through a writable alias,
+   independently walked through the live active root, and zeroed before it is
+   linked into the inactive tree.
+4. The backend revalidates the full plan, active CR0/CR3/CR4/EFER snapshot,
+   existing and new page ownership, writable aliases, and every zero link/leaf
+   slot immediately before publication.
+5. It publishes parent links top-down and the final leaf only after all
+   failure-prone work has completed. Pre-publication failures release pages in
+   reverse order; failed release is reported as an unlinked leak.
+6. The new backend does not edit the active root, switch CR3, execute `INVLPG`,
+   or modify CR0/CR4/EFER. It remains opt-in and is not called during startup.
+7. The root ownership/lifecycle callback must prove the root has never been
+   activated, or guarantee all associated PCID translations are flushed before
+   the next activation. Inactivity alone is not enough to exclude stale TLB
+   entries.
+
+The new Python model tests cover four-/five-level construction, allocation depth,
+permission flags, zero-before-link, stale plans, owner/alias failures, reverse
+rollback, release failure/leak reporting, inactive-root/IF/lock guards, and no
+TLB operation. These tests do not execute NASM.

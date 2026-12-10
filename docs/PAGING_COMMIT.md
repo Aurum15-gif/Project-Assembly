@@ -13,10 +13,12 @@ intermediate table, huge-page demotion, a present or nonzero leaf slot, and an
 already committed plan. It does not allocate intermediate tables, replace a
 mapping, unmap a page, switch CR3, or invalidate the TLB.
 
-Because the tree must be inactive and the modified parent table must be
-exclusive to that tree, the single leaf store does not change the translations
-of the currently active address space. Loading the new root is a later
-operation and must use a deliberate CR3/PCID flush policy.
+Because the tree must be exclusive and not currently active, the store does not
+change translations in the current address space. The owner/lifecycle callback
+must also guarantee that this root has never been activated or that the next
+activation flushes every associated PCID translation; inactivity by itself does
+not prove that no stale tagged translations exist. Loading the new root is a
+later operation and must use a deliberate CR3/PCID flush policy.
 
 ## Commit context and callbacks
 
@@ -31,6 +33,9 @@ operation and must use a deliberate CR3/PCID flush policy.
   `RDX=cookie`; it must return exactly `EAX=1` only when the full page is
   `PAGE_OWNER_PAGE_TABLE`, eligible normal WB RAM, and exclusive to this
   inactive tree (not reachable as a page table from any active or other root).
+  For the root it must also prove the address space has never been activated,
+  or guarantee a complete PCID/TLB flush before its next activation; being
+  inactive now does not rule out stale tagged translations.
 - `writable_alias_resolver`: callback with `RDI=physical page`, `RSI=cookie`;
   it returns a stable, aligned alias in the currently active address space.
   Its contract must guarantee normal WB RAM and supervisor-writable access.
@@ -95,3 +100,15 @@ one-store success, and failure atomicity. These tests do not execute NASM.
 NASM remains unavailable in the current workspace, so the module has not been
 assembled or linked. QEMU/OVMF and physical-hardware testing have not been run.
 The commit routine is opt-in and not called during startup.
+
+
+## Root lifecycle requirement
+
+An inactive root is not automatically free of cached translations. If an address
+space has previously run with PCID enabled, its translations may remain tagged
+after it stops being current. The `table_owner_validator` root check is therefore
+a trust boundary: it must prove the root is newly constructed and has never been
+activated, or record that the address-space activation path will perform the
+required flush before reuse. The current bootstrap kernel has no address-space
+activation or PCID manager, so both commit APIs remain opt-in and are not called
+during startup.
