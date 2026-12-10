@@ -1071,3 +1071,33 @@ step verifies the active root.
 The reference tests do not execute NASM. NASM, YASM, LLVM's assembler, and QEMU
 are unavailable, so assembly/link and QEMU/OVMF/physical-hardware testing remain
 outstanding. Do not use this source on the target PC yet.
+
+## Milestone 34 — ordered inactive address-space construction
+
+**Source integrated:** yes  
+**Reference/source-structure checks:** passing (`make check`)  
+**NASM assembly and link:** not verified in this environment  
+**QEMU/OVMF boot:** not performed  
+**Physical hardware:** not tested
+
+### Implemented
+
+1. Added `address_space_build_inactive`, an orchestration entry point that
+   requires the direct-map installer and boot-continuity installer to reference
+   the exact same `PAGING_INFO` and root physical address.
+2. Runs allocator-RAM direct-map construction first. It checks the install
+   record reports `VALID | BUILT_INACTIVE` for the expected root before
+   proceeding to boot-continuity mappings.
+3. Runs boot-continuity mapping construction second and checks its final
+   install record reports the same complete inactive-root state.
+4. Publishes separate direct-map and boot-map completion bits and preserves
+   stage-specific error codes. A failure after the first stage is reported as
+   a partial overall build; the target must remain inactive and be destroyed
+   as a whole, not resumed or activated.
+5. The orchestrator does not write CR3, alter paging controls, issue INVLPG,
+   or perform TLB operations. Added ABI definitions, build/link integration,
+   and 12 structural checks.
+
+The tests validate source structure and the pre-existing Python reference
+models; they do not execute the new NASM routine. Native assembly/link and
+QEMU/OVMF validation remain mandatory before this entry point is used by boot.

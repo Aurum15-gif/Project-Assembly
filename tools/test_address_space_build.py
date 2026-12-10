@@ -1,0 +1,24 @@
+#!/usr/bin/env python3
+"""Structural tests for ordered inactive address-space orchestration."""
+from pathlib import Path
+import re
+ROOT = Path(__file__).resolve().parents[1]
+ASM = (ROOT / "kernel/mm/address_space_build.asm").read_text()
+ABI = (ROOT / "include/address_space_build.inc").read_text()
+BUILD = (ROOT / "build.sh").read_text()
+assert "GLOBAL address_space_build_inactive" in ASM
+assert ASM.index("call direct_map_install") < ASM.index("call boot_map_install")
+assert "DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE" in ASM
+assert "BOOT_MAP_INSTALL_FLAG_BUILT_INACTIVE" in ASM
+assert "ADDRESS_SPACE_BUILD_ERROR_PARTIAL" in ASM
+assert "PAGING_INFO.root_physical" in ASM
+assert "mov cr3" not in ASM.lower() and "invlpg" not in ASM.lower()
+assert "kernel/mm/address_space_build.asm" in BUILD
+assert "kernel-address-space-build.o" in BUILD
+for name, size in (("ADDRESS_SPACE_BUILD_INFO", 24), ("ADDRESS_SPACE_BUILD_CONTEXT", 32)):
+    match = re.search(rf"struc {name}\n(.*?)endstruc", ABI, re.S)
+    assert match, name
+    assert f"%if {name}_size != {size}" in ABI
+assert "ADDRESS_SPACE_BUILD_FLAG_DIRECT_OK" in ABI
+assert "ADDRESS_SPACE_BUILD_FLAG_BOOT_OK" in ABI
+print("address-space build orchestration: 12 structural checks passed")

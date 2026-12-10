@@ -1,0 +1,35 @@
+; Ordered inactive address-space construction: RAM direct map, then boot identity map.
+%define ADDRESS_SPACE_BUILD_CONTEXT_VALID (1 << 0)
+%define ADDRESS_SPACE_BUILD_FLAG_VALID       (1 << 0)
+%define ADDRESS_SPACE_BUILD_FLAG_STARTED     (1 << 1)
+%define ADDRESS_SPACE_BUILD_FLAG_DIRECT_OK   (1 << 2)
+%define ADDRESS_SPACE_BUILD_FLAG_BOOT_OK     (1 << 3)
+%define ADDRESS_SPACE_BUILD_FLAG_FAILED      (1 << 4)
+%define ADDRESS_SPACE_BUILD_ERROR_NONE       0
+%define ADDRESS_SPACE_BUILD_ERROR_INPUT      1
+%define ADDRESS_SPACE_BUILD_ERROR_ROOT       2
+%define ADDRESS_SPACE_BUILD_ERROR_DIRECT     3
+%define ADDRESS_SPACE_BUILD_ERROR_BOOT       4
+%define ADDRESS_SPACE_BUILD_ERROR_PARTIAL    5
+
+struc ADDRESS_SPACE_BUILD_INFO
+    .flags:             resd 1
+    .last_error:        resd 1
+    .root_physical:     resq 1
+    .direct_error:      resd 1
+    .boot_error:        resd 1
+endstruc
+%if ADDRESS_SPACE_BUILD_INFO_size != 24
+    %error "ADDRESS_SPACE_BUILD_INFO must remain 24 bytes"
+%endif
+
+struc ADDRESS_SPACE_BUILD_CONTEXT
+    .direct_map_context: resq 1
+    .boot_map_context:   resq 1
+    .build_info:         resq 1
+    .flags:              resd 1
+    .reserved:           resd 1
+endstruc
+%if ADDRESS_SPACE_BUILD_CONTEXT_size != 32
+    %error "ADDRESS_SPACE_BUILD_CONTEXT must remain 32 bytes"
+%endif
