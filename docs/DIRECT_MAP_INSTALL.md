@@ -1,0 +1,105 @@
+# Permanent RAM direct-map installer — Milestone 31
+
+## Scope and non-goals
+
+`direct_map_install` constructs a permanent-looking RAM direct-map subtree in a
+kernel-owned **inactive** paging root. It does not activate that root, change
+CR0/CR3/CR4/EFER, write PAT or MTRRs, invalidate a TLB, or register a physical
+access window. The original `DIRECT_MAP_INFO` record remains
+`VALID | PLAN_ONLY`; only `DIRECT_MAP_INSTALL_INFO` receives
+`BUILT_INACTIVE` after every leaf has been independently verified.
+
+The installer is not called by startup. It is an opt-in BSP operation for a
+single-CPU phase with interrupts disabled, APs not online, and no concurrent
+page-allocator mutations. The supplied target root must be exclusive,
+kernel-owned, inactive, and never previously activated. Callbacks and metadata
+must remain stable for the whole call.
+
+## Mapping policy
+
+The installer consumes the sorted, non-overlapping allocator-RAM extents
+produced by `direct_map_plan_build` after the effective PAT/MTRR verifier has
+proved WB behavior for every complete extent.
+
+Each extent is split into:
+
+- A leading 4-KiB prefix up to the next 2-MiB physical boundary.
+- A 2-MiB-aligned interior mapped with 2-MiB PDE leaves.
+- A trailing 4-KiB suffix.
+
+Ranges that are too short for a 2-MiB leaf are mapped entirely with 4-KiB PTEs.
+Physical holes remain unmapped. Every leaf is supervisor-only, writable, NX,
+uses PAT index zero, and is checked to have its Global bit clear. The installer
+rejects large-page demotion and does not map MMIO, firmware-reserved, or
+non-allocator memory.
+
+## Preflight and page-table budget
+
+`direct_map_install_estimate` calculates the exact leaf mix and the
+intermediate-table count for an initially empty target hierarchy (the root
+page itself is already allocated). It counts unique virtual address buckets:
+
+- One PD page for each 1-GiB bucket.
+- One PDPT page for each 512-GiB bucket.
+- In five-level mode, one PML4 page for each 256-TiB bucket.
+- One PT page for each 2-MiB bucket that contains 4-KiB boundary leaves.
+
+Sorted discontiguous ranges share table pages when they occupy the same
+hierarchy bucket. Preflight checks free-page count, owner-ledger slots,
+metadata alias separation, paging mode, physical-address width, target-root
+ownership, and the current active paging snapshot before allowing construction.
+
+For a single aligned 16-GiB extent beginning at physical address zero, the
+reference model expects 8,192 2-MiB leaves and 17 intermediate pages for
+four-level paging (16 PD + 1 PDPT). Five-level paging adds one PML4 page, for
+18 intermediate pages. The root itself is not included in these counts.
+
+## Commit and verification
+
+The installer walks physical extents in ascending order. For each leaf it:
+
+1. Requests a read-only mapping plan with the direct-map target validator.
+2. Calls `paging_commit_map_full`, which allocates and zeroes only missing
+   intermediate tables, verifies their owners and writable aliases, and
+   publishes that single leaf into the inactive root.
+3. Records the successful publication in the install status before the
+   independent verification walk, so a verification failure cannot be
+   misreported as a clean failure.
+4. Walks the target root again and checks the translated physical base, leaf
+   size, effective Present/Writable/NX permissions, supervisor permission,
+   PAT index zero, the expected PS bit, and Global=0.
+
+The installer revalidates active CR0/CR3/CR4/EFER state and relevant paging
+flags against the target context during preflight. It takes a dedicated install
+lock; preflight also serializes through that lock. The caller must still ensure
+no other CPU can activate or edit the target root and that the allocator cannot
+be modified concurrently.
+
+## Failure semantics
+
+A failure before the first published leaf returns `FAILED`. If any later leaf
+fails, or if the post-commit walk cannot verify a just-published leaf, the
+installer returns `PARTIAL | FAILED` and preserves accurate committed-leaf and
+committed-byte counters. It does not attempt to unwind thousands of already
+published mappings. A partial root is permanently ineligible for activation;
+the caller must destroy the whole inactive root tree and reclaim its owned
+pages through a separate audited teardown path.
+
+The installer never clears `DIRECT_MAP_FLAG_PLAN_ONLY`, never publishes the
+new root to hardware, and never claims that its prospective virtual addresses
+are usable. A successful result only states that a complete mapping tree was
+constructed and verified in an inactive root.
+
+## Validation status
+
+`tools/test_direct_map_install.py` is a Python reference model. It covers
+aligned and unaligned extents, holes, 16-GiB sizing, 1-GiB/512-GiB/256-TiB
+bucket boundaries, free-page and owner-slot budgets, leaf permissions, and
+clean/partial failure states. `tools/check_source.py` checks ABI offsets,
+build integration, startup disconnection, and the no-live-CPU/TLB-write
+contract.
+
+These checks do not execute NASM. NASM, YASM, LLVM's assembler, and QEMU are
+not available in the current environment; assembly, linking, QEMU/OVMF boot,
+and physical-hardware testing remain outstanding. Do not enable this installer
+on the target PC until those validations are completed.

@@ -25,6 +25,8 @@ PAGE_ACCESS_INFO = (ROOT / "include/page_access.inc").read_text()
 PAGE_ACCESS = (ROOT / "kernel/mm/page_access.asm").read_text()
 DIRECT_MAP_INFO = (ROOT / "include/direct_map.inc").read_text()
 DIRECT_MAP = (ROOT / "kernel/mm/direct_map.asm").read_text()
+DIRECT_MAP_INSTALL_INFO = (ROOT / "include/direct_map_install.inc").read_text()
+DIRECT_MAP_INSTALL = (ROOT / "kernel/mm/direct_map_install.asm").read_text()
 CACHE_POLICY_INFO = (ROOT / "include/cache_policy.inc").read_text()
 CACHE_POLICY = (ROOT / "kernel/mm/cache_policy.asm").read_text()
 PAGING_INFO = (ROOT / "include/paging.inc").read_text()
@@ -1322,6 +1324,88 @@ for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b", r"\binvpc
     if re.search(forbidden, direct_map_code, re.IGNORECASE):
         raise AssertionError(f"Direct-map planner must not change live CPU/TLB state: {forbidden}")
 print("Direct map: validated WB-eligible allocator-RAM layout and prospective address queries only; no PTEs, active mapping, or TLB state changes.")
+
+
+# Direct-map installer builds an inactive kernel-owned address space only. It
+# checks cache policy and ownership, estimates the entire intermediate-table
+# budget, commits 2-MiB interiors plus 4-KiB boundaries, and verifies each leaf.
+for token in (
+    "GLOBAL direct_map_install_target_validate",
+    "GLOBAL direct_map_install_estimate",
+    "GLOBAL direct_map_install_preflight",
+    "GLOBAL direct_map_install",
+    "direct_map_validate_cache",
+    "direct_map_plan_address",
+    "paging_plan_map_4k",
+    "paging_commit_map_full",
+    "paging_walk_virtual",
+    "direct_map_install_bucket_delta",
+    "PAGING_MAP_FLAG_LARGE_2M",
+    "DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE",
+    "DIRECT_MAP_INSTALL_FLAG_PARTIAL",
+    "DIRECT_MAP_INSTALL_INFO.expected_4k_leaves",
+    "DIRECT_MAP_INSTALL_INFO.expected_2m_leaves",
+    "DIRECT_MAP_INSTALL_INFO.estimated_table_pages",
+    ".install_prefix_loop:",
+    ".install_large_loop:",
+    ".install_suffix_loop:",
+    ".install_verify_failed:",
+    "PAGING_FLAG_GLOBAL_PAGES",
+    "PAGING_FLAG_PAGE_1G",
+    "DIRECT_MAP_INFO.total_bytes",
+    "DIRECT_MAP_RANGE_FLAG_VALID",
+    ".estimate_canonical_width_ok:",
+):
+    if token not in DIRECT_MAP_INSTALL:
+        raise AssertionError(f"Direct-map installer is missing: {token}")
+if "%if DIRECT_MAP_INSTALL_CONTEXT_size != 88" not in DIRECT_MAP_INSTALL_INFO or "%if DIRECT_MAP_INSTALL_INFO_size != 88" not in DIRECT_MAP_INSTALL_INFO:
+    raise AssertionError("Direct-map installer ABI sizes changed without review")
+for struct_name, expected_size, expected in (
+    ("DIRECT_MAP_INSTALL_CONTEXT", 88, {
+        "direct_map_info": 0, "cache_policy_info": 8, "target_paging_info": 16,
+        "edit_context": 24, "commit_context": 32, "table_alloc_context": 40,
+        "page_allocator_info": 48, "plan_scratch": 56, "install_info": 64,
+        "install_lock": 72, "flags": 80, "reserved": 84,
+    }),
+    ("DIRECT_MAP_INSTALL_INFO", 88, {
+        "flags": 0, "last_error": 4, "root_physical": 8,
+        "expected_4k_leaves": 16, "expected_2m_leaves": 24,
+        "estimated_table_pages": 32, "committed_4k_leaves": 40,
+        "committed_2m_leaves": 48, "committed_bytes": 56,
+        "failed_physical": 64, "current_range": 72, "reserved": 76,
+        "allocator_generation": 80,
+    }),
+):
+    match = re.search(rf"struc {struct_name}\n(.*?)endstruc", DIRECT_MAP_INSTALL_INFO, re.S)
+    if not match:
+        raise AssertionError(f"Missing direct-map installer structure {struct_name}")
+    widths = {"b": 1, "w": 2, "d": 4, "q": 8}
+    actual = {}
+    offset = 0
+    for field, width, count in re.findall(r"^\s+\.(\w+):\s+res([bwdq])\s+(\d+)(?:\s*;.*)?$", match.group(1), re.M):
+        actual[field] = offset
+        offset += widths[width] * int(count)
+    if offset != expected_size or actual != expected:
+        raise AssertionError(f"Unexpected {struct_name} layout: size={offset}, fields={actual}")
+if "kernel/mm/direct_map_install.asm" not in BUILD or "kernel-direct-map-install.o" not in BUILD:
+    raise AssertionError("Direct-map installer is not assembled")
+if '"$BUILD/obj/kernel-direct-map-install.o"' not in BUILD.split("ld.lld", 1)[1]:
+    raise AssertionError("Direct-map installer is not linked")
+if "tools/test_direct_map_install.py" not in MAKEFILE or "tools/test_direct_map_install.py" not in MAKEFILE.split("py_compile", 1)[1]:
+    raise AssertionError("Direct-map installer reference tests are not in make check/py_compile")
+if "call direct_map_install" in KERNEL or "call direct_map_install_preflight" in KERNEL:
+    raise AssertionError("Direct-map installer must remain disconnected from startup")
+direct_map_install_code = "\n".join(line.split(";", 1)[0] for line in DIRECT_MAP_INSTALL.splitlines())
+for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b", r"\binvpcid\b"):
+    if re.search(forbidden, direct_map_install_code, re.IGNORECASE):
+        raise AssertionError(f"Inactive direct-map installer must not change live CPU/TLB state: {forbidden}")
+if re.search(r"mov\s+\[[^]]+DIRECT_MAP_INFO\.flags\]\s*,", direct_map_install_code):
+    raise AssertionError("Direct-map installer must not modify the prospective DIRECT_MAP_INFO flags")
+if ".leaf_count_done:" not in DIRECT_MAP_INSTALL or DIRECT_MAP_INSTALL.index(".leaf_count_done:") > DIRECT_MAP_INSTALL.index("call paging_walk_virtual"):
+    raise AssertionError("Installer must record a published leaf before independent post-commit verification")
+if "(1 << 8)" not in DIRECT_MAP_INSTALL:
+    raise AssertionError("Direct-map leaf verification must reject global entries")
+print("Direct-map installer: preflights exact 4-KiB/2-MiB leaf mix and table budget; builds and independently verifies only an inactive kernel-owned root; startup and active CPU/TLB state remain untouched.")
 
 
 # Read-only PAT/MTRR capture and effective-WB proof gate the prospective

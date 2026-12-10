@@ -934,3 +934,50 @@ physical-address-space ledger and unmap path remain 4-KiB-only.
 `make check` passes, but these are source checks and Python reference models.
 NASM is unavailable, so no assembly or link verification has been performed;
 QEMU/OVMF and physical-hardware boot tests remain outstanding.
+
+
+## Current milestone — inactive RAM direct-map construction (Milestone 31)
+
+**Source integrated:** yes
+**Python reference tests:** passing (`make check`)
+**Source/ABI/build integration checks:** passing (`make check`)
+**Assembled and linked:** not yet — NASM is unavailable
+**Boot-tested in a VM:** not yet — QEMU/OVMF are unavailable
+**Tested on target hardware:** not yet
+
+### Implemented in source
+
+1. Added `DIRECT_MAP_INSTALL_CONTEXT` and `DIRECT_MAP_INSTALL_INFO`, plus
+   `direct_map_install_estimate`, `direct_map_install_preflight`, and
+   `direct_map_install`.
+2. The estimator splits each sorted allocator-RAM extent into 4-KiB boundary
+   leaves and an aligned 2-MiB interior. It counts unique PD, PDPT, optional
+   PML4, and boundary PT pages for an initially empty target hierarchy.
+3. Preflight proves the cache-WB marker, paging-level/VA/PA agreement,
+   exclusive ownership of the inactive root, allocator page/owner-slot budget,
+   metadata non-aliasing, interrupt state, serialization lock, and active
+   architectural snapshot.
+4. The installer commits each leaf through the existing full paging commit
+   backend, then independently walks the target root and checks the exact
+   physical base, page size, effective supervisor/RW/NX permissions, PAT index
+   zero, and Global=0.
+5. A post-commit verification failure is counted as a partial installation.
+   A partial root is never activation-eligible and must be destroyed as a whole.
+   The prospective direct-map ledger remains `PLAN_ONLY` even after a successful
+   inactive build.
+6. Added source checks and a 19-vector reference model, including 16-GiB
+   sizing and the 1-GiB, 512-GiB, and 256-TiB table-bucket boundaries.
+
+### Runtime boundary
+
+The module is assembled and linked by `build.sh` but is not called during
+startup. It only accepts a private, kernel-owned inactive root and requires
+interrupts disabled, APs offline, stable trusted callbacks, and no concurrent
+allocator mutation. It performs no CR3 activation, global-page installation,
+active firmware-root edits, or TLB invalidation. The direct map remains
+prospective until a later activation lifecycle and page-access registration
+step verifies the active root.
+
+The reference tests do not execute NASM. NASM, YASM, LLVM's assembler, and QEMU
+are unavailable, so assembly/link and QEMU/OVMF/physical-hardware testing remain
+outstanding. Do not use this source on the target PC yet.
