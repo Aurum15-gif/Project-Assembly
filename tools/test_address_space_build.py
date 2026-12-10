@@ -15,10 +15,26 @@ assert "PAGING_INFO.root_physical" in ASM
 assert "mov cr3" not in ASM.lower() and "invlpg" not in ASM.lower()
 assert "kernel/mm/address_space_build.asm" in BUILD
 assert "kernel-address-space-build.o" in BUILD
-for name, size in (("ADDRESS_SPACE_BUILD_INFO", 24), ("ADDRESS_SPACE_BUILD_CONTEXT", 32)):
+for name, size in (("ADDRESS_SPACE_BUILD_INFO", 32), ("ADDRESS_SPACE_BUILD_CONTEXT", 32)):
     match = re.search(rf"struc {name}\n(.*?)endstruc", ABI, re.S)
     assert match, name
     assert f"%if {name}_size != {size}" in ABI
 assert "ADDRESS_SPACE_BUILD_FLAG_DIRECT_OK" in ABI
 assert "ADDRESS_SPACE_BUILD_FLAG_BOOT_OK" in ABI
 print("address-space build orchestration: 12 structural checks passed")
+
+# Milestone 35 seal validates final installer accounting and never activates CR3.
+assert "GLOBAL address_space_build_seal" in ASM
+seal = ASM[ASM.index("address_space_build_seal:"): ]
+for token in ("DIRECT_MAP_INSTALL_INFO.expected_4k_leaves",
+              "DIRECT_MAP_INSTALL_INFO.committed_4k_leaves",
+              "DIRECT_MAP_INSTALL_INFO.expected_2m_leaves",
+              "DIRECT_MAP_INSTALL_INFO.committed_2m_leaves",
+              "BOOT_MAP_INSTALL_INFO.expected_pages",
+              "BOOT_MAP_INSTALL_INFO.committed_pages",
+              "ADDRESS_SPACE_BUILD_FLAG_SEALED",
+              "ADDRESS_SPACE_BUILD_INFO.sealed_generation",
+              "ADDRESS_SPACE_BUILD_ERROR_GENERATION"):
+    assert token in seal, token
+assert "mov cr3" not in seal.lower() and "invlpg" not in seal.lower()
+print("address-space seal: 10 structural checks passed")

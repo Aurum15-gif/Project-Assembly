@@ -1101,3 +1101,36 @@ outstanding. Do not use this source on the target PC yet.
 The tests validate source structure and the pre-existing Python reference
 models; they do not execute the new NASM routine. Native assembly/link and
 QEMU/OVMF validation remain mandatory before this entry point is used by boot.
+
+
+## Milestone 35 — inactive address-space accounting seal
+
+**Source integrated:** yes  
+**Reference/source-structure checks:** passing (`make check`)  
+**NASM assembly and link:** not verified in this environment  
+**QEMU/OVMF boot:** not performed  
+**Physical hardware:** not tested
+
+### Implemented
+
+1. Added `address_space_build_seal`, a separate finalization gate after the
+   ordered direct-map and boot-continuity installers complete.
+2. Requires the orchestration record to show exactly `VALID | STARTED |
+   DIRECT_OK | BOOT_OK`, with no failure or pre-existing seal bit.
+3. Rechecks both installer records: exact `VALID | BUILT_INACTIVE` state, no
+   stage error, zero reserved fields, expected leaf/page counts equal committed
+   counts, and nonzero committed byte totals.
+4. Requires both installers to reference the exact same `PAGING_INFO`, and
+   verifies the common root against both installer records and the orchestration
+   record.
+5. Checks allocator generation is valid and monotonic across the two build
+   stages, then records the final generation and sets `SEALED`.
+6. This is an accounting/finalization seal, not a hardware activation permit.
+   It does not re-walk mappings, change CR3, alter control registers, issue
+   INVLPG, or perform TLB operations. Existing leaf-by-leaf verification stays
+   the responsibility of the installers.
+
+The new assembly routine is covered only by source-structure checks and Python
+reference suites; NASM is unavailable, so native assembly/link validation and
+QEMU/OVMF boot tests remain outstanding. Do not use this source on the target
+PC yet.
