@@ -1,0 +1,1556 @@
+; Project Assembly - inactive address-space mapping lifecycle ledger.
+;
+; This layer records mappings only after walking every 4-KiB translation in an
+; inactive, never-activated address space. Unregistration is deliberately a
+; post-unmap operation: it succeeds only after the target walker proves every
+; page is absent. It does not clear PTEs, reclaim page-table pages, load CR3,
+; or perform TLB invalidation. Those hardware operations remain a separate
+; commit backend with an explicit PCID/TLB contract.
+;
+; System V AMD64 ABI:
+;   paging_space_init(RDI=SPACE_INFO *, RSI=mapping storage, EDX=capacity,
+;                     RCX=SPACE_CONTEXT *) -> EAX=error
+;   paging_space_register_verified(RDI=SPACE_INFO *, RSI=SPACE_CONTEXT *,
+;                                  RDX=SPACE_MAP_REQUEST *) -> EAX=error
+;   paging_space_unregister_unmapped(RDI=SPACE_INFO *, RSI=SPACE_CONTEXT *,
+;                                    RDX=SPACE_MAP_REQUEST *) -> EAX=error
+;   paging_space_seal_for_activation(RDI=SPACE_INFO *, RSI=SPACE_CONTEXT *,
+;                                    RDX=expected space generation) -> EAX=error
+;
+; The target table resolver is wrapped by paging_space_checked_table_resolver,
+; which verifies PAGE_OWNER_PAGE_TABLE ownership for every table page before
+; delegating the alias lookup. The target validator independently verifies
+; every mapped physical page and its owner/policy.
+;
+; All mutations require IF=0 and a shared non-blocking serialization lock.
+; Only PCID 0 is represented. The space must remain inactive until sealed;
+; future activation must use a CR3 load that flushes non-global PCID-0 entries
+; (CR3 bit 63 clear when PCIDE is enabled). This module does not activate it.
+
+BITS 64
+DEFAULT REL
+
+%include "include/paging.inc"
+%include "include/page_allocator.inc"
+
+EXTERN paging_walk_virtual
+
+SECTION .text
+GLOBAL paging_space_init
+GLOBAL paging_space_register_verified
+GLOBAL paging_space_unregister_unmapped
+GLOBAL paging_space_seal_for_activation
+GLOBAL paging_space_checked_table_resolver
+
+%define SPACE_LOCAL_VA_END       0
+%define SPACE_LOCAL_PA_END       8
+%define SPACE_LOCAL_PAGE_COUNT  16
+%define SPACE_LOCAL_VA          24
+%define SPACE_LOCAL_PA          32
+%define SPACE_LOCAL_MAPS        40
+%define SPACE_LOCAL_COUNT       48
+%define SPACE_LOCAL_CAPACITY    56
+%define SPACE_LOCAL_INSERT      64
+%define SPACE_LOCAL_INDEX       72
+%define SPACE_LOCAL_WALK        80 ; 32 bytes
+%define SPACE_LOCAL_TARGET      112
+%define SPACE_LOCAL_RESOLVER    120
+%define SPACE_LOCAL_COOKIE      128
+%define SPACE_LOCAL_OWNER_CB    136
+%define SPACE_LOCAL_OWNER_COOKIE 144
+%define SPACE_LOCAL_LOCK        152
+%define SPACE_LOCAL_REQUEST     224
+%define SPACE_LOCAL_OWNER       168
+%define SPACE_LOCAL_MAP_FLAGS   172
+%define SPACE_LOCAL_PREV_END    176
+%define SPACE_LOCAL_REC_END     184
+%define SPACE_LOCAL_ERROR       192
+%define SPACE_LOCAL_LOOP        200
+%define SPACE_LOCAL_EXPECTED    208
+%define SPACE_LOCAL_FRAME       328
+
+; RDI=address, RSI=byte length, EDX=canonical width (48 or 57).
+; EAX=1 when both endpoints are canonical and remain in one canonical half.
+paging_space_canonical_range:
+    push rcx
+    push rdx
+    push r8
+    push r9
+    push r10
+    mov r10d, edx
+    test rsi, rsi
+    jz .bad
+    cmp r10d, 48
+    je .width_ok
+    cmp r10d, 57
+    jne .bad
+.width_ok:
+    mov rax, rsi
+    dec rax
+    add rax, rdi
+    jc .bad
+    mov r8, rax                    ; inclusive last byte
+    mov r9, rdi                    ; first byte
+    mov ecx, 64
+    sub ecx, r10d
+    mov rax, r9
+    mov rdx, rax
+    shl rax, cl
+    sar rax, cl
+    cmp rax, rdx
+    jne .bad
+    mov rax, r8
+    mov rdx, rax
+    shl rax, cl
+    sar rax, cl
+    cmp rax, rdx
+    jne .bad
+    mov ecx, r10d
+    dec ecx
+    mov rax, r9
+    shr rax, cl
+    and eax, 1
+    mov rdx, r8
+    shr rdx, cl
+    and edx, 1
+    cmp eax, edx
+    jne .bad
+    mov eax, 1
+    jmp .return
+.bad:
+    xor eax, eax
+.return:
+    pop r10
+    pop r9
+    pop r8
+    pop rdx
+    pop rcx
+    ret
+
+; RDI=PAGING_INFO *. Returns PAGING_SPACE_ERROR_* (zero when live CR state
+; still matches a structurally valid captured snapshot).
+paging_space_check_active_snapshot:
+    push rbx
+    mov rbx, rdi
+    test rbx, rbx
+    jz .bad
+    test rbx, 7
+    jnz .bad
+    mov rax, rbx
+    add rax, PAGING_INFO_size
+    jc .bad
+    test dword [rbx + PAGING_INFO.flags], PAGING_FLAG_VALID
+    jz .bad
+    cmp dword [rbx + PAGING_INFO.reserved], 0
+    jne .bad
+    mov ecx, [rbx + PAGING_INFO.level_count]
+    cmp ecx, 4
+    je .four
+    cmp ecx, 5
+    jne .bad
+    cmp dword [rbx + PAGING_INFO.virtual_address_bits], 57
+    jne .bad
+    test dword [rbx + PAGING_INFO.flags], PAGING_FLAG_LA57
+    jz .bad
+    jmp .mode_ok
+.four:
+    cmp dword [rbx + PAGING_INFO.virtual_address_bits], 48
+    jne .bad
+    test dword [rbx + PAGING_INFO.flags], PAGING_FLAG_LA57
+    jnz .bad
+.mode_ok:
+    mov ecx, [rbx + PAGING_INFO.physical_address_bits]
+    cmp ecx, 32
+    jb .bad
+    cmp ecx, 52
+    ja .bad
+    mov rax, cr0
+    cmp rax, [rbx + PAGING_INFO.cr0]
+    jne .stale
+    mov rax, cr4
+    cmp rax, [rbx + PAGING_INFO.cr4]
+    jne .stale
+    mov ecx, 0xC0000080
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    cmp rax, [rbx + PAGING_INFO.efer]
+    jne .stale
+    mov rax, cr3
+    cmp rax, [rbx + PAGING_INFO.cr3_raw]
+    jne .stale
+    mov ecx, [rbx + PAGING_INFO.physical_address_bits]
+    mov r8, 1
+    shl r8, cl
+    dec r8
+    and r8, -4096
+    and rax, r8
+    cmp rax, [rbx + PAGING_INFO.root_physical]
+    jne .stale
+    xor eax, eax
+    jmp .done
+.stale:
+    mov eax, PAGING_SPACE_ERROR_STALE
+    jmp .done
+.bad:
+    mov eax, PAGING_SPACE_ERROR_CONTEXT
+.done:
+    pop rbx
+    ret
+
+; RDI=SPACE_INFO *, RSI=SPACE_CONTEXT *. Revalidates the target root metadata,
+; currently-active architectural snapshot, and root ownership. Returns error.
+paging_space_validate_pair:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    sub rsp, 8
+    mov rbx, rdi
+    mov rbp, rsi
+    test rbx, rbx
+    jz .bad
+    test rbp, rbp
+    jz .bad
+    test rbx, 7
+    jnz .bad
+    test rbp, 7
+    jnz .bad
+    mov rax, rbx
+    add rax, PAGING_SPACE_INFO_size
+    jc .bad
+    mov rax, rbp
+    add rax, PAGING_SPACE_CONTEXT_size
+    jc .bad
+    cmp dword [rbx + PAGING_SPACE_INFO.flags], 0
+    je .bad
+    mov eax, [rbx + PAGING_SPACE_INFO.flags]
+    test eax, ~(PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
+    jnz .bad
+    test eax, PAGING_SPACE_FLAG_VALID
+    jz .bad
+    cmp dword [rbx + PAGING_SPACE_INFO.reserved], 0
+    jne .bad
+    cmp dword [rbx + PAGING_SPACE_INFO.pcid], 0
+    jne .bad
+    cmp qword [rbx + PAGING_SPACE_INFO.generation], 0
+    je .bad
+    cmp dword [rbp + PAGING_SPACE_CONTEXT.flags], PAGING_SPACE_CONTEXT_VALID
+    jne .bad
+    cmp dword [rbp + PAGING_SPACE_CONTEXT.reserved], 0
+    jne .bad
+    mov r12, [rbp + PAGING_SPACE_CONTEXT.target_paging_info]
+    test r12, r12
+    jz .bad
+    test r12, 7
+    jnz .bad
+    mov rax, r12
+    add rax, PAGING_INFO_size
+    jc .bad
+    mov r13, [rbp + PAGING_SPACE_CONTEXT.active_paging_info]
+    test r13, r13
+    jz .bad
+    test r13, 7
+    jnz .bad
+    mov rax, r13
+    add rax, PAGING_INFO_size
+    jc .bad
+    cmp qword [rbp + PAGING_SPACE_CONTEXT.table_resolver], 0
+    je .bad
+    cmp qword [rbp + PAGING_SPACE_CONTEXT.table_owner_validator], 0
+    je .bad
+    cmp qword [rbp + PAGING_SPACE_CONTEXT.target_validator], 0
+    je .bad
+    mov rax, [rbp + PAGING_SPACE_CONTEXT.serialization_lock]
+    test rax, rax
+    jz .bad
+    test rax, 7
+    jnz .bad
+    test dword [r12 + PAGING_INFO.flags], PAGING_FLAG_VALID
+    jz .bad
+    cmp dword [r12 + PAGING_INFO.reserved], 0
+    jne .bad
+    mov rax, [r12 + PAGING_INFO.root_physical]
+    test rax, 0xFFF
+    jnz .bad
+    mov ecx, [r12 + PAGING_INFO.physical_address_bits]
+    cmp ecx, 32
+    jb .bad
+    cmp ecx, 52
+    ja .bad
+    mov rdx, 1
+    shl rdx, cl
+    cmp rax, rdx
+    jae .bad
+    cmp rax, [rbx + PAGING_SPACE_INFO.root_physical]
+    jne .bad
+    mov eax, [r12 + PAGING_INFO.level_count]
+    cmp eax, [rbx + PAGING_SPACE_INFO.level_count]
+    jne .bad
+    cmp eax, [r13 + PAGING_INFO.level_count]
+    jne .bad
+    mov eax, [r12 + PAGING_INFO.physical_address_bits]
+    cmp eax, [rbx + PAGING_SPACE_INFO.physical_address_bits]
+    jne .bad
+    cmp eax, [r13 + PAGING_INFO.physical_address_bits]
+    jne .bad
+    mov eax, [r12 + PAGING_INFO.virtual_address_bits]
+    cmp eax, [r13 + PAGING_INFO.virtual_address_bits]
+    jne .bad
+    mov eax, [r12 + PAGING_INFO.physical_address_bits]
+    cmp eax, [r13 + PAGING_INFO.physical_address_bits]
+    jne .bad
+    mov rax, [r12 + PAGING_INFO.cr0]
+    cmp rax, [r13 + PAGING_INFO.cr0]
+    jne .bad
+    mov rax, [r12 + PAGING_INFO.cr4]
+    cmp rax, [r13 + PAGING_INFO.cr4]
+    jne .bad
+    mov rax, [r12 + PAGING_INFO.efer]
+    cmp rax, [r13 + PAGING_INFO.efer]
+    jne .bad
+    mov eax, [r12 + PAGING_INFO.flags]
+    xor eax, [r13 + PAGING_INFO.flags]
+    test eax, (PAGING_FLAG_NXE | PAGING_FLAG_LA57 | PAGING_FLAG_PAGE_1G)
+    jnz .bad
+    mov rdi, r13
+    call paging_space_check_active_snapshot
+    test eax, eax
+    jnz .done
+    mov rax, [r12 + PAGING_INFO.root_physical]
+    cmp rax, [r13 + PAGING_INFO.root_physical]
+    je .active
+    mov rax, [rbp + PAGING_SPACE_CONTEXT.table_owner_validator]
+    mov rdi, [r12 + PAGING_INFO.root_physical]
+    mov esi, PAGE_OWNER_PAGE_TABLE
+    mov rdx, [rbp + PAGING_SPACE_CONTEXT.table_owner_cookie]
+    call rax
+    cmp eax, 1
+    jne .owner
+    xor eax, eax
+    jmp .done
+.active:
+    mov eax, PAGING_SPACE_ERROR_ACTIVE_ROOT
+    jmp .done
+.owner:
+    mov eax, PAGING_SPACE_ERROR_OWNER
+    jmp .done
+.bad:
+    mov eax, PAGING_SPACE_ERROR_CONTEXT
+.done:
+    add rsp, 8
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+; RDI=table PA, RSI=PAGING_SPACE_CONTEXT *. Validates ownership before
+; delegating the read-only table alias resolver. Returns alias in RAX or zero.
+paging_space_checked_table_resolver:
+    push rbx
+    push r12
+    sub rsp, 8
+    mov rbx, rdi
+    mov r12, rsi
+    test r12, r12
+    jz .bad
+    mov rax, [r12 + PAGING_SPACE_CONTEXT.table_owner_validator]
+    test rax, rax
+    jz .bad
+    mov rdi, rbx
+    mov esi, PAGE_OWNER_PAGE_TABLE
+    mov rdx, [r12 + PAGING_SPACE_CONTEXT.table_owner_cookie]
+    call rax
+    cmp eax, 1
+    jne .bad
+    mov rax, [r12 + PAGING_SPACE_CONTEXT.table_resolver]
+    mov rdi, rbx
+    mov rsi, [r12 + PAGING_SPACE_CONTEXT.resolver_cookie]
+    call rax
+    jmp .done
+.bad:
+    xor eax, eax
+.done:
+    add rsp, 8
+    pop r12
+    pop rbx
+    ret
+
+; RDI=start A, RSI=length A, RDX=start B, RCX=length B.
+; Returns EAX=1 only when both half-open ranges are nonempty, nonwrapping,
+; and disjoint. Invalid/overflowing ranges fail closed with EAX=0.
+paging_space_ranges_disjoint:
+    test rsi, rsi
+    jz .no
+    test rcx, rcx
+    jz .no
+    mov rax, rdi
+    add rax, rsi
+    jc .no
+    mov r8, rdx
+    add r8, rcx
+    jc .no
+    cmp rdi, r8
+    jae .yes
+    cmp rdx, rax
+    jae .yes
+.no:
+    xor eax, eax
+    ret
+.yes:
+    mov eax, 1
+    ret
+
+; Initialize the metadata for a newly-created, inactive address space.
+paging_space_init:
+    test rdi, rdi
+    jz .input
+    test rsi, rsi
+    jz .input
+    test rcx, rcx
+    jz .input
+    test rdi, 7
+    jnz .input
+    test rsi, 7
+    jnz .input
+    test rcx, 7
+    jnz .input
+    mov rax, rdi
+    add rax, PAGING_SPACE_INFO_size
+    jc .input
+    mov rax, rcx
+    add rax, PAGING_SPACE_CONTEXT_size
+    jc .input
+    push rbx
+    push rbp
+    push r12
+    push r13
+    sub rsp, 40
+    mov rbx, rdi
+    mov rbp, rsi
+    mov r12d, edx
+    mov r13, rcx
+    mov rdi, rbx
+    mov esi, PAGING_SPACE_INFO_size
+    mov rdx, r13
+    mov ecx, PAGING_SPACE_CONTEXT_size
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz .context
+    cmp dword [r13 + PAGING_SPACE_CONTEXT.flags], PAGING_SPACE_CONTEXT_VALID
+    jne .context
+    cmp dword [r13 + PAGING_SPACE_CONTEXT.reserved], 0
+    jne .context
+    test r12d, r12d
+    jz .context
+    cmp r12d, PAGING_SPACE_MAX_MAPPINGS
+    ja .context
+    mov rax, r12
+    imul rax, PAGING_SPACE_MAPPING_size
+    add rax, rbp
+    jc .context
+    mov [rsp + 16], rax          ; exclusive mapping-storage end
+    ; The array must not alias any metadata structure that initialization
+    ; will read or write, otherwise the zeroing pass could corrupt its inputs.
+    mov rax, rbx
+    add rax, PAGING_SPACE_INFO_size
+    jc .context
+    cmp rbp, rax
+    jae .storage_disjoint_space
+    cmp rbx, [rsp + 16]
+    jb .context
+.storage_disjoint_space:
+    mov rax, r13
+    add rax, PAGING_SPACE_CONTEXT_size
+    jc .context
+    cmp rbp, rax
+    jae .storage_disjoint_context
+    cmp r13, [rsp + 16]
+    jb .context
+.storage_disjoint_context:
+    mov rax, [r13 + PAGING_SPACE_CONTEXT.target_paging_info]
+    test rax, rax
+    jz .context
+    test rax, 7
+    jnz .context
+    mov rdx, rax
+    add rdx, PAGING_INFO_size
+    jc .context
+    mov [rsp + 24], rax
+    mov rdi, rbx
+    mov esi, PAGING_SPACE_INFO_size
+    mov rdx, rax
+    mov ecx, PAGING_INFO_size
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz .context
+    mov rdi, r13
+    mov esi, PAGING_SPACE_CONTEXT_size
+    mov rdx, [rsp + 24]
+    mov ecx, PAGING_INFO_size
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz .context
+    mov rdx, [rsp + 24]
+    add rdx, PAGING_INFO_size
+    cmp rbp, rdx
+    jae .storage_disjoint_target
+    mov rax, [rsp + 24]
+    cmp rax, [rsp + 16]
+    jb .context
+.storage_disjoint_target:
+    mov rax, [rsp + 24]
+    test dword [rax + PAGING_INFO.flags], PAGING_FLAG_VALID
+    jz .context
+    cmp dword [rax + PAGING_INFO.reserved], 0
+    jne .context
+    mov rdx, [rax + PAGING_INFO.root_physical]
+    test rdx, 0xFFF
+    jnz .context
+    mov ecx, [rax + PAGING_INFO.physical_address_bits]
+    cmp ecx, 32
+    jb .context
+    cmp ecx, 52
+    ja .context
+    mov r8, 1
+    shl r8, cl
+    cmp rdx, r8
+    jae .context
+    mov [rbx + PAGING_SPACE_INFO.root_physical], rdx
+    mov edx, [rax + PAGING_INFO.level_count]
+    mov [rbx + PAGING_SPACE_INFO.level_count], edx
+    mov rax, [r13 + PAGING_SPACE_CONTEXT.active_paging_info]
+    test rax, rax
+    jz .context
+    test rax, 7
+    jnz .context
+    mov rdx, rax
+    add rdx, PAGING_INFO_size
+    jc .context
+    mov [rsp + 32], rax
+    mov rdi, rbx
+    mov esi, PAGING_SPACE_INFO_size
+    mov rdx, rax
+    mov ecx, PAGING_INFO_size
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz .context
+    mov rdi, r13
+    mov esi, PAGING_SPACE_CONTEXT_size
+    mov rdx, [rsp + 32]
+    mov ecx, PAGING_INFO_size
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz .context
+    mov rdi, [rsp + 24]
+    mov esi, PAGING_INFO_size
+    mov rdx, [rsp + 32]
+    mov ecx, PAGING_INFO_size
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz .context
+    mov rax, [rsp + 32]
+    mov rdx, rax
+    add rdx, PAGING_INFO_size
+    cmp rbp, rdx
+    jae .storage_disjoint_active
+    cmp rax, [rsp + 16]
+    jb .context
+.storage_disjoint_active:
+    mov rdx, [rsp + 24]
+    mov rax, [rsp + 32]
+    mov ecx, [rdx + PAGING_INFO.level_count]
+    cmp ecx, [rax + PAGING_INFO.level_count]
+    jne .context
+    mov ecx, [rdx + PAGING_INFO.virtual_address_bits]
+    cmp ecx, [rax + PAGING_INFO.virtual_address_bits]
+    jne .context
+    mov ecx, [rdx + PAGING_INFO.physical_address_bits]
+    cmp ecx, [rax + PAGING_INFO.physical_address_bits]
+    jne .context
+    mov ecx, [rdx + PAGING_INFO.flags]
+    xor ecx, [rax + PAGING_INFO.flags]
+    test ecx, (PAGING_FLAG_NXE | PAGING_FLAG_LA57 | PAGING_FLAG_PAGE_1G)
+    jnz .context
+    mov rdi, rbp
+    mov rsi, [rsp + 16]
+    sub rsi, rbp
+    mov rax, [r13 + PAGING_SPACE_CONTEXT.active_paging_info]
+    mov edx, [rax + PAGING_INFO.virtual_address_bits]
+    call paging_space_canonical_range
+    test eax, eax
+    jz .context
+    cmp qword [r13 + PAGING_SPACE_CONTEXT.table_resolver], 0
+    je .context
+    cmp qword [r13 + PAGING_SPACE_CONTEXT.table_owner_validator], 0
+    je .context
+    cmp qword [r13 + PAGING_SPACE_CONTEXT.target_validator], 0
+    je .context
+    mov rdx, [r13 + PAGING_SPACE_CONTEXT.serialization_lock]
+    test rdx, rdx
+    jz .context
+    test rdx, 7
+    jnz .context
+    mov [rsp + 8], rdx
+    ; A space begins with PCID 0 and may not alias the current CR3 root.
+    mov rax, [r13 + PAGING_SPACE_CONTEXT.target_paging_info]
+    mov rdx, [rax + PAGING_INFO.root_physical]
+    mov rax, [r13 + PAGING_SPACE_CONTEXT.active_paging_info]
+    cmp rdx, [rax + PAGING_INFO.root_physical]
+    je .active
+    ; Confirm architecture state and current active snapshot.
+    mov rdi, rax
+    call paging_space_check_active_snapshot
+    test eax, eax
+    jnz .context
+    mov rax, [r13 + PAGING_SPACE_CONTEXT.target_paging_info]
+    mov rdx, [r13 + PAGING_SPACE_CONTEXT.active_paging_info]
+    mov rcx, [rax + PAGING_INFO.cr0]
+    cmp rcx, [rdx + PAGING_INFO.cr0]
+    jne .context
+    mov rcx, [rax + PAGING_INFO.cr4]
+    cmp rcx, [rdx + PAGING_INFO.cr4]
+    jne .context
+    mov rcx, [rax + PAGING_INFO.efer]
+    cmp rcx, [rdx + PAGING_INFO.efer]
+    jne .context
+    pushfq
+    pop rdx
+    test rdx, 0x200
+    jnz .if_enabled
+    mov rdi, [rax + PAGING_INFO.root_physical]
+    mov rax, [r13 + PAGING_SPACE_CONTEXT.table_owner_validator]
+    mov esi, PAGE_OWNER_PAGE_TABLE
+    mov rdx, [r13 + PAGING_SPACE_CONTEXT.table_owner_cookie]
+    call rax
+    cmp eax, 1
+    jne .owner
+    mov rdi, [r13 + PAGING_SPACE_CONTEXT.active_paging_info]
+    call paging_space_check_active_snapshot
+    test eax, eax
+    jnz .context
+    ; IF must be clear while the shared metadata lock is acquired.
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .if_enabled
+    mov rdi, [rsp + 8]
+    xor eax, eax
+    mov edx, 1
+    lock cmpxchg qword [rdi], rdx
+    jne .locked
+    mov rdi, rbp
+    mov eax, r12d
+    imul ecx, eax, PAGING_SPACE_MAPPING_size / 8
+    xor eax, eax
+    cld
+    rep stosq
+    mov [rbx + PAGING_SPACE_INFO.mappings_pointer], rbp
+    mov [rbx + PAGING_SPACE_INFO.mapping_capacity], r12d
+    mov dword [rbx + PAGING_SPACE_INFO.mapping_count], 0
+    mov dword [rbx + PAGING_SPACE_INFO.pcid], 0
+    mov qword [rbx + PAGING_SPACE_INFO.generation], 1
+    mov qword [rbx + PAGING_SPACE_INFO.activation_generation], 0
+    mov qword [rbx + PAGING_SPACE_INFO.reserved], 0
+    mov rax, [r13 + PAGING_SPACE_CONTEXT.target_paging_info]
+    mov eax, [rax + PAGING_INFO.physical_address_bits]
+    mov [rbx + PAGING_SPACE_INFO.physical_address_bits], eax
+    mov dword [rbx + PAGING_SPACE_INFO.last_error], PAGING_SPACE_ERROR_NONE
+    mov dword [rbx + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
+    mov rdi, [rsp + 8]
+    mov qword [rdi], 0
+    xor eax, eax
+    jmp .done
+.active:
+    mov eax, PAGING_SPACE_ERROR_ACTIVE_ROOT
+    jmp .fail
+.owner:
+    mov eax, PAGING_SPACE_ERROR_OWNER
+    jmp .fail
+.if_enabled:
+    mov eax, PAGING_SPACE_ERROR_IF_ENABLED
+    jmp .done
+.locked:
+    mov eax, PAGING_SPACE_ERROR_LOCKED
+    jmp .done
+.context:
+    mov eax, PAGING_SPACE_ERROR_CONTEXT
+.fail:
+    mov dword [rbx + PAGING_SPACE_INFO.flags], 0
+    mov [rbx + PAGING_SPACE_INFO.last_error], eax
+.done:
+    add rsp, 40
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.input:
+    mov eax, PAGING_SPACE_ERROR_INPUT
+    ret
+
+; Verify the metadata array is bounded, canonical, disjoint from all control
+; records, sorted, and well formed. RDI=SPACE_INFO *, RSI=SPACE_CONTEXT *.
+; Returns EAX=0 or PAGING_SPACE_ERROR_LEDGER.
+paging_space_validate_ledger:
+    push rbx
+    push rbp
+    push r12
+    sub rsp, 32
+    mov rbx, rdi
+    mov eax, [rbx + PAGING_SPACE_INFO.mapping_count]
+    cmp eax, [rbx + PAGING_SPACE_INFO.mapping_capacity]
+    ja .bad
+    cmp eax, PAGING_SPACE_MAX_MAPPINGS
+    ja .bad
+    mov [rsp], rax
+    mov eax, [rbx + PAGING_SPACE_INFO.mapping_capacity]
+    test eax, eax
+    jz .bad
+    cmp eax, PAGING_SPACE_MAX_MAPPINGS
+    ja .bad
+    mov [rsp + 8], rax
+    test rsi, rsi
+    jz .bad
+    test rsi, 7
+    jnz .bad
+    mov rax, rsi
+    add rax, PAGING_SPACE_CONTEXT_size
+    jc .bad
+    mov [rsp + 24], rsi
+    mov r12, [rbx + PAGING_SPACE_INFO.mappings_pointer]
+    test r12, r12
+    jz .bad
+    test r12, 7
+    jnz .bad
+    mov rax, [rsp + 8]
+    imul rax, PAGING_SPACE_MAPPING_size
+    add rax, r12
+    jc .bad
+
+    ; The complete mapping-storage array must be canonical and must not alias
+    ; the address-space info, caller context, or either paging-info record.
+    mov rdi, r12
+    mov rsi, [rsp + 8]
+    imul rsi, PAGING_SPACE_MAPPING_size
+    mov edx, [rbx + PAGING_SPACE_INFO.level_count]
+    cmp edx, 4
+    je .storage_canon48
+    cmp edx, 5
+    jne .bad
+    mov edx, 57
+    jmp .storage_canon
+.storage_canon48:
+    mov edx, 48
+.storage_canon:
+    call paging_space_canonical_range
+    test eax, eax
+    jz .bad
+
+    mov rdi, rbx
+    mov esi, PAGING_SPACE_INFO_size
+    mov rdx, r12
+    mov rcx, [rsp + 8]
+    imul rcx, PAGING_SPACE_MAPPING_size
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz .bad
+    mov rdi, [rsp + 24]
+    mov esi, PAGING_SPACE_CONTEXT_size
+    mov rdx, r12
+    mov rcx, [rsp + 8]
+    imul rcx, PAGING_SPACE_MAPPING_size
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz .bad
+    mov rax, [rsp + 24]
+    mov rdx, [rax + PAGING_SPACE_CONTEXT.target_paging_info]
+    test rdx, rdx
+    jz .bad
+    mov rdi, rdx
+    mov esi, PAGING_INFO_size
+    mov rdx, r12
+    mov rcx, [rsp + 8]
+    imul rcx, PAGING_SPACE_MAPPING_size
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz .bad
+    mov rax, [rsp + 24]
+    mov rdx, [rax + PAGING_SPACE_CONTEXT.active_paging_info]
+    test rdx, rdx
+    jz .bad
+    mov rdi, rdx
+    mov esi, PAGING_INFO_size
+    mov rdx, r12
+    mov rcx, [rsp + 8]
+    imul rcx, PAGING_SPACE_MAPPING_size
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz .bad
+
+    mov qword [rsp + 16], 0      ; previous virtual end
+    xor ebp, ebp
+.scan:
+    cmp rbp, [rsp]
+    jae .ok
+    mov rdi, rbp
+    imul rdi, PAGING_SPACE_MAPPING_size
+    add rdi, r12
+    mov r8, [rdi + PAGING_SPACE_MAPPING.virtual_base]
+    mov r9, [rdi + PAGING_SPACE_MAPPING.physical_base]
+    mov r10, [rdi + PAGING_SPACE_MAPPING.page_count]
+    test r10, r10
+    jz .bad
+    cmp r10, PAGING_SPACE_MAX_PAGES_PER_MAP
+    ja .bad
+    test r8, 0xFFF
+    jnz .bad
+    test r9, 0xFFF
+    jnz .bad
+    cmp dword [rdi + PAGING_SPACE_MAPPING.owner_id], 0
+    je .bad
+    cmp dword [rdi + PAGING_SPACE_MAPPING.map_flags], PAGING_SPACE_MAP_MASK
+    ja .bad
+    cmp dword [rdi + PAGING_SPACE_MAPPING.flags], PAGING_SPACE_MAP_FLAG_VALID
+    jne .bad
+    cmp dword [rdi + PAGING_SPACE_MAPPING.reserved], 0
+    jne .bad
+    mov rax, r10
+    shl rax, 12
+    add rax, r8
+    jc .bad
+    mov rax, r10
+    shl rax, 12
+    add rax, r9
+    jc .bad
+    dec rax
+    mov ecx, [rbx + PAGING_SPACE_INFO.physical_address_bits]
+    cmp ecx, 32
+    jb .bad
+    cmp ecx, 52
+    ja .bad
+    shr rax, cl
+    jnz .bad
+    mov r11, rdi                  ; retain record pointer across canonical helper
+    mov rdi, r8
+    mov rsi, r10
+    shl rsi, 12
+    mov eax, [rbx + PAGING_SPACE_INFO.level_count]
+    cmp eax, 4
+    je .canon48
+    mov edx, 57
+    jmp .canon
+.canon48:
+    mov edx, 48
+.canon:
+    call paging_space_canonical_range
+    test eax, eax
+    jz .bad
+    cmp r8, [rsp + 16]
+    jb .bad
+    mov rax, [r11 + PAGING_SPACE_MAPPING.page_count]
+    shl rax, 12
+    add rax, [r11 + PAGING_SPACE_MAPPING.virtual_base]
+    mov [rsp + 16], rax
+    inc rbp
+    jmp .scan
+.ok:
+    xor eax, eax
+    jmp .done
+.bad:
+    mov eax, PAGING_SPACE_ERROR_LEDGER
+.done:
+    add rsp, 32
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+; Register one mapping only after a full target-root walk and per-page owner
+; validation. Request is one contiguous, aligned extent of 4-KiB leaves.
+paging_space_register_verified:
+    test rdi, rdi
+    jz .input
+    test rsi, rsi
+    jz .input
+    test rdx, rdx
+    jz .input
+    test rdi, 7
+    jnz .input
+    test rsi, 7
+    jnz .input
+    test rdx, 7
+    jnz .input
+    mov rax, rdx
+    add rax, PAGING_SPACE_MAP_REQUEST_size
+    jc .input
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, SPACE_LOCAL_FRAME
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov qword [rsp + SPACE_LOCAL_LOCK], 0
+    mov dword [rsp + SPACE_LOCAL_ERROR], PAGING_SPACE_ERROR_CONTEXT
+    mov rdi, r12
+    mov rsi, r13
+    call paging_space_validate_pair
+    test eax, eax
+    jnz .fail_code
+    mov eax, [r12 + PAGING_SPACE_INFO.flags]
+    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
+    jnz .sealed
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .if_enabled
+    mov rbx, [r13 + PAGING_SPACE_CONTEXT.serialization_lock]
+    xor eax, eax
+    mov edx, 1
+    lock cmpxchg qword [rbx], rdx
+    jne .locked
+    mov [rsp + SPACE_LOCAL_LOCK], rbx
+    mov rdi, r12
+    mov rsi, r13
+    call paging_space_validate_pair
+    test eax, eax
+    jnz .fail_code
+    mov eax, [r12 + PAGING_SPACE_INFO.flags]
+    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
+    jnz .sealed
+    mov rdi, r12
+    mov rsi, r13
+    call paging_space_validate_ledger
+    test eax, eax
+    jnz .fail_code
+    mov r15, [r12 + PAGING_SPACE_INFO.mappings_pointer]
+    mov eax, [r12 + PAGING_SPACE_INFO.mapping_count]
+    mov [rsp + SPACE_LOCAL_COUNT], rax
+    mov eax, [r12 + PAGING_SPACE_INFO.mapping_capacity]
+    mov [rsp + SPACE_LOCAL_CAPACITY], rax
+    cmp eax, [rsp + SPACE_LOCAL_COUNT]
+    jbe .capacity
+    mov rax, [r14 + PAGING_SPACE_MAP_REQUEST.virtual_base]
+    mov [rsp + SPACE_LOCAL_REQUEST + 0], rax
+    mov rax, [r14 + PAGING_SPACE_MAP_REQUEST.physical_base]
+    mov [rsp + SPACE_LOCAL_REQUEST + 8], rax
+    mov rax, [r14 + PAGING_SPACE_MAP_REQUEST.page_count]
+    mov [rsp + SPACE_LOCAL_REQUEST + 16], rax
+    mov eax, [r14 + PAGING_SPACE_MAP_REQUEST.owner_id]
+    mov [rsp + SPACE_LOCAL_REQUEST + 24], eax
+    mov eax, [r14 + PAGING_SPACE_MAP_REQUEST.map_flags]
+    mov [rsp + SPACE_LOCAL_REQUEST + 28], eax
+    mov rax, [rsp + SPACE_LOCAL_REQUEST + 0]
+    mov [rsp + SPACE_LOCAL_VA], rax
+    mov rax, [rsp + SPACE_LOCAL_REQUEST + 8]
+    mov [rsp + SPACE_LOCAL_PA], rax
+    mov rax, [rsp + SPACE_LOCAL_REQUEST + 16]
+    mov [rsp + SPACE_LOCAL_PAGE_COUNT], rax
+    mov eax, [rsp + SPACE_LOCAL_REQUEST + 24]
+    mov [rsp + SPACE_LOCAL_OWNER], eax
+    mov eax, [rsp + SPACE_LOCAL_REQUEST + 28]
+    mov [rsp + SPACE_LOCAL_MAP_FLAGS], eax
+    mov eax, [rsp + SPACE_LOCAL_MAP_FLAGS]
+    test eax, ~PAGING_SPACE_MAP_MASK
+    jnz .input_locked
+    cmp qword [rsp + SPACE_LOCAL_PAGE_COUNT], 0
+    je .input_locked
+    cmp qword [rsp + SPACE_LOCAL_PAGE_COUNT], PAGING_SPACE_MAX_PAGES_PER_MAP
+    ja .capacity
+    cmp dword [rsp + SPACE_LOCAL_OWNER], 0
+    je .input_locked
+    mov rax, [rsp + SPACE_LOCAL_VA]
+    test rax, 0xFFF
+    jnz .input_locked
+    mov rdx, [rsp + SPACE_LOCAL_PA]
+    test rdx, 0xFFF
+    jnz .input_locked
+    mov rax, [rsp + SPACE_LOCAL_PAGE_COUNT]
+    shl rax, 12
+    add rax, [rsp + SPACE_LOCAL_VA]
+    jc .overflow
+    mov [rsp + SPACE_LOCAL_VA_END], rax
+    mov rax, [rsp + SPACE_LOCAL_PAGE_COUNT]
+    shl rax, 12
+    add rax, [rsp + SPACE_LOCAL_PA]
+    jc .overflow
+    mov [rsp + SPACE_LOCAL_PA_END], rax
+    mov rdi, [rsp + SPACE_LOCAL_VA]
+    mov rsi, [rsp + SPACE_LOCAL_PAGE_COUNT]
+    shl rsi, 12
+    mov rax, [r13 + PAGING_SPACE_CONTEXT.target_paging_info]
+    mov edx, [rax + PAGING_INFO.virtual_address_bits]
+    call paging_space_canonical_range
+    test eax, eax
+    jz .input_locked
+    mov rax, [rsp + SPACE_LOCAL_PA_END]
+    dec rax
+    mov rcx, [r13 + PAGING_SPACE_CONTEXT.target_paging_info]
+    mov ecx, [rcx + PAGING_INFO.physical_address_bits]
+    shr rax, cl
+    jnz .overflow
+
+    ; Validate and find the insertion point in the sorted virtual ledger.
+    mov qword [rsp + SPACE_LOCAL_INSERT], -1
+    mov qword [rsp + SPACE_LOCAL_PREV_END], 0
+    xor ecx, ecx
+.scan_existing:
+    cmp rcx, [rsp + SPACE_LOCAL_COUNT]
+    jae .scan_existing_done
+    mov eax, ecx
+    imul rax, PAGING_SPACE_MAPPING_size
+    lea rdi, [r15 + rax]
+    mov r8, [rdi + PAGING_SPACE_MAPPING.virtual_base]
+    mov r9, [rdi + PAGING_SPACE_MAPPING.page_count]
+    mov rax, r9
+    shl rax, 12
+    add rax, r8
+    jc .ledger_error
+    cmp r8, [rsp + SPACE_LOCAL_PREV_END]
+    jb .ledger_error
+    mov [rsp + SPACE_LOCAL_PREV_END], rax
+    cmp rax, [rsp + SPACE_LOCAL_VA]
+    jbe .existing_next
+    cmp r8, [rsp + SPACE_LOCAL_VA_END]
+    jae .record_insert_candidate
+    jmp .mapping_conflict
+.record_insert_candidate:
+    cmp qword [rsp + SPACE_LOCAL_INSERT], -1
+    jne .existing_next
+    mov [rsp + SPACE_LOCAL_INSERT], rcx
+.existing_next:
+    inc rcx
+    jmp .scan_existing
+.scan_existing_done:
+    cmp qword [rsp + SPACE_LOCAL_INSERT], -1
+    jne .insert_index_ready
+    mov rax, [rsp + SPACE_LOCAL_COUNT]
+    mov [rsp + SPACE_LOCAL_INSERT], rax
+.insert_index_ready:
+    cmp qword [r12 + PAGING_SPACE_INFO.generation], -1
+    je .overflow
+
+    ; Verify every physical page and every target-root 4-KiB translation.
+    mov rax, [rsp + SPACE_LOCAL_VA]
+    mov [rsp + SPACE_LOCAL_VA], rax
+    mov rax, [rsp + SPACE_LOCAL_PA]
+    mov [rsp + SPACE_LOCAL_PA], rax
+    mov qword [rsp + SPACE_LOCAL_LOOP], 0
+.verify_pages:
+    mov rax, [rsp + SPACE_LOCAL_LOOP]
+    cmp rax, [rsp + SPACE_LOCAL_PAGE_COUNT]
+    jae .verified_all
+    mov rax, [r13 + PAGING_SPACE_CONTEXT.target_validator]
+    mov rdi, [rsp + SPACE_LOCAL_PA]
+    mov esi, [rsp + SPACE_LOCAL_OWNER]
+    mov edx, [rsp + SPACE_LOCAL_MAP_FLAGS]
+    mov rcx, [r13 + PAGING_SPACE_CONTEXT.target_cookie]
+    call rax
+    cmp eax, 1
+    jne .owner_error
+    mov rdi, [r13 + PAGING_SPACE_CONTEXT.target_paging_info]
+    lea rsi, [rel paging_space_checked_table_resolver]
+    mov rdx, r13
+    mov rcx, [rsp + SPACE_LOCAL_VA]
+    lea r8, [rsp + SPACE_LOCAL_WALK]
+    call paging_walk_virtual
+    test eax, eax
+    jnz .mapping_error
+    cmp qword [rsp + SPACE_LOCAL_WALK + PAGING_RESULT.page_size], 4096
+    jne .mapping_error
+    test qword [rsp + SPACE_LOCAL_WALK + PAGING_RESULT.leaf_entry], (1 << 8)
+    jnz .mapping_error
+    mov rax, [rsp + SPACE_LOCAL_WALK + PAGING_RESULT.physical_address]
+    cmp rax, [rsp + SPACE_LOCAL_PA]
+    jne .mapping_error
+    mov eax, [rsp + SPACE_LOCAL_WALK + PAGING_RESULT.effective_flags]
+    test eax, PAGING_RESULT_PRESENT
+    jz .mapping_error
+    test dword [rsp + SPACE_LOCAL_MAP_FLAGS], PAGING_MAP_FLAG_WRITE
+    jz .verify_ro
+    test eax, PAGING_RESULT_WRITABLE
+    jz .mapping_error
+    jmp .verify_user
+.verify_ro:
+    test eax, PAGING_RESULT_WRITABLE
+    jnz .mapping_error
+.verify_user:
+    test dword [rsp + SPACE_LOCAL_MAP_FLAGS], PAGING_MAP_FLAG_USER
+    jz .verify_supervisor
+    test eax, PAGING_RESULT_USER
+    jz .mapping_error
+    jmp .verify_nx
+.verify_supervisor:
+    test eax, PAGING_RESULT_USER
+    jnz .mapping_error
+.verify_nx:
+    test dword [rsp + SPACE_LOCAL_MAP_FLAGS], PAGING_MAP_FLAG_NX
+    jz .verify_exec
+    test eax, PAGING_RESULT_NO_EXECUTE
+    jz .mapping_error
+    jmp .verify_advance
+.verify_exec:
+    test eax, PAGING_RESULT_NO_EXECUTE
+    jnz .mapping_error
+.verify_advance:
+    add qword [rsp + SPACE_LOCAL_VA], 4096
+    add qword [rsp + SPACE_LOCAL_PA], 4096
+    inc qword [rsp + SPACE_LOCAL_LOOP]
+    jmp .verify_pages
+.verified_all:
+    ; Callbacks may have changed the active context or address-space metadata.
+    ; Revalidate while holding the shared lock immediately before mutation.
+    mov rdi, r12
+    mov rsi, r13
+    call paging_space_validate_pair
+    test eax, eax
+    jnz .fail_code
+    mov rdi, [r13 + PAGING_SPACE_CONTEXT.active_paging_info]
+    call paging_space_check_active_snapshot
+    test eax, eax
+    jnz .fail_code
+    mov eax, [r12 + PAGING_SPACE_INFO.flags]
+    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
+    jnz .sealed
+    ; Shift the sorted tail backward, then install one fully verified record.
+    mov eax, [rsp + SPACE_LOCAL_COUNT]
+    sub eax, [rsp + SPACE_LOCAL_INSERT]
+    jz .insert_done_shift
+    imul ecx, eax, PAGING_SPACE_MAPPING_size / 8
+    mov rax, [rsp + SPACE_LOCAL_INSERT]
+    imul rax, PAGING_SPACE_MAPPING_size
+    lea rsi, [r15 + rax]
+    mov rdi, rsi
+    mov eax, ecx
+    shl rax, 3
+    add rsi, rax
+    sub rsi, 8
+    add rdi, rax
+    add rdi, PAGING_SPACE_MAPPING_size
+    sub rdi, 8
+    std
+    rep movsq
+    cld
+.insert_done_shift:
+    mov rax, [rsp + SPACE_LOCAL_INSERT]
+    imul rax, PAGING_SPACE_MAPPING_size
+    lea rdi, [r15 + rax]
+    mov rax, [rsp + SPACE_LOCAL_REQUEST + 0]
+    mov [rdi + PAGING_SPACE_MAPPING.virtual_base], rax
+    mov rax, [rsp + SPACE_LOCAL_REQUEST + 8]
+    mov [rdi + PAGING_SPACE_MAPPING.physical_base], rax
+    mov rax, [rsp + SPACE_LOCAL_REQUEST + 16]
+    mov [rdi + PAGING_SPACE_MAPPING.page_count], rax
+    mov eax, [rsp + SPACE_LOCAL_REQUEST + 24]
+    mov [rdi + PAGING_SPACE_MAPPING.owner_id], eax
+    mov eax, [rsp + SPACE_LOCAL_REQUEST + 28]
+    mov [rdi + PAGING_SPACE_MAPPING.map_flags], eax
+    mov dword [rdi + PAGING_SPACE_MAPPING.flags], PAGING_SPACE_MAP_FLAG_VALID
+    mov dword [rdi + PAGING_SPACE_MAPPING.reserved], 0
+    inc dword [r12 + PAGING_SPACE_INFO.mapping_count]
+    inc qword [r12 + PAGING_SPACE_INFO.generation]
+    mov dword [r12 + PAGING_SPACE_INFO.last_error], PAGING_SPACE_ERROR_NONE
+    xor eax, eax
+    jmp .unlock
+.mapping_conflict:
+    mov eax, PAGING_SPACE_ERROR_MAPPING
+    jmp .fail_code
+.owner_error:
+    mov eax, PAGING_SPACE_ERROR_OWNER
+    jmp .fail_code
+.mapping_error:
+    mov eax, PAGING_SPACE_ERROR_MAPPING
+    jmp .fail_code
+.ledger_error:
+    mov eax, PAGING_SPACE_ERROR_LEDGER
+    jmp .fail_code
+.capacity:
+    mov eax, PAGING_SPACE_ERROR_CAPACITY
+    jmp .fail_code
+.overflow:
+    mov eax, PAGING_SPACE_ERROR_OVERFLOW
+    jmp .fail_code
+.input_locked:
+    mov eax, PAGING_SPACE_ERROR_INPUT
+    jmp .fail_code
+.sealed:
+    mov eax, PAGING_SPACE_ERROR_SEALED
+    jmp .fail_code
+.if_enabled:
+    mov eax, PAGING_SPACE_ERROR_IF_ENABLED
+    jmp .unlock
+.locked:
+    mov eax, PAGING_SPACE_ERROR_LOCKED
+    jmp .unlock
+.fail_code:
+    mov [rsp + SPACE_LOCAL_ERROR], eax
+    cmp qword [rsp + SPACE_LOCAL_LOCK], 0
+    je .unlock
+    mov [r12 + PAGING_SPACE_INFO.last_error], eax
+.unlock:
+    mov rbx, [rsp + SPACE_LOCAL_LOCK]
+    test rbx, rbx
+    jz .return
+    mov qword [rbx], 0
+.return:
+    add rsp, SPACE_LOCAL_FRAME
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.input:
+    mov eax, PAGING_SPACE_ERROR_INPUT
+    ret
+
+; Remove a ledger record only after the caller has cleared its PTEs. Every
+; page is re-walked and must return NOT_PRESENT before metadata is changed.
+; This API does not itself unmap or reclaim a table page.
+paging_space_unregister_unmapped:
+    test rdi, rdi
+    jz .input
+    test rsi, rsi
+    jz .input
+    test rdx, rdx
+    jz .input
+    test rdi, 7
+    jnz .input
+    test rsi, 7
+    jnz .input
+    test rdx, 7
+    jnz .input
+    mov rax, rdx
+    add rax, PAGING_SPACE_MAP_REQUEST_size
+    jc .input
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, SPACE_LOCAL_FRAME
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov qword [rsp + SPACE_LOCAL_LOCK], 0
+    mov rdi, r12
+    mov rsi, r13
+    call paging_space_validate_pair
+    test eax, eax
+    jnz .fail_code
+    mov eax, [r12 + PAGING_SPACE_INFO.flags]
+    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
+    jnz .sealed
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .if_enabled
+    mov rbx, [r13 + PAGING_SPACE_CONTEXT.serialization_lock]
+    xor eax, eax
+    mov edx, 1
+    lock cmpxchg qword [rbx], rdx
+    jne .locked
+    mov [rsp + SPACE_LOCAL_LOCK], rbx
+    mov rdi, r12
+    mov rsi, r13
+    call paging_space_validate_pair
+    test eax, eax
+    jnz .fail_code
+    mov eax, [r12 + PAGING_SPACE_INFO.flags]
+    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
+    jnz .sealed
+    mov rdi, r12
+    mov rsi, r13
+    call paging_space_validate_ledger
+    test eax, eax
+    jnz .fail_code
+    mov r15, [r12 + PAGING_SPACE_INFO.mappings_pointer]
+    mov eax, [r12 + PAGING_SPACE_INFO.mapping_count]
+    mov [rsp + SPACE_LOCAL_COUNT], rax
+    ; Request must exactly identify one whole ledger extent.
+    mov rax, [r14 + PAGING_SPACE_MAP_REQUEST.virtual_base]
+    mov [rsp + SPACE_LOCAL_VA], rax
+    mov rax, [r14 + PAGING_SPACE_MAP_REQUEST.physical_base]
+    mov [rsp + SPACE_LOCAL_PA], rax
+    mov rax, [r14 + PAGING_SPACE_MAP_REQUEST.page_count]
+    mov [rsp + SPACE_LOCAL_PAGE_COUNT], rax
+    mov eax, [r14 + PAGING_SPACE_MAP_REQUEST.owner_id]
+    mov [rsp + SPACE_LOCAL_OWNER], eax
+    mov eax, [r14 + PAGING_SPACE_MAP_REQUEST.map_flags]
+    mov [rsp + SPACE_LOCAL_MAP_FLAGS], eax
+    mov qword [rsp + SPACE_LOCAL_INSERT], -1
+    xor ecx, ecx
+.find_record:
+    cmp rcx, [rsp + SPACE_LOCAL_COUNT]
+    jae .not_found
+    mov eax, ecx
+    imul rax, PAGING_SPACE_MAPPING_size
+    lea rdi, [r15 + rax]
+    mov rax, [rdi + PAGING_SPACE_MAPPING.virtual_base]
+    cmp rax, [rsp + SPACE_LOCAL_VA]
+    jne .find_next
+    mov rax, [rdi + PAGING_SPACE_MAPPING.physical_base]
+    cmp rax, [rsp + SPACE_LOCAL_PA]
+    jne .find_next
+    mov rax, [rdi + PAGING_SPACE_MAPPING.page_count]
+    cmp rax, [rsp + SPACE_LOCAL_PAGE_COUNT]
+    jne .find_next
+    mov eax, [rdi + PAGING_SPACE_MAPPING.owner_id]
+    cmp eax, [rsp + SPACE_LOCAL_OWNER]
+    jne .find_next
+    mov eax, [rdi + PAGING_SPACE_MAPPING.map_flags]
+    cmp eax, [rsp + SPACE_LOCAL_MAP_FLAGS]
+    jne .find_next
+    mov [rsp + SPACE_LOCAL_INSERT], rcx
+    jmp .found_record
+.find_next:
+    inc rcx
+    jmp .find_record
+.not_found:
+    mov eax, PAGING_SPACE_ERROR_MAPPING
+    jmp .fail_code
+.found_record:
+    mov rax, [rsp + SPACE_LOCAL_PAGE_COUNT]
+    test rax, rax
+    jz .input_locked
+    cmp rax, PAGING_SPACE_MAX_PAGES_PER_MAP
+    ja .input_locked
+    mov rax, [rsp + SPACE_LOCAL_VA]
+    test rax, 0xFFF
+    jnz .input_locked
+    mov rax, [rsp + SPACE_LOCAL_PA]
+    test rax, 0xFFF
+    jnz .input_locked
+    mov qword [rsp + SPACE_LOCAL_LOOP], 0
+    mov rax, [rsp + SPACE_LOCAL_VA]
+    mov [rsp + SPACE_LOCAL_VA_END], rax
+    mov rax, [rsp + SPACE_LOCAL_PA]
+    mov [rsp + SPACE_LOCAL_PA_END], rax
+.verify_absent:
+    mov rax, [rsp + SPACE_LOCAL_LOOP]
+    cmp rax, [rsp + SPACE_LOCAL_PAGE_COUNT]
+    jae .all_absent
+    ; The page must still be owned by the ledger owner until cleanup is complete.
+    mov rax, [r13 + PAGING_SPACE_CONTEXT.target_validator]
+    mov rdi, [rsp + SPACE_LOCAL_PA_END]
+    mov esi, [rsp + SPACE_LOCAL_OWNER]
+    mov edx, [rsp + SPACE_LOCAL_MAP_FLAGS]
+    mov rcx, [r13 + PAGING_SPACE_CONTEXT.target_cookie]
+    call rax
+    cmp eax, 1
+    jne .owner_error
+    mov rdi, [r13 + PAGING_SPACE_CONTEXT.target_paging_info]
+    lea rsi, [rel paging_space_checked_table_resolver]
+    mov rdx, r13
+    mov rcx, [rsp + SPACE_LOCAL_VA_END]
+    lea r8, [rsp + SPACE_LOCAL_WALK]
+    call paging_walk_virtual
+    cmp eax, PAGING_ERROR_NOT_PRESENT
+    jne .still_present
+    add qword [rsp + SPACE_LOCAL_VA_END], 4096
+    add qword [rsp + SPACE_LOCAL_PA_END], 4096
+    inc qword [rsp + SPACE_LOCAL_LOOP]
+    jmp .verify_absent
+.all_absent:
+    ; Ensure no callback changed the active root/context before forgetting the
+    ; record. The shared lock serializes all address-space mapping operations.
+    mov rdi, r12
+    mov rsi, r13
+    call paging_space_validate_pair
+    test eax, eax
+    jnz .fail_code
+    mov rdi, [r13 + PAGING_SPACE_CONTEXT.active_paging_info]
+    call paging_space_check_active_snapshot
+    test eax, eax
+    jnz .fail_code
+    mov eax, [r12 + PAGING_SPACE_INFO.flags]
+    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
+    jnz .sealed
+    cmp qword [r12 + PAGING_SPACE_INFO.generation], -1
+    je .overflow
+    ; Remove the exact row by shifting the tail forward over it.
+    mov eax, [rsp + SPACE_LOCAL_COUNT]
+    mov rcx, [rsp + SPACE_LOCAL_INSERT]
+    inc rcx
+    cmp rcx, rax
+    jae .remove_done_shift
+    sub rax, rcx                  ; number of records after removed row
+    imul rcx, rax, PAGING_SPACE_MAPPING_size / 8
+    mov rax, [rsp + SPACE_LOCAL_INSERT]
+    imul rax, PAGING_SPACE_MAPPING_size
+    lea rdi, [r15 + rax]          ; destination is removed row
+    add rax, PAGING_SPACE_MAPPING_size
+    lea rsi, [r15 + rax]          ; source begins at next row
+    cld
+    rep movsq
+.remove_done_shift:
+    dec dword [r12 + PAGING_SPACE_INFO.mapping_count]
+    inc qword [r12 + PAGING_SPACE_INFO.generation]
+    mov dword [r12 + PAGING_SPACE_INFO.last_error], PAGING_SPACE_ERROR_NONE
+    xor eax, eax
+    jmp .unlock
+.still_present:
+    mov eax, PAGING_SPACE_ERROR_NOT_ABSENT
+    jmp .fail_code
+.owner_error:
+    mov eax, PAGING_SPACE_ERROR_OWNER
+    jmp .fail_code
+.overflow:
+    mov eax, PAGING_SPACE_ERROR_OVERFLOW
+    jmp .fail_code
+.input_locked:
+    mov eax, PAGING_SPACE_ERROR_INPUT
+    jmp .fail_code
+.sealed:
+    mov eax, PAGING_SPACE_ERROR_SEALED
+    jmp .fail_code
+.if_enabled:
+    mov eax, PAGING_SPACE_ERROR_IF_ENABLED
+    jmp .unlock
+.locked:
+    mov eax, PAGING_SPACE_ERROR_LOCKED
+    jmp .unlock
+.fail_code:
+    mov [rsp + SPACE_LOCAL_ERROR], eax
+    cmp qword [rsp + SPACE_LOCAL_LOCK], 0
+    je .unlock
+    mov [r12 + PAGING_SPACE_INFO.last_error], eax
+.unlock:
+    mov rbx, [rsp + SPACE_LOCAL_LOCK]
+    test rbx, rbx
+    jz .return
+    mov qword [rbx], 0
+.return:
+    add rsp, SPACE_LOCAL_FRAME
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.input:
+    mov eax, PAGING_SPACE_ERROR_INPUT
+    ret
+
+; Irreversibly seal this inactive PCID-0 root against further mapping changes.
+; A future activation routine must flush PCID-0 translations before loading
+; CR3 (bit 63 clear with PCIDE=1); this function does not flush or activate.
+paging_space_seal_for_activation:
+    test rdi, rdi
+    jz .input
+    test rsi, rsi
+    jz .input
+    test rdi, 7
+    jnz .input
+    test rsi, 7
+    jnz .input
+    push rbx
+    push rbp
+    push r12
+    push r13
+    sub rsp, 24
+    mov rbx, rdi
+    mov rbp, rsi
+    mov r12, rdx
+    mov rdi, rbx
+    mov rsi, rbp
+    call paging_space_validate_pair
+    test eax, eax
+    jnz .done
+    mov eax, [rbx + PAGING_SPACE_INFO.flags]
+    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
+    jnz .sealed
+    cmp qword [rbx + PAGING_SPACE_INFO.generation], r12
+    jne .stale
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .if_enabled
+    mov r13, [rbp + PAGING_SPACE_CONTEXT.serialization_lock]
+    xor eax, eax
+    mov edx, 1
+    lock cmpxchg qword [r13], rdx
+    jne .locked
+    ; Recheck generation, root ownership, and live active-root snapshot while
+    ; serialized. The owner callback must not acquire this same lock or alter
+    ; architectural paging state; the live snapshot is checked again after it.
+    cmp qword [rbx + PAGING_SPACE_INFO.generation], r12
+    jne .unlock_stale
+    mov rdi, rbx
+    mov rsi, rbp
+    call paging_space_validate_pair
+    test eax, eax
+    jnz .unlock_record
+    mov rax, [rbp + PAGING_SPACE_CONTEXT.active_paging_info]
+    mov rdi, rax
+    call paging_space_check_active_snapshot
+    test eax, eax
+    jnz .unlock_record
+    mov rax, [rbp + PAGING_SPACE_CONTEXT.target_paging_info]
+    mov rdx, [rax + PAGING_INFO.root_physical]
+    cmp rdx, [rbx + PAGING_SPACE_INFO.root_physical]
+    jne .unlock_context
+    mov rax, [rbp + PAGING_SPACE_CONTEXT.active_paging_info]
+    cmp rdx, [rax + PAGING_INFO.root_physical]
+    je .unlock_context
+    test dword [rbx + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED
+    jz .unlock_context
+    mov rdi, rbx
+    mov rsi, rbp
+    call paging_space_validate_ledger
+    test eax, eax
+    jnz .unlock_record
+    mov rax, [rbx + PAGING_SPACE_INFO.activation_generation]
+    cmp rax, -1
+    je .unlock_overflow
+    inc rax
+    mov [rbx + PAGING_SPACE_INFO.activation_generation], rax
+    mov dword [rbx + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
+    mov dword [rbx + PAGING_SPACE_INFO.last_error], PAGING_SPACE_ERROR_NONE
+    xor eax, eax
+    jmp .unlock
+.unlock_stale:
+    mov eax, PAGING_SPACE_ERROR_STALE
+    jmp .unlock_record
+.unlock_context:
+    mov eax, PAGING_SPACE_ERROR_CONTEXT
+    jmp .unlock_record
+.unlock_overflow:
+    mov eax, PAGING_SPACE_ERROR_OVERFLOW
+.unlock_record:
+    mov [rbx + PAGING_SPACE_INFO.last_error], eax
+.unlock:
+    mov qword [r13], 0
+    jmp .done
+.sealed:
+    mov eax, PAGING_SPACE_ERROR_SEALED
+    jmp .done
+.stale:
+    mov eax, PAGING_SPACE_ERROR_STALE
+    jmp .done
+.if_enabled:
+    mov eax, PAGING_SPACE_ERROR_IF_ENABLED
+    jmp .done
+.locked:
+    mov eax, PAGING_SPACE_ERROR_LOCKED
+    jmp .done
+.record:
+    mov [rbx + PAGING_SPACE_INFO.last_error], eax
+.done:
+    add rsp, 24
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.input:
+    mov eax, PAGING_SPACE_ERROR_INPUT
+    ret

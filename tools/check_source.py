@@ -27,6 +27,7 @@ PAGING_INFO = (ROOT / "include/paging.inc").read_text()
 PAGING = (ROOT / "kernel/mm/paging.asm").read_text()
 PAGING_COMMIT = (ROOT / "kernel/mm/paging_commit.asm").read_text()
 PAGING_FULL_COMMIT = (ROOT / "kernel/mm/paging_commit_full.asm").read_text()
+PAGING_SPACE = (ROOT / "kernel/mm/paging_space.asm").read_text()
 PCI = (ROOT / "kernel/bus/pci.asm").read_text()
 MADT = (ROOT / "kernel/firmware/madt.asm").read_text()
 AML = (ROOT / "kernel/firmware/aml.asm").read_text()
@@ -711,7 +712,6 @@ print("Paging commit: serialized single-leaf install into exclusive inactive roo
 
 print("Paging: read-only 4/5-level walker, UEFI identity resolver, and 4-KiB map preflight planner.")
 
-print("Source structure checks passed.")
 print(f"Boot information protocol: version {macro('BOOTINFO_VERSION')}, {size} bytes")
 print("Serial diagnostics: optional COM1, bounded polling.")
 print("CPU discovery: guarded CPUID leaves, read-only capability capture.")
@@ -1048,3 +1048,120 @@ if "call paging_commit_map_4k_full" in KERNEL:
 if "tools/test_paging_full_commit.py" not in makefile or "tools/test_paging_full_commit.py" not in makefile.split("py_compile", 1)[1]:
     raise AssertionError("Full paging commit reference tests are missing from make check/py_compile")
 print("Paging full commit: allocate/zero/verify first; transactional top-down publication into exclusive inactive roots; rollback before publication; no CR3/TLB operation.")
+
+
+# Address-space lifecycle metadata is separate from page-table mutation. It
+# verifies existing translations, tracks owner/generation state, permits
+# bookkeeping removal only after the walker proves PTE absence, and seals an
+# inactive PCID-0 root with an explicit future flush requirement.
+for token in (
+    "GLOBAL paging_space_init", "GLOBAL paging_space_register_verified",
+    "GLOBAL paging_space_unregister_unmapped", "GLOBAL paging_space_seal_for_activation",
+    "PAGING_SPACE_INFO_size", "PAGING_SPACE_MAPPING_size", "PAGING_SPACE_CONTEXT_size",
+    "PAGING_SPACE_MAP_REQUEST_size", "PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED",
+    "PAGING_SPACE_FLAG_SEALED", "PAGING_SPACE_ERROR_NOT_ABSENT",
+    "PAGING_SPACE_ERROR_OWNER", "PAGING_SPACE_ERROR_LEDGER",
+    "paging_space_validate_pair", "paging_space_validate_ledger",
+    "paging_space_checked_table_resolver", "paging_space_canonical_range",
+    "paging_space_ranges_disjoint", "call paging_walk_virtual",
+    "PAGING_ERROR_NOT_PRESENT", "PAGING_RESULT_GLOBAL",
+    "PAGING_RESULT_WRITABLE", "PAGING_RESULT_USER", "PAGING_RESULT_NO_EXECUTE",
+    "lock cmpxchg", "rep movsq", "PAGING_SPACE_INFO.physical_address_bits",
+    "PAGING_SPACE_MAP_REQUEST_size",
+):
+    if token == "PAGING_RESULT_GLOBAL":
+        # Global is tested directly in the raw leaf entry at bit 8 because the
+        # current paging walker result exports the raw leaf qword separately.
+        if "PAGING_RESULT.leaf_entry], (1 << 8)" not in PAGING_SPACE:
+            raise AssertionError("Global leaf mappings must be rejected by the PCID-0 ledger")
+    elif token not in PAGING_SPACE and token not in PAGING_INFO:
+        raise AssertionError(f"Address-space lifecycle backend is missing: {token}")
+
+space_structs = {
+    "PAGING_SPACE_INFO": (64, {"flags": 0, "last_error": 4, "root_physical": 8,
+                                "generation": 16, "mapping_count": 24, "mapping_capacity": 28,
+                                "mappings_pointer": 32, "pcid": 40, "level_count": 44,
+                                "activation_generation": 48, "reserved": 56,
+                                "physical_address_bits": 60}),
+    "PAGING_SPACE_MAPPING": (40, {"virtual_base": 0, "physical_base": 8, "page_count": 16,
+                                  "owner_id": 24, "map_flags": 28, "flags": 32, "reserved": 36}),
+    "PAGING_SPACE_CONTEXT": (80, {"target_paging_info": 0, "active_paging_info": 8,
+                                  "table_resolver": 16, "resolver_cookie": 24,
+                                  "table_owner_validator": 32, "table_owner_cookie": 40,
+                                  "target_validator": 48, "target_cookie": 56,
+                                  "serialization_lock": 64, "flags": 72, "reserved": 76}),
+    "PAGING_SPACE_MAP_REQUEST": (32, {"virtual_base": 0, "physical_base": 8,
+                                      "page_count": 16, "owner_id": 24, "map_flags": 28}),
+}
+for struct_name, (expected_size, expected_offsets) in space_structs.items():
+    match = re.search(rf"struc {struct_name}\n(.*?)endstruc", PAGING_INFO, re.S)
+    if not match:
+        raise AssertionError(f"{struct_name} ABI is missing")
+    fields = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+1(?:\s*;.*)?$", match.group(1), re.M)
+    offsets = {}
+    cursor = 0
+    for name, width in fields:
+        offsets[name] = cursor
+        cursor += {"d": 4, "q": 8}[width]
+    if cursor != expected_size or offsets != expected_offsets:
+        raise AssertionError(f"Unexpected {struct_name} layout: size={cursor}, fields={offsets}")
+
+space_code = "\n".join(line.split(";", 1)[0] for line in PAGING_SPACE.splitlines())
+for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b", r"\binvpcid\b"):
+    if re.search(forbidden, space_code, re.IGNORECASE):
+        raise AssertionError(f"Address-space lifecycle bookkeeping must not modify active paging/TLB state: {forbidden}")
+if "kernel/mm/paging_space.asm" not in BUILD or "kernel-paging-space.o" not in BUILD:
+    raise AssertionError("Address-space lifecycle module is not assembled and linked")
+if any(f"call {name}" in KERNEL for name in (
+    "paging_space_init", "paging_space_register_verified",
+    "paging_space_unregister_unmapped", "paging_space_seal_for_activation",
+)):
+    raise AssertionError("Address-space lifecycle APIs must remain opt-in and disconnected from startup")
+if "tools/test_paging_space.py" not in makefile or "tools/test_paging_space.py" not in makefile.split("py_compile", 1)[1]:
+    raise AssertionError("Address-space lifecycle reference tests are missing from make check/py_compile")
+pair_block = PAGING_SPACE.split("paging_space_validate_pair:", 1)[1].split("; RDI=table PA", 1)[0]
+if not re.search(
+    r"mov eax, \[r12 \+ PAGING_INFO\.level_count\]\s+"
+    r"cmp eax, \[rbx \+ PAGING_SPACE_INFO\.level_count\]\s+jne \.bad\s+"
+    r"cmp eax, \[r13 \+ PAGING_INFO\.level_count\]\s+jne \.bad",
+    pair_block,
+):
+    raise AssertionError("Address-space pair must compare target and active paging level counts")
+if not re.search(
+    r"mov eax, \[r12 \+ PAGING_INFO\.physical_address_bits\]\s+"
+    r"cmp eax, \[rbx \+ PAGING_SPACE_INFO\.physical_address_bits\]\s+jne \.bad\s+"
+    r"cmp eax, \[r13 \+ PAGING_INFO\.physical_address_bits\]\s+jne \.bad",
+    pair_block,
+):
+    raise AssertionError("Address-space pair must compare physical widths, not mix them with paging depth")
+if "cmp eax, PAGING_ERROR_NOT_PRESENT" not in PAGING_SPACE:
+    raise AssertionError("Unregistration must independently confirm every PTE is absent")
+if "PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED" not in PAGING_SPACE[PAGING_SPACE.index("paging_space_seal_for_activation:"):]:
+    raise AssertionError("Address-space sealing must preserve the future TLB-flush requirement")
+
+# Lock contention and IF-enabled rejections happen before the caller owns the
+# shared metadata lock. They must not overwrite flags or diagnostic fields that
+# another in-flight operation may be using.
+space_init_block = PAGING_SPACE.split("paging_space_init:", 1)[1].split("paging_space_validate_ledger:", 1)[0]
+if not re.search(r"\.locked:\s+mov eax, PAGING_SPACE_ERROR_LOCKED\s+jmp \.done", space_init_block):
+    raise AssertionError("Address-space initialization must not invalidate metadata when the lock is busy")
+for routine, next_routine in (
+    ("paging_space_register_verified:", "paging_space_unregister_unmapped:"),
+    ("paging_space_unregister_unmapped:", "paging_space_seal_for_activation:"),
+):
+    block = PAGING_SPACE.split(routine, 1)[1].split(next_routine, 1)[0]
+    if not re.search(r"\.locked:\s+mov eax, PAGING_SPACE_ERROR_LOCKED\s+jmp \.unlock", block):
+        raise AssertionError(f"{routine[:-1]} must not write diagnostics without owning the lock")
+    if not re.search(
+        r"\.fail_code:\s+mov \[rsp \+ SPACE_LOCAL_ERROR\], eax\s+"
+        r"cmp qword \[rsp \+ SPACE_LOCAL_LOCK\], 0\s+je \.unlock\s+"
+        r"mov \[r12 \+ PAGING_SPACE_INFO\.last_error\], eax",
+        block,
+    ):
+        raise AssertionError(f"{routine[:-1]} must guard diagnostic writes with lock ownership")
+seal_block = PAGING_SPACE.split("paging_space_seal_for_activation:", 1)[1]
+if not re.search(r"\.locked:\s+mov eax, PAGING_SPACE_ERROR_LOCKED\s+jmp \.done", seal_block):
+    raise AssertionError("Address-space sealing must not write diagnostics when lock acquisition fails")
+print("Address spaces: verified mapping ledger, post-unmap cleanup, generation-bound sealing, PCID-0 flush requirement; no active root/TLB changes.")
+
+print("Source structure checks passed.")

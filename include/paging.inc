@@ -175,3 +175,95 @@ endstruc
 %if PAGING_TABLE_ALLOC_CONTEXT_size != 40
     %error "PAGING_TABLE_ALLOC_CONTEXT must remain exactly 40 bytes"
 %endif
+
+; Address-space mapping lifecycle metadata. This ledger describes only mappings
+; independently verified through the target root. It never grants page access
+; to the currently active root and does not itself modify PTEs.
+%define PAGING_SPACE_MAX_MAPPINGS       256
+%define PAGING_SPACE_MAX_PAGES_PER_MAP  65536
+%define PAGING_SPACE_FLAG_VALID         (1 << 0)
+%define PAGING_SPACE_FLAG_SEALED        (1 << 1)
+%define PAGING_SPACE_FLAG_EVER_ACTIVATED (1 << 2)
+%define PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED (1 << 3)
+%define PAGING_SPACE_MAP_FLAG_VALID     (1 << 0)
+
+%define PAGING_SPACE_ERROR_NONE          0
+%define PAGING_SPACE_ERROR_INPUT        26
+%define PAGING_SPACE_ERROR_CONTEXT      27
+%define PAGING_SPACE_ERROR_ACTIVE_ROOT  28
+%define PAGING_SPACE_ERROR_IF_ENABLED   29
+%define PAGING_SPACE_ERROR_LOCKED       30
+%define PAGING_SPACE_ERROR_STALE        31
+%define PAGING_SPACE_ERROR_OWNER         32
+%define PAGING_SPACE_ERROR_MAPPING      33
+%define PAGING_SPACE_ERROR_NOT_ABSENT   34
+%define PAGING_SPACE_ERROR_CAPACITY     35
+%define PAGING_SPACE_ERROR_OVERFLOW     36
+%define PAGING_SPACE_ERROR_SEALED       37
+%define PAGING_SPACE_ERROR_LEDGER       38
+
+%define PAGING_SPACE_CONTEXT_VALID      (1 << 0)
+%define PAGING_SPACE_MAP_MASK           PAGING_MAP_FLAG_MASK
+
+struc PAGING_SPACE_INFO
+    .flags:                 resd 1
+    .last_error:            resd 1
+    .root_physical:         resq 1
+    .generation:            resq 1
+    .mapping_count:         resd 1
+    .mapping_capacity:      resd 1
+    .mappings_pointer:      resq 1
+    .pcid:                  resd 1   ; current implementation reserves PCID 0
+    .level_count:           resd 1
+    .activation_generation: resq 1
+    .reserved:              resd 1
+    .physical_address_bits: resd 1
+endstruc
+
+%if PAGING_SPACE_INFO_size != 64
+    %error "PAGING_SPACE_INFO must remain exactly 64 bytes"
+%endif
+
+struc PAGING_SPACE_MAPPING
+    .virtual_base:          resq 1
+    .physical_base:         resq 1
+    .page_count:            resq 1
+    .owner_id:              resd 1
+    .map_flags:             resd 1
+    .flags:                 resd 1
+    .reserved:              resd 1
+endstruc
+
+%if PAGING_SPACE_MAPPING_size != 40
+    %error "PAGING_SPACE_MAPPING must remain exactly 40 bytes"
+%endif
+
+struc PAGING_SPACE_CONTEXT
+    .target_paging_info:    resq 1
+    .active_paging_info:    resq 1
+    .table_resolver:        resq 1
+    .resolver_cookie:       resq 1
+    .table_owner_validator: resq 1 ; RDI=table PA, RSI=PAGE_OWNER_PAGE_TABLE, RDX=cookie
+    .table_owner_cookie:    resq 1
+    .target_validator:      resq 1 ; RDI=PA, RSI=owner, RDX=map flags, RCX=cookie
+    .target_cookie:         resq 1
+    .serialization_lock:    resq 1
+    .flags:                 resd 1
+    .reserved:              resd 1
+endstruc
+
+%if PAGING_SPACE_CONTEXT_size != 80
+    %error "PAGING_SPACE_CONTEXT must remain exactly 80 bytes"
+%endif
+
+struc PAGING_SPACE_MAP_REQUEST
+    .virtual_base:          resq 1
+    .physical_base:         resq 1
+    .page_count:            resq 1
+    .owner_id:              resd 1
+    .map_flags:             resd 1
+endstruc
+
+%if PAGING_SPACE_MAP_REQUEST_size != 32
+    %error "PAGING_SPACE_MAP_REQUEST must remain exactly 32 bytes"
+%endif

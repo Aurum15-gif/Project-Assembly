@@ -708,3 +708,49 @@ The new Python model tests cover four-/five-level construction, allocation depth
 permission flags, zero-before-link, stale plans, owner/alias failures, reverse
 rollback, release failure/leak reporting, inactive-root/IF/lock guards, and no
 TLB operation. These tests do not execute NASM.
+
+## Milestone 26 — verified address-space mapping lifecycle ledger
+
+**Source integrated:** yes
+**Python reference tests:** passed
+**Source/ABI/build-script checks:** passed (`make check`)
+**Assembled:** not yet — NASM is unavailable
+**Boot-tested in a VM:** not yet — QEMU/OVMF are unavailable
+**Tested on target hardware:** not yet
+
+### Implemented in source
+
+1. Added a bounded, sorted mapping ledger to `PAGING_SPACE_INFO`, including
+   owner ID, mapping policy, PCID-0 identity, generation, activation generation,
+   and the target physical-address width.
+2. Added initialization checks for target/active paging-mode agreement, root
+   ownership, metadata-array canonicality, range overflow, and aliasing between
+   the mapping array and the space/context/paging-info records.
+3. Added `paging_space_register_verified`, which snapshots request data before
+   callbacks, checks every page's physical owner, walks each target translation,
+   requires exact effective permissions and 4-KiB leaf size, and rejects global
+   leaves. It revalidates the active architectural snapshot before ledger
+   insertion and increments the mapping generation.
+4. Added `paging_space_unregister_unmapped`, which accepts only an exact whole
+   ledger record, verifies the owner remains valid, and independently confirms
+   every virtual page is absent before removing the bookkeeping record.
+5. Added `paging_space_seal_for_activation`, which takes an expected generation,
+   revalidates root ownership and the active CR state under the shared lock, then
+   seals the immutable PCID-0 ledger while retaining an explicit future
+   TLB-flush requirement.
+6. All mutations require interrupts disabled and the shared serialization lock.
+   The module is linked into the kernel but is not called by startup.
+
+The lifecycle ledger is metadata-only. `paging_space_unregister_unmapped` does
+not clear page-table entries, issue TLB invalidation, reclaim empty intermediate
+tables, or release physical data pages. A separate unmap backend must clear
+PTEs and perform the correct local/remote TLB policy before this bookkeeping
+record can be removed. Sealing does not load CR3 or perform a flush. PCID 0 is
+the only supported identity in this milestone. SMP use is not supported until
+the address-space, allocator, and page-table writers share a fully specified
+cross-CPU locking and TLB-shootdown protocol.
+
+The new 23-case Python suite is a reference model and does not execute NASM.
+Native assembly/link validation and QEMU/OVMF boot testing remain outstanding.
+No active firmware page tables are changed by this module, and it is not called
+by the boot path.

@@ -1,0 +1,115 @@
+# Address-space mapping lifecycle ledger
+
+## Scope
+
+`kernel/mm/paging_space.asm` provides bookkeeping for a private, inactive
+address space. It is layered above the read-only page-table walker and the
+mapping-commit backends. It does not make an address space active, switch CR3,
+clear a PTE, reclaim intermediate tables, release the mapped data pages, or
+perform TLB invalidation.
+
+The current implementation is a bootstrap/BSP facility. The caller must keep
+all address-space metadata operations serialized through the shared lock and
+must not enable APs or permit another CPU to mutate the target tree or owner
+ledger without adding an SMP-safe lock protocol.
+
+## ABI
+
+`PAGING_SPACE_INFO` is 64 bytes and contains the target root physical address,
+monotonic mapping generation, sorted mapping count/capacity, mapping-array
+pointer, PCID, paging depth, activation generation, reserved field, and the
+physical address width copied from the target `PAGING_INFO`.
+
+`PAGING_SPACE_MAPPING` is a 40-byte record:
+
+- virtual base and physical base, both 4-KiB aligned;
+- page count, bounded to 65,536 pages per record;
+- physical-page owner ID and the requested write/user/NX policy;
+- valid flag and a zero reserved field.
+
+`PAGING_SPACE_CONTEXT` is 80 bytes. It references the target and active
+`PAGING_INFO` records, read-only table resolver, table-owner validator,
+target-page owner/policy validator, cookies, and one shared serialization
+lock. Callback contracts are documented in `include/paging.inc` and the module
+header. Callbacks must be trusted, bounded, and side-effect-free with respect
+to CR0/CR3/CR4/EFER and page-table publication.
+
+`PAGING_SPACE_MAP_REQUEST` is a 32-byte immutable input snapshot containing one
+contiguous virtual range, physical range, page count, owner ID, and policy
+flags.
+
+## Initialization
+
+`paging_space_init` requires a valid target and active paging context. The
+roots must be different, both must use the same 4/5-level mode and address
+widths, and the target root must be owned as `PAGE_OWNER_PAGE_TABLE`. It
+reserves PCID 0 only. It rejects mapping-array overlap with the space info,
+context, and either paging-info record, requires a canonical mapping-array
+range, and initializes the bounded ledger while holding the shared lock.
+
+## Registering a verified mapping
+
+`paging_space_register_verified` accepts only 4-KiB leaves. It validates the
+full canonical virtual range, the physical range against `MAXPHYADDR`, the
+owner ID and policy flags, mapping capacity, and non-overlap with every
+existing ledger record. For each page it:
+
+1. checks that the target physical page is still owned by the requested owner
+   and that the owner policy permits the requested attributes;
+2. walks the target root through the ownership-checked read-only table
+   resolver;
+3. requires an exact physical translation, a present 4-KiB leaf, and exact
+   effective write/user/NX permissions;
+4. rejects global leaf entries because the address-space lifecycle uses PCID
+   0 and cannot rely on a non-global flush to remove global translations.
+
+The request is copied to a private stack snapshot before callbacks, preventing
+callback-time mutation of the caller's request from changing the committed
+ledger record. The live active architectural snapshot and target context are
+revalidated after the callbacks and before the ledger is changed. Registration
+requires interrupts disabled and the shared lock free. Successful insertion
+keeps records sorted and increments the address-space generation.
+
+This operation records a mapping already present in the target tree. It does
+not create or edit page-table entries. All page-table writers for the same
+address space must use the same serialization contract or provide stronger
+external exclusion.
+
+## Unregistering after a separate unmap
+
+`paging_space_unregister_unmapped` accepts only an exact match for one whole
+ledger record. It keeps the physical owner claim in force while it checks each
+page. The read-only walker must return `PAGING_ERROR_NOT_PRESENT` for every
+virtual page, and the target validator must still confirm ownership. The live
+context is rechecked before the record is removed.
+
+This is intentionally a *post-unmap bookkeeping operation*. It does not clear
+PTEs, issue `INVLPG`/`INVPCID`, perform a CR3 reload, reclaim empty page-table
+pages, or release the physical data pages. A future unmap backend must clear
+entries, apply the appropriate local/remote TLB invalidation, reclaim empty
+intermediate tables safely, and only then call this routine to discard the
+ledger record and later release the data pages.
+
+## Sealing and future activation
+
+`paging_space_seal_for_activation` takes the caller's expected generation.
+Under the shared lock it rechecks the generation, live active-root snapshot,
+ledger consistency, and the required flush flag. On success it increments the
+activation generation and permanently sets `SEALED` while preserving
+`TLB_FLUSH_REQUIRED`.
+
+The current ABI supports PCID 0 only. A future activation backend must perform
+the architecturally correct non-global PCID-0 flush (including a CR3 load with
+the no-flush bit clear when PCIDE is enabled), account for global mappings and
+PGE policy, and verify that the root's ownership/lifecycle token remains valid.
+This function itself does not flush, change CR3, or mark the space active.
+Once sealed, mapping registration and ledger unregistration are rejected.
+
+## Validation status
+
+The Python tests are a reference model for the policy and failure semantics;
+they do not execute the NASM routines. `make check` includes source/ABI/build
+integration checks, the reference tests, Python compilation, and shell syntax
+checks. Native assembly/link and QEMU/OVMF tests remain mandatory once NASM and
+UEFI firmware tooling are available. The module is linked into the kernel but
+is not called by startup; the active firmware page tables remain untouched.
