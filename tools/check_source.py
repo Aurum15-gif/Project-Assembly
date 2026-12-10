@@ -399,5 +399,35 @@ if '"$BUILD/obj/kernel-aml.o"' not in BUILD:
 if "tools/test_aml_walker.py" not in (ROOT / "Makefile").read_text():
     raise AssertionError("AML walker reference tests are not part of make check")
 
-print("AML foundation: bounded PkgLength, NameString and package-term inventory; no AML execution.")
+# The namespace inventory descends only into explicitly recognized namespace
+# containers, skips method bodies, and supports a narrow scalar Name initializer.
+for token in ("GLOBAL aml_walk_namespace_terms", "aml_walk_list_internal",
+              "aml_skip_scalar_data_object", "AML_NAMESPACE_MAX_DEPTH",
+              "AML_NAMESPACE_INFO.term_count", "AML_NAMESPACE_INFO.alias_count",
+              "AML_NAMESPACE_INFO.name_count", "AML_NAMESPACE_INFO.external_count",
+              "cmp al, 0x06", "cmp al, 0x08", "cmp al, 0x15",
+              "call aml_walk_list_internal", "call aml_skip_scalar_data_object",
+              ".package_skip:", ".list_unsupported:"):
+    if token not in AML:
+        raise AssertionError(f"AML namespace inventory is missing required logic: {token}")
+if "AML_NAMESPACE_INFO_size != 64" not in AML_INFO or "%define AML_NAMESPACE_MAX_DEPTH       16" not in AML_INFO:
+    raise AssertionError("AML namespace inventory ABI or recursion limit changed without review")
+namespace_match = re.search(r"struc AML_NAMESPACE_INFO\n(.*?)endstruc", AML_INFO, re.S)
+if not namespace_match:
+    raise AssertionError("AML_NAMESPACE_INFO structure is missing")
+namespace_fields = re.findall(r"^\s+\.(\w+):\s+resd 1$", namespace_match.group(1), re.M)
+namespace_layout = {name: index * 4 for index, name in enumerate(namespace_fields)}
+expected_namespace = {
+    "status": 0, "term_count": 4, "scope_count": 8, "method_count": 12,
+    "device_count": 16, "processor_count": 20, "power_resource_count": 24,
+    "thermal_zone_count": 28, "alias_count": 32, "name_count": 36,
+    "external_count": 40, "nested_container_count": 44, "max_depth": 48,
+}
+if len(namespace_fields) != 16 or namespace_layout != {**expected_namespace,
+        "reserved0": 52, "reserved1": 56, "reserved2": 60}:
+    raise AssertionError(f"Unexpected AML_NAMESPACE_INFO layout: {namespace_layout}")
+if "tools/test_aml_namespace.py" not in (ROOT / "Makefile").read_text():
+    raise AssertionError("AML namespace reference tests are not part of make check")
+
+print("AML foundation: bounded package parsing, namespace inventory, scalar Name objects; no AML execution.")
 print("Note: these checks do not assemble, link, emulate, or validate firmware behavior.")

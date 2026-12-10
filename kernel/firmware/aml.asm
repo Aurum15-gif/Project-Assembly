@@ -11,6 +11,7 @@ DEFAULT REL
 GLOBAL aml_decode_pkg_length
 GLOBAL aml_parse_namestring
 GLOBAL aml_walk_package_terms
+GLOBAL aml_walk_namespace_terms
 
 SECTION .text
 
@@ -412,5 +413,394 @@ aml_walk_package_terms:
     pop r12
     pop rbx
     xor eax, eax
+    stc
+    ret
+
+
+; aml_walk_namespace_terms(RDI=TermList start, RSI=exclusive end, RDX=AML_NAMESPACE_INFO*)
+;   CF=0: arguments accepted; inspect info.status for COMPLETE/UNSUPPORTED/
+;         MALFORMED/LIMIT. RAX returns the summary pointer.
+;   CF=1: invalid API arguments; no summary is available.
+;
+; Unlike aml_walk_package_terms, this bounded pass descends into namespace
+; container packages (Scope, Device, Processor, PowerResource, ThermalZone).
+; It skips Method bodies atomically. It recognizes Alias and External terms,
+; and Name terms only when initialized by a simple integer or string literal.
+; Complex DataRefObjects and unknown terms stop the walk; they are never
+; guessed or scanned. This is still an inventory parser, not an AML evaluator.
+
+aml_walk_namespace_terms:
+    push r12
+    push r13
+    push r14
+
+    test rdi, rdi
+    jz .bad_arguments
+    test rsi, rsi
+    jz .bad_arguments
+    test rdx, rdx
+    jz .bad_arguments
+    cmp rdi, rsi
+    ja .bad_arguments
+
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov qword [r14 + 0], 0
+    mov qword [r14 + 8], 0
+    mov qword [r14 + 16], 0
+    mov qword [r14 + 24], 0
+    mov qword [r14 + 32], 0
+    mov qword [r14 + 40], 0
+    mov qword [r14 + 48], 0
+    mov qword [r14 + 56], 0
+
+    mov rdi, r12
+    mov rsi, r13
+    mov rdx, r14
+    xor ecx, ecx
+    call aml_walk_list_internal
+    jc .accepted_with_status
+    mov dword [r14 + AML_NAMESPACE_INFO.status], AML_WALK_STATUS_COMPLETE
+.accepted_with_status:
+    mov rax, r14
+    pop r14
+    pop r13
+    pop r12
+    clc
+    ret
+
+.bad_arguments:
+    pop r14
+    pop r13
+    pop r12
+    xor eax, eax
+    stc
+    ret
+
+
+; Internal recursive TermList walker. Depth and total-term caps are independent.
+; Preserves all nonvolatile registers and propagates status through the summary.
+aml_walk_list_internal:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 16
+
+    mov r12, rdi                    ; current byte
+    mov r13, rsi                    ; exclusive enclosing end
+    mov r14, rdx                    ; summary
+    mov r15d, ecx                   ; namespace nesting depth
+
+.list_loop:
+    cmp r12, r13
+    je .list_complete
+    ja .list_malformed
+
+    mov eax, [r14 + AML_NAMESPACE_INFO.term_count]
+    cmp eax, AML_WALK_MAX_TERMS
+    jae .list_limit
+
+    movzx eax, byte [r12]
+    cmp al, 0x10                    ; ScopeOp
+    je .scope_package
+    cmp al, 0x14                    ; MethodOp
+    je .method_package
+    cmp al, 0x5B                    ; ExtOpPrefix
+    je .extended_package
+    cmp al, 0x06                    ; AliasOp
+    je .alias_term
+    cmp al, 0x08                    ; NameOp
+    je .name_term
+    cmp al, 0x15                    ; ExternalOp
+    je .external_term
+    jmp .list_unsupported
+
+.scope_package:
+    mov dword [rsp + 8], 1
+    lea rdi, [r12 + 1]
+    jmp .package_decode
+.method_package:
+    mov dword [rsp + 8], 2
+    lea rdi, [r12 + 1]
+    jmp .package_decode
+.extended_package:
+    mov rax, r13
+    sub rax, r12
+    cmp rax, 2
+    jb .list_malformed
+    movzx eax, byte [r12 + 1]
+    cmp al, 0x82                    ; DeviceOp
+    je .device_package
+    cmp al, 0x83                    ; ProcessorOp
+    je .processor_package
+    cmp al, 0x84                    ; PowerResourceOp
+    je .power_package
+    cmp al, 0x85                    ; ThermalZoneOp
+    je .thermal_package
+    jmp .list_unsupported
+.device_package:
+    mov dword [rsp + 8], 3
+    lea rdi, [r12 + 2]
+    jmp .package_decode
+.processor_package:
+    mov dword [rsp + 8], 4
+    lea rdi, [r12 + 2]
+    jmp .package_decode
+.power_package:
+    mov dword [rsp + 8], 5
+    lea rdi, [r12 + 2]
+    jmp .package_decode
+.thermal_package:
+    mov dword [rsp + 8], 6
+    lea rdi, [r12 + 2]
+
+.package_decode:
+    mov rsi, r13
+    call aml_decode_pkg_length
+    jc .list_malformed
+    mov [rsp], r9                  ; validated package end
+    mov rdi, r8
+    mov rsi, r9
+    call aml_parse_namestring
+    jc .list_malformed
+
+    ; MethodFlags (1), Processor header (6), or PowerResource header (3).
+    mov ecx, [rsp + 8]
+    cmp ecx, 2
+    jne .package_processor_header
+    add rax, 1
+    jc .list_malformed
+    jmp .package_body_check
+.package_processor_header:
+    cmp ecx, 4
+    jne .package_power_header
+    add rax, 6
+    jc .list_malformed
+    jmp .package_body_check
+.package_power_header:
+    cmp ecx, 5
+    jne .package_body_check
+    add rax, 3
+    jc .list_malformed
+.package_body_check:
+    cmp rax, [rsp]
+    ja .list_malformed
+    mov [rsp + 8], rax             ; body start (reuses kind slot)
+
+    inc dword [r14 + AML_NAMESPACE_INFO.term_count]
+    mov ecx, [rsp + 8]
+    ; Counts are selected from the opcode kind stored temporarily in RBP-free
+    ; scratch: reconstruct it from the opcode bytes to keep recursion state safe.
+    movzx eax, byte [r12]
+    cmp al, 0x10
+    je .count_scope
+    cmp al, 0x14
+    je .count_method
+    movzx eax, byte [r12 + 1]
+    cmp al, 0x82
+    je .count_device
+    cmp al, 0x83
+    je .count_processor
+    cmp al, 0x84
+    je .count_power
+    jmp .count_thermal
+.count_scope:
+    inc dword [r14 + AML_NAMESPACE_INFO.scope_count]
+    jmp .package_recurse_decision
+.count_method:
+    inc dword [r14 + AML_NAMESPACE_INFO.method_count]
+    jmp .package_skip
+.count_device:
+    inc dword [r14 + AML_NAMESPACE_INFO.device_count]
+    jmp .package_recurse_decision
+.count_processor:
+    inc dword [r14 + AML_NAMESPACE_INFO.processor_count]
+    jmp .package_recurse_decision
+.count_power:
+    inc dword [r14 + AML_NAMESPACE_INFO.power_resource_count]
+    jmp .package_recurse_decision
+.count_thermal:
+    inc dword [r14 + AML_NAMESPACE_INFO.thermal_zone_count]
+
+.package_recurse_decision:
+    mov rax, [rsp + 8]
+    cmp rax, [rsp]
+    je .package_skip              ; empty namespace body
+    cmp r15d, AML_NAMESPACE_MAX_DEPTH
+    jae .list_limit
+    mov eax, r15d
+    inc eax
+    cmp eax, [r14 + AML_NAMESPACE_INFO.max_depth]
+    jbe .depth_recorded
+    mov [r14 + AML_NAMESPACE_INFO.max_depth], eax
+.depth_recorded:
+    inc dword [r14 + AML_NAMESPACE_INFO.nested_container_count]
+    mov rdi, [rsp + 8]
+    mov rsi, [rsp]
+    mov rdx, r14
+    mov ecx, r15d
+    inc ecx
+    call aml_walk_list_internal
+    jc .list_error_return
+.package_skip:
+    mov r12, [rsp]
+    jmp .list_loop
+
+.alias_term:
+    lea rdi, [r12 + 1]
+    mov rsi, r13
+    call aml_parse_namestring
+    jc .list_malformed
+    mov rdi, rax
+    mov rsi, r13
+    call aml_parse_namestring
+    jc .list_malformed
+    mov r12, rax
+    inc dword [r14 + AML_NAMESPACE_INFO.term_count]
+    inc dword [r14 + AML_NAMESPACE_INFO.alias_count]
+    jmp .list_loop
+
+.name_term:
+    lea rdi, [r12 + 1]
+    mov rsi, r13
+    call aml_parse_namestring
+    jc .list_malformed
+    mov rdi, rax
+    mov rsi, r13
+    call aml_skip_scalar_data_object
+    jnc .name_scalar_valid
+    cmp edx, 1                     ; unsupported DataRefObject vs malformed literal
+    je .list_unsupported
+    jmp .list_malformed
+.name_scalar_valid:
+    mov r12, rax
+    inc dword [r14 + AML_NAMESPACE_INFO.term_count]
+    inc dword [r14 + AML_NAMESPACE_INFO.name_count]
+    jmp .list_loop
+
+.external_term:
+    lea rdi, [r12 + 1]
+    mov rsi, r13
+    call aml_parse_namestring
+    jc .list_malformed
+    mov rbx, rax
+    mov rax, r13
+    sub rax, rbx
+    cmp rax, 2
+    jb .list_malformed
+    ; ObjectType is a raw ByteData value; only ArgumentCount is constrained.
+    cmp byte [rbx + 1], 7            ; Method argument count is 0..7
+    ja .list_malformed
+    lea r12, [rbx + 2]
+    inc dword [r14 + AML_NAMESPACE_INFO.term_count]
+    inc dword [r14 + AML_NAMESPACE_INFO.external_count]
+    jmp .list_loop
+
+.list_complete:
+    add rsp, 16
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    clc
+    ret
+.list_unsupported:
+    mov dword [r14 + AML_NAMESPACE_INFO.status], AML_WALK_STATUS_UNSUPPORTED
+    jmp .list_error_return
+.list_malformed:
+    mov dword [r14 + AML_NAMESPACE_INFO.status], AML_WALK_STATUS_MALFORMED
+    jmp .list_error_return
+.list_limit:
+    mov dword [r14 + AML_NAMESPACE_INFO.status], AML_WALK_STATUS_LIMIT
+.list_error_return:
+    add rsp, 16
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    stc
+    ret
+
+
+; aml_skip_scalar_data_object(RDI=start, RSI=exclusive end)
+; Supports only Zero/One/Ones, fixed-width integer literals, and StringPrefix.
+; CF=0 returns RAX=first byte after the literal; CF=1 means unsupported/bad.
+aml_skip_scalar_data_object:
+    test rdi, rdi
+    jz .scalar_invalid
+    test rsi, rsi
+    jz .scalar_invalid
+    cmp rdi, rsi
+    jae .scalar_invalid
+    movzx eax, byte [rdi]
+    cmp al, 0x00                    ; ZeroOp
+    je .scalar_one_byte
+    cmp al, 0x01                    ; OneOp
+    je .scalar_one_byte
+    cmp al, 0xFF                    ; OnesOp
+    je .scalar_one_byte
+    cmp al, 0x0A                    ; BytePrefix + 1 byte
+    je .scalar_two_bytes
+    cmp al, 0x0B                    ; WordPrefix + 2 bytes
+    je .scalar_three_bytes
+    cmp al, 0x0C                    ; DWordPrefix + 4 bytes
+    je .scalar_five_bytes
+    cmp al, 0x0E                    ; QWordPrefix + 8 bytes
+    je .scalar_nine_bytes
+    cmp al, 0x0D                    ; StringPrefix + NUL-terminated bytes
+    je .scalar_string
+    mov edx, 1                     ; recognized opcode subset does not include this object
+    stc
+    ret
+.scalar_one_byte:
+    mov ecx, 1
+    jmp .scalar_fixed
+.scalar_two_bytes:
+    mov ecx, 2
+    jmp .scalar_fixed
+.scalar_three_bytes:
+    mov ecx, 3
+    jmp .scalar_fixed
+.scalar_five_bytes:
+    mov ecx, 5
+    jmp .scalar_fixed
+.scalar_nine_bytes:
+    mov ecx, 9
+.scalar_fixed:
+    mov rax, rsi
+    sub rax, rdi
+    cmp rax, rcx
+    jb .scalar_malformed
+    lea rax, [rdi + rcx]
+    clc
+    ret
+.scalar_string:
+    lea r8, [rdi + 1]
+.scalar_string_loop:
+    cmp r8, rsi
+    jae .scalar_malformed
+    cmp byte [r8], 0
+    je .scalar_string_end
+    cmp byte [r8], 0x7F
+    ja .scalar_malformed
+    inc r8
+    jmp .scalar_string_loop
+.scalar_string_end:
+    lea rax, [r8 + 1]
+    clc
+    ret
+.scalar_malformed:
+    xor eax, eax
+    mov edx, 2
+    stc
+    ret
+.scalar_invalid:
+    xor eax, eax
+    mov edx, 2
     stc
     ret

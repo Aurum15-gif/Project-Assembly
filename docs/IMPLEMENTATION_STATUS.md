@@ -1,6 +1,6 @@
 # Implementation Status
 
-## Current milestone — bounded AML PkgLength decoder foundation
+## Current milestone — bounded AML namespace inventory (Milestone 13)
 
 Source additions for this milestone:
 
@@ -26,6 +26,12 @@ Source additions for this milestone:
    payload address/length descriptor; generic SDT and RSDP end-pointer checks.
 10. Isolated AML PkgLength decoding for all four encoded widths, with strict
     enclosing-range, field-width, minimum-size, and pointer-overflow checks.
+11. Bounded AML package-term inventory and NameString parsing for selected AML
+    package forms.
+12. Recursive namespace inventory for Scope/Device/Processor/PowerResource/
+    ThermalZone containers, Alias/External declarations, and scalar Name data.
+    Method bodies remain opaque; the walker caps traversal at 256 terms and
+    16 namespace levels.
 
 ## Current source milestone history
 
@@ -40,14 +46,20 @@ Source additions for this milestone:
 - Milestone 9: FADT metadata discovery and DSDT SDT-envelope validation.
 - Milestone 10: bounded SSDT inventory and DSDT AML payload range discovery.
 - Milestone 11: bounded AML PkgLength decoder foundation; no opcode evaluation.
+- Milestone 12: bounded AML package-term inventory and NameString parser.
+- Milestone 13: bounded AML namespace inventory with nested containers and
+  selected non-package namespace terms; no method execution.
 
 ## Validation performed in this workspace
 
-- `python3 tools/check_source.py` — passed for Milestone 11.
-- `make check` — passed for Milestone 11 (source checks, AML reference vectors,
-  Python bytecode compilation, shell syntax checks, and ABI layout checks).
-- `git diff --check` — passed for Milestone 11.
-- `tools/test_aml_pkglen.py` — Milestone 11 Python reference vectors pass; this does not execute NASM.
+- `python3 tools/check_source.py` — passed for Milestone 13.
+- `make check` — passed for Milestone 13 (source checks, AML reference vectors,
+  Python bytecode compilation, shell syntax checks, and 64-byte namespace ABI
+  layout calculation).
+- `git diff --check` — passed for Milestone 13.
+- `tools/test_aml_pkglen.py`, `tools/test_aml_walker.py`, and
+  `tools/test_aml_namespace.py` — Python reference tests pass; they do not
+  execute NASM.
 - The checks are source-structure checks only. They do not assemble or execute
   NASM source.
 
@@ -70,9 +82,11 @@ Source additions for this milestone:
   before the kernel introduces its own page tables.
 - ACPI support includes root-table discovery, bounded MADT topology extraction,
   selected read-only FADT metadata parsing, and bounded AML PkgLength,
-  NameString, and six-opcode package-term inventory helpers. The inventory is
-  not invoked at startup and stops safely at unsupported top-level opcodes. It
-  does not build a namespace, evaluate AML,
+  NameString, package-term, and namespace-inventory helpers. The namespace
+  inventory descends into selected namespace containers, skips Method bodies,
+  and supports only simple scalar Name initializers. It is not invoked at
+  startup and stops at unsupported terms. It does not build a complete
+  namespace, evaluate AML,
   initialize HPET or APIC hardware, program ACPI power registers, or map PCIe
   ECAM apertures. Only the MADT record types listed in `docs/MADT_TOPOLOGY.md`
   are decoded; unknown records are skipped.
@@ -218,3 +232,35 @@ The parser is linked into the kernel object list but is not invoked at startup.
 The Python tests do not execute the NASM routines. NASM compilation, helper-level
 execution tests, fuzzing, UEFI VM boot testing, and physical hardware testing
 remain outstanding.
+
+## Milestone 13 — bounded AML namespace inventory
+
+**Source integrated into build:** yes
+**Python reference tests:** passed
+**Assembly source checks and ABI layout calculation:** passed (`make check`)
+**Assembled:** not yet
+**Boot-tested in a VM:** not yet
+**Tested on target hardware:** not yet
+
+### Implemented in source
+
+1. Added `aml_walk_namespace_terms`, a separate 64-byte-summary interface with
+   a 256-term cap and 16-level namespace nesting cap.
+2. Added bounded recursion into the TermList bodies of Scope, Device, Processor,
+   PowerResource, and ThermalZone containers. Method bodies are always skipped
+   as opaque package ranges.
+3. Added AliasOp and ExternalOp parsing, including bounded NameString reads and
+   External argument-count validation. The External ObjectType is retained as
+   raw ByteData, consistent with the ACPI grammar.
+4. Added NameOp parsing for Zero/One/Ones, Byte/Word/DWord/QWord constants, and
+   NUL-terminated ASCII strings. Complex initializers such as Buffer, Package,
+   references, and computed expressions stop as unsupported.
+5. Expanded the summary to count namespace containers, Alias, Name, and External
+   terms and to report nested-container count and maximum depth.
+6. Added Python reference tests for nested containers, literal types, opaque
+   method bodies, malformed data, unsupported initializers, and both limits.
+
+The namespace inventory helper is linked into the kernel object but is not
+called at startup. It does not resolve namespace paths, evaluate AML, invoke
+methods, parse arbitrary named objects or FieldLists, or access hardware. The
+Python tests model the accepted subset and do not execute the NASM implementation.

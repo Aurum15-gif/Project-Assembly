@@ -1,57 +1,72 @@
-# AML Foundation — Milestone 12
+# AML Foundation — Milestone 13
 
 ## Scope
 
-The kernel source now contains three bounded, read-only AML parsing helpers:
+The kernel source now contains five bounded, read-only AML parsing helpers:
 
-1. `aml_decode_pkg_length` decodes the one- through four-byte AML `PkgLength`
-   form. It validates continuation-byte availability, rejects nonzero reserved
-   lead bits in multi-byte forms, enforces the encoded-width minimum, checks
-   pointer arithmetic, and bounds the complete package within the caller's
-   enclosing byte range.
+1. `aml_decode_pkg_length` decodes one- through four-byte AML `PkgLength`
+   fields, rejects nonzero reserved lead bits in multi-byte encodings, and
+   bounds the complete package within the caller's enclosing byte range.
 2. `aml_parse_namestring` validates root and parent prefixes, `NullName`,
-   `NameSeg`, `DualNamePrefix`, and `MultiNamePrefix`. It checks each four-byte
-   name segment's characters and ensures every byte is within the supplied
-   package range.
-3. `aml_walk_package_terms` performs a deliberately narrow inventory pass over
-   a TermList containing supported package-bearing opcodes: `ScopeOp` (0x10),
+   `NameSeg`, `DualNamePrefix`, and `MultiNamePrefix` encodings.
+3. `aml_walk_package_terms` retains the earlier narrow top-level inventory
+   interface for six package-bearing opcodes.
+4. `aml_skip_scalar_data_object` skips only Zero/One/Ones, Byte/Word/DWord/QWord
+   constants, and NUL-terminated ASCII strings. Complex values are unsupported;
+   truncated encodings and invalid strings are malformed.
+5. `aml_walk_namespace_terms` performs a bounded namespace inventory pass.
+   It recognizes `AliasOp` (0x06), `NameOp` (0x08) with the scalar values above,
+   `ExternalOp` (0x15), and the namespace package forms `ScopeOp` (0x10),
    `MethodOp` (0x14), `DeviceOp` (ExtOp 0x82), `ProcessorOp` (ExtOp 0x83),
    `PowerResourceOp` (ExtOp 0x84), and `ThermalZoneOp` (ExtOp 0x85).
 
-For each recognized package, the walker validates `PkgLength`, its `NameString`,
-and the known fixed header bytes for Method, Processor, and PowerResource. It
-then skips the entire validated package as one unit and records a count. The
-32-byte `AML_WALK_INFO` ABI carries the completion status and per-opcode counts;
-processing is capped at 256 top-level terms.
+The namespace walker descends into the TermList bodies of Scope, Device,
+Processor, PowerResource, and ThermalZone packages. It skips Method bodies as
+opaque ranges, so executable AML statements and method calls are not inspected.
+It validates known package headers and NameStrings, checks External argument
+counts (0 through 7), and records separate counts for namespace object types.
+`ObjectType` is retained as its specified raw ByteData value.
+
+The 64-byte `AML_NAMESPACE_INFO` summary reports completion status, total terms,
+counts of Scope/Method/Device/Processor/PowerResource/ThermalZone/Alias/Name/
+External objects, nested-container count, and maximum observed depth. Processing
+is limited to 256 terms and 16 namespace nesting levels.
 
 ## Deliberate limits
 
-This is not a general AML parser or interpreter. The walker only accepts lists
-whose top-level terms are from the six supported package forms. On an unknown
-opcode it stops with `UNSUPPORTED` at that byte. It does not guess operand
-lengths, scan arbitrary operand bytes for opcode-looking values, or attempt to
-skip an unrecognized term. Package bodies are treated as opaque and are not
-walked recursively, so nested namespace objects are not inventoried yet.
+This is still not a general AML parser or interpreter. NameOp initializers are
+accepted only when they are simple integer constants, Ones/Zero/One, or
+NUL-terminated ASCII strings. Buffer, Package, VarPackage, references, computed
+expressions, and other DataRefObjects are unsupported. Unknown top-level terms
+stop the current pass; the walker never guesses operand lengths or scans
+arbitrary operand bytes for opcode-looking values.
 
-The walker is compiled into the kernel object list but is not called during
-startup. It does not build a namespace, parse arbitrary DataRefObjects, evaluate
-control flow, invoke methods, execute firmware-provided code, or initialize
-hardware. AML remains untrusted, read-only input. The caller must supply a
+Method bodies remain opaque. The walker does not execute AML, resolve names,
+build a complete ACPI namespace, parse field lists or OperationRegions, perform
+hardware I/O, or initialize power-management hardware. It is compiled into the
+kernel object list but is not called during startup. The caller must supply a
 validated, mapped AML byte range; these helpers do not establish mappings or
 validate physical memory ownership.
 
 ## Validation
 
-`tools/test_aml_pkglen.py` tests a Python reference model with encoding boundary
-values, all four field widths, the maximum 28-bit package length, nonzero input
-offsets, truncation, reserved bits, impossible lengths, and range overruns.
-`tools/test_aml_walker.py` tests a separate Python reference model for the six
-supported forms, NameString prefixes, malformed fixed headers, unsupported
-opcodes, malformed bounds, and the 256-term cap. Both scripts explicitly state
-that they do not execute the NASM implementation.
+`tools/test_aml_pkglen.py`, `tools/test_aml_walker.py`, and
+`tools/test_aml_namespace.py` exercise Python reference models, not the NASM
+implementation. The namespace tests cover nested namespace containers,
+Alias/Name/External terms, scalar literal widths, strings, opaque Method bodies,
+malformed fields, unsupported complex initializers, and both caps.
+`tools/check_source.py` separately checks the Assembly source contract, bounds,
+ABI sizes, build/link inclusion, and absence of AML execution or hardware I/O.
 
-`tools/check_source.py` verifies the assembly source contract, ABI size, bound
-checks, opcode set, absence of execution/hardware operations, and build/link
-inclusion. `make check` passes. A NASM assemble/link, execution-level testing of
-the assembly helpers, fuzzing, and UEFI VM/physical boot testing are still
-required. NASM and QEMU are not available in the current build environment.
+`make check` is a source-level validation suite. NASM assembly/linking,
+execution-level tests of the Assembly helpers, fuzzing, UEFI VM boot, and physical
+hardware testing are still required. NASM and QEMU are not available in the
+current build environment.
+
+## Specification references
+
+The accepted byte encodings follow ACPI Specification 6.5, Chapter 20:
+[AML Specification](https://uefi.org/specs/ACPI/6.5/20_AML_Specification.html).
+In particular, the specification defines Alias, Name, Scope, External, and the
+package-bearing namespace objects, and specifies the External argument-count
+range. This implementation intentionally supports only a subset of that grammar.
