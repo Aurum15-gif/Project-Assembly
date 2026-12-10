@@ -474,12 +474,12 @@ for struct_name, (expected_size, expected_fields) in page_structs.items():
     match = re.search(rf"struc {struct_name}\n(.*?)endstruc", PAGE_ALLOCATOR_INFO, re.S)
     if not match:
         raise AssertionError(f"{struct_name} structure is missing")
-    field_matches = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+1(?:\s*;.*)?$", match.group(1), re.M)
+    field_matches = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+(\d+)(?:\s*;.*)?$", match.group(1), re.M)
     offset = 0
     actual = {}
-    for field, width in field_matches:
+    for field, width, count in field_matches:
         actual[field] = offset
-        offset += {"d": 4, "q": 8}[width]
+        offset += {"d": 4, "q": 8}[width] * int(count)
     if actual != expected_fields or offset != expected_size:
         raise AssertionError(f"Unexpected {struct_name} layout: size={offset}, fields={actual}")
 
@@ -532,12 +532,12 @@ for struct_name, (expected_size, expected_fields) in access_structs.items():
     match = re.search(rf"struc {struct_name}\n(.*?)endstruc", PAGE_ACCESS_INFO, re.S)
     if not match:
         raise AssertionError(f"{struct_name} structure is missing")
-    field_matches = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+1(?:\s*;.*)?$", match.group(1), re.M)
+    field_matches = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+(\d+)(?:\s*;.*)?$", match.group(1), re.M)
     offset = 0
     actual = {}
-    for field, width in field_matches:
+    for field, width, count in field_matches:
         actual[field] = offset
-        offset += {"d": 4, "q": 8}[width]
+        offset += {"d": 4, "q": 8}[width] * int(count)
     if actual != expected_fields or offset != expected_size:
         raise AssertionError(f"Unexpected {struct_name} layout: size={offset}, fields={actual}")
 if "tools/test_page_access.py" not in (ROOT / "Makefile").read_text():
@@ -557,6 +557,12 @@ for token in (
     "PAGING_FLAG_PAGE_1G", "PAGING_INFO.root_physical", "PAGING_INFO.level_count", "call r14",
     "PAGING_ERROR_NOT_PRESENT", "PAGING_ERROR_RESERVED", ".walk_huge_leaf",
     ".walk_finish_leaf", ".walk_noncanonical", ".resolve_descriptor_loop",
+    "GLOBAL paging_plan_map_4k", "PAGING_EDIT_CONTEXT.target_validator",
+    "PAGING_EDIT_CONTEXT.table_resolver", "PAGING_MAP_FLAG_WRITE",
+    "PAGING_MAP_FLAG_USER", "PAGING_MAP_FLAG_NX", ".plan_precompute_indices",
+    ".plan_check_parent_permissions", "PAGING_PLAN_FLAG_MISSING",
+    "PAGING_ERROR_MAP_CONFLICT", "PAGING_ERROR_MAP_PERMISSION",
+    "PAGING_INFO.cr3_raw", "PAGING_INFO.reserved", "PAGING_EDIT_PLAN.cr3_raw",
     "EFI_MEMORY_WB", "EFI_MEMORY_RP", "EFI_MEMORY_NV", "EFI_MEMORY_SP",
     "EFI_MEMORY_CPU_CRYPTO", "EFI_MEMORY_HOT_PLUGGABLE",
     "EFI_MEMORY_ISA_VALID", "EFI_ACPI_RECLAIM_MEMORY",
@@ -579,6 +585,8 @@ if 'extern paging_walk_virtual' not in KERNEL or 'call paging_walk_virtual' not 
     raise AssertionError("Kernel does not exercise the trusted paging resolver")
 if 'extern paging_resolve_uefi_identity' not in KERNEL or 'paging_resolve_uefi_identity]' not in KERNEL:
     raise AssertionError("Kernel does not supply the UEFI identity resolver callback")
+if 'call paging_plan_map_4k' in KERNEL:
+    raise AssertionError("Read-only mapping preflight must not be enabled in startup yet")
 if KERNEL.index("call cpu_detect") > KERNEL.index("call paging_capture_context"):
     raise AssertionError("Paging context capture must follow CPU capability discovery")
 if KERNEL.index("cmp dword [r12 + BI_SIZE], BOOTINFO_SIZE") > KERNEL.index("call paging_walk_virtual"):
@@ -605,7 +613,7 @@ for token in ("%define EFI_MEMORY_WB", "%define EFI_MEMORY_RP",
     if token not in MEMORY_INFO:
         raise AssertionError(f"UEFI identity resolver is missing attribute definition: {token}")
 makefile = (ROOT / "Makefile").read_text()
-for test_path in ("tools/test_paging.py", "tools/test_paging_resolver.py"):
+for test_path in ("tools/test_paging.py", "tools/test_paging_resolver.py", "tools/test_paging_edit.py"):
     if test_path not in makefile or test_path not in makefile.split("py_compile", 1)[1]:
         raise AssertionError(f"Paging reference test is missing from make check/py_compile: {test_path}")
 
@@ -617,21 +625,32 @@ paging_structs = {
     "PAGING_RESULT": (32, {"physical_address": 0, "page_size": 8,
                            "leaf_entry": 16, "effective_flags": 24}),
     "PAGING_UEFI_RESOLVER_CONTEXT": (16, {"boot_info": 0, "paging_info": 8}),
+    "PAGING_EDIT_CONTEXT": (56, {"paging_info": 0, "table_resolver": 8,
+                                  "resolver_cookie": 16, "target_validator": 24,
+                                  "target_cookie": 32, "target_owner_id": 40,
+                                  "flags": 44, "reserved": 48}),
+    "PAGING_EDIT_PLAN": (112, {"virtual_address": 0, "physical_address": 8,
+                               "leaf_entry": 16, "parent_table_physical": 24,
+                               "indices": 32, "level_count": 72,
+                               "missing_level": 76, "map_flags": 80,
+                               "owner_id": 84, "plan_flags": 88,
+                               "reserved": 92, "root_physical": 96,
+                               "cr3_raw": 104}),
 }
 for struct_name, (expected_size, expected_fields) in paging_structs.items():
     match = re.search(rf"struc {struct_name}\n(.*?)endstruc", PAGING_INFO, re.S)
     if not match:
         raise AssertionError(f"{struct_name} structure is missing")
-    field_matches = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+1(?:\s*;.*)?$", match.group(1), re.M)
+    field_matches = re.findall(r"^\s+\.(\w+):\s+res([dq])\s+(\d+)(?:\s*;.*)?$", match.group(1), re.M)
     offset = 0
     actual = {}
-    for field, width in field_matches:
+    for field, width, count in field_matches:
         actual[field] = offset
-        offset += {"d": 4, "q": 8}[width]
+        offset += {"d": 4, "q": 8}[width] * int(count)
     if actual != expected_fields or offset != expected_size:
         raise AssertionError(f"Unexpected {struct_name} layout: size={offset}, fields={actual}")
 
-print("Paging: CR0/CR3/CR4/EFER capture, read-only 4/5-level walking, and UEFI-map-verified WB identity resolver.")
+print("Paging: read-only 4/5-level walker, UEFI identity resolver, and 4-KiB map preflight planner.")
 
 print("Source structure checks passed.")
 print(f"Boot information protocol: version {macro('BOOTINFO_VERSION')}, {size} bytes")

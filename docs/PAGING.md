@@ -1,4 +1,4 @@
-# x86-64 paging inspection and UEFI bootstrap resolver — Milestone 22
+# x86-64 paging inspection, UEFI bootstrap resolver, and map preflight — Milestone 23
 
 ## Captured paging context
 
@@ -76,6 +76,27 @@ The walker and resolver do not write CR0/CR3/CR4/EFER, page-table entries, or
 TLB state. The resolver does not zero memory. The page-access registry remains
 empty and `page_access_zero_owned` is not called.
 
+
+## Read-only 4-KiB mapping preflight — Milestone 23
+
+`paging_plan_map_4k` validates one future 4-KiB mapping without committing it.
+It requires a trusted target-page validator that confirms allocator ownership
+and target-page/cache policy, and a trusted read-only table-page resolver. It
+walks the current four-/five-level hierarchy, records all indices, identifies
+the first absent parent level, builds the proposed leaf PTE, and rejects
+existing mappings, nonzero non-present software slots, huge-page paths,
+reserved bits, and ancestor permissions that would block the requested
+mapping. The output snapshots the root physical address and raw CR3 so a
+future commit backend can detect at least some forms of stale plan; the backend
+must still revalidate the complete path and allocator generation.
+
+This is a preflight only. It does not allocate or zero intermediate tables,
+obtain writable table-page aliases, write any page-table entry, change CR0/CR3/
+CR4/EFER, invalidate the TLB, or register writable page-access windows. The
+current UEFI resolver is read-only and is not a valid writable-table backend.
+See `docs/PAGING_MAP_PREFLIGHT.md` for callback contracts, ABI layouts, and
+commit-stage requirements.
+
 ## Remaining limitations
 
 The resolver is based on the identity mappings inherited from the UEFI x64
@@ -90,8 +111,9 @@ further cache-type, ownership, and access-policy validation.
 
 The Python reference tests cover descriptor eligibility/version, map layout,
 range containment, cacheability capability filtering, read protection,
-canonical address limits, and overflow. The complete `make check` suite also
-validates source/ABI structure.
+canonical address limits, overflow, and the read-only 4-KiB mapping preflight.
+The complete `make check` suite also validates source/ABI structure. These
+reference checks do not assemble or execute the NASM implementation.
 These checks do not execute NASM. NASM is unavailable in the current workspace,
 so assembly and link validation remain outstanding. QEMU/OVMF and physical
 hardware boot tests have not been run. Until those tests pass, page zeroing and

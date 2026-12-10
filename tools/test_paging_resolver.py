@@ -94,11 +94,14 @@ def resolve_identity(
         raise ResolverError(ERR_UNSUPPORTED)
     if paging.levels != (4 if paging.virtual_bits == 48 else 5):
         raise ResolverError(ERR_UNSUPPORTED)
-    if physical_page >= (1 << (paging.virtual_bits - 1)):
+    lower_limit = 1 << (paging.virtual_bits - 1)
+    if physical_page >= lower_limit:
         raise ResolverError(ERR_IDENTITY_RANGE)
     page_end = physical_page + PAGE_SIZE
     if page_end > (1 << 64):
         raise ResolverError(ERR_OVERFLOW)
+    if page_end > lower_limit:
+        raise ResolverError(ERR_IDENTITY_RANGE)
 
     if descriptor_version != 1:
         raise ResolverError(ERR_MAP)
@@ -235,6 +238,10 @@ def run() -> None:
     expect_error(ERR_ALIGNMENT, page + 1, paging4, [Descriptor(4, page, 1)])
     expect_error(ERR_ALIGNMENT, 0, paging4, [Descriptor(4, page, 1)])
     expect_error(ERR_IDENTITY_RANGE, 1 << 47, paging4, [Descriptor(4, 1 << 47, 1)])
+    boundary_page = (1 << 47) - PAGE_SIZE
+    assert resolve_identity(
+        boundary_page, paging4, [Descriptor(4, boundary_page, 1)]
+    ) == boundary_page  # Last byte remains in the lower canonical half.
     expect_error(ERR_UNSUPPORTED, page, PagingContext(valid=False), [Descriptor(4, page, 1)])
     expect_error(ERR_UNSUPPORTED, page, PagingContext(levels=5), [Descriptor(4, page, 1)])
 

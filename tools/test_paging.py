@@ -80,7 +80,9 @@ def walk(context: Context, virtual: int, tables: dict[int, list[int]], aliases: 
         alias = aliases.get(table_physical)
         if alias is None:
             raise WalkError(ERR_RESOLVER)
-        if alias == 0 or alias & 0xFFF or not canonical(alias, context.virtual_bits):
+        if (alias == 0 or alias & 0xFFF or alias > (1 << 64) - 1 - 0xFFF
+                or not canonical(alias, context.virtual_bits)
+                or not canonical(alias + 0xFFF, context.virtual_bits)):
             raise WalkError(ERR_ALIGNMENT if alias and (alias & 0xFFF) else ERR_RESOLVER)
         entries = tables.get(alias)
         if entries is None or len(entries) != 512:

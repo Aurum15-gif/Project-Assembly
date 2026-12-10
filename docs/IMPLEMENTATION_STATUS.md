@@ -1,6 +1,6 @@
 # Implementation Status
 
-## Current milestone — UEFI identity resolver for x86-64 paging (Milestone 22)
+## Current milestone — read-only 4-KiB page-map preflight (Milestone 23)
 
 **Source integrated:** yes
 **Python reference tests:** added and passing (`make check`)
@@ -8,6 +8,36 @@
 **Assembled and linked:** not yet — NASM is unavailable
 **Boot-tested in a VM:** not yet — QEMU/OVMF are unavailable
 **Tested on target hardware:** not yet
+
+### Implemented in source
+
+1. Added `PAGING_EDIT_CONTEXT` and `PAGING_EDIT_PLAN` ABIs. The context
+   requires a read-only page-table resolver and a separate target-page policy
+   callback that verifies allocator ownership and mapping eligibility.
+2. Added `paging_plan_map_4k`, which validates one aligned 4-KiB virtual/physical
+   page pair, four-/five-level paging context, MAXPHYADDR, NXE, canonicality,
+   and the requested RW/US/NX policy.
+3. The planner walks the existing hierarchy read-only, checks each complete
+   table-page alias, rejects present leaf conflicts and nonzero non-present
+   slots, refuses huge-page demotion, and refuses to widen permissions on
+   existing ancestors.
+4. The output includes every root-to-leaf index, a proposed leaf PTE, the
+   physical parent-table page, the first missing level (if any), target owner,
+   and root/CR3 snapshots for a future commit-stage revalidation.
+5. Added a Python reference model and tests for four-/five-level plans,
+   missing-table depth, owner callback failures, mapping conflicts, huge-page
+   rejection, ancestor permissions, address limits, NXE, and malformed aliases.
+
+### Runtime boundary
+
+This milestone is a preflight planner, not a page-table editor. It does not
+allocate or zero intermediate tables, acquire writable table-page aliases,
+write a paging entry, change CR0/CR3/CR4/EFER, execute `INVLPG`, or register a
+writable page-access window. A future commit backend must revalidate the full
+path, CR3/PCID, allocator generation, target ownership/cache policy, and
+concurrency before mutation. The existing UEFI identity resolver is read-only
+and cannot be reused as a writable alias provider. The planner is not called
+during startup; page zeroing remains disabled.
 
 ### Implemented in source
 
@@ -202,6 +232,20 @@ Source additions for this milestone:
     descriptor. The scan validates descriptor stride, size, page counts,
     alignment, and overflow before checking table-range containment.
 
+## Milestone 22 — UEFI identity resolver for x86-64 paging
+
+**Source integrated:** yes
+**Python reference tests:** passed (`make check`)
+**Assembled:** not yet — NASM unavailable
+**Boot-tested:** not yet — QEMU/OVMF unavailable
+
+Added a constrained UEFI identity resolver for complete table pages in eligible
+RAM descriptors and a startup read-only walk of one kernel BSS translation.
+The WB descriptor attribute is only a capability filter, not proof of effective
+PAT/MTRR/PTE cache configuration. See `docs/PAGING.md`.
+
+---
+
 ## Current source milestone history
 
 - Milestone 1: UEFI bootloader and kernel handoff source.
@@ -231,11 +275,15 @@ Source additions for this milestone:
   adjacent free-range coalescing.
 - Milestone 20: allocator mutation generations, verified mapping-window registry,
   and guarded owner-checked page zeroing.
+- Milestone 21: read-only four-/five-level x86-64 page-table walker.
+- Milestone 22: constrained UEFI identity resolver for read-only table access.
+- Milestone 23: read-only 4-KiB mapping preflight and edit-plan ABI.
 
 ## Validation performed in this workspace
 
-- `python3 tools/check_source.py` — passed for Milestone 20.
-- `make check` — passed for Milestone 20 (source checks, allocator and verified
+- `python3 tools/check_source.py` — passed for Milestone 23.
+- `make check` — passed for Milestone 23 (source checks, allocator, paging
+  walker/resolver/edit-plan reference tests, and verified
   page-access reference tests, AML and UEFI memory-map reference vectors,
   Python bytecode compilation, shell syntax checks, and fixed ABI layout checks).
 - `tools/test_page_allocator.py` and `tools/test_page_access.py` — generation,

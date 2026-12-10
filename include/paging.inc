@@ -67,3 +67,55 @@ endstruc
 %if PAGING_UEFI_RESOLVER_CONTEXT_size != 16
     %error "PAGING_UEFI_RESOLVER_CONTEXT must remain 16 bytes"
 %endif
+
+; Read-only preflight for a future 4-KiB mapping transaction. The preflight
+; never writes a page-table entry or allocates an intermediate table.
+%define PAGING_MAP_FLAG_WRITE       (1 << 0)
+%define PAGING_MAP_FLAG_USER        (1 << 1)
+%define PAGING_MAP_FLAG_NX          (1 << 2)
+%define PAGING_MAP_FLAG_MASK        0x7
+
+%define PAGING_EDIT_CONTEXT_VALID   (1 << 0)
+
+%define PAGING_PLAN_FLAG_VALID      (1 << 0)
+%define PAGING_PLAN_FLAG_MISSING    (1 << 1)
+
+%define PAGING_ERROR_MAP_CONFLICT   11
+%define PAGING_ERROR_MAP_PERMISSION 12
+%define PAGING_ERROR_MAP_TARGET     13
+%define PAGING_ERROR_MAP_CONTEXT    14
+
+struc PAGING_EDIT_CONTEXT
+    .paging_info:           resq 1
+    .table_resolver:        resq 1
+    .resolver_cookie:       resq 1
+    .target_validator:      resq 1
+    .target_cookie:         resq 1
+    .target_owner_id:       resd 1
+    .flags:                 resd 1
+    .reserved:              resq 1
+endstruc
+
+%if PAGING_EDIT_CONTEXT_size != 56
+    %error "PAGING_EDIT_CONTEXT must remain exactly 56 bytes"
+%endif
+
+struc PAGING_EDIT_PLAN
+    .virtual_address:       resq 1
+    .physical_address:      resq 1
+    .leaf_entry:            resq 1
+    .parent_table_physical: resq 1
+    .indices:               resq 5 ; root level through PT, unused entries zero
+    .level_count:           resd 1
+    .missing_level:         resd 1 ; first absent parent level, zero if PT exists
+    .map_flags:             resd 1
+    .owner_id:              resd 1
+    .plan_flags:            resd 1
+    .reserved:              resd 1
+    .root_physical:         resq 1 ; stale-root check for a future commit step
+    .cr3_raw:               resq 1 ; includes PCID/cache-control context bits
+endstruc
+
+%if PAGING_EDIT_PLAN_size != 112
+    %error "PAGING_EDIT_PLAN must remain exactly 112 bytes"
+%endif
