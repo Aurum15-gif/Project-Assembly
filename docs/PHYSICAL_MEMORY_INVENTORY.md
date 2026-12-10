@@ -35,8 +35,14 @@ The map summary totals conventional, non-conventional/reserved, unusable, and
 MMIO descriptor lengths; counts valid/rejected descriptors; records the highest
 physical end; and marks runtime,
 ACPI, persistent, unaccepted, unusable, and MMIO classifications in each stored
-range. Aggregate byte counters saturate at `UINT64_MAX` and set a counter-overflow
-flag instead of wrapping.
+range. It also marks conventional ranges as `MAP_INELIGIBLE` when they do not
+advertise WB capability or carry memory attributes incompatible with ordinary
+writable RAM. This attribute check is only an eligibility filter and does not
+prove a future mapping's effective PAT/MTRR cache mode. Aggregate byte counters
+saturate at `UINT64_MAX` and set a counter-overflow
+flag instead of wrapping. The cache-attribute filter uses scratch registers
+without modifying the preserved `PhysicalStart`; raw base, length, and attribute
+fields are retained exactly for every stored descriptor.
 
 ## Bounded ABI
 

@@ -9,7 +9,8 @@ from dataclasses import dataclass
 
 from test_memory_inventory import (
     Descriptor, EFI_CONVENTIONAL_MEMORY, EFI_LOADER_DATA, PAGE_SIZE,
-    RANGE_CONVENTIONAL, RANGE_RESERVED, RANGE_RUNTIME, RANGE_VALID, MAP_VALID, MAP_PARTIAL,
+    EFI_MEMORY_WB, EFI_MEMORY_CACHE_MASK, EFI_MEMORY_MAP_UNSUPPORTED,
+    RANGE_CONVENTIONAL, RANGE_RESERVED, RANGE_RUNTIME, RANGE_MAP_INELIGIBLE, RANGE_VALID, MAP_VALID, MAP_PARTIAL,
     MAP_TRUNCATED, MAP_ENTRY_REJECTED, MAP_COUNTER_OVERFLOW,
     MAP_RESERVATION_REJECTED, U64_MAX, boot_data, inventory, make_map,
 )
@@ -83,14 +84,20 @@ def plan_usable(inv, capacity: int = MAX_USABLE_RANGES) -> UsablePlan:
         ):
             return failed(USABLE_OVERFLOW if base > U64_MAX - length else USABLE_INPUT_INVALID)
         extent = (base, base + length)
-        if kind_flags == RANGE_CONVENTIONAL and not (flags & RANGE_RUNTIME):
+        if (kind_flags == RANGE_CONVENTIONAL and not (flags & RANGE_RUNTIME)
+                and not (flags & RANGE_MAP_INELIGIBLE)):
             conventional.append(extent)
         else:
             blocked.append(extent)
 
     # Duplicate conventional ownership is ambiguous and must never create two
     # allocatable references to the same physical page.
-    ordered_conventional = sorted(conventional)
+    all_conventional = sorted(
+        (item["base"], item["base"] + item["length"])
+        for item in inv.ranges
+        if (item["flags"] & (RANGE_CONVENTIONAL | RANGE_RESERVED)) == RANGE_CONVENTIONAL
+    )
+    ordered_conventional = all_conventional
     for previous, current in zip(ordered_conventional, ordered_conventional[1:]):
         if current[0] < previous[1]:
             return failed(USABLE_OVERLAP)
@@ -207,6 +214,19 @@ def main() -> None:
     runtime = plan_usable(inventory(raw, 40, boot_data(len(raw))))
     assert runtime.flags == USABLE_VALID
     assert runtime.ranges == [(0xD20000, 0xD24000)]
+
+    # Conventional ranges with non-WB cache attributes or unsupported memory
+    # semantics are not handed to the allocator, so a future direct map cannot
+    # create aliases with unknown/cache-incompatible behavior.
+    from test_memory_inventory import EFI_MEMORY_UC, EFI_MEMORY_RP, EFI_MEMORY_NV
+    cache_filtered = plan_usable(inventory(make_map(
+        Descriptor(EFI_CONVENTIONAL_MEMORY, 0xE80000, 2, EFI_MEMORY_WB),
+        Descriptor(EFI_CONVENTIONAL_MEMORY, 0xE82000, 2, EFI_MEMORY_UC),
+        Descriptor(EFI_CONVENTIONAL_MEMORY, 0xE84000, 2, EFI_MEMORY_WB | EFI_MEMORY_RP),
+        Descriptor(EFI_CONVENTIONAL_MEMORY, 0xE86000, 2, EFI_MEMORY_WB | EFI_MEMORY_NV),
+    ), 40, boot_data(4 * 40)))
+    assert cache_filtered.flags == USABLE_VALID
+    assert cache_filtered.ranges == [(0xE80000, 0xE82000)]
 
     # Overlapping conventional descriptors fail closed instead of creating
     # duplicate pages. Adjacent ones above remain legal.

@@ -23,6 +23,8 @@ PAGE_ALLOCATOR_INFO = (ROOT / "include/page_allocator.inc").read_text()
 PAGE_ALLOCATOR = (ROOT / "kernel/mm/page_allocator.asm").read_text()
 PAGE_ACCESS_INFO = (ROOT / "include/page_access.inc").read_text()
 PAGE_ACCESS = (ROOT / "kernel/mm/page_access.asm").read_text()
+DIRECT_MAP_INFO = (ROOT / "include/direct_map.inc").read_text()
+DIRECT_MAP = (ROOT / "kernel/mm/direct_map.asm").read_text()
 PAGING_INFO = (ROOT / "include/paging.inc").read_text()
 PAGING = (ROOT / "kernel/mm/paging.asm").read_text()
 PAGING_COMMIT = (ROOT / "kernel/mm/paging_commit.asm").read_text()
@@ -34,6 +36,7 @@ MADT = (ROOT / "kernel/firmware/madt.asm").read_text()
 AML = (ROOT / "kernel/firmware/aml.asm").read_text()
 AML_INFO = (ROOT / "include/aml_info.inc").read_text()
 BUILD = (ROOT / "build.sh").read_text()
+MAKEFILE = (ROOT / "Makefile").read_text()
 
 
 def macro(name: str) -> int:
@@ -866,6 +869,8 @@ for token in (
     "MEMORY_MAP_FLAG_ENTRY_REJECTED", "MEMORY_MAP_FLAG_COUNTER_OVERFLOW",
     "MEMORY_RANGE_FLAG_RUNTIME", "MEMORY_RANGE_FLAG_UNUSABLE",
     "MEMORY_RANGE_FLAG_MMIO", "MEMORY_RANGE_FLAG_ACPI",
+    "MEMORY_RANGE_FLAG_MAP_INELIGIBLE", "EFI_MEMORY_WB",
+    "EFI_MEMORY_RP", "EFI_MEMORY_WP", "EFI_MEMORY_RO",
     "ADD_MEMORY_RESERVATION MEMORY_RESERVATION_KERNEL",
     "ADD_MEMORY_RESERVATION MEMORY_RESERVATION_BOOTINFO",
     "ADD_MEMORY_RESERVATION MEMORY_RESERVATION_MEMORY_MAP",
@@ -873,6 +878,19 @@ for token in (
 ):
     if token not in MEMORY_MAP:
         raise AssertionError(f"Physical-memory inventory is missing: {token}")
+# PhysicalStart is in RAX on descriptor entry. Cache-attribute filtering also
+# uses RAX, so the inventory must preserve the base before that scratch use and
+# store the preserved value. The Python model alone cannot catch register loss.
+_inventory_filter = MEMORY_MAP.split(".inventory_not_runtime:", 1)[1].split(
+    "; Store the accepted descriptor", 1
+)[0]
+if (_inventory_filter.find("mov r9, rax") < 0
+        or _inventory_filter.find("mov r9, rax") > _inventory_filter.find("mov rax, rsi")):
+    raise AssertionError("PhysicalStart is not preserved before cache-attribute filtering")
+if "mov [rdx + MEMORY_RANGE.base], r9" not in MEMORY_MAP:
+    raise AssertionError("Physical-memory inventory does not store the preserved PhysicalStart")
+if "mov [rdx + MEMORY_RANGE.attributes], rsi" not in MEMORY_MAP:
+    raise AssertionError("Physical-memory inventory does not preserve raw UEFI attributes")
 if "%if MEMORY_MAP_INFO_size != 104" not in MEMORY_INFO:
     raise AssertionError("MEMORY_MAP_INFO ABI is not compile-time constrained")
 if "%if MEMORY_RANGE_size != 32" not in MEMORY_INFO or "%if MEMORY_RESERVATION_size != 24" not in MEMORY_INFO:
@@ -957,7 +975,9 @@ for token in (
     "MEMORY_USABLE_FLAG_INPUT_INVALID", "MEMORY_USABLE_FLAG_OVERFLOW",
     "MEMORY_MAP_FLAG_PARTIAL", "MEMORY_RANGE_FLAG_CONVENTIONAL",
     "MEMORY_RANGE_FLAG_RESERVED", "MEMORY_RANGE_FLAG_RUNTIME",
+    "MEMORY_RANGE_FLAG_MAP_INELIGIBLE",
     "test dword [rdi + MEMORY_RANGE.flags], MEMORY_RANGE_FLAG_RUNTIME",
+    "test dword [rdi + MEMORY_RANGE.flags], MEMORY_RANGE_FLAG_MAP_INELIGIBLE",
     "test dword [rsi + MEMORY_RANGE.flags], MEMORY_RANGE_FLAG_RUNTIME",
     "add r9, 0xFFF",
     "and r8, -4096", "and r9, -4096", ".plan_check_conventional_overlaps_start",
@@ -1235,3 +1255,59 @@ if re.search(r"\bcall\b", "\n".join(line.split(";", 1)[0] for line in mutation_c
 if "paging_space_unmap_page" in KERNEL:
     raise AssertionError("The inactive unmap backend must not be enabled on the boot path")
 print("Paging unmap: verified single-page PTE clear, empty-table pruning, ledger split, table-page reclamation, no active-root/TLB operation.")
+
+# The direct-map subsystem produces a fail-closed layout for allocator-managed
+# WB-eligible RAM only. Its addresses remain prospective until a later backend
+# installs and independently verifies all page-table entries.
+for token in (
+    "GLOBAL direct_map_plan_build", "GLOBAL direct_map_plan_address",
+    "DIRECT_MAP_FLAG_VALID", "DIRECT_MAP_FLAG_PLAN_ONLY", "DIRECT_MAP_FLAG_LA57",
+    "MEMORY_USABLE_INFO.output_count", "MEMORY_USABLE_INFO.usable_bytes",
+    "MEMORY_USABLE_INFO.reserved0", "PAGING_INFO.physical_address_bits",
+    "PAGING_INFO.virtual_address_bits",
+    "DIRECT_MAP_RANGE_FLAG_VALID", "DIRECT_MAP_ERROR_NOT_COVERED",
+    "DM_BUILD_DISJOINT", "DM_ADDRESS_DISJOINT",
+    ".build_validate_range:", ".address_range_loop:",
+):
+    if token not in DIRECT_MAP:
+        raise AssertionError(f"Direct-map layout planner is missing: {token}")
+if "%if DIRECT_MAP_RANGE_size != 32" not in DIRECT_MAP_INFO or "%if DIRECT_MAP_INFO_size != 72" not in DIRECT_MAP_INFO:
+    raise AssertionError("Direct-map record ABI sizes changed without review")
+for struct_name, expected_size, expected in (
+    ("DIRECT_MAP_RANGE", 32, {"physical_base": 0, "virtual_base": 8, "page_count": 16, "flags": 24, "reserved": 28}),
+    ("DIRECT_MAP_INFO", 72, {"flags": 0, "last_error": 4, "range_count": 8, "range_capacity": 12, "ranges_pointer": 16, "virtual_base": 24, "total_pages": 32, "total_bytes": 40, "highest_physical_end": 48, "physical_address_bits": 56, "virtual_address_bits": 60, "level_count": 64, "reserved": 68}),
+):
+    match = re.search(rf"struc {struct_name}\n(.*?)endstruc", DIRECT_MAP_INFO, re.S)
+    if not match:
+        raise AssertionError(f"Missing direct-map structure {struct_name}")
+    widths = {"b": 1, "w": 2, "d": 4, "q": 8}
+    actual = {}
+    offset = 0
+    for field, width in re.findall(r"^\s+\.(\w+):\s+res([bwdq])\s+1(?:\s*;.*)?$", match.group(1), re.M):
+        actual[field] = offset
+        offset += widths[width]
+    if offset != expected_size or actual != expected:
+        raise AssertionError(f"Unexpected {struct_name} layout: {offset}, {actual}")
+if "kernel/mm/direct_map.asm" not in BUILD or "kernel-direct-map.o" not in BUILD:
+    raise AssertionError("Direct-map module is not assembled")
+if '"$BUILD/obj/kernel-direct-map.o"' not in BUILD.split("ld.lld", 1)[1]:
+    raise AssertionError("Direct-map module is not linked into the kernel")
+if "tools/test_direct_map.py" not in MAKEFILE or "tools/test_direct_map.py" not in MAKEFILE.split("py_compile", 1)[1]:
+    raise AssertionError("Direct-map reference tests are not in make check/py_compile")
+if '%include "include/direct_map.inc"' not in KERNEL or "direct_map_info_record:" not in KERNEL or "direct_map_ranges:" not in KERNEL:
+    raise AssertionError("Kernel does not reserve the direct-map planning ABI")
+if "extern direct_map_plan_build" not in KERNEL or "call direct_map_plan_build" not in KERNEL:
+    raise AssertionError("Direct-map layout planning is not integrated")
+if not (KERNEL.index("call memory_map_plan_usable") < KERNEL.index("call direct_map_plan_build") < KERNEL.index("call page_allocator_init")):
+    raise AssertionError("Direct-map planning must follow usable-range planning and precede allocator init")
+if "call direct_map_plan_address" in KERNEL:
+    raise AssertionError("Prospective direct-map addresses must not be dereferenced during startup")
+if "call page_access_register_verified" in KERNEL:
+    raise AssertionError("A direct-map plan must not register unverified physical-access windows")
+if "serial_direct_map_planned" not in KERNEL or "not installed" not in KERNEL:
+    raise AssertionError("Startup must describe the direct-map result as planned, not active")
+direct_map_code = "\n".join(line.split(";", 1)[0] for line in DIRECT_MAP.splitlines())
+for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b", r"\binvpcid\b"):
+    if re.search(forbidden, direct_map_code, re.IGNORECASE):
+        raise AssertionError(f"Direct-map planner must not change live CPU/TLB state: {forbidden}")
+print("Direct map: validated WB-eligible allocator-RAM layout and prospective address queries only; no PTEs, active mapping, or TLB state changes.")

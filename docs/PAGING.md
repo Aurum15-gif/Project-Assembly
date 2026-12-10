@@ -167,3 +167,23 @@ unmapping, access-registry registration, address-space activation, and SMP TLB
 shootdown remain future work. `tools/test_paging_commit.py` validates a Python
 reference model; it does not execute the NASM module. NASM remains unavailable,
 so assembly/link validation and all VM/physical boot testing remain outstanding.
+
+
+## Allocator-RAM direct-map layout — Milestone 28
+
+`direct_map_plan_build` converts the complete usable physical-memory plan into
+a bounded high-half direct-map layout, using a four-level or five-level base
+that matches the captured paging context. `direct_map_plan_address` validates
+a byte interval against the full range ledger and returns its prospective
+virtual offset only when the complete interval lies within one allocator-owned
+RAM extent. The usable planner now withholds non-WB and specially attributed
+conventional ranges so the allocator cannot expose pages omitted from this
+normal-RAM layout.
+
+This is **not an installed direct map**. `DIRECT_MAP_FLAG_PLAN_ONLY` remains
+set; returned values must not be dereferenced. No PTEs, page-access registrations,
+PAT/MTRR settings, CR registers, or TLB entries are changed. The next paging
+stage must construct and activate a kernel-owned address space, install every
+range with a verified cache policy, and independently verify the completed
+mappings before the direct-map offsets or guarded page zeroing can be used. See
+`docs/DIRECT_MAP.md`.

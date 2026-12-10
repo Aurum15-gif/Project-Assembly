@@ -19,6 +19,7 @@ default rel
 %include "include/page_allocator.inc"
 %include "include/page_access.inc"
 %include "include/paging.inc"
+%include "include/direct_map.inc"
 
 global kernel_entry
 extern __bss_start
@@ -35,6 +36,7 @@ extern madt_parse
 extern aml_inventory_system_tables
 extern memory_map_inventory
 extern memory_map_plan_usable
+extern direct_map_plan_build
 extern page_allocator_init
 extern page_access_init
 extern paging_capture_context
@@ -183,6 +185,24 @@ kernel_entry:
     jz .memory_usable_unavailable
     lea rdi, [rel serial_memory_usable_complete]
     call arch_serial_write
+    ; Build a prospective high-half direct-map layout for WB-eligible,
+    ; allocator-managed RAM. This records candidate VAs only: it does not
+    ; install PTEs, register access windows, or authorize dereferencing them.
+    lea rdi, [rel paging_info_record]
+    lea rsi, [rel memory_usable_info_record]
+    lea rdx, [rel direct_map_info_record]
+    lea rcx, [rel direct_map_ranges]
+    mov r8d, DIRECT_MAP_MAX_RANGES
+    call direct_map_plan_build
+    test eax, eax
+    jnz .direct_map_unavailable
+    lea rdi, [rel serial_direct_map_planned]
+    call arch_serial_write
+    jmp .direct_map_done
+.direct_map_unavailable:
+    lea rdi, [rel serial_direct_map_unavailable]
+    call arch_serial_write
+.direct_map_done:
     ; Initialize the bounded metadata allocator from the validated plan. This
     ; copies only numeric physical extents into kernel BSS and starts an empty
     ; owner ledger; it does not access or map any candidate physical page.
@@ -648,6 +668,10 @@ serial_memory_usable_complete:
     db 'Project Assembly: physical memory candidate plan complete', 13, 10, 0
 serial_memory_usable_unavailable:
     db 'Project Assembly: physical memory candidate plan unavailable', 13, 10, 0
+serial_direct_map_planned:
+    db 'Project Assembly: allocator-RAM direct-map layout planned; not installed', 13, 10, 0
+serial_direct_map_unavailable:
+    db 'Project Assembly: allocator-RAM direct-map layout unavailable', 13, 10, 0
 serial_page_allocator_ready:
     db 'Project Assembly: physical page allocator metadata initialized', 13, 10, 0
 serial_page_allocator_unavailable:
@@ -737,6 +761,12 @@ memory_usable_info_record:
 align 16
 memory_usable_ranges:
     resb MEMORY_USABLE_MAX_RANGES * MEMORY_USABLE_RANGE_size
+align 16
+direct_map_info_record:
+    resb DIRECT_MAP_INFO_size
+align 16
+direct_map_ranges:
+    resb DIRECT_MAP_MAX_RANGES * DIRECT_MAP_RANGE_size
 align 16
 page_allocator_info_record:
     resb PAGE_ALLOCATOR_INFO_size

@@ -26,14 +26,20 @@ normalization. Any descriptor carrying the EFI runtime attribute is withheld
 from general candidates even if its type is unexpectedly marked conventional;
 it is subtracted as a blocker. Overlap between a conventional descriptor and a
 reserved/runtime range is handled conservatively by subtracting the blocked
-portion.
+portion. Overlapping conventional descriptors remain a fatal ambiguity, even
+when one has been marked cache-ineligible.
 
 ## Range construction
 
 For every `EfiConventionalMemory` descriptor, the planner begins with one
-candidate interval. It subtracts every other typed firmware descriptor, because
-all non-conventional types are reserved from general allocation. It then
-subtracts all four boot-owned overlays:
+candidate interval only when its cacheability attributes advertise WB and it
+has no read-protected, write-protected, read-only, persistent, specific-purpose,
+CPU-crypto, hot-pluggable, or ISA-specific semantics. The inventory marks
+other conventional ranges `MEMORY_RANGE_FLAG_MAP_INELIGIBLE`; those pages are
+not handed to the allocator. This is a capability filter, not proof of the
+effective PAT/MTRR/PTE cache mode. The planner subtracts every other typed
+firmware descriptor, because all non-conventional types are reserved from
+general allocation. It then subtracts all four boot-owned overlays:
 
 1. Kernel image including its in-memory BSS footprint.
 2. Boot information block.

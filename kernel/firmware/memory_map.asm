@@ -324,19 +324,39 @@ memory_map_inventory:
     or r11d, MEMORY_RANGE_FLAG_RUNTIME
 .inventory_not_runtime:
 
+    ; Preserve PhysicalStart before using RAX as scratch for cache attributes.
+    ; R9 is free throughout this loop (reservation capacity was already copied
+    ; into MEMORY_MAP_INFO before descriptor traversal).
+    mov r9, rax
+
+    ; General page allocation and a future direct-map alias require a WB-capable
+    ; descriptor with no platform-specific, read-protected, or write-protected
+    ; memory semantics. This is only an eligibility filter; it does not prove
+    ; the effective PAT/MTRR/PTE cache mode of a future mapping.
+    mov rax, rsi
+    and eax, (EFI_MEMORY_UC | EFI_MEMORY_WC | EFI_MEMORY_WT | EFI_MEMORY_WB | EFI_MEMORY_UCE)
+    cmp eax, EFI_MEMORY_WB
+    jne .inventory_map_ineligible
+    test rsi, (EFI_MEMORY_RP | EFI_MEMORY_WP | EFI_MEMORY_RO | EFI_MEMORY_NV | EFI_MEMORY_SP | EFI_MEMORY_CPU_CRYPTO | EFI_MEMORY_HOT_PLUGGABLE)
+    jnz .inventory_map_ineligible
+    bt rsi, 62                     ; ISA-specific memory semantics are unsupported.
+    jnc .inventory_map_eligible
+.inventory_map_ineligible:
+    or r11d, MEMORY_RANGE_FLAG_MAP_INELIGIBLE
+.inventory_map_eligible:
+
     ; Store the accepted descriptor when capacity permits. The summary counts
     ; every valid descriptor even when the bounded detail array fills.
     mov edx, [rbx + MEMORY_MAP_INFO.stored_count]
     cmp edx, [rbx + MEMORY_MAP_INFO.ranges_capacity]
     jae .inventory_range_truncated
-    mov r9, rdx
-    shl r9, 5
-    add r9, rbp
-    mov [r9 + MEMORY_RANGE.type], r8d
-    mov [r9 + MEMORY_RANGE.flags], r11d
-    mov [r9 + MEMORY_RANGE.base], rax
-    mov [r9 + MEMORY_RANGE.length], rdi
-    mov [r9 + MEMORY_RANGE.attributes], rsi
+    shl rdx, 5
+    add rdx, rbp
+    mov [rdx + MEMORY_RANGE.type], r8d
+    mov [rdx + MEMORY_RANGE.flags], r11d
+    mov [rdx + MEMORY_RANGE.base], r9
+    mov [rdx + MEMORY_RANGE.length], rdi
+    mov [rdx + MEMORY_RANGE.attributes], rsi
     inc dword [rbx + MEMORY_MAP_INFO.stored_count]
     jmp .inventory_range_stored
 
@@ -746,6 +766,10 @@ memory_map_plan_usable:
     ; Runtime-attributed ranges are never offered as ordinary RAM, even if
     ; firmware reports the conventional type bit on the same descriptor.
     test dword [rdi + MEMORY_RANGE.flags], MEMORY_RANGE_FLAG_RUNTIME
+    jnz .plan_next_candidate
+    ; Allocator candidates must be ordinary WB-capable RAM. The inventory marks
+    ; conflicting cache modes and unsupported platform attributes explicitly.
+    test dword [rdi + MEMORY_RANGE.flags], MEMORY_RANGE_FLAG_MAP_INELIGIBLE
     jnz .plan_next_candidate
 
     mov eax, [rbx + MEMORY_USABLE_INFO.output_count]

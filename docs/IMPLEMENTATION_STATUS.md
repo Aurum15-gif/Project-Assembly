@@ -796,3 +796,53 @@ by the boot path.
 The reference model does not execute NASM. Native assembly/link validation and
 QEMU/OVMF/physical hardware testing remain outstanding. Do not use this source
 on the target PC yet.
+
+
+## Milestone 28 — allocator-RAM direct-map layout planning
+
+**Source integrated:** yes
+**Python reference tests:** passed
+**Source/ABI/build-script checks:** passed (`make check`)
+**Assembled:** not yet — NASM is unavailable
+**Boot-tested in a VM:** not yet — QEMU/OVMF are unavailable
+**Tested on target hardware:** not yet
+
+### Implemented in source
+
+1. Added `MEMORY_RANGE_FLAG_MAP_INELIGIBLE`. Conventional descriptors are
+   withheld from the allocator when they do not advertise WB capability or
+   carry read-/write-protection, read-only, persistent, specific-purpose,
+   CPU-crypto, hot-pluggable, or ISA-specific attributes. The usable planner
+   excludes these records, so allocated pages belong to the future normal-RAM
+   direct-map candidate set.
+2. Added `DIRECT_MAP_INFO` and `DIRECT_MAP_RANGE`, plus
+   `direct_map_plan_build`. It validates four-/five-level mode consistency,
+   physical-address and canonical-window bounds, range alignment/order,
+   aggregate totals, output capacity, and metadata-array non-aliasing before
+   publishing a `VALID | PLAN_ONLY` layout.
+3. Added `direct_map_plan_address`, which revalidates the complete extent
+   ledger and returns a prospective high-half virtual address only when the
+   complete requested byte interval lies inside one range. Physical holes and
+   cross-range requests fail.
+4. Integrated the planner after usable-range planning and before allocator
+   initialization. Failure is diagnostic and does not prevent the existing
+   boot sequence from continuing.
+5. Final source review found that the cache-attribute filter reused `RAX`, which
+   initially held EFI `PhysicalStart`. The inventory now preserves the physical
+   base in a separate register before filtering and stores that preserved value.
+   A source-structure regression check and explicit descriptor-base reference
+   vectors cover the correction.
+
+The direct map is not installed. The planner and translator never dereference
+physical memory, write PTEs, change CR0/CR3/CR4/EFER, configure PAT/MTRRs,
+invalidate TLB entries, or register page-access windows. The UEFI WB attribute
+is only an eligibility filter; a future installer must establish and verify
+the effective cache type and all mappings before any returned VA is used.
+Startup only reports that the layout was planned.
+
+`tools/test_direct_map.py` covers four-/five-level bases, physical-width and
+canonical bounds, lookup across ranges and holes, empty plans, aggregate and
+capacity checks, overflow, and corrupted-ledger rejection. The memory-planner
+reference model also tests cache-ineligible conventional descriptors. These
+models do not execute NASM. Native assembly/link validation and QEMU/OVMF/target
+hardware testing remain outstanding.

@@ -25,6 +25,25 @@ EFI_PAL_CODE = 13
 EFI_PERSISTENT_MEMORY = 14
 EFI_UNACCEPTED_MEMORY = 15
 
+EFI_MEMORY_UC = 1 << 0
+EFI_MEMORY_WC = 1 << 1
+EFI_MEMORY_WT = 1 << 2
+EFI_MEMORY_WB = 1 << 3
+EFI_MEMORY_UCE = 1 << 4
+EFI_MEMORY_WP = 1 << 8
+EFI_MEMORY_RP = 1 << 9
+EFI_MEMORY_XP = 1 << 10
+EFI_MEMORY_NV = 1 << 11
+EFI_MEMORY_MORE_RELIABLE = 1 << 12
+EFI_MEMORY_RO = 1 << 13
+EFI_MEMORY_SP = 1 << 14
+EFI_MEMORY_CPU_CRYPTO = 1 << 15
+EFI_MEMORY_HOT_PLUGGABLE = 1 << 16
+EFI_MEMORY_ISA_VALID = 1 << 62
+EFI_MEMORY_RUNTIME = 1 << 63
+EFI_MEMORY_CACHE_MASK = (EFI_MEMORY_UC | EFI_MEMORY_WC | EFI_MEMORY_WT | EFI_MEMORY_WB | EFI_MEMORY_UCE)
+EFI_MEMORY_MAP_UNSUPPORTED = (EFI_MEMORY_RP | EFI_MEMORY_WP | EFI_MEMORY_RO | EFI_MEMORY_NV | EFI_MEMORY_SP | EFI_MEMORY_CPU_CRYPTO | EFI_MEMORY_HOT_PLUGGABLE | EFI_MEMORY_ISA_VALID)
+
 PAGE_SIZE = 4096
 DESCRIPTOR_MIN = 40
 DESCRIPTOR_MAX = 4096
@@ -50,6 +69,7 @@ RANGE_ACPI = 1 << 5
 RANGE_PERSISTENT = 1 << 6
 RANGE_UNACCEPTED = 1 << 7
 RANGE_RUNTIME = 1 << 8
+RANGE_MAP_INELIGIBLE = 1 << 9
 
 RES_KERNEL = 1
 RES_BOOTINFO = 2
@@ -62,7 +82,7 @@ class Descriptor:
     kind: int
     base: int
     pages: int
-    attributes: int = 0
+    attributes: int = EFI_MEMORY_WB
     tail: bytes = b""
 
     def encode(self, descriptor_size: int = DESCRIPTOR_MIN) -> bytes:
@@ -187,8 +207,11 @@ def inventory(
                 flags |= RANGE_PERSISTENT
             if kind == EFI_UNACCEPTED_MEMORY:
                 flags |= RANGE_UNACCEPTED
-        if attributes & (1 << 63):
+        if attributes & EFI_MEMORY_RUNTIME:
             flags |= RANGE_RUNTIME
+        if ((attributes & EFI_MEMORY_CACHE_MASK) != EFI_MEMORY_WB
+                or attributes & EFI_MEMORY_MAP_UNSUPPORTED):
+            flags |= RANGE_MAP_INELIGIBLE
 
         inv.valid_count += 1
         if len(inv.ranges) < range_capacity:
@@ -257,6 +280,11 @@ def main() -> None:
     assert inv.unusable_bytes == PAGE_SIZE
     assert inv.mmio_bytes == 8 * PAGE_SIZE
     assert inv.highest_physical_end == 0xF000C000
+    # PhysicalStart must survive the cache-attribute eligibility calculation.
+    assert [item["base"] for item in inv.ranges] == [
+        0x100000, 0x110000, 0x120000, 0x122000, 0xF0000000,
+        0xF0008000, 0xF0009000, 0xF000A000, 0xF000B000,
+    ]
     assert inv.ranges[1]["flags"] & RANGE_RESERVED
     assert inv.ranges[2]["flags"] & RANGE_ACPI
     assert inv.ranges[4]["flags"] & RANGE_MMIO
@@ -279,6 +307,7 @@ def main() -> None:
     )
     ext = inventory(extended, 64, boot_data(len(extended)))
     assert ext is not None and ext.stored_count == 1
+    assert ext.ranges[0]["base"] == 0x300000
 
     # A descriptor may be valid but omitted from the bounded detail array.
     capped = make_map(
@@ -344,7 +373,7 @@ def main() -> None:
 
     print(
         "UEFI physical-memory inventory reference checks passed: typed ranges, "
-        "reserved classification, runtime attributes, bounded storage, "
+        "reserved classification, runtime/cache attributes, bounded storage, "
         "explicit overlays, malformed entries, and overflow."
     )
     print("Note: these checks model policy; they do not execute NASM or allocate memory.")
