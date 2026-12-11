@@ -1,84 +1,64 @@
 # Implementation Status
 
-## Current milestone — MMIO-aware mapping publication (Milestone 68)
+## Current milestone — boot-time page-table root inventory (Milestone 69)
 
-**Source implementation:** added; linked into both kernel outputs, disconnected from startup
-**Reference/source-contract tests:** 43 focused tests pass
-**Host validation:** all five bounded groups pass independently; aggregate `make check` timed out during the transactional-build group, which passed on an isolated rerun
+**Source implementation:** added; new module linked into both kernel outputs; initial root scan and empty MMIO registry initialization are connected to startup
+**Reference/source-contract tests:** 29 focused root-set tests pass
+**Host validation:** all five bounded groups passed independently (`check-audit`, `check-boot`, `check-build-transaction`, `check-firmware`, `check-memory`); aggregate `make check` did not complete within its execution window
 **Native NASM assembly/link:** blocked; NASM is unavailable
 **QEMU/OVMF boot:** not performed; QEMU and OVMF are unavailable
-**ECAM mapping/device access:** intentionally disabled
+**CR3 activation / ECAM mapping / device access:** intentionally disabled
 
 ### Implemented
 
-1. Added `paging_mapping_policy_validate` and placed it in both current PTE
-   publication paths: the one-page commit calls it immediately before its leaf
-   store; the full commit calls it after all new table pages and target slots
-   are validated but before publishing any parent link or leaf.
-2. The mapping policy validates the 104-byte `PAGING_COMMIT_CONTEXT`, requires
-   the exact shared `paging_global_mutation_lock`, verifies the complete leaf
-   physical interval against the active `MAXPHYADDR`, and requires a valid
-   cache-policy record whose physical-address width matches the active paging
-   snapshot.
-3. Every mapping is checked against the MMIO registry while the shared outer
-   mutation lock remains held. A normal mapping cannot overlap any active
-   resource claim. A device mapping must carry the exact live slot/generation/
-   owner handle and be wholly contained by that claim; other active claims may
-   not intersect the mapped leaf.
-4. Device mappings must be supervisor, NX, select PAT index 3, and pass
-   `cache_policy_range_is_uc` for the full 4-KiB or 2-MiB leaf. The verifier
-   re-reads `IA32_PAT`; the captured cache-policy/MTRR state must remain valid.
-5. Ordinary mappings use PAT index 0 and must pass
-   `cache_policy_range_is_wb` for the complete leaf. The WB verifier now
-   re-reads `IA32_PAT` and confirms it still matches the snapshot before
-   evaluating the captured MTRR ranges.
-6. The only no-handle UC case is the inherited GOP framebuffer. It requires
-   the exact framebuffer owner ID, `boot_map_target_validate` callback, a
-   nonzero target cookie, and exactly WRITE|NX|PWT|PCD flags. It also requires a
-   fresh full-range UC proof and must not overlap any registry claim. Arbitrary
-   unclaimed UC mappings are rejected.
-7. Claim/release and mapping authorization use a nested registry lock only
-   after verifying IF=0 and the shared global mutation lock is held. This
-   avoids same-CPU interrupt re-entry while the registry spinlock is held.
-8. Direct-map and boot-map installers now require the commit context's cache
-   policy pointer to match their separately validated `CACHE_POLICY_INFO`.
-   Added `tools/test_mmio_mapping_policy.py` with 43 reference/source-contract
-   cases and linked `kernel/mm/paging_map_policy.asm` into both kernel outputs.
+1. Added `paging_validate_uefi_table_owner`, which accepts a page-table page
+   only when exactly one complete saved UEFI descriptor contains the full page
+   and identifies WB `EFI_LOADER_DATA` or `EFI_BOOT_SERVICES_DATA` memory with
+   reserved classification. Incomplete maps, overlaps, split ownership,
+   conventional RAM, MMIO, ACPI, runtime, restrictive, and unknown attributes
+   fail closed.
+2. Added one-shot `paging_root_set_init_active`. It validates the inherited
+   CR3/PAGING_INFO snapshot, requires the audited UEFI identity resolver and
+   owner callback, refuses pre-existing inventory contents, and publishes one
+   active firmware-root descriptor in READY state.
+3. Startup calls alias-guard operation 3 to scan every present page-table
+   structure in the inherited root. The guard verifies table ownership,
+   resolver results, paging depth, MAXPHYADDR, large-page alignment, ancestor
+   cycles, and bounded scan budget. Only a successful complete scan changes
+   the root set to COMPLETE|SEALED.
+4. Startup initializes the empty MMIO registry only after the root-set scan
+   succeeds. It does not claim an ECAM range, invoke the ECAM authorizer, map
+   device memory, or access PCI configuration space.
+5. Added `paging_root_set_register_inactive` and
+   `paging_root_set_unregister_inactive`. Both require IF=0 and serialize with
+   `paging_global_mutation_lock`. Registration checks architecture-mode
+   consistency, MAXPHYADDR/CR3 identity, duplicates, capacity/generation, and
+   non-overlapping header/array/PAGING_INFO/descriptor storage. Removal is
+   inactive-only, refuses the current CR3 root, compacts and clears the array,
+   and advances the generation.
+6. Extended `ADDRESS_SPACE_BUILD_CONTEXT` to 72 bytes with the sealed root-set
+   pointer and caller-owned descriptor scratch. `address_space_build_seal`
+   registers the new inactive root before publishing the build SEALED flag.
+7. Added `docs/PAGING_ROOT_SET.md` and 29 Python reference/source-contract
+   tests. Added the NASM module to both flat and relocation-preserving kernel
+   link paths and wired the tests into the bounded validation groups.
 
-### Validation record
+### Runtime and safety boundary
 
-- `make check-audit`: PASS; source structure, 32-pair build manifest,
-  77-symbol ABI/linkage audit with 58 call-entry stack checks, linker layout,
-  position-independence, UEFI handoff, Python compilation, and test-group
-  scheduling audits passed.
-- The focused mapping-policy suite: 43 tests PASS.
-- `make check-boot`: PASS.
-- `make check-build-transaction`: PASS (8 tests) on an isolated rerun after
-  the aggregate command timed out inside this group.
-- `make check-firmware`: PASS.
-- `make check-memory`: PASS, including 43 mapping-policy tests.
-- Aggregate `make check`: INCOMPLETE; the 180-second command window expired
-  inside `check-build-transaction`. Do not report this as an aggregate pass.
-- `make doctor` / `make native-build`: native assembly/link blocked because
-  NASM is missing; QEMU and OVMF_CODE/OVMF_VARS are also unavailable.
+The inventory currently has exactly one active root: the firmware-inherited
+CR3 root. It does not yet implement activation/deactivation of a new root,
+construct a multi-AP root set, or support SMP/AP concurrency. Resolver and owner
+callbacks must remain resident and stable for each root's lifetime. Callers
+must freeze/detach an inactive root and unregister it successfully before
+releasing its page-table pages or metadata. The shared mutation lock is
+BSP-only and is not approved for interrupt-handler use.
 
-### Required integration and safety boundary
-
-The alias guard's sealed root inventory remains caller-supplied; startup does
-not construct, maintain, or seal the complete live/inactive root inventory.
-The policy therefore does not yet establish end-to-end safety at runtime.
-All current PTE creation paths found in the source are the single-page and
-full-commit backends, and both now call the policy gate before publication.
-The one-page unmap backend removes mappings and remains serialized by the same
-outer lock; it does not create a new alias.
-
-The lock design is BSP-only. SMP/AP participation, interrupt-context
-reentrancy, root lifecycle updates, and lock-corruption recovery remain future
-work. The inherited GOP framebuffer exception is a narrow boot-continuity
-compatibility case; general device MMIO always requires a registry handle.
-This source has not been assembled or executed. Startup does not call ECAM
-authorization, does not install ECAM mappings, and does not access PCI
-configuration space or device MMIO.
+A failed UEFI ownership proof or full table scan leaves the root inventory
+unsealed and the MMIO registry uninitialized. The feature does not change CR3,
+CR0, CR4, EFER, invalidate TLB entries, install device mappings, or access
+hardware registers. Native NASM assembly/link and QEMU/OVMF boot remain
+unperformed because the required tools are unavailable. The source/reference
+tests do not execute the assembly routines.
 
 ---
 

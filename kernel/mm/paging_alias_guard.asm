@@ -7,6 +7,8 @@
 ;       present 4-KiB/2-MiB/1-GiB leaf overlaps the target physical interval.
 ;   operation 2 (END): verify the exact active guard transaction and release
 ;       the lock; return EAX=1 only after release.
+;   operation 3 (VALIDATE/SEAL): scan the READY root inventory without a target
+;       interval, then seal it COMPLETE|SEALED and release the lock.
 ;
 ; The root inventory must be sealed and complete. Its active root must include
 ; the inherited UEFI/firmware mappings. The root manager must update that set
@@ -48,6 +50,7 @@ GLOBAL paging_alias_guard_held_for_range
 %define AG_LOCAL_ROOTS_END 184
 %define AG_LOCAL_ROOTSET_END 192
 %define AG_LOCAL_ROOT_GEN  200
+%define AG_LOCAL_MODE      208 ; 0=range guard, 1=validate/seal root inventory
 %define AG_LOCAL_FRAME    216
 
 ; PAGING_ALIAS_SCAN_STATE, private stack record:
@@ -72,8 +75,23 @@ paging_alias_guard_callback:
     cmp rdi, 2
     je paging_alias_guard_end
     cmp rdi, 1
-    jne .callback_fail
-
+    je .begin_range
+    cmp rdi, 3
+    je .begin_validate_roots
+    jmp .callback_fail
+.begin_range:
+    mov r11d, 0
+    jmp .begin_common
+.begin_validate_roots:
+    ; Validate the entire root inventory without reserving a physical interval.
+    ; RSI/RDX must be zero; the common walker uses [0,0) so every leaf is
+    ; checked structurally/for ownership but none is treated as a target alias.
+    test rsi, rsi
+    jnz .callback_fail
+    test rdx, rdx
+    jnz .callback_fail
+    mov r11d, 1
+.begin_common:
     push rbx
     push rbp
     push r12
@@ -82,14 +100,17 @@ paging_alias_guard_callback:
     push r15
     sub rsp, AG_LOCAL_FRAME       ; aligned before all nested calls
 
-    mov r12, rsi                  ; target physical base
-    mov r13, rdx                  ; target byte length initially
+    mov [rsp + AG_LOCAL_MODE], r11d
+    mov r12, rsi                  ; target physical base, zero in validate-only mode
+    mov r13, rdx                  ; target byte length, zero in validate-only mode
     mov r14, rcx                  ; cache-policy snapshot
     mov r15, r8                   ; guard context
     mov qword [rsp + AG_LOCAL_CONTEXT], 0
     mov qword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_INPUT
 
     ; Validate scalar envelope and immutable input records before taking lock.
+    cmp dword [rsp + AG_LOCAL_MODE], 1
+    je .begin_range_done
     test r12, r12
     jz .begin_fail
     test r13, r13
@@ -100,6 +121,7 @@ paging_alias_guard_callback:
     jnz .begin_fail
     add r13, r12
     jc .begin_fail
+.begin_range_done:
     test r14, r14
     jz .begin_fail
     test r14, 7
@@ -181,8 +203,15 @@ paging_alias_guard_callback:
 
     ; Revalidate the sealed root inventory while serialized.
     mov rax, [rsp + AG_LOCAL_ROOTSET]
+    cmp dword [rsp + AG_LOCAL_MODE], 1
+    jne .root_set_require_sealed
+    cmp dword [rax + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAG_READY
+    jne .root_set_fail
+    jmp .root_set_flags_ok
+.root_set_require_sealed:
     cmp dword [rax + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAGS_REQUIRED
     jne .root_set_fail
+.root_set_flags_ok:
     cmp dword [rax + PAGING_ROOT_SET_INFO.reserved0], 0
     jne .root_set_fail
     cmp qword [rax + PAGING_ROOT_SET_INFO.reserved1], 0
@@ -535,6 +564,8 @@ paging_alias_guard_callback:
     mov rdx, [rax + PAGING_ROOT_SET_INFO.generation]
     cmp rdx, [rsp + AG_LOCAL_ROOT_GEN]
     jne .root_set_fail
+    cmp dword [rsp + AG_LOCAL_MODE], 1
+    je .inventory_validation_success
 
     ; Publish the exact transaction tuple while retaining the global lock.
     mov rax, [rsp + AG_LOCAL_BASE]
@@ -549,6 +580,8 @@ paging_alias_guard_callback:
     mov [rel paging_alias_guard_root_set], rax
     mov rax, [rax + PAGING_ROOT_SET_INFO.generation]
     mov [rel paging_alias_guard_generation], rax
+    cmp dword [rsp + AG_LOCAL_MODE], 1
+    je .inventory_validation_success
     mov rdx, [rsp + AG_LOCAL_ROOTSET]
     mov rax, [rdx + PAGING_ROOT_SET_INFO.roots_pointer]
     mov [rel paging_alias_guard_roots_pointer], rax
@@ -561,6 +594,20 @@ paging_alias_guard_callback:
     mov dword [rax + PAGING_ALIAS_GUARD_CONTEXT.last_error], PAGING_ALIAS_ERROR_NONE
     mov dword [rax + PAGING_ALIAS_GUARD_CONTEXT.last_root_index], -1
     mov eax, 1                    ; callback success is exactly one
+    jmp .begin_return
+
+.inventory_validation_success:
+    ; Seal only after every root, table page, and present entry passed the full
+    ; bounded scan while the global mutation lock was held.
+    mov rax, [rsp + AG_LOCAL_ROOTSET]
+    cmp dword [rax + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAG_READY
+    jne .root_set_fail
+    mov dword [rax + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAGS_REQUIRED
+    mov qword [rel paging_global_mutation_lock], 0
+    mov rax, [rsp + AG_LOCAL_CONTEXT]
+    mov dword [rax + PAGING_ALIAS_GUARD_CONTEXT.last_error], PAGING_ALIAS_ERROR_NONE
+    mov dword [rax + PAGING_ALIAS_GUARD_CONTEXT.last_root_index], -1
+    mov eax, 1
     jmp .begin_return
 
 .scan_failed:

@@ -8,6 +8,7 @@ DEFAULT REL
 %include "include/direct_map_install.inc"
 %include "include/boot_map.inc"
 %include "include/paging.inc"
+%include "include/paging_alias_guard.inc"
 %include "include/page_allocator.inc"
 %include "include/direct_map.inc"
 EXTERN direct_map_install
@@ -16,6 +17,7 @@ EXTERN paging_space_register_verified
 EXTERN paging_walk_virtual
 EXTERN paging_space_seal_for_activation
 EXTERN paging_space_validate_pair
+EXTERN paging_root_set_register_inactive
 SECTION .text
 GLOBAL address_space_build_inactive
 
@@ -567,6 +569,64 @@ address_space_build_seal:
     call address_space_build_verify_boot_mappings
     test eax, eax
     jnz .seal_verify_error
+
+    ; Publish this fully verified inactive root into the sealed global root
+    ; inventory. The descriptor scratch record and PAGING_SPACE_CONTEXT must
+    ; remain caller-owned and disjoint until this call has copied the record.
+    mov r10, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.root_set]
+    test r10, r10
+    jz .seal_root_registry_error
+    test r10, 7
+    jnz .seal_root_registry_error
+    mov r11, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.root_descriptor]
+    test r11, r11
+    jz .seal_root_registry_error
+    test r11, 7
+    jnz .seal_root_registry_error
+    mov rax, rbx
+    add rax, ADDRESS_SPACE_BUILD_CONTEXT_size
+    jc .seal_root_registry_error
+    mov rcx, r11
+    add rcx, PAGING_ROOT_DESCRIPTOR_size
+    jc .seal_root_registry_error
+    cmp r11, rax
+    jae .seal_descriptor_context_disjoint
+    cmp rbx, rcx
+    jb .seal_root_registry_error
+.seal_descriptor_context_disjoint:
+    mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_context]
+    test rax, rax
+    jz .seal_root_registry_error
+    test rax, 7
+    jnz .seal_root_registry_error
+    mov rdx, rax
+    add rdx, PAGING_SPACE_CONTEXT_size
+    jc .seal_root_registry_error
+    cmp r11, rdx
+    jae .seal_descriptor_space_disjoint
+    cmp rax, rcx
+    jb .seal_root_registry_error
+.seal_descriptor_space_disjoint:
+    mov rdx, [rax + PAGING_SPACE_CONTEXT.target_paging_info]
+    test rdx, rdx
+    jz .seal_root_registry_error
+    mov [r11 + PAGING_ROOT_DESCRIPTOR.paging_info], rdx
+    mov rdx, [rax + PAGING_SPACE_CONTEXT.table_resolver]
+    mov [r11 + PAGING_ROOT_DESCRIPTOR.table_resolver], rdx
+    mov rdx, [rax + PAGING_SPACE_CONTEXT.resolver_cookie]
+    mov [r11 + PAGING_ROOT_DESCRIPTOR.resolver_cookie], rdx
+    mov rdx, [rax + PAGING_SPACE_CONTEXT.table_owner_validator]
+    mov [r11 + PAGING_ROOT_DESCRIPTOR.table_owner_validator], rdx
+    mov rdx, [rax + PAGING_SPACE_CONTEXT.table_owner_cookie]
+    mov [r11 + PAGING_ROOT_DESCRIPTOR.owner_cookie], rdx
+    mov dword [r11 + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
+    mov dword [r11 + PAGING_ROOT_DESCRIPTOR.reserved], 0
+    mov rdi, r10
+    mov rsi, r11
+    call paging_root_set_register_inactive
+    test eax, eax
+    jnz .seal_root_registry_error
+
     mov r10, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
     mov [r10 + ADDRESS_SPACE_BUILD_INFO.sealed_generation], r14
     or dword [r10 + ADDRESS_SPACE_BUILD_INFO.flags], ADDRESS_SPACE_BUILD_FLAG_SEALED
@@ -576,6 +636,9 @@ address_space_build_seal:
     mov r10, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
     mov [r10 + ADDRESS_SPACE_BUILD_INFO.last_error], eax
     jmp .seal_return
+.seal_root_registry_error:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY
+    jmp .seal_record_error
 .seal_generation:
     mov eax, ADDRESS_SPACE_BUILD_ERROR_GENERATION
     jmp .seal_record_error

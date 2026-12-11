@@ -2,14 +2,13 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — MMIO-aware mapping publication (Milestone 68)
+## Current milestone — boot-time page-table root inventory (Milestone 69)
 
-- Added `paging_mapping_policy_validate` and integrated it into both the 4-KiB single-leaf and transactional full-commit backends. Both paths now consult the MMIO registry before the first PTE or parent-link store.
-- Every committed leaf is checked against the complete `MAXPHYADDR` interval and a required cache-policy record. Ordinary mappings must prove effective WB for the full 4-KiB/2-MiB leaf; the WB verifier re-reads `IA32_PAT` and checks the MTRR snapshot. Claimed device mappings must carry the exact live registry handle, stay within that claim, and prove effective UC with a fresh PAT read.
-- The only no-handle UC exception is the inherited GOP framebuffer, bound to the exact boot-map validator, owner ID, target cookie, and WRITE|NX|PWT|PCD flags. Arbitrary unclaimed UC mappings fail closed.
-- Registry checks and page-table publication are serialized by `paging_global_mutation_lock`; claim/release require the same IF-disabled outer transaction before using the registry's inner lock. This is still a BSP-only locking design; interrupt reentrancy, SMP/AP lifecycle, and recovery after lock corruption are not implemented.
-- `PAGING_COMMIT_CONTEXT` is now 104 bytes and includes the registry pointer, optional live resource handle, cache-policy record, and a reserved qword. Both the direct-map and boot-map installers require a validated cache-policy record.
-- Added `docs/PAGING_MMIO_POLICY.md` and 43 Python reference/source-contract tests. All mapping commits remain opt-in: startup does not construct the complete root inventory or invoke the alias guard/ECAM authorizer, and no ECAM mapping or PCI device access is enabled. NASM assembly/link and QEMU/OVMF boot remain required before hardware testing.
+- Added `paging_root_set_init_active`, which records the inherited CR3 root only after validating its live paging snapshot and proving that its table pages belong to a complete, non-overlapping UEFI LoaderData/BootServicesData inventory with WB attributes.
+- Startup runs the alias guard's validate-only operation across the complete inherited page-table tree. The root set becomes COMPLETE|SEALED only after the full walk succeeds; only then is the empty MMIO registry initialized. Any failure leaves the root inventory and MMIO registry unavailable.
+- Added inactive-root registration and inactive-only removal under the shared page-table mutation lock. Fully built roots are registered before `address_space_build_seal` publishes the build seal; metadata and callbacks must remain stable until successful unregistration.
+- Root validation now checks `PAGING_INFO` storage intervals, prevents metadata overlap with the root-set header/descriptor array or other records, validates four-/five-level and LA57 agreement, and checks NXE/PCID/WP/global-page metadata against captured control-register state. Initialization is one-shot and refuses nonzero prior state.
+- Added `docs/PAGING_ROOT_SET.md` and 29 Python reference/source-contract tests. The root set is still firmware-root-active only: no CR3 switch, ECAM claim/mapping, PCI configuration access, or device MMIO is enabled. The lifecycle lock remains BSP-only; root activation and SMP/AP synchronization are future work. NASM assembly/link and QEMU/OVMF boot remain required validation gates.
 
 ## Previous milestone — PCIe ECAM resource authorization (Milestone 66)
 

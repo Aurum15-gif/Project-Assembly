@@ -267,12 +267,15 @@ class MmioRegistrySourceContractTests(unittest.TestCase):
         self.assertIn("generations are unique within a registry", ASM)
         self.assertIn("inc dword [r12 + MMIO_REGISTRY_INFO.active_count]", ASM)
 
-    def test_registry_does_not_program_hardware_or_startup(self) -> None:
+    def test_registry_is_initialized_only_after_root_validation_and_never_claims_in_startup(self) -> None:
         lower = ASM.lower()
         self.assertNotRegex(lower, r"(?m)^\s*(?:wrmsr|mov\s+cr[0-4]|in\s+[a-z]|out\s+[a-z])\b")
         kernel_entry = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
-        self.assertNotIn("call mmio_registry_init", kernel_entry)
+        self.assertIn("call paging_root_set_init_active", kernel_entry)
+        self.assertIn("call paging_alias_guard_callback", kernel_entry)
+        self.assertLess(kernel_entry.index("call paging_alias_guard_callback"), kernel_entry.index("call mmio_registry_init"))
         self.assertNotIn("call mmio_registry_claim", kernel_entry)
+        self.assertNotIn("call pcie_ecam_authorize_resource", kernel_entry)
 
     def test_module_is_linked_into_both_kernel_outputs(self) -> None:
         self.assertEqual(BUILD.count('"$ROOT/kernel/mm/mmio_registry.asm"'), 1)

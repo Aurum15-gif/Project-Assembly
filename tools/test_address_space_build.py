@@ -15,7 +15,7 @@ assert "PAGING_INFO.root_physical" in ASM
 assert "mov cr3" not in ASM.lower() and "invlpg" not in ASM.lower()
 assert "kernel/mm/address_space_build.asm" in BUILD
 assert "kernel-address-space-build.o" in BUILD
-for name, size in (("ADDRESS_SPACE_BUILD_INFO", 32), ("ADDRESS_SPACE_BUILD_CONTEXT", 56), ("ADDRESS_SPACE_ACTIVATION_REPORT", 48)):
+for name, size in (("ADDRESS_SPACE_BUILD_INFO", 32), ("ADDRESS_SPACE_BUILD_CONTEXT", 72), ("ADDRESS_SPACE_ACTIVATION_REPORT", 48)):
     match = re.search(rf"struc {name}\n(.*?)endstruc", ABI, re.S)
     assert match, name
     assert f"%if {name}_size != {size}" in ABI
@@ -55,7 +55,7 @@ assert "cmp dword [r14 + PAGING_SPACE_INFO.mapping_count], 0" in ASM
 assert ASM.index("PAGING_SPACE_INFO.mapping_count") < ASM.index("call direct_map_install")
 assert "push rax" in ASM and "lea rdx, [rsp + 16]" in ASM
 assert "ADDRESS_SPACE_BUILD_ERROR_LEDGER" in ABI
-assert "ADDRESS_SPACE_BUILD_CONTEXT_size != 56" in ABI
+assert "ADDRESS_SPACE_BUILD_CONTEXT_size != 72" in ABI
 assert "mov cr3" not in ASM.lower() and "invlpg" not in ASM.lower()
 print("address-space mapping ledger integration: 10 structural checks passed")
 
@@ -126,3 +126,14 @@ assert "ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT" in ABI
 assert "ADDRESS_SPACE_BUILD_ERROR_TLB_POLICY" in ABI
 assert "ADDRESS_SPACE_ACTIVATION_REPORT_size != 48" in ABI
 print("activation readiness gate: 14 structural checks passed")
+
+# Milestone 69: a sealed inactive root is enrolled into the global root set
+# before the address-space build seal becomes visible.
+assert "EXTERN paging_root_set_register_inactive" in ASM
+assert "call paging_root_set_register_inactive" in ASM
+assert "ADDRESS_SPACE_BUILD_CONTEXT.root_set" in ASM
+assert "ADDRESS_SPACE_BUILD_CONTEXT.root_descriptor" in ASM
+assert "PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE" in ASM
+assert "ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY" in ASM
+assert ASM.index("call paging_root_set_register_inactive") < ASM.index("ADDRESS_SPACE_BUILD_FLAG_SEALED", ASM.index("address_space_build_seal:"))
+print("root inventory lifecycle integration: 7 structural checks passed")

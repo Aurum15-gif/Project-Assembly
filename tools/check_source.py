@@ -1797,8 +1797,16 @@ for writer_name, writer_text in (
 ):
     if "EXTERN paging_global_mutation_lock" not in writer_text or "cmp r" not in writer_text or "paging_global_mutation_lock]" not in writer_text:
         raise AssertionError(f"{writer_name} does not enforce the shared page-table mutation lock")
-if "paging_alias_guard_callback" in KERNEL:
-    raise AssertionError("Page-table alias guard must remain disconnected from startup")
-if "tools/test_paging_alias_guard.py" not in MAKEFILE:
-    raise AssertionError("Page-table alias guard tests are not part of host validation")
-print("Paging alias guard: bounded 4/5-level all-root alias scan under shared mutation lock; root inventory and ECAM mapping remain unactivated.")
+if "call paging_alias_guard_callback" not in KERNEL or "mov edi, 3" not in KERNEL:
+    raise AssertionError("Startup must use only the validate-and-seal root-inventory alias-guard operation")
+if "mov edi, 1" in KERNEL or "mov edi, 2" in KERNEL:
+    raise AssertionError("Startup must not begin or end a physical MMIO alias reservation")
+if KERNEL.index("call paging_alias_guard_callback") > KERNEL.index("call mmio_registry_init"):
+    raise AssertionError("The MMIO registry must be initialized only after the complete root scan")
+if "call pcie_ecam_authorize_resource" in KERNEL or "call mmio_registry_claim" in KERNEL:
+    raise AssertionError("Startup must not authorize or claim device MMIO resources")
+if "call paging_root_set_init_active" not in KERNEL:
+    raise AssertionError("Startup must initialize the inherited active-root inventory")
+if "tools/test_paging_alias_guard.py" not in MAKEFILE or "tools/test_paging_root_set.py" not in MAKEFILE:
+    raise AssertionError("Page-table alias/root inventory tests are not part of host validation")
+print("Paging root inventory: inherited root is validated and sealed before empty MMIO registry initialization; device claims and ECAM mapping remain disabled.")

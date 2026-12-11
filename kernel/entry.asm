@@ -23,6 +23,9 @@ default rel
 %include "include/direct_map.inc"
 %include "include/cache_policy.inc"
 %include "include/boot_map.inc"
+%include "include/paging_alias_guard.inc"
+%include "include/paging_root_set.inc"
+%include "include/mmio_registry.inc"
 
 global kernel_entry
 extern __bss_start
@@ -49,6 +52,10 @@ extern page_access_init
 extern paging_capture_context
 extern paging_walk_virtual
 extern paging_resolve_uefi_identity
+extern paging_root_set_init_active
+extern paging_validate_uefi_table_owner
+extern paging_alias_guard_callback
+extern mmio_registry_init
 
 section .kernel_header progbits alloc noexec nowrite align=8
     dq KERNEL_IMAGE_MAGIC
@@ -223,6 +230,78 @@ kernel_entry:
     jnz .direct_map_cache_unavailable
     lea rdi, [rel serial_direct_map_cache_verified]
     call arch_serial_write
+
+    ; Construct the initial closed-world page-table root inventory from the
+    ; firmware-inherited CR3 root. The UEFI memory-map owner callback accepts
+    ; only retained LoaderData/BootServicesData table pages; if firmware used
+    ; any other provenance, initialization fails closed and MMIO stays off.
+    lea rax, [rel paging_root_set_info_record]
+    mov [rel paging_root_set_init_context_record + PAGING_ROOT_SET_INIT_CONTEXT.root_set], rax
+    lea rax, [rel paging_root_descriptors]
+    mov [rel paging_root_set_init_context_record + PAGING_ROOT_SET_INIT_CONTEXT.roots_pointer], rax
+    lea rax, [rel paging_info_record]
+    mov [rel paging_root_set_init_context_record + PAGING_ROOT_SET_INIT_CONTEXT.paging_info], rax
+    lea rax, [rel paging_resolve_uefi_identity]
+    mov [rel paging_root_set_init_context_record + PAGING_ROOT_SET_INIT_CONTEXT.table_resolver], rax
+    lea rax, [rel paging_uefi_resolver_context]
+    mov [rel paging_root_set_init_context_record + PAGING_ROOT_SET_INIT_CONTEXT.resolver_cookie], rax
+    lea rax, [rel paging_validate_uefi_table_owner]
+    mov [rel paging_root_set_init_context_record + PAGING_ROOT_SET_INIT_CONTEXT.table_owner_validator], rax
+    lea rax, [rel memory_map_info_record]
+    mov [rel paging_root_set_init_context_record + PAGING_ROOT_SET_INIT_CONTEXT.owner_cookie], rax
+    mov dword [rel paging_root_set_init_context_record + PAGING_ROOT_SET_INIT_CONTEXT.flags], PAGING_ROOT_SET_INIT_CONTEXT_VALID
+    lea rdi, [rel paging_root_set_init_context_record]
+    call paging_root_set_init_active
+    mov [rel paging_root_set_init_status], eax
+    test eax, eax
+    jnz .paging_root_set_init_unavailable
+
+    ; The validate-only alias-guard operation walks every present page-table
+    ; structure and proves each table page's ownership before sealing the root
+    ; inventory. [0,0) is used as an empty scan interval: no mapping is claimed.
+    lea rax, [rel paging_root_set_info_record]
+    mov [rel paging_alias_guard_context_record + PAGING_ALIAS_GUARD_CONTEXT.root_set], rax
+    mov dword [rel paging_alias_guard_context_record + PAGING_ALIAS_GUARD_CONTEXT.visit_limit], PAGING_ALIAS_GUARD_MAX_TABLES
+    mov dword [rel paging_alias_guard_context_record + PAGING_ALIAS_GUARD_CONTEXT.flags], PAGING_ALIAS_GUARD_CONTEXT_VALID
+    lea rdi, [rel serial_paging_root_inventory_scanning]
+    call arch_serial_write
+    mov edi, 3
+    xor esi, esi
+    xor edx, edx
+    lea rcx, [rel cache_policy_info_record]
+    lea r8, [rel paging_alias_guard_context_record]
+    call paging_alias_guard_callback
+    mov [rel paging_root_set_scan_status], eax
+    cmp eax, 1
+    jne .paging_root_set_scan_unavailable
+
+    ; Only after the complete root scan succeeds is the empty MMIO ownership
+    ; registry made available to future mapping transactions. No resource is
+    ; claimed and no ECAM/device aperture is mapped in this startup stage.
+    lea rdi, [rel mmio_registry_info_record]
+    lea rsi, [rel mmio_registry_entries]
+    mov edx, MMIO_REGISTRY_MAX_ENTRIES
+    call mmio_registry_init
+    mov [rel mmio_registry_init_status], eax
+    test eax, eax
+    jnz .mmio_registry_unavailable
+    lea rdi, [rel serial_paging_root_inventory_ready]
+    call arch_serial_write
+    lea rdi, [rel serial_mmio_registry_ready]
+    call arch_serial_write
+    jmp .paging_root_set_done
+.paging_root_set_init_unavailable:
+    lea rdi, [rel serial_paging_root_inventory_unavailable]
+    call arch_serial_write
+    jmp .paging_root_set_done
+.paging_root_set_scan_unavailable:
+    lea rdi, [rel serial_paging_root_inventory_unavailable]
+    call arch_serial_write
+    jmp .paging_root_set_done
+.mmio_registry_unavailable:
+    lea rdi, [rel serial_mmio_registry_unavailable]
+    call arch_serial_write
+.paging_root_set_done:
 
     ; Construct a page-granular identity plan for everything required to keep
     ; executing after a future CR3 transition: W^X kernel sections, boot-info,
@@ -789,6 +868,16 @@ serial_boot_map_planned:
     db 'Project Assembly: kernel/boot/ACPI/framebuffer identity-map plan complete; not installed', 13, 10, 0
 serial_boot_map_unavailable:
     db 'Project Assembly: boot-continuity identity-map plan unavailable', 13, 10, 0
+serial_paging_root_inventory_scanning:
+    db 'Project Assembly: validating inherited page-table root inventory', 13, 10, 0
+serial_paging_root_inventory_ready:
+    db 'Project Assembly: complete inherited page-table root inventory sealed', 13, 10, 0
+serial_paging_root_inventory_unavailable:
+    db 'Project Assembly: page-table root inventory unavailable; MMIO stays disabled', 13, 10, 0
+serial_mmio_registry_ready:
+    db 'Project Assembly: empty MMIO ownership registry initialized', 13, 10, 0
+serial_mmio_registry_unavailable:
+    db 'Project Assembly: MMIO ownership registry initialization failed', 13, 10, 0
 serial_page_allocator_ready:
     db 'Project Assembly: physical page allocator metadata initialized', 13, 10, 0
 serial_page_allocator_unavailable:
@@ -893,6 +982,31 @@ cache_policy_info_record:
 align 16
 cache_mtrr_ranges:
     resb CACHE_POLICY_MAX_VARIABLE_MTRRS * CACHE_MTRR_RANGE_size
+align 16
+paging_root_set_info_record:
+    resb PAGING_ROOT_SET_INFO_size
+align 16
+paging_root_descriptors:
+    resb PAGING_ROOT_SET_MAX_ROOTS * PAGING_ROOT_DESCRIPTOR_size
+align 16
+paging_root_set_init_context_record:
+    resb PAGING_ROOT_SET_INIT_CONTEXT_size
+align 16
+paging_alias_guard_context_record:
+    resb PAGING_ALIAS_GUARD_CONTEXT_size
+align 16
+mmio_registry_info_record:
+    resb MMIO_REGISTRY_INFO_size
+align 16
+mmio_registry_entries:
+    resb MMIO_REGISTRY_MAX_ENTRIES * MMIO_REGISTRY_ENTRY_size
+align 16
+paging_root_set_init_status:
+    resd 1
+paging_root_set_scan_status:
+    resd 1
+mmio_registry_init_status:
+    resd 1
 align 16
 page_allocator_info_record:
     resb PAGE_ALLOCATOR_INFO_size

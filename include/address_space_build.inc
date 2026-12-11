@@ -22,6 +22,7 @@
 %define ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT 12
 %define ADDRESS_SPACE_BUILD_ERROR_TLB_POLICY  13
 %define ADDRESS_SPACE_BUILD_ERROR_STALE       14
+%define ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY 15
 
 %define ADDRESS_SPACE_ACTIVATION_REPORT_VALID             (1 << 0)
 %define ADDRESS_SPACE_ACTIVATION_REPORT_READY             (1 << 1)
@@ -53,9 +54,11 @@ struc ADDRESS_SPACE_BUILD_CONTEXT
     .paging_space_info:  resq 1 ; required initialized PAGING_SPACE_INFO *
     .paging_space_context: resq 1 ; PAGING_SPACE_CONTEXT * for the same root
     .activation_report:  resq 1 ; ADDRESS_SPACE_ACTIVATION_REPORT *
+    .root_set:           resq 1 ; sealed PAGING_ROOT_SET_INFO *
+    .root_descriptor:    resq 1 ; caller-owned PAGING_ROOT_DESCRIPTOR scratch
 endstruc
-%if ADDRESS_SPACE_BUILD_CONTEXT_size != 56
-    %error "ADDRESS_SPACE_BUILD_CONTEXT must remain 56 bytes"
+%if ADDRESS_SPACE_BUILD_CONTEXT_size != 72
+    %error "ADDRESS_SPACE_BUILD_CONTEXT must remain 72 bytes"
 %endif
 
 struc ADDRESS_SPACE_ACTIVATION_REPORT
