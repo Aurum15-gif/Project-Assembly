@@ -19,6 +19,7 @@ from qemu_double_fault_delivery_test import (
     encode_rsp_packet,
     find_unique_image_offset,
     parse_map_symbol,
+    parse_stopped_thread_id,
     validate_double_fault_serial_output,
 )
 
@@ -105,6 +106,12 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
     def test_rsp_packet_checksum_and_framing(self) -> None:
         packet = encode_rsp_packet("qSupported")
         self.assertEqual(packet, b"$qSupported#37")
+
+    def test_gdb_stop_reply_extracts_multiprocess_thread_id(self) -> None:
+        self.assertEqual(parse_stopped_thread_id("T05thread:p01.01;"), "p01.01")
+        self.assertEqual(parse_stopped_thread_id("T05;thread:01;core:0;"), "01")
+        with self.assertRaises(ValueError):
+            parse_stopped_thread_id("T05;core:0;")
 
     def test_map_parser_resolves_exact_symbol_vma(self) -> None:
         text = (
