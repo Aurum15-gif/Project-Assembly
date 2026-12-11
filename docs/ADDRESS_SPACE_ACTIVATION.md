@@ -264,3 +264,10 @@ interrupts, modify the IDT/TSS, change page tables, invalidate TLB state, or
 load CR3. It proves only that emergency dependencies are present in the
 candidate when the opt-in readiness function is called; it is not a live root
 switch or a recoverable exception design.
+
+M160 integration validation: GitHub Actions run #539 (run ID 48895441477)
+passed all 18 workflow steps. The aggregate precondition path now calls
+`address_space_build_verify_fault_path`, which includes the descriptor/IST
+audit and the fatal exception dependency mappings. The function remains
+opt-in and is not executed by normal startup; no candidate-root transition
+or CR3 activation is claimed.
