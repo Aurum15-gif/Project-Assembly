@@ -595,6 +595,7 @@ for token in (
     "VERIFY_FAULT_PATH_RANGE kernel_exception_dispatch, kernel_exception_dispatch_end",
     "VERIFY_FAULT_PATH_RANGE arch_serial_write, arch_serial_write_end",
     "VERIFY_FAULT_PATH_RANGE exception_halt_message, exception_halt_message_end",
+    "VERIFY_FAULT_PATH_RANGE nmi_exception_message, nmi_exception_message_end",
     "VERIFY_FAULT_PATH_RANGE fault_diagnostics_start, fault_diagnostics_end",
     "VERIFY_FAULT_PATH_RANGE serial_ready, serial_ready_end",
     "ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_EXEC",
@@ -606,7 +607,7 @@ for token in (
     "call address_space_transition_verify_range",
 ):
     assert token in fault_path, token
-assert fault_path.count("VERIFY_FAULT_PATH_RANGE ") == 7  # macro definition + 6 ranges
+assert fault_path.count("VERIFY_FAULT_PATH_RANGE ") == 8  # macro definition + 7 ranges
 assert "call address_space_build_verify_fault_path" not in ASM
 assert "call address_space_build_verify_fault_path" not in ENTRY.lower()
 
@@ -655,6 +656,9 @@ for token in (
     "last_exception_rflags",
     "mov rax, cr2",
     "last_exception_cr2",
+    "cmp qword [rel last_exception_vector], 2",
+    "lea rdi, [rel nmi_exception_message]",
+    "call arch_serial_write",
     "sub rsp, 8",
     "lea rdi, [rel exception_halt_message]",
     "call arch_serial_write",
@@ -698,6 +702,8 @@ serial_init = SERIAL_ASM[SERIAL_ASM.index("arch_serial_init:"):SERIAL_ASM.index(
 assert "mov dx, UART_IER" in serial_init and "xor al, al" in serial_init
 assert "global serial_ready" in SERIAL_ASM and "serial_ready_end:" in SERIAL_ASM
 assert "exception_halt_message_end:" in DESCRIPTORS
+assert "nmi_exception_message_end:" in DESCRIPTORS
+assert "Project Assembly: NMI vector 2 dispatched" in DESCRIPTORS
 assert "fault_diagnostics_start:" in DESCRIPTORS and "fault_diagnostics_end:" in DESCRIPTORS
 
 # All fatal-path objects are included in the four kernel linker protection
