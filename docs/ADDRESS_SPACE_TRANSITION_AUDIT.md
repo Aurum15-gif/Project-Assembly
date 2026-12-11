@@ -293,3 +293,17 @@ marker or the kernel's explicit identity-map-plan-unavailable marker, because
 that inactive plan is not a prerequisite for exercising the installed exception
 handlers after READY. The normal boot gate remains stricter and still requires
 the completed identity-map plan marker.
+
+
+## M156 vector-8 diagnostic continuity
+
+M156 adds a double-fault-only serial marker to the fatal dispatcher and extends
+`address_space_build_verify_fault_path` to require that message as a
+supervisor RO/NX candidate-root mapping. Vector 8 continues to use the existing
+IST1 gate and dedicated double-fault stack, both of which are checked by the
+composed descriptor-state verifier.
+
+The marker is intended to identify vector-8 delivery in a future isolated
+QEMU test. M156 does not itself inject a double fault; normal startup and
+activation remain unchanged. The verifier remains opt-in and no CR3 transition
+occurs.
