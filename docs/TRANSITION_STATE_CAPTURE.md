@@ -146,9 +146,11 @@ revalidated active `PAGING_INFO` and the sealed inactive candidate.
   the fresh active `PAGING_INFO` root; the inactive candidate remains separate.
 - It re-reads IA32_FS_BASE, IA32_GS_BASE, and IA32_KERNEL_GS_BASE and requires
   them to match the capture. Every nonzero base must have a supervisor identity
-  mapping in the candidate with a 4-KiB WB/PAT0, NX, non-global leaf. The check
-  permits either writable or read-only data pages and validates the base
-  address only; it does not prove every later offset-based segment access.
+  mapping in the candidate with a WB/PAT0, NX, non-global leaf. The base-anchor policy accepts 4-KiB,
+  2-MiB, or 1-GiB leaves and interprets the PAT bit at the correct leaf-specific
+  position. It permits either writable or read-only data pages and validates
+  the base address only; it does not prove every later offset-based segment
+  access.
 
 The M148 descriptor auditor now calls this M150 verifier after the M147 live
 range check. Both routines remain standalone: startup and the activation READY
