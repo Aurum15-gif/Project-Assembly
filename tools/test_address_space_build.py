@@ -153,8 +153,9 @@ prepare = ASM[prepare_start:prepare_end]
 ordered_steps = (
     "call address_space_build_verify_boot_mappings",
     "call paging_space_seal_for_activation",
-    "cmp eax, 0",
-    "cmp eax, [rsp]",
+    "test eax, eax",
+    "mov rax, [r15 + PAGE_ALLOCATOR_INFO.generation]",
+    "cmp rax, [rsp]",
     "ADDRESS_SPACE_ACTIVATION_REPORT_LEDGER_SEALED | ADDRESS_SPACE_ACTIVATION_REPORT_READY",
 )
 positions = [prepare.index(step) for step in ordered_steps]
