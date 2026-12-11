@@ -598,7 +598,7 @@ pre_end = ASM.index("GLOBAL address_space_build_verify_fault_path", pre_start)
 preconditions = ASM[pre_start:pre_end]
 for token in (
     "call paging_space_validate_pair",
-    "call address_space_build_verify_descriptor_state",
+    "call address_space_build_verify_fault_path",
     "call paging_global_lock_try_acquire",
     "call paging_global_lock_release",
     "call paging_root_set_validate_locked",
