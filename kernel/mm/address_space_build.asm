@@ -731,6 +731,9 @@ address_space_build_verify_cpu_state:
     jz .cpu_state_bad_context
     test r15, r15
     jz .cpu_state_bad_context
+    mov rax, [r14 + PAGING_INFO.root_physical]
+    cmp rax, [rbp + ADDRESS_SPACE_BUILD_INFO.root_physical]
+    jne .cpu_state_incomplete
 
     ; The snapshot must be exactly the same live CPU state that the pair
     ; validator just revalidated against the active PAGING_INFO. This audit
@@ -799,6 +802,29 @@ address_space_build_verify_cpu_state:
     shr edx, 5
     cmp eax, edx
     jne .cpu_state_bad_mode
+
+    ; The CR3 root field must contain no physical-address bits beyond
+    ; MAXPHYADDR, and its masked root must match the freshly captured active
+    ; PAGING_INFO. The candidate root is deliberately different.
+    mov ecx, [r15 + PAGING_INFO.physical_address_bits]
+    cmp ecx, 32
+    jb .cpu_state_bad_mode
+    cmp ecx, 52
+    ja .cpu_state_bad_mode
+    mov rdx, 1
+    shl rdx, cl
+    dec rdx
+    and rdx, -4096
+    mov rax, [r12 + BSP_TRANSITION_STATE.cr3]
+    mov rcx, rax
+    and rcx, rdx
+    cmp rcx, [r15 + PAGING_INFO.root_physical]
+    jne .cpu_state_stale
+    mov rax, [r12 + BSP_TRANSITION_STATE.cr3]
+    mov ecx, [r15 + PAGING_INFO.physical_address_bits]
+    shr rax, cl
+    test rax, rax
+    jnz .cpu_state_bad_mode
 
     ; PCID is supported only when CR4.PCIDE and PAGING_FLAG_PCID agree.
     ; The kernel currently reserves PCID 0 and never permits CR3 bit 63
