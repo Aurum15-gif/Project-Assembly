@@ -1,0 +1,18 @@
+# Assembly M158 progress
+
+- Branch: `work/m158-current-validation-boundary`
+- Base: M157 final branch-head validation commit `ed5a3a84e5f1aa9267f72854f36fbfed77ac5c65`
+- Scope: reconcile current-facing validation statements with the latest native
+  assembly/link and QEMU exception-delivery evidence, without rewriting older
+  milestone-specific historical environment records.
+- Updated `README.md` to record M157's five bounded host groups, native NASM
+  assembly/link, OVMF/QEMU ordinary boot, NMI vector-2/IST2, synthetic MCE
+  vector-18/IST3, and generated #DF vector-8/IST1 CI coverage and the remaining
+  physical-hardware/AP/recovery/CR3 limitations.
+- Updated `docs/X86_64_EXCEPTION_HANDLING.md` to describe all three emulated
+  exception delivery tests and the one-shot test-only NMI wake-up path.
+- Updated `docs/ADDRESS_SPACE_ACTIVATION.md` and added a current validated
+  snapshot at the top of `docs/IMPLEMENTATION_STATUS.md`.
+- No kernel source, startup behavior, paging, descriptor state, or CI workflow
+  logic was changed in M158.
+- CI status: pending.
