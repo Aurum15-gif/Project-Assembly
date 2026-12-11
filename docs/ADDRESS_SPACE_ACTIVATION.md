@@ -55,6 +55,9 @@ QEMU/OVMF boot, and physical-hardware validation remain required.
 
 ## Runtime integration boundary
 
+Milestone 146 adds the standalone read-only BSP continuation-state capture API. Its 88-byte ABI and limits are documented in `docs/TRANSITION_STATE_CAPTURE.md`. It is not called by startup and does not perform candidate-root mapping verification or a CR3 switch.
+
+
 Milestone 145 adds the bounded source audit in `docs/ADDRESS_SPACE_TRANSITION_AUDIT.md`. It inventories the immediate BSP identity-map footprint and explicitly lists resources that are not included. Passing that audit does not authorize a CR3 transition; the runtime gates below remain mandatory.
 
 
