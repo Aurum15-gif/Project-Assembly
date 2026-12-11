@@ -53,7 +53,7 @@ arch_init_descriptors:
     mov word [rel gdt_tss_descriptor + 2], ax
     shr rax, 16
     mov byte [rel gdt_tss_descriptor + 4], al
-    mov byte [rel gdt_tss_descriptor + 5], BSP_GDT_TSS_ACCESS ; Present, ring 0, available TSS
+    mov byte [rel gdt_tss_descriptor + 5], BSP_GDT_TSS_ACCESS_AVAILABLE ; Present, ring 0, available TSS
     mov byte [rel gdt_tss_descriptor + 6], 0
     mov byte [rel gdt_tss_descriptor + 7], ah
     shr rax, 16
