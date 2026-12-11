@@ -118,17 +118,20 @@ does not deliver an IPI or consume this transport contract.
 
 ## AP trampoline mapping validation
 
-Milestone 77 adds concrete `ap_trampoline_validate_page` and
+Milestones 77–78 add concrete `ap_trampoline_validate_page` and
 `ap_trampoline_validate_root` callbacks. They validate the BootInfo low-page
 reservation and walk the exact target root through its trusted page-table
 resolver. The low SIPI page requires an exact 4-KiB RW/executable supervisor WB
-identity mapping; the AP entry must be executable, while the stack and CPU-local
-record must be RW/NX/supervisor/WB. PAT leaf encodings are checked and each
-probed physical 4-KiB page is validated against the captured MTRR state and the
-current BSP PAT/CR0 state. This is preparation-only validation: it does not
-prove full extents or per-AP cache-state equivalence, create mappings, allocate
-AP stacks, activate CR3, or send an IPI. Startup remains BSP-only. See
-`docs/AP_TRAMPOLINE.md`.
+identity mapping; the AP entry must be executable. The complete page spans of
+the AP stack and CPU-local object must be RW/NX/supervisor/WB, and every backing
+page must carry the dedicated `PAGE_OWNER_AP_STACK` or
+`PAGE_OWNER_AP_CPU_LOCAL` allocator ownership tag. The validator uses the
+allocator's read-only owner predicate and rechecks its generation before
+returning. PAT leaf encodings are page-size aware, and effective WB is checked
+against the captured MTRR snapshot and current BSP PAT/CR0 state. This is
+preparation-only validation: it does not allocate the objects, establish that
+a future AP has identical cache state, activate CR3, or send an IPI. Startup
+remains BSP-only. See `docs/AP_TRAMPOLINE.md`.
 
 ## Current integration boundary
 

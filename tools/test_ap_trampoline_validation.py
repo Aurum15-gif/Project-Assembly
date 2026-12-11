@@ -30,6 +30,13 @@ EFI_MEMORY_HOT_PLUGGABLE = 1 << 16
 EFI_MEMORY_XP = 1 << 10
 EFI_MEMORY_ISA_VALID = 1 << 62
 
+PAGE_OWNER_AP_STACK = 6
+PAGE_OWNER_AP_CPU_LOCAL = 7
+PAGE_OWNER_GENERIC = 5
+MIN_STACK_BYTES = PAGE_SIZE
+MAX_STACK_BYTES = 16 * PAGE_SIZE
+MAX_CPU_LOCAL_BYTES = 4 * PAGE_SIZE
+
 PRESENT = 1 << 0
 WRITABLE = 1 << 1
 USER = 1 << 2
@@ -73,6 +80,14 @@ class Walk:
 
 
 @dataclass(frozen=True)
+class OwnerRange:
+    base: int
+    page_count: int
+    owner_id: int
+    valid: bool = True
+
+
+@dataclass(frozen=True)
 class Request:
     image_physical: int = PAGE_BASE
     root_physical: int = ROOT_PHYSICAL
@@ -80,7 +95,7 @@ class Request:
     virtual_bits: int = 48
     stack_top: int = 0xFFFF800000010000
     entry: int = 0xFFFF800000020000
-    cpu_local: int = 0xFFFF800000030000
+    cpu_local: int = 0xFFFF800000030040
 
 
 @dataclass(frozen=True)
@@ -119,10 +134,21 @@ class Context:
     la57: bool = False
     expected_root_generation: int = 7
     resolver_available: bool = True
+    allocator_valid: bool = True
+    allocator_generation: int = 19
+    expected_allocator_generation: int = 19
+    stack_size: int = 2 * PAGE_SIZE
+    cpu_local_size: int = 128
+    owner_ledger_valid: bool = True
+    owner_ranges: tuple[OwnerRange, ...] = (
+        OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
+        OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL),
+    )
     walks: tuple[tuple[int, Walk], ...] = (
         (PAGE_BASE, Walk(PAGE_BASE, PAGE_SIZE, PRESENT | WRITABLE)),
         (0xFFFF800000020000, Walk(0x400000, PAGE_SIZE, PRESENT)),
-        (0xFFFF80000000FFFF, Walk(0x500FFF, PAGE_SIZE, PRESENT | WRITABLE | NX)),
+        (0xFFFF80000000E000, Walk(0x500000, PAGE_SIZE, PRESENT | WRITABLE | NX)),
+        (0xFFFF80000000F000, Walk(0x501000, PAGE_SIZE, PRESENT | WRITABLE | NX)),
         (0xFFFF800000030000, Walk(0x600000, PAGE_SIZE, PRESENT | WRITABLE | NX)),
     )
 
@@ -142,6 +168,55 @@ def _walk(context: Context, address: int) -> Walk:
     _fail(result is not None, "not-present")
     assert result is not None
     return result
+
+
+def _canonical(address: int, width: int) -> bool:
+    if not 0 <= address < (1 << 64):
+        return False
+    low_mask = (1 << width) - 1
+    low = address & low_mask
+    sign_bit = 1 << (width - 1)
+    expected = low | (((1 << 64) - 1) ^ low_mask) if low & sign_bit else low
+    return address == expected
+
+
+def _validate_owned_extent(
+    request: Request,
+    context: Context,
+    base: int,
+    size: int,
+    expected_owner: int,
+    permission_reason: str,
+    cache_reason: str,
+) -> None:
+    _fail(context.allocator_valid and context.owner_ledger_valid, "allocator-ledger")
+    _fail(context.expected_allocator_generation > 0, "allocator-generation")
+    _fail(context.allocator_generation == context.expected_allocator_generation, "allocator-generation")
+    _fail(size > 0 and base > 0, "extent-range")
+    end = base + size
+    _fail(end < (1 << 64) and end > base, "extent-overflow")
+    first_page = base & ~(PAGE_SIZE - 1)
+    last_page = (end + PAGE_SIZE - 1) & ~(PAGE_SIZE - 1)
+    _fail(last_page < (1 << 64) and first_page < last_page, "extent-rounding")
+    _fail(_canonical(first_page, request.virtual_bits), "extent-canonical")
+    _fail(_canonical(last_page - 1, request.virtual_bits), "extent-canonical")
+
+    for virtual_page in range(first_page, last_page, PAGE_SIZE):
+        walk = _walk(context, virtual_page)
+        _fail((walk.flags & (PRESENT | WRITABLE | USER | NX)) == (PRESENT | WRITABLE | NX), permission_reason)
+        _fail(walk.pat_index == 0 and walk.effective_wb, cache_reason)
+        _fail(walk.physical > 0 and walk.physical % PAGE_SIZE == 0, "physical-page-alignment")
+        physical_end = walk.physical + PAGE_SIZE
+        _fail(physical_end < (1 << 64), "physical-page-overflow")
+        owners = []
+        for owner in context.owner_ranges:
+            _fail(owner.valid and owner.base > 0 and owner.base % PAGE_SIZE == 0 and owner.page_count > 0, "owner-ledger")
+            owner_end = owner.base + owner.page_count * PAGE_SIZE
+            _fail(owner_end < (1 << 64), "owner-ledger")
+            if owner.base < physical_end and walk.physical < owner_end:
+                _fail(owner.base <= walk.physical and owner_end >= physical_end, "owner-partial")
+                owners.append(owner)
+        _fail(len(owners) == 1 and owners[0].owner_id == expected_owner, "owner-mismatch")
 
 
 def validate_page(request: Request, context: Context) -> None:
@@ -229,20 +304,28 @@ def validate_page(request: Request, context: Context) -> None:
 
 
 def validate_root(request: Request, context: Context) -> None:
-    """Model the concrete validate_root callback, including all handoff pages."""
+    """Model the concrete validate_root callback, including full owned extents."""
     validate_page(request, context)
     entry = _walk(context, request.entry)
     _fail((entry.flags & (PRESENT | USER | NX)) == PRESENT, "entry-permissions")
     _fail(entry.pat_index == 0, "entry-cache")
     _fail(entry.effective_wb, "entry-effective-cache")
-    stack = _walk(context, request.stack_top - 1)
-    _fail((stack.flags & (PRESENT | WRITABLE | USER | NX)) == (PRESENT | WRITABLE | NX), "stack-permissions")
-    _fail(stack.pat_index == 0, "stack-cache")
-    _fail(stack.effective_wb, "stack-effective-cache")
-    cpu_local = _walk(context, request.cpu_local)
-    _fail((cpu_local.flags & (PRESENT | WRITABLE | USER | NX)) == (PRESENT | WRITABLE | NX), "cpu-local-permissions")
-    _fail(cpu_local.pat_index == 0, "cpu-local-cache")
-    _fail(cpu_local.effective_wb, "cpu-local-effective-cache")
+    _fail(MIN_STACK_BYTES <= context.stack_size <= MAX_STACK_BYTES, "stack-size")
+    _fail(context.stack_size % PAGE_SIZE == 0, "stack-size-alignment")
+    _fail(request.stack_top % PAGE_SIZE == 0 and request.stack_top >= context.stack_size, "stack-top-alignment")
+    stack_base = request.stack_top - context.stack_size
+    _fail(1 <= context.cpu_local_size <= MAX_CPU_LOCAL_BYTES, "cpu-local-size")
+    cpu_local_end = request.cpu_local + context.cpu_local_size
+    _fail(cpu_local_end < (1 << 64) and cpu_local_end > request.cpu_local, "cpu-local-overflow")
+    _fail(not (stack_base < cpu_local_end and request.cpu_local < request.stack_top), "extent-overlap")
+    _validate_owned_extent(
+        request, context, stack_base, context.stack_size, PAGE_OWNER_AP_STACK,
+        "stack-permissions", "stack-cache",
+    )
+    _validate_owned_extent(
+        request, context, request.cpu_local, context.cpu_local_size, PAGE_OWNER_AP_CPU_LOCAL,
+        "cpu-local-permissions", "cpu-local-cache",
+    )
 
 
 class ReferenceTests(unittest.TestCase):
@@ -374,7 +457,7 @@ class ReferenceTests(unittest.TestCase):
             validate_page(Request(), replace(Context(), walks=tuple(rows.items())))
 
     def test_entry_stack_and_cpu_local_each_require_effective_wb(self):
-        for address, reason in ((Request().entry, "entry-effective-cache"), (Request().stack_top - 1, "stack-effective-cache"), (Request().cpu_local, "cpu-local-effective-cache")):
+        for address, reason in ((Request().entry, "entry-effective-cache"), (Request().stack_top - 2 * PAGE_SIZE, "stack-cache"), (Request().cpu_local & ~(PAGE_SIZE - 1), "cpu-local-cache")):
             rows = dict(Context().walks)
             rows[address] = replace(rows[address], effective_wb=False)
             with self.subTest(address=address), self.assertRaisesRegex(Reject, reason):
@@ -396,8 +479,9 @@ class ReferenceTests(unittest.TestCase):
     def test_large_page_leaf_with_pat_index_zero_is_allowed_for_handoff_probe(self):
         rows = dict(Context().walks)
         rows[Request().entry] = Walk(0x400000, 2 * 1024 * 1024, PRESENT)
-        rows[Request().stack_top - 1] = Walk(0x500FFF, 2 * 1024 * 1024, PRESENT | WRITABLE | NX)
-        rows[Request().cpu_local] = Walk(0x600000, 2 * 1024 * 1024, PRESENT | WRITABLE | NX)
+        rows[Request().stack_top - 2 * PAGE_SIZE] = Walk(0x500000, 2 * 1024 * 1024, PRESENT | WRITABLE | NX)
+        rows[Request().stack_top - PAGE_SIZE] = Walk(0x501000, 2 * 1024 * 1024, PRESENT | WRITABLE | NX)
+        rows[Request().cpu_local & ~(PAGE_SIZE - 1)] = Walk(0x600000, 2 * 1024 * 1024, PRESENT | WRITABLE | NX)
         validate_root(Request(), replace(Context(), walks=tuple(rows.items())))
 
     def test_entry_must_be_executable_supervisor_wb(self):
@@ -409,7 +493,7 @@ class ReferenceTests(unittest.TestCase):
                     validate_root(Request(), replace(Context(), walks=tuple(rows.items())))
 
     def test_stack_must_be_writable_supervisor_nx_wb(self):
-        address = Request().stack_top - 1
+        address = Request().stack_top - 2 * PAGE_SIZE
         for flags in (PRESENT, PRESENT | WRITABLE, PRESENT | WRITABLE | USER | NX):
             rows = dict(Context().walks)
             rows[address] = Walk(0x500FFF, PAGE_SIZE, flags)
@@ -418,19 +502,111 @@ class ReferenceTests(unittest.TestCase):
                     validate_root(Request(), replace(Context(), walks=tuple(rows.items())))
 
     def test_cpu_local_must_be_writable_supervisor_nx_wb(self):
-        address = Request().cpu_local
+        address = Request().cpu_local & ~(PAGE_SIZE - 1)
         rows = dict(Context().walks)
         rows[address] = Walk(0x600000, PAGE_SIZE, PRESENT | WRITABLE)
         with self.assertRaisesRegex(Reject, "cpu-local-permissions"):
             validate_root(Request(), replace(Context(), walks=tuple(rows.items())))
 
+    def test_every_stack_page_must_be_present_and_policy_correct(self):
+        second_stack_page = Request().stack_top - PAGE_SIZE
+        rows = dict(Context().walks)
+        del rows[second_stack_page]
+        with self.assertRaisesRegex(Reject, "not-present"):
+            validate_root(Request(), replace(Context(), walks=tuple(rows.items())))
+
+        rows = dict(Context().walks)
+        rows[second_stack_page] = replace(rows[second_stack_page], flags=PRESENT | WRITABLE | USER | NX)
+        with self.assertRaisesRegex(Reject, "stack-permissions"):
+            validate_root(Request(), replace(Context(), walks=tuple(rows.items())))
+
+    def test_each_stack_page_requires_the_dedicated_allocator_owner(self):
+        owners = (
+            OwnerRange(0x500000, 1, PAGE_OWNER_AP_STACK),
+            OwnerRange(0x501000, 1, PAGE_OWNER_GENERIC),
+            OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL),
+        )
+        with self.assertRaisesRegex(Reject, "owner-mismatch"):
+            validate_root(Request(), replace(Context(), owner_ranges=owners))
+
+    def test_cpu_local_extent_crossing_page_boundary_checks_both_pages(self):
+        request = replace(Request(), cpu_local=0xFFFF800000030FF0)
+        rows = dict(Context().walks)
+        rows[0xFFFF800000031000] = Walk(0x601000, PAGE_SIZE, PRESENT | WRITABLE | NX)
+        owners = (
+            OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
+            OwnerRange(0x600000, 2, PAGE_OWNER_AP_CPU_LOCAL),
+        )
+        context = replace(Context(), cpu_local_size=64, owner_ranges=owners, walks=tuple(rows.items()))
+        validate_root(request, context)
+
+    def test_cpu_local_second_page_must_have_matching_owner_and_permissions(self):
+        request = replace(Request(), cpu_local=0xFFFF800000030FF0)
+        rows = dict(Context().walks)
+        rows[0xFFFF800000031000] = Walk(0x601000, PAGE_SIZE, PRESENT | WRITABLE | NX)
+        owners = (
+            OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
+            OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL),
+        )
+        with self.assertRaisesRegex(Reject, "owner-mismatch"):
+            validate_root(request, replace(Context(), cpu_local_size=64, owner_ranges=owners, walks=tuple(rows.items())))
+
+        owners = (
+            OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
+            OwnerRange(0x600000, 2, PAGE_OWNER_AP_CPU_LOCAL),
+        )
+        rows[0xFFFF800000031000] = replace(rows[0xFFFF800000031000], flags=PRESENT | WRITABLE)
+        with self.assertRaisesRegex(Reject, "cpu-local-permissions"):
+            validate_root(request, replace(Context(), cpu_local_size=64, owner_ranges=owners, walks=tuple(rows.items())))
+
+    def test_rejects_unbounded_or_misaligned_stack_extent(self):
+        for context in (
+            replace(Context(), stack_size=0),
+            replace(Context(), stack_size=PAGE_SIZE - 1),
+            replace(Context(), stack_size=MAX_STACK_BYTES + PAGE_SIZE),
+        ):
+            with self.subTest(context=context), self.assertRaises(Reject):
+                validate_root(Request(), context)
+        with self.assertRaisesRegex(Reject, "stack-top-alignment"):
+            validate_root(replace(Request(), stack_top=Request().stack_top - 16), Context())
+
+    def test_rejects_unbounded_cpu_local_extent(self):
+        for size in (0, MAX_CPU_LOCAL_BYTES + 1):
+            with self.subTest(size=size), self.assertRaisesRegex(Reject, "cpu-local-size"):
+                validate_root(Request(), replace(Context(), cpu_local_size=size))
+
+    def test_rejects_stack_cpu_local_overlap(self):
+        request = replace(Request(), cpu_local=Request().stack_top - 128)
+        with self.assertRaisesRegex(Reject, "extent-overlap"):
+            validate_root(request, Context())
+
+    def test_rejects_allocator_owner_snapshot_that_is_stale_or_invalid(self):
+        for context in (
+            replace(Context(), allocator_valid=False),
+            replace(Context(), owner_ledger_valid=False),
+            replace(Context(), allocator_generation=20),
+            replace(Context(), expected_allocator_generation=0),
+        ):
+            with self.subTest(context=context), self.assertRaisesRegex(Reject, "allocator"):
+                validate_root(Request(), context)
+
+    def test_rejects_virtual_extent_overflow_and_noncanonical_boundary(self):
+        with self.assertRaisesRegex(Reject, "cpu-local-overflow"):
+            validate_root(replace(Request(), cpu_local=0xFFFFFFFFFFFFFFF0), replace(Context(), cpu_local_size=64))
+        request = replace(Request(), stack_top=0xFFFF800000000000)
+        with self.assertRaisesRegex(Reject, "extent-canonical"):
+            validate_root(request, Context())
+
 
 class SourceContractTests(unittest.TestCase):
     def test_validation_context_abi_has_fixed_size_and_generation_binding(self):
         self.assertIn("struc AP_TRAMPOLINE_VALIDATE_CONTEXT", ABI)
-        self.assertIn("AP_TRAMPOLINE_VALIDATE_CONTEXT_size != 64", ABI)
+        self.assertIn("AP_TRAMPOLINE_VALIDATE_CONTEXT_size != 96", ABI)
         self.assertIn(".expected_root_generation", ABI)
         self.assertIn(".cache_policy_info", ABI)
+        self.assertIn(".expected_allocator_generation", ABI)
+        self.assertIn(".stack_size", ABI)
+        self.assertIn(".cpu_local_size", ABI)
 
     def test_concrete_callbacks_are_exported_and_used_as_walk_policies(self):
         self.assertIn("GLOBAL ap_trampoline_validate_page", VALIDATOR)
@@ -440,6 +616,10 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("EFI_LOADER_DATA", VALIDATOR)
         self.assertIn("BI_AP_TRAMPOLINE_BASE", VALIDATOR)
         self.assertIn("PAGING_RESULT_NO_EXECUTE", VALIDATOR)
+        self.assertIn("call page_access_owner_contains", VALIDATOR)
+        self.assertIn("PAGE_OWNER_AP_STACK", VALIDATOR)
+        self.assertIn("PAGE_OWNER_AP_CPU_LOCAL", VALIDATOR)
+        self.assertIn("add r13, PAGE_ALLOCATOR_PAGE_SIZE", VALIDATOR)
 
     def test_walkers_copy_paging_snapshot_before_walk(self):
         self.assertIn("rep movsq", VALIDATOR)
@@ -456,6 +636,8 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_INFO.cr0", VALIDATOR)
         self.assertIn("EFI_MEMORY_XP", VALIDATOR)
         self.assertIn(".cache_policy_info", VALIDATOR)
+        self.assertIn("PAGE_OWNER_AP_STACK", (ROOT / "include/page_allocator.inc").read_text())
+        self.assertIn("GLOBAL page_access_owner_contains", (ROOT / "kernel/mm/page_access.asm").read_text())
 
     def test_validator_object_is_built_and_linked_twice(self):
         self.assertIn('"$ROOT/kernel/cpu/ap_trampoline_validate.asm"', BUILD)

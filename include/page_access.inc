@@ -2,6 +2,14 @@
 ; A mapping is trusted only when a future paging backend has checked every PTE
 ; and calls page_access_register_verified. Allocator mutations invalidate all
 ; registrations through PAGE_ALLOCATOR_INFO.generation.
+;
+; Exported read-only predicate page_access_owner_contains:
+;   RDI = PAGE_ALLOCATOR_INFO *, RSI = physical start, RDX = physical end
+;   (exclusive), ECX = required owner ID. EAX=0 only when the entire nonempty
+;   page-aligned interval is covered by exactly one matching owner record and
+;   overlaps no free range; otherwise EAX is a PAGE_ACCESS_ERROR_* value.
+; Callers needing a stable ownership snapshot must serialize allocator
+; mutations with the allocator's required global lock and recheck generation.
 
 %define PAGE_ACCESS_MAX_MAPPINGS       256
 %define PAGE_ACCESS_PAGE_SHIFT         12

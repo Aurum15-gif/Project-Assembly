@@ -1,25 +1,25 @@
 # Implementation Status
 
-## Current milestone — AP trampoline ownership and root-map validation (Milestone 77)
+## Current milestone — AP full-range and allocator ownership validation (Milestone 78)
 
-**Source implementation:** added `AP_TRAMPOLINE_VALIDATE_CONTEXT` (64-byte ABI) and concrete `ap_trampoline_validate_page` / `ap_trampoline_validate_root` callbacks. They bind BootInfo v2, the complete physical-memory inventory, the low-page reservation, the target root snapshot, its table resolver, and a captured PAT/MTRR cache-policy record. The page callback proves the exact SIPI page is fully contained in one WB-capable `EfiLoaderData` descriptor, is the unique fifth boot reservation, does not overlap other boot reservations, and is identity-mapped by an exact 4-KiB RW/supervisor/executable/WB leaf. The root callback also checks the AP entry is executable and the stack/CPU-local records are supervisor RW/NX/WB. Page-table walks use private `PAGING_INFO` copies to avoid changing the caller's snapshot.
-**Focused tests:** 33 AP trampoline validation reference/source-contract tests pass. They cover descriptor ownership (including UEFI XP rejection), reservation uniqueness/overlap, target root identity, 4-KiB identity leaf permissions/cache type, effective-WB rejection, large-page PAT interpretation for ancillary mappings, and AP entry/stack/CPU-local permissions.
-**Host validation:** all five bounded host groups pass independently: check-audit, check-boot, check-build-transaction (8 tests), check-firmware, and check-memory. The focused AP validator suite passes 33 tests. These groups have not been run as one aggregate `make check` command.
-**Activation boundary:** the callbacks are not called by startup. They do not allocate AP stacks, add identity mappings, activate CR3, modify APIC state, send INIT/SIPI, or admit an AP online. The BSP-only boundary remains.
+**Source implementation:** expanded `AP_TRAMPOLINE_VALIDATE_CONTEXT` from 64 to 96 bytes without changing the 128-byte request ABI. Added the allocator snapshot pointer, expected allocator generation, complete AP stack size, and complete CPU-local object size. `ap_trampoline_validate_root` now validates every 4-KiB page intersecting both complete virtual extents. The stack must be page-aligned and between 4 KiB and 64 KiB; the CPU-local object may be sub-page aligned and is bounded to 16 KiB. The two byte ranges may not overlap. Every backing page must be supervisor RW/NX/WB and must be exclusively owned by its dedicated `PAGE_OWNER_AP_STACK` or `PAGE_OWNER_AP_CPU_LOCAL` tag. The new exported read-only `page_access_owner_contains` predicate validates full-page ownership against the allocator owner/free ledgers. The expected allocator generation is checked before and after the page walk. The AP entry remains a separately checked supervisor executable WB mapping.
+**Focused tests:** 42 AP trampoline validation reference/source-contract tests pass. They cover full stack coverage, stack interior page permissions, CPU-local objects crossing page boundaries, owner-tag mismatches, stale allocator generations, virtual extent overlap/wrap, extent bounds, and 4-/5-level target paging.
+**Host validation:** all five bounded groups pass independently: `check-audit`, `check-boot`, `check-build-transaction` (8 tests), `check-firmware`, and `check-memory`. The focused AP validator suite passes 42 tests. Audit results: 38 NASM object pairs, one standalone AP image, 109 exported symbols, and 88 call-entry stack checks. The aggregate `make check` was not run as one command.
+**Activation boundary:** callbacks remain opt-in and are not called by startup. They do not allocate stack/CPU-local objects, add mappings, activate CR3, modify APIC state, send INIT/SIPI, or admit an AP online. The BSP-only boundary remains.
 **Native NASM assembly/link:** unavailable in this environment; NASM is not installed.
 **QEMU/OVMF boot:** not performed; QEMU and OVMF are required.
 
 ### Implemented
 
-1. Added a fixed 64-byte `AP_TRAMPOLINE_VALIDATE_CONTEXT` without changing the existing 128-byte request ABI.
-2. Added concrete page-ownership validation against BootInfo v2, the complete descriptor inventory, and the five unique boot reservation records.
-3. Added target-root identity and permission checks using `paging_walk_virtual`; the page must be a 4-KiB RW/executable supervisor WB leaf.
-4. Added entry, stack, and CPU-local mapping checks. PAT bit selection is page-size aware (bit 7 for 4-KiB PTEs, bit 12 for large-page leaves).
-5. Added reference/source-contract tests and build/link integration for the new validator module.
+1. Expanded the fixed callback context to 96 bytes while preserving the 128-byte launch-request ABI.
+2. Added dedicated allocator owner IDs for AP stacks and AP CPU-local objects.
+3. Exported the allocator's read-only `page_access_owner_contains` validation predicate.
+4. Walked every virtual page intersecting the complete stack and CPU-local object extents, requiring RW/NX/supervisor/WB mappings and matching physical owner records.
+5. Added bounds, alignment, overlap, canonicality, overflow, and allocator-generation checks plus focused reference/source-contract tests.
 
 ### Validation and safety boundary
 
-The new Python suite is a reference model and source-contract test only; it does not execute the NASM. The callbacks depend on a trusted kernel-owned resolver and a caller-supplied root-generation token. The physical cache check uses the captured MTRR snapshot and live BSP PAT/CR0; it does not reread MTRR MSRs or prove that a future AP has matching cache state. Probe checks cover only the entry address, final stack byte, and CPU-local record address, not their complete extents or allocator provenance. NASM is unavailable, so native assembly/link has not run; QEMU and OVMF are also unavailable. No AP startup, IPI delivery, multicore execution, USB access, or target-SSD modification is claimed. Project Assembly remains an early OS bootstrap, not an installable desktop OS.
+The Python suite is a reference model and source-contract test; it does not execute NASM machine code. The new path trusts the caller-supplied allocator snapshot and owner-ledger storage and requires serialization under the global paging mutation lock with interrupts disabled. The cache-policy check still uses the captured MTRR snapshot and current BSP PAT/CR0; it does not prove that a future AP has matching cache state. Entry-code extent/allocator provenance, object construction, AP-specific descriptors, IPI delivery, and AP admission remain future work. NASM is unavailable, so native assembly/link has not run; QEMU and OVMF are also unavailable. No AP startup, IPI delivery, multicore execution, USB access, or target-SSD modification is claimed. Project Assembly remains an early OS bootstrap, not an installable desktop OS.
 
 ## Current milestone — UEFI low-memory AP trampoline handoff (Milestone 76)
 

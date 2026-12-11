@@ -1,7 +1,7 @@
 ; Project Assembly AP startup trampoline image and mailbox ABI.
 ; The image is a single 4 KiB, position-independent SIPI page. The BSP prepares
-; one mailbox at a time. The current startup path does not invoke the builder,
-; reserve the low page, or send INIT/SIPI.
+; one mailbox at a time. The loader reserves and publishes the low page, but
+; current startup does not invoke the builder or send INIT/SIPI.
 
 %define AP_TRAMPOLINE_MAGIC                 0x50525441 ; "ATRP"
 %define AP_TRAMPOLINE_VERSION               1
@@ -109,7 +109,10 @@ endstruc
 ; exact inactive transition root; table_resolver must provide stable readable
 ; aliases for its page-table pages. cache_policy_info must be a valid captured
 ; PAT/MTRR snapshot. expected_root_generation binds the context to the request's
-; generation token.
+; generation token. allocator_info and expected_allocator_generation bind the
+; extent checks to the live page-owner ledger. stack_size and cpu_local_size
+; describe the complete owned virtual objects; their pages must be allocated
+; under the dedicated PAGE_OWNER_AP_* IDs.
 %define AP_TRAMPOLINE_VALIDATE_CONTEXT_VALID (1 << 0)
 struc AP_TRAMPOLINE_VALIDATE_CONTEXT
     .boot_info:                    resq 1
@@ -121,11 +124,19 @@ struc AP_TRAMPOLINE_VALIDATE_CONTEXT
     .expected_root_generation:      resq 1
     .flags:                         resd 1
     .reserved:                      resd 1
+    .allocator_info:                resq 1
+    .expected_allocator_generation: resq 1
+    .stack_size:                    resq 1
+    .cpu_local_size:                resq 1
 endstruc
 
-%if AP_TRAMPOLINE_VALIDATE_CONTEXT_size != 64
-    %error "AP_TRAMPOLINE_VALIDATE_CONTEXT must remain exactly 64 bytes"
+%if AP_TRAMPOLINE_VALIDATE_CONTEXT_size != 96
+    %error "AP_TRAMPOLINE_VALIDATE_CONTEXT must remain exactly 96 bytes"
 %endif
+
+%define AP_TRAMPOLINE_MIN_STACK_BYTES       4096
+%define AP_TRAMPOLINE_MAX_STACK_BYTES       65536
+%define AP_TRAMPOLINE_MAX_CPU_LOCAL_BYTES   16384
 
 ; ap_trampoline_prepare(RDI=AP_TRAMPOLINE_REQUEST *) -> AP_TRAMPOLINE_STATUS_*.
 ; `validate_page` receives RDI=request and returns EAX=1 only if the physical

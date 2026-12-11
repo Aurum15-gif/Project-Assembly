@@ -32,6 +32,7 @@ DEFAULT REL
 GLOBAL page_access_init
 GLOBAL page_access_register_verified
 GLOBAL page_access_zero_owned
+GLOBAL page_access_owner_contains
 
 SECTION .text
 
@@ -53,10 +54,13 @@ page_access_is_canonical:
     pop rcx
     ret
 
-; Internal helper:
+; Exported read-only ownership predicate:
 ;   RDI = PAGE_ALLOCATOR_INFO *, RSI = physical start, RDX = physical end,
-;   ECX = owner ID. Returns zero on a valid single-record owner match, else a
-;   PAGE_ACCESS_ERROR_* value. Validates the complete owner ledger page sum.
+;   ECX = owner ID. Returns zero only when the complete nonempty interval is
+;   contained in exactly one matching owner record and overlaps no free page;
+;   otherwise returns a PAGE_ACCESS_ERROR_* value. It validates the complete
+;   owner/free ledger counters and page sums. Callers requiring a stable result
+;   must serialize allocator mutations and recheck PAGE_ALLOCATOR_INFO.generation.
 page_access_owner_contains:
     push rbx
     push rbp

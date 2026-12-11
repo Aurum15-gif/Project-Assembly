@@ -3,8 +3,9 @@
 ; These callbacks can be installed directly in AP_TRAMPOLINE_REQUEST. The
 ; request.cookie field points to an AP_TRAMPOLINE_VALIDATE_CONTEXT. They prove
 ; that the low SIPI page is the exact boot-owned UEFI loader allocation and
-; that the supplied inactive/transition root maps the page and AP handoff
-; addresses with the required supervisor permissions.
+; that the supplied inactive/transition root maps the page, complete AP stack,
+; and complete CPU-local object with the required supervisor permissions and
+; allocator ownership.
 ;
 ; All page-table walks use a local copy of PAGING_INFO because the walker
 ; writes its last_error field. The caller's captured root snapshot is kept
@@ -18,9 +19,12 @@ DEFAULT REL
 %include "include/paging.inc"
 %include "include/cache_policy.inc"
 %include "include/ap_trampoline.inc"
+%include "include/page_allocator.inc"
+%include "include/page_access.inc"
 
 EXTERN paging_walk_virtual
 EXTERN cache_policy_range_is_wb
+EXTERN page_access_owner_contains
 
 SECTION .text
 GLOBAL ap_trampoline_validate_page
@@ -461,10 +465,184 @@ ap_trampoline_validate_page:
     xor eax, eax
     ret
 
+; Return EAX=1 when RDI is canonical for RSI=48 or 57 virtual-address bits.
+; Uses only caller-saved registers.
+ap_trampoline_validate_canonical:
+    mov ecx, esi
+    cmp ecx, 48
+    je .canonical_48
+    cmp ecx, 57
+    jne .canonical_bad
+    mov ecx, 7
+    jmp .canonical_test
+.canonical_48:
+    mov ecx, 16
+.canonical_test:
+    mov rax, rdi
+    mov rdx, rax
+    shl rdx, cl
+    sar rdx, cl
+    cmp rdx, rax
+    jne .canonical_bad
+    mov eax, 1
+    ret
+.canonical_bad:
+    xor eax, eax
+    ret
+
+; Validate every 4-KiB page intersecting one virtual object range.
+;
+; Input:
+;   RDI = AP_TRAMPOLINE_REQUEST *
+;   RSI = object virtual base
+;   RDX = object byte length
+;   ECX = PAGE_OWNER_AP_STACK or PAGE_OWNER_AP_CPU_LOCAL
+; Output:
+;   EAX = 1 only if every intersecting page is supervisor RW/NX/WB and each
+;         physical page is still owned by exactly the requested allocator tag.
+;
+; The allocator generation is sampled before and after the walk. The caller
+; holds the global mutation lock with IF=0 through ap_trampoline_prepare; the
+; generation recheck additionally rejects stale or raced ownership snapshots.
+ap_trampoline_validate_owned_range:
+    test rdi, rdi
+    jz .owned_bad_nostack
+    test rdi, 15
+    jnz .owned_bad_nostack
+
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 72                     ; PAGING_RESULT at [rsp], call-site aligned
+    mov rbx, rdi                    ; request
+    mov ebp, ecx                    ; required owner ID
+    mov r12, [rdi + AP_TRAMPOLINE_REQUEST.cookie]
+    test r12, r12
+    jz .owned_bad
+    test r12, 7
+    jnz .owned_bad
+    mov rax, r12
+    add rax, AP_TRAMPOLINE_VALIDATE_CONTEXT_size
+    jc .owned_bad
+
+    cmp ebp, PAGE_OWNER_AP_STACK
+    je .owned_id_valid
+    cmp ebp, PAGE_OWNER_AP_CPU_LOCAL
+    jne .owned_bad
+.owned_id_valid:
+    test rsi, rsi
+    jz .owned_bad
+    test rdx, rdx
+    jz .owned_bad
+    mov rax, rsi
+    add rax, rdx
+    jc .owned_bad                   ; raw object end must not wrap
+    mov r13, rsi
+    and r13, -4096                  ; first virtual page
+    add rax, 4095
+    jc .owned_bad                   ; round-up must not wrap
+    and rax, -4096
+    mov r14, rax                    ; exclusive rounded virtual end
+    cmp r13, r14
+    jae .owned_bad
+
+    ; Every page reached by the rounded walk must remain canonical.
+    mov rdi, r13
+    mov esi, [rbx + AP_TRAMPOLINE_REQUEST.virtual_address_bits]
+    call ap_trampoline_validate_canonical
+    test eax, eax
+    jz .owned_bad
+    mov rdi, r14
+    dec rdi
+    mov esi, [rbx + AP_TRAMPOLINE_REQUEST.virtual_address_bits]
+    call ap_trampoline_validate_canonical
+    test eax, eax
+    jz .owned_bad
+
+    ; Stack and CPU-local size policy is intentionally bounded. Stack ranges
+    ; are page-granular; CPU-local objects may begin/end within their pages.
+    mov r15, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.allocator_info]
+    test r15, r15
+    jz .owned_bad
+    test r15, 7
+    jnz .owned_bad
+    mov rax, r15
+    add rax, PAGE_ALLOCATOR_INFO_size
+    jc .owned_bad
+    cmp dword [r15 + PAGE_ALLOCATOR_INFO.flags], PAGE_ALLOCATOR_FLAG_VALID
+    jne .owned_bad
+    mov rax, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.expected_allocator_generation]
+    test rax, rax
+    jz .owned_bad
+    cmp rax, [r15 + PAGE_ALLOCATOR_INFO.generation]
+    jne .owned_bad
+
+.owned_page_loop:
+    cmp r13, r14
+    jae .owned_pages_done
+
+    mov rdi, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.target_paging_info]
+    mov rsi, r13
+    mov rdx, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.table_resolver]
+    mov rcx, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.resolver_cookie]
+    mov r8, rsp
+    call ap_trampoline_walk_one
+    test eax, eax
+    jnz .owned_bad
+    mov eax, [rsp + PAGING_RESULT.effective_flags]
+    and eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_USER | PAGING_RESULT_NO_EXECUTE)
+    cmp eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_NO_EXECUTE)
+    jne .owned_bad
+    AP_REQUIRE_WB_LEAF .owned_bad
+
+    ; Convert the page-aligned VA walk result to one full physical page and
+    ; query the allocator's checked ownership ledger. This also rejects a
+    ; free-page overlap, duplicate/partial owner coverage, and malformed ledgers.
+    mov rsi, [rsp + PAGING_RESULT.physical_address]
+    test rsi, 4095
+    jnz .owned_bad
+    mov rdx, rsi
+    add rdx, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .owned_bad
+    mov rdi, r15
+    mov ecx, ebp
+    call page_access_owner_contains
+    test eax, eax
+    jnz .owned_bad
+
+    add r13, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .owned_bad
+    jmp .owned_page_loop
+
+.owned_pages_done:
+    mov rax, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.expected_allocator_generation]
+    cmp rax, [r15 + PAGE_ALLOCATOR_INFO.generation]
+    jne .owned_bad
+    mov eax, 1
+    jmp .owned_done
+.owned_bad:
+    xor eax, eax
+.owned_done:
+    add rsp, 72
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.owned_bad_nostack:
+    xor eax, eax
+    ret
+
 ; validate_root(request*) -> EAX=1 only when the page validation above succeeds
-; and the root also maps entry executable, stack writable+NX, and CPU-local
-; writable+NX, all supervisor-only and WB. The walker uses a private copy of
-; PAGING_INFO for every address.
+; and the root maps the complete stack and CPU-local object extents with the
+; required permissions/cache policy, with every mapped physical page owned by
+; its dedicated allocator owner ID. The entry remains a supervisor executable
+; WB mapping. Every page-table walk uses a private PAGING_INFO copy.
 ap_trampoline_validate_root:
     test rdi, rdi
     jz .root_bad_nostack
@@ -488,6 +666,61 @@ ap_trampoline_validate_root:
     mov r14, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.table_resolver]
     mov r15, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.resolver_cookie]
 
+    ; Require a page-aligned, bounded stack extent. STACK_TOP is one-past-end.
+    mov rax, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.stack_size]
+    cmp rax, AP_TRAMPOLINE_MIN_STACK_BYTES
+    jb .root_bad
+    cmp rax, AP_TRAMPOLINE_MAX_STACK_BYTES
+    ja .root_bad
+    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .root_bad
+    mov rcx, [rbx + AP_TRAMPOLINE_REQUEST.stack_top]
+    test rcx, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .root_bad
+    mov rbp, rcx
+    sub rbp, rax
+    jc .root_bad                     ; stack base
+
+    ; The CPU-local descriptor may be sub-page but must have a bounded,
+    ; nonwrapping full extent. Its range must not overlap the AP stack.
+    mov rax, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.cpu_local_size]
+    test rax, rax
+    jz .root_bad
+    cmp rax, AP_TRAMPOLINE_MAX_CPU_LOCAL_BYTES
+    ja .root_bad
+    mov rdx, [rbx + AP_TRAMPOLINE_REQUEST.cpu_local]
+    test rdx, rdx
+    jz .root_bad
+    mov rsi, rdx
+    add rsi, rax
+    jc .root_bad                     ; CPU-local exclusive end
+    cmp rbp, rsi
+    jae .root_ranges_disjoint
+    cmp rdx, rcx
+    jae .root_ranges_disjoint
+    jmp .root_bad
+.root_ranges_disjoint:
+
+    ; The full virtual stack extent must map to pages exclusively tagged for
+    ; AP-stack ownership in the allocator ledger.
+    mov rdi, rbx
+    mov rsi, rbp
+    mov rdx, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.stack_size]
+    mov ecx, PAGE_OWNER_AP_STACK
+    call ap_trampoline_validate_owned_range
+    cmp eax, 1
+    jne .root_bad
+
+    ; The CPU-local object may span multiple pages; validate every page touched
+    ; and require the dedicated CPU-local owner tag for all backing pages.
+    mov rdi, rbx
+    mov rsi, [rbx + AP_TRAMPOLINE_REQUEST.cpu_local]
+    mov rdx, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.cpu_local_size]
+    mov ecx, PAGE_OWNER_AP_CPU_LOCAL
+    call ap_trampoline_validate_owned_range
+    cmp eax, 1
+    jne .root_bad
+
     ; AP entry must be present, supervisor, executable, and WB.
     mov rdi, r13
     mov rsi, [rbx + AP_TRAMPOLINE_REQUEST.entry]
@@ -500,38 +733,6 @@ ap_trampoline_validate_root:
     mov eax, [rsp + PAGING_RESULT.effective_flags]
     and eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_USER | PAGING_RESULT_NO_EXECUTE)
     cmp eax, PAGING_RESULT_PRESENT
-    jne .root_bad
-    AP_REQUIRE_WB_LEAF .root_bad
-
-    ; Stack's final occupied byte must be present, supervisor, writable, NX,
-    ; and WB. STACK_TOP is one-past-end and was already checked for alignment.
-    mov rsi, [rbx + AP_TRAMPOLINE_REQUEST.stack_top]
-    dec rsi
-    mov rdi, r13
-    mov rdx, r14
-    mov rcx, r15
-    mov r8, rsp
-    call ap_trampoline_walk_one
-    test eax, eax
-    jnz .root_bad
-    mov eax, [rsp + PAGING_RESULT.effective_flags]
-    and eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_USER | PAGING_RESULT_NO_EXECUTE)
-    cmp eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_NO_EXECUTE)
-    jne .root_bad
-    AP_REQUIRE_WB_LEAF .root_bad
-
-    ; CPU-local record must be writable, supervisor, NX, and WB.
-    mov rdi, r13
-    mov rsi, [rbx + AP_TRAMPOLINE_REQUEST.cpu_local]
-    mov rdx, r14
-    mov rcx, r15
-    mov r8, rsp
-    call ap_trampoline_walk_one
-    test eax, eax
-    jnz .root_bad
-    mov eax, [rsp + PAGING_RESULT.effective_flags]
-    and eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_USER | PAGING_RESULT_NO_EXECUTE)
-    cmp eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_NO_EXECUTE)
     jne .root_bad
     AP_REQUIRE_WB_LEAF .root_bad
 

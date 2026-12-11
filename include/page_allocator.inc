@@ -30,6 +30,8 @@
 %define PAGE_OWNER_BOOT_METADATA        3
 %define PAGE_OWNER_DRIVER               4
 %define PAGE_OWNER_GENERIC              5
+%define PAGE_OWNER_AP_STACK             6
+%define PAGE_OWNER_AP_CPU_LOCAL         7
 
 struc PAGE_FREE_RANGE
     .base:          resq 1   ; physical byte address, page-aligned
