@@ -75,6 +75,10 @@ class QemuBootHarnessTests(unittest.TestCase):
             done
             case "${ASSEMBLY_FAKE_QEMU_BEHAVIOR:-ready}" in
                 ready)
+                    READY_PRINTF_PLACEHOLDER
+                    sleep 20
+                    ;;
+                incomplete)
                     printf '%s\\n' 'Project Assembly: kernel reached idle loop' > "$SERIAL"
                     sleep 20
                     ;;
