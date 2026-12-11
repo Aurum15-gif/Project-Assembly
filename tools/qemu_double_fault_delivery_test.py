@@ -456,8 +456,13 @@ def run_double_fault_delivery_test(
                 debugger.write_register(GDB_REG_RSP, DOUBLE_FAULT_BAD_RSP)
                 stage = "redirecting guest RIP to the test-only trigger"
                 debugger.write_register(GDB_REG_RIP, trigger_address)
-                stage = "resuming guest to trigger the double fault"
-                debugger.continue_guest()
+                stage = "resuming guest through QMP to trigger the double fault"
+                qmp.execute("cont", "continue-trigger")
+                stage = "verifying QEMU resumed the test VM"
+                status_reply = qmp.execute("query-status", "status-after-continue")
+                status = status_reply.get("return")
+                if not isinstance(status, dict) or status.get("running") is not True:
+                    raise RuntimeError(f"QEMU did not report a running VM after continue: {status!r}")
 
                 injection_deadline = min(deadline, time.monotonic() + 10.0)
                 while time.monotonic() < injection_deadline:
