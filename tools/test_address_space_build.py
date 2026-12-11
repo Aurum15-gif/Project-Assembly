@@ -375,3 +375,91 @@ for token in (
 ):
     assert token in DESCRIPTORS, token
 print("GDT/IDT/TSS candidate-root continuity audit: 42 structural checks passed")
+
+
+# Milestone 150: reconcile the 144-byte live CPU snapshot with the fresh
+# active paging context, the inactive candidate root, and segment-base anchors.
+assert "GLOBAL address_space_build_verify_cpu_state" in ASM
+cpu_start = ASM.index("address_space_build_verify_cpu_state:")
+cpu_end = ASM.index("GLOBAL address_space_build_verify_descriptor_state", cpu_start)
+cpu_state = ASM[cpu_start:cpu_end]
+for token in (
+    "call paging_space_validate_pair",
+    "ADDRESS_SPACE_BUILD_CONTEXT.paging_space_info",
+    "ADDRESS_SPACE_BUILD_CONTEXT.paging_space_context",
+    "PAGING_SPACE_CONTEXT.target_paging_info",
+    "PAGING_SPACE_CONTEXT.active_paging_info",
+    "PAGING_INFO.cr0",
+    "PAGING_INFO.cr3_raw",
+    "PAGING_INFO.cr4",
+    "PAGING_INFO.efer",
+    "BSP_TRANSITION_STATE.cr0",
+    "BSP_TRANSITION_STATE.cr3",
+    "BSP_TRANSITION_STATE.cr4",
+    "BSP_TRANSITION_STATE.efer",
+    "PAGING_SPACE_INFO.pcid",
+    "PAGING_FLAG_WRITE_PROTECT",
+    "PAGING_FLAG_NXE",
+    "PAGING_FLAG_LA57",
+    "PAGING_FLAG_PCID",
+    "PAGING_FLAG_GLOBAL_PAGES",
+    "PAGING_FLAG_PAGE_1G",
+    "ADDRESS_SPACE_BUILD_ERROR_CPU_MODE",
+    "ADDRESS_SPACE_BUILD_ERROR_STALE",
+    "pushfq",
+    "test rax, (1 << 9)",
+    "mov ecx, 0xc0000100",
+    "mov ecx, 0xc0000101",
+    "mov ecx, 0xc0000102",
+    "BSP_TRANSITION_STATE.fs_base",
+    "BSP_TRANSITION_STATE.gs_base",
+    "BSP_TRANSITION_STATE.kernel_gs_base",
+    "call address_space_transition_verify_range",
+):
+    assert token in cpu_state, token
+
+for control_field, paging_field in (
+    ("BSP_TRANSITION_STATE.cr0", "PAGING_INFO.cr0"),
+    ("BSP_TRANSITION_STATE.cr3", "PAGING_INFO.cr3_raw"),
+    ("BSP_TRANSITION_STATE.cr4", "PAGING_INFO.cr4"),
+    ("BSP_TRANSITION_STATE.efer", "PAGING_INFO.efer"),
+):
+    assert control_field in cpu_state and paging_field in cpu_state
+assert "cmp dword [rax + PAGING_SPACE_INFO.pcid], 0" in cpu_state
+assert "bt rax, 63" in cpu_state
+assert "test eax, 0xfff" in cpu_state
+assert "test eax, 0xfe0" in cpu_state
+assert "VERIFY_CPU_SEGMENT_BASE " in cpu_state
+assert cpu_state.count("VERIFY_CPU_SEGMENT_BASE ") == 4
+assert cpu_state.count("rdmsr") == 3
+for token in (
+    "VERIFY_CPU_SEGMENT_BASE BSP_TRANSITION_STATE.fs_base",
+    "VERIFY_CPU_SEGMENT_BASE BSP_TRANSITION_STATE.gs_base",
+    "VERIFY_CPU_SEGMENT_BASE BSP_TRANSITION_STATE.kernel_gs_base",
+    "mov r9d, ADDRESS_SPACE_TRANSITION_MAP_NX",
+    "mov r8d, 1",
+):
+    assert token in cpu_state, token
+for forbidden in (
+    r"(?m)^\s*mov\s+cr0\s*,",
+    r"(?m)^\s*mov\s+cr3\s*,",
+    r"(?m)^\s*mov\s+cr4\s*,",
+    r"(?m)^\s*wrmsr\b",
+    r"(?m)^\s*invlpg\b",
+    r"(?m)^\s*invpcid\b",
+    r"(?m)^\s*lgdt\b",
+    r"(?m)^\s*lidt\b",
+    r"(?m)^\s*ltr\b",
+):
+    assert re.search(forbidden, cpu_state) is None, forbidden
+
+# M148 descriptor verification now composes M147 range and M150 CPU-state
+# verification, but startup and activation readiness remain disconnected.
+assert "call address_space_build_verify_cpu_state" in descriptor
+assert "call address_space_build_verify_cpu_state" not in ENTRY.lower()
+prepare_start = ASM.index("address_space_build_prepare_activation:")
+prepare_end = ASM.find("\nGLOBAL ", prepare_start + 1)
+prepare_block = ASM[prepare_start:] if prepare_end < 0 else ASM[prepare_start:prepare_end]
+assert "call address_space_build_verify_cpu_state" not in prepare_block
+assert "ADDRESS_SPACE_BUILD_ERROR_CPU_MODE" in ABI
+print("paging-mode and segment-base continuity audit: 35 structural checks passed")
