@@ -80,6 +80,43 @@ class NativeValidationWorkflowTests(unittest.TestCase):
                 self.assertIn(artifact, upload_step)
         self.assertIn("if: always()", upload_step)
 
+    def test_native_build_is_attempted_even_when_host_validation_fails(self) -> None:
+        for step_name in (
+            "Install native toolchain and VM firmware",
+            "Report toolchain readiness",
+            "Run source, ABI, and build-manifest audits",
+            "Run boot and artifact regression tests",
+            "Test transactional build preservation and promotion",
+            "Run ACPI, PCIe, AML, and UEFI inventory reference tests",
+            "Run allocator, paging, and address-space reference tests",
+        ):
+            step = self.source.split(f"      - name: {step_name}", 1)[1].split("      - name:", 1)[0]
+            with self.subTest(step=step_name):
+                self.assertIn("continue-on-error: true", step)
+
+        build_step = self.source.split("      - name: Assemble and link UEFI loader and kernel", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("if: ${{ !cancelled() }}", build_step)
+        self.assertIn("continue-on-error: true", build_step)
+
+    def test_qemu_runs_only_after_a_successful_native_build(self) -> None:
+        qemu_step = self.source.split("      - name: Boot the generated image in QEMU with OVMF", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}", qemu_step)
+        self.assertIn("continue-on-error: true", qemu_step)
+
+    def test_final_gate_aggregates_outcomes_after_diagnostics_are_uploaded(self) -> None:
+        upload_pos = self.source.index("      - name: Upload build and boot diagnostics")
+        enforce_pos = self.source.index("      - name: Enforce required native validation outcomes")
+        self.assertGreater(enforce_pos, upload_pos)
+        gate = self.source[enforce_pos:]
+        self.assertIn("if: always()", gate)
+        self.assertIn("run: python3 tools/check_ci_outcomes.py", gate)
+        for step_id in (
+            "bootstrap", "doctor", "audit", "boot-tests", "build-transaction",
+            "firmware", "memory", "native-build", "qemu-boot",
+        ):
+            with self.subTest(step_id=step_id):
+                self.assertIn(f"steps.{step_id}.outcome", gate)
+
     def test_workflow_does_not_target_physical_disks(self) -> None:
         forbidden = ("/dev/sd", "/dev/nvme", "mkfs.", "dd if=")
         for token in forbidden:

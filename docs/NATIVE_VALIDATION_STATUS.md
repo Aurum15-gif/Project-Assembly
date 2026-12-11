@@ -1,3 +1,33 @@
+# Native validation status
+
+## Milestone 99 — independent native build attempt and final CI gate
+
+- Hosted workflow steps that establish the toolchain, report environment
+  readiness, and run each bounded host-test group use `continue-on-error` so
+  one earlier failure does not suppress later independent checks or the native
+  build attempt. The native-build step uses `if: ${{ !cancelled() }}` and
+  records its original `outcome`; QEMU runs only when native build succeeds.
+- The report collector and artifact upload remain `if: always()` and execute
+  before the final enforcement step, preserving diagnostics on failure.
+- Added `tools/check_ci_outcomes.py`, which requires successful bootstrap,
+  doctor, all five host-validation groups, and native build. It additionally
+  requires QEMU success after a successful build, while accepting a skipped
+  QEMU step only when native build did not succeed. Missing, unknown, cancelled,
+  failed, or unexpectedly skipped outcomes fail closed.
+- Added eight outcome-aggregation tests and workflow source-contract tests
+  covering independent execution, QEMU gating, and report/upload ordering.
+
+Validation boundary:
+- Local tests can verify workflow source contracts and the final outcome
+  aggregator, but they cannot dispatch or observe a hosted GitHub Actions run.
+- No hosted workflow run is claimed by this checkpoint. The environment
+  currently has LLD and Python but lacks NASM, QEMU, and OVMF; native assembly,
+  linking, relocation inspection, and actual virtual boot remain unverified.
+- AP startup, INIT/SIPI delivery, CR3 activation, TLB invalidation, AP-side
+  execution, and multicore operation remain disabled.
+
+---
+
 ## Milestone 98 — always-run native validation report and artifact provenance
 
 - Added `tools/native_validation_report.py`. The hosted workflow invokes it

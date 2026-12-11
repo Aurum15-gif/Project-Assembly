@@ -168,6 +168,13 @@ The host-side validation suite is also divided into bounded groups:
 `make check-memory` runs allocator, paging, and address-space reference tests.
 `make check` remains the aggregate gate and runs all five bounded groups.
 
+The hosted `.github/workflows/native-validation.yml` workflow records each gate
+independently. Host-test and package-bootstrap failures do not suppress the
+independent native-build attempt; QEMU runs only when that build succeeds. An
+always-run final outcome check keeps the workflow failed if any required gate
+failed, after reports and diagnostics have been uploaded. A workflow run is
+required before native build or virtual boot can be claimed as verified.
+
 `make doctor` reports native-build and QEMU/OVMF prerequisites without changing
 the host. OVMF discovery uses matching CODE/VARS pairs from a single known
 firmware variant and directory. Explicit `OVMF_CODE` and `OVMF_VARS` settings
