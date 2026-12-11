@@ -16,6 +16,7 @@
 %define ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE  6
 %define ADDRESS_SPACE_BUILD_ERROR_GENERATION  7
 %define ADDRESS_SPACE_BUILD_ERROR_LEDGER      8
+%define ADDRESS_SPACE_BUILD_ERROR_VERIFY      9
 
 struc ADDRESS_SPACE_BUILD_INFO
     .flags:             resd 1
@@ -42,5 +43,7 @@ endstruc
     %error "ADDRESS_SPACE_BUILD_CONTEXT must remain 48 bytes"
 %endif
 
-; address_space_build_seal validates completed installer accounting and
-; records a final allocator generation. It does not activate CR3.
+; address_space_build_verify_boot_mappings re-walks every boot-continuity
+; page and validates translation, supervisor, W^X, and PAT selector bits.
+; address_space_build_seal runs this verification before recording the seal.
+; Neither routine activates CR3.

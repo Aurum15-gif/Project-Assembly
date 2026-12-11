@@ -1160,3 +1160,38 @@ later extent fails, the inactive root and its partially populated ledger must
 both be discarded and initialized again; callers must not attempt to activate
 or resume that build. The current build path remains an unintegrated kernel API, not a
 boot-time invocation. No CR3 activation was added.
+
+
+## Milestone 37 — mapping permission and cache-selector re-verification
+
+**Source integrated:** yes
+**Reference/source-structure checks:** passing (`make check`)
+**NASM assembly and link:** not verified in this environment
+**QEMU/OVMF boot:** not performed
+**Physical hardware:** not tested
+
+### Implemented
+
+1. Added `address_space_build_verify_boot_mappings`, a final read-only walk of
+   every 4-KiB boot-continuity identity page using the target root and the
+   configured trusted page-table resolver.
+2. Confirms each translation resolves to the planned physical page, the leaf
+   is present and supervisor-only, and effective writable/NX permissions match
+   the plan (including executable kernel text and read-only header/rodata/boot
+   metadata).
+3. Confirms hardware PWT/PCD bits match the planned cache selector and rejects
+   unexpected 4-KiB PAT or Global bits. This checks framebuffer UC selector
+   intent (PWT+PCD) as well as normal WB selector zero; effective PAT/MTRR
+   semantics remain the responsibility of the cache-policy capture/proof.
+4. `address_space_build_seal` now performs this pass before setting the build
+   seal. A failed walk or attribute mismatch leaves the address space unsealed.
+5. Direct-map leaves remain verified by `direct_map_install`, which independently
+   walks every committed 4-KiB/2-MiB leaf and checks writable/NX and cache bits;
+   the final seal also checks exact expected/committed leaf counts and bytes.
+
+This verification is source-integrated but not yet assembled or executed. The
+trusted resolver must remain stable and capable of reading the target's table
+pages for the duration of the pass. The routine does not change CR3, CR0, CR4,
+EFER, PAT/MTRRs, or TLB state. NASM is unavailable; QEMU/OVMF and physical
+hardware validation remain outstanding. Do not install this source on the target
+PC yet.

@@ -58,3 +58,33 @@ assert "ADDRESS_SPACE_BUILD_ERROR_LEDGER" in ABI
 assert "ADDRESS_SPACE_BUILD_CONTEXT_size != 48" in ABI
 assert "mov cr3" not in ASM.lower() and "invlpg" not in ASM.lower()
 print("address-space mapping ledger integration: 10 structural checks passed")
+
+# Milestone 37: final seal re-walks every boot-continuity page and checks
+# translation, permissions, supervisor isolation, and cache selector bits.
+assert "GLOBAL address_space_build_verify_boot_mappings" in ASM
+verify = ASM[ASM.index("address_space_build_verify_boot_mappings:"):ASM.index("GLOBAL address_space_build_seal")]
+for token in ("call paging_walk_virtual",
+              "PAGING_RESULT.physical_address",
+              "PAGING_RESULT.page_size",
+              "PAGING_RESULT_WRITABLE",
+              "PAGING_RESULT_NO_EXECUTE",
+              "PAGING_RESULT_USER",
+              "PAGING_MAP_FLAG_WRITE",
+              "PAGING_MAP_FLAG_NX",
+              "PAGING_MAP_FLAG_PWT",
+              "PAGING_MAP_FLAG_PCD",
+              "PAGING_MAP_FLAG_USER",
+              "PAGING_MAP_FLAG_LARGE_2M",
+              "PAGING_RESULT.leaf_entry"):
+    assert token in verify, token
+assert "call address_space_build_verify_boot_mappings" in ASM
+assert "ADDRESS_SPACE_BUILD_ERROR_VERIFY" in ABI
+assert "mov cr3" not in verify.lower() and "invlpg" not in verify.lower()
+print("address-space permission/cache re-verification: 12 structural checks passed")
+
+# The seal must preserve the allocator generation across the verifier call.
+seal = ASM[ASM.index("address_space_build_seal:"): ]
+assert "mov r14, rdx" in seal
+assert "mov [r10 + ADDRESS_SPACE_BUILD_INFO.sealed_generation], r14" in seal
+assert "push r14" in seal and "pop r14" in seal
+print("address-space seal call-preservation checks passed")

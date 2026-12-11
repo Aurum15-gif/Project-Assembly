@@ -12,6 +12,7 @@ DEFAULT REL
 EXTERN direct_map_install
 EXTERN boot_map_install
 EXTERN paging_space_register_verified
+EXTERN paging_walk_virtual
 SECTION .text
 GLOBAL address_space_build_inactive
 
@@ -288,9 +289,173 @@ address_space_build_inactive:
     ret
 
 ; RDI=ADDRESS_SPACE_BUILD_CONTEXT * -> EAX=ADDRESS_SPACE_BUILD_ERROR_*.
-; This is a metadata/accounting seal only. Both installers already perform
-; leaf-by-leaf walks; this routine checks their final records agree and that
-; allocator generation did not move backwards between the two stages.
+; Re-walk every boot-continuity 4-KiB identity page through the target root.
+; The configured resolver must provide stable readable aliases for page tables.
+GLOBAL address_space_build_verify_boot_mappings
+address_space_build_verify_boot_mappings:
+    test rdi, rdi
+    jz .verify_input
+    test rdi, 7
+    jnz .verify_input
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 104
+    mov rbx, rdi
+    mov rbp, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.boot_map_context]
+    mov r12, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_context]
+    test rbp, rbp
+    jz .verify_bad
+    test r12, r12
+    jz .verify_bad
+    test rbp, 7
+    jnz .verify_bad
+    test r12, 7
+    jnz .verify_bad
+    mov r13, [rbp + BOOT_MAP_CONTEXT.target_paging_info]
+    test r13, r13
+    jz .verify_bad
+    test r13, 7
+    jnz .verify_bad
+    cmp r13, [r12 + PAGING_SPACE_CONTEXT.target_paging_info]
+    jne .verify_bad
+    mov rax, [rbp + BOOT_MAP_CONTEXT.plan_info]
+    test rax, rax
+    jz .verify_bad
+    test rax, 7
+    jnz .verify_bad
+    test dword [rax + BOOT_MAP_PLAN_INFO.flags], BOOT_MAP_FLAG_VALID
+    jz .verify_bad
+    mov r15d, [rax + BOOT_MAP_PLAN_INFO.range_count]
+    test r15d, r15d
+    jz .verify_bad
+    cmp r15d, BOOT_MAP_MAX_RANGES
+    ja .verify_bad
+    cmp r15d, [rbp + BOOT_MAP_CONTEXT.ranges_capacity]
+    ja .verify_bad
+    mov r14, [rax + BOOT_MAP_PLAN_INFO.ranges_pointer]
+    test r14, r14
+    jz .verify_bad
+    test r14, 7
+    jnz .verify_bad
+    cmp r14, [rbp + BOOT_MAP_CONTEXT.ranges_pointer]
+    jne .verify_bad
+    mov [rsp + 16], r15
+    mov [rsp + 24], r14
+    mov qword [rsp + 0], 0
+.verify_range:
+    mov rax, [rsp + 0]
+    cmp rax, [rsp + 16]
+    jae .verify_ok
+    imul rax, BOOT_MAP_RANGE_size
+    add rax, [rsp + 24]
+    mov [rsp + 32], rax
+    mov rdx, [rax + BOOT_MAP_RANGE.base]
+    mov [rsp + 48], rdx
+    mov [rsp + 56], rdx
+    mov rcx, [rax + BOOT_MAP_RANGE.length]
+    test rcx, rcx
+    jz .verify_bad
+    test rdx, 0xFFF
+    jnz .verify_bad
+    test rcx, 0xFFF
+    jnz .verify_bad
+    shr rcx, 12
+    mov [rsp + 8], rcx
+    mov ecx, [rax + BOOT_MAP_RANGE.map_flags]
+    test ecx, ~PAGING_MAP_FLAG_MASK
+    jnz .verify_bad
+    test ecx, (PAGING_MAP_FLAG_USER | PAGING_MAP_FLAG_LARGE_2M)
+    jnz .verify_bad
+    mov [rsp + 40], ecx
+.verify_page:
+    cmp qword [rsp + 8], 0
+    je .verify_next_range
+    mov rdi, r13
+    mov rsi, [rsp + 48]
+    mov rdx, [r12 + PAGING_SPACE_CONTEXT.table_resolver]
+    test rdx, rdx
+    jz .verify_bad
+    mov rcx, [r12 + PAGING_SPACE_CONTEXT.resolver_cookie]
+    lea r8, [rsp + 64]
+    call paging_walk_virtual
+    test eax, eax
+    jnz .verify_failed
+    mov rax, [rsp + 64 + PAGING_RESULT.physical_address]
+    cmp rax, [rsp + 56]
+    jne .verify_failed
+    cmp qword [rsp + 64 + PAGING_RESULT.page_size], 0x1000
+    jne .verify_failed
+    mov eax, [rsp + 64 + PAGING_RESULT.effective_flags]
+    test eax, PAGING_RESULT_PRESENT
+    jz .verify_failed
+    test eax, PAGING_RESULT_USER
+    jnz .verify_failed
+    test dword [rsp + 40], PAGING_MAP_FLAG_WRITE
+    jz .verify_readonly
+    test eax, PAGING_RESULT_WRITABLE
+    jz .verify_failed
+    jmp .verify_write_done
+.verify_readonly:
+    test eax, PAGING_RESULT_WRITABLE
+    jnz .verify_failed
+.verify_write_done:
+    test dword [rsp + 40], PAGING_MAP_FLAG_NX
+    jz .verify_executable
+    test eax, PAGING_RESULT_NO_EXECUTE
+    jz .verify_failed
+    jmp .verify_nx_done
+.verify_executable:
+    test eax, PAGING_RESULT_NO_EXECUTE
+    jnz .verify_failed
+.verify_nx_done:
+    mov rax, [rsp + 64 + PAGING_RESULT.leaf_entry]
+    and eax, 0x18                 ; Hardware PWT/PCD bits.
+    mov ecx, [rsp + 40]
+    ; PAGING_MAP_FLAG_PWT and PAGING_MAP_FLAG_PCD map to leaf bits 3/4.
+    shr ecx, 1                    ; Map PWT/PCD bits occupy bits 4/5.
+    and ecx, 0x18
+    cmp eax, ecx
+    jne .verify_failed
+    test qword [rsp + 64 + PAGING_RESULT.leaf_entry], (1 << 7) | (1 << 8)
+    jnz .verify_failed            ; 4-KiB PAT and Global are not requested.
+    add qword [rsp + 48], 0x1000
+    jc .verify_failed
+    add qword [rsp + 56], 0x1000
+    jc .verify_failed
+    dec qword [rsp + 8]
+    jmp .verify_page
+.verify_next_range:
+    inc qword [rsp + 0]
+    jmp .verify_range
+.verify_ok:
+    xor eax, eax
+    jmp .verify_done
+.verify_failed:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_VERIFY
+.verify_done:
+    add rsp, 104
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.verify_bad:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
+    jmp .verify_done
+.verify_input:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
+    ret
+
+; RDI=ADDRESS_SPACE_BUILD_CONTEXT * -> EAX=ADDRESS_SPACE_BUILD_ERROR_*.
+; This final seal checks installer accounting and re-walks all boot mappings.
+; Direct-map leaf permissions/cache selectors are independently checked by
+; direct_map_install for each 4-KiB/2-MiB leaf before its success flag is set.
 GLOBAL address_space_build_seal
 address_space_build_seal:
     test rdi, rdi
@@ -300,6 +465,8 @@ address_space_build_seal:
     push rbx
     push r12
     push r13
+    push r14
+    sub rsp, 8
     mov rbx, rdi
     cmp dword [rbx + ADDRESS_SPACE_BUILD_CONTEXT.flags], ADDRESS_SPACE_BUILD_CONTEXT_VALID
     jne .seal_context
@@ -392,9 +559,19 @@ address_space_build_seal:
     mov r10, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
     cmp r9, [r10 + ADDRESS_SPACE_BUILD_INFO.root_physical]
     jne .seal_incomplete
-    mov [r10 + ADDRESS_SPACE_BUILD_INFO.sealed_generation], rdx
+    mov r14, rdx                  ; Preserve final allocator generation across verifier call.
+    mov rdi, rbx
+    call address_space_build_verify_boot_mappings
+    test eax, eax
+    jnz .seal_verify_error
+    mov r10, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
+    mov [r10 + ADDRESS_SPACE_BUILD_INFO.sealed_generation], r14
     or dword [r10 + ADDRESS_SPACE_BUILD_INFO.flags], ADDRESS_SPACE_BUILD_FLAG_SEALED
     xor eax, eax
+    jmp .seal_return
+.seal_verify_error:
+    mov r10, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
+    mov [r10 + ADDRESS_SPACE_BUILD_INFO.last_error], eax
     jmp .seal_return
 .seal_generation:
     mov eax, ADDRESS_SPACE_BUILD_ERROR_GENERATION
@@ -412,6 +589,8 @@ address_space_build_seal:
     mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
     ret
 .seal_return:
+    add rsp, 8
+    pop r14
     pop r13
     pop r12
     pop rbx
