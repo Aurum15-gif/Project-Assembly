@@ -388,8 +388,11 @@ def run_double_fault_delivery_test(
         armed_offset = parse_map_symbol(map_text, "double_fault_test_armed")
     except (OSError, ValueError) as exc:
         return False, f"could not resolve the double-fault test trigger: {exc}"
-    if not image_bytes or trigger_offset < 0 or trigger_offset + 2 > len(image_bytes):
+    if len(image_bytes) < 32 or trigger_offset < 0 or trigger_offset + 2 > len(image_bytes):
         return False, "double-fault test trigger is outside the file-backed kernel image"
+    runtime_size = int.from_bytes(image_bytes[24:32], "little")
+    if runtime_size < len(image_bytes):
+        return False, "kernel header runtime size is smaller than its file-backed image"
 
     serial_log = serial_log.resolve()
     stderr_log = stderr_log.resolve()
@@ -473,11 +476,11 @@ def run_double_fault_delivery_test(
                 armed_address = kernel_base + armed_offset
                 if trigger_address < kernel_base or trigger_address >= kernel_base + len(image_bytes):
                     return False, "relocated double-fault test trigger is outside KERNEL.BIN"
-                if armed_address < kernel_base or armed_address >= kernel_base + len(image_bytes):
-                    return False, "relocated double-fault NMI arm byte is outside KERNEL.BIN"
+                if armed_address < kernel_base or armed_address >= kernel_base + runtime_size:
+                    return False, "relocated double-fault NMI arm byte is outside the in-memory kernel image"
 
                 stage = "arming one-shot test-only NMI return"
-                debugger.write_memory(armed_address, b"\\x01")
+                debugger.write_memory(armed_address, b"\x01")
                 stage = "installing test-only non-canonical RSP"
                 debugger.write_register(GDB_REG_RSP, DOUBLE_FAULT_BAD_RSP)
                 stage = "redirecting guest RIP to the test-only trigger"
