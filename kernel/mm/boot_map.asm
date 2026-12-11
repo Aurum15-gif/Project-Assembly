@@ -900,7 +900,10 @@ boot_map_plan_build:
     jnz .plan_context
     cmp dword [rbx + BOOT_MAP_CONTEXT.ranges_capacity], BOOT_MAP_MAX_RANGES
     jb .plan_capacity
-    mov rdx, [rbx + BOOT_MAP_CONTEXT.ranges_capacity]
+    ; ranges_capacity is 32-bit and is followed by flags. Load only the
+    ; capacity field; a qword read would fold BOOT_MAP_CONTEXT_VALID into the
+    ; byte count and make the output interval depend on adjacent metadata.
+    mov edx, [rbx + BOOT_MAP_CONTEXT.ranges_capacity]
     imul rdx, BOOT_MAP_RANGE_size
     jo .plan_overflow
     add rdx, rax
