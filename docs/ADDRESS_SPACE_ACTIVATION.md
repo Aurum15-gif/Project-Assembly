@@ -25,7 +25,18 @@ INVPCID operation, or otherwise change active paging state.
 
 ## Finalization and report
 
-After these checks, `address_space_build_prepare_activation` delegates to
+After the existing build, allocator, installer, and boot-mapping checks,
+`address_space_build_prepare_activation` captures a fresh 144-byte
+`BSP_TRANSITION_STATE` on its aligned local stack frame and calls
+`address_space_build_verify_transition_preconditions`. The aggregate verifier
+checks IF=0, descriptor/IST state, active/candidate root separation, transition
+range permissions and effective-WB cache state, root inventory, allocator and
+installer identities, and generation stability across its unlocked range walk.
+Any capture or verifier error is copied into the activation report and READY is
+cleared.
+
+Only after that read-only gate succeeds does
+`address_space_build_prepare_activation` call
 `paging_space_seal_for_activation`. That API rechecks the live active-root
 snapshot under the shared paging-space serialization lock, validates page-table
 ownership and the complete mapping ledger, and seals the record while keeping
@@ -55,17 +66,18 @@ QEMU/OVMF boot, and physical-hardware validation remain required.
 
 ## Runtime integration boundary
 
-Milestone 146 introduced the standalone read-only BSP continuation-state capture API. Milestone 149 extends its ABI to 144 bytes, adding CR0/CR3/CR4, IA32_EFER, IA32_FS_BASE, IA32_GS_BASE, and IA32_KERNEL_GS_BASE captures. It remains read-only, is not called by startup, and performs no candidate-root activation. ABI details are in `docs/TRANSITION_STATE_CAPTURE.md`.
+Milestone 146 introduced the standalone read-only BSP continuation-state capture API. Milestone 149 extends its ABI to 144 bytes, adding CR0/CR3/CR4, IA32_EFER, IA32_FS_BASE, IA32_GS_BASE, and IA32_KERNEL_GS_BASE captures. M159 consumes it from `address_space_build_prepare_activation` when that opt-in API is explicitly called; startup still does not call the activation gate. Capture remains read-only and does not activate a candidate root. ABI details are in `docs/TRANSITION_STATE_CAPTURE.md`.
 
 
-Milestone 147 adds a standalone, read-only candidate-root verifier for the captured RIP, return-address slot, and full GDTR/IDTR storage extents. It checks identity translations, supervisor/W^X policy, 4-KiB leaves, WB/PAT0 state, and active-root separation. It does not parse descriptor entries or TSS contents, is not called by startup or the READY gate, and cannot authorize a switch.
+Milestone 147 adds a read-only candidate-root verifier for the captured RIP, return-address slot, and full GDTR/IDTR storage extents. It checks identity translations, supervisor/W^X policy, 4-KiB leaves, WB/PAT0 state, and active-root separation. M159's aggregate activation precondition gate now invokes it transitively through the descriptor-state audit when an explicit caller invokes `address_space_build_prepare_activation`; startup still does not call the READY gate, and no CR3 switch is authorized.
 
 
 Milestone 148 adds a standalone descriptor-content auditor for the active GDT,
 TSS, exception stacks, all 256 IDT gates, and handler code targets. It expects
 the TSS descriptor's hardware-busy type after LTR, and validates all 16-KiB
-RSP0/IST stack extents. It is read-only, is not called by startup or the READY
-gate, and is not exercised by the ordinary QEMU boot path.
+RSP0/IST stack extents. It is read-only and is now invoked transitively by the
+M159 aggregate gate inside `address_space_build_prepare_activation`; it is not
+called by startup or exercised by the ordinary QEMU boot path.
 
 Milestone 145 adds the bounded source audit in `docs/ADDRESS_SPACE_TRANSITION_AUDIT.md`. It inventories the immediate BSP identity-map footprint and explicitly lists resources that are not included. Passing that audit does not authorize a CR3 transition; the runtime gates below remain mandatory.
 
@@ -85,8 +97,10 @@ Milestone 150 adds a read-only CPU-mode and segment-base verifier that revalidat
 the captured CR0/CR3/CR4/EFER against the active paging context, enforces the
 current four/five-level, NXE, PAE, WP, PCID-0 and no-flush policies, and checks
 nonzero FS/GS/KERNEL_GS bases against the inactive candidate. M148's standalone
-descriptor audit now composes it. Neither verifier is called by startup or the
-activation READY path; the normal QEMU boot does not execute either audit.
+descriptor audit now composes it. M159's aggregate transition-precondition gate
+invokes the composed audit as part of activation READY when an explicit caller
+runs `address_space_build_prepare_activation`. Startup and the normal QEMU boot
+do not call that gate.
 
 
 Milestone 150 adds a read-only CPU mode and segment-base verifier. It compares
@@ -94,8 +108,9 @@ the 144-byte snapshot with the fresh active paging context, enforces the current
 long-mode/NXE/PCID-0 policy and candidate-root separation, and verifies nonzero
 FS/GS/KERNEL_GS bases as supervisor NX data anchors. The base check accepts
 4-KiB/2-MiB/1-GiB leaves with leaf-specific PAT handling. M148's descriptor
-auditor now composes M150. Neither verifier is wired into startup or the READY
-path, and the normal QEMU boot does not execute them.
+auditor composes M150, and M159's activation precondition gate invokes the
+composed audit when explicitly called. Neither is called during startup or the
+ordinary QEMU boot.
 
 
 ## M151 live PAT/MTRR and effective-WB continuity check
@@ -118,9 +133,10 @@ This is a per-range point-in-time BSP software audit; MTRRs are not locked
 while the individual page walk is running. It does not mask NMI/MCE, lock
 MTRRs, coordinate
 APs, prevent later firmware/SMM changes, or prove cache-policy consistency on
-other processors. It is not invoked by startup or activation READY and does
-not execute a CR3 switch. Cache/PAT/MTRR, CR, page-table, and TLB state remain
-unchanged.
+other processors. M159 invokes these cache checks through the aggregate
+precondition gate immediately before the paging-space seal when activation
+readiness is explicitly requested. Startup does not call the gate and no CR3
+switch occurs. Cache/PAT/MTRR, CR, page-table, and TLB state remain unchanged.
 
 
 Milestone 152 adds an opt-in `address_space_build_verify_fault_path` audit.
@@ -192,3 +208,28 @@ The one-shot return exists only for the private test and only while its flag is
 armed; the default zero-initialized flag leaves ordinary NMI handling fatal.
 The test changes no production startup behavior and no CR3/page-table state.
 This is emulator validation, not physical-hardware qualification or recovery.
+
+
+
+## M159 aggregate transition-precondition gate at activation readiness
+
+M159 integrates `address_space_build_verify_transition_preconditions` into
+`address_space_build_prepare_activation`. Immediately before
+`paging_space_seal_for_activation`, the routine captures a fresh
+`BSP_TRANSITION_STATE` into a 144-byte aligned local stack buffer, then calls
+the aggregate verifier with the existing build context and snapshot. The
+aggregate gate performs the generation-sealed root/allocator/installer/
+callback/cache checks and composes the descriptor, CPU-mode, transition-range,
+PAT/MTRR, stack, and handler-target audits. The shared mutation lock is released
+for the longer mapping verification and reacquired for stale-generation checks.
+
+A capture failure maps to the input error. Any aggregate-verifier error is
+propagated unchanged to both the activation report and build record, with READY
+cleared. The existing paging-space seal then revalidates the active-root pair,
+page-table ownership, and mapping ledger before publishing readiness.
+
+This makes the final readiness API stricter when explicitly called, but does not
+wire it into normal startup. It does not load CR3, write CR0/CR4/EFER or MSRs,
+change descriptor registers, modify page tables, invalidate TLB entries, or
+activate the candidate root. The final report still describes software
+preconditions only; a later CR3 backend must perform its own transition protocol.
