@@ -284,6 +284,20 @@ class KernelStartupContractTests(unittest.TestCase):
             with self.subTest(pattern=pattern):
                 self.assertIsNone(re.search(pattern, code))
         self.assertEqual(code.count("rdmsr"), 4)
+        msr_fields = (
+            ("mov ecx, 0xc0000080", "bsp_transition_state.efer"),
+            ("mov ecx, 0xc0000100", "bsp_transition_state.fs_base"),
+            ("mov ecx, 0xc0000101", "bsp_transition_state.gs_base"),
+            ("mov ecx, 0xc0000102", "bsp_transition_state.kernel_gs_base"),
+        )
+        last_read = -1
+        for msr, field in msr_fields:
+            msr_at = code.index(msr)
+            rdmsr_at = code.index("rdmsr", msr_at)
+            field_at = code.index(field, rdmsr_at)
+            self.assertGreater(msr_at, last_read)
+            self.assertLess(rdmsr_at, field_at)
+            last_read = field_at
         self.assertIn("%if bsp_transition_state_size != 144", TRANSITION_ABI.lower())
         for offset in (
             "%if bsp_transition_state.cr0 != 88",
