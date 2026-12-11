@@ -30,6 +30,39 @@ EXTERN cache_policy_range_is_wb
 EXTERN arch_serial_write
 EXTERN arch_serial_write_hex64
 
+%macro DM_BUILD_DISJOINT 4
+    mov rax, [rsp + %1]
+    cmp rax, [rsp + %4]
+    jae %%disjoint
+    mov rax, [rsp + %3]
+    cmp rax, [rsp + %2]
+    jae %%disjoint
+    jmp .build_alias
+%%disjoint:
+%endmacro
+
+%macro DM_ADDRESS_DISJOINT 4
+    mov rax, [rsp + %1]
+    cmp rax, [rsp + %4]
+    jae %%disjoint
+    mov rax, [rsp + %3]
+    cmp rax, [rsp + %2]
+    jae %%disjoint
+    jmp .address_alias
+%%disjoint:
+%endmacro
+
+%macro DM_CACHE_DISJOINT 4
+    mov rax, [rsp + %1]
+    cmp rax, [rsp + %4]
+    jae %%disjoint
+    mov rax, [rsp + %3]
+    cmp rax, [rsp + %2]
+    jae %%disjoint
+    jmp .cache_alias
+%%disjoint:
+%endmacro
+
 ; Create a complete prospective layout from MEMORY_USABLE_INFO. All source
 ; ranges are validated twice only in the sense that they are fully checked
 ; before any output range is written, then copied without further callbacks.
