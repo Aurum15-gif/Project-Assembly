@@ -21,8 +21,13 @@ Implemented:
 - Removed the duplicate fake-QEMU incomplete-startup test definition.
 
 Validation:
-- GitHub Actions validation is pending for this branch.
-- No M142 test or native boot pass is claimed until the workflow completes.
+- GitHub Actions run 88 (run ID 48863108768): PASS.
+- Source, ABI, build-manifest, boot/artifact, transactional build, ACPI/PCIe/
+  AML/UEFI, allocator/paging/address-space test stages all passed.
+- Native NASM assembly/link passed; OVMF/QEMU boot passed; validation report
+  and required-outcome enforcement passed.
+- This verifies the hosted build and emulator path, not physical hardware or
+  activation of the replacement CR3.
 
 Scope boundary:
 - No kernel assembly, UEFI loader, paging behavior, or runtime behavior changed.
