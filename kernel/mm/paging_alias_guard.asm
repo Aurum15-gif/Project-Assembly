@@ -445,7 +445,7 @@ paging_alias_guard_callback:
     mov rdx, 1
     shl rdx, cl
     dec rdx
-    and rdx, 0x000FFFFFFFFFF000
+    and rdx, -4096
     and rax, rdx
     cmp rax, [r12 + PAGING_INFO.root_physical]
     jne .root_fail
@@ -918,9 +918,10 @@ paging_alias_scan_table:
     mov rax, 1
     shl rax, cl
     dec rax
-    and rax, 0x000FFFFFFFFFF000
+    and rax, -4096
+    mov r11, 0x000FFFFFFFFFF000
     mov rdx, r10
-    and rdx, 0x000FFFFFFFFFF000
+    and rdx, r11
     not rax
     and rdx, rax
     jnz .scan_bad
@@ -943,7 +944,7 @@ paging_alias_scan_table:
     mov ecx, [rcx + PAGING_INFO.physical_address_bits]
     shl rax, cl
     dec rax
-    and rax, 0x000FFFFFFFFFF000
+    and rax, -4096
     and rax, r10
     test rax, rax
     jz .scan_bad
@@ -977,7 +978,7 @@ paging_alias_scan_table:
     mov ecx, [rcx + PAGING_INFO.physical_address_bits]
     shl rax, cl
     dec rax
-    and rax, 0x000FFFFFFFFFF000
+    and rax, -4096
     and rax, r10                 ; masked leaf physical base before huge align
     mov rcx, r8
     dec rcx

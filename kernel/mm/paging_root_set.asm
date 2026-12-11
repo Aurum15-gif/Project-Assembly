@@ -21,6 +21,7 @@ DEFAULT REL
 %include "include/mmio_registry.inc"
 %include "include/page_allocator.inc"
 
+EXTERN paging_space_checked_table_resolver
 EXTERN paging_space_check_active_snapshot
 EXTERN paging_space_validate_pair
 EXTERN paging_space_validate_ledger
@@ -589,7 +590,7 @@ paging_root_set_validate_locked:
     mov rdx, 1
     shl rdx, cl
     dec rdx
-    and rdx, 0x000FFFFFFFFFF000
+    and rdx, -4096
     and rdx, [rsi + PAGING_INFO.cr3_raw]
     cmp rdx, rax
     jne .validate_no
@@ -662,7 +663,7 @@ paging_root_set_validate_locked:
     mov rdx, 1
     shl rdx, cl
     dec rdx
-    and rdx, 0x000FFFFFFFFFF000
+    and rdx, -4096
     and rax, rdx
     cmp rax, [rsi + PAGING_INFO.root_physical]
     jne .validate_no
@@ -826,7 +827,7 @@ paging_root_set_register_inactive:
     mov rdx, 1
     shl rdx, cl
     dec rdx
-    and rdx, 0x000FFFFFFFFFF000
+    and rdx, -4096
     and rdx, [r12 + PAGING_INFO.cr3_raw]
     cmp rdx, rax
     jne .register_invalid_locked
@@ -1182,7 +1183,7 @@ paging_root_set_retire_inactive:
     mov rdx, 1
     shl rdx, cl
     dec rdx
-    and rdx, 0x000FFFFFFFFFF000
+    and rdx, -4096
     and rax, rdx
     cmp rax, rbp
     je .retire_state
@@ -1311,7 +1312,7 @@ paging_root_set_unregister_inactive:
     mov rdx, 1
     shl rdx, cl
     dec rdx
-    and rdx, 0x000FFFFFFFFFF000
+    and rdx, -4096
     and rax, rdx
     cmp rax, r15
     je .unregister_active
@@ -1493,7 +1494,7 @@ paging_root_set_finalize_retired:
     FINALIZE_DISJOINT r13, PAGING_SPACE_CONTEXT_size, [rsp + 64], PAGING_INFO_size
     FINALIZE_DISJOINT r13, PAGING_SPACE_CONTEXT_size, [rsp + 72], PAGING_INFO_size
     FINALIZE_DISJOINT [rsp + 64], PAGING_INFO_size, [rsp + 72], PAGING_INFO_size
-%undef FINALIZE_DISJOINT
+%unmacro FINALIZE_DISJOINT 4
 
     ; IF=0 and the global mutation lock are mandatory for the full operation.
     pushfq
@@ -1548,7 +1549,7 @@ paging_root_set_finalize_retired:
     FINALIZE_DISJOINT r13, PAGING_SPACE_CONTEXT_size, [rsp + 104], [rsp + 112]
     FINALIZE_DISJOINT [rsp + 64], PAGING_INFO_size, [rsp + 104], [rsp + 112]
     FINALIZE_DISJOINT [rsp + 72], PAGING_INFO_size, [rsp + 104], [rsp + 112]
-%undef FINALIZE_DISJOINT
+%unmacro FINALIZE_DISJOINT 4
 
     mov rdi, r12
     mov rsi, r13
@@ -1590,7 +1591,7 @@ paging_root_set_finalize_retired:
     mov rdx, 1
     shl rdx, cl
     dec rdx
-    and rdx, 0x000FFFFFFFFFF000
+    and rdx, -4096
     and rax, rdx
     cmp rax, r14
     je .finalize_active

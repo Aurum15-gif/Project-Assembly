@@ -405,6 +405,13 @@ class RootRetirementTests(unittest.TestCase):
 
 
 class SourceContractTests(unittest.TestCase):
+    def test_checked_table_resolver_and_mask_encodings_are_declared(self):
+        self.assertIn("EXTERN paging_space_checked_table_resolver", ASM)
+        self.assertIn("GLOBAL paging_space_checked_table_resolver", SPACE_IMPL)
+        self.assertNotIn("and rdx, 0x000FFFFFFFFFF000", ASM)
+        self.assertEqual(ASM.count("%macro FINALIZE_DISJOINT 4"), 2)
+        self.assertEqual(ASM.count("%unmacro FINALIZE_DISJOINT 4"), 2)
+
     def test_startup_uses_a_trusted_uefi_root_descriptor_and_owner_callback(self):
         self.assertIn("call paging_root_set_init_active", ENTRY)
         self.assertIn("paging_resolve_uefi_identity", ENTRY)

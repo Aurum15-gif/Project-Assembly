@@ -436,6 +436,12 @@ class AliasGuardSourceContractTests(unittest.TestCase):
         self.assertIn("paging_alias_guard_end_value: resq 1", SOURCE)
         self.assertNotIn("[rel paging_alias_guard_end]", SOURCE)
 
+    def test_physical_address_masks_avoid_oversized_immediates(self) -> None:
+        self.assertIn("and rdx, -4096", SOURCE)
+        self.assertIn("mov r11, 0x000FFFFFFFFFF000", SOURCE)
+        self.assertNotIn("and rax, 0x000FFFFFFFFFF000", SOURCE)
+        self.assertNotIn("and rdx, 0x000FFFFFFFFFF000", SOURCE)
+
     def test_public_abi_and_closed_world_root_flags(self) -> None:
         self.assertIn("struc PAGING_ROOT_SET_INFO", ABI)
         self.assertIn("PAGING_ROOT_SET_FLAGS_REQUIRED", ABI)
