@@ -16,7 +16,7 @@ SCRIPT = ROOT / "tools" / "check_ci_outcomes.py"
 
 
 def all_success() -> dict[str, str]:
-    return {step: "success" for step in (*REQUIRED_STEPS, "qemu-boot")}
+    return {step: "success" for step in (*REQUIRED_STEPS, "qemu-boot", "qemu-nmi-test")}
 
 
 class CiOutcomeTests(unittest.TestCase):
@@ -38,6 +38,7 @@ class CiOutcomeTests(unittest.TestCase):
         outcomes = all_success()
         outcomes["native-build"] = "failure"
         outcomes["qemu-boot"] = "skipped"
+        outcomes["qemu-nmi-test"] = "skipped"
         passed, problems = evaluate_outcomes(outcomes)
         self.assertFalse(passed)
         self.assertTrue(any("native-build: expected success" in item for item in problems))
@@ -48,9 +49,27 @@ class CiOutcomeTests(unittest.TestCase):
             with self.subTest(outcome=outcome):
                 outcomes = all_success()
                 outcomes["qemu-boot"] = outcome
+                outcomes["qemu-nmi-test"] = "skipped"
                 passed, problems = evaluate_outcomes(outcomes)
                 self.assertFalse(passed)
                 self.assertTrue(any("qemu-boot: expected success" in item for item in problems))
+
+    def test_nmi_delivery_test_must_pass_after_successful_qemu_boot(self) -> None:
+        for outcome in ("skipped", "failure", "cancelled"):
+            with self.subTest(outcome=outcome):
+                outcomes = all_success()
+                outcomes["qemu-nmi-test"] = outcome
+                passed, problems = evaluate_outcomes(outcomes)
+                self.assertFalse(passed)
+                self.assertTrue(any("qemu-nmi-test: expected success" in item for item in problems))
+
+    def test_nmi_delivery_test_may_be_skipped_when_normal_boot_did_not_pass(self) -> None:
+        outcomes = all_success()
+        outcomes["qemu-boot"] = "failure"
+        outcomes["qemu-nmi-test"] = "skipped"
+        passed, problems = evaluate_outcomes(outcomes)
+        self.assertFalse(passed)
+        self.assertFalse(any("qemu-nmi-test:" in item for item in problems))
 
     def test_missing_and_invalid_outcomes_fail_closed(self) -> None:
         outcomes = all_success()
@@ -71,7 +90,7 @@ class CiOutcomeTests(unittest.TestCase):
     def test_cli_reads_github_step_outcomes(self) -> None:
         env = {
             f"NATIVE_STEP_{step.upper().replace('-', '_')}": "success"
-            for step in (*REQUIRED_STEPS, "qemu-boot")
+            for step in (*REQUIRED_STEPS, "qemu-boot", "qemu-nmi-test")
         }
         result = subprocess.run(
             [sys.executable, str(SCRIPT)],
@@ -91,6 +110,7 @@ class CiOutcomeTests(unittest.TestCase):
         }
         env["NATIVE_STEP_NATIVE_BUILD"] = "failure"
         env["NATIVE_STEP_QEMU_BOOT"] = "skipped"
+        env["NATIVE_STEP_QEMU_NMI_TEST"] = "skipped"
         with mock.patch.dict(os.environ, env, clear=True):
             result = subprocess.run(
                 [sys.executable, str(SCRIPT)], cwd=ROOT, capture_output=True, text=True, check=False
