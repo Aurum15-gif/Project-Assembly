@@ -427,8 +427,8 @@ for control_field, paging_field in (
     assert control_field in cpu_state and paging_field in cpu_state
 assert "cmp dword [rax + PAGING_SPACE_INFO.pcid], 0" in cpu_state
 assert "bt rax, 63" in cpu_state
-assert "test eax, 0xfff" in cpu_state
-assert "test eax, 0xfe0" in cpu_state
+assert "test eax, 0xFFF" in cpu_state
+assert "test eax, 0xFE0" in cpu_state
 assert "VERIFY_CPU_SEGMENT_BASE " in cpu_state
 assert cpu_state.count("VERIFY_CPU_SEGMENT_BASE ") == 4
 assert cpu_state.count("rdmsr") == 3
