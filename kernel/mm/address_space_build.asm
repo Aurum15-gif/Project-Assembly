@@ -352,7 +352,7 @@ address_space_build_verify_transition_state:
     mov rax, [r12 + BSP_TRANSITION_STATE.rsp]
     test rax, rax
     jz .transition_bad_record
-    mov [rsp], rax              ; enclosing caller's saved return-address slot
+    mov [rsp], rax              ; caller's current stack pointer
 
     ; The current descriptor image is a five-slot GDT: null, code, data, and
     ; a 16-byte TSS descriptor occupying the final two 8-byte slots.
@@ -489,9 +489,9 @@ address_space_build_verify_transition_state:
     test eax, eax
     jnz .transition_failed
 
-    ; The enclosing caller's saved return-address slot at recorded RSP must be
-    ; supervisor, writable, NX stack memory. The capture routine has returned,
-    ; so its own return slot at RSP-8 is no longer live.
+    ; The 8-byte stack-top probe at the recorded caller RSP must be supervisor,
+    ; writable, NX memory. RSP is the caller's stack pointer after the capture
+    ; routine returns; it is not necessarily a saved return-address slot.
     mov rdi, r13
     mov rsi, [r14 + PAGING_SPACE_CONTEXT.table_resolver]
     mov rdx, [r14 + PAGING_SPACE_CONTEXT.resolver_cookie]
