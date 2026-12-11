@@ -53,7 +53,7 @@ arch_init_descriptors:
     mov word [rel gdt_tss_descriptor + 2], ax
     shr rax, 16
     mov byte [rel gdt_tss_descriptor + 4], al
-    mov byte [rel gdt_tss_descriptor + 5], 0x89 ; Present, ring 0, available TSS
+    mov byte [rel gdt_tss_descriptor + 5], BSP_GDT_TSS_ACCESS ; Present, ring 0, available TSS
     mov byte [rel gdt_tss_descriptor + 6], 0
     mov byte [rel gdt_tss_descriptor + 7], ah
     shr rax, 16
@@ -85,13 +85,13 @@ arch_init_descriptors:
     shr rdx, 16
     mov [rdi + 8], edx
     mov dword [rdi + 12], 0
-    add rdi, 16
+    add rdi, BSP_IDT_GATE_BYTES
     loop .fill_default
 
     ; Install real exception stubs. Error-code exceptions are distinguished
     ; from exceptions for which the processor does not push an error code.
 %macro INSTALL_ISR 3
-    lea rdi, [rel idt_table + (%1 * 16)]
+    lea rdi, [rel idt_table + (%1 * BSP_IDT_GATE_BYTES)]
     lea rsi, [rel isr_%2]
     mov edx, %3                         ; IST index: 0=current stack, 1..7=TSS IST
     call idt_set_gate
@@ -210,7 +210,7 @@ idt_set_gate:
     mov [rdi], ax
     mov word [rdi + 2], BSP_KERNEL_CS_SELECTOR
     mov byte [rdi + 4], dl
-    mov byte [rdi + 5], 0x8E
+    mov byte [rdi + 5], BSP_IDT_INTERRUPT_GATE_ATTR
     shr rax, 16
     mov [rdi + 6], ax
     shr rax, 16
@@ -366,7 +366,7 @@ gdtr:
     dq 0
 
 idtr:
-    dw (256 * 16) - 1
+    dw BSP_IDT_BYTE_SIZE - 1
     dq 0
 
 section .bss nobits alloc noexec write align=16
