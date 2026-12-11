@@ -18,6 +18,7 @@ from qemu_boot_test import (
     READY_MARKER,
     build_qemu_command,
     classify_serial_output,
+    missing_exception_boot_progress,
     discover_firmware_pair,
     run_boot_test,
 )
@@ -65,6 +66,19 @@ class QemuBootHarnessTests(unittest.TestCase):
         markers = list(BOOT_PROGRESS_MARKERS)
         markers[0], markers[1] = markers[1], markers[0]
         self.assertEqual(classify_serial_output("\n".join((*markers, READY_MARKER))), "INCOMPLETE")
+
+    def test_fault_delivery_progress_accepts_explicit_unavailable_identity_plan(self):
+        markers = list(BOOT_PROGRESS_MARKERS)
+        markers[7] = "Project Assembly: boot-continuity identity-map plan unavailable"
+        output = "\n".join((*markers, READY_MARKER))
+        self.assertEqual(missing_exception_boot_progress(output), ())
+
+    def test_fault_delivery_progress_still_requires_all_other_markers(self):
+        markers = list(BOOT_PROGRESS_MARKERS)
+        markers[7] = "Project Assembly: boot-continuity identity-map plan unavailable"
+        markers[3] = "missing required progress"
+        output = "\n".join((*markers, READY_MARKER))
+        self.assertEqual(missing_exception_boot_progress(output), (BOOT_PROGRESS_MARKERS[3],))
 
     def test_fatal_markers_take_precedence(self):
         for marker in FATAL_MARKERS:
