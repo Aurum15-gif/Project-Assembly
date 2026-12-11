@@ -74,7 +74,7 @@ def evaluate_outcomes(outcomes: Mapping[str, str]) -> tuple[bool, list[str]]:
 
 def main() -> int:
     """Read GitHub Actions step outcomes and enforce the final gate."""
-    names = (*REQUIRED_STEPS, "qemu-boot")
+    names = (*REQUIRED_STEPS, "qemu-boot", "qemu-nmi-test")
     outcomes = {
         name: os.environ.get(f"NATIVE_STEP_{name.upper().replace('-', '_')}", "")
         for name in names
