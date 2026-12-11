@@ -33,6 +33,8 @@ DEFAULT REL
 %include "include/page_allocator.inc"
 
 EXTERN paging_global_lock_is_owned
+EXTERN paging_global_lock_try_acquire
+EXTERN paging_global_lock_release
 EXTERN paging_smp_reclamation_allowed
 
 GLOBAL page_allocator_init
@@ -1614,4 +1616,377 @@ page_allocator_release:
     pop r12
     pop rbp
     pop rbx
+    ret
+
+; Runtime smoke test for the live allocator metadata path.
+;
+; RDI = initialized PAGE_ALLOCATOR_INFO *
+; EAX = 0 on success, nonzero internal stage on failure.
+;
+; IF must already be clear. The test takes the global mutation lock, rejects a
+; malformed alignment request without changing accounting, allocates two pages
+; at 2-MiB alignment, proves a wrong-owner release is rejected, releases the
+; exact owner extent, then repeats the allocation to prove free-range coalescing
+; restored the same first-fit result. It never dereferences the allocated PA.
+;
+%define SMOKE_LOCAL_OUTPUT          0
+%define SMOKE_LOCAL_FREE_PAGES      8
+%define SMOKE_LOCAL_OWNED_PAGES    16
+%define SMOKE_LOCAL_TOTAL_PAGES    24
+%define SMOKE_LOCAL_GENERATION     32
+%define SMOKE_LOCAL_FREE_COUNT     40
+%define SMOKE_LOCAL_OWNER_COUNT    44
+%define SMOKE_LOCAL_FIRST_BASE     48
+
+GLOBAL page_allocator_runtime_smoke
+page_allocator_runtime_smoke:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 88                   ; aligned for every nested SysV call
+    cld
+
+    mov rbx, rdi
+    xor r13d, r13d                ; result stage: zero means pass
+    xor r14d, r14d                ; global lock held
+    xor r15d, r15d                ; allocated extent still owned by the test
+
+    test rbx, rbx
+    jz .smoke_bad_input
+    test rbx, 7
+    jnz .smoke_bad_input
+    cmp dword [rbx + PAGE_ALLOCATOR_INFO.flags], PAGE_ALLOCATOR_FLAG_VALID
+    jne .smoke_bad_input
+
+    ; This function is part of the CLI-only BSP startup validation path.
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .smoke_lock_failure
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .smoke_lock_failure
+    mov r14d, 1
+
+    ; Snapshot the stable allocator state while holding its mutation lock.
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.free_pages]
+    mov [rsp + SMOKE_LOCAL_FREE_PAGES], rax
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.owned_pages]
+    mov [rsp + SMOKE_LOCAL_OWNED_PAGES], rax
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.total_pages]
+    mov [rsp + SMOKE_LOCAL_TOTAL_PAGES], rax
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.generation]
+    mov [rsp + SMOKE_LOCAL_GENERATION], rax
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.free_range_count]
+    mov [rsp + SMOKE_LOCAL_FREE_COUNT], eax
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.owner_count]
+    mov [rsp + SMOKE_LOCAL_OWNER_COUNT], eax
+
+    ; A non-power-of-two alignment must fail before claiming or publishing.
+    mov rax, 0xA55A3CC3F00DBAAD
+    mov [rsp + SMOKE_LOCAL_OUTPUT], rax
+    mov rdi, rbx
+    mov esi, 2
+    mov edx, 3
+    mov ecx, PAGE_OWNER_GENERIC
+    lea r8, [rsp + SMOKE_LOCAL_OUTPUT]
+    call page_allocator_allocate
+    test eax, eax
+    jnz .smoke_invalid_request_accepted
+    mov rax, 0xA55A3CC3F00DBAAD
+    cmp [rsp + SMOKE_LOCAL_OUTPUT], rax
+    jne .smoke_invalid_request_wrote_output
+    cmp dword [rbx + PAGE_ALLOCATOR_INFO.last_error], PAGE_ALLOCATOR_ERROR_INPUT
+    jne .smoke_invalid_request_wrong_error
+    call .smoke_check_original_state
+    test eax, eax
+    jnz .smoke_invalid_request_mutated_state
+
+    ; Allocate two contiguous pages at a 512-page (2-MiB) alignment.
+    mov qword [rsp + SMOKE_LOCAL_OUTPUT], 0
+    mov rdi, rbx
+    mov esi, 2
+    mov edx, 512
+    mov ecx, PAGE_OWNER_GENERIC
+    lea r8, [rsp + SMOKE_LOCAL_OUTPUT]
+    call page_allocator_allocate
+    test eax, eax
+    jz .smoke_allocate_failed
+    mov r15d, 1
+
+    mov rax, [rsp + SMOKE_LOCAL_OUTPUT]
+    test rax, rax
+    jz .smoke_bad_alignment
+    test rax, 0x1FFFFF
+    jnz .smoke_bad_alignment
+    mov [rsp + SMOKE_LOCAL_FIRST_BASE], rax
+    call .smoke_check_allocated_state
+    test eax, eax
+    jnz .smoke_allocate_accounting_failed
+    call .smoke_check_last_owner
+    test eax, eax
+    jnz .smoke_owner_record_failed
+
+    ; A wrong owner tag must be rejected without changing any ledger state.
+    mov rdi, rbx
+    mov rsi, [rsp + SMOKE_LOCAL_OUTPUT]
+    mov edx, 2
+    mov ecx, PAGE_OWNER_DRIVER
+    call page_allocator_release
+    test eax, eax
+    jnz .smoke_wrong_owner_accepted
+    cmp dword [rbx + PAGE_ALLOCATOR_INFO.last_error], PAGE_ALLOCATOR_ERROR_OWNER_MISMATCH
+    jne .smoke_wrong_owner_wrong_error
+    call .smoke_check_allocated_state
+    test eax, eax
+    jnz .smoke_wrong_owner_mutated_state
+    call .smoke_check_last_owner
+    test eax, eax
+    jnz .smoke_wrong_owner_mutated_owner
+
+    ; Release the exact allocation. This is metadata-only; page contents and
+    ; all active mappings remain untouched.
+    mov rdi, rbx
+    mov rsi, [rsp + SMOKE_LOCAL_OUTPUT]
+    mov edx, 2
+    mov ecx, PAGE_OWNER_GENERIC
+    call page_allocator_release
+    test eax, eax
+    jz .smoke_release_failed
+    xor r15d, r15d
+    call .smoke_check_released_state
+    test eax, eax
+    jnz .smoke_release_accounting_failed
+
+    ; Reallocate and require the same first-fit base, proving release coalesced
+    ; the original extent back into its prior canonical free-list position.
+    mov qword [rsp + SMOKE_LOCAL_OUTPUT], 0
+    mov rdi, rbx
+    mov esi, 2
+    mov edx, 512
+    mov ecx, PAGE_OWNER_GENERIC
+    lea r8, [rsp + SMOKE_LOCAL_OUTPUT]
+    call page_allocator_allocate
+    test eax, eax
+    jz .smoke_reallocate_failed
+    mov r15d, 1
+    mov rax, [rsp + SMOKE_LOCAL_OUTPUT]
+    cmp rax, [rsp + SMOKE_LOCAL_FIRST_BASE]
+    jne .smoke_reallocate_changed_base
+    test rax, 0x1FFFFF
+    jnz .smoke_reallocate_changed_base
+    call .smoke_check_allocated_state
+    test eax, eax
+    jnz .smoke_reallocate_accounting_failed
+    call .smoke_check_last_owner
+    test eax, eax
+    jnz .smoke_reallocate_owner_failed
+
+    mov rdi, rbx
+    mov rsi, [rsp + SMOKE_LOCAL_OUTPUT]
+    mov edx, 2
+    mov ecx, PAGE_OWNER_GENERIC
+    call page_allocator_release
+    test eax, eax
+    jz .smoke_second_release_failed
+    xor r15d, r15d
+    call .smoke_check_released_state
+    test eax, eax
+    jnz .smoke_final_accounting_failed
+
+    xor r13d, r13d
+    jmp .smoke_cleanup
+
+.smoke_bad_input:
+    mov r13d, 1
+    jmp .smoke_cleanup
+.smoke_lock_failure:
+    mov r13d, 2
+    jmp .smoke_cleanup
+.smoke_invalid_request_accepted:
+    mov r13d, 3
+    jmp .smoke_cleanup
+.smoke_invalid_request_wrote_output:
+    mov r13d, 4
+    jmp .smoke_cleanup
+.smoke_invalid_request_wrong_error:
+    mov r13d, 5
+    jmp .smoke_cleanup
+.smoke_invalid_request_mutated_state:
+    mov r13d, 6
+    jmp .smoke_cleanup
+.smoke_allocate_failed:
+    mov r13d, 7
+    jmp .smoke_cleanup
+.smoke_bad_alignment:
+    mov r13d, 8
+    jmp .smoke_cleanup
+.smoke_allocate_accounting_failed:
+    mov r13d, 9
+    jmp .smoke_cleanup
+.smoke_owner_record_failed:
+    mov r13d, 10
+    jmp .smoke_cleanup
+.smoke_wrong_owner_accepted:
+    xor r15d, r15d                ; the unexpected success already freed it
+    mov r13d, 11
+    jmp .smoke_cleanup
+.smoke_wrong_owner_wrong_error:
+    mov r13d, 12
+    jmp .smoke_cleanup
+.smoke_wrong_owner_mutated_state:
+    mov r13d, 13
+    jmp .smoke_cleanup
+.smoke_wrong_owner_mutated_owner:
+    mov r13d, 14
+    jmp .smoke_cleanup
+.smoke_release_failed:
+    mov r13d, 15
+    jmp .smoke_cleanup
+.smoke_release_accounting_failed:
+    mov r13d, 16
+    jmp .smoke_cleanup
+.smoke_reallocate_failed:
+    mov r13d, 17
+    jmp .smoke_cleanup
+.smoke_reallocate_changed_base:
+    mov r13d, 18
+    jmp .smoke_cleanup
+.smoke_reallocate_accounting_failed:
+    mov r13d, 19
+    jmp .smoke_cleanup
+.smoke_reallocate_owner_failed:
+    mov r13d, 20
+    jmp .smoke_cleanup
+.smoke_second_release_failed:
+    mov r13d, 21
+    jmp .smoke_cleanup
+.smoke_final_accounting_failed:
+    mov r13d, 22
+
+.smoke_cleanup:
+    ; On intermediate failure, return any still-owned test extent before
+    ; dropping the lock. Never leave a successful smoke allocation outstanding.
+    test r15d, r15d
+    jz .smoke_unlock
+    mov rdi, rbx
+    mov rsi, [rsp + SMOKE_LOCAL_OUTPUT]
+    mov edx, 2
+    mov ecx, PAGE_OWNER_GENERIC
+    call page_allocator_release
+.smoke_unlock:
+    test r14d, r14d
+    jz .smoke_return
+    xor eax, eax
+    call paging_global_lock_release
+.smoke_return:
+    mov eax, r13d
+    add rsp, 88
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+; Local read-only assertions. EAX=0 means the expected metadata state holds.
+.smoke_check_original_state:
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.free_pages]
+    cmp rax, [rsp + SMOKE_LOCAL_FREE_PAGES]
+    jne .smoke_state_bad
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.owned_pages]
+    cmp rax, [rsp + SMOKE_LOCAL_OWNED_PAGES]
+    jne .smoke_state_bad
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.total_pages]
+    cmp rax, [rsp + SMOKE_LOCAL_TOTAL_PAGES]
+    jne .smoke_state_bad
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.generation]
+    cmp rax, [rsp + SMOKE_LOCAL_GENERATION]
+    jne .smoke_state_bad
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.free_range_count]
+    cmp eax, [rsp + SMOKE_LOCAL_FREE_COUNT]
+    jne .smoke_state_bad
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.owner_count]
+    cmp eax, [rsp + SMOKE_LOCAL_OWNER_COUNT]
+    jne .smoke_state_bad
+    xor eax, eax
+    ret
+
+.smoke_check_allocated_state:
+    mov rax, [rsp + SMOKE_LOCAL_FREE_PAGES]
+    sub rax, 2
+    cmp [rbx + PAGE_ALLOCATOR_INFO.free_pages], rax
+    jne .smoke_state_bad
+    mov rax, [rsp + SMOKE_LOCAL_OWNED_PAGES]
+    add rax, 2
+    cmp [rbx + PAGE_ALLOCATOR_INFO.owned_pages], rax
+    jne .smoke_state_bad
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.total_pages]
+    cmp rax, [rsp + SMOKE_LOCAL_TOTAL_PAGES]
+    jne .smoke_state_bad
+    mov rax, [rsp + SMOKE_LOCAL_GENERATION]
+    inc rax
+    cmp [rbx + PAGE_ALLOCATOR_INFO.generation], rax
+    jne .smoke_state_bad
+    mov eax, [rsp + SMOKE_LOCAL_OWNER_COUNT]
+    inc eax
+    cmp [rbx + PAGE_ALLOCATOR_INFO.owner_count], eax
+    jne .smoke_state_bad
+    cmp dword [rbx + PAGE_ALLOCATOR_INFO.last_error], PAGE_ALLOCATOR_ERROR_NONE
+    jne .smoke_state_bad
+    xor eax, eax
+    ret
+
+.smoke_check_released_state:
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.free_pages]
+    cmp rax, [rsp + SMOKE_LOCAL_FREE_PAGES]
+    jne .smoke_state_bad
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.owned_pages]
+    cmp rax, [rsp + SMOKE_LOCAL_OWNED_PAGES]
+    jne .smoke_state_bad
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.total_pages]
+    cmp rax, [rsp + SMOKE_LOCAL_TOTAL_PAGES]
+    jne .smoke_state_bad
+    mov rax, [rsp + SMOKE_LOCAL_GENERATION]
+    add rax, 2
+    cmp [rbx + PAGE_ALLOCATOR_INFO.generation], rax
+    jne .smoke_state_bad
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.free_range_count]
+    cmp eax, [rsp + SMOKE_LOCAL_FREE_COUNT]
+    jne .smoke_state_bad
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.owner_count]
+    cmp eax, [rsp + SMOKE_LOCAL_OWNER_COUNT]
+    jne .smoke_state_bad
+    cmp dword [rbx + PAGE_ALLOCATOR_INFO.last_error], PAGE_ALLOCATOR_ERROR_NONE
+    jne .smoke_state_bad
+    xor eax, eax
+    ret
+
+.smoke_check_last_owner:
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.owner_count]
+    test eax, eax
+    jz .smoke_state_bad
+    dec eax
+    imul rax, PAGE_OWNER_RANGE_size
+    mov rdx, [rbx + PAGE_ALLOCATOR_INFO.owners_pointer]
+    add rdx, rax
+    jc .smoke_state_bad
+    mov rax, [rsp + SMOKE_LOCAL_OUTPUT]
+    cmp [rdx + PAGE_OWNER_RANGE.base], rax
+    jne .smoke_state_bad
+    cmp qword [rdx + PAGE_OWNER_RANGE.page_count], 2
+    jne .smoke_state_bad
+    cmp dword [rdx + PAGE_OWNER_RANGE.owner_id], PAGE_OWNER_GENERIC
+    jne .smoke_state_bad
+    cmp dword [rdx + PAGE_OWNER_RANGE.flags], PAGE_OWNER_FLAG_VALID
+    jne .smoke_state_bad
+    xor eax, eax
+    ret
+
+.smoke_state_bad:
+    mov eax, 1
     ret
