@@ -11,7 +11,7 @@ check-audit:
 	python3 tools/check_linker_layout.py
 	python3 tools/check_position_independence.py
 	python3 tools/check_uefi_handoff.py
-	python3 -m py_compile tools/check_source.py tools/check_build_manifest.py tools/check_abi.py tools/check_linker_layout.py tools/check_position_independence.py tools/check_uefi_handoff.py tools/check_relocations.py tools/test_uefi_handoff.py tools/test_relocations.py tools/test_abi.py tools/test_linker_layout.py tools/test_position_independence.py tools/test_artifact_verifier.py tools/check_environment.py tools/test_build_manifest.py tools/test_environment.py tools/test_bootstrap_toolchain.py tools/test_ci_workflow.py tools/test_build_transaction.py tools/qemu_boot_test.py tools/test_qemu_boot.py tools/test_bootloader_file_read.py tools/test_kernel_startup.py tools/verify_artifacts.py tools/test_aml_pkglen.py tools/test_aml_walker.py tools/test_aml_namespace.py tools/test_aml_system.py tools/test_memory_map.py tools/test_memory_inventory.py tools/test_memory_planner.py tools/test_page_allocator.py tools/test_page_access.py tools/test_direct_map.py tools/test_direct_map_install.py tools/test_cache_policy.py tools/test_paging.py tools/test_paging_resolver.py tools/test_paging_edit.py tools/test_paging_commit.py tools/test_paging_full_commit.py tools/test_paging_space.py tools/test_paging_unmap.py tools/test_boot_map.py tools/test_address_space_build.py tools/test_address_space_activation.py tools/test_check_groups.py
+	python3 -m py_compile tools/check_source.py tools/check_build_manifest.py tools/check_abi.py tools/check_linker_layout.py tools/check_position_independence.py tools/check_uefi_handoff.py tools/check_relocations.py tools/test_uefi_handoff.py tools/test_mcfg.py tools/test_relocations.py tools/test_abi.py tools/test_linker_layout.py tools/test_position_independence.py tools/test_artifact_verifier.py tools/check_environment.py tools/test_build_manifest.py tools/test_environment.py tools/test_bootstrap_toolchain.py tools/test_ci_workflow.py tools/test_build_transaction.py tools/qemu_boot_test.py tools/test_qemu_boot.py tools/test_bootloader_file_read.py tools/test_kernel_startup.py tools/verify_artifacts.py tools/test_aml_pkglen.py tools/test_aml_walker.py tools/test_aml_namespace.py tools/test_aml_system.py tools/test_memory_map.py tools/test_memory_inventory.py tools/test_memory_planner.py tools/test_page_allocator.py tools/test_page_access.py tools/test_direct_map.py tools/test_direct_map_install.py tools/test_cache_policy.py tools/test_paging.py tools/test_paging_resolver.py tools/test_paging_edit.py tools/test_paging_commit.py tools/test_paging_full_commit.py tools/test_paging_space.py tools/test_paging_unmap.py tools/test_boot_map.py tools/test_address_space_build.py tools/test_address_space_activation.py tools/test_check_groups.py
 	python3 tools/test_check_groups.py
 	bash -n build.sh tools/run_qemu.sh tools/bootstrap_toolchain.sh
 
@@ -34,6 +34,7 @@ check-build-transaction:
 	python3 tools/test_build_transaction.py
 
 check-firmware:
+	python3 tools/test_mcfg.py
 	python3 tools/test_aml_pkglen.py
 	python3 tools/test_aml_walker.py
 	python3 tools/test_aml_namespace.py

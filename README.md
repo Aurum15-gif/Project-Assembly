@@ -2,13 +2,13 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — non-duplicating native CI build gate (Milestone 57)
+## Current milestone — PCIe ECAM allocation inventory (Milestone 60)
 
-- Added `make native-build` to run the real NASM/LLD build without rerunning the Python host-test groups.
-- Kept `make build` as the developer-facing complete gate: it runs `make check` first, then invokes `make native-build`.
-- Updated hosted CI to run the four bounded host-test groups once and then call `make native-build`, avoiding a second full validation pass before native assembly.
-- Added regression coverage proving CI uses the dedicated target while the ordinary `make build` command retains its checks.
-- NASM, QEMU, and OVMF remain unavailable in this execution environment; the real native build and VM boot have not yet run.
+- Added a bounded ACPI MCFG parser that inventories PCIe ECAM allocation windows for later PCIe configuration-space support.
+- Validates MCFG signature, size, checksum, reserved fields, 1 MiB base alignment, bus-range ordering, end-address overflow, and physical/same-segment overlap.
+- Retains up to 32 windows and explicitly reports malformed, rejected, or truncated records.
+- The parser is metadata-only: it does not map or dereference ECAM windows, touch PCI configuration registers, enable devices, or program BARs.
+- NASM, QEMU, and OVMF remain unavailable in this execution environment; native assembly and VM boot remain unverified.
 
 ## Kernel and platform foundation
 
@@ -21,6 +21,7 @@ Project Assembly is a custom x86-64 desktop operating-system project. Its curren
 - Closes filesystem handles, captures the final memory map, exits UEFI boot services, and transfers control to the kernel.
 - Kernel validates the versioned boot information block, records basic CPUID information, clears BSS including its private stack, and draws a basic status screen using the correct RGB/BGR palette.
 - Kernel replaces firmware descriptor state with a private GDT, loads a 64-bit TSS, and installs a 256-entry IDT with distinct stubs for all 32 architectural exception vectors. Double fault, NMI, and machine-check exceptions use dedicated IST stacks. Fatal exceptions record vector, error code, RIP, CS, RFLAGS, and CR2, emit a bounded diagnostic message to COM1 when available, then halt. The kernel also emits startup diagnostics through the same optional polling UART.
+- Kernel parses the ACPI MCFG table into a bounded PCIe ECAM allocation inventory, validating base alignment, segment/bus windows, reserved fields, range overflow, and overlap. The windows remain unmapped and inaccessible until a verified UC MMIO mapping backend exists.
 - Kernel parses MADT topology after validating the ACPI root tables. It records xAPIC/x2APIC processor entries, I/O APIC addresses and GSI bases, interrupt-source overrides, NMI source and processor-local NMI records, and an optional 64-bit Local APIC address override. The parser is bounded and does not initialize or program interrupt controllers.
 - Kernel parses selected FADT power metadata read-only, including SCI interrupt, legacy PM block addresses and lengths, HW-reduced ACPI flag, extended PM-timer GAS, and DSDT/FACS pointers. It validates the FADT checksum and referenced DSDT SDT envelope and exposes the bounded AML byte range without interpreting it.
 - ACPI root discovery checks RSDP, root-table, and child-table ranges against the preserved UEFI memory map before dereferencing them, including the DSDT referenced by the FADT. ACPI

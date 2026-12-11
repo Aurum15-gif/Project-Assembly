@@ -1520,3 +1520,21 @@ Added a source audit and regression tests for the bounded `GetMemoryMap` /
 checks the map key, fifth-argument stack slot, bounded retry, failure halt, and
 RDI/RAX entry convention. This is static validation only; the native loader
 has not yet been assembled or booted.
+
+
+## Milestone 60 — PCIe ECAM allocation metadata
+
+The kernel now parses the ACPI MCFG table into a bounded list of up to 32
+PCIe ECAM allocation windows. The parser checks table signature/length/checksum,
+reserved fields, 1 MiB base alignment, bus ordering, range arithmetic, and
+physical or same-segment bus-range overlap. It records partial/truncated state
+instead of silently accepting invalid entries. This gives later PCIe work a
+validated description of firmware-assigned ECAM windows.
+
+This does **not** enable PCIe configuration access: no ECAM region is mapped
+or dereferenced, and the existing legacy PCI CF8/CFC scan remains read-only.
+The new NASM source is integrated into the build manifest and both kernel link
+commands, but could not be assembled in the current environment. The MCFG
+reference model and source-contract tests passed; native assembly/link, QEMU /
+OVMF boot, and hardware validation remain outstanding. No USB or SSD was
+accessed, and startup does not activate a new CR3/address space.

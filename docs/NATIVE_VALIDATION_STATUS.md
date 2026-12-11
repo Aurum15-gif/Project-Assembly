@@ -490,3 +490,33 @@ Validation performed:
 This milestone adds a source-level contract guard only. It does not substitute
 for assembled-code inspection or firmware execution. No USB or target SSD was
 accessed; paging activation remains disconnected from startup.
+
+
+## Milestone 60 — ACPI MCFG / PCIe ECAM allocation inventory
+
+Added `include/mcfg_info.inc` and `kernel/firmware/mcfg.asm`. After ACPI root
+validation identifies an MCFG table, startup validates its fixed envelope,
+checksum, reserved header field, and 16-byte allocation-record stride. Each
+allocation is checked for nonzero 1 MiB-aligned base, ordered bus bounds,
+zero reserved field, nonwrapping physical end, physical-window overlap, and
+same-segment bus-number overlap. Up to 32 valid allocations are retained;
+invalid records and capacity truncation are reported without discarding later
+valid records. Invalid table-level metadata marks the summary malformed.
+
+The parser is metadata-only. No ECAM window is mapped or dereferenced, no PCI
+configuration register is accessed, no BAR or command register is written, and
+no device is enabled. The legacy CF8/CFC read-only scan remains the only active
+PCI enumeration path. A future ECAM access path requires verified UC MMIO
+mapping and resource ownership.
+
+Validation performed:
+
+- MCFG Python reference-model tests: 11 PASS.
+- MCFG source-contract and startup/build integration tests: 4 PASS.
+- Build manifest audit recognizes the new `kernel-mcfg.o` source/object pair
+  and both kernel link invocations.
+- Shell syntax and Python compilation: PASS.
+- No NASM assembly, native link, QEMU/OVMF boot, or physical hardware test was
+  possible in this environment; NASM, QEMU, and OVMF remain unavailable.
+- No USB or target SSD was accessed. Paging activation remains disconnected
+  from startup.

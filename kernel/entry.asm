@@ -14,6 +14,7 @@ default rel
 %include "include/fadt_info.inc"
 %include "include/pci_info.inc"
 %include "include/madt_info.inc"
+%include "include/mcfg_info.inc"
 %include "include/aml_info.inc"
 %include "include/memory_info.inc"
 %include "include/page_allocator.inc"
@@ -35,6 +36,7 @@ extern acpi_discover
 extern fadt_parse
 extern pci_enumerate
 extern madt_parse
+extern mcfg_parse
 extern aml_inventory_system_tables
 extern memory_map_inventory
 extern memory_map_plan_usable
@@ -324,6 +326,39 @@ kernel_entry:
     lea rdi, [rel serial_acpi_discovery]
     call arch_serial_write
 .acpi_unavailable:
+
+    ; Inventory checksum-validated PCIe ECAM apertures from the ACPI MCFG.
+    ; This is metadata-only: no aperture is mapped or accessed at this stage.
+    mov rdi, [rel acpi_info_record + ACPI_INFO.mcfg_address]
+    test rdi, rdi
+    jz .mcfg_unavailable
+    lea rsi, [rel mcfg_info_record]
+    call mcfg_parse
+    test eax, eax
+    jnz .mcfg_invalid
+    cmp dword [rel mcfg_info_record + MCFG_INFO.entry_count], 0
+    je .mcfg_empty
+    test dword [rel mcfg_info_record + MCFG_INFO.flags], (1 << MCFG_FLAG_PARTIAL)
+    jnz .mcfg_partial
+    lea rdi, [rel serial_mcfg_discovery]
+    call arch_serial_write
+    jmp .mcfg_done
+.mcfg_partial:
+    lea rdi, [rel serial_mcfg_partial]
+    call arch_serial_write
+    jmp .mcfg_done
+.mcfg_empty:
+    lea rdi, [rel serial_mcfg_empty]
+    call arch_serial_write
+    jmp .mcfg_done
+.mcfg_invalid:
+    lea rdi, [rel serial_mcfg_invalid]
+    call arch_serial_write
+    jmp .mcfg_done
+.mcfg_unavailable:
+    lea rdi, [rel serial_mcfg_unavailable]
+    call arch_serial_write
+.mcfg_done:
 
     ; Parse selected FADT power-management metadata. The FADT was range-checked
     ; during ACPI discovery; its DSDT is independently checked against the same
@@ -702,6 +737,16 @@ serial_cpu_discovery:
     db 'Project Assembly: CPU capability discovery complete', 13, 10, 0
 serial_acpi_discovery:
     db 'Project Assembly: ACPI root tables validated', 13, 10, 0
+serial_mcfg_discovery:
+    db 'Project Assembly: PCIe ECAM allocation inventory complete; windows not mapped', 13, 10, 0
+serial_mcfg_partial:
+    db 'Project Assembly: PCIe ECAM inventory partial; invalid/overlapping or excess windows excluded', 13, 10, 0
+serial_mcfg_empty:
+    db 'Project Assembly: ACPI MCFG table has no valid ECAM windows', 13, 10, 0
+serial_mcfg_invalid:
+    db 'Project Assembly: ACPI MCFG table failed validation', 13, 10, 0
+serial_mcfg_unavailable:
+    db 'Project Assembly: ACPI MCFG table not present', 13, 10, 0
 serial_pci_discovery:
     db 'Project Assembly: PCI configuration scan complete', 13, 10, 0
 serial_madt_discovery:
@@ -815,6 +860,9 @@ pci_info_record:
 align 16
 madt_info_record:
     resb MADT_INFO_size
+align 16
+mcfg_info_record:
+    resb MCFG_INFO_size
 align 16
 aml_system_info_record:
     resb AML_SYSTEM_INFO_size

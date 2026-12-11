@@ -38,3 +38,19 @@ safely, and assign resource ownership before individual drivers are enabled.
   hardware inventory.
 - Validate behavior on systems where legacy mechanism #1 is unavailable or
   restricted before treating the scan as a universal PCI implementation.
+
+
+## PCIe ECAM metadata discovery
+
+ACPI root discovery also retains the checksum-validated MCFG table address.
+The kernel now runs a separate bounded MCFG parser that checks the 44-byte
+fixed envelope, table checksum, allocation-record stride, 1 MiB ECAM base
+alignment, inclusive bus ranges, reserved fields, end-address overflow, and
+both physical-window and same-segment bus-number overlap. It retains up to 32
+valid allocations and reports rejected/truncated entries explicitly.
+
+This is not yet PCIe configuration-space access. The parser does not map ECAM
+physical windows, dereference them, or write PCI configuration registers. A
+future ECAM backend must first establish a verified UC mapping and coordinate
+resource ownership before using these windows. Legacy CF8/CFC enumeration
+remains the only active PCI scan in this milestone.
