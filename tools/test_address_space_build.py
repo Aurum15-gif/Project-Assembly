@@ -838,8 +838,12 @@ assert "Project Assembly: machine-check vector 18 dispatched" in DESCRIPTORS
 assert "double_fault_exception_message_end:" in DESCRIPTORS
 assert "Project Assembly: double-fault vector 8 dispatched" in DESCRIPTORS
 assert "double_fault_test_trigger:" in DESCRIPTORS
-assert "push rax" in DESCRIPTORS
-assert "ud2" in DESCRIPTORS
+trigger_start = DESCRIPTORS.index("double_fault_test_trigger:")
+trigger_end = DESCRIPTORS.index("double_fault_test_trigger_end:", trigger_start)
+trigger_code = DESCRIPTORS[trigger_start:trigger_end]
+assert "mov rsp, 0x0200000000000008" in trigger_code
+assert trigger_code.index("mov rsp, 0x0200000000000008") < trigger_code.index("push rax")
+assert "ud2" in trigger_code
 assert "double_fault_test_trigger_end:" in DESCRIPTORS
 assert "double_fault_test_trigger:" in DESCRIPTORS
 assert "double_fault_test_trigger_end:" in DESCRIPTORS
