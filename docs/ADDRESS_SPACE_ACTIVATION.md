@@ -121,3 +121,15 @@ APs, prevent later firmware/SMM changes, or prove cache-policy consistency on
 other processors. It is not invoked by startup or activation READY and does
 not execute a CR3 switch. Cache/PAT/MTRR, CR, page-table, and TLB state remain
 unchanged.
+
+
+Milestone 152 adds an opt-in `address_space_build_verify_fault_path` audit.
+It composes M148's full descriptor/IST checks and verifies the common exception
+entry, fatal dispatcher, bounded COM1 serial writer, fatal message, diagnostic
+slots, and serial-ready state as candidate-root mappings. Their linker-section
+permissions are checked through the M151 cache-aware transition range walker.
+
+This does not establish general NMI/MCE recovery. The current dispatcher is
+fatal and non-returning; IF=0 does not mask NMI or machine check, and MCG_STATUS
+or machine-check banks are not decoded. The verifier is not called by startup
+or activation READY, and the ordinary QEMU boot does not inject NMI/DF/MCE.
