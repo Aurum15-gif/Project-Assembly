@@ -1474,6 +1474,21 @@ cache_policy_code = "\n".join(line.split(";", 1)[0] for line in CACHE_POLICY.spl
 for forbidden in (r"\bwrmsr\b", r"\bmov\s+cr[0-4]\s*,", r"\binvlpg\b", r"\binvpcid\b"):
     if re.search(forbidden, cache_policy_code, re.IGNORECASE):
         raise AssertionError(f"Cache-policy verifier must be read-only: {forbidden}")
+cache_policy_live_code = CACHE_POLICY.split("cache_policy_verify_live_snapshot:", 1)[1].split("cache_policy_range_is_wb:", 1)[0]
+for token in (
+    "mov ecx, 0x277", "mov ecx, 0xFE", "mov ecx, 0x2FF",
+    "mov ecx, 0x250", "add ecx, 0x268", "add ecx, 0x200",
+    "CACHE_POLICY_INFO.fixed_mtrrs", "CACHE_MTRR_RANGE.base",
+    "CACHE_MTRR_RANGE.end", "CACHE_MTRR_RANGE.memory_type",
+    "CACHE_MTRR_RANGE.flags", "CACHE_POLICY_ERROR_MSR",
+):
+    if token not in cache_policy_live_code:
+        raise AssertionError(f"Live PAT/MTRR freshness verifier is missing: {token}")
+for forbidden in (r"\\bwrmsr\\b", r"\\bmov\\s+cr[0-4]\\s*,", r"\\binvlpg\\b", r"\\binvpcid\\b"):
+    if re.search(forbidden, cache_policy_live_code, re.IGNORECASE):
+        raise AssertionError(f"Live PAT/MTRR freshness verifier must be read-only: {forbidden}")
+if "call cache_policy_range_is_wb" not in (ROOT / "kernel/mm/address_space_build.asm").read_text():
+    raise AssertionError("Transition range walk does not require effective WB cache proof")
 if "test rax, ((1 << 29) | (1 << 30))" not in CACHE_POLICY or "test eax, (1 << 31)" not in CACHE_POLICY:
     raise AssertionError("Cache policy must require CR0.PG and clear CR0.CD/NW")
 if ".wb_pat_wc:\n    ; PAT has its own WC encoding; MTRR_CAP.WC is unrelated to PAT entries.\n    jmp .wb_pat_type_ok" not in CACHE_POLICY:
