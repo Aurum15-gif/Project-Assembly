@@ -48,6 +48,22 @@ This is capture only. It does not inspect descriptor entries or TSS contents,
 validate candidate-root mappings, capture FS/GS MSR bases, refresh CR3/CR4/EFER,
 or participate in startup. It is not sufficient to authorize a switch.
 
+
+## M147 candidate-root range verification
+
+M147 adds the standalone
+`address_space_build_verify_transition_state` routine. Given a sealed build
+and the M146 snapshot, it rewalks the captured RIP, the return-address stack
+slot, and complete GDT/IDT storage extents through the candidate root. It
+requires identity translations, supervisor permissions, W^X policy, 4-KiB
+leaves, WB/PAT0 selector state, and rejects global entries. The candidate root
+must remain distinct from the active root.
+
+This closes only the immediate code/stack/table-storage range check. It does
+not inspect the descriptor bytes, TSS contents or IST stack extents, verify the
+256 IDT gate targets, validate FS/GS MSR bases, or close every external
+pointer. The routine is not called from startup or the activation READY path.
+
 ## Explicit exclusions and unresolved dependencies
 
 - **Inherited firmware page tables:** the candidate root is independent of the
