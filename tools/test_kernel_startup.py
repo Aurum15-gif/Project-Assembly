@@ -241,6 +241,20 @@ class KernelStartupContractTests(unittest.TestCase):
             "bsp_transition_state.es_selector",
             "bsp_transition_state.fs_selector",
             "bsp_transition_state.gs_selector",
+            "mov rax, cr0",
+            "mov rax, cr3",
+            "mov rax, cr4",
+            "bsp_transition_state.cr0",
+            "bsp_transition_state.cr3",
+            "bsp_transition_state.cr4",
+            "mov ecx, 0xc0000080",
+            "bsp_transition_state.efer",
+            "mov ecx, 0xc0000100",
+            "bsp_transition_state.fs_base",
+            "mov ecx, 0xc0000101",
+            "bsp_transition_state.gs_base",
+            "mov ecx, 0xc0000102",
+            "bsp_transition_state.kernel_gs_base",
         ):
             self.assertIn(token, code)
         valid_publish = code.index(
@@ -253,16 +267,34 @@ class KernelStartupContractTests(unittest.TestCase):
             "bsp_transition_state.gdtr_limit",
             "bsp_transition_state.idtr_limit",
             "bsp_transition_state.gs_selector",
+            "bsp_transition_state.cr0",
+            "bsp_transition_state.cr3",
+            "bsp_transition_state.cr4",
+            "bsp_transition_state.efer",
+            "bsp_transition_state.fs_base",
+            "bsp_transition_state.gs_base",
+            "bsp_transition_state.kernel_gs_base",
         ):
             self.assertLess(code.index(field), valid_publish)
         for pattern in (
-            r"\bcli\b", r"\bsti\b", r"\bmov\s+cr3\s*,",
+            r"\bcli\b", r"\bsti\b", r"\bmov\s+cr[034]\s*,",
             r"\binvlpg\b", r"\binvpcid\b", r"\bwrmsr\b",
             r"\blgdt\b", r"\blidt\b", r"\bltr\b",
         ):
             with self.subTest(pattern=pattern):
                 self.assertIsNone(re.search(pattern, code))
-        self.assertIn("%if bsp_transition_state_size != 88", TRANSITION_ABI.lower())
+        self.assertEqual(code.count("rdmsr"), 4)
+        self.assertIn("%if bsp_transition_state_size != 144", TRANSITION_ABI.lower())
+        for offset in (
+            "%if bsp_transition_state.cr0 != 88",
+            "%if bsp_transition_state.cr3 != 96",
+            "%if bsp_transition_state.cr4 != 104",
+            "%if bsp_transition_state.efer != 112",
+            "%if bsp_transition_state.fs_base != 120",
+            "%if bsp_transition_state.gs_base != 128",
+            "%if bsp_transition_state.kernel_gs_base != 136",
+        ):
+            self.assertIn(offset, TRANSITION_ABI.lower())
         self.assertIn("%if bsp_transition_state.gdtr_limit != 32", TRANSITION_ABI.lower())
         self.assertIn("bsp_transition_state.gdtr_base != 34", TRANSITION_ABI.lower())
         self.assertIn("%if bsp_transition_state.idtr_limit != 48", TRANSITION_ABI.lower())
