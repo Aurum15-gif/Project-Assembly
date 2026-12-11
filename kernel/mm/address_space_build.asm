@@ -463,6 +463,16 @@ address_space_build_verify_transition_state:
     jnz .transition_bad_context
     cmp [rax + DIRECT_MAP_INSTALL_CONTEXT.target_paging_info], r13
     jne .transition_bad_context
+    mov r15, [rax + DIRECT_MAP_INSTALL_CONTEXT.cache_policy_info]
+    test r15, r15
+    jz .transition_bad_context
+    test r15, 7
+    jnz .transition_bad_context
+    mov [rsp + 8], r15
+    mov rdi, r15
+    call cache_policy_verify_live_snapshot
+    test eax, eax
+    jnz .transition_failed
     mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.boot_map_context]
     test rax, rax
     jz .transition_bad_context
@@ -488,6 +498,7 @@ address_space_build_verify_transition_state:
     mov rcx, [r12 + BSP_TRANSITION_STATE.rip]
     mov r8d, 1
     mov r9d, ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_EXEC
+    mov r10, r15
     call address_space_transition_verify_range
     test eax, eax
     jnz .transition_failed
@@ -501,6 +512,7 @@ address_space_build_verify_transition_state:
     mov rcx, [rsp]
     mov r8d, 8
     mov r9d, ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX
+    mov r10, r15
     call address_space_transition_verify_range
     test eax, eax
     jnz .transition_failed
@@ -513,6 +525,7 @@ address_space_build_verify_transition_state:
     movzx r8d, word [r12 + BSP_TRANSITION_STATE.gdtr_limit]
     inc r8
     mov r9d, ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX
+    mov r10, r15
     call address_space_transition_verify_range
     test eax, eax
     jnz .transition_failed
@@ -523,6 +536,7 @@ address_space_build_verify_transition_state:
     mov rcx, [r12 + BSP_TRANSITION_STATE.idtr_base]
     mov r8d, 4096
     mov r9d, ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX
+    mov r10, r15
     call address_space_transition_verify_range
     test eax, eax
     jnz .transition_failed
