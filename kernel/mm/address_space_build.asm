@@ -567,7 +567,7 @@ address_space_transition_verify_range:
     jz .transition_range_bad
     test r8, r8
     jz .transition_range_bad
-    test r9d, ~(ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX | ADDRESS_SPACE_TRANSITION_MAP_EXEC | ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY)
+    test r9d, ~(ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX | ADDRESS_SPACE_TRANSITION_MAP_EXEC | ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_ALLOW_LARGE)
     jnz .transition_range_bad
     mov eax, r9d
     and eax, (ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY)
@@ -612,8 +612,25 @@ address_space_transition_verify_range:
     mov rax, [rsp + 8 + PAGING_RESULT.physical_address]
     cmp rax, r13
     jne .transition_range_error
-    cmp qword [rsp + 8 + PAGING_RESULT.page_size], 0x1000
+    mov rax, [rsp + 8 + PAGING_RESULT.page_size]
+    cmp rax, 0x1000
+    je .transition_range_small_leaf
+    test r15d, ADDRESS_SPACE_TRANSITION_MAP_ALLOW_LARGE
+    jz .transition_range_error
+    cmp rax, 0x200000
+    je .transition_range_large_leaf
+    cmp rax, 0x40000000
     jne .transition_range_error
+.transition_range_large_leaf:
+    ; On 2-MiB/1-GiB leaves bit 7 is PS and bit 12 is PAT.
+    test qword [rsp + 8 + PAGING_RESULT.leaf_entry], (1 << 3) | (1 << 4) | (1 << 8) | (1 << 12)
+    jnz .transition_range_error
+    jmp .transition_range_cache_done
+.transition_range_small_leaf:
+    ; On 4-KiB leaves bit 7 is PAT.
+    test qword [rsp + 8 + PAGING_RESULT.leaf_entry], (1 << 3) | (1 << 4) | (1 << 7) | (1 << 8)
+    jnz .transition_range_error
+.transition_range_cache_done:
     mov eax, [rsp + 8 + PAGING_RESULT.effective_flags]
     test eax, PAGING_RESULT_PRESENT
     jz .transition_range_error
@@ -900,7 +917,7 @@ address_space_build_verify_cpu_state:
     mov rsi, [r13 + PAGING_SPACE_CONTEXT.table_resolver]
     mov rdx, [r13 + PAGING_SPACE_CONTEXT.resolver_cookie]
     mov r8d, 1
-    mov r9d, ADDRESS_SPACE_TRANSITION_MAP_NX
+    mov r9d, ADDRESS_SPACE_TRANSITION_MAP_NX | ADDRESS_SPACE_TRANSITION_MAP_ALLOW_LARGE
     call address_space_transition_verify_range
     test eax, eax
     jnz .cpu_state_mapping_error
