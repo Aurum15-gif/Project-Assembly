@@ -316,8 +316,10 @@ M157 adds a dedicated `double_fault_test_trigger` routine and includes its
 supervisor RO/X extent in `address_space_build_verify_fault_path`. A separate
 QEMU boot reaches READY, then the test harness attaches through a private QMP/GDB
 Unix sockets, resolves the relocated trigger address from the paused guest RIP
-and kernel.map, and installs a non-canonical RSP plus the trigger RIP. The
-trigger's PUSH causes #SS; failure to deliver #SS on the same invalid stack
+and kernel.map, and arms a one-shot NMI return before redirecting RIP to the trigger (the
+interrupted RSP remains valid). A QMP-injected NMI wakes the halted BSP; the
+armed handler clears its flag and returns. The trigger then installs a
+non-canonical RSP; its PUSH causes #SS, and failure to deliver #SS on that stack
 causes a real #DF. Passing requires the vector-8 marker, common fatal marker,
 and live QEMU HLT loop, thereby exercising the vector-8 gate and IST1 path.
 
