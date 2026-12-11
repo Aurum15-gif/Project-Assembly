@@ -64,6 +64,38 @@ def missing_boot_progress(output: str) -> tuple[str, ...]:
     return tuple(missing)
 
 
+
+
+EXCEPTION_BOOT_PROGRESS_ALTERNATES = {
+    # The inactive identity-map plan is optional for the current kernel idle
+    # loop. Resource-limited firmware maps may reject planning while ordinary
+    # startup still reaches READY; fault-delivery tests can validate that
+    # documented outcome without weakening the normal boot gate.
+    "Project Assembly: kernel/boot/ACPI/framebuffer identity-map plan complete; not installed": (
+        "Project Assembly: boot-continuity identity-map plan unavailable",
+    ),
+}
+
+
+def missing_exception_boot_progress(output: str) -> tuple[str, ...]:
+    """Validate ordered startup for fault tests, accepting the documented optional-plan outcome."""
+    cursor = 0
+    missing = []
+    for marker in BOOT_PROGRESS_MARKERS:
+        accepted = (marker, *EXCEPTION_BOOT_PROGRESS_ALTERNATES.get(marker, ()))
+        matches = [
+            (position, actual)
+            for actual in accepted
+            if (position := output.find(actual, cursor)) >= 0
+        ]
+        if not matches:
+            missing.append(marker)
+            continue
+        position, actual = min(matches, key=lambda item: item[0])
+        cursor = position + len(actual)
+    return tuple(missing)
+
+
 def classify_serial_output(output: str) -> str:
     """Return READY, INCOMPLETE, FATAL, or WAIT from explicit kernel markers."""
     if any(marker in output for marker in FATAL_MARKERS):
