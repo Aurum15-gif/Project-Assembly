@@ -113,7 +113,8 @@ acknowledgements. A malformed mailbox, ownership/root mismatch, or invalidation
 failure poisons the coordinator. Pending or poisoned state blocks further
 mapping publication, root-inventory mutation, allocator claim, and page release.
 There is deliberately no automatic timeout recovery that assumes a CPU has
-stopped executing.
+stopped executing. The read-only APIC discovery routine added in Milestone 74
+does not deliver an IPI or consume this transport contract.
 
 ## Current integration boundary
 
@@ -121,9 +122,11 @@ The APIs and invariants are implemented and linked into both kernel outputs,
 but current mapping/unmapping operations still target inactive roots and do
 not call `paging_smp_tlb_shootdown`. There is no CR3 activation path and only
 the BSP is online, so no live multi-CPU shootdown can occur in this build.
-The callback and handler are source-level interfaces awaiting an architecture
-APIC/IDT implementation. The BSP-only initialization state must not be
-mistaken for AP startup or validated SMP execution.
+Milestone 74 validates the currently enabled BSP APIC mode read-only and
+prepares INIT/SIPI command fields, but there is still no APIC MMIO mapping,
+ICR/MSR write, AP trampoline, AP-start delivery, IDT vector handler, or
+installed sender callback. The BSP-only initialization state must not be
+mistaken for AP startup or validated SMP execution. See `docs/APIC_DISCOVERY.md`.
 
 Startup calls `paging_smp_init` only after the inherited page-table root has
 passed the complete alias/ownership scan and before the empty MMIO registry is

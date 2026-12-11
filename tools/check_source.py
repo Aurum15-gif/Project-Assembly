@@ -15,6 +15,8 @@ ACPI_INFO = (ROOT / "include/acpi_info.inc").read_text()
 FADT_INFO = (ROOT / "include/fadt_info.inc").read_text()
 PCI_INFO = (ROOT / "include/pci_info.inc").read_text()
 MADT_INFO = (ROOT / "include/madt_info.inc").read_text()
+APIC_INFO = (ROOT / "include/apic_info.inc").read_text()
+APIC = (ROOT / "kernel/cpu/apic.asm").read_text()
 ACPI = (ROOT / "kernel/firmware/acpi.asm").read_text()
 FADT = (ROOT / "kernel/firmware/fadt.asm").read_text()
 MEMORY_MAP = (ROOT / "kernel/firmware/memory_map.asm").read_text()
@@ -1892,3 +1894,45 @@ if "call paging_smp_handle_tlb_ipi" in KERNEL:
 if "call paging_smp_tlb_shootdown" in KERNEL:
     raise AssertionError("TLB shootdown must remain opt-in until AP bring-up is implemented")
 print("SMP paging: owner-aware mutation lock, MADT CPU inventory, and generation/ACK barriers are present; AP startup, IPI delivery, and CR3 switching remain opt-in.")
+
+
+# BSP APIC discovery and AP-start command planning are deliberately read-only.
+if "kernel/cpu/apic.asm" not in BUILD or "kernel-apic.o" not in BUILD:
+    raise AssertionError("BSP APIC discovery module is not assembled and linked")
+if BUILD.count('"$BUILD/obj/kernel-apic.o"') != 3:
+    raise AssertionError("BSP APIC discovery module must be linked into both kernel outputs")
+for token in (
+    "GLOBAL apic_probe_bsp",
+    "GLOBAL apic_prepare_startup_sequence",
+    "mov ecx, APIC_MSR_BASE",
+    "rdmsr",
+    "APIC_BASE_ALLOWED_MASK",
+    "APIC_INFO_FLAG_TOPOLOGY_COMPLETE",
+    "APIC_STATUS_DUPLICATE",
+    "APIC_STATUS_BASE_MISMATCH",
+    "APIC_ICR_INIT_ASSERT",
+    "APIC_ICR_INIT_DEASSERT",
+    "APIC_ICR_STARTUP_BASE",
+):
+    if token not in APIC:
+        raise AssertionError(f"BSP APIC discovery is missing {token}")
+if re.search(r"(?im)^\s*wrmsr\b|^\s*invlpg\b|^\s*mov\s+cr[034]\b|^\s*out\b", APIC):
+    raise AssertionError("BSP APIC discovery must not program hardware or change paging")
+if "APIC_INFO_size != 48" not in APIC_INFO or "APIC_IPI_SEQUENCE_size != 24" not in APIC_INFO:
+    raise AssertionError("BSP APIC discovery ABI sizes changed without review")
+if "tools/test_apic_discovery.py" not in MAKEFILE:
+    raise AssertionError("BSP APIC reference/source-contract tests are not scheduled")
+for earlier, later in (
+    ("call memory_map_plan_usable", "call acpi_discover"),
+    ("call acpi_discover", "call madt_parse"),
+    ("call madt_parse", "call paging_smp_init"),
+    ("call paging_smp_init", "call apic_probe_bsp"),
+    ("call apic_probe_bsp", "call mmio_registry_init"),
+):
+    if earlier not in KERNEL or later not in KERNEL or KERNEL.index(earlier) >= KERNEL.index(later):
+        raise AssertionError(f"BSP APIC startup ordering is invalid: {earlier} must precede {later}")
+if KERNEL.count("call acpi_discover") != 1 or KERNEL.count("call madt_parse") != 1:
+    raise AssertionError("ACPI root and MADT discovery must each execute exactly once")
+if "call apic_prepare_startup_sequence" in KERNEL or "call paging_smp_install_ipi_sender" in KERNEL:
+    raise AssertionError("AP startup planning/transport must remain disconnected from startup")
+print("BSP APIC: read-only IA32_APIC_BASE/x2APIC identity verified against MADT; INIT/SIPI templates only, with AP startup and IPI delivery disabled.")

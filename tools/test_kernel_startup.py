@@ -55,6 +55,29 @@ class KernelStartupContractTests(unittest.TestCase):
             with self.subTest(pattern=pattern):
                 self.assertIsNone(re.search(pattern, code, flags=re.IGNORECASE))
 
+    def test_acpi_and_madt_are_ready_before_smp_initialization(self) -> None:
+        entry = SOURCE.split("kernel_entry:", 1)[1]
+        self.assertLess(entry.index("call memory_map_plan_usable"), entry.index("call acpi_discover"))
+        self.assertLess(entry.index("call acpi_discover"), entry.index("call madt_parse"))
+        self.assertLess(entry.index("call madt_parse"), entry.index("call paging_smp_init"))
+        self.assertEqual(entry.count("call acpi_discover"), 1)
+        self.assertEqual(entry.count("call madt_parse"), 1)
+
+    def test_bsp_apic_preflight_is_nonfatal_and_follows_smp_init(self) -> None:
+        entry = SOURCE.split("kernel_entry:", 1)[1]
+        self.assertLess(entry.index("call paging_smp_init"), entry.index("call apic_probe_bsp"))
+        self.assertIn(".apic_probe_unavailable:", entry)
+        self.assertLess(entry.index("call apic_probe_bsp"), entry.index("call mmio_registry_init"))
+        self.assertIn("AP startup remains offline", entry)
+
+    def test_startup_does_not_send_ipis_or_start_application_processors(self) -> None:
+        code = "\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
+        for pattern in (r"\bwrmsr\b", r"\bmov\s+cr3\s*,", r"\binvlpg\b", r"\binvpcid\b"):
+            with self.subTest(pattern=pattern):
+                self.assertIsNone(re.search(pattern, code, flags=re.IGNORECASE))
+        self.assertNotIn("call paging_smp_install_ipi_sender", code)
+        self.assertNotIn("call apic_prepare_startup_sequence", code)
+
     def test_idle_and_fatal_paths_are_interrupt_safe_halt_loops(self) -> None:
         idle = SOURCE.split("kernel_idle:", 1)[1].split("kernel_halt:", 1)[0]
         halt = SOURCE.split("kernel_halt:", 1)[1].split("; draw_text input:", 1)[0]

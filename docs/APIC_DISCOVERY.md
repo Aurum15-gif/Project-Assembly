@@ -1,0 +1,113 @@
+# BSP Local APIC discovery and AP-start planning (Milestone 74)
+
+## Scope
+
+Milestone 74 adds a read-only BSP Local APIC preflight and a pure INIT/SIPI
+command-template builder. It does not initialize or enable an APIC, map or read
+Local APIC registers, configure the I/O APIC, install an APIC interrupt handler,
+send an IPI, or start an application processor.
+
+The ACPI/MADT startup order was corrected in this milestone. The validated
+usable-memory plan and direct-map cache-policy checks now complete before
+`acpi_discover` and `madt_parse`; both run before `paging_smp_init`. This is
+required because `paging_smp_init` consumes the MADT processor inventory. The
+previous startup order called the SMP initializer while the BSS MADT record
+was still empty. Startup now performs these operations exactly once and then
+runs the BSP APIC preflight after the BSP-only SMP coordinator is ready.
+
+## `APIC_INFO` ABI
+
+`include/apic_info.inc` defines a 48-byte record:
+
+| Offset | Size | Field |
+|---:|---:|---|
+| 0 | 4 | Valid/enabled/BSP/x2APIC/topology-complete flags |
+| 4 | 4 | APIC mode (`XAPIC=1`, `X2APIC=2`) |
+| 8 | 8 | IA32_APIC_BASE physical base, checked against MADT and MAXPHYADDR |
+| 16 | 4 | BSP APIC ID |
+| 20 | 4 | MADT processor-record count (recognized type 0 and type 9 records) |
+| 24 | 4 | AP candidates (eligible processors other than the BSP) |
+| 28 | 4 | Enabled or online-capable processor count |
+| 32 | 8 | Pointer to the validated `MADT_INFO` snapshot |
+| 40 | 8 | Reserved, must remain zero |
+
+`apic_probe_bsp(RDI=CPU_INFO*, RSI=MADT_INFO*, RDX=APIC_INFO*)` validates
+pointer alignment, non-wrapping/disjoint records, CPU APIC/MSR features,
+physical-address width, MADT validity/truncation/capacity, MADT processor
+record types and flags, and unique eligible APIC IDs. It reads
+`IA32_APIC_BASE` (MSR `0x1B`) and verifies that the APIC global-enable and BSP
+bits are already set. Its physical base must match the MADT Local APIC address
+and fit `MAXPHYADDR`.
+
+In xAPIC mode, the BSP ID is taken from CPUID leaf 1 and all eligible MADT IDs
+must fit the 8-bit destination field. In x2APIC mode, CPUID x2APIC support is
+required and the full BSP ID is read from `IA32_X2APIC_APICID` (MSR `0x802`).
+The MADT must contain the BSP exactly once and mark it enabled. The result is
+published only after all cross-checks pass.
+
+The routine uses `RDMSR` only. It does not issue `WRMSR`, map or dereference
+the APIC MMIO window, read APIC version/ID registers, write the ICR, or modify
+CR0/CR3/CR4/EFER.
+
+## `APIC_IPI_SEQUENCE` ABI
+
+`apic_prepare_startup_sequence(RDI=APIC_INFO*, RSI=destination APIC ID,
+RDX=APIC_IPI_SEQUENCE*)` independently revalidates the MADT pointer/range,
+record count, reserved fields, processor record types/flags, eligible-ID
+uniqueness, exactly one enabled BSP, target uniqueness, and candidate count.
+It refuses to target the BSP, an unknown processor, or a processor marked
+only online-capable but not currently enabled. Such online-capable-only entries
+remain inventoried but require a separate ACPI processor-hotplug enable path
+before AP startup. The helper enforces the 8-bit xAPIC destination limit and
+preserves the complete 32-bit x2APIC destination.
+
+The 24-byte output is a command template only:
+
+| Field | Value | Meaning |
+|---|---:|---|
+| `init_assert_low` | `0x0000C500` | INIT, level-triggered assert |
+| `init_deassert_low` | `0x00008500` | INIT, level-triggered deassert |
+| `startup_low_base` | `0x00000600` | SIPI delivery-mode bits; vector remains zero |
+
+For xAPIC, `destination_high` contains the destination ID in bits 31:24. For
+x2APIC, it contains the complete destination ID. The SIPI vector remains zero
+because no validated below-1-MiB AP trampoline has been allocated yet. No code
+currently consumes this template or writes it to an ICR register.
+
+## Startup behavior
+
+Startup now performs, in order:
+
+1. UEFI memory inventory, usable-range planning, direct-map cache-policy proof.
+2. ACPI root discovery and bounded MADT parsing.
+3. Inherited page-table root initialization and full alias/ownership scan.
+4. BSP-only `paging_smp_init` from the validated MADT.
+5. Nonfatal `apic_probe_bsp` read-only validation.
+6. Empty MMIO registry initialization, only if the earlier root/SMP gates pass.
+
+An APIC probe failure is reported but does not attempt to repair or reconfigure
+firmware APIC mode. The APs remain PRESENT/OFFLINE in the SMP inventory.
+
+## Deliberate limits and next gates
+
+This milestone does not provide:
+
+- Local APIC MMIO mapping/ownership, xAPIC register access, or x2APIC writes;
+- Local APIC timer setup, EOI, ICR writes, INIT/SIPI delivery, or startup retry;
+- an AP trampoline, low-memory code/data reservation, or AP startup stack;
+- per-AP GDT/TSS/IST/IDT setup or the TLB shootdown IPI vector handler;
+- AP admission to the online CPU inventory, scheduler execution, or CR3 switching.
+
+Those operations require a separately validated AP trampoline, explicit LAPIC
+resource authorization and mapping, IDT/handler registration, INIT/SIPI
+transport with bounded timeout and recovery behavior, and per-CPU initialization.
+The current system remains BSP-only. The IPI sender is not installed and the
+TLB shootdown handler is not connected.
+
+## Validation boundary
+
+`tools/test_apic_discovery.py` provides a Python reference model and source
+contracts. `tools/test_kernel_startup.py` checks startup ordering and confirms
+that APIC probing is nonfatal and no IPI/AP-start path is called. These tests
+do not execute NASM or hardware registers. NASM assembly/link and QEMU/OVMF
+boot remain required before this code can be trusted on hardware.

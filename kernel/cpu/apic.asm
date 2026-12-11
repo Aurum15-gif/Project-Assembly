@@ -1,0 +1,495 @@
+; Project Assembly - read-only Local APIC mode discovery and AP startup planning.
+;
+; This module intentionally does not enable/disable APIC mode, map LAPIC MMIO,
+; write ICR, configure the IDT, or start an AP. It validates the BSP's current
+; IA32_APIC_BASE state against CPUID and the checksum-validated MADT and builds
+; a command template for a later, separately validated AP-start transport.
+
+BITS 64
+DEFAULT REL
+
+%include "include/cpu_info.inc"
+%include "include/madt_info.inc"
+%include "include/apic_info.inc"
+
+SECTION .text
+GLOBAL apic_probe_bsp
+GLOBAL apic_prepare_startup_sequence
+
+; RDI=CPU_INFO*, RSI=MADT_INFO*, RDX=APIC_INFO*.
+; EAX=APIC_STATUS_*.
+apic_probe_bsp:
+    test rdi, rdi
+    jz .probe_invalid_nostack
+    test rsi, rsi
+    jz .probe_invalid_nostack
+    test rdx, rdx
+    jz .probe_invalid_nostack
+    test rdi, 7
+    jnz .probe_invalid_nostack
+    test rsi, 7
+    jnz .probe_invalid_nostack
+    test rdx, 7
+    jnz .probe_invalid_nostack
+
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 8                      ; retain the validated physical APIC base
+    mov r12, rdi                    ; CPU_INFO
+    mov r13, rsi                    ; MADT_INFO
+    mov r14, rdx                    ; APIC_INFO output
+
+    ; All three fixed records must be non-wrapping and pairwise disjoint.
+    mov rax, r12
+    add rax, CPU_INFO_size
+    jc .probe_invalid
+    mov r15, rax                    ; CPU end
+    mov rax, r13
+    add rax, MADT_INFO_size
+    jc .probe_invalid
+    mov rbp, rax                    ; MADT end
+    mov rax, r14
+    add rax, APIC_INFO_size
+    jc .probe_invalid
+    cmp r12, rbp
+    jae .probe_cpu_madt_disjoint
+    cmp r13, r15
+    jb .probe_invalid
+.probe_cpu_madt_disjoint:
+    cmp r12, rax
+    jae .probe_cpu_out_disjoint
+    cmp r14, r15
+    jb .probe_invalid
+.probe_cpu_out_disjoint:
+    cmp r13, rax
+    jae .probe_records_disjoint
+    cmp r14, rbp
+    jb .probe_invalid
+.probe_records_disjoint:
+
+    ; Output is deterministic only after caller-storage validation.
+    mov rdi, r14
+    xor eax, eax
+    mov ecx, APIC_INFO_size / 8
+    cld
+    rep stosq
+
+    ; CPUID must advertise both Local APIC and RDMSR support.
+    mov rax, [r12 + CPU_INFO.features]
+    bt rax, CPU_FEAT_APIC
+    jnc .probe_unsupported
+    bt rax, CPU_FEAT_MSR
+    jnc .probe_unsupported
+    movzx ecx, byte [r12 + CPU_INFO.physical_address_bits]
+    cmp ecx, 36
+    jb .probe_invalid
+    cmp ecx, 52
+    ja .probe_invalid
+    cmp word [r12 + CPU_INFO.reserved], 0
+    jne .probe_invalid
+
+    ; The complete MADT must be valid, non-truncated, and structurally bounded.
+    mov eax, [r13 + MADT_INFO.flags]
+    test eax, (1 << MADT_FLAG_VALID)
+    jz .probe_state
+    test eax, (1 << MADT_FLAG_TRUNCATED)
+    jnz .probe_capacity
+    cmp dword [r13 + MADT_INFO.reserved], 0
+    jne .probe_invalid
+    mov ebx, [r13 + MADT_INFO.processor_count]
+    test ebx, ebx
+    jz .probe_state
+    cmp ebx, MADT_MAX_PROCESSORS
+    ja .probe_capacity
+    mov rax, [r13 + MADT_INFO.local_apic_address]
+    test rax, 0xFFF
+    jnz .probe_invalid
+    test rax, rax
+    jz .probe_invalid
+
+    ; Read the processor's current APIC mode. No WRMSR is issued here.
+    mov ecx, APIC_MSR_BASE
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    mov rbx, rax                    ; IA32_APIC_BASE snapshot
+    mov rcx, APIC_BASE_ALLOWED_MASK
+    not rcx
+    and rax, rcx
+    test rax, rax
+    jnz .probe_invalid              ; reject reserved MSR bits
+    bt rbx, 11                      ; APIC global enable
+    jnc .probe_state
+    bt rbx, 8                       ; executing processor must be the BSP
+    jnc .probe_state
+    mov r8, rbx
+    mov rax, APIC_BASE_PHYSICAL_MASK
+    and r8, rax
+    mov [rsp], r8                  ; preserve base across CPUID/RDMSR and topology scan
+    cmp r8, [r13 + MADT_INFO.local_apic_address]
+    jne .probe_base_mismatch
+    movzx ecx, byte [r12 + CPU_INFO.physical_address_bits]
+    mov eax, 1
+    shl rax, cl
+    sub rax, 4096
+    cmp r8, rax
+    ja .probe_invalid
+
+    ; Determine the currently enabled APIC mode and read the full BSP ID.
+    bt rbx, 10
+    jc .probe_x2apic
+    mov eax, 1
+    xor ecx, ecx
+    cpuid
+    mov r9d, ebx
+    shr r9d, 24                   ; xAPIC mode uses the legacy 8-bit ID
+    mov r10d, APIC_MODE_XAPIC
+    jmp .probe_validate_topology
+.probe_x2apic:
+    mov rax, [r12 + CPU_INFO.features]
+    bt rax, CPU_FEAT_X2APIC
+    jnc .probe_unsupported
+    mov ecx, APIC_MSR_X2APIC_ID
+    rdmsr
+    test edx, edx
+    jnz .probe_invalid
+    mov r9d, eax
+    mov r10d, APIC_MODE_X2APIC
+
+.probe_validate_topology:
+    ; The BSP APIC ID must appear exactly once among enabled/online-capable
+    ; MADT processor records. Duplicate IDs or reserved flags fail closed.
+    xor r11d, r11d                 ; included processor count
+    xor ebp, ebp                   ; AP candidate count
+    xor r15d, r15d                 ; processor index
+    xor r8d, r8d                   ; BSP match count
+.probe_processor_loop:
+    cmp r15d, [r13 + MADT_INFO.processor_count]
+    jae .probe_processor_done
+    mov rax, r15
+    shl rax, 4
+    lea rdx, [r13 + MADT_INFO_PROCESSORS_OFFSET + rax]
+    mov ecx, [rdx + 8]             ; enabled / online-capable flags
+    test ecx, ~3
+    jnz .probe_invalid
+    mov eax, [rdx + 12]            ; source record type
+    cmp eax, 0
+    je .probe_processor_type_ok
+    cmp eax, 9
+    jne .probe_invalid
+.probe_processor_type_ok:
+    test ecx, 3
+    jz .probe_processor_next
+    mov edi, [rdx + 4]             ; candidate APIC ID
+    cmp r10d, APIC_MODE_XAPIC
+    jne .probe_id_width_ok
+    cmp edi, 0xFF
+    ja .probe_unsupported         ; xAPIC destinations are only 8-bit
+.probe_id_width_ok:
+    ; Check uniqueness among all prior eligible processor records.
+    xor ecx, ecx
+.probe_duplicate_loop:
+    cmp ecx, r15d
+    jae .probe_unique
+    mov rax, rcx
+    shl rax, 4
+    lea rsi, [r13 + MADT_INFO_PROCESSORS_OFFSET + rax]
+    mov eax, [rsi + 8]
+    test eax, 3
+    jz .probe_duplicate_next
+    cmp [rsi + 4], edi
+    je .probe_duplicate
+.probe_duplicate_next:
+    inc ecx
+    jmp .probe_duplicate_loop
+.probe_unique:
+    inc r11d
+    cmp edi, r9d
+    jne .probe_not_bsp
+    test dword [rdx + 8], 1        ; BSP must be MADT enabled, not only online-capable
+    jz .probe_id_mismatch
+    inc r8d
+    jmp .probe_processor_next
+.probe_not_bsp:
+    inc ebp
+.probe_processor_next:
+    inc r15d
+    jmp .probe_processor_loop
+.probe_processor_done:
+    cmp r8d, 1
+    jne .probe_id_mismatch
+    cmp r11d, 0
+    je .probe_state
+
+    ; Publish the complete, read-only snapshot only after every cross-check.
+    mov dword [r14 + APIC_INFO.flags], (APIC_INFO_FLAG_VALID | APIC_INFO_FLAG_ENABLED | APIC_INFO_FLAG_BSP | APIC_INFO_FLAG_TOPOLOGY_COMPLETE)
+    cmp r10d, APIC_MODE_X2APIC
+    jne .probe_publish_mode
+    or dword [r14 + APIC_INFO.flags], APIC_INFO_FLAG_X2APIC
+.probe_publish_mode:
+    mov [r14 + APIC_INFO.mode], r10d
+    mov rax, [rsp]
+    mov [r14 + APIC_INFO.local_apic_base], rax
+    mov [r14 + APIC_INFO.bsp_apic_id], r9d
+    mov eax, [r13 + MADT_INFO.processor_count]
+    mov [r14 + APIC_INFO.processor_count], eax
+    mov [r14 + APIC_INFO.ap_candidate_count], ebp
+    mov [r14 + APIC_INFO.eligible_processor_count], r11d
+    mov [r14 + APIC_INFO.madt_info], r13
+    xor eax, eax
+    jmp .probe_done
+
+.probe_duplicate:
+    mov eax, APIC_STATUS_DUPLICATE
+    jmp .probe_done
+.probe_base_mismatch:
+    mov eax, APIC_STATUS_BASE_MISMATCH
+    jmp .probe_done
+.probe_id_mismatch:
+    mov eax, APIC_STATUS_ID_MISMATCH
+    jmp .probe_done
+.probe_capacity:
+    mov eax, APIC_STATUS_CAPACITY
+    jmp .probe_done
+.probe_unsupported:
+    mov eax, APIC_STATUS_UNSUPPORTED
+    jmp .probe_done
+.probe_state:
+    mov eax, APIC_STATUS_STATE
+    jmp .probe_done
+.probe_invalid:
+    mov eax, APIC_STATUS_INVALID
+.probe_done:
+    add rsp, 8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.probe_invalid_nostack:
+    mov eax, APIC_STATUS_INVALID
+    ret
+
+; RDI=APIC_INFO*, RSI=destination APIC ID, RDX=APIC_IPI_SEQUENCE*.
+; Returns APIC_STATUS_*. The SIPI vector is deliberately left zero; a future
+; trampoline allocator must provide a validated below-1-MiB 4-KiB page first.
+apic_prepare_startup_sequence:
+    test rdi, rdi
+    jz .sequence_invalid_nostack
+    test rdx, rdx
+    jz .sequence_invalid_nostack
+    test rdi, 7
+    jnz .sequence_invalid_nostack
+    test rdx, 7
+    jnz .sequence_invalid_nostack
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13d, esi
+    mov r14, rdx
+
+    ; Validate output and APIC_INFO storage before writing any output bytes.
+    mov rax, r12
+    add rax, APIC_INFO_size
+    jc .sequence_invalid
+    mov rbx, rax                    ; APIC_INFO end
+    mov rax, r14
+    add rax, APIC_IPI_SEQUENCE_size
+    jc .sequence_invalid
+    mov r15, rax                    ; output end
+    cmp r12, r15
+    jae .sequence_apic_output_disjoint
+    cmp r14, rbx
+    jb .sequence_invalid
+.sequence_apic_output_disjoint:
+
+    cmp qword [r12 + APIC_INFO.reserved1], 0
+    jne .sequence_invalid
+    mov rax, [r12 + APIC_INFO.local_apic_base]
+    test rax, rax
+    jz .sequence_state
+    test rax, 0xFFF
+    jnz .sequence_state
+    mov eax, [r12 + APIC_INFO.flags]
+    test eax, ~APIC_INFO_FLAG_MASK
+    jnz .sequence_state
+    and eax, APIC_INFO_FLAG_MASK
+    cmp eax, (APIC_INFO_FLAG_VALID | APIC_INFO_FLAG_ENABLED | APIC_INFO_FLAG_BSP | APIC_INFO_FLAG_TOPOLOGY_COMPLETE)
+    je .sequence_mode_check
+    cmp eax, (APIC_INFO_FLAG_VALID | APIC_INFO_FLAG_ENABLED | APIC_INFO_FLAG_BSP | APIC_INFO_FLAG_TOPOLOGY_COMPLETE | APIC_INFO_FLAG_X2APIC)
+    jne .sequence_state
+.sequence_mode_check:
+    mov eax, [r12 + APIC_INFO.mode]
+    cmp eax, APIC_MODE_XAPIC
+    je .sequence_xapic
+    cmp eax, APIC_MODE_X2APIC
+    jne .sequence_invalid
+    test dword [r12 + APIC_INFO.flags], APIC_INFO_FLAG_X2APIC
+    jz .sequence_state
+    mov r15d, r13d                 ; x2APIC ICR high dword is the full destination ID
+    jmp .sequence_target
+.sequence_xapic:
+    test dword [r12 + APIC_INFO.flags], APIC_INFO_FLAG_X2APIC
+    jnz .sequence_state
+    cmp r13d, 0xFF
+    ja .sequence_unsupported
+    mov r15d, r13d
+    shl r15d, 24                  ; xAPIC ICR-high destination field
+.sequence_target:
+    cmp r13d, [r12 + APIC_INFO.bsp_apic_id]
+    je .sequence_invalid          ; never target the BSP with AP startup commands
+    mov rbx, [r12 + APIC_INFO.madt_info]
+    test rbx, rbx
+    jz .sequence_state
+    test rbx, 7
+    jnz .sequence_state
+    mov rax, rbx
+    add rax, MADT_INFO_size
+    jc .sequence_state
+    cmp rbx, r14
+    jae .sequence_madt_output_disjoint
+    cmp r14, rax
+    jb .sequence_state
+.sequence_madt_output_disjoint:
+    cmp rbx, r12
+    jae .sequence_records_disjoint
+    cmp r12, rax
+    jb .sequence_state
+.sequence_records_disjoint:
+    mov eax, [rbx + MADT_INFO.flags]
+    test eax, (1 << MADT_FLAG_VALID)
+    jz .sequence_state
+    test eax, (1 << MADT_FLAG_TRUNCATED)
+    jnz .sequence_state
+    cmp dword [rbx + MADT_INFO.reserved], 0
+    jne .sequence_state
+    mov ecx, [rbx + MADT_INFO.processor_count]
+    test ecx, ecx
+    jz .sequence_state
+    cmp ecx, MADT_MAX_PROCESSORS
+    ja .sequence_state
+    cmp ecx, [r12 + APIC_INFO.processor_count]
+    jne .sequence_state
+    xor r10d, r10d                  ; eligible topology count revalidation
+    mov rax, [rbx + MADT_INFO.local_apic_address]
+    cmp rax, [r12 + APIC_INFO.local_apic_base]
+    jne .sequence_state
+    xor r8d, r8d                   ; target matches
+    xor r11d, r11d                 ; BSP matches
+    xor r9d, r9d                   ; processor index
+.sequence_find_loop:
+    cmp r9d, ecx
+    jae .sequence_find_done
+    mov rax, r9
+    shl rax, 4
+    lea rdx, [rbx + MADT_INFO_PROCESSORS_OFFSET + rax]
+    mov eax, [rdx + 8]
+    test eax, ~3
+    jnz .sequence_state
+    mov eax, [rdx + 12]
+    cmp eax, 0
+    je .sequence_record_type_ok
+    cmp eax, 9
+    jne .sequence_state
+.sequence_record_type_ok:
+    mov eax, [rdx + 8]
+    test eax, 3
+    jz .sequence_find_next
+    inc r10d
+    mov edi, [rdx + 4]
+    ; Revalidate uniqueness across all eligible records, not just the target.
+    xor esi, esi
+.sequence_duplicate_loop:
+    cmp esi, r9d
+    jae .sequence_unique
+    mov rax, rsi
+    shl rax, 4
+    lea rax, [rbx + MADT_INFO_PROCESSORS_OFFSET + rax]
+    mov eax, [rax + 8]
+    test eax, 3
+    jz .sequence_duplicate_next
+    mov rax, rsi
+    shl rax, 4
+    lea rax, [rbx + MADT_INFO_PROCESSORS_OFFSET + rax]
+    cmp [rax + 4], edi
+    je .sequence_duplicate
+.sequence_duplicate_next:
+    inc esi
+    jmp .sequence_duplicate_loop
+.sequence_unique:
+    cmp dword [r12 + APIC_INFO.mode], APIC_MODE_XAPIC
+    jne .sequence_id_width_ok
+    cmp edi, 0xFF
+    ja .sequence_unsupported
+.sequence_id_width_ok:
+    cmp edi, [r12 + APIC_INFO.bsp_apic_id]
+    jne .sequence_not_bsp
+    test dword [rdx + 8], 1
+    jz .sequence_id_mismatch
+    inc r11d
+.sequence_not_bsp:
+    cmp edi, r13d
+    jne .sequence_find_next
+    test dword [rdx + 8], 1        ; only MADT-enabled CPUs receive INIT/SIPI plans
+    jz .sequence_invalid
+    inc r8d
+.sequence_find_next:
+    inc r9d
+    jmp .sequence_find_loop
+.sequence_find_done:
+    cmp r8d, 1
+    jne .sequence_invalid
+    cmp r11d, 1
+    jne .sequence_id_mismatch
+    cmp r10d, [r12 + APIC_INFO.eligible_processor_count]
+    jne .sequence_state
+    cmp r10d, 1
+    jb .sequence_state
+    dec r10d
+    cmp r10d, [r12 + APIC_INFO.ap_candidate_count]
+    jne .sequence_state
+
+    ; Publish one validated command template. SIPI vector bits remain zero until
+    ; a future allocator proves a trampoline is resident below physical 1 MiB.
+    mov eax, [r12 + APIC_INFO.mode]
+    mov [r14 + APIC_IPI_SEQUENCE.mode], eax
+    mov [r14 + APIC_IPI_SEQUENCE.destination_id], r13d
+    mov [r14 + APIC_IPI_SEQUENCE.destination_high], r15d
+    mov dword [r14 + APIC_IPI_SEQUENCE.init_assert_low], APIC_ICR_INIT_ASSERT
+    mov dword [r14 + APIC_IPI_SEQUENCE.init_deassert_low], APIC_ICR_INIT_DEASSERT
+    mov dword [r14 + APIC_IPI_SEQUENCE.startup_low_base], APIC_ICR_STARTUP_BASE
+    xor eax, eax
+    jmp .sequence_done
+.sequence_duplicate:
+    mov eax, APIC_STATUS_DUPLICATE
+    jmp .sequence_done
+.sequence_id_mismatch:
+    mov eax, APIC_STATUS_ID_MISMATCH
+    jmp .sequence_done
+.sequence_unsupported:
+    mov eax, APIC_STATUS_UNSUPPORTED
+    jmp .sequence_done
+.sequence_state:
+    mov eax, APIC_STATUS_STATE
+    jmp .sequence_done
+.sequence_invalid:
+    mov eax, APIC_STATUS_INVALID
+.sequence_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.sequence_invalid_nostack:
+    mov eax, APIC_STATUS_INVALID
+    ret

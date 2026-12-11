@@ -54,9 +54,12 @@ A type 4 processor UID of `0xFF` (all processors) is normalized to
 This is topology discovery only. It does not map the Local APIC or I/O APIC
 MMIO regions, read APIC version registers, program redirection entries, route
 interrupts, apply interrupt-source overrides, configure NMI delivery, enable
-xAPIC/x2APIC mode, or start application processors. Unknown MADT record types
-are skipped and counted in `ignored_count`. The parser must not be treated as
-proof that firmware-provided physical addresses are mapped or safe to access.
+xAPIC/x2APIC mode, or start application processors. Milestone 74 adds a
+separate read-only BSP APIC mode/base/ID cross-check and an INIT/SIPI command
+template; neither operation configures an APIC or sends an IPI. See
+`docs/APIC_DISCOVERY.md`. Unknown MADT record types are skipped and counted in
+`ignored_count`. The parser must not be treated as proof that firmware-provided
+physical addresses are mapped or safe to access.
 
 The current bootstrap assumes firmware physical addresses are dereferenceable
 under the active identity mapping. A later physical-memory manager must validate

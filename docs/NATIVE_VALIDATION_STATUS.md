@@ -1,28 +1,26 @@
-## Milestone 73 — SMP paging coordination (source-only validation)
+## Milestone 74 — BSP APIC discovery and AP-start planning (source-only validation)
 
-- `make check-audit`: PASS; 35 NASM source/object pairs, 103 exported symbols,
-  all EXTERN references resolved, and 83 ABI call-entry stack checks.
-- `make check-boot`: PASS.
+- `make check-audit`: PASS after the APIC source and startup-order audits were
+  added; the build manifest checked 36 NASM source/object pairs, the ABI audit
+  resolved 105 exported symbols and 83 call-entry stack checks, and linker-
+  layout, position-independence, UEFI handoff, Python compile, test schedule,
+  and shell checks passed.
+- `make check-boot`: PASS, including the expanded kernel startup contract.
 - `make check-build-transaction`: PASS (8 tests).
 - `make check-firmware`: PASS.
-- `make check-memory`: PASS, including 67 SMP coordination tests and the
-  allocator, mapping policy, root-inventory, teardown, unmap, and activation
-  reference/source-contract suites.
-- Aggregate `make check`: not claimed as PASS; the combined command exceeded
-  its execution window. Each bounded group passed independently.
-- Native assembly/link is BLOCKED because NASM is unavailable. QEMU,
-  `OVMF_CODE`, and `OVMF_VARS` are also unavailable; `make native-build` stops
-  at prerequisite preflight before assembling or modifying build output.
-- Python SMP tests verify reference behavior and source contracts only. They
-  do not execute NASM, deliver APIC IPIs, start APs, or validate real TLB
-  shootdowns. Startup publishes only the BSP as ONLINE. AP startup, LAPIC/
-  x2APIC initialization, IDT vector installation, CR3 switching, and calls
-  from active-root mapping writers remain unimplemented.
+- `make check-memory`: PASS, including 42 APIC discovery tests.
+- Focused startup safety/order suite: PASS (11 tests).
+- Native NASM assembly/link remains BLOCKED because NASM is unavailable.
+  QEMU, `OVMF_CODE`, and `OVMF_VARS` are also unavailable.
+- APIC validation is source/reference-only. No APIC MSR write, APIC MMIO map,
+  ICR write, IPI, AP startup, IDT vector registration, or real firmware boot
+  was performed. The INIT/SIPI structure is a command template only, with a
+  zero SIPI vector pending a separately validated low-memory trampoline.
+- Startup now parses ACPI/MADT before `paging_smp_init`; the BSP APIC probe is
+  nonfatal and runs after the BSP-only SMP coordinator is initialized.
 
-No USB or target SSD was accessed or modified. No ECAM mapping, PCI
-configuration access, CR3 activation, or physical-hardware validation is
-claimed. Project Assembly remains an early OS bootstrap, not an installable
-desktop operating system.
+No USB or target SSD was accessed or modified. APs remain offline. Project
+Assembly remains an early OS bootstrap, not an installable desktop OS.
 
 ---
 

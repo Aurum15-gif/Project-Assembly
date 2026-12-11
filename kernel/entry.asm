@@ -27,6 +27,7 @@ default rel
 %include "include/paging_root_set.inc"
 %include "include/mmio_registry.inc"
 %include "include/paging_smp.inc"
+%include "include/apic_info.inc"
 
 global kernel_entry
 global paging_root_set_info_record
@@ -59,6 +60,7 @@ extern paging_validate_uefi_table_owner
 extern paging_alias_guard_callback
 extern mmio_registry_init
 extern paging_smp_init
+extern apic_probe_bsp
 
 section .kernel_header progbits alloc noexec nowrite align=8
     dq KERNEL_IMAGE_MAGIC
@@ -188,6 +190,7 @@ kernel_entry:
     mov dword [r12 + BI_RESERVED], 0
     test dword [rel memory_map_info_record + MEMORY_MAP_INFO.flags], MEMORY_MAP_FLAG_PARTIAL
     jnz .memory_map_partial
+
     lea rdi, [rel serial_memory_map_complete]
     call arch_serial_write
     ; Convert the complete typed inventory into sorted, page-aligned candidate
@@ -233,6 +236,46 @@ kernel_entry:
     jnz .direct_map_cache_unavailable
     lea rdi, [rel serial_direct_map_cache_verified]
     call arch_serial_write
+
+    ; Discover ACPI and parse the MADT before paging_smp_init consumes the
+    ; processor topology. This ordering is required: the SMP coordinator must
+    ; never be initialized from the still-zero BSS MADT record. Both operations
+    ; are read-only and are gated by the validated firmware memory-map inventory.
+    ; Parse the firmware ACPI root pointer before any device-specific driver
+    ; work. The saved UEFI memory map is passed so each RSDP/root/child table
+    ; range is checked against ACPI Reclaim/NVS descriptors before dereference.
+    mov rdi, [r12 + BI_ACPI_RSDP]
+    lea rsi, [rel acpi_info_record]
+    mov rdx, [r12 + BI_MEMORY_MAP]
+    mov rcx, [r12 + BI_MEMORY_MAP_SIZE]
+    mov r8, [r12 + BI_MEMORY_DESCRIPTOR_SIZE]
+    call acpi_discover
+    test dword [rel acpi_info_record + ACPI_INFO.flags], (1 << ACPI_FLAG_ROOT_VALID)
+    jz .acpi_unavailable
+    lea rdi, [rel serial_acpi_discovery]
+    call arch_serial_write
+.acpi_unavailable:
+
+    ; Parse the validated MADT into a bounded CPU / I/O APIC / IRQ-override
+    ; inventory. This is discovery only; interrupt controllers remain disabled.
+    mov rdi, [rel acpi_info_record + ACPI_INFO.madt_address]
+    test rdi, rdi
+    jz .madt_unavailable
+    lea rsi, [rel madt_info_record]
+    call madt_parse
+    test eax, eax
+    jnz .madt_invalid
+    lea rdi, [rel serial_madt_discovery]
+    call arch_serial_write
+    jmp .madt_done
+.madt_invalid:
+    lea rdi, [rel serial_madt_invalid]
+    call arch_serial_write
+    jmp .madt_done
+.madt_unavailable:
+    lea rdi, [rel serial_madt_unavailable]
+    call arch_serial_write
+.madt_done:
 
     ; Construct the initial closed-world page-table root inventory from the
     ; firmware-inherited CR3 root. The UEFI memory-map owner callback accepts
@@ -296,6 +339,24 @@ kernel_entry:
     mov [rel paging_smp_init_status], eax
     test eax, eax
     jnz .paging_smp_unavailable
+
+    ; Read-only BSP APIC preflight: verify CPUID APIC/MSR features, IA32_APIC_BASE,
+    ; current APIC mode, the MADT local-APIC address, and exactly one enabled BSP
+    ; processor record. This does not enable the APIC, map its registers, or send IPIs.
+    lea rdi, [rel cpu_info_record]
+    lea rsi, [rel madt_info_record]
+    lea rdx, [rel apic_info_record]
+    call apic_probe_bsp
+    mov [rel apic_probe_status], eax
+    test eax, eax
+    jnz .apic_probe_unavailable
+    lea rdi, [rel serial_apic_probe_ready]
+    call arch_serial_write
+    jmp .apic_probe_done
+.apic_probe_unavailable:
+    lea rdi, [rel serial_apic_probe_unavailable]
+    call arch_serial_write
+.apic_probe_done:
 
     ; Only after both the complete root scan and SMP coordinator publication
     ; succeed is the empty MMIO ownership registry made available.
@@ -418,20 +479,6 @@ kernel_entry:
     call arch_serial_write
 .memory_map_done:
 
-    ; Parse the firmware ACPI root pointer before any device-specific driver
-    ; work. The saved UEFI memory map is passed so each RSDP/root/child table
-    ; range is checked against ACPI Reclaim/NVS descriptors before dereference.
-    mov rdi, [r12 + BI_ACPI_RSDP]
-    lea rsi, [rel acpi_info_record]
-    mov rdx, [r12 + BI_MEMORY_MAP]
-    mov rcx, [r12 + BI_MEMORY_MAP_SIZE]
-    mov r8, [r12 + BI_MEMORY_DESCRIPTOR_SIZE]
-    call acpi_discover
-    test dword [rel acpi_info_record + ACPI_INFO.flags], (1 << ACPI_FLAG_ROOT_VALID)
-    jz .acpi_unavailable
-    lea rdi, [rel serial_acpi_discovery]
-    call arch_serial_write
-.acpi_unavailable:
 
     ; Inventory checksum-validated PCIe ECAM apertures from the ACPI MCFG.
     ; This is metadata-only: no aperture is mapped or accessed at this stage.
@@ -515,26 +562,6 @@ kernel_entry:
     call arch_serial_write
 .aml_done:
 
-    ; Parse the validated MADT into a bounded CPU / I/O APIC / IRQ-override
-    ; inventory. This is discovery only; interrupt controllers remain disabled.
-    mov rdi, [rel acpi_info_record + ACPI_INFO.madt_address]
-    test rdi, rdi
-    jz .madt_unavailable
-    lea rsi, [rel madt_info_record]
-    call madt_parse
-    test eax, eax
-    jnz .madt_invalid
-    lea rdi, [rel serial_madt_discovery]
-    call arch_serial_write
-    jmp .madt_done
-.madt_invalid:
-    lea rdi, [rel serial_madt_invalid]
-    call arch_serial_write
-    jmp .madt_done
-.madt_unavailable:
-    lea rdi, [rel serial_madt_unavailable]
-    call arch_serial_write
-.madt_done:
 
     ; Inventory PCI functions using configuration mechanism #1. The scan only
     ; reads configuration space and never enables bus mastering or changes BARs.
@@ -905,6 +932,10 @@ serial_mmio_registry_ready:
     db 'Project Assembly: empty MMIO ownership registry initialized', 13, 10, 0
 serial_paging_smp_unavailable:
     db 'Project Assembly: SMP paging coordinator unavailable; allocator mutations and MMIO mappings remain disabled', 13, 10, 0
+serial_apic_probe_ready:
+    db 'Project Assembly: BSP Local APIC mode and MADT identity verified; AP startup remains offline', 13, 10, 0
+serial_apic_probe_unavailable:
+    db 'Project Assembly: BSP APIC preflight unavailable; all application processors remain offline', 13, 10, 0
 serial_mmio_registry_unavailable:
     db 'Project Assembly: MMIO ownership registry initialization failed', 13, 10, 0
 serial_page_allocator_ready:
@@ -978,6 +1009,12 @@ pci_info_record:
 align 16
 madt_info_record:
     resb MADT_INFO_size
+align 16
+apic_info_record:
+    resb APIC_INFO_size
+align 16
+apic_probe_status:
+    resd 1
 align 16
 mcfg_info_record:
     resb MCFG_INFO_size

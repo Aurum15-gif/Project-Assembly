@@ -1,0 +1,381 @@
+#!/usr/bin/env python3
+"""Reference and source-contract tests for BSP Local APIC preflight."""
+from __future__ import annotations
+
+from dataclasses import dataclass, replace
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+ASM = (ROOT / "kernel/cpu/apic.asm").read_text()
+ABI = (ROOT / "include/apic_info.inc").read_text()
+ENTRY = (ROOT / "kernel/entry.asm").read_text()
+BUILD = (ROOT / "build.sh").read_text()
+MAKE = (ROOT / "Makefile").read_text()
+
+OK, INVALID, UNSUPPORTED, STATE, ID_MISMATCH, BASE_MISMATCH, DUPLICATE, CAPACITY = range(8)
+APIC_FEATURE = 1 << 4
+MSR_FEATURE = 1 << 2
+X2APIC_FEATURE = 1 << 7
+MADT_VALID = 1 << 0
+MADT_TRUNCATED = 1 << 3
+APIC_BASE_MASK = 0x0000000FFFFFF000
+APIC_BASE_ALLOWED = APIC_BASE_MASK | 0xD00
+APIC_ENABLED = 1 << 11
+APIC_BSP = 1 << 8
+APIC_X2 = 1 << 10
+ICR_INIT_ASSERT = 0xC500
+ICR_INIT_DEASSERT = 0x8500
+ICR_STARTUP_BASE = 0x600
+INFO_VALID_FLAGS = 0x17
+INFO_X2_FLAGS = 0x1F
+
+
+@dataclass(frozen=True)
+class Processor:
+    uid: int
+    apic_id: int
+    flags: int = 1
+    entry_type: int = 0
+
+
+@dataclass(frozen=True)
+class Probe:
+    status: int
+    mode: int = 0
+    base: int = 0
+    bsp_id: int = 0
+    processor_count: int = 0
+    eligible_count: int = 0
+    ap_count: int = 0
+    madt: tuple[Processor, ...] = ()
+
+
+def probe_bsp(*, features: int = APIC_FEATURE | MSR_FEATURE,
+              physical_bits: int = 48, madt_flags: int = MADT_VALID,
+              madt_base: int = 0xFEE00000,
+              apic_base_msr: int = APIC_ENABLED | APIC_BSP | 0xFEE00000,
+              processors: tuple[Processor, ...] = (
+                  Processor(0, 0, 1, 0), Processor(1, 1, 1, 0)),
+              leaf1_bsp_id: int = 0, x2apic_id: int | None = None,
+              reserved: int = 0) -> Probe:
+    if not (features & APIC_FEATURE) or not (features & MSR_FEATURE):
+        return Probe(UNSUPPORTED)
+    if not 36 <= physical_bits <= 52:
+        return Probe(INVALID)
+    if madt_flags & MADT_VALID == 0 or madt_flags & MADT_TRUNCATED:
+        return Probe(CAPACITY if madt_flags & MADT_TRUNCATED else STATE)
+    if reserved:
+        return Probe(INVALID)
+    if not processors:
+        return Probe(STATE)
+    if len(processors) > 64:
+        return Probe(CAPACITY)
+    if not madt_base or madt_base & 0xFFF:
+        return Probe(INVALID)
+    if apic_base_msr & ~APIC_BASE_ALLOWED:
+        return Probe(INVALID)
+    if not apic_base_msr & APIC_ENABLED or not apic_base_msr & APIC_BSP:
+        return Probe(STATE)
+    base = apic_base_msr & APIC_BASE_MASK
+    if base != madt_base:
+        return Probe(BASE_MISMATCH)
+    if base > (1 << physical_bits) - 4096:
+        return Probe(INVALID)
+
+    if apic_base_msr & APIC_X2:
+        if not features & X2APIC_FEATURE:
+            return Probe(UNSUPPORTED)
+        if x2apic_id is None or not 0 <= x2apic_id <= 0xFFFFFFFF:
+            return Probe(INVALID)
+        mode, bsp_id = 2, x2apic_id
+    else:
+        if not 0 <= leaf1_bsp_id <= 0xFF:
+            return Probe(INVALID)
+        mode, bsp_id = 1, leaf1_bsp_id
+
+    included: list[Processor] = []
+    for cpu in processors:
+        if cpu.flags & ~3 or cpu.entry_type not in (0, 9):
+            return Probe(INVALID)
+        if not (cpu.flags & 3):
+            continue
+        if mode == 1 and cpu.apic_id > 0xFF:
+            return Probe(UNSUPPORTED)
+        if cpu.apic_id in {p.apic_id for p in included}:
+            return Probe(DUPLICATE)
+        included.append(cpu)
+
+    matches = [p for p in included if p.apic_id == bsp_id]
+    if len(matches) != 1 or not matches[0].flags & 1:
+        return Probe(ID_MISMATCH)
+    if not included:
+        return Probe(STATE)
+    return Probe(OK, mode, base, bsp_id, len(processors), len(included),
+                 len(included) - 1, tuple(processors))
+
+
+def prepare_sequence(probe: Probe, destination: int) -> tuple[int, dict[str, int] | None]:
+    if probe.status != OK or probe.mode not in (1, 2):
+        return STATE, None
+    if len(probe.madt) != probe.processor_count or sum(bool(p.flags & 3) for p in probe.madt) != probe.eligible_count:
+        return STATE, None
+    eligible = [p for p in probe.madt if p.flags & 3]
+    if any(p.flags & ~3 or p.entry_type not in (0, 9) for p in probe.madt):
+        return STATE, None
+    ids = [p.apic_id for p in eligible]
+    if len(ids) != len(set(ids)):
+        return DUPLICATE, None
+    bsp = [p for p in eligible if p.apic_id == probe.bsp_id]
+    if len(bsp) != 1 or not bsp[0].flags & 1:
+        return ID_MISMATCH, None
+    if len(eligible) - 1 != probe.ap_count:
+        return STATE, None
+    if not 0 <= destination <= 0xFFFFFFFF or destination == probe.bsp_id:
+        return INVALID, None
+    if probe.mode == 1 and destination > 0xFF:
+        return UNSUPPORTED, None
+    # INIT/SIPI is only planned for MADT-enabled CPUs. Online-capable-only
+    # entries need the distinct ACPI processor-hotplug enable procedure first.
+    matches = [p for p in probe.madt if p.apic_id == destination and (p.flags & 1)]
+    if len(matches) != 1:
+        return INVALID, None
+    destination_high = destination if probe.mode == 2 else destination << 24
+    return OK, {
+        "mode": probe.mode,
+        "destination_id": destination,
+        "destination_high": destination_high,
+        "init_assert_low": ICR_INIT_ASSERT,
+        "init_deassert_low": ICR_INIT_DEASSERT,
+        "startup_low_base": ICR_STARTUP_BASE,
+    }
+
+
+class ApicDiscoveryModelTests(unittest.TestCase):
+    def test_valid_xapic_probe(self) -> None:
+        p = probe_bsp()
+        self.assertEqual((p.status, p.mode, p.base, p.bsp_id, p.ap_count),
+                         (OK, 1, 0xFEE00000, 0, 1))
+
+    def test_valid_x2apic_probe_uses_full_id(self) -> None:
+        p = probe_bsp(features=APIC_FEATURE | MSR_FEATURE | X2APIC_FEATURE,
+                      apic_base_msr=APIC_ENABLED | APIC_BSP | APIC_X2 | 0xFEE00000,
+                      processors=(Processor(0, 0x123, 1, 9), Processor(1, 0x124, 1, 9)),
+                      x2apic_id=0x123)
+        self.assertEqual((p.status, p.mode, p.bsp_id, p.ap_count), (OK, 2, 0x123, 1))
+
+    def test_rejects_missing_apic_feature(self) -> None:
+        self.assertEqual(probe_bsp(features=MSR_FEATURE).status, UNSUPPORTED)
+
+    def test_rejects_missing_msr_feature(self) -> None:
+        self.assertEqual(probe_bsp(features=APIC_FEATURE).status, UNSUPPORTED)
+
+    def test_rejects_implausible_physical_address_width(self) -> None:
+        self.assertEqual(probe_bsp(physical_bits=35).status, INVALID)
+        self.assertEqual(probe_bsp(physical_bits=53).status, INVALID)
+
+    def test_rejects_invalid_or_truncated_madt(self) -> None:
+        self.assertEqual(probe_bsp(madt_flags=0).status, STATE)
+        self.assertEqual(probe_bsp(madt_flags=MADT_VALID | MADT_TRUNCATED).status, CAPACITY)
+
+    def test_rejects_madt_reserved_field(self) -> None:
+        self.assertEqual(probe_bsp(reserved=1).status, INVALID)
+
+    def test_rejects_empty_or_oversized_processor_list(self) -> None:
+        self.assertEqual(probe_bsp(processors=()).status, STATE)
+        too_many = tuple(Processor(i, i) for i in range(65))
+        self.assertEqual(probe_bsp(processors=too_many).status, CAPACITY)
+
+    def test_rejects_unaligned_or_zero_madt_apic_base(self) -> None:
+        self.assertEqual(probe_bsp(madt_base=0).status, INVALID)
+        self.assertEqual(probe_bsp(madt_base=0xFEE00001).status, INVALID)
+
+    def test_rejects_reserved_apic_base_msr_bits(self) -> None:
+        self.assertEqual(probe_bsp(apic_base_msr=(APIC_ENABLED | APIC_BSP | 0xFEE00000 | (1 << 9))).status, INVALID)
+
+    def test_requires_apic_global_enable(self) -> None:
+        self.assertEqual(probe_bsp(apic_base_msr=APIC_BSP | 0xFEE00000).status, STATE)
+
+    def test_requires_bsp_bit(self) -> None:
+        self.assertEqual(probe_bsp(apic_base_msr=APIC_ENABLED | 0xFEE00000).status, STATE)
+
+    def test_requires_madt_and_msr_base_agreement(self) -> None:
+        self.assertEqual(probe_bsp(madt_base=0xFEC00000).status, BASE_MISMATCH)
+
+    def test_rejects_base_outside_physical_address_width(self) -> None:
+        self.assertEqual(probe_bsp(madt_base=0xFFFFFFFFF000,
+                                   apic_base_msr=APIC_ENABLED | APIC_BSP | 0xFFFFFFFFF000,
+                                   physical_bits=36).status, INVALID)
+
+    def test_x2apic_requires_cpuid_support(self) -> None:
+        self.assertEqual(probe_bsp(apic_base_msr=APIC_ENABLED | APIC_BSP | APIC_X2 | 0xFEE00000,
+                                   x2apic_id=0).status, UNSUPPORTED)
+
+    def test_x2apic_requires_full_bsp_id(self) -> None:
+        self.assertEqual(probe_bsp(features=APIC_FEATURE | MSR_FEATURE | X2APIC_FEATURE,
+                                   apic_base_msr=APIC_ENABLED | APIC_BSP | APIC_X2 | 0xFEE00000).status,
+                         INVALID)
+
+    def test_xapic_rejects_ids_outside_eight_bit_destination_range(self) -> None:
+        self.assertEqual(probe_bsp(processors=(Processor(0, 0, 1), Processor(1, 0x100, 1))).status,
+                         UNSUPPORTED)
+
+    def test_rejects_unknown_processor_flags_or_record_types(self) -> None:
+        self.assertEqual(probe_bsp(processors=(Processor(0, 0, 1), Processor(1, 1, 4))).status,
+                         INVALID)
+        self.assertEqual(probe_bsp(processors=(Processor(0, 0, 1), Processor(1, 1, 1, 7))).status,
+                         INVALID)
+
+    def test_disabled_processors_are_not_eligible_or_duplicate_targets(self) -> None:
+        p = probe_bsp(processors=(Processor(0, 0, 1), Processor(1, 1, 0), Processor(2, 1, 1)))
+        self.assertEqual((p.status, p.processor_count, p.eligible_count, p.ap_count), (OK, 3, 2, 1))
+
+    def test_duplicate_eligible_apic_ids_rejected(self) -> None:
+        self.assertEqual(probe_bsp(processors=(Processor(0, 0, 1), Processor(1, 1, 1),
+                                               Processor(2, 1, 2))).status, DUPLICATE)
+
+    def test_bsp_must_be_present_exactly_once_and_enabled(self) -> None:
+        self.assertEqual(probe_bsp(processors=(Processor(0, 0, 1), Processor(1, 1, 1)),
+                                   leaf1_bsp_id=2).status, ID_MISMATCH)
+        self.assertEqual(probe_bsp(processors=(Processor(0, 0, 2), Processor(1, 1, 1)),
+                                   leaf1_bsp_id=0).status, ID_MISMATCH)
+        self.assertEqual(probe_bsp(processors=(Processor(0, 0, 1), Processor(1, 0, 1)),
+                                   leaf1_bsp_id=0).status, DUPLICATE)
+
+    def test_xapic_startup_sequence_encodes_destination_and_commands(self) -> None:
+        p = probe_bsp()
+        status, seq = prepare_sequence(p, 1)
+        self.assertEqual(status, OK)
+        assert seq is not None
+        self.assertEqual(seq["destination_high"], 1 << 24)
+        self.assertEqual(seq["init_assert_low"], ICR_INIT_ASSERT)
+        self.assertEqual(seq["init_deassert_low"], ICR_INIT_DEASSERT)
+        self.assertEqual(seq["startup_low_base"], ICR_STARTUP_BASE)
+
+    def test_x2apic_startup_sequence_preserves_full_destination(self) -> None:
+        p = probe_bsp(features=APIC_FEATURE | MSR_FEATURE | X2APIC_FEATURE,
+                      apic_base_msr=APIC_ENABLED | APIC_BSP | APIC_X2 | 0xFEE00000,
+                      processors=(Processor(0, 0x123, 1, 9), Processor(1, 0x124, 1, 9)),
+                      x2apic_id=0x123)
+        status, seq = prepare_sequence(p, 0x124)
+        self.assertEqual(status, OK)
+        assert seq is not None
+        self.assertEqual(seq["destination_high"], 0x124)
+
+    def test_startup_sequence_revalidates_duplicate_ids(self) -> None:
+        p = probe_bsp()
+        corrupted = replace(p, madt=(Processor(0, 0, 1), Processor(1, 1, 1),
+                                    Processor(2, 1, 2)),
+                            processor_count=3, eligible_count=3, ap_count=2)
+        self.assertEqual(prepare_sequence(corrupted, 1)[0], DUPLICATE)
+
+    def test_startup_sequence_revalidates_record_type_and_flags(self) -> None:
+        p = probe_bsp()
+        bad_type = replace(p, madt=(Processor(0, 0, 1), Processor(1, 1, 1, 7)))
+        bad_flags = replace(p, madt=(Processor(0, 0, 1), Processor(1, 1, 5)))
+        self.assertEqual(prepare_sequence(bad_type, 1)[0], STATE)
+        self.assertEqual(prepare_sequence(bad_flags, 1)[0], STATE)
+
+    def test_startup_sequence_requires_exactly_one_enabled_bsp(self) -> None:
+        p = probe_bsp()
+        missing = replace(p, madt=(Processor(0, 0, 2), Processor(1, 1, 1)))
+        duplicate = replace(p, madt=(Processor(0, 0, 1), Processor(1, 0, 1),
+                                     Processor(2, 1, 1)),
+                            processor_count=3, eligible_count=3, ap_count=2)
+        self.assertEqual(prepare_sequence(missing, 1)[0], ID_MISMATCH)
+        self.assertEqual(prepare_sequence(duplicate, 1)[0], DUPLICATE)
+
+    def test_online_capable_only_processor_is_not_given_init_sipi(self) -> None:
+        p = probe_bsp(processors=(Processor(0, 0, 1), Processor(1, 1, 2)))
+        self.assertEqual(p.status, OK)
+        self.assertEqual(prepare_sequence(p, 1)[0], INVALID)
+
+    def test_startup_sequence_rejects_stale_candidate_count(self) -> None:
+        p = replace(probe_bsp(), ap_count=7)
+        self.assertEqual(prepare_sequence(p, 1)[0], STATE)
+
+    def test_startup_sequence_rejects_bsp_and_unknown_targets(self) -> None:
+        p = probe_bsp()
+        self.assertEqual(prepare_sequence(p, 0)[0], INVALID)
+        self.assertEqual(prepare_sequence(p, 99)[0], INVALID)
+
+    def test_startup_sequence_rejects_xapic_destination_overflow(self) -> None:
+        p = probe_bsp()
+        self.assertEqual(prepare_sequence(p, 0x100)[0], UNSUPPORTED)
+
+    def test_startup_sequence_refuses_invalid_probe(self) -> None:
+        p = probe_bsp(apic_base_msr=0)
+        self.assertEqual(prepare_sequence(p, 1)[0], STATE)
+
+    def test_startup_template_has_zero_sipi_vector(self) -> None:
+        status, seq = prepare_sequence(probe_bsp(), 1)
+        self.assertEqual(status, OK)
+        assert seq is not None
+        self.assertEqual(seq["startup_low_base"] & 0xFF, 0)
+
+
+class ApicSourceContractTests(unittest.TestCase):
+    def test_probe_is_exported_and_uses_expected_msr_reads(self) -> None:
+        self.assertIn("GLOBAL apic_probe_bsp", ASM)
+        self.assertIn("mov ecx, APIC_MSR_BASE", ASM)
+        self.assertIn("mov ecx, APIC_MSR_X2APIC_ID", ASM)
+        self.assertGreaterEqual(ASM.lower().count("rdmsr"), 2)
+
+    def test_module_never_writes_apic_msrs_or_registers(self) -> None:
+        self.assertNotRegex(ASM.lower(), r"(?m)^\s*wrmsr\b")
+        self.assertNotIn("APIC_MSR_X2APIC_ICR", ABI)
+        self.assertNotRegex(ASM.lower(), r"(?m)^\s*out\b")
+        self.assertNotRegex(ASM.lower(), r"(?m)^\s*invlpg\b")
+        self.assertNotRegex(ASM.lower(), r"(?m)^\s*mov\s+cr[034]\s*,")
+
+    def test_probe_requires_apic_msr_x2apic_and_madt_state(self) -> None:
+        for token in ("CPU_FEAT_APIC", "CPU_FEAT_MSR", "CPU_FEAT_X2APIC",
+                      "MADT_FLAG_VALID", "MADT_FLAG_TRUNCATED", "APIC_BASE_PHYSICAL_MASK",
+                      "APIC_STATUS_DUPLICATE", "APIC_STATUS_BASE_MISMATCH",
+                      "bt rbx, 11", "bt rbx, 8"):
+            with self.subTest(token=token):
+                self.assertIn(token, ASM)
+
+    def test_sequence_builder_revalidates_topology_and_duplicate_ids(self) -> None:
+        self.assertIn(".sequence_duplicate_loop:", ASM)
+        self.assertIn(".sequence_id_mismatch:", ASM)
+        self.assertIn("APIC_INFO.ap_candidate_count", ASM)
+        self.assertIn(".sequence_record_type_ok:", ASM)
+        self.assertIn("APIC_INFO.reserved1", ASM)
+
+    def test_startup_sequence_is_only_a_template(self) -> None:
+        self.assertIn("GLOBAL apic_prepare_startup_sequence", ASM)
+        self.assertIn("APIC_ICR_INIT_ASSERT", ASM)
+        self.assertIn("APIC_ICR_INIT_DEASSERT", ASM)
+        self.assertIn("APIC_ICR_STARTUP_BASE", ASM)
+        self.assertIn("SIPI vector bits remain zero", ASM)
+
+    def test_acpi_and_madt_discovery_precede_smp_initialization(self) -> None:
+        self.assertLess(ENTRY.index("call acpi_discover"), ENTRY.index("call madt_parse"))
+        self.assertLess(ENTRY.index("call madt_parse"), ENTRY.index("call paging_smp_init"))
+        self.assertLess(ENTRY.index("call paging_smp_init"), ENTRY.index("call apic_probe_bsp"))
+        self.assertEqual(ENTRY.count("call acpi_discover"), 1)
+        self.assertEqual(ENTRY.count("call madt_parse"), 1)
+
+    def test_startup_keeps_ap_start_and_apic_writes_disabled(self) -> None:
+        for forbidden in (r"(?m)^\s*wrmsr\b", r"(?m)^\s*sti\b", r"(?m)^\s*invlpg\b"):
+            self.assertIsNone(__import__("re").search(forbidden, ENTRY, flags=__import__("re").IGNORECASE))
+        self.assertIn("AP startup remains offline", ENTRY)
+
+    def test_startup_apic_probe_is_nonfatal_and_after_smp_initialization(self) -> None:
+        self.assertIn("call apic_probe_bsp", ENTRY)
+        self.assertIn(".apic_probe_unavailable:", ENTRY)
+        self.assertLess(ENTRY.index("call paging_smp_init"), ENTRY.index("call apic_probe_bsp"))
+        self.assertLess(ENTRY.index("call apic_probe_bsp"), ENTRY.index("call mmio_registry_init"))
+
+    def test_apic_module_is_in_both_kernel_link_outputs(self) -> None:
+        self.assertIn('"$ROOT/kernel/cpu/apic.asm"', BUILD)
+        self.assertEqual(BUILD.count('"$BUILD/obj/kernel-apic.o"'), 3)
+
+    def test_tests_are_compiled_and_scheduled(self) -> None:
+        self.assertIn("tools/test_apic_discovery.py", MAKE)
+        self.assertIn("python3 tools/test_apic_discovery.py", MAKE)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

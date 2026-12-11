@@ -1,29 +1,26 @@
 # Implementation Status
 
-## Current milestone — SMP paging coordination and generation-based TLB shootdown (Milestone 73)
+## Current milestone — BSP Local APIC discovery and AP-start planning (Milestone 74)
 
-**Source implementation:** added `paging_smp_init`, owner-aware global lock helpers, MADT CPU inventory, APIC-ID lookup, online/offline/root-membership APIs, generation-based shootdown mailboxes, PAGE/ROOT/GLOBAL local invalidation, bounded polling, poison/pending barriers, and allocator/mapping/root-set gates
-**Focused tests:** 67 SMP reference/source-contract tests pass; MMIO mapping policy 43, retired-root finalization 38, root inventory 49, teardown 40, paging-space 23
-**Host validation:** each bounded group (`check-audit`, `check-boot`, `check-build-transaction`, `check-firmware`, `check-memory`) passes independently; no aggregate `make check` pass is claimed
-**Native NASM assembly/link:** blocked; NASM is unavailable
-**QEMU/OVMF boot:** not performed; QEMU and OVMF are unavailable
-**AP startup / real IPI delivery / CR3 activation / active-root TLB shootdown:** not implemented or invoked; BSP only
+**Source implementation:** corrected ACPI/MADT startup order so validated topology exists before `paging_smp_init`; added read-only `apic_probe_bsp` validation of CPUID features, IA32_APIC_BASE, xAPIC/x2APIC mode, MADT base, MAXPHYADDR, unique eligible IDs, and the enabled BSP; added `apic_prepare_startup_sequence` for revalidated INIT/SIPI command templates with a zero SIPI vector.
+**Focused tests:** 42 APIC discovery/reference/source-contract tests pass; startup safety/order suite passes 11 tests.
+**Host validation:** all five bounded groups (`check-audit`, `check-boot`, `check-build-transaction`, `check-firmware`, `check-memory`) pass independently; the APIC reference suite passes 41 tests and startup order/safety passes 11 tests. The audit checked 36 source/object pairs, 105 exported symbols, and 83 ABI stack calls. Python tests do not execute NASM.
+**Native NASM assembly/link:** blocked until NASM is available.
+**QEMU/OVMF boot:** not performed; QEMU and OVMF are required.
+**AP startup / IPI delivery / APIC MMIO mapping / IDT vector installation / CR3 switching:** remain disabled; BSP only.
 
 ### Implemented
 
-1. Replaced the implicit lock-word check with owner-aware helpers. `paging_global_lock_try_acquire` is non-blocking and requires IF=0; `paging_global_lock_is_owned` verifies lock state and current APIC ID; release clears the owner sidecar before making the lock available. Protected allocator, map/unmap, alias-guard, MMIO-registry, and root-set paths now use owner-aware checks.
-2. Added `PAGING_SMP_INFO`, `PAGING_SMP_CPU`, and init-context ABIs plus `paging_smp_init`. Startup builds the bounded CPU inventory from the validated MADT after the firmware root has been completely scanned. Exactly the BSP starts ONLINE; other MADT processors remain PRESENT/OFFLINE. Inventory validation checks duplicate IDs, capacities, pointer extents/alignment, idle mailbox state, root membership, one online BSP, and zeroed unused slots.
-3. Added a write-once IPI-sender callback contract. Installation is allowed only from the actual online BSP while it is the sole online CPU. AP online admission requires an installed transport and a matching active firmware-root CR3. The current startup does not install a transport or start APs.
-4. Added generation/acknowledgement shootdown mailboxes with PAGE, ROOT, and GLOBAL scopes, bounded waits, retry/late-ack polling, timeout retention, and poison-on-integrity-failure. PAGE uses INVLPG; ROOT reloads CR3 with NOFLUSH cleared; GLOBAL uses PGE-toggle plus CR3 reload when PCIDE is off, and requires INVPCID type 2 when PCIDE is on.
-5. A pending or poisoned barrier blocks mapping publication, allocator claim/release, and root-inventory mutation. IPI handlers do not acquire the global lock; they validate the exact target mailbox and publish acknowledgements only after local invalidation.
-6. **Known limit:** there is no AP startup trampoline, local APIC/x2APIC setup, IDT vector installation/stub, or installed IPI transport. The shootdown API is not called by current PTE writer/unmap paths because active-root mapping changes and CR3 activation are still disabled. Only the inherited firmware root may be online. This milestone provides the coordinator and contracts, not a running multiprocessor OS.
-7. Added `docs/PAGING_SMP.md` and 67 Python reference/source-contract tests. The reference suite does not execute NASM or deliver hardware IPIs.
+1. Moved ACPI root discovery and MADT parsing to after usable-memory and direct-map cache-policy validation but before the inherited-root scan and `paging_smp_init`. Both calls execute once. This corrects the earlier ordering in which the SMP initializer could consume a zeroed BSS MADT record.
+2. Added the 48-byte `APIC_INFO` ABI and `apic_probe_bsp`. It reads `IA32_APIC_BASE`, checks APIC/global enable and BSP state, validates the physical base against the MADT and MAXPHYADDR, and determines the already-enabled xAPIC/x2APIC mode. x2APIC reads the full BSP ID from MSR `0x802`; xAPIC uses the CPUID leaf-1 ID.
+3. Validates all MADT processor records, record types and flags, eligible APIC-ID uniqueness, xAPIC destination width, raw/eligible counts, and exactly one enabled BSP. Output is published only after the full validation succeeds.
+4. Added `apic_prepare_startup_sequence`, which independently revalidates the topology and emits INIT assert/deassert and SIPI command fields. It refuses the BSP, unknown/duplicate targets, and processors marked online-capable without the enabled bit; those require a separate ACPI hot-plug enable path. The SIPI vector is zero until a below-1-MiB trampoline is separately allocated and validated.
+5. Startup invokes the read-only BSP probe after `paging_smp_init` and before MMIO registry initialization. The diagnostic is nonfatal. No AP is admitted online, and no APIC state is changed.
+6. Added `docs/APIC_DISCOVERY.md`, 42 APIC reference/source-contract tests, and startup ordering regressions. The APIC object is linked into both kernel outputs.
 
 ### Validation and safety boundary
 
-`make check-audit`, `make check-boot`, `make check-build-transaction`, `make check-firmware`, and `make check-memory` each passed independently. The audit checked 35 NASM source/object pairs, resolved 103 exported symbols with all externs, and verified 83 call-entry stack checks. The initial memory run exposed two obsolete tests that asserted the pre-SMP raw lock instruction; those contracts were updated to require the owner-aware shared lock helpers, after which the full memory group passed. An aggregate `make check` attempt exceeded its execution window, so no aggregate pass is claimed.
-
-NASM is unavailable, so no assembly or native link is claimed. QEMU and OVMF are unavailable, so no real firmware boot or AP/IPI validation has occurred. No active CR3 changes, PCI configuration access, ECAM mapping, USB modification, or target-SSD modification occurred. Project Assembly remains an early OS bootstrap, not an installable desktop OS.
+The APIC reference suite and startup suite pass. All five bounded host-validation groups passed independently; the aggregate `make check` target was not run to completion as one command. NASM is unavailable, so assembly/native linking remain unverified. QEMU and OVMF are unavailable, so no firmware boot, AP startup, IPI delivery, or real hardware APIC behavior is claimed. The APIC module uses `RDMSR` only and never writes `IA32_APIC_BASE` or an ICR. No Local APIC MMIO mapping, IDT handler, CR3 activation, PCI device access, USB write, or target-SSD write occurs. Project Assembly remains an early OS bootstrap, not an installable desktop OS.
 
 ## Previous milestone — retired-root finalization gate (Milestone 71)
 
