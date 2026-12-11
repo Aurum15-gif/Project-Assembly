@@ -133,3 +133,13 @@ This does not establish general NMI/MCE recovery. The current dispatcher is
 fatal and non-returning; IF=0 does not mask NMI or machine check, and MCG_STATUS
 or machine-check banks are not decoded. The verifier is not called by startup
 or activation READY, and the ordinary QEMU boot does not inject NMI/DF/MCE.
+
+
+Milestone 153 adds a separate QEMU NMI delivery test after the normal OVMF boot
+reaches READY. The test injects an NMI through QEMU's HMP monitor and requires
+the vector-2-specific serial marker followed by the common fatal halt marker,
+with the emulator remaining active in its HLT loop. The candidate-root fault
+verifier now includes the vector-2 diagnostic string mapping. This covers
+emulated NMI delivery only; double fault, machine check, NMI nesting, and
+physical-hardware behavior remain untested. Normal startup and activation
+readiness remain unchanged.
