@@ -153,3 +153,18 @@ HLT loop. The candidate-root fault-path verifier includes the new diagnostic
 string mapping. This tests QEMU-emulated MCE delivery through IST3 only; it
 does not test physical machine-check behavior, bank decoding, recovery, APs,
 or CR3 activation. Normal startup does not enable MCE or write CR4/MSRs.
+
+
+Milestone 155 integrates the generation-sealed aggregate transition
+precondition verifier with the current M153/M154 branch. The standalone routine
+snapshots build-seal, paging-space/ledger, allocator, root-set, install-result,
+paging-context callback, and cache-policy metadata under the shared global
+mutation lock, releases the lock for descriptor/range walks and live PAT/MTRR
+validation, then reacquires it to reject any changed generation or pointer.
+It also performs final paging-pair/cache freshness checks after lock release.
+
+The verifier remains opt-in and is not called by startup, address-space build
+seal, activation READY, or the separate QEMU NMI/MCE delivery gates. It requires
+IF clear but makes no CR/MSR, page-table, TLB, descriptor-register, or CR3
+changes. It is a BSP software metadata-consistency check, not an SMP lock/epoch
+protocol and not a physical transition test.
