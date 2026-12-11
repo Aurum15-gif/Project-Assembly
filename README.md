@@ -14,8 +14,14 @@ base to verify coalescing. The test runs before `page_access_init` so the
 registry captures the final allocator generation.
 
 The smoke is metadata-only: it never dereferences, zeros, maps, or inspects the
-returned physical pages; it does not change CR3 or TLB state. Hosted NASM,
-OVMF/QEMU, and fault-delivery validation are pending for this branch.
+returned physical pages; it does not change CR3 or TLB state.
+
+GitHub Actions run #586 (run ID 48902002836) passed on implementation/test
+commit `a06625a238b8d87006cee43343f9f571cbe4285c`. All five host-validation
+groups, native NASM assembly/link, ordinary OVMF/QEMU boot with the allocator
+smoke marker, and separate NMI, machine-check, and double-fault/IST1 delivery
+tests passed. Final CI outcome enforcement passed. This is emulated runtime
+validation only, not physical-hardware validation.
 
 
 - Added `tools/create_publish_plan.py` and the explicit `make publish-plan` target. It requires a clean, named `work/milestone-N-name` branch, a matching local milestone tag at HEAD, and one matching GitHub fetch/push repository.
