@@ -497,11 +497,34 @@ for token in (
 if "kernel/mm/page_allocator.asm" not in BUILD:
     raise AssertionError("Page allocator source is not assembled")
 allocator_code = "\n".join(line.split(";", 1)[0] for line in PAGE_ALLOCATOR.splitlines())
-claim_body = allocator_code.split("page_allocator_claim:", 1)[1].split("page_allocator_release:", 1)[0]
+if "GLOBAL page_allocator_allocate" not in PAGE_ALLOCATOR:
+    raise AssertionError("Aligned contiguous page-allocation API is missing")
+claim_body = allocator_code.split("page_allocator_claim:", 1)[1].split("page_allocator_allocate:", 1)[0]
+allocate_body = allocator_code.split("page_allocator_allocate:", 1)[1].split("page_allocator_release:", 1)[0]
 release_body = allocator_code.split("page_allocator_release:", 1)[1]
-for name, body in (("claim", claim_body), ("release", release_body)):
+for name, body in (("claim", claim_body), ("allocate", allocate_body), ("release", release_body)):
     if re.search(r"\[[^]]*\br12\b", body):
-        raise AssertionError(f"Page {name}s must treat the requested physical base as a number, not dereference it")
+        raise AssertionError(f"Page {name}s must treat requested physical metadata as a number, not dereference it")
+for token in (
+    "paging_global_lock_is_owned",
+    "paging_smp_reclamation_allowed",
+    "call page_allocator_claim",
+    "PAGE_ALLOCATOR_INFO.free_ranges_pointer",
+    "PAGE_ALLOCATOR_INFO.free_pages",
+    "PAGE_ALLOCATOR_INFO.owned_pages",
+    "PAGE_ALLOCATOR_PAGE_SHIFT",
+    "PAGE_ALLOCATOR_ERROR_NOT_FREE",
+):
+    if token not in allocate_body:
+        raise AssertionError(f"Aligned page allocation contract is missing {token}")
+if not (allocate_body.index("call paging_global_lock_is_owned")
+        < allocate_body.index("call paging_smp_reclamation_allowed")
+        < allocate_body.index(".alloc_scan_free:")
+        < allocate_body.index("call page_allocator_claim")
+        < allocate_body.index("mov [r15], rax")):
+    raise AssertionError("Allocation must hold the lock, scan, claim, and only then publish the physical base")
+if "rep stos" in allocate_body or "rep mov" in allocate_body:
+    raise AssertionError("Physical page allocation must not touch the allocated page contents")
 if not re.search(r"std\s+rep movsq\s+cld", claim_body):
     raise AssertionError("Interior free-range shifts must copy backward and restore the direction flag")
 if not re.search(r"std\s+rep movsq\s+cld", release_body):
