@@ -739,6 +739,5 @@ assert "call address_space_build_verify_boot_mappings" in ASM[seal_start:seal_en
 # This is a standalone verification API only. Normal startup and activation
 # readiness remain unchanged; no NMI/MCE fault-injection result is claimed.
 assert "call address_space_build_verify_fault_path" not in ENTRY.lower()
-assert "call address_space_build_verify_fault_path" not in seal_start.__str__()
 assert "call address_space_build_verify_fault_path" not in ASM[ASM.index("address_space_build_prepare_activation:"):]
 print("NMI/double-fault/MCE fatal-path continuity: 48 structural checks passed")
