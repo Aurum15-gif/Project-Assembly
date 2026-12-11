@@ -189,10 +189,13 @@ reaches READY, the harness connects to private QMP and GDB Unix sockets, pauses 
 BSP through QMP, matches the guest RIP bytes against the loaded flat KERNEL.BIN to derive
 the runtime image base, and resolves the test trigger from kernel.map.
 
-The harness redirects RIP to `double_fault_test_trigger` and RSP to a
-non-canonical address. Its first `PUSH` causes a stack-segment fault while
-trying to use that stack; delivery of the stack-segment fault fails on the
-same invalid stack, causing the processor to raise #DF. The vector-8 IDT gate
+The harness arms one test-only NMI return, then redirects RIP to
+`double_fault_test_trigger` while leaving the interrupted RSP valid. QMP injects
+one NMI to wake the halted BSP. The NMI dispatcher consumes the one-shot flag
+and returns through IRETQ; the trigger then moves RSP to a non-canonical address.
+Its `PUSH` causes a stack-segment fault while trying to use that stack; delivery
+of the stack-segment fault fails on the same invalid stack, causing the processor
+to raise #DF. The vector-8 IDT gate
 must switch to the existing IST1 stack. CI requires the vector-8-only serial
 marker followed by the common fatal marker and verifies QEMU remains active
 in the terminal HLT loop.
