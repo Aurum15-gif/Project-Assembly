@@ -15,7 +15,7 @@ assert "PAGING_INFO.root_physical" in ASM
 assert "mov cr3" not in ASM.lower() and "invlpg" not in ASM.lower()
 assert "kernel/mm/address_space_build.asm" in BUILD
 assert "kernel-address-space-build.o" in BUILD
-for name, size in (("ADDRESS_SPACE_BUILD_INFO", 32), ("ADDRESS_SPACE_BUILD_CONTEXT", 48)):
+for name, size in (("ADDRESS_SPACE_BUILD_INFO", 32), ("ADDRESS_SPACE_BUILD_CONTEXT", 56), ("ADDRESS_SPACE_ACTIVATION_REPORT", 48)):
     match = re.search(rf"struc {name}\n(.*?)endstruc", ABI, re.S)
     assert match, name
     assert f"%if {name}_size != {size}" in ABI
@@ -55,7 +55,7 @@ assert "cmp dword [r14 + PAGING_SPACE_INFO.mapping_count], 0" in ASM
 assert ASM.index("PAGING_SPACE_INFO.mapping_count") < ASM.index("call direct_map_install")
 assert "push rax" in ASM and "lea rdx, [rsp + 16]" in ASM
 assert "ADDRESS_SPACE_BUILD_ERROR_LEDGER" in ABI
-assert "ADDRESS_SPACE_BUILD_CONTEXT_size != 48" in ABI
+assert "ADDRESS_SPACE_BUILD_CONTEXT_size != 56" in ABI
 assert "mov cr3" not in ASM.lower() and "invlpg" not in ASM.lower()
 print("address-space mapping ledger integration: 10 structural checks passed")
 
@@ -88,3 +88,41 @@ assert "mov r14, rdx" in seal
 assert "mov [r10 + ADDRESS_SPACE_BUILD_INFO.sealed_generation], r14" in seal
 assert "push r14" in seal and "pop r14" in seal
 print("address-space seal call-preservation checks passed")
+
+
+# Milestone 38: final activation-readiness gate verifies allocator stability,
+# root inactivity, explicit PCID-0 flush policy, boot mappings, and seals the
+# paging-space ledger without changing architectural paging state.
+assert "GLOBAL address_space_build_prepare_activation" in ASM
+prepare = ASM[ASM.index("address_space_build_prepare_activation:"):]
+for token in (
+    "ADDRESS_SPACE_ACTIVATION_REPORT_READY",
+    "DIRECT_MAP_INSTALL_CONTEXT.page_allocator_info",
+    "BOOT_MAP_CONTEXT.page_allocator_info",
+    "PAGE_ALLOCATOR_INFO.generation",
+    "PAGE_ALLOCATOR_INFO.free_pages",
+    "PAGE_ALLOCATOR_INFO.owned_pages",
+    "PAGE_ALLOCATOR_INFO.total_pages",
+    "BOOT_MAP_INSTALL_INFO.allocator_generation",
+    "BOOT_MAP_INSTALL_INFO.expected_pages",
+    "BOOT_MAP_INSTALL_INFO.committed_pages",
+    "DIRECT_MAP_INSTALL_INFO.expected_4k_leaves",
+    "DIRECT_MAP_INSTALL_INFO.committed_4k_leaves",
+    "DIRECT_MAP_INSTALL_INFO.expected_2m_leaves",
+    "DIRECT_MAP_INSTALL_INFO.committed_2m_leaves",
+    "ADDRESS_SPACE_BUILD_INFO.sealed_generation",
+    "PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED",
+    "PAGING_SPACE_INFO.pcid",
+    "PAGING_SPACE_CONTEXT.active_paging_info",
+    "call address_space_build_verify_boot_mappings",
+    "call paging_space_seal_for_activation",
+    "ADDRESS_SPACE_ACTIVATION_CR3_FLUSH_PCID0",
+):
+    assert token in prepare, token
+assert "mov cr3" not in prepare.lower()
+assert "invlpg" not in prepare.lower()
+assert "ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR" in ABI
+assert "ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT" in ABI
+assert "ADDRESS_SPACE_BUILD_ERROR_TLB_POLICY" in ABI
+assert "ADDRESS_SPACE_ACTIVATION_REPORT_size != 48" in ABI
+print("activation readiness gate: 14 structural checks passed")

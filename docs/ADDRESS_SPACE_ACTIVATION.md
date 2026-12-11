@@ -1,0 +1,54 @@
+# Inactive address-space activation readiness
+
+Milestone 38 adds an explicit finalization gate for a fully constructed
+replacement kernel address space. The gate produces an
+`ADDRESS_SPACE_ACTIVATION_REPORT` and seals the existing `PAGING_SPACE_INFO`
+ledger. It does **not** load CR3, modify CR0/CR4/EFER, execute `INVLPG`, issue an
+INVPCID operation, or otherwise change active paging state.
+
+## Preconditions checked
+
+1. `ADDRESS_SPACE_BUILD_INFO` must show successful direct-map installation,
+   boot-continuity installation, mapping-ledger registration, and the prior
+   mapping/permission seal.
+2. The candidate `PAGING_INFO` root must match the build and mapping-ledger
+   records, and must differ from the currently active root.
+3. The paging-space record must be valid, not previously sealed or activated,
+   use PCID 0, and carry `PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED`.
+4. Both installers must reference the same initialized page allocator. The
+   allocator's free/owned/total page counters and range/owner storage bounds
+   are checked. Its live generation must equal the generation recorded by the
+   boot-map installer and the previous build seal; the direct-map generation
+   may not be newer than the live allocator generation.
+5. Boot-continuity translations and their expected permissions/cache selector
+   bits are walked again immediately before the paging-space seal.
+
+## Finalization and report
+
+After these checks, `address_space_build_prepare_activation` delegates to
+`paging_space_seal_for_activation`. That API rechecks the live active-root
+snapshot under the shared paging-space serialization lock, validates page-table
+ownership and the complete mapping ledger, and seals the record while keeping
+PCID 0's TLB-flush-required policy.
+
+The report records the candidate physical root, mapping-space generation,
+allocator generation, activation-generation counter, PCID (zero), and the
+required future CR3 policy. A future activation backend must perform a
+PCID-0-flushing CR3 load; when PCIDE is enabled, it must not use the CR3
+no-flush bit. The report means only that the software prerequisites passed; it
+is not proof that a hardware activation is safe before native assembly,
+linking, emulator, and target-hardware testing.
+
+## Failure behavior
+
+Any failed precondition returns an explicit error and does not report READY.
+If the paging-space sealing API has already sealed the record and a subsequent
+stability check fails, the address space remains sealed but is not reported as
+ready; it must not be activated and should be discarded with its metadata.
+
+## Current validation boundary
+
+The source-level and Python reference checks cover ABI layout, call ordering,
+precondition checks, and the absence of CR3/TLB-changing instructions in this
+readiness gate. They do not execute the NASM routine. Native assembly/link,
+QEMU/OVMF boot, and physical-hardware validation remain required.

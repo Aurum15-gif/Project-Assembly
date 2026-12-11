@@ -1,6 +1,42 @@
 # Implementation Status
 
-## Current milestone — boot-map installer callback-state preservation (Milestone 33)
+## Current milestone — inactive address-space activation readiness (Milestone 38)
+
+**Source integrated into build:** yes (`address_space_build.asm` was already in the kernel link)
+**Python reference/source checks:** passing (`make check`)
+**Assembled and linked:** not yet — NASM is not installed in the environment
+**Boot-tested in a VM:** not yet
+**Tested on target hardware:** not yet
+
+### Implemented in source
+
+1. Added `ADDRESS_SPACE_ACTIVATION_REPORT` and an explicit
+   `address_space_build_prepare_activation` finalization entry point.
+2. Rechecks the build seal, candidate root identity, inactive-root state,
+   PCID-0 selection, and the required TLB-flush policy.
+3. Requires direct-map and boot-map installers to share one page allocator;
+   validates allocator range/owner bounds and the free/owned/total page
+   accounting invariant.
+4. Requires the live allocator generation to match the final boot-map install
+   and the earlier build seal. Any subsequent owner/free-list mutation blocks
+   readiness.
+5. Rewalks the boot-continuity mappings and delegates final mapping-ledger,
+   page-table-ownership, active-root-snapshot, and serialization checks to
+   `paging_space_seal_for_activation`.
+6. Seals paging-space metadata and emits a readiness report without loading
+   CR3, changing control registers, or flushing the TLB.
+
+### Runtime boundary
+
+The new gate is opt-in and is not called by startup. Even a READY report is only
+software readiness: it does not activate the address space. Native NASM
+assembly/linking, QEMU/OVMF testing, and target-hardware testing remain
+outstanding. Do not use this source to install or boot the OS on the target PC
+until those stages pass.
+
+---
+
+## Earlier milestone — boot-map installer callback-state preservation (Milestone 33)
 
 **Source integrated into build:** yes (existing boot-map installer)
 **Python reference tests:** passing (`make check`)

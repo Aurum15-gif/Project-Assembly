@@ -8,11 +8,14 @@ DEFAULT REL
 %include "include/direct_map_install.inc"
 %include "include/boot_map.inc"
 %include "include/paging.inc"
+%include "include/page_allocator.inc"
 %include "include/direct_map.inc"
 EXTERN direct_map_install
 EXTERN boot_map_install
 EXTERN paging_space_register_verified
 EXTERN paging_walk_virtual
+EXTERN paging_space_seal_for_activation
+EXTERN paging_space_validate_pair
 SECTION .text
 GLOBAL address_space_build_inactive
 
@@ -594,4 +597,355 @@ address_space_build_seal:
     pop r13
     pop r12
     pop rbx
+    ret
+
+
+; Final activation-readiness gate. This seals paging-space metadata only; it
+; does not load CR3, change control registers, or invalidate TLB entries.
+; RDI=ADDRESS_SPACE_BUILD_CONTEXT * -> EAX=ADDRESS_SPACE_BUILD_ERROR_*.
+; The caller must have IF=0, as required by the allocator and paging-space APIs.
+GLOBAL address_space_build_prepare_activation
+address_space_build_prepare_activation:
+    test rdi, rdi
+    jz .activation_input
+    test rdi, 7
+    jnz .activation_input
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 8
+    mov rbx, rdi
+    cmp dword [rbx + ADDRESS_SPACE_BUILD_CONTEXT.flags], ADDRESS_SPACE_BUILD_CONTEXT_VALID
+    jne .activation_no_record
+    cmp dword [rbx + ADDRESS_SPACE_BUILD_CONTEXT.reserved], 0
+    jne .activation_no_record
+
+    mov rbp, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
+    test rbp, rbp
+    jz .activation_no_record
+    test rbp, 7
+    jnz .activation_no_record
+    mov rax, rbp
+    add rax, ADDRESS_SPACE_BUILD_INFO_size
+    jc .activation_no_record
+    mov r12, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.activation_report]
+    test r12, r12
+    jz .activation_no_record
+    test r12, 7
+    jnz .activation_no_record
+    mov rax, r12
+    add rax, ADDRESS_SPACE_ACTIVATION_REPORT_size
+    jc .activation_no_record
+
+    ; A previous successful call is idempotent only while all snapshots remain
+    ; unchanged and the paging-space seal is still present.
+    mov eax, [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.flags]
+    cmp eax, (ADDRESS_SPACE_ACTIVATION_REPORT_VALID | ADDRESS_SPACE_ACTIVATION_REPORT_READY | ADDRESS_SPACE_ACTIVATION_REPORT_LEDGER_SEALED | ADDRESS_SPACE_ACTIVATION_REPORT_ALLOCATOR_STABLE | ADDRESS_SPACE_ACTIVATION_REPORT_ROOT_INACTIVE | ADDRESS_SPACE_ACTIVATION_REPORT_TLB_FLUSH_REQUIRED | ADDRESS_SPACE_ACTIVATION_REPORT_BOOT_VERIFIED)
+    je .activation_idempotent
+
+    ; Reset report before evaluating this attempt.
+    mov dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.flags], ADDRESS_SPACE_ACTIVATION_REPORT_VALID
+    mov dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.last_error], ADDRESS_SPACE_BUILD_ERROR_NONE
+    mov qword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.root_physical], 0
+    mov qword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.space_generation], 0
+    mov qword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation], 0
+    mov qword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.activation_generation], 0
+    mov dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.required_cr3_flush], 0
+    mov dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.pcid], 0
+
+    ; The build seal, not a mere successful installer return, is required.
+    mov eax, [rbp + ADDRESS_SPACE_BUILD_INFO.flags]
+    cmp eax, (ADDRESS_SPACE_BUILD_FLAG_VALID | ADDRESS_SPACE_BUILD_FLAG_STARTED | ADDRESS_SPACE_BUILD_FLAG_DIRECT_OK | ADDRESS_SPACE_BUILD_FLAG_BOOT_OK | ADDRESS_SPACE_BUILD_FLAG_SEALED | ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK)
+    jne .activation_incomplete
+
+    mov r14, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_info]
+    mov r13, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_context]
+    test r14, r14
+    jz .activation_bad_context
+    test r13, r13
+    jz .activation_bad_context
+    test r14, 7
+    jnz .activation_bad_context
+    test r13, 7
+    jnz .activation_bad_context
+
+    ; Verify this is a fresh PCID-0 candidate root with an explicit flush
+    ; requirement. The actual active-root comparison is repeated by the seal.
+    mov eax, [r14 + PAGING_SPACE_INFO.flags]
+    test eax, PAGING_SPACE_FLAG_VALID
+    jz .activation_incomplete
+    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
+    jnz .activation_active_root
+    test eax, PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED
+    jz .activation_tlb_policy
+    cmp dword [r14 + PAGING_SPACE_INFO.pcid], 0
+    jne .activation_tlb_policy
+    mov rax, [r13 + PAGING_SPACE_CONTEXT.target_paging_info]
+    test rax, rax
+    jz .activation_bad_context
+    test rax, 7
+    jnz .activation_bad_context
+    cmp rax, [r13 + PAGING_SPACE_CONTEXT.active_paging_info]
+    je .activation_active_root
+    mov rdx, [rax + PAGING_INFO.root_physical]
+    cmp rdx, [r14 + PAGING_SPACE_INFO.root_physical]
+    jne .activation_incomplete
+    cmp rdx, [rbp + ADDRESS_SPACE_BUILD_INFO.root_physical]
+    jne .activation_incomplete
+    mov [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.root_physical], rdx
+    or dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.flags], ADDRESS_SPACE_ACTIVATION_REPORT_ROOT_INACTIVE | ADDRESS_SPACE_ACTIVATION_REPORT_TLB_FLUSH_REQUIRED
+
+    ; Both installers must reference exactly the same allocator. Its current
+    ; generation must equal the last boot-map commit generation; otherwise an
+    ; owner/free-list mutation happened after the candidate mappings were built.
+    mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.direct_map_context]
+    test rax, rax
+    jz .activation_bad_context
+    test rax, 7
+    jnz .activation_bad_context
+    mov rdx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.boot_map_context]
+    test rdx, rdx
+    jz .activation_bad_context
+    test rdx, 7
+    jnz .activation_bad_context
+    mov rcx, [rax + DIRECT_MAP_INSTALL_CONTEXT.page_allocator_info]
+    test rcx, rcx
+    jz .activation_allocator
+    cmp rcx, [rdx + BOOT_MAP_CONTEXT.page_allocator_info]
+    jne .activation_allocator
+    test rcx, 7
+    jnz .activation_allocator
+    mov r15, rcx
+    cmp dword [r15 + PAGE_ALLOCATOR_INFO.flags], PAGE_ALLOCATOR_FLAG_VALID
+    jne .activation_allocator
+    mov eax, [r15 + PAGE_ALLOCATOR_INFO.free_range_count]
+    cmp eax, [r15 + PAGE_ALLOCATOR_INFO.free_range_capacity]
+    ja .activation_allocator
+    mov eax, [r15 + PAGE_ALLOCATOR_INFO.owner_count]
+    cmp eax, [r15 + PAGE_ALLOCATOR_INFO.owner_capacity]
+    ja .activation_allocator
+    cmp dword [r15 + PAGE_ALLOCATOR_INFO.free_range_capacity], 0
+    je .activation_allocator
+    cmp dword [r15 + PAGE_ALLOCATOR_INFO.owner_capacity], 0
+    je .activation_allocator
+    mov rax, [r15 + PAGE_ALLOCATOR_INFO.free_ranges_pointer]
+    test rax, rax
+    jz .activation_allocator
+    test rax, 7
+    jnz .activation_allocator
+    mov rax, [r15 + PAGE_ALLOCATOR_INFO.owners_pointer]
+    test rax, rax
+    jz .activation_allocator
+    test rax, 7
+    jnz .activation_allocator
+    mov rax, [r15 + PAGE_ALLOCATOR_INFO.free_pages]
+    add rax, [r15 + PAGE_ALLOCATOR_INFO.owned_pages]
+    jc .activation_allocator
+    cmp rax, [r15 + PAGE_ALLOCATOR_INFO.total_pages]
+    jne .activation_allocator
+    mov rax, [r15 + PAGE_ALLOCATOR_INFO.generation]
+    test rax, rax
+    jz .activation_allocator
+    mov [rsp], rax
+
+    mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.direct_map_context]
+    mov rax, [rax + DIRECT_MAP_INSTALL_CONTEXT.install_info]
+    test rax, rax
+    jz .activation_allocator
+    test rax, 7
+    jnz .activation_allocator
+    cmp dword [rax + DIRECT_MAP_INSTALL_INFO.flags], (DIRECT_MAP_INSTALL_FLAG_VALID | DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE)
+    jne .activation_allocator
+    cmp dword [rax + DIRECT_MAP_INSTALL_INFO.last_error], DIRECT_MAP_INSTALL_ERROR_NONE
+    jne .activation_allocator
+    cmp dword [rax + DIRECT_MAP_INSTALL_INFO.reserved], 0
+    jne .activation_allocator
+    mov rdx, [rax + DIRECT_MAP_INSTALL_INFO.root_physical]
+    cmp rdx, [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.root_physical]
+    jne .activation_incomplete
+    mov rdx, [rax + DIRECT_MAP_INSTALL_INFO.expected_4k_leaves]
+    cmp rdx, [rax + DIRECT_MAP_INSTALL_INFO.committed_4k_leaves]
+    jne .activation_incomplete
+    mov rdx, [rax + DIRECT_MAP_INSTALL_INFO.expected_2m_leaves]
+    cmp rdx, [rax + DIRECT_MAP_INSTALL_INFO.committed_2m_leaves]
+    jne .activation_incomplete
+    cmp qword [rax + DIRECT_MAP_INSTALL_INFO.committed_bytes], 0
+    je .activation_incomplete
+    mov rdx, [rax + DIRECT_MAP_INSTALL_INFO.allocator_generation]
+    test rdx, rdx
+    jz .activation_allocator
+    cmp rdx, [rsp]
+    ja .activation_allocator
+
+    mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.boot_map_context]
+    mov rax, [rax + BOOT_MAP_CONTEXT.install_info]
+    test rax, rax
+    jz .activation_allocator
+    test rax, 7
+    jnz .activation_allocator
+    cmp dword [rax + BOOT_MAP_INSTALL_INFO.flags], (BOOT_MAP_INSTALL_FLAG_VALID | BOOT_MAP_INSTALL_FLAG_BUILT_INACTIVE)
+    jne .activation_allocator
+    cmp dword [rax + BOOT_MAP_INSTALL_INFO.last_error], BOOT_MAP_ERROR_NONE
+    jne .activation_allocator
+    cmp dword [rax + BOOT_MAP_INSTALL_INFO.reserved], 0
+    jne .activation_incomplete
+    mov rdx, [rax + BOOT_MAP_INSTALL_INFO.root_physical]
+    cmp rdx, [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.root_physical]
+    jne .activation_incomplete
+    mov rdx, [rax + BOOT_MAP_INSTALL_INFO.expected_pages]
+    cmp rdx, [rax + BOOT_MAP_INSTALL_INFO.committed_pages]
+    jne .activation_incomplete
+    cmp qword [rax + BOOT_MAP_INSTALL_INFO.committed_bytes], 0
+    je .activation_incomplete
+    mov rdx, [rax + BOOT_MAP_INSTALL_INFO.allocator_generation]
+    cmp rdx, [rsp]
+    jne .activation_allocator
+    cmp rdx, [rbp + ADDRESS_SPACE_BUILD_INFO.sealed_generation]
+    jne .activation_allocator
+    mov [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation], rdx
+    or dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.flags], ADDRESS_SPACE_ACTIVATION_REPORT_ALLOCATOR_STABLE
+
+    ; Independent mapping rewalk is repeated at this final boundary.
+    mov rdi, rbx
+    call address_space_build_verify_boot_mappings
+    test eax, eax
+    jnz .activation_verify
+    or dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.flags], ADDRESS_SPACE_ACTIVATION_REPORT_BOOT_VERIFIED
+
+    ; The paging-space API acquires the shared lock, rechecks the active-root
+    ; snapshot and page-table ownership, validates every ledger record, and
+    ; atomically seals the metadata with PCID 0's flush-required policy.
+    mov rdx, [r14 + PAGING_SPACE_INFO.generation]
+    mov rdi, r14
+    mov rsi, r13
+    call paging_space_seal_for_activation
+    test eax, eax
+    jnz .activation_seal_error
+    mov eax, [r14 + PAGING_SPACE_INFO.flags]
+    cmp eax, (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
+    jne .activation_stale
+    cmp dword [r14 + PAGING_SPACE_INFO.pcid], 0
+    jne .activation_tlb_policy
+    mov rax, [r15 + PAGE_ALLOCATOR_INFO.generation]
+    cmp rax, [rsp]
+    jne .activation_stale
+    mov rax, [r14 + PAGING_SPACE_INFO.generation]
+    mov [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.space_generation], rax
+    mov rax, [r14 + PAGING_SPACE_INFO.activation_generation]
+    mov [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.activation_generation], rax
+    mov dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.required_cr3_flush], ADDRESS_SPACE_ACTIVATION_CR3_FLUSH_PCID0
+    mov dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.pcid], 0
+    or dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.flags], ADDRESS_SPACE_ACTIVATION_REPORT_LEDGER_SEALED | ADDRESS_SPACE_ACTIVATION_REPORT_READY
+    mov dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.last_error], ADDRESS_SPACE_BUILD_ERROR_NONE
+    mov dword [rbp + ADDRESS_SPACE_BUILD_INFO.last_error], ADDRESS_SPACE_BUILD_ERROR_NONE
+    xor eax, eax
+    jmp .activation_return
+
+.activation_idempotent:
+    mov r14, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_info]
+    mov r13, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_context]
+    test r14, r14
+    jz .activation_stale
+    test r13, r13
+    jz .activation_stale
+    test r14, 7
+    jnz .activation_stale
+    test r13, 7
+    jnz .activation_stale
+    mov rdi, r14
+    mov rsi, r13
+    call paging_space_validate_pair
+    test eax, eax
+    jnz .activation_stale
+    mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.direct_map_context]
+    test rax, rax
+    jz .activation_stale
+    test rax, 7
+    jnz .activation_stale
+    mov rdx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.boot_map_context]
+    test rdx, rdx
+    jz .activation_stale
+    test rdx, 7
+    jnz .activation_stale
+    mov rax, [rax + DIRECT_MAP_INSTALL_CONTEXT.page_allocator_info]
+    test rax, rax
+    jz .activation_stale
+    cmp rax, [rdx + BOOT_MAP_CONTEXT.page_allocator_info]
+    jne .activation_stale
+    mov rdx, [rax + PAGE_ALLOCATOR_INFO.generation]
+    cmp rdx, [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation]
+    jne .activation_stale
+    mov rdx, [r14 + PAGING_SPACE_INFO.flags]
+    cmp edx, (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
+    jne .activation_stale
+    cmp dword [r14 + PAGING_SPACE_INFO.pcid], 0
+    jne .activation_stale
+    mov rax, [r14 + PAGING_SPACE_INFO.generation]
+    cmp rax, [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.space_generation]
+    jne .activation_stale
+    mov rax, [r14 + PAGING_SPACE_INFO.activation_generation]
+    cmp rax, [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.activation_generation]
+    jne .activation_stale
+    mov rax, [r14 + PAGING_SPACE_INFO.root_physical]
+    cmp rax, [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.root_physical]
+    jne .activation_stale
+    mov rax, [r13 + PAGING_SPACE_CONTEXT.target_paging_info]
+    test rax, rax
+    jz .activation_stale
+    mov rdx, [r13 + PAGING_SPACE_CONTEXT.active_paging_info]
+    test rdx, rdx
+    jz .activation_stale
+    mov rcx, [rax + PAGING_INFO.root_physical]
+    cmp rcx, [rdx + PAGING_INFO.root_physical]
+    je .activation_stale
+    cmp dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.required_cr3_flush], ADDRESS_SPACE_ACTIVATION_CR3_FLUSH_PCID0
+    jne .activation_stale
+    cmp dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.pcid], 0
+    jne .activation_stale
+    xor eax, eax
+    jmp .activation_return
+.activation_bad_context:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
+    jmp .activation_record
+.activation_incomplete:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE
+    jmp .activation_record
+.activation_allocator:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR
+    jmp .activation_record
+.activation_active_root:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT
+    jmp .activation_record
+.activation_tlb_policy:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_TLB_POLICY
+    jmp .activation_record
+.activation_verify:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_VERIFY
+    jmp .activation_record
+.activation_seal_error:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_ACTIVATION
+    jmp .activation_record
+.activation_stale:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_STALE
+.activation_record:
+    and dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.flags], ~ADDRESS_SPACE_ACTIVATION_REPORT_READY
+    mov [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.last_error], eax
+    mov [rbp + ADDRESS_SPACE_BUILD_INFO.last_error], eax
+    jmp .activation_return
+.activation_no_record:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
+.activation_return:
+    add rsp, 8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.activation_input:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
     ret

@@ -17,6 +17,20 @@
 %define ADDRESS_SPACE_BUILD_ERROR_GENERATION  7
 %define ADDRESS_SPACE_BUILD_ERROR_LEDGER      8
 %define ADDRESS_SPACE_BUILD_ERROR_VERIFY      9
+%define ADDRESS_SPACE_BUILD_ERROR_ACTIVATION  10
+%define ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR   11
+%define ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT 12
+%define ADDRESS_SPACE_BUILD_ERROR_TLB_POLICY  13
+%define ADDRESS_SPACE_BUILD_ERROR_STALE       14
+
+%define ADDRESS_SPACE_ACTIVATION_REPORT_VALID             (1 << 0)
+%define ADDRESS_SPACE_ACTIVATION_REPORT_READY             (1 << 1)
+%define ADDRESS_SPACE_ACTIVATION_REPORT_LEDGER_SEALED      (1 << 2)
+%define ADDRESS_SPACE_ACTIVATION_REPORT_ALLOCATOR_STABLE   (1 << 3)
+%define ADDRESS_SPACE_ACTIVATION_REPORT_ROOT_INACTIVE      (1 << 4)
+%define ADDRESS_SPACE_ACTIVATION_REPORT_TLB_FLUSH_REQUIRED (1 << 5)
+%define ADDRESS_SPACE_ACTIVATION_REPORT_BOOT_VERIFIED      (1 << 6)
+%define ADDRESS_SPACE_ACTIVATION_CR3_FLUSH_PCID0           1
 
 struc ADDRESS_SPACE_BUILD_INFO
     .flags:             resd 1
@@ -37,13 +51,29 @@ struc ADDRESS_SPACE_BUILD_CONTEXT
     .flags:              resd 1
     .reserved:           resd 1
     .paging_space_info:  resq 1 ; required initialized PAGING_SPACE_INFO *
-    .paging_space_context: resq 1 ; required PAGING_SPACE_CONTEXT * for the same root
+    .paging_space_context: resq 1 ; PAGING_SPACE_CONTEXT * for the same root
+    .activation_report:  resq 1 ; ADDRESS_SPACE_ACTIVATION_REPORT *
 endstruc
-%if ADDRESS_SPACE_BUILD_CONTEXT_size != 48
-    %error "ADDRESS_SPACE_BUILD_CONTEXT must remain 48 bytes"
+%if ADDRESS_SPACE_BUILD_CONTEXT_size != 56
+    %error "ADDRESS_SPACE_BUILD_CONTEXT must remain 56 bytes"
+%endif
+
+struc ADDRESS_SPACE_ACTIVATION_REPORT
+    .flags:                 resd 1
+    .last_error:            resd 1
+    .root_physical:         resq 1
+    .space_generation:      resq 1
+    .allocator_generation:  resq 1
+    .activation_generation: resq 1
+    .required_cr3_flush:    resd 1 ; ADDRESS_SPACE_ACTIVATION_CR3_FLUSH_PCID0
+    .pcid:                  resd 1 ; currently always zero
+endstruc
+%if ADDRESS_SPACE_ACTIVATION_REPORT_size != 48
+    %error "ADDRESS_SPACE_ACTIVATION_REPORT must remain 48 bytes"
 %endif
 
 ; address_space_build_verify_boot_mappings re-walks every boot-continuity
 ; page and validates translation, supervisor, W^X, and PAT selector bits.
-; address_space_build_seal runs this verification before recording the seal.
-; Neither routine activates CR3.
+; address_space_build_seal runs this verification before recording the build
+; seal. address_space_build_prepare_activation performs final ledger/allocator/
+; root/TLB checks and seals the PAGING_SPACE_INFO metadata, but never loads CR3.
