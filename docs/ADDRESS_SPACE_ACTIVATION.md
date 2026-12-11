@@ -228,8 +228,11 @@ M159 integrates `address_space_build_verify_transition_preconditions` into
 `BSP_TRANSITION_STATE` into a 144-byte aligned local stack buffer, then calls
 the aggregate verifier with the existing build context and snapshot. The
 aggregate gate performs the generation-sealed root/allocator/installer/
-callback/cache checks and composes the descriptor, CPU-mode, transition-range,
-PAT/MTRR, stack, and handler-target audits. The shared mutation lock is released
+callback/cache checks and invokes the full M152 fatal exception-path audit.
+That audit composes the descriptor, CPU-mode, transition-range, PAT/MTRR,
+stack and handler-target checks, then verifies candidate-root mappings for
+`isr_common`, the fatal dispatcher, bounded serial writer, vector-specific
+diagnostic strings, writable diagnostic slots, and serial-ready state. The shared mutation lock is released
 for the longer mapping verification and reacquired for stale-generation checks.
 
 A capture failure maps to the input error. Any aggregate-verifier error is
@@ -242,3 +245,22 @@ wire it into normal startup. It does not load CR3, write CR0/CR4/EFER or MSRs,
 change descriptor registers, modify page tables, invalidate TLB entries, or
 activate the candidate root. The final report still describes software
 preconditions only; a later CR3 backend must perform its own transition protocol.
+
+
+## M160 fatal exception-path continuity at activation readiness
+
+M160 changes the aggregate transition-precondition verifier to call
+`address_space_build_verify_fault_path` rather than calling the descriptor-state
+auditor directly. The fault-path routine composes the descriptor/CPU-mode/IST
+audit, then checks that the candidate root maps the shared exception entry,
+fatal dispatcher, bounded COM1 writer, fatal/NMI/MCE/double-fault diagnostic
+strings, writable diagnostic slots, and serial-ready byte with the required
+supervisor permissions and effective-WB cache policy.
+
+The aggregate verifier still runs immediately before the paging-space seal.
+Any exception-path mapping failure propagates through the activation report and
+prevents READY. The change does not call activation from startup, enable
+interrupts, modify the IDT/TSS, change page tables, invalidate TLB state, or
+load CR3. It proves only that emergency dependencies are present in the
+candidate when the opt-in readiness function is called; it is not a live root
+switch or a recoverable exception design.
