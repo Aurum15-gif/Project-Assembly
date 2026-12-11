@@ -24,8 +24,17 @@ from qemu_boot_test import (
 
 
 class QemuBootHarnessTests(unittest.TestCase):
-    def test_ready_marker_classification(self):
-        self.assertEqual(classify_serial_output("boot\n" + READY_MARKER), "READY")
+    def test_ready_marker_classification_requires_ordered_startup_progress(self):
+        output = "\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER))
+        self.assertEqual(classify_serial_output(output), "READY")
+
+    def test_idle_marker_without_startup_progress_is_incomplete(self):
+        self.assertEqual(classify_serial_output(READY_MARKER), "INCOMPLETE")
+
+    def test_out_of_order_startup_progress_is_incomplete(self):
+        markers = list(BOOT_PROGRESS_MARKERS)
+        markers[0], markers[1] = markers[1], markers[0]
+        self.assertEqual(classify_serial_output("\n".join((*markers, READY_MARKER))), "INCOMPLETE")
 
     def test_fatal_markers_take_precedence(self):
         for marker in FATAL_MARKERS:
@@ -46,7 +55,7 @@ class QemuBootHarnessTests(unittest.TestCase):
     def _fixture(self, root: Path) -> tuple[Path, Path, Path, Path]:
         qemu = root / "fake-qemu"
         ready_printf = (
-            "printf '%s\\\\n' "
+            "printf '%s\\n' "
             + " ".join("'" + marker + "'" for marker in (*BOOT_PROGRESS_MARKERS, READY_MARKER))
             + ' > "$SERIAL"'
         )
@@ -142,6 +151,12 @@ class QemuBootHarnessTests(unittest.TestCase):
         result = self._run_fake("ready")
         self.assertTrue(result.success)
         self.assertEqual(result.status, "READY")
+
+    def test_fake_qemu_idle_marker_without_progress_is_failure(self):
+        result = self._run_fake("incomplete")
+        self.assertFalse(result.success)
+        self.assertEqual(result.status, "INCOMPLETE")
+        self.assertIn("omitted or reordered startup milestones", result.detail)
 
     def test_fake_qemu_idle_marker_without_progress_is_failure(self):
         result = self._run_fake("incomplete")
