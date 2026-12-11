@@ -1484,7 +1484,7 @@ for token in (
 ):
     if token not in cache_policy_live_code:
         raise AssertionError(f"Live PAT/MTRR freshness verifier is missing: {token}")
-for forbidden in (r"\\bwrmsr\\b", r"\\bmov\\s+cr[0-4]\\s*,", r"\\binvlpg\\b", r"\\binvpcid\\b"):
+for forbidden in (r"\bwrmsr\b", r"\bmov\s+cr[0-4]\s*,", r"\binvlpg\b", r"\binvpcid\b"):
     if re.search(forbidden, cache_policy_live_code, re.IGNORECASE):
         raise AssertionError(f"Live PAT/MTRR freshness verifier must be read-only: {forbidden}")
 if "call cache_policy_range_is_wb" not in (ROOT / "kernel/mm/address_space_build.asm").read_text():
