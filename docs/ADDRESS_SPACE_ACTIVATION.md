@@ -55,6 +55,9 @@ QEMU/OVMF boot, and physical-hardware validation remain required.
 
 ## Runtime integration boundary
 
+Milestone 145 adds the bounded source audit in `docs/ADDRESS_SPACE_TRANSITION_AUDIT.md`. It inventories the immediate BSP identity-map footprint and explicitly lists resources that are not included. Passing that audit does not authorize a CR3 transition; the runtime gates below remain mandatory.
+
+
 The current kernel entry path does not call
 `address_space_build_prepare_activation`, `paging_space_seal_for_activation`,
 or an address-space activation backend. Startup only inventories and plans the
