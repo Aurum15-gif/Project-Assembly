@@ -716,6 +716,7 @@ for token in (
     "VERIFY_FAULT_PATH_RANGE nmi_exception_message, nmi_exception_message_end",
     "VERIFY_FAULT_PATH_RANGE mce_exception_message, mce_exception_message_end",
     "VERIFY_FAULT_PATH_RANGE double_fault_exception_message, double_fault_exception_message_end",
+    "VERIFY_FAULT_PATH_RANGE double_fault_test_trigger, double_fault_test_trigger_end",
     "VERIFY_FAULT_PATH_RANGE fault_diagnostics_start, fault_diagnostics_end",
     "VERIFY_FAULT_PATH_RANGE serial_ready, serial_ready_end",
     "ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_EXEC",
@@ -727,7 +728,7 @@ for token in (
     "call address_space_transition_verify_range",
 ):
     assert token in fault_path, token
-assert fault_path.count("VERIFY_FAULT_PATH_RANGE ") == 10  # macro definition + 9 ranges
+assert fault_path.count("VERIFY_FAULT_PATH_RANGE ") == 11  # macro definition + 10 ranges
 assert "call address_space_build_verify_fault_path" not in ASM
 assert "call address_space_build_verify_fault_path" not in ENTRY.lower()
 
@@ -782,6 +783,10 @@ for token in (
     "lea rdi, [rel mce_exception_message]",
     "cmp qword [rel last_exception_vector], 8",
     "lea rdi, [rel double_fault_exception_message]",
+    "double_fault_test_trigger:",
+    "push rax",
+    "ud2",
+    "double_fault_test_trigger_end:",
     "call arch_serial_write",
     "sub rsp, 8",
     "lea rdi, [rel exception_halt_message]",
