@@ -141,7 +141,7 @@ class NativeValidationReportTests(unittest.TestCase):
             build = Path(temporary) / "build"
             build.mkdir()
             (build / "mce-test.serial.log").write_text(
-                "\\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER, MCE_DELIVERY_MARKER, FATAL_MARKERS[0])) + "\\n",
+                "\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER, MCE_DELIVERY_MARKER, FATAL_MARKERS[0])) + "\n",
                 encoding="utf-8",
             )
             passed = report_module.collect_report(
@@ -161,7 +161,7 @@ class NativeValidationReportTests(unittest.TestCase):
             build = Path(temporary) / "build"
             build.mkdir()
             (build / "double-fault-test.serial.log").write_text(
-                "\\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER, DOUBLE_FAULT_DELIVERY_MARKER, FATAL_MARKERS[0])) + "\\n",
+                "\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER, DOUBLE_FAULT_DELIVERY_MARKER, FATAL_MARKERS[0])) + "\n",
                 encoding="utf-8",
             )
             passed = report_module.collect_report(
