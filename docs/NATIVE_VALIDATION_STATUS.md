@@ -66,25 +66,31 @@ invalidation, USB write, or target-SSD write is authorized by this milestone.
 linking, real QEMU/OVMF boot, and physical-hardware validation remain blocked
 or unperformed. This project is not an installable desktop operating system.
 
-## Milestone 44 — Toolchain bootstrap workflow
+## Milestone 45 — Native assembly verification attempt
 
-The current execution environment was rechecked during Milestone 44. NASM,
-QEMU, and OVMF remain unavailable. A fresh `apt-get update` attempt timed out
-against the configured Debian mirrors; the package manager did not install or
-change any packages.
+The native build was retried after Milestone 44. The toolchain bootstrap was
+explicitly invoked with `--apply`, but `apt-get update` timed out while
+contacting the configured Debian trixie, trixie-updates, and security mirrors.
+The package manager did not reach the installation step; NASM, QEMU, and OVMF
+remain unavailable.
 
-To make the next attempt reproducible and avoid accidental host changes, the
-repository now includes `tools/bootstrap_toolchain.sh`:
+Validation performed in this milestone:
 
-- Default invocation is report-only and prints the required package command.
-- `--apply` is required before any package-manager action.
-- Installation is restricted to Debian-family systems with `apt-get`.
-- Package indexes must refresh successfully before installation is attempted.
-- If index refresh fails, installation is skipped and the script exits with a
-  distinct status.
-- NASM, QEMU, and OVMF are requested; `lld` is added only if LLVM linkers are
-  missing.
-- The environment doctor runs after successful installation.
+- Full `make check`: PASS, including the toolchain bootstrap regression tests.
+- Build-manifest audit: all 23 NASM source/object pairs are accounted for and
+  each declared object is linked exactly once.
+- `make build`: BLOCKED by the environment preflight because NASM and VM
+  firmware/emulator prerequisites are absent. No assembly or link step ran.
+- Build preservation probe: PASS; a pre-existing sentinel in `build/` remained
+  unchanged after the blocked build attempt.
+- `git diff --check`: PASS.
 
-The helper is covered by fake-package-manager tests; those tests do not claim
-that packages were downloaded or installed in this environment.
+No claim is made that NASM syntax, object generation, PE/COFF linking, UEFI
+firmware behavior, or kernel execution has been validated. The next required
+step is to restore package-repository access or provide NASM through a trusted
+local package source, then run the actual assembly and link pipeline before
+attempting QEMU/OVMF.
+
+No USB drive or target SSD was accessed. Paging activation remains disconnected
+from startup. The project remains an early OS bootstrap, not an installable
+desktop operating system.
