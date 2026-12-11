@@ -1,0 +1,60 @@
+#!/usr/bin/env python3
+"""Regression tests for NASM-to-linker manifest validation."""
+from pathlib import Path
+import tempfile
+import unittest
+
+from check_build_manifest import audit_build_manifest
+
+
+VALID_BUILD = r'''#!/usr/bin/env bash
+nasm -f win64 -I "$ROOT/boot/uefi/" "$ROOT/boot/uefi/bootloader.asm" -o "$BUILD/obj/bootloader.obj"
+nasm -f elf64 -I "$ROOT/" "$ROOT/kernel/entry.asm" -o "$BUILD/obj/kernel-entry.o"
+lld-link /subsystem:efi_application /out:"$ESP/EFI/BOOT/BOOTX64.EFI" "$BUILD/obj/bootloader.obj"
+ld.lld -T "$ROOT/kernel/linker.ld" -o "$ESP/EFI/PROJECT/KERNEL.BIN" "$BUILD/obj/kernel-entry.o"
+python3 "$ROOT/tools/verify_artifacts.py"
+'''
+
+
+class BuildManifestTests(unittest.TestCase):
+    def make_root(self) -> Path:
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        (root / "boot/uefi").mkdir(parents=True)
+        (root / "kernel").mkdir()
+        (root / "tools").mkdir()
+        for path in ("boot/uefi/bootloader.asm", "kernel/entry.asm", "kernel/linker.ld"):
+            (root / path).write_text("; fixture\n")
+        return root
+
+    def test_valid_manifest(self) -> None:
+        root = self.make_root()
+        self.assertEqual(audit_build_manifest(root, VALID_BUILD), [])
+
+    def test_missing_source_is_reported(self) -> None:
+        root = self.make_root()
+        (root / "kernel/entry.asm").unlink()
+        errors = audit_build_manifest(root, VALID_BUILD)
+        self.assertTrue(any("kernel/entry.asm" in item for item in errors))
+
+    def test_unlinked_assembled_object_is_reported(self) -> None:
+        root = self.make_root()
+        script = VALID_BUILD.replace('"$BUILD/obj/kernel-entry.o"\n', '')
+        errors = audit_build_manifest(root, script)
+        self.assertTrue(any("not linked" in item for item in errors))
+
+    def test_unfinished_shell_continuation_is_reported(self) -> None:
+        root = self.make_root()
+        errors = audit_build_manifest(root, VALID_BUILD + "\nnasm -f elf64 " + chr(92))
+        self.assertTrue(any("continued tool command" in item for item in errors))
+
+    def test_unproduced_linker_object_is_reported(self) -> None:
+        root = self.make_root()
+        script = VALID_BUILD.replace('"$BUILD/obj/kernel-entry.o"\n', '"$BUILD/obj/kernel-entry.o" "$BUILD/obj/missing.o"\n')
+        errors = audit_build_manifest(root, script)
+        self.assertTrue(any("not produced by NASM" in item for item in errors))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

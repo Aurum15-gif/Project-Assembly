@@ -39,14 +39,20 @@ Build on a host with:
 - LLVM `lld-link` and `ld.lld`
 - Python 3 and Bash
 
-QEMU with x86-64 UEFI firmware is required for virtual boot testing. Neither QEMU nor NASM is available in this workspace. The package repository did not provide NASM, and external downloads are blocked by DNS resolution failure.
+QEMU with x86-64 UEFI firmware is required for virtual boot testing. This workspace currently lacks NASM, QEMU, and configured OVMF firmware. Package-index refresh timed out during this session, so native build and VM boot validation remain blocked.
 
-Run the full source/reference checks, then build:
+Run the environment report, full source/reference checks, then build:
 
 ```sh
+make doctor
 make check
-./build.sh
+make build
 ```
+
+`make doctor` reports native-build and QEMU/OVMF prerequisites without changing
+the host. The build-manifest audit verifies that every NASM source exists and
+every produced object is linked exactly once. It does not substitute for a
+native assembly/link or boot test.
 
 The build script runs source checks, assembles and links both images, then validates the PE32+ EFI subsystem and kernel image header/footprint. It creates a UEFI system-partition directory tree under `build/esp`. Copy its contents to the root of a FAT32-formatted UEFI boot device. The bootloader path is `EFI/BOOT/BOOTX64.EFI`; the kernel path is `EFI/PROJECT/KERNEL.BIN`.
 

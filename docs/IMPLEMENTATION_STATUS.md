@@ -1110,10 +1110,10 @@ outstanding. Do not use this source on the target PC yet.
 
 ## Milestone 34 — ordered inactive address-space construction
 
-**Source integrated:** yes  
-**Reference/source-structure checks:** passing (`make check`)  
-**NASM assembly and link:** not verified in this environment  
-**QEMU/OVMF boot:** not performed  
+**Source integrated:** yes
+**Reference/source-structure checks:** passing (`make check`)
+**NASM assembly and link:** not verified in this environment
+**QEMU/OVMF boot:** not performed
 **Physical hardware:** not tested
 
 ### Implemented
@@ -1141,10 +1141,10 @@ QEMU/OVMF validation remain mandatory before this entry point is used by boot.
 
 ## Milestone 35 — inactive address-space accounting seal
 
-**Source integrated:** yes  
-**Reference/source-structure checks:** passing (`make check`)  
-**NASM assembly and link:** not verified in this environment  
-**QEMU/OVMF boot:** not performed  
+**Source integrated:** yes
+**Reference/source-structure checks:** passing (`make check`)
+**NASM assembly and link:** not verified in this environment
+**QEMU/OVMF boot:** not performed
 **Physical hardware:** not tested
 
 ### Implemented
@@ -1231,3 +1231,56 @@ pages for the duration of the pass. The routine does not change CR3, CR0, CR4,
 EFER, PAT/MTRRs, or TLB state. NASM is unavailable; QEMU/OVMF and physical
 hardware validation remain outstanding. Do not install this source on the target
 PC yet.
+
+
+## Milestone 38 — activation-readiness assessment
+
+**Source integrated:** yes
+**Reference/source-structure checks:** passing (`make check`)
+**NASM assembly and link:** blocked; NASM is unavailable
+**QEMU/OVMF boot:** blocked; QEMU and OVMF firmware are unavailable
+**Physical hardware:** not tested
+
+### Implemented
+
+1. Added `address_space_build_prepare_activation`, which consolidates the
+   inactive-root readiness checks and publishes a structured report.
+2. Rechecks the mapping ledger, target root, page-table ownership, boot-map
+   mapping walk, and allocator generation at the readiness boundary.
+3. Requires the candidate root to remain inactive and PCID 0, and retains the
+   required future TLB-flush policy.
+4. Rejects allocator-generation changes after mapping construction and refuses
+   readiness when any mapping or ownership revalidation fails.
+5. Does not write CR3, alter CR0/CR4/EFER, issue INVLPG, or perform a TLB flush.
+   The routine remains disconnected from startup.
+
+These checks are structural/reference-model validation only. They do not execute
+the NASM implementation.
+
+## Milestone 39 — native-build manifest and environment preflight
+
+**Source integrated:** yes
+**Build-manifest checks:** passing
+**Environment-report tests:** passing
+**Native assembly and link:** blocked; NASM is unavailable
+**QEMU/OVMF boot:** blocked; QEMU and OVMF firmware are unavailable
+**Physical hardware:** not tested
+
+### Implemented
+
+1. Added `tools/check_build_manifest.py`. It parses the NASM and linker command
+   lines, verifies each referenced assembly source exists, and requires every
+   assembled object to be linked exactly once with no missing or extra object.
+2. Verifies the UEFI and kernel link steps, linker script, expected boot artifact
+   names, and post-link artifact verifier are present.
+3. Added `tools/check_environment.py` and the `make doctor` target. The report
+   distinguishes native-build readiness from virtual-boot readiness and checks
+   NASM, `lld-link`, `ld.lld`, Python, QEMU, and the configured OVMF files.
+4. Added regression tests for missing sources, unlinked objects, unproduced
+   linker inputs, complete manifests, missing NASM, and missing OVMF firmware.
+5. `build.sh` now runs the build-manifest and source checks before stopping on a
+   missing native tool, so direct invocation still gives useful diagnostics.
+
+The manifest audit does not assemble code. In this environment `nasm` is
+missing, and QEMU/OVMF are not installed or configured. `make doctor` reports
+those blockers. `make check` passing is not evidence of a native build or boot.
