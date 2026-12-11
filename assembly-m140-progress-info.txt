@@ -1,0 +1,25 @@
+Project Assembly — Milestone 140 progress record
+
+Milestone: Strengthen boot-map nonempty-plan control-flow regression
+Branch: work/m140-strengthen-boot-map-nonempty-regression
+Base commit: 97d966c541426a9613816c70cdfa886b7705dc16 (M139)
+Implementation commit: 21543848bf98c105a874eb7aad45176f4261fe9f
+
+Implemented:
+- Strengthened the source-contract regression in tools/test_boot_map.py.
+- The test now verifies the complete ordered control-flow contract:
+  compare total_pages against zero; branch to .plan_nonempty only for a
+  nonzero value; assign failure stage 12 for zero; jump to the plan-error
+  path; and place the success label after the zero-page failure path.
+- Retained a guard against reintroducing TEST with an immediate-zero mask,
+  which does not test whether the page-count operand is nonzero.
+
+Validation:
+- GitHub Actions validation is pending for this branch.
+- No local test execution is claimed in this progress record.
+- M139's parent checkpoint has a successful hosted native build and OVMF/QEMU
+  boot, but that result does not validate this M140 test-only change.
+
+Scope boundary:
+- No kernel assembly or runtime behavior changed in M140.
+- No merge to main, release, or publication is performed.
