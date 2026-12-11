@@ -64,6 +64,24 @@ and out-of-width addresses. The normalized fixed/variable MTRR records remain
 a captured snapshot and are not reread by this helper; any MTRR change requires
 a fresh `cache_policy_capture` before mapping publication.
 
+### `cache_policy_verify_live_snapshot` — Milestone 151
+
+Input: a validated `CACHE_POLICY_INFO *`. The verifier re-reads IA32_PAT,
+IA32_MTRRCAP, IA32_MTRR_DEF_TYPE, all eleven fixed-MTRR MSRs when fixed ranges
+are enabled, and each variable MTRR base/mask pair. It checks the live values
+against the cached raw MSRs and requires the normalized variable ranges,
+physical width, capability flags, and storage bounds to agree with the capture.
+Invalid variable slots are accepted only while the hardware valid bit remains
+clear. This routine performs no WRMSR, CR writes, TLB operations, or page-table
+updates.
+
+The M147/M148/M150 BSP continuity audit calls this freshness verifier before
+walking transition-critical ranges. The shared range walker then calls
+`cache_policy_range_is_wb` for every touched 4-KiB physical page, requiring
+MTRR WB plus PAT[0]=WB in addition to identity and permission checks. This
+proves cache type for those audited pages at audit time; it does not lock MTRRs
+or establish system-wide cache-policy agreement across APs.
+
 ### `direct_map_validate_cache`
 
 Revalidates the direct-map ledger and each extent, verifies metadata storage is
@@ -79,10 +97,10 @@ installation or AP startup, the kernel must capture the state on each
 processor that may access the mapped RAM and establish that all CPUs use a
 compatible PAT/MTRR policy. Any later change to PAT, MTRRs, CR0.CD, or CR0.NW
 invalidates the proof. This milestone does not set up rendezvous, lock MTRRs,
-configure PAT, or synchronize cache state across processors. The mapping
-publication policy rechecks live PAT before each WB or UC leaf proof, but still
-relies on the captured MTRR ledger remaining unchanged until all mappings
-using that proof are complete.
+configure PAT, or synchronize cache state across processors. The mapping publication policy rechecks live PAT before each WB or UC leaf
+proof. M151's separate transition-continuity audit additionally re-reads all
+relevant raw MTRR registers once at audit entry; it still relies on no MTRR
+mutation during the audit and while later accesses use the same mapping proof.
 
 The future direct-map installer must also ensure every direct-map leaf uses
 PAT index zero and must not create aliases of the same physical RAM with
@@ -133,3 +151,25 @@ notes that a UC type selected by a page-table entry may require cache checks
 when the same physical data was cached through another alias. A future ECAM
 resource registry must therefore prove the aperture is MMIO and is not exposed
 through a conflicting normal-RAM/WB mapping.
+
+
+## Live raw cache-state revalidation — Milestone 151
+
+The continuity audit now uses `cache_policy_verify_live_snapshot` to compare
+the retained cache-policy record with the current BSP's raw PAT and MTRR MSRs.
+It checks PAT's eight encodings and PAT0=WB, MTRR capability/default-type
+registers, fixed-MTRR contents when enabled, and every variable-MTRR base/mask
+pair against its normalized range descriptor. It also checks the captured
+CR0 paging/cache-mode bits and validates record/range storage bounds.
+
+After the raw snapshot check, every M147/M148/M150 physical page probe runs
+`cache_policy_range_is_wb` on the corresponding 4-KiB page. This requires the
+effective MTRR type to be WB with PAT index 0; PTE/PDE selector checks remain
+in the shared page-table walker. Large leaves are still walked at 4-KiB
+increments, so each segment-base anchor receives the same effective-WB proof.
+
+The raw MTRR revalidation is a point-in-time check. The kernel does not lock
+MTRRs, conduct a cross-processor rendezvous, or prevent firmware/SMM or other
+privileged software from changing them later. APs remain offline and this
+audit does not execute a root switch. No cache, page-table, CR, TLB, PAT, or
+MTRR state is written.
