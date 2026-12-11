@@ -1,44 +1,27 @@
 Project Assembly — Milestone 81 progress checkpoint
 
-Git branch: work/milestone-81-ap-resource-mapping
-Git commit: see `git log -1` in the repository bundle
-Base checkpoint: milestone-80-ap-resource-allocation (a27a4fc)
+Branch: work/milestone-81-ap-resource-mapping
+Checkpoint: AP ledger-capacity preflight model
 
-Implemented in this checkpoint:
-- Defined the AP stack/CPU-local mapping publication and recovery contract.
-- Extended the Python reference state machine to 47 tests.
-- Added distinct recovery for uncertain post-commit mapping outcomes and
-  committed-but-unledgered outcomes.
-- Added ledger-only recovery for COMMITTED_UNLEDGERED and LEDGER_PARTIAL;
-  recovery does not remap, unmap, or duplicate completed ledger registration.
-- Added a two-alias verified writable-WB initialization gate to the reference
-  model; initialization is rejected before both extents are ledgered.
-- Refined the adapter rollback design after inspecting paging_space_unmap_page:
-  each committed AP page must be registered before the next page is mapped,
-  because unmap requires a ledger entry. AP-owned VAs must be empty; exact-
-  existing mappings cannot be adopted because the ledger lacks borrowed-map
-  ownership. Per-page records must be capacity-checked against 256 slots.
-- Documented rollback ownership, partial-ledger retention, and the absence of
-  stack guard pages and startup wiring.
+Milestone 81 status:
+- AP resource mapping remains a Python reference contract; no NASM adapter or runtime recovery API has been implemented.
+- The paging commit backend consumes one PAGING_EDIT_PLAN per 4-KiB leaf. The eventual adapter must plan and commit each page in order.
+- The address-space ledger registers a verified contiguous extent per call. Safe rollback through the current unmap API requires ledger publication before advancing to the next page.
+- AP-owned destination VAs must be absent. Exact-existing mappings cannot be adopted because the current ledger/unmap contract has no borrowed-mapping ownership flag.
+- The reference model tracks transaction-owned pages, uncertain commits, pending ledger publication, rollback failures, and ledger-capacity admission.
+- The fixed ledger capacity is 256 records. Maximum configured AP extents consume 16 stack pages plus 4 CPU-local pages (20 records/AP); 12 maximum-sized AP resource pairs fit, while 13 do not. Admission must sum actual page counts before any mapping mutation.
+- Writable-WB initialization aliases remain a reference-model gate only.
 
 Validation:
-- python3 tools/test_ap_trampoline_resource_map.py: 47 PASS.
-- make check-memory: PASS; all constituent memory/paging test groups completed.
-- make check-audit: PASS; 39 NASM source/object pairs, one standalone flat
-  image, three linker invocations, 114 exported symbols, 91 call-entry stack
-  checks, Python compilation, and shell syntax checks.
+- tools/test_ap_trampoline_resource_map.py: 53 PASS.
+- make check-memory: PASS.
+- make check-audit: PASS.
 - tools/test_check_groups.py: 3 PASS.
 - git diff --check: PASS.
-- git fsck --full --strict: PASS.
 
-Scope limits:
-- This remains a contract/reference-test checkpoint. No NASM AP mapping module,
-  mapping callback adapter, or runtime recovery API has been implemented.
-- Verified active-root writable WB alias resolution and actual initialization
-  are not implemented; only their required contract is modeled.
-- Stack guard pages remain unimplemented.
-- NASM, QEMU, OVMF_CODE, and OVMF_VARS are unavailable. No native assembly,
-  native kernel link, VM firmware boot, or physical hardware validation was
-  performed.
-- AP startup, INIT/SIPI delivery, CR3 activation, TLB invalidation, and
-  multicore execution remain disabled.
+Limitations:
+- NASM, QEMU, and OVMF are unavailable; no native assembly, native link, emulator boot, or firmware validation is claimed.
+- The NASM AP mapping adapter and runtime recovery API are not implemented.
+- Active-root writable-WB alias resolution and actual resource zero-initialization are not implemented.
+- Stack guard pages and resource teardown remain unimplemented.
+- AP startup, INIT/SIPI delivery, CR3 activation, TLB invalidation, and multicore execution remain disabled.

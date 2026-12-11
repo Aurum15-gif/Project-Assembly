@@ -65,10 +65,15 @@ would let later teardown remove a mapping the AP transaction did not create.
 Therefore an exact-existing destination is a conflict for this specific
 adapter, and any earlier pages created by the transaction must be rolled back
 through their already-published per-page ledger entries. This per-page ledger
-layout consumes one ledger slot per resource page; the fixed 256-record ledger
-capacity must be checked against the maximum planned AP count before enabling
-this design. An alternative future improvement is an atomic range-map/range-
-rollback API that can roll back safely before ledger publication.
+layout consumes one ledger slot per resource page. The fixed ledger capacity is 256 records. At the configured maximum resource sizes
+(64-KiB stack plus 16-KiB CPU-local extent), one AP consumes 20 records, so at
+most 12 maximum-sized AP resource pairs fit (240 records); 13 require 260 and
+must be rejected before the first page-table mutation. Smaller extents may
+permit more APs, but admission must sum the actual page counts for every AP
+resource and compare the total against the initialized ledger capacity. The
+reference suite tests this capacity preflight. An alternative future
+improvement is an atomic range-map/range-rollback API that can roll back safely
+before ledger publication.
 
 Recovery retries only the pending page's ledger registration; it never
 replays a page commit or unmaps a committed-but-unledgered page. The API does
@@ -76,7 +81,7 @@ not provide one atomic operation spanning both resource extents. Initialization
 remains blocked until every page of both extents is verified and ledgered.
 ## Validation boundary
 
-`tools/test_ap_trampoline_resource_map.py` is a 46-test Python reference-state-machine
+`tools/test_ap_trampoline_resource_map.py` is a 53-test Python reference-state-machine
 suite. It verifies ordering, rollback ownership, uncertain post-commit mapping
 recovery, committed-but-unledgered ledger outcomes, ledger-only recovery, and
 the verified writable-WB initialization gate. It does not execute NASM or prove

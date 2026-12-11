@@ -262,6 +262,24 @@ def map_owned_extent_pages(page_count, commit_page, ledger_page, unmap_page, pro
     return "ledgered"
 
 
+def required_ledger_records(resource_page_counts):
+    """Return per-page ledger slots required by all AP-owned extents."""
+    total = 0
+    for page_count in resource_page_counts:
+        if not isinstance(page_count, int) or page_count < 0:
+            raise ValueError("page counts must be non-negative integers")
+        total += page_count
+    return total
+
+
+def ledger_capacity_sufficient(resource_page_counts, capacity=256):
+    """Preflight fixed ledger capacity before any AP mapping mutation."""
+    if not isinstance(capacity, int) or capacity < 0:
+        raise ValueError("capacity must be a non-negative integer")
+    required = required_ledger_records(resource_page_counts)
+    return required <= capacity
+
+
 def recover_owned_extent_ledger(progress, ledger_page):
     """Retry only the single mapped page whose ledger insertion did not finish."""
     if progress.pending_ledger_page is None:
@@ -276,6 +294,30 @@ def recover_owned_extent_ledger(progress, ledger_page):
     progress.pending_ledger_page = None
     progress.error = ""
     return "ledger-recovered"
+
+
+class LedgerCapacityTests(unittest.TestCase):
+    def test_maximum_sized_ap_uses_twenty_ledger_records(self):
+        # 64 KiB stack (16 pages) plus 16 KiB CPU-local extent (4 pages).
+        self.assertEqual(required_ledger_records([16, 4]), 20)
+
+    def test_twelve_maximum_sized_aps_fit_fixed_ledger(self):
+        self.assertTrue(ledger_capacity_sufficient([20] * 12, 256))
+
+    def test_thirteen_maximum_sized_aps_exceed_fixed_ledger(self):
+        self.assertFalse(ledger_capacity_sufficient([20] * 13, 256))
+
+    def test_capacity_preflight_accounts_for_mixed_resource_sizes(self):
+        self.assertTrue(ledger_capacity_sufficient([20] * 10 + [8] * 5, 256))
+        self.assertFalse(ledger_capacity_sufficient([20] * 10 + [12] * 5, 256))
+
+    def test_invalid_page_count_is_rejected(self):
+        with self.assertRaises(ValueError):
+            required_ledger_records([4, -1])
+
+    def test_invalid_capacity_is_rejected(self):
+        with self.assertRaises(ValueError):
+            ledger_capacity_sufficient([4], -1)
 
 
 class MappingTransactionTests(unittest.TestCase):
