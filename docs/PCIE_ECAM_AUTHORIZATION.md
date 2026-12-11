@@ -25,8 +25,9 @@ either validation fails.
 
 ## Alias-guard callback contract
 
-A mandatory callback supplies the global serialization boundary that the
-current codebase does not yet implement. It is called twice with
+A mandatory callback supplies the global serialization boundary. The
+standalone implementation is `paging_alias_guard_callback`, documented in
+`docs/PAGING_ALIAS_GUARD.md`. It is called twice with
 `RDI=operation`, `RSI=physical base`, `RDX=byte length`,
 `RCX=CACHE_POLICY_INFO *`, and `R8=cookie`:
 
@@ -42,10 +43,12 @@ ownership preflights. It calls END after both successful and failed registry
 claims. The registry claim is installed while the guard remains held, avoiding
 a scan-to-claim race for page-table mutations that obey the same lock.
 
-This callback is a required platform integration point and is **not yet
-implemented**. Until a backend can prove complete alias coverage and provide
-the shared mutation lock, callers must not invoke the authorization transaction
-on live hardware.
+The callback implementation is now present and is linked into both kernel
+outputs, but no startup path constructs or seals the required root inventory
+or invokes the callback. The root list is a trusted caller-supplied closed-world
+assertion, not yet maintained by the address-space lifecycle manager. Callers
+must not invoke the authorization transaction on live hardware until complete
+root inventory and native/VM validation exist.
 
 ## Mapping boundary
 
@@ -68,6 +71,8 @@ leaves the claim active as a conservative recovery state.
 `tools/test_ecam_authorization.py` supplies a reference transaction model and
 source-contract checks for validation ordering, begin/claim/end sequencing,
 claim-conflict handling, callback failure, interval bounds, and startup/build
-isolation. These tests do not execute NASM code or provide the missing alias
-callback. Native assembly/link and QEMU/OVMF boot remain required validation
+isolation. These tests do not execute NASM machine code. The alias-guard
+callback is now implemented as a standalone module, but the address-space
+lifecycle manager does not yet construct and seal the required complete root
+inventory. Native assembly/link and QEMU/OVMF boot remain required validation
 gates.

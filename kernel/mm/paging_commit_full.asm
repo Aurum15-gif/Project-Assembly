@@ -30,9 +30,10 @@
 ; present, RW, supervisor permissions. Cache-type correctness remains the alias
 ; callback's platform-specific trust contract.
 ;
-; The caller must have IF=0. The base serialization lock must be shared by every
-; writer of this inactive tree. Allocation/release callbacks must use their own
-; allocator lock and must not re-enter this backend. This routine does not edit
+; The caller must have IF=0. The base serialization-lock pointer must equal
+; paging_global_mutation_lock, shared by every current page-table writer.
+; Allocation/release callbacks use their own allocator lock and must not
+; re-enter this backend. This routine does not edit
 ; the live root, switch CR3, touch CR*, execute INVLPG, or register access windows.
 
 BITS 64
@@ -42,6 +43,7 @@ DEFAULT REL
 %include "include/page_allocator.inc"
 
 EXTERN paging_plan_map_4k
+EXTERN paging_global_mutation_lock
 EXTERN paging_walk_virtual
 EXTERN paging_commit_map_4k
 
@@ -321,6 +323,9 @@ paging_commit_map_4k_full:
     jz .full_context_error
     test r13, 7
     jnz .full_context_error
+    lea rax, [rel paging_global_mutation_lock]
+    cmp r13, rax
+    jne .full_context_error
     mov [rsp + FULL_LOCAL_LOCK_PTR], r13
 
     ; Validate plan dimensions and derive how many empty child tables are needed.

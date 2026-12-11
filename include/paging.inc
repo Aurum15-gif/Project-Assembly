@@ -148,7 +148,7 @@ struc PAGING_COMMIT_CONTEXT
     .table_owner_cookie:        resq 1
     .writable_alias_resolver:   resq 1 ; alias in the currently active address space
     .writable_cookie:           resq 1
-    .serialization_lock:        resq 1 ; shared qword lock, initially zero
+    .serialization_lock:        resq 1 ; must equal &paging_global_mutation_lock
     .flags:                     resd 1
     .table_owner_id:            resd 1 ; must be PAGE_OWNER_PAGE_TABLE
     .reserved:                  resq 1
@@ -248,7 +248,7 @@ struc PAGING_SPACE_CONTEXT
     .table_owner_cookie:    resq 1
     .target_validator:      resq 1 ; RDI=PA, RSI=owner, RDX=map flags, RCX=cookie
     .target_cookie:         resq 1
-    .serialization_lock:    resq 1
+    .serialization_lock:    resq 1 ; must equal &paging_global_mutation_lock
     .flags:                 resd 1
     .reserved:              resd 1
 endstruc

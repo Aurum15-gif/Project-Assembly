@@ -24,9 +24,9 @@
 ;     The backend independently walks that active address space and verifies
 ;     exact physical translation plus effective RW/supervisor permissions.
 ;
-; The caller must have interrupts disabled. All page-table writers for this
-; inactive tree must use the same serialization lock. Callbacks must not
-; re-enter this backend. On success exactly one aligned PTE store is issued.
+; The caller must have interrupts disabled. All page-table writers must use
+; the shared global mutation lock; the context pointer is rejected unless it
+; equals &paging_global_mutation_lock. Callbacks must not re-enter this backend. On success exactly one aligned PTE store is issued.
 ; There is no failure-capable operation after that store. No CR*, MSR, or TLB
 ; state is changed. Since the target root is inactive, no INVLPG is required.
 ;
@@ -41,6 +41,7 @@ DEFAULT REL
 %include "include/page_allocator.inc"
 
 EXTERN paging_plan_map_4k
+EXTERN paging_global_mutation_lock
 EXTERN paging_walk_virtual
 
 SECTION .text
@@ -126,6 +127,9 @@ paging_commit_map_4k:
     jz .commit_context_error
     test r13, 7
     jnz .commit_context_error
+    lea rax, [rel paging_global_mutation_lock]
+    cmp r13, rax
+    jne .commit_context_error
     mov [rsp + COMMIT_LOCAL_LOCK_PTR], r13
 
     ; The first commit stage accepts only a fresh, complete path to an empty

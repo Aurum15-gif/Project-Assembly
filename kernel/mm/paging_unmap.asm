@@ -20,8 +20,9 @@
 ; writable-alias callback must provide a stable supervisor-RW normal-WB alias
 ; through the active root. The release callback may release only detached,
 ; exclusively owned PAGE_OWNER_PAGE_TABLE pages. Callback contracts must not
-; alter CR0/CR3/CR4/EFER or page-table contents. The BSP-only lock/IF=0 contract
-; remains in force; APs and concurrent address-space writers are unsupported.
+; alter CR0/CR3/CR4/EFER or page-table contents. The shared global paging
+; mutation lock/IF=0 contract remains in force; APs and concurrent address-space
+; writers are unsupported.
 ;
 ; All callbacks and every possible failure are completed before the first PTE
 ; store. Once unmap starts, only aligned stores, ledger updates, fences, and
@@ -35,6 +36,7 @@ DEFAULT REL
 %include "include/page_allocator.inc"
 
 EXTERN paging_walk_virtual
+EXTERN paging_global_mutation_lock
 EXTERN paging_space_validate_pair
 EXTERN paging_space_validate_ledger
 EXTERN paging_space_check_active_snapshot
@@ -265,6 +267,9 @@ paging_space_unmap_page:
     jz .context_error
     test rbx, 7
     jnz .context_error
+    lea rax, [rel paging_global_mutation_lock]
+    cmp rbx, rax
+    jne .context_error
     xor eax, eax
     mov edx, 1
     lock cmpxchg qword [rbx], rdx

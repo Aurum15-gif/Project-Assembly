@@ -7,10 +7,12 @@
 ; This routine validates MAXPHYADDR/UC policy and UEFI MMIO ownership, then
 ; uses a mandatory alias-guard callback to serialize the no-alias proof with
 ; page-table mutations while the exclusive registry claim is installed.
-; It never maps, dereferences, or accesses PCI configuration space. The alias
-; guard callback is a required platform integration point, not implemented
-; here. Resource authorization is not yet permission to install a mapping;
-; all mapping paths must first consult the MMIO registry under the same lock.
+; It never maps, dereferences, or accesses PCI configuration space. The
+; standalone callback is implemented in paging_alias_guard.asm, but startup
+; does not construct its complete sealed root inventory. Resource authorization
+; is not permission to install a mapping; all mapping paths must consult the
+; MMIO registry under the same global lock before publishing an alias. That
+; registry enforcement remains incomplete.
 
 BITS 64
 DEFAULT REL

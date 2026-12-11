@@ -1766,3 +1766,37 @@ for forbidden in (r"\bin\s+", r"\bout\s+", r"\brdmsr\b", r"\bwrmsr\b", r"\bmov\s
 if "tools/test_ecam_authorization.py" not in MAKEFILE:
     raise AssertionError("PCIe ECAM authorization reference tests are not in make check")
 print("PCIe ECAM authorization: CPU/UC and UEFI ownership gates precede alias-guarded registry claims; mapping and device access remain disabled.")
+
+# Global page-table alias guard: its inventory is caller-supplied and closed
+# world; the primitive itself must remain detached from startup/hardware access.
+PAGING_ALIAS_GUARD = (ROOT / "kernel/mm/paging_alias_guard.asm").read_text()
+PAGING_ALIAS_GUARD_ABI = (ROOT / "include/paging_alias_guard.inc").read_text()
+if "kernel/mm/paging_alias_guard.asm" not in BUILD or "kernel-paging-alias-guard.o" not in BUILD:
+    raise AssertionError("Global page-table alias guard is not assembled and linked")
+if BUILD.count('"$BUILD/obj/kernel-paging-alias-guard.o"') != 3:
+    raise AssertionError("Page-table alias guard must be linked into both kernel outputs")
+for token in (
+    "GLOBAL paging_alias_guard_callback",
+    "GLOBAL paging_global_mutation_lock",
+    "lock cmpxchg qword [rel paging_global_mutation_lock]",
+    "PAGING_ROOT_SET_FLAGS_REQUIRED",
+    "PAGING_ROOT_FLAG_FIRMWARE_COVERED",
+    "call paging_alias_scan_table",
+    "PAGING_ALIAS_GUARD_MAX_TABLES",
+    "PAGING_INFO.level_count",
+    "PAGING_INFO.physical_address_bits",
+):
+    if token not in PAGING_ALIAS_GUARD and token not in PAGING_ALIAS_GUARD_ABI:
+        raise AssertionError(f"Page-table alias guard is missing {token}")
+for writer_name, writer_text in (
+    ("4-KiB commit", (ROOT / "kernel/mm/paging_commit.asm").read_text()),
+    ("full commit", (ROOT / "kernel/mm/paging_commit_full.asm").read_text()),
+    ("unmap", (ROOT / "kernel/mm/paging_unmap.asm").read_text()),
+):
+    if "EXTERN paging_global_mutation_lock" not in writer_text or "cmp r" not in writer_text or "paging_global_mutation_lock]" not in writer_text:
+        raise AssertionError(f"{writer_name} does not enforce the shared page-table mutation lock")
+if "paging_alias_guard_callback" in KERNEL:
+    raise AssertionError("Page-table alias guard must remain disconnected from startup")
+if "tools/test_paging_alias_guard.py" not in MAKEFILE:
+    raise AssertionError("Page-table alias guard tests are not part of host validation")
+print("Paging alias guard: bounded 4/5-level all-root alias scan under shared mutation lock; root inventory and ECAM mapping remain unactivated.")

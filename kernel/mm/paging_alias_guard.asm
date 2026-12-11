@@ -1,0 +1,949 @@
+; Project Assembly - bounded, exhaustive page-table alias guard.
+;
+; paging_alias_guard_callback(RDI=operation, RSI=physical base, RDX=length,
+;                             RCX=CACHE_POLICY_INFO *, R8=GUARD_CONTEXT *)
+;   operation 1 (BEGIN): validate and scan every root while holding the global
+;       page-table mutation lock; return EAX=1 and retain the lock only if no
+;       present 4-KiB/2-MiB/1-GiB leaf overlaps the target physical interval.
+;   operation 2 (END): verify the exact active guard transaction and release
+;       the lock; return EAX=1 only after release.
+;
+; The root inventory must be sealed and complete. Its active root must include
+; the inherited UEFI/firmware mappings. The root manager must update that set
+; only while holding paging_global_mutation_lock. Each root resolver must
+; provide a stable read-only alias of each table page; each owner validator
+; must reject non-table/device pages and untrusted shared/cyclic tables.
+;
+; This module does not map, unmap, dereference ECAM, or access PCI registers.
+; Mapping/unmapping backends must use the exported global lock and consult the
+; MMIO registry before publishing any new alias. That registry enforcement is
+; a separate integration gate; until it is complete, ECAM mapping stays off.
+
+BITS 64
+DEFAULT REL
+
+%include "include/paging.inc"
+%include "include/paging_alias_guard.inc"
+%include "include/page_allocator.inc"
+%include "include/cache_policy.inc"
+
+EXTERN paging_space_check_active_snapshot
+
+GLOBAL paging_alias_guard_callback
+GLOBAL paging_global_mutation_lock
+GLOBAL paging_alias_scan_table
+
+%define AG_LOCAL_BASE       0
+%define AG_LOCAL_END        8
+%define AG_LOCAL_CACHE     16
+%define AG_LOCAL_CONTEXT   24
+%define AG_LOCAL_ROOTSET   32
+%define AG_LOCAL_ROOTS     40
+%define AG_LOCAL_COUNT     48
+%define AG_LOCAL_INDEX     52
+%define AG_LOCAL_ACTIVE    56
+%define AG_LOCAL_STATUS    60
+%define AG_LOCAL_STATE     64
+%define AG_LOCAL_ROOTS_END 184
+%define AG_LOCAL_ROOTSET_END 192
+%define AG_LOCAL_ROOT_GEN  200
+%define AG_LOCAL_FRAME    216
+
+; PAGING_ALIAS_SCAN_STATE, private stack record:
+;   +0 target base, +8 target end, +16 PAGING_INFO *, +24 resolver,
+;   +32 resolver cookie, +40 owner validator, +48 owner cookie,
+;   +56 visited tables, +60 visit limit, +64 reserved, +72 reserved,
+;   +80 ancestor table physical addresses indexed by (level-1).
+%define AG_STATE_BASE       0
+%define AG_STATE_END        8
+%define AG_STATE_INFO      16
+%define AG_STATE_RESOLVER  24
+%define AG_STATE_RES_COOKIE 32
+%define AG_STATE_OWNER     40
+%define AG_STATE_OWNER_COOKIE 48
+%define AG_STATE_VISITS    56
+%define AG_STATE_LIMIT     60
+%define AG_STATE_ANCESTORS 80
+
+SECTION .text
+
+paging_alias_guard_callback:
+    cmp rdi, 2
+    je paging_alias_guard_end
+    cmp rdi, 1
+    jne .callback_fail
+
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, AG_LOCAL_FRAME       ; aligned before all nested calls
+
+    mov r12, rsi                  ; target physical base
+    mov r13, rdx                  ; target byte length initially
+    mov r14, rcx                  ; cache-policy snapshot
+    mov r15, r8                   ; guard context
+    mov qword [rsp + AG_LOCAL_CONTEXT], 0
+    mov qword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_INPUT
+
+    ; Validate scalar envelope and immutable input records before taking lock.
+    test r12, r12
+    jz .begin_fail
+    test r13, r13
+    jz .begin_fail
+    test r12, 0xFFF
+    jnz .begin_fail
+    test r13, 0xFFF
+    jnz .begin_fail
+    add r13, r12
+    jc .begin_fail
+    test r14, r14
+    jz .begin_fail
+    test r14, 7
+    jnz .begin_fail
+    test r15, r15
+    jz .begin_fail
+    test r15, 7
+    jnz .begin_fail
+    mov rax, r15
+    add rax, PAGING_ALIAS_GUARD_CONTEXT_size
+    jc .begin_fail
+    mov [rsp + AG_LOCAL_CONTEXT], r15
+    mov rax, r14
+    add rax, CACHE_POLICY_INFO_size
+    jc .begin_fail
+    ; Other known cache flags may be present; require the mandatory subset.
+    mov eax, [r14 + CACHE_POLICY_INFO.flags]
+    and eax, (CACHE_POLICY_FLAG_VALID | CACHE_POLICY_FLAG_MTRR_ENABLED | CACHE_POLICY_FLAG_PAT0_WB)
+    cmp eax, (CACHE_POLICY_FLAG_VALID | CACHE_POLICY_FLAG_MTRR_ENABLED | CACHE_POLICY_FLAG_PAT0_WB)
+    jne .begin_fail
+    cmp dword [r14 + CACHE_POLICY_INFO.reserved0], 0
+    jne .begin_fail
+    mov ecx, [r14 + CACHE_POLICY_INFO.physical_address_bits]
+    cmp ecx, 32
+    jb .begin_fail
+    cmp ecx, 52
+    ja .begin_fail
+    mov rax, 1
+    shl rax, cl
+    cmp r13, rax                 ; end may equal 2^MAXPHYADDR
+    ja .begin_fail
+    mov rax, cr0
+    cmp rax, [r14 + CACHE_POLICY_INFO.cr0_snapshot]
+    jne .begin_fail
+    mov ecx, 0x277               ; Live IA32_PAT must still match the snapshot.
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    cmp rax, [r14 + CACHE_POLICY_INFO.pat_msr]
+    jne .begin_fail
+
+    cmp dword [r15 + PAGING_ALIAS_GUARD_CONTEXT.flags], PAGING_ALIAS_GUARD_CONTEXT_VALID
+    jne .begin_fail
+    cmp qword [r15 + PAGING_ALIAS_GUARD_CONTEXT.reserved], 0
+    jne .begin_fail
+    mov eax, [r15 + PAGING_ALIAS_GUARD_CONTEXT.visit_limit]
+    test eax, eax
+    jz .begin_fail
+    cmp eax, PAGING_ALIAS_GUARD_MAX_TABLES
+    ja .begin_fail
+    mov rax, [r15 + PAGING_ALIAS_GUARD_CONTEXT.root_set]
+    test rax, rax
+    jz .begin_fail
+    test rax, 7
+    jnz .begin_fail
+    mov [rsp + AG_LOCAL_ROOTSET], rax
+    mov rdx, rax
+    add rdx, PAGING_ROOT_SET_INFO_size
+    jc .begin_fail
+    ; Context/cache/header overlap is checked again under the global lock.
+    mov [rsp + AG_LOCAL_ROOTSET_END], rdx
+    mov [rsp + AG_LOCAL_BASE], r12
+    mov [rsp + AG_LOCAL_END], r13
+    mov [rsp + AG_LOCAL_CACHE], r14
+    mov [rsp + AG_LOCAL_CONTEXT], r15
+
+    ; The guard is non-blocking and requires IF=0; callers may not deadlock if
+    ; an interrupt handler attempts a nested page-table mutation.
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .begin_fail
+    xor eax, eax
+    mov edx, 1
+    lock cmpxchg qword [rel paging_global_mutation_lock], rdx
+    jne .begin_locked
+    cmp qword [rel paging_alias_guard_active], 0
+    jne .root_set_fail
+
+    ; Revalidate the sealed root inventory while serialized.
+    mov rax, [rsp + AG_LOCAL_ROOTSET]
+    cmp dword [rax + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAGS_REQUIRED
+    jne .root_set_fail
+    cmp dword [rax + PAGING_ROOT_SET_INFO.reserved0], 0
+    jne .root_set_fail
+    cmp qword [rax + PAGING_ROOT_SET_INFO.reserved1], 0
+    jne .root_set_fail
+    mov ecx, [rax + PAGING_ROOT_SET_INFO.count]
+    test ecx, ecx
+    jz .root_set_fail
+    cmp ecx, PAGING_ROOT_SET_MAX_ROOTS
+    ja .root_set_fail
+    cmp dword [rax + PAGING_ROOT_SET_INFO.capacity], PAGING_ROOT_SET_MAX_ROOTS
+    ja .root_set_fail
+    cmp ecx, [rax + PAGING_ROOT_SET_INFO.capacity]
+    ja .root_set_fail
+    mov [rsp + AG_LOCAL_COUNT], ecx
+    mov rdx, [rax + PAGING_ROOT_SET_INFO.generation]
+    test rdx, rdx
+    jz .root_set_fail
+    mov [rsp + AG_LOCAL_ROOT_GEN], rdx
+    mov rdx, [rax + PAGING_ROOT_SET_INFO.roots_pointer]
+    test rdx, rdx
+    jz .root_set_fail
+    test rdx, 7
+    jnz .root_set_fail
+    mov r8d, [rax + PAGING_ROOT_SET_INFO.capacity]
+    imul r8, r8, PAGING_ROOT_DESCRIPTOR_size
+    add r8, rdx
+    jc .root_set_fail
+    mov [rsp + AG_LOCAL_ROOTS], rdx
+    mov [rsp + AG_LOCAL_ROOTS_END], r8
+    ; Header and descriptor storage must not alias each other or the two
+    ; caller records used throughout this callback.
+    cmp rdx, [rsp + AG_LOCAL_ROOTSET_END]
+    jae .root_set_header_disjoint
+    cmp r8, [rsp + AG_LOCAL_ROOTSET]
+    jbe .root_set_header_disjoint
+    jmp .root_set_fail
+.root_set_header_disjoint:
+    mov rax, [rsp + AG_LOCAL_CONTEXT]
+    mov rcx, rax
+    add rcx, PAGING_ALIAS_GUARD_CONTEXT_size
+    jc .root_set_fail
+    cmp [rsp + AG_LOCAL_ROOTS], rcx
+    jae .root_context_disjoint
+    cmp [rsp + AG_LOCAL_ROOTS_END], rax
+    jbe .root_context_disjoint
+    jmp .root_set_fail
+.root_context_disjoint:
+    mov rax, [rsp + AG_LOCAL_CACHE]
+    mov rcx, rax
+    add rcx, CACHE_POLICY_INFO_size
+    jc .root_set_fail
+    cmp [rsp + AG_LOCAL_ROOTS], rcx
+    jae .root_cache_disjoint
+    cmp [rsp + AG_LOCAL_ROOTS_END], rax
+    jbe .root_cache_disjoint
+    jmp .root_set_fail
+.root_cache_disjoint:
+    mov rax, [rsp + AG_LOCAL_CONTEXT]
+    add rax, PAGING_ALIAS_GUARD_CONTEXT_size
+    cmp [rsp + AG_LOCAL_CACHE], rax
+    jae .context_cache_disjoint
+    mov rdx, [rsp + AG_LOCAL_CACHE]
+    add rdx, CACHE_POLICY_INFO_size
+    jc .root_set_fail
+    cmp rdx, [rsp + AG_LOCAL_CONTEXT]
+    jbe .context_cache_disjoint
+    jmp .root_set_fail
+.context_cache_disjoint:
+    ; Root-set header must also be disjoint from both caller records.
+    mov rax, [rsp + AG_LOCAL_ROOTSET]
+    mov rdx, [rsp + AG_LOCAL_ROOTSET_END]
+    mov rcx, [rsp + AG_LOCAL_CONTEXT]
+    add rcx, PAGING_ALIAS_GUARD_CONTEXT_size
+    jc .root_set_fail
+    cmp rax, rcx
+    jae .root_header_context_disjoint
+    cmp rdx, [rsp + AG_LOCAL_CONTEXT]
+    jbe .root_header_context_disjoint
+    jmp .root_set_fail
+.root_header_context_disjoint:
+    mov rcx, [rsp + AG_LOCAL_CACHE]
+    add rcx, CACHE_POLICY_INFO_size
+    jc .root_set_fail
+    cmp rax, rcx
+    jae .root_header_cache_disjoint
+    cmp rdx, [rsp + AG_LOCAL_CACHE]
+    jbe .root_header_cache_disjoint
+    jmp .root_set_fail
+.root_header_cache_disjoint:
+    mov rax, [rsp + AG_LOCAL_CONTEXT]
+    mov dword [rax + PAGING_ALIAS_GUARD_CONTEXT.last_error], PAGING_ALIAS_ERROR_NONE
+    mov dword [rax + PAGING_ALIAS_GUARD_CONTEXT.last_root_index], -1
+    mov qword [rax + PAGING_ALIAS_GUARD_CONTEXT.tables_scanned], 0
+
+    mov dword [rsp + AG_LOCAL_INDEX], 0
+    mov dword [rsp + AG_LOCAL_ACTIVE], 0
+    mov dword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_ROOT
+.root_loop:
+    mov eax, [rsp + AG_LOCAL_INDEX]
+    cmp eax, [rsp + AG_LOCAL_COUNT]
+    jae .root_loop_done
+    imul rax, PAGING_ROOT_DESCRIPTOR_size
+    add rax, [rsp + AG_LOCAL_ROOTS]
+    mov rbp, rax                  ; current root descriptor
+    cmp dword [rbp + PAGING_ROOT_DESCRIPTOR.reserved], 0
+    jne .root_fail
+    mov eax, [rbp + PAGING_ROOT_DESCRIPTOR.flags]
+    test eax, ~PAGING_ROOT_FLAG_MASK
+    jnz .root_fail
+    test eax, PAGING_ROOT_FLAG_VALID
+    jz .root_fail
+    test eax, PAGING_ROOT_FLAG_ACTIVE
+    jnz .root_active
+    cmp eax, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
+    jne .root_fail
+    jmp .root_flags_ok
+.root_active:
+    cmp eax, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_FIRMWARE_COVERED)
+    jne .root_fail
+    inc dword [rsp + AG_LOCAL_ACTIVE]
+.root_flags_ok:
+    mov rax, [rbp + PAGING_ROOT_DESCRIPTOR.paging_info]
+    test rax, rax
+    jz .root_fail
+    test rax, 7
+    jnz .root_fail
+    mov rdx, rax
+    add rdx, PAGING_INFO_size
+    jc .root_fail
+    mov rdi, [rsp + AG_LOCAL_ROOTSET]
+    add rdi, PAGING_ROOT_SET_INFO_size
+    cmp rax, rdi
+    jae .root_info_header_disjoint
+    cmp rdx, [rsp + AG_LOCAL_ROOTSET]
+    jbe .root_info_header_disjoint
+    jmp .root_fail
+.root_info_header_disjoint:
+    mov rdi, [rsp + AG_LOCAL_ROOTS]
+    mov rsi, [rsp + AG_LOCAL_COUNT]
+    imul rsi, PAGING_ROOT_DESCRIPTOR_size
+    add rdi, rsi                 ; exact populated descriptor-array end
+    jc .root_fail
+    cmp rax, rdi
+    jae .root_info_array_disjoint
+    cmp rdx, [rsp + AG_LOCAL_ROOTS]
+    jbe .root_info_array_disjoint
+    jmp .root_fail
+.root_info_array_disjoint:
+    mov rdi, [rsp + AG_LOCAL_CONTEXT]
+    add rdi, PAGING_ALIAS_GUARD_CONTEXT_size
+    jc .root_fail
+    cmp rax, rdi
+    jae .root_info_context_disjoint
+    cmp rdx, [rsp + AG_LOCAL_CONTEXT]
+    jbe .root_info_context_disjoint
+    jmp .root_fail
+.root_info_context_disjoint:
+    mov rdi, [rsp + AG_LOCAL_CACHE]
+    add rdi, CACHE_POLICY_INFO_size
+    jc .root_fail
+    cmp rax, rdi
+    jae .root_info_cache_disjoint
+    cmp rdx, [rsp + AG_LOCAL_CACHE]
+    jbe .root_info_cache_disjoint
+    jmp .root_fail
+.root_info_cache_disjoint:
+    ; Every PAGING_INFO record must be a distinct non-overlapping object.
+    mov ecx, [rsp + AG_LOCAL_INDEX]
+    test ecx, ecx
+    jz .root_info_unique
+    xor edx, edx
+.root_info_unique_loop:
+    cmp edx, ecx
+    jae .root_info_unique
+    mov r8, rdx
+    imul r8, PAGING_ROOT_DESCRIPTOR_size
+    add r8, [rsp + AG_LOCAL_ROOTS]
+    mov r8, [r8 + PAGING_ROOT_DESCRIPTOR.paging_info]
+    mov r9, r8
+    add r9, PAGING_INFO_size
+    jc .root_fail
+    cmp rax, r9
+    jae .root_info_pair_next
+    mov rsi, rax
+    add rsi, PAGING_INFO_size
+    jc .root_fail
+    cmp r8, rsi
+    jae .root_info_pair_next
+    jmp .root_fail
+.root_info_pair_next:
+    inc edx
+    jmp .root_info_unique_loop
+.root_info_unique:
+    mov r12, rax                  ; paging info pointer for this descriptor
+    cmp dword [r12 + PAGING_INFO.flags], 0
+    je .root_fail
+    test dword [r12 + PAGING_INFO.flags], PAGING_FLAG_VALID
+    jz .root_fail
+    cmp dword [r12 + PAGING_INFO.reserved], 0
+    jne .root_fail
+    mov eax, [r12 + PAGING_INFO.flags]
+    test eax, ~(PAGING_FLAG_VALID | PAGING_FLAG_NXE | PAGING_FLAG_LA57 | PAGING_FLAG_PCID | PAGING_FLAG_WRITE_PROTECT | PAGING_FLAG_GLOBAL_PAGES | PAGING_FLAG_PAGE_1G | PAGING_FLAG_UEFI_IDENTITY_VALIDATED)
+    jnz .root_fail
+    mov rax, cr0
+    cmp rax, [r12 + PAGING_INFO.cr0]
+    jne .root_fail
+    mov rax, cr4
+    cmp rax, [r12 + PAGING_INFO.cr4]
+    jne .root_fail
+    mov ecx, 0xC0000080
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    cmp rax, [r12 + PAGING_INFO.efer]
+    jne .root_fail
+    mov ecx, [r12 + PAGING_INFO.physical_address_bits]
+    cmp ecx, 32
+    jb .root_fail
+    cmp ecx, 52
+    ja .root_fail
+    cmp ecx, [r14 + CACHE_POLICY_INFO.physical_address_bits]
+    jne .root_fail
+    mov rax, [r12 + PAGING_INFO.cr3_raw]
+    mov rdx, 1
+    shl rdx, cl
+    dec rdx
+    and rdx, 0x000FFFFFFFFFF000
+    and rax, rdx
+    cmp rax, [r12 + PAGING_INFO.root_physical]
+    jne .root_fail
+    cmp dword [r12 + PAGING_INFO.level_count], 4
+    je .root_mode_four
+    cmp dword [r12 + PAGING_INFO.level_count], 5
+    jne .root_fail
+    cmp dword [r12 + PAGING_INFO.virtual_address_bits], 57
+    jne .root_fail
+    test dword [r12 + PAGING_INFO.flags], PAGING_FLAG_LA57
+    jz .root_fail
+    bt qword [r12 + PAGING_INFO.cr4], 12 ; CR4.LA57 must match the root depth.
+    jnc .root_fail
+    jmp .root_mode_ok
+.root_mode_four:
+    cmp dword [r12 + PAGING_INFO.virtual_address_bits], 48
+    jne .root_fail
+    test dword [r12 + PAGING_INFO.flags], PAGING_FLAG_LA57
+    jnz .root_fail
+    bt qword [r12 + PAGING_INFO.cr4], 12
+    jc .root_fail
+.root_mode_ok:
+    ; Long-mode page walking requires CR4.PAE and EFER.LMA.  The NXE
+    ; metadata bit must agree with the live (snapshot-equal) EFER.NXE bit.
+    bt qword [r12 + PAGING_INFO.cr4], 5
+    jnc .root_fail
+    bt qword [r12 + PAGING_INFO.efer], 10
+    jnc .root_fail
+    bt qword [r12 + PAGING_INFO.efer], 11
+    setc al
+    mov edx, [r12 + PAGING_INFO.flags]
+    and edx, PAGING_FLAG_NXE
+    setnz dl
+    cmp al, dl
+    jne .root_fail
+
+    mov rax, [r12 + PAGING_INFO.root_physical]
+    test rax, 0xFFF
+    jnz .root_fail
+    mov ecx, [r12 + PAGING_INFO.physical_address_bits]
+    mov rdx, 1
+    shl rdx, cl
+    cmp rax, rdx
+    jae .root_fail
+    cmp qword [rbp + PAGING_ROOT_DESCRIPTOR.table_resolver], 0
+    je .root_fail
+    cmp qword [rbp + PAGING_ROOT_DESCRIPTOR.table_owner_validator], 0
+    je .root_fail
+
+    ; Reject duplicate root physical addresses, even if metadata pointers differ.
+    mov ecx, [rsp + AG_LOCAL_INDEX]
+    test ecx, ecx
+    jz .root_unique
+    xor edx, edx
+.root_unique_loop:
+    cmp edx, ecx
+    jae .root_unique
+    mov r8, rdx
+    imul r8, PAGING_ROOT_DESCRIPTOR_size
+    add r8, [rsp + AG_LOCAL_ROOTS]
+    mov r8, [r8 + PAGING_ROOT_DESCRIPTOR.paging_info]
+    cmp rax, [r8 + PAGING_INFO.root_physical]
+    je .root_fail
+    inc edx
+    jmp .root_unique_loop
+.root_unique:
+    ; Every root is walked in full. The active root is also checked against live
+    ; CR0/CR3/CR4/EFER so UEFI-inherited aliases cannot be silently omitted.
+    mov eax, [rbp + PAGING_ROOT_DESCRIPTOR.flags]
+    test eax, PAGING_ROOT_FLAG_ACTIVE
+    jz .root_scan
+    mov rdi, r12
+    call paging_space_check_active_snapshot
+    test eax, eax
+    jnz .active_root_fail
+.root_scan:
+    mov rax, [rsp + AG_LOCAL_BASE]
+    mov [rsp + AG_LOCAL_STATE + AG_STATE_BASE], rax
+    mov rax, [rsp + AG_LOCAL_END]
+    mov [rsp + AG_LOCAL_STATE + AG_STATE_END], rax
+    mov [rsp + AG_LOCAL_STATE + AG_STATE_INFO], r12
+    mov rax, [rbp + PAGING_ROOT_DESCRIPTOR.table_resolver]
+    mov [rsp + AG_LOCAL_STATE + AG_STATE_RESOLVER], rax
+    mov rax, [rbp + PAGING_ROOT_DESCRIPTOR.resolver_cookie]
+    mov [rsp + AG_LOCAL_STATE + AG_STATE_RES_COOKIE], rax
+    mov rax, [rbp + PAGING_ROOT_DESCRIPTOR.table_owner_validator]
+    mov [rsp + AG_LOCAL_STATE + AG_STATE_OWNER], rax
+    mov rax, [rbp + PAGING_ROOT_DESCRIPTOR.owner_cookie]
+    mov [rsp + AG_LOCAL_STATE + AG_STATE_OWNER_COOKIE], rax
+    ; Zero all path-history slots before scanning a different root.
+    mov qword [rsp + AG_LOCAL_STATE + AG_STATE_ANCESTORS + 0], 0
+    mov qword [rsp + AG_LOCAL_STATE + AG_STATE_ANCESTORS + 8], 0
+    mov qword [rsp + AG_LOCAL_STATE + AG_STATE_ANCESTORS + 16], 0
+    mov qword [rsp + AG_LOCAL_STATE + AG_STATE_ANCESTORS + 24], 0
+    mov qword [rsp + AG_LOCAL_STATE + AG_STATE_ANCESTORS + 32], 0
+    mov dword [rsp + AG_LOCAL_STATE + AG_STATE_VISITS], 0
+    mov rax, [rsp + AG_LOCAL_CONTEXT]
+    mov eax, [rax + PAGING_ALIAS_GUARD_CONTEXT.visit_limit]
+    mov [rsp + AG_LOCAL_STATE + AG_STATE_LIMIT], eax
+    lea rdi, [rsp + AG_LOCAL_STATE]
+    mov rsi, [r12 + PAGING_INFO.root_physical]
+    mov edx, [r12 + PAGING_INFO.level_count]
+    call paging_alias_scan_table
+    test eax, eax
+    jnz .scan_failed
+    mov eax, [rsp + AG_LOCAL_STATE + AG_STATE_VISITS]
+    mov rdx, [rsp + AG_LOCAL_CONTEXT]
+    add [rdx + PAGING_ALIAS_GUARD_CONTEXT.tables_scanned], rax
+    jc .root_fail
+    mov eax, [rsp + AG_LOCAL_INDEX]
+    inc eax
+    mov [rsp + AG_LOCAL_INDEX], eax
+    mov rax, [rsp + AG_LOCAL_ROOTSET]
+    mov r12, [rax + PAGING_ROOT_SET_INFO.roots_pointer]
+    mov rax, [rsp + AG_LOCAL_CACHE]
+    mov r14, rax
+    jmp .root_loop
+
+.root_loop_done:
+    cmp dword [rsp + AG_LOCAL_ACTIVE], 1
+    jne .active_root_fail
+    mov rax, [rsp + AG_LOCAL_ROOTSET]
+    mov rdx, [rax + PAGING_ROOT_SET_INFO.generation]
+    cmp rdx, [rsp + AG_LOCAL_ROOT_GEN]
+    jne .root_set_fail
+
+    ; Publish the exact transaction tuple while retaining the global lock.
+    mov rax, [rsp + AG_LOCAL_BASE]
+    mov [rel paging_alias_guard_base], rax
+    mov rax, [rsp + AG_LOCAL_END]
+    mov [rel paging_alias_guard_end], rax
+    mov rax, [rsp + AG_LOCAL_CACHE]
+    mov [rel paging_alias_guard_cache], rax
+    mov rax, [rsp + AG_LOCAL_CONTEXT]
+    mov [rel paging_alias_guard_context], rax
+    mov rax, [rsp + AG_LOCAL_ROOTSET]
+    mov [rel paging_alias_guard_root_set], rax
+    mov rax, [rax + PAGING_ROOT_SET_INFO.generation]
+    mov [rel paging_alias_guard_generation], rax
+    mov rdx, [rsp + AG_LOCAL_ROOTSET]
+    mov rax, [rdx + PAGING_ROOT_SET_INFO.roots_pointer]
+    mov [rel paging_alias_guard_roots_pointer], rax
+    mov eax, [rdx + PAGING_ROOT_SET_INFO.count]
+    mov [rel paging_alias_guard_root_count], eax
+    mov eax, [rdx + PAGING_ROOT_SET_INFO.capacity]
+    mov [rel paging_alias_guard_root_capacity], eax
+    mov qword [rel paging_alias_guard_active], 1
+    mov rax, [rsp + AG_LOCAL_CONTEXT]
+    mov dword [rax + PAGING_ALIAS_GUARD_CONTEXT.last_error], PAGING_ALIAS_ERROR_NONE
+    mov dword [rax + PAGING_ALIAS_GUARD_CONTEXT.last_root_index], -1
+    mov eax, 1                    ; callback success is exactly one
+    jmp .begin_return
+
+.scan_failed:
+    cmp eax, 1
+    jne .scan_not_alias
+    mov dword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_ALIAS_FOUND
+    jmp .scan_failure_record
+.scan_not_alias:
+    cmp eax, 3
+    jne .scan_not_budget
+    mov dword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_BUDGET
+    jmp .scan_failure_record
+.scan_not_budget:
+    cmp eax, 4
+    jne .scan_not_owner
+    mov dword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_OWNER
+    jmp .scan_failure_record
+.scan_not_owner:
+    cmp eax, 5
+    jne .scan_malformed
+    mov dword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_RESOLVER
+    jmp .scan_failure_record
+.scan_malformed:
+    mov dword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_MALFORMED_TABLE
+.scan_failure_record:
+    mov eax, [rsp + AG_LOCAL_INDEX]
+    mov rdx, [rsp + AG_LOCAL_CONTEXT]
+    mov [rdx + PAGING_ALIAS_GUARD_CONTEXT.last_root_index], eax
+    jmp .release_lock_failure
+.active_root_fail:
+    mov dword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_ACTIVE_ROOT
+    jmp .release_lock_failure
+.root_fail:
+    mov eax, [rsp + AG_LOCAL_INDEX]
+    mov rdx, [rsp + AG_LOCAL_CONTEXT]
+    mov [rdx + PAGING_ALIAS_GUARD_CONTEXT.last_root_index], eax
+    mov dword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_ROOT
+    jmp .release_lock_failure
+.root_set_fail:
+    mov dword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_ROOT_SET
+    jmp .release_lock_failure
+.begin_locked:
+    mov dword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_LOCKED
+    jmp .begin_fail
+.release_lock_failure:
+    mov rax, [rsp + AG_LOCAL_CONTEXT]
+    mov edx, [rsp + AG_LOCAL_STATUS]
+    mov [rax + PAGING_ALIAS_GUARD_CONTEXT.last_error], edx
+    mov qword [rel paging_global_mutation_lock], 0
+.begin_fail:
+    mov eax, [rsp + AG_LOCAL_STATUS]
+    mov rdx, [rsp + AG_LOCAL_CONTEXT]
+    test rdx, rdx
+    jz .begin_fail_no_context
+    mov [rdx + PAGING_ALIAS_GUARD_CONTEXT.last_error], eax
+.begin_fail_no_context:
+    xor eax, eax
+.begin_return:
+    add rsp, AG_LOCAL_FRAME
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+; END is intentionally conservative: a mismatched release request leaves the
+; lock held for explicit recovery rather than accidentally exposing a gap.
+paging_alias_guard_end:
+    push rbx
+    push r12
+    push r13
+    push r14
+    sub rsp, 8                   ; aligned before no calls (keeps frame simple)
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    mov rbx, r8
+    test r12, r12
+    jz .end_fail
+    test r13, r13
+    jz .end_fail
+    add r13, r12
+    jc .end_fail
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .end_fail
+    cmp qword [rel paging_global_mutation_lock], 1
+    jne .end_fail
+    cmp qword [rel paging_alias_guard_active], 1
+    jne .end_fail
+    cmp r12, [rel paging_alias_guard_base]
+    jne .end_fail
+    cmp r13, [rel paging_alias_guard_end]
+    jne .end_fail
+    cmp r14, [rel paging_alias_guard_cache]
+    jne .end_fail
+    cmp rbx, [rel paging_alias_guard_context]
+    jne .end_fail
+    test rbx, rbx
+    jz .end_fail
+    cmp dword [rbx + PAGING_ALIAS_GUARD_CONTEXT.flags], PAGING_ALIAS_GUARD_CONTEXT_VALID
+    jne .end_fail
+    cmp qword [rbx + PAGING_ALIAS_GUARD_CONTEXT.reserved], 0
+    jne .end_fail
+    mov rax, [rbx + PAGING_ALIAS_GUARD_CONTEXT.root_set]
+    cmp rax, [rel paging_alias_guard_root_set]
+    jne .end_fail
+    cmp dword [rax + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAGS_REQUIRED
+    jne .end_fail
+    cmp dword [rax + PAGING_ROOT_SET_INFO.reserved0], 0
+    jne .end_fail
+    cmp qword [rax + PAGING_ROOT_SET_INFO.reserved1], 0
+    jne .end_fail
+    mov edx, [rax + PAGING_ROOT_SET_INFO.count]
+    cmp edx, [rel paging_alias_guard_root_count]
+    jne .end_fail
+    mov edx, [rax + PAGING_ROOT_SET_INFO.capacity]
+    cmp edx, [rel paging_alias_guard_root_capacity]
+    jne .end_fail
+    mov rdx, [rax + PAGING_ROOT_SET_INFO.roots_pointer]
+    cmp rdx, [rel paging_alias_guard_roots_pointer]
+    jne .end_fail
+    cmp qword [rax + PAGING_ROOT_SET_INFO.generation], 0
+    je .end_fail
+    mov rdx, [rel paging_alias_guard_generation]
+    cmp [rax + PAGING_ROOT_SET_INFO.generation], rdx
+    jne .end_fail
+
+    mov qword [rel paging_alias_guard_active], 0
+    mov qword [rel paging_alias_guard_base], 0
+    mov qword [rel paging_alias_guard_end], 0
+    mov qword [rel paging_alias_guard_cache], 0
+    mov qword [rel paging_alias_guard_context], 0
+    mov qword [rel paging_alias_guard_root_set], 0
+    mov qword [rel paging_alias_guard_generation], 0
+    mov qword [rel paging_alias_guard_roots_pointer], 0
+    mov dword [rel paging_alias_guard_root_count], 0
+    mov dword [rel paging_alias_guard_root_capacity], 0
+    mov qword [rel paging_global_mutation_lock], 0
+    mov eax, 1
+    jmp .end_return
+.end_fail:
+    xor eax, eax
+.end_return:
+    add rsp, 8
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; Recursive exhaustive walker. RDI=private scan state, RSI=table physical,
+; EDX=level (top level is 4 or 5). EAX: 0 clean, 1 alias found, 2 malformed,
+; 3 visit budget exceeded. The recursion depth is bounded by x86 paging (5).
+paging_alias_scan_table:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15                  ; RSP is 16-byte aligned before nested calls
+    mov r12, rdi
+    mov r13, rsi
+    mov r14d, edx
+    cmp r14d, 1
+    jb .scan_bad
+    cmp r14d, 5
+    ja .scan_bad
+    test r13, 0xFFF
+    jnz .scan_bad
+    mov rax, [r12 + AG_STATE_INFO]
+    mov ecx, [rax + PAGING_INFO.physical_address_bits]
+    mov rdx, 1
+    shl rdx, cl
+    mov rax, r13
+    add rax, 4096
+    jc .scan_bad
+    cmp rax, rdx
+    ja .scan_bad
+
+    ; Reject a cycle along the current path while allowing legitimate shared
+    ; subtrees reached through different virtual prefixes.
+    ; Compare only true ancestors (levels above this node). The current
+    ; level slot may contain a stale sibling from a previous branch.
+    mov ecx, r14d
+    inc ecx
+.scan_ancestor_loop:
+    cmp ecx, 6
+    jae .scan_ancestor_done
+    mov eax, ecx
+    dec eax
+    mov rax, [r12 + AG_STATE_ANCESTORS + rax * 8]
+    cmp rax, r13
+    je .scan_bad
+    inc ecx
+    jmp .scan_ancestor_loop
+.scan_ancestor_done:
+    mov eax, r14d
+    dec eax
+    mov [r12 + AG_STATE_ANCESTORS + rax * 8], r13
+    mov eax, [r12 + AG_STATE_VISITS]
+    cmp eax, [r12 + AG_STATE_LIMIT]
+    jae .scan_budget
+    inc eax
+    mov [r12 + AG_STATE_VISITS], eax
+
+    ; Validate that this is a page-table-owned physical page before resolving
+    ; its stable read-only virtual alias.
+    mov rax, [r12 + AG_STATE_OWNER]
+    mov rdi, r13
+    mov esi, PAGE_OWNER_PAGE_TABLE
+    mov rdx, [r12 + AG_STATE_OWNER_COOKIE]
+    call rax
+    cmp eax, 1
+    jne .scan_owner
+    mov rax, [r12 + AG_STATE_RESOLVER]
+    mov rdi, r13
+    mov rsi, [r12 + AG_STATE_RES_COOKIE]
+    call rax
+    test rax, rax
+    jz .scan_resolver
+    test rax, 0xFFF
+    jnz .scan_resolver
+    mov rbx, rax
+    ; The resolver's complete 4-KiB alias must be canonical.
+    mov rax, [r12 + AG_STATE_INFO]
+    mov ecx, 64
+    sub ecx, [rax + PAGING_INFO.virtual_address_bits]
+    mov rax, rbx
+    mov rdx, rax
+    shl rax, cl
+    sar rax, cl
+    cmp rax, rdx
+    jne .scan_resolver
+    mov rax, rbx
+    add rax, 4095
+    jc .scan_resolver
+    mov rdx, rax
+    shl rax, cl
+    sar rax, cl
+    cmp rax, rdx
+    jne .scan_resolver
+
+    xor r15d, r15d
+.scan_entry_loop:
+    mov r10, [rbx + r15 * 8]
+    test r10, 1
+    jz .scan_next_entry
+    ; NX is reserved unless the captured root had EFER.NXE set.
+    bt r10, 63
+    jnc .scan_nx_ok
+    mov rax, [r12 + AG_STATE_INFO]
+    test dword [rax + PAGING_INFO.flags], PAGING_FLAG_NXE
+    jz .scan_bad
+.scan_nx_ok:
+    ; Reject address bits above MAXPHYADDR in every present entry.
+    mov rax, [r12 + AG_STATE_INFO]
+    mov ecx, [rax + PAGING_INFO.physical_address_bits]
+    mov rax, 1
+    shl rax, cl
+    dec rax
+    and rax, 0x000FFFFFFFFFF000
+    mov rdx, r10
+    and rdx, 0x000FFFFFFFFFF000
+    not rax
+    and rdx, rax
+    jnz .scan_bad
+
+    cmp r14d, 1
+    je .scan_leaf
+    test r10, 0x80
+    jz .scan_nonleaf
+    cmp r14d, 2
+    je .scan_leaf
+    cmp r14d, 3
+    jne .scan_bad
+    mov rax, [r12 + AG_STATE_INFO]
+    test dword [rax + PAGING_INFO.flags], PAGING_FLAG_PAGE_1G
+    jz .scan_bad
+    jmp .scan_leaf
+.scan_nonleaf:
+    mov rax, 1
+    mov rcx, [r12 + AG_STATE_INFO]
+    mov ecx, [rcx + PAGING_INFO.physical_address_bits]
+    shl rax, cl
+    dec rax
+    and rax, 0x000FFFFFFFFFF000
+    and rax, r10
+    test rax, rax
+    jz .scan_bad
+    mov rdi, r12
+    mov rsi, rax
+    mov edx, r14d
+    dec edx
+    call paging_alias_scan_table
+    test eax, eax
+    jnz .scan_return
+    jmp .scan_next_entry
+.scan_leaf:
+    ; Leaf size is 4 KiB at level 1, 2 MiB at level 2, or 1 GiB at level 3.
+    mov ecx, r14d
+    dec ecx
+    imul ecx, 9
+    add ecx, 12
+    mov rax, 1
+    shl rax, cl
+    mov r8, rax                   ; leaf size
+    cmp r14d, 1
+    je .scan_leaf_size_ok
+    mov rdx, rax
+    dec rdx
+    and rdx, -8192               ; reserved alignment bits 13..shift-1
+    test r10, rdx
+    jnz .scan_bad
+.scan_leaf_size_ok:
+    mov rax, 1
+    mov rcx, [r12 + AG_STATE_INFO]
+    mov ecx, [rcx + PAGING_INFO.physical_address_bits]
+    shl rax, cl
+    dec rax
+    and rax, 0x000FFFFFFFFFF000
+    and rax, r10                 ; masked leaf physical base before huge align
+    mov rcx, r8
+    dec rcx
+    not rcx
+    and rax, rcx
+    mov r11, rax                 ; leaf physical base
+    add rax, r8
+    jc .scan_bad
+    mov rcx, [r12 + AG_STATE_INFO]
+    mov ecx, [rcx + PAGING_INFO.physical_address_bits]
+    mov rdx, 1
+    shl rdx, cl
+    cmp rax, rdx
+    ja .scan_bad
+    ; Any mapping of even one byte in the protected interval is an alias.
+    cmp r11, [r12 + AG_STATE_END]
+    jae .scan_next_entry
+    cmp rax, [r12 + AG_STATE_BASE]
+    jbe .scan_next_entry
+    mov eax, 1
+    jmp .scan_return
+.scan_next_entry:
+    inc r15d
+    cmp r15d, 512
+    jb .scan_entry_loop
+    xor eax, eax
+    jmp .scan_return
+.scan_owner:
+    mov eax, 4
+    jmp .scan_return
+.scan_resolver:
+    mov eax, 5
+    jmp .scan_return
+.scan_budget:
+    mov eax, 3
+    jmp .scan_return
+.scan_bad:
+    mov eax, 2
+.scan_return:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+.callback_fail:
+    xor eax, eax
+    ret
+
+SECTION .bss
+align 64
+paging_global_mutation_lock:
+    resq 1
+paging_alias_guard_active:   resq 1
+paging_alias_guard_base:     resq 1
+paging_alias_guard_end:      resq 1
+paging_alias_guard_cache:    resq 1
+paging_alias_guard_context:  resq 1
+paging_alias_guard_root_set: resq 1
+paging_alias_guard_generation: resq 1
+paging_alias_guard_roots_pointer: resq 1
+paging_alias_guard_root_count: resd 1
+paging_alias_guard_root_capacity: resd 1
