@@ -76,6 +76,12 @@ jobs:
         continue-on-error: true
         run: python3 tools/qemu_mce_delivery_test.py --timeout 90
 
+      - name: Generate a double fault after readiness and verify vector-8 IST1 delivery
+        id: qemu-double-fault-test
+        if: ${{ !cancelled() && steps.qemu-boot.outcome == 'success' }}
+        continue-on-error: true
+        run: python3 tools/qemu_double_fault_delivery_test.py --timeout 90
+
       - name: Collect native validation report
         if: always()
         env:
@@ -90,6 +96,7 @@ jobs:
           NATIVE_STEP_QEMU_BOOT: ${{ steps.qemu-boot.outcome }}
           NATIVE_STEP_QEMU_NMI_TEST: ${{ steps.qemu-nmi-test.outcome }}
           NATIVE_STEP_QEMU_MCE_TEST: ${{ steps.qemu-mce-test.outcome }}
+          NATIVE_STEP_QEMU_DOUBLE_FAULT_TEST: ${{ steps.qemu-double-fault-test.outcome }}
         run: python3 tools/native_validation_report.py --build-dir build --output build/native-validation-report.json
 
       - name: Upload build and boot diagnostics
@@ -102,6 +109,8 @@ jobs:
             build/nmi-test.qemu.stderr.log
             build/mce-test.serial.log
             build/mce-test.qemu.stderr.log
+            build/double-fault-test.serial.log
+            build/double-fault-test.qemu.stderr.log
             build/esp/EFI/BOOT/BOOTX64.EFI
             build/esp/EFI/PROJECT/KERNEL.BIN
             build/esp/EFI/PROJECT/APTRAMP.BIN
@@ -128,4 +137,5 @@ jobs:
           NATIVE_STEP_QEMU_BOOT: ${{ steps.qemu-boot.outcome }}
           NATIVE_STEP_QEMU_NMI_TEST: ${{ steps.qemu-nmi-test.outcome }}
           NATIVE_STEP_QEMU_MCE_TEST: ${{ steps.qemu-mce-test.outcome }}
+          NATIVE_STEP_QEMU_DOUBLE_FAULT_TEST: ${{ steps.qemu-double-fault-test.outcome }}
         run: python3 tools/check_ci_outcomes.py
