@@ -125,3 +125,33 @@ This remains a software audit. It is not called by startup or the activation
 READY path, does not alter GDT/IDT/TR/TSS state, and does not switch CR3. The
 native build validates assembly/linking; hosted source tests validate the
 contract. The QEMU startup path does not invoke this audit routine.
+
+
+## M150 paging-mode and segment-base consistency verification
+
+`address_space_build_verify_cpu_state(RDI=ADDRESS_SPACE_BUILD_CONTEXT *,
+RSI=BSP_TRANSITION_STATE *)` validates the M149 snapshot against the freshly
+revalidated active `PAGING_INFO` and the sealed inactive candidate.
+
+- It calls `paging_space_validate_pair`, which rechecks live CR0/CR3/CR4/EFER,
+  target/active paging-mode compatibility, PCID-0 metadata, and root ownership.
+  The captured CR0, raw CR3, CR4, and EFER must exactly match that live active
+  snapshot.
+- It requires CR0.PE, CR0.PG, CR0.WP, CR4.PAE, EFER.LME, EFER.LMA, and EFER.NXE.
+  CR4.LA57 must match the candidate's four- or five-level mode, and CR4.PGE and
+  CR4.PCIDE must match their `PAGING_INFO` capability flags.
+- The current address-space policy reserves PCID 0. The verifier rejects a
+  nonzero space PCID, CR3's no-flush bit, nonzero PCID bits when PCIDE is on,
+  and reserved CR3 low/high address bits. The masked active CR3 root must match
+  the fresh active `PAGING_INFO` root; the inactive candidate remains separate.
+- It re-reads IA32_FS_BASE, IA32_GS_BASE, and IA32_KERNEL_GS_BASE and requires
+  them to match the capture. Every nonzero base must have a supervisor identity
+  mapping in the candidate with a 4-KiB WB/PAT0, NX, non-global leaf. The check
+  permits either writable or read-only data pages and validates the base
+  address only; it does not prove every later offset-based segment access.
+
+The M148 descriptor auditor now calls this M150 verifier after the M147 live
+range check. Both routines remain standalone: startup and the activation READY
+path do not call them. This is a software consistency check, not a transition
+execution test or permission to load CR3. NMI/MCE behavior and a closed-world
+inventory of every segment-relative reference remain separate requirements.
