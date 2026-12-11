@@ -231,14 +231,6 @@ for token in (
     "PAGING_SPACE_CONTEXT.resolver_cookie",
     "ADDRESS_SPACE_BUILD_FLAG_SEALED",
     "call address_space_transition_verify_range",
-    "PAGING_RESULT.physical_address",
-    "PAGING_RESULT.page_size",
-    "PAGING_RESULT.effective_flags",
-    "PAGING_RESULT.leaf_entry",
-    "PAGING_RESULT_PRESENT",
-    "PAGING_RESULT_USER",
-    "PAGING_RESULT_WRITABLE",
-    "PAGING_RESULT_NO_EXECUTE",
 ):
     assert token in transition, token
 assert transition.count("call address_space_transition_verify_range") == 4
@@ -305,6 +297,8 @@ range_helper = ASM[range_start:range_end]
 assert "call paging_walk_virtual" in range_helper
 assert "PAGING_RESULT.physical_address" in range_helper
 assert "PAGING_RESULT.leaf_entry" in range_helper
+for token in ("PAGING_RESULT.physical_address", "PAGING_RESULT.page_size", "PAGING_RESULT.effective_flags", "PAGING_RESULT_PRESENT", "PAGING_RESULT_USER", "PAGING_RESULT_WRITABLE", "PAGING_RESULT_NO_EXECUTE"):
+    assert token in range_helper, token
 
 descriptor_start = ASM.index("address_space_build_verify_descriptor_state:")
 descriptor_end = ASM.index("GLOBAL address_space_build_verify_boot_mappings", descriptor_start)
