@@ -12,7 +12,7 @@ assert "GLOBAL address_space_build_inactive" in ASM
 assert '%include "include/memory_info.inc"' in ASM
 assert "%define MEMORY_MAP_MAX_RANGES" in MEMORY_INFO
 assert "MEMORY_MAP_MAX_RANGES" in ASM
-assert "mov rdx, BOOTINFO_MAGIC\\n    cmp rax, rdx" in BOOT_MAP_ASM
+assert re.search(r"mov rdx, BOOTINFO_MAGIC\s+cmp rax, rdx", BOOT_MAP_ASM)
 assert "cmp rax, BOOTINFO_MAGIC" not in BOOT_MAP_ASM
 assert ASM.index("call direct_map_install") < ASM.index("call boot_map_install")
 assert "DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE" in ASM
