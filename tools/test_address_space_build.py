@@ -305,6 +305,22 @@ descriptor_end = ASM.index("GLOBAL address_space_build_verify_boot_mappings", de
 descriptor = ASM[descriptor_start:descriptor_end]
 for token in (
     "call address_space_build_verify_transition_state",
+    "pushfq",
+    "test rax, (1 << 9)",
+    "sgdt [rsp + 64]",
+    "sidt [rsp + 74]",
+    "str ax",
+    "BSP_TRANSITION_STATE.gdtr_limit",
+    "BSP_TRANSITION_STATE.gdtr_base",
+    "BSP_TRANSITION_STATE.idtr_limit",
+    "BSP_TRANSITION_STATE.idtr_base",
+    "BSP_TRANSITION_STATE.tr_selector",
+    "BSP_TRANSITION_STATE.cs_selector",
+    "BSP_TRANSITION_STATE.ss_selector",
+    "BSP_TRANSITION_STATE.ds_selector",
+    "BSP_TRANSITION_STATE.es_selector",
+    "BSP_TRANSITION_STATE.fs_selector",
+    "BSP_TRANSITION_STATE.gs_selector",
     "BSP_GDT_CODE_DESCRIPTOR",
     "BSP_GDT_DATA_DESCRIPTOR",
     "BSP_GDT_TSS_DESCRIPTOR_OFFSET",
@@ -328,6 +344,9 @@ for token in (
 ):
     assert token in descriptor, token
 assert descriptor.count("VERIFY_TSS_STACK ") == 5
+assert "sub rsp, 88" in descriptor
+assert "add rsp, 88" in descriptor
+assert ".descriptor_early_input:\\n    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT\\n    ret" in descriptor
 assert "cmp qword [r13 + BSP_TSS_IST4], 0" in descriptor
 assert "cmp qword [r13 + BSP_TSS_IST7], 0" in descriptor
 assert "cmp qword [r13 + BSP_TSS_RESERVED2], 0" in descriptor
