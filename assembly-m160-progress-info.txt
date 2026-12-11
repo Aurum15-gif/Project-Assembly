@@ -16,5 +16,15 @@
   immediately before `paging_space_seal_for_activation`. Any error fails closed
   before READY. No startup call, CR3 write, page-table mutation, TLB invalidation,
   descriptor-register write, or interrupt enablement is introduced.
-- CI status: pending. The readiness function remains opt-in and is not executed
+- CI: GitHub Actions run #539 (run ID 48895441477) PASS for implementation
+  commit b9662547886c37d844527e1c48a92c29d0baeb57. All 18 workflow steps
+  passed: source/ABI/build audits, host regressions, ACPI/PCIe/AML/UEFI and
+  allocator/paging/address-space suites, native NASM assembly/link, OVMF/QEMU
+  READY boot, NMI vector-2/IST2, synthetic MCE vector-18/IST3, generated
+  double-fault vector-8/IST1, report/artifact upload, and final gate.
+- Runtime validation remains limited to ordinary boot and the separate
+  exception-delivery tests. The opt-in activation-readiness function and
+  candidate-root fault-path verifier are assembled and wired but not invoked
+  by normal startup; no CR3 transition or page-table mutation is claimed.
+ The readiness function remains opt-in and is not executed
   by ordinary QEMU boot; runtime candidate-root activation is not claimed.
