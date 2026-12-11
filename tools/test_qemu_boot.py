@@ -24,6 +24,36 @@ from qemu_boot_test import (
 
 
 class QemuBootHarnessTests(unittest.TestCase):
+    def test_boot_progress_markers_match_kernel_serial_call_order(self):
+        entry = (Path(__file__).resolve().parents[1] / "kernel" / "entry.asm").read_text(encoding="utf-8")
+        serial_labels = (
+            "serial_cpu_discovery",
+            "serial_memory_map_complete",
+            "serial_memory_usable_complete",
+            "serial_direct_map_cache_verified",
+            "serial_acpi_discovery",
+            "serial_madt_discovery",
+            "serial_paging_root_inventory_ready",
+            "serial_boot_map_planned",
+            "serial_page_allocator_ready",
+            "serial_page_access_ready",
+            "serial_mcfg_discovery",
+            "serial_pci_discovery",
+        )
+        self.assertEqual(len(serial_labels), len(BOOT_PROGRESS_MARKERS))
+        call_positions = []
+        for marker, label in zip(BOOT_PROGRESS_MARKERS, serial_labels):
+            with self.subTest(marker=marker):
+                self.assertIn(marker, entry)
+                call = f"lea rdi, [rel {label}]"
+                self.assertIn(call, entry)
+                position = entry.index(call)
+                self.assertIn("call arch_serial_write", entry[position:position + 160])
+                call_positions.append(position)
+        self.assertEqual(call_positions, sorted(call_positions))
+        idle_call = entry.index("lea rdi, [rel serial_kernel_idle]")
+        self.assertGreater(idle_call, call_positions[-1])
+
     def test_ready_marker_classification_requires_ordered_startup_progress(self):
         output = "\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER))
         self.assertEqual(classify_serial_output(output), "READY")
@@ -151,12 +181,6 @@ class QemuBootHarnessTests(unittest.TestCase):
         result = self._run_fake("ready")
         self.assertTrue(result.success)
         self.assertEqual(result.status, "READY")
-
-    def test_fake_qemu_idle_marker_without_progress_is_failure(self):
-        result = self._run_fake("incomplete")
-        self.assertFalse(result.success)
-        self.assertEqual(result.status, "INCOMPLETE")
-        self.assertIn("omitted or reordered startup milestones", result.detail)
 
     def test_fake_qemu_idle_marker_without_progress_is_failure(self):
         result = self._run_fake("incomplete")
