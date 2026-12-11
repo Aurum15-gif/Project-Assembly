@@ -2,12 +2,18 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — retired-root finalization gate (Milestone 71)
+## Current milestone — bounded retired address-space teardown (Milestone 72)
 
-- Added `paging_root_set_finalize_retired` for already-retired, inactive, never-activated PCID-0 roots. It requires IF=0, the shared page-table mutation lock, a valid sealed root inventory, a validated empty mapping ledger, zero known detached-table release failures, and exactly zero across all 512 root entries.
-- The root page is checked through the exact registered owner/resolver callbacks. The allocator release callback runs while the root remains registered and the global mutation lock is held. A failed callback leaves the root registered; successful release removes the descriptor, advances the inventory generation, clears stale mapping records, and marks `PAGING_SPACE_INFO` DESTROYED.
-- The unmap path tracks failed detached intermediate-table releases in a saturating counter, which blocks root finalization. This is a finalization gate only: it does not recursively drain populated page-table trees, release mapped data pages, or free caller-owned metadata.
-- Added `docs/PAGING_ROOT_DESTROY.md` and 38 Python reference/source-contract tests. All five bounded host-validation groups pass independently. NASM assembly/link and QEMU/OVMF boot remain unverified because NASM, QEMU, and OVMF are unavailable. CR3 activation and hardware MMIO remain disabled.
+- Added `paging_space_teardown_step`, a bounded, resumable controller for an already-retired, inactive, never-activated PCID-0 address space. Each call removes at most 1–256 ledger-backed 4-KiB mappings through the existing `paging_space_unmap_page` transaction.
+- When the mapping ledger is empty, the controller delegates root ownership verification and release to `paging_root_set_finalize_retired`. The root remains registered until the finalizer's allocator callback succeeds; unmap release leaks block finalization.
+- The controller snapshots one current ledger row under the global page-table mutation lock, releases the lock for the existing unmap transaction, then validates and snapshots the next row. No persistent cursor can become stale when the mapping ledger is compacted or split.
+- The operation is opt-in, BSP-only, and requires IF=0. It does not activate/deactivate CR3, release mapped data pages, or free caller-owned address-space metadata.
+- **Current limit:** only ledger-backed 4-KiB leaves are drained. Unsupported huge leaves and untracked direct-map mappings remain in the root; the existing finalizer reports RESIDUAL and keeps the root registered and allocated. This is not yet a general recursive address-space destroyer.
+- Added `docs/PAGING_TEARDOWN.md` and 40 Python reference/source-contract tests. Host validation is source/reference only; NASM assembly/link and QEMU/OVMF boot remain blocked by missing NASM, QEMU, and OVMF. No ECAM/device access or physical-storage modification occurs.
+
+## Previous milestone — retired-root finalization gate (Milestone 71)
+
+Added `paging_root_set_finalize_retired` for empty, retired, inactive roots. It requires an empty mapping ledger, zero known detached-table release failures, and exactly zero in all 512 root entries. The root remains registered while its allocator release callback runs; a failed release preserves the root, while success removes its descriptor and marks the address space DESTROYED. Caller-owned metadata is not freed.
 
 ## Previous milestone — boot-time page-table root inventory (Milestone 69)
 

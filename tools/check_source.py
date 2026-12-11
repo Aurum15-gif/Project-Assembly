@@ -37,6 +37,8 @@ PAGING_SPACE = (ROOT / "kernel/mm/paging_space.asm").read_text()
 PAGING_UNMAP = (ROOT / "kernel/mm/paging_unmap.asm").read_text()
 PAGING_ROOT_SET = (ROOT / "kernel/mm/paging_root_set.asm").read_text()
 PAGING_ROOT_SET_ABI = (ROOT / "include/paging_root_set.inc").read_text()
+PAGING_TEARDOWN = (ROOT / "kernel/mm/paging_teardown.asm").read_text()
+PAGING_TEARDOWN_ABI = (ROOT / "include/paging_teardown.inc").read_text()
 BOOT_MAP_INFO = (ROOT / "include/boot_map.inc").read_text()
 BOOT_MAP = (ROOT / "kernel/mm/boot_map.asm").read_text()
 LINKER = (ROOT / "kernel/linker.ld").read_text()
@@ -1836,3 +1838,29 @@ if "table_page_release_failures" not in PAGING_UNMAP:
 if "tools/test_paging_alias_guard.py" not in MAKEFILE or "tools/test_paging_root_set.py" not in MAKEFILE:
     raise AssertionError("Page-table alias/root inventory tests are not part of host validation")
 print("Paging root inventory: inherited root is validated and sealed before empty MMIO registry initialization; device claims and ECAM mapping remain disabled.")
+
+# Bounded address-space teardown is an opt-in coordinator around the existing
+# one-page unmap and retired-root finalizer. It must never replace either
+# subsystem's ownership/validation contract or be activated during startup.
+if "kernel/mm/paging_teardown.asm" not in BUILD or "kernel-paging-teardown.o" not in BUILD:
+    raise AssertionError("Address-space teardown coordinator is not assembled and linked")
+if BUILD.count('"$BUILD/obj/kernel-paging-teardown.o"') != 3:
+    raise AssertionError("Address-space teardown coordinator must be linked into both kernel outputs")
+for token in (
+    "GLOBAL paging_space_teardown_step",
+    "call paging_space_unmap_page",
+    "call paging_root_set_finalize_retired",
+    "PAGING_SPACE_FLAG_RETIRING",
+    "PAGING_SPACE_TEARDOWN_MAX_PAGES_PER_STEP",
+    "PAGING_TEARDOWN_STATUS_RESIDUAL",
+    "PAGING_TEARDOWN_STATUS_UNSUPPORTED",
+    "PAGING_SPACE_INFO.table_page_release_failures",
+    "TD_DISJOINT [rsp + TD_LOCAL_ROOTS], [rsp + TD_LOCAL_ROOT_BYTES], r15, PAGING_SPACE_UNMAP_CONTEXT_size",
+):
+    if token not in PAGING_TEARDOWN and token not in PAGING_TEARDOWN_ABI:
+        raise AssertionError(f"Address-space teardown is missing safety contract {token}")
+if "call paging_space_teardown_step" in KERNEL:
+    raise AssertionError("Address-space teardown must remain opt-in and disconnected from startup")
+if "tools/test_paging_teardown.py" not in MAKEFILE:
+    raise AssertionError("Address-space teardown reference tests are not integrated into host validation")
+print("Address-space teardown: bounded ledger-backed 4-KiB unmaps delegate to existing checked unmap/finalizer paths; residual direct-map/huge leaves remain registered and unreclaimed.")

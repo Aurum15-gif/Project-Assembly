@@ -1,30 +1,33 @@
 # Implementation Status
 
-## Current milestone — retired-root finalization gate (Milestone 71)
+## Current milestone — bounded retired address-space teardown (Milestone 72)
 
-**Source implementation:** added `paging_root_set_finalize_retired`; empty retired roots can be released from the sealed inventory after all mappings and child tables have already been removed
-**Reference/source-contract tests:** 38 focused finalization tests pass; 49 root-set retirement tests and 23 paging-space lifecycle tests pass
-**Host validation:** all five bounded groups passed independently (`check-audit`, `check-boot`, `check-build-transaction`, `check-firmware`, `check-memory`); no aggregate `make check` pass is claimed
+**Source implementation:** added `paging_space_teardown_step`; bounded/resumable draining of ledger-backed 4-KiB mappings delegates to the existing one-page unmap and retired-root finalizer
+**Reference/source-contract tests:** 40 focused teardown tests pass; prior 38 finalizer, 49 root-set, and 23 paging-space lifecycle suites remain in the validation schedule
+**Host validation:** run each bounded group independently (`check-audit`, `check-boot`, `check-build-transaction`, `check-firmware`, `check-memory`); no aggregate `make check` pass is claimed
 **Native NASM assembly/link:** blocked; NASM is unavailable
 **QEMU/OVMF boot:** not performed; QEMU and OVMF are unavailable
-**CR3 activation / automatic tree teardown / ECAM mapping / device access:** intentionally disabled
+**CR3 activation / recursive huge-page teardown / ECAM mapping / device access:** intentionally disabled
 
 ### Implemented
 
-1. Added `paging_root_set_finalize_retired` for already-retired inactive, never-activated PCID-0 roots. It requires IF=0, the shared global mutation lock, a valid sealed root inventory, an empty validated mapping ledger, zero known detached-table release failures, and a root page containing exactly 512 zero entries.
-2. The finalizer revalidates the target and active paging snapshots, confirms the target is not the live CR3 root, verifies the exact RETIRING descriptor and callback/cookie identity, and uses the checked owner/resolver path for the root page.
-3. The root-release callback runs while the retiring descriptor remains registered and the mutation lock is held. Callback failure leaves the root registered and owned. Success removes the descriptor, advances the root-set generation, clears stale mapping rows, and marks `PAGING_SPACE_INFO` DESTROYED. Caller-owned metadata is never freed by the finalizer.
-4. The unmap path now increments a saturating `table_page_release_failures` counter when a detached intermediate table cannot be returned to the allocator. Any nonzero count blocks finalization, preventing a known leaked child table from being hidden by root removal.
-5. This is a finalization gate, not a recursive teardown engine. It does not remove mappings automatically, free mapped data pages, walk/reclaim nonempty trees, free caller-owned metadata, activate/deactivate CR3, or perform TLB invalidation. Populated roots and roots with known detached-table release failures remain quarantined.
-6. Added `docs/PAGING_ROOT_DESTROY.md` and 38 finalization reference/source-contract tests. The lock remains BSP-only; SMP/AP synchronization and interrupt-context reentrancy remain future work.
+1. Added a 72-byte `PAGING_SPACE_TEARDOWN_CONTEXT` and `paging_space_teardown_step`. It validates the exact retired space/context pair, matching unmap and root-finalizer contexts, required callbacks, context alignment/non-wrapping extents, global lock identity, the complete mapping ledger, and the sealed root inventory.
+2. Each invocation processes at most 1–256 ledger-backed 4-KiB leaves. It snapshots the first remaining row under the shared global page-table mutation lock, then delegates every PTE/table mutation to `paging_space_unmap_page`; the existing child revalidates ownership, alias, mapping generation, permissions, and exact translation before stores.
+3. It accumulates successful page-unmap and intermediate-table-reclaim counters with overflow checks. Any unmap error, release leak, malformed metadata, or lock failure is reported distinctly and never reported as successful completion. Progress is resumable from the current first ledger row after compaction/splitting.
+4. Once the ledger is empty, it delegates root-page ownership checks and allocator release to `paging_root_set_finalize_retired`. The root stays registered while the release callback executes. Only a successful finalizer result transitions the teardown context to COMPLETE.
+5. The controller never releases mapped data pages or caller-owned metadata. It is bounded, opt-in, BSP-only, and requires interrupts disabled; it does not change CR3 or perform TLB operations.
+6. **Known limitation:** the existing unmap backend handles only 4-KiB leaves. Large-page and untracked direct-map leaves remain present, so the finalizer reports RESIDUAL and leaves the root registered. This milestone orchestrates existing safe operations; it does not yet recursively remove arbitrary page-table trees or guarantee that every built address space can be destroyed.
+7. Added `docs/PAGING_TEARDOWN.md` and 40 reference/source-contract tests.
 
 ### Validation and safety boundary
 
-All five bounded host-validation groups passed independently. The focused finalization suite passes 38 cases, including owner/resolver failure, empty-root and empty-ledger requirements, generation exhaustion, known child-table release leaks, allocator callback failure retryability, and terminal metadata state. Native NASM assembly/link remains unverified because NASM is unavailable. QEMU and OVMF are also unavailable, so firmware boot has not been performed. Host reference/source-contract tests do not execute NASM routines.
+Host validation consists of five bounded groups run independently. The focused 40-case teardown suite tests bounded progress/resume, 4-KiB-only policy, data-page and metadata retention, release leaks, root callback failure, residual root mappings, and source/build integration. Python tests validate a reference model and source contracts; they do not execute the NASM routines. NASM is unavailable, so no native assembly/link is claimed. QEMU and OVMF are unavailable, so no firmware boot has been performed.
 
-Retirement/finalization remain opt-in and are not called by startup. No CR3 activation, TLB invalidation, ECAM mapping, PCI configuration access, USB modification, or target-SSD modification occurred. Project Assembly remains an early OS bootstrap, not an installable desktop OS.
+The coordinator is not called by startup. CR3 activation, recursive huge-page/direct-map teardown, SMP/AP synchronization, ECAM mapping, PCI configuration access, USB modification, and target-SSD modification remain disabled/unperformed. Project Assembly remains an early OS bootstrap, not an installable desktop OS.
 
----
+## Previous milestone — retired-root finalization gate (Milestone 71)
+
+Added `paging_root_set_finalize_retired` for an already-empty retired root. It verifies the inactive PCID-0 root, empty mapping ledger, zero release-failure counter, exact root ownership, and all 512 root entries before calling the allocator's root-page release callback while the descriptor remains registered. A failed release preserves the root; successful release removes the descriptor and marks the space DESTROYED. Caller-owned metadata is not released. The focused finalizer suite passed 38 cases.
 
 ## Previous milestone — boot-time page-table root inventory (Milestone 69)
 
