@@ -2,7 +2,21 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — atomic, create-only publication planning (Milestone 103)
+## Current milestone — live physical-page allocator runtime smoke (Milestone 164)
+
+The M164 working branch adds a bounded boot-time exercise of the assembled
+`page_allocator_allocate` and `page_allocator_release` APIs after the BSP mutation lock and root inventory
+are initialized. The smoke rejects a non-power-of-two alignment without
+publishing an output, allocates two contiguous pages at 2-MiB alignment,
+checks the owner record and accounting generation, proves a mismatched owner
+cannot release the extent, then releases and reallocates the same first-fit
+base to verify coalescing. The test runs before `page_access_init` so the
+registry captures the final allocator generation.
+
+The smoke is metadata-only: it never dereferences, zeros, maps, or inspects the
+returned physical pages; it does not change CR3 or TLB state. Hosted NASM,
+OVMF/QEMU, and fault-delivery validation are pending for this branch.
+
 
 - Added `tools/create_publish_plan.py` and the explicit `make publish-plan` target. It requires a clean, named `work/milestone-N-name` branch, a matching local milestone tag at HEAD, and one matching GitHub fetch/push repository.
 - The planner performs a bounded, read-only `git ls-remote --refs` query for only the intended branch and milestone tag. Missing refs are reported as exact refspecs; matching refs are marked already published.
