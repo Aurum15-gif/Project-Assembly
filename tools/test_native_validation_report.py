@@ -11,7 +11,8 @@ import unittest
 from unittest import mock
 
 import native_validation_report as report_module
-from qemu_boot_test import BOOT_PROGRESS_MARKERS, READY_MARKER
+from qemu_boot_test import BOOT_PROGRESS_MARKERS, READY_MARKER, FATAL_MARKERS
+from qemu_fault_delivery_test import NMI_DELIVERY_MARKER
 
 
 class NativeValidationReportTests(unittest.TestCase):
@@ -32,6 +33,8 @@ class NativeValidationReportTests(unittest.TestCase):
         self.assertEqual(report["step_outcomes"]["toolchain_bootstrap"], "success")
         self.assertEqual(report["step_outcomes"]["native_build"], "skipped")
         self.assertEqual(report["step_outcomes"]["qemu_boot"], "not_reported")
+        self.assertEqual(report["step_outcomes"]["qemu_nmi_test"], "not_reported")
+        self.assertFalse(report["nmi_delivery_verified"])
         self.assertFalse(report["native_build_verified"])
         self.assertFalse(report["virtual_boot_verified"])
 
@@ -106,6 +109,26 @@ class NativeValidationReportTests(unittest.TestCase):
             )
         self.assertEqual(report["serial_classification"], "READY")
         self.assertTrue(report["virtual_boot_verified"])
+
+    def test_nmi_delivery_report_requires_step_success_and_ordered_serial_markers(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            build = Path(temporary) / "build"
+            build.mkdir()
+            (build / "nmi-test.serial.log").write_text(
+                "\\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER, NMI_DELIVERY_MARKER, FATAL_MARKERS[0])) + "\\n",
+                encoding="utf-8",
+            )
+            passed = report_module.collect_report(
+                build_dir=build, root=Path(temporary),
+                environ=self._empty_env(NATIVE_STEP_QEMU_NMI_TEST="success"),
+            )
+            failed = report_module.collect_report(
+                build_dir=build, root=Path(temporary),
+                environ=self._empty_env(NATIVE_STEP_QEMU_NMI_TEST="failure"),
+            )
+        self.assertTrue(passed["nmi_delivery_verified"])
+        self.assertFalse(failed["nmi_delivery_verified"])
+        self.assertIn("vector 2", passed["nmi_delivery_detail"])
 
     def test_idle_marker_without_startup_milestones_is_not_verified(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
