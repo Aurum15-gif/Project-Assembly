@@ -272,6 +272,24 @@ class BootMapFramebufferSourceTests(unittest.TestCase):
         self.assertIn("test eax, ~(BOOT_MAP_FLAG_VALID | BOOT_MAP_FLAG_PLAN_ONLY | BOOT_MAP_FLAG_GOP_FB_UNDESCRIBED)", source)
 
 
+class BootMapPlanContextSourceTests(unittest.TestCase):
+    def test_range_capacity_is_zero_extended_before_extent_arithmetic(self):
+        source = (Path(__file__).resolve().parents[1] / "kernel/mm/boot_map.asm").read_text()
+        planner = source.split("boot_map_plan_build:", 1)[1].split(".plan_input:", 1)[0]
+
+        # BOOT_MAP_CONTEXT.ranges_capacity is a dword immediately followed by
+        # flags. A qword load would accidentally include BOOT_MAP_CONTEXT_VALID.
+        self.assertIn(
+            "mov edx, [rbx + BOOT_MAP_CONTEXT.ranges_capacity]",
+            planner,
+        )
+        self.assertNotIn(
+            "mov rdx, [rbx + BOOT_MAP_CONTEXT.ranges_capacity]",
+            planner,
+        )
+        self.assertIn("imul rdx, BOOT_MAP_RANGE_size", planner)
+
+
 class BootMapInstallerSourceTests(unittest.TestCase):
     def test_caller_policy_is_saved_before_later_validation_can_fail(self):
         source = (Path(__file__).resolve().parents[1] / "kernel/mm/boot_map.asm").read_text()
