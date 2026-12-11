@@ -1,4 +1,4 @@
-# Physical page allocator metadata — Milestones 18–19
+# Physical page allocator metadata — Milestones 18–19 and 161
 
 ## Purpose
 
@@ -28,7 +28,7 @@ record. It does not maintain one metadata byte or bit for every physical page.
 The initial owner tags distinguish kernel pages, page-table pages, boot
 metadata, drivers, and generic callers. They are tags only, not pointers or
 process identifiers. The 64-bit generation starts at 1 and increments after
-every successful claim or release. It never wraps: mutations fail with an
+every successful allocation, claim, or release. It never wraps: mutations fail with an
 overflow error at `UINT64_MAX`. The generation allows the physical-access
 registry to reject mappings that may have become stale after ownership changed.
 
@@ -154,10 +154,17 @@ release trimming/splitting, previous/next/both-neighbor coalescing, disjoint
 insertion, wrong-owner and double-release rejection, crossing-owner rejection,
 metadata capacity failures, arithmetic overflow, and transactional failure
 behavior. `tools/check_source.py` checks the ABI layouts, build integration,
-startup ordering, both mutation APIs, backward shifts with direction-flag
-restoration, and the absence of control-register/TLB changes.
+startup ordering, all three mutation APIs, backward shifts with direction-flag restoration,
+and the absence of control-register/TLB changes.
 
-These tests do not execute the NASM routines. NASM is not installed in the
-current workspace, so the module has not been assembled or linked. QEMU and
-OVMF are also unavailable, so no virtual boot or target-hardware validation
-has been performed.
+M161 CI validation: GitHub Actions run #563 (run ID 48898102540)
+passed all 18 workflow steps for implementation commit
+`828d3350339a14d8c9505cdcf2f4bd3d7db0d41d`. The pipeline passed source/ABI
+audits, all host reference suites, native NASM assembly/link, ordinary
+OVMF/QEMU boot, and NMI/MCE/double-fault QEMU delivery gates.
+
+The allocator APIs are not invoked by normal startup. In particular,
+`page_allocator_allocate` is assembled and source/reference tested but has
+not yet been exercised against a live allocator in QEMU. The QEMU tests do
+not construct an inactive root, zero allocated pages, or perform a CR3
+transition. Physical-hardware validation remains outstanding.
