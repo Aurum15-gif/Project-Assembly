@@ -20,10 +20,13 @@ DEFAULT REL
 
 %include "include/paging.inc"
 %include "include/mmio_registry.inc"
+%include "include/paging_alias_guard.inc"
 %include "include/cache_policy.inc"
 
 EXTERN mmio_registry_authorize_mapping
 EXTERN paging_global_mutation_lock
+EXTERN paging_root_set_info_record
+EXTERN paging_root_set_validate_locked
 EXTERN boot_map_target_validate
 EXTERN cache_policy_range_is_uc
 EXTERN cache_policy_range_is_wb
@@ -32,6 +35,63 @@ EXTERN cache_policy_range_is_wb
 
 SECTION .text
 GLOBAL paging_mapping_policy_validate
+
+
+; RDI=PAGING_EDIT_CONTEXT *. Called under paging_global_mutation_lock.
+; A registered root marked RETIRING remains in the alias-scan inventory but
+; may no longer receive new mappings. An unregistered target is allowed only
+; for the construction phase before address_space_build_seal publishes it.
+paging_mapping_target_retirement_check:
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    test rbx, rbx
+    jz .retirement_no
+    test rbx, 7
+    jnz .retirement_no
+    mov r12, [rbx + PAGING_EDIT_CONTEXT.paging_info]
+    test r12, r12
+    jz .retirement_no
+    test r12, 7
+    jnz .retirement_no
+    mov rax, r12
+    add rax, PAGING_INFO_size
+    jc .retirement_no
+    lea rdi, [rel paging_root_set_info_record]
+    call paging_root_set_validate_locked
+    test eax, eax
+    jz .retirement_no
+    mov rax, [rel paging_root_set_info_record + PAGING_ROOT_SET_INFO.roots_pointer]
+    mov ecx, [rel paging_root_set_info_record + PAGING_ROOT_SET_INFO.count]
+    xor edx, edx
+.retirement_scan:
+    cmp edx, ecx
+    jae .retirement_yes
+    mov r13, rdx
+    imul r13, PAGING_ROOT_DESCRIPTOR_size
+    add r13, rax
+    mov rsi, [r13 + PAGING_ROOT_DESCRIPTOR.paging_info]
+    test rsi, rsi
+    jz .retirement_no
+    mov r8, [r12 + PAGING_INFO.root_physical]
+    cmp r8, [rsi + PAGING_INFO.root_physical]
+    je .retirement_match
+    inc edx
+    jmp .retirement_scan
+.retirement_match:
+    test dword [r13 + PAGING_ROOT_DESCRIPTOR.flags], PAGING_ROOT_FLAG_RETIRING
+    jnz .retirement_no
+.retirement_yes:
+    mov eax, 1
+    jmp .retirement_return
+.retirement_no:
+    xor eax, eax
+.retirement_return:
+    pop r13
+    pop r12
+    pop rbx
+    ret
 
 paging_mapping_policy_validate:
     test rdi, rdi
@@ -103,6 +163,15 @@ paging_mapping_policy_validate:
     cmp rax, rbp
     ja .context_pop
 .registry_plan_disjoint:
+
+    mov rdi, [rbx + PAGING_COMMIT_CONTEXT.edit_context]
+    test rdi, rdi
+    jz .context_pop
+    test rdi, 7
+    jnz .context_pop
+    call paging_mapping_target_retirement_check
+    test eax, eax
+    jz .policy_pop
 
     mov r13, [rbx + PAGING_COMMIT_CONTEXT.mmio_handle]
     mov r14, [rbx + PAGING_COMMIT_CONTEXT.cache_policy]

@@ -191,6 +191,7 @@ endstruc
 %define PAGING_SPACE_FLAG_SEALED        (1 << 1)
 %define PAGING_SPACE_FLAG_EVER_ACTIVATED (1 << 2)
 %define PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED (1 << 3)
+%define PAGING_SPACE_FLAG_RETIRING        (1 << 4)
 %define PAGING_SPACE_MAP_FLAG_VALID     (1 << 0)
 
 %define PAGING_SPACE_ERROR_NONE          0
@@ -207,6 +208,7 @@ endstruc
 %define PAGING_SPACE_ERROR_OVERFLOW     36
 %define PAGING_SPACE_ERROR_SEALED       37
 %define PAGING_SPACE_ERROR_LEDGER       38
+%define PAGING_SPACE_ERROR_RETIRING      43
 
 %define PAGING_SPACE_CONTEXT_VALID      (1 << 0)
 %define PAGING_SPACE_MAP_MASK           0x7 ; lifecycle ledger/unmap currently tracks 4-KiB pages only

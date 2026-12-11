@@ -13,6 +13,9 @@ ALIAS = (ROOT / "kernel/mm/paging_alias_guard.asm").read_text()
 SPACE = (ROOT / "kernel/mm/address_space_build.asm").read_text()
 SPACE_ABI = (ROOT / "include/address_space_build.inc").read_text()
 ROOT_ABI = (ROOT / "include/paging_root_set.inc").read_text()
+MAP_POLICY = (ROOT / "kernel/mm/paging_map_policy.asm").read_text()
+SPACE_IMPL = (ROOT / "kernel/mm/paging_space.asm").read_text()
+ALIAS_ABI = (ROOT / "include/paging_alias_guard.inc").read_text()
 BUILD = (ROOT / "build.sh").read_text()
 MAKE = (ROOT / "Makefile").read_text()
 
@@ -21,6 +24,12 @@ READY = 1
 COMPLETE_SEALED = 7
 VALID_ACTIVE_FIRMWARE = 1 | 2 | 8
 VALID_INACTIVE = 1 | 4
+RETIRING = 1 << 4
+SPACE_VALID = 1 << 0
+SPACE_SEALED = 1 << 1
+SPACE_EVER_ACTIVATED = 1 << 2
+SPACE_TLB_FLUSH_REQUIRED = 1 << 3
+SPACE_RETIRING = 1 << 4
 EFI_LOADER_DATA = 2
 EFI_BOOT_SERVICES_DATA = 4
 EFI_MEMORY_WB = 1 << 3
@@ -140,9 +149,43 @@ class RootSet:
             return False
         for i, root in enumerate(self.roots):
             if root.pa == pa:
+                # A retiring descriptor remains visible to alias scans until a
+                # separate page-table reclamation proof exists.
                 if root.flags != VALID_INACTIVE or self.generation == (1 << 64) - 1:
                     return False
                 del self.roots[i]
+                self.generation += 1
+                return True
+        return False
+
+    def retire(self, pa: int, current_cr3: int, space: dict) -> bool:
+        if self.flags != COMPLETE_SEALED or pa == self.active_pa:
+            return False
+        if (current_cr3 & ~0xFFF) == pa:
+            return False
+        if not space.get("ledger_valid", False) or space.get("root_pa") != pa or space.get("pcid") != 0:
+            return False
+        storage = [space.get("space_info_interval"), space.get("context_interval"), space.get("target_info_interval"), space.get("active_info_interval")]
+        if any(not isinstance(interval, tuple) or len(interval) != 2 or interval[0] < 0 or interval[1] <= interval[0] or interval[1] > (1 << 64) for interval in storage):
+            return False
+        if any(self._overlap(storage[i], storage[j]) for i in range(len(storage)) for j in range(i + 1, len(storage))):
+            return False
+        flags = space.get("flags", 0)
+        if not (flags & SPACE_VALID and flags & SPACE_TLB_FLUSH_REQUIRED):
+            return False
+        if flags & (SPACE_SEALED | SPACE_EVER_ACTIVATED | SPACE_RETIRING):
+            return False
+        if space.get("generation", 0) <= 0 or space["generation"] == (1 << 64) - 1:
+            return False
+        if self.generation == (1 << 64) - 1:
+            return False
+        for root in self.roots:
+            if root.pa == pa:
+                if root.flags != VALID_INACTIVE:
+                    return False
+                root.flags |= RETIRING
+                space["flags"] |= SPACE_RETIRING
+                space["generation"] += 1
                 self.generation += 1
                 return True
         return False
@@ -159,7 +202,7 @@ class RootSet:
             return False
         if len({r.info_identity for r in self.roots}) != len(self.roots):
             return False
-        return all(r.pa % PAGE == 0 and r.mode_consistent and self._storage_valid(r) and r.resolver and r.resolver_cookie and r.owner_validator and r.owner_cookie for r in self.roots)
+        return all(r.flags in (VALID_INACTIVE, VALID_INACTIVE | RETIRING, VALID_ACTIVE_FIRMWARE) and r.pa % PAGE == 0 and r.mode_consistent and self._storage_valid(r) and r.resolver and r.resolver_cookie and r.owner_validator and r.owner_cookie for r in self.roots)
 
 
 class FirmwareOwnerTests(unittest.TestCase):
@@ -268,6 +311,99 @@ class RootSetLifecycleTests(unittest.TestCase):
         self.assertFalse(self.roots.register(Root(pa=0x9000, info_identity=3, cr3=0x9000, info_start=0x300020)))
 
 
+class RootRetirementTests(unittest.TestCase):
+    def setUp(self):
+        self.roots = RootSet(Root(pa=0x1000, info_identity=1, cr3=0x1000))
+        self.inactive = Root(pa=0x5000, info_identity=2, cr3=0x5000)
+        self.assertTrue(self.roots.register(self.inactive))
+        self.space = {
+            "root_pa": 0x5000,
+            "flags": SPACE_VALID | SPACE_TLB_FLUSH_REQUIRED,
+            "generation": 7,
+            "pcid": 0,
+            "ledger_valid": True,
+            "mapping_count": 3,
+            "space_info_interval": (0x400000, 0x400040),
+            "context_interval": (0x410000, 0x410050),
+            "target_info_interval": self.inactive.info_interval,
+            "active_info_interval": self.roots.roots[0].info_interval,
+        }
+
+    def test_retire_marks_root_and_space_without_removing_root_from_scan_set(self):
+        self.assertTrue(self.roots.retire(0x5000, 0x1000, self.space))
+        self.assertEqual(self.inactive.flags, VALID_INACTIVE | RETIRING)
+        self.assertTrue(self.space["flags"] & SPACE_RETIRING)
+        self.assertEqual(self.space["generation"], 8)
+        self.assertEqual(self.roots.generation, 3)
+        self.assertEqual(len(self.roots.roots), 2)
+        self.assertTrue(self.roots.validate(0x1000))
+
+    def test_retirement_preserves_existing_mapping_ledger_for_unmap(self):
+        self.assertTrue(self.roots.retire(0x5000, 0x1000, self.space))
+        self.assertEqual(self.space["mapping_count"], 3)
+        # Retirement is a stop-new-maps state, not an implicit PTE deletion.
+        self.assertTrue(self.space["flags"] & SPACE_RETIRING)
+
+    def test_active_root_cannot_be_retired(self):
+        active_space = dict(self.space, root_pa=0x1000)
+        self.assertFalse(self.roots.retire(0x1000, 0x1000, active_space))
+
+    def test_space_root_must_match_requested_root(self):
+        self.assertFalse(self.roots.retire(0x5000, 0x1000, dict(self.space, root_pa=0x9000)))
+
+    def test_invalid_or_incomplete_mapping_ledger_blocks_retirement(self):
+        self.assertFalse(self.roots.retire(0x5000, 0x1000, dict(self.space, ledger_valid=False)))
+
+    def test_sealed_or_ever_activated_space_cannot_be_retired(self):
+        self.assertFalse(self.roots.retire(0x5000, 0x1000, dict(self.space, flags=self.space["flags"] | SPACE_SEALED)))
+        self.assertFalse(self.roots.retire(0x5000, 0x1000, dict(self.space, flags=self.space["flags"] | SPACE_EVER_ACTIVATED)))
+
+    def test_missing_tlb_flush_requirement_blocks_retirement(self):
+        self.assertFalse(self.roots.retire(0x5000, 0x1000, dict(self.space, flags=SPACE_VALID)))
+
+    def test_nonzero_pcid_blocks_retirement(self):
+        self.assertFalse(self.roots.retire(0x5000, 0x1000, dict(self.space, pcid=1)))
+
+    def test_retirement_is_one_shot(self):
+        self.assertTrue(self.roots.retire(0x5000, 0x1000, self.space))
+        self.assertFalse(self.roots.retire(0x5000, 0x1000, self.space))
+
+    def test_generation_exhaustion_fails_before_publication(self):
+        self.roots.generation = (1 << 64) - 1
+        original_flags = self.inactive.flags
+        self.assertFalse(self.roots.retire(0x5000, 0x1000, self.space))
+        self.assertEqual(self.inactive.flags, original_flags)
+        self.assertFalse(self.space["flags"] & SPACE_RETIRING)
+
+    def test_space_generation_exhaustion_fails_before_publication(self):
+        self.space["generation"] = (1 << 64) - 1
+        original_flags = self.inactive.flags
+        self.assertFalse(self.roots.retire(0x5000, 0x1000, self.space))
+        self.assertEqual(self.inactive.flags, original_flags)
+
+    def test_retiring_root_remains_registered_until_reclamation_stage(self):
+        self.assertTrue(self.roots.retire(0x5000, 0x1000, self.space))
+        self.assertFalse(self.roots.unregister(0x5000, current_cr3=0x1000))
+        self.assertEqual(len(self.roots.roots), 2)
+
+    def test_lifecycle_records_must_not_alias_target_or_active_paging_info(self):
+        for key in ("space_info_interval", "context_interval"):
+            bad = dict(self.space)
+            bad[key] = bad["target_info_interval"]
+            self.assertFalse(self.roots.retire(0x5000, 0x1000, bad))
+            bad = dict(self.space)
+            bad[key] = bad["active_info_interval"]
+            self.assertFalse(self.roots.retire(0x5000, 0x1000, bad))
+
+    def test_target_and_active_paging_info_must_be_disjoint(self):
+        bad = dict(self.space, active_info_interval=self.space["target_info_interval"])
+        self.assertFalse(self.roots.retire(0x5000, 0x1000, bad))
+
+    def test_lifecycle_storage_interval_wrap_is_rejected(self):
+        bad = dict(self.space, context_interval=((1 << 64) - 16, (1 << 64) + 16))
+        self.assertFalse(self.roots.retire(0x5000, 0x1000, bad))
+
+
 class SourceContractTests(unittest.TestCase):
     def test_startup_uses_a_trusted_uefi_root_descriptor_and_owner_callback(self):
         self.assertIn("call paging_root_set_init_active", ENTRY)
@@ -317,6 +453,47 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_FLAG_GLOBAL_PAGES", ASM)
         self.assertIn(".init_zero_descriptors:", ASM)
         self.assertIn(".init_state:", ASM)
+
+    def test_retirement_api_is_atomic_and_keeps_root_in_inventory(self):
+        self.assertIn("GLOBAL paging_root_set_retire_inactive", ASM)
+        body = ASM.split("paging_root_set_retire_inactive:", 1)[1].split("paging_root_set_unregister_inactive:", 1)[0]
+        self.assertIn("lock cmpxchg qword [rel paging_global_mutation_lock]", body)
+        self.assertIn("call paging_root_set_validate_locked", body)
+        self.assertIn("call paging_space_validate_pair", body)
+        self.assertIn("call paging_space_validate_ledger", body)
+        self.assertGreaterEqual(body.count("call paging_space_ranges_disjoint"), 10)
+        self.assertIn("All lifecycle records and both PAGING_INFO snapshots must be disjoint", body)
+        self.assertIn("PAGING_ROOT_FLAG_RETIRING", body)
+        self.assertIn("PAGING_SPACE_FLAG_RETIRING", body)
+        self.assertNotIn("call paging_root_set_unregister_inactive", body)
+
+    def test_alias_guard_scans_retiring_roots_and_mapping_policy_blocks_new_maps(self):
+        self.assertIn("PAGING_ROOT_FLAG_RETIRING", ALIAS_ABI)
+        self.assertIn("PAGING_ROOT_FLAG_RETIRING", ALIAS)
+        self.assertIn("paging_mapping_target_retirement_check", MAP_POLICY)
+        self.assertIn("call paging_root_set_validate_locked", MAP_POLICY)
+        self.assertIn("PAGING_ROOT_FLAG_RETIRING", MAP_POLICY)
+
+    def test_retirement_rejects_new_ledger_rows_and_activation_but_allows_unmap(self):
+        register = SPACE_IMPL.split("paging_space_register_verified:", 1)[1].split("paging_space_unregister_unmapped:", 1)[0]
+        self.assertIn("PAGING_SPACE_FLAG_RETIRING", register)
+        seal = SPACE_IMPL.split("paging_space_seal_for_activation:", 1)[1]
+        self.assertIn("PAGING_SPACE_FLAG_RETIRING", seal)
+        unmap = (ROOT / "kernel/mm/paging_unmap.asm").read_text()
+        self.assertNotIn("PAGING_SPACE_FLAG_RETIRING", unmap)
+
+    def test_retirement_bit_is_part_of_validated_space_flags(self):
+        pair = SPACE_IMPL.split("paging_space_validate_pair:", 1)[1].split("paging_space_validate_ledger:", 1)[0]
+        self.assertIn("PAGING_SPACE_FLAG_RETIRING", pair)
+        self.assertIn("paging_global_mutation_lock", pair)
+        self.assertIn("PAGING_SPACE_ERROR_RETIRING", (ROOT / "include/paging.inc").read_text())
+
+    def test_space_lifecycle_requires_the_shared_global_mutation_lock(self):
+        self.assertIn("EXTERN paging_global_mutation_lock", SPACE_IMPL)
+        init = SPACE_IMPL.split("paging_space_init:", 1)[1].split("paging_space_validate_ledger:", 1)[0]
+        pair = SPACE_IMPL.split("paging_space_validate_pair:", 1)[1].split("paging_space_checked_table_resolver:", 1)[0]
+        self.assertIn("cmp [r13 + PAGING_SPACE_CONTEXT.serialization_lock], rdx", init)
+        self.assertIn("cmp [rbp + PAGING_SPACE_CONTEXT.serialization_lock], rax", pair)
 
     def test_new_module_is_assembled_and_linked_into_both_kernels(self):
         self.assertIn('"$ROOT/kernel/mm/paging_root_set.asm"', BUILD)

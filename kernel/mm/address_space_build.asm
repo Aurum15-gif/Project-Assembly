@@ -740,7 +740,7 @@ address_space_build_prepare_activation:
     mov eax, [r14 + PAGING_SPACE_INFO.flags]
     test eax, PAGING_SPACE_FLAG_VALID
     jz .activation_incomplete
-    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
+    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_RETIRING)
     jnz .activation_active_root
     test eax, PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED
     jz .activation_tlb_policy

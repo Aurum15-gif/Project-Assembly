@@ -34,6 +34,7 @@ DEFAULT REL
 %include "include/page_allocator.inc"
 
 EXTERN paging_walk_virtual
+EXTERN paging_global_mutation_lock
 
 SECTION .text
 GLOBAL paging_space_init
@@ -229,7 +230,7 @@ paging_space_validate_pair:
     cmp dword [rbx + PAGING_SPACE_INFO.flags], 0
     je .bad
     mov eax, [rbx + PAGING_SPACE_INFO.flags]
-    test eax, ~(PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
+    test eax, ~(PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED | PAGING_SPACE_FLAG_RETIRING)
     jnz .bad
     test eax, PAGING_SPACE_FLAG_VALID
     jz .bad
@@ -265,11 +266,9 @@ paging_space_validate_pair:
     je .bad
     cmp qword [rbp + PAGING_SPACE_CONTEXT.target_validator], 0
     je .bad
-    mov rax, [rbp + PAGING_SPACE_CONTEXT.serialization_lock]
-    test rax, rax
-    jz .bad
-    test rax, 7
-    jnz .bad
+    lea rax, [rel paging_global_mutation_lock]
+    cmp [rbp + PAGING_SPACE_CONTEXT.serialization_lock], rax
+    jne .bad
     test dword [r12 + PAGING_INFO.flags], PAGING_FLAG_VALID
     jz .bad
     cmp dword [r12 + PAGING_INFO.reserved], 0
@@ -591,11 +590,9 @@ paging_space_init:
     je .context
     cmp qword [r13 + PAGING_SPACE_CONTEXT.target_validator], 0
     je .context
-    mov rdx, [r13 + PAGING_SPACE_CONTEXT.serialization_lock]
-    test rdx, rdx
-    jz .context
-    test rdx, 7
-    jnz .context
+    lea rdx, [rel paging_global_mutation_lock]
+    cmp [r13 + PAGING_SPACE_CONTEXT.serialization_lock], rdx
+    jne .context
     mov [rsp + 8], rdx
     ; A space begins with PCID 0 and may not alias the current CR3 root.
     mov rax, [r13 + PAGING_SPACE_CONTEXT.target_paging_info]
@@ -907,7 +904,7 @@ paging_space_register_verified:
     test eax, eax
     jnz .fail_code
     mov eax, [r12 + PAGING_SPACE_INFO.flags]
-    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
+    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_RETIRING)
     jnz .sealed
     pushfq
     pop rax
@@ -925,7 +922,7 @@ paging_space_register_verified:
     test eax, eax
     jnz .fail_code
     mov eax, [r12 + PAGING_SPACE_INFO.flags]
-    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
+    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_RETIRING)
     jnz .sealed
     mov rdi, r12
     mov rsi, r13
@@ -1119,7 +1116,7 @@ paging_space_register_verified:
     test eax, eax
     jnz .fail_code
     mov eax, [r12 + PAGING_SPACE_INFO.flags]
-    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
+    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_RETIRING)
     jnz .sealed
     ; Shift the sorted tail backward, then install one fully verified record.
     mov eax, [rsp + SPACE_LOCAL_COUNT]
@@ -1183,6 +1180,11 @@ paging_space_register_verified:
     mov eax, PAGING_SPACE_ERROR_INPUT
     jmp .fail_code
 .sealed:
+    test dword [r12 + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_RETIRING
+    jz .sealed_error
+    mov eax, PAGING_SPACE_ERROR_RETIRING
+    jmp .fail_code
+.sealed_error:
     mov eax, PAGING_SPACE_ERROR_SEALED
     jmp .fail_code
 .if_enabled:
@@ -1470,7 +1472,7 @@ paging_space_seal_for_activation:
     test eax, eax
     jnz .done
     mov eax, [rbx + PAGING_SPACE_INFO.flags]
-    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
+    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_RETIRING)
     jnz .sealed
     cmp qword [rbx + PAGING_SPACE_INFO.generation], r12
     jne .stale

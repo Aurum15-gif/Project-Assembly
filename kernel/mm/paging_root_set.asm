@@ -22,12 +22,17 @@ DEFAULT REL
 %include "include/page_allocator.inc"
 
 EXTERN paging_space_check_active_snapshot
+EXTERN paging_space_validate_pair
+EXTERN paging_space_validate_ledger
+EXTERN paging_space_ranges_disjoint
 EXTERN paging_resolve_uefi_identity
 EXTERN paging_global_mutation_lock
 
 GLOBAL paging_root_set_init_active
 GLOBAL paging_root_set_register_inactive
 GLOBAL paging_root_set_unregister_inactive
+GLOBAL paging_root_set_retire_inactive
+GLOBAL paging_root_set_validate_locked
 GLOBAL paging_validate_uefi_table_owner
 
 SECTION .text
@@ -426,6 +431,8 @@ paging_root_set_validate_locked:
     cmp eax, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_FIRMWARE_COVERED)
     je .validate_active
     cmp eax, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
+    je .validate_desc_flags_ok
+    cmp eax, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE | PAGING_ROOT_FLAG_RETIRING)
     jne .validate_no
     jmp .validate_desc_flags_ok
 .validate_active:
@@ -974,9 +981,260 @@ paging_root_set_register_inactive:
     pop rbx
     ret
 
+; RDI=root set, RSI=root physical, RDX=PAGING_SPACE_INFO *,
+; RCX=PAGING_SPACE_CONTEXT *. Begin irreversible retirement of an inactive
+; root. It remains in the inventory and is still scanned by the alias guard.
+; New mapping commits, mapping-ledger additions, and activation are refused;
+; existing mappings may be unmapped. This API does not reclaim table pages.
+paging_root_set_retire_inactive:
+    test rdi, rdi
+    jz .retire_invalid_nostack
+    test rsi, rsi
+    jz .retire_invalid_nostack
+    test rdx, rdx
+    jz .retire_invalid_nostack
+    test rcx, rcx
+    jz .retire_invalid_nostack
+    test rdi, 7
+    jnz .retire_invalid_nostack
+    test rdx, 7
+    jnz .retire_invalid_nostack
+    test rcx, 7
+    jnz .retire_invalid_nostack
+    mov rax, rdi
+    add rax, PAGING_ROOT_SET_INFO_size
+    jc .retire_invalid_nostack
+    mov rax, rdx
+    add rax, PAGING_SPACE_INFO_size
+    jc .retire_invalid_nostack
+    mov rax, rcx
+    add rax, PAGING_SPACE_CONTEXT_size
+    jc .retire_invalid_nostack
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 8
+    mov rbx, rdi
+    mov rbp, rsi
+    mov r12, rdx
+    mov r13, rcx
+    mov qword [rsp], 0
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .retire_locked
+    xor eax, eax
+    mov edx, 1
+    lock cmpxchg qword [rel paging_global_mutation_lock], rdx
+    jne .retire_locked
+
+    mov rdi, rbx
+    call paging_root_set_validate_locked
+    test eax, eax
+    jz .retire_state
+    ; Caller-owned space metadata must not overlap the root-set header,
+    ; descriptor capacity, or each other before any lifecycle flag is written.
+    mov rdi, rbx
+    mov esi, PAGING_ROOT_SET_INFO_size
+    mov rdx, r12
+    mov ecx, PAGING_SPACE_INFO_size
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz .retire_space
+    mov rdi, rbx
+    mov esi, PAGING_ROOT_SET_INFO_size
+    mov rdx, r13
+    mov ecx, PAGING_SPACE_CONTEXT_size
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz .retire_space
+    mov rdi, [rbx + PAGING_ROOT_SET_INFO.roots_pointer]
+    mov esi, [rbx + PAGING_ROOT_SET_INFO.capacity]
+    imul rsi, PAGING_ROOT_DESCRIPTOR_size
+    mov rdx, r12
+    mov ecx, PAGING_SPACE_INFO_size
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz .retire_space
+    mov rdi, [rbx + PAGING_ROOT_SET_INFO.roots_pointer]
+    mov esi, [rbx + PAGING_ROOT_SET_INFO.capacity]
+    imul rsi, PAGING_ROOT_DESCRIPTOR_size
+    mov rdx, r13
+    mov ecx, PAGING_SPACE_CONTEXT_size
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz .retire_space
+    mov rdi, r12
+    mov esi, PAGING_SPACE_INFO_size
+    mov rdx, r13
+    mov ecx, PAGING_SPACE_CONTEXT_size
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz .retire_space
+    mov rdi, r12
+    mov rsi, r13
+    call paging_space_validate_pair
+    test eax, eax
+    jnz .retire_space
+    mov rdi, r12
+    mov rsi, r13
+    call paging_space_validate_ledger
+    test eax, eax
+    jnz .retire_space
+
+    mov eax, [r12 + PAGING_SPACE_INFO.flags]
+    test eax, PAGING_SPACE_FLAG_VALID
+    jz .retire_space
+    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_RETIRING)
+    jnz .retire_state
+    test eax, PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED
+    jz .retire_space
+    cmp dword [r12 + PAGING_SPACE_INFO.pcid], 0
+    jne .retire_space
+    cmp qword [r12 + PAGING_SPACE_INFO.generation], -1
+    je .retire_space
+    cmp qword [rbx + PAGING_ROOT_SET_INFO.generation], -1
+    je .retire_space
+
+    mov r14, [r13 + PAGING_SPACE_CONTEXT.target_paging_info]
+    test r14, r14
+    jz .retire_space
+    test r14, 7
+    jnz .retire_space
+    mov rax, r14
+    add rax, PAGING_INFO_size
+    jc .retire_space
+    mov r15, [r13 + PAGING_SPACE_CONTEXT.active_paging_info]
+    test r15, r15
+    jz .retire_space
+    test r15, 7
+    jnz .retire_space
+    mov rax, r15
+    add rax, PAGING_INFO_size
+    jc .retire_space
+    ; All lifecycle records and both PAGING_INFO snapshots must be disjoint.
+    ; Validate this explicitly because the general pair validator checks
+    ; pointer shape and semantic equality, not every caller-storage alias.
+    mov rdi, r12
+    mov esi, PAGING_SPACE_INFO_size
+    mov rdx, r14
+    mov ecx, PAGING_INFO_size
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz .retire_space
+    mov rdi, r13
+    mov esi, PAGING_SPACE_CONTEXT_size
+    mov rdx, r14
+    mov ecx, PAGING_INFO_size
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz .retire_space
+    mov rdi, r12
+    mov esi, PAGING_SPACE_INFO_size
+    mov rdx, r15
+    mov ecx, PAGING_INFO_size
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz .retire_space
+    mov rdi, r13
+    mov esi, PAGING_SPACE_CONTEXT_size
+    mov rdx, r15
+    mov ecx, PAGING_INFO_size
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz .retire_space
+    mov rdi, r14
+    mov esi, PAGING_INFO_size
+    mov rdx, r15
+    mov ecx, PAGING_INFO_size
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz .retire_space
+    cmp [r14 + PAGING_INFO.root_physical], rbp
+    jne .retire_space
+    cmp [r12 + PAGING_SPACE_INFO.root_physical], rbp
+    jne .retire_space
+    ; Read CR3 independently; the candidate must not be the live root even if
+    ; caller-supplied descriptor flags or context records were corrupted.
+    mov rax, cr3
+    mov ecx, [r14 + PAGING_INFO.physical_address_bits]
+    cmp ecx, 32
+    jb .retire_space
+    cmp ecx, 52
+    ja .retire_space
+    mov rdx, 1
+    shl rdx, cl
+    dec rdx
+    and rdx, 0x000FFFFFFFFFF000
+    and rax, rdx
+    cmp rax, rbp
+    je .retire_state
+
+    mov r15, [rbx + PAGING_ROOT_SET_INFO.roots_pointer]
+    mov ecx, [rbx + PAGING_ROOT_SET_INFO.count]
+    xor r14d, r14d
+.retire_find:
+    cmp r14d, ecx
+    jae .retire_not_found
+    mov eax, r14d
+    imul rax, PAGING_ROOT_DESCRIPTOR_size
+    add rax, r15
+    mov rdx, [rax + PAGING_ROOT_DESCRIPTOR.paging_info]
+    cmp rdx, [r13 + PAGING_SPACE_CONTEXT.target_paging_info]
+    je .retire_match
+    cmp [rdx + PAGING_INFO.root_physical], rbp
+    je .retire_duplicate
+    inc r14d
+    jmp .retire_find
+.retire_match:
+    cmp dword [rax + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
+    jne .retire_state
+    mov [rsp], rax
+    jmp .retire_publish
+.retire_duplicate:
+    jmp .retire_space
+.retire_not_found:
+    jmp .retire_space
+.retire_publish:
+    mov rax, [rsp]
+    or dword [rax + PAGING_ROOT_DESCRIPTOR.flags], PAGING_ROOT_FLAG_RETIRING
+    or dword [r12 + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_RETIRING
+    inc qword [r12 + PAGING_SPACE_INFO.generation]
+    inc qword [rbx + PAGING_ROOT_SET_INFO.generation]
+    mov dword [r12 + PAGING_SPACE_INFO.last_error], PAGING_SPACE_ERROR_NONE
+    mov qword [rel paging_global_mutation_lock], 0
+    xor eax, eax
+    jmp .retire_return
+.retire_space:
+    mov eax, PAGING_ROOT_SET_STATUS_SPACE
+    jmp .retire_release
+.retire_state:
+    mov eax, PAGING_ROOT_SET_STATUS_RETIRE
+.retire_release:
+    mov qword [rel paging_global_mutation_lock], 0
+    jmp .retire_return
+.retire_locked:
+    mov eax, PAGING_ROOT_SET_STATUS_LOCKED
+.retire_return:
+    add rsp, 8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.retire_invalid_nostack:
+    mov eax, PAGING_ROOT_SET_STATUS_INVALID
+    ret
+
 ; RDI=sealed root set, RSI=physical root to unregister. Inactive-only removal
-; compacts the descriptor array and advances the inventory generation. The
-; caller must destroy table pages only after this function returns success.
+; compacts the descriptor array and advances the inventory generation. A
+; retiring root remains registered until a later teardown executor proves its
+; mappings and table pages have been safely detached/reclaimed.
 paging_root_set_unregister_inactive:
     push rbx
     push rbp

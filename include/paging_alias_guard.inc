@@ -14,7 +14,8 @@
 %define PAGING_ROOT_FLAG_ACTIVE            (1 << 1)
 %define PAGING_ROOT_FLAG_INACTIVE          (1 << 2)
 %define PAGING_ROOT_FLAG_FIRMWARE_COVERED  (1 << 3)
-%define PAGING_ROOT_FLAG_MASK              0x0F
+%define PAGING_ROOT_FLAG_RETIRING          (1 << 4) ; inactive, still scanned, no new mappings
+%define PAGING_ROOT_FLAG_MASK              0x1F
 
 %define PAGING_ALIAS_GUARD_CONTEXT_VALID   (1 << 0)
 

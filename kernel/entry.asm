@@ -28,6 +28,7 @@ default rel
 %include "include/mmio_registry.inc"
 
 global kernel_entry
+global paging_root_set_info_record
 extern __bss_start
 extern __bss_end
 extern __kernel_memory_size

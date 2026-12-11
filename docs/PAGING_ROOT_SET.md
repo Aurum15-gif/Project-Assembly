@@ -47,14 +47,47 @@ the full lifetime of the registered root.
 with the shared `paging_global_mutation_lock`. Registration validates the
 sealed inventory, architectural-mode consistency, MAXPHYADDR, CR3/root
 agreement, duplicate roots and metadata records, and non-overlapping record
-storage before appending a generation-tracked descriptor. Removal is inactive-
-only, refuses the current CR3 root even if a descriptor is corrupted, compacts
-the array, clears the vacated slot, and advances the generation. A caller must
-first freeze/detach an inactive root and must not free its tables, `PAGING_INFO`,
-or callback context until unregistration succeeds. The API is implemented, but
-a complete root-destruction executor is not yet wired to call it; no table-page
-reclamation is authorized until that lifecycle integration exists.
+storage before appending a generation-tracked descriptor. Ordinary inactive,
+non-retiring removal refuses the current CR3 root even if a descriptor is
+corrupted, compacts the array, clears the vacated slot, and advances the
+generation. The newer retirement operation is intentionally different: once a
+root is marked RETIRING, `paging_root_set_unregister_inactive` refuses it. No
+finalize-retirement API or complete root-destruction executor is wired yet, so
+retired roots must remain resident and registered. No caller may free their
+tables, `PAGING_INFO`, or callback context until a future teardown/reclamation
+transaction can safely remove the retiring descriptor.
 
+### Inactive-root retirement and quarantine
+
+`paging_root_set_retire_inactive` provides a one-way retirement transition for
+an inactive, never-activated PCID-0 root. It requires IF=0, acquires the shared
+`paging_global_mutation_lock`, validates the sealed inventory and full mapping
+ledger, confirms the requested root matches the address-space records, checks
+that the root is not the live CR3 root, and refuses generation exhaustion.
+`PAGING_SPACE_INFO`, `PAGING_SPACE_CONTEXT`, and the target/active
+`PAGING_INFO` records must be pairwise disjoint before any state is changed.
+The context serialization-lock pointer must be exactly the shared global lock;
+a private lock is not accepted.
+
+On success, both the root descriptor and address-space record receive their
+RETIRING bit and both generations advance while serialized. The descriptor
+remains in the root inventory, so the alias guard continues scanning it. The
+mapping policy refuses new PTE publication into that root, mapping-ledger
+registration is refused, and activation sealing is refused. Existing mappings
+may still be unmapped and their verified ledger rows removed. Retirement does
+not itself clear mappings, unregister the root, reclaim table pages, release
+owners, or free metadata.
+
+A retiring descriptor cannot be removed by
+`paging_root_set_unregister_inactive`. This intentional quarantine prevents a
+root from disappearing from alias protection while its mappings or table
+pages may still exist. A future teardown executor must prove the ledger is
+empty, detach the tree safely, account for every owned intermediate table and
+root page, release storage only after no root scan can reference it, and only
+then complete inventory removal. That executor is not implemented here.
+
+The transition is irreversible in this milestone. It is BSP-only and does not
+solve AP/SMP synchronization, interrupt reentrancy, or stuck-lock recovery.
 The root-set currently requires exactly one active descriptor, which is the
 firmware-inherited root. It does not yet implement activation/deactivation of
 new roots, AP/SMP lifecycle synchronization, or recovery from a stuck global
@@ -78,9 +111,9 @@ validated transaction before changing CR3.
 ## Validation
 
 `tools/test_paging_root_set.py` provides reference-model and source-contract
-coverage for strict UEFI table-page ownership, root registration/removal,
-MAXPHYADDR and CR3 checks, architectural-mode consistency, storage overlap,
-generation/capacity exhaustion, startup ordering, alias-guard sealing, and
-build/teardown integration. These tests do not execute NASM machine code.
+coverage for strict UEFI table-page ownership, root registration/removal and
+retirement, MAXPHYADDR and CR3 checks, architectural-mode consistency, caller
+storage non-aliasing, generation/capacity exhaustion, startup ordering,
+alias-guard sealing, and the retirement/map/unmap boundary. These tests do not execute NASM machine code.
 Native assembly/link and QEMU/OVMF boot remain required before relying on this
 code on real hardware.

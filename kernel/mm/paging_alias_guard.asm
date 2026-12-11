@@ -326,6 +326,8 @@ paging_alias_guard_callback:
     test eax, PAGING_ROOT_FLAG_ACTIVE
     jnz .root_active
     cmp eax, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
+    je .root_flags_ok
+    cmp eax, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE | PAGING_ROOT_FLAG_RETIRING)
     jne .root_fail
     jmp .root_flags_ok
 .root_active:

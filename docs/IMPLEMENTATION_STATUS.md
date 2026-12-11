@@ -1,64 +1,45 @@
 # Implementation Status
 
-## Current milestone — boot-time page-table root inventory (Milestone 69)
+## Current milestone — inactive address-space retirement (Milestone 70)
 
-**Source implementation:** added; new module linked into both kernel outputs; initial root scan and empty MMIO registry initialization are connected to startup
-**Reference/source-contract tests:** 29 focused root-set tests pass
-**Host validation:** all five bounded groups passed independently (`check-audit`, `check-boot`, `check-build-transaction`, `check-firmware`, `check-memory`); aggregate `make check` did not complete within its execution window
-**Native NASM assembly/link:** blocked; NASM is unavailable
+**Source implementation:** one-way inactive-root retirement/quarantine added; root remains alias-scanned
+**Reference/source-contract tests:** 49 focused root-set tests pass; 23 paging-space lifecycle tests pass
+**Host validation:** all five bounded groups passed independently (`check-audit`, `check-boot`, `check-build-transaction`, `check-firmware`, `check-memory`); aggregate `make check` was not run as one command in this milestone
+**Native NASM assembly/link:** blocked until NASM is available
 **QEMU/OVMF boot:** not performed; QEMU and OVMF are unavailable
-**CR3 activation / ECAM mapping / device access:** intentionally disabled
+**CR3 activation / table-page reclamation / ECAM mapping / device access:** intentionally disabled
 
 ### Implemented
 
-1. Added `paging_validate_uefi_table_owner`, which accepts a page-table page
-   only when exactly one complete saved UEFI descriptor contains the full page
-   and identifies WB `EFI_LOADER_DATA` or `EFI_BOOT_SERVICES_DATA` memory with
-   reserved classification. Incomplete maps, overlaps, split ownership,
-   conventional RAM, MMIO, ACPI, runtime, restrictive, and unknown attributes
-   fail closed.
-2. Added one-shot `paging_root_set_init_active`. It validates the inherited
-   CR3/PAGING_INFO snapshot, requires the audited UEFI identity resolver and
-   owner callback, refuses pre-existing inventory contents, and publishes one
-   active firmware-root descriptor in READY state.
-3. Startup calls alias-guard operation 3 to scan every present page-table
-   structure in the inherited root. The guard verifies table ownership,
-   resolver results, paging depth, MAXPHYADDR, large-page alignment, ancestor
-   cycles, and bounded scan budget. Only a successful complete scan changes
-   the root set to COMPLETE|SEALED.
-4. Startup initializes the empty MMIO registry only after the root-set scan
-   succeeds. It does not claim an ECAM range, invoke the ECAM authorizer, map
-   device memory, or access PCI configuration space.
-5. Added `paging_root_set_register_inactive` and
-   `paging_root_set_unregister_inactive`. Both require IF=0 and serialize with
-   `paging_global_mutation_lock`. Registration checks architecture-mode
-   consistency, MAXPHYADDR/CR3 identity, duplicates, capacity/generation, and
-   non-overlapping header/array/PAGING_INFO/descriptor storage. Removal is
-   inactive-only, refuses the current CR3 root, compacts and clears the array,
-   and advances the generation.
-6. Extended `ADDRESS_SPACE_BUILD_CONTEXT` to 72 bytes with the sealed root-set
-   pointer and caller-owned descriptor scratch. `address_space_build_seal`
-   registers the new inactive root before publishing the build SEALED flag.
-7. Added `docs/PAGING_ROOT_SET.md` and 29 Python reference/source-contract
-   tests. Added the NASM module to both flat and relocation-preserving kernel
-   link paths and wired the tests into the bounded validation groups.
+1. Added `paging_root_set_retire_inactive` for inactive, never-activated PCID-0 roots. It requires IF=0, validates the sealed root inventory, checks the complete address-space mapping ledger, confirms the target is not the live CR3 root, rejects generation exhaustion, and publishes root/address-space RETIRING flags under the shared mutation lock.
+2. Retirement validates pairwise-disjoint `PAGING_SPACE_INFO`, `PAGING_SPACE_CONTEXT`, target `PAGING_INFO`, and active `PAGING_INFO` storage before writing any lifecycle state.
+3. Retiring roots remain registered and continue to be scanned by the alias guard. The mapping policy refuses new PTE publication into them; mapping-ledger registration and activation sealing are refused. Existing mappings can still be unmapped and their verified mapping-ledger records removed.
+4. `paging_root_set_unregister_inactive` refuses a retiring descriptor. The root therefore remains visible to alias scans and its table pages/metadata cannot be reclaimed in this milestone. A complete teardown executor, ownership release, detached-tree proof, and root-set removal after reclamation remain future work.
+5. Tightened `paging_space_init` and `paging_space_validate_pair` so every address-space context must name the exact shared `paging_global_mutation_lock`; a private lock cannot bypass retirement/unmap serialization.
+6. Added 49 root-set retirement/reference/source-contract tests and updated `docs/PAGING_ROOT_SET.md`. The root-set lock remains BSP-only; this does not implement CR3 activation, SMP/AP synchronization, or hardware MMIO access.
 
-### Runtime and safety boundary
+### Validation and safety boundary
 
-The inventory currently has exactly one active root: the firmware-inherited
-CR3 root. It does not yet implement activation/deactivation of a new root,
-construct a multi-AP root set, or support SMP/AP concurrency. Resolver and owner
-callbacks must remain resident and stable for each root's lifetime. Callers
-must freeze/detach an inactive root and unregister it successfully before
-releasing its page-table pages or metadata. The shared mutation lock is
-BSP-only and is not approved for interrupt-handler use.
+The focused root-set tests and paging-space lifecycle tests pass. Native NASM assembly/link remains unverified because NASM is unavailable. QEMU and OVMF are also unavailable, so firmware boot has not been performed. Host reference/source-contract tests do not execute NASM routines.
 
-A failed UEFI ownership proof or full table scan leaves the root inventory
-unsealed and the MMIO registry uninitialized. The feature does not change CR3,
-CR0, CR4, EFER, invalidate TLB entries, install device mappings, or access
-hardware registers. Native NASM assembly/link and QEMU/OVMF boot remain
-unperformed because the required tools are unavailable. The source/reference
-tests do not execute the assembly routines.
+Retirement is irreversible and only quarantines an inactive root. It does not unmap every page automatically, release owned pages, reclaim page tables, unregister the root, change CR3, or perform TLB invalidation. No ECAM mapping, PCI configuration access, USB modification, or target-SSD modification is authorized.
+
+---
+
+## Previous milestone — boot-time page-table root inventory (Milestone 69)
+
+**Source implementation:** added; initial root scan and empty MMIO registry initialization are connected to startup
+**Reference/source-contract tests:** 29 focused root-set tests passed
+**Host validation:** all five bounded groups passed independently; aggregate `make check` did not complete within its execution window
+**Native NASM assembly/link:** blocked; NASM unavailable
+**QEMU/OVMF boot:** not performed; QEMU and OVMF unavailable
+**CR3 activation / ECAM mapping / device access:** intentionally disabled
+
+The inherited firmware root is validated against the preserved UEFI memory map and
+fully scanned before the root inventory is sealed and the empty MMIO registry is
+initialized. Fully built inactive roots register before address-space build seal.
+The inventory is firmware-root-active only and remains BSP-only; activation,
+SMP/AP synchronization, and complete root teardown remain future work.
 
 ---
 

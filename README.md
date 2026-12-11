@@ -2,12 +2,20 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — boot-time page-table root inventory (Milestone 69)
+## Current milestone — inactive address-space retirement (Milestone 70)
+
+- Added `paging_root_set_retire_inactive`, a one-way quarantine transition for an inactive, never-activated PCID-0 root. Under IF=0 and the shared page-table mutation lock, it validates the sealed root inventory, complete address-space mapping ledger, target/active paging snapshots, current CR3 identity, generation space, and pairwise-disjoint caller metadata before publishing the retiring flags.
+- A retiring root remains in the inventory and continues to be scanned by the global alias guard. Both mapping-publication paths reject new mappings into it, mapping-ledger additions are rejected, and activation sealing is rejected. Existing mappings can still be unmapped and removed from the ledger.
+- Retiring roots cannot be unregistered or reclaimed in this milestone. This deliberately preserves alias visibility while cleanup is incomplete; page-table pages and metadata must remain resident until a separately validated teardown/reclamation executor exists.
+- Tightened `PAGING_SPACE_CONTEXT.serialization_lock`: initialization and pair validation now require the exact shared `paging_global_mutation_lock`, preventing a forged private lock from bypassing retirement/unmap serialization.
+- Added storage-disjointness checks between `PAGING_SPACE_INFO`, `PAGING_SPACE_CONTEXT`, and target/active `PAGING_INFO` records. Added 49 root-set retirement/reference/source-contract tests. The retirement lock remains BSP-only; this does not add CR3 activation, SMP/AP synchronization, or MMIO access. NASM assembly/link and QEMU/OVMF boot remain required validation gates.
+
+## Previous milestone — boot-time page-table root inventory (Milestone 69)
 
 - Added `paging_root_set_init_active`, which records the inherited CR3 root only after validating its live paging snapshot and proving that its table pages belong to a complete, non-overlapping UEFI LoaderData/BootServicesData inventory with WB attributes.
 - Startup runs the alias guard's validate-only operation across the complete inherited page-table tree. The root set becomes COMPLETE|SEALED only after the full walk succeeds; only then is the empty MMIO registry initialized. Any failure leaves the root inventory and MMIO registry unavailable.
 - Added inactive-root registration and inactive-only removal under the shared page-table mutation lock. Fully built roots are registered before `address_space_build_seal` publishes the build seal; metadata and callbacks must remain stable until successful unregistration.
-- Root validation now checks `PAGING_INFO` storage intervals, prevents metadata overlap with the root-set header/descriptor array or other records, validates four-/five-level and LA57 agreement, and checks NXE/PCID/WP/global-page metadata against captured control-register state. Initialization is one-shot and refuses nonzero prior state.
+- Root validation checks `PAGING_INFO` storage intervals, prevents metadata overlap with the root-set header/descriptor array or other records, validates four-/five-level and LA57 agreement, and checks NXE/PCID/WP/global-page metadata against captured control-register state. Initialization is one-shot and refuses nonzero prior state.
 - Added `docs/PAGING_ROOT_SET.md` and 29 Python reference/source-contract tests. The root set is still firmware-root-active only: no CR3 switch, ECAM claim/mapping, PCI configuration access, or device MMIO is enabled. The lifecycle lock remains BSP-only; root activation and SMP/AP synchronization are future work. NASM assembly/link and QEMU/OVMF boot remain required validation gates.
 
 ## Previous milestone — PCIe ECAM resource authorization (Milestone 66)
