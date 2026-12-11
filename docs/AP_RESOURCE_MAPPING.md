@@ -90,3 +90,22 @@ recovery, committed-but-unledgered ledger outcomes, ledger-only recovery, and
 the verified writable-WB initialization gate. It does not execute NASM or prove
 page-table machine-code behavior. Native assembly/link and QEMU/OVMF boot remain blocked by the missing
 NASM and emulator/firmware toolchain.
+
+## Persistent transaction journal (Milestone 82 foundation)
+
+`AP_TRAMPOLINE_MAP_TRANSACTION` is a separate, fixed 136-byte caller-owned
+journal. It does not change the 96-byte allocation record or the 128-byte
+request/validation ABIs. It binds the journal to the resource record, target
+space, target context, and launch generation; stores the derived stack and
+CPU-local virtual bases and expected page counts; and keeps mapped-page and
+ledgered-page progress separately for both extents. A pending page records
+both its VA and PA plus whether it belongs to the stack or CPU-local extent.
+
+The journal states distinguish prepared, per-extent mapping, uncertain
+post-commit mapping, committed-but-unledgered, partially ledgered, fully
+ledgered, and rollback-required outcomes. In particular, an uncertain page
+commit cannot be mistaken for a normal ledger retry. The transaction record
+is only an ABI and persistent-state foundation in this milestone: the NASM
+mapping adapter, page-table commit callback integration, recovery entry point,
+and runtime initialization remain unimplemented. No caller may infer that
+adding this journal makes AP mappings executable or startup-safe.

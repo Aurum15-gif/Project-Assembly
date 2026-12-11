@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import dataclass
 from enum import Enum, auto
 import unittest
+from pathlib import Path
 
 
 class State(Enum):
@@ -301,6 +302,30 @@ def recover_owned_extent_ledger(progress, ledger_page):
     progress.pending_ledger_page = None
     progress.error = ""
     return "ledger-recovered"
+
+
+class PersistentTransactionAbiTests(unittest.TestCase):
+    def test_mapping_transaction_record_is_separate_and_fixed_size(self):
+        header = Path("include/ap_trampoline.inc").read_text()
+        self.assertIn("struc AP_TRAMPOLINE_MAP_TRANSACTION", header)
+        self.assertIn("AP_TRAMPOLINE_MAP_TRANSACTION_size != 136", header)
+        self.assertIn("AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_RECOVERY", header)
+        self.assertIn("AP_TRAMPOLINE_MAP_TXN_STATE_COMMITTED_UNLEDGERED", header)
+        self.assertIn("AP_TRAMPOLINE_MAP_TXN_STATE_LEDGER_PARTIAL", header)
+        self.assertIn("AP_TRAMPOLINE_MAP_TXN_STATE_ROLLBACK_REQUIRED", header)
+
+    def test_existing_resource_record_abi_remains_unchanged(self):
+        header = Path("include/ap_trampoline.inc").read_text()
+        self.assertIn("AP_TRAMPOLINE_RESOURCE_RECORD_size != 96", header)
+        self.assertIn("AP_TRAMPOLINE_VALIDATE_CONTEXT_size != 128", header)
+
+    def test_journal_contains_separate_mapping_and_ledger_progress(self):
+        header = Path("include/ap_trampoline.inc").read_text()
+        for field in ("stack_mapped_count", "cpu_local_mapped_count",
+                      "stack_ledgered_count", "cpu_local_ledgered_count",
+                      "pending_virtual_address", "pending_physical_address",
+                      "generation", "pending_kind"):
+            self.assertRegex(header, rf"\.{field}:\s+res[qd] 1")
 
 
 class LedgerCapacityTests(unittest.TestCase):

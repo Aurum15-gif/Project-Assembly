@@ -186,6 +186,54 @@ endstruc
     %error "AP_TRAMPOLINE_RESOURCE_RECORD must remain exactly 96 bytes"
 %endif
 
+; Persistent journal for publishing AP-owned resources into one inactive root.
+; This record is caller-owned, 16-byte aligned storage and is intentionally
+; separate from AP_TRAMPOLINE_RESOURCE_RECORD so allocation ABI/layout stays
+; stable. Progress counters are monotonic except during a verified rollback.
+; A pending page identifies a PTE commit whose ledger insertion is uncertain;
+; recovery must retry ledger publication only, never replay the PTE commit.
+%define AP_TRAMPOLINE_MAP_TXN_STATE_EMPTY                  0
+%define AP_TRAMPOLINE_MAP_TXN_STATE_PREPARED               1
+%define AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_STACK          2
+%define AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_CPU_LOCAL      3
+%define AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_RECOVERY      4
+%define AP_TRAMPOLINE_MAP_TXN_STATE_COMMITTED_UNLEDGERED   5
+%define AP_TRAMPOLINE_MAP_TXN_STATE_LEDGER_PARTIAL         6
+%define AP_TRAMPOLINE_MAP_TXN_STATE_LEDGERED               7
+%define AP_TRAMPOLINE_MAP_TXN_STATE_ROLLBACK_REQUIRED      8
+
+%define AP_TRAMPOLINE_MAP_TXN_FLAG_VALID                   (1 << 0)
+%define AP_TRAMPOLINE_MAP_TXN_PENDING_NONE                 0
+%define AP_TRAMPOLINE_MAP_TXN_PENDING_STACK                1
+%define AP_TRAMPOLINE_MAP_TXN_PENDING_CPU_LOCAL            2
+
+struc AP_TRAMPOLINE_MAP_TRANSACTION
+    .state:                         resd 1
+    .flags:                         resd 1
+    .last_error:                    resd 1
+    .rollback_error:                 resd 1
+    .resource_record:               resq 1
+    .space_info:                     resq 1
+    .space_context:                  resq 1
+    .stack_virtual_base:             resq 1
+    .cpu_local_virtual_base:         resq 1
+    .stack_page_count:               resq 1
+    .cpu_local_page_count:           resq 1
+    .stack_mapped_count:             resq 1
+    .cpu_local_mapped_count:         resq 1
+    .stack_ledgered_count:           resq 1
+    .cpu_local_ledgered_count:       resq 1
+    .pending_virtual_address:        resq 1
+    .pending_physical_address:       resq 1
+    .generation:                     resq 1
+    .pending_kind:                   resd 1
+    .reserved:                       resd 1
+endstruc
+
+%if AP_TRAMPOLINE_MAP_TRANSACTION_size != 136
+    %error "AP_TRAMPOLINE_MAP_TRANSACTION must remain exactly 136 bytes"
+%endif
+
 ; AP-local cache qualification runs on the AP itself after the target root is
 ; active and before CPU admission. Scratch records are caller-owned, writable,
 ; non-overlapping storage. The function captures that AP's actual CPU, paging,

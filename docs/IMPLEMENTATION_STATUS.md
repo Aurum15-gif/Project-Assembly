@@ -1,3 +1,5 @@
+**AP resource mapping transaction journal (Milestone 82 foundation):** Added the separate 136-byte `AP_TRAMPOLINE_MAP_TRANSACTION` ABI. It persists the resource/target-space bindings, generation, derived virtual bases, expected page counts, separate mapped and ledgered counters, and pending VA/PA/kind for an uncertain page. Explicit states distinguish mapping recovery, committed-but-unledgered, partial ledger, fully ledgered, and rollback-required conditions. The existing 96-byte resource record and 128-byte request/validation ABIs remain unchanged. Three additional source-contract checks bring the AP resource-map reference suite to 59 tests. The NASM mapping adapter, pagewise commit/ledger integration, recovery entry point, and runtime initialization are not implemented yet; this journal alone does not enable AP startup.
+
 # Implementation Status
 
 ## Current milestone — transactional AP resource allocation (Milestone 80)
