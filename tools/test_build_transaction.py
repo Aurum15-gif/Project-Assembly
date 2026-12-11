@@ -60,9 +60,10 @@ class TransactionalBuildTests(unittest.TestCase):
         self._write_tool(
             "nasm",
             "#!/bin/sh\n"
-            "out='' source='' previous=''\n"
+            "out='' source='' previous='' format=''\n"
             "for arg in \"$@\"; do\n"
             "  if [ \"$previous\" = '-o' ]; then out=$arg; fi\n"
+            "  if [ \"$previous\" = '-f' ]; then format=$arg; fi\n"
             "  case \"$arg\" in *.asm) source=$arg ;; esac\n"
             "  previous=$arg\n"
             "done\n"
@@ -71,7 +72,8 @@ class TransactionalBuildTests(unittest.TestCase):
             "  echo 'simulated NASM failure' >&2; exit 41\n"
             "fi\n"
             "mkdir -p \"$(dirname \"$out\")\"\n"
-            "printf 'fake object' > \"$out\"\n",
+            "if [ \"$format\" = bin ]; then dd if=/dev/zero of=\"$out\" bs=4096 count=1 2>/dev/null;\n"
+            "else printf 'fake object' > \"$out\"; fi\n",
         )
         self._write_tool(
             "lld-link",

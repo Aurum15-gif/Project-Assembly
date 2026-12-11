@@ -2,14 +2,14 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — BSP Local APIC discovery and AP-start planning (Milestone 74)
+## Current milestone — AP trampoline image and single-flight launch mailbox (Milestone 75)
 
-- Corrected startup ordering so ACPI root discovery and MADT parsing run after the validated UEFI usable-memory/cache-policy checks but before `paging_smp_init` consumes CPU topology. This prevents SMP initialization from reading an empty BSS MADT record.
-- Added `apic_probe_bsp`, which read-only checks CPUID APIC/MSR features, `IA32_APIC_BASE`, firmware-selected xAPIC/x2APIC mode, physical base agreement with the MADT, `MAXPHYADDR`, unique processor IDs, and exactly one enabled BSP.
-- Added `apic_prepare_startup_sequence`, which revalidates the MADT target and builds INIT assert/deassert plus SIPI command values only for processors already marked enabled. Online-capable-only entries require a separate ACPI hot-plug enable path. xAPIC's 8-bit destination and x2APIC's full ID are handled separately; the SIPI vector remains zero pending a validated low-memory trampoline.
-- The module reads APIC MSRs only. It does not write MSRs/ICRs, map APIC MMIO, alter paging, install an IDT handler, deliver IPIs, or start APs. The probe is nonfatal; APs remain PRESENT/OFFLINE and the existing TLB IPI transport remains uninstalled.
-- Added `docs/APIC_DISCOVERY.md` and 42 APIC reference/source-contract tests plus startup-order regressions. Validation is source/reference-only until NASM assembly/link and QEMU/OVMF boot are available.
-- **Current limit:** Project Assembly remains BSP-only. AP trampoline allocation/startup, LAPIC access and IPI transport, IDT vector registration, AP admission, and active-root TLB shootdown are not implemented.
+- Added a standalone, position-independent 4 KiB SIPI trampoline source at `boot/ap_trampoline.asm`. It contains a fixed header and mailbox, an APIC-ID check, atomic single-flight mailbox claim, a 16-bit to 32-bit to 64-bit bridge, CR3 load, PAE/optional LA57 setup, EFER.LME/NXE enable, and a non-returning handoff to a future AP secondary entry.
+- The trampoline requires a below-1-MiB page, a nonzero page-aligned CR3 root below 4 GiB, an APIC base below 2^36, and a 48- or 57-bit address space. It verifies the AP's APIC/MSR/x2APIC capabilities and current `IA32_APIC_BASE` state before completing the transition. It passes the CPU-local record, full APIC ID, launch generation, and root generation to the target entry.
+- Added `ap_trampoline_prepare`, which verifies the owner-held global paging mutation lock with interrupts disabled, validates the image/APIC/sequence/MADT input ranges and target identity, invokes trusted read-only page/root provenance callbacks, publishes the mailbox READY last, then fills the SIPI vector in the command template. It does not send INIT/SIPI or write APIC registers.
+- `build.sh` assembles the flat image separately, enforces exactly 4096 bytes, and packages it as `EFI/PROJECT/APTRAMP.BIN`; the helper object is linked into both kernel outputs. The artifact verifier validates the image header and canonical empty mailbox. The current bootloader does not load/copy the image and startup does not call the helper.
+- Added `docs/AP_TRAMPOLINE.md`, expanded `docs/APIC_DISCOVERY.md`, and 73 focused AP trampoline reference/source-contract tests plus 15 artifact-verifier tests. The artifact verifier checks the fixed header/mailbox layout, not instruction semantics; these tests do not execute NASM. Native assembly/link and QEMU/OVMF boot remain required.
+- **Current limit:** Project Assembly remains BSP-only. There is no below-1-MiB allocator/copy path, APIC ICR writer, INIT/SIPI transport, AP IDT vector, permanent per-CPU GDT/TSS/IDT setup, or AP online admission. The AP secondary entry must normalize remaining CR0/CR4/EFER policy to the BSP before joining SMP state.
 
 ## Previous milestone — retired-root finalization gate (Milestone 71)
 

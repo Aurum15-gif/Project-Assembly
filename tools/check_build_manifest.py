@@ -113,6 +113,8 @@ def audit_build_manifest(root: Path, build_text: str) -> list[str]:
         errors.append("build.sh has no ld.lld command for the kernel")
 
     produced_objects: list[str] = []
+    produced_binaries: list[str] = []
+    binary_sources: list[str] = []
     for tokens in nasm_commands:
         sources = [token for token in tokens if token.endswith(".asm")]
         if len(sources) != 1:
@@ -133,10 +135,37 @@ def audit_build_manifest(root: Path, build_text: str) -> list[str]:
         if not output.startswith("$BUILD/obj/"):
             errors.append(f"NASM output must be under $BUILD/obj/: {output}")
             continue
-        produced_objects.append(output[len("$BUILD/obj/"):])
+        fmt = tokens[tokens.index("-f") + 1] if "-f" in tokens and tokens.index("-f") + 1 < len(tokens) else ""
+        relative_output = output[len("$BUILD/obj/"):]
+        if fmt == "bin":
+            if not relative_output.endswith(".bin"):
+                errors.append(f"flat NASM image output must end in .bin: {output}")
+                continue
+            produced_binaries.append(relative_output)
+            binary_sources.append(source_path.relative_to(root).as_posix())
+        else:
+            if fmt not in {"elf64", "win64"}:
+                errors.append(f"unsupported NASM object format {fmt!r}: {' '.join(tokens)}")
+                continue
+            if fmt == "elf64" and not relative_output.endswith(".o"):
+                errors.append(f"ELF NASM output must end in .o: {output}")
+                continue
+            if fmt == "win64" and not relative_output.endswith(".obj"):
+                errors.append(f"PE NASM output must end in .obj: {output}")
+                continue
+            produced_objects.append(relative_output)
 
     if len(produced_objects) != len(set(produced_objects)):
         errors.append("two or more NASM commands produce the same object file")
+
+    if len(produced_binaries) != 1 or binary_sources != ["boot/ap_trampoline.asm"]:
+        errors.append("build.sh must assemble exactly one standalone boot/ap_trampoline.asm flat binary")
+    if produced_binaries != ["ap-trampoline.bin"]:
+        errors.append("standalone AP trampoline must be emitted as $BUILD/obj/ap-trampoline.bin")
+    if '"$BUILD/obj/ap-trampoline.bin" "$ESP/EFI/PROJECT/APTRAMP.BIN"' not in build_text:
+        errors.append("build.sh does not package the AP trampoline image on the ESP")
+    if "TRAMPOLINE_BYTES != 4096" not in build_text:
+        errors.append("build.sh does not enforce an exact 4 KiB AP trampoline image")
 
     produced_elf_objects = {name for name in produced_objects if name.endswith(".o")}
     produced_pe_objects = {name for name in produced_objects if name.endswith(".obj")}
@@ -181,9 +210,11 @@ def main() -> int:
             print(f"[FAIL] {error}")
         return 1
     commands = shell_commands(build_path.read_text())
-    source_count = sum(1 for tokens in commands if tokens[0] == "nasm")
+    source_count = sum(1 for tokens in commands if tokens[0] == "nasm" and tokens[tokens.index("-f") + 1] != "bin")
+    binary_count = sum(1 for tokens in commands if tokens[0] == "nasm" and tokens[tokens.index("-f") + 1] == "bin")
     object_count = sum(1 for tokens in commands if tokens[0] in {"lld-link", "ld.lld"})
     print(f"Build manifest: {source_count} NASM source/object pairs checked; each object is linked once per required output kind.")
+    print(f"Build manifest: {binary_count} standalone flat NASM image(s) checked and packaged separately.")
     print(f"Build manifest: {object_count} linker invocations, UEFI/kernel artifact paths, and post-link verification are present.")
     return 0
 

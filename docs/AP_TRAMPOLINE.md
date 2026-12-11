@@ -1,0 +1,138 @@
+# AP startup trampoline image and mailbox (Milestone 75)
+
+## Scope and activation boundary
+
+Milestone 75 adds a standalone, position-independent 4 KiB SIPI image at
+`boot/ap_trampoline.asm`, the fixed mailbox/request ABI in
+`include/ap_trampoline.inc`, and `ap_trampoline_prepare` in
+`kernel/cpu/ap_trampoline_prepare.asm`.
+
+The native build assembles the image as `$BUILD/obj/ap-trampoline.bin`, requires
+exactly 4096 bytes, and packages it as `EFI/PROJECT/APTRAMP.BIN`. The image is
+not part of the kernel link. The current UEFI bootloader does not load it,
+reserve a below-1-MiB page, copy it, or invoke the preparer. Kernel startup does
+not call `ap_trampoline_prepare`; no INIT or SIPI is sent and no AP is started.
+The artifact and source contracts therefore do not establish that this image
+has been assembled or executed.
+
+## Image layout
+
+The flat image is one SIPI page with `ORG 0`:
+
+| Offset | Size | Contents |
+|---:|---:|---|
+| 0 | 16 | short bootstrap jump and padding |
+| 16 | 32 | immutable `AP_TRAMPOLINE_IMAGE_HEADER` |
+| 48 | 16 | reserved gap |
+| 64 | 80 | single-flight `AP_TRAMPOLINE_MAILBOX` |
+| 144 | remainder | real-mode entry, protected-mode bridge, long-mode handoff, temporary GDT and scratch far pointer |
+
+The artifact verifier checks the image length, magic/version/header size,
+mailbox offset and size, the fixed entry offset immediately after the mailbox
+(144), reserved header bits, empty mailbox state, and canonical template mailbox
+fields. It does not disassemble or execute the image. The flat source explicitly
+selects the x86-64 instruction set while emitting 16-/32-/64-bit code sections.
+
+The real-mode entry derives the physical page base from SIPI `CS`, validates
+the immutable header and mailbox, identifies itself using CPUID, and atomically
+claims `READY -> CLAIMED`. In xAPIC mode it uses the legacy 8-bit APIC ID from
+CPUID leaf 1; in x2APIC mode it requires topology leaf `0x0B` and uses the full
+32-bit ID. An AP whose ID does not match the one prepared in the mailbox halts
+without claiming or modifying the mailbox.
+
+The 32-bit bridge verifies that the AP's `IA32_APIC_BASE` is already enabled,
+that the BSP bit is clear, that xAPIC/x2APIC mode agrees with the BSP-selected
+mode, and that the physical APIC base matches the prepared mailbox. It requires
+MSR, APIC, long-mode, NX, and (for five-level paging) LA57 support. It selects
+PAE and the requested four-/five-level paging mode before loading CR3, enables
+EFER.LME/NXE, then enables paging and transfers to the 64-bit bridge.
+
+The first implementation intentionally limits the AP root to a nonzero,
+page-aligned CR3 value below 4 GiB because the transition loads CR3 in 32-bit
+protected mode. It supports only 48- or 57-bit canonical virtual addresses.
+The APIC base is currently restricted below 2^36 because this bridge compares
+the split IA32_APIC_BASE value using its 32-bit transition path.
+The target root must identity-map the trampoline page and map the supplied
+entry, stack, and CPU-local record. The builder requires a read-only
+`validate_page` callback to prove exclusive below-1-MiB image reservation and
+image provenance, and a read-only `validate_root` callback to prove these
+translations and permissions.
+
+The 64-bit bridge validates the stack, entry, and CPU-local pointers as
+canonical addresses. It then jumps to the non-returning AP entry with the
+System V x86-64 register convention:
+
+- `RDI`: per-CPU local record;
+- `RSI`: full APIC ID;
+- `RDX`: launch generation;
+- `RCX`: root inventory generation.
+
+The AP entry must install its permanent GDT, IDT, TSS/IST state, normalize the
+remaining CR0/CR4/EFER policy to the BSP's active kernel policy, validate the
+root snapshot, and only then request admission to the online CPU inventory.
+The temporary trampoline GDT is not a permanent descriptor-table setup.
+
+## `ap_trampoline_prepare` transaction
+
+`ap_trampoline_prepare(RDI=AP_TRAMPOLINE_REQUEST *)` publishes one launch
+mailbox and adds the low SIPI vector to the already-validated
+`APIC_IPI_SEQUENCE.startup_low_base`. The caller must hold the owner-verified
+`paging_global_mutation_lock` with interrupts disabled. This serializes use of
+the single mailbox and command template; contenders fail rather than racing.
+
+The helper validates:
+
+- canonical, non-wrapping, non-overlapping request, image, APIC, sequence, and
+  MADT record ranges;
+- the fixed image header and an EMPTY mailbox;
+- APIC mode, APIC-info flags, APIC base, destination encoding, and INIT/SIPI
+  command-template values;
+- the complete bounded MADT processor snapshot, processor record types and
+  flags, eligible-ID uniqueness, exactly one enabled BSP, and exactly one
+  enabled target (online-capable-only records cannot be targeted);
+- a nonzero, aligned CR3 page below 4 GiB that is not the trampoline image page;
+- the 48-/57-bit canonicality of the image, stack, entry, CPU-local record, and
+  trusted callback addresses;
+- nonzero launch/root generations and successful read-only provenance callbacks.
+
+All mailbox fields are populated before a memory fence and the final
+`EMPTY -> READY` publication. Only after READY is published does the helper set
+the SIPI vector bits in the command template. It never writes an APIC MSR or
+MMIO register, never sends an IPI, never changes control registers, and never
+admits a CPU online. The helper must be called again only after a separate
+future launch/recovery protocol has safely reinitialized the single-flight
+mailbox; this milestone does not implement mailbox reuse.
+
+The callback pointers and their cookie are trusted kernel-owned inputs. The
+callbacks must be bounded and read-only, must not acquire the global mutation
+lock, and must not mutate page tables, APIC state, the mailbox, or the sequence
+record. Their canonicality is checked, but function-code provenance and
+executable mapping remain part of the caller's trusted-kernel contract.
+
+## Deliberate limits
+
+- No bootloader load/copy operation or below-1-MiB physical allocation exists.
+- No Local APIC MMIO mapping or xAPIC ICR / x2APIC ICR writer exists.
+- No INIT/SIPI transport, delays, startup timeout/retry sequence, or mailbox
+  reuse/recovery policy exists.
+- No APIC IPI vector handler, per-AP descriptor/TSS setup, or AP online
+  admission is connected.
+- The AP transition establishes the minimal mode needed to reach the kernel
+  entry; that entry must reconcile CR0.WP, CR4.PGE/PCIDE and other optional
+  feature bits with the BSP's active paging contract before joining SMP state.
+- AP startup remains disconnected from the current startup path. The machine
+  remains BSP-only.
+
+## Validation boundary
+
+`tools/test_ap_trampoline.py` contains reference-model and source-contract tests.
+`tools/test_artifact_verifier.py` validates synthetic trampoline header/mailbox
+fixtures. `make check-audit` checks the build manifest, ABI, linker layout,
+position-independence, and UEFI handoff; `make check-boot` exercises the host
+boot suites. These checks do not execute the NASM implementation.
+
+NASM is unavailable in the current build environment, and QEMU plus
+`OVMF_CODE`/`OVMF_VARS` are unavailable. Native assembly/link, emitted flat
+image inspection, QEMU/OVMF boot, AP startup, IPI delivery, and hardware
+validation are not claimed. No USB device or target SSD is accessed or
+modified.

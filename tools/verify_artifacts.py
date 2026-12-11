@@ -199,6 +199,48 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     }
 
 
+
+def validate_ap_trampoline(path: Path) -> dict[str, int]:
+    """Validate the standalone SIPI image header and fixed mailbox ABI."""
+    image = path.read_bytes()
+    if len(image) != 4096:
+        fail(f"AP trampoline must be exactly 4096 bytes, got {len(image)}")
+    header_offset = 16
+    header_format = "<IHHIIIIII"
+    header_size = struct.calcsize(header_format)
+    if header_size != 32:
+        fail("internal AP trampoline header parser size mismatch")
+    if len(image) < header_offset + header_size:
+        fail("AP trampoline header is truncated")
+    (magic, version, declared_header_size, image_size, mailbox_offset,
+     mailbox_size, entry_offset, flags, reserved) = struct.unpack_from(
+        header_format, image, header_offset
+    )
+    if magic != 0x50525441 or version != 1 or declared_header_size != 32:
+        fail("AP trampoline magic/version/header size is invalid")
+    if image_size != 4096 or mailbox_offset != 64 or mailbox_size != 80:
+        fail("AP trampoline image or mailbox layout does not match ABI v1")
+    if entry_offset != mailbox_offset + mailbox_size or entry_offset >= image_size:
+        fail("AP trampoline entry offset does not match the fixed mailbox ABI")
+    if flags != 0 or reserved != 0:
+        fail("AP trampoline immutable header has nonzero reserved fields")
+    # The image is single-flight: an unprepared artifact must have an empty
+    # mailbox and zeroed launch payload apart from the fixed NXE policy bit.
+    state = struct.unpack_from("<I", image, mailbox_offset)[0]
+    mailbox_flags = struct.unpack_from("<I", image, mailbox_offset + 24)[0]
+    if state != 0 or mailbox_flags != 1:
+        fail("AP trampoline template mailbox is not in its canonical empty state")
+    if any(image[mailbox_offset + 4:mailbox_offset + 24]):
+        fail("AP trampoline template mailbox scalar fields are not zero")
+    if any(image[mailbox_offset + 28:mailbox_offset + mailbox_size]):
+        fail("AP trampoline template mailbox payload/reserved fields are not zero")
+    return {
+        "size": len(image),
+        "entry_offset": entry_offset,
+        "mailbox_offset": mailbox_offset,
+        "mailbox_size": mailbox_size,
+    }
+
 def main(argv: list[str] | None = None) -> None:
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument(
@@ -213,6 +255,7 @@ def main(argv: list[str] | None = None) -> None:
     kernel_path = build_dir / "esp" / "EFI" / "PROJECT" / "KERNEL.BIN"
     map_path = build_dir / "kernel.map"
     relocation_elf_path = build_dir / "kernel-reloc.elf"
+    trampoline_path = build_dir / "esp" / "EFI" / "PROJECT" / "APTRAMP.BIN"
 
     if not efi_path.is_file() or not kernel_path.is_file():
         fail("expected EFI and kernel outputs are missing")
@@ -220,8 +263,11 @@ def main(argv: list[str] | None = None) -> None:
         fail("kernel linker map is missing")
     if not relocation_elf_path.is_file():
         fail("relocation-preserving kernel ELF is missing")
+    if not trampoline_path.is_file():
+        fail("standalone AP trampoline image is missing from the ESP")
 
     pe_info = validate_pe(efi_path.read_bytes())
+    trampoline_info = validate_ap_trampoline(trampoline_path)
     kernel_info = validate_kernel(
         kernel_path.read_bytes(),
         map_path.read_text(encoding="utf-8", errors="replace"),
@@ -231,6 +277,11 @@ def main(argv: list[str] | None = None) -> None:
     print(
         f"UEFI application: {pe_info['size']} bytes, AMD64 PE32+, "
         f"EFI subsystem, {pe_info['section_count']} sections, entry RVA 0x{pe_info['entry_rva']:X}"
+    )
+    print(
+        f"AP trampoline: {trampoline_info['size']} bytes, entry offset "
+        f"0x{trampoline_info['entry_offset']:X}, mailbox offset "
+        f"0x{trampoline_info['mailbox_offset']:X} ({trampoline_info['mailbox_size']} bytes)"
     )
     print(
         f"Kernel image: {kernel_info['file_size']} file bytes, "

@@ -1,3 +1,30 @@
+## Milestone 75 — AP trampoline source and packaging validation
+
+- `make check-audit`: PASS. Build manifest checked 37 NASM source/object pairs,
+  one separately packaged standalone flat image, and all three linker command
+  paths. ABI audit resolved 106 exported symbols and 84 call-entry stack
+  checks; linker layout, position-independence, UEFI handoff, Python compile,
+  test schedule, and shell syntax checks passed.
+- `make check-boot`: PASS, including 15 artifact-verifier tests and the AP
+  trampoline artifact header/mailbox checks.
+- `make check-build-transaction`: PASS (8 tests). The fake NASM tool emits a
+  4096-byte placeholder for `-f bin`, allowing the transaction tests to reach
+  promotion/rollback logic. This is not real assembly.
+- `make check-firmware`: PASS.
+- `make check-memory`: PASS, including 73 AP trampoline reference/source
+  contract tests.
+- All five bounded host-validation groups passed independently.
+- `make doctor`: native build BLOCKED because NASM is unavailable; virtual boot
+  BLOCKED because QEMU and `OVMF_CODE`/`OVMF_VARS` are unavailable.
+- `make native-build`: stopped safely during prerequisite preflight. No native
+  NASM assembly, kernel link, QEMU/OVMF boot, INIT/SIPI delivery, AP startup, or
+  multicore execution is claimed.
+- The standalone image build and artifact rules are covered by source and
+  synthetic-artifact tests only. The bootloader does not load/copy the image,
+  no below-1-MiB allocation is wired in, and the preparer is not called by
+  startup. No APIC ICR writes or AP online admission are enabled.
+- No USB or target SSD was accessed or modified.
+
 ## Milestone 74 — BSP APIC discovery and AP-start planning (source-only validation)
 
 - `make check-audit`: PASS after the APIC source and startup-order audits were

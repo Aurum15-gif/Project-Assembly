@@ -9,6 +9,10 @@ from check_build_manifest import audit_build_manifest
 
 VALID_BUILD = r'''#!/usr/bin/env bash
 nasm -f win64 -I "$ROOT/boot/uefi/" "$ROOT/boot/uefi/bootloader.asm" -o "$BUILD/obj/bootloader.obj"
+nasm -f bin -I "$ROOT/" "$ROOT/boot/ap_trampoline.asm" -o "$BUILD/obj/ap-trampoline.bin"
+TRAMPOLINE_BYTES="$(wc -c < "$BUILD/obj/ap-trampoline.bin")"
+if (( TRAMPOLINE_BYTES != 4096 )); then exit 1; fi
+cp "$BUILD/obj/ap-trampoline.bin" "$ESP/EFI/PROJECT/APTRAMP.BIN"
 nasm -f elf64 -I "$ROOT/" "$ROOT/kernel/entry.asm" -o "$BUILD/obj/kernel-entry.o"
 lld-link /subsystem:efi_application /out:"$ESP/EFI/BOOT/BOOTX64.EFI" "$BUILD/obj/bootloader.obj"
 ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary -Map "$BUILD/kernel.map" -o "$ESP/EFI/PROJECT/KERNEL.BIN" "$BUILD/obj/kernel-entry.o"
@@ -24,6 +28,7 @@ class BuildManifestTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
         (root / "boot/uefi").mkdir(parents=True)
+        (root / "boot/ap_trampoline.asm").write_text("; AP trampoline fixture\n")
         (root / "kernel").mkdir()
         (root / "include").mkdir()
         (root / "tools").mkdir()

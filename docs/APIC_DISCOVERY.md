@@ -1,5 +1,11 @@
 # BSP Local APIC discovery and AP-start planning (Milestone 74)
 
+Milestone 75 adds a separate, packaged AP trampoline image and a mailbox
+preparation helper. See `docs/AP_TRAMPOLINE.md` for its image/ABI, transition,
+and activation boundary. The BSP probe and INIT/SIPI command-template format
+below remain read-only; the v75 helper only fills the SIPI vector after its
+below-1-MiB page/root provenance callbacks succeed. No code sends the command.
+
 ## Scope
 
 Milestone 74 adds a read-only BSP Local APIC preflight and a pure INIT/SIPI
@@ -61,7 +67,13 @@ remain inventoried but require a separate ACPI processor-hotplug enable path
 before AP startup. The helper enforces the 8-bit xAPIC destination limit and
 preserves the complete 32-bit x2APIC destination.
 
-The 24-byte output is a command template only:
+The 24-byte output is a command template. In Milestone 75,
+`ap_trampoline_prepare` consumes this validated sequence under the owner-held
+global paging lock, revalidates the MADT target, and adds the vector of the
+validated low-memory trampoline image to `startup_low_base`. This prepares the
+command only; no ICR/MSR/MMIO write or INIT/SIPI delivery occurs.
+
+The 24-byte output is:
 
 | Field | Value | Meaning |
 |---|---:|---|
@@ -70,9 +82,11 @@ The 24-byte output is a command template only:
 | `startup_low_base` | `0x00000600` | SIPI delivery-mode bits; vector remains zero |
 
 For xAPIC, `destination_high` contains the destination ID in bits 31:24. For
-x2APIC, it contains the complete destination ID. The SIPI vector remains zero
-because no validated below-1-MiB AP trampoline has been allocated yet. No code
-currently consumes this template or writes it to an ICR register.
+x2APIC, it contains the complete destination ID. The SIPI vector remains zero after `apic_prepare_startup_sequence` returns.
+It is populated only by the separate v75 trampoline preparer after the caller
+proves the image occupies an exclusive page below 1 MiB and the target CR3 maps
+the image, AP entry, stack, and CPU-local record. No code writes the prepared
+template to an ICR register.
 
 ## Startup behavior
 
@@ -94,13 +108,19 @@ This milestone does not provide:
 
 - Local APIC MMIO mapping/ownership, xAPIC register access, or x2APIC writes;
 - Local APIC timer setup, EOI, ICR writes, INIT/SIPI delivery, or startup retry;
-- an AP trampoline, low-memory code/data reservation, or AP startup stack;
-- per-AP GDT/TSS/IST/IDT setup or the TLB shootdown IPI vector handler;
+- a bootloader/kernel low-memory allocation, image copy, or AP startup stack
+  preparation path. A 4 KiB trampoline source/image is now built and packaged,
+  but it is not loaded or invoked by startup;
+- Local APIC ICR writes or INIT/SIPI transport. The v75 helper prepares a
+  single-flight mailbox and SIPI vector only;
+- per-AP permanent GDT/TSS/IST/IDT setup or the TLB shootdown IPI vector handler;
 - AP admission to the online CPU inventory, scheduler execution, or CR3 switching.
 
-Those operations require a separately validated AP trampoline, explicit LAPIC
-resource authorization and mapping, IDT/handler registration, INIT/SIPI
-transport with bounded timeout and recovery behavior, and per-CPU initialization.
+Those operations require low-memory reservation/copy and validation of the
+packaged AP trampoline, explicit LAPIC resource authorization and mapping,
+IDT/handler registration, INIT/SIPI transport with bounded timeout and recovery
+behavior, and per-CPU initialization. See `docs/AP_TRAMPOLINE.md` for the
+current trampoline-specific constraints, including its 32-bit CR3 bridge.
 The current system remains BSP-only. The IPI sender is not installed and the
 TLB shootdown handler is not connected.
 

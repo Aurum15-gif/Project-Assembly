@@ -1,0 +1,114 @@
+; Project Assembly AP startup trampoline image and mailbox ABI.
+; The image is a single 4 KiB, position-independent SIPI page. The BSP prepares
+; one mailbox at a time. The current startup path does not invoke the builder,
+; reserve the low page, or send INIT/SIPI.
+
+%define AP_TRAMPOLINE_MAGIC                 0x50525441 ; "ATRP"
+%define AP_TRAMPOLINE_VERSION               1
+%define AP_TRAMPOLINE_IMAGE_SIZE            4096
+%define AP_TRAMPOLINE_HEADER_OFFSET         16
+%define AP_TRAMPOLINE_MAILBOX_OFFSET        64
+%define AP_TRAMPOLINE_HEADER_FLAGS          0
+
+%define AP_TRAMPOLINE_STATE_EMPTY            0
+%define AP_TRAMPOLINE_STATE_READY            1
+%define AP_TRAMPOLINE_STATE_CLAIMED          2
+%define AP_TRAMPOLINE_STATE_LONG_MODE        3
+%define AP_TRAMPOLINE_STATE_FAILED           0x80000000
+
+%define AP_TRAMPOLINE_ERROR_NONE             0
+%define AP_TRAMPOLINE_ERROR_HEADER           1
+%define AP_TRAMPOLINE_ERROR_MAILBOX           2
+%define AP_TRAMPOLINE_ERROR_APIC_ID           3
+%define AP_TRAMPOLINE_ERROR_CPU_FEATURE      4
+%define AP_TRAMPOLINE_ERROR_CR3              5
+%define AP_TRAMPOLINE_ERROR_CANONICAL        6
+%define AP_TRAMPOLINE_ERROR_STACK            7
+%define AP_TRAMPOLINE_ERROR_APIC_STATE       8
+%define AP_TRAMPOLINE_ERROR_LA57             9
+
+%define AP_TRAMPOLINE_FLAG_NXE               (1 << 0)
+%define AP_TRAMPOLINE_FLAG_MASK               0x01
+
+%define AP_TRAMPOLINE_SEL_CODE32              0x08
+%define AP_TRAMPOLINE_SEL_DATA32              0x10
+%define AP_TRAMPOLINE_SEL_CODE64              0x18
+%define AP_TRAMPOLINE_SEL_DATA64              0x20
+
+%define AP_TRAMPOLINE_STATUS_OK               0
+%define AP_TRAMPOLINE_STATUS_INVALID          1
+%define AP_TRAMPOLINE_STATUS_STATE            2
+%define AP_TRAMPOLINE_STATUS_UNSUPPORTED      3
+%define AP_TRAMPOLINE_STATUS_RANGE            4
+%define AP_TRAMPOLINE_STATUS_CALLBACK         5
+%define AP_TRAMPOLINE_STATUS_BUSY             6
+
+struc AP_TRAMPOLINE_IMAGE_HEADER
+    .magic:                         resd 1
+    .version:                       resw 1
+    .header_size:                   resw 1
+    .image_size:                    resd 1
+    .mailbox_offset:                resd 1
+    .mailbox_size:                  resd 1
+    .entry_offset:                  resd 1
+    .flags:                         resd 1
+    .reserved:                      resd 1
+endstruc
+
+%if AP_TRAMPOLINE_IMAGE_HEADER_size != 32
+    %error "AP_TRAMPOLINE_IMAGE_HEADER must remain exactly 32 bytes"
+%endif
+
+struc AP_TRAMPOLINE_MAILBOX
+    .state:                         resd 1
+    .error:                         resd 1
+    .apic_id:                       resd 1
+    .mode:                          resd 1
+    .cr3_low:                       resd 1
+    .virtual_address_bits:           resd 1
+    .flags:                         resd 1
+    .reserved:                      resd 1
+    .stack_top:                     resq 1
+    .entry:                          resq 1
+    .cpu_local:                      resq 1
+    .launch_generation:              resq 1
+    .root_generation:                resq 1
+    .local_apic_base:                 resq 1
+endstruc
+
+%if AP_TRAMPOLINE_MAILBOX_size != 80
+    %error "AP_TRAMPOLINE_MAILBOX must remain exactly 80 bytes"
+%endif
+
+struc AP_TRAMPOLINE_REQUEST
+    .image_virtual:                  resq 1
+    .image_physical:                 resq 1
+    .apic_info:                      resq 1
+    .sequence:                       resq 1
+    .root_physical:                  resq 1
+    .stack_top:                      resq 1
+    .entry:                           resq 1
+    .cpu_local:                       resq 1
+    .launch_generation:               resq 1
+    .root_generation:                 resq 1
+    .validate_page:                   resq 1
+    .validate_root:                   resq 1
+    .cookie:                          resq 1
+    .virtual_address_bits:             resd 1
+    .flags:                            resd 1
+    .reserved:                         resq 1
+    .reserved2:                        resq 1
+endstruc
+
+%if AP_TRAMPOLINE_REQUEST_size != 128
+    %error "AP_TRAMPOLINE_REQUEST must remain exactly 128 bytes"
+%endif
+
+; ap_trampoline_prepare(RDI=AP_TRAMPOLINE_REQUEST *) -> AP_TRAMPOLINE_STATUS_*.
+; `validate_page` receives RDI=request and returns EAX=1 only if the physical
+; page is reserved below 1 MiB, exclusively owned by this launch, and contains
+; the validated image. `validate_root` returns EAX=1 only if the supplied CR3
+; root identity-maps the trampoline page and maps the entry, stack, and CPU-local
+; record with the expected permissions/cache types. Both are bounded, read-only
+; callbacks. The function publishes READY last and
+; sets the SIPI vector only after every check succeeds. It never sends an IPI.

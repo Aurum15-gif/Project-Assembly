@@ -79,17 +79,28 @@ BUILD="$STAGING_DIR"
 ESP="$BUILD/esp"
 mkdir -p "$BUILD/obj" "$ESP/EFI/BOOT" "$ESP/EFI/PROJECT"
 
-printf '[1/5] Assembling UEFI bootloader...\n'
+printf '[1/6] Assembling UEFI bootloader...\n'
 nasm -f win64 -I "$ROOT/boot/uefi/" \
     "$ROOT/boot/uefi/bootloader.asm" \
     -o "$BUILD/obj/bootloader.obj"
 
-printf '[2/5] Linking UEFI application...\n'
+printf '[2/6] Assembling the standalone AP trampoline image...\n'
+nasm -f bin -I "$ROOT/" \
+    "$ROOT/boot/ap_trampoline.asm" \
+    -o "$BUILD/obj/ap-trampoline.bin"
+TRAMPOLINE_BYTES="$(wc -c < "$BUILD/obj/ap-trampoline.bin")"
+if (( TRAMPOLINE_BYTES != 4096 )); then
+    printf 'AP trampoline must be exactly one 4 KiB SIPI page: %s bytes\n' "$TRAMPOLINE_BYTES" >&2
+    exit 1
+fi
+cp "$BUILD/obj/ap-trampoline.bin" "$ESP/EFI/PROJECT/APTRAMP.BIN"
+
+printf '[3/6] Linking UEFI application...\n'
 lld-link /nologo /subsystem:efi_application /entry:efi_main \
     /machine:x64 /nodefaultlib /fixed:no \
     /out:"$ESP/EFI/BOOT/BOOTX64.EFI" "$BUILD/obj/bootloader.obj"
 
-printf '[3/5] Assembling kernel...\n'
+printf '[4/6] Assembling kernel...\n'
 nasm -f elf64 -I "$ROOT/" -I "$ROOT/boot/uefi/" \
     "$ROOT/kernel/entry.asm" \
     -o "$BUILD/obj/kernel-entry.o"
@@ -105,6 +116,9 @@ nasm -f elf64 -I "$ROOT/" \
 nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/cpu/apic.asm" \
     -o "$BUILD/obj/kernel-apic.o"
+nasm -f elf64 -I "$ROOT/" \
+    "$ROOT/kernel/cpu/ap_trampoline_prepare.asm" \
+    -o "$BUILD/obj/kernel-ap-trampoline-prepare.o"
 nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/firmware/memory_map.asm" \
     -o "$BUILD/obj/kernel-memory-map.o"
@@ -196,24 +210,24 @@ nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/firmware/aml.asm" \
     -o "$BUILD/obj/kernel-aml.o"
 
-printf '[4/5] Linking flat kernel image...\n'
+printf '[5/6] Linking flat kernel image...\n'
 ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary \
     -Map "$BUILD/kernel.map" \
     -o "$ESP/EFI/PROJECT/KERNEL.BIN" \
     "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o" "$BUILD/obj/kernel-serial.o" \
-    "$BUILD/obj/kernel-cpuid.o" "$BUILD/obj/kernel-apic.o" "$BUILD/obj/kernel-memory-map.o" \
+    "$BUILD/obj/kernel-cpuid.o" "$BUILD/obj/kernel-apic.o" "$BUILD/obj/kernel-ap-trampoline-prepare.o" "$BUILD/obj/kernel-memory-map.o" \
     "$BUILD/obj/kernel-page-allocator.o" "$BUILD/obj/kernel-page-access.o" "$BUILD/obj/kernel-direct-map.o" "$BUILD/obj/kernel-direct-map-install.o" "$BUILD/obj/kernel-cache-policy.o" "$BUILD/obj/kernel-paging.o" "$BUILD/obj/kernel-paging-alias-guard.o" "$BUILD/obj/kernel-paging-root-set.o" "$BUILD/obj/kernel-paging-smp.o" "$BUILD/obj/kernel-paging-map-policy.o" \
     "$BUILD/obj/kernel-paging-commit.o" "$BUILD/obj/kernel-paging-commit-full.o" \
     "$BUILD/obj/kernel-paging-space.o" "$BUILD/obj/kernel-paging-unmap.o" "$BUILD/obj/kernel-paging-teardown.o" "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
     "$BUILD/obj/kernel-acpi.o" "$BUILD/obj/kernel-fadt.o" \
     "$BUILD/obj/kernel-pci.o" "$BUILD/obj/kernel-pcie-ecam-address.o" "$BUILD/obj/kernel-pcie-ecam-width.o" "$BUILD/obj/kernel-pcie-ecam-uc.o" "$BUILD/obj/kernel-pcie-ecam-ownership.o" "$BUILD/obj/kernel-mmio-registry.o" "$BUILD/obj/kernel-pcie-ecam-auth.o" "$BUILD/obj/kernel-madt.o" "$BUILD/obj/kernel-mcfg.o" "$BUILD/obj/kernel-aml.o"
 
-printf '[5/5] Linking relocation-preserving kernel ELF...\n'
+printf '[6/6] Linking relocation-preserving kernel ELF...\n'
 ld.lld -T "$ROOT/kernel/linker.ld" --emit-relocs \
     -Map "$BUILD/kernel-reloc.map" \
     -o "$BUILD/kernel-reloc.elf" \
     "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o" "$BUILD/obj/kernel-serial.o" \
-    "$BUILD/obj/kernel-cpuid.o" "$BUILD/obj/kernel-apic.o" "$BUILD/obj/kernel-memory-map.o" \
+    "$BUILD/obj/kernel-cpuid.o" "$BUILD/obj/kernel-apic.o" "$BUILD/obj/kernel-ap-trampoline-prepare.o" "$BUILD/obj/kernel-memory-map.o" \
     "$BUILD/obj/kernel-page-allocator.o" "$BUILD/obj/kernel-page-access.o" "$BUILD/obj/kernel-direct-map.o" "$BUILD/obj/kernel-direct-map-install.o" "$BUILD/obj/kernel-cache-policy.o" "$BUILD/obj/kernel-paging.o" "$BUILD/obj/kernel-paging-alias-guard.o" "$BUILD/obj/kernel-paging-root-set.o" "$BUILD/obj/kernel-paging-smp.o" "$BUILD/obj/kernel-paging-map-policy.o" \
     "$BUILD/obj/kernel-paging-commit.o" "$BUILD/obj/kernel-paging-commit-full.o" \
     "$BUILD/obj/kernel-paging-space.o" "$BUILD/obj/kernel-paging-unmap.o" "$BUILD/obj/kernel-paging-teardown.o" "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \

@@ -11,7 +11,13 @@ from pathlib import Path
 from unittest.mock import patch
 
 from test_relocations import _elf_fixture
-from verify_artifacts import KERNEL_MAGIC, main as verify_main, validate_kernel, validate_pe
+from verify_artifacts import (
+    KERNEL_MAGIC,
+    main as verify_main,
+    validate_ap_trampoline,
+    validate_kernel,
+    validate_pe,
+)
 
 
 def make_pe(entry_rva: int = 0x1000, executable: bool = True) -> bytes:
@@ -31,6 +37,13 @@ def make_pe(entry_rva: int = 0x1000, executable: bool = True) -> bytes:
     struct.pack_into("<IIII", data, section + 8, 0x180, 0x1000, 0x200, 0x200)
     struct.pack_into("<I", data, section + 36, 0x60000020 if executable else 0x40000040)
     return bytes(data)
+
+
+def make_ap_trampoline() -> bytes:
+    image = bytearray(4096)
+    struct.pack_into("<IHHIIIIII", image, 16, 0x50525441, 1, 32, 4096, 64, 80, 144, 0, 0)
+    struct.pack_into("<8I6Q", image, 64, 0, 0, 0, 0, 0, 0, 1, 0, 0, 0, 0, 0, 0, 0)
+    return bytes(image)
 
 
 def make_kernel_and_map(entry: int = 0x1000) -> tuple[bytes, str]:
@@ -53,6 +66,49 @@ def make_kernel_and_map(entry: int = 0x1000) -> tuple[bytes, str]:
 
 
 class ArtifactVerifierTests(unittest.TestCase):
+    def test_valid_ap_trampoline_page_passes(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "APTRAMP.BIN"
+            path.write_bytes(make_ap_trampoline())
+            info = validate_ap_trampoline(path)
+        self.assertEqual(info["size"], 4096)
+        self.assertEqual(info["mailbox_offset"], 64)
+        self.assertEqual(info["entry_offset"], 144)
+
+    def test_ap_trampoline_rejects_wrong_size(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "APTRAMP.BIN"
+            path.write_bytes(make_ap_trampoline()[:-1])
+            with self.assertRaisesRegex(ValueError, "exactly 4096"):
+                validate_ap_trampoline(path)
+
+    def test_ap_trampoline_rejects_nonempty_template_mailbox(self) -> None:
+        image = bytearray(make_ap_trampoline())
+        struct.pack_into("<I", image, 64, 1)
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "APTRAMP.BIN"
+            path.write_bytes(image)
+            with self.assertRaisesRegex(ValueError, "empty state"):
+                validate_ap_trampoline(path)
+
+    def test_ap_trampoline_rejects_noncanonical_entry_offset(self) -> None:
+        image = bytearray(make_ap_trampoline())
+        struct.pack_into("<I", image, 16 + 20, 145)
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "APTRAMP.BIN"
+            path.write_bytes(image)
+            with self.assertRaisesRegex(ValueError, "fixed mailbox ABI"):
+                validate_ap_trampoline(path)
+
+    def test_ap_trampoline_rejects_invalid_header(self) -> None:
+        image = bytearray(make_ap_trampoline())
+        struct.pack_into("<I", image, 16, 0)
+        with tempfile.TemporaryDirectory() as temporary:
+            path = Path(temporary) / "APTRAMP.BIN"
+            path.write_bytes(image)
+            with self.assertRaisesRegex(ValueError, "magic/version"):
+                validate_ap_trampoline(path)
+
     def test_valid_amd64_efi_pe_passes(self) -> None:
         info = validate_pe(make_pe())
         self.assertEqual(info["entry_rva"], 0x1000)
@@ -123,13 +179,15 @@ class ArtifactVerifierTests(unittest.TestCase):
             kernel = build_dir / "esp/EFI/PROJECT/KERNEL.BIN"
             map_file = build_dir / "kernel.map"
             relocation_elf = build_dir / "kernel-reloc.elf"
-            for path in (efi, kernel, map_file, relocation_elf):
+            trampoline = build_dir / "esp/EFI/PROJECT/APTRAMP.BIN"
+            for path in (efi, kernel, map_file, relocation_elf, trampoline):
                 path.parent.mkdir(parents=True, exist_ok=True)
                 path.write_bytes(b"fixture")
             output = StringIO()
             with (
                 patch("verify_artifacts.validate_pe", return_value={"size": 7, "entry_rva": 1, "section_count": 1, "size_of_image": 1}),
                 patch("verify_artifacts.validate_kernel", return_value={"file_size": 7, "memory_size": 8, "entry_offset": 1, "file_end": 7, "bss_offset": 7}),
+                patch("verify_artifacts.validate_ap_trampoline", return_value={"size": 4096, "entry_offset": 144, "mailbox_offset": 64, "mailbox_size": 80}),
                 redirect_stdout(output),
             ):
                 verify_main(["--build-dir", str(build_dir)])
