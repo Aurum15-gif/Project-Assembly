@@ -75,7 +75,12 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
         observed: list[dict[str, object]] = []
 
         def respond() -> None:
-            for response in ({"return": {}, "id": "caps"}, {"event": "STOP"}, {"return": {}, "id": "stop"}):
+            for response in (
+                {"return": {}, "id": "caps"},
+                {"event": "STOP"},
+                {"return": {}, "id": "stop"},
+                {"return": {"running": True, "status": "running"}, "id": "status"},
+            ):
                 request = bytearray()
                 while not request.endswith(b"\\n"):
                     part = server.recv(1)
@@ -91,6 +96,8 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
         qmp = QmpRemote(client, timeout=2.0)
         qmp.execute("qmp_capabilities", "caps")
         qmp.execute("stop", "stop")
+        status = qmp.execute("query-status", "status")
+        self.assertTrue(status["return"]["running"])
         worker.join(timeout=2.0)
         self.assertFalse(worker.is_alive())
         self.assertEqual([item["execute"] for item in observed], ["qmp_capabilities", "stop"])
