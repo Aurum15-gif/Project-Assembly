@@ -196,6 +196,40 @@ arch_capture_transition_state:
     mov ax, gs
     mov [r10 + BSP_TRANSITION_STATE.gs_selector], ax
 
+    ; Capture the current paging/control-register configuration verbatim.
+    ; These are reads only: the active root and CPU paging mode are unchanged.
+    mov rax, cr0
+    mov [r10 + BSP_TRANSITION_STATE.cr0], rax
+    mov rax, cr3
+    mov [r10 + BSP_TRANSITION_STATE.cr3], rax
+    mov rax, cr4
+    mov [r10 + BSP_TRANSITION_STATE.cr4], rax
+
+    ; Capture EFER and the three architectural FS/GS base MSRs.
+    mov ecx, 0xC0000080            ; IA32_EFER
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    mov [r10 + BSP_TRANSITION_STATE.efer], rax
+
+    mov ecx, 0xC0000100            ; IA32_FS_BASE
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    mov [r10 + BSP_TRANSITION_STATE.fs_base], rax
+
+    mov ecx, 0xC0000101            ; IA32_GS_BASE
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    mov [r10 + BSP_TRANSITION_STATE.gs_base], rax
+
+    mov ecx, 0xC0000102            ; IA32_KERNEL_GS_BASE
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    mov [r10 + BSP_TRANSITION_STATE.kernel_gs_base], rax
+
     mov dword [r10 + BSP_TRANSITION_STATE.flags], BSP_TRANSITION_STATE_FLAG_VALID
     xor eax, eax
     ret
