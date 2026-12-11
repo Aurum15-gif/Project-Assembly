@@ -25,8 +25,14 @@ Implemented:
   progress, and out-of-order progress.
 
 Validation:
-- Hosted GitHub Actions validation is pending.
-- No M141 test or native boot pass is claimed until the workflow completes.
+- Hosted GitHub Actions run 84 (run ID 48862797263): PASS.
+- All workflow steps completed successfully, including source/ABI/build audits,
+  boot/artifact regressions, transactional build tests, ACPI/PCIe/AML/UEFI
+  tests, allocator/paging/address-space tests, native NASM assembly/link, OVMF/
+  QEMU boot, report collection, and required-outcome enforcement.
+- The strengthened QEMU readiness tests passed, and the report gate passed.
+- This is hosted native-build and virtual-machine validation, not physical-
+  hardware validation or actual activation of the replacement CR3.
 - The marker contract is based on the M140 OVMF/QEMU serial capture.
 
 Scope boundary:
