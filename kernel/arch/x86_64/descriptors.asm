@@ -147,6 +147,59 @@ arch_init_descriptors:
     add rsp, 8
     ret
 
+; Capture the caller's continuation state without changing paging or
+; descriptor state. RDI points to an aligned, writable 88-byte record.
+; The RIP/RSP fields describe the point immediately after this CALL returns.
+; Returns BSP_TRANSITION_CAPTURE_ERROR_* in EAX.
+arch_capture_transition_state:
+    ; Save flags before any test/arithmetic instruction changes them.
+    pushfq
+    pop r8
+    mov r9, [rsp]
+    lea rdx, [rsp + 8]
+    mov r10, rdi
+    test r10, r10
+    jz .capture_input
+    test r10, 7
+    jnz .capture_input
+    mov rax, r10
+    add rax, BSP_TRANSITION_STATE_size
+    jc .capture_input
+
+    ; Clear the complete caller-owned record. VALID is published only after
+    ; every field and reserved byte has been written.
+    mov rdi, r10
+    xor eax, eax
+    mov ecx, BSP_TRANSITION_STATE_size / 8
+    rep stosq
+
+    mov [r10 + BSP_TRANSITION_STATE.rip], r9
+    mov [r10 + BSP_TRANSITION_STATE.rsp], rdx
+    mov [r10 + BSP_TRANSITION_STATE.rflags], r8
+    sgdt [r10 + BSP_TRANSITION_STATE.gdtr_limit]
+    sidt [r10 + BSP_TRANSITION_STATE.idtr_limit]
+    str ax
+    mov [r10 + BSP_TRANSITION_STATE.tr_selector], ax
+    mov ax, cs
+    mov [r10 + BSP_TRANSITION_STATE.cs_selector], ax
+    mov ax, ss
+    mov [r10 + BSP_TRANSITION_STATE.ss_selector], ax
+    mov ax, ds
+    mov [r10 + BSP_TRANSITION_STATE.ds_selector], ax
+    mov ax, es
+    mov [r10 + BSP_TRANSITION_STATE.es_selector], ax
+    mov ax, fs
+    mov [r10 + BSP_TRANSITION_STATE.fs_selector], ax
+    mov ax, gs
+    mov [r10 + BSP_TRANSITION_STATE.gs_selector], ax
+
+    mov dword [r10 + BSP_TRANSITION_STATE.flags], BSP_TRANSITION_STATE_FLAG_VALID
+    xor eax, eax
+    ret
+.capture_input:
+    mov eax, BSP_TRANSITION_CAPTURE_ERROR_INPUT
+    ret
+
 ; RDI = IDT entry address, RSI = 64-bit handler address,
 ; EDX = IST index (0..7). Caller-saved registers only are modified.
 idt_set_gate:
