@@ -86,12 +86,43 @@ interrupt return paths.
 ## Validation status
 
 Source-structure checks verify GDT/TSS/IDT setup, the three IST assignments, all
-32 exception stubs, and the selected error-code vector set. NASM is unavailable
-in the current workspace, so this module has not yet been assembled, linked, or
-executed. The structural checks are not a substitute for an assembler or VM
-validation.
+32 exception stubs, and the selected error-code vector set. The native GitHub
+Actions workflow assembles and links the module and boots the ordinary kernel
+path under QEMU/OVMF. Those boots do not deliberately inject NMI, double fault,
+or machine check, so runtime fault-delivery behavior and physical-hardware
+behavior remain unverified.
 
 
 ## Fatal diagnostic output
 
 The exception dispatcher records the fault state in kernel BSS and writes a short fatal message to COM1 when the optional 16550 UART probe succeeds. The serial writer uses polling with a finite per-character limit and drops characters on timeout. It does not enable UART interrupts, does not provide a general serial driver, and does not guarantee output on hardware where COM1 is absent or routed differently.
+
+
+## Candidate-root fault-path continuity — Milestone 152
+
+`address_space_build_verify_fault_path(RDI=ADDRESS_SPACE_BUILD_CONTEXT *,
+RSI=BSP_TRANSITION_STATE *)` is an opt-in audit. It first invokes the M148
+descriptor verifier, which validates all 256 IDT gates, the NMI/DF/MCE IST
+assignments, the GDT/TSS contents, and the full 16 KiB RSP0/IST stack extents.
+It then verifies the exact common exception entry, fatal dispatcher, bounded
+`arch_serial_write` routine, fatal message, six saved diagnostic slots, and
+the `serial_ready` state byte in the candidate root.
+
+The dependencies are deliberately matched to linker protection classes:
+exception stubs, common entry, dispatcher, and serial writer are supervisor
+read-only executable text; the fatal message is read-only/NX; diagnostic slots
+and serial-ready state are writable/NX. The linker collects these objects into
+`.text`, `.rdata`, and `.bss`; the boot-map planner emits the complete kernel
+text, rodata, data, and BSS extents and its verifier re-walks every planned page.
+The serial writer uses bounded polling through COM1 I/O ports, not MMIO.
+
+The dispatcher executes `CLI`, records vector/error/RIP/CS/RFLAGS and raw CR2,
+attempts the optional bounded serial message, and halts in a non-returning
+`HLT` loop. It does not decode IA32_MCG_STATUS or machine-check bank registers,
+attempt recovery, or return with IRETQ. NMI and machine-check delivery are not
+masked by IF=0. No NMI-nesting protocol, recoverable machine-check design, AP
+TSS, or external-interrupt routing is implemented.
+
+This API is not called by startup, the build seal, or activation READY. The
+normal QEMU boot does not call it and does not inject these events. The audit
+adds no CR/MSR writes, page-table writes, TLB invalidations, or CR3 switch.
