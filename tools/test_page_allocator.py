@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Reference-model tests for bounded physical-page metadata and ownership."""
 from dataclasses import dataclass, field
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PAGE_ALLOCATOR_ASM = (ROOT / "kernel/mm/page_allocator.asm").read_text(encoding="utf-8")
 
 PAGE_SIZE = 4096
 U64_MAX = (1 << 64) - 1
@@ -301,6 +305,8 @@ def expect_failure_without_mutation(state: Allocator, base: int,
 
 
 def main() -> None:
+    assert "mov qword [rsp + RELEASE_LOCAL_NEW_PAGES], 0" in PAGE_ALLOCATOR_ASM
+    assert "mov [rsp + RELEASE_LOCAL_NEW_PAGES], 0" not in PAGE_ALLOCATOR_ASM
     plan = Plan(True, [(0x100000, 10 * PAGE_SIZE),
                        (0x200000, 4 * PAGE_SIZE)],
                 14 * PAGE_SIZE, 14)

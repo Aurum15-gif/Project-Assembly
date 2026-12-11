@@ -1026,7 +1026,7 @@ page_allocator_release:
     mov rax, [rbx + PAGE_ALLOCATOR_INFO.free_pages]
     add rax, r13
     jc .release_fail_overflow
-    mov [rsp + RELEASE_LOCAL_NEW_PAGES], 0
+    mov qword [rsp + RELEASE_LOCAL_NEW_PAGES], 0
     cmp qword [rsp + RELEASE_LOCAL_PREV_ADJ], 0
     je .release_not_prev_adj
     mov eax, [rsp + RELEASE_LOCAL_INSERT_INDEX]
