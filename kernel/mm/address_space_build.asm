@@ -609,6 +609,11 @@ address_space_transition_verify_range:
     call paging_walk_virtual
     test eax, eax
     jnz .transition_range_error
+    mov eax, [rsp + 8 + PAGING_RESULT.effective_flags]
+    test eax, PAGING_RESULT_PRESENT
+    jz .transition_range_error
+    test eax, PAGING_RESULT_USER
+    jnz .transition_range_error
     mov rax, [rsp + 8 + PAGING_RESULT.physical_address]
     cmp rax, r13
     jne .transition_range_error
@@ -625,17 +630,12 @@ address_space_transition_verify_range:
     ; On 2-MiB/1-GiB leaves bit 7 is PS and bit 12 is PAT.
     test qword [rsp + 8 + PAGING_RESULT.leaf_entry], (1 << 3) | (1 << 4) | (1 << 8) | (1 << 12)
     jnz .transition_range_error
-    jmp .transition_range_cache_done
+    jmp .transition_range_permissions
 .transition_range_small_leaf:
     ; On 4-KiB leaves bit 7 is PAT.
     test qword [rsp + 8 + PAGING_RESULT.leaf_entry], (1 << 3) | (1 << 4) | (1 << 7) | (1 << 8)
     jnz .transition_range_error
-.transition_range_cache_done:
-    mov eax, [rsp + 8 + PAGING_RESULT.effective_flags]
-    test eax, PAGING_RESULT_PRESENT
-    jz .transition_range_error
-    test eax, PAGING_RESULT_USER
-    jnz .transition_range_error
+.transition_range_permissions:
     test r15d, ADDRESS_SPACE_TRANSITION_MAP_WRITE
     jz .transition_range_readonly
     test eax, PAGING_RESULT_WRITABLE
@@ -652,12 +652,10 @@ address_space_transition_verify_range:
     jz .transition_range_error
 .transition_range_exec:
     test r15d, ADDRESS_SPACE_TRANSITION_MAP_EXEC
-    jz .transition_range_leaf_policy
+    jz .transition_range_next_page
     test eax, PAGING_RESULT_NO_EXECUTE
     jnz .transition_range_error
-.transition_range_leaf_policy:
-    test qword [rsp + 8 + PAGING_RESULT.leaf_entry], (1 << 3) | (1 << 4) | (1 << 7) | (1 << 8)
-    jnz .transition_range_error
+.transition_range_next_page:
     add r13, 0x1000
     jc .transition_range_error
     cmp r13, r14
