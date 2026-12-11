@@ -1073,3 +1073,22 @@ The hosted runner must still be connected to the actual GitHub repository
 before native NASM assembly, LLD linking, relocation inspection, or
 QEMU/OVMF boot can be established. No hardware or AP startup validation is
 claimed.
+
+
+## Milestone 101 — optional read-only GitHub remote access probe
+
+Extended the publication-readiness checker with `--check-remote` and added
+`make publish-preflight-remote`. The default `make publish-preflight` remains
+strictly offline. The opt-in probe first requires a valid, matching GitHub
+fetch/push URL, then executes `git ls-remote --heads` with a bounded timeout,
+`GIT_TERMINAL_PROMPT=0`, SSH batch mode, and suppressed subprocess stderr.
+
+The report records whether read access was checked, whether the remote was
+reachable, and how many branch refs were returned. Errors are generic and do
+not include the raw remote URL or stderr. A successful probe confirms only
+read access; it does not test write permission or publish anything. The
+current local-bundle origin is rejected before any network probe is attempted.
+
+Focused coverage includes successful access, access failure, timeout,
+credential/error redaction, SSH batch mode, explicit opt-in behavior, and
+ensuring invalid origins never trigger network access.

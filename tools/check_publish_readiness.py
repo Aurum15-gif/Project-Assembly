@@ -9,6 +9,7 @@ from __future__ import annotations
 
 import argparse
 import json
+import os
 import re
 import subprocess
 import sys
@@ -88,7 +89,61 @@ def _remote_urls(root: Path, *, push: bool = False) -> tuple[list[str], str | No
     return [line.strip() for line in result.stdout.splitlines() if line.strip()], None
 
 
-def collect_report(root: Path = ROOT) -> dict[str, Any]:
+def probe_github_read_access(remote_url: str, timeout_seconds: int) -> dict[str, Any]:
+    """Perform an opt-in, read-only GitHub ref query without exposing errors."""
+    env = os.environ.copy()
+    env["GIT_TERMINAL_PROMPT"] = "0"
+    if remote_url.startswith("git@github.com:") or remote_url.startswith("ssh://"):
+        env["GIT_SSH_COMMAND"] = "ssh -o BatchMode=yes -o ConnectTimeout=5"
+    try:
+        result = subprocess.run(
+            ["git", "ls-remote", "--heads", remote_url],
+            text=True,
+            stdout=subprocess.PIPE,
+            stderr=subprocess.DEVNULL,
+            check=False,
+            timeout=timeout_seconds,
+            env=env,
+        )
+    except subprocess.TimeoutExpired:
+        return {
+            "checked": True,
+            "reachable": False,
+            "ref_count": 0,
+            "timeout_seconds": timeout_seconds,
+            "failure_reason": "GitHub remote read-access check timed out",
+        }
+    except OSError:
+        return {
+            "checked": True,
+            "reachable": False,
+            "ref_count": 0,
+            "timeout_seconds": timeout_seconds,
+            "failure_reason": "Git could not start the remote read-access check",
+        }
+
+    if result.returncode != 0:
+        return {
+            "checked": True,
+            "reachable": False,
+            "ref_count": 0,
+            "timeout_seconds": timeout_seconds,
+            "failure_reason": "GitHub remote could not be read (network, repository, or credentials)",
+        }
+
+    refs = [line for line in result.stdout.splitlines() if line.strip()]
+    return {
+        "checked": True,
+        "reachable": True,
+        "ref_count": len(refs),
+        "timeout_seconds": timeout_seconds,
+        "failure_reason": None,
+    }
+
+
+def collect_report(
+    root: Path = ROOT, *, check_remote: bool = False, remote_timeout: int = 15
+) -> dict[str, Any]:
     root = root.resolve()
     problems: list[str] = []
 
@@ -105,6 +160,9 @@ def collect_report(root: Path = ROOT) -> dict[str, Any]:
             "origin": {"fetch_count": 0, "push_count": 0, "valid": False},
             "blocking_reasons": ["directory is not inside a Git working tree"],
             "network_checked": False,
+            "remote_access_checked": False,
+            "remote_accessible": None,
+            "remote_probe": {"checked": False, "reachable": None, "failure_reason": "not requested"},
             "authentication_checked": False,
             "push_performed": False,
         }
@@ -165,6 +223,21 @@ def collect_report(root: Path = ROOT) -> dict[str, Any]:
     if not remote_valid:
         problems.extend(remote_errors or ["origin does not identify one matching GitHub repository"])
 
+    remote_probe: dict[str, Any] = {
+        "checked": False,
+        "reachable": None,
+        "ref_count": 0,
+        "timeout_seconds": remote_timeout,
+        "failure_reason": "not requested",
+    }
+    if check_remote:
+        if remote_valid and fetch_urls:
+            remote_probe = probe_github_read_access(fetch_urls[0], remote_timeout)
+            if not remote_probe["reachable"]:
+                problems.append(remote_probe["failure_reason"] or "GitHub remote read-access check failed")
+        else:
+            remote_probe["failure_reason"] = "skipped because origin is not a valid GitHub remote"
+
     return {
         "schema_version": 1,
         "ready": not problems,
@@ -183,7 +256,10 @@ def collect_report(root: Path = ROOT) -> dict[str, Any]:
             "raw_urls_redacted": True,
         },
         "blocking_reasons": problems,
-        "network_checked": False,
+        "network_checked": bool(remote_probe["checked"]),
+        "remote_access_checked": bool(remote_probe["checked"]),
+        "remote_accessible": remote_probe["reachable"],
+        "remote_probe": remote_probe,
         "authentication_checked": False,
         "push_performed": False,
     }
@@ -198,7 +274,13 @@ def render_text(report: dict[str, Any]) -> str:
         f"GitHub repository: {report.get('repository') or 'not identified'}",
         f"Working tree clean: {'yes' if report.get('working_tree_clean') else 'no'}",
         f"Workflow tracked: {'yes' if report.get('workflow_present_and_tracked') else 'no'}",
-        "Remote network/authentication check: NOT PERFORMED",
+        (
+            "GitHub remote read access: "
+            + ("YES" if report.get("remote_accessible") else "NO")
+            if report.get("remote_access_checked")
+            else "GitHub remote read-access check: NOT PERFORMED"
+        ),
+        "Remote write permission: NOT CHECKED",
         "Push: NOT PERFORMED",
     ]
     if report["blocking_reasons"]:
@@ -214,9 +296,19 @@ def main() -> int:
     parser.add_argument("--repo", type=Path, default=ROOT, help="working-tree path (default: project root)")
     parser.add_argument("--format", choices=("text", "json"), default="text")
     parser.add_argument("--output", type=Path, default=None, help="optional report output path")
+    parser.add_argument(
+        "--check-remote", action="store_true",
+        help="opt in to a bounded, read-only git ls-remote access check",
+    )
+    parser.add_argument(
+        "--remote-timeout", type=int, default=15, metavar="SECONDS",
+        help="read-access probe timeout (1-60 seconds; default: 15)",
+    )
     args = parser.parse_args()
+    if not 1 <= args.remote_timeout <= 60:
+        parser.error("--remote-timeout must be between 1 and 60 seconds")
 
-    report = collect_report(args.repo)
+    report = collect_report(args.repo, check_remote=args.check_remote, remote_timeout=args.remote_timeout)
     output = json.dumps(report, indent=2, sort_keys=True) + "\n" if args.format == "json" else render_text(report)
     if args.output:
         destination = args.output.expanduser().resolve()

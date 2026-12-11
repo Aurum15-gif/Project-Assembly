@@ -1,4 +1,4 @@
-.PHONY: check check-audit check-boot check-build-transaction check-firmware check-memory doctor preflight bootstrap-toolchain publish-preflight build native-build test boot-test clean
+.PHONY: check check-audit check-boot check-build-transaction check-firmware check-memory doctor preflight bootstrap-toolchain publish-preflight publish-preflight-remote build native-build test boot-test clean
 
 # Keep the complete host-side gate, but expose bounded groups so failures can
 # be reproduced without rerunning every source/reference suite.
@@ -97,6 +97,10 @@ bootstrap-toolchain:
 
 publish-preflight:
 	python3 tools/check_publish_readiness.py
+
+# Explicit opt-in: read-only GitHub ref access check with a bounded timeout.
+publish-preflight-remote:
+	python3 tools/check_publish_readiness.py --check-remote
 
 build: check
 	$(MAKE) native-build
