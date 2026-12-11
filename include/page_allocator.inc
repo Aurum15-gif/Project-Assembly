@@ -1,4 +1,10 @@
 ; Project Assembly bounded physical-page allocator metadata ABI.
+; page_allocator_allocate(RDI=allocator, RSI=contiguous page count,
+; RDX=power-of-two alignment in pages, ECX=nonzero owner ID,
+; R8=caller-owned aligned uint64_t physical-base output) -> EAX=1/0.
+; The caller holds the global paging mutation lock with IF=0. The first
+; fitting aligned free extent is claimed transactionally. Allocation only
+; updates numeric ownership metadata; it never zeros or maps page contents.
 ; Metadata lives in the kernel's statically reserved BSS. Physical page ranges
 ; remain numeric addresses: claiming an extent never dereferences, zeros, or maps
 ; the pages it describes.
