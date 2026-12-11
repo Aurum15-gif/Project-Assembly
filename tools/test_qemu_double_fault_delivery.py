@@ -73,8 +73,7 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
         self.addCleanup(client.close)
         self.addCleanup(server.close)
         server.settimeout(2.0)
-        server.sendall(b'{"QMP":{"version":{},"capabilities":[]}}
-')
+        server.sendall(b'{"QMP":{"version":{},"capabilities":[]}}\r\n')
 
         observed: list[dict[str, object]] = []
 
@@ -88,7 +87,7 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
                 {"return": {"running": True, "status": "running"}, "id": "status"},
             ):
                 request = bytearray()
-                while not request.endswith(b"\\n"):
+                while not request.endswith(b"\n"):
                     part = server.recv(1)
                     if not part:
                         raise RuntimeError("QMP client closed before sending commands")
