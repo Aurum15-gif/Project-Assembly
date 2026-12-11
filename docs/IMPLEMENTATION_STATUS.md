@@ -1384,3 +1384,15 @@ repository access timed out
 still does not assemble NASM source. `apt-get update` timed out while reaching
 the configured Debian mirrors during this milestone, so NASM, QEMU, and OVMF
 could not be installed. The build and VM boot remain unverified.
+
+
+## Milestone 48 — Assembly ABI and linkage audit
+
+- Fixed the System V AMD64 call-site alignment in `aml_parse_namestring`;
+  `lea`-based return cleanup preserves its CF success/error contract.
+- Added the `tools/check_abi.py` linker-symbol and call-frame audit, with five
+  regression tests; integrated both into `make check`.
+- Static audit result: 60 exported symbols, all assembly `EXTERN` references
+  resolved, and 49 call-entry stack checks passed.
+- Full host-side `make check` passes. Native NASM assembly/link and real
+  QEMU/OVMF boot remain unverified because the required tools are unavailable.

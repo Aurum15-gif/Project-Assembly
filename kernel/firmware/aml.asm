@@ -100,6 +100,10 @@ aml_decode_pkg_length:
 ; MultiNamePrefix. It validates NameSeg characters and all byte ranges.
 
 aml_parse_namestring:
+    ; Entry RSP is 8 mod 16 under the System V AMD64 ABI. This routine
+    ; calls a local validator, so align the call site and unwind with LEA
+    ; (not ADD) to preserve the returned carry flag.
+    sub rsp, 8
     mov r8, rdi
     test r8, r8
     jz .invalid
@@ -188,12 +192,14 @@ aml_parse_namestring:
     jnz .segment_loop
     mov rax, r8
     clc
+    lea rsp, [rsp + 8]
     ret
 
 .null_name:
     inc r8
     mov rax, r8
     clc
+    lea rsp, [rsp + 8]
     ret
 
 .validate_name_char:
@@ -223,6 +229,7 @@ aml_parse_namestring:
 .invalid:
     xor eax, eax
     stc
+    lea rsp, [rsp + 8]
     ret
 
 

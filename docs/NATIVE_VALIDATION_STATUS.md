@@ -163,3 +163,36 @@ pushed to a GitHub repository; it is not evidence that assembly, linking, or
 boot have succeeded. No USB or target SSD was accessed. Paging activation
 remains disconnected from startup. This remains an early OS bootstrap, not an
 installable desktop operating system.
+
+
+## Milestone 48 — Assembly ABI and linker-symbol audit
+
+A source-level interface audit found and corrected one System V AMD64 stack
+alignment defect in `aml_parse_namestring`. The routine calls its local
+NameSeg-character validator. Its entry stack is now adjusted by eight bytes
+before those calls, and all three parser return paths unwind with `lea rsp,
+[rsp + 8]` so the carry flag (the parser's status result) is not modified.
+
+Added `tools/check_abi.py`, integrated into `make check`. It verifies that
+every declared `GLOBAL` has a label, exported names are unique, every `EXTERN`
+resolves to another assembly export or a linker-script symbol, and the first
+call in exported routines/callable helpers has a provably aligned stack. It
+also checks the Win64 UEFI entry/helper call frames reserve the required
+32-byte shadow space. Five focused regression tests cover alignment checks,
+misalignment detection, Win64 shadow space, and carry-preserving stack unwind.
+
+Validation in this environment:
+
+- `make check`: PASS.
+- ABI/linkage audit: PASS; 60 exported symbols, all `EXTERN` references
+  resolved, 49 call-entry stack checks.
+- ABI regression tests: 5 PASS.
+- Python compilation and shell syntax checks: PASS.
+- Native NASM assembly/link: BLOCKED; NASM remains unavailable.
+- QEMU/OVMF boot: NOT RUN; QEMU and OVMF remain unavailable.
+- No USB or target SSD was accessed; paging activation remains disconnected
+  from startup.
+
+This is static source validation only. The ABI audit does not prove instruction
+encoding, relocations, linker output, firmware behavior, or execution. Native
+assembly/link and real VM boot are still required.

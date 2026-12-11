@@ -2,7 +2,14 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — startup safety contract (Milestone 42)
+## Current milestone — assembly ABI and linkage audit (Milestone 48)
+
+- Corrected a System V AMD64 stack-alignment defect in the AML NameString parser. Its local validator is now called with a 16-byte-aligned call site, and all parser returns unwind the frame with `lea` so the returned carry flag is preserved.
+- Added `tools/check_abi.py` to audit exported labels, unresolved `EXTERN` symbols, and first-call stack alignment across public routines and callable helpers. It also checks Win64 shadow-space reservation in the UEFI boot path.
+- Added five regression tests for symbol/frame auditing, misalignment detection, Win64 shadow space, and carry-preserving AML frame cleanup.
+- Full `make check` passes. Native NASM assembly/link and QEMU/OVMF execution are still unverified because the tools are unavailable in this environment.
+
+## Kernel and platform foundation
 
 - Added eight host-side source regression tests that lock down early kernel-entry invariants: interrupt/direction state, private stack alignment, BSS clearing, boot-info validation ordering, framebuffer validation, no paging-control or TLB-changing instructions, safe halt loops, and the kernel-ready marker location. See `docs/KERNEL_STARTUP_CONTRACT.md`.
 
