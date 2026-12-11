@@ -237,7 +237,7 @@ def render_markdown(report: Mapping[str, object]) -> str:
         f"- QEMU machine-check delivery verified: **{'yes' if report.get('mce_delivery_verified') else 'no'}**",
         f"- Machine-check delivery detail: `{report.get('mce_delivery_detail')}`",
         f"- QEMU double-fault delivery verified: **{'yes' if report.get('double_fault_delivery_verified') else 'no'}**",
-        f"- Double-fault delivery detail: \`{report.get('double_fault_delivery_detail')}\`",
+        f"- Double-fault delivery detail: `{report.get('double_fault_delivery_detail')}`",
         f"- Serial classification: `{report.get('serial_classification')}`",
         "",
         "## Workflow step outcomes",
