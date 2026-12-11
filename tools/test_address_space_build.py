@@ -565,7 +565,7 @@ assert "mov r10, [rsp]" in cpu_state
 assert "call address_space_transition_verify_range" in cpu_state
 
 descriptor_start = ASM.index("address_space_build_verify_descriptor_state:")
-descriptor_end = ASM.index("GLOBAL address_space_build_verify_boot_mappings", descriptor_start)
+descriptor_end = ASM.index("GLOBAL address_space_build_verify_transition_preconditions", descriptor_start)
 descriptor = ASM[descriptor_start:descriptor_end]
 assert "mov [rsp + 16], rax" in descriptor
 assert descriptor.count("mov r10, [rsp + 16]") == 3
