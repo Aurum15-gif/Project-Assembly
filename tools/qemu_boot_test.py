@@ -9,6 +9,7 @@ import shutil
 import signal
 import subprocess
 import sys
+import tempfile
 import time
 from dataclasses import dataclass
 from pathlib import Path
@@ -152,43 +153,49 @@ def run_boot_test(
 
     serial_log.parent.mkdir(parents=True, exist_ok=True)
     stderr_log.parent.mkdir(parents=True, exist_ok=True)
-    vars_copy = stderr_log.parent / "OVMF_VARS.boot-test.fd"
     try:
-        shutil.copyfile(ovmf_vars, vars_copy)
-        serial_log.write_text("", encoding="utf-8")
-        command = build_qemu_command(qemu_path, esp, ovmf_code, vars_copy, serial_log)
-        with stderr_log.open("wb") as stderr_stream:
-            process = subprocess.Popen(
-                command,
-                stdin=subprocess.DEVNULL,
-                stdout=subprocess.DEVNULL,
-                stderr=stderr_stream,
-                env=None if process_env is None else dict(process_env),
-                start_new_session=(os.name == "posix"),
-            )
-            deadline = time.monotonic() + timeout_seconds
-            try:
-                while True:
-                    classification = classify_serial_output(_read_log(serial_log))
-                    if classification == "FATAL":
-                        _stop_process(process)
-                        return BootTestResult(False, "FATAL", "kernel emitted a fatal/halt marker", serial_log, stderr_log)
-                    if classification == "READY":
-                        _stop_process(process)
-                        # Recheck after shutdown in case an exception was logged at the boundary.
-                        final_classification = classify_serial_output(_read_log(serial_log))
-                        if final_classification == "FATAL":
+        # OVMF writes firmware variables during boot. Give every invocation a
+        # private writable copy; never overwrite a fixed path in the log
+        # directory or mutate the caller's firmware template.
+        with tempfile.TemporaryDirectory(
+            prefix="project-assembly-ovmf-", dir=stderr_log.parent
+        ) as temporary_directory:
+            vars_copy = Path(temporary_directory) / "OVMF_VARS.fd"
+            shutil.copyfile(ovmf_vars, vars_copy)
+            serial_log.write_text("", encoding="utf-8")
+            command = build_qemu_command(qemu_path, esp, ovmf_code, vars_copy, serial_log)
+            with stderr_log.open("wb") as stderr_stream:
+                process = subprocess.Popen(
+                    command,
+                    stdin=subprocess.DEVNULL,
+                    stdout=subprocess.DEVNULL,
+                    stderr=stderr_stream,
+                    env=None if process_env is None else dict(process_env),
+                    start_new_session=(os.name == "posix"),
+                )
+                deadline = time.monotonic() + timeout_seconds
+                try:
+                    while True:
+                        classification = classify_serial_output(_read_log(serial_log))
+                        if classification == "FATAL":
+                            _stop_process(process)
                             return BootTestResult(False, "FATAL", "kernel emitted a fatal/halt marker", serial_log, stderr_log)
-                        return BootTestResult(True, "READY", "kernel reached its idle loop", serial_log, stderr_log)
-                    return_code = process.poll()
-                    if return_code is not None:
-                        return BootTestResult(False, "EARLY_EXIT", f"QEMU exited before kernel readiness (code {return_code})", serial_log, stderr_log)
-                    if time.monotonic() >= deadline:
-                        _stop_process(process)
-                        return BootTestResult(False, "TIMEOUT", f"no kernel-ready marker within {timeout_seconds:g} seconds", serial_log, stderr_log)
-                    time.sleep(0.05)
-            finally:
-                _stop_process(process)
+                        if classification == "READY":
+                            _stop_process(process)
+                            # Recheck after shutdown in case an exception was logged at the boundary.
+                            final_classification = classify_serial_output(_read_log(serial_log))
+                            if final_classification == "FATAL":
+                                return BootTestResult(False, "FATAL", "kernel emitted a fatal/halt marker", serial_log, stderr_log)
+                            return BootTestResult(True, "READY", "kernel reached its idle loop", serial_log, stderr_log)
+                        return_code = process.poll()
+                        if return_code is not None:
+                            return BootTestResult(False, "EARLY_EXIT", f"QEMU exited before kernel readiness (code {return_code})", serial_log, stderr_log)
+                        if time.monotonic() >= deadline:
+                            _stop_process(process)
+                            return BootTestResult(False, "TIMEOUT", f"no kernel-ready marker within {timeout_seconds:g} seconds", serial_log, stderr_log)
+                        time.sleep(0.05)
+                finally:
+                    _stop_process(process)
     except OSError as exc:
         return BootTestResult(False, "LAUNCH_ERROR", str(exc), serial_log, stderr_log)
 

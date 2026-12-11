@@ -48,10 +48,22 @@ class QemuBootHarnessTests(unittest.TestCase):
             #!/bin/sh
             SERIAL=
             while [ "$#" -gt 0 ]; do
-                if [ "$1" = "-serial" ]; then
+                if [ "$1" = "-drive" ]; then
+                    shift
+                    case "$1" in
+                        if=pflash,format=raw,file=*)
+                            VARS_PATH="${1##*file=}"
+                            if [ -n "${ASSEMBLY_FAKE_QEMU_CAPTURE_PATH:-}" ]; then
+                                printf '%s\\n' "$VARS_PATH" > "$ASSEMBLY_FAKE_QEMU_CAPTURE_PATH"
+                            fi
+                            if [ -n "${ASSEMBLY_FAKE_QEMU_CAPTURE_BYTES:-}" ]; then
+                                cp "$VARS_PATH" "$ASSEMBLY_FAKE_QEMU_CAPTURE_BYTES"
+                            fi
+                            ;;
+                    esac
+                elif [ "$1" = "-serial" ]; then
                     shift
                     SERIAL="${1#file:}"
-                    break
                 fi
                 shift
             done
@@ -85,22 +97,41 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.addCleanup(temporary.cleanup)
         root = Path(temporary.name)
         qemu, code, vars_template, esp = self._fixture(root)
-        return run_boot_test(
+        log_dir = root / "logs"
+        log_dir.mkdir()
+        legacy_overlay = log_dir / "OVMF_VARS.boot-test.fd"
+        legacy_overlay.write_bytes(b"preserve-existing-file")
+        capture_path = root / "captured-vars-path.txt"
+        capture_bytes = root / "captured-vars-bytes.fd"
+        result = run_boot_test(
             qemu=str(qemu),
             ovmf_code=code,
             ovmf_vars=vars_template,
             esp=esp,
-            serial_log=root / "logs" / "serial.log",
-            stderr_log=root / "logs" / "stderr.log",
+            serial_log=log_dir / "serial.log",
+            stderr_log=log_dir / "stderr.log",
             timeout_seconds=timeout,
-            process_env={**os.environ, "ASSEMBLY_FAKE_QEMU_BEHAVIOR": behavior},
+            process_env={
+                **os.environ,
+                "ASSEMBLY_FAKE_QEMU_BEHAVIOR": behavior,
+                "ASSEMBLY_FAKE_QEMU_CAPTURE_PATH": str(capture_path),
+                "ASSEMBLY_FAKE_QEMU_CAPTURE_BYTES": str(capture_bytes),
+            },
         )
+        self.assertTrue(capture_path.is_file(), "fake QEMU did not receive a writable VARS overlay")
+        overlay = Path(capture_path.read_text(encoding="utf-8").strip())
+        self.assertTrue(capture_bytes.is_file())
+        self.assertEqual(capture_bytes.read_bytes(), b"vars")
+        self.assertFalse(overlay.exists(), "per-run OVMF VARS overlay was not cleaned up")
+        self.assertFalse(overlay.parent.exists(), "per-run OVMF temporary directory was not cleaned up")
+        self.assertEqual(vars_template.read_bytes(), b"vars", "firmware VARS template was modified")
+        self.assertEqual(legacy_overlay.read_bytes(), b"preserve-existing-file")
+        return result
 
     def test_fake_qemu_ready_is_success(self):
         result = self._run_fake("ready")
         self.assertTrue(result.success)
         self.assertEqual(result.status, "READY")
-        self.assertEqual((result.serial_log.parent / "OVMF_VARS.boot-test.fd").read_bytes(), b"vars")
 
     def test_fake_qemu_fatal_is_failure(self):
         result = self._run_fake("fatal")
@@ -154,6 +185,42 @@ class QemuBootHarnessTests(unittest.TestCase):
         result = self._run_fake("exit")
         self.assertFalse(result.success)
         self.assertEqual(result.status, "EARLY_EXIT")
+
+    def test_launch_error_cleans_temporary_vars_overlay(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            qemu, code, vars_template, esp = self._fixture(root)
+            log_dir = root / "logs"
+            log_dir.mkdir()
+            legacy_overlay = log_dir / "OVMF_VARS.boot-test.fd"
+            legacy_overlay.write_bytes(b"preserve-existing-file")
+            captured_overlays: list[Path] = []
+            real_build_command = build_qemu_command
+
+            def capture_command(qemu_arg, esp_arg, code_arg, vars_arg, serial_arg):
+                captured_overlays.append(vars_arg)
+                return real_build_command(qemu_arg, esp_arg, code_arg, vars_arg, serial_arg)
+
+            with (
+                mock.patch("qemu_boot_test.build_qemu_command", side_effect=capture_command),
+                mock.patch("qemu_boot_test.subprocess.Popen", side_effect=OSError("simulated launch failure")),
+            ):
+                result = run_boot_test(
+                    qemu=str(qemu),
+                    ovmf_code=code,
+                    ovmf_vars=vars_template,
+                    esp=esp,
+                    serial_log=log_dir / "serial.log",
+                    stderr_log=log_dir / "stderr.log",
+                    timeout_seconds=1,
+                )
+
+            self.assertEqual(result.status, "LAUNCH_ERROR")
+            self.assertEqual(len(captured_overlays), 1)
+            self.assertFalse(captured_overlays[0].exists())
+            self.assertFalse(captured_overlays[0].parent.exists())
+            self.assertEqual(vars_template.read_bytes(), b"vars")
+            self.assertEqual(legacy_overlay.read_bytes(), b"preserve-existing-file")
 
     def test_missing_qemu_is_reported_before_launch(self):
         with tempfile.TemporaryDirectory() as temporary:

@@ -2,12 +2,18 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — paired OVMF preflight (Milestone 92)
+## Current milestone — isolated QEMU firmware-variable overlays (Milestone 93)
 
-- Added a shared `tools/ovmf_firmware.py` resolver used by both `make doctor` and `tools/qemu_boot_test.py`. Automatic discovery now selects only a complete CODE/VARS pair from the same known firmware variant and directory; it never combines an ordinary CODE image with a 4-MiB VARS template.
+- `tools/qemu_boot_test.py` now copies the writable OVMF VARS template into a uniquely named temporary directory for each QEMU run. The overlay exists only for the lifetime of the boot test and is removed on success, fatal-marker detection, timeout, early QEMU exit, and launch failure.
+- The boot-test harness no longer writes a fixed `OVMF_VARS.boot-test.fd` file. Regression checks prove the original VARS template remains byte-for-byte unchanged, a pre-existing file at the former fixed path is preserved, the temporary overlay contains the template bytes, and its directory is removed after the run.
+- Focused harness tests: 17 PASS; environment tests: 8 PASS. This is host-side tooling hardening, not native boot validation.
+- The current environment has `lld-link`, `ld.lld`, and Python, but lacks NASM, QEMU, and OVMF. No native assembly, native kernel link, QEMU/OVMF boot, or physical-hardware validation is claimed. AP startup, INIT/SIPI delivery, CR3 activation, TLB invalidation, and multicore execution remain disabled.
+
+## Previous milestone — paired OVMF preflight (Milestone 92)
+
+- Added a shared `tools/ovmf_firmware.py` resolver used by both `make doctor` and `tools/qemu_boot_test.py`. Automatic discovery selects only complete CODE/VARS pairs from the same known firmware variant and directory; it cannot combine an ordinary CODE image with a 4-MiB VARS template.
 - Explicit OVMF configuration must supply both files. Both files must be distinct, readable, and nonempty. A partial or invalid explicit configuration blocks VM readiness rather than silently falling back to unrelated firmware.
-- Added regression coverage for mixed variants, partial overrides, empty files, explicit invalid paths, and shared resolver use. The current environment has `lld-link`, `ld.lld`, and Python, but lacks NASM, QEMU, and OVMF. Debian package repository access remains unavailable, so native assembly and VM boot cannot run here.
-- The AP lifecycle implementation from Milestone 90 is unchanged. AP startup, INIT/SIPI delivery, CR3 activation, TLB invalidation, and multicore execution remain disabled.
+- Added regression coverage for mixed variants, partial overrides, empty files, explicit invalid paths, and shared resolver use.
 
 ## Previous milestone — concrete AP resource lifecycle dispatcher (Milestone 90)
 
@@ -166,18 +172,23 @@ The build script runs source checks, assembles and links both images, then valid
 
 The current build script does not format USB drives or write to physical storage.
 
-To launch the build in QEMU, set `OVMF_CODE` and `OVMF_VARS` to your system's OVMF firmware files, then run `make test`. The test script copies the writable
-firmware-variable template into the build directory and uses the generated ESP
-directory as a virtual FAT drive. It does not access physical disks.
+To launch the build interactively in QEMU, set `OVMF_CODE` and `OVMF_VARS` to
+your system's OVMF firmware files, then run `make test`. The interactive runner
+copies the writable firmware-variable template to `build/OVMF_VARS.fd` and
+uses the generated ESP directory as a virtual FAT drive. It does not access
+physical disks.
 
 For a bounded automated boot check, run `make boot-test`. It captures COM1
-output in `build/boot-test.serial.log`, QEMU diagnostics in
-`build/boot-test.qemu.stderr.log`, and stops after the kernel emits its idle-loop
-marker or reports a fatal/startup halt. The default timeout is 60 seconds and
-can be changed with `python3 tools/qemu_boot_test.py --timeout SECONDS`. This
-requires a successful native build plus QEMU and OVMF. Host-side regression
-tests use a fake QEMU process and are included in `make check`; they do not
-replace an actual virtual boot.
+output in `build/boot-test.serial.log` and QEMU diagnostics in
+`build/boot-test.qemu.stderr.log`. Each run uses a private temporary copy of the
+OVMF VARS template, removes the copy after QEMU stops, and leaves both the
+original template and pre-existing files in the log directory unchanged. The
+check stops after the kernel emits its idle-loop marker or reports a
+fatal/startup halt. The default timeout is 60 seconds and can be changed with
+`python3 tools/qemu_boot_test.py --timeout SECONDS`. This requires a successful
+native build plus QEMU and OVMF. Host-side regression tests use a fake QEMU
+process and are included in `make check`; they do not replace an actual virtual
+boot.
 
 ## Firmware and PCI discovery
 

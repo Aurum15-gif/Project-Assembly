@@ -1,3 +1,22 @@
+## Milestone 93 — isolated QEMU firmware-variable overlays
+
+- `tools/qemu_boot_test.py` now creates one private temporary directory per
+  boot-test invocation and copies the OVMF VARS template into that directory.
+  QEMU receives only the writable per-run overlay; the source template is
+  never used as a writable pflash device.
+- The temporary overlay and directory are removed after QEMU stops on every
+  result path, including READY, FATAL, TIMEOUT, and EARLY_EXIT. Launch errors
+  also unwind the temporary directory. A fixed `OVMF_VARS.boot-test.fd` path
+  is no longer created or overwritten.
+- Fake-QEMU regressions verify the overlay contains the template bytes, the
+  original VARS file is unchanged, a pre-existing file at the former fixed
+  path remains unchanged, and the per-run overlay and directory are gone after
+  QEMU exits.
+- Focused validation: `tools/test_qemu_boot.py`: 17 PASS;
+  `tools/test_environment.py`: 8 PASS. These are host-side tests only.
+- Native NASM assembly, kernel link, QEMU/OVMF boot, and hardware validation
+  are not claimed. The AP startup and multicore safety boundary is unchanged.
+
 ## Milestone 92 — paired OVMF firmware preflight
 
 - Added `tools/ovmf_firmware.py` as the shared resolver used by

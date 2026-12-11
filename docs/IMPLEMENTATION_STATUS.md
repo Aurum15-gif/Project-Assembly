@@ -1,6 +1,18 @@
 # Implementation Status
 
-## Current milestone — concrete AP resource lifecycle dispatcher (Milestone 90)
+## Current tooling milestone — isolated QEMU firmware-variable overlays (Milestone 93)
+
+The bounded QEMU boot-test harness now creates a unique writable OVMF VARS
+copy under a per-run temporary directory. The copy and directory are removed
+when the fake or real QEMU process stops, including fatal, timeout, and early
+exit outcomes. The source VARS template and any existing file using the old
+fixed overlay name remain untouched. Host-side regression coverage verifies
+the copy contents, source preservation, collision preservation, and cleanup.
+This tooling change does not constitute native assembly, kernel linking, or
+firmware boot validation. NASM, QEMU, and OVMF remain unavailable in the
+current execution environment.
+
+## Current AP lifecycle implementation — concrete resource lifecycle dispatcher (Milestone 90)
 
 **Source implementation:** Added the fixed 112-byte `AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER` and exported `ap_trampoline_resources_lifecycle_dispatch`. The callback context cookie and callback code address must match this exact adapter. Preflight validates all adapter object pointers and alignments, journal/request/resource/map identities, the target address-space pair, launch generation, APIC topology snapshot, nested unmap/teardown/finalizer context identities, root-set identity, and disjointness between the adapter and every referenced control block. The launch-state validator is an explicit caller-supplied function/cookie and must prove the AP never used the target root before any teardown operation.
 
