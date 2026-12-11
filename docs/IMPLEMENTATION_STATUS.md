@@ -1,6 +1,35 @@
 # Implementation Status
 
-## Current validation snapshot — M157 double-fault delivery (December 11, 2026)
+## Current validation snapshot — M159 activation transition-precondition gate (December 11, 2026)
+
+The current validated development line is
+`work/m159-activation-transition-precondition-gate`. GitHub Actions run
+[#510, attempt 2](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48894077805)
+passed all 18 workflow steps at branch-head commit
+`71b0032fec98e42c1a98722b29c618764165adc9`. This includes source/ABI/build
+audits, all five bounded host groups, native NASM assembly/link, ordinary
+OVMF/QEMU boot, separate QEMU NMI vector-2/IST2 and synthetic MCE
+vector-18/IST3 delivery, and generated double-fault vector-8/IST1 delivery.
+The final required-outcome gate succeeded.
+
+M159 integrates `address_space_build_verify_transition_preconditions` into
+`address_space_build_prepare_activation`. The routine captures a fresh
+144-byte `BSP_TRANSITION_STATE` in its aligned local stack frame and runs the
+generation-sealed descriptor/range/cache/registry/allocator audit immediately
+before `paging_space_seal_for_activation`. Capture and verifier failures clear
+READY and are recorded in the activation report. The existing boot-mapping
+rewalk, allocator/installer checks, and paging-space seal remain in place.
+
+The activation-readiness routine remains opt-in: kernel startup does not call
+it, and the ordinary QEMU boot does not execute the new candidate-root gate.
+This CI run proves assembly/link and source/ABI behavior, not execution of
+`address_space_build_prepare_activation` against a live candidate root. No
+CR3 write, page-table mutation, TLB invalidation, or candidate-root activation
+has occurred. Physical hardware, AP-local descriptor/exception state, and a
+future flushing CR3 activation backend remain unqualified.
+
+
+## Previous validation snapshot — M157 double-fault delivery (December 11, 2026)
 
 The current validated development line is
 `work/m157-qemu-double-fault-delivery-test`. GitHub Actions run
