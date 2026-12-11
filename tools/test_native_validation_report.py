@@ -115,7 +115,7 @@ class NativeValidationReportTests(unittest.TestCase):
             build = Path(temporary) / "build"
             build.mkdir()
             (build / "nmi-test.serial.log").write_text(
-                "\\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER, NMI_DELIVERY_MARKER, FATAL_MARKERS[0])) + "\\n",
+                "\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER, NMI_DELIVERY_MARKER, FATAL_MARKERS[0])) + "\n",
                 encoding="utf-8",
             )
             passed = report_module.collect_report(
