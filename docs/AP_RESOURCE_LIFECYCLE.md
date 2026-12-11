@@ -1,19 +1,24 @@
-# AP resource lifecycle coordinator — Milestone 89
+# AP resource lifecycle coordinator and concrete dispatcher — Milestone 90
 
 ## Scope
 
-Milestone 89 adds a durable coordinator for the lifetime of one AP's stack,
-CPU-local pages, guard reservation, and inactive address-space root. It does
-not enable AP startup or activate the target CR3. The coordinator is a small
-state machine; a caller-supplied callback adapts each phase to the existing
-resource, mapping, initialization, root-set, unmap, and allocator APIs.
+Milestone 89 introduced a durable coordinator for the lifetime of one AP's
+stack, CPU-local pages, guard reservation, and inactive address-space root.
+Milestone 90 adds the concrete `ap_trampoline_resources_lifecycle_dispatch`
+adapter that connects the journal to the existing allocation, mapping and
+recovery, bind, initialization, root retirement, page unmap, bounded root
+teardown, and allocator-release routines. Neither milestone enables AP
+startup or activates the target CR3.
 
-The callback adapter is intentionally explicit rather than an implicit global
-singleton. Its opaque `cookie` points to a caller-owned operation bundle with
-the mapping adapter context, validation context, initialization context,
-unmap context, root-retirement/finalization contexts, allocator metadata, and
-any authoritative AP launch-state record. The bundle must remain valid and
-stable for the complete lifecycle.
+The dispatcher uses an explicit 112-byte
+`AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER` bundle rather than an implicit
+global singleton. The lifecycle context's `cookie` must point to this exact
+bundle and `step_callback` must name the concrete dispatcher. The bundle holds
+the stable resource, request, mapping, address-space, validation, mapping
+adapter, initializer, unmap, root-set, and 72-byte teardown-context pointers,
+plus the caller-supplied authoritative AP launch-state validation callback and
+cookie. All objects must remain resident and unchanged in identity for the
+complete lifecycle.
 
 ## Creation sequence
 
@@ -36,12 +41,20 @@ pairwise non-overlap among the journal, resource record, request, mapping
 journal, and paging-space record.
 
 `MAP` may be retried while the mapping transaction is EMPTY, PREPARED, mapping,
-recovery, committed-but-unledgered, partially ledgered, or already fully
-LEDGERED. The callback must choose the corresponding existing map/recovery
-API. A `ROLLBACK_REQUIRED` journal is not a resumable creation phase: mapping
-rollback must be reconciled separately before the coordinator can continue.
-The coordinator will not advance to BIND until the mapping transaction is
-fully LEDGERED. A partial map must never be treated as success.
+recovery, committed-but-unledgered, partially ledgered, rollback-required, or
+already fully LEDGERED. The callback chooses the corresponding existing
+map/recovery API. A `ROLLBACK_REQUIRED` journal is admitted only when its
+pending tuple is empty, mapped and ledgered counters agree for both extents,
+and a nonzero rollback error records the prior failure. The dispatcher invokes
+`ap_trampoline_resources_map_rollback_recover`; it removes only transaction-
+owned ledgered pages in reverse order and releases the guard only after all
+stack pages are absent. Successful rollback clears the error and returns the
+journal to PREPARED, after which the coordinator returns RETRY and can safely
+restart mapping on a later step. A guard-release-only rollback failure with no
+remaining mapped rows is also admitted only when its recorded error is the
+specific guard error. The coordinator will not advance to BIND until the
+mapping transaction is fully LEDGERED. A partial map must never be treated as
+success.
 
 ## Teardown sequence
 
@@ -117,27 +130,55 @@ not assumed to be idempotent: the adapter must inspect the complete owner and
 free-range ledgers before deciding between ALREADY and a new release call.
 
 The `AP_QUIESCED` flag is rechecked on every teardown step, but it is not a
-hardware observation. The callback must keep revalidating the authoritative
-launch state, and the root-set retirement/finalization routines remain the
-independent page-table and SMP reclamation gates.
+hardware observation. The built-in dispatcher calls the adapter's
+`launch_state_validate` function on every teardown operation with the target
+APIC ID, launch generation, root physical address, and caller cookie. The
+callback must return exactly one only when the AP is authoritatively proven
+never to have used this root. The root-set retirement/finalization routines
+remain independent page-table and SMP-reclamation gates. This is not a live-AP
+hot-remove implementation.
 
-## ABI and integration boundary
+## ABI, dispatcher, and integration boundary
 
-The lifecycle journal is 128 bytes and the callback context is 24 bytes. The
-96-byte resource record, 128-byte AP request/validation structures, 136-byte
-mapping transaction, 40-byte mapping adapter, and 56-/64-byte guard request/
-registry row are unchanged. The new `AP_TRAMPOLINE_RESOURCE_STATE_RELEASED`
-value is additive.
+The lifecycle journal is 128 bytes and its callback context is 24 bytes. The
+concrete adapter bundle is 112 bytes and points at the existing 72-byte
+`PAGING_SPACE_TEARDOWN_CONTEXT`, which in turn owns the page-unmap and
+root-finalizer contexts. The 96-byte resource record, 128-byte AP
+request/validation structures, 136-byte mapping transaction, 40-byte mapping
+adapter, and 56-/64-byte guard request/registry row remain unchanged. The new
+`AP_TRAMPOLINE_RESOURCE_STATE_RELEASED` value is additive.
 
-This milestone supplies the runtime coordinator and its operation contract,
-not a default concrete callback dispatcher. A caller still has to supply the
-cookie bundle and callback that invoke each low-level API with its specific
-contexts and lock requirements. Allocation, mapping recovery, binding,
-initialization, guard handling, unmapping, root retirement/finalization, and
-physical release remain individually callable APIs.
+`ap_trampoline_resources_lifecycle_dispatch` is the built-in implementation
+for the lifecycle callback ABI. It validates the exact callback cookie and
+function address, all referenced object identities, adapter/control-block
+disjointness, launch and APIC generation identity, BSP topology snapshot,
+map transaction state, and nested teardown/finalizer context binding. It
+routes EMPTY/PREPARED, mapping recovery, ledger recovery, and rollback-required
+journal states to the matching existing APIs. A journal already marked
+LEDGERED is accepted only after every AP stack and CPU-local page is
+independently proven by both an exact one-page mapping-ledger row and the
+external `verify_page` callback.
 
-The coordinator is not called by startup. AP startup, INIT/SIPI delivery,
-CR3 activation, TLB invalidation, AP-side execution, and multicore operation
-remain disabled. Native NASM assembly/link, QEMU/OVMF boot, and hardware
-validation are required before runtime claims can extend beyond host reference
-and source-contract validation.
+During teardown the dispatcher revalidates the caller-supplied AP launch
+proof, confirms exact PTE/ledger agreement before each unmap, runs the bounded
+root teardown controller, verifies the target root is DESTROYED and absent
+from the root inventory, and only then releases CPU-local pages followed by
+stack pages. It reconciles release retries by inspecting the full owner and
+free ledgers; a partial or conflicting allocator state is fatal. The
+caller-supplied `launch_state_validate` remains a trust boundary: this code
+cannot independently infer whether an AP executed on a root.
+
+The dispatcher can drain ledger-backed 4-KiB mappings. It does not split huge
+mappings or remove untracked residual leaves; those make root finalization
+fail closed and prevent AP physical-page reclamation. Caller-owned root-set,
+space, teardown, allocator, request, journal, and callback metadata must stay
+resident until completion. A FAILED lifecycle intentionally retains any pages
+whose safe release has not been proven.
+
+This is a source implementation with reference and source-contract tests, not
+an executed NASM runtime. `make check-audit`, `check-boot`,
+`check-build-transaction`, `check-firmware`, and `check-memory` passed
+independently for Milestone 90. Native NASM assembly/link, QEMU/OVMF boot, and
+hardware validation are still required. The dispatcher is not called by
+startup; AP startup, INIT/SIPI delivery, CR3 activation, TLB invalidation,
+AP-side execution, and multicore operation remain disabled.

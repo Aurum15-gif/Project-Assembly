@@ -76,6 +76,30 @@ def _owner_check(allocator: Allocator, base: int, pages: int,
     return ERR_NONE
 
 
+def free_contains(allocator: Allocator, base: int, pages: int) -> bool:
+    """Return true only for a complete coalesced free extent with no owner."""
+    if (not _consistent(allocator) or base < 0 or base % PAGE_SIZE
+            or pages <= 0 or pages > (U64_MAX >> 12)):
+        return False
+    end = base + pages * PAGE_SIZE
+    if end > U64_MAX:
+        return False
+    containing = [
+        (free_base, free_pages)
+        for free_base, free_pages in allocator.free
+        if base < free_base + free_pages * PAGE_SIZE and free_base < end
+    ]
+    if len(containing) != 1:
+        return False
+    free_base, free_pages = containing[0]
+    if base < free_base or end > free_base + free_pages * PAGE_SIZE:
+        return False
+    return not any(
+        base < owner.base + owner.pages * PAGE_SIZE and owner.base < end
+        for owner in allocator.owners
+    )
+
+
 def register_verified(registry: AccessRegistry, allocator: Allocator,
                       virtual_base: int, physical_base: int, pages: int,
                       owner_id: int, *, verified: bool = True) -> bool:
@@ -215,6 +239,14 @@ def main() -> None:
     plan = Plan(True, [(0x300000, 16 * PAGE_SIZE)], 16 * PAGE_SIZE, 16)
     allocator = init_allocator(plan)
     assert allocator is not None
+    # A release callback can classify only a wholly free, coalesced range as
+    # ALREADY. Owned, partially free, malformed and out-of-range requests fail.
+    assert free_contains(allocator, 0x300000, 2)
+    assert claim(allocator, 0x300000, 8, 77)
+    assert not free_contains(allocator, 0x300000, 1)
+    assert not free_contains(allocator, 0x307000, 2)
+    assert release(allocator, 0x300000, 8, 77)
+    assert free_contains(allocator, 0x300000, 8)
     assert claim(allocator, 0x300000, 8, 77)
     registry = init_access(allocator, capacity=4)
     assert registry is not None

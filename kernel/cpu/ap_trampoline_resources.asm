@@ -18,13 +18,19 @@ DEFAULT REL
 %include "include/page_access.inc"
 %include "include/paging.inc"
 %include "include/paging_guard.inc"
+%include "include/paging_alias_guard.inc"
+%include "include/paging_root_set.inc"
 %include "include/paging_smp.inc"
+%include "include/paging_teardown.inc"
 
 EXTERN paging_global_lock_is_owned
+EXTERN paging_global_lock_try_acquire
+EXTERN paging_global_lock_release
 EXTERN paging_smp_reclamation_allowed
 EXTERN page_allocator_claim
 EXTERN page_allocator_release
 EXTERN page_access_owner_contains
+EXTERN page_access_free_contains
 EXTERN ap_trampoline_validate_root
 EXTERN ap_trampoline_validate_canonical
 EXTERN paging_space_validate_pair
@@ -34,6 +40,9 @@ EXTERN paging_space_validate_ledger
 EXTERN paging_space_ranges_disjoint
 EXTERN paging_space_register_verified
 EXTERN paging_space_unmap_page
+EXTERN paging_root_set_retire_inactive
+EXTERN paging_root_set_finalize_retired
+EXTERN paging_space_teardown_step
 EXTERN paging_capture_context
 EXTERN paging_walk_virtual
 EXTERN cache_policy_range_is_wb
@@ -50,6 +59,7 @@ GLOBAL ap_trampoline_resources_initialize
 GLOBAL ap_trampoline_resources_lifecycle_begin
 GLOBAL ap_trampoline_resources_lifecycle_begin_teardown
 GLOBAL ap_trampoline_resources_lifecycle_step
+GLOBAL ap_trampoline_resources_lifecycle_dispatch
 
 %define AP_TRAMPOLINE_MAP_MODE_INITIAL          0
 %define AP_TRAMPOLINE_MAP_MODE_MAPPING_RECOVERY 1
@@ -3941,6 +3951,8 @@ ap_trampoline_resources_lifecycle_step:
 .life_step_check_map_journal:
     cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_EMPTY
     je .life_step_check_empty_map_journal
+    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_ROLLBACK_REQUIRED
+    je .life_step_check_rollback_map_journal
     cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_LEDGERED
     ja .life_step_state
     cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.flags], AP_TRAMPOLINE_MAP_TXN_FLAG_VALID
@@ -3974,12 +3986,61 @@ ap_trampoline_resources_lifecycle_step:
     ja .life_step_state
     cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind], AP_TRAMPOLINE_MAP_TXN_PENDING_CPU_LOCAL
     ja .life_step_state
+.life_step_check_rollback_map_journal:
+    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.flags], AP_TRAMPOLINE_MAP_TXN_FLAG_VALID
+    jne .life_step_state
+    cmp rax, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.generation]
+    jne .life_step_state
+    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.resource_record], r12
+    jne .life_step_state
+    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.space_info], r15
+    jne .life_step_state
+    mov rdx, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_page_count]
+    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_page_count], rdx
+    jne .life_step_state
+    mov rdx, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_page_count]
+    cmp [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_page_count], rdx
+    jne .life_step_state
+    mov rax, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count]
+    cmp rax, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_page_count]
+    ja .life_step_state
+    cmp rax, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count]
+    jne .life_step_state
+    mov rax, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count]
+    cmp rax, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_page_count]
+    ja .life_step_state
+    cmp rax, [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_ledgered_count]
+    jne .life_step_state
+    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind], AP_TRAMPOLINE_MAP_TXN_PENDING_NONE
+    jne .life_step_state
+    cmp qword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address], 0
+    jne .life_step_state
+    cmp qword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address], 0
+    jne .life_step_state
+    cmp qword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.rollback_error], 0
+    je .life_step_state
+    cmp dword [r14 + AP_TRAMPOLINE_MAP_TRANSACTION.reserved], 0
+    jne .life_step_state
 .life_step_map_journal_valid:
+    mov eax, [rsp + 72]
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_STATE_RELEASE_CPU_LOCAL
+    jae .life_step_expect_destroyed_space
     cmp qword [r15 + PAGING_SPACE_INFO.root_physical], 0
     je .life_step_state
     mov rdx, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.root_physical]
     cmp [r15 + PAGING_SPACE_INFO.root_physical], rdx
     jne .life_step_state
+    jmp .life_step_space_identity_valid
+.life_step_expect_destroyed_space:
+    cmp dword [r15 + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_DESTROYED
+    jne .life_step_state
+    cmp qword [r15 + PAGING_SPACE_INFO.root_physical], 0
+    jne .life_step_state
+    cmp dword [r15 + PAGING_SPACE_INFO.mapping_count], 0
+    jne .life_step_state
+    cmp dword [r15 + PAGING_SPACE_INFO.table_page_release_failures], 0
+    jne .life_step_state
+.life_step_space_identity_valid:
     mov eax, [r12 + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
     cmp [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.apic_id], eax
     jne .life_step_state
@@ -4126,11 +4187,25 @@ ap_trampoline_resources_lifecycle_step:
     jne .life_step_callback_fatal
     cmp rax, [r13 + AP_TRAMPOLINE_REQUEST.launch_generation]
     jne .life_step_callback_fatal
+    mov eax, [rsp + 72]
+    cmp eax, AP_TRAMPOLINE_LIFECYCLE_STATE_FINALIZE_ROOT
+    jae .life_step_post_destroyed_space
     cmp qword [r15 + PAGING_SPACE_INFO.root_physical], 0
     je .life_step_callback_fatal
     mov rdx, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.root_physical]
     cmp [r15 + PAGING_SPACE_INFO.root_physical], rdx
     jne .life_step_callback_fatal
+    jmp .life_step_post_space_identity_valid
+.life_step_post_destroyed_space:
+    cmp dword [r15 + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_DESTROYED
+    jne .life_step_callback_fatal
+    cmp qword [r15 + PAGING_SPACE_INFO.root_physical], 0
+    jne .life_step_callback_fatal
+    cmp dword [r15 + PAGING_SPACE_INFO.mapping_count], 0
+    jne .life_step_callback_fatal
+    cmp dword [r15 + PAGING_SPACE_INFO.table_page_release_failures], 0
+    jne .life_step_callback_fatal
+.life_step_post_space_identity_valid:
 
     mov eax, [rsp + 4]
     cmp eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_DONE
@@ -4291,9 +4366,13 @@ ap_trampoline_resources_lifecycle_step:
 .life_step_check_finalize:
     cmp dword [rsp + 72], AP_TRAMPOLINE_LIFECYCLE_STATE_FINALIZE_ROOT
     jne .life_step_advance
-    test dword [r15 + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_DESTROYED
-    jz .life_step_callback_fatal
+    cmp dword [r15 + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_DESTROYED
+    jne .life_step_callback_fatal
+    cmp qword [r15 + PAGING_SPACE_INFO.root_physical], 0
+    jne .life_step_callback_fatal
     cmp dword [r15 + PAGING_SPACE_INFO.mapping_count], 0
+    jne .life_step_callback_fatal
+    cmp dword [r15 + PAGING_SPACE_INFO.table_page_release_failures], 0
     jne .life_step_callback_fatal
 
 .life_step_advance:
@@ -4445,3 +4524,1256 @@ ap_trampoline_resources_lifecycle_step:
     ret
 
 %undef LIFE_REQUIRE_DISJOINT
+
+%macro LIFE_DISPATCH_REQUIRE_DISJOINT 5
+    mov rdi, %1
+    mov esi, %2
+    mov rdx, %3
+    mov ecx, %4
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz %5
+%endmacro
+
+; Concrete, retry-safe dispatcher for AP_TRAMPOLINE_RESOURCE_LIFECYCLE.
+; This routine is the only supported adapter for the built-in lifecycle path.
+; It deliberately returns RETRY/UNCERTAIN rather than guessing when any
+; low-level postcondition cannot be independently established.
+;
+; RDI=journal, RSI=lifecycle context, EDX=phase, RCX=page index, R8=adapter.
+; EAX=AP_TRAMPOLINE_LIFECYCLE_CALLBACK_*, EDX=diagnostic status.
+ap_trampoline_resources_lifecycle_dispatch:
+    test rdi, rdi
+    jz .life_dispatch_invalid_nostack
+    test rsi, rsi
+    jz .life_dispatch_invalid_nostack
+    test r8, r8
+    jz .life_dispatch_invalid_nostack
+    test rdi, 15
+    jnz .life_dispatch_invalid_nostack
+    test rsi, 7
+    jnz .life_dispatch_invalid_nostack
+    test r8, 15
+    jnz .life_dispatch_invalid_nostack
+
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 88                    ; aligned; includes PAGE_WALK result scratch
+    cld
+    mov rbx, rdi                   ; lifecycle journal
+    mov rbp, rsi                   ; lifecycle callback context
+    mov r12, r8                    ; concrete adapter
+    mov r13d, edx                  ; durable phase
+    mov r14, rcx                   ; page index
+    mov qword [rsp + 16], 0        ; diagnostic status
+    mov qword [rsp + 24], 0        ; lock ownership flag
+
+    ; The adapter must be exactly the cookie of this callback context.
+    cmp [rbp + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT.cookie], r12
+    jne .life_dispatch_invalid
+    lea rax, [rel ap_trampoline_resources_lifecycle_dispatch]
+    cmp [rbp + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT.step_callback], rax
+    jne .life_dispatch_invalid
+    cmp dword [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.flags], AP_TRAMPOLINE_LIFECYCLE_ADAPTER_VALID
+    jne .life_dispatch_invalid
+    cmp dword [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.reserved], 0
+    jne .life_dispatch_invalid
+    cmp dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.state], r13d
+    jne .life_dispatch_state
+    cmp dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.pending_operation], r13d
+    jne .life_dispatch_state
+    cmp dword [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.reserved], 0
+    jne .life_dispatch_invalid
+
+    ; Complete concrete bundle and cross-object identity checks. The low-level
+    ; routines perform their own detailed interval/ledger checks before writes.
+    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
+    test rax, rax
+    jz .life_dispatch_invalid
+    test rax, 15
+    jnz .life_dispatch_invalid
+    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.resource_record]
+    jne .life_dispatch_invalid
+    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.request]
+    test rax, rax
+    jz .life_dispatch_invalid
+    test rax, 15
+    jnz .life_dispatch_invalid
+    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.request]
+    jne .life_dispatch_invalid
+    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
+    test rax, rax
+    jz .life_dispatch_invalid
+    test rax, 15
+    jnz .life_dispatch_invalid
+    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.map_transaction]
+    jne .life_dispatch_invalid
+    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
+    test rax, rax
+    jz .life_dispatch_invalid
+    test rax, 7
+    jnz .life_dispatch_invalid
+    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.space_info]
+    jne .life_dispatch_invalid
+    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
+    test rax, rax
+    jz .life_dispatch_invalid
+    test rax, 7
+    jnz .life_dispatch_invalid
+    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.validate_context]
+    test rax, rax
+    jz .life_dispatch_invalid
+    test rax, 7
+    jnz .life_dispatch_invalid
+    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_adapter_context]
+    test rax, rax
+    jz .life_dispatch_invalid
+    test rax, 7
+    jnz .life_dispatch_invalid
+    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.initialize_context]
+    test rax, rax
+    jz .life_dispatch_invalid
+    test rax, 15
+    jnz .life_dispatch_invalid
+    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.unmap_context]
+    test rax, rax
+    jz .life_dispatch_invalid
+    test rax, 7
+    jnz .life_dispatch_invalid
+    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.root_set]
+    test rax, rax
+    jz .life_dispatch_invalid
+    test rax, 7
+    jnz .life_dispatch_invalid
+    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.teardown_context]
+    test rax, rax
+    jz .life_dispatch_invalid
+    test rax, 7
+    jnz .life_dispatch_invalid
+    cmp qword [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.launch_state_validate], 0
+    je .life_dispatch_invalid
+
+    ; The stable adapter bundle must not overlap the journal, callback context,
+    ; or any operation-specific control object that it points to.
+    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, rbx, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_size, .life_dispatch_invalid
+    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, rbp, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT_size, .life_dispatch_invalid
+    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record], AP_TRAMPOLINE_RESOURCE_RECORD_size, .life_dispatch_invalid
+    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.request], AP_TRAMPOLINE_REQUEST_size, .life_dispatch_invalid
+    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction], AP_TRAMPOLINE_MAP_TRANSACTION_size, .life_dispatch_invalid
+    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info], PAGING_SPACE_INFO_size, .life_dispatch_invalid
+    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context], PAGING_SPACE_CONTEXT_size, .life_dispatch_invalid
+    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.validate_context], AP_TRAMPOLINE_VALIDATE_CONTEXT_size, .life_dispatch_invalid
+    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_adapter_context], AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT_size, .life_dispatch_invalid
+    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.initialize_context], AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, .life_dispatch_invalid
+    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.unmap_context], PAGING_SPACE_UNMAP_CONTEXT_size, .life_dispatch_invalid
+    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.root_set], PAGING_ROOT_SET_INFO_size, .life_dispatch_invalid
+    LIFE_DISPATCH_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.teardown_context], PAGING_SPACE_TEARDOWN_CONTEXT_size, .life_dispatch_invalid
+
+    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.launch_generation]
+    test rax, rax
+    jz .life_dispatch_invalid
+    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
+    cmp rax, [rdx + AP_TRAMPOLINE_RESOURCE_RECORD.launch_generation]
+    jne .life_dispatch_invalid
+    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.request]
+    cmp rax, [rdx + AP_TRAMPOLINE_REQUEST.launch_generation]
+    jne .life_dispatch_invalid
+    mov rdx, [rdx + AP_TRAMPOLINE_REQUEST.apic_info]
+    test rdx, rdx
+    jz .life_dispatch_invalid
+    test rdx, 7
+    jnz .life_dispatch_invalid
+    mov eax, [rdx + APIC_INFO.flags]
+    test eax, ~APIC_INFO_FLAG_MASK
+    jnz .life_dispatch_invalid
+    and eax, (APIC_INFO_FLAG_VALID | APIC_INFO_FLAG_ENABLED | APIC_INFO_FLAG_BSP | APIC_INFO_FLAG_TOPOLOGY_COMPLETE)
+    cmp eax, (APIC_INFO_FLAG_VALID | APIC_INFO_FLAG_ENABLED | APIC_INFO_FLAG_BSP | APIC_INFO_FLAG_TOPOLOGY_COMPLETE)
+    jne .life_dispatch_invalid
+    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.request]
+    mov rdx, [rdx + AP_TRAMPOLINE_REQUEST.apic_info]
+    mov eax, [rdx + APIC_INFO.bsp_apic_id]
+    cmp eax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.apic_id]
+    je .life_dispatch_invalid         ; the target AP must differ from the BSP ID
+    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
+    mov eax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.apic_id]
+    cmp eax, [rdx + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
+    jne .life_dispatch_invalid
+    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
+    cmp rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_adapter_context] ; pointer identity must not alias
+    je .life_dispatch_invalid
+    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_adapter_context]
+    cmp dword [rdx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.flags], AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT_VALID
+    jne .life_dispatch_invalid
+    cmp dword [rdx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.reserved], 0
+    jne .life_dispatch_invalid
+    cmp qword [rdx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.map_page], 0
+    je .life_dispatch_invalid
+    cmp qword [rdx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.verify_page], 0
+    je .life_dispatch_invalid
+    mov rax, [rdx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.unmap_context]
+    cmp rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.unmap_context]
+    jne .life_dispatch_invalid
+
+    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.unmap_context]
+    cmp dword [rdx + PAGING_SPACE_UNMAP_CONTEXT.flags], PAGING_SPACE_UNMAP_CONTEXT_VALID
+    jne .life_dispatch_invalid
+    cmp dword [rdx + PAGING_SPACE_UNMAP_CONTEXT.reserved], 0
+    jne .life_dispatch_invalid
+    mov rax, [rdx + PAGING_SPACE_UNMAP_CONTEXT.space_context]
+    cmp rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
+    jne .life_dispatch_invalid
+
+    ; The bounded teardown controller must bind these exact child contexts.
+    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.teardown_context]
+    cmp dword [rdx + PAGING_SPACE_TEARDOWN_CONTEXT.flags], PAGING_SPACE_TEARDOWN_CONTEXT_VALID
+    jne .life_dispatch_invalid
+    cmp dword [rdx + PAGING_SPACE_TEARDOWN_CONTEXT.reserved], 0
+    jne .life_dispatch_invalid
+    mov eax, [rdx + PAGING_SPACE_TEARDOWN_CONTEXT.page_budget]
+    test eax, eax
+    jz .life_dispatch_invalid
+    cmp eax, PAGING_SPACE_TEARDOWN_MAX_PAGES_PER_STEP
+    ja .life_dispatch_invalid
+    cmp qword [rdx + PAGING_SPACE_TEARDOWN_CONTEXT.space_info], 0
+    je .life_dispatch_invalid
+    mov rax, [rdx + PAGING_SPACE_TEARDOWN_CONTEXT.space_info]
+    cmp rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
+    jne .life_dispatch_invalid
+    mov rax, [rdx + PAGING_SPACE_TEARDOWN_CONTEXT.space_context]
+    cmp rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
+    jne .life_dispatch_invalid
+    mov rax, [rdx + PAGING_SPACE_TEARDOWN_CONTEXT.unmap_context]
+    cmp rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.unmap_context]
+    jne .life_dispatch_invalid
+    mov eax, [rdx + PAGING_SPACE_TEARDOWN_CONTEXT.state]
+    cmp eax, PAGING_TEARDOWN_STATE_COMPLETE
+    ja .life_dispatch_invalid
+    mov rdx, [rdx + PAGING_SPACE_TEARDOWN_CONTEXT.finalize_context]
+    test rdx, rdx
+    jz .life_dispatch_invalid
+    test rdx, 7
+    jnz .life_dispatch_invalid
+    cmp dword [rdx + PAGING_ROOT_SET_FINALIZE_CONTEXT.flags], PAGING_ROOT_SET_FINALIZE_CONTEXT_VALID
+    jne .life_dispatch_invalid
+    cmp dword [rdx + PAGING_ROOT_SET_FINALIZE_CONTEXT.reserved], 0
+    jne .life_dispatch_invalid
+    mov rax, [rdx + PAGING_ROOT_SET_FINALIZE_CONTEXT.root_set]
+    cmp rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.root_set]
+    jne .life_dispatch_invalid
+    mov rax, [rdx + PAGING_ROOT_SET_FINALIZE_CONTEXT.space_info]
+    cmp rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
+    jne .life_dispatch_invalid
+    mov rax, [rdx + PAGING_ROOT_SET_FINALIZE_CONTEXT.space_context]
+    cmp rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
+    jne .life_dispatch_invalid
+    mov rax, [rdx + PAGING_ROOT_SET_FINALIZE_CONTEXT.root_physical]
+    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.root_physical]
+    jne .life_dispatch_invalid
+    cmp qword [rdx + PAGING_ROOT_SET_FINALIZE_CONTEXT.release_root_page], 0
+    je .life_dispatch_invalid
+
+    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.initialize_context]
+    cmp dword [rdx + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.flags], AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_VALID
+    jne .life_dispatch_invalid
+    cmp dword [rdx + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.reserved], 0
+    jne .life_dispatch_invalid
+
+    ; All callbacks and the paging backends are BSP/IF=0 interfaces.
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .life_dispatch_retry
+
+    cmp r13d, AP_TRAMPOLINE_LIFECYCLE_STATE_ALLOCATE
+    je .life_dispatch_allocate
+    cmp r13d, AP_TRAMPOLINE_LIFECYCLE_STATE_MAP
+    je .life_dispatch_map
+    cmp r13d, AP_TRAMPOLINE_LIFECYCLE_STATE_BIND
+    je .life_dispatch_bind
+    cmp r13d, AP_TRAMPOLINE_LIFECYCLE_STATE_INITIALIZE
+    je .life_dispatch_initialize
+    cmp r13d, AP_TRAMPOLINE_LIFECYCLE_STATE_RETIRE_ROOT
+    je .life_dispatch_retire
+    cmp r13d, AP_TRAMPOLINE_LIFECYCLE_STATE_UNMAP_CPU_LOCAL
+    je .life_dispatch_unmap_local
+    cmp r13d, AP_TRAMPOLINE_LIFECYCLE_STATE_UNMAP_STACK
+    je .life_dispatch_unmap_stack
+    cmp r13d, AP_TRAMPOLINE_LIFECYCLE_STATE_FINALIZE_ROOT
+    je .life_dispatch_finalize
+    cmp r13d, AP_TRAMPOLINE_LIFECYCLE_STATE_RELEASE_CPU_LOCAL
+    je .life_dispatch_release_local
+    cmp r13d, AP_TRAMPOLINE_LIFECYCLE_STATE_RELEASE_STACK
+    je .life_dispatch_release_stack
+    jmp .life_dispatch_state
+
+; ALLOCATE is serialized with the shared page-table mutation lock. A READY
+; record is ALREADY only when both complete physical extents still have the
+; exact AP owner identity.
+.life_dispatch_allocate:
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
+    cmp dword [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_EMPTY
+    je .life_dispatch_allocate_new
+    cmp dword [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_READY
+    jne .life_dispatch_fatal
+    mov eax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.apic_id]
+    cmp [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id], eax
+    jne .life_dispatch_fatal
+    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.launch_generation]
+    cmp [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.launch_generation], rax
+    jne .life_dispatch_fatal
+    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_page_count]
+    cmp [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count], rax
+    jne .life_dispatch_fatal
+    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_page_count]
+    cmp [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count], rax
+    jne .life_dispatch_fatal
+    call .life_dispatch_acquire
+    test eax, eax
+    jz .life_dispatch_retry
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
+    mov rsi, [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    mov rax, [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count]
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rax, rsi
+    jc .life_dispatch_alloc_owner_fail_locked
+    mov rdx, rax
+    mov rdi, [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]
+    mov ecx, PAGE_OWNER_AP_STACK
+    call page_access_owner_contains
+    test eax, eax
+    jnz .life_dispatch_alloc_owner_fail_locked
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
+    mov rsi, [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    mov rax, [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rax, rsi
+    jc .life_dispatch_alloc_owner_fail_locked
+    mov rdx, rax
+    mov rdi, [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]
+    mov ecx, PAGE_OWNER_AP_CPU_LOCAL
+    call page_access_owner_contains
+    test eax, eax
+    jnz .life_dispatch_alloc_owner_fail_locked
+    call .life_dispatch_release_lock
+    jmp .life_dispatch_already
+.life_dispatch_allocate_new:
+    call .life_dispatch_acquire
+    test eax, eax
+    jz .life_dispatch_retry
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
+    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.request]
+    call ap_trampoline_resources_allocate
+    mov [rsp + 16], rax
+    call .life_dispatch_release_lock
+    cmp dword [rsp + 16], AP_TRAMPOLINE_RESOURCE_STATUS_OK
+    je .life_dispatch_done
+    cmp dword [rsp + 16], AP_TRAMPOLINE_RESOURCE_STATUS_NO_SPACE
+    je .life_dispatch_retry
+    cmp dword [rsp + 16], AP_TRAMPOLINE_RESOURCE_STATUS_LOCK
+    je .life_dispatch_retry
+    jmp .life_dispatch_fatal_saved
+.life_dispatch_alloc_owner_fail_locked:
+    call .life_dispatch_release_lock
+    jmp .life_dispatch_fatal
+
+; MAP routes the durable map-journal state to its only legal recovery entry.
+; LEDGERED is ALREADY only after every PTE is independently verified PRESENT.
+.life_dispatch_map:
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
+    mov eax, [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.state]
+    cmp eax, AP_TRAMPOLINE_MAP_TXN_STATE_LEDGERED
+    je .life_dispatch_map_verify
+    mov r10d, AP_TRAMPOLINE_MAP_MODE_INITIAL
+    cmp eax, AP_TRAMPOLINE_MAP_TXN_STATE_EMPTY
+    je .life_dispatch_map_invoke
+    cmp eax, AP_TRAMPOLINE_MAP_TXN_STATE_PREPARED
+    je .life_dispatch_map_invoke
+    mov r10d, AP_TRAMPOLINE_MAP_MODE_MAPPING_RECOVERY
+    cmp eax, AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_RECOVERY
+    je .life_dispatch_map_invoke
+    mov r10d, AP_TRAMPOLINE_MAP_MODE_LEDGER_RECOVERY
+    cmp eax, AP_TRAMPOLINE_MAP_TXN_STATE_COMMITTED_UNLEDGERED
+    je .life_dispatch_map_invoke
+    cmp eax, AP_TRAMPOLINE_MAP_TXN_STATE_LEDGER_PARTIAL
+    je .life_dispatch_map_invoke
+    mov r10d, AP_TRAMPOLINE_MAP_MODE_ROLLBACK
+    cmp eax, AP_TRAMPOLINE_MAP_TXN_STATE_ROLLBACK_REQUIRED
+    je .life_dispatch_map_invoke
+    jmp .life_dispatch_fatal
+.life_dispatch_map_invoke:
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
+    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
+    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.request]
+    mov rcx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
+    mov r8, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
+    mov r9, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_adapter_context]
+    cmp r10d, AP_TRAMPOLINE_MAP_MODE_INITIAL
+    je .life_dispatch_map_call_initial
+    cmp r10d, AP_TRAMPOLINE_MAP_MODE_MAPPING_RECOVERY
+    je .life_dispatch_map_call_mapping_recovery
+    cmp r10d, AP_TRAMPOLINE_MAP_MODE_LEDGER_RECOVERY
+    je .life_dispatch_map_call_ledger_recovery
+    call ap_trampoline_resources_map_rollback_recover
+    jmp .life_dispatch_map_result
+.life_dispatch_map_call_initial:
+    call ap_trampoline_resources_map
+    jmp .life_dispatch_map_result
+.life_dispatch_map_call_mapping_recovery:
+    call ap_trampoline_resources_map_recover
+    jmp .life_dispatch_map_result
+.life_dispatch_map_call_ledger_recovery:
+    call ap_trampoline_resources_ledger_recover
+.life_dispatch_map_result:
+    mov [rsp + 16], rax
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
+    cmp dword [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_LEDGERED
+    je .life_dispatch_map_verify
+    cmp dword [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_RECOVERY
+    je .life_dispatch_uncertain
+    cmp dword [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_ROLLBACK_REQUIRED
+    je .life_dispatch_retry_saved
+    cmp dword [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_PREPARED
+    je .life_dispatch_retry_saved
+    cmp dword [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_COMMITTED_UNLEDGERED
+    je .life_dispatch_retry_saved
+    cmp dword [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_LEDGER_PARTIAL
+    je .life_dispatch_retry_saved
+    jmp .life_dispatch_fatal_saved
+.life_dispatch_map_verify:
+    ; Even a replayed LEDGERED transaction must still bind the same target
+    ; PAGING_INFO/root pair before its ledger or page translations are trusted.
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
+    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
+    call paging_space_validate_pair
+    test eax, eax
+    jnz .life_dispatch_fatal
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
+    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
+    call paging_space_validate_ledger
+    test eax, eax
+    jnz .life_dispatch_fatal
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
+    cmp dword [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.flags], AP_TRAMPOLINE_MAP_TXN_FLAG_VALID
+    jne .life_dispatch_fatal
+    cmp qword [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count], 0
+    je .life_dispatch_fatal
+    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_page_count]
+    cmp [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.stack_page_count], rax
+    jne .life_dispatch_fatal
+    cmp [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count], rax
+    jne .life_dispatch_fatal
+    cmp [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count], rax
+    jne .life_dispatch_fatal
+    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_page_count]
+    cmp [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_page_count], rax
+    jne .life_dispatch_fatal
+    cmp [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count], rax
+    jne .life_dispatch_fatal
+    cmp [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_ledgered_count], rax
+    jne .life_dispatch_fatal
+    cmp dword [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind], AP_TRAMPOLINE_MAP_TXN_PENDING_NONE
+    jne .life_dispatch_fatal
+    cmp qword [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address], 0
+    jne .life_dispatch_fatal
+    cmp qword [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address], 0
+    jne .life_dispatch_fatal
+    ; Verify each stack mapping with the adapter's independent exact-page probe.
+    mov qword [rsp + 0], 0
+.life_dispatch_map_verify_stack:
+    mov rax, [rsp + 0]
+    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_page_count]
+    jae .life_dispatch_map_verify_local_begin
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
+    mov rsi, [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.stack_virtual_base]
+    mov rdx, rax
+    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rsi, rdx
+    jc .life_dispatch_fatal
+    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
+    mov rdx, [rdx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    mov rax, [rsp + 0]
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rdx, rax
+    jc .life_dispatch_fatal
+    mov r11, rdx
+    mov rdi, rsi
+    mov rsi, r11
+    mov edx, PAGE_OWNER_AP_STACK
+    call .life_dispatch_verify_ledger_page
+    cmp eax, 1
+    jne .life_dispatch_fatal
+    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
+    mov rdi, [rdx + PAGING_SPACE_CONTEXT.target_paging_info]
+    mov rdx, r11
+    mov ecx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+    mov r8, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_adapter_context]
+    mov r8, [r8 + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.cookie]
+    mov r9, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_adapter_context]
+    call qword [r9 + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.verify_page]
+    cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_PRESENT
+    jne .life_dispatch_fatal
+    inc qword [rsp + 0]
+    jmp .life_dispatch_map_verify_stack
+.life_dispatch_map_verify_local_begin:
+    mov qword [rsp + 0], 0
+.life_dispatch_map_verify_local:
+    mov rax, [rsp + 0]
+    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_page_count]
+    jae .life_dispatch_already
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
+    mov rsi, [rdi + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_virtual_base]
+    mov rdx, rax
+    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rsi, rdx
+    jc .life_dispatch_fatal
+    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
+    mov rdx, [rdx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    mov rax, [rsp + 0]
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rdx, rax
+    jc .life_dispatch_fatal
+    mov r11, rdx
+    mov rdi, rsi
+    mov rsi, r11
+    mov edx, PAGE_OWNER_AP_CPU_LOCAL
+    call .life_dispatch_verify_ledger_page
+    cmp eax, 1
+    jne .life_dispatch_fatal
+    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
+    mov rdi, [rdx + PAGING_SPACE_CONTEXT.target_paging_info]
+    mov rdx, r11
+    mov ecx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+    mov r9, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_adapter_context]
+    mov r8, [r9 + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.cookie]
+    call qword [r9 + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.verify_page]
+    cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_PRESENT
+    jne .life_dispatch_fatal
+    inc qword [rsp + 0]
+    jmp .life_dispatch_map_verify_local
+
+.life_dispatch_bind:
+    call .life_dispatch_acquire
+    test eax, eax
+    jz .life_dispatch_retry
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
+    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.request]
+    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.validate_context]
+    call ap_trampoline_resources_bind
+    mov [rsp + 16], rax
+    call .life_dispatch_release_lock
+    cmp dword [rsp + 16], 1
+    jne .life_dispatch_fatal_saved
+    jmp .life_dispatch_done
+
+.life_dispatch_initialize:
+    call .life_dispatch_acquire
+    test eax, eax
+    jz .life_dispatch_retry
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
+    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.request]
+    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
+    mov rcx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.initialize_context]
+    call ap_trampoline_resources_initialize
+    mov [rsp + 16], rax
+    call .life_dispatch_release_lock
+    cmp dword [rsp + 16], AP_TRAMPOLINE_RESOURCE_STATUS_OK
+    je .life_dispatch_done
+    cmp dword [rsp + 16], AP_TRAMPOLINE_RESOURCE_STATUS_LOCK
+    je .life_dispatch_retry_saved
+    jmp .life_dispatch_fatal_saved
+
+.life_dispatch_retire:
+    call .life_dispatch_launch_proof
+    test eax, eax
+    jz .life_dispatch_fatal
+    ; An already-retiring root is ALREADY only when exactly one descriptor and
+    ; the address-space flags agree on the same inactive root identity.
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
+    test dword [rdi + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_RETIRING
+    jz .life_dispatch_retire_new
+    call .life_dispatch_acquire
+    test eax, eax
+    jz .life_dispatch_retry
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
+    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
+    call paging_space_validate_pair
+    test eax, eax
+    jnz .life_dispatch_retire_check_fail_locked
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
+    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
+    call paging_space_validate_ledger
+    test eax, eax
+    jnz .life_dispatch_retire_check_fail_locked
+    call .life_dispatch_check_retiring
+    mov [rsp + 16], eax
+    call .life_dispatch_release_lock
+    cmp dword [rsp + 16], 1
+    je .life_dispatch_already
+    jmp .life_dispatch_fatal_saved
+.life_dispatch_retire_new:
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.root_set]
+    mov rsi, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.root_physical]
+    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
+    mov rcx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
+    call paging_root_set_retire_inactive
+    test eax, eax
+    jnz .life_dispatch_retire_status
+    call .life_dispatch_acquire
+    test eax, eax
+    jz .life_dispatch_retry
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
+    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
+    call paging_space_validate_pair
+    test eax, eax
+    jnz .life_dispatch_retire_new_check_fail_locked
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
+    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
+    call paging_space_validate_ledger
+    test eax, eax
+    jnz .life_dispatch_retire_new_check_fail_locked
+    call .life_dispatch_check_retiring
+    mov [rsp + 16], eax
+    call .life_dispatch_release_lock
+    cmp dword [rsp + 16], 1
+    je .life_dispatch_done
+    jmp .life_dispatch_fatal_saved
+.life_dispatch_retire_status:
+    cmp eax, PAGING_ROOT_SET_STATUS_LOCKED
+    je .life_dispatch_retry
+    jmp .life_dispatch_fatal
+.life_dispatch_retire_check_fail_locked:
+    mov [rsp + 16], eax
+    call .life_dispatch_release_lock
+    jmp .life_dispatch_fatal_saved
+.life_dispatch_retire_new_check_fail_locked:
+    mov [rsp + 16], eax
+    call .life_dispatch_release_lock
+    jmp .life_dispatch_fatal_saved
+
+.life_dispatch_unmap_local:
+    call .life_dispatch_launch_proof
+    test eax, eax
+    jz .life_dispatch_fatal
+    mov rdi, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.cpu_local_page_count]
+    cmp r14, rdi
+    jae .life_dispatch_fatal
+    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
+    mov rsi, [rax + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_virtual_base]
+    mov rdx, r14
+    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rsi, rdx
+    jc .life_dispatch_fatal
+    mov [rsp + 72], rsi
+    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
+    mov rax, [rax + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    mov rdx, r14
+    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rax, rdx
+    jc .life_dispatch_fatal
+    mov [rsp + 64], rax
+    mov r14d, PAGE_OWNER_AP_CPU_LOCAL
+    jmp .life_dispatch_unmap_common
+.life_dispatch_unmap_stack:
+    call .life_dispatch_launch_proof
+    test eax, eax
+    jz .life_dispatch_fatal
+    mov rdi, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.stack_page_count]
+    cmp r14, rdi
+    jae .life_dispatch_fatal
+    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.map_transaction]
+    mov rsi, [rax + AP_TRAMPOLINE_MAP_TRANSACTION.stack_virtual_base]
+    mov rdx, r14
+    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rsi, rdx
+    jc .life_dispatch_fatal
+    mov [rsp + 72], rsi
+    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
+    mov rax, [rax + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    mov rdx, r14
+    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rax, rdx
+    jc .life_dispatch_fatal
+    mov [rsp + 64], rax
+    mov r14d, PAGE_OWNER_AP_STACK
+.life_dispatch_unmap_common:
+    ; Exact state 0=both absent, 1=both present and matching, 2=disagreement.
+    call .life_dispatch_unmap_state
+    cmp eax, 0
+    je .life_dispatch_already
+    cmp eax, 1
+    jne .life_dispatch_fatal
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
+    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.unmap_context]
+    mov rdx, [rsp + 72]
+    mov ecx, r14d
+    call paging_space_unmap_page
+    mov [rsp + 16], rax
+    test eax, eax
+    jz .life_dispatch_unmap_verify_after
+    call .life_dispatch_unmap_state
+    cmp eax, 0
+    je .life_dispatch_unmap_maybe_already
+    cmp eax, 1
+    je .life_dispatch_retry_saved
+    jmp .life_dispatch_fatal_saved
+.life_dispatch_unmap_verify_after:
+    call .life_dispatch_unmap_state
+    cmp eax, 0
+    jne .life_dispatch_fatal
+.life_dispatch_unmap_maybe_already:
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
+    cmp dword [rdi + PAGING_SPACE_INFO.table_page_release_failures], 0
+    jne .life_dispatch_fatal
+    cmp dword [rsp + 16], 0
+    jne .life_dispatch_already
+    jmp .life_dispatch_done
+
+.life_dispatch_finalize:
+    call .life_dispatch_launch_proof
+    test eax, eax
+    jz .life_dispatch_fatal
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
+    test dword [rdi + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_DESTROYED
+    jnz .life_dispatch_finalized_root_absent
+    ; This existing bounded executor drains any remaining ledger-backed 4-KiB
+    ; mappings and invokes the root finalizer only after the ledger is empty.
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.teardown_context]
+    call paging_space_teardown_step
+    mov [rsp + 16], rax
+    cmp eax, PAGING_TEARDOWN_STATUS_COMPLETE
+    je .life_dispatch_finalize_verify
+    cmp eax, PAGING_TEARDOWN_STATUS_IN_PROGRESS
+    je .life_dispatch_retry_saved
+    cmp eax, PAGING_TEARDOWN_STATUS_LOCKED
+    je .life_dispatch_retry_saved
+    cmp eax, PAGING_TEARDOWN_STATUS_UNMAP
+    je .life_dispatch_retry_saved
+    cmp eax, PAGING_TEARDOWN_STATUS_LEAKED
+    je .life_dispatch_retry_saved
+    cmp eax, PAGING_TEARDOWN_STATUS_FINALIZE
+    je .life_dispatch_retry_saved
+    cmp eax, PAGING_TEARDOWN_STATUS_RESIDUAL
+    je .life_dispatch_fatal_saved
+    cmp eax, PAGING_TEARDOWN_STATUS_UNSUPPORTED
+    je .life_dispatch_fatal_saved
+    ; Malformed controller state is a hard barrier. Keep resources owned; do
+    ; not report a false teardown success.
+    jmp .life_dispatch_fatal_saved
+.life_dispatch_finalize_verify:
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
+    cmp dword [rdi + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_DESTROYED
+    jne .life_dispatch_fatal
+    cmp qword [rdi + PAGING_SPACE_INFO.root_physical], 0
+    jne .life_dispatch_fatal
+    cmp dword [rdi + PAGING_SPACE_INFO.mapping_count], 0
+    jne .life_dispatch_fatal
+    cmp dword [rdi + PAGING_SPACE_INFO.table_page_release_failures], 0
+    jne .life_dispatch_fatal
+.life_dispatch_finalized_root_absent:
+    ; Require the exact terminal space state even when this callback is being
+    ; replayed after a lost lifecycle-journal update.
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
+    cmp dword [rdi + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_DESTROYED
+    jne .life_dispatch_fatal
+    cmp qword [rdi + PAGING_SPACE_INFO.root_physical], 0
+    jne .life_dispatch_fatal
+    cmp dword [rdi + PAGING_SPACE_INFO.mapping_count], 0
+    jne .life_dispatch_fatal
+    cmp dword [rdi + PAGING_SPACE_INFO.table_page_release_failures], 0
+    jne .life_dispatch_fatal
+    ; Root-set finalization has already removed the descriptor. Check the
+    ; header shape and ensure the old target root is not still inventoried.
+    mov r15, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.root_set]
+    cmp dword [r15 + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAGS_REQUIRED
+    jne .life_dispatch_fatal
+    mov eax, [r15 + PAGING_ROOT_SET_INFO.count]
+    cmp eax, [r15 + PAGING_ROOT_SET_INFO.capacity]
+    ja .life_dispatch_fatal
+    cmp eax, PAGING_ROOT_SET_MAX_ROOTS
+    ja .life_dispatch_fatal
+    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.root_physical]
+    mov [rsp + 80], rax
+    mov rdi, [r15 + PAGING_ROOT_SET_INFO.roots_pointer]
+    test rdi, rdi
+    jz .life_dispatch_fatal
+    test rdi, 7
+    jnz .life_dispatch_fatal
+    xor ecx, ecx
+.life_dispatch_root_absent_scan:
+    cmp ecx, [r15 + PAGING_ROOT_SET_INFO.count]
+    jae .life_dispatch_already
+    mov eax, ecx
+    imul rax, PAGING_ROOT_DESCRIPTOR_size
+    add rax, rdi
+    mov rdx, [rax + PAGING_ROOT_DESCRIPTOR.paging_info]
+    test rdx, rdx
+    jz .life_dispatch_fatal
+    mov rax, [rdx + PAGING_INFO.root_physical]
+    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.root_physical]
+    je .life_dispatch_fatal
+    inc ecx
+    jmp .life_dispatch_root_absent_scan
+
+.life_dispatch_release_local:
+    call .life_dispatch_launch_proof
+    test eax, eax
+    jz .life_dispatch_fatal
+    jmp .life_dispatch_release_common_local
+.life_dispatch_release_stack:
+    call .life_dispatch_launch_proof
+    test eax, eax
+    jz .life_dispatch_fatal
+    ; Stack release is last: the complete CPU-local extent must already be
+    ; present in the allocator free ledger with no owner overlap.
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
+    mov rdi, [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]
+    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
+    mov rsi, [rsi + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
+    mov rdx, [rdx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
+    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rdx, rsi
+    jc .life_dispatch_fatal
+    call .life_dispatch_acquire
+    test eax, eax
+    jz .life_dispatch_retry
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
+    mov rdi, [rdi + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]
+    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
+    mov rsi, [rsi + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
+    mov rdx, [rdx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
+    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rdx, rsi
+    jc .life_dispatch_release_bad
+    call page_access_free_contains
+    test eax, eax
+    jnz .life_dispatch_release_bad
+    call .life_dispatch_release_lock
+    mov r14d, PAGE_OWNER_AP_STACK
+    jmp .life_dispatch_release_common
+.life_dispatch_release_common_local:
+    mov r14d, PAGE_OWNER_AP_CPU_LOCAL
+.life_dispatch_release_common:
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
+    cmp dword [rdi + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_DESTROYED
+    jne .life_dispatch_fatal
+    cmp dword [rdi + PAGING_SPACE_INFO.mapping_count], 0
+    jne .life_dispatch_fatal
+    cmp dword [rdi + PAGING_SPACE_INFO.table_page_release_failures], 0
+    jne .life_dispatch_fatal
+    call .life_dispatch_acquire
+    test eax, eax
+    jz .life_dispatch_retry
+    ; Revalidate the entire root inventory under its mutation lock for every
+    ; physical release. A previously finalized root must not have been
+    ; reinserted or replaced between FINALIZE_ROOT and either extent release.
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.root_set]
+    call paging_root_set_validate_locked
+    test eax, eax
+    jz .life_dispatch_release_bad
+    mov r15, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.root_set]
+    mov eax, [r15 + PAGING_ROOT_SET_INFO.count]
+    mov rdi, [r15 + PAGING_ROOT_SET_INFO.roots_pointer]
+    xor ecx, ecx
+.life_dispatch_release_root_scan:
+    cmp ecx, eax
+    jae .life_dispatch_release_root_absent
+    mov edx, ecx
+    imul rdx, PAGING_ROOT_DESCRIPTOR_size
+    add rdx, rdi
+    jc .life_dispatch_release_bad
+    mov rdx, [rdx + PAGING_ROOT_DESCRIPTOR.paging_info]
+    test rdx, rdx
+    jz .life_dispatch_release_bad
+    mov rdx, [rdx + PAGING_INFO.root_physical]
+    cmp rdx, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.root_physical]
+    je .life_dispatch_release_bad
+    inc ecx
+    jmp .life_dispatch_release_root_scan
+.life_dispatch_release_root_absent:
+    mov r15, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.resource_record]
+    mov rdi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]
+    mov rsi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    mov rdx, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
+    cmp r14d, PAGE_OWNER_AP_CPU_LOCAL
+    je .life_dispatch_release_compute_end
+    mov rsi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    mov rdx, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count]
+.life_dispatch_release_compute_end:
+    mov rax, rdx
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rax, rsi
+    jc .life_dispatch_release_bad
+    mov [rsp + 72], rax
+    mov rdx, rax
+    mov ecx, r14d
+    call page_access_owner_contains
+    test eax, eax
+    jz .life_dispatch_release_owned
+    mov rdi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]
+    mov rsi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    cmp r14d, PAGE_OWNER_AP_CPU_LOCAL
+    je .life_dispatch_release_free_check
+    mov rsi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+.life_dispatch_release_free_check:
+    mov rdx, [rsp + 72]
+    call page_access_free_contains
+    test eax, eax
+    jz .life_dispatch_release_already_locked
+    jmp .life_dispatch_release_bad
+.life_dispatch_release_owned:
+    mov rdi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]
+    mov rsi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    mov rdx, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
+    cmp r14d, PAGE_OWNER_AP_CPU_LOCAL
+    je .life_dispatch_release_api
+    mov rsi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    mov rdx, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count]
+.life_dispatch_release_api:
+    mov ecx, r14d
+    call page_allocator_release
+    test eax, eax
+    jz .life_dispatch_release_reconcile
+    call .life_dispatch_release_lock
+    jmp .life_dispatch_done
+.life_dispatch_release_reconcile:
+    ; A failed release is retryable only if neither the owned nor free ledger
+    ; currently proves the whole interval. Partial/coalescing disagreement is
+    ; fatal rather than being silently treated as released.
+    mov rdi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]
+    mov rsi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    mov rdx, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
+    cmp r14d, PAGE_OWNER_AP_CPU_LOCAL
+    je .life_dispatch_release_reconcile_end
+    mov rsi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    mov rdx, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count]
+.life_dispatch_release_reconcile_end:
+    mov rax, rdx
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rax, rsi
+    jc .life_dispatch_release_bad
+    mov rdx, rax
+    call page_access_free_contains
+    test eax, eax
+    jz .life_dispatch_release_reconcile_free
+    ; If release did not publish a free range, retry only when the exact owner
+    ; record still owns the complete extent. Partial/disagreeing ledgers fail.
+    mov rdi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]
+    mov rsi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    mov rdx, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
+    cmp r14d, PAGE_OWNER_AP_CPU_LOCAL
+    je .life_dispatch_release_reconcile_owner_end
+    mov rsi, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    mov rdx, [r15 + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count]
+.life_dispatch_release_reconcile_owner_end:
+    mov rax, rdx
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rax, rsi
+    jc .life_dispatch_release_bad
+    mov rdx, rax
+    mov ecx, r14d
+    call page_access_owner_contains
+    mov [rsp + 16], eax
+    call .life_dispatch_release_lock
+    cmp dword [rsp + 16], 0
+    je .life_dispatch_retry
+    jmp .life_dispatch_fatal
+.life_dispatch_release_reconcile_free:
+    call .life_dispatch_release_lock
+    jmp .life_dispatch_already
+.life_dispatch_release_already_locked:
+    call .life_dispatch_release_lock
+    jmp .life_dispatch_already
+.life_dispatch_release_bad:
+    call .life_dispatch_release_lock
+    jmp .life_dispatch_fatal
+
+; Helpers ------------------------------------------------------------------
+; Local helpers are called with IF=0 and the dispatcher frame aligned.
+.life_dispatch_acquire:
+    sub rsp, 8                    ; helper entry is misaligned by the return address
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .life_dispatch_acquire_no
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .life_dispatch_acquire_no
+    mov qword [rsp + 40], 1       ; helper's aligned frame maps to outer [rsp+24]
+    mov eax, 1
+    add rsp, 8
+    ret
+.life_dispatch_acquire_no:
+    xor eax, eax
+    add rsp, 8
+    ret
+.life_dispatch_release_lock:
+    sub rsp, 8
+    cmp qword [rsp + 40], 0       ; helper's aligned frame maps to outer [rsp+24]
+    je .life_dispatch_release_lock_done
+    mov qword [rsp + 40], 0
+    call paging_global_lock_release
+.life_dispatch_release_lock_done:
+    add rsp, 8
+    ret
+.life_dispatch_verify_ledger_page:
+    ; RDI=virtual page, RSI=physical page, EDX=owner. The ledger validator has
+    ; already checked global ordering/overlap; this exact-key scan proves one
+    ; one-page AP-owned ledger row binds the same virtual and physical page.
+    push r15
+    mov r15, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
+    mov r8, [r15 + PAGING_SPACE_INFO.mappings_pointer]
+    mov ecx, [r15 + PAGING_SPACE_INFO.mapping_count]
+    xor r10d, r10d
+.life_dispatch_verify_ledger_scan:
+    test ecx, ecx
+    jz .life_dispatch_verify_ledger_done
+    cmp [r8 + PAGING_SPACE_MAPPING.virtual_base], rdi
+    jne .life_dispatch_verify_ledger_next
+    inc r10d
+    cmp qword [r8 + PAGING_SPACE_MAPPING.page_count], 1
+    jne .life_dispatch_verify_ledger_bad
+    cmp [r8 + PAGING_SPACE_MAPPING.physical_base], rsi
+    jne .life_dispatch_verify_ledger_bad
+    cmp [r8 + PAGING_SPACE_MAPPING.owner_id], edx
+    jne .life_dispatch_verify_ledger_bad
+.life_dispatch_verify_ledger_next:
+    add r8, PAGING_SPACE_MAPPING_size
+    dec ecx
+    jmp .life_dispatch_verify_ledger_scan
+.life_dispatch_verify_ledger_done:
+    cmp r10d, 1
+    jne .life_dispatch_verify_ledger_bad
+    mov eax, 1
+    pop r15
+    ret
+.life_dispatch_verify_ledger_bad:
+    xor eax, eax
+    pop r15
+    ret
+
+.life_dispatch_launch_proof:
+    sub rsp, 8
+    mov edi, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.apic_id]
+    mov rsi, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.launch_generation]
+    mov rdx, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.root_physical]
+    mov rcx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.launch_cookie]
+    call qword [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.launch_state_validate]
+    cmp eax, 1
+    sete al
+    movzx eax, al
+    add rsp, 8
+    ret
+.life_dispatch_check_retiring:
+    ; Called only when PAGING_SPACE_FLAG_RETIRING is already set. This is an
+    ; immutable read-only proof; exactly one descriptor must bind the root PA
+    ; to the same target PAGING_INFO and carry the exact RETIRING flag set.
+    push r15
+    mov r15, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.root_set]
+    cmp dword [r15 + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAGS_REQUIRED
+    jne .life_dispatch_retiring_bad
+    cmp dword [r15 + PAGING_ROOT_SET_INFO.reserved0], 0
+    jne .life_dispatch_retiring_bad
+    cmp qword [r15 + PAGING_ROOT_SET_INFO.reserved1], 0
+    jne .life_dispatch_retiring_bad
+    mov r9d, [r15 + PAGING_ROOT_SET_INFO.count]
+    test r9d, r9d
+    jz .life_dispatch_retiring_bad
+    cmp r9d, [r15 + PAGING_ROOT_SET_INFO.capacity]
+    ja .life_dispatch_retiring_bad
+    cmp r9d, PAGING_ROOT_SET_MAX_ROOTS
+    ja .life_dispatch_retiring_bad
+    mov rdi, [r15 + PAGING_ROOT_SET_INFO.roots_pointer]
+    test rdi, rdi
+    jz .life_dispatch_retiring_bad
+    test rdi, 7
+    jnz .life_dispatch_retiring_bad
+    xor r9d, r9d                 ; descriptor index
+    xor r10d, r10d               ; exact matching descriptor count
+.life_dispatch_retiring_scan:
+    cmp r9d, [r15 + PAGING_ROOT_SET_INFO.count]
+    jae .life_dispatch_retiring_done
+    mov eax, r9d
+    imul rax, PAGING_ROOT_DESCRIPTOR_size
+    lea r11, [rdi + rax]
+    mov rdx, [r11 + PAGING_ROOT_DESCRIPTOR.paging_info]
+    test rdx, rdx
+    jz .life_dispatch_retiring_bad
+    mov rax, [rdx + PAGING_INFO.root_physical]
+    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_LIFECYCLE.root_physical]
+    jne .life_dispatch_retiring_next
+    inc r10d
+    cmp dword [r11 + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE | PAGING_ROOT_FLAG_RETIRING)
+    jne .life_dispatch_retiring_bad
+    cmp dword [r11 + PAGING_ROOT_DESCRIPTOR.reserved], 0
+    jne .life_dispatch_retiring_bad
+    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
+    mov rax, [rax + PAGING_SPACE_CONTEXT.target_paging_info]
+    cmp [r11 + PAGING_ROOT_DESCRIPTOR.paging_info], rax
+    jne .life_dispatch_retiring_bad
+.life_dispatch_retiring_next:
+    inc r9d
+    jmp .life_dispatch_retiring_scan
+.life_dispatch_retiring_done:
+    cmp r10d, 1
+    jne .life_dispatch_retiring_bad
+    mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
+    cmp dword [rax + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED | PAGING_SPACE_FLAG_RETIRING)
+    jne .life_dispatch_retiring_bad
+    mov eax, 1
+    pop r15
+    ret
+.life_dispatch_retiring_bad:
+    xor eax, eax
+    pop r15
+    ret
+.life_dispatch_unmap_state:
+    sub rsp, 72                   ; aligned private scratch plus helper call slot
+    ; Outer VA/PA are [rsp+152]/[rsp+144]; result scratch is private at +40.
+    ; The validated ledger and PTE must agree exactly: both absent (0), both
+    ; present and exact (1), or any mismatch/error (2).
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
+    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
+    call paging_space_validate_pair
+    test eax, eax
+    jnz .life_dispatch_unmap_state_bad
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
+    mov rsi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
+    call paging_space_validate_ledger
+    test eax, eax
+    jnz .life_dispatch_unmap_state_bad
+    mov r15, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_info]
+    mov rdi, [r15 + PAGING_SPACE_INFO.mappings_pointer]
+    mov ecx, [r15 + PAGING_SPACE_INFO.mapping_count]
+    xor r10d, r10d                ; matching ledger rows
+.life_dispatch_unmap_ledger_scan:
+    test ecx, ecx
+    jz .life_dispatch_unmap_ledger_done
+    mov rax, [rdi + PAGING_SPACE_MAPPING.virtual_base]
+    mov rdx, [rdi + PAGING_SPACE_MAPPING.page_count]
+    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rdx, rax
+    jc .life_dispatch_unmap_state_bad
+    cmp [rsp + 152], rax
+    jb .life_dispatch_unmap_ledger_next
+    cmp [rsp + 152], rdx
+    jae .life_dispatch_unmap_ledger_next
+    inc r10d
+    cmp qword [rdi + PAGING_SPACE_MAPPING.page_count], 1
+    jne .life_dispatch_unmap_state_bad
+    cmp dword [rdi + PAGING_SPACE_MAPPING.owner_id], r14d
+    jne .life_dispatch_unmap_state_bad
+    mov rdx, [rsp + 152]
+    sub rdx, rax
+    add rdx, [rdi + PAGING_SPACE_MAPPING.physical_base]
+    jc .life_dispatch_unmap_state_bad
+    cmp rdx, [rsp + 144]
+    jne .life_dispatch_unmap_state_bad
+.life_dispatch_unmap_ledger_next:
+    add rdi, PAGING_SPACE_MAPPING_size
+    dec ecx
+    jmp .life_dispatch_unmap_ledger_scan
+.life_dispatch_unmap_ledger_done:
+    mov [rsp + 0], r10d
+    ; PTE presence/identity must agree with the ledger row.
+    mov rdi, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
+    mov rdi, [rdi + PAGING_SPACE_CONTEXT.target_paging_info]
+    mov rsi, [rsp + 152]
+    mov rdx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
+    mov rdx, [rdx + PAGING_SPACE_CONTEXT.table_resolver]
+    mov rcx, [r12 + AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER.space_context]
+    mov rcx, [rcx + PAGING_SPACE_CONTEXT.resolver_cookie]
+    lea r8, [rsp + 40]
+    call paging_walk_virtual
+    test eax, eax
+    jz .life_dispatch_unmap_pte_present
+    cmp eax, PAGING_ERROR_NOT_PRESENT
+    jne .life_dispatch_unmap_state_bad
+    cmp dword [rsp + 0], 0
+    jne .life_dispatch_unmap_state_bad
+    xor eax, eax
+    add rsp, 72
+    ret
+.life_dispatch_unmap_pte_present:
+    cmp dword [rsp + 0], 1
+    jne .life_dispatch_unmap_state_bad
+    cmp qword [rsp + 40 + PAGING_RESULT.page_size], PAGE_ALLOCATOR_PAGE_SIZE
+    jne .life_dispatch_unmap_state_bad
+    mov rax, [rsp + 40 + PAGING_RESULT.physical_address]
+    and rax, -PAGE_ALLOCATOR_PAGE_SIZE
+    cmp rax, [rsp + 144]
+    jne .life_dispatch_unmap_state_bad
+    mov rax, [rsp + 40 + PAGING_RESULT.effective_flags]
+    test eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_NO_EXECUTE)
+    jz .life_dispatch_unmap_state_bad
+    and eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_NO_EXECUTE)
+    cmp eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_NO_EXECUTE)
+    jne .life_dispatch_unmap_state_bad
+    test qword [rsp + 40 + PAGING_RESULT.effective_flags], PAGING_RESULT_USER
+    jnz .life_dispatch_unmap_state_bad
+    mov eax, 1
+    add rsp, 72
+    ret
+.life_dispatch_unmap_state_bad:
+    mov eax, 2
+    add rsp, 72
+    ret
+.life_dispatch_retry_saved:
+    mov edx, [rsp + 16]
+    jmp .life_dispatch_retry
+.life_dispatch_fatal_saved:
+    mov edx, [rsp + 16]
+    jmp .life_dispatch_fatal
+.life_dispatch_done:
+    xor eax, eax
+    xor edx, edx
+    jmp .life_dispatch_return
+.life_dispatch_already:
+    mov eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_ALREADY
+    xor edx, edx
+    jmp .life_dispatch_return
+.life_dispatch_retry:
+    mov eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_RETRY
+    mov edx, [rsp + 16]
+    test edx, edx
+    jnz .life_dispatch_return
+    mov edx, AP_TRAMPOLINE_RESOURCE_STATUS_LOCK
+    jmp .life_dispatch_return
+.life_dispatch_uncertain:
+    mov eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_UNCERTAIN
+    mov edx, [rsp + 16]
+    test edx, edx
+    jnz .life_dispatch_return
+    mov edx, AP_TRAMPOLINE_RESOURCE_STATUS_MAP_UNCERTAIN
+    jmp .life_dispatch_return
+.life_dispatch_fatal:
+    mov eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_FATAL
+    mov edx, AP_TRAMPOLINE_RESOURCE_STATUS_INVALID
+    jmp .life_dispatch_return
+.life_dispatch_invalid:
+    mov eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_FATAL
+    mov edx, AP_TRAMPOLINE_LIFECYCLE_STATUS_INVALID
+    jmp .life_dispatch_return
+.life_dispatch_state:
+    mov eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_FATAL
+    mov edx, AP_TRAMPOLINE_LIFECYCLE_STATUS_STATE
+.life_dispatch_return:
+    add rsp, 88
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.life_dispatch_invalid_nostack:
+    mov eax, AP_TRAMPOLINE_LIFECYCLE_CALLBACK_FATAL
+    mov edx, AP_TRAMPOLINE_LIFECYCLE_STATUS_INVALID
+    ret
+
+%undef LIFE_DISPATCH_REQUIRE_DISJOINT

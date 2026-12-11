@@ -8,6 +8,12 @@
 ;   (exclusive), ECX = required owner ID. EAX=0 only when the entire nonempty
 ;   page-aligned interval is covered by exactly one matching owner record and
 ;   overlaps no free range; otherwise EAX is a PAGE_ACCESS_ERROR_* value.
+; page_access_free_contains(RDI=allocator, RSI=start, RDX=exclusive end) returns
+; EAX=0 only if one coalesced free-range row contains the complete interval and
+; no owner row overlaps it. It validates both ledgers and their aggregate page
+; sums. Both predicates are read-only; callers serialize mutations and recheck
+; allocator generation while using the result.
+;
 ; Callers needing a stable ownership snapshot must serialize allocator
 ; mutations with the allocator's required global lock and recheck generation.
 
@@ -32,6 +38,7 @@
 %define PAGE_ACCESS_ERROR_OWNER_MISMATCH 5
 %define PAGE_ACCESS_ERROR_NOT_MAPPED    6
 %define PAGE_ACCESS_ERROR_LEDGER        7
+%define PAGE_ACCESS_ERROR_NOT_FREE      8
 
 struc PAGE_ACCESS_RANGE
     .virtual_base:  resq 1

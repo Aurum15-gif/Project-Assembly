@@ -266,6 +266,209 @@ page_access_owner_contains:
     pop rbx
     ret
 
+; Read-only inverse ownership predicate for lifecycle release recovery.
+; RDI=allocator, RSI=page-aligned start, RDX=exclusive end. EAX=0 only when
+; one coalesced free range contains the complete interval and no owner row
+; overlaps it. The complete free/owner ledgers and their page sums are checked.
+GLOBAL page_access_free_contains
+page_access_free_contains:
+    test rdi, rdi
+    jz .free_ledger_error_nostack
+    test rdi, 7
+    jnz .free_ledger_error_nostack
+    mov rax, rdi
+    add rax, PAGE_ALLOCATOR_INFO_size
+    jc .free_ledger_error_nostack
+    test rsi, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .free_input_error_nostack
+    cmp rdx, rsi
+    jbe .free_input_error_nostack
+    mov rax, rdx
+    sub rax, rsi
+    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .free_input_error_nostack
+    cmp dword [rdi + PAGE_ALLOCATOR_INFO.flags], PAGE_ALLOCATOR_FLAG_VALID
+    jne .free_ledger_error_nostack
+    cmp qword [rdi + PAGE_ALLOCATOR_INFO.generation], 0
+    je .free_ledger_error_nostack
+
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 56                    ; aligned: free and owner scan accounting
+    mov rbx, rdi
+    mov r12, rsi                   ; requested base
+    mov r13, rdx                   ; requested end
+    mov qword [rsp + 0], 0         ; free page sum
+    mov qword [rsp + 8], 0         ; previous free end
+    mov qword [rsp + 16], 0        ; free row index
+    mov dword [rsp + 24], 0        ; exact containing free rows
+    mov qword [rsp + 32], 0        ; owner page sum
+    mov qword [rsp + 40], 0        ; previous owner end
+    mov qword [rsp + 48], 0        ; owner row index
+
+    ; Validate every free-range record and prove exactly one row contains the
+    ; whole requested interval. Partial overlap is never an ALREADY result.
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.free_range_count]
+    cmp eax, [rbx + PAGE_ALLOCATOR_INFO.free_range_capacity]
+    ja .free_ledger_error
+    cmp eax, PAGE_ALLOCATOR_MAX_FREE_RANGES
+    ja .free_ledger_error
+    cmp dword [rbx + PAGE_ALLOCATOR_INFO.free_range_capacity], PAGE_ALLOCATOR_MAX_FREE_RANGES
+    ja .free_ledger_error
+    mov r15, [rbx + PAGE_ALLOCATOR_INFO.free_ranges_pointer]
+    test r15, r15
+    jz .free_ledger_error
+    test r15, 7
+    jnz .free_ledger_error
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.free_range_capacity]
+    shl rax, 4
+    add rax, r15
+    jc .free_ledger_error
+.free_scan:
+    mov eax, [rsp + 16]
+    cmp eax, [rbx + PAGE_ALLOCATOR_INFO.free_range_count]
+    jae .free_scan_done
+    mov rdi, rax
+    shl rdi, 4
+    add rdi, r15
+    mov r8, [rdi + PAGE_FREE_RANGE.base]
+    mov r9, [rdi + PAGE_FREE_RANGE.page_count]
+    test r9, r9
+    jz .free_ledger_error
+    test r8, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .free_ledger_error
+    mov rax, r9
+    shr rax, 52
+    test rax, rax
+    jnz .free_ledger_error
+    mov rax, r9
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rax, r8
+    jc .free_ledger_error
+    cmp r8, [rsp + 8]
+    jb .free_ledger_error
+    cmp qword [rsp + 16], 0
+    je .free_first_row
+    cmp r8, [rsp + 8]
+    je .free_ledger_error        ; free intervals must be coalesced
+.free_first_row:
+    mov [rsp + 8], rax
+    add [rsp + 0], r9
+    jc .free_ledger_error
+    cmp rax, r12
+    jbe .free_next_row
+    cmp r8, r13
+    jae .free_next_row
+    cmp r8, r12
+    ja .free_ledger_error
+    cmp rax, r13
+    jb .free_ledger_error
+    inc dword [rsp + 24]
+    cmp dword [rsp + 24], 1
+    jne .free_ledger_error
+.free_next_row:
+    inc qword [rsp + 16]
+    jmp .free_scan
+.free_scan_done:
+    mov rax, [rsp + 0]
+    cmp rax, [rbx + PAGE_ALLOCATOR_INFO.free_pages]
+    jne .free_ledger_error
+    cmp dword [rsp + 24], 1
+    jne .free_not_free
+
+    ; Validate every owner row and prove none intersects the candidate free
+    ; extent. This also checks the complete owned-page total and sorted ranges.
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.owner_count]
+    cmp eax, [rbx + PAGE_ALLOCATOR_INFO.owner_capacity]
+    ja .free_ledger_error
+    cmp eax, PAGE_ALLOCATOR_MAX_OWNERS
+    ja .free_ledger_error
+    cmp dword [rbx + PAGE_ALLOCATOR_INFO.owner_capacity], PAGE_ALLOCATOR_MAX_OWNERS
+    ja .free_ledger_error
+    mov rbp, [rbx + PAGE_ALLOCATOR_INFO.owners_pointer]
+    test rbp, rbp
+    jz .free_ledger_error
+    test rbp, 7
+    jnz .free_ledger_error
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.owner_capacity]
+    imul rax, PAGE_OWNER_RANGE_size
+    add rax, rbp
+    jc .free_ledger_error
+.free_owner_scan:
+    mov eax, [rsp + 48]
+    cmp eax, [rbx + PAGE_ALLOCATOR_INFO.owner_count]
+    jae .free_owner_done
+    imul rdi, rax, PAGE_OWNER_RANGE_size
+    add rdi, rbp
+    mov r8, [rdi + PAGE_OWNER_RANGE.base]
+    mov r9, [rdi + PAGE_OWNER_RANGE.page_count]
+    test r9, r9
+    jz .free_ledger_error
+    test r8, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .free_ledger_error
+    mov rax, r9
+    shr rax, 52
+    test rax, rax
+    jnz .free_ledger_error
+    mov rax, r9
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rax, r8
+    jc .free_ledger_error
+    cmp dword [rdi + PAGE_OWNER_RANGE.owner_id], 0
+    je .free_ledger_error
+    cmp dword [rdi + PAGE_OWNER_RANGE.flags], PAGE_OWNER_FLAG_VALID
+    jne .free_ledger_error
+    cmp r8, [rsp + 40]
+    jb .free_ledger_error        ; owner ranges may touch, but never overlap
+    mov [rsp + 40], rax
+    add [rsp + 32], r9
+    jc .free_ledger_error
+    cmp rax, r12
+    jbe .free_owner_next
+    cmp r8, r13
+    jae .free_owner_next
+    jmp .free_ledger_error      ; a free interval cannot still have an owner
+.free_owner_next:
+    inc qword [rsp + 48]
+    jmp .free_owner_scan
+.free_owner_done:
+    mov rax, [rsp + 32]
+    cmp rax, [rbx + PAGE_ALLOCATOR_INFO.owned_pages]
+    jne .free_ledger_error
+    add rax, [rbx + PAGE_ALLOCATOR_INFO.free_pages]
+    jc .free_ledger_error
+    cmp rax, [rbx + PAGE_ALLOCATOR_INFO.total_pages]
+    jne .free_ledger_error
+    xor eax, eax
+    jmp .free_return
+.free_not_free:
+    mov eax, PAGE_ACCESS_ERROR_NOT_FREE
+    jmp .free_return
+.free_input_error:
+    mov eax, PAGE_ACCESS_ERROR_INPUT
+    jmp .free_return
+.free_ledger_error:
+    mov eax, PAGE_ACCESS_ERROR_LEDGER
+.free_return:
+    add rsp, 56
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.free_input_error_nostack:
+    mov eax, PAGE_ACCESS_ERROR_INPUT
+    ret
+.free_ledger_error_nostack:
+    mov eax, PAGE_ACCESS_ERROR_LEDGER
+    ret
+
 ; Initialize an empty access registry against the current allocator generation.
 page_access_init:
     push rbx

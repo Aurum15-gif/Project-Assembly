@@ -430,3 +430,43 @@ endstruc
 %if AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT_size != 24
     %error "AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT must remain exactly 24 bytes"
 %endif
+
+
+; Concrete runtime adapter bundle for the lifecycle callback. All fields are
+; caller-owned, stable, and remain resident until the lifecycle reaches
+; COMPLETE or FAILED. The dispatcher invokes the existing low-level APIs
+; directly; it is not a second implementation of their locking/ownership
+; rules. launch_state_validate is called for every teardown operation:
+;   RDI=APIC_ID, RSI=launch generation, RDX=target root PA, RCX=launch_cookie
+;   EAX=1 only when the AP is authoritatively proven never to have used the root.
+%define AP_TRAMPOLINE_LIFECYCLE_ADAPTER_VALID 1
+struc AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER
+    .resource_record:       resq 1 ; AP_TRAMPOLINE_RESOURCE_RECORD *
+    .request:               resq 1 ; AP_TRAMPOLINE_REQUEST *
+    .map_transaction:       resq 1 ; AP_TRAMPOLINE_MAP_TRANSACTION *
+    .space_info:            resq 1 ; PAGING_SPACE_INFO *
+    .space_context:         resq 1 ; PAGING_SPACE_CONTEXT *
+    .validate_context:      resq 1 ; AP_TRAMPOLINE_VALIDATE_CONTEXT *
+    .map_adapter_context:   resq 1 ; AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT *
+    .initialize_context:    resq 1 ; AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT *
+    .unmap_context:         resq 1 ; PAGING_SPACE_UNMAP_CONTEXT *
+    .root_set:              resq 1 ; PAGING_ROOT_SET_INFO *
+    .teardown_context:      resq 1 ; PAGING_SPACE_TEARDOWN_CONTEXT * (includes finalizer context)
+    .launch_state_validate: resq 1 ; authoritative never-launched proof callback
+    .launch_cookie:         resq 1
+    .flags:                 resd 1
+    .reserved:              resd 1
+endstruc
+
+%if AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER_size != 112
+    %error "AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER must remain exactly 112 bytes"
+%endif
+
+; Install this function as AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT.step_callback
+; and the adapter bundle as .cookie. It is a concrete adapter for all existing
+; resource, mapping/recovery, bind, initialize, retirement, unmap, finalization,
+; and allocator-release APIs, including bounded cleanup of remaining 4-KiB ledger rows.
+; It never starts an AP or activates a target root.
+; ap_trampoline_resources_lifecycle_dispatch(RDI=journal, RSI=callback context,
+;       EDX=phase, RCX=page index, R8=adapter bundle) -> CALLBACK_* in EAX,
+;       optional low-level error in EDX.

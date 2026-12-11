@@ -389,8 +389,13 @@ class LifecycleSourceContractTests(unittest.TestCase):
 
     def test_callback_adapter_boundary_is_documented(self):
         documentation = DOC_PATH.read_text() if DOC_PATH.exists() else ""
-        self.assertIn("not a default concrete callback dispatcher", documentation)
+        self.assertIn("AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER", documentation)
+        self.assertIn("ap_trampoline_resources_lifecycle_dispatch", documentation)
+        self.assertIn("PAGING_SPACE_TEARDOWN_CONTEXT", documentation)
         self.assertIn("not a live-AP hot-", documentation)
+        self.assertIn("The dispatcher uses an explicit 112-byte", documentation)
+        self.assertIn("routes EMPTY/PREPARED, mapping recovery, ledger recovery, and rollback-required", documentation)
+        self.assertNotIn("not a default concrete callback dispatcher", documentation)
 
     def test_new_test_is_wired_once(self):
         self.assertEqual(MAKE.count("tools/test_ap_resource_lifecycle.py"), 2)

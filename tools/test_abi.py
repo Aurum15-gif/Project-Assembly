@@ -40,6 +40,28 @@ class AbiAuditTests(unittest.TestCase):
         self.assertEqual(call.rsp_mod16, 0)
         self.assertGreaterEqual(call.stack_depth or 0, 32)
 
+    def test_local_helper_scan_stops_at_its_return(self) -> None:
+        lines = [
+            "entry:",
+            "    call .helper",
+            "    ret",
+            ".helper:",
+            "    push rbx",
+            "    pop rbx",
+            "    ret",
+            ".next_helper:",
+            "    call target",
+            "    ret",
+            "target:",
+            "    ret",
+        ]
+        _, local = _labels(lines)
+        call = _first_call_site(
+            Path("synthetic.asm"), lines, local["entry.helper"], {}, {}, "sysv", "entry.helper",
+            stop_at_return=True,
+        )
+        self.assertIsNone(call)
+
     def test_aml_namestring_unwinds_without_clobbering_carry(self) -> None:
         source = (ROOT / "kernel/firmware/aml.asm").read_text(encoding="utf-8")
         start = source.index("aml_parse_namestring:")

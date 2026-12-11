@@ -138,8 +138,15 @@ def _first_call_site(
     macro_callers: dict[str, list[str]],
     abi: str,
     routine: str,
+    *,
+    stop_at_return: bool = False,
 ) -> CallSite | None:
-    """Check the first call in one routine's label scope."""
+    """Check the first call in one routine's label scope.
+
+    Local labels are also used as callable helpers. For those helpers, stop at
+    their first RET so sequential source text belonging to the next helper is
+    not incorrectly attributed to the previous entry point.
+    """
     top_level, _ = _labels(lines)
     ends = [position for position in top_level.values() if position > start]
     end = min(ends) if ends else len(lines)
@@ -172,6 +179,9 @@ def _first_call_site(
                 rsp_mod16=rsp_mod16,
                 stack_depth=stack_depth,
             )
+
+        if stop_at_return and re.match(r"^ret(?:f)?(?:\s+|$)", raw, re.IGNORECASE):
+            break
 
         if re.match(r"^push(?:f|fd|fq)?(?:\s+|$)", raw, re.IGNORECASE):
             if rsp_mod16 is not None:
@@ -307,7 +317,16 @@ def audit() -> tuple[list[str], int, int]:
             else:
                 continue  # external symbol resolution is checked above
             helper_abi = "win64" if source == BOOTLOADER else "sysv"
-            call = _first_call_site(source, lines, start, defines, macro_callers, helper_abi, target)
+            call = _first_call_site(
+                source,
+                lines,
+                start,
+                defines,
+                macro_callers,
+                helper_abi,
+                target,
+                stop_at_return=target in local_labels,
+            )
             if call is None:
                 continue
             checked_calls += 1

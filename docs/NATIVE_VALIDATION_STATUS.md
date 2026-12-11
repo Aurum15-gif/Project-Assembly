@@ -1,3 +1,25 @@
+## Milestone 90 — concrete AP resource lifecycle dispatcher (source-contract validation)
+
+- Added `ap_trampoline_resources_lifecycle_dispatch` and its fixed 112-byte
+  adapter bundle. It connects the existing allocation, map/recovery, bind,
+  initialize, retire, unmap, bounded teardown, and owner-checked release APIs.
+- The dispatcher requires a caller-supplied launch-state callback proving the
+  AP never used the target root before teardown. It validates nested teardown
+  and finalizer context identity, exact one-page PTE/ledger agreement, map
+  completion, root DESTROYED state, and root-inventory absence before release.
+- Added `page_access_free_contains` to reconcile complete coalesced free
+  extents against the owner ledger. Partial/conflicting release state fails
+  closed. The bounded teardown controller supports ledger-backed 4-KiB leaves;
+  huge or untracked residual mappings still block finalization.
+- Dispatcher source-contract suite: 16 PASS; ABI audit regression suite:
+  6 PASS. All five bounded host groups passed independently. The ABI audit
+  checked 39 source/object pairs, 129 exports, 107 call-entry stack checks,
+  and 40 assembly source files for local-label scope.
+- These checks are static/reference-only. NASM, QEMU, and OVMF are unavailable;
+  no native assembly, link, firmware boot, or hardware validation is claimed.
+  AP startup, INIT/SIPI delivery, CR3/TLB changes, and multicore execution
+  remain disabled.
+
 ## Milestone 88 — AP stack guard-page reservations (source-contract validation)
 
 - Added a root-scoped registry for one unmapped 4-KiB page immediately below

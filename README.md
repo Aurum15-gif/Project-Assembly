@@ -2,16 +2,21 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — AP resource lifecycle coordinator (Milestone 89)
+## Current milestone — concrete AP resource lifecycle dispatcher (Milestone 90)
 
-- Added a fixed 128-byte per-AP lifecycle journal and 24-byte callback context, with exported `ap_trampoline_resources_lifecycle_begin`, `ap_trampoline_resources_lifecycle_begin_teardown`, and `ap_trampoline_resources_lifecycle_step` entry points.
-- Creation is sequenced as allocation → mapping → binding → active-root alias verification/zero initialization → READY. The coordinator accepts only a fresh resource record, a pristine mapping journal, canonical stack/CPU-local extents, and an inactive, never-activated PCID-0 target root.
-- The MAP phase can resume EMPTY, PREPARED, mapping, mapping-recovery, committed-but-unledgered, partial-ledger, or already-LEDGERED transactions. It validates extent counters and the pending tuple, but rejects `ROLLBACK_REQUIRED`; that state must be reconciled separately. BIND and later phases require complete mapped and ledgered counters and a cleared pending tuple.
-- Teardown is accepted only for a READY lifecycle whose AP was never launched on the target root. It retires the root, unmaps CPU-local then stack pages in descending index order, finalizes the empty root (including guard-reservation removal and SMP quiescence), then releases CPU-local and stack pages in reverse acquisition order. PTE/ledger disagreement fails closed; physical pages cannot be released before the root is DESTROYED.
-- Callback outcomes distinguish DONE, ALREADY, RETRY, UNCERTAIN, and FATAL. Retry/uncertain preserve the exact operation, page cursor, and generation. The coordinator snapshots every journal field and the callback context around each callback, then checks phase-specific postconditions.
-- This is a coordinator and callback contract, not a default concrete callback dispatcher. A caller-supplied cookie bundle still adapts the phases to the existing resource, mapping/recovery, binder, initializer, root-retirement/finalization, unmap, and allocator APIs. The coordinator is not connected to startup.
-- Focused suites pass: lifecycle 25, AP mapping 94, AP resource allocation 20, AP initialization 16, and guard reservations 28. All five bounded host groups pass independently. The audit checked 39 NASM source/object pairs, one standalone flat image, three linker invocations, 127 exported symbols, 102 call-entry stack frames, and 40 NASM source files for local-label scope.
-- The reference and source-contract suites do not execute NASM machine code. `make doctor` reports NASM, QEMU, OVMF_CODE, and OVMF_VARS missing; `make native-build` stops at prerequisite preflight. No native assembly, kernel link, firmware boot, or hardware validation is claimed.
+- Added a fixed 112-byte `AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER` and exported `ap_trampoline_resources_lifecycle_dispatch` as the concrete implementation for the 128-byte lifecycle journal callback.
+- The dispatcher binds the callback cookie and function address to the exact adapter bundle; verifies root, request, resource, mapping, context, APIC topology, generation, storage-disjointness, and nested teardown/finalizer identities; and calls the existing allocation, map/recovery, bind, initialize, retire, unmap, teardown, and release APIs.
+- Mapping completion requires every AP stack and CPU-local page to be independently proven by its exact one-page lifecycle-ledger row and the caller's `verify_page` callback. Teardown revalidates an authoritative never-used-this-root proof on every operation, checks exact PTE/ledger agreement for unmaps, drains additional ledger-backed 4-KiB mappings with the existing bounded teardown controller, confirms the root is DESTROYED and absent from the root inventory, then releases CPU-local pages before stack pages.
+- Added `page_access_free_contains` so release recovery distinguishes a complete coalesced free extent, an exactly owned extent, and conflicting/partial allocator state. A page release is retried only while the complete owner record remains; it is ALREADY only when the entire extent is free.
+- Added 16 dispatcher source-contract tests, free-ledger reference coverage, and a local-helper return-boundary correction to the ABI audit. All five bounded host groups pass independently. The audit checks 39 NASM source/object pairs, one standalone image, three linker invocations, 129 exports, 107 call-entry stack checks, and 40 assembly sources for local-label scope.
+- Root teardown does not handle huge or untracked residual leaves. Such leaves block finalization and keep AP data pages owned. The launch proof callback and stable control metadata remain caller responsibilities. Startup is not connected to the dispatcher.
+- These are reference and static source-contract checks; they do not execute NASM. NASM, QEMU, and OVMF are unavailable, so no native assembly, kernel link, firmware boot, or hardware validation is claimed. AP startup, INIT/SIPI, CR3 activation, TLB invalidation, and multicore execution remain disabled.
+
+## Previous milestone — AP resource lifecycle coordinator (Milestone 89)
+
+- Added the fixed 128-byte per-AP lifecycle journal and 24-byte callback context, with exported begin, begin-teardown, and step entry points. Creation and reverse-order teardown use durable phase, page-index, completion-mask, and generation state. Callback outcomes are DONE, ALREADY, RETRY, UNCERTAIN, and FATAL.
+- Teardown is accepted only for an AP proven never launched on the target root. It retires the root, unmaps CPU-local then stack pages, finalizes the root and guard, and releases physical pages only after the root is DESTROYED.
+- Added the Python reference lifecycle model and 25 tests. Milestone 90 supplies the concrete dispatcher described above.
 
 ## Previous milestone — AP stack guard-page reservations (Milestone 88)
 
