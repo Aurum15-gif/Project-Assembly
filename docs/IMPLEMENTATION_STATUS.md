@@ -1,6 +1,36 @@
 # Implementation Status
 
-## Current validation snapshot — M160 fatal exception-path activation gate (December 11, 2026)
+## Current validation snapshot — M161 bounded physical page allocation (December 11, 2026)
+
+The current validated development line is
+`work/m161-bounded-physical-page-allocation`. GitHub Actions run
+[#563](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48898102540)
+passed all 18 workflow steps at implementation commit
+`828d3350339a14d8c9505cdcf2f4bd3d7db0d41d`. This includes source/ABI/build
+audits, all five bounded host groups, native NASM assembly/link, ordinary
+OVMF/QEMU boot, separate NMI vector-2/IST2 and synthetic MCE vector-18/IST3
+delivery, generated double-fault vector-8/IST1 delivery, artifact upload, and
+the final required-outcome gate.
+
+M161 adds `page_allocator_allocate`: bounded first-fit selection of one
+contiguous free extent satisfying a requested page count and power-of-two
+page alignment. The caller must own the global paging mutation lock with IF
+clear and the SMP reclamation barrier satisfied. The API scans and validates
+free-range bounds/accounting, then calls the transactional
+`page_allocator_claim`; it writes the output physical base only after the
+ownership commit. The output slot must not alias the allocator info, free-range
+array, or owner array. Allocation changes metadata/generation only.
+
+The routine is assembled and linked and its reference/source-contract tests
+pass CI, but normal startup does not call `page_allocator_allocate`. The QEMU
+boot and fault tests do not perform a runtime page allocation or construct an
+inactive candidate root. No physical page is zeroed or mapped by this API, and
+no CR3/TLB operation is introduced. Physical hardware, live page initialization,
+candidate-root construction, and the future activation backend remain
+unqualified.
+
+
+## Previous validation snapshot — M160 fatal exception-path activation gate (December 11, 2026)
 
 The current validated development line is
 `work/m160-activation-fatal-path-verifier`. GitHub Actions run
