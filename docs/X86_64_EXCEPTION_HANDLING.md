@@ -185,8 +185,8 @@ control registers, MSRs, paging structures, TLB state, or CR3.
 
 M157 adds an isolated QEMU/GDB test that generates a real architectural
 double fault without modifying normal startup. After a separate OVMF boot
-reaches READY, the harness connects to a private GDB Unix socket, stops the
-BSP, matches the guest RIP bytes against the loaded flat KERNEL.BIN to derive
+reaches READY, the harness connects to private QMP and GDB Unix sockets, pauses the
+BSP through QMP, matches the guest RIP bytes against the loaded flat KERNEL.BIN to derive
 the runtime image base, and resolves the test trigger from kernel.map.
 
 The harness redirects RIP to `double_fault_test_trigger` and RSP to a
