@@ -440,13 +440,35 @@ address_space_build_verify_transition_state:
     mov rax, [r14 + PAGING_SPACE_CONTEXT.active_paging_info]
     test rax, rax
     jz .transition_bad_context
+    test rax, 7
+    jnz .transition_bad_context
+    test dword [rax + PAGING_INFO.flags], PAGING_FLAG_VALID
+    jz .transition_bad_context
     cmp rax, r13
     je .transition_active_root
     mov rdx, [rax + PAGING_INFO.root_physical]
     cmp rdx, [r13 + PAGING_INFO.root_physical]
     je .transition_active_root
-    cmp rdx, [r13 + PAGING_INFO.root_physical]
-    je .transition_active_root
+
+    ; The direct-map and boot-map contexts must be the same candidate root
+    ; whose completed build seal is being verified.
+    mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.direct_map_context]
+    test rax, rax
+    jz .transition_bad_context
+    test rax, 7
+    jnz .transition_bad_context
+    cmp [rax + DIRECT_MAP_INSTALL_CONTEXT.target_paging_info], r13
+    jne .transition_bad_context
+    mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.boot_map_context]
+    test rax, rax
+    jz .transition_bad_context
+    test rax, 7
+    jnz .transition_bad_context
+    cmp dword [rax + BOOT_MAP_CONTEXT.flags], BOOT_MAP_CONTEXT_VALID
+    jne .transition_bad_context
+    cmp [rax + BOOT_MAP_CONTEXT.target_paging_info], r13
+    jne .transition_bad_context
+
     mov rdx, [r13 + PAGING_INFO.root_physical]
     cmp rdx, [rbp + ADDRESS_SPACE_BUILD_INFO.root_physical]
     jne .transition_incomplete
