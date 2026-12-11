@@ -79,3 +79,11 @@ The active UEFI paging root therefore remains in use. This separation is
 intentional until a separate transition audit proves continuity for the live
 instruction pointer, stack, descriptors, interrupt state, and all memory and
 device accesses across a root switch.
+
+
+Milestone 150 adds a read-only CPU-mode and segment-base verifier that revalidates
+the captured CR0/CR3/CR4/EFER against the active paging context, enforces the
+current four/five-level, NXE, PAE, WP, PCID-0 and no-flush policies, and checks
+nonzero FS/GS/KERNEL_GS bases against the inactive candidate. M148's standalone
+descriptor audit now composes it. Neither verifier is called by startup or the
+activation READY path; the normal QEMU boot does not execute either audit.
