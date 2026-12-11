@@ -1,0 +1,64 @@
+#!/usr/bin/env python3
+"""Host-side tests for the bounded QEMU MCE delivery smoke-test harness."""
+from __future__ import annotations
+
+import unittest
+from pathlib import Path
+
+from qemu_boot_test import BOOT_PROGRESS_MARKERS, FATAL_MARKERS, READY_MARKER
+from qemu_fault_delivery_test import (
+    MCE_DELIVERY_MARKER,
+    MCE_HMP_COMMAND,
+    build_mce_qemu_command,
+    validate_mce_serial_output,
+)
+
+
+class QemuNmiDeliveryTests(unittest.TestCase):
+    def _ready_output(self) -> str:
+        return "\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER))
+
+    def test_mce_marker_and_fatal_halt_must_follow_ready(self) -> None:
+        output = "\n".join((self._ready_output(), MCE_DELIVERY_MARKER, FATAL_MARKERS[0]))
+        passed, detail = validate_mce_serial_output(output)
+        self.assertTrue(passed, detail)
+
+    def test_generic_fatal_without_vector_two_marker_is_not_mce_pass(self) -> None:
+        output = "\n".join((self._ready_output(), FATAL_MARKERS[0]))
+        passed, detail = validate_mce_serial_output(output)
+        self.assertFalse(passed)
+        self.assertIn("vector-18", detail)
+
+    def test_mce_marker_without_fatal_halt_is_not_pass(self) -> None:
+        output = "\n".join((self._ready_output(), MCE_DELIVERY_MARKER))
+        passed, detail = validate_mce_serial_output(output)
+        self.assertFalse(passed)
+        self.assertIn("fatal halt", detail)
+
+    def test_mce_marker_before_ready_is_rejected(self) -> None:
+        output = "\n".join((MCE_DELIVERY_MARKER, *BOOT_PROGRESS_MARKERS, READY_MARKER, FATAL_MARKERS[0]))
+        passed, detail = validate_mce_serial_output(output)
+        self.assertFalse(passed)
+        self.assertIn("after READY", detail)
+
+    def test_hmp_command_targets_one_cpu_with_uncorrected_valid_status(self) -> None:
+        self.assertEqual(MCE_HMP_COMMAND, "mce 0 0 0xa000000000000000 0x5 0 0")
+
+    def test_qemu_command_exposes_only_the_test_monitor_socket(self) -> None:
+        command = build_mce_qemu_command(
+            "qemu-system-x86_64",
+            Path("build/esp"),
+            Path("CODE.fd"),
+            Path("VARS.fd"),
+            Path("mce.serial.log"),
+            Path("/tmp/pa-mce-monitor.sock"),
+        )
+        monitor = command.index("-monitor")
+        self.assertEqual(command[monitor + 1], "unix:/tmp/pa-mce-monitor.sock,server=on,wait=off")
+        self.assertNotEqual(command[monitor + 1], "none")
+        self.assertIn("-serial", command)
+        self.assertIn("file:mce.serial.log", command)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
