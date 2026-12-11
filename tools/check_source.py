@@ -1468,7 +1468,7 @@ cache_policy_code = "\n".join(line.split(";", 1)[0] for line in CACHE_POLICY.spl
 for forbidden in (r"\bwrmsr\b", r"\bmov\s+cr[0-4]\s*,", r"\binvlpg\b", r"\binvpcid\b"):
     if re.search(forbidden, cache_policy_code, re.IGNORECASE):
         raise AssertionError(f"Cache-policy verifier must be read-only: {forbidden}")
-if "test rax, ((1 << 29) | (1 << 30))" not in CACHE_POLICY or "test rax, (1 << 31)" not in CACHE_POLICY:
+if "test rax, ((1 << 29) | (1 << 30))" not in CACHE_POLICY or "test eax, (1 << 31)" not in CACHE_POLICY:
     raise AssertionError("Cache policy must require CR0.PG and clear CR0.CD/NW")
 if ".wb_pat_wc:\n    ; PAT has its own WC encoding; MTRR_CAP.WC is unrelated to PAT entries.\n    jmp .wb_pat_type_ok" not in CACHE_POLICY:
     raise AssertionError("PAT WC validation must not depend on MTRR WC capability")
