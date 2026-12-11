@@ -754,7 +754,7 @@ paging_plan_map_4k:
     jnz .plan_context_error
     mov rax, [rsp + 72]
     mov rax, [rax + PAGING_INFO.cr3_raw]
-    and rax, 0x000FFFFFFFFFF000
+    and rax, -4096
     cmp rax, [rsp + 80]
     jne .plan_context_error
 
@@ -996,11 +996,11 @@ paging_plan_map_4k:
     mov rax, 1
     shl rax, cl
     dec rax
-    mov rdx, 0x000FFFFFFFFFF000
-    and rax, rdx
+    mov r11, 0x000FFFFFFFFFF000
+    and rax, r11
     not rax
     mov rdx, r10
-    and rdx, 0x000FFFFFFFFFF000
+    and rdx, r11
     test rdx, rax
     jnz .plan_reserved_error
 

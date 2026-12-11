@@ -328,6 +328,10 @@ def main() -> None:
     expect_error(ERR_OVERFLOW, range_is_wb, base_policy(physical_bits=32), 0xFFFFF000, PAGE * 2)
 
     cache_source = (Path(__file__).resolve().parents[1] / "kernel/mm/cache_policy.asm").read_text(encoding="utf-8")
+    assert "test eax, (1 << 31)" in cache_source
+    assert "test edx, (1 << 31)" in cache_source
+    assert "test rax, (1 << 31)" not in cache_source
+    assert "test rdx, (1 << 31)" not in cache_source
     wb_source = cache_source[cache_source.index("cache_policy_range_is_wb:"):cache_source.index("; ---------------------------------------------------------------------------\n; Prove that a complete page-aligned physical interval")]
     assert "mov ecx, 0x277\n    rdmsr" in wb_source
     assert "cmp rax, [rbx + CACHE_POLICY_INFO.pat_msr]" in wb_source

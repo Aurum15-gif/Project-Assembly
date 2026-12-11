@@ -578,7 +578,7 @@ paging_alias_guard_callback:
     mov rax, [rsp + AG_LOCAL_BASE]
     mov [rel paging_alias_guard_base], rax
     mov rax, [rsp + AG_LOCAL_END]
-    mov [rel paging_alias_guard_end], rax
+    mov [rel paging_alias_guard_end_value], rax
     mov rax, [rsp + AG_LOCAL_CACHE]
     mov [rel paging_alias_guard_cache], rax
     mov rax, [rsp + AG_LOCAL_CONTEXT]
@@ -711,7 +711,7 @@ paging_alias_guard_held_for_range:
     jne .held_no
     cmp rdi, [rel paging_alias_guard_base]
     jne .held_no
-    cmp rbx, [rel paging_alias_guard_end]
+    cmp rbx, [rel paging_alias_guard_end_value]
     jne .held_no
     mov eax, 1
     jmp .held_return
@@ -750,7 +750,7 @@ paging_alias_guard_end:
     jne .end_fail
     cmp r12, [rel paging_alias_guard_base]
     jne .end_fail
-    cmp r13, [rel paging_alias_guard_end]
+    cmp r13, [rel paging_alias_guard_end_value]
     jne .end_fail
     cmp r14, [rel paging_alias_guard_cache]
     jne .end_fail
@@ -788,7 +788,7 @@ paging_alias_guard_end:
 
     mov qword [rel paging_alias_guard_active], 0
     mov qword [rel paging_alias_guard_base], 0
-    mov qword [rel paging_alias_guard_end], 0
+    mov qword [rel paging_alias_guard_end_value], 0
     mov qword [rel paging_alias_guard_cache], 0
     mov qword [rel paging_alias_guard_context], 0
     mov qword [rel paging_alias_guard_root_set], 0
@@ -1030,7 +1030,7 @@ paging_global_mutation_lock:
     resq 1
 paging_alias_guard_active:   resq 1
 paging_alias_guard_base:     resq 1
-paging_alias_guard_end:      resq 1
+paging_alias_guard_end_value: resq 1
 paging_alias_guard_cache:    resq 1
 paging_alias_guard_context:  resq 1
 paging_alias_guard_root_set: resq 1

@@ -431,6 +431,11 @@ class AliasGuardReferenceTests(unittest.TestCase):
 
 
 class AliasGuardSourceContractTests(unittest.TestCase):
+    def test_end_callback_and_end_value_use_distinct_symbols(self) -> None:
+        self.assertIn("paging_alias_guard_end:", SOURCE)
+        self.assertIn("paging_alias_guard_end_value: resq 1", SOURCE)
+        self.assertNotIn("[rel paging_alias_guard_end]", SOURCE)
+
     def test_public_abi_and_closed_world_root_flags(self) -> None:
         self.assertIn("struc PAGING_ROOT_SET_INFO", ABI)
         self.assertIn("PAGING_ROOT_SET_FLAGS_REQUIRED", ABI)

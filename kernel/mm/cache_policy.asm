@@ -150,7 +150,7 @@ cache_policy_capture:
     and rdx, rcx
     cmp rax, rdx
     jne .capture_paging
-    test rax, (1 << 31)          ; CR0.PG
+    test eax, (1 << 31)          ; CR0.PG
     jz .capture_paging
     test rax, ((1 << 29) | (1 << 30)) ; CR0.CD | CR0.NW
     jnz .capture_paging
@@ -696,7 +696,7 @@ cache_policy_range_is_wb:
     and rdx, rcx
     cmp rax, rdx
     jne .wb_ledger
-    test rdx, (1 << 31)         ; paging must be active
+    test edx, (1 << 31)         ; paging must be active
     jz .wb_ledger
     test rdx, ((1 << 29) | (1 << 30)) ; CD and NW must be clear
     jnz .wb_ledger
@@ -1025,7 +1025,7 @@ cache_policy_range_is_uc:
     and rdx, rcx
     cmp rax, rdx
     jne .uc_ledger
-    test rdx, (1 << 31)
+    test edx, (1 << 31)
     jz .uc_ledger
     test rdx, ((1 << 29) | (1 << 30))
     jnz .uc_ledger
