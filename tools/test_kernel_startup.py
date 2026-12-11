@@ -12,6 +12,7 @@ DESCRIPTORS = (ROOT / "kernel" / "arch" / "x86_64" / "descriptors.asm").read_tex
 TRANSITION_ABI = (ROOT / "include" / "transition_state.inc").read_text(encoding="utf-8")
 SERIAL = (ROOT / "kernel" / "arch" / "x86_64" / "serial.asm").read_text(encoding="utf-8")
 DIRECT_MAP = (ROOT / "kernel" / "mm" / "direct_map.asm").read_text(encoding="utf-8")
+ALLOCATOR = (ROOT / "kernel" / "mm" / "page_allocator.asm").read_text(encoding="utf-8")
 
 
 class KernelStartupContractTests(unittest.TestCase):
@@ -169,6 +170,38 @@ class KernelStartupContractTests(unittest.TestCase):
         for check in ("BI_FRAMEBUFFER_BASE", "BI_FRAMEBUFFER_WIDTH", "BI_FRAMEBUFFER_HEIGHT",
                       "BI_FRAMEBUFFER_STRIDE", "BI_FRAMEBUFFER_SIZE", "BI_FRAMEBUFFER_PIXEL_FORMAT"):
             self.assertIn(check, entry[:clear])
+
+    def test_allocator_runtime_smoke_runs_after_allocator_init_before_page_access(self) -> None:
+        entry = SOURCE.split("kernel_entry:", 1)[1]
+        init = entry.index("call page_allocator_init")
+        smoke = entry.index("call page_allocator_runtime_smoke")
+        access = entry.index("call page_access_init")
+        self.assertLess(init, smoke)
+        self.assertLess(smoke, access)
+        self.assertLess(entry.index("call paging_smp_init"), smoke)
+        self.assertIn("serial_page_allocator_runtime_smoke_ready", entry[smoke:access])
+        self.assertIn("serial_page_allocator_runtime_smoke_failed", entry[smoke:access])
+
+    def test_allocator_runtime_smoke_exercises_aligned_allocate_owner_rejection_and_release(self) -> None:
+        smoke = ALLOCATOR.split("page_allocator_runtime_smoke:", 1)[1].split(".smoke_bad_input:", 1)[0]
+        self.assertIn("call paging_global_lock_try_acquire", smoke)
+        self.assertIn("call page_allocator_allocate", smoke)
+        self.assertIn("mov edx, 3", smoke)  # malformed alignment is rejected first
+        self.assertIn("mov edx, 512", smoke)  # two-page request aligned to 2 MiB
+        self.assertIn("mov ecx, PAGE_OWNER_DRIVER", smoke)
+        self.assertIn("PAGE_ALLOCATOR_ERROR_OWNER_MISMATCH", smoke)
+        self.assertIn("mov ecx, PAGE_OWNER_GENERIC", smoke)
+        self.assertGreaterEqual(smoke.count("call page_allocator_release"), 3)
+        self.assertIn("call paging_global_lock_release", smoke)
+        self.assertIn("SMOKE_LOCAL_GENERATION", smoke)
+        self.assertIn("SMOKE_LOCAL_FREE_COUNT", smoke)
+        self.assertIn("SMOKE_LOCAL_OWNER_COUNT", smoke)
+
+    def test_allocator_runtime_smoke_assertion_helpers_account_for_call_frame(self) -> None:
+        helpers = ALLOCATOR.split(".smoke_check_original_state:", 1)[1].split(".smoke_state_bad:", 1)[0]
+        self.assertIn("[rsp + SMOKE_LOCAL_FREE_PAGES + 8]", helpers)
+        self.assertIn("[rsp + SMOKE_LOCAL_OUTPUT + 8]", helpers)
+        self.assertIn("[rsp + SMOKE_LOCAL_FIRST_BASE + 8]", helpers)
 
     def test_startup_does_not_activate_or_modify_paging_state(self) -> None:
         forbidden = (
