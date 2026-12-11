@@ -2,7 +2,15 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — exclusive physical-MMIO resource registry (Milestone 65)
+## Current milestone — PCIe ECAM resource authorization (Milestone 66)
+
+- Added `pcie_ecam_authorize_resource`, which orders the full-aperture CPU physical-address/PAT[3]=UC preflight, strict single-descriptor UEFI MMIO ownership proof, a mandatory alias-guard callback, and an exclusive `MMIO_RESOURCE_KIND_ECAM` registry claim.
+- The authorization transaction validates fixed-record and dynamic inventory extents, enforces non-overlapping input/output storage, holds the alias guard while installing the registry claim, and releases the guard after both successful and failed claims.
+- A successful call returns a generation-protected MMIO registry handle. It does not install a page-table mapping, dereference ECAM, or access PCI configuration space; the handle is ownership bookkeeping, not mapping permission.
+- The alias-guard callback is a documented but not-yet-implemented platform integration point. It must serialize every page-table map/unmap path and prove alias absence across all relevant roots. Mapping paths must also consult the registry before adding aliases; this enforcement remains future work.
+- Added `docs/PCIE_ECAM_AUTHORIZATION.md` and 24 Python transaction/source-contract tests. Native NASM assembly/link and QEMU/OVMF boot remain separate required validation gates.
+
+## Previous milestone — exclusive physical-MMIO resource registry (Milestone 65)
 
 - Added a bounded, caller-storage-backed MMIO registry with 64 slots maximum. It provides initialization, exclusive page-aligned physical-range claims, owner/generation-checked release, and a full integrity validator.
 - Claims use an atomic compare-exchange spin lock, reject all overlapping intervals (including same-owner duplicates), permit adjacent half-open intervals, and publish monotonically increasing 64-bit generations. Generation wrap is refused.

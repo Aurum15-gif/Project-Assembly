@@ -1,6 +1,65 @@
 # Implementation Status
 
-## Current milestone — exclusive physical-MMIO resource registry (Milestone 65)
+## Current milestone — PCIe ECAM resource authorization (Milestone 66)
+
+**Source implementation:** added; linked into both kernel outputs, disconnected from startup
+**Reference/source-contract tests:** 24 passed
+**Native NASM assembly/link:** pending; NASM is unavailable in this environment
+**QEMU/OVMF boot:** not performed; QEMU and OVMF are unavailable
+**ECAM mapping/device access:** intentionally disabled
+
+### Implemented
+
+1. Added the 80-byte `PCIE_ECAM_AUTH_CONTEXT` ABI and
+   `pcie_ecam_authorize_resource` transaction.
+2. The transaction validates fixed-record alignment and disjointness, output
+   token isolation, selected MCFG aperture bounds, and bounded MTRR/UEFI
+   inventory extents before running the existing CPU-width/PAT[3]=UC and UEFI
+   MMIO ownership preflights.
+3. Added a mandatory alias-guard callback contract. BEGIN must acquire the
+   global page-table mutation lock and prove the complete ECAM physical
+   aperture has no virtual aliases across all relevant roots. The routine
+   installs the exclusive registry claim while this guard is held and calls
+   END after both successful and failed claims.
+4. A successful call returns the MMIO registry's generation-protected handle.
+   It does not map or dereference ECAM, change paging/cache state, or access PCI
+   configuration space. It is not called by startup.
+5. Added `docs/PCIE_ECAM_AUTHORIZATION.md` and a Python reference/source-contract
+   suite for transaction ordering, claim conflicts, callback failures, range
+   validation, and build/startup isolation.
+
+### Validation record
+
+- `make check-audit`: PASS; source structure, the 30-pair build manifest,
+  ABI/linkage, linker layout, position independence, UEFI handoff, Python
+  compilation, and test-group scheduling audits passed.
+- `make check-boot`: PASS.
+- `make check-build-transaction`: PASS.
+- `make check-firmware`: PASS, including the 24 authorization
+  reference/source-contract tests.
+- `make check-memory`: PASS.
+- All five bounded host-validation groups passed when run independently.
+- An aggregate `make check` attempt exceeded the 180-second execution window;
+  it did not complete as one command. This does not override the independent
+  group results.
+- `make native-build`: BLOCKED safely at prerequisite preflight because NASM
+  is missing. QEMU and OVMF are also unavailable, so no virtual firmware boot
+  was performed.
+
+### Required integration and safety boundary
+
+The alias-guard callback is specified but not implemented in this milestone.
+Until a backend can serialize every page-table map/unmap mutation and scan all
+relevant roots (including inherited firmware mappings), the authorization
+routine must not be invoked on live hardware. After the claim, every future
+mapping commit path must consult the MMIO registry under that same lock before
+introducing any alias. The current code intentionally does not grant mapping
+permission or access ECAM. If guard release fails after a successful claim,
+the registry claim remains active for conservative recovery.
+
+---
+
+## Previous milestone — exclusive physical-MMIO resource registry (Milestone 65)
 
 **Source implementation:** added; linked into both kernel outputs, disconnected from startup
 **Reference/source-contract tests:** 22 passed
