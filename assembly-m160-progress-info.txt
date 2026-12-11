@@ -1,0 +1,20 @@
+# Assembly M160 progress
+
+- Branch: `work/m160-activation-fatal-path-verifier`
+- Base: M159 final validated branch-head commit `665918e6a941d6a5308779c87012091f134db12a`
+- Scope: include fatal exception-path dependency mappings in the aggregate
+  generation-sealed transition-precondition gate used by activation readiness.
+- `address_space_build_verify_transition_preconditions` now calls
+  `address_space_build_verify_fault_path` during its unlocked long-range audit,
+  then reacquires the global paging mutation lock and performs its existing
+  root/allocator/registry/installer/callback/cache generation checks.
+- `address_space_build_verify_fault_path` composes the descriptor/IST/CPU-mode
+  audit and checks candidate-root supervisor R/X, R/NX and W/NX mappings for
+  `isr_common`, `kernel_exception_dispatch`, `arch_serial_write`, fatal/NMI/MCE/
+  double-fault diagnostic strings, writable diagnostic slots, and serial-ready.
+- The activation-readiness call path continues to invoke the aggregate gate
+  immediately before `paging_space_seal_for_activation`. Any error fails closed
+  before READY. No startup call, CR3 write, page-table mutation, TLB invalidation,
+  descriptor-register write, or interrupt enablement is introduced.
+- CI status: pending. The readiness function remains opt-in and is not executed
+  by ordinary QEMU boot; runtime candidate-root activation is not claimed.
