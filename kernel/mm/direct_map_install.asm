@@ -29,6 +29,7 @@ DEFAULT REL
 %include "include/direct_map_install.inc"
 %include "include/paging.inc"
 %include "include/page_allocator.inc"
+%include "include/memory_info.inc"
 %include "include/cache_policy.inc"
 
 EXTERN direct_map_validate_cache
