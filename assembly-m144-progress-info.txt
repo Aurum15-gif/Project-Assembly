@@ -18,8 +18,13 @@ Implemented:
   interrupt state, memory accesses, and device accesses across a root switch.
 
 Validation:
-- GitHub Actions validation is pending.
-- No M144 test or native boot pass is claimed until the workflow completes.
+- GitHub Actions run 103 (run ID 48863991845): PASS.
+- Source/ABI/build-manifest audits, boot regressions, transactional build tests,
+  ACPI/PCIe/AML/UEFI reference tests, allocator/paging/address-space tests,
+  native NASM assembly/link, OVMF/QEMU boot, report collection, and required-
+  outcome enforcement all completed successfully.
+- This validates the hosted source/build/emulator path; it does not enable or
+  validate replacement-CR3 activation on physical hardware.
 
 Scope boundary:
 - This milestone adds guardrails and documentation only; no runtime paging
