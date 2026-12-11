@@ -408,7 +408,9 @@ ap_trampoline_prepare:
     jz .range
     test rax, 0xFFF
     jnz .invalid
-    cmp rax, 0xFFFFF000
+    ; cmp r64, imm32 sign-extends; materialize the unsigned 32-bit ceiling.
+    mov r11d, 0xFFFFF000
+    cmp rax, r11
     ja .unsupported
     cmp rax, r13
     je .range                         ; root page cannot also be the trampoline image
