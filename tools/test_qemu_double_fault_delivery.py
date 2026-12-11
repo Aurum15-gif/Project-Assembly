@@ -1,0 +1,121 @@
+#!/usr/bin/env python3
+"""Host-side contract tests for the QEMU double-fault delivery harness."""
+from __future__ import annotations
+
+import unittest
+from pathlib import Path
+
+from qemu_boot_test import BOOT_PROGRESS_MARKERS, FATAL_MARKERS, READY_MARKER
+from qemu_double_fault_delivery_test import (
+    DOUBLE_FAULT_BAD_RSP,
+    DOUBLE_FAULT_DELIVERY_MARKER,
+    GDB_REG_RIP,
+    GDB_REG_RSP,
+    build_double_fault_qemu_command,
+    encode_rsp_packet,
+    find_unique_image_offset,
+    parse_map_symbol,
+    validate_double_fault_serial_output,
+)
+
+
+class QemuDoubleFaultDeliveryTests(unittest.TestCase):
+    def _ready_output(self) -> str:
+        return "\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER))
+
+    def test_vector8_marker_and_fatal_halt_must_follow_ready(self) -> None:
+        output = "\n".join((self._ready_output(), DOUBLE_FAULT_DELIVERY_MARKER, FATAL_MARKERS[0]))
+        passed, detail = validate_double_fault_serial_output(output)
+        self.assertTrue(passed, detail)
+        self.assertIn("IST1", detail)
+
+    def test_nmi_or_mce_marker_is_not_a_double_fault_pass(self) -> None:
+        output = "\n".join((
+            self._ready_output(),
+            "Project Assembly: NMI vector 2 dispatched",
+            "Project Assembly: machine-check vector 18 dispatched",
+            FATAL_MARKERS[0],
+        ))
+        passed, detail = validate_double_fault_serial_output(output)
+        self.assertFalse(passed)
+        self.assertIn("vector-8", detail)
+
+    def test_double_fault_marker_without_common_fatal_marker_is_not_pass(self) -> None:
+        passed, detail = validate_double_fault_serial_output(
+            "\n".join((self._ready_output(), DOUBLE_FAULT_DELIVERY_MARKER))
+        )
+        self.assertFalse(passed)
+        self.assertIn("fatal halt", detail)
+
+    def test_double_fault_marker_before_ready_is_rejected(self) -> None:
+        passed, detail = validate_double_fault_serial_output(
+            "\n".join((DOUBLE_FAULT_DELIVERY_MARKER, *BOOT_PROGRESS_MARKERS, READY_MARKER, FATAL_MARKERS[0]))
+        )
+        self.assertFalse(passed)
+        self.assertIn("after READY", detail)
+
+    def test_identity_plan_unavailable_outcome_is_accepted_after_ready(self) -> None:
+        markers = list(BOOT_PROGRESS_MARKERS)
+        markers[7] = "Project Assembly: boot-continuity identity-map plan unavailable"
+        output = "\n".join((*markers, READY_MARKER, DOUBLE_FAULT_DELIVERY_MARKER, FATAL_MARKERS[0]))
+        passed, detail = validate_double_fault_serial_output(output)
+        self.assertTrue(passed, detail)
+
+    def test_rsp_packet_checksum_and_framing(self) -> None:
+        packet = encode_rsp_packet("qSupported")
+        self.assertEqual(packet, b"$qSupported#37")
+
+    def test_map_parser_resolves_exact_symbol_vma(self) -> None:
+        text = (
+            "             VMA              LMA     Size Align Out     In      Symbol\n"
+            "            1000             1000        0     1                 kernel_entry\n"
+            "            251b             251b        0     1                 double_fault_test_trigger\n"
+        )
+        self.assertEqual(parse_map_symbol(text, "double_fault_test_trigger"), 0x251B)
+
+    def test_map_parser_rejects_missing_or_ambiguous_symbol(self) -> None:
+        with self.assertRaises(ValueError):
+            parse_map_symbol("1000 1000 0 1 symbol other\n", "double_fault_test_trigger")
+        duplicate = (
+            "1000 1000 0 1 symbol double_fault_test_trigger\n"
+            "2000 2000 0 1 symbol double_fault_test_trigger\n"
+        )
+        with self.assertRaises(ValueError):
+            parse_map_symbol(duplicate, "double_fault_test_trigger")
+
+    def test_image_offset_matches_guest_code_window_uniquely(self) -> None:
+        image = bytes(range(128))
+        self.assertEqual(find_unique_image_offset(image, image[37:101]), 37)
+
+    def test_image_offset_rejects_ambiguous_instruction_window(self) -> None:
+        with self.assertRaises(ValueError):
+            find_unique_image_offset(b"A" * 256, b"A" * 64)
+
+    def test_bad_stack_is_noncanonical_and_register_contract_is_x86_64(self) -> None:
+        self.assertEqual(GDB_REG_RSP, 7)
+        self.assertEqual(GDB_REG_RIP, 16)
+        self.assertEqual(DOUBLE_FAULT_BAD_RSP, 0x0200000000000008)
+        self.assertGreater(DOUBLE_FAULT_BAD_RSP, 0x0000800000000000)
+        self.assertLess(DOUBLE_FAULT_BAD_RSP, 0xFFFF800000000000)
+
+    def test_qemu_command_exposes_only_a_private_gdb_unix_socket(self) -> None:
+        command = build_double_fault_qemu_command(
+            "qemu-system-x86_64",
+            Path("build/esp"),
+            Path("CODE.fd"),
+            Path("VARS.fd"),
+            Path("double-fault.serial.log"),
+            Path("/tmp/pa-double-fault-gdb.sock"),
+        )
+        chardev = command[command.index("-chardev") + 1]
+        self.assertEqual(
+            chardev,
+            "socket,path=/tmp/pa-double-fault-gdb.sock,server=on,wait=off,id=gdb0",
+        )
+        self.assertEqual(command[command.index("-gdb") + 1], "chardev:gdb0")
+        self.assertEqual(command[command.index("-monitor") + 1], "none")
+        self.assertIn("file:double-fault.serial.log", command)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
