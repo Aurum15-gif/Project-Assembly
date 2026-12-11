@@ -525,12 +525,12 @@ assert "mov ecx, 0xFE" in live_cache and "mov ecx, 0x2FF" in live_cache
 assert "mov ecx, 0x277" in live_cache
 assert "0x200" in live_cache and "CACHE_MTRR_RANGE_VALID" in live_cache
 for forbidden in (
-    r"(?m)^\\s*wrmsr\\b",
-    r"(?m)^\\s*mov\\s+cr0\\s*,",
-    r"(?m)^\\s*mov\\s+cr3\\s*,",
-    r"(?m)^\\s*mov\\s+cr4\\s*,",
-    r"(?m)^\\s*invlpg\\b",
-    r"(?m)^\\s*invpcid\\b",
+    r"(?m)^\s*wrmsr\b",
+    r"(?m)^\s*mov\s+cr0\s*,",
+    r"(?m)^\s*mov\s+cr3\s*,",
+    r"(?m)^\s*mov\s+cr4\s*,",
+    r"(?m)^\s*invlpg\b",
+    r"(?m)^\s*invpcid\b",
 ):
     assert re.search(forbidden, live_cache) is None, forbidden
 
