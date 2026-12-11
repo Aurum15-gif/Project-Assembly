@@ -86,11 +86,11 @@ interrupt return paths.
 ## Validation status
 
 Source-structure checks verify GDT/TSS/IDT setup, the three IST assignments, all
-32 exception stubs, and the selected error-code vector set. The native GitHub
-Actions workflow assembles and links the module and boots the ordinary kernel
-path under QEMU/OVMF. Those boots do not deliberately inject NMI, double fault,
-or machine check, so runtime fault-delivery behavior and physical-hardware
-behavior remain unverified.
+32 exception stubs, and the selected error-code vector set. The native GitHub Actions workflow assembles and links the module, boots the
+ordinary kernel path under QEMU/OVMF, and runs a separate QEMU-monitor NMI
+injection smoke test. The NMI test confirms vector-2 dispatch and the fatal
+halt path; it does not inject a double fault or machine check. Physical-hardware
+delivery and fault behavior remain unverified.
 
 
 ## Fatal diagnostic output
@@ -126,3 +126,20 @@ TSS, or external-interrupt routing is implemented.
 This API is not called by startup, the build seal, or activation READY. The
 normal QEMU boot does not call it and does not inject these events. The audit
 adds no CR/MSR writes, page-table writes, TLB invalidations, or CR3 switch.
+
+
+## QEMU NMI delivery smoke test — Milestone 153
+
+After the normal boot test reaches READY and all ordered startup milestones,
+`tools/qemu_fault_delivery_test.py` opens a private QEMU HMP Unix monitor
+socket and issues the `nmi` command. The dispatcher emits
+`Project Assembly: NMI vector 2 dispatched` only when the saved exception
+vector is 2, then emits the common fatal message and remains in its HLT loop.
+The test requires those markers in order and verifies that QEMU remains active
+after the halt marker.
+
+The test exercises QEMU's emulated NMI delivery through the installed IDT
+entry and IST2 path. It does not generate an actual double fault or machine
+check, does not test NMI nesting or machine-check recovery, and does not prove
+physical-hardware NMI routing. It is a separate CI gate after normal QEMU boot;
+normal kernel startup is unchanged.
