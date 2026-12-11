@@ -268,6 +268,45 @@ yet. Callers must retain the owner record and all associated metadata while any
 root can reference those pages. The allocator, binder, and validator are not
 called by startup; no AP is admitted and no INIT/SIPI or APIC ICR write occurs.
 
+
+## AP resource mapping transaction contract (Milestone 81 work in progress)
+
+The mapping transaction is specified independently of the v80 physical
+allocator and binder. Its required order is: commit the complete stack
+mapping, commit the complete CPU-local mapping, register the stack extent in
+the inactive address-space ledger, then register the CPU-local extent. The
+ledger must not be updated until both mappings have been proven complete.
+
+A mapping adapter must distinguish three outcomes for each extent:
+
+- `COMMITTED`: this transaction installed the exact mapping and owns its
+  rollback responsibility until publication is complete;
+- `EXACT_UNCHANGED`: the exact mapping already existed with the required
+  physical pages, permissions, and cache policy; it is not transaction-owned;
+- `COMMITTED_UNLEDGERED`: page-table publication occurred, but the address-space
+  ledger update did not complete. The mapping must be retained and reconciled;
+  it must not be treated as an ordinary failure or blindly unmapped.
+
+A plain failure means no PTE or ledger state changed. If the second mapping
+fails after the first was newly committed, only that newly committed first
+mapping may be rolled back. A failed rollback must retain the mapping state and
+an explicit rollback diagnostic. If either ledger registration fails after
+both mappings exist, neither mapping may be rolled back. Recovery retries only
+the missing ledger operation, preserving already-registered extents and never
+replaying the mapping commit.
+
+Initialization is a later phase and is permitted only after both extents are
+ledgered. It must resolve both complete physical extents through verified
+active-root, supervisor-writable, effective-WB aliases before writing or
+zeroing memory. A failed alias proof blocks initialization. This contract does
+not create a stack guard page.
+
+The host reference suite models these transitions, including committed-but-
+unledgered outcomes, ledger-only recovery, and the writable-WB initialization
+gate. It does not constitute an implementation of the NASM adapter. The
+current source still has no AP mapping module or mapping/recovery ABI; those
+remain the next implementation step. AP startup remains disconnected.
+
 ## Deliberate limits
 
 - The bootloader loads the image into a reserved below-1-MiB page and publishes
@@ -291,8 +330,10 @@ called by startup; no AP is admitted and no INIT/SIPI or APIC ICR write occurs.
 `tools/test_ap_trampoline_validation.py` contains 58 reference-model and
 source-contract tests for the concrete page/root, complete resource-extent, and
 AP-local cache gates. The SMP suite additionally tests the cross-CPU lock-owner
-query. `tools/test_ap_trampoline_resources.py` contains 15 resource-allocation,
-rollback, owner-binding, and source-contract tests. `tools/test_ap_trampoline.py`
+query. `tools/test_ap_trampoline_resources.py` contains 20 resource-allocation,
+rollback, owner-binding, and source-contract tests. `tools/test_ap_trampoline_resource_map.py`
+contains 32 reference-model tests for the AP mapping transaction contract; it
+does not execute a NASM mapping implementation, because that module is not yet present. `tools/test_ap_trampoline.py`
 also covers preparation and mailbox behavior. These host tests do not execute the NASM implementation.
 `tools/test_artifact_verifier.py` validates synthetic trampoline header/mailbox
 fixtures. `make check-audit` checks the build manifest, ABI, linker layout,

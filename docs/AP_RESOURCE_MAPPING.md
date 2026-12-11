@@ -32,10 +32,11 @@ mappings in that root's lifecycle ledger.
 
 The reference contract distinguishes `ALLOCATED`, `MAPPING_STACK`,
 `MAPPING_LOCAL`, `MAPPINGS_COMMITTED`, `LEDGER_PARTIAL`,
-`COMMITTED_UNLEDGERED`, `LEDGERED`, and `ROLLBACK_REQUIRED`. The last three
-failure states retain ownership and are terminal for this API. Recovery needs
-an explicit reconciliation/unregister path; blindly rerunning the mapping
-transaction is forbidden.
+`COMMITTED_UNLEDGERED`, `LEDGERED`, and `ROLLBACK_REQUIRED`. Committed-but-
+unledgered and partially ledgered records retain both mappings. Recovery retries
+only the missing ledger operation; it never remaps or unmaps. Rollback-required
+records require a separate reconciliation/unregister path; blindly rerunning
+the mapping transaction is forbidden.
 
 The generic address-space ledger currently registers 4-KiB extents one at a
 time. Consequently, partial registration is possible and must be represented
@@ -44,8 +45,8 @@ registration, a resource teardown API, stack guard pages, or startup wiring.
 
 ## Validation boundary
 
-`tools/test_ap_trampoline_resource_map.py` is a Python reference-state-machine
-suite. It verifies ordering, rollback ownership, and committed-but-unledgered
-recovery behavior. It does not execute NASM or prove page-table machine-code
+`tools/test_ap_trampoline_resource_map.py` is a 32-test Python reference-state-machine
+suite. It verifies ordering, rollback ownership, committed-but-unledgered
+outcomes, ledger-only recovery, and the verified writable-WB initialization gate. It does not execute NASM or prove page-table machine-code
 behavior. Native assembly/link and QEMU/OVMF boot remain blocked by the missing
 NASM and emulator/firmware toolchain.

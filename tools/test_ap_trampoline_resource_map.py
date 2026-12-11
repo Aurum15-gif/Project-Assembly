@@ -22,6 +22,7 @@ class MapResult(Enum):
     COMMITTED = auto()
     EXACT_UNCHANGED = auto()
     FAILED = auto()
+    COMMITTED_UNLEDGERED = auto()
 
 
 @dataclass
@@ -44,8 +45,12 @@ def publish(record: Record, map_stack, map_local, unmap_stack, ledger_stack, led
     if result is MapResult.FAILED:
         record.state, record.error = State.ALLOCATED, "stack-map"
         return "map-failed"
-    record.stack_mapped = True
+    record.stack_mapped = result in (MapResult.COMMITTED, MapResult.EXACT_UNCHANGED,
+                                     MapResult.COMMITTED_UNLEDGERED)
     record.stack_owned_by_transaction = result is MapResult.COMMITTED
+    if result is MapResult.COMMITTED_UNLEDGERED:
+        record.state, record.error = State.COMMITTED_UNLEDGERED, "stack-commit-unledgered"
+        return "committed-unledgered"
 
     record.state = State.MAPPING_LOCAL
     result = map_local()
@@ -58,8 +63,12 @@ def publish(record: Record, map_stack, map_local, unmap_stack, ledger_stack, led
             record.stack_owned_by_transaction = False
         record.state, record.error = State.ALLOCATED, "local-map"
         return "map-failed"
-    record.local_mapped = True
+    record.local_mapped = result in (MapResult.COMMITTED, MapResult.EXACT_UNCHANGED,
+                                     MapResult.COMMITTED_UNLEDGERED)
     record.local_owned_by_transaction = result is MapResult.COMMITTED
+    if result is MapResult.COMMITTED_UNLEDGERED:
+        record.state, record.error = State.COMMITTED_UNLEDGERED, "local-commit-unledgered"
+        return "committed-unledgered"
     record.state = State.MAPPINGS_COMMITTED
 
     if not ledger_stack():
@@ -73,6 +82,41 @@ def publish(record: Record, map_stack, map_local, unmap_stack, ledger_stack, led
     record.state = State.LEDGERED
     record.error = ""
     return "ready-for-initialization"
+
+
+def recover_ledger(record: Record, ledger_stack, ledger_local):
+    """Retry ledger publication only; never remap or unmap committed pages."""
+    if record.state not in (State.COMMITTED_UNLEDGERED, State.LEDGER_PARTIAL):
+        return "bad-state"
+    if not record.stack_mapped or not record.local_mapped:
+        return "inconsistent-record"
+    if record.ledgered_extents == 0:
+        if not ledger_stack():
+            record.error = "ledger-stack"
+            return "recovery-required"
+        record.ledgered_extents = 1
+    if record.ledgered_extents == 1:
+        if not ledger_local():
+            record.state, record.error = State.LEDGER_PARTIAL, "ledger-local"
+            return "recovery-required"
+        record.ledgered_extents = 2
+    record.state, record.error = State.LEDGERED, ""
+    return "ready-for-initialization"
+
+
+def initialize(record: Record, resolve_writable_wb, zero_extent):
+    """Initialize only after both mappings are ledgered and aliases are proven."""
+    if record.state is not State.LEDGERED or record.ledgered_extents != 2:
+        return "bad-state"
+    aliases = resolve_writable_wb()
+    if aliases is None or len(aliases) != 2 or not all(aliases):
+        record.error = "writable-wb-alias"
+        return "alias-rejected"
+    if not zero_extent(aliases[0], aliases[1]):
+        record.error = "initialization-failed"
+        return "initialization-failed"
+    record.error = ""
+    return "initialized"
 
 
 class MappingTransactionTests(unittest.TestCase):
@@ -184,6 +228,71 @@ class MappingTransactionTests(unittest.TestCase):
     def test_success_clears_diagnostic(self):
         r, _, _ = self.run_case()
         self.assertEqual(r.error, "")
+
+
+    def test_stack_commit_without_ledger_stops_before_local_map(self):
+        r, out, calls = self.run_case(stack=MapResult.COMMITTED_UNLEDGERED)
+        self.assertEqual((out, r.state, r.stack_mapped),
+                         ("committed-unledgered", State.COMMITTED_UNLEDGERED, True))
+        self.assertEqual(calls, ["map-stack"])
+
+    def test_local_commit_without_ledger_preserves_both_mappings(self):
+        r, out, calls = self.run_case(local=MapResult.COMMITTED_UNLEDGERED)
+        self.assertEqual((out, r.state, r.stack_mapped, r.local_mapped),
+                         ("committed-unledgered", State.COMMITTED_UNLEDGERED, True, True))
+        self.assertEqual(calls, ["map-stack", "map-local"])
+
+    def test_recovery_retries_ledger_only(self):
+        r, _, calls = self.run_case(ledgers=(False, True))
+        recovery_calls = []
+        out = recover_ledger(r, lambda: recovery_calls.append("stack") or True,
+                             lambda: recovery_calls.append("local") or True)
+        self.assertEqual(out, "ready-for-initialization")
+        self.assertEqual(recovery_calls, ["stack", "local"])
+        self.assertNotIn("map-stack", recovery_calls)
+        self.assertEqual(r.state, State.LEDGERED)
+
+    def test_partial_ledger_recovery_does_not_duplicate_stack_entry(self):
+        r, _, _ = self.run_case(ledgers=(True, False))
+        calls = []
+        out = recover_ledger(r, lambda: calls.append("stack") or True,
+                             lambda: calls.append("local") or True)
+        self.assertEqual(out, "ready-for-initialization")
+        self.assertEqual(calls, ["local"])
+
+    def test_recovery_failure_preserves_partial_state(self):
+        r, _, _ = self.run_case(ledgers=(True, False))
+        out = recover_ledger(r, lambda: True, lambda: False)
+        self.assertEqual((out, r.state, r.ledgered_extents, r.error),
+                         ("recovery-required", State.LEDGER_PARTIAL, 1, "ledger-local"))
+
+    def test_recovery_rejects_allocated_state(self):
+        r = Record()
+        self.assertEqual(recover_ledger(r, lambda: True, lambda: True), "bad-state")
+
+    def test_initialization_requires_ledgered_state(self):
+        r = Record()
+        calls = []
+        self.assertEqual(initialize(r, lambda: calls.append("resolve"), lambda *_: True), "bad-state")
+        self.assertEqual(calls, [])
+
+    def test_initialization_requires_two_verified_aliases(self):
+        r, _, _ = self.run_case()
+        self.assertEqual(initialize(r, lambda: ["stack-alias", None], lambda *_: True), "alias-rejected")
+        self.assertEqual(r.error, "writable-wb-alias")
+
+    def test_initialization_uses_verified_aliases(self):
+        r, _, _ = self.run_case()
+        seen = []
+        out = initialize(r, lambda: ["stack-wb-rw", "local-wb-rw"],
+                          lambda stack, local: seen.extend((stack, local)) or True)
+        self.assertEqual(out, "initialized")
+        self.assertEqual(seen, ["stack-wb-rw", "local-wb-rw"])
+
+    def test_initialization_failure_is_reported(self):
+        r, _, _ = self.run_case()
+        self.assertEqual(initialize(r, lambda: [1, 2], lambda *_: False), "initialization-failed")
+        self.assertEqual(r.error, "initialization-failed")
 
 
 if __name__ == "__main__":
