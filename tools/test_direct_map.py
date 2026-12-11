@@ -219,7 +219,7 @@ def expect_error(code: int, fn, *args, **kwargs) -> None:
 
 
 def test_plan_address_does_not_overwrite_ledger_accumulators() -> None:
-    start = DIRECT_MAP_ASM.index("direct_map_plan_address:\\n")
+    start = DIRECT_MAP_ASM.index("direct_map_plan_address:")
     end = DIRECT_MAP_ASM.index("; Validate the effective cache type", start)
     address_fn = DIRECT_MAP_ASM[start:end]
     # These DMC_LOCAL slots alias previous_end, highest_end, and match_count
