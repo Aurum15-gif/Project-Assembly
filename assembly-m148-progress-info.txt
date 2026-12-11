@@ -10,4 +10,13 @@
 - The M148 routine scans all 256 IDT entries: present ring-0 interrupt-gate attributes, kernel CS selector, reserved dword zero, exact IST assignment for vectors 2/8/18, and executable supervisor identity-mapped handler pages.
 - Added source-contract checks to `tools/test_address_space_build.py` and documented the audit and busy-TSS rule in the transition/activation docs.
 - The descriptor auditor is not called from startup or activation READY. It makes no GDT/IDT/TR/TSS writes, CR3 writes, TLB invalidations, or interrupt-state changes. QEMU startup will not execute this standalone audit.
-- CI status: pending.
+- CI: GitHub Actions run 132 (run ID 48873935534) PASS for branch-head
+  commit f0bcf38a00f1594e24fd7647d69158f823f844d9. All 16 job steps passed:
+  toolchain readiness, source/ABI/build audits, boot/artifact regressions,
+  transactional build checks, firmware inventory, memory/paging/address-space
+  tests, native assembly/link, OVMF/QEMU startup, report/artifact collection,
+  and required-outcome enforcement.
+- Verification boundary: QEMU validated the unchanged ordinary startup
+  path. It did not execute address_space_build_verify_descriptor_state;
+  the descriptor auditor itself was validated by source-contract tests and
+  successful native assembly/link only. No replacement-root switch occurred.
