@@ -164,19 +164,12 @@ paging_resolve_uefi_identity:
     ; and platform-specific/unknown types are intentionally excluded.
     mov eax, [r13]
     mov [rel paging_uefi_resolver_diag_descriptor_type], eax
-    cmp eax, EFI_LOADER_CODE
-    jb .resolve_next_descriptor
-    cmp eax, EFI_CONVENTIONAL_MEMORY
-    jbe .resolve_type_allowed
-    cmp eax, EFI_ACPI_RECLAIM_MEMORY
-    je .resolve_type_allowed
-    cmp eax, EFI_ACPI_MEMORY_NVS
-    jne .resolve_next_descriptor
-.resolve_type_allowed:
     mov rax, [r13 + 32]             ; EFI_MEMORY_DESCRIPTOR.Attribute
     mov [rel paging_uefi_resolver_diag_descriptor_attributes], rax
-    ; Record the descriptor that contains the complete requested page, even
-    ; when its type/attributes cause the conservative eligibility filter below.
+
+    ; Record a descriptor that physically contains the complete requested
+    ; page before applying type/cache eligibility filters. This is diagnostic
+    ; state only; the production checks below remain unchanged.
     mov r8, [r13 + 8]
     mov rcx, [r13 + 24]
     test rcx, rcx
@@ -192,11 +185,23 @@ paging_resolve_uefi_identity:
     cmp r10, rcx
     ja .resolve_diag_range_done
     mov dword [rel paging_uefi_resolver_diag_cover_found], 1
-    mov eax, [rel paging_uefi_resolver_diag_descriptor_type]
-    mov [rel paging_uefi_resolver_diag_cover_type], eax
-    mov [rel paging_uefi_resolver_diag_cover_attributes], rax
+    mov ecx, [rel paging_uefi_resolver_diag_descriptor_type]
+    mov [rel paging_uefi_resolver_diag_cover_type], ecx
+    mov rcx, [rel paging_uefi_resolver_diag_descriptor_attributes]
+    mov [rel paging_uefi_resolver_diag_cover_attributes], rcx
 .resolve_diag_range_done:
-    mov edx, [r13 + 32]
+    mov eax, [r13]
+    cmp eax, EFI_LOADER_CODE
+    jb .resolve_next_descriptor
+    cmp eax, EFI_CONVENTIONAL_MEMORY
+    jbe .resolve_type_allowed
+    cmp eax, EFI_ACPI_RECLAIM_MEMORY
+    je .resolve_type_allowed
+    cmp eax, EFI_ACPI_MEMORY_NVS
+    jne .resolve_next_descriptor
+.resolve_type_allowed:
+    mov rax, [r13 + 32]             ; EFI_MEMORY_DESCRIPTOR.Attribute
+    mov edx, eax
     and edx, 0x1F                  ; Require WB eligibility, no competing cache bits.
     cmp edx, EFI_MEMORY_WB
     jne .resolve_next_descriptor
