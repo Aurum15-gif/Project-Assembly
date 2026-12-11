@@ -194,8 +194,11 @@ audits, all host reference suites, native NASM assembly/link, ordinary
 OVMF/QEMU boot, and NMI/MCE/double-fault QEMU delivery gates.
 
 M164 connects a bounded live metadata-only smoke to normal startup.
-The normal QEMU boot gate now requires the smoke's explicit success marker;
-the isolated NMI, machine-check, and double-fault delivery runs inherit that
-same required startup gate. This does not construct an inactive root, zero
-allocated pages, or perform a CR3 transition. Physical-hardware validation
-remains outstanding.
+GitHub Actions run #586 (run ID 48902002836) passed all host-validation groups,
+native NASM assembly/link, normal OVMF/QEMU boot with the explicit smoke
+success marker, and the isolated NMI, machine-check, and double-fault/IST1
+delivery tests. Final outcome enforcement passed on commit
+`a06625a238b8d87006cee43343f9f571cbe4285c`. The QEMU gate requires the smoke
+marker, and the exception-delivery runs inherit that same startup gate. This
+does not construct an inactive root, zero allocated pages, or perform a CR3
+transition. Physical-hardware validation remains outstanding.
