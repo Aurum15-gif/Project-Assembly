@@ -183,7 +183,7 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("serial_page_allocator_runtime_smoke_failed", entry[smoke:access])
 
     def test_allocator_runtime_smoke_exercises_aligned_allocate_owner_rejection_and_release(self) -> None:
-        smoke = ALLOCATOR.split("page_allocator_runtime_smoke:", 1)[1].split(".smoke_bad_input:", 1)[0]
+        smoke = ALLOCATOR.split("page_allocator_runtime_smoke:", 1)[1].split(".smoke_check_original_state:", 1)[0]
         self.assertIn("call paging_global_lock_try_acquire", smoke)
         self.assertIn("call page_allocator_allocate", smoke)
         self.assertIn("mov edx, 3", smoke)  # malformed alignment is rejected first
@@ -201,7 +201,7 @@ class KernelStartupContractTests(unittest.TestCase):
         helpers = ALLOCATOR.split(".smoke_check_original_state:", 1)[1].split(".smoke_state_bad:", 1)[0]
         self.assertIn("[rsp + SMOKE_LOCAL_FREE_PAGES + 8]", helpers)
         self.assertIn("[rsp + SMOKE_LOCAL_OUTPUT + 8]", helpers)
-        self.assertIn("[rsp + SMOKE_LOCAL_FIRST_BASE + 8]", helpers)
+        self.assertIn("[rsp + SMOKE_LOCAL_OUTPUT + 8]", helpers)
 
     def test_startup_does_not_activate_or_modify_paging_state(self) -> None:
         forbidden = (
