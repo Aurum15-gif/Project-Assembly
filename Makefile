@@ -1,4 +1,4 @@
-.PHONY: check check-audit check-boot check-firmware check-memory doctor preflight bootstrap-toolchain build test boot-test clean
+.PHONY: check check-audit check-boot check-firmware check-memory doctor preflight bootstrap-toolchain build native-build test boot-test clean
 
 # Keep the complete host-side gate, but expose bounded groups so failures can
 # be reproduced without rerunning every source/reference suite.
@@ -61,6 +61,10 @@ bootstrap-toolchain:
 	tools/bootstrap_toolchain.sh
 
 build: check
+	$(MAKE) native-build
+
+# Use after the bounded host checks have already passed (for example, in CI).
+native-build:
 	./build.sh
 
 test: build

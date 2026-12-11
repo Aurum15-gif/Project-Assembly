@@ -2,12 +2,13 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — bounded UEFI kernel-file reads (Milestone 55)
+## Current milestone — non-duplicating native CI build gate (Milestone 57)
 
-- The UEFI loader now accumulates short successful `EFI_FILE_PROTOCOL.Read` responses until EOF instead of assuming one read fills the requested buffer.
-- Each chunk is placed at the next unwritten address; impossible over-reported lengths and files reaching the 4 MiB limit are rejected.
-- Added six focused bootloader source regression tests and integrated them into `make check`.
-- Native NASM assembly/link and actual QEMU/OVMF execution remain blocked by missing tools in this environment. Source-level checks do not establish firmware behavior; no hardware boot or disk modification has occurred.
+- Added `make native-build` to run the real NASM/LLD build without rerunning the Python host-test groups.
+- Kept `make build` as the developer-facing complete gate: it runs `make check` first, then invokes `make native-build`.
+- Updated hosted CI to run the four bounded host-test groups once and then call `make native-build`, avoiding a second full validation pass before native assembly.
+- Added regression coverage proving CI uses the dedicated target while the ordinary `make build` command retains its checks.
+- NASM, QEMU, and OVMF remain unavailable in this execution environment; the real native build and VM boot have not yet run.
 
 ## Kernel and platform foundation
 

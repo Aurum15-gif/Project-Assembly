@@ -385,3 +385,38 @@ executes the NASM implementation. NASM, QEMU, and OVMF remain unavailable, so
 no native project assembly/link or actual firmware boot is claimed. No USB or
 target SSD was accessed, and paging activation remains disconnected from
 startup.
+
+## Milestone 57 — non-duplicating native CI build gate
+
+The Makefile now exposes `native-build`, which invokes `build.sh` without
+rerunning the Python host-test groups. The ordinary `build` target remains the
+full developer gate: it depends on `check` and then recursively invokes
+`native-build`. The hosted workflow already runs each bounded validation group
+under a distinct step, so its native assembly/link step now calls
+`make native-build` rather than `make build`. This preserves the source,
+manifest, and environment preflights in `build.sh` while avoiding a second
+execution of every host reference suite before assembly.
+
+Validation performed:
+
+- `make check-audit`: PASS.
+- `make check-boot`: PASS.
+- `make check-firmware`: PASS.
+- `make check-memory`: PASS on an isolated rerun after an earlier aggregate
+  command exceeded its execution window during the final activation test.
+- `tools/test_ci_workflow.py`: PASS, including the native-build target wiring
+  and diagnostic-artifact assertions.
+- `make doctor`: native assembly and VM boot remain BLOCKED.
+- `make native-build`: correctly stops during prerequisite preflight because
+  NASM is missing; an existing build-directory sentinel remains intact.
+- `make -n build` and `make -n native-build`: PASS; the full build target
+  retains the check dependency, while the CI-only native target invokes only
+  `build.sh`.
+- `git diff --check`: PASS.
+
+The container cannot resolve external hosts, so NASM/QEMU/OVMF could not be
+acquired here. This checkout's `origin` is a local repository bundle, not a
+hosted Git remote; the GitHub Actions workflow has not been triggered from this
+checkout. No native NASM object generation, final EFI/kernel link, or QEMU/OVMF
+boot is claimed. No USB or target SSD was accessed, and paging activation
+remains disconnected from startup.

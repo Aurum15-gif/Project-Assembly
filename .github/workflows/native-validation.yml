@@ -39,7 +39,7 @@ jobs:
         run: make check-memory
 
       - name: Assemble and link UEFI loader and kernel
-        run: make build
+        run: make native-build
 
       - name: Boot the generated image in QEMU with OVMF
         run: python3 tools/qemu_boot_test.py --timeout 90

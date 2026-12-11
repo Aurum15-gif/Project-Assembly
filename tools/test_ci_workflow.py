@@ -30,8 +30,14 @@ class NativeValidationWorkflowTests(unittest.TestCase):
                 self.assertIn(f"run: make {target}", self.source)
 
     def test_workflow_runs_real_build_and_ovmf_boot_gate(self) -> None:
-        self.assertIn("run: make build", self.source)
+        self.assertIn("run: make native-build", self.source)
+        self.assertNotIn("run: make build", self.source)
         self.assertIn("python3 tools/qemu_boot_test.py --timeout 90", self.source)
+
+    def test_native_build_target_avoids_repeating_host_test_groups(self) -> None:
+        makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
+        self.assertIn("build: check\n\t$(MAKE) native-build", makefile)
+        self.assertIn("native-build:\n\t./build.sh", makefile)
 
     def test_diagnostics_are_uploaded_even_after_failure(self) -> None:
         self.assertIn("if: always()", self.source)
