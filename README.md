@@ -170,12 +170,15 @@ must be supplied together and take precedence; an incomplete explicit pair is
 reported as BLOCKED. The pair must also refer to distinct filesystem objects;
 hard-link aliases and unverifiable file identity fail closed. `make preflight`
 returns a failure status when native-build tools are missing. On Debian/Ubuntu,
-install
-the toolchain and VM prerequisites with:
-
-```sh
-sudo apt-get install nasm lld qemu-system-x86 ovmf
-```
+use `make bootstrap-toolchain` to print the package-install command without
+changing the host. To apply it as root, run
+`sudo tools/bootstrap_toolchain.sh --apply`. The bootstrap bounds mirror
+acquisition to 15 seconds per protocol by default (set `APT_ACQUIRE_TIMEOUT`
+to another positive integer to change it), disables automatic retries, and
+checks that every requested package has an install candidate before invoking
+`apt-get install`. This catches the case where `apt-get update` exits
+successfully despite failed mirror/DNS fetches and no usable package indexes.
+A missing candidate stops the bootstrap without installing anything.
 
 The build-manifest audit verifies that every NASM source exists, every
 literal `%include` dependency resolves through the configured include paths,

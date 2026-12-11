@@ -39,11 +39,48 @@ if (( EUID != 0 )); then
     exit 2
 fi
 
-printf '[1/2] Refreshing package indexes...\n'
-if ! apt-get update; then
+if ! command -v apt-cache >/dev/null 2>&1; then
+    printf 'Missing required package-index query tool: apt-cache. No packages were installed.\n' >&2
+    exit 4
+fi
+
+APT_ACQUIRE_TIMEOUT="${APT_ACQUIRE_TIMEOUT:-15}"
+if [[ ! "$APT_ACQUIRE_TIMEOUT" =~ ^[1-9][0-9]*$ ]]; then
+    printf 'APT_ACQUIRE_TIMEOUT must be a positive integer number of seconds. No packages were installed.\n' >&2
+    exit 2
+fi
+
+printf '[1/3] Refreshing package indexes (timeout %ss, no retries)...\n' "$APT_ACQUIRE_TIMEOUT"
+if ! apt-get \
+    -o Acquire::Retries=0 \
+    -o "Acquire::http::Timeout=$APT_ACQUIRE_TIMEOUT" \
+    -o "Acquire::https::Timeout=$APT_ACQUIRE_TIMEOUT" \
+    update; then
     printf 'Package-index refresh failed; no packages were installed. Check network and repository configuration, then retry.\n' >&2
     exit 3
 fi
-printf '[2/2] Installing native-build and VM packages...\n'
+
+# apt-get update can return success even when every configured mirror failed
+# (for example, temporary DNS failure with an empty package-list directory).
+# Do not follow that misleading success with an install attempt. Require a
+# nonempty candidate for every requested package before invoking apt-get.
+printf '[2/3] Verifying package candidates...\n'
+if ! PACKAGE_POLICY="$(apt-cache policy "${PACKAGES[@]}")"; then
+    printf 'Could not query package candidates; no packages were installed.\n' >&2
+    exit 4
+fi
+for package in "${PACKAGES[@]}"; do
+    if ! awk -v package="$package" '
+        $0 == package ":" { in_package = 1; next }
+        in_package && /^[^[:space:]].*:/ { in_package = 0 }
+        in_package && $1 == "Candidate:" && $2 != "(none)" && $2 != "" { found = 1 }
+        END { exit !found }
+    ' <<< "$PACKAGE_POLICY"; then
+        printf 'No install candidate is available for %s; no packages were installed. Check DNS, mirror access, and apt sources, then retry.\n' "$package" >&2
+        exit 4
+    fi
+done
+
+printf '[3/3] Installing native-build and VM packages...\n'
 apt-get install -y --no-install-recommends "${PACKAGES[@]}"
 python3 "$ROOT/tools/check_environment.py"

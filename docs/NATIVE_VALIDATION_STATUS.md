@@ -1,3 +1,49 @@
+## Milestone 96 — fail-closed native toolchain bootstrap preflight
+
+- Hardened `tools/bootstrap_toolchain.sh --apply`: bounds each HTTP/HTTPS
+  package-index acquisition to 15 seconds by default, disables automatic
+  retries, then queries `apt-cache policy` and requires a nonempty install
+  candidate for each requested package before starting installation. The
+  timeout is configurable with positive-integer `APT_ACQUIRE_TIMEOUT`. It
+  stops with a distinct error if apt indexes cannot be queried or any package
+  has no candidate. This addresses Debian's behavior where `apt-get update`
+  can return success while warning that all configured mirror fetches failed.
+- Expanded `tools/test_bootstrap_toolchain.py` to six tests. They verify
+  dry-run non-mutation, bounded update options, update-before-install ordering,
+  successful candidate checks, invalid timeout rejection, update failure
+  handling, candidate-query failure handling, and the no-candidate-after-
+  successful-update case. In all failure cases, no install command is run.
+- Updated README instructions to prefer the guarded bootstrap script over a
+  direct package-install command.
+- Focused validation: bootstrap tests 6 PASS; Bash syntax, Python compilation,
+  and `git diff --check`: PASS.
+
+Toolchain acquisition attempt on 2026-12-11:
+- `apt-get update` could not resolve `deb.debian.org` for the trixie,
+  trixie-updates, or trixie-security repositories. The package-list directory
+  remains empty; `apt-cache policy` provides no candidates for NASM, QEMU, or
+  OVMF. The first direct update attempt explicitly used 10-second HTTP/HTTPS
+  timeouts and zero retries and reported DNS failures.
+- The first unbounded `tools/bootstrap_toolchain.sh --apply` attempt exceeded
+  the execution window while apt retried mirror connections. After adding a
+  configurable 15-second timeout and disabling retries, a second live attempt
+  completed preflight with exit 4: `apt-get update` warned that all indexes
+  failed, `apt-cache policy nasm qemu-system-x86 ovmf` returned no candidates,
+  and the bootstrap stopped before `apt-get install`. No packages were
+  installed. No alternate assembler or emulator was substituted.
+- The final `make doctor` reports native build and virtual boot BLOCKED;
+  `make native-build` exits 2 at prerequisite preflight. No build lock,
+  staging directory, or backup directory was created.
+- Available: `lld-link`, `ld.lld`, and Python 3. Missing: NASM,
+  `qemu-system-x86_64`, OVMF_CODE, and OVMF_VARS. Native assembly/link and
+  virtual boot remain BLOCKED. No QEMU/OVMF boot or physical-hardware test is
+  claimed.
+
+This milestone hardens acquisition preflight only. It does not claim the
+requested first native assembly/link cycle. Kernel startup, AP startup,
+INIT/SIPI delivery, CR3 activation, TLB invalidation, and multicore execution
+remain disabled.
+
 ## Milestone 95 — interactive QEMU firmware safety
 
 - `tools/run_qemu.sh` now obtains CODE/VARS from the shared resolver used by
