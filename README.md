@@ -2,9 +2,17 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — UEFI low-memory AP trampoline handoff (Milestone 76)
+## Current milestone — transactional AP resource allocation (Milestone 80)
 
-- The UEFI loader now opens the separately packaged `EFI/PROJECT/APTRAMP.BIN`, allocates one `EfiLoaderData` page with `AllocateMaxAddress`, and requires its physical base to be page-aligned in `0x1000..0xFF000` (the complete page remains below 1 MiB).
+- Added a fixed 96-byte per-AP resource record and a BSP-side transactional allocator for a contiguous 4–64 KiB stack and 1–16 KiB CPU-local extent, using dedicated physical-page owner tags. The allocator receives the AP request and includes the CPU-local virtual start offset when calculating the exact number of backing pages.
+- The allocator verifies the global mutation-lock/IF=0 contract, free-list and owner capacity, metadata non-overlap, and generation headroom before claiming pages. If the CPU-local claim fails, it releases the stack claim; rollback failures are preserved as `ROLLBACK_REQUIRED` instead of hiding the outstanding ownership.
+- Added a binder that matches the resource record to the AP request, confirms complete owner-ledger coverage, and installs the allocator generation and exact physical bases/sizes into the 128-byte validation context. It invokes the full target-root validator, which checks each virtual page against the matching allocated physical page and restores prior context values on failure.
+- `AP_TRAMPOLINE_VALIDATE_CONTEXT` is 128 bytes; the existing 128-byte launch request is unchanged. The new resource allocator/binder object is linked into both kernel outputs, with 20 focused host reference/source-contract tests.
+- The allocator reserves physical pages only: it does not map, zero, or release a successfully bound resource set. Startup does not call the allocator or binder. No INIT/SIPI, APIC ICR write, CR3 activation, or AP admission is enabled. NASM, QEMU and OVMF are unavailable, so native assembly/link and real firmware boot remain outstanding.
+
+## Previous milestone — UEFI low-memory AP trampoline handoff (Milestone 76)
+
+- The UEFI loader opens the separately packaged `EFI/PROJECT/APTRAMP.BIN`, allocates one `EfiLoaderData` page with `AllocateMaxAddress`, and requires its physical base to be page-aligned in `0x1000..0xFF000` (the complete page remains below 1 MiB).
 - The loader accumulates short reads to exactly 4096 bytes, probes one extra byte to reject oversized files, validates the fixed v1 image header and canonical EMPTY mailbox, then publishes the trampoline physical base and size in BootInfo protocol v2.
 - The low page is explicitly recorded as a boot-owned memory reservation and excluded from the prospective conventional-memory allocation plan. The kernel rejects malformed or out-of-range trampoline metadata.
 - This milestone only loads and reserves the image. It does not prepare the launch mailbox, create an AP stack, map the AP transition environment, write APIC registers, send INIT/SIPI, or bring an AP online. NASM and firmware/emulator execution remain required before relying on the code.

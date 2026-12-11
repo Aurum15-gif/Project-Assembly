@@ -132,10 +132,58 @@ struc AP_TRAMPOLINE_VALIDATE_CONTEXT
     .cpu_local_size:                resq 1
     .entry_code_base:               resq 1
     .entry_code_size:               resq 1
+    .stack_physical_base:           resq 1
+    .cpu_local_physical_base:       resq 1
 endstruc
 
-%if AP_TRAMPOLINE_VALIDATE_CONTEXT_size != 112
-    %error "AP_TRAMPOLINE_VALIDATE_CONTEXT must remain exactly 112 bytes"
+%if AP_TRAMPOLINE_VALIDATE_CONTEXT_size != 128
+    %error "AP_TRAMPOLINE_VALIDATE_CONTEXT must remain exactly 128 bytes"
+%endif
+
+; Per-AP physical resource reservation record.
+; ap_trampoline_resources_allocate(RDI=record, RSI=request) allocates one
+; contiguous stack and one contiguous CPU-local extent from the checked page
+; allocator. It validates the request generation/reserved fields and the full
+; canonical CPU-local byte range; its virtual start offset determines the exact
+; physical page count. Mapping those pages into the target root is separate;
+; ap_trampoline_resources_bind later proves the complete virtual-to-physical
+; mappings before mailbox preparation.
+%define AP_TRAMPOLINE_RESOURCE_FLAG_VALID       (1 << 0)
+%define AP_TRAMPOLINE_RESOURCE_STATE_EMPTY      0
+%define AP_TRAMPOLINE_RESOURCE_STATE_CLAIMING   1
+%define AP_TRAMPOLINE_RESOURCE_STATE_READY      2
+%define AP_TRAMPOLINE_RESOURCE_STATE_ROLLBACK_REQUIRED 3
+
+%define AP_TRAMPOLINE_RESOURCE_STATUS_OK         0
+%define AP_TRAMPOLINE_RESOURCE_STATUS_INVALID    1
+%define AP_TRAMPOLINE_RESOURCE_STATUS_STATE      2
+%define AP_TRAMPOLINE_RESOURCE_STATUS_LOCK       3
+%define AP_TRAMPOLINE_RESOURCE_STATUS_CAPACITY   4
+%define AP_TRAMPOLINE_RESOURCE_STATUS_NO_SPACE   5
+%define AP_TRAMPOLINE_RESOURCE_STATUS_ROLLBACK   6
+%define AP_TRAMPOLINE_RESOURCE_STATUS_GENERATION 7
+%define AP_TRAMPOLINE_RESOURCE_STATUS_ALLOCATOR   8
+
+struc AP_TRAMPOLINE_RESOURCE_RECORD
+    .state:                         resd 1
+    .flags:                         resd 1
+    .apic_id:                       resd 1
+    .last_error:                    resd 1
+    .launch_generation:             resq 1
+    .allocator_info:                resq 1
+    .allocator_generation:          resq 1
+    .stack_base:                    resq 1
+    .stack_page_count:              resq 1
+    .cpu_local_base:                resq 1
+    .cpu_local_page_count:          resq 1
+    .stack_bytes:                   resq 1
+    .cpu_local_bytes:               resq 1
+    .rollback_error:                resd 1
+    .reserved:                      resd 1
+endstruc
+
+%if AP_TRAMPOLINE_RESOURCE_RECORD_size != 96
+    %error "AP_TRAMPOLINE_RESOURCE_RECORD must remain exactly 96 bytes"
 %endif
 
 ; AP-local cache qualification runs on the AP itself after the target root is

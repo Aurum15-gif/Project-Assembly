@@ -1,6 +1,20 @@
 # Implementation Status
 
-## Current milestone — AP executable-resource and per-AP cache validation (Milestone 79)
+## Current milestone — transactional AP resource allocation (Milestone 80)
+
+**Source implementation:** added the fixed 96-byte `AP_TRAMPOLINE_RESOURCE_RECORD` ABI and `kernel/cpu/ap_trampoline_resources.asm`. `ap_trampoline_resources_allocate(RDI=record, RSI=request)` requires IF=0, BSP ownership of the shared mutation lock, and no pending SMP reclamation barrier. It validates the request launch generation, reserved fields, flags, and CPU-local canonical address before claiming anything. It derives the CPU-local claim page count from the request virtual-address page offset plus the requested byte length, preventing under-allocation for page-crossing objects. It validates pairwise disjoint allocator/record metadata, free-list counters, owner capacity, and generation headroom, then first-fit claims a contiguous 4–64 KiB stack under `PAGE_OWNER_AP_STACK` and a contiguous 1–16 KiB CPU-local extent under `PAGE_OWNER_AP_CPU_LOCAL`. Both claims must complete with the exact expected allocator generation before the record becomes READY. A failed second claim rolls the stack claim back; allocator API failures are distinguished from genuine no-space results. A failed rollback or malformed post-claim snapshot preserves the remaining owned extents in `ROLLBACK_REQUIRED` for explicit reconciliation.
+
+`ap_trampoline_resources_bind` binds a READY resource record to the matching request and 128-byte validation context. It checks launch/APIC identity, owner-ledger coverage of both complete physical extents, allocator generation stability, and pairwise disjointness of the record, request, context, sequence, APIC inventory, allocator header, and allocator metadata arrays. It transactionally installs the allocator pointer/generation, exact requested byte sizes, and allocated physical bases into the validation context, then calls `ap_trampoline_validate_root`. That root callback verifies every virtual page translates to the exact allocated physical page with the existing permissions, effective WB, and owner requirements. Any failed proof restores the original context values.
+
+**ABI:** `AP_TRAMPOLINE_VALIDATE_CONTEXT` is now 128 bytes. The 128-byte `AP_TRAMPOLINE_REQUEST` remains unchanged. The new `AP_TRAMPOLINE_RESOURCE_RECORD` is 96 bytes. The resource module is linked into both kernel outputs and its 20-test reference/source-contract suite is integrated into `check-memory`.
+
+**Host validation:** all five bounded project groups passed independently: `check-audit`, `check-boot`, `check-build-transaction` (8 tests), `check-firmware`, and `check-memory`. The focused resource suite passes 20 tests; the AP validation suite passes 58 tests and the AP trampoline preparation suite passes 73 tests. The audit checks 39 NASM source/object pairs, one standalone AP image, three linker invocations, 114 exported symbols, and 91 call-entry stack checks. These Python tests are reference/source-contract tests; they do not execute NASM machine code. The aggregate `make check` was not run as one command.
+
+**Activation boundary:** allocation and binding are opt-in only. The allocator reserves but does not map or zero the pages. The caller must create and initialize mappings before bind. There is deliberately no `READY`-resource release routine until a safe page-table unmap/teardown transaction exists. No startup call, INIT/SIPI delivery, APIC ICR write, CR3 activation, TLB invalidation, or AP admission is connected.
+
+**Native validation:** NASM, QEMU, and OVMF are unavailable in the current environment. Native assembly/link and firmware boot remain outstanding.
+
+## Previous milestone — AP executable-resource and per-AP cache validation (Milestone 79)
 
 **Source implementation:** expanded `AP_TRAMPOLINE_VALIDATE_CONTEXT` from 96 to 112 bytes while preserving the 128-byte request ABI. The context now carries the complete executable-entry code base and size. `ap_trampoline_validate_root` requires the entry to lie inside that bounded code extent, validates every intersecting 4-KiB mapping as supervisor RO/X/WB, and requires each physical page to be owned by `PAGE_OWNER_KERNEL`. Code may not overlap the AP stack or CPU-local object.
 
@@ -27,7 +41,7 @@ Added the 56-byte `AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT` and exported `ap_trampolin
 
 The Python suite is a reference model and source-contract test; it does not execute NASM machine code. The AP-side gate is callable but is not wired into the trampoline startup or AP admission path. A future caller must provide valid disjoint scratch buffers and keep the shared mutation lock held across the local AP proof. Native assembly, real firmware boot, and hardware validation remain outstanding. No USB device or target SSD was accessed or modified. Project Assembly remains an early OS bootstrap, not an installable desktop OS.
 
-## Current milestone — UEFI low-memory AP trampoline handoff (Milestone 76)
+## Previous milestone — UEFI low-memory AP trampoline handoff (Milestone 76)
 
 **Source implementation:** the UEFI loader now opens `EFI/PROJECT/APTRAMP.BIN`, allocates one `EfiLoaderData` page with `AllocateMaxAddress`, requires a 4-KiB-aligned base in `0x1000..0xFF000`, accumulates short reads to exactly 4096 bytes, probes EOF with a one-byte read, and validates the immutable header plus canonical EMPTY mailbox. BootInfo protocol v2 carries the physical base and image size; the kernel validates those fields, and the memory inventory adds a fifth explicit reservation overlay.
 **Focused tests:** 11 AP trampoline loader source-contract tests have been added. These test the control-flow contracts only; they do not execute UEFI firmware or NASM machine code.

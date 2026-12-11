@@ -36,6 +36,7 @@ SECTION .text
 GLOBAL ap_trampoline_validate_page
 GLOBAL ap_trampoline_validate_root
 GLOBAL ap_trampoline_validate_local_cache
+GLOBAL ap_trampoline_validate_canonical
 
 ; Require PAT index zero for any supported leaf size. PTE PAT is bit 7;
 ; large-page PAT is bit 12. PWT/PCD are bits 3/4 at every leaf level. Then
@@ -557,6 +558,19 @@ ap_trampoline_validate_owned_range:
     mov r14, rax                    ; exclusive rounded virtual end
     cmp r13, r14
     jae .owned_bad
+    mov [rsp + 56], r13             ; first rounded virtual page
+    mov [rsp + 64], r9              ; optional exact physical base (zero for code)
+    cmp ebp, PAGE_OWNER_KERNEL
+    je .owned_expected_optional
+    test r9, r9
+    jz .owned_bad                   ; AP data extents must bind to allocation bases
+    test r9, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .owned_bad
+.owned_expected_optional:
+    mov rax, r14
+    sub rax, r13
+    add rax, r9
+    jc .owned_bad                   ; expected physical span must not wrap
 
     ; Every page reached by the rounded walk must remain canonical.
     mov rdi, r13
@@ -620,6 +634,16 @@ ap_trampoline_validate_owned_range:
     mov rsi, [rsp + PAGING_RESULT.physical_address]
     test rsi, 4095
     jnz .owned_bad
+    mov rax, [rsp + 64]
+    test rax, rax
+    jz .owned_expected_phys_ok
+    mov rcx, r13
+    sub rcx, [rsp + 56]
+    add rax, rcx
+    jc .owned_bad
+    cmp rax, rsi
+    jne .owned_bad                  ; each VA page must map its allocated PA page
+.owned_expected_phys_ok:
     mov rdx, rsi
     add rdx, PAGE_ALLOCATOR_PAGE_SIZE
     jc .owned_bad
@@ -775,6 +799,7 @@ ap_trampoline_validate_root:
     mov rsi, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.entry_code_base]
     mov rdx, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.entry_code_size]
     mov ecx, PAGE_OWNER_KERNEL
+    xor r9d, r9d                    ; executable extent may be non-contiguous
     call ap_trampoline_validate_owned_range
     cmp eax, 1
     jne .root_bad
@@ -785,6 +810,7 @@ ap_trampoline_validate_root:
     mov rsi, rbp
     mov rdx, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.stack_size]
     mov ecx, PAGE_OWNER_AP_STACK
+    mov r9, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.stack_physical_base]
     call ap_trampoline_validate_owned_range
     cmp eax, 1
     jne .root_bad
@@ -795,6 +821,7 @@ ap_trampoline_validate_root:
     mov rsi, [rbx + AP_TRAMPOLINE_REQUEST.cpu_local]
     mov rdx, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.cpu_local_size]
     mov ecx, PAGE_OWNER_AP_CPU_LOCAL
+    mov r9, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.cpu_local_physical_base]
     call ap_trampoline_validate_owned_range
     cmp eax, 1
     jne .root_bad
@@ -865,7 +892,7 @@ ap_trampoline_validate_local_cache:
     push r13
     push r14
     push r15
-    sub rsp, 552                    ; 18 region pairs + request/context copies; aligned
+    sub rsp, 568                    ; 18 region pairs + 128-byte request/context copies; aligned
     mov r12, rdi                    ; local cache context
     mov r13, [r12 + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.request]
     mov r14, 0                      ; base AP_TRAMPOLINE_VALIDATE_CONTEXT
@@ -1135,7 +1162,7 @@ ap_trampoline_validate_local_cache:
 .local_bad:
     xor eax, eax
 .local_done:
-    add rsp, 552
+    add rsp, 568
     pop r15
     pop r14
     pop r13

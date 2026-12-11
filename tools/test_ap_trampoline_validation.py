@@ -762,7 +762,7 @@ class ReferenceTests(unittest.TestCase):
 class SourceContractTests(unittest.TestCase):
     def test_validation_context_abi_has_fixed_size_and_generation_binding(self):
         self.assertIn("struc AP_TRAMPOLINE_VALIDATE_CONTEXT", ABI)
-        self.assertIn("AP_TRAMPOLINE_VALIDATE_CONTEXT_size != 112", ABI)
+        self.assertIn("AP_TRAMPOLINE_VALIDATE_CONTEXT_size != 128", ABI)
         self.assertIn(".entry_code_base", ABI)
         self.assertIn(".entry_code_size", ABI)
         self.assertIn("AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT_size != 56", ABI)

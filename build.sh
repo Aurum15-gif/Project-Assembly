@@ -123,6 +123,9 @@ nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/cpu/ap_trampoline_validate.asm" \
     -o "$BUILD/obj/kernel-ap-trampoline-validate.o"
 nasm -f elf64 -I "$ROOT/" \
+    "$ROOT/kernel/cpu/ap_trampoline_resources.asm" \
+    -o "$BUILD/obj/kernel-ap-trampoline-resources.o"
+nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/firmware/memory_map.asm" \
     -o "$BUILD/obj/kernel-memory-map.o"
 nasm -f elf64 -I "$ROOT/" \
@@ -218,7 +221,7 @@ ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary \
     -Map "$BUILD/kernel.map" \
     -o "$ESP/EFI/PROJECT/KERNEL.BIN" \
     "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o" "$BUILD/obj/kernel-serial.o" \
-    "$BUILD/obj/kernel-cpuid.o" "$BUILD/obj/kernel-apic.o" "$BUILD/obj/kernel-ap-trampoline-prepare.o" "$BUILD/obj/kernel-ap-trampoline-validate.o" "$BUILD/obj/kernel-memory-map.o" \
+    "$BUILD/obj/kernel-cpuid.o" "$BUILD/obj/kernel-apic.o" "$BUILD/obj/kernel-ap-trampoline-prepare.o" "$BUILD/obj/kernel-ap-trampoline-validate.o" "$BUILD/obj/kernel-ap-trampoline-resources.o" "$BUILD/obj/kernel-memory-map.o" \
     "$BUILD/obj/kernel-page-allocator.o" "$BUILD/obj/kernel-page-access.o" "$BUILD/obj/kernel-direct-map.o" "$BUILD/obj/kernel-direct-map-install.o" "$BUILD/obj/kernel-cache-policy.o" "$BUILD/obj/kernel-paging.o" "$BUILD/obj/kernel-paging-alias-guard.o" "$BUILD/obj/kernel-paging-root-set.o" "$BUILD/obj/kernel-paging-smp.o" "$BUILD/obj/kernel-paging-map-policy.o" \
     "$BUILD/obj/kernel-paging-commit.o" "$BUILD/obj/kernel-paging-commit-full.o" \
     "$BUILD/obj/kernel-paging-space.o" "$BUILD/obj/kernel-paging-unmap.o" "$BUILD/obj/kernel-paging-teardown.o" "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
@@ -230,7 +233,7 @@ ld.lld -T "$ROOT/kernel/linker.ld" --emit-relocs \
     -Map "$BUILD/kernel-reloc.map" \
     -o "$BUILD/kernel-reloc.elf" \
     "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o" "$BUILD/obj/kernel-serial.o" \
-    "$BUILD/obj/kernel-cpuid.o" "$BUILD/obj/kernel-apic.o" "$BUILD/obj/kernel-ap-trampoline-prepare.o" "$BUILD/obj/kernel-ap-trampoline-validate.o" "$BUILD/obj/kernel-memory-map.o" \
+    "$BUILD/obj/kernel-cpuid.o" "$BUILD/obj/kernel-apic.o" "$BUILD/obj/kernel-ap-trampoline-prepare.o" "$BUILD/obj/kernel-ap-trampoline-validate.o" "$BUILD/obj/kernel-ap-trampoline-resources.o" "$BUILD/obj/kernel-memory-map.o" \
     "$BUILD/obj/kernel-page-allocator.o" "$BUILD/obj/kernel-page-access.o" "$BUILD/obj/kernel-direct-map.o" "$BUILD/obj/kernel-direct-map-install.o" "$BUILD/obj/kernel-cache-policy.o" "$BUILD/obj/kernel-paging.o" "$BUILD/obj/kernel-paging-alias-guard.o" "$BUILD/obj/kernel-paging-root-set.o" "$BUILD/obj/kernel-paging-smp.o" "$BUILD/obj/kernel-paging-map-policy.o" \
     "$BUILD/obj/kernel-paging-commit.o" "$BUILD/obj/kernel-paging-commit-full.o" \
     "$BUILD/obj/kernel-paging-space.o" "$BUILD/obj/kernel-paging-unmap.o" "$BUILD/obj/kernel-paging-teardown.o" "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \

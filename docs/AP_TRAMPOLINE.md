@@ -1,4 +1,4 @@
-# AP startup trampoline image, mailbox, and resource qualification (Milestones 75–79)
+# AP startup trampoline image, mailbox, resource allocation, and qualification (Milestones 75–80)
 
 ## Scope and activation boundary
 
@@ -130,7 +130,7 @@ executable mapping remain part of the caller's trusted-kernel contract.
 
 ## Concrete ownership, executable extent, and per-AP cache callbacks (Milestones 77–79)
 
-`AP_TRAMPOLINE_VALIDATE_CONTEXT` is a fixed 112-byte context carried through
+`AP_TRAMPOLINE_VALIDATE_CONTEXT` is a fixed 128-byte context carried through
 `AP_TRAMPOLINE_REQUEST.cookie`. It binds the callbacks to BootInfo v2, the
 complete `MEMORY_MAP_INFO` inventory, the target `PAGING_INFO`, table resolver
 and cookie, captured `CACHE_POLICY_INFO`, root-generation token, allocator
@@ -171,7 +171,7 @@ target AP after its target root is active, it runs `cpu_detect`,
 `paging_capture_context`, and `cache_policy_capture` on that AP itself. It
 requires MSR/MTRR/PAT/PAE/long-mode/NX features, the exact requested active
 CR3 root, and matching physical/virtual widths. It then copies the request and
-112-byte validation context to private stack storage, replaces the paging and
+128-byte validation context to private stack storage, replaces the paging and
 cache-policy pointers with the AP-local snapshots, and reruns
 `ap_trampoline_validate_root`. Thus all code, stack, CPU-local, and SIPI-page
 WB checks are evaluated against the executing AP's actual PAT, MTRR, and CR0
@@ -193,13 +193,88 @@ callbacks do not allocate resources, add mappings, activate CR3, change cache
 configuration, write APIC registers, send INIT/SIPI, or admit a CPU online.
 Function-code and resolver provenance remain trusted kernel inputs.
 
+
+## Transactional AP stack and CPU-local resource allocation (Milestone 80)
+
+`AP_TRAMPOLINE_RESOURCE_RECORD` is a fixed 96-byte, caller-owned record.
+The exported interfaces are `ap_trampoline_resources_allocate(RDI=record, RSI=request)`
+and `ap_trampoline_resources_bind(RDI=record, RSI=request, RDX=context)`.
+Resource return values use `AP_TRAMPOLINE_RESOURCE_STATUS_*`, including a
+distinct allocator-failure status so a rejected allocator API call is not
+reported as genuine memory exhaustion. Its state progresses from `EMPTY` through `CLAIMING` to `READY`; a failed rollback
+publishes `ROLLBACK_REQUIRED` and preserves the still-owned physical extent for
+explicit recovery. The record binds the reservation to an APIC ID, nonzero
+launch generation, allocator pointer, requested stack/CPU-local byte lengths,
+returned physical bases, page counts, and allocator generation.
+
+`ap_trampoline_resources_allocate(RDI=record, RSI=request)` requires the BSP to
+have interrupts disabled, own the shared page-table mutation lock, and have no
+pending SMP reclamation barrier. The request interval is validated and must be
+pairwise disjoint from the record and allocator metadata; its nonzero CPU-local
+virtual address supplies the first-page offset used when computing the exact
+physical page count. The request launch generation must match the record,
+reserved fields and flags must be zero, and both the first and final CPU-local
+bytes must be canonical for the request's 48- or 57-bit virtual-address width
+before any claim. It validates that the record, allocator
+header, full free-range array, and full owner array are non-wrapping and
+pairwise disjoint. It also validates allocator capacities and generation headroom
+before mutation. It then scans the checked free list and claims one contiguous
+4–64 KiB stack extent as `PAGE_OWNER_AP_STACK`, followed by one contiguous
+1–16 KiB CPU-local extent as `PAGE_OWNER_AP_CPU_LOCAL`. Its exact claim size is
+`(virtual_page_offset + cpu_local_bytes + 4095) / 4096` using integer
+division, so an object crossing a page boundary cannot be under-reserved even
+when its byte length is exactly page-sized. Each successful allocator claim
+increments the allocator generation. `READY` is published only after both claims succeed and
+the exact expected generation is observed.
+
+The second claim is transactional with respect to the first: a genuine no-space
+result or allocator API failure causes an immediate owner-checked release of
+the stack extent. A successful rollback clears the output extent and leaves the
+record `EMPTY`, preserving the original error status. If rollback fails, the
+record becomes `ROLLBACK_REQUIRED`; its stack base/page count remain recorded,
+and the allocator's release error is retained separately. A malformed
+allocator snapshot or unexpected generation change after a claim also retains
+the claimed extent in `ROLLBACK_REQUIRED`. Such a record must not be reused or
+silently reset; recovery must reconcile the live owner ledger under the same
+allocator serialization policy. Empty records that failed before any claim may
+be retried only after the caller explicitly reinitializes their error fields.
+
+Allocation reserves physical pages only. It does not map them, zero them, set up
+guard pages, create CPU-local contents, or free a `READY` resource set. The caller
+must build the stack and CPU-local mappings in the intended inactive AP root,
+initialize the memory through an independently verified writable mapping, and
+then call `ap_trampoline_resources_bind` before launch preparation.
+
+`ap_trampoline_resources_bind(RDI=record, RSI=request, RDX=context)` requires
+a `READY` record and the BSP mutation lock with interrupts disabled. It checks
+the APIC sequence target and launch generation against the record, validates
+the complete allocator metadata intervals, and requires the record, request,
+context, sequence, APIC inventory, allocator header, and both allocator arrays
+to be pairwise disjoint. The whole stack and CPU-local physical extents must
+still be covered by exactly one matching allocator owner record and overlap no
+free range. The binder independently recomputes the CPU-local rounded page
+count from the request virtual-address offset and byte size; it does not trust
+the page count stored by the allocation step. It snapshots the current nonzero
+allocator generation, then transactionally fills the context's allocator pointer, generation, requested
+byte lengths, and returned physical bases. It invokes `ap_trampoline_validate_root`,
+which checks every virtual page against the exact corresponding physical page
+and the required permissions/cache/owner policies. On any failure, the prior
+context values are restored. A successful bind leaves the supplied context
+ready for the existing mailbox preparer's `validate_root` callback.
+
+The allocator interface deliberately does not reclaim a successfully bound
+resource set: no safe unmap/teardown transaction for these AP mappings exists
+yet. Callers must retain the owner record and all associated metadata while any
+root can reference those pages. The allocator, binder, and validator are not
+called by startup; no AP is admitted and no INIT/SIPI or APIC ICR write occurs.
+
 ## Deliberate limits
 
 - The bootloader loads the image into a reserved below-1-MiB page and publishes
-  its physical range in BootInfo v2. Milestones 78–79 add complete stack,
-  CPU-local, and executable-code extent ownership checks plus an AP-local cache
-  qualification gate, but startup does not allocate those objects or invoke
-  the callbacks yet.
+  its physical range in BootInfo v2. Milestones 78–80 add complete stack,
+  CPU-local, and executable-code extent ownership checks, an AP-local cache
+  qualification gate, and an opt-in physical resource allocator/binder. Startup
+  does not invoke any of these routines or prepare an AP launch.
 - No Local APIC MMIO mapping or xAPIC ICR / x2APIC ICR writer exists.
 - No INIT/SIPI transport, delays, startup timeout/retry sequence, or mailbox
   reuse/recovery policy exists.
@@ -216,8 +291,9 @@ Function-code and resolver provenance remain trusted kernel inputs.
 `tools/test_ap_trampoline_validation.py` contains 58 reference-model and
 source-contract tests for the concrete page/root, complete resource-extent, and
 AP-local cache gates. The SMP suite additionally tests the cross-CPU lock-owner
-query. `tools/test_ap_trampoline.py` also covers preparation
-and mailbox behavior. These host tests do not execute the NASM implementation.
+query. `tools/test_ap_trampoline_resources.py` contains 15 resource-allocation,
+rollback, owner-binding, and source-contract tests. `tools/test_ap_trampoline.py`
+also covers preparation and mailbox behavior. These host tests do not execute the NASM implementation.
 `tools/test_artifact_verifier.py` validates synthetic trampoline header/mailbox
 fixtures. `make check-audit` checks the build manifest, ABI, linker layout,
 position-independence, and UEFI handoff; `make check-boot` exercises the host
