@@ -282,7 +282,8 @@ for token in (
     "BSP_GDT_BYTE_SIZE",
     "BSP_GDT_CODE_DESCRIPTOR",
     "BSP_GDT_DATA_DESCRIPTOR",
-    "BSP_GDT_TSS_ACCESS",
+    "BSP_GDT_TSS_ACCESS_AVAILABLE",
+    "BSP_GDT_TSS_ACCESS_BUSY",
     "BSP_IDT_ENTRY_COUNT",
     "BSP_IDT_GATE_BYTES",
     "BSP_IDT_INTERRUPT_GATE_ATTR",
@@ -354,7 +355,7 @@ assert "call address_space_build_verify_descriptor_state" not in prepare_activat
 for token in (
     "dq BSP_GDT_CODE_DESCRIPTOR",
     "dq BSP_GDT_DATA_DESCRIPTOR",
-    "mov byte [rel gdt_tss_descriptor + 5], BSP_GDT_TSS_ACCESS",
+    "mov byte [rel gdt_tss_descriptor + 5], BSP_GDT_TSS_ACCESS_AVAILABLE",
     "mov word [rel tss64 + TSS_IO_MAP_BASE], TSS_SIZE",
     "resb BSP_IDT_BYTE_SIZE",
     "resb EARLY_STACK_BYTES",
