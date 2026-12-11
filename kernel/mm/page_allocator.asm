@@ -1762,6 +1762,10 @@ page_allocator_runtime_smoke:
     call .smoke_check_released_state
     test eax, eax
     jnz .smoke_release_accounting_failed
+    ; Rebase the generation snapshot after the first completed round-trip.
+    ; The next allocation/release pair must advance this fresh epoch by two.
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.generation]
+    mov [rsp + SMOKE_LOCAL_GENERATION], rax
 
     ; Reallocate and require the same first-fit base, proving release coalesced
     ; the original extent back into its prior canonical free-list position.
