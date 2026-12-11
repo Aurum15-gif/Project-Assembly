@@ -1,5 +1,34 @@
 # Implementation Status
 
+## Current validation snapshot — M157 double-fault delivery (December 11, 2026)
+
+The current validated development line is
+`work/m157-qemu-double-fault-delivery-test`. GitHub Actions run
+[#466](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48891952856)
+passed all 18 workflow steps at branch-head commit
+`ed5a3a84e5f1aa9267f72854f36fbfed77ac5c65`. This includes host/source/ABI
+audits, native NASM assembly/link, ordinary OVMF/QEMU boot, and isolated QEMU
+fault-delivery runs for NMI vector 2 / IST2, synthetic machine check vector 18 /
+IST3, and a generated double fault vector 8 / IST1. The final double-fault gate
+observed the vector-8 diagnostic followed by the common fatal marker and
+confirmed that QEMU remained active in the fatal HLT loop.
+
+The double-fault harness uses a disposable single-vCPU QEMU instance with
+private QMP/GDB Unix sockets and a private OVMF variable-store copy. It arms a
+one-shot NMI return only in the test VM to wake the BSP from HLT; the dispatcher
+clears the flag before IRETQ. The test-only trigger then sets non-canonical RSP
+immediately before PUSH, causing #SS delivery to escalate to #DF/IST1. With the
+flag unset, ordinary NMI delivery continues through the fatal path.
+
+These CI results validate emulated boot and exception delivery only. They do
+not qualify physical hardware, machine-check recovery, NMI nesting, external
+interrupt routing, AP-local descriptor setup, or CR3 activation. The candidate
+root and generation-sealed transition verifiers remain opt-in and are not
+called by normal startup or the exception smoke tests. Older milestone entries
+below retain their original validation-environment status as historical
+records; this current snapshot supersedes them for the branch head above.
+
+
 ## Current tooling milestone — interactive QEMU firmware safety (Milestone 95)
 
 The interactive `tools/run_qemu.sh` runner now calls the shared
