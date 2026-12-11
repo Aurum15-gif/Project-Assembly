@@ -65,6 +65,39 @@ The caller must serialize metadata mutations. The current kernel is
 single-processor with interrupts disabled; this is not an SMP-safe allocator or
 lock implementation.
 
+## Aligned contiguous allocation — Milestone 161
+
+`page_allocator_allocate` selects the first free extent that can satisfy a
+nonzero contiguous page count at a requested power-of-two alignment (expressed
+in pages). It scans the allocator's canonical sorted free-range table and uses
+page-number arithmetic to round each candidate start upward. The chosen extent
+must fit wholly inside one free row; it does not join disjoint ranges.
+
+The calling convention is:
+
+- `RDI`: initialized `PAGE_ALLOCATOR_INFO *`.
+- `RSI`: requested contiguous page count.
+- `RDX`: power-of-two alignment in pages (for example, 1 for a single-page
+  alignment, 512 for a 2-MiB alignment).
+- `ECX`: nonzero owner ID.
+- `R8`: caller-owned, 8-byte-aligned output slot for the physical base.
+- `EAX`: 1 on success, 0 on failure.
+
+The caller must enter with IF clear and own the global paging mutation lock.
+The routine checks the SMP reclamation barrier, validates free-range bounds and
+accounting, and keeps the lock held from search through its call to
+`page_allocator_claim`. The claim path revalidates both ledgers and commits the
+free-list/owner-table update. Only after that succeeds is the selected physical
+base written to the caller's output slot. The output slot is checked not to
+overlap the allocator info, free-range array, or owner array.
+
+This is first-fit allocation, not a general-purpose best-fit/NUMA/zone policy.
+It does not split allocations across free extents. Allocation changes only the
+allocator's numeric ownership metadata and generation. It does not zero or map
+pages, inspect their contents, build page tables, change CR3, or invalidate TLB
+state. Callers that need to initialize or access allocated pages must separately
+satisfy the verified page-access contract.
+
 ## Owner-checked page release — Milestone 19
 
 `page_allocator_release` accepts an initialized allocator, page-aligned base,
@@ -91,14 +124,15 @@ requirements before changing either table. Failed requests update only the
 release is reported as not-owned, and owner-tag mismatch has its own error
 code.
 
-`page_allocator_claim` and `page_allocator_release` remain metadata-only. They
-never touch page contents, page tables, CR3, or TLB state. Claims and releases
-must be externally serialized; interrupt disabling at bootstrap is not a
-substitute for a future SMP lock.
+`page_allocator_allocate`, `page_allocator_claim`, and
+`page_allocator_release` remain metadata-only. They never touch page contents,
+page tables, CR3, or TLB state. Mutations require the global paging lock, IF=0,
+and the current SMP reclamation barrier to permit them; the allocator does not
+implement an independent lock or online-CPU protocol.
 
 ## Safety boundary
 
-Claim and release modify only kernel-owned BSS metadata. They do not:
+Allocation, claim, and release modify only kernel-owned BSS metadata. They do not:
 
 - Read from or write to the physical pages represented by a claim.
 - Zero page contents or initialize page-table contents.
@@ -109,7 +143,7 @@ Claim and release modify only kernel-owned BSS metadata. They do not:
   non-conventional firmware ranges.
 - Enable interrupts, start additional processors, or provide synchronization.
 
-Consequently, `page_allocator_claim` and `page_allocator_release` are ownership/accounting operations only. `docs/PAGE_ACCESS.md` defines the generation-bound verified mapping contract and guarded zero routine. No current boot path supplies verified mappings, so the zero routine remains unavailable at runtime until a paging backend is implemented. Locking/SMP synchronization and the firmware bootstrap mapping model remain future work.
+Consequently, all three APIs are ownership/accounting operations only. `docs/PAGE_ACCESS.md` defines the generation-bound verified mapping contract and guarded zero routine. No current boot path supplies verified mappings, so the zero routine remains unavailable at runtime until a paging backend is implemented. Locking/SMP synchronization and the firmware bootstrap mapping model remain future work.
 
 ## Validation
 
