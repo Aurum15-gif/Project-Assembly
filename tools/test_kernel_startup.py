@@ -39,6 +39,23 @@ class KernelStartupContractTests(unittest.TestCase):
                 self.assertIsNone(re.search(r"(?m)^\s*align(?:\s|$)", bss))
                 self.assertRegex(bss, r"(?m)^\s*alignb\s+\d+")
 
+    def test_uefi_paging_resolver_failure_is_reported_by_category(self) -> None:
+        entry = SOURCE.split("kernel_entry:", 1)[1]
+        for token in (
+            "PAGING_ERROR_RESOLVER",
+            "PAGING_ERROR_NOT_PRESENT",
+            "PAGING_ERROR_RESERVED",
+            ".paging_resolver_translation_mismatch:",
+            ".paging_resolver_not_present:",
+            ".paging_resolver_user_mapped:",
+            "serial_paging_resolver_table_denied",
+            "serial_paging_resolver_walk_not_present",
+            "serial_paging_resolver_translation_mismatch",
+        ):
+            self.assertIn(token, entry if token.startswith(".") or token.startswith("PAGING_") else SOURCE)
+        self.assertIn("PAGING_INFO.last_error", entry)
+        self.assertIn("test eax, PAGING_RESULT_USER", entry)
+
     def test_boot_information_is_validated_before_firmware_pointer_reads(self) -> None:
         entry = SOURCE.split("kernel_entry:", 1)[1]
         validation = entry.index("cmp dword [r12 + BI_VERSION]")

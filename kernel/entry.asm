@@ -171,21 +171,64 @@ kernel_entry:
     lea r8, [rel paging_bootstrap_result_record]
     call paging_walk_virtual
     test eax, eax
-    jnz .paging_resolver_unavailable
+    jnz .paging_resolver_walk_failed
     lea rax, [rel paging_info_record]
     cmp [rel paging_bootstrap_result_record + PAGING_RESULT.physical_address], rax
-    jne .paging_resolver_unavailable
+    jne .paging_resolver_translation_mismatch
     mov rax, [rel paging_bootstrap_result_record + PAGING_RESULT.effective_flags]
     test eax, PAGING_RESULT_PRESENT
-    jz .paging_resolver_unavailable
+    jz .paging_resolver_not_present
     test eax, PAGING_RESULT_USER
-    jnz .paging_resolver_unavailable
+    jnz .paging_resolver_user_mapped
     or dword [rel paging_info_record + PAGING_INFO.flags], PAGING_FLAG_UEFI_IDENTITY_VALIDATED
     lea rdi, [rel serial_paging_resolver_ready]
     call arch_serial_write
     jmp .paging_resolver_done
-.paging_resolver_unavailable:
-    lea rdi, [rel serial_paging_resolver_unavailable]
+.paging_resolver_walk_failed:
+    mov eax, [rel paging_info_record + PAGING_INFO.last_error]
+    cmp eax, PAGING_ERROR_RESOLVER
+    je .paging_resolver_table_denied
+    cmp eax, PAGING_ERROR_NOT_PRESENT
+    je .paging_resolver_walk_not_present
+    cmp eax, PAGING_ERROR_RESERVED
+    je .paging_resolver_walk_reserved
+    cmp eax, PAGING_ERROR_ALIGNMENT
+    je .paging_resolver_walk_alignment
+    cmp eax, PAGING_ERROR_UNSUPPORTED
+    je .paging_resolver_walk_unsupported
+    lea rdi, [rel serial_paging_resolver_walk_unknown]
+    call arch_serial_write
+    jmp .paging_resolver_done
+.paging_resolver_table_denied:
+    lea rdi, [rel serial_paging_resolver_table_denied]
+    call arch_serial_write
+    jmp .paging_resolver_done
+.paging_resolver_walk_not_present:
+    lea rdi, [rel serial_paging_resolver_walk_not_present]
+    call arch_serial_write
+    jmp .paging_resolver_done
+.paging_resolver_walk_reserved:
+    lea rdi, [rel serial_paging_resolver_walk_reserved]
+    call arch_serial_write
+    jmp .paging_resolver_done
+.paging_resolver_walk_alignment:
+    lea rdi, [rel serial_paging_resolver_walk_alignment]
+    call arch_serial_write
+    jmp .paging_resolver_done
+.paging_resolver_walk_unsupported:
+    lea rdi, [rel serial_paging_resolver_walk_unsupported]
+    call arch_serial_write
+    jmp .paging_resolver_done
+.paging_resolver_translation_mismatch:
+    lea rdi, [rel serial_paging_resolver_translation_mismatch]
+    call arch_serial_write
+    jmp .paging_resolver_done
+.paging_resolver_not_present:
+    lea rdi, [rel serial_paging_resolver_leaf_not_present]
+    call arch_serial_write
+    jmp .paging_resolver_done
+.paging_resolver_user_mapped:
+    lea rdi, [rel serial_paging_resolver_user_accessible]
     call arch_serial_write
 .paging_resolver_done:
 
@@ -974,6 +1017,24 @@ serial_paging_resolver_ready:
     db 'Project Assembly: UEFI resolver verified kernel BSS translation', 13, 10, 0
 serial_paging_resolver_unavailable:
     db 'Project Assembly: trusted UEFI identity resolver unavailable; paging inspection remains disabled', 13, 10, 0
+serial_paging_resolver_table_denied:
+    db 'Project Assembly: UEFI identity resolver rejected a page-table physical page', 13, 10, 0
+serial_paging_resolver_walk_not_present:
+    db 'Project Assembly: initial page-table walk found a non-present entry', 13, 10, 0
+serial_paging_resolver_walk_reserved:
+    db 'Project Assembly: initial page-table walk found reserved address bits', 13, 10, 0
+serial_paging_resolver_walk_alignment:
+    db 'Project Assembly: initial page-table walk received an unaligned table alias', 13, 10, 0
+serial_paging_resolver_walk_unsupported:
+    db 'Project Assembly: initial page-table walk rejected paging context metadata', 13, 10, 0
+serial_paging_resolver_walk_unknown:
+    db 'Project Assembly: initial page-table walk failed with another paging error', 13, 10, 0
+serial_paging_resolver_translation_mismatch:
+    db 'Project Assembly: kernel BSS translation is not identity-mapped', 13, 10, 0
+serial_paging_resolver_leaf_not_present:
+    db 'Project Assembly: kernel BSS translation is not present', 13, 10, 0
+serial_paging_resolver_user_accessible:
+    db 'Project Assembly: kernel BSS identity mapping is user-accessible', 13, 10, 0
 
 ; 8 rows per uppercase ASCII letter A-Z. Bit 7 is the leftmost pixel.
 font8x8:
