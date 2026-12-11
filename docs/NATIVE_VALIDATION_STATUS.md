@@ -1,5 +1,38 @@
 # Native validation status
 
+## Milestone 163 — boot-map range-capacity field-width correction
+
+The M162 QEMU boot regression was traced to an oversized interval in the
+initial `boot_map_plan_build` context preflight. In `BOOT_MAP_CONTEXT`,
+`ranges_capacity` is a 32-bit field immediately followed by the 32-bit
+`flags` field. The planner loaded the capacity with a 64-bit `mov rdx,`
+instruction, accidentally including the flags word in the range count before
+multiplying by `BOOT_MAP_RANGE_size`.
+
+With a capacity of 520 and `BOOT_MAP_CONTEXT_VALID` set, that read produced
+`0x0000000100000208` rather than 520. The resulting oversized half-open
+output interval could overlap unrelated UEFI allocations depending on their
+runtime placement. This accounts for the differing QEMU outcomes from two
+runs of the same M162 commit: run #568 passed, while run #569 rejected the
+planner context with error 2 at diagnostic stage 0.
+
+The planner now loads the field into `EDX`, which zero-extends into `RDX`,
+before calculating the byte extent. A source-contract regression test asserts
+that the dword load is present and the qword load is absent.
+
+Validation boundary:
+- The M162 failure is confirmed by the archived serial log and the workflow
+  diagnostic artifact. The native build, host-side tests, and startup path
+  preceding the boot-map planner passed in run #569.
+- The M163 hosted native-validation run is the required confirmation that the
+  correction assembles, passes the host suites, and reaches QEMU READY. Until
+  that run completes successfully, this change is a source correction, not a
+  verified runtime fix.
+- No address-space activation, CR3 write, TLB change, AP startup, or multicore
+  execution is introduced by this correction.
+
+---
+
 ## Milestone 99 — independent native build attempt and final CI gate
 
 - Hosted workflow steps that establish the toolchain, report environment
