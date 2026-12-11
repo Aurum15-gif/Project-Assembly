@@ -68,7 +68,10 @@ image under OVMF/QEMU. M159's exact activation-readiness call path is assembled
 and linked by this branch's CI, but ordinary startup does not call
 `address_space_build_prepare_activation`; no QEMU test has executed the
 candidate-root readiness gate itself. No CR3 transition or physical-hardware
-activation has been performed.
+activation has been performed. M159 branch-head CI run #510, attempt 2 (run ID
+48894077805) passed all 18 workflow steps, including native assembly/link and
+ordinary QEMU boot plus separate NMI/MCE/#DF delivery tests. The readiness gate
+itself remains unexecuted because startup does not call it.
 
 ## Runtime integration boundary
 
