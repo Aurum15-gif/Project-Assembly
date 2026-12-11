@@ -98,6 +98,36 @@ pages, inspect their contents, build page tables, change CR3, or invalidate TLB
 state. Callers that need to initialize or access allocated pages must separately
 satisfy the verified page-access contract.
 
+## Live runtime smoke — Milestone 164
+
+After the BSP page-table root inventory and SMP mutation-lock coordinator are
+initialized, startup calls `page_allocator_runtime_smoke` immediately after
+`page_allocator_init` and before `page_access_init`. It takes the shared
+mutation lock with IF already clear and performs a real call through the
+assembled allocator APIs against the initialized firmware-derived free list.
+
+The smoke first submits a two-page request with alignment 3 and verifies that
+the API rejects it, leaves the caller's output sentinel untouched, and changes
+no allocator accounting. It then allocates two contiguous pages with a
+512-page (2-MiB) alignment, checks the returned address and final owner record,
+and verifies the free/owned counters and generation. A release using the
+wrong owner must fail with `PAGE_ALLOCATOR_ERROR_OWNER_MISMATCH` without
+changing the claim. The exact owner then releases the pages. A second
+allocation must return the same first-fit physical base, proving that release
+coalesced the free extents back into their original canonical form; the second
+claim is then released and all original counters/range counts must be restored.
+
+The page-access registry is initialized only after this smoke completes, so it
+captures the allocator's post-smoke generation. The routine returns an
+internal stage code on failure; startup prints that code, and the QEMU READY
+gate requires the explicit success marker.
+
+This test is metadata-only. It does not read, write, zero, map, or otherwise
+dereference the allocated physical pages. It does not build page tables or
+change CR0/CR3/CR4/EFER, descriptors, or TLB state. It tests the allocator API
+on the BSP only; it is not SMP allocation stress or physical-hardware
+validation.
+
 ## Owner-checked page release — Milestone 19
 
 `page_allocator_release` accepts an initialized allocator, page-aligned base,
@@ -163,8 +193,9 @@ passed all 18 workflow steps for implementation commit
 audits, all host reference suites, native NASM assembly/link, ordinary
 OVMF/QEMU boot, and NMI/MCE/double-fault QEMU delivery gates.
 
-The allocator APIs are not invoked by normal startup. In particular,
-`page_allocator_allocate` is assembled and source/reference tested but has
-not yet been exercised against a live allocator in QEMU. The QEMU tests do
-not construct an inactive root, zero allocated pages, or perform a CR3
-transition. Physical-hardware validation remains outstanding.
+M164 connects a bounded live metadata-only smoke to normal startup.
+The normal QEMU boot gate now requires the smoke's explicit success marker;
+the isolated NMI, machine-check, and double-fault delivery runs inherit that
+same required startup gate. This does not construct an inactive root, zero
+allocated pages, or perform a CR3 transition. Physical-hardware validation
+remains outstanding.
