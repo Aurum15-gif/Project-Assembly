@@ -64,6 +64,23 @@ not inspect the descriptor bytes, TSS contents or IST stack extents, verify the
 256 IDT gate targets, validate FS/GS MSR bases, or close every external
 pointer. The routine is not called from startup or the activation READY path.
 
+
+## M148 GDT/IDT/TSS content audit
+
+M148 adds `address_space_build_verify_descriptor_state`, which composes the
+M147 live-range verifier with read-only checks of the concrete GDT, TSS, all
+four TSS stack extents, and all 256 IDT gates and handler targets. The verifier
+expects the TSS descriptor's hardware-busy type after `LTR` (0x8B), distinct
+from the available type (0x89) written during initialization. It validates
+kernel selectors, the fixed 40-byte GDT and 4096-byte IDT layout, TSS reserved
+fields and I/O-map base, full 16-KiB RSP0/IST1/2/3 stacks, and the exact IST
+assignment of the three catastrophic exception vectors.
+
+This routine is not invoked by startup or the activation READY path. Native
+assembly and source-contract tests validate its build and structural policy;
+the existing QEMU boot still runs the prior startup path and does not execute
+the verifier. This is not a CR3 activation proof.
+
 ## Explicit exclusions and unresolved dependencies
 
 - **Inherited firmware page tables:** the candidate root is independent of the
