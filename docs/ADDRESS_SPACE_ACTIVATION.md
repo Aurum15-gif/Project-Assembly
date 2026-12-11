@@ -52,3 +52,15 @@ The source-level and Python reference checks cover ABI layout, call ordering,
 precondition checks, and the absence of CR3/TLB-changing instructions in this
 readiness gate. They do not execute the NASM routine. Native assembly/link,
 QEMU/OVMF boot, and physical-hardware validation remain required.
+
+## Runtime integration boundary
+
+The current kernel entry path does not call
+`address_space_build_prepare_activation`, `paging_space_seal_for_activation`,
+or an address-space activation backend. Startup only inventories and plans the
+kernel/boot/ACPI/framebuffer identity mappings; the corresponding serial marker
+explicitly states that those mappings are not installed by the startup planner.
+The active UEFI paging root therefore remains in use. This separation is
+intentional until a separate transition audit proves continuity for the live
+instruction pointer, stack, descriptors, interrupt state, and all memory and
+device accesses across a root switch.
