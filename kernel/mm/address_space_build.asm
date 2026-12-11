@@ -741,7 +741,7 @@ address_space_build_verify_descriptor_state:
     ; present bit, reserved fields, and canonical/aligned storage address.
     cmp word [rbp + BSP_GDT_TSS_DESCRIPTOR_OFFSET], BSP_TSS_LIMIT
     jne .descriptor_invalid
-    cmp byte [rbp + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 5], BSP_GDT_TSS_ACCESS
+    cmp byte [rbp + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 5], BSP_GDT_TSS_ACCESS_BUSY
     jne .descriptor_invalid
     cmp byte [rbp + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 6], 0
     jne .descriptor_invalid
