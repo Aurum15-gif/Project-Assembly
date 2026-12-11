@@ -675,6 +675,74 @@ class RuntimeMappingAdapterSourceTests(unittest.TestCase):
         self.assertIn("EXTERN paging_space_validate_pair", self.source)
         self.assertIn("EXTERN paging_space_validate_ledger", self.source)
 
+    def test_recovery_entrypoints_are_exported_and_share_full_preflight(self):
+        for symbol in (
+            "ap_trampoline_resources_map_recover",
+            "ap_trampoline_resources_ledger_recover",
+            "ap_trampoline_resources_map_rollback_recover",
+        ):
+            self.assertIn(f"GLOBAL {symbol}", self.source)
+            self.assertIn(f"{symbol}:\n", self.source)
+        self.assertIn("jmp ap_trampoline_resources_map_entry", self.mapper)
+        self.assertIn("call paging_space_validate_pair", self.mapper)
+        self.assertIn("call paging_space_validate_ledger", self.mapper)
+        self.assertIn("PAGING_INFO.root_physical", self.mapper)
+        self.assertIn("PAGING_SPACE_INFO.mappings_pointer", self.mapper)
+
+    def test_mapping_recovery_verifies_before_retry_and_reverifies_commit(self):
+        recover = self.mapper.split(".map_recover_mapping_pending:", 1)[1].split(
+            ".map_recover_ledger_pending:", 1
+        )[0]
+        first_verify = recover.index("call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.verify_page]")
+        map_call = recover.index("call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.map_page]")
+        second_verify = recover.index(
+            "call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.verify_page]", first_verify + 1
+        )
+        ledger = recover.index("call ap_trampoline_resources_register_map_page")
+        self.assertLess(first_verify, map_call)
+        self.assertLess(map_call, second_verify)
+        self.assertLess(second_verify, ledger)
+        self.assertIn("AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_ABSENT", recover)
+        self.assertIn("AP_TRAMPOLINE_MAP_ADAPTER_RESULT_FAILED", recover)
+        self.assertIn(".map_recovery_pending_conflict", recover)
+
+    def test_ledger_recovery_reverifies_pending_pte_and_never_replays_map(self):
+        recover = self.mapper.split(".map_recover_ledger_pending:", 1)[1].split(
+            ".map_begin:", 1
+        )[0]
+        verify = recover.index("call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.verify_page]")
+        ledger = recover.index("call ap_trampoline_resources_register_map_page")
+        self.assertLess(verify, ledger)
+        self.assertNotIn("call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.map_page]", recover)
+        self.assertIn(".map_ledger_recovery_blocked", recover)
+
+    def test_rollback_recovery_uses_only_transaction_ledgered_pages(self):
+        rollback_recover = self.mapper.split(".map_recover_rollback:", 1)[1].split(
+            ".map_capacity:", 1
+        )[0]
+        self.assertIn("call ap_trampoline_resources_map_rollback_internal", rollback_recover)
+        self.assertIn("AP_TRAMPOLINE_MAP_TXN_STATE_ROLLBACK_REQUIRED", self.mapper)
+        self.assertIn("stack_mapped_count", self.mapper)
+        self.assertIn("stack_ledgered_count", self.mapper)
+        self.assertIn("cpu_local_mapped_count", self.mapper)
+        self.assertIn("cpu_local_ledgered_count", self.mapper)
+
+    def test_recovery_preflight_binds_pending_page_to_exact_extent_index(self):
+        self.assertIn(".map_pending_stack_address:", self.mapper)
+        self.assertIn(".map_pending_local_address:", self.mapper)
+        self.assertIn("pending_virtual_address", self.mapper)
+        self.assertIn("pending_physical_address", self.mapper)
+        self.assertIn("AP_TRAMPOLINE_MAP_MODE_LEDGER_RECOVERY", self.mapper)
+        self.assertIn("AP_TRAMPOLINE_MAP_MODE_MAPPING_RECOVERY", self.mapper)
+        self.assertIn("AP_TRAMPOLINE_MAP_MODE_ROLLBACK", self.mapper)
+
+    def test_recovery_api_cannot_start_from_empty_transaction(self):
+        empty_gate = self.mapper.split("AP_TRAMPOLINE_MAP_TXN_STATE_EMPTY", 1)[1].split(
+            ".map_resume:", 1
+        )[0]
+        self.assertIn("AP_TRAMPOLINE_MAP_MODE_INITIAL", empty_gate)
+        self.assertIn("jne .map_state", empty_gate)
+
     def test_map_callback_runs_before_immediate_one_page_ledger_publication(self):
         stack_map = self.mapper.index("call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.map_page]")
         stack_commit = self.mapper.index(".map_stack_committed:", stack_map)
@@ -694,7 +762,7 @@ class RuntimeMappingAdapterSourceTests(unittest.TestCase):
     def test_every_definite_commit_is_independently_verified_before_ledger(self):
         self.assertEqual(
             self.mapper.count("call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.verify_page]"),
-            2,
+            5,
         )
         stack_commit = self.mapper.index(".map_stack_committed:")
         stack_verify = self.mapper.index(
@@ -724,6 +792,27 @@ class RuntimeMappingAdapterSourceTests(unittest.TestCase):
         self.assertIn("PAGING_SPACE_MAP_REQUEST.physical_base", helper)
         self.assertIn("PAGING_SPACE_MAP_REQUEST.owner_id", helper)
         self.assertIn("call paging_space_register_verified", helper)
+
+    def test_mapper_restores_the_full_recovery_local_stack_frame(self):
+        entry = self.mapper.index("ap_trampoline_resources_map_entry:")
+        allocation = self.mapper.index("sub rsp, 200", entry)
+        epilogue = self.mapper.index(".map_return:", allocation)
+        restoration = self.mapper.index("add rsp, 200", epilogue)
+        first_pop = self.mapper.index("pop r15", restoration)
+        self.assertLess(allocation, epilogue)
+        self.assertLess(restoration, first_pop)
+        self.assertNotIn("add rsp, 168", self.mapper[epilogue:first_pop])
+
+    def test_capacity_limit_is_preserved_across_recovery_counter_math(self):
+        capacity = self.mapper.split(".map_capacity:", 1)[1].split(
+            ".map_recover_mapping_pending:", 1
+        )[0]
+        save = capacity.index("mov [rsp + 196], eax")
+        ledger_math = capacity.index("mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count]")
+        compare = capacity.index("cmp r8d, dword [rsp + 196]")
+        self.assertLess(save, ledger_math)
+        self.assertLess(ledger_math, compare)
+        self.assertNotIn("cmp r8d, eax", capacity)
 
     def test_capacity_and_ledger_validation_precede_first_page_commit(self):
         ledger_check = self.mapper.index("call paging_space_validate_ledger")

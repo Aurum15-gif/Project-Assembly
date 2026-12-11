@@ -32,6 +32,14 @@ EXTERN paging_space_unmap_page
 GLOBAL ap_trampoline_resources_allocate
 GLOBAL ap_trampoline_resources_bind
 GLOBAL ap_trampoline_resources_map
+GLOBAL ap_trampoline_resources_map_recover
+GLOBAL ap_trampoline_resources_ledger_recover
+GLOBAL ap_trampoline_resources_map_rollback_recover
+
+%define AP_TRAMPOLINE_MAP_MODE_INITIAL          0
+%define AP_TRAMPOLINE_MAP_MODE_MAPPING_RECOVERY 1
+%define AP_TRAMPOLINE_MAP_MODE_LEDGER_RECOVERY  2
+%define AP_TRAMPOLINE_MAP_MODE_ROLLBACK         3
 
 SECTION .text
 
@@ -1005,16 +1013,28 @@ ap_trampoline_resources_map_rollback_internal:
 ;   RCX=PAGING_SPACE_INFO *, R8=PAGING_SPACE_CONTEXT *,
 ;   R9=AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT *) -> resource status in EAX.
 ;
-; The caller must first allocate the resource record. Run this mapper before
-; ap_trampoline_resources_bind: it creates the inactive-root mappings and
-; publishes one ledger row per page; bind then performs the complete
-; allocator-owner, cache-policy, and root/extent proof. After each reported map
-; commit, verify_page must independently prove the exact translation before
-; ledger publication. Existing translations are conflicts. Uncertain commit
-; or failed exact verification retains a durable pending tuple; ledger errors
-; retain a committed-but-unledgered page. No root activation, CR3/TLB change,
-; or AP startup occurs here.
+; The recovery entry points use the same complete preflight as the first map
+; operation. They differ only in the journal state they admit:
+;   map_recover: resolve an uncertain map outcome by exact verification and,
+;                only if absent, retry the one pending map callback;
+;   ledger_recover: verify and retry only the pending one-page ledger insert;
+;   map_rollback_recover: retry reverse-order removal of ledger-owned pages.
+; The normal map entry accepts only EMPTY/PREPARED journals. No root
+; activation, CR3/TLB change, or AP startup occurs here.
 ap_trampoline_resources_map:
+    mov r10d, AP_TRAMPOLINE_MAP_MODE_INITIAL
+    jmp ap_trampoline_resources_map_entry
+ap_trampoline_resources_map_recover:
+    mov r10d, AP_TRAMPOLINE_MAP_MODE_MAPPING_RECOVERY
+    jmp ap_trampoline_resources_map_entry
+ap_trampoline_resources_ledger_recover:
+    mov r10d, AP_TRAMPOLINE_MAP_MODE_LEDGER_RECOVERY
+    jmp ap_trampoline_resources_map_entry
+ap_trampoline_resources_map_rollback_recover:
+    mov r10d, AP_TRAMPOLINE_MAP_MODE_ROLLBACK
+    jmp ap_trampoline_resources_map_entry
+
+ap_trampoline_resources_map_entry:
     test rdi, rdi
     jz .map_invalid_nostack
     test rsi, rsi
@@ -1048,6 +1068,7 @@ ap_trampoline_resources_map:
     push r15
     sub rsp, 200                   ; aligned locals, range bounds, and callback scratch
     cld
+    mov [rsp + 192], r10d          ; explicit recovery entry mode
     mov r12, rdi                   ; transaction journal
     mov r13, rsi                   ; allocated resources
     mov r14, rdx                   ; launch request
@@ -1412,6 +1433,8 @@ ap_trampoline_resources_map:
     ; journal may resume after a clean rollback or a completed recovery call.
     cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_EMPTY
     jne .map_resume
+    cmp dword [rsp + 192], AP_TRAMPOLINE_MAP_MODE_INITIAL
+    jne .map_state
     mov rdi, r12
     xor eax, eax
     mov ecx, AP_TRAMPOLINE_MAP_TRANSACTION_size / 8
@@ -1421,17 +1444,41 @@ ap_trampoline_resources_map:
     jmp .map_capacity
 
 .map_resume:
+    ; Recovery entry points may resume only their corresponding durable state.
+    ; The ordinary mapper remains restricted to PREPARED; callers cannot
+    ; accidentally replay an uncertain or committed-but-unledgered page.
+    mov eax, [rsp + 192]
+    cmp eax, AP_TRAMPOLINE_MAP_MODE_INITIAL
+    je .map_expect_prepared
+    cmp eax, AP_TRAMPOLINE_MAP_MODE_MAPPING_RECOVERY
+    je .map_expect_mapping_recovery
+    cmp eax, AP_TRAMPOLINE_MAP_MODE_LEDGER_RECOVERY
+    je .map_expect_ledger_recovery
+    cmp eax, AP_TRAMPOLINE_MAP_MODE_ROLLBACK
+    je .map_expect_rollback_recovery
+    jmp .map_state
+.map_expect_prepared:
     cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_PREPARED
     jne .map_state
+    jmp .map_resume_common
+.map_expect_mapping_recovery:
+    cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_RECOVERY
+    jne .map_state
+    jmp .map_resume_common
+.map_expect_ledger_recovery:
+    mov eax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.state]
+    cmp eax, AP_TRAMPOLINE_MAP_TXN_STATE_COMMITTED_UNLEDGERED
+    je .map_resume_common
+    cmp eax, AP_TRAMPOLINE_MAP_TXN_STATE_LEDGER_PARTIAL
+    jne .map_state
+    jmp .map_resume_common
+.map_expect_rollback_recovery:
+    cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_ROLLBACK_REQUIRED
+    jne .map_state
+.map_resume_common:
     cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.flags], AP_TRAMPOLINE_MAP_TXN_FLAG_VALID
     jne .map_invalid
     cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.reserved], 0
-    jne .map_invalid
-    cmp qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address], 0
-    jne .map_invalid
-    cmp qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address], 0
-    jne .map_invalid
-    cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind], AP_TRAMPOLINE_MAP_TXN_PENDING_NONE
     jne .map_invalid
     cmp [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.resource_record], r13
     jne .map_invalid
@@ -1442,16 +1489,6 @@ ap_trampoline_resources_map:
     mov rax, [r13 + AP_TRAMPOLINE_RESOURCE_RECORD.launch_generation]
     cmp [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.generation], rax
     jne .map_generation
-    ; PREPARED is emitted by this adapter only after a complete rollback, so
-    ; every committed/ledgered counter must be zero before a fresh retry.
-    cmp qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count], 0
-    jne .map_state
-    cmp qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count], 0
-    jne .map_state
-    cmp qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count], 0
-    jne .map_state
-    cmp qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_ledgered_count], 0
-    jne .map_state
     mov rax, [rsp + 64]
     cmp [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_virtual_base], rax
     jne .map_invalid
@@ -1464,23 +1501,196 @@ ap_trampoline_resources_map:
     mov rax, [rsp + 88]
     cmp [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_page_count], rax
     jne .map_invalid
+
+    ; All progress counters are bounded and mapped pages are always a prefix.
     mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count]
-    cmp rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count]
-    jne .map_invalid
     cmp rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_page_count]
     ja .map_invalid
+    mov rdx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count]
+    cmp rdx, rax
+    ja .map_invalid
     mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count]
+    cmp rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_page_count]
+    ja .map_invalid
+    mov rdx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_ledgered_count]
+    cmp rdx, rax
+    ja .map_invalid
+
+    ; PREPARED is emitted only by a clean rollback. It must contain no progress
+    ; or pending page before a fresh transaction is resumed.
+    cmp dword [rsp + 192], AP_TRAMPOLINE_MAP_MODE_INITIAL
+    jne .map_resume_recovery_checks
+    cmp qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address], 0
+    jne .map_invalid
+    cmp qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address], 0
+    jne .map_invalid
+    cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind], AP_TRAMPOLINE_MAP_TXN_PENDING_NONE
+    jne .map_invalid
+    cmp qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count], 0
+    jne .map_state
+    cmp qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count], 0
+    jne .map_state
+    cmp qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count], 0
+    jne .map_state
+    cmp qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_ledgered_count], 0
+    jne .map_state
+    mov dword [rsp + 140], 0
+    jmp .map_capacity
+
+.map_resume_recovery_checks:
+    cmp dword [rsp + 192], AP_TRAMPOLINE_MAP_MODE_ROLLBACK
+    je .map_resume_rollback_checks
+    ; Every map/ledger recovery transaction must preserve exact pending VA/PA/kind data.
+    mov eax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind]
+    cmp eax, AP_TRAMPOLINE_MAP_TXN_PENDING_STACK
+    je .map_pending_stack
+    cmp eax, AP_TRAMPOLINE_MAP_TXN_PENDING_CPU_LOCAL
+    je .map_pending_local
+    jmp .map_invalid
+.map_pending_stack:
+    cmp qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count], 0
+    jne .map_invalid
+    cmp qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_ledgered_count], 0
+    jne .map_invalid
+    mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count]
+    cmp dword [rsp + 192], AP_TRAMPOLINE_MAP_MODE_LEDGER_RECOVERY
+    je .map_pending_stack_ledger
+    cmp rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_page_count]
+    jae .map_invalid
+    cmp rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count]
+    jne .map_invalid
+    jmp .map_pending_stack_address
+.map_pending_stack_ledger:
+    test rax, rax
+    jz .map_invalid
+    mov rdx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count]
+    inc rdx
+    cmp rax, rdx
+    jne .map_invalid
+.map_pending_stack_address:
+    mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count]
+    cmp dword [rsp + 192], AP_TRAMPOLINE_MAP_MODE_LEDGER_RECOVERY
+    jne .map_pending_stack_index_ready
+    ; Ledger retry addresses the just-mapped page (mapped_count - 1).
+    dec rax
+.map_pending_stack_index_ready:
+    mov [rsp + 128], rax
+    mov rcx, rax
+    shl rcx, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rcx, [rsp + 64]
+    jc .map_invalid
+    cmp rcx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address]
+    jne .map_invalid
+    mov rdx, [rsp + 128]
+    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rdx, [r13 + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    jc .map_invalid
+    cmp rdx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address]
+    jne .map_invalid
+    mov eax, PAGE_OWNER_AP_STACK
+    mov [rsp + 120], eax
+    jmp .map_pending_validated
+
+.map_pending_local:
+    mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count]
+    cmp rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_page_count]
+    jne .map_invalid
+    mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count]
+    cmp rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_page_count]
+    jne .map_invalid
+    mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count]
+    cmp dword [rsp + 192], AP_TRAMPOLINE_MAP_MODE_LEDGER_RECOVERY
+    je .map_pending_local_ledger
     cmp rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_ledgered_count]
     jne .map_invalid
     cmp rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_page_count]
-    ja .map_invalid
+    jae .map_invalid
+    jmp .map_pending_local_address
+.map_pending_local_ledger:
+    test rax, rax
+    jz .map_invalid
+    mov rdx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_ledgered_count]
+    inc rdx
+    cmp rax, rdx
+    jne .map_invalid
+.map_pending_local_address:
+    mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count]
+    cmp dword [rsp + 192], AP_TRAMPOLINE_MAP_MODE_LEDGER_RECOVERY
+    jne .map_pending_local_index_ready
+    dec rax
+.map_pending_local_index_ready:
+    mov [rsp + 128], rax
+    mov rcx, rax
+    shl rcx, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rcx, [rsp + 72]
+    jc .map_invalid
+    cmp rcx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address]
+    jne .map_invalid
+    mov rdx, [rsp + 128]
+    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rdx, [r13 + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    jc .map_invalid
+    cmp rdx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address]
+    jne .map_invalid
+    mov dword [rsp + 120], PAGE_OWNER_AP_CPU_LOCAL
+    jmp .map_pending_validated
+
+.map_resume_rollback_checks:
+    ; Rollback recovery has no unresolved page. Every mapped page must already
+    ; have a ledger row so the unmap backend can prove transaction ownership.
+    cmp qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address], 0
+    jne .map_invalid
+    cmp qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address], 0
+    jne .map_invalid
+    cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind], AP_TRAMPOLINE_MAP_TXN_PENDING_NONE
+    jne .map_invalid
+    cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.rollback_error], 0
+    je .map_invalid
+    mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count]
+    cmp rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count]
+    jne .map_invalid
+    mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count]
+    cmp rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_ledgered_count]
+    jne .map_invalid
+    mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count]
+    add rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_ledgered_count]
+    jz .map_invalid                ; ROLLBACK_REQUIRED must retain work to retry
+    jmp .map_recover_rollback
+
+.map_pending_validated:
+    ; Map-uncertain means neither progress counter includes the pending page.
+    ; Ledger-recovery means exactly one mapped page is missing its ledger row.
+    mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address]
+    test rax, rax
+    jz .map_invalid
+    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .map_invalid
+    mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address]
+    test rax, rax
+    jz .map_invalid
+    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .map_invalid
+    cmp dword [rsp + 192], AP_TRAMPOLINE_MAP_MODE_ROLLBACK
+    jne .map_resume_recovery_valid
+    jmp .map_invalid
+.map_resume_recovery_valid:
     mov dword [rsp + 140], 0
+    jmp .map_capacity
+
+.map_recover_rollback:
+    mov rdi, r12
+    mov rsi, r15
+    mov rdx, rbx
+    xor ecx, ecx                    ; successful recovery returns STATUS_OK
+    call ap_trampoline_resources_map_rollback_internal
+    jmp .map_return
 
 .map_capacity:
     ; Admission accounts for the live configured capacity and occupancy, not
     ; merely the compile-time 256-row ceiling. On resume only unledgered pages
     ; remain to be admitted; all existing rows are already represented.
     mov eax, [r15 + PAGING_SPACE_INFO.mapping_capacity]
+    mov [rsp + 196], eax          ; preserve capacity across 64-bit counter math
     test eax, eax
     jz .map_capacity_error
     cmp eax, PAGING_SPACE_MAX_MAPPINGS
@@ -1502,8 +1712,15 @@ ap_trampoline_resources_map:
 .map_capacity_remaining_ready:
     add r8, rdx
     jc .map_capacity_error
-    cmp r8d, eax
+    cmp r8d, dword [rsp + 196]
     ja .map_capacity_error
+
+    ; Existing recovery journals resolve exactly one durable pending page
+    ; before resuming the ordinary stack-then-local mapping loops.
+    cmp dword [rsp + 192], AP_TRAMPOLINE_MAP_MODE_MAPPING_RECOVERY
+    je .map_recover_mapping_pending
+    cmp dword [rsp + 192], AP_TRAMPOLINE_MAP_MODE_LEDGER_RECOVERY
+    je .map_recover_ledger_pending
 
     ; Publish the transaction identity only after all validation/admission
     ; checks passed and before any callback can mutate the target page tables.
@@ -1534,6 +1751,131 @@ ap_trampoline_resources_map:
     mov [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.generation], rax
     mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind], AP_TRAMPOLINE_MAP_TXN_PENDING_NONE
     mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.reserved], 0
+
+.map_recover_mapping_pending:
+    ; Re-check the durable uncertain page. Only an exact ABSENT result permits
+    ; one retry of the map callback; PRESENT is ledgered without replaying PTEs.
+    mov rdi, [rsp + 56]
+    mov rsi, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address]
+    mov rdx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address]
+    mov ecx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+    mov r8, [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.cookie]
+    call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.verify_page]
+    cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_PRESENT
+    je .map_recovery_pending_verified
+    cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_ABSENT
+    je .map_recovery_pending_absent
+    cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_CONFLICT
+    je .map_recovery_pending_conflict
+    jmp .map_recovery_pending_blocked
+.map_recovery_pending_absent:
+    mov rdi, [rsp + 56]
+    mov rsi, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address]
+    mov rdx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address]
+    mov ecx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+    mov r8, [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.cookie]
+    call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.map_page]
+    cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_RESULT_COMMITTED
+    je .map_recovery_pending_reverify
+    cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_RESULT_FAILED
+    je .map_recovery_pending_failed
+    cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_RESULT_EXISTING
+    je .map_recovery_pending_conflict
+    jmp .map_recovery_pending_blocked
+.map_recovery_pending_reverify:
+    mov rdi, [rsp + 56]
+    mov rsi, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address]
+    mov rdx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address]
+    mov ecx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+    mov r8, [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.cookie]
+    call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.verify_page]
+    cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_PRESENT
+    jne .map_recovery_pending_blocked
+.map_recovery_pending_verified:
+    cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind], AP_TRAMPOLINE_MAP_TXN_PENDING_STACK
+    je .map_recovery_pending_stack_count
+    inc qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count]
+    jmp .map_recovery_pending_ledger
+.map_recovery_pending_stack_count:
+    inc qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count]
+.map_recovery_pending_ledger:
+    mov rdi, r15
+    mov rsi, rbp
+    mov rdx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address]
+    mov rcx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address]
+    mov r8d, [rsp + 120]
+    call ap_trampoline_resources_register_map_page
+    test eax, eax
+    jnz .map_ledger_failed
+    cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind], AP_TRAMPOLINE_MAP_TXN_PENDING_STACK
+    je .map_recovery_pending_stack_ledgered
+    inc qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_ledgered_count]
+    jmp .map_recovery_pending_clear
+.map_recovery_pending_stack_ledgered:
+    inc qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count]
+.map_recovery_pending_clear:
+    mov qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address], 0
+    mov qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address], 0
+    mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind], AP_TRAMPOLINE_MAP_TXN_PENDING_NONE
+    jmp .map_begin
+.map_recovery_pending_failed:
+    ; Verification first proved absence and the retry failed definitely. It is
+    ; now safe to discard the pending tuple and roll back prior owned pages.
+    mov qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address], 0
+    mov qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address], 0
+    mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind], AP_TRAMPOLINE_MAP_TXN_PENDING_NONE
+    mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.last_error], AP_TRAMPOLINE_RESOURCE_STATUS_MAP_FAILED
+    mov rdi, r12
+    mov rsi, r15
+    mov rdx, rbx
+    mov ecx, AP_TRAMPOLINE_RESOURCE_STATUS_MAP_FAILED
+    call ap_trampoline_resources_map_rollback_internal
+    jmp .map_return
+.map_recovery_pending_blocked:
+    mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_RECOVERY
+    mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.last_error], AP_TRAMPOLINE_RESOURCE_STATUS_MAP_UNCERTAIN
+    mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_MAP_UNCERTAIN
+    jmp .map_return
+.map_recovery_pending_conflict:
+    mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_RECOVERY
+    mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.last_error], AP_TRAMPOLINE_RESOURCE_STATUS_MAP_CONFLICT
+    mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_MAP_CONFLICT
+    jmp .map_return
+
+.map_recover_ledger_pending:
+    ; A ledger-only retry never invokes map_page. Verify the same exact PTE
+    ; immediately before publishing its one-page ownership record.
+    mov rdi, [rsp + 56]
+    mov rsi, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address]
+    mov rdx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address]
+    mov ecx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+    mov r8, [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.cookie]
+    call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.verify_page]
+    cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_PRESENT
+    jne .map_ledger_recovery_blocked
+    mov rdi, r15
+    mov rsi, rbp
+    mov rdx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address]
+    mov rcx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address]
+    mov r8d, [rsp + 120]
+    call ap_trampoline_resources_register_map_page
+    test eax, eax
+    jnz .map_ledger_failed
+    cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind], AP_TRAMPOLINE_MAP_TXN_PENDING_STACK
+    je .map_ledger_recovery_stack
+    inc qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_ledgered_count]
+    jmp .map_ledger_recovery_clear
+.map_ledger_recovery_stack:
+    inc qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count]
+.map_ledger_recovery_clear:
+    mov qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address], 0
+    mov qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address], 0
+    mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind], AP_TRAMPOLINE_MAP_TXN_PENDING_NONE
+    jmp .map_begin
+.map_ledger_recovery_blocked:
+    mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.last_error], AP_TRAMPOLINE_RESOURCE_STATUS_MAP_UNCERTAIN
+    mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_MAP_UNCERTAIN
+    jmp .map_return
 
 .map_begin:
     mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_STACK
@@ -1734,7 +2076,7 @@ ap_trampoline_resources_map:
 .map_invalid:
     mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_INVALID
 .map_return:
-    add rsp, 168
+    add rsp, 200
     pop r15
     pop r14
     pop r13

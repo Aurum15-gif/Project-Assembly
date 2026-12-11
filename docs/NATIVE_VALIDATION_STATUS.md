@@ -1,3 +1,33 @@
+## Milestone 86 — AP mapping recovery (source-contract validation)
+
+- Added three recovery entry points sharing the complete mapper preflight:
+  `ap_trampoline_resources_map_recover`,
+  `ap_trampoline_resources_ledger_recover`, and
+  `ap_trampoline_resources_map_rollback_recover`.
+- Mapping recovery verifies the exact pending PTE and retries the map callback
+  only after an independent absent result; a definite commit is reverified
+  before ledger publication. Ledger recovery verifies and retries only the
+  pending ledger row and never remaps it. Rollback recovery requires all
+  mapped pages to be ledgered and retries reverse-order unmapping.
+- Recovery resumes the ordinary page loop using persistent counters. The
+  shared mapper restores its full local stack frame on return. The 136-byte
+  journal and 40-byte callback context ABIs are unchanged.
+- Focused AP resource-map source/reference suite: 94 PASS.
+- All five bounded host groups passed independently during this checkpoint:
+  `make check-audit`, `make check-boot`, `make check-build-transaction`,
+  `make check-firmware`, and `make check-memory`. The final capacity and stack
+  frame refinements were rechecked by `make check-audit`, `make check-memory`,
+  and the focused AP mapping suite. The audit checked 39 NASM
+  source/object pairs, one separately packaged flat image, three linker
+  invocations, 118 exported symbols, and 93 call-entry stack checks.
+- `make doctor` reports native build and virtual boot BLOCKED because NASM,
+  QEMU, `OVMF_CODE`, and `OVMF_VARS` are missing. `make native-build` stopped
+  safely during prerequisite preflight; no native assembly or link occurred.
+- Native status unchanged: NASM, QEMU, `OVMF_CODE`, and `OVMF_VARS` are
+  unavailable. No native assembly/link, firmware boot, or hardware validation
+  is claimed. AP startup, INIT/SIPI delivery, CR3 activation, TLB invalidation,
+  and multicore execution remain disabled.
+
 ## Milestone 85 — AP resource mapping adapter (source-contract validation)
 
 - Added `ap_trampoline_resources_map`, a pagewise adapter for the allocated AP
@@ -12,9 +42,9 @@
   only transaction-owned, already-ledgered pages in reverse order.
 - Uncertain commit or failed post-commit verification retains the pending
   VA/PA/kind tuple in `MAPPING_RECOVERY`. Ledger failure retains the
-  committed-but-unledgered state. Runtime mapping/ledger/rollback recovery,
-  active-root writable-WB alias resolution, actual zeroing, and guard pages
-  are not implemented.
+  committed-but-unledgered state. Runtime recovery entry points are added in
+  Milestone 86; active-root writable-WB alias resolution, actual zeroing, and
+  guard pages remain unimplemented.
 - The mapper runs after physical allocation and before
   `ap_trampoline_resources_bind`; the binder remains the final full-range
   allocator-owner and root/cache-policy proof. AP startup remains disconnected.

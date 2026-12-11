@@ -50,120 +50,59 @@ subsequent resource binder has the distinct owner-held-lock precondition above.
 
 ## State and recovery rules
 
-The following recovery semantics are covered by the Python reference model.
-Milestone 85 implements the mapping states and preserves pending evidence, but
-it does not yet export runtime recovery entry points for uncertain mapping,
-ledger-only retry, or failed rollback. Treat every non-success mapping status
-as a hard stop: do not bind, initialize, launch, or free the resource set until
-separate reconciliation has been implemented and completed.
+Milestone 86 adds three runtime recovery entry points. Each takes the same six
+arguments as `ap_trampoline_resources_map` and enters its complete validation
+path: the journal identity/generation, target-root pair, unsealed state,
+ledger integrity, control-storage disjointness, extent bounds, and configured
+capacity are rechecked before a callback or unmap operation is attempted.
+
+- `ap_trampoline_resources_map_recover` accepts only `MAPPING_RECOVERY`. It
+  independently verifies the pending VA/PA. An exact-present result proceeds
+  directly to ledger publication. An exact-absent result permits one map
+  callback retry, followed by a second exact verification. Conflict or
+  uncertainty preserves the pending journal. A definite retry failure after
+  verified absence clears the pending page and rolls back earlier owned,
+  ledgered pages.
+- `ap_trampoline_resources_ledger_recover` accepts only
+  `COMMITTED_UNLEDGERED` or `LEDGER_PARTIAL`. It verifies the exact pending
+  translation and retries exactly one ledger insertion. It never calls the map
+  callback for that pending page. After success, the normal stack-then-local
+  loop resumes from the durable mapped counters; already completed pages are
+  not replayed.
+- `ap_trampoline_resources_map_rollback_recover` accepts only
+  `ROLLBACK_REQUIRED`, requires no pending page and equal mapped/ledgered
+  counters, and retries removal through `paging_space_unmap_page` in reverse
+  order (CPU-local pages before stack pages). A clean rollback returns the
+  journal to `PREPARED`; another failure keeps `ROLLBACK_REQUIRED` and the
+  remaining counters.
+
+The ordinary `ap_trampoline_resources_map` entry accepts only a zeroed journal
+or `PREPARED` after a clean rollback. It does not implicitly recover other
+states. A caller must select the recovery entry point matching the durable
+state; a mismatched or malformed state is rejected. Do not bind, initialize,
+launch, or free the resource set until recovery returns success and the mapper
+has reached `LEDGERED`.
 
 The Python reference contract models `ALLOCATED`, `MAPPING_STACK`,
 `MAPPING_LOCAL`, `MAPPINGS_COMMITTED`, `LEDGER_PARTIAL`,
 `COMMITTED_UNLEDGERED`, `LEDGERED`, `ROLLBACK_REQUIRED`, and
 `MAPPING_RECOVERY`. The runtime journal uses the fixed state constants in
-`include/ap_trampoline.inc`.
+`include/ap_trampoline.inc`. The separate map and ledger recovery modes are
+intentional: an uncertain PTE commit must first be independently reconciled,
+whereas a committed-but-unledgered page must never be remapped.
 
-`COMMITTED_UNLEDGERED` and `LEDGER_PARTIAL` mean both complete mappings were
-verified before ledger publication failed. Recovery retries only the missing
-ledger operation; it never remaps or unmaps. A mapping callback's
-`COMMITTED_UNLEDGERED` result is different: the PTE commit may have occurred,
-but the adapter did not complete its post-commit proof. That record enters
-`MAPPING_RECOVERY`. Recovery must re-walk and verify the exact stack
-mapping, finish or verify the local mapping, and only then begin ledger
-publication. It must not treat an uncertain mapping commit as a ledger-only
-retry. Failed verification leaves the record in mapping recovery with physical
-ownership retained. `ROLLBACK_REQUIRED` remains a separate state for failed
-removal of a transaction-owned mapping; blindly rerunning publication is
-forbidden.
+For AP-owned resource extents, every destination VA slot must be absent before
+commit. The existing ledger and unmap ABI has no borrowed-mapping ownership
+flag, so an exact-existing destination is a conflict and is never adopted.
+The per-page ledger layout consumes one record per resource page. The hard
+ceiling is 256 records (`PAGING_SPACE_MAX_MAPPINGS`); initialized capacity may
+be lower. A 64-KiB stack plus an unaligned 16-KiB CPU-local object can consume
+21 records per AP; twelve such AP pairs require 252 free records and thirteen
+exceed the ceiling.
 
-The existing `paging_space_register_verified` API can register a contiguous range
-in one record, but `paging_space_unmap_page` requires that ledger record before
-it can remove a PTE. The current APIs therefore cannot safely roll back a
-partially mapped, not-yet-ledgered extent. The adapter design must register
-one page immediately after each successful page commit, before advancing to
-the next page. This makes each completed page independently removable if a
-later page fails. A ledger insertion failure stops the operation with exactly
-one committed-but-unledgered page recorded for ledger-only recovery.
-
-For AP-owned resource extents, the adapter must require every destination VA
-slot to be absent before commit. Although the generic reference model tracks
-`EXACT_UNCHANGED` mappings without claiming ownership, the existing ledger and
-unmap ABI has no borrowed-mapping flag: adopting a pre-existing translation
-would let later teardown remove a mapping the AP transaction did not create.
-Therefore an exact-existing destination is a conflict for this specific
-adapter, and any earlier pages created by the transaction must be rolled back
-through their already-published per-page ledger entries. This per-page ledger
-layout consumes one ledger slot per resource page. The ledger has a hard
-256-record ceiling (`PAGING_SPACE_MAX_MAPPINGS`), while `paging_space_init`
-accepts a caller-selected capacity from 1 through 256. Admission must validate
-the initialized capacity and current `mapping_count`, then sum actual page
-counts for every AP resource and compare them with the remaining slots before
-the first page-table mutation. At maximum configured resource sizes (64-KiB
-stack plus a 16-KiB CPU-local object), one AP consumes 20 records when the
-CPU-local start is page-aligned and up to 21 when it crosses a page boundary;
-12 worst-case APs require 252 free records, while 13 exceed the hard 256-record
-ceiling. Smaller
-extents may permit more APs. The reference suite tests reduced configured
-capacity and existing ledger occupancy. An alternative future improvement is
-an atomic range-map/range-rollback API that can roll back safely before ledger
-publication.
-
-Recovery retries only the pending page's ledger registration; it never
-replays a page commit or unmaps a committed-but-unledgered page. The API does
-not provide one atomic operation spanning both resource extents. Initialization
-remains blocked until every page of both extents is verified and ledgered.
-## Validation boundary
-
-`tools/test_ap_trampoline_resource_map.py` is an 86-test Python reference and
-source-contract suite. It verifies ordering, rollback ownership, uncertain
-post-commit mapping recovery, committed-but-unledgered ledger outcomes,
-ledger-only recovery, and
-the verified writable-WB initialization gate. It does not execute NASM or prove
-page-table machine-code behavior. Native assembly/link and QEMU/OVMF boot remain blocked by the missing
-NASM and emulator/firmware toolchain.
-
-## Persistent transaction journal (Milestone 82 foundation)
-
-`AP_TRAMPOLINE_MAP_TRANSACTION` is a separate, fixed 136-byte caller-owned
-journal. It does not change the 96-byte allocation record or the 128-byte
-request/validation ABIs. It binds the journal to the resource record, target
-space, target context, and launch generation; stores the derived stack and
-CPU-local virtual bases and expected page counts; and keeps mapped-page and
-ledgered-page progress separately for both extents. A pending page records
-both its VA and PA plus whether it belongs to the stack or CPU-local extent.
-
-The journal states distinguish prepared, per-extent mapping, uncertain
-post-commit mapping, committed-but-unledgered, partially ledgered, fully
-ledgered, and rollback-required outcomes. In particular, an uncertain page
-commit cannot be mistaken for a normal ledger retry. The transaction record
-is only an ABI and persistent-state foundation in this milestone: the NASM
-mapping adapter, page-table commit callback integration, recovery entry point,
-and runtime initialization remain unimplemented. No caller may infer that
-adding this journal makes AP mappings executable or startup-safe.
-
-
-## Milestone 83 — transaction orchestration reference model
-
-The AP resource-map reference suite now includes a transaction-level journal
-orchestrator in addition to the prior per-extent state-machine helpers. Its
-preflight binds nonzero resource/space/context identities and a launch
-generation, validates canonical virtual extents and page-aligned physical
-ranges, rejects stack/CPU-local virtual overlap, and checks the configured
-ledger capacity and current occupancy before any mapping callback is invoked.
-
-The orchestration model maps stack pages followed by CPU-local pages and
-registers each committed page immediately before advancing. It rejects
-pre-existing translations for AP-owned destinations, rolls back only
-transaction-owned ledgered pages in reverse order, and preserves a
-rollback-required state on failed removal. A post-commit uncertain result
-requires an independent exact mapping verification before ledger insertion;
-a ledger-only failure retries only the pending ledger operation. Resumption
-skips pages already mapped and ledgered, rather than replaying their commits.
-
-This is still a Python reference model, not the runtime adapter. No NASM
-`ap_trampoline_resources_map` or recovery entry point was added in this
-milestone. The model's checks do not prove the runtime page-table callback
-ABI, effective cache type, active-root writable alias, or actual zeroing.
+Initialization remains blocked until every page in both extents is verified
+and ledgered. Runtime active-root writable-WB alias resolution, actual
+zero-initialization, and stack guard pages remain separate work.
 
 ## Mapping adapter callback ABI (Milestone 84 foundation)
 
@@ -206,15 +145,30 @@ failure or conflict triggers reverse-order rollback of transaction-owned
 ledgered pages through `paging_space_unmap_page` (CPU-local pages before stack
 pages). A failed rollback leaves `ROLLBACK_REQUIRED`. An uncertain commit
 preserves the exact pending VA/PA/kind in `MAPPING_RECOVERY`; a ledger failure
-preserves `COMMITTED_UNLEDGERED` or `LEDGER_PARTIAL`. These last two outcomes
-are deliberately not replayed by the mapping entry point. Runtime mapping
-recovery, ledger-only recovery, rollback recovery, active-root writable-WB
-alias resolution, and actual resource zeroing remain separate follow-on work.
+preserves `COMMITTED_UNLEDGERED` or `LEDGER_PARTIAL`.
 
-The focused AP resource-map suite now includes runtime source-contract checks
-for pagewise callback/verification/ledger ordering, capacity admission, root
-binding, non-aliasing, pending-state preservation, and reverse-order rollback. Native
-NASM assembly/link is still unverified because NASM is unavailable; QEMU and
-OVMF are also unavailable. The reference and source-contract tests do not
-execute the machine code. AP startup, INIT/SIPI delivery, CR3 activation, TLB
-invalidation, and multicore execution remain disabled.
+## Milestone 86 — runtime AP mapping recovery entry points
+
+Added `ap_trampoline_resources_map_recover`,
+`ap_trampoline_resources_ledger_recover`, and
+`ap_trampoline_resources_map_rollback_recover`. All three share the mapper's
+full root, request, ledger, capacity, generation, and alias preflight rather
+than bypassing it with separate weak recovery paths.
+
+Mapping recovery verifies the exact pending translation first. It retries the
+map callback only when verification proves the destination absent, then
+verifies a definite commit again before one-page ledger publication. A definite
+retry failure after verified absence safely rolls back prior owned pages;
+conflicts and uncertain outcomes keep the pending state. Ledger recovery verifies
+and retries only the missing ledger insertion and never remaps that page. Both
+paths resume the ordinary stack-then-local loop from durable progress counters.
+Rollback recovery requires a cleared pending tuple and mapped/ledgered counter
+equality, then retries the existing reverse-order unmap helper.
+
+The three APIs preserve the 136-byte mapping journal and 40-byte callback
+context ABIs. The focused AP resource-map suite now has 94 passing tests,
+including regression checks for capacity-limit preservation during recovery
+and exact stack-frame restoration. These remain Python reference/source-contract
+checks, not execution of NASM
+machine code. NASM, QEMU, and OVMF remain unavailable; AP startup and CR3/TLB
+activation remain disabled.
