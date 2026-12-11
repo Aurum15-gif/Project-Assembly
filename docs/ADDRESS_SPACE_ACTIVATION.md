@@ -168,3 +168,10 @@ seal, activation READY, or the separate QEMU NMI/MCE delivery gates. It requires
 IF clear but makes no CR/MSR, page-table, TLB, descriptor-register, or CR3
 changes. It is a BSP software metadata-consistency check, not an SMP lock/epoch
 protocol and not a physical transition test.
+
+
+The separate NMI/MCE delivery smoke tests accept either the completed
+identity-map plan milestone or the explicit identity-map-plan-unavailable
+startup outcome, while requiring all remaining ordered startup markers and
+READY. This exception-test allowance does not weaken the ordinary QEMU boot
+gate, which continues to require the completed identity-map plan milestone.
