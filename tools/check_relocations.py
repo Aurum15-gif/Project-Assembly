@@ -309,6 +309,8 @@ def audit_elf(data: bytes) -> RelocationSummary:
                 record = (target.name, relocation_offset, symbol.name)
                 if record not in EXPECTED_HEADER_ABSOLUTE:
                     raise RelocationAuditError(
+                        diagnostic_context = {key: repr(value) for key, value in locals().items() if any(term in key.lower() for term in ("reloc", "symbol", "section", "addend"))}
+                        print("DEBUG relocation context:", diagnostic_context)
                         f"unsupported absolute relocation: section={target.name} offset=0x{relocation_offset:X} symbol={symbol.name!r}"
                     )
                 if addend != 0:
