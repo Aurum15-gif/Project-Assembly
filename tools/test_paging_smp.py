@@ -645,7 +645,8 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("test rax, 0x200", fn)
         self.assertIn("cmp qword [rel paging_global_mutation_lock], 1", fn)
         self.assertIn("cmp [rel paging_global_mutation_lock_owner], r12", fn)
-        self.assertIn("cmp r12, 0xFFFFFFFE", fn)
+        self.assertIn("mov r11d, 0xFFFFFFFE", fn)
+        self.assertIn("cmp r12, r11", fn)
 
     def test_intel_topology_apic_id_is_read_from_edx(self):
         fn = ASM.split("paging_smp_current_apic_id:", 1)[1].split(

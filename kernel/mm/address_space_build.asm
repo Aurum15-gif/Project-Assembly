@@ -6,6 +6,7 @@ BITS 64
 DEFAULT REL
 %include "include/address_space_build.inc"
 %include "include/direct_map_install.inc"
+%include "include/memory_info.inc"
 %include "include/boot_map.inc"
 %include "include/paging.inc"
 %include "include/paging_alias_guard.inc"

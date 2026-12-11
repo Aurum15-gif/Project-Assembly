@@ -4,9 +4,16 @@ from pathlib import Path
 import re
 ROOT = Path(__file__).resolve().parents[1]
 ASM = (ROOT / "kernel/mm/address_space_build.asm").read_text()
+MEMORY_INFO = (ROOT / "include/memory_info.inc").read_text()
+BOOT_MAP_ASM = (ROOT / "kernel/mm/boot_map.asm").read_text()
 ABI = (ROOT / "include/address_space_build.inc").read_text()
 BUILD = (ROOT / "build.sh").read_text()
 assert "GLOBAL address_space_build_inactive" in ASM
+assert '%include "include/memory_info.inc"' in ASM
+assert "%define MEMORY_MAP_MAX_RANGES" in MEMORY_INFO
+assert "MEMORY_MAP_MAX_RANGES" in ASM
+assert "mov rdx, BOOTINFO_MAGIC\\n    cmp rax, rdx" in BOOT_MAP_ASM
+assert "cmp rax, BOOTINFO_MAGIC" not in BOOT_MAP_ASM
 assert ASM.index("call direct_map_install") < ASM.index("call boot_map_install")
 assert "DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE" in ASM
 assert "BOOT_MAP_INSTALL_FLAG_BUILT_INACTIVE" in ASM

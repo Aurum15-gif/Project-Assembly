@@ -965,7 +965,8 @@ boot_map_plan_build:
     ; firmware map pointer. The descriptor stream must be a bounded exact
     ; sequence, and its backing bytes must be disjoint from writable outputs.
     mov rax, [r12 + BI_MAGIC]
-    cmp rax, BOOTINFO_MAGIC
+    mov rdx, BOOTINFO_MAGIC
+    cmp rax, rdx
     jne .plan_input
     cmp dword [r12 + BI_VERSION], BOOTINFO_VERSION
     jne .plan_input
