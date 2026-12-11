@@ -15,6 +15,7 @@ from typing import Mapping
 
 from ovmf_firmware import resolve_ovmf_pair
 from qemu_boot_test import classify_serial_output
+from qemu_fault_delivery_test import validate_nmi_serial_output
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BUILD_DIR = ROOT / "build"
@@ -29,6 +30,7 @@ STEP_ENV = {
     "memory_tests": "NATIVE_STEP_MEMORY",
     "native_build": "NATIVE_STEP_NATIVE_BUILD",
     "qemu_boot": "NATIVE_STEP_QEMU_BOOT",
+    "qemu_nmi_test": "NATIVE_STEP_QEMU_NMI_TEST",
 }
 
 TOOL_COMMANDS = {
@@ -49,6 +51,8 @@ ARTIFACT_PATHS = (
     "kernel-reloc.map",
     "boot-test.serial.log",
     "boot-test.qemu.stderr.log",
+    "nmi-test.serial.log",
+    "nmi-test.qemu.stderr.log",
 )
 
 
@@ -147,6 +151,14 @@ def collect_report(
     )
     virtual_boot_verified = qemu_outcome == "success" and serial_classification == "READY"
 
+    nmi_serial_path = build_dir / "nmi-test.serial.log"
+    try:
+        nmi_serial_output = nmi_serial_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        nmi_serial_output = ""
+    nmi_output_valid, nmi_detail = validate_nmi_serial_output(nmi_serial_output)
+    nmi_delivery_verified = steps["qemu_nmi_test"] == "success" and nmi_output_valid
+
     return {
         "schema_version": 1,
         "collected_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -171,6 +183,8 @@ def collect_report(
         },
         "native_build_verified": native_build_verified,
         "virtual_boot_verified": virtual_boot_verified,
+        "nmi_delivery_verified": nmi_delivery_verified,
+        "nmi_delivery_detail": nmi_detail,
         "serial_classification": serial_classification,
         "artifacts": artifacts,
     }
@@ -190,6 +204,8 @@ def render_markdown(report: Mapping[str, object]) -> str:
         f"- Collected: `{report.get('collected_at_utc')}`",
         f"- Native build verified: **{'yes' if report.get('native_build_verified') else 'no'}**",
         f"- Virtual boot verified: **{'yes' if report.get('virtual_boot_verified') else 'no'}**",
+        f"- QEMU NMI delivery verified: **{'yes' if report.get('nmi_delivery_verified') else 'no'}**",
+        f"- NMI delivery detail: `{report.get('nmi_delivery_detail')}`",
         f"- Serial classification: `{report.get('serial_classification')}`",
         "",
         "## Workflow step outcomes",
