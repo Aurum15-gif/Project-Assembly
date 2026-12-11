@@ -349,9 +349,9 @@ address_space_build_verify_transition_state:
     cmp qword [r12 + BSP_TRANSITION_STATE.rip], 0
     je .transition_bad_record
     mov rax, [r12 + BSP_TRANSITION_STATE.rsp]
-    sub rax, 8
-    jc .transition_bad_record
-    mov [rsp], rax              ; return-address slot written by CALL
+    test rax, rax
+    jz .transition_bad_record
+    mov [rsp], rax              ; enclosing caller's saved return-address slot
 
     ; The current descriptor image is a six-entry GDT with a 16-byte TSS
     ; descriptor in the final two slots and a complete 256-gate IDT.
@@ -488,8 +488,9 @@ address_space_build_verify_transition_state:
     test eax, eax
     jnz .transition_failed
 
-    ; The CALL return-address slot immediately below the recorded caller RSP
-    ; must be supervisor, writable, NX stack memory.
+    ; The enclosing caller's saved return-address slot at recorded RSP must be
+    ; supervisor, writable, NX stack memory. The capture routine has returned,
+    ; so its own return slot at RSP-8 is no longer live.
     mov rdi, r13
     mov rsi, [r14 + PAGING_SPACE_CONTEXT.table_resolver]
     mov rdx, [r14 + PAGING_SPACE_CONTEXT.resolver_cookie]
