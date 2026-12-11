@@ -14,6 +14,7 @@ from qemu_double_fault_delivery_test import (
     DOUBLE_FAULT_DELIVERY_MARKER,
     GDB_REG_RIP,
     GDB_REG_RSP,
+    GdbRemote,
     DOUBLE_FAULT_BAD_RSP,
     QmpRemote,
     build_double_fault_qemu_command,
@@ -106,7 +107,35 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
         self.assertTrue(status["return"]["running"])
         worker.join(timeout=2.0)
         self.assertFalse(worker.is_alive())
-        self.assertEqual([item["execute"] for item in observed], ["qmp_capabilities", "stop"])
+        self.assertEqual([item["execute"] for item in observed], ["qmp_capabilities", "stop", "inject-nmi", "cont", "query-status"])
+
+    def test_gdb_memory_write_packet_is_acknowledged_and_read_back(self) -> None:
+        client, server = socket.socketpair()
+        self.addCleanup(client.close)
+        self.addCleanup(server.close)
+        server.settimeout(2.0)
+        received: list[str] = []
+
+        def serve() -> None:
+            for response in ("OK", "01"):
+                packet = bytearray()
+                while not packet.endswith(b"#"):
+                    part = server.recv(1)
+                    if not part:
+                        raise RuntimeError("GDB client closed before sending a packet")
+                    packet.extend(part)
+                checksum = server.recv(2)
+                received.append((bytes(packet) + checksum).decode("ascii"))
+                server.sendall(b"+")
+                server.sendall(encode_rsp_packet(response))
+
+        worker = threading.Thread(target=serve, daemon=True)
+        worker.start()
+        debugger = GdbRemote(client, timeout=2.0)
+        debugger.write_memory(0x1000, b"\\x01")
+        worker.join(timeout=2.0)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual(received, ["$M1000,1:01#...", "$m1000,1#..."])
 
     def test_rsp_packet_checksum_and_framing(self) -> None:
         packet = encode_rsp_packet("qSupported")
