@@ -1,3 +1,37 @@
+## Milestone 85 — AP resource mapping adapter (source-contract validation)
+
+- Added `ap_trampoline_resources_map`, a pagewise adapter for the allocated AP
+  stack and CPU-local extents. It validates the inactive target root, request
+  root identity, resource/page bounds, virtual and physical non-overlap,
+  aliased control/storage ranges, and configured ledger capacity/occupancy
+  before the first page-table callback.
+- Each `map_page` callback reports a one-page outcome. A definite commit is
+  independently checked with `verify_page`; only an exact-present result is
+  published as a one-page lifecycle-ledger record before the next page.
+  Existing destinations are rejected. Definite failure/conflict rolls back
+  only transaction-owned, already-ledgered pages in reverse order.
+- Uncertain commit or failed post-commit verification retains the pending
+  VA/PA/kind tuple in `MAPPING_RECOVERY`. Ledger failure retains the
+  committed-but-unledgered state. Runtime mapping/ledger/rollback recovery,
+  active-root writable-WB alias resolution, actual zeroing, and guard pages
+  are not implemented.
+- The mapper runs after physical allocation and before
+  `ap_trampoline_resources_bind`; the binder remains the final full-range
+  allocator-owner and root/cache-policy proof. AP startup remains disconnected.
+- Focused suites: AP resource mapping/reference/source-contract 86 PASS;
+  AP resource allocation 20 PASS.
+- All five bounded host groups passed independently: `make check-audit`,
+  `make check-boot`, `make check-build-transaction`, `make check-firmware`,
+  and `make check-memory`. The audit checked 39 NASM source/object pairs,
+  one separately packaged flat image, three linker invocations, 115 exported
+  symbols, and 94 call-entry stack checks. `git diff --check` passed.
+- `make doctor`: native build BLOCKED because NASM is missing; virtual boot
+  BLOCKED because QEMU and `OVMF_CODE`/`OVMF_VARS` are missing. No native
+  assembly, kernel link, QEMU/OVMF boot, or hardware validation is claimed.
+- The aggregate `make check` was not run as one command. AP startup,
+  INIT/SIPI delivery, CR3 activation, TLB invalidation, and multicore execution
+  remain disabled.
+
 ## Milestone 76 — UEFI low-memory AP trampoline handoff (source-contract validation)
 
 - Added the UEFI loader path for `EFI/PROJECT/APTRAMP.BIN`; it allocates one

@@ -8,39 +8,67 @@ mappings in that root's lifecycle ledger.
 
 ## Required ordering
 
-1. Require an allocated resource record, a valid inactive target root, IF=0,
-   and BSP ownership of the global page-table mutation lock.
-2. Map the complete stack extent, then the complete CPU-local physical extent.
-   Every leaf must be supervisor, writable, NX, and effectively WB, with exact
-   physical correspondence to the allocator-owned extents.
-3. Treat an already-present mapping as unchanged only after a full walk proves
-   exact physical address and permissions. Never overwrite a conflicting leaf.
-4. If the second mapping fails, unmap only a first mapping newly committed by
-   this transaction. Never remove a pre-existing exact mapping. If rollback
-   fails, preserve the mapping and ownership facts in `ROLLBACK_REQUIRED`.
-5. After both extents are committed or proven exactly unchanged, register each
-   4-KiB extent in the address-space ledger. Record the number of successful
-   registrations. A failure after page-table commit is not an ordinary failure:
-   preserve the mappings and report `COMMITTED_UNLEDGERED` or
-   `LEDGER_PARTIAL`; do not free physical pages or retry the transaction.
-6. Only a fully ledgered record may proceed to initialization. Initialization
-   must use separately verified active-root writable WB aliases; it must not
-   infer that a target-root virtual pointer is writable in the BSP's current
-   address space.
+1. Allocate the AP resource record first. Keep it `READY` and unbound while the
+   mapping adapter runs. The adapter requires IF=0 and a valid inactive,
+   unsealed target root; its individual paging backends acquire and release the
+   shared mutation lock around each change.
+2. Call `ap_trampoline_resources_map` with an empty 136-byte transaction
+   journal and a valid 40-byte `AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT`. The
+   `map_page` callback may commit only one absent 4-KiB leaf in the target
+   root, with supervisor, writable, NX, effectively-WB semantics, through the
+   controlled paging planner/commit backend. It must not update the lifecycle
+   ledger itself.
+3. After each callback reports `COMMITTED`, the mapper calls `verify_page`
+   independently with the same target root, VA, PA, flags, and cookie. Only an
+   exact-present result permits the mapper to publish a one-page
+   `paging_space_register_verified` row using the matching AP stack or
+   CPU-local owner tag. The next page is not attempted until this publication
+   succeeds. An absent or conflicting verification result is retained as
+   `MAPPING_RECOVERY`; it is not accepted as proof of a completed commit.
+4. Existing destination translations are conflicts, including exact matches;
+   they are never adopted because the ledger has no borrowed-mapping ownership
+   bit. A definite map failure or conflict rolls back only transaction-owned,
+   already-ledgered pages, in reverse page order. An unsuccessful rollback
+   leaves `ROLLBACK_REQUIRED`.
+5. A ledger insertion failure leaves the current committed page pending as
+   `COMMITTED_UNLEDGERED` or `LEDGER_PARTIAL`. The mapper must not unmap that
+   page or replay its page-table commit. An uncertain map callback result, or
+   failure of independent post-commit verification, leaves the exact pending
+   VA/PA/kind tuple in `MAPPING_RECOVERY`.
+6. After the mapper returns success, call `ap_trampoline_resources_bind` under
+   the BSP mutation lock with interrupts disabled. Bind revalidates allocator
+   ownership and the complete root/permission/cache policy. Initialization is
+   a later phase and additionally requires a separately verified active-root,
+   supervisor-writable, effective-WB alias for both complete extents. The
+   mapper does not provide alias resolution, zero-initialization, or guard
+   pages.
+
+The mapper itself does not require the caller to hold the shared mutation lock;
+its paging callbacks and ledger/unmap backends own their bounded lock operations.
+Do not call the mapper while externally holding that non-reentrant lock. The
+subsequent resource binder has the distinct owner-held-lock precondition above.
 
 ## State and recovery rules
 
-The reference contract distinguishes `ALLOCATED`, `MAPPING_STACK`,
+The following recovery semantics are covered by the Python reference model.
+Milestone 85 implements the mapping states and preserves pending evidence, but
+it does not yet export runtime recovery entry points for uncertain mapping,
+ledger-only retry, or failed rollback. Treat every non-success mapping status
+as a hard stop: do not bind, initialize, launch, or free the resource set until
+separate reconciliation has been implemented and completed.
+
+The Python reference contract models `ALLOCATED`, `MAPPING_STACK`,
 `MAPPING_LOCAL`, `MAPPINGS_COMMITTED`, `LEDGER_PARTIAL`,
 `COMMITTED_UNLEDGERED`, `LEDGERED`, `ROLLBACK_REQUIRED`, and
-`MAPPING_RECOVERY_REQUIRED`.
+`MAPPING_RECOVERY`. The runtime journal uses the fixed state constants in
+`include/ap_trampoline.inc`.
 
 `COMMITTED_UNLEDGERED` and `LEDGER_PARTIAL` mean both complete mappings were
 verified before ledger publication failed. Recovery retries only the missing
 ledger operation; it never remaps or unmaps. A mapping callback's
 `COMMITTED_UNLEDGERED` result is different: the PTE commit may have occurred,
 but the adapter did not complete its post-commit proof. That record enters
-`MAPPING_RECOVERY_REQUIRED`. Recovery must re-walk and verify the exact stack
+`MAPPING_RECOVERY`. Recovery must re-walk and verify the exact stack
 mapping, finish or verify the local mapping, and only then begin ledger
 publication. It must not treat an uncertain mapping commit as a ledger-only
 retry. Failed verification leaves the record in mapping recovery with physical
@@ -71,8 +99,10 @@ accepts a caller-selected capacity from 1 through 256. Admission must validate
 the initialized capacity and current `mapping_count`, then sum actual page
 counts for every AP resource and compare them with the remaining slots before
 the first page-table mutation. At maximum configured resource sizes (64-KiB
-stack plus 16-KiB CPU-local extent), one AP consumes 20 records; 12 such APs
-require 240 free records, while 13 exceed the hard 256-record ceiling. Smaller
+stack plus a 16-KiB CPU-local object), one AP consumes 20 records when the
+CPU-local start is page-aligned and up to 21 when it crosses a page boundary;
+12 worst-case APs require 252 free records, while 13 exceed the hard 256-record
+ceiling. Smaller
 extents may permit more APs. The reference suite tests reduced configured
 capacity and existing ledger occupancy. An alternative future improvement is
 an atomic range-map/range-rollback API that can roll back safely before ledger
@@ -84,9 +114,10 @@ not provide one atomic operation spanning both resource extents. Initialization
 remains blocked until every page of both extents is verified and ledgered.
 ## Validation boundary
 
-`tools/test_ap_trampoline_resource_map.py` is a 56-test Python reference-state-machine
-suite. It verifies ordering, rollback ownership, uncertain post-commit mapping
-recovery, committed-but-unledgered ledger outcomes, ledger-only recovery, and
+`tools/test_ap_trampoline_resource_map.py` is an 86-test Python reference and
+source-contract suite. It verifies ordering, rollback ownership, uncertain
+post-commit mapping recovery, committed-but-unledgered ledger outcomes,
+ledger-only recovery, and
 the verified writable-WB initialization gate. It does not execute NASM or prove
 page-table machine-code behavior. Native assembly/link and QEMU/OVMF boot remain blocked by the missing
 NASM and emulator/firmware toolchain.
@@ -155,7 +186,35 @@ presence, absence, and conflict. These result codes prevent a callback's
 uncertain PTE store from being confused with a failed map or a ledger-only
 retry.
 
-This milestone defines the callback ABI only. It does **not** add the NASM
-`ap_trampoline_resources_map` loop, callback invocation, immediate ledger
-registration, or runtime recovery entry points. Those remain the next adapter
-implementation step; no mapping or AP startup is enabled by this contract.
+## Milestone 85 — NASM mapping transaction adapter
+
+Added the exported `ap_trampoline_resources_map` entry point and its internal
+one-page ledger publisher. The entry point binds the supplied request root to
+the target paging-info and address-space metadata, validates the inactive
+unsealed root and existing ledger, rejects aliased control storage, and
+preflights the configured ledger capacity plus current occupancy before any
+mapping callback runs. It rechecks stack/local virtual and physical extents,
+canonicality, physical-address width, non-overlap, request/resource generation,
+and journal identity. Mapping callbacks run stack first and CPU-local second;
+a definite 4-KiB commit is independently checked by `verify_page` and only
+then followed by a one-page `paging_space_register_verified` call before the
+next page commit. The mapper is called after allocation and before the final
+`ap_trampoline_resources_bind` proof.
+
+A pre-existing destination is a conflict and is never adopted. Definite map
+failure or conflict triggers reverse-order rollback of transaction-owned
+ledgered pages through `paging_space_unmap_page` (CPU-local pages before stack
+pages). A failed rollback leaves `ROLLBACK_REQUIRED`. An uncertain commit
+preserves the exact pending VA/PA/kind in `MAPPING_RECOVERY`; a ledger failure
+preserves `COMMITTED_UNLEDGERED` or `LEDGER_PARTIAL`. These last two outcomes
+are deliberately not replayed by the mapping entry point. Runtime mapping
+recovery, ledger-only recovery, rollback recovery, active-root writable-WB
+alias resolution, and actual resource zeroing remain separate follow-on work.
+
+The focused AP resource-map suite now includes runtime source-contract checks
+for pagewise callback/verification/ledger ordering, capacity admission, root
+binding, non-aliasing, pending-state preservation, and reverse-order rollback. Native
+NASM assembly/link is still unverified because NASM is unavailable; QEMU and
+OVMF are also unavailable. The reference and source-contract tests do not
+execute the machine code. AP startup, INIT/SIPI delivery, CR3 activation, TLB
+invalidation, and multicore execution remain disabled.

@@ -660,16 +660,145 @@ class PersistentTransactionAbiTests(unittest.TestCase):
         self.assertIn("borrowed-mapping ownership representation", header)
 
 
+class RuntimeMappingAdapterSourceTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls):
+        cls.source = Path("kernel/cpu/ap_trampoline_resources.asm").read_text()
+        cls.mapper = cls.source.split("ap_trampoline_resources_map:", 1)[1]
+        cls.rollback = cls.source.split("ap_trampoline_resources_map_rollback_internal:", 1)[1].split(
+            "; ap_trampoline_resources_map(", 1)[0]
+
+    def test_runtime_mapper_is_exported_and_uses_existing_paging_backends(self):
+        self.assertIn("GLOBAL ap_trampoline_resources_map", self.source)
+        self.assertIn("EXTERN paging_space_register_verified", self.source)
+        self.assertIn("EXTERN paging_space_unmap_page", self.source)
+        self.assertIn("EXTERN paging_space_validate_pair", self.source)
+        self.assertIn("EXTERN paging_space_validate_ledger", self.source)
+
+    def test_map_callback_runs_before_immediate_one_page_ledger_publication(self):
+        stack_map = self.mapper.index("call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.map_page]")
+        stack_commit = self.mapper.index(".map_stack_committed:", stack_map)
+        stack_ledger = self.mapper.index("call ap_trampoline_resources_register_map_page", stack_commit)
+        stack_next = self.mapper.index("jmp .map_stack_loop", stack_ledger)
+        self.assertLess(stack_map, stack_commit)
+        self.assertLess(stack_commit, stack_ledger)
+        self.assertLess(stack_ledger, stack_next)
+        local_map = self.mapper.index("call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.map_page]", stack_next)
+        local_commit = self.mapper.index(".map_local_committed:", local_map)
+        local_ledger = self.mapper.index("call ap_trampoline_resources_register_map_page", local_commit)
+        local_next = self.mapper.index("jmp .map_local_loop", local_ledger)
+        self.assertLess(local_map, local_commit)
+        self.assertLess(local_commit, local_ledger)
+        self.assertLess(local_ledger, local_next)
+
+    def test_every_definite_commit_is_independently_verified_before_ledger(self):
+        self.assertEqual(
+            self.mapper.count("call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.verify_page]"),
+            2,
+        )
+        stack_commit = self.mapper.index(".map_stack_committed:")
+        stack_verify = self.mapper.index(
+            "call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.verify_page]", stack_commit
+        )
+        stack_ledger = self.mapper.index("call ap_trampoline_resources_register_map_page", stack_verify)
+        self.assertLess(stack_commit, stack_verify)
+        self.assertLess(stack_verify, stack_ledger)
+        self.assertIn("cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_PRESENT", self.mapper[stack_verify:stack_ledger])
+        self.assertIn("jne .map_uncertain", self.mapper[stack_verify:stack_ledger])
+
+        local_commit = self.mapper.index(".map_local_committed:")
+        local_verify = self.mapper.index(
+            "call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.verify_page]", local_commit
+        )
+        local_ledger = self.mapper.index("call ap_trampoline_resources_register_map_page", local_verify)
+        self.assertLess(local_commit, local_verify)
+        self.assertLess(local_verify, local_ledger)
+        self.assertIn("cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_PRESENT", self.mapper[local_verify:local_ledger])
+        self.assertIn("jne .map_uncertain", self.mapper[local_verify:local_ledger])
+
+    def test_runtime_ledger_helper_registers_exactly_one_page(self):
+        helper = self.source.split("ap_trampoline_resources_register_map_page:", 1)[1].split(
+            "; Roll back only mappings", 1)[0]
+        self.assertIn("PAGING_SPACE_MAP_REQUEST.page_count], 1", helper)
+        self.assertIn("PAGING_SPACE_MAP_REQUEST.virtual_base", helper)
+        self.assertIn("PAGING_SPACE_MAP_REQUEST.physical_base", helper)
+        self.assertIn("PAGING_SPACE_MAP_REQUEST.owner_id", helper)
+        self.assertIn("call paging_space_register_verified", helper)
+
+    def test_capacity_and_ledger_validation_precede_first_page_commit(self):
+        ledger_check = self.mapper.index("call paging_space_validate_ledger")
+        capacity_check = self.mapper.index(".map_capacity:")
+        first_callback = self.mapper.index("call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.map_page]")
+        self.assertLess(ledger_check, capacity_check)
+        self.assertLess(capacity_check, first_callback)
+        self.assertIn("PAGING_SPACE_INFO.mapping_capacity", self.mapper)
+        self.assertIn("PAGING_SPACE_INFO.mapping_count", self.mapper)
+        self.assertIn("PAGING_SPACE_MAX_MAPPINGS", self.mapper)
+
+    def test_existing_destination_is_conflict_and_never_adopted(self):
+        self.assertIn("cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_RESULT_EXISTING", self.mapper)
+        conflict = self.mapper.split(".map_conflict:", 1)[1].split(".map_failed:", 1)[0]
+        self.assertIn("AP_TRAMPOLINE_RESOURCE_STATUS_MAP_CONFLICT", conflict)
+        self.assertIn("jmp .map_rollback", conflict)
+
+    def test_uncertain_commit_retains_pending_journal_without_rollback(self):
+        uncertain = self.mapper.split(".map_uncertain:", 1)[1].split(".map_ledger_failed:", 1)[0]
+        self.assertIn("AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_RECOVERY", uncertain)
+        self.assertIn("AP_TRAMPOLINE_RESOURCE_STATUS_MAP_UNCERTAIN", uncertain)
+        self.assertNotIn("map_rollback_internal", uncertain)
+        self.assertNotIn("pending_virtual_address], 0", uncertain)
+
+    def test_ledger_failure_is_distinct_and_preserves_pending_page(self):
+        failure = self.mapper.split(".map_ledger_failed:", 1)[1].split(".map_conflict:", 1)[0]
+        self.assertIn("AP_TRAMPOLINE_MAP_TXN_STATE_COMMITTED_UNLEDGERED", failure)
+        self.assertIn("AP_TRAMPOLINE_MAP_TXN_STATE_LEDGER_PARTIAL", failure)
+        self.assertIn("AP_TRAMPOLINE_RESOURCE_STATUS_LEDGER", failure)
+        self.assertNotIn("pending_virtual_address], 0", failure)
+        self.assertNotIn("paging_space_unmap_page", failure)
+
+    def test_rollback_unmaps_cpu_local_then_stack_in_reverse_page_order(self):
+        local = self.rollback.index(".rollback_local:")
+        stack = self.rollback.index(".rollback_stack:")
+        self.assertLess(local, stack)
+        self.assertEqual(self.rollback.count("call paging_space_unmap_page"), 2)
+        self.assertIn("dec qword [rbx + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count]", self.rollback)
+        self.assertIn("dec qword [rbx + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count]", self.rollback)
+        self.assertIn("AP_TRAMPOLINE_MAP_TXN_STATE_ROLLBACK_REQUIRED", self.rollback)
+
+    def test_preflight_rejects_control_storage_aliases_and_wrong_target_root(self):
+        self.assertGreaterEqual(self.mapper.count("MAP_REQUIRE_DISJOINT "), 30)
+        self.assertIn("PAGING_SPACE_INFO.mappings_pointer", self.mapper)
+        self.assertIn("PAGING_SPACE_INFO.mapping_capacity", self.mapper)
+        self.assertIn("AP_TRAMPOLINE_REQUEST.root_physical", self.mapper)
+        self.assertIn("PAGING_INFO.root_physical", self.mapper)
+
+    def test_late_address_overflow_rolls_back_already_registered_pages(self):
+        late = self.mapper.split(".map_invalid_after_journal:", 1)[1].split(".map_lock:", 1)[0]
+        self.assertIn("mov dword [rsp + 136], AP_TRAMPOLINE_RESOURCE_STATUS_INVALID", late)
+        self.assertIn("jmp .map_rollback", late)
+
+    def test_mapper_does_not_activate_roots_or_start_processors(self):
+        forbidden = ("wrmsr", "invlpg", "mov cr0", "mov cr3", "mov cr4",
+                     "APIC_ICR_INIT_ASSERT", "APIC_ICR_STARTUP_BASE")
+        lowered = self.source.lower()
+        for token in forbidden:
+            self.assertNotIn(token.lower(), lowered)
+
+
 class LedgerCapacityTests(unittest.TestCase):
-    def test_maximum_sized_ap_uses_twenty_ledger_records(self):
-        # 64 KiB stack (16 pages) plus 16 KiB CPU-local extent (4 pages).
+    def test_page_aligned_maximum_ap_uses_twenty_ledger_records(self):
+        # 64 KiB stack (16 pages) plus page-aligned 16 KiB local extent (4 pages).
         self.assertEqual(required_ledger_records([16, 4]), 20)
 
-    def test_twelve_maximum_sized_aps_fit_fixed_ledger(self):
-        self.assertTrue(ledger_capacity_sufficient([20] * 12, 256))
+    def test_unaligned_maximum_cpu_local_extent_uses_five_pages(self):
+        # A 16-KiB object beginning mid-page spans five backing pages.
+        self.assertEqual(required_ledger_records([16, 5]), 21)
 
-    def test_thirteen_maximum_sized_aps_exceed_fixed_ledger(self):
-        self.assertFalse(ledger_capacity_sufficient([20] * 13, 256))
+    def test_twelve_worst_case_maximum_aps_fit_fixed_ledger(self):
+        self.assertTrue(ledger_capacity_sufficient([21] * 12, 256))
+
+    def test_thirteen_worst_case_maximum_aps_exceed_fixed_ledger(self):
+        self.assertFalse(ledger_capacity_sufficient([21] * 13, 256))
 
     def test_capacity_preflight_accounts_for_mixed_resource_sizes(self):
         self.assertTrue(ledger_capacity_sufficient([20] * 10 + [8] * 5, 256))
@@ -689,8 +818,8 @@ class LedgerCapacityTests(unittest.TestCase):
         self.assertFalse(ledger_capacity_sufficient([4, 2], 5))
 
     def test_preflight_accounts_for_existing_ledger_occupancy(self):
-        self.assertTrue(ledger_capacity_sufficient([16, 4], 256, 236))
-        self.assertFalse(ledger_capacity_sufficient([16, 4], 256, 237))
+        self.assertTrue(ledger_capacity_sufficient([16, 5], 256, 235))
+        self.assertFalse(ledger_capacity_sufficient([16, 5], 256, 236))
 
     def test_preflight_rejects_corrupt_current_occupancy(self):
         with self.assertRaises(ValueError):

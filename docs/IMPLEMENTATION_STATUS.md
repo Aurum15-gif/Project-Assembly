@@ -1,8 +1,14 @@
-**AP resource mapping transaction journal (Milestone 82 foundation):** Added the separate 136-byte `AP_TRAMPOLINE_MAP_TRANSACTION` ABI. It persists the resource/target-space bindings, generation, derived virtual bases, expected page counts, separate mapped and ledgered counters, and pending VA/PA/kind for an uncertain page. Explicit states distinguish mapping recovery, committed-but-unledgered, partial ledger, fully ledgered, and rollback-required conditions. The existing 96-byte resource record and 128-byte request/validation ABIs remain unchanged. Three additional source-contract checks bring the AP resource-map reference suite to 59 tests. The NASM mapping adapter, pagewise commit/ledger integration, recovery entry point, and runtime initialization are not implemented yet; this journal alone does not enable AP startup.
-
 # Implementation Status
 
-## Current milestone — transactional AP resource allocation (Milestone 80)
+## Current milestone — AP resource mapping adapter (Milestone 85)
+
+**Source implementation:** Added the exported `ap_trampoline_resources_map` NASM entry point. It validates the inactive target root, request/root binding, resource extents, canonical and physical bounds, non-overlap of caller-owned control/storage ranges, and configured ledger capacity plus current occupancy before mutation. It maps stack pages followed by CPU-local pages through a supplied controlled commit callback. Each definite commit is independently checked by `verify_page`; only an exact-present result is published as a one-page `paging_space_register_verified` record before the next page is committed. Existing destinations are conflicts. Definite map failure/conflict rolls back only transaction-owned ledgered pages in reverse order through `paging_space_unmap_page`; failed rollback, uncertain post-commit outcomes, and committed-but-unledgered ledger failures retain distinct persistent journal states. The mapper runs after allocation and before `ap_trampoline_resources_bind`, which supplies the final full-range allocator-owner and root/cache-policy proof. Runtime mapping recovery, ledger-only recovery, rollback recovery, active-root writable-WB alias resolution, actual zero-initialization, and guard pages remain unimplemented. The 96-byte resource record and 128-byte request/validation ABIs remain unchanged; the mapping journal remains 136 bytes and adapter context 40 bytes.
+
+**Host validation:** the AP mapping reference/source-contract suite passes 86 tests; the AP resource allocation suite passes 20 tests. All five bounded groups passed independently: `check-audit`, `check-boot`, `check-build-transaction`, `check-firmware`, and `check-memory`. The audit covers 39 NASM source/object pairs, one standalone flat image, three linker invocations, 115 exported symbols, and 94 call-entry stack checks. The aggregate `make check` was not run as a single command.
+
+**Validation boundary:** these Python tests do not assemble or execute NASM machine code. NASM, QEMU, and OVMF are unavailable, so native assembly/link and firmware boot are not claimed. AP startup, INIT/SIPI delivery, CR3 activation, TLB invalidation, and multicore execution remain disabled.
+
+## Previous milestone — transactional AP resource allocation (Milestone 80)
 
 **Source implementation:** added the fixed 96-byte `AP_TRAMPOLINE_RESOURCE_RECORD` ABI and `kernel/cpu/ap_trampoline_resources.asm`. `ap_trampoline_resources_allocate(RDI=record, RSI=request)` requires IF=0, BSP ownership of the shared mutation lock, and no pending SMP reclamation barrier. It validates the request launch generation, reserved fields, flags, and CPU-local canonical address before claiming anything. It derives the CPU-local claim page count from the request virtual-address page offset plus the requested byte length, preventing under-allocation for page-crossing objects. It validates pairwise disjoint allocator/record metadata, free-list counters, owner capacity, and generation headroom, then first-fit claims a contiguous 4–64 KiB stack under `PAGE_OWNER_AP_STACK` and a contiguous 1–16 KiB CPU-local extent under `PAGE_OWNER_AP_CPU_LOCAL`. Both claims must complete with the exact expected allocator generation before the record becomes READY. A failed second claim rolls the stack claim back; allocator API failures are distinguished from genuine no-space results. A failed rollback or malformed post-claim snapshot preserves the remaining owned extents in `ROLLBACK_REQUIRED` for explicit reconciliation.
 
@@ -12,7 +18,7 @@
 
 **Host validation:** all five bounded project groups passed independently: `check-audit`, `check-boot`, `check-build-transaction` (8 tests), `check-firmware`, and `check-memory`. The focused resource suite passes 20 tests; the AP validation suite passes 58 tests and the AP trampoline preparation suite passes 73 tests. The audit checks 39 NASM source/object pairs, one standalone AP image, three linker invocations, 114 exported symbols, and 91 call-entry stack checks. These Python tests are reference/source-contract tests; they do not execute NASM machine code. The aggregate `make check` was not run as one command.
 
-**Activation boundary:** allocation and binding are opt-in only. The allocator reserves but does not map or zero the pages. The caller must create and initialize mappings before bind. There is deliberately no `READY`-resource release routine until a safe page-table unmap/teardown transaction exists. No startup call, INIT/SIPI delivery, APIC ICR write, CR3 activation, TLB invalidation, or AP admission is connected.
+**Milestone 80 activation boundary:** allocation and binding were opt-in only; the allocator reserved but did not map or zero pages. Milestone 85 subsequently adds the explicit map-before-bind adapter sequence described above. There is still no `READY`-resource release routine until a safe page-table unmap/teardown transaction exists. No startup call, INIT/SIPI delivery, APIC ICR write, CR3 activation, TLB invalidation, or AP admission is connected.
 
 **Native validation:** NASM, QEMU, and OVMF are unavailable in the current environment. Native assembly/link and firmware boot remain outstanding.
 
@@ -1814,3 +1820,35 @@ entry points have been added. AP startup, INIT/SIPI, CR3 activation, TLB
 invalidation, and multicore execution remain disabled. Native assembly/link and
 firmware/hardware validation remain unavailable because NASM, QEMU, and OVMF
 are not installed in the environment.
+
+
+## Milestone 85 — AP resource mapping adapter
+
+Implemented `ap_trampoline_resources_map` and its one-page lifecycle-ledger
+publisher. The mapper checks the request's root physical address against both
+`PAGING_SPACE_INFO` and the target `PAGING_INFO`, verifies an inactive/unsealed
+address space and a well-formed existing ledger, and rejects aliasing among
+the transaction, resource record, request, address-space controls, adapter and
+unmap contexts, target/active paging-info records, and ledger backing storage.
+It validates the resource/request generation, page counts, extents, canonical
+virtual endpoints, physical width, and stack/local non-overlap. Configured
+ledger capacity and present occupancy are preflighted before the first page
+commit.
+
+The map callback must commit one absent 4-KiB page with supervisor, writable,
+NX, effectively write-back permissions using the caller's controlled paging
+backend. The adapter immediately registers that page with its exact AP owner
+tag. A later map failure or pre-existing destination removes only the pages
+created by this transaction, in reverse extent/page order. A ledger error or
+uncertain mapping result is retained for dedicated recovery rather than
+replayed.
+
+The AP mapping reference/source-contract suite passes 86 tests, including
+runtime-adapter checks for independent post-commit verification. `make
+check-memory` and `make check-audit` pass.
+Native assembly and kernel linking are not claimed: NASM is unavailable. QEMU
+and OVMF are unavailable, so no firmware boot or hardware test is claimed.
+The callback implementation is supplied by the caller; this module does not
+provide the concrete mapping callback, runtime recovery entry points, writable
+WB alias initialization, or guard pages. AP startup, INIT/SIPI delivery, CR3
+activation, TLB invalidation, and multicore execution remain disabled.

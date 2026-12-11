@@ -163,6 +163,10 @@ endstruc
 %define AP_TRAMPOLINE_RESOURCE_STATUS_ROLLBACK   6
 %define AP_TRAMPOLINE_RESOURCE_STATUS_GENERATION 7
 %define AP_TRAMPOLINE_RESOURCE_STATUS_ALLOCATOR   8
+%define AP_TRAMPOLINE_RESOURCE_STATUS_MAP_FAILED  9
+%define AP_TRAMPOLINE_RESOURCE_STATUS_MAP_CONFLICT 10
+%define AP_TRAMPOLINE_RESOURCE_STATUS_MAP_UNCERTAIN 11
+%define AP_TRAMPOLINE_RESOURCE_STATUS_LEDGER      12
 
 struc AP_TRAMPOLINE_RESOURCE_RECORD
     .state:                         resd 1
@@ -190,8 +194,10 @@ endstruc
 ; This record is caller-owned, 16-byte aligned storage and is intentionally
 ; separate from AP_TRAMPOLINE_RESOURCE_RECORD so allocation ABI/layout stays
 ; stable. Progress counters are monotonic except during a verified rollback.
-; A pending page identifies a PTE commit whose ledger insertion is uncertain;
-; recovery must retry ledger publication only, never replay the PTE commit.
+; A pending page identifies a callback commit whose exact translation or
+; ledger publication remains unresolved. Recovery must independently verify
+; the target leaf before retrying ledger publication; it must never replay the
+; PTE commit while the outcome is uncertain.
 %define AP_TRAMPOLINE_MAP_TXN_STATE_EMPTY                  0
 %define AP_TRAMPOLINE_MAP_TXN_STATE_PREPARED               1
 %define AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_STACK          2
@@ -234,12 +240,13 @@ endstruc
     %error "AP_TRAMPOLINE_MAP_TRANSACTION must remain exactly 136 bytes"
 %endif
 
-; Callback contract for the forthcoming NASM mapping adapter. The map callback
+; Callback contract for the NASM mapping adapter. The map callback
 ; owns only one absent 4-KiB destination slot and must use the controlled
 ; inactive-root planner/commit backend. It must not ledger the page. The
-; adapter performs immediate one-page ledger registration after a definite
-; commit. A post-store uncertainty is reported separately so recovery verifies
-; the PTE before any ledger retry. Exact-existing translations are rejected:
+; adapter independently calls verify_page after every definite commit and
+; performs immediate one-page ledger registration only after exact presence is
+; proven. A post-store or verification uncertainty is retained for recovery;
+; recovery must verify the PTE before any ledger retry. Exact-existing translations are rejected:
 ; the AP lifecycle ledger has no borrowed-mapping ownership representation.
 %define AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT_VALID       (1 << 0)
 %define AP_TRAMPOLINE_MAP_ADAPTER_RESULT_COMMITTED    0
@@ -252,7 +259,7 @@ endstruc
 
 struc AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT
     .map_page:                      resq 1 ; RDI=target PAGING_INFO *, RSI=VA, RDX=PA, ECX=map flags, R8=cookie
-    .verify_page:                   resq 1 ; same inputs; EAX=VERIFY_* result
+    .verify_page:                   resq 1 ; same inputs; EAX=VERIFY_* result; called after COMMITTED
     .cookie:                        resq 1
     .unmap_context:                 resq 1 ; PAGING_SPACE_UNMAP_CONTEXT * for owned-page rollback
     .flags:                         resd 1

@@ -1,4 +1,4 @@
-# AP startup trampoline image, mailbox, resource allocation, and qualification (Milestones 75–80)
+# AP startup trampoline image, mailbox, resource allocation, mapping, and qualification (Milestones 75–85)
 
 ## Scope and activation boundary
 
@@ -241,12 +241,19 @@ be retried only after the caller explicitly reinitializes their error fields.
 
 Allocation reserves physical pages only. It does not map them, zero them, set up
 guard pages, create CPU-local contents, or free a `READY` resource set. The caller
-must build the stack and CPU-local mappings in the intended inactive AP root,
-initialize the memory through an independently verified writable mapping, and
-then call `ap_trampoline_resources_bind` before launch preparation.
+must first invoke `ap_trampoline_resources_map` with a valid transaction journal,
+inactive target root, and controlled map/verify callbacks. That routine creates
+one absent 4-KiB mapping at a time and publishes its lifecycle-ledger row before
+advancing. It must return success before the caller invokes
+`ap_trampoline_resources_bind`; bind then independently checks allocator-owner
+coverage and the complete root/permission/cache-policy proof. Only after binding
+may a separate active-root writable-WB alias proof authorize initialization.
+The active-root alias resolver, actual zero-initialization, and guard-page setup
+are not implemented by this mapping adapter.
 
-`ap_trampoline_resources_bind(RDI=record, RSI=request, RDX=context)` requires
-a `READY` record and the BSP mutation lock with interrupts disabled. It checks
+`ap_trampoline_resources_bind(RDI=record, RSI=request, RDX=context)` runs after
+successful mapping publication, requires a `READY` record and the BSP mutation
+lock with interrupts disabled, and checks
 the APIC sequence target and launch generation against the record, validates
 the complete allocator metadata intervals, and requires the record, request,
 context, sequence, APIC inventory, allocator header, and both allocator arrays
