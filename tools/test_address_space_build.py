@@ -150,22 +150,23 @@ print("root inventory lifecycle integration: 7 structural checks passed")
 prepare_start = ASM.index("address_space_build_prepare_activation:")
 prepare_end = ASM.index(".activation_no_record:", prepare_start)
 prepare = ASM[prepare_start:prepare_end]
-ordered_steps = (
-    "call address_space_build_verify_boot_mappings",
-    "call paging_space_seal_for_activation",
-    "test eax, eax",
-    "mov rax, [r15 + PAGE_ALLOCATOR_INFO.generation]",
-    "cmp rax, [rsp]",
-    "ADDRESS_SPACE_ACTIVATION_REPORT_LEDGER_SEALED | ADDRESS_SPACE_ACTIVATION_REPORT_READY",
+seal_call = prepare.index("call paging_space_seal_for_activation")
+post_seal_generation = prepare.index(
+    "mov rax, [r15 + PAGE_ALLOCATOR_INFO.generation]", seal_call
 )
-positions = [prepare.index(step) for step in ordered_steps]
-assert positions == sorted(positions), "activation readiness commit order changed"
-assert prepare.index("call paging_space_seal_for_activation") < prepare.index(
-    "mov rax, [r15 + PAGE_ALLOCATOR_INFO.generation]"
-)
-assert prepare.index("mov rax, [r15 + PAGE_ALLOCATOR_INFO.generation]") < prepare.index(
+ready_commit = prepare.index(
     "ADDRESS_SPACE_ACTIVATION_REPORT_LEDGER_SEALED | ADDRESS_SPACE_ACTIVATION_REPORT_READY"
 )
+ordered_positions = (
+    prepare.index("call address_space_build_verify_boot_mappings"),
+    seal_call,
+    prepare.index("test eax, eax", seal_call),
+    post_seal_generation,
+    prepare.index("cmp rax, [rsp]", post_seal_generation),
+    ready_commit,
+)
+assert ordered_positions == tuple(sorted(ordered_positions)), "activation readiness commit order changed"
+assert seal_call < post_seal_generation < ready_commit
 assert "mov cr3" not in prepare.lower()
 assert "invlpg" not in prepare.lower()
 assert "invpcid" not in prepare.lower()
