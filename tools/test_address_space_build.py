@@ -12,6 +12,8 @@ ENTRY = (ROOT / "kernel/entry.asm").read_text()
 BUILD = (ROOT / "build.sh").read_text()
 DESCRIPTORS = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text()
 DESCRIPTOR_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text()
+CACHE_POLICY_ASM = (ROOT / "kernel/mm/cache_policy.asm").read_text()
+CACHE_POLICY_ABI = (ROOT / "include/cache_policy.inc").read_text()
 assert "GLOBAL address_space_build_inactive" in ASM
 assert '%include "include/memory_info.inc"' in ASM
 assert "%define MEMORY_MAP_MAX_RANGES" in MEMORY_INFO
@@ -476,3 +478,101 @@ prepare_block = ASM[prepare_start:] if prepare_end < 0 else ASM[prepare_start:pr
 assert "call address_space_build_verify_cpu_state" not in prepare_block
 assert "ADDRESS_SPACE_BUILD_ERROR_CPU_MODE" in ABI
 print("paging-mode and segment-base continuity audit: 35 structural checks passed")
+
+
+# Milestone 151: verify live PAT/MTRR state and require effective WB for every
+# physical page used by the M147/M148/M150 transition continuity audit.
+assert "GLOBAL cache_policy_verify_live_snapshot" in CACHE_POLICY_ASM
+assert "GLOBAL cache_policy_range_is_wb" in CACHE_POLICY_ASM
+assert '%include "include/cache_policy.inc"' in ASM
+assert "EXTERN cache_policy_verify_live_snapshot" in ASM
+assert "EXTERN cache_policy_range_is_wb" in ASM
+
+live_start = CACHE_POLICY_ASM.index("cache_policy_verify_live_snapshot:")
+live_end = CACHE_POLICY_ASM.index("cache_policy_range_is_wb:", live_start)
+live_cache = CACHE_POLICY_ASM[live_start:live_end]
+for token in (
+    "CACHE_POLICY_INFO.flags",
+    "CACHE_POLICY_INFO.last_error",
+    "CACHE_POLICY_INFO.physical_address_bits",
+    "CACHE_POLICY_INFO.variable_count",
+    "CACHE_POLICY_INFO.variable_capacity",
+    "CACHE_POLICY_INFO.ranges_pointer",
+    "CACHE_POLICY_INFO.pat_msr",
+    "CACHE_POLICY_INFO.mtrr_cap",
+    "CACHE_POLICY_INFO.mtrr_def_type",
+    "CACHE_POLICY_INFO.fixed_mtrrs",
+    "CACHE_POLICY_INFO.cr0_snapshot",
+    "mov ecx, 0x277",
+    "mov ecx, 0xFE",
+    "mov ecx, 0x2FF",
+    "mov ecx, 0x250",
+    "mov ecx, 0x268",
+    "add ecx, 0x200",
+    "inc ecx",
+    "CACHE_MTRR_RANGE.base",
+    "CACHE_MTRR_RANGE.end",
+    "CACHE_MTRR_RANGE.memory_type",
+    "CACHE_MTRR_RANGE.flags",
+    "CACHE_POLICY_ERROR_MSR",
+    "CACHE_POLICY_ERROR_MTRR",
+    "CACHE_POLICY_ERROR_PAT",
+    "CACHE_POLICY_ERROR_LEDGER",
+):
+    assert token in live_cache, token
+assert live_cache.count("rdmsr") >= 5
+assert "mov ecx, 0xFE" in live_cache and "mov ecx, 0x2FF" in live_cache
+assert "mov ecx, 0x277" in live_cache
+assert "0x200" in live_cache and "CACHE_MTRR_RANGE_VALID" in live_cache
+for forbidden in (
+    r"(?m)^\\s*wrmsr\\b",
+    r"(?m)^\\s*mov\\s+cr0\\s*,",
+    r"(?m)^\\s*mov\\s+cr3\\s*,",
+    r"(?m)^\\s*mov\\s+cr4\\s*,",
+    r"(?m)^\\s*invlpg\\b",
+    r"(?m)^\\s*invpcid\\b",
+):
+    assert re.search(forbidden, live_cache) is None, forbidden
+
+range_start = ASM.index("address_space_transition_verify_range:")
+range_end = ASM.index("GLOBAL address_space_build_verify_cpu_state", range_start)
+range_helper = ASM[range_start:range_end]
+assert "mov [rsp], r10" in range_helper
+assert "mov rdi, [rsp]" in range_helper
+assert "mov edx, 0x1000" in range_helper
+assert "call cache_policy_range_is_wb" in range_helper
+assert "jnz .transition_range_error" in range_helper
+
+transition_start = ASM.index("address_space_build_verify_transition_state:")
+transition_end = ASM.index("GLOBAL address_space_transition_verify_range", transition_start)
+transition = ASM[transition_start:transition_end]
+assert "mov r15, [rax + DIRECT_MAP_INSTALL_CONTEXT.cache_policy_info]" in transition
+assert "call cache_policy_verify_live_snapshot" in transition
+assert transition.count("mov r10, r15") == 4
+assert transition.count("call address_space_transition_verify_range") == 4
+
+cpu_start = ASM.index("address_space_build_verify_cpu_state:")
+cpu_end = ASM.index("GLOBAL address_space_build_verify_descriptor_state", cpu_start)
+cpu_state = ASM[cpu_start:cpu_end]
+assert "DIRECT_MAP_INSTALL_CONTEXT.cache_policy_info" in cpu_state
+assert "call cache_policy_verify_live_snapshot" in cpu_state
+assert "mov [rsp], rax" in cpu_state
+assert "mov r10, [rsp]" in cpu_state
+assert "call address_space_transition_verify_range" in cpu_state
+
+descriptor_start = ASM.index("address_space_build_verify_descriptor_state:")
+descriptor_end = ASM.index("GLOBAL address_space_build_verify_boot_mappings", descriptor_start)
+descriptor = ASM[descriptor_start:descriptor_end]
+assert "mov [rsp + 16], rax" in descriptor
+assert descriptor.count("mov r10, [rsp + 16]") == 3
+assert descriptor.count("call address_space_transition_verify_range") == 3
+assert "call address_space_build_verify_transition_state" in descriptor
+assert "call address_space_build_verify_cpu_state" in descriptor
+assert "call address_space_build_verify_descriptor_state" not in ENTRY.lower()
+prepare_start = ASM.index("address_space_build_prepare_activation:")
+prepare_end = ASM.find("\\nGLOBAL ", prepare_start + 1)
+prepare_block = ASM[prepare_start:] if prepare_end < 0 else ASM[prepare_start:prepare_end]
+assert "call address_space_build_verify_transition_state" not in prepare_block
+assert "call address_space_build_verify_cpu_state" not in prepare_block
+assert "call address_space_build_verify_descriptor_state" not in prepare_block
+print("live PAT/MTRR candidate-root cache continuity audit: 42 structural checks passed")
