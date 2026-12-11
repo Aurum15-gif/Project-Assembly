@@ -21,4 +21,12 @@
   test AP-local handling, or change normal startup. The test does not enable
   CR4.MCE or program MCE MSRs; a rejected injection fails the required gate.
   The candidate-root verifier remains opt-in and no CR3 transition occurs.
-- CI status: pending.
+- CI: GitHub Actions run 372 (run ID 48883889109) PASS for code/test
+  commit d7fedfb96e0d2dfbcfb425e1881174743bc3f431. All 18 workflow steps
+  passed, including host/source/ABI audits, native NASM assembly/link,
+  OVMF/QEMU normal boot, injected NMI vector-2 delivery, injected synthetic
+  MCE vector-18 delivery, report/artifact upload, and final outcome checks.
+- MCE evidence: the serial log contained the machine-check vector-18 marker
+  after READY, followed by the common fatal halt marker; QEMU remained active
+  in the fatal HLT loop. The monitor injection used CPU 0, bank 0, MCI status
+  VAL|UC, MCG status MCIP|RIPV.
