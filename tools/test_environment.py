@@ -43,7 +43,12 @@ class EnvironmentReportTests(unittest.TestCase):
         self.assertIn("Debian package: nasm", nasm[2])
 
     def test_missing_ovmf_blocks_vm_only(self) -> None:
-        with patch("check_environment.shutil.which", side_effect=lambda name: f"/tools/{name}"):
+        # Keep the test deterministic on hosts and CI runners that have OVMF
+        # installed in one of the resolver's standard locations.
+        with (
+            patch("check_environment.shutil.which", side_effect=lambda name: f"/tools/{name}"),
+            patch.object(ovmf_firmware, "OVMF_FIRMWARE_PAIRS", ()),
+        ):
             rows, build_ready, vm_ready = inspect_environment({})
         self.assertTrue(build_ready)
         self.assertFalse(vm_ready)

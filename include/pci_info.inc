@@ -16,7 +16,7 @@ struc PCI_INFO
     .records:               resb PCI_MAX_FUNCTIONS * PCI_DEVICE_RECORD_SIZE
 endstruc
 
-%if PCI_INFO_records != PCI_INFO_RECORDS_OFFSET
+%if PCI_INFO.records != PCI_INFO_RECORDS_OFFSET
     %error "PCI_INFO record offset changed; update the enumeration code"
 %endif
 %if PCI_INFO_size != (16 + PCI_MAX_FUNCTIONS * PCI_DEVICE_RECORD_SIZE)

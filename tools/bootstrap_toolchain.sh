@@ -82,4 +82,4 @@ done
 
 printf '[3/3] Installing native-build and VM packages...\n'
 apt-get install -y --no-install-recommends "${PACKAGES[@]}"
-python3 "$ROOT/tools/check_environment.py"
+PYTHONDONTWRITEBYTECODE=1 python3 "$ROOT/tools/check_environment.py"

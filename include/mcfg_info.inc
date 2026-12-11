@@ -32,7 +32,7 @@ endstruc
 %if MCFG_ALLOCATION_size != MCFG_ALLOCATION_SIZE
     %error "MCFG allocation ABI must remain 16 bytes"
 %endif
-%if MCFG_INFO_allocations != MCFG_INFO_ALLOCATIONS_OFFSET
+%if MCFG_INFO.allocations != MCFG_INFO_ALLOCATIONS_OFFSET
     %error "MCFG allocation array offset changed; update parser"
 %endif
 %if MCFG_INFO_size != (MCFG_INFO_ALLOCATIONS_OFFSET + MCFG_MAX_ALLOCATIONS * MCFG_ALLOCATION_SIZE)
