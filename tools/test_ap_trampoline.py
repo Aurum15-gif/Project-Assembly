@@ -467,6 +467,10 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("AP_TRAMPOLINE_REQUEST.validate_root", PREPARE)
         self.assertIn("cmp eax, 1", PREPARE)
 
+    def test_preparer_uses_unsigned_32_bit_cr3_ceiling(self):
+        self.assertIn("mov r11d, 0xFFFFF000\n    cmp rax, r11", PREPARE)
+        self.assertNotIn("cmp rax, 0xFFFFF000", PREPARE)
+
     def test_preparer_revalidates_madt_and_target_uniqueness(self):
         self.assertIn("MADT_INFO_PROCESSORS_OFFSET", PREPARE)
         self.assertIn(".prepare_duplicate_loop", PREPARE)
