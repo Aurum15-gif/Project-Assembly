@@ -37,4 +37,14 @@
 - Acceptance remains strict: do not weaken the normal QEMU boot gate. A final
   branch-head run must pass the host groups, native build, normal READY boot,
   separate NMI/MCE/#DF tests, and final required-outcome gate.
-- CI status: pending final green branch-head run.
+- CI: GitHub Actions run #510, attempt 2 (run ID 48894077805) PASS on
+  final branch-head commit 71b0032fec98e42c1a98722b29c618764165adc9. All 18
+  workflow steps passed: source/ABI/build audits, all five host groups,
+  native NASM assembly/link, OVMF/QEMU ordinary READY boot, separate NMI
+  vector-2/IST2 delivery, synthetic MCE vector-18/IST3 delivery, generated
+  double-fault vector-8/IST1 delivery, report/artifact upload, and final gate.
+- The #DF runtime output explicitly reported successful vector-8 delivery
+  through IST1 and the fatal HLT path. No CR3 transition or activation routine
+  invocation occurred.
+- Physical-hardware validation, live execution of the opt-in activation
+  readiness function, and any future CR3 activation backend remain outstanding.
