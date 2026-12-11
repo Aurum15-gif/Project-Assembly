@@ -11,4 +11,14 @@
 - Added source-contract checks to `tools/test_address_space_build.py`; added transition-verification documentation to the state-capture, transition-audit, and activation-boundary docs.
 - The verifier is not called by startup or the activation READY path. It performs no CR3/TLB/descriptor writes and does not authorize activation.
 - Stack-slot semantics were reviewed and corrected: the capture routine has returned before the snapshot is consumed, so the enclosing caller's saved return address is at captured RSP, not the capture routine's transient RSP-8 slot.
-- CI status: pending for the corrected M147 stack check, regression, and documentation.
+- CI: GitHub Actions run 123 (run ID 48871682869) PASS for commit
+  81723f60d0ea831d99b83584ff7d69bf63e42800. All 16 job steps passed,
+  including source/ABI/build audits, boot regressions, transaction tests,
+  firmware checks, allocator/paging/address-space tests, native NASM
+  assembly/link, OVMF/QEMU boot, artifact/report collection, and required-
+  outcome enforcement.
+- An earlier run reported the kernel idle loop but missed the startup plan
+  completion marker. The final run above passed the required marker sequence.
+- The verifier remains a standalone source/build artifact; the hosted QEMU
+  boot tests the existing startup path and does not call this verifier or
+  perform a replacement-root switch.
