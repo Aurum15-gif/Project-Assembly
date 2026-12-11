@@ -11,4 +11,13 @@
 - Updated `tools/test_address_space_build.py` with source-contract checks for current-snapshot revalidation, mode/PCID/W^X requirements, CR3 reserved/no-flush policy, segment MSR freshness and mapping anchors, large-page PAT policy, and the absence of state-changing instructions or startup/READY integration.
 - Updated `docs/TRANSITION_STATE_CAPTURE.md`, `docs/ADDRESS_SPACE_TRANSITION_AUDIT.md`, and `docs/ADDRESS_SPACE_ACTIVATION.md`.
 - The verifier is not called by startup or the activation READY path. It performs no CR writes, WRMSR, TLB invalidations, descriptor writes, or CR3 switch. Ordinary QEMU startup does not execute this standalone audit.
-- CI status: pending.
+- CI: GitHub Actions run 149 (run ID 48876804003) PASS for commit
+  fc8fd8a7e01fb007e2917fd55d1cd8a52417bf56. All 16 workflow steps passed:
+  toolchain readiness, source/ABI/build audits, boot regressions, transactional
+  build tests, firmware and memory/paging/address-space suites, native
+  assembly/link, OVMF/QEMU boot, report/artifact collection, and required-
+  outcome enforcement.
+- Scope caveat: QEMU validates the unchanged ordinary startup path. It does
+  not call address_space_build_verify_cpu_state or the composed descriptor
+  audit. The new routines passed source-contract tests and native assembly/
+  link only; no activation or CR3 switch was performed.
