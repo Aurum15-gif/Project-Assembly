@@ -10,6 +10,8 @@ ABI = (ROOT / "include/address_space_build.inc").read_text()
 TRANSITION_ABI = (ROOT / "include/transition_state.inc").read_text()
 ENTRY = (ROOT / "kernel/entry.asm").read_text()
 BUILD = (ROOT / "build.sh").read_text()
+DESCRIPTORS = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text()
+DESCRIPTOR_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text()
 assert "GLOBAL address_space_build_inactive" in ASM
 assert '%include "include/memory_info.inc"' in ASM
 assert "%define MEMORY_MAP_MAX_RANGES" in MEMORY_INFO
@@ -211,7 +213,7 @@ print("activation readiness commit ordering and idempotence: 12 checks passed")
 assert '%include "include/transition_state.inc"' in ASM
 assert "GLOBAL address_space_build_verify_transition_state" in ASM
 transition_start = ASM.index("address_space_build_verify_transition_state:")
-transition_end = ASM.index("GLOBAL address_space_build_verify_boot_mappings", transition_start)
+transition_end = ASM.index("GLOBAL address_space_transition_verify_range", transition_start)
 transition = ASM[transition_start:transition_end]
 for token in (
     "BSP_TRANSITION_STATE_FLAG_VALID",
@@ -228,7 +230,7 @@ for token in (
     "PAGING_SPACE_CONTEXT.table_resolver",
     "PAGING_SPACE_CONTEXT.resolver_cookie",
     "ADDRESS_SPACE_BUILD_FLAG_SEALED",
-    "call .transition_verify_range",
+    "call address_space_transition_verify_range",
     "PAGING_RESULT.physical_address",
     "PAGING_RESULT.page_size",
     "PAGING_RESULT.effective_flags",
@@ -239,7 +241,7 @@ for token in (
     "PAGING_RESULT_NO_EXECUTE",
 ):
     assert token in transition, token
-assert transition.count("call .transition_verify_range") == 4
+assert transition.count("call address_space_transition_verify_range") == 4
 assert "mov rax, [r12 + BSP_TRANSITION_STATE.rsp]" in transition
 assert "sub rax, 8" not in transition
 assert transition.index("BSP_TRANSITION_STATE.rip") < transition.index("BSP_TRANSITION_STATE.rsp")
@@ -267,3 +269,95 @@ for token in (
 ):
     assert token in TRANSITION_ABI
 print("live BSP candidate-root continuity verifier: 24 structural checks passed")
+
+
+# Milestone 148: validate descriptor bytes, TSS state, live exception stacks,
+# and all IDT gate targets against the candidate root.
+assert '%include "include/x86_64_descriptor.inc"' in ASM
+assert '%include "include/x86_64_descriptor.inc"' in DESCRIPTORS
+for token in (
+    "BSP_KERNEL_CS_SELECTOR",
+    "BSP_KERNEL_DS_SELECTOR",
+    "BSP_TSS_SELECTOR",
+    "BSP_GDT_BYTE_SIZE",
+    "BSP_GDT_CODE_DESCRIPTOR",
+    "BSP_GDT_DATA_DESCRIPTOR",
+    "BSP_GDT_TSS_ACCESS",
+    "BSP_IDT_ENTRY_COUNT",
+    "BSP_IDT_GATE_BYTES",
+    "BSP_IDT_INTERRUPT_GATE_ATTR",
+    "BSP_TSS_SIZE",
+    "BSP_TSS_RSP0",
+    "BSP_TSS_IST1",
+    "BSP_TSS_IST2",
+    "BSP_TSS_IST3",
+    "BSP_TSS_IST7",
+    "BSP_TSS_IO_MAP_BASE",
+    "BSP_TSS_STACK_BYTES",
+):
+    assert token in DESCRIPTOR_ABI, token
+
+assert "GLOBAL address_space_transition_verify_range" in ASM
+range_start = ASM.index("address_space_transition_verify_range:")
+range_end = ASM.index("GLOBAL address_space_build_verify_descriptor_state", range_start)
+range_helper = ASM[range_start:range_end]
+assert "call paging_walk_virtual" in range_helper
+assert "PAGING_RESULT.physical_address" in range_helper
+assert "PAGING_RESULT.leaf_entry" in range_helper
+
+descriptor_start = ASM.index("address_space_build_verify_descriptor_state:")
+descriptor_end = ASM.index("GLOBAL address_space_build_verify_boot_mappings", descriptor_start)
+descriptor = ASM[descriptor_start:descriptor_end]
+for token in (
+    "call address_space_build_verify_transition_state",
+    "BSP_GDT_CODE_DESCRIPTOR",
+    "BSP_GDT_DATA_DESCRIPTOR",
+    "BSP_GDT_TSS_DESCRIPTOR_OFFSET",
+    "BSP_GDT_TSS_ACCESS",
+    "BSP_TSS_LIMIT",
+    "BSP_TSS_RSP0",
+    "BSP_TSS_IST1",
+    "BSP_TSS_IST2",
+    "BSP_TSS_IST3",
+    "BSP_TSS_IST4",
+    "BSP_TSS_IST7",
+    "BSP_TSS_RESERVED2",
+    "BSP_TSS_IO_MAP_BASE",
+    "BSP_TSS_STACK_BYTES",
+    "BSP_IDT_ENTRY_COUNT",
+    "BSP_IDT_INTERRUPT_GATE_ATTR",
+    "BSP_KERNEL_CS_SELECTOR",
+    "call address_space_transition_verify_range",
+    "PAGING_SPACE_CONTEXT.table_resolver",
+    "PAGING_SPACE_CONTEXT.resolver_cookie",
+):
+    assert token in descriptor, token
+assert descriptor.count("VERIFY_TSS_STACK ") == 4
+assert "cmp qword [r13 + BSP_TSS_IST4], 0" in descriptor
+assert "cmp qword [r13 + BSP_TSS_IST7], 0" in descriptor
+assert "cmp qword [r13 + BSP_TSS_RESERVED2], 0" in descriptor
+assert "cmp word [r13 + BSP_TSS_IO_MAP_BASE], BSP_TSS_SIZE" in descriptor
+assert "cmp qword [rsp + 24], BSP_IDT_ENTRY_COUNT" in descriptor
+for vector, ist in ((2, 2), (8, 1), (18, 3)):
+    assert f"cmp qword [rsp + 24], {vector}" in descriptor
+    assert f"mov edx, {ist}" in descriptor
+assert "mov cr3" not in descriptor.lower()
+assert "invlpg" not in descriptor.lower()
+assert "invpcid" not in descriptor.lower()
+assert "wrmsr" not in descriptor.lower()
+assert "lgdt" not in descriptor.lower()
+assert "lidt" not in descriptor.lower()
+assert "ltr" not in descriptor.lower()
+assert "call address_space_build_verify_descriptor_state" not in ENTRY.lower()
+prepare_activation = ASM[ASM.index("address_space_build_prepare_activation:"):]
+assert "call address_space_build_verify_descriptor_state" not in prepare_activation
+for token in (
+    "dq BSP_GDT_CODE_DESCRIPTOR",
+    "dq BSP_GDT_DATA_DESCRIPTOR",
+    "mov byte [rel gdt_tss_descriptor + 5], BSP_GDT_TSS_ACCESS",
+    "mov word [rel tss64 + TSS_IO_MAP_BASE], TSS_SIZE",
+    "resb BSP_IDT_BYTE_SIZE",
+    "resb EARLY_STACK_BYTES",
+):
+    assert token in DESCRIPTORS, token
+print("GDT/IDT/TSS candidate-root continuity audit: 42 structural checks passed")
