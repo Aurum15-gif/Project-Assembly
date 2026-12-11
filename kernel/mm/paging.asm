@@ -42,6 +42,13 @@ EXTERN paging_guard_check_range
 ;
 ; The resolver does not write page tables or change control/TLB state.
 paging_resolve_uefi_identity:
+    mov dword [rel paging_uefi_resolver_diag_stage], 1
+    mov [rel paging_uefi_resolver_diag_page], rdi
+    mov dword [rel paging_uefi_resolver_diag_descriptor_type], 0
+    mov qword [rel paging_uefi_resolver_diag_descriptor_attributes], 0
+    mov dword [rel paging_uefi_resolver_diag_cover_found], 0
+    mov dword [rel paging_uefi_resolver_diag_cover_type], 0
+    mov qword [rel paging_uefi_resolver_diag_cover_attributes], 0
     test rdi, rdi
     jz .resolve_fail
     test rdi, 0xFFF
@@ -57,6 +64,7 @@ paging_resolve_uefi_identity:
     push r13
     push r14
     push r15
+    mov dword [rel paging_uefi_resolver_diag_stage], 2
     mov rbx, rdi                    ; requested physical page base
     mov r12, rsi                    ; resolver context
 
@@ -73,6 +81,7 @@ paging_resolve_uefi_identity:
     mov r12, rdi                    ; boot information
     mov rbp, rsi                    ; captured paging information
 
+    mov dword [rel paging_uefi_resolver_diag_stage], 3
     mov rax, BOOTINFO_MAGIC
     cmp [r12 + BI_MAGIC], rax
     jne .resolve_fail_saved
@@ -84,6 +93,7 @@ paging_resolve_uefi_identity:
     jz .resolve_fail_saved
 
     ; Identity aliases must be canonical in the captured paging mode.
+    mov dword [rel paging_uefi_resolver_diag_stage], 4
     mov ecx, [rbp + PAGING_INFO.virtual_address_bits]
     cmp ecx, 48
     je .resolve_width_valid
@@ -102,6 +112,7 @@ paging_resolve_uefi_identity:
     cmp r10, rdi                    ; Entire page must remain lower-canonical.
     ja .resolve_fail_saved
 
+    mov dword [rel paging_uefi_resolver_diag_stage], 5
     mov r13, [r12 + BI_MEMORY_MAP]
     mov r14, [r12 + BI_MEMORY_MAP_SIZE]
     mov r15, [r12 + BI_MEMORY_DESCRIPTOR_SIZE]
@@ -123,6 +134,7 @@ paging_resolve_uefi_identity:
     jnz .resolve_fail_saved
     ; The loader-owned descriptor buffer itself must be in the lower
     ; canonical identity region before we dereference its entries.
+    mov dword [rel paging_uefi_resolver_diag_stage], 6
     cmp r13, rdi
     jae .resolve_fail_saved
     mov rax, r13
@@ -133,6 +145,7 @@ paging_resolve_uefi_identity:
     mov rsi, rax                    ; Exclusive map-buffer end.
 
     ; Require an integral descriptor array with at least one entry.
+    mov dword [rel paging_uefi_resolver_diag_stage], 7
     mov rax, r14
     xor edx, edx
     div r15
@@ -141,6 +154,7 @@ paging_resolve_uefi_identity:
     test rax, rax
     jz .resolve_fail_saved
     mov rbp, rax                    ; Remaining descriptor count.
+    mov dword [rel paging_uefi_resolver_diag_stage], 8
 
 .resolve_descriptor_loop:
     cmp r13, rsi
@@ -149,6 +163,7 @@ paging_resolve_uefi_identity:
     ; Only standard RAM-like types are eligible. EFI_RESERVED_MEMORY_TYPE
     ; and platform-specific/unknown types are intentionally excluded.
     mov eax, [r13]
+    mov [rel paging_uefi_resolver_diag_descriptor_type], eax
     cmp eax, EFI_LOADER_CODE
     jb .resolve_next_descriptor
     cmp eax, EFI_CONVENTIONAL_MEMORY
@@ -159,7 +174,29 @@ paging_resolve_uefi_identity:
     jne .resolve_next_descriptor
 .resolve_type_allowed:
     mov rax, [r13 + 32]             ; EFI_MEMORY_DESCRIPTOR.Attribute
-    mov edx, eax
+    mov [rel paging_uefi_resolver_diag_descriptor_attributes], rax
+    ; Record the descriptor that contains the complete requested page, even
+    ; when its type/attributes cause the conservative eligibility filter below.
+    mov r8, [r13 + 8]
+    mov rcx, [r13 + 24]
+    test rcx, rcx
+    jz .resolve_diag_range_done
+    mov rdx, rcx
+    shr rdx, 52
+    jnz .resolve_diag_range_done
+    shl rcx, 12
+    add rcx, r8
+    jc .resolve_diag_range_done
+    cmp rbx, r8
+    jb .resolve_diag_range_done
+    cmp r10, rcx
+    ja .resolve_diag_range_done
+    mov dword [rel paging_uefi_resolver_diag_cover_found], 1
+    mov eax, [rel paging_uefi_resolver_diag_descriptor_type]
+    mov [rel paging_uefi_resolver_diag_cover_type], eax
+    mov [rel paging_uefi_resolver_diag_cover_attributes], rax
+.resolve_diag_range_done:
+    mov edx, [r13 + 32]
     and edx, 0x1F                  ; Require WB eligibility, no competing cache bits.
     cmp edx, EFI_MEMORY_WB
     jne .resolve_next_descriptor
@@ -201,6 +238,7 @@ paging_resolve_uefi_identity:
     xor eax, eax
     jmp .resolve_done
 .resolve_identity:
+    mov dword [rel paging_uefi_resolver_diag_stage], 0
     mov rax, rbx                   ; UEFI identity-mapped physical address.
 .resolve_done:
     pop r15
@@ -1116,3 +1154,20 @@ paging_plan_map_4k:
 .plan_input:
     mov eax, PAGING_ERROR_INPUT
     ret
+
+SECTION .bss nobits alloc noexec write align=8
+alignb 8
+GLOBAL paging_uefi_resolver_diag_stage
+paging_uefi_resolver_diag_stage: resd 1
+GLOBAL paging_uefi_resolver_diag_descriptor_type
+paging_uefi_resolver_diag_descriptor_type: resd 1
+GLOBAL paging_uefi_resolver_diag_cover_found
+paging_uefi_resolver_diag_cover_found: resd 1
+GLOBAL paging_uefi_resolver_diag_cover_type
+paging_uefi_resolver_diag_cover_type: resd 1
+GLOBAL paging_uefi_resolver_diag_page
+paging_uefi_resolver_diag_page: resq 1
+GLOBAL paging_uefi_resolver_diag_descriptor_attributes
+paging_uefi_resolver_diag_descriptor_attributes: resq 1
+GLOBAL paging_uefi_resolver_diag_cover_attributes
+paging_uefi_resolver_diag_cover_attributes: resq 1

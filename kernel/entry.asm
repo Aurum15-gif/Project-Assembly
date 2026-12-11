@@ -38,6 +38,7 @@ extern __kernel_memory_size
 extern arch_init_descriptors
 extern arch_serial_init
 extern arch_serial_write
+extern arch_serial_write_hex64
 extern cpu_detect
 extern acpi_discover
 extern fadt_parse
@@ -56,6 +57,13 @@ extern page_access_init
 extern paging_capture_context
 extern paging_walk_virtual
 extern paging_resolve_uefi_identity
+extern paging_uefi_resolver_diag_stage
+extern paging_uefi_resolver_diag_descriptor_type
+extern paging_uefi_resolver_diag_cover_found
+extern paging_uefi_resolver_diag_cover_type
+extern paging_uefi_resolver_diag_page
+extern paging_uefi_resolver_diag_descriptor_attributes
+extern paging_uefi_resolver_diag_cover_attributes
 extern paging_root_set_init_active
 extern paging_validate_uefi_table_owner
 extern paging_alias_guard_callback
@@ -202,6 +210,34 @@ kernel_entry:
 .paging_resolver_table_denied:
     lea rdi, [rel serial_paging_resolver_table_denied]
     call arch_serial_write
+    lea rdi, [rel serial_paging_resolver_diag_stage]
+    call arch_serial_write
+    mov edi, [rel paging_uefi_resolver_diag_stage]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_paging_resolver_diag_page]
+    call arch_serial_write
+    mov rdi, [rel paging_uefi_resolver_diag_page]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_paging_resolver_diag_descriptor_type]
+    call arch_serial_write
+    mov edi, [rel paging_uefi_resolver_diag_descriptor_type]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_paging_resolver_diag_descriptor_attributes]
+    call arch_serial_write
+    mov rdi, [rel paging_uefi_resolver_diag_descriptor_attributes]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_paging_resolver_diag_cover_found]
+    call arch_serial_write
+    mov edi, [rel paging_uefi_resolver_diag_cover_found]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_paging_resolver_diag_cover_type]
+    call arch_serial_write
+    mov edi, [rel paging_uefi_resolver_diag_cover_type]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_paging_resolver_diag_cover_attributes]
+    call arch_serial_write
+    mov rdi, [rel paging_uefi_resolver_diag_cover_attributes]
+    call arch_serial_write_hex64
     jmp .paging_resolver_done
 .paging_resolver_walk_not_present:
     lea rdi, [rel serial_paging_resolver_walk_not_present]
@@ -1019,6 +1055,20 @@ serial_paging_resolver_unavailable:
     db 'Project Assembly: trusted UEFI identity resolver unavailable; paging inspection remains disabled', 13, 10, 0
 serial_paging_resolver_table_denied:
     db 'Project Assembly: UEFI identity resolver rejected a page-table physical page', 13, 10, 0
+serial_paging_resolver_diag_stage:
+    db 'Project Assembly: resolver failure stage (hex): ', 0
+serial_paging_resolver_diag_page:
+    db 'Project Assembly: requested page-table PA (hex): ', 0
+serial_paging_resolver_diag_descriptor_type:
+    db 'Project Assembly: last descriptor type (hex): ', 0
+serial_paging_resolver_diag_descriptor_attributes:
+    db 'Project Assembly: last descriptor attributes (hex): ', 0
+serial_paging_resolver_diag_cover_found:
+    db 'Project Assembly: matching page descriptor found (hex): ', 0
+serial_paging_resolver_diag_cover_type:
+    db 'Project Assembly: matching descriptor type (hex): ', 0
+serial_paging_resolver_diag_cover_attributes:
+    db 'Project Assembly: matching descriptor attributes (hex): ', 0
 serial_paging_resolver_walk_not_present:
     db 'Project Assembly: initial page-table walk found a non-present entry', 13, 10, 0
 serial_paging_resolver_walk_reserved:

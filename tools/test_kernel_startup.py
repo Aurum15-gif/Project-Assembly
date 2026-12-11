@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "kernel" / "entry.asm").read_text(encoding="utf-8")
 DESCRIPTORS = (ROOT / "kernel" / "arch" / "x86_64" / "descriptors.asm").read_text(encoding="utf-8")
+SERIAL = (ROOT / "kernel" / "arch" / "x86_64" / "serial.asm").read_text(encoding="utf-8")
 
 
 class KernelStartupContractTests(unittest.TestCase):
@@ -38,6 +39,20 @@ class KernelStartupContractTests(unittest.TestCase):
                 bss = source.split("section .bss", 1)[1]
                 self.assertIsNone(re.search(r"(?m)^\s*align(?:\s|$)", bss))
                 self.assertRegex(bss, r"(?m)^\s*alignb\s+\d+")
+
+    def test_resolver_diagnostic_records_requested_and_covering_descriptors(self) -> None:
+        paging = (ROOT / "kernel" / "mm" / "paging.asm").read_text(encoding="utf-8")
+        for token in (
+            "paging_uefi_resolver_diag_stage",
+            "paging_uefi_resolver_diag_page",
+            "paging_uefi_resolver_diag_cover_found",
+            "paging_uefi_resolver_diag_cover_type",
+            "paging_uefi_resolver_diag_cover_attributes",
+        ):
+            self.assertIn(token, paging)
+        self.assertIn("arch_serial_write_hex64", SOURCE)
+        self.assertIn('db "0123456789ABCDEF"', SERIAL)
+        self.assertIn("resb 19", SERIAL)
 
     def test_uefi_paging_resolver_failure_is_reported_by_category(self) -> None:
         entry = SOURCE.split("kernel_entry:", 1)[1]

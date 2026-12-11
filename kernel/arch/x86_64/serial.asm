@@ -7,6 +7,7 @@ default rel
 
 global arch_serial_init
 global arch_serial_write
+global arch_serial_write_hex64
 
 %define COM1_BASE       0x3F8
 %define UART_RBR_THR    (COM1_BASE + 0)
@@ -55,6 +56,35 @@ arch_serial_init:
 .done:
     ret
 
+; RDI = unsigned 64-bit value. Emit exactly 16 uppercase hexadecimal digits.
+; Preserves SysV nonvolatile registers and aligns RSP before the nested call.
+arch_serial_write_hex64:
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    lea r12, [rel serial_hex_buffer]
+    lea r13, [rel serial_hex_digits]
+    mov ecx, 16
+.hex_next:
+    mov rax, rbx
+    shr rax, 60
+    mov al, [r13 + rax]
+    mov [r12], al
+    inc r12
+    shl rbx, 4
+    dec ecx
+    jnz .hex_next
+    mov byte [r12], 13
+    mov byte [r12 + 1], 10
+    mov byte [r12 + 2], 0
+    lea rdi, [rel serial_hex_buffer]
+    call arch_serial_write
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
 ; RDI = NUL-terminated ASCII string.
 ; Characters are dropped after a bounded poll if THR never becomes ready.
 ; Clobbers RAX, RBX, RCX, RDX, RSI. Preserves nonvolatile registers.
@@ -87,6 +117,12 @@ arch_serial_write:
 .done:
     ret
 
+section .rdata progbits alloc noexec nowrite align=1
+serial_hex_digits:
+    db "0123456789ABCDEF"
+
 section .bss nobits alloc noexec write align=1
 serial_ready:
     resb 1
+serial_hex_buffer:
+    resb 19
