@@ -2,11 +2,11 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — native preflight and non-destructive build refusal (Milestone 91)
+## Current milestone — paired OVMF preflight (Milestone 92)
 
-- Added `tools/test_native_preflight.py` to the boot-validation group. It runs the native build in an isolated source copy with NASM hidden and a pre-existing build artifact, then proves the prerequisite gate exits before creating a build lock/staging area or changing the old output.
-- The test also verifies the environment report returns a blocked native-build status instead of implying that source audits assembled or linked the kernel. The audit group compiles the new test and test-group wiring verifies it runs exactly once.
-- Revalidated all five bounded host groups on the Milestone 90 source snapshot. The current environment has `lld-link`, `ld.lld`, and Python, but lacks NASM, QEMU, and OVMF. `apt-get update` timed out against the configured Debian mirrors, so the missing tools could not be installed. `make native-build` stopped at prerequisite preflight and left the existing build tree unchanged. No native assembly, link, firmware boot, or hardware validation is claimed.
+- Added a shared `tools/ovmf_firmware.py` resolver used by both `make doctor` and `tools/qemu_boot_test.py`. Automatic discovery now selects only a complete CODE/VARS pair from the same known firmware variant and directory; it never combines an ordinary CODE image with a 4-MiB VARS template.
+- Explicit OVMF configuration must supply both files. Both files must be distinct, readable, and nonempty. A partial or invalid explicit configuration blocks VM readiness rather than silently falling back to unrelated firmware.
+- Added regression coverage for mixed variants, partial overrides, empty files, explicit invalid paths, and shared resolver use. The current environment has `lld-link`, `ld.lld`, and Python, but lacks NASM, QEMU, and OVMF. Debian package repository access remains unavailable, so native assembly and VM boot cannot run here.
 - The AP lifecycle implementation from Milestone 90 is unchanged. AP startup, INIT/SIPI delivery, CR3 activation, TLB invalidation, and multicore execution remain disabled.
 
 ## Previous milestone — concrete AP resource lifecycle dispatcher (Milestone 90)
@@ -143,12 +143,14 @@ The host-side validation suite is also divided into bounded groups:
 `make check-boot` runs boot, artifact, environment, and harness regressions,
 `make check-firmware` runs AML and UEFI inventory reference tests, and
 `make check-memory` runs allocator, paging, and address-space reference tests.
-`make check` remains the aggregate gate and runs all four groups.
+`make check` remains the aggregate gate and runs all five bounded groups.
 
 `make doctor` reports native-build and QEMU/OVMF prerequisites without changing
-the host. It searches common Debian/Ubuntu OVMF paths automatically; explicit
-`OVMF_CODE` and `OVMF_VARS` settings take precedence. `make preflight` returns a
-failure status when native-build tools are missing. On Debian/Ubuntu, install
+the host. OVMF discovery uses matching CODE/VARS pairs from a single known
+firmware variant and directory. Explicit `OVMF_CODE` and `OVMF_VARS` settings
+must be supplied together and take precedence; an incomplete explicit pair is
+reported as BLOCKED. `make preflight` returns a failure status when native-build
+tools are missing. On Debian/Ubuntu, install
 the toolchain and VM prerequisites with:
 
 ```sh

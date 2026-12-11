@@ -1,3 +1,23 @@
+## Milestone 92 — paired OVMF firmware preflight
+
+- Added `tools/ovmf_firmware.py` as the shared resolver used by
+  `tools/check_environment.py` and `tools/qemu_boot_test.py`. Automatic
+  discovery now considers only explicit CODE/VARS pairs from one known
+  directory and firmware variant, including separate standard and 4-MiB OVMF
+  layouts. It never combines individually discoverable but mismatched files.
+- Explicit firmware configuration must include both `OVMF_CODE` and
+  `OVMF_VARS` (or both CLI overrides). Both paths must resolve to distinct,
+  readable, nonempty files. A partial or invalid explicit pair blocks VM
+  readiness; it is not silently mixed with automatic discovery.
+- Added tests for complete explicit pairs, partial configuration, empty or
+  invalid files, missing firmware, and mixed automatic variants. QEMU boot
+  testing and `make doctor` now share the same resolver and pair diagnostics.
+- Native prerequisites remain unavailable in this execution environment:
+  NASM, QEMU, and OVMF are absent; package repository access failed. No native
+  assembly, kernel link, QEMU/OVMF boot, or physical-hardware validation is
+  claimed. AP startup, INIT/SIPI, CR3 activation, TLB invalidation, and
+  multicore execution remain disabled.
+
 ## Milestone 91 — native prerequisite preflight regression
 
 - Revalidated the Milestone 90 source snapshot with all five bounded host

@@ -10,12 +10,13 @@ import unittest
 from unittest import mock
 from pathlib import Path
 
+import ovmf_firmware
+
 from qemu_boot_test import (
     FATAL_MARKERS,
     READY_MARKER,
     build_qemu_command,
     classify_serial_output,
-    discover_firmware,
     discover_firmware_pair,
     run_boot_test,
 )
@@ -170,7 +171,7 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertEqual(result.status, "MISSING_TOOL")
 
     def test_invalid_explicit_firmware_is_not_ignored(self):
-        self.assertIsNone(discover_firmware("OVMF_CODE", {"OVMF_CODE": "/missing/CODE.fd"}))
+        self.assertEqual(discover_firmware_pair(env={"OVMF_CODE": "/missing/CODE.fd"}), (None, None))
 
     def test_non_finite_timeout_is_rejected(self):
         with tempfile.TemporaryDirectory() as temporary:
@@ -203,8 +204,29 @@ class QemuBootHarnessTests(unittest.TestCase):
             variables = root / "OVMF_VARS.fd"
             code.write_bytes(b"code")
             variables.write_bytes(b"vars")
-            with mock.patch("qemu_boot_test.OVMF_FIRMWARE_PAIRS", ((code, variables),)):
+            with mock.patch.object(ovmf_firmware, "OVMF_FIRMWARE_PAIRS", ((code, variables),)):
                 self.assertEqual(discover_firmware_pair(env={}), (code, variables))
+
+
+    def test_explicit_firmware_paths_must_be_supplied_as_a_pair(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            code = Path(temporary) / "OVMF_CODE.fd"
+            code.write_bytes(b"code")
+            self.assertEqual(discover_firmware_pair(code_override=code, env={}), (None, None))
+
+    def test_automatic_discovery_does_not_cross_pair_variants(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            code_a = root / "a" / "OVMF_CODE.fd"
+            vars_a = root / "a" / "OVMF_VARS.fd"
+            code_b = root / "b" / "OVMF_CODE_4M.fd"
+            vars_b = root / "b" / "OVMF_VARS_4M.fd"
+            code_a.parent.mkdir()
+            vars_b.parent.mkdir()
+            code_a.write_bytes(b"code-a")
+            vars_b.write_bytes(b"vars-b")
+            with mock.patch.object(ovmf_firmware, "OVMF_FIRMWARE_PAIRS", ((code_a, vars_a), (code_b, vars_b))):
+                self.assertEqual(discover_firmware_pair(env={}), (None, None))
 
 
 if __name__ == "__main__":

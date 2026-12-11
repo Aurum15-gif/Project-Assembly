@@ -6,7 +6,7 @@ import argparse
 import os
 import shutil
 import sys
-from pathlib import Path
+from ovmf_firmware import resolve_ovmf_pair
 
 BUILD_TOOLS = {
     "nasm": "nasm",
@@ -15,46 +15,6 @@ BUILD_TOOLS = {
     "python3": "python3",
 }
 VM_TOOLS = {"qemu-system-x86_64": "qemu-system-x86"}
-
-# Common Debian/Ubuntu and EDK2 firmware locations. Explicit environment
-# variables take precedence; an explicitly invalid path is never ignored.
-OVMF_CODE_CANDIDATES = (
-    Path("/usr/share/OVMF/OVMF_CODE.fd"),
-    Path("/usr/share/OVMF/OVMF_CODE_4M.fd"),
-    Path("/usr/share/edk2/ovmf/OVMF_CODE.fd"),
-    Path("/usr/share/edk2/x64/OVMF_CODE.4m.fd"),
-    Path("/usr/share/qemu/OVMF_CODE.fd"),
-)
-OVMF_VARS_CANDIDATES = (
-    Path("/usr/share/OVMF/OVMF_VARS.fd"),
-    Path("/usr/share/OVMF/OVMF_VARS_4M.fd"),
-    Path("/usr/share/edk2/ovmf/OVMF_VARS.fd"),
-    Path("/usr/share/edk2/x64/OVMF_VARS.4m.fd"),
-    Path("/usr/share/qemu/OVMF_VARS.fd"),
-)
-
-
-def _readable_file(path: str | Path) -> bool:
-    candidate = Path(path)
-    return candidate.is_file() and os.access(candidate, os.R_OK)
-
-
-def _firmware_path(
-    variable: str,
-    env: dict[str, str],
-    candidates: tuple[Path, ...],
-) -> tuple[bool, str]:
-    configured = env.get(variable, "").strip()
-    if configured:
-        if _readable_file(configured):
-            return True, configured
-        return False, f"configured path is not a readable file: {configured} (Debian package: ovmf)"
-
-    for candidate in candidates:
-        if _readable_file(candidate):
-            return True, str(candidate)
-    return False, "not found in standard locations or environment (Debian package: ovmf)"
-
 
 def inspect_environment(
     environ: dict[str, str] | None = None,
@@ -71,13 +31,10 @@ def inspect_environment(
         rows.append((tool, ready, detail))
         build_ready &= ready
 
-    for variable, candidates in (
-        ("OVMF_CODE", OVMF_CODE_CANDIDATES),
-        ("OVMF_VARS", OVMF_VARS_CANDIDATES),
-    ):
-        ready, detail = _firmware_path(variable, env, candidates)
-        rows.append((variable, ready, detail))
-        vm_ready &= ready
+    code, variables, firmware_detail = resolve_ovmf_pair(env=env)
+    rows.append(("OVMF_CODE", code is not None, str(code) if code is not None else firmware_detail))
+    rows.append(("OVMF_VARS", variables is not None, str(variables) if variables is not None else firmware_detail))
+    vm_ready &= code is not None and variables is not None
 
     for tool, package in VM_TOOLS.items():
         path = shutil.which(tool)

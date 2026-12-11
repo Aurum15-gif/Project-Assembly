@@ -14,32 +14,13 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
 
+from ovmf_firmware import resolve_ovmf_pair
+
 ROOT = Path(__file__).resolve().parents[1]
 READY_MARKER = "Project Assembly: kernel reached idle loop"
 FATAL_MARKERS = (
     "Project Assembly: fatal CPU exception; system halted",
     "Project Assembly: kernel halted during startup",
-)
-OVMF_CODE_CANDIDATES = (
-    Path("/usr/share/OVMF/OVMF_CODE.fd"),
-    Path("/usr/share/OVMF/OVMF_CODE_4M.fd"),
-    Path("/usr/share/edk2/ovmf/OVMF_CODE.fd"),
-    Path("/usr/share/edk2/x64/OVMF_CODE.4m.fd"),
-    Path("/usr/share/qemu/OVMF_CODE.fd"),
-)
-OVMF_VARS_CANDIDATES = (
-    Path("/usr/share/OVMF/OVMF_VARS.fd"),
-    Path("/usr/share/OVMF/OVMF_VARS_4M.fd"),
-    Path("/usr/share/edk2/ovmf/OVMF_VARS.fd"),
-    Path("/usr/share/edk2/x64/OVMF_VARS.4m.fd"),
-    Path("/usr/share/qemu/OVMF_VARS.fd"),
-)
-OVMF_FIRMWARE_PAIRS = (
-    (Path("/usr/share/OVMF/OVMF_CODE.fd"), Path("/usr/share/OVMF/OVMF_VARS.fd")),
-    (Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
-    (Path("/usr/share/edk2/ovmf/OVMF_CODE.fd"), Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")),
-    (Path("/usr/share/edk2/x64/OVMF_CODE.4m.fd"), Path("/usr/share/edk2/x64/OVMF_VARS.4m.fd")),
-    (Path("/usr/share/qemu/OVMF_CODE.fd"), Path("/usr/share/qemu/OVMF_VARS.fd")),
 )
 
 
@@ -61,41 +42,18 @@ def classify_serial_output(output: str) -> str:
     return "WAIT"
 
 
-def discover_firmware(variable: str, env: Mapping[str, str] | None = None) -> Path | None:
-    source = os.environ if env is None else env
-    configured = source.get(variable, "").strip()
-    if configured:
-        candidate = Path(configured).expanduser()
-        return candidate if candidate.is_file() and os.access(candidate, os.R_OK) else None
-    candidates = OVMF_CODE_CANDIDATES if variable == "OVMF_CODE" else OVMF_VARS_CANDIDATES
-    for candidate in candidates:
-        if candidate.is_file() and os.access(candidate, os.R_OK):
-            return candidate
-    return None
-
-
 def discover_firmware_pair(
     code_override: Path | None = None,
     vars_override: Path | None = None,
     env: Mapping[str, str] | None = None,
 ) -> tuple[Path | None, Path | None]:
-    """Resolve an explicit pair or discover CODE/VARS together in one directory."""
-    source = os.environ if env is None else env
-    code_setting = str(code_override) if code_override is not None else source.get("OVMF_CODE", "").strip()
-    vars_setting = str(vars_override) if vars_override is not None else source.get("OVMF_VARS", "").strip()
-    if code_setting or vars_setting:
-        code = Path(code_setting).expanduser() if code_setting else None
-        variables = Path(vars_setting).expanduser() if vars_setting else None
-        if code is not None and (not code.is_file() or not os.access(code, os.R_OK)):
-            code = None
-        if variables is not None and (not variables.is_file() or not os.access(variables, os.R_OK)):
-            variables = None
-        return code, variables
-    for code, variables in OVMF_FIRMWARE_PAIRS:
-        if (code.is_file() and os.access(code, os.R_OK)
-                and variables.is_file() and os.access(variables, os.R_OK)):
-            return code, variables
-    return None, None
+    """Resolve CODE/VARS with the same pair policy used by make doctor."""
+    code, variables, _detail = resolve_ovmf_pair(
+        env=env,
+        code_override=code_override,
+        vars_override=vars_override,
+    )
+    return code, variables
 
 
 def build_qemu_command(
@@ -247,14 +205,17 @@ def main() -> int:
     args = parser.parse_args()
 
     qemu_path = shutil.which(args.qemu) if os.sep not in args.qemu else args.qemu
-    code, vars_template = discover_firmware_pair(args.ovmf_code, args.ovmf_vars)
+    code, vars_template, firmware_detail = resolve_ovmf_pair(
+        code_override=args.ovmf_code,
+        vars_override=args.ovmf_vars,
+    )
     missing: list[str] = []
     if not qemu_path or not Path(qemu_path).is_file() or not os.access(qemu_path, os.X_OK):
         missing.append(f"QEMU executable unavailable: {args.qemu}")
-    if code is None or not code.is_file() or not os.access(code, os.R_OK):
-        missing.append("OVMF_CODE unavailable; set --ovmf-code or OVMF_CODE")
-    if vars_template is None or not vars_template.is_file() or not os.access(vars_template, os.R_OK):
-        missing.append("OVMF_VARS unavailable; set --ovmf-vars or OVMF_VARS")
+    if code is None or vars_template is None:
+        missing.append(
+            f"OVMF firmware pair unavailable: {firmware_detail}; configure both --ovmf-code/--ovmf-vars or OVMF_CODE/OVMF_VARS"
+        )
     if missing:
         for item in missing:
             print(f"[BLOCKED] {item}")
