@@ -249,9 +249,18 @@ def build_plan(*, sections, descriptors, boot_info, memory_map, acpi_ranges,
 
 
 class BootMapFramebufferSourceTests(unittest.TestCase):
-    def test_nonempty_plan_check_compares_page_count_to_zero(self):
+    def test_nonempty_plan_check_branches_on_nonzero_page_count(self):
         source = (Path(__file__).resolve().parents[1] / "kernel/mm/boot_map.asm").read_text()
-        self.assertIn("cmp qword [rbp + BOOT_MAP_PLAN_INFO.total_pages], 0", source)
+        compare = source.index("cmp qword [rbp + BOOT_MAP_PLAN_INFO.total_pages], 0")
+        nonzero_branch = source.index("jne .plan_nonempty", compare)
+        zero_failure_stage = source.index("mov dword [rel boot_map_plan_failure_stage], 12", nonzero_branch)
+        zero_failure_jump = source.index("jmp .plan_plan_error", zero_failure_stage)
+        success_label = source.index(".plan_nonempty:", zero_failure_jump)
+
+        self.assertLess(compare, nonzero_branch)
+        self.assertLess(nonzero_branch, zero_failure_stage)
+        self.assertLess(zero_failure_stage, zero_failure_jump)
+        self.assertLess(zero_failure_jump, success_label)
         self.assertNotIn("test qword [rbp + BOOT_MAP_PLAN_INFO.total_pages], 0", source)
 
     def test_unlisted_gop_exception_requires_zero_descriptor_overlaps(self):
