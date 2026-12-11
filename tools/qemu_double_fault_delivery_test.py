@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import argparse
+import json
 import os
 from pathlib import Path
 import shutil
@@ -39,6 +40,70 @@ def encode_rsp_packet(payload: str) -> bytes:
     raw = payload.encode("ascii")
     checksum = sum(raw) & 0xFF
     return b"$" + raw + f"#{checksum:02x}".encode("ascii")
+
+
+class QmpRemote:
+    """Small bounded QMP client for pausing the private test VM."""
+
+    def __init__(self, connection: socket.socket, timeout: float = 5.0):
+        self.connection = connection
+        self.connection.settimeout(timeout)
+        greeting = self._read_message()
+        if not isinstance(greeting.get("QMP"), dict):
+            raise RuntimeError(f"QEMU did not send a QMP greeting: {greeting!r}")
+
+    def _read_message(self) -> dict[str, object]:
+        """Read one JSON object terminated by a newline."""
+        payload = bytearray()
+        while True:
+            part = self.connection.recv(1)
+            if not part:
+                raise RuntimeError("QEMU QMP socket closed")
+            if part in (b"\r",):
+                continue
+            if part == b"\n":
+                break
+            payload.extend(part)
+        try:
+            message = json.loads(payload.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError) as exc:
+            raise RuntimeError("QEMU QMP returned malformed JSON") from exc
+        if not isinstance(message, dict):
+            raise RuntimeError("QEMU QMP returned a non-object message")
+        return message
+
+    def execute(self, command: str, request_id: str) -> dict[str, object]:
+        """Execute one QMP command, ignoring asynchronous events until its reply."""
+        request = json.dumps({"execute": command, "id": request_id}, separators=(",", ":"))
+        self.connection.sendall(request.encode("utf-8") + b"\r\n")
+        while True:
+            response = self._read_message()
+            if response.get("id") != request_id:
+                continue
+            if "error" in response:
+                raise RuntimeError(f"QMP command {command!r} failed: {response['error']!r}")
+            if "return" not in response:
+                raise RuntimeError(f"QMP command {command!r} returned no result")
+            return response
+
+
+def _connect_qmp(path: Path, process: subprocess.Popen[bytes], timeout: float) -> socket.socket:
+    """Connect to the private QMP socket with a bounded retry."""
+    deadline = time.monotonic() + timeout
+    last_error: OSError | None = None
+    while time.monotonic() < deadline:
+        if process.poll() is not None:
+            raise RuntimeError(f"QEMU exited before its QMP socket became available (code {process.returncode})")
+        connection = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM)
+        connection.settimeout(1.0)
+        try:
+            connection.connect(str(path))
+            return connection
+        except OSError as exc:
+            last_error = exc
+            connection.close()
+            time.sleep(0.05)
+    raise RuntimeError(f"QEMU QMP socket did not become available: {last_error}")
 
 
 class GdbRemote:
@@ -190,11 +255,13 @@ def build_double_fault_qemu_command(
     ovmf_vars_copy: Path,
     serial_log: Path,
     gdb_socket: Path,
+    qmp_socket: Path,
 ) -> list[str]:
-    """Reuse the standard OVMF boot and expose only a private GDB Unix socket."""
+    """Reuse the standard OVMF boot with private QMP and GDB Unix sockets."""
     command = build_qemu_command(qemu, esp, ovmf_code, ovmf_vars_copy, serial_log)
     command[command.index("-name") + 1] = "project-assembly-double-fault-delivery-test"
     command.extend([
+        "-qmp", f"unix:{qmp_socket},server=on,wait=off",
         "-chardev", f"socket,path={gdb_socket},server=on,wait=off,id=gdb0",
         "-gdb", "chardev:gdb0",
     ])
@@ -310,6 +377,7 @@ def run_double_fault_delivery_test(
 
     process: subprocess.Popen[bytes] | None = None
     connection: socket.socket | None = None
+    qmp_connection: socket.socket | None = None
     stage = "preparing isolated QEMU run"
     try:
         with tempfile.TemporaryDirectory(prefix="project-assembly-double-fault-") as temporary:
@@ -317,8 +385,9 @@ def run_double_fault_delivery_test(
             variables_copy = temp / "OVMF_VARS.fd"
             shutil.copyfile(variables, variables_copy)
             gdb_path = temp / "gdb.sock"
+            qmp_path = temp / "qmp.sock"
             command = build_double_fault_qemu_command(
-                qemu_path, esp, code, variables_copy, serial_log, gdb_path
+                qemu_path, esp, code, variables_copy, serial_log, gdb_path, qmp_path
             )
             with stderr_log.open("wb") as stderr_stream:
                 process = subprocess.Popen(
@@ -345,13 +414,23 @@ def run_double_fault_delivery_test(
                 else:
                     return False, f"kernel did not reach READY within {timeout_seconds:g} seconds"
 
+                stage = "connecting to private QMP socket"
+                qmp_connection = _connect_qmp(qmp_path, process, min(10.0, timeout_seconds))
+                qmp = QmpRemote(qmp_connection, timeout=5.0)
+                stage = "enabling QMP command mode"
+                qmp.execute("qmp_capabilities", "capabilities")
+                stage = "pausing the test VM through QMP"
+                qmp.execute("stop", "stop-after-ready")
+
                 stage = "connecting to private QEMU GDB socket"
                 connection = _connect_gdb(gdb_path, process, min(10.0, timeout_seconds))
                 debugger = GdbRemote(connection, timeout=5.0)
                 stage = "negotiating GDB remote protocol"
                 debugger.request("qSupported:multiprocess+;qXfer:features:read+")
-                stage = "interrupting guest after READY"
-                debugger.interrupt()
+                stage = "querying paused CPU stop state"
+                stop_reply = debugger.request("?")
+                if not stop_reply.startswith(("T", "S")):
+                    raise RuntimeError(f"QEMU GDB stub did not report a stopped CPU: {stop_reply!r}")
 
                 stage = "reading guest RIP"
                 current_rip = debugger.read_register(GDB_REG_RIP)
@@ -392,6 +471,8 @@ def run_double_fault_delivery_test(
     finally:
         if connection is not None:
             connection.close()
+        if qmp_connection is not None:
+            qmp_connection.close()
         if process is not None:
             _stop_process(process)
 
