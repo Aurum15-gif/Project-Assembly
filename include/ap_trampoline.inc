@@ -104,6 +104,29 @@ endstruc
     %error "AP_TRAMPOLINE_REQUEST must remain exactly 128 bytes"
 %endif
 
+; Context shared by the concrete page/root validation callbacks. The request's
+; cookie points here. target_paging_info is a caller-captured snapshot of the
+; exact inactive transition root; table_resolver must provide stable readable
+; aliases for its page-table pages. cache_policy_info must be a valid captured
+; PAT/MTRR snapshot. expected_root_generation binds the context to the request's
+; generation token.
+%define AP_TRAMPOLINE_VALIDATE_CONTEXT_VALID (1 << 0)
+struc AP_TRAMPOLINE_VALIDATE_CONTEXT
+    .boot_info:                    resq 1
+    .memory_map_info:              resq 1
+    .target_paging_info:            resq 1
+    .table_resolver:                resq 1
+    .resolver_cookie:               resq 1
+    .cache_policy_info:             resq 1
+    .expected_root_generation:      resq 1
+    .flags:                         resd 1
+    .reserved:                      resd 1
+endstruc
+
+%if AP_TRAMPOLINE_VALIDATE_CONTEXT_size != 64
+    %error "AP_TRAMPOLINE_VALIDATE_CONTEXT must remain exactly 64 bytes"
+%endif
+
 ; ap_trampoline_prepare(RDI=AP_TRAMPOLINE_REQUEST *) -> AP_TRAMPOLINE_STATUS_*.
 ; `validate_page` receives RDI=request and returns EAX=1 only if the physical
 ; page is reserved below 1 MiB, exclusively owned by this launch, and contains

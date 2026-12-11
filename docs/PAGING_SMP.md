@@ -116,6 +116,20 @@ There is deliberately no automatic timeout recovery that assumes a CPU has
 stopped executing. The read-only APIC discovery routine added in Milestone 74
 does not deliver an IPI or consume this transport contract.
 
+## AP trampoline mapping validation
+
+Milestone 77 adds concrete `ap_trampoline_validate_page` and
+`ap_trampoline_validate_root` callbacks. They validate the BootInfo low-page
+reservation and walk the exact target root through its trusted page-table
+resolver. The low SIPI page requires an exact 4-KiB RW/executable supervisor WB
+identity mapping; the AP entry must be executable, while the stack and CPU-local
+record must be RW/NX/supervisor/WB. PAT leaf encodings are checked and each
+probed physical 4-KiB page is validated against the captured MTRR state and the
+current BSP PAT/CR0 state. This is preparation-only validation: it does not
+prove full extents or per-AP cache-state equivalence, create mappings, allocate
+AP stacks, activate CR3, or send an IPI. Startup remains BSP-only. See
+`docs/AP_TRAMPOLINE.md`.
+
 ## Current integration boundary
 
 The APIs and invariants are implemented and linked into both kernel outputs,

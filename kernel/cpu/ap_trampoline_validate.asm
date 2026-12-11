@@ -1,0 +1,553 @@
+; Project Assembly - concrete AP trampoline page and target-root validators.
+;
+; These callbacks can be installed directly in AP_TRAMPOLINE_REQUEST. The
+; request.cookie field points to an AP_TRAMPOLINE_VALIDATE_CONTEXT. They prove
+; that the low SIPI page is the exact boot-owned UEFI loader allocation and
+; that the supplied inactive/transition root maps the page and AP handoff
+; addresses with the required supervisor permissions.
+;
+; All page-table walks use a local copy of PAGING_INFO because the walker
+; writes its last_error field. The caller's captured root snapshot is kept
+; read-only. No mapping, control register, APIC register, or TLB state changes.
+
+BITS 64
+DEFAULT REL
+
+%include "boot/uefi/bootinfo.inc"
+%include "include/memory_info.inc"
+%include "include/paging.inc"
+%include "include/cache_policy.inc"
+%include "include/ap_trampoline.inc"
+
+EXTERN paging_walk_virtual
+EXTERN cache_policy_range_is_wb
+
+SECTION .text
+GLOBAL ap_trampoline_validate_page
+GLOBAL ap_trampoline_validate_root
+
+; Require PAT index zero for any supported leaf size. PTE PAT is bit 7;
+; large-page PAT is bit 12. PWT/PCD are bits 3/4 at every leaf level. Then
+; prove effective WB for the physical 4-KiB page containing this probe using
+; the captured PAT/MTRR policy and a live PAT consistency read.
+%macro AP_REQUIRE_WB_LEAF 1
+    test qword [rsp + PAGING_RESULT.leaf_entry], ((1 << 3) | (1 << 4))
+    jnz %1
+    cmp qword [rsp + PAGING_RESULT.page_size], 4096
+    jne %%large_page
+    test qword [rsp + PAGING_RESULT.leaf_entry], (1 << 7)
+    jnz %1
+    jmp %%cache_check
+%%large_page:
+    test qword [rsp + PAGING_RESULT.leaf_entry], (1 << 12)
+    jnz %1
+%%cache_check:
+    mov rdi, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.cache_policy_info]
+    mov rsi, [rsp + PAGING_RESULT.physical_address]
+    and rsi, -4096
+    mov edx, 4096
+    call cache_policy_range_is_wb
+    test eax, eax
+    jnz %1
+%endmacro
+
+; Internal read-only wrapper:
+;   RDI=PAGING_INFO *, RSI=linear address, RDX=table resolver,
+;   RCX=resolver cookie, R8=PAGING_RESULT * output.
+; EAX=0 on a successful walk, otherwise nonzero. The walk uses a local copy
+; of PAGING_INFO so paging_walk_virtual cannot alter the supplied snapshot.
+ap_trampoline_walk_one:
+    test rdi, rdi
+    jz .walk_bad
+    test rdx, rdx
+    jz .walk_bad
+    test r8, r8
+    jz .walk_bad
+    test rdi, 7
+    jnz .walk_bad
+    test r8, 7
+    jnz .walk_bad
+
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 96                     ; 64-byte paging copy + 32-byte result; aligned
+    mov rbx, r8                     ; caller result
+    mov r12, rdi                    ; source paging snapshot
+    mov r13, rsi                    ; linear address
+    mov r14, rdx                    ; resolver
+    mov r15, rcx                    ; resolver cookie
+
+    mov rsi, r12
+    mov rdi, rsp
+    mov ecx, PAGING_INFO_size / 8
+    cld
+    rep movsq
+
+    mov rdi, rsp
+    mov rsi, r13
+    mov rdx, r14
+    mov rcx, r15
+    lea r8, [rsp + PAGING_INFO_size]
+    call paging_walk_virtual
+    test eax, eax
+    jnz .walk_done
+
+    lea rsi, [rsp + PAGING_INFO_size]
+    mov rdi, rbx
+    mov ecx, PAGING_RESULT_size / 8
+    cld
+    rep movsq
+.walk_done:
+    add rsp, 96
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.walk_bad:
+    mov eax, PAGING_ERROR_INPUT
+    ret
+
+; validate_page(request*) -> EAX=1 only when:
+; - BootInfo v2 names exactly this one-page low allocation;
+; - the complete memory inventory contains exactly one EFI_LOADER_DATA
+;   descriptor owning the page and the exact AP trampoline reservation;
+; - no other explicit boot reservation overlaps it; and
+; - the supplied root identity-maps this exact 4-KiB page RW, supervisor,
+;   executable, and WB (PAT index zero).
+ap_trampoline_validate_page:
+    test rdi, rdi
+    jz .page_bad_nostack
+    test rdi, 15
+    jnz .page_bad_nostack
+
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 40                     ; PAGING_RESULT at [rsp], call-site aligned
+    mov rbx, rdi                    ; AP_TRAMPOLINE_REQUEST
+
+    mov r12, [rbx + AP_TRAMPOLINE_REQUEST.cookie]
+    test r12, r12
+    jz .page_bad
+    test r12, 7
+    jnz .page_bad
+    mov rax, r12
+    add rax, AP_TRAMPOLINE_VALIDATE_CONTEXT_size
+    jc .page_bad
+    mov rax, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.cache_policy_info]
+    test rax, rax
+    jz .page_bad
+    test rax, 7
+    jnz .page_bad
+    add rax, CACHE_POLICY_INFO_size
+    jc .page_bad
+    cmp dword [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.flags], AP_TRAMPOLINE_VALIDATE_CONTEXT_VALID
+    jne .page_bad
+    cmp dword [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.reserved], 0
+    jne .page_bad
+    mov rax, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.expected_root_generation]
+    cmp rax, [rbx + AP_TRAMPOLINE_REQUEST.root_generation]
+    jne .page_bad
+
+    mov r13, [rbx + AP_TRAMPOLINE_REQUEST.image_physical]
+    mov r8, r13                     ; preserve physical page base across inventory scans
+    cmp r13, 0x1000
+    jb .page_bad
+    cmp r13, 0xFF000
+    ja .page_bad
+    test r13, (AP_TRAMPOLINE_IMAGE_SIZE - 1)
+    jnz .page_bad
+    mov rax, r13
+    add rax, AP_TRAMPOLINE_IMAGE_SIZE
+    jc .page_bad
+    mov r15, rax                    ; physical page exclusive end
+
+    ; BootInfo must independently publish the same reservation.
+    mov rbp, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.boot_info]
+    test rbp, rbp
+    jz .page_bad
+    test rbp, 7
+    jnz .page_bad
+    mov rax, rbp
+    add rax, BOOTINFO_SIZE
+    jc .page_bad
+    mov rax, BOOTINFO_MAGIC
+    cmp [rbp + BI_MAGIC], rax
+    jne .page_bad
+    cmp dword [rbp + BI_VERSION], BOOTINFO_VERSION
+    jne .page_bad
+    cmp dword [rbp + BI_SIZE], BOOTINFO_SIZE
+    jne .page_bad
+    cmp dword [rbp + BI_RESERVED], 0
+    jne .page_bad
+    test qword [rbp + BI_FLAGS], BOOTINFO_FLAG_AP_TRAMPOLINE
+    jz .page_bad
+    cmp [rbp + BI_AP_TRAMPOLINE_BASE], r13
+    jne .page_bad
+    cmp qword [rbp + BI_AP_TRAMPOLINE_SIZE], AP_TRAMPOLINE_IMAGE_SIZE
+    jne .page_bad
+
+    ; The target paging snapshot must describe the requested root and mode.
+    mov r14, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.target_paging_info]
+    test r14, r14
+    jz .page_bad
+    test r14, 7
+    jnz .page_bad
+    mov rax, r14
+    add rax, PAGING_INFO_size
+    jc .page_bad
+    mov eax, [r14 + PAGING_INFO.flags]
+    test eax, ~0xFF               ; reject unknown paging-state flag bits
+    jnz .page_bad
+    test eax, PAGING_FLAG_VALID
+    jz .page_bad
+    test eax, PAGING_FLAG_NXE
+    jz .page_bad
+    cmp dword [r14 + PAGING_INFO.reserved], 0
+    jne .page_bad
+    mov rax, [r14 + PAGING_INFO.cr0]
+    and eax, ((1 << 31) | 1)   ; PG + PE
+    cmp eax, ((1 << 31) | 1)
+    jne .page_bad
+    test qword [r14 + PAGING_INFO.cr0], ((1 << 30) | (1 << 29)) ; CD/NW clear
+    jnz .page_bad
+    test qword [r14 + PAGING_INFO.cr4], (1 << 5)  ; PAE required
+    jz .page_bad
+    mov rax, [r14 + PAGING_INFO.efer]
+    and eax, ((1 << 8) | (1 << 10) | (1 << 11)) ; LME + LMA + NXE
+    cmp eax, ((1 << 8) | (1 << 10) | (1 << 11))
+    jne .page_bad
+    mov rax, [r14 + PAGING_INFO.root_physical]
+    cmp rax, [rbx + AP_TRAMPOLINE_REQUEST.root_physical]
+    jne .page_bad
+    mov eax, [r14 + PAGING_INFO.virtual_address_bits]
+    cmp eax, [rbx + AP_TRAMPOLINE_REQUEST.virtual_address_bits]
+    jne .page_bad
+    cmp dword [r14 + PAGING_INFO.physical_address_bits], 32
+    jb .page_bad
+    cmp dword [r14 + PAGING_INFO.physical_address_bits], 52
+    ja .page_bad
+    mov eax, [r14 + PAGING_INFO.level_count]
+    cmp eax, 4
+    je .page_four_level
+    cmp eax, 5
+    jne .page_bad
+    cmp dword [r14 + PAGING_INFO.virtual_address_bits], 57
+    jne .page_bad
+    test dword [r14 + PAGING_INFO.flags], PAGING_FLAG_LA57
+    jz .page_bad
+    test qword [r14 + PAGING_INFO.cr4], (1 << 12)
+    jz .page_bad
+    jmp .page_root_mode_valid
+.page_four_level:
+    cmp dword [r14 + PAGING_INFO.virtual_address_bits], 48
+    jne .page_bad
+    test dword [r14 + PAGING_INFO.flags], PAGING_FLAG_LA57
+    jnz .page_bad
+    test qword [r14 + PAGING_INFO.cr4], (1 << 12)
+    jnz .page_bad
+.page_root_mode_valid:
+
+    ; Require a complete, untruncated inventory and a full set of five boot
+    ; reservations. This validator is not a fallback for a partial memory map.
+    mov r13, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.memory_map_info]
+    test r13, r13
+    jz .page_bad
+    test r13, 7
+    jnz .page_bad
+    mov rax, r13
+    add rax, MEMORY_MAP_INFO_size
+    jc .page_bad
+    mov eax, [r13 + MEMORY_MAP_INFO.flags]
+    cmp eax, MEMORY_MAP_FLAG_VALID
+    jne .page_bad
+    cmp dword [r13 + MEMORY_MAP_INFO.reserved0], 0
+    jne .page_bad
+    mov eax, [r13 + MEMORY_MAP_INFO.descriptor_count]
+    cmp eax, [r13 + MEMORY_MAP_INFO.valid_count]
+    jne .page_bad
+    cmp eax, [r13 + MEMORY_MAP_INFO.stored_count]
+    jne .page_bad
+    mov edx, [r13 + MEMORY_MAP_INFO.ranges_capacity]
+    cmp edx, MEMORY_MAP_MAX_RANGES
+    ja .page_bad
+    cmp eax, edx
+    ja .page_bad
+    mov eax, [r13 + MEMORY_MAP_INFO.reservation_count]
+    cmp eax, MEMORY_MAP_MAX_RESERVATIONS
+    jne .page_bad
+    cmp eax, [r13 + MEMORY_MAP_INFO.reservations_capacity]
+    jne .page_bad
+    mov r14, [r13 + MEMORY_MAP_INFO.ranges_pointer]
+    test r14, r14
+    jz .page_bad
+    test r14, 7
+    jnz .page_bad
+    mov rax, r14
+    mov edx, [r13 + MEMORY_MAP_INFO.ranges_capacity]
+    imul rdx, MEMORY_RANGE_size
+    add rax, rdx
+    jc .page_bad
+    mov rbp, [r13 + MEMORY_MAP_INFO.reservations_pointer]
+    test rbp, rbp
+    jz .page_bad
+    test rbp, 7
+    jnz .page_bad
+    mov rax, rbp
+    mov edx, [r13 + MEMORY_MAP_INFO.reservations_capacity]
+    imul rdx, MEMORY_RESERVATION_size
+    add rax, rdx
+    jc .page_bad
+
+    ; Validate every stored descriptor as a proper non-wrapping interval.
+    ; Exactly one descriptor may overlap the trampoline, and it must contain
+    ; the entire page as WB-capable EfiLoaderData.
+    xor r11d, r11d                  ; containing descriptor count
+    xor r10d, r10d                  ; index
+    mov ecx, [r13 + MEMORY_MAP_INFO.stored_count]
+.page_descriptor_loop:
+    cmp r10d, ecx
+    jae .page_descriptor_done
+    mov eax, r10d
+    shl rax, 5
+    lea rdx, [r14 + rax]
+    mov eax, [rdx + MEMORY_RANGE.flags]
+    test eax, MEMORY_RANGE_FLAG_VALID
+    jz .page_bad
+    test eax, MEMORY_RANGE_FLAG_MAP_INELIGIBLE
+    jnz .page_bad
+    test eax, ~((1 << 10) - 1)
+    jnz .page_bad
+    mov eax, [rdx + MEMORY_RANGE.type]
+    cmp eax, EFI_UNACCEPTED_MEMORY
+    ja .page_bad
+    mov rax, [rdx + MEMORY_RANGE.base]
+    test rax, 0xFFF
+    jnz .page_bad
+    mov rsi, [rdx + MEMORY_RANGE.length]
+    test rsi, rsi
+    jz .page_bad
+    test rsi, 0xFFF
+    jnz .page_bad
+    mov rdi, rax
+    add rdi, rsi
+    jc .page_bad
+    ; Disjoint descriptors do not own any part of the target page.
+    cmp rax, r15
+    jae .page_descriptor_next
+    cmp r8, rdi
+    jae .page_descriptor_next
+    ; Any overlap must be one full containing EfiLoaderData descriptor.
+    cmp rax, r8
+    ja .page_bad
+    cmp rdi, r15
+    jb .page_bad
+    cmp dword [rdx + MEMORY_RANGE.type], EFI_LOADER_DATA
+    jne .page_bad
+    mov rsi, [rdx + MEMORY_RANGE.attributes]
+    mov eax, esi
+    and eax, 0x1F
+    cmp eax, EFI_MEMORY_WB
+    jne .page_bad
+    test rsi, (EFI_MEMORY_RP | EFI_MEMORY_WP | EFI_MEMORY_RO | EFI_MEMORY_NV | EFI_MEMORY_SP | EFI_MEMORY_CPU_CRYPTO | EFI_MEMORY_HOT_PLUGGABLE | EFI_MEMORY_XP)
+    jnz .page_bad
+    bt qword [rdx + MEMORY_RANGE.attributes], 62
+    jc .page_bad
+    inc r11d
+.page_descriptor_next:
+    inc r10d
+    jmp .page_descriptor_loop
+.page_descriptor_done:
+    cmp r11d, 1
+    jne .page_bad
+
+    ; Validate all five unique reservation kinds and reject every competing
+    ; reservation that intersects the SIPI page.
+    xor r11d, r11d                  ; reservation-kind bitset
+    xor r10d, r10d                  ; AP trampoline reservation matches
+    xor r9d, r9d                    ; reservation index
+    mov ecx, [r13 + MEMORY_MAP_INFO.reservation_count]
+.page_reservation_loop:
+    cmp r9d, ecx
+    jae .page_reservation_done
+    mov eax, r9d
+    imul rax, MEMORY_RESERVATION_size
+    lea rdx, [rbp + rax]
+    cmp dword [rdx + MEMORY_RESERVATION.flags], MEMORY_RESERVATION_FLAG_VALID
+    jne .page_bad
+    mov eax, [rdx + MEMORY_RESERVATION.kind]
+    cmp eax, MEMORY_RESERVATION_KERNEL
+    jb .page_bad
+    cmp eax, MEMORY_RESERVATION_AP_TRAMPOLINE
+    ja .page_bad
+    bt r11d, eax
+    jc .page_bad                     ; duplicate reservation kind
+    bts r11d, eax
+    mov r14d, eax                    ; preserve kind while validating interval
+    mov rax, [rdx + MEMORY_RESERVATION.base]
+    test rax, rax
+    jz .page_bad
+    mov rsi, [rdx + MEMORY_RESERVATION.length]
+    test rsi, rsi
+    jz .page_bad
+    mov rdi, rax
+    add rdi, rsi
+    jc .page_bad
+    cmp r14d, MEMORY_RESERVATION_AP_TRAMPOLINE
+    jne .page_other_reservation
+    cmp rax, [rbx + AP_TRAMPOLINE_REQUEST.image_physical]
+    jne .page_bad
+    cmp rsi, AP_TRAMPOLINE_IMAGE_SIZE
+    jne .page_bad
+    inc r10d
+    jmp .page_reservation_next
+.page_other_reservation:
+    cmp rax, r15
+    jae .page_reservation_next
+    cmp r8, rdi
+    jb .page_bad                     ; another boot-owned range overlaps page
+.page_reservation_next:
+    inc r9d
+    jmp .page_reservation_loop
+.page_reservation_done:
+    cmp r11d, 0x3E                  ; kinds 1 through 5, each exactly once
+    jne .page_bad
+    cmp r10d, 1
+    jne .page_bad
+
+    ; Verify a true 4-KiB identity leaf in the AP target root. It must be
+    ; present, writable, supervisor-only, executable, and PAT index zero/WB.
+    mov rdi, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.target_paging_info]
+    mov rsi, [rbx + AP_TRAMPOLINE_REQUEST.image_physical]
+    mov rdx, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.table_resolver]
+    mov rcx, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.resolver_cookie]
+    mov r8, rsp
+    call ap_trampoline_walk_one
+    test eax, eax
+    jnz .page_bad
+    mov rax, [rbx + AP_TRAMPOLINE_REQUEST.image_physical]
+    cmp [rsp + PAGING_RESULT.physical_address], rax
+    jne .page_bad
+    cmp qword [rsp + PAGING_RESULT.page_size], 4096
+    jne .page_bad
+    mov eax, [rsp + PAGING_RESULT.effective_flags]
+    and eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_USER | PAGING_RESULT_NO_EXECUTE)
+    cmp eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE)
+    jne .page_bad
+    AP_REQUIRE_WB_LEAF .page_bad
+
+    mov eax, 1
+    jmp .page_done
+.page_bad:
+    xor eax, eax
+.page_done:
+    add rsp, 40
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.page_bad_nostack:
+    xor eax, eax
+    ret
+
+; validate_root(request*) -> EAX=1 only when the page validation above succeeds
+; and the root also maps entry executable, stack writable+NX, and CPU-local
+; writable+NX, all supervisor-only and WB. The walker uses a private copy of
+; PAGING_INFO for every address.
+ap_trampoline_validate_root:
+    test rdi, rdi
+    jz .root_bad_nostack
+    test rdi, 15
+    jnz .root_bad_nostack
+
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 40                     ; PAGING_RESULT at [rsp], call-site aligned
+    mov rbx, rdi
+
+    call ap_trampoline_validate_page
+    cmp eax, 1
+    jne .root_bad
+    mov r12, [rbx + AP_TRAMPOLINE_REQUEST.cookie]
+    mov r13, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.target_paging_info]
+    mov r14, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.table_resolver]
+    mov r15, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.resolver_cookie]
+
+    ; AP entry must be present, supervisor, executable, and WB.
+    mov rdi, r13
+    mov rsi, [rbx + AP_TRAMPOLINE_REQUEST.entry]
+    mov rdx, r14
+    mov rcx, r15
+    mov r8, rsp
+    call ap_trampoline_walk_one
+    test eax, eax
+    jnz .root_bad
+    mov eax, [rsp + PAGING_RESULT.effective_flags]
+    and eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_USER | PAGING_RESULT_NO_EXECUTE)
+    cmp eax, PAGING_RESULT_PRESENT
+    jne .root_bad
+    AP_REQUIRE_WB_LEAF .root_bad
+
+    ; Stack's final occupied byte must be present, supervisor, writable, NX,
+    ; and WB. STACK_TOP is one-past-end and was already checked for alignment.
+    mov rsi, [rbx + AP_TRAMPOLINE_REQUEST.stack_top]
+    dec rsi
+    mov rdi, r13
+    mov rdx, r14
+    mov rcx, r15
+    mov r8, rsp
+    call ap_trampoline_walk_one
+    test eax, eax
+    jnz .root_bad
+    mov eax, [rsp + PAGING_RESULT.effective_flags]
+    and eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_USER | PAGING_RESULT_NO_EXECUTE)
+    cmp eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_NO_EXECUTE)
+    jne .root_bad
+    AP_REQUIRE_WB_LEAF .root_bad
+
+    ; CPU-local record must be writable, supervisor, NX, and WB.
+    mov rdi, r13
+    mov rsi, [rbx + AP_TRAMPOLINE_REQUEST.cpu_local]
+    mov rdx, r14
+    mov rcx, r15
+    mov r8, rsp
+    call ap_trampoline_walk_one
+    test eax, eax
+    jnz .root_bad
+    mov eax, [rsp + PAGING_RESULT.effective_flags]
+    and eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_USER | PAGING_RESULT_NO_EXECUTE)
+    cmp eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_NO_EXECUTE)
+    jne .root_bad
+    AP_REQUIRE_WB_LEAF .root_bad
+
+    mov eax, 1
+    jmp .root_done
+.root_bad:
+    xor eax, eax
+.root_done:
+    add rsp, 40
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.root_bad_nostack:
+    xor eax, eax
+    ret

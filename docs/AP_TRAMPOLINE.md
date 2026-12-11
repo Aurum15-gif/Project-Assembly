@@ -128,11 +128,63 @@ lock, and must not mutate page tables, APIC state, the mailbox, or the sequence
 record. Their canonicality is checked, but function-code provenance and
 executable mapping remain part of the caller's trusted-kernel contract.
 
+## Concrete ownership and root-map callbacks (Milestone 77)
+
+`AP_TRAMPOLINE_VALIDATE_CONTEXT` is a fixed 64-byte context carried through
+`AP_TRAMPOLINE_REQUEST.cookie`. It binds the callbacks to BootInfo v2, the
+complete `MEMORY_MAP_INFO` inventory, the caller-captured target `PAGING_INFO`,
+the table-page resolver/cookie, a captured `CACHE_POLICY_INFO`, and the
+expected root-generation token. The context flags must equal `AP_TRAMPOLINE_VALIDATE_CONTEXT_VALID`; reserved bits
+must be zero.
+
+`ap_trampoline_validate_page` is suitable for
+`AP_TRAMPOLINE_REQUEST.validate_page`. It requires BootInfo's AP-trampoline flag,
+base, and 4096-byte size to match the request. It rejects partial/truncated
+inventories, requires every descriptor to be stored, and proves the physical
+page is fully contained in exactly one WB-capable `EfiLoaderData` descriptor.
+It validates all five explicit reservation kinds as a unique complete set,
+requires the exact AP-trampoline reservation, and rejects overlap with the
+other boot reservations. Descriptors must be page-aligned, fully stored, not
+marked map-ineligible, and not carry UEFI execute-protect (`EFI_MEMORY_XP`). The target `PAGING_INFO` must name the exact request
+root and virtual width, and its level count/LA57 flag/CR4.LA57 value must
+agree on four- or five-level mode. Its CR0/CR4/EFER snapshot must describe the
+long-mode, PAE, NXE state that the AP transition will establish. Unknown flag
+bits and the reserved field are rejected. A private copy of that snapshot
+is walked through the supplied table resolver; the low page must be an exact
+4-KiB identity leaf, supervisor RW, executable, and PAT index zero/WB.
+
+`ap_trampoline_validate_root` is suitable for
+`AP_TRAMPOLINE_REQUEST.validate_root`. It first reruns the page-ownership and
+identity-map proof, then walks the AP entry, final occupied stack byte, and
+CPU-local record. The entry must be present, supervisor, executable, and WB;
+the stack and CPU-local mappings must be present, supervisor, writable, NX,
+and WB. The WB check interprets PAT bit 7 for 4-KiB leaves and bit 12 for
+large-page leaves. It then asks `cache_policy_range_is_wb` to verify the
+physical 4-KiB page containing each probe against the captured MTRR snapshot
+and the current CPU's live PAT/CR0 state. The MTRR snapshot must remain unchanged
+since capture; the helper does not reread MTRR MSRs. The walker writes
+`PAGING_INFO.last_error`, so each walk uses a private copy and leaves the
+caller's captured snapshot unchanged.
+
+These callbacks are bounded and read-only with respect to page tables and
+hardware state. The entry check covers only the entry address; the stack check
+covers only its final occupied byte; and the CPU-local check covers only the
+provided record address. They do not prove the full code/stack/record extents or
+allocator provenance. They also do not establish that a future AP has matching
+PAT/MTRR state: the cache-policy check reads the current BSP PAT and relies on
+the captured MTRR snapshot remaining unchanged. A per-AP cache-state check is
+required before AP admission. These callbacks do not create mappings, activate
+the root, or perform APIC I/O. The context's root-generation token must be
+supplied by the caller from its validated root inventory/lifecycle state; this
+helper only binds the token to the request. The callback code and resolver
+remain trusted kernel-owned inputs.
+
 ## Deliberate limits
 
 - The bootloader loads the image into a reserved below-1-MiB page and publishes
-  its physical range in BootInfo v2. No root-specific identity-map proof or
-  AP startup stack allocation exists yet.
+  its physical range in BootInfo v2. Milestone 77 adds concrete ownership and
+  target-root mapping callbacks, but startup does not allocate the per-AP stack
+  or invoke them yet.
 - No Local APIC MMIO mapping or xAPIC ICR / x2APIC ICR writer exists.
 - No INIT/SIPI transport, delays, startup timeout/retry sequence, or mailbox
   reuse/recovery policy exists.

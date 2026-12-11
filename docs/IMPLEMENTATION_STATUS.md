@@ -1,5 +1,26 @@
 # Implementation Status
 
+## Current milestone — AP trampoline ownership and root-map validation (Milestone 77)
+
+**Source implementation:** added `AP_TRAMPOLINE_VALIDATE_CONTEXT` (64-byte ABI) and concrete `ap_trampoline_validate_page` / `ap_trampoline_validate_root` callbacks. They bind BootInfo v2, the complete physical-memory inventory, the low-page reservation, the target root snapshot, its table resolver, and a captured PAT/MTRR cache-policy record. The page callback proves the exact SIPI page is fully contained in one WB-capable `EfiLoaderData` descriptor, is the unique fifth boot reservation, does not overlap other boot reservations, and is identity-mapped by an exact 4-KiB RW/supervisor/executable/WB leaf. The root callback also checks the AP entry is executable and the stack/CPU-local records are supervisor RW/NX/WB. Page-table walks use private `PAGING_INFO` copies to avoid changing the caller's snapshot.
+**Focused tests:** 33 AP trampoline validation reference/source-contract tests pass. They cover descriptor ownership (including UEFI XP rejection), reservation uniqueness/overlap, target root identity, 4-KiB identity leaf permissions/cache type, effective-WB rejection, large-page PAT interpretation for ancillary mappings, and AP entry/stack/CPU-local permissions.
+**Host validation:** all five bounded host groups pass independently: check-audit, check-boot, check-build-transaction (8 tests), check-firmware, and check-memory. The focused AP validator suite passes 33 tests. These groups have not been run as one aggregate `make check` command.
+**Activation boundary:** the callbacks are not called by startup. They do not allocate AP stacks, add identity mappings, activate CR3, modify APIC state, send INIT/SIPI, or admit an AP online. The BSP-only boundary remains.
+**Native NASM assembly/link:** unavailable in this environment; NASM is not installed.
+**QEMU/OVMF boot:** not performed; QEMU and OVMF are required.
+
+### Implemented
+
+1. Added a fixed 64-byte `AP_TRAMPOLINE_VALIDATE_CONTEXT` without changing the existing 128-byte request ABI.
+2. Added concrete page-ownership validation against BootInfo v2, the complete descriptor inventory, and the five unique boot reservation records.
+3. Added target-root identity and permission checks using `paging_walk_virtual`; the page must be a 4-KiB RW/executable supervisor WB leaf.
+4. Added entry, stack, and CPU-local mapping checks. PAT bit selection is page-size aware (bit 7 for 4-KiB PTEs, bit 12 for large-page leaves).
+5. Added reference/source-contract tests and build/link integration for the new validator module.
+
+### Validation and safety boundary
+
+The new Python suite is a reference model and source-contract test only; it does not execute the NASM. The callbacks depend on a trusted kernel-owned resolver and a caller-supplied root-generation token. The physical cache check uses the captured MTRR snapshot and live BSP PAT/CR0; it does not reread MTRR MSRs or prove that a future AP has matching cache state. Probe checks cover only the entry address, final stack byte, and CPU-local record address, not their complete extents or allocator provenance. NASM is unavailable, so native assembly/link has not run; QEMU and OVMF are also unavailable. No AP startup, IPI delivery, multicore execution, USB access, or target-SSD modification is claimed. Project Assembly remains an early OS bootstrap, not an installable desktop OS.
+
 ## Current milestone — UEFI low-memory AP trampoline handoff (Milestone 76)
 
 **Source implementation:** the UEFI loader now opens `EFI/PROJECT/APTRAMP.BIN`, allocates one `EfiLoaderData` page with `AllocateMaxAddress`, requires a 4-KiB-aligned base in `0x1000..0xFF000`, accumulates short reads to exactly 4096 bytes, probes EOF with a one-byte read, and validates the immutable header plus canonical EMPTY mailbox. BootInfo protocol v2 carries the physical base and image size; the kernel validates those fields, and the memory inventory adds a fifth explicit reservation overlay.
