@@ -101,8 +101,13 @@ be lower. A 64-KiB stack plus an unaligned 16-KiB CPU-local object can consume
 exceed the ceiling.
 
 Initialization remains blocked until every page in both extents is verified
-and ledgered. Runtime active-root writable-WB alias resolution, actual
-zero-initialization, and stack guard pages remain separate work.
+and ledgered. Milestone 87 adds the separate, opt-in
+`ap_trampoline_resources_initialize` operation. It verifies a writable,
+supervisor-only, NX, effectively-WB alias for every page through the current
+active root, registers the exact aliases, and zeroes both complete resource
+extents. Its ABI, preconditions, verification order, and activation boundary
+are documented in `docs/AP_RESOURCE_INITIALIZATION.md`. The initializer is
+not connected to startup; stack guard pages remain outstanding.
 
 ## Mapping adapter callback ABI (Milestone 84 foundation)
 

@@ -461,12 +461,14 @@ kernel_entry:
     lea rdi, [rel serial_page_allocator_ready]
     call arch_serial_write
     ; Initialize an empty verified-access registry tied to the allocator epoch.
-    ; No physical mapping is asserted here; zeroing remains unavailable until
-    ; a future paging backend verifies actual writable WB PTE translations.
+    ; The opt-in AP resource initializer may add entries only after its own
+    ; active-root PTE, permissions, ownership, and WB cache-policy proof.
+    ; Startup itself does not register aliases or zero AP resources.
     lea rdi, [rel page_access_info_record]
     lea rsi, [rel page_access_ranges]
     mov edx, PAGE_ACCESS_MAX_MAPPINGS
     lea rcx, [rel page_allocator_info_record]
+    mov r8d, [rel paging_info_record + PAGING_INFO.virtual_address_bits]
     call page_access_init
     test eax, eax
     jz .page_access_unavailable

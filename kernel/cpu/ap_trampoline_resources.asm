@@ -1,16 +1,19 @@
 ; Project Assembly - transactional physical resource reservation for one AP.
 ;
 ; The BSP allocates a contiguous stack and CPU-local extent from the checked
-; physical page allocator. A failed second claim rolls the first claim back.
-; If rollback itself fails, the record is retained in ROLLBACK_REQUIRED state
-; with the still-owned extent recorded for explicit recovery. This module never
-; maps pages, zeros page contents, changes CR3/TLB state, or sends INIT/SIPI.
+; physical page allocator. Mapping is performed by a separate transaction API.
+; Resource initialization independently verifies active-root writable-WB aliases
+; and zeros only allocator-owned AP extents. No routine in this module changes
+; CR3/TLB state or sends INIT/SIPI; AP startup remains disconnected.
 
 BITS 64
 DEFAULT REL
 
 %include "include/ap_trampoline.inc"
 %include "include/apic_info.inc"
+%include "include/cpu_info.inc"
+%include "include/cache_policy.inc"
+%include "include/memory_info.inc"
 %include "include/page_allocator.inc"
 %include "include/page_access.inc"
 %include "include/paging.inc"
@@ -28,6 +31,11 @@ EXTERN paging_space_validate_ledger
 EXTERN paging_space_ranges_disjoint
 EXTERN paging_space_register_verified
 EXTERN paging_space_unmap_page
+EXTERN paging_capture_context
+EXTERN paging_walk_virtual
+EXTERN cache_policy_range_is_wb
+EXTERN page_access_register_verified
+EXTERN page_access_zero_owned
 
 GLOBAL ap_trampoline_resources_allocate
 GLOBAL ap_trampoline_resources_bind
@@ -35,6 +43,7 @@ GLOBAL ap_trampoline_resources_map
 GLOBAL ap_trampoline_resources_map_recover
 GLOBAL ap_trampoline_resources_ledger_recover
 GLOBAL ap_trampoline_resources_map_rollback_recover
+GLOBAL ap_trampoline_resources_initialize
 
 %define AP_TRAMPOLINE_MAP_MODE_INITIAL          0
 %define AP_TRAMPOLINE_MAP_MODE_MAPPING_RECOVERY 1
@@ -2085,5 +2094,1048 @@ ap_trampoline_resources_map_entry:
     pop rbx
     ret
 .map_invalid_nostack:
+    mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_INVALID
+    ret
+
+; Validate and zero both AP resource extents through an alias in the live BSP
+; root. This routine never installs a mapping. Both extents are fully verified
+; page-by-page before any registry publication or data-page write occurs.
+;
+; ABI: RDI=AP_TRAMPOLINE_RESOURCE_RECORD *, RSI=AP_TRAMPOLINE_REQUEST *,
+;      RDX=AP_TRAMPOLINE_MAP_TRANSACTION *,
+;      RCX=AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT *.
+; EAX=AP_TRAMPOLINE_RESOURCE_STATUS_*.
+%define RI_LOCAL_RECORD_END          0
+%define RI_LOCAL_REQUEST_END         8
+%define RI_LOCAL_TXN_END            16
+%define RI_LOCAL_CONTEXT_END        24
+%define RI_LOCAL_STACK_COUNT        32
+%define RI_LOCAL_LOCAL_COUNT        40
+%define RI_LOCAL_STACK_BYTES        48
+%define RI_LOCAL_LOCAL_BYTES        56
+%define RI_LOCAL_STACK_ALIAS        64
+%define RI_LOCAL_LOCAL_ALIAS        72
+%define RI_LOCAL_ACTIVE_INFO        80
+%define RI_LOCAL_CPU_INFO           88
+%define RI_LOCAL_CACHE_INFO        104
+%define RI_LOCAL_ACCESS_INFO       112
+%define RI_LOCAL_SPACE_INFO        120
+%define RI_LOCAL_SPACE_CONTEXT     128
+%define RI_LOCAL_RESOLVER           136
+%define RI_LOCAL_RESOLVER_COOKIE    144
+%define RI_LOCAL_INDEX              152
+%define RI_LOCAL_PHYSICAL           160
+%define RI_LOCAL_VIRTUAL            168
+%define RI_LOCAL_RESULT             176 ; 32-byte PAGING_RESULT
+%define RI_LOCAL_STACK_EXISTING     208
+%define RI_LOCAL_LOCAL_EXISTING      212
+%define RI_LOCAL_MISSING_ROWS        216
+%define RI_LOCAL_REGISTRY_COUNT      220
+%define RI_LOCAL_ACCESS_RANGES       224
+%define RI_LOCAL_ACCESS_BYTES        232
+%define RI_LOCAL_STACK_PHYS_END      240
+%define RI_LOCAL_LOCAL_PHYS_END      248
+%define RI_LOCAL_ORIGINAL_ACTIVE     256
+%define RI_LOCAL_CACHE_RANGES        280
+%define RI_LOCAL_CACHE_BYTES         288
+%define RI_LOCAL_FRAME_FREE_RANGES    296
+%define RI_LOCAL_FRAME_FREE_BYTES     304
+%define RI_LOCAL_FRAME_OWNERS         312
+%define RI_LOCAL_FRAME_OWNER_BYTES    320
+%define RI_LOCAL_SPACE_MAPPINGS       328
+%define RI_LOCAL_SPACE_MAP_BYTES      336
+%define RI_LOCAL_CALL_STACK_BASE      344
+%define RI_LOCAL_CALL_STACK_BYTES     352
+%define RI_LOCAL_CALL_STACK_END       360
+%define RI_LOCAL_LOCAL_EXTENT_BYTES   368
+%define RI_LOCAL_TARGET_INFO          376
+%define RI_LOCAL_FRAME_SIZE           392
+
+%macro RI_REQUIRE_DISJOINT 5
+    mov rdi, %1
+    mov esi, %2
+    mov rdx, %3
+    mov ecx, %4
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz %5
+%endmacro
+
+%macro RI_BUFFER_DISJOINT_MAIN 2
+    RI_REQUIRE_DISJOINT rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, [rsp + %1], %2, .init_invalid
+    RI_REQUIRE_DISJOINT rbp, AP_TRAMPOLINE_REQUEST_size, [rsp + %1], %2, .init_invalid
+    RI_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_MAP_TRANSACTION_size, [rsp + %1], %2, .init_invalid
+    RI_REQUIRE_DISJOINT r13, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, [rsp + %1], %2, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + %1], %2, rsp, (RI_LOCAL_FRAME_SIZE + 56), .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + %1], %2, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
+%endmacro
+
+%macro RI_ARRAY_DISJOINT_MAIN 2
+    RI_REQUIRE_DISJOINT rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, [rsp + %1], [rsp + %2], .init_invalid
+    RI_REQUIRE_DISJOINT rbp, AP_TRAMPOLINE_REQUEST_size, [rsp + %1], [rsp + %2], .init_invalid
+    RI_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_MAP_TRANSACTION_size, [rsp + %1], [rsp + %2], .init_invalid
+    RI_REQUIRE_DISJOINT r13, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, [rsp + %1], [rsp + %2], .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACTIVE_INFO], PAGING_INFO_size, [rsp + %1], [rsp + %2], .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CPU_INFO], CPU_INFO_size, [rsp + %1], [rsp + %2], .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CACHE_INFO], CACHE_POLICY_INFO_size, [rsp + %1], [rsp + %2], .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACCESS_INFO], PAGE_ACCESS_INFO_size, [rsp + %1], [rsp + %2], .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, [rsp + %1], [rsp + %2], .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, [rsp + %1], [rsp + %2], .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_TARGET_INFO], PAGING_INFO_size, [rsp + %1], [rsp + %2], .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, [rsp + %1], [rsp + %2], .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_MAPPINGS], [rsp + RI_LOCAL_SPACE_MAP_BYTES], [rsp + %1], [rsp + %2], .init_invalid
+    RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, [rsp + %1], [rsp + %2], .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_FRAME_FREE_RANGES], [rsp + RI_LOCAL_FRAME_FREE_BYTES], [rsp + %1], [rsp + %2], .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_FRAME_OWNERS], [rsp + RI_LOCAL_FRAME_OWNER_BYTES], [rsp + %1], [rsp + %2], .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_FRAME_FREE_RANGES], [rsp + RI_LOCAL_FRAME_FREE_BYTES], rsp, (RI_LOCAL_FRAME_SIZE + 56), .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_FRAME_OWNERS], [rsp + RI_LOCAL_FRAME_OWNER_BYTES], rsp, (RI_LOCAL_FRAME_SIZE + 56), .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_MAPPINGS], [rsp + RI_LOCAL_SPACE_MAP_BYTES], rsp, (RI_LOCAL_FRAME_SIZE + 56), .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + %1], [rsp + %2], rsp, (RI_LOCAL_FRAME_SIZE + 56), .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], [rsp + %1], [rsp + %2], .init_invalid
+%endmacro
+
+%macro RI_ALIAS_DISJOINT_MAIN 2
+    RI_REQUIRE_DISJOINT [rsp + %1], [rsp + %2], rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, .init_alias
+    RI_REQUIRE_DISJOINT [rsp + %1], [rsp + %2], rbp, AP_TRAMPOLINE_REQUEST_size, .init_alias
+    RI_REQUIRE_DISJOINT [rsp + %1], [rsp + %2], r12, AP_TRAMPOLINE_MAP_TRANSACTION_size, .init_alias
+    RI_REQUIRE_DISJOINT [rsp + %1], [rsp + %2], r13, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, .init_alias
+    RI_REQUIRE_DISJOINT [rsp + %1], [rsp + %2], [rsp + RI_LOCAL_ACTIVE_INFO], PAGING_INFO_size, .init_alias
+    RI_REQUIRE_DISJOINT [rsp + %1], [rsp + %2], [rsp + RI_LOCAL_CPU_INFO], CPU_INFO_size, .init_alias
+    RI_REQUIRE_DISJOINT [rsp + %1], [rsp + %2], [rsp + RI_LOCAL_CACHE_INFO], CACHE_POLICY_INFO_size, .init_alias
+    RI_REQUIRE_DISJOINT [rsp + %1], [rsp + %2], [rsp + RI_LOCAL_ACCESS_INFO], PAGE_ACCESS_INFO_size, .init_alias
+    RI_REQUIRE_DISJOINT [rsp + %1], [rsp + %2], [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, .init_alias
+    RI_REQUIRE_DISJOINT [rsp + %1], [rsp + %2], [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, .init_alias
+    RI_REQUIRE_DISJOINT [rsp + %1], [rsp + %2], [rsp + RI_LOCAL_TARGET_INFO], PAGING_INFO_size, .init_alias
+    RI_REQUIRE_DISJOINT [rsp + %1], [rsp + %2], [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, .init_alias
+    RI_REQUIRE_DISJOINT [rsp + %1], [rsp + %2], r14, PAGE_ALLOCATOR_INFO_size, .init_alias
+    RI_REQUIRE_DISJOINT [rsp + %1], [rsp + %2], [rsp + RI_LOCAL_FRAME_FREE_RANGES], [rsp + RI_LOCAL_FRAME_FREE_BYTES], .init_alias
+    RI_REQUIRE_DISJOINT [rsp + %1], [rsp + %2], [rsp + RI_LOCAL_FRAME_OWNERS], [rsp + RI_LOCAL_FRAME_OWNER_BYTES], .init_alias
+    RI_REQUIRE_DISJOINT [rsp + %1], [rsp + %2], [rsp + RI_LOCAL_SPACE_MAPPINGS], [rsp + RI_LOCAL_SPACE_MAP_BYTES], .init_alias
+    RI_REQUIRE_DISJOINT [rsp + %1], [rsp + %2], [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_alias
+    RI_REQUIRE_DISJOINT [rsp + %1], [rsp + %2], [rsp + RI_LOCAL_ACCESS_RANGES], [rsp + RI_LOCAL_ACCESS_BYTES], .init_alias
+    cmp qword [rsp + RI_LOCAL_CACHE_BYTES], 0
+    je %%skip_cache_array
+    RI_REQUIRE_DISJOINT [rsp + %1], [rsp + %2], [rsp + RI_LOCAL_CACHE_RANGES], [rsp + RI_LOCAL_CACHE_BYTES], .init_alias
+%%skip_cache_array:
+    RI_REQUIRE_DISJOINT [rsp + %1], [rsp + %2], rsp, (RI_LOCAL_FRAME_SIZE + 56), .init_alias
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], [rsp + %1], [rsp + %2], .init_alias
+%endmacro
+
+; Preflight every existing registry row against both complete candidate ranges.
+; A row may overlap a candidate in virtual OR physical space only when it is
+; the exact same mapping/owner tuple. This prevents publishing the first row
+; only to discover a conflict in the second registration.
+%macro RI_REGISTRY_ROW_CHECK 5
+    mov rsi, [rsp + %2]             ; candidate virtual base
+    mov rdi, [rsp + %1]
+    shl rdi, PAGE_ALLOCATOR_PAGE_SHIFT
+    mov rdx, rsi
+    add rdx, rdi                    ; candidate virtual end
+    jc .init_invalid
+    cmp r10, rsi
+    jbe %%check_physical
+    cmp r9, rdx
+    jae %%check_physical
+    jmp %%overlap
+%%check_physical:
+    mov rdx, %3                     ; candidate physical base
+    mov rdi, [rsp + %1]
+    shl rdi, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rdi, rdx                    ; candidate physical end
+    jc .init_invalid
+    cmp rcx, rdx
+    jbe %%no_overlap
+    cmp r11, rdi
+    jae %%no_overlap
+%%overlap:
+    mov rsi, [rsp + %2]
+    cmp [rax + PAGE_ACCESS_RANGE.virtual_base], rsi
+    jne .init_alias
+    mov rsi, %3
+    cmp [rax + PAGE_ACCESS_RANGE.physical_base], rsi
+    jne .init_alias
+    mov rsi, [rsp + %1]
+    cmp [rax + PAGE_ACCESS_RANGE.page_count], rsi
+    jne .init_alias
+    cmp dword [rax + PAGE_ACCESS_RANGE.owner_id], %4
+    jne .init_alias
+    cmp dword [rax + PAGE_ACCESS_RANGE.flags], PAGE_ACCESS_RANGE_REQUIRED
+    jne .init_alias
+    mov dword [rsp + %5], 1
+%%no_overlap:
+%endmacro
+
+%macro RI_VERIFY_EXTENT 3
+    mov qword [rsp + RI_LOCAL_INDEX], 0
+%%page_loop:
+    mov rax, [rsp + RI_LOCAL_INDEX]
+    cmp rax, [rsp + %1]
+    jae %%done
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rax, %2
+    jc .init_alias
+    mov [rsp + RI_LOCAL_PHYSICAL], rax
+    mov rax, [rsp + RI_LOCAL_INDEX]
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rax, %3
+    jc .init_alias
+    mov [rsp + RI_LOCAL_VIRTUAL], rax
+
+    mov rdi, [rsp + RI_LOCAL_ACTIVE_INFO]
+    mov rsi, [rsp + RI_LOCAL_VIRTUAL]
+    mov rdx, [rsp + RI_LOCAL_RESOLVER]
+    mov rcx, [rsp + RI_LOCAL_RESOLVER_COOKIE]
+    lea r8, [rsp + RI_LOCAL_RESULT]
+    call paging_walk_virtual
+    test eax, eax
+    jnz .init_alias
+    mov rax, [rsp + RI_LOCAL_PHYSICAL]
+    cmp [rsp + RI_LOCAL_RESULT + PAGING_RESULT.physical_address], rax
+    jne .init_alias
+    mov eax, [rsp + RI_LOCAL_RESULT + PAGING_RESULT.effective_flags]
+    and eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE)
+    cmp eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE)
+    jne .init_alias
+    test dword [rsp + RI_LOCAL_RESULT + PAGING_RESULT.effective_flags], PAGING_RESULT_USER
+    jnz .init_alias
+    test dword [rsp + RI_LOCAL_RESULT + PAGING_RESULT.effective_flags], PAGING_RESULT_NO_EXECUTE
+    jz .init_alias
+
+    ; Require PAT index zero: PWT=PCD=PAT=0. For a large leaf, PAT is bit 12.
+    mov rax, [rsp + RI_LOCAL_RESULT + PAGING_RESULT.leaf_entry]
+    test rax, ((1 << 3) | (1 << 4))
+    jnz .init_alias
+    cmp qword [rsp + RI_LOCAL_RESULT + PAGING_RESULT.page_size], PAGE_ALLOCATOR_PAGE_SIZE
+    je %%four_k_leaf
+    test rax, (1 << 12)
+    jnz .init_alias
+    jmp %%cache_check
+%%four_k_leaf:
+    test rax, (1 << 7)
+    jnz .init_alias
+%%cache_check:
+    mov rdi, [rsp + RI_LOCAL_CACHE_INFO]
+    mov rsi, [rsp + RI_LOCAL_PHYSICAL]
+    mov edx, PAGE_ALLOCATOR_PAGE_SIZE
+    call cache_policy_range_is_wb
+    test eax, eax
+    jnz .init_alias
+    inc qword [rsp + RI_LOCAL_INDEX]
+    jmp %%page_loop
+%%done:
+%endmacro
+
+ap_trampoline_resources_initialize:
+    test rdi, rdi
+    jz .init_invalid_nostack
+    test rsi, rsi
+    jz .init_invalid_nostack
+    test rdx, rdx
+    jz .init_invalid_nostack
+    test rcx, rcx
+    jz .init_invalid_nostack
+    test rdi, 15
+    jnz .init_invalid_nostack
+    test rsi, 15
+    jnz .init_invalid_nostack
+    test rdx, 15
+    jnz .init_invalid_nostack
+    test rcx, 15
+    jnz .init_invalid_nostack
+
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, RI_LOCAL_FRAME_SIZE
+    cld
+    mov rbx, rdi                    ; resource record
+    mov rbp, rsi                    ; launch request
+    mov r12, rdx                    ; map transaction
+    mov r13, rcx                    ; initialization context
+
+    ; Validate main-object extents, overflow, and pairwise separation.
+    mov rax, rbx
+    add rax, AP_TRAMPOLINE_RESOURCE_RECORD_size
+    jc .init_invalid
+    mov [rsp + RI_LOCAL_RECORD_END], rax
+    mov rax, rbp
+    add rax, AP_TRAMPOLINE_REQUEST_size
+    jc .init_invalid
+    mov [rsp + RI_LOCAL_REQUEST_END], rax
+    mov rax, r12
+    add rax, AP_TRAMPOLINE_MAP_TRANSACTION_size
+    jc .init_invalid
+    mov [rsp + RI_LOCAL_TXN_END], rax
+    mov rax, r13
+    add rax, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size
+    jc .init_invalid
+    mov [rsp + RI_LOCAL_CONTEXT_END], rax
+    RI_REQUIRE_DISJOINT rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, rbp, AP_TRAMPOLINE_REQUEST_size, .init_invalid
+    RI_REQUIRE_DISJOINT rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, r12, AP_TRAMPOLINE_MAP_TRANSACTION_size, .init_invalid
+    RI_REQUIRE_DISJOINT rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, r13, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, .init_invalid
+    RI_REQUIRE_DISJOINT rbp, AP_TRAMPOLINE_REQUEST_size, r12, AP_TRAMPOLINE_MAP_TRANSACTION_size, .init_invalid
+    RI_REQUIRE_DISJOINT rbp, AP_TRAMPOLINE_REQUEST_size, r13, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, .init_invalid
+    RI_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_MAP_TRANSACTION_size, r13, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, .init_invalid
+
+    cmp dword [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.flags], AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_VALID
+    jne .init_invalid
+    cmp dword [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.reserved], 0
+    jne .init_invalid
+
+    mov rax, [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.active_paging_info]
+    test rax, rax
+    jz .init_invalid
+    test rax, 7
+    jnz .init_invalid
+    mov [rsp + RI_LOCAL_ACTIVE_INFO], rax
+    add rax, PAGING_INFO_size
+    jc .init_invalid
+    mov rax, [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.cpu_info]
+    test rax, rax
+    jz .init_invalid
+    test rax, 7
+    jnz .init_invalid
+    mov [rsp + RI_LOCAL_CPU_INFO], rax
+    add rax, CPU_INFO_size
+    jc .init_invalid
+    mov rax, [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.cache_policy_info]
+    test rax, rax
+    jz .init_invalid
+    test rax, 7
+    jnz .init_invalid
+    mov [rsp + RI_LOCAL_CACHE_INFO], rax
+    add rax, CACHE_POLICY_INFO_size
+    jc .init_invalid
+    mov rax, [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.page_access_info]
+    test rax, rax
+    jz .init_invalid
+    test rax, 7
+    jnz .init_invalid
+    mov [rsp + RI_LOCAL_ACCESS_INFO], rax
+    add rax, PAGE_ACCESS_INFO_size
+    jc .init_invalid
+    mov rax, [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.table_resolver]
+    test rax, rax
+    jz .init_invalid
+    mov [rsp + RI_LOCAL_RESOLVER], rax
+    mov rax, [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.resolver_cookie]
+    mov [rsp + RI_LOCAL_RESOLVER_COOKIE], rax
+    mov rax, [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.stack_alias]
+    test rax, rax
+    jz .init_invalid
+    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .init_invalid
+    mov [rsp + RI_LOCAL_STACK_ALIAS], rax
+    mov rax, [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.cpu_local_alias]
+    test rax, rax
+    jz .init_invalid
+    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .init_invalid
+    mov [rsp + RI_LOCAL_LOCAL_ALIAS], rax
+    mov rax, [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.bsp_stack_base]
+    test rax, rax
+    jz .init_invalid
+    test rax, 15
+    jnz .init_invalid
+    mov [rsp + RI_LOCAL_CALL_STACK_BASE], rax
+    mov rdx, [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.bsp_stack_bytes]
+    cmp rdx, (4 * PAGE_ALLOCATOR_PAGE_SIZE)
+    jb .init_invalid
+    cmp rdx, 0xFFFFFFFF
+    ja .init_invalid
+    test rdx, 15
+    jnz .init_invalid
+    mov [rsp + RI_LOCAL_CALL_STACK_BYTES], rdx
+    add rax, rdx
+    jc .init_invalid
+    mov [rsp + RI_LOCAL_CALL_STACK_END], rax
+    ; The whole frame, saved registers, return address, and current RSP must
+    ; fit inside the declared stack region. Helper call frames grow downward
+    ; within this same interval and are protected from alias zeroing as a whole.
+    mov rax, rsp
+    sub rax, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .init_invalid
+    cmp rax, [rsp + RI_LOCAL_CALL_STACK_BASE]
+    jb .init_invalid
+    mov rdx, rsp
+    add rdx, (RI_LOCAL_FRAME_SIZE + 56)
+    jc .init_invalid
+    cmp rdx, [rsp + RI_LOCAL_CALL_STACK_END]
+    ja .init_invalid
+    RI_REQUIRE_DISJOINT r13, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
+
+    ; Every metadata object is separate from the control records and from the
+    ; other metadata objects. The active paging record is output scratch.
+    RI_BUFFER_DISJOINT_MAIN RI_LOCAL_ACTIVE_INFO, PAGING_INFO_size
+    RI_BUFFER_DISJOINT_MAIN RI_LOCAL_CPU_INFO, CPU_INFO_size
+    RI_BUFFER_DISJOINT_MAIN RI_LOCAL_CACHE_INFO, CACHE_POLICY_INFO_size
+    RI_BUFFER_DISJOINT_MAIN RI_LOCAL_ACCESS_INFO, PAGE_ACCESS_INFO_size
+    RI_REQUIRE_DISJOINT rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
+    RI_REQUIRE_DISJOINT rbp, AP_TRAMPOLINE_REQUEST_size, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
+    RI_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_MAP_TRANSACTION_size, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACTIVE_INFO], PAGING_INFO_size, [rsp + RI_LOCAL_CPU_INFO], CPU_INFO_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACTIVE_INFO], PAGING_INFO_size, [rsp + RI_LOCAL_CACHE_INFO], CACHE_POLICY_INFO_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACTIVE_INFO], PAGING_INFO_size, [rsp + RI_LOCAL_ACCESS_INFO], PAGE_ACCESS_INFO_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CPU_INFO], CPU_INFO_size, [rsp + RI_LOCAL_CACHE_INFO], CACHE_POLICY_INFO_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CPU_INFO], CPU_INFO_size, [rsp + RI_LOCAL_ACCESS_INFO], PAGE_ACCESS_INFO_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CACHE_INFO], CACHE_POLICY_INFO_size, [rsp + RI_LOCAL_ACCESS_INFO], PAGE_ACCESS_INFO_size, .init_invalid
+
+    ; Validate the resource and transaction states before consulting aliases.
+    cmp dword [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_READY
+    jne .init_state
+    cmp dword [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.flags], AP_TRAMPOLINE_RESOURCE_FLAG_VALID
+    jne .init_invalid
+    cmp dword [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.last_error], 0
+    jne .init_state
+    cmp dword [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.rollback_error], 0
+    jne .init_state
+    cmp dword [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.reserved], 0
+    jne .init_invalid
+    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.launch_generation]
+    test rax, rax
+    jz .init_invalid
+    cmp rax, [rbp + AP_TRAMPOLINE_REQUEST.launch_generation]
+    jne .init_generation
+    cmp [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.generation], rax
+    jne .init_generation
+    cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_LEDGERED
+    jne .init_state
+    cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.flags], AP_TRAMPOLINE_MAP_TXN_FLAG_VALID
+    jne .init_invalid
+    cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.last_error], 0
+    jne .init_state
+    cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.rollback_error], 0
+    jne .init_state
+    cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind], AP_TRAMPOLINE_MAP_TXN_PENDING_NONE
+    jne .init_state
+    cmp qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address], 0
+    jne .init_state
+    cmp qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address], 0
+    jne .init_state
+    cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.reserved], 0
+    jne .init_invalid
+    cmp [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.resource_record], rbx
+    jne .init_invalid
+
+    mov r14, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]
+    test r14, r14
+    jz .init_invalid
+    test r14, 7
+    jnz .init_invalid
+    cmp dword [r14 + PAGE_ALLOCATOR_INFO.flags], PAGE_ALLOCATOR_FLAG_VALID
+    jne .init_invalid
+    mov rax, [r14 + PAGE_ALLOCATOR_INFO.generation]
+    test rax, rax
+    jz .init_generation
+    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_generation]
+    jne .init_generation
+    RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, .init_invalid
+    RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, rbp, AP_TRAMPOLINE_REQUEST_size, .init_invalid
+    RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, r12, AP_TRAMPOLINE_MAP_TRANSACTION_size, .init_invalid
+    RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, r13, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, .init_invalid
+    RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, rsp, (RI_LOCAL_FRAME_SIZE + 56), .init_invalid
+    RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
+
+    ; Independently derive exact page counts from the resource and request.
+    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes]
+    cmp rax, AP_TRAMPOLINE_MIN_STACK_BYTES
+    jb .init_invalid
+    cmp rax, AP_TRAMPOLINE_MAX_STACK_BYTES
+    ja .init_invalid
+    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .init_invalid
+    mov [rsp + RI_LOCAL_STACK_BYTES], rax
+    mov rcx, rax
+    shr rcx, PAGE_ALLOCATOR_PAGE_SHIFT
+    cmp rcx, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count]
+    jne .init_invalid
+    cmp rcx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_page_count]
+    jne .init_invalid
+    mov [rsp + RI_LOCAL_STACK_COUNT], rcx
+    mov rax, [rbp + AP_TRAMPOLINE_REQUEST.stack_top]
+    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .init_invalid
+    cmp rax, [rsp + RI_LOCAL_STACK_BYTES]
+    jb .init_invalid
+    sub rax, [rsp + RI_LOCAL_STACK_BYTES]
+    cmp rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_virtual_base]
+    jne .init_invalid
+
+    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_bytes]
+    test rax, rax
+    jz .init_invalid
+    cmp rax, AP_TRAMPOLINE_MAX_CPU_LOCAL_BYTES
+    ja .init_invalid
+    mov [rsp + RI_LOCAL_LOCAL_BYTES], rax
+    mov rcx, [rbp + AP_TRAMPOLINE_REQUEST.cpu_local]
+    test rcx, rcx
+    jz .init_invalid
+    mov rdx, rcx
+    and edx, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    add rax, rdx
+    jc .init_invalid
+    add rax, PAGE_ALLOCATOR_PAGE_SIZE - 1
+    jc .init_invalid
+    shr rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
+    jne .init_invalid
+    cmp rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_page_count]
+    jne .init_invalid
+    cmp rax, 5
+    ja .init_invalid
+    mov [rsp + RI_LOCAL_LOCAL_COUNT], rax
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    mov [rsp + RI_LOCAL_LOCAL_EXTENT_BYTES], rax
+    and rcx, -PAGE_ALLOCATOR_PAGE_SIZE
+    cmp rcx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_virtual_base]
+    jne .init_invalid
+
+    mov rax, [rsp + RI_LOCAL_STACK_COUNT]
+    cmp [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count], rax
+    jne .init_state
+    cmp [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count], rax
+    jne .init_state
+    mov rax, [rsp + RI_LOCAL_LOCAL_COUNT]
+    cmp [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count], rax
+    jne .init_state
+    cmp [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_ledgered_count], rax
+    jne .init_state
+    cmp dword [rbp + AP_TRAMPOLINE_REQUEST.flags], 0
+    jne .init_invalid
+    cmp qword [rbp + AP_TRAMPOLINE_REQUEST.reserved], 0
+    jne .init_invalid
+    cmp qword [rbp + AP_TRAMPOLINE_REQUEST.reserved2], 0
+    jne .init_invalid
+
+    ; Validate the inactive target root and the page-space ledger.
+    mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.space_info]
+    test rax, rax
+    jz .init_invalid
+    test rax, 7
+    jnz .init_invalid
+    mov [rsp + RI_LOCAL_SPACE_INFO], rax
+    mov rdx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.space_context]
+    test rdx, rdx
+    jz .init_invalid
+    test rdx, 7
+    jnz .init_invalid
+    mov [rsp + RI_LOCAL_SPACE_CONTEXT], rdx
+    mov rcx, [rdx + PAGING_SPACE_CONTEXT.target_paging_info]
+    test rcx, rcx
+    jz .init_invalid
+    test rcx, 7
+    jnz .init_invalid
+    mov [rsp + RI_LOCAL_TARGET_INFO], rcx
+    mov rax, rcx
+    add rax, PAGING_INFO_size
+    jc .init_invalid
+    RI_BUFFER_DISJOINT_MAIN RI_LOCAL_TARGET_INFO, PAGING_INFO_size
+    RI_REQUIRE_DISJOINT rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, .init_invalid
+    RI_REQUIRE_DISJOINT rbp, AP_TRAMPOLINE_REQUEST_size, [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, .init_invalid
+    RI_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_MAP_TRANSACTION_size, [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, .init_invalid
+    RI_REQUIRE_DISJOINT r13, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, .init_invalid
+    RI_REQUIRE_DISJOINT rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, .init_invalid
+    RI_REQUIRE_DISJOINT rbp, AP_TRAMPOLINE_REQUEST_size, [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, .init_invalid
+    RI_REQUIRE_DISJOINT r12, AP_TRAMPOLINE_MAP_TRANSACTION_size, [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, .init_invalid
+    RI_REQUIRE_DISJOINT r13, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACTIVE_INFO], PAGING_INFO_size, [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACTIVE_INFO], PAGING_INFO_size, [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACTIVE_INFO], PAGING_INFO_size, [rsp + RI_LOCAL_TARGET_INFO], PAGING_INFO_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CPU_INFO], CPU_INFO_size, [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CPU_INFO], CPU_INFO_size, [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CPU_INFO], CPU_INFO_size, [rsp + RI_LOCAL_TARGET_INFO], PAGING_INFO_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CACHE_INFO], CACHE_POLICY_INFO_size, [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CACHE_INFO], CACHE_POLICY_INFO_size, [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CACHE_INFO], CACHE_POLICY_INFO_size, [rsp + RI_LOCAL_TARGET_INFO], PAGING_INFO_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACCESS_INFO], PAGE_ACCESS_INFO_size, [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACCESS_INFO], PAGE_ACCESS_INFO_size, [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, [rsp + RI_LOCAL_TARGET_INFO], PAGING_INFO_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, [rsp + RI_LOCAL_TARGET_INFO], PAGING_INFO_size, .init_invalid
+
+    mov rdi, [rsp + RI_LOCAL_SPACE_INFO]
+    mov rsi, [rsp + RI_LOCAL_SPACE_CONTEXT]
+    call paging_space_validate_pair
+    test eax, eax
+    jnz .init_invalid
+    mov rdi, [rsp + RI_LOCAL_SPACE_INFO]
+    mov rsi, [rsp + RI_LOCAL_SPACE_CONTEXT]
+    call paging_space_validate_ledger
+    test eax, eax
+    jnz .init_invalid
+    mov rax, [rsp + RI_LOCAL_SPACE_INFO]
+    mov edx, [rax + PAGING_SPACE_INFO.mapping_capacity]
+    imul rdx, PAGING_SPACE_MAPPING_size
+    mov [rsp + RI_LOCAL_SPACE_MAP_BYTES], rdx
+    mov rdx, [rax + PAGING_SPACE_INFO.mappings_pointer]
+    mov [rsp + RI_LOCAL_SPACE_MAPPINGS], rdx
+    mov rax, rdx
+    add rax, [rsp + RI_LOCAL_SPACE_MAP_BYTES]
+    jc .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, rsp, (RI_LOCAL_FRAME_SIZE + 56), .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, rsp, (RI_LOCAL_FRAME_SIZE + 56), .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
+    mov rax, [rsp + RI_LOCAL_SPACE_INFO]
+    mov edx, [rax + PAGING_SPACE_INFO.flags]
+    test edx, PAGING_SPACE_FLAG_VALID
+    jz .init_invalid
+    test edx, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_RETIRING | PAGING_SPACE_FLAG_DESTROYED)
+    jnz .init_state
+
+    mov rax, [rbp + AP_TRAMPOLINE_REQUEST.root_physical]
+    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .init_invalid
+    mov rdx, [rsp + RI_LOCAL_SPACE_INFO]
+    cmp rax, [rdx + PAGING_SPACE_INFO.root_physical]
+    jne .init_invalid
+    mov rcx, [rsp + RI_LOCAL_TARGET_INFO]
+    cmp rax, [rcx + PAGING_INFO.root_physical]
+    jne .init_invalid
+    mov rcx, [rdx + PAGING_SPACE_CONTEXT.active_paging_info]
+    test rcx, rcx
+    jz .init_invalid
+    test rcx, 7
+    jnz .init_invalid
+    mov [rsp + RI_LOCAL_ORIGINAL_ACTIVE], rcx
+    mov rax, rcx
+    add rax, PAGING_INFO_size
+    jc .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, rsp, (RI_LOCAL_FRAME_SIZE + 56), .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
+    ; The declared call-stack endpoints must be canonical and remain in one
+    ; canonical half under the target's current paging mode.
+    mov rdi, [rsp + RI_LOCAL_CALL_STACK_BASE]
+    mov rsi, [rsp + RI_LOCAL_ORIGINAL_ACTIVE]
+    mov esi, [rsi + PAGING_INFO.virtual_address_bits]
+    call ap_trampoline_validate_canonical
+    test eax, eax
+    jz .init_invalid
+    mov rdi, [rsp + RI_LOCAL_CALL_STACK_END]
+    dec rdi
+    mov rsi, [rsp + RI_LOCAL_ORIGINAL_ACTIVE]
+    mov esi, [rsi + PAGING_INFO.virtual_address_bits]
+    call ap_trampoline_validate_canonical
+    test eax, eax
+    jz .init_invalid
+    mov rdx, [rsp + RI_LOCAL_ORIGINAL_ACTIVE]
+    mov ecx, [rdx + PAGING_INFO.virtual_address_bits]
+    dec ecx
+    mov rax, [rsp + RI_LOCAL_CALL_STACK_BASE]
+    shr rax, cl
+    and eax, 1
+    mov rdx, [rsp + RI_LOCAL_CALL_STACK_END]
+    dec rdx
+    shr rdx, cl
+    and edx, 1
+    cmp eax, edx
+    jne .init_invalid
+    mov rdx, [rsp + RI_LOCAL_SPACE_CONTEXT]
+    mov rax, [rdx + PAGING_SPACE_CONTEXT.table_resolver]
+    cmp rax, [rsp + RI_LOCAL_RESOLVER]
+    jne .init_invalid
+    mov rax, [rdx + PAGING_SPACE_CONTEXT.resolver_cookie]
+    cmp rax, [rsp + RI_LOCAL_RESOLVER_COOKIE]
+    jne .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACTIVE_INFO], PAGING_INFO_size, [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, rbp, AP_TRAMPOLINE_REQUEST_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, r12, AP_TRAMPOLINE_MAP_TRANSACTION_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, r13, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, [rsp + RI_LOCAL_CPU_INFO], CPU_INFO_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, [rsp + RI_LOCAL_CACHE_INFO], CACHE_POLICY_INFO_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, [rsp + RI_LOCAL_ACCESS_INFO], PAGE_ACCESS_INFO_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, [rsp + RI_LOCAL_TARGET_INFO], PAGING_INFO_size, .init_invalid
+    RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, [rsp + RI_LOCAL_TARGET_INFO], PAGING_INFO_size, .init_invalid
+
+    ; BSP-only and stable allocator/page-table mutation conditions.
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .init_lock
+    call paging_global_lock_is_owned
+    test eax, eax
+    jz .init_lock
+    call paging_smp_reclamation_allowed
+    test eax, eax
+    jz .init_lock
+
+    ; Capture the active root afresh and bind it to the target-space snapshot.
+    mov rdi, [rsp + RI_LOCAL_ACTIVE_INFO]
+    mov rsi, [rsp + RI_LOCAL_CPU_INFO]
+    call paging_capture_context
+    test eax, eax
+    jnz .init_alias
+    mov rax, [rsp + RI_LOCAL_ACTIVE_INFO]
+    mov rdx, [rsp + RI_LOCAL_ORIGINAL_ACTIVE]
+    mov rcx, [rax + PAGING_INFO.root_physical]
+    cmp rcx, [rdx + PAGING_INFO.root_physical]
+    jne .init_generation
+    mov rcx, [rax + PAGING_INFO.cr3_raw]
+    cmp rcx, [rdx + PAGING_INFO.cr3_raw]
+    jne .init_generation
+    mov rdx, [rsp + RI_LOCAL_SPACE_INFO]
+    mov rcx, [rax + PAGING_INFO.root_physical]
+    cmp rcx, [rdx + PAGING_SPACE_INFO.root_physical]
+    je .init_state                   ; target root must not be the active root
+    mov ecx, [rax + PAGING_INFO.virtual_address_bits]
+    cmp ecx, 48
+    je .init_width_valid
+    cmp ecx, 57
+    jne .init_alias
+.init_width_valid:
+    mov ecx, [rax + PAGING_INFO.flags]
+    and ecx, (PAGING_FLAG_VALID | PAGING_FLAG_NXE | PAGING_FLAG_WRITE_PROTECT)
+    cmp ecx, (PAGING_FLAG_VALID | PAGING_FLAG_NXE | PAGING_FLAG_WRITE_PROTECT)
+    jne .init_alias
+
+    ; The aliases are caller-supplied active-root candidates, not prospective
+    ; direct-map addresses. Their complete PTEs are independently verified
+    ; below. Bind the cache snapshot and registry to this captured root.
+    mov rdx, [rsp + RI_LOCAL_CACHE_INFO]
+    mov ecx, [rax + PAGING_INFO.physical_address_bits]
+    cmp ecx, [rdx + CACHE_POLICY_INFO.physical_address_bits]
+    jne .init_alias
+    mov rdx, [rsp + RI_LOCAL_ACCESS_INFO]
+    mov ecx, [rax + PAGING_INFO.virtual_address_bits]
+    cmp ecx, [rdx + PAGE_ACCESS_INFO.virtual_address_bits]
+    jne .init_alias
+
+    ; Validate allocator ownership and physical extent arithmetic.
+    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    test rax, rax
+    jz .init_invalid
+    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .init_invalid
+    mov rcx, [rsp + RI_LOCAL_STACK_COUNT]
+    shl rcx, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rcx, rax
+    jc .init_invalid
+    mov [rsp + RI_LOCAL_STACK_PHYS_END], rcx
+    mov rdi, r14
+    mov rsi, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    mov rdx, [rsp + RI_LOCAL_STACK_PHYS_END]
+    mov ecx, PAGE_OWNER_AP_STACK
+    call page_access_owner_contains
+    test eax, eax
+    jnz .init_invalid
+
+    mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    test rax, rax
+    jz .init_invalid
+    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .init_invalid
+    mov rcx, [rsp + RI_LOCAL_LOCAL_COUNT]
+    shl rcx, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rcx, rax
+    jc .init_invalid
+    mov [rsp + RI_LOCAL_LOCAL_PHYS_END], rcx
+    mov rdi, r14
+    mov rsi, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    mov rdx, [rsp + RI_LOCAL_LOCAL_PHYS_END]
+    mov ecx, PAGE_OWNER_AP_CPU_LOCAL
+    call page_access_owner_contains
+    test eax, eax
+    jnz .init_invalid
+
+    ; Validate and retain allocator ledger backing-array extents for disjointness
+    ; checks against the supplied aliases and all other mutable metadata.
+    mov eax, [r14 + PAGE_ALLOCATOR_INFO.free_range_count]
+    cmp eax, [r14 + PAGE_ALLOCATOR_INFO.free_range_capacity]
+    ja .init_invalid
+    mov ecx, [r14 + PAGE_ALLOCATOR_INFO.free_range_capacity]
+    test ecx, ecx
+    jz .init_invalid
+    cmp ecx, PAGE_ALLOCATOR_MAX_FREE_RANGES
+    ja .init_invalid
+    mov rdx, [r14 + PAGE_ALLOCATOR_INFO.free_ranges_pointer]
+    test rdx, rdx
+    jz .init_invalid
+    test rdx, 7
+    jnz .init_invalid
+    mov [rsp + RI_LOCAL_FRAME_FREE_RANGES], rdx
+    mov eax, ecx
+    imul rax, PAGE_FREE_RANGE_size
+    mov [rsp + RI_LOCAL_FRAME_FREE_BYTES], rax
+    add rax, rdx
+    jc .init_invalid
+    mov eax, [r14 + PAGE_ALLOCATOR_INFO.owner_count]
+    cmp eax, [r14 + PAGE_ALLOCATOR_INFO.owner_capacity]
+    ja .init_invalid
+    mov ecx, [r14 + PAGE_ALLOCATOR_INFO.owner_capacity]
+    test ecx, ecx
+    jz .init_invalid
+    cmp ecx, PAGE_ALLOCATOR_MAX_OWNERS
+    ja .init_invalid
+    mov rdx, [r14 + PAGE_ALLOCATOR_INFO.owners_pointer]
+    test rdx, rdx
+    jz .init_invalid
+    test rdx, 7
+    jnz .init_invalid
+    mov [rsp + RI_LOCAL_FRAME_OWNERS], rdx
+    mov eax, ecx
+    imul rax, PAGE_OWNER_RANGE_size
+    mov [rsp + RI_LOCAL_FRAME_OWNER_BYTES], rax
+    add rax, rdx
+    jc .init_invalid
+
+    mov rdi, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    mov rsi, [rsp + RI_LOCAL_STACK_BYTES]
+    mov rdx, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    mov rcx, [rsp + RI_LOCAL_LOCAL_COUNT]
+    shl rcx, PAGE_ALLOCATOR_PAGE_SHIFT
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz .init_invalid
+
+    ; Validate cache/access backing arrays before either helper dereferences them.
+    mov rax, [rsp + RI_LOCAL_CACHE_INFO]
+    mov ecx, [rax + CACHE_POLICY_INFO.variable_count]
+    cmp ecx, [rax + CACHE_POLICY_INFO.variable_capacity]
+    ja .init_invalid
+    mov ecx, [rax + CACHE_POLICY_INFO.variable_capacity]
+    cmp ecx, CACHE_POLICY_MAX_VARIABLE_MTRRS
+    ja .init_invalid
+    mov rdx, [rax + CACHE_POLICY_INFO.ranges_pointer]
+    test rdx, rdx
+    jz .init_invalid
+    test rdx, 7
+    jnz .init_invalid
+    mov [rsp + RI_LOCAL_CACHE_RANGES], rdx
+    mov eax, ecx
+    imul rax, CACHE_MTRR_RANGE_size
+    mov [rsp + RI_LOCAL_CACHE_BYTES], rax
+    add rax, rdx
+    jc .init_invalid
+    cmp qword [rsp + RI_LOCAL_CACHE_BYTES], 0
+    je .init_cache_array_empty
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_CACHE_INFO], CACHE_POLICY_INFO_size, [rsp + RI_LOCAL_CACHE_RANGES], [rsp + RI_LOCAL_CACHE_BYTES], .init_invalid
+.init_cache_array_empty:
+
+    mov rax, [rsp + RI_LOCAL_ACCESS_INFO]
+    cmp dword [rax + PAGE_ACCESS_INFO.flags], PAGE_ACCESS_FLAG_VALID
+    jne .init_invalid
+    cmp dword [rax + PAGE_ACCESS_INFO.reserved], 0
+    jne .init_invalid
+    mov ecx, [rax + PAGE_ACCESS_INFO.mapping_capacity]
+    test ecx, ecx
+    jz .init_capacity
+    cmp ecx, PAGE_ACCESS_MAX_MAPPINGS
+    ja .init_invalid
+    mov edx, [rax + PAGE_ACCESS_INFO.mapping_count]
+    cmp edx, ecx
+    ja .init_invalid
+    mov rdx, [rax + PAGE_ACCESS_INFO.mappings_pointer]
+    test rdx, rdx
+    jz .init_invalid
+    test rdx, 7
+    jnz .init_invalid
+    mov [rsp + RI_LOCAL_ACCESS_RANGES], rdx
+    mov eax, ecx
+    imul rax, PAGE_ACCESS_RANGE_size
+    mov [rsp + RI_LOCAL_ACCESS_BYTES], rax
+    add rax, rdx
+    jc .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACCESS_INFO], PAGE_ACCESS_INFO_size, [rsp + RI_LOCAL_ACCESS_RANGES], [rsp + RI_LOCAL_ACCESS_BYTES], .init_invalid
+
+    ; All three backing arrays are disjoint from control structures and one
+    ; another. This prevents page zeroing or registry insertion from corrupting
+    ; metadata used by this same transaction.
+    cmp qword [rsp + RI_LOCAL_CACHE_BYTES], 0
+    je .init_skip_cache_array_disjoint
+    RI_ARRAY_DISJOINT_MAIN RI_LOCAL_CACHE_RANGES, RI_LOCAL_CACHE_BYTES
+.init_skip_cache_array_disjoint:
+    RI_ARRAY_DISJOINT_MAIN RI_LOCAL_ACCESS_RANGES, RI_LOCAL_ACCESS_BYTES
+    cmp qword [rsp + RI_LOCAL_CACHE_BYTES], 0
+    je .init_skip_cache_array_pairwise
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACCESS_RANGES], [rsp + RI_LOCAL_ACCESS_BYTES], [rsp + RI_LOCAL_CACHE_RANGES], [rsp + RI_LOCAL_CACHE_BYTES], .init_invalid
+.init_skip_cache_array_pairwise:
+
+    ; Resolve planner aliases, then prove every 4-KiB translation in the live
+    ; active root. Planner membership alone is never accepted as a mapping.
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_FRAME_FREE_RANGES], [rsp + RI_LOCAL_FRAME_FREE_BYTES], [rsp + RI_LOCAL_FRAME_OWNERS], [rsp + RI_LOCAL_FRAME_OWNER_BYTES], .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_FRAME_FREE_RANGES], [rsp + RI_LOCAL_FRAME_FREE_BYTES], [rsp + RI_LOCAL_SPACE_MAPPINGS], [rsp + RI_LOCAL_SPACE_MAP_BYTES], .init_invalid
+    RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_FRAME_OWNERS], [rsp + RI_LOCAL_FRAME_OWNER_BYTES], [rsp + RI_LOCAL_SPACE_MAPPINGS], [rsp + RI_LOCAL_SPACE_MAP_BYTES], .init_invalid
+
+    ; Caller-supplied aliases are checked against every protected range above.
+    mov rdi, [rsp + RI_LOCAL_STACK_ALIAS]
+    mov rsi, [rsp + RI_LOCAL_STACK_COUNT]
+    shl rsi, PAGE_ALLOCATOR_PAGE_SHIFT
+    mov rdx, [rsp + RI_LOCAL_LOCAL_ALIAS]
+    mov rcx, [rsp + RI_LOCAL_LOCAL_COUNT]
+    shl rcx, PAGE_ALLOCATOR_PAGE_SHIFT
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz .init_alias
+
+    RI_ALIAS_DISJOINT_MAIN RI_LOCAL_STACK_ALIAS, RI_LOCAL_STACK_BYTES
+
+    RI_ALIAS_DISJOINT_MAIN RI_LOCAL_LOCAL_ALIAS, RI_LOCAL_LOCAL_EXTENT_BYTES
+
+    ; Prove every page through the currently active root before publishing any
+    ; zeroing permission or changing resource contents. Both extents complete
+    ; this independent walk/cache-policy pass before either registration.
+    RI_VERIFY_EXTENT RI_LOCAL_STACK_COUNT, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base], [rsp + RI_LOCAL_STACK_ALIAS]
+    RI_VERIFY_EXTENT RI_LOCAL_LOCAL_COUNT, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base], [rsp + RI_LOCAL_LOCAL_ALIAS]
+
+    ; Compute how many registry rows are missing. An old allocator epoch is
+    ; treated as empty because register_verified invalidates it atomically.
+    mov rax, [rsp + RI_LOCAL_ACCESS_INFO]
+    mov rcx, [r14 + PAGE_ALLOCATOR_INFO.generation]
+    cmp rcx, [rax + PAGE_ACCESS_INFO.allocator_generation]
+    jne .init_registry_stale
+    mov eax, [rax + PAGE_ACCESS_INFO.mapping_count]
+    mov [rsp + RI_LOCAL_REGISTRY_COUNT], eax
+    mov dword [rsp + RI_LOCAL_STACK_EXISTING], 0
+    mov dword [rsp + RI_LOCAL_LOCAL_EXISTING], 0
+    mov qword [rsp + RI_LOCAL_INDEX], 0
+.init_registry_loop:
+    mov rax, [rsp + RI_LOCAL_INDEX]
+    cmp rax, [rsp + RI_LOCAL_REGISTRY_COUNT]
+    jae .init_registry_current_done
+    shl rax, 5
+    add rax, [rsp + RI_LOCAL_ACCESS_RANGES]
+    ; Validate the existing row's range arithmetic before comparing it with
+    ; the two candidate ranges. Any malformed extent fails before insertion.
+    mov r8, [rax + PAGE_ACCESS_RANGE.page_count]
+    test r8, r8
+    jz .init_invalid
+    mov rdx, r8
+    shr rdx, 52
+    test rdx, rdx
+    jnz .init_invalid
+    mov r9, [rax + PAGE_ACCESS_RANGE.virtual_base]
+    mov r11, [rax + PAGE_ACCESS_RANGE.physical_base]
+    test r9, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .init_invalid
+    test r11, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .init_invalid
+    mov rdx, r8
+    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
+    mov r10, r9
+    add r10, rdx
+    jc .init_invalid
+    mov rcx, r11
+    add rcx, rdx
+    jc .init_invalid
+    cmp dword [rax + PAGE_ACCESS_RANGE.owner_id], 0
+    je .init_invalid
+    cmp dword [rax + PAGE_ACCESS_RANGE.flags], PAGE_ACCESS_RANGE_REQUIRED
+    jne .init_invalid
+    RI_REGISTRY_ROW_CHECK RI_LOCAL_STACK_COUNT, RI_LOCAL_STACK_ALIAS, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base], PAGE_OWNER_AP_STACK, RI_LOCAL_STACK_EXISTING
+    RI_REGISTRY_ROW_CHECK RI_LOCAL_LOCAL_COUNT, RI_LOCAL_LOCAL_ALIAS, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base], PAGE_OWNER_AP_CPU_LOCAL, RI_LOCAL_LOCAL_EXISTING
+    inc qword [rsp + RI_LOCAL_INDEX]
+    jmp .init_registry_loop
+.init_registry_current_done:
+    mov eax, 2
+    cmp dword [rsp + RI_LOCAL_STACK_EXISTING], 1
+    jne .init_missing_stack
+    dec eax
+.init_missing_stack:
+    cmp dword [rsp + RI_LOCAL_LOCAL_EXISTING], 1
+    jne .init_missing_done
+    dec eax
+.init_missing_done:
+    mov [rsp + RI_LOCAL_MISSING_ROWS], eax
+    mov rax, [rsp + RI_LOCAL_ACCESS_INFO]
+    mov ecx, [rax + PAGE_ACCESS_INFO.mapping_capacity]
+    mov edx, [rax + PAGE_ACCESS_INFO.mapping_count]
+    add edx, [rsp + RI_LOCAL_MISSING_ROWS]
+    jc .init_capacity
+    cmp edx, ecx
+    ja .init_capacity
+    jmp .init_register
+.init_registry_stale:
+    mov dword [rsp + RI_LOCAL_STACK_EXISTING], 0
+    mov dword [rsp + RI_LOCAL_LOCAL_EXISTING], 0
+    mov dword [rsp + RI_LOCAL_MISSING_ROWS], 2
+    mov rax, [rsp + RI_LOCAL_ACCESS_INFO]
+    cmp dword [rax + PAGE_ACCESS_INFO.mapping_capacity], 2
+    jb .init_capacity
+
+.init_register:
+    ; Registration is exact-idempotent. Both rows are published only after
+    ; complete page-table and WB verification of both resource extents.
+    mov rdi, [rsp + RI_LOCAL_ACCESS_INFO]
+    mov rsi, r14
+    mov rdx, [rsp + RI_LOCAL_STACK_ALIAS]
+    mov rcx, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    mov r8, [rsp + RI_LOCAL_STACK_COUNT]
+    mov r9d, PAGE_OWNER_AP_STACK
+    call page_access_register_verified
+    test eax, eax
+    jz .init_register_error
+    mov rdi, [rsp + RI_LOCAL_ACCESS_INFO]
+    mov rsi, r14
+    mov rdx, [rsp + RI_LOCAL_LOCAL_ALIAS]
+    mov rcx, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    mov r8, [rsp + RI_LOCAL_LOCAL_COUNT]
+    mov r9d, PAGE_OWNER_AP_CPU_LOCAL
+    call page_access_register_verified
+    test eax, eax
+    jz .init_register_error
+
+    ; The two prevalidated ranges are now in the zeroing registry. The global
+    ; page-table/allocator lock and IF=0 prevent ownership or translation drift.
+    mov rdi, [rsp + RI_LOCAL_ACCESS_INFO]
+    mov rsi, r14
+    mov rdx, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    mov rcx, [rsp + RI_LOCAL_STACK_COUNT]
+    mov r8d, PAGE_OWNER_AP_STACK
+    call page_access_zero_owned
+    test eax, eax
+    jz .init_zero_error
+    mov rdi, [rsp + RI_LOCAL_ACCESS_INFO]
+    mov rsi, r14
+    mov rdx, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    mov rcx, [rsp + RI_LOCAL_LOCAL_COUNT]
+    mov r8d, PAGE_OWNER_AP_CPU_LOCAL
+    call page_access_zero_owned
+    test eax, eax
+    jz .init_zero_error
+
+    mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_OK
+    jmp .init_return
+.init_register_error:
+    mov rax, [rsp + RI_LOCAL_ACCESS_INFO]
+    cmp dword [rax + PAGE_ACCESS_INFO.last_error], PAGE_ACCESS_ERROR_CAPACITY
+    je .init_capacity
+    mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_ZERO
+    jmp .init_return
+.init_alias:
+    mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_ALIAS
+    jmp .init_return
+.init_zero_error:
+    mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_ZERO
+    jmp .init_return
+.init_capacity:
+    mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_CAPACITY
+    jmp .init_return
+.init_lock:
+    mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_LOCK
+    jmp .init_return
+.init_generation:
+    mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_GENERATION
+    jmp .init_return
+.init_state:
+    mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_STATE
+    jmp .init_return
+.init_invalid:
+    mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_INVALID
+.init_return:
+    add rsp, RI_LOCAL_FRAME_SIZE
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.init_invalid_nostack:
     mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_INVALID
     ret

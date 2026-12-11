@@ -167,6 +167,8 @@ endstruc
 %define AP_TRAMPOLINE_RESOURCE_STATUS_MAP_CONFLICT 10
 %define AP_TRAMPOLINE_RESOURCE_STATUS_MAP_UNCERTAIN 11
 %define AP_TRAMPOLINE_RESOURCE_STATUS_LEDGER      12
+%define AP_TRAMPOLINE_RESOURCE_STATUS_ALIAS       13
+%define AP_TRAMPOLINE_RESOURCE_STATUS_ZERO        14
 
 struc AP_TRAMPOLINE_RESOURCE_RECORD
     .state:                         resd 1
@@ -269,6 +271,38 @@ endstruc
 %if AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT_size != 40
     %error "AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT must remain exactly 40 bytes"
 %endif
+
+; BSP-side one-shot resource initialization context. stack_alias and
+; cpu_local_alias are caller-supplied addresses already expected to be mapped
+; in the active BSP root; they are only candidates until every page has been
+; independently walked and checked for exact physical identity, writable
+; supervisor NX permissions, PAT index zero, and effective WB. Prospective
+; direct-map plan addresses are not dereferenceable and must never be supplied.
+; active_paging_info is caller-owned scratch overwritten by
+; paging_capture_context. The caller supplies the complete active BSP stack
+; bounds; the current frame and helper frames must lie within it, and neither
+; the stack nor its metadata may overlap a candidate alias. The registry must
+; match the 48-/57-bit mode and allocator generation.
+%define AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_VALID (1 << 0)
+struc AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT
+    .active_paging_info:    resq 1
+    .cpu_info:              resq 1
+    .table_resolver:        resq 1
+    .resolver_cookie:       resq 1
+    .cache_policy_info:     resq 1
+    .page_access_info:      resq 1
+    .stack_alias:           resq 1 ; existing alias in the currently active BSP root
+    .cpu_local_alias:       resq 1 ; existing alias in the currently active BSP root
+    .flags:                 resd 1
+    .reserved:              resd 1
+    .bsp_stack_base:        resq 1 ; complete writable stack interval used by the caller
+    .bsp_stack_bytes:       resq 1
+endstruc
+
+%if AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size != 88
+    %error "AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT must remain exactly 88 bytes"
+%endif
+
 
 ; AP-local cache qualification runs on the AP itself after the target root is
 ; active and before CPU admission. Scratch records are caller-owned, writable,

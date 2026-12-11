@@ -39,14 +39,14 @@ address_space_build_inactive:
     jne .bad_context
     mov r12, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.direct_map_context]
     test r12, r12
-    jz .seal_context
+    jz .bad_context
     test r12, 7
-    jnz .seal_context
+    jnz .bad_context
     mov r13, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.boot_map_context]
     test r13, r13
-    jz .seal_context
+    jz .bad_context
     test r13, 7
-    jnz .seal_context
+    jnz .bad_context
     mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
     test rax, rax
     jz .bad_context

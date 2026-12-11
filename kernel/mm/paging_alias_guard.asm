@@ -82,6 +82,9 @@ paging_alias_guard_callback:
     cmp rdi, 3
     je .begin_validate_roots
     jmp .callback_fail
+.callback_fail:
+    xor eax, eax
+    ret
 .begin_range:
     mov r11d, 0
     jmp .begin_common
@@ -1019,10 +1022,6 @@ paging_alias_scan_table:
     pop r13
     pop r12
     pop rbx
-    ret
-
-.callback_fail:
-    xor eax, eax
     ret
 
 SECTION .bss

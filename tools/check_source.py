@@ -549,7 +549,7 @@ for token in (
     if token not in PAGE_ACCESS:
         raise AssertionError(f"Verified page-access layer is missing: {token}")
 for token in (
-    "%if PAGE_ACCESS_RANGE_size != 32", "%if PAGE_ACCESS_INFO_size != 32",
+    "%if PAGE_ACCESS_RANGE_size != 32", "%if PAGE_ACCESS_INFO_size != 40",
     "%define PAGE_ACCESS_MAX_MAPPINGS       256",
     "PAGE_ACCESS_RANGE_PRESENT", "PAGE_ACCESS_RANGE_WRITABLE",
     "PAGE_ACCESS_RANGE_NORMAL_RAM", "PAGE_ACCESS_RANGE_WRITE_BACK",
@@ -577,7 +577,7 @@ for forbidden in (r"\bmov\s+cr[0-4]", r"\binvlpg\b", r"\bwrmsr\b"):
         raise AssertionError(f"Page-access registry unexpectedly changes paging state: {forbidden}")
 access_structs = {
     "PAGE_ACCESS_RANGE": (32, {"virtual_base": 0, "physical_base": 8, "page_count": 16, "owner_id": 24, "flags": 28}),
-    "PAGE_ACCESS_INFO": (32, {"flags": 0, "last_error": 4, "mapping_count": 8, "mapping_capacity": 12, "mappings_pointer": 16, "allocator_generation": 24}),
+    "PAGE_ACCESS_INFO": (40, {"flags": 0, "last_error": 4, "mapping_count": 8, "mapping_capacity": 12, "mappings_pointer": 16, "allocator_generation": 24, "virtual_address_bits": 32, "reserved": 36}),
 }
 for struct_name, (expected_size, expected_fields) in access_structs.items():
     match = re.search(rf"struc {struct_name}\n(.*?)endstruc", PAGE_ACCESS_INFO, re.S)

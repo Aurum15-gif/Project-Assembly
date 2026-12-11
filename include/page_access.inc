@@ -1,7 +1,7 @@
 ; Project Assembly verified physical-to-virtual access registry.
-; A mapping is trusted only when a future paging backend has checked every PTE
-; and calls page_access_register_verified. Allocator mutations invalidate all
-; registrations through PAGE_ALLOCATOR_INFO.generation.
+; A mapping is trusted only after the AP resource initializer has checked every
+; active-root PTE and cache attribute before calling page_access_register_verified.
+; Allocator mutations invalidate registrations through PAGE_ALLOCATOR_INFO.generation.
 ;
 ; Exported read-only predicate page_access_owner_contains:
 ;   RDI = PAGE_ALLOCATOR_INFO *, RSI = physical start, RDX = physical end
@@ -52,8 +52,10 @@ struc PAGE_ACCESS_INFO
     .mapping_capacity:      resd 1
     .mappings_pointer:      resq 1
     .allocator_generation:  resq 1
+    .virtual_address_bits:  resd 1 ; 48 or 57; fixed at initialization
+    .reserved:              resd 1
 endstruc
 
-%if PAGE_ACCESS_INFO_size != 32
-    %error "PAGE_ACCESS_INFO must remain exactly 32 bytes"
+%if PAGE_ACCESS_INFO_size != 40
+    %error "PAGE_ACCESS_INFO must remain exactly 40 bytes"
 %endif

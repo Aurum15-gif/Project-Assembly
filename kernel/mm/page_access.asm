@@ -1,15 +1,15 @@
 ; Project Assembly - verified virtual access to allocator-owned RAM.
 ;
-; This module deliberately does not manipulate page tables. A future paging
-; backend must first walk the active tables and verify that every page in a
-; mapping is present, writable, normal RAM, and write-back cacheable. Only that
-; backend may call page_access_register_verified. Registration is tied to the
-; allocator generation; any successful claim or release invalidates all
-; previously registered windows.
+; This module deliberately does not manipulate page tables. The AP resource
+; initializer first walks the active root and verifies every page is present,
+; writable, supervisor-only, NX, and effectively WB before it calls
+; page_access_register_verified. Registration is tied to the allocator
+; generation; any successful claim or release invalidates prior windows.
 ;
 ; System V AMD64 ABI:
 ;   page_access_init(RDI=PAGE_ACCESS_INFO *, RSI=PAGE_ACCESS_RANGE storage,
-;                    EDX=capacity, RCX=initialized PAGE_ALLOCATOR_INFO *)
+;                    EDX=capacity, RCX=initialized PAGE_ALLOCATOR_INFO *,
+;                    R8D=virtual address width (48 or 57; zero selects 48)
 ;   page_access_register_verified(
 ;                    RDI=PAGE_ACCESS_INFO *, RSI=PAGE_ALLOCATOR_INFO *,
 ;                    RDX=verified virtual base, RCX=physical base,
@@ -20,8 +20,9 @@
 ; A zero request succeeds only when one currently registered, writable WB RAM
 ; mapping covers the complete physical request and the complete request is
 ; still owned by the supplied owner. It then writes through the registered
-; virtual address. No current startup path registers a mapping, so page zeroing
-; remains unavailable until the paging backend is implemented and verified.
+; virtual address. The opt-in AP resource initializer registers and zeros only
+; after its active-root PTE and cache-policy verification; startup does not
+; invoke that initializer.
 
 BITS 64
 DEFAULT REL
@@ -36,15 +37,22 @@ GLOBAL page_access_owner_contains
 
 SECTION .text
 
-; Internal helper: RDI = candidate virtual address, EAX = 1 if canonical
-; under the conservative four-level (48-bit) x86-64 canonical-address rule.
+; Internal helper: RDI = candidate virtual address, ESI = canonical width
+; (48 or 57), EAX = 1 only when sign extension is valid for that width.
 page_access_is_canonical:
     push rcx
+    cmp esi, 48
+    je .width_valid
+    cmp esi, 57
+    jne .not_canonical
+.width_valid:
+    mov ecx, 64
+    sub ecx, esi
     mov rax, rdi
-    mov rcx, rax
-    shl rcx, 16
-    sar rcx, 16
-    cmp rcx, rax
+    mov rdx, rax
+    shl rdx, cl
+    sar rdx, cl
+    cmp rdx, rax
     jne .not_canonical
     mov eax, 1
     pop rcx
@@ -263,11 +271,22 @@ page_access_init:
     push rbx
     push rbp
     push r12
+    push r13
     sub rsp, 8
     cld
     mov rbx, rdi
     mov rbp, rsi
     mov r12d, edx
+    mov r13d, r8d
+    test r13d, r13d
+    jnz .init_width_given
+    mov r13d, 48
+.init_width_given:
+    cmp r13d, 48
+    je .init_width_valid
+    cmp r13d, 57
+    jne .init_fail
+.init_width_valid:
 
     test rbx, rbx
     jz .init_no_info
@@ -318,6 +337,8 @@ page_access_init:
     mov [rbx + PAGE_ACCESS_INFO.mapping_capacity], r12d
     mov rax, [rsp]
     mov [rbx + PAGE_ACCESS_INFO.allocator_generation], rax
+    mov [rbx + PAGE_ACCESS_INFO.virtual_address_bits], r13d
+    mov dword [rbx + PAGE_ACCESS_INFO.reserved], 0
     mov dword [rbx + PAGE_ACCESS_INFO.last_error], PAGE_ACCESS_ERROR_NONE
     mov dword [rbx + PAGE_ACCESS_INFO.flags], PAGE_ACCESS_FLAG_VALID
     mov eax, 1
@@ -333,6 +354,7 @@ page_access_init:
     xor eax, eax
 .init_return:
     add rsp, 8
+    pop r13
     pop r12
     pop rbp
     pop rbx
@@ -347,7 +369,7 @@ page_access_register_verified:
     push r13
     push r14
     push r15
-    sub rsp, 56
+    sub rsp, 88
     cld
     mov rbx, rdi                    ; access info
     mov rbp, rsi                    ; allocator info
@@ -365,6 +387,14 @@ page_access_register_verified:
     jc .reg_no_info
     cmp dword [rbx + PAGE_ACCESS_INFO.flags], PAGE_ACCESS_FLAG_VALID
     jne .reg_fail_input
+    mov eax, [rbx + PAGE_ACCESS_INFO.virtual_address_bits]
+    cmp eax, 48
+    je .reg_width_valid
+    cmp eax, 57
+    jne .reg_fail_ledger
+.reg_width_valid:
+    cmp dword [rbx + PAGE_ACCESS_INFO.reserved], 0
+    jne .reg_fail_ledger
     test rbp, rbp
     jz .reg_fail_input
     test rbp, 7
@@ -397,20 +427,24 @@ page_access_register_verified:
     jc .reg_fail_overflow
     mov [rsp + 8], rax             ; physical end
     mov rdi, r12
+    mov esi, [rbx + PAGE_ACCESS_INFO.virtual_address_bits]
     call page_access_is_canonical
     test eax, eax
     jz .reg_fail_input
     mov rdi, [rsp]
     dec rdi
+    mov esi, [rbx + PAGE_ACCESS_INFO.virtual_address_bits]
     call page_access_is_canonical
     test eax, eax
     jz .reg_fail_input
+    mov ecx, [rbx + PAGE_ACCESS_INFO.virtual_address_bits]
+    dec ecx
     mov rax, r12
-    shr rax, 47
+    shr rax, cl
     and eax, 1
     mov rdx, [rsp]
     dec rdx
-    shr rdx, 47
+    shr rdx, cl
     and edx, 1
     cmp eax, edx
     jne .reg_fail_input
@@ -453,15 +487,13 @@ page_access_register_verified:
     mov [rbx + PAGE_ACCESS_INFO.allocator_generation], rax
 .reg_generation_current:
     mov eax, [rsp + 16]
-    cmp eax, [rsp + 24]
-    jae .reg_fail_capacity
-
-    mov eax, [rsp + 16]
     mov [rsp + 32], rax             ; insertion index defaults to count
     mov qword [rsp + 40], 0         ; previous virtual end
     mov qword [rsp + 48], 0         ; insertion index found flag
+    mov dword [rsp + 68], 0         ; exact existing row found
     xor ecx, ecx                    ; mapping index
 .reg_validate_loop:
+    mov [rsp + 56], ecx
     cmp ecx, [rsp + 16]
     jae .reg_insert
     mov eax, ecx
@@ -489,25 +521,45 @@ page_access_register_verified:
     shl rax, PAGE_ACCESS_PAGE_SHIFT
     add rax, r9
     jc .reg_fail_ledger
+    mov [rsp + 64], rax             ; existing physical end
     cmp dword [rdi + PAGE_ACCESS_RANGE.owner_id], 0
     je .reg_fail_ledger
     cmp dword [rdi + PAGE_ACCESS_RANGE.flags], PAGE_ACCESS_RANGE_REQUIRED
     jne .reg_fail_ledger
     mov rdi, r8
+    mov esi, [rbx + PAGE_ACCESS_INFO.virtual_address_bits]
     call page_access_is_canonical
     test eax, eax
     jz .reg_fail_ledger
+    mov rax, r10
+    shl rax, PAGE_ACCESS_PAGE_SHIFT
+    add rax, r8
+    jc .reg_fail_ledger
+    mov rdx, rax
     mov rdi, rdx
     dec rdi
+    mov esi, [rbx + PAGE_ACCESS_INFO.virtual_address_bits]
     call page_access_is_canonical
     test eax, eax
     jz .reg_fail_ledger
+    mov rax, r10
+    shl rax, PAGE_ACCESS_PAGE_SHIFT
+    add rax, r8
+    jc .reg_fail_ledger
+    mov rdx, rax
+    mov rax, r10
+    shl rax, PAGE_ACCESS_PAGE_SHIFT
+    add rax, r8
+    jc .reg_fail_ledger
+    mov rdx, rax
+    mov ecx, [rbx + PAGE_ACCESS_INFO.virtual_address_bits]
+    dec ecx
     mov rax, r8
-    shr rax, 47
+    shr rax, cl
     and eax, 1
     mov rdi, rdx
     dec rdi
-    shr rdi, 47
+    shr rdi, cl
     and edi, 1
     cmp eax, edi
     jne .reg_fail_ledger
@@ -515,24 +567,63 @@ page_access_register_verified:
     jb .reg_fail_ledger             ; sorted and disjoint virtual intervals
     mov [rsp + 40], rdx
 
-    ; Any virtual overlap is ambiguous and must be rejected.
+    ; A registry permits exactly one virtual alias for any physical page.
+    ; An identical row is idempotent; any partial or second physical alias is
+    ; rejected before the registry can become ambiguous for zero_owned.
+    mov ecx, [rsp + 56]
+    mov dword [rsp + 72], 0         ; current row is not yet an exact match
+    cmp r8, r12
+    jne .reg_check_physical_overlap
+    cmp r9, r13
+    jne .reg_check_physical_overlap
+    cmp r10, r14
+    jne .reg_fail_input
+    ; Idempotence is valid only for one exact row. A duplicated row means
+    ; the registry invariant is already corrupt and must not be normalized.
+    cmp dword [rsp + 68], 0
+    jne .reg_fail_ledger
+    mov eax, [rsp + 56]
+    shl rax, 5
+    add rax, r11
+    cmp dword [rax + PAGE_ACCESS_RANGE.owner_id], r15d
+    jne .reg_fail_owner_mismatch
+    mov dword [rsp + 72], 1
+    mov dword [rsp + 68], 1
+.reg_check_physical_overlap:
+    mov rax, r9
+    cmp rax, [rsp + 8]
+    jae .reg_no_physical_overlap
+    cmp r13, [rsp + 64]
+    jae .reg_no_physical_overlap
+    cmp dword [rsp + 72], 1
+    jne .reg_fail_input
+.reg_no_physical_overlap:
+    ; Any virtual overlap is likewise ambiguous unless this exact row matches.
     cmp r12, rdx
     jae .reg_no_virtual_overlap
     cmp r8, [rsp]
     jae .reg_no_virtual_overlap
-    jmp .reg_fail_input
+    cmp dword [rsp + 72], 1
+    jne .reg_fail_input
 .reg_no_virtual_overlap:
     cmp qword [rsp + 48], 0
     jne .reg_next_existing
     cmp r8, r12
     jb .reg_next_existing
+    mov ecx, [rsp + 56]
     mov [rsp + 32], rcx
     mov qword [rsp + 48], 1
 .reg_next_existing:
+    mov ecx, [rsp + 56]
     inc ecx
     jmp .reg_validate_loop
 
 .reg_insert:
+    cmp dword [rsp + 68], 1
+    je .reg_existing_success
+    mov eax, [rsp + 16]
+    cmp eax, [rsp + 24]
+    jae .reg_fail_capacity
     ; The insertion index is the first virtual row above the new mapping; when
     ; none exists it remains the old count. Shift the tail backward if needed.
     mov eax, [rsp + 16]
@@ -567,6 +658,10 @@ page_access_register_verified:
     mov dword [rbx + PAGE_ACCESS_INFO.last_error], PAGE_ACCESS_ERROR_NONE
     mov eax, 1
     jmp .reg_return
+.reg_existing_success:
+    mov dword [rbx + PAGE_ACCESS_INFO.last_error], PAGE_ACCESS_ERROR_NONE
+    mov eax, 1
+    jmp .reg_return
 
 .reg_fail_owner_result:
     mov r8d, eax
@@ -576,6 +671,9 @@ page_access_register_verified:
     jmp .reg_fail_set
 .reg_fail_overflow:
     mov r8d, PAGE_ACCESS_ERROR_OVERFLOW
+    jmp .reg_fail_set
+.reg_fail_owner_mismatch:
+    mov r8d, PAGE_ACCESS_ERROR_OWNER_MISMATCH
     jmp .reg_fail_set
 .reg_fail_ledger:
     mov r8d, PAGE_ACCESS_ERROR_LEDGER
@@ -589,7 +687,7 @@ page_access_register_verified:
 .reg_no_info:
     xor eax, eax
 .reg_return:
-    add rsp, 56
+    add rsp, 88
     pop r15
     pop r14
     pop r13
@@ -623,6 +721,14 @@ page_access_zero_owned:
     jc .zero_no_info
     cmp dword [rbx + PAGE_ACCESS_INFO.flags], PAGE_ACCESS_FLAG_VALID
     jne .zero_fail_input
+    mov eax, [rbx + PAGE_ACCESS_INFO.virtual_address_bits]
+    cmp eax, 48
+    je .zero_width_valid
+    cmp eax, 57
+    jne .zero_fail_ledger
+.zero_width_valid:
+    cmp dword [rbx + PAGE_ACCESS_INFO.reserved], 0
+    jne .zero_fail_ledger
     test rbp, rbp
     jz .zero_fail_input
     test rbp, 7
@@ -684,8 +790,10 @@ page_access_zero_owned:
 
     mov qword [rsp + 24], 0         ; matched virtual address
     mov qword [rsp + 32], 0         ; previous virtual end
+    mov dword [rsp + 48], 0         ; mapping index (survives canonical helper)
     xor ecx, ecx
 .zero_scan:
+    mov ecx, [rsp + 48]
     cmp ecx, [rsp + 16]
     jae .zero_scan_done
     mov eax, ecx
@@ -724,30 +832,53 @@ page_access_zero_owned:
     jb .zero_fail_ledger
     mov [rsp + 32], rdx
     mov rdi, r8
+    mov esi, [rbx + PAGE_ACCESS_INFO.virtual_address_bits]
     call page_access_is_canonical
     test eax, eax
     jz .zero_fail_ledger
+    mov rax, r10
+    shl rax, PAGE_ACCESS_PAGE_SHIFT
+    add rax, r8
+    jc .zero_fail_ledger
+    mov rdx, rax
     mov rdi, rdx
     dec rdi
+    mov esi, [rbx + PAGE_ACCESS_INFO.virtual_address_bits]
     call page_access_is_canonical
     test eax, eax
     jz .zero_fail_ledger
+    ; page_access_is_canonical uses RDX as scratch; reconstruct the exclusive
+    ; end before checking that the interval stays within one canonical half.
+    mov rax, r10
+    shl rax, PAGE_ACCESS_PAGE_SHIFT
+    add rax, r8
+    jc .zero_fail_ledger
+    mov rdx, rax
+    mov ecx, [rbx + PAGE_ACCESS_INFO.virtual_address_bits]
+    dec ecx
     mov rax, r8
-    shr rax, 47
+    shr rax, cl
     and eax, 1
     mov rdi, rdx
     dec rdi
-    shr rdi, 47
+    shr rdi, cl
     and edi, 1
     cmp eax, edi
     jne .zero_fail_ledger
 
-    ; Is the complete requested physical interval within this mapping?
+    ; Any physical overlap with the requested extent must be a complete
+    ; containing row. A partial overlap indicates a second alias or malformed
+    ; registry interval and is rejected before a write can occur.
+    cmp r12, [rsp + 40]
+    jae .zero_next
+    mov rax, [rsp]
+    cmp r9, rax
+    jae .zero_next
     cmp r12, r9
-    jb .zero_next
-    mov rax, [rsp + 40]
-    cmp [rsp], rax
-    ja .zero_next
+    jb .zero_fail_ledger
+    mov rax, [rsp]
+    cmp rax, [rsp + 40]
+    ja .zero_fail_ledger
     ; A containing mapping must belong to the same owner ledger record.
     mov eax, [rsp + 44]
     cmp eax, r14d
@@ -760,7 +891,9 @@ page_access_zero_owned:
     jc .zero_fail_ledger
     mov [rsp + 24], rax
 .zero_next:
+    mov ecx, [rsp + 48]
     inc ecx
+    mov [rsp + 48], ecx
     jmp .zero_scan
 
 .zero_scan_done:
@@ -768,6 +901,7 @@ page_access_zero_owned:
     test rdi, rdi
     jz .zero_fail_not_mapped
     ; Validate the resolved target remains canonical and covers the full run.
+    mov esi, [rbx + PAGE_ACCESS_INFO.virtual_address_bits]
     call page_access_is_canonical
     test eax, eax
     jz .zero_fail_not_mapped
@@ -778,18 +912,21 @@ page_access_zero_owned:
     jc .zero_fail_not_mapped
     dec rax
     mov rdi, rax
+    mov esi, [rbx + PAGE_ACCESS_INFO.virtual_address_bits]
     call page_access_is_canonical
     test eax, eax
     jz .zero_fail_not_mapped
+    mov ecx, [rbx + PAGE_ACCESS_INFO.virtual_address_bits]
+    dec ecx
     mov rax, [rsp + 24]
-    shr rax, 47
+    shr rax, cl
     and eax, 1
     mov rdx, [rsp + 24]
-    mov rcx, r13
-    shl rcx, PAGE_ACCESS_PAGE_SHIFT
-    add rdx, rcx
+    mov r10, r13
+    shl r10, PAGE_ACCESS_PAGE_SHIFT
+    add rdx, r10
     dec rdx
-    shr rdx, 47
+    shr rdx, cl
     and edx, 1
     cmp eax, edx
     jne .zero_fail_not_mapped
