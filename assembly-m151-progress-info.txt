@@ -12,4 +12,13 @@
 - Updated `docs/CACHE_POLICY.md`, `docs/TRANSITION_STATE_CAPTURE.md`, `docs/ADDRESS_SPACE_TRANSITION_AUDIT.md`, and `docs/ADDRESS_SPACE_ACTIVATION.md`.
 - Scope caveat: raw MTRR state is rechecked at the start of each independent range walk, not locked across that range. The verifier does not perform an AP rendezvous or prevent later SMM/firmware/privileged MTRR changes. APs remain offline. This remains a BSP point-in-time software audit; NMI/MCE are not masked by IF=0.
 - No WRMSR, CR writes, TLB invalidations, descriptor writes, page-table writes, startup integration, activation-READY integration, or CR3 switch are added.
-- CI status: pending.
+- CI: GitHub Actions run 153 (run ID 48879216553) PASS for branch-head
+  commit f8440448b57b55ff24774f2698dfe30a7d2fd8a1. All 16 workflow steps
+  passed: source/ABI/build audits, startup regressions, transactional build
+  checks, firmware/ACPI/PCIe/AML tests, allocator/paging/address-space tests,
+  native NASM assembly/link, OVMF/QEMU startup, report/artifact collection,
+  and required-outcome enforcement.
+- Verification boundary: ordinary QEMU startup did not call the standalone
+  cache-policy freshness, transition-range, CPU-state, or descriptor audits.
+  CI validates their source contracts and native assembly/link, while the
+  QEMU run validates the unchanged normal boot path. No CR3 transition ran.
