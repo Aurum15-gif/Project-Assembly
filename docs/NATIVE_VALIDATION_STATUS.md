@@ -1,3 +1,31 @@
+## Milestone 91 — native prerequisite preflight regression
+
+- Revalidated the Milestone 90 source snapshot with all five bounded host
+  groups: `make check-audit`, `make check-boot`,
+  `make check-build-transaction`, `make check-firmware`, and `make check-memory`
+  all passed independently. The audit checked 39 NASM source/object pairs,
+  one standalone flat image, three linker invocations, 129 exported symbols,
+  107 call-entry stack frames, and 40 assembly files for local-label scope.
+- Added `tools/test_native_preflight.py` (2 tests) to `make check-boot`. The
+  test hides NASM in a temporary PATH, preserves a sentinel in an existing
+  `build/` directory, and verifies `make native-build` fails at the required
+  environment gate without creating `.build.lock`, a staging directory, or a
+  backup directory, and without altering the sentinel. It also verifies that
+  `check_environment.py --require-build` reports BLOCKED.
+- Added the new test to audit-time Python compilation and test-group coverage.
+  The source tree remains free of any claims that source/reference tests
+  constitute native assembly or runtime validation.
+- Native tools present: `lld-link`, `ld.lld`, and Python 3. Missing: NASM,
+  `qemu-system-x86_64`, `OVMF_CODE`, and `OVMF_VARS`. A package-index refresh
+  with `apt-get update` timed out against configured Debian mirrors. No
+  substitute assembler was used. `make native-build` exited during prerequisite
+  preflight before lock acquisition; a before/after top-level tree comparison
+  confirmed that no build outputs or staging state were changed.
+- No NASM assembly, native link, relocation inspection from a project build,
+  QEMU/OVMF boot, or physical-hardware validation was performed. AP startup,
+  INIT/SIPI delivery, CR3 activation, TLB invalidation, and multicore execution
+  remain disabled.
+
 ## Milestone 90 — concrete AP resource lifecycle dispatcher (source-contract validation)
 
 - Added `ap_trampoline_resources_lifecycle_dispatch` and its fixed 112-byte

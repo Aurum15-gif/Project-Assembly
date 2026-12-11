@@ -2,7 +2,14 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — concrete AP resource lifecycle dispatcher (Milestone 90)
+## Current milestone — native preflight and non-destructive build refusal (Milestone 91)
+
+- Added `tools/test_native_preflight.py` to the boot-validation group. It runs the native build in an isolated source copy with NASM hidden and a pre-existing build artifact, then proves the prerequisite gate exits before creating a build lock/staging area or changing the old output.
+- The test also verifies the environment report returns a blocked native-build status instead of implying that source audits assembled or linked the kernel. The audit group compiles the new test and test-group wiring verifies it runs exactly once.
+- Revalidated all five bounded host groups on the Milestone 90 source snapshot. The current environment has `lld-link`, `ld.lld`, and Python, but lacks NASM, QEMU, and OVMF. `apt-get update` timed out against the configured Debian mirrors, so the missing tools could not be installed. `make native-build` stopped at prerequisite preflight and left the existing build tree unchanged. No native assembly, link, firmware boot, or hardware validation is claimed.
+- The AP lifecycle implementation from Milestone 90 is unchanged. AP startup, INIT/SIPI delivery, CR3 activation, TLB invalidation, and multicore execution remain disabled.
+
+## Previous milestone — concrete AP resource lifecycle dispatcher (Milestone 90)
 
 - Added a fixed 112-byte `AP_TRAMPOLINE_RESOURCE_LIFECYCLE_ADAPTER` and exported `ap_trampoline_resources_lifecycle_dispatch` as the concrete implementation for the 128-byte lifecycle journal callback.
 - The dispatcher binds the callback cookie and function address to the exact adapter bundle; verifies root, request, resource, mapping, context, APIC topology, generation, storage-disjointness, and nested teardown/finalizer identities; and calls the existing allocation, map/recovery, bind, initialize, retire, unmap, teardown, and release APIs.
