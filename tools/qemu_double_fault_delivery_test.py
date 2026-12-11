@@ -48,6 +48,16 @@ class GdbRemote:
         self.connection = connection
         self.connection.settimeout(timeout)
 
+    def _recv_exact(self, count: int) -> bytes:
+        """Read exactly count bytes from the stream or fail on EOF."""
+        chunks = bytearray()
+        while len(chunks) < count:
+            part = self.connection.recv(count - len(chunks))
+            if not part:
+                raise RuntimeError("QEMU GDB stub closed during a fixed-width read")
+            chunks.extend(part)
+        return bytes(chunks)
+
     def _read_packet(self, first: bytes | None = None) -> str:
         marker = first
         while marker != b"$":
@@ -65,7 +75,7 @@ class GdbRemote:
             if part == b"#":
                 break
             payload.extend(part)
-        checksum_text = self.connection.recv(2)
+        checksum_text = self._recv_exact(2)
         if len(checksum_text) != 2:
             raise RuntimeError("QEMU GDB stub returned a truncated checksum")
         try:
@@ -300,6 +310,7 @@ def run_double_fault_delivery_test(
 
     process: subprocess.Popen[bytes] | None = None
     connection: socket.socket | None = None
+    stage = "preparing isolated QEMU run"
     try:
         with tempfile.TemporaryDirectory(prefix="project-assembly-double-fault-") as temporary:
             temp = Path(temporary)
@@ -334,12 +345,17 @@ def run_double_fault_delivery_test(
                 else:
                     return False, f"kernel did not reach READY within {timeout_seconds:g} seconds"
 
+                stage = "connecting to private QEMU GDB socket"
                 connection = _connect_gdb(gdb_path, process, min(10.0, timeout_seconds))
                 debugger = GdbRemote(connection, timeout=5.0)
+                stage = "negotiating GDB remote protocol"
                 debugger.request("qSupported:multiprocess+;qXfer:features:read+")
+                stage = "interrupting guest after READY"
                 debugger.interrupt()
 
+                stage = "reading guest RIP"
                 current_rip = debugger.read_register(GDB_REG_RIP)
+                stage = "reading paused guest instruction bytes"
                 observed = debugger.read_memory(current_rip, 128)
                 image_offset = find_unique_image_offset(image_bytes, observed)
                 kernel_base = current_rip - image_offset
@@ -349,8 +365,11 @@ def run_double_fault_delivery_test(
                 if trigger_address < kernel_base or trigger_address >= kernel_base + len(image_bytes):
                     return False, "relocated double-fault test trigger is outside KERNEL.BIN"
 
+                stage = "installing test-only non-canonical RSP"
                 debugger.write_register(GDB_REG_RSP, DOUBLE_FAULT_BAD_RSP)
+                stage = "redirecting guest RIP to the test-only trigger"
                 debugger.write_register(GDB_REG_RIP, trigger_address)
+                stage = "resuming guest to trigger the double fault"
                 debugger.continue_guest()
 
                 injection_deadline = min(deadline, time.monotonic() + 10.0)
@@ -369,7 +388,7 @@ def run_double_fault_delivery_test(
                     time.sleep(0.05)
                 return False, "GDB-triggered stack fault produced no vector-8 fatal-path serial markers"
     except (OSError, RuntimeError, ValueError) as exc:
-        return False, str(exc)
+        return False, f"{stage}: {exc}"
     finally:
         if connection is not None:
             connection.close()
