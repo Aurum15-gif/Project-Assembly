@@ -683,9 +683,51 @@ address_space_build_verify_descriptor_state:
     push r13
     push r14
     push r15
-    sub rsp, 72
+    sub rsp, 88
     mov rbx, rdi
     mov r12, rsi
+
+    ; The captured descriptor snapshot must still match live CPU state.
+    ; Require IF=0 and re-read GDTR/IDTR/TR and all segment selectors.
+    pushfq
+    pop rax
+    test rax, (1 << 9)
+    jnz .descriptor_invalid
+    sgdt [rsp + 64]
+    sidt [rsp + 74]
+    mov ax, [rsp + 64]
+    cmp ax, [r12 + BSP_TRANSITION_STATE.gdtr_limit]
+    jne .descriptor_invalid
+    mov rax, [rsp + 66]
+    cmp rax, [r12 + BSP_TRANSITION_STATE.gdtr_base]
+    jne .descriptor_invalid
+    mov ax, [rsp + 74]
+    cmp ax, [r12 + BSP_TRANSITION_STATE.idtr_limit]
+    jne .descriptor_invalid
+    mov rax, [rsp + 76]
+    cmp rax, [r12 + BSP_TRANSITION_STATE.idtr_base]
+    jne .descriptor_invalid
+    str ax
+    cmp ax, [r12 + BSP_TRANSITION_STATE.tr_selector]
+    jne .descriptor_invalid
+    mov ax, cs
+    cmp ax, [r12 + BSP_TRANSITION_STATE.cs_selector]
+    jne .descriptor_invalid
+    mov ax, ss
+    cmp ax, [r12 + BSP_TRANSITION_STATE.ss_selector]
+    jne .descriptor_invalid
+    mov ax, ds
+    cmp ax, [r12 + BSP_TRANSITION_STATE.ds_selector]
+    jne .descriptor_invalid
+    mov ax, es
+    cmp ax, [r12 + BSP_TRANSITION_STATE.es_selector]
+    jne .descriptor_invalid
+    mov ax, fs
+    cmp ax, [r12 + BSP_TRANSITION_STATE.fs_selector]
+    jne .descriptor_invalid
+    mov ax, gs
+    cmp ax, [r12 + BSP_TRANSITION_STATE.gs_selector]
+    jne .descriptor_invalid
 
     ; First prove the candidate contains the live continuation, active stack
     ; return slot, and complete descriptor-table storage extents.
@@ -940,7 +982,7 @@ address_space_build_verify_descriptor_state:
     mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
     ret
 .descriptor_return:
-    add rsp, 72
+    add rsp, 88
     pop r15
     pop r14
     pop r13
