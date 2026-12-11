@@ -37,6 +37,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_paging_root_inventory_ready",
             "serial_boot_map_planned",
             "serial_page_allocator_ready",
+            "serial_page_allocator_runtime_smoke_ready",
             "serial_page_access_ready",
             "serial_mcfg_discovery",
             "serial_pci_discovery",
