@@ -346,7 +346,7 @@ for token in (
 assert descriptor.count("VERIFY_TSS_STACK ") == 5
 assert "sub rsp, 88" in descriptor
 assert "add rsp, 88" in descriptor
-assert ".descriptor_early_input:\\n    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT\\n    ret" in descriptor
+assert ".descriptor_early_input:\n    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT\n    ret" in descriptor
 assert "cmp qword [r13 + BSP_TSS_IST4], 0" in descriptor
 assert "cmp qword [r13 + BSP_TSS_IST7], 0" in descriptor
 assert "cmp qword [r13 + BSP_TSS_RESERVED2], 0" in descriptor
