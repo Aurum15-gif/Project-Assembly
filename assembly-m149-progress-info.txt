@@ -15,4 +15,13 @@
 - The capture routine performs no CR writes, WRMSR, CR3 switching, TLB invalidations, or descriptor-register writes. Startup does not call the routine; the inherited UEFI root remains active.
 - Updated `tools/test_kernel_startup.py` to check the full field set, fixed offsets, four RDMSR operations and index-to-field pairing, publication order, and absence of state-changing instructions.
 - Updated `docs/TRANSITION_STATE_CAPTURE.md`, `docs/ADDRESS_SPACE_TRANSITION_AUDIT.md`, and `docs/ADDRESS_SPACE_ACTIVATION.md`.
-- CI status: pending for M149 capture, tests, and documentation.
+- CI: GitHub Actions run 141 (run ID 48874904903) PASS for commit
+  ea9af6a48c0453bea7b24e1744ac2875042ea57e. All 16 workflow steps passed:
+  source/ABI/build audits, boot regressions, transactional build tests,
+  firmware and memory/paging/address-space reference suites, native
+  assembly/link, OVMF/QEMU boot, validation report/artifact collection, and
+  required-outcome enforcement.
+- Scope caveat: QEMU validates the existing startup path only. Startup does
+  not call the capture API, and the QEMU test does not execute its RDMSR/control-
+  register reads. The capture API passed source-contract tests and native
+  assembly/link; no activation or CR3 switch was performed.
