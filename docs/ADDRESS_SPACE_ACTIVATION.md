@@ -55,7 +55,7 @@ QEMU/OVMF boot, and physical-hardware validation remain required.
 
 ## Runtime integration boundary
 
-Milestone 146 adds the standalone read-only BSP continuation-state capture API. Its 88-byte ABI and limits are documented in `docs/TRANSITION_STATE_CAPTURE.md`. It is not called by startup and does not perform candidate-root mapping verification or a CR3 switch.
+Milestone 146 introduced the standalone read-only BSP continuation-state capture API. Milestone 149 extends its ABI to 144 bytes, adding CR0/CR3/CR4, IA32_EFER, IA32_FS_BASE, IA32_GS_BASE, and IA32_KERNEL_GS_BASE captures. It remains read-only, is not called by startup, and performs no candidate-root activation. ABI details are in `docs/TRANSITION_STATE_CAPTURE.md`.
 
 
 Milestone 147 adds a standalone, read-only candidate-root verifier for the captured RIP, return-address slot, and full GDTR/IDTR storage extents. It checks identity translations, supervisor/W^X policy, 4-KiB leaves, WB/PAT0 state, and active-root separation. It does not parse descriptor entries or TSS contents, is not called by startup or the READY gate, and cannot authorize a switch.
