@@ -240,6 +240,8 @@ for token in (
 ):
     assert token in transition, token
 assert transition.count("call .transition_verify_range") == 4
+assert "mov rax, [r12 + BSP_TRANSITION_STATE.rsp]" in transition
+assert "sub rax, 8" not in transition
 assert transition.index("BSP_TRANSITION_STATE.rip") < transition.index("BSP_TRANSITION_STATE.rsp")
 assert transition.index("BSP_TRANSITION_STATE.gdtr_base") < transition.index("BSP_TRANSITION_STATE.idtr_base")
 assert "mov cr3" not in transition.lower()
