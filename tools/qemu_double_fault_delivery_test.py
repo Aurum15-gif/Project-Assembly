@@ -220,6 +220,14 @@ class GdbRemote:
         self.connection.sendall(encode_rsp_packet("c"))
 
 
+def parse_stopped_thread_id(stop_reply: str) -> str:
+    """Extract the selected thread id from a QEMU GDB stop reply."""
+    match = re.search(r"thread:([^;]+)", stop_reply)
+    if match is None:
+        raise ValueError(f"GDB stop reply omitted its thread id: {stop_reply!r}")
+    return match.group(1)
+
+
 def parse_map_symbol(map_text: str, symbol: str) -> int:
     """Return the unique VMA for an exact lld map symbol."""
     matches: list[int] = []
@@ -432,10 +440,10 @@ def run_double_fault_delivery_test(
                 stop_reply = debugger.request("?")
                 if not stop_reply.startswith(("T", "S")):
                     raise RuntimeError(f"QEMU GDB stub did not report a stopped CPU: {stop_reply!r}")
-                thread_match = re.search(r"(?:^|;)thread:([^;]+)", stop_reply)
-                if thread_match is None:
-                    raise RuntimeError(f"QEMU GDB stop reply omitted the selected CPU thread: {stop_reply!r}")
-                thread_id = thread_match.group(1)
+                try:
+                    thread_id = parse_stopped_thread_id(stop_reply)
+                except ValueError as exc:
+                    raise RuntimeError(str(exc)) from exc
                 stage = f"selecting BSP GDB thread {thread_id}"
                 if debugger.request(f"Hg{thread_id}") != "OK":
                     raise RuntimeError(f"QEMU GDB stub could not select BSP thread {thread_id!r}")
