@@ -14,6 +14,7 @@ import native_validation_report as report_module
 from qemu_boot_test import BOOT_PROGRESS_MARKERS, READY_MARKER, FATAL_MARKERS
 from qemu_fault_delivery_test import NMI_DELIVERY_MARKER
 from qemu_mce_delivery_test import MCE_DELIVERY_MARKER
+from qemu_double_fault_delivery_test import DOUBLE_FAULT_DELIVERY_MARKER
 
 
 class NativeValidationReportTests(unittest.TestCase):
@@ -36,8 +37,10 @@ class NativeValidationReportTests(unittest.TestCase):
         self.assertEqual(report["step_outcomes"]["qemu_boot"], "not_reported")
         self.assertEqual(report["step_outcomes"]["qemu_nmi_test"], "not_reported")
         self.assertEqual(report["step_outcomes"]["qemu_mce_test"], "not_reported")
+        self.assertEqual(report["step_outcomes"]["qemu_double_fault_test"], "not_reported")
         self.assertFalse(report["nmi_delivery_verified"])
         self.assertFalse(report["mce_delivery_verified"])
+        self.assertFalse(report["double_fault_delivery_verified"])
         self.assertFalse(report["native_build_verified"])
         self.assertFalse(report["virtual_boot_verified"])
 
@@ -152,6 +155,26 @@ class NativeValidationReportTests(unittest.TestCase):
         self.assertTrue(passed["mce_delivery_verified"])
         self.assertFalse(failed["mce_delivery_verified"])
         self.assertIn("vector 18", passed["mce_delivery_detail"])
+
+    def test_double_fault_delivery_report_requires_step_success_and_ordered_serial_markers(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            build = Path(temporary) / "build"
+            build.mkdir()
+            (build / "double-fault-test.serial.log").write_text(
+                "\\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER, DOUBLE_FAULT_DELIVERY_MARKER, FATAL_MARKERS[0])) + "\\n",
+                encoding="utf-8",
+            )
+            passed = report_module.collect_report(
+                build_dir=build, root=Path(temporary),
+                environ=self._empty_env(NATIVE_STEP_QEMU_DOUBLE_FAULT_TEST="success"),
+            )
+            failed = report_module.collect_report(
+                build_dir=build, root=Path(temporary),
+                environ=self._empty_env(NATIVE_STEP_QEMU_DOUBLE_FAULT_TEST="failure"),
+            )
+        self.assertTrue(passed["double_fault_delivery_verified"])
+        self.assertFalse(failed["double_fault_delivery_verified"])
+        self.assertIn("vector 8", passed["double_fault_delivery_detail"])
 
     def test_idle_marker_without_startup_milestones_is_not_verified(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
