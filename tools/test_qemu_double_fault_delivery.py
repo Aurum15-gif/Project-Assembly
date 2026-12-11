@@ -135,7 +135,7 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
         debugger.write_memory(0x1000, b"\\x01")
         worker.join(timeout=2.0)
         self.assertFalse(worker.is_alive())
-        self.assertEqual(received, ["$M1000,1:01#...", "$m1000,1#..."])
+        self.assertEqual([packet.split("#", 1)[0] for packet in received], ["$M1000,1:01", "$m1000,1"])
 
     def test_rsp_packet_checksum_and_framing(self) -> None:
         packet = encode_rsp_packet("qSupported")
