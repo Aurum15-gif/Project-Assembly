@@ -305,6 +305,10 @@ kernel_entry:
     ; Build a prospective high-half direct-map layout for WB-eligible,
     ; allocator-managed RAM. This records candidate VAs only: it does not
     ; install PTEs, register access windows, or authorize dereferencing them.
+    lea rdi, [rel serial_direct_map_plan_start]
+    call arch_serial_write
+    mov edi, [rel memory_usable_info_record + MEMORY_USABLE_INFO.output_count]
+    call arch_serial_write_hex64
     lea rdi, [rel paging_info_record]
     lea rsi, [rel memory_usable_info_record]
     lea rdx, [rel direct_map_info_record]
@@ -318,6 +322,8 @@ kernel_entry:
     ; UEFI WB capability attributes are only an eligibility hint. Capture the
     ; live PAT/MTRR state read-only and prove effective WB for every planned
     ; allocator interval before a future PTE installer is allowed to proceed.
+    lea rdi, [rel serial_direct_map_cache_verify_start]
+    call arch_serial_write
     lea rdi, [rel cpu_info_record]
     lea rsi, [rel paging_info_record]
     lea rdx, [rel cache_policy_info_record]
@@ -341,6 +347,8 @@ kernel_entry:
     ; Parse the firmware ACPI root pointer before any device-specific driver
     ; work. The saved UEFI memory map is passed so each RSDP/root/child table
     ; range is checked against ACPI Reclaim/NVS descriptors before dereference.
+    lea rdi, [rel serial_acpi_discovery_start]
+    call arch_serial_write
     mov rdi, [r12 + BI_ACPI_RSDP]
     lea rsi, [rel acpi_info_record]
     mov rdx, [r12 + BI_MEMORY_MAP]
@@ -393,6 +401,8 @@ kernel_entry:
     lea rax, [rel memory_map_info_record]
     mov [rel paging_root_set_init_context_record + PAGING_ROOT_SET_INIT_CONTEXT.owner_cookie], rax
     mov dword [rel paging_root_set_init_context_record + PAGING_ROOT_SET_INIT_CONTEXT.flags], PAGING_ROOT_SET_INIT_CONTEXT_VALID
+    lea rdi, [rel serial_paging_root_inventory_init_start]
+    call arch_serial_write
     lea rdi, [rel paging_root_set_init_context_record]
     call paging_root_set_init_active
     mov [rel paging_root_set_init_status], eax
@@ -524,6 +534,8 @@ kernel_entry:
 .direct_map_unavailable:
     lea rdi, [rel serial_direct_map_unavailable]
     call arch_serial_write
+    mov edi, [rel direct_map_info_record + DIRECT_MAP_INFO.last_error]
+    call arch_serial_write_hex64
 .direct_map_done:
     ; Initialize the bounded metadata allocator from the validated plan. This
     ; copies only numeric physical extents into kernel BSS and starts an empty
@@ -1011,6 +1023,14 @@ serial_memory_usable_unavailable:
     db 'Project Assembly: physical memory candidate plan unavailable', 13, 10, 0
 serial_direct_map_planned:
     db 'Project Assembly: allocator-RAM direct-map layout planned; not installed', 13, 10, 0
+serial_direct_map_plan_start:
+    db 'Project Assembly: direct-map planning input range count (hex): ', 0
+serial_direct_map_cache_verify_start:
+    db 'Project Assembly: direct-map cache-policy verification starting', 13, 10, 0
+serial_acpi_discovery_start:
+    db 'Project Assembly: ACPI discovery starting', 13, 10, 0
+serial_paging_root_inventory_init_start:
+    db 'Project Assembly: initial page-table root inventory initialization starting', 13, 10, 0
 serial_direct_map_unavailable:
     db 'Project Assembly: allocator-RAM direct-map layout unavailable', 13, 10, 0
 serial_direct_map_cache_verified:

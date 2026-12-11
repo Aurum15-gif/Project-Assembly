@@ -54,6 +54,15 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn('db "0123456789ABCDEF"', SERIAL)
         self.assertIn("resb 19", SERIAL)
 
+    def test_startup_reports_progress_before_later_planning_gates(self) -> None:
+        for token in (
+            "serial_direct_map_plan_start",
+            "serial_direct_map_cache_verify_start",
+            "serial_acpi_discovery_start",
+            "serial_paging_root_inventory_init_start",
+        ):
+            self.assertIn(token, SOURCE)
+
     def test_uefi_paging_resolver_failure_is_reported_by_category(self) -> None:
         entry = SOURCE.split("kernel_entry:", 1)[1]
         for token in (
