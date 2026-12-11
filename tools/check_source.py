@@ -193,8 +193,8 @@ for token in ("%define TSS_SIZE                    BSP_TSS_SIZE", "ltr ax", "mov
               "mov [rel tss64 + TSS_IST3], rax", "mov word [rel tss64 + TSS_IO_MAP_BASE], TSS_SIZE"):
     if token not in ARCH:
         raise AssertionError(f"TSS initialization is missing: {token}")
-if (not re.search(r"%define\\s+BSP_TSS_SIZE\\s+104", DESCRIPTOR_ABI)
-        or not re.search(r"%define\\s+BSP_GDT_TSS_ACCESS_BUSY\\s+0x8B", DESCRIPTOR_ABI)):
+if (not re.search(r"%define\s+BSP_TSS_SIZE\s+104", DESCRIPTOR_ABI)
+        or not re.search(r"%define\s+BSP_GDT_TSS_ACCESS_BUSY\s+0x8B", DESCRIPTOR_ABI)):
     raise AssertionError("Shared TSS descriptor ABI constants are missing")
 for stack in ("privilege_stack_top", "double_fault_stack_top", "nmi_stack_top", "machine_check_stack_top"):
     if stack not in ARCH:
