@@ -88,3 +88,32 @@ inspect RSP0/IST pointers, walk every IDT handler target, capture FS/GS MSR
 bases, or validate fresh CR3/CR4/EFER state. It is not called by startup and is
 not folded into the activation READY report. Passing it is not permission to
 load CR3.
+
+
+## M148 descriptor-content and handler verification
+
+`address_space_build_verify_descriptor_state(RDI=ADDRESS_SPACE_BUILD_CONTEXT *,
+RSI=BSP_TRANSITION_STATE *)` first reruns the M147 live-range verifier, then
+checks the concrete descriptor contents and their candidate-root reachability.
+
+- The GDT must be exactly 40 bytes: null, flat ring-0 code, flat ring-0 data,
+  and a 16-byte 64-bit TSS descriptor. CS/SS/DS/ES and TR must match the
+  bootstrap selectors; FS/GS may be null or the kernel data selector.
+- The TSS descriptor must have the 104-byte limit, valid 64-bit busy-TSS
+  access byte (0x8B), zero reserved fields, and a nonzero 16-byte-aligned
+  base. The busy form is expected because `LTR` has already loaded it;
+  initialization writes the available form (0x89) before `LTR`.
+- The full 104-byte TSS must be supervisor identity-mapped writable/NX.
+  Reserved fields and the I/O-map base are checked. RSP0 and IST1/2/3 must be
+  nonzero, page-aligned, mutually disjoint 16-KiB stacks; each entire stack
+  extent is rewalked as supervisor identity-mapped writable/NX memory.
+- All 256 IDT gates must be present ring-0 interrupt gates (0x8E), use the
+  kernel code selector, have zero reserved dwords, and use IST2 for vector 2,
+  IST1 for vector 8, IST3 for vector 18, and IST0 for all other vectors.
+  Each reconstructed handler address is rewalked as supervisor identity-mapped
+  read-only/executable code.
+
+This remains a software audit. It is not called by startup or the activation
+READY path, does not alter GDT/IDT/TR/TSS state, and does not switch CR3. The
+native build validates assembly/linking; hosted source tests validate the
+contract. The QEMU startup path does not invoke this audit routine.
