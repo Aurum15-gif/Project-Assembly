@@ -41,6 +41,8 @@ EXTERN mce_exception_message
 EXTERN mce_exception_message_end
 EXTERN double_fault_exception_message
 EXTERN double_fault_exception_message_end
+EXTERN double_fault_test_trigger
+EXTERN double_fault_test_trigger_end
 EXTERN arch_serial_write
 EXTERN arch_serial_write_end
 EXTERN serial_ready
@@ -2209,6 +2211,7 @@ address_space_build_verify_fault_path:
     VERIFY_FAULT_PATH_RANGE nmi_exception_message, nmi_exception_message_end, ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_NX
     VERIFY_FAULT_PATH_RANGE mce_exception_message, mce_exception_message_end, ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_NX
     VERIFY_FAULT_PATH_RANGE double_fault_exception_message, double_fault_exception_message_end, ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_NX
+    VERIFY_FAULT_PATH_RANGE double_fault_test_trigger, double_fault_test_trigger_end, ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_EXEC
     VERIFY_FAULT_PATH_RANGE fault_diagnostics_start, fault_diagnostics_end, ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX
     VERIFY_FAULT_PATH_RANGE serial_ready, serial_ready_end, ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX
 %undef VERIFY_FAULT_PATH_RANGE
