@@ -112,3 +112,36 @@ CR0 cache mode, MCFG bounds, CPU/cache width agreement, complete aperture
 limits, malformed metadata, and out-of-range allocation indices. It does not
 execute the NASM routines. Native assembly/link and QEMU/OVMF validation remain
 required.
+
+## UEFI MMIO ownership preflight — Milestone 64
+
+`pcie_ecam_validate_resource_ownership` performs a read-only cross-check between
+one retained MCFG allocation and the complete UEFI physical-memory inventory.
+It requires both inventories to be complete (no partial, truncated, rejected,
+or overflow state), verifies the fixed array bounds and all four explicit boot
+reservations, and rejects malformed range metadata or arithmetic overflow.
+
+The entire ECAM half-open interval must be contained by exactly one
+`EFI_MEMORY_MAPPED_IO` descriptor. That descriptor must carry the inventory's
+MMIO/reserved classifications and advertise `EFI_MEMORY_UC` without
+`EFI_MEMORY_WB`. Any other descriptor that intersects even one byte of the
+aperture is rejected, including conventional RAM or a second overlapping MMIO
+descriptor. Adjacent MMIO descriptors are not merged to claim ownership. The
+aperture must also be disjoint from the kernel, boot-info, memory-map-buffer,
+and framebuffer reservations.
+
+This is a firmware-memory-map provenance and alias-conflict gate, not a live
+PCI resource allocator. It does not reserve the range, examine PCI host-bridge
+resource windows, prove that firmware's descriptor data is truthful, install
+or inspect a page-table mapping, or dereference ECAM. A later backend must
+still combine this result with the MAXPHYADDR/PAT[3]=UC preflight, serialize
+resource claims, install the mapping in a controlled inactive root, and verify
+the final translations before any ECAM read is permitted. The function is not
+called during startup.
+
+The 32-case Python reference/source-contract suite covers a complete single
+MMIO owner, containment and half-open boundaries, missing or partial ledgers,
+RAM and duplicate-descriptor aliases, split ownership, UC/WB attributes,
+explicit reservation conflicts, malformed intervals, and MCFG/index damage.
+It does not execute the NASM function. Native assembly/link and QEMU/OVMF boot
+remain required before treating the assembly behavior as verified.

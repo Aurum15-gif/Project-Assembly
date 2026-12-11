@@ -2,7 +2,14 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — PCIe ECAM UC aperture-policy preflight (Milestone 63)
+## Current milestone — PCIe ECAM UEFI MMIO ownership preflight (Milestone 64)
+
+- Added `pcie_ecam_validate_resource_ownership`, a fail-closed cross-check between one MCFG allocation and the complete UEFI physical-memory inventory. It requires a single `EFI_MEMORY_MAPPED_IO` descriptor to contain the entire aperture, requires the descriptor to advertise UC without WB, and rejects all other descriptor overlaps and all four boot-reservation intersections.
+- The ownership preflight rejects partial or truncated memory/MCFG inventories and malformed descriptor/reservation metadata. Adjacent descriptors are not merged to claim an aperture.
+- This is a firmware memory-map provenance check, not a live resource allocator: it does not inspect PCI host-bridge resource windows, reserve the range, install page tables, verify resulting translations, or access ECAM. It is linked but not called by startup.
+- Added 32 reference/source-contract tests for single-owner containment, alias conflicts, partial/split ownership, cache attributes, reservation overlaps, and malformed metadata.
+
+## Previous milestone — PCIe ECAM UC aperture-policy preflight (Milestone 63)
 
 - Added `cache_policy_range_is_uc`, which proves a page-aligned physical range selects PAT entry 3 and that the live IA32_PAT entry is UC, while rechecking the captured CR0 paging/cache-mode state and PAT[0]=WB consistency.
 - Added `pcie_ecam_validate_uc_aperture`, which binds one validated MCFG allocation to the CPU's CPUID `MAXPHYADDR` and the full-range UC proof.
