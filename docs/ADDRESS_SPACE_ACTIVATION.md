@@ -87,3 +87,12 @@ current four/five-level, NXE, PAE, WP, PCID-0 and no-flush policies, and checks
 nonzero FS/GS/KERNEL_GS bases against the inactive candidate. M148's standalone
 descriptor audit now composes it. Neither verifier is called by startup or the
 activation READY path; the normal QEMU boot does not execute either audit.
+
+
+Milestone 150 adds a read-only CPU mode and segment-base verifier. It compares
+the 144-byte snapshot with the fresh active paging context, enforces the current
+long-mode/NXE/PCID-0 policy and candidate-root separation, and verifies nonzero
+FS/GS/KERNEL_GS bases as supervisor NX data anchors. The base check accepts
+4-KiB/2-MiB/1-GiB leaves with leaf-specific PAT handling. M148's descriptor
+auditor now composes M150. Neither verifier is wired into startup or the READY
+path, and the normal QEMU boot does not execute them.
