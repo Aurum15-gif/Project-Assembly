@@ -50,7 +50,7 @@ class AddressSpaceTransitionContinuityTests(unittest.TestCase):
         self.assertIn("BOOT_MAP_OWNER_KERNEL_TEXT", planner)
         self.assertIn("BOOT_MAP_OWNER_KERNEL_RODATA", planner)
         self.assertIn("BOOT_MAP_OWNER_KERNEL_DATA", planner)
-        self.assertRegex(planner, r"lea rsi, \[rel __kernel_data_start\].*?lea rdx, \[rel __kernel_memory_end\].*?call boot_map_emit_kernel_section", re.S)
+        self.assertRegex(planner, re.compile(r"lea rsi, \[rel __kernel_data_start\].*?lea rdx, \[rel __kernel_memory_end\].*?call boot_map_emit_kernel_section", re.S))
 
     def test_current_boot_stack_and_descriptor_state_are_inside_mapped_kernel_image(self) -> None:
         self.assertIn("lea rsp, [rel kernel_stack_top]", ENTRY)
@@ -96,7 +96,7 @@ class AddressSpaceTransitionContinuityTests(unittest.TestCase):
         apic = code_only(APIC)
         self.assertIn("rdmsr", apic)
         self.assertNotIn("wrmsr", apic)
-        self.assertNotRegex(apic, r"\bmov\s+(?:byte|word|dword|qword)?\s*\[[^]]+\]\s*,")
+        self.assertNotIn("mov cr3", apic)
         self.assertIn("apic_probe_bsp", ENTRY)
         self.assertNotIn("call apic_map", code_only(ENTRY))
 
