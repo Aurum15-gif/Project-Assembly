@@ -28,7 +28,7 @@ def evaluate_outcomes(outcomes: Mapping[str, str]) -> tuple[bool, list[str]]:
     problems: list[str] = []
     normalized: dict[str, str] = {}
 
-    for step in (*REQUIRED_STEPS, "qemu-boot"):
+    for step in (*REQUIRED_STEPS, "qemu-boot", "qemu-nmi-test"):
         outcome = outcomes.get(step)
         if not isinstance(outcome, str) or not outcome.strip():
             problems.append(f"{step}: outcome was not reported")
@@ -46,13 +46,27 @@ def evaluate_outcomes(outcomes: Mapping[str, str]) -> tuple[bool, list[str]]:
 
     build_outcome = normalized.get("native-build")
     qemu_outcome = normalized.get("qemu-boot")
+    nmi_outcome = normalized.get("qemu-nmi-test")
     if build_outcome == "success":
         if qemu_outcome is not None and qemu_outcome != "success":
             problems.append(f"qemu-boot: expected success after a successful native build, got {qemu_outcome}")
+        if qemu_outcome == "success":
+            if nmi_outcome is not None and nmi_outcome != "success":
+                problems.append(f"qemu-nmi-test: expected success after a successful QEMU boot, got {nmi_outcome}")
+        elif nmi_outcome not in (None, "skipped"):
+            problems.append(
+                "qemu-nmi-test: expected skipped because the normal QEMU boot did not succeed, "
+                f"got {nmi_outcome}"
+            )
     elif qemu_outcome not in (None, "skipped"):
         problems.append(
             "qemu-boot: expected skipped because the native build did not succeed, "
             f"got {qemu_outcome}"
+        )
+    elif nmi_outcome not in (None, "skipped"):
+        problems.append(
+            "qemu-nmi-test: expected skipped because the native build did not succeed, "
+            f"got {nmi_outcome}"
         )
 
     return not problems, problems
