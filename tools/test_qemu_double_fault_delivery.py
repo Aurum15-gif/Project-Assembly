@@ -69,7 +69,7 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
         text = (
             "             VMA              LMA     Size Align Out     In      Symbol\n"
             "            1000             1000        0     1                 kernel_entry\n"
-            "            251b             251b        0     1 double_fault_test_trigger\\n"
+            "            251b             251b        0     1 double_fault_test_trigger\n"
         )
         self.assertEqual(parse_map_symbol(text, "double_fault_test_trigger"), 0x251B)
 
