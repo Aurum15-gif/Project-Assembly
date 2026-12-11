@@ -39,6 +39,8 @@ class CiOutcomeTests(unittest.TestCase):
         outcomes["native-build"] = "failure"
         outcomes["qemu-boot"] = "skipped"
         outcomes["qemu-nmi-test"] = "skipped"
+        outcomes["qemu-mce-test"] = "skipped"
+        outcomes["qemu-double-fault-test"] = "skipped"
         passed, problems = evaluate_outcomes(outcomes)
         self.assertFalse(passed)
         self.assertTrue(any("native-build: expected success" in item for item in problems))
@@ -118,6 +120,8 @@ class CiOutcomeTests(unittest.TestCase):
         env["NATIVE_STEP_NATIVE_BUILD"] = "failure"
         env["NATIVE_STEP_QEMU_BOOT"] = "skipped"
         env["NATIVE_STEP_QEMU_NMI_TEST"] = "skipped"
+        env["NATIVE_STEP_QEMU_MCE_TEST"] = "skipped"
+        env["NATIVE_STEP_QEMU_DOUBLE_FAULT_TEST"] = "skipped"
         with mock.patch.dict(os.environ, env, clear=True):
             result = subprocess.run(
                 [sys.executable, str(SCRIPT)], cwd=ROOT, capture_output=True, text=True, check=False
