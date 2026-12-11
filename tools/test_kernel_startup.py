@@ -225,7 +225,7 @@ class KernelStartupContractTests(unittest.TestCase):
         capture = DESCRIPTORS.split("arch_capture_transition_state:", 1)[1].split(
             "; RDI = IDT entry address", 1
         )[0]
-        code = "\\n".join(line.split(";", 1)[0] for line in capture.splitlines()).lower()
+        code = "\n".join(line.split(";", 1)[0] for line in capture.splitlines()).lower()
         for token in (
             "pushfq",
             "pop r8",
@@ -256,9 +256,9 @@ class KernelStartupContractTests(unittest.TestCase):
         ):
             self.assertLess(code.index(field), valid_publish)
         for pattern in (
-            r"\\bcli\\b", r"\\bsti\\b", r"\\bmov\\s+cr3\\s*,",
-            r"\\binvlpg\\b", r"\\binvpcid\\b", r"\\bwrmsr\\b",
-            r"\\blgdt\\b", r"\\blidt\\b", r"\\bltr\\b",
+            r"\bcli\b", r"\bsti\b", r"\bmov\s+cr3\s*,",
+            r"\binvlpg\b", r"\binvpcid\b", r"\bwrmsr\b",
+            r"\blgdt\b", r"\blidt\b", r"\bltr\b",
         ):
             with self.subTest(pattern=pattern):
                 self.assertIsNone(re.search(pattern, code))
