@@ -689,7 +689,27 @@ for forbidden in (
 ):
     assert re.search(forbidden, preconditions) is None, forbidden
 assert "call address_space_build_verify_transition_preconditions" not in ENTRY.lower()
-assert "call address_space_build_verify_transition_preconditions" not in prepare_block
+assert "call arch_capture_transition_state" in prepare_block
+assert "call address_space_build_verify_transition_preconditions" in prepare_block
+assert prepare_block.index("call arch_capture_transition_state") < prepare_block.index("call address_space_build_verify_transition_preconditions")
+assert prepare_block.index("call address_space_build_verify_transition_preconditions") < prepare_block.index("call paging_space_seal_for_activation")
+assert "sub rsp, 152" in prepare_block and "add rsp, 152" in prepare_block
+assert "mov [rsp + 144], rax" in prepare_block
+assert "cmp rdx, [rsp + 144]" in prepare_block
+assert "cmp rax, [rsp + 144]" in prepare_block
+assert "mov rdi, rsp" in prepare_block and "mov rsi, rsp" in prepare_block
+assert "test eax, eax\n    jnz .activation_record" in prepare_block
+assert "call address_space_build_verify_transition_preconditions" not in ENTRY.lower()
+for forbidden in (
+    r"(?im)^\s*mov\s+cr[0-4]\s*,",
+    r"(?im)^\s*wrmsr\b",
+    r"(?im)^\s*invlpg\b",
+    r"(?im)^\s*invpcid\b",
+    r"(?im)^\s*lgdt\b",
+    r"(?im)^\s*lidt\b",
+    r"(?im)^\s*ltr\b",
+):
+    assert re.search(forbidden, prepare_block) is None, forbidden
 for token in (
     "ADDRESS_SPACE_BUILD_ERROR_TRANSITION_LOCK 17",
     "ADDRESS_SPACE_BUILD_ERROR_TRANSITION_REGISTRY 18",
