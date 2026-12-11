@@ -24,12 +24,16 @@ Validation boundary:
 - The M162 failure is confirmed by the archived serial log and the workflow
   diagnostic artifact. The native build, host-side tests, and startup path
   preceding the boot-map planner passed in run #569.
-- The M163 hosted native-validation run is the required confirmation that the
-  correction assembles, passes the host suites, and reaches QEMU READY. Until
-  that run completes successfully, this change is a source correction, not a
-  verified runtime fix.
-- No address-space activation, CR3 write, TLB change, AP startup, or multicore
-  execution is introduced by this correction.
+- Branch-head GitHub Actions run #573 (run ID 48901143365) passed on
+  commit `2540e23822aebf938fc17f87bf8fca46599ced4e`. The native build and all
+  five host-validation groups passed; normal OVMF/QEMU boot reached READY; the
+  separate NMI, machine-check, and double-fault/IST1 delivery tests passed; and
+  final outcome enforcement succeeded. The uploaded validation report records
+  both native-build and virtual-boot verification as true.
+- This establishes the corrected source's native assembly/link and QEMU/OVMF
+  behavior for this run. It is not physical-hardware validation. No address-
+  space activation, CR3 write, TLB change, AP startup, or multicore execution
+  is introduced by this correction.
 
 ---
 
