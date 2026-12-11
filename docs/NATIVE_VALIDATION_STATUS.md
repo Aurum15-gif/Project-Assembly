@@ -303,3 +303,17 @@ ELF relocation records, or execute the kernel at multiple load bases. Actual
 NASM assembly/link, relocation inspection, QEMU/OVMF boot, and hardware testing
 remain required. Startup still does not activate a new address space. No USB
 or target SSD was accessed.
+
+## Milestone 53 — ELF metadata boundary hardening
+
+The relocation auditor now rejects malformed section-name string tables,
+invalid symbol-table local boundaries, non-null first symbol entries,
+unsupported reserved/extended symbol section indices, and truncated or
+inconsistent program-header tables. Five focused regression cases were added;
+`tools/test_relocations.py` passes all 22 tests, Python compilation passes, and
+`git diff --check` passes.
+
+Native assembly and UEFI/QEMU validation remain blocked in this environment:
+NASM, QEMU, and OVMF are not installed, and previous package-index refreshes
+could not reach configured Debian mirrors. No claim of native build or firmware
+boot success is made.

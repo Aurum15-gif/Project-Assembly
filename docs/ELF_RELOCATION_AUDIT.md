@@ -43,3 +43,25 @@ metadata rejection. These tests validate the Python parser, not the NASM source
 or the actual linked project image. A successful audit is not a runtime
 relocator and does not replace a native build, a QEMU/OVMF boot, or hardware
 validation at multiple load addresses.
+
+## Milestone 53 — ELF metadata and table-boundary hardening
+
+The relocation auditor now validates additional ELF metadata before consuming
+symbol or relocation records:
+
+- The section-name table must be present, non-empty, and begin with its required
+  NUL byte; extended section-name indexing remains explicitly unsupported.
+- Static symbol tables must have a complete entry layout, a valid non-empty
+  linked string table, a valid local-symbol boundary, and the required all-zero
+  first symbol.
+- Reserved and extended symbol section indices are rejected rather than
+  treated as ordinary section references.
+- A declared program-header table must have a valid offset, entry size, and
+  complete in-file extent; an offset without entries is rejected.
+
+Five regression cases cover malformed null symbols, local-symbol boundaries,
+extended symbol indices, missing section-name tables, and truncated program
+header tables. The focused relocation suite now contains 22 tests.
+
+These checks harden the parser against malformed ELF metadata; they do not
+replace native assembly, linker output inspection, or UEFI/QEMU execution.

@@ -219,6 +219,42 @@ class RelocationAuditTests(unittest.TestCase):
         with self.assertRaisesRegex(RelocationAuditError, "invalid section index"):
             audit_elf(bytes(data))
 
+    def test_rejects_non_null_first_symbol(self) -> None:
+        data = bytearray(_elf_fixture())
+        section_table = struct.unpack_from("<Q", data, 40)[0]
+        symtab_offset = struct.unpack_from("<Q", data, section_table + 8 * 64 + 24)[0]
+        struct.pack_into("<Q", data, symtab_offset + 16, 1)
+        with self.assertRaisesRegex(RelocationAuditError, "required null symbol"):
+            audit_elf(bytes(data))
+
+    def test_rejects_symbol_table_local_boundary_past_end(self) -> None:
+        data = bytearray(_elf_fixture())
+        section_table = struct.unpack_from("<Q", data, 40)[0]
+        struct.pack_into("<I", data, section_table + 8 * 64 + 44, 99)
+        with self.assertRaisesRegex(RelocationAuditError, "local-symbol boundary"):
+            audit_elf(bytes(data))
+
+    def test_rejects_extended_symbol_section_index(self) -> None:
+        data = bytearray(_elf_fixture())
+        section_table = struct.unpack_from("<Q", data, 40)[0]
+        symtab_offset = struct.unpack_from("<Q", data, section_table + 8 * 64 + 24)[0]
+        struct.pack_into("<H", data, symtab_offset + 24 + 6, 0xFFFF)
+        with self.assertRaisesRegex(RelocationAuditError, "reserved/extended"):
+            audit_elf(bytes(data))
+
+    def test_rejects_missing_section_name_table(self) -> None:
+        data = bytearray(_elf_fixture())
+        struct.pack_into("<H", data, 62, 0)
+        with self.assertRaisesRegex(RelocationAuditError, "section-name table index"):
+            audit_elf(bytes(data))
+
+    def test_rejects_program_header_table_outside_file(self) -> None:
+        data = bytearray(_elf_fixture())
+        struct.pack_into("<Q", data, 32, len(data) - 8)
+        struct.pack_into("<H", data, 56, 1)
+        with self.assertRaisesRegex(RelocationAuditError, "program-header table"):
+            audit_elf(bytes(data))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

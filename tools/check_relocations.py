@@ -31,6 +31,7 @@ SHF_EXECINSTR = 0x4
 SHN_UNDEF = 0
 SHN_LORESERVE = 0xFF00
 SHN_ABS = 0xFFF1
+SHN_XINDEX = 0xFFFF
 R_X86_64_64 = 1
 R_X86_64_PC32 = 2
 R_X86_64_PLT32 = 4
@@ -113,10 +114,14 @@ def _parse_sections(data: bytes, header: tuple) -> list[Section]:
     unpacked = [struct.unpack_from("<IIQQQQIIQQ", raw_headers, index * shentsize) for index in range(shnum)]
     if any(unpacked[0]):
         raise RelocationAuditError("ELF section zero is not the required null section")
+    if shstrndx == 0 or shstrndx == SHN_XINDEX:
+        raise RelocationAuditError("ELF section-name table index is missing or uses unsupported extended numbering")
     names_header = unpacked[shstrndx]
-    if names_header[1] != SHT_STRTAB:
-        raise RelocationAuditError("ELF section-name table is not a string table")
+    if names_header[1] != SHT_STRTAB or names_header[5] == 0:
+        raise RelocationAuditError("ELF section-name table is not a non-empty string table")
     names = _bounded_slice(data, names_header[4], names_header[5], "ELF section-name table")
+    if names[0] != 0:
+        raise RelocationAuditError("ELF section-name string table does not begin with NUL")
     sections: list[Section] = []
     for index, raw in enumerate(unpacked):
         name_offset, section_type, flags, address, offset, size, link, info, alignment, entry_size = raw
@@ -136,21 +141,31 @@ def _parse_symbol_tables(data: bytes, sections: list[Section]) -> dict[int, list
     for section in sections:
         if section.section_type != SHT_SYMTAB:
             continue
-        if section.entry_size != 24 or section.size % 24 or section.link >= len(sections):
+        if (section.entry_size != 24 or section.size < 24 or section.size % 24
+                or section.link == 0 or section.link >= len(sections)):
             raise RelocationAuditError(f"symbol table {section.name!r} has an invalid layout")
         strings_section = sections[section.link]
         if strings_section.section_type != SHT_STRTAB:
             raise RelocationAuditError(f"symbol table {section.name!r} does not link to a string table")
         strings = _bounded_slice(data, strings_section.offset, strings_section.size, "ELF symbol string table")
+        if not strings or strings[0] != 0:
+            raise RelocationAuditError(f"symbol table {section.name!r} links to a malformed string table")
         raw_symbols = _bounded_slice(data, section.offset, section.size, f"symbol table {section.name}")
+        symbol_count = section.size // 24
+        if section.info > symbol_count:
+            raise RelocationAuditError(f"symbol table {section.name!r} has an invalid local-symbol boundary")
         symbols: list[Symbol] = []
         if section.offset % 8:
             raise RelocationAuditError(f"symbol table {section.name!r} is misaligned")
         for offset in range(0, len(raw_symbols), 24):
             name_offset, _info, _other, shndx, value, _size = struct.unpack_from("<IBBHQQ", raw_symbols, offset)
-            if shndx not in (SHN_UNDEF, SHN_ABS) and shndx < SHN_LORESERVE and shndx >= len(sections):
+            if shndx in (SHN_XINDEX,) or (shndx >= SHN_LORESERVE and shndx != SHN_ABS):
+                raise RelocationAuditError(f"symbol table {section.name!r} uses an unsupported reserved/extended section index")
+            if shndx not in (SHN_UNDEF, SHN_ABS) and shndx >= len(sections):
                 raise RelocationAuditError(f"symbol table {section.name!r} contains an invalid section index")
             name = "" if name_offset == 0 else _cstring(strings, name_offset, "ELF symbol")
+            if offset == 0 and (name_offset, _info, _other, shndx, value, _size) != (0, 0, 0, 0, 0, 0):
+                raise RelocationAuditError(f"symbol table {section.name!r} does not begin with the required null symbol")
             symbols.append(Symbol(name, value, shndx))
         tables[section.index] = symbols
     return tables
@@ -172,8 +187,12 @@ def audit_elf(data: bytes) -> RelocationSummary:
         raise RelocationAuditError("ELF header size is not 64 bytes")
     if header[9] not in (0, 56):
         raise RelocationAuditError("ELF program-header entry size is invalid")
-    if header[10] and header[9] != 56:
-        raise RelocationAuditError("ELF program-header table has an invalid entry size")
+    if header[10] and (header[9] != 56 or header[5] < 64 or header[5] % 8):
+        raise RelocationAuditError("ELF program-header table has an invalid entry size or offset")
+    if header[10]:
+        _bounded_slice(data, header[5], header[9] * header[10], "ELF program-header table")
+    elif header[5] != 0:
+        raise RelocationAuditError("ELF has a program-header offset but no program-header entries")
     if header[11] != 64:
         raise RelocationAuditError("ELF section-header entry size is not 64 bytes")
     if header[6] < 64 or header[6] % 8:
