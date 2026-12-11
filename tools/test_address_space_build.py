@@ -706,6 +706,18 @@ assert "cmp rdx, [rsp + 144]" in prepare_block
 assert "cmp rax, [rsp + 144]" in prepare_block
 assert "mov rdi, rsp" in prepare_block and "mov rsi, rsp" in prepare_block
 assert "test eax, eax\n    jnz .activation_record" in prepare_block
+assert (8 - (6 * 8) - 152) % 16 == 0  # entry RSP=8, six saved registers, aligned 152-byte local frame
+capture_error_start = prepare_block.index(".activation_capture_error:")
+capture_error_end = prepare_block.index(".activation_bad_context:", capture_error_start)
+capture_error = prepare_block[capture_error_start:capture_error_end]
+assert "mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT" in capture_error
+assert "jmp .activation_record" in capture_error
+precondition_return = prepare_block[
+    prepare_block.index("call address_space_build_verify_transition_preconditions"):
+    prepare_block.index("call paging_space_seal_for_activation")
+]
+assert "test eax, eax\n    jnz .activation_record" in precondition_return
+assert "mov eax," not in precondition_return  # preserve the verifier's precise error code
 assert "call address_space_build_verify_transition_preconditions" not in ENTRY.lower()
 for forbidden in (
     r"(?im)^\s*mov\s+cr[0-4]\s*,",
