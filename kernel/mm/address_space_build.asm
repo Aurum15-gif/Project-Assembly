@@ -662,6 +662,251 @@ address_space_transition_verify_range:
     mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
     ret
 
+; Validate the captured CPU paging mode and segment bases against the
+; freshly revalidated active PAGING_INFO and the sealed inactive candidate.
+; This function is read-only: no CR writes, WRMSR, TLB invalidations, or
+; descriptor changes are permitted.
+; RDI=ADDRESS_SPACE_BUILD_CONTEXT *, RSI=BSP_TRANSITION_STATE *.
+; EAX=ADDRESS_SPACE_BUILD_ERROR_*.
+GLOBAL address_space_build_verify_cpu_state
+address_space_build_verify_cpu_state:
+    test rdi, rdi
+    jz .cpu_state_early_input
+    test rdi, 7
+    jnz .cpu_state_early_input
+    test rsi, rsi
+    jz .cpu_state_early_input
+    test rsi, 7
+    jnz .cpu_state_early_input
+
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 8
+    mov rbx, rdi
+    mov r12, rsi
+
+    ; Require a fully published 144-byte record and a sealed completed build.
+    cmp dword [r12 + BSP_TRANSITION_STATE.flags], BSP_TRANSITION_STATE_FLAG_VALID
+    jne .cpu_state_bad_record
+    cmp dword [r12 + BSP_TRANSITION_STATE.reserved], 0
+    jne .cpu_state_bad_record
+    cmp dword [r12 + BSP_TRANSITION_STATE.tail_reserved], 0
+    jne .cpu_state_bad_record
+
+    cmp dword [rbx + ADDRESS_SPACE_BUILD_CONTEXT.flags], ADDRESS_SPACE_BUILD_CONTEXT_VALID
+    jne .cpu_state_bad_context
+    cmp dword [rbx + ADDRESS_SPACE_BUILD_CONTEXT.reserved], 0
+    jne .cpu_state_bad_context
+    mov rbp, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
+    test rbp, rbp
+    jz .cpu_state_bad_context
+    test rbp, 7
+    jnz .cpu_state_bad_context
+    cmp dword [rbp + ADDRESS_SPACE_BUILD_INFO.flags], (ADDRESS_SPACE_BUILD_FLAG_VALID | ADDRESS_SPACE_BUILD_FLAG_STARTED | ADDRESS_SPACE_BUILD_FLAG_DIRECT_OK | ADDRESS_SPACE_BUILD_FLAG_BOOT_OK | ADDRESS_SPACE_BUILD_FLAG_SEALED | ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK)
+    jne .cpu_state_incomplete
+
+    ; The paging-space pair validator re-reads live CR0/CR3/CR4/EFER,
+    ; validates target/active mode compatibility, PCID-0 metadata, root
+    ; ownership and the inactive-root relationship.
+    mov r13, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_context]
+    test r13, r13
+    jz .cpu_state_bad_context
+    test r13, 7
+    jnz .cpu_state_bad_context
+    mov rdi, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_info]
+    test rdi, rdi
+    jz .cpu_state_bad_context
+    mov rsi, r13
+    call paging_space_validate_pair
+    test eax, eax
+    jnz .cpu_state_stale
+
+    mov r14, [r13 + PAGING_SPACE_CONTEXT.target_paging_info]
+    mov r15, [r13 + PAGING_SPACE_CONTEXT.active_paging_info]
+    test r14, r14
+    jz .cpu_state_bad_context
+    test r15, r15
+    jz .cpu_state_bad_context
+
+    ; The snapshot must be exactly the same live CPU state that the pair
+    ; validator just revalidated against the active PAGING_INFO.
+    mov rax, [r12 + BSP_TRANSITION_STATE.cr0]
+    cmp rax, [r15 + PAGING_INFO.cr0]
+    jne .cpu_state_stale
+    mov rax, [r12 + BSP_TRANSITION_STATE.cr3]
+    cmp rax, [r15 + PAGING_INFO.cr3_raw]
+    jne .cpu_state_stale
+    mov rax, [r12 + BSP_TRANSITION_STATE.cr4]
+    cmp rax, [r15 + PAGING_INFO.cr4]
+    jne .cpu_state_stale
+    mov rax, [r12 + BSP_TRANSITION_STATE.efer]
+    cmp rax, [r15 + PAGING_INFO.efer]
+    jne .cpu_state_stale
+
+    ; Long mode and this kernel's protection contract require PE, PG, WP,
+    ; PAE, LME, LMA, and NXE. Pair validation already checks mode widths.
+    test qword [r12 + BSP_TRANSITION_STATE.cr0], (1 << 0) | (1 << 16) | (1 << 31)
+    jz .cpu_state_bad_mode
+    mov rax, [r12 + BSP_TRANSITION_STATE.cr0]
+    and eax, ((1 << 0) | (1 << 16) | (1 << 31))
+    cmp eax, ((1 << 0) | (1 << 16) | (1 << 31))
+    jne .cpu_state_bad_mode
+
+    test qword [r12 + BSP_TRANSITION_STATE.cr4], (1 << 5)
+    jz .cpu_state_bad_mode
+    test qword [r12 + BSP_TRANSITION_STATE.efer], (1 << 8) | (1 << 10) | (1 << 11)
+    jz .cpu_state_bad_mode
+    mov rax, [r12 + BSP_TRANSITION_STATE.efer]
+    and eax, ((1 << 8) | (1 << 10) | (1 << 11))
+    cmp eax, ((1 << 8) | (1 << 10) | (1 << 11))
+    jne .cpu_state_bad_mode
+    test dword [r15 + PAGING_INFO.flags], PAGING_FLAG_WRITE_PROTECT
+    jz .cpu_state_bad_mode
+    test dword [r15 + PAGING_INFO.flags], PAGING_FLAG_NXE
+    jz .cpu_state_bad_mode
+
+    ; Check LA57 and PGE metadata against the captured CR4 controls.
+    mov eax, [r14 + PAGING_INFO.level_count]
+    cmp eax, 4
+    je .cpu_state_four_level
+    cmp eax, 5
+    jne .cpu_state_bad_mode
+    test qword [r12 + BSP_TRANSITION_STATE.cr4], (1 << 12)
+    jz .cpu_state_bad_mode
+    test dword [r14 + PAGING_INFO.flags], PAGING_FLAG_LA57
+    jz .cpu_state_bad_mode
+    jmp .cpu_state_levels_done
+.cpu_state_four_level:
+    test qword [r12 + BSP_TRANSITION_STATE.cr4], (1 << 12)
+    jnz .cpu_state_bad_mode
+    test dword [r14 + PAGING_INFO.flags], PAGING_FLAG_LA57
+    jnz .cpu_state_bad_mode
+.cpu_state_levels_done:
+    mov eax, [r12 + BSP_TRANSITION_STATE.cr4]
+    shr eax, 7
+    and eax, 1
+    mov edx, [r14 + PAGING_INFO.flags]
+    and edx, PAGING_FLAG_GLOBAL_PAGES
+    shr edx, 5
+    cmp eax, edx
+    jne .cpu_state_bad_mode
+
+    ; PCID is supported only when CR4.PCIDE and PAGING_FLAG_PCID agree.
+    ; The kernel currently reserves PCID 0 and never permits CR3 bit 63
+    ; (no-flush) for its planned transition policy.
+    mov eax, [r12 + BSP_TRANSITION_STATE.cr4]
+    shr eax, 17
+    and eax, 1
+    mov edx, [r14 + PAGING_INFO.flags]
+    and edx, PAGING_FLAG_PCID
+    shr edx, 3
+    cmp eax, edx
+    jne .cpu_state_bad_mode
+    cmp dword [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_info + PAGING_SPACE_INFO.pcid], 0
+    jne .cpu_state_bad_mode
+    mov rax, [r12 + BSP_TRANSITION_STATE.cr3]
+    bt rax, 63
+    jc .cpu_state_bad_mode
+    test eax, 0x7
+    jnz .cpu_state_bad_mode
+    test dword [r14 + PAGING_INFO.flags], PAGING_FLAG_PCID
+    jz .cpu_state_cr3_no_pcid
+    test eax, 0xFFF
+    jnz .cpu_state_bad_mode
+    jmp .cpu_state_cr3_done
+.cpu_state_cr3_no_pcid:
+    test eax, 0xFE0
+    jnz .cpu_state_bad_mode
+.cpu_state_cr3_done:
+
+    ; The candidate and active snapshots must agree on every mode capability
+    ; that changes page-table interpretation.
+    mov eax, [r14 + PAGING_INFO.flags]
+    xor eax, [r15 + PAGING_INFO.flags]
+    test eax, (PAGING_FLAG_NXE | PAGING_FLAG_LA57 | PAGING_FLAG_PCID | PAGING_FLAG_WRITE_PROTECT | PAGING_FLAG_GLOBAL_PAGES | PAGING_FLAG_PAGE_1G)
+    jnz .cpu_state_bad_mode
+
+    ; The three segment-base MSRs must still equal the M149 capture.
+    mov ecx, 0xC0000100
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    cmp rax, [r12 + BSP_TRANSITION_STATE.fs_base]
+    jne .cpu_state_stale
+
+    mov ecx, 0xC0000101
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    cmp rax, [r12 + BSP_TRANSITION_STATE.gs_base]
+    jne .cpu_state_stale
+
+    mov ecx, 0xC0000102
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    cmp rax, [r12 + BSP_TRANSITION_STATE.kernel_gs_base]
+    jne .cpu_state_stale
+
+    ; Every non-null base must remain in a supervisor identity-mapped NX
+    ; leaf in the candidate root. The policy deliberately permits either
+    ; writable or read-only data pages; this is a base-anchor check, not a
+    ; closed-world proof of every access through the segment.
+%macro VERIFY_CPU_SEGMENT_BASE 1
+    mov rcx, [r12 + %1]
+    test rcx, rcx
+    jz %%base_done
+    mov rdi, r14
+    mov rsi, [r13 + PAGING_SPACE_CONTEXT.table_resolver]
+    mov rdx, [r13 + PAGING_SPACE_CONTEXT.resolver_cookie]
+    mov r8d, 1
+    mov r9d, ADDRESS_SPACE_TRANSITION_MAP_NX
+    call address_space_transition_verify_range
+    test eax, eax
+    jnz .cpu_state_mapping_error
+%%base_done:
+%endmacro
+    VERIFY_CPU_SEGMENT_BASE BSP_TRANSITION_STATE.fs_base
+    VERIFY_CPU_SEGMENT_BASE BSP_TRANSITION_STATE.gs_base
+    VERIFY_CPU_SEGMENT_BASE BSP_TRANSITION_STATE.kernel_gs_base
+%undef VERIFY_CPU_SEGMENT_BASE
+
+    xor eax, eax
+    jmp .cpu_state_return
+.cpu_state_mapping_error:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_VERIFY
+    jmp .cpu_state_return
+.cpu_state_stale:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_STALE
+    jmp .cpu_state_return
+.cpu_state_bad_mode:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_CPU_MODE
+    jmp .cpu_state_return
+.cpu_state_incomplete:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE
+    jmp .cpu_state_return
+.cpu_state_bad_record:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
+    jmp .cpu_state_return
+.cpu_state_bad_context:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
+.cpu_state_return:
+    add rsp, 8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.cpu_state_early_input:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
+    ret
+
 ; Verify the concrete GDT, TSS, IST stacks, and all IDT gates referenced
 ; by the live BSP descriptor state. This is read-only and requires the M147
 ; candidate-root range verifier to pass first.
