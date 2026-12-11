@@ -153,6 +153,7 @@ endstruc
 %define AP_TRAMPOLINE_RESOURCE_STATE_CLAIMING   1
 %define AP_TRAMPOLINE_RESOURCE_STATE_READY      2
 %define AP_TRAMPOLINE_RESOURCE_STATE_ROLLBACK_REQUIRED 3
+%define AP_TRAMPOLINE_RESOURCE_STATE_RELEASED    4
 
 %define AP_TRAMPOLINE_RESOURCE_STATUS_OK         0
 %define AP_TRAMPOLINE_RESOURCE_STATUS_INVALID    1
@@ -338,3 +339,94 @@ endstruc
 ; record with the expected permissions/cache types. Both are bounded, read-only
 ; callbacks. The function publishes READY last and
 ; sets the SIPI vector only after every check succeeds. It never sends an IPI.
+
+; End-to-end AP resource lifecycle coordinator. The coordinator persists one
+; operation at a time and delegates the operation to a bounded, idempotent
+; callback. The callback is the adapter to the concrete allocation/mapping,
+; root retirement, one-page unmap, root finalization, and allocator release APIs.
+; It must return DONE/ALREADY only after independently verifying the exact
+; postcondition; RETRY/UNCERTAIN leave the operation pending for recovery.
+%define AP_TRAMPOLINE_LIFECYCLE_STATE_EMPTY                 0
+%define AP_TRAMPOLINE_LIFECYCLE_STATE_ALLOCATE              1
+%define AP_TRAMPOLINE_LIFECYCLE_STATE_MAP                   2
+%define AP_TRAMPOLINE_LIFECYCLE_STATE_BIND                  3
+%define AP_TRAMPOLINE_LIFECYCLE_STATE_INITIALIZE            4
+%define AP_TRAMPOLINE_LIFECYCLE_STATE_READY                 5
+%define AP_TRAMPOLINE_LIFECYCLE_STATE_RETIRE_ROOT            6
+%define AP_TRAMPOLINE_LIFECYCLE_STATE_UNMAP_CPU_LOCAL        7
+%define AP_TRAMPOLINE_LIFECYCLE_STATE_UNMAP_STACK            8
+%define AP_TRAMPOLINE_LIFECYCLE_STATE_FINALIZE_ROOT          9
+%define AP_TRAMPOLINE_LIFECYCLE_STATE_RELEASE_CPU_LOCAL     10
+%define AP_TRAMPOLINE_LIFECYCLE_STATE_RELEASE_STACK         11
+%define AP_TRAMPOLINE_LIFECYCLE_STATE_COMPLETE              12
+%define AP_TRAMPOLINE_LIFECYCLE_STATE_FAILED        0x80000000
+
+%define AP_TRAMPOLINE_LIFECYCLE_FLAG_VALID          (1 << 0)
+%define AP_TRAMPOLINE_LIFECYCLE_FLAG_TEARDOWN       (1 << 1)
+
+%define AP_TRAMPOLINE_LIFECYCLE_CONTEXT_VALID       (1 << 0)
+%define AP_TRAMPOLINE_LIFECYCLE_CONTEXT_AP_QUIESCED (1 << 1)
+
+%define AP_TRAMPOLINE_LIFECYCLE_CALLBACK_DONE       0
+%define AP_TRAMPOLINE_LIFECYCLE_CALLBACK_ALREADY    1
+%define AP_TRAMPOLINE_LIFECYCLE_CALLBACK_RETRY      2
+%define AP_TRAMPOLINE_LIFECYCLE_CALLBACK_UNCERTAIN  3
+%define AP_TRAMPOLINE_LIFECYCLE_CALLBACK_FATAL     4
+
+%define AP_TRAMPOLINE_LIFECYCLE_STATUS_OK           0
+%define AP_TRAMPOLINE_LIFECYCLE_STATUS_INVALID      1
+%define AP_TRAMPOLINE_LIFECYCLE_STATUS_STATE        2
+%define AP_TRAMPOLINE_LIFECYCLE_STATUS_CONTEXT      3
+%define AP_TRAMPOLINE_LIFECYCLE_STATUS_RETRY        4
+%define AP_TRAMPOLINE_LIFECYCLE_STATUS_UNCERTAIN    5
+%define AP_TRAMPOLINE_LIFECYCLE_STATUS_FATAL        6
+%define AP_TRAMPOLINE_LIFECYCLE_STATUS_GENERATION   7
+
+; A durable 128-byte journal. Cursor indices are processed in descending order
+; so unmapping and physical release follow reverse acquisition order. The
+; pending operation/index remain unchanged on RETRY or UNCERTAIN.
+struc AP_TRAMPOLINE_RESOURCE_LIFECYCLE
+    .state:                  resd 1
+    .flags:                  resd 1
+    .last_status:            resd 1
+    .last_error:             resd 1
+    .apic_id:                resd 1
+    .reserved:               resd 1
+    .launch_generation:      resq 1
+    .root_physical:          resq 1
+    .resource_record:        resq 1
+    .request:                resq 1
+    .map_transaction:        resq 1
+    .space_info:             resq 1
+    .stack_page_count:       resq 1
+    .cpu_local_page_count:   resq 1
+    .cpu_local_unmap_index:  resq 1
+    .stack_unmap_index:      resq 1
+    .pending_index:          resq 1
+    .completed_mask:         resd 1
+    .pending_operation:      resd 1
+    .generation:             resq 1
+endstruc
+
+%if AP_TRAMPOLINE_RESOURCE_LIFECYCLE_size != 128
+    %error "AP_TRAMPOLINE_RESOURCE_LIFECYCLE must remain exactly 128 bytes"
+%endif
+
+; The callback uses System V AMD64 ABI:
+;   RDI=lifecycle journal, RSI=this context, EDX=operation/state,
+;   RCX=page index (zero for non-page operations), R8=cookie.
+;   EAX=CALLBACK_* and EDX=optional implementation error.
+; The callback must be idempotent across a lost journal update. In particular,
+; an unmap callback returns ALREADY only when both the exact PTE and matching
+; ledger row are absent; a reclaim callback returns ALREADY only after the
+; complete physical extent is proven free with no owner overlap.
+struc AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT
+    .step_callback:          resq 1
+    .cookie:                 resq 1
+    .flags:                  resd 1
+    .reserved:               resd 1
+endstruc
+
+%if AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT_size != 24
+    %error "AP_TRAMPOLINE_RESOURCE_LIFECYCLE_CONTEXT must remain exactly 24 bytes"
+%endif
