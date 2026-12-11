@@ -507,7 +507,7 @@ for token in (
     "mov ecx, 0xFE",
     "mov ecx, 0x2FF",
     "mov ecx, 0x250",
-    "mov ecx, 0x268",
+    "add ecx, 0x268",
     "add ecx, 0x200",
     "inc ecx",
     "CACHE_MTRR_RANGE.base",
