@@ -60,6 +60,13 @@ Milestone 146 adds the standalone read-only BSP continuation-state capture API. 
 
 Milestone 147 adds a standalone, read-only candidate-root verifier for the captured RIP, return-address slot, and full GDTR/IDTR storage extents. It checks identity translations, supervisor/W^X policy, 4-KiB leaves, WB/PAT0 state, and active-root separation. It does not parse descriptor entries or TSS contents, is not called by startup or the READY gate, and cannot authorize a switch.
 
+
+Milestone 148 adds a standalone descriptor-content auditor for the active GDT,
+TSS, exception stacks, all 256 IDT gates, and handler code targets. It expects
+the TSS descriptor's hardware-busy type after LTR, and validates all 16-KiB
+RSP0/IST stack extents. It is read-only, is not called by startup or the READY
+gate, and is not exercised by the ordinary QEMU boot path.
+
 Milestone 145 adds the bounded source audit in `docs/ADDRESS_SPACE_TRANSITION_AUDIT.md`. It inventories the immediate BSP identity-map footprint and explicitly lists resources that are not included. Passing that audit does not authorize a CR3 transition; the runtime gates below remain mandatory.
 
 
