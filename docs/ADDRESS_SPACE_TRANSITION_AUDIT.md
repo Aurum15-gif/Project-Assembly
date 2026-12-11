@@ -207,3 +207,25 @@ M145 does not add an activation backend and does not change startup. The active
 UEFI root remains in use. The existing READY report is only a software
 precondition seal for an inactive root; it is not a certificate that the live
 machine state and all future references are continuous across a CR3 change.
+
+
+## M152 NMI/double-fault/machine-check fault-path audit
+
+M152 adds `address_space_build_verify_fault_path`. It composes the M148
+descriptor verifier, then explicitly checks candidate mappings for the common
+exception entry, fatal dispatcher, bounded COM1 serial writer, fatal message,
+exception diagnostic storage, and UART-ready byte. Each range uses the same
+IF-clear, live PAT/MTRR freshness and per-page effective-WB verifier added in
+M151.
+
+The linker and boot-map audit ties those dependencies to full kernel
+protection-class extents: `.text` R/X, `.rdata` R/NX, and `.data` plus `.bss`
+RW/NX. The boot-map seal re-walks all pages in those ranges. The fatal path
+records the exception frame and CR2, optionally emits a bounded COM1 message
+using port I/O, and halts. COM1 is not an MMIO mapping dependency.
+
+This is a mapping/dependency proof, not a fault-injection test. IF=0 does not
+mask NMI or machine check. The handler does not decode MCG_STATUS or machine-
+check banks, implement nested-NMI/recoverable-MCE behavior, or set up AP-local
+TSS/IST resources. The API is not invoked by startup or activation READY; no
+CR3 switch or hardware fault injection was performed.
