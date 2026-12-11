@@ -14,12 +14,19 @@ from qemu_mce_delivery_test import (
 )
 
 
-class QemuNmiDeliveryTests(unittest.TestCase):
+class QemuMceDeliveryTests(unittest.TestCase):
     def _ready_output(self) -> str:
         return "\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER))
 
     def test_mce_marker_and_fatal_halt_must_follow_ready(self) -> None:
         output = "\n".join((self._ready_output(), MCE_DELIVERY_MARKER, FATAL_MARKERS[0]))
+        passed, detail = validate_mce_serial_output(output)
+        self.assertTrue(passed, detail)
+
+    def test_identity_plan_unavailable_outcome_is_accepted_after_ready(self) -> None:
+        markers = list(BOOT_PROGRESS_MARKERS)
+        markers[7] = "Project Assembly: boot-continuity identity-map plan unavailable"
+        output = "\n".join((*markers, READY_MARKER, MCE_DELIVERY_MARKER, FATAL_MARKERS[0]))
         passed, detail = validate_mce_serial_output(output)
         self.assertTrue(passed, detail)
 
