@@ -18,12 +18,23 @@ QEMU boot harness requires the explicit smoke success marker. The new source
 contracts cover startup ordering, lock use, the request/owner/release
 transaction, and call-frame-relative helper accesses.
 
+Hosted validation:
+- GitHub Actions run #586 (run ID 48902002836) passed on commit
+  `a06625a238b8d87006cee43343f9f571cbe4285c`.
+- All five host-validation groups and native NASM assembly/link passed.
+- Normal OVMF/QEMU boot reached READY with the required allocator smoke
+  success marker.
+- Separate QEMU NMI/vector-2, machine-check/vector-18, and double-fault/vector-8
+  through IST1 delivery tests passed.
+- The native-validation report recorded native build and virtual boot as true;
+  final CI outcome enforcement passed.
+
 Validation boundary:
-- Hosted native assembly/link, the full host-validation groups, ordinary
-  OVMF/QEMU boot, and isolated NMI/MCE/double-fault delivery are pending.
+- This is BSP-side QEMU/OVMF runtime validation, not physical-hardware testing
+  or SMP allocation stress.
 - The smoke does not dereference, zero, map, or inspect allocated physical
   pages. It does not change page tables, CR3, TLB state, descriptors, or
-  interrupt state. It is not an SMP stress test or physical-hardware test.
+  interrupt state.
 
 ---
 
