@@ -23,8 +23,14 @@ Implemented:
   PCID-0 flush policy.
 
 Validation:
-- GitHub Actions validation is pending.
-- No M143 test or native boot pass is claimed until the workflow completes.
+- GitHub Actions run 96 (run ID 48863372304): PASS.
+- Source, ABI, build-manifest, boot/artifact, transactional build, ACPI/PCIe/
+  AML/UEFI, allocator/paging/address-space stages all passed.
+- Native NASM assembly/link and OVMF/QEMU boot passed.
+- Native validation report and required-outcome enforcement passed.
+- An earlier intermediate run (94) exposed an overstrict test assumption about
+  the stale-error fallthrough label; the regression was corrected, and run 96
+  passed on the completed branch head.
 
 Scope boundary:
 - Tests only; no kernel runtime assembly or paging behavior changed.
