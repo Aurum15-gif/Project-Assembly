@@ -8,6 +8,7 @@ BOOTINFO = (ROOT / "boot/uefi/bootinfo.inc").read_text()
 BOOT = (ROOT / "boot/uefi/bootloader.asm").read_text()
 KERNEL = (ROOT / "kernel/entry.asm").read_text()
 ARCH = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text()
+DESCRIPTOR_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text()
 SERIAL = (ROOT / "kernel/arch/x86_64/serial.asm").read_text()
 CPUID = (ROOT / "kernel/cpu/cpuid.asm").read_text()
 CPU_INFO = (ROOT / "include/cpu_info.inc").read_text()
@@ -147,9 +148,11 @@ if "lgdt [rel gdtr]" not in ARCH or "lidt [rel idtr]" not in ARCH:
     raise AssertionError("GDT or IDT is not loaded")
 if "mov [rel gdtr + 2], rax" not in ARCH or "mov [rel idtr + 2], rax" not in ARCH:
     raise AssertionError("Descriptor-table bases are not set to runtime addresses")
-if "dq 0x00AF9A000000FFFF" not in ARCH or "dq 0x00CF92000000FFFF" not in ARCH:
+if ("dq BSP_GDT_CODE_DESCRIPTOR" not in ARCH or "dq BSP_GDT_DATA_DESCRIPTOR" not in ARCH
+        or "BSP_GDT_CODE_DESCRIPTOR 0x00AF9A000000FFFF" not in DESCRIPTOR_ABI
+        or "BSP_GDT_DATA_DESCRIPTOR 0x00CF92000000FFFF" not in DESCRIPTOR_ABI):
     raise AssertionError("Expected flat 64-bit kernel GDT descriptors are missing")
-if "resb 256 * 16" not in ARCH or "dw (256 * 16) - 1" not in ARCH:
+if "resb BSP_IDT_BYTE_SIZE" not in ARCH or "dw BSP_IDT_BYTE_SIZE - 1" not in ARCH:
     raise AssertionError("IDT does not contain 256 16-byte entries")
 idt_installations = {
     int(vector): (int(stub), int(ist))
@@ -185,11 +188,13 @@ if "iretq" not in ARCH or "and rsp, -16" not in ARCH:
     raise AssertionError("Exception common entry lacks aligned dispatch and iretq")
 
 # TSS and IST stacks are required before relying on an emergency fault stack.
-for token in ("%define TSS_SIZE                    104", "ltr ax", "mov byte [rel gdt_tss_descriptor + 5], 0x89",
+for token in ("%define TSS_SIZE                    BSP_TSS_SIZE", "ltr ax", "mov byte [rel gdt_tss_descriptor + 5], BSP_GDT_TSS_ACCESS_AVAILABLE",
               "mov [rel tss64 + TSS_IST1], rax", "mov [rel tss64 + TSS_IST2], rax",
               "mov [rel tss64 + TSS_IST3], rax", "mov word [rel tss64 + TSS_IO_MAP_BASE], TSS_SIZE"):
     if token not in ARCH:
         raise AssertionError(f"TSS initialization is missing: {token}")
+if "BSP_TSS_SIZE 104" not in DESCRIPTOR_ABI or "BSP_GDT_TSS_ACCESS_BUSY 0x8B" not in DESCRIPTOR_ABI:
+    raise AssertionError("Shared TSS descriptor ABI constants are missing")
 for stack in ("privilege_stack_top", "double_fault_stack_top", "nmi_stack_top", "machine_check_stack_top"):
     if stack not in ARCH:
         raise AssertionError(f"Missing dedicated TSS stack: {stack}")
