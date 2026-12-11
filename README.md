@@ -2,12 +2,13 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — kernel position-independence audit (Milestone 50)
+## Current milestone — ELF relocation auditor hardening (Milestone 52)
 
-- Added `tools/check_position_independence.py` and 11 focused regression tests. The audit checks `BITS 64` / `DEFAULT REL` across all 22 kernel NASM modules, disallows explicit absolute addressing and symbol-valued address immediates, checks symbol-plus-register memory expressions, and preserves only the two documented image-header offset/size fields.
-- Corrected a real callback-pointer defect in `kernel/mm/direct_map_install.asm`: `mov rdx, direct_map_install_target_validate` embedded a zero-origin image offset. It now uses `lea rdx, [rel direct_map_install_target_validate]` to calculate the runtime address at the firmware-selected load base.
-- Added `docs/KERNEL_POSITION_INDEPENDENCE.md` describing the zero-origin flat-image load model, allowed header offsets, relative addressing rules, and validation limits.
-- Native NASM assembly/link and relocation-section inspection remain unverified because NASM is unavailable; actual QEMU/OVMF execution remains outstanding.
+- Hardened `tools/check_relocations.py` to validate ELF identification/header sizes, section-table alignment and null section zero, unique required output sections, power-of-two section alignment, and symbol section indices before accepting relocation records.
+- Added six malformed-ELF regression tests; the relocation suite now contains 17 tests.
+- Documented the accepted image-relative relocation exceptions, PC-relative-only kernel policy, parser integrity checks, and validation boundary in `docs/ELF_RELOCATION_AUDIT.md`.
+- The project v51 baseline includes the position-independence audit across 22 kernel modules and retained ELF relocation verification.
+- Native NASM assembly/link and actual QEMU/OVMF execution remain blocked by missing tools in this environment; no hardware boot or disk modification has occurred.
 
 ## Kernel and platform foundation
 
@@ -104,9 +105,9 @@ support.
 
 The boot information block is defined in `boot/uefi/bootinfo.inc`. Its magic value, version, size, and field offsets are shared by the bootloader and kernel. The kernel obtains its conventional-memory capacity summary from the validated, typed UEFI physical-memory inventory, derives sorted, page-aligned candidate ranges after subtracting reserved/runtime firmware descriptors and boot-owned overlays, and initializes a bounded free-extent allocator and owner ledger. Page-claim and owner-checked page-release APIs update metadata and increment a generation counter. Startup captures active paging state and uses a read-only UEFI identity resolver to validate the translation of one kernel BSS record. The verified access registry initializes empty; page zeroing requires additional page-table and cache-policy validation. The kernel entry convention is `RDI = boot information pointer`. The current exception-frame layout is documented in `docs/X86_64_EXCEPTION_HANDLING.md`. The CPU capability record and interpretation limits are documented in `docs/CPU_CAPABILITY_DISCOVERY.md`.
 
-The `KERNEL.BIN` format is a temporary flat, position-independent bootstrap image. It begins with a 32-byte versioned header containing a magic value, entry offset, and complete in-memory size including BSS; the loader validates these fields before transferring control. Both the file and its runtime footprint must fit within the 4 MiB allocation. The boot information block records the complete in-memory footprint for the physical-memory reservation overlay. The long-term executable format and relocation model remain open engineering decisions.
+The `KERNEL.BIN` format is a temporary flat, position-independent bootstrap image. It begins with a 32-byte versioned header containing a magic value, entry offset, and complete in-memory size including BSS; the loader validates these fields before transferring control. Both the file and its runtime footprint must fit within the 4 MiB allocation. The boot information block records the complete in-memory footprint for the physical-memory reservation overlay. The current flat-image model is position-independent: allocated kernel sections permit only PC-relative relocations, with two explicit image-relative absolute fields in the transport header. The diagnostic ELF retains relocation records so the build can audit that contract; see `docs/ELF_RELOCATION_AUDIT.md`.
 
-Native build and VM boot prerequisites, the Milestone 43 audit result, and the required validation sequence are tracked in `docs/NATIVE_VALIDATION_STATUS.md`.
+Native build and VM boot prerequisites and the required validation sequence are tracked in `docs/NATIVE_VALIDATION_STATUS.md`.
 A hosted GitHub Actions workflow at `.github/workflows/native-validation.yml` installs the native toolchain, builds the EFI/kernel images, and attempts a real QEMU/OVMF boot on push, pull request, or manual dispatch. It has not run from this local checkout; see the validation report for the current execution-environment blocker.
 
 ## Safety

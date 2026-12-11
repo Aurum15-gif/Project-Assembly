@@ -29,6 +29,7 @@ SHF_WRITE = 0x1
 SHF_ALLOC = 0x2
 SHF_EXECINSTR = 0x4
 SHN_UNDEF = 0
+SHN_LORESERVE = 0xFF00
 SHN_ABS = 0xFFF1
 R_X86_64_64 = 1
 R_X86_64_PC32 = 2
@@ -110,6 +111,8 @@ def _parse_sections(data: bytes, header: tuple) -> list[Section]:
         raise RelocationAuditError("ELF section-header table is missing or uses unsupported extended numbering")
     raw_headers = _bounded_slice(data, shoff, shentsize * shnum, "ELF section-header table")
     unpacked = [struct.unpack_from("<IIQQQQIIQQ", raw_headers, index * shentsize) for index in range(shnum)]
+    if any(unpacked[0]):
+        raise RelocationAuditError("ELF section zero is not the required null section")
     names_header = unpacked[shstrndx]
     if names_header[1] != SHT_STRTAB:
         raise RelocationAuditError("ELF section-name table is not a string table")
@@ -118,8 +121,12 @@ def _parse_sections(data: bytes, header: tuple) -> list[Section]:
     for index, raw in enumerate(unpacked):
         name_offset, section_type, flags, address, offset, size, link, info, alignment, entry_size = raw
         name = "" if index == 0 else _cstring(names, name_offset, "ELF section name")
+        if alignment not in (0, 1) and alignment & (alignment - 1):
+            raise RelocationAuditError(f"ELF section {name or index} has a non-power-of-two alignment")
         if section_type != SHT_NOBITS:
             _bounded_slice(data, offset, size, f"ELF section {name or index}")
+            if alignment > 1 and offset % alignment:
+                raise RelocationAuditError(f"ELF section {name or index} file offset is misaligned")
         sections.append(Section(index, name, section_type, flags, address, offset, size, link, info, alignment, entry_size))
     return sections
 
@@ -137,8 +144,12 @@ def _parse_symbol_tables(data: bytes, sections: list[Section]) -> dict[int, list
         strings = _bounded_slice(data, strings_section.offset, strings_section.size, "ELF symbol string table")
         raw_symbols = _bounded_slice(data, section.offset, section.size, f"symbol table {section.name}")
         symbols: list[Symbol] = []
+        if section.offset % 8:
+            raise RelocationAuditError(f"symbol table {section.name!r} is misaligned")
         for offset in range(0, len(raw_symbols), 24):
             name_offset, _info, _other, shndx, value, _size = struct.unpack_from("<IBBHQQ", raw_symbols, offset)
+            if shndx not in (SHN_UNDEF, SHN_ABS) and shndx < SHN_LORESERVE and shndx >= len(sections):
+                raise RelocationAuditError(f"symbol table {section.name!r} contains an invalid section index")
             name = "" if name_offset == 0 else _cstring(strings, name_offset, "ELF symbol")
             symbols.append(Symbol(name, value, shndx))
         tables[section.index] = symbols
@@ -153,11 +164,28 @@ def audit_elf(data: bytes) -> RelocationSummary:
     ident, elf_type, machine, version = header[:4]
     if ident[:4] != ELF_MAGIC or ident[4] != ELFCLASS64 or ident[5] != ELFDATA2LSB:
         raise RelocationAuditError("input is not a little-endian ELF64 file")
+    if ident[6] != 1:
+        raise RelocationAuditError("ELF identification version is unsupported")
     if elf_type != ET_EXEC or machine != EM_X86_64 or version != 1:
         raise RelocationAuditError("input is not a finalized x86-64 ELF executable")
+    if header[8] != 64:
+        raise RelocationAuditError("ELF header size is not 64 bytes")
+    if header[9] not in (0, 56):
+        raise RelocationAuditError("ELF program-header entry size is invalid")
+    if header[10] and header[9] != 56:
+        raise RelocationAuditError("ELF program-header table has an invalid entry size")
+    if header[11] != 64:
+        raise RelocationAuditError("ELF section-header entry size is not 64 bytes")
+    if header[6] < 64 or header[6] % 8:
+        raise RelocationAuditError("ELF section-header table offset is invalid or misaligned")
     entry_address = header[4]
     sections = _parse_sections(data, header)
-    section_by_name = {section.name: section for section in sections}
+    section_by_name: dict[str, Section] = {}
+    for section in sections:
+        if section.name in (".kernel_header", ".text", ".rodata", ".data", ".bss"):
+            if section.name in section_by_name:
+                raise RelocationAuditError(f"linked ELF contains duplicate required output section {section.name}")
+            section_by_name[section.name] = section
     for required in (".kernel_header", ".text", ".rodata", ".data", ".bss"):
         if required not in section_by_name:
             raise RelocationAuditError(f"linked ELF is missing required output section {required}")

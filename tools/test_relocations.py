@@ -171,6 +171,54 @@ class RelocationAuditTests(unittest.TestCase):
         with self.assertRaisesRegex(RelocationAuditError, "BSS extent is inconsistent"):
             audit_elf(_elf_fixture(memory_size=0x2800))
 
+    @staticmethod
+    def _mutate_section_header(data: bytes, index: int, field_offset: int, value: int) -> bytes:
+        changed = bytearray(data)
+        section_table = struct.unpack_from("<Q", changed, 40)[0]
+        struct.pack_into("<Q", changed, section_table + index * 64 + field_offset, value)
+        return bytes(changed)
+
+    def test_rejects_wrong_elf_header_size(self) -> None:
+        data = bytearray(_elf_fixture())
+        struct.pack_into("<H", data, 52, 63)
+        with self.assertRaisesRegex(RelocationAuditError, "header size"):
+            audit_elf(bytes(data))
+
+    def test_rejects_misaligned_section_table(self) -> None:
+        data = bytearray(_elf_fixture())
+        section_table = struct.unpack_from("<Q", data, 40)[0]
+        struct.pack_into("<Q", data, 40, section_table + 1)
+        with self.assertRaisesRegex(RelocationAuditError, "offset is invalid or misaligned"):
+            audit_elf(bytes(data))
+
+    def test_rejects_non_null_section_zero(self) -> None:
+        data = bytearray(_elf_fixture())
+        section_table = struct.unpack_from("<Q", data, 40)[0]
+        struct.pack_into("<I", data, section_table, 1)
+        with self.assertRaisesRegex(RelocationAuditError, "section zero"):
+            audit_elf(bytes(data))
+
+    def test_rejects_duplicate_required_output_section(self) -> None:
+        data = bytearray(_elf_fixture())
+        section_table = struct.unpack_from("<Q", data, 40)[0]
+        text_name = struct.unpack_from("<I", data, section_table + 2 * 64)[0]
+        struct.pack_into("<I", data, section_table + 3 * 64, text_name)
+        with self.assertRaisesRegex(RelocationAuditError, "duplicate required output section"):
+            audit_elf(bytes(data))
+
+    def test_rejects_non_power_of_two_section_alignment(self) -> None:
+        data = self._mutate_section_header(_elf_fixture(), 2, 48, 3)
+        with self.assertRaisesRegex(RelocationAuditError, "non-power-of-two alignment"):
+            audit_elf(data)
+
+    def test_rejects_symbol_with_invalid_section_index(self) -> None:
+        data = bytearray(_elf_fixture())
+        section_table = struct.unpack_from("<Q", data, 40)[0]
+        symtab_offset = struct.unpack_from("<Q", data, section_table + 8 * 64 + 24)[0]
+        struct.pack_into("<H", data, symtab_offset + 24 + 6, 0x1234)
+        with self.assertRaisesRegex(RelocationAuditError, "invalid section index"):
+            audit_elf(bytes(data))
+
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

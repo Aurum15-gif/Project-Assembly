@@ -1,32 +1,66 @@
 # Implementation Status
 
-## Current milestone — kernel startup safety contract (Milestone 42)
+## Current milestone — ELF relocation auditor hardening (Milestone 52)
 
-**Host-side source regression tests:** passing (8 tests)
-**Full `make check`:** passing
+**Source changes:** complete
+**Relocation parser regression tests:** passing (17 tests)
+**Python compilation and shell syntax checks:** passing
 **Native NASM assembly/link:** blocked because NASM is unavailable
 **Actual QEMU/OVMF boot:** blocked because QEMU and OVMF are unavailable
 **Target hardware:** not tested
 
 ### Implemented
 
-1. Added `tools/test_kernel_startup.py` and integrated it into `make check`.
-2. Locked down interrupt and direction-flag initialization, private stack
-   alignment, BSS clearing before external calls, and boot-information
-   validation before firmware-pointer use.
-3. Added source checks for framebuffer validation before writes, absence of
-   paging-control/TLB-changing instructions in startup, safe idle/fatal halt
-   loops, and the kernel-ready marker location.
-4. Documented the invariants and validation boundary in
-   `docs/KERNEL_STARTUP_CONTRACT.md`.
+1. Validated ELF identification version, ELF header size, program-header entry
+   size, section-header entry size, and section-table offset alignment.
+2. Required the null section at index zero to contain only zero fields.
+3. Rejected duplicate required kernel output sections and non-power-of-two
+   section alignment values.
+4. Validated symbol-table alignment and rejected ordinary symbol section
+   indices that fall outside the section table.
+5. Added six malformed-ELF regression tests covering header size, section-table
+   alignment, section zero, duplicate output sections, section alignment, and
+   invalid symbol section indices.
+6. Documented the supported relocation model and parser validation boundary in
+   `docs/ELF_RELOCATION_AUDIT.md`.
 
-### Runtime boundary
+### Runtime and validation boundary
 
-This milestone adds tests and documentation only; it does not change kernel
-runtime behavior. The checks inspect source and do not execute NASM. The
-project remains an early bootstrap, not an installable desktop OS. Do not
-install or boot it on the target PC before native build, VM boot, and hardware
-validation are completed.
+These changes harden the host-side ELF parser only. They do not alter kernel
+runtime behavior, activate paging, or prove that the NASM source assembles. The
+latest verified repository baseline is Milestone 51 (`1e6ff25f79489e2d911ed28440e203b23096f08e`); this work is the next source-level milestone. Native assembly/link, a real QEMU/OVMF boot, and target-hardware validation remain mandatory. Do not install or boot this project on the target PC before those gates pass.
+
+---
+
+## Previous milestone — finalized ELF relocation verification (Milestone 51)
+
+**Source implementation:** complete
+**Host-side checks:** passing at release
+**Native NASM assembly/link:** blocked because NASM was unavailable
+**Actual QEMU/OVMF boot:** not performed
+**Target hardware:** not tested
+
+### Implemented
+
+1. Linked a diagnostic ELF with retained relocation records using LLD
+   `--emit-relocs` alongside the flat kernel image.
+2. Added `tools/check_relocations.py` to parse ELF64 relocation records and
+   enforce PC-relative relocations in allocated kernel sections, with exactly
+   two approved image-header absolute fields.
+3. Verified the entry symbol, image file end, runtime footprint, W^X section
+   classes, BSS extent, relocation targets, and symbol resolution.
+4. Integrated relocation artifact verification into the native build and
+   regression suite.
+
+### Runtime and validation boundary
+
+The release passed 199 automated unit-test cases across 16 suites and
+synthetic LLD relocation smoke tests. The actual project NASM assembly/link was
+blocked before assembly because NASM was unavailable. QEMU/OVMF were also
+unavailable, so no real VM boot was performed. No USB or target SSD was
+accessed. Paging/address-space activation remains disconnected from startup.
+
+---
 
 ---
 
