@@ -582,6 +582,124 @@ assert "call address_space_build_verify_descriptor_state" not in prepare_block
 print("live PAT/MTRR candidate-root cache continuity audit: 42 structural checks passed")
 
 
+# Milestone 152: aggregate transition preconditions are accepted only when
+# paging-space, allocator, root inventory, build, callback and cache snapshots
+# remain unchanged across the full M147-M151/M148 audit.
+assert "GLOBAL address_space_build_verify_transition_preconditions" in ASM
+pre_start = ASM.index("address_space_build_verify_transition_preconditions:")
+pre_end = ASM.index("GLOBAL address_space_build_verify_fault_path", pre_start)
+preconditions = ASM[pre_start:pre_end]
+for token in (
+    "call paging_space_validate_pair",
+    "call address_space_build_verify_descriptor_state",
+    "call paging_global_lock_try_acquire",
+    "call paging_global_lock_release",
+    "call paging_root_set_validate_locked",
+    "PAGING_ROOT_SET_INFO.generation",
+    "PAGING_ROOT_SET_INFO.count",
+    "PAGING_ROOT_SET_INFO.capacity",
+    "PAGING_ROOT_SET_INFO.roots_pointer",
+    "PAGING_SPACE_INFO.generation",
+    "PAGING_SPACE_INFO.activation_generation",
+    "PAGING_SPACE_INFO.mapping_count",
+    "PAGING_SPACE_INFO.mappings_pointer",
+    "PAGE_ALLOCATOR_INFO.generation",
+    "PAGE_ALLOCATOR_INFO.free_ranges_pointer",
+    "PAGE_ALLOCATOR_INFO.owners_pointer",
+    "PAGE_ALLOCATOR_INFO.total_pages",
+    "PAGE_ALLOCATOR_INFO.free_pages",
+    "PAGE_ALLOCATOR_INFO.owned_pages",
+    "ADDRESS_SPACE_BUILD_INFO.sealed_generation",
+    "DIRECT_MAP_INSTALL_INFO.allocator_generation",
+    "BOOT_MAP_INSTALL_INFO.allocator_generation",
+    "PAGING_SPACE_CONTEXT.table_resolver",
+    "PAGING_SPACE_CONTEXT.table_owner_validator",
+    "PAGING_SPACE_CONTEXT.target_validator",
+    "PAGING_SPACE_CONTEXT.serialization_lock",
+    "call cache_policy_verify_live_snapshot",
+    "ADDRESS_SPACE_BUILD_ERROR_TRANSITION_LOCK",
+    "ADDRESS_SPACE_BUILD_ERROR_TRANSITION_REGISTRY",
+    "ADDRESS_SPACE_BUILD_ERROR_TRANSITION_STALE",
+):
+    assert token in preconditions, token
+
+assert preconditions.count("call paging_global_lock_try_acquire") == 2
+assert preconditions.count("call paging_root_set_validate_locked") == 2
+assert preconditions.count("call cache_policy_verify_live_snapshot") == 3
+assert preconditions.count("call address_space_build_verify_descriptor_state") == 1
+assert preconditions.count("call paging_space_validate_pair") == 3
+assert preconditions.count("call .precond_check_candidate_root") == 2
+assert "cmp rax, [rsp + 88]" in preconditions
+assert "cmp rax, [rsp + 64]" in preconditions
+assert "cmp rax, [rsp + 80]" in preconditions
+assert "cmp rdx, [rsp + 112]" in preconditions
+assert "cmp eax, [rsp + 324]" in preconditions
+assert "mov dword [rsp + 320], 1" in preconditions
+assert "mov dword [rsp + 320], 0" in preconditions
+assert "sub rsp, 472" in preconditions
+assert "add rsp, 472" in preconditions
+first_lock = preconditions.index("call paging_global_lock_try_acquire")
+first_space_generation = preconditions.index("mov rax, [r13 + PAGING_SPACE_INFO.generation]")
+first_allocator_generation = preconditions.index("mov rcx, [rax + PAGE_ALLOCATOR_INFO.generation]")
+assert first_lock < first_space_generation < first_allocator_generation
+descriptor_audit = preconditions.index("call address_space_build_verify_descriptor_state")
+first_release = preconditions.index("call paging_global_lock_release")
+second_lock = preconditions.index("call paging_global_lock_try_acquire", first_lock + 1)
+second_release = preconditions.index("call paging_global_lock_release", first_release + 1)
+assert first_release < descriptor_audit < second_lock < second_release
+for token in (
+    "PAGING_SPACE_CONTEXT.resolver_cookie",
+    "PAGING_SPACE_CONTEXT.table_owner_cookie",
+    "PAGING_SPACE_CONTEXT.target_cookie",
+    "PAGING_SPACE_CONTEXT.serialization_lock",
+    "PAGING_SPACE_CONTEXT.flags",
+    "PAGING_SPACE_INFO.mappings_pointer",
+    "PAGE_ALLOCATOR_INFO.free_range_count",
+    "PAGE_ALLOCATOR_INFO.free_range_capacity",
+    "PAGE_ALLOCATOR_INFO.owner_count",
+    "PAGE_ALLOCATOR_INFO.owner_capacity",
+    "DIRECT_MAP_INSTALL_CONTEXT.page_allocator_info",
+    "DIRECT_MAP_INSTALL_CONTEXT.cache_policy_info",
+    "DIRECT_MAP_INSTALL_CONTEXT.install_info",
+    "BOOT_MAP_CONTEXT.page_allocator_info",
+    "BOOT_MAP_CONTEXT.cache_policy_info",
+    "BOOT_MAP_CONTEXT.install_info",
+):
+    assert token in preconditions, token
+candidate_scan = preconditions[
+    preconditions.index(".precond_check_candidate_root:"):
+    preconditions.index(".precond_registry_locked:")
+]
+# This is a local CALL, so its frame-relative references include the pushed
+# return-address slot and must be eight bytes beyond the caller's local slots.
+assert "mov r14, [rsp + 112]" in candidate_scan
+assert "mov ecx, [rsp + 104]" in candidate_scan
+assert "mov r8, [rsp + 32]" in candidate_scan
+assert "cmp r8, [rsp + 128]" in candidate_scan
+assert "PAGING_ROOT_FLAG_INACTIVE" in candidate_scan
+
+for forbidden in (
+    r"(?m)^\\s*mov\\s+cr[0-4]\\s*,",
+    r"(?m)^\\s*wrmsr\\b",
+    r"(?m)^\\s*invlpg\\b",
+    r"(?m)^\\s*invpcid\\b",
+    r"(?m)^\\s*lgdt\\b",
+    r"(?m)^\\s*lidt\\b",
+    r"(?m)^\\s*ltr\\b",
+):
+    assert re.search(forbidden, preconditions) is None, forbidden
+assert "call address_space_build_verify_transition_preconditions" not in ENTRY.lower()
+assert "call address_space_build_verify_transition_preconditions" not in prepare_block
+for token in (
+    "ADDRESS_SPACE_BUILD_ERROR_TRANSITION_LOCK 17",
+    "ADDRESS_SPACE_BUILD_ERROR_TRANSITION_REGISTRY 18",
+    "ADDRESS_SPACE_BUILD_ERROR_TRANSITION_STALE 19",
+    "ADDRESS_SPACE_BUILD_ERROR_TRANSITION_CACHE 20",
+):
+    assert token in ABI
+print("sealed transition precondition snapshot: 50 structural checks passed")
+
+
 # Milestone 152: prove the NMI/double-fault/MCE entry and fatal-dispatch
 # dependency chain is resident in the candidate root, including its serial
 # diagnostic dependencies and linker-section ownership.
