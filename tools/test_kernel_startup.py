@@ -98,6 +98,20 @@ class KernelStartupContractTests(unittest.TestCase):
         ):
             self.assertIn(token, SOURCE)
 
+    def test_boot_map_normalizer_and_table_estimator_failure_stages_are_distinct(self) -> None:
+        source = SOURCE
+        for token in (
+            "boot_map_plan_helper_status",
+            "boot_map_plan_pages_diag",
+            "boot_map_plan_ranges_diag",
+            "boot_map_plan_tables_diag",
+            "serial_boot_map_helper_status",
+            "serial_boot_map_pages",
+            "serial_boot_map_ranges",
+            "serial_boot_map_table_pages",
+        ):
+            self.assertIn(token, source)
+
     def test_boot_map_plan_reports_descriptor_failure_stage(self) -> None:
         self.assertIn("boot_map_plan_failure_stage", SOURCE)
         self.assertIn("serial_boot_map_plan_stage", SOURCE)

@@ -50,6 +50,10 @@ GLOBAL boot_map_descriptor_find
 GLOBAL boot_map_target_validate
 GLOBAL boot_map_plan_build
 GLOBAL boot_map_plan_failure_stage
+GLOBAL boot_map_plan_helper_status
+GLOBAL boot_map_plan_pages_diag
+GLOBAL boot_map_plan_ranges_diag
+GLOBAL boot_map_plan_tables_diag
 GLOBAL boot_map_descriptor_diag_requested_base
 GLOBAL boot_map_descriptor_diag_requested_length
 GLOBAL boot_map_descriptor_diag_requested_type
@@ -1140,7 +1144,11 @@ boot_map_plan_build:
     ; caller's descriptor array and raw UEFI map bytes. It is safe to report
     ; later validation errors through this pointer.
     mov rbp, [rsp + 32]
-    mov dword [rsp + 36], 0       ; set only for a GOP framebuffer absent from all UEFI descriptors
+    mov dword [rsp + 36], 0
+    mov dword [rel boot_map_plan_helper_status], 0
+    mov qword [rel boot_map_plan_pages_diag], 0
+    mov dword [rel boot_map_plan_ranges_diag], 0
+    mov qword [rel boot_map_plan_tables_diag], 0       ; set only for a GOP framebuffer absent from all UEFI descriptors
 
     cmp dword [r15 + PAGING_INFO.flags], 0
     je .plan_paging
@@ -1442,18 +1450,35 @@ boot_map_plan_build:
 
     mov dword [rel boot_map_plan_failure_stage], 9
     ; Normalize overlaps, calculate exact table buckets, and seal PLAN_ONLY.
+    mov dword [rel boot_map_plan_failure_stage], 10
     mov rdi, rbp
     mov rsi, [rbx + BOOT_MAP_CONTEXT.ranges_pointer]
     call boot_map_normalize_ranges
     test eax, eax
-    jnz .plan_helper_error
+    jz .plan_normalize_ok
+    mov [rel boot_map_plan_helper_status], eax
+    jmp .plan_helper_error
+.plan_normalize_ok:
+    mov dword [rel boot_map_plan_failure_stage], 11
     mov rdi, rbp
     mov rsi, [rbx + BOOT_MAP_CONTEXT.ranges_pointer]
     call boot_map_estimate_tables
     test eax, eax
-    jnz .plan_helper_error
+    jz .plan_estimate_ok
+    mov [rel boot_map_plan_helper_status], eax
+    jmp .plan_helper_error
+.plan_estimate_ok:
+    mov rax, [rbp + BOOT_MAP_PLAN_INFO.total_pages]
+    mov [rel boot_map_plan_pages_diag], rax
+    mov eax, [rbp + BOOT_MAP_PLAN_INFO.range_count]
+    mov [rel boot_map_plan_ranges_diag], eax
+    mov rax, [rbp + BOOT_MAP_PLAN_INFO.table_pages]
+    mov [rel boot_map_plan_tables_diag], rax
     test qword [rbp + BOOT_MAP_PLAN_INFO.total_pages], 0
-    jz .plan_plan_error
+    jnz .plan_nonempty
+    mov dword [rel boot_map_plan_failure_stage], 12
+    jmp .plan_plan_error
+.plan_nonempty:
     mov dword [rbp + BOOT_MAP_PLAN_INFO.flags], (BOOT_MAP_FLAG_VALID | BOOT_MAP_FLAG_PLAN_ONLY)
     cmp dword [rsp + 36], 0
     je .plan_framebuffer_provenance_done
@@ -2060,6 +2085,15 @@ SECTION .bss nobits alloc noexec write align=4
 alignb 4
 boot_map_plan_failure_stage:
     resd 1
+boot_map_plan_helper_status:
+    resd 1
+boot_map_plan_ranges_diag:
+    resd 1
+alignb 8
+boot_map_plan_pages_diag:
+    resq 1
+boot_map_plan_tables_diag:
+    resq 1
 alignb 8
 boot_map_descriptor_diag_requested_base:
     resq 1

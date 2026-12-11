@@ -55,6 +55,10 @@ extern direct_map_cache_inner_error
 extern cache_policy_capture
 extern boot_map_plan_build
 extern boot_map_plan_failure_stage
+extern boot_map_plan_helper_status
+extern boot_map_plan_pages_diag
+extern boot_map_plan_ranges_diag
+extern boot_map_plan_tables_diag
 extern boot_map_descriptor_diag_requested_base
 extern boot_map_descriptor_diag_requested_length
 extern boot_map_descriptor_diag_requested_type
@@ -550,6 +554,22 @@ kernel_entry:
     lea rdi, [rel serial_boot_map_plan_stage]
     call arch_serial_write
     mov edi, [rel boot_map_plan_failure_stage]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_boot_map_helper_status]
+    call arch_serial_write
+    mov edi, [rel boot_map_plan_helper_status]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_boot_map_pages]
+    call arch_serial_write
+    mov rdi, [rel boot_map_plan_pages_diag]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_boot_map_ranges]
+    call arch_serial_write
+    mov edi, [rel boot_map_plan_ranges_diag]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_boot_map_table_pages]
+    call arch_serial_write
+    mov rdi, [rel boot_map_plan_tables_diag]
     call arch_serial_write_hex64
     cmp dword [rel boot_map_plan_failure_stage], 8
     jne .boot_map_plan_unavailable
@@ -1138,6 +1158,14 @@ serial_boot_map_plan_status:
     db 'Project Assembly: boot-map plan status (hex): ', 0
 serial_boot_map_plan_stage:
     db 'Project Assembly: boot-map plan failure stage (hex): ', 0
+serial_boot_map_helper_status:
+    db 'Project Assembly: boot-map helper status (hex): ', 0
+serial_boot_map_pages:
+    db 'Project Assembly: boot-map planned pages (hex): ', 0
+serial_boot_map_ranges:
+    db 'Project Assembly: boot-map normalized ranges (hex): ', 0
+serial_boot_map_table_pages:
+    db 'Project Assembly: boot-map estimated table pages (hex): ', 0
 serial_boot_map_framebuffer_base:
     db 'Project Assembly: GOP framebuffer base (hex): ', 0
 serial_boot_map_framebuffer_size:
