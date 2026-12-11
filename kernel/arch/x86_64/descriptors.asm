@@ -21,6 +21,8 @@ global exception_halt_message
 global exception_halt_message_end
 global nmi_exception_message
 global nmi_exception_message_end
+global mce_exception_message
+global mce_exception_message_end
 extern arch_serial_write
 
 %define TSS_SIZE                    BSP_TSS_SIZE
@@ -384,9 +386,16 @@ kernel_exception_dispatch:
     ; This lets the QEMU monitor test distinguish an actual NMI dispatch from
     ; an unrelated fatal exception.
     cmp qword [rel last_exception_vector], 2
-    jne .exception_generic_message
+    jne .exception_check_mce
     sub rsp, 8
     lea rdi, [rel nmi_exception_message]
+    call arch_serial_write
+    add rsp, 8
+.exception_check_mce:
+    cmp qword [rel last_exception_vector], 18
+    jne .exception_generic_message
+    sub rsp, 8
+    lea rdi, [rel mce_exception_message]
     call arch_serial_write
     add rsp, 8
 .exception_generic_message:
@@ -407,6 +416,9 @@ exception_halt_message_end:
 nmi_exception_message:
     db 'Project Assembly: NMI vector 2 dispatched', 13, 10, 0
 nmi_exception_message_end:
+mce_exception_message:
+    db 'Project Assembly: machine-check vector 18 dispatched', 13, 10, 0
+mce_exception_message_end:
 
 section .data progbits alloc noexec write align=8
 
