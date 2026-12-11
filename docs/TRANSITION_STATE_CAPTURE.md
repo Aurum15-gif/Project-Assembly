@@ -57,3 +57,32 @@ This snapshot is deliberately partial. A later verifier must check the record
 against the candidate page tables and close the remaining descriptor, TSS,
 FS/GS-base, paging-mode, and post-switch reference dependencies before any
 CR3 activation work is considered.
+
+
+## M147 candidate-root continuity check
+
+`address_space_build_verify_transition_state(RDI=ADDRESS_SPACE_BUILD_CONTEXT *,
+RSI=BSP_TRANSITION_STATE *)` is a separate read-only check against the prepared
+candidate root. It requires the build's sealed state and a valid inactive-root
+context; it rejects a candidate that aliases the active root.
+
+The verifier checks identity translations and 4-KiB leaf policy for:
+
+- the captured continuation RIP (supervisor, read-only, executable);
+- the eight-byte return-address slot immediately below captured caller RSP
+  (supervisor, writable, NX);
+- the complete GDTR extent (`limit + 1` bytes);
+- the complete 4096-byte IDTR extent.
+
+All four extents must be supervisor identity mappings. Data ranges must be
+writable/NX; the code range must be read-only/executable. The walker also
+rejects user mappings, non-4-KiB leaves, non-WB leaf selectors, PAT, and global
+translations for these transition-critical pages. Selector values must be
+ring-0 GDT selectors and fit within the captured GDTR limit. IF must be clear
+in the captured RFLAGS.
+
+This check does not parse GDT or IDT descriptor contents, decode the TSS base,
+inspect RSP0/IST pointers, walk every IDT handler target, capture FS/GS MSR
+bases, or validate fresh CR3/CR4/EFER state. It is not called by startup and is
+not folded into the activation READY report. Passing it is not permission to
+load CR3.
