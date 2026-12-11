@@ -733,7 +733,14 @@ address_space_build_verify_cpu_state:
     jz .cpu_state_bad_context
 
     ; The snapshot must be exactly the same live CPU state that the pair
-    ; validator just revalidated against the active PAGING_INFO.
+    ; validator just revalidated against the active PAGING_INFO. This audit
+    ; requires IF=0, and does not claim to mask NMI/MCE.
+    pushfq
+    pop rax
+    test rax, (1 << 9)
+    jnz .cpu_state_bad_mode
+    test qword [r12 + BSP_TRANSITION_STATE.rflags], (1 << 9)
+    jnz .cpu_state_bad_record
     mov rax, [r12 + BSP_TRANSITION_STATE.cr0]
     cmp rax, [r15 + PAGING_INFO.cr0]
     jne .cpu_state_stale
@@ -749,9 +756,7 @@ address_space_build_verify_cpu_state:
 
     ; Long mode and this kernel's protection contract require PE, PG, WP,
     ; PAE, LME, LMA, and NXE. Pair validation already checks mode widths.
-    test qword [r12 + BSP_TRANSITION_STATE.cr0], (1 << 0) | (1 << 16) | (1 << 31)
-    jz .cpu_state_bad_mode
-    mov rax, [r12 + BSP_TRANSITION_STATE.cr0]
+    mov eax, [r12 + BSP_TRANSITION_STATE.cr0]
     and eax, ((1 << 0) | (1 << 16) | (1 << 31))
     cmp eax, ((1 << 0) | (1 << 16) | (1 << 31))
     jne .cpu_state_bad_mode
