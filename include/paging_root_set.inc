@@ -17,6 +17,10 @@
 %define PAGING_ROOT_SET_STATUS_OWNER       9
 %define PAGING_ROOT_SET_STATUS_RETIRE       10
 %define PAGING_ROOT_SET_STATUS_SPACE        11
+%define PAGING_ROOT_SET_STATUS_NOT_EMPTY    12
+%define PAGING_ROOT_SET_STATUS_LEAKED       13
+%define PAGING_ROOT_SET_STATUS_RECLAIM      14
+%define PAGING_ROOT_SET_STATUS_METADATA     15
 
 ; Init context is fixed-size and caller-owned. For the initial root the
 ; resolver/owner callbacks must be the audited UEFI identity implementations.
@@ -49,3 +53,35 @@ endstruc
 ; paging_root_set_retire_inactive(RDI=root set, RSI=root PA,
 ;                                RDX=PAGING_SPACE_INFO *,
 ;                                RCX=PAGING_SPACE_CONTEXT *) -> status.
+
+; Finalize an already-retired inactive root only after all mappings and
+; intermediate page tables have been removed. The root page must be empty,
+; exclusively PAGE_OWNER_PAGE_TABLE-owned, and free of any known detached-table
+; release failures. The callback releases exactly the root page and returns
+; EAX=1 only after the allocator has committed the release. On callback failure
+; the descriptor remains registered and the root remains owned. On success the
+; root descriptor is removed and PAGING_SPACE_INFO is marked DESTROYED; the
+; caller may then release PAGING_SPACE_INFO, PAGING_SPACE_CONTEXT, PAGING_INFO,
+; and mapping storage. This routine never frees caller-owned metadata.
+;
+; The callback is invoked while IF=0 and the global page-table mutation lock is
+; held. It must not map, access, or mutate page tables and must not reacquire
+; that lock. The current contract is BSP-only and is not an SMP allocator API.
+%define PAGING_ROOT_SET_FINALIZE_CONTEXT_VALID 1
+struc PAGING_ROOT_SET_FINALIZE_CONTEXT
+    .root_set:              resq 1
+    .root_physical:         resq 1
+    .space_info:            resq 1
+    .space_context:         resq 1
+    .release_root_page:     resq 1 ; RDI=root PA, RSI=PAGE_OWNER_PAGE_TABLE, RDX=cookie -> EAX=1
+    .release_cookie:        resq 1
+    .flags:                 resd 1
+    .reserved:              resd 1
+endstruc
+
+%if PAGING_ROOT_SET_FINALIZE_CONTEXT_size != 56
+    %error "PAGING_ROOT_SET_FINALIZE_CONTEXT must remain 56 bytes"
+%endif
+
+; paging_root_set_finalize_retired(RDI=PAGING_ROOT_SET_FINALIZE_CONTEXT *)
+; -> PAGING_ROOT_SET_STATUS_*.

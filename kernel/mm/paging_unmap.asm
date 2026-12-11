@@ -842,6 +842,13 @@ paging_space_unmap_page:
     inc dword [rsp + UNMAP_LOCAL_RECLAIMED]
     jmp .release_next_depth
 .release_leaked:
+    ; Preserve a per-address-space, saturating failure count. A later root
+    ; finalizer refuses to reclaim the root while any detached table page is
+    ; known to remain allocator-owned and unreclaimed.
+    cmp dword [r12 + PAGING_SPACE_INFO.table_page_release_failures], -1
+    je .release_leak_counted
+    inc dword [r12 + PAGING_SPACE_INFO.table_page_release_failures]
+.release_leak_counted:
     inc dword [rsp + UNMAP_LOCAL_LEAK_COUNT]
 .release_next_depth:
     dec dword [rsp + UNMAP_LOCAL_DEPTH]

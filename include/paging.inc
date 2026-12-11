@@ -192,6 +192,7 @@ endstruc
 %define PAGING_SPACE_FLAG_EVER_ACTIVATED (1 << 2)
 %define PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED (1 << 3)
 %define PAGING_SPACE_FLAG_RETIRING        (1 << 4)
+%define PAGING_SPACE_FLAG_DESTROYED       (1 << 5) ; terminal; caller may now release metadata storage
 %define PAGING_SPACE_MAP_FLAG_VALID     (1 << 0)
 
 %define PAGING_SPACE_ERROR_NONE          0
@@ -224,7 +225,7 @@ struc PAGING_SPACE_INFO
     .pcid:                  resd 1   ; current implementation reserves PCID 0
     .level_count:           resd 1
     .activation_generation: resq 1
-    .reserved:              resd 1
+    .table_page_release_failures: resd 1 ; saturating count of detached table pages whose release callback failed
     .physical_address_bits: resd 1
 endstruc
 

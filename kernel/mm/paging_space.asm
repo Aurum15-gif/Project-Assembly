@@ -230,12 +230,14 @@ paging_space_validate_pair:
     cmp dword [rbx + PAGING_SPACE_INFO.flags], 0
     je .bad
     mov eax, [rbx + PAGING_SPACE_INFO.flags]
+    test eax, PAGING_SPACE_FLAG_DESTROYED
+    jnz .bad
     test eax, ~(PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED | PAGING_SPACE_FLAG_RETIRING)
     jnz .bad
     test eax, PAGING_SPACE_FLAG_VALID
     jz .bad
-    cmp dword [rbx + PAGING_SPACE_INFO.reserved], 0
-    jne .bad
+    ; table_page_release_failures is a monotonic diagnostic counter. Any
+    ; nonzero value blocks retired-root finalization but does not corrupt the pair.
     cmp dword [rbx + PAGING_SPACE_INFO.pcid], 0
     jne .bad
     cmp qword [rbx + PAGING_SPACE_INFO.generation], 0
@@ -653,7 +655,7 @@ paging_space_init:
     mov dword [rbx + PAGING_SPACE_INFO.pcid], 0
     mov qword [rbx + PAGING_SPACE_INFO.generation], 1
     mov qword [rbx + PAGING_SPACE_INFO.activation_generation], 0
-    mov qword [rbx + PAGING_SPACE_INFO.reserved], 0
+    mov dword [rbx + PAGING_SPACE_INFO.table_page_release_failures], 0
     mov rax, [r13 + PAGING_SPACE_CONTEXT.target_paging_info]
     mov eax, [rax + PAGING_INFO.physical_address_bits]
     mov [rbx + PAGING_SPACE_INFO.physical_address_bits], eax

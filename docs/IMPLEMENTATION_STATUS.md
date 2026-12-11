@@ -1,28 +1,28 @@
 # Implementation Status
 
-## Current milestone — inactive address-space retirement (Milestone 70)
+## Current milestone — retired-root finalization gate (Milestone 71)
 
-**Source implementation:** one-way inactive-root retirement/quarantine added; root remains alias-scanned
-**Reference/source-contract tests:** 49 focused root-set tests pass; 23 paging-space lifecycle tests pass
-**Host validation:** all five bounded groups passed independently (`check-audit`, `check-boot`, `check-build-transaction`, `check-firmware`, `check-memory`); aggregate `make check` was not run as one command in this milestone
-**Native NASM assembly/link:** blocked until NASM is available
+**Source implementation:** added `paging_root_set_finalize_retired`; empty retired roots can be released from the sealed inventory after all mappings and child tables have already been removed
+**Reference/source-contract tests:** 38 focused finalization tests pass; 49 root-set retirement tests and 23 paging-space lifecycle tests pass
+**Host validation:** all five bounded groups passed independently (`check-audit`, `check-boot`, `check-build-transaction`, `check-firmware`, `check-memory`); no aggregate `make check` pass is claimed
+**Native NASM assembly/link:** blocked; NASM is unavailable
 **QEMU/OVMF boot:** not performed; QEMU and OVMF are unavailable
-**CR3 activation / table-page reclamation / ECAM mapping / device access:** intentionally disabled
+**CR3 activation / automatic tree teardown / ECAM mapping / device access:** intentionally disabled
 
 ### Implemented
 
-1. Added `paging_root_set_retire_inactive` for inactive, never-activated PCID-0 roots. It requires IF=0, validates the sealed root inventory, checks the complete address-space mapping ledger, confirms the target is not the live CR3 root, rejects generation exhaustion, and publishes root/address-space RETIRING flags under the shared mutation lock.
-2. Retirement validates pairwise-disjoint `PAGING_SPACE_INFO`, `PAGING_SPACE_CONTEXT`, target `PAGING_INFO`, and active `PAGING_INFO` storage before writing any lifecycle state.
-3. Retiring roots remain registered and continue to be scanned by the alias guard. The mapping policy refuses new PTE publication into them; mapping-ledger registration and activation sealing are refused. Existing mappings can still be unmapped and their verified mapping-ledger records removed.
-4. `paging_root_set_unregister_inactive` refuses a retiring descriptor. The root therefore remains visible to alias scans and its table pages/metadata cannot be reclaimed in this milestone. A complete teardown executor, ownership release, detached-tree proof, and root-set removal after reclamation remain future work.
-5. Tightened `paging_space_init` and `paging_space_validate_pair` so every address-space context must name the exact shared `paging_global_mutation_lock`; a private lock cannot bypass retirement/unmap serialization.
-6. Added 49 root-set retirement/reference/source-contract tests and updated `docs/PAGING_ROOT_SET.md`. The root-set lock remains BSP-only; this does not implement CR3 activation, SMP/AP synchronization, or hardware MMIO access.
+1. Added `paging_root_set_finalize_retired` for already-retired inactive, never-activated PCID-0 roots. It requires IF=0, the shared global mutation lock, a valid sealed root inventory, an empty validated mapping ledger, zero known detached-table release failures, and a root page containing exactly 512 zero entries.
+2. The finalizer revalidates the target and active paging snapshots, confirms the target is not the live CR3 root, verifies the exact RETIRING descriptor and callback/cookie identity, and uses the checked owner/resolver path for the root page.
+3. The root-release callback runs while the retiring descriptor remains registered and the mutation lock is held. Callback failure leaves the root registered and owned. Success removes the descriptor, advances the root-set generation, clears stale mapping rows, and marks `PAGING_SPACE_INFO` DESTROYED. Caller-owned metadata is never freed by the finalizer.
+4. The unmap path now increments a saturating `table_page_release_failures` counter when a detached intermediate table cannot be returned to the allocator. Any nonzero count blocks finalization, preventing a known leaked child table from being hidden by root removal.
+5. This is a finalization gate, not a recursive teardown engine. It does not remove mappings automatically, free mapped data pages, walk/reclaim nonempty trees, free caller-owned metadata, activate/deactivate CR3, or perform TLB invalidation. Populated roots and roots with known detached-table release failures remain quarantined.
+6. Added `docs/PAGING_ROOT_DESTROY.md` and 38 finalization reference/source-contract tests. The lock remains BSP-only; SMP/AP synchronization and interrupt-context reentrancy remain future work.
 
 ### Validation and safety boundary
 
-The focused root-set tests and paging-space lifecycle tests pass. Native NASM assembly/link remains unverified because NASM is unavailable. QEMU and OVMF are also unavailable, so firmware boot has not been performed. Host reference/source-contract tests do not execute NASM routines.
+All five bounded host-validation groups passed independently. The focused finalization suite passes 38 cases, including owner/resolver failure, empty-root and empty-ledger requirements, generation exhaustion, known child-table release leaks, allocator callback failure retryability, and terminal metadata state. Native NASM assembly/link remains unverified because NASM is unavailable. QEMU and OVMF are also unavailable, so firmware boot has not been performed. Host reference/source-contract tests do not execute NASM routines.
 
-Retirement is irreversible and only quarantines an inactive root. It does not unmap every page automatically, release owned pages, reclaim page tables, unregister the root, change CR3, or perform TLB invalidation. No ECAM mapping, PCI configuration access, USB modification, or target-SSD modification is authorized.
+Retirement/finalization remain opt-in and are not called by startup. No CR3 activation, TLB invalidation, ECAM mapping, PCI configuration access, USB modification, or target-SSD modification occurred. Project Assembly remains an early OS bootstrap, not an installable desktop OS.
 
 ---
 

@@ -35,6 +35,8 @@ PAGING_COMMIT = (ROOT / "kernel/mm/paging_commit.asm").read_text()
 PAGING_FULL_COMMIT = (ROOT / "kernel/mm/paging_commit_full.asm").read_text()
 PAGING_SPACE = (ROOT / "kernel/mm/paging_space.asm").read_text()
 PAGING_UNMAP = (ROOT / "kernel/mm/paging_unmap.asm").read_text()
+PAGING_ROOT_SET = (ROOT / "kernel/mm/paging_root_set.asm").read_text()
+PAGING_ROOT_SET_ABI = (ROOT / "include/paging_root_set.inc").read_text()
 BOOT_MAP_INFO = (ROOT / "include/boot_map.inc").read_text()
 BOOT_MAP = (ROOT / "kernel/mm/boot_map.asm").read_text()
 LINKER = (ROOT / "kernel/linker.ld").read_text()
@@ -1143,7 +1145,7 @@ space_structs = {
     "PAGING_SPACE_INFO": (64, {"flags": 0, "last_error": 4, "root_physical": 8,
                                 "generation": 16, "mapping_count": 24, "mapping_capacity": 28,
                                 "mappings_pointer": 32, "pcid": 40, "level_count": 44,
-                                "activation_generation": 48, "reserved": 56,
+                                "activation_generation": 48, "table_page_release_failures": 56,
                                 "physical_address_bits": 60}),
     "PAGING_SPACE_MAPPING": (40, {"virtual_base": 0, "physical_base": 8, "page_count": 16,
                                   "owner_id": 24, "map_flags": 28, "flags": 32, "reserved": 36}),
@@ -1807,6 +1809,30 @@ if "call pcie_ecam_authorize_resource" in KERNEL or "call mmio_registry_claim" i
     raise AssertionError("Startup must not authorize or claim device MMIO resources")
 if "call paging_root_set_init_active" not in KERNEL:
     raise AssertionError("Startup must initialize the inherited active-root inventory")
+if "GLOBAL paging_root_set_finalize_retired" not in PAGING_ROOT_SET:
+    raise AssertionError("Retired-root finalization API is missing")
+for token in (
+    "PAGING_ROOT_SET_FINALIZE_CONTEXT_size != 56",
+    "release_root_page",
+    "PAGING_ROOT_SET_STATUS_NOT_EMPTY",
+    "PAGING_ROOT_SET_STATUS_LEAKED",
+):
+    if token not in PAGING_ROOT_SET_ABI:
+        raise AssertionError(f"Retired-root finalization ABI is missing {token}")
+for token in (
+    "PAGING_SPACE_INFO.table_page_release_failures",
+    "PAGING_SPACE_FLAG_DESTROYED",
+    "call paging_space_validate_ledger",
+    "call paging_space_checked_table_resolver",
+    "mov rcx, 512",
+    "PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE | PAGING_ROOT_FLAG_RETIRING",
+):
+    if token not in PAGING_ROOT_SET:
+        raise AssertionError(f"Retired-root finalization is missing safety check {token}")
+if "call paging_root_set_finalize_retired" in KERNEL:
+    raise AssertionError("Retired-root finalization must remain opt-in, not startup-activated")
+if "table_page_release_failures" not in PAGING_UNMAP:
+    raise AssertionError("Unmap must persist detached-table release failures in the space ledger")
 if "tools/test_paging_alias_guard.py" not in MAKEFILE or "tools/test_paging_root_set.py" not in MAKEFILE:
     raise AssertionError("Page-table alias/root inventory tests are not part of host validation")
 print("Paging root inventory: inherited root is validated and sealed before empty MMIO registry initialization; device claims and ECAM mapping remain disabled.")

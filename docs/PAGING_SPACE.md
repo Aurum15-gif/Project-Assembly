@@ -17,8 +17,11 @@ ledger without adding an SMP-safe lock protocol.
 
 `PAGING_SPACE_INFO` is 64 bytes and contains the target root physical address,
 monotonic mapping generation, sorted mapping count/capacity, mapping-array
-pointer, PCID, paging depth, activation generation, reserved field, and the
-physical address width copied from the target `PAGING_INFO`.
+pointer, PCID, paging depth, activation generation, a saturating count of
+failed detached-table release callbacks, and the physical address width copied
+from the target `PAGING_INFO`. The failure counter occupies the former
+reserved dword at offset 56; the record remains 64 bytes. A nonzero counter
+prevents retired-root finalization.
 
 `PAGING_SPACE_MAPPING` is a 40-byte record:
 
@@ -115,3 +118,15 @@ integration checks, the reference tests, Python compilation, and shell syntax
 checks. Native assembly/link and QEMU/OVMF tests remain mandatory once NASM and
 UEFI firmware tooling are available. The module is linked into the kernel but
 is not called by startup; the active firmware page tables remain untouched.
+
+## Retired-space finalization
+
+After retirement, callers may remove mappings through the checked unmap path.
+A detached intermediate table whose release callback fails increments
+`table_page_release_failures` and remains allocator-owned. Once the ledger is
+empty, all intermediate tables have been pruned, and the root page contains 512
+zero entries, `paging_root_set_finalize_retired` can release the root page and
+remove its descriptor from the root inventory. It then marks the info record
+DESTROYED; caller-owned metadata may be freed only after successful return.
+The finalizer does not perform the unmaps or recursively drain a populated
+root. See `docs/PAGING_ROOT_DESTROY.md` for the full contract.

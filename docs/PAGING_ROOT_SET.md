@@ -51,11 +51,15 @@ storage before appending a generation-tracked descriptor. Ordinary inactive,
 non-retiring removal refuses the current CR3 root even if a descriptor is
 corrupted, compacts the array, clears the vacated slot, and advances the
 generation. The newer retirement operation is intentionally different: once a
-root is marked RETIRING, `paging_root_set_unregister_inactive` refuses it. No
-finalize-retirement API or complete root-destruction executor is wired yet, so
-retired roots must remain resident and registered. No caller may free their
-tables, `PAGING_INFO`, or callback context until a future teardown/reclamation
-transaction can safely remove the retiring descriptor.
+root is marked RETIRING, `paging_root_set_unregister_inactive` refuses it. A separate `paging_root_set_finalize_retired` gate is now available after the
+caller has drained all mappings and detached/released all intermediate tables.
+It requires an empty root page, an empty verified ledger, and a zero detached-
+table release-failure counter. It releases the root page while the retiring
+descriptor is still registered under the global mutation lock, then removes
+the descriptor and marks the space metadata DESTROYED. Caller-owned metadata
+must be released only after this call returns success. This is a finalization
+gate, not an automatic recursive tree destroyer; see
+`docs/PAGING_ROOT_DESTROY.md`.
 
 ### Inactive-root retirement and quarantine
 
@@ -81,13 +85,15 @@ owners, or free metadata.
 A retiring descriptor cannot be removed by
 `paging_root_set_unregister_inactive`. This intentional quarantine prevents a
 root from disappearing from alias protection while its mappings or table
-pages may still exist. A future teardown executor must prove the ledger is
-empty, detach the tree safely, account for every owned intermediate table and
-root page, release storage only after no root scan can reference it, and only
-then complete inventory removal. That executor is not implemented here.
+pages may still exist. The finalization API is stricter than ordinary
+unregister: it requires an empty root, empty mapping ledger, no known table
+release failures, and successful root-owner release while the descriptor is
+still protected by the global lock. It does not drain mappings automatically.
 
-The transition is irreversible in this milestone. It is BSP-only and does not
-solve AP/SMP synchronization, interrupt reentrancy, or stuck-lock recovery.
+Retirement is irreversible. Finalization is possible only after the entire
+root has been emptied through independently verified unmap/teardown operations.
+The finalization callback runs under the shared lock and is BSP-only; this does
+not solve AP/SMP synchronization, interrupt reentrancy, or stuck-lock recovery.
 The root-set currently requires exactly one active descriptor, which is the
 firmware-inherited root. It does not yet implement activation/deactivation of
 new roots, AP/SMP lifecycle synchronization, or recovery from a stuck global
@@ -117,3 +123,8 @@ storage non-aliasing, generation/capacity exhaustion, startup ordering,
 alias-guard sealing, and the retirement/map/unmap boundary. These tests do not execute NASM machine code.
 Native assembly/link and QEMU/OVMF boot remain required before relying on this
 code on real hardware.
+
+Retired-root finalization is separately covered by
+`tools/test_paging_root_destroy.py`, including the empty-root, release-failure,
+metadata terminal-state, and callback ordering requirements. The test suite
+still does not execute NASM machine code.

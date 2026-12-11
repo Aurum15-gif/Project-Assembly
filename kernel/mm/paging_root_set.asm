@@ -33,6 +33,7 @@ GLOBAL paging_root_set_register_inactive
 GLOBAL paging_root_set_unregister_inactive
 GLOBAL paging_root_set_retire_inactive
 GLOBAL paging_root_set_validate_locked
+GLOBAL paging_root_set_finalize_retired
 GLOBAL paging_validate_uefi_table_owner
 
 SECTION .text
@@ -1357,6 +1358,420 @@ paging_root_set_unregister_inactive:
     pop r12
     pop rbp
     pop rbx
+    ret
+
+
+; Finalize a retired inactive root after every mapping and child table has
+; already been removed. The root remains in the inventory until its release
+; callback succeeds, so a failed callback leaves a retryable, owned root.
+;
+; This is intentionally a finalization gate, not a recursive tree destroyer:
+; a nonempty root is rejected. Existing unmap operations detach empty child
+; tables and return them through their checked release callback. Their failures
+; are accumulated in PAGING_SPACE_INFO.table_page_release_failures and block
+; finalization permanently unless an external recovery procedure repairs the
+; allocator ledger and supplies a fresh, independently validated lifecycle.
+;
+; RDI=PAGING_ROOT_SET_FINALIZE_CONTEXT * -> PAGING_ROOT_SET_STATUS_*.
+paging_root_set_finalize_retired:
+    test rdi, rdi
+    jz .finalize_invalid_nostack
+    test rdi, 7
+    jnz .finalize_invalid_nostack
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 120
+    mov rbx, rdi
+    cmp dword [rbx + PAGING_ROOT_SET_FINALIZE_CONTEXT.flags], PAGING_ROOT_SET_FINALIZE_CONTEXT_VALID
+    jne .finalize_invalid
+    cmp dword [rbx + PAGING_ROOT_SET_FINALIZE_CONTEXT.reserved], 0
+    jne .finalize_invalid
+    mov rbp, [rbx + PAGING_ROOT_SET_FINALIZE_CONTEXT.root_set]
+    mov r12, [rbx + PAGING_ROOT_SET_FINALIZE_CONTEXT.space_info]
+    mov r13, [rbx + PAGING_ROOT_SET_FINALIZE_CONTEXT.space_context]
+    mov r14, [rbx + PAGING_ROOT_SET_FINALIZE_CONTEXT.root_physical]
+    mov r15, [rbx + PAGING_ROOT_SET_FINALIZE_CONTEXT.release_root_page]
+    mov [rsp + 8], rbp
+    mov [rsp + 16], r12
+    mov [rsp + 24], r13
+    mov [rsp + 32], r14
+    mov [rsp + 88], r15
+    mov rax, [rbx + PAGING_ROOT_SET_FINALIZE_CONTEXT.release_cookie]
+    mov [rsp + 96], rax
+    test rbp, rbp
+    jz .finalize_invalid
+    test r12, r12
+    jz .finalize_invalid
+    test r13, r13
+    jz .finalize_invalid
+    test r14, r14
+    jz .finalize_invalid
+    test r14, 0xFFF
+    jnz .finalize_invalid
+    test r15, r15
+    jz .finalize_invalid
+    test rbp, 7
+    jnz .finalize_invalid
+    test r12, 7
+    jnz .finalize_invalid
+    test r13, 7
+    jnz .finalize_invalid
+    mov rax, rbp
+    add rax, PAGING_ROOT_SET_INFO_size
+    jc .finalize_invalid
+    mov rax, r12
+    add rax, PAGING_SPACE_INFO_size
+    jc .finalize_invalid
+    mov rax, r13
+    add rax, PAGING_SPACE_CONTEXT_size
+    jc .finalize_invalid
+    mov rax, rbx
+    add rax, PAGING_ROOT_SET_FINALIZE_CONTEXT_size
+    jc .finalize_invalid
+
+    ; Capture and validate both paging-info pointers before any callback.
+    mov rax, [r13 + PAGING_SPACE_CONTEXT.target_paging_info]
+    test rax, rax
+    jz .finalize_metadata
+    test rax, 7
+    jnz .finalize_metadata
+    mov rcx, rax
+    add rcx, PAGING_INFO_size
+    jc .finalize_metadata
+    mov [rsp + 64], rax
+    mov rax, [r13 + PAGING_SPACE_CONTEXT.active_paging_info]
+    test rax, rax
+    jz .finalize_metadata
+    test rax, 7
+    jnz .finalize_metadata
+    mov rcx, rax
+    add rcx, PAGING_INFO_size
+    jc .finalize_metadata
+    mov [rsp + 72], rax
+
+    ; Caller control and lifecycle storage must be pairwise disjoint.
+%macro FINALIZE_DISJOINT 4
+    mov rdi, %1
+    mov esi, %2
+    mov rdx, %3
+    mov ecx, %4
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz .finalize_metadata
+%endmacro
+    FINALIZE_DISJOINT rbx, PAGING_ROOT_SET_FINALIZE_CONTEXT_size, rbp, PAGING_ROOT_SET_INFO_size
+    FINALIZE_DISJOINT rbx, PAGING_ROOT_SET_FINALIZE_CONTEXT_size, r12, PAGING_SPACE_INFO_size
+    FINALIZE_DISJOINT rbx, PAGING_ROOT_SET_FINALIZE_CONTEXT_size, r13, PAGING_SPACE_CONTEXT_size
+    FINALIZE_DISJOINT rbx, PAGING_ROOT_SET_FINALIZE_CONTEXT_size, [rsp + 64], PAGING_INFO_size
+    FINALIZE_DISJOINT rbx, PAGING_ROOT_SET_FINALIZE_CONTEXT_size, [rsp + 72], PAGING_INFO_size
+    FINALIZE_DISJOINT rbp, PAGING_ROOT_SET_INFO_size, r12, PAGING_SPACE_INFO_size
+    FINALIZE_DISJOINT rbp, PAGING_ROOT_SET_INFO_size, r13, PAGING_SPACE_CONTEXT_size
+    FINALIZE_DISJOINT rbp, PAGING_ROOT_SET_INFO_size, [rsp + 64], PAGING_INFO_size
+    FINALIZE_DISJOINT rbp, PAGING_ROOT_SET_INFO_size, [rsp + 72], PAGING_INFO_size
+    FINALIZE_DISJOINT r12, PAGING_SPACE_INFO_size, r13, PAGING_SPACE_CONTEXT_size
+    FINALIZE_DISJOINT r12, PAGING_SPACE_INFO_size, [rsp + 64], PAGING_INFO_size
+    FINALIZE_DISJOINT r12, PAGING_SPACE_INFO_size, [rsp + 72], PAGING_INFO_size
+    FINALIZE_DISJOINT r13, PAGING_SPACE_CONTEXT_size, [rsp + 64], PAGING_INFO_size
+    FINALIZE_DISJOINT r13, PAGING_SPACE_CONTEXT_size, [rsp + 72], PAGING_INFO_size
+    FINALIZE_DISJOINT [rsp + 64], PAGING_INFO_size, [rsp + 72], PAGING_INFO_size
+%undef FINALIZE_DISJOINT
+
+    ; IF=0 and the global mutation lock are mandatory for the full operation.
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .finalize_locked
+    lea rax, [rel paging_global_mutation_lock]
+    mov [rsp], rax
+    xor eax, eax
+    mov edx, 1
+    lock cmpxchg qword [rax], rdx
+    jne .finalize_locked
+
+    mov rdi, rbp
+    call paging_root_set_validate_locked
+    test eax, eax
+    jz .finalize_state
+
+    ; Validate the complete root-descriptor and mapping-storage extents, then
+    ; reject every overlap with the finalizer and lifecycle control records.
+    mov rax, [rbp + PAGING_ROOT_SET_INFO.roots_pointer]
+    mov [rsp + 56], rax
+    mov eax, [rbp + PAGING_ROOT_SET_INFO.capacity]
+    imul rdx, rax, PAGING_ROOT_DESCRIPTOR_size
+    mov [rsp + 48], rdx
+    add rdx, [rsp + 56]
+    jc .finalize_metadata
+    mov rax, [r12 + PAGING_SPACE_INFO.mappings_pointer]
+    mov [rsp + 104], rax
+    mov eax, [r12 + PAGING_SPACE_INFO.mapping_capacity]
+    imul rdx, rax, PAGING_SPACE_MAPPING_size
+    mov [rsp + 112], rdx
+    add rdx, [rsp + 104]
+    jc .finalize_metadata
+%macro FINALIZE_DISJOINT 4
+    mov rdi, %1
+    mov esi, %2
+    mov rdx, %3
+    mov rcx, %4
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz .finalize_metadata
+%endmacro
+    FINALIZE_DISJOINT [rsp + 56], [rsp + 48], rbx, PAGING_ROOT_SET_FINALIZE_CONTEXT_size
+    FINALIZE_DISJOINT [rsp + 56], [rsp + 48], r12, PAGING_SPACE_INFO_size
+    FINALIZE_DISJOINT [rsp + 56], [rsp + 48], r13, PAGING_SPACE_CONTEXT_size
+    FINALIZE_DISJOINT [rsp + 56], [rsp + 48], [rsp + 64], PAGING_INFO_size
+    FINALIZE_DISJOINT [rsp + 56], [rsp + 48], [rsp + 72], PAGING_INFO_size
+    FINALIZE_DISJOINT [rsp + 56], [rsp + 48], [rsp + 104], [rsp + 112]
+    FINALIZE_DISJOINT rbp, PAGING_ROOT_SET_INFO_size, [rsp + 104], [rsp + 112]
+    FINALIZE_DISJOINT rbx, PAGING_ROOT_SET_FINALIZE_CONTEXT_size, [rsp + 104], [rsp + 112]
+    FINALIZE_DISJOINT r12, PAGING_SPACE_INFO_size, [rsp + 104], [rsp + 112]
+    FINALIZE_DISJOINT r13, PAGING_SPACE_CONTEXT_size, [rsp + 104], [rsp + 112]
+    FINALIZE_DISJOINT [rsp + 64], PAGING_INFO_size, [rsp + 104], [rsp + 112]
+    FINALIZE_DISJOINT [rsp + 72], PAGING_INFO_size, [rsp + 104], [rsp + 112]
+%undef FINALIZE_DISJOINT
+
+    mov rdi, r12
+    mov rsi, r13
+    call paging_space_validate_pair
+    test eax, eax
+    jnz .finalize_metadata
+    mov rdi, r12
+    mov rsi, r13
+    call paging_space_validate_ledger
+    test eax, eax
+    jnz .finalize_metadata
+
+    ; Only an inactive, never-activated, quarantined PCID-0 space is eligible.
+    mov eax, [r12 + PAGING_SPACE_INFO.flags]
+    cmp eax, (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED | PAGING_SPACE_FLAG_RETIRING)
+    jne .finalize_state
+    cmp dword [r12 + PAGING_SPACE_INFO.mapping_count], 0
+    jne .finalize_not_empty
+    cmp dword [r12 + PAGING_SPACE_INFO.table_page_release_failures], 0
+    jne .finalize_leaked
+    cmp qword [r12 + PAGING_SPACE_INFO.generation], -1
+    je .finalize_generation
+    cmp qword [rbp + PAGING_ROOT_SET_INFO.generation], -1
+    je .finalize_generation
+    cmp [r12 + PAGING_SPACE_INFO.root_physical], r14
+    jne .finalize_metadata
+    mov rax, [rsp + 64]
+    cmp [rax + PAGING_INFO.root_physical], r14
+    jne .finalize_metadata
+
+    ; The target can never be the live CR3 root, even if caller flags lie.
+    mov rax, cr3
+    mov rcx, [rsp + 72]
+    mov ecx, [rcx + PAGING_INFO.physical_address_bits]
+    cmp ecx, 32
+    jb .finalize_metadata
+    cmp ecx, 52
+    ja .finalize_metadata
+    mov rdx, 1
+    shl rdx, cl
+    dec rdx
+    and rdx, 0x000FFFFFFFFFF000
+    and rax, rdx
+    cmp rax, r14
+    je .finalize_active
+
+    ; Find the exact retiring descriptor and reject duplicate physical roots.
+    mov rax, [rbp + PAGING_ROOT_SET_INFO.roots_pointer]
+    mov [rsp + 56], rax
+    mov ecx, [rbp + PAGING_ROOT_SET_INFO.count]
+    xor r14d, r14d
+.finalize_find:
+    cmp r14d, ecx
+    jae .finalize_not_found
+    mov eax, r14d
+    imul rax, PAGING_ROOT_DESCRIPTOR_size
+    add rax, [rsp + 56]
+    mov rdx, [rax + PAGING_ROOT_DESCRIPTOR.paging_info]
+    cmp rdx, [rsp + 64]
+    je .finalize_match
+    mov rax, [rdx + PAGING_INFO.root_physical]
+    cmp rax, [rsp + 32]
+    je .finalize_metadata
+    inc r14d
+    jmp .finalize_find
+.finalize_match:
+    mov rax, r14
+    imul rax, PAGING_ROOT_DESCRIPTOR_size
+    add rax, [rsp + 56]
+    mov [rsp + 40], rax
+    cmp dword [rax + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE | PAGING_ROOT_FLAG_RETIRING)
+    jne .finalize_state
+    ; Resolver and owner callbacks must be the exact pair used by the space.
+    mov rdx, [r13 + PAGING_SPACE_CONTEXT.table_resolver]
+    cmp [rax + PAGING_ROOT_DESCRIPTOR.table_resolver], rdx
+    jne .finalize_metadata
+    mov rdx, [r13 + PAGING_SPACE_CONTEXT.resolver_cookie]
+    cmp [rax + PAGING_ROOT_DESCRIPTOR.resolver_cookie], rdx
+    jne .finalize_metadata
+    mov rdx, [r13 + PAGING_SPACE_CONTEXT.table_owner_validator]
+    cmp [rax + PAGING_ROOT_DESCRIPTOR.table_owner_validator], rdx
+    jne .finalize_metadata
+    mov rdx, [r13 + PAGING_SPACE_CONTEXT.table_owner_cookie]
+    cmp [rax + PAGING_ROOT_DESCRIPTOR.owner_cookie], rdx
+    jne .finalize_metadata
+
+    ; The root page must still be exclusively owned and resolvable. The checked
+    ; resolver validates PAGE_OWNER_PAGE_TABLE before returning a read-only alias.
+    ; R14 currently holds the descriptor index; reload the physical root.
+    mov rdi, [rsp + 32]
+    mov rsi, r13
+    call paging_space_checked_table_resolver
+    test rax, rax
+    jz .finalize_owner
+    test rax, 0xFFF
+    jnz .finalize_resolver
+    mov [rsp + 80], rax
+    mov rcx, 512
+.finalize_root_empty_loop:
+    cmp qword [rax], 0
+    jne .finalize_not_empty
+    add rax, 8
+    dec rcx
+    jnz .finalize_root_empty_loop
+
+    ; Revalidate state after the resolver callback, before the irreversible root
+    ; release. A failed release callback must have made no allocator mutation.
+    mov rdi, rbp
+    call paging_root_set_validate_locked
+    test eax, eax
+    jz .finalize_state
+
+    mov rdi, r12
+    mov rsi, r13
+    call paging_space_validate_pair
+    test eax, eax
+    jnz .finalize_metadata
+    mov rdi, r12
+    mov rsi, r13
+    call paging_space_validate_ledger
+    test eax, eax
+    jnz .finalize_metadata
+    mov eax, [r12 + PAGING_SPACE_INFO.flags]
+    cmp eax, (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED | PAGING_SPACE_FLAG_RETIRING)
+    jne .finalize_state
+    cmp dword [r12 + PAGING_SPACE_INFO.mapping_count], 0
+    jne .finalize_not_empty
+    cmp dword [r12 + PAGING_SPACE_INFO.table_page_release_failures], 0
+    jne .finalize_leaked
+
+    ; Release the empty root while the descriptor is still present and the
+    ; global lock prevents alias scans. Failure leaves the descriptor retryable.
+    mov rdi, [rsp + 32]
+    mov esi, PAGE_OWNER_PAGE_TABLE
+    mov rdx, [rsp + 96]
+    mov rax, [rsp + 88]
+    call rax
+    cmp eax, 1
+    jne .finalize_reclaim
+
+    ; Success is now irreversible: remove the descriptor before dropping the
+    ; lock, then mark caller metadata terminal so it may be released by owner.
+    mov eax, r14d
+    imul rax, PAGING_ROOT_DESCRIPTOR_size
+    add rax, [rsp + 56]
+    mov rdi, rax
+    mov esi, r14d
+    inc esi
+    imul rsi, PAGING_ROOT_DESCRIPTOR_size
+    add rsi, [rsp + 56]
+    mov ecx, [rbp + PAGING_ROOT_SET_INFO.count]
+    sub ecx, r14d
+    dec ecx
+    jz .finalize_no_shift
+    imul rcx, PAGING_ROOT_DESCRIPTOR_size / 8
+    cld
+    rep movsq
+.finalize_no_shift:
+    dec dword [rbp + PAGING_ROOT_SET_INFO.count]
+    inc qword [rbp + PAGING_ROOT_SET_INFO.generation]
+    mov eax, [rbp + PAGING_ROOT_SET_INFO.count]
+    imul rax, PAGING_ROOT_DESCRIPTOR_size
+    add rax, [rsp + 56]
+    mov rdi, rax
+    xor eax, eax
+    mov ecx, PAGING_ROOT_DESCRIPTOR_size / 8
+    rep stosq
+
+    ; Clear stale mapping rows, then publish the terminal metadata state.
+    mov rdi, [r12 + PAGING_SPACE_INFO.mappings_pointer]
+    mov ecx, [r12 + PAGING_SPACE_INFO.mapping_capacity]
+    imul ecx, PAGING_SPACE_MAPPING_size / 8
+    xor eax, eax
+    cld
+    rep stosq
+    mov dword [r12 + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_DESTROYED
+    mov dword [r12 + PAGING_SPACE_INFO.last_error], PAGING_SPACE_ERROR_NONE
+    mov qword [r12 + PAGING_SPACE_INFO.root_physical], 0
+    mov dword [r12 + PAGING_SPACE_INFO.mapping_count], 0
+    mov dword [r12 + PAGING_SPACE_INFO.pcid], 0
+    inc qword [r12 + PAGING_SPACE_INFO.generation]
+    jmp .finalize_success
+
+.finalize_success:
+    mov rax, [rsp]
+    mov qword [rax], 0
+    xor eax, eax
+    jmp .finalize_return
+.finalize_state:
+    mov eax, PAGING_ROOT_SET_STATUS_STATE
+    jmp .finalize_unlock
+.finalize_metadata:
+    mov eax, PAGING_ROOT_SET_STATUS_METADATA
+    jmp .finalize_unlock
+.finalize_not_found:
+    mov eax, PAGING_ROOT_SET_STATUS_NOT_FOUND
+    jmp .finalize_unlock
+.finalize_not_empty:
+    mov eax, PAGING_ROOT_SET_STATUS_NOT_EMPTY
+    jmp .finalize_unlock
+.finalize_leaked:
+    mov eax, PAGING_ROOT_SET_STATUS_LEAKED
+    jmp .finalize_unlock
+.finalize_owner:
+    mov eax, PAGING_ROOT_SET_STATUS_OWNER
+    jmp .finalize_unlock
+.finalize_resolver:
+    mov eax, PAGING_ROOT_SET_STATUS_METADATA
+    jmp .finalize_unlock
+.finalize_reclaim:
+    mov eax, PAGING_ROOT_SET_STATUS_RECLAIM
+    jmp .finalize_unlock
+.finalize_generation:
+    mov eax, PAGING_ROOT_SET_STATUS_GENERATION
+    jmp .finalize_unlock
+.finalize_active:
+    mov eax, PAGING_ROOT_SET_STATUS_ACTIVE
+.finalize_unlock:
+    mov rcx, [rsp]
+    mov qword [rcx], 0
+    jmp .finalize_return
+.finalize_locked:
+    mov eax, PAGING_ROOT_SET_STATUS_LOCKED
+    jmp .finalize_return
+.finalize_invalid:
+    mov eax, PAGING_ROOT_SET_STATUS_INVALID
+.finalize_return:
+    add rsp, 120
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.finalize_invalid_nostack:
+    mov eax, PAGING_ROOT_SET_STATUS_INVALID
     ret
 
 SECTION .note.GNU-stack noalloc noexec nowrite progbits

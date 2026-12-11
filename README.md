@@ -2,13 +2,12 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — inactive address-space retirement (Milestone 70)
+## Current milestone — retired-root finalization gate (Milestone 71)
 
-- Added `paging_root_set_retire_inactive`, a one-way quarantine transition for an inactive, never-activated PCID-0 root. Under IF=0 and the shared page-table mutation lock, it validates the sealed root inventory, complete address-space mapping ledger, target/active paging snapshots, current CR3 identity, generation space, and pairwise-disjoint caller metadata before publishing the retiring flags.
-- A retiring root remains in the inventory and continues to be scanned by the global alias guard. Both mapping-publication paths reject new mappings into it, mapping-ledger additions are rejected, and activation sealing is rejected. Existing mappings can still be unmapped and removed from the ledger.
-- Retiring roots cannot be unregistered or reclaimed in this milestone. This deliberately preserves alias visibility while cleanup is incomplete; page-table pages and metadata must remain resident until a separately validated teardown/reclamation executor exists.
-- Tightened `PAGING_SPACE_CONTEXT.serialization_lock`: initialization and pair validation now require the exact shared `paging_global_mutation_lock`, preventing a forged private lock from bypassing retirement/unmap serialization.
-- Added storage-disjointness checks between `PAGING_SPACE_INFO`, `PAGING_SPACE_CONTEXT`, and target/active `PAGING_INFO` records. Added 49 root-set retirement/reference/source-contract tests. The retirement lock remains BSP-only; this does not add CR3 activation, SMP/AP synchronization, or MMIO access. NASM assembly/link and QEMU/OVMF boot remain required validation gates.
+- Added `paging_root_set_finalize_retired` for already-retired, inactive, never-activated PCID-0 roots. It requires IF=0, the shared page-table mutation lock, a valid sealed root inventory, a validated empty mapping ledger, zero known detached-table release failures, and exactly zero across all 512 root entries.
+- The root page is checked through the exact registered owner/resolver callbacks. The allocator release callback runs while the root remains registered and the global mutation lock is held. A failed callback leaves the root registered; successful release removes the descriptor, advances the inventory generation, clears stale mapping records, and marks `PAGING_SPACE_INFO` DESTROYED.
+- The unmap path tracks failed detached intermediate-table releases in a saturating counter, which blocks root finalization. This is a finalization gate only: it does not recursively drain populated page-table trees, release mapped data pages, or free caller-owned metadata.
+- Added `docs/PAGING_ROOT_DESTROY.md` and 38 Python reference/source-contract tests. All five bounded host-validation groups pass independently. NASM assembly/link and QEMU/OVMF boot remain unverified because NASM, QEMU, and OVMF are unavailable. CR3 activation and hardware MMIO remain disabled.
 
 ## Previous milestone — boot-time page-table root inventory (Milestone 69)
 
