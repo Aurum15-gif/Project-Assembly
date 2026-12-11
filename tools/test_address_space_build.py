@@ -837,6 +837,9 @@ assert "mce_exception_message_end:" in DESCRIPTORS
 assert "Project Assembly: machine-check vector 18 dispatched" in DESCRIPTORS
 assert "double_fault_exception_message_end:" in DESCRIPTORS
 assert "Project Assembly: double-fault vector 8 dispatched" in DESCRIPTORS
+assert "double_fault_test_trigger:" in DESCRIPTORS
+assert "double_fault_test_trigger_end:" in DESCRIPTORS
+assert "call double_fault_test_trigger" not in ENTRY.lower()
 assert "fault_diagnostics_start:" in DESCRIPTORS and "fault_diagnostics_end:" in DESCRIPTORS
 
 # All fatal-path objects are included in the four kernel linker protection
