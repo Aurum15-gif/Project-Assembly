@@ -303,9 +303,11 @@ For AP-owned extents, every destination VA must be absent before mapping. The
 generic `EXACT_UNCHANGED` case cannot be adopted: the current ledger/unmap ABI
 has no borrowed-mapping ownership flag, so teardown could otherwise remove a
 pre-existing mapping. This per-page ledger design consumes one slot per
-resource page and must be checked against the fixed 256-entry ledger capacity
-and the intended maximum AP count. An atomic range-map/range-rollback API is a
-future alternative.
+resource page. The ledger has a hard maximum of 256 records
+(`PAGING_SPACE_MAX_MAPPINGS`), while `paging_space_init` accepts a configured
+capacity from 1 through 256. Admission must account for the initialized
+capacity and current `mapping_count` before mapping. An atomic
+range-map/range-rollback API is a future alternative.
 
 Initialization is a later phase and is permitted only after both extents are
 ledgered. It must resolve both complete physical extents through verified
@@ -361,4 +363,4 @@ modified.
 
 ### Milestone 81 pagewise adapter refinement
 
-The concrete adapter must call `paging_plan_map_4k` and `paging_commit_map_full` for each 4-KiB page, in virtual-address order, because the commit backend consumes one immutable `PAGING_EDIT_PLAN` per leaf. It must persist which leaves were newly committed versus independently verified exact-existing mappings. Rollback may remove only leaves newly committed by the same transaction; exact-existing leaves are never transaction-owned. A commit whose post-store proof is uncertain stops the extent immediately and requires a fresh target-root walk before continuing. The current unmap API requires a ledger entry, so the adapter must register each newly committed page before advancing. AP-owned destination VAs must be empty; exact-existing mappings cannot be adopted because the ledger has no borrowed-mapping ownership bit. Per-page records consume the fixed ledger capacity. This is a reference-contract refinement only; the NASM adapter is not yet implemented.
+The concrete adapter must call `paging_plan_map_4k` and `paging_commit_map_full` for each 4-KiB page, in virtual-address order, because the commit backend consumes one immutable `PAGING_EDIT_PLAN` per leaf. It must persist which leaves were newly committed versus independently verified exact-existing mappings. Rollback may remove only leaves newly committed by the same transaction; exact-existing leaves are never transaction-owned. A commit whose post-store proof is uncertain stops the extent immediately and requires a fresh target-root walk before continuing. The current unmap API requires a ledger entry, so the adapter must register each newly committed page before advancing. AP-owned destination VAs must be empty; exact-existing mappings cannot be adopted because the ledger has no borrowed-mapping ownership bit. Per-page records consume the ledger capacity (hard maximum 256; configured capacity may be lower). This is a reference-contract refinement only; the NASM adapter is not yet implemented.

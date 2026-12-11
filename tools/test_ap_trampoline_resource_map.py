@@ -272,12 +272,19 @@ def required_ledger_records(resource_page_counts):
     return total
 
 
-def ledger_capacity_sufficient(resource_page_counts, capacity=256):
-    """Preflight fixed ledger capacity before any AP mapping mutation."""
-    if not isinstance(capacity, int) or capacity < 0:
-        raise ValueError("capacity must be a non-negative integer")
+def ledger_capacity_sufficient(resource_page_counts, capacity=256, current_count=0):
+    """Preflight the initialized ledger capacity and current occupancy.
+
+    The implementation has a hard 256-record ceiling, but paging_space_init
+    accepts a smaller caller-provided capacity. Admission must reserve only
+    the free slots remaining in that initialized ledger.
+    """
+    if not isinstance(capacity, int) or not 1 <= capacity <= 256:
+        raise ValueError("capacity must be between 1 and 256 records")
+    if not isinstance(current_count, int) or not 0 <= current_count <= capacity:
+        raise ValueError("current_count must be within initialized capacity")
     required = required_ledger_records(resource_page_counts)
-    return required <= capacity
+    return required <= capacity - current_count
 
 
 def recover_owned_extent_ledger(progress, ledger_page):
@@ -316,8 +323,21 @@ class LedgerCapacityTests(unittest.TestCase):
             required_ledger_records([4, -1])
 
     def test_invalid_capacity_is_rejected(self):
+        for capacity in (0, -1, 257):
+            with self.subTest(capacity=capacity), self.assertRaises(ValueError):
+                ledger_capacity_sufficient([4], capacity)
+
+    def test_configured_capacity_may_be_below_hard_limit(self):
+        self.assertTrue(ledger_capacity_sufficient([4, 2], 8))
+        self.assertFalse(ledger_capacity_sufficient([4, 2], 5))
+
+    def test_preflight_accounts_for_existing_ledger_occupancy(self):
+        self.assertTrue(ledger_capacity_sufficient([16, 4], 256, 236))
+        self.assertFalse(ledger_capacity_sufficient([16, 4], 256, 237))
+
+    def test_preflight_rejects_corrupt_current_occupancy(self):
         with self.assertRaises(ValueError):
-            ledger_capacity_sufficient([4], -1)
+            ledger_capacity_sufficient([1], 8, 9)
 
 
 class MappingTransactionTests(unittest.TestCase):
