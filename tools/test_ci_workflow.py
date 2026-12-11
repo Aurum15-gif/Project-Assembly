@@ -24,8 +24,12 @@ class NativeValidationWorkflowTests(unittest.TestCase):
             with self.subTest(package=package):
                 self.assertIn(package, self.source)
 
+    def test_workflow_runs_all_bounded_host_validation_groups(self) -> None:
+        for target in ("check-audit", "check-boot", "check-firmware", "check-memory"):
+            with self.subTest(target=target):
+                self.assertIn(f"run: make {target}", self.source)
+
     def test_workflow_runs_real_build_and_ovmf_boot_gate(self) -> None:
-        self.assertIn("run: make check", self.source)
         self.assertIn("run: make build", self.source)
         self.assertIn("python3 tools/qemu_boot_test.py --timeout 90", self.source)
 

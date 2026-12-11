@@ -59,6 +59,13 @@ make preflight
 make build
 ```
 
+The host-side validation suite is also divided into bounded groups:
+`make check-audit` runs source/ABI/build-manifest and syntax audits,
+`make check-boot` runs boot, artifact, environment, and harness regressions,
+`make check-firmware` runs AML and UEFI inventory reference tests, and
+`make check-memory` runs allocator, paging, and address-space reference tests.
+`make check` remains the aggregate gate and runs all four groups.
+
 `make doctor` reports native-build and QEMU/OVMF prerequisites without changing
 the host. It searches common Debian/Ubuntu OVMF paths automatically; explicit
 `OVMF_CODE` and `OVMF_VARS` settings take precedence. `make preflight` returns a

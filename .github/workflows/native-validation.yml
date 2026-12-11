@@ -26,8 +26,17 @@ jobs:
       - name: Report toolchain readiness
         run: make doctor
 
-      - name: Run host-side regression suite
-        run: make check
+      - name: Run source, ABI, and build-manifest audits
+        run: make check-audit
+
+      - name: Run boot and artifact regression tests
+        run: make check-boot
+
+      - name: Run AML and UEFI inventory reference tests
+        run: make check-firmware
+
+      - name: Run allocator, paging, and address-space reference tests
+        run: make check-memory
 
       - name: Assemble and link UEFI loader and kernel
         run: make build

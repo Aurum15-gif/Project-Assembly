@@ -1,6 +1,32 @@
 # Implementation Status
 
-## Current milestone — bounded UEFI kernel-file reads (Milestone 55)
+## Current milestone — bounded host-validation groups (Milestone 56)
+
+**Validation targets:** split into four independently runnable groups
+**Coverage-integrity regression tests:** 3 passing
+**Source/build/boot/firmware/memory groups:** passing separately
+**Native NASM assembly/link:** blocked because NASM is unavailable
+**Actual QEMU/OVMF boot:** blocked because QEMU and OVMF are unavailable
+**Target hardware:** not tested
+
+### Implemented
+
+1. Split the host-side gate into `check-audit`, `check-boot`, `check-firmware`, and `check-memory`; `make check` remains the aggregate entry point.
+2. Added `tools/test_check_groups.py`, which verifies the aggregate dependency list, all 34 test scripts are scheduled exactly once, and compile/shell syntax checks remain in the audit group.
+3. Split the hosted CI workflow into four named test steps so a failed group is identified directly while artifact upload remains unconditional.
+4. Documented the bounded targets in the repository README.
+
+### Runtime and validation boundary
+
+All four groups passed when run separately. The aggregate prerequisites were
+verified by the group-integrity test; the full aggregate target was not run as
+a single command in this execution window. Source/reference tests do not
+replace NASM assembly/link or QEMU/OVMF execution. No USB or SSD was accessed,
+and paging activation remains disconnected from startup.
+
+---
+
+## Previous milestone — bounded UEFI kernel-file reads (Milestone 55)
 
 **Source changes:** complete
 **Focused bootloader regression tests:** passing (6 tests)

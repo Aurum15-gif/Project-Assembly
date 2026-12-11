@@ -353,3 +353,35 @@ performed. The complete `make check` target did not complete within the
 execution window; its final address-space suites passed when run individually.
 No USB or target SSD was accessed, and paging activation remains disconnected
 from startup.
+
+
+## Milestone 56 — bounded host-validation groups
+
+The host-side validation Makefile is now organized into four independently
+runnable targets: `check-audit` (source, ABI, manifest, compile, and shell
+syntax checks), `check-boot` (boot/artifact/environment/harness regressions),
+`check-firmware` (AML and UEFI inventory reference tests), and `check-memory`
+(allocator, paging, and address-space reference tests). The existing `make
+check` target remains the aggregate gate over all four groups. A new
+`tools/test_check_groups.py` checks that the aggregate includes exactly those
+groups and that all 34 `test_*.py` scripts are scheduled exactly once. The
+hosted CI workflow now runs the four groups as separate named steps.
+
+Validation in this environment:
+
+- `make check-audit`: PASS, including Python compilation and shell syntax.
+- `make check-boot`: PASS, including 12 regression test scripts.
+- `make check-firmware`: PASS, including 7 reference test scripts.
+- `make check-memory`: PASS, including 15 allocator/paging/address-space test
+  scripts.
+- Check-group integrity tests: 3 PASS.
+- `make -n check`: PASS; aggregate expands to the four bounded groups.
+- `git diff --check`: PASS.
+- `make doctor`: correctly reports native build and VM boot as BLOCKED.
+
+The four groups were executed separately; the aggregate `make check` command
+was not rerun as one command in this execution window. None of these checks
+executes the NASM implementation. NASM, QEMU, and OVMF remain unavailable, so
+no native project assembly/link or actual firmware boot is claimed. No USB or
+target SSD was accessed, and paging activation remains disconnected from
+startup.
