@@ -177,7 +177,9 @@ cpu_detect:
     xor  ecx, ecx
     cpuid
     mov  [r8 + CPU_INFO.physical_address_bits], al
-    mov  [r8 + CPU_INFO.virtual_address_bits], ah
+    ; AH cannot be encoded with the REX prefix required by an R8-based address.
+    movzx ecx, ah
+    mov  [r8 + CPU_INFO.virtual_address_bits], cl
 
 .finish:
     mov  [r8 + CPU_INFO.features], r9
