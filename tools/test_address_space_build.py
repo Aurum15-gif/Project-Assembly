@@ -12,6 +12,8 @@ ENTRY = (ROOT / "kernel/entry.asm").read_text()
 BUILD = (ROOT / "build.sh").read_text()
 DESCRIPTORS = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text()
 DESCRIPTOR_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text()
+SERIAL_ASM = (ROOT / "kernel/arch/x86_64/serial.asm").read_text()
+LINKER = (ROOT / "kernel/linker.ld").read_text()
 CACHE_POLICY_ASM = (ROOT / "kernel/mm/cache_policy.asm").read_text()
 CACHE_POLICY_ABI = (ROOT / "include/cache_policy.inc").read_text()
 assert "GLOBAL address_space_build_inactive" in ASM
@@ -578,3 +580,165 @@ assert "call address_space_build_verify_transition_state" not in prepare_block
 assert "call address_space_build_verify_cpu_state" not in prepare_block
 assert "call address_space_build_verify_descriptor_state" not in prepare_block
 print("live PAT/MTRR candidate-root cache continuity audit: 42 structural checks passed")
+
+
+# Milestone 152: prove the NMI/double-fault/MCE entry and fatal-dispatch
+# dependency chain is resident in the candidate root, including its serial
+# diagnostic dependencies and linker-section ownership.
+assert "GLOBAL address_space_build_verify_fault_path" in ASM
+fault_start = ASM.index("address_space_build_verify_fault_path:")
+fault_end = ASM.index("address_space_build_verify_boot_mappings", fault_start)
+fault_path = ASM[fault_start:fault_end]
+assert "call address_space_build_verify_descriptor_state" in fault_path
+for token in (
+    "VERIFY_FAULT_PATH_RANGE isr_common, isr_common_end",
+    "VERIFY_FAULT_PATH_RANGE kernel_exception_dispatch, kernel_exception_dispatch_end",
+    "VERIFY_FAULT_PATH_RANGE arch_serial_write, arch_serial_write_end",
+    "VERIFY_FAULT_PATH_RANGE exception_halt_message, exception_halt_message_end",
+    "VERIFY_FAULT_PATH_RANGE fault_diagnostics_start, fault_diagnostics_end",
+    "VERIFY_FAULT_PATH_RANGE serial_ready, serial_ready_end",
+    "ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_EXEC",
+    "ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_NX",
+    "ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX",
+    "DIRECT_MAP_INSTALL_CONTEXT.cache_policy_info",
+    "PAGING_SPACE_CONTEXT.table_resolver",
+    "PAGING_SPACE_CONTEXT.resolver_cookie",
+    "call address_space_transition_verify_range",
+):
+    assert token in fault_path, token
+assert fault_path.count("VERIFY_FAULT_PATH_RANGE ") == 7  # macro definition + 6 ranges
+assert "call address_space_build_verify_fault_path" not in ASM
+assert "call address_space_build_verify_fault_path" not in ENTRY.lower()
+
+# The exception-vector stubs use the architectural error-code split. NMI and
+# MCE push synthetic zero codes; double fault uses the CPU-pushed error code.
+error_vectors = [int(x) for x in re.findall(r"(?m)^ISR_ERROR_CODE\\s+(\\d+)", DESCRIPTORS)]
+no_error_vectors = [int(x) for x in re.findall(r"(?m)^ISR_NO_ERROR_CODE\\s+(\\d+)", DESCRIPTORS)]
+assert error_vectors == [8, 10, 11, 12, 13, 14, 17, 21, 29, 30]
+assert no_error_vectors == [0, 1, 2, 3, 4, 5, 6, 7, 9, 15, 16, 18, 19, 20, 22, 23, 24, 25, 26, 27, 28, 31]
+for token in (
+    "INSTALL_ISR 2, 2, 2",
+    "INSTALL_ISR 8, 8, 1",
+    "INSTALL_ISR 18, 18, 3",
+    "lea rax, [rel double_fault_stack_top]",
+    "lea rax, [rel nmi_stack_top]",
+    "lea rax, [rel machine_check_stack_top]",
+    "global isr_common",
+    "isr_common_end:",
+):
+    assert token in DESCRIPTORS, token
+
+common_start = DESCRIPTORS.index("isr_common:")
+common_end = DESCRIPTORS.index("kernel_exception_dispatch:", common_start)
+common = DESCRIPTORS[common_start:common_end]
+for token in (
+    "cld",
+    "push rax",
+    "push rbx",
+    "push r15",
+    "mov rdi, rsp",
+    "and rsp, -16",
+    "call kernel_exception_dispatch",
+    "iretq",
+):
+    assert token in common, token
+
+dispatch_start = DESCRIPTORS.index("kernel_exception_dispatch:")
+dispatch_end = DESCRIPTORS.index("kernel_exception_dispatch_end:", dispatch_start)
+dispatch = DESCRIPTORS[dispatch_start:dispatch_end]
+for token in (
+    "cli",
+    "last_exception_vector",
+    "last_exception_error",
+    "last_exception_rip",
+    "last_exception_cs",
+    "last_exception_rflags",
+    "mov rax, cr2",
+    "last_exception_cr2",
+    "sub rsp, 8",
+    "lea rdi, [rel exception_halt_message]",
+    "call arch_serial_write",
+    ".exception_halt:",
+    "hlt",
+    "jmp .exception_halt",
+):
+    assert token in dispatch, token
+for forbidden in ("ret", "iretq", "sti", "wrmsr", "invlpg", "invpcid", "mov cr3"):
+    assert forbidden not in dispatch.lower(), forbidden
+assert "rdmsr" not in dispatch.lower()  # MCE bank/status registers are not decoded.
+assert "0x17a" not in dispatch.lower() and "0x179" not in dispatch.lower()
+
+# Bounded COM1 output is the only external device interaction in the fatal
+# dispatcher. It is port I/O, not an MMIO dereference or page-table mapping.
+serial_start = SERIAL_ASM.index("arch_serial_write:")
+serial_end = SERIAL_ASM.index("arch_serial_write_end:", serial_start)
+serial_write = SERIAL_ASM[serial_start:serial_end]
+for token in (
+    "cmp byte [rel serial_ready], 1",
+    "mov ecx, UART_POLL_LIMIT",
+    ".wait:",
+    "in al, dx",
+    "loop .wait",
+    "jmp .advance",
+    "out dx, al",
+):
+    assert token in serial_write, token
+assert "UART_POLL_LIMIT 0x10000" in SERIAL_ASM
+assert "COM1_BASE       0x3F8" in SERIAL_ASM
+serial_init = SERIAL_ASM[SERIAL_ASM.index("arch_serial_init:"):SERIAL_ASM.index("arch_serial_write_hex64:")]
+assert "mov dx, UART_IER" in serial_init and "xor al, al" in serial_init
+assert "global serial_ready" in SERIAL_ASM and "serial_ready_end:" in SERIAL_ASM
+assert "exception_halt_message_end:" in DESCRIPTORS
+assert "fault_diagnostics_start:" in DESCRIPTORS and "fault_diagnostics_end:" in DESCRIPTORS
+
+# All fatal-path objects are included in the four kernel linker protection
+# classes and the boot-map planner emits/re-walks every page of those ranges.
+for token in (
+    "*(.text*)",
+    "*(.rdata*) *(.rodata*)",
+    "*(.data*)",
+    "*(.bss*) *(COMMON)",
+    "__kernel_memory_end = __bss_end",
+):
+    assert token in LINKER, token
+for token in (
+    "lea rax, [rel __image_start]",
+    "[r12 + BI_KERNEL_BASE]",
+    "[r12 + BI_KERNEL_SIZE]",
+    "lea rdx, [rel __kernel_memory_end]",
+    "lea rsi, [rel __kernel_text_start]",
+    "lea rdx, [rel __kernel_text_end]",
+    "lea rsi, [rel __kernel_rodata_start]",
+    "lea rdx, [rel __kernel_rodata_end]",
+    "lea rsi, [rel __kernel_data_start]",
+    "lea rdx, [rel __kernel_memory_end]",
+    "call boot_map_emit_kernel_section",
+    "call boot_map_require_wb",
+):
+    assert token in BOOT_MAP_ASM, token
+verify_boot_start = ASM.index("address_space_build_verify_boot_mappings:")
+verify_boot_end = ASM.index("address_space_build_seal:", verify_boot_start)
+verify_boot = ASM[verify_boot_start:verify_boot_end]
+for token in (
+    "BOOT_MAP_PLAN_INFO.range_count",
+    "BOOT_MAP_RANGE.base",
+    "BOOT_MAP_RANGE.length",
+    "call paging_walk_virtual",
+    "PAGING_RESULT.physical_address",
+    "PAGING_RESULT.effective_flags",
+    "PAGING_RESULT_PRESENT",
+    "PAGING_RESULT_USER",
+    "PAGING_RESULT_WRITABLE",
+    "PAGING_RESULT_NO_EXECUTE",
+):
+    assert token in verify_boot, token
+seal_start = ASM.index("address_space_build_seal:")
+seal_end = ASM.index("address_space_build_prepare_activation:", seal_start)
+assert "call address_space_build_verify_boot_mappings" in ASM[seal_start:seal_end]
+
+# This is a standalone verification API only. Normal startup and activation
+# readiness remain unchanged; no NMI/MCE fault-injection result is claimed.
+assert "call address_space_build_verify_fault_path" not in ENTRY.lower()
+assert "call address_space_build_verify_fault_path" not in seal_start.__str__()
+assert "call address_space_build_verify_fault_path" not in ASM[ASM.index("address_space_build_prepare_activation:"):]
+print("NMI/double-fault/MCE fatal-path continuity: 48 structural checks passed")
