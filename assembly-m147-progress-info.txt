@@ -5,9 +5,10 @@
 - Scope: add a read-only candidate-root continuity check using the M146 live BSP snapshot.
 - Added mapping-policy flags to `include/address_space_build.inc`.
 - Added `address_space_build_verify_transition_state` to `kernel/mm/address_space_build.asm`. It requires a sealed build, a validated inactive candidate root, and a valid M146 state record.
-- Verifies the captured RIP, the return-address slot at caller RSP minus eight, the full GDTR extent, and the full 4096-byte IDTR extent by walking every touched 4-KiB candidate leaf.
+- Verifies the captured RIP, the enclosing caller's saved return-address slot at captured caller RSP, the full GDTR extent, and the full 4096-byte IDTR extent by walking every touched 4-KiB candidate leaf.
 - Requires identity translations, supervisor-only pages, executable/read-only text, writable/NX stack and descriptor storage, WB/PAT0 leaf selectors, and non-global pages.
 - Checks the captured ring-0 selector values fit within GDTR limit. It does not parse descriptor contents, TSS base/IST stacks, IDT handler targets, FS/GS MSR bases, or fresh CR3/CR4/EFER values.
 - Added source-contract checks to `tools/test_address_space_build.py`; added transition-verification documentation to the state-capture, transition-audit, and activation-boundary docs.
 - The verifier is not called by startup or the activation READY path. It performs no CR3/TLB/descriptor writes and does not authorize activation.
-- CI status: pending for M147 implementation, tests, and documentation.
+- Stack-slot semantics were reviewed and corrected: the capture routine has returned before the snapshot is consumed, so the enclosing caller's saved return address is at captured RSP, not the capture routine's transient RSP-8 slot.
+- CI status: pending for the corrected M147 stack check, regression, and documentation.
