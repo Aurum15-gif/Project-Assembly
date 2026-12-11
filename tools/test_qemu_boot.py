@@ -13,6 +13,7 @@ from pathlib import Path
 import ovmf_firmware
 
 from qemu_boot_test import (
+    BOOT_PROGRESS_MARKERS,
     FATAL_MARKERS,
     READY_MARKER,
     build_qemu_command,
@@ -44,6 +45,11 @@ class QemuBootHarnessTests(unittest.TestCase):
 
     def _fixture(self, root: Path) -> tuple[Path, Path, Path, Path]:
         qemu = root / "fake-qemu"
+        ready_printf = (
+            "printf '%s\\\\n' "
+            + " ".join("'" + marker + "'" for marker in (*BOOT_PROGRESS_MARKERS, READY_MARKER))
+            + ' > "$SERIAL"'
+        )
         qemu.write_text(textwrap.dedent("""\
             #!/bin/sh
             SERIAL=
@@ -79,7 +85,7 @@ class QemuBootHarnessTests(unittest.TestCase):
                 timeout) sleep 20 ;;
                 exit) exit 9 ;;
             esac
-        """), encoding="utf-8")
+        """).replace("READY_PRINTF_PLACEHOLDER", ready_printf), encoding="utf-8")
         qemu.chmod(0o755)
         code = root / "OVMF_CODE.fd"
         vars_template = root / "OVMF_VARS.fd"
@@ -132,6 +138,12 @@ class QemuBootHarnessTests(unittest.TestCase):
         result = self._run_fake("ready")
         self.assertTrue(result.success)
         self.assertEqual(result.status, "READY")
+
+    def test_fake_qemu_idle_marker_without_progress_is_failure(self):
+        result = self._run_fake("incomplete")
+        self.assertFalse(result.success)
+        self.assertEqual(result.status, "INCOMPLETE")
+        self.assertIn("omitted or reordered startup milestones", result.detail)
 
     def test_fake_qemu_fatal_is_failure(self):
         result = self._run_fake("fatal")
