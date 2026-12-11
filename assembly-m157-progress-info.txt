@@ -24,4 +24,21 @@
   run; no production machine is touched, and no normal-startup register or
   paging state is changed. CI must prove the actual QEMU #DF delivery; if the
   emulator exits/triple-faults or no vector-8 marker is observed, the gate fails.
-- CI status: pending.
+- CI: GitHub Actions run 465 (run ID 48891605603) PASS for code/test
+  commit 1541726e723878f6f8e4b0cb99233b6e410a16ed. All 18 workflow steps
+  passed, including source/ABI/build audits, boot and artifact regressions,
+  transactional build tests, ACPI/PCIe/AML/UEFI suites, allocator/paging/
+  address-space tests, native NASM assembly/link, OVMF/QEMU normal startup,
+  separate NMI vector-2 and synthetic MCE vector-18 delivery, the new
+  double-fault vector-8/IST1 delivery test, artifact upload, and final gate.
+- Runtime evidence: QEMU serial reported the vector-8-only marker followed by
+  the common fatal marker; the harness confirmed the VM remained active in
+  the terminal HLT loop. CI output: "QEMU generated a double fault, delivered
+  vector 8 through IST1, and entered the fatal halt path".
+- The test uses a one-shot armed NMI return only in the private test VM to wake
+  the BSP from HLT; the handler clears the flag before IRETQ. The trigger then
+  sets a non-canonical RSP immediately before PUSH, causing #SS delivery to
+  escalate to #DF/IST1. With the flag unset, normal NMI remains fatal.
+- Validation is QEMU/OVMF emulation only. It is not physical-hardware fault
+  validation or a recoverable double-fault design. No CR3 switch or paging
+  structure change is made; normal startup does not arm or call the trigger.
