@@ -670,13 +670,13 @@ address_space_transition_verify_range:
 GLOBAL address_space_build_verify_descriptor_state
 address_space_build_verify_descriptor_state:
     test rdi, rdi
-    jz .descriptor_input
+    jz .descriptor_early_input
     test rdi, 7
-    jnz .descriptor_input
+    jnz .descriptor_early_input
     test rsi, rsi
-    jz .descriptor_input
+    jz .descriptor_early_input
     test rsi, 7
-    jnz .descriptor_input
+    jnz .descriptor_early_input
     push rbx
     push rbp
     push r12
@@ -935,6 +935,10 @@ address_space_build_verify_descriptor_state:
     jmp .descriptor_return
 .descriptor_input:
     mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
+    jmp .descriptor_return
+.descriptor_early_input:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
+    ret
 .descriptor_return:
     add rsp, 72
     pop r15
