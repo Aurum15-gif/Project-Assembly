@@ -1,6 +1,71 @@
 # Implementation Status
 
-## Current milestone — PCIe ECAM physical-address-width validation (Milestone 62)
+## Current milestone — exclusive physical-MMIO resource registry (Milestone 65)
+
+**Source implementation:** added; linked into both kernel outputs, disconnected from startup
+**Reference/source-contract tests:** 22 passed
+**Native NASM assembly/link:** pending; NASM is unavailable in this environment
+**QEMU/OVMF boot:** not performed; QEMU and OVMF are unavailable
+**Physical MMIO mapping/device access:** intentionally disabled
+
+### Implemented
+
+1. Added `MMIO_REGISTRY_INFO`, `MMIO_REGISTRY_ENTRY`, and
+   `MMIO_REGISTRY_HANDLE` ABIs plus `mmio_registry_init`,
+   `mmio_registry_claim`, `mmio_registry_release`, and
+   `mmio_registry_validate`.
+2. Initialization accepts 1–64 caller-owned slots, validates aligned/disjoint
+   storage extents and non-wrapping pointer arithmetic, clears the header and
+   records, and publishes READY only after initialization is complete.
+3. Claims require nonzero owner keys, recognized resource kinds, and nonzero
+   page-aligned half-open ranges. An atomic compare-exchange spin lock
+   serializes all ledger mutation and validation.
+4. Any overlap is rejected regardless of owner; adjacent intervals are
+   allowed. Full-ledger validation checks each active record, free-slot
+   zeroing, count consistency, pairwise non-overlap, and unique generations.
+5. Successful claims issue a monotonically increasing 64-bit generation;
+   generation zero and wrap are refused. Release requires the exact slot,
+   generation, and owner tuple, then clears both record and caller token.
+6. Added 22 Python reference/source-contract tests and documented the registry
+   ABI, preconditions, concurrency limits, and hardware-access boundary in
+   `docs/MMIO_RESOURCE_REGISTRY.md`.
+
+### Runtime and safety boundary
+
+This registry provides exclusive bookkeeping only. It is not proof of MMIO
+provenance, MAXPHYADDR validity, effective UC memory type, host-bridge resource
+ownership, or absence of page-table aliases. An ECAM caller must first pass the
+previous width, cache-policy, and UEFI memory-map ownership preflights. A claim
+does not install a mapping and is not permission to dereference MMIO. The
+registry is not initialized or called by startup, and no hardware registers,
+USB devices, or target SSD are accessed. The spin lock is intended for short
+bounded operations; interrupt-context reentrancy and scheduler lock ordering
+remain future design work.
+
+---
+
+## Previous milestone — PCIe ECAM UEFI MMIO ownership preflight (Milestone 64)
+
+Added `pcie_ecam_validate_resource_ownership` to bind a complete MCFG aperture
+to exactly one UC-capable EFI MMIO descriptor. It rejects partial inventories,
+all other intersecting descriptors (including RAM aliases), split descriptors,
+and intersections with any of the four explicit boot reservations. The source
+and reference suite had 32 passing tests. This is a provenance check only; it
+does not reserve the range or map/dereference ECAM.
+
+---
+
+## Previous milestone — PCIe ECAM UC aperture-policy preflight (Milestone 63)
+
+Added a full-aperture preflight that binds MCFG extent, CPU physical-address
+width, active cache-mode snapshot, and a live IA32_PAT re-read. It requires
+PAT[3]=UC and the expected PAT[0]=WB contract before accepting the designated
+4-KiB/2-MiB PAT-index-3 selector. The routines are read-only and do not install
+mappings or access PCI configuration space.
+
+---
+
+## Historical milestone — PCIe ECAM physical-address-width validation (Milestone 62)
 
 **Source implementation:** complete
 **Reference-model/source-contract tests:** 13 passed

@@ -2,7 +2,15 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — PCIe ECAM UEFI MMIO ownership preflight (Milestone 64)
+## Current milestone — exclusive physical-MMIO resource registry (Milestone 65)
+
+- Added a bounded, caller-storage-backed MMIO registry with 64 slots maximum. It provides initialization, exclusive page-aligned physical-range claims, owner/generation-checked release, and a full integrity validator.
+- Claims use an atomic compare-exchange spin lock, reject all overlapping intervals (including same-owner duplicates), permit adjacent half-open intervals, and publish monotonically increasing 64-bit generations. Generation wrap is refused.
+- Release requires the exact slot/generation/owner token, clears the record and caller token, and rejects replayed or stale handles. The integrity validator checks active counts, zeroed free records, range validity, unique generations, and pairwise non-overlap.
+- The registry is linked into both kernel outputs but is not initialized or called by startup. It does not establish MMIO provenance, install mappings, change memory types, or access device registers. ECAM users must first pass the CPU-width, UC-policy, and UEFI-resource-ownership gates and still prevent conflicting page-table aliases.
+- Added `docs/MMIO_RESOURCE_REGISTRY.md` and 22 Python reference/source-contract tests. Native NASM assembly/link and QEMU/OVMF boot remain separate required validation gates.
+
+## Previous milestone — PCIe ECAM UEFI MMIO ownership preflight (Milestone 64)
 
 - Added `pcie_ecam_validate_resource_ownership`, a fail-closed cross-check between one MCFG allocation and the complete UEFI physical-memory inventory. It requires a single `EFI_MEMORY_MAPPED_IO` descriptor to contain the entire aperture, requires the descriptor to advertise UC without WB, and rejects all other descriptor overlaps and all four boot-reservation intersections.
 - The ownership preflight rejects partial or truncated memory/MCFG inventories and malformed descriptor/reservation metadata. Adjacent descriptors are not merged to claim an aperture.
@@ -10,12 +18,6 @@ Project Assembly is a custom x86-64 desktop operating-system project. Its curren
 - Added 32 reference/source-contract tests for single-owner containment, alias conflicts, partial/split ownership, cache attributes, reservation overlaps, and malformed metadata.
 
 ## Previous milestone — PCIe ECAM UC aperture-policy preflight (Milestone 63)
-
-- Added `cache_policy_range_is_uc`, which proves a page-aligned physical range selects PAT entry 3 and that the live IA32_PAT entry is UC, while rechecking the captured CR0 paging/cache-mode state and PAT[0]=WB consistency.
-- Added `pcie_ecam_validate_uc_aperture`, which binds one validated MCFG allocation to the CPU's CPUID `MAXPHYADDR` and the full-range UC proof.
-- The generic paging planner's PWT=1, PCD=1, PAT=0 combination is the designated PAT-index-3 selector for 4-KiB and 2-MiB leaves.
-- These routines are linked but not called by startup. They do not reserve a hardware resource, install page tables, verify a completed mapping, dereference ECAM, or access PCI configuration space. The future resource registry must also prevent a conflicting WB alias.
-- Python reference/source-contract tests cover PAT selection, physical-width boundaries, CR0 mode, and MCFG extent validation. Native assembly/link and real QEMU/OVMF boot remain separate required validation gates.
 
 ## Kernel and platform foundation
 
