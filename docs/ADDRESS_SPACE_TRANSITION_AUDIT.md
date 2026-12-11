@@ -36,6 +36,18 @@ inventory, and emits the above ranges into the inactive root. Its installer
 rewalks planned mappings and validates permissions/cache selectors before the
 address-space readiness seal.
 
+## M146 live-state snapshot
+
+M146 adds arch_capture_transition_state, an 88-byte caller-owned snapshot of
+the BSP continuation RIP/RSP, entry RFLAGS, GDTR, IDTR, TR selector, and
+CS/SS/DS/ES/FS/GS selectors. It publishes its VALID bit only after all fields
+are captured. The ABI and limitations are documented in
+docs/TRANSITION_STATE_CAPTURE.md.
+
+This is capture only. It does not inspect descriptor entries or TSS contents,
+validate candidate-root mappings, capture FS/GS MSR bases, refresh CR3/CR4/EFER,
+or participate in startup. It is not sufficient to authorize a switch.
+
 ## Explicit exclusions and unresolved dependencies
 
 - **Inherited firmware page tables:** the candidate root is independent of the
