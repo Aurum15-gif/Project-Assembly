@@ -143,3 +143,21 @@ entry and IST2 path. It does not generate an actual double fault or machine
 check, does not test NMI nesting or machine-check recovery, and does not prove
 physical-hardware NMI routing. It is a separate CI gate after normal QEMU boot;
 normal kernel startup is unchanged.
+
+
+## QEMU machine-check delivery smoke test — Milestone 154
+
+M154 adds a vector-18-specific diagnostic emitted only when the saved exception
+vector equals 18. A separate tools/qemu_mce_delivery_test.py boot uses a
+private QEMU HMP Unix monitor and injects one uncorrected machine-check event
+into CPU 0, bank 0 after the ordinary startup sequence reaches READY. The test
+requires the vector-18 marker followed by the common fatal halt marker and
+checks that QEMU remains active in the fatal HLT loop.
+
+The test exercises QEMU's synthetic machine-check delivery through the
+installed IDT entry and IST3 path. It does not enable CR4.MCE or program MCE
+MSRs in normal startup; it depends on the emulated CPU and firmware-provided
+MCE state accepting the injection. A rejected or reset-producing injection
+fails the gate. It does not represent physical machine-check hardware,
+decode MCG_STATUS or MCA banks, implement recovery, or validate AP-local MCE
+handling. No CR3 transition occurs.
