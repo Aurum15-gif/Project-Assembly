@@ -481,8 +481,6 @@ def run_double_fault_delivery_test(
 
                 stage = "arming one-shot test-only NMI return"
                 debugger.write_memory(armed_address, b"\x01")
-                stage = "installing test-only non-canonical RSP"
-                debugger.write_register(GDB_REG_RSP, DOUBLE_FAULT_BAD_RSP)
                 stage = "redirecting guest RIP to the test-only trigger"
                 debugger.write_register(GDB_REG_RIP, trigger_address)
                 stage = "injecting one wake-up NMI through QMP"
