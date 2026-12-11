@@ -1586,3 +1586,23 @@ commands, but could not be assembled in the current environment. The MCFG
 reference model and source-contract tests passed; native assembly/link, QEMU /
 OVMF boot, and hardware validation remain outstanding. No USB or SSD was
 accessed, and startup does not activate a new CR3/address space.
+
+
+## Milestone 63 — PCIe ECAM UC aperture-policy preflight
+
+Added `cache_policy_range_is_uc`, a read-only verifier for a complete,
+page-aligned physical interval. It requires a valid cache-policy snapshot,
+unchanged live CR0 paging/cache-mode bits, PAT[0]=WB consistency, PAT[3]=UC,
+and an interval inside the captured physical-address width. Added
+`pcie_ecam_validate_uc_aperture`, which binds one retained MCFG allocation to
+the CPU `MAXPHYADDR` and that UC proof, validating the inventory bounds,
+allocation index, base alignment, bus range, reserved field, and complete
+physical aperture. The source/object is included in both kernel link commands.
+
+The existing paging planner's PWT=1/PCD=1/PAT=0 selection maps to PAT index 3
+for both 4-KiB and 2-MiB leaves. No mapper or startup path calls the new
+preflight. It does not reserve resources, install page tables, verify a
+completed mapping, dereference ECAM, or access PCI configuration space.
+Explicit device-resource ownership (including prevention of conflicting WB
+aliases), inactive-root installation, independent translation/cache
+verification, and native/VM validation remain future gates.

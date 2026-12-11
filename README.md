@@ -2,13 +2,13 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — PCIe ECAM physical-address-width validation (Milestone 62)
+## Current milestone — PCIe ECAM UC aperture-policy preflight (Milestone 63)
 
-- Added a standalone validator that checks a candidate ECAM physical address against the CPU's CPUID-reported `MAXPHYADDR`.
-- Requires CPUID extended leaf `0x80000008` and a supported 36–52-bit physical-address width; rejects addresses at or above `2^MAXPHYADDR`.
-- Keeps the validation separate from address calculation so a future ECAM backend must explicitly validate each candidate before use.
-- The module is linked but not called by startup. ECAM mapping, MMIO access, PCI configuration changes, paging activation, and device initialization remain disabled.
-- Thirteen host reference/source-contract tests for address-width boundaries pass; all five bounded host-validation groups pass when run separately. Native assembly/link and real QEMU/OVMF boot remain separate required validation gates.
+- Added `cache_policy_range_is_uc`, which proves a page-aligned physical range selects PAT entry 3 and that the live IA32_PAT entry is UC, while rechecking the captured CR0 paging/cache-mode state and PAT[0]=WB consistency.
+- Added `pcie_ecam_validate_uc_aperture`, which binds one validated MCFG allocation to the CPU's CPUID `MAXPHYADDR` and the full-range UC proof.
+- The generic paging planner's PWT=1, PCD=1, PAT=0 combination is the designated PAT-index-3 selector for 4-KiB and 2-MiB leaves.
+- These routines are linked but not called by startup. They do not reserve a hardware resource, install page tables, verify a completed mapping, dereference ECAM, or access PCI configuration space. The future resource registry must also prevent a conflicting WB alias.
+- Python reference/source-contract tests cover PAT selection, physical-width boundaries, CR0 mode, and MCFG extent validation. Native assembly/link and real QEMU/OVMF boot remain separate required validation gates.
 
 ## Kernel and platform foundation
 

@@ -553,3 +553,12 @@ Validation performed:
   no host packages were installed.
 - No USB or target SSD was accessed. Paging activation remains disconnected
   from startup.
+
+
+## Milestone 63 host validation boundary
+
+The Milestone 63 UC aperture-policy work adds only read-only NASM source and
+Python reference/source-contract tests. The tests do not execute the assembly.
+The native build must still be run with NASM, followed by artifact/link audits
+and QEMU/OVMF boot validation, before treating any of the new assembly paths as
+executable or hardware-safe. No ECAM mapping or device access is enabled.

@@ -99,3 +99,29 @@ testing and physical-hardware validation are also outstanding.
   Memory Cache Control: MTRR encodings, fixed/variable range resolution,
   overlap rules, and PAT/MTRR effective memory types.
 - Intel's current SDM combined PDF: https://cdrdv2-public.intel.com/835781/325462-sdm-vol-1-2abcd-3abcd-4.pdf
+
+## UC range proof for PCIe ECAM — Milestone 63
+
+`cache_policy_range_is_uc(RDI=CACHE_POLICY_INFO *, RSI=physical base,
+RDX=byte length)` returns zero only when the complete, nonempty, page-aligned
+physical interval fits the captured physical-address width, the cache-policy
+capture is valid, relevant live CR0.PG/CD/NW bits still match the snapshot,
+normal paging/cache mode remains active, PAT[0] is still WB, and PAT[3] is UC.
+It rechecks that the PAT0_WB flag agrees with the actual PAT MSR snapshot.
+
+The existing map planner supports PWT=1 and PCD=1 with the PAT bit clear,
+which selects PAT index 3 for 4-KiB PTEs and 2-MiB PDEs. A future ECAM mapper
+must use exactly this selector after the range proof. This UC verifier does
+not need to resolve the MTRR type for the interval because the selected PAT
+memory type is UC; it does not modify PAT/MTRRs, create a mapping, or access
+the physical interval. Resource ownership and completed PTE verification are
+separate mandatory gates.
+
+The UC proof still depends on the validated MTRR snapshot remaining unchanged
+since `cache_policy_capture`; this helper re-reads IA32_PAT but does not reread
+every fixed and variable MTRR. Any MTRR mutation requires a fresh capture and
+proof. PAT-derived UC mappings also do not excuse conflicting aliases: Intel
+notes that a UC type selected by a page-table entry may require cache checks
+when the same physical data was cached through another alias. A future ECAM
+resource registry must therefore prove the aperture is MMIO and is not exposed
+through a conflicting normal-RAM/WB mapping.

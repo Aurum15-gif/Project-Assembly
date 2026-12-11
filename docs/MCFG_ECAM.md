@@ -79,3 +79,36 @@ This check is separate from `pcie_ecam_calculate_address`. Any future ECAM
 backend must validate each calculated address before mapping or access, then
 independently establish a suitable UC mapping and resource ownership. This
 milestone does not map or access ECAM, modify PCI state, or activate paging.
+
+## UC aperture-policy preflight — Milestone 63
+
+`pcie_ecam_validate_uc_aperture` binds one retained MCFG allocation to the
+CPU's `MAXPHYADDR` and the current PAT/MTRR cache-policy snapshot. It validates
+the inventory flags/count, selected allocation index, nonzero 1 MiB-aligned
+base, ordered inclusive bus range, reserved field, and complete half-open
+physical interval. Both the first and last physical byte must fit the CPU's
+CPUID-reported physical-address width, and the CPU width must match the width
+captured with the paging/cache-policy snapshot.
+
+`cache_policy_range_is_uc` then requires a nonempty page-aligned interval,
+a valid capture whose relevant CR0 paging/cache-mode bits remain unchanged,
+PAT entry zero still equal to WB, and PAT entry three equal to UC. The existing
+paging mapper's PWT=1, PCD=1, PAT=0 selector chooses PAT index three for both
+4-KiB and 2-MiB leaves. A PAT UC entry is the required effective-type override;
+this proof does not rely on the MTRR default/variable type resolving to UC.
+
+This is still preflight only. It does not claim or reserve the physical window,
+install page-table entries, inspect the completed mapping, create an MMIO
+pointer, or read/write PCI configuration space. Before access can be enabled,
+a separate resource-ownership policy must prove the aperture is device MMIO
+and is not exposed through a conflicting normal-RAM/WB alias, a mapping
+transaction must use the UC selector and an inactive kernel-owned root, and
+the resulting translations/cache attributes must be independently walked and
+verified. The proof also relies on MTRRs remaining unchanged since capture;
+any MTRR change requires recapture. No ECAM backend is called during startup.
+
+The Python reference/source-contract suite covers PAT[3], PAT0 consistency,
+CR0 cache mode, MCFG bounds, CPU/cache width agreement, complete aperture
+limits, malformed metadata, and out-of-range allocation indices. It does not
+execute the NASM routines. Native assembly/link and QEMU/OVMF validation remain
+required.

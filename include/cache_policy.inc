@@ -30,6 +30,7 @@
 %define CACHE_POLICY_ERROR_MTRR          8
 %define CACHE_POLICY_ERROR_NOT_WB        9
 %define CACHE_POLICY_ERROR_LEDGER        10
+%define CACHE_POLICY_ERROR_NOT_UC         11
 
 struc CACHE_MTRR_RANGE
     .base:          resq 1

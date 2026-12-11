@@ -76,3 +76,18 @@ outside 36–52 bits, or the candidate is outside `[0, 2^MAXPHYADDR)`. This is
 still only numeric validation. The ECAM mapping backend and PCIe configuration
 access remain disabled; the caller must also prove UC mapping and resource
 ownership before any future MMIO access.
+
+## PCIe ECAM UC aperture preflight — Milestone 63
+
+A read-only preflight now validates one MCFG allocation as a complete physical
+aperture against CPUID `MAXPHYADDR` and the captured PAT/MTRR state. It requires
+PAT entry 3 to be UC and the live CR0 paging/cache mode to remain consistent
+with the cache-policy snapshot. PWT=1, PCD=1, PAT=0 is the designated mapping
+selector in the current generic paging planner.
+
+This is not a resource manager or mapper. No MMIO mapping is installed, no
+ECAM pointer is dereferenced, and no PCI configuration register is accessed.
+The next stage must add explicit physical-resource ownership (including a
+check that no conflicting WB normal-RAM alias exists), install the mapping
+only in a controlled inactive address space, then independently verify every
+resulting translation and cache selector before any ECAM read.
