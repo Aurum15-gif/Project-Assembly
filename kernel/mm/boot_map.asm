@@ -157,12 +157,12 @@ boot_map_descriptor_find:
     cmp r15, rdx
     jbe .descriptor_next
     inc dword [rel boot_map_descriptor_diag_overlap_count]
-    mov ecx, [rax + MEMORY_RANGE.type]
-    mov [rel boot_map_descriptor_diag_type], ecx
+    mov r9d, [rax + MEMORY_RANGE.type]
+    mov [rel boot_map_descriptor_diag_type], r9d
     mov [rel boot_map_descriptor_diag_base], rdx
     mov [rel boot_map_descriptor_diag_length], rsi
-    mov ecx, [rax + MEMORY_RANGE.flags]
-    mov [rel boot_map_descriptor_diag_flags], ecx
+    mov r9d, [rax + MEMORY_RANGE.flags]
+    mov [rel boot_map_descriptor_diag_flags], r9d
     cmp [rax + MEMORY_RANGE.type], r14d
     jne .descriptor_next
     test rdx, 0xFFF
