@@ -32,6 +32,9 @@ jobs:
       - name: Run boot and artifact regression tests
         run: make check-boot
 
+      - name: Test transactional build preservation and promotion
+        run: make check-build-transaction
+
       - name: Run AML and UEFI inventory reference tests
         run: make check-firmware
 

@@ -6,3 +6,6 @@ build/
 *.img
 __pycache__/
 *.pyc
+.build.lock/
+.build-staging.*/
+.build-backup.*/

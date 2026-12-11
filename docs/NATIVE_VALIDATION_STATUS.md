@@ -420,3 +420,48 @@ hosted Git remote; the GitHub Actions workflow has not been triggered from this
 checkout. No native NASM object generation, final EFI/kernel link, or QEMU/OVMF
 boot is claimed. No USB or target SSD was accessed, and paging activation
 remains disconnected from startup.
+
+
+## Milestone 58 — transactional native build output
+
+The native build no longer deletes the existing `build/` tree before assembly,
+linking, and generated-artifact verification complete. It now acquires a
+project-local build lock, records its PID, writes all outputs to a unique sibling
+staging directory, passes that directory explicitly to the post-link artifact
+verifier, and promotes the verified directory only after all build stages
+succeed. If assembly, linking, relocation auditing, or artifact verification
+fails before promotion, the old `build/` output is retained and the incomplete
+staging directory is removed. If promotion has moved the old output aside but
+cannot move the verified tree into place, the exit cleanup attempts to restore
+the prior directory. Symlink and non-directory `build` paths are rejected.
+`make clean` uses the same lock, so it cannot delete build output while a native
+build or another cleanup operation is in progress.
+
+The artifact verifier accepts `--build-dir` and defaults to the normal
+`build/` path for existing manual use. The QEMU test harness now starts QEMU in
+a private POSIX process group and terminates the full group during cleanup, so
+helper processes cannot linger after timeout/readiness/fatal results. A focused
+regression test verifies that no live process remains in the group when the
+harness returns. The Makefile exposes a separate `check-build-transaction`
+target with eight regression tests using fake NASM/LLD/mv executables. They cover
+assembly failure, relocation-audit failure, and post-link verifier failure
+preservation; failed-promotion rollback; successful replacement; symlink-path
+rejection; concurrent-build lock rejection; and clean-vs-build lock enforcement.
+The fake-tool suite tests transaction behavior only; it does not validate
+assembler syntax, linker output, or executable machine code.
+
+Validation for this milestone:
+
+- `bash -n build.sh`: PASS.
+- Source, build-manifest, linker-layout, and position-independence audits: PASS.
+- Transaction tests: 8 PASS.
+- Artifact verifier explicit staging-directory test: PASS.
+- All five bounded host-validation groups passed when run individually.
+- A combined `make check` attempt exceeded the command window during the
+  transactional-build suite; its eight cases pass when run as the dedicated
+  `make check-build-transaction` target.
+- No NASM assembly, LLD project link, QEMU/OVMF boot, or hardware test was
+  performed. The native toolchain and VM firmware remain unavailable in this
+  environment.
+- No USB or target SSD was accessed; paging activation remains disconnected
+  from startup.

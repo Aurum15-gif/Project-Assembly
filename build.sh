@@ -2,8 +2,38 @@
 set -euo pipefail
 
 ROOT="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
-BUILD="$ROOT/build"
-ESP="$BUILD/esp"
+FINAL_BUILD="$ROOT/build"
+BUILD=""
+ESP=""
+STAGING_DIR=""
+BACKUP_DIR="$ROOT/.build-backup.$$"
+BACKUP_ACTIVE=0
+LOCK_DIR="$ROOT/.build.lock"
+
+cleanup() {
+    local status=$?
+    trap - EXIT INT TERM
+
+    if [[ -n "$STAGING_DIR" && -d "$STAGING_DIR" ]]; then
+        rm -rf "$STAGING_DIR" || printf 'Warning: could not remove incomplete staging directory %s\n' "$STAGING_DIR" >&2
+    fi
+
+    # If promotion was interrupted after moving the old build aside but before
+    # publishing the verified staging tree, restore the previous build.
+    if (( BACKUP_ACTIVE )) && [[ ! -e "$FINAL_BUILD" && ! -L "$FINAL_BUILD" && -d "$BACKUP_DIR" ]]; then
+        if mv "$BACKUP_DIR" "$FINAL_BUILD"; then
+            BACKUP_ACTIVE=0
+        else
+            printf 'ERROR: previous build remains at %s and could not be restored automatically.\n' "$BACKUP_DIR" >&2
+        fi
+    fi
+
+    if [[ -d "$LOCK_DIR" ]]; then
+        rm -f "$LOCK_DIR/pid"
+        rmdir "$LOCK_DIR" 2>/dev/null || printf 'Warning: build lock remains at %s\n' "$LOCK_DIR" >&2
+    fi
+    exit "$status"
+}
 
 require_tool() {
     if ! command -v "$1" >/dev/null 2>&1; then
@@ -21,20 +51,45 @@ require_tool nasm
 require_tool lld-link
 require_tool ld.lld
 
-rm -rf "$BUILD"
+# Refuse ambiguous output paths and serialize builds. The existing build tree
+# is not touched until the complete staged build passes post-link validation.
+if [[ -L "$FINAL_BUILD" || ( -e "$FINAL_BUILD" && ! -d "$FINAL_BUILD" ) ]]; then
+    printf 'Refusing to replace non-directory or symbolic-link build path: %s\n' "$FINAL_BUILD" >&2
+    exit 1
+fi
+if ! mkdir "$LOCK_DIR" 2>/dev/null; then
+    if [[ -r "$LOCK_DIR/pid" ]]; then
+        printf 'Another native build appears to be active (PID %s; lock: %s).\n' "$(cat "$LOCK_DIR/pid")" "$LOCK_DIR" >&2
+    else
+        printf 'Another native build or cleanup operation appears to be active (lock: %s).\n' "$LOCK_DIR" >&2
+    fi
+    exit 1
+fi
+trap cleanup EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+printf '%s\n' "$$" > "$LOCK_DIR/pid"
+
+if [[ -e "$BACKUP_DIR" || -L "$BACKUP_DIR" ]]; then
+    printf 'Refusing to use existing build backup path: %s\n' "$BACKUP_DIR" >&2
+    exit 1
+fi
+STAGING_DIR="$(mktemp -d "$ROOT/.build-staging.XXXXXX")"
+BUILD="$STAGING_DIR"
+ESP="$BUILD/esp"
 mkdir -p "$BUILD/obj" "$ESP/EFI/BOOT" "$ESP/EFI/PROJECT"
 
-printf '[1/4] Assembling UEFI bootloader...\n'
+printf '[1/5] Assembling UEFI bootloader...\n'
 nasm -f win64 -I "$ROOT/boot/uefi/" \
     "$ROOT/boot/uefi/bootloader.asm" \
     -o "$BUILD/obj/bootloader.obj"
 
-printf '[2/4] Linking UEFI application...\n'
+printf '[2/5] Linking UEFI application...\n'
 lld-link /nologo /subsystem:efi_application /entry:efi_main \
     /machine:x64 /nodefaultlib /fixed:no \
     /out:"$ESP/EFI/BOOT/BOOTX64.EFI" "$BUILD/obj/bootloader.obj"
 
-printf '[3/4] Assembling kernel...\n'
+printf '[3/5] Assembling kernel...\n'
 nasm -f elf64 -I "$ROOT/" -I "$ROOT/boot/uefi/" \
     "$ROOT/kernel/entry.asm" \
     -o "$BUILD/obj/kernel-entry.o"
@@ -133,8 +188,40 @@ if (( KERNEL_BYTES == 0 || KERNEL_BYTES >= 4 * 1024 * 1024 )); then
     exit 1
 fi
 
+python3 "$ROOT/tools/verify_artifacts.py" --build-dir "$BUILD"
+
+# Promote only a fully assembled, linked, and verified build. Keep the prior
+# output as a rollback copy until the new tree is in its final location.
+if [[ -e "$FINAL_BUILD" || -L "$FINAL_BUILD" ]]; then
+    if [[ -L "$FINAL_BUILD" || ! -d "$FINAL_BUILD" ]]; then
+        printf 'Refusing to replace non-directory or symbolic-link build path: %s\n' "$FINAL_BUILD" >&2
+        exit 1
+    fi
+    # Mark the rollback path active before mv so a signal arriving immediately
+    # after the rename cannot strand the previous build in the backup path.
+    BACKUP_ACTIVE=1
+    if ! mv "$FINAL_BUILD" "$BACKUP_DIR"; then
+        BACKUP_ACTIVE=0
+        printf 'Failed to move existing build to rollback path: %s\n' "$BACKUP_DIR" >&2
+        exit 1
+    fi
+fi
+if ! mv "$STAGING_DIR" "$FINAL_BUILD"; then
+    printf 'Failed to promote verified build from %s to %s.\n' "$STAGING_DIR" "$FINAL_BUILD" >&2
+    exit 1
+fi
+STAGING_DIR=""
+BUILD="$FINAL_BUILD"
+ESP="$BUILD/esp"
+if (( BACKUP_ACTIVE )); then
+    if rm -rf "$BACKUP_DIR"; then
+        BACKUP_ACTIVE=0
+    else
+        printf 'Warning: new build is active; previous build backup remains at %s\n' "$BACKUP_DIR" >&2
+    fi
+fi
+
 printf '\nBuild output: %s\n' "$ESP"
 printf 'UEFI loader:  %s\n' "$ESP/EFI/BOOT/BOOTX64.EFI"
 printf 'Kernel image: %s (%s bytes)\n' "$ESP/EFI/PROJECT/KERNEL.BIN" "$KERNEL_BYTES"
-python3 "$ROOT/tools/verify_artifacts.py"
 printf '\nCopy the contents of build/esp to the root of a FAT32 UEFI boot device.\n'

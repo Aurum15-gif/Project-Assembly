@@ -6,6 +6,7 @@ import argparse
 import math
 import os
 import shutil
+import signal
 import subprocess
 import sys
 import time
@@ -124,13 +125,27 @@ def build_qemu_command(
 
 
 def _stop_process(process: subprocess.Popen[bytes]) -> None:
-    if process.poll() is not None:
-        return
-    process.terminate()
+    """Stop QEMU and any helper processes it started in its private group."""
+    if os.name == "posix":
+        # QEMU is started in a new session. Killing the group also reaps child
+        # processes spawned by wrappers and fake-QEMU regression fixtures.
+        try:
+            os.killpg(process.pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    elif process.poll() is None:
+        process.terminate()
+
     try:
         process.wait(timeout=3.0)
     except subprocess.TimeoutExpired:
-        process.kill()
+        if os.name == "posix":
+            try:
+                os.killpg(process.pid, signal.SIGKILL)
+            except ProcessLookupError:
+                pass
+        else:
+            process.kill()
         process.wait(timeout=3.0)
 
 
@@ -191,6 +206,7 @@ def run_boot_test(
                 stdout=subprocess.DEVNULL,
                 stderr=stderr_stream,
                 env=None if process_env is None else dict(process_env),
+                start_new_session=(os.name == "posix"),
             )
             deadline = time.monotonic() + timeout_seconds
             try:

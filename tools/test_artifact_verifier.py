@@ -3,10 +3,15 @@
 from __future__ import annotations
 
 import struct
+import tempfile
 import unittest
+from contextlib import redirect_stdout
+from io import StringIO
+from pathlib import Path
+from unittest.mock import patch
 
 from test_relocations import _elf_fixture
-from verify_artifacts import KERNEL_MAGIC, validate_kernel, validate_pe
+from verify_artifacts import KERNEL_MAGIC, main as verify_main, validate_kernel, validate_pe
 
 
 def make_pe(entry_rva: int = 0x1000, executable: bool = True) -> bytes:
@@ -110,6 +115,25 @@ class ArtifactVerifierTests(unittest.TestCase):
         kernel, map_text = make_kernel_and_map(entry=0x1008)
         with self.assertRaisesRegex(ValueError, "page-aligned"):
             validate_kernel(kernel, map_text)
+
+    def test_verifier_accepts_an_explicit_staging_build_directory(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            build_dir = Path(temporary)
+            efi = build_dir / "esp/EFI/BOOT/BOOTX64.EFI"
+            kernel = build_dir / "esp/EFI/PROJECT/KERNEL.BIN"
+            map_file = build_dir / "kernel.map"
+            relocation_elf = build_dir / "kernel-reloc.elf"
+            for path in (efi, kernel, map_file, relocation_elf):
+                path.parent.mkdir(parents=True, exist_ok=True)
+                path.write_bytes(b"fixture")
+            output = StringIO()
+            with (
+                patch("verify_artifacts.validate_pe", return_value={"size": 7, "entry_rva": 1, "section_count": 1, "size_of_image": 1}),
+                patch("verify_artifacts.validate_kernel", return_value={"file_size": 7, "memory_size": 8, "entry_offset": 1, "file_end": 7, "bss_offset": 7}),
+                redirect_stdout(output),
+            ):
+                verify_main(["--build-dir", str(build_dir)])
+            self.assertIn("Generated artifact checks passed", output.getvalue())
 
 
 if __name__ == "__main__":

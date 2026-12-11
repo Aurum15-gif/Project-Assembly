@@ -25,7 +25,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
                 self.assertIn(package, self.source)
 
     def test_workflow_runs_all_bounded_host_validation_groups(self) -> None:
-        for target in ("check-audit", "check-boot", "check-firmware", "check-memory"):
+        for target in ("check-audit", "check-boot", "check-build-transaction", "check-firmware", "check-memory"):
             with self.subTest(target=target):
                 self.assertIn(f"run: make {target}", self.source)
 

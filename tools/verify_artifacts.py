@@ -2,6 +2,7 @@
 """Validate generated UEFI PE and flat-kernel artifacts after a native build."""
 from __future__ import annotations
 
+import argparse
 from pathlib import Path
 import re
 import struct
@@ -9,11 +10,7 @@ import struct
 from check_relocations import RelocationAuditError, audit_elf
 
 ROOT = Path(__file__).resolve().parents[1]
-ESP = ROOT / "build" / "esp"
-EFI_PATH = ESP / "EFI" / "BOOT" / "BOOTX64.EFI"
-KERNEL_PATH = ESP / "EFI" / "PROJECT" / "KERNEL.BIN"
-MAP_PATH = ROOT / "build" / "kernel.map"
-RELOCATION_ELF_PATH = ROOT / "build" / "kernel-reloc.elf"
+DEFAULT_BUILD_DIR = ROOT / "build"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -202,19 +199,33 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
     }
 
 
-def main() -> None:
-    if not EFI_PATH.is_file() or not KERNEL_PATH.is_file():
+def main(argv: list[str] | None = None) -> None:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--build-dir",
+        type=Path,
+        default=DEFAULT_BUILD_DIR,
+        help="build output directory to validate (default: %(default)s)",
+    )
+    args = parser.parse_args(argv)
+    build_dir = args.build_dir.expanduser().resolve()
+    efi_path = build_dir / "esp" / "EFI" / "BOOT" / "BOOTX64.EFI"
+    kernel_path = build_dir / "esp" / "EFI" / "PROJECT" / "KERNEL.BIN"
+    map_path = build_dir / "kernel.map"
+    relocation_elf_path = build_dir / "kernel-reloc.elf"
+
+    if not efi_path.is_file() or not kernel_path.is_file():
         fail("expected EFI and kernel outputs are missing")
-    if not MAP_PATH.is_file():
+    if not map_path.is_file():
         fail("kernel linker map is missing")
-    if not RELOCATION_ELF_PATH.is_file():
+    if not relocation_elf_path.is_file():
         fail("relocation-preserving kernel ELF is missing")
 
-    pe_info = validate_pe(EFI_PATH.read_bytes())
+    pe_info = validate_pe(efi_path.read_bytes())
     kernel_info = validate_kernel(
-        KERNEL_PATH.read_bytes(),
-        MAP_PATH.read_text(encoding="utf-8", errors="replace"),
-        RELOCATION_ELF_PATH.read_bytes(),
+        kernel_path.read_bytes(),
+        map_path.read_text(encoding="utf-8", errors="replace"),
+        relocation_elf_path.read_bytes(),
     )
     print("Generated artifact checks passed.")
     print(

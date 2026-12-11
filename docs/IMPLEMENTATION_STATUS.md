@@ -1482,3 +1482,32 @@ could not be installed. The build and VM boot remain unverified.
   resolved, and 49 call-entry stack checks passed.
 - Full host-side `make check` passes. Native NASM assembly/link and real
   QEMU/OVMF boot remain unverified because the required tools are unavailable.
+
+
+## Milestone 58 — transactional native build output
+
+`build.sh` now builds under a unique staging directory protected by a
+project-local lock. It retains the previous `build/` directory until all
+assembly, link, relocation, and artifact-verification steps succeed, then
+promotes the verified staging directory. Failed staging runs are cleaned up;
+symlink/non-directory output paths and concurrent build attempts are rejected.
+The artifact verifier accepts an explicit `--build-dir` so it can validate the
+staging tree before promotion. Eight fake-tool regression tests cover assembly,
+relocation-audit, verifier, and promotion failure preservation; successful
+replacement; path rejection; and build/clean locking. The promotion-failure
+case specifically confirms the old output is restored when a staging-directory
+rename fails after the previous output has been moved aside.
+
+This strengthens build-output safety; it does not constitute native build
+validation. NASM remains unavailable here, and no UEFI/kernel objects or
+firmware boot are claimed. The `make native-build` probe stopped safely at the
+missing-NASM preflight and preserved an existing build-directory sentinel.
+
+The QEMU boot harness also creates a private process group on POSIX systems and
+terminates the complete group on readiness, fatal output, early exit, or
+timeout. This prevents helper processes launched by the QEMU wrapper from
+surviving the test. A process-group regression test covers cleanup. Build-
+transaction tests are exposed as a separate bounded `make
+check-build-transaction` target and are included as a separate hosted-CI step.
+All five host-check groups pass when run individually; a combined `make check`
+attempt exceeded the available command window during the transaction suite.

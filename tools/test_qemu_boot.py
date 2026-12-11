@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import os
+import subprocess
 import tempfile
 import textwrap
 import unittest
@@ -109,6 +110,44 @@ class QemuBootHarnessTests(unittest.TestCase):
         result = self._run_fake("timeout", timeout=0.25)
         self.assertFalse(result.success)
         self.assertEqual(result.status, "TIMEOUT")
+
+    @unittest.skipUnless(os.name == "posix", "process-group cleanup is POSIX-specific")
+    def test_qemu_helper_process_group_is_terminated(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            qemu, code, vars_template, esp = self._fixture(root)
+            launched = []
+            real_popen = subprocess.Popen
+
+            def capture_popen(*args, **kwargs):
+                process = real_popen(*args, **kwargs)
+                launched.append(process)
+                return process
+
+            with mock.patch("qemu_boot_test.subprocess.Popen", side_effect=capture_popen):
+                result = run_boot_test(
+                    qemu=str(qemu), ovmf_code=code, ovmf_vars=vars_template,
+                    esp=esp, serial_log=root / "serial.log",
+                    stderr_log=root / "stderr.log", timeout_seconds=0.25,
+                    process_env={**os.environ, "ASSEMBLY_FAKE_QEMU_BEHAVIOR": "timeout"},
+                )
+            self.assertEqual(result.status, "TIMEOUT")
+            self.assertEqual(len(launched), 1)
+            # A terminated descendant can briefly remain as a zombie until
+            # the container init reaps it; only a live group member is a leak.
+            process_table = subprocess.run(
+                ["ps", "-eo", "pgid=,stat="],
+                check=True,
+                text=True,
+                stdout=subprocess.PIPE,
+                timeout=5,
+            ).stdout.splitlines()
+            live_members = [
+                line.strip() for line in process_table
+                if line.split() and line.split()[0] == str(launched[0].pid)
+                and not line.split()[1].startswith("Z")
+            ]
+            self.assertEqual(live_members, [])
 
     def test_fake_qemu_early_exit_is_failure(self):
         result = self._run_fake("exit")

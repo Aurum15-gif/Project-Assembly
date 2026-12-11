@@ -82,7 +82,7 @@ literal `%include` dependency resolves through the configured include paths,
 and every produced object is linked exactly once. It does not substitute for a
 native assembly/link or boot test.
 
-The build script runs source checks, assembles and links both images, then validates the PE32+ EFI subsystem and kernel image header/footprint. It creates a UEFI system-partition directory tree under `build/esp`. Copy its contents to the root of a FAT32-formatted UEFI boot device. The bootloader path is `EFI/BOOT/BOOTX64.EFI`; the kernel path is `EFI/PROJECT/KERNEL.BIN`.
+The build script runs source checks, assembles and links both images, then validates the PE32+ EFI subsystem and kernel image header/footprint. Outputs are created in a private staging directory; the previous `build/` tree remains untouched until post-link verification succeeds. Concurrent native builds are serialized with `.build.lock`, and a failed staging build is discarded. A completed staging tree replaces `build/` only after verification. It creates a UEFI system-partition directory tree under `build/esp`. Copy its contents to the root of a FAT32-formatted UEFI boot device. The bootloader path is `EFI/BOOT/BOOTX64.EFI`; the kernel path is `EFI/PROJECT/KERNEL.BIN`.
 
 The current build script does not format USB drives or write to physical storage.
 
