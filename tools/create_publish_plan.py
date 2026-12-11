@@ -3,7 +3,9 @@
 
 The command never runs git push, changes refs, updates remotes, fetches objects,
 or checks write permission. It queries only the exact target branch and tag
-with git ls-remote, then emits explicit non-force refspecs for a human to review.
+with git ls-remote, then emits an atomic, exact-ref creation plan for human review.
+Empty expected-value leases prevent a ref created after the probe from being
+silently fast-forwarded or replaced when the reviewed command is later run.
 """
 from __future__ import annotations
 
@@ -260,7 +262,17 @@ def collect_publish_plan(
         push_argv = None
     else:
         status = "READY_FOR_REVIEW"
-        push_argv = ["git", "push", "--porcelain", "--no-follow-tags", "origin"]
+        # Treat publication as one transaction and as create-only compare-and-swap.
+        # An empty lease expectation means the target ref must still be absent at
+        # push time. This closes the read/probe-to-push race in which a newly
+        # created ancestor branch could otherwise be fast-forwarded by a normal
+        # non-force push. The lease never authorizes overwriting an existing ref.
+        push_argv = ["git", "push", "--atomic", "--porcelain", "--no-follow-tags"]
+        if branch_push_required:
+            push_argv.append(f"--force-with-lease={branch_ref}:")
+        if tag_push_required:
+            push_argv.append(f"--force-with-lease={tag_ref}:")
+        push_argv.append("origin")
         if branch_push_required:
             push_argv.append(f"HEAD:{branch_ref}")
         if tag_push_required:
@@ -305,8 +317,9 @@ def render_text(plan: dict[str, Any]) -> str:
         "Push performed: NO",
     ]
     if plan.get("push_argv"):
-        lines.append("Exact command for human review (not executed):")
+        lines.append("Exact atomic, create-only command for human review (not executed):")
         lines.append("  " + " ".join(plan["push_argv"]))
+        lines.append("Each missing ref has an empty expected-value lease; if it appears before push, the transaction is rejected.")
     elif plan["status"] == "ALREADY_PUBLISHED":
         lines.append("No push is required; both target refs already match this checkpoint.")
     if plan["blocking_reasons"]:

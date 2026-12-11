@@ -103,7 +103,7 @@ publish-preflight:
 publish-preflight-remote:
 	python3 tools/check_publish_readiness.py --check-remote
 
-# Explicit opt-in: read exact target refs and print a non-executing, non-force push plan.
+# Explicit opt-in: read exact target refs and print a non-executing atomic create-only plan.
 publish-plan:
 	python3 tools/create_publish_plan.py
 

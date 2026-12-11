@@ -1116,3 +1116,24 @@ dirty trees, missing tags, malformed remote ref output, and timeouts fail
 closed before any plan is emitted. On the current local-bundle checkout, the
 planner stops before network access; no GitHub workflow, native build, or
 virtual boot is claimed.
+
+
+## Milestone 103 — atomic create-only publication plan
+
+Hardened `tools/create_publish_plan.py` so its human-reviewed branch/tag push
+command is a single `git push --atomic` transaction. For each ref that was
+absent during the read-only `git ls-remote` probe, the command includes an
+exact empty expected-value lease (`--force-with-lease=<full-ref>:`). This is a
+create-only compare-and-swap guard: if another actor creates the branch or tag
+between planning and execution, the reviewed command is rejected rather than
+silently fast-forwarding a newly created ancestor branch or replacing a tag.
+The atomic push prevents a successful ref update from being left partially
+published when another target ref conflicts. The planner still never executes
+the command or checks write permission.
+
+Added local bare-repository integration tests that execute the proposed argv
+against an isolated temporary Git remote. They verify successful two-ref
+creation on an empty remote, rejection when an ancestor branch appears after
+the probe, and atomic rollback when a conflicting tag appears after the probe.
+These tests exercise Git's real lease and atomic-push behavior without any
+external network or repository credentials.
