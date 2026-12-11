@@ -98,6 +98,8 @@ The boot information block is defined in `boot/uefi/bootinfo.inc`. Its magic val
 
 The `KERNEL.BIN` format is a temporary flat, position-independent bootstrap image. It begins with a 32-byte versioned header containing a magic value, entry offset, and complete in-memory size including BSS; the loader validates these fields before transferring control. Both the file and its runtime footprint must fit within the 4 MiB allocation. The boot information block records the complete in-memory footprint for the physical-memory reservation overlay. The long-term executable format and relocation model remain open engineering decisions.
 
+Native build and VM boot prerequisites, the Milestone 43 audit result, and the required validation sequence are tracked in `docs/NATIVE_VALIDATION_STATUS.md`.
+
 ## Safety
 
 Do not use this build on a computer containing important data without first testing it in a virtual machine and using a separate, disposable USB device. The current code has not been validated on physical hardware. Secure Boot must be disabled for this unsigned custom EFI application.
