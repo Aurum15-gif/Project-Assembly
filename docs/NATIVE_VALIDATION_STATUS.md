@@ -94,3 +94,36 @@ attempting QEMU/OVMF.
 No USB drive or target SSD was accessed. Paging activation remains disconnected
 from startup. The project remains an early OS bootstrap, not an installable
 desktop operating system.
+
+
+## Milestone 46 — Pre-assembly dependency audit
+
+A trusted NASM package could not be downloaded in this execution environment.
+The official Debian Trixie package index identifies NASM 2.16.03-1 for amd64,
+but direct HTTPS requests to Debian package mirrors failed because DNS
+resolution is unavailable in the build container. The configured apt sources
+remain unchanged, and no packages were installed.
+
+To improve validation while native assembly remains blocked, the build-manifest
+audit now recursively checks every literal NASM `%include` reachable from all
+23 assembled source files. It resolves include paths using each command's explicit
+`-I` directories, and reports missing
+nested includes before the build can remove prior output. Regression tests
+cover valid nested includes and missing nested includes.
+
+Validation performed:
+
+- Full `make check`: PASS.
+- Build manifest: 23 NASM source/object pairs and both linker invocations
+  verified; every produced object is linked exactly once.
+- Recursive include dependency audit: PASS for the current source tree.
+- Build-manifest regression tests: 7 PASS.
+- Python compilation and shell syntax checks: PASS.
+- `git diff --check`: PASS.
+- Native assembly/link: BLOCKED; NASM is not installed and Debian mirror
+  hostnames cannot be resolved from this container.
+- QEMU/OVMF: still unavailable; no VM boot performed.
+
+This dependency audit is static validation only. It does not parse NASM syntax,
+produce object files, or prove linker compatibility. No USB or target SSD was
+accessed; paging activation remains disconnected from startup.

@@ -23,6 +23,7 @@ class BuildManifestTests(unittest.TestCase):
         root = Path(temporary.name)
         (root / "boot/uefi").mkdir(parents=True)
         (root / "kernel").mkdir()
+        (root / "include").mkdir()
         (root / "tools").mkdir()
         for path in ("boot/uefi/bootloader.asm", "kernel/entry.asm", "kernel/linker.ld"):
             (root / path).write_text("; fixture\n")
@@ -54,6 +55,22 @@ class BuildManifestTests(unittest.TestCase):
         script = VALID_BUILD.replace('"$BUILD/obj/kernel-entry.o"\n', '"$BUILD/obj/kernel-entry.o" "$BUILD/obj/missing.o"\n')
         errors = audit_build_manifest(root, script)
         self.assertTrue(any("not produced by NASM" in item for item in errors))
+
+    def test_nested_literal_includes_are_resolved(self) -> None:
+        root = self.make_root()
+        (root / "boot/uefi/bootloader.asm").write_text('%include "bootinfo.inc"\n')
+        (root / "boot/uefi/bootinfo.inc").write_text('%include "nested.inc"\n')
+        (root / "boot/uefi/nested.inc").write_text("; nested fixture\n")
+        (root / "kernel/entry.asm").write_text('%include "include/pci_info.inc"\n')
+        (root / "include/pci_info.inc").write_text("; ABI fixture\n")
+        self.assertEqual(audit_build_manifest(root, VALID_BUILD), [])
+
+    def test_missing_nested_include_is_reported(self) -> None:
+        root = self.make_root()
+        (root / "boot/uefi/bootloader.asm").write_text('%include "bootinfo.inc"\n')
+        (root / "boot/uefi/bootinfo.inc").write_text('%include "missing.inc"\n')
+        errors = audit_build_manifest(root, VALID_BUILD)
+        self.assertTrue(any("missing.inc" in item for item in errors))
 
 
 if __name__ == "__main__":

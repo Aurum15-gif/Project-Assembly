@@ -2,6 +2,7 @@
 """Audit NASM source/object wiring before a native build is attempted."""
 from __future__ import annotations
 
+import re
 import shlex
 import sys
 from pathlib import Path
@@ -40,6 +41,60 @@ def _resolve_root_path(value: str, root: Path) -> Path:
     return root / value
 
 
+def _include_directives(path: Path) -> list[str]:
+    """Return literal quoted NASM %include operands in a source file."""
+    text = path.read_text(errors="replace")
+    return re.findall(r"^\s*%include\s+[\"']([^\"']+)[\"']", text, re.IGNORECASE | re.MULTILINE)
+
+
+def audit_include_graph(root: Path, nasm_commands: list[list[str]]) -> list[str]:
+    """Resolve every literal include reachable from each assembled source."""
+    errors: list[str] = []
+    for tokens in nasm_commands:
+        source_tokens = [token for token in tokens if token.endswith(".asm")]
+        if len(source_tokens) != 1:
+            continue
+        source = _resolve_root_path(source_tokens[0], root)
+        include_dirs: list[Path] = []
+        index = 0
+        while index < len(tokens):
+            token = tokens[index]
+            if token == "-I" and index + 1 < len(tokens):
+                include_dirs.append(_resolve_root_path(tokens[index + 1], root))
+                index += 2
+                continue
+            if token.startswith("-I") and len(token) > 2:
+                include_dirs.append(_resolve_root_path(token[2:], root))
+            index += 1
+
+        visited: set[Path] = set()
+        pending = [source]
+        while pending:
+            current = pending.pop()
+            try:
+                canonical = current.resolve(strict=True)
+            except OSError:
+                continue  # The main source existence error is reported separately.
+            if canonical in visited:
+                continue
+            visited.add(canonical)
+            try:
+                operands = _include_directives(canonical)
+            except OSError as exc:
+                errors.append(f"cannot read NASM source {canonical}: {exc}")
+                continue
+            for operand in operands:
+                candidates = [directory / operand for directory in include_dirs]
+                resolved = next((candidate for candidate in candidates if candidate.is_file()), None)
+                if resolved is None:
+                    errors.append(
+                        f"NASM include not found from {canonical}: {operand}"
+                    )
+                else:
+                    pending.append(resolved)
+    return errors
+
+
 def audit_build_manifest(root: Path, build_text: str) -> list[str]:
     errors: list[str] = []
     try:
@@ -51,6 +106,7 @@ def audit_build_manifest(root: Path, build_text: str) -> list[str]:
     link_commands = [tokens for tokens in commands if tokens[0] in {"lld-link", "ld.lld"}]
     if not nasm_commands:
         errors.append("build.sh has no NASM assembly commands")
+    errors.extend(audit_include_graph(root, nasm_commands))
     if not any(tokens[0] == "lld-link" for tokens in link_commands):
         errors.append("build.sh has no lld-link command for the UEFI application")
     if not any(tokens[0] == "ld.lld" for tokens in link_commands):

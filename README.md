@@ -62,9 +62,10 @@ the toolchain and VM prerequisites with:
 sudo apt-get install nasm lld qemu-system-x86 ovmf
 ```
 
-The build-manifest audit verifies that every NASM source exists and every
-produced object is linked exactly once. It does not substitute for a native
-assembly/link or boot test.
+The build-manifest audit verifies that every NASM source exists, every
+literal `%include` dependency resolves through the configured include paths,
+and every produced object is linked exactly once. It does not substitute for a
+native assembly/link or boot test.
 
 The build script runs source checks, assembles and links both images, then validates the PE32+ EFI subsystem and kernel image header/footprint. It creates a UEFI system-partition directory tree under `build/esp`. Copy its contents to the root of a FAT32-formatted UEFI boot device. The bootloader path is `EFI/BOOT/BOOTX64.EFI`; the kernel path is `EFI/PROJECT/KERNEL.BIN`.
 
