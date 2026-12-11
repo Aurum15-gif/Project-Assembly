@@ -49,6 +49,7 @@ SECTION .text
 GLOBAL boot_map_descriptor_find
 GLOBAL boot_map_target_validate
 GLOBAL boot_map_plan_build
+GLOBAL boot_map_plan_failure_stage
 GLOBAL boot_map_install
 
 ; Generic half-open range overlap check.
@@ -1194,6 +1195,7 @@ boot_map_plan_build:
 
     ; Page-separated linker ranges: header R/NX, text R/X, rodata R/NX,
     ; data+BSS RW/NX. Their permissions cannot share a 4-KiB page.
+    mov dword [rel boot_map_plan_failure_stage], 1
     lea rsi, [rel __kernel_header_start]
     lea rdx, [rel __kernel_header_end]
     mov rdi, rbx
@@ -1203,6 +1205,7 @@ boot_map_plan_build:
     test eax, eax
     jnz .plan_helper_error
 
+    mov dword [rel boot_map_plan_failure_stage], 2
     lea rsi, [rel __kernel_text_start]
     lea rdx, [rel __kernel_text_end]
     mov rdi, rbx
@@ -1212,6 +1215,7 @@ boot_map_plan_build:
     test eax, eax
     jnz .plan_helper_error
 
+    mov dword [rel boot_map_plan_failure_stage], 3
     lea rsi, [rel __kernel_rodata_start]
     lea rdx, [rel __kernel_rodata_end]
     mov rdi, rbx
@@ -1221,6 +1225,7 @@ boot_map_plan_build:
     test eax, eax
     jnz .plan_helper_error
 
+    mov dword [rel boot_map_plan_failure_stage], 4
     lea rsi, [rel __kernel_data_start]
     lea rdx, [rel __kernel_memory_end]
     mov rdi, rbx
@@ -1230,6 +1235,7 @@ boot_map_plan_build:
     test eax, eax
     jnz .plan_helper_error
 
+    mov dword [rel boot_map_plan_failure_stage], 5
     ; Boot-info and memory-map storage are immutable after early discovery.
     ; Keep both read-only/NX in the replacement address space.
     mov r12, [rbx + BOOT_MAP_CONTEXT.boot_info]
@@ -1257,6 +1263,7 @@ boot_map_plan_build:
     test eax, eax
     jnz .plan_helper_error
 
+    mov dword [rel boot_map_plan_failure_stage], 6
     mov r12, [rbx + BOOT_MAP_CONTEXT.boot_info]
     mov rsi, [r12 + BI_MEMORY_MAP]
     mov rdx, [r12 + BI_MEMORY_MAP_SIZE]
@@ -1300,6 +1307,7 @@ boot_map_plan_build:
 
     ; Map complete ACPI Reclaim/NVS descriptor ranges read-only/NX so RSDP,
     ; root tables, FADT/DSDT/SSDT, MADT, and FACS bytes remain addressable.
+    mov dword [rel boot_map_plan_failure_stage], 7
     mov r13, [rbx + BOOT_MAP_CONTEXT.memory_map_info]
     mov r14, [r13 + MEMORY_MAP_INFO.ranges_pointer]
     mov r15d, [r13 + MEMORY_MAP_INFO.stored_count]
@@ -1347,6 +1355,7 @@ boot_map_plan_build:
     jmp .plan_acpi_loop
 
 .plan_framebuffer:
+    mov dword [rel boot_map_plan_failure_stage], 8
     ; GOP framebuffer is MMIO, never mapped WB. PAT entry three must be UC and
     ; the descriptor must identify EFI_MEMORY_MAPPED_IO specifically.
     mov r12, [rbx + BOOT_MAP_CONTEXT.boot_info]
@@ -1391,6 +1400,7 @@ boot_map_plan_build:
     test eax, eax
     jnz .plan_helper_error
 
+    mov dword [rel boot_map_plan_failure_stage], 9
     ; Normalize overlaps, calculate exact table buckets, and seal PLAN_ONLY.
     mov rdi, rbp
     mov rsi, [rbx + BOOT_MAP_CONTEXT.ranges_pointer]
@@ -1996,3 +2006,8 @@ boot_map_install:
 .install_input:
     mov eax, BOOT_MAP_ERROR_INPUT
     ret
+ 
+SECTION .bss nobits alloc noexec write align=4
+alignb 4
+boot_map_plan_failure_stage:
+    resd 1

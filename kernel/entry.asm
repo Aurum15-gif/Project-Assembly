@@ -54,6 +54,7 @@ extern direct_map_cache_failure_stage
 extern direct_map_cache_inner_error
 extern cache_policy_capture
 extern boot_map_plan_build
+extern boot_map_plan_failure_stage
 extern page_allocator_init
 extern page_access_init
 extern paging_capture_context
@@ -537,6 +538,10 @@ kernel_entry:
     lea rdi, [rel serial_boot_map_plan_status]
     call arch_serial_write
     mov edi, [rel boot_map_plan_status]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_boot_map_plan_stage]
+    call arch_serial_write
+    mov edi, [rel boot_map_plan_failure_stage]
     call arch_serial_write_hex64
     jmp .boot_map_plan_unavailable
 .boot_map_plan_ready:
@@ -1089,6 +1094,8 @@ serial_boot_map_unavailable:
     db 'Project Assembly: boot-continuity identity-map plan unavailable', 13, 10, 0
 serial_boot_map_plan_status:
     db 'Project Assembly: boot-map plan status (hex): ', 0
+serial_boot_map_plan_stage:
+    db 'Project Assembly: boot-map plan failure stage (hex): ', 0
 serial_paging_root_inventory_scanning:
     db 'Project Assembly: validating inherited page-table root inventory', 13, 10, 0
 serial_paging_root_inventory_ready:
