@@ -69,8 +69,10 @@ context; it rejects a candidate that aliases the active root.
 The verifier checks identity translations and 4-KiB leaf policy for:
 
 - the captured continuation RIP (supervisor, read-only, executable);
-- the eight-byte return-address slot immediately below captured caller RSP
-  (supervisor, writable, NX);
+- the eight-byte saved return-address slot at captured caller RSP
+  (supervisor, writable, NX). The capture routine has returned by the time
+  this snapshot is consumed, so its own transient return slot at RSP-8 is no
+  longer live;
 - the complete GDTR extent (`limit + 1` bytes);
 - the complete 4096-byte IDTR extent.
 
