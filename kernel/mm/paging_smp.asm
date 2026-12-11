@@ -601,8 +601,14 @@ paging_smp_init:
     jz .smp_init_invalid
 
     mov dword [rel paging_smp_init_failure_stage], 2
-    cmp dword [r12 + MADT_INFO.flags], (1 << MADT_FLAG_VALID)
-    jne .smp_init_state
+    ; MADT_INFO.flags also carries defined optional table attributes. Require
+    ; VALID, permit PCAT compatibility and LAPIC-address override, and reject
+    ; any unknown bits. TRUNCATED is checked separately below and is fatal.
+    mov eax, [r12 + MADT_INFO.flags]
+    test eax, (1 << MADT_FLAG_VALID)
+    jz .smp_init_state
+    test eax, ~((1 << MADT_FLAG_VALID) | (1 << MADT_FLAG_PCAT_COMPAT) | (1 << MADT_FLAG_LAPIC_OVERRIDE) | (1 << MADT_FLAG_TRUNCATED))
+    jnz .smp_init_state
     cmp dword [r12 + MADT_INFO.reserved], 0
     jne .smp_init_state
     cmp dword [r12 + MADT_INFO.processor_count], MADT_MAX_PROCESSORS

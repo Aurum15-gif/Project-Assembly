@@ -821,6 +821,19 @@ class SourceContractTests(unittest.TestCase):
         fn = ASM.split(".sender_publish:", 1)[1].split(".sender_state:", 1)[0]
         self.assertIn("jmp .sender_done", fn)
 
+    def test_madt_preflight_allows_defined_optional_table_flags(self):
+        init_fn = ASM.split("paging_smp_init:", 1)[1].split(
+            "paging_smp_set_ipi_sender:", 1
+        )[0]
+        self.assertIn("test eax, (1 << MADT_FLAG_VALID)", init_fn)
+        self.assertIn("MADT_FLAG_PCAT_COMPAT", init_fn)
+        self.assertIn("MADT_FLAG_LAPIC_OVERRIDE", init_fn)
+        self.assertIn("MADT_FLAG_TRUNCATED", init_fn)
+        self.assertNotIn(
+            "cmp dword [r12 + MADT_INFO.flags], (1 << MADT_FLAG_VALID)",
+            init_fn,
+        )
+
     def test_madt_inventory_starts_only_bsp_online(self):
         init_fn = ASM.split("paging_smp_init:", 1)[1].split("paging_smp_set_ipi_sender:", 1)[0]
         self.assertIn("MADT_INFO_PROCESSORS_OFFSET", init_fn)
