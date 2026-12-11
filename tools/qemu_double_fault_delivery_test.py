@@ -215,6 +215,16 @@ class GdbRemote:
             raise RuntimeError(f"short GDB memory read: expected {size}, received {len(data)}")
         return data
 
+    def write_memory(self, address: int, data: bytes) -> None:
+        """Write a bounded byte string through the GDB remote M packet and verify it."""
+        if address < 0 or not data:
+            raise ValueError("GDB memory write requires a non-negative address and non-empty data")
+        response = self.request(f"M{address:x},{len(data):x}:{data.hex()}")
+        if response != "OK":
+            raise RuntimeError(f"QEMU GDB stub rejected memory write at 0x{address:x}: {response!r}")
+        if self.read_memory(address, len(data)) != data:
+            raise RuntimeError(f"QEMU GDB memory write did not persist at 0x{address:x}")
+
     def continue_guest(self) -> None:
         # QEMU acknowledges the continue request before resuming the vCPU.
         self.connection.sendall(encode_rsp_packet("c"))
@@ -269,6 +279,7 @@ def build_double_fault_qemu_command(
     """Reuse the standard OVMF boot with private QMP and GDB Unix sockets."""
     command = build_qemu_command(qemu, esp, ovmf_code, ovmf_vars_copy, serial_log)
     command[command.index("-name") + 1] = "project-assembly-double-fault-delivery-test"
+    command[command.index("-smp") + 1] = "1"  # QMP inject-nmi is broadcast to all x86 vCPUs
     command.extend([
         "-qmp", f"unix:{qmp_socket},server=on,wait=off",
         "-chardev", f"socket,path={gdb_socket},server=on,wait=off,id=gdb0",
@@ -372,7 +383,9 @@ def run_double_fault_delivery_test(
 
     try:
         image_bytes = kernel_image.read_bytes()
-        trigger_offset = parse_map_symbol(kernel_map.read_text(encoding="utf-8"), "double_fault_test_trigger")
+        map_text = kernel_map.read_text(encoding="utf-8")
+        trigger_offset = parse_map_symbol(map_text, "double_fault_test_trigger")
+        armed_offset = parse_map_symbol(map_text, "double_fault_test_armed")
     except (OSError, ValueError) as exc:
         return False, f"could not resolve the double-fault test trigger: {exc}"
     if not image_bytes or trigger_offset < 0 or trigger_offset + 2 > len(image_bytes):
@@ -457,13 +470,20 @@ def run_double_fault_delivery_test(
                 if kernel_base < 0 or kernel_base & 0xFFF:
                     return False, f"derived kernel base is invalid: 0x{kernel_base:x}"
                 trigger_address = kernel_base + trigger_offset
+                armed_address = kernel_base + armed_offset
                 if trigger_address < kernel_base or trigger_address >= kernel_base + len(image_bytes):
                     return False, "relocated double-fault test trigger is outside KERNEL.BIN"
+                if armed_address < kernel_base or armed_address >= kernel_base + len(image_bytes):
+                    return False, "relocated double-fault NMI arm byte is outside KERNEL.BIN"
 
+                stage = "arming one-shot test-only NMI return"
+                debugger.write_memory(armed_address, b"\\x01")
                 stage = "installing test-only non-canonical RSP"
                 debugger.write_register(GDB_REG_RSP, DOUBLE_FAULT_BAD_RSP)
                 stage = "redirecting guest RIP to the test-only trigger"
                 debugger.write_register(GDB_REG_RIP, trigger_address)
+                stage = "injecting one wake-up NMI through QMP"
+                qmp.execute("inject-nmi", "wake-up-nmi")
                 stage = "resuming guest through QMP to trigger the double fault"
                 qmp.execute("cont", "continue-trigger")
                 stage = "verifying QEMU resumed the test VM"
