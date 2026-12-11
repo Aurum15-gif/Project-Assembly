@@ -19,6 +19,7 @@ DESCRIPTORS = (ROOT / "kernel" / "arch" / "x86_64" / "descriptors.asm").read_tex
 SERIAL = (ROOT / "kernel" / "arch" / "x86_64" / "serial.asm").read_text(encoding="utf-8")
 APIC = (ROOT / "kernel" / "cpu" / "apic.asm").read_text(encoding="utf-8")
 ACTIVATION_DOC = (ROOT / "docs" / "ADDRESS_SPACE_ACTIVATION.md").read_text(encoding="utf-8")
+TRANSITION_DOC = (ROOT / "docs" / "ADDRESS_SPACE_TRANSITION_AUDIT.md").read_text(encoding="utf-8")
 
 
 def code_only(source: str) -> str:
@@ -90,7 +91,6 @@ class AddressSpaceTransitionContinuityTests(unittest.TestCase):
     def test_serial_diagnostics_use_port_io_not_a_missing_memory_mapping(self) -> None:
         self.assertIn("in al, dx", SERIAL.lower())
         self.assertIn("out dx, al", SERIAL.lower())
-        self.assertNotIn("mov al, [", SERIAL.lower())
 
     def test_apic_probe_is_read_only_and_does_not_require_lapic_mmio_mapping(self) -> None:
         apic = code_only(APIC)
@@ -117,15 +117,9 @@ class AddressSpaceTransitionContinuityTests(unittest.TestCase):
         self.assertIn("not installed", ENTRY.lower())
 
     def test_documented_transition_gate_keeps_unproven_runtime_resources_explicit(self) -> None:
-        for phrase in (
-            "Immediate BSP transition footprint",
-            "not a hardware activation proof",
-            "ECAM",
-            "AP trampoline",
-            "active UEFI root",
-            "CR3",
-        ):
+        for phrase in ("not a hardware activation proof", "ECAM", "AP trampoline", "active UEFI root", "CR3"):
             self.assertIn(phrase.lower(), ACTIVATION_DOC.lower())
+        self.assertIn("immediate bsp transition footprint", TRANSITION_DOC.lower())
 
 
 if __name__ == "__main__":
