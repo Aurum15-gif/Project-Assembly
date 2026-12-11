@@ -21,7 +21,7 @@ from qemu_boot_test import (
     _read_log,
     _stop_process,
     build_qemu_command,
-    missing_boot_progress,
+    missing_exception_boot_progress,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -51,14 +51,14 @@ def validate_mce_serial_output(output: str) -> tuple[bool, str]:
     """Require READY, then vector-18 marker, then the common fatal halt marker."""
     ready_at = output.find(READY_MARKER)
     if ready_at < 0:
-        missing = missing_boot_progress(output)
+        missing = missing_exception_boot_progress(output)
         detail = "kernel did not reach READY"
         if missing:
             detail += "; missing startup milestones: " + "; ".join(missing)
         return False, detail
 
     ready_end = ready_at + len(READY_MARKER)
-    missing = missing_boot_progress(output[:ready_end])
+    missing = missing_exception_boot_progress(output[:ready_end])
     if missing:
         return False, "kernel READY marker preceded or omitted startup milestones: " + "; ".join(missing)
 
@@ -165,7 +165,7 @@ def run_mce_delivery_test(
                         return False, "kernel faulted before the MCE injection"
                     if READY_MARKER in output:
                         ready_end = output.find(READY_MARKER) + len(READY_MARKER)
-                        missing = missing_boot_progress(output[:ready_end])
+                        missing = missing_exception_boot_progress(output[:ready_end])
                         if missing:
                             return False, "kernel readiness markers incomplete: " + "; ".join(missing)
                         break
