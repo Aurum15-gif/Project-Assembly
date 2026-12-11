@@ -10,11 +10,11 @@ from pathlib import Path
 
 from qemu_boot_test import BOOT_PROGRESS_MARKERS, FATAL_MARKERS, READY_MARKER
 from qemu_double_fault_delivery_test import (
+    DOUBLE_FAULT_BAD_RSP,
     DOUBLE_FAULT_DELIVERY_MARKER,
     GDB_REG_RIP,
     GDB_REG_RSP,
     GdbRemote,
-    DOUBLE_FAULT_BAD_RSP,
     QmpRemote,
     build_double_fault_qemu_command,
     encode_rsp_packet,
@@ -72,7 +72,8 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
         self.addCleanup(client.close)
         self.addCleanup(server.close)
         server.settimeout(2.0)
-        server.sendall(b'{"QMP":{"version":{},"capabilities":[]}}\r\n')
+        greeting = {"QMP": {"version": {}, "capabilities": []}}
+        server.sendall(json.dumps(greeting).encode("utf-8") + bytes((13, 10)))
 
         observed: list[dict[str, object]] = []
 
@@ -86,16 +87,17 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
             )
             for index, response in enumerate(responses):
                 request = bytearray()
-                while not request.endswith(b"\n"):
+                while not request.endswith(bytes((10,))):
                     part = server.recv(1)
                     if not part:
                         raise RuntimeError("QMP client closed before sending commands")
                     request.extend(part)
-                if response.get("id"):
-                    observed.append(json.loads(request.decode("utf-8")))
+                parsed = json.loads(request.decode("utf-8"))
+                observed.append(parsed)
                 if index == 0:
-                server.sendall(json.dumps(response).encode("utf-8") + b"\r\n")
-                server.sendall(json.dumps(response).encode("utf-8") + b"\r\n")
+                    event = {"event": "STOP"}
+                    server.sendall(json.dumps(event).encode("utf-8") + bytes((13, 10)))
+                server.sendall(json.dumps(response).encode("utf-8") + bytes((13, 10)))
 
         worker = threading.Thread(target=respond, daemon=True)
         worker.start()
@@ -108,7 +110,10 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
         self.assertTrue(status["return"]["running"])
         worker.join(timeout=2.0)
         self.assertFalse(worker.is_alive())
-        self.assertEqual([item["execute"] for item in observed], ["qmp_capabilities", "stop", "inject-nmi", "cont", "query-status"])
+        self.assertEqual(
+            [item["execute"] for item in observed],
+            ["qmp_capabilities", "stop", "inject-nmi", "cont", "query-status"],
+        )
 
     def test_gdb_memory_write_packet_is_acknowledged_and_read_back(self) -> None:
         client, server = socket.socketpair()
