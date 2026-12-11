@@ -82,6 +82,22 @@ assembly and source-contract tests validate its build and structural policy;
 the existing QEMU boot still runs the prior startup path and does not execute
 the verifier. This is not a CR3 activation proof.
 
+## M150 CPU-mode and segment-base verifier
+
+M150 adds `address_space_build_verify_cpu_state`. It compares the captured
+CR0/CR3/CR4/EFER to the active `PAGING_INFO` after
+`paging_space_validate_pair` revalidates the live CPU context, candidate mode,
+PCID-0 metadata, and root ownership. It enforces PE/PG/WP, PAE, LME/LMA/NXE,
+LA57 level consistency, PGE/PCIDE metadata consistency, and the current
+PCID-0/no-flush/reserved-CR3-bit policy. It also re-reads FS/GS/KERNEL_GS bases
+and verifies each nonzero base as an identity-mapped supervisor NX data anchor
+in the candidate root.
+
+The M148 descriptor audit composes M150 after the M147 live-range verifier.
+These remain standalone software audits, not startup or READY-path calls.
+They do not close every offset-based segment reference, nor do they provide
+runtime proof across a CR3 transition.
+
 ## Explicit exclusions and unresolved dependencies
 
 - **Inherited firmware page tables:** the candidate root is independent of the
