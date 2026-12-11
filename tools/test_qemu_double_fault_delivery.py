@@ -10,7 +10,6 @@ from pathlib import Path
 
 from qemu_boot_test import BOOT_PROGRESS_MARKERS, FATAL_MARKERS, READY_MARKER
 from qemu_double_fault_delivery_test import (
-    DOUBLE_FAULT_BAD_RSP,
     DOUBLE_FAULT_DELIVERY_MARKER,
     GDB_REG_RIP,
     GDB_REG_RSP,
@@ -78,14 +77,14 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
         observed: list[dict[str, object]] = []
 
         def respond() -> None:
-            for response in (
+            responses = (
                 {"return": {}, "id": "caps"},
-                {"event": "STOP"},
                 {"return": {}, "id": "stop"},
                 {"return": {}, "id": "inject-nmi"},
                 {"return": {}, "id": "continue"},
                 {"return": {"running": True, "status": "running"}, "id": "status"},
-            ):
+            )
+            for index, response in enumerate(responses):
                 request = bytearray()
                 while not request.endswith(b"\n"):
                     part = server.recv(1)
@@ -94,6 +93,8 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
                     request.extend(part)
                 if response.get("id"):
                     observed.append(json.loads(request.decode("utf-8")))
+                if index == 0:
+                server.sendall(json.dumps(response).encode("utf-8") + b"\r\n")
                 server.sendall(json.dumps(response).encode("utf-8") + b"\r\n")
 
         worker = threading.Thread(target=respond, daemon=True)
@@ -128,6 +129,9 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
                 received.append((bytes(packet) + checksum).decode("ascii"))
                 server.sendall(b"+")
                 server.sendall(encode_rsp_packet(response))
+                acknowledgement = server.recv(1)
+                if acknowledgement != b"+":
+                    raise RuntimeError(f"GDB client did not acknowledge response: {acknowledgement!r}")
 
         worker = threading.Thread(target=serve, daemon=True)
         worker.start()
