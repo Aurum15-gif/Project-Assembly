@@ -2,13 +2,12 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — linker and binary-layout audit (Milestone 49)
+## Current milestone — kernel position-independence audit (Milestone 50)
 
-- Added `tools/check_linker_layout.py` to enforce the flat image origin, kernel entry symbol, 4-KiB page-separated header/text/rodata/data/BSS sections, retained 32-byte transport header, BSS footprint symbols, and loader entry-offset handoff.
-- Strengthened `tools/verify_artifacts.py` to validate PE32+ EFI section bounds and executable entry-point placement, then compare the kernel header entry and memory size with the LLD map file and flat-image file end.
-- Added 14 focused regression tests for malformed linker contracts, PE section/entry checks, kernel header/map mismatches, and page-aligned entry offsets.
-- The linker script passed a synthetic LLD flat-binary smoke test, and `lld-link` produced a synthetic EFI PE32+ image that passed the binary verifier. These validate linker and verifier mechanics, not the actual NASM-produced project images.
-- Native NASM assembly/link of the project and QEMU/OVMF execution remain unverified because the required tools are unavailable in this environment.
+- Added `tools/check_position_independence.py` and 11 focused regression tests. The audit checks `BITS 64` / `DEFAULT REL` across all 22 kernel NASM modules, disallows explicit absolute addressing and symbol-valued address immediates, checks symbol-plus-register memory expressions, and preserves only the two documented image-header offset/size fields.
+- Corrected a real callback-pointer defect in `kernel/mm/direct_map_install.asm`: `mov rdx, direct_map_install_target_validate` embedded a zero-origin image offset. It now uses `lea rdx, [rel direct_map_install_target_validate]` to calculate the runtime address at the firmware-selected load base.
+- Added `docs/KERNEL_POSITION_INDEPENDENCE.md` describing the zero-origin flat-image load model, allowed header offsets, relative addressing rules, and validation limits.
+- Native NASM assembly/link and relocation-section inspection remain unverified because NASM is unavailable; actual QEMU/OVMF execution remains outstanding.
 
 ## Kernel and platform foundation
 

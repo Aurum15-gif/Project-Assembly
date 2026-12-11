@@ -1012,7 +1012,7 @@ direct_map_install_preflight_impl:
     jne .pre_context
     cmp qword [rax + PAGING_EDIT_CONTEXT.table_resolver], 0
     je .pre_context
-    mov rdx, direct_map_install_target_validate
+    lea rdx, [rel direct_map_install_target_validate]
     cmp [rax + PAGING_EDIT_CONTEXT.target_validator], rdx
     jne .pre_context
     mov rdx, [rsp + PF_DM]

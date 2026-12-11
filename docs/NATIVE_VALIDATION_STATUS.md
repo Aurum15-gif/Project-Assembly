@@ -248,3 +248,35 @@ Validation in this container:
 - `git diff --check` and Git integrity checks: PASS.
 - No physical USB or SSD is accessed; paging activation remains disconnected
   from startup.
+
+## Milestone 50 — Kernel position-independence audit
+
+Added `tools/check_position_independence.py` and integrated it into
+`make check`. It checks all 22 kernel NASM modules for `BITS 64` and
+`DEFAULT REL`, rejects `DEFAULT ABS`, explicit absolute memory operands,
+symbol-valued address immediates, and symbol-plus-register memory expressions,
+and permits only the two documented address/size fields in `.kernel_header`.
+It also checks the zero-origin linker contract and UEFI's base-plus-entry-offset
+handoff. Eleven regression tests cover these rules and representative invalid
+source forms.
+
+The audit found a runtime callback-address defect in
+`kernel/mm/direct_map_install.asm`: an immediate `mov rdx,
+direct_map_install_target_validate` embedded the link-time image offset, but
+the callback validation compares against a runtime function pointer at the
+firmware-selected kernel load base. It now uses RIP-relative `lea rdx,
+[rel direct_map_install_target_validate]`. This opt-in installer is not called
+by startup, but the old construction would have rejected its callback when the
+load base was nonzero.
+
+The only address-sized symbol initializers accepted by the audit are the
+transport-header `kernel_entry` offset and scalar `__kernel_memory_size` value.
+Symbol differences such as GDT descriptor limits cancel the common image base
+and remain link-time constants. The remaining code/data references use
+RIP-relative memory addressing or PC-relative control transfers.
+
+The audit is source-level only. It does not parse NASM objects, inspect emitted
+ELF relocation records, or execute the kernel at multiple load bases. Actual
+NASM assembly/link, relocation inspection, QEMU/OVMF boot, and hardware testing
+remain required. Startup still does not activate a new address space. No USB
+or target SSD was accessed.
