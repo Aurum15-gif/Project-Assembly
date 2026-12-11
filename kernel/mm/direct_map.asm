@@ -758,9 +758,6 @@ direct_map_plan_address:
     mov r8, [rdi + DIRECT_MAP_RANGE.physical_base]
     mov r9, [rdi + DIRECT_MAP_RANGE.virtual_base]
     mov r10, [rdi + DIRECT_MAP_RANGE.page_count]
-    mov [rsp + DMC_LOCAL_RANGE_BASE], r8
-    mov [rsp + DMC_LOCAL_RANGE_VA], r9
-    mov [rsp + DMC_LOCAL_RANGE_PAGES], r10
     test r10, r10
     jz .address_ledger
     test r8, (DIRECT_MAP_PAGE_SIZE - 1)
