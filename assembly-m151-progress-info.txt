@@ -1,0 +1,15 @@
+# Assembly M151 progress
+
+- Branch: `work/m151-verify-live-pat-mtrr-continuity`
+- Base: M150 validated progress commit `194165cfbb78a34877ae57460f089557477b7b71`
+- Scope: make transition-critical candidate-root range verification depend on live PAT/MTRR state and effective WB, not only cached policy metadata and PTE selector bits.
+- Added `cache_policy_verify_live_snapshot(RDI=CACHE_POLICY_INFO *)` to `kernel/mm/cache_policy.asm`. It re-reads IA32_PAT, IA32_MTRRCAP, IA32_MTRR_DEF_TYPE, all eleven fixed MTRR MSRs when enabled, and every variable MTRR base/mask pair. It validates the raw MSRs against the captured cache record, normalized ranges, physical width, capability flags, and the captured CR0.PG/CD/NW state.
+- The shared `address_space_transition_verify_range` now receives a `CACHE_POLICY_INFO *` in R10, stores it in its local frame, and calls `cache_policy_range_is_wb` for each touched 4-KiB physical page after identity, leaf-size, PAT-selector, supervisor, and W^X checks.
+- M147 now obtains the retained cache-policy record from `DIRECT_MAP_INSTALL_CONTEXT`, performs live PAT/MTRR freshness validation once before the BSP continuity walk, and passes that record into each of its four range checks.
+- M150 performs the same cache-snapshot freshness check for standalone paging-mode/segment-base verification and supplies the cache record to its segment-base mapping probes.
+- M148 composes M147 and M150, retains the same cache-policy record, and passes it to its TSS, RSP0/IST stack, and IDT handler range checks. All eight transition range call sites now carry the required cache-policy argument.
+- Source-contract checks in `tools/test_address_space_build.py` cover raw PAT/MTRR MSR reads, normalized variable-range reconstruction, absence of cache/CR/TLB writes, cache-policy plumbing, and effective-WB invocation. `tools/check_source.py` now audits the exported freshness verifier.
+- Updated `docs/CACHE_POLICY.md`, `docs/TRANSITION_STATE_CAPTURE.md`, `docs/ADDRESS_SPACE_TRANSITION_AUDIT.md`, and `docs/ADDRESS_SPACE_ACTIVATION.md`.
+- Scope caveat: raw MTRR state is checked at audit entry, not locked for the audit lifetime. The verifier does not perform an AP rendezvous or prevent later SMM/firmware/privileged MTRR changes. APs remain offline. This remains a BSP point-in-time software audit.
+- No WRMSR, CR writes, TLB invalidations, descriptor writes, page-table writes, startup integration, activation-READY integration, or CR3 switch are added.
+- CI status: pending.
