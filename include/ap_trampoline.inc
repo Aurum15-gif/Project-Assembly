@@ -234,6 +234,35 @@ endstruc
     %error "AP_TRAMPOLINE_MAP_TRANSACTION must remain exactly 136 bytes"
 %endif
 
+; Callback contract for the forthcoming NASM mapping adapter. The map callback
+; owns only one absent 4-KiB destination slot and must use the controlled
+; inactive-root planner/commit backend. It must not ledger the page. The
+; adapter performs immediate one-page ledger registration after a definite
+; commit. A post-store uncertainty is reported separately so recovery verifies
+; the PTE before any ledger retry. Exact-existing translations are rejected:
+; the AP lifecycle ledger has no borrowed-mapping ownership representation.
+%define AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT_VALID       (1 << 0)
+%define AP_TRAMPOLINE_MAP_ADAPTER_RESULT_COMMITTED    0
+%define AP_TRAMPOLINE_MAP_ADAPTER_RESULT_UNCERTAIN    1
+%define AP_TRAMPOLINE_MAP_ADAPTER_RESULT_FAILED       2
+%define AP_TRAMPOLINE_MAP_ADAPTER_RESULT_EXISTING     3
+%define AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_PRESENT      1
+%define AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_ABSENT       0
+%define AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_CONFLICT     2
+
+struc AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT
+    .map_page:                      resq 1 ; RDI=target PAGING_INFO *, RSI=VA, RDX=PA, ECX=map flags, R8=cookie
+    .verify_page:                   resq 1 ; same inputs; EAX=VERIFY_* result
+    .cookie:                        resq 1
+    .unmap_context:                 resq 1 ; PAGING_SPACE_UNMAP_CONTEXT * for owned-page rollback
+    .flags:                         resd 1
+    .reserved:                      resd 1
+endstruc
+
+%if AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT_size != 40
+    %error "AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT must remain exactly 40 bytes"
+%endif
+
 ; AP-local cache qualification runs on the AP itself after the target root is
 ; active and before CPU admission. Scratch records are caller-owned, writable,
 ; non-overlapping storage. The function captures that AP's actual CPU, paging,

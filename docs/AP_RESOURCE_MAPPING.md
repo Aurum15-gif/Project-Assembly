@@ -133,3 +133,29 @@ This is still a Python reference model, not the runtime adapter. No NASM
 `ap_trampoline_resources_map` or recovery entry point was added in this
 milestone. The model's checks do not prove the runtime page-table callback
 ABI, effective cache type, active-root writable alias, or actual zeroing.
+
+## Mapping adapter callback ABI (Milestone 84 foundation)
+
+`AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT` is a separate fixed 40-byte callback
+contract. Its `map_page` callback receives the target `PAGING_INFO`, one VA,
+one PA, the required map flags, and a caller cookie. It must only attempt an
+absent 4-KiB slot in the inactive target root and must use the controlled
+planner/commit backend; it must not publish the lifecycle ledger itself. The
+adapter is responsible for immediate one-page registration after a definite
+commit. The `verify_page` callback independently distinguishes exact-present,
+absent, and conflicting translations for uncertain post-store recovery. The
+context also carries the existing `PAGING_SPACE_UNMAP_CONTEXT` used for
+transaction-owned rollback.
+
+The map callback result explicitly distinguishes definite commit, uncertain
+post-commit outcome, ordinary failure, and pre-existing translation. The last
+result is not adoptable for AP-owned resources because the lifecycle ledger
+cannot encode borrowed ownership. Verification likewise distinguishes exact
+presence, absence, and conflict. These result codes prevent a callback's
+uncertain PTE store from being confused with a failed map or a ledger-only
+retry.
+
+This milestone defines the callback ABI only. It does **not** add the NASM
+`ap_trampoline_resources_map` loop, callback invocation, immediate ledger
+registration, or runtime recovery entry points. Those remain the next adapter
+implementation step; no mapping or AP startup is enabled by this contract.

@@ -1,0 +1,34 @@
+Project Assembly — Milestone 84 progress checkpoint
+
+Branch: work/milestone-81-ap-resource-mapping
+Base commit: 657dde0 (Model AP mapping transaction orchestration and recovery)
+
+Implemented:
+- Added AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT, a separate fixed 40-byte ABI.
+- Defined map callback outcomes for definite commit, uncertain post-commit,
+  ordinary failure, and pre-existing destination translation.
+- Defined independent verification outcomes for exact presence, absence,
+  and conflict.
+- Bound the existing PAGING_SPACE_UNMAP_CONTEXT into the callback context so
+  transaction-owned rollback can use the established unmap backend.
+- Documented the callback contract: map only absent 4-KiB target slots, do not
+  ledger inside the map callback, publish one-page ledger records immediately
+  after definite commits, and never adopt pre-existing mappings.
+- Added five ABI/source-contract tests; focused AP mapping suite: 73 tests.
+
+Validation:
+- Focused AP mapping reference/source-contract suite: expected 73 PASS.
+- make check-memory and make check-audit: to be run for this checkpoint.
+- Native NASM assembly/link, QEMU/OVMF boot, and hardware validation are not
+  available; NASM, QEMU, OVMF_CODE, and OVMF_VARS are absent.
+
+Not implemented:
+- NASM ap_trampoline_resources_map loop or callback invocation.
+- Immediate per-page runtime ledger integration.
+- Mapping and ledger recovery entry points.
+- Actual writable-WB alias resolution or zero initialization.
+- Guard pages or AP startup integration.
+
+Safety boundary:
+- AP startup, INIT/SIPI delivery, CR3 activation, TLB invalidation, and
+  multicore execution remain disabled.

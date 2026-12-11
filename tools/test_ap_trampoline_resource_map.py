@@ -627,6 +627,38 @@ class PersistentTransactionAbiTests(unittest.TestCase):
                       "generation", "pending_kind"):
             self.assertRegex(header, rf"\.{field}:\s+res[qd] 1")
 
+    def test_mapping_adapter_context_has_fixed_abi(self):
+        header = Path("include/ap_trampoline.inc").read_text()
+        self.assertIn("struc AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT", header)
+        self.assertIn("AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT_size != 40", header)
+        for field in ("map_page", "verify_page", "cookie", "unmap_context", "flags", "reserved"):
+            self.assertRegex(header, rf"\.{field}:\s+res[qd] 1")
+
+    def test_mapping_callback_results_distinguish_uncertain_and_existing(self):
+        header = Path("include/ap_trampoline.inc").read_text()
+        self.assertIn("AP_TRAMPOLINE_MAP_ADAPTER_RESULT_COMMITTED    0", header)
+        self.assertIn("AP_TRAMPOLINE_MAP_ADAPTER_RESULT_UNCERTAIN    1", header)
+        self.assertIn("AP_TRAMPOLINE_MAP_ADAPTER_RESULT_FAILED       2", header)
+        self.assertIn("AP_TRAMPOLINE_MAP_ADAPTER_RESULT_EXISTING     3", header)
+
+    def test_mapping_verifier_distinguishes_absent_present_and_conflict(self):
+        header = Path("include/ap_trampoline.inc").read_text()
+        self.assertIn("AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_PRESENT      1", header)
+        self.assertIn("AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_ABSENT       0", header)
+        self.assertIn("AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_CONFLICT     2", header)
+
+    def test_adapter_context_requires_mapping_and_verification_callbacks(self):
+        header = Path("include/ap_trampoline.inc").read_text()
+        self.assertIn(".map_page:", header)
+        self.assertIn(".verify_page:", header)
+        self.assertIn("AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT_VALID", header)
+        self.assertIn(".unmap_context:", header)
+
+    def test_adapter_contract_forbids_adopting_preexisting_ap_mappings(self):
+        header = Path("include/ap_trampoline.inc").read_text()
+        self.assertIn("Exact-existing translations are rejected", header)
+        self.assertIn("borrowed-mapping ownership representation", header)
+
 
 class LedgerCapacityTests(unittest.TestCase):
     def test_maximum_sized_ap_uses_twenty_ledger_records(self):

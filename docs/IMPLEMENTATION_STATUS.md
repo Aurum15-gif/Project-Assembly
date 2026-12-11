@@ -1795,3 +1795,22 @@ or recovery entry points, does not perform native assembly/link, and does not
 enable AP startup, INIT/SIPI, CR3 activation, TLB invalidation, or multicore
 execution. NASM, QEMU, and OVMF remain unavailable in the validation
 environment.
+
+## Milestone 84 — AP mapping adapter callback ABI
+
+Defined a separate 40-byte `AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT` ABI for the
+NASM AP resource mapper. The contract separates one-page inactive-root mapping
+from immediate one-page lifecycle-ledger publication, exposes independent
+verification for uncertain post-commit outcomes, and carries the existing
+unmap context for owned-page rollback. Callback results distinguish definite
+commit, uncertain commit, failure, and pre-existing translation; the latter is
+explicitly rejected for AP-owned resources because the ledger cannot represent
+borrowed mappings. Added five ABI/source-contract tests; the focused AP
+resource-map suite now has 73 tests.
+
+This is callback-contract groundwork, not the runtime mapper: no NASM mapping
+loop, callback invocation, immediate ledger integration, or runtime recovery
+entry points have been added. AP startup, INIT/SIPI, CR3 activation, TLB
+invalidation, and multicore execution remain disabled. Native assembly/link and
+firmware/hardware validation remain unavailable because NASM, QEMU, and OVMF
+are not installed in the environment.
