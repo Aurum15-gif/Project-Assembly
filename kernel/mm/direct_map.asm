@@ -27,6 +27,43 @@ GLOBAL direct_map_plan_build
 GLOBAL direct_map_plan_address
 GLOBAL direct_map_validate_cache
 EXTERN cache_policy_range_is_wb
+EXTERN arch_serial_write
+EXTERN arch_serial_write_hex64
+
+%macro DM_TRACE 1
+    ; direct_map_plan_build has RSP mod 16 == 8. Five saves align it for CALL.
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    lea rdi, [rel %1]
+    call arch_serial_write
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
+%endmacro
+
+%macro DM_TRACE_INDEX 1
+    ; R11 is not used by either serial helper and retains the range index.
+    mov r11, [rsp + 144]
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    lea rdi, [rel %1]
+    call arch_serial_write
+    mov rdi, r11
+    call arch_serial_write_hex64
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
+%endmacro
 
 %macro DM_BUILD_DISJOINT 4
     mov rax, [rsp + %1]
@@ -93,6 +130,7 @@ direct_map_plan_build:
     mov rbx, rdx                    ; DIRECT_MAP_INFO output
     mov rbp, rcx                    ; DIRECT_MAP_RANGE output
     mov r15d, r8d                   ; output capacity
+    DM_TRACE serial_dm_builder_entered
     mov dword [rsp + 152], 0        ; output pointer not yet safe to write
 
     test r12, r12
@@ -180,6 +218,7 @@ direct_map_plan_build:
     DM_BUILD_DISJOINT 32, 40, 64, 72
     DM_BUILD_DISJOINT 48, 56, 64, 72
 
+    DM_TRACE serial_dm_inputs_validated
     ; The output info is now safe to clear and use for failure diagnostics.
     mov dword [rsp + 152], 1
     mov rdi, rbx
@@ -190,6 +229,7 @@ direct_map_plan_build:
     mov [rbx + DIRECT_MAP_INFO.ranges_pointer], rbp
     mov [rbx + DIRECT_MAP_INFO.range_capacity], r15d
 
+    DM_TRACE serial_dm_output_record_safe
     ; Validate the captured paging mode and select the corresponding canonical
     ; upper-half start. Individual extents must fit below the sign-bit boundary.
     test dword [r12 + PAGING_INFO.flags], PAGING_FLAG_VALID
@@ -240,6 +280,7 @@ direct_map_plan_build:
     cmp rax, [rsp + 136]
     jae .build_paging
 
+    DM_TRACE serial_dm_paging_mode_valid
     ; The usable-plan aggregates must describe an integral page count.
     mov rax, [r13 + MEMORY_USABLE_INFO.page_count]
     mov rdx, rax
@@ -256,6 +297,8 @@ direct_map_plan_build:
     mov qword [rsp + 104], 0      ; previous end
     mov qword [rsp + 112], 0      ; highest end
     mov qword [rsp + 144], 0      ; range index
+.build_validate_range:
+    DM_TRACE_INDEX serial_dm_validate_range_index
 .build_validate_range:
     mov rax, [rsp + 144]
     cmp rax, [rsp + 80]
@@ -304,9 +347,14 @@ direct_map_plan_build:
     jc .build_overflow
     add [rsp + 96], r9
     jc .build_overflow
+    DM_TRACE_INDEX serial_dm_range_validated
+    inc qword [rsp + 144]
+    jmp .build_validate_range
     inc qword [rsp + 144]
     jmp .build_validate_range
 
+.build_ranges_valid:
+    DM_TRACE serial_dm_all_ranges_validated
 .build_ranges_valid:
     mov rax, [rsp + 88]
     cmp rax, [r13 + MEMORY_USABLE_INFO.page_count]
@@ -343,8 +391,11 @@ direct_map_plan_build:
 .build_publish_flags:
     mov [rbx + DIRECT_MAP_INFO.flags], eax
 
+    DM_TRACE serial_dm_output_ledger_copy_start
     ; Copy already-validated extents into the output ledger.
     mov qword [rsp + 144], 0
+.build_copy_range:
+    DM_TRACE_INDEX serial_dm_copy_range_index
 .build_copy_range:
     mov rax, [rsp + 144]
     cmp rax, [rbx + DIRECT_MAP_INFO.range_count]
@@ -366,6 +417,9 @@ direct_map_plan_build:
     mov [rdi + DIRECT_MAP_RANGE.page_count], rax
     mov dword [rdi + DIRECT_MAP_RANGE.flags], DIRECT_MAP_RANGE_FLAG_VALID
     mov dword [rdi + DIRECT_MAP_RANGE.reserved], 0
+    DM_TRACE_INDEX serial_dm_range_copied
+    inc qword [rsp + 144]
+    jmp .build_copy_range
     inc qword [rsp + 144]
     jmp .build_copy_range
 
@@ -384,6 +438,8 @@ direct_map_plan_build:
     or eax, DIRECT_MAP_FLAG_LA57
 .build_empty_flags:
     mov [rbx + DIRECT_MAP_INFO.flags], eax
+.build_success:
+    DM_TRACE serial_dm_builder_success
 .build_success:
     mov dword [rbx + DIRECT_MAP_INFO.last_error], DIRECT_MAP_ERROR_NONE
     xor eax, eax
@@ -916,3 +972,27 @@ direct_map_validate_cache:
     pop rbp
     pop rbx
     ret
+
+SECTION .rdata progbits alloc noexec nowrite align=1
+serial_dm_builder_entered:
+    db 'Project Assembly: direct-map builder entered', 13, 10, 0
+serial_dm_inputs_validated:
+    db 'Project Assembly: direct-map fixed inputs validated', 13, 10, 0
+serial_dm_output_record_safe:
+    db 'Project Assembly: direct-map output record initialized', 13, 10, 0
+serial_dm_paging_mode_valid:
+    db 'Project Assembly: direct-map paging mode validated', 13, 10, 0
+serial_dm_validate_range_index:
+    db 'Project Assembly: direct-map validating range index (hex): ', 0
+serial_dm_range_validated:
+    db 'Project Assembly: direct-map validated range index (hex): ', 0
+serial_dm_all_ranges_validated:
+    db 'Project Assembly: all direct-map input ranges validated', 13, 10, 0
+serial_dm_output_ledger_copy_start:
+    db 'Project Assembly: direct-map output ledger copy starting', 13, 10, 0
+serial_dm_copy_range_index:
+    db 'Project Assembly: direct-map copying range index (hex): ', 0
+serial_dm_range_copied:
+    db 'Project Assembly: direct-map copied range index (hex): ', 0
+serial_dm_builder_success:
+    db 'Project Assembly: direct-map builder completed successfully', 13, 10, 0

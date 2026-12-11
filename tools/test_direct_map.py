@@ -220,6 +220,20 @@ def expect_error(code: int, fn, *args, **kwargs) -> None:
 
 def main() -> None:
     assert "EXTERN cache_policy_range_is_wb" in DIRECT_MAP_ASM
+    for trace_symbol in (
+        "serial_dm_builder_entered",
+        "serial_dm_inputs_validated",
+        "serial_dm_paging_mode_valid",
+        "serial_dm_validate_range_index",
+        "serial_dm_range_validated",
+        "serial_dm_all_ranges_validated",
+        "serial_dm_copy_range_index",
+        "serial_dm_range_copied",
+        "serial_dm_builder_success",
+    ):
+        assert trace_symbol in DIRECT_MAP_ASM
+    assert "EXTERN arch_serial_write" in DIRECT_MAP_ASM
+    assert "EXTERN arch_serial_write_hex64" in DIRECT_MAP_ASM
     assert "GLOBAL cache_policy_range_is_wb" in CACHE_POLICY_ASM
     for symbol in ("DMC_LOCAL_RANGE_BASE", "DMC_LOCAL_RANGE_VA", "DMC_LOCAL_RANGE_PAGES"):
         assert DIRECT_MAP_ASM.index(f"%define {symbol}") < DIRECT_MAP_ASM.index(f"[rsp + {symbol}]")
