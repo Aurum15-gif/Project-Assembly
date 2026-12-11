@@ -1,0 +1,46 @@
+#!/usr/bin/env python3
+"""Guard the native-validation workflow against losing critical build gates."""
+from __future__ import annotations
+
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+WORKFLOW = ROOT / ".github" / "workflows" / "native-validation.yml"
+
+
+class NativeValidationWorkflowTests(unittest.TestCase):
+    @classmethod
+    def setUpClass(cls) -> None:
+        cls.source = WORKFLOW.read_text(encoding="utf-8")
+
+    def test_workflow_has_automatic_and_manual_triggers(self) -> None:
+        for trigger in ("  push:", "  pull_request:", "  workflow_dispatch:"):
+            with self.subTest(trigger=trigger):
+                self.assertIn(trigger, self.source)
+
+    def test_workflow_installs_native_and_vm_prerequisites(self) -> None:
+        for package in ("make", "nasm", "lld", "qemu-system-x86", "ovmf", "python3"):
+            with self.subTest(package=package):
+                self.assertIn(package, self.source)
+
+    def test_workflow_runs_real_build_and_ovmf_boot_gate(self) -> None:
+        self.assertIn("run: make check", self.source)
+        self.assertIn("run: make build", self.source)
+        self.assertIn("python3 tools/qemu_boot_test.py --timeout 90", self.source)
+
+    def test_diagnostics_are_uploaded_even_after_failure(self) -> None:
+        self.assertIn("if: always()", self.source)
+        self.assertIn("uses: actions/upload-artifact@v4", self.source)
+        self.assertIn("build/boot-test.serial.log", self.source)
+        self.assertIn("build/boot-test.qemu.stderr.log", self.source)
+
+    def test_workflow_does_not_target_physical_disks(self) -> None:
+        forbidden = ("/dev/sd", "/dev/nvme", "mkfs.", "dd if=")
+        for token in forbidden:
+            with self.subTest(token=token):
+                self.assertNotIn(token, self.source)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

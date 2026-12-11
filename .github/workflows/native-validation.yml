@@ -1,0 +1,49 @@
+name: Native build and UEFI boot validation
+
+on:
+  push:
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  native-build-and-boot:
+    name: Assemble, link, and boot with OVMF
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    steps:
+      - name: Check out source
+        uses: actions/checkout@v4
+
+      - name: Install native toolchain and VM firmware
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends \
+            make nasm lld qemu-system-x86 ovmf python3
+
+      - name: Report toolchain readiness
+        run: make doctor
+
+      - name: Run host-side regression suite
+        run: make check
+
+      - name: Assemble and link UEFI loader and kernel
+        run: make build
+
+      - name: Boot the generated image in QEMU with OVMF
+        run: python3 tools/qemu_boot_test.py --timeout 90
+
+      - name: Upload build and boot diagnostics
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: project-assembly-native-validation
+          path: |
+            build/esp/EFI/BOOT/BOOTX64.EFI
+            build/esp/EFI/PROJECT/KERNEL.BIN
+            build/boot-test.serial.log
+            build/boot-test.qemu.stderr.log
+          if-no-files-found: ignore
+          retention-days: 14

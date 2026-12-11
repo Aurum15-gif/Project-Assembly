@@ -127,3 +127,39 @@ Validation performed:
 This dependency audit is static validation only. It does not parse NASM syntax,
 produce object files, or prove linker compatibility. No USB or target SSD was
 accessed; paging activation remains disconnected from startup.
+
+## Milestone 47 — Hosted native-build and VM-boot workflow
+
+This execution environment cannot resolve Debian package hosts and cannot
+establish outbound HTTPS connections. The official Debian Trixie amd64 NASM
+package page identifies version 2.16.03-1, but the package cannot be fetched
+from this container. No package was installed.
+
+To create a route to actual assembler/linker and firmware validation, a hosted
+CI workflow was added at `.github/workflows/native-validation.yml`. It runs on
+push, pull request, or manual dispatch using an Ubuntu 24.04 runner. It installs
+NASM, LLVM lld, QEMU, OVMF, Python, and Make; then runs `make doctor`, `make
+check`, `make build`, and the real QEMU/OVMF boot harness. Build artifacts and
+serial/QEMU diagnostics are retained as workflow artifacts even when a later
+step fails.
+
+A host-side regression test checks that the workflow retains its triggers,
+prerequisite packages, native build gate, real VM boot gate, diagnostic upload,
+and lack of physical-disk write commands. The workflow file was also parsed
+locally as YAML.
+
+Validation performed in this container:
+
+- Full `make check`: PASS, including five workflow guard tests.
+- Workflow YAML parse: PASS.
+- Shell syntax and Python compilation: PASS.
+- Native assembly/link: BLOCKED; NASM is unavailable and outbound network
+  access is disabled at DNS/connection level.
+- Real QEMU/OVMF boot: NOT RUN; QEMU and OVMF are unavailable.
+- Hosted CI execution: NOT RUN; this checkout has no external GitHub remote.
+
+The workflow provides an external validation path once this repository is
+pushed to a GitHub repository; it is not evidence that assembly, linking, or
+boot have succeeded. No USB or target SSD was accessed. Paging activation
+remains disconnected from startup. This remains an early OS bootstrap, not an
+installable desktop operating system.
