@@ -1,3 +1,26 @@
+## Finalized ELF relocation validation (Milestone 51)
+
+The native build now performs a second kernel link with `--emit-relocs` and
+runs `tools/check_relocations.py` against the resulting x86-64 ELF executable.
+The audit permits only PC-relative relocation types in allocated kernel
+sections, plus exactly two `R_X86_64_64` image-relative fields in the 32-byte
+transport header (`kernel_entry` at offset 16 and `__kernel_memory_size` at
+offset 24). It checks the entry symbol, scalar runtime footprint, image file-end symbol,
+header/text/rodata/data/BSS section properties, and relocation target bounds.
+The artifact verifier compares the flat file size with the finalized ELF
+`__image_file_end` symbol rather than trusting the map's location-counter column.
+The relocation ELF and map are retained as build diagnostics.
+
+This audit is wired into `make build`; it cannot report actual project
+relocation results until NASM has assembled the project's object files. A
+synthetic LLD smoke test verifies the parser and linker output format only.
+The retained absolute header fields are image offsets/scalars in a zero-origin
+flat image, not relocated runtime pointers. A synthetic LLD test also checks
+both a populated and an empty aligned `.data` section; this caught and fixed a
+file-end accounting edge case when the last output section is empty. This
+milestone does not implement runtime relocation or prove execution at multiple
+UEFI load bases.
+
 # Native Build and Virtual Boot Validation Status
 
 ## Milestone 43 audit

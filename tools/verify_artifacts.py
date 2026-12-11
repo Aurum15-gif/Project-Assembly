@@ -6,11 +6,14 @@ from pathlib import Path
 import re
 import struct
 
+from check_relocations import RelocationAuditError, audit_elf
+
 ROOT = Path(__file__).resolve().parents[1]
 ESP = ROOT / "build" / "esp"
 EFI_PATH = ESP / "EFI" / "BOOT" / "BOOTX64.EFI"
 KERNEL_PATH = ESP / "EFI" / "PROJECT" / "KERNEL.BIN"
 MAP_PATH = ROOT / "build" / "kernel.map"
+RELOCATION_ELF_PATH = ROOT / "build" / "kernel-reloc.elf"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -122,8 +125,8 @@ def _map_value(map_text: str, symbol: str) -> int:
     return int(match.group(1), 16)
 
 
-def validate_kernel(kernel: bytes, map_text: str) -> dict[str, int]:
-    """Check transport header values against the finalized linker map."""
+def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None = None) -> dict[str, int]:
+    """Check the flat image against linker map data and, when available, ELF symbols."""
     if len(kernel) < 32 or len(kernel) >= MAX_KERNEL_BYTES:
         fail(f"kernel file size {len(kernel)} is outside the accepted range")
     magic, version, header_size, entry_offset, memory_size = struct.unpack_from("<QIIQQ", kernel, 0)
@@ -139,8 +142,21 @@ def validate_kernel(kernel: bytes, map_text: str) -> dict[str, int]:
     map_entry = _map_value(map_text, "kernel_entry")
     map_header_start = _map_value(map_text, "__kernel_header_start")
     map_header_end = _map_value(map_text, "__kernel_header_end")
+    # LLD's map prints the current location counter for expression assignments,
+    # which is not necessarily the symbol's value when trailing output sections
+    # are empty. The retained ELF symbol table is authoritative in native builds.
     map_file_end = _map_value(map_text, "__image_file_end")
     map_memory_size = _map_value(map_text, "__kernel_memory_size")
+    if relocation_elf is not None:
+        try:
+            relocation_info = audit_elf(relocation_elf)
+        except RelocationAuditError as exc:
+            fail(f"kernel relocation ELF failed validation: {exc}")
+        map_file_end = relocation_info.file_end
+        if relocation_info.kernel_entry != map_entry:
+            fail("relocation ELF kernel_entry disagrees with linker map")
+        if relocation_info.memory_size != map_memory_size:
+            fail("relocation ELF runtime size disagrees with linker map")
     if map_header_start != 0 or map_header_end - map_header_start != 32:
         fail("linker map does not place an exact 32-byte header at image offset zero")
     if map_entry != entry_offset:
@@ -151,28 +167,37 @@ def validate_kernel(kernel: bytes, map_text: str) -> dict[str, int]:
         fail(f"kernel memory size 0x{memory_size:X} disagrees with linker map 0x{map_memory_size:X}")
 
     section_pattern = re.compile(
-        r"(?m)^\s*([0-9A-Fa-f]+)\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+\d+\s+(\.kernel_header|\.text|\.rodata|\.data|\.bss)\s*$"
+        r"(?m)^\s*([0-9A-Fa-f]+)\s+[0-9A-Fa-f]+\s+([0-9A-Fa-f]+)\s+\d+\s+(\.kernel_header|\.text|\.rodata|\.data|\.bss)\s*$"
     )
-    sections = [(name, int(address, 16)) for address, name in section_pattern.findall(map_text)]
+    sections = [
+        (name, int(address, 16), int(size, 16))
+        for address, size, name in section_pattern.findall(map_text)
+    ]
     expected_names = [".kernel_header", ".text", ".rodata", ".data", ".bss"]
-    if [name for name, _ in sections] != expected_names:
+    if [name for name, _, _ in sections] != expected_names:
         fail("linker map does not contain exactly ordered header/text/rodata/data/bss output sections")
-    addresses = [address for _, address in sections]
+    addresses = [address for _, address, _ in sections]
     if addresses[0] != 0 or any(address % PAGE_SIZE for address in addresses):
         fail("linker output sections do not begin at zero on page boundaries")
-    if any(left >= right for left, right in zip(addresses, addresses[1:])):
-        fail("linker output section addresses are not strictly increasing")
+    if any(left > right for left, right in zip(addresses, addresses[1:])):
+        fail("linker output section addresses are out of order")
+    for index, (name, address, size) in enumerate(sections[:-1]):
+        next_address = sections[index + 1][1]
+        if size and address + size > next_address:
+            fail(f"linker output section {name} overlaps the following section")
+    text_address, text_size = addresses[1], sections[1][2]
+    if text_size == 0 or not text_address <= entry_offset < text_address + text_size:
+        fail("kernel entry offset is not inside the executable text output section")
     if addresses[-1] >= memory_size:
         fail("BSS starts outside the declared runtime image footprint")
     if map_file_end > addresses[-1]:
         fail("file-backed kernel bytes extend into the BSS output section")
-    if not addresses[1] <= entry_offset < addresses[2]:
-        fail("kernel entry offset is not inside the executable text output section")
 
     return {
         "file_size": len(kernel),
         "memory_size": memory_size,
         "entry_offset": entry_offset,
+        "file_end": map_file_end,
         "bss_offset": addresses[-1],
     }
 
@@ -182,9 +207,15 @@ def main() -> None:
         fail("expected EFI and kernel outputs are missing")
     if not MAP_PATH.is_file():
         fail("kernel linker map is missing")
+    if not RELOCATION_ELF_PATH.is_file():
+        fail("relocation-preserving kernel ELF is missing")
 
     pe_info = validate_pe(EFI_PATH.read_bytes())
-    kernel_info = validate_kernel(KERNEL_PATH.read_bytes(), MAP_PATH.read_text(encoding="utf-8", errors="replace"))
+    kernel_info = validate_kernel(
+        KERNEL_PATH.read_bytes(),
+        MAP_PATH.read_text(encoding="utf-8", errors="replace"),
+        RELOCATION_ELF_PATH.read_bytes(),
+    )
     print("Generated artifact checks passed.")
     print(
         f"UEFI application: {pe_info['size']} bytes, AMD64 PE32+, "
@@ -193,7 +224,8 @@ def main() -> None:
     print(
         f"Kernel image: {kernel_info['file_size']} file bytes, "
         f"{kernel_info['memory_size']} runtime bytes, entry offset "
-        f"0x{kernel_info['entry_offset']:X}, BSS offset 0x{kernel_info['bss_offset']:X}"
+        f"0x{kernel_info['entry_offset']:X}, file end 0x{kernel_info['file_end']:X}, "
+        f"BSS offset 0x{kernel_info['bss_offset']:X}"
     )
 
 

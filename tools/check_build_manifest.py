@@ -138,21 +138,31 @@ def audit_build_manifest(root: Path, build_text: str) -> list[str]:
     if len(produced_objects) != len(set(produced_objects)):
         errors.append("two or more NASM commands produce the same object file")
 
-    linked_objects: list[str] = []
+    produced_elf_objects = {name for name in produced_objects if name.endswith(".o")}
+    produced_pe_objects = {name for name in produced_objects if name.endswith(".obj")}
+    pe_links = [tokens for tokens in link_commands if tokens[0] == "lld-link"]
+    elf_links = [tokens for tokens in link_commands if tokens[0] == "ld.lld"]
+    if len(pe_links) != 1:
+        errors.append(f"expected exactly one UEFI PE link invocation, found {len(pe_links)}")
+    if len(elf_links) != 2:
+        errors.append(f"expected exactly two kernel ELF/flat link invocations, found {len(elf_links)}")
+
     for tokens in link_commands:
-        linked_objects.extend(
+        linked_here = [
             token[len("$BUILD/obj/"):]
             for token in tokens
             if token.startswith("$BUILD/obj/") and token.endswith((".o", ".obj"))
-        )
-    if len(linked_objects) != len(set(linked_objects)):
-        errors.append("an object file is linked more than once")
-    missing_from_link = sorted(set(produced_objects) - set(linked_objects))
-    missing_from_assembly = sorted(set(linked_objects) - set(produced_objects))
-    if missing_from_link:
-        errors.append("assembled objects are not linked: " + ", ".join(missing_from_link))
-    if missing_from_assembly:
-        errors.append("linker references objects not produced by NASM: " + ", ".join(missing_from_assembly))
+        ]
+        if len(linked_here) != len(set(linked_here)):
+            errors.append(f"an object file is repeated within one linker invocation: {' '.join(tokens)}")
+        expected = produced_pe_objects if tokens[0] == "lld-link" else produced_elf_objects
+        linked_set = set(linked_here)
+        missing = sorted(expected - linked_set)
+        unexpected = sorted(linked_set - expected)
+        if missing:
+            errors.append(f"assembled objects are not linked by {tokens[0]}: " + ", ".join(missing))
+        if unexpected:
+            errors.append(f"linker references objects not produced by NASM for {tokens[0]}: " + ", ".join(unexpected))
 
     if not (root / "kernel/linker.ld").is_file():
         errors.append("kernel/linker.ld is missing")
@@ -173,7 +183,7 @@ def main() -> int:
     commands = shell_commands(build_path.read_text())
     source_count = sum(1 for tokens in commands if tokens[0] == "nasm")
     object_count = sum(1 for tokens in commands if tokens[0] in {"lld-link", "ld.lld"})
-    print(f"Build manifest: {source_count} NASM source/object pairs checked; every produced object is linked exactly once.")
+    print(f"Build manifest: {source_count} NASM source/object pairs checked; each object is linked once per required output kind.")
     print(f"Build manifest: {object_count} linker invocations, UEFI/kernel artifact paths, and post-link verification are present.")
     return 0
 

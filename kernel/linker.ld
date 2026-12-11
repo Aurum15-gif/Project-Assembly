@@ -39,7 +39,11 @@ SECTIONS
         __kernel_data_end = .;
     }
 
-    __image_file_end = .;
+    /* Flat binary output ends at the last populated file-backed section.
+       An empty aligned .data or .rodata section must not extend the file end
+       merely because its output-section address advanced to a page boundary. */
+    __image_file_end = SIZEOF(.data) > 0 ? __kernel_data_end :
+                       (SIZEOF(.rodata) > 0 ? __kernel_rodata_end : __kernel_text_end);
 
     .bss ALIGN(4096) (NOLOAD) :
     {

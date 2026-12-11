@@ -11,7 +11,9 @@ VALID_BUILD = r'''#!/usr/bin/env bash
 nasm -f win64 -I "$ROOT/boot/uefi/" "$ROOT/boot/uefi/bootloader.asm" -o "$BUILD/obj/bootloader.obj"
 nasm -f elf64 -I "$ROOT/" "$ROOT/kernel/entry.asm" -o "$BUILD/obj/kernel-entry.o"
 lld-link /subsystem:efi_application /out:"$ESP/EFI/BOOT/BOOTX64.EFI" "$BUILD/obj/bootloader.obj"
-ld.lld -T "$ROOT/kernel/linker.ld" -o "$ESP/EFI/PROJECT/KERNEL.BIN" "$BUILD/obj/kernel-entry.o"
+ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary -Map "$BUILD/kernel.map" -o "$ESP/EFI/PROJECT/KERNEL.BIN" "$BUILD/obj/kernel-entry.o"
+ld.lld -T "$ROOT/kernel/linker.ld" --emit-relocs -Map "$BUILD/kernel-reloc.map" -o "$BUILD/kernel-reloc.elf" "$BUILD/obj/kernel-entry.o"
+python3 "$ROOT/tools/check_relocations.py" "$BUILD/kernel-reloc.elf"
 python3 "$ROOT/tools/verify_artifacts.py"
 '''
 
@@ -41,7 +43,10 @@ class BuildManifestTests(unittest.TestCase):
 
     def test_unlinked_assembled_object_is_reported(self) -> None:
         root = self.make_root()
-        script = VALID_BUILD.replace('"$BUILD/obj/kernel-entry.o"\n', '')
+        script = "\n".join(
+            line.replace(' "$BUILD/obj/kernel-entry.o"', "") if line.startswith("ld.lld ") else line
+            for line in VALID_BUILD.splitlines()
+        )
         errors = audit_build_manifest(root, script)
         self.assertTrue(any("not linked" in item for item in errors))
 
@@ -52,7 +57,10 @@ class BuildManifestTests(unittest.TestCase):
 
     def test_unproduced_linker_object_is_reported(self) -> None:
         root = self.make_root()
-        script = VALID_BUILD.replace('"$BUILD/obj/kernel-entry.o"\n', '"$BUILD/obj/kernel-entry.o" "$BUILD/obj/missing.o"\n')
+        script = VALID_BUILD.replace(
+            '"$BUILD/obj/kernel-entry.o"\npython3 "$ROOT/tools/check_relocations.py"',
+            '"$BUILD/obj/kernel-entry.o" "$BUILD/obj/missing.o"\npython3 "$ROOT/tools/check_relocations.py"',
+        )
         errors = audit_build_manifest(root, script)
         self.assertTrue(any("not produced by NASM" in item for item in errors))
 

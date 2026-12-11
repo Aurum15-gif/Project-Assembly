@@ -114,3 +114,11 @@ A hosted GitHub Actions workflow at `.github/workflows/native-validation.yml` in
 Do not use this build on a computer containing important data without first testing it in a virtual machine and using a separate, disposable USB device. The current code has not been validated on physical hardware. Secure Boot must be disabled for this unsigned custom EFI application.
 
 Kernel entry invariants are documented in `docs/KERNEL_STARTUP_CONTRACT.md`. Boot-continuity mapping policy and activation limitations are documented in `docs/BOOT_CONTINUITY_MAP.md`. Startup generates a read-only plan; it does not install it or switch CR3.
+
+### Kernel ELF relocation evidence
+
+The native build also links a diagnostic ELF with `--emit-relocs` and audits
+its retained x86-64 relocation records. Only PC-relative relocations are
+accepted in allocated kernel sections, apart from the two defined image-offset
+fields in the 32-byte transport header. This is a build-time safety check; it
+does not perform runtime relocation or replace VM/hardware validation.

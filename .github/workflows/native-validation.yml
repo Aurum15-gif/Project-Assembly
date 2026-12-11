@@ -43,6 +43,8 @@ jobs:
           path: |
             build/esp/EFI/BOOT/BOOTX64.EFI
             build/esp/EFI/PROJECT/KERNEL.BIN
+            build/kernel-reloc.elf
+            build/kernel-reloc.map
             build/boot-test.serial.log
             build/boot-test.qemu.stderr.log
           if-no-files-found: ignore

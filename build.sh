@@ -102,7 +102,7 @@ nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/firmware/aml.asm" \
     -o "$BUILD/obj/kernel-aml.o"
 
-printf '[4/4] Linking flat kernel image...\n'
+printf '[4/5] Linking flat kernel image...\n'
 ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary \
     -Map "$BUILD/kernel.map" \
     -o "$ESP/EFI/PROJECT/KERNEL.BIN" \
@@ -113,6 +113,19 @@ ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary \
     "$BUILD/obj/kernel-paging-space.o" "$BUILD/obj/kernel-paging-unmap.o" "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
     "$BUILD/obj/kernel-acpi.o" "$BUILD/obj/kernel-fadt.o" \
     "$BUILD/obj/kernel-pci.o" "$BUILD/obj/kernel-madt.o" "$BUILD/obj/kernel-aml.o"
+
+printf '[5/5] Linking relocation-preserving kernel ELF...\n'
+ld.lld -T "$ROOT/kernel/linker.ld" --emit-relocs \
+    -Map "$BUILD/kernel-reloc.map" \
+    -o "$BUILD/kernel-reloc.elf" \
+    "$BUILD/obj/kernel-entry.o" "$BUILD/obj/kernel-descriptors.o" "$BUILD/obj/kernel-serial.o" \
+    "$BUILD/obj/kernel-cpuid.o" "$BUILD/obj/kernel-memory-map.o" \
+    "$BUILD/obj/kernel-page-allocator.o" "$BUILD/obj/kernel-page-access.o" "$BUILD/obj/kernel-direct-map.o" "$BUILD/obj/kernel-direct-map-install.o" "$BUILD/obj/kernel-cache-policy.o" "$BUILD/obj/kernel-paging.o" \
+    "$BUILD/obj/kernel-paging-commit.o" "$BUILD/obj/kernel-paging-commit-full.o" \
+    "$BUILD/obj/kernel-paging-space.o" "$BUILD/obj/kernel-paging-unmap.o" "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
+    "$BUILD/obj/kernel-acpi.o" "$BUILD/obj/kernel-fadt.o" \
+    "$BUILD/obj/kernel-pci.o" "$BUILD/obj/kernel-madt.o" "$BUILD/obj/kernel-aml.o"
+python3 "$ROOT/tools/check_relocations.py" "$BUILD/kernel-reloc.elf"
 
 KERNEL_BYTES="$(wc -c < "$ESP/EFI/PROJECT/KERNEL.BIN")"
 if (( KERNEL_BYTES == 0 || KERNEL_BYTES >= 4 * 1024 * 1024 )); then

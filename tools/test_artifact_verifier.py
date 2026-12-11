@@ -5,6 +5,7 @@ from __future__ import annotations
 import struct
 import unittest
 
+from test_relocations import _elf_fixture
 from verify_artifacts import KERNEL_MAGIC, validate_kernel, validate_pe
 
 
@@ -66,6 +67,27 @@ class ArtifactVerifierTests(unittest.TestCase):
         self.assertEqual(info["entry_offset"], 0x1000)
         self.assertEqual(info["memory_size"], 0x5000)
         self.assertEqual(info["bss_offset"], 0x4000)
+
+    def test_empty_aligned_data_uses_final_elf_file_end_symbol(self) -> None:
+        image = bytearray(0x2008)
+        struct.pack_into("<QIIQQ", image, 0, KERNEL_MAGIC, 1, 32, 0x1000, 0x4000)
+        map_text = """\
+             VMA              LMA     Size Align Out     In      Symbol
+               0                0       20     1 .kernel_header
+               0                0        0     1         __kernel_header_start = .
+              20               20        0     1         __kernel_header_end = .
+            1000             1000       10    16 .text
+            1000             1000        0     1                 kernel_entry
+            2000             2000        8     8 .rodata
+            3000             3000        0     8 .data
+            3000             3000        0     1 __image_file_end = SIZEOF ( .data ) > 0 ? __kernel_data_end : __kernel_rodata_end
+            3000             3000     1000  4096 .bss
+            4000             4000        0     1 __kernel_memory_size = __kernel_memory_end - __image_start
+"""
+        info = validate_kernel(bytes(image), map_text, _elf_fixture())
+        self.assertEqual(info["file_size"], 0x2008)
+        self.assertEqual(info["file_end"], 0x2008)
+        self.assertEqual(info["bss_offset"], 0x3000)
 
     def test_kernel_entry_must_match_linker_symbol(self) -> None:
         kernel, map_text = make_kernel_and_map(entry=0x2000)

@@ -37,7 +37,7 @@ def audit(root: Path = ROOT) -> list[str]:
         (r"\.data\s+ALIGN\s*\(\s*4096\s*\)", "page-aligned writable data"),
         (r"\.bss\s+ALIGN\s*\(\s*4096\s*\)\s*\(\s*NOLOAD\s*\)", "page-aligned non-file BSS"),
         (r"KEEP\s*\(\s*\*\s*\(\.kernel_header\)\s*\)", "retained image header"),
-        (r"__image_file_end\s*=\s*\.\s*;", "file-backed image end"),
+        (r"__image_file_end\s*=\s*SIZEOF\s*\(\s*\.data\s*\)\s*>\s*0\s*\?\s*__kernel_data_end\s*:\s*\(\s*SIZEOF\s*\(\s*\.rodata\s*\)\s*>\s*0\s*\?\s*__kernel_rodata_end\s*:\s*__kernel_text_end\s*\)\s*;", "last populated file-backed section end"),
         (r"__kernel_memory_end\s*=\s*__bss_end\s*;", "runtime image end"),
         (r"__kernel_memory_size\s*=\s*__kernel_memory_end\s*-\s*__image_start\s*;", "runtime image-size symbol"),
         (r"ASSERT\s*\(\s*__kernel_header_start\s*==\s*0", "zero-offset header link assertion"),
@@ -117,6 +117,21 @@ def audit(root: Path = ROOT) -> list[str]:
         if "--emit-relocs" in command or "-r" in command.split():
             errors.append("kernel link command requests relocatable output rather than a finalized flat image")
 
+    reloc_link_match = re.search(r"(?ms)^ld\.lld\s+(.+?)(?=\n\s*\n|\n[A-Za-z#]|\Z)", build[link_match.end():]) if link_match is not None else None
+    if reloc_link_match is None:
+        errors.append("build script has no second kernel link preserving ELF relocation records")
+    else:
+        reloc_command = reloc_link_match.group(0)
+        for token, description in (
+            ("-T \"$ROOT/kernel/linker.ld\"", "kernel linker script for relocation ELF"),
+            ("--emit-relocs", "retained relocation records"),
+            ("-Map \"$BUILD/kernel-reloc.map\"", "relocation ELF map output"),
+            ("-o \"$BUILD/kernel-reloc.elf\"", "relocation ELF output path"),
+        ):
+            if token not in reloc_command:
+                errors.append(f"relocation-preserving kernel link is missing {description}")
+    if 'python3 "$ROOT/tools/check_relocations.py" "$BUILD/kernel-reloc.elf"' not in build:
+        errors.append("build script does not audit retained kernel ELF relocation records")
     if 'python3 "$ROOT/tools/verify_artifacts.py"' not in build:
         errors.append("build script does not run generated-artifact verification after linking")
     return errors
