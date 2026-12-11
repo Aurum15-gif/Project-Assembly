@@ -85,8 +85,9 @@ endstruc
 ; address_space_build_verify_boot_mappings re-walks every boot-continuity
 ; page and validates translation, supervisor, W^X, and PAT selector bits.
 ; address_space_build_seal runs this verification before recording the build
-; seal. address_space_build_prepare_activation performs final ledger/allocator/
-; root/TLB checks and seals the PAGING_SPACE_INFO metadata, but never loads CR3.
+; seal. address_space_build_prepare_activation captures a fresh BSP transition
+; snapshot and runs the generation-sealed transition-precondition verifier
+; immediately before sealing PAGING_SPACE_INFO metadata. It never loads CR3.
 
 %define ADDRESS_SPACE_BUILD_ERROR_TRANSITION_LOCK 17
 %define ADDRESS_SPACE_BUILD_ERROR_TRANSITION_REGISTRY 18
