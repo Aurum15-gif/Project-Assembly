@@ -1284,3 +1284,33 @@ the NASM implementation.
 The manifest audit does not assemble code. In this environment `nasm` is
 missing, and QEMU/OVMF are not installed or configured. `make doctor` reports
 those blockers. `make check` passing is not evidence of a native build or boot.
+
+
+## Milestone 40 — toolchain and OVMF preflight hardening
+
+**Environment checks:** passing
+**Native assembly and link:** blocked; NASM is unavailable and Debian package
+repository access timed out
+**QEMU/OVMF boot:** blocked; QEMU and OVMF are unavailable
+**Physical hardware:** not tested
+
+### Implemented
+
+1. Expanded `tools/check_environment.py` to report the Debian package name for
+   every missing prerequisite and print one reproducible package-install
+   command for the complete native-build/VM toolchain.
+2. Added automatic discovery of common Debian/Ubuntu OVMF CODE and VARS paths.
+   Explicit `OVMF_CODE` or `OVMF_VARS` values take precedence; an explicitly
+   invalid value is reported rather than silently replaced.
+3. Added `make preflight`, which returns a nonzero status when native build
+   prerequisites are missing. `build.sh` also runs this strict preflight before
+   deleting or recreating the build directory.
+4. Updated the QEMU launcher to discover standard OVMF paths when environment
+   variables are unset, keeping its explicit-path behavior deterministic.
+5. Added regression coverage for standard-path discovery, invalid explicit
+   paths, and package hints in addition to the existing toolchain checks.
+
+`make check` exercises reference models and source/build-manifest checks; it
+still does not assemble NASM source. `apt-get update` timed out while reaching
+the configured Debian mirrors during this milestone, so NASM, QEMU, and OVMF
+could not be installed. The build and VM boot remain unverified.

@@ -1,4 +1,4 @@
-.PHONY: check doctor build test clean
+.PHONY: check doctor preflight build test clean
 
 check:
 	python3 tools/check_source.py
@@ -38,6 +38,9 @@ build: check
 
 test: build
 	./tools/run_qemu.sh
+
+preflight:
+	python3 tools/check_environment.py --require-build
 
 clean:
 	rm -rf build

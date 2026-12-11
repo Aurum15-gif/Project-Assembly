@@ -46,13 +46,23 @@ Run the environment report, full source/reference checks, then build:
 ```sh
 make doctor
 make check
+make preflight
 make build
 ```
 
 `make doctor` reports native-build and QEMU/OVMF prerequisites without changing
-the host. The build-manifest audit verifies that every NASM source exists and
-every produced object is linked exactly once. It does not substitute for a
-native assembly/link or boot test.
+the host. It searches common Debian/Ubuntu OVMF paths automatically; explicit
+`OVMF_CODE` and `OVMF_VARS` settings take precedence. `make preflight` returns a
+failure status when native-build tools are missing. On Debian/Ubuntu, install
+the toolchain and VM prerequisites with:
+
+```sh
+sudo apt-get install nasm lld qemu-system-x86 ovmf
+```
+
+The build-manifest audit verifies that every NASM source exists and every
+produced object is linked exactly once. It does not substitute for a native
+assembly/link or boot test.
 
 The build script runs source checks, assembles and links both images, then validates the PE32+ EFI subsystem and kernel image header/footprint. It creates a UEFI system-partition directory tree under `build/esp`. Copy its contents to the root of a FAT32-formatted UEFI boot device. The bootloader path is `EFI/BOOT/BOOTX64.EFI`; the kernel path is `EFI/PROJECT/KERNEL.BIN`.
 

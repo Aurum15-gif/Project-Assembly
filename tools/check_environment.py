@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Report native build and virtual-boot prerequisites without changing the host."""
+"""Report native-build and virtual-boot prerequisites without changing the host."""
 from __future__ import annotations
 
 import argparse
@@ -8,32 +8,82 @@ import shutil
 import sys
 from pathlib import Path
 
-BUILD_TOOLS = ("nasm", "lld-link", "ld.lld", "python3")
-VM_TOOLS = ("qemu-system-x86_64",)
+BUILD_TOOLS = {
+    "nasm": "nasm",
+    "lld-link": "lld",
+    "ld.lld": "lld",
+    "python3": "python3",
+}
+VM_TOOLS = {"qemu-system-x86_64": "qemu-system-x86"}
+
+# Common Debian/Ubuntu and EDK2 firmware locations. Explicit environment
+# variables take precedence; an explicitly invalid path is never ignored.
+OVMF_CODE_CANDIDATES = (
+    Path("/usr/share/OVMF/OVMF_CODE.fd"),
+    Path("/usr/share/OVMF/OVMF_CODE_4M.fd"),
+    Path("/usr/share/edk2/ovmf/OVMF_CODE.fd"),
+    Path("/usr/share/edk2/x64/OVMF_CODE.4m.fd"),
+    Path("/usr/share/qemu/OVMF_CODE.fd"),
+)
+OVMF_VARS_CANDIDATES = (
+    Path("/usr/share/OVMF/OVMF_VARS.fd"),
+    Path("/usr/share/OVMF/OVMF_VARS_4M.fd"),
+    Path("/usr/share/edk2/ovmf/OVMF_VARS.fd"),
+    Path("/usr/share/edk2/x64/OVMF_VARS.4m.fd"),
+    Path("/usr/share/qemu/OVMF_VARS.fd"),
+)
 
 
-def inspect_environment(environ: dict[str, str] | None = None) -> tuple[list[tuple[str, bool, str]], bool, bool]:
+def _readable_file(path: str | Path) -> bool:
+    candidate = Path(path)
+    return candidate.is_file() and os.access(candidate, os.R_OK)
+
+
+def _firmware_path(
+    variable: str,
+    env: dict[str, str],
+    candidates: tuple[Path, ...],
+) -> tuple[bool, str]:
+    configured = env.get(variable, "").strip()
+    if configured:
+        if _readable_file(configured):
+            return True, configured
+        return False, f"configured path is not a readable file: {configured} (Debian package: ovmf)"
+
+    for candidate in candidates:
+        if _readable_file(candidate):
+            return True, str(candidate)
+    return False, "not found in standard locations or environment (Debian package: ovmf)"
+
+
+def inspect_environment(
+    environ: dict[str, str] | None = None,
+) -> tuple[list[tuple[str, bool, str]], bool, bool]:
     env = os.environ if environ is None else environ
     rows: list[tuple[str, bool, str]] = []
     build_ready = True
     vm_ready = True
 
-    for tool in BUILD_TOOLS:
+    for tool, package in BUILD_TOOLS.items():
         path = shutil.which(tool)
         ready = path is not None
-        rows.append((tool, ready, path or "not found"))
+        detail = path or f"not found (Debian package: {package})"
+        rows.append((tool, ready, detail))
         build_ready &= ready
 
-    for variable in ("OVMF_CODE", "OVMF_VARS"):
-        value = env.get(variable, "")
-        valid = bool(value) and Path(value).is_file() and os.access(value, os.R_OK)
-        rows.append((variable, valid, value if valid else "unset or not a readable file"))
-        vm_ready &= valid
+    for variable, candidates in (
+        ("OVMF_CODE", OVMF_CODE_CANDIDATES),
+        ("OVMF_VARS", OVMF_VARS_CANDIDATES),
+    ):
+        ready, detail = _firmware_path(variable, env, candidates)
+        rows.append((variable, ready, detail))
+        vm_ready &= ready
 
-    for tool in VM_TOOLS:
+    for tool, package in VM_TOOLS.items():
         path = shutil.which(tool)
         ready = path is not None
-        rows.append((tool, ready, path or "not found"))
+        detail = path or f"not found (Debian package: {package})"
+        rows.append((tool, ready, detail))
         vm_ready &= ready
     return rows, build_ready, vm_ready
 
@@ -52,6 +102,12 @@ def main() -> int:
         print(f"[{status:7}] {name:20} {detail}")
     print(f"\nNative build readiness: {'READY' if build_ready else 'BLOCKED'}")
     print(f"Virtual boot readiness: {'READY' if vm_ready else 'BLOCKED'}")
+
+    if not build_ready or not vm_ready:
+        print("\nDebian/Ubuntu package command (installs the missing build and VM tools):")
+        print("  sudo apt-get install nasm lld qemu-system-x86 ovmf")
+        print("Set OVMF_CODE and OVMF_VARS only when firmware is installed outside standard locations.")
+
     if args.require_build and not build_ready:
         return 1
     if args.require_vm and not vm_ready:

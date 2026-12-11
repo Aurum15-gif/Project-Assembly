@@ -14,6 +14,29 @@ require_tool() {
 
 require_tool qemu-system-x86_64
 
+# Discover the standard Debian/Ubuntu firmware locations when the caller has
+# not supplied explicit paths. Explicit invalid paths remain an error.
+if [[ -z "${OVMF_CODE:-}" ]]; then
+    for candidate in \
+        /usr/share/OVMF/OVMF_CODE.fd \
+        /usr/share/OVMF/OVMF_CODE_4M.fd \
+        /usr/share/edk2/ovmf/OVMF_CODE.fd \
+        /usr/share/edk2/x64/OVMF_CODE.4m.fd \
+        /usr/share/qemu/OVMF_CODE.fd; do
+        if [[ -r "$candidate" ]]; then OVMF_CODE="$candidate"; export OVMF_CODE; break; fi
+    done
+fi
+if [[ -z "${OVMF_VARS:-}" ]]; then
+    for candidate in \
+        /usr/share/OVMF/OVMF_VARS.fd \
+        /usr/share/OVMF/OVMF_VARS_4M.fd \
+        /usr/share/edk2/ovmf/OVMF_VARS.fd \
+        /usr/share/edk2/x64/OVMF_VARS.4m.fd \
+        /usr/share/qemu/OVMF_VARS.fd; do
+        if [[ -r "$candidate" ]]; then OVMF_VARS="$candidate"; export OVMF_VARS; break; fi
+    done
+fi
+
 if [[ -z "${OVMF_CODE:-}" || ! -f "$OVMF_CODE" ]]; then
     printf 'Set OVMF_CODE to a readable OVMF_CODE.fd firmware file.\n' >&2
     exit 2
