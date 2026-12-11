@@ -1,0 +1,36 @@
+; Fixed BSP x86-64 descriptor-table layout used by the bootstrap kernel.
+; Shared by descriptor initialization and the read-only continuity auditor.
+%define BSP_KERNEL_CS_SELECTOR        0x08
+%define BSP_KERNEL_DS_SELECTOR        0x10
+%define BSP_TSS_SELECTOR              0x18
+
+%define BSP_GDT_ENTRY_COUNT           5
+%define BSP_GDT_BYTE_SIZE             (BSP_GDT_ENTRY_COUNT * 8)
+%define BSP_GDT_TSS_DESCRIPTOR_OFFSET 24
+%define BSP_GDT_TSS_DESCRIPTOR_BYTES  16
+%define BSP_GDT_CODE_DESCRIPTOR       0x00AF9A000000FFFF
+%define BSP_GDT_DATA_DESCRIPTOR       0x00CF92000000FFFF
+%define BSP_GDT_TSS_ACCESS            0x89
+
+%define BSP_IDT_ENTRY_COUNT           256
+%define BSP_IDT_GATE_BYTES            16
+%define BSP_IDT_BYTE_SIZE             (BSP_IDT_ENTRY_COUNT * BSP_IDT_GATE_BYTES)
+%define BSP_IDT_INTERRUPT_GATE_ATTR   0x8E
+
+%define BSP_TSS_SIZE                  104
+%define BSP_TSS_LIMIT                 (BSP_TSS_SIZE - 1)
+%define BSP_TSS_RSP0                  4
+%define BSP_TSS_RSP1                  12
+%define BSP_TSS_RSP2                  20
+%define BSP_TSS_RESERVED1             28
+%define BSP_TSS_IST1                  36
+%define BSP_TSS_IST2                  44
+%define BSP_TSS_IST3                  52
+%define BSP_TSS_IST4                  60
+%define BSP_TSS_IST5                  68
+%define BSP_TSS_IST6                  76
+%define BSP_TSS_IST7                  84
+%define BSP_TSS_RESERVED2             92
+%define BSP_TSS_RESERVED3             100
+%define BSP_TSS_IO_MAP_BASE           102
+%define BSP_TSS_STACK_BYTES           16384
