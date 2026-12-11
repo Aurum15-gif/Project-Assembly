@@ -5,6 +5,7 @@
 BITS 64
 DEFAULT REL
 %include "include/address_space_build.inc"
+%include "include/transition_state.inc"
 %include "include/direct_map_install.inc"
 %include "include/memory_info.inc"
 %include "include/boot_map.inc"
@@ -297,6 +298,345 @@ address_space_build_inactive:
 ; RDI=ADDRESS_SPACE_BUILD_CONTEXT * -> EAX=ADDRESS_SPACE_BUILD_ERROR_*.
 ; Re-walk every boot-continuity 4-KiB identity page through the target root.
 ; The configured resolver must provide stable readable aliases for page tables.
+; Read-only proof that the captured BSP continuation and descriptor-table
+; storage are present in the prepared inactive root.
+; RDI=ADDRESS_SPACE_BUILD_CONTEXT *, RSI=BSP_TRANSITION_STATE *.
+; EAX=ADDRESS_SPACE_BUILD_ERROR_*; no active paging or descriptor state changes.
+GLOBAL address_space_build_verify_transition_state
+address_space_build_verify_transition_state:
+    test rdi, rdi
+    jz .transition_input
+    test rdi, 7
+    jnz .transition_input
+    test rsi, rsi
+    jz .transition_input
+    test rsi, 7
+    jnz .transition_input
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 56
+    mov rbx, rdi
+    mov r12, rsi
+
+    ; The record is accepted only after the capture API's VALID-last publish.
+    cmp dword [r12 + BSP_TRANSITION_STATE.flags], BSP_TRANSITION_STATE_FLAG_VALID
+    jne .transition_bad_record
+    cmp dword [r12 + BSP_TRANSITION_STATE.reserved], 0
+    jne .transition_bad_record
+    cmp dword [r12 + BSP_TRANSITION_STATE.tail_reserved], 0
+    jne .transition_bad_record
+    cmp dword [r12 + BSP_TRANSITION_STATE.gdtr_reserved], 0
+    jne .transition_bad_record
+    cmp word [r12 + BSP_TRANSITION_STATE.gdtr_reserved + 4], 0
+    jne .transition_bad_record
+    cmp dword [r12 + BSP_TRANSITION_STATE.idtr_reserved], 0
+    jne .transition_bad_record
+    cmp word [r12 + BSP_TRANSITION_STATE.idtr_reserved + 4], 0
+    jne .transition_bad_record
+    cmp dword [r12 + BSP_TRANSITION_STATE.tr_reserved], 0
+    jne .transition_bad_record
+    cmp word [r12 + BSP_TRANSITION_STATE.tr_reserved + 4], 0
+    jne .transition_bad_record
+
+    ; The capture point is required to have IF=0. NMI/MCE are not masked by
+    ; CLI and remain a separate transition-design requirement.
+    test qword [r12 + BSP_TRANSITION_STATE.rflags], (1 << 9)
+    jnz .transition_bad_record
+    cmp qword [r12 + BSP_TRANSITION_STATE.rip], 0
+    je .transition_bad_record
+    mov rax, [r12 + BSP_TRANSITION_STATE.rsp]
+    sub rax, 8
+    jc .transition_bad_record
+    mov [rsp], rax              ; return-address slot written by CALL
+
+    ; The current descriptor image is a six-entry GDT with a 16-byte TSS
+    ; descriptor in the final two slots and a complete 256-gate IDT.
+    cmp word [r12 + BSP_TRANSITION_STATE.gdtr_limit], 39
+    jb .transition_bad_record
+    cmp word [r12 + BSP_TRANSITION_STATE.idtr_limit], 4095
+    jne .transition_bad_record
+    cmp qword [r12 + BSP_TRANSITION_STATE.gdtr_base], 0
+    je .transition_bad_record
+    cmp qword [r12 + BSP_TRANSITION_STATE.idtr_base], 0
+    je .transition_bad_record
+
+    ; Validate selector shape and bounds against the captured GDTR. The
+    ; follow-on descriptor audit will inspect descriptor contents and TSS.
+    movzx eax, word [r12 + BSP_TRANSITION_STATE.tr_selector]
+    test eax, 7                  ; non-null GDT selector, RPL=0, TI=0
+    jnz .transition_bad_record
+    mov ecx, eax
+    and ecx, 0xFFF8
+    test ecx, ecx
+    jz .transition_bad_record
+    add ecx, 15                  ; 64-bit TSS descriptor occupies 16 bytes
+    jc .transition_bad_record
+    movzx edx, word [r12 + BSP_TRANSITION_STATE.gdtr_limit]
+    cmp ecx, edx
+    ja .transition_bad_record
+
+%macro CHECK_TRANSITION_SELECTOR 2
+    movzx eax, word [r12 + %1]
+%if %2
+    test eax, eax
+    jz %%selector_done
+%else
+    test eax, eax
+    jz .transition_bad_record
+%endif
+    test eax, 7                  ; this kernel uses ring-0 GDT selectors only
+    jnz .transition_bad_record
+    mov ecx, eax
+    and ecx, 0xFFF8
+    add ecx, 7
+    jc .transition_bad_record
+    movzx edx, word [r12 + BSP_TRANSITION_STATE.gdtr_limit]
+    cmp ecx, edx
+    ja .transition_bad_record
+%%selector_done:
+%endmacro
+    CHECK_TRANSITION_SELECTOR BSP_TRANSITION_STATE.cs_selector, 0
+    CHECK_TRANSITION_SELECTOR BSP_TRANSITION_STATE.ss_selector, 0
+    CHECK_TRANSITION_SELECTOR BSP_TRANSITION_STATE.ds_selector, 1
+    CHECK_TRANSITION_SELECTOR BSP_TRANSITION_STATE.es_selector, 1
+    CHECK_TRANSITION_SELECTOR BSP_TRANSITION_STATE.fs_selector, 1
+    CHECK_TRANSITION_SELECTOR BSP_TRANSITION_STATE.gs_selector, 1
+%undef CHECK_TRANSITION_SELECTOR
+
+    ; Require a complete sealed build and a distinct inactive candidate root.
+    cmp dword [rbx + ADDRESS_SPACE_BUILD_CONTEXT.flags], ADDRESS_SPACE_BUILD_CONTEXT_VALID
+    jne .transition_bad_context
+    cmp dword [rbx + ADDRESS_SPACE_BUILD_CONTEXT.reserved], 0
+    jne .transition_bad_context
+    mov rbp, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
+    test rbp, rbp
+    jz .transition_bad_context
+    test rbp, 7
+    jnz .transition_bad_context
+    mov eax, [rbp + ADDRESS_SPACE_BUILD_INFO.flags]
+    cmp eax, (ADDRESS_SPACE_BUILD_FLAG_VALID | ADDRESS_SPACE_BUILD_FLAG_STARTED | ADDRESS_SPACE_BUILD_FLAG_DIRECT_OK | ADDRESS_SPACE_BUILD_FLAG_BOOT_OK | ADDRESS_SPACE_BUILD_FLAG_SEALED | ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK)
+    jne .transition_incomplete
+
+    mov r14, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_context]
+    test r14, r14
+    jz .transition_bad_context
+    test r14, 7
+    jnz .transition_bad_context
+    cmp dword [r14 + PAGING_SPACE_CONTEXT.flags], PAGING_SPACE_CONTEXT_VALID
+    jne .transition_bad_context
+    cmp dword [r14 + PAGING_SPACE_CONTEXT.reserved], 0
+    jne .transition_bad_context
+    mov r13, [r14 + PAGING_SPACE_CONTEXT.target_paging_info]
+    test r13, r13
+    jz .transition_bad_context
+    test r13, 7
+    jnz .transition_bad_context
+    test dword [r13 + PAGING_INFO.flags], PAGING_FLAG_VALID
+    jz .transition_bad_context
+    mov rax, [r14 + PAGING_SPACE_CONTEXT.active_paging_info]
+    test rax, rax
+    jz .transition_bad_context
+    cmp rax, r13
+    je .transition_active_root
+    mov rdx, [rax + PAGING_INFO.root_physical]
+    cmp rdx, [r13 + PAGING_INFO.root_physical]
+    je .transition_active_root
+    cmp rdx, [r13 + PAGING_INFO.root_physical]
+    je .transition_active_root
+    mov rdx, [r13 + PAGING_INFO.root_physical]
+    cmp rdx, [rbp + ADDRESS_SPACE_BUILD_INFO.root_physical]
+    jne .transition_incomplete
+    mov rax, [r14 + PAGING_SPACE_CONTEXT.table_resolver]
+    test rax, rax
+    jz .transition_bad_context
+
+    ; Candidate translation of the return address (RIP) must be supervisor,
+    ; read-only, executable identity-mapped text.
+    mov rdi, r13
+    mov rsi, [r14 + PAGING_SPACE_CONTEXT.table_resolver]
+    mov rdx, [r14 + PAGING_SPACE_CONTEXT.resolver_cookie]
+    mov rcx, [r12 + BSP_TRANSITION_STATE.rip]
+    mov r8d, 1
+    mov r9d, ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_EXEC
+    call .transition_verify_range
+    test eax, eax
+    jnz .transition_failed
+
+    ; The CALL return-address slot immediately below the recorded caller RSP
+    ; must be supervisor, writable, NX stack memory.
+    mov rdi, r13
+    mov rsi, [r14 + PAGING_SPACE_CONTEXT.table_resolver]
+    mov rdx, [r14 + PAGING_SPACE_CONTEXT.resolver_cookie]
+    mov rcx, [rsp]
+    mov r8d, 8
+    mov r9d, ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX
+    call .transition_verify_range
+    test eax, eax
+    jnz .transition_failed
+
+    ; GDTR and IDTR storage must remain resident, writable, supervisor and NX.
+    mov rdi, r13
+    mov rsi, [r14 + PAGING_SPACE_CONTEXT.table_resolver]
+    mov rdx, [r14 + PAGING_SPACE_CONTEXT.resolver_cookie]
+    mov rcx, [r12 + BSP_TRANSITION_STATE.gdtr_base]
+    movzx r8d, word [r12 + BSP_TRANSITION_STATE.gdtr_limit]
+    inc r8
+    mov r9d, ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX
+    call .transition_verify_range
+    test eax, eax
+    jnz .transition_failed
+
+    mov rdi, r13
+    mov rsi, [r14 + PAGING_SPACE_CONTEXT.table_resolver]
+    mov rdx, [r14 + PAGING_SPACE_CONTEXT.resolver_cookie]
+    mov rcx, [r12 + BSP_TRANSITION_STATE.idtr_base]
+    mov r8d, 4096
+    mov r9d, ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX
+    call .transition_verify_range
+    test eax, eax
+    jnz .transition_failed
+
+    xor eax, eax
+    jmp .transition_return
+.transition_failed:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_VERIFY
+    jmp .transition_return
+.transition_active_root:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT
+    jmp .transition_return
+.transition_incomplete:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE
+    jmp .transition_return
+.transition_bad_record:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
+    jmp .transition_return
+.transition_bad_context:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
+.transition_return:
+    add rsp, 56
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.transition_input:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
+    ret
+
+; Internal range walker. RDI=target PAGING_INFO, RSI=table resolver,
+; RDX=resolver cookie, RCX=virtual base, R8=byte length, R9D=policy.
+; Every touched 4-KiB candidate leaf must be identity mapped, present,
+; supervisor, WB PAT0, and satisfy the requested W^X permissions.
+.transition_verify_range:
+    test rdi, rdi
+    jz .transition_range_bad
+    test rdi, 7
+    jnz .transition_range_bad
+    test rsi, rsi
+    jz .transition_range_bad
+    test r8, r8
+    jz .transition_range_bad
+    test r9d, ~(ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX | ADDRESS_SPACE_TRANSITION_MAP_EXEC | ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY)
+    jnz .transition_range_bad
+    mov eax, r9d
+    and eax, (ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY)
+    cmp eax, (ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY)
+    je .transition_range_bad
+    mov eax, r9d
+    and eax, (ADDRESS_SPACE_TRANSITION_MAP_NX | ADDRESS_SPACE_TRANSITION_MAP_EXEC)
+    cmp eax, (ADDRESS_SPACE_TRANSITION_MAP_NX | ADDRESS_SPACE_TRANSITION_MAP_EXEC)
+    je .transition_range_bad
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 40
+    mov rbx, rdi
+    mov rbp, rsi
+    mov r12, rdx
+    mov r13, rcx
+    mov r14, r8
+    mov r15d, r9d
+    mov rax, r13
+    add rax, r14
+    jc .transition_range_error
+    and r13, -4096
+    add rax, 4095
+    jc .transition_range_error
+    and rax, -4096
+    mov r14, rax
+    cmp r13, r14
+    jae .transition_range_error
+.transition_range_page:
+    mov rdi, rbx
+    mov rsi, r13
+    mov rdx, rbp
+    mov rcx, r12
+    lea r8, [rsp + 8]
+    call paging_walk_virtual
+    test eax, eax
+    jnz .transition_range_error
+    mov rax, [rsp + 8 + PAGING_RESULT.physical_address]
+    cmp rax, r13
+    jne .transition_range_error
+    cmp qword [rsp + 8 + PAGING_RESULT.page_size], 0x1000
+    jne .transition_range_error
+    mov eax, [rsp + 8 + PAGING_RESULT.effective_flags]
+    test eax, PAGING_RESULT_PRESENT
+    jz .transition_range_error
+    test eax, PAGING_RESULT_USER
+    jnz .transition_range_error
+    test r15d, ADDRESS_SPACE_TRANSITION_MAP_WRITE
+    jz .transition_range_readonly
+    test eax, PAGING_RESULT_WRITABLE
+    jz .transition_range_error
+.transition_range_readonly:
+    test r15d, ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY
+    jz .transition_range_nx
+    test eax, PAGING_RESULT_WRITABLE
+    jnz .transition_range_error
+.transition_range_nx:
+    test r15d, ADDRESS_SPACE_TRANSITION_MAP_NX
+    jz .transition_range_exec
+    test eax, PAGING_RESULT_NO_EXECUTE
+    jz .transition_range_error
+.transition_range_exec:
+    test r15d, ADDRESS_SPACE_TRANSITION_MAP_EXEC
+    jz .transition_range_leaf_policy
+    test eax, PAGING_RESULT_NO_EXECUTE
+    jnz .transition_range_error
+.transition_range_leaf_policy:
+    test qword [rsp + 8 + PAGING_RESULT.leaf_entry], (1 << 3) | (1 << 4) | (1 << 7) | (1 << 8)
+    jnz .transition_range_error
+    add r13, 0x1000
+    jc .transition_range_error
+    cmp r13, r14
+    jb .transition_range_page
+    xor eax, eax
+    jmp .transition_range_return
+.transition_range_error:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_VERIFY
+.transition_range_return:
+    add rsp, 40
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.transition_range_bad:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
+    ret
+
 GLOBAL address_space_build_verify_boot_mappings
 address_space_build_verify_boot_mappings:
     test rdi, rdi
