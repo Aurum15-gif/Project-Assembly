@@ -68,6 +68,7 @@ extern boot_map_descriptor_diag_base
 extern boot_map_descriptor_diag_length
 extern boot_map_descriptor_diag_flags
 extern page_allocator_init
+extern page_allocator_runtime_smoke
 extern page_access_init
 extern paging_capture_context
 extern paging_walk_virtual
@@ -656,6 +657,23 @@ kernel_entry:
     jz .page_allocator_unavailable
     lea rdi, [rel serial_page_allocator_ready]
     call arch_serial_write
+    ; Exercise the assembled allocation/release API after the SMP mutation lock
+    ; and root inventory are ready, but before page_access_init snapshots the
+    ; allocator generation. The smoke test never touches returned page contents.
+    lea rdi, [rel page_allocator_info_record]
+    call page_allocator_runtime_smoke
+    mov [rel page_allocator_runtime_smoke_status], eax
+    test eax, eax
+    jnz .page_allocator_runtime_smoke_failed
+    lea rdi, [rel serial_page_allocator_runtime_smoke_ready]
+    call arch_serial_write
+    jmp .page_allocator_runtime_smoke_done
+.page_allocator_runtime_smoke_failed:
+    lea rdi, [rel serial_page_allocator_runtime_smoke_failed]
+    call arch_serial_write
+    mov edi, [rel page_allocator_runtime_smoke_status]
+    call arch_serial_write_hex64
+.page_allocator_runtime_smoke_done:
     ; Initialize an empty verified-access registry tied to the allocator epoch.
     ; The opt-in AP resource initializer may add entries only after its own
     ; active-root PTE, permissions, ownership, and WB cache-policy proof.
@@ -1204,6 +1222,10 @@ serial_mmio_registry_unavailable:
     db 'Project Assembly: MMIO ownership registry initialization failed', 13, 10, 0
 serial_page_allocator_ready:
     db 'Project Assembly: physical page allocator metadata initialized', 13, 10, 0
+serial_page_allocator_runtime_smoke_ready:
+    db 'Project Assembly: physical page allocator allocate/release runtime smoke passed', 13, 10, 0
+serial_page_allocator_runtime_smoke_failed:
+    db 'Project Assembly: physical page allocator runtime smoke failed; stage (hex): ', 0
 serial_page_allocator_unavailable:
     db 'Project Assembly: physical page allocator metadata unavailable', 13, 10, 0
 serial_page_access_ready:
@@ -1386,6 +1408,9 @@ paging_root_set_init_status:
 paging_root_set_scan_status:
     resd 1
 mmio_registry_init_status:
+    resd 1
+alignb 16
+page_allocator_runtime_smoke_status:
     resd 1
 alignb 16
 page_allocator_info_record:
