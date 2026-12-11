@@ -32,11 +32,21 @@ mappings in that root's lifecycle ledger.
 
 The reference contract distinguishes `ALLOCATED`, `MAPPING_STACK`,
 `MAPPING_LOCAL`, `MAPPINGS_COMMITTED`, `LEDGER_PARTIAL`,
-`COMMITTED_UNLEDGERED`, `LEDGERED`, and `ROLLBACK_REQUIRED`. Committed-but-
-unledgered and partially ledgered records retain both mappings. Recovery retries
-only the missing ledger operation; it never remaps or unmaps. Rollback-required
-records require a separate reconciliation/unregister path; blindly rerunning
-the mapping transaction is forbidden.
+`COMMITTED_UNLEDGERED`, `LEDGERED`, `ROLLBACK_REQUIRED`, and
+`MAPPING_RECOVERY_REQUIRED`.
+
+`COMMITTED_UNLEDGERED` and `LEDGER_PARTIAL` mean both complete mappings were
+verified before ledger publication failed. Recovery retries only the missing
+ledger operation; it never remaps or unmaps. A mapping callback's
+`COMMITTED_UNLEDGERED` result is different: the PTE commit may have occurred,
+but the adapter did not complete its post-commit proof. That record enters
+`MAPPING_RECOVERY_REQUIRED`. Recovery must re-walk and verify the exact stack
+mapping, finish or verify the local mapping, and only then begin ledger
+publication. It must not treat an uncertain mapping commit as a ledger-only
+retry. Failed verification leaves the record in mapping recovery with physical
+ownership retained. `ROLLBACK_REQUIRED` remains a separate state for failed
+removal of a transaction-owned mapping; blindly rerunning publication is
+forbidden.
 
 The generic address-space ledger currently registers 4-KiB extents one at a
 time. Consequently, partial registration is possible and must be represented
@@ -45,8 +55,9 @@ registration, a resource teardown API, stack guard pages, or startup wiring.
 
 ## Validation boundary
 
-`tools/test_ap_trampoline_resource_map.py` is a 32-test Python reference-state-machine
-suite. It verifies ordering, rollback ownership, committed-but-unledgered
-outcomes, ledger-only recovery, and the verified writable-WB initialization gate. It does not execute NASM or prove page-table machine-code
-behavior. Native assembly/link and QEMU/OVMF boot remain blocked by the missing
+`tools/test_ap_trampoline_resource_map.py` is a 35-test Python reference-state-machine
+suite. It verifies ordering, rollback ownership, uncertain post-commit mapping
+recovery, committed-but-unledgered ledger outcomes, ledger-only recovery, and
+the verified writable-WB initialization gate. It does not execute NASM or prove
+page-table machine-code behavior. Native assembly/link and QEMU/OVMF boot remain blocked by the missing
 NASM and emulator/firmware toolchain.

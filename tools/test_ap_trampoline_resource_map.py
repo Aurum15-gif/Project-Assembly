@@ -16,6 +16,7 @@ class State(Enum):
     COMMITTED_UNLEDGERED = auto()
     LEDGERED = auto()
     ROLLBACK_REQUIRED = auto()
+    MAPPING_RECOVERY_REQUIRED = auto()
 
 
 class MapResult(Enum):
@@ -49,8 +50,8 @@ def publish(record: Record, map_stack, map_local, unmap_stack, ledger_stack, led
                                      MapResult.COMMITTED_UNLEDGERED)
     record.stack_owned_by_transaction = result is MapResult.COMMITTED
     if result is MapResult.COMMITTED_UNLEDGERED:
-        record.state, record.error = State.COMMITTED_UNLEDGERED, "stack-commit-unledgered"
-        return "committed-unledgered"
+        record.state, record.error = State.MAPPING_RECOVERY_REQUIRED, "stack-map-postcommit"
+        return "mapping-recovery-required"
 
     record.state = State.MAPPING_LOCAL
     result = map_local()
@@ -67,10 +68,49 @@ def publish(record: Record, map_stack, map_local, unmap_stack, ledger_stack, led
                                      MapResult.COMMITTED_UNLEDGERED)
     record.local_owned_by_transaction = result is MapResult.COMMITTED
     if result is MapResult.COMMITTED_UNLEDGERED:
-        record.state, record.error = State.COMMITTED_UNLEDGERED, "local-commit-unledgered"
-        return "committed-unledgered"
+        record.state, record.error = State.MAPPING_RECOVERY_REQUIRED, "local-map-postcommit"
+        return "mapping-recovery-required"
     record.state = State.MAPPINGS_COMMITTED
 
+    if not ledger_stack():
+        record.state, record.error = State.COMMITTED_UNLEDGERED, "ledger-stack"
+        return "committed-unledgered"
+    record.ledgered_extents = 1
+    if not ledger_local():
+        record.state, record.error = State.LEDGER_PARTIAL, "ledger-local"
+        return "ledger-partial"
+    record.ledgered_extents = 2
+    record.state = State.LEDGERED
+    record.error = ""
+    return "ready-for-initialization"
+
+
+def recover_mapping(record: Record, verify_stack, map_local, verify_local,
+                    ledger_stack, ledger_local):
+    """Reconcile uncertain post-commit mapping outcomes before ledgering.
+
+    Unlike ledger recovery, this path must revalidate the page-table state. It
+    never assumes a mapping is complete merely because a commit callback
+    reported that a store occurred.
+    """
+    if record.state is not State.MAPPING_RECOVERY_REQUIRED:
+        return "bad-state"
+    if not record.stack_mapped or not verify_stack():
+        record.error = "verify-stack-mapping"
+        return "mapping-recovery-required"
+    if not record.local_mapped:
+        result = map_local()
+        if result is MapResult.FAILED:
+            record.error = "local-map"
+            return "mapping-recovery-required"
+        record.local_mapped = True
+        record.local_owned_by_transaction = result in (
+            MapResult.COMMITTED, MapResult.COMMITTED_UNLEDGERED)
+    if not verify_local():
+        record.error = "verify-local-mapping"
+        return "mapping-recovery-required"
+    record.state = State.MAPPINGS_COMMITTED
+    record.error = ""
     if not ledger_stack():
         record.state, record.error = State.COMMITTED_UNLEDGERED, "ledger-stack"
         return "committed-unledgered"
@@ -230,17 +270,51 @@ class MappingTransactionTests(unittest.TestCase):
         self.assertEqual(r.error, "")
 
 
-    def test_stack_commit_without_ledger_stops_before_local_map(self):
+    def test_stack_postcommit_uncertainty_requires_mapping_recovery(self):
         r, out, calls = self.run_case(stack=MapResult.COMMITTED_UNLEDGERED)
-        self.assertEqual((out, r.state, r.stack_mapped),
-                         ("committed-unledgered", State.COMMITTED_UNLEDGERED, True))
+        self.assertEqual((out, r.state, r.stack_mapped, r.local_mapped),
+                         ("mapping-recovery-required", State.MAPPING_RECOVERY_REQUIRED, True, False))
         self.assertEqual(calls, ["map-stack"])
 
-    def test_local_commit_without_ledger_preserves_both_mappings(self):
+    def test_local_postcommit_uncertainty_preserves_both_mappings(self):
         r, out, calls = self.run_case(local=MapResult.COMMITTED_UNLEDGERED)
         self.assertEqual((out, r.state, r.stack_mapped, r.local_mapped),
-                         ("committed-unledgered", State.COMMITTED_UNLEDGERED, True, True))
+                         ("mapping-recovery-required", State.MAPPING_RECOVERY_REQUIRED, True, True))
         self.assertEqual(calls, ["map-stack", "map-local"])
+
+    def test_mapping_recovery_revalidates_and_completes_then_ledgers(self):
+        r, _, _ = self.run_case(local=MapResult.COMMITTED_UNLEDGERED)
+        calls = []
+        out = recover_mapping(r, lambda: calls.append("verify-stack") or True,
+                              lambda: calls.append("map-local") or MapResult.COMMITTED,
+                              lambda: calls.append("verify-local") or True,
+                              lambda: calls.append("ledger-stack") or True,
+                              lambda: calls.append("ledger-local") or True)
+        self.assertEqual(out, "ready-for-initialization")
+        self.assertEqual(calls, ["verify-stack", "verify-local", "ledger-stack", "ledger-local"])
+        self.assertEqual(r.state, State.LEDGERED)
+
+    def test_mapping_recovery_does_not_ledger_unverified_mapping(self):
+        r, _, _ = self.run_case(local=MapResult.COMMITTED_UNLEDGERED)
+        calls = []
+        out = recover_mapping(r, lambda: True, lambda: MapResult.COMMITTED,
+                              lambda: calls.append("verify-local") or False,
+                              lambda: calls.append("ledger-stack") or True,
+                              lambda: calls.append("ledger-local") or True)
+        self.assertEqual(out, "mapping-recovery-required")
+        self.assertEqual(calls, ["verify-local"])
+        self.assertEqual(r.state, State.MAPPING_RECOVERY_REQUIRED)
+
+    def test_mapping_recovery_can_finish_missing_local_mapping(self):
+        r, _, _ = self.run_case(stack=MapResult.COMMITTED_UNLEDGERED)
+        calls = []
+        out = recover_mapping(r, lambda: True,
+                              lambda: calls.append("map-local") or MapResult.COMMITTED,
+                              lambda: calls.append("verify-local") or True,
+                              lambda: calls.append("ledger-stack") or True,
+                              lambda: calls.append("ledger-local") or True)
+        self.assertEqual(out, "ready-for-initialization")
+        self.assertEqual(calls, ["map-local", "verify-local", "ledger-stack", "ledger-local"])
 
     def test_recovery_retries_ledger_only(self):
         r, _, calls = self.run_case(ledgers=(False, True))
