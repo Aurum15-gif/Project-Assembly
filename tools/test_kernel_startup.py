@@ -202,6 +202,24 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertNotIn("call paging_smp_install_ipi_sender", code)
         self.assertNotIn("call apic_prepare_startup_sequence", code)
 
+    def test_replacement_address_space_readiness_is_not_yet_in_boot_call_graph(self) -> None:
+        code = "\\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
+        forbidden_calls = (
+            "call address_space_build_prepare_activation",
+            "call paging_space_seal_for_activation",
+            "call paging_space_activate",
+        )
+        for instruction in forbidden_calls:
+            with self.subTest(instruction=instruction):
+                self.assertNotIn(instruction, code.lower())
+        self.assertIsNone(re.search(r"(?im)^\\s*mov\\s+cr3\\s*,", code))
+        self.assertIsNone(re.search(r"(?i)\\binvlpg\\b|\\binvpcid\\b", code))
+        self.assertIn(
+            "kernel/boot/ACPI/framebuffer identity-map plan complete; not installed",
+            SOURCE,
+        )
+        self.assertNotIn("replacement address space activated", SOURCE.lower())
+
     def test_idle_and_fatal_paths_are_interrupt_safe_halt_loops(self) -> None:
         idle = SOURCE.split("kernel_idle:", 1)[1].split("kernel_halt:", 1)[0]
         halt = SOURCE.split("kernel_halt:", 1)[1].split("; draw_text input:", 1)[0]
