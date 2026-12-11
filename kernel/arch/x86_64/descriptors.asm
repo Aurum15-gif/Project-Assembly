@@ -25,6 +25,8 @@ global mce_exception_message
 global mce_exception_message_end
 global double_fault_exception_message
 global double_fault_exception_message_end
+global double_fault_test_trigger
+global double_fault_test_trigger_end
 extern arch_serial_write
 
 %define TSS_SIZE                    BSP_TSS_SIZE
@@ -419,6 +421,14 @@ kernel_exception_dispatch:
     hlt
     jmp .exception_halt
 kernel_exception_dispatch_end:
+
+; Isolated QEMU test entry: the harness sets RSP to a non-canonical address
+; then redirects RIP here. PUSH raises #SS; failure to stack that #SS raises
+; #DF, which must switch to the installed IST1 emergency stack.
+double_fault_test_trigger:
+    push rax
+    ud2                         ; reached only if the test precondition failed
+double_fault_test_trigger_end:
 
 section .rdata progbits alloc noexec nowrite align=1
 exception_halt_message:
