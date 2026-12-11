@@ -612,8 +612,8 @@ assert "call address_space_build_verify_fault_path" not in ENTRY.lower()
 
 # The exception-vector stubs use the architectural error-code split. NMI and
 # MCE push synthetic zero codes; double fault uses the CPU-pushed error code.
-error_vectors = [int(x) for x in re.findall(r"(?m)^ISR_ERROR_CODE\\s+(\\d+)", DESCRIPTORS)]
-no_error_vectors = [int(x) for x in re.findall(r"(?m)^ISR_NO_ERROR_CODE\\s+(\\d+)", DESCRIPTORS)]
+error_vectors = [int(line.split()[1]) for line in DESCRIPTORS.splitlines() if line.strip().startswith("ISR_ERROR_CODE")]
+no_error_vectors = [int(line.split()[1]) for line in DESCRIPTORS.splitlines() if line.strip().startswith("ISR_NO_ERROR_CODE")]
 assert error_vectors == [8, 10, 11, 12, 13, 14, 17, 21, 29, 30]
 assert no_error_vectors == [0, 1, 2, 3, 4, 5, 6, 7, 9, 15, 16, 18, 19, 20, 22, 23, 24, 25, 26, 27, 28, 31]
 for token in (
