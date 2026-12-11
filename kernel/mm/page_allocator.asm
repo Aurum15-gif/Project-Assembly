@@ -1723,6 +1723,8 @@ page_allocator_runtime_smoke:
     test rax, 0x1FFFFF
     jnz .smoke_bad_alignment
     mov [rsp + SMOKE_LOCAL_FIRST_BASE], rax
+    cmp dword [rbx + PAGE_ALLOCATOR_INFO.last_error], PAGE_ALLOCATOR_ERROR_NONE
+    jne .smoke_allocate_accounting_failed
     call .smoke_check_allocated_state
     test eax, eax
     jnz .smoke_allocate_accounting_failed
@@ -1778,6 +1780,8 @@ page_allocator_runtime_smoke:
     jne .smoke_reallocate_changed_base
     test rax, 0x1FFFFF
     jnz .smoke_reallocate_changed_base
+    cmp dword [rbx + PAGE_ALLOCATOR_INFO.last_error], PAGE_ALLOCATOR_ERROR_NONE
+    jne .smoke_reallocate_accounting_failed
     call .smoke_check_allocated_state
     test eax, eax
     jnz .smoke_reallocate_accounting_failed
@@ -1896,70 +1900,68 @@ page_allocator_runtime_smoke:
 ; Local read-only assertions. EAX=0 means the expected metadata state holds.
 .smoke_check_original_state:
     mov rax, [rbx + PAGE_ALLOCATOR_INFO.free_pages]
-    cmp rax, [rsp + SMOKE_LOCAL_FREE_PAGES]
+    cmp rax, [rsp + SMOKE_LOCAL_FREE_PAGES + 8]
     jne .smoke_state_bad
     mov rax, [rbx + PAGE_ALLOCATOR_INFO.owned_pages]
-    cmp rax, [rsp + SMOKE_LOCAL_OWNED_PAGES]
+    cmp rax, [rsp + SMOKE_LOCAL_OWNED_PAGES + 8]
     jne .smoke_state_bad
     mov rax, [rbx + PAGE_ALLOCATOR_INFO.total_pages]
-    cmp rax, [rsp + SMOKE_LOCAL_TOTAL_PAGES]
+    cmp rax, [rsp + SMOKE_LOCAL_TOTAL_PAGES + 8]
     jne .smoke_state_bad
     mov rax, [rbx + PAGE_ALLOCATOR_INFO.generation]
-    cmp rax, [rsp + SMOKE_LOCAL_GENERATION]
+    cmp rax, [rsp + SMOKE_LOCAL_GENERATION + 8]
     jne .smoke_state_bad
     mov eax, [rbx + PAGE_ALLOCATOR_INFO.free_range_count]
-    cmp eax, [rsp + SMOKE_LOCAL_FREE_COUNT]
+    cmp eax, [rsp + SMOKE_LOCAL_FREE_COUNT + 8]
     jne .smoke_state_bad
     mov eax, [rbx + PAGE_ALLOCATOR_INFO.owner_count]
-    cmp eax, [rsp + SMOKE_LOCAL_OWNER_COUNT]
+    cmp eax, [rsp + SMOKE_LOCAL_OWNER_COUNT + 8]
     jne .smoke_state_bad
     xor eax, eax
     ret
 
 .smoke_check_allocated_state:
-    mov rax, [rsp + SMOKE_LOCAL_FREE_PAGES]
+    mov rax, [rsp + SMOKE_LOCAL_FREE_PAGES + 8]
     sub rax, 2
     cmp [rbx + PAGE_ALLOCATOR_INFO.free_pages], rax
     jne .smoke_state_bad
-    mov rax, [rsp + SMOKE_LOCAL_OWNED_PAGES]
+    mov rax, [rsp + SMOKE_LOCAL_OWNED_PAGES + 8]
     add rax, 2
     cmp [rbx + PAGE_ALLOCATOR_INFO.owned_pages], rax
     jne .smoke_state_bad
     mov rax, [rbx + PAGE_ALLOCATOR_INFO.total_pages]
-    cmp rax, [rsp + SMOKE_LOCAL_TOTAL_PAGES]
+    cmp rax, [rsp + SMOKE_LOCAL_TOTAL_PAGES + 8]
     jne .smoke_state_bad
-    mov rax, [rsp + SMOKE_LOCAL_GENERATION]
+    mov rax, [rsp + SMOKE_LOCAL_GENERATION + 8]
     inc rax
     cmp [rbx + PAGE_ALLOCATOR_INFO.generation], rax
     jne .smoke_state_bad
-    mov eax, [rsp + SMOKE_LOCAL_OWNER_COUNT]
+    mov eax, [rsp + SMOKE_LOCAL_OWNER_COUNT + 8]
     inc eax
     cmp [rbx + PAGE_ALLOCATOR_INFO.owner_count], eax
-    jne .smoke_state_bad
-    cmp dword [rbx + PAGE_ALLOCATOR_INFO.last_error], PAGE_ALLOCATOR_ERROR_NONE
     jne .smoke_state_bad
     xor eax, eax
     ret
 
 .smoke_check_released_state:
     mov rax, [rbx + PAGE_ALLOCATOR_INFO.free_pages]
-    cmp rax, [rsp + SMOKE_LOCAL_FREE_PAGES]
+    cmp rax, [rsp + SMOKE_LOCAL_FREE_PAGES + 8]
     jne .smoke_state_bad
     mov rax, [rbx + PAGE_ALLOCATOR_INFO.owned_pages]
-    cmp rax, [rsp + SMOKE_LOCAL_OWNED_PAGES]
+    cmp rax, [rsp + SMOKE_LOCAL_OWNED_PAGES + 8]
     jne .smoke_state_bad
     mov rax, [rbx + PAGE_ALLOCATOR_INFO.total_pages]
-    cmp rax, [rsp + SMOKE_LOCAL_TOTAL_PAGES]
+    cmp rax, [rsp + SMOKE_LOCAL_TOTAL_PAGES + 8]
     jne .smoke_state_bad
-    mov rax, [rsp + SMOKE_LOCAL_GENERATION]
+    mov rax, [rsp + SMOKE_LOCAL_GENERATION + 8]
     add rax, 2
     cmp [rbx + PAGE_ALLOCATOR_INFO.generation], rax
     jne .smoke_state_bad
     mov eax, [rbx + PAGE_ALLOCATOR_INFO.free_range_count]
-    cmp eax, [rsp + SMOKE_LOCAL_FREE_COUNT]
+    cmp eax, [rsp + SMOKE_LOCAL_FREE_COUNT + 8]
     jne .smoke_state_bad
     mov eax, [rbx + PAGE_ALLOCATOR_INFO.owner_count]
-    cmp eax, [rsp + SMOKE_LOCAL_OWNER_COUNT]
+    cmp eax, [rsp + SMOKE_LOCAL_OWNER_COUNT + 8]
     jne .smoke_state_bad
     cmp dword [rbx + PAGE_ALLOCATOR_INFO.last_error], PAGE_ALLOCATOR_ERROR_NONE
     jne .smoke_state_bad
@@ -1975,7 +1977,7 @@ page_allocator_runtime_smoke:
     mov rdx, [rbx + PAGE_ALLOCATOR_INFO.owners_pointer]
     add rdx, rax
     jc .smoke_state_bad
-    mov rax, [rsp + SMOKE_LOCAL_OUTPUT]
+    mov rax, [rsp + SMOKE_LOCAL_OUTPUT + 8]
     cmp [rdx + PAGE_OWNER_RANGE.base], rax
     jne .smoke_state_bad
     cmp qword [rdx + PAGE_OWNER_RANGE.page_count], 2
