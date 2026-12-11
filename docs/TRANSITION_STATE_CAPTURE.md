@@ -157,3 +157,26 @@ range check. Both routines remain standalone: startup and the activation READY
 path do not call them. This is a software consistency check, not a transition
 execution test or permission to load CR3. NMI/MCE behavior and a closed-world
 inventory of every segment-relative reference remain separate requirements.
+
+
+## M151 live PAT/MTRR and effective-WB continuity check
+
+Before its candidate-root range walks, M147 now obtains the retained
+`CACHE_POLICY_INFO` record from the direct-map install context and calls
+`cache_policy_verify_live_snapshot`. That routine re-reads IA32_PAT,
+IA32_MTRRCAP, IA32_MTRR_DEF_TYPE, all enabled fixed MTRRs, and every variable
+MTRR base/mask pair. It validates the snapshot against the normalized range
+records and the captured CR0 paging/cache-mode bits.
+
+The shared range walker now requires a cache-policy record and calls
+`cache_policy_range_is_wb` for each touched 4-KiB physical page after verifying
+identity translation, permissions, and the leaf PAT selector. Thus the
+captured RIP, stack probe, GDT/IDT storage, TSS, all RSP0/IST stacks, IDT handler
+pages, and nonzero FS/GS base anchors must also resolve to effective WB under
+MTRR plus PAT[0]. 2-MiB/1-GiB leaves are checked at 4-KiB subpage increments.
+
+This is a point-in-time BSP software audit. It does not lock MTRRs, coordinate
+APs, prevent later firmware/SMM changes, or prove cache-policy consistency on
+other processors. It is not invoked by startup or activation READY and does
+not execute a CR3 switch. Cache/PAT/MTRR, CR, page-table, and TLB state remain
+unchanged.
