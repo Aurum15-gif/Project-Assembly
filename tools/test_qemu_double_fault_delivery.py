@@ -14,6 +14,7 @@ from qemu_double_fault_delivery_test import (
     DOUBLE_FAULT_DELIVERY_MARKER,
     GDB_REG_RIP,
     GDB_REG_RSP,
+    DOUBLE_FAULT_BAD_RSP,
     QmpRemote,
     build_double_fault_qemu_command,
     encode_rsp_packet,
@@ -80,6 +81,8 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
                 {"return": {}, "id": "caps"},
                 {"event": "STOP"},
                 {"return": {}, "id": "stop"},
+                {"return": {}, "id": "inject-nmi"},
+                {"return": {}, "id": "continue"},
                 {"return": {"running": True, "status": "running"}, "id": "status"},
             ):
                 request = bytearray()
@@ -97,6 +100,8 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
         qmp = QmpRemote(client, timeout=2.0)
         qmp.execute("qmp_capabilities", "caps")
         qmp.execute("stop", "stop")
+        qmp.execute("inject-nmi", "inject-nmi")
+        qmp.execute("cont", "continue")
         status = qmp.execute("query-status", "status")
         self.assertTrue(status["return"]["running"])
         worker.join(timeout=2.0)
@@ -164,6 +169,7 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
         self.assertEqual(command[command.index("-gdb") + 1], "chardev:gdb0")
         self.assertEqual(command[command.index("-qmp") + 1], "unix:/tmp/pa-double-fault-qmp.sock,server=on,wait=off")
         self.assertEqual(command[command.index("-monitor") + 1], "none")
+        self.assertEqual(command[command.index("-smp") + 1], "1")
         self.assertIn("file:double-fault.serial.log", command)
 
 
