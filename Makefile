@@ -33,6 +33,7 @@ check-boot:
 	python3 tools/test_publish_plan.py
 	python3 tools/test_native_validation_report.py
 	python3 tools/test_qemu_boot.py
+	python3 tools/test_qemu_fault_delivery.py
 	python3 tools/test_run_qemu.py
 	python3 tools/test_bootloader_file_read.py
 	python3 tools/test_bootloader_ap_trampoline.py
