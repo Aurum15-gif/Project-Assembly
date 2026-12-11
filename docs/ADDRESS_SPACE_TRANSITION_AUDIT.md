@@ -307,3 +307,21 @@ The marker is intended to identify vector-8 delivery in a future isolated
 QEMU test. M156 does not itself inject a double fault; normal startup and
 activation remain unchanged. The verifier remains opt-in and no CR3 transition
 occurs.
+
+
+
+## M157 QEMU double-fault / IST1 delivery test
+
+M157 adds a dedicated `double_fault_test_trigger` routine and includes its
+supervisor RO/X extent in `address_space_build_verify_fault_path`. A separate
+QEMU boot reaches READY, then the test harness attaches through a private GDB
+Unix socket, resolves the relocated trigger address from the paused guest RIP
+and kernel.map, and installs a non-canonical RSP plus the trigger RIP. The
+trigger's PUSH causes #SS; failure to deliver #SS on the same invalid stack
+causes a real #DF. Passing requires the vector-8 marker, common fatal marker,
+and live QEMU HLT loop, thereby exercising the vector-8 gate and IST1 path.
+
+This changes registers only in the isolated QEMU test VM. No startup fault
+trigger, CR3 transition, or paging-structure mutation is added. The GDB socket
+is private to the test run. Physical-hardware delivery and recovery remain
+outside the scope.
