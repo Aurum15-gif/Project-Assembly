@@ -621,6 +621,12 @@ class InvalidationModelTests(unittest.TestCase):
 
 
 class SourceContractTests(unittest.TestCase):
+    def test_apic_bound_and_cr3_masks_use_encodable_widths(self):
+        self.assertIn("mov r11d, 0xFFFFFFFE\n    cmp r12, r11", ASM)
+        self.assertNotIn("cmp r12, 0xFFFFFFFE", ASM)
+        self.assertIn("and rax, -4096", ASM)
+        self.assertNotIn("0x000FFFFFFFFFF000", ASM)
+
     def test_owner_aware_lock_is_exported_and_uses_apic_owner_sidecar(self):
         for name in ("paging_global_lock_try_acquire", "paging_global_lock_is_owned",
                      "paging_global_lock_is_held_by", "paging_global_lock_release"):

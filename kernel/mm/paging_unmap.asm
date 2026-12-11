@@ -84,6 +84,7 @@ GLOBAL paging_space_unmap_page
 %define UNMAP_LOCAL_PATH_ENTRY  384 ; 5 qwords
 %define UNMAP_LOCAL_PATH_PRUNE  424 ; 5 qwords
 %define UNMAP_LOCAL_ALIAS_WALK  464 ; PAGING_RESULT, 32 bytes
+%define UNMAP_LOCAL_RO_ALIAS    496 ; read-only alias for current table
 %define UNMAP_LOCAL_FRAME       520 ; 8 mod 16, leaves RSP aligned before calls
 
 ; Verify one callback-supplied writable alias.
@@ -445,7 +446,7 @@ paging_space_unmap_page:
     mov rdx, 1
     shl rdx, cl
     dec rdx
-    and rdx, 0x000FFFFFFFFFF000
+    and rdx, -4096
     mov [rsp + UNMAP_LOCAL_PHYS_MASK], rdx
     mov rdx, [rax + PAGING_INFO.root_physical]
     mov [rsp + UNMAP_LOCAL_CURRENT_PA], rdx

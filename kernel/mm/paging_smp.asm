@@ -203,7 +203,8 @@ paging_global_lock_is_held_by:
     pop rax
     test rax, 0x200
     jnz .held_by_no
-    cmp r12, 0xFFFFFFFE
+    mov r11d, 0xFFFFFFFE
+    cmp r12, r11
     ja .held_by_no
     cmp qword [rel paging_global_mutation_lock], 1
     jne .held_by_no
@@ -683,7 +684,7 @@ paging_smp_init:
     jz .smp_init_state
     mov [rsp + SI_LOCAL_ROOT_PA], rax
     mov rax, cr3
-    and rax, 0x000FFFFFFFFFF000
+    and rax, -4096
     cmp rax, [rsp + SI_LOCAL_ROOT_PA]
     jne .smp_init_state
 
@@ -959,7 +960,7 @@ paging_smp_cpu_online:
     cmp eax, ebp
     jne .online_owner
     mov rax, cr3
-    and rax, 0x000FFFFFFFFFF000
+    and rax, -4096
     cmp rax, r12
     jne .online_root
     call paging_global_lock_try_acquire
@@ -1063,7 +1064,7 @@ paging_smp_cpu_set_root:
     cmp eax, ebp
     jne .setroot_owner
     mov rax, cr3
-    and rax, 0x000FFFFFFFFFF000
+    and rax, -4096
     cmp rax, r12
     jne .setroot_root
     call paging_global_lock_is_owned
@@ -1182,7 +1183,7 @@ paging_smp_cpu_offline:
     cmp [r12 + PAGING_SMP_CPU.active_root_physical], rax
     jne .offline_state
     mov rdx, cr3
-    and rdx, 0x000FFFFFFFFFF000
+    and rdx, -4096
     cmp rdx, rax
     jne .offline_state
     mov rax, [r12 + PAGING_SMP_CPU.request_generation]
@@ -1863,7 +1864,7 @@ paging_smp_handle_tlb_ipi:
     cmp rax, [rbx + PAGING_SMP_CPU.request_root_physical]
     jne .ipi_root
     mov rax, cr3
-    and rax, 0x000FFFFFFFFFF000
+    and rax, -4096
     cmp rax, [rbx + PAGING_SMP_CPU.request_root_physical]
     jne .ipi_root
 .ipi_global_root_match:

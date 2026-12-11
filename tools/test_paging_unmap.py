@@ -8,10 +8,13 @@ page tables, split the mapping ledger, and retain data-page ownership.
 from __future__ import annotations
 
 from dataclasses import dataclass, field
+from pathlib import Path
 import copy
 import unittest
 
 PAGE = 4096
+ROOT = Path(__file__).resolve().parents[1]
+UNMAP_ASM = (ROOT / "kernel/mm/paging_unmap.asm").read_text(encoding="utf-8")
 ENTRIES = 512
 WRITE = 1 << 0
 USER = 1 << 1
@@ -260,6 +263,14 @@ def mapped_space(*, levels: int = 4, pages: int = 1, flags: int = WRITE | NX,
         space.map_page(va + offset * PAGE, pa + offset * PAGE, flags)
     space.mappings = [Mapping(va, pa, pages, 7, flags)]
     return space
+
+
+class UnmapAssemblyContractTests(unittest.TestCase):
+    def test_read_only_alias_has_a_reserved_frame_slot_and_encodable_mask(self):
+        self.assertIn("%define UNMAP_LOCAL_RO_ALIAS    496", UNMAP_ASM)
+        self.assertIn("mov [rsp + UNMAP_LOCAL_RO_ALIAS], rax", UNMAP_ASM)
+        self.assertIn("and rdx, -4096", UNMAP_ASM)
+        self.assertNotIn("and rdx, 0x000FFFFFFFFFF000", UNMAP_ASM)
 
 
 class PagingUnmapTests(unittest.TestCase):
