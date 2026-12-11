@@ -54,7 +54,7 @@ class GdbRemote:
             marker = self.connection.recv(1)
             if not marker:
                 raise RuntimeError("QEMU GDB stub closed the connection")
-            if marker in (b"+", b"-", b"\\x00", b"\\r", b"\\n"):
+            if marker in (b"+", b"-", b"\x00", b"\r", b"\n"):
                 continue
 
         payload = bytearray()
@@ -97,7 +97,7 @@ class GdbRemote:
 
     def interrupt(self) -> str:
         """Interrupt a running guest and return its stop reply."""
-        self.connection.sendall(b"\\x03")
+        self.connection.sendall(b"\x03")
         reply = self._read_packet()
         if not reply.startswith(("T", "S", "W", "X")):
             raise RuntimeError(f"QEMU GDB stub did not report a stopped CPU: {reply!r}")
@@ -149,7 +149,7 @@ def parse_map_symbol(map_text: str, symbol: str) -> int:
     matches: list[int] = []
     for line in map_text.splitlines():
         fields = line.split()
-        if len(fields) >= 6 and fields[-1] == symbol:
+        if len(fields) >= 5 and fields[-1] == symbol:
             try:
                 matches.append(int(fields[0], 16))
             except ValueError:
