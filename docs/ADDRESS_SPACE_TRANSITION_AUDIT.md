@@ -283,3 +283,13 @@ standalone: it is not called by startup, the build seal, activation READY, or
 the QEMU NMI/MCE smoke tests. It does not change CR0/CR3/CR4, MSRs, paging
 structures, TLB state, descriptor registers, or interrupt state; IF must already
 be clear. It does not load CR3.
+
+
+M155 integration validation passed in GitHub Actions run 401 (run ID
+48887127067), including the generation-snapshot structural audit, native
+assembly/link, normal QEMU/OVMF boot, and separate QEMU NMI/MCE delivery checks.
+The exception-delivery harnesses accept either the completed identity-map plan
+marker or the kernel's explicit identity-map-plan-unavailable marker, because
+that inactive plan is not a prerequisite for exercising the installed exception
+handlers after READY. The normal boot gate remains stricter and still requires
+the completed identity-map plan marker.
