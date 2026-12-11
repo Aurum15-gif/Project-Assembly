@@ -9,6 +9,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "kernel" / "entry.asm").read_text(encoding="utf-8")
 DESCRIPTORS = (ROOT / "kernel" / "arch" / "x86_64" / "descriptors.asm").read_text(encoding="utf-8")
+TRANSITION_ABI = (ROOT / "include" / "transition_state.inc").read_text(encoding="utf-8")
 SERIAL = (ROOT / "kernel" / "arch" / "x86_64" / "serial.asm").read_text(encoding="utf-8")
 DIRECT_MAP = (ROOT / "kernel" / "mm" / "direct_map.asm").read_text(encoding="utf-8")
 
@@ -219,6 +220,52 @@ class KernelStartupContractTests(unittest.TestCase):
             SOURCE,
         )
         self.assertNotIn("replacement address space activated", SOURCE.lower())
+
+    def test_transition_state_capture_is_read_only_and_records_the_call_boundary(self) -> None:
+        capture = DESCRIPTORS.split("arch_capture_transition_state:", 1)[1].split(
+            "; RDI = IDT entry address", 1
+        )[0]
+        code = "\\n".join(line.split(";", 1)[0] for line in capture.splitlines()).lower()
+        for token in (
+            "pushfq",
+            "pop r8",
+            "mov r9, [rsp]",
+            "lea rdx, [rsp + 8]",
+            "sgdt [r10 + bsp_transition_state.gdtr_limit]",
+            "sidt [r10 + bsp_transition_state.idtr_limit]",
+            "str ax",
+            "bsp_transition_state.tr_selector",
+            "bsp_transition_state.cs_selector",
+            "bsp_transition_state.ss_selector",
+            "bsp_transition_state.ds_selector",
+            "bsp_transition_state.es_selector",
+            "bsp_transition_state.fs_selector",
+            "bsp_transition_state.gs_selector",
+        ):
+            self.assertIn(token, code)
+        valid_publish = code.index(
+            "mov dword [r10 + bsp_transition_state.flags], bsp_transition_state_flag_valid"
+        )
+        for field in (
+            "bsp_transition_state.rip",
+            "bsp_transition_state.rsp",
+            "bsp_transition_state.rflags",
+            "bsp_transition_state.gdtr_limit",
+            "bsp_transition_state.idtr_limit",
+            "bsp_transition_state.gs_selector",
+        ):
+            self.assertLess(code.index(field), valid_publish)
+        for pattern in (
+            r"\\bcli\\b", r"\\bsti\\b", r"\\bmov\\s+cr3\\s*,",
+            r"\\binvlpg\\b", r"\\binvpcid\\b", r"\\bwrmsr\\b",
+            r"\\blgdt\\b", r"\\blidt\\b", r"\\bltr\\b",
+        ):
+            with self.subTest(pattern=pattern):
+                self.assertIsNone(re.search(pattern, code))
+        self.assertIn("%if bsp_transition_state_size != 88", TRANSITION_ABI.lower())
+        self.assertIn("%if bsp_transition_state_gdtr_limit != 32", TRANSITION_ABI.lower())
+        self.assertIn("%if bsp_transition_state_idtr_limit != 48", TRANSITION_ABI.lower())
+        self.assertNotIn("call arch_capture_transition_state", SOURCE.lower())
 
     def test_idle_and_fatal_paths_are_interrupt_safe_halt_loops(self) -> None:
         idle = SOURCE.split("kernel_idle:", 1)[1].split("kernel_halt:", 1)[0]
