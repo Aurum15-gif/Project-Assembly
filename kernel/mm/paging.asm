@@ -1163,16 +1163,23 @@ paging_plan_map_4k:
 SECTION .bss nobits alloc noexec write align=8
 alignb 8
 GLOBAL paging_uefi_resolver_diag_stage
-paging_uefi_resolver_diag_stage: resd 1
+paging_uefi_resolver_diag_stage:
+    resd 1
 GLOBAL paging_uefi_resolver_diag_descriptor_type
-paging_uefi_resolver_diag_descriptor_type: resd 1
+paging_uefi_resolver_diag_descriptor_type:
+    resd 1
 GLOBAL paging_uefi_resolver_diag_cover_found
-paging_uefi_resolver_diag_cover_found: resd 1
+paging_uefi_resolver_diag_cover_found:
+    resd 1
 GLOBAL paging_uefi_resolver_diag_cover_type
-paging_uefi_resolver_diag_cover_type: resd 1
+paging_uefi_resolver_diag_cover_type:
+    resd 1
 GLOBAL paging_uefi_resolver_diag_page
-paging_uefi_resolver_diag_page: resq 1
+paging_uefi_resolver_diag_page:
+    resq 1
 GLOBAL paging_uefi_resolver_diag_descriptor_attributes
-paging_uefi_resolver_diag_descriptor_attributes: resq 1
+paging_uefi_resolver_diag_descriptor_attributes:
+    resq 1
 GLOBAL paging_uefi_resolver_diag_cover_attributes
-paging_uefi_resolver_diag_cover_attributes: resq 1
+paging_uefi_resolver_diag_cover_attributes:
+    resq 1
