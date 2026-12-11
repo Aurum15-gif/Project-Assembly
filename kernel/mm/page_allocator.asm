@@ -37,6 +37,7 @@ EXTERN paging_smp_reclamation_allowed
 
 GLOBAL page_allocator_init
 GLOBAL page_allocator_claim
+GLOBAL page_allocator_allocate
 
 SECTION .text
 
@@ -665,6 +666,272 @@ page_allocator_claim:
     xor eax, eax
 .claim_return:
     add rsp, 88
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+; page_allocator_allocate(
+;   RDI = initialized PAGE_ALLOCATOR_INFO,
+;   RSI = nonzero contiguous page count,
+;   RDX = nonzero power-of-two alignment in pages,
+;   ECX = nonzero owner ID,
+;   R8  = caller-owned aligned uint64_t output physical base)
+; EAX = 1 on success, 0 on failure.
+;
+; Uses bounded first-fit over canonical sorted free extents. The shared paging
+; mutation lock remains owned from free-list scan through page_allocator_claim,
+; so no allocator mutation can take the chosen interval before commit. The
+; output slot is written only after claim succeeds. Physical page contents are
+; untouched.
+%define ALLOC_LOCAL_PREV_END       0
+%define ALLOC_LOCAL_FREE_SUM       8
+%define ALLOC_LOCAL_CANDIDATE     16
+%define ALLOC_LOCAL_EXTENT_END    24
+%define ALLOC_LOCAL_INDEX         32
+%define ALLOC_LOCAL_FOUND         36
+
+page_allocator_allocate:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 56                    ; aligned before helper/claim calls
+    cld
+
+    mov rbx, rdi                    ; allocator info
+    mov r12, rsi                    ; requested pages
+    mov r13, rdx                    ; alignment in pages
+    mov r14d, ecx                   ; owner ID
+    mov r15, r8                     ; caller-owned output slot
+
+    test rbx, rbx
+    jz .alloc_fail_no_info
+    test rbx, 7
+    jnz .alloc_fail_no_info
+    mov rax, rbx
+    add rax, PAGE_ALLOCATOR_INFO_size
+    jc .alloc_fail_no_info
+    cmp dword [rbx + PAGE_ALLOCATOR_INFO.flags], PAGE_ALLOCATOR_FLAG_VALID
+    jne .alloc_fail_input
+
+    ; Allocator metadata is read only while the caller owns the global lock,
+    ; has IF clear, and the SMP reclamation barrier permits mutations.
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .alloc_fail_lock
+    call paging_global_lock_is_owned
+    test eax, eax
+    jz .alloc_fail_lock
+    call paging_smp_reclamation_allowed
+    test eax, eax
+    jz .alloc_fail_smp
+
+    test r12, r12
+    jz .alloc_fail_input
+    mov rax, r12
+    shr rax, 52
+    test rax, rax
+    jnz .alloc_fail_overflow
+
+    test r13, r13
+    jz .alloc_fail_input
+    mov rax, r13
+    shr rax, 52
+    test rax, rax
+    jnz .alloc_fail_overflow
+    mov rax, r13
+    dec rax
+    test r13, rax
+    jnz .alloc_fail_input
+    test r14d, r14d
+    jz .alloc_fail_input
+    test r15, r15
+    jz .alloc_fail_input
+    test r15, 7
+    jnz .alloc_fail_input
+    mov rax, r15
+    add rax, 8
+    jc .alloc_fail_overflow
+
+    cmp qword [rbx + PAGE_ALLOCATOR_INFO.generation], 0
+    je .alloc_fail_ledger
+    cmp qword [rbx + PAGE_ALLOCATOR_INFO.generation], -1
+    je .alloc_fail_overflow
+
+    ; Validate array pointers/counts and their complete extents before scanning.
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.free_range_count]
+    cmp eax, [rbx + PAGE_ALLOCATOR_INFO.free_range_capacity]
+    ja .alloc_fail_ledger
+    cmp eax, PAGE_ALLOCATOR_MAX_FREE_RANGES
+    ja .alloc_fail_ledger
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.free_range_capacity]
+    test eax, eax
+    jz .alloc_fail_ledger
+    cmp eax, PAGE_ALLOCATOR_MAX_FREE_RANGES
+    ja .alloc_fail_ledger
+    mov rbp, [rbx + PAGE_ALLOCATOR_INFO.free_ranges_pointer]
+    test rbp, rbp
+    jz .alloc_fail_ledger
+    test rbp, 7
+    jnz .alloc_fail_ledger
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.free_range_capacity]
+    shl rax, 4
+    add rax, rbp
+    jc .alloc_fail_overflow
+
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.owner_count]
+    cmp eax, [rbx + PAGE_ALLOCATOR_INFO.owner_capacity]
+    ja .alloc_fail_ledger
+    cmp eax, PAGE_ALLOCATOR_MAX_OWNERS
+    ja .alloc_fail_ledger
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.owner_capacity]
+    test eax, eax
+    jz .alloc_fail_ledger
+    cmp eax, PAGE_ALLOCATOR_MAX_OWNERS
+    ja .alloc_fail_ledger
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.owners_pointer]
+    test rax, rax
+    jz .alloc_fail_ledger
+    test rax, 7
+    jnz .alloc_fail_ledger
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.owner_capacity]
+    imul rax, PAGE_OWNER_RANGE_size
+    add rax, [rbx + PAGE_ALLOCATOR_INFO.owners_pointer]
+    jc .alloc_fail_overflow
+
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.free_pages]
+    add rax, [rbx + PAGE_ALLOCATOR_INFO.owned_pages]
+    jc .alloc_fail_counter
+    cmp rax, [rbx + PAGE_ALLOCATOR_INFO.total_pages]
+    jne .alloc_fail_counter
+    cmp r12, [rbx + PAGE_ALLOCATOR_INFO.free_pages]
+    ja .alloc_fail_not_free
+
+    mov qword [rsp + ALLOC_LOCAL_PREV_END], 0
+    mov qword [rsp + ALLOC_LOCAL_FREE_SUM], 0
+    mov qword [rsp + ALLOC_LOCAL_CANDIDATE], 0
+    mov dword [rsp + ALLOC_LOCAL_FOUND], 0
+    mov dword [rsp + ALLOC_LOCAL_INDEX], 0
+
+.alloc_scan_free:
+    mov eax, [rsp + ALLOC_LOCAL_INDEX]
+    cmp eax, [rbx + PAGE_ALLOCATOR_INFO.free_range_count]
+    jae .alloc_scan_done
+    mov rdi, rax
+    shl rdi, 4
+    add rdi, rbp
+    mov r8, [rdi + PAGE_FREE_RANGE.base]
+    mov r9, [rdi + PAGE_FREE_RANGE.page_count]
+    test r9, r9
+    jz .alloc_fail_ledger
+    test r8, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .alloc_fail_ledger
+    mov rax, r9
+    shr rax, 52
+    test rax, rax
+    jnz .alloc_fail_ledger
+    mov rax, r9
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rax, r8
+    jc .alloc_fail_ledger
+    mov [rsp + ALLOC_LOCAL_EXTENT_END], rax
+
+    cmp dword [rsp + ALLOC_LOCAL_INDEX], 0
+    je .alloc_extent_ordered
+    cmp r8, [rsp + ALLOC_LOCAL_PREV_END]
+    jbe .alloc_fail_ledger        ; overlap or uncoalesced adjacency
+.alloc_extent_ordered:
+    mov rax, [rsp + ALLOC_LOCAL_EXTENT_END]
+    mov [rsp + ALLOC_LOCAL_PREV_END], rax
+    add [rsp + ALLOC_LOCAL_FREE_SUM], r9
+    jc .alloc_fail_overflow
+
+    cmp dword [rsp + ALLOC_LOCAL_FOUND], 0
+    jne .alloc_scan_next
+    ; Align the extent's first page upward using page-number arithmetic.
+    mov rax, r8
+    shr rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    mov rdx, r13
+    dec rdx
+    add rax, rdx
+    jc .alloc_fail_overflow
+    mov rdx, r13
+    neg rdx
+    and rax, rdx
+    mov rcx, rax
+    shr rcx, 52
+    test rcx, rcx
+    jnz .alloc_fail_overflow
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    mov rdx, r12
+    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rdx, rax
+    jc .alloc_fail_overflow
+    cmp rdx, [rsp + ALLOC_LOCAL_EXTENT_END]
+    ja .alloc_scan_next
+    mov [rsp + ALLOC_LOCAL_CANDIDATE], rax
+    mov dword [rsp + ALLOC_LOCAL_FOUND], 1
+
+.alloc_scan_next:
+    inc dword [rsp + ALLOC_LOCAL_INDEX]
+    jmp .alloc_scan_free
+
+.alloc_scan_done:
+    mov rax, [rsp + ALLOC_LOCAL_FREE_SUM]
+    cmp rax, [rbx + PAGE_ALLOCATOR_INFO.free_pages]
+    jne .alloc_fail_counter
+    cmp dword [rsp + ALLOC_LOCAL_FOUND], 0
+    je .alloc_fail_not_free
+
+    ; The lock has remained held since discovery. Reuse the fully transactional
+    ; claim path to revalidate both ledgers and commit owner/free-range changes.
+    mov rdi, rbx
+    mov rsi, [rsp + ALLOC_LOCAL_CANDIDATE]
+    mov rdx, r12
+    mov ecx, r14d
+    call page_allocator_claim
+    test eax, eax
+    jz .alloc_return
+    mov rax, [rsp + ALLOC_LOCAL_CANDIDATE]
+    mov [r15], rax
+    mov eax, 1
+    jmp .alloc_return
+
+.alloc_fail_overflow:
+    mov r8d, PAGE_ALLOCATOR_ERROR_OVERFLOW
+    jmp .alloc_fail_set
+.alloc_fail_counter:
+    mov r8d, PAGE_ALLOCATOR_ERROR_COUNTER
+    jmp .alloc_fail_set
+.alloc_fail_ledger:
+    mov r8d, PAGE_ALLOCATOR_ERROR_LEDGER
+    jmp .alloc_fail_set
+.alloc_fail_not_free:
+    mov r8d, PAGE_ALLOCATOR_ERROR_NOT_FREE
+    jmp .alloc_fail_set
+.alloc_fail_input:
+    mov r8d, PAGE_ALLOCATOR_ERROR_INPUT
+    jmp .alloc_fail_set
+.alloc_fail_lock:
+    mov r8d, PAGE_ALLOCATOR_ERROR_LOCK_REQUIRED
+    jmp .alloc_fail_set
+.alloc_fail_smp:
+    mov r8d, PAGE_ALLOCATOR_ERROR_SMP_BARRIER
+.alloc_fail_set:
+    mov [rbx + PAGE_ALLOCATOR_INFO.last_error], r8d
+    xor eax, eax
+    jmp .alloc_return
+.alloc_fail_no_info:
+    xor eax, eax
+.alloc_return:
+    add rsp, 56
     pop r15
     pop r14
     pop r13
