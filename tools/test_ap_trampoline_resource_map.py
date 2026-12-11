@@ -203,6 +203,81 @@ def map_extent_pages(page_count, commit_page, unmap_page, progress):
     return "mapped"
 
 
+@dataclass
+class OwnedExtentProgress:
+    mapped_pages: list[int] | None = None
+    ledgered_pages: list[int] | None = None
+    pending_ledger_page: int | None = None
+    error: str = ""
+
+    def __post_init__(self):
+        if self.mapped_pages is None:
+            self.mapped_pages = []
+        if self.ledgered_pages is None:
+            self.ledgered_pages = []
+
+
+def map_owned_extent_pages(page_count, commit_page, ledger_page, unmap_page, progress):
+    """Map empty AP-owned VA slots and ledger each page before advancing.
+
+    Per-page ledger rows are intentional: the existing unmap API requires a
+    ledger entry, so it cannot safely roll back a whole unledgered extent.
+    Exact-existing mappings are rejected rather than adopted as transaction
+    owned, because the ledger unmap path has no borrowed-mapping ownership bit.
+    """
+    if progress.mapped_pages or progress.ledgered_pages or progress.pending_ledger_page is not None:
+        return "bad-state"
+    for index in range(page_count):
+        result = commit_page(index)
+        if result is MapResult.EXACT_UNCHANGED:
+            progress.error = "preexisting-mapping"
+            for owned in reversed(progress.ledgered_pages):
+                if not unmap_page(owned):
+                    progress.error = "rollback-page"
+                    return "rollback-required"
+                progress.mapped_pages.remove(owned)
+                progress.ledgered_pages.remove(owned)
+            return "preexisting-mapping"
+        if result is MapResult.COMMITTED_UNLEDGERED:
+            progress.mapped_pages.append(index)
+            progress.pending_ledger_page = index
+            progress.error = "postcommit-ledger"
+            return "committed-unledgered"
+        if result is MapResult.FAILED:
+            progress.error = "page-commit"
+            for owned in reversed(progress.ledgered_pages):
+                if not unmap_page(owned):
+                    progress.error = "rollback-page"
+                    return "rollback-required"
+                progress.mapped_pages.remove(owned)
+                progress.ledgered_pages.remove(owned)
+            return "map-failed"
+        progress.mapped_pages.append(index)
+        if not ledger_page(index):
+            progress.pending_ledger_page = index
+            progress.error = "ledger-page"
+            return "committed-unledgered"
+        progress.ledgered_pages.append(index)
+    progress.error = ""
+    return "ledgered"
+
+
+def recover_owned_extent_ledger(progress, ledger_page):
+    """Retry only the single mapped page whose ledger insertion did not finish."""
+    if progress.pending_ledger_page is None:
+        return "bad-state"
+    page = progress.pending_ledger_page
+    if page not in progress.mapped_pages or page in progress.ledgered_pages:
+        return "inconsistent-record"
+    if not ledger_page(page):
+        progress.error = "ledger-page"
+        return "committed-unledgered"
+    progress.ledgered_pages.append(page)
+    progress.pending_ledger_page = None
+    progress.error = ""
+    return "ledger-recovered"
+
+
 class MappingTransactionTests(unittest.TestCase):
     def run_case(self, stack=MapResult.COMMITTED, local=MapResult.COMMITTED,
                  unmap=True, ledgers=(True, True)):
@@ -271,6 +346,72 @@ class MappingTransactionTests(unittest.TestCase):
         self.assertEqual(progress.transaction_pages, [])
         self.assertEqual(progress.existing_pages, [0, 1])
         self.assertEqual(removed, [])
+
+    def test_owned_extent_ledgers_each_page_before_next_commit(self):
+        progress = OwnedExtentProgress()
+        calls = []
+        out = map_owned_extent_pages(3,
+            lambda i: calls.append(("map", i)) or MapResult.COMMITTED,
+            lambda i: calls.append(("ledger", i)) or True,
+            lambda i: calls.append(("unmap", i)) or True, progress)
+        self.assertEqual(out, "ledgered")
+        self.assertEqual(progress.mapped_pages, [0, 1, 2])
+        self.assertEqual(progress.ledgered_pages, [0, 1, 2])
+        self.assertEqual(calls, [("map", 0), ("ledger", 0), ("map", 1), ("ledger", 1), ("map", 2), ("ledger", 2)])
+
+    def test_owned_extent_rejects_preexisting_mapping(self):
+        progress = OwnedExtentProgress()
+        removed = []
+        results = [MapResult.COMMITTED, MapResult.EXACT_UNCHANGED]
+        out = map_owned_extent_pages(2, lambda i: results[i], lambda _: True,
+                                     lambda i: removed.append(i) or True, progress)
+        self.assertEqual(out, "preexisting-mapping")
+        self.assertEqual(removed, [0])
+        self.assertEqual(progress.mapped_pages, [])
+        self.assertEqual(progress.ledgered_pages, [])
+
+    def test_owned_extent_ledger_failure_stops_with_one_pending_page(self):
+        progress = OwnedExtentProgress()
+        out = map_owned_extent_pages(3, lambda _: MapResult.COMMITTED,
+                                     lambda i: i == 0, lambda _: True, progress)
+        self.assertEqual(out, "committed-unledgered")
+        self.assertEqual(progress.mapped_pages, [0, 1])
+        self.assertEqual(progress.ledgered_pages, [0])
+        self.assertEqual(progress.pending_ledger_page, 1)
+
+    def test_owned_extent_ledger_recovery_retries_only_pending_page(self):
+        progress = OwnedExtentProgress(mapped_pages=[0, 1], ledgered_pages=[0], pending_ledger_page=1)
+        calls = []
+        out = recover_owned_extent_ledger(progress, lambda i: calls.append(i) or True)
+        self.assertEqual(out, "ledger-recovered")
+        self.assertEqual(calls, [1])
+        self.assertEqual(progress.ledgered_pages, [0, 1])
+        self.assertIsNone(progress.pending_ledger_page)
+
+    def test_owned_extent_rollback_failure_preserves_remaining_ledgered_pages(self):
+        progress = OwnedExtentProgress()
+        results = [MapResult.COMMITTED, MapResult.COMMITTED, MapResult.FAILED]
+        removed = []
+        def unmap(index):
+            removed.append(index)
+            return index == 1
+        out = map_owned_extent_pages(3, lambda i: results[i], lambda _: True,
+                                     unmap, progress)
+        self.assertEqual(out, "rollback-required")
+        self.assertEqual(removed, [1, 0])
+        self.assertEqual(progress.mapped_pages, [0])
+        self.assertEqual(progress.ledgered_pages, [0])
+
+    def test_owned_extent_commit_failure_rolls_back_ledgered_pages(self):
+        progress = OwnedExtentProgress()
+        results = [MapResult.COMMITTED, MapResult.FAILED]
+        removed = []
+        out = map_owned_extent_pages(2, lambda i: results[i], lambda _: True,
+                                     lambda i: removed.append(i) or True, progress)
+        self.assertEqual(out, "map-failed")
+        self.assertEqual(removed, [0])
+        self.assertEqual(progress.mapped_pages, [])
+        self.assertEqual(progress.ledgered_pages, [])
 
     def test_happy_path(self):
         r, out, calls = self.run_case()

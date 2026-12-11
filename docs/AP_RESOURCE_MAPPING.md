@@ -48,20 +48,35 @@ ownership retained. `ROLLBACK_REQUIRED` remains a separate state for failed
 removal of a transaction-owned mapping; blindly rerunning publication is
 forbidden.
 
-The existing `paging_space_register_verified` API accepts a contiguous range
-(`PAGING_SPACE_MAP_REQUEST.page_count`) and inserts one ledger record only
-after it has walked and verified every 4-KiB translation in that range. Thus
-stack registration and CPU-local registration are two independent atomic
-ledger operations, not one operation per page. Partial ledger publication can
-occur between those two extents: the stack record may be present while the
-CPU-local record is absent. Recovery must inspect the recorded extent count
-and retry only the missing range registration. The API does not provide one
-atomic operation spanning both extents. This milestone does not yet provide a
-resource teardown API, stack guard pages, or startup wiring.
+The existing `paging_space_register_verified` API can register a contiguous range
+in one record, but `paging_space_unmap_page` requires that ledger record before
+it can remove a PTE. The current APIs therefore cannot safely roll back a
+partially mapped, not-yet-ledgered extent. The adapter design must register
+one page immediately after each successful page commit, before advancing to
+the next page. This makes each completed page independently removable if a
+later page fails. A ledger insertion failure stops the operation with exactly
+one committed-but-unledgered page recorded for ledger-only recovery.
 
+For AP-owned resource extents, the adapter must require every destination VA
+slot to be absent before commit. Although the generic reference model tracks
+`EXACT_UNCHANGED` mappings without claiming ownership, the existing ledger and
+unmap ABI has no borrowed-mapping flag: adopting a pre-existing translation
+would let later teardown remove a mapping the AP transaction did not create.
+Therefore an exact-existing destination is a conflict for this specific
+adapter, and any earlier pages created by the transaction must be rolled back
+through their already-published per-page ledger entries. This per-page ledger
+layout consumes one ledger slot per resource page; the fixed 256-record ledger
+capacity must be checked against the maximum planned AP count before enabling
+this design. An alternative future improvement is an atomic range-map/range-
+rollback API that can roll back safely before ledger publication.
+
+Recovery retries only the pending page's ledger registration; it never
+replays a page commit or unmaps a committed-but-unledgered page. The API does
+not provide one atomic operation spanning both resource extents. Initialization
+remains blocked until every page of both extents is verified and ledgered.
 ## Validation boundary
 
-`tools/test_ap_trampoline_resource_map.py` is a 41-test Python reference-state-machine
+`tools/test_ap_trampoline_resource_map.py` is a 46-test Python reference-state-machine
 suite. It verifies ordering, rollback ownership, uncertain post-commit mapping
 recovery, committed-but-unledgered ledger outcomes, ledger-only recovery, and
 the verified writable-WB initialization gate. It does not execute NASM or prove

@@ -291,15 +291,21 @@ A plain failure means no PTE or ledger state changed. If the second mapping
 fails after the first was newly committed, only that newly committed first
 mapping may be rolled back. A failed rollback must retain the mapping state and
 an explicit rollback diagnostic. If either ledger registration fails after
-both mappings exist, neither mapping may be rolled back. The existing
-`paging_space_register_verified` API accepts a contiguous range and inserts
-one ledger record only after verifying every 4-KiB translation in that range.
-The stack and CPU-local extents are therefore two independent ledger
-transactions; partial publication can leave the stack record present while
-the CPU-local record is absent. Recovery retries only the missing range
-registration, preserving already-registered extents and never replaying the
-mapping commit. The API does not provide one atomic operation spanning both
-extents.
+both mappings exist, neither mapping may be rolled back. The existing `paging_space_register_verified` API can register a contiguous
+range in one record, but `paging_space_unmap_page` requires a ledger record
+before removing a PTE. The current APIs therefore cannot safely roll back a
+partially mapped, unledgered extent. The adapter design must register each page
+immediately after its successful commit, before advancing to the next page.
+This permits rollback of earlier pages through their ledger entries. A ledger
+failure stops with one committed-but-unledgered page for ledger-only recovery.
+
+For AP-owned extents, every destination VA must be absent before mapping. The
+generic `EXACT_UNCHANGED` case cannot be adopted: the current ledger/unmap ABI
+has no borrowed-mapping ownership flag, so teardown could otherwise remove a
+pre-existing mapping. This per-page ledger design consumes one slot per
+resource page and must be checked against the fixed 256-entry ledger capacity
+and the intended maximum AP count. An atomic range-map/range-rollback API is a
+future alternative.
 
 Initialization is a later phase and is permitted only after both extents are
 ledgered. It must resolve both complete physical extents through verified
@@ -338,7 +344,7 @@ source-contract tests for the concrete page/root, complete resource-extent, and
 AP-local cache gates. The SMP suite additionally tests the cross-CPU lock-owner
 query. `tools/test_ap_trampoline_resources.py` contains 20 resource-allocation,
 rollback, owner-binding, and source-contract tests. `tools/test_ap_trampoline_resource_map.py`
-contains 35 reference-model tests for the AP mapping transaction contract; it
+contains 46 reference-model tests for the AP mapping transaction contract; it
 does not execute a NASM mapping implementation, because that module is not yet present. `tools/test_ap_trampoline.py`
 also covers preparation and mailbox behavior. These host tests do not execute the NASM implementation.
 `tools/test_artifact_verifier.py` validates synthetic trampoline header/mailbox
@@ -355,4 +361,4 @@ modified.
 
 ### Milestone 81 pagewise adapter refinement
 
-The concrete adapter must call `paging_plan_map_4k` and `paging_commit_map_full` for each 4-KiB page, in virtual-address order, because the commit backend consumes one immutable `PAGING_EDIT_PLAN` per leaf. It must persist which leaves were newly committed versus independently verified exact-existing mappings. Rollback may remove only leaves newly committed by the same transaction; exact-existing leaves are never transaction-owned. A commit whose post-store proof is uncertain stops the extent immediately and requires a fresh target-root walk before continuing. Once all leaves of an extent are verified, `paging_space_register_verified` records that complete contiguous range in one ledger operation. This is a reference-contract refinement only; the NASM adapter is not yet implemented.
+The concrete adapter must call `paging_plan_map_4k` and `paging_commit_map_full` for each 4-KiB page, in virtual-address order, because the commit backend consumes one immutable `PAGING_EDIT_PLAN` per leaf. It must persist which leaves were newly committed versus independently verified exact-existing mappings. Rollback may remove only leaves newly committed by the same transaction; exact-existing leaves are never transaction-owned. A commit whose post-store proof is uncertain stops the extent immediately and requires a fresh target-root walk before continuing. The current unmap API requires a ledger entry, so the adapter must register each newly committed page before advancing. AP-owned destination VAs must be empty; exact-existing mappings cannot be adopted because the ledger has no borrowed-mapping ownership bit. Per-page records consume the fixed ledger capacity. This is a reference-contract refinement only; the NASM adapter is not yet implemented.
