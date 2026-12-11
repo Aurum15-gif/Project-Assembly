@@ -32,6 +32,8 @@ EXTERN fault_diagnostics_start
 EXTERN fault_diagnostics_end
 EXTERN exception_halt_message
 EXTERN exception_halt_message_end
+EXTERN nmi_exception_message
+EXTERN nmi_exception_message_end
 EXTERN arch_serial_write
 EXTERN arch_serial_write_end
 EXTERN serial_ready
@@ -1471,6 +1473,7 @@ address_space_build_verify_fault_path:
     ; The fatal string is supervisor R/NX; diagnostic slots and serial-ready
     ; state are supervisor W/NX. All are kernel-owned linker-section storage.
     VERIFY_FAULT_PATH_RANGE exception_halt_message, exception_halt_message_end, ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_NX
+    VERIFY_FAULT_PATH_RANGE nmi_exception_message, nmi_exception_message_end, ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_NX
     VERIFY_FAULT_PATH_RANGE fault_diagnostics_start, fault_diagnostics_end, ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX
     VERIFY_FAULT_PATH_RANGE serial_ready, serial_ready_end, ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX
 %undef VERIFY_FAULT_PATH_RANGE
