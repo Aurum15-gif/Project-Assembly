@@ -354,8 +354,8 @@ address_space_build_verify_transition_state:
     jz .transition_bad_record
     mov [rsp], rax              ; enclosing caller's saved return-address slot
 
-    ; The current descriptor image is a six-entry GDT with a 16-byte TSS
-    ; descriptor in the final two slots and a complete 256-gate IDT.
+    ; The current descriptor image is a five-slot GDT: null, code, data, and
+    ; a 16-byte TSS descriptor occupying the final two 8-byte slots.
     cmp word [r12 + BSP_TRANSITION_STATE.gdtr_limit], 39
     jb .transition_bad_record
     cmp word [r12 + BSP_TRANSITION_STATE.idtr_limit], 4095
