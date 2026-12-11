@@ -143,3 +143,60 @@ assert "PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE" in ASM
 assert "ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY" in ASM
 assert ASM.index("call paging_root_set_register_inactive") < ASM.index("ADDRESS_SPACE_BUILD_FLAG_SEALED", ASM.index("address_space_build_seal:"))
 print("root inventory lifecycle integration: 7 structural checks passed")
+
+
+# Milestone 143: readiness is committed only after the final rewalk, locked
+# paging-space seal, and post-seal allocator stability check.
+prepare_start = ASM.index("address_space_build_prepare_activation:")
+prepare_end = ASM.index(".activation_no_record:", prepare_start)
+prepare = ASM[prepare_start:prepare_end]
+ordered_steps = (
+    "call address_space_build_verify_boot_mappings",
+    "call paging_space_seal_for_activation",
+    "cmp eax, 0",
+    "cmp eax, [rsp]",
+    "ADDRESS_SPACE_ACTIVATION_REPORT_LEDGER_SEALED | ADDRESS_SPACE_ACTIVATION_REPORT_READY",
+)
+positions = [prepare.index(step) for step in ordered_steps]
+assert positions == sorted(positions), "activation readiness commit order changed"
+assert prepare.index("call paging_space_seal_for_activation") < prepare.index(
+    "mov rax, [r15 + PAGE_ALLOCATOR_INFO.generation]"
+)
+assert prepare.index("mov rax, [r15 + PAGE_ALLOCATOR_INFO.generation]") < prepare.index(
+    "ADDRESS_SPACE_ACTIVATION_REPORT_LEDGER_SEALED | ADDRESS_SPACE_ACTIVATION_REPORT_READY"
+)
+assert "mov cr3" not in prepare.lower()
+assert "invlpg" not in prepare.lower()
+assert "invpcid" not in prepare.lower()
+
+# Any reported failure clears READY before publishing the error code.
+failure_record = ASM[ASM.index(".activation_record:", prepare_start):prepare_end]
+assert "and dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.flags], ~ADDRESS_SPACE_ACTIVATION_REPORT_READY" in failure_record
+for label in (
+    ".activation_bad_context:",
+    ".activation_incomplete:",
+    ".activation_allocator:",
+    ".activation_active_root:",
+    ".activation_tlb_policy:",
+    ".activation_verify:",
+    ".activation_seal_error:",
+    ".activation_stale:",
+):
+    block = ASM[ASM.index(label, prepare_start):]
+    assert "jmp .activation_record" in block[:180], label
+
+# Idempotent READY is revalidated against both live generations and the
+# current inactive-root relationship before returning success.
+idempotent = ASM[ASM.index(".activation_idempotent:", prepare_start):prepare_end]
+for token in (
+    "call paging_space_validate_pair",
+    "PAGE_ALLOCATOR_INFO.generation",
+    "PAGING_SPACE_INFO.generation",
+    "PAGING_SPACE_INFO.activation_generation",
+    "PAGING_SPACE_INFO.root_physical",
+    "PAGING_SPACE_CONTEXT.active_paging_info",
+    "ADDRESS_SPACE_ACTIVATION_CR3_FLUSH_PCID0",
+):
+    assert token in idempotent, token
+assert "mov cr3" not in idempotent.lower()
+print("activation readiness commit ordering and idempotence: 12 checks passed")
