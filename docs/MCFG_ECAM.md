@@ -64,3 +64,18 @@ CPU physical-address width, provide a safe MMIO access backend, and coordinate
 resource ownership before this calculation can be used for hardware access.
 The Python tests are a reference model and static source contract; they do not
 execute the NASM routine.
+
+
+## CPU physical-address-width validation — Milestone 62
+
+`pcie_ecam_validate_physical_address` accepts a read-only `CPU_INFO` pointer
+and a candidate 64-bit physical address. It requires that the CPU snapshot
+reports extended CPUID leaf `0x80000008`, then accepts only the supported
+36–52-bit `MAXPHYADDR` range. A candidate is valid only when it is less than
+`2^MAXPHYADDR`; the limit is exclusive. The helper does not re-run CPUID and
+does not infer physical width from paging mode.
+
+This check is separate from `pcie_ecam_calculate_address`. Any future ECAM
+backend must validate each calculated address before mapping or access, then
+independently establish a suitable UC mapping and resource ownership. This
+milestone does not map or access ECAM, modify PCI state, or activate paging.

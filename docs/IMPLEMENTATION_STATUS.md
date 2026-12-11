@@ -1,31 +1,50 @@
 # Implementation Status
 
-## Current milestone — PCIe ECAM address calculation (Milestone 61)
+## Current milestone — PCIe ECAM physical-address-width validation (Milestone 62)
 
 **Source implementation:** complete
 **Reference-model/source-contract tests:** 13 passed
-**Native NASM assembly/link:** blocked because NASM is unavailable in this environment
+**Host validation groups:** all five passed separately; aggregate `make check` exceeded the execution window during the firmware group on its second ECAM test
+**Native NASM assembly/link:** blocked because NASM is unavailable
 **QEMU/OVMF boot:** not performed because QEMU and OVMF are unavailable
 **Hardware ECAM access:** intentionally disabled
 
 ### Implemented
 
-1. Added `pcie_ecam_calculate_address`, which finds an MCFG allocation matching
-   a segment and bus and calculates a physical ECAM configuration address.
-2. Validates inventory flags/count, BDF bounds, dword-aligned register offsets
-   within the 4 KiB function configuration space, allocation base alignment,
-   bus ordering, reserved fields, and non-wrapping end/address arithmetic.
-3. Linked the module into both the flat kernel and relocation-preserving ELF
-   outputs.
-4. Added a Python reference model and source-contract regression tests.
+1. Added `pcie_ecam_validate_physical_address`, which validates a candidate
+   64-bit physical address against the `MAXPHYADDR` value recorded by
+   `cpu_detect` in `CPU_INFO`.
+2. Rejects a null CPU snapshot, a snapshot that does not report extended CPUID
+   leaf `0x80000008`, and physical-address widths outside the supported 36–52
+   bit range.
+3. Uses the half-open physical-address range `[0, 2^MAXPHYADDR)` and rejects
+   the first address at or above that limit.
+4. Links the validator into both the flat kernel and relocation-preserving ELF
+   outputs without changing startup or activating the validator.
+5. Adds 13 independent reference-model and source-contract tests for boundary,
+   missing-leaf, invalid-width, and non-MMIO behavior; the complete five-group
+   host validation sequence passed when each group was run separately.
 
 ### Runtime and safety boundary
 
-The helper is arithmetic-only and is not called by startup. It does not map,
-dereference, or write ECAM MMIO. A future backend must validate physical address
-width and install an appropriate uncached mapping before performing any
-configuration-space access. No USB or SSD was accessed; paging activation
-remains disconnected from startup.
+The validator is numeric range checking only. It does not map, dereference, or
+write ECAM MMIO, alter paging, or access PCI configuration. A future ECAM
+backend must call it on every calculated address and separately prove an
+appropriate UC mapping and resource ownership before access. No USB or SSD is
+accessed; paging activation remains disconnected from startup.
+
+---
+
+## Previous milestone — PCIe ECAM address calculation (Milestone 61)
+
+Added `pcie_ecam_calculate_address`, which finds an MCFG allocation matching a
+segment and bus and calculates a physical ECAM configuration address. It
+validates inventory flags/count, BDF bounds, dword-aligned register offsets
+within the 4 KiB function configuration space, allocation base alignment, bus
+ordering, reserved fields, and non-wrapping end/address arithmetic. The helper
+is arithmetic-only and is not called by startup. Thirteen reference-model and
+source-contract tests passed at release. Native NASM assembly/link and
+QEMU/OVMF boot remain unperformed; hardware ECAM access remains disabled.
 
 ---
 

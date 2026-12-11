@@ -2,13 +2,13 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — PCIe ECAM allocation inventory (Milestone 60)
+## Current milestone — PCIe ECAM physical-address-width validation (Milestone 62)
 
-- Added a bounded ACPI MCFG parser that inventories PCIe ECAM allocation windows for later PCIe configuration-space support.
-- Validates MCFG signature, size, checksum, reserved fields, 1 MiB base alignment, bus-range ordering, end-address overflow, and physical/same-segment overlap.
-- Retains up to 32 windows and explicitly reports malformed, rejected, or truncated records.
-- The parser is metadata-only: it does not map or dereference ECAM windows, touch PCI configuration registers, enable devices, or program BARs.
-- NASM, QEMU, and OVMF remain unavailable in this execution environment; native assembly and VM boot remain unverified.
+- Added a standalone validator that checks a candidate ECAM physical address against the CPU's CPUID-reported `MAXPHYADDR`.
+- Requires CPUID extended leaf `0x80000008` and a supported 36–52-bit physical-address width; rejects addresses at or above `2^MAXPHYADDR`.
+- Keeps the validation separate from address calculation so a future ECAM backend must explicitly validate each candidate before use.
+- The module is linked but not called by startup. ECAM mapping, MMIO access, PCI configuration changes, paging activation, and device initialization remain disabled.
+- Thirteen host reference/source-contract tests for address-width boundaries pass; all five bounded host-validation groups pass when run separately. Native assembly/link and real QEMU/OVMF boot remain separate required validation gates.
 
 ## Kernel and platform foundation
 

@@ -65,3 +65,14 @@ alignment, the 4 KiB function boundary, and physical-end arithmetic. The helper
 is linked into both kernel outputs but is not called during startup. It does
 not establish a virtual mapping or access configuration registers. Legacy
 CF8/CFC enumeration remains the only active PCI configuration scan.
+
+
+## ECAM physical-address-width guard
+
+A separate validator now checks ECAM candidate physical addresses against the
+CPU `MAXPHYADDR` recorded by the existing CPUID discovery record. It fails
+closed when the required extended CPUID leaf is absent, the reported width is
+outside 36–52 bits, or the candidate is outside `[0, 2^MAXPHYADDR)`. This is
+still only numeric validation. The ECAM mapping backend and PCIe configuration
+access remain disabled; the caller must also prove UC mapping and resource
+ownership before any future MMIO access.
