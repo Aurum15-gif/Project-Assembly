@@ -143,3 +143,13 @@ verifier now includes the vector-2 diagnostic string mapping. This covers
 emulated NMI delivery only; double fault, machine check, NMI nesting, and
 physical-hardware behavior remain untested. Normal startup and activation
 readiness remain unchanged.
+
+
+Milestone 154 adds a separate QEMU machine-check delivery run after the ordinary
+OVMF boot reaches READY. The HMP mce command injects a synthetic uncorrected
+event into the bootstrap CPU. The serial test requires the vector-18 marker,
+then the common fatal halt marker, and an emulator that remains active in the
+HLT loop. The candidate-root fault-path verifier includes the new diagnostic
+string mapping. This tests QEMU-emulated MCE delivery through IST3 only; it
+does not test physical machine-check behavior, bank decoding, recovery, APs,
+or CR3 activation. Normal startup does not enable MCE or write CR4/MSRs.
