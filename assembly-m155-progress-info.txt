@@ -1,0 +1,21 @@
+# Assembly M155 progress
+
+- Branch: `work/m154-qemu-mce-delivery-smoke-test`
+- Base: M154 code/test validation commit `d7fedfb96e0d2dfbcfb425e1881174743bc3f431`
+- Scope: integrate the previously separate M152 transition-precondition snapshot
+  verifier into the currently validated M153/M154 line.
+- Added standalone `address_space_build_verify_transition_preconditions`.
+  It snapshots build seal, paging-space ledger/generations, allocator counters
+  and pointers, root-set header/candidate descriptor, direct/boot installer
+  records, paging resolver/owner/target callback pointers and cookies, and
+  cache-policy metadata while holding the shared global mutation lock.
+- Releases the lock while it composes the descriptor-state and candidate-root
+  range audit plus live paging-pair/PAT/MTRR checks; reacquires the lock to
+  reject snapshot drift; then performs final live pair/cache freshness checks.
+- Added fail-closed transition lock/registry/stale/cache error codes and 50
+  structural checks for snapshot coverage, lock order/release, revalidation,
+  stack-frame layout and absence of privileged state modifications.
+- The routine remains opt-in, not called by startup/build seal/activation READY
+  or the QEMU NMI/MCE tests. It requires IF clear but performs no CR/MSR,
+  page-table, TLB, descriptor-register, or CR3 changes.
+- CI status: pending.
