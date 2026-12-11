@@ -87,3 +87,8 @@ endstruc
 ; address_space_build_seal runs this verification before recording the build
 ; seal. address_space_build_prepare_activation performs final ledger/allocator/
 ; root/TLB checks and seals the PAGING_SPACE_INFO metadata, but never loads CR3.
+
+%define ADDRESS_SPACE_BUILD_ERROR_TRANSITION_LOCK 17
+%define ADDRESS_SPACE_BUILD_ERROR_TRANSITION_REGISTRY 18
+%define ADDRESS_SPACE_BUILD_ERROR_TRANSITION_STALE 19
+%define ADDRESS_SPACE_BUILD_ERROR_TRANSITION_CACHE 20
