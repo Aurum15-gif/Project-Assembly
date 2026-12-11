@@ -278,11 +278,14 @@ paging-pair/cache checks after releasing the lock.
 
 This closes the time-of-check/time-of-use gap between independent range proofs
 and their shared software metadata. Errors fail closed for lock contention,
-registry corruption, stale generations, and cache-state drift. The routine is
-standalone: it is not called by startup, the build seal, activation READY, or
-the QEMU NMI/MCE smoke tests. It does not change CR0/CR3/CR4, MSRs, paging
-structures, TLB state, descriptor registers, or interrupt state; IF must already
-be clear. It does not load CR3.
+registry corruption, stale generations, and cache-state drift. M159 integrates
+the routine into `address_space_build_prepare_activation`: it captures a fresh
+BSP transition-state record and calls this verifier immediately before the
+paging-space metadata seal. It remains opt-in because startup does not call the
+activation-readiness API, and the QEMU NMI/MCE/double-fault smoke tests do not
+call it. It does not change CR0/CR3/CR4, MSRs, paging structures, TLB state,
+descriptor registers, or interrupt state; IF must already be clear. It does not
+load CR3.
 
 
 M155 integration validation passed in GitHub Actions run 401 (run ID
@@ -327,3 +330,23 @@ This changes registers only in the isolated QEMU test VM. No startup fault
 trigger, CR3 transition, or paging-structure mutation is added. The GDB socket
 is private to the test run. Physical-hardware delivery and recovery remain
 outside the scope.
+
+
+## M159 activation-readiness integration
+
+The aggregate transition-precondition verifier is now called from
+`address_space_build_prepare_activation` after the independent boot-mapping
+rewalk and immediately before `paging_space_seal_for_activation`. The caller
+captures the live BSP continuation, descriptor registers, control-register
+state, and FS/GS base snapshot into an aligned 144-byte local buffer; the
+aggregate verifier checks the candidate against that snapshot, rechecks root,
+allocator, registry, installer, callback, and cache generations around its
+unlocked range audit, and returns a precise fail-closed error to the activation
+report.
+
+This integration does not call the activation API from startup and does not
+write CR3 or modify page tables/TLB/descriptor state. The QEMU exception-delivery
+tests remain separate and do not activate the candidate root. A READY report
+continues to mean that software preconditions passed and that PCID 0 requires a
+future flushing CR3 load; it is not evidence of an executed address-space
+transition.
