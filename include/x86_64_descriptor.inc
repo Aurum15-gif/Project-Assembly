@@ -35,3 +35,19 @@
 %define BSP_TSS_RESERVED3             100
 %define BSP_TSS_IO_MAP_BASE           102
 %define BSP_TSS_STACK_BYTES           16384
+
+%if BSP_GDT_BYTE_SIZE != 40 || BSP_GDT_TSS_DESCRIPTOR_OFFSET != 24
+    %error "BSP GDT layout changed"
+%endif
+%if BSP_IDT_BYTE_SIZE != 4096
+    %error "BSP IDT must contain 256 16-byte gates"
+%endif
+%if BSP_TSS_SIZE != 104 || BSP_TSS_LIMIT != 103
+    %error "BSP TSS size/limit changed"
+%endif
+%if BSP_TSS_RSP0 != 4 || BSP_TSS_IST1 != 36 || BSP_TSS_IST2 != 44 || BSP_TSS_IST3 != 52
+    %error "BSP TSS stack field offsets changed"
+%endif
+%if BSP_TSS_IO_MAP_BASE != 102 || BSP_TSS_STACK_BYTES != 16384
+    %error "BSP TSS I/O map or stack allocation layout changed"
+%endif
