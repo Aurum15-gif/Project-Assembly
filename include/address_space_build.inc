@@ -6,6 +6,7 @@
 %define ADDRESS_SPACE_BUILD_FLAG_BOOT_OK     (1 << 3)
 %define ADDRESS_SPACE_BUILD_FLAG_FAILED      (1 << 4)
 %define ADDRESS_SPACE_BUILD_FLAG_SEALED       (1 << 5)
+%define ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK    (1 << 6)
 %define ADDRESS_SPACE_BUILD_ERROR_NONE       0
 %define ADDRESS_SPACE_BUILD_ERROR_INPUT      1
 %define ADDRESS_SPACE_BUILD_ERROR_ROOT       2
@@ -14,6 +15,7 @@
 %define ADDRESS_SPACE_BUILD_ERROR_PARTIAL    5
 %define ADDRESS_SPACE_BUILD_ERROR_INCOMPLETE  6
 %define ADDRESS_SPACE_BUILD_ERROR_GENERATION  7
+%define ADDRESS_SPACE_BUILD_ERROR_LEDGER      8
 
 struc ADDRESS_SPACE_BUILD_INFO
     .flags:             resd 1
@@ -33,9 +35,11 @@ struc ADDRESS_SPACE_BUILD_CONTEXT
     .build_info:         resq 1
     .flags:              resd 1
     .reserved:           resd 1
+    .paging_space_info:  resq 1 ; required initialized PAGING_SPACE_INFO *
+    .paging_space_context: resq 1 ; required PAGING_SPACE_CONTEXT * for the same root
 endstruc
-%if ADDRESS_SPACE_BUILD_CONTEXT_size != 32
-    %error "ADDRESS_SPACE_BUILD_CONTEXT must remain 32 bytes"
+%if ADDRESS_SPACE_BUILD_CONTEXT_size != 48
+    %error "ADDRESS_SPACE_BUILD_CONTEXT must remain 48 bytes"
 %endif
 
 ; address_space_build_seal validates completed installer accounting and

@@ -1134,3 +1134,29 @@ The new assembly routine is covered only by source-structure checks and Python
 reference suites; NASM is unavailable, so native assembly/link validation and
 QEMU/OVMF boot tests remain outstanding. Do not use this source on the target
 PC yet.
+
+
+## Milestone 36 — Verified mapping-ledger integration
+
+The ordered inactive address-space builder now registers each boot-continuity
+identity extent with the existing `paging_space_register_verified` API after
+both mapping installers succeed. Large extents are split to the ledger's
+65,536-page record limit. Each record is independently checked by the
+paging-space subsystem against target-root translations and the configured
+owner validator. The ledger records permissions/ownership lifecycle metadata;
+cache-type policy remains validated by the boot-map and cache-policy installers.
+The build context now carries `PAGING_SPACE_INFO` and `PAGING_SPACE_CONTEXT`
+pointers, and the final build seal requires successful boot-map ledger
+registration plus a matching ledger root and a nonempty ledger.
+
+The generic lifecycle ledger currently accepts 4-KiB leaves only. The direct
+map deliberately uses verified 2-MiB leaves where alignment permits, so it is
+not inserted into that ledger. Instead, its dedicated installer record remains
+the source of truth for expected/committed 4-KiB and 2-MiB leaf counts, bytes,
+root identity, and allocator generation; the final seal checks those fields.
+
+Boot-map registration is not transactional across multiple extents. If a
+later extent fails, the inactive root and its partially populated ledger must
+both be discarded and initialized again; callers must not attempt to activate
+or resume that build. The current build path remains an unintegrated kernel API, not a
+boot-time invocation. No CR3 activation was added.

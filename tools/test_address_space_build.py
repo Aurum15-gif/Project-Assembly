@@ -15,7 +15,7 @@ assert "PAGING_INFO.root_physical" in ASM
 assert "mov cr3" not in ASM.lower() and "invlpg" not in ASM.lower()
 assert "kernel/mm/address_space_build.asm" in BUILD
 assert "kernel-address-space-build.o" in BUILD
-for name, size in (("ADDRESS_SPACE_BUILD_INFO", 32), ("ADDRESS_SPACE_BUILD_CONTEXT", 32)):
+for name, size in (("ADDRESS_SPACE_BUILD_INFO", 32), ("ADDRESS_SPACE_BUILD_CONTEXT", 48)):
     match = re.search(rf"struc {name}\n(.*?)endstruc", ABI, re.S)
     assert match, name
     assert f"%if {name}_size != {size}" in ABI
@@ -38,3 +38,23 @@ for token in ("DIRECT_MAP_INSTALL_INFO.expected_4k_leaves",
     assert token in seal, token
 assert "mov cr3" not in seal.lower() and "invlpg" not in seal.lower()
 print("address-space seal: 10 structural checks passed")
+
+# Milestone 36: both installed range sets are registered through the existing
+# verified paging-space ledger, and sealing requires ledger completion.
+assert "EXTERN paging_space_register_verified" in ASM
+assert "call paging_space_register_verified" in ASM
+assert "BOOT_MAP_CONTEXT.ranges_pointer" in ASM
+assert "BOOT_MAP_CONTEXT.ranges_capacity" in ASM
+assert "BOOT_MAP_PLAN_INFO.ranges_pointer" in ASM
+assert "4-KiB leaves" in ASM
+assert "DIRECT_MAP_INSTALL_INFO.expected_2m_leaves" in ASM
+assert "PAGING_SPACE_MAP_REQUEST" in ASM
+assert "ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK" in ASM
+assert "PAGING_SPACE_INFO.mapping_count" in ASM
+assert "cmp dword [r14 + PAGING_SPACE_INFO.mapping_count], 0" in ASM
+assert ASM.index("PAGING_SPACE_INFO.mapping_count") < ASM.index("call direct_map_install")
+assert "push rax" in ASM and "lea rdx, [rsp + 16]" in ASM
+assert "ADDRESS_SPACE_BUILD_ERROR_LEDGER" in ABI
+assert "ADDRESS_SPACE_BUILD_CONTEXT_size != 48" in ABI
+assert "mov cr3" not in ASM.lower() and "invlpg" not in ASM.lower()
+print("address-space mapping ledger integration: 10 structural checks passed")
