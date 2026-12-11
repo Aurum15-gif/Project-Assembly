@@ -189,6 +189,38 @@ def claim(state: Allocator, base: int, pages: int, owner_id: int) -> bool:
 
 
 
+def allocate(state: Allocator, pages: int, alignment_pages: int,
+             owner_id: int) -> int | None:
+    """First-fit aligned allocation; ownership is committed through claim()."""
+    if (not state.valid or pages <= 0 or pages > (U64_MAX >> 12)
+            or alignment_pages <= 0 or alignment_pages > (U64_MAX >> 12)
+            or alignment_pages & (alignment_pages - 1) or owner_id <= 0):
+        state.last_error = ERR_INPUT
+        return None
+    if not _consistent(state):
+        state.last_error = ERR_LEDGER
+        return None
+    if state.generation == U64_MAX:
+        state.last_error = ERR_OVERFLOW
+        return None
+    if pages > state.free_pages:
+        state.last_error = ERR_NOT_FREE
+        return None
+
+    for base, extent_pages in state.free:
+        first_page = base // PAGE_SIZE
+        aligned_page = (first_page + alignment_pages - 1) & -alignment_pages
+        candidate = aligned_page * PAGE_SIZE
+        extent_end = base + extent_pages * PAGE_SIZE
+        end = candidate + pages * PAGE_SIZE
+        if end <= extent_end:
+            if claim(state, candidate, pages, owner_id):
+                return candidate
+            return None
+    state.last_error = ERR_NOT_FREE
+    return None
+
+
 def release(state: Allocator, base: int, pages: int, owner_id: int) -> bool:
     """Release one wholly owned extent; model free-list insertion/coalescing."""
     def fail(code: int) -> bool:
@@ -305,6 +337,30 @@ def expect_failure_without_mutation(state: Allocator, base: int,
 
 
 def main() -> None:
+    assert "GLOBAL page_allocator_allocate" in PAGE_ALLOCATOR_ASM
+    allocate_start = PAGE_ALLOCATOR_ASM.index("page_allocator_allocate:")
+    allocate_end = PAGE_ALLOCATOR_ASM.index("GLOBAL page_allocator_release", allocate_start)
+    allocate_asm = PAGE_ALLOCATOR_ASM[allocate_start:allocate_end]
+    for token in (
+        "paging_global_lock_is_owned",
+        "paging_smp_reclamation_allowed",
+        "PAGE_ALLOCATOR_INFO.free_ranges_pointer",
+        "PAGE_ALLOCATOR_INFO.free_range_count",
+        "PAGE_ALLOCATOR_INFO.free_pages",
+        "PAGE_ALLOCATOR_INFO.owned_pages",
+        "PAGE_ALLOCATOR_PAGE_SHIFT",
+        "call page_allocator_claim",
+        "PAGE_ALLOCATOR_ERROR_NOT_FREE",
+        "PAGE_ALLOCATOR_ERROR_LOCK_REQUIRED",
+        "PAGE_ALLOCATOR_ERROR_SMP_BARRIER",
+    ):
+        assert token in allocate_asm, token
+    assert allocate_asm.index("call page_allocator_claim") < allocate_asm.index("mov [r15], rax")
+    assert "sub rsp, 56" in allocate_asm and "add rsp, 56" in allocate_asm
+    assert "mov cr3" not in allocate_asm.lower()
+    assert "invlpg" not in allocate_asm.lower()
+    assert "rep stos" not in allocate_asm.lower()
+    assert "rep mov" not in allocate_asm.lower()
     assert "mov qword [rsp + RELEASE_LOCAL_NEW_PAGES], 0" in PAGE_ALLOCATOR_ASM
     assert "mov [rsp + RELEASE_LOCAL_NEW_PAGES], 0" not in PAGE_ALLOCATOR_ASM
     plan = Plan(True, [(0x100000, 10 * PAGE_SIZE),
@@ -316,6 +372,40 @@ def main() -> None:
     assert state.total_pages == state.free_pages == 14
     assert state.owned_pages == 0 and state.owners == []
     assert state.generation == 1
+
+    # First-fit contiguous allocation and power-of-two page alignment.
+    alloc_plan = Plan(True, [(0x100000, 3 * PAGE_SIZE),
+                             (0x200000, 8 * PAGE_SIZE)],
+                      11 * PAGE_SIZE, 11)
+    alloc_state = init_allocator(alloc_plan)
+    assert alloc_state is not None
+    assert allocate(alloc_state, 4, 4, 41) == 0x200000
+    assert alloc_state.owners == [Owner(0x200000, 4, 41)]
+    assert alloc_state.free_pages == 7 and alloc_state.owned_pages == 4
+    assert alloc_state.generation == 2
+    assert allocate(alloc_state, 3, 1, 42) == 0x100000
+    assert allocate(alloc_state, 4, 4, 43) == 0x204000
+    assert alloc_state.free == []
+    assert alloc_state.owned_pages == 11
+
+    # Invalid alignment and no-fit failures leave ownership/counters unchanged.
+    invalid_alloc = init_allocator(alloc_plan)
+    assert invalid_alloc is not None
+    before = (list(invalid_alloc.free), list(invalid_alloc.owners),
+              invalid_alloc.free_pages, invalid_alloc.owned_pages,
+              invalid_alloc.generation)
+    assert allocate(invalid_alloc, 1, 3, 44) is None
+    assert invalid_alloc.last_error == ERR_INPUT
+    assert before == (list(invalid_alloc.free), list(invalid_alloc.owners),
+                      invalid_alloc.free_pages, invalid_alloc.owned_pages,
+                      invalid_alloc.generation)
+    assert allocate(invalid_alloc, 12, 1, 44) is None
+    assert invalid_alloc.last_error == ERR_NOT_FREE
+    no_aligned_fit = init_allocator(Plan(True, [(0x101000, 2 * PAGE_SIZE)],
+                                         2 * PAGE_SIZE, 2))
+    assert no_aligned_fit is not None
+    assert allocate(no_aligned_fit, 1, 4, 45) is None
+    assert no_aligned_fit.last_error == ERR_NOT_FREE
 
     # Left-edge trim, right-edge trim, and an interior split.
     assert claim(state, 0x100000, 2, 1)
