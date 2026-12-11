@@ -7,6 +7,8 @@ ASM = (ROOT / "kernel/mm/address_space_build.asm").read_text()
 MEMORY_INFO = (ROOT / "include/memory_info.inc").read_text()
 BOOT_MAP_ASM = (ROOT / "kernel/mm/boot_map.asm").read_text()
 ABI = (ROOT / "include/address_space_build.inc").read_text()
+TRANSITION_ABI = (ROOT / "include/transition_state.inc").read_text()
+ENTRY = (ROOT / "kernel/entry.asm").read_text()
 BUILD = (ROOT / "build.sh").read_text()
 assert "GLOBAL address_space_build_inactive" in ASM
 assert '%include "include/memory_info.inc"' in ASM
@@ -202,3 +204,64 @@ for token in (
     assert token in idempotent, token
 assert "mov cr3" not in idempotent.lower()
 print("activation readiness commit ordering and idempotence: 12 checks passed")
+
+
+# Milestone 147: the standalone live-state verifier checks the actual
+# captured continuation and descriptor-table extents against the inactive root.
+assert '%include "include/transition_state.inc"' in ASM
+assert "GLOBAL address_space_build_verify_transition_state" in ASM
+transition_start = ASM.index("address_space_build_verify_transition_state:")
+transition_end = ASM.index("GLOBAL address_space_build_verify_boot_mappings", transition_start)
+transition = ASM[transition_start:transition_end]
+for token in (
+    "BSP_TRANSITION_STATE_FLAG_VALID",
+    "BSP_TRANSITION_STATE.rip",
+    "BSP_TRANSITION_STATE.rsp",
+    "BSP_TRANSITION_STATE.rflags",
+    "BSP_TRANSITION_STATE.gdtr_base",
+    "BSP_TRANSITION_STATE.gdtr_limit",
+    "BSP_TRANSITION_STATE.idtr_base",
+    "BSP_TRANSITION_STATE.idtr_limit",
+    "BSP_TRANSITION_STATE.tr_selector",
+    "PAGING_SPACE_CONTEXT.target_paging_info",
+    "PAGING_SPACE_CONTEXT.active_paging_info",
+    "PAGING_SPACE_CONTEXT.table_resolver",
+    "PAGING_SPACE_CONTEXT.resolver_cookie",
+    "ADDRESS_SPACE_BUILD_FLAG_SEALED",
+    "call .transition_verify_range",
+    "PAGING_RESULT.physical_address",
+    "PAGING_RESULT.page_size",
+    "PAGING_RESULT.effective_flags",
+    "PAGING_RESULT.leaf_entry",
+    "PAGING_RESULT_PRESENT",
+    "PAGING_RESULT_USER",
+    "PAGING_RESULT_WRITABLE",
+    "PAGING_RESULT_NO_EXECUTE",
+):
+    assert token in transition, token
+assert transition.count("call .transition_verify_range") == 4
+assert transition.index("BSP_TRANSITION_STATE.rip") < transition.index("BSP_TRANSITION_STATE.rsp")
+assert transition.index("BSP_TRANSITION_STATE.gdtr_base") < transition.index("BSP_TRANSITION_STATE.idtr_base")
+assert "mov cr3" not in transition.lower()
+assert "invlpg" not in transition.lower()
+assert "invpcid" not in transition.lower()
+assert "wrmsr" not in transition.lower()
+assert "lgdt" not in transition.lower()
+assert "lidt" not in transition.lower()
+assert "ltr" not in transition.lower()
+assert "call address_space_build_verify_transition_state" not in ENTRY.lower()
+for token in (
+    "ADDRESS_SPACE_TRANSITION_MAP_WRITE",
+    "ADDRESS_SPACE_TRANSITION_MAP_NX",
+    "ADDRESS_SPACE_TRANSITION_MAP_EXEC",
+    "ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY",
+):
+    assert token in ABI
+for token in (
+    "%if BSP_TRANSITION_STATE.gdtr_limit != 32",
+    "BSP_TRANSITION_STATE.gdtr_base != 34",
+    "%if BSP_TRANSITION_STATE.idtr_limit != 48",
+    "BSP_TRANSITION_STATE.idtr_base != 50",
+):
+    assert token in TRANSITION_ABI
+print("live BSP candidate-root continuity verifier: 24 structural checks passed")
