@@ -26,6 +26,7 @@ EXTERN paging_global_lock_release
 EXTERN paging_root_set_validate_locked
 EXTERN cache_policy_verify_live_snapshot
 EXTERN cache_policy_range_is_wb
+EXTERN arch_capture_transition_state
 EXTERN paging_root_set_register_inactive
 EXTERN isr_common
 EXTERN isr_common_end
@@ -2619,7 +2620,9 @@ address_space_build_prepare_activation:
     push r13
     push r14
     push r15
-    sub rsp, 8
+    ; 144-byte live BSP transition snapshot plus allocator-generation scratch.
+    ; After six callee-saved pushes, 152 bytes keeps RSP 16-byte aligned.
+    sub rsp, 152
     mov rbx, rdi
     cmp dword [rbx + ADDRESS_SPACE_BUILD_CONTEXT.flags], ADDRESS_SPACE_BUILD_CONTEXT_VALID
     jne .activation_no_record
@@ -2752,7 +2755,7 @@ address_space_build_prepare_activation:
     mov rax, [r15 + PAGE_ALLOCATOR_INFO.generation]
     test rax, rax
     jz .activation_allocator
-    mov [rsp], rax
+    mov [rsp + 144], rax
 
     mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.direct_map_context]
     mov rax, [rax + DIRECT_MAP_INSTALL_CONTEXT.install_info]
@@ -2780,7 +2783,7 @@ address_space_build_prepare_activation:
     mov rdx, [rax + DIRECT_MAP_INSTALL_INFO.allocator_generation]
     test rdx, rdx
     jz .activation_allocator
-    cmp rdx, [rsp]
+    cmp rdx, [rsp + 144]
     ja .activation_allocator
 
     mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.boot_map_context]
@@ -2804,7 +2807,7 @@ address_space_build_prepare_activation:
     cmp qword [rax + BOOT_MAP_INSTALL_INFO.committed_bytes], 0
     je .activation_incomplete
     mov rdx, [rax + BOOT_MAP_INSTALL_INFO.allocator_generation]
-    cmp rdx, [rsp]
+    cmp rdx, [rsp + 144]
     jne .activation_allocator
     cmp rdx, [rbp + ADDRESS_SPACE_BUILD_INFO.sealed_generation]
     jne .activation_allocator
@@ -2817,6 +2820,20 @@ address_space_build_prepare_activation:
     test eax, eax
     jnz .activation_verify
     or dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.flags], ADDRESS_SPACE_ACTIVATION_REPORT_BOOT_VERIFIED
+
+    ; Capture the current BSP continuation and run the aggregate, generation-
+    ; sealed descriptor/range/cache transition audit immediately before seal.
+    ; The snapshot lives in this routine's aligned local stack frame; the
+    ; verifier releases/reacquires the shared mutation lock and fails closed.
+    mov rdi, rsp
+    call arch_capture_transition_state
+    test eax, eax
+    jnz .activation_capture_error
+    mov rdi, rbx
+    mov rsi, rsp
+    call address_space_build_verify_transition_preconditions
+    test eax, eax
+    jnz .activation_record
 
     ; The paging-space API acquires the shared lock, rechecks the active-root
     ; snapshot and page-table ownership, validates every ledger record, and
@@ -2833,7 +2850,7 @@ address_space_build_prepare_activation:
     cmp dword [r14 + PAGING_SPACE_INFO.pcid], 0
     jne .activation_tlb_policy
     mov rax, [r15 + PAGE_ALLOCATOR_INFO.generation]
-    cmp rax, [rsp]
+    cmp rax, [rsp + 144]
     jne .activation_stale
     mov rax, [r14 + PAGING_SPACE_INFO.generation]
     mov [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.space_generation], rax
@@ -2910,6 +2927,9 @@ address_space_build_prepare_activation:
     jne .activation_stale
     xor eax, eax
     jmp .activation_return
+.activation_capture_error:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
+    jmp .activation_record
 .activation_bad_context:
     mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
     jmp .activation_record
@@ -2941,7 +2961,7 @@ address_space_build_prepare_activation:
 .activation_no_record:
     mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
 .activation_return:
-    add rsp, 8
+    add rsp, 152
     pop r15
     pop r14
     pop r13
