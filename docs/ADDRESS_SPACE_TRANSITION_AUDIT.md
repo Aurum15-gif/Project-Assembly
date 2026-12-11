@@ -374,3 +374,10 @@ This makes the exception-delivery dependency chain part of activation READY,
 rather than leaving M152 as an unrelated standalone audit. Errors fail closed
 before `paging_space_seal_for_activation`; startup remains disconnected and
 there is still no CR3 write, page-table mutation, or TLB operation.
+
+M160 CI validation: run #539 (run ID 48895441477) passed all 18 workflow
+steps, including native assembly/link, ordinary OVMF/QEMU boot, and separate
+NMI/MCE/double-fault delivery tests. The new aggregate fault-path call is
+assembled and source-contract tested. The activation-readiness API is not
+invoked by startup, so no live candidate-root gate invocation or CR3 switch is
+claimed.
