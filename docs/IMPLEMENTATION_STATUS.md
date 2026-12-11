@@ -1,25 +1,31 @@
 # Implementation Status
 
-## Current milestone — AP full-range and allocator ownership validation (Milestone 78)
+## Current milestone — AP executable-resource and per-AP cache validation (Milestone 79)
 
-**Source implementation:** expanded `AP_TRAMPOLINE_VALIDATE_CONTEXT` from 64 to 96 bytes without changing the 128-byte request ABI. Added the allocator snapshot pointer, expected allocator generation, complete AP stack size, and complete CPU-local object size. `ap_trampoline_validate_root` now validates every 4-KiB page intersecting both complete virtual extents. The stack must be page-aligned and between 4 KiB and 64 KiB; the CPU-local object may be sub-page aligned and is bounded to 16 KiB. The two byte ranges may not overlap. Every backing page must be supervisor RW/NX/WB and must be exclusively owned by its dedicated `PAGE_OWNER_AP_STACK` or `PAGE_OWNER_AP_CPU_LOCAL` tag. The new exported read-only `page_access_owner_contains` predicate validates full-page ownership against the allocator owner/free ledgers. The expected allocator generation is checked before and after the page walk. The AP entry remains a separately checked supervisor executable WB mapping.
-**Focused tests:** 42 AP trampoline validation reference/source-contract tests pass. They cover full stack coverage, stack interior page permissions, CPU-local objects crossing page boundaries, owner-tag mismatches, stale allocator generations, virtual extent overlap/wrap, extent bounds, and 4-/5-level target paging.
-**Host validation:** all five bounded groups pass independently: `check-audit`, `check-boot`, `check-build-transaction` (8 tests), `check-firmware`, and `check-memory`. The focused AP validator suite passes 42 tests. Audit results: 38 NASM object pairs, one standalone AP image, 109 exported symbols, and 88 call-entry stack checks. The aggregate `make check` was not run as one command.
-**Activation boundary:** callbacks remain opt-in and are not called by startup. They do not allocate stack/CPU-local objects, add mappings, activate CR3, modify APIC state, send INIT/SIPI, or admit an AP online. The BSP-only boundary remains.
-**Native NASM assembly/link:** unavailable in this environment; NASM is not installed.
-**QEMU/OVMF boot:** not performed; QEMU and OVMF are required.
+**Source implementation:** expanded `AP_TRAMPOLINE_VALIDATE_CONTEXT` from 96 to 112 bytes while preserving the 128-byte request ABI. The context now carries the complete executable-entry code base and size. `ap_trampoline_validate_root` requires the entry to lie inside that bounded code extent, validates every intersecting 4-KiB mapping as supervisor RO/X/WB, and requires each physical page to be owned by `PAGE_OWNER_KERNEL`. Code may not overlap the AP stack or CPU-local object.
+
+Added the 56-byte `AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT` and exported `ap_trampoline_validate_local_cache`. On the executing AP, the new gate captures that processor's `CPU_INFO`, active `PAGING_INFO`, PAT, and MTRR state; checks the active root and physical/virtual widths; then re-runs the full page/root/extent ownership proof using AP-local cache-policy data. It validates pairwise non-overlap and non-wrapping of all scratch regions against the request, base context, APIC_INFO, memory-map and allocator arrays, and BSP snapshots. Before and after the proof it uses the new read-only `paging_global_lock_is_held_by` API to verify that IF=0 and the lock owner sidecar still names the BSP APIC ID from the request.
+
+**Focused tests:** 58 AP trampoline reference/source-contract tests pass; the SMP coordination suite has 69 tests, including the cross-CPU lock query. Coverage includes code extent bounds, entry containment, interior-page permissions, kernel ownership, writable-data overlap, AP feature-state requirements, active-root/width mismatch, PAT/MTRR rejection, per-AP effective-WB failures, plus alignment and capacity checks for every source metadata array used by the AP-local gate.
+
+**Host validation:** all five bounded project groups passed independently: `check-audit`, `check-boot`, `check-build-transaction` (8 tests), `check-firmware`, and `check-memory`. The audit checks 38 NASM source/object pairs plus one separately packaged flat image, three linker invocations, 111 exported symbols, and 89 call-entry stack checks. The aggregate `make check` was not run as one command.
+
+**Activation boundary:** all validators remain opt-in. No AP resource allocator is connected to startup, and `ap_trampoline_validate_local_cache` is not yet installed as the AP entry gate. No INIT/SIPI delivery, APIC ICR writes, CR3 activation, TLB invalidation, or AP online admission is connected.
+
+**Native NASM assembly/link:** blocked at prerequisite preflight; NASM is unavailable. `make doctor` reports `nasm`, `qemu-system-x86_64`, `OVMF_CODE`, and `OVMF_VARS` missing; LLD and Python are present.
+**QEMU/OVMF boot:** not performed; QEMU and OVMF are unavailable.
 
 ### Implemented
 
-1. Expanded the fixed callback context to 96 bytes while preserving the 128-byte launch-request ABI.
-2. Added dedicated allocator owner IDs for AP stacks and AP CPU-local objects.
-3. Exported the allocator's read-only `page_access_owner_contains` validation predicate.
-4. Walked every virtual page intersecting the complete stack and CPU-local object extents, requiring RW/NX/supervisor/WB mappings and matching physical owner records.
-5. Added bounds, alignment, overlap, canonicality, overflow, and allocator-generation checks plus focused reference/source-contract tests.
+1. Validate the complete supervisor RO/executable/WB code extent and require kernel-owner ledger coverage for every backing page.
+2. Preserve full stack and CPU-local extent checks with dedicated allocator tags.
+3. Capture and validate the executing AP's own CPU features, active root, PAT, and MTRRs before rechecking every resource page's effective WB policy.
+4. Reject scratch-pointer overlap with the major source snapshots and backing metadata arrays; retain generation-bound allocator/page-table proof.
+5. Add reference/source-contract tests for the new code and AP-local cache gate; align and bound every backing metadata array, include APIC_INFO in the disjointness inventory, and verify the BSP's owner sidecar before and after the cross-CPU proof.
 
 ### Validation and safety boundary
 
-The Python suite is a reference model and source-contract test; it does not execute NASM machine code. The new path trusts the caller-supplied allocator snapshot and owner-ledger storage and requires serialization under the global paging mutation lock with interrupts disabled. The cache-policy check still uses the captured MTRR snapshot and current BSP PAT/CR0; it does not prove that a future AP has matching cache state. Entry-code extent/allocator provenance, object construction, AP-specific descriptors, IPI delivery, and AP admission remain future work. NASM is unavailable, so native assembly/link has not run; QEMU and OVMF are also unavailable. No AP startup, IPI delivery, multicore execution, USB access, or target-SSD modification is claimed. Project Assembly remains an early OS bootstrap, not an installable desktop OS.
+The Python suite is a reference model and source-contract test; it does not execute NASM machine code. The AP-side gate is callable but is not wired into the trampoline startup or AP admission path. A future caller must provide valid disjoint scratch buffers and keep the shared mutation lock held across the local AP proof. Native assembly, real firmware boot, and hardware validation remain outstanding. No USB device or target SSD was accessed or modified. Project Assembly remains an early OS bootstrap, not an installable desktop OS.
 
 ## Current milestone — UEFI low-memory AP trampoline handoff (Milestone 76)
 
@@ -61,7 +67,7 @@ The focused loader, boot-protocol, memory-inventory, and ECAM reservation tests 
 
 ### Validation and safety boundary
 
-The reference/source-contract suites check topology, single-flight mailbox preparation, the low-page/CR3 bridge constraints, APIC mode and feature checks, canonical pointers, lock ownership, the standalone image build rule, and artifact header/mailbox validation. The source-only audits verify the build manifest, ABI, linker layout, position-independence, and startup disconnection. The transactional-build fixture now emits a 4096-byte placeholder for the flat image and all eight preservation/rollback tests pass. NASM is unavailable, so the image and kernel assembly have not been assembled or natively linked. QEMU and OVMF are unavailable, so no firmware boot, INIT/SIPI delivery, AP startup, or multicore execution is claimed. The image was not loaded at v75 and remains uncalled by startup at v76. The AP secondary entry must normalize remaining CR0/CR4/EFER policy, install permanent GDT/IDT/TSS state, and verify root state before online admission. No USB or target SSD was accessed or modified. Project Assembly remains an early OS bootstrap, not an installable desktop OS.
+The reference/source-contract suites check topology, single-flight mailbox preparation, the low-page/CR3 bridge constraints, APIC mode and feature checks, canonical pointers, lock ownership, the standalone image build rule, and artifact header/mailbox validation. The source-only audits verify the build manifest, ABI, linker layout, position-independence, and startup disconnection. The transactional-build fixture now emits a 4096-byte placeholder for the flat image and all eight preservation/rollback tests pass. NASM is unavailable, so the image and kernel assembly have not been assembled or natively linked. QEMU and OVMF are unavailable, so no firmware boot, INIT/SIPI delivery, AP startup, or multicore execution is claimed. The image was not loaded at v75; milestone 76 loads and reserves it, but the image and AP-local qualification gate remain uncalled by startup. The AP secondary entry must normalize remaining CR0/CR4/EFER policy, install permanent GDT/IDT/TSS state, and verify root state before online admission. No USB or target SSD was accessed or modified. Project Assembly remains an early OS bootstrap, not an installable desktop OS.
 
 ## Previous milestone — retired-root finalization gate (Milestone 71)
 

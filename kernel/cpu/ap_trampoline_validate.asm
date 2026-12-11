@@ -19,16 +19,23 @@ DEFAULT REL
 %include "include/paging.inc"
 %include "include/cache_policy.inc"
 %include "include/ap_trampoline.inc"
+%include "include/apic_info.inc"
+%include "include/paging_smp.inc"
 %include "include/page_allocator.inc"
 %include "include/page_access.inc"
 
 EXTERN paging_walk_virtual
+EXTERN paging_capture_context
+EXTERN cache_policy_capture
 EXTERN cache_policy_range_is_wb
 EXTERN page_access_owner_contains
+EXTERN paging_global_lock_is_held_by
+EXTERN cpu_detect
 
 SECTION .text
 GLOBAL ap_trampoline_validate_page
 GLOBAL ap_trampoline_validate_root
+GLOBAL ap_trampoline_validate_local_cache
 
 ; Require PAT index zero for any supported leaf size. PTE PAT is bit 7;
 ; large-page PAT is bit 12. PWT/PCD are bits 3/4 at every leaf level. Then
@@ -531,6 +538,8 @@ ap_trampoline_validate_owned_range:
     cmp ebp, PAGE_OWNER_AP_STACK
     je .owned_id_valid
     cmp ebp, PAGE_OWNER_AP_CPU_LOCAL
+    je .owned_id_valid
+    cmp ebp, PAGE_OWNER_KERNEL
     jne .owned_bad
 .owned_id_valid:
     test rsi, rsi
@@ -594,8 +603,15 @@ ap_trampoline_validate_owned_range:
     jnz .owned_bad
     mov eax, [rsp + PAGING_RESULT.effective_flags]
     and eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_USER | PAGING_RESULT_NO_EXECUTE)
+    cmp ebp, PAGE_OWNER_KERNEL
+    je .owned_code_permissions
     cmp eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_NO_EXECUTE)
     jne .owned_bad
+    jmp .owned_permissions_done
+.owned_code_permissions:
+    cmp eax, PAGING_RESULT_PRESENT
+    jne .owned_bad                    ; kernel entry code is supervisor RO and executable
+.owned_permissions_done:
     AP_REQUIRE_WB_LEAF .owned_bad
 
     ; Convert the page-aligned VA walk result to one full physical page and
@@ -701,6 +717,68 @@ ap_trampoline_validate_root:
     jmp .root_bad
 .root_ranges_disjoint:
 
+    ; Validate the complete executable kernel-entry code extent. The entry
+    ; address must lie inside the caller-supplied, bounded byte interval; all
+    ; intersecting pages must be supervisor RO/X/WB and kernel-owned.
+    mov rax, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.entry_code_base]
+    test rax, rax
+    jz .root_bad
+    mov rdx, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.entry_code_size]
+    test rdx, rdx
+    jz .root_bad
+    cmp rdx, AP_TRAMPOLINE_MAX_ENTRY_CODE_BYTES
+    ja .root_bad
+    mov rsi, rax
+    add rsi, rdx
+    jc .root_bad                     ; executable code exclusive end
+    mov rdx, [rbx + AP_TRAMPOLINE_REQUEST.entry]
+    cmp rdx, rax
+    jb .root_bad
+    cmp rdx, rsi
+    jae .root_bad                    ; entry must be inside the code interval
+
+    ; The code interval must be canonical and disjoint from writable AP data.
+    mov rdi, rax
+    mov esi, [rbx + AP_TRAMPOLINE_REQUEST.virtual_address_bits]
+    call ap_trampoline_validate_canonical
+    test eax, eax
+    jz .root_bad
+    ; Recompute the exclusive end after the canonical helper call, which may
+    ; clobber caller-saved registers. Check the final occupied byte explicitly.
+    mov rax, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.entry_code_base]
+    mov rdx, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.entry_code_size]
+    add rax, rdx
+    jc .root_bad
+    lea rdi, [rax - 1]
+    mov esi, [rbx + AP_TRAMPOLINE_REQUEST.virtual_address_bits]
+    call ap_trampoline_validate_canonical
+    test eax, eax
+    jz .root_bad
+    mov rax, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.entry_code_base]
+    mov rdx, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.entry_code_size]
+    add rdx, rax                     ; previously checked non-wrapping
+    cmp rbp, rdx
+    jae .root_code_stack_disjoint
+    cmp rax, [rbx + AP_TRAMPOLINE_REQUEST.stack_top]
+    jb .root_bad
+.root_code_stack_disjoint:
+    mov rcx, [rbx + AP_TRAMPOLINE_REQUEST.cpu_local]
+    mov r8, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.cpu_local_size]
+    add r8, rcx                     ; previously checked non-wrapping
+    cmp rax, r8
+    jae .root_code_cpu_disjoint
+    cmp rcx, rdx
+    jb .root_bad
+.root_code_cpu_disjoint:
+
+    mov rdi, rbx
+    mov rsi, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.entry_code_base]
+    mov rdx, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.entry_code_size]
+    mov ecx, PAGE_OWNER_KERNEL
+    call ap_trampoline_validate_owned_range
+    cmp eax, 1
+    jne .root_bad
+
     ; The full virtual stack extent must map to pages exclusively tagged for
     ; AP-stack ownership in the allocator ledger.
     mov rdi, rbx
@@ -750,5 +828,321 @@ ap_trampoline_validate_root:
     pop rbx
     ret
 .root_bad_nostack:
+    xor eax, eax
+    ret
+
+; AP-local resource/cache qualification. This routine is executed by the target
+; AP in long mode, with the requested root already active, before that AP is
+; admitted or enters its final kernel routine. It captures CPU_INFO, PAGING_INFO,
+; and PAT/MTRR state on the executing AP, then re-runs the complete root/resource
+; proof using those local snapshots. This closes the BSP-only cache-state gap:
+; a BSP WB result is not treated as evidence that another CPU has compatible
+; effective cache state.
+;
+; RDI = AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT *, EAX=1 on success, 0 on failure.
+; All scratch areas are caller-owned, writable, aligned, and pairwise disjoint.
+; The BSP must keep the shared allocator/page-table mutation lock held until this
+; read-only AP-side proof completes; the function does not acquire that lock.
+%macro AP_LOCAL_ADD_REGION 3
+    test %2, %2
+    jz .local_bad
+    mov rax, %2
+    mov [rsp + (%1 * 16)], rax
+    add rax, %3
+    jc .local_bad
+    mov [rsp + (%1 * 16) + 8], rax
+%endmacro
+
+ap_trampoline_validate_local_cache:
+    test rdi, rdi
+    jz .local_bad_nostack
+    test rdi, 15
+    jnz .local_bad_nostack
+
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 552                    ; 18 region pairs + request/context copies; aligned
+    mov r12, rdi                    ; local cache context
+    mov r13, [r12 + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.request]
+    mov r14, 0                      ; base AP_TRAMPOLINE_VALIDATE_CONTEXT
+    mov r15, [r12 + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.cpu_info]
+    mov rbx, [r12 + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.paging_info]
+    mov rbp, [r12 + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.cache_policy_info]
+
+    test r13, r13
+    jz .local_bad
+    test r13, 15
+    jnz .local_bad
+    mov r14, [r13 + AP_TRAMPOLINE_REQUEST.cookie]
+    test r14, r14
+    jz .local_bad
+    test r14, 7
+    jnz .local_bad
+    cmp dword [r12 + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.flags], AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT_VALID
+    jne .local_bad
+    cmp qword [r12 + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.reserved], 0
+    jne .local_bad
+    mov eax, [r12 + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.mtrr_capacity]
+    test eax, eax
+    jz .local_bad
+    cmp eax, CACHE_POLICY_MAX_VARIABLE_MTRRS
+    ja .local_bad
+
+    ; Build checked pointer intervals for context, request, APIC identity,
+    ; source context, and every writable scratch object. Reject all pairwise
+    ; overlap before cpu_detect/paging_capture_context/cache_policy_capture
+    ; may write to scratch storage.
+    AP_LOCAL_ADD_REGION 0, r12, AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT_size
+    AP_LOCAL_ADD_REGION 1, r13, AP_TRAMPOLINE_REQUEST_size
+    AP_LOCAL_ADD_REGION 2, r14, AP_TRAMPOLINE_VALIDATE_CONTEXT_size
+    test r15, 7
+    jnz .local_bad
+    AP_LOCAL_ADD_REGION 3, r15, CPU_INFO_size
+    test rbx, 7
+    jnz .local_bad
+    AP_LOCAL_ADD_REGION 4, rbx, PAGING_INFO_size
+    test rbp, 7
+    jnz .local_bad
+    AP_LOCAL_ADD_REGION 5, rbp, CACHE_POLICY_INFO_size
+    mov r10, [r12 + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.mtrr_ranges]
+    test r10, 7
+    jnz .local_bad
+    mov ecx, [r12 + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.mtrr_capacity]
+    imul rcx, CACHE_MTRR_RANGE_size
+    AP_LOCAL_ADD_REGION 6, r10, rcx
+
+    ; Writable AP scratch must also be disjoint from every BSP-owned record
+    ; that the revalidation reads, including the backing descriptor/owner arrays.
+    mov r10, [r14 + AP_TRAMPOLINE_VALIDATE_CONTEXT.target_paging_info]
+    test r10, 7
+    jnz .local_bad
+    AP_LOCAL_ADD_REGION 7, r10, PAGING_INFO_size
+    mov r10, [r14 + AP_TRAMPOLINE_VALIDATE_CONTEXT.cache_policy_info]
+    test r10, 7
+    jnz .local_bad
+    AP_LOCAL_ADD_REGION 8, r10, CACHE_POLICY_INFO_size
+    mov r10, [r14 + AP_TRAMPOLINE_VALIDATE_CONTEXT.allocator_info]
+    test r10, 7
+    jnz .local_bad
+    AP_LOCAL_ADD_REGION 9, r10, PAGE_ALLOCATOR_INFO_size
+    mov r10, [r14 + AP_TRAMPOLINE_VALIDATE_CONTEXT.boot_info]
+    test r10, 7
+    jnz .local_bad
+    AP_LOCAL_ADD_REGION 10, r10, BOOTINFO_SIZE
+    mov r10, [r14 + AP_TRAMPOLINE_VALIDATE_CONTEXT.memory_map_info]
+    test r10, 7
+    jnz .local_bad
+    AP_LOCAL_ADD_REGION 11, r10, MEMORY_MAP_INFO_size
+
+    mov r10, [r14 + AP_TRAMPOLINE_VALIDATE_CONTEXT.memory_map_info]
+    test r10, 7
+    jnz .local_bad
+    mov ecx, [r10 + MEMORY_MAP_INFO.ranges_capacity]
+    mov r10, [r10 + MEMORY_MAP_INFO.ranges_pointer]
+    cmp ecx, 1
+    jb .local_bad
+    cmp ecx, MEMORY_MAP_MAX_RANGES
+    ja .local_bad
+    test r10, 7
+    jnz .local_bad
+    imul rcx, MEMORY_RANGE_size
+    AP_LOCAL_ADD_REGION 12, r10, rcx
+
+    mov r10, [r14 + AP_TRAMPOLINE_VALIDATE_CONTEXT.memory_map_info]
+    test r10, 7
+    jnz .local_bad
+    mov ecx, [r10 + MEMORY_MAP_INFO.reservations_capacity]
+    mov r10, [r10 + MEMORY_MAP_INFO.reservations_pointer]
+    cmp ecx, 1
+    jb .local_bad
+    cmp ecx, MEMORY_MAP_MAX_RESERVATIONS
+    ja .local_bad
+    test r10, 7
+    jnz .local_bad
+    imul rcx, MEMORY_RESERVATION_size
+    AP_LOCAL_ADD_REGION 13, r10, rcx
+
+    mov r10, [r14 + AP_TRAMPOLINE_VALIDATE_CONTEXT.allocator_info]
+    test r10, 7
+    jnz .local_bad
+    mov ecx, [r10 + PAGE_ALLOCATOR_INFO.free_range_capacity]
+    mov r10, [r10 + PAGE_ALLOCATOR_INFO.free_ranges_pointer]
+    cmp ecx, 1
+    jb .local_bad
+    cmp ecx, PAGE_ALLOCATOR_MAX_FREE_RANGES
+    ja .local_bad
+    test r10, 7
+    jnz .local_bad
+    imul rcx, PAGE_FREE_RANGE_size
+    AP_LOCAL_ADD_REGION 14, r10, rcx
+
+    mov r10, [r14 + AP_TRAMPOLINE_VALIDATE_CONTEXT.allocator_info]
+    test r10, 7
+    jnz .local_bad
+    mov ecx, [r10 + PAGE_ALLOCATOR_INFO.owner_capacity]
+    mov r10, [r10 + PAGE_ALLOCATOR_INFO.owners_pointer]
+    cmp ecx, 1
+    jb .local_bad
+    cmp ecx, PAGE_ALLOCATOR_MAX_OWNERS
+    ja .local_bad
+    test r10, 7
+    jnz .local_bad
+    imul rcx, PAGE_OWNER_RANGE_size
+    AP_LOCAL_ADD_REGION 15, r10, rcx
+
+    mov r10, [r14 + AP_TRAMPOLINE_VALIDATE_CONTEXT.cache_policy_info]
+    test r10, 7
+    jnz .local_bad
+    mov ecx, [r10 + CACHE_POLICY_INFO.variable_capacity]
+    mov r10, [r10 + CACHE_POLICY_INFO.ranges_pointer]
+    cmp ecx, 1
+    jb .local_bad
+    cmp ecx, CACHE_POLICY_MAX_VARIABLE_MTRRS
+    ja .local_bad
+    test r10, 7
+    jnz .local_bad
+    imul rcx, CACHE_MTRR_RANGE_size
+    AP_LOCAL_ADD_REGION 16, r10, rcx
+
+    mov r10, [r13 + AP_TRAMPOLINE_REQUEST.apic_info]
+    test r10, 7
+    jnz .local_bad
+    AP_LOCAL_ADD_REGION 17, r10, APIC_INFO_size
+
+    xor r8d, r8d
+.local_disjoint_outer:
+    cmp r8d, 18
+    jae .local_regions_disjoint
+    mov eax, r8d
+    shl rax, 4
+    lea r9, [rsp + rax]
+    mov r10, [r9]
+    mov r11, [r9 + 8]
+    lea ecx, [r8d + 1]
+.local_disjoint_inner:
+    cmp ecx, 18
+    jae .local_disjoint_next
+    mov eax, ecx
+    shl rax, 4
+    lea rdi, [rsp + rax]
+    cmp r10, [rdi + 8]
+    jae .local_disjoint_pair_ok
+    cmp [rdi], r11
+    jae .local_disjoint_pair_ok
+    jmp .local_bad
+.local_disjoint_pair_ok:
+    inc ecx
+    jmp .local_disjoint_inner
+.local_disjoint_next:
+    inc r8d
+    jmp .local_disjoint_outer
+.local_regions_disjoint:
+
+    ; The BSP, not this AP, must retain ownership of the global mutation lock
+    ; while the AP proves its local cache policy and resource mappings. Verify
+    ; the lock and APIC_ID+1 owner sidecar against the BSP identity in APIC_INFO.
+    mov r10, [r13 + AP_TRAMPOLINE_REQUEST.apic_info]
+    mov edi, [r10 + APIC_INFO.bsp_apic_id]
+    call paging_global_lock_is_held_by
+    test eax, eax
+    jz .local_bad
+
+    ; Detect the executing AP's own features. WB validation requires MSR,
+    ; MTRR, PAT, PAE, long mode, and NX support on this exact processor.
+    mov rdi, r15
+    call cpu_detect
+    test eax, eax
+    jnz .local_bad
+    mov rax, [r15 + CPU_INFO.features]
+    mov rdx, (1 << CPU_FEAT_MSR) | (1 << CPU_FEAT_MTRR) | (1 << CPU_FEAT_PAT) | (1 << CPU_FEAT_PAE) | (1 << CPU_FEAT_LONG_MODE) | (1 << CPU_FEAT_NX)
+    and rax, rdx
+    cmp rax, rdx
+    jne .local_bad
+
+    ; Capture this AP's current root and require exact agreement with the
+    ; requested transition root and BSP-planned physical/virtual address widths.
+    mov rdi, rbx
+    mov rsi, r15
+    call paging_capture_context
+    test eax, eax
+    jnz .local_bad
+    mov rax, [rbx + PAGING_INFO.root_physical]
+    cmp rax, [r13 + AP_TRAMPOLINE_REQUEST.root_physical]
+    jne .local_bad
+    mov eax, [rbx + PAGING_INFO.virtual_address_bits]
+    cmp eax, [r13 + AP_TRAMPOLINE_REQUEST.virtual_address_bits]
+    jne .local_bad
+    mov rax, [r14 + AP_TRAMPOLINE_VALIDATE_CONTEXT.target_paging_info]
+    test rax, rax
+    jz .local_bad
+    test rax, 7
+    jnz .local_bad
+    movzx ecx, byte [r15 + CPU_INFO.physical_address_bits]
+    cmp ecx, [rax + PAGING_INFO.physical_address_bits]
+    jne .local_bad
+    mov ecx, [rbx + PAGING_INFO.flags]
+    test ecx, PAGING_FLAG_VALID
+    jz .local_bad
+    test ecx, PAGING_FLAG_NXE
+    jz .local_bad
+
+    ; Capture the executing AP's actual PAT and MTRRs. Subsequent WB checks
+    ; therefore use local AP state, not the BSP's earlier cache-policy record.
+    mov rdi, r15
+    mov rsi, rbx
+    mov rdx, rbp
+    mov rcx, [r12 + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.mtrr_ranges]
+    mov r8d, [r12 + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.mtrr_capacity]
+    call cache_policy_capture
+    test eax, eax
+    jnz .local_bad
+
+    ; Rebind private stack copies of the request/context to the local AP
+    ; snapshots, leaving all BSP-owned request and context records unchanged.
+    lea rdi, [rsp + 304]
+    mov rsi, r13
+    mov ecx, AP_TRAMPOLINE_REQUEST_size / 8
+    cld
+    rep movsq
+    lea rdi, [rsp + 432]
+    mov rsi, r14
+    mov ecx, AP_TRAMPOLINE_VALIDATE_CONTEXT_size / 8
+    cld
+    rep movsq
+    lea rax, [rsp + 432]
+    mov [rsp + 304 + AP_TRAMPOLINE_REQUEST.cookie], rax
+    mov [rsp + 432 + AP_TRAMPOLINE_VALIDATE_CONTEXT.target_paging_info], rbx
+    mov [rsp + 432 + AP_TRAMPOLINE_VALIDATE_CONTEXT.cache_policy_info], rbp
+    lea rdi, [rsp + 304]
+    call ap_trampoline_validate_root
+    cmp eax, 1
+    jne .local_bad
+
+    ; Recheck BSP ownership after all root/resource validation. This is a
+    ; cross-CPU query: the AP must not try to become the lock owner itself.
+    mov r10, [r13 + AP_TRAMPOLINE_REQUEST.apic_info]
+    mov edi, [r10 + APIC_INFO.bsp_apic_id]
+    call paging_global_lock_is_held_by
+    test eax, eax
+    jz .local_bad
+
+    mov eax, 1
+    jmp .local_done
+.local_bad:
+    xor eax, eax
+.local_done:
+    add rsp, 552
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.local_bad_nostack:
     xor eax, eax
     ret

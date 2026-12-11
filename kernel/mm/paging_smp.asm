@@ -38,6 +38,7 @@ SECTION .text
 GLOBAL paging_smp_current_apic_id
 GLOBAL paging_global_lock_try_acquire
 GLOBAL paging_global_lock_is_owned
+GLOBAL paging_global_lock_is_held_by
 GLOBAL paging_global_lock_release
 GLOBAL paging_smp_init
 GLOBAL paging_smp_find_cpu
@@ -189,6 +190,32 @@ paging_global_lock_is_owned:
     pop rdx
     pop rcx
     pop rbx
+    ret
+
+; Read-only cross-CPU lock query for protocols where the BSP deliberately
+; retains the mutation lock while another CPU performs a bounded read-only
+; validation. RDI is the expected owner APIC ID. IF must be clear on the
+; querying CPU; EAX=1 only while the lock and owner sidecar identify that owner.
+paging_global_lock_is_held_by:
+    push r12
+    mov r12, rdi
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .held_by_no
+    cmp r12, 0xFFFFFFFE
+    ja .held_by_no
+    cmp qword [rel paging_global_mutation_lock], 1
+    jne .held_by_no
+    inc r12                         ; sidecar stores APIC ID plus one
+    cmp [rel paging_global_mutation_lock_owner], r12
+    jne .held_by_no
+    mov eax, 1
+    jmp .held_by_done
+.held_by_no:
+    xor eax, eax
+.held_by_done:
+    pop r12
     ret
 
 paging_global_lock_release:

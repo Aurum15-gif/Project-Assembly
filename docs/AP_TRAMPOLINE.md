@@ -1,4 +1,4 @@
-# AP startup trampoline image and mailbox (Milestones 75–76)
+# AP startup trampoline image, mailbox, and resource qualification (Milestones 75–79)
 
 ## Scope and activation boundary
 
@@ -128,83 +128,78 @@ lock, and must not mutate page tables, APIC state, the mailbox, or the sequence
 record. Their canonicality is checked, but function-code provenance and
 executable mapping remain part of the caller's trusted-kernel contract.
 
-## Concrete ownership and root-map callbacks (Milestones 77–78)
+## Concrete ownership, executable extent, and per-AP cache callbacks (Milestones 77–79)
 
-`AP_TRAMPOLINE_VALIDATE_CONTEXT` is a fixed 96-byte context carried through
+`AP_TRAMPOLINE_VALIDATE_CONTEXT` is a fixed 112-byte context carried through
 `AP_TRAMPOLINE_REQUEST.cookie`. It binds the callbacks to BootInfo v2, the
-complete `MEMORY_MAP_INFO` inventory, the caller-captured target `PAGING_INFO`,
-the table-page resolver/cookie, a captured `CACHE_POLICY_INFO`, and the
-expected root-generation token. Milestone 78 adds `PAGE_ALLOCATOR_INFO`, its
-expected generation, and complete byte lengths for the AP stack and CPU-local
-object. The context flags must equal `AP_TRAMPOLINE_VALIDATE_CONTEXT_VALID`;
-reserved bits must be zero.
+complete `MEMORY_MAP_INFO` inventory, the target `PAGING_INFO`, table resolver
+and cookie, captured `CACHE_POLICY_INFO`, root-generation token, allocator
+snapshot and generation, complete stack and CPU-local byte lengths, and the
+complete executable-entry code base/length. The context flags must equal
+`AP_TRAMPOLINE_VALIDATE_CONTEXT_VALID`; reserved bits must be zero. The 128-byte
+`AP_TRAMPOLINE_REQUEST` ABI is unchanged.
 
-`ap_trampoline_validate_page` is suitable for
-`AP_TRAMPOLINE_REQUEST.validate_page`. It requires BootInfo's AP-trampoline flag,
-base, and 4096-byte size to match the request. It rejects partial/truncated
-inventories, requires every descriptor to be stored, and proves the physical
-page is fully contained in exactly one WB-capable `EfiLoaderData` descriptor.
-It validates all five explicit reservation kinds as a unique complete set,
-requires the exact AP-trampoline reservation, and rejects overlap with the
-other boot reservations. Descriptors must be page-aligned, fully stored, not
-marked map-ineligible, and not carry UEFI execute-protect (`EFI_MEMORY_XP`). The target `PAGING_INFO` must name the exact request
-root and virtual width, and its level count/LA57 flag/CR4.LA57 value must
-agree on four- or five-level mode. Its CR0/CR4/EFER snapshot must describe the
-long-mode, PAE, NXE state that the AP transition will establish. Unknown flag
-bits and the reserved field are rejected. A private copy of that snapshot
-is walked through the supplied table resolver; the low page must be an exact
-4-KiB identity leaf, supervisor RW, executable, and PAT index zero/WB.
+`ap_trampoline_validate_page` remains suitable for
+`AP_TRAMPOLINE_REQUEST.validate_page`. It binds BootInfo's low-page reservation
+to exactly one WB-capable `EfiLoaderData` descriptor, validates the five
+explicit boot reservations, and checks that the target root has an exact
+4-KiB identity mapping for the SIPI page with supervisor RW/X/WB policy.
+Descriptor inventory, attributes, root mode, CR0/CR4/EFER, LA57, NXE, physical
+width, and generation fields are checked before the private paging snapshot is
+walked.
 
 `ap_trampoline_validate_root` is suitable for
-`AP_TRAMPOLINE_REQUEST.validate_root`. It first reruns the page-ownership and
-identity-map proof, then validates the executable supervisor WB AP entry.
-For the stack, the context supplies its complete byte size; the stack top must
-be page-aligned, the size must be page-granular and between 4 KiB and 64 KiB,
-and the resulting interval must not overlap the CPU-local object. For the
-CPU-local object, the context supplies its complete byte size, bounded to
-16 KiB; the pointer may be sub-page aligned. Every 4-KiB virtual page
-intersecting either complete object extent must be present, supervisor,
-writable, NX, and effectively WB. PAT bit 7 is interpreted for 4-KiB leaves
-and bit 12 for large-page leaves. `cache_policy_range_is_wb` checks the
-physical 4-KiB page containing each mapping against the captured MTRR snapshot
-and the current CPU's live PAT/CR0 state.
+`AP_TRAMPOLINE_REQUEST.validate_root`. It validates the page proof and then
+requires the request entry to lie inside the context's nonempty, non-wrapping,
+canonical executable-code interval, bounded to 1 MiB. Every 4-KiB page
+intersecting that full interval must map supervisor read-only, executable, and
+effectively WB; its physical backing page must be fully contained in exactly
+one `PAGE_OWNER_KERNEL` record and overlap no free extent. The code interval
+may not overlap the writable stack or CPU-local byte ranges. The stack remains
+page-aligned and 4–64 KiB; every intersecting page must be supervisor RW/NX/WB
+and owned under `PAGE_OWNER_AP_STACK`. The CPU-local object may be sub-page
+aligned, is bounded to 16 KiB, and every intersecting page must be supervisor
+RW/NX/WB and owned under `PAGE_OWNER_AP_CPU_LOCAL`. All page spans use
+page-size-aware PAT-bit interpretation and the allocator generation is checked
+before and after each complete extent walk.
 
-The physical page backing every stack page must be owned under
-`PAGE_OWNER_AP_STACK`; every CPU-local backing page must be owned under
-`PAGE_OWNER_AP_CPU_LOCAL`. The exported read-only
-`page_access_owner_contains` predicate validates that each full physical page
-is contained in exactly one matching owner-ledger record and overlaps no free
-page. The context's expected allocator generation must match before and after
-the walk. The caller must hold the owner-verified global paging mutation lock
-with interrupts disabled while the preparation callback runs. The owner
-predicate validates allocator ledger counters and page sums, while the
-generation check rejects a stale or raced snapshot.
+`ap_trampoline_validate_local_cache` is a separate AP-side qualification gate.
+Its 56-byte `AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT` supplies the original request
+and non-overlapping scratch storage for `CPU_INFO`, `PAGING_INFO`,
+`CACHE_POLICY_INFO`, and up to 32 variable-MTRR records. When executed on the
+target AP after its target root is active, it runs `cpu_detect`,
+`paging_capture_context`, and `cache_policy_capture` on that AP itself. It
+requires MSR/MTRR/PAT/PAE/long-mode/NX features, the exact requested active
+CR3 root, and matching physical/virtual widths. It then copies the request and
+112-byte validation context to private stack storage, replaces the paging and
+cache-policy pointers with the AP-local snapshots, and reruns
+`ap_trampoline_validate_root`. Thus all code, stack, CPU-local, and SIPI-page
+WB checks are evaluated against the executing AP's actual PAT, MTRR, and CR0
+state rather than treating the BSP's cache-policy result as evidence for
+another CPU. Scratch regions are checked pairwise for wrap and overlap against
+the request, source context, memory-map records/arrays, allocator records/arrays,
+and BSP cache/paging snapshots. Each array pointer is eight-byte aligned and
+its nonzero capacity is bounded before its interval is added to the disjointness
+check.
 
-The MTRR snapshot must remain unchanged since capture; the helper does not
-reread MTRR MSRs. These checks establish full mapped/owned page coverage for
-the stack and CPU-local object, but not allocator provenance of the entry code
-extent. The walker writes `PAGING_INFO.last_error`, so each walk uses a private
-copy and leaves the caller's captured snapshot unchanged.
-
-These callbacks are bounded and read-only with respect to page tables and
-hardware state. The entry check covers only the entry address; stack and
-CPU-local checks cover every 4-KiB page intersecting their declared byte
-extents. Their physical backing pages must carry the dedicated owner tags.
-They do not prove the full code extent. They also do not establish that a future
-AP has matching PAT/MTRR state: the cache-policy check reads the current BSP
-PAT and relies on the captured MTRR snapshot remaining unchanged. A per-AP
-cache-state check is required before AP admission. These callbacks do not
-create mappings, activate the root, or perform APIC I/O. The context's
-root-generation token must be supplied by the caller from its validated root
-inventory/lifecycle state; this helper only binds the token to the request.
-The callback code and resolver remain trusted kernel-owned inputs.
+The BSP must keep the shared page-table/allocator mutation lock held until the
+AP-local proof completes. Before and after the proof, the AP calls the
+read-only `paging_global_lock_is_held_by` query with the BSP APIC ID from the
+launch request; it requires IF=0 and confirms that the lock word and APIC-ID+1
+owner sidecar still identify the BSP. The AP gate does not acquire or release
+the lock. The gate is intended to run before AP admission and before the final AP
+entry routine. It is not yet wired into startup or the trampoline mailbox. The
+callbacks do not allocate resources, add mappings, activate CR3, change cache
+configuration, write APIC registers, send INIT/SIPI, or admit a CPU online.
+Function-code and resolver provenance remain trusted kernel inputs.
 
 ## Deliberate limits
 
 - The bootloader loads the image into a reserved below-1-MiB page and publishes
-  its physical range in BootInfo v2. Milestone 78 adds full stack/CPU-local
-  extent and allocator-owner validation, but startup does not allocate those
-  objects or invoke the callbacks yet.
+  its physical range in BootInfo v2. Milestones 78–79 add complete stack,
+  CPU-local, and executable-code extent ownership checks plus an AP-local cache
+  qualification gate, but startup does not allocate those objects or invoke
+  the callbacks yet.
 - No Local APIC MMIO mapping or xAPIC ICR / x2APIC ICR writer exists.
 - No INIT/SIPI transport, delays, startup timeout/retry sequence, or mailbox
   reuse/recovery policy exists.
@@ -218,7 +213,11 @@ The callback code and resolver remain trusted kernel-owned inputs.
 
 ## Validation boundary
 
-`tools/test_ap_trampoline.py` contains reference-model and source-contract tests.
+`tools/test_ap_trampoline_validation.py` contains 58 reference-model and
+source-contract tests for the concrete page/root, complete resource-extent, and
+AP-local cache gates. The SMP suite additionally tests the cross-CPU lock-owner
+query. `tools/test_ap_trampoline.py` also covers preparation
+and mailbox behavior. These host tests do not execute the NASM implementation.
 `tools/test_artifact_verifier.py` validates synthetic trampoline header/mailbox
 fixtures. `make check-audit` checks the build manifest, ABI, linker layout,
 position-independence, and UEFI handoff; `make check-boot` exercises the host

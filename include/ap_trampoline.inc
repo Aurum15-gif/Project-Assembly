@@ -111,8 +111,10 @@ endstruc
 ; PAT/MTRR snapshot. expected_root_generation binds the context to the request's
 ; generation token. allocator_info and expected_allocator_generation bind the
 ; extent checks to the live page-owner ledger. stack_size and cpu_local_size
-; describe the complete owned virtual objects; their pages must be allocated
-; under the dedicated PAGE_OWNER_AP_* IDs.
+; describe the complete owned writable objects; their pages must use the
+; dedicated PAGE_OWNER_AP_* IDs. entry_code_base/size describe the complete
+; supervisor RO/executable kernel-owned code extent containing the AP entry.
+; The AP-local cache gate separately captures the executing AP's PAT/MTRRs.
 %define AP_TRAMPOLINE_VALIDATE_CONTEXT_VALID (1 << 0)
 struc AP_TRAMPOLINE_VALIDATE_CONTEXT
     .boot_info:                    resq 1
@@ -128,15 +130,38 @@ struc AP_TRAMPOLINE_VALIDATE_CONTEXT
     .expected_allocator_generation: resq 1
     .stack_size:                    resq 1
     .cpu_local_size:                resq 1
+    .entry_code_base:               resq 1
+    .entry_code_size:               resq 1
 endstruc
 
-%if AP_TRAMPOLINE_VALIDATE_CONTEXT_size != 96
-    %error "AP_TRAMPOLINE_VALIDATE_CONTEXT must remain exactly 96 bytes"
+%if AP_TRAMPOLINE_VALIDATE_CONTEXT_size != 112
+    %error "AP_TRAMPOLINE_VALIDATE_CONTEXT must remain exactly 112 bytes"
+%endif
+
+; AP-local cache qualification runs on the AP itself after the target root is
+; active and before CPU admission. Scratch records are caller-owned, writable,
+; non-overlapping storage. The function captures that AP's actual CPU, paging,
+; PAT, and MTRR state before re-running the read-only root/resource validation.
+%define AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT_VALID (1 << 0)
+struc AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT
+    .request:                       resq 1
+    .cpu_info:                      resq 1
+    .paging_info:                   resq 1
+    .cache_policy_info:             resq 1
+    .mtrr_ranges:                   resq 1
+    .mtrr_capacity:                 resd 1
+    .flags:                         resd 1
+    .reserved:                      resq 1
+endstruc
+
+%if AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT_size != 56
+    %error "AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT must remain exactly 56 bytes"
 %endif
 
 %define AP_TRAMPOLINE_MIN_STACK_BYTES       4096
 %define AP_TRAMPOLINE_MAX_STACK_BYTES       65536
 %define AP_TRAMPOLINE_MAX_CPU_LOCAL_BYTES   16384
+%define AP_TRAMPOLINE_MAX_ENTRY_CODE_BYTES  1048576
 
 ; ap_trampoline_prepare(RDI=AP_TRAMPOLINE_REQUEST *) -> AP_TRAMPOLINE_STATUS_*.
 ; `validate_page` receives RDI=request and returns EAX=1 only if the physical

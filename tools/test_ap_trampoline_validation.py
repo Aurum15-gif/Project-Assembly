@@ -30,6 +30,7 @@ EFI_MEMORY_HOT_PLUGGABLE = 1 << 16
 EFI_MEMORY_XP = 1 << 10
 EFI_MEMORY_ISA_VALID = 1 << 62
 
+PAGE_OWNER_KERNEL = 1
 PAGE_OWNER_AP_STACK = 6
 PAGE_OWNER_AP_CPU_LOCAL = 7
 PAGE_OWNER_GENERIC = 5
@@ -99,6 +100,21 @@ class Request:
 
 
 @dataclass(frozen=True)
+class APState:
+    features: frozenset[str] = frozenset({"msr", "mtrr", "pat", "pae", "long-mode", "nx"})
+    bsp_apic_id: int = 0
+    lock_owner_apic_id: int = 0
+    global_lock_held: bool = True
+    interrupts_enabled: bool = False
+    root_physical: int = ROOT_PHYSICAL
+    physical_bits: int = 48
+    virtual_bits: int = 48
+    pat0_wb: bool = True
+    mtrr_valid: bool = True
+    non_wb_pages: tuple[int, ...] = ()
+
+
+@dataclass(frozen=True)
 class Context:
     boot_magic_ok: bool = True
     boot_version: int = 2
@@ -129,6 +145,7 @@ class Context:
     target_cr4: int = 1 << 5
     target_efer: int = (1 << 8) | (1 << 10) | (1 << 11)
     target_root_physical: int = ROOT_PHYSICAL
+    target_physical_bits: int = 48
     target_virtual_bits: int = 48
     target_levels: int = 4
     la57: bool = False
@@ -139,8 +156,11 @@ class Context:
     expected_allocator_generation: int = 19
     stack_size: int = 2 * PAGE_SIZE
     cpu_local_size: int = 128
+    entry_code_base: int = 0xFFFF800000020000
+    entry_code_size: int = 512
     owner_ledger_valid: bool = True
     owner_ranges: tuple[OwnerRange, ...] = (
+        OwnerRange(0x400000, 1, PAGE_OWNER_KERNEL),
         OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
         OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL),
     )
@@ -164,7 +184,7 @@ def _walk_map(context: Context) -> dict[int, Walk]:
 
 def _walk(context: Context, address: int) -> Walk:
     _fail(context.resolver_available, "resolver")
-    result = _walk_map(context).get(address)
+    result = _walk_map(context).get(address & ~(PAGE_SIZE - 1))
     _fail(result is not None, "not-present")
     assert result is not None
     return result
@@ -188,6 +208,7 @@ def _validate_owned_extent(
     expected_owner: int,
     permission_reason: str,
     cache_reason: str,
+    expected_permissions: int = PRESENT | WRITABLE | NX,
 ) -> None:
     _fail(context.allocator_valid and context.owner_ledger_valid, "allocator-ledger")
     _fail(context.expected_allocator_generation > 0, "allocator-generation")
@@ -203,7 +224,7 @@ def _validate_owned_extent(
 
     for virtual_page in range(first_page, last_page, PAGE_SIZE):
         walk = _walk(context, virtual_page)
-        _fail((walk.flags & (PRESENT | WRITABLE | USER | NX)) == (PRESENT | WRITABLE | NX), permission_reason)
+        _fail((walk.flags & (PRESENT | WRITABLE | USER | NX)) == expected_permissions, permission_reason)
         _fail(walk.pat_index == 0 and walk.effective_wb, cache_reason)
         _fail(walk.physical > 0 and walk.physical % PAGE_SIZE == 0, "physical-page-alignment")
         physical_end = walk.physical + PAGE_SIZE
@@ -217,6 +238,24 @@ def _validate_owned_extent(
                 _fail(owner.base <= walk.physical and owner_end >= physical_end, "owner-partial")
                 owners.append(owner)
         _fail(len(owners) == 1 and owners[0].owner_id == expected_owner, "owner-mismatch")
+
+
+def validate_local_cache(request: Request, context: Context, ap: APState) -> None:
+    """Model AP-side capture and repeat validation using that CPU's own cache state."""
+    required = {"msr", "mtrr", "pat", "pae", "long-mode", "nx"}
+    _fail(required.issubset(ap.features), "ap-cache-features")
+    _fail(not ap.interrupts_enabled, "ap-interrupts-enabled")
+    _fail(ap.global_lock_held and ap.lock_owner_apic_id == ap.bsp_apic_id, "ap-bsp-lock-owner")
+    _fail(ap.root_physical == request.root_physical == context.target_root_physical, "ap-active-root")
+    _fail(ap.physical_bits == context.target_physical_bits, "ap-physical-width")
+    _fail(ap.virtual_bits == request.virtual_bits == context.target_virtual_bits, "ap-virtual-width")
+    _fail(ap.pat0_wb, "ap-pat0")
+    _fail(ap.mtrr_valid, "ap-mtrr")
+    local_walks = tuple(
+        (va, replace(walk, effective_wb=walk.physical not in ap.non_wb_pages))
+        for va, walk in context.walks
+    )
+    validate_root(request, replace(context, walks=local_walks))
 
 
 def validate_page(request: Request, context: Context) -> None:
@@ -318,6 +357,19 @@ def validate_root(request: Request, context: Context) -> None:
     cpu_local_end = request.cpu_local + context.cpu_local_size
     _fail(cpu_local_end < (1 << 64) and cpu_local_end > request.cpu_local, "cpu-local-overflow")
     _fail(not (stack_base < cpu_local_end and request.cpu_local < request.stack_top), "extent-overlap")
+    code_base = context.entry_code_base
+    code_size = context.entry_code_size
+    _fail(code_base > 0 and 0 < code_size <= 1024 * 1024, "entry-code-size")
+    code_end = code_base + code_size
+    _fail(code_end < (1 << 64) and code_end > code_base, "entry-code-overflow")
+    _fail(code_base <= request.entry < code_end, "entry-outside-code")
+    _fail(_canonical(code_base, request.virtual_bits) and _canonical(code_end - 1, request.virtual_bits), "entry-code-canonical")
+    _fail(not (code_base < request.stack_top and stack_base < code_end), "entry-code-stack-overlap")
+    _fail(not (code_base < cpu_local_end and request.cpu_local < code_end), "entry-code-cpu-local-overlap")
+    _validate_owned_extent(
+        request, context, code_base, code_size, PAGE_OWNER_KERNEL,
+        "entry-code-permissions", "entry-code-cache", PRESENT,
+    )
     _validate_owned_extent(
         request, context, stack_base, context.stack_size, PAGE_OWNER_AP_STACK,
         "stack-permissions", "stack-cache",
@@ -522,6 +574,7 @@ class ReferenceTests(unittest.TestCase):
 
     def test_each_stack_page_requires_the_dedicated_allocator_owner(self):
         owners = (
+            OwnerRange(0x400000, 1, PAGE_OWNER_KERNEL),
             OwnerRange(0x500000, 1, PAGE_OWNER_AP_STACK),
             OwnerRange(0x501000, 1, PAGE_OWNER_GENERIC),
             OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL),
@@ -534,6 +587,7 @@ class ReferenceTests(unittest.TestCase):
         rows = dict(Context().walks)
         rows[0xFFFF800000031000] = Walk(0x601000, PAGE_SIZE, PRESENT | WRITABLE | NX)
         owners = (
+            OwnerRange(0x400000, 1, PAGE_OWNER_KERNEL),
             OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
             OwnerRange(0x600000, 2, PAGE_OWNER_AP_CPU_LOCAL),
         )
@@ -545,6 +599,7 @@ class ReferenceTests(unittest.TestCase):
         rows = dict(Context().walks)
         rows[0xFFFF800000031000] = Walk(0x601000, PAGE_SIZE, PRESENT | WRITABLE | NX)
         owners = (
+            OwnerRange(0x400000, 1, PAGE_OWNER_KERNEL),
             OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
             OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL),
         )
@@ -552,12 +607,118 @@ class ReferenceTests(unittest.TestCase):
             validate_root(request, replace(Context(), cpu_local_size=64, owner_ranges=owners, walks=tuple(rows.items())))
 
         owners = (
+            OwnerRange(0x400000, 1, PAGE_OWNER_KERNEL),
             OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
             OwnerRange(0x600000, 2, PAGE_OWNER_AP_CPU_LOCAL),
         )
         rows[0xFFFF800000031000] = replace(rows[0xFFFF800000031000], flags=PRESENT | WRITABLE)
         with self.assertRaisesRegex(Reject, "cpu-local-permissions"):
             validate_root(request, replace(Context(), cpu_local_size=64, owner_ranges=owners, walks=tuple(rows.items())))
+
+    def test_complete_entry_code_extent_requires_kernel_owned_rx_wb_pages(self):
+        request = replace(Request(), entry=0xFFFF800000020100)
+        context = replace(Context(), entry_code_base=0xFFFF800000020000, entry_code_size=0x1800,
+                          owner_ranges=(
+                              OwnerRange(0x400000, 2, PAGE_OWNER_KERNEL),
+                              OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
+                              OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL),
+                          ),
+                          walks=Context().walks + ((0xFFFF800000021000, Walk(0x401000, PAGE_SIZE, PRESENT)),))
+        validate_root(request, context)
+
+    def test_entry_code_extent_checks_every_interior_page(self):
+        request = replace(Request(), entry=0xFFFF800000020100)
+        rows = dict(Context().walks)
+        rows[0xFFFF800000021000] = Walk(0x401000, PAGE_SIZE, PRESENT | NX)
+        context = replace(Context(), entry_code_size=0x1800,
+                          owner_ranges=(OwnerRange(0x400000, 2, PAGE_OWNER_KERNEL),
+                                        OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
+                                        OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL)),
+                          walks=tuple(rows.items()))
+        with self.assertRaisesRegex(Reject, "entry-code-permissions"):
+            validate_root(request, context)
+
+    def test_entry_code_extent_requires_read_only_supervisor_executable_mapping(self):
+        rows = dict(Context().walks)
+        rows[Request().entry] = Walk(0x400000, PAGE_SIZE, PRESENT | WRITABLE)
+        with self.assertRaisesRegex(Reject, "entry-code-permissions"):
+            validate_root(Request(), replace(Context(), walks=tuple(rows.items())))
+
+    def test_ap_local_cache_gate_uses_the_executing_cpus_own_state(self):
+        validate_local_cache(Request(), Context(), APState())
+
+    def test_ap_local_cache_gate_rejects_missing_cpu_cache_features(self):
+        ap = replace(APState(), features=frozenset({"msr", "pat", "pae", "long-mode", "nx"}))
+        with self.assertRaisesRegex(Reject, "ap-cache-features"):
+            validate_local_cache(Request(), Context(), ap)
+
+    def test_ap_local_cache_gate_rejects_incompatible_root_or_width(self):
+        for ap, reason in (
+            (replace(APState(), root_physical=ROOT_PHYSICAL + PAGE_SIZE), "ap-active-root"),
+            (replace(APState(), physical_bits=46), "ap-physical-width"),
+            (replace(APState(), virtual_bits=57), "ap-virtual-width"),
+        ):
+            with self.subTest(ap=ap), self.assertRaisesRegex(Reject, reason):
+                validate_local_cache(Request(), Context(), ap)
+
+    def test_ap_local_cache_gate_requires_interrupts_off_and_bsp_lock_owner(self):
+        for ap, reason in (
+            (replace(APState(), interrupts_enabled=True), "ap-interrupts-enabled"),
+            (replace(APState(), global_lock_held=False), "ap-bsp-lock-owner"),
+            (replace(APState(), lock_owner_apic_id=1), "ap-bsp-lock-owner"),
+        ):
+            with self.subTest(ap=ap), self.assertRaisesRegex(Reject, reason):
+                validate_local_cache(Request(), Context(), ap)
+
+    def test_ap_local_cache_gate_rejects_non_wb_pat_or_mtrr_state(self):
+        with self.assertRaisesRegex(Reject, "ap-pat0"):
+            validate_local_cache(Request(), Context(), replace(APState(), pat0_wb=False))
+        with self.assertRaisesRegex(Reject, "ap-mtrr"):
+            validate_local_cache(Request(), Context(), replace(APState(), mtrr_valid=False))
+
+    def test_ap_local_cache_gate_rechecks_every_resource_under_local_mtrrs(self):
+        ap = replace(APState(), non_wb_pages=(0x401000,))
+        request = replace(Request(), entry=Request().entry + 0x100)
+        context = replace(Context(), entry_code_size=0x1800,
+                          owner_ranges=(OwnerRange(0x400000, 2, PAGE_OWNER_KERNEL),
+                                        OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
+                                        OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL)),
+                          walks=Context().walks + ((0xFFFF800000021000, Walk(0x401000, PAGE_SIZE, PRESENT)),))
+        with self.assertRaisesRegex(Reject, "entry-code-cache"):
+            validate_local_cache(request, context, ap)
+
+    def test_entry_code_extent_requires_kernel_owner_for_each_page(self):
+        context = replace(Context(), owner_ranges=(
+            OwnerRange(0x400000, 1, PAGE_OWNER_GENERIC),
+            OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
+            OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL),
+        ))
+        with self.assertRaisesRegex(Reject, "owner-mismatch"):
+            validate_root(Request(), context)
+
+    def test_entry_must_be_inside_declared_code_extent(self):
+        request = replace(Request(), entry=Request().entry + 128)
+        with self.assertRaisesRegex(Reject, "entry-outside-code"):
+            validate_root(request, replace(Context(), entry_code_size=128))
+
+    def test_code_extent_rejects_overlap_with_stack_or_cpu_local(self):
+        with self.assertRaisesRegex(Reject, "entry-code-stack-overlap"):
+            validate_root(Request(), replace(Context(), entry_code_base=Request().stack_top - PAGE_SIZE, entry_code_size=0x12000))
+        with self.assertRaisesRegex(Reject, "entry-code-cpu-local-overlap"):
+            validate_root(Request(), replace(Context(), entry_code_size=0x11000))
+
+    def test_code_extent_rejects_zero_oversized_wrapping_and_noncanonical_ranges(self):
+        for context in (
+            replace(Context(), entry_code_size=0),
+            replace(Context(), entry_code_size=1024 * 1024 + 1),
+            replace(Context(), entry_code_base=0xFFFFFFFFFFFFFF00, entry_code_size=512),
+            replace(Context(), entry_code_base=0x0000800000000000, entry_code_size=512),
+            # The first byte is canonical, but the final occupied byte crosses
+            # from the lower canonical half into the noncanonical hole.
+            replace(Context(), entry_code_base=0x00007FFFFFFFF000, entry_code_size=8192),
+        ):
+            with self.subTest(context=context), self.assertRaises(Reject):
+                validate_root(Request(), context)
 
     def test_rejects_unbounded_or_misaligned_stack_extent(self):
         for context in (
@@ -601,7 +762,10 @@ class ReferenceTests(unittest.TestCase):
 class SourceContractTests(unittest.TestCase):
     def test_validation_context_abi_has_fixed_size_and_generation_binding(self):
         self.assertIn("struc AP_TRAMPOLINE_VALIDATE_CONTEXT", ABI)
-        self.assertIn("AP_TRAMPOLINE_VALIDATE_CONTEXT_size != 96", ABI)
+        self.assertIn("AP_TRAMPOLINE_VALIDATE_CONTEXT_size != 112", ABI)
+        self.assertIn(".entry_code_base", ABI)
+        self.assertIn(".entry_code_size", ABI)
+        self.assertIn("AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT_size != 56", ABI)
         self.assertIn(".expected_root_generation", ABI)
         self.assertIn(".cache_policy_info", ABI)
         self.assertIn(".expected_allocator_generation", ABI)
@@ -611,6 +775,14 @@ class SourceContractTests(unittest.TestCase):
     def test_concrete_callbacks_are_exported_and_used_as_walk_policies(self):
         self.assertIn("GLOBAL ap_trampoline_validate_page", VALIDATOR)
         self.assertIn("GLOBAL ap_trampoline_validate_root", VALIDATOR)
+        self.assertIn("GLOBAL ap_trampoline_validate_local_cache", VALIDATOR)
+        self.assertIn("call cpu_detect", VALIDATOR)
+        self.assertIn("call paging_capture_context", VALIDATOR)
+        self.assertIn("call cache_policy_capture", VALIDATOR)
+        self.assertIn("AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT", VALIDATOR)
+        self.assertIn("cmp ecx, 18", VALIDATOR)
+        self.assertIn("PAGING_INFO.root_physical", VALIDATOR)
+        self.assertIn("PAGE_OWNER_KERNEL", VALIDATOR)
         self.assertIn("call paging_walk_virtual", VALIDATOR)
         self.assertIn("MEMORY_RESERVATION_AP_TRAMPOLINE", VALIDATOR)
         self.assertIn("EFI_LOADER_DATA", VALIDATOR)
@@ -620,6 +792,36 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("PAGE_OWNER_AP_STACK", VALIDATOR)
         self.assertIn("PAGE_OWNER_AP_CPU_LOCAL", VALIDATOR)
         self.assertIn("add r13, PAGE_ALLOCATOR_PAGE_SIZE", VALIDATOR)
+
+    def test_code_extent_checks_final_byte_after_recomputing_end(self):
+        self.assertIn(
+            "mov rax, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.entry_code_base]\n"
+            "    mov rdx, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.entry_code_size]\n"
+            "    add rax, rdx\n    jc .root_bad\n    lea rdi, [rax - 1]",
+            VALIDATOR,
+        )
+
+    def test_ap_local_cache_gate_checks_bsp_lock_owner_before_and_after(self):
+        local = VALIDATOR[VALIDATOR.index("ap_trampoline_validate_local_cache:"):]
+        self.assertGreaterEqual(local.count("call paging_global_lock_is_held_by"), 2)
+        self.assertIn("APIC_INFO.bsp_apic_id", local)
+        self.assertIn("APIC_INFO_size", local)
+        self.assertIn("paging_global_lock_is_held_by", (ROOT / "kernel/mm/paging_smp.asm").read_text())
+
+    def test_ap_local_cache_gate_aligns_and_bounds_all_source_arrays(self):
+        local = VALIDATOR[VALIDATOR.index("ap_trampoline_validate_local_cache:"):]
+        for field in (
+            "MEMORY_MAP_INFO.ranges_pointer",
+            "MEMORY_MAP_INFO.reservations_pointer",
+            "PAGE_ALLOCATOR_INFO.free_ranges_pointer",
+            "PAGE_ALLOCATOR_INFO.owners_pointer",
+            "CACHE_POLICY_INFO.ranges_pointer",
+        ):
+            marker = f"mov r10, [r10 + {field}]"
+            self.assertIn(marker, local)
+            tail = local.split(marker, 1)[1]
+            self.assertIn("test r10, 7\n    jnz .local_bad", tail.split("AP_LOCAL_ADD_REGION", 1)[0])
+        self.assertGreaterEqual(local.count("cmp ecx, 1\n    jb .local_bad"), 5)
 
     def test_walkers_copy_paging_snapshot_before_walk(self):
         self.assertIn("rep movsq", VALIDATOR)

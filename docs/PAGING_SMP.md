@@ -4,6 +4,8 @@
 
 Milestone 73 adds the owner-aware global page-table mutation lock, a MADT-derived
 CPU inventory, and a generation/acknowledgement-based TLB shootdown protocol.
+Milestone 79 adds a read-only cross-CPU query so an AP can prove the BSP still
+owns the mutation lock during its local resource/cache qualification.
 It is a coordination foundation, not complete SMP bring-up. Startup publishes
 only the bootstrap processor (BSP) as ONLINE. Other MADT processors are
 recorded as PRESENT but OFFLINE. No AP is started, no local-APIC/x2APIC IPI
@@ -24,6 +26,10 @@ full APIC ID plus one; zero means no owner is published.
   Contenders return BUSY rather than spinning with interrupts disabled.
 - `paging_global_lock_is_owned` returns true only when IF=0, the lock word is
   held, and the current APIC ID matches the owner sidecar.
+- `paging_global_lock_is_held_by` is a read-only cross-CPU query. Given an
+  expected APIC ID, it requires IF=0 and verifies both the lock word and the
+  APIC-ID+1 owner sidecar. It is intended for a BSP-held lock surrounding a
+  remote AP's bounded read-only validation; it never transfers ownership.
 - `paging_global_lock_release` clears the owner sidecar before publishing the
   unlocked word, and only the owning CPU can release it.
 
@@ -118,20 +124,22 @@ does not deliver an IPI or consume this transport contract.
 
 ## AP trampoline mapping validation
 
-Milestones 77–78 add concrete `ap_trampoline_validate_page` and
-`ap_trampoline_validate_root` callbacks. They validate the BootInfo low-page
-reservation and walk the exact target root through its trusted page-table
-resolver. The low SIPI page requires an exact 4-KiB RW/executable supervisor WB
-identity mapping; the AP entry must be executable. The complete page spans of
-the AP stack and CPU-local object must be RW/NX/supervisor/WB, and every backing
-page must carry the dedicated `PAGE_OWNER_AP_STACK` or
-`PAGE_OWNER_AP_CPU_LOCAL` allocator ownership tag. The validator uses the
-allocator's read-only owner predicate and rechecks its generation before
-returning. PAT leaf encodings are page-size aware, and effective WB is checked
-against the captured MTRR snapshot and current BSP PAT/CR0 state. This is
-preparation-only validation: it does not allocate the objects, establish that
-a future AP has identical cache state, activate CR3, or send an IPI. Startup
-remains BSP-only. See `docs/AP_TRAMPOLINE.md`.
+Milestones 77–79 add `ap_trampoline_validate_page`,
+`ap_trampoline_validate_root`, and `ap_trampoline_validate_local_cache`. The
+root validator checks the complete AP entry-code extent as supervisor
+RO/executable/WB and requires `PAGE_OWNER_KERNEL` ownership for every physical
+page. The complete page spans of the AP stack and CPU-local object must be
+RW/NX/supervisor/WB, with dedicated `PAGE_OWNER_AP_STACK` or
+`PAGE_OWNER_AP_CPU_LOCAL` ownership. The owner predicate checks full-page
+coverage and excludes free-page overlap; allocator generations are rechecked.
+The AP-local gate captures CPU features, active paging state, PAT, and MTRRs on
+the executing AP, then reruns the resource proofs against that CPU's actual
+cache state. The AP gate calls `paging_global_lock_is_held_by` before and after
+the proof, requiring IF=0 and verifying that the lock word and owner sidecar
+still name the BSP APIC ID. The BSP must retain that lock until the AP-side
+proof completes. These are preparation/qualification APIs only: they do not
+allocate resources, activate CR3, or send an IPI. Startup remains BSP-only. See
+`docs/AP_TRAMPOLINE.md`.
 
 ## Current integration boundary
 
@@ -139,11 +147,14 @@ The APIs and invariants are implemented and linked into both kernel outputs,
 but current mapping/unmapping operations still target inactive roots and do
 not call `paging_smp_tlb_shootdown`. There is no CR3 activation path and only
 the BSP is online, so no live multi-CPU shootdown can occur in this build.
-Milestone 74 validates the currently enabled BSP APIC mode read-only and
-prepares INIT/SIPI command fields, but there is still no APIC MMIO mapping,
-ICR/MSR write, AP trampoline, AP-start delivery, IDT vector handler, or
+The BSP can prepare a validated AP trampoline mailbox, and the UEFI loader
+loads/reserves its low-memory image. Read-only callbacks validate the target
+root, the full code/stack/CPU-local extents, allocator ownership, and the
+executing AP's cache policy. None is wired into startup. There is still no
+APIC MMIO mapping, ICR/MSR write, INIT/SIPI delivery, AP IDT vector handler, or
 installed sender callback. The BSP-only initialization state must not be
-mistaken for AP startup or validated SMP execution. See `docs/APIC_DISCOVERY.md`.
+mistaken for AP startup or validated SMP execution. See
+`docs/APIC_DISCOVERY.md` and `docs/AP_TRAMPOLINE.md`.
 
 Startup calls `paging_smp_init` only after the inherited page-table root has
 passed the complete alias/ownership scan and before the empty MMIO registry is
@@ -153,9 +164,11 @@ skipped and allocator claims/releases remain disabled by the SMP gate.
 ## Validation boundary
 
 `tools/test_paging_smp.py` exercises a Python reference model and source
-contracts for owner checks, CPU inventory, shootdown generations, timeout and
-late acknowledgements, poison handling, invalidation selection, and startup
-wiring. It does not execute the NASM routines or deliver a hardware IPI.
+contracts for owner checks (including the cross-CPU owner query), CPU inventory,
+shootdown generations, timeout and late acknowledgements, poison handling,
+invalidation selection, and startup wiring. The suite contains 69 passing
+cases at this checkpoint. It does not execute the NASM routines or deliver a
+hardware IPI.
 NASM is unavailable in the current build environment, so no native assembly
 or link is claimed. QEMU and OVMF are also unavailable, so no virtual firmware
 boot, AP startup, SMP execution, TLB shootdown, or physical-hardware validation

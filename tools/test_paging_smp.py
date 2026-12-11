@@ -54,6 +54,12 @@ class OwnerAwareLock:
     def is_owned(self, apic_id: int) -> bool:
         return self.locked and self.owner == apic_id + 1
 
+    def is_held_by(self, apic_id: int, interrupts_enabled: bool = False) -> bool:
+        return (
+            not interrupts_enabled and 0 <= apic_id < 0xFFFFFFFF
+            and self.locked and self.owner == apic_id + 1
+        )
+
     def release(self, apic_id: int, interrupts_enabled: bool = False) -> int:
         if interrupts_enabled or not self.is_owned(apic_id):
             return OWNER
@@ -308,6 +314,16 @@ class OwnerLockTests(unittest.TestCase):
         self.assertEqual(lock.acquire(7), OK)
         self.assertTrue(lock.is_owned(7))
         self.assertFalse(lock.is_owned(8))
+
+    def test_cross_cpu_query_confirms_named_owner_and_interrupt_state(self):
+        lock = OwnerAwareLock()
+        self.assertEqual(lock.acquire(7), OK)
+        self.assertTrue(lock.is_held_by(7))
+        self.assertFalse(lock.is_held_by(8))
+        self.assertFalse(lock.is_held_by(0xFFFFFFFF))
+        self.assertFalse(lock.is_held_by(7, interrupts_enabled=True))
+        self.assertEqual(lock.owner, 8)
+        self.assertTrue(lock.locked)
 
     def test_non_owner_cannot_release_lock(self):
         lock = OwnerAwareLock()
@@ -607,7 +623,7 @@ class InvalidationModelTests(unittest.TestCase):
 class SourceContractTests(unittest.TestCase):
     def test_owner_aware_lock_is_exported_and_uses_apic_owner_sidecar(self):
         for name in ("paging_global_lock_try_acquire", "paging_global_lock_is_owned",
-                     "paging_global_lock_release"):
+                     "paging_global_lock_is_held_by", "paging_global_lock_release"):
             self.assertIn(f"GLOBAL {name}", ASM)
         self.assertIn("paging_global_mutation_lock_owner", ASM)
         self.assertIn("cmp [rel paging_global_mutation_lock_owner], rax", ASM)
@@ -615,6 +631,15 @@ class SourceContractTests(unittest.TestCase):
             "paging_global_lock_is_owned:", 1)[0]
         self.assertIn("pushfq", lock_fn)
         self.assertIn("test rax, 0x200", lock_fn)
+
+    def test_cross_cpu_lock_query_checks_if_state_and_expected_owner(self):
+        fn = ASM.split("paging_global_lock_is_held_by:", 1)[1].split(
+            "paging_global_lock_release:", 1)[0]
+        self.assertIn("pushfq", fn)
+        self.assertIn("test rax, 0x200", fn)
+        self.assertIn("cmp qword [rel paging_global_mutation_lock], 1", fn)
+        self.assertIn("cmp [rel paging_global_mutation_lock_owner], r12", fn)
+        self.assertIn("cmp r12, 0xFFFFFFFE", fn)
 
     def test_intel_topology_apic_id_is_read_from_edx(self):
         fn = ASM.split("paging_smp_current_apic_id:", 1)[1].split(

@@ -112,6 +112,12 @@ endstruc
 ; after AP admission. CPU-online operations require both HAS_IPI and a nonzero
 ; callback pointer; this prevents a forged flag from authorizing AP execution.
 
+; paging_global_lock_is_held_by(RDI=expected owner APIC ID) -> EAX=1/0.
+; Read-only cross-CPU query. Requires IF=0 on the querying CPU and verifies
+; both the global lock state and the APIC_ID+1 owner sidecar. This is intended
+; for a BSP-held lock around a remote AP's bounded read-only validation; it does
+; not transfer ownership or authorize the querying AP to mutate shared state.
+
 ; paging_smp_init(RDI=PAGING_SMP_INIT_CONTEXT *) -> PAGING_SMP_STATUS_*.
 ; Enumerates MADT-enabled / online-capable processors, requires the current
 ; processor to appear exactly once, registers it as the BSP, and records its
