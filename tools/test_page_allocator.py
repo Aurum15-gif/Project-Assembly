@@ -353,6 +353,11 @@ def main() -> None:
         "PAGE_ALLOCATOR_ERROR_NOT_FREE",
         "PAGE_ALLOCATOR_ERROR_LOCK_REQUIRED",
         "PAGE_ALLOCATOR_ERROR_SMP_BARRIER",
+        "ALLOC_LOCAL_OUTPUT_END",
+        "ALLOC_LOCAL_FREE_END",
+        "alloc_output_info_ok",
+        "alloc_output_free_ok",
+        "alloc_output_owner_ok",
     ):
         assert token in allocate_asm, token
     assert allocate_asm.index("call page_allocator_claim") < allocate_asm.index("mov [r15], rax")
