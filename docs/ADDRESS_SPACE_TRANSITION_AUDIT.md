@@ -358,3 +358,19 @@ tests remain separate and do not activate the candidate root. A READY report
 continues to mean that software preconditions passed and that PCID 0 requires a
 future flushing CR3 load; it is not evidence of an executed address-space
 transition.
+
+
+## M160 fatal exception-path dependency composition
+
+M160 makes the generation-sealed transition-precondition gate call
+`address_space_build_verify_fault_path`. That routine itself composes the full
+descriptor-state audit and validates candidate-root mappings of `isr_common`,
+`kernel_exception_dispatch`, `arch_serial_write`, the fatal, NMI, MCE and
+double-fault messages, `fault_diagnostics_start/end`, and `serial_ready`. It
+checks the required supervisor R/X, R/NX, and W/NX permissions through the
+cache-aware transition-range verifier.
+
+This makes the exception-delivery dependency chain part of activation READY,
+rather than leaving M152 as an unrelated standalone audit. Errors fail closed
+before `paging_space_seal_for_activation`; startup remains disconnected and
+there is still no CR3 write, page-table mutation, or TLB operation.
