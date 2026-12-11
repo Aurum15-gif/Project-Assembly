@@ -779,6 +779,23 @@ address_space_build_verify_cpu_state:
     jz .cpu_state_bad_context
     test r15, r15
     jz .cpu_state_bad_context
+    mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.direct_map_context]
+    test rax, rax
+    jz .cpu_state_bad_context
+    test rax, 7
+    jnz .cpu_state_bad_context
+    cmp [rax + DIRECT_MAP_INSTALL_CONTEXT.target_paging_info], r14
+    jne .cpu_state_bad_context
+    mov rax, [rax + DIRECT_MAP_INSTALL_CONTEXT.cache_policy_info]
+    test rax, rax
+    jz .cpu_state_bad_context
+    test rax, 7
+    jnz .cpu_state_bad_context
+    mov [rsp], rax
+    mov rdi, rax
+    call cache_policy_verify_live_snapshot
+    test eax, eax
+    jnz .cpu_state_stale
     mov rax, [r14 + PAGING_INFO.root_physical]
     cmp rax, [rbp + ADDRESS_SPACE_BUILD_INFO.root_physical]
     jne .cpu_state_incomplete
@@ -949,6 +966,7 @@ address_space_build_verify_cpu_state:
     mov rdx, [r13 + PAGING_SPACE_CONTEXT.resolver_cookie]
     mov r8d, 1
     mov r9d, ADDRESS_SPACE_TRANSITION_MAP_NX | ADDRESS_SPACE_TRANSITION_MAP_ALLOW_LARGE
+    mov r10, [rsp]
     call address_space_transition_verify_range
     test eax, eax
     jnz .cpu_state_mapping_error
@@ -1074,6 +1092,20 @@ address_space_build_verify_descriptor_state:
     test eax, eax
     jnz .descriptor_return
 
+    ; Share the validated live cache-policy snapshot with all later GDT,
+    ; TSS stack, and IDT handler range walks.
+    mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.direct_map_context]
+    test rax, rax
+    jz .descriptor_input
+    test rax, 7
+    jnz .descriptor_input
+    mov rax, [rax + DIRECT_MAP_INSTALL_CONTEXT.cache_policy_info]
+    test rax, rax
+    jz .descriptor_input
+    test rax, 7
+    jnz .descriptor_input
+    mov [rsp + 16], rax
+
     ; This bootstrap GDT has exactly five 8-byte slots, including a 16-byte
     ; 64-bit TSS descriptor at selector 0x18.
     cmp word [r12 + BSP_TRANSITION_STATE.gdtr_limit], BSP_GDT_BYTE_SIZE - 1
@@ -1154,6 +1186,7 @@ address_space_build_verify_descriptor_state:
     mov rcx, r13
     mov r8d, BSP_TSS_SIZE
     mov r9d, ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX
+    mov r10, [rsp + 16]
     call address_space_transition_verify_range
     test eax, eax
     jnz .descriptor_failed
@@ -1233,6 +1266,7 @@ address_space_build_verify_descriptor_state:
     jc .descriptor_failed
     mov r8d, BSP_TSS_STACK_BYTES
     mov r9d, ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX
+    mov r10, [rsp + 16]
     call address_space_transition_verify_range
     test eax, eax
     jnz .descriptor_failed
@@ -1296,6 +1330,7 @@ address_space_build_verify_descriptor_state:
     mov rcx, rax
     mov r8d, 1
     mov r9d, ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_EXEC
+    mov r10, [rsp + 16]
     call address_space_transition_verify_range
     test eax, eax
     jnz .descriptor_failed
