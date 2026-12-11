@@ -331,12 +331,12 @@ kernel_entry:
     mov r8d, CACHE_POLICY_MAX_VARIABLE_MTRRS
     call cache_policy_capture
     test eax, eax
-    jnz .direct_map_cache_unavailable
+    jnz .direct_map_cache_capture_unavailable
     lea rdi, [rel direct_map_info_record]
     lea rsi, [rel cache_policy_info_record]
     call direct_map_validate_cache
     test eax, eax
-    jnz .direct_map_cache_unavailable
+    jnz .direct_map_cache_validate_unavailable
     lea rdi, [rel serial_direct_map_cache_verified]
     call arch_serial_write
 
@@ -527,9 +527,18 @@ kernel_entry:
     call arch_serial_write
 .boot_map_plan_done:
     jmp .direct_map_done
-.direct_map_cache_unavailable:
-    lea rdi, [rel serial_direct_map_cache_unavailable]
+.direct_map_cache_capture_unavailable:
+    mov [rel direct_map_cache_capture_status], eax
+    lea rdi, [rel serial_direct_map_cache_capture_failed]
     call arch_serial_write
+    mov edi, [rel direct_map_cache_capture_status]
+    call arch_serial_write_hex64
+    jmp .direct_map_done
+.direct_map_cache_validate_unavailable:
+    lea rdi, [rel serial_direct_map_cache_validate_failed]
+    call arch_serial_write
+    mov edi, [rel direct_map_info_record + DIRECT_MAP_INFO.last_error]
+    call arch_serial_write_hex64
     jmp .direct_map_done
 .direct_map_unavailable:
     lea rdi, [rel serial_direct_map_unavailable]
@@ -1027,6 +1036,10 @@ serial_direct_map_plan_start:
     db 'Project Assembly: direct-map planning input range count (hex): ', 0
 serial_direct_map_cache_verify_start:
     db 'Project Assembly: direct-map cache-policy verification starting', 13, 10, 0
+serial_direct_map_cache_capture_failed:
+    db 'Project Assembly: PAT/MTRR snapshot capture failed; error code (hex): ', 0
+serial_direct_map_cache_validate_failed:
+    db 'Project Assembly: effective WB range validation failed; error code (hex): ', 0
 serial_acpi_discovery_start:
     db 'Project Assembly: ACPI discovery starting', 13, 10, 0
 serial_paging_root_inventory_init_start:
@@ -1199,6 +1212,9 @@ cache_policy_info_record:
 alignb 16
 cache_mtrr_ranges:
     resb CACHE_POLICY_MAX_VARIABLE_MTRRS * CACHE_MTRR_RANGE_size
+alignb 16
+direct_map_cache_capture_status:
+    resd 1
 alignb 16
 paging_root_set_info_record:
     resb PAGING_ROOT_SET_INFO_size

@@ -54,6 +54,18 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn('db "0123456789ABCDEF"', SERIAL)
         self.assertIn("resb 19", SERIAL)
 
+    def test_cache_policy_failures_report_capture_or_range_validation_status(self) -> None:
+        for token in (
+            ".direct_map_cache_capture_unavailable:",
+            ".direct_map_cache_validate_unavailable:",
+            "serial_direct_map_cache_capture_failed",
+            "serial_direct_map_cache_validate_failed",
+            "direct_map_cache_capture_status",
+            "call cache_policy_capture",
+            "call direct_map_validate_cache",
+        ):
+            self.assertIn(token, SOURCE)
+
     def test_startup_reports_progress_before_later_planning_gates(self) -> None:
         for token in (
             "serial_direct_map_plan_start",
