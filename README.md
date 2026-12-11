@@ -2,7 +2,9 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone
+## Current milestone — startup safety contract (Milestone 42)
+
+- Added eight host-side source regression tests that lock down early kernel-entry invariants: interrupt/direction state, private stack alignment, BSS clearing, boot-info validation ordering, framebuffer validation, no paging-control or TLB-changing instructions, safe halt loops, and the kernel-ready marker location. See `docs/KERNEL_STARTUP_CONTRACT.md`.
 
 - UEFI x64 application entry point (`boot/uefi/bootloader.asm`).
 - Loads `EFI/PROJECT/KERNEL.BIN` from the same FAT filesystem as the bootloader.
@@ -27,7 +29,7 @@ Project Assembly is a custom x86-64 desktop operating-system project. Its curren
 - An opt-in address-space lifecycle ledger records only existing, independently verified 4-KiB translations in an inactive PCID-0 root. It validates every target page's owner and effective permissions, rejects global leaves, keeps sorted non-overlapping records with a generation counter, verifies PTE absence before dropping a record after an external unmap, and seals the root with an explicit future TLB-flush requirement. It does not itself clear PTEs, reclaim tables, release pages, flush the TLB, or activate CR3. See `docs/PAGING_SPACE.md`.
 - An opt-in one-page unmap backend clears a verified 4-KiB PTE in an exclusive, never-activated address space, reclaims only empty intermediate tables, and trims/removes/splits the mapping ledger. It retains ownership of the mapped data page, reports detached table-page release leaks, rejects global leaves, and performs no TLB operation because the root has never been loaded. Active or previously activated roots are rejected. See `docs/PAGING_UNMAP.md`.
 
-**Validation status:** Python reference tests, source/ABI checks, and shell syntax checks pass, including the direct-map install size/boundary/failure reference suite. NASM is unavailable, so assembly and linking are unverified; QEMU/OVMF are also unavailable. The paging walker, mapping commit backend, and direct-map installer have not been assembled or exercised. The installer is linked but disconnected from startup; no new direct-map root is activated, no writable mapping windows are registered, and page-access zeroing remains unavailable. Do not use this source on the target PC yet.
+**Validation status:** Python reference tests, source/ABI checks, kernel-startup safety-contract tests, and shell syntax checks pass, including the direct-map install size/boundary/failure reference suite. NASM is unavailable, so assembly and linking are unverified; QEMU/OVMF are also unavailable. The paging walker, mapping commit backend, and direct-map installer have not been assembled or exercised. The installer is linked but disconnected from startup; no new direct-map root is activated, no writable mapping windows are registered, and page-access zeroing remains unavailable. Do not use this source on the target PC yet.
 
 This is a minimal boot milestone, not a usable desktop operating system. It has no scheduler, interrupt-controller routing, enabled hardware interrupts, device drivers, filesystem implementation, graphics driver, networking, audio, installer, or application support yet. MADT data is only inventoried; APIC MMIO has not been mapped or initialized. The current TSS/IST setup is limited to the bootstrap processor. Serial diagnostics use legacy COM1 I/O ports and are optional; a missing UART is not treated as a boot failure.
 
@@ -100,4 +102,4 @@ The `KERNEL.BIN` format is a temporary flat, position-independent bootstrap imag
 
 Do not use this build on a computer containing important data without first testing it in a virtual machine and using a separate, disposable USB device. The current code has not been validated on physical hardware. Secure Boot must be disabled for this unsigned custom EFI application.
 
-Boot-continuity mapping policy and activation limitations are documented in `docs/BOOT_CONTINUITY_MAP.md`. Startup generates a read-only plan; it does not install it or switch CR3.
+Kernel entry invariants are documented in `docs/KERNEL_STARTUP_CONTRACT.md`. Boot-continuity mapping policy and activation limitations are documented in `docs/BOOT_CONTINUITY_MAP.md`. Startup generates a read-only plan; it does not install it or switch CR3.

@@ -1,5 +1,35 @@
 # Implementation Status
 
+## Current milestone — kernel startup safety contract (Milestone 42)
+
+**Host-side source regression tests:** passing (8 tests)
+**Full `make check`:** passing
+**Native NASM assembly/link:** blocked because NASM is unavailable
+**Actual QEMU/OVMF boot:** blocked because QEMU and OVMF are unavailable
+**Target hardware:** not tested
+
+### Implemented
+
+1. Added `tools/test_kernel_startup.py` and integrated it into `make check`.
+2. Locked down interrupt and direction-flag initialization, private stack
+   alignment, BSS clearing before external calls, and boot-information
+   validation before firmware-pointer use.
+3. Added source checks for framebuffer validation before writes, absence of
+   paging-control/TLB-changing instructions in startup, safe idle/fatal halt
+   loops, and the kernel-ready marker location.
+4. Documented the invariants and validation boundary in
+   `docs/KERNEL_STARTUP_CONTRACT.md`.
+
+### Runtime boundary
+
+This milestone adds tests and documentation only; it does not change kernel
+runtime behavior. The checks inspect source and do not execute NASM. The
+project remains an early bootstrap, not an installable desktop OS. Do not
+install or boot it on the target PC before native build, VM boot, and hardware
+validation are completed.
+
+---
+
 ## Current milestone — automated UEFI/QEMU boot-test harness (Milestone 41)
 
 **Harness implementation:** complete

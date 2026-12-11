@@ -1,0 +1,74 @@
+#!/usr/bin/env python3
+"""Source-level regression tests for the kernel's pre-validation safety contract."""
+from __future__ import annotations
+
+import re
+import unittest
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = (ROOT / "kernel" / "entry.asm").read_text(encoding="utf-8")
+
+
+class KernelStartupContractTests(unittest.TestCase):
+    def test_entry_disables_interrupts_and_clears_direction_flag_first(self) -> None:
+        entry = SOURCE.split("kernel_entry:", 1)[1]
+        instructions = [line.strip().lower() for line in entry.splitlines() if line.strip() and not line.lstrip().startswith(";")]
+        self.assertEqual(instructions[:2], ["cli", "cld"])
+
+    def test_private_stack_is_aligned_before_first_call(self) -> None:
+        entry = SOURCE.split("kernel_entry:", 1)[1]
+        self.assertRegex(entry, r"lea\s+rsp,\s*\[rel\s+kernel_stack_top\]")
+        self.assertRegex(entry, r"and\s+rsp,\s*-16")
+        self.assertLess(entry.index("and rsp, -16"), entry.index("call "))
+
+    def test_bss_is_cleared_before_any_external_routine(self) -> None:
+        entry = SOURCE.split("kernel_entry:", 1)[1]
+        clear_end = entry.index("rep stosb")
+        first_call = entry.index("call ")
+        self.assertLess(clear_end, first_call)
+        self.assertIn("__bss_start", entry[:clear_end])
+        self.assertIn("__bss_end", entry[:clear_end])
+
+    def test_boot_information_is_validated_before_firmware_pointer_reads(self) -> None:
+        entry = SOURCE.split("kernel_entry:", 1)[1]
+        validation = entry.index("cmp dword [r12 + BI_VERSION]")
+        acpi_pointer = entry.index("mov rdi, [r12 + BI_ACPI_RSDP]")
+        memory_map_pointer = entry.index("mov rdx, [r12 + BI_MEMORY_MAP]")
+        self.assertLess(validation, acpi_pointer)
+        self.assertLess(validation, memory_map_pointer)
+
+    def test_framebuffer_is_fully_validated_before_first_clear_write(self) -> None:
+        entry = SOURCE.split("kernel_entry:", 1)[1]
+        clear = entry.index("rep stosd")
+        for check in ("BI_FRAMEBUFFER_BASE", "BI_FRAMEBUFFER_WIDTH", "BI_FRAMEBUFFER_HEIGHT",
+                      "BI_FRAMEBUFFER_STRIDE", "BI_FRAMEBUFFER_SIZE", "BI_FRAMEBUFFER_PIXEL_FORMAT"):
+            self.assertIn(check, entry[:clear])
+
+    def test_startup_does_not_activate_or_modify_paging_state(self) -> None:
+        forbidden = (
+            r"\bsti\b", r"\bmov\s+cr[034]\s*,", r"\bmov\s+cr[034],",
+            r"\bwrmsr\b", r"\binvlpg\b", r"\binvpcid\b",
+        )
+        code = "\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
+        for pattern in forbidden:
+            with self.subTest(pattern=pattern):
+                self.assertIsNone(re.search(pattern, code, flags=re.IGNORECASE))
+
+    def test_idle_and_fatal_paths_are_interrupt_safe_halt_loops(self) -> None:
+        idle = SOURCE.split("kernel_idle:", 1)[1].split("kernel_halt:", 1)[0]
+        halt = SOURCE.split("kernel_halt:", 1)[1].split("; draw_text input:", 1)[0]
+        self.assertRegex(idle, r"(?m)^\s*hlt\s*$")
+        self.assertRegex(idle, r"(?m)^\s*jmp\s+kernel_idle\s*$")
+        self.assertRegex(halt, r"(?m)^\s*cli\s*$")
+        self.assertRegex(halt, r"(?m)^\s*hlt\s*$")
+        self.assertRegex(halt, r"(?m)^\s*jmp\s+\.halt\s*$")
+
+    def test_kernel_idle_marker_is_emitted_from_idle_path(self) -> None:
+        idle = SOURCE.split("kernel_idle:", 1)[1].split("kernel_halt:", 1)[0]
+        self.assertIn("serial_kernel_idle", idle)
+        self.assertLess(idle.index("arch_serial_write"), idle.index("hlt"))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
