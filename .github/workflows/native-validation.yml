@@ -18,31 +18,54 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install native toolchain and VM firmware
+        id: bootstrap
         run: sudo env APT_ACQUIRE_TIMEOUT=30 tools/bootstrap_toolchain.sh --apply
 
       - name: Report toolchain readiness
+        id: doctor
         run: make doctor
 
       - name: Run source, ABI, and build-manifest audits
+        id: audit
         run: make check-audit
 
       - name: Run boot and artifact regression tests
+        id: boot-tests
         run: make check-boot
 
       - name: Test transactional build preservation and promotion
+        id: build-transaction
         run: make check-build-transaction
 
       - name: Run ACPI, PCIe, AML, and UEFI inventory reference tests
+        id: firmware
         run: make check-firmware
 
       - name: Run allocator, paging, and address-space reference tests
+        id: memory
         run: make check-memory
 
       - name: Assemble and link UEFI loader and kernel
+        id: native-build
         run: make native-build
 
       - name: Boot the generated image in QEMU with OVMF
+        id: qemu-boot
         run: python3 tools/qemu_boot_test.py --timeout 90
+
+      - name: Collect native validation report
+        if: always()
+        env:
+          NATIVE_STEP_BOOTSTRAP: ${{ steps.bootstrap.outcome }}
+          NATIVE_STEP_DOCTOR: ${{ steps.doctor.outcome }}
+          NATIVE_STEP_AUDIT: ${{ steps.audit.outcome }}
+          NATIVE_STEP_BOOT_TESTS: ${{ steps.boot-tests.outcome }}
+          NATIVE_STEP_BUILD_TRANSACTION: ${{ steps.build-transaction.outcome }}
+          NATIVE_STEP_FIRMWARE: ${{ steps.firmware.outcome }}
+          NATIVE_STEP_MEMORY: ${{ steps.memory.outcome }}
+          NATIVE_STEP_NATIVE_BUILD: ${{ steps.native-build.outcome }}
+          NATIVE_STEP_QEMU_BOOT: ${{ steps.qemu-boot.outcome }}
+        run: python3 tools/native_validation_report.py --build-dir build --output build/native-validation-report.json
 
       - name: Upload build and boot diagnostics
         if: always()
@@ -52,9 +75,13 @@ jobs:
           path: |
             build/esp/EFI/BOOT/BOOTX64.EFI
             build/esp/EFI/PROJECT/KERNEL.BIN
+            build/esp/EFI/PROJECT/APTRAMP.BIN
+            build/kernel.map
             build/kernel-reloc.elf
             build/kernel-reloc.map
             build/boot-test.serial.log
             build/boot-test.qemu.stderr.log
+            build/native-validation-report.json
+            build/native-validation-report.md
           if-no-files-found: ignore
           retention-days: 14

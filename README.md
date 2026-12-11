@@ -2,12 +2,17 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — interactive QEMU firmware safety (Milestone 95)
+## Current milestone — native validation report and artifact provenance (Milestone 98)
 
-- The interactive `tools/run_qemu.sh` runner uses the shared OVMF CODE/VARS resolver, so it cannot mix firmware variants or accept hard-linked aliases. Partial explicit configuration and unverifiable or invalid pairs fail closed before launch.
-- Each interactive run uses a private writable VARS overlay under `build/` and removes it when QEMU exits. The fixed `build/OVMF_VARS.fd` path is no longer written, preserving any existing file at that location.
-- Added five shell-level fake-QEMU integration tests, including paths with spaces, overlay cleanup on success/failure/termination, hard-link rejection, and partial configuration rejection. All five bounded host validation groups pass independently.
-- This is host-side runner hardening, not native boot validation. NASM, QEMU, and OVMF remain unavailable in the current environment; no native assembly, kernel link, firmware boot, or hardware validation is claimed.
+- The hosted native-validation workflow runs `tools/native_validation_report.py` with `if: always()` and records each prerequisite, host-test, native-build, and QEMU step outcome, tool versions, OVMF discovery, serial-log classification, and SHA-256 hashes for expected build/boot artifacts.
+- The report writes JSON and Markdown, appends a GitHub Actions job summary, rejects artifacts reached through symlinks outside the build directory, and marks native build/virtual boot verified only when the corresponding workflow step and output evidence both succeed.
+- CI artifact upload now includes the AP trampoline image, both kernel maps, and the always-run report alongside the loader, kernel, relocation ELF, and boot logs.
+- This improves CI observability, not native execution. NASM, QEMU, and OVMF remain unavailable in this local environment; no native assembly, kernel link, firmware boot, or hardware validation is claimed.
+
+## Previous milestone — CI uses the guarded native toolchain bootstrap (Milestone 97)
+
+- The GitHub Actions workflow uses the fail-closed bootstrap rather than direct APT install commands. The bootstrap checks package candidates, and `make doctor` recommends the guarded install path.
+- Hosted workflow source contracts and the bounded host validation groups were checked. The workflow has not yet been executed on a hosted runner in this local session.
 
 ## Previous milestone — OVMF file-identity preflight (Milestone 94)
 

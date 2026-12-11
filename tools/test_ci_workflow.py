@@ -55,6 +55,31 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertIn("build/boot-test.serial.log", self.source)
         self.assertIn("build/boot-test.qemu.stderr.log", self.source)
 
+    def test_always_run_report_captures_every_gate_outcome(self) -> None:
+        report_step = self.source.split("      - name: Collect native validation report", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("if: always()", report_step)
+        for step_id in (
+            "bootstrap", "doctor", "audit", "boot-tests", "build-transaction",
+            "firmware", "memory", "native-build", "qemu-boot",
+        ):
+            with self.subTest(step_id=step_id):
+                self.assertIn(f"steps.{step_id}.outcome", report_step)
+        self.assertIn("tools/native_validation_report.py", report_step)
+
+    def test_uploaded_diagnostics_include_bootstrap_summary_and_kernel_maps(self) -> None:
+        upload_step = self.source.split("      - name: Upload build and boot diagnostics", 1)[1]
+        for artifact in (
+            "build/native-validation-report.json",
+            "build/native-validation-report.md",
+            "build/esp/EFI/PROJECT/APTRAMP.BIN",
+            "build/kernel.map",
+            "build/kernel-reloc.elf",
+            "build/kernel-reloc.map",
+        ):
+            with self.subTest(artifact=artifact):
+                self.assertIn(artifact, upload_step)
+        self.assertIn("if: always()", upload_step)
+
     def test_workflow_does_not_target_physical_disks(self) -> None:
         forbidden = ("/dev/sd", "/dev/nvme", "mkfs.", "dd if=")
         for token in forbidden:

@@ -1,3 +1,58 @@
+## Milestone 98 — always-run native validation report and artifact provenance
+
+- Added `tools/native_validation_report.py`. The hosted workflow invokes it
+  with `if: always()` after the native-build and QEMU gates, passing every
+  preceding step outcome (bootstrap, doctor, five host groups, native build,
+  and QEMU boot). It writes a JSON report and a Markdown summary, and appends
+  the Markdown to GitHub Actions' job summary when that facility is present.
+- The report records repository commit/branch, runner/workflow identifiers,
+  tool availability and version strings, OVMF pair discovery, all workflow
+  step outcomes, serial-log classification, and SHA-256/size metadata for the
+  EFI loader, kernel image, AP trampoline image, both linker maps, relocation
+  ELF, and QEMU logs. Missing and unreadable outputs are explicit states.
+- Report hashing is constrained to files whose resolved paths remain below
+  the selected build directory; symlinks that escape the build tree are
+  rejected. The report never infers success from source tests alone: native
+  build verification requires a successful native-build step and all six
+  primary outputs, while virtual boot verification requires a successful
+  QEMU step and the kernel-ready serial marker.
+- CI artifact upload now includes the report, AP trampoline image, and both
+  kernel maps in addition to the existing loader, kernel, relocation ELF, and
+  QEMU logs. Upload still runs after failures.
+- Added ten report-collector tests and expanded CI workflow tests to ten.
+  Focused validation: report tests 10 PASS; workflow tests 10 PASS; test-group
+  integrity 3 PASS; YAML parse, Python compilation, shell syntax, and
+  `git diff --check`: PASS.
+
+Host validation:
+- `make check-audit`: PASS; 39 NASM source/object pairs, one standalone flat
+  image, three linker invocations, 129 exported symbols, 107 call-entry stack
+  checks, and 40 assembly files checked for local-label scope.
+- `make check-build-transaction`: PASS (8 tests).
+- `make check-firmware`: PASS.
+- `make check-memory`: PASS.
+- All 17 component suites in `make check-boot` passed when run; the aggregate
+  `make check-boot` command exceeded its 180-second execution window while
+  starting `test_bootloader_file_read.py`. That suite and the two remaining
+  boot-loader/startup suites were then rerun separately and passed. No
+  aggregate `make check-boot` pass is claimed.
+- Local report dry run correctly recorded missing NASM/QEMU/OVMF, all expected
+  outputs as missing, and native-build/virtual-boot verification as false.
+
+Native validation boundary:
+- `make doctor` reports NASM, QEMU, OVMF_CODE, and OVMF_VARS missing; LLD,
+  `make`, and Python 3 are available. `make native-build` exits 2 at
+  prerequisite preflight before creating build output, a lock, staging, or
+  backup state. This runtime cannot reach Debian package mirrors, as already
+  recorded in M96.
+- No NASM assembly, native kernel link, emitted relocation audit, QEMU/OVMF
+  boot, or physical-hardware validation was performed. The GitHub Actions
+  workflow source is tested and YAML-parsed but was not executed on a hosted
+  runner in this session.
+- Kernel startup and AP startup remain unchanged; INIT/SIPI delivery, CR3
+  activation, TLB invalidation, AP-side execution, and multicore operation
+  remain disabled.
+
 ## Milestone 97 — CI uses the guarded native toolchain bootstrap
 
 - Replaced the GitHub Actions workflow's direct `apt-get update` and
