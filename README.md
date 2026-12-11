@@ -2,17 +2,23 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — isolated QEMU firmware-variable overlays (Milestone 93)
+## Current milestone — OVMF file-identity preflight (Milestone 94)
 
-- `tools/qemu_boot_test.py` now copies the writable OVMF VARS template into a uniquely named temporary directory for each QEMU run. The overlay exists only for the lifetime of the boot test and is removed on success, fatal-marker detection, timeout, early QEMU exit, and launch failure.
+- The shared firmware resolver and direct QEMU harness now verify that OVMF_CODE and OVMF_VARS name distinct filesystem objects, not merely different path strings. This catches hard-link aliases in addition to symlinks and fails closed when file identity cannot be checked.
+- Automatic discovery skips aliased pairs; explicit configuration and direct `run_boot_test` calls reject them before QEMU launch.
+- Added regressions for explicit and automatic hard-link aliases, direct harness rejection, and unavailable file-identity checks.
+- This is host-side preflight hardening, not native boot validation. NASM, QEMU, and OVMF remain unavailable in the current environment; no native assembly, kernel link, firmware boot, or hardware validation is claimed.
+
+## Previous milestone — isolated QEMU firmware-variable overlays (Milestone 93)
+
+- `tools/qemu_boot_test.py` copies the writable OVMF VARS template into a uniquely named temporary directory for each QEMU run. The overlay exists only for the lifetime of the boot test and is removed on success, fatal-marker detection, timeout, early QEMU exit, and launch failure.
 - The boot-test harness no longer writes a fixed `OVMF_VARS.boot-test.fd` file. Regression checks prove the original VARS template remains byte-for-byte unchanged, a pre-existing file at the former fixed path is preserved, the temporary overlay contains the template bytes, and its directory is removed after the run.
 - Focused harness tests: 17 PASS; environment tests: 8 PASS. This is host-side tooling hardening, not native boot validation.
-- The current environment has `lld-link`, `ld.lld`, and Python, but lacks NASM, QEMU, and OVMF. No native assembly, native kernel link, QEMU/OVMF boot, or physical-hardware validation is claimed. AP startup, INIT/SIPI delivery, CR3 activation, TLB invalidation, and multicore execution remain disabled.
 
 ## Previous milestone — paired OVMF preflight (Milestone 92)
 
 - Added a shared `tools/ovmf_firmware.py` resolver used by both `make doctor` and `tools/qemu_boot_test.py`. Automatic discovery selects only complete CODE/VARS pairs from the same known firmware variant and directory; it cannot combine an ordinary CODE image with a 4-MiB VARS template.
-- Explicit OVMF configuration must supply both files. Both files must be distinct, readable, and nonempty. A partial or invalid explicit configuration blocks VM readiness rather than silently falling back to unrelated firmware.
+- Explicit OVMF configuration must supply both files. Both files must be readable, nonempty, and backed by distinct filesystem objects. Path aliases and hard links are rejected; inability to verify file identity blocks VM readiness rather than silently falling back to unrelated firmware.
 - Added regression coverage for mixed variants, partial overrides, empty files, explicit invalid paths, and shared resolver use.
 
 ## Previous milestone — concrete AP resource lifecycle dispatcher (Milestone 90)
@@ -155,8 +161,10 @@ The host-side validation suite is also divided into bounded groups:
 the host. OVMF discovery uses matching CODE/VARS pairs from a single known
 firmware variant and directory. Explicit `OVMF_CODE` and `OVMF_VARS` settings
 must be supplied together and take precedence; an incomplete explicit pair is
-reported as BLOCKED. `make preflight` returns a failure status when native-build
-tools are missing. On Debian/Ubuntu, install
+reported as BLOCKED. The pair must also refer to distinct filesystem objects;
+hard-link aliases and unverifiable file identity fail closed. `make preflight`
+returns a failure status when native-build tools are missing. On Debian/Ubuntu,
+install
 the toolchain and VM prerequisites with:
 
 ```sh

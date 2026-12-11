@@ -15,7 +15,7 @@ from dataclasses import dataclass
 from pathlib import Path
 from typing import Mapping
 
-from ovmf_firmware import resolve_ovmf_pair
+from ovmf_firmware import are_distinct_files, resolve_ovmf_pair
 
 ROOT = Path(__file__).resolve().parents[1]
 READY_MARKER = "Project Assembly: kernel reached idle loop"
@@ -146,6 +146,8 @@ def run_boot_test(
         return BootTestResult(False, "INVALID", "OVMF_CODE and OVMF_VARS must be different files", serial_log, stderr_log)
     if ovmf_code.stat().st_size == 0 or ovmf_vars.stat().st_size == 0:
         return BootTestResult(False, "MISSING_FIRMWARE", "OVMF_CODE and OVMF_VARS must both be non-empty files", serial_log, stderr_log)
+    if not are_distinct_files(ovmf_code, ovmf_vars):
+        return BootTestResult(False, "INVALID", "OVMF_CODE and OVMF_VARS must be different files (distinct file identity could not be verified)", serial_log, stderr_log)
     loader = esp / "EFI" / "BOOT" / "BOOTX64.EFI"
     kernel = esp / "EFI" / "PROJECT" / "KERNEL.BIN"
     if not loader.is_file() or not kernel.is_file():

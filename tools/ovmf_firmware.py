@@ -25,6 +25,19 @@ def _readable_nonempty(path: Path) -> bool:
         return False
 
 
+def are_distinct_files(first: str | Path, second: str | Path) -> bool:
+    """Return true only when two paths are verified as different files.
+
+    Resolved-path comparison catches symlink aliases, while samefile() also
+    catches hard links and other paths naming the same filesystem object.
+    Failure to verify identity is deliberately treated as not distinct.
+    """
+    try:
+        return not os.path.samefile(first, second)
+    except OSError:
+        return False
+
+
 def resolve_ovmf_pair(
     *,
     env: Mapping[str, str] | None = None,
@@ -61,12 +74,14 @@ def resolve_ovmf_pair(
             return None, None, f"configured OVMF_CODE is not a readable, nonempty file: {code}"
         if not _readable_nonempty(variables):
             return None, None, f"configured OVMF_VARS is not a readable, nonempty file: {variables}"
+        if not are_distinct_files(code, variables):
+            return None, None, "OVMF_CODE and OVMF_VARS must be different files (distinct file identity could not be verified)"
         return code, variables, "explicit OVMF firmware pair"
 
     for code, variables in OVMF_FIRMWARE_PAIRS:
         if code.resolve(strict=False) == variables.resolve(strict=False):
             continue
-        if _readable_nonempty(code) and _readable_nonempty(variables):
+        if _readable_nonempty(code) and _readable_nonempty(variables) and are_distinct_files(code, variables):
             return code, variables, "matched OVMF firmware pair discovered"
 
     return (

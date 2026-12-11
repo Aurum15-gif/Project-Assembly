@@ -1,6 +1,10 @@
 # Implementation Status
 
-## Current tooling milestone — isolated QEMU firmware-variable overlays (Milestone 93)
+## Current tooling milestone — OVMF firmware file-identity preflight (Milestone 94)
+
+The shared OVMF resolver and direct QEMU boot-test API now verify that CODE and VARS paths identify distinct filesystem objects. This supplements resolved-path comparison to catch hard-link aliases; identity-check errors fail closed. Automatic discovery skips aliased pairs, and explicit/direct callers are rejected before QEMU starts. Focused regressions cover hard-link aliases and an identity-check failure. This is host-side preflight validation only.
+
+## Previous tooling milestone — isolated QEMU firmware-variable overlays (Milestone 93)
 
 The bounded QEMU boot-test harness now creates a unique writable OVMF VARS
 copy under a per-run temporary directory. The copy and directory are removed

@@ -1,3 +1,16 @@
+## Milestone 94 — OVMF firmware file-identity preflight
+
+- The shared `tools/ovmf_firmware.py` resolver now uses filesystem identity
+  checks, in addition to resolved-path comparison, to reject CODE/VARS paths
+  that are hard links to the same file. Automatic discovery skips such pairs.
+- The QEMU boot-test entry point independently applies the same check for
+  callers that bypass the resolver. Failure to verify file identity fails
+  closed before QEMU launch.
+- Added explicit/automatic hard-link regressions and a direct-harness test for
+  identity-check failure. These tests exercise host preflight behavior only.
+- NASM, QEMU, and OVMF remain unavailable. No native assembly, kernel link,
+  virtual firmware boot, or physical-hardware validation is claimed.
+
 ## Milestone 93 — isolated QEMU firmware-variable overlays
 
 - `tools/qemu_boot_test.py` now creates one private temporary directory per

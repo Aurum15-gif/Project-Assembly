@@ -296,5 +296,82 @@ class QemuBootHarnessTests(unittest.TestCase):
                 self.assertEqual(discover_firmware_pair(env={}), (None, None))
 
 
+    def test_explicit_firmware_hardlink_alias_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            code = root / "OVMF_CODE.fd"
+            variables = root / "OVMF_VARS.fd"
+            code.write_bytes(b"one-firmware-image")
+            try:
+                os.link(code, variables)
+            except OSError as exc:
+                self.skipTest(f"hard links are unavailable: {exc}")
+
+            resolved_code, resolved_vars, detail = ovmf_firmware.resolve_ovmf_pair(
+                env={}, code_override=code, vars_override=variables
+            )
+
+            self.assertIsNone(resolved_code)
+            self.assertIsNone(resolved_vars)
+            self.assertIn("different files", detail)
+
+    def test_automatic_firmware_discovery_rejects_hardlink_alias(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            code = root / "OVMF_CODE.fd"
+            variables = root / "OVMF_VARS.fd"
+            code.write_bytes(b"one-firmware-image")
+            try:
+                os.link(code, variables)
+            except OSError as exc:
+                self.skipTest(f"hard links are unavailable: {exc}")
+            with mock.patch.object(ovmf_firmware, "OVMF_FIRMWARE_PAIRS", ((code, variables),)):
+                self.assertEqual(discover_firmware_pair(env={}), (None, None))
+
+    def test_run_boot_test_rejects_hardlink_alias_before_launch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            code = root / "OVMF_CODE.fd"
+            variables = root / "OVMF_VARS.fd"
+            code.write_bytes(b"one-firmware-image")
+            try:
+                os.link(code, variables)
+            except OSError as exc:
+                self.skipTest(f"hard links are unavailable: {exc}")
+
+            with mock.patch("qemu_boot_test.subprocess.Popen") as popen:
+                result = run_boot_test(
+                    qemu="/bin/sh", ovmf_code=code, ovmf_vars=variables,
+                    esp=root / "missing-esp", serial_log=root / "serial.log",
+                    stderr_log=root / "stderr.log", timeout_seconds=1,
+                )
+
+            self.assertEqual(result.status, "INVALID")
+            self.assertIn("different files", result.detail)
+            popen.assert_not_called()
+
+
+    def test_run_boot_test_fails_closed_when_file_identity_cannot_be_checked(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            code = root / "OVMF_CODE.fd"
+            variables = root / "OVMF_VARS.fd"
+            code.write_bytes(b"code-image")
+            variables.write_bytes(b"vars-template")
+
+            with mock.patch(
+                "ovmf_firmware.os.path.samefile",
+                side_effect=OSError("identity unavailable"),
+            ):
+                result = run_boot_test(
+                    qemu="/bin/sh", ovmf_code=code, ovmf_vars=variables,
+                    esp=root / "missing-esp", serial_log=root / "serial.log",
+                    stderr_log=root / "stderr.log", timeout_seconds=1,
+                )
+
+            self.assertEqual(result.status, "INVALID")
+            self.assertIn("identity could not be verified", result.detail)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
