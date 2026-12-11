@@ -65,3 +65,26 @@ invalidation, USB write, or target-SSD write is authorized by this milestone.
 **Result:** Host-side source/reference validation is green. Native assembly and
 linking, real QEMU/OVMF boot, and physical-hardware validation remain blocked
 or unperformed. This project is not an installable desktop operating system.
+
+## Milestone 44 — Toolchain bootstrap workflow
+
+The current execution environment was rechecked during Milestone 44. NASM,
+QEMU, and OVMF remain unavailable. A fresh `apt-get update` attempt timed out
+against the configured Debian mirrors; the package manager did not install or
+change any packages.
+
+To make the next attempt reproducible and avoid accidental host changes, the
+repository now includes `tools/bootstrap_toolchain.sh`:
+
+- Default invocation is report-only and prints the required package command.
+- `--apply` is required before any package-manager action.
+- Installation is restricted to Debian-family systems with `apt-get`.
+- Package indexes must refresh successfully before installation is attempted.
+- If index refresh fails, installation is skipped and the script exits with a
+  distinct status.
+- NASM, QEMU, and OVMF are requested; `lld` is added only if LLVM linkers are
+  missing.
+- The environment doctor runs after successful installation.
+
+The helper is covered by fake-package-manager tests; those tests do not claim
+that packages were downloaded or installed in this environment.
