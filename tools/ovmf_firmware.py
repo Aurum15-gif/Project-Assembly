@@ -89,3 +89,37 @@ def resolve_ovmf_pair(
         None,
         "no complete, readable, nonempty OVMF_CODE/OVMF_VARS pair found in matching standard locations (Debian package: ovmf)",
     )
+
+
+def main() -> int:
+    """Print the resolved pair for shell callers using a two-line protocol."""
+    import argparse
+    import sys
+
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument(
+        "--print-paths",
+        action="store_true",
+        help="print the validated CODE and VARS paths, one per line",
+    )
+    args = parser.parse_args()
+    if not args.print_paths:
+        parser.error("--print-paths is required")
+
+    code, variables, detail = resolve_ovmf_pair()
+    if code is None or variables is None:
+        print(detail, file=sys.stderr)
+        return 2
+
+    # The shell runner consumes a two-line response. Reject unusual pathnames
+    # that could corrupt that framing rather than silently misidentify a file.
+    paths = (str(code), str(variables))
+    if any("\n" in path or "\r" in path for path in paths):
+        print("OVMF paths containing newline characters cannot be passed to the shell runner", file=sys.stderr)
+        return 2
+    sys.stdout.write(f"{paths[0]}\n{paths[1]}")
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

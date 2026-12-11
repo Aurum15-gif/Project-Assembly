@@ -1,3 +1,25 @@
+## Milestone 95 — interactive QEMU firmware safety
+
+- `tools/run_qemu.sh` now obtains CODE/VARS from the shared resolver used by
+  `make doctor` and `tools/qemu_boot_test.py`. It cannot independently combine
+  different OVMF variants, and invalid, partial, empty, unreadable, aliased, or
+  unverifiable explicit firmware pairs are rejected before QEMU starts.
+- Interactive launches now use a unique writable VARS copy under a private
+  directory in `build/`; an EXIT trap removes it after QEMU exits or a handled
+  signal. The former fixed `build/OVMF_VARS.fd` path is neither written nor
+  overwritten. The runner verifies both BOOTX64.EFI and KERNEL.BIN are present.
+- Added `tools/test_run_qemu.py` with five fake-QEMU shell integration tests.
+  They cover paths containing spaces, correct writable/readonly pflash use,
+  source-template preservation, cleanup on successful, failing, and signaled QEMU exits,
+  legacy-path preservation, hard-link alias rejection, and partial explicit
+  configuration rejection. The tests do not emulate firmware or execute the
+  kernel.
+- Focused host validation: `tools/test_run_qemu.py`: 5 PASS;
+  `tools/test_environment.py`: 8 PASS; `tools/test_qemu_boot.py`: 21 PASS;
+  shell syntax and `git diff --check`: PASS.
+- Native NASM assembly/link and QEMU/OVMF boot remain unverified because NASM,
+  QEMU, and OVMF are unavailable in this environment.
+
 ## Milestone 94 — OVMF firmware file-identity preflight
 
 - The shared `tools/ovmf_firmware.py` resolver now uses filesystem identity

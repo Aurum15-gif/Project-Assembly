@@ -1,6 +1,21 @@
 # Implementation Status
 
-## Current tooling milestone — OVMF firmware file-identity preflight (Milestone 94)
+## Current tooling milestone — interactive QEMU firmware safety (Milestone 95)
+
+The interactive `tools/run_qemu.sh` runner now calls the shared
+`tools/ovmf_firmware.py` resolver rather than finding CODE and VARS
+independently. Automatic discovery therefore selects one complete firmware
+variant; explicit configuration must provide both paths; symlink and hard-link
+aliases, empty/unreadable files, and unverifiable file identity fail closed.
+The shell runner creates a unique writable VARS overlay beneath `build/` and
+removes it on normal QEMU exit or a handled signal. It no longer writes the
+fixed `build/OVMF_VARS.fd` path and now requires both EFI loader and kernel
+artifacts before launch. Five shell-level fake-QEMU tests cover pathnames with
+spaces, overlay contents and cleanup, nonzero QEMU exit and termination signal, hard-link rejection,
+partial explicit configuration, and preservation of an existing legacy-path
+file. These are host-side tests only; no actual QEMU boot is claimed.
+
+## Previous tooling milestone — OVMF firmware file-identity preflight (Milestone 94)
 
 The shared OVMF resolver and direct QEMU boot-test API now verify that CODE and VARS paths identify distinct filesystem objects. This supplements resolved-path comparison to catch hard-link aliases; identity-check errors fail closed. Automatic discovery skips aliased pairs, and explicit/direct callers are rejected before QEMU starts. Focused regressions cover hard-link aliases and an identity-check failure. This is host-side preflight validation only.
 

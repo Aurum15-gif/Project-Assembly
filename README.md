@@ -2,12 +2,18 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — OVMF file-identity preflight (Milestone 94)
+## Current milestone — interactive QEMU firmware safety (Milestone 95)
 
-- The shared firmware resolver and direct QEMU harness now verify that OVMF_CODE and OVMF_VARS name distinct filesystem objects, not merely different path strings. This catches hard-link aliases in addition to symlinks and fails closed when file identity cannot be checked.
+- The interactive `tools/run_qemu.sh` runner uses the shared OVMF CODE/VARS resolver, so it cannot mix firmware variants or accept hard-linked aliases. Partial explicit configuration and unverifiable or invalid pairs fail closed before launch.
+- Each interactive run uses a private writable VARS overlay under `build/` and removes it when QEMU exits. The fixed `build/OVMF_VARS.fd` path is no longer written, preserving any existing file at that location.
+- Added five shell-level fake-QEMU integration tests, including paths with spaces, overlay cleanup on success/failure/termination, hard-link rejection, and partial configuration rejection. All five bounded host validation groups pass independently.
+- This is host-side runner hardening, not native boot validation. NASM, QEMU, and OVMF remain unavailable in the current environment; no native assembly, kernel link, firmware boot, or hardware validation is claimed.
+
+## Previous milestone — OVMF file-identity preflight (Milestone 94)
+
+- The shared firmware resolver and direct QEMU harness verify that OVMF_CODE and OVMF_VARS name distinct filesystem objects, not merely different path strings. This catches hard-link aliases in addition to symlinks and fails closed when file identity cannot be checked.
 - Automatic discovery skips aliased pairs; explicit configuration and direct `run_boot_test` calls reject them before QEMU launch.
 - Added regressions for explicit and automatic hard-link aliases, direct harness rejection, and unavailable file-identity checks.
-- This is host-side preflight hardening, not native boot validation. NASM, QEMU, and OVMF remain unavailable in the current environment; no native assembly, kernel link, firmware boot, or hardware validation is claimed.
 
 ## Previous milestone — isolated QEMU firmware-variable overlays (Milestone 93)
 
@@ -182,9 +188,12 @@ The current build script does not format USB drives or write to physical storage
 
 To launch the build interactively in QEMU, set `OVMF_CODE` and `OVMF_VARS` to
 your system's OVMF firmware files, then run `make test`. The interactive runner
-copies the writable firmware-variable template to `build/OVMF_VARS.fd` and
-uses the generated ESP directory as a virtual FAT drive. It does not access
-physical disks.
+uses the shared firmware-pair resolver from `make doctor` and the bounded boot
+test, so it cannot mix firmware variants or accept two paths that alias the
+same filesystem object. It copies the writable VARS template into a unique
+private directory under `build/`, removes that overlay when QEMU exits, and
+preserves any pre-existing `build/OVMF_VARS.fd` file. The generated ESP is
+used as a virtual FAT drive; the runner does not access physical disks.
 
 For a bounded automated boot check, run `make boot-test`. It captures COM1
 output in `build/boot-test.serial.log` and QEMU diagnostics in
