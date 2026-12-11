@@ -498,7 +498,7 @@ address_space_build_verify_transition_state:
     mov rcx, [rsp]
     mov r8d, 8
     mov r9d, ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX
-    call .transition_verify_range
+    call address_space_transition_verify_range
     test eax, eax
     jnz .transition_failed
 
@@ -510,7 +510,7 @@ address_space_build_verify_transition_state:
     movzx r8d, word [r12 + BSP_TRANSITION_STATE.gdtr_limit]
     inc r8
     mov r9d, ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX
-    call .transition_verify_range
+    call address_space_transition_verify_range
     test eax, eax
     jnz .transition_failed
 
@@ -520,7 +520,7 @@ address_space_build_verify_transition_state:
     mov rcx, [r12 + BSP_TRANSITION_STATE.idtr_base]
     mov r8d, 4096
     mov r9d, ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX
-    call .transition_verify_range
+    call address_space_transition_verify_range
     test eax, eax
     jnz .transition_failed
 
