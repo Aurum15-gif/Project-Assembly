@@ -1,6 +1,35 @@
 # Implementation Status
 
-## Current milestone — bounded host-validation groups (Milestone 56)
+## Current milestone — PCIe ECAM address calculation (Milestone 61)
+
+**Source implementation:** complete
+**Reference-model/source-contract tests:** 13 passed
+**Native NASM assembly/link:** blocked because NASM is unavailable in this environment
+**QEMU/OVMF boot:** not performed because QEMU and OVMF are unavailable
+**Hardware ECAM access:** intentionally disabled
+
+### Implemented
+
+1. Added `pcie_ecam_calculate_address`, which finds an MCFG allocation matching
+   a segment and bus and calculates a physical ECAM configuration address.
+2. Validates inventory flags/count, BDF bounds, dword-aligned register offsets
+   within the 4 KiB function configuration space, allocation base alignment,
+   bus ordering, reserved fields, and non-wrapping end/address arithmetic.
+3. Linked the module into both the flat kernel and relocation-preserving ELF
+   outputs.
+4. Added a Python reference model and source-contract regression tests.
+
+### Runtime and safety boundary
+
+The helper is arithmetic-only and is not called by startup. It does not map,
+dereference, or write ECAM MMIO. A future backend must validate physical address
+width and install an appropriate uncached mapping before performing any
+configuration-space access. No USB or SSD was accessed; paging activation
+remains disconnected from startup.
+
+---
+
+## Previous milestone — bounded host-validation groups (Milestone 56)
 
 **Validation targets:** split into four independently runnable groups
 **Coverage-integrity regression tests:** 3 passing

@@ -54,3 +54,14 @@ physical windows, dereference them, or write PCI configuration registers. A
 future ECAM backend must first establish a verified UC mapping and coordinate
 resource ownership before using these windows. Legacy CF8/CFC enumeration
 remains the only active PCI scan in this milestone.
+
+
+## PCIe ECAM address calculation
+
+The kernel now includes a non-I/O helper that converts a BDF/register request
+to a physical ECAM address using the validated MCFG allocation inventory. It
+checks segment and bus membership, device/function limits, dword register
+alignment, the 4 KiB function boundary, and physical-end arithmetic. The helper
+is linked into both kernel outputs but is not called during startup. It does
+not establish a virtual mapping or access configuration registers. Legacy
+CF8/CFC enumeration remains the only active PCI configuration scan.

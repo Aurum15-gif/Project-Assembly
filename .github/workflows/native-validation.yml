@@ -35,7 +35,7 @@ jobs:
       - name: Test transactional build preservation and promotion
         run: make check-build-transaction
 
-      - name: Run AML and UEFI inventory reference tests
+      - name: Run ACPI, PCIe, AML, and UEFI inventory reference tests
         run: make check-firmware
 
       - name: Run allocator, paging, and address-space reference tests

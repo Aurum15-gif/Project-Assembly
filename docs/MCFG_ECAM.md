@@ -39,3 +39,28 @@ appropriate UC MMIO mapping, address-width constraints, and resource ownership.
 The Python tests exercise a byte-oriented reference model and static source
 contracts. They do not execute the NASM routine. Native assembly/link, QEMU /
 OVMF boot, and target-hardware validation are still required.
+
+
+## ECAM address calculation — Milestone 61
+
+A separate `pcie_ecam_calculate_address` routine accepts a validated MCFG
+inventory plus segment, bus, device, function, and dword register offset. It
+finds the matching allocation and calculates the physical configuration-space
+address using the ECAM layout:
+
+```text
+base + ((bus - start_bus) << 20) + (device << 15)
+     + (function << 12) + register_offset
+```
+
+The routine rejects absent/invalid inventories, out-of-range BDF values,
+register offsets outside the 4 KiB function space, unaligned dword offsets,
+invalid allocation bounds, and arithmetic overflow. It returns zero for
+invalid requests. The helper does not map or dereference the resulting
+physical address and is not called by startup.
+
+The next ECAM milestone must establish a verified uncached mapping, check the
+CPU physical-address width, provide a safe MMIO access backend, and coordinate
+resource ownership before this calculation can be used for hardware access.
+The Python tests are a reference model and static source contract; they do not
+execute the NASM routine.

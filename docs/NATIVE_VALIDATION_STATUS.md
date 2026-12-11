@@ -520,3 +520,36 @@ Validation performed:
   possible in this environment; NASM, QEMU, and OVMF remain unavailable.
 - No USB or target SSD was accessed. Paging activation remains disconnected
   from startup.
+
+
+## Milestone 61 — PCIe ECAM address calculation
+
+Added `kernel/bus/pcie_ecam_address.asm` with the arithmetic-only
+`pcie_ecam_calculate_address` entry point. It selects an MCFG allocation by
+PCI segment and bus, then computes a physical configuration-space address for
+a bounded BDF and dword register offset. It rejects invalid inventory flags or
+counts, invalid device/function/register values, malformed allocation base or
+bus bounds, reserved-field corruption, and physical-end/address overflow. The
+new source/object pair is included in both kernel link commands. It is not
+called by startup and never maps or dereferences an ECAM address.
+
+Validation performed:
+
+- `make check-audit`: PASS.
+- `make check-boot`: PASS.
+- `make check-build-transaction`: PASS (8 tests).
+- `make check-firmware`: PASS; MCFG tests 15 PASS and ECAM address tests 13 PASS.
+- `make check-memory`: PASS.
+- `tools/test_ci_workflow.py`: 7 PASS.
+- `tools/check_build_manifest.py`: PASS; 25 NASM source/object pairs audited,
+  each kernel object linked into both required outputs.
+- `git diff --check` and shell syntax: PASS.
+- Aggregate `make check` was attempted but exceeded the command execution
+  window while running the transactional-build tests. The transaction target
+  passes when run independently.
+- Native build remains BLOCKED: NASM is absent. `ld.lld` and `lld-link` are
+  present. QEMU and OVMF are absent, so no VM boot occurred. A direct attempt to
+  retrieve the official NASM source archive was unsuccessful in this runtime;
+  no host packages were installed.
+- No USB or target SSD was accessed. Paging activation remains disconnected
+  from startup.
