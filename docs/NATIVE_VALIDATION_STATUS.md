@@ -1,5 +1,32 @@
 # Native validation status
 
+## Milestone 164 — live physical-page allocator runtime smoke
+
+Added `page_allocator_runtime_smoke` to the existing allocator assembly
+module. The routine takes the shared global mutation lock with IF clear, tests
+rejection of a non-power-of-two alignment request and output-slot preservation,
+allocates two contiguous pages at 512-page alignment, checks the actual owner
+record and accounting/generation deltas, rejects a wrong-owner release without
+mutating the claim, releases the exact extent, and repeats allocation to
+require the same first-fit base after coalescing. It returns a distinct stage
+code on failure and makes a best-effort release of any still-owned test extent
+before dropping the lock.
+
+Kernel startup invokes the smoke only after paging-root/SMP coordinator setup,
+and before `page_access_init` captures the allocator generation. The normal
+QEMU boot harness requires the explicit smoke success marker. The new source
+contracts cover startup ordering, lock use, the request/owner/release
+transaction, and call-frame-relative helper accesses.
+
+Validation boundary:
+- Hosted native assembly/link, the full host-validation groups, ordinary
+  OVMF/QEMU boot, and isolated NMI/MCE/double-fault delivery are pending.
+- The smoke does not dereference, zero, map, or inspect allocated physical
+  pages. It does not change page tables, CR3, TLB state, descriptors, or
+  interrupt state. It is not an SMP stress test or physical-hardware test.
+
+---
+
 ## Milestone 163 — boot-map range-capacity field-width correction
 
 The M162 QEMU boot regression was traced to an oversized interval in the
