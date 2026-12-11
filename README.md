@@ -2,12 +2,24 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — native validation report and artifact provenance (Milestone 98)
+## Current milestone — GitHub publication readiness preflight (Milestone 100)
+
+- Added `tools/check_publish_readiness.py` and `make publish-preflight` as a read-only local gate before publishing the native-validation workflow to GitHub.
+- The checker requires a clean working tree, a named branch, a tracked native-validation workflow, and exactly one matching GitHub fetch/push repository. It rejects local bundle paths, non-GitHub hosts, ambiguous multi-URL remotes, mismatched fetch/push destinations, and embedded URL credentials.
+- Remote URLs are never printed or written to the report. The checker performs no network request, credential lookup, Git configuration change, commit, or push.
+- Added ten isolated Git-repository regression tests covering HTTPS/SSH forms, local bundle rejection, URL mismatch, multiple URLs, dirty and detached states, missing workflow, and credential redaction.
+- The current checkout's `origin` points to a local M98 repository bundle, so `make publish-preflight` correctly reports NOT READY. No hosted workflow was dispatched or native validation claimed.
+
+## Previous milestone — independent native build gate aggregation (Milestone 99)
+
+- Native build is attempted even when an earlier host-side regression group fails, unless the workflow is cancelled. QEMU boot remains conditional on successful native build, and the always-run final outcome checker keeps the overall workflow failed when a required gate fails.
+- The full five bounded host validation groups and the full boot group passed on the M99 tree. Local doctor/native preflight remained blocked because NASM, QEMU, and OVMF are unavailable.
+
+## Previous milestone — native validation report and artifact provenance (Milestone 98)
 
 - The hosted native-validation workflow runs `tools/native_validation_report.py` with `if: always()` and records each prerequisite, host-test, native-build, and QEMU step outcome, tool versions, OVMF discovery, serial-log classification, and SHA-256 hashes for expected build/boot artifacts.
 - The report writes JSON and Markdown, appends a GitHub Actions job summary, rejects artifacts reached through symlinks outside the build directory, and marks native build/virtual boot verified only when the corresponding workflow step and output evidence both succeed.
-- CI artifact upload now includes the AP trampoline image, both kernel maps, and the always-run report alongside the loader, kernel, relocation ELF, and boot logs.
-- This improves CI observability, not native execution. NASM, QEMU, and OVMF remain unavailable in this local environment; no native assembly, kernel link, firmware boot, or hardware validation is claimed.
+- CI artifact upload includes the AP trampoline image, both kernel maps, and the always-run report alongside the loader, kernel, relocation ELF, and boot logs.
 
 ## Previous milestone — CI uses the guarded native toolchain bootstrap (Milestone 97)
 
@@ -237,7 +249,7 @@ The boot information block is defined in `boot/uefi/bootinfo.inc`. Its magic val
 The `KERNEL.BIN` format is a temporary flat, position-independent bootstrap image. It begins with a 32-byte versioned header containing a magic value, entry offset, and complete in-memory size including BSS; the loader validates these fields before transferring control. Both the file and its runtime footprint must fit within the 4 MiB allocation. The boot information block records the complete in-memory footprint for the physical-memory reservation overlay. The current flat-image model is position-independent: allocated kernel sections permit only PC-relative relocations, with two explicit image-relative absolute fields in the transport header. The diagnostic ELF retains relocation records so the build can audit that contract; see `docs/ELF_RELOCATION_AUDIT.md`.
 
 Native build and VM boot prerequisites and the required validation sequence are tracked in `docs/NATIVE_VALIDATION_STATUS.md`.
-A hosted GitHub Actions workflow at `.github/workflows/native-validation.yml` uses the same guarded `tools/bootstrap_toolchain.sh` preflight as local setup, runs all five bounded host groups, builds the EFI/kernel images, and attempts a real QEMU/OVMF boot on push, pull request, or manual dispatch. Its install step includes `make` and `python3`, bounds package acquisition to 30 seconds per protocol, and cannot bypass the package-candidate check with direct `apt-get install` commands. The workflow has not been executed from this local checkout.
+A hosted GitHub Actions workflow at `.github/workflows/native-validation.yml` uses the same guarded `tools/bootstrap_toolchain.sh` preflight as local setup, runs all five bounded host groups, builds the EFI/kernel images, and attempts a real QEMU/OVMF boot on push, pull request, or manual dispatch. Its install step includes `make` and `python3`, bounds package acquisition to 30 seconds per protocol, and cannot bypass the package-candidate check with direct `apt-get install` commands. The workflow has not been executed from this local checkout. Before publishing, run `make publish-preflight`; it checks the local branch, worktree, workflow file, and matching GitHub fetch/push URLs without authenticating or pushing.
 
 ## Safety
 

@@ -1049,3 +1049,27 @@ Python reference/source-contract tests. The tests do not execute the assembly.
 The native build must still be run with NASM, followed by artifact/link audits
 and QEMU/OVMF boot validation, before treating any of the new assembly paths as
 executable or hardware-safe. No ECAM mapping or device access is enabled.
+
+
+## Milestone 100 — read-only GitHub publication readiness
+
+Added `tools/check_publish_readiness.py` and the `make publish-preflight`
+target. The checker verifies that the current checkout is on a named branch,
+HEAD resolves to a commit, the worktree is clean, the native-validation
+workflow exists and is tracked, and `origin` has exactly one fetch URL and
+one push URL that identify the same GitHub repository. HTTPS, SCP-style SSH,
+and `ssh://git@github.com/owner/repository.git` forms are recognized. Local
+bundle paths, other hosts, ambiguous multiple URLs, mismatched fetch/push
+destinations, and URL-embedded credentials are rejected.
+
+The report intentionally never includes raw remote URLs. The command does not
+contact GitHub, test authentication, change Git configuration, create commits,
+or push. Ten tests use temporary local repositories and synthetic remote
+configuration to cover positive and negative cases.
+
+On the M100 working checkout, `origin` still names a local M98 bundle, so the
+preflight correctly reports NOT READY. This is not a GitHub workflow run.
+The hosted runner must still be connected to the actual GitHub repository
+before native NASM assembly, LLD linking, relocation inspection, or
+QEMU/OVMF boot can be established. No hardware or AP startup validation is
+claimed.
