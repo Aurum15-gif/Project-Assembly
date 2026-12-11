@@ -42,6 +42,7 @@ DEFAULT REL
 
 EXTERN paging_plan_map_4k
 EXTERN paging_global_mutation_lock
+EXTERN paging_mapping_policy_validate
 EXTERN paging_walk_virtual
 
 SECTION .text
@@ -300,6 +301,15 @@ paging_commit_map_4k:
     mov rax, cr3
     cmp rax, [rdx + PAGING_INFO.cr3_raw]
     jne .commit_stale
+
+    ; Every page-table publication must prove it is disjoint from registered
+    ; device resources, or carry the exact live UC resource handle.
+    mov rdi, rbx
+    mov rsi, rbp
+    call paging_mapping_policy_validate
+    test eax, eax
+    jnz .commit_fail
+
     mov ecx, [rbp + PAGING_EDIT_PLAN.level_count]
     dec ecx
     mov rdx, [rbp + PAGING_EDIT_PLAN.indices + rcx * 8]

@@ -46,6 +46,7 @@ EXTERN paging_plan_map_4k
 EXTERN paging_global_mutation_lock
 EXTERN paging_walk_virtual
 EXTERN paging_commit_map_4k
+EXTERN paging_mapping_policy_validate
 
 SECTION .text
 GLOBAL paging_commit_map_full
@@ -684,6 +685,15 @@ paging_commit_map_4k_full:
     ja .full_context_error
     cmp qword [r8 + rdx * 8], 0
     jne .full_stale
+
+    ; Registry policy and a fresh live PAT[3]=UC proof must succeed before any
+    ; parent link or leaf store is published. The global mutation lock remains
+    ; held from this check through the final aligned stores.
+    mov rdi, rbx
+    mov rsi, rbp
+    call paging_mapping_policy_validate
+    test eax, eax
+    jnz .full_fail
 
     ; Build identical permission restrictions on every newly created parent.
     mov r11d, 1

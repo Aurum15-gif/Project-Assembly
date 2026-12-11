@@ -2,13 +2,14 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — global page-table alias guard (Milestone 67)
+## Current milestone — MMIO-aware mapping publication (Milestone 68)
 
-- Added `paging_alias_guard_callback`, a BEGIN/END transaction that takes the shared global page-table mutation lock, verifies the live paging/cache snapshot, and exhaustively scans a caller-supplied sealed inventory of active and inactive roots before permitting an ECAM registry claim.
-- The scanner walks four- and five-level page tables and checks present 4-KiB, 2-MiB, and supported 1-GiB leaves. It validates MAXPHYADDR, CR4.PAE/LA57, EFER.LMA/NXE consistency, huge-page alignment, resolver/owner callbacks, ancestor cycles, and a bounded visit budget. It detects aliases in inactive roots as well as the active firmware-inherited root.
-- The existing single-page commit, full commit, and one-page unmap backends now require the same exported global lock, so their page-table stores serialize with the guard transaction.
-- The root-set inventory remains a trusted caller-supplied closed-world assertion. Startup does not yet construct or seal it, and no startup path invokes the alias guard or ECAM authorization. Mapping backends also do not yet consult the MMIO registry before publishing a new mapping; that enforcement remains a required next integration step.
-- Added `docs/PAGING_ALIAS_GUARD.md` and 37 Python reference/source-contract tests. The code remains unassembled and unbooted until NASM, QEMU, and OVMF validation is available. ECAM mapping and PCI device access remain disabled.
+- Added `paging_mapping_policy_validate` and integrated it into both the 4-KiB single-leaf and transactional full-commit backends. Both paths now consult the MMIO registry before the first PTE or parent-link store.
+- Every committed leaf is checked against the complete `MAXPHYADDR` interval and a required cache-policy record. Ordinary mappings must prove effective WB for the full 4-KiB/2-MiB leaf; the WB verifier re-reads `IA32_PAT` and checks the MTRR snapshot. Claimed device mappings must carry the exact live registry handle, stay within that claim, and prove effective UC with a fresh PAT read.
+- The only no-handle UC exception is the inherited GOP framebuffer, bound to the exact boot-map validator, owner ID, target cookie, and WRITE|NX|PWT|PCD flags. Arbitrary unclaimed UC mappings fail closed.
+- Registry checks and page-table publication are serialized by `paging_global_mutation_lock`; claim/release require the same IF-disabled outer transaction before using the registry's inner lock. This is still a BSP-only locking design; interrupt reentrancy, SMP/AP lifecycle, and recovery after lock corruption are not implemented.
+- `PAGING_COMMIT_CONTEXT` is now 104 bytes and includes the registry pointer, optional live resource handle, cache-policy record, and a reserved qword. Both the direct-map and boot-map installers require a validated cache-policy record.
+- Added `docs/PAGING_MMIO_POLICY.md` and 43 Python reference/source-contract tests. All mapping commits remain opt-in: startup does not construct the complete root inventory or invoke the alias guard/ECAM authorizer, and no ECAM mapping or PCI device access is enabled. NASM assembly/link and QEMU/OVMF boot remain required before hardware testing.
 
 ## Previous milestone — PCIe ECAM resource authorization (Milestone 66)
 

@@ -22,7 +22,7 @@ later operation and must use a deliberate CR3/PCID flush policy.
 
 ## Commit context and callbacks
 
-`PAGING_COMMIT_CONTEXT` is 72 bytes and provides:
+`PAGING_COMMIT_CONTEXT` is now 104 bytes and provides:
 
 - `edit_context`: the original `PAGING_EDIT_CONTEXT` used to regenerate the
   read-only plan.
@@ -42,10 +42,18 @@ later operation and must use a deliberate CR3/PCID flush policy.
   The backend then walks that alias through `active_paging_info` and verifies
   exact physical translation, present, writable, and supervisor-only effective
   permissions.
-- `serialization_lock`: a shared, aligned qword lock used by all writers of
-  this inactive tree. The backend uses a non-blocking atomic compare/exchange.
+- `serialization_lock`: must equal `&paging_global_mutation_lock`, the shared
+  lock used by the alias guard, map commits, unmap, and MMIO registry mutation.
 - `table_owner_id`: must equal `PAGE_OWNER_PAGE_TABLE`; flags and reserved
   fields must match their defined values.
+- `mmio_registry`: required initialized registry header. Every map publication
+  checks this ledger while the shared outer lock remains held.
+- `mmio_handle`: zero for ordinary RAM mappings; for device MMIO it points to
+  the exact live slot/generation/owner token authorizing the mapped interval.
+- `cache_policy`: required `CACHE_POLICY_INFO` snapshot for every mapping. The
+  publisher rechecks effective WB for ordinary leaves or effective UC for a
+  claimed device leaf before storing any PTE.
+- `reserved2`: must remain zero.
 
 The writable-alias callback is trusted to enforce cache-type policy because
 the current paging walker does not decode PAT/MTRR effective cache type. The
@@ -82,6 +90,28 @@ path because it performs no allocation and has exactly one final store.
 The backend requires IF=0 and a lock pointer. A busy lock returns an error
 rather than spinning. It does not execute `CLI`, modify CR0/CR3/CR4/EFER, or
 execute `INVLPG`. It is not called during startup.
+
+## Milestone 68 — registry and cache-policy gate before publication
+
+Both commit backends call `paging_mapping_policy_validate` while the global
+mutation lock is held. The single-page backend invokes it immediately before
+the one PTE store. The full backend invokes it after it has validated all
+allocated table pages and zero target slots, but before publishing any parent
+links or the leaf. The policy validates the full leaf's MAXPHYADDR bound and
+registry overlap. A device mapping requires the exact live resource handle,
+supervisor/NX/PAT[3] attributes, and a complete live UC proof. An ordinary
+mapping requires PAT[0] and the captured MTRRs to prove effective WB for the
+whole leaf; the PAT MSR is reread at commit time.
+
+The only unclaimed UC mapping is the inherited GOP framebuffer, accepted only
+for the exact boot-map validator/owner/cookie and WRITE|NX|PWT|PCD flags. This
+preserves the existing boot-continuity path without opening a general
+no-handle UC mapping path. Direct-map and boot-map installers must provide the
+same cache-policy record in their commit context.
+
+`docs/PAGING_MMIO_POLICY.md` describes lock ordering, the ABI extension, and
+remaining runtime boundaries. Native assembly/link and VM boot are still
+required before these source-level changes can be considered executable.
 
 ## Explicit limitations and next steps
 

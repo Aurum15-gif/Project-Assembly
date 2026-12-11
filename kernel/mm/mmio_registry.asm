@@ -18,11 +18,17 @@ BITS 64
 DEFAULT REL
 
 %include "include/mmio_registry.inc"
+%include "include/paging.inc"
+%include "include/cache_policy.inc"
 
 GLOBAL mmio_registry_init
 GLOBAL mmio_registry_claim
 GLOBAL mmio_registry_release
 GLOBAL mmio_registry_validate
+GLOBAL mmio_registry_authorize_mapping
+
+EXTERN paging_alias_guard_held_for_range
+EXTERN paging_global_mutation_lock
 
 SECTION .text
 
@@ -189,6 +195,15 @@ mmio_registry_claim:
     sub rsp, 8
     mov [rsp], r8d                 ; temporary kind, preserves call alignment
 
+    ; Never spin on the inner registry lock while same-CPU interrupts may
+    ; re-enter it. Claims are valid only under the global alias-guard lock.
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .claim_lock_required
+    cmp qword [rel paging_global_mutation_lock], 1
+    jne .claim_lock_required
+
 .claim_lock_retry:
     xor eax, eax
     mov edx, 1
@@ -205,6 +220,15 @@ mmio_registry_claim:
     call mmio_registry_validate_locked
     test eax, eax
     jz .claim_corrupt_locked
+
+    ; A claim is legal only inside the matching BEGIN transaction. This keeps
+    ; the no-alias proof and registry publication atomic under the shared lock.
+    mov rdi, r14
+    mov rsi, r15
+    sub rsi, r14
+    call paging_alias_guard_held_for_range
+    cmp eax, 1
+    jne .claim_guard_locked
 
     mov r10d, [r12 + MMIO_REGISTRY_INFO.capacity]
     xor r11d, r11d                 ; index
@@ -286,12 +310,19 @@ mmio_registry_claim:
     jmp .claim_unlock
 .claim_corrupt_locked:
     mov eax, MMIO_REGISTRY_STATUS_CORRUPT
+    jmp .claim_unlock
+.claim_guard_locked:
+    mov eax, MMIO_REGISTRY_STATUS_GUARD
 .claim_unlock:
     mov dword [r12 + MMIO_REGISTRY_INFO.lock], 0
     add rsp, 8
     jmp .claim_return
 .claim_corrupt_unlocked:
     mov eax, MMIO_REGISTRY_STATUS_CORRUPT
+    add rsp, 8
+    jmp .claim_return
+.claim_lock_required:
+    mov eax, MMIO_REGISTRY_STATUS_LOCK
     add rsp, 8
     jmp .claim_return
 .claim_invalid:
@@ -371,6 +402,14 @@ mmio_registry_release:
     jmp .release_invalid
 
 .release_lock:
+    ; Do not acquire a spinning inner lock with interrupts enabled or outside
+    ; the global alias-guard transaction.
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .release_lock_required
+    cmp qword [rel paging_global_mutation_lock], 1
+    jne .release_lock_required
 .release_lock_retry:
     xor eax, eax
     mov edx, 1
@@ -411,6 +450,19 @@ mmio_registry_release:
     cmp dword [r12 + MMIO_REGISTRY_INFO.active_count], 0
     je .release_corrupt_locked
 
+    ; Release is allowed only after BEGIN has scanned the exact resource range
+    ; and while that same global mutation lock remains held.
+    mov rax, [rdi + MMIO_REGISTRY_ENTRY.base]
+    mov [rsp], rax
+    mov rsi, [rdi + MMIO_REGISTRY_ENTRY.length]
+    mov rdi, rax
+    call paging_alias_guard_held_for_range
+    cmp eax, 1
+    jne .release_guard_locked
+    mov rax, r14
+    imul rax, MMIO_REGISTRY_ENTRY_size
+    lea rdi, [r13 + rax]
+
     ; Clear entry and caller token while exclusive ownership is held.
     xor eax, eax
     mov ecx, MMIO_REGISTRY_ENTRY_size / 8
@@ -429,16 +481,313 @@ mmio_registry_release:
     jmp .release_unlock
 .release_corrupt_locked:
     mov eax, MMIO_REGISTRY_STATUS_CORRUPT
+    jmp .release_unlock
+.release_guard_locked:
+    mov eax, MMIO_REGISTRY_STATUS_GUARD
 .release_unlock:
     mov dword [r12 + MMIO_REGISTRY_INFO.lock], 0
     jmp .release_return
 .release_corrupt_unlocked:
     mov eax, MMIO_REGISTRY_STATUS_CORRUPT
     jmp .release_return
+.release_lock_required:
+    mov eax, MMIO_REGISTRY_STATUS_LOCK
+    jmp .release_return
 .release_invalid:
     mov eax, MMIO_REGISTRY_STATUS_INVALID
 .release_return:
     add rsp, 8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+; ---------------------------------------------------------------------------
+; Authorize a page-table mapping against the exclusive MMIO registry.
+; RDI=registry, RSI=MMIO handle or zero, RDX=physical base, RCX=byte length,
+; R8D=map flags, R9=CACHE_POLICY_INFO * or zero. Caller must hold
+; paging_global_mutation_lock with IF=0.
+; Unregistered WB mappings may not overlap a claimed device range. The only
+; unhandled UC encoding is reserved by the policy caller for the exact,
+; UEFI-validated inherited framebuffer owner. Registered-resource mappings
+; must be contained by the exact live handle, use PAT index 3, be NX, and be
+; supervisor-only. The caller separately proves live PAT[3]=UC.
+; ---------------------------------------------------------------------------
+mmio_registry_authorize_mapping:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 24                    ; aligned call frame; [rsp+16]=cache record
+
+    mov rbx, rdi
+    mov rbp, rsi
+    mov r12, rdx
+    mov r13, rdx
+    mov r15d, r8d
+    mov [rsp + 16], r9
+    test rbx, rbx
+    jz .map_invalid
+    test rbx, 7
+    jnz .map_invalid
+    mov rax, rbx
+    add rax, MMIO_REGISTRY_INFO_size
+    jc .map_invalid
+    test r12, r12
+    jz .map_invalid
+    test r12, 0xFFF
+    jnz .map_invalid
+    test rcx, rcx
+    jz .map_invalid
+    test rcx, 0xFFF
+    jnz .map_invalid
+    add r13, rcx
+    jc .map_invalid
+    test r15d, ~PAGING_MAP_FLAG_MASK
+    jnz .map_policy
+    mov eax, r15d
+    and eax, PAGING_MAP_FLAG_CACHE_MASK
+    test rbp, rbp
+    jz .map_without_handle
+    cmp qword [rsp + 16], 0
+    je .map_policy
+    cmp eax, PAGING_MAP_FLAG_CACHE_MASK
+    jne .map_policy
+    test r15d, PAGING_MAP_FLAG_USER
+    jnz .map_policy
+    test r15d, PAGING_MAP_FLAG_NX
+    jz .map_policy
+    jmp .map_flags_valid
+.map_without_handle:
+    test eax, eax
+    jz .map_unhandled_wb
+    cmp eax, PAGING_MAP_FLAG_CACHE_MASK
+    jne .map_policy
+    cmp qword [rsp + 16], 0
+    je .map_policy
+    test r15d, PAGING_MAP_FLAG_USER
+    jnz .map_policy
+    test r15d, PAGING_MAP_FLAG_NX
+    jz .map_policy
+    jmp .map_flags_valid
+.map_unhandled_wb:
+    ; WB is not an unchecked default: the caller supplies a cache-policy
+    ; record and performs a full effective-WB proof after this ledger check.
+    cmp qword [rsp + 16], 0
+    je .map_policy
+.map_flags_valid:
+    cmp dword [rbx + MMIO_REGISTRY_INFO.flags], MMIO_REGISTRY_FLAG_READY
+    jne .map_invalid
+    cmp qword [rbx + MMIO_REGISTRY_INFO.reserved0], 0
+    jne .map_invalid
+    mov r10d, [rbx + MMIO_REGISTRY_INFO.capacity]
+    cmp r10d, 1
+    jb .map_invalid
+    cmp r10d, MMIO_REGISTRY_MAX_ENTRIES
+    ja .map_invalid
+    mov r14, [rbx + MMIO_REGISTRY_INFO.entries_pointer]
+    test r14, r14
+    jz .map_invalid
+    test r14, 7
+    jnz .map_invalid
+    mov rax, r10
+    imul rax, MMIO_REGISTRY_ENTRY_size
+    add rax, r14
+    jc .map_invalid
+    mov [rsp], rax                    ; entries end
+    mov rdx, rbx
+    add rdx, MMIO_REGISTRY_INFO_size
+    jc .map_invalid
+    cmp r14, rdx
+    jae .map_registry_disjoint
+    cmp rbx, [rsp]
+    jb .map_invalid
+.map_registry_disjoint:
+    test rbp, rbp
+    jz .map_handle_valid
+    test rbp, 7
+    jnz .map_invalid
+    mov rax, rbp
+    add rax, MMIO_REGISTRY_HANDLE_size
+    jc .map_invalid
+    cmp rbp, rdx
+    jae .map_handle_header_disjoint
+    cmp rbx, rax
+    jb .map_invalid
+.map_handle_header_disjoint:
+    cmp rbp, [rsp]
+    jae .map_handle_valid
+    cmp r14, rax
+    jb .map_invalid
+.map_handle_valid:
+    ; Optional cache record must be disjoint from the registry header/entries
+    ; and the handle. It is read again after this query by the UC verifier.
+    mov r9, [rsp + 16]
+    test r9, r9
+    jz .map_cache_valid
+    test r9, 7
+    jnz .map_invalid
+    mov r10, r9
+    add r10, CACHE_POLICY_INFO_size
+    jc .map_invalid
+    cmp r9, rdx
+    jae .map_cache_header_disjoint
+    cmp rbx, r10
+    jb .map_invalid
+.map_cache_header_disjoint:
+    cmp r9, [rsp]
+    jae .map_cache_entries_disjoint
+    cmp r14, r10
+    jb .map_invalid
+.map_cache_entries_disjoint:
+    test rbp, rbp
+    jz .map_cache_valid
+    mov rax, rbp
+    add rax, MMIO_REGISTRY_HANDLE_size
+    jc .map_invalid
+    cmp r9, rax
+    jae .map_cache_valid
+    cmp rbp, r10
+    jb .map_invalid
+.map_cache_valid:
+    ; Registry mutation and mapping publication share this outer lock. Claim
+    ; and release also require this lock, so the checked ledger cannot change
+    ; between this decision and the caller's PTE store.
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .map_lock_required
+    cmp qword [rel paging_global_mutation_lock], 1
+    jne .map_lock_required
+
+.map_lock_retry:
+    xor eax, eax
+    mov edx, 1
+    lock cmpxchg dword [rbx + MMIO_REGISTRY_INFO.lock], edx
+    jz .map_locked
+    cmp eax, 1
+    jne .map_corrupt_unlocked
+    pause
+    jmp .map_lock_retry
+
+.map_locked:
+    mov rdi, rbx
+    mov rsi, r14
+    call mmio_registry_validate_locked
+    test eax, eax
+    jz .map_corrupt_locked
+
+    test rbp, rbp
+    jz .map_scan_unhandled
+    mov eax, [rbp + MMIO_REGISTRY_HANDLE.slot_index]
+    cmp dword [rbp + MMIO_REGISTRY_HANDLE.reserved0], 0
+    jne .map_stale_locked
+    cmp eax, [rbx + MMIO_REGISTRY_INFO.capacity]
+    jae .map_stale_locked
+    mov rdx, [rbp + MMIO_REGISTRY_HANDLE.generation]
+    test rdx, rdx
+    jz .map_stale_locked
+    mov rcx, [rbp + MMIO_REGISTRY_HANDLE.owner]
+    test rcx, rcx
+    jz .map_stale_locked
+    imul rax, MMIO_REGISTRY_ENTRY_size
+    lea r15, [r14 + rax]
+    cmp dword [r15 + MMIO_REGISTRY_ENTRY.flags], MMIO_REGISTRY_ENTRY_ACTIVE
+    jne .map_stale_locked
+    cmp [r15 + MMIO_REGISTRY_ENTRY.generation], rdx
+    jne .map_stale_locked
+    cmp [r15 + MMIO_REGISTRY_ENTRY.owner], rcx
+    jne .map_stale_locked
+    mov rax, [r15 + MMIO_REGISTRY_ENTRY.base]
+    cmp r12, rax
+    jb .map_conflict_locked
+    mov rdx, [r15 + MMIO_REGISTRY_ENTRY.length]
+    add rdx, rax
+    jc .map_corrupt_locked
+    cmp r13, rdx
+    ja .map_conflict_locked
+
+    ; No other active resource may intersect even a subrange of this mapping.
+    xor r8d, r8d
+.map_scan_other:
+    cmp r8d, [rbx + MMIO_REGISTRY_INFO.capacity]
+    jae .map_allowed_locked
+    mov rax, r8
+    imul rax, MMIO_REGISTRY_ENTRY_size
+    lea rdi, [r14 + rax]
+    cmp rdi, r15
+    je .map_scan_next
+    cmp dword [rdi + MMIO_REGISTRY_ENTRY.flags], 0
+    je .map_scan_next
+    mov rax, [rdi + MMIO_REGISTRY_ENTRY.base]
+    mov rdx, [rdi + MMIO_REGISTRY_ENTRY.length]
+    add rdx, rax
+    jc .map_corrupt_locked
+    cmp rax, r13
+    jae .map_scan_next
+    cmp rdx, r12
+    jbe .map_scan_next
+    jmp .map_conflict_locked
+.map_scan_next:
+    inc r8d
+    jmp .map_scan_other
+
+.map_scan_unhandled:
+    xor r8d, r8d
+.map_scan_all:
+    cmp r8d, [rbx + MMIO_REGISTRY_INFO.capacity]
+    jae .map_allowed_locked
+    mov rax, r8
+    imul rax, MMIO_REGISTRY_ENTRY_size
+    lea rdi, [r14 + rax]
+    cmp dword [rdi + MMIO_REGISTRY_ENTRY.flags], 0
+    je .map_scan_all_next
+    mov rax, [rdi + MMIO_REGISTRY_ENTRY.base]
+    mov rdx, [rdi + MMIO_REGISTRY_ENTRY.length]
+    add rdx, rax
+    jc .map_corrupt_locked
+    cmp rax, r13
+    jae .map_scan_all_next
+    cmp rdx, r12
+    jbe .map_scan_all_next
+    jmp .map_conflict_locked
+.map_scan_all_next:
+    inc r8d
+    jmp .map_scan_all
+
+.map_allowed_locked:
+    mov dword [rsp + 8], MMIO_REGISTRY_STATUS_OK
+    jmp .map_unlock
+.map_conflict_locked:
+    mov dword [rsp + 8], MMIO_REGISTRY_STATUS_CONFLICT
+    jmp .map_unlock
+.map_stale_locked:
+    mov dword [rsp + 8], MMIO_REGISTRY_STATUS_STALE
+    jmp .map_unlock
+.map_corrupt_locked:
+    mov dword [rsp + 8], MMIO_REGISTRY_STATUS_CORRUPT
+.map_unlock:
+    mov dword [rbx + MMIO_REGISTRY_INFO.lock], 0
+    mov eax, [rsp + 8]
+    jmp .map_return
+.map_corrupt_unlocked:
+    mov eax, MMIO_REGISTRY_STATUS_CORRUPT
+    jmp .map_return
+.map_lock_required:
+    mov eax, MMIO_REGISTRY_STATUS_LOCK
+    jmp .map_return
+.map_policy:
+    mov eax, MMIO_REGISTRY_STATUS_POLICY
+    jmp .map_return
+.map_invalid:
+    mov eax, MMIO_REGISTRY_STATUS_INVALID
+.map_return:
+    add rsp, 24
     pop r15
     pop r14
     pop r13

@@ -739,6 +739,15 @@ cache_policy_range_is_wb:
     cmp eax, CACHE_TYPE_WB
     jne .wb_not_wb
 
+    ; Re-read IA32_PAT at commit time. PAT[0] must still be WB, and the full
+    ; snapshot must match so no concurrent PAT change can alter other indices.
+    mov ecx, 0x277
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    cmp rax, [rbx + CACHE_POLICY_INFO.pat_msr]
+    jne .wb_ledger
+
     ; Validate the raw default-type and capability snapshot as well as flags.
     mov rax, [rbx + CACHE_POLICY_INFO.mtrr_def_type]
     mov rcx, rax

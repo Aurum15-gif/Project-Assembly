@@ -56,6 +56,31 @@ not establish interrupt-context reentrancy or a scheduler-wide lock-order
 policy. The registry must not be used from an interrupt handler until those
 runtime rules are designed and tested.
 
+## Mapping authorization (Milestone 68)
+
+`mmio_registry_authorize_mapping` is called by `paging_mapping_policy_validate`
+from both PTE publication backends. The caller must already hold
+`paging_global_mutation_lock` with IF=0. The routine takes the registry's inner
+lock, validates the complete ledger, and checks the complete physical half-open
+leaf interval.
+
+- A mapping with a resource handle must exactly match a live slot/generation/
+  owner token, be wholly contained in that resource, and not intersect any
+  other active claim. The caller then verifies supervisor/NX/PAT[3] and runs
+  `cache_policy_range_is_uc` across the whole leaf.
+- A mapping without a handle may not intersect any active resource claim. The
+  caller supplies `CACHE_POLICY_INFO` and runs `cache_policy_range_is_wb` across
+  the whole leaf before publication.
+- The only no-handle UC exception is the inherited GOP framebuffer accepted by
+  `paging_mapping_policy_validate` only when the exact boot-map validator,
+  owner ID, target cookie, and WRITE|NX|PWT|PCD flags match. It is also checked
+  by the live UC range verifier. General device mappings never use this path.
+
+Claim/release require the same outer lock before acquiring the inner lock, so
+registry mutation cannot race the map decision and PTE publication. The lock
+scheme is BSP-only and not approved for interrupt-handler use or SMP/AP
+operation. These functions are linked but not activated by startup.
+
 ## Validation
 
 `tools/test_mmio_registry.py` supplies an independent reference state machine

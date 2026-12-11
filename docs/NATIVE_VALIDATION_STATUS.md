@@ -1,3 +1,30 @@
+## Milestone 68 source validation status
+
+Milestone 68 adds the registry/cache-policy gate before page-table mapping
+publication. For this release, record these distinct validation layers:
+
+- Focused mapping-policy reference/source-contract suite: 43 tests passed.
+- `make check-audit`: PASS; source structure, 32-pair source/object manifest,
+  ABI/linkage, linker-layout, source position-independence, UEFI handoff,
+  Python compilation, test-group wiring, and shell syntax audits passed.
+- `make check-boot`: PASS.
+- `make check-build-transaction`: PASS (8 tests).
+- `make check-firmware`: PASS; all MCFG, ECAM, AML, memory-inventory, and
+  alias-guard reference/source-contract suites passed.
+- `make check-memory`: PASS; allocator, direct-map, cache-policy, paging,
+  unmap, boot-map, address-space, and 43 mapping-policy cases passed.
+- Aggregate `make check`: INCOMPLETE; its 180-second execution window expired
+  during `check-build-transaction`. That group then passed independently
+  (8 tests), as did each of the five bounded groups.
+- Native assembly/link is not yet available because NASM is missing. QEMU and
+  OVMF_CODE/OVMF_VARS are unavailable; no virtual firmware boot is claimed.
+- The startup path still does not construct/seal the full page-table root
+  inventory or call ECAM authorization. No ECAM mapping, PCI configuration
+  access, or physical-device test is claimed.
+- No USB or target SSD was accessed or modified.
+
+---
+
 ## Finalized ELF relocation validation (Milestone 51)
 
 The native build now performs a second kernel link with `--emit-relocs` and

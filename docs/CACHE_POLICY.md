@@ -56,8 +56,13 @@ CPUID.PAT; checks MAXPHYADDR agreement; then captures and validates the MSRs.
 Inputs: a validated cache-policy record, page-aligned physical base, and
 nonzero page-aligned byte length. The routine checks the whole interval and
 returns success only when every sub-interval resolves to MTRR WB with PAT[0]
-WB. It rejects arithmetic overflow, malformed metadata, invalid type
-encodings, unsupported/undefined overlaps, and out-of-width addresses.
+WB. Before accepting the cached policy snapshot, it re-reads `IA32_PAT`
+and requires the complete live MSR value to match the captured value; a PAT
+change therefore invalidates this proof. It rejects arithmetic overflow,
+malformed metadata, invalid type encodings, unsupported/undefined overlaps,
+and out-of-width addresses. The normalized fixed/variable MTRR records remain
+a captured snapshot and are not reread by this helper; any MTRR change requires
+a fresh `cache_policy_capture` before mapping publication.
 
 ### `direct_map_validate_cache`
 
@@ -74,7 +79,10 @@ installation or AP startup, the kernel must capture the state on each
 processor that may access the mapped RAM and establish that all CPUs use a
 compatible PAT/MTRR policy. Any later change to PAT, MTRRs, CR0.CD, or CR0.NW
 invalidates the proof. This milestone does not set up rendezvous, lock MTRRs,
-configure PAT, or synchronize cache state across processors.
+configure PAT, or synchronize cache state across processors. The mapping
+publication policy rechecks live PAT before each WB or UC leaf proof, but still
+relies on the captured MTRR ledger remaining unchanged until all mappings
+using that proof are complete.
 
 The future direct-map installer must also ensure every direct-map leaf uses
 PAT index zero and must not create aliases of the same physical RAM with

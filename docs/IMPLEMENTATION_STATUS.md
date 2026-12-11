@@ -1,71 +1,84 @@
 # Implementation Status
 
-## Current milestone — global page-table alias guard (Milestone 67)
+## Current milestone — MMIO-aware mapping publication (Milestone 68)
 
 **Source implementation:** added; linked into both kernel outputs, disconnected from startup
-**Reference/source-contract tests:** 37 passed
-**Native NASM assembly/link:** pending; NASM is unavailable in this environment
+**Reference/source-contract tests:** 43 focused tests pass
+**Host validation:** all five bounded groups pass independently; aggregate `make check` timed out during the transactional-build group, which passed on an isolated rerun
+**Native NASM assembly/link:** blocked; NASM is unavailable
 **QEMU/OVMF boot:** not performed; QEMU and OVMF are unavailable
 **ECAM mapping/device access:** intentionally disabled
 
 ### Implemented
 
-1. Added the `PAGING_ROOT_SET_INFO`, `PAGING_ROOT_DESCRIPTOR`, and
-   `PAGING_ALIAS_GUARD_CONTEXT` ABIs plus `paging_alias_guard_callback` and the
-   exported `paging_global_mutation_lock`.
-2. BEGIN requires IF=0, validates the target interval and cache snapshot,
-   re-reads `IA32_PAT`, validates the sealed root inventory and live root
-   snapshot, then holds the global mutation lock throughout the exhaustive
-   scan. It returns exactly `EAX=1` only when no alias is found.
-3. The recursive scanner requires CR4.PAE and EFER.LMA, checks CR4.LA57 against
-   root depth, and checks EFER.NXE against the paging metadata. It handles
-   four-/five-level page tables and present 4-KiB, 2-MiB, and supported 1-GiB leaves. It validates MAXPHYADDR, huge-leaf
-   reserved alignment, NX/NXE, resolver aliases, page-table ownership,
-   ancestor cycles, and a caller-selected bounded visit limit. It permits
-   legitimate shared subtrees while rejecting ancestor cycles.
-4. END verifies the exact interval, cache/context pointers, root-set pointer,
-   generation, root-array pointer, root count/capacity, and reserved fields
-   before releasing the lock. A mismatched END leaves
-   the lock held for conservative recovery.
-5. The existing 4-KiB commit, full commit, and one-page unmap backends now
-   require their serialization-lock pointer to equal the exported global lock.
-   This serializes those three current mutation paths against the alias scan.
-6. Added `docs/PAGING_ALIAS_GUARD.md` and 37 Python reference/source-contract
-   tests. The test suite includes active/inactive roots, all supported leaf
-   sizes, cycles, sibling-shared subtrees, five-level trees, malformed metadata,
-   resolver/owner failures, visit budgets, and exact transaction release.
+1. Added `paging_mapping_policy_validate` and placed it in both current PTE
+   publication paths: the one-page commit calls it immediately before its leaf
+   store; the full commit calls it after all new table pages and target slots
+   are validated but before publishing any parent link or leaf.
+2. The mapping policy validates the 104-byte `PAGING_COMMIT_CONTEXT`, requires
+   the exact shared `paging_global_mutation_lock`, verifies the complete leaf
+   physical interval against the active `MAXPHYADDR`, and requires a valid
+   cache-policy record whose physical-address width matches the active paging
+   snapshot.
+3. Every mapping is checked against the MMIO registry while the shared outer
+   mutation lock remains held. A normal mapping cannot overlap any active
+   resource claim. A device mapping must carry the exact live slot/generation/
+   owner handle and be wholly contained by that claim; other active claims may
+   not intersect the mapped leaf.
+4. Device mappings must be supervisor, NX, select PAT index 3, and pass
+   `cache_policy_range_is_uc` for the full 4-KiB or 2-MiB leaf. The verifier
+   re-reads `IA32_PAT`; the captured cache-policy/MTRR state must remain valid.
+5. Ordinary mappings use PAT index 0 and must pass
+   `cache_policy_range_is_wb` for the complete leaf. The WB verifier now
+   re-reads `IA32_PAT` and confirms it still matches the snapshot before
+   evaluating the captured MTRR ranges.
+6. The only no-handle UC case is the inherited GOP framebuffer. It requires
+   the exact framebuffer owner ID, `boot_map_target_validate` callback, a
+   nonzero target cookie, and exactly WRITE|NX|PWT|PCD flags. It also requires a
+   fresh full-range UC proof and must not overlap any registry claim. Arbitrary
+   unclaimed UC mappings are rejected.
+7. Claim/release and mapping authorization use a nested registry lock only
+   after verifying IF=0 and the shared global mutation lock is held. This
+   avoids same-CPU interrupt re-entry while the registry spinlock is held.
+8. Direct-map and boot-map installers now require the commit context's cache
+   policy pointer to match their separately validated `CACHE_POLICY_INFO`.
+   Added `tools/test_mmio_mapping_policy.py` with 43 reference/source-contract
+   cases and linked `kernel/mm/paging_map_policy.asm` into both kernel outputs.
 
 ### Validation record
 
-- `make check-audit`: PASS; source structure, 31-pair build manifest,
-  ABI/linkage, linker layout, position-independence, UEFI handoff, Python
-  compilation, and test-group scheduling audits passed.
-- `make check-boot`, `make check-build-transaction`, `make check-firmware`,
-  and `make check-memory`: run independently; final results recorded in the
-  Milestone 67 release notes.
-- The focused alias-guard suite: 37 tests PASS after final control-register and
-  transaction-identity hardening.
-- `make native-build`: expected to stop at prerequisite preflight because
-  NASM is missing. QEMU and OVMF are also unavailable; no firmware boot was
-  performed.
+- `make check-audit`: PASS; source structure, 32-pair build manifest,
+  77-symbol ABI/linkage audit with 58 call-entry stack checks, linker layout,
+  position-independence, UEFI handoff, Python compilation, and test-group
+  scheduling audits passed.
+- The focused mapping-policy suite: 43 tests PASS.
+- `make check-boot`: PASS.
+- `make check-build-transaction`: PASS (8 tests) on an isolated rerun after
+  the aggregate command timed out inside this group.
+- `make check-firmware`: PASS.
+- `make check-memory`: PASS, including 43 mapping-policy tests.
+- Aggregate `make check`: INCOMPLETE; the 180-second command window expired
+  inside `check-build-transaction`. Do not report this as an aggregate pass.
+- `make doctor` / `make native-build`: native assembly/link blocked because
+  NASM is missing; QEMU and OVMF_CODE/OVMF_VARS are also unavailable.
 
 ### Required integration and safety boundary
 
-The root set is a trusted, caller-supplied closed-world assertion. This
-milestone does not implement the address-space lifecycle manager that
-constructs, maintains, or seals the inventory; startup does not populate it or
-invoke the guard. The active-root descriptor must include inherited firmware
-mappings, and callers must not set COMPLETE/SEALED unless every live and
-inactive root is represented.
+The alias guard's sealed root inventory remains caller-supplied; startup does
+not construct, maintain, or seal the complete live/inactive root inventory.
+The policy therefore does not yet establish end-to-end safety at runtime.
+All current PTE creation paths found in the source are the single-page and
+full-commit backends, and both now call the policy gate before publication.
+The one-page unmap backend removes mappings and remains serialized by the same
+outer lock; it does not create a new alias.
 
-The three existing commit/unmap backends now serialize with the alias guard,
-but they do not yet consult the MMIO registry before publishing new mappings.
-All future page-table mutators and root lifecycle changes must use the global
-lock, and mapping authorization must reject aliases or cache-type conflicts
-against claimed MMIO intervals. Until that enforcement and native/VM validation
-are complete, the guard is not an end-to-end mapping safety guarantee. It does
-not map or dereference ECAM, access PCI configuration space, or change active
-paging/cache state.
+The lock design is BSP-only. SMP/AP participation, interrupt-context
+reentrancy, root lifecycle updates, and lock-corruption recovery remain future
+work. The inherited GOP framebuffer exception is a narrow boot-continuity
+compatibility case; general device MMIO always requires a registry handle.
+This source has not been assembled or executed. Startup does not call ECAM
+authorization, does not install ECAM mappings, and does not access PCI
+configuration space or device MMIO.
 
 ---
 

@@ -743,8 +743,10 @@ expected_commit_fields = {"edit_context": 0, "active_paging_info": 8,
                           "table_owner_validator": 16, "table_owner_cookie": 24,
                           "writable_alias_resolver": 32, "writable_cookie": 40,
                           "serialization_lock": 48, "flags": 56,
-                          "table_owner_id": 60, "reserved": 64}
-if commit_size != 72 or commit_offsets != expected_commit_fields:
+                          "table_owner_id": 60, "reserved": 64,
+                          "mmio_registry": 72, "mmio_handle": 80,
+                          "cache_policy": 88, "reserved2": 96}
+if commit_size != 104 or commit_offsets != expected_commit_fields:
     raise AssertionError(f"Unexpected PAGING_COMMIT_CONTEXT layout: size={commit_size}, fields={commit_offsets}")
 print("Paging commit: serialized single-leaf install into exclusive inactive roots; no allocation, CR3 switch, or TLB operation.")
 

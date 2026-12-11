@@ -100,6 +100,7 @@ endstruc
 %define PAGING_ERROR_COMMIT_ALLOC 23
 %define PAGING_ERROR_COMMIT_ROLLBACK 24
 %define PAGING_ERROR_COMMIT_TABLE 25
+%define PAGING_ERROR_COMMIT_POLICY 26
 
 %define PAGING_COMMIT_CONTEXT_VALID (1 << 0)
 
@@ -152,10 +153,14 @@ struc PAGING_COMMIT_CONTEXT
     .flags:                     resd 1
     .table_owner_id:            resd 1 ; must be PAGE_OWNER_PAGE_TABLE
     .reserved:                  resq 1
+    .mmio_registry:             resq 1 ; required registry; every new mapping consults it
+    .mmio_handle:               resq 1 ; zero for RAM, live resource handle for MMIO
+    .cache_policy:              resq 1 ; required for every map; live WB/UC recheck
+    .reserved2:                 resq 1
 endstruc
 
-%if PAGING_COMMIT_CONTEXT_size != 72
-    %error "PAGING_COMMIT_CONTEXT must remain exactly 72 bytes"
+%if PAGING_COMMIT_CONTEXT_size != 104
+    %error "PAGING_COMMIT_CONTEXT must remain exactly 104 bytes"
 %endif
 
 

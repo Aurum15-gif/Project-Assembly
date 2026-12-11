@@ -1038,6 +1038,18 @@ direct_map_install_preflight_impl:
     jne .pre_context
     cmp qword [rax + PAGING_COMMIT_CONTEXT.reserved], 0
     jne .pre_context
+    cmp qword [rax + PAGING_COMMIT_CONTEXT.reserved2], 0
+    jne .pre_context
+    mov rdx, [rax + PAGING_COMMIT_CONTEXT.mmio_registry]
+    test rdx, rdx
+    jz .pre_context
+    test rdx, 7
+    jnz .pre_context
+    cmp qword [rax + PAGING_COMMIT_CONTEXT.mmio_handle], 0
+    jne .pre_context
+    mov rdx, [rsp + PF_CACHE]
+    cmp [rax + PAGING_COMMIT_CONTEXT.cache_policy], rdx
+    jne .pre_context
     mov rax, [rsp + PF_ALLOC]
     cmp dword [rax + PAGING_TABLE_ALLOC_CONTEXT.flags], PAGING_TABLE_ALLOC_CONTEXT_VALID
     jne .pre_context

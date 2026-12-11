@@ -6,6 +6,7 @@ NASM implementation and do not change platform cache state.
 """
 
 from dataclasses import dataclass
+from pathlib import Path
 
 PAGE = 4096
 U64_MAX = (1 << 64) - 1
@@ -36,6 +37,7 @@ class VariableMtrr:
 @dataclass(frozen=True)
 class CachePolicy:
     pat: tuple[int, ...]
+    pat_current: tuple[int, ...] | None = None
     default_type: int = TYPE_WB
     mtrr_enabled: bool = True
     fixed_enabled: bool = False
@@ -146,6 +148,8 @@ def validate_policy(policy: CachePolicy) -> None:
             or (current_cr0 & ((1 << 29) | (1 << 30)))):
         raise CachePolicyError(ERR_LEDGER)
     if len(policy.pat) != 8 or any(not _valid_pat_type(t) for t in policy.pat):
+        raise CachePolicyError(ERR_LEDGER)
+    if policy.pat_current is not None and policy.pat_current != policy.pat:
         raise CachePolicyError(ERR_LEDGER)
     if policy.pat[0] != TYPE_WB:
         raise CachePolicyError(ERR_NOT_WB)
@@ -286,6 +290,12 @@ def main() -> None:
     fixed_uc_minus[7] = TYPE_UC_MINUS
     expect_error(ERR_LEDGER, range_is_wb,
                  base_policy(fixed_enabled=True, fixed_types=tuple(fixed_uc_minus)), 0, PAGE)
+    # A WB mapping commit rejects a PAT snapshot that no longer matches IA32_PAT.
+    expect_error(ERR_LEDGER, range_is_wb,
+                 base_policy(pat_current=(TYPE_UC, TYPE_WT, TYPE_UC_MINUS, TYPE_UC,
+                                          TYPE_WB, TYPE_WT, TYPE_UC_MINUS, TYPE_UC)),
+                 0x100000, PAGE)
+
     # WB proof requires normal caching: PG=1, CD=0, NW=0.
     expect_error(ERR_LEDGER, range_is_wb, base_policy(cr0=(1 << 31) | (1 << 29)), 0x100000, PAGE)
     expect_error(ERR_LEDGER, range_is_wb, base_policy(cr0=(1 << 31) | (1 << 30)), 0x100000, PAGE)
@@ -317,7 +327,11 @@ def main() -> None:
     expect_error(ERR_OVERFLOW, range_is_wb, wb, U64_MAX - PAGE + 1, PAGE)
     expect_error(ERR_OVERFLOW, range_is_wb, base_policy(physical_bits=32), 0xFFFFF000, PAGE * 2)
 
-    print("Cache-policy reference checks passed: PAT[0], PAT legality, MTRR capture normalization, fixed/variable/default memory types, overlap rules, range segmentation, direct-map coverage, address-width and corruption guards.")
+    cache_source = (Path(__file__).resolve().parents[1] / "kernel/mm/cache_policy.asm").read_text(encoding="utf-8")
+    wb_source = cache_source[cache_source.index("cache_policy_range_is_wb:"):cache_source.index("; ---------------------------------------------------------------------------\n; Prove that a complete page-aligned physical interval")]
+    assert "mov ecx, 0x277\n    rdmsr" in wb_source
+    assert "cmp rax, [rbx + CACHE_POLICY_INFO.pat_msr]" in wb_source
+    print("Cache-policy reference checks passed: PAT[0], live IA32_PAT revalidation, PAT legality, MTRR capture normalization, fixed/variable/default memory types, overlap rules, range segmentation, direct-map coverage, address-width and corruption guards.")
     print("Note: these are Python reference vectors. They do not execute RDMSR or the NASM cache-policy implementation.")
 
 

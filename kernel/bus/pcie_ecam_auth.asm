@@ -27,6 +27,7 @@ DEFAULT REL
 EXTERN pcie_ecam_validate_uc_aperture
 EXTERN pcie_ecam_validate_resource_ownership
 EXTERN mmio_registry_claim
+EXTERN paging_alias_guard_callback
 
 GLOBAL pcie_ecam_authorize_resource
 
@@ -139,6 +140,11 @@ pcie_ecam_authorize_resource:
     mov [rsp + 24], rax            ; callback
     mov rax, [rbx + PCIE_ECAM_AUTH_CONTEXT.alias_cookie]
     mov [rsp + 32], rax            ; callback cookie
+    ; Resource claims are synchronized with the same concrete global guard
+    ; that mapping commits use. A caller-supplied imitation is not sufficient.
+    lea rax, [rel paging_alias_guard_callback]
+    cmp [rsp + 24], rax
+    jne .invalid
     mov qword [rsp + 40], 0        ; aperture base
     mov qword [rsp + 48], 0        ; aperture length
     mov qword [rsp + 56], 0        ; registry status

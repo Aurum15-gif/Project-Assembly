@@ -1665,6 +1665,22 @@ boot_map_install:
     jne .install_context
     cmp qword [rdx + PAGING_COMMIT_CONTEXT.reserved], 0
     jne .install_context
+    cmp qword [rdx + PAGING_COMMIT_CONTEXT.reserved2], 0
+    jne .install_context
+    mov rcx, [rdx + PAGING_COMMIT_CONTEXT.mmio_registry]
+    test rcx, rcx
+    jz .install_context
+    test rcx, 7
+    jnz .install_context
+    cmp qword [rdx + PAGING_COMMIT_CONTEXT.mmio_handle], 0
+    jne .install_context
+    mov rcx, [rbx + BOOT_MAP_CONTEXT.cache_policy_info]
+    test rcx, rcx
+    jz .install_context
+    test rcx, 7
+    jnz .install_context
+    cmp [rdx + PAGING_COMMIT_CONTEXT.cache_policy], rcx
+    jne .install_context
     cmp [rdx + PAGING_COMMIT_CONTEXT.edit_context], rax
     jne .install_context
     cmp dword [rdx + PAGING_COMMIT_CONTEXT.table_owner_id], PAGE_OWNER_PAGE_TABLE

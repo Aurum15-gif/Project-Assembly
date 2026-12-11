@@ -32,6 +32,7 @@ EXTERN paging_space_check_active_snapshot
 GLOBAL paging_alias_guard_callback
 GLOBAL paging_global_mutation_lock
 GLOBAL paging_alias_scan_table
+GLOBAL paging_alias_guard_held_for_range
 
 %define AG_LOCAL_BASE       0
 %define AG_LOCAL_END        8
@@ -625,6 +626,40 @@ paging_alias_guard_callback:
     pop r12
     pop rbp
     pop rbx
+    ret
+
+; Read-only proof for registry claim/release callers. Returns EAX=1 only when
+; interrupts are disabled, the global mutation lock is held, and the active
+; BEGIN transaction covers this exact physical half-open interval.
+; RDI=physical base, RSI=byte length.
+paging_alias_guard_held_for_range:
+    test rdi, rdi
+    jz .held_no
+    test rsi, rsi
+    jz .held_no
+    test rdi, 0xFFF
+    jnz .held_no
+    test rsi, 0xFFF
+    jnz .held_no
+    mov rax, rdi
+    add rax, rsi
+    jc .held_no
+    pushfq
+    pop rcx
+    test rcx, 0x200
+    jnz .held_no
+    cmp qword [rel paging_global_mutation_lock], 1
+    jne .held_no
+    cmp qword [rel paging_alias_guard_active], 1
+    jne .held_no
+    cmp rdi, [rel paging_alias_guard_base]
+    jne .held_no
+    cmp rax, [rel paging_alias_guard_end]
+    jne .held_no
+    mov eax, 1
+    ret
+.held_no:
+    xor eax, eax
     ret
 
 ; END is intentionally conservative: a mismatched release request leaves the

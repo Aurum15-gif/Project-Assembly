@@ -55,9 +55,12 @@ again, because each path can represent a separate virtual alias.
 4-KiB commit, full commit, and one-page unmap backends now reject any context
 whose serialization-lock pointer is not exactly this global lock. Their
 existing compare-exchange acquisition therefore serializes those page-table
-writes against a held alias-guard transaction. BEGIN holds the same lock over
-the complete root scan and the MMIO registry claim performed by the ECAM
-authorization caller; END releases it after the claim attempt.
+writes against a held alias-guard transaction. As of Milestone 68, both PTE
+publication backends also consult the MMIO registry and validate the complete
+leaf's effective cache type before publishing a leaf or parent link. BEGIN
+holds the same lock over the complete root scan and the MMIO registry claim
+performed by the ECAM authorization caller; END releases it after the claim
+attempt.
 
 All future page-table mutators and address-space-root lifecycle changes must
 also obey this lock. Resolver/owner callbacks must be bounded, non-reentrant,
@@ -72,10 +75,13 @@ executed kernel feature. NASM assembly/link and QEMU/OVMF execution remain
 required. No root inventory is currently populated or sealed by startup, and
 startup does not call the guard or the ECAM authorization transaction.
 
-The mapping backends are serialized by the global lock, but they do not yet
-consult the MMIO registry before publishing a new mapping. That registry check
-is the next integration requirement. Therefore this guard proves only that no
-alias was found in the supplied, trusted, complete root set during the locked
-scan; it does not yet establish an end-to-end prohibition on future conflicting
-mappings. ECAM mapping, PCI configuration access, and device MMIO remain
+The mapping backends are serialized by the global lock and both current PTE
+publication paths now consult the MMIO registry and live cache-policy verifier.
+The single-page and full-commit backends reject any new mapping that overlaps a
+registered resource without its exact handle, and ordinary mappings must prove
+effective WB. The sole no-handle UC exception is the explicitly validated GOP
+framebuffer boot-map path. The root inventory is still not constructed by
+startup, and the design remains BSP-only; it is therefore not yet an
+end-to-end runtime prohibition on every future mapping or root-lifecycle
+mutation. ECAM mapping, PCI configuration access, and device MMIO remain
 disabled.
