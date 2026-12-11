@@ -18,10 +18,7 @@ jobs:
         uses: actions/checkout@v4
 
       - name: Install native toolchain and VM firmware
-        run: |
-          sudo apt-get update
-          sudo apt-get install -y --no-install-recommends \
-            make nasm lld qemu-system-x86 ovmf python3
+        run: sudo env APT_ACQUIRE_TIMEOUT=30 tools/bootstrap_toolchain.sh --apply
 
       - name: Report toolchain readiness
         run: make doctor

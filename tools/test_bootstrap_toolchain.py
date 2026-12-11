@@ -11,7 +11,7 @@ SCRIPT = ROOT / "tools" / "bootstrap_toolchain.sh"
 
 
 class BootstrapToolchainTests(unittest.TestCase):
-    PACKAGES = ("nasm", "qemu-system-x86", "ovmf")
+    PACKAGES = ("make", "nasm", "qemu-system-x86", "ovmf", "python3")
 
     def _fake_apt(self, directory: Path, exit_code: int = 0) -> Path:
         log = directory / "apt.log"
@@ -54,6 +54,8 @@ class BootstrapToolchainTests(unittest.TestCase):
             result = subprocess.run([str(SCRIPT)], text=True, capture_output=True, env=env)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("No changes made", result.stdout)
+            self.assertIn("sudo tools/bootstrap_toolchain.sh --apply", result.stdout)
+            self.assertNotIn("sudo apt-get update", result.stdout)
             self.assertIn("nasm", result.stdout)
             self.assertFalse(log.exists())
 
@@ -70,10 +72,12 @@ class BootstrapToolchainTests(unittest.TestCase):
             self.assertIn("Acquire::https::Timeout=15", calls[0])
             self.assertTrue(calls[0].endswith("update"))
             self.assertTrue(calls[1].startswith("install -y --no-install-recommends"))
+            self.assertIn("make", calls[1])
             self.assertIn("nasm", calls[1])
             self.assertIn("qemu-system-x86", calls[1])
             self.assertIn("ovmf", calls[1])
-            self.assertEqual(cache_log.read_text(encoding="utf-8").splitlines(), ["policy nasm qemu-system-x86 ovmf"])
+            self.assertIn("python3", calls[1])
+            self.assertEqual(cache_log.read_text(encoding="utf-8").splitlines(), ["policy make nasm qemu-system-x86 ovmf python3"])
             self.assertIn("Verifying package candidates", result.stdout)
 
     def test_failed_package_refresh_does_not_query_or_install(self) -> None:

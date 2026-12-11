@@ -1,6 +1,9 @@
 #!/usr/bin/env python3
 """Unit tests for native-build and VM prerequisite reporting."""
+from contextlib import redirect_stdout
+from io import StringIO
 from pathlib import Path
+import sys
 import tempfile
 import unittest
 from unittest.mock import patch
@@ -121,6 +124,18 @@ class EnvironmentReportTests(unittest.TestCase):
         self.assertFalse(vm_ready)
         detail = next(detail for name, _, detail in rows if name == "OVMF_CODE")
         self.assertIn("nonempty", detail)
+
+    def test_blocked_report_recommends_guarded_bootstrap(self) -> None:
+        output = StringIO()
+        with (
+            patch("check_environment.inspect_environment", return_value=([], False, False)),
+            patch.object(sys, "argv", ["check_environment.py"]),
+            redirect_stdout(output),
+        ):
+            result = check_environment.main()
+        self.assertEqual(result, 0)
+        self.assertIn("sudo tools/bootstrap_toolchain.sh --apply", output.getvalue())
+        self.assertNotIn("apt-get install", output.getvalue())
 
 
 if __name__ == "__main__":

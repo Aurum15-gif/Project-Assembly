@@ -1,3 +1,31 @@
+## Milestone 97 — CI uses the guarded native toolchain bootstrap
+
+- Replaced the GitHub Actions workflow's direct `apt-get update` and
+  `apt-get install` commands with
+  `sudo env APT_ACQUIRE_TIMEOUT=30 tools/bootstrap_toolchain.sh --apply`.
+  Hosted validation now exercises the same fail-closed package-index and
+  candidate checks used by the documented local bootstrap path.
+- Expanded the bootstrap's required package set to include `make` and
+  `python3`, which the workflow needs to run the test/build commands and the
+  bootstrap's final environment report. `lld` remains conditional on whether
+  both `lld-link` and `ld.lld` are already present.
+- Updated `make doctor` remediation output to recommend the guarded bootstrap
+  rather than print a direct `apt-get install` command that bypasses it.
+- Added regressions proving the workflow invokes the guarded bootstrap,
+  contains no direct package-refresh/install bypass, installs the complete
+  build/VM prerequisites, and that doctor recommends the same guarded path.
+
+Validation boundary:
+- Local host tests validate workflow source contracts and installer behavior;
+  they do not execute GitHub Actions. The current runtime cannot resolve
+  Debian package mirrors and direct package downloads also fail, so NASM,
+  QEMU,
+  and OVMF remain unavailable here. No native assembly, kernel link, or
+  QEMU/OVMF boot is claimed by this milestone.
+- `make doctor` and `make native-build` remain authoritative local readiness
+  checks. AP startup, INIT/SIPI delivery, CR3 activation, TLB invalidation, and
+  multicore execution remain disabled.
+
 ## Milestone 96 — fail-closed native toolchain bootstrap preflight
 
 - Hardened `tools/bootstrap_toolchain.sh --apply`: bounds each HTTP/HTTPS

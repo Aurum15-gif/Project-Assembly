@@ -13,6 +13,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.source = WORKFLOW.read_text(encoding="utf-8")
+        cls.bootstrap = (ROOT / "tools" / "bootstrap_toolchain.sh").read_text(encoding="utf-8")
 
     def test_workflow_has_automatic_and_manual_triggers(self) -> None:
         for trigger in ("  push:", "  pull_request:", "  workflow_dispatch:"):
@@ -20,9 +21,18 @@ class NativeValidationWorkflowTests(unittest.TestCase):
                 self.assertIn(trigger, self.source)
 
     def test_workflow_installs_native_and_vm_prerequisites(self) -> None:
-        for package in ("make", "nasm", "lld", "qemu-system-x86", "ovmf", "python3"):
+        install_step = self.source.split("      - name: Install native toolchain and VM firmware", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("sudo env APT_ACQUIRE_TIMEOUT=30 tools/bootstrap_toolchain.sh --apply", install_step)
+        for package in ("make", "nasm", "qemu-system-x86", "ovmf", "python3"):
             with self.subTest(package=package):
-                self.assertIn(package, self.source)
+                self.assertIn(package, self.bootstrap)
+        self.assertIn("PACKAGES+=(lld)", self.bootstrap)
+
+    def test_workflow_does_not_bypass_guarded_package_preflight(self) -> None:
+        self.assertNotIn("apt-get update", self.source)
+        self.assertNotIn("apt-get install", self.source)
+        self.assertIn("apt-cache policy", self.bootstrap)
+        self.assertIn("Acquire::Retries=0", self.bootstrap)
 
     def test_workflow_runs_all_bounded_host_validation_groups(self) -> None:
         for target in ("check-audit", "check-boot", "check-build-transaction", "check-firmware", "check-memory"):

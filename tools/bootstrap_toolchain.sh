@@ -21,16 +21,15 @@ if [[ ! -r /etc/debian_version ]] || ! command -v apt-get >/dev/null 2>&1; then
     exit 2
 fi
 
-PACKAGES=(nasm qemu-system-x86 ovmf)
+PACKAGES=(make nasm qemu-system-x86 ovmf python3)
 if ! command -v lld-link >/dev/null 2>&1 || ! command -v ld.lld >/dev/null 2>&1; then
     PACKAGES+=(lld)
 fi
 
 printf 'Project Assembly toolchain packages: %s\n' "${PACKAGES[*]}"
 if (( APPLY == 0 )); then
-    printf '\nNo changes made. To install, run:\n'
-    printf '  sudo apt-get update && sudo apt-get install %s\n' "${PACKAGES[*]}"
-    printf 'Or run this script with --apply as root.\n'
+    printf '\nNo changes made. To install after guarded package preflight, run:\n'
+    printf '  sudo tools/bootstrap_toolchain.sh --apply\n'
     exit 0
 fi
 

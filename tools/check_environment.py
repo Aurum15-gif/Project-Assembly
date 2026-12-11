@@ -61,8 +61,9 @@ def main() -> int:
     print(f"Virtual boot readiness: {'READY' if vm_ready else 'BLOCKED'}")
 
     if not build_ready or not vm_ready:
-        print("\nDebian/Ubuntu package command (installs the missing build and VM tools):")
-        print("  sudo apt-get install nasm lld qemu-system-x86 ovmf")
+        print("\nOn Debian/Ubuntu, use the guarded toolchain bootstrap from the project root:")
+        print("  sudo tools/bootstrap_toolchain.sh --apply")
+        print("It bounds repository access and verifies package candidates before installation.")
         print("Set OVMF_CODE and OVMF_VARS only when firmware is installed outside standard locations.")
 
     if args.require_build and not build_ready:
