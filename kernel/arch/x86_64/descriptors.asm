@@ -12,6 +12,13 @@ default rel
 global arch_init_descriptors
 global arch_capture_transition_state
 global kernel_exception_dispatch
+global kernel_exception_dispatch_end
+global isr_common
+global isr_common_end
+global fault_diagnostics_start
+global fault_diagnostics_end
+global exception_halt_message
+global exception_halt_message_end
 extern arch_serial_write
 
 %define TSS_SIZE                    BSP_TSS_SIZE
@@ -351,6 +358,7 @@ isr_common:
     pop rax
     add rsp, 16
     iretq
+isr_common_end:
 
 ; Fatal path: preserve enough state in symbols for a debugger or future
 ; serial/diagnostic output, then halt. No recovery is attempted yet.
@@ -378,10 +386,12 @@ kernel_exception_dispatch:
 .exception_halt:
     hlt
     jmp .exception_halt
+kernel_exception_dispatch_end:
 
 section .rdata progbits alloc noexec nowrite align=1
 exception_halt_message:
     db 'Project Assembly: fatal CPU exception; system halted', 13, 10, 0
+exception_halt_message_end:
 
 section .data progbits alloc noexec write align=8
 
@@ -410,6 +420,7 @@ idt_table:
     resb BSP_IDT_BYTE_SIZE
 
 alignb 8
+fault_diagnostics_start:
 last_exception_vector:
     resq 1
 last_exception_error:
@@ -422,6 +433,7 @@ last_exception_rflags:
     resq 1
 last_exception_cr2:
     resq 1
+fault_diagnostics_end:
 
 alignb 16
 tss64:
