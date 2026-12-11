@@ -234,6 +234,15 @@ def main() -> None:
         assert trace_symbol in DIRECT_MAP_ASM
     assert "EXTERN arch_serial_write" in DIRECT_MAP_ASM
     assert "EXTERN arch_serial_write_hex64" in DIRECT_MAP_ASM
+    # The copy loop must use the saved, validated input count. Loading the
+    # highest physical end into RAX clobbers EAX, so publishing that value would
+    # make the ledger-copy loop walk past the valid ranges.
+    _range_count_publish = DIRECT_MAP_ASM.split(".build_ranges_valid:", 1)[1].split(
+        ".build_publish_empty:", 1
+    )[0]
+    _saved_count = _range_count_publish.find("mov eax, [rsp + 80]")
+    _publish_count = _range_count_publish.find("mov [rbx + DIRECT_MAP_INFO.range_count], eax")
+    assert _saved_count >= 0 and _publish_count > _saved_count
     assert "GLOBAL cache_policy_range_is_wb" in CACHE_POLICY_ASM
     for symbol in ("DMC_LOCAL_RANGE_BASE", "DMC_LOCAL_RANGE_VA", "DMC_LOCAL_RANGE_PAGES"):
         assert DIRECT_MAP_ASM.index(f"%define {symbol}") < DIRECT_MAP_ASM.index(f"[rsp + {symbol}]")

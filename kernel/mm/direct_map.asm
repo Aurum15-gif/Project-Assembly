@@ -423,6 +423,9 @@ direct_map_plan_build:
     test rax, rax
     jz .build_usable
 
+    ; EAX was clobbered by the highest physical-end load above. Publish the
+    ; previously validated input range count, not the low 32 bits of an address.
+    mov eax, [rsp + 80]
     mov [rbx + DIRECT_MAP_INFO.range_count], eax
     mov rax, [rsp + 120]
     mov [rbx + DIRECT_MAP_INFO.virtual_base], rax
