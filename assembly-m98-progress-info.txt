@@ -1,0 +1,81 @@
+Project Assembly — Milestone 98 progress and validation record
+
+Milestone: Always-run native validation report and artifact provenance
+Branch: work/milestone-98-native-validation-report
+Implementation commit: fbe947395e1a2174291cac2d4afb9542e84d3d70
+Base checkpoint: d9d9e63 (Milestone 97 — CI uses the guarded toolchain bootstrap)
+Tag: milestone-98-native-validation-report (checkpoint tag)
+
+Implemented:
+- Added tools/native_validation_report.py. The hosted native-validation
+  workflow runs it with if: always() after the native-build and QEMU gates.
+- Workflow step outcomes are passed to the collector for the bootstrap,
+  environment doctor, all five bounded host groups, native build, and QEMU
+  boot. Skipped/unknown steps are recorded as such, never inferred as passing.
+- The collector records repository commit/branch, workflow-run metadata,
+  tool availability/version output, OVMF pair discovery, serial-log
+  classification, and SHA-256/size metadata for expected artifacts.
+- Expected artifact inventory covers BOOTX64.EFI, KERNEL.BIN, APTRAMP.BIN,
+  kernel.map, kernel-reloc.elf, kernel-reloc.map, and QEMU serial/stderr logs.
+  Missing/unreadable artifacts are explicit. Artifact hashing refuses paths
+  whose resolved locations escape the build directory through symlinks.
+- Native build verification requires both a successful native-build workflow
+  outcome and all six primary build outputs. Virtual boot verification
+  requires a successful QEMU step and the kernel-ready serial marker.
+- The report writes JSON and Markdown, appends Markdown to GITHUB_STEP_SUMMARY
+  when available, and is uploaded with the other diagnostics even after
+  earlier workflow failures.
+- CI artifact upload now includes APTRAMP.BIN and both kernel maps in addition
+  to the EFI loader, kernel image, relocation ELF, and QEMU logs.
+- Added ten collector tests; expanded CI workflow source-contract tests to ten.
+  Added both suites to the bounded test/build checks.
+- Updated README.md and docs/NATIVE_VALIDATION_STATUS.md.
+
+Focused validation:
+- tools/test_native_validation_report.py: 10 PASS.
+- tools/test_ci_workflow.py: 10 PASS.
+- tools/test_check_groups.py: 3 PASS.
+- Python compilation of the collector and affected tests: PASS.
+- GitHub Actions workflow YAML parse: PASS.
+- bash -n build.sh tools/run_qemu.sh tools/bootstrap_toolchain.sh: PASS.
+- git diff --check: PASS.
+
+Bounded host validation:
+- make check-audit: PASS; source checks covered 39 NASM source/object pairs,
+  one separately packaged flat image, three linker invocations, 129 exported
+  symbols, 107 call-entry stack checks, and 40 assembly files for local-label
+  scope. This is source-level validation, not assembly or linking.
+- make check-build-transaction: PASS (8 tests).
+- make check-firmware: PASS.
+- make check-memory: PASS.
+- Aggregate make check-boot exceeded the 180-second command execution window
+  while it was starting tools/test_bootloader_file_read.py. No aggregate
+  make check-boot pass is claimed. All 17 component suites passed when
+  executed: 172 tests total. The final three component suites were rerun
+  individually after the aggregate timeout.
+- The new report collector was run against an empty build directory. It
+  correctly recorded NASM/QEMU/OVMF as unavailable, all eight expected
+  artifacts as missing, and native_build_verified=false and
+  virtual_boot_verified=false.
+- Aggregate make check was not run.
+
+Native toolchain and boot status:
+- make doctor: BLOCKED for native assembly and virtual boot. lld-link, ld.lld,
+  make, and Python 3 are available; NASM, qemu-system-x86_64, OVMF_CODE, and
+  OVMF_VARS are missing.
+- make native-build exited 2 during prerequisite preflight, before creating
+  build output, .build.lock, staging, or backup state.
+- Debian package mirrors remain unreachable from this runtime, as recorded in
+  M96. No package installation or alternate assembler/emulator was used.
+- GitHub Actions YAML and source contracts were tested locally, but the
+  hosted workflow was not executed in this session.
+- No NASM assembly, native kernel link, emitted relocation audit, QEMU/OVMF
+  boot, or physical-hardware validation was performed.
+
+Safety boundary:
+- M98 changes CI reporting, artifact capture, documentation, and host tests.
+  Kernel/bootloader startup behavior is unchanged.
+- AP startup, INIT/SIPI delivery, CR3 activation, TLB invalidation, AP-side
+  execution, and multicore operation remain disabled.
+- Passing Python reference/source-contract tests does not establish native
+  machine-code or runtime correctness.
