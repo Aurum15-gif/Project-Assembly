@@ -633,7 +633,8 @@ for token in (
 assert preconditions.count("call paging_global_lock_try_acquire") == 2
 assert preconditions.count("call paging_root_set_validate_locked") == 2
 assert preconditions.count("call cache_policy_verify_live_snapshot") == 3
-assert preconditions.count("call address_space_build_verify_descriptor_state") == 1
+assert preconditions.count("call address_space_build_verify_fault_path") == 1
+assert "call address_space_build_verify_descriptor_state" not in preconditions
 assert preconditions.count("call paging_space_validate_pair") == 3
 assert preconditions.count("call .precond_check_candidate_root") == 2
 assert "cmp rax, [rsp + 88]" in preconditions
@@ -649,11 +650,11 @@ first_lock = preconditions.index("call paging_global_lock_try_acquire")
 first_space_generation = preconditions.index("mov rax, [r13 + PAGING_SPACE_INFO.generation]")
 first_allocator_generation = preconditions.index("mov rcx, [rax + PAGE_ALLOCATOR_INFO.generation]")
 assert first_lock < first_space_generation < first_allocator_generation
-descriptor_audit = preconditions.index("call address_space_build_verify_descriptor_state")
+exception_path_audit = preconditions.index("call address_space_build_verify_fault_path")
 first_release = preconditions.index("call paging_global_lock_release")
 second_lock = preconditions.index("call paging_global_lock_try_acquire", first_lock + 1)
 second_release = preconditions.index("call paging_global_lock_release", first_release + 1)
-assert first_release < descriptor_audit < second_lock < second_release
+assert first_release < exception_path_audit < second_lock < second_release
 for token in (
     "PAGING_SPACE_CONTEXT.resolver_cookie",
     "PAGING_SPACE_CONTEXT.table_owner_cookie",
@@ -768,7 +769,7 @@ for token in (
 ):
     assert token in fault_path, token
 assert fault_path.count("VERIFY_FAULT_PATH_RANGE ") == 11  # macro definition + 10 ranges
-assert "call address_space_build_verify_fault_path" not in ASM
+assert "call address_space_build_verify_fault_path" in preconditions
 assert "call address_space_build_verify_fault_path" not in ENTRY.lower()
 
 # The exception-vector stubs use the architectural error-code split. NMI and
