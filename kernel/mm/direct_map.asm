@@ -483,7 +483,10 @@ direct_map_plan_build:
     pop rax
     pop r11
     mov rax, [rsp + 144]
-    cmp rax, [rbx + DIRECT_MAP_INFO.range_count]
+    ; range_count is a 32-bit field adjacent to range_capacity. Do not read
+    ; both fields as one qword when comparing against the 64-bit loop index.
+    mov ecx, [rbx + DIRECT_MAP_INFO.range_count]
+    cmp rax, rcx
     jae .build_success
     mov rsi, rax
     shl rsi, 4

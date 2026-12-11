@@ -243,6 +243,12 @@ def main() -> None:
     _saved_count = _range_count_publish.find("mov eax, [rsp + 80]")
     _publish_count = _range_count_publish.find("mov [rbx + DIRECT_MAP_INFO.range_count], eax")
     assert _saved_count >= 0 and _publish_count > _saved_count
+    _copy_loop = DIRECT_MAP_ASM.split(".build_copy_range:", 1)[1].split(
+        ".build_publish_empty:", 1
+    )[0]
+    assert "mov ecx, [rbx + DIRECT_MAP_INFO.range_count]" in _copy_loop
+    assert "cmp rax, rcx" in _copy_loop
+    assert "cmp rax, [rbx + DIRECT_MAP_INFO.range_count]" not in _copy_loop
     assert "GLOBAL cache_policy_range_is_wb" in CACHE_POLICY_ASM
     for symbol in ("DMC_LOCAL_RANGE_BASE", "DMC_LOCAL_RANGE_VA", "DMC_LOCAL_RANGE_PAGES"):
         assert DIRECT_MAP_ASM.index(f"%define {symbol}") < DIRECT_MAP_ASM.index(f"[rsp + {symbol}]")
