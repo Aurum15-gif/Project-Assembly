@@ -1777,3 +1777,21 @@ completed mapping, dereference ECAM, or access PCI configuration space.
 Explicit device-resource ownership (including prevention of conflicting WB
 aliases), inactive-root installation, independent translation/cache
 verification, and native/VM validation remain future gates.
+
+
+## Milestone 83 — AP mapping transaction orchestration model
+
+Extended `tools/test_ap_trampoline_resource_map.py` with a transaction-level
+reference orchestrator. It preflights journal identity, canonical virtual
+ranges, physical alignment/bounds, virtual non-overlap, and live ledger
+capacity; then models pagewise PTE commit followed immediately by per-page
+ledger registration. It covers uncertain post-commit verification, pending
+ledger-only recovery, resume without replaying completed pages, pre-existing
+mapping rejection, reverse-order rollback, and rollback failure retention.
+
+The focused AP resource-map suite now has 68 passing tests. `make check-memory`
+and `make check-audit` pass. This milestone does not add NASM runtime mapping
+or recovery entry points, does not perform native assembly/link, and does not
+enable AP startup, INIT/SIPI, CR3 activation, TLB invalidation, or multicore
+execution. NASM, QEMU, and OVMF remain unavailable in the validation
+environment.

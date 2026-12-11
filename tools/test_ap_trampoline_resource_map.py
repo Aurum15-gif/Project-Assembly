@@ -304,6 +304,306 @@ def recover_owned_extent_ledger(progress, ledger_page):
     return "ledger-recovered"
 
 
+class TransactionState(Enum):
+    EMPTY = auto()
+    PREPARED = auto()
+    MAPPING_STACK = auto()
+    MAPPING_CPU_LOCAL = auto()
+    MAPPING_RECOVERY_REQUIRED = auto()
+    COMMITTED_UNLEDGERED = auto()
+    LEDGER_PARTIAL = auto()
+    LEDGERED = auto()
+    ROLLBACK_REQUIRED = auto()
+
+
+@dataclass
+class MappingTransaction:
+    resource_record: int
+    space_info: int
+    space_context: int
+    generation: int
+    stack_virtual: int
+    stack_physical: int
+    stack_pages: int
+    local_virtual: int
+    local_physical: int
+    local_pages: int
+    state: TransactionState = TransactionState.EMPTY
+    stack_mapped: list[int] | None = None
+    stack_ledgered: list[int] | None = None
+    local_mapped: list[int] | None = None
+    local_ledgered: list[int] | None = None
+    pending: tuple[str, int, int, int] | None = None
+    error: str = ""
+
+    def __post_init__(self):
+        for field in ("stack_mapped", "stack_ledgered", "local_mapped", "local_ledgered"):
+            if getattr(self, field) is None:
+                setattr(self, field, [])
+
+
+def _valid_canonical_extent(base, pages, width):
+    if not isinstance(base, int) or not isinstance(pages, int) or pages <= 0:
+        return False
+    if base < 0 or base & 0xFFF or width not in (48, 57):
+        return False
+    end = base + pages * 4096 - 1
+    if end >= 1 << 64:
+        return False
+    sign = 1 << (width - 1)
+    mask = (1 << width) - 1
+    def canonical(value):
+        low = value & mask
+        expected = low | (((1 << 64) - 1) ^ mask) if low & sign else low
+        return value == expected
+    return canonical(base) and canonical(end) and ((base >> (width - 1)) & 1) == ((end >> (width - 1)) & 1)
+
+
+def prepare_mapping_transaction(tx, width=48, ledger_capacity=256, ledger_count=0):
+    """Validate and seal the transaction identity before any page-table edit."""
+    if tx.state is not TransactionState.EMPTY:
+        return "bad-state"
+    if not all(isinstance(v, int) and v > 0 for v in
+               (tx.resource_record, tx.space_info, tx.space_context, tx.generation)):
+        return "invalid-identity"
+    if not _valid_canonical_extent(tx.stack_virtual, tx.stack_pages, width) or \
+       not _valid_canonical_extent(tx.local_virtual, tx.local_pages, width):
+        return "invalid-virtual-extent"
+    for base, pages in ((tx.stack_physical, tx.stack_pages),
+                        (tx.local_physical, tx.local_pages)):
+        if not isinstance(base, int) or base <= 0 or base & 0xFFF or \
+           base + pages * 4096 > 1 << 52:
+            return "invalid-physical-extent"
+    stack_end = tx.stack_virtual + tx.stack_pages * 4096
+    local_end = tx.local_virtual + tx.local_pages * 4096
+    if tx.stack_virtual < local_end and tx.local_virtual < stack_end:
+        return "virtual-overlap"
+    if not ledger_capacity_sufficient([tx.stack_pages, tx.local_pages],
+                                      ledger_capacity, ledger_count):
+        return "ledger-capacity"
+    tx.state = TransactionState.PREPARED
+    return "prepared"
+
+
+def _rollback_transaction(tx, unmap_page):
+    for kind, mapped, ledgered in (
+        ("cpu-local", tx.local_mapped, tx.local_ledgered),
+        ("stack", tx.stack_mapped, tx.stack_ledgered),
+    ):
+        for index in reversed(list(ledgered)):
+            va = (tx.local_virtual if kind == "cpu-local" else tx.stack_virtual) + index * 4096
+            if not unmap_page(kind, index, va):
+                tx.state, tx.error = TransactionState.ROLLBACK_REQUIRED, "rollback-page"
+                return False
+            mapped.remove(index)
+            ledgered.remove(index)
+    return True
+
+
+def map_resource_transaction(tx, commit_page, ledger_page, unmap_page):
+    """Map and ledger each page immediately; retain durable recovery facts."""
+    if tx.state is not TransactionState.PREPARED:
+        return "bad-state"
+    for kind, va_base, pa_base, count, mapped, ledgered, state in (
+        ("stack", tx.stack_virtual, tx.stack_physical, tx.stack_pages,
+         tx.stack_mapped, tx.stack_ledgered, TransactionState.MAPPING_STACK),
+        ("cpu-local", tx.local_virtual, tx.local_physical, tx.local_pages,
+         tx.local_mapped, tx.local_ledgered, TransactionState.MAPPING_CPU_LOCAL),
+    ):
+        tx.state = state
+        for index in range(count):
+            if index in mapped:
+                continue
+            va, pa = va_base + index * 4096, pa_base + index * 4096
+            result = commit_page(kind, index, va, pa)
+            if result is MapResult.EXACT_UNCHANGED:
+                tx.error = "preexisting-mapping"
+                if _rollback_transaction(tx, unmap_page):
+                    tx.state = TransactionState.PREPARED
+                    return "preexisting-mapping"
+                return "rollback-required"
+            if result is MapResult.FAILED:
+                tx.error = "page-commit"
+                if _rollback_transaction(tx, unmap_page):
+                    tx.state = TransactionState.PREPARED
+                    return "map-failed"
+                return "rollback-required"
+            mapped.append(index)
+            if result is MapResult.COMMITTED_UNLEDGERED:
+                tx.pending = (kind, index, va, pa)
+                tx.state, tx.error = TransactionState.MAPPING_RECOVERY_REQUIRED, "postcommit-verification"
+                return "mapping-recovery-required"
+            if not ledger_page(kind, index, va, pa):
+                tx.pending = (kind, index, va, pa)
+                tx.state = (TransactionState.COMMITTED_UNLEDGERED
+                            if not tx.stack_ledgered and kind == "stack"
+                            else TransactionState.LEDGER_PARTIAL)
+                tx.error = "ledger-page"
+                return "committed-unledgered"
+            ledgered.append(index)
+    tx.state, tx.error = TransactionState.LEDGERED, ""
+    return "ledgered"
+
+
+def recover_transaction_mapping(tx, verify_page, ledger_page):
+    """Verify an uncertain PTE commit before publishing its ledger row."""
+    if tx.state is not TransactionState.MAPPING_RECOVERY_REQUIRED or tx.pending is None:
+        return "bad-state"
+    kind, index, va, pa = tx.pending
+    mapped = tx.stack_mapped if kind == "stack" else tx.local_mapped
+    ledgered = tx.stack_ledgered if kind == "stack" else tx.local_ledgered
+    if index not in mapped or index in ledgered:
+        return "inconsistent-record"
+    if not verify_page(kind, index, va, pa):
+        tx.error = "verify-pending-mapping"
+        return "mapping-recovery-required"
+    if not ledger_page(kind, index, va, pa):
+        tx.state, tx.error = TransactionState.COMMITTED_UNLEDGERED, "ledger-page"
+        return "committed-unledgered"
+    ledgered.append(index)
+    tx.pending = None
+    tx.error = ""
+    tx.state = TransactionState.PREPARED
+    return "mapping-recovered"
+
+
+def recover_transaction_ledger(tx, ledger_page):
+    """Retry exactly the pending ledger insert; never repeat a PTE commit."""
+    if tx.state not in (TransactionState.COMMITTED_UNLEDGERED, TransactionState.LEDGER_PARTIAL) or tx.pending is None:
+        return "bad-state"
+    kind, index, va, pa = tx.pending
+    mapped = tx.stack_mapped if kind == "stack" else tx.local_mapped
+    ledgered = tx.stack_ledgered if kind == "stack" else tx.local_ledgered
+    if index not in mapped or index in ledgered:
+        return "inconsistent-record"
+    if not ledger_page(kind, index, va, pa):
+        tx.error = "ledger-page"
+        return "recovery-required"
+    ledgered.append(index)
+    tx.pending = None
+    tx.error = ""
+    # The transaction may have stopped in the middle of either extent. Resume
+    # only pages after the recovered index; callers use the continuation API.
+    tx.state = TransactionState.PREPARED
+    return "ledger-recovered"
+
+
+class TransactionOrchestrationTests(unittest.TestCase):
+    def make_tx(self, **overrides):
+        values = dict(resource_record=0x1000, space_info=0x2000, space_context=0x3000,
+                      generation=7, stack_virtual=0xFFFF800000100000,
+                      stack_physical=0x400000, stack_pages=2,
+                      local_virtual=0xFFFF800000200000,
+                      local_physical=0x500000, local_pages=1)
+        values.update(overrides)
+        tx = MappingTransaction(**values)
+        self.assertEqual(prepare_mapping_transaction(tx), "prepared")
+        return tx
+
+    def test_preflight_binds_identity_and_extent_capacity_before_mapping(self):
+        tx = MappingTransaction(0x1000, 0x2000, 0x3000, 1,
+                                0xFFFF800000100000, 0x400000, 2,
+                                0xFFFF800000200000, 0x500000, 1)
+        self.assertEqual(prepare_mapping_transaction(tx, ledger_capacity=2), "ledger-capacity")
+        self.assertEqual(tx.state, TransactionState.EMPTY)
+
+    def test_preflight_rejects_overlapping_virtual_extents(self):
+        tx = MappingTransaction(0x1000, 0x2000, 0x3000, 1,
+                                0xFFFF800000100000, 0x400000, 2,
+                                0xFFFF800000101000, 0x500000, 1)
+        self.assertEqual(prepare_mapping_transaction(tx), "virtual-overlap")
+
+    def test_preflight_rejects_noncanonical_virtual_extent(self):
+        tx = MappingTransaction(0x1000, 0x2000, 0x3000, 1,
+                                0x0000800000000000, 0x400000, 1,
+                                0xFFFF800000200000, 0x500000, 1)
+        self.assertEqual(prepare_mapping_transaction(tx), "invalid-virtual-extent")
+
+    def test_maps_and_ledgers_each_page_before_next_page(self):
+        tx = self.make_tx()
+        calls = []
+        out = map_resource_transaction(
+            tx,
+            lambda k, i, va, pa: calls.append(("map", k, i, va, pa)) or MapResult.COMMITTED,
+            lambda k, i, va, pa: calls.append(("ledger", k, i, va, pa)) or True,
+            lambda *_: True)
+        self.assertEqual(out, "ledgered")
+        self.assertEqual(tx.state, TransactionState.LEDGERED)
+        self.assertEqual([x[:3] for x in calls], [
+            ("map", "stack", 0), ("ledger", "stack", 0),
+            ("map", "stack", 1), ("ledger", "stack", 1),
+            ("map", "cpu-local", 0), ("ledger", "cpu-local", 0)])
+
+    def test_ledger_failure_preserves_pending_page_and_resumes_without_remap(self):
+        tx = self.make_tx()
+        calls = []
+        fail_once = {"yes": True}
+        def ledger(k, i, va, pa):
+            calls.append(("ledger", k, i))
+            if fail_once["yes"]:
+                fail_once["yes"] = False
+                return False
+            return True
+        out = map_resource_transaction(
+            tx, lambda k, i, va, pa: calls.append(("map", k, i)) or MapResult.COMMITTED,
+            ledger, lambda *_: True)
+        self.assertEqual(out, "committed-unledgered")
+        self.assertEqual(tx.pending[:2], ("stack", 0))
+        self.assertEqual(recover_transaction_ledger(tx, ledger), "ledger-recovered")
+        self.assertEqual(map_resource_transaction(
+            tx, lambda k, i, va, pa: calls.append(("map-retry", k, i)) or MapResult.COMMITTED,
+            ledger, lambda *_: True), "ledgered")
+        self.assertNotIn(("map-retry", "stack", 0), calls)
+        self.assertIn(("map-retry", "stack", 1), calls)
+        self.assertEqual(tx.stack_ledgered, [0, 1])
+        self.assertEqual(tx.local_ledgered, [0])
+
+    def test_uncertain_commit_requires_mapping_verification_before_ledger(self):
+        tx = self.make_tx()
+        calls = []
+        out = map_resource_transaction(
+            tx, lambda *_: MapResult.COMMITTED_UNLEDGERED,
+            lambda *args: calls.append(("ledger", args)) or True,
+            lambda *_: True)
+        self.assertEqual(out, "mapping-recovery-required")
+        self.assertEqual(tx.state, TransactionState.MAPPING_RECOVERY_REQUIRED)
+        self.assertEqual(calls, [])
+        self.assertEqual(recover_transaction_mapping(
+            tx, lambda *args: calls.append(("verify", args)) or True,
+            lambda *args: calls.append(("ledger", args)) or True), "mapping-recovered")
+        self.assertEqual([c[0] for c in calls], ["verify", "ledger"])
+
+    def test_uncertain_commit_verification_failure_never_ledgers(self):
+        tx = self.make_tx()
+        map_resource_transaction(tx, lambda *_: MapResult.COMMITTED_UNLEDGERED,
+                                 lambda *_: self.fail("ledger before verification"), lambda *_: True)
+        self.assertEqual(recover_transaction_mapping(
+            tx, lambda *_: False, lambda *_: self.fail("ledger after failed verification")),
+            "mapping-recovery-required")
+        self.assertEqual(tx.state, TransactionState.MAPPING_RECOVERY_REQUIRED)
+
+    def test_preexisting_mapping_rolls_back_only_transaction_owned_pages(self):
+        tx = self.make_tx()
+        calls = []
+        results = [MapResult.COMMITTED, MapResult.EXACT_UNCHANGED]
+        out = map_resource_transaction(
+            tx, lambda *_: results.pop(0), lambda *_: True,
+            lambda kind, index, va: calls.append((kind, index, va)) or True)
+        self.assertEqual(out, "preexisting-mapping")
+        self.assertEqual(calls, [("stack", 0, tx.stack_virtual)])
+        self.assertEqual(tx.stack_mapped, [])
+
+    def test_rollback_failure_retains_transaction_and_ledger_facts(self):
+        tx = self.make_tx()
+        results = [MapResult.COMMITTED, MapResult.FAILED]
+        out = map_resource_transaction(tx, lambda *_: results.pop(0), lambda *_: True,
+                                       lambda *_: False)
+        self.assertEqual(out, "rollback-required")
+        self.assertEqual(tx.state, TransactionState.ROLLBACK_REQUIRED)
+        self.assertEqual(tx.stack_mapped, [0])
+        self.assertEqual(tx.stack_ledgered, [0])
+
+
 class PersistentTransactionAbiTests(unittest.TestCase):
     def test_mapping_transaction_record_is_separate_and_fixed_size(self):
         header = Path("include/ap_trampoline.inc").read_text()

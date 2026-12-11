@@ -109,3 +109,27 @@ is only an ABI and persistent-state foundation in this milestone: the NASM
 mapping adapter, page-table commit callback integration, recovery entry point,
 and runtime initialization remain unimplemented. No caller may infer that
 adding this journal makes AP mappings executable or startup-safe.
+
+
+## Milestone 83 — transaction orchestration reference model
+
+The AP resource-map reference suite now includes a transaction-level journal
+orchestrator in addition to the prior per-extent state-machine helpers. Its
+preflight binds nonzero resource/space/context identities and a launch
+generation, validates canonical virtual extents and page-aligned physical
+ranges, rejects stack/CPU-local virtual overlap, and checks the configured
+ledger capacity and current occupancy before any mapping callback is invoked.
+
+The orchestration model maps stack pages followed by CPU-local pages and
+registers each committed page immediately before advancing. It rejects
+pre-existing translations for AP-owned destinations, rolls back only
+transaction-owned ledgered pages in reverse order, and preserves a
+rollback-required state on failed removal. A post-commit uncertain result
+requires an independent exact mapping verification before ledger insertion;
+a ledger-only failure retries only the pending ledger operation. Resumption
+skips pages already mapped and ledgered, rather than replaying their commits.
+
+This is still a Python reference model, not the runtime adapter. No NASM
+`ap_trampoline_resources_map` or recovery entry point was added in this
+milestone. The model's checks do not prove the runtime page-table callback
+ABI, effective cache type, active-root writable alias, or actual zeroing.
