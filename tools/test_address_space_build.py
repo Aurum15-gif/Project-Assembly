@@ -777,6 +777,10 @@ for token in (
     "last_exception_rflags",
     "mov rax, cr2",
     "last_exception_cr2",
+    "cmp byte [rel double_fault_test_armed], 1",
+    "cmp qword [rdi + 120], 2",
+    "mov byte [rel double_fault_test_armed], 0",
+    "ret",
     "cmp qword [rel last_exception_vector], 2",
     "lea rdi, [rel nmi_exception_message]",
     "cmp qword [rel last_exception_vector], 18",
@@ -794,7 +798,6 @@ for token in (
     assert token in dispatch, token
 dispatch_code = "\n".join(line.split(";", 1)[0] for line in dispatch.splitlines())
 for forbidden in (
-    r"(?im)^\s*ret\b",
     r"(?im)^\s*iretq\b",
     r"(?im)^\s*sti\b",
     r"(?im)^\s*wrmsr\b",
@@ -803,6 +806,7 @@ for forbidden in (
     r"(?im)^\s*mov\s+cr3\s*,",
 ):
     assert re.search(forbidden, dispatch_code) is None, forbidden
+assert len(re.findall(r"(?im)^\s*ret\b", dispatch_code)) == 1  # one-shot armed NMI test return only
 assert "rdmsr" not in dispatch.lower()  # MCE bank/status registers are not decoded.
 assert "0x17a" not in dispatch.lower() and "0x179" not in dispatch.lower()
 
@@ -841,6 +845,7 @@ assert "double_fault_test_trigger:" in DESCRIPTORS
 assert "double_fault_test_trigger_end:" in DESCRIPTORS
 assert "call double_fault_test_trigger" not in ENTRY.lower()
 assert "fault_diagnostics_start:" in DESCRIPTORS and "fault_diagnostics_end:" in DESCRIPTORS
+assert "double_fault_test_armed:" in DESCRIPTORS
 
 # All fatal-path objects are included in the four kernel linker protection
 # classes and the boot-map planner emits/re-walks every page of those ranges.
