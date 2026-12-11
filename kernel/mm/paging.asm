@@ -201,10 +201,10 @@ paging_resolve_uefi_identity:
     jne .resolve_next_descriptor
 .resolve_type_allowed:
     mov rax, [r13 + 32]             ; EFI_MEMORY_DESCRIPTOR.Attribute
-    mov edx, eax
-    and edx, 0x1F                  ; Require WB eligibility, no competing cache bits.
-    cmp edx, EFI_MEMORY_WB
-    jne .resolve_next_descriptor
+    ; UEFI cacheability fields are capability bits and may be ORed together.
+    ; Require WB support; effective PAT/MTRR policy is validated separately.
+    test rax, EFI_MEMORY_WB
+    jz .resolve_next_descriptor
     test rax, EFI_MEMORY_RP        ; Read-protected pages cannot be inspected.
     jnz .resolve_next_descriptor
     test rax, EFI_MEMORY_NV        ; Persistent-memory semantics are not supported.

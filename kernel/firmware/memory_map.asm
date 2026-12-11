@@ -333,10 +333,11 @@ memory_map_inventory:
     ; descriptor with no platform-specific, read-protected, or write-protected
     ; memory semantics. This is only an eligibility filter; it does not prove
     ; the effective PAT/MTRR/PTE cache mode of a future mapping.
-    mov rax, rsi
-    and eax, (EFI_MEMORY_UC | EFI_MEMORY_WC | EFI_MEMORY_WT | EFI_MEMORY_WB | EFI_MEMORY_UCE)
-    cmp eax, EFI_MEMORY_WB
-    jne .inventory_map_ineligible
+    ; Cacheability bits are capability flags and may be ORed together.
+    ; A WB-capable range can be considered by later policy; this does not prove
+    ; the effective cache type of any mapping.
+    test rsi, EFI_MEMORY_WB
+    jz .inventory_map_ineligible
     test rsi, (EFI_MEMORY_RP | EFI_MEMORY_WP | EFI_MEMORY_RO | EFI_MEMORY_NV | EFI_MEMORY_SP | EFI_MEMORY_CPU_CRYPTO | EFI_MEMORY_HOT_PLUGGABLE)
     jnz .inventory_map_ineligible
     bt rsi, 62                     ; ISA-specific memory semantics are unsupported.

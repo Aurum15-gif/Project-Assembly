@@ -1,6 +1,10 @@
 #!/usr/bin/env python3
 """Reference tests for the fail-closed UEFI identity page-table resolver."""
 from dataclasses import dataclass
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PAGING_ASM = (ROOT / "kernel/mm/paging.asm").read_text(encoding="utf-8")
 
 PAGE_SIZE = 4096
 MAX_MAP_BYTES = 0x0010_0000
@@ -32,7 +36,6 @@ EFI_MEMORY_XP = 1 << 10
 EFI_MEMORY_RO = 1 << 13
 EFI_MEMORY_MORE_RELIABLE = 1 << 12
 EFI_MEMORY_ISA_VALID = 1 << 62
-CACHE_MASK = 0x1F
 
 ERR_ALIGNMENT = 9
 ERR_UNSUPPORTED = 4
@@ -128,7 +131,8 @@ def resolve_identity(
     for desc in descriptors:
         if desc.memory_type not in SAFE_TYPES:
             continue
-        if desc.attributes & CACHE_MASK != EFI_MEMORY_WB:
+        # UEFI cacheability fields are capabilities and may be ORed together.
+        if not (desc.attributes & EFI_MEMORY_WB):
             continue
         if desc.attributes & EFI_MEMORY_RP:
             continue
@@ -184,15 +188,26 @@ def run() -> None:
             [Descriptor(memory_type, page, 1)],
         )
 
-    # WB must be the sole cacheability mode; cache-uncached and mixed modes fail.
-    for attributes in (0, EFI_MEMORY_UC, EFI_MEMORY_WC, EFI_MEMORY_WT,
-                       EFI_MEMORY_UCE, EFI_MEMORY_WB | EFI_MEMORY_UC):
+    # WB must be supported; other cacheability capabilities may coexist.
+    for attributes in (0, EFI_MEMORY_UC, EFI_MEMORY_WC, EFI_MEMORY_WT, EFI_MEMORY_UCE):
         expect_error(
             ERR_MEMORY_TYPE,
             page,
             paging4,
             [Descriptor(EFI_BOOT_SERVICES_DATA, page, 1, attributes)],
         )
+    for attributes in (
+        EFI_MEMORY_WB | EFI_MEMORY_UC,
+        EFI_MEMORY_WB | EFI_MEMORY_WC | EFI_MEMORY_WT,
+        EFI_MEMORY_WB | EFI_MEMORY_UC | EFI_MEMORY_WC | EFI_MEMORY_WT | EFI_MEMORY_UCE,
+    ):
+        assert resolve_identity(
+            page, paging4,
+            [Descriptor(EFI_BOOT_SERVICES_DATA, page, 1, attributes)],
+        ) == page
+
+    assert "test rax, EFI_MEMORY_WB" in PAGING_ASM
+    assert "cmp edx, EFI_MEMORY_WB" not in PAGING_ASM
 
     # Read-only, execute-protected, and write-protected capabilities do not
     # prevent this resolver from reading page-table bytes.

@@ -32,7 +32,11 @@ SPACE_TLB_FLUSH_REQUIRED = 1 << 3
 SPACE_RETIRING = 1 << 4
 EFI_LOADER_DATA = 2
 EFI_BOOT_SERVICES_DATA = 4
+EFI_MEMORY_UC = 1 << 0
+EFI_MEMORY_WC = 1 << 1
+EFI_MEMORY_WT = 1 << 2
 EFI_MEMORY_WB = 1 << 3
+EFI_MEMORY_UCE = 1 << 4
 MEMORY_RANGE_VALID_RESERVED = 1 | 4
 
 
@@ -60,7 +64,7 @@ def table_page_is_owned(pa: int, ranges: list[Descriptor]) -> bool:
         return False
     if d.flags != MEMORY_RANGE_VALID_RESERVED:
         return False
-    if (d.attributes & 0x1F) != EFI_MEMORY_WB:
+    if not (d.attributes & EFI_MEMORY_WB):
         return False
     prohibited = (1 << 8) | (1 << 9) | (1 << 10) | (1 << 11) | (1 << 13) | (1 << 14) | (1 << 15) | (1 << 16) | (1 << 62) | (1 << 63)
     return not (d.attributes & prohibited)
@@ -213,6 +217,15 @@ class FirmwareOwnerTests(unittest.TestCase):
     def test_conventional_ram_and_runtime_memory_are_rejected(self):
         self.assertFalse(table_page_is_owned(0x2000, [Descriptor(7, MEMORY_RANGE_VALID_RESERVED, 0x1000, 0x3000, EFI_MEMORY_WB)]))
         self.assertFalse(table_page_is_owned(0x2000, [Descriptor(EFI_LOADER_DATA, MEMORY_RANGE_VALID_RESERVED, 0x1000, 0x3000, EFI_MEMORY_WB | (1 << 63))]))
+
+    def test_combined_cacheability_capabilities_are_valid_when_wb_is_supported(self):
+        capabilities = EFI_MEMORY_UC | EFI_MEMORY_WC | EFI_MEMORY_WT | EFI_MEMORY_WB | EFI_MEMORY_UCE
+        descriptor = Descriptor(
+            EFI_BOOT_SERVICES_DATA, MEMORY_RANGE_VALID_RESERVED, 0x1000, 0x3000, capabilities
+        )
+        self.assertTrue(table_page_is_owned(0x2000, [descriptor]))
+        self.assertIn("test rax, EFI_MEMORY_WB", ASM)
+        self.assertNotIn("cmp ecx, EFI_MEMORY_WB", ASM)
 
     def test_non_wb_and_restrictive_attributes_are_rejected(self):
         for attributes in (1, EFI_MEMORY_WB | (1 << 8), EFI_MEMORY_WB | (1 << 15)):

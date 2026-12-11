@@ -599,7 +599,7 @@ if "tools/test_page_access.py" not in (ROOT / "Makefile").read_text().split("py_
 print("Physical page access: owner-checked verified mapping registry, allocator-epoch invalidation, and guarded page zeroing.")
 
 # Read-only paging context capture, page-table walking, and the UEFI identity
-# resolver. The callback is limited to complete WB RAM descriptor pages and
+# resolver. The callback is limited to complete WB-capable descriptor pages and
 # remains read-only; UEFI identity mapping is valid until SetVirtualAddressMap.
 for token in (
     "GLOBAL paging_capture_context", "GLOBAL paging_walk_virtual",

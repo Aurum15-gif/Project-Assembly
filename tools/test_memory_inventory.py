@@ -211,8 +211,8 @@ def inventory(
                 flags |= RANGE_UNACCEPTED
         if attributes & EFI_MEMORY_RUNTIME:
             flags |= RANGE_RUNTIME
-        if ((attributes & EFI_MEMORY_CACHE_MASK) != EFI_MEMORY_WB
-                or attributes & EFI_MEMORY_MAP_UNSUPPORTED):
+        # UEFI cacheability attributes are capability bits and may be ORed.
+        if not (attributes & EFI_MEMORY_WB) or attributes & EFI_MEMORY_MAP_UNSUPPORTED:
             flags |= RANGE_MAP_INELIGIBLE
 
         inv.valid_count += 1
@@ -265,7 +265,7 @@ def boot_data(map_size: int = DESCRIPTOR_MIN) -> dict[str, int]:
 def main() -> None:
     mixed = make_map(
         Descriptor(EFI_CONVENTIONAL_MEMORY, 0x100000, 16),
-        Descriptor(EFI_LOADER_DATA, 0x110000, 4),
+        Descriptor(EFI_LOADER_DATA, 0x110000, 4, EFI_MEMORY_UC | EFI_MEMORY_WC | EFI_MEMORY_WT | EFI_MEMORY_WB),
         Descriptor(EFI_ACPI_RECLAIM_MEMORY, 0x120000, 2),
         Descriptor(EFI_ACPI_MEMORY_NVS, 0x122000, 1),
         Descriptor(EFI_MEMORY_MAPPED_IO, 0xF0000000, 8),
@@ -290,12 +290,21 @@ def main() -> None:
         0xF0008000, 0xF0009000, 0xF000A000, 0xF000B000,
     ]
     assert inv.ranges[1]["flags"] & RANGE_RESERVED
+    assert not (inv.ranges[1]["flags"] & RANGE_MAP_INELIGIBLE)
     assert inv.ranges[2]["flags"] & RANGE_ACPI
     assert inv.ranges[4]["flags"] & RANGE_MMIO
     assert inv.ranges[5]["flags"] & RANGE_UNUSABLE
     assert inv.ranges[6]["flags"] & RANGE_PERSISTENT
     assert inv.ranges[7]["flags"] & RANGE_UNACCEPTED
     assert inv.ranges[8]["flags"] & RANGE_RUNTIME
+
+    # A descriptor with no WB capability remains ineligible for allocator/map use.
+    no_wb_map = make_map(
+        Descriptor(EFI_CONVENTIONAL_MEMORY, 0x130000, 1, EFI_MEMORY_UC | EFI_MEMORY_WT)
+    )
+    no_wb = inventory(no_wb_map, 40, boot_data(len(no_wb_map)))
+    assert no_wb is not None
+    assert no_wb.ranges[0]["flags"] & RANGE_MAP_INELIGIBLE
 
     assert inv.reservations == [
         Reservation(RES_KERNEL, 0x100000, 0x80000),

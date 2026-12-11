@@ -135,10 +135,9 @@ paging_validate_uefi_table_owner:
     cmp dword [r13 + MEMORY_RANGE.flags], (MEMORY_RANGE_FLAG_VALID | MEMORY_RANGE_FLAG_RESERVED)
     jne .owner_no
     mov rax, [r13 + MEMORY_RANGE.attributes]
-    mov rcx, rax
-    and ecx, 0x1F
-    cmp ecx, EFI_MEMORY_WB
-    jne .owner_no
+    ; UEFI cacheability fields describe supported modes and may be combined.
+    test rax, EFI_MEMORY_WB
+    jz .owner_no
     test rax, (EFI_MEMORY_RP | EFI_MEMORY_WP | EFI_MEMORY_RO | EFI_MEMORY_NV | EFI_MEMORY_SP | EFI_MEMORY_CPU_CRYPTO | EFI_MEMORY_HOT_PLUGGABLE)
     jnz .owner_no
     bt rax, 62
