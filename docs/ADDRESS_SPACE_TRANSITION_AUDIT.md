@@ -98,6 +98,29 @@ These remain standalone software audits, not startup or READY-path calls.
 They do not close every offset-based segment reference, nor do they provide
 runtime proof across a CR3 transition.
 
+
+
+## M150 CPU-mode and segment-base verifier
+
+M150 adds `address_space_build_verify_cpu_state`. It compares the captured
+CR0/CR3/CR4/EFER to the active `PAGING_INFO` after
+`paging_space_validate_pair` revalidates the live CPU context, target/active
+mode compatibility, PCID-0 metadata, and root ownership. It enforces PE/PG/WP,
+PAE, LME/LMA/NXE, LA57 level consistency, PGE/PCIDE metadata consistency,
+CR3 physical-width/root consistency, zero PCID, and no-flush/reserved-bit policy.
+
+It re-reads IA32_FS_BASE, IA32_GS_BASE, and IA32_KERNEL_GS_BASE. Each nonzero
+base must resolve in the candidate as a supervisor identity-mapped NX data
+anchor, allowing 4-KiB, 2-MiB, or 1-GiB WB/PAT0 non-global leaves with the
+correct leaf-specific PAT bit. The mapping may be writable or read-only. This
+checks the base anchor, not every offset-based segment reference.
+
+M148's descriptor auditor composes M150 after M147. Neither routine is called
+by startup or the activation READY path. Neither performs a CR write, TLB
+invalidation, MSR write, or address-space switch. This remains software
+precondition checking; NMI/MCE behavior and a closed-world post-switch pointer
+inventory remain outstanding gates.
+
 ## Explicit exclusions and unresolved dependencies
 
 - **Inherited firmware page tables:** the candidate root is independent of the
