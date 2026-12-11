@@ -19,6 +19,8 @@ global fault_diagnostics_start
 global fault_diagnostics_end
 global exception_halt_message
 global exception_halt_message_end
+global nmi_exception_message
+global nmi_exception_message_end
 extern arch_serial_write
 
 %define TSS_SIZE                    BSP_TSS_SIZE
@@ -378,6 +380,16 @@ kernel_exception_dispatch:
     ; raw diagnostic register value, without assuming it is otherwise valid.
     mov rax, cr2
     mov [rel last_exception_cr2], rax
+    ; The NMI-specific marker is emitted only when vector 2 was delivered.
+    ; This lets the QEMU monitor test distinguish an actual NMI dispatch from
+    ; an unrelated fatal exception.
+    cmp qword [rel last_exception_vector], 2
+    jne .exception_generic_message
+    sub rsp, 8
+    lea rdi, [rel nmi_exception_message]
+    call arch_serial_write
+    add rsp, 8
+.exception_generic_message:
     ; Diagnostic output is optional and bounded. Stack alignment follows the
     ; System V AMD64 ABI expected by the serial routine.
     sub rsp, 8
@@ -392,6 +404,9 @@ section .rdata progbits alloc noexec nowrite align=1
 exception_halt_message:
     db 'Project Assembly: fatal CPU exception; system halted', 13, 10, 0
 exception_halt_message_end:
+nmi_exception_message:
+    db 'Project Assembly: NMI vector 2 dispatched', 13, 10, 0
+nmi_exception_message_end:
 
 section .data progbits alloc noexec write align=8
 
