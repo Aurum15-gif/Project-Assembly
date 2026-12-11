@@ -783,10 +783,6 @@ for token in (
     "lea rdi, [rel mce_exception_message]",
     "cmp qword [rel last_exception_vector], 8",
     "lea rdi, [rel double_fault_exception_message]",
-    "double_fault_test_trigger:",
-    "push rax",
-    "ud2",
-    "double_fault_test_trigger_end:",
     "call arch_serial_write",
     "sub rsp, 8",
     "lea rdi, [rel exception_halt_message]",
@@ -837,6 +833,10 @@ assert "mce_exception_message_end:" in DESCRIPTORS
 assert "Project Assembly: machine-check vector 18 dispatched" in DESCRIPTORS
 assert "double_fault_exception_message_end:" in DESCRIPTORS
 assert "Project Assembly: double-fault vector 8 dispatched" in DESCRIPTORS
+assert "double_fault_test_trigger:" in DESCRIPTORS
+assert "push rax" in DESCRIPTORS
+assert "ud2" in DESCRIPTORS
+assert "double_fault_test_trigger_end:" in DESCRIPTORS
 assert "double_fault_test_trigger:" in DESCRIPTORS
 assert "double_fault_test_trigger_end:" in DESCRIPTORS
 assert "call double_fault_test_trigger" not in ENTRY.lower()
