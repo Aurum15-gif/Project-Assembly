@@ -50,6 +50,8 @@ extern memory_map_inventory
 extern memory_map_plan_usable
 extern direct_map_plan_build
 extern direct_map_validate_cache
+extern direct_map_cache_failure_stage
+extern direct_map_cache_inner_error
 extern cache_policy_capture
 extern boot_map_plan_build
 extern page_allocator_init
@@ -538,6 +540,14 @@ kernel_entry:
     lea rdi, [rel serial_direct_map_cache_validate_failed]
     call arch_serial_write
     mov edi, [rel direct_map_info_record + DIRECT_MAP_INFO.last_error]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_direct_map_cache_failure_stage]
+    call arch_serial_write
+    mov edi, [rel direct_map_cache_failure_stage]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_direct_map_cache_inner_error]
+    call arch_serial_write
+    mov edi, [rel direct_map_cache_inner_error]
     call arch_serial_write_hex64
     jmp .direct_map_done
 .direct_map_unavailable:
@@ -1040,6 +1050,10 @@ serial_direct_map_cache_capture_failed:
     db 'Project Assembly: PAT/MTRR snapshot capture failed; error code (hex): ', 0
 serial_direct_map_cache_validate_failed:
     db 'Project Assembly: effective WB range validation failed; error code (hex): ', 0
+serial_direct_map_cache_failure_stage:
+    db 'Project Assembly: cache validation failure stage (hex): ', 0
+serial_direct_map_cache_inner_error:
+    db 'Project Assembly: nested cache/address validation error (hex): ', 0
 serial_acpi_discovery_start:
     db 'Project Assembly: ACPI discovery starting', 13, 10, 0
 serial_paging_root_inventory_init_start:

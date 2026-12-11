@@ -26,6 +26,8 @@ SECTION .text
 GLOBAL direct_map_plan_build
 GLOBAL direct_map_plan_address
 GLOBAL direct_map_validate_cache
+GLOBAL direct_map_cache_failure_stage
+GLOBAL direct_map_cache_inner_error
 EXTERN cache_policy_range_is_wb
 EXTERN arch_serial_write
 EXTERN arch_serial_write_hex64
@@ -876,6 +878,8 @@ direct_map_validate_cache:
     push r14
     push r15
     sub rsp, 200                ; locals and 16-byte alignment for nested calls
+    mov dword [rel direct_map_cache_failure_stage], 1
+    mov dword [rel direct_map_cache_inner_error], 0
     mov qword [rsp + 160], 0        ; output record is not safe to mutate yet
 
     mov rbx, rdi                    ; DIRECT_MAP_INFO
@@ -964,12 +968,14 @@ direct_map_validate_cache:
     DM_CACHE_DISJOINT 16, 24, 112, 120
     DM_CACHE_DISJOINT 16, 24, 128, 136
     mov qword [rsp + 160], 1        ; disjoint writable output record is safe
+    mov dword [rel direct_map_cache_failure_stage], 2
 
     mov qword [rsp + DMC_LOCAL_PAGES], 0
     mov qword [rsp + DMC_LOCAL_BYTES], 0
     mov qword [rsp + DMC_LOCAL_HIGHEST], 0
     mov qword [rsp + DMC_LOCAL_INDEX], 0
 .cache_validate_loop:
+    mov dword [rel direct_map_cache_failure_stage], 3
     mov rax, [rsp + DMC_LOCAL_INDEX]
     cmp rax, [rsp + DMC_LOCAL_COUNT]
     jae .cache_ranges_done
@@ -1019,9 +1025,14 @@ direct_map_validate_cache:
     mov rdx, [rsp + DMC_LOCAL_PHYS_END]
     sub rdx, r8
     lea rcx, [rsp + DMC_LOCAL_VA]
+    mov dword [rel direct_map_cache_failure_stage], 4
     call direct_map_plan_address
     test eax, eax
-    jnz .cache_ledger
+    jz .cache_plan_address_ok
+    mov [rel direct_map_cache_inner_error], eax
+    jmp .cache_ledger
+.cache_plan_address_ok:
+    mov dword [rel direct_map_cache_failure_stage], 5
     mov rax, [rsp + DMC_LOCAL_VA]
     cmp rax, [rsp + DMC_LOCAL_RANGE_VA]
     jne .cache_ledger
@@ -1031,9 +1042,14 @@ direct_map_validate_cache:
     mov rsi, [rsp + DMC_LOCAL_RANGE_BASE]
     mov rdx, [rsp + DMC_LOCAL_PHYS_END]
     sub rdx, [rsp + DMC_LOCAL_RANGE_BASE]
+    mov dword [rel direct_map_cache_failure_stage], 6
     call cache_policy_range_is_wb
     test eax, eax
-    jnz .cache_policy
+    jz .cache_range_wb_ok
+    mov [rel direct_map_cache_inner_error], eax
+    jmp .cache_policy
+.cache_range_wb_ok:
+    mov dword [rel direct_map_cache_failure_stage], 7
 
     mov rax, [rsp + DMC_LOCAL_RANGE_PAGES]
     add [rsp + DMC_LOCAL_PAGES], rax
@@ -1046,6 +1062,7 @@ direct_map_validate_cache:
     jmp .cache_validate_loop
 
 .cache_ranges_done:
+    mov dword [rel direct_map_cache_failure_stage], 8
     mov rax, [rsp + DMC_LOCAL_PAGES]
     cmp rax, [rbx + DIRECT_MAP_INFO.total_pages]
     jne .cache_ledger
@@ -1088,6 +1105,13 @@ direct_map_validate_cache:
     pop rbp
     pop rbx
     ret
+
+SECTION .bss nobits alloc noexec write align=8
+alignb 8
+direct_map_cache_failure_stage:
+    resd 1
+direct_map_cache_inner_error:
+    resd 1
 
 SECTION .rdata progbits alloc noexec nowrite align=1
 serial_dm_builder_entered:

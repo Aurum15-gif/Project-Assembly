@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "kernel" / "entry.asm").read_text(encoding="utf-8")
 DESCRIPTORS = (ROOT / "kernel" / "arch" / "x86_64" / "descriptors.asm").read_text(encoding="utf-8")
 SERIAL = (ROOT / "kernel" / "arch" / "x86_64" / "serial.asm").read_text(encoding="utf-8")
+DIRECT_MAP = (ROOT / "kernel" / "mm" / "direct_map.asm").read_text(encoding="utf-8")
 
 
 class KernelStartupContractTests(unittest.TestCase):
@@ -53,6 +54,17 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("arch_serial_write_hex64", SOURCE)
         self.assertIn('db "0123456789ABCDEF"', SERIAL)
         self.assertIn("resb 19", SERIAL)
+
+    def test_direct_map_cache_gate_exposes_failure_stage_and_nested_status(self) -> None:
+        for token in (
+            "direct_map_cache_failure_stage",
+            "direct_map_cache_inner_error",
+            ".cache_plan_address_ok:",
+            ".cache_range_wb_ok:",
+        ):
+            self.assertIn(token, DIRECT_MAP)
+        self.assertIn("serial_direct_map_cache_failure_stage", SOURCE)
+        self.assertIn("serial_direct_map_cache_inner_error", SOURCE)
 
     def test_cache_policy_failures_report_capture_or_range_validation_status(self) -> None:
         for token in (
