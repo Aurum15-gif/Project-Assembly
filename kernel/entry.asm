@@ -1005,137 +1005,137 @@ font8x8:
     db 0x7E,0x02,0x04,0x18,0x20,0x40,0x7E,0x00 ; Z
 
 section .bss nobits alloc noexec write align=16
-align 16
+alignb 16
 paging_info_record:
     resb PAGING_INFO_size
-align 16
+alignb 16
 paging_uefi_resolver_context:
     resb PAGING_UEFI_RESOLVER_CONTEXT_size
-align 16
+alignb 16
 paging_bootstrap_result_record:
     resb PAGING_RESULT_size
-align 16
+alignb 16
 cpu_info_record:
     resb CPU_INFO_size
-align 16
+alignb 16
 acpi_info_record:
     resb ACPI_INFO_size
-align 16
+alignb 16
 fadt_info_record:
     resb FADT_INFO_size
-align 16
+alignb 16
 pci_info_record:
     resb PCI_INFO_size
-align 16
+alignb 16
 madt_info_record:
     resb MADT_INFO_size
-align 16
+alignb 16
 apic_info_record:
     resb APIC_INFO_size
-align 16
+alignb 16
 apic_probe_status:
     resd 1
-align 16
+alignb 16
 mcfg_info_record:
     resb MCFG_INFO_size
-align 16
+alignb 16
 aml_system_info_record:
     resb AML_SYSTEM_INFO_size
-align 16
+alignb 16
 memory_map_info_record:
     resb MEMORY_MAP_INFO_size
-align 16
+alignb 16
 memory_map_ranges:
     resb MEMORY_MAP_MAX_RANGES * MEMORY_RANGE_size
-align 16
+alignb 16
 memory_reservations:
     resb MEMORY_MAP_MAX_RESERVATIONS * MEMORY_RESERVATION_size
-align 16
+alignb 16
 memory_usable_info_record:
     resb MEMORY_USABLE_INFO_size
-align 16
+alignb 16
 memory_usable_ranges:
     resb MEMORY_USABLE_MAX_RANGES * MEMORY_USABLE_RANGE_size
-align 16
+alignb 16
 direct_map_info_record:
     resb DIRECT_MAP_INFO_size
-align 16
+alignb 16
 direct_map_ranges:
     resb DIRECT_MAP_MAX_RANGES * DIRECT_MAP_RANGE_size
-align 16
+alignb 16
 cache_policy_info_record:
     resb CACHE_POLICY_INFO_size
-align 16
+alignb 16
 cache_mtrr_ranges:
     resb CACHE_POLICY_MAX_VARIABLE_MTRRS * CACHE_MTRR_RANGE_size
-align 16
+alignb 16
 paging_root_set_info_record:
     resb PAGING_ROOT_SET_INFO_size
-align 16
+alignb 16
 paging_root_descriptors:
     resb PAGING_ROOT_SET_MAX_ROOTS * PAGING_ROOT_DESCRIPTOR_size
-align 16
+alignb 16
 paging_root_set_init_context_record:
     resb PAGING_ROOT_SET_INIT_CONTEXT_size
-align 16
+alignb 16
 paging_alias_guard_context_record:
     resb PAGING_ALIAS_GUARD_CONTEXT_size
-align 64
+alignb 64
 paging_smp_cpu_records:
     resb PAGING_SMP_MAX_CPUS * PAGING_SMP_CPU_size
-align 16
+alignb 16
 paging_smp_info_record:
     resb PAGING_SMP_INFO_size
-align 16
+alignb 16
 paging_smp_init_context_record:
     resb PAGING_SMP_INIT_CONTEXT_size
-align 16
+alignb 16
 paging_smp_init_status:
     resd 1
-align 16
+alignb 16
 mmio_registry_info_record:
     resb MMIO_REGISTRY_INFO_size
-align 16
+alignb 16
 mmio_registry_entries:
     resb MMIO_REGISTRY_MAX_ENTRIES * MMIO_REGISTRY_ENTRY_size
-align 16
+alignb 16
 paging_root_set_init_status:
     resd 1
 paging_root_set_scan_status:
     resd 1
 mmio_registry_init_status:
     resd 1
-align 16
+alignb 16
 page_allocator_info_record:
     resb PAGE_ALLOCATOR_INFO_size
-align 16
+alignb 16
 page_allocator_free_ranges:
     resb PAGE_ALLOCATOR_MAX_FREE_RANGES * PAGE_FREE_RANGE_size
-align 16
+alignb 16
 page_allocator_owners:
     resb PAGE_ALLOCATOR_MAX_OWNERS * PAGE_OWNER_RANGE_size
-align 16
+alignb 16
 page_access_info_record:
     resb PAGE_ACCESS_INFO_size
-align 16
+alignb 16
 page_access_ranges:
     resb PAGE_ACCESS_MAX_MAPPINGS * PAGE_ACCESS_RANGE_size
-align 16
+alignb 16
 boot_map_plan_info_record:
     resb BOOT_MAP_PLAN_INFO_size
-align 16
+alignb 16
 boot_map_install_info_record:
     resb BOOT_MAP_INSTALL_INFO_size
-align 16
+alignb 16
 boot_map_context_record:
     resb BOOT_MAP_CONTEXT_size
-align 16
+alignb 16
 boot_map_ranges:
     resb BOOT_MAP_MAX_RANGES * BOOT_MAP_RANGE_size
-align 16
+alignb 16
 boot_map_install_lock:
     resq 1
-align 16
+alignb 16
 kernel_stack_bottom:
     resb 16384
 kernel_stack_top:

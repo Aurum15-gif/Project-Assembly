@@ -312,11 +312,11 @@ idtr:
 
 section .bss nobits alloc noexec write align=16
 
-align 16
+alignb 16
 idt_table:
     resb 256 * 16
 
-align 8
+alignb 8
 last_exception_vector:
     resq 1
 last_exception_error:
@@ -330,29 +330,29 @@ last_exception_rflags:
 last_exception_cr2:
     resq 1
 
-align 16
+alignb 16
 tss64:
     resb TSS_SIZE
 
 ; Separate, page-aligned stacks. These are intentionally modest bootstrap
 ; stacks; future SMP setup will allocate a per-CPU TSS and stack set.
 %define EARLY_STACK_BYTES 16384
-align 4096
+alignb 4096
 privilege_stack_bottom:
     resb EARLY_STACK_BYTES
 privilege_stack_top:
 
-align 4096
+alignb 4096
 double_fault_stack_bottom:
     resb EARLY_STACK_BYTES
 double_fault_stack_top:
 
-align 4096
+alignb 4096
 nmi_stack_bottom:
     resb EARLY_STACK_BYTES
 nmi_stack_top:
 
-align 4096
+alignb 4096
 machine_check_stack_bottom:
     resb EARLY_STACK_BYTES
 machine_check_stack_top:

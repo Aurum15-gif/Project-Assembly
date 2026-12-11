@@ -485,6 +485,16 @@ class APResourceAllocationTests(unittest.TestCase):
         self.assertIn("AP_TRAMPOLINE_RESOURCE_STATUS_ALLOCATOR", ABI)
         self.assertIn("tools/test_ap_trampoline_resources.py", MAKE)
 
+    def test_lifecycle_declares_root_set_validation_external(self) -> None:
+        root_set = (ROOT / "kernel/mm/paging_root_set.asm").read_text()
+        self.assertIn("EXTERN paging_root_set_validate_locked", ALLOC)
+        self.assertIn("GLOBAL paging_root_set_validate_locked", root_set)
+        self.assertIn("call paging_root_set_validate_locked", ALLOC)
+
+    def test_resource_stack_limit_uses_unsigned_32_bit_compare(self) -> None:
+        self.assertIn("mov r11d, 0xFFFFFFFF\n    cmp rdx, r11", ALLOC)
+        self.assertNotIn("cmp rdx, 0xFFFFFFFF", ALLOC)
+
     def test_resource_module_does_not_start_or_reconfigure_cpus(self) -> None:
         forbidden = (
             "wrmsr", "invlpg", "mov cr0", "mov cr3", "mov cr4",

@@ -42,6 +42,7 @@ EXTERN paging_space_register_verified
 EXTERN paging_space_unmap_page
 EXTERN paging_root_set_retire_inactive
 EXTERN paging_root_set_finalize_retired
+EXTERN paging_root_set_validate_locked
 EXTERN paging_space_teardown_step
 EXTERN paging_capture_context
 EXTERN paging_walk_virtual
@@ -2544,7 +2545,9 @@ ap_trampoline_resources_initialize:
     mov rdx, [r13 + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.bsp_stack_bytes]
     cmp rdx, (4 * PAGE_ALLOCATOR_PAGE_SIZE)
     jb .init_invalid
-    cmp rdx, 0xFFFFFFFF
+    ; Compare to a zero-extended 32-bit ceiling, not a sign-extended imm32.
+    mov r11d, 0xFFFFFFFF
+    cmp rdx, r11
     ja .init_invalid
     test rdx, 15
     jnz .init_invalid

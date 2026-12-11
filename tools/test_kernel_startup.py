@@ -8,6 +8,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "kernel" / "entry.asm").read_text(encoding="utf-8")
+DESCRIPTORS = (ROOT / "kernel" / "arch" / "x86_64" / "descriptors.asm").read_text(encoding="utf-8")
 
 
 class KernelStartupContractTests(unittest.TestCase):
@@ -29,6 +30,14 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertLess(clear_end, first_call)
         self.assertIn("__bss_start", entry[:clear_end])
         self.assertIn("__bss_end", entry[:clear_end])
+
+    def test_bss_alignment_uses_noninitializing_nasm_directives(self) -> None:
+        for name, source in (("kernel entry", SOURCE), ("descriptor tables", DESCRIPTORS)):
+            with self.subTest(name=name):
+                self.assertIn("section .bss", source)
+                bss = source.split("section .bss", 1)[1]
+                self.assertIsNone(re.search(r"(?m)^\\s*align(?:\\s|$)", bss))
+                self.assertRegex(bss, r"(?m)^\\s*alignb\\s+\\d+")
 
     def test_boot_information_is_validated_before_firmware_pointer_reads(self) -> None:
         entry = SOURCE.split("kernel_entry:", 1)[1]
