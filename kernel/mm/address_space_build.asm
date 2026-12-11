@@ -6,6 +6,7 @@ BITS 64
 DEFAULT REL
 %include "include/address_space_build.inc"
 %include "include/transition_state.inc"
+%include "include/x86_64_descriptor.inc"
 %include "include/direct_map_install.inc"
 %include "include/memory_info.inc"
 %include "include/boot_map.inc"
@@ -484,7 +485,7 @@ address_space_build_verify_transition_state:
     mov rcx, [r12 + BSP_TRANSITION_STATE.rip]
     mov r8d, 1
     mov r9d, ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_EXEC
-    call .transition_verify_range
+    call address_space_transition_verify_range
     test eax, eax
     jnz .transition_failed
 
@@ -556,7 +557,8 @@ address_space_build_verify_transition_state:
 ; RDX=resolver cookie, RCX=virtual base, R8=byte length, R9D=policy.
 ; Every touched 4-KiB candidate leaf must be identity mapped, present,
 ; supervisor, WB PAT0, and satisfy the requested W^X permissions.
-.transition_verify_range:
+GLOBAL address_space_transition_verify_range
+address_space_transition_verify_range:
     test rdi, rdi
     jz .transition_range_bad
     test rdi, 7
@@ -658,6 +660,289 @@ address_space_build_verify_transition_state:
     ret
 .transition_range_bad:
     mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
+    ret
+
+; Verify the concrete GDT, TSS, IST stacks, and all IDT gates referenced
+; by the live BSP descriptor state. This is read-only and requires the M147
+; candidate-root range verifier to pass first.
+; RDI=ADDRESS_SPACE_BUILD_CONTEXT *, RSI=BSP_TRANSITION_STATE *.
+; EAX=ADDRESS_SPACE_BUILD_ERROR_*.
+GLOBAL address_space_build_verify_descriptor_state
+address_space_build_verify_descriptor_state:
+    test rdi, rdi
+    jz .descriptor_input
+    test rdi, 7
+    jnz .descriptor_input
+    test rsi, rsi
+    jz .descriptor_input
+    test rsi, 7
+    jnz .descriptor_input
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 72
+    mov rbx, rdi
+    mov r12, rsi
+
+    ; First prove the candidate contains the live continuation, active stack
+    ; return slot, and complete descriptor-table storage extents.
+    mov rdi, rbx
+    mov rsi, r12
+    call address_space_build_verify_transition_state
+    test eax, eax
+    jnz .descriptor_return
+
+    ; This bootstrap GDT has exactly five 8-byte slots, including a 16-byte
+    ; 64-bit TSS descriptor at selector 0x18.
+    cmp word [r12 + BSP_TRANSITION_STATE.gdtr_limit], BSP_GDT_BYTE_SIZE - 1
+    jne .descriptor_invalid
+    cmp word [r12 + BSP_TRANSITION_STATE.idtr_limit], BSP_IDT_BYTE_SIZE - 1
+    jne .descriptor_invalid
+    cmp word [r12 + BSP_TRANSITION_STATE.cs_selector], BSP_KERNEL_CS_SELECTOR
+    jne .descriptor_invalid
+    cmp word [r12 + BSP_TRANSITION_STATE.ss_selector], BSP_KERNEL_DS_SELECTOR
+    jne .descriptor_invalid
+    cmp word [r12 + BSP_TRANSITION_STATE.ds_selector], BSP_KERNEL_DS_SELECTOR
+    jne .descriptor_invalid
+    cmp word [r12 + BSP_TRANSITION_STATE.es_selector], BSP_KERNEL_DS_SELECTOR
+    jne .descriptor_invalid
+    cmp word [r12 + BSP_TRANSITION_STATE.tr_selector], BSP_TSS_SELECTOR
+    jne .descriptor_invalid
+    mov ax, [r12 + BSP_TRANSITION_STATE.fs_selector]
+    test ax, ax
+    jz .descriptor_fs_valid
+    cmp ax, BSP_KERNEL_DS_SELECTOR
+    jne .descriptor_invalid
+.descriptor_fs_valid:
+    mov ax, [r12 + BSP_TRANSITION_STATE.gs_selector]
+    test ax, ax
+    jz .descriptor_gs_valid
+    cmp ax, BSP_KERNEL_DS_SELECTOR
+    jne .descriptor_invalid
+.descriptor_gs_valid:
+
+    mov rbp, [r12 + BSP_TRANSITION_STATE.gdtr_base]
+    mov r15, [r12 + BSP_TRANSITION_STATE.idtr_base]
+    ; The null, flat code, and flat data descriptors must match the exact
+    ; entries that arch_init_descriptors installs.
+    cmp qword [rbp], 0
+    jne .descriptor_invalid
+    mov rax, BSP_GDT_CODE_DESCRIPTOR
+    cmp [rbp + 8], rax
+    jne .descriptor_invalid
+    mov rax, BSP_GDT_DATA_DESCRIPTOR
+    cmp [rbp + 16], rax
+    jne .descriptor_invalid
+
+    ; Decode the TSS descriptor's 64-bit base and validate its type, limit,
+    ; present bit, reserved fields, and canonical/aligned storage address.
+    cmp word [rbp + BSP_GDT_TSS_DESCRIPTOR_OFFSET], BSP_TSS_LIMIT
+    jne .descriptor_invalid
+    cmp byte [rbp + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 5], BSP_GDT_TSS_ACCESS
+    jne .descriptor_invalid
+    cmp byte [rbp + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 6], 0
+    jne .descriptor_invalid
+    cmp dword [rbp + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 12], 0
+    jne .descriptor_invalid
+
+    movzx eax, word [rbp + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 2]
+    movzx edx, byte [rbp + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 4]
+    shl rdx, 16
+    or rax, rdx
+    movzx edx, byte [rbp + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 7]
+    shl rdx, 24
+    or rax, rdx
+    mov edx, [rbp + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 8]
+    shl rdx, 32
+    or rax, rdx
+    mov r13, rax
+    test r13, r13
+    jz .descriptor_invalid
+    test r13, 0xF
+    jnz .descriptor_invalid
+
+    mov r14, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_context]
+    test r14, r14
+    jz .descriptor_input
+    test r14, 7
+    jnz .descriptor_input
+    mov rdi, [r14 + PAGING_SPACE_CONTEXT.target_paging_info]
+    mov rsi, [r14 + PAGING_SPACE_CONTEXT.table_resolver]
+    mov rdx, [r14 + PAGING_SPACE_CONTEXT.resolver_cookie]
+    mov rcx, r13
+    mov r8d, BSP_TSS_SIZE
+    mov r9d, ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX
+    call address_space_transition_verify_range
+    test eax, eax
+    jnz .descriptor_failed
+
+    ; Validate fixed/reserved TSS fields and the I/O-map base. This bootstrap
+    ; TSS has RSP0 plus IST1..IST3; IST4..IST7 and unused RSP fields are zero.
+    cmp dword [r13], 0
+    jne .descriptor_invalid
+    cmp qword [r13 + BSP_TSS_RSP1], 0
+    jne .descriptor_invalid
+    cmp qword [r13 + BSP_TSS_RSP2], 0
+    jne .descriptor_invalid
+    cmp qword [r13 + BSP_TSS_RESERVED1], 0
+    jne .descriptor_invalid
+    cmp qword [r13 + BSP_TSS_IST4], 0
+    jne .descriptor_invalid
+    cmp qword [r13 + BSP_TSS_IST5], 0
+    jne .descriptor_invalid
+    cmp qword [r13 + BSP_TSS_IST6], 0
+    jne .descriptor_invalid
+    cmp qword [r13 + BSP_TSS_IST7], 0
+    jne .descriptor_invalid
+    cmp qword [r13 + BSP_TSS_RESERVED2], 0
+    jne .descriptor_invalid
+    cmp word [r13 + BSP_TSS_RESERVED3], 0
+    jne .descriptor_invalid
+    cmp word [r13 + BSP_TSS_IO_MAP_BASE], BSP_TSS_SIZE
+    jne .descriptor_invalid
+
+    ; Snapshot the four stack tops and require page-aligned, nonempty,
+    ; mutually disjoint bootstrap stacks.
+%macro CAPTURE_TSS_STACK_TOP 2
+    mov rax, [r13 + %1]
+    test rax, rax
+    jz .descriptor_invalid
+    test rax, 0xFFF
+    jnz .descriptor_invalid
+    mov [rsp + %2], rax
+%endmacro
+    CAPTURE_TSS_STACK_TOP BSP_TSS_RSP0, 32
+    CAPTURE_TSS_STACK_TOP BSP_TSS_IST1, 40
+    CAPTURE_TSS_STACK_TOP BSP_TSS_IST2, 48
+    CAPTURE_TSS_STACK_TOP BSP_TSS_IST3, 56
+%undef CAPTURE_TSS_STACK_TOP
+
+%macro CHECK_TSS_STACKS_DISJOINT 2
+    mov rax, [rsp + %1]
+    mov rdx, [rsp + %2]
+    cmp rax, rdx
+    ja %%first_higher
+    sub rdx, rax
+    cmp rdx, BSP_TSS_STACK_BYTES
+    jb .descriptor_invalid
+    jmp %%done
+%%first_higher:
+    sub rax, rdx
+    cmp rax, BSP_TSS_STACK_BYTES
+    jb .descriptor_invalid
+%%done:
+%endmacro
+    CHECK_TSS_STACKS_DISJOINT 32, 40
+    CHECK_TSS_STACKS_DISJOINT 32, 48
+    CHECK_TSS_STACKS_DISJOINT 32, 56
+    CHECK_TSS_STACKS_DISJOINT 40, 48
+    CHECK_TSS_STACKS_DISJOINT 40, 56
+    CHECK_TSS_STACKS_DISJOINT 48, 56
+%undef CHECK_TSS_STACKS_DISJOINT
+
+    ; Every byte of RSP0, IST1, IST2, and IST3 stack storage must be present,
+    ; supervisor, identity-mapped, writable, NX, WB/PAT0, and non-global.
+%macro VERIFY_TSS_STACK 1
+    mov rdi, [r14 + PAGING_SPACE_CONTEXT.target_paging_info]
+    mov rsi, [r14 + PAGING_SPACE_CONTEXT.table_resolver]
+    mov rdx, [r14 + PAGING_SPACE_CONTEXT.resolver_cookie]
+    mov rcx, [rsp + %1]
+    sub rcx, BSP_TSS_STACK_BYTES
+    jc .descriptor_failed
+    mov r8d, BSP_TSS_STACK_BYTES
+    mov r9d, ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX
+    call address_space_transition_verify_range
+    test eax, eax
+    jnz .descriptor_failed
+%endmacro
+    VERIFY_TSS_STACK 32
+    VERIFY_TSS_STACK 40
+    VERIFY_TSS_STACK 48
+    VERIFY_TSS_STACK 56
+%undef VERIFY_TSS_STACK
+
+    ; Walk all 256 IDT gates. Each entry must be a present ring-0 interrupt
+    ; gate targeting the kernel code selector, with the exact IST policy used
+    ; by the bootstrap exception stubs and a mapped supervisor X/RO handler.
+    mov qword [rsp + 24], 0
+.descriptor_idt_loop:
+    mov rax, [rsp + 24]
+    cmp rax, BSP_IDT_ENTRY_COUNT
+    jae .descriptor_ok
+    mov rdx, rax
+    shl rdx, 4
+    lea r11, [r15 + rdx]
+    cmp word [r11 + 2], BSP_KERNEL_CS_SELECTOR
+    jne .descriptor_invalid
+    cmp byte [r11 + 5], BSP_IDT_INTERRUPT_GATE_ATTR
+    jne .descriptor_invalid
+    cmp dword [r11 + 12], 0
+    jne .descriptor_invalid
+
+    xor edx, edx
+    cmp qword [rsp + 24], 2
+    jne .descriptor_idt_ist8
+    mov edx, 2
+    jmp .descriptor_idt_ist_check
+.descriptor_idt_ist8:
+    cmp qword [rsp + 24], 8
+    jne .descriptor_idt_ist18
+    mov edx, 1
+    jmp .descriptor_idt_ist_check
+.descriptor_idt_ist18:
+    cmp qword [rsp + 24], 18
+    jne .descriptor_idt_ist_check
+    mov edx, 3
+.descriptor_idt_ist_check:
+    cmp byte [r11 + 4], dl
+    jne .descriptor_invalid
+
+    ; Reconstruct the 64-bit interrupt handler offset from the three IDT
+    ; offset fields and validate its executable identity-mapped text page.
+    movzx eax, word [r11]
+    movzx edx, word [r11 + 6]
+    shl rdx, 16
+    or rax, rdx
+    mov edx, [r11 + 8]
+    shl rdx, 32
+    or rax, rdx
+    test rax, rax
+    jz .descriptor_invalid
+    mov rdi, [r14 + PAGING_SPACE_CONTEXT.target_paging_info]
+    mov rsi, [r14 + PAGING_SPACE_CONTEXT.table_resolver]
+    mov rdx, [r14 + PAGING_SPACE_CONTEXT.resolver_cookie]
+    mov rcx, rax
+    mov r8d, 1
+    mov r9d, ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_EXEC
+    call address_space_transition_verify_range
+    test eax, eax
+    jnz .descriptor_failed
+
+    inc qword [rsp + 24]
+    jmp .descriptor_idt_loop
+
+.descriptor_ok:
+    xor eax, eax
+    jmp .descriptor_return
+.descriptor_failed:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_VERIFY
+    jmp .descriptor_return
+.descriptor_invalid:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_VERIFY
+    jmp .descriptor_return
+.descriptor_input:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
+.descriptor_return:
+    add rsp, 72
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
     ret
 
 GLOBAL address_space_build_verify_boot_mappings
