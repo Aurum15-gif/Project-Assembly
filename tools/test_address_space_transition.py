@@ -117,9 +117,9 @@ class AddressSpaceTransitionContinuityTests(unittest.TestCase):
         self.assertIn("not installed", ENTRY.lower())
 
     def test_documented_transition_gate_keeps_unproven_runtime_resources_explicit(self) -> None:
-        for phrase in ("not a hardware activation proof", "ECAM", "AP trampoline", "active UEFI root", "CR3"):
-            self.assertIn(phrase.lower(), ACTIVATION_DOC.lower())
-        self.assertIn("immediate bsp transition footprint", TRANSITION_DOC.lower())
+        for phrase in ("immediate bsp transition footprint", "not a hardware activation proof", "ECAM", "AP trampoline", "active UEFI root", "CR3"):
+            self.assertIn(phrase.lower(), TRANSITION_DOC.lower())
+        self.assertIn("address_space_transition_audit.md", ACTIVATION_DOC.lower())
 
 
 if __name__ == "__main__":
