@@ -334,6 +334,14 @@ outside the scope.
 
 ## M159 activation-readiness integration
 
+CI validation: run #510, attempt 2 (run ID 48894077805) passed all 18
+workflow steps on branch-head commit 71b0032fec98e42c1a98722b29c618764165adc9.
+Native NASM assembly/link and all source/ABI/host suites passed. Ordinary
+OVMF/QEMU boot and separate NMI/MCE/#DF delivery tests also passed. The
+activation-readiness function itself is not called by normal startup, so this
+does not claim a live candidate-root invocation or CR3 transition.
+
+
 The aggregate transition-precondition verifier is now called from
 `address_space_build_prepare_activation` after the independent boot-mapping
 rewalk and immediately before `paging_space_seal_for_activation`. The caller
