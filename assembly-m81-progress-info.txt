@@ -1,22 +1,28 @@
 Project Assembly — Milestone 81 progress checkpoint
 
 Git branch: work/milestone-81-ap-resource-mapping
-Git commit: 4fe8c9a
+Git commit: 2ac2da3
 Base checkpoint: milestone-80-ap-resource-allocation (a27a4fc)
 
 Implemented in this checkpoint:
-- Defined the AP stack/CPU-local mapping publication contract.
-- Extended the Python reference state machine to 32 tests.
-- Added explicit COMMITTED_UNLEDGERED handling for either extent.
+- Defined the AP stack/CPU-local mapping publication and recovery contract.
+- Extended the Python reference state machine to 35 tests.
+- Added distinct recovery for uncertain post-commit mapping outcomes and
+  committed-but-unledgered outcomes.
 - Added ledger-only recovery for COMMITTED_UNLEDGERED and LEDGER_PARTIAL;
   recovery does not remap, unmap, or duplicate completed ledger registration.
 - Added a two-alias verified writable-WB initialization gate to the reference
   model; initialization is rejected before both extents are ledgered.
+- Corrected the ledger contract documentation: paging_space_register_verified
+  validates a contiguous range and inserts one ledger record after every
+  4-KiB translation in that range has been verified. Stack and CPU-local
+  extents are two separate ledger transactions, so partial publication can
+  occur only between those extent registrations, not per page within one call.
 - Documented rollback ownership, partial-ledger retention, and the absence of
   stack guard pages and startup wiring.
 
 Validation:
-- python3 tools/test_ap_trampoline_resource_map.py: 32 PASS.
+- python3 tools/test_ap_trampoline_resource_map.py: 35 PASS.
 - make check-memory: PASS; all constituent memory/paging test groups completed.
 - make check-audit: PASS; 39 NASM source/object pairs, one standalone flat
   image, three linker invocations, 114 exported symbols, 91 call-entry stack
@@ -24,7 +30,6 @@ Validation:
 - tools/test_check_groups.py: 3 PASS.
 - git diff --check: PASS.
 - git fsck --full --strict: PASS.
-- Working tree clean after commit.
 
 Scope limits:
 - This remains a contract/reference-test checkpoint. No NASM AP mapping module,
