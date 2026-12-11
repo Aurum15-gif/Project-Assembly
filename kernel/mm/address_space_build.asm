@@ -24,8 +24,22 @@ EXTERN paging_space_validate_pair
 EXTERN cache_policy_verify_live_snapshot
 EXTERN cache_policy_range_is_wb
 EXTERN paging_root_set_register_inactive
+EXTERN address_space_build_verify_descriptor_state
+EXTERN isr_common
+EXTERN isr_common_end
+EXTERN kernel_exception_dispatch
+EXTERN kernel_exception_dispatch_end
+EXTERN fault_diagnostics_start
+EXTERN fault_diagnostics_end
+EXTERN exception_halt_message
+EXTERN exception_halt_message_end
+EXTERN arch_serial_write
+EXTERN arch_serial_write_end
+EXTERN serial_ready
+EXTERN serial_ready_end
 SECTION .text
 GLOBAL address_space_build_inactive
+GLOBAL address_space_build_verify_fault_path
 
 ; RDI=ADDRESS_SPACE_BUILD_CONTEXT * -> EAX=ADDRESS_SPACE_BUILD_ERROR_*.
 address_space_build_inactive:
@@ -1374,6 +1388,115 @@ address_space_build_verify_descriptor_state:
     ret
 
 GLOBAL address_space_build_verify_boot_mappings
+; Verify the actual fatal exception dependency chain against the candidate
+; root. M148 first validates every IDT gate, all 3 IST stack extents, GDT/TSS
+; contents, and the live descriptor registers. This routine then verifies the
+; shared exception entry/dispatcher, bounded COM1 writer, fatal message, saved
+; diagnostic slots, and serial-ready byte as explicit candidate mappings.
+;
+; RDI=ADDRESS_SPACE_BUILD_CONTEXT *, RSI=BSP_TRANSITION_STATE *.
+; EAX=ADDRESS_SPACE_BUILD_ERROR_*.
+GLOBAL address_space_build_verify_fault_path
+address_space_build_verify_fault_path:
+    test rdi, rdi
+    jz .fault_early_input
+    test rdi, 7
+    jnz .fault_early_input
+    test rsi, rsi
+    jz .fault_early_input
+    test rsi, 7
+    jnz .fault_early_input
+
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 8
+    mov rbx, rdi
+    mov r12, rsi
+
+    ; Reuse the descriptor verifier: it proves all gate targets and TSS IST
+    ; stacks are present, supervisor-only, identity mapped, and cache-valid.
+    mov rdi, rbx
+    mov rsi, r12
+    call address_space_build_verify_descriptor_state
+    test eax, eax
+    jnz .fault_return
+
+    mov r13, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_context]
+    test r13, r13
+    jz .fault_bad_context
+    test r13, 7
+    jnz .fault_bad_context
+    mov r14, [r13 + PAGING_SPACE_CONTEXT.target_paging_info]
+    test r14, r14
+    jz .fault_bad_context
+    test r14, 7
+    jnz .fault_bad_context
+    mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.direct_map_context]
+    test rax, rax
+    jz .fault_bad_context
+    test rax, 7
+    jnz .fault_bad_context
+    cmp [rax + DIRECT_MAP_INSTALL_CONTEXT.target_paging_info], r14
+    jne .fault_bad_context
+    mov r15, [rax + DIRECT_MAP_INSTALL_CONTEXT.cache_policy_info]
+    test r15, r15
+    jz .fault_bad_context
+    test r15, 7
+    jnz .fault_bad_context
+
+%macro VERIFY_FAULT_PATH_RANGE 3
+    lea rcx, [rel %1]
+    lea rax, [rel %2]
+    cmp rax, rcx
+    jbe .fault_bad_context
+    mov r8, rax
+    sub r8, rcx
+    mov rdi, r14
+    mov rsi, [r13 + PAGING_SPACE_CONTEXT.table_resolver]
+    mov rdx, [r13 + PAGING_SPACE_CONTEXT.resolver_cookie]
+    mov r9d, %3
+    mov r10, r15
+    call address_space_transition_verify_range
+    test eax, eax
+    jnz .fault_mapping_error
+%endmacro
+
+    ; The assembly entry/dispatcher and serial routine are supervisor R/X.
+    VERIFY_FAULT_PATH_RANGE isr_common, isr_common_end, ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_EXEC
+    VERIFY_FAULT_PATH_RANGE kernel_exception_dispatch, kernel_exception_dispatch_end, ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_EXEC
+    VERIFY_FAULT_PATH_RANGE arch_serial_write, arch_serial_write_end, ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_EXEC
+
+    ; The fatal string is supervisor R/NX; diagnostic slots and serial-ready
+    ; state are supervisor W/NX. All are kernel-owned linker-section storage.
+    VERIFY_FAULT_PATH_RANGE exception_halt_message, exception_halt_message_end, ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_NX
+    VERIFY_FAULT_PATH_RANGE fault_diagnostics_start, fault_diagnostics_end, ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX
+    VERIFY_FAULT_PATH_RANGE serial_ready, serial_ready_end, ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX
+%undef VERIFY_FAULT_PATH_RANGE
+
+    xor eax, eax
+    jmp .fault_return
+.fault_mapping_error:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_VERIFY
+    jmp .fault_return
+.fault_bad_context:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
+.fault_return:
+    add rsp, 8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.fault_early_input:
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
+    ret
+
 address_space_build_verify_boot_mappings:
     test rdi, rdi
     jz .verify_input
