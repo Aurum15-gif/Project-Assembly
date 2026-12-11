@@ -245,3 +245,19 @@ This is an emulated NMI-delivery test for the NMI IDT/IST2 path. It is not a
 double-fault or machine-check injection test and is not physical-hardware
 validation. The candidate-root fault-path verifier remains opt-in and is not
 called during startup or by the normal QEMU NMI run; no CR3 transition occurs.
+
+
+## M154 QEMU machine-check delivery smoke test
+
+M154 adds a vector-18 fatal diagnostic and extends the candidate fault-path
+range audit to include its supervisor RO/NX message. The qemu-mce-test
+workflow stage starts a separate QEMU/OVMF boot, waits for all ordinary READY
+milestones, injects a synthetic uncorrected machine check on CPU 0 through the
+private HMP monitor, and requires READY → vector-18 marker → generic fatal
+marker while QEMU remains active in the HLT loop.
+
+This verifies QEMU-emulated delivery through the installed vector-18/IST3
+path, not a physical hardware event. It does not decode machine-check banks or
+recover. The test does not enable MCE or write CR4/MSRs during normal startup;
+the emulator's supported CPU/firmware state must accept the injection.
+Candidate-root verification remains opt-in and no CR3 switch occurs.
