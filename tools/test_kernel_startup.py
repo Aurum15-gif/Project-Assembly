@@ -263,8 +263,8 @@ class KernelStartupContractTests(unittest.TestCase):
             with self.subTest(pattern=pattern):
                 self.assertIsNone(re.search(pattern, code))
         self.assertIn("%if bsp_transition_state_size != 88", TRANSITION_ABI.lower())
-        self.assertIn("%if bsp_transition_state_gdtr_limit != 32", TRANSITION_ABI.lower())
-        self.assertIn("%if bsp_transition_state_idtr_limit != 48", TRANSITION_ABI.lower())
+        self.assertIn("%if bsp_transition_state.gdtr_limit != 32", TRANSITION_ABI.lower())
+        self.assertIn("%if bsp_transition_state.idtr_limit != 48", TRANSITION_ABI.lower())
         self.assertNotIn("call arch_capture_transition_state", SOURCE.lower())
 
     def test_idle_and_fatal_paths_are_interrupt_safe_halt_loops(self) -> None:
