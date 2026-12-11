@@ -2,6 +2,7 @@
 """Regression tests for the explicit, non-destructive toolchain bootstrap."""
 from pathlib import Path
 import os
+import shutil
 import subprocess
 import tempfile
 import unittest
@@ -42,9 +43,27 @@ class BootstrapToolchainTests(unittest.TestCase):
         executable.chmod(0o755)
         return log
 
-    def _run(self, directory: Path):
+    def _run(self, directory: Path, extra_env=None):
         env = dict(os.environ, PATH=f"{directory}:{os.environ['PATH']}")
-        return subprocess.run([str(SCRIPT), "--apply"], text=True, capture_output=True, env=env)
+        if extra_env:
+            env.update(extra_env)
+
+        command = [str(SCRIPT), "--apply"]
+        run_env = env
+        if os.geteuid() != 0:
+            sudo = shutil.which("sudo", path=os.environ.get("PATH"))
+            if sudo is None:
+                self.skipTest("bootstrap --apply tests require root or passwordless sudo")
+            probe = subprocess.run([sudo, "-n", "true"], text=True, capture_output=True)
+            if probe.returncode != 0:
+                self.skipTest("bootstrap --apply tests require root or passwordless sudo")
+            root_env = [f"PATH={env['PATH']}"]
+            if "APT_ACQUIRE_TIMEOUT" in env:
+                root_env.append(f"APT_ACQUIRE_TIMEOUT={env['APT_ACQUIRE_TIMEOUT']}")
+            command = [sudo, "-n", "env", *root_env, str(SCRIPT), "--apply"]
+            run_env = os.environ.copy()
+
+        return subprocess.run(command, text=True, capture_output=True, env=run_env)
 
     def test_default_mode_only_prints_install_instructions(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
@@ -112,11 +131,23 @@ class BootstrapToolchainTests(unittest.TestCase):
             directory = Path(temporary)
             apt_log = self._fake_apt(directory)
             self._fake_apt_cache(directory)
-            env = dict(os.environ, PATH=f"{directory}:{os.environ['PATH']}", APT_ACQUIRE_TIMEOUT="0")
-            result = subprocess.run([str(SCRIPT), "--apply"], text=True, capture_output=True, env=env)
+            result = self._run(directory, {"APT_ACQUIRE_TIMEOUT": "0"})
             self.assertEqual(result.returncode, 2)
             self.assertFalse(apt_log.exists())
             self.assertIn("APT_ACQUIRE_TIMEOUT must be a positive integer", result.stderr)
+
+
+    def test_apply_requires_root_before_package_refresh(self) -> None:
+        if os.geteuid() == 0:
+            self.skipTest("root cannot exercise the unprivileged apply guard")
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            apt_log = self._fake_apt(directory)
+            env = dict(os.environ, PATH=f"{directory}:{os.environ['PATH']}")
+            result = subprocess.run([str(SCRIPT), "--apply"], text=True, capture_output=True, env=env)
+            self.assertEqual(result.returncode, 2)
+            self.assertIn("Run with sudo:", result.stderr)
+            self.assertFalse(apt_log.exists())
 
     def test_failed_package_candidate_query_skips_install(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
