@@ -418,6 +418,19 @@ for token in (
 ):
     assert token in cpu_state, token
 
+assert "ADDRESS_SPACE_TRANSITION_MAP_ALLOW_LARGE" in ABI
+range_policy_start = ASM.index("address_space_transition_verify_range:")
+range_policy_end = ASM.index("GLOBAL address_space_build_verify_cpu_state", range_policy_start)
+range_policy = ASM[range_policy_start:range_policy_end]
+for token in (
+    "cmp rax, 0x1000",
+    "cmp rax, 0x200000",
+    "cmp rax, 0x40000000",
+    "(1 << 3) | (1 << 4) | (1 << 8) | (1 << 12)",
+    "(1 << 3) | (1 << 4) | (1 << 7) | (1 << 8)",
+):
+    assert token in range_policy, token
+
 for control_field, paging_field in (
     ("BSP_TRANSITION_STATE.cr0", "PAGING_INFO.cr0"),
     ("BSP_TRANSITION_STATE.cr3", "PAGING_INFO.cr3_raw"),
@@ -436,7 +449,7 @@ for token in (
     "VERIFY_CPU_SEGMENT_BASE BSP_TRANSITION_STATE.fs_base",
     "VERIFY_CPU_SEGMENT_BASE BSP_TRANSITION_STATE.gs_base",
     "VERIFY_CPU_SEGMENT_BASE BSP_TRANSITION_STATE.kernel_gs_base",
-    "mov r9d, ADDRESS_SPACE_TRANSITION_MAP_NX",
+    "mov r9d, ADDRESS_SPACE_TRANSITION_MAP_NX | ADDRESS_SPACE_TRANSITION_MAP_ALLOW_LARGE",
     "mov r8d, 1",
 ):
     assert token in cpu_state, token
