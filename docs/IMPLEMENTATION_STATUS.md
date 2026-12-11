@@ -1,6 +1,34 @@
 # Implementation Status
 
-## Current validation snapshot — M159 activation transition-precondition gate (December 11, 2026)
+## Current validation snapshot — M160 fatal exception-path activation gate (December 11, 2026)
+
+The current validated development line is
+`work/m160-activation-fatal-path-verifier`. GitHub Actions run
+[#539](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48895441477)
+passed all 18 workflow steps at commit
+`b9662547886c37d844527e1c48a92c29d0baeb57`. This includes source/ABI/build
+audits, all five bounded host groups, native NASM assembly/link, ordinary
+OVMF/QEMU boot, separate NMI vector-2/IST2 and synthetic MCE vector-18/IST3
+delivery, generated double-fault vector-8/IST1 delivery, report/artifact
+upload, and the final required-outcome gate.
+
+M159 integrated a fresh BSP transition-state capture and the generation-sealed
+transition-precondition verifier into `address_space_build_prepare_activation`.
+M160 changes the aggregate verifier to call
+`address_space_build_verify_fault_path`, which composes the descriptor/IST/CPU
+audit with candidate-root permissions/cache checks for exception entry,
+dispatcher, serial writer, fatal and vector-specific messages, diagnostic
+slots, and serial-ready state. This makes the fatal exception dependency chain
+part of the optional activation-readiness proof.
+
+The activation-readiness function is still not called by normal startup. CI
+proves assembly/link and source/ABI behavior, not execution against a live
+candidate root. No CR3 write, page-table mutation, TLB invalidation, or
+candidate-root activation has occurred. Physical hardware, AP-local exception
+state, and a future flushing CR3 activation backend remain unqualified.
+
+
+## Previous validation snapshot — M159 activation transition-precondition gate (December 11, 2026)
 
 The current validated development line is
 `work/m159-activation-transition-precondition-gate`. GitHub Actions run
