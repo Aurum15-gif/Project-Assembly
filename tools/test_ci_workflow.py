@@ -59,6 +59,8 @@ class NativeValidationWorkflowTests(unittest.TestCase):
             "build/nmi-test.qemu.stderr.log",
             "build/mce-test.serial.log",
             "build/mce-test.qemu.stderr.log",
+            "build/double-fault-test.serial.log",
+            "build/double-fault-test.qemu.stderr.log",
         ):
             self.assertIn(artifact, self.source)
 
@@ -67,7 +69,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertIn("if: always()", report_step)
         for step_id in (
             "bootstrap", "doctor", "audit", "boot-tests", "build-transaction",
-            "firmware", "memory", "native-build", "qemu-boot", "qemu-nmi-test", "qemu-mce-test",
+            "firmware", "memory", "native-build", "qemu-boot", "qemu-nmi-test", "qemu-mce-test", "qemu-double-fault-test",
         ):
             with self.subTest(step_id=step_id):
                 self.assertIn(f"steps.{step_id}.outcome", report_step)
@@ -116,6 +118,13 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertIn("steps.qemu-boot.outcome == 'success'", nmi_step)
         self.assertIn("python3 tools/qemu_fault_delivery_test.py --timeout 90", nmi_step)
         self.assertIn("continue-on-error: true", nmi_step)
+
+    def test_qemu_double_fault_delivery_test_runs_only_after_normal_qemu_boot(self) -> None:
+        step = self.source.split("      - name: Generate a double fault after readiness and verify vector-8 IST1 delivery", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("id: qemu-double-fault-test", step)
+        self.assertIn("steps.qemu-boot.outcome == 'success'", step)
+        self.assertIn("python3 tools/qemu_double_fault_delivery_test.py --timeout 90", step)
+        self.assertIn("continue-on-error: true", step)
 
     def test_qemu_mce_delivery_test_runs_only_after_normal_qemu_boot(self) -> None:
         mce_step = self.source.split("      - name: Inject machine check after readiness and verify fatal vector-18 delivery", 1)[1].split("      - name:", 1)[0]
