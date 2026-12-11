@@ -161,3 +161,20 @@ MCE state accepting the injection. A rejected or reset-producing injection
 fails the gate. It does not represent physical machine-check hardware,
 decode MCG_STATUS or MCA banks, implement recovery, or validate AP-local MCE
 handling. No CR3 transition occurs.
+
+
+## Double-fault fatal-path diagnostic contract — Milestone 156
+
+M156 adds a vector-8-specific fatal diagnostic. The dispatcher emits
+`Project Assembly: double-fault vector 8 dispatched` only when the saved
+exception vector is 8, then emits the existing common fatal marker and remains
+in the non-returning HLT loop. The double-fault gate remains assigned to IST1;
+its dedicated stack and all IDT gate/handler mappings remain covered by the
+descriptor-state verifier. The new message is included in the standalone
+candidate-root fault-path range audit as supervisor RO/NX.
+
+This makes a future QEMU double-fault experiment distinguish vector-8 delivery
+from unrelated fatal exceptions. It is a diagnostic and mapping-contract
+change, not a double-fault injection test. No new fault is triggered during
+normal startup, and the code does not change the IDT, TSS, IST pointers,
+control registers, MSRs, paging structures, TLB state, or CR3.
