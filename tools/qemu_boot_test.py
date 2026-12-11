@@ -32,6 +32,7 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: complete inherited page-table root inventory sealed",
     "Project Assembly: kernel/boot/ACPI/framebuffer identity-map plan complete; not installed",
     "Project Assembly: physical page allocator metadata initialized",
+    "Project Assembly: physical page allocator allocate/release runtime smoke passed",
     "Project Assembly: verified page-access registry initialized; no mappings yet",
     "Project Assembly: PCIe ECAM allocation inventory complete; windows not mapped",
     "Project Assembly: PCI configuration scan complete",
