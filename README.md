@@ -2,13 +2,19 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — optional GitHub remote read-access preflight (Milestone 101)
+## Current milestone — safe, exact-ref publication planning (Milestone 102)
 
-- Extended `tools/check_publish_readiness.py` with an opt-in `--check-remote` mode and `make publish-preflight-remote` target.
-- The default `make publish-preflight` remains offline. The opt-in target performs a bounded, read-only `git ls-remote --heads` query only after validating that fetch and push URLs identify the same GitHub repository.
-- The remote probe disables terminal prompting, uses SSH batch mode, enforces a configurable 1–60 second timeout (15 seconds by default), counts returned refs, and redacts subprocess errors and raw URLs.
+- Added `tools/create_publish_plan.py` and the explicit `make publish-plan` target. It requires a clean, named `work/milestone-N-name` branch, a matching local milestone tag at HEAD, and one matching GitHub fetch/push repository.
+- The planner performs a bounded, read-only `git ls-remote --refs` query for only the intended branch and milestone tag. Missing refs are reported as exact refspecs; matching refs are marked already published.
+- Existing remote branches at a different commit and existing milestone tags with different tag objects block the plan. The planner never proposes force, wildcard, bulk-tag, or tag-replacement operations.
+- The output is a proposed command for human review only. It does not test write permission, execute `git push`, update refs, or alter Git configuration. The default publication preflight remains offline.
+- The checkout's current `origin` still points to a local repository bundle, so `make publish-plan` stops before network access. No hosted workflow or native build is claimed.
+
+## Previous milestone — optional GitHub remote read-access preflight (Milestone 101)
+
+- Extended `tools/check_publish_readiness.py` with an opt-in `--check-remote` mode and `make publish-preflight-remote` target. The default `make publish-preflight` remains offline.
+- The opt-in target performs a bounded, read-only `git ls-remote --heads` query only after validating that fetch and push URLs identify the same GitHub repository. It disables terminal prompting, uses SSH batch mode, and redacts subprocess errors and raw URLs.
 - A successful probe confirms remote read access only. It does not prove push permission, dispatch a workflow, change Git configuration, commit, or push.
-- The current checkout's `origin` still points to a local M100 repository bundle, so the remote probe is skipped until a real GitHub URL is configured. No hosted workflow or native build is claimed.
 
 ## Previous milestone — independent native build gate aggregation (Milestone 99)
 
@@ -249,7 +255,7 @@ The boot information block is defined in `boot/uefi/bootinfo.inc`. Its magic val
 The `KERNEL.BIN` format is a temporary flat, position-independent bootstrap image. It begins with a 32-byte versioned header containing a magic value, entry offset, and complete in-memory size including BSS; the loader validates these fields before transferring control. Both the file and its runtime footprint must fit within the 4 MiB allocation. The boot information block records the complete in-memory footprint for the physical-memory reservation overlay. The current flat-image model is position-independent: allocated kernel sections permit only PC-relative relocations, with two explicit image-relative absolute fields in the transport header. The diagnostic ELF retains relocation records so the build can audit that contract; see `docs/ELF_RELOCATION_AUDIT.md`.
 
 Native build and VM boot prerequisites and the required validation sequence are tracked in `docs/NATIVE_VALIDATION_STATUS.md`.
-A hosted GitHub Actions workflow at `.github/workflows/native-validation.yml` uses the same guarded `tools/bootstrap_toolchain.sh` preflight as local setup, runs all five bounded host groups, builds the EFI/kernel images, and attempts a real QEMU/OVMF boot on push, pull request, or manual dispatch. Its install step includes `make` and `python3`, bounds package acquisition to 30 seconds per protocol, and cannot bypass the package-candidate check with direct `apt-get install` commands. The workflow has not been executed from this local checkout. Before publishing, run `make publish-preflight` for offline branch/worktree/workflow/remote-shape checks. After configuring the intended GitHub `origin`, run `make publish-preflight-remote` to explicitly test bounded, read-only ref access. A successful read probe does not establish push permission; publishing remains a separate, explicit action.
+A hosted GitHub Actions workflow at `.github/workflows/native-validation.yml` uses the same guarded `tools/bootstrap_toolchain.sh` preflight as local setup, runs all five bounded host groups, builds the EFI/kernel images, and attempts a real QEMU/OVMF boot on push, pull request, or manual dispatch. Its install step includes `make` and `python3`, bounds package acquisition to 30 seconds per protocol, and cannot bypass the package-candidate check with direct `apt-get install` commands. The workflow has not been executed from this local checkout. Before publishing, run `make publish-preflight` for offline branch/worktree/workflow/remote-shape checks. After configuring the intended GitHub `origin`, run `make publish-preflight-remote` to explicitly test bounded, read-only ref access. Then run `make publish-plan` to inspect an exact, non-force branch/tag publication plan. The planner blocks conflicting remote refs and never executes the displayed push command. A successful read probe does not establish write permission.
 
 ## Safety
 

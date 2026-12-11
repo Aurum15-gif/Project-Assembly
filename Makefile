@@ -1,4 +1,4 @@
-.PHONY: check check-audit check-boot check-build-transaction check-firmware check-memory doctor preflight bootstrap-toolchain publish-preflight publish-preflight-remote build native-build test boot-test clean
+.PHONY: check check-audit check-boot check-build-transaction check-firmware check-memory doctor preflight bootstrap-toolchain publish-preflight publish-preflight-remote publish-plan build native-build test boot-test clean
 
 # Keep the complete host-side gate, but expose bounded groups so failures can
 # be reproduced without rerunning every source/reference suite.
@@ -12,7 +12,7 @@ check-audit:
 	python3 tools/check_linker_layout.py
 	python3 tools/check_position_independence.py
 	python3 tools/check_uefi_handoff.py
-	python3 -m py_compile tools/check_nasm_local_labels.py tools/check_source.py tools/check_build_manifest.py tools/check_abi.py tools/check_linker_layout.py tools/check_position_independence.py tools/check_uefi_handoff.py tools/check_relocations.py tools/ovmf_firmware.py tools/test_uefi_handoff.py tools/test_mcfg.py tools/test_ecam_address.py tools/test_ecam_physical_width.py tools/test_ecam_uc_aperture.py tools/test_ecam_resource_ownership.py tools/test_mmio_registry.py tools/test_ecam_authorization.py tools/test_paging_alias_guard.py tools/test_paging_root_set.py tools/test_paging_root_destroy.py tools/test_paging_teardown.py tools/test_relocations.py tools/test_abi.py tools/test_linker_layout.py tools/test_position_independence.py tools/test_artifact_verifier.py tools/check_environment.py tools/test_build_manifest.py tools/test_environment.py tools/test_bootstrap_toolchain.py tools/test_native_preflight.py tools/test_ci_workflow.py tools/check_ci_outcomes.py tools/test_ci_outcomes.py tools/check_publish_readiness.py tools/test_publish_readiness.py tools/test_build_transaction.py tools/qemu_boot_test.py tools/native_validation_report.py tools/test_native_validation_report.py tools/test_qemu_boot.py tools/test_run_qemu.py tools/test_bootloader_file_read.py tools/test_kernel_startup.py tools/verify_artifacts.py tools/test_aml_pkglen.py tools/test_aml_walker.py tools/test_aml_namespace.py tools/test_aml_system.py tools/test_memory_map.py tools/test_memory_inventory.py tools/test_memory_planner.py tools/test_page_allocator.py tools/test_page_access.py tools/test_direct_map.py tools/test_direct_map_install.py tools/test_cache_policy.py tools/test_paging.py tools/test_paging_resolver.py tools/test_paging_edit.py tools/test_paging_commit.py tools/test_paging_full_commit.py tools/test_paging_space.py tools/test_paging_unmap.py tools/test_boot_map.py tools/test_address_space_build.py tools/test_address_space_activation.py tools/test_check_groups.py tools/test_mmio_mapping_policy.py tools/test_paging_smp.py tools/test_apic_discovery.py tools/test_ap_trampoline.py tools/test_ap_trampoline_validation.py tools/test_ap_trampoline_resources.py tools/test_ap_trampoline_resource_map.py tools/test_ap_trampoline_resource_initialize.py tools/ap_resource_lifecycle.py tools/test_ap_resource_lifecycle.py tools/test_ap_resource_lifecycle_dispatch.py tools/test_paging_guard.py tools/test_bootloader_ap_trampoline.py tools/test_nasm_local_labels.py
+	python3 -m py_compile tools/check_nasm_local_labels.py tools/check_source.py tools/check_build_manifest.py tools/check_abi.py tools/check_linker_layout.py tools/check_position_independence.py tools/check_uefi_handoff.py tools/check_relocations.py tools/ovmf_firmware.py tools/test_uefi_handoff.py tools/test_mcfg.py tools/test_ecam_address.py tools/test_ecam_physical_width.py tools/test_ecam_uc_aperture.py tools/test_ecam_resource_ownership.py tools/test_mmio_registry.py tools/test_ecam_authorization.py tools/test_paging_alias_guard.py tools/test_paging_root_set.py tools/test_paging_root_destroy.py tools/test_paging_teardown.py tools/test_relocations.py tools/test_abi.py tools/test_linker_layout.py tools/test_position_independence.py tools/test_artifact_verifier.py tools/check_environment.py tools/test_build_manifest.py tools/test_environment.py tools/test_bootstrap_toolchain.py tools/test_native_preflight.py tools/test_ci_workflow.py tools/check_ci_outcomes.py tools/test_ci_outcomes.py tools/check_publish_readiness.py tools/test_publish_readiness.py tools/create_publish_plan.py tools/test_publish_plan.py tools/test_build_transaction.py tools/qemu_boot_test.py tools/native_validation_report.py tools/test_native_validation_report.py tools/test_qemu_boot.py tools/test_run_qemu.py tools/test_bootloader_file_read.py tools/test_kernel_startup.py tools/verify_artifacts.py tools/test_aml_pkglen.py tools/test_aml_walker.py tools/test_aml_namespace.py tools/test_aml_system.py tools/test_memory_map.py tools/test_memory_inventory.py tools/test_memory_planner.py tools/test_page_allocator.py tools/test_page_access.py tools/test_direct_map.py tools/test_direct_map_install.py tools/test_cache_policy.py tools/test_paging.py tools/test_paging_resolver.py tools/test_paging_edit.py tools/test_paging_commit.py tools/test_paging_full_commit.py tools/test_paging_space.py tools/test_paging_unmap.py tools/test_boot_map.py tools/test_address_space_build.py tools/test_address_space_activation.py tools/test_check_groups.py tools/test_mmio_mapping_policy.py tools/test_paging_smp.py tools/test_apic_discovery.py tools/test_ap_trampoline.py tools/test_ap_trampoline_validation.py tools/test_ap_trampoline_resources.py tools/test_ap_trampoline_resource_map.py tools/test_ap_trampoline_resource_initialize.py tools/ap_resource_lifecycle.py tools/test_ap_resource_lifecycle.py tools/test_ap_resource_lifecycle_dispatch.py tools/test_paging_guard.py tools/test_bootloader_ap_trampoline.py tools/test_nasm_local_labels.py
 	python3 tools/test_check_groups.py
 	bash -n build.sh tools/run_qemu.sh tools/bootstrap_toolchain.sh
 
@@ -30,6 +30,7 @@ check-boot:
 	python3 tools/test_ci_workflow.py
 	python3 tools/test_ci_outcomes.py
 	python3 tools/test_publish_readiness.py
+	python3 tools/test_publish_plan.py
 	python3 tools/test_native_validation_report.py
 	python3 tools/test_qemu_boot.py
 	python3 tools/test_run_qemu.py
@@ -101,6 +102,10 @@ publish-preflight:
 # Explicit opt-in: read-only GitHub ref access check with a bounded timeout.
 publish-preflight-remote:
 	python3 tools/check_publish_readiness.py --check-remote
+
+# Explicit opt-in: read exact target refs and print a non-executing, non-force push plan.
+publish-plan:
+	python3 tools/create_publish_plan.py
 
 build: check
 	$(MAKE) native-build

@@ -1092,3 +1092,27 @@ current local-bundle origin is rejected before any network probe is attempted.
 Focused coverage includes successful access, access failure, timeout,
 credential/error redaction, SSH batch mode, explicit opt-in behavior, and
 ensuring invalid origins never trigger network access.
+
+
+## Milestone 102 — conservative exact-ref publication plan
+
+Added `tools/create_publish_plan.py` and `make publish-plan`. The opt-in
+planner requires a clean checkout on a `work/milestone-N-name` branch, a local
+milestone tag that resolves to the current HEAD commit, and exactly one matching
+GitHub fetch/push origin. It queries only the intended branch and tag with a
+bounded read-only `git ls-remote --refs` request.
+
+If both refs are missing, the report proposes exactly the branch and tag
+refspecs needed. If one ref already matches, only the missing ref is proposed;
+if both already match, no command is proposed. A remote branch at a different
+commit or a milestone tag with a different tag object blocks the plan. The
+planner never proposes force updates, wildcard refspecs, bulk tag operations,
+or tag replacement.
+
+The proposed `git push --porcelain --no-follow-tags origin ...` argv is for
+human review only. The tool never runs it, never tests write permission, and
+never changes remote configuration or local refs. Invalid/local-bundle origins,
+dirty trees, missing tags, malformed remote ref output, and timeouts fail
+closed before any plan is emitted. On the current local-bundle checkout, the
+planner stops before network access; no GitHub workflow, native build, or
+virtual boot is claimed.
