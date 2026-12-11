@@ -948,7 +948,7 @@ cache_policy_verify_live_snapshot:
     lea r8, [r12 + rax]
     mov eax, [r8 + CACHE_MTRR_RANGE.flags]
     cmp eax, 0
-    je .live_variable_invalid_slot
+    je .live_invalid_slot
     cmp eax, CACHE_MTRR_RANGE_VALID
     jne .live_ledger
     test qword [rsp + 24], (1 << 11)
@@ -1052,7 +1052,7 @@ cache_policy_verify_live_snapshot:
     jmp .live_variable_tail_loop
 
 .live_default_wc:
-    test r10, (1 << 10)
+    test qword [rbx + CACHE_POLICY_INFO.mtrr_cap], (1 << 10)
     jz .live_mtrr_error
     jmp .live_default_type_ok
 .live_success:
