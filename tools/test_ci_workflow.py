@@ -57,6 +57,8 @@ class NativeValidationWorkflowTests(unittest.TestCase):
             "build/boot-test.qemu.stderr.log",
             "build/nmi-test.serial.log",
             "build/nmi-test.qemu.stderr.log",
+            "build/mce-test.serial.log",
+            "build/mce-test.qemu.stderr.log",
         ):
             self.assertIn(artifact, self.source)
 
@@ -65,7 +67,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertIn("if: always()", report_step)
         for step_id in (
             "bootstrap", "doctor", "audit", "boot-tests", "build-transaction",
-            "firmware", "memory", "native-build", "qemu-boot", "qemu-nmi-test",
+            "firmware", "memory", "native-build", "qemu-boot", "qemu-nmi-test", "qemu-mce-test",
         ):
             with self.subTest(step_id=step_id):
                 self.assertIn(f"steps.{step_id}.outcome", report_step)
@@ -115,6 +117,13 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertIn("python3 tools/qemu_fault_delivery_test.py --timeout 90", nmi_step)
         self.assertIn("continue-on-error: true", nmi_step)
 
+    def test_qemu_mce_delivery_test_runs_only_after_normal_qemu_boot(self) -> None:
+        mce_step = self.source.split("      - name: Inject machine check after readiness and verify fatal vector-18 delivery", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("id: qemu-mce-test", mce_step)
+        self.assertIn("steps.qemu-boot.outcome == 'success'", mce_step)
+        self.assertIn("python3 tools/qemu_mce_delivery_test.py --timeout 90", mce_step)
+        self.assertIn("continue-on-error: true", mce_step)
+
     def test_final_gate_aggregates_outcomes_after_diagnostics_are_uploaded(self) -> None:
         upload_pos = self.source.index("      - name: Upload build and boot diagnostics")
         enforce_pos = self.source.index("      - name: Enforce required native validation outcomes")
@@ -124,7 +133,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertIn("run: python3 tools/check_ci_outcomes.py", gate)
         for step_id in (
             "bootstrap", "doctor", "audit", "boot-tests", "build-transaction",
-            "firmware", "memory", "native-build", "qemu-boot",
+            "firmware", "memory", "native-build", "qemu-boot", "qemu-nmi-test", "qemu-mce-test",
         ):
             with self.subTest(step_id=step_id):
                 self.assertIn(f"steps.{step_id}.outcome", gate)
