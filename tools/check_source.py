@@ -1463,7 +1463,7 @@ print("Direct-map installer: preflights exact 4-KiB/2-MiB leaf mix and table bud
 # Read-only PAT/MTRR capture and effective-WB proof gate the prospective
 # direct-map plan. The cache snapshot is never used to write cache state.
 for token in (
-    "GLOBAL cache_policy_capture", "GLOBAL cache_policy_range_is_wb",
+    "GLOBAL cache_policy_capture", "GLOBAL cache_policy_verify_live_snapshot", "GLOBAL cache_policy_range_is_wb",
     "rdmsr", "0x277", "0xFE", "0x2FF", "CACHE_POLICY_INFO.cr0_snapshot",
     "CACHE_TYPE_UC_MINUS", "CACHE_POLICY_FLAG_PAT0_WB",
     ".capture_variable_loop", ".type_variable_loop", ".wb_segment_loop",
