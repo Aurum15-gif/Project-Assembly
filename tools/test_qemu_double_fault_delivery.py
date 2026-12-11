@@ -2,6 +2,9 @@
 """Host-side contract tests for the QEMU double-fault delivery harness."""
 from __future__ import annotations
 
+import json
+import socket
+import threading
 import unittest
 from pathlib import Path
 
@@ -11,6 +14,7 @@ from qemu_double_fault_delivery_test import (
     DOUBLE_FAULT_DELIVERY_MARKER,
     GDB_REG_RIP,
     GDB_REG_RSP,
+    QmpRemote,
     build_double_fault_qemu_command,
     encode_rsp_packet,
     find_unique_image_offset,
@@ -61,6 +65,36 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
         passed, detail = validate_double_fault_serial_output(output)
         self.assertTrue(passed, detail)
 
+    def test_qmp_capabilities_and_stop_commands_are_acknowledged(self) -> None:
+        client, server = socket.socketpair()
+        self.addCleanup(client.close)
+        self.addCleanup(server.close)
+        server.settimeout(2.0)
+        server.sendall(b'{"QMP":{"version":{},"capabilities":[]}}\\r\\n')
+
+        observed: list[dict[str, object]] = []
+
+        def respond() -> None:
+            for response in ({"return": {}, "id": "caps"}, {"event": "STOP"}, {"return": {}, "id": "stop"}):
+                request = bytearray()
+                while not request.endswith(b"\\n"):
+                    part = server.recv(1)
+                    if not part:
+                        raise RuntimeError("QMP client closed before sending commands")
+                    request.extend(part)
+                if response.get("id"):
+                    observed.append(json.loads(request.decode("utf-8")))
+                server.sendall(json.dumps(response).encode("utf-8") + b"\\r\\n")
+
+        worker = threading.Thread(target=respond, daemon=True)
+        worker.start()
+        qmp = QmpRemote(client, timeout=2.0)
+        qmp.execute("qmp_capabilities", "caps")
+        qmp.execute("stop", "stop")
+        worker.join(timeout=2.0)
+        self.assertFalse(worker.is_alive())
+        self.assertEqual([item["execute"] for item in observed], ["qmp_capabilities", "stop"])
+
     def test_rsp_packet_checksum_and_framing(self) -> None:
         packet = encode_rsp_packet("qSupported")
         self.assertEqual(packet, b"$qSupported#37")
@@ -106,6 +140,7 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
             Path("VARS.fd"),
             Path("double-fault.serial.log"),
             Path("/tmp/pa-double-fault-gdb.sock"),
+            Path("/tmp/pa-double-fault-qmp.sock"),
         )
         chardev = command[command.index("-chardev") + 1]
         self.assertEqual(
@@ -113,6 +148,7 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
             "socket,path=/tmp/pa-double-fault-gdb.sock,server=on,wait=off,id=gdb0",
         )
         self.assertEqual(command[command.index("-gdb") + 1], "chardev:gdb0")
+        self.assertEqual(command[command.index("-qmp") + 1], "unix:/tmp/pa-double-fault-qmp.sock,server=on,wait=off")
         self.assertEqual(command[command.index("-monitor") + 1], "none")
         self.assertIn("file:double-fault.serial.log", command)
 
