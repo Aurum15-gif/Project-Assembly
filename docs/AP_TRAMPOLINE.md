@@ -351,3 +351,8 @@ NASM is unavailable in the current build environment, and QEMU plus
 image inspection, UEFI low-page allocation/read behavior, QEMU/OVMF boot, AP
 startup, IPI delivery, and hardware validation are not claimed. No USB device or target SSD is accessed or
 modified.
+
+
+### Milestone 81 pagewise adapter refinement
+
+The concrete adapter must call `paging_plan_map_4k` and `paging_commit_map_full` for each 4-KiB page, in virtual-address order, because the commit backend consumes one immutable `PAGING_EDIT_PLAN` per leaf. It must persist which leaves were newly committed versus independently verified exact-existing mappings. Rollback may remove only leaves newly committed by the same transaction; exact-existing leaves are never transaction-owned. A commit whose post-store proof is uncertain stops the extent immediately and requires a fresh target-root walk before continuing. Once all leaves of an extent are verified, `paging_space_register_verified` records that complete contiguous range in one ledger operation. This is a reference-contract refinement only; the NASM adapter is not yet implemented.

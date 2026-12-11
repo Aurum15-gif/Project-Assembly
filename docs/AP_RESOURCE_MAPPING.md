@@ -61,7 +61,7 @@ resource teardown API, stack guard pages, or startup wiring.
 
 ## Validation boundary
 
-`tools/test_ap_trampoline_resource_map.py` is a 35-test Python reference-state-machine
+`tools/test_ap_trampoline_resource_map.py` is a 41-test Python reference-state-machine
 suite. It verifies ordering, rollback ownership, uncertain post-commit mapping
 recovery, committed-but-unledgered ledger outcomes, ledger-only recovery, and
 the verified writable-WB initialization gate. It does not execute NASM or prove

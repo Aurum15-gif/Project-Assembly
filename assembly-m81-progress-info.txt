@@ -1,44 +1,24 @@
 Project Assembly — Milestone 81 progress checkpoint
 
-Git branch: work/milestone-81-ap-resource-mapping
-Git commit: 2ac2da3
-Base checkpoint: milestone-80-ap-resource-allocation (a27a4fc)
+Branch: work/milestone-81-ap-resource-mapping
+Current checkpoint: pagewise AP extent transaction model (latest commit on this branch)
 
-Implemented in this checkpoint:
-- Defined the AP stack/CPU-local mapping publication and recovery contract.
-- Extended the Python reference state machine to 35 tests.
-- Added distinct recovery for uncertain post-commit mapping outcomes and
-  committed-but-unledgered outcomes.
-- Added ledger-only recovery for COMMITTED_UNLEDGERED and LEDGER_PARTIAL;
-  recovery does not remap, unmap, or duplicate completed ledger registration.
-- Added a two-alias verified writable-WB initialization gate to the reference
-  model; initialization is rejected before both extents are ledgered.
-- Corrected the ledger contract documentation: paging_space_register_verified
-  validates a contiguous range and inserts one ledger record after every
-  4-KiB translation in that range has been verified. Stack and CPU-local
-  extents are two separate ledger transactions, so partial publication can
-  occur only between those extent registrations, not per page within one call.
-- Documented rollback ownership, partial-ledger retention, and the absence of
-  stack guard pages and startup wiring.
+Milestone 81 status:
+- AP resource mapping transaction remains a Python reference contract; no NASM adapter/runtime API has been implemented.
+- The paging commit backend consumes one PAGING_EDIT_PLAN per 4-KiB leaf. The eventual adapter must plan and commit each page in order.
+- The address-space ledger registers one contiguous extent per call after independently verifying every page. Stack and CPU-local extents are separate ledger operations.
+- The reference model now tracks newly committed versus exact-existing pages, rolls back only transaction-owned pages, stops on post-commit uncertainty, and preserves rollback failures.
+- Writable WB initialization aliases remain a reference-model gate only.
 
-Validation:
-- python3 tools/test_ap_trampoline_resource_map.py: 35 PASS.
-- make check-memory: PASS; all constituent memory/paging test groups completed.
-- make check-audit: PASS; 39 NASM source/object pairs, one standalone flat
-  image, three linker invocations, 114 exported symbols, 91 call-entry stack
-  checks, Python compilation, and shell syntax checks.
-- tools/test_check_groups.py: 3 PASS.
-- git diff --check: PASS.
-- git fsck --full --strict: PASS.
+Validation in this checkpoint:
+- tools/test_ap_trampoline_resource_map.py: 41 PASS
+- make check-memory: PASS
+- make check-audit: PASS
+- git diff --check: PASS
 
-Scope limits:
-- This remains a contract/reference-test checkpoint. No NASM AP mapping module,
-  mapping callback adapter, or runtime recovery API has been implemented.
-- Verified active-root writable WB alias resolution and actual initialization
-  are not implemented; only their required contract is modeled.
-- Stack guard pages remain unimplemented.
-- NASM, QEMU, OVMF_CODE, and OVMF_VARS are unavailable. No native assembly,
-  native kernel link, VM firmware boot, or physical hardware validation was
-  performed.
-- AP startup, INIT/SIPI delivery, CR3 activation, TLB invalidation, and
-  multicore execution remain disabled.
+Limitations:
+- NASM, QEMU, and OVMF are unavailable; no native assembly, link, emulator boot, or firmware validation is claimed.
+- The NASM AP mapping adapter and runtime recovery API are not implemented.
+- Active-root writable WB alias resolution and actual resource zero-initialization are not implemented.
+- Stack guard pages and resource teardown remain unimplemented.
+- AP startup, INIT/SIPI delivery, CR3 activation, TLB invalidation, and multicore execution remain disabled.

@@ -159,6 +159,50 @@ def initialize(record: Record, resolve_writable_wb, zero_extent):
     return "initialized"
 
 
+@dataclass
+class ExtentProgress:
+    mapped_pages: int = 0
+    transaction_pages: list[int] | None = None
+    existing_pages: list[int] | None = None
+    uncertain_page: int | None = None
+    error: str = ""
+
+    def __post_init__(self):
+        if self.transaction_pages is None:
+            self.transaction_pages = []
+        if self.existing_pages is None:
+            self.existing_pages = []
+
+
+def map_extent_pages(page_count, commit_page, unmap_page, progress):
+    """Commit an extent pagewise; preserve exact-existing and uncertain pages."""
+    if progress.mapped_pages or progress.transaction_pages or progress.existing_pages:
+        return "bad-state"
+    for index in range(page_count):
+        result = commit_page(index)
+        if result is MapResult.COMMITTED:
+            progress.transaction_pages.append(index)
+            progress.mapped_pages += 1
+            continue
+        if result is MapResult.EXACT_UNCHANGED:
+            progress.existing_pages.append(index)
+            progress.mapped_pages += 1
+            continue
+        if result is MapResult.COMMITTED_UNLEDGERED:
+            progress.uncertain_page = index
+            progress.error = "postcommit-verification"
+            return "mapping-recovery-required"
+        progress.error = "page-commit"
+        for owned_index in reversed(progress.transaction_pages):
+            if not unmap_page(owned_index):
+                progress.error = "rollback-page"
+                return "rollback-required"
+            progress.mapped_pages -= 1
+        progress.transaction_pages.clear()
+        return "map-failed"
+    return "mapped"
+
+
 class MappingTransactionTests(unittest.TestCase):
     def run_case(self, stack=MapResult.COMMITTED, local=MapResult.COMMITTED,
                  unmap=True, ledgers=(True, True)):
@@ -171,6 +215,62 @@ class MappingTransactionTests(unittest.TestCase):
             lambda: (calls.append("ledger-stack"), ledgers[0])[1],
             lambda: (calls.append("ledger-local"), ledgers[1])[1])
         return record, result, calls
+
+    def test_pagewise_extent_tracks_new_and_exact_existing_pages(self):
+        progress = ExtentProgress()
+        results = [MapResult.COMMITTED, MapResult.EXACT_UNCHANGED, MapResult.COMMITTED]
+        out = map_extent_pages(3, lambda i: results[i], lambda _: True, progress)
+        self.assertEqual(out, "mapped")
+        self.assertEqual(progress.mapped_pages, 3)
+        self.assertEqual(progress.transaction_pages, [0, 2])
+        self.assertEqual(progress.existing_pages, [1])
+
+    def test_pagewise_extent_failure_rolls_back_only_new_pages(self):
+        progress = ExtentProgress()
+        results = [MapResult.COMMITTED, MapResult.EXACT_UNCHANGED, MapResult.FAILED]
+        removed = []
+        out = map_extent_pages(3, lambda i: results[i],
+                               lambda i: removed.append(i) or True, progress)
+        self.assertEqual(out, "map-failed")
+        self.assertEqual(removed, [0])
+        self.assertEqual(progress.mapped_pages, 1)
+        self.assertEqual(progress.existing_pages, [1])
+
+    def test_pagewise_extent_rollback_failure_is_preserved(self):
+        progress = ExtentProgress()
+        results = [MapResult.COMMITTED, MapResult.FAILED]
+        out = map_extent_pages(2, lambda i: results[i],
+                               lambda _: False, progress)
+        self.assertEqual(out, "rollback-required")
+        self.assertEqual(progress.transaction_pages, [0])
+        self.assertEqual(progress.mapped_pages, 1)
+
+    def test_pagewise_postcommit_uncertainty_stops_without_rollback(self):
+        progress = ExtentProgress()
+        results = [MapResult.COMMITTED, MapResult.COMMITTED_UNLEDGERED, MapResult.COMMITTED]
+        removed = []
+        out = map_extent_pages(3, lambda i: results[i],
+                               lambda i: removed.append(i) or True, progress)
+        self.assertEqual(out, "mapping-recovery-required")
+        self.assertEqual(progress.uncertain_page, 1)
+        self.assertEqual(progress.transaction_pages, [0])
+        self.assertEqual(removed, [])
+
+    def test_pagewise_extent_rejects_replay(self):
+        progress = ExtentProgress()
+        map_extent_pages(1, lambda _: MapResult.COMMITTED, lambda _: True, progress)
+        self.assertEqual(map_extent_pages(1, lambda _: MapResult.COMMITTED,
+                                          lambda _: True, progress), "bad-state")
+
+    def test_pagewise_exact_existing_is_never_unmapped(self):
+        progress = ExtentProgress()
+        removed = []
+        out = map_extent_pages(2, lambda _: MapResult.EXACT_UNCHANGED,
+                               lambda i: removed.append(i) or True, progress)
+        self.assertEqual(out, "mapped")
+        self.assertEqual(progress.transaction_pages, [])
+        self.assertEqual(progress.existing_pages, [0, 1])
+        self.assertEqual(removed, [])
 
     def test_happy_path(self):
         r, out, calls = self.run_case()
