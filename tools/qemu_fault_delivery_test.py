@@ -13,7 +13,7 @@ import sys
 import tempfile
 import time
 
-from ovmf_firmware import resolve_ovmf_pair
+from ovmf_firmware import are_distinct_files, resolve_ovmf_pair
 from qemu_boot_test import (
     BOOT_PROGRESS_MARKERS,
     FATAL_MARKERS,
@@ -123,6 +123,8 @@ def run_nmi_delivery_test(
         return False, "OVMF_CODE or OVMF_VARS is not a readable file"
     if code == variables or code.stat().st_size == 0 or variables.stat().st_size == 0:
         return False, "OVMF_CODE and OVMF_VARS must be distinct, non-empty files"
+    if not are_distinct_files(code, variables):
+        return False, "OVMF_CODE and OVMF_VARS must be distinct files (hard-link alias rejected)"
 
     loader = esp / "EFI" / "BOOT" / "BOOTX64.EFI"
     kernel = esp / "EFI" / "PROJECT" / "KERNEL.BIN"
