@@ -46,9 +46,10 @@ The report records the candidate physical root, mapping-space generation,
 allocator generation, activation-generation counter, PCID (zero), and the
 required future CR3 policy. A future activation backend must perform a
 PCID-0-flushing CR3 load; when PCIDE is enabled, it must not use the CR3
-no-flush bit. The report means only that the software prerequisites passed; it
-is not proof that a hardware activation is safe before native assembly,
-linking, emulator, and target-hardware testing.
+no-flush bit. The report means only that the software preconditions passed;
+it is not proof that a hardware activation is safe. The activation-readiness
+routine currently seals metadata only; a concrete CR3 backend, runtime
+transition test, and target-hardware qualification remain outstanding.
 
 ## Failure behavior
 
@@ -59,10 +60,15 @@ ready; it must not be activated and should be discarded with its metadata.
 
 ## Current validation boundary
 
-The source-level and Python reference checks cover ABI layout, call ordering,
-precondition checks, and the absence of CR3/TLB-changing instructions in this
-readiness gate. They do not execute the NASM routine. Native assembly/link,
-QEMU/OVMF boot, and physical-hardware validation remain required.
+Source/ABI regression checks cover the 144-byte transition-state ABI,
+activation-call ordering, stack-frame alignment, fail-closed error propagation,
+and the absence of CR3/TLB/descriptor mutations. The M157 native CI baseline has
+already assembled and linked the surrounding kernel and booted the ordinary
+image under OVMF/QEMU. M159's exact activation-readiness call path is assembled
+and linked by this branch's CI, but ordinary startup does not call
+`address_space_build_prepare_activation`; no QEMU test has executed the
+candidate-root readiness gate itself. No CR3 transition or physical-hardware
+activation has been performed.
 
 ## Runtime integration boundary
 
