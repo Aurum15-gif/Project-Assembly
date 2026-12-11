@@ -1,6 +1,46 @@
 # Implementation Status
 
-## Current milestone — inactive address-space activation readiness (Milestone 38)
+## Current milestone — automated UEFI/QEMU boot-test harness (Milestone 41)
+
+**Harness implementation:** complete
+**Host-side harness tests:** passing (`make check`), using a fake QEMU process
+**Native NASM assembly/link:** blocked because NASM is unavailable
+**Actual QEMU/OVMF boot:** blocked because QEMU and OVMF are unavailable
+**Target hardware:** not tested
+
+### Implemented in source
+
+1. Added a kernel-ready COM1 marker emitted only after startup reaches the idle
+   loop, plus explicit startup-halt and fatal-exception markers.
+2. Added `tools/qemu_boot_test.py`, which boots the generated `build/esp`
+   directory headlessly under QEMU/OVMF, copies the OVMF variable template to
+   a disposable build-directory file, captures COM1 and QEMU stderr separately,
+   enforces a timeout, and terminates QEMU after a readiness/failure result.
+3. The harness distinguishes READY, fatal/startup halt, early QEMU exit, missing
+   build artifacts, missing firmware/tool, launch error, and timeout outcomes.
+4. Added `make boot-test`, which builds first and then runs the bounded boot test.
+   The existing interactive `make test` target remains available.
+5. Added thirteen host-side regression cases using a fake QEMU process, covering
+   success, fatal marker, timeout, early exit, marker classification, and
+   headless ESP-only command construction. These tests do not emulate x86 or
+   substitute for a real QEMU/OVMF boot. The harness also rejects non-finite or
+   non-positive timeouts, empty firmware files, and invalid explicit firmware
+   paths. Automatic firmware discovery selects CODE/VARS together from the
+   same installation directory; the two files are not assumed to have equal
+   sizes.
+
+### Runtime boundary
+
+The harness has not been run against a real QEMU/OVMF environment because both
+are absent, and native assembly is still blocked by missing NASM. A READY marker
+will establish that the current kernel reaches its idle loop in the VM; it does
+not establish graphics correctness, stable hardware operation, safe CR3
+activation, installability, or target-PC compatibility. No physical disk or USB
+is opened by this harness.
+
+---
+
+## Previous milestone — inactive address-space activation readiness (Milestone 38)
 
 **Source integrated into build:** yes (`address_space_build.asm` was already in the kernel link)
 **Python reference/source checks:** passing (`make check`)

@@ -1,0 +1,263 @@
+#!/usr/bin/env python3
+"""Run a bounded headless QEMU/OVMF boot and classify kernel COM1 output."""
+from __future__ import annotations
+
+import argparse
+import math
+import os
+import shutil
+import subprocess
+import sys
+import time
+from dataclasses import dataclass
+from pathlib import Path
+from typing import Mapping
+
+ROOT = Path(__file__).resolve().parents[1]
+READY_MARKER = "Project Assembly: kernel reached idle loop"
+FATAL_MARKERS = (
+    "Project Assembly: fatal CPU exception; system halted",
+    "Project Assembly: kernel halted during startup",
+)
+OVMF_CODE_CANDIDATES = (
+    Path("/usr/share/OVMF/OVMF_CODE.fd"),
+    Path("/usr/share/OVMF/OVMF_CODE_4M.fd"),
+    Path("/usr/share/edk2/ovmf/OVMF_CODE.fd"),
+    Path("/usr/share/edk2/x64/OVMF_CODE.4m.fd"),
+    Path("/usr/share/qemu/OVMF_CODE.fd"),
+)
+OVMF_VARS_CANDIDATES = (
+    Path("/usr/share/OVMF/OVMF_VARS.fd"),
+    Path("/usr/share/OVMF/OVMF_VARS_4M.fd"),
+    Path("/usr/share/edk2/ovmf/OVMF_VARS.fd"),
+    Path("/usr/share/edk2/x64/OVMF_VARS.4m.fd"),
+    Path("/usr/share/qemu/OVMF_VARS.fd"),
+)
+OVMF_FIRMWARE_PAIRS = (
+    (Path("/usr/share/OVMF/OVMF_CODE.fd"), Path("/usr/share/OVMF/OVMF_VARS.fd")),
+    (Path("/usr/share/OVMF/OVMF_CODE_4M.fd"), Path("/usr/share/OVMF/OVMF_VARS_4M.fd")),
+    (Path("/usr/share/edk2/ovmf/OVMF_CODE.fd"), Path("/usr/share/edk2/ovmf/OVMF_VARS.fd")),
+    (Path("/usr/share/edk2/x64/OVMF_CODE.4m.fd"), Path("/usr/share/edk2/x64/OVMF_VARS.4m.fd")),
+    (Path("/usr/share/qemu/OVMF_CODE.fd"), Path("/usr/share/qemu/OVMF_VARS.fd")),
+)
+
+
+@dataclass(frozen=True)
+class BootTestResult:
+    success: bool
+    status: str
+    detail: str
+    serial_log: Path
+    stderr_log: Path
+
+
+def classify_serial_output(output: str) -> str:
+    """Return READY, FATAL, or WAIT based only on explicit kernel markers."""
+    if any(marker in output for marker in FATAL_MARKERS):
+        return "FATAL"
+    if READY_MARKER in output:
+        return "READY"
+    return "WAIT"
+
+
+def discover_firmware(variable: str, env: Mapping[str, str] | None = None) -> Path | None:
+    source = os.environ if env is None else env
+    configured = source.get(variable, "").strip()
+    if configured:
+        candidate = Path(configured).expanduser()
+        return candidate if candidate.is_file() and os.access(candidate, os.R_OK) else None
+    candidates = OVMF_CODE_CANDIDATES if variable == "OVMF_CODE" else OVMF_VARS_CANDIDATES
+    for candidate in candidates:
+        if candidate.is_file() and os.access(candidate, os.R_OK):
+            return candidate
+    return None
+
+
+def discover_firmware_pair(
+    code_override: Path | None = None,
+    vars_override: Path | None = None,
+    env: Mapping[str, str] | None = None,
+) -> tuple[Path | None, Path | None]:
+    """Resolve an explicit pair or discover CODE/VARS together in one directory."""
+    source = os.environ if env is None else env
+    code_setting = str(code_override) if code_override is not None else source.get("OVMF_CODE", "").strip()
+    vars_setting = str(vars_override) if vars_override is not None else source.get("OVMF_VARS", "").strip()
+    if code_setting or vars_setting:
+        code = Path(code_setting).expanduser() if code_setting else None
+        variables = Path(vars_setting).expanduser() if vars_setting else None
+        if code is not None and (not code.is_file() or not os.access(code, os.R_OK)):
+            code = None
+        if variables is not None and (not variables.is_file() or not os.access(variables, os.R_OK)):
+            variables = None
+        return code, variables
+    for code, variables in OVMF_FIRMWARE_PAIRS:
+        if (code.is_file() and os.access(code, os.R_OK)
+                and variables.is_file() and os.access(variables, os.R_OK)):
+            return code, variables
+    return None, None
+
+
+def build_qemu_command(
+    qemu: str,
+    esp: Path,
+    ovmf_code: Path,
+    ovmf_vars_copy: Path,
+    serial_log: Path,
+) -> list[str]:
+    """Build a headless QEMU command using only the generated ESP directory."""
+    return [
+        qemu,
+        "-name", "project-assembly-boot-test",
+        "-machine", "q35,accel=tcg",
+        "-cpu", "max",
+        "-m", "2048",
+        "-smp", "2",
+        "-drive", f"if=pflash,format=raw,readonly=on,file={ovmf_code}",
+        "-drive", f"if=pflash,format=raw,file={ovmf_vars_copy}",
+        "-drive", f"format=raw,file=fat:rw:{esp}",
+        "-display", "none",
+        "-monitor", "none",
+        "-serial", f"file:{serial_log}",
+        "-no-reboot",
+        "-no-shutdown",
+    ]
+
+
+def _stop_process(process: subprocess.Popen[bytes]) -> None:
+    if process.poll() is not None:
+        return
+    process.terminate()
+    try:
+        process.wait(timeout=3.0)
+    except subprocess.TimeoutExpired:
+        process.kill()
+        process.wait(timeout=3.0)
+
+
+def _read_log(path: Path) -> str:
+    try:
+        return path.read_text(encoding="utf-8", errors="replace")
+    except FileNotFoundError:
+        return ""
+
+
+def run_boot_test(
+    *,
+    qemu: str,
+    ovmf_code: Path,
+    ovmf_vars: Path,
+    esp: Path,
+    serial_log: Path,
+    stderr_log: Path,
+    timeout_seconds: float = 60.0,
+    process_env: Mapping[str, str] | None = None,
+) -> BootTestResult:
+    """Run QEMU until the kernel reaches idle, halts, exits, or times out."""
+    serial_log = serial_log.resolve()
+    stderr_log = stderr_log.resolve()
+    esp = esp.resolve()
+    ovmf_code = ovmf_code.resolve()
+    ovmf_vars = ovmf_vars.resolve()
+
+    if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
+        return BootTestResult(False, "INVALID", "timeout must be greater than zero", serial_log, stderr_log)
+    qemu_path = shutil.which(qemu) if os.sep not in qemu else qemu
+    if not qemu_path or not Path(qemu_path).is_file() or not os.access(qemu_path, os.X_OK):
+        return BootTestResult(False, "MISSING_TOOL", f"QEMU executable is unavailable: {qemu}", serial_log, stderr_log)
+    if not ovmf_code.is_file() or not os.access(ovmf_code, os.R_OK):
+        return BootTestResult(False, "MISSING_FIRMWARE", f"OVMF_CODE is not readable: {ovmf_code}", serial_log, stderr_log)
+    if not ovmf_vars.is_file() or not os.access(ovmf_vars, os.R_OK):
+        return BootTestResult(False, "MISSING_FIRMWARE", f"OVMF_VARS is not readable: {ovmf_vars}", serial_log, stderr_log)
+    if ovmf_code == ovmf_vars:
+        return BootTestResult(False, "INVALID", "OVMF_CODE and OVMF_VARS must be different files", serial_log, stderr_log)
+    if ovmf_code.stat().st_size == 0 or ovmf_vars.stat().st_size == 0:
+        return BootTestResult(False, "MISSING_FIRMWARE", "OVMF_CODE and OVMF_VARS must both be non-empty files", serial_log, stderr_log)
+    loader = esp / "EFI" / "BOOT" / "BOOTX64.EFI"
+    kernel = esp / "EFI" / "PROJECT" / "KERNEL.BIN"
+    if not loader.is_file() or not kernel.is_file():
+        return BootTestResult(False, "MISSING_BUILD", "ESP is missing BOOTX64.EFI or KERNEL.BIN; run make build first", serial_log, stderr_log)
+
+    serial_log.parent.mkdir(parents=True, exist_ok=True)
+    stderr_log.parent.mkdir(parents=True, exist_ok=True)
+    vars_copy = stderr_log.parent / "OVMF_VARS.boot-test.fd"
+    try:
+        shutil.copyfile(ovmf_vars, vars_copy)
+        serial_log.write_text("", encoding="utf-8")
+        command = build_qemu_command(qemu_path, esp, ovmf_code, vars_copy, serial_log)
+        with stderr_log.open("wb") as stderr_stream:
+            process = subprocess.Popen(
+                command,
+                stdin=subprocess.DEVNULL,
+                stdout=subprocess.DEVNULL,
+                stderr=stderr_stream,
+                env=None if process_env is None else dict(process_env),
+            )
+            deadline = time.monotonic() + timeout_seconds
+            try:
+                while True:
+                    classification = classify_serial_output(_read_log(serial_log))
+                    if classification == "FATAL":
+                        _stop_process(process)
+                        return BootTestResult(False, "FATAL", "kernel emitted a fatal/halt marker", serial_log, stderr_log)
+                    if classification == "READY":
+                        _stop_process(process)
+                        # Recheck after shutdown in case an exception was logged at the boundary.
+                        final_classification = classify_serial_output(_read_log(serial_log))
+                        if final_classification == "FATAL":
+                            return BootTestResult(False, "FATAL", "kernel emitted a fatal/halt marker", serial_log, stderr_log)
+                        return BootTestResult(True, "READY", "kernel reached its idle loop", serial_log, stderr_log)
+                    return_code = process.poll()
+                    if return_code is not None:
+                        return BootTestResult(False, "EARLY_EXIT", f"QEMU exited before kernel readiness (code {return_code})", serial_log, stderr_log)
+                    if time.monotonic() >= deadline:
+                        _stop_process(process)
+                        return BootTestResult(False, "TIMEOUT", f"no kernel-ready marker within {timeout_seconds:g} seconds", serial_log, stderr_log)
+                    time.sleep(0.05)
+            finally:
+                _stop_process(process)
+    except OSError as exc:
+        return BootTestResult(False, "LAUNCH_ERROR", str(exc), serial_log, stderr_log)
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description=__doc__)
+    parser.add_argument("--qemu", default="qemu-system-x86_64")
+    parser.add_argument("--timeout", type=float, default=60.0, help="seconds to wait for the kernel-ready marker")
+    parser.add_argument("--esp", type=Path, default=ROOT / "build" / "esp")
+    parser.add_argument("--ovmf-code", type=Path, default=None)
+    parser.add_argument("--ovmf-vars", type=Path, default=None)
+    parser.add_argument("--serial-log", type=Path, default=ROOT / "build" / "boot-test.serial.log")
+    parser.add_argument("--stderr-log", type=Path, default=ROOT / "build" / "boot-test.qemu.stderr.log")
+    args = parser.parse_args()
+
+    qemu_path = shutil.which(args.qemu) if os.sep not in args.qemu else args.qemu
+    code, vars_template = discover_firmware_pair(args.ovmf_code, args.ovmf_vars)
+    missing: list[str] = []
+    if not qemu_path or not Path(qemu_path).is_file() or not os.access(qemu_path, os.X_OK):
+        missing.append(f"QEMU executable unavailable: {args.qemu}")
+    if code is None or not code.is_file() or not os.access(code, os.R_OK):
+        missing.append("OVMF_CODE unavailable; set --ovmf-code or OVMF_CODE")
+    if vars_template is None or not vars_template.is_file() or not os.access(vars_template, os.R_OK):
+        missing.append("OVMF_VARS unavailable; set --ovmf-vars or OVMF_VARS")
+    if missing:
+        for item in missing:
+            print(f"[BLOCKED] {item}")
+        return 2
+
+    result = run_boot_test(
+        qemu=args.qemu,
+        ovmf_code=code,
+        ovmf_vars=vars_template,
+        esp=args.esp,
+        serial_log=args.serial_log,
+        stderr_log=args.stderr_log,
+        timeout_seconds=args.timeout,
+    )
+    print(f"Boot test: {result.status} — {result.detail}")
+    print(f"Serial log: {result.serial_log}")
+    print(f"QEMU stderr: {result.stderr_log}")
+    return 0 if result.success else 1
+
+
+if __name__ == "__main__":
+    sys.exit(main())

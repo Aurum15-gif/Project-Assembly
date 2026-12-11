@@ -194,6 +194,23 @@ if "call arch_serial_init" not in KERNEL or "call arch_serial_write" not in KERN
     raise AssertionError("Kernel startup does not initialize and use optional serial diagnostics")
 if "extern arch_serial_write" not in ARCH or "call arch_serial_write" not in ARCH:
     raise AssertionError("Fatal exception path does not emit optional serial diagnostics")
+if "Project Assembly: fatal CPU exception; system halted" not in ARCH:
+    raise AssertionError("Fatal exception path is missing the QEMU harness failure marker")
+# The headless boot test uses explicit COM1 markers. Readiness is emitted only
+# after the kernel reaches its idle loop; startup/fatal halt paths are failures.
+for token in (
+    "serial_kernel_idle:", "serial_kernel_halt:",
+    "Project Assembly: kernel reached idle loop",
+    "Project Assembly: kernel halted during startup",
+):
+    if token not in KERNEL:
+        raise AssertionError(f"Kernel QEMU boot-test marker is missing: {token}")
+if KERNEL.index("lea rdi, [rel serial_kernel_idle]") < KERNEL.index("kernel_idle:"):
+    raise AssertionError("Kernel-ready marker is not located inside the idle loop")
+if KERNEL.index("lea rdi, [rel serial_kernel_halt]") < KERNEL.index("kernel_halt:"):
+    raise AssertionError("Kernel-halt marker is not located in the startup halt path")
+if "tools/qemu_boot_test.py" not in MAKEFILE or "tools/test_qemu_boot.py" not in MAKEFILE:
+    raise AssertionError("Automated QEMU boot harness and its host tests are not integrated")
 
 # CPU discovery is integrated into startup but must remain read-only. Every
 # optional CPUID leaf is guarded by its reported maximum leaf.

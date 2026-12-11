@@ -1,0 +1,172 @@
+#!/usr/bin/env python3
+"""Host-side tests for the QEMU boot-test harness; no QEMU/firmware needed."""
+from __future__ import annotations
+
+import os
+import tempfile
+import textwrap
+import unittest
+from unittest import mock
+from pathlib import Path
+
+from qemu_boot_test import (
+    FATAL_MARKERS,
+    READY_MARKER,
+    build_qemu_command,
+    classify_serial_output,
+    discover_firmware,
+    discover_firmware_pair,
+    run_boot_test,
+)
+
+
+class QemuBootHarnessTests(unittest.TestCase):
+    def test_ready_marker_classification(self):
+        self.assertEqual(classify_serial_output("boot\n" + READY_MARKER), "READY")
+
+    def test_fatal_markers_take_precedence(self):
+        for marker in FATAL_MARKERS:
+            self.assertEqual(classify_serial_output(READY_MARKER + "\n" + marker), "FATAL")
+
+    def test_unknown_output_waits(self):
+        self.assertEqual(classify_serial_output("Project Assembly: kernel entry reached"), "WAIT")
+
+    def test_command_is_headless_and_uses_generated_esp(self):
+        command = build_qemu_command("qemu", Path("build/esp"), Path("CODE.fd"), Path("VARS.fd"), Path("serial.log"))
+        self.assertIn("-display", command)
+        self.assertEqual(command[command.index("-display") + 1], "none")
+        self.assertEqual(command[command.index("-monitor") + 1], "none")
+        self.assertIn("file:serial.log", command)
+        self.assertIn("format=raw,file=fat:rw:build/esp", command)
+        self.assertFalse(any("/dev/" in token for token in command))
+
+    def _fixture(self, root: Path) -> tuple[Path, Path, Path, Path]:
+        qemu = root / "fake-qemu"
+        qemu.write_text(textwrap.dedent("""\
+            #!/bin/sh
+            SERIAL=
+            while [ "$#" -gt 0 ]; do
+                if [ "$1" = "-serial" ]; then
+                    shift
+                    SERIAL="${1#file:}"
+                    break
+                fi
+                shift
+            done
+            case "${ASSEMBLY_FAKE_QEMU_BEHAVIOR:-ready}" in
+                ready)
+                    printf '%s\\n' 'Project Assembly: kernel reached idle loop' > "$SERIAL"
+                    sleep 20
+                    ;;
+                fatal)
+                    printf '%s\\n' 'Project Assembly: fatal CPU exception; system halted' > "$SERIAL"
+                    sleep 20
+                    ;;
+                timeout) sleep 20 ;;
+                exit) exit 9 ;;
+            esac
+        """), encoding="utf-8")
+        qemu.chmod(0o755)
+        code = root / "OVMF_CODE.fd"
+        vars_template = root / "OVMF_VARS.fd"
+        code.write_bytes(b"code")
+        vars_template.write_bytes(b"vars")
+        esp = root / "esp"
+        (esp / "EFI" / "BOOT").mkdir(parents=True)
+        (esp / "EFI" / "PROJECT").mkdir(parents=True)
+        (esp / "EFI" / "BOOT" / "BOOTX64.EFI").write_bytes(b"efi")
+        (esp / "EFI" / "PROJECT" / "KERNEL.BIN").write_bytes(b"kernel")
+        return qemu, code, vars_template, esp
+
+    def _run_fake(self, behavior: str, timeout: float = 0.5):
+        temporary = tempfile.TemporaryDirectory()
+        self.addCleanup(temporary.cleanup)
+        root = Path(temporary.name)
+        qemu, code, vars_template, esp = self._fixture(root)
+        return run_boot_test(
+            qemu=str(qemu),
+            ovmf_code=code,
+            ovmf_vars=vars_template,
+            esp=esp,
+            serial_log=root / "logs" / "serial.log",
+            stderr_log=root / "logs" / "stderr.log",
+            timeout_seconds=timeout,
+            process_env={**os.environ, "ASSEMBLY_FAKE_QEMU_BEHAVIOR": behavior},
+        )
+
+    def test_fake_qemu_ready_is_success(self):
+        result = self._run_fake("ready")
+        self.assertTrue(result.success)
+        self.assertEqual(result.status, "READY")
+        self.assertEqual((result.serial_log.parent / "OVMF_VARS.boot-test.fd").read_bytes(), b"vars")
+
+    def test_fake_qemu_fatal_is_failure(self):
+        result = self._run_fake("fatal")
+        self.assertFalse(result.success)
+        self.assertEqual(result.status, "FATAL")
+
+    def test_fake_qemu_timeout_is_failure(self):
+        result = self._run_fake("timeout", timeout=0.25)
+        self.assertFalse(result.success)
+        self.assertEqual(result.status, "TIMEOUT")
+
+    def test_fake_qemu_early_exit_is_failure(self):
+        result = self._run_fake("exit")
+        self.assertFalse(result.success)
+        self.assertEqual(result.status, "EARLY_EXIT")
+
+    def test_missing_qemu_is_reported_before_launch(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            code = root / "CODE.fd"
+            variables = root / "VARS.fd"
+            code.write_bytes(b"same")
+            variables.write_bytes(b"same")
+            result = run_boot_test(
+                qemu=str(root / "does-not-exist"),
+                ovmf_code=code, ovmf_vars=variables,
+                esp=root / "missing-esp", serial_log=root / "serial.log",
+                stderr_log=root / "stderr.log", timeout_seconds=1,
+            )
+        self.assertEqual(result.status, "MISSING_TOOL")
+
+    def test_invalid_explicit_firmware_is_not_ignored(self):
+        self.assertIsNone(discover_firmware("OVMF_CODE", {"OVMF_CODE": "/missing/CODE.fd"}))
+
+    def test_non_finite_timeout_is_rejected(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            result = run_boot_test(
+                qemu="/bin/sh", ovmf_code=root / "CODE.fd", ovmf_vars=root / "VARS.fd",
+                esp=root / "esp", serial_log=root / "serial.log",
+                stderr_log=root / "stderr.log", timeout_seconds=float("nan"),
+            )
+        self.assertEqual(result.status, "INVALID")
+
+    def test_different_size_ovmf_files_are_allowed(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            code = root / "CODE.fd"
+            variables = root / "VARS.fd"
+            code.write_bytes(b"code-image")
+            variables.write_bytes(b"small-variable-store")
+            result = run_boot_test(
+                qemu="/bin/sh", ovmf_code=code, ovmf_vars=variables,
+                esp=root / "esp", serial_log=root / "serial.log",
+                stderr_log=root / "stderr.log", timeout_seconds=1,
+            )
+        self.assertEqual(result.status, "MISSING_BUILD")
+
+    def test_automatic_firmware_discovery_keeps_pair_together(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            code = root / "OVMF_CODE.fd"
+            variables = root / "OVMF_VARS.fd"
+            code.write_bytes(b"code")
+            variables.write_bytes(b"vars")
+            with mock.patch("qemu_boot_test.OVMF_FIRMWARE_PAIRS", ((code, variables),)):
+                self.assertEqual(discover_firmware_pair(env={}), (code, variables))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

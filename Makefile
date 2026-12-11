@@ -1,10 +1,11 @@
-.PHONY: check doctor preflight build test clean
+.PHONY: check doctor preflight build test boot-test clean
 
 check:
 	python3 tools/check_source.py
 	python3 tools/check_build_manifest.py
 	python3 tools/test_build_manifest.py
 	python3 tools/test_environment.py
+	python3 tools/test_qemu_boot.py
 	python3 tools/test_aml_pkglen.py
 	python3 tools/test_aml_walker.py
 	python3 tools/test_aml_namespace.py
@@ -27,7 +28,7 @@ check:
 	python3 tools/test_boot_map.py
 	python3 tools/test_address_space_build.py
 	python3 tools/test_address_space_activation.py
-	python3 -m py_compile tools/check_source.py tools/check_build_manifest.py tools/check_environment.py tools/test_build_manifest.py tools/test_environment.py tools/verify_artifacts.py tools/test_aml_pkglen.py tools/test_aml_walker.py tools/test_aml_namespace.py tools/test_aml_system.py tools/test_memory_map.py tools/test_memory_inventory.py tools/test_memory_planner.py tools/test_page_allocator.py tools/test_page_access.py tools/test_direct_map.py tools/test_direct_map_install.py tools/test_cache_policy.py tools/test_paging.py tools/test_paging_resolver.py tools/test_paging_edit.py tools/test_paging_commit.py tools/test_paging_full_commit.py tools/test_paging_space.py tools/test_paging_unmap.py tools/test_boot_map.py tools/test_address_space_build.py tools/test_address_space_activation.py
+	python3 -m py_compile tools/check_source.py tools/check_build_manifest.py tools/check_environment.py tools/test_build_manifest.py tools/test_environment.py tools/qemu_boot_test.py tools/test_qemu_boot.py tools/verify_artifacts.py tools/test_aml_pkglen.py tools/test_aml_walker.py tools/test_aml_namespace.py tools/test_aml_system.py tools/test_memory_map.py tools/test_memory_inventory.py tools/test_memory_planner.py tools/test_page_allocator.py tools/test_page_access.py tools/test_direct_map.py tools/test_direct_map_install.py tools/test_cache_policy.py tools/test_paging.py tools/test_paging_resolver.py tools/test_paging_edit.py tools/test_paging_commit.py tools/test_paging_full_commit.py tools/test_paging_space.py tools/test_paging_unmap.py tools/test_boot_map.py tools/test_address_space_build.py tools/test_address_space_activation.py
 	bash -n build.sh tools/run_qemu.sh
 
 doctor:
@@ -38,6 +39,9 @@ build: check
 
 test: build
 	./tools/run_qemu.sh
+
+boot-test: build
+	python3 tools/qemu_boot_test.py
 
 preflight:
 	python3 tools/check_environment.py --require-build

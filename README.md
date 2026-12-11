@@ -72,6 +72,15 @@ To launch the build in QEMU, set `OVMF_CODE` and `OVMF_VARS` to your system's OV
 firmware-variable template into the build directory and uses the generated ESP
 directory as a virtual FAT drive. It does not access physical disks.
 
+For a bounded automated boot check, run `make boot-test`. It captures COM1
+output in `build/boot-test.serial.log`, QEMU diagnostics in
+`build/boot-test.qemu.stderr.log`, and stops after the kernel emits its idle-loop
+marker or reports a fatal/startup halt. The default timeout is 60 seconds and
+can be changed with `python3 tools/qemu_boot_test.py --timeout SECONDS`. This
+requires a successful native build plus QEMU and OVMF. Host-side regression
+tests use a fake QEMU process and are included in `make check`; they do not
+replace an actual virtual boot.
+
 ## Firmware and PCI discovery
 
 Physical-memory classification and explicit reservation overlays are documented in `docs/PHYSICAL_MEMORY_INVENTORY.md`; the fail-closed, page-aligned candidate plan is documented in `docs/USABLE_MEMORY_PLAN.md`; bounded allocator metadata, ownership claims, owner-checked release, free-range coalescing, and allocator generations are documented in `docs/PAGE_ALLOCATOR.md`; the verified physical-to-virtual access registry and guarded zeroing contract are documented in `docs/PAGE_ACCESS.md`. UEFI ACPI range validation is documented in `docs/UEFI_MEMORY_MAP_VALIDATION.md`.

@@ -533,11 +533,15 @@ kernel_entry:
     ; This milestone intentionally stops here. No scheduler, external IRQ
     ; routing, device drivers, or user processes exist yet.
 kernel_idle:
+    lea rdi, [rel serial_kernel_idle]
+    call arch_serial_write
     hlt
     jmp kernel_idle
 
 kernel_halt:
     cli
+    lea rdi, [rel serial_kernel_halt]
+    call arch_serial_write
 .halt:
     hlt
     jmp .halt
@@ -690,6 +694,10 @@ status_text:
     db 'KERNEL ONLINE', 0
 serial_kernel_start:
     db 'Project Assembly: kernel entry reached', 13, 10, 0
+serial_kernel_idle:
+    db 'Project Assembly: kernel reached idle loop', 13, 10, 0
+serial_kernel_halt:
+    db 'Project Assembly: kernel halted during startup', 13, 10, 0
 serial_cpu_discovery:
     db 'Project Assembly: CPU capability discovery complete', 13, 10, 0
 serial_acpi_discovery:
