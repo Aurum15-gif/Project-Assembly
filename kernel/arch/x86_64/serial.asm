@@ -8,6 +8,9 @@ default rel
 global arch_serial_init
 global arch_serial_write
 global arch_serial_write_hex64
+global arch_serial_write_end
+global serial_ready
+global serial_ready_end
 
 %define COM1_BASE       0x3F8
 %define UART_RBR_THR    (COM1_BASE + 0)
@@ -116,6 +119,7 @@ arch_serial_write:
     pop rbx
 .done:
     ret
+arch_serial_write_end:
 
 section .rdata progbits alloc noexec nowrite align=1
 serial_hex_digits:
@@ -124,5 +128,6 @@ serial_hex_digits:
 section .bss nobits alloc noexec write align=1
 serial_ready:
     resb 1
+serial_ready_end:
 serial_hex_buffer:
     resb 19
