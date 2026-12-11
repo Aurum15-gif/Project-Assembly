@@ -1,6 +1,7 @@
 ; Project Assembly physical-memory inventory ABI.
 ; This is a read-only snapshot of the UEFI memory map. Conventional ranges are
 ; candidates for a future allocator, not pages that this milestone allocates.
+; Five explicit boot-owned overlays include the low AP SIPI trampoline page.
 
 %define MEMORY_MAP_MAX_RANGES          512
 %define MEMORY_MAP_MAX_BYTES           0x00100000
@@ -9,7 +10,7 @@
 %define MEMORY_MAP_DESCRIPTOR_MIN      40
 %define MEMORY_MAP_DESCRIPTOR_MAX      4096
 %define MEMORY_MAP_PAGE_SHIFT          12
-%define MEMORY_MAP_MAX_RESERVATIONS    4
+%define MEMORY_MAP_MAX_RESERVATIONS    5
 
 %define MEMORY_MAP_FLAG_VALID              (1 << 0)
 %define MEMORY_MAP_FLAG_PARTIAL            (1 << 1)
@@ -34,6 +35,7 @@
 %define MEMORY_RESERVATION_BOOTINFO   2
 %define MEMORY_RESERVATION_MEMORY_MAP 3
 %define MEMORY_RESERVATION_FRAMEBUFFER 4
+%define MEMORY_RESERVATION_AP_TRAMPOLINE 5
 
 %define EFI_RESERVED_MEMORY_TYPE          0
 %define EFI_LOADER_CODE                   1

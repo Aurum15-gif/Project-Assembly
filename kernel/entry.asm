@@ -28,6 +28,7 @@ default rel
 %include "include/mmio_registry.inc"
 %include "include/paging_smp.inc"
 %include "include/apic_info.inc"
+%include "include/ap_trampoline.inc"
 
 global kernel_entry
 global paging_root_set_info_record
@@ -135,6 +136,23 @@ kernel_entry:
     jne kernel_halt
     cmp dword [r12 + BI_SIZE], BOOTINFO_SIZE
     jne kernel_halt
+    cmp dword [r12 + BI_RESERVED], 0
+    jne kernel_halt
+    test qword [r12 + BI_FLAGS], BOOTINFO_FLAG_AP_TRAMPOLINE
+    jz kernel_halt
+    mov rax, [r12 + BI_AP_TRAMPOLINE_BASE]
+    cmp rax, 0x1000
+    jb kernel_halt
+    test rax, 0xFFF
+    jnz kernel_halt
+    cmp rax, 0xFF000
+    ja kernel_halt
+    cmp qword [r12 + BI_AP_TRAMPOLINE_SIZE], AP_TRAMPOLINE_IMAGE_SIZE
+    jne kernel_halt
+    add rax, AP_TRAMPOLINE_IMAGE_SIZE
+    jc kernel_halt
+    cmp rax, 0x100000
+    ja kernel_halt
 
     ; Construct a resolver cookie from the validated boot block and captured
     ; paging context. This relies on the inherited UEFI x64 boot-time identity

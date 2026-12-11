@@ -1,4 +1,4 @@
-# AP startup trampoline image and mailbox (Milestone 75)
+# AP startup trampoline image and mailbox (Milestones 75–76)
 
 ## Scope and activation boundary
 
@@ -9,11 +9,30 @@ Milestone 75 adds a standalone, position-independent 4 KiB SIPI image at
 
 The native build assembles the image as `$BUILD/obj/ap-trampoline.bin`, requires
 exactly 4096 bytes, and packages it as `EFI/PROJECT/APTRAMP.BIN`. The image is
-not part of the kernel link. The current UEFI bootloader does not load it,
-reserve a below-1-MiB page, copy it, or invoke the preparer. Kernel startup does
-not call `ap_trampoline_prepare`; no INIT or SIPI is sent and no AP is started.
-The artifact and source contracts therefore do not establish that this image
-has been assembled or executed.
+not part of the kernel link. Milestone 76 makes the UEFI loader open this file,
+allocate one `EfiLoaderData` page with `AllocateMaxAddress`, and copy exactly
+4096 bytes to a 4-KiB-aligned page in `0x1000..0xFF000`. It accumulates short
+reads and probes one additional byte to reject oversized files. The loader
+validates the immutable image header and canonical EMPTY mailbox, then publishes
+the physical base/size in BootInfo v2 and records an explicit reservation in
+the memory inventory. The page is loaded but is not executed. Kernel startup
+does not call `ap_trampoline_prepare`; no INIT or SIPI is sent and no AP is
+started. Host source-contract tests do not establish UEFI firmware behavior or
+actual assembly correctness.
+
+## UEFI low-memory image handoff (Milestone 76)
+
+BootInfo protocol v2 contains `BI_AP_TRAMPOLINE_BASE` and
+`BI_AP_TRAMPOLINE_SIZE`. The loader requires a nonzero 4-KiB page base from
+`0x1000` through `0xFF000`, reads a complete 4096-byte image, validates the v1
+header offsets and empty mailbox fields, and stores the image interval in
+BootInfo. The kernel validates the interval bounds before accepting the boot
+block. Memory inventory reserves the interval as a fifth explicit boot-owned
+overlay, in addition to the UEFI `EfiLoaderData` descriptor classification.
+
+The handoff is only storage preparation. The kernel has not yet proved the
+low page is identity-mapped in the AP transition root, prepared a launch
+mailbox, created per-AP stacks, or invoked any APIC ICR transport.
 
 ## Image layout
 
@@ -111,7 +130,9 @@ executable mapping remain part of the caller's trusted-kernel contract.
 
 ## Deliberate limits
 
-- No bootloader load/copy operation or below-1-MiB physical allocation exists.
+- The bootloader loads the image into a reserved below-1-MiB page and publishes
+  its physical range in BootInfo v2. No root-specific identity-map proof or
+  AP startup stack allocation exists yet.
 - No Local APIC MMIO mapping or xAPIC ICR / x2APIC ICR writer exists.
 - No INIT/SIPI transport, delays, startup timeout/retry sequence, or mailbox
   reuse/recovery policy exists.
@@ -133,6 +154,6 @@ boot suites. These checks do not execute the NASM implementation.
 
 NASM is unavailable in the current build environment, and QEMU plus
 `OVMF_CODE`/`OVMF_VARS` are unavailable. Native assembly/link, emitted flat
-image inspection, QEMU/OVMF boot, AP startup, IPI delivery, and hardware
-validation are not claimed. No USB device or target SSD is accessed or
+image inspection, UEFI low-page allocation/read behavior, QEMU/OVMF boot, AP
+startup, IPI delivery, and hardware validation are not claimed. No USB device or target SSD is accessed or
 modified.

@@ -49,7 +49,7 @@ DESCRIPTOR_MIN = 40
 DESCRIPTOR_MAX = 4096
 MAP_MAX_BYTES = 0x00100000
 MAX_RANGES = 512
-MAX_RESERVATIONS = 4
+MAX_RESERVATIONS = 5
 U64_MAX = (1 << 64) - 1
 MAX_PAGE_COUNT = (1 << 52) - 1
 
@@ -75,6 +75,7 @@ RES_KERNEL = 1
 RES_BOOTINFO = 2
 RES_MEMORY_MAP = 3
 RES_FRAMEBUFFER = 4
+RES_AP_TRAMPOLINE = 5
 
 
 @dataclass(frozen=True)
@@ -132,12 +133,13 @@ def _saturating_add(inv: Inventory, field: str, amount: int) -> None:
 
 
 def build_reservations(boot: dict[str, int], capacity: int = MAX_RESERVATIONS) -> tuple[list[Reservation], int]:
-    """Build explicit overlays: kernel image, boot info, map buffer, framebuffer."""
+    """Build explicit overlays for all boot-owned memory, including the SIPI page."""
     items = (
         (RES_KERNEL, boot.get("kernel_base", 0), boot.get("kernel_size", 0)),
-        (RES_BOOTINFO, boot.get("bootinfo_base", 0), boot.get("bootinfo_size", 160)),
+        (RES_BOOTINFO, boot.get("bootinfo_base", 0), boot.get("bootinfo_size", 176)),
         (RES_MEMORY_MAP, boot.get("map_base", 0), boot.get("map_capacity", MAP_MAX_BYTES)),
         (RES_FRAMEBUFFER, boot.get("framebuffer_base", 0), boot.get("framebuffer_size", 0)),
+        (RES_AP_TRAMPOLINE, boot.get("ap_trampoline_base", 0), boot.get("ap_trampoline_size", 0)),
     )
     result: list[Reservation] = []
     flags = 0
@@ -250,11 +252,13 @@ def boot_data(map_size: int = DESCRIPTOR_MIN) -> dict[str, int]:
         "kernel_base": 0x100000,
         "kernel_size": 0x80000,
         "bootinfo_base": 0x180000,
-        "bootinfo_size": 160,
+        "bootinfo_size": 176,
         "map_base": 0x200000,
         "map_size": map_size,
         "framebuffer_base": 0xE0000000,
         "framebuffer_size": 0x400000,
+        "ap_trampoline_base": 0xFF000,
+        "ap_trampoline_size": 4096,
     }
 
 
@@ -295,9 +299,10 @@ def main() -> None:
 
     assert inv.reservations == [
         Reservation(RES_KERNEL, 0x100000, 0x80000),
-        Reservation(RES_BOOTINFO, 0x180000, 160),
+        Reservation(RES_BOOTINFO, 0x180000, 176),
         Reservation(RES_MEMORY_MAP, 0x200000, MAP_MAX_BYTES),
         Reservation(RES_FRAMEBUFFER, 0xE0000000, 0x400000),
+        Reservation(RES_AP_TRAMPOLINE, 0xFF000, 4096),
     ]
 
     # Extended descriptor strides preserve the raw 40-byte base fields.
@@ -352,7 +357,7 @@ def main() -> None:
     reservation_boot["framebuffer_size"] = 8
     reservation_inv = inventory(make_map(Descriptor(EFI_CONVENTIONAL_MEMORY, 0x600000, 1)), 40, reservation_boot)
     assert reservation_inv is not None
-    assert len(reservation_inv.reservations) == 3
+    assert len(reservation_inv.reservations) == 4
     assert reservation_inv.flags & MAP_RESERVATION_REJECTED
 
     malformed = make_map(Descriptor(EFI_CONVENTIONAL_MEMORY, 0x700000, 1))

@@ -3,7 +3,7 @@
 ## Purpose
 
 The kernel now creates a bounded, read-only snapshot of the UEFI physical
-memory map immediately after validating the version-1 boot information block.
+memory map immediately after validating the version-2 boot information block.
 This replaces the former permissive loop that only summed conventional-memory
 page counts.
 

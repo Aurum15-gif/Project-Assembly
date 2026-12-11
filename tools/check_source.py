@@ -66,9 +66,9 @@ for field, offset_text in fields:
     offset = int(offset_text)
     if offset >= size:
         raise AssertionError(f"{field} offset {offset} is outside boot-info size {size}")
-if size != 160:
+if size != 176:
     raise AssertionError(f"Unexpected boot-info size: {size}")
-if macro("BOOTINFO_VERSION") != 1:
+if macro("BOOTINFO_VERSION") != 2:
     raise AssertionError("Unexpected boot-info protocol version")
 
 # Check that the loader's key transition steps are present and correctly ordered.
@@ -100,6 +100,14 @@ if "cpuid" not in KERNEL.lower() or "ExitBootServices" not in BOOT:
     raise AssertionError("CPU identification or UEFI handoff code is missing")
 if "KERNEL_IMAGE_MAGIC" not in BOOTINFO or "KERNEL_IMAGE_MAGIC" not in BOOT:
     raise AssertionError("Kernel image header validation is missing")
+for token in (
+    "EFI_ALLOCATE_MAX_ADDRESS", "AP_TRAMPOLINE_PAGE_MIN", "AP_TRAMPOLINE_PAGE_MAX",
+    "read_ap_trampoline_chunk", "ap_trampoline_read_complete", "g_ap_trampoline_probe",
+    "AP_TRAMPOLINE_IMAGE_HEADER.magic", "AP_TRAMPOLINE_IMAGE_HEADER.entry_offset",
+    "BOOTINFO_FLAG_AP_TRAMPOLINE", "ap_trampoline_path",
+):
+    if token not in BOOT:
+        raise AssertionError(f"UEFI low-memory AP trampoline loading is missing {token}")
 if "mov rdx, [rax + 24]" not in BOOT or "mov [rdi + BI_KERNEL_SIZE], rdx" not in BOOT:
     raise AssertionError("Boot information does not retain the full kernel memory footprint including BSS")
 if "section .kernel_header" not in KERNEL:
@@ -939,7 +947,7 @@ if "%if MEMORY_RANGE_size != 32" not in MEMORY_INFO or "%if MEMORY_RESERVATION_s
     raise AssertionError("Physical-memory range/reservation record sizes changed")
 if "%define MEMORY_MAP_MAX_RANGES          512" not in MEMORY_INFO:
     raise AssertionError("Physical-memory descriptor storage limit changed without review")
-if "%define MEMORY_MAP_MAX_RESERVATIONS    4" not in MEMORY_INFO:
+if "%define MEMORY_MAP_MAX_RESERVATIONS    5" not in MEMORY_INFO:
     raise AssertionError("Explicit reservation capacity changed without review")
 if "%define MEMORY_MAP_BUFFER_CAPACITY     0x00100000" not in MEMORY_INFO:
     raise AssertionError("Explicit memory-map reservation no longer covers its full allocation")
@@ -947,8 +955,12 @@ if not re.search(r"^%define MEMORY_MAP_CAPACITY\s+\(1024 \* 1024\)$", BOOT, re.M
     raise AssertionError("Bootloader map-buffer allocation changed without updating its reservation")
 if "MEMORY_MAP_BUFFER_CAPACITY" not in MEMORY_MAP:
     raise AssertionError("Memory-map allocation is not explicitly reserved")
+if "MEMORY_RESERVATION_AP_TRAMPOLINE" not in MEMORY_MAP:
+    raise AssertionError("Low AP trampoline page is not explicitly reserved from the usable-memory plan")
 if "cmp dword [r12 + BI_SIZE], BOOTINFO_SIZE\n    jne kernel_halt" not in KERNEL:
-    raise AssertionError("Version-1 boot information size must match its fixed ABI exactly")
+    raise AssertionError("Version-2 boot information size must match its fixed ABI exactly")
+if "BI_AP_TRAMPOLINE_BASE" not in BOOTINFO or "BI_AP_TRAMPOLINE_BASE" not in BOOT:
+    raise AssertionError("UEFI boot protocol does not carry the validated AP trampoline page")
 if "%include \"include/memory_info.inc\"" not in KERNEL:
     raise AssertionError("Kernel does not include the physical-memory inventory ABI")
 for token in (

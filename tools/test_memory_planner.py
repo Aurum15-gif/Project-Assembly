@@ -64,7 +64,7 @@ def plan_usable(inv, capacity: int = MAX_USABLE_RANGES) -> UsablePlan:
         and inv.ranges is not None
         and len(inv.ranges) == inv.stored_count
         and inv.reservations is not None
-        and len(inv.reservations) == 4
+        and len(inv.reservations) == 5
     ):
         return failed(USABLE_INPUT_INVALID)
 
@@ -154,8 +154,8 @@ def plan_usable(inv, capacity: int = MAX_USABLE_RANGES) -> UsablePlan:
 
 
 def main() -> None:
-    # Deliberately unsorted conventional ranges. Reserved descriptor and the
-    # four explicit overlays split and remove pages, including unaligned ranges.
+    # Deliberately unsorted conventional ranges. Reserved descriptors and the
+    # five explicit overlays split and remove pages, including unaligned ranges.
     raw = make_map(
         Descriptor(EFI_CONVENTIONAL_MEMORY, 0x400000, 16),
         Descriptor(EFI_LOADER_DATA, 0x404000, 2),
@@ -164,7 +164,7 @@ def main() -> None:
     boot = boot_data(len(raw))
     boot.update({
         "kernel_base": 0x401000, "kernel_size": 0x1000,
-        "bootinfo_base": 0x403020, "bootinfo_size": 160,
+        "bootinfo_base": 0x403020, "bootinfo_size": 176,
         "map_base": 0x406000, "framebuffer_base": 0xD0000000,
         "framebuffer_size": 0x200000,
     })
@@ -180,6 +180,20 @@ def main() -> None:
     ]
     assert plan.usable_bytes == 6 * PAGE_SIZE
     assert plan.page_count == 6
+
+    # The low SIPI page is explicitly withheld even if a malformed firmware
+    # map were to label its physical interval as conventional memory.
+    raw = make_map(Descriptor(EFI_CONVENTIONAL_MEMORY, 0xFF000, 4))
+    boot = boot_data(len(raw))
+    boot.update({
+        "kernel_base": 0x200000, "kernel_size": 0x1000,
+        "bootinfo_base": 0x300000, "map_base": 0x400000,
+        "framebuffer_base": 0xD0000000, "framebuffer_size": 0x1000,
+        "ap_trampoline_base": 0xFF000, "ap_trampoline_size": PAGE_SIZE,
+    })
+    trampoline_reserved = plan_usable(inventory(raw, 40, boot))
+    assert trampoline_reserved.flags == USABLE_VALID
+    assert trampoline_reserved.ranges == [(0x100000, 0x103000)]
 
     # Full coverage can remove a whole candidate; an empty valid plan is legal.
     raw = make_map(Descriptor(EFI_CONVENTIONAL_MEMORY, 0x800000, 2))

@@ -1,3 +1,30 @@
+## Milestone 76 — UEFI low-memory AP trampoline handoff (source-contract validation)
+
+- Added the UEFI loader path for `EFI/PROJECT/APTRAMP.BIN`; it allocates one
+  `EfiLoaderData` page with `AllocateMaxAddress` and rejects page bases outside
+  `0x1000..0xFF000` or not aligned to 4096 bytes.
+- The file reader accumulates short reads to 4096 bytes, rejects premature EOF,
+  uses a separate one-byte probe to reject trailing file data, and validates
+  the immutable header plus EMPTY mailbox before publishing BootInfo v2.
+- BootInfo protocol is now version 2 / 176 bytes. The physical page/size is
+  passed to the kernel and represented as the fifth explicit memory reservation.
+- Focused source-contract suite: 11 tests. This does not execute NASM or UEFI.
+- `make check-audit`: PASS; build manifest checked 37 NASM source/object pairs
+  plus one separately packaged flat image; ABI audit resolved 106 exported
+  symbols and 84 call-entry stack checks.
+- `make check-boot`: PASS, including the 11 new AP trampoline loader checks.
+- `make check-build-transaction`: PASS (8 tests).
+- `make check-firmware`: PASS.
+- `make check-memory`: PASS.
+- All five bounded host-validation groups passed independently; aggregate
+  `make check` was not run as one command.
+- `make doctor`: native build BLOCKED because NASM is missing; virtual boot
+  BLOCKED because QEMU and `OVMF_CODE`/`OVMF_VARS` are missing.
+- `make native-build`: stopped safely at prerequisite preflight before any
+  NASM assembly or native link was attempted.
+- Native assembly/link and QEMU/OVMF boot remain unverified; AP startup and
+  INIT/SIPI delivery remain disconnected. No physical hardware is claimed.
+
 ## Milestone 75 — AP trampoline source and packaging validation
 
 - `make check-audit`: PASS. Build manifest checked 37 NASM source/object pairs,
@@ -20,9 +47,8 @@
   NASM assembly, kernel link, QEMU/OVMF boot, INIT/SIPI delivery, AP startup, or
   multicore execution is claimed.
 - The standalone image build and artifact rules are covered by source and
-  synthetic-artifact tests only. The bootloader does not load/copy the image,
-  no below-1-MiB allocation is wired in, and the preparer is not called by
-  startup. No APIC ICR writes or AP online admission are enabled.
+  synthetic-artifact tests only. Milestone 76 adds a low-page loader path, but
+  the preparer is still not called by startup. No APIC ICR writes or AP online admission are enabled.
 - No USB or target SSD was accessed or modified.
 
 ## Milestone 74 — BSP APIC discovery and AP-start planning (source-only validation)

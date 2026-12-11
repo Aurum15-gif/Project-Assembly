@@ -5,7 +5,7 @@
 The kernel now checks firmware-provided ACPI physical ranges against the final
 UEFI memory map before reading their signatures, lengths, checksums, or AML
 payloads. The bootloader supplies the memory-map pointer, byte length, and
-runtime descriptor stride in the version-1 boot information block.
+runtime descriptor stride in the version-2 boot information block.
 
 `uefi_acpi_range_valid` accepts a nonempty requested range only when the entire
 range is contained in one descriptor of type:

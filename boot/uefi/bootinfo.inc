@@ -1,4 +1,4 @@
-; Project Assembly boot protocol, version 1.
+; Project Assembly boot protocol, version 2.
 ; All fields are naturally aligned and use little-endian x86-64 values.
 
 %define BOOTINFO_MAGIC                 0x314D53412D4A5250 ; "PRJ-ASM1"
@@ -8,8 +8,8 @@
 %define KERNEL_IMAGE_MAGIC             0x314E52454B534150 ; "PASKERN1"
 %define KERNEL_IMAGE_VERSION           1
 %define KERNEL_IMAGE_HEADER_SIZE       32
-%define BOOTINFO_VERSION               1
-%define BOOTINFO_SIZE                  160
+%define BOOTINFO_VERSION               2
+%define BOOTINFO_SIZE                  176
 
 %define BI_MAGIC                       0
 %define BI_VERSION                     8       ; u32
@@ -37,6 +37,9 @@
 %define BI_CONVENTIONAL_MEMORY_BYTES   144     ; u64, memory-map type 7 page total
 %define BI_CONVENTIONAL_DESC_COUNT     152     ; u32, matching descriptor count
 %define BI_RESERVED                    156     ; u32, reserved; must be zero
+%define BI_AP_TRAMPOLINE_BASE          160     ; u64, physical SIPI page, below 1 MiB
+%define BI_AP_TRAMPOLINE_SIZE          168     ; u64, exactly one 4 KiB page
 
 %define BOOTINFO_FLAG_FRAMEBUFFER      0x01
 %define BOOTINFO_FLAG_ACPI_20          0x02
+%define BOOTINFO_FLAG_AP_TRAMPOLINE    0x04

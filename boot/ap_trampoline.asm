@@ -1,9 +1,10 @@
 ; Project Assembly - single-page x86 AP startup trampoline (SIPI entry).
 ;
-; This is a flat, position-independent 4 KiB image. A future UEFI/kernel path
-; must reserve a page below 1 MiB, copy this image there, prepare its mailbox,
-; and prove that the target CR3 identity-maps this page plus the AP entry/stack.
-; This image is packaged but is not loaded or executed by current startup.
+; This is a flat, position-independent 4 KiB image. The UEFI loader copies it
+; into a reserved page below 1 MiB and validates its canonical empty mailbox.
+; Kernel launch preparation remains future work: it must prepare the mailbox
+; and prove that the target CR3 identity-maps this page plus AP entry/stack.
+; Current startup neither executes the image nor sends INIT/SIPI.
 
 CPU X64
 BITS 16

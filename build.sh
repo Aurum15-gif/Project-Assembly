@@ -80,7 +80,7 @@ ESP="$BUILD/esp"
 mkdir -p "$BUILD/obj" "$ESP/EFI/BOOT" "$ESP/EFI/PROJECT"
 
 printf '[1/6] Assembling UEFI bootloader...\n'
-nasm -f win64 -I "$ROOT/boot/uefi/" \
+nasm -f win64 -I "$ROOT/boot/uefi/" -I "$ROOT/" \
     "$ROOT/boot/uefi/bootloader.asm" \
     -o "$BUILD/obj/bootloader.obj"
 

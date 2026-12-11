@@ -9,14 +9,18 @@ bits 64
 default rel
 
 %include "bootinfo.inc"
+%include "include/ap_trampoline.inc"
 
 %define EFI_SUCCESS                    0
 %define EFI_ERROR_BIT                  0x8000000000000000
 %define EFI_ALLOCATE_ANY_PAGES         0
+%define EFI_ALLOCATE_MAX_ADDRESS        1
 %define EFI_LOADER_DATA                2
 %define EFI_FILE_MODE_READ             1
 %define KERNEL_MAX_BYTES               (4 * 1024 * 1024)
 %define KERNEL_PAGE_COUNT              (KERNEL_MAX_BYTES / 4096)
+%define AP_TRAMPOLINE_PAGE_MIN          0x1000
+%define AP_TRAMPOLINE_PAGE_MAX          0xFF000
 %define MEMORY_MAP_CAPACITY            (1024 * 1024)
 
 section .text align=16
@@ -151,6 +155,136 @@ efi_main:
     cmp rdx, KERNEL_MAX_BYTES
     ja .fail_kernel_header
 
+    ; Open the separately packaged AP trampoline. It is copied into a single
+    ; UEFI-allocated SIPI page below 1 MiB, but is not prepared or started here.
+    mov rcx, [rel g_root]
+    lea rdx, [rel g_ap_trampoline_file]
+    lea r8, [rel ap_trampoline_path]
+    mov r9, EFI_FILE_MODE_READ
+    mov qword [rsp + 32], 0
+    mov rax, [rcx + 8]                  ; EFI_FILE_PROTOCOL.Open
+    call rax
+    test rax, rax
+    js .fail_ap_trampoline_open
+
+    ; AllocateMaxAddress returns a page at or below the supplied maximum.
+    ; A SIPI vector is the physical page number, so zero and >0xFF000 are
+    ; rejected before the page is ever exposed to the kernel.
+    mov ecx, EFI_ALLOCATE_MAX_ADDRESS
+    mov edx, EFI_LOADER_DATA
+    mov r8d, 1
+    mov qword [rel g_ap_trampoline_base], 0xFFFFF
+    lea r9, [rel g_ap_trampoline_base]
+    mov rax, [r13 + 40]                 ; EFI_BOOT_SERVICES.AllocatePages
+    call rax
+    test rax, rax
+    js .fail_ap_trampoline_memory
+    mov rax, [rel g_ap_trampoline_base]
+    cmp rax, AP_TRAMPOLINE_PAGE_MIN
+    jb .fail_ap_trampoline_memory
+    test rax, 0xFFF
+    jnz .fail_ap_trampoline_memory
+    cmp rax, AP_TRAMPOLINE_PAGE_MAX
+    ja .fail_ap_trampoline_memory
+
+    ; Accumulate short successful reads. Reject EOF before 4096 bytes and
+    ; probe one extra byte after the image to require an exact-size artifact.
+    mov qword [rel g_ap_trampoline_read_size], 0
+.read_ap_trampoline_chunk:
+    mov rax, AP_TRAMPOLINE_IMAGE_SIZE
+    sub rax, [rel g_ap_trampoline_read_size]
+    test rax, rax
+    jz .ap_trampoline_read_complete
+    mov [rel g_ap_trampoline_read_request], rax
+    mov [rel g_ap_trampoline_read_chunk], rax
+    mov rcx, [rel g_ap_trampoline_file]
+    lea rdx, [rel g_ap_trampoline_read_chunk]
+    mov r8, [rel g_ap_trampoline_base]
+    add r8, [rel g_ap_trampoline_read_size]
+    mov rax, [rcx + 32]                 ; EFI_FILE_PROTOCOL.Read
+    call rax
+    test rax, rax
+    js .fail_ap_trampoline_read
+    mov rax, [rel g_ap_trampoline_read_chunk]
+    cmp rax, [rel g_ap_trampoline_read_request]
+    ja .fail_ap_trampoline_read
+    test rax, rax
+    jz .fail_ap_trampoline_read         ; premature EOF
+    add [rel g_ap_trampoline_read_size], rax
+    jmp .read_ap_trampoline_chunk
+
+.ap_trampoline_read_complete:
+    mov qword [rel g_ap_trampoline_read_request], 1
+    mov qword [rel g_ap_trampoline_read_chunk], 1
+    mov byte [rel g_ap_trampoline_probe], 0
+    mov rcx, [rel g_ap_trampoline_file]
+    lea rdx, [rel g_ap_trampoline_read_chunk]
+    lea r8, [rel g_ap_trampoline_probe]
+    mov rax, [rcx + 32]
+    call rax
+    test rax, rax
+    js .fail_ap_trampoline_read
+    cmp qword [rel g_ap_trampoline_read_chunk], 0
+    jne .fail_ap_trampoline_read        ; file contains bytes beyond 4096
+
+    ; Validate the immutable image header and canonical empty mailbox before
+    ; accepting the firmware-loaded bytes as the future SIPI template.
+    mov rax, [rel g_ap_trampoline_base]
+    cmp dword [rax + AP_TRAMPOLINE_HEADER_OFFSET + AP_TRAMPOLINE_IMAGE_HEADER.magic], AP_TRAMPOLINE_MAGIC
+    jne .fail_ap_trampoline_read
+    cmp word [rax + AP_TRAMPOLINE_HEADER_OFFSET + AP_TRAMPOLINE_IMAGE_HEADER.version], AP_TRAMPOLINE_VERSION
+    jne .fail_ap_trampoline_read
+    cmp word [rax + AP_TRAMPOLINE_HEADER_OFFSET + AP_TRAMPOLINE_IMAGE_HEADER.header_size], AP_TRAMPOLINE_IMAGE_HEADER_size
+    jne .fail_ap_trampoline_read
+    cmp dword [rax + AP_TRAMPOLINE_HEADER_OFFSET + AP_TRAMPOLINE_IMAGE_HEADER.image_size], AP_TRAMPOLINE_IMAGE_SIZE
+    jne .fail_ap_trampoline_read
+    cmp dword [rax + AP_TRAMPOLINE_HEADER_OFFSET + AP_TRAMPOLINE_IMAGE_HEADER.mailbox_offset], AP_TRAMPOLINE_MAILBOX_OFFSET
+    jne .fail_ap_trampoline_read
+    cmp dword [rax + AP_TRAMPOLINE_HEADER_OFFSET + AP_TRAMPOLINE_IMAGE_HEADER.mailbox_size], AP_TRAMPOLINE_MAILBOX_size
+    jne .fail_ap_trampoline_read
+    cmp dword [rax + AP_TRAMPOLINE_HEADER_OFFSET + AP_TRAMPOLINE_IMAGE_HEADER.entry_offset], (AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX_size)
+    jne .fail_ap_trampoline_read
+    cmp dword [rax + AP_TRAMPOLINE_HEADER_OFFSET + AP_TRAMPOLINE_IMAGE_HEADER.flags], AP_TRAMPOLINE_HEADER_FLAGS
+    jne .fail_ap_trampoline_read
+    cmp dword [rax + AP_TRAMPOLINE_HEADER_OFFSET + AP_TRAMPOLINE_IMAGE_HEADER.reserved], 0
+    jne .fail_ap_trampoline_read
+    ; The on-disk image must carry the exact canonical EMPTY mailbox. Only
+    ; the immutable NXE policy bit is preset; every launch-specific field is 0.
+    cmp dword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.state], AP_TRAMPOLINE_STATE_EMPTY
+    jne .fail_ap_trampoline_read
+    cmp dword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.error], AP_TRAMPOLINE_ERROR_NONE
+    jne .fail_ap_trampoline_read
+    cmp dword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.apic_id], 0
+    jne .fail_ap_trampoline_read
+    cmp dword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.mode], 0
+    jne .fail_ap_trampoline_read
+    cmp dword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.cr3_low], 0
+    jne .fail_ap_trampoline_read
+    cmp dword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.virtual_address_bits], 0
+    jne .fail_ap_trampoline_read
+    cmp dword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.flags], AP_TRAMPOLINE_FLAG_NXE
+    jne .fail_ap_trampoline_read
+    cmp dword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.reserved], 0
+    jne .fail_ap_trampoline_read
+    cmp qword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.stack_top], 0
+    jne .fail_ap_trampoline_read
+    cmp qword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.entry], 0
+    jne .fail_ap_trampoline_read
+    cmp qword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.cpu_local], 0
+    jne .fail_ap_trampoline_read
+    cmp qword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.launch_generation], 0
+    jne .fail_ap_trampoline_read
+    cmp qword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.root_generation], 0
+    jne .fail_ap_trampoline_read
+    cmp qword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.local_apic_base], 0
+    jne .fail_ap_trampoline_read
+
+    ; No application processor is launched by this loader milestone.
+    mov rcx, [rel g_ap_trampoline_file]
+    mov rax, [rcx + 16]                 ; EFI_FILE_PROTOCOL.Close
+    call rax
+    mov qword [rel g_ap_trampoline_file], 0
+
     ; Discover and validate the Graphics Output Protocol required by this
     ; framebuffer-only kernel milestone.
     lea rcx, [rel guid_gop]
@@ -238,6 +372,10 @@ efi_main:
     mov [rdi + BI_KERNEL_BASE], rax
     mov rdx, [rax + 24]                 ; validated complete footprint including BSS
     mov [rdi + BI_KERNEL_SIZE], rdx
+    mov rax, [rel g_ap_trampoline_base]
+    mov [rdi + BI_AP_TRAMPOLINE_BASE], rax
+    mov qword [rdi + BI_AP_TRAMPOLINE_SIZE], AP_TRAMPOLINE_IMAGE_SIZE
+    or qword [rdi + BI_FLAGS], BOOTINFO_FLAG_AP_TRAMPOLINE
 
     mov rax, [rel g_fb_base]
     test rax, rax
@@ -341,6 +479,15 @@ efi_main:
     jmp fatal
 .fail_kernel_open:
     lea rdx, [rel msg_kernel_open_error]
+    jmp fatal
+.fail_ap_trampoline_open:
+    lea rdx, [rel msg_ap_trampoline_open_error]
+    jmp fatal
+.fail_ap_trampoline_memory:
+    lea rdx, [rel msg_ap_trampoline_memory_error]
+    jmp fatal
+.fail_ap_trampoline_read:
+    lea rdx, [rel msg_ap_trampoline_read_error]
     jmp fatal
 .fail_kernel_memory:
     lea rdx, [rel msg_kernel_memory_error]
@@ -453,6 +600,10 @@ section .rdata align=8
 kernel_path:
     dw 0x005C, 'E', 'F', 'I', 0x005C, 'P', 'R', 'O', 'J', 'E', 'C', 'T', 0x005C
     dw 'K', 'E', 'R', 'N', 'E', 'L', '.', 'B', 'I', 'N', 0
+; UTF-16 path: EFI\PROJECT\APTRAMP.BIN
+ap_trampoline_path:
+    dw 0x005C, 'E', 'F', 'I', 0x005C, 'P', 'R', 'O', 'J', 'E', 'C', 'T', 0x005C
+    dw 'A', 'P', 'T', 'R', 'A', 'M', 'P', '.', 'B', 'I', 'N', 0
 
 msg_boot:
     dw 'P', 'r', 'o', 'j', 'e', 'c', 't', ' ', 'A', 's', 's', 'e', 'm', 'b', 'l', 'y', 13, 10
@@ -465,6 +616,12 @@ msg_volume_error:
     dw 'E', 'R', 'R', 'O', 'R', ':', ' ', 'C', 'a', 'n', 'n', 'o', 't', ' ', 'o', 'p', 'e', 'n', ' ', 'b', 'o', 'o', 't', ' ', 'v', 'o', 'l', 'u', 'm', 'e', '.', 0
 msg_kernel_open_error:
     dw 'E', 'R', 'R', 'O', 'R', ':', ' ', 'M', 'i', 's', 's', 'i', 'n', 'g', ' ', 'E', 'F', 'I', 0x005C, 'P', 'R', 'O', 'J', 'E', 'C', 'T', 0x005C, 'K', 'E', 'R', 'N', 'E', 'L', '.', 'B', 'I', 'N', '.', 0
+msg_ap_trampoline_open_error:
+    dw 'E', 'R', 'R', 'O', 'R', ':', ' ', 'M', 'i', 's', 's', 'i', 'n', 'g', ' ', 'E', 'F', 'I', 0x005C, 'P', 'R', 'O', 'J', 'E', 'C', 'T', 0x005C, 'A', 'P', 'T', 'R', 'A', 'M', 'P', '.', 'B', 'I', 'N', '.', 0
+msg_ap_trampoline_memory_error:
+    dw 'E', 'R', 'R', 'O', 'R', ':', ' ', 'C', 'a', 'n', 'n', 'o', 't', ' ', 'a', 'l', 'l', 'o', 'c', 'a', 't', 'e', ' ', 'S', 'I', 'P', 'I', ' ', 'p', 'a', 'g', 'e', ' ', 'b', 'e', 'l', 'o', 'w', ' ', '1', ' ', 'M', 'i', 'B', '.', 0
+msg_ap_trampoline_read_error:
+    dw 'E', 'R', 'R', 'O', 'R', ':', ' ', 'I', 'n', 'v', 'a', 'l', 'i', 'd', ' ', 'A', 'P', ' ', 't', 'r', 'a', 'm', 'p', 'o', 'l', 'i', 'n', 'e', ' ', 'i', 'm', 'a', 'g', 'e', '.', 0
 msg_kernel_memory_error:
     dw 'E', 'R', 'R', 'O', 'R', ':', ' ', 'C', 'a', 'n', 'n', 'o', 't', ' ', 'a', 'l', 'l', 'o', 'c', 'a', 't', 'e', ' ', 'k', 'e', 'r', 'n', 'e', 'l', ' ', 'm', 'e', 'm', 'o', 'r', 'y', '.', 0
 msg_kernel_read_error:
@@ -514,6 +671,12 @@ g_loaded_image:       dq 0
 g_file_system:        dq 0
 g_root:               dq 0
 g_kernel_file:        dq 0
+g_ap_trampoline_file: dq 0
+g_ap_trampoline_base: dq 0
+g_ap_trampoline_read_size: dq 0
+g_ap_trampoline_read_request: dq 0
+g_ap_trampoline_read_chunk: dq 0
+g_ap_trampoline_probe: db 0
 g_kernel_base:        dq 0
 g_kernel_read_size:   dq 0
 g_kernel_read_request: dq 0

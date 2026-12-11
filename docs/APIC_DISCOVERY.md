@@ -108,16 +108,17 @@ This milestone does not provide:
 
 - Local APIC MMIO mapping/ownership, xAPIC register access, or x2APIC writes;
 - Local APIC timer setup, EOI, ICR writes, INIT/SIPI delivery, or startup retry;
-- a bootloader/kernel low-memory allocation, image copy, or AP startup stack
-  preparation path. A 4 KiB trampoline source/image is now built and packaged,
-  but it is not loaded or invoked by startup;
+- an AP startup stack allocator and root-specific identity-map proof for the
+  already-loaded low SIPI page. Milestone 76 loads the 4 KiB image into a
+  reserved `EfiLoaderData` page and publishes it in BootInfo v2; it is not
+  invoked by startup;
 - Local APIC ICR writes or INIT/SIPI transport. The v75 helper prepares a
   single-flight mailbox and SIPI vector only;
 - per-AP permanent GDT/TSS/IST/IDT setup or the TLB shootdown IPI vector handler;
 - AP admission to the online CPU inventory, scheduler execution, or CR3 switching.
 
-Those operations require low-memory reservation/copy and validation of the
-packaged AP trampoline, explicit LAPIC resource authorization and mapping,
+Those operations require root-specific mapping validation of the reserved AP
+trampoline, an AP startup stack, explicit LAPIC resource authorization and mapping,
 IDT/handler registration, INIT/SIPI transport with bounded timeout and recovery
 behavior, and per-CPU initialization. See `docs/AP_TRAMPOLINE.md` for the
 current trampoline-specific constraints, including its 32-bit CR3 bridge.

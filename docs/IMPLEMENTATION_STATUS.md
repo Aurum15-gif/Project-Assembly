@@ -1,6 +1,27 @@
 # Implementation Status
 
-## Current milestone — AP trampoline image and mailbox preparation (Milestone 75)
+## Current milestone — UEFI low-memory AP trampoline handoff (Milestone 76)
+
+**Source implementation:** the UEFI loader now opens `EFI/PROJECT/APTRAMP.BIN`, allocates one `EfiLoaderData` page with `AllocateMaxAddress`, requires a 4-KiB-aligned base in `0x1000..0xFF000`, accumulates short reads to exactly 4096 bytes, probes EOF with a one-byte read, and validates the immutable header plus canonical EMPTY mailbox. BootInfo protocol v2 carries the physical base and image size; the kernel validates those fields, and the memory inventory adds a fifth explicit reservation overlay.
+**Focused tests:** 11 AP trampoline loader source-contract tests have been added. These test the control-flow contracts only; they do not execute UEFI firmware or NASM machine code.
+**Host validation:** all five bounded groups passed independently: `check-audit`, `check-boot`, `check-build-transaction` (8 tests), `check-firmware`, and `check-memory`. The audit checked 37 NASM source/object pairs, one separately packaged flat image, 106 exported symbols, and 84 call-entry stack checks. The aggregate `make check` was not run as one command.
+**Activation boundary:** the loaded page is not identity-map validated for an AP root, `ap_trampoline_prepare` is not called by startup, no per-AP stack is allocated, and no APIC ICR write or INIT/SIPI delivery occurs. The machine remains BSP-only.
+**Native NASM assembly/link:** blocked until NASM is available; `make native-build` stopped during prerequisite preflight.
+**QEMU/OVMF boot:** not performed; QEMU and OVMF are required.
+
+### Implemented
+
+1. Extended the loader/kernel BootInfo ABI to version 2 and 176 bytes with the low trampoline physical base and size.
+2. Loaded only an exact 4096-byte trampoline file to one `EfiLoaderData` page in the SIPI-compatible physical range; short reads are accumulated and oversized files are rejected using a separate one-byte probe buffer.
+3. Validated the AP image header fields and canonical EMPTY mailbox before publishing the range. Kernel entry rejects malformed, misaligned, or out-of-range metadata.
+4. Added the low page as a fifth explicit boot-owned reservation so the future usable-memory plan cannot allocate it.
+5. Added 11 focused source-contract tests and updated protocol, memory-inventory, AP trampoline, and APIC documentation.
+
+### Validation and safety boundary
+
+The focused loader, boot-protocol, memory-inventory, and ECAM reservation tests run on the host and validate source/reference contracts only. NASM is unavailable, so the modified UEFI loader, flat AP image, and kernel have not been assembled or linked. QEMU and OVMF are unavailable, so the low-memory allocation/read path has not been exercised under firmware. No AP is started, no APIC ICR write is performed, and no USB or target SSD is accessed. Project Assembly remains an early OS bootstrap, not an installable desktop OS.
+
+## Previous milestone — AP trampoline image and mailbox preparation (Milestone 75)
 
 **Source implementation:** added a 4 KiB standalone position-independent SIPI image and `ap_trampoline_prepare`. The preparer requires the owner-held global paging mutation lock with IF=0, validates disjoint/canonical request and topology records, verifies the single enabled MADT target, invokes read-only low-page/root provenance callbacks, publishes a single-flight mailbox, and adds the SIPI vector to the validated command template.
 **Focused tests:** 73 AP trampoline reference/source-contract tests pass; 15 artifact-verifier tests pass, including synthetic valid/corrupt trampoline images. The APIC discovery and startup-order suites also pass in their existing groups.
@@ -15,11 +36,11 @@
 2. Added `boot/ap_trampoline.asm`, a BITS16/BITS32/BITS64 bridge that derives its physical base from SIPI CS, checks the mailbox/target APIC ID, atomically claims READY, validates APIC/MSR/x2APIC mode, sets PAE and optional LA57, loads a nonzero CR3 root below 4 GiB, enables EFER.LME/NXE and CR0.PG, then hands off to the future kernel AP entry with CPU-local/APIC/generation arguments.
 3. Added `ap_trampoline_prepare`. It revalidates the APIC sequence and complete MADT topology, requires exactly one enabled target and BSP, checks low image page bounds, root/image non-aliasing, canonical record/callback addresses, and nonzero generations. Both callbacks are trusted bounded read-only validators. The caller must own the shared global mutation lock with interrupts disabled; the helper fills the mailbox, publishes READY last, and then writes the SIPI vector into the command template. It never writes an APIC register or sends an IPI.
 4. Updated `build.sh` to assemble the image as a standalone flat binary, enforce its 4096-byte size, and package it as `EFI/PROJECT/APTRAMP.BIN`. The preparer object is included in both kernel link paths. `verify_artifacts.py` verifies the image header and canonical empty mailbox.
-5. Added `docs/AP_TRAMPOLINE.md`, updated `docs/APIC_DISCOVERY.md`, and integrated the focused tests into `make check`. The bootloader does not yet load/copy the image; no below-1-MiB allocator, ICR sender, INIT/SIPI transport, AP IDT handler, or per-CPU descriptor/TSS initialization exists.
+5. Added `docs/AP_TRAMPOLINE.md`, updated `docs/APIC_DISCOVERY.md`, and integrated the focused tests into `make check`. At the end of v75, the bootloader did not yet load/copy the image; that gap is addressed by milestone 76. The ICR sender, INIT/SIPI transport, AP IDT handler, and per-CPU descriptor/TSS initialization remain unimplemented.
 
 ### Validation and safety boundary
 
-The reference/source-contract suites check topology, single-flight mailbox preparation, the low-page/CR3 bridge constraints, APIC mode and feature checks, canonical pointers, lock ownership, the standalone image build rule, and artifact header/mailbox validation. The source-only audits verify the build manifest, ABI, linker layout, position-independence, and startup disconnection. The transactional-build fixture now emits a 4096-byte placeholder for the flat image and all eight preservation/rollback tests pass. NASM is unavailable, so the image and kernel assembly have not been assembled or natively linked. QEMU and OVMF are unavailable, so no firmware boot, INIT/SIPI delivery, AP startup, or multicore execution is claimed. The packaged image is not loaded or called by startup. The AP secondary entry must normalize remaining CR0/CR4/EFER policy, install permanent GDT/IDT/TSS state, and verify root state before online admission. No USB or target SSD was accessed or modified. Project Assembly remains an early OS bootstrap, not an installable desktop OS.
+The reference/source-contract suites check topology, single-flight mailbox preparation, the low-page/CR3 bridge constraints, APIC mode and feature checks, canonical pointers, lock ownership, the standalone image build rule, and artifact header/mailbox validation. The source-only audits verify the build manifest, ABI, linker layout, position-independence, and startup disconnection. The transactional-build fixture now emits a 4096-byte placeholder for the flat image and all eight preservation/rollback tests pass. NASM is unavailable, so the image and kernel assembly have not been assembled or natively linked. QEMU and OVMF are unavailable, so no firmware boot, INIT/SIPI delivery, AP startup, or multicore execution is claimed. The image was not loaded at v75 and remains uncalled by startup at v76. The AP secondary entry must normalize remaining CR0/CR4/EFER policy, install permanent GDT/IDT/TSS state, and verify root state before online admission. No USB or target SSD was accessed or modified. Project Assembly remains an early OS bootstrap, not an installable desktop OS.
 
 ## Previous milestone — retired-root finalization gate (Milestone 71)
 

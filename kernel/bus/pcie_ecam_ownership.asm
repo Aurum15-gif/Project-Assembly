@@ -226,7 +226,7 @@ pcie_ecam_validate_resource_ownership:
     mov eax, [rdi + MEMORY_RESERVATION.kind]
     mov edx, r11d
     inc edx
-    cmp eax, edx                   ; require kernel, boot-info, map, framebuffer exactly once
+    cmp eax, edx                   ; require kernel, boot-info, map, framebuffer, and AP trampoline exactly once
     jne .invalid
     mov rsi, [rdi + MEMORY_RESERVATION.base]
     mov rdx, [rdi + MEMORY_RESERVATION.length]

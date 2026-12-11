@@ -43,8 +43,9 @@ RES_KERNEL = 1
 RES_BOOTINFO = 2
 RES_MEMORY_MAP = 3
 RES_FRAMEBUFFER = 4
+RES_AP_TRAMPOLINE = 5
 MAX_RANGES = 512
-MAX_RESERVATIONS = 4
+MAX_RESERVATIONS = 5
 
 
 @dataclass(frozen=True)
@@ -104,6 +105,7 @@ class MemoryInventory:
         Reservation(RES_BOOTINFO, 0x180000, 0x1000),
         Reservation(RES_MEMORY_MAP, 0x200000, 0x100000),
         Reservation(RES_FRAMEBUFFER, 0xC0000000, 0x400000),
+        Reservation(RES_AP_TRAMPOLINE, 0xFF000, 0x1000),
     )
 
 
@@ -197,7 +199,7 @@ def validate_resource_ownership(mcfg: Mcfg | None, memory: MemoryInventory | Non
     if owners != 1:
         return False
 
-    if tuple(item.kind for item in memory.reservations) != (RES_KERNEL, RES_BOOTINFO, RES_MEMORY_MAP, RES_FRAMEBUFFER):
+    if tuple(item.kind for item in memory.reservations) != (RES_KERNEL, RES_BOOTINFO, RES_MEMORY_MAP, RES_FRAMEBUFFER, RES_AP_TRAMPOLINE):
         return False
     for reservation in memory.reservations:
         if reservation.flags != RES_VALID:
@@ -349,7 +351,7 @@ class EcamResourceOwnershipReferenceTests(unittest.TestCase):
             with self.subTest(region=region):
                 self.assertFalse(validate_resource_ownership(Mcfg(), MemoryInventory(ranges=(region,)), 0))
 
-    def test_all_four_valid_reservations_are_required(self) -> None:
+    def test_all_five_valid_reservations_are_required(self) -> None:
         for mutation in (
             {"reservation_count": 3},
             {"reservations_capacity": 3},
@@ -363,6 +365,10 @@ class EcamResourceOwnershipReferenceTests(unittest.TestCase):
     def test_reservation_overlap_is_rejected(self) -> None:
         reservations = list(MemoryInventory().reservations)
         reservations[3] = Reservation(RES_FRAMEBUFFER, 0xE0000000, 0x1000)
+        memory = replace(MemoryInventory(), reservations=tuple(reservations))
+        self.assertFalse(validate_resource_ownership(Mcfg(), memory, 0))
+        reservations = list(MemoryInventory().reservations)
+        reservations[4] = Reservation(RES_AP_TRAMPOLINE, 0xE0000000, 0x1000)
         memory = replace(MemoryInventory(), reservations=tuple(reservations))
         self.assertFalse(validate_resource_ownership(Mcfg(), memory, 0))
 

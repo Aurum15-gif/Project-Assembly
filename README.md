@@ -2,14 +2,13 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — AP trampoline image and single-flight launch mailbox (Milestone 75)
+## Current milestone — UEFI low-memory AP trampoline handoff (Milestone 76)
 
-- Added a standalone, position-independent 4 KiB SIPI trampoline source at `boot/ap_trampoline.asm`. It contains a fixed header and mailbox, an APIC-ID check, atomic single-flight mailbox claim, a 16-bit to 32-bit to 64-bit bridge, CR3 load, PAE/optional LA57 setup, EFER.LME/NXE enable, and a non-returning handoff to a future AP secondary entry.
-- The trampoline requires a below-1-MiB page, a nonzero page-aligned CR3 root below 4 GiB, an APIC base below 2^36, and a 48- or 57-bit address space. It verifies the AP's APIC/MSR/x2APIC capabilities and current `IA32_APIC_BASE` state before completing the transition. It passes the CPU-local record, full APIC ID, launch generation, and root generation to the target entry.
-- Added `ap_trampoline_prepare`, which verifies the owner-held global paging mutation lock with interrupts disabled, validates the image/APIC/sequence/MADT input ranges and target identity, invokes trusted read-only page/root provenance callbacks, publishes the mailbox READY last, then fills the SIPI vector in the command template. It does not send INIT/SIPI or write APIC registers.
-- `build.sh` assembles the flat image separately, enforces exactly 4096 bytes, and packages it as `EFI/PROJECT/APTRAMP.BIN`; the helper object is linked into both kernel outputs. The artifact verifier validates the image header and canonical empty mailbox. The current bootloader does not load/copy the image and startup does not call the helper.
-- Added `docs/AP_TRAMPOLINE.md`, expanded `docs/APIC_DISCOVERY.md`, and 73 focused AP trampoline reference/source-contract tests plus 15 artifact-verifier tests. The artifact verifier checks the fixed header/mailbox layout, not instruction semantics; these tests do not execute NASM. Native assembly/link and QEMU/OVMF boot remain required.
-- **Current limit:** Project Assembly remains BSP-only. There is no below-1-MiB allocator/copy path, APIC ICR writer, INIT/SIPI transport, AP IDT vector, permanent per-CPU GDT/TSS/IDT setup, or AP online admission. The AP secondary entry must normalize remaining CR0/CR4/EFER policy to the BSP before joining SMP state.
+- The UEFI loader now opens the separately packaged `EFI/PROJECT/APTRAMP.BIN`, allocates one `EfiLoaderData` page with `AllocateMaxAddress`, and requires its physical base to be page-aligned in `0x1000..0xFF000` (the complete page remains below 1 MiB).
+- The loader accumulates short reads to exactly 4096 bytes, probes one extra byte to reject oversized files, validates the fixed v1 image header and canonical EMPTY mailbox, then publishes the trampoline physical base and size in BootInfo protocol v2.
+- The low page is explicitly recorded as a boot-owned memory reservation and excluded from the prospective conventional-memory allocation plan. The kernel rejects malformed or out-of-range trampoline metadata.
+- This milestone only loads and reserves the image. It does not prepare the launch mailbox, create an AP stack, map the AP transition environment, write APIC registers, send INIT/SIPI, or bring an AP online. NASM and firmware/emulator execution remain required before relying on the code.
+- **Current limit:** Project Assembly remains BSP-only. APIC ICR transport, AP IDT vector handling, permanent per-CPU GDT/TSS/IDT setup, AP admission, TLB shootdowns, and SMP hardware validation remain future work.
 
 ## Previous milestone — retired-root finalization gate (Milestone 71)
 
