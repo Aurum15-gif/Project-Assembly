@@ -28,7 +28,7 @@ def evaluate_outcomes(outcomes: Mapping[str, str]) -> tuple[bool, list[str]]:
     problems: list[str] = []
     normalized: dict[str, str] = {}
 
-    for step in (*REQUIRED_STEPS, "qemu-boot", "qemu-nmi-test", "qemu-mce-test"):
+    for step in (*REQUIRED_STEPS, "qemu-boot", "qemu-nmi-test", "qemu-mce-test", "qemu-double-fault-test"):
         outcome = outcomes.get(step)
         if not isinstance(outcome, str) or not outcome.strip():
             problems.append(f"{step}: outcome was not reported")
@@ -46,7 +46,7 @@ def evaluate_outcomes(outcomes: Mapping[str, str]) -> tuple[bool, list[str]]:
 
     build_outcome = normalized.get("native-build")
     qemu_outcome = normalized.get("qemu-boot")
-    fault_test_steps = ("qemu-nmi-test", "qemu-mce-test")
+    fault_test_steps = ("qemu-nmi-test", "qemu-mce-test", "qemu-double-fault-test")
     if build_outcome == "success":
         if qemu_outcome is not None and qemu_outcome != "success":
             problems.append(f"qemu-boot: expected success after a successful native build, got {qemu_outcome}")
@@ -79,7 +79,7 @@ def evaluate_outcomes(outcomes: Mapping[str, str]) -> tuple[bool, list[str]]:
 
 def main() -> int:
     """Read GitHub Actions step outcomes and enforce the final gate."""
-    names = (*REQUIRED_STEPS, "qemu-boot", "qemu-nmi-test", "qemu-mce-test")
+    names = (*REQUIRED_STEPS, "qemu-boot", "qemu-nmi-test", "qemu-mce-test", "qemu-double-fault-test")
     outcomes = {
         name: os.environ.get(f"NATIVE_STEP_{name.upper().replace('-', '_')}", "")
         for name in names
