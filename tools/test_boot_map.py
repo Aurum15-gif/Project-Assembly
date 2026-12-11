@@ -140,6 +140,24 @@ def estimate_tables(ranges, levels):
     return total
 
 
+def validate_gop_framebuffer_descriptor(descriptors, base, length):
+    if base <= 0 or length <= 0 or base % PAGE or length % PAGE:
+        raise ValueError("invalid GOP framebuffer extent")
+    end = base + length
+    if end > (1 << 64) or end <= base:
+        raise ValueError("GOP framebuffer overflow")
+    overlaps = [d for d in descriptors if d.base < end and base < d.end]
+    if not overlaps:
+        return True
+    containing_mmio = [
+        d for d in overlaps
+        if d.kind == EFI_MEMORY_MAPPED_IO and d.base <= base and d.end >= end
+    ]
+    if len(overlaps) == 1 and len(containing_mmio) == 1:
+        return False
+    raise ValueError("GOP framebuffer conflicts with a UEFI memory descriptor")
+
+
 def build_plan(*, sections, descriptors, boot_info, memory_map, acpi_ranges,
                framebuffer, pat3, physical_bits=48, virtual_bits=48, levels=4,
                memory_map_descriptor_size=64, memory_map_descriptor_version=1,
@@ -206,8 +224,9 @@ def build_plan(*, sections, descriptors, boot_info, memory_map, acpi_ranges,
         raise ValueError("invalid framebuffer")
     fb_start = page_floor(fb_base)
     fb_end = page_ceil(fb_base + fb_size)
-    contains_descriptor(descriptors, fb_start, fb_end - fb_start,
-                        EFI_MEMORY_MAPPED_IO, False)
+    framebuffer_unlisted = validate_gop_framebuffer_descriptor(
+        descriptors, fb_start, fb_end - fb_start
+    )
     if not canonical_positive(fb_start, fb_end - fb_start, physical_bits, virtual_bits):
         raise ValueError("framebuffer outside canonical physical range")
     out.append(MapRange(fb_start, fb_end - fb_start,
@@ -223,9 +242,20 @@ def build_plan(*, sections, descriptors, boot_info, memory_map, acpi_ranges,
         "pages": pages,
         "bytes": total_bytes,
         "tables": estimate_tables(result, levels),
+        "gop_framebuffer_unlisted": framebuffer_unlisted,
         "levels": levels,
         "plan_only": True,
     }
+
+
+class BootMapFramebufferSourceTests(unittest.TestCase):
+    def test_unlisted_gop_exception_requires_zero_descriptor_overlaps(self):
+        source = (Path(__file__).resolve().parents[1] / "kernel/mm/boot_map.asm").read_text()
+        abi = (Path(__file__).resolve().parents[1] / "include/boot_map.inc").read_text()
+        self.assertIn("BOOT_MAP_FLAG_GOP_FB_UNDESCRIBED", abi)
+        self.assertIn("cmp dword [rel boot_map_descriptor_diag_overlap_count], 0", source)
+        self.assertIn("mov dword [rsp + 36], 1", source)
+        self.assertIn("test eax, ~(BOOT_MAP_FLAG_VALID | BOOT_MAP_FLAG_PLAN_ONLY | BOOT_MAP_FLAG_GOP_FB_UNDESCRIBED)", source)
 
 
 class BootMapInstallerSourceTests(unittest.TestCase):
@@ -314,6 +344,7 @@ class BootMapTests(unittest.TestCase):
 
     def test_framebuffer_uses_uc_pat_index_three(self):
         plan = self.build()
+        self.assertFalse(plan["gop_framebuffer_unlisted"])
         fb = next(r for r in plan["ranges"] if r.owner == OWNER_FB)
         self.assertEqual((fb.base, fb.length), (0xC0000000, 0x3000))
         self.assertEqual(fb.flags, WRITE | NX | PWT | PCD)
@@ -322,9 +353,22 @@ class BootMapTests(unittest.TestCase):
         with self.assertRaises(ValueError):
             self.build(pat3=6)
 
-    def test_rejects_framebuffer_not_mmio(self):
+    def test_gop_framebuffer_without_any_descriptor_is_explicitly_accepted(self):
+        desc = [d for d in self.descriptors if d.kind != EFI_MEMORY_MAPPED_IO]
+        plan = self.build(descriptors=desc)
+        self.assertTrue(plan["gop_framebuffer_unlisted"])
+        fb = next(r for r in plan["ranges"] if r.owner == OWNER_FB)
+        self.assertEqual(fb.flags, WRITE | NX | PWT | PCD)
+
+    def test_rejects_gop_framebuffer_conflicting_with_other_descriptor_type(self):
         desc = [d for d in self.descriptors if d.kind != EFI_MEMORY_MAPPED_IO]
         desc.append(Descriptor(EFI_LOADER_DATA, 0xC0000000, 0x400000, True))
+        with self.assertRaises(ValueError):
+            self.build(descriptors=desc)
+
+    def test_rejects_partial_mmio_descriptor_for_gop_framebuffer(self):
+        desc = [d for d in self.descriptors if d.kind != EFI_MEMORY_MAPPED_IO]
+        desc.append(Descriptor(EFI_MEMORY_MAPPED_IO, 0xC0000000, PAGE, False))
         with self.assertRaises(ValueError):
             self.build(descriptors=desc)
 

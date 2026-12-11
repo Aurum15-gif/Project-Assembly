@@ -1140,6 +1140,7 @@ boot_map_plan_build:
     ; caller's descriptor array and raw UEFI map bytes. It is safe to report
     ; later validation errors through this pointer.
     mov rbp, [rsp + 32]
+    mov dword [rsp + 36], 0       ; set only for a GOP framebuffer absent from all UEFI descriptors
 
     cmp dword [r15 + PAGING_INFO.flags], 0
     je .plan_paging
@@ -1413,7 +1414,16 @@ boot_map_plan_build:
     mov ecx, EFI_MEMORY_MAPPED_IO
     call boot_map_descriptor_find
     test rax, rax
-    jz .plan_descriptor
+    jnz .plan_framebuffer_descriptor_valid
+    ; GOP itself is the firmware-provided authority for this hardware frame
+    ; buffer. UEFI permits an OS loader to use a physical range not described
+    ; by GetMemoryMap at its discretion. Accept that case only when the complete
+    ; typed inventory proves no descriptor of any type overlaps the interval.
+    ; Any partial/other-type overlap remains a hard descriptor failure.
+    cmp dword [rel boot_map_descriptor_diag_overlap_count], 0
+    jne .plan_descriptor
+    mov dword [rsp + 36], 1
+.plan_framebuffer_descriptor_valid:
     ; PAT index 3 = PWT|PCD|PAT=0. Capture already validated all PAT types.
     mov rax, [rbx + BOOT_MAP_CONTEXT.cache_policy_info]
     mov rax, [rax + CACHE_POLICY_INFO.pat_msr]
@@ -1445,6 +1455,10 @@ boot_map_plan_build:
     test qword [rbp + BOOT_MAP_PLAN_INFO.total_pages], 0
     jz .plan_plan_error
     mov dword [rbp + BOOT_MAP_PLAN_INFO.flags], (BOOT_MAP_FLAG_VALID | BOOT_MAP_FLAG_PLAN_ONLY)
+    cmp dword [rsp + 36], 0
+    je .plan_framebuffer_provenance_done
+    or dword [rbp + BOOT_MAP_PLAN_INFO.flags], BOOT_MAP_FLAG_GOP_FB_UNDESCRIBED
+.plan_framebuffer_provenance_done:
     mov dword [rbp + BOOT_MAP_PLAN_INFO.last_error], BOOT_MAP_ERROR_NONE
     xor eax, eax
     jmp .plan_return
@@ -1637,8 +1651,13 @@ boot_map_install:
     test dword [r15 + PAGING_INFO.flags], PAGING_FLAG_VALID
     jz .install_context
 
-    cmp dword [rbp + BOOT_MAP_PLAN_INFO.flags], (BOOT_MAP_FLAG_VALID | BOOT_MAP_FLAG_PLAN_ONLY)
+    mov eax, [rbp + BOOT_MAP_PLAN_INFO.flags]
+    mov edx, eax
+    and edx, ~BOOT_MAP_FLAG_GOP_FB_UNDESCRIBED
+    cmp edx, (BOOT_MAP_FLAG_VALID | BOOT_MAP_FLAG_PLAN_ONLY)
     jne .install_plan
+    test eax, ~(BOOT_MAP_FLAG_VALID | BOOT_MAP_FLAG_PLAN_ONLY | BOOT_MAP_FLAG_GOP_FB_UNDESCRIBED)
+    jnz .install_plan
     cmp dword [rbp + BOOT_MAP_PLAN_INFO.reserved], 0
     jne .install_plan
     mov eax, [rbp + BOOT_MAP_PLAN_INFO.range_count]

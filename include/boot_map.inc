@@ -12,6 +12,7 @@
 %define BOOT_MAP_FLAG_BUILT_INACTIVE     (1 << 2)
 %define BOOT_MAP_FLAG_FAILED             (1 << 3)
 %define BOOT_MAP_FLAG_PARTIAL            (1 << 4)
+%define BOOT_MAP_FLAG_GOP_FB_UNDESCRIBED (1 << 5)
 
 %define BOOT_MAP_INSTALL_FLAG_VALID          (1 << 0)
 %define BOOT_MAP_INSTALL_FLAG_PREFLIGHT      (1 << 1)
