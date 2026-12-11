@@ -38,15 +38,16 @@ address-space readiness seal.
 
 ## M146 live-state snapshot
 
-M146 adds arch_capture_transition_state, an 88-byte caller-owned snapshot of
-the BSP continuation RIP/RSP, entry RFLAGS, GDTR, IDTR, TR selector, and
-CS/SS/DS/ES/FS/GS selectors. It publishes its VALID bit only after all fields
-are captured. The ABI and limitations are documented in
-docs/TRANSITION_STATE_CAPTURE.md.
+M146 introduced arch_capture_transition_state; M149 extends its caller-owned
+record from 88 to 144 bytes. The current snapshot contains continuation
+RIP/RSP, entry RFLAGS, GDTR/IDTR, TR and segment selectors, CR0/CR3/CR4,
+IA32_EFER, IA32_FS_BASE, IA32_GS_BASE, and IA32_KERNEL_GS_BASE. It publishes
+VALID only after all fields are captured. The exact ABI and limitations are
+documented in docs/TRANSITION_STATE_CAPTURE.md.
 
-This is capture only. It does not inspect descriptor entries or TSS contents,
-validate candidate-root mappings, capture FS/GS MSR bases, refresh CR3/CR4/EFER,
-or participate in startup. It is not sufficient to authorize a switch.
+This remains capture only. It does not interpret PCID/no-flush semantics,
+validate the captured paging mode, prove FS/GS base mappings, or participate
+in startup. It is not sufficient to authorize a switch.
 
 
 ## M147 candidate-root range verification
