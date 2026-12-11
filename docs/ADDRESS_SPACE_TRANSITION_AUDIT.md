@@ -261,3 +261,25 @@ path, not a physical hardware event. It does not decode machine-check banks or
 recover. The test does not enable MCE or write CR4/MSRs during normal startup;
 the emulator's supported CPU/firmware state must accept the injection.
 Candidate-root verification remains opt-in and no CR3 switch occurs.
+
+
+## M155 generation-sealed transition precondition snapshot
+
+M155 integrates `address_space_build_verify_transition_preconditions` with the
+M153/M154 fault-path verifier. It captures the build seal, paging-space and
+mapping-ledger generations, allocator generation and inventory pointers/counts,
+root-set generation/header/candidate descriptor, installer result identities,
+paging-context callback pointers/cookies, and cache-policy record. Mutable
+metadata is sampled while holding the shared page-table mutation lock. The
+lock is then released for the composed descriptor and transition-range audit,
+with live paging-pair and PAT/MTRR checks. The verifier reacquires the lock and
+rechecks the snapshots before returning success; it also performs final live
+paging-pair/cache checks after releasing the lock.
+
+This closes the time-of-check/time-of-use gap between independent range proofs
+and their shared software metadata. Errors fail closed for lock contention,
+registry corruption, stale generations, and cache-state drift. The routine is
+standalone: it is not called by startup, the build seal, activation READY, or
+the QEMU NMI/MCE smoke tests. It does not change CR0/CR3/CR4, MSRs, paging
+structures, TLB state, descriptor registers, or interrupt state; IF must already
+be clear. It does not load CR3.
