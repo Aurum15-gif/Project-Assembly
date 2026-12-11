@@ -332,12 +332,12 @@ for token in (
     "PAGING_SPACE_CONTEXT.resolver_cookie",
 ):
     assert token in descriptor, token
-assert descriptor.count("VERIFY_TSS_STACK ") == 4
+assert descriptor.count("VERIFY_TSS_STACK ") == 5
 assert "cmp qword [r13 + BSP_TSS_IST4], 0" in descriptor
 assert "cmp qword [r13 + BSP_TSS_IST7], 0" in descriptor
 assert "cmp qword [r13 + BSP_TSS_RESERVED2], 0" in descriptor
 assert "cmp word [r13 + BSP_TSS_IO_MAP_BASE], BSP_TSS_SIZE" in descriptor
-assert "cmp qword [rsp + 24], BSP_IDT_ENTRY_COUNT" in descriptor
+assert "cmp rax, BSP_IDT_ENTRY_COUNT" in descriptor
 for vector, ist in ((2, 2), (8, 1), (18, 3)):
     assert f"cmp qword [rsp + 24], {vector}" in descriptor
     assert f"mov edx, {ist}" in descriptor
