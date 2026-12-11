@@ -20,6 +20,7 @@ DEFAULT REL
 %include "include/cache_policy.inc"
 %include "include/ap_trampoline.inc"
 %include "include/apic_info.inc"
+%include "include/cpu_info.inc"
 %include "include/paging_smp.inc"
 %include "include/page_allocator.inc"
 %include "include/page_access.inc"
