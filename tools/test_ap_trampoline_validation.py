@@ -793,6 +793,11 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("PAGE_OWNER_AP_CPU_LOCAL", VALIDATOR)
         self.assertIn("add r13, PAGE_ALLOCATOR_PAGE_SIZE", VALIDATOR)
 
+    def test_local_cache_validator_imports_cpu_info_abi(self):
+        self.assertIn('%include "include/cpu_info.inc"', VALIDATOR)
+        self.assertIn("CPU_INFO_size", VALIDATOR)
+        self.assertIn("CPU_INFO.features", VALIDATOR)
+
     def test_code_extent_checks_final_byte_after_recomputing_end(self):
         self.assertIn(
             "mov rax, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.entry_code_base]\n"
