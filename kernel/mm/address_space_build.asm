@@ -1749,10 +1749,12 @@ address_space_build_verify_transition_preconditions:
     call paging_global_lock_release
     mov dword [rsp + 320], 0
 
-    ; Run the composed M147/M150/M151 plus M148 descriptor/stack/handler audit.
+    ; Run the full M152 fatal exception-path audit. It composes the descriptor,
+    ; CPU-mode, stack and handler-target checks, then verifies the exception
+    ; entry/dispatcher, serial writer, diagnostic strings and state mappings.
     mov rdi, rbx
     mov rsi, r12
-    call address_space_build_verify_descriptor_state
+    call address_space_build_verify_fault_path
     test eax, eax
     jnz .precond_return
 
