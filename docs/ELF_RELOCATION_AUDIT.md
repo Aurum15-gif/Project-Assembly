@@ -65,3 +65,19 @@ header tables. The focused relocation suite now contains 22 tests.
 
 These checks harden the parser against malformed ELF metadata; they do not
 replace native assembly, linker output inspection, or UEFI/QEMU execution.
+
+
+## Milestone 54 — ELF symbol binding boundary validation
+
+The symbol-table parser now enforces the ELF `sh_info` contract instead of
+checking only that the declared local-symbol boundary is within the table:
+
+- At least the mandatory null symbol must be included in the local-symbol
+  prefix.
+- Every symbol before `sh_info` must have `STB_LOCAL` binding.
+- Every symbol at or after `sh_info` must not have `STB_LOCAL` binding.
+
+Three regression cases reject a zero local-symbol boundary, a non-local symbol
+inside the local prefix, and a local symbol after the prefix. The focused
+relocation suite now contains 25 tests. This remains synthetic parser testing;
+no native ELF from the project has yet been produced in this environment.

@@ -317,3 +317,19 @@ Native assembly and UEFI/QEMU validation remain blocked in this environment:
 NASM, QEMU, and OVMF are not installed, and previous package-index refreshes
 could not reach configured Debian mirrors. No claim of native build or firmware
 boot success is made.
+
+
+## Milestone 54 — ELF symbol binding boundary validation
+
+The relocation auditor now enforces the ELF symbol table's `sh_info` local
+symbol boundary. It rejects a boundary that omits the null symbol, a non-local
+symbol inside the local prefix, or a local symbol after the prefix. Three new
+synthetic malformed-ELF tests were added; `tools/test_relocations.py` passes all
+25 cases. Python compilation and `git diff --check` pass.
+
+A full `make check` attempt did not complete within the available execution
+window; it reached the paging-space test after earlier suites had passed. The
+paging-space suite and activation-readiness suite pass when run independently.
+Native assembly/link and QEMU/OVMF remain blocked by missing NASM, QEMU, and OVMF.
+No hardware was accessed, and paging activation remains disconnected from
+startup.

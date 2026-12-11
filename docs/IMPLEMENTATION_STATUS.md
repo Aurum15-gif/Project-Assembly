@@ -1,9 +1,9 @@
 # Implementation Status
 
-## Current milestone — ELF relocation auditor hardening (Milestone 52)
+## Current milestone — ELF symbol binding boundary validation (Milestone 54)
 
 **Source changes:** complete
-**Relocation parser regression tests:** passing (17 tests)
+**Relocation parser regression tests:** passing (25 tests)
 **Python compilation and shell syntax checks:** passing
 **Native NASM assembly/link:** blocked because NASM is unavailable
 **Actual QEMU/OVMF boot:** blocked because QEMU and OVMF are unavailable
@@ -16,12 +16,14 @@
 2. Required the null section at index zero to contain only zero fields.
 3. Rejected duplicate required kernel output sections and non-power-of-two
    section alignment values.
-4. Validated symbol-table alignment and rejected ordinary symbol section
-   indices that fall outside the section table.
-5. Added six malformed-ELF regression tests covering header size, section-table
-   alignment, section zero, duplicate output sections, section alignment, and
-   invalid symbol section indices.
-6. Documented the supported relocation model and parser validation boundary in
+4. Validated symbol-table alignment, linked string tables, null symbol, and
+   symbol section indices.
+5. Enforced the ELF `sh_info` local-symbol prefix: the prefix must include the
+   null symbol, contain only local symbols, and be followed only by non-local
+   symbols.
+6. Added regression tests for malformed ELF headers, section tables, symbol
+   indices, null symbols, and local/non-local binding boundaries.
+7. Documented the supported relocation model and parser validation boundary in
    `docs/ELF_RELOCATION_AUDIT.md`.
 
 ### Runtime and validation boundary

@@ -234,6 +234,29 @@ class RelocationAuditTests(unittest.TestCase):
         with self.assertRaisesRegex(RelocationAuditError, "local-symbol boundary"):
             audit_elf(bytes(data))
 
+
+    def test_rejects_symbol_table_without_null_local_symbol_boundary(self) -> None:
+        data = bytearray(_elf_fixture())
+        section_table = struct.unpack_from("<Q", data, 40)[0]
+        struct.pack_into("<I", data, section_table + 8 * 64 + 44, 0)
+        with self.assertRaisesRegex(RelocationAuditError, "local-symbol boundary"):
+            audit_elf(bytes(data))
+
+    def test_rejects_global_symbol_before_local_boundary(self) -> None:
+        data = bytearray(_elf_fixture())
+        section_table = struct.unpack_from("<Q", data, 40)[0]
+        struct.pack_into("<I", data, section_table + 8 * 64 + 44, 2)
+        with self.assertRaisesRegex(RelocationAuditError, "violates its local-symbol boundary"):
+            audit_elf(bytes(data))
+
+    def test_rejects_local_symbol_after_local_boundary(self) -> None:
+        data = bytearray(_elf_fixture())
+        section_table = struct.unpack_from("<Q", data, 40)[0]
+        symtab_offset = struct.unpack_from("<Q", data, section_table + 8 * 64 + 24)[0]
+        struct.pack_into("<B", data, symtab_offset + 24 + 4, 0x00)
+        with self.assertRaisesRegex(RelocationAuditError, "violates its local-symbol boundary"):
+            audit_elf(bytes(data))
+
     def test_rejects_extended_symbol_section_index(self) -> None:
         data = bytearray(_elf_fixture())
         section_table = struct.unpack_from("<Q", data, 40)[0]

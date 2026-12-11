@@ -2,7 +2,7 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — ELF relocation auditor hardening (Milestone 52)
+## Current milestone — ELF symbol binding boundary validation (Milestone 54)
 
 - Hardened `tools/check_relocations.py` to validate ELF identification/header sizes, section-table alignment and null section zero, unique required output sections, power-of-two section alignment, and symbol section indices before accepting relocation records.
 - Added six malformed-ELF regression tests; the relocation suite now contains 17 tests.

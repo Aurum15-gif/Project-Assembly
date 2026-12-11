@@ -152,19 +152,24 @@ def _parse_symbol_tables(data: bytes, sections: list[Section]) -> dict[int, list
             raise RelocationAuditError(f"symbol table {section.name!r} links to a malformed string table")
         raw_symbols = _bounded_slice(data, section.offset, section.size, f"symbol table {section.name}")
         symbol_count = section.size // 24
-        if section.info > symbol_count:
+        if section.info < 1 or section.info > symbol_count:
             raise RelocationAuditError(f"symbol table {section.name!r} has an invalid local-symbol boundary")
         symbols: list[Symbol] = []
         if section.offset % 8:
             raise RelocationAuditError(f"symbol table {section.name!r} is misaligned")
-        for offset in range(0, len(raw_symbols), 24):
-            name_offset, _info, _other, shndx, value, _size = struct.unpack_from("<IBBHQQ", raw_symbols, offset)
+        for symbol_index, offset in enumerate(range(0, len(raw_symbols), 24)):
+            name_offset, symbol_info, _other, shndx, value, _size = struct.unpack_from("<IBBHQQ", raw_symbols, offset)
+            binding = symbol_info >> 4
+            if (symbol_index < section.info and binding != 0) or (symbol_index >= section.info and binding == 0):
+                raise RelocationAuditError(
+                    f"symbol table {section.name!r} violates its local-symbol boundary at index {symbol_index}"
+                )
             if shndx in (SHN_XINDEX,) or (shndx >= SHN_LORESERVE and shndx != SHN_ABS):
                 raise RelocationAuditError(f"symbol table {section.name!r} uses an unsupported reserved/extended section index")
             if shndx not in (SHN_UNDEF, SHN_ABS) and shndx >= len(sections):
                 raise RelocationAuditError(f"symbol table {section.name!r} contains an invalid section index")
             name = "" if name_offset == 0 else _cstring(strings, name_offset, "ELF symbol")
-            if offset == 0 and (name_offset, _info, _other, shndx, value, _size) != (0, 0, 0, 0, 0, 0):
+            if offset == 0 and (name_offset, symbol_info, _other, shndx, value, _size) != (0, 0, 0, 0, 0, 0):
                 raise RelocationAuditError(f"symbol table {section.name!r} does not begin with the required null symbol")
             symbols.append(Symbol(name, value, shndx))
         tables[section.index] = symbols
