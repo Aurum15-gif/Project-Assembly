@@ -433,10 +433,11 @@ kernel_exception_dispatch:
     jmp .exception_halt
 kernel_exception_dispatch_end:
 
-; Isolated QEMU test entry: the harness sets RSP to a non-canonical address
-; then redirects RIP here. PUSH raises #SS; failure to stack that #SS raises
-; #DF, which must switch to the installed IST1 emergency stack.
+; Isolated QEMU test entry: after the armed wake-up NMI returns to this
+; address on the original valid stack, move RSP to a non-canonical address.
+; PUSH raises #SS; failure to stack that #SS raises #DF through IST1.
 double_fault_test_trigger:
+    mov rsp, 0x0200000000000008
     push rax
     ud2                         ; reached only if the test precondition failed
 double_fault_test_trigger_end:
