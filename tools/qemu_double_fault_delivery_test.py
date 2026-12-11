@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import json
 import os
+import re
 from pathlib import Path
 import shutil
 import signal
@@ -431,6 +432,13 @@ def run_double_fault_delivery_test(
                 stop_reply = debugger.request("?")
                 if not stop_reply.startswith(("T", "S")):
                     raise RuntimeError(f"QEMU GDB stub did not report a stopped CPU: {stop_reply!r}")
+                thread_match = re.search(r"(?:^|;)thread:([^;]+)", stop_reply)
+                if thread_match is None:
+                    raise RuntimeError(f"QEMU GDB stop reply omitted the selected CPU thread: {stop_reply!r}")
+                thread_id = thread_match.group(1)
+                stage = f"selecting BSP GDB thread {thread_id}"
+                if debugger.request(f"Hg{thread_id}") != "OK":
+                    raise RuntimeError(f"QEMU GDB stub could not select BSP thread {thread_id!r}")
 
                 stage = "reading guest RIP"
                 current_rip = debugger.read_register(GDB_REG_RIP)
