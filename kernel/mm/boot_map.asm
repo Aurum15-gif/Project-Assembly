@@ -1474,8 +1474,8 @@ boot_map_plan_build:
     mov [rel boot_map_plan_ranges_diag], eax
     mov rax, [rbp + BOOT_MAP_PLAN_INFO.table_pages]
     mov [rel boot_map_plan_tables_diag], rax
-    test qword [rbp + BOOT_MAP_PLAN_INFO.total_pages], 0
-    jnz .plan_nonempty
+    cmp qword [rbp + BOOT_MAP_PLAN_INFO.total_pages], 0
+    jne .plan_nonempty
     mov dword [rel boot_map_plan_failure_stage], 12
     jmp .plan_plan_error
 .plan_nonempty:
