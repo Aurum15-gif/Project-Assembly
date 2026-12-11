@@ -576,8 +576,13 @@ address_space_build_verify_transition_state:
 ; supervisor, WB PAT0, and satisfy the requested W^X permissions.
 GLOBAL address_space_transition_verify_range
 address_space_transition_verify_range:
-    ; R10=CACHE_POLICY_INFO *; PAT/MTRR policy is proven for every touched
-    ; 4-KiB physical page after translation and permission checks.
+    ; R10=CACHE_POLICY_INFO *; PAT/MTRR policy is revalidated before each
+    ; critical range walk, then every touched 4-KiB page is checked for WB.
+    ; Require IF=0 for a bounded single-CPU continuity audit (NMI/MCE remain).
+    pushfq
+    pop rax
+    test rax, (1 << 9)
+    jnz .transition_range_bad
     test r10, r10
     jz .transition_range_bad
     test r10, 7
@@ -624,6 +629,11 @@ address_space_transition_verify_range:
     mov r14, rax
     cmp r13, r14
     jae .transition_range_error
+    ; Recheck raw PAT/MTRR MSRs for every independently requested region.
+    mov rdi, [rsp]
+    call cache_policy_verify_live_snapshot
+    test eax, eax
+    jnz .transition_range_error
 .transition_range_page:
     mov rdi, rbx
     mov rsi, r13
