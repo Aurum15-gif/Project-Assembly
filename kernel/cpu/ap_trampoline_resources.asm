@@ -17,6 +17,7 @@ DEFAULT REL
 %include "include/page_allocator.inc"
 %include "include/page_access.inc"
 %include "include/paging.inc"
+%include "include/paging_guard.inc"
 %include "include/paging_smp.inc"
 
 EXTERN paging_global_lock_is_owned
@@ -27,6 +28,8 @@ EXTERN page_access_owner_contains
 EXTERN ap_trampoline_validate_root
 EXTERN ap_trampoline_validate_canonical
 EXTERN paging_space_validate_pair
+EXTERN paging_guard_reserve
+EXTERN paging_guard_release
 EXTERN paging_space_validate_ledger
 EXTERN paging_space_ranges_disjoint
 EXTERN paging_space_register_verified
@@ -945,7 +948,7 @@ ap_trampoline_resources_map_rollback_internal:
     push r12
     push r13
     push r14
-    sub rsp, 16                    ; call aligned
+    sub rsp, 80                    ; aligned; 56-byte guard release request at +16
     mov rbx, rdi
     mov rbp, rsi
     mov r12, [rdx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.unmap_context]
@@ -993,9 +996,51 @@ ap_trampoline_resources_map_rollback_internal:
     jmp .rollback_stack
 
 .rollback_done:
+    ; Do not retire the guard reservation until every transaction-owned stack
+    ; page is absent. The release helper revalidates both the root and PTEs.
+    mov rax, [rbx + AP_TRAMPOLINE_MAP_TRANSACTION.stack_virtual_base]
+    sub rax, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .rollback_corrupt
+    mov [rsp + 16 + PAGING_GUARD_RESERVATION.guard_virtual_base], rax
+    mov rax, [rbx + AP_TRAMPOLINE_MAP_TRANSACTION.stack_virtual_base]
+    mov [rsp + 16 + PAGING_GUARD_RESERVATION.stack_virtual_base], rax
+    mov rax, [rbx + AP_TRAMPOLINE_MAP_TRANSACTION.stack_page_count]
+    mov [rsp + 16 + PAGING_GUARD_RESERVATION.stack_page_count], rax
+    mov rax, [rbx + AP_TRAMPOLINE_MAP_TRANSACTION.generation]
+    mov [rsp + 16 + PAGING_GUARD_RESERVATION.launch_generation], rax
+    mov rdx, [rbx + AP_TRAMPOLINE_MAP_TRANSACTION.resource_record]
+    test rdx, rdx
+    jz .rollback_corrupt
+    mov eax, [rdx + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
+    mov [rsp + 16 + PAGING_GUARD_RESERVATION.apic_id], eax
+    mov dword [rsp + 16 + PAGING_GUARD_RESERVATION.owner_id], PAGING_GUARD_OWNER_AP_STACK
+    mov rdx, [rbx + AP_TRAMPOLINE_MAP_TRANSACTION.space_context]
+    test rdx, rdx
+    jz .rollback_corrupt
+    mov rdx, [rdx + PAGING_SPACE_CONTEXT.target_paging_info]
+    test rdx, rdx
+    jz .rollback_corrupt
+    mov eax, [rdx + PAGING_INFO.virtual_address_bits]
+    mov [rsp + 16 + PAGING_GUARD_RESERVATION.virtual_address_bits], eax
+    mov dword [rsp + 16 + PAGING_GUARD_RESERVATION.flags], PAGING_GUARD_RESERVATION_VALID
+    mov dword [rsp + 16 + PAGING_GUARD_RESERVATION.reserved], 0
+    mov dword [rsp + 16 + PAGING_GUARD_RESERVATION.reserved2], 0
+    mov rdi, rbp
+    mov rsi, [rbx + AP_TRAMPOLINE_MAP_TRANSACTION.space_context]
+    lea rdx, [rsp + 16]
+    call paging_guard_release
+    test eax, eax
+    jnz .rollback_guard_failed
     mov dword [rbx + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_PREPARED
     mov dword [rbx + AP_TRAMPOLINE_MAP_TRANSACTION.rollback_error], 0
+    mov dword [rbx + AP_TRAMPOLINE_MAP_TRANSACTION.last_error], 0
     mov eax, [rsp + 0]
+    jmp .rollback_return
+.rollback_guard_failed:
+    mov [rbx + AP_TRAMPOLINE_MAP_TRANSACTION.last_error], eax
+    mov dword [rbx + AP_TRAMPOLINE_MAP_TRANSACTION.rollback_error], AP_TRAMPOLINE_RESOURCE_STATUS_GUARD
+    mov dword [rbx + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_ROLLBACK_REQUIRED
+    mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_ROLLBACK
     jmp .rollback_return
 .rollback_failed:
     mov [rbx + AP_TRAMPOLINE_MAP_TRANSACTION.rollback_error], eax
@@ -1007,7 +1052,7 @@ ap_trampoline_resources_map_rollback_internal:
     mov dword [rbx + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_ROLLBACK_REQUIRED
     mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_ROLLBACK
 .rollback_return:
-    add rsp, 16
+    add rsp, 80
     pop r14
     pop r13
     pop r12
@@ -1075,7 +1120,7 @@ ap_trampoline_resources_map_entry:
     push r13
     push r14
     push r15
-    sub rsp, 200                   ; aligned locals, range bounds, and callback scratch
+    sub rsp, 264                   ; includes an aligned local guard-reservation ABI block
     cld
     mov [rsp + 192], r10d          ; explicit recovery entry mode
     mov r12, rdi                   ; transaction journal
@@ -1663,7 +1708,11 @@ ap_trampoline_resources_map_entry:
     jne .map_invalid
     mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count]
     add rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_ledgered_count]
-    jz .map_invalid                ; ROLLBACK_REQUIRED must retain work to retry
+    jnz .map_recover_rollback
+    ; Zero remaining rows is legal only when the previous failure was guard
+    ; release itself. This retries release without inventing an unmap operation.
+    cmp dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.rollback_error], AP_TRAMPOLINE_RESOURCE_STATUS_GUARD
+    jne .map_invalid
     jmp .map_recover_rollback
 
 .map_pending_validated:
@@ -1710,6 +1759,8 @@ ap_trampoline_resources_map_entry:
     mov r8, [rsp + 80]
     add r8, [rsp + 88]
     jc .map_capacity_error
+    cmp dword [rsp + 192], AP_TRAMPOLINE_MAP_MODE_ROLLBACK
+    je .map_capacity_rollback
     cmp dword [rsp + 140], 0
     jne .map_capacity_remaining_ready
     mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count]
@@ -1718,11 +1769,44 @@ ap_trampoline_resources_map_entry:
     cmp rax, r8
     ja .map_capacity_error
     sub r8, rax
+.map_capacity_rollback:
+    xor r8d, r8d                  ; rollback never admits new ledger rows
 .map_capacity_remaining_ready:
     add r8, rdx
     jc .map_capacity_error
     cmp r8d, dword [rsp + 196]
     ja .map_capacity_error
+
+    ; Reserve one unmapped guard page immediately below the AP stack before
+    ; any mapping callback can publish stack leaves. Exact re-reservation is
+    ; idempotent for mapping/ledger/rollback recovery of the same launch.
+    lea rdi, [rsp + 208]
+    xor eax, eax
+    mov ecx, PAGING_GUARD_RESERVATION_size / 8
+    cld
+    rep stosq
+    mov rax, [rsp + 64]
+    sub rax, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .map_guard_error
+    mov [rsp + 208 + PAGING_GUARD_RESERVATION.guard_virtual_base], rax
+    mov rax, [rsp + 64]
+    mov [rsp + 208 + PAGING_GUARD_RESERVATION.stack_virtual_base], rax
+    mov rax, [rsp + 80]
+    mov [rsp + 208 + PAGING_GUARD_RESERVATION.stack_page_count], rax
+    mov rax, [r13 + AP_TRAMPOLINE_RESOURCE_RECORD.launch_generation]
+    mov [rsp + 208 + PAGING_GUARD_RESERVATION.launch_generation], rax
+    mov eax, [r13 + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
+    mov [rsp + 208 + PAGING_GUARD_RESERVATION.apic_id], eax
+    mov dword [rsp + 208 + PAGING_GUARD_RESERVATION.owner_id], PAGING_GUARD_OWNER_AP_STACK
+    mov eax, [r14 + AP_TRAMPOLINE_REQUEST.virtual_address_bits]
+    mov [rsp + 208 + PAGING_GUARD_RESERVATION.virtual_address_bits], eax
+    mov dword [rsp + 208 + PAGING_GUARD_RESERVATION.flags], PAGING_GUARD_RESERVATION_VALID
+    mov rdi, r15
+    mov rsi, rbp
+    lea rdx, [rsp + 208]
+    call paging_guard_reserve
+    test eax, eax
+    jnz .map_guard_error
 
     ; Existing recovery journals resolve exactly one durable pending page
     ; before resuming the ordinary stack-then-local mapping loops.
@@ -2079,13 +2163,16 @@ ap_trampoline_resources_map_entry:
 .map_generation:
     mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_GENERATION
     jmp .map_return
+.map_guard_error:
+    mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_GUARD
+    jmp .map_return
 .map_state:
     mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_STATE
     jmp .map_return
 .map_invalid:
     mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_INVALID
 .map_return:
-    add rsp, 200
+    add rsp, 264
     pop r15
     pop r14
     pop r13

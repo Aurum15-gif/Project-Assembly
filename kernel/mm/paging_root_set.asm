@@ -25,6 +25,7 @@ EXTERN paging_space_check_active_snapshot
 EXTERN paging_space_validate_pair
 EXTERN paging_space_validate_ledger
 EXTERN paging_space_ranges_disjoint
+EXTERN paging_guard_forget_root
 EXTERN paging_resolve_uefi_identity
 EXTERN paging_global_mutation_lock
 EXTERN paging_global_lock_try_acquire
@@ -1684,6 +1685,15 @@ paging_root_set_finalize_retired:
     call paging_smp_root_quiescent
     test eax, eax
     jz .finalize_active
+
+    ; The root is now empty, inactive, and permanently RETIRING. Remove its
+    ; virtual guard reservations before releasing the root page. A failed
+    ; release callback leaves the root retired and non-mappable, so dropping
+    ; its guard rows at this point cannot expose a live address space.
+    mov rdi, [rsp + 32]
+    call paging_guard_forget_root
+    test eax, eax
+    jz .finalize_metadata
 
     ; Release the empty root while the descriptor is still present and the
     ; global lock prevents alias scans. Failure leaves the descriptor retryable.

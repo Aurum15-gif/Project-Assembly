@@ -1,32 +1,66 @@
+## Milestone 88 — AP stack guard-page reservations (source-contract validation)
+
+- Added a root-scoped registry for one unmapped 4-KiB page immediately below
+  each AP stack. The 56-byte reservation ABI binds the guard to the target
+  root, full stack extent, APIC ID, launch generation, owner tag, and 48-/57-bit
+  canonical width. The registry has 256 bounded rows and fails closed when
+  busy or inconsistent.
+- New reservations require an inactive/unsealed root, IF=0, a valid mapping
+  ledger, and absent guard/stack translations. Exact re-registration is
+  idempotent only for the same launch identity to support mapping and recovery.
+- Both the generic 4-KiB/2-MiB map planner and the lifecycle-ledger writer
+  reject ranges overlapping a guard reservation. Full-commit planning is
+  rechecked under the shared mutation lock.
+- AP mapping reserves before its first page callback. The guard remains live
+  after successful mapping and through mapping, ledger, and rollback recovery.
+  Rollback removes the CPU-local and stack leaves first; guard release then
+  independently verifies every stack PTE absent. A failed guard release has a
+  retryable zero-mapping `ROLLBACK_REQUIRED` state.
+- Retired-root finalization forgets guard rows only after empty-root and SMP
+  quiescence proofs, while the root is permanently RETIRING and non-mappable.
+- Focused guard registry/planner/rollback/root-retirement suite: 28 PASS.
+  AP mapping suite: 94 PASS. ABI audit: 124 exported symbols and 99 call-frame
+  checks; local-label scope audit: 40 assembly sources.
+- All five bounded host groups passed independently: `make check-audit`,
+  `make check-boot`, `make check-build-transaction`, `make check-firmware`,
+  and `make check-memory`. Aggregate `make check` was not run as one command.
+- `make doctor`: native build BLOCKED because NASM is missing; virtual boot
+  BLOCKED because QEMU and `OVMF_CODE`/`OVMF_VARS` are missing. `make
+  native-build` stopped safely during prerequisite preflight; no assembly or
+  native link occurred.
+- Python tests are reference/source-contract checks. No native assembly,
+  firmware boot, or hardware behavior is claimed. AP startup, INIT/SIPI,
+  target-root activation, CR3/TLB changes, and multicore execution remain
+  disabled.
+
+## Milestone 87 — AP resource alias verification and initialization (source-contract validation)
+
+- Added the opt-in `ap_trampoline_resources_initialize` operation. It validates
+  complete active-root writable, supervisor-only, NX, effective-WB aliases for
+  both AP resource extents, registers the exact aliases, and zeroes the full
+  allocator-owned pages. The 88-byte initialization context uses the 40-byte
+  mode-aware page-access registry.
+- Focused initializer suite: 15 PASS; page-access canonicality, ownership,
+  alias, and zero-before-use checks pass. All five host groups passed at the
+  time. Native assembly/link, QEMU/OVMF boot, and hardware validation remain
+  unavailable and unclaimed.
+- Initialization remains opt-in and is not connected to AP startup.
+
 ## Milestone 86 — AP mapping recovery (source-contract validation)
 
-- Added three recovery entry points sharing the complete mapper preflight:
-  `ap_trampoline_resources_map_recover`,
+- Added `ap_trampoline_resources_map_recover`,
   `ap_trampoline_resources_ledger_recover`, and
-  `ap_trampoline_resources_map_rollback_recover`.
-- Mapping recovery verifies the exact pending PTE and retries the map callback
-  only after an independent absent result; a definite commit is reverified
-  before ledger publication. Ledger recovery verifies and retries only the
-  pending ledger row and never remaps it. Rollback recovery requires all
-  mapped pages to be ledgered and retries reverse-order unmapping.
-- Recovery resumes the ordinary page loop using persistent counters. The
-  shared mapper restores its full local stack frame on return. The 136-byte
-  journal and 40-byte callback context ABIs are unchanged.
-- Focused AP resource-map source/reference suite: 94 PASS.
-- All five bounded host groups passed independently during this checkpoint:
-  `make check-audit`, `make check-boot`, `make check-build-transaction`,
-  `make check-firmware`, and `make check-memory`. The final capacity and stack
-  frame refinements were rechecked by `make check-audit`, `make check-memory`,
-  and the focused AP mapping suite. The audit checked 39 NASM
-  source/object pairs, one separately packaged flat image, three linker
-  invocations, 118 exported symbols, and 93 call-entry stack checks.
-- `make doctor` reports native build and virtual boot BLOCKED because NASM,
-  QEMU, `OVMF_CODE`, and `OVMF_VARS` are missing. `make native-build` stopped
-  safely during prerequisite preflight; no native assembly or link occurred.
-- Native status unchanged: NASM, QEMU, `OVMF_CODE`, and `OVMF_VARS` are
-  unavailable. No native assembly/link, firmware boot, or hardware validation
-  is claimed. AP startup, INIT/SIPI delivery, CR3 activation, TLB invalidation,
-  and multicore execution remain disabled.
+  `ap_trampoline_resources_map_rollback_recover`. All share the mapper's full
+  request/root, inactive-root, ledger, generation, extent, storage-disjointness,
+  and capacity preflight.
+- Mapping recovery verifies the pending translation and retries a map only
+  after exact absence; ledger recovery never remaps; rollback recovery removes
+  only ledger-owned pages in reverse order.
+- Focused AP mapping suite: 94 PASS. At that milestone all five bounded host
+  groups passed independently. The current Milestone 88 audit is the
+  authoritative source/ABI check count.
+- Native assembly/link, QEMU/OVMF boot, and hardware validation remained
+  unavailable and are still not claimed.
 
 ## Milestone 85 — AP resource mapping adapter (source-contract validation)
 

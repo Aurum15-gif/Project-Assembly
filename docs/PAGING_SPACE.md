@@ -41,6 +41,24 @@ to CR0/CR3/CR4/EFER and page-table publication.
 contiguous virtual range, physical range, page count, owner ID, and policy
 flags.
 
+
+## AP stack guard reservations
+
+Milestone 88 adds the root-scoped guard registry described in
+`docs/AP_STACK_GUARD.md`. Its public request ABI is the fixed 56-byte
+`PAGING_GUARD_RESERVATION`; internal rows are 64 bytes and bind a guard page
+to an exact AP stack extent and launch identity. A guard page is a virtual,
+unmapped reservation, not an allocator-owned physical page.
+
+The reservation API requires an inactive, unsealed address space, IF=0, a
+valid mapping ledger, and the shared mutation lock. New reservations require
+the guard and all stack PTEs to be absent. Exact re-registration is permitted
+for the same launch identity during recovery. `paging_guard_check_range`
+rejects overlapping planner requests, while `paging_space_register_verified`
+repeats the check before publishing ledger rows. Release is allowed only after
+the guard and all stack PTEs are proven absent. Invalid or busy registry state
+fails closed.
+
 ## Initialization
 
 `paging_space_init` requires a valid target and active paging context. The

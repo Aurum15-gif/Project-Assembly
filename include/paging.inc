@@ -101,6 +101,8 @@ endstruc
 %define PAGING_ERROR_COMMIT_ROLLBACK 24
 %define PAGING_ERROR_COMMIT_TABLE 25
 %define PAGING_ERROR_COMMIT_POLICY 26
+%define PAGING_ERROR_GUARD_RESERVED 27
+%define PAGING_ERROR_GUARD_REGISTRY 28
 
 %define PAGING_COMMIT_CONTEXT_VALID (1 << 0)
 
@@ -210,6 +212,7 @@ endstruc
 %define PAGING_SPACE_ERROR_SEALED       37
 %define PAGING_SPACE_ERROR_LEDGER       38
 %define PAGING_SPACE_ERROR_RETIRING      43
+%define PAGING_SPACE_ERROR_GUARD          44
 
 %define PAGING_SPACE_CONTEXT_VALID      (1 << 0)
 %define PAGING_SPACE_MAP_MASK           0x7 ; lifecycle ledger/unmap currently tracks 4-KiB pages only

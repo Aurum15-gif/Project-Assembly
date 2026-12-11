@@ -36,6 +36,13 @@ must independently establish that the requested page is owned by the supplied
 owner ID, is an eligible RAM page, and is suitable for the caller's effective
 cache/mapping policy.
 
+Before consulting the target-page callback, the planner checks the complete
+requested 4-KiB or 2-MiB virtual interval against the root-scoped AP stack guard
+registry. Any overlap is rejected. A busy or corrupt guard registry also fails
+closed. Full-commit backends rerun the planner while holding the global page-
+table mutation lock, which serializes a mapping commit against guard
+reservation and release. See `docs/AP_STACK_GUARD.md`.
+
 The planner refuses to overwrite a present leaf, refuses nonzero non-present
 slots (which may contain software state), refuses to demote a present 4-KiB PT
 subtree into a 2-MiB leaf, and refuses to demote a 2-MiB or 1-GiB ancestor. A

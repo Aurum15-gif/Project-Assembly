@@ -27,7 +27,12 @@ The finalizer refuses to proceed unless all of the following are true:
 ## Transaction ordering
 
 `paging_root_set_finalize_retired` requires IF=0 and acquires the shared
-`paging_global_mutation_lock`. It also checks that the finalization context,
+`paging_global_mutation_lock`. After proving the root empty, RETIRING, and
+quiescent, it calls `paging_guard_forget_root` to remove root-scoped AP stack
+guard reservations before the root-release callback. At this point the root
+cannot accept new mappings; a callback failure leaves it RETIRING and
+non-mappable, so forgetting these rows is safe and retryable. See
+`docs/AP_STACK_GUARD.md`. The finalizer also checks that the finalization context,
 root-set descriptor array, `PAGING_SPACE_INFO`, `PAGING_SPACE_CONTEXT`, both
 `PAGING_INFO` records, and mapping array have non-overlapping bounded extents.
 

@@ -40,8 +40,8 @@ mappings in that root's lifecycle ledger.
    ownership and the complete root/permission/cache policy. Initialization is
    a later phase and additionally requires a separately verified active-root,
    supervisor-writable, effective-WB alias for both complete extents. The
-   mapper does not provide alias resolution, zero-initialization, or guard
-   pages.
+   mapper does not provide alias resolution or zero-initialization; guard-page
+   reservations are added in Milestone 88.
 
 The mapper itself does not require the caller to hold the shared mutation lock;
 its paging callbacks and ledger/unmap backends own their bounded lock operations.
@@ -107,7 +107,8 @@ supervisor-only, NX, effectively-WB alias for every page through the current
 active root, registers the exact aliases, and zeroes both complete resource
 extents. Its ABI, preconditions, verification order, and activation boundary
 are documented in `docs/AP_RESOURCE_INITIALIZATION.md`. The initializer is
-not connected to startup; stack guard pages remain outstanding.
+not connected to startup. Milestone 88 adds a root-scoped, unmapped guard page
+below each AP stack; see `docs/AP_STACK_GUARD.md`.
 
 ## Mapping adapter callback ABI (Milestone 84 foundation)
 
@@ -177,3 +178,25 @@ and exact stack-frame restoration. These remain Python reference/source-contract
 checks, not execution of NASM
 machine code. NASM, QEMU, and OVMF remain unavailable; AP startup and CR3/TLB
 activation remain disabled.
+
+## Milestone 88 — AP stack guard-page reservation
+
+The mapper now reserves the single 4-KiB virtual page immediately below the
+AP stack before the first map callback. `PAGING_GUARD_RESERVATION` binds that
+page to the target root, complete stack extent, APIC ID, owner tag, launch
+generation, and 48-/57-bit canonical width. The reservation is virtual only;
+it does not consume a physical allocator page.
+
+The generic planner rejects 4-KiB and 2-MiB mappings overlapping the reserved
+page. `paging_space_register_verified` independently rejects ledger rows that
+would overlap it, including rows published by custom mapping callbacks. The
+reservation remains active through a successful mapping and all recovery
+states. Reverse-order rollback removes all stack PTEs and ledger rows before
+releasing the guard. A failed guard release is retained as a retryable
+`ROLLBACK_REQUIRED` condition, including the zero-remaining-mappings case.
+
+Final root retirement removes that root's guard rows only after the mapping
+ledger and all root entries are empty and the SMP quiescence proof succeeds.
+The root is already permanently RETIRING and non-mappable at that point.
+Detailed policy, ABI, and validation coverage are in
+`docs/AP_STACK_GUARD.md`.

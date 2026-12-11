@@ -795,13 +795,15 @@ class RuntimeMappingAdapterSourceTests(unittest.TestCase):
 
     def test_mapper_restores_the_full_recovery_local_stack_frame(self):
         entry = self.mapper.index("ap_trampoline_resources_map_entry:")
-        allocation = self.mapper.index("sub rsp, 200", entry)
+        allocation = self.mapper.index("sub rsp, 264", entry)
         epilogue = self.mapper.index(".map_return:", allocation)
-        restoration = self.mapper.index("add rsp, 200", epilogue)
+        restoration = self.mapper.index("add rsp, 264", epilogue)
         first_pop = self.mapper.index("pop r15", restoration)
         self.assertLess(allocation, epilogue)
         self.assertLess(restoration, first_pop)
         self.assertNotIn("add rsp, 168", self.mapper[epilogue:first_pop])
+        self.assertIn("lea rdi, [rsp + 208]", self.mapper[allocation:epilogue])
+        self.assertIn("call paging_guard_reserve", self.mapper[allocation:epilogue])
 
     def test_capacity_limit_is_preserved_across_recovery_counter_math(self):
         capacity = self.mapper.split(".map_capacity:", 1)[1].split(

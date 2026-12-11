@@ -31,12 +31,14 @@ BITS 64
 DEFAULT REL
 
 %include "include/paging.inc"
+%include "include/paging_guard.inc"
 %include "include/page_allocator.inc"
 
 EXTERN paging_walk_virtual
 EXTERN paging_global_mutation_lock
 EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_release
+EXTERN paging_global_lock_is_owned
 
 SECTION .text
 GLOBAL paging_space_init
@@ -48,6 +50,11 @@ GLOBAL paging_space_validate_pair
 GLOBAL paging_space_validate_ledger
 GLOBAL paging_space_check_active_snapshot
 GLOBAL paging_space_ranges_disjoint
+GLOBAL paging_guard_reserve
+GLOBAL paging_guard_release
+GLOBAL paging_guard_check_range
+GLOBAL paging_guard_validate_registry
+GLOBAL paging_guard_forget_root
 
 %define SPACE_LOCAL_VA_END       0
 %define SPACE_LOCAL_PA_END       8
@@ -997,6 +1004,17 @@ paging_space_register_verified:
     shr rax, cl
     jnz .overflow
 
+    ; The lifecycle ledger is a second enforcement boundary: even a custom
+    ; mapper that bypasses paging_plan_map_4k cannot ledger a guard-page leaf.
+    mov rdi, [r13 + PAGING_SPACE_CONTEXT.target_paging_info]
+    mov rdi, [rdi + PAGING_INFO.root_physical]
+    mov rsi, [rsp + SPACE_LOCAL_VA]
+    mov rdx, [rsp + SPACE_LOCAL_PAGE_COUNT]
+    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
+    call paging_guard_check_range
+    test eax, eax
+    jnz .guard_reserved
+
     ; Validate and find the insertion point in the sorted virtual ledger.
     mov qword [rsp + SPACE_LOCAL_INSERT], -1
     mov qword [rsp + SPACE_LOCAL_PREV_END], 0
@@ -1159,6 +1177,9 @@ paging_space_register_verified:
     mov dword [r12 + PAGING_SPACE_INFO.last_error], PAGING_SPACE_ERROR_NONE
     xor eax, eax
     jmp .unlock
+.guard_reserved:
+    mov eax, PAGING_SPACE_ERROR_GUARD
+    jmp .fail_code
 .mapping_conflict:
     mov eax, PAGING_SPACE_ERROR_MAPPING
     jmp .fail_code
@@ -1558,4 +1579,967 @@ paging_space_seal_for_activation:
     ret
 .input:
     mov eax, PAGING_SPACE_ERROR_INPUT
+    ret
+
+
+; Virtual AP stack guard registry. Rows are mutated only under the shared
+; page-table lock. State 2 is a fail-closed publication barrier for lockless
+; planners: they reject the registry until a mutation publishes state 1 again.
+SECTION .bss
+align 16
+paging_guard_registry_state:      resd 1 ; 0=empty, 1=valid, 2=mutation in progress
+paging_guard_registry_count:      resd 1
+paging_guard_registry_generation: resq 1
+paging_guard_registry_rows:       resb (PAGING_GUARD_MAX_RANGES * PAGING_GUARD_RANGE_size)
+SECTION .text
+
+; RDI=base, RSI=nonzero byte length, EDX=48/57 canonical width.
+; EAX=1 only when both endpoints are canonical and remain in one half.
+paging_guard_canonical_range:
+    push rbx
+    push rcx
+    push rdx
+    push r8
+    push r9
+    push r10
+    mov r10d, edx
+    test rsi, rsi
+    jz .canonical_bad
+    cmp r10d, 48
+    je .canonical_width_ok
+    cmp r10d, 57
+    jne .canonical_bad
+.canonical_width_ok:
+    mov rax, rsi
+    dec rax
+    add rax, rdi
+    jc .canonical_bad
+    mov r8, rax
+    mov r9, rdi
+    mov ecx, 64
+    sub ecx, r10d
+    mov rax, r9
+    mov rdx, rax
+    shl rdx, cl
+    sar rdx, cl
+    cmp rdx, rax
+    jne .canonical_bad
+    mov rax, r8
+    mov rdx, rax
+    shl rdx, cl
+    sar rdx, cl
+    cmp rdx, rax
+    jne .canonical_bad
+    shr r9, 63
+    shr r8, 63
+    cmp r9, r8
+    jne .canonical_bad
+    mov eax, 1
+    jmp .canonical_done
+.canonical_bad:
+    xor eax, eax
+.canonical_done:
+    pop r10
+    pop r9
+    pop r8
+    pop rdx
+    pop rcx
+    pop rbx
+    ret
+
+; EAX=1 for a structurally valid registry, zero for corruption/busy state.
+; This helper preserves all callee-saved registers and does not take the lock.
+paging_guard_registry_validate_internal:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 8
+    mov eax, [rel paging_guard_registry_state]
+    test eax, eax
+    jnz .registry_initialized
+    cmp dword [rel paging_guard_registry_count], 0
+    jne .registry_invalid
+    cmp qword [rel paging_guard_registry_generation], 0
+    jne .registry_invalid
+    mov eax, 1
+    jmp .registry_done
+.registry_initialized:
+    cmp eax, PAGING_GUARD_REGISTRY_VALID
+    jne .registry_invalid
+    mov ebx, [rel paging_guard_registry_count]
+    cmp ebx, PAGING_GUARD_MAX_RANGES
+    ja .registry_invalid
+    cmp qword [rel paging_guard_registry_generation], 0
+    je .registry_invalid
+    xor r12d, r12d
+.registry_row_loop:
+    cmp r12d, ebx
+    jae .registry_valid
+    mov eax, r12d
+    imul rax, PAGING_GUARD_RANGE_size
+    lea r13, [rel paging_guard_registry_rows]
+    add r13, rax
+    mov rax, [r13 + PAGING_GUARD_RANGE.root_physical]
+    test rax, rax
+    jz .registry_invalid
+    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .registry_invalid
+    mov rax, [r13 + PAGING_GUARD_RANGE.guard_virtual_base]
+    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .registry_invalid
+    mov rdx, [r13 + PAGING_GUARD_RANGE.stack_virtual_base]
+    test rdx, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .registry_invalid
+    mov rcx, rax
+    add rcx, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .registry_invalid
+    cmp rcx, rdx
+    jne .registry_invalid
+    mov rax, [r13 + PAGING_GUARD_RANGE.stack_page_count]
+    test rax, rax
+    jz .registry_invalid
+    cmp rax, 16
+    ja .registry_invalid
+    inc rax
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    mov rdi, [r13 + PAGING_GUARD_RANGE.guard_virtual_base]
+    mov rsi, rax
+    mov edx, [r13 + PAGING_GUARD_RANGE.virtual_address_bits]
+    call paging_guard_canonical_range
+    test eax, eax
+    jz .registry_invalid
+    cmp qword [r13 + PAGING_GUARD_RANGE.launch_generation], 0
+    je .registry_invalid
+    cmp dword [r13 + PAGING_GUARD_RANGE.owner_id], PAGING_GUARD_OWNER_AP_STACK
+    jne .registry_invalid
+    mov eax, [r13 + PAGING_GUARD_RANGE.virtual_address_bits]
+    cmp eax, 48
+    je .registry_bits_valid
+    cmp eax, 57
+    jne .registry_invalid
+.registry_bits_valid:
+    cmp dword [r13 + PAGING_GUARD_RANGE.flags], PAGING_GUARD_RESERVATION_VALID
+    jne .registry_invalid
+    cmp dword [r13 + PAGING_GUARD_RANGE.reserved], 0
+    jne .registry_invalid
+    cmp dword [r13 + PAGING_GUARD_RANGE.reserved2], 0
+    jne .registry_invalid
+
+    ; Same-root guard+stack intervals must be pairwise disjoint.
+    mov r14d, r12d
+    inc r14d
+.registry_pair_loop:
+    cmp r14d, ebx
+    jae .registry_next_row
+    mov eax, r14d
+    imul rax, PAGING_GUARD_RANGE_size
+    lea r15, [rel paging_guard_registry_rows]
+    add r15, rax
+    mov rax, [r13 + PAGING_GUARD_RANGE.root_physical]
+    cmp rax, [r15 + PAGING_GUARD_RANGE.root_physical]
+    jne .registry_pair_next
+    mov r8, [r13 + PAGING_GUARD_RANGE.guard_virtual_base]
+    mov r9, [r13 + PAGING_GUARD_RANGE.stack_page_count]
+    inc r9
+    shl r9, PAGE_ALLOCATOR_PAGE_SHIFT
+    add r9, r8
+    jc .registry_invalid
+    mov r10, [r15 + PAGING_GUARD_RANGE.guard_virtual_base]
+    mov r11, [r15 + PAGING_GUARD_RANGE.stack_page_count]
+    inc r11
+    shl r11, PAGE_ALLOCATOR_PAGE_SHIFT
+    add r11, r10
+    jc .registry_invalid
+    cmp r8, r11
+    jae .registry_pair_next
+    cmp r10, r9
+    jb .registry_invalid
+.registry_pair_next:
+    inc r14d
+    jmp .registry_pair_loop
+.registry_next_row:
+    inc r12d
+    jmp .registry_row_loop
+.registry_valid:
+    mov eax, 1
+    jmp .registry_done
+.registry_invalid:
+    xor eax, eax
+.registry_done:
+    add rsp, 8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+; RDI=root physical, RSI=page-aligned VA, RDX=nonzero byte span.
+; Returns zero if clear, PAGING_ERROR_GUARD_RESERVED if blocked, or
+; PAGING_ERROR_GUARD_REGISTRY if the reservation table is invalid/changing.
+paging_guard_check_range:
+    test rdi, rdi
+    jz .check_registry_error
+    test rdi, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .check_registry_error
+    test rsi, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .check_registry_error
+    test rdx, rdx
+    jz .check_registry_error
+    mov rax, rsi
+    add rax, rdx
+    jc .check_registry_error
+    push rbx
+    push rbp
+    push r12
+    push r13
+    sub rsp, 8
+    mov r12, rdi
+    mov r13, rsi
+    mov rbp, rax
+    call paging_guard_registry_validate_internal
+    test eax, eax
+    jz .check_corrupt
+    cmp dword [rel paging_guard_registry_state], 0
+    je .check_clear
+    xor ebx, ebx
+.check_loop:
+    cmp ebx, [rel paging_guard_registry_count]
+    jae .check_clear
+    mov eax, ebx
+    imul rax, PAGING_GUARD_RANGE_size
+    lea rdx, [rel paging_guard_registry_rows]
+    add rdx, rax
+    cmp [rdx + PAGING_GUARD_RANGE.root_physical], r12
+    jne .check_next
+    mov rax, [rdx + PAGING_GUARD_RANGE.guard_virtual_base]
+    add rax, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .check_corrupt
+    cmp [rdx + PAGING_GUARD_RANGE.guard_virtual_base], rbp
+    jae .check_next
+    cmp r13, rax
+    jae .check_next
+    mov eax, PAGING_ERROR_GUARD_RESERVED
+    jmp .check_return
+.check_next:
+    inc ebx
+    jmp .check_loop
+.check_clear:
+    xor eax, eax
+    jmp .check_return
+.check_corrupt:
+    mov eax, PAGING_ERROR_GUARD_REGISTRY
+.check_return:
+    add rsp, 8
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.check_registry_error:
+    mov eax, PAGING_ERROR_GUARD_REGISTRY
+    ret
+
+; RDI=PAGING_SPACE_INFO *, RSI=virtual base, RDX=byte length.
+; EAX=1 only when no lifecycle-ledger row overlaps the complete interval.
+; Caller has already structurally validated the ledger and serializes mutation.
+paging_guard_ledger_range_absent:
+    test rdi, rdi
+    jz .ledger_range_bad
+    test rdx, rdx
+    jz .ledger_range_bad
+    mov r8, rsi
+    mov r9, rdx
+    add r9, r8
+    jc .ledger_range_bad
+    mov r10d, [rdi + PAGING_SPACE_INFO.mapping_count]
+    mov r11, [rdi + PAGING_SPACE_INFO.mappings_pointer]
+    xor esi, esi
+.ledger_range_loop:
+    cmp esi, r10d
+    jae .ledger_range_clear
+    mov eax, esi
+    imul rax, PAGING_SPACE_MAPPING_size
+    add rax, r11
+    mov rcx, [rax + PAGING_SPACE_MAPPING.virtual_base]
+    mov rdx, [rax + PAGING_SPACE_MAPPING.page_count]
+    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rdx, rcx
+    jc .ledger_range_bad
+    cmp rcx, r9
+    jae .ledger_range_next
+    cmp r8, rdx
+    jb .ledger_range_bad
+.ledger_range_next:
+    inc esi
+    jmp .ledger_range_loop
+.ledger_range_clear:
+    mov eax, 1
+    ret
+.ledger_range_bad:
+    xor eax, eax
+    ret
+
+; RDI=PAGING_SPACE_INFO *, RSI=PAGING_SPACE_CONTEXT *,
+; RDX=PAGING_GUARD_RESERVATION *. Reserves one absent guard page and binds it
+; to the immediately following AP stack extent. Exact re-registration is safe.
+paging_guard_reserve:
+    test rdi, rdi
+    jz .reserve_invalid_nostack
+    test rsi, rsi
+    jz .reserve_invalid_nostack
+    test rdx, rdx
+    jz .reserve_invalid_nostack
+    test rdi, 7
+    jnz .reserve_invalid_nostack
+    test rsi, 7
+    jnz .reserve_invalid_nostack
+    test rdx, 7
+    jnz .reserve_invalid_nostack
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 120
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov dword [rsp + 0], 0       ; lock held
+    mov dword [rsp + 4], PAGING_GUARD_STATUS_INVALID
+    mov qword [rsp + 8], 0      ; exact existing row
+    mov qword [rsp + 16], 0     ; scan index
+    mov qword [rsp + 24], 0     ; new interval end
+    mov rax, [r14 + PAGING_GUARD_RESERVATION.stack_page_count]
+    test rax, rax
+    jz .reserve_return
+    cmp rax, 16
+    ja .reserve_return
+    cmp dword [r14 + PAGING_GUARD_RESERVATION.owner_id], PAGING_GUARD_OWNER_AP_STACK
+    jne .reserve_return
+    cmp dword [r14 + PAGING_GUARD_RESERVATION.flags], PAGING_GUARD_RESERVATION_VALID
+    jne .reserve_return
+    cmp dword [r14 + PAGING_GUARD_RESERVATION.reserved], 0
+    jne .reserve_return
+    cmp dword [r14 + PAGING_GUARD_RESERVATION.reserved2], 0
+    jne .reserve_return
+    cmp qword [r14 + PAGING_GUARD_RESERVATION.launch_generation], 0
+    je .reserve_return
+    mov rbx, [r14 + PAGING_GUARD_RESERVATION.guard_virtual_base]
+    test rbx, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .reserve_return
+    mov rax, rbx
+    add rax, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .reserve_return
+    cmp rax, [r14 + PAGING_GUARD_RESERVATION.stack_virtual_base]
+    jne .reserve_return
+    mov rax, [r14 + PAGING_GUARD_RESERVATION.stack_virtual_base]
+    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .reserve_return
+    mov rax, [r14 + PAGING_GUARD_RESERVATION.stack_page_count]
+    inc rax
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rax, rbx
+    jc .reserve_return
+    mov [rsp + 24], rax
+    mov rdi, rbx
+    mov rsi, [r14 + PAGING_GUARD_RESERVATION.stack_page_count]
+    inc rsi
+    shl rsi, PAGE_ALLOCATOR_PAGE_SHIFT
+    mov edx, [r14 + PAGING_GUARD_RESERVATION.virtual_address_bits]
+    call paging_guard_canonical_range
+    test eax, eax
+    jz .reserve_return
+
+    mov r15, [r13 + PAGING_SPACE_CONTEXT.target_paging_info]
+    test r15, r15
+    jz .reserve_return
+    test r15, 7
+    jnz .reserve_return
+    cmp dword [r15 + PAGING_INFO.flags], 0
+    je .reserve_return
+    test dword [r15 + PAGING_INFO.flags], PAGING_FLAG_VALID
+    jz .reserve_return
+    mov eax, [r15 + PAGING_INFO.virtual_address_bits]
+    cmp eax, [r14 + PAGING_GUARD_RESERVATION.virtual_address_bits]
+    jne .reserve_return
+    mov rax, [r15 + PAGING_INFO.root_physical]
+    test rax, rax
+    jz .reserve_return
+    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .reserve_return
+    mov eax, [r14 + PAGING_GUARD_RESERVATION.virtual_address_bits]
+    cmp eax, 48
+    je .reserve_width_valid
+    cmp eax, 57
+    jne .reserve_return
+.reserve_width_valid:
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .reserve_lock_error
+    mov rdi, r12
+    mov rsi, r13
+    call paging_space_validate_pair
+    test eax, eax
+    jnz .reserve_state
+    mov eax, [r12 + PAGING_SPACE_INFO.flags]
+    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED | PAGING_SPACE_FLAG_RETIRING | PAGING_SPACE_FLAG_DESTROYED)
+    jnz .reserve_state
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .reserve_lock_error
+    mov dword [rsp + 0], 1
+
+    mov rdi, r12
+    mov rsi, r13
+    call paging_space_validate_pair
+    test eax, eax
+    jnz .reserve_state
+    mov eax, [r12 + PAGING_SPACE_INFO.flags]
+    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED | PAGING_SPACE_FLAG_RETIRING | PAGING_SPACE_FLAG_DESTROYED)
+    jnz .reserve_state
+    mov rdi, r12
+    mov rsi, r13
+    call paging_space_validate_ledger
+    test eax, eax
+    jnz .reserve_ledger_error
+    call paging_guard_registry_validate_internal
+    test eax, eax
+    jz .reserve_registry_error
+
+.reserve_scan:
+    mov rax, [rsp + 16]
+    cmp eax, [rel paging_guard_registry_count]
+    jae .reserve_scan_done
+    imul rax, PAGING_GUARD_RANGE_size
+    lea rbx, [rel paging_guard_registry_rows]
+    add rbx, rax
+    mov rax, [r15 + PAGING_INFO.root_physical]
+    cmp rax, [rbx + PAGING_GUARD_RANGE.root_physical]
+    jne .reserve_scan_next
+    mov rax, [r14 + PAGING_GUARD_RESERVATION.guard_virtual_base]
+    cmp rax, [rbx + PAGING_GUARD_RANGE.guard_virtual_base]
+    jne .reserve_overlap_test
+    ; Same root+guard page must match all AP launch/extent identity fields.
+    mov rax, [r14 + PAGING_GUARD_RESERVATION.stack_virtual_base]
+    cmp rax, [rbx + PAGING_GUARD_RANGE.stack_virtual_base]
+    jne .reserve_conflict
+    mov rax, [r14 + PAGING_GUARD_RESERVATION.stack_page_count]
+    cmp rax, [rbx + PAGING_GUARD_RANGE.stack_page_count]
+    jne .reserve_conflict
+    mov rax, [r14 + PAGING_GUARD_RESERVATION.launch_generation]
+    cmp rax, [rbx + PAGING_GUARD_RANGE.launch_generation]
+    jne .reserve_conflict
+    mov eax, [r14 + PAGING_GUARD_RESERVATION.apic_id]
+    cmp eax, [rbx + PAGING_GUARD_RANGE.apic_id]
+    jne .reserve_conflict
+    mov eax, [r14 + PAGING_GUARD_RESERVATION.owner_id]
+    cmp eax, [rbx + PAGING_GUARD_RANGE.owner_id]
+    jne .reserve_conflict
+    mov eax, [r14 + PAGING_GUARD_RESERVATION.virtual_address_bits]
+    cmp eax, [rbx + PAGING_GUARD_RANGE.virtual_address_bits]
+    jne .reserve_conflict
+    mov qword [rsp + 8], 1
+    jmp .reserve_scan_done
+.reserve_overlap_test:
+    ; Existing interval end is guard + (guard page + stack extent).
+    mov rax, [rbx + PAGING_GUARD_RANGE.stack_page_count]
+    inc rax
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rax, [rbx + PAGING_GUARD_RANGE.guard_virtual_base]
+    jc .reserve_registry_error
+    mov rdx, [r14 + PAGING_GUARD_RESERVATION.guard_virtual_base]
+    cmp rdx, rax
+    jae .reserve_scan_next
+    mov rdx, [rbx + PAGING_GUARD_RANGE.guard_virtual_base]
+    cmp rdx, [rsp + 24]
+    jb .reserve_conflict
+.reserve_scan_next:
+    inc qword [rsp + 16]
+    jmp .reserve_scan
+.reserve_scan_done:
+    ; Existing ledger integrity plus this walk proves the reserved guard page
+    ; itself is absent. A pre-existing translation is never adopted.
+    mov rdi, r15
+    lea rsi, [rel paging_space_checked_table_resolver]
+    mov rdx, r13
+    mov rcx, [r14 + PAGING_GUARD_RESERVATION.guard_virtual_base]
+    lea r8, [rsp + 48]
+    call paging_walk_virtual
+    cmp eax, PAGING_ERROR_NOT_PRESENT
+    jne .reserve_mapped_error
+    cmp qword [rsp + 8], 1
+    je .reserve_success
+    ; A new reservation cannot overlap even a stale ledger row, independently
+    ; of the absent-PTE checks below.
+    mov rdi, r12
+    mov rsi, [r14 + PAGING_GUARD_RESERVATION.guard_virtual_base]
+    mov rdx, [r14 + PAGING_GUARD_RESERVATION.stack_page_count]
+    inc rdx
+    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
+    call paging_guard_ledger_range_absent
+    test eax, eax
+    jz .reserve_ledger_error
+    ; A new reservation also requires every stack destination to be absent.
+    mov qword [rsp + 32], 0
+.reserve_stack_absent:
+    mov rax, [rsp + 32]
+    cmp rax, [r14 + PAGING_GUARD_RESERVATION.stack_page_count]
+    jae .reserve_insert
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rax, [r14 + PAGING_GUARD_RESERVATION.stack_virtual_base]
+    jc .reserve_registry_error
+    mov rdi, r15
+    lea rsi, [rel paging_space_checked_table_resolver]
+    mov rdx, r13
+    mov rcx, rax
+    lea r8, [rsp + 48]
+    call paging_walk_virtual
+    cmp eax, PAGING_ERROR_NOT_PRESENT
+    jne .reserve_mapped_error
+    inc qword [rsp + 32]
+    jmp .reserve_stack_absent
+.reserve_insert:
+    cmp dword [rel paging_guard_registry_count], PAGING_GUARD_MAX_RANGES
+    jae .reserve_capacity
+    cmp qword [rel paging_guard_registry_generation], -1
+    je .reserve_generation
+    mov dword [rel paging_guard_registry_state], 2
+    mfence
+    mov eax, [rel paging_guard_registry_count]
+    imul rax, PAGING_GUARD_RANGE_size
+    lea rbx, [rel paging_guard_registry_rows]
+    add rbx, rax
+    mov rax, [r15 + PAGING_INFO.root_physical]
+    mov [rbx + PAGING_GUARD_RANGE.root_physical], rax
+    mov rax, [r14 + PAGING_GUARD_RESERVATION.guard_virtual_base]
+    mov [rbx + PAGING_GUARD_RANGE.guard_virtual_base], rax
+    mov rax, [r14 + PAGING_GUARD_RESERVATION.stack_virtual_base]
+    mov [rbx + PAGING_GUARD_RANGE.stack_virtual_base], rax
+    mov rax, [r14 + PAGING_GUARD_RESERVATION.stack_page_count]
+    mov [rbx + PAGING_GUARD_RANGE.stack_page_count], rax
+    mov rax, [r14 + PAGING_GUARD_RESERVATION.launch_generation]
+    mov [rbx + PAGING_GUARD_RANGE.launch_generation], rax
+    mov eax, [r14 + PAGING_GUARD_RESERVATION.apic_id]
+    mov [rbx + PAGING_GUARD_RANGE.apic_id], eax
+    mov eax, [r14 + PAGING_GUARD_RESERVATION.owner_id]
+    mov [rbx + PAGING_GUARD_RANGE.owner_id], eax
+    mov eax, [r14 + PAGING_GUARD_RESERVATION.virtual_address_bits]
+    mov [rbx + PAGING_GUARD_RANGE.virtual_address_bits], eax
+    mov dword [rbx + PAGING_GUARD_RANGE.flags], PAGING_GUARD_RESERVATION_VALID
+    mov dword [rbx + PAGING_GUARD_RANGE.reserved], 0
+    mov dword [rbx + PAGING_GUARD_RANGE.reserved2], 0
+    mfence
+    inc dword [rel paging_guard_registry_count]
+    inc qword [rel paging_guard_registry_generation]
+    mov dword [rel paging_guard_registry_state], PAGING_GUARD_REGISTRY_VALID
+.reserve_success:
+    mov dword [rsp + 4], PAGING_GUARD_STATUS_OK
+    jmp .reserve_unlock
+.reserve_state:
+    mov dword [rsp + 4], PAGING_GUARD_STATUS_STATE
+    jmp .reserve_unlock
+.reserve_lock_error:
+    mov dword [rsp + 4], PAGING_GUARD_STATUS_LOCK
+    jmp .reserve_unlock
+.reserve_ledger_error:
+    mov dword [rsp + 4], PAGING_GUARD_STATUS_LEDGER
+    jmp .reserve_unlock
+.reserve_registry_error:
+    mov dword [rsp + 4], PAGING_GUARD_STATUS_REGISTRY
+    jmp .reserve_unlock
+.reserve_mapped_error:
+    mov dword [rsp + 4], PAGING_GUARD_STATUS_MAPPED
+    jmp .reserve_unlock
+.reserve_capacity:
+    mov dword [rsp + 4], PAGING_GUARD_STATUS_CAPACITY
+    jmp .reserve_unlock
+.reserve_generation:
+    mov dword [rsp + 4], PAGING_GUARD_STATUS_GENERATION
+    jmp .reserve_unlock
+.reserve_conflict:
+    mov dword [rsp + 4], PAGING_GUARD_STATUS_CONFLICT
+.reserve_unlock:
+    cmp dword [rsp + 0], 0
+    je .reserve_return
+    call paging_global_lock_release
+.reserve_return:
+    mov eax, [rsp + 4]
+    add rsp, 120
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.reserve_invalid_nostack:
+    mov eax, PAGING_GUARD_STATUS_INVALID
+    ret
+
+; Release is legal only after the guard and all associated stack PTEs are
+; absent and the address-space mapping ledger validates under the same lock.
+paging_guard_release:
+    test rdi, rdi
+    jz .release_invalid_nostack
+    test rsi, rsi
+    jz .release_invalid_nostack
+    test rdx, rdx
+    jz .release_invalid_nostack
+    test rdi, 7
+    jnz .release_invalid_nostack
+    test rsi, 7
+    jnz .release_invalid_nostack
+    test rdx, 7
+    jnz .release_invalid_nostack
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 120
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov dword [rsp + 0], 0
+    mov dword [rsp + 4], PAGING_GUARD_STATUS_INVALID
+    mov qword [rsp + 8], -1   ; exact row index
+    mov qword [rsp + 16], 0   ; scan index
+    mov rax, [r14 + PAGING_GUARD_RESERVATION.stack_page_count]
+    test rax, rax
+    jz .release_unlock
+    cmp rax, 16
+    ja .release_unlock
+    cmp dword [r14 + PAGING_GUARD_RESERVATION.owner_id], PAGING_GUARD_OWNER_AP_STACK
+    jne .release_unlock
+    cmp dword [r14 + PAGING_GUARD_RESERVATION.flags], PAGING_GUARD_RESERVATION_VALID
+    jne .release_unlock
+    cmp dword [r14 + PAGING_GUARD_RESERVATION.reserved], 0
+    jne .release_unlock
+    cmp dword [r14 + PAGING_GUARD_RESERVATION.reserved2], 0
+    jne .release_unlock
+    cmp qword [r14 + PAGING_GUARD_RESERVATION.launch_generation], 0
+    je .release_unlock
+    mov rax, [r14 + PAGING_GUARD_RESERVATION.guard_virtual_base]
+    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .release_unlock
+    add rax, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .release_unlock
+    cmp rax, [r14 + PAGING_GUARD_RESERVATION.stack_virtual_base]
+    jne .release_unlock
+    mov rax, [r14 + PAGING_GUARD_RESERVATION.stack_page_count]
+    inc rax
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rax, [r14 + PAGING_GUARD_RESERVATION.guard_virtual_base]
+    jc .release_unlock
+    mov rdi, [r14 + PAGING_GUARD_RESERVATION.guard_virtual_base]
+    mov rsi, [r14 + PAGING_GUARD_RESERVATION.stack_page_count]
+    inc rsi
+    shl rsi, PAGE_ALLOCATOR_PAGE_SHIFT
+    mov edx, [r14 + PAGING_GUARD_RESERVATION.virtual_address_bits]
+    call paging_guard_canonical_range
+    test eax, eax
+    jz .release_unlock
+    mov r15, [r13 + PAGING_SPACE_CONTEXT.target_paging_info]
+    test r15, r15
+    jz .release_unlock
+    test r15, 7
+    jnz .release_unlock
+    cmp dword [r15 + PAGING_INFO.virtual_address_bits], 48
+    je .release_bits48
+    cmp dword [r15 + PAGING_INFO.virtual_address_bits], 57
+    jne .release_unlock
+.release_bits48:
+    mov eax, [r15 + PAGING_INFO.virtual_address_bits]
+    cmp eax, [r14 + PAGING_GUARD_RESERVATION.virtual_address_bits]
+    jne .release_unlock
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .release_lock_error
+    mov rdi, r12
+    mov rsi, r13
+    call paging_space_validate_pair
+    test eax, eax
+    jnz .release_state
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .release_lock_error
+    mov dword [rsp + 0], 1
+    mov rdi, r12
+    mov rsi, r13
+    call paging_space_validate_pair
+    test eax, eax
+    jnz .release_state
+    mov eax, [r12 + PAGING_SPACE_INFO.flags]
+    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED | PAGING_SPACE_FLAG_RETIRING | PAGING_SPACE_FLAG_DESTROYED)
+    jnz .release_state
+    mov rdi, r12
+    mov rsi, r13
+    call paging_space_validate_ledger
+    test eax, eax
+    jnz .release_ledger_error
+    call paging_guard_registry_validate_internal
+    test eax, eax
+    jz .release_registry_error
+.release_find:
+    mov rax, [rsp + 16]
+    cmp eax, [rel paging_guard_registry_count]
+    jae .release_found
+    imul rax, PAGING_GUARD_RANGE_size
+    lea rbx, [rel paging_guard_registry_rows]
+    add rbx, rax
+    mov rax, [r15 + PAGING_INFO.root_physical]
+    cmp rax, [rbx + PAGING_GUARD_RANGE.root_physical]
+    jne .release_find_next
+    mov rax, [r14 + PAGING_GUARD_RESERVATION.guard_virtual_base]
+    cmp rax, [rbx + PAGING_GUARD_RANGE.guard_virtual_base]
+    jne .release_find_next
+    mov rax, [r14 + PAGING_GUARD_RESERVATION.stack_virtual_base]
+    cmp rax, [rbx + PAGING_GUARD_RANGE.stack_virtual_base]
+    jne .release_conflict
+    mov rax, [r14 + PAGING_GUARD_RESERVATION.stack_page_count]
+    cmp rax, [rbx + PAGING_GUARD_RANGE.stack_page_count]
+    jne .release_conflict
+    mov rax, [r14 + PAGING_GUARD_RESERVATION.launch_generation]
+    cmp rax, [rbx + PAGING_GUARD_RANGE.launch_generation]
+    jne .release_conflict
+    mov eax, [r14 + PAGING_GUARD_RESERVATION.apic_id]
+    cmp eax, [rbx + PAGING_GUARD_RANGE.apic_id]
+    jne .release_conflict
+    mov eax, [r14 + PAGING_GUARD_RESERVATION.owner_id]
+    cmp eax, [rbx + PAGING_GUARD_RANGE.owner_id]
+    jne .release_conflict
+    mov eax, [r14 + PAGING_GUARD_RESERVATION.virtual_address_bits]
+    cmp eax, [rbx + PAGING_GUARD_RANGE.virtual_address_bits]
+    jne .release_conflict
+    mov rax, [rsp + 16]
+    mov [rsp + 8], rax
+    jmp .release_found
+.release_find_next:
+    inc qword [rsp + 16]
+    jmp .release_find
+.release_found:
+    cmp qword [rsp + 8], -1
+    je .release_conflict
+    ; No guard or stack virtual interval may remain represented in the
+    ; lifecycle ledger, even if a malformed rollback cleared its PTEs only.
+    mov rdi, r12
+    mov rsi, [r14 + PAGING_GUARD_RESERVATION.guard_virtual_base]
+    mov rdx, [r14 + PAGING_GUARD_RESERVATION.stack_page_count]
+    inc rdx
+    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
+    call paging_guard_ledger_range_absent
+    test eax, eax
+    jz .release_ledger_error
+    ; Guard PTE and every 4-KiB stack leaf must be absent.
+    mov rdi, r15
+    lea rsi, [rel paging_space_checked_table_resolver]
+    mov rdx, r13
+    mov rcx, [r14 + PAGING_GUARD_RESERVATION.guard_virtual_base]
+    lea r8, [rsp + 48]
+    call paging_walk_virtual
+    cmp eax, PAGING_ERROR_NOT_PRESENT
+    jne .release_mapped
+    mov qword [rsp + 24], 0
+.release_stack_loop:
+    mov rax, [rsp + 24]
+    cmp rax, [r14 + PAGING_GUARD_RESERVATION.stack_page_count]
+    jae .release_remove
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rax, [r14 + PAGING_GUARD_RESERVATION.stack_virtual_base]
+    jc .release_registry_error
+    mov rdi, r15
+    lea rsi, [rel paging_space_checked_table_resolver]
+    mov rdx, r13
+    mov rcx, rax
+    lea r8, [rsp + 48]
+    call paging_walk_virtual
+    cmp eax, PAGING_ERROR_NOT_PRESENT
+    jne .release_mapped
+    inc qword [rsp + 24]
+    jmp .release_stack_loop
+.release_remove:
+    cmp qword [rel paging_guard_registry_generation], -1
+    je .release_registry_error
+    mov dword [rel paging_guard_registry_state], 2
+    mfence
+    mov eax, [rel paging_guard_registry_count]
+    dec eax
+    mov ecx, [rsp + 8]
+    cmp ecx, eax
+    je .release_no_copy
+    imul rax, PAGING_GUARD_RANGE_size
+    lea rsi, [rel paging_guard_registry_rows]
+    add rsi, rax
+    mov eax, [rsp + 8]
+    imul rax, PAGING_GUARD_RANGE_size
+    lea rdi, [rel paging_guard_registry_rows]
+    add rdi, rax
+    mov ecx, PAGING_GUARD_RANGE_size / 8
+    cld
+    rep movsq
+.release_no_copy:
+    dec dword [rel paging_guard_registry_count]
+    inc qword [rel paging_guard_registry_generation]
+    mov eax, [rel paging_guard_registry_count]
+    imul rax, PAGING_GUARD_RANGE_size
+    lea rdi, [rel paging_guard_registry_rows]
+    add rdi, rax
+    xor eax, eax
+    mov ecx, PAGING_GUARD_RANGE_size / 8
+    rep stosq
+    mfence
+    mov dword [rel paging_guard_registry_state], PAGING_GUARD_REGISTRY_VALID
+    mov dword [rsp + 4], PAGING_GUARD_STATUS_OK
+    jmp .release_unlock
+.release_state:
+    mov dword [rsp + 4], PAGING_GUARD_STATUS_STATE
+    jmp .release_unlock
+.release_lock_error:
+    mov dword [rsp + 4], PAGING_GUARD_STATUS_LOCK
+    jmp .release_unlock
+.release_ledger_error:
+    mov dword [rsp + 4], PAGING_GUARD_STATUS_LEDGER
+    jmp .release_unlock
+.release_registry_error:
+    mov dword [rsp + 4], PAGING_GUARD_STATUS_REGISTRY
+    jmp .release_unlock
+.release_mapped:
+    mov dword [rsp + 4], PAGING_GUARD_STATUS_MAPPED
+    jmp .release_unlock
+.release_conflict:
+    mov dword [rsp + 4], PAGING_GUARD_STATUS_CONFLICT
+.release_unlock:
+    cmp dword [rsp + 0], 0
+    je .release_return
+    call paging_global_lock_release
+.release_return:
+    mov eax, [rsp + 4]
+    add rsp, 120
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.release_invalid_nostack:
+    mov eax, PAGING_GUARD_STATUS_INVALID
+    ret
+
+; Caller holds the global mutation lock and has already proved the root empty.
+; This removes all policy rows for a permanently retiring/reclaimed root.
+paging_guard_validate_registry:
+    jmp paging_guard_registry_validate_internal
+
+paging_guard_forget_root:
+    test rdi, rdi
+    jz .forget_bad
+    test rdi, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .forget_bad
+    push rdi                       ; align call and preserve root identity
+    call paging_global_lock_is_owned
+    pop rdi
+    test eax, eax
+    jz .forget_bad
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 8
+    mov r12, rdi
+    call paging_guard_registry_validate_internal
+    test eax, eax
+    jz .forget_done_bad
+    ; Count rows first so generation overflow cannot occur mid-compaction.
+    xor r14d, r14d
+    xor r13d, r13d
+.forget_count_loop:
+    cmp r13d, [rel paging_guard_registry_count]
+    jae .forget_count_done
+    mov eax, r13d
+    imul rax, PAGING_GUARD_RANGE_size
+    lea rbx, [rel paging_guard_registry_rows]
+    add rbx, rax
+    cmp [rbx + PAGING_GUARD_RANGE.root_physical], r12
+    jne .forget_count_next
+    inc r14d
+.forget_count_next:
+    inc r13d
+    jmp .forget_count_loop
+.forget_count_done:
+    test r14d, r14d
+    jz .forget_done_good
+    mov rax, [rel paging_guard_registry_generation]
+    mov rdx, -1
+    sub rdx, r14
+    cmp rax, rdx
+    ja .forget_done_bad
+    mov dword [rel paging_guard_registry_state], 2
+    mfence
+    xor r13d, r13d
+.forget_remove_loop:
+    cmp r13d, [rel paging_guard_registry_count]
+    jae .forget_done_good_publish
+    mov eax, r13d
+    imul rax, PAGING_GUARD_RANGE_size
+    lea rbx, [rel paging_guard_registry_rows]
+    add rbx, rax
+    cmp [rbx + PAGING_GUARD_RANGE.root_physical], r12
+    jne .forget_remove_next
+    mov eax, [rel paging_guard_registry_count]
+    dec eax
+    imul rax, PAGING_GUARD_RANGE_size
+    lea r15, [rel paging_guard_registry_rows]
+    add r15, rax
+    cmp rbx, r15
+    je .forget_no_copy
+    mov rsi, r15
+    mov rdi, rbx
+    mov ecx, PAGING_GUARD_RANGE_size / 8
+    cld
+    rep movsq
+.forget_no_copy:
+    dec dword [rel paging_guard_registry_count]
+    inc qword [rel paging_guard_registry_generation]
+    mov eax, [rel paging_guard_registry_count]
+    imul rax, PAGING_GUARD_RANGE_size
+    lea rdi, [rel paging_guard_registry_rows]
+    add rdi, rax
+    xor eax, eax
+    mov ecx, PAGING_GUARD_RANGE_size / 8
+    rep stosq
+    jmp .forget_remove_loop
+.forget_remove_next:
+    inc r13d
+    jmp .forget_remove_loop
+.forget_done_good_publish:
+    mfence
+    mov dword [rel paging_guard_registry_state], PAGING_GUARD_REGISTRY_VALID
+.forget_done_good:
+    mov eax, 1
+    jmp .forget_done
+.forget_done_bad:
+    xor eax, eax
+.forget_done:
+    add rsp, 8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.forget_bad:
+    xor eax, eax
     ret

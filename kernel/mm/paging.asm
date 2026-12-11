@@ -18,6 +18,8 @@ DEFAULT REL
 
 %include "include/cpu_info.inc"
 %include "include/paging.inc"
+%include "include/paging_guard.inc"
+%include "include/page_allocator.inc"
 %include "boot/uefi/bootinfo.inc"
 %include "include/memory_info.inc"
 
@@ -25,6 +27,7 @@ SECTION .text
 GLOBAL paging_capture_context
 GLOBAL paging_walk_virtual
 GLOBAL paging_resolve_uefi_identity
+EXTERN paging_guard_check_range
 
 ; Resolve a physical page-table page through the UEFI x64 identity map.
 ;
@@ -783,6 +786,22 @@ paging_plan_map_4k:
     jz .plan_context_error
 .plan_nx_policy_valid:
 
+    ; Every planned 4-KiB or 2-MiB leaf is checked against the global virtual
+    ; guard registry. The commit backend re-runs this planner while holding the
+    ; shared mutation lock, so a concurrent reservation cannot race a commit.
+    mov rdi, [rsp + 80]            ; target root physical snapshot
+    mov rsi, r12                   ; requested virtual base
+    cmp dword [rsp + 88], 2
+    jne .plan_guard_4k
+    mov edx, 0x200000
+    jmp .plan_guard_check
+.plan_guard_4k:
+    mov edx, PAGE_ALLOCATOR_PAGE_SIZE
+.plan_guard_check:
+    call paging_guard_check_range
+    test eax, eax
+    jnz .plan_guard_error
+
     ; The policy callback must validate ownership and mapping eligibility for
     ; the exact target page. No page-table state has been read or changed yet.
     mov rax, [rsp + 8]
@@ -1074,6 +1093,9 @@ paging_plan_map_4k:
     jmp .plan_fail
 .plan_target_error:
     mov eax, PAGING_ERROR_MAP_TARGET
+    jmp .plan_fail
+.plan_guard_error:
+    ; Preserve the exact fail-closed guard/registry error from the checker.
     jmp .plan_fail
 .plan_context_error:
     mov eax, PAGING_ERROR_MAP_CONTEXT
