@@ -14,12 +14,15 @@ DEFAULT REL
 %include "include/paging_alias_guard.inc"
 %include "include/page_allocator.inc"
 %include "include/direct_map.inc"
+%include "include/cache_policy.inc"
 EXTERN direct_map_install
 EXTERN boot_map_install
 EXTERN paging_space_register_verified
 EXTERN paging_walk_virtual
 EXTERN paging_space_seal_for_activation
 EXTERN paging_space_validate_pair
+EXTERN cache_policy_verify_live_snapshot
+EXTERN cache_policy_range_is_wb
 EXTERN paging_root_set_register_inactive
 SECTION .text
 GLOBAL address_space_build_inactive
@@ -559,6 +562,12 @@ address_space_build_verify_transition_state:
 ; supervisor, WB PAT0, and satisfy the requested W^X permissions.
 GLOBAL address_space_transition_verify_range
 address_space_transition_verify_range:
+    ; R10=CACHE_POLICY_INFO *; PAT/MTRR policy is proven for every touched
+    ; 4-KiB physical page after translation and permission checks.
+    test r10, r10
+    jz .transition_range_bad
+    test r10, 7
+    jnz .transition_range_bad
     test rdi, rdi
     jz .transition_range_bad
     test rdi, 7
@@ -584,6 +593,7 @@ address_space_transition_verify_range:
     push r14
     push r15
     sub rsp, 40
+    mov [rsp], r10              ; validated cache-policy snapshot
     mov rbx, rdi
     mov rbp, rsi
     mov r12, rdx
@@ -656,6 +666,15 @@ address_space_transition_verify_range:
     test eax, PAGING_RESULT_NO_EXECUTE
     jnz .transition_range_error
 .transition_range_next_page:
+    ; Every page used by a transition-critical range must resolve to effective
+    ; WB under the live MTRR state and PAT[0]=WB, not merely a matching PTE PAT
+    ; selector. Identity translation above makes R13 the physical page base.
+    mov rdi, [rsp]
+    mov rsi, r13
+    mov edx, 0x1000
+    call cache_policy_range_is_wb
+    test eax, eax
+    jnz .transition_range_error
     add r13, 0x1000
     jc .transition_range_error
     cmp r13, r14
