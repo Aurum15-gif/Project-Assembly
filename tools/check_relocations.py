@@ -334,15 +334,21 @@ def audit_elf(data: bytes) -> RelocationSummary:
                     if not entry_section_relocation:
                         if (symbol.name != "kernel_entry"
                                 or symbol.section_index != text_section.index
-                                or symbol.value != kernel_entry_symbol.value
-                                or addend != 0):
+                                or symbol.value != kernel_entry_symbol.value):
                             raise RelocationAuditError("kernel header entry relocation does not resolve to kernel_entry")
+                        if addend != 0:
+                            raise RelocationAuditError(
+                                f"approved header relocation for kernel_entry has nonzero addend {addend}"
+                            )
                 elif record == (".kernel_header", 0x18, "__kernel_memory_size"):
                     if (symbol.name != "__kernel_memory_size"
                             or symbol.section_index != SHN_ABS
-                            or symbol.value != memory_size
-                            or addend != 0):
+                            or symbol.value != memory_size):
                         raise RelocationAuditError("kernel header size relocation does not resolve to __kernel_memory_size")
+                    if addend != 0:
+                        raise RelocationAuditError(
+                            f"approved header relocation for __kernel_memory_size has nonzero addend {addend}"
+                        )
                 found_absolute.add(record)
                 continue
 
