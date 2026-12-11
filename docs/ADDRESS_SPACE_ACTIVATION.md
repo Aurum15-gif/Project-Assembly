@@ -164,7 +164,7 @@ validation, then reacquires it to reject any changed generation or pointer.
 It also performs final paging-pair/cache freshness checks after lock release.
 
 The verifier remains opt-in and is not called by startup, address-space build
-seal, activation READY, or the separate QEMU NMI/MCE delivery gates. It requires
+seal, activation READY, or the separate QEMU NMI/MCE/double-fault delivery gates. It requires
 IF clear but makes no CR/MSR, page-table, TLB, descriptor-register, or CR3
 changes. It is a BSP software metadata-consistency check, not an SMP lock/epoch
 protocol and not a physical transition test.
@@ -175,3 +175,20 @@ identity-map plan milestone or the explicit identity-map-plan-unavailable
 startup outcome, while requiring all remaining ordered startup markers and
 READY. This exception-test allowance does not weaken the ordinary QEMU boot
 gate, which continues to require the completed identity-map plan milestone.
+
+
+
+Milestone 157 adds an isolated QEMU/GDB double-fault test. After ordinary OVMF
+boot reaches READY, a private QMP socket pauses the single-vCPU test VM and GDB
+redirects the BSP RIP to a test-only trigger. The test arms a one-shot NMI return
+flag, injects an NMI through QMP to wake the halted BSP, and resumes the VM. The
+armed NMI handler clears the flag before returning to the original valid stack;
+the trigger then sets a non-canonical RSP and executes PUSH. The resulting #SS
+cannot be stacked on that RSP and escalates to #DF, which must enter through IST1.
+CI requires the vector-8 marker, the common fatal marker, and emulator liveness
+in the HLT loop.
+
+The one-shot return exists only for the private test and only while its flag is
+armed; the default zero-initialized flag leaves ordinary NMI handling fatal.
+The test changes no production startup behavior and no CR3/page-table state.
+This is emulator validation, not physical-hardware qualification or recovery.
