@@ -78,6 +78,17 @@ class KernelStartupContractTests(unittest.TestCase):
         ):
             self.assertIn(token, SOURCE)
 
+    def test_smp_and_boot_map_admission_failures_report_numeric_status(self) -> None:
+        for token in (
+            "paging_smp_init_failure_stage",
+            "paging_smp_init_failure_status",
+            "serial_paging_smp_init_failed",
+            "serial_paging_smp_init_stage",
+            "boot_map_plan_status",
+            "serial_boot_map_plan_status",
+        ):
+            self.assertIn(token, SOURCE + (ROOT / "kernel" / "mm" / "paging_smp.asm").read_text(encoding="utf-8"))
+
     def test_startup_reports_progress_before_later_planning_gates(self) -> None:
         for token in (
             "serial_direct_map_plan_start",

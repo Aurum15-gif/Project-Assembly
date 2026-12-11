@@ -41,6 +41,8 @@ GLOBAL paging_global_lock_is_owned
 GLOBAL paging_global_lock_is_held_by
 GLOBAL paging_global_lock_release
 GLOBAL paging_smp_init
+GLOBAL paging_smp_init_failure_stage
+GLOBAL paging_smp_init_failure_status
 GLOBAL paging_smp_find_cpu
 GLOBAL paging_smp_set_ipi_sender
 GLOBAL paging_smp_cpu_online
@@ -472,6 +474,8 @@ paging_smp_init:
     push r15
     sub rsp, SI_LOCAL_FRAME
     mov rbp, rdi
+    mov dword [rel paging_smp_init_failure_stage], 1
+    mov dword [rel paging_smp_init_failure_status], 0
     mov qword [rsp + SI_LOCAL_LOCK], 0
 
     cmp dword [rbp + PAGING_SMP_INIT_CONTEXT.flags], PAGING_SMP_INIT_CONTEXT_VALID
@@ -596,6 +600,7 @@ paging_smp_init:
     test eax, eax
     jz .smp_init_invalid
 
+    mov dword [rel paging_smp_init_failure_stage], 2
     cmp dword [r12 + MADT_INFO.flags], (1 << MADT_FLAG_VALID)
     jne .smp_init_state
     cmp dword [r12 + MADT_INFO.reserved], 0
@@ -607,12 +612,14 @@ paging_smp_init:
     test dword [r12 + MADT_INFO.flags], (1 << MADT_FLAG_TRUNCATED)
     jnz .smp_init_state
 
+    mov dword [rel paging_smp_init_failure_stage], 3
     ; Preflight the MADT processor set, including duplicate APIC IDs and exactly
     ; one current/BSP ID. Disabled, non-online-capable entries are ignored.
     call paging_smp_current_apic_id
     cmp eax, 0xFFFFFFFF
     je .smp_init_state
     mov [rsp + SI_LOCAL_BSP_ID], rax
+    mov dword [rel paging_smp_init_failure_stage], 4
     cmp dword [r15 + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAGS_REQUIRED
     jne .smp_init_state
     cmp dword [r15 + PAGING_ROOT_SET_INFO.reserved0], 0
@@ -632,6 +639,7 @@ paging_smp_init:
     test rax, rax
     jz .smp_init_state
     mov [rsp + SI_LOCAL_ROOT_GEN], rax
+    mov dword [rel paging_smp_init_failure_stage], 5
     mov rax, [r15 + PAGING_ROOT_SET_INFO.roots_pointer]
     test rax, rax
     jz .smp_init_state
@@ -688,6 +696,7 @@ paging_smp_init:
     cmp rax, [rsp + SI_LOCAL_ROOT_PA]
     jne .smp_init_state
 
+    mov dword [rel paging_smp_init_failure_stage], 6
     mov dword [rsp + SI_LOCAL_COUNT], 0
     mov dword [rsp + SI_LOCAL_MATCHES], 0
     mov dword [rsp + SI_LOCAL_INDEX], 0
@@ -745,6 +754,7 @@ paging_smp_init:
     test eax, eax
     jz .smp_init_state
 
+    mov dword [rel paging_smp_init_failure_stage], 7
     ; Acquire the shared lock and revalidate the root inventory before publish.
     pushfq
     pop rax
@@ -754,15 +764,18 @@ paging_smp_init:
     test eax, eax
     jz .smp_init_locked
     mov qword [rsp + SI_LOCAL_LOCK], 1
+    mov dword [rel paging_smp_init_failure_stage], 8
     mov rdi, r15
     call paging_root_set_validate_locked
     test eax, eax
     jz .smp_init_state_locked
+    mov dword [rel paging_smp_init_failure_stage], 9
     ; Recheck the generation against the preflight snapshot.
     mov rax, [r15 + PAGING_ROOT_SET_INFO.generation]
     cmp rax, [rsp + SI_LOCAL_ROOT_GEN]
     jne .smp_init_state_locked
 
+    mov dword [rel paging_smp_init_failure_stage], 10
     ; Clear caller CPU slots only after the full inventory and root preflight.
     mov rdi, r14
     mov rcx, [rsp + SI_LOCAL_CAP]
@@ -827,6 +840,8 @@ paging_smp_init:
     mov qword [rel paging_smp_global_info_pointer], r13
     call paging_global_lock_release
     mov qword [rsp + SI_LOCAL_LOCK], 0
+    mov dword [rel paging_smp_init_failure_stage], 0
+    mov dword [rel paging_smp_init_failure_status], 0
     mov eax, PAGING_SMP_STATUS_OK
     jmp .smp_init_return
 
@@ -848,6 +863,7 @@ paging_smp_init:
 .smp_init_locked:
     mov eax, PAGING_SMP_STATUS_BUSY
 .smp_init_fail:
+    mov [rel paging_smp_init_failure_status], eax
     cmp qword [rsp + SI_LOCAL_LOCK], 0
     je .smp_init_return
     call paging_global_lock_release
@@ -862,6 +878,8 @@ paging_smp_init:
     pop rbx
     ret
 .smp_init_invalid_nostack:
+    mov dword [rel paging_smp_init_failure_stage], 0
+    mov dword [rel paging_smp_init_failure_status], PAGING_SMP_STATUS_INVALID
     mov eax, PAGING_SMP_STATUS_INVALID
     ret
 
@@ -2193,6 +2211,11 @@ paging_smp_root_quiescent:
     ret
 
 SECTION .bss
+align 4
+paging_smp_init_failure_stage:
+    resd 1
+paging_smp_init_failure_status:
+    resd 1
 align 8
 paging_global_mutation_lock_owner:
     resq 1

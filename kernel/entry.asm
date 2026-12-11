@@ -71,6 +71,8 @@ extern paging_validate_uefi_table_owner
 extern paging_alias_guard_callback
 extern mmio_registry_init
 extern paging_smp_init
+extern paging_smp_init_failure_stage
+extern paging_smp_init_failure_status
 extern apic_probe_bsp
 
 section .kernel_header progbits alloc noexec nowrite align=8
@@ -447,7 +449,17 @@ kernel_entry:
     call paging_smp_init
     mov [rel paging_smp_init_status], eax
     test eax, eax
-    jnz .paging_smp_unavailable
+    jz .paging_smp_initialized
+    lea rdi, [rel serial_paging_smp_init_failed]
+    call arch_serial_write
+    mov edi, [rel paging_smp_init_status]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_paging_smp_init_stage]
+    call arch_serial_write
+    mov edi, [rel paging_smp_init_failure_stage]
+    call arch_serial_write_hex64
+    jmp .paging_smp_unavailable
+.paging_smp_initialized:
 
     ; Read-only BSP APIC preflight: verify CPUID APIC/MSR features, IA32_APIC_BASE,
     ; current APIC mode, the MADT local-APIC address, and exactly one enabled BSP
@@ -519,8 +531,15 @@ kernel_entry:
     mov dword [rel boot_map_context_record + BOOT_MAP_CONTEXT.flags], BOOT_MAP_CONTEXT_VALID
     lea rdi, [rel boot_map_context_record]
     call boot_map_plan_build
+    mov [rel boot_map_plan_status], eax
     test eax, eax
-    jnz .boot_map_plan_unavailable
+    jz .boot_map_plan_ready
+    lea rdi, [rel serial_boot_map_plan_status]
+    call arch_serial_write
+    mov edi, [rel boot_map_plan_status]
+    call arch_serial_write_hex64
+    jmp .boot_map_plan_unavailable
+.boot_map_plan_ready:
     lea rdi, [rel serial_boot_map_planned]
     call arch_serial_write
     jmp .boot_map_plan_done
@@ -1068,6 +1087,8 @@ serial_boot_map_planned:
     db 'Project Assembly: kernel/boot/ACPI/framebuffer identity-map plan complete; not installed', 13, 10, 0
 serial_boot_map_unavailable:
     db 'Project Assembly: boot-continuity identity-map plan unavailable', 13, 10, 0
+serial_boot_map_plan_status:
+    db 'Project Assembly: boot-map plan status (hex): ', 0
 serial_paging_root_inventory_scanning:
     db 'Project Assembly: validating inherited page-table root inventory', 13, 10, 0
 serial_paging_root_inventory_ready:
@@ -1078,6 +1099,10 @@ serial_mmio_registry_ready:
     db 'Project Assembly: empty MMIO ownership registry initialized', 13, 10, 0
 serial_paging_smp_unavailable:
     db 'Project Assembly: SMP paging coordinator unavailable; allocator mutations and MMIO mappings remain disabled', 13, 10, 0
+serial_paging_smp_init_failed:
+    db 'Project Assembly: paging_smp_init status (hex): ', 0
+serial_paging_smp_init_stage:
+    db 'Project Assembly: paging_smp_init failure stage (hex): ', 0
 serial_apic_probe_ready:
     db 'Project Assembly: BSP Local APIC mode and MADT identity verified; AP startup remains offline', 13, 10, 0
 serial_apic_probe_unavailable:
@@ -1252,6 +1277,9 @@ paging_smp_init_context_record:
     resb PAGING_SMP_INIT_CONTEXT_size
 alignb 16
 paging_smp_init_status:
+    resd 1
+alignb 16
+boot_map_plan_status:
     resd 1
 alignb 16
 mmio_registry_info_record:
