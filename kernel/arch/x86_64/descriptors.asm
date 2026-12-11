@@ -5,7 +5,10 @@
 bits 64
 default rel
 
+%include "include/transition_state.inc"
+
 global arch_init_descriptors
+global arch_capture_transition_state
 global kernel_exception_dispatch
 extern arch_serial_write
 
