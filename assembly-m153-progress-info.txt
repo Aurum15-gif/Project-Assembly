@@ -11,4 +11,15 @@
 - Updated `tools/check_ci_outcomes.py`, `tools/native_validation_report.py`, `tools/test_ci_outcomes.py`, `tools/test_ci_workflow.py`, and `tools/test_native_validation_report.py` for the new gate/outcomes.
 - Updated `docs/X86_64_EXCEPTION_HANDLING.md`, `docs/ADDRESS_SPACE_TRANSITION_AUDIT.md`, and `docs/ADDRESS_SPACE_ACTIVATION.md`.
 - Scope limit: the test exercises emulated NMI delivery only. It does not inject a double fault or machine check, test NMI nesting, decode/recover machine-check banks, or validate physical hardware. The candidate-root verifier remains standalone and is not executed by the test; no CR3 transition occurs.
-- CI status: pending.
+- CI: GitHub Actions run 347 (run ID 48882953884) PASS for code/test
+  commit 254b02ae498fff5e919f2bb9d9159cbf6a9c8504. All 17 workflow steps
+  passed: toolchain readiness, source/ABI/build audits, startup regressions,
+  transactional build checks, firmware/ACPI/PCIe/AML tests, allocator/
+  paging/address-space suites, native NASM assembly/link, OVMF/QEMU normal
+  startup, injected NMI vector-2 delivery and fatal HLT-loop verification,
+  report/artifact collection, and required-outcome enforcement.
+- Verification boundary: QEMU validated emulated BSP NMI delivery through
+  vector 2 and the installed IST2/fatal path. It did not inject double fault
+  or machine check, test nested NMI, or validate physical hardware. The
+  candidate-root fault-path verifier remains standalone; no CR3 transition
+  occurred.
