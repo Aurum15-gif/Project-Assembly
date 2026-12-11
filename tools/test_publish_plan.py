@@ -86,7 +86,7 @@ class PublishPlanTests(unittest.TestCase):
             ],
         )
 
-    def test_plan_never_contains_force_wildcard_or_bulk_tag_options(self) -> None:
+    def test_plan_never_contains_unconditional_force_or_bulk_tag_options(self) -> None:
         plan = self.plan_with_refs({})
         command = plan["push_argv"]
         self.assertNotIn("--force", command)
