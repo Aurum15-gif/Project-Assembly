@@ -19,6 +19,23 @@ from ovmf_firmware import are_distinct_files, resolve_ovmf_pair
 
 ROOT = Path(__file__).resolve().parents[1]
 READY_MARKER = "Project Assembly: kernel reached idle loop"
+# These ordered milestones define the startup work that must complete before
+# the kernel may claim READY. Planning-only messages intentionally state that
+# the direct map and boot-continuity identity map are not installed.
+BOOT_PROGRESS_MARKERS = (
+    "Project Assembly: CPU capability discovery complete",
+    "Project Assembly: physical memory inventory complete",
+    "Project Assembly: physical memory candidate plan complete",
+    "Project Assembly: direct-map effective WB policy verified; mapping not installed",
+    "Project Assembly: ACPI root tables validated",
+    "Project Assembly: MADT topology parsed",
+    "Project Assembly: complete inherited page-table root inventory sealed",
+    "Project Assembly: kernel/boot/ACPI/framebuffer identity-map plan complete; not installed",
+    "Project Assembly: physical page allocator metadata initialized",
+    "Project Assembly: verified page-access registry initialized; no mappings yet",
+    "Project Assembly: PCIe ECAM allocation inventory complete; windows not mapped",
+    "Project Assembly: PCI configuration scan complete",
+)
 FATAL_MARKERS = (
     "Project Assembly: fatal CPU exception; system halted",
     "Project Assembly: kernel halted during startup",
@@ -34,12 +51,25 @@ class BootTestResult:
     stderr_log: Path
 
 
+def missing_boot_progress(output: str) -> tuple[str, ...]:
+    """Return required startup markers that are missing or out of order."""
+    cursor = 0
+    missing = []
+    for marker in BOOT_PROGRESS_MARKERS:
+        position = output.find(marker, cursor)
+        if position < 0:
+            missing.append(marker)
+        else:
+            cursor = position + len(marker)
+    return tuple(missing)
+
+
 def classify_serial_output(output: str) -> str:
-    """Return READY, FATAL, or WAIT based only on explicit kernel markers."""
+    """Return READY, INCOMPLETE, FATAL, or WAIT from explicit kernel markers."""
     if any(marker in output for marker in FATAL_MARKERS):
         return "FATAL"
     if READY_MARKER in output:
-        return "READY"
+        return "INCOMPLETE" if missing_boot_progress(output) else "READY"
     return "WAIT"
 
 
@@ -182,6 +212,11 @@ def run_boot_test(
                         if classification == "FATAL":
                             _stop_process(process)
                             return BootTestResult(False, "FATAL", "kernel emitted a fatal/halt marker", serial_log, stderr_log)
+                        if classification == "INCOMPLETE":
+                            missing = missing_boot_progress(_read_log(serial_log))
+                            detail = "kernel reached idle loop but omitted or reordered startup milestones: " + "; ".join(missing)
+                            _stop_process(process)
+                            return BootTestResult(False, "INCOMPLETE", detail, serial_log, stderr_log)
                         if classification == "READY":
                             _stop_process(process)
                             # Recheck after shutdown in case an exception was logged at the boundary.
