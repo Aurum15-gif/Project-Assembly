@@ -465,3 +465,28 @@ Validation for this milestone:
   environment.
 - No USB or target SSD was accessed; paging activation remains disconnected
   from startup.
+
+
+## Milestone 59 — UEFI ExitBootServices handoff audit
+
+Added `tools/check_uefi_handoff.py` and eight regression tests. The audit
+verifies that the loader's memory-map retry path contains only the expected
+`GetMemoryMap` and `ExitBootServices` calls, uses the current map key, supplies
+the fifth `GetMemoryMap` argument in the Microsoft x64 stack-argument slot,
+keeps the retry count bounded, and enters a CLI/HLT failure path if the exit
+sequence is exhausted. It also verifies that the successful path disables
+interrupts, places the boot-information pointer in RDI, computes the kernel
+entry in RAX, and performs no further calls before transferring control.
+
+Validation performed:
+
+- `tools/check_uefi_handoff.py`: PASS.
+- `tools/test_uefi_handoff.py`: 8 PASS, including mutations for incorrect
+  memory-map key, retry calls, missing retry initialization, post-exit calls,
+  missing CLI, wrong fifth-argument stack slot, and failure-path calls.
+- Native assembly/link and real QEMU/OVMF boot: NOT RUN; NASM, QEMU, and OVMF
+  are absent in this environment.
+
+This milestone adds a source-level contract guard only. It does not substitute
+for assembled-code inspection or firmware execution. No USB or target SSD was
+accessed; paging activation remains disconnected from startup.

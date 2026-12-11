@@ -1511,3 +1511,12 @@ transaction tests are exposed as a separate bounded `make
 check-build-transaction` target and are included as a separate hosted-CI step.
 All five host-check groups pass when run individually; a combined `make check`
 attempt exceeded the available command window during the transaction suite.
+
+
+## Milestone 59 — UEFI handoff contract
+
+Added a source audit and regression tests for the bounded `GetMemoryMap` /
+`ExitBootServices` retry sequence and firmware-free kernel transfer. The audit
+checks the map key, fifth-argument stack slot, bounded retry, failure halt, and
+RDI/RAX entry convention. This is static validation only; the native loader
+has not yet been assembled or booted.
