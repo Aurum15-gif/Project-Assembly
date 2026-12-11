@@ -104,7 +104,7 @@ printf '[4/6] Assembling kernel...\n'
 nasm -f elf64 -I "$ROOT/" -I "$ROOT/boot/uefi/" \
     "$ROOT/kernel/entry.asm" \
     -o "$BUILD/obj/kernel-entry.o"
-nasm -f elf64 \
+nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/arch/x86_64/descriptors.asm" \
     -o "$BUILD/obj/kernel-descriptors.o"
 nasm -f elf64 \
