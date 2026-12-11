@@ -1,0 +1,51 @@
+# AP resource mapping transaction
+
+Milestone 81 introduces the mapping-publication contract for the physical
+resources reserved by `ap_trampoline_resources_allocate`. The allocator still
+owns physical stack and CPU-local extents; this layer is responsible for
+publishing their mappings into one inactive target root and registering those
+mappings in that root's lifecycle ledger.
+
+## Required ordering
+
+1. Require an allocated resource record, a valid inactive target root, IF=0,
+   and BSP ownership of the global page-table mutation lock.
+2. Map the complete stack extent, then the complete CPU-local physical extent.
+   Every leaf must be supervisor, writable, NX, and effectively WB, with exact
+   physical correspondence to the allocator-owned extents.
+3. Treat an already-present mapping as unchanged only after a full walk proves
+   exact physical address and permissions. Never overwrite a conflicting leaf.
+4. If the second mapping fails, unmap only a first mapping newly committed by
+   this transaction. Never remove a pre-existing exact mapping. If rollback
+   fails, preserve the mapping and ownership facts in `ROLLBACK_REQUIRED`.
+5. After both extents are committed or proven exactly unchanged, register each
+   4-KiB extent in the address-space ledger. Record the number of successful
+   registrations. A failure after page-table commit is not an ordinary failure:
+   preserve the mappings and report `COMMITTED_UNLEDGERED` or
+   `LEDGER_PARTIAL`; do not free physical pages or retry the transaction.
+6. Only a fully ledgered record may proceed to initialization. Initialization
+   must use separately verified active-root writable WB aliases; it must not
+   infer that a target-root virtual pointer is writable in the BSP's current
+   address space.
+
+## State and recovery rules
+
+The reference contract distinguishes `ALLOCATED`, `MAPPING_STACK`,
+`MAPPING_LOCAL`, `MAPPINGS_COMMITTED`, `LEDGER_PARTIAL`,
+`COMMITTED_UNLEDGERED`, `LEDGERED`, and `ROLLBACK_REQUIRED`. The last three
+failure states retain ownership and are terminal for this API. Recovery needs
+an explicit reconciliation/unregister path; blindly rerunning the mapping
+transaction is forbidden.
+
+The generic address-space ledger currently registers 4-KiB extents one at a
+time. Consequently, partial registration is possible and must be represented
+rather than hidden. This milestone does not yet provide atomic batch ledger
+registration, a resource teardown API, stack guard pages, or startup wiring.
+
+## Validation boundary
+
+`tools/test_ap_trampoline_resource_map.py` is a Python reference-state-machine
+suite. It verifies ordering, rollback ownership, and committed-but-unledgered
+recovery behavior. It does not execute NASM or prove page-table machine-code
+behavior. Native assembly/link and QEMU/OVMF boot remain blocked by the missing
+NASM and emulator/firmware toolchain.
