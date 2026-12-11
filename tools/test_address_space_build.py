@@ -158,6 +158,8 @@ print("root inventory lifecycle integration: 7 structural checks passed")
 prepare_start = ASM.index("address_space_build_prepare_activation:")
 prepare_end = ASM.index(".activation_no_record:", prepare_start)
 prepare = ASM[prepare_start:prepare_end]
+capture_call = prepare.index("call arch_capture_transition_state")
+precondition_call = prepare.index("call address_space_build_verify_transition_preconditions")
 seal_call = prepare.index("call paging_space_seal_for_activation")
 post_seal_generation = prepare.index(
     "mov rax, [r15 + PAGE_ALLOCATOR_INFO.generation]", seal_call
@@ -167,10 +169,14 @@ ready_commit = prepare.index(
 )
 ordered_positions = (
     prepare.index("call address_space_build_verify_boot_mappings"),
+    capture_call,
+    prepare.index("test eax, eax", capture_call),
+    precondition_call,
+    prepare.index("test eax, eax", precondition_call),
     seal_call,
     prepare.index("test eax, eax", seal_call),
     post_seal_generation,
-    prepare.index("cmp rax, [rsp]", post_seal_generation),
+    prepare.index("cmp rax, [rsp + 144]", post_seal_generation),
     ready_commit,
 )
 assert ordered_positions == tuple(sorted(ordered_positions)), "activation readiness commit order changed"
@@ -191,6 +197,7 @@ for label in (
     ".activation_tlb_policy:",
     ".activation_verify:",
     ".activation_seal_error:",
+    ".activation_capture_error:",
 ):
     block = ASM[ASM.index(label, prepare_start):]
     assert "jmp .activation_record" in block[:180], label
