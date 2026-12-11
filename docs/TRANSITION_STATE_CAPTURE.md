@@ -9,11 +9,11 @@ backend, or proof that a replacement root can safely be loaded.
 
 ## ABI
 
-Include include/transition_state.inc for the 88-byte BSP_TRANSITION_STATE record
+Include include/transition_state.inc for the 144-byte BSP_TRANSITION_STATE record
 and call arch_capture_transition_state with RDI pointing to the record.
 EAX returns BSP_TRANSITION_CAPTURE_ERROR_*.
 
-The caller supplies an 8-byte-aligned, writable buffer whose 88-byte extent
+The caller supplies an 8-byte-aligned, writable buffer whose 144-byte extent
 does not wrap. The routine rejects null, unaligned, or wrapping output
 pointers. It clears the entire record and writes the VALID flag last.
 
@@ -31,6 +31,14 @@ pointers. It clears the entire record and writes the VALID flag last.
 | 64 | 2 | TR selector |
 | 72–82 | 2 each | CS, SS, DS, ES, FS, GS selectors |
 | 84 | 4 | reserved, zero |
+| 88 | 8 | CR0 |
+| 96 | 8 | raw CR3 (including any active PCID bits) |
+| 104 | 8 | CR4 |
+| 112 | 8 | IA32_EFER |
+| 120 | 8 | IA32_FS_BASE |
+| 128 | 8 | IA32_GS_BASE |
+| 136 | 8 | IA32_KERNEL_GS_BASE |
+| 144 | — | end of record |
 
 The GDTR and IDTR fields preserve the 10-byte SGDT/SIDT memory images,
 including their native limit-then-base ordering.
@@ -53,10 +61,10 @@ including their native limit-then-base ordering.
   unchanged. The caller must provide a resident writable output record and
   arrange an appropriate quiescent capture point (currently IF remains clear).
 
-This snapshot is deliberately partial. A later verifier must check the record
-against the candidate page tables and close the remaining descriptor, TSS,
-FS/GS-base, paging-mode, and post-switch reference dependencies before any
-CR3 activation work is considered.
+This snapshot is deliberately partial. A later verifier must interpret the
+captured paging mode, PCID semantics, segment bases, descriptor state, TSS
+pointers, and remaining post-switch references against the candidate page
+tables before any CR3 activation work is considered.
 
 
 ## M147 candidate-root continuity check
