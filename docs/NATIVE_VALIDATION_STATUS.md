@@ -196,3 +196,55 @@ Validation in this environment:
 This is static source validation only. The ABI audit does not prove instruction
 encoding, relocations, linker output, firmware behavior, or execution. Native
 assembly/link and real VM boot are still required.
+
+
+## Milestone 49 — Linker and binary-layout audit
+
+Added `tools/check_linker_layout.py` to enforce the kernel's flat-image
+contract before a native build: zero image origin, `kernel_entry` entry symbol,
+page-separated header/text/rodata/data/BSS output sections, retained 32-byte
+header fields, BSS-inclusive runtime-size symbols, the flat-binary linker mode,
+and the UEFI loader's base-plus-entry-offset transfer. Six regression tests
+exercise the repository contract and representative broken variants.
+
+Strengthened `tools/verify_artifacts.py` to inspect the generated EFI PE32+
+headers, AMD64 machine type, EFI subsystem, section bounds/alignment/overlap,
+and executable entry-point placement. Kernel verification now compares the
+32-byte transport header against `kernel.map`, checks the page-aligned entry
+offset against `kernel_entry`, checks file size against `__image_file_end`,
+checks runtime size against `__kernel_memory_size`, and confirms ordered
+page-aligned output sections. Seven focused artifact-verifier tests cover
+valid files and representative corrupt/mismatched outputs.
+
+The LLD 17 linker script was independently exercised with a minimal synthetic
+x86-64 object built by Clang's integrated assembler. The resulting flat image
+was 12,296 file bytes, declared 20,480 runtime bytes, placed the entry at
+0x1000, and placed BSS at 0x4000; its header and linker map passed the new
+artifact-validation routines. A separate synthetic COFF object was linked by
+`lld-link` into an AMD64 EFI-subsystem PE32+ image; the new PE validator
+confirmed its section bounds and executable entry point. The linker script
+now also contains link-time assertions for the zero-offset 32-byte header,
+page alignment, file-before-BSS ordering, and the loader's 4-MiB runtime
+allocation limit. These smoke tests validate linker mechanics on fixtures
+only. They do not assemble or validate the project's 23 NASM source files.
+
+Validation in this container:
+
+- Full `make check`: PASS; 173 unit-test cases across 14 test suites, plus
+  source, build-manifest, ABI, linker-layout, Python compilation, and shell
+  syntax checks.
+- Linker layout audit: PASS; six focused regression tests.
+- Artifact verifier: eight regression tests for PE metadata/sections and
+  kernel header/linker-map consistency.
+- Synthetic LLD 17 flat-binary smoke test: PASS; header, entry offset, runtime
+  footprint, BSS placement, and output map all matched.
+- Synthetic `lld-link` EFI PE32+ smoke test: PASS; AMD64 machine, EFI
+  subsystem, section bounds, and executable entry point passed verification.
+- `make build`: BLOCKED safely at native preflight; NASM is missing. No
+  project NASM object was assembled and no project EFI/kernel binary was linked.
+- Build preservation probe: PASS; the prior build-directory sentinel remains
+  present after `make build` exits at preflight.
+- QEMU/OVMF: NOT RUN; QEMU, OVMF_CODE, and OVMF_VARS remain unavailable.
+- `git diff --check` and Git integrity checks: PASS.
+- No physical USB or SSD is accessed; paging activation remains disconnected
+  from startup.

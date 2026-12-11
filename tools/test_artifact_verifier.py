@@ -1,0 +1,94 @@
+#!/usr/bin/env python3
+"""Regression tests for PE and flat-kernel post-link validation."""
+from __future__ import annotations
+
+import struct
+import unittest
+
+from verify_artifacts import KERNEL_MAGIC, validate_kernel, validate_pe
+
+
+def make_pe(entry_rva: int = 0x1000, executable: bool = True) -> bytes:
+    data = bytearray(0x400)
+    data[0:2] = b"MZ"
+    struct.pack_into("<I", data, 0x3C, 0x80)
+    data[0x80:0x84] = b"PE\0\0"
+    struct.pack_into("<HHIIIHH", data, 0x84, 0x8664, 1, 0, 0, 0, 0xF0, 0x0022)
+    optional = 0x98
+    struct.pack_into("<H", data, optional, 0x20B)
+    struct.pack_into("<I", data, optional + 16, entry_rva)
+    struct.pack_into("<II", data, optional + 32, 0x1000, 0x200)
+    struct.pack_into("<II", data, optional + 56, 0x2000, 0x200)
+    struct.pack_into("<H", data, optional + 68, 10)
+    section = optional + 0xF0
+    data[section:section + 8] = b".text\0\0\0"
+    struct.pack_into("<IIII", data, section + 8, 0x180, 0x1000, 0x200, 0x200)
+    struct.pack_into("<I", data, section + 36, 0x60000020 if executable else 0x40000040)
+    return bytes(data)
+
+
+def make_kernel_and_map(entry: int = 0x1000) -> tuple[bytes, str]:
+    image = bytearray(0x3008)
+    struct.pack_into("<QIIQQ", image, 0, KERNEL_MAGIC, 1, 32, entry, 0x5000)
+    map_text = """\
+             VMA              LMA     Size Align Out     In      Symbol
+               0                0       20     1 .kernel_header
+               0                0        0     1         __kernel_header_start = .
+              20               20        0     1         __kernel_header_end = .
+            1000             1000        1     4 .text
+            1000             1000        0     1                 kernel_entry
+            2000             2000        8     1 .rodata
+            3000             3000        8     1 .data
+            3008             3008        0     1 __image_file_end = .
+            4000             4000     1000    16 .bss
+            5000             5000        0     1 __kernel_memory_size = __kernel_memory_end - __image_start
+"""
+    return bytes(image), map_text
+
+
+class ArtifactVerifierTests(unittest.TestCase):
+    def test_valid_amd64_efi_pe_passes(self) -> None:
+        info = validate_pe(make_pe())
+        self.assertEqual(info["entry_rva"], 0x1000)
+        self.assertEqual(info["section_count"], 1)
+
+    def test_pe_entry_must_be_in_executable_section(self) -> None:
+        with self.assertRaisesRegex(ValueError, "entry point"):
+            validate_pe(make_pe(executable=False))
+
+    def test_pe_entry_outside_sections_fails(self) -> None:
+        with self.assertRaisesRegex(ValueError, "entry point"):
+            validate_pe(make_pe(entry_rva=0x3000))
+
+    def test_kernel_header_matches_linker_map(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        info = validate_kernel(kernel, map_text)
+        self.assertEqual(info["entry_offset"], 0x1000)
+        self.assertEqual(info["memory_size"], 0x5000)
+        self.assertEqual(info["bss_offset"], 0x4000)
+
+    def test_kernel_entry_must_match_linker_symbol(self) -> None:
+        kernel, map_text = make_kernel_and_map(entry=0x2000)
+        with self.assertRaisesRegex(ValueError, "disagrees with linker map"):
+            validate_kernel(kernel, map_text)
+
+    def test_kernel_file_size_must_match_linker_end(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        map_text = map_text.replace("3008             3008", "3000             3000")
+        with self.assertRaisesRegex(ValueError, "file end"):
+            validate_kernel(kernel, map_text)
+
+    def test_kernel_header_must_occupy_exactly_32_bytes_in_map(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        map_text = map_text.replace("              20               20", "              18               18")
+        with self.assertRaisesRegex(ValueError, "exact 32-byte header"):
+            validate_kernel(kernel, map_text)
+
+    def test_kernel_requires_page_aligned_entry_offset(self) -> None:
+        kernel, map_text = make_kernel_and_map(entry=0x1008)
+        with self.assertRaisesRegex(ValueError, "page-aligned"):
+            validate_kernel(kernel, map_text)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

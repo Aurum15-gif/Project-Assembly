@@ -1,41 +1,129 @@
 #!/usr/bin/env python3
-"""Validate generated UEFI and kernel artifacts after a full NASM build."""
+"""Validate generated UEFI PE and flat-kernel artifacts after a native build."""
+from __future__ import annotations
+
 from pathlib import Path
+import re
 import struct
 
 ROOT = Path(__file__).resolve().parents[1]
 ESP = ROOT / "build" / "esp"
 EFI_PATH = ESP / "EFI" / "BOOT" / "BOOTX64.EFI"
 KERNEL_PATH = ESP / "EFI" / "PROJECT" / "KERNEL.BIN"
+MAP_PATH = ROOT / "build" / "kernel.map"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
+PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
 
 
 def fail(message: str) -> None:
-    raise SystemExit(f"Artifact validation failed: {message}")
+    raise ValueError(message)
 
 
-def main() -> None:
-    if not EFI_PATH.is_file() or not KERNEL_PATH.is_file():
-        fail("expected EFI and kernel outputs are missing")
+def _u16(data: bytes, offset: int) -> int:
+    return struct.unpack_from("<H", data, offset)[0]
 
-    pe = EFI_PATH.read_bytes()
+
+def _u32(data: bytes, offset: int) -> int:
+    return struct.unpack_from("<I", data, offset)[0]
+
+
+def _align_up(value: int, alignment: int) -> int:
+    return (value + alignment - 1) & -alignment
+
+
+def validate_pe(pe: bytes) -> dict[str, int]:
+    """Check AMD64 PE32+ EFI metadata, section bounds, and executable entry."""
     if len(pe) < 0x100 or pe[:2] != b"MZ":
         fail("bootloader is not a valid DOS/PE image")
-    pe_offset = struct.unpack_from("<I", pe, 0x3C)[0]
-    if pe_offset + 24 + 70 > len(pe) or pe[pe_offset:pe_offset + 4] != b"PE\0\0":
-        fail("PE signature or optional header is missing")
-    machine = struct.unpack_from("<H", pe, pe_offset + 4)[0]
-    optional_magic = struct.unpack_from("<H", pe, pe_offset + 24)[0]
-    subsystem = struct.unpack_from("<H", pe, pe_offset + 24 + 68)[0]
+    pe_offset = _u32(pe, 0x3C)
+    if pe_offset < 0x40 or pe_offset + 24 > len(pe) or pe[pe_offset:pe_offset + 4] != b"PE\0\0":
+        fail("PE signature or COFF header is missing")
+
+    machine = _u16(pe, pe_offset + 4)
+    section_count = _u16(pe, pe_offset + 6)
+    optional_size = _u16(pe, pe_offset + 20)
+    optional_offset = pe_offset + 24
+    section_table = optional_offset + optional_size
     if machine != 0x8664:
         fail(f"unexpected PE machine type 0x{machine:04X}; expected AMD64")
-    if optional_magic != 0x20B:
-        fail(f"unexpected optional-header magic 0x{optional_magic:04X}; expected PE32+")
+    if section_count == 0:
+        fail("PE image has no sections")
+    if optional_size < 112 or section_table + section_count * 40 > len(pe):
+        fail("PE optional header or section table is truncated")
+    if _u16(pe, optional_offset) != 0x20B:
+        fail("unexpected optional-header magic; expected PE32+")
+
+    entry_rva = _u32(pe, optional_offset + 16)
+    section_alignment = _u32(pe, optional_offset + 32)
+    file_alignment = _u32(pe, optional_offset + 36)
+    size_of_image = _u32(pe, optional_offset + 56)
+    size_of_headers = _u32(pe, optional_offset + 60)
+    subsystem = _u16(pe, optional_offset + 68)
     if subsystem != 10:
         fail(f"unexpected PE subsystem {subsystem}; expected EFI application (10)")
+    for value, label in ((section_alignment, "section"), (file_alignment, "file")):
+        if value == 0 or value & (value - 1):
+            fail(f"PE {label} alignment is not a nonzero power of two")
+    if size_of_headers < section_table + section_count * 40 or size_of_headers > len(pe):
+        fail("PE SizeOfHeaders does not contain the complete header/section table")
+    if entry_rva == 0:
+        fail("PE entry point RVA is zero")
 
-    kernel = KERNEL_PATH.read_bytes()
+    virtual_ranges: list[tuple[int, int, str]] = []
+    raw_ranges: list[tuple[int, int, str]] = []
+    entry_is_executable = False
+    max_virtual_end = size_of_headers
+    for index in range(section_count):
+        offset = section_table + index * 40
+        name = pe[offset:offset + 8].split(b"\0", 1)[0].decode("ascii", errors="replace")
+        virtual_size, virtual_address, raw_size, raw_pointer = struct.unpack_from("<IIII", pe, offset + 8)
+        characteristics = _u32(pe, offset + 36)
+        if virtual_address % section_alignment:
+            fail(f"PE section {name!r} has a misaligned virtual address")
+        if raw_size:
+            if raw_pointer % file_alignment or raw_size % file_alignment:
+                fail(f"PE section {name!r} has misaligned raw data")
+            if raw_pointer < size_of_headers or raw_pointer + raw_size > len(pe):
+                fail(f"PE section {name!r} raw data extends outside the file")
+            raw_ranges.append((raw_pointer, raw_pointer + raw_size, name))
+        extent = max(virtual_size, raw_size)
+        if extent:
+            virtual_ranges.append((virtual_address, virtual_address + extent, name))
+            max_virtual_end = max(max_virtual_end, virtual_address + extent)
+        if virtual_address <= entry_rva < virtual_address + max(virtual_size, raw_size):
+            entry_is_executable = bool(characteristics & 0x20000000)
+
+    for ranges, label in ((virtual_ranges, "virtual"), (raw_ranges, "raw")):
+        ordered = sorted(ranges)
+        for previous, current in zip(ordered, ordered[1:]):
+            if current[0] < previous[1]:
+                fail(f"PE {label} sections overlap: {previous[2]} and {current[2]}")
+    if not entry_is_executable:
+        fail("PE entry point is not inside an executable section")
+    if size_of_image < _align_up(max_virtual_end, section_alignment):
+        fail("PE SizeOfImage is smaller than its section layout")
+
+    return {
+        "size": len(pe),
+        "entry_rva": entry_rva,
+        "section_count": section_count,
+        "size_of_image": size_of_image,
+    }
+
+
+def _map_value(map_text: str, symbol: str) -> int:
+    pattern = re.compile(
+        rf"(?m)^\s*([0-9A-Fa-f]+)\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+\d+\s+{re.escape(symbol)}(?:\s|$)"
+    )
+    match = pattern.search(map_text)
+    if match is None:
+        fail(f"linker map is missing symbol {symbol}")
+    return int(match.group(1), 16)
+
+
+def validate_kernel(kernel: bytes, map_text: str) -> dict[str, int]:
+    """Check transport header values against the finalized linker map."""
     if len(kernel) < 32 or len(kernel) >= MAX_KERNEL_BYTES:
         fail(f"kernel file size {len(kernel)} is outside the accepted range")
     magic, version, header_size, entry_offset, memory_size = struct.unpack_from("<QIIQQ", kernel, 0)
@@ -43,18 +131,74 @@ def main() -> None:
         fail("kernel image magic does not match")
     if version != 1 or header_size != 32:
         fail("unsupported kernel image header version or size")
-    if not (header_size <= entry_offset < len(kernel)):
-        fail("kernel entry offset is outside the file payload")
+    if entry_offset < PAGE_SIZE or entry_offset % PAGE_SIZE or entry_offset >= len(kernel):
+        fail("kernel entry offset is not in the page-aligned executable payload")
     if not (len(kernel) <= memory_size <= MAX_KERNEL_BYTES):
         fail("kernel in-memory footprint is smaller than the file or exceeds 4 MiB")
 
+    map_entry = _map_value(map_text, "kernel_entry")
+    map_header_start = _map_value(map_text, "__kernel_header_start")
+    map_header_end = _map_value(map_text, "__kernel_header_end")
+    map_file_end = _map_value(map_text, "__image_file_end")
+    map_memory_size = _map_value(map_text, "__kernel_memory_size")
+    if map_header_start != 0 or map_header_end - map_header_start != 32:
+        fail("linker map does not place an exact 32-byte header at image offset zero")
+    if map_entry != entry_offset:
+        fail(f"kernel header entry offset 0x{entry_offset:X} disagrees with linker map 0x{map_entry:X}")
+    if map_file_end != len(kernel):
+        fail(f"linker file end 0x{map_file_end:X} disagrees with kernel size 0x{len(kernel):X}")
+    if map_memory_size != memory_size:
+        fail(f"kernel memory size 0x{memory_size:X} disagrees with linker map 0x{map_memory_size:X}")
+
+    section_pattern = re.compile(
+        r"(?m)^\s*([0-9A-Fa-f]+)\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+\d+\s+(\.kernel_header|\.text|\.rodata|\.data|\.bss)\s*$"
+    )
+    sections = [(name, int(address, 16)) for address, name in section_pattern.findall(map_text)]
+    expected_names = [".kernel_header", ".text", ".rodata", ".data", ".bss"]
+    if [name for name, _ in sections] != expected_names:
+        fail("linker map does not contain exactly ordered header/text/rodata/data/bss output sections")
+    addresses = [address for _, address in sections]
+    if addresses[0] != 0 or any(address % PAGE_SIZE for address in addresses):
+        fail("linker output sections do not begin at zero on page boundaries")
+    if any(left >= right for left, right in zip(addresses, addresses[1:])):
+        fail("linker output section addresses are not strictly increasing")
+    if addresses[-1] >= memory_size:
+        fail("BSS starts outside the declared runtime image footprint")
+    if map_file_end > addresses[-1]:
+        fail("file-backed kernel bytes extend into the BSS output section")
+    if not addresses[1] <= entry_offset < addresses[2]:
+        fail("kernel entry offset is not inside the executable text output section")
+
+    return {
+        "file_size": len(kernel),
+        "memory_size": memory_size,
+        "entry_offset": entry_offset,
+        "bss_offset": addresses[-1],
+    }
+
+
+def main() -> None:
+    if not EFI_PATH.is_file() or not KERNEL_PATH.is_file():
+        fail("expected EFI and kernel outputs are missing")
+    if not MAP_PATH.is_file():
+        fail("kernel linker map is missing")
+
+    pe_info = validate_pe(EFI_PATH.read_bytes())
+    kernel_info = validate_kernel(KERNEL_PATH.read_bytes(), MAP_PATH.read_text(encoding="utf-8", errors="replace"))
     print("Generated artifact checks passed.")
-    print(f"UEFI application: {len(pe)} bytes, AMD64 PE32+, EFI subsystem")
-    print(f"Kernel image:     {len(kernel)} file bytes, {memory_size} runtime bytes, entry offset {entry_offset}")
+    print(
+        f"UEFI application: {pe_info['size']} bytes, AMD64 PE32+, "
+        f"EFI subsystem, {pe_info['section_count']} sections, entry RVA 0x{pe_info['entry_rva']:X}"
+    )
+    print(
+        f"Kernel image: {kernel_info['file_size']} file bytes, "
+        f"{kernel_info['memory_size']} runtime bytes, entry offset "
+        f"0x{kernel_info['entry_offset']:X}, BSS offset 0x{kernel_info['bss_offset']:X}"
+    )
 
 
 if __name__ == "__main__":
     try:
         main()
-    except (OSError, struct.error) as exc:
-        fail(str(exc))
+    except (OSError, struct.error, ValueError) as exc:
+        raise SystemExit(f"Artifact validation failed: {exc}") from exc

@@ -51,5 +51,32 @@ SECTIONS
     __kernel_memory_end = __bss_end;
     __kernel_memory_size = __kernel_memory_end - __image_start;
 
+    /* Fail the link if the boot protocol's flat-image and protection layout
+       assumptions stop matching the actual output-section addresses. */
+    ASSERT(__kernel_header_start == 0,
+           "kernel transport header must begin at image offset zero")
+    ASSERT(__kernel_header_end - __kernel_header_start == 32,
+           "kernel transport header must be exactly 32 bytes")
+    ASSERT(__kernel_header_end <= __kernel_text_start,
+           "kernel header must precede executable text")
+    ASSERT(__kernel_text_start % 4096 == 0,
+           "kernel text must begin on a page boundary")
+    ASSERT(__kernel_text_end <= __kernel_rodata_start,
+           "kernel text must precede read-only data")
+    ASSERT(__kernel_rodata_start % 4096 == 0,
+           "kernel rodata must begin on a page boundary")
+    ASSERT(__kernel_rodata_end <= __kernel_data_start,
+           "kernel rodata must precede writable data")
+    ASSERT(__kernel_data_start % 4096 == 0,
+           "kernel data must begin on a page boundary")
+    ASSERT(__kernel_data_end <= __bss_start,
+           "kernel data must precede BSS")
+    ASSERT(__bss_start % 4096 == 0,
+           "kernel BSS must begin on a page boundary")
+    ASSERT(__image_file_end <= __bss_start,
+           "file-backed kernel bytes must end before BSS")
+    ASSERT(__kernel_memory_size <= 4 * 1024 * 1024,
+           "kernel runtime image exceeds the bootloader's 4 MiB allocation")
+
     /DISCARD/ : { *(.comment) *(.note*) *(.eh_frame*) }
 }

@@ -2,12 +2,13 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — assembly ABI and linkage audit (Milestone 48)
+## Current milestone — linker and binary-layout audit (Milestone 49)
 
-- Corrected a System V AMD64 stack-alignment defect in the AML NameString parser. Its local validator is now called with a 16-byte-aligned call site, and all parser returns unwind the frame with `lea` so the returned carry flag is preserved.
-- Added `tools/check_abi.py` to audit exported labels, unresolved `EXTERN` symbols, and first-call stack alignment across public routines and callable helpers. It also checks Win64 shadow-space reservation in the UEFI boot path.
-- Added five regression tests for symbol/frame auditing, misalignment detection, Win64 shadow space, and carry-preserving AML frame cleanup.
-- Full `make check` passes. Native NASM assembly/link and QEMU/OVMF execution are still unverified because the tools are unavailable in this environment.
+- Added `tools/check_linker_layout.py` to enforce the flat image origin, kernel entry symbol, 4-KiB page-separated header/text/rodata/data/BSS sections, retained 32-byte transport header, BSS footprint symbols, and loader entry-offset handoff.
+- Strengthened `tools/verify_artifacts.py` to validate PE32+ EFI section bounds and executable entry-point placement, then compare the kernel header entry and memory size with the LLD map file and flat-image file end.
+- Added 14 focused regression tests for malformed linker contracts, PE section/entry checks, kernel header/map mismatches, and page-aligned entry offsets.
+- The linker script passed a synthetic LLD flat-binary smoke test, and `lld-link` produced a synthetic EFI PE32+ image that passed the binary verifier. These validate linker and verifier mechanics, not the actual NASM-produced project images.
+- Native NASM assembly/link of the project and QEMU/OVMF execution remain unverified because the required tools are unavailable in this environment.
 
 ## Kernel and platform foundation
 
