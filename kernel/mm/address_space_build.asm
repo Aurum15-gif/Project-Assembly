@@ -806,7 +806,12 @@ address_space_build_verify_cpu_state:
     shr edx, 3
     cmp eax, edx
     jne .cpu_state_bad_mode
-    cmp dword [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_info + PAGING_SPACE_INFO.pcid], 0
+    mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_info]
+    test rax, rax
+    jz .cpu_state_bad_context
+    test rax, 7
+    jnz .cpu_state_bad_context
+    cmp dword [rax + PAGING_SPACE_INFO.pcid], 0
     jne .cpu_state_bad_mode
     mov rax, [r12 + BSP_TRANSITION_STATE.cr3]
     bt rax, 63
@@ -979,6 +984,14 @@ address_space_build_verify_descriptor_state:
     mov rdi, rbx
     mov rsi, r12
     call address_space_build_verify_transition_state
+    test eax, eax
+    jnz .descriptor_return
+
+    ; Validate the paging-mode snapshot and mapped FS/GS base anchors before
+    ; inspecting the descriptor bytes that rely on this CPU state.
+    mov rdi, rbx
+    mov rsi, r12
+    call address_space_build_verify_cpu_state
     test eax, eax
     jnz .descriptor_return
 
