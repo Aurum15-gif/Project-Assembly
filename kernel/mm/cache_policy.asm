@@ -21,6 +21,7 @@ DEFAULT REL
 
 SECTION .text
 GLOBAL cache_policy_capture
+GLOBAL cache_policy_verify_live_snapshot
 GLOBAL cache_policy_range_is_wb
 
 %macro CACHE_CHECK_DISJOINT 4
@@ -657,6 +658,435 @@ cache_policy_type_at_segment:
 %define WB_LOCAL_CURSOR    8
 %define WB_LOCAL_NEXT     16
 %define WB_LOCAL_PHYS_LIM 24
+
+; ---------------------------------------------------------------------------
+; Revalidate the captured PAT/MTRR snapshot against the live CPU MSRs.
+; This is the freshness gate used before a candidate-root range walk. Unlike
+; cache_policy_range_is_wb, it rereads MTRR_CAP, DEF_TYPE, all enabled fixed
+; MTRRs, and every variable base/mask pair, not merely the normalized ledger.
+;
+; cache_policy_verify_live_snapshot(RDI=CACHE_POLICY_INFO *) -> EAX=error.
+; Read-only: CR0 and MSR reads only; never WRMSR or cache/TLB manipulation.
+; ---------------------------------------------------------------------------
+
+cache_policy_verify_live_snapshot:
+    test rdi, rdi
+    jz .live_early_input
+    test rdi, 7
+    jnz .live_early_input
+
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 40
+    mov rbx, rdi
+
+    ; Validate the fixed record and supported feature flags.
+    mov eax, [rbx + CACHE_POLICY_INFO.flags]
+    mov ecx, eax
+    and ecx, (CACHE_POLICY_FLAG_VALID | CACHE_POLICY_FLAG_MTRR_ENABLED | CACHE_POLICY_FLAG_PAT0_WB)
+    cmp ecx, (CACHE_POLICY_FLAG_VALID | CACHE_POLICY_FLAG_MTRR_ENABLED | CACHE_POLICY_FLAG_PAT0_WB)
+    jne .live_ledger
+    test eax, ~(CACHE_POLICY_FLAG_VALID | CACHE_POLICY_FLAG_MTRR_ENABLED | CACHE_POLICY_FLAG_FIXED_ENABLED | CACHE_POLICY_FLAG_PAT0_WB | CACHE_POLICY_FLAG_WC_SUPPORTED)
+    jnz .live_ledger
+    cmp dword [rbx + CACHE_POLICY_INFO.last_error], CACHE_POLICY_ERROR_NONE
+    jne .live_ledger
+    cmp dword [rbx + CACHE_POLICY_INFO.reserved0], 0
+    jne .live_ledger
+
+    mov ecx, [rbx + CACHE_POLICY_INFO.physical_address_bits]
+    cmp ecx, 32
+    jb .live_ledger
+    cmp ecx, 52
+    ja .live_ledger
+    mov rax, 1
+    shl rax, cl
+    mov r14, rax                 ; exclusive physical limit
+    dec rax
+    and rax, -4096
+    mov r13, rax                 ; MAXPHYADDR page mask
+
+    ; Validate variable-range storage bounds and non-aliasing with the record.
+    mov r15d, [rbx + CACHE_POLICY_INFO.variable_count]
+    mov eax, [rbx + CACHE_POLICY_INFO.variable_capacity]
+    test eax, eax
+    jz .live_ledger
+    cmp eax, CACHE_POLICY_MAX_VARIABLE_MTRRS
+    ja .live_ledger
+    cmp r15d, eax
+    ja .live_ledger
+    mov r12, [rbx + CACHE_POLICY_INFO.ranges_pointer]
+    test r12, r12
+    jz .live_ledger
+    test r12, 7
+    jnz .live_ledger
+    mov rdx, rax
+    imul rdx, CACHE_MTRR_RANGE_size
+    add rdx, r12
+    jc .live_overflow
+    mov [rsp], rdx               ; exclusive end of range storage
+    mov rax, rbx
+    add rax, CACHE_POLICY_INFO_size
+    jc .live_overflow
+    mov [rsp + 8], rax           ; exclusive end of policy record
+    cmp rbx, [rsp]
+    jae .live_storage_disjoint
+    cmp r12, [rsp + 8]
+    jae .live_storage_disjoint
+    jmp .live_ledger
+.live_storage_disjoint:
+
+    ; CR0.PG must remain set and CD/NW clear exactly as captured.
+    mov rax, cr0
+    mov rdx, [rbx + CACHE_POLICY_INFO.cr0_snapshot]
+    mov rcx, ((1 << 31) | (1 << 30) | (1 << 29))
+    and rax, rcx
+    and rdx, rcx
+    cmp rax, rdx
+    jne .live_cpu
+    test eax, (1 << 31)
+    jz .live_cpu
+    test eax, ((1 << 29) | (1 << 30))
+    jnz .live_cpu
+
+    ; IA32_PAT must match the entire captured value and retain eight defined
+    ; encodings with PAT[0]=WB.
+    mov ecx, 0x277
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    cmp rax, [rbx + CACHE_POLICY_INFO.pat_msr]
+    jne .live_stale
+    mov r10, rax
+    xor r11d, r11d
+.live_pat_loop:
+    mov ecx, r11d
+    shl ecx, 3
+    mov rdx, r10
+    shr rdx, cl
+    and edx, 0xFF
+    cmp edx, CACHE_TYPE_UC
+    je .live_pat_type_ok
+    cmp edx, CACHE_TYPE_WC
+    je .live_pat_type_ok
+    cmp edx, CACHE_TYPE_WT
+    je .live_pat_type_ok
+    cmp edx, CACHE_TYPE_WP
+    je .live_pat_type_ok
+    cmp edx, CACHE_TYPE_WB
+    je .live_pat_type_ok
+    cmp edx, CACHE_TYPE_UC_MINUS
+    jne .live_pat_error
+.live_pat_type_ok:
+    inc r11d
+    cmp r11d, 8
+    jb .live_pat_loop
+    mov eax, [rbx + CACHE_POLICY_INFO.pat_msr]
+    and eax, 0xFF
+    cmp eax, CACHE_TYPE_WB
+    jne .live_pat_error
+
+    ; IA32_MTRRCAP must be unchanged and agree with the captured count/WC flag.
+    mov ecx, 0xFE
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    cmp rax, [rbx + CACHE_POLICY_INFO.mtrr_cap]
+    jne .live_stale
+    mov r10, rax
+    mov ecx, eax
+    and ecx, 0xFF
+    cmp ecx, r15d
+    jne .live_ledger
+    bt r10, 10
+    setc cl
+    movzx ecx, cl
+    test dword [rbx + CACHE_POLICY_INFO.flags], CACHE_POLICY_FLAG_WC_SUPPORTED
+    setnz dl
+    movzx edx, dl
+    cmp ecx, edx
+    jne .live_ledger
+
+    ; IA32_MTRR_DEF_TYPE must be unchanged, enabled, and internally valid.
+    mov ecx, 0x2FF
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    cmp rax, [rbx + CACHE_POLICY_INFO.mtrr_def_type]
+    jne .live_stale
+    mov rcx, rax
+    and rcx, ~0xCFF
+    test rcx, rcx
+    jnz .live_mtrr_error
+    test rax, (1 << 11)
+    jz .live_mtrr_error
+    bt rax, 10
+    setc cl
+    movzx ecx, cl
+    test dword [rbx + CACHE_POLICY_INFO.flags], CACHE_POLICY_FLAG_FIXED_ENABLED
+    setnz dl
+    movzx edx, dl
+    cmp ecx, edx
+    jne .live_ledger
+    test eax, (1 << 10)
+    jz .live_fixed_disabled
+    test r10, (1 << 8)           ; fixed ranges must be supported when enabled
+    jz .live_mtrr_error
+    jmp .live_fixed_state_ok
+.live_fixed_disabled:
+    test r10, (1 << 8)           ; capability may be present while disabled
+    ; No action: this bit describes support, not enablement.
+.live_fixed_state_ok:
+    mov eax, [rbx + CACHE_POLICY_INFO.mtrr_def_type]
+    and eax, 0xFF
+    cmp eax, CACHE_TYPE_UC
+    je .live_default_type_ok
+    cmp eax, CACHE_TYPE_WC
+    je .live_default_wc
+    cmp eax, CACHE_TYPE_WT
+    je .live_default_type_ok
+    cmp eax, CACHE_TYPE_WP
+    je .live_default_type_ok
+    cmp eax, CACHE_TYPE_WB
+    jne .live_mtrr_error
+.live_default_type_ok:
+
+    ; If fixed ranges are enabled, compare all eleven live fixed-MTRR MSRs.
+    ; Their eight type bytes must each use a defined MTRR memory type.
+    test dword [rbx + CACHE_POLICY_INFO.flags], CACHE_POLICY_FLAG_FIXED_ENABLED
+    jz .live_fixed_zero_check
+    xor ebp, ebp
+.live_fixed_loop:
+    cmp ebp, 11
+    jae .live_variable_start
+    mov ecx, ebp
+    test ecx, ecx
+    jnz .live_fixed_nonzero
+    mov ecx, 0x250
+    jmp .live_fixed_read
+.live_fixed_nonzero:
+    cmp ecx, 1
+    jb .live_fixed_first_pair
+    cmp ecx, 2
+    ja .live_fixed_variable_block
+.live_fixed_first_pair:
+    add ecx, 0x257
+    jmp .live_fixed_read
+.live_fixed_variable_block:
+    sub ecx, 3
+    add ecx, 0x268
+.live_fixed_read:
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    cmp rax, [rbx + CACHE_POLICY_INFO.fixed_mtrrs + rbp * 8]
+    jne .live_stale
+    mov r10, rax
+    xor r9d, r9d
+.live_fixed_type_loop:
+    mov ecx, r9d
+    shl ecx, 3
+    mov rdx, r10
+    shr rdx, cl
+    and edx, 0xFF
+    cmp edx, CACHE_TYPE_UC
+    je .live_fixed_type_ok
+    cmp edx, CACHE_TYPE_WC
+    je .live_fixed_wc
+    cmp edx, CACHE_TYPE_WT
+    je .live_fixed_type_ok
+    cmp edx, CACHE_TYPE_WP
+    je .live_fixed_type_ok
+    cmp edx, CACHE_TYPE_WB
+    jne .live_mtrr_error
+.live_fixed_type_ok:
+    inc r9d
+    cmp r9d, 8
+    jb .live_fixed_type_loop
+    inc ebp
+    jmp .live_fixed_loop
+.live_fixed_wc:
+    test dword [rbx + CACHE_POLICY_INFO.flags], CACHE_POLICY_FLAG_WC_SUPPORTED
+    jz .live_mtrr_error
+    jmp .live_fixed_type_ok
+
+.live_fixed_zero_check:
+    xor ebp, ebp
+.live_fixed_zero_loop:
+    cmp ebp, 11
+    jae .live_variable_start
+    cmp qword [rbx + CACHE_POLICY_INFO.fixed_mtrrs + rbp * 8], 0
+    jne .live_ledger
+    inc ebp
+    jmp .live_fixed_zero_loop
+
+    ; Re-read every variable MTRR base/mask pair. Valid slots must exactly
+    ; reconstruct from the normalized [base,end), type record; invalid slots
+    ; are accepted only when the hardware valid bit is clear.
+.live_variable_start:
+    xor ebp, ebp
+.live_variable_loop:
+    cmp ebp, r15d
+    jae .live_variable_tail
+    mov ecx, ebp
+    shl ecx, 1
+    add ecx, 0x200
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    mov [rsp + 16], rax          ; current variable base MSR
+    inc ecx
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    mov [rsp + 24], rax          ; current variable mask MSR
+    mov rax, rbp
+    imul rax, CACHE_MTRR_RANGE_size
+    lea r8, [r12 + rax]
+    mov eax, [r8 + CACHE_MTRR_RANGE.flags]
+    cmp eax, 0
+    je .live_variable_invalid_slot
+    cmp eax, CACHE_MTRR_RANGE_VALID
+    jne .live_ledger
+    test qword [rsp + 24], (1 << 11)
+    jz .live_stale
+
+    ; Verify all reserved raw bits against the architectural MAXPHYADDR masks.
+    mov rax, [rsp + 16]
+    mov rdx, r13
+    or rdx, 0xFF
+    not rdx
+    test rax, rdx
+    jnz .live_mtrr_error
+    mov rax, [rsp + 24]
+    mov rdx, r13
+    or rdx, (1 << 11)
+    not rdx
+    test rax, rdx
+    jnz .live_mtrr_error
+
+    ; Validate the normalized region's exact size/alignment/limit.
+    mov r9, [r8 + CACHE_MTRR_RANGE.base]
+    mov r10, [r8 + CACHE_MTRR_RANGE.end]
+    cmp r10, r9
+    jbe .live_ledger
+    cmp r9, r14
+    jae .live_ledger
+    cmp r10, r14
+    ja .live_ledger
+    mov rdx, r10
+    sub rdx, r9
+    cmp rdx, 0x1000
+    jb .live_ledger
+    mov rcx, rdx
+    dec rcx
+    test rdx, rcx
+    jnz .live_ledger
+    test r9, rcx
+    jnz .live_ledger
+
+    ; The raw base is exactly physical_base|type, and the mask is the
+    ; canonical contiguous physical mask for the normalized range length.
+    mov ecx, [r8 + CACHE_MTRR_RANGE.memory_type]
+    cmp ecx, CACHE_TYPE_UC
+    je .live_variable_type_ok
+    cmp ecx, CACHE_TYPE_WC
+    je .live_variable_wc
+    cmp ecx, CACHE_TYPE_WT
+    je .live_variable_type_ok
+    cmp ecx, CACHE_TYPE_WP
+    je .live_variable_type_ok
+    cmp ecx, CACHE_TYPE_WB
+    jne .live_mtrr_error
+.live_variable_type_ok:
+    mov rax, r9
+    or rax, rcx
+    cmp rax, [rsp + 16]
+    jne .live_stale
+    mov rax, rdx
+    dec rax
+    not rax
+    and rax, r13
+    or rax, (1 << 11)
+    cmp rax, [rsp + 24]
+    jne .live_stale
+    inc ebp
+    jmp .live_variable_loop
+.live_variable_wc:
+    test dword [rbx + CACHE_POLICY_INFO.flags], CACHE_POLICY_FLAG_WC_SUPPORTED
+    jz .live_mtrr_error
+    jmp .live_variable_type_ok
+.live_invalid_slot:
+    test qword [rsp + 24], (1 << 11)
+    jnz .live_stale
+    cmp qword [r8 + CACHE_MTRR_RANGE.base], 0
+    jne .live_ledger
+    cmp qword [r8 + CACHE_MTRR_RANGE.end], 0
+    jne .live_ledger
+    cmp dword [r8 + CACHE_MTRR_RANGE.memory_type], 0
+    jne .live_ledger
+    inc ebp
+    jmp .live_variable_loop
+
+    ; Capture clears every unused normalized slot; reject nonzero tail records.
+.live_variable_tail:
+    mov ebp, r15d
+.live_variable_tail_loop:
+    cmp ebp, [rbx + CACHE_POLICY_INFO.variable_capacity]
+    jae .live_success
+    mov rax, rbp
+    imul rax, CACHE_MTRR_RANGE_size
+    lea r8, [r12 + rax]
+    cmp qword [r8 + CACHE_MTRR_RANGE.base], 0
+    jne .live_ledger
+    cmp qword [r8 + CACHE_MTRR_RANGE.end], 0
+    jne .live_ledger
+    cmp dword [r8 + CACHE_MTRR_RANGE.memory_type], 0
+    jne .live_ledger
+    cmp dword [r8 + CACHE_MTRR_RANGE.flags], 0
+    jne .live_ledger
+    inc ebp
+    jmp .live_variable_tail_loop
+
+.live_default_wc:
+    test r10, (1 << 10)
+    jz .live_mtrr_error
+    jmp .live_default_type_ok
+.live_success:
+    xor eax, eax
+    jmp .live_return
+.live_stale:
+    mov eax, CACHE_POLICY_ERROR_MSR
+    jmp .live_return
+.live_cpu:
+    mov eax, CACHE_POLICY_ERROR_CPU
+    jmp .live_return
+.live_pat_error:
+    mov eax, CACHE_POLICY_ERROR_PAT
+    jmp .live_return
+.live_mtrr_error:
+    mov eax, CACHE_POLICY_ERROR_MTRR
+    jmp .live_return
+.live_ledger:
+    mov eax, CACHE_POLICY_ERROR_LEDGER
+    jmp .live_return
+.live_overflow:
+    mov eax, CACHE_POLICY_ERROR_OVERFLOW
+.live_return:
+    add rsp, 40
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.live_early_input:
+    mov eax, CACHE_POLICY_ERROR_INPUT
+    ret
 
 cache_policy_range_is_wb:
     push rbx
