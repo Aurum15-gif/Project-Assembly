@@ -48,10 +48,16 @@ ownership retained. `ROLLBACK_REQUIRED` remains a separate state for failed
 removal of a transaction-owned mapping; blindly rerunning publication is
 forbidden.
 
-The generic address-space ledger currently registers 4-KiB extents one at a
-time. Consequently, partial registration is possible and must be represented
-rather than hidden. This milestone does not yet provide atomic batch ledger
-registration, a resource teardown API, stack guard pages, or startup wiring.
+The existing `paging_space_register_verified` API accepts a contiguous range
+(`PAGING_SPACE_MAP_REQUEST.page_count`) and inserts one ledger record only
+after it has walked and verified every 4-KiB translation in that range. Thus
+stack registration and CPU-local registration are two independent atomic
+ledger operations, not one operation per page. Partial ledger publication can
+occur between those two extents: the stack record may be present while the
+CPU-local record is absent. Recovery must inspect the recorded extent count
+and retry only the missing range registration. The API does not provide one
+atomic operation spanning both extents. This milestone does not yet provide a
+resource teardown API, stack guard pages, or startup wiring.
 
 ## Validation boundary
 

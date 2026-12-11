@@ -291,9 +291,15 @@ A plain failure means no PTE or ledger state changed. If the second mapping
 fails after the first was newly committed, only that newly committed first
 mapping may be rolled back. A failed rollback must retain the mapping state and
 an explicit rollback diagnostic. If either ledger registration fails after
-both mappings exist, neither mapping may be rolled back. Recovery retries only
-the missing ledger operation, preserving already-registered extents and never
-replaying the mapping commit.
+both mappings exist, neither mapping may be rolled back. The existing
+`paging_space_register_verified` API accepts a contiguous range and inserts
+one ledger record only after verifying every 4-KiB translation in that range.
+The stack and CPU-local extents are therefore two independent ledger
+transactions; partial publication can leave the stack record present while
+the CPU-local record is absent. Recovery retries only the missing range
+registration, preserving already-registered extents and never replaying the
+mapping commit. The API does not provide one atomic operation spanning both
+extents.
 
 Initialization is a later phase and is permitted only after both extents are
 ledgered. It must resolve both complete physical extents through verified
@@ -332,7 +338,7 @@ source-contract tests for the concrete page/root, complete resource-extent, and
 AP-local cache gates. The SMP suite additionally tests the cross-CPU lock-owner
 query. `tools/test_ap_trampoline_resources.py` contains 20 resource-allocation,
 rollback, owner-binding, and source-contract tests. `tools/test_ap_trampoline_resource_map.py`
-contains 32 reference-model tests for the AP mapping transaction contract; it
+contains 35 reference-model tests for the AP mapping transaction contract; it
 does not execute a NASM mapping implementation, because that module is not yet present. `tools/test_ap_trampoline.py`
 also covers preparation and mailbox behavior. These host tests do not execute the NASM implementation.
 `tools/test_artifact_verifier.py` validates synthetic trampoline header/mailbox
