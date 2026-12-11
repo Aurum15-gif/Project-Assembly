@@ -15,27 +15,27 @@ from qemu_fault_delivery_test import (
 
 class QemuNmiDeliveryTests(unittest.TestCase):
     def _ready_output(self) -> str:
-        return "\\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER))
+        return "\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER))
 
     def test_nmi_marker_and_fatal_halt_must_follow_ready(self) -> None:
-        output = "\\n".join((self._ready_output(), NMI_DELIVERY_MARKER, FATAL_MARKERS[0]))
+        output = "\n".join((self._ready_output(), NMI_DELIVERY_MARKER, FATAL_MARKERS[0]))
         passed, detail = validate_nmi_serial_output(output)
         self.assertTrue(passed, detail)
 
     def test_generic_fatal_without_vector_two_marker_is_not_nmi_pass(self) -> None:
-        output = "\\n".join((self._ready_output(), FATAL_MARKERS[0]))
+        output = "\n".join((self._ready_output(), FATAL_MARKERS[0]))
         passed, detail = validate_nmi_serial_output(output)
         self.assertFalse(passed)
         self.assertIn("vector-2", detail)
 
     def test_nmi_marker_without_fatal_halt_is_not_pass(self) -> None:
-        output = "\\n".join((self._ready_output(), NMI_DELIVERY_MARKER))
+        output = "\n".join((self._ready_output(), NMI_DELIVERY_MARKER))
         passed, detail = validate_nmi_serial_output(output)
         self.assertFalse(passed)
         self.assertIn("fatal halt", detail)
 
     def test_nmi_marker_before_ready_is_rejected(self) -> None:
-        output = "\\n".join((NMI_DELIVERY_MARKER, *BOOT_PROGRESS_MARKERS, READY_MARKER, FATAL_MARKERS[0]))
+        output = "\n".join((NMI_DELIVERY_MARKER, *BOOT_PROGRESS_MARKERS, READY_MARKER, FATAL_MARKERS[0]))
         passed, detail = validate_nmi_serial_output(output)
         self.assertFalse(passed)
         self.assertIn("after READY", detail)
