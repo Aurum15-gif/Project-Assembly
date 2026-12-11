@@ -537,8 +537,10 @@ for forbidden in (
 range_start = ASM.index("address_space_transition_verify_range:")
 range_end = ASM.index("GLOBAL address_space_build_verify_cpu_state", range_start)
 range_helper = ASM[range_start:range_end]
+assert "pushfq" in range_helper and "test rax, (1 << 9)" in range_helper
 assert "mov [rsp], r10" in range_helper
 assert "mov rdi, [rsp]" in range_helper
+assert "call cache_policy_verify_live_snapshot" in range_helper
 assert "mov edx, 0x1000" in range_helper
 assert "call cache_policy_range_is_wb" in range_helper
 assert "jnz .transition_range_error" in range_helper
