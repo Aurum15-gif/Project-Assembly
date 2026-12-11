@@ -32,6 +32,7 @@ SHN_UNDEF = 0
 SHN_LORESERVE = 0xFF00
 SHN_ABS = 0xFFF1
 SHN_XINDEX = 0xFFFF
+STT_SECTION = 3
 R_X86_64_64 = 1
 R_X86_64_PC32 = 2
 R_X86_64_PLT32 = 4
@@ -73,6 +74,7 @@ class Symbol:
     name: str
     value: int
     section_index: int
+    symbol_type: int
 
 
 @dataclass(frozen=True)
@@ -171,7 +173,7 @@ def _parse_symbol_tables(data: bytes, sections: list[Section]) -> dict[int, list
             name = "" if name_offset == 0 else _cstring(strings, name_offset, "ELF symbol")
             if offset == 0 and (name_offset, symbol_info, _other, shndx, value, _size) != (0, 0, 0, 0, 0, 0):
                 raise RelocationAuditError(f"symbol table {section.name!r} does not begin with the required null symbol")
-            symbols.append(Symbol(name, value, shndx))
+            symbols.append(Symbol(name, value, shndx, symbol_info & 0x0F))
         tables[section.index] = symbols
     return tables
 
@@ -307,31 +309,40 @@ def audit_elf(data: bytes) -> RelocationSummary:
                 if not (target.address <= relocation_offset and relocation_offset + width <= target.address + target.size):
                     raise RelocationAuditError(f"R_X86_64_64 relocation at 0x{relocation_offset:X} lies outside {target.name}")
                 record = (target.name, relocation_offset, symbol.name)
+                # Some linkers retain an R_X86_64_64 reference to a local
+                # STT_SECTION symbol instead of the named kernel_entry symbol.
+                # Accept that representation only when the .text section symbol
+                # plus its RELA addend resolves exactly to kernel_entry.
+                entry_section_relocation = (
+                    target.name == ".kernel_header"
+                    and relocation_offset == 0x10
+                    and symbol.name == ""
+                    and symbol.symbol_type == STT_SECTION
+                    and symbol.section_index == text_section.index
+                    and symbol.value == text_section.address
+                    and symbol.value + addend == kernel_entry_symbol.value
+                )
+                if entry_section_relocation:
+                    record = (target.name, relocation_offset, "kernel_entry")
                 if record not in EXPECTED_HEADER_ABSOLUTE:
-                    print(
-                        "DEBUG relocation context:",
-                        {
-                            "target": target.name,
-                            "offset": hex(relocation_offset),
-                            "relocation_type": relocation_type,
-                            "symbol_index": symbol_index,
-                            "symbol_name": symbol.name,
-                            "symbol_value": hex(symbol.value),
-                            "symbol_section_index": symbol.section_index,
-                            "addend": addend,
-                        },
-                    )
                     raise RelocationAuditError(
                         f"unsupported absolute relocation: section={target.name} offset=0x{relocation_offset:X} symbol={symbol.name!r}"
                     )
-                if addend != 0:
-                    raise RelocationAuditError(f"approved header relocation for {symbol.name} has nonzero addend {addend}")
                 if record in found_absolute:
-                    raise RelocationAuditError(f"duplicate approved header relocation for {symbol.name}")
-                if symbol.name == "kernel_entry" and symbol.value != kernel_entry_symbol.value:
-                    raise RelocationAuditError("kernel header entry relocation does not resolve to kernel_entry")
-                if symbol.name == "__kernel_memory_size" and symbol.value != memory_size:
-                    raise RelocationAuditError("kernel header size relocation does not resolve to __kernel_memory_size")
+                    raise RelocationAuditError(f"duplicate approved header relocation for {record[2]}")
+                if record == (".kernel_header", 0x10, "kernel_entry"):
+                    if not entry_section_relocation:
+                        if (symbol.name != "kernel_entry"
+                                or symbol.section_index != text_section.index
+                                or symbol.value != kernel_entry_symbol.value
+                                or addend != 0):
+                            raise RelocationAuditError("kernel header entry relocation does not resolve to kernel_entry")
+                elif record == (".kernel_header", 0x18, "__kernel_memory_size"):
+                    if (symbol.name != "__kernel_memory_size"
+                            or symbol.section_index != SHN_ABS
+                            or symbol.value != memory_size
+                            or addend != 0):
+                        raise RelocationAuditError("kernel header size relocation does not resolve to __kernel_memory_size")
                 found_absolute.add(record)
                 continue
 

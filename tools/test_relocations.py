@@ -17,16 +17,25 @@ def _elf_fixture(
     memory_size: int = 0x4000,
     machine: int = 62,
     symbol_entry_section: int = 2,
+    header_entry_as_section_symbol: bool = False,
+    header_entry_addend: int = 0,
 ) -> bytes:
     """Build a linked ELF with a populated rodata and empty data section.
 
     Relocation tuples are (section_offset, symbol_index, type, addend).
     Symbol index 1 is kernel_entry and 2 is __kernel_memory_size.
     """
+    entry_symbol_index = 2 if header_entry_as_section_symbol else 1
+    memory_symbol_index = 3 if header_entry_as_section_symbol else 2
     if header_relocations is None:
-        header_relocations = [(0x10, 1, 1, 0), (0x18, 2, 1, 0)]
+        entry_relocation_index = 1 if header_entry_as_section_symbol else entry_symbol_index
+        entry_addend = header_entry_addend if header_entry_as_section_symbol else 0
+        header_relocations = [
+            (0x10, entry_relocation_index, 1, entry_addend),
+            (0x18, memory_symbol_index, 1, 0),
+        ]
     if text_relocations is None:
-        text_relocations = [(0x1001, 1, 2, -4)]
+        text_relocations = [(0x1001, entry_symbol_index, 2, -4)]
 
     section_names = [
         "", ".kernel_header", ".text", ".rodata", ".data", ".bss",
@@ -51,9 +60,12 @@ def _elf_fixture(
         )
 
     symtab = b"\0" * 24
+    if header_entry_as_section_symbol:
+        symtab += struct.pack("<IBBHQQ", 0, 0x03, 0, 2, 0x1000, 0)
     symtab += struct.pack("<IBBHQQ", entry_name, 0x12, 0, symbol_entry_section, entry_address, 1)
     symtab += struct.pack("<IBBHQQ", memory_name, 0x10, 0, 0xFFF1, memory_size, 0)
     symtab += struct.pack("<IBBHQQ", file_end_name, 0x10, 0, 3, file_end, 0)
+    symtab_local_boundary = 2 if header_entry_as_section_symbol else 1
 
     payloads = {
         ".kernel_header": struct.pack("<QIIQQ", 0x314E52454B534150, 1, 32, entry_address, memory_size),
@@ -76,7 +88,7 @@ def _elf_fixture(
         (".bss", 8, 0x3, 0x3000, b"", 0x1000, 0, 0, 4096, 0),
         (".rela.kernel_header", 4, 0, 0, payloads[".rela.kernel_header"], len(payloads[".rela.kernel_header"]), 8, 1, 8, 24),
         (".rela.text", 4, 0, 0, payloads[".rela.text"], len(payloads[".rela.text"]), 8, 2, 8, 24),
-        (".symtab", 2, 0, 0, symtab, len(symtab), 9, 1, 8, 24),
+        (".symtab", 2, 0, 0, symtab, len(symtab), 9, symtab_local_boundary, 8, 24),
         (".strtab", 3, 0, 0, strtab, len(strtab), 0, 0, 1, 0),
         (".shstrtab", 3, 0, 0, shstrtab, len(shstrtab), 0, 0, 1, 0),
     ]
@@ -124,6 +136,25 @@ class RelocationAuditTests(unittest.TestCase):
         self.assertEqual(result.kernel_entry, 0x1000)
         self.assertEqual(result.file_end, 0x2008)
         self.assertEqual(result.memory_size, 0x4000)
+
+    def test_accepts_text_section_symbol_when_addend_resolves_kernel_entry(self) -> None:
+        data = _elf_fixture(
+            header_entry_as_section_symbol=True,
+            header_entry_addend=4,
+            entry_address=0x1004,
+        )
+        result = audit_elf(data)
+        self.assertEqual(result.kernel_entry, 0x1004)
+        self.assertEqual(result.absolute_header_count, 2)
+
+    def test_rejects_text_section_symbol_when_addend_does_not_resolve_kernel_entry(self) -> None:
+        data = _elf_fixture(
+            header_entry_as_section_symbol=True,
+            header_entry_addend=8,
+            entry_address=0x1004,
+        )
+        with self.assertRaisesRegex(RelocationAuditError, "unsupported absolute relocation"):
+            audit_elf(data)
 
     def test_rejects_unapproved_absolute_relocation_in_text(self) -> None:
         data = _elf_fixture(text_relocations=[(0x1000, 1, 1, 0)])
