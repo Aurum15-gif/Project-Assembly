@@ -53,9 +53,12 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertIn("if: always()", self.source)
         self.assertIn("uses: actions/upload-artifact@v4", self.source)
         self.assertIn("build/boot-test.serial.log", self.source)
-        self.assertIn("build/boot-test.qemu.stderr.log",
+        for artifact in (
+            "build/boot-test.qemu.stderr.log",
             "build/nmi-test.serial.log",
-            "build/nmi-test.qemu.stderr.log", self.source)
+            "build/nmi-test.qemu.stderr.log",
+        ):
+            self.assertIn(artifact, self.source)
 
     def test_always_run_report_captures_every_gate_outcome(self) -> None:
         report_step = self.source.split("      - name: Collect native validation report", 1)[1].split("      - name:", 1)[0]
