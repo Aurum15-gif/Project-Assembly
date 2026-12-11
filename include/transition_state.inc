@@ -27,16 +27,16 @@ struc BSP_TRANSITION_STATE
     .tail_reserved: resd 1
 endstruc
 
-%if BSP_TRANSITION_STATE_rip != 8
+%if BSP_TRANSITION_STATE.rip != 8
     %error "BSP_TRANSITION_STATE.rip offset changed"
 %endif
-%if BSP_TRANSITION_STATE_gdtr_limit != 32 || BSP_TRANSITION_STATE_gdtr_base != 34
+%if BSP_TRANSITION_STATE.gdtr_limit != 32 || BSP_TRANSITION_STATE_gdtr_base != 34
     %error "BSP_TRANSITION_STATE GDTR image layout changed"
 %endif
-%if BSP_TRANSITION_STATE_idtr_limit != 48 || BSP_TRANSITION_STATE_idtr_base != 50
+%if BSP_TRANSITION_STATE.idtr_limit != 48 || BSP_TRANSITION_STATE_idtr_base != 50
     %error "BSP_TRANSITION_STATE IDTR image layout changed"
 %endif
-%if BSP_TRANSITION_STATE_tr_selector != 64
+%if BSP_TRANSITION_STATE.tr_selector != 64
     %error "BSP_TRANSITION_STATE TR selector offset changed"
 %endif
 %if BSP_TRANSITION_STATE_size != 88
