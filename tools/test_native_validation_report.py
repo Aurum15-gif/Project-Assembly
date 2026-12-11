@@ -11,6 +11,7 @@ import unittest
 from unittest import mock
 
 import native_validation_report as report_module
+from qemu_boot_test import BOOT_PROGRESS_MARKERS, READY_MARKER
 
 
 class NativeValidationReportTests(unittest.TestCase):
@@ -97,7 +98,7 @@ class NativeValidationReportTests(unittest.TestCase):
             build = Path(temporary) / "build"
             build.mkdir()
             (build / "boot-test.serial.log").write_text(
-                "Project Assembly: kernel reached idle loop\n", encoding="utf-8"
+                "\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER)) + "\n", encoding="utf-8"
             )
             report = report_module.collect_report(
                 build_dir=build, root=Path(temporary),
@@ -105,6 +106,20 @@ class NativeValidationReportTests(unittest.TestCase):
             )
         self.assertEqual(report["serial_classification"], "READY")
         self.assertTrue(report["virtual_boot_verified"])
+
+    def test_idle_marker_without_startup_milestones_is_not_verified(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            build = Path(temporary) / "build"
+            build.mkdir()
+            (build / "boot-test.serial.log").write_text(
+                READY_MARKER + "\n", encoding="utf-8"
+            )
+            report = report_module.collect_report(
+                build_dir=build, root=Path(temporary),
+                environ=self._empty_env(NATIVE_STEP_QEMU_BOOT="success"),
+            )
+        self.assertFalse(report["virtual_boot_verified"])
+        self.assertEqual(report["serial_classification"], "INCOMPLETE")
 
     def test_qemu_success_without_ready_marker_is_not_verified(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:
