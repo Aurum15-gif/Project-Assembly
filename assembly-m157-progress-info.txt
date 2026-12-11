@@ -4,15 +4,16 @@
 - Base: M156 validated branch-head commit `4e69a1600c75581f836826ab7233e2fa04bee93d`
 - Scope: add a separate QEMU/GDB run that attempts to cause a real #DF after
   ordinary boot reaches READY and verifies vector 8 / IST1 fatal delivery.
-- Added `double_fault_test_trigger`, a test-only `PUSH RAX; UD2` sequence. The
-  normal kernel entry and idle path do not call it. The candidate-root fault
-  path audit includes its supervisor RO/X extent.
+- Added `double_fault_test_trigger`, a test-only `MOV RSP, noncanonical; PUSH RAX; UD2`
+  sequence. The trigger is not called by normal entry or idle code. The candidate-root
+  fault-path audit includes its supervisor RO/X extent.
 - Added `tools/qemu_double_fault_delivery_test.py`. It starts a distinct
   OVMF/QEMU boot with private QMP/GDB Unix sockets and an OVMF_VARS copy; pauses the BSP through QMP, then matches
   paused guest code bytes against KERNEL.BIN to derive the loaded image base;
-  resolves the test symbol from kernel.map; then redirects only test-VM RIP
-  and RSP. The deliberately non-canonical RSP should make PUSH raise #SS;
-  failure to stack #SS should escalate to #DF and select IST1.
+  resolves the test symbol from kernel.map; then redirects test-VM RIP to the trigger and arms one-shot NMI return. QMP injects
+  an NMI to wake HLT; the test-only handler consumes the flag and IRETQ returns
+  with the original valid RSP. The trigger sets non-canonical RSP immediately
+  before PUSH, so #SS delivery on the same bad stack must escalate to #DF/IST1.
 - Pass requires READY, the vector-8-only serial marker, the common fatal marker,
   and QEMU remaining active in the terminal HLT loop. New host tests cover RSP
   framing, map-symbol lookup, image relocation matching, serial ordering,
