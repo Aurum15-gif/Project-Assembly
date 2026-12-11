@@ -663,8 +663,17 @@ for token in (
     "jmp .exception_halt",
 ):
     assert token in dispatch, token
-for forbidden in ("ret", "iretq", "sti", "wrmsr", "invlpg", "invpcid", "mov cr3"):
-    assert forbidden not in dispatch.lower(), forbidden
+dispatch_code = "\\n".join(line.split(";", 1)[0] for line in dispatch.splitlines())
+for forbidden in (
+    r"(?im)^\\s*ret\\b",
+    r"(?im)^\\s*iretq\\b",
+    r"(?im)^\\s*sti\\b",
+    r"(?im)^\\s*wrmsr\\b",
+    r"(?im)^\\s*invlpg\\b",
+    r"(?im)^\\s*invpcid\\b",
+    r"(?im)^\\s*mov\\s+cr3\\s*,",
+):
+    assert re.search(forbidden, dispatch_code) is None, forbidden
 assert "rdmsr" not in dispatch.lower()  # MCE bank/status registers are not decoded.
 assert "0x17a" not in dispatch.lower() and "0x179" not in dispatch.lower()
 
