@@ -27,6 +27,7 @@ global double_fault_exception_message
 global double_fault_exception_message_end
 global double_fault_test_trigger
 global double_fault_test_trigger_end
+global double_fault_test_armed
 extern arch_serial_write
 
 %define TSS_SIZE                    BSP_TSS_SIZE
@@ -372,6 +373,16 @@ isr_common_end:
 ; serial/diagnostic output, then halt. No recovery is attempted yet.
 kernel_exception_dispatch:
     cli
+    ; A private QEMU test may arm exactly one NMI to wake a BSP halted in the
+    ; idle loop. Return only for vector 2, consume the flag before IRETQ, and
+    ; leave every ordinary NMI on the existing fatal path.
+    cmp byte [rel double_fault_test_armed], 1
+    jne .exception_record_state
+    cmp qword [rdi + 120], 2
+    jne .exception_record_state
+    mov byte [rel double_fault_test_armed], 0
+    ret
+.exception_record_state:
     mov rax, [rdi + 120]
     mov [rel last_exception_vector], rax
     mov rax, [rdi + 128]
@@ -472,6 +483,9 @@ idt_table:
 
 alignb 8
 fault_diagnostics_start:
+double_fault_test_armed:
+    resb 1
+alignb 8
 last_exception_vector:
     resq 1
 last_exception_error:
