@@ -25,6 +25,13 @@ struc BSP_TRANSITION_STATE
     .fs_selector:   resw 1
     .gs_selector:   resw 1
     .tail_reserved: resd 1
+    .cr0:           resq 1 ; live CR0 paging/protection controls
+    .cr3:           resq 1 ; raw live root/PCID value
+    .cr4:           resq 1 ; paging mode and feature controls
+    .efer:          resq 1 ; IA32_EFER, including LME/LMA/NXE
+    .fs_base:       resq 1 ; IA32_FS_BASE
+    .gs_base:       resq 1 ; IA32_GS_BASE
+    .kernel_gs_base: resq 1 ; IA32_KERNEL_GS_BASE
 endstruc
 
 %if BSP_TRANSITION_STATE.rip != 8
@@ -39,6 +46,21 @@ endstruc
 %if BSP_TRANSITION_STATE.tr_selector != 64
     %error "BSP_TRANSITION_STATE TR selector offset changed"
 %endif
-%if BSP_TRANSITION_STATE_size != 88
-    %error "BSP_TRANSITION_STATE must remain 88 bytes"
+%if BSP_TRANSITION_STATE.cr0 != 88
+    %error "BSP_TRANSITION_STATE CR0 offset changed"
+%endif
+%if BSP_TRANSITION_STATE.cr3 != 96 || BSP_TRANSITION_STATE.cr4 != 104
+    %error "BSP_TRANSITION_STATE CR3/CR4 offsets changed"
+%endif
+%if BSP_TRANSITION_STATE.efer != 112
+    %error "BSP_TRANSITION_STATE EFER offset changed"
+%endif
+%if BSP_TRANSITION_STATE.fs_base != 120 || BSP_TRANSITION_STATE.gs_base != 128
+    %error "BSP_TRANSITION_STATE FS/GS base offsets changed"
+%endif
+%if BSP_TRANSITION_STATE.kernel_gs_base != 136
+    %error "BSP_TRANSITION_STATE KERNEL_GS_BASE offset changed"
+%endif
+%if BSP_TRANSITION_STATE_size != 144
+    %error "BSP_TRANSITION_STATE must remain 144 bytes"
 %endif
