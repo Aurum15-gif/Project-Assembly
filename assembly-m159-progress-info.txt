@@ -1,0 +1,28 @@
+# Assembly M159 progress
+
+- Branch: `work/m159-activation-transition-precondition-gate`
+- Base: M158 validated branch-head commit `e6fc25001b2cd2f29971c87c21b1c10fe2c41ebc`
+- Scope: make the existing generation-sealed transition-precondition verifier
+  mandatory inside the opt-in address-space activation-readiness operation,
+  immediately before the paging-space metadata seal.
+- `address_space_build_prepare_activation` now reserves an aligned 144-byte
+  `BSP_TRANSITION_STATE` local record plus one qword of allocator-generation
+  scratch, captures the live BSP state with `arch_capture_transition_state`,
+  and calls `address_space_build_verify_transition_preconditions` before
+  `paging_space_seal_for_activation`.
+- Any transition-precondition error is propagated unchanged to the activation
+  report and build record with READY cleared. A capture error fails closed as
+  `ADDRESS_SPACE_BUILD_ERROR_INPUT`.
+- Existing boot-mapping rewalk, allocator/install checks, and paging-space seal
+  remain in place. The new gate is a final additional check, not a replacement.
+- Added source-contract assertions for call order, frame size/alignment,
+  scratch-slot relocation, error propagation, and the absence of CR3/CR/TLB/
+  descriptor mutations in the readiness function.
+- Updated activation and transition-audit docs. Startup still does not call
+  `address_space_build_prepare_activation`; no CR3 write, page-table mutation,
+  TLB invalidation, or candidate-root activation is introduced.
+- Validation boundary: CI must assemble/link the new caller and run all host
+  audits. The activation-readiness call path is not exercised by normal QEMU
+  startup, so no runtime candidate-root activation is claimed. Physical
+  hardware validation remains outstanding.
+- CI status: pending.
