@@ -5,6 +5,8 @@
 bits 64
 default rel
 
+%include "include/x86_64_descriptor.inc"
+
 %include "include/transition_state.inc"
 
 global arch_init_descriptors
@@ -12,13 +14,14 @@ global arch_capture_transition_state
 global kernel_exception_dispatch
 extern arch_serial_write
 
-%define TSS_SIZE                    104
-%define TSS_LIMIT                   (TSS_SIZE - 1)
-%define TSS_RSP0                    4
-%define TSS_IST1                    36
-%define TSS_IST2                    44
-%define TSS_IST3                    52
-%define TSS_IO_MAP_BASE              102
+%define TSS_SIZE                    BSP_TSS_SIZE
+%define TSS_LIMIT                   BSP_TSS_LIMIT
+%define TSS_RSP0                    BSP_TSS_RSP0
+%define TSS_IST1                    BSP_TSS_IST1
+%define TSS_IST2                    BSP_TSS_IST2
+%define TSS_IST3                    BSP_TSS_IST3
+%define TSS_IO_MAP_BASE             BSP_TSS_IO_MAP_BASE
+%define EARLY_STACK_BYTES           BSP_TSS_STACK_BYTES
 
 section .text progbits alloc exec nowrite align=16
 
@@ -70,12 +73,12 @@ arch_init_descriptors:
     ; exception stubs below replace vectors 0..31 with correct error handling.
     lea rax, [rel isr_default]
     lea rdi, [rel idt_table]
-    mov ecx, 256
+    mov ecx, BSP_IDT_ENTRY_COUNT
 .fill_default:
     mov [rdi], ax
-    mov word [rdi + 2], 0x08
+    mov word [rdi + 2], BSP_KERNEL_CS_SELECTOR
     mov byte [rdi + 4], 0
-    mov byte [rdi + 5], 0x8E
+    mov byte [rdi + 5], BSP_IDT_INTERRUPT_GATE_ATTR
     mov rdx, rax
     shr rdx, 16
     mov [rdi + 6], dx
@@ -131,16 +134,16 @@ arch_init_descriptors:
     ; already prepared TSS and IDT. The old firmware IDT remains active for
     ; only this short descriptor-transition sequence.
     lgdt [rel gdtr]
-    push qword 0x08
+    push qword BSP_KERNEL_CS_SELECTOR
     lea rax, [rel .reload_cs]
     push rax
     retfq
 .reload_cs:
-    mov ax, 0x10
+    mov ax, BSP_KERNEL_DS_SELECTOR
     mov ds, ax
     mov es, ax
     mov ss, ax
-    mov ax, 0x18
+    mov ax, BSP_TSS_SELECTOR
     ltr ax
     lidt [rel idtr]
 
@@ -205,7 +208,7 @@ arch_capture_transition_state:
 idt_set_gate:
     mov rax, rsi
     mov [rdi], ax
-    mov word [rdi + 2], 0x08
+    mov word [rdi + 2], BSP_KERNEL_CS_SELECTOR
     mov byte [rdi + 4], dl
     mov byte [rdi + 5], 0x8E
     shr rax, 16
@@ -350,8 +353,8 @@ section .data progbits alloc noexec write align=8
 
 gdt64:
     dq 0x0000000000000000          ; Null descriptor
-    dq 0x00AF9A000000FFFF          ; Ring 0, 64-bit code
-    dq 0x00CF92000000FFFF          ; Ring 0, data
+    dq BSP_GDT_CODE_DESCRIPTOR     ; Ring 0, 64-bit code
+    dq BSP_GDT_DATA_DESCRIPTOR     ; Ring 0, data
 gdt_tss_descriptor:
     dq 0                            ; TSS descriptor low qword (filled at runtime)
     dq 0                            ; TSS descriptor high qword
@@ -370,7 +373,7 @@ section .bss nobits alloc noexec write align=16
 
 alignb 16
 idt_table:
-    resb 256 * 16
+    resb BSP_IDT_BYTE_SIZE
 
 alignb 8
 last_exception_vector:
@@ -392,7 +395,6 @@ tss64:
 
 ; Separate, page-aligned stacks. These are intentionally modest bootstrap
 ; stacks; future SMP setup will allocate a per-CPU TSS and stack set.
-%define EARLY_STACK_BYTES 16384
 alignb 4096
 privilege_stack_bottom:
     resb EARLY_STACK_BYTES
