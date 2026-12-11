@@ -30,74 +30,6 @@ EXTERN cache_policy_range_is_wb
 EXTERN arch_serial_write
 EXTERN arch_serial_write_hex64
 
-%macro DM_TRACE 1
-    ; direct_map_plan_build has RSP mod 16 == 8. Five saves align it for CALL.
-    push rax
-    push rcx
-    push rdx
-    push rsi
-    push rdi
-    lea rdi, [rel %1]
-    call arch_serial_write
-    pop rdi
-    pop rsi
-    pop rdx
-    pop rcx
-    pop rax
-%endmacro
-
-%macro DM_TRACE_INDEX 1
-    ; R11 is not used by either serial helper and retains the range index.
-    mov r11, [rsp + 144]
-    push rax
-    push rcx
-    push rdx
-    push rsi
-    push rdi
-    lea rdi, [rel %1]
-    call arch_serial_write
-    mov rdi, r11
-    call arch_serial_write_hex64
-    pop rdi
-    pop rsi
-    pop rdx
-    pop rcx
-    pop rax
-%endmacro
-
-%macro DM_BUILD_DISJOINT 4
-    mov rax, [rsp + %1]
-    cmp rax, [rsp + %4]
-    jae %%disjoint
-    mov rax, [rsp + %3]
-    cmp rax, [rsp + %2]
-    jae %%disjoint
-    jmp .build_alias
-%%disjoint:
-%endmacro
-
-%macro DM_ADDRESS_DISJOINT 4
-    mov rax, [rsp + %1]
-    cmp rax, [rsp + %4]
-    jae %%disjoint
-    mov rax, [rsp + %3]
-    cmp rax, [rsp + %2]
-    jae %%disjoint
-    jmp .address_alias
-%%disjoint:
-%endmacro
-
-%macro DM_CACHE_DISJOINT 4
-    mov rax, [rsp + %1]
-    cmp rax, [rsp + %4]
-    jae %%disjoint
-    mov rax, [rsp + %3]
-    cmp rax, [rsp + %2]
-    jae %%disjoint
-    jmp .cache_alias
-%%disjoint:
-%endmacro
-
 ; Create a complete prospective layout from MEMORY_USABLE_INFO. All source
 ; ranges are validated twice only in the sense that they are fully checked
 ; before any output range is written, then copied without further callbacks.
@@ -130,7 +62,18 @@ direct_map_plan_build:
     mov rbx, rdx                    ; DIRECT_MAP_INFO output
     mov rbp, rcx                    ; DIRECT_MAP_RANGE output
     mov r15d, r8d                   ; output capacity
-    DM_TRACE serial_dm_builder_entered
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    lea rdi, [rel serial_dm_builder_entered]
+    call arch_serial_write
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
     mov dword [rsp + 152], 0        ; output pointer not yet safe to write
 
     test r12, r12
@@ -218,7 +161,18 @@ direct_map_plan_build:
     DM_BUILD_DISJOINT 32, 40, 64, 72
     DM_BUILD_DISJOINT 48, 56, 64, 72
 
-    DM_TRACE serial_dm_inputs_validated
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    lea rdi, [rel serial_dm_inputs_validated]
+    call arch_serial_write
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
     ; The output info is now safe to clear and use for failure diagnostics.
     mov dword [rsp + 152], 1
     mov rdi, rbx
@@ -229,7 +183,18 @@ direct_map_plan_build:
     mov [rbx + DIRECT_MAP_INFO.ranges_pointer], rbp
     mov [rbx + DIRECT_MAP_INFO.range_capacity], r15d
 
-    DM_TRACE serial_dm_output_record_safe
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    lea rdi, [rel serial_dm_output_record_safe]
+    call arch_serial_write
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
     ; Validate the captured paging mode and select the corresponding canonical
     ; upper-half start. Individual extents must fit below the sign-bit boundary.
     test dword [r12 + PAGING_INFO.flags], PAGING_FLAG_VALID
@@ -280,7 +245,18 @@ direct_map_plan_build:
     cmp rax, [rsp + 136]
     jae .build_paging
 
-    DM_TRACE serial_dm_paging_mode_valid
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    lea rdi, [rel serial_dm_paging_mode_valid]
+    call arch_serial_write
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
     ; The usable-plan aggregates must describe an integral page count.
     mov rax, [r13 + MEMORY_USABLE_INFO.page_count]
     mov rdx, rax
@@ -298,8 +274,25 @@ direct_map_plan_build:
     mov qword [rsp + 112], 0      ; highest end
     mov qword [rsp + 144], 0      ; range index
 .build_validate_range:
-    DM_TRACE_INDEX serial_dm_validate_range_index
-.build_validate_range:
+    mov r11, [rsp + 144]
+    push r11
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    sub rsp, 8
+    lea rdi, [rel serial_dm_validate_range_index]
+    call arch_serial_write
+    mov rdi, r11
+    call arch_serial_write_hex64
+    add rsp, 8
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
+    pop r11
     mov rax, [rsp + 144]
     cmp rax, [rsp + 80]
     jae .build_ranges_valid
@@ -347,15 +340,43 @@ direct_map_plan_build:
     jc .build_overflow
     add [rsp + 96], r9
     jc .build_overflow
-    DM_TRACE_INDEX serial_dm_range_validated
+    mov r11, [rsp + 144]
+    push r11
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    sub rsp, 8
+    lea rdi, [rel serial_dm_range_validated]
+    call arch_serial_write
+    mov rdi, r11
+    call arch_serial_write_hex64
+    add rsp, 8
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
+    pop r11
     inc qword [rsp + 144]
     jmp .build_validate_range
     inc qword [rsp + 144]
     jmp .build_validate_range
 
 .build_ranges_valid:
-    DM_TRACE serial_dm_all_ranges_validated
-.build_ranges_valid:
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    lea rdi, [rel serial_dm_all_ranges_validated]
+    call arch_serial_write
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
     mov rax, [rsp + 88]
     cmp rax, [r13 + MEMORY_USABLE_INFO.page_count]
     jne .build_usable
@@ -391,12 +412,40 @@ direct_map_plan_build:
 .build_publish_flags:
     mov [rbx + DIRECT_MAP_INFO.flags], eax
 
-    DM_TRACE serial_dm_output_ledger_copy_start
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    lea rdi, [rel serial_dm_output_ledger_copy_start]
+    call arch_serial_write
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
     ; Copy already-validated extents into the output ledger.
     mov qword [rsp + 144], 0
 .build_copy_range:
-    DM_TRACE_INDEX serial_dm_copy_range_index
-.build_copy_range:
+    mov r11, [rsp + 144]
+    push r11
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    sub rsp, 8
+    lea rdi, [rel serial_dm_copy_range_index]
+    call arch_serial_write
+    mov rdi, r11
+    call arch_serial_write_hex64
+    add rsp, 8
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
+    pop r11
     mov rax, [rsp + 144]
     cmp rax, [rbx + DIRECT_MAP_INFO.range_count]
     jae .build_success
@@ -417,7 +466,25 @@ direct_map_plan_build:
     mov [rdi + DIRECT_MAP_RANGE.page_count], rax
     mov dword [rdi + DIRECT_MAP_RANGE.flags], DIRECT_MAP_RANGE_FLAG_VALID
     mov dword [rdi + DIRECT_MAP_RANGE.reserved], 0
-    DM_TRACE_INDEX serial_dm_range_copied
+    mov r11, [rsp + 144]
+    push r11
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    sub rsp, 8
+    lea rdi, [rel serial_dm_range_copied]
+    call arch_serial_write
+    mov rdi, r11
+    call arch_serial_write_hex64
+    add rsp, 8
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
+    pop r11
     inc qword [rsp + 144]
     jmp .build_copy_range
     inc qword [rsp + 144]
@@ -439,8 +506,18 @@ direct_map_plan_build:
 .build_empty_flags:
     mov [rbx + DIRECT_MAP_INFO.flags], eax
 .build_success:
-    DM_TRACE serial_dm_builder_success
-.build_success:
+    push rax
+    push rcx
+    push rdx
+    push rsi
+    push rdi
+    lea rdi, [rel serial_dm_builder_success]
+    call arch_serial_write
+    pop rdi
+    pop rsi
+    pop rdx
+    pop rcx
+    pop rax
     mov dword [rbx + DIRECT_MAP_INFO.last_error], DIRECT_MAP_ERROR_NONE
     xor eax, eax
     jmp .build_return
