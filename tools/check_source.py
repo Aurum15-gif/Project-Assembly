@@ -928,15 +928,15 @@ for token in (
 ):
     if token not in MEMORY_MAP:
         raise AssertionError(f"Physical-memory inventory is missing: {token}")
-# PhysicalStart is in RAX on descriptor entry. Cache-attribute filtering also
-# uses RAX, so the inventory must preserve the base before that scratch use and
-# store the preserved value. The Python model alone cannot catch register loss.
+# PhysicalStart is preserved before the range is stored. WB capability is
+# tested directly in RSI so cache-attribute filtering does not clobber RAX.
+# The Python model alone cannot catch register loss or operand changes.
 _inventory_filter = MEMORY_MAP.split(".inventory_not_runtime:", 1)[1].split(
     "; Store the accepted descriptor", 1
 )[0]
 if (_inventory_filter.find("mov r9, rax") < 0
-        or _inventory_filter.find("mov r9, rax") > _inventory_filter.find("mov rax, rsi")):
-    raise AssertionError("PhysicalStart is not preserved before cache-attribute filtering")
+        or _inventory_filter.find("mov r9, rax") > _inventory_filter.find("test rsi, EFI_MEMORY_WB")):
+    raise AssertionError("PhysicalStart is not preserved before WB-capability filtering")
 if "mov [rdx + MEMORY_RANGE.base], r9" not in MEMORY_MAP:
     raise AssertionError("Physical-memory inventory does not store the preserved PhysicalStart")
 if "mov [rdx + MEMORY_RANGE.attributes], rsi" not in MEMORY_MAP:
