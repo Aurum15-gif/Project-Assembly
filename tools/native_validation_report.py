@@ -17,6 +17,7 @@ from ovmf_firmware import resolve_ovmf_pair
 from qemu_boot_test import classify_serial_output
 from qemu_fault_delivery_test import validate_nmi_serial_output
 from qemu_mce_delivery_test import validate_mce_serial_output
+from qemu_double_fault_delivery_test import validate_double_fault_serial_output
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BUILD_DIR = ROOT / "build"
@@ -33,6 +34,7 @@ STEP_ENV = {
     "qemu_boot": "NATIVE_STEP_QEMU_BOOT",
     "qemu_nmi_test": "NATIVE_STEP_QEMU_NMI_TEST",
     "qemu_mce_test": "NATIVE_STEP_QEMU_MCE_TEST",
+    "qemu_double_fault_test": "NATIVE_STEP_QEMU_DOUBLE_FAULT_TEST",
 }
 
 TOOL_COMMANDS = {
@@ -57,6 +59,8 @@ ARTIFACT_PATHS = (
     "nmi-test.qemu.stderr.log",
     "mce-test.serial.log",
     "mce-test.qemu.stderr.log",
+    "double-fault-test.serial.log",
+    "double-fault-test.qemu.stderr.log",
 )
 
 
@@ -171,6 +175,14 @@ def collect_report(
     mce_output_valid, mce_detail = validate_mce_serial_output(mce_serial_output)
     mce_delivery_verified = steps["qemu_mce_test"] == "success" and mce_output_valid
 
+    double_fault_serial_path = build_dir / "double-fault-test.serial.log"
+    try:
+        double_fault_serial_output = double_fault_serial_path.read_text(encoding="utf-8", errors="replace")
+    except OSError:
+        double_fault_serial_output = ""
+    double_fault_output_valid, double_fault_detail = validate_double_fault_serial_output(double_fault_serial_output)
+    double_fault_delivery_verified = steps["qemu_double_fault_test"] == "success" and double_fault_output_valid
+
     return {
         "schema_version": 1,
         "collected_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -199,6 +211,8 @@ def collect_report(
         "nmi_delivery_detail": nmi_detail,
         "mce_delivery_verified": mce_delivery_verified,
         "mce_delivery_detail": mce_detail,
+        "double_fault_delivery_verified": double_fault_delivery_verified,
+        "double_fault_delivery_detail": double_fault_detail,
         "serial_classification": serial_classification,
         "artifacts": artifacts,
     }
@@ -222,6 +236,8 @@ def render_markdown(report: Mapping[str, object]) -> str:
         f"- NMI delivery detail: `{report.get('nmi_delivery_detail')}`",
         f"- QEMU machine-check delivery verified: **{'yes' if report.get('mce_delivery_verified') else 'no'}**",
         f"- Machine-check delivery detail: `{report.get('mce_delivery_detail')}`",
+        f"- QEMU double-fault delivery verified: **{'yes' if report.get('double_fault_delivery_verified') else 'no'}**",
+        f"- Double-fault delivery detail: \`{report.get('double_fault_delivery_detail')}\`",
         f"- Serial classification: `{report.get('serial_classification')}`",
         "",
         "## Workflow step outcomes",
