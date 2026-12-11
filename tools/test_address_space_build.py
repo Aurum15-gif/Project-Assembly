@@ -173,6 +173,7 @@ assert "invpcid" not in prepare.lower()
 
 # Any reported failure clears READY before publishing the error code.
 failure_record = ASM[ASM.index(".activation_record:", prepare_start):prepare_end]
+assert ASM[ASM.index(".activation_stale:", prepare_start):].startswith(".activation_stale:\n    mov eax, ADDRESS_SPACE_BUILD_ERROR_STALE\n.activation_record:")
 assert "and dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.flags], ~ADDRESS_SPACE_ACTIVATION_REPORT_READY" in failure_record
 for label in (
     ".activation_bad_context:",
@@ -182,7 +183,6 @@ for label in (
     ".activation_tlb_policy:",
     ".activation_verify:",
     ".activation_seal_error:",
-    ".activation_stale:",
 ):
     block = ASM[ASM.index(label, prepare_start):]
     assert "jmp .activation_record" in block[:180], label
