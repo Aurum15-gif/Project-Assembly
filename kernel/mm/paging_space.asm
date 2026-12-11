@@ -35,6 +35,8 @@ DEFAULT REL
 
 EXTERN paging_walk_virtual
 EXTERN paging_global_mutation_lock
+EXTERN paging_global_lock_try_acquire
+EXTERN paging_global_lock_release
 
 SECTION .text
 GLOBAL paging_space_init
@@ -638,11 +640,9 @@ paging_space_init:
     pop rax
     test rax, 0x200
     jnz .if_enabled
-    mov rdi, [rsp + 8]
-    xor eax, eax
-    mov edx, 1
-    lock cmpxchg qword [rdi], rdx
-    jne .locked
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .locked
     mov rdi, rbp
     mov eax, r12d
     imul ecx, eax, PAGING_SPACE_MAPPING_size / 8
@@ -913,10 +913,9 @@ paging_space_register_verified:
     test rax, 0x200
     jnz .if_enabled
     mov rbx, [r13 + PAGING_SPACE_CONTEXT.serialization_lock]
-    xor eax, eax
-    mov edx, 1
-    lock cmpxchg qword [rbx], rdx
-    jne .locked
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .locked
     mov [rsp + SPACE_LOCAL_LOCK], rbx
     mov rdi, r12
     mov rsi, r13
@@ -1204,7 +1203,7 @@ paging_space_register_verified:
     mov rbx, [rsp + SPACE_LOCAL_LOCK]
     test rbx, rbx
     jz .return
-    mov qword [rbx], 0
+    call paging_global_lock_release
 .return:
     add rsp, SPACE_LOCAL_FRAME
     pop r15
@@ -1261,10 +1260,9 @@ paging_space_unregister_unmapped:
     test rax, 0x200
     jnz .if_enabled
     mov rbx, [r13 + PAGING_SPACE_CONTEXT.serialization_lock]
-    xor eax, eax
-    mov edx, 1
-    lock cmpxchg qword [rbx], rdx
-    jne .locked
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .locked
     mov [rsp + SPACE_LOCAL_LOCK], rbx
     mov rdi, r12
     mov rsi, r13
@@ -1434,7 +1432,7 @@ paging_space_unregister_unmapped:
     mov rbx, [rsp + SPACE_LOCAL_LOCK]
     test rbx, rbx
     jz .return
-    mov qword [rbx], 0
+    call paging_global_lock_release
 .return:
     add rsp, SPACE_LOCAL_FRAME
     pop r15
@@ -1483,10 +1481,9 @@ paging_space_seal_for_activation:
     test rax, 0x200
     jnz .if_enabled
     mov r13, [rbp + PAGING_SPACE_CONTEXT.serialization_lock]
-    xor eax, eax
-    mov edx, 1
-    lock cmpxchg qword [r13], rdx
-    jne .locked
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .locked
     ; Recheck generation, root ownership, and live active-root snapshot while
     ; serialized. The owner callback must not acquire this same lock or alter
     ; architectural paging state; the live snapshot is checked again after it.
@@ -1536,7 +1533,7 @@ paging_space_seal_for_activation:
 .unlock_record:
     mov [rbx + PAGING_SPACE_INFO.last_error], eax
 .unlock:
-    mov qword [r13], 0
+    call paging_global_lock_release
     jmp .done
 .sealed:
     mov eax, PAGING_SPACE_ERROR_SEALED

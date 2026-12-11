@@ -47,6 +47,8 @@ EXTERN paging_global_mutation_lock
 EXTERN paging_walk_virtual
 EXTERN paging_commit_map_4k
 EXTERN paging_mapping_policy_validate
+EXTERN paging_global_lock_try_acquire
+EXTERN paging_global_lock_release
 
 SECTION .text
 GLOBAL paging_commit_map_full
@@ -425,10 +427,9 @@ paging_commit_map_4k_full:
     jnz .full_if_enabled
 
     ; Acquire the same per-tree writer lock used by the simple commit backend.
-    xor eax, eax
-    mov edx, 1
-    lock cmpxchg qword [r13], rdx
-    jne .full_locked
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .full_locked
     mov dword [rsp + FULL_LOCAL_LOCK_HELD], 1
 
     ; Regenerate and compare the complete 112-byte plan under the lock.
@@ -764,7 +765,7 @@ paging_commit_map_4k_full:
     mov dword [rbp + PAGING_EDIT_PLAN.missing_level], 0
     mov dword [rbp + PAGING_EDIT_PLAN.plan_flags], (PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_COMMITTED)
 
-    mov qword [r13], 0
+    call paging_global_lock_release
     mov dword [rsp + FULL_LOCAL_LOCK_HELD], 0
     mov rax, [r12 + PAGING_EDIT_CONTEXT.paging_info]
     mov dword [rax + PAGING_INFO.last_error], PAGING_ERROR_NONE
@@ -823,7 +824,7 @@ paging_commit_map_4k_full:
     cmp dword [rsp + FULL_LOCAL_LOCK_HELD], 0
     je .full_record_error
     mov rax, [rsp + FULL_LOCAL_LOCK_PTR]
-    mov qword [rax], 0
+    call paging_global_lock_release
     mov dword [rsp + FULL_LOCAL_LOCK_HELD], 0
 .full_record_error:
     mov eax, [rsp + FULL_LOCAL_ERROR]

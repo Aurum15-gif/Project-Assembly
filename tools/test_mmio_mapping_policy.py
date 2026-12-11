@@ -266,7 +266,10 @@ class MappingPolicySourceContractTests(unittest.TestCase):
     def test_claim_and_release_require_exact_active_alias_guard(self) -> None:
         self.assertIn("call paging_alias_guard_held_for_range", REGISTRY_ASM)
         self.assertIn("GLOBAL paging_alias_guard_held_for_range", ALIAS_ASM)
-        self.assertIn("cmp qword [rel paging_global_mutation_lock], 1", ALIAS_ASM)
+        # The global mutation lock is owner-aware under SMP: a set lock word
+        # is not sufficient proof that this CPU owns the critical section.
+        self.assertIn("call paging_global_lock_is_owned", ALIAS_ASM)
+        self.assertNotIn("cmp qword [rel paging_global_mutation_lock], 1", ALIAS_ASM)
         self.assertIn("paging_alias_guard_active", ALIAS_ASM)
 
     def test_ecam_authorizer_uses_the_concrete_alias_guard(self) -> None:

@@ -1,29 +1,29 @@
 # Implementation Status
 
-## Current milestone — bounded retired address-space teardown (Milestone 72)
+## Current milestone — SMP paging coordination and generation-based TLB shootdown (Milestone 73)
 
-**Source implementation:** added `paging_space_teardown_step`; bounded/resumable draining of ledger-backed 4-KiB mappings delegates to the existing one-page unmap and retired-root finalizer
-**Reference/source-contract tests:** 40 focused teardown tests pass; prior 38 finalizer, 49 root-set, and 23 paging-space lifecycle suites remain in the validation schedule
-**Host validation:** run each bounded group independently (`check-audit`, `check-boot`, `check-build-transaction`, `check-firmware`, `check-memory`); no aggregate `make check` pass is claimed
+**Source implementation:** added `paging_smp_init`, owner-aware global lock helpers, MADT CPU inventory, APIC-ID lookup, online/offline/root-membership APIs, generation-based shootdown mailboxes, PAGE/ROOT/GLOBAL local invalidation, bounded polling, poison/pending barriers, and allocator/mapping/root-set gates
+**Focused tests:** 67 SMP reference/source-contract tests pass; MMIO mapping policy 43, retired-root finalization 38, root inventory 49, teardown 40, paging-space 23
+**Host validation:** each bounded group (`check-audit`, `check-boot`, `check-build-transaction`, `check-firmware`, `check-memory`) passes independently; no aggregate `make check` pass is claimed
 **Native NASM assembly/link:** blocked; NASM is unavailable
 **QEMU/OVMF boot:** not performed; QEMU and OVMF are unavailable
-**CR3 activation / recursive huge-page teardown / ECAM mapping / device access:** intentionally disabled
+**AP startup / real IPI delivery / CR3 activation / active-root TLB shootdown:** not implemented or invoked; BSP only
 
 ### Implemented
 
-1. Added a 72-byte `PAGING_SPACE_TEARDOWN_CONTEXT` and `paging_space_teardown_step`. It validates the exact retired space/context pair, matching unmap and root-finalizer contexts, required callbacks, context alignment/non-wrapping extents, global lock identity, the complete mapping ledger, and the sealed root inventory.
-2. Each invocation processes at most 1–256 ledger-backed 4-KiB leaves. It snapshots the first remaining row under the shared global page-table mutation lock, then delegates every PTE/table mutation to `paging_space_unmap_page`; the existing child revalidates ownership, alias, mapping generation, permissions, and exact translation before stores.
-3. It accumulates successful page-unmap and intermediate-table-reclaim counters with overflow checks. Any unmap error, release leak, malformed metadata, or lock failure is reported distinctly and never reported as successful completion. Progress is resumable from the current first ledger row after compaction/splitting.
-4. Once the ledger is empty, it delegates root-page ownership checks and allocator release to `paging_root_set_finalize_retired`. The root stays registered while the release callback executes. Only a successful finalizer result transitions the teardown context to COMPLETE.
-5. The controller never releases mapped data pages or caller-owned metadata. It is bounded, opt-in, BSP-only, and requires interrupts disabled; it does not change CR3 or perform TLB operations.
-6. **Known limitation:** the existing unmap backend handles only 4-KiB leaves. Large-page and untracked direct-map leaves remain present, so the finalizer reports RESIDUAL and leaves the root registered. This milestone orchestrates existing safe operations; it does not yet recursively remove arbitrary page-table trees or guarantee that every built address space can be destroyed.
-7. Added `docs/PAGING_TEARDOWN.md` and 40 reference/source-contract tests.
+1. Replaced the implicit lock-word check with owner-aware helpers. `paging_global_lock_try_acquire` is non-blocking and requires IF=0; `paging_global_lock_is_owned` verifies lock state and current APIC ID; release clears the owner sidecar before making the lock available. Protected allocator, map/unmap, alias-guard, MMIO-registry, and root-set paths now use owner-aware checks.
+2. Added `PAGING_SMP_INFO`, `PAGING_SMP_CPU`, and init-context ABIs plus `paging_smp_init`. Startup builds the bounded CPU inventory from the validated MADT after the firmware root has been completely scanned. Exactly the BSP starts ONLINE; other MADT processors remain PRESENT/OFFLINE. Inventory validation checks duplicate IDs, capacities, pointer extents/alignment, idle mailbox state, root membership, one online BSP, and zeroed unused slots.
+3. Added a write-once IPI-sender callback contract. Installation is allowed only from the actual online BSP while it is the sole online CPU. AP online admission requires an installed transport and a matching active firmware-root CR3. The current startup does not install a transport or start APs.
+4. Added generation/acknowledgement shootdown mailboxes with PAGE, ROOT, and GLOBAL scopes, bounded waits, retry/late-ack polling, timeout retention, and poison-on-integrity-failure. PAGE uses INVLPG; ROOT reloads CR3 with NOFLUSH cleared; GLOBAL uses PGE-toggle plus CR3 reload when PCIDE is off, and requires INVPCID type 2 when PCIDE is on.
+5. A pending or poisoned barrier blocks mapping publication, allocator claim/release, and root-inventory mutation. IPI handlers do not acquire the global lock; they validate the exact target mailbox and publish acknowledgements only after local invalidation.
+6. **Known limit:** there is no AP startup trampoline, local APIC/x2APIC setup, IDT vector installation/stub, or installed IPI transport. The shootdown API is not called by current PTE writer/unmap paths because active-root mapping changes and CR3 activation are still disabled. Only the inherited firmware root may be online. This milestone provides the coordinator and contracts, not a running multiprocessor OS.
+7. Added `docs/PAGING_SMP.md` and 67 Python reference/source-contract tests. The reference suite does not execute NASM or deliver hardware IPIs.
 
 ### Validation and safety boundary
 
-Host validation consists of five bounded groups run independently. The focused 40-case teardown suite tests bounded progress/resume, 4-KiB-only policy, data-page and metadata retention, release leaks, root callback failure, residual root mappings, and source/build integration. Python tests validate a reference model and source contracts; they do not execute the NASM routines. NASM is unavailable, so no native assembly/link is claimed. QEMU and OVMF are unavailable, so no firmware boot has been performed.
+`make check-audit`, `make check-boot`, `make check-build-transaction`, `make check-firmware`, and `make check-memory` each passed independently. The audit checked 35 NASM source/object pairs, resolved 103 exported symbols with all externs, and verified 83 call-entry stack checks. The initial memory run exposed two obsolete tests that asserted the pre-SMP raw lock instruction; those contracts were updated to require the owner-aware shared lock helpers, after which the full memory group passed. An aggregate `make check` attempt exceeded its execution window, so no aggregate pass is claimed.
 
-The coordinator is not called by startup. CR3 activation, recursive huge-page/direct-map teardown, SMP/AP synchronization, ECAM mapping, PCI configuration access, USB modification, and target-SSD modification remain disabled/unperformed. Project Assembly remains an early OS bootstrap, not an installable desktop OS.
+NASM is unavailable, so no assembly or native link is claimed. QEMU and OVMF are unavailable, so no real firmware boot or AP/IPI validation has occurred. No active CR3 changes, PCI configuration access, ECAM mapping, USB modification, or target-SSD modification occurred. Project Assembly remains an early OS bootstrap, not an installable desktop OS.
 
 ## Previous milestone — retired-root finalization gate (Milestone 71)
 

@@ -26,6 +26,7 @@ default rel
 %include "include/paging_alias_guard.inc"
 %include "include/paging_root_set.inc"
 %include "include/mmio_registry.inc"
+%include "include/paging_smp.inc"
 
 global kernel_entry
 global paging_root_set_info_record
@@ -57,6 +58,7 @@ extern paging_root_set_init_active
 extern paging_validate_uefi_table_owner
 extern paging_alias_guard_callback
 extern mmio_registry_init
+extern paging_smp_init
 
 section .kernel_header progbits alloc noexec nowrite align=8
     dq KERNEL_IMAGE_MAGIC
@@ -276,7 +278,27 @@ kernel_entry:
     cmp eax, 1
     jne .paging_root_set_scan_unavailable
 
-    ; Only after the complete root scan succeeds is the empty MMIO ownership
+    ; The validated MADT and sealed root inventory seed an owner-aware CPU
+    ; coordinator. Only the BSP is online; APs stay offline until a separate
+    ; local-APIC/IDT bring-up path installs the TLB IPI transport.
+    lea rax, [rel madt_info_record]
+    mov [rel paging_smp_init_context_record + PAGING_SMP_INIT_CONTEXT.madt_info], rax
+    lea rax, [rel paging_smp_info_record]
+    mov [rel paging_smp_init_context_record + PAGING_SMP_INIT_CONTEXT.smp_info], rax
+    lea rax, [rel paging_smp_cpu_records]
+    mov [rel paging_smp_init_context_record + PAGING_SMP_INIT_CONTEXT.cpus_pointer], rax
+    mov dword [rel paging_smp_init_context_record + PAGING_SMP_INIT_CONTEXT.capacity], PAGING_SMP_MAX_CPUS
+    mov dword [rel paging_smp_init_context_record + PAGING_SMP_INIT_CONTEXT.flags], PAGING_SMP_INIT_CONTEXT_VALID
+    lea rax, [rel paging_root_set_info_record]
+    mov [rel paging_smp_init_context_record + PAGING_SMP_INIT_CONTEXT.root_set], rax
+    lea rdi, [rel paging_smp_init_context_record]
+    call paging_smp_init
+    mov [rel paging_smp_init_status], eax
+    test eax, eax
+    jnz .paging_smp_unavailable
+
+    ; Only after both the complete root scan and SMP coordinator publication
+    ; succeed is the empty MMIO ownership registry made available.
     ; registry made available to future mapping transactions. No resource is
     ; claimed and no ECAM/device aperture is mapped in this startup stage.
     lea rdi, [rel mmio_registry_info_record]
@@ -297,6 +319,10 @@ kernel_entry:
     jmp .paging_root_set_done
 .paging_root_set_scan_unavailable:
     lea rdi, [rel serial_paging_root_inventory_unavailable]
+    call arch_serial_write
+    jmp .paging_root_set_done
+.paging_smp_unavailable:
+    lea rdi, [rel serial_paging_smp_unavailable]
     call arch_serial_write
     jmp .paging_root_set_done
 .mmio_registry_unavailable:
@@ -877,6 +903,8 @@ serial_paging_root_inventory_unavailable:
     db 'Project Assembly: page-table root inventory unavailable; MMIO stays disabled', 13, 10, 0
 serial_mmio_registry_ready:
     db 'Project Assembly: empty MMIO ownership registry initialized', 13, 10, 0
+serial_paging_smp_unavailable:
+    db 'Project Assembly: SMP paging coordinator unavailable; allocator mutations and MMIO mappings remain disabled', 13, 10, 0
 serial_mmio_registry_unavailable:
     db 'Project Assembly: MMIO ownership registry initialization failed', 13, 10, 0
 serial_page_allocator_ready:
@@ -995,6 +1023,18 @@ paging_root_set_init_context_record:
 align 16
 paging_alias_guard_context_record:
     resb PAGING_ALIAS_GUARD_CONTEXT_size
+align 64
+paging_smp_cpu_records:
+    resb PAGING_SMP_MAX_CPUS * PAGING_SMP_CPU_size
+align 16
+paging_smp_info_record:
+    resb PAGING_SMP_INFO_size
+align 16
+paging_smp_init_context_record:
+    resb PAGING_SMP_INIT_CONTEXT_size
+align 16
+paging_smp_init_status:
+    resd 1
 align 16
 mmio_registry_info_record:
     resb MMIO_REGISTRY_INFO_size

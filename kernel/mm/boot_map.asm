@@ -33,6 +33,7 @@ EXTERN cache_policy_range_is_wb
 EXTERN paging_plan_map_4k
 EXTERN paging_commit_map_full
 EXTERN paging_walk_virtual
+EXTERN paging_global_lock_try_acquire
 
 EXTERN __image_start
 EXTERN __kernel_header_start

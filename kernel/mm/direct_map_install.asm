@@ -36,6 +36,9 @@ EXTERN direct_map_plan_address
 EXTERN paging_plan_map_4k
 EXTERN paging_commit_map_full
 EXTERN paging_walk_virtual
+EXTERN paging_global_lock_try_acquire
+EXTERN paging_global_lock_is_owned
+EXTERN paging_global_lock_release
 
 SECTION .text
 GLOBAL direct_map_install_target_validate
@@ -1116,17 +1119,21 @@ direct_map_install_preflight_impl:
     and r8d, 0xFFF
     cmp ecx, r8d
     jne .pre_paging
+    pushfq
+    pop rcx
+    test ecx, 0x200
+    jnz .pre_if_enabled
     mov rax, [rsp + PF_LOCK]
     cmp dword [rsp + PF_CALLER_HELD], 1
     jne .pre_acquire_lock
-    cmp qword [rax], 1
-    jne .pre_locked
+    call paging_global_lock_is_owned
+    test eax, eax
+    jz .pre_locked
     jmp .pre_lock_ready
 .pre_acquire_lock:
-    xor ecx, ecx
-    mov edx, 1
-    lock cmpxchg qword [rax], rdx
-    jne .pre_locked
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .pre_locked
     mov dword [rsp + PF_ACQUIRED], 1
 .pre_lock_ready:
     pushfq
@@ -1209,7 +1216,7 @@ direct_map_install_preflight_impl:
     cmp dword [rsp + PF_ACQUIRED], 1
     jne .pre_return_unlocked
     mov rax, [rsp + PF_LOCK]
-    mov qword [rax], 0
+    call paging_global_lock_release
 .pre_return_unlocked:
     add rsp, 200
     pop r15

@@ -437,7 +437,9 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("GLOBAL paging_root_set_unregister_inactive", ASM)
         body = ASM.split("paging_root_set_unregister_inactive:", 1)[1]
         self.assertIn("test rax, 0x200", body)
-        self.assertIn("lock cmpxchg qword [rel paging_global_mutation_lock]", body)
+        self.assertIn("call paging_global_lock_try_acquire", body)
+        self.assertIn("call paging_global_lock_release", body)
+        self.assertIn("call paging_smp_mutations_allowed", body)
         self.assertIn(".unregister_active:", body)
 
     def test_inventory_integrity_checks_storage_aliases_and_live_mode_bits(self):
@@ -457,7 +459,9 @@ class SourceContractTests(unittest.TestCase):
     def test_retirement_api_is_atomic_and_keeps_root_in_inventory(self):
         self.assertIn("GLOBAL paging_root_set_retire_inactive", ASM)
         body = ASM.split("paging_root_set_retire_inactive:", 1)[1].split("paging_root_set_unregister_inactive:", 1)[0]
-        self.assertIn("lock cmpxchg qword [rel paging_global_mutation_lock]", body)
+        self.assertIn("call paging_global_lock_try_acquire", body)
+        self.assertIn("call paging_global_lock_release", body)
+        self.assertIn("call paging_smp_mutations_allowed", body)
         self.assertIn("call paging_root_set_validate_locked", body)
         self.assertIn("call paging_space_validate_pair", body)
         self.assertIn("call paging_space_validate_ledger", body)

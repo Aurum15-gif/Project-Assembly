@@ -42,6 +42,8 @@ EXTERN paging_space_validate_ledger
 EXTERN paging_space_check_active_snapshot
 EXTERN paging_space_checked_table_resolver
 EXTERN paging_space_ranges_disjoint
+EXTERN paging_global_lock_try_acquire
+EXTERN paging_global_lock_release
 
 SECTION .text
 GLOBAL paging_space_unmap_page
@@ -270,10 +272,9 @@ paging_space_unmap_page:
     lea rax, [rel paging_global_mutation_lock]
     cmp rbx, rax
     jne .context_error
-    xor eax, eax
-    mov edx, 1
-    lock cmpxchg qword [rbx], rdx
-    jne .locked
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .locked
     mov [rsp + UNMAP_LOCAL_LOCK], rbx
     ; Initialize callback result counters only after the context range has been
     ; proven disjoint and this operation owns the serialization lock.
@@ -912,7 +913,7 @@ paging_space_unmap_page:
     mov rbx, [rsp + UNMAP_LOCAL_LOCK]
     test rbx, rbx
     jz .return
-    mov qword [rbx], 0
+    call paging_global_lock_release
 .return:
     add rsp, UNMAP_LOCAL_FRAME
     pop r15

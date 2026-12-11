@@ -29,6 +29,8 @@ EXTERN paging_space_validate_ledger
 EXTERN paging_root_set_validate_locked
 EXTERN paging_space_unmap_page
 EXTERN paging_root_set_finalize_retired
+EXTERN paging_global_lock_try_acquire
+EXTERN paging_global_lock_release
 
 SECTION .text
 GLOBAL paging_space_teardown_step
@@ -192,10 +194,9 @@ paging_space_teardown_step:
     test rax, 0x200
     jnz .locked_return
     lea rbp, [rel paging_global_mutation_lock]
-    xor eax, eax
-    mov edx, 1
-    lock cmpxchg qword [rbp], rdx
-    jne .locked_return
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .locked_return
 
     ; Validate the retired pair, complete ledger, sealed root set and backing
     ; array extents while the shared lock protects the snapshot.
@@ -278,7 +279,7 @@ paging_space_teardown_step:
 .ledger_empty:
     ; The root finalizer checks all 512 root entries. This detects untracked
     ; leaves (notably the current 2-MiB RAM direct map) and refuses false success.
-    mov qword [rbp], 0
+    call paging_global_lock_release
     xor ebp, ebp
     mov rdi, rbx
     call paging_root_set_finalize_retired
@@ -292,7 +293,7 @@ paging_space_teardown_step:
     jmp .finalize_error
 
 .snapshot_ready:
-    mov qword [rbp], 0
+    call paging_global_lock_release
     xor ebp, ebp
     ; One successful unmap is one bounded unit. The child performs all mapping,
     ; table ownership, writable-alias, and generation rechecks itself.
@@ -330,10 +331,9 @@ paging_space_teardown_step:
     ; append new mappings while the root is RETIRING, and the BSP-only contract
     ; excludes concurrent AP mutation. The shared lock still protects the read.
     lea rbp, [rel paging_global_mutation_lock]
-    xor eax, eax
-    mov edx, 1
-    lock cmpxchg qword [rbp], rdx
-    jne .locked_after_progress
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .locked_after_progress
     mov rdi, r13
     mov rsi, r14
     call paging_space_validate_pair
@@ -428,7 +428,7 @@ paging_space_teardown_step:
     test rbp, rbp
     jz .return
 .unlock_return:
-    mov qword [rbp], 0
+    call paging_global_lock_release
     xor ebp, ebp
     jmp .return
 

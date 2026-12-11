@@ -27,6 +27,11 @@ EXTERN paging_space_validate_ledger
 EXTERN paging_space_ranges_disjoint
 EXTERN paging_resolve_uefi_identity
 EXTERN paging_global_mutation_lock
+EXTERN paging_global_lock_try_acquire
+EXTERN paging_global_lock_is_owned
+EXTERN paging_global_lock_release
+EXTERN paging_smp_root_quiescent
+EXTERN paging_smp_mutations_allowed
 
 GLOBAL paging_root_set_init_active
 GLOBAL paging_root_set_register_inactive
@@ -374,6 +379,9 @@ paging_root_set_validate_locked:
     push r15
     sub rsp, 24
     mov rbx, rdi
+    call paging_global_lock_is_owned
+    test eax, eax
+    jz .validate_no
     test rbx, rbx
     jz .validate_no
     test rbx, 7
@@ -698,12 +706,14 @@ paging_root_set_register_inactive:
     pop rax
     test rax, 0x200
     jnz .register_locked
-    xor eax, eax
-    mov edx, 1
-    lock cmpxchg qword [rel paging_global_mutation_lock], rdx
-    jne .register_locked
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .register_locked
     mov rdi, rbx
     call paging_root_set_validate_locked
+    test eax, eax
+    jz .register_state
+    call paging_smp_mutations_allowed
     test eax, eax
     jz .register_state
     cmp dword [rbp + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
@@ -947,7 +957,7 @@ paging_root_set_register_inactive:
     rep movsq
     inc dword [rbx + PAGING_ROOT_SET_INFO.count]
     inc qword [rbx + PAGING_ROOT_SET_INFO.generation]
-    mov qword [rel paging_global_mutation_lock], 0
+    call paging_global_lock_release
     xor eax, eax
     jmp .register_return
 .register_duplicate:
@@ -965,7 +975,7 @@ paging_root_set_register_inactive:
 .register_invalid_locked:
     mov eax, PAGING_ROOT_SET_STATUS_INVALID
 .register_release:
-    mov qword [rel paging_global_mutation_lock], 0
+    call paging_global_lock_release
     jmp .register_return
 .register_locked:
     mov eax, PAGING_ROOT_SET_STATUS_LOCKED
@@ -1027,13 +1037,15 @@ paging_root_set_retire_inactive:
     pop rax
     test rax, 0x200
     jnz .retire_locked
-    xor eax, eax
-    mov edx, 1
-    lock cmpxchg qword [rel paging_global_mutation_lock], rdx
-    jne .retire_locked
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .retire_locked
 
     mov rdi, rbx
     call paging_root_set_validate_locked
+    test eax, eax
+    jz .retire_state
+    call paging_smp_mutations_allowed
     test eax, eax
     jz .retire_state
     ; Caller-owned space metadata must not overlap the root-set header,
@@ -1206,7 +1218,7 @@ paging_root_set_retire_inactive:
     inc qword [r12 + PAGING_SPACE_INFO.generation]
     inc qword [rbx + PAGING_ROOT_SET_INFO.generation]
     mov dword [r12 + PAGING_SPACE_INFO.last_error], PAGING_SPACE_ERROR_NONE
-    mov qword [rel paging_global_mutation_lock], 0
+    call paging_global_lock_release
     xor eax, eax
     jmp .retire_return
 .retire_space:
@@ -1215,7 +1227,7 @@ paging_root_set_retire_inactive:
 .retire_state:
     mov eax, PAGING_ROOT_SET_STATUS_RETIRE
 .retire_release:
-    mov qword [rel paging_global_mutation_lock], 0
+    call paging_global_lock_release
     jmp .retire_return
 .retire_locked:
     mov eax, PAGING_ROOT_SET_STATUS_LOCKED
@@ -1258,12 +1270,14 @@ paging_root_set_unregister_inactive:
     pop rax
     test rax, 0x200
     jnz .unregister_locked
-    xor eax, eax
-    mov edx, 1
-    lock cmpxchg qword [rel paging_global_mutation_lock], rdx
-    jne .unregister_locked
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .unregister_locked
     mov rdi, rbx
     call paging_root_set_validate_locked
+    test eax, eax
+    jz .unregister_state
+    call paging_smp_mutations_allowed
     test eax, eax
     jz .unregister_state
     mov r12, [rbx + PAGING_ROOT_SET_INFO.roots_pointer]
@@ -1328,7 +1342,7 @@ paging_root_set_unregister_inactive:
     xor eax, eax
     mov ecx, PAGING_ROOT_DESCRIPTOR_size / 8
     rep stosq
-    mov qword [rel paging_global_mutation_lock], 0
+    call paging_global_lock_release
     xor eax, eax
     jmp .unregister_return
 .unregister_not_found:
@@ -1343,7 +1357,7 @@ paging_root_set_unregister_inactive:
 .unregister_state:
     mov eax, PAGING_ROOT_SET_STATUS_STATE
 .unregister_release:
-    mov qword [rel paging_global_mutation_lock], 0
+    call paging_global_lock_release
     jmp .unregister_return
 .unregister_locked:
     mov eax, PAGING_ROOT_SET_STATUS_LOCKED
@@ -1487,10 +1501,9 @@ paging_root_set_finalize_retired:
     jnz .finalize_locked
     lea rax, [rel paging_global_mutation_lock]
     mov [rsp], rax
-    xor eax, eax
-    mov edx, 1
-    lock cmpxchg qword [rax], rdx
-    jne .finalize_locked
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .finalize_locked
 
     mov rdi, rbp
     call paging_root_set_validate_locked
@@ -1665,6 +1678,13 @@ paging_root_set_finalize_retired:
     cmp dword [r12 + PAGING_SPACE_INFO.table_page_release_failures], 0
     jne .finalize_leaked
 
+    ; Every online CPU must have relinquished this root, and no shootdown
+    ; barrier may be pending, before physical root storage can be reclaimed.
+    mov rsi, [rsp + 32]
+    call paging_smp_root_quiescent
+    test eax, eax
+    jz .finalize_active
+
     ; Release the empty root while the descriptor is still present and the
     ; global lock prevents alias scans. Failure leaves the descriptor retryable.
     mov rdi, [rsp + 32]
@@ -1719,8 +1739,7 @@ paging_root_set_finalize_retired:
     jmp .finalize_success
 
 .finalize_success:
-    mov rax, [rsp]
-    mov qword [rax], 0
+    call paging_global_lock_release
     xor eax, eax
     jmp .finalize_return
 .finalize_state:
@@ -1753,8 +1772,7 @@ paging_root_set_finalize_retired:
 .finalize_active:
     mov eax, PAGING_ROOT_SET_STATUS_ACTIVE
 .finalize_unlock:
-    mov rcx, [rsp]
-    mov qword [rcx], 0
+    call paging_global_lock_release
     jmp .finalize_return
 .finalize_locked:
     mov eax, PAGING_ROOT_SET_STATUS_LOCKED

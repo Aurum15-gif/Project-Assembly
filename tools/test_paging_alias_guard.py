@@ -14,6 +14,7 @@ MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
 COMMIT = (ROOT / "kernel/mm/paging_commit.asm").read_text(encoding="utf-8")
 FULL_COMMIT = (ROOT / "kernel/mm/paging_commit_full.asm").read_text(encoding="utf-8")
 UNMAP = (ROOT / "kernel/mm/paging_unmap.asm").read_text(encoding="utf-8")
+SMP = (ROOT / "kernel/mm/paging_smp.asm").read_text(encoding="utf-8")
 
 PAGE = 0x1000
 U64_MAX = (1 << 64) - 1
@@ -450,7 +451,11 @@ class AliasGuardSourceContractTests(unittest.TestCase):
         self.assertIn("cmp rdi, 2", SOURCE)
         self.assertIn("cmp rdi, 1", SOURCE)
         self.assertIn("GLOBAL paging_global_mutation_lock", SOURCE)
-        self.assertIn("lock cmpxchg qword [rel paging_global_mutation_lock]", SOURCE)
+        self.assertIn("EXTERN paging_global_lock_try_acquire", SOURCE)
+        self.assertIn("EXTERN paging_global_lock_release", SOURCE)
+        self.assertIn("call paging_global_lock_try_acquire", SOURCE)
+        self.assertIn("call paging_global_lock_release", SOURCE)
+        self.assertIn("lock cmpxchg qword [rel paging_global_mutation_lock]", SMP)
         self.assertIn("paging_alias_guard_active", SOURCE)
         self.assertIn("paging_alias_guard_end", SOURCE)
 

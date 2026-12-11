@@ -44,6 +44,8 @@ EXTERN paging_plan_map_4k
 EXTERN paging_global_mutation_lock
 EXTERN paging_mapping_policy_validate
 EXTERN paging_walk_virtual
+EXTERN paging_global_lock_try_acquire
+EXTERN paging_global_lock_release
 
 SECTION .text
 GLOBAL paging_commit_map_4k
@@ -202,10 +204,9 @@ paging_commit_map_4k:
     jnz .commit_if_enabled
 
     ; Non-blocking atomic lock acquisition. A busy lock returns immediately.
-    xor eax, eax
-    mov edx, 1
-    lock cmpxchg qword [r13], rdx
-    jne .commit_locked
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .commit_locked
     mov dword [rsp + COMMIT_LOCAL_LOCK_HELD], 1
 
     ; Re-run the read-only preflight under the lock and compare the complete
@@ -328,7 +329,7 @@ paging_commit_map_4k:
     mfence
     or dword [rbp + PAGING_EDIT_PLAN.plan_flags], PAGING_PLAN_FLAG_COMMITTED
 
-    mov qword [r13], 0
+    call paging_global_lock_release
     mov dword [rsp + COMMIT_LOCAL_LOCK_HELD], 0
     mov rax, [r12 + PAGING_EDIT_CONTEXT.paging_info]
     test rax, rax
@@ -366,7 +367,7 @@ paging_commit_map_4k:
     cmp dword [rsp + COMMIT_LOCAL_LOCK_HELD], 0
     je .commit_record_error
     mov rax, [rsp + COMMIT_LOCAL_LOCK_PTR]
-    mov qword [rax], 0
+    call paging_global_lock_release
     mov dword [rsp + COMMIT_LOCAL_LOCK_HELD], 0
 .commit_record_error:
     cmp dword [rsp + COMMIT_LOCAL_EDIT_VALID], 1

@@ -32,6 +32,9 @@ DEFAULT REL
 %include "include/memory_info.inc"
 %include "include/page_allocator.inc"
 
+EXTERN paging_global_lock_is_owned
+EXTERN paging_smp_reclamation_allowed
+
 GLOBAL page_allocator_init
 GLOBAL page_allocator_claim
 
@@ -269,7 +272,7 @@ page_allocator_claim:
     push r13
     push r14
     push r15
-    sub rsp, 80
+    sub rsp, 88                    ; aligned before owner/SMP helper calls
     cld
 
     mov rbx, rdi                    ; allocator info
@@ -286,6 +289,18 @@ page_allocator_claim:
     jc .claim_fail_no_info
     cmp dword [rbx + PAGE_ALLOCATOR_INFO.flags], PAGE_ALLOCATOR_FLAG_VALID
     jne .claim_fail_input
+    ; All allocator mutations require IF=0, ownership of the global paging
+    ; mutation lock, and no unresolved SMP TLB shootdown barrier.
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .claim_fail_lock
+    call paging_global_lock_is_owned
+    test eax, eax
+    jz .claim_fail_lock
+    call paging_smp_reclamation_allowed
+    test eax, eax
+    jz .claim_fail_smp
     cmp qword [rbx + PAGE_ALLOCATOR_INFO.generation], 0
     je .claim_fail_ledger
     cmp qword [rbx + PAGE_ALLOCATOR_INFO.generation], -1
@@ -636,6 +651,12 @@ page_allocator_claim:
     jmp .claim_fail_set
 .claim_fail_input:
     mov r8d, PAGE_ALLOCATOR_ERROR_INPUT
+    jmp .claim_fail_set
+.claim_fail_lock:
+    mov r8d, PAGE_ALLOCATOR_ERROR_LOCK_REQUIRED
+    jmp .claim_fail_set
+.claim_fail_smp:
+    mov r8d, PAGE_ALLOCATOR_ERROR_SMP_BARRIER
 .claim_fail_set:
     mov [rbx + PAGE_ALLOCATOR_INFO.last_error], r8d
     xor eax, eax
@@ -643,7 +664,7 @@ page_allocator_claim:
 .claim_fail_no_info:
     xor eax, eax
 .claim_return:
-    add rsp, 80
+    add rsp, 88
     pop r15
     pop r14
     pop r13
@@ -695,7 +716,7 @@ page_allocator_release:
     push r13
     push r14
     push r15
-    sub rsp, 176
+    sub rsp, 184                   ; aligned before owner/SMP helper calls
     cld
 
     mov rbx, rdi                    ; allocator info
@@ -712,6 +733,18 @@ page_allocator_release:
     jc .release_fail_no_info
     cmp dword [rbx + PAGE_ALLOCATOR_INFO.flags], PAGE_ALLOCATOR_FLAG_VALID
     jne .release_fail_input
+    ; Returning pages to the free pool is forbidden until every online CPU has
+    ; acknowledged all outstanding TLB invalidations.
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .release_fail_lock
+    call paging_global_lock_is_owned
+    test eax, eax
+    jz .release_fail_lock
+    call paging_smp_reclamation_allowed
+    test eax, eax
+    jz .release_fail_smp
     cmp qword [rbx + PAGE_ALLOCATOR_INFO.generation], 0
     je .release_fail_ledger
     cmp qword [rbx + PAGE_ALLOCATOR_INFO.generation], -1
@@ -1266,6 +1299,12 @@ page_allocator_release:
     jmp .release_fail_set
 .release_fail_input:
     mov r8d, PAGE_ALLOCATOR_ERROR_INPUT
+    jmp .release_fail_set
+.release_fail_lock:
+    mov r8d, PAGE_ALLOCATOR_ERROR_LOCK_REQUIRED
+    jmp .release_fail_set
+.release_fail_smp:
+    mov r8d, PAGE_ALLOCATOR_ERROR_SMP_BARRIER
 .release_fail_set:
     mov [rbx + PAGE_ALLOCATOR_INFO.last_error], r8d
     xor eax, eax
@@ -1273,7 +1312,7 @@ page_allocator_release:
 .release_fail_no_info:
     xor eax, eax
 .release_return:
-    add rsp, 176
+    add rsp, 184
     pop r15
     pop r14
     pop r13

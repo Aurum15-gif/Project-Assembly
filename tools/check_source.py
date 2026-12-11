@@ -710,7 +710,7 @@ for token in (
     "PAGING_ERROR_COMMIT_STALE", "PAGING_ERROR_COMMIT_OWNER",
     "PAGING_ERROR_COMMIT_ALIAS", "PAGING_ERROR_COMMIT_UNSUPPORTED",
     "PAGING_PLAN_FLAG_MISSING", "call paging_plan_map_4k",
-    "repe cmpsq", "mov rax, cr3", "mov rax, cr0", "mov rax, cr4", "rdmsr", "pushfq", "lock cmpxchg",
+    "repe cmpsq", "mov rax, cr3", "mov rax, cr0", "mov rax, cr4", "rdmsr", "pushfq", "call paging_global_lock_try_acquire",
     "call paging_walk_virtual", "PAGING_RESULT_WRITABLE",
     "PAGING_RESULT_USER", "cmp qword [rdx], 0", "mov [rdx], rax", "mfence",
 ):
@@ -722,8 +722,8 @@ for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b"):
         raise AssertionError(f"Inactive-root page commit unexpectedly changes machine/TLB state: {forbidden}")
 if len(re.findall(r"\bmov\s+\[rdx\],\s*rax\b", commit_code, re.IGNORECASE)) != 1:
     raise AssertionError("Inactive-root commit must have exactly one page-table qword store")
-if PAGING_COMMIT.index("lock cmpxchg") > PAGING_COMMIT.index("call paging_plan_map_4k"):
-    raise AssertionError("Mapping plan must be revalidated while the page-table lock is held")
+if PAGING_COMMIT.index("call paging_global_lock_try_acquire") > PAGING_COMMIT.index("call paging_plan_map_4k"):
+    raise AssertionError("Mapping plan must be revalidated while the owner-aware page-table lock is held")
 if PAGING_COMMIT.index("cmp qword [rdx], 0") > PAGING_COMMIT.index("mov [rdx], rax"):
     raise AssertionError("The selected PTE must be rechecked empty before the commit store")
 if "kernel/mm/paging_commit.asm" not in BUILD or "kernel-paging-commit.o" not in BUILD:
@@ -1086,7 +1086,7 @@ for token in (
     "paging_full_check_active_snapshot", "call paging_plan_map_4k",
     "call paging_walk_virtual", "rep stosq",
     "FULL_LOCAL_TABLE_COUNT", "FULL_LOCAL_PHYS_ARRAY", "FULL_LOCAL_ALIAS_ARRAY",
-    "FULL_LOCAL_ROLLBACK_FAIL", "call rax", "lock cmpxchg", "mfence",
+    "FULL_LOCAL_ROLLBACK_FAIL", "call rax", "call paging_global_lock_try_acquire", "mfence",
     "FULL_LOCAL_START_INDEX", "FULL_LOCAL_LEAF_LEVEL",
     "PAGING_MAP_FLAG_LARGE_2M", ".full_leaf_slot_parent_alias",
     ".full_publish_leaf_parent_alias", "mov [r8 + rdx * 8], rax",
@@ -1132,7 +1132,7 @@ for token in (
     "paging_space_ranges_disjoint", "call paging_walk_virtual",
     "PAGING_ERROR_NOT_PRESENT", "PAGING_RESULT_GLOBAL",
     "PAGING_RESULT_WRITABLE", "PAGING_RESULT_USER", "PAGING_RESULT_NO_EXECUTE",
-    "lock cmpxchg", "rep movsq", "PAGING_SPACE_INFO.physical_address_bits",
+    "call paging_global_lock_try_acquire", "rep movsq", "PAGING_SPACE_INFO.physical_address_bits",
     "PAGING_SPACE_MAP_REQUEST_size",
 ):
     if token == "PAGING_RESULT_GLOBAL":
@@ -1777,6 +1777,7 @@ print("PCIe ECAM authorization: CPU/UC and UEFI ownership gates precede alias-gu
 # world; the primitive itself must remain detached from startup/hardware access.
 PAGING_ALIAS_GUARD = (ROOT / "kernel/mm/paging_alias_guard.asm").read_text()
 PAGING_ALIAS_GUARD_ABI = (ROOT / "include/paging_alias_guard.inc").read_text()
+PAGING_SMP = (ROOT / "kernel/mm/paging_smp.asm").read_text()
 if "kernel/mm/paging_alias_guard.asm" not in BUILD or "kernel-paging-alias-guard.o" not in BUILD:
     raise AssertionError("Global page-table alias guard is not assembled and linked")
 if BUILD.count('"$BUILD/obj/kernel-paging-alias-guard.o"') != 3:
@@ -1784,7 +1785,7 @@ if BUILD.count('"$BUILD/obj/kernel-paging-alias-guard.o"') != 3:
 for token in (
     "GLOBAL paging_alias_guard_callback",
     "GLOBAL paging_global_mutation_lock",
-    "lock cmpxchg qword [rel paging_global_mutation_lock]",
+    "call paging_global_lock_try_acquire",
     "PAGING_ROOT_SET_FLAGS_REQUIRED",
     "PAGING_ROOT_FLAG_FIRMWARE_COVERED",
     "call paging_alias_scan_table",
@@ -1792,7 +1793,7 @@ for token in (
     "PAGING_INFO.level_count",
     "PAGING_INFO.physical_address_bits",
 ):
-    if token not in PAGING_ALIAS_GUARD and token not in PAGING_ALIAS_GUARD_ABI:
+    if token not in PAGING_ALIAS_GUARD and token not in PAGING_ALIAS_GUARD_ABI and token not in PAGING_SMP:
         raise AssertionError(f"Page-table alias guard is missing {token}")
 for writer_name, writer_text in (
     ("4-KiB commit", (ROOT / "kernel/mm/paging_commit.asm").read_text()),
@@ -1864,3 +1865,30 @@ if "call paging_space_teardown_step" in KERNEL:
 if "tools/test_paging_teardown.py" not in MAKEFILE:
     raise AssertionError("Address-space teardown reference tests are not integrated into host validation")
 print("Address-space teardown: bounded ledger-backed 4-KiB unmaps delegate to existing checked unmap/finalizer paths; residual direct-map/huge leaves remain registered and unreclaimed.")
+
+# SMP coordination owns the global lock and TLB acknowledgement barrier.
+PAGING_SMP_ABI = (ROOT / "include/paging_smp.inc").read_text()
+if "kernel/mm/paging_smp.asm" not in BUILD or "kernel-paging-smp.o" not in BUILD:
+    raise AssertionError("SMP paging coordinator is not assembled and linked")
+if BUILD.count('"$BUILD/obj/kernel-paging-smp.o"') != 3:
+    raise AssertionError("SMP paging coordinator must be linked into both kernel outputs")
+for token in (
+    "GLOBAL paging_global_lock_try_acquire",
+    "GLOBAL paging_global_lock_is_owned",
+    "GLOBAL paging_global_lock_release",
+    "paging_global_mutation_lock_owner",
+    "call paging_global_lock_is_owned",
+    "paging_smp_tlb_shootdown_poll",
+    "PAGING_SMP_FLAG_SHOOTDOWN_PENDING",
+    "PAGING_SMP_CPU.acknowledge_generation",
+    "invpcid rcx, [rsp]",
+):
+    if token not in PAGING_SMP:
+        raise AssertionError(f"SMP paging coordinator is missing {token}")
+if "call paging_smp_init" not in KERNEL:
+    raise AssertionError("Startup must initialize the BSP-only SMP paging coordinator")
+if "call paging_smp_handle_tlb_ipi" in KERNEL:
+    raise AssertionError("The TLB IPI handler must remain disconnected until APIC/IDT setup")
+if "call paging_smp_tlb_shootdown" in KERNEL:
+    raise AssertionError("TLB shootdown must remain opt-in until AP bring-up is implemented")
+print("SMP paging: owner-aware mutation lock, MADT CPU inventory, and generation/ACK barriers are present; AP startup, IPI delivery, and CR3 switching remain opt-in.")

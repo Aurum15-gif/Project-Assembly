@@ -2,14 +2,15 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — bounded retired address-space teardown (Milestone 72)
+## Current milestone — SMP paging coordination and TLB shootdown contract (Milestone 73)
 
-- Added `paging_space_teardown_step`, a bounded, resumable controller for an already-retired, inactive, never-activated PCID-0 address space. Each call removes at most 1–256 ledger-backed 4-KiB mappings through the existing `paging_space_unmap_page` transaction.
-- When the mapping ledger is empty, the controller delegates root ownership verification and release to `paging_root_set_finalize_retired`. The root remains registered until the finalizer's allocator callback succeeds; unmap release leaks block finalization.
-- The controller snapshots one current ledger row under the global page-table mutation lock, releases the lock for the existing unmap transaction, then validates and snapshots the next row. No persistent cursor can become stale when the mapping ledger is compacted or split.
-- The operation is opt-in, BSP-only, and requires IF=0. It does not activate/deactivate CR3, release mapped data pages, or free caller-owned address-space metadata.
-- **Current limit:** only ledger-backed 4-KiB leaves are drained. Unsupported huge leaves and untracked direct-map mappings remain in the root; the existing finalizer reports RESIDUAL and keeps the root registered and allocated. This is not yet a general recursive address-space destroyer.
-- Added `docs/PAGING_TEARDOWN.md` and 40 Python reference/source-contract tests. Host validation is source/reference only; NASM assembly/link and QEMU/OVMF boot remain blocked by missing NASM, QEMU, and OVMF. No ECAM/device access or physical-storage modification occurs.
+- Added an owner-aware, non-blocking global page-table mutation lock. Its sidecar binds the held lock to the current full APIC ID; a set lock word alone no longer proves ownership.
+- Added MADT-derived CPU inventory with the BSP ONLINE and all APs PRESENT/OFFLINE. Added online/offline/root-membership APIs and a write-once IPI sender contract that may only be installed by the sole online BSP.
+- Added generation/acknowledgement TLB shootdown mailboxes with PAGE, ROOT, and GLOBAL scopes, bounded wait/poll/retry behavior, late-ack collection, and fail-closed pending/poison states.
+- PAGE invalidation uses INVLPG; ROOT reload clears CR3 bit 63 to force a flush; GLOBAL uses PGE toggle plus CR3 reload when PCIDE is off, or requires INVPCID type 2 when PCIDE is on.
+- Pending/poisoned barriers block page allocator claims/releases, mapping publication, and root inventory mutations. IPI handlers do not acquire the global mutation lock.
+- **Current limit:** AP startup, LAPIC/x2APIC setup, IDT vector installation, and the IPI sender are not implemented or installed. Startup keeps APs offline. There is no CR3 activation/context-switch path, and existing PTE writer/unmap paths do not invoke the shootdown API because active-root mutations are not enabled. This is coordination infrastructure, not a running SMP kernel.
+- Added `docs/PAGING_SMP.md` and 67 Python reference/source-contract tests. Host validation is source/reference only; NASM assembly/link and QEMU/OVMF boot remain blocked by missing NASM, QEMU, and OVMF.
 
 ## Previous milestone — retired-root finalization gate (Milestone 71)
 

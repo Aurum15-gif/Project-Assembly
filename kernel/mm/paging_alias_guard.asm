@@ -30,6 +30,9 @@ DEFAULT REL
 %include "include/cache_policy.inc"
 
 EXTERN paging_space_check_active_snapshot
+EXTERN paging_global_lock_try_acquire
+EXTERN paging_global_lock_is_owned
+EXTERN paging_global_lock_release
 
 GLOBAL paging_alias_guard_callback
 GLOBAL paging_global_mutation_lock
@@ -194,10 +197,9 @@ paging_alias_guard_callback:
     pop rax
     test rax, 0x200
     jnz .begin_fail
-    xor eax, eax
-    mov edx, 1
-    lock cmpxchg qword [rel paging_global_mutation_lock], rdx
-    jne .begin_locked
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .begin_locked
     cmp qword [rel paging_alias_guard_active], 0
     jne .root_set_fail
 
@@ -605,7 +607,7 @@ paging_alias_guard_callback:
     cmp dword [rax + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAG_READY
     jne .root_set_fail
     mov dword [rax + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAGS_REQUIRED
-    mov qword [rel paging_global_mutation_lock], 0
+    call paging_global_lock_release
     mov rax, [rsp + AG_LOCAL_CONTEXT]
     mov dword [rax + PAGING_ALIAS_GUARD_CONTEXT.last_error], PAGING_ALIAS_ERROR_NONE
     mov dword [rax + PAGING_ALIAS_GUARD_CONTEXT.last_root_index], -1
@@ -658,7 +660,7 @@ paging_alias_guard_callback:
     mov rax, [rsp + AG_LOCAL_CONTEXT]
     mov edx, [rsp + AG_LOCAL_STATUS]
     mov [rax + PAGING_ALIAS_GUARD_CONTEXT.last_error], edx
-    mov qword [rel paging_global_mutation_lock], 0
+    call paging_global_lock_release
 .begin_fail:
     mov eax, [rsp + AG_LOCAL_STATUS]
     mov rdx, [rsp + AG_LOCAL_CONTEXT]
@@ -682,6 +684,7 @@ paging_alias_guard_callback:
 ; BEGIN transaction covers this exact physical half-open interval.
 ; RDI=physical base, RSI=byte length.
 paging_alias_guard_held_for_range:
+    push rbx
     test rdi, rdi
     jz .held_no
     test rsi, rsi
@@ -693,22 +696,26 @@ paging_alias_guard_held_for_range:
     mov rax, rdi
     add rax, rsi
     jc .held_no
+    mov rbx, rax
     pushfq
     pop rcx
     test rcx, 0x200
     jnz .held_no
-    cmp qword [rel paging_global_mutation_lock], 1
-    jne .held_no
+    call paging_global_lock_is_owned
+    test eax, eax
+    jz .held_no
     cmp qword [rel paging_alias_guard_active], 1
     jne .held_no
     cmp rdi, [rel paging_alias_guard_base]
     jne .held_no
-    cmp rax, [rel paging_alias_guard_end]
+    cmp rbx, [rel paging_alias_guard_end]
     jne .held_no
     mov eax, 1
-    ret
+    jmp .held_return
 .held_no:
     xor eax, eax
+.held_return:
+    pop rbx
     ret
 
 ; END is intentionally conservative: a mismatched release request leaves the
@@ -733,8 +740,9 @@ paging_alias_guard_end:
     pop rax
     test rax, 0x200
     jnz .end_fail
-    cmp qword [rel paging_global_mutation_lock], 1
-    jne .end_fail
+    call paging_global_lock_is_owned
+    test eax, eax
+    jz .end_fail
     cmp qword [rel paging_alias_guard_active], 1
     jne .end_fail
     cmp r12, [rel paging_alias_guard_base]
@@ -785,7 +793,7 @@ paging_alias_guard_end:
     mov qword [rel paging_alias_guard_roots_pointer], 0
     mov dword [rel paging_alias_guard_root_count], 0
     mov dword [rel paging_alias_guard_root_capacity], 0
-    mov qword [rel paging_global_mutation_lock], 0
+    call paging_global_lock_release
     mov eax, 1
     jmp .end_return
 .end_fail:

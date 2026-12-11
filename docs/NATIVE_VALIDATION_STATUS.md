@@ -1,3 +1,31 @@
+## Milestone 73 — SMP paging coordination (source-only validation)
+
+- `make check-audit`: PASS; 35 NASM source/object pairs, 103 exported symbols,
+  all EXTERN references resolved, and 83 ABI call-entry stack checks.
+- `make check-boot`: PASS.
+- `make check-build-transaction`: PASS (8 tests).
+- `make check-firmware`: PASS.
+- `make check-memory`: PASS, including 67 SMP coordination tests and the
+  allocator, mapping policy, root-inventory, teardown, unmap, and activation
+  reference/source-contract suites.
+- Aggregate `make check`: not claimed as PASS; the combined command exceeded
+  its execution window. Each bounded group passed independently.
+- Native assembly/link is BLOCKED because NASM is unavailable. QEMU,
+  `OVMF_CODE`, and `OVMF_VARS` are also unavailable; `make native-build` stops
+  at prerequisite preflight before assembling or modifying build output.
+- Python SMP tests verify reference behavior and source contracts only. They
+  do not execute NASM, deliver APIC IPIs, start APs, or validate real TLB
+  shootdowns. Startup publishes only the BSP as ONLINE. AP startup, LAPIC/
+  x2APIC initialization, IDT vector installation, CR3 switching, and calls
+  from active-root mapping writers remain unimplemented.
+
+No USB or target SSD was accessed or modified. No ECAM mapping, PCI
+configuration access, CR3 activation, or physical-hardware validation is
+claimed. Project Assembly remains an early OS bootstrap, not an installable
+desktop operating system.
+
+---
+
 ## Milestone 68 source validation status
 
 Milestone 68 adds the registry/cache-policy gate before page-table mapping

@@ -201,7 +201,8 @@ class RetiredRootFinalizationTests(unittest.TestCase):
     def test_finalizer_requires_locked_global_mutation_guard(self):
         source = ROOT_SET_ASM.split("paging_root_set_finalize_retired:", 1)[1]
         self.assertIn("test rax, 0x200", source)
-        self.assertIn("lock cmpxchg qword [rax], rdx", source)
+        self.assertIn("call paging_global_lock_try_acquire", source)
+        self.assertIn("call paging_global_lock_release", source)
         self.assertIn("paging_global_mutation_lock", source)
 
     def test_finalizer_requires_empty_mapping_ledger_and_no_release_failures(self):

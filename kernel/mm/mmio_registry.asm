@@ -29,6 +29,7 @@ GLOBAL mmio_registry_authorize_mapping
 
 EXTERN paging_alias_guard_held_for_range
 EXTERN paging_global_mutation_lock
+EXTERN paging_global_lock_is_owned
 
 SECTION .text
 
@@ -201,8 +202,9 @@ mmio_registry_claim:
     pop rax
     test rax, 0x200
     jnz .claim_lock_required
-    cmp qword [rel paging_global_mutation_lock], 1
-    jne .claim_lock_required
+    call paging_global_lock_is_owned
+    test eax, eax
+    jz .claim_lock_required
 
 .claim_lock_retry:
     xor eax, eax
@@ -408,8 +410,9 @@ mmio_registry_release:
     pop rax
     test rax, 0x200
     jnz .release_lock_required
-    cmp qword [rel paging_global_mutation_lock], 1
-    jne .release_lock_required
+    call paging_global_lock_is_owned
+    test eax, eax
+    jz .release_lock_required
 .release_lock_retry:
     xor eax, eax
     mov edx, 1
@@ -662,8 +665,9 @@ mmio_registry_authorize_mapping:
     pop rax
     test rax, 0x200
     jnz .map_lock_required
-    cmp qword [rel paging_global_mutation_lock], 1
-    jne .map_lock_required
+    call paging_global_lock_is_owned
+    test eax, eax
+    jz .map_lock_required
 
 .map_lock_retry:
     xor eax, eax

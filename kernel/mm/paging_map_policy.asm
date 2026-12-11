@@ -25,6 +25,8 @@ DEFAULT REL
 
 EXTERN mmio_registry_authorize_mapping
 EXTERN paging_global_mutation_lock
+EXTERN paging_global_lock_is_owned
+EXTERN paging_smp_mutations_allowed
 EXTERN paging_root_set_info_record
 EXTERN paging_root_set_validate_locked
 EXTERN boot_map_target_validate
@@ -128,6 +130,14 @@ paging_mapping_policy_validate:
     lea rax, [rel paging_global_mutation_lock]
     cmp [rbx + PAGING_COMMIT_CONTEXT.serialization_lock], rax
     jne .context_pop
+    ; Lock state alone is insufficient on SMP: only the APIC-ID owner may
+    ; publish page-table entries or authorize allocator/cache-policy changes.
+    call paging_global_lock_is_owned
+    test eax, eax
+    jz .context_pop
+    call paging_smp_mutations_allowed
+    test eax, eax
+    jz .policy_pop
 
     ; The immutable commit context and mapping plan must be disjoint records.
     mov rax, rbx
