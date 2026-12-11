@@ -73,7 +73,8 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
         self.addCleanup(client.close)
         self.addCleanup(server.close)
         server.settimeout(2.0)
-        server.sendall(b'{"QMP":{"version":{},"capabilities":[]}}\\r\\n')
+        server.sendall(b'{"QMP":{"version":{},"capabilities":[]}}
+')
 
         observed: list[dict[str, object]] = []
 
@@ -94,7 +95,7 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
                     request.extend(part)
                 if response.get("id"):
                     observed.append(json.loads(request.decode("utf-8")))
-                server.sendall(json.dumps(response).encode("utf-8") + b"\\r\\n")
+                server.sendall(json.dumps(response).encode("utf-8") + b"\r\n")
 
         worker = threading.Thread(target=respond, daemon=True)
         worker.start()
@@ -132,7 +133,7 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
         worker = threading.Thread(target=serve, daemon=True)
         worker.start()
         debugger = GdbRemote(client, timeout=2.0)
-        debugger.write_memory(0x1000, b"\\x01")
+        debugger.write_memory(0x1000, b"\x01")
         worker.join(timeout=2.0)
         self.assertFalse(worker.is_alive())
         self.assertEqual([packet.split("#", 1)[0] for packet in received], ["$M1000,1:01", "$m1000,1"])
