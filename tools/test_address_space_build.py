@@ -305,7 +305,7 @@ for token in ("PAGING_RESULT.physical_address", "PAGING_RESULT.page_size", "PAGI
     assert token in range_helper, token
 
 descriptor_start = ASM.index("address_space_build_verify_descriptor_state:")
-descriptor_end = ASM.index("GLOBAL address_space_build_verify_boot_mappings", descriptor_start)
+descriptor_end = ASM.index("GLOBAL address_space_build_verify_transition_preconditions", descriptor_start)
 descriptor = ASM[descriptor_start:descriptor_end]
 for token in (
     "call address_space_build_verify_transition_state",
