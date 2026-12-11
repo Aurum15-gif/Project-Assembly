@@ -26,6 +26,7 @@ SECTION .text
 GLOBAL direct_map_plan_build
 GLOBAL direct_map_plan_address
 GLOBAL direct_map_validate_cache
+EXTERN cache_policy_range_is_wb
 
 %macro DM_BUILD_DISJOINT 4
     mov rax, [rsp + %1]
@@ -63,6 +64,21 @@ GLOBAL direct_map_validate_cache
 ; Create a complete prospective layout from MEMORY_USABLE_INFO. All source
 ; ranges are validated twice only in the sense that they are fully checked
 ; before any output range is written, then copied without further callbacks.
+%define DMC_LOCAL_INFO_START  0
+%define DMC_LOCAL_INFO_END    8
+%define DMC_LOCAL_RANGES_START 16
+%define DMC_LOCAL_RANGES_END  24
+%define DMC_LOCAL_COUNT       32
+%define DMC_LOCAL_INDEX       40
+%define DMC_LOCAL_PAGES       48
+%define DMC_LOCAL_BYTES       56
+%define DMC_LOCAL_HIGHEST     64
+%define DMC_LOCAL_PHYS_END    72
+%define DMC_LOCAL_VA          80
+%define DMC_LOCAL_RANGE_BASE   88
+%define DMC_LOCAL_RANGE_VA     96
+%define DMC_LOCAL_RANGE_PAGES 104
+
 direct_map_plan_build:
     push rbx
     push rbp
@@ -679,21 +695,6 @@ direct_map_plan_address:
 ;
 ; ABI: direct_map_validate_cache(RDI=DIRECT_MAP_INFO *, RSI=CACHE_POLICY_INFO *)
 ; EAX=0 on success. CACHE_WB_VERIFIED is added only after all ranges pass.
-
-%define DMC_LOCAL_INFO_START  0
-%define DMC_LOCAL_INFO_END    8
-%define DMC_LOCAL_RANGES_START 16
-%define DMC_LOCAL_RANGES_END  24
-%define DMC_LOCAL_COUNT       32
-%define DMC_LOCAL_INDEX       40
-%define DMC_LOCAL_PAGES       48
-%define DMC_LOCAL_BYTES       56
-%define DMC_LOCAL_HIGHEST     64
-%define DMC_LOCAL_PHYS_END    72
-%define DMC_LOCAL_VA          80
-%define DMC_LOCAL_RANGE_BASE   88
-%define DMC_LOCAL_RANGE_VA     96
-%define DMC_LOCAL_RANGE_PAGES 104
 
 direct_map_validate_cache:
     push rbx
