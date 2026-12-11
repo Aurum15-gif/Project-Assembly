@@ -28,7 +28,7 @@ def evaluate_outcomes(outcomes: Mapping[str, str]) -> tuple[bool, list[str]]:
     problems: list[str] = []
     normalized: dict[str, str] = {}
 
-    for step in (*REQUIRED_STEPS, "qemu-boot", "qemu-nmi-test"):
+    for step in (*REQUIRED_STEPS, "qemu-boot", "qemu-nmi-test", "qemu-mce-test"):
         outcome = outcomes.get(step)
         if not isinstance(outcome, str) or not outcome.strip():
             problems.append(f"{step}: outcome was not reported")
@@ -46,35 +46,40 @@ def evaluate_outcomes(outcomes: Mapping[str, str]) -> tuple[bool, list[str]]:
 
     build_outcome = normalized.get("native-build")
     qemu_outcome = normalized.get("qemu-boot")
-    nmi_outcome = normalized.get("qemu-nmi-test")
+    fault_test_steps = ("qemu-nmi-test", "qemu-mce-test")
     if build_outcome == "success":
         if qemu_outcome is not None and qemu_outcome != "success":
             problems.append(f"qemu-boot: expected success after a successful native build, got {qemu_outcome}")
-        if qemu_outcome == "success":
-            if nmi_outcome is not None and nmi_outcome != "success":
-                problems.append(f"qemu-nmi-test: expected success after a successful QEMU boot, got {nmi_outcome}")
-        elif nmi_outcome not in (None, "skipped"):
+        for step in fault_test_steps:
+            outcome = normalized.get(step)
+            if qemu_outcome == "success":
+                if outcome is not None and outcome != "success":
+                    problems.append(f"{step}: expected success after a successful QEMU boot, got {outcome}")
+            elif outcome not in (None, "skipped"):
+                problems.append(
+                    f"{step}: expected skipped because the normal QEMU boot did not succeed, "
+                    f"got {outcome}"
+                )
+    else:
+        if qemu_outcome not in (None, "skipped"):
             problems.append(
-                "qemu-nmi-test: expected skipped because the normal QEMU boot did not succeed, "
-                f"got {nmi_outcome}"
+                "qemu-boot: expected skipped because the native build did not succeed, "
+                f"got {qemu_outcome}"
             )
-    elif qemu_outcome not in (None, "skipped"):
-        problems.append(
-            "qemu-boot: expected skipped because the native build did not succeed, "
-            f"got {qemu_outcome}"
-        )
-    elif nmi_outcome not in (None, "skipped"):
-        problems.append(
-            "qemu-nmi-test: expected skipped because the native build did not succeed, "
-            f"got {nmi_outcome}"
-        )
+        for step in fault_test_steps:
+            outcome = normalized.get(step)
+            if outcome not in (None, "skipped"):
+                problems.append(
+                    f"{step}: expected skipped because the native build did not succeed, "
+                    f"got {outcome}"
+                )
 
     return not problems, problems
 
 
 def main() -> int:
     """Read GitHub Actions step outcomes and enforce the final gate."""
-    names = (*REQUIRED_STEPS, "qemu-boot", "qemu-nmi-test")
+    names = (*REQUIRED_STEPS, "qemu-boot", "qemu-nmi-test", "qemu-mce-test")
     outcomes = {
         name: os.environ.get(f"NATIVE_STEP_{name.upper().replace('-', '_')}", "")
         for name in names
