@@ -10,7 +10,8 @@
 %define BSP_GDT_TSS_DESCRIPTOR_BYTES  16
 %define BSP_GDT_CODE_DESCRIPTOR       0x00AF9A000000FFFF
 %define BSP_GDT_DATA_DESCRIPTOR       0x00CF92000000FFFF
-%define BSP_GDT_TSS_ACCESS            0x89
+%define BSP_GDT_TSS_ACCESS_AVAILABLE  0x89 ; value written before LTR
+%define BSP_GDT_TSS_ACCESS_BUSY       0x8B ; hardware sets the busy type on LTR
 
 %define BSP_IDT_ENTRY_COUNT           256
 %define BSP_IDT_GATE_BYTES            16
