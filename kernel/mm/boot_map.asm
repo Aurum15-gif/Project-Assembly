@@ -50,6 +50,14 @@ GLOBAL boot_map_descriptor_find
 GLOBAL boot_map_target_validate
 GLOBAL boot_map_plan_build
 GLOBAL boot_map_plan_failure_stage
+GLOBAL boot_map_descriptor_diag_requested_base
+GLOBAL boot_map_descriptor_diag_requested_length
+GLOBAL boot_map_descriptor_diag_requested_type
+GLOBAL boot_map_descriptor_diag_overlap_count
+GLOBAL boot_map_descriptor_diag_type
+GLOBAL boot_map_descriptor_diag_base
+GLOBAL boot_map_descriptor_diag_length
+GLOBAL boot_map_descriptor_diag_flags
 GLOBAL boot_map_install
 
 ; Generic half-open range overlap check.
@@ -97,6 +105,14 @@ boot_map_descriptor_find:
     mov r12, rsi                    ; requested start
     mov r13, rdx                    ; requested length
     mov r14d, ecx                   ; required descriptor type
+    mov [rel boot_map_descriptor_diag_requested_base], r12
+    mov [rel boot_map_descriptor_diag_requested_length], r13
+    mov [rel boot_map_descriptor_diag_requested_type], r14d
+    mov dword [rel boot_map_descriptor_diag_overlap_count], 0
+    mov dword [rel boot_map_descriptor_diag_type], 0
+    mov qword [rel boot_map_descriptor_diag_base], 0
+    mov qword [rel boot_map_descriptor_diag_length], 0
+    mov dword [rel boot_map_descriptor_diag_flags], 0
     mov r15, rsi
     add r15, rdx                    ; requested exclusive end
     jc .descriptor_none_pop
@@ -127,19 +143,33 @@ boot_map_descriptor_find:
     add rax, r10
     test dword [rax + MEMORY_RANGE.flags], MEMORY_RANGE_FLAG_VALID
     jz .descriptor_next
-    cmp [rax + MEMORY_RANGE.type], r14d
-    jne .descriptor_next
     mov rdx, [rax + MEMORY_RANGE.base]
-    test rdx, 0xFFF
-    jnz .descriptor_next
     mov rsi, [rax + MEMORY_RANGE.length]
     test rsi, rsi
     jz .descriptor_next
-    add rsi, rdx                    ; descriptor exclusive end
+    mov r8, rdx
+    add r8, rsi                     ; descriptor exclusive end
     jc .descriptor_next
+    ; Preserve the last overlapping descriptor even when its type does not
+    ; match. This is diagnostic only; a mapping still requires exact ownership.
+    cmp r12, r8
+    jae .descriptor_next
+    cmp r15, rdx
+    jbe .descriptor_next
+    inc dword [rel boot_map_descriptor_diag_overlap_count]
+    mov ecx, [rax + MEMORY_RANGE.type]
+    mov [rel boot_map_descriptor_diag_type], ecx
+    mov [rel boot_map_descriptor_diag_base], rdx
+    mov [rel boot_map_descriptor_diag_length], rsi
+    mov ecx, [rax + MEMORY_RANGE.flags]
+    mov [rel boot_map_descriptor_diag_flags], ecx
+    cmp [rax + MEMORY_RANGE.type], r14d
+    jne .descriptor_next
+    test rdx, 0xFFF
+    jnz .descriptor_next
     cmp r12, rdx
     jb .descriptor_next
-    cmp r15, rsi
+    cmp r15, r8
     ja .descriptor_next
     mov rax, r11
     imul rax, MEMORY_RANGE_size
@@ -2011,3 +2041,21 @@ SECTION .bss nobits alloc noexec write align=4
 alignb 4
 boot_map_plan_failure_stage:
     resd 1
+alignb 8
+boot_map_descriptor_diag_requested_base:
+    resq 1
+boot_map_descriptor_diag_requested_length:
+    resq 1
+boot_map_descriptor_diag_requested_type:
+    resd 1
+boot_map_descriptor_diag_overlap_count:
+    resd 1
+boot_map_descriptor_diag_type:
+    resd 1
+boot_map_descriptor_diag_flags:
+    resd 1
+alignb 8
+boot_map_descriptor_diag_base:
+    resq 1
+boot_map_descriptor_diag_length:
+    resq 1

@@ -78,6 +78,26 @@ class KernelStartupContractTests(unittest.TestCase):
         ):
             self.assertIn(token, SOURCE)
 
+    def test_boot_map_descriptor_failure_reports_overlapping_uefi_descriptor(self) -> None:
+        for token in (
+            "boot_map_descriptor_diag_requested_type",
+            "boot_map_descriptor_diag_overlap_count",
+            "boot_map_descriptor_diag_type",
+            "boot_map_descriptor_diag_base",
+            "boot_map_descriptor_diag_length",
+            "boot_map_descriptor_diag_flags",
+        ):
+            self.assertIn(token, (ROOT / "kernel" / "mm" / "boot_map.asm").read_text(encoding="utf-8"))
+        for token in (
+            "serial_boot_map_descriptor_requested_type",
+            "serial_boot_map_descriptor_overlap_count",
+            "serial_boot_map_descriptor_candidate_type",
+            "serial_boot_map_descriptor_candidate_base",
+            "serial_boot_map_descriptor_candidate_length",
+            "serial_boot_map_descriptor_candidate_flags",
+        ):
+            self.assertIn(token, SOURCE)
+
     def test_boot_map_plan_reports_descriptor_failure_stage(self) -> None:
         self.assertIn("boot_map_plan_failure_stage", SOURCE)
         self.assertIn("serial_boot_map_plan_stage", SOURCE)

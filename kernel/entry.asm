@@ -55,6 +55,14 @@ extern direct_map_cache_inner_error
 extern cache_policy_capture
 extern boot_map_plan_build
 extern boot_map_plan_failure_stage
+extern boot_map_descriptor_diag_requested_base
+extern boot_map_descriptor_diag_requested_length
+extern boot_map_descriptor_diag_requested_type
+extern boot_map_descriptor_diag_overlap_count
+extern boot_map_descriptor_diag_type
+extern boot_map_descriptor_diag_base
+extern boot_map_descriptor_diag_length
+extern boot_map_descriptor_diag_flags
 extern page_allocator_init
 extern page_access_init
 extern paging_capture_context
@@ -542,6 +550,40 @@ kernel_entry:
     lea rdi, [rel serial_boot_map_plan_stage]
     call arch_serial_write
     mov edi, [rel boot_map_plan_failure_stage]
+    call arch_serial_write_hex64
+    cmp dword [rel boot_map_plan_failure_stage], 8
+    jne .boot_map_plan_unavailable
+    lea rdi, [rel serial_boot_map_framebuffer_base]
+    call arch_serial_write
+    mov rdi, [r12 + BI_FRAMEBUFFER_BASE]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_boot_map_framebuffer_size]
+    call arch_serial_write
+    mov rdi, [r12 + BI_FRAMEBUFFER_SIZE]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_boot_map_descriptor_requested_type]
+    call arch_serial_write
+    mov edi, [rel boot_map_descriptor_diag_requested_type]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_boot_map_descriptor_overlap_count]
+    call arch_serial_write
+    mov edi, [rel boot_map_descriptor_diag_overlap_count]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_boot_map_descriptor_candidate_type]
+    call arch_serial_write
+    mov edi, [rel boot_map_descriptor_diag_type]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_boot_map_descriptor_candidate_base]
+    call arch_serial_write
+    mov rdi, [rel boot_map_descriptor_diag_base]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_boot_map_descriptor_candidate_length]
+    call arch_serial_write
+    mov rdi, [rel boot_map_descriptor_diag_length]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_boot_map_descriptor_candidate_flags]
+    call arch_serial_write
+    mov edi, [rel boot_map_descriptor_diag_flags]
     call arch_serial_write_hex64
     jmp .boot_map_plan_unavailable
 .boot_map_plan_ready:
@@ -1096,6 +1138,22 @@ serial_boot_map_plan_status:
     db 'Project Assembly: boot-map plan status (hex): ', 0
 serial_boot_map_plan_stage:
     db 'Project Assembly: boot-map plan failure stage (hex): ', 0
+serial_boot_map_framebuffer_base:
+    db 'Project Assembly: GOP framebuffer base (hex): ', 0
+serial_boot_map_framebuffer_size:
+    db 'Project Assembly: GOP framebuffer size (hex): ', 0
+serial_boot_map_descriptor_requested_type:
+    db 'Project Assembly: requested descriptor type (hex): ', 0
+serial_boot_map_descriptor_overlap_count:
+    db 'Project Assembly: overlapping descriptor count (hex): ', 0
+serial_boot_map_descriptor_candidate_type:
+    db 'Project Assembly: overlapping descriptor type (hex): ', 0
+serial_boot_map_descriptor_candidate_base:
+    db 'Project Assembly: overlapping descriptor base (hex): ', 0
+serial_boot_map_descriptor_candidate_length:
+    db 'Project Assembly: overlapping descriptor length (hex): ', 0
+serial_boot_map_descriptor_candidate_flags:
+    db 'Project Assembly: overlapping descriptor flags (hex): ', 0
 serial_paging_root_inventory_scanning:
     db 'Project Assembly: validating inherited page-table root inventory', 13, 10, 0
 serial_paging_root_inventory_ready:
