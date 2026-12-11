@@ -86,11 +86,22 @@ interrupt return paths.
 ## Validation status
 
 Source-structure checks verify GDT/TSS/IDT setup, the three IST assignments, all
-32 exception stubs, and the selected error-code vector set. The native GitHub Actions workflow assembles and links the module, boots the
-ordinary kernel path under QEMU/OVMF, and runs a separate QEMU-monitor NMI
-injection smoke test. The NMI test confirms vector-2 dispatch and the fatal
-halt path; it does not inject a double fault or machine check. Physical-hardware
-delivery and fault behavior remain unverified.
+32 exception stubs, and the selected error-code vector set. GitHub Actions run
+#466 assembles and links the module, boots the ordinary kernel path under
+QEMU/OVMF, and then uses separate QEMU runs to verify NMI vector-2/IST2 delivery,
+synthetic uncorrected machine-check vector-18/IST3 delivery, and generated
+double-fault vector-8/IST1 delivery. The double-fault test uses a private
+QMP/GDB session and a one-shot test-armed NMI return to wake the BSP from HLT;
+the trigger then sets a non-canonical RSP and causes #SS delivery to escalate
+to #DF. Passing requires the vector-8 diagnostic, the common fatal marker,
+and a QEMU process that remains active in the terminal HLT loop.
+
+These are emulated delivery tests, not physical-hardware qualification. The
+machine-check test does not decode MCA banks or implement recovery; NMI
+nesting, external-interrupt routing, and AP-local TSS/IST state remain
+unimplemented. The one-shot NMI return is armed only through the isolated
+test VM and is cleared before IRETQ; ordinary unarmed NMI delivery remains
+fatal. No CR3 transition is performed.
 
 
 ## Fatal diagnostic output
