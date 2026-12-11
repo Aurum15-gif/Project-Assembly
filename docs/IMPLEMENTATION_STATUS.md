@@ -1,10 +1,32 @@
 # Implementation Status
 
-## Current milestone — ELF symbol binding boundary validation (Milestone 54)
+## Current milestone — bounded UEFI kernel-file reads (Milestone 55)
+
+**Source changes:** complete
+**Focused bootloader regression tests:** passing (6 tests)
+**Source/build-manifest audits:** passing
+**Native NASM assembly/link:** blocked because NASM is unavailable
+**Actual QEMU/OVMF boot:** blocked because QEMU and OVMF are unavailable
+**Target hardware:** not tested
+
+### Implemented
+
+1. Replaced the bootloader's single `EFI_FILE_PROTOCOL.Read` call with a bounded read loop that accumulates short successful reads until EOF.
+2. Advances the destination pointer by the number of bytes already received, preventing later chunks from overwriting earlier data.
+3. Rejects a firmware-reported byte count larger than the requested chunk and rejects files that reach the 4 MiB allocation ceiling.
+4. Preserves the existing empty-file and kernel-header checks after the complete file has been read.
+5. Added six source-level regression tests and integrated them into `make check`.
+
+### Runtime and validation boundary
+
+The tests verify source structure; they do not execute UEFI firmware or assemble NASM. Native assembly/link, QEMU/OVMF boot, and target-hardware validation remain mandatory. No USB or SSD was accessed. Paging activation remains disconnected from startup.
+
+---
+
+## Previous milestone — ELF symbol binding boundary validation (Milestone 54)
 
 **Source changes:** complete
 **Relocation parser regression tests:** passing (25 tests)
-**Python compilation and shell syntax checks:** passing
 **Native NASM assembly/link:** blocked because NASM is unavailable
 **Actual QEMU/OVMF boot:** blocked because QEMU and OVMF are unavailable
 **Target hardware:** not tested
@@ -30,10 +52,12 @@
 
 These changes harden the host-side ELF parser only. They do not alter kernel
 runtime behavior, activate paging, or prove that the NASM source assembles. The
-latest verified repository baseline is Milestone 51 (`1e6ff25f79489e2d911ed28440e203b23096f08e`); this work is the next source-level milestone. Native assembly/link, a real QEMU/OVMF boot, and target-hardware validation remain mandatory. Do not install or boot this project on the target PC before those gates pass.
+latest verified repository baseline is Milestone 54 (`0b0ce31`). Native
+assembly/link, a real QEMU/OVMF boot, and target-hardware validation remain
+mandatory. Do not install or boot this project on the target PC before those
+gates pass.
 
 ---
-
 ## Previous milestone — finalized ELF relocation verification (Milestone 51)
 
 **Source implementation:** complete

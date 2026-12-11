@@ -333,3 +333,23 @@ paging-space suite and activation-readiness suite pass when run independently.
 Native assembly/link and QEMU/OVMF remain blocked by missing NASM, QEMU, and OVMF.
 No hardware was accessed, and paging activation remains disconnected from
 startup.
+
+
+## Milestone 55 — bounded UEFI kernel-file reads
+
+The bootloader now reads `KERNEL.BIN` in a bounded loop until the UEFI file
+protocol reports EOF. Successful short reads are accumulated at the next
+unwritten destination address. The loader rejects a returned byte count larger
+than the requested chunk, an empty file, and a file that reaches the 4 MiB
+allocation ceiling. Six source-level regression tests cover the loop's
+bounds, offset progression, EOF handling, and empty-file rejection.
+
+Focused validation passed: the six bootloader read tests, source audit, build
+manifest audit (23 source/object pairs), QEMU harness regression tests (13),
+Python compilation, shell syntax checks, and `git diff --check`. These are
+source/reference checks only. NASM is unavailable, so the UEFI application was
+not assembled or linked; QEMU/OVMF are unavailable, so firmware boot was not
+performed. The complete `make check` target did not complete within the
+execution window; its final address-space suites passed when run individually.
+No USB or target SSD was accessed, and paging activation remains disconnected
+from startup.

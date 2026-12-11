@@ -98,20 +98,37 @@ efi_main:
     test rax, rax
     js .fail_kernel_memory
 
-    ; Read KERNEL.BIN into the allocated region. A full buffer is rejected so
-    ; truncation cannot be mistaken for a valid image.
-    mov qword [rel g_kernel_read_size], KERNEL_MAX_BYTES
+    ; Read until EOF rather than assuming one EFI_FILE_PROTOCOL.Read fills
+    ; the request. Some firmware/filesystem implementations may return a
+    ; short successful read; accumulate it without exposing an uninitialized
+    ; tail to the kernel. A file reaching the 4 MiB ceiling is rejected.
+    mov qword [rel g_kernel_read_size], 0
+.read_kernel_chunk:
+    mov rax, KERNEL_MAX_BYTES
+    sub rax, [rel g_kernel_read_size]
+    test rax, rax
+    jz .fail_kernel_too_large
+    mov [rel g_kernel_read_request], rax
+    mov [rel g_kernel_read_chunk], rax
     mov rcx, [rel g_kernel_file]
-    lea rdx, [rel g_kernel_read_size]
+    lea rdx, [rel g_kernel_read_chunk]
     mov r8, [rel g_kernel_base]
+    add r8, [rel g_kernel_read_size]
     mov rax, [rcx + 32]                 ; EFI_FILE_PROTOCOL.Read
     call rax
     test rax, rax
     js .fail_kernel_read
+    mov rax, [rel g_kernel_read_chunk]  ; actual bytes returned
+    cmp rax, [rel g_kernel_read_request]
+    ja .fail_kernel_read
+    test rax, rax
+    jz .kernel_read_complete            ; zero bytes means EOF
+    add [rel g_kernel_read_size], rax
+    jmp .read_kernel_chunk
+
+.kernel_read_complete:
     cmp qword [rel g_kernel_read_size], 0
     je .fail_kernel_empty
-    cmp qword [rel g_kernel_read_size], KERNEL_MAX_BYTES
-    jae .fail_kernel_too_large
 
     ; Validate the kernel image header before trusting its entry offset.
     mov rax, [rel g_kernel_base]
@@ -499,6 +516,8 @@ g_root:               dq 0
 g_kernel_file:        dq 0
 g_kernel_base:        dq 0
 g_kernel_read_size:   dq 0
+g_kernel_read_request: dq 0
+g_kernel_read_chunk:  dq 0
 g_kernel_entry_offset: dq 0
 g_gop:                dq 0
 g_fb_base:            dq 0

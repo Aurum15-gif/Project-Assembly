@@ -2,13 +2,12 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — ELF symbol binding boundary validation (Milestone 54)
+## Current milestone — bounded UEFI kernel-file reads (Milestone 55)
 
-- Hardened `tools/check_relocations.py` to validate ELF identification/header sizes, section-table alignment and null section zero, unique required output sections, power-of-two section alignment, and symbol section indices before accepting relocation records.
-- Added six malformed-ELF regression tests; the relocation suite now contains 17 tests.
-- Documented the accepted image-relative relocation exceptions, PC-relative-only kernel policy, parser integrity checks, and validation boundary in `docs/ELF_RELOCATION_AUDIT.md`.
-- The project v51 baseline includes the position-independence audit across 22 kernel modules and retained ELF relocation verification.
-- Native NASM assembly/link and actual QEMU/OVMF execution remain blocked by missing tools in this environment; no hardware boot or disk modification has occurred.
+- The UEFI loader now accumulates short successful `EFI_FILE_PROTOCOL.Read` responses until EOF instead of assuming one read fills the requested buffer.
+- Each chunk is placed at the next unwritten address; impossible over-reported lengths and files reaching the 4 MiB limit are rejected.
+- Added six focused bootloader source regression tests and integrated them into `make check`.
+- Native NASM assembly/link and actual QEMU/OVMF execution remain blocked by missing tools in this environment. Source-level checks do not establish firmware behavior; no hardware boot or disk modification has occurred.
 
 ## Kernel and platform foundation
 
