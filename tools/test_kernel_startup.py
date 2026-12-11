@@ -36,8 +36,8 @@ class KernelStartupContractTests(unittest.TestCase):
             with self.subTest(name=name):
                 self.assertIn("section .bss", source)
                 bss = source.split("section .bss", 1)[1]
-                self.assertIsNone(re.search(r"(?m)^\\s*align(?:\\s|$)", bss))
-                self.assertRegex(bss, r"(?m)^\\s*alignb\\s+\\d+")
+                self.assertIsNone(re.search(r"(?m)^\s*align(?:\s|$)", bss))
+                self.assertRegex(bss, r"(?m)^\s*alignb\s+\d+")
 
     def test_boot_information_is_validated_before_firmware_pointer_reads(self) -> None:
         entry = SOURCE.split("kernel_entry:", 1)[1]
