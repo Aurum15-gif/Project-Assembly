@@ -1,0 +1,98 @@
+# Address-space transition continuity audit — Milestone 145
+
+## Scope and result
+
+This audit identifies the resources the BSP must be able to access immediately
+after a future switch from the inherited UEFI page-table root to the prepared
+inactive kernel root. It is a bounded source audit, not a hardware activation
+proof. It does not enable CR3 loading, TLB invalidation, interrupts, AP startup,
+or device-MMIO access.
+
+The current planner has a credible **immediate BSP identity-map footprint** for
+the resources enumerated below. That finding is not sufficient to authorize a
+switch: there is no transition trampoline/assembly boundary, no runtime
+pre-switch translation walk of the actual live RIP/RSP and descriptor state,
+and no post-switch recovery path if the new root is incomplete.
+
+## Immediate BSP transition footprint
+
+| Resource | Current source and required coverage | Audit finding |
+|---|---|---|
+| Current instruction pointer and kernel call targets | Linker-separated header, text, rodata, data and BSS; boot-map planner emits each kernel section | Covered by the kernel image identity ranges, subject to the final inactive-root rewalk |
+| Current RSP and return/call stack | `kernel_stack_bottom..kernel_stack_top` in entry BSS | Covered because the kernel data/BSS mapping extends through `__kernel_memory_end` |
+| GDT and GDTR | GDT/GDTR live in descriptor module `.data` | Covered by kernel data mapping |
+| IDT and IDTR | IDT table in descriptor module BSS; IDTR in `.data`; ISR entry points in `.text` | Covered by kernel data/BSS and text mappings |
+| TSS and exception stacks | TSS, RSP0, IST1/2/3 stacks in descriptor module BSS | Covered by kernel data/BSS mapping; descriptor-base and stack-pointer values must remain unchanged across the switch |
+| Kernel state and diagnostic buffers | Kernel globals, startup inventories, page allocator records, boot-map records and serial buffers in kernel data/BSS | Covered as kernel image storage; their pointed-to external buffers require separate lifetime/mapping proofs |
+| Boot information | One page containing the BootInfo v2 record, read-only/NX | Covered; pointer and page-alignment checks are part of planning |
+| Raw UEFI memory map | Rounded page range containing the raw descriptor buffer, read-only/NX | Covered only when the complete rounded range is contained in loader data |
+| ACPI tables and firmware structures | Complete ACPI Reclaim and ACPI NVS descriptor ranges, read-only/NX | Covered when the memory inventory is complete and WB policy checks pass |
+| GOP framebuffer | Full rounded framebuffer extent with writable/NX and PAT index 3 (PWT+PCD), verified UC | Covered by the special framebuffer path; this is the only planned device aperture |
+| COM1 diagnostics | x86 port I/O instructions (`in`/`out`), not an MMIO virtual address | No page mapping is required for the current ring-0 port-I/O path |
+
+The boot-map planner validates the kernel image against BootInfo and the linker
+footprint, validates BootInfo and raw memory-map storage against the UEFI
+inventory, and emits the above ranges into the inactive root. Its installer
+rewalks planned mappings and validates permissions/cache selectors before the
+address-space readiness seal.
+
+## Explicit exclusions and unresolved dependencies
+
+- **Inherited firmware page tables:** the candidate root is independent of the
+  active UEFI root. After the switch, no code may depend on dereferencing the
+  old root or its intermediate tables. The current resolver is read-only and
+  uses inherited identity mappings during construction; that resolver is not a
+  post-switch writable page-table backend.
+- **APIC MMIO:** startup reads `IA32_APIC_BASE` with `RDMSR` and cross-checks
+  ACPI MADT metadata. It does not map or dereference the Local APIC MMIO window.
+  No APIC MMIO mapping is required by the currently executed BSP startup path.
+- **PCIe ECAM:** MCFG windows are inventoried only. Authorization and mapping
+  are not called from startup; no ECAM aperture is included in the boot map.
+  Any future PCI configuration access must first establish resource ownership,
+  UC policy, alias exclusion, and an explicit mapping lifetime.
+- **AP trampoline and AP resources:** BootInfo publishes the reserved low-memory
+  trampoline page, but the current BSP transition plan does not map that page,
+  AP stacks, or AP-local descriptor state. APs remain offline. This is an
+  explicit exclusion, not an implicit guarantee.
+- **Future runtime resources:** scheduler stacks, per-CPU state, interrupt
+  controllers/handlers, dynamically allocated mappings, and any future
+  framebuffer/driver buffers are outside this startup snapshot. They require
+  a runtime mapping/lifetime manager before they can be used after a switch.
+- **External pointer closure:** kernel BSS/data contains many pointers into
+  firmware and allocator-owned ranges. The source audit cannot prove every
+  pointer that may be dereferenced after a future switch is within the planned
+  ranges. A closed-world live-reference inventory is still required.
+
+## Required gates before any CR3 write
+
+1. Define a single assembly transition stub with a fixed ABI and a documented
+   no-return/failure strategy. It must execute from a page mapped identically
+   in both roots and switch to a stack mapped by the candidate before any
+   candidate-only reference is used.
+2. Before the switch, walk the actual current RIP, RSP, return address, GDT,
+   IDT, TSS, all IST stacks, kernel image sections, BootInfo, raw UEFI map,
+   ACPI ranges, framebuffer and transition stub in the candidate root. Verify
+   physical identity, supervisor permissions, NX/W^X policy and cache type.
+3. Prove that all descriptor bases, IDT gate targets, TSS RSP0/IST pointers,
+   exception handlers and any fault-time memory are mapped in the candidate.
+   Keep IF=0; define NMI and machine-check behavior separately because CLI does
+   not mask them.
+4. Ensure the active CR3 value and paging mode are compatible with the
+   candidate. Preserve LA57, NXE, PCID and global-page semantics; use the
+   required PCID-0 flushing CR3 load and never set the no-flush bit.
+5. Prove all post-switch data references and indirect call targets have
+   resident mappings. Do not rely on the old UEFI root, firmware-only aliases,
+   unowned page-table write aliases, or an incomplete root inventory.
+6. Add a QEMU/OVMF transition test that records a pre-switch checkpoint,
+   switches once, validates post-switch RIP/RSP/descriptors and a fault-safe
+   serial checkpoint, then exercises a controlled page fault. Physical hardware
+   validation remains a separate gate.
+7. Keep AP startup, ECAM, general device MMIO, scheduler execution and interrupt
+   enablement disabled until their own resource and lifecycle audits pass.
+
+## Activation boundary
+
+M145 does not add an activation backend and does not change startup. The active
+UEFI root remains in use. The existing READY report is only a software
+precondition seal for an inactive root; it is not a certificate that the live
+machine state and all future references are continuous across a CR3 change.
