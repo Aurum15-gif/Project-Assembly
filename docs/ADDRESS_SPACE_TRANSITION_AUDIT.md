@@ -229,3 +229,19 @@ mask NMI or machine check. The handler does not decode MCG_STATUS or machine-
 check banks, implement nested-NMI/recoverable-MCE behavior, or set up AP-local
 TSS/IST resources. The API is not invoked by startup or activation READY; no
 CR3 switch or hardware fault injection was performed.
+
+
+## M153 QEMU NMI delivery smoke test
+
+M153 adds a vector-2-specific diagnostic message in the fatal dispatcher and
+extends `address_space_build_verify_fault_path` to require that message as a
+supervisor RO/NX candidate-root range. A separate `qemu-nmi-test` CI gate boots
+the ordinary image to READY, uses a private QEMU HMP Unix monitor to issue the
+`nmi` command, and requires the serial sequence READY → vector-2 NMI marker →
+generic fatal halt marker. It also checks that the emulator remains alive in
+the fatal HLT loop.
+
+This is an emulated NMI-delivery test for the NMI IDT/IST2 path. It is not a
+double-fault or machine-check injection test and is not physical-hardware
+validation. The candidate-root fault-path verifier remains opt-in and is not
+called during startup or by the normal QEMU NMI run; no CR3 transition occurs.
