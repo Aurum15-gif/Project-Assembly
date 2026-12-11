@@ -24,7 +24,6 @@ EXTERN paging_space_validate_pair
 EXTERN cache_policy_verify_live_snapshot
 EXTERN cache_policy_range_is_wb
 EXTERN paging_root_set_register_inactive
-EXTERN address_space_build_verify_descriptor_state
 EXTERN isr_common
 EXTERN isr_common_end
 EXTERN kernel_exception_dispatch
@@ -39,7 +38,6 @@ EXTERN serial_ready
 EXTERN serial_ready_end
 SECTION .text
 GLOBAL address_space_build_inactive
-GLOBAL address_space_build_verify_fault_path
 
 ; RDI=ADDRESS_SPACE_BUILD_CONTEXT * -> EAX=ADDRESS_SPACE_BUILD_ERROR_*.
 address_space_build_inactive:
