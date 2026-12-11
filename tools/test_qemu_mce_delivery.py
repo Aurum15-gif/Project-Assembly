@@ -6,7 +6,7 @@ import unittest
 from pathlib import Path
 
 from qemu_boot_test import BOOT_PROGRESS_MARKERS, FATAL_MARKERS, READY_MARKER
-from qemu_fault_delivery_test import (
+from qemu_mce_delivery_test import (
     MCE_DELIVERY_MARKER,
     MCE_HMP_COMMAND,
     build_mce_qemu_command,
