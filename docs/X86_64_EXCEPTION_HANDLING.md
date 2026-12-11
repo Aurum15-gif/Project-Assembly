@@ -178,3 +178,27 @@ from unrelated fatal exceptions. It is a diagnostic and mapping-contract
 change, not a double-fault injection test. No new fault is triggered during
 normal startup, and the code does not change the IDT, TSS, IST pointers,
 control registers, MSRs, paging structures, TLB state, or CR3.
+
+
+
+## QEMU double-fault delivery smoke test — Milestone 157
+
+M157 adds an isolated QEMU/GDB test that generates a real architectural
+double fault without modifying normal startup. After a separate OVMF boot
+reaches READY, the harness connects to a private GDB Unix socket, stops the
+BSP, matches the guest RIP bytes against the loaded flat KERNEL.BIN to derive
+the runtime image base, and resolves the test trigger from kernel.map.
+
+The harness redirects RIP to `double_fault_test_trigger` and RSP to a
+non-canonical address. Its first `PUSH` causes a stack-segment fault while
+trying to use that stack; delivery of the stack-segment fault fails on the
+same invalid stack, causing the processor to raise #DF. The vector-8 IDT gate
+must switch to the existing IST1 stack. CI requires the vector-8-only serial
+marker followed by the common fatal marker and verifies QEMU remains active
+in the terminal HLT loop.
+
+This is a controlled emulator test of architectural #DF delivery and IST1
+selection, not a physical-hardware test or recovery design. The GDB socket
+exists only for this private test VM; only that VM's RIP/RSP are changed. The
+test does not load CR3, change paging structures, or add a trigger to normal
+startup. The candidate-root verifier remains opt-in.
