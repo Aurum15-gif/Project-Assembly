@@ -693,6 +693,8 @@ page_allocator_claim:
 %define ALLOC_LOCAL_EXTENT_END    24
 %define ALLOC_LOCAL_INDEX         32
 %define ALLOC_LOCAL_FOUND         36
+%define ALLOC_LOCAL_OUTPUT_END    40
+%define ALLOC_LOCAL_FREE_END      48
 
 page_allocator_allocate:
     push rbx
@@ -759,6 +761,18 @@ page_allocator_allocate:
     mov rax, r15
     add rax, 8
     jc .alloc_fail_overflow
+    mov [rsp + ALLOC_LOCAL_OUTPUT_END], rax
+
+    ; The caller's output slot must not alias allocator metadata.
+    mov rax, rbx
+    add rax, PAGE_ALLOCATOR_INFO_size
+    jc .alloc_fail_overflow
+    cmp r15, rax
+    jae .alloc_output_info_ok
+    cmp rbx, [rsp + ALLOC_LOCAL_OUTPUT_END]
+    jae .alloc_output_info_ok
+    jmp .alloc_fail_input
+.alloc_output_info_ok:
 
     cmp qword [rbx + PAGE_ALLOCATOR_INFO.generation], 0
     je .alloc_fail_ledger
@@ -785,6 +799,13 @@ page_allocator_allocate:
     shl rax, 4
     add rax, rbp
     jc .alloc_fail_overflow
+    mov [rsp + ALLOC_LOCAL_FREE_END], rax
+    cmp r15, rax
+    jae .alloc_output_free_ok
+    cmp rbp, [rsp + ALLOC_LOCAL_OUTPUT_END]
+    jae .alloc_output_free_ok
+    jmp .alloc_fail_input
+.alloc_output_free_ok:
 
     mov eax, [rbx + PAGE_ALLOCATOR_INFO.owner_count]
     cmp eax, [rbx + PAGE_ALLOCATOR_INFO.owner_capacity]
@@ -801,10 +822,17 @@ page_allocator_allocate:
     jz .alloc_fail_ledger
     test rax, 7
     jnz .alloc_fail_ledger
+    mov rdx, [rbx + PAGE_ALLOCATOR_INFO.owners_pointer]
     mov eax, [rbx + PAGE_ALLOCATOR_INFO.owner_capacity]
     imul rax, PAGE_OWNER_RANGE_size
-    add rax, [rbx + PAGE_ALLOCATOR_INFO.owners_pointer]
+    add rax, rdx
     jc .alloc_fail_overflow
+    cmp r15, rax
+    jae .alloc_output_owner_ok
+    cmp rdx, [rsp + ALLOC_LOCAL_OUTPUT_END]
+    jae .alloc_output_owner_ok
+    jmp .alloc_fail_input
+.alloc_output_owner_ok:
 
     mov rax, [rbx + PAGE_ALLOCATOR_INFO.free_pages]
     add rax, [rbx + PAGE_ALLOCATOR_INFO.owned_pages]
