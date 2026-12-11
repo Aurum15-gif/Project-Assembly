@@ -26,5 +26,3 @@
   exception-delivery tests. The opt-in activation-readiness function and
   candidate-root fault-path verifier are assembled and wired but not invoked
   by normal startup; no CR3 transition or page-table mutation is claimed.
- The readiness function remains opt-in and is not executed
-  by ordinary QEMU boot; runtime candidate-root activation is not claimed.
