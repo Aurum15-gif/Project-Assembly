@@ -53,14 +53,16 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertIn("if: always()", self.source)
         self.assertIn("uses: actions/upload-artifact@v4", self.source)
         self.assertIn("build/boot-test.serial.log", self.source)
-        self.assertIn("build/boot-test.qemu.stderr.log", self.source)
+        self.assertIn("build/boot-test.qemu.stderr.log",
+            "build/nmi-test.serial.log",
+            "build/nmi-test.qemu.stderr.log", self.source)
 
     def test_always_run_report_captures_every_gate_outcome(self) -> None:
         report_step = self.source.split("      - name: Collect native validation report", 1)[1].split("      - name:", 1)[0]
         self.assertIn("if: always()", report_step)
         for step_id in (
             "bootstrap", "doctor", "audit", "boot-tests", "build-transaction",
-            "firmware", "memory", "native-build", "qemu-boot",
+            "firmware", "memory", "native-build", "qemu-boot", "qemu-nmi-test",
         ):
             with self.subTest(step_id=step_id):
                 self.assertIn(f"steps.{step_id}.outcome", report_step)
@@ -102,6 +104,13 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         qemu_step = self.source.split("      - name: Boot the generated image in QEMU with OVMF", 1)[1].split("      - name:", 1)[0]
         self.assertIn("if: ${{ !cancelled() && steps.native-build.outcome == 'success' }}", qemu_step)
         self.assertIn("continue-on-error: true", qemu_step)
+
+    def test_qemu_nmi_delivery_test_runs_only_after_normal_qemu_boot(self) -> None:
+        nmi_step = self.source.split("      - name: Inject NMI after readiness and verify fatal vector-2 delivery", 1)[1].split("      - name:", 1)[0]
+        self.assertIn("id: qemu-nmi-test", nmi_step)
+        self.assertIn("steps.qemu-boot.outcome == 'success'", nmi_step)
+        self.assertIn("python3 tools/qemu_fault_delivery_test.py --timeout 90", nmi_step)
+        self.assertIn("continue-on-error: true", nmi_step)
 
     def test_final_gate_aggregates_outcomes_after_diagnostics_are_uploaded(self) -> None:
         upload_pos = self.source.index("      - name: Upload build and boot diagnostics")
