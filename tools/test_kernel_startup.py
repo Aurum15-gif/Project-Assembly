@@ -303,8 +303,7 @@ class KernelStartupContractTests(unittest.TestCase):
             "%if bsp_transition_state.cr0 != 88",
             "%if bsp_transition_state.cr3 != 96 || bsp_transition_state.cr4 != 104",
             "%if bsp_transition_state.efer != 112",
-            "%if bsp_transition_state.fs_base != 120",
-            "%if bsp_transition_state.gs_base != 128",
+            "%if bsp_transition_state.fs_base != 120 || bsp_transition_state.gs_base != 128",
             "%if bsp_transition_state.kernel_gs_base != 136",
         ):
             self.assertIn(offset, TRANSITION_ABI.lower())
