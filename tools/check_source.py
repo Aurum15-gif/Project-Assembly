@@ -1625,8 +1625,9 @@ for token in ("extern cache_policy_capture", "call cache_policy_capture",
         raise AssertionError(f"Cache-policy startup integration missing: {token}")
 if not (KERNEL.index("call direct_map_plan_build") < KERNEL.index("call cache_policy_capture") < KERNEL.index("call direct_map_validate_cache") < KERNEL.index("call page_allocator_init") < KERNEL.index("call direct_map_install")):
     raise AssertionError("Cache policy must verify the direct-map plan before allocator startup and M171 installation")
-if KERNEL.index("call direct_map_install") < KERNEL.index("call direct_map_validate_cache"):
-    raise AssertionError("M171 may install the allocator-RAM direct map only after effective-WB validation")
+direct_map_install_call = KERNEL.index("call direct_map_install")
+if not (KERNEL.index("call direct_map_validate_cache") < KERNEL.index("call page_allocator_init") < direct_map_install_call):
+    raise AssertionError("M171 inactive-root direct-map installation must follow effective-WB validation and allocator initialization")
 if re.search(r"(?i)\bcall\s+direct_map_install\b", cache_policy_code):
     raise AssertionError("Cache-policy capture/verification itself must remain disconnected from page-table installation")
 print("Cache policy: read-only PAT/MTRR snapshot, CR0 normal-cache gate, MTRR/PAT type validation, effective-WB interval checks, and direct-map proof marker; no cache-state or page-table writes.")
