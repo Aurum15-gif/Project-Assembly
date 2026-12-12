@@ -106,12 +106,11 @@ class QemuBootHarnessTests(unittest.TestCase):
     def test_fault_delivery_progress_requires_boot_continuity_plan(self):
         markers = list(BOOT_PROGRESS_MARKERS)
         markers[7] = "Project Assembly: boot-continuity identity-map plan unavailable"
-        output = "\\n".join((*markers, READY_MARKER))
+        output = "\n".join((*markers, READY_MARKER))
         self.assertEqual(missing_exception_boot_progress(output), (BOOT_PROGRESS_MARKERS[7],))
 
     def test_fault_delivery_progress_still_requires_all_other_markers(self):
         markers = list(BOOT_PROGRESS_MARKERS)
-        markers[7] = "Project Assembly: boot-continuity identity-map plan unavailable"
         markers[3] = "missing required progress"
         output = "\n".join((*markers, READY_MARKER))
         self.assertEqual(missing_exception_boot_progress(output), (BOOT_PROGRESS_MARKERS[3],))
