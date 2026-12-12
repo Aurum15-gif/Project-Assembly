@@ -23,6 +23,7 @@ DEFAULT REL
 %include "include/paging_smp.inc"
 %include "include/paging_teardown.inc"
 
+EXTERN arch_serial_write
 EXTERN paging_global_lock_is_owned
 EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_release
@@ -5991,6 +5992,8 @@ ap_trampoline_resources_runtime_smoke:
     test eax, eax
     jz .ap_res_smoke_lock_failure
     mov r14d, 1
+    lea rdi, [rel ap_res_smoke_diag_lock]
+    call arch_serial_write
 
     mov rax, [rbx + PAGE_ALLOCATOR_INFO.free_pages]
     mov [rsp + AP_RES_SMOKE_LOCAL_FREE], rax
@@ -6058,6 +6061,8 @@ ap_trampoline_resources_runtime_smoke:
     jmp .ap_res_smoke_allocate_failed
 .ap_res_smoke_allocation_ready:
     mov r15d, 7                ; two owned extents plus a successful READY allocation
+    lea rdi, [rel ap_res_smoke_diag_alloc]
+    call arch_serial_write
 
     cmp dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_READY
     jne .ap_res_smoke_record_failed
@@ -6159,6 +6164,8 @@ ap_trampoline_resources_runtime_smoke:
     call page_access_init
     test eax, eax
     jz .ap_res_smoke_access_init_failed
+    lea rdi, [rel ap_res_smoke_diag_access_init]
+    call arch_serial_write
     or r15d, 8
     mov rax, [rbx + PAGE_ALLOCATOR_INFO.generation]
     ; Check the registry epoch through its field, not the pointer value.
@@ -6185,6 +6192,8 @@ ap_trampoline_resources_runtime_smoke:
     jne .ap_res_smoke_zero_gate_error
     cmp dword [rdi + PAGE_ACCESS_INFO.mapping_count], 0
     jne .ap_res_smoke_access_registry_failed
+    lea rdi, [rel ap_res_smoke_diag_stack_rejected]
+    call arch_serial_write
 
     ; Repeat for the offset-rounded CPU-local extent. It too remains owned but
     ; inaccessible until the trusted initializer proves every active-root PTE.
@@ -6201,6 +6210,8 @@ ap_trampoline_resources_runtime_smoke:
     jne .ap_res_smoke_zero_gate_error
     cmp dword [rdi + PAGE_ACCESS_INFO.mapping_count], 0
     jne .ap_res_smoke_access_registry_failed
+    lea rdi, [rel ap_res_smoke_diag_local_rejected]
+    call arch_serial_write
 
     ; The rejected writes must be metadata-only: the generation and ownership
     ; totals must still describe both complete AP extents exactly.
@@ -6390,3 +6401,15 @@ ap_trampoline_resources_runtime_smoke:
     pop rbp
     pop rbx
     ret
+
+SECTION .rodata
+ap_res_smoke_diag_lock:
+    db 'Project Assembly: M166 AP smoke lock acquired', 13, 10, 0
+ap_res_smoke_diag_alloc:
+    db 'Project Assembly: M166 AP resources allocated', 13, 10, 0
+ap_res_smoke_diag_access_init:
+    db 'Project Assembly: M166 empty access registry initialized', 13, 10, 0
+ap_res_smoke_diag_stack_rejected:
+    db 'Project Assembly: M166 stack zero request rejected as unmapped', 13, 10, 0
+ap_res_smoke_diag_local_rejected:
+    db 'Project Assembly: M166 CPU-local zero request rejected as unmapped', 13, 10, 0
