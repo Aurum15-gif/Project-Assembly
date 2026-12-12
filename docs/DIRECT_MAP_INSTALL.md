@@ -9,11 +9,13 @@ access window. The original `DIRECT_MAP_INFO` record remains
 `VALID | PLAN_ONLY`; only `DIRECT_MAP_INSTALL_INFO` receives
 `BUILT_INACTIVE` after every leaf has been independently verified.
 
-The installer is not called by startup. It is an opt-in BSP operation for a
-single-CPU phase with interrupts disabled, APs not online, and no concurrent
-page-allocator mutations. The supplied target root must be exclusive,
-kernel-owned, inactive, and never previously activated. Callbacks and metadata
-must remain stable for the whole call.
+M174 wires the installer into BSP startup after the M173 inactive-root
+mapping/unmapping smoke succeeds. The supplied target root is exclusive,
+kernel-owned, inactive, and never previously activated. The call runs with
+interrupts disabled, APs offline, and no concurrent page-allocator mutations;
+callbacks and metadata remain stable for the whole operation. The installer
+lock serializes installer callers, while preflight independently acquires and
+releases the global paging mutation lock before per-leaf commits.
 
 ## Mapping policy
 
@@ -45,9 +47,11 @@ page itself is already allocated). It counts unique virtual address buckets:
 - One PT page for each 2-MiB bucket that contains 4-KiB boundary leaves.
 
 Sorted discontiguous ranges share table pages when they occupy the same
-hierarchy bucket. Preflight checks free-page count, owner-ledger slots,
-metadata alias separation, paging mode, physical-address width, target-root
-ownership, and the current active paging snapshot before allowing construction.
+hierarchy bucket. Preflight checks free-page count, owner-ledger slots, the table-allocation
+journal, and the final page-access registry budget (root + four retained
+mapping-smoke data pages + all new table pages). It also checks metadata alias
+separation, paging mode, physical-address width, target-root ownership, and the
+current active paging snapshot before allowing construction.
 
 For a single aligned 16-GiB extent beginning at physical address zero, the
 reference model expects 8,192 2-MiB leaves and 17 intermediate pages for
@@ -71,9 +75,10 @@ The installer walks physical extents in ascending order. For each leaf it:
 
 The installer revalidates active CR0/CR3/CR4/EFER state and relevant paging
 flags against the target context during preflight. It takes a dedicated install
-lock; preflight also serializes through that lock. The caller must still ensure
-no other CPU can activate or edit the target root and that the allocator cannot
-be modified concurrently.
+lock; preflight additionally acquires the global paging mutation lock and
+preserves its return status across lock release. Each commit serializes through
+the global lock. The caller must still ensure no other CPU can activate or edit
+the target root and that the allocator cannot be modified concurrently.
 
 ## Failure semantics
 
@@ -85,6 +90,14 @@ published mappings. A partial root is permanently ineligible for activation;
 the caller must destroy the whole inactive root tree and reclaim its owned
 pages through a separate audited teardown path.
 
+
+
+After every installer attempt, startup rebases the active-root page-access
+registry to the allocator's current generation and re-registers the root, the
+four retained smoke data pages, and all still-owned table pages after fresh
+writable identity-alias and WB checks. If that reconciliation fails, startup
+invalidates the registry and marks the installer failed.
+
 The installer never clears `DIRECT_MAP_FLAG_PLAN_ONLY`, never publishes the
 new root to hardware, and never claims that its prospective virtual addresses
 are usable. A successful result only states that a complete mapping tree was
@@ -92,14 +105,20 @@ constructed and verified in an inactive root.
 
 ## Validation status
 
-`tools/test_direct_map_install.py` is a Python reference model. It covers
-aligned and unaligned extents, holes, 16-GiB sizing, 1-GiB/512-GiB/256-TiB
-bucket boundaries, free-page and owner-slot budgets, leaf permissions, and
-clean/partial failure states. `tools/check_source.py` checks ABI offsets,
-build integration, startup disconnection, and the no-live-CPU/TLB-write
-contract.
+`tools/test_direct_map_install.py` covers aligned and unaligned extents, holes,
+16-GiB sizing, 1-GiB/512-GiB/256-TiB bucket boundaries, owner/journal/access
+registry budgets, leaf permissions, preflight lock ownership, return-value
+preservation, and clean/partial failure states. Source checks cover startup
+context wiring and the post-install page-access registry generation/count
+checks.
 
-These checks do not execute NASM. NASM, YASM, LLVM's assembler, and QEMU are
-not available in the current environment; assembly, linking, QEMU/OVMF boot,
-and physical-hardware testing remain outstanding. Do not enable this installer
-on the target PC until those validations are completed.
+M174 passed GitHub Actions PR run
+[#48921362494](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48921362494)
+and push run
+[#48921359646](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48921359646)
+on head `3da839c81ba12787bbabd64421a1c251bbe034c9`. Both runs passed host
+regressions, NASM assembly/link, OVMF/QEMU boot with the installer and
+access-registry marker, NMI, machine-check, double-fault/IST1, and final
+outcome enforcement. The milestone was merged to `main` at
+`4354886e976cd8b840749ed6ae3f01c9ec244045`. Physical-hardware testing remains
+outstanding; do not treat the inactive root as activation-ready.
