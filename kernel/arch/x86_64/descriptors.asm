@@ -6,7 +6,6 @@ bits 64
 default rel
 
 %include "include/x86_64_descriptor.inc"
-%include "bootinfo.inc"
 
 %include "include/transition_state.inc"
 
@@ -33,6 +32,9 @@ extern arch_serial_write
 extern arch_serial_write_hex64
 extern kernel_boot_info_pointer
 extern page_allocator_mapping_smoke_status
+
+; EXCEPTION_BI_KERNEL_BASE_OFFSET byte offset in boot/uefi/bootinfo.inc.
+%define EXCEPTION_BI_KERNEL_BASE_OFFSET 96
 
 %define TSS_SIZE                    BSP_TSS_SIZE
 %define TSS_LIMIT                   BSP_TSS_LIMIT
