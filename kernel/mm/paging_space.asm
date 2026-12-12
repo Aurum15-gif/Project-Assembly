@@ -3847,8 +3847,10 @@ paging_aperture_verify:
     cmp rax, (PAGING_RESULT_PRESENT | PAGING_RESULT_NO_EXECUTE)
     jne .apverify_mapping
     mov rax, [rsp + 96 + PAGING_RESULT.leaf_entry]
-    test rax, 0x198
+    test rax, 0x19E
     jnz .apverify_mapping
+    bt rax, 63
+    jnc .apverify_mapping
     jmp .apverify_slot_next
 .apverify_expect_hole:
     cmp eax, PAGING_ERROR_NOT_PRESENT
