@@ -1,0 +1,136 @@
+# M182 — post-handoff root-table resolver design
+
+## Status
+
+Design and safety boundary only. This document does not enable post-handoff
+root mutation. Issue #41 remains open until the full-tree implementation and
+OVMF/QEMU validation are complete.
+
+## Confirmed blocker
+
+The current `direct_map_plan_build` consumes `MEMORY_USABLE_INFO`. The usable
+memory planner admits only eligible `EfiConventionalMemory` ranges and
+subtracts all non-conventional UEFI descriptors as reserved. In contrast,
+`paging_validate_uefi_table_owner` accepts inherited page-table pages only
+when each complete 4-KiB page is contained in exactly one reserved
+`EfiLoaderData` or `EfiBootServicesData` descriptor with WB and safe
+attributes.
+
+Consequently, the allocator-RAM direct map is not evidence that inherited
+firmware page-table pages are covered. The existing `direct_map_resolve_table`
+correctly fails closed for any table page outside its planned ranges. It must
+not be weakened to return an identity pointer or to accept a partially covered
+page. Rebinding the retained firmware-root descriptor to that resolver without
+first proving full-tree coverage would make the resolver contract false.
+
+## Required architecture
+
+### 1. Enumerate the complete inherited tree before CR3 handoff
+
+While the firmware root is still active and the UEFI identity resolver is
+valid, perform a bounded, read-only traversal of every present branch in the
+retained firmware root. Reuse the alias guard's architectural checks:
+canonical paging mode, MAXPHYADDR, NXE/LA57 consistency, reserved bits,
+large-page alignment, owner validation, cycle detection, and visit budget.
+
+Build a deduplicated manifest containing every table-page physical address,
+including the root page. Each entry must retain its full 4-KiB extent. The
+manifest must be complete before any alias mapping is published. Reject
+overflow, duplicate ambiguity, budget exhaustion, owner mismatch, and
+truncation.
+
+The firmware root's current resolver must remain in place throughout this
+phase. A root-page-only probe is insufficient: every child table page reached
+by every present branch must be included.
+
+### 2. Give reserved firmware table pages explicit kernel-root aliases
+
+Do not add these pages to the general allocator or misclassify their UEFI
+ownership. Instead, reserve a dedicated canonical kernel virtual aperture for
+table-page inspection. Map exactly the manifest's pages into that aperture
+using supervisor, read-only, NX, WB 4-KiB leaves.
+
+The page-table pages used to construct this aperture must themselves be
+allocator-owned and reachable through the already verified allocator direct
+map. The mapping backend must use the shared mutation lock, the existing
+UEFI table-page owner validator for each target page, and the established
+MMIO/cache-policy checks. It must not claim, zero, free, or otherwise transfer
+ownership of firmware table pages.
+
+The aperture layout must be checked against all existing kernel mappings and
+the direct-map window before any PTE is committed. Keep a manifest mapping
+each table PA to its assigned VA. Do not infer an alias by arithmetic unless
+the manifest and mapping have been independently validated.
+
+### 3. Validate every alias while the kernel root is active
+
+Before switching CR3, independently walk the candidate kernel root for every
+manifest VA and require:
+- the walk resolves to the exact manifest PA;
+- the complete 4-KiB page is present and supervisor-only;
+- the mapping is read-only, NX, and WB;
+- no VA or PA duplicates create ambiguous aliases;
+- the mapping is inside the reserved aperture and the aperture has no
+  unexpected present leaves.
+
+After the CR3 handoff, use a composite read-only table resolver:
+- allocator-owned kernel-root table pages resolve through
+  `direct_map_resolve_table`;
+- inherited firmware-root table pages resolve only through the validated
+  PA-to-VA manifest aperture.
+
+The resolver must require that live CR3 names the activated kernel root,
+reject unaligned/out-of-MAXPHYADDR pages, and return only complete 4-KiB
+aliases. It must never fall back to the old identity address.
+
+Preserve each descriptor's existing owner-validator callback and owner cookie.
+Resolver/cookie pairs are root-specific: a firmware-root resolver uses the
+firmware manifest, while the kernel-root resolver uses the allocator direct
+map. Rebind them only under the shared mutation lock with IF=0, after all
+candidate aliases have been independently verified.
+
+### 4. Full closed-world scan is the activation gate
+
+With the kernel root active and all retained descriptors rebound, run the
+existing validate-only alias-guard operation across the entire sealed root
+inventory. It must walk every retained root using the new resolver set and
+original owner validators. Require success, nonzero per-root visit counts,
+and a total within the bounded scan budget.
+
+Only after that scan succeeds may a separate root-set state bit or generation
+record declare post-handoff resolver readiness. Do not silently equate
+`PAGING_ROOT_SET_FLAG_SEALED` with post-handoff resolver readiness; sealing
+currently predates CR3 activation and does not prove post-switch reachability.
+
+If any alias is missing, any resolver fails, or the full scan fails, leave
+post-handoff mapping commits and unmap disabled and halt the one-way startup
+path. Do not restore the firmware root and do not free or unregister any
+firmware page-table page.
+
+## Validation requirements
+
+- Host reference model: enumerate a multi-level tree, deduplicate table pages,
+  reject cycles and budget exhaustion, and distinguish complete coverage from
+  root-only coverage.
+- Memory ownership cases: accept only complete pages in one valid reserved
+  LoaderData/BootServicesData descriptor; reject ConventionalMemory,
+  RuntimeServices, MMIO, WB-ineligible, overlapping, partial, and wrapping
+  extents.
+- Aperture cases: reject alias collisions, noncanonical VAs, out-of-window
+  leaves, writable/user/executable aliases, wrong physical translations, and
+  incomplete 4-KiB coverage.
+- Resolver cases: prove that the active kernel root resolves allocator pages
+  through the direct map and firmware pages through the manifest; prove that
+  no identity fallback is possible.
+- Native OVMF/QEMU: emit explicit manifest page counts, aperture mapping
+  counts, resolver-rebind status, and full-root-scan completion markers. Inject
+  resolver failures and missing-page coverage and require fail-closed boot.
+- Keep AP startup, SMP mutation/shootdown, generic lifecycle unmap of large
+  direct-map leaves, and physical-hardware qualification out of scope.
+
+## Non-goals
+
+This milestone does not reclaim firmware table pages, free the old firmware
+root, remove the firmware descriptor, or enable general mapping mutation.
+Those operations require a separate ownership/lifecycle proof after the
+full-tree resolver scan has passed.
