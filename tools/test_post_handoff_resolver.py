@@ -1101,5 +1101,18 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
         self.assertIn("call paging_aperture_authorize_commit", PAGING_COMMIT_FULL_SOURCE)
 
 
+    def test_production_verifier_scans_all_slots_and_publishes_verified_state(self) -> None:
+        block = PAGING_SPACE_SOURCE.split("paging_aperture_verify:", 1)[1]
+        self.assertIn("PAGING_ALIAS_MANIFEST_HASH_SLOTS", block)
+        self.assertIn("PAGING_ERROR_NOT_PRESENT", block)
+        self.assertIn("PAGING_RESULT_PRESENT | PAGING_RESULT_NO_EXECUTE", block)
+        self.assertIn("PAGING_RESULT.page_size", block)
+        self.assertIn("PAGING_RESULT.leaf_entry", block)
+        self.assertIn("test rax, 0x98", block)
+        self.assertIn("call paging_alias_manifest_validate", block)
+        self.assertIn("PAGING_APERTURE_ROW_VERIFIED", block)
+        self.assertIn("PAGING_APERTURE_ERROR_VERIFY", block)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
