@@ -2,7 +2,45 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — first verified mapping in an inactive root (Milestone 169)
+## Current milestone — two-page mapping in an inactive root (Milestone 170)
+
+M170 extends the M169 single-page construction smoke by allocating one
+contiguous two-page extent owned as `PAGE_OWNER_GENERIC` and mapping it at two
+consecutive 4-KiB virtual addresses in the new inactive root. The smoke
+preflights and commits each leaf separately. The first plan must identify the
+missing intermediate path; the first full commit allocates, validates, and
+zeros those page-table pages before publishing links. The adjacent second-page
+plan must observe the existing parent chain, report a valid zero-table plan,
+and commit through the existing 4-KiB path without allocating more tables.
+
+Only after both PTE commits succeed does
+`paging_space_register_verified` validate the physical owner and translation
+of both pages and insert one sorted ledger record with a two-page extent.
+Startup then independently walks both virtual pages, checks exact physical
+translations and supervisor-RW/NX 4-KiB leaf attributes, and refreshes the
+page-access registry to the final allocator generation. The root, each of the
+two data pages, and every child table are registered only after a fresh active
+identity-alias and WB-policy check.
+
+The failure path releases the entire two-page data extent only when no leaf
+has been committed. Once either leaf is published, the data extent and every
+reachable table remain owned; the smoke does not attempt a partial free that
+could leave a live PTE referring to released memory. The target root remains
+inactive in every case.
+
+This is still a narrowly scoped construction smoke, not a complete or
+activation-ready address space. It does not populate kernel/boot mappings or a
+direct map, perform the full post-registration alias-guard scan, run the full
+address-space build/seal pipeline, or activate the root. No CR3 switch, TLB
+invalidation, AP startup, or AP resource mapping occurs.
+
+GitHub Actions run #674 (run ID `48912240051`) passed on implementation
+commit `19321e219884a49f338a16aad416d2b7bcc932d9`. The run passed source and
+ABI audits, host reference tests, native NASM assembly/link, OVMF/QEMU startup
+with the two-page marker, NMI and machine-check delivery, double-fault/IST1
+delivery, and final outcome enforcement.
+
+## Previous milestone — first verified mapping in an inactive root (Milestone 169)
 
 M169 extends the M168 empty-root bootstrap by allocating one ordinary RAM page
 and mapping it at one controlled 4-KiB virtual address in the new inactive
@@ -409,7 +447,7 @@ boot.
 
 Physical-memory classification and explicit reservation overlays are documented in `docs/PHYSICAL_MEMORY_INVENTORY.md`; the fail-closed, page-aligned candidate plan is documented in `docs/USABLE_MEMORY_PLAN.md`; bounded allocator metadata, ownership claims, owner-checked release, free-range coalescing, and allocator generations are documented in `docs/PAGE_ALLOCATOR.md`; the verified physical-to-virtual access registry and guarded zeroing contract are documented in `docs/PAGE_ACCESS.md`. UEFI ACPI range validation is documented in `docs/UEFI_MEMORY_MAP_VALIDATION.md`.
 The ACPI summary ABI is documented in `docs/ACPI_DISCOVERY.md`; FADT metadata extraction is documented in `docs/FADT_METADATA.md`; SSDT inventory and AML-range limitations are covered in `docs/ACPI_DISCOVERY.md`; the bounded AML package parser and namespace inventory are documented in `docs/AML_FOUNDATION.md`; MADT CPU and interrupt-controller topology is documented in `docs/MADT_TOPOLOGY.md`, with read-only BSP APIC validation and INIT/SIPI planning in `docs/APIC_DISCOVERY.md`; the PCI inventory ABI and its safety limits are documented in `docs/PCI_ENUMERATION.md`; mapping preflight and address-space lifecycle contracts are documented in `docs/PAGING_MAP_PREFLIGHT.md` and `docs/PAGING_SPACE.md`.
-These modules depend on the bootstrap firmware mapping and have not yet been assembled or exercised. The page-access registry does not install page tables. The read-only paging walker is integrated with a constrained UEFI identity resolver for the startup check of one kernel-BSS translation. A separate mapping preflight validates proposed 4-KiB/2-MiB mappings. The commit backend can build complete page-table chains in an exclusive inactive root, and the direct-map installer uses it to build and independently verify 2-MiB interiors plus 4-KiB boundary leaves for allocator RAM. It preflights table-page requirements and leaves the result marked `PLAN_ONLY`; a partial root must be destroyed and can never be activated. The address-space lifecycle ledger and unmap backend remain 4-KiB-only. None of these builders is called during startup, and no CR3 activation or TLB operation is performed. At boot the access registry is empty; the opt-in AP resource initializer can register only independently verified live-root aliases and zero the matching owned AP resources when explicitly invoked. This path remains unassembled and unexercised.
+These facilities depend on the bootstrap firmware mapping, but bounded portions are now assembled and exercised. The page-access registry does not install page tables. The read-only paging walker is integrated with a constrained UEFI identity resolver and is used for the kernel-BSS startup check, inactive-root table validation, and independent walks of the M170 mapping smoke. A separate mapping preflight validates proposed 4-KiB/2-MiB mappings. The commit backend builds complete page-table chains in an exclusive inactive root and is exercised by M170 for the first leaf; the adjacent second leaf uses the existing-parent 4-KiB commit path. The direct-map installer remains plan-only: it preflights table-page requirements and independently verifies 2-MiB interiors plus 4-KiB boundary leaves for allocator RAM, then leaves the result marked `PLAN_ONLY`; a partial root must be destroyed and can never be activated. The address-space lifecycle ledger accepts contiguous 4-KiB ranges and M170 verifies a two-page range in one record; the unmap backend remains 4-KiB-only. The complete kernel/boot/direct-map address-space build and seal pipeline is not run during startup, and no CR3 activation or TLB operation is performed. The page-access registry begins empty and is populated only after active-root aliases pass exact translation, permission, and WB-policy checks. The opt-in AP resource initializer remains separate from M170; AP startup and physical-hardware execution are still unvalidated.
 Neither firmware module is a replacement for complete ACPI or PCI subsystem
 support.
 

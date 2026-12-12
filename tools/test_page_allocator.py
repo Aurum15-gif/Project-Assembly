@@ -406,7 +406,7 @@ def test_checked_table_walk_call_abi() -> None:
 
 
 def test_inactive_mapping_smoke_contract() -> None:
-    """The first live mapping uses the transaction and exact ledger verifier."""
+    """The two-page mapping uses the transaction and exact ledger verifier."""
     abi = (ROOT / "include/page_allocator.inc").read_text(encoding="utf-8")
     entry = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
     source = PAGE_ALLOCATOR_ASM
@@ -421,12 +421,25 @@ def test_inactive_mapping_smoke_contract() -> None:
         "page_allocator_mapping_refresh_access:",
     ):
         assert token in source, token
+    refresh = source[source.index("page_allocator_mapping_refresh_access:"):source.index("; M170 startup smoke")]
+    assert "MAP_SMOKE_PAGE_COUNT         2" in source
+    assert "mov rax, [rsp + MAP_SMOKE_TABLE_INDEX]" not in smoke
+    assert smoke.count("mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]") >= 4
     for token in (
         "call page_allocator_allocate",
+        "mov esi, MAP_SMOKE_PAGE_COUNT",
+        ".map_page_commit_loop:",
+        ".map_existing_parent_chain:",
+        "cmp dword [rsp + MAP_SMOKE_PLAN + PAGING_EDIT_PLAN.plan_flags], (PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING)",
+        "cmp dword [rsp + MAP_SMOKE_PLAN + PAGING_EDIT_PLAN.plan_flags], PAGING_PLAN_FLAG_VALID",
         "call paging_plan_map_4k",
         "call paging_commit_map_full",
         "call paging_space_register_verified",
         "call paging_walk_virtual",
+        ".map_leaf_verify_loop:",
+        "mov qword [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.page_count], MAP_SMOKE_PAGE_COUNT",
+        "cmp qword [rdx + PAGING_SPACE_MAPPING.page_count], MAP_SMOKE_PAGE_COUNT",
+        "mov edx, MAP_SMOKE_PAGE_COUNT",
         "paging_space_checked_table_resolver",
         "call page_allocator_validate_table_owner",
         "call page_allocator_mapping_resolve_writable_alias",
@@ -439,9 +452,22 @@ def test_inactive_mapping_smoke_contract() -> None:
         "PAGE_OWNER_PAGE_TABLE",
     ):
         assert token in smoke, token
+    first_plan = smoke[smoke.index(".map_page_commit_loop:"):smoke.index(".map_existing_parent_chain:")]
+    existing_plan = smoke[smoke.index(".map_existing_parent_chain:"):smoke.index(".map_plan_ready:")]
+    assert "PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING" in first_plan
+    assert "PAGING_PLAN_FLAG_VALID" not in first_plan.split("PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING", 1)[1]
+    assert "plan_flags], PAGING_PLAN_FLAG_VALID" in existing_plan
+    assert "PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING" not in existing_plan
+    assert smoke.index(".map_page_commit_loop:") < smoke.index("call paging_plan_map_4k")
     assert smoke.index("call paging_plan_map_4k") < smoke.index("call paging_commit_map_full")
     assert smoke.index("call paging_commit_map_full") < smoke.index("call paging_space_register_verified")
-    assert smoke.index("call paging_space_register_verified") < smoke.index("call paging_walk_virtual")
+    assert smoke.index("call paging_space_register_verified") < smoke.index(".map_leaf_verify_loop:")
+    assert "cmp dword [rsp + MAP_SMOKE_TABLE_INDEX], 0" in smoke
+    assert "cmp dword [rsp + MAP_SMOKE_PLAN + PAGING_EDIT_PLAN.missing_level], 0" in smoke
+    assert refresh.count(".refresh_data_loop:") == 1
+    assert "R9=contiguous data-page count" in source
+    assert "PAGE_ACCESS_MAX_MAPPINGS" in refresh
+    assert smoke.count("call page_allocator_mapping_refresh_access") == 2
     assert "mov cr3" not in smoke.lower()
     assert not re.search(r"\binvlpg\b|\binvpcid\b", smoke, re.IGNORECASE)
     assert "serial_allocator_inactive_mapping_ready" in entry

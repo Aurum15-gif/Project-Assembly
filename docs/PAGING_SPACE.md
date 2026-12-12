@@ -104,7 +104,40 @@ not create or edit page-table entries. All page-table writers for the same
 address space must use the same serialization contract or provide stronger
 external exclusion.
 
-## First verified inactive-root mapping — Milestone 169
+## Two-page verified mapping in an inactive root — Milestone 170
+
+The M170 startup smoke allocates one contiguous two-page `PAGE_OWNER_GENERIC`
+extent and maps two adjacent 4-KiB leaves into the M168 inactive root. It plans
+and commits the first leaf through the full intermediate-table backend. The
+second plan observes an existing parent chain, reports `PAGING_PLAN_FLAG_VALID`
+with `missing_level=0`, and is dispatched by
+`paging_commit_map_full` to the existing single-leaf commit path; no additional
+page-table page is allocated for the adjacent mapping.
+
+After both leaves have been committed, the smoke calls
+`paging_space_register_verified` once with `page_count=2`. The verifier checks
+the owner and exact translation independently for each page before inserting
+one sorted ledger row and incrementing the space generation once. Startup then
+walks both virtual pages independently, verifies each exact physical address,
+4-KiB leaf size, supervisor RW and NX state, and refreshes the page-access
+registry for the root, both data pages, and every child table using fresh
+active-root identity-alias and WB checks.
+
+Before any leaf is committed, failure cleanup releases the entire two-page
+allocator extent if its exact owner claim is still present. After either leaf
+has been published, all potentially reachable data/table pages are preserved
+and remain allocator-owned; no partial release is attempted. The root remains
+inactive and never becomes activation-ready through this smoke.
+
+This does not populate kernel/boot/direct-map regions, perform the complete
+post-registration alias-guard scan, run the full build/seal pipeline, or
+activate the address space. No CR3/TLB operation, AP startup, or AP mapping is
+performed. GitHub Actions run #674 (run ID `48912240051`) passed on
+implementation commit `19321e219884a49f338a16aad416d2b7bcc932d9`, including
+native NASM assembly/link, ordered OVMF/QEMU boot, NMI, machine-check,
+double-fault/IST1 delivery, and final outcome enforcement.
+
+## Previous verified single-page inactive-root mapping — Milestone 169
 
 Startup now allocates one PAGE_OWNER_GENERIC RAM page and maps it at one
 controlled 4-KiB virtual address in the M168 inactive root. paging_plan_map_4k

@@ -373,6 +373,24 @@ class PagingSpaceLifecycleTests(unittest.TestCase):
         self.assertEqual([m.virtual_base for m in self.space.mappings], [0x4000, 0x5000])
         self.assertEqual(self.space.generation, 3)
 
+    def test_register_two_contiguous_pages_as_one_ledger_range(self) -> None:
+        request = self.request(pages=2)
+        self.space.register_verified(self.ctx, request)
+        self.assertEqual(len(self.space.mappings), 1)
+        self.assertEqual(self.space.mappings[0], Mapping(
+            request.virtual_base, request.physical_base, 2,
+            request.owner_id, request.map_flags,
+        ))
+        self.assertEqual(self.space.generation, 2)
+
+    def test_reject_missing_owner_on_second_page_of_range(self) -> None:
+        del self.ctx.page_owners[0x41000]
+        self.expect_error(ERR_OWNER, lambda: self.space.register_verified(self.ctx, self.request(pages=2)))
+
+    def test_reject_wrong_translation_on_second_page_of_range(self) -> None:
+        self.ctx.translations[0x5000] = Walk(0x42000, writable=True, nx=True)
+        self.expect_error(ERR_MAPPING, lambda: self.space.register_verified(self.ctx, self.request(pages=2)))
+
     def test_reject_owner_mismatch(self) -> None:
         self.expect_error(ERR_OWNER, lambda: self.space.register_verified(self.ctx, self.request(owner=99)))
 

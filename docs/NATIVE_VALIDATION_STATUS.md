@@ -1411,3 +1411,35 @@ creation on an empty remote, rejection when an ancestor branch appears after
 the probe, and atomic rollback when a conflicting tag appears after the probe.
 These tests exercise Git's real lease and atomic-push behavior without any
 external network or repository credentials.
+
+
+## Milestone 170 — two-page mapping in an inactive root
+
+Extended the inactive-root construction smoke to claim one contiguous
+two-page `PAGE_OWNER_GENERIC` extent, commit two adjacent 4-KiB leaves, and
+register both pages as one address-space ledger range. The first leaf uses
+the full commit backend to create the required intermediate tables. The
+second plan verifies that the parent chain already exists and uses the
+existing zero-table 4-KiB commit path. The lifecycle verifier checks both
+pages independently before publishing a single two-page ledger record.
+
+The startup smoke independently walks both leaves and checks their exact
+physical translations, supervisor-RW/NX permissions, 4-KiB size, and
+non-global/PAT-index-zero state. It then refreshes the page-access registry at
+the final allocator generation, registering the root, both data pages, and
+all child tables only after their active identity aliases and WB properties
+are re-verified. A failure before any commit can release the complete extent;
+after a leaf is published, its reachable data/table pages remain owned.
+
+GitHub Actions run #674 (run ID `48912240051`) passed on implementation
+commit `19321e219884a49f338a16aad416d2b7bcc932d9`. All source/ABI/build
+audits, boot/artifact and transactional-build tests, firmware and memory
+reference tests, native NASM assembly/link, OVMF/QEMU startup with the
+two-page progress marker, NMI delivery, machine-check delivery,
+double-fault/IST1 delivery, and final CI outcome enforcement succeeded.
+
+M170 remains a construction-only step. It does not populate the complete
+kernel/boot/direct-map address space, run the full post-registration alias
+guard scan or build/seal pipeline, activate the root, switch CR3, invalidate
+TLBs, or start APs. Physical-hardware and SMP activation validation remain
+outstanding.
