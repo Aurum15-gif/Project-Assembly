@@ -39,6 +39,7 @@ EXTERN address_space_build_owner_detail
 EXTERN address_space_build_owner_pa
 EXTERN address_space_build_owner_owner
 EXTERN address_space_build_owner_flags
+EXTERN address_space_build_owner_probe_status
 EXTERN isr_common
 EXTERN isr_common_end
 EXTERN kernel_exception_dispatch
