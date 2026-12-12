@@ -406,7 +406,7 @@ def test_checked_table_walk_call_abi() -> None:
 
 
 def test_inactive_mapping_smoke_contract() -> None:
-    """The first live mapping uses the transaction and exact ledger verifier."""
+    """The two-page mapping uses the transaction and exact ledger verifier."""
     abi = (ROOT / "include/page_allocator.inc").read_text(encoding="utf-8")
     entry = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
     source = PAGE_ALLOCATOR_ASM
@@ -423,6 +423,8 @@ def test_inactive_mapping_smoke_contract() -> None:
         assert token in source, token
     refresh = source[source.index("page_allocator_mapping_refresh_access:"):source.index("; M170 startup smoke")]
     assert "MAP_SMOKE_PAGE_COUNT         2" in source
+    assert "mov rax, [rsp + MAP_SMOKE_TABLE_INDEX]" not in smoke
+    assert smoke.count("mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]") >= 4
     for token in (
         "call page_allocator_allocate",
         "mov esi, MAP_SMOKE_PAGE_COUNT",

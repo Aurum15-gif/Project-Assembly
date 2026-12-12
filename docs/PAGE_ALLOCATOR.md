@@ -226,6 +226,24 @@ page tables, CR3, or TLB state. Mutations require the global paging lock, IF=0,
 and the current SMP reclamation barrier to permit them; the allocator does not
 implement an independent lock or online-CPU protocol.
 
+## Multi-page inactive-root consumer — Milestone 170
+
+The M170 startup smoke uses `page_allocator_allocate` to claim a contiguous
+two-page `PAGE_OWNER_GENERIC` extent. Each physical page is independently
+validated and mapped as a 4-KiB leaf; the address-space ledger represents the
+extent as one range with `page_count=2`. The final page-access registry
+contains separate verified identity-alias records for both data pages, in
+addition to the inactive root and intermediate tables.
+
+The allocator ABI and its metadata-only contract are unchanged. Before the
+first leaf is committed, a failed attempt may release the entire two-page
+extent under the normal allocator lock and owner checks. Once a leaf has been
+published, the pages remain owned so no reachable mapping can reference
+released memory. The M170 runtime smoke passed the native OVMF/QEMU and
+exception-delivery gates in GitHub Actions run #674
+(run ID `48912240051`), implementation commit
+`19321e219884a49f338a16aad416d2b7bcc932d9`.
+
 ## Safety boundary
 
 Allocation, claim, and release modify only kernel-owned BSS metadata. They do not:
