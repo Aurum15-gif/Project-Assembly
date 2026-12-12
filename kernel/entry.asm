@@ -980,23 +980,10 @@ kernel_entry:
     lea rdi, [rel direct_map_install_context_record]
     call direct_map_install
     mov [rel direct_map_install_status], eax
-    test eax, eax
-    jnz .allocator_direct_map_failed
-    cmp dword [rel direct_map_install_info_record + DIRECT_MAP_INSTALL_INFO.flags], (DIRECT_MAP_INSTALL_FLAG_VALID | DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE)
-    jne .allocator_direct_map_failed
-    mov rax, [rel direct_map_install_info_record + DIRECT_MAP_INSTALL_INFO.expected_4k_leaves]
-    cmp rax, [rel direct_map_install_info_record + DIRECT_MAP_INSTALL_INFO.committed_4k_leaves]
-    jne .allocator_direct_map_failed
-    mov rax, [rel direct_map_install_info_record + DIRECT_MAP_INSTALL_INFO.expected_2m_leaves]
-    cmp rax, [rel direct_map_install_info_record + DIRECT_MAP_INSTALL_INFO.committed_2m_leaves]
-    jne .allocator_direct_map_failed
-    mov rax, [rel direct_map_info_record + DIRECT_MAP_INFO.total_bytes]
-    cmp rax, [rel direct_map_install_info_record + DIRECT_MAP_INSTALL_INFO.committed_bytes]
-    jne .allocator_direct_map_failed
 
-    ; Allocating direct-map tables advanced the allocator generation. Rebase
-    ; PAGE_ACCESS_INFO while preserving every old identity row only after
-    ; revalidating its ownership, translation, write permission, and WB type.
+    ; Allocating or rolling back table pages advances the allocator generation.
+    ; Rebase even on a clean installer failure so old access rows cannot remain
+    ; silently stale. Retained partial-install tables are also re-registered.
     lea rdi, [rel page_allocator_root_smoke_context]
     lea rsi, [rel direct_map_alias_context_record]
     xor edx, edx
@@ -1006,11 +993,29 @@ kernel_entry:
     cmp eax, 1
     jne .allocator_direct_map_refresh_failed
 
+    mov eax, [rel direct_map_install_status]
+    test eax, eax
+    jnz .allocator_direct_map_failed
+    cmp dword [rel direct_map_install_info_record + DIRECT_MAP_INSTALL_INFO.flags], (DIRECT_MAP_INSTALL_FLAG_VALID | DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE)
+    jne .allocator_direct_map_verify_failed
+    mov rax, [rel direct_map_install_info_record + DIRECT_MAP_INSTALL_INFO.expected_4k_leaves]
+    cmp rax, [rel direct_map_install_info_record + DIRECT_MAP_INSTALL_INFO.committed_4k_leaves]
+    jne .allocator_direct_map_verify_failed
+    mov rax, [rel direct_map_install_info_record + DIRECT_MAP_INSTALL_INFO.expected_2m_leaves]
+    cmp rax, [rel direct_map_install_info_record + DIRECT_MAP_INSTALL_INFO.committed_2m_leaves]
+    jne .allocator_direct_map_verify_failed
+    mov rax, [rel direct_map_info_record + DIRECT_MAP_INFO.total_bytes]
+    cmp rax, [rel direct_map_install_info_record + DIRECT_MAP_INSTALL_INFO.committed_bytes]
+    jne .allocator_direct_map_verify_failed
+
     lea rdi, [rel serial_direct_map_install_ready]
     call arch_serial_write
     jmp .allocator_inactive_mapping_done
 .allocator_direct_map_refresh_failed:
     mov dword [rel direct_map_install_status], 0x100
+    jmp .allocator_direct_map_failed
+.allocator_direct_map_verify_failed:
+    mov dword [rel direct_map_install_status], 0x200
 .allocator_direct_map_failed:
     lea rdi, [rel serial_direct_map_install_failed]
     call arch_serial_write
