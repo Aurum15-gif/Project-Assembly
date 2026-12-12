@@ -235,7 +235,7 @@ class EcamReadReferenceTests(unittest.TestCase):
             self.assertIn(token, SOURCE)
 
     def test_registry_entry_storage_is_checked_before_mapping_authorization(self) -> None:
-        capacity = SOURCE.index("mov ecx, [r15 + MMIO_REGISTRY_INFO.capacity]")
+        capacity = SOURCE.index("mov edx, [r15 + MMIO_REGISTRY_INFO.capacity]")
         pointer = SOURCE.index("mov r10, [r15 + MMIO_REGISTRY_INFO.entries_pointer]")
         extent = SOURCE.index("imul r11, MMIO_REGISTRY_ENTRY_size")
         separation = SOURCE.index("ECAM_READ_ARRAY_DISJOINT r10, r11, r12, MCFG_INFO_size")
