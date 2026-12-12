@@ -1452,7 +1452,6 @@ for token in (
     "paging_walk_virtual",
     "direct_map_install_bucket_delta",
     "PAGING_MAP_FLAG_LARGE_2M",
-    "DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE",
     "DIRECT_MAP_INSTALL_FLAG_PARTIAL",
     "DIRECT_MAP_INSTALL_INFO.expected_4k_leaves",
     "DIRECT_MAP_INSTALL_INFO.expected_2m_leaves",
@@ -1506,6 +1505,8 @@ if "tools/test_direct_map_install.py" not in MAKEFILE or "tools/test_direct_map_
     raise AssertionError("Direct-map installer reference tests are not in make check/py_compile")
 if "call direct_map_install" not in KERNEL:
     raise AssertionError("M174 inactive-root direct-map installation is not wired into startup")
+if "DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE" not in DIRECT_MAP_INSTALL:
+    raise AssertionError("Installer success state does not distinguish a completed inactive build")
 install_call = KERNEL.index("call direct_map_install")
 mapping_smoke_call = KERNEL.index("call page_allocator_inactive_mapping_smoke")
 mapping_success_guard = KERNEL.rfind("cmp dword [rel page_allocator_mapping_smoke_status], 0", 0, install_call)
