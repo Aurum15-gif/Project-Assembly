@@ -79,6 +79,7 @@ extern page_allocator_mapping_resolve_writable_alias
 extern page_allocator_mapping_table_allocate
 extern page_allocator_mapping_table_release
 extern page_allocator_mapping_refresh_access
+extern page_allocator_inactive_mapping_data_base
 extern ap_trampoline_resources_runtime_smoke
 extern page_access_init
 extern paging_space_init
@@ -994,15 +995,16 @@ kernel_entry:
     ; page through fresh writable identity-alias and WB proofs.
     lea rdi, [rel page_allocator_root_smoke_context]
     lea rsi, [rel direct_map_alias_context]
-    xor edx, edx
+    mov rdx, [rel page_allocator_inactive_mapping_data_base]
     lea rcx, [rel direct_map_table_cookie]
-    xor r9d, r9d
+    mov r9d, PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES
     call page_allocator_mapping_refresh_access
     mov [rel direct_map_access_refresh_status], eax
     cmp eax, 1
     jne .direct_map_access_refresh_failed
     mov eax, [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
     inc eax
+    add eax, PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES
     cmp eax, [rel page_access_info_record + PAGE_ACCESS_INFO.mapping_count]
     jne .direct_map_access_refresh_failed
     mov rax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.generation]
