@@ -50,9 +50,9 @@ the kernel root does not map.
    SMP mutation policy, and the exact expected generation.
 3. Require the candidate space to be VALID|SEALED|TLB_FLUSH_REQUIRED with PCID 0
    and the same root, and locate the unique inactive candidate descriptor.
-4. `mov cr3` with the bare root PA (PCID 0, bit 63 clear), then toggle CR4.PGE
-   off and back to its original value. That invalidates all TLB entries,
-   including global ones, regardless of whether PGE was originally set.
+4. `mov cr3` with the bare root PA (PCID 0, bit 63 clear). If CR4.PGE was set,
+   toggle it 1->0->1; the 1->0 transition invalidates global entries. If PGE
+   was already clear, the CR3 reload has flushed all entries and PGE is untouched.
 5. Read CR3 back; it must name the kernel root with PCID 0.
 6. Publish: slot zero becomes VALID|INACTIVE, the candidate becomes
    VALID|ACTIVE|KERNEL_COVERED, the root-set generation advances, and the space
