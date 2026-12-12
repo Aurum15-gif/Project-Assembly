@@ -103,13 +103,13 @@ pci_enumerate:
     jae .inventory_full
     shl eax, 4
     lea r8, [rbx + PCI_INFO_RECORDS_OFFSET + rax]
-    mov [r8 + 0], r9d
-    mov [r8 + 4], r10d
-    mov [r8 + 8], r12b
-    mov [r8 + 9], r13b
-    mov [r8 + 10], r14b
-    mov [r8 + 11], r11b
-    mov dword [r8 + 12], 0
+    mov [r8 + PCI_DEVICE_RECORD.vendor_device], r9d
+    mov [r8 + PCI_DEVICE_RECORD.class_revision], r10d
+    mov [r8 + PCI_DEVICE_RECORD.bus], r12b
+    mov [r8 + PCI_DEVICE_RECORD.device], r13b
+    mov [r8 + PCI_DEVICE_RECORD.function], r14b
+    mov [r8 + PCI_DEVICE_RECORD.header_type], r11b
+    mov dword [r8 + PCI_DEVICE_RECORD.flags], PCI_DEVICE_FLAG_PRESENT
     inc dword [rbx + PCI_INFO.device_count]
 
 .next_function:

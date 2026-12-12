@@ -7,6 +7,17 @@
 %define PCI_CONFIG_MECHANISM_1    1
 %define PCI_INFO_RECORDS_OFFSET   16
 %define PCI_DEVICE_RECORD_SIZE    16
+%define PCI_DEVICE_FLAG_PRESENT   (1 << 0)
+
+struc PCI_DEVICE_RECORD
+    .vendor_device:         resd 1
+    .class_revision:        resd 1
+    .bus:                   resb 1
+    .device:                resb 1
+    .function:              resb 1
+    .header_type:           resb 1
+    .flags:                 resd 1
+endstruc
 
 struc PCI_INFO
     .device_count:          resd 1
@@ -16,6 +27,12 @@ struc PCI_INFO
     .records:               resb PCI_MAX_FUNCTIONS * PCI_DEVICE_RECORD_SIZE
 endstruc
 
+%if PCI_DEVICE_RECORD_size != PCI_DEVICE_RECORD_SIZE
+    %error "PCI_DEVICE_RECORD layout changed; update the enumerator"
+%endif
+%if PCI_DEVICE_RECORD.flags != 12
+    %error "PCI_DEVICE_RECORD flags offset changed"
+%endif
 %if PCI_INFO.records != PCI_INFO_RECORDS_OFFSET
     %error "PCI_INFO record offset changed; update the enumeration code"
 %endif
