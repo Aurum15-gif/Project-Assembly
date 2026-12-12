@@ -1397,7 +1397,10 @@ direct_map_install:
     lock cmpxchg qword [r12], rdx
     jne .install_locked
     mov rdi, rbx
-    call direct_map_install_preflight_locked
+    ; Public preflight acquires/releases the shared paging lock around the
+    ; validation snapshot. Each later leaf transaction acquires that lock
+    ; independently inside paging_commit_map_full.
+    call direct_map_install_preflight
     test eax, eax
     jnz .install_preflight_failed
     mov rbp, [rbx + DIRECT_MAP_INSTALL_CONTEXT.install_info]
