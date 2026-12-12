@@ -1132,6 +1132,8 @@ for token in (
     "FULL_LOCAL_TABLE_COUNT", "FULL_LOCAL_PHYS_ARRAY", "FULL_LOCAL_ALIAS_ARRAY",
     "FULL_LOCAL_ROLLBACK_FAIL", "call rax", "call paging_global_lock_try_acquire", "mfence",
     "FULL_LOCAL_START_INDEX", "FULL_LOCAL_LEAF_LEVEL",
+    "mov r11d, (1 | 2 | 4)",
+    "Non-leaf entries must remain permissive",
     "PAGING_MAP_FLAG_LARGE_2M", ".full_leaf_slot_parent_alias",
     ".full_publish_leaf_parent_alias", "mov [r8 + rdx * 8], rax",
     "PAGING_PLAN_FLAG_COMMITTED", "PAGING_ERROR_COMMIT_ACTIVE_ROOT",
