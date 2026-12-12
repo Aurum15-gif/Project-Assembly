@@ -930,8 +930,10 @@ unavailable, and no VM or physical-hardware boot has occurred.
 Added CR0/CR3/CR4/EFER capture and a read-only four-/five-level page-table
 walker for 4-KiB, 2-MiB, and supported 1-GiB leaves. The walker validates
 canonical addresses, present bits, MAXPHYADDR, NXE, huge-page placement and
-alignment, and effective permissions. At this milestone it required an
-external trusted table-page resolver and was not called during startup.
+alignment, and effective permissions. At M21 it required an external trusted
+table-page resolver and was not called during startup. M174 later uses the
+walker for independent verification of the allocator-RAM direct map in a
+private inactive root through the constrained UEFI identity resolver.
 
 ---
 
@@ -1583,8 +1585,10 @@ by the boot path.
 6. Because only never-activated roots are accepted and global leaves are
    rejected, no target TLB entry can exist. No TLB invalidation or CR3 change is
    performed; the future PCID-0 activation flush requirement remains set.
-7. The module is linked but not called during startup. It remains BSP-only and
-   requires trusted exclusive-owner, writable-alias, and release callbacks.
+7. At M27 the module was linked but not called during startup. M173 later
+   exercises it during the disjoint inactive-root mapping/unmapping smoke; it
+   remains BSP-only and requires trusted exclusive-owner, writable-alias, and
+   release callbacks.
 
 The reference model does not execute NASM. Native assembly/link validation and
 QEMU/OVMF/physical hardware testing remain outstanding. Do not use this source
@@ -1669,15 +1673,14 @@ hardware testing remain outstanding.
 
 ### Runtime boundary
 
-The new 2-MiB leaf path remains opt-in and is not called during startup. It
-operates only on exclusive, kernel-owned inactive roots and performs no CR3
-activation or TLB operation. The target-validator callback must prove ownership
-and effective cache eligibility of the complete 2-MiB physical extent. The
-physical-address-space ledger and unmap path remain 4-KiB-only.
-
-`make check` passes, but these are source checks and Python reference models.
-NASM is unavailable, so no assembly or link verification has been performed;
-QEMU/OVMF and physical-hardware boot tests remain outstanding.
+At M30 the new 2-MiB leaf path was not yet called during startup. M174 now
+exercises it for aligned interiors of the allocator-RAM direct map in the
+private inactive root. It still operates only on exclusive, kernel-owned
+inactive roots and performs no CR3 activation or TLB operation. The
+target-validator callback must prove ownership and effective cache eligibility
+of the complete 2-MiB physical extent. The physical-address-space ledger and
+unmap path remain 4-KiB-only. M174's native/OVMF validation is recorded in the
+current snapshot above; physical-hardware testing remains outstanding.
 
 
 ## Original direct-map installer implementation — Milestone 31 (startup integration added by M174)
