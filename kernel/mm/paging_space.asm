@@ -3408,6 +3408,10 @@ paging_aperture_authorize_plan:
     cmp eax, PAGING_APERTURE_ROW_BUILDING
     jne .applan_bad_frame
 .applan_state_ok:
+    mov rax, [rbx + PAGING_EDIT_CONTEXT.paging_info]
+    mov eax, [rax + PAGING_INFO.virtual_address_bits]
+    cmp eax, [r10 + PAGING_APERTURE_ROW.virtual_address_bits]
+    jne .applan_bad_frame
     mov rax, [r10 + PAGING_APERTURE_ROW.manifest_generation]
     cmp rax, [rel paging_alias_manifest_generation]
     jne .applan_bad_frame
