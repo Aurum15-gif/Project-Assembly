@@ -12,6 +12,8 @@ ROOT = Path(__file__).resolve().parents[1]
 INSTALL_ASM = (ROOT / "kernel/mm/direct_map_install.asm").read_text(encoding="utf-8")
 MEMORY_INFO_ASM = (ROOT / "include/memory_info.inc").read_text(encoding="utf-8")
 DIRECT_MAP_ABI = (ROOT / "include/direct_map.inc").read_text(encoding="utf-8")
+PAGING_SMP_ASM = (ROOT / "kernel/mm/paging_smp.asm").read_text(encoding="utf-8")
+PAGING_COMMIT_ASM = (ROOT / "kernel/mm/paging_commit_full.asm").read_text(encoding="utf-8")
 
 PAGE = 0x1000
 LARGE = 0x200000
@@ -178,6 +180,22 @@ def iter_leaf_map(extents, level_count: int):
 
 
 class DirectMapInstallAssemblyContractTests(unittest.TestCase):
+    def test_installer_preflight_releases_global_lock_before_leaf_transactions(self):
+        install = INSTALL_ASM.split("direct_map_install:\\n", 1)[1]
+        install = install.split(".install_input:", 1)[0]
+        self.assertIn("call direct_map_install_preflight\\n", install)
+        self.assertNotIn("call direct_map_install_preflight_locked", install)
+
+        preflight = INSTALL_ASM.split("direct_map_install_preflight_impl:", 1)[1]
+        preflight = preflight.split(".pre_alias:", 1)[0]
+        self.assertIn("call paging_global_lock_try_acquire", preflight)
+        self.assertIn("call paging_global_lock_release", preflight)
+
+        commit = PAGING_COMMIT_ASM.split("paging_commit_map_full:", 1)[1]
+        commit = commit.split(".full_locked:", 1)[0]
+        self.assertIn("call paging_global_lock_try_acquire", commit)
+        self.assertIn("cmpxchg qword [rel paging_global_mutation_lock]", PAGING_SMP_ASM)
+
     def test_installer_imports_memory_usable_abi(self):
         self.assertIn('%include "include/memory_info.inc"', INSTALL_ASM)
         self.assertIn("DIRECT_MAP_MAX_RANGES", INSTALL_ASM)
