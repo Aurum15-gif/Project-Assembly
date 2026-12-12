@@ -528,6 +528,7 @@ direct_map_install_estimate:
 %define PF_INFO_SAFE       168
 %define PF_CALLER_HELD     176
 %define PF_ACQUIRED        180
+%define PF_RETURN_STATUS    184
 
 direct_map_install_preflight:
     xor esi, esi
@@ -1254,11 +1255,15 @@ direct_map_install_preflight_impl:
     mov [rdx + DIRECT_MAP_INSTALL_INFO.last_error], eax
     mov dword [rdx + DIRECT_MAP_INSTALL_INFO.flags], (DIRECT_MAP_INSTALL_FLAG_VALID | DIRECT_MAP_INSTALL_FLAG_FAILED)
 .pre_return:
+    ; Lock release is a callback and may clobber EAX. Preserve the installer
+    ; preflight result across it so success remains exactly zero.
+    mov [rsp + PF_RETURN_STATUS], eax
     cmp dword [rsp + PF_ACQUIRED], 1
     jne .pre_return_unlocked
     mov rax, [rsp + PF_LOCK]
     call paging_global_lock_release
 .pre_return_unlocked:
+    mov eax, [rsp + PF_RETURN_STATUS]
     add rsp, 200
     pop r15
     pop r14
