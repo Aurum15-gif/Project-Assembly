@@ -7,6 +7,13 @@ import unittest
 
 from test_paging_alias_guard import Root, ScanError, _scan_root, minimal_root
 
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PAGING_SPACE_SOURCE = (ROOT / "kernel/mm/paging_space.asm").read_text()
+PAGING_SOURCE = (ROOT / "kernel/mm/paging.asm").read_text()
+APERTURE_ABI = (ROOT / "include/paging_aperture.inc").read_text()
+
 PAGE = 0x1000
 U64_LIMIT = 1 << 64
 EFI_LOADER_DATA = 2
