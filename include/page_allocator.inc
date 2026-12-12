@@ -77,3 +77,31 @@ endstruc
 %if PAGE_ALLOCATOR_INFO_size != 72
     %error "PAGE_ALLOCATOR_INFO layout changed without ABI review"
 %endif
+
+; Bounded BSP smoke for constructing an empty, allocator-owned inactive root.
+; It verifies the root page through the active identity alias, zeroes it only
+; after page_access registration, adds the empty root to the sealed root
+; inventory, and initializes its empty PAGING_SPACE ledger. It does not build
+; kernel mappings or make the root activation-ready.
+%define PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT_VALID (1 << 0)
+struc PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT
+    .allocator_info:       resq 1
+    .page_access_info:     resq 1
+    .active_paging_info:   resq 1
+    .resolver_cookie:      resq 1
+    .cache_policy_info:    resq 1
+    .root_set:             resq 1
+    .alias_guard_context:  resq 1
+    .target_paging_info:   resq 1
+    .root_descriptor:      resq 1
+    .space_info:           resq 1
+    .space_context:        resq 1
+    .mapping_storage:      resq 1
+    .mapping_capacity:     resd 1
+    .flags:                resd 1
+    .reserved:             resq 1
+endstruc
+
+%if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT_size != 112
+    %error "PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT must remain 112 bytes"
+%endif
