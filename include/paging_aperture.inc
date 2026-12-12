@@ -1,7 +1,10 @@
 ; Root-scoped sparse firmware page-table aperture reservation ABI.
 %define PAGING_APERTURE_MAX_RESERVATIONS 16
 %define PAGING_APERTURE_SIZE             0x10000000
-%define PAGING_APERTURE_ROW_VALID        1
+%define PAGING_APERTURE_REGISTRY_VALID     1
+%define PAGING_APERTURE_ROW_RESERVED       1
+%define PAGING_APERTURE_ROW_BUILDING       2
+%define PAGING_APERTURE_ROW_VERIFIED       3
 
 %define PAGING_APERTURE_ERROR_NONE       0
 %define PAGING_APERTURE_ERROR_INPUT      45
@@ -20,6 +23,7 @@
 ; This sparse VA reservation is deliberately distinct from PAGING_SPACE_MAPPING.
 struc PAGING_APERTURE_ROW
     .root_physical:        resq 1
+    .root_set_pointer:     resq 1
     .root_generation:      resq 1
     .root_set_generation:  resq 1
     .manifest_generation:  resq 1
@@ -34,8 +38,8 @@ struc PAGING_APERTURE_ROW
     .reserved:              resd 1
 endstruc
 
-%if PAGING_APERTURE_ROW_size != 88
-    %error "PAGING_APERTURE_ROW must remain exactly 88 bytes"
+%if PAGING_APERTURE_ROW_size != 96
+    %error "PAGING_APERTURE_ROW must remain exactly 96 bytes"
 %endif
 
 ; Reserve an entirely unmapped 256-MiB interval for one inactive root.
