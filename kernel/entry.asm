@@ -1082,20 +1082,30 @@ kernel_entry:
     lea rdi, [rel serial_direct_map_refresh_rows]
     call arch_serial_write
     lea rsi, [rel page_access_ranges]
-    mov rdi, [rsi + PAGE_ACCESS_RANGE.virtual_base]
+    push rbx
+    mov rbx, rsi
+    mov rdi, [rbx + PAGE_ACCESS_RANGE.virtual_base]
     call arch_serial_write_hex64
-    mov rdi, [rsi + PAGE_ACCESS_RANGE.page_count]
+    mov rdi, [rbx + PAGE_ACCESS_RANGE.physical_base]
     call arch_serial_write_hex64
-    add rsi, PAGE_ACCESS_RANGE_size
-    mov rdi, [rsi + PAGE_ACCESS_RANGE.virtual_base]
+    mov rdi, [rbx + PAGE_ACCESS_RANGE.page_count]
     call arch_serial_write_hex64
-    mov rdi, [rsi + PAGE_ACCESS_RANGE.page_count]
+    mov edi, [rbx + PAGE_ACCESS_RANGE.owner_id]
     call arch_serial_write_hex64
-    add rsi, PAGE_ACCESS_RANGE_size
-    mov rdi, [rsi + PAGE_ACCESS_RANGE.virtual_base]
+    mov edi, [rbx + PAGE_ACCESS_RANGE.flags]
     call arch_serial_write_hex64
-    mov rdi, [rsi + PAGE_ACCESS_RANGE.page_count]
+    add rbx, PAGE_ACCESS_RANGE_size
+    mov rdi, [rbx + PAGE_ACCESS_RANGE.virtual_base]
     call arch_serial_write_hex64
+    mov rdi, [rbx + PAGE_ACCESS_RANGE.physical_base]
+    call arch_serial_write_hex64
+    mov rdi, [rbx + PAGE_ACCESS_RANGE.page_count]
+    call arch_serial_write_hex64
+    mov edi, [rbx + PAGE_ACCESS_RANGE.owner_id]
+    call arch_serial_write_hex64
+    mov edi, [rbx + PAGE_ACCESS_RANGE.flags]
+    call arch_serial_write_hex64
+    pop rbx
     jmp .allocator_direct_map_failed
 .allocator_direct_map_verify_failed:
     mov dword [rel direct_map_install_status], 0x200
@@ -1700,7 +1710,7 @@ serial_direct_map_owner_phase:
 serial_direct_map_register_phase:
     db '; registry validator phase/index (hex): ', 0
 serial_direct_map_refresh_rows:
-    db '; first three registry virtual bases/page counts (hex): ', 0
+    db '; first two registry row fields: VA/PA/pages/owner/flags (hex): ', 0
 serial_paging_context_ready:
     db 'Project Assembly: active x86-64 paging context captured; walking is resolver-gated', 13, 10, 0
 serial_paging_context_unavailable:
