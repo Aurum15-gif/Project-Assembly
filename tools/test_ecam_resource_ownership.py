@@ -168,6 +168,12 @@ def validate_resource_ownership(mcfg: Mcfg | None, memory: MemoryInventory | Non
     if memory.reservations_pointer + MAX_RESERVATIONS * 24 > U64_MAX:
         return False
 
+    ranges_end = memory.ranges_pointer + memory.stored_count * 32
+    reservations_end = memory.reservations_pointer + MAX_RESERVATIONS * 24
+    if (memory.ranges_pointer < reservations_end
+            and memory.reservations_pointer < ranges_end):
+        return False
+
     owners = 0
     for region in memory.ranges:
         if region.flags & RANGE_VALID == 0 or region.flags & ~0x3FF:
@@ -352,6 +358,30 @@ class EcamResourceOwnershipReferenceTests(unittest.TestCase):
             with self.subTest(mutation=mutation):
                 self.assertFalse(validate_resource_ownership(Mcfg(), replace(MemoryInventory(), **mutation), 0))
 
+    def test_range_and_reservation_storage_must_not_overlap(self) -> None:
+        for ranges_pointer, reservations_pointer in (
+            (0x200000, 0x200000),
+            (0x200000, 0x200010),
+            (0x200040, 0x200000),
+        ):
+            memory = replace(
+                MemoryInventory(),
+                ranges_pointer=ranges_pointer,
+                reservations_pointer=reservations_pointer,
+            )
+            with self.subTest(ranges_pointer=ranges_pointer, reservations_pointer=reservations_pointer):
+                self.assertFalse(validate_resource_ownership(Mcfg(), memory, 0))
+
+    def test_adjacent_inventory_storage_arrays_are_allowed(self) -> None:
+        ranges_pointer = 0x200000
+        reservations_pointer = ranges_pointer + 32
+        memory = replace(
+            MemoryInventory(),
+            ranges_pointer=ranges_pointer,
+            reservations_pointer=reservations_pointer,
+        )
+        self.assertTrue(validate_resource_ownership(Mcfg(), memory, 0))
+
     def test_range_capacity_and_pointer_must_be_bounded(self) -> None:
         for mutation in (
             {"ranges_capacity": MAX_RANGES + 1},
@@ -461,6 +491,7 @@ class EcamResourceOwnershipAssemblyContractTests(unittest.TestCase):
             "MEMORY_MAP_FLAG_VALID", "MEMORY_MAP_INFO.descriptor_count",
             "MEMORY_MAP_INFO.stored_count", "MEMORY_MAP_INFO.rejected_count",
             "MEMORY_RANGE.type", "EFI_MEMORY_MAPPED_IO", "MEMORY_MAP_MAX_RESERVATIONS",
+            "exclusive end of range-array storage", "inventory_storage_disjoint",
         ):
             self.assertIn(token, SOURCE)
 
