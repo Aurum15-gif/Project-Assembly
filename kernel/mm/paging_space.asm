@@ -3771,6 +3771,18 @@ paging_aperture_verify:
     jne .apverify_root_next
     cmp dword [rdx + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
     jne .apverify_state
+    mov rax, [rdx + PAGING_ROOT_DESCRIPTOR.table_resolver]
+    cmp rax, [r12 + PAGING_SPACE_CONTEXT.table_resolver]
+    jne .apverify_context
+    mov rax, [rdx + PAGING_ROOT_DESCRIPTOR.resolver_cookie]
+    cmp rax, [r12 + PAGING_SPACE_CONTEXT.resolver_cookie]
+    jne .apverify_context
+    mov rax, [rdx + PAGING_ROOT_DESCRIPTOR.table_owner_validator]
+    cmp rax, [r12 + PAGING_SPACE_CONTEXT.table_owner_validator]
+    jne .apverify_context
+    mov rax, [rdx + PAGING_ROOT_DESCRIPTOR.owner_cookie]
+    cmp rax, [r12 + PAGING_SPACE_CONTEXT.table_owner_cookie]
+    jne .apverify_context
     jmp .apverify_root_found
 .apverify_root_next:
     inc ecx
