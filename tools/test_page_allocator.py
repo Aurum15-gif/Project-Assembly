@@ -424,7 +424,8 @@ def test_inactive_mapping_smoke_contract() -> None:
     refresh = source[source.index("page_allocator_mapping_refresh_access:"):source.index("; M173 startup smoke")]
     paging_abi = (ROOT / "include/paging.inc").read_text(encoding="utf-8")
     assert "PAGING_SPACE_UNMAP_CONTEXT_size != 56" in paging_abi
-    assert "MAP_SMOKE_PAGE_COUNT         4" in source
+    assert "%define PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES 4" in abi
+    assert "MAP_SMOKE_PAGE_COUNT         PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES" in source
     assert "mov rax, [rsp + MAP_SMOKE_TABLE_INDEX]" not in smoke
     assert smoke.count("mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]") >= 4
     for token in (
