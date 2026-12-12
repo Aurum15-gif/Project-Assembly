@@ -35,6 +35,10 @@ EXTERN paging_root_set_register_inactive
 EXTERN address_space_build_stage
 EXTERN address_space_build_ledger_range
 EXTERN address_space_build_ledger_error
+EXTERN address_space_build_owner_detail
+EXTERN address_space_build_owner_pa
+EXTERN address_space_build_owner_owner
+EXTERN address_space_build_owner_flags
 EXTERN isr_common
 EXTERN isr_common_end
 EXTERN kernel_exception_dispatch
