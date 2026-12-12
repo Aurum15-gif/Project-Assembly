@@ -1489,8 +1489,9 @@ The NASM routines are not assembled or executed by the Python reference tests.
 5. It publishes parent links top-down and the final leaf only after all
    failure-prone work has completed. Pre-publication failures release pages in
    reverse order; failed release is reported as an unlinked leak.
-6. The new backend does not edit the active root, switch CR3, execute `INVLPG`,
-   or modify CR0/CR4/EFER. It remains opt-in and is not called during startup.
+6. The backend does not edit the active root, switch CR3, execute `INVLPG`,
+   or modify CR0/CR4/EFER. M174 later wires it into startup through the direct-map
+   installer, which commits only into a private inactive root.
 7. The root ownership/lifecycle callback must prove the root has never been
    activated, or guarantee all associated PCID translations are flushed before
    the next activation. Inactivity alone is not enough to exclude stale TLB
@@ -1679,7 +1680,7 @@ NASM is unavailable, so no assembly or link verification has been performed;
 QEMU/OVMF and physical-hardware boot tests remain outstanding.
 
 
-## Current milestone — inactive RAM direct-map construction (Milestone 31)
+## Original direct-map installer implementation — Milestone 31 (startup integration added by M174)
 
 **Source integrated:** yes
 **Python reference tests:** passing (`make check`)
@@ -1713,17 +1714,23 @@ QEMU/OVMF and physical-hardware boot tests remain outstanding.
 
 ### Runtime boundary
 
-The module is assembled and linked by `build.sh` but is not called during
-startup. It only accepts a private, kernel-owned inactive root and requires
-interrupts disabled, APs offline, stable trusted callbacks, and no concurrent
-allocator mutation. It performs no CR3 activation, global-page installation,
-active firmware-root edits, or TLB invalidation. The direct map remains
-prospective until a later activation lifecycle and page-access registration
-step verifies the active root.
+M31 originally left this installer disconnected from startup. M174
+supersedes that boundary: startup now invokes it after the M173 inactive-root
+mapping/unmapping smoke, configures allocator-backed table callbacks, and
+independently verifies each committed leaf in the private inactive root.
+After every attempt, startup rebases the active-root page-access registry for
+the inactive root, retained smoke data pages, and all still-owned table pages.
+The installer still does not activate the root, install global mappings in the
+active root, change CR3, or invalidate TLBs. The direct-map leaves are not
+registered in the per-root mapping ledger or active-root page-access registry,
+so the built root is not activation-ready.
 
-The reference tests do not execute NASM. NASM, YASM, LLVM's assembler, and QEMU
-are unavailable, so assembly/link and QEMU/OVMF/physical-hardware testing remain
-outstanding. Do not use this source on the target PC yet.
+The M174 implementation passed PR run #48921362494 and push run #48921359646,
+including NASM assembly/link, OVMF/QEMU boot with the direct-map and
+page-access-registry marker, and NMI, machine-check, and double-fault/IST1
+delivery. It was merged to `main` at
+`4354886e976cd8b840749ed6ae3f01c9ec244045`. Physical-hardware testing and
+future address-space activation remain outstanding.
 
 ## Milestone 34 — ordered inactive address-space construction
 
