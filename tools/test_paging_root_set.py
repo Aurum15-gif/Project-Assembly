@@ -385,9 +385,13 @@ class RootSetLifecycleTests(unittest.TestCase):
             "(PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)",
             "mfence",
             "mov cr3, rax",
+            "mov rax, cr4",
+            "test rax, (1 << 7)",
+            "jz .act_pge_flush_done",
             "xor rcx, (1 << 7)",
             "mov cr4, rcx",
             "mov cr4, rax",
+            ".act_pge_flush_done:",
             "mov rax, cr3",
             "bt rax, 63",
             "(PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)\n",
@@ -404,6 +408,8 @@ class RootSetLifecycleTests(unittest.TestCase):
         # Post-switch validation precedes the lock release on the success path.
         tail = code[code.index("inc qword [r14 + PAGING_SPACE_INFO.activation_generation]"):]
         self.assertLess(tail.index("call paging_root_set_validate_locked"), tail.index("call paging_global_lock_release"))
+        self.assertLess(code.index("jz .act_pge_flush_done"), code.index("mov cr4, rcx"))
+        self.assertLess(code.index("mov cr3, rax"), code.index("test rax, (1 << 7)"))
         # Exactly one CR3 write; CR3 is loaded with the bare root PA (PCID 0).
         self.assertEqual(len(re.findall(r"\bmov\s+cr3\s*,", code)), 1)
         self.assertIn("mov rax, r12", code.split("mov cr3, rax")[0].rsplit("mfence", 1)[1])
