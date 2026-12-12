@@ -374,7 +374,7 @@ class EcamResourceOwnershipReferenceTests(unittest.TestCase):
 
     def test_adjacent_inventory_storage_arrays_are_allowed(self) -> None:
         ranges_pointer = 0x200000
-        reservations_pointer = ranges_pointer + MAX_RANGES * 32
+        reservations_pointer = ranges_pointer + 32
         memory = replace(
             MemoryInventory(),
             ranges_pointer=ranges_pointer,
