@@ -190,7 +190,7 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
         preflight = preflight.split(".pre_alias:", 1)[0]
         self.assertIn("call paging_global_lock_try_acquire", preflight)
         self.assertIn("call paging_global_lock_release", preflight)
-        cleanup = preflight.split(".pre_return:", 1)[1].split(".pre_return_unlocked:", 1)[0]
+        cleanup = preflight.split("\n.pre_return:\n", 1)[1].split("\n.pre_return_unlocked:\n", 1)[0]
         self.assertIn("cmp dword [rsp + PF_ACQUIRED], 1", cleanup)
         self.assertIn("mov [rsp + PF_TEMP], rax", cleanup)
         self.assertIn("call paging_global_lock_release", cleanup)
