@@ -1168,7 +1168,45 @@ direct_map_install_preflight_impl:
     mov eax, [rsp + PF_OWNER_SLOTS]
     cmp rcx, rax
     ja .pre_capacity
-    mov rax, [rdx + PAGE_ALLOCATOR_INFO.generation]
+
+    ; The callback journal is a separate hard resource limit. Validate it
+    ; before the first leaf commit so a short journal cannot leave a partial
+    ; inactive root after allocator mutations have begun.
+    mov rdx, [rsp + PF_ALLOC]
+    cmp dword [rdx + PAGING_TABLE_ALLOC_CONTEXT.flags], PAGING_TABLE_ALLOC_CONTEXT_VALID
+    jne .pre_context
+    cmp dword [rdx + PAGING_TABLE_ALLOC_CONTEXT.reserved], 0
+    jne .pre_context
+    mov rax, [rdx + PAGING_TABLE_ALLOC_CONTEXT.allocate_cookie]
+    test rax, rax
+    jz .pre_context
+    test rax, 7
+    jnz .pre_context
+    cmp dword [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags], PAGE_ALLOCATOR_TABLE_COOKIE_VALID
+    jne .pre_context
+    cmp dword [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.reserved], 0
+    jne .pre_context
+    mov rdx, [rsp + PF_ALLOCATOR]
+    cmp [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.allocator_info], rdx
+    jne .pre_context
+    cmp dword [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], 0
+    jne .pre_context
+    mov ecx, [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity]
+    test ecx, ecx
+    jz .pre_capacity
+    cmp ecx, PAGE_ALLOCATOR_MAPPING_MAX_TABLES
+    ja .pre_context
+    mov rdx, [rsp + PF_INFO]
+    mov rdx, [rdx + DIRECT_MAP_INSTALL_INFO.estimated_table_pages]
+    cmp rdx, rcx
+    ja .pre_capacity
+    mov rdx, [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer]
+    test rdx, rdx
+    jz .pre_context
+    test rdx, 7
+    jnz .pre_context
+    mov rax, [rsp + PF_ALLOCATOR]
+    mov rax, [rax + PAGE_ALLOCATOR_INFO.generation]
     mov [rsp + PF_TEMP], rax
     mov rax, [rsp + PF_INFO]
     mov rdx, [rsp + PF_TEMP]
