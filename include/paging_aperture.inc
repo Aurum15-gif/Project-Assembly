@@ -29,8 +29,9 @@ struc PAGING_APERTURE_ROW
     .virtual_end:          resq 1
     .capability:           resq 1
     .manifest_count:       resd 1
+    .virtual_address_bits:  resd 1
     .flags:                resd 1
-    .reserved:             resq 1
+    .reserved:              resd 1
 endstruc
 
 %if PAGING_APERTURE_ROW_size != 88
