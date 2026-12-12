@@ -18,6 +18,9 @@ inactive root remains unsealed and inactive: no CR3 switch, TLB invalidation,
 data-page release, or AP startup occurs. This tests the checked ledger
 split/trim/reclaim lifecycle, not activation readiness.
 
+
+
+The M172 implementation passed GitHub Actions run #773 (run ID `48917302435`) on commit `e88e3d9b9f59cd3d24f38d52cc9773f1a433630d`. The run passed source/ABI audits, host reference tests, native NASM assembly/link, OVMF/QEMU startup with the required three-page marker, NMI and machine-check delivery, double-fault/IST1 delivery, and final validation-outcome enforcement.
 ## Previous milestone — two-page unmap and table reclamation (Milestone 171)
 
 M171 extended the M170 two-page inactive-root mapping smoke through two
