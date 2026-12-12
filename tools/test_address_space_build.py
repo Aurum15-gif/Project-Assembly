@@ -957,9 +957,11 @@ for token in ("ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.flags",
     assert token in owner, token
 build = ASM[ASM.index("address_space_build_inactive:"):ASM.index("address_space_build_seal:")]
 assert "call direct_map_install" in build
-assert "call boot_map_plan_build" in build
+assert "call boot_map_plan_build" not in build
 assert "call boot_map_install" in build
-assert build.index("call direct_map_install") < build.index("call boot_map_plan_build") < build.index("call boot_map_install")
+assert build.index("call direct_map_install") < build.index("call boot_map_install")
+assert "BOOT_MAP_PLAN_INFO.level_count" in build
+assert "PAGING_INFO.level_count" in build
 for token in ("PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count",
               "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity",
               "PAGE_ACCESS_MAX_MAPPINGS - (1 + PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES)",
