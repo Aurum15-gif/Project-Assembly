@@ -35,12 +35,13 @@ def calculate_address(
     register_offset: int,
 ) -> int | None:
     """Pure reference implementation of the assembly routine's contract."""
-    if inventory.flags & (FLAG_TABLE_VALID | FLAG_HAS_ALLOCATIONS) != (
-        FLAG_TABLE_VALID | FLAG_HAS_ALLOCATIONS
-    ):
+    expected_flags = FLAG_TABLE_VALID | FLAG_HAS_ALLOCATIONS
+    if inventory.flags != expected_flags or inventory.rejected_count != 0:
         return None
     allocations = inventory.allocations or []
     if not 1 <= len(allocations) <= MAX_ALLOCATIONS:
+        return None
+    if inventory.source_count != len(allocations):
         return None
     if not (0 <= segment <= 0xFFFF and 0 <= bus <= 0xFF):
         return None
@@ -117,6 +118,28 @@ class EcamAddressReferenceTests(unittest.TestCase):
         malformed_flags = Inventory(flags=FLAG_HAS_ALLOCATIONS)
         self.assertIsNone(calculate_address(malformed_flags, 0, 32, 0, 0, 0))
 
+    def test_partial_truncated_or_malformed_inventory_flags_are_rejected(self) -> None:
+        for extra_flag in (1 << 1, 1 << 2, 1 << 4):
+            damaged = Inventory(
+                flags=FLAG_TABLE_VALID | FLAG_HAS_ALLOCATIONS | extra_flag,
+                source_count=2,
+                allocations=self.inventory.allocations.copy(),
+            )
+            self.assertIsNone(calculate_address(damaged, 0, 32, 0, 0, 0))
+
+    def test_rejected_or_unrepresented_source_allocations_are_rejected(self) -> None:
+        allocations = self.inventory.allocations.copy()
+        rejected = Inventory(
+            flags=FLAG_TABLE_VALID | FLAG_HAS_ALLOCATIONS,
+            source_count=len(allocations), rejected_count=1, allocations=allocations,
+        )
+        missing = Inventory(
+            flags=FLAG_TABLE_VALID | FLAG_HAS_ALLOCATIONS,
+            source_count=len(allocations) + 1, allocations=allocations,
+        )
+        self.assertIsNone(calculate_address(rejected, 0, 32, 0, 0, 0))
+        self.assertIsNone(calculate_address(missing, 0, 32, 0, 0, 0))
+
     def test_inventory_count_above_capacity_is_rejected(self) -> None:
         allocation = Allocation(0xE0000000, 0, 32, 63)
         oversized = Inventory(
@@ -156,7 +179,9 @@ class EcamAddressAssemblyContractTests(unittest.TestCase):
             "GLOBAL pcie_ecam_calculate_address",
             "pcie_ecam_calculate_address:",
             "MCFG_FLAG_TABLE_VALID", "MCFG_FLAG_HAS_ALLOCATIONS",
-            "MCFG_MAX_ALLOCATIONS", "cmp r14d, 31", "cmp r15d, 7",
+            "MCFG_MAX_ALLOCATIONS", "MCFG_INFO_size", "test rbx, 7",
+            "MCFG_INFO.source_count", "MCFG_INFO.rejected_count",
+            "cmp r14d, 31", "cmp r15d, 7",
             "cmp ebp, 4092", "test ebp, 3", "jc .return",
             "MCFG_ALLOCATION.segment_group", "MCFG_ALLOCATION.start_bus",
             "MCFG_ALLOCATION.end_bus", "MCFG_ALLOCATION.base_address",
