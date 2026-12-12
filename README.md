@@ -2,7 +2,43 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — two-page mapping in an inactive root (Milestone 170)
+## Current milestone — two-page unmap and table reclamation (Milestone 171)
+
+M171 extends the M170 two-page inactive-root mapping smoke through the
+corresponding teardown path. It first unmaps the lower virtual page while the
+adjacent upper page remains mapped. The operation must trim the one ledger row
+to the surviving page, increment the space generation, and leave all shared
+intermediate tables owned and linked.
+
+The smoke then unmaps the remaining page. With the last leaf removed, the
+backend proves each child table in the path is empty, detaches the chain from
+leaf level toward the root, removes the final ledger row, and increments the
+generation again. The allocator-backed release callback must reclaim every
+detached child page in LIFO order; the table allocation journal must end empty.
+The inactive root is retained and the caller-owned two-page data extent is
+never released by unmap. The page-access registry is refreshed to the final
+allocator generation after the removals.
+
+The smoke checks the absent first PTE and still-present sibling after the first
+unmap, then checks an empty ledger, zero table-release failures, the exact
+reclaimed-table count, retained root ownership, and retained ownership of both
+data pages after the second unmap. The writable-alias verifier accepts a
+verified 4-KiB, 2-MiB, or 1-GiB active-root leaf while requiring exact physical
+translation and effective supervisor-RW permissions; the target mapping being
+removed remains an exact 4-KiB non-global leaf.
+
+This is still a narrow construction/lifecycle smoke, not a complete or
+activation-ready address space. It does not populate kernel/boot mappings or a
+direct map, perform the full post-registration alias-guard scan, run the full
+address-space build/seal pipeline, or activate the root. No CR3 switch, TLB
+invalidation, AP startup, or AP resource mapping occurs.
+
+The M171 runtime path passed OVMF/QEMU startup and the exception-delivery gates
+in GitHub Actions run #719 (run ID `48914668081`) on implementation commit
+`81435b8c8ad29326d11a9f00d4c7e0897dac113c`. A final documentation-inclusive
+validation is being run against the cleaned milestone head.
+
+## Previous milestone — two-page mapping in an inactive root (Milestone 170)
 
 M170 extends the M169 single-page construction smoke by allocating one
 contiguous two-page extent owned as `PAGE_OWNER_GENERIC` and mapping it at two
