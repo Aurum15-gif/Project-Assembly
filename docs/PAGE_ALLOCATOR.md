@@ -244,6 +244,22 @@ exception-delivery gates in GitHub Actions run #674
 (run ID `48912240051`), implementation commit
 `19321e219884a49f338a16aad416d2b7bcc932d9`.
 
+## Three-page interior-unmap consumer — Milestone 173
+
+M173 extends the allocator-backed inactive-root mapping smoke to a contiguous
+three-page data extent. The first unmap removes the middle page, splitting one
+ledger row into two sorted one-page rows while preserving both outer leaves
+and all child tables. The second unmap deletes the lower row; the upper row
+compacts into the first slot and the vacated slot is scrubbed. The final unmap
+removes the upper leaf and reclaims the complete now-empty child-table chain
+through the LIFO release journal.
+
+The runtime checks the ledger generation and exact rows after each operation,
+the missing middle/lower translations, the surviving upper translation,
+zeroed unused ledger storage, zero release failures, an empty table journal,
+and continued ownership of all three data pages plus the inactive root. The
+page-access registry is rebased to the final allocator generation.
+
 ## Two-page unmap consumer — Milestone 171
 
 M171 drives the checked unmap API with the same allocator-owned two-page
