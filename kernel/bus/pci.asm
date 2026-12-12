@@ -2,7 +2,7 @@
 ;
 ; Scans all 256 buses. It tests function zero first and checks the
 ; multifunction bit in the header type before examining functions 1..7.
-; A fixed 128-function inventory avoids dynamic allocation in the bootstrap
+; A fixed 65,536-function inventory avoids dynamic allocation in the bootstrap
 ; kernel. Enumeration is read-only with respect to PCI configuration space.
 ;
 ; ABI: pci_enumerate(RDI=PCI_INFO*), EAX=record count.
