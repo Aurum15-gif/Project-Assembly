@@ -57,6 +57,15 @@ print("address-space seal: 10 structural checks passed")
 # verified paging-space ledger, and sealing requires ledger completion.
 assert "EXTERN paging_space_register_verified" in ASM
 assert "call paging_space_register_verified" in ASM
+# The lifecycle ledger keeps only W/U/NX; owner verification must recover
+# the original cache policy from the immutable boot range (notably UC framebuffer).
+owner_start = ASM.index("address_space_build_validate_mapping_owner:")
+owner_end = ASM.index(".mapping_owner_allocator:", owner_start)
+owner_code = ASM[owner_start:owner_end]
+assert "and ecx, PAGING_SPACE_MAP_MASK" in owner_code
+assert "BOOT_MAP_RANGE.map_flags" in owner_code
+assert "mov edx, [rax + BOOT_MAP_RANGE.map_flags]" in owner_code
+assert "call boot_map_target_validate" in owner_code
 assert "BOOT_MAP_CONTEXT.ranges_pointer" in ASM
 assert "BOOT_MAP_CONTEXT.ranges_capacity" in ASM
 assert "BOOT_MAP_PLAN_INFO.ranges_pointer" in ASM
