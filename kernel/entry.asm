@@ -24,6 +24,7 @@ default rel
 %include "include/direct_map_install.inc"
 %include "include/cache_policy.inc"
 %include "include/boot_map.inc"
+%include "include/address_space_build.inc"
 %include "include/paging_alias_guard.inc"
 %include "include/paging_root_set.inc"
 %include "include/mmio_registry.inc"
