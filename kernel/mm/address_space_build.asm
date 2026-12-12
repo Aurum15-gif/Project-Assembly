@@ -1547,6 +1547,7 @@ address_space_build_verify_descriptor_state:
     cmp ax, BSP_KERNEL_DS_SELECTOR
     jne .descriptor_invalid
 .descriptor_gs_valid:
+    mov dword [rel address_space_activation_stage_record], 100
 
     mov rbp, [r12 + BSP_TRANSITION_STATE.gdtr_base]
     mov r15, [r12 + BSP_TRANSITION_STATE.idtr_base]
@@ -1560,6 +1561,7 @@ address_space_build_verify_descriptor_state:
     mov rax, BSP_GDT_DATA_DESCRIPTOR
     cmp [rbp + 16], rax
     jne .descriptor_invalid
+    mov dword [rel address_space_activation_stage_record], 101
 
     ; Decode the TSS descriptor's 64-bit base and validate its type, limit,
     ; present bit, reserved fields, and canonical/aligned storage address.
@@ -1571,6 +1573,7 @@ address_space_build_verify_descriptor_state:
     jne .descriptor_invalid
     cmp dword [rbp + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 12], 0
     jne .descriptor_invalid
+    mov dword [rel address_space_activation_stage_record], 102
 
     movzx eax, word [rbp + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 2]
     movzx edx, byte [rbp + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 4]
@@ -1587,6 +1590,7 @@ address_space_build_verify_descriptor_state:
     jz .descriptor_invalid
     test r13, 0xF
     jnz .descriptor_invalid
+    mov dword [rel address_space_activation_stage_record], 103
 
     mov r14, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_context]
     test r14, r14
@@ -1603,6 +1607,7 @@ address_space_build_verify_descriptor_state:
     call address_space_transition_verify_range
     test eax, eax
     jnz .descriptor_failed
+    mov dword [rel address_space_activation_stage_record], 104
 
     ; Validate fixed/reserved TSS fields and the I/O-map base. This bootstrap
     ; TSS has RSP0 plus IST1..IST3; IST4..IST7 and unused RSP fields are zero.
@@ -1628,6 +1633,7 @@ address_space_build_verify_descriptor_state:
     jne .descriptor_invalid
     cmp word [r13 + BSP_TSS_IO_MAP_BASE], BSP_TSS_SIZE
     jne .descriptor_invalid
+    mov dword [rel address_space_activation_stage_record], 105
 
     ; Snapshot the four stack tops and require page-aligned, nonempty,
     ; mutually disjoint bootstrap stacks.
@@ -1644,6 +1650,7 @@ address_space_build_verify_descriptor_state:
     CAPTURE_TSS_STACK_TOP BSP_TSS_IST2, 48
     CAPTURE_TSS_STACK_TOP BSP_TSS_IST3, 56
 %undef CAPTURE_TSS_STACK_TOP
+    mov dword [rel address_space_activation_stage_record], 106
 
 %macro CHECK_TSS_STACKS_DISJOINT 2
     mov rax, [rsp + %1]
@@ -1667,6 +1674,7 @@ address_space_build_verify_descriptor_state:
     CHECK_TSS_STACKS_DISJOINT 40, 56
     CHECK_TSS_STACKS_DISJOINT 48, 56
 %undef CHECK_TSS_STACKS_DISJOINT
+    mov dword [rel address_space_activation_stage_record], 107
 
     ; Every byte of RSP0, IST1, IST2, and IST3 stack storage must be present,
     ; supervisor, identity-mapped, writable, NX, WB/PAT0, and non-global.
@@ -1689,6 +1697,7 @@ address_space_build_verify_descriptor_state:
     VERIFY_TSS_STACK 48
     VERIFY_TSS_STACK 56
 %undef VERIFY_TSS_STACK
+    mov dword [rel address_space_activation_stage_record], 108
 
     ; Walk all 256 IDT gates. Each entry must be a present ring-0 interrupt
     ; gate targeting the kernel code selector, with the exact IST policy used
@@ -1752,7 +1761,7 @@ address_space_build_verify_descriptor_state:
     jmp .descriptor_idt_loop
 
 .descriptor_ok:
-    mov dword [rel address_space_activation_stage_record], 44
+    mov dword [rel address_space_activation_stage_record], 109
     xor eax, eax
     jmp .descriptor_return
 .descriptor_failed:
