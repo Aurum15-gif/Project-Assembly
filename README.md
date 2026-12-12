@@ -35,8 +35,9 @@ invalidation, AP startup, or AP resource mapping occurs.
 
 The M171 runtime path passed OVMF/QEMU startup and the exception-delivery gates
 in GitHub Actions run #719 (run ID `48914668081`) on implementation commit
-`81435b8c8ad29326d11a9f00d4c7e0897dac113c`. A final documentation-inclusive
-validation is being run against the cleaned milestone head.
+`81435b8c8ad29326d11a9f00d4c7e0897dac113c`. The final documentation-inclusive
+validation passed in GitHub Actions run #737 (run ID `48914977303`) on commit
+`93621c730670e124dfbd52bc29f21f1e6ed93417`.
 
 ## Previous milestone — two-page mapping in an inactive root (Milestone 170)
 

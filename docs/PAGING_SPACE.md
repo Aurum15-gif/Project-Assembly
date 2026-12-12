@@ -139,8 +139,9 @@ The smoke does not activate the target root, change CR3, invalidate a TLB,
 release either data page, or start APs. It is not a complete kernel/boot/direct
 map build or activation pipeline. The runtime path passed OVMF/QEMU and the
 exception-delivery gates in GitHub Actions run #719 on implementation commit
-`81435b8c8ad29326d11a9f00d4c7e0897dac113c`; final cleaned-head validation is
-being run after documentation changes.
+`81435b8c8ad29326d11a9f00d4c7e0897dac113c`; the final documentation-inclusive
+validation passed in GitHub Actions run #737 (run ID `48914977303`) on commit
+`93621c730670e124dfbd52bc29f21f1e6ed93417`.
 
 ## Two-page verified mapping in an inactive root — Milestone 170
 

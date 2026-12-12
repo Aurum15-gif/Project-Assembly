@@ -1465,8 +1465,9 @@ GitHub Actions run #719 (run ID `48914668081`) passed the M171 runtime path,
 including native NASM assembly/link, OVMF/QEMU startup and ordered M171
 progress markers, NMI, machine-check, double-fault/IST1, and final required
 outcome enforcement. That run used implementation commit
-`81435b8c8ad29326d11a9f00d4c7e0897dac113c`; a final validation is being run
-on the cleaned and documentation-inclusive milestone head.
+`81435b8c8ad29326d11a9f00d4c7e0897dac113c`; final documentation-inclusive
+validation passed in GitHub Actions run #737 (run ID `48914977303`) on commit
+`93621c730670e124dfbd52bc29f21f1e6ed93417`.
 
 M171 remains a narrow BSP-only construction/lifecycle smoke. The complete
 kernel/boot/direct-map build and seal pipeline, AP startup, SMP-safe page-table

@@ -116,7 +116,8 @@ the page-access registry matches the final allocator generation.
 The reference model includes a two-page trim-then-prune sequence and a source
 contract for all supported active-root alias leaf sizes. The M171 OVMF/QEMU
 runtime path and exception-delivery gates passed in GitHub Actions run #719;
-final documentation-inclusive validation is being run against the cleaned
-milestone head. This startup smoke remains BSP-only and leaves the root
+final documentation-inclusive validation passed in GitHub Actions run #737
+(run ID `48914977303`) on commit
+`93621c730670e124dfbd52bc29f21f1e6ed93417`. This startup smoke remains BSP-only and leaves the root
 inactive; physical hardware, SMP, activation, and TLB lifecycle validation are
 still required before production use.
