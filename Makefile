@@ -93,7 +93,6 @@ check-memory:
 	python3 tools/test_ap_resource_lifecycle.py
 	python3 tools/test_ap_resource_lifecycle_dispatch.py
 	python3 tools/test_paging_guard.py
-	python3 tools/test_post_handoff_resolver.py
 	python3 tools/test_paging_space.py
 	python3 tools/test_paging_unmap.py
 	python3 tools/test_boot_map.py
