@@ -218,9 +218,9 @@ gdt_data32:
     dw 0xFFFF, 0
     db 0, 0x92, 0xCF, 0
 gdt_code64:
-    dq 0x00AF9A000000FFFF
+    dq 0x00AF9B000000FFFF
 gdt_data64:
-    dq 0x00CF92000000FFFF
+    dq 0x00CF93000000FFFF
 gdt_end:
 gdtr:
     dw gdt_end - gdt_table - 1

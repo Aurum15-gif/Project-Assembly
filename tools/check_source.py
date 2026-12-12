@@ -150,8 +150,8 @@ if "lgdt [rel gdtr]" not in ARCH or "lidt [rel idtr]" not in ARCH:
 if "mov [rel gdtr + 2], rax" not in ARCH or "mov [rel idtr + 2], rax" not in ARCH:
     raise AssertionError("Descriptor-table bases are not set to runtime addresses")
 if ("dq BSP_GDT_CODE_DESCRIPTOR" not in ARCH or "dq BSP_GDT_DATA_DESCRIPTOR" not in ARCH
-        or not re.search(r"%define\s+BSP_GDT_CODE_DESCRIPTOR\s+0x00AF9A000000FFFF", DESCRIPTOR_ABI)
-        or not re.search(r"%define\s+BSP_GDT_DATA_DESCRIPTOR\s+0x00CF92000000FFFF", DESCRIPTOR_ABI)):
+        or not re.search(r"%define\s+BSP_GDT_CODE_DESCRIPTOR\s+0x00AF9B000000FFFF", DESCRIPTOR_ABI)
+        or not re.search(r"%define\s+BSP_GDT_DATA_DESCRIPTOR\s+0x00CF93000000FFFF", DESCRIPTOR_ABI)):
     raise AssertionError("Expected flat 64-bit kernel GDT descriptors are missing")
 if "resb BSP_IDT_BYTE_SIZE" not in ARCH or "dw BSP_IDT_BYTE_SIZE - 1" not in ARCH:
     raise AssertionError("IDT does not contain 256 16-byte entries")
