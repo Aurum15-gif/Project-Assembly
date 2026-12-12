@@ -572,7 +572,7 @@ page_access_register_verified:
     push r13
     push r14
     push r15
-    sub rsp, 88
+    sub rsp, 104
     cld
     mov rbx, rdi                    ; access info
     mov rbp, rsi                    ; allocator info
@@ -693,7 +693,7 @@ page_access_register_verified:
     mov [rsp + 32], rax             ; insertion index defaults to count
     mov qword [rsp + 40], 0         ; previous virtual end
     mov qword [rsp + 48], 0         ; insertion index found flag
-    mov dword [rsp + 68], 0         ; exact existing row found
+    mov dword [rsp + 80], 0         ; exact existing row found
     xor ecx, ecx                    ; mapping index
 .reg_validate_loop:
     mov [rsp + 56], ecx
@@ -783,7 +783,7 @@ page_access_register_verified:
     jne .reg_fail_input
     ; Idempotence is valid only for one exact row. A duplicated row means
     ; the registry invariant is already corrupt and must not be normalized.
-    cmp dword [rsp + 68], 0
+    cmp dword [rsp + 80], 0
     jne .reg_fail_ledger
     mov eax, [rsp + 56]
     shl rax, 5
@@ -791,7 +791,7 @@ page_access_register_verified:
     cmp dword [rax + PAGE_ACCESS_RANGE.owner_id], r15d
     jne .reg_fail_owner_mismatch
     mov dword [rsp + 72], 1
-    mov dword [rsp + 68], 1
+    mov dword [rsp + 80], 1
 .reg_check_physical_overlap:
     mov rax, r9
     cmp rax, [rsp + 8]
@@ -822,7 +822,7 @@ page_access_register_verified:
     jmp .reg_validate_loop
 
 .reg_insert:
-    cmp dword [rsp + 68], 1
+    cmp dword [rsp + 80], 1
     je .reg_existing_success
     mov eax, [rsp + 16]
     cmp eax, [rsp + 24]
@@ -890,7 +890,7 @@ page_access_register_verified:
 .reg_no_info:
     xor eax, eax
 .reg_return:
-    add rsp, 88
+    add rsp, 104
     pop r15
     pop r14
     pop r13
