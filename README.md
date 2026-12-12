@@ -2,7 +2,31 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — live AP resource reservation smoke (Milestone 165)
+## Current milestone — live AP page-access zero gate (Milestone 166)
+
+M166 extends the live AP resource reservation smoke to exercise the physical
+access safety boundary. After allocating the stack and offset-rounded
+CPU-local extent, startup initializes an empty PAGE_ACCESS_INFO registry at
+the current allocator generation and calls page_access_zero_owned for both
+actual AP-owned extents. Both requests must fail with
+PAGE_ACCESS_ERROR_NOT_MAPPED, preserve the allocator generation and owner
+records, and leave the mapping count at zero. The smoke then releases both
+extents and reinitializes the empty registry at the restored allocator epoch.
+
+The test proves that physical ownership alone does not authorize dereferencing
+or zeroing a page. No AP resource is mapped, read, written, zeroed, or launched.
+Successful verified-alias registration and zeroing, AP mapping/initialization,
+the lifecycle dispatcher, INIT/SIPI, AP-side execution, and CR3 activation
+remain disconnected from startup.
+
+GitHub Actions run #619 (run ID 48904078421) passed on commit
+99cfac6d1211669712c34adbd8941b9e1b3f8921. All five host-validation groups,
+native NASM assembly/link, OVMF/QEMU boot with both AP-resource smoke markers,
+and NMI, machine-check, and double-fault/IST1 delivery passed. Final CI
+outcome enforcement passed. This is BSP-side emulated fail-closed validation,
+not successful AP page access, AP execution, or physical-hardware testing.
+
+## Previous milestone — live AP resource reservation smoke (Milestone 165)
 
 M165 connects the BSP-side `ap_trampoline_resources_allocate` routine to the
 live physical-page allocator during startup. A deliberately noncanonical
