@@ -106,15 +106,18 @@ and permission checks, global/huge rejection, stale/active/sealed roots,
 lock/IF policy, alias failures, capacity/generation limits, release leaks, and
 retention of data-page ownership. It does not execute the NASM module.
 
-The module is linked into the kernel and is exercised by the M171
-startup smoke against two adjacent pages in an inactive root. The smoke checks
+The module is linked into the kernel and is exercised by M171-M173 startup
+smokes in an inactive root. M171 verifies sibling preservation and final table
+reclamation; M172 verifies an interior ledger split; M173 verifies two disjoint
+ledger ranges can be unmapped independently while the other range remains live. The smoke checks
 that the first unmap preserves the second mapping and reclaims no shared table,
 then removes the second mapping and verifies that every now-empty child table
 is reclaimed, the ledger is empty, the root and data pages remain owned, and
 the page-access registry matches the final allocator generation.
 
-The reference model includes a two-page trim-then-prune sequence and a source
-contract for all supported active-root alias leaf sizes. The M171 OVMF/QEMU
+The reference model includes two-page trim-then-prune, three-page interior
+split and outer trimming, and two disjoint-range independent-unmap sequences.
+Source contracts cover all supported active-root alias leaf sizes. The M171 OVMF/QEMU
 runtime path and exception-delivery gates passed in GitHub Actions run #719;
 final documentation-inclusive validation passed in GitHub Actions run #737
 (run ID `48914977303`) on commit
