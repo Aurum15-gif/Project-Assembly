@@ -818,6 +818,7 @@ pcie_ecam_scan_device_functions:
     pop rbx
     ret
 
+.function_pre_invalid:
 .device_pre_invalid:
     mov eax, PCIE_ECAM_READ_STATUS_INVALID
     xor edx, edx
