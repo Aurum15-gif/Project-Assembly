@@ -20,6 +20,8 @@ so later work cannot silently weaken them.
 7. Both the idle path and fatal startup path remain bounded halt loops; the
    fatal path explicitly disables interrupts.
 8. The kernel-ready serial marker is emitted only from the idle path.
+10. The private BSP GDT pre-sets the code/data descriptor accessed bits so CPU
+    selector loads do not mutate descriptor bytes during transition auditing.
 9. After installing its private GDT, the kernel clears inherited FS/GS
    selectors so no hidden selector state continues to reference the firmware
    descriptor table. The kernel does not use FS/GS for bootstrap addressing;
@@ -30,6 +32,7 @@ so later work cannot silently weaken them.
 `tools/test_kernel_startup.py` checks source structure and instruction ordering.
 It does not assemble or execute the NASM source, prove the correctness of the
 machine code, or validate UEFI firmware behavior. `make check` includes these
-eight tests. Native assembly/link, QEMU/OVMF boot, and target-hardware validation
-remain separate required gates. No new paging activation or hardware-state
-change is introduced by this milestone.
+ten invariants. Native assembly/link, QEMU/OVMF boot, and target-hardware validation
+remain separate required gates. No paging activation, CR3/TLB transition, or WRMSR is introduced by this
+milestone. Descriptor-selector normalization and pre-accessed GDT entries are
+explicitly covered above.

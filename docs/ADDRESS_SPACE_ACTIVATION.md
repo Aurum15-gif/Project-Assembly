@@ -6,24 +6,36 @@ replacement kernel address space. The gate produces an
 ledger. It does **not** load CR3, modify CR0/CR4/EFER, execute `INVLPG`, issue an
 INVPCID operation, or otherwise change active paging state.
 
-## Current startup integration — M175
+## Current startup integration — M176
 
-Startup now calls `address_space_build_inactive` after the M173 inactive-root
-mapping/unmapping smoke. M174's allocator-RAM direct map and M175's
-boot-continuity identity mappings are both installed in the same private
-inactive root. The boot-continuity ranges are registered in the sorted
-`PAGING_SPACE_INFO` ledger; startup refreshes and verifies the active-root
-page-access registry for the root, retained smoke data pages, and all still-owned
-table pages. `address_space_build_seal` verifies installer accounting and
-boot-map translations and publishes `ADDRESS_SPACE_BUILD_FLAG_SEALED`.
+Startup invokes `address_space_build_prepare_activation` immediately after
+M175's successful inactive-root build and `address_space_build_seal`. The
+readiness routine captures a fresh 144-byte BSP transition record and calls
+the generation-sealed aggregate precondition verifier. That verifier rechecks
+the active/candidate paging pair, allocator and installer identities,
+generation stability across its unlocked audits, live CPU paging/cache state,
+the continuation/stack ranges, GDT/IDT/TSS/IST state, and the composed fatal
+exception path.
 
-This build seal is distinct from activation readiness. The generic lifecycle
-ledger currently does not record the direct-map leaf extents, and startup does
-not call `address_space_build_prepare_activation`. The candidate root remains
-inactive and is not activation-ready. No CR3 switch, TLB invalidation, AP
-startup, or physical-hardware activation occurs. The preconditions below
-describe the separate later transition-readiness gate, not a transition
-performed by M175.
+Only after those checks succeed does the routine seal the existing
+`PAGING_SPACE_INFO` ledger for activation and publish the valid/ready report.
+Startup independently checks the exact report flags, no-error status, root
+physical address, address-space generation, allocator generation, activation
+generation, required PCID-0 flush value, and corresponding sealed/flush-required
+paging-space flags. The failure path prints report and stage diagnostics and
+halts; the success marker is emitted only when all checks agree.
+
+The gate is a metadata/readiness operation. It does not call
+`paging_space_activate`, write CR3, execute INVLPG/INVPCID, enable interrupts,
+or launch APs. The candidate root remains inactive. A future activation must
+perform a flushing CR3 load with PCID 0 and implement the separate transition
+protocol.
+
+M176 validation: GitHub Actions run #1096 (run ID `48997775468`) passed all
+required native workflow outcomes on commit
+`c96886836922f4a317d43e54ca0eb538d0ee32ec`, including native assembly/link,
+OVMF/QEMU boot through the readiness marker, NMI, machine-check,
+double-fault/IST1 delivery, and final outcome enforcement.
 
 ## Preconditions checked
 

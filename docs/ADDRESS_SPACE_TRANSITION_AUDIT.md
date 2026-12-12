@@ -381,3 +381,32 @@ NMI/MCE/double-fault delivery tests. The new aggregate fault-path call is
 assembled and source-contract tested. The activation-readiness API is not
 invoked by startup, so no live candidate-root gate invocation or CR3 switch is
 claimed.
+
+
+## M176 startup activation-readiness integration
+
+M176 connects the metadata-only readiness gate to the BSP startup path after
+the M175 private-root build and build seal. The gate captures a fresh
+continuation-state record and revalidates candidate RIP/RSP, GDT/GDTR,
+IDT/IDTR, TR/TSS, RSP0/IST1/IST2/IST3 stacks, all IDT handler targets, the
+fatal exception entry/dispatch/diagnostic path, active/candidate paging-mode
+separation, allocator/installer/root-inventory identities, live PAT/MTRR
+state, and generation stability. It then seals `PAGING_SPACE_INFO` and
+publishes the activation-readiness report; startup independently validates
+the report before printing the M176 success marker.
+
+The M176 boot audit also resolved descriptor and permission details found by
+the live verifier: FS/GS selectors inherited from UEFI are cleared after the
+private GDT is loaded; code/data descriptor accessed bits are set in the GDT
+images in advance; and the range walker reloads effective PTE flags after
+leaf-size inspection before testing writable/NX properties.
+
+GitHub Actions run #1096 (run ID `48997775468`) passed native assembly/link,
+OVMF/QEMU readiness boot, NMI/vector-2, machine-check/vector-18,
+double-fault/vector-8 through IST1, and final required-outcome enforcement.
+
+The result is still only a software readiness proof. No candidate-root CR3
+load, TLB invalidation, PCID transition, AP startup, SMP transition, or
+physical-hardware activation is performed. PCID 0 and a flushing CR3 load are
+required for a future activation; the actual transition trampoline and
+post-switch recovery design remain separate work.

@@ -1,6 +1,34 @@
 # Implementation Status
 
-## Current validation snapshot — M175 complete boot-continuity address-space build (December 11, 2026)
+## Current validation snapshot — M176 startup activation-readiness gate (December 12, 2026)
+
+The validated development line is
+`work/m176-activation-readiness-startup-gate`, at commit
+`c96886836922f4a317d43e54ca0eb538d0ee32ec`. GitHub Actions run #1096
+([run ID 48997775468](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48997775468))
+passed the complete required workflow: source/ABI/build-manifest audits,
+boot/artifact regressions, transactional-build checks, firmware inventory
+tests, allocator/paging/address-space reference tests, native NASM assembly/link,
+OVMF/QEMU boot, NMI/vector-2, machine-check/vector-18, double-fault/vector-8
+through IST1, artifact upload, and final required-outcome enforcement.
+
+After the M175 candidate-root build and build seal, BSP startup now calls
+`address_space_build_prepare_activation`. It validates the report independently,
+including exact readiness flags, zero error, candidate-root identity, address
+space/allocator/activation generations, and PCID-0 flush requirement. The gate
+seals `PAGING_SPACE_INFO` metadata and marks the software preconditions ready.
+Failures are fail-closed and retain report plus stage diagnostics.
+
+The M176 debug cycle corrected three concrete issues: inherited FS/GS selectors
+are cleared after the private GDT is installed; code/data GDT descriptors
+pre-set the CPU-managed accessed bit; and the transition range verifier reloads
+`PAGING_RESULT.effective_flags` after the leaf-size check before applying
+permission predicates. Regression tests cover each invariant.
+
+The candidate root remains inactive and is not loaded into CR3. No paging-root
+switch or TLB invalidation is performed; PCID 0 requires a flushing CR3 load
+before a future activation attempt. Physical-hardware qualification, AP startup,
+SMP transition, and the actual CR3/TLB activation protocol remain outstanding.
 
 M175 is merged to `main` at commit
 `c53b4a5bf49bb0b4bef2d50f31b8769cd385866b`. PR workflow run
@@ -47,7 +75,6 @@ represented in the per-root lifecycle ledger, and the separate
 called. No CR3 switch, TLB invalidation, AP startup, or physical-hardware
 activation is performed. Physical-hardware qualification and the future
 activation backend remain outstanding.
-
 
 ## Previous validation snapshot — M174 allocator-RAM direct map (December 11, 2026)
 
