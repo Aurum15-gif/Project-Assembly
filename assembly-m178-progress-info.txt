@@ -1,0 +1,26 @@
+Milestone 178 — kernel-root inventory handoff preflight
+
+Branch: work/m178-kernel-root-inventory-handoff
+Scope: paging root inventory and alias guard, startup preflight, Python reference
+and source-contract tests, README and paging/activation documentation.
+
+Extended root inventory state validation to accept exactly one active root of
+either the original firmware-covered kind or a future kernel-covered kind. The
+firmware root remains pinned to descriptor slot zero while active; a
+kernel-covered active descriptor may occupy any registered slot after a
+future handoff. The alias guard continues scanning every root and verifies the
+active descriptor against live CR3.
+
+Added paging_root_set_prepare_kernel_activation. Startup calls it only after
+the M176 activation-readiness report has been checked. The preflight verifies
+the sealed inventory, expected generation, current firmware-active root,
+unique inactive candidate, candidate root/CR3 agreement, and non-UEFI
+allocator-backed ownership provenance. It runs with IF disabled under the
+shared mutation lock and BSP-only mutation policy.
+
+This milestone is metadata-only. It does not change descriptor flags, write
+CR3 or CR4, flush TLB entries, launch APs, or claim that the candidate root is
+active. The firmware root remains active; M179 can build on this explicit
+inventory contract for a later hardware transition.
+
+GitHub Actions validation passed on both push and pull-request runs (run IDs 49019260732 and 49019255161). Source/ABI/build-manifest audits, boot regression tests, transactional build tests, ACPI/PCIe/AML/UEFI tests, allocator/paging/address-space reference tests, native assembly/link, OVMF boot, NMI delivery, machine-check delivery, and double-fault/IST1 delivery all passed.

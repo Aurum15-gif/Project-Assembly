@@ -40,6 +40,7 @@ GLOBAL paging_root_set_register_inactive
 GLOBAL paging_root_set_unregister_inactive
 GLOBAL paging_root_set_retire_inactive
 GLOBAL paging_root_set_validate_locked
+GLOBAL paging_root_set_prepare_kernel_activation
 GLOBAL paging_root_set_finalize_retired
 GLOBAL paging_validate_uefi_table_owner
 
@@ -439,15 +440,26 @@ paging_root_set_validate_locked:
     jne .validate_no
     mov eax, [rdi + PAGING_ROOT_DESCRIPTOR.flags]
     cmp eax, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_FIRMWARE_COVERED)
-    je .validate_active
+    je .validate_active_firmware
+    cmp eax, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_KERNEL_COVERED)
+    je .validate_active_kernel
     cmp eax, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
     je .validate_desc_flags_ok
     cmp eax, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE | PAGING_ROOT_FLAG_RETIRING)
     jne .validate_no
     jmp .validate_desc_flags_ok
-.validate_active:
+.validate_active_firmware:
     test ebp, ebp
-    jnz .validate_no             ; the firmware-active root is the stable slot 0
+    jnz .validate_no             ; the inherited firmware root remains slot 0
+    mov rax, [rdi + PAGING_ROOT_DESCRIPTOR.paging_info]
+    test dword [rax + PAGING_INFO.flags], PAGING_FLAG_UEFI_IDENTITY_VALIDATED
+    jz .validate_no
+    inc r15d
+    jmp .validate_desc_flags_ok
+.validate_active_kernel:
+    mov rax, [rdi + PAGING_ROOT_DESCRIPTOR.paging_info]
+    test dword [rax + PAGING_INFO.flags], PAGING_FLAG_UEFI_IDENTITY_VALIDATED
+    jnz .validate_no
     inc r15d
 .validate_desc_flags_ok:
     mov rsi, [rdi + PAGING_ROOT_DESCRIPTOR.paging_info]
@@ -651,7 +663,10 @@ paging_root_set_validate_locked:
     mov rax, rbp
     imul rax, PAGING_ROOT_DESCRIPTOR_size
     add rax, r14
-    cmp dword [rax + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_FIRMWARE_COVERED)
+    mov ecx, [rax + PAGING_ROOT_DESCRIPTOR.flags]
+    cmp ecx, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_FIRMWARE_COVERED)
+    je .validate_active_found
+    cmp ecx, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_KERNEL_COVERED)
     je .validate_active_found
     inc ebp
     jmp .validate_active_find
@@ -678,6 +693,156 @@ paging_root_set_validate_locked:
     pop r12
     pop rbp
     pop rbx
+    ret
+
+
+; RDI=sealed root set, RSI=prospective kernel root PA, RDX=expected root-set generation.
+; Read-only preflight for the future firmware-to-kernel active-root handoff.
+; It does not load CR3, change root flags, or alter TLB state.
+paging_root_set_prepare_kernel_activation:
+    test rdi, rdi
+    jz .prepare_invalid_nostack
+    test rdi, 7
+    jnz .prepare_invalid_nostack
+    test rsi, rsi
+    jz .prepare_invalid_nostack
+    test rsi, 0xFFF
+    jnz .prepare_invalid_nostack
+    test rdx, rdx
+    jz .prepare_invalid_nostack
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 8
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .prepare_locked
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .prepare_locked
+    mov rdi, rbx
+    call paging_root_set_validate_locked
+    test eax, eax
+    jz .prepare_state
+    call paging_smp_mutations_allowed
+    test eax, eax
+    jz .prepare_state
+    mov rax, [rbx + PAGING_ROOT_SET_INFO.generation]
+    cmp rax, r13
+    jne .prepare_generation
+    cmp rax, -1
+    je .prepare_generation
+    mov r14, [rbx + PAGING_ROOT_SET_INFO.roots_pointer]
+    mov r15d, [rbx + PAGING_ROOT_SET_INFO.count]
+    cmp dword [r14 + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_FIRMWARE_COVERED)
+    jne .prepare_active
+    mov rbp, [r14 + PAGING_ROOT_DESCRIPTOR.paging_info]
+    cmp [rbp + PAGING_INFO.root_physical], r12
+    je .prepare_active
+    xor r10d, r10d
+    xor r11d, r11d
+    xor r9d, r9d
+.prepare_scan:
+    cmp r10d, r15d
+    jae .prepare_scan_done
+    mov eax, r10d
+    imul rax, PAGING_ROOT_DESCRIPTOR_size
+    add rax, r14
+    cmp dword [rax + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
+    jne .prepare_scan_next
+    mov rdx, [rax + PAGING_ROOT_DESCRIPTOR.paging_info]
+    cmp [rdx + PAGING_INFO.root_physical], r12
+    jne .prepare_scan_next
+    inc r9d
+    mov r11, rdx
+    mov r8, rax
+.prepare_scan_next:
+    inc r10d
+    jmp .prepare_scan
+.prepare_scan_done:
+    cmp r9d, 1
+    jne .prepare_space
+    cmp qword [r8 + PAGING_ROOT_DESCRIPTOR.table_resolver], 0
+    je .prepare_owner
+    cmp qword [r8 + PAGING_ROOT_DESCRIPTOR.resolver_cookie], 0
+    je .prepare_owner
+    cmp qword [r8 + PAGING_ROOT_DESCRIPTOR.table_owner_validator], 0
+    je .prepare_owner
+    cmp qword [r8 + PAGING_ROOT_DESCRIPTOR.owner_cookie], 0
+    je .prepare_owner
+    lea rax, [rel paging_validate_uefi_table_owner]
+    cmp [r8 + PAGING_ROOT_DESCRIPTOR.table_owner_validator], rax
+    je .prepare_owner
+    test dword [r11 + PAGING_INFO.flags], PAGING_FLAG_VALID
+    jz .prepare_space
+    test dword [r11 + PAGING_INFO.flags], PAGING_FLAG_UEFI_IDENTITY_VALIDATED
+    jnz .prepare_owner
+    cmp dword [r11 + PAGING_INFO.reserved], 0
+    jne .prepare_space
+    mov eax, [r11 + PAGING_INFO.physical_address_bits]
+    cmp eax, 32
+    jb .prepare_space
+    cmp eax, 52
+    ja .prepare_space
+    mov rax, [r11 + PAGING_INFO.root_physical]
+    cmp rax, r12
+    jne .prepare_space
+    test rax, 0xFFF
+    jnz .prepare_space
+    mov ecx, [r11 + PAGING_INFO.physical_address_bits]
+    mov rdx, 1
+    shl rdx, cl
+    dec rdx
+    and rdx, -4096
+    and rdx, [r11 + PAGING_INFO.cr3_raw]
+    cmp rdx, r12
+    jne .prepare_space
+    test dword [r11 + PAGING_INFO.flags], PAGING_FLAG_PCID
+    jz .prepare_pcid_ok
+    test qword [r11 + PAGING_INFO.cr3_raw], 0xFFF
+    jnz .prepare_space
+.prepare_pcid_ok:
+    mov eax, PAGING_ROOT_SET_STATUS_OK
+    jmp .prepare_release
+.prepare_owner:
+    mov eax, PAGING_ROOT_SET_STATUS_OWNER
+    jmp .prepare_release
+.prepare_space:
+    mov eax, PAGING_ROOT_SET_STATUS_SPACE
+    jmp .prepare_release
+.prepare_active:
+    mov eax, PAGING_ROOT_SET_STATUS_ACTIVE
+    jmp .prepare_release
+.prepare_generation:
+    mov eax, PAGING_ROOT_SET_STATUS_GENERATION
+    jmp .prepare_release
+.prepare_state:
+    mov eax, PAGING_ROOT_SET_STATUS_STATE
+.prepare_release:
+    mov [rsp], eax
+    call paging_global_lock_release
+    mov eax, [rsp]
+    jmp .prepare_return
+.prepare_locked:
+    mov eax, PAGING_ROOT_SET_STATUS_LOCKED
+.prepare_return:
+    add rsp, 8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.prepare_invalid_nostack:
+    mov eax, PAGING_ROOT_SET_STATUS_INVALID
     ret
 
 ; RDI=sealed root set, RSI=caller-owned PAGING_ROOT_DESCRIPTOR.
