@@ -3204,7 +3204,10 @@ page_allocator_inactive_mapping_smoke:
     lea r8, [rsp + MAP_SMOKE_PLAN]
     call paging_plan_map_4k
     test eax, eax
-    jnz .map_fail
+    jz .map_plan_returned
+    mov [rsp + MAP_SMOKE_STAGE], eax ; expose exact PAGING_ERROR_* on failure
+    jmp .map_fail
+.map_plan_returned:
     mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]
     add eax, 0x70
     mov [rsp + MAP_SMOKE_STAGE], eax
