@@ -1504,8 +1504,25 @@ if '"$BUILD/obj/kernel-direct-map-install.o"' not in BUILD.split("ld.lld", 1)[1]
     raise AssertionError("Direct-map installer is not linked")
 if "tools/test_direct_map_install.py" not in MAKEFILE or "tools/test_direct_map_install.py" not in MAKEFILE.split("py_compile", 1)[1]:
     raise AssertionError("Direct-map installer reference tests are not in make check/py_compile")
-if "call direct_map_install" in KERNEL or "call direct_map_install_preflight" in KERNEL:
-    raise AssertionError("Direct-map installer must remain disconnected from startup")
+if "call direct_map_install" not in KERNEL:
+    raise AssertionError("M174 inactive-root direct-map installation is not wired into startup")
+install_call = KERNEL.index("call direct_map_install")
+mapping_smoke_call = KERNEL.index("call page_allocator_inactive_mapping_smoke")
+mapping_success_guard = KERNEL.rfind("cmp dword [rel page_allocator_mapping_smoke_status], 0", 0, install_call)
+if install_call <= mapping_smoke_call or mapping_success_guard <= mapping_smoke_call:
+    raise AssertionError("Direct-map installation must follow a successful inactive mapping/unmapping smoke")
+for token in (
+    "DIRECT_MAP_INSTALL_CONTEXT.target_paging_info",
+    "inactive_root_smoke_target_info",
+    "page_allocator_validate_table_owner_claim",
+    "page_allocator_mapping_resolve_writable_alias",
+    "page_allocator_mapping_table_allocate",
+    "page_allocator_mapping_table_release",
+    "DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE",
+    "serial_direct_map_install_ready",
+):
+    if token not in KERNEL:
+        raise AssertionError(f"Inactive direct-map startup integration is missing: {token}")
 direct_map_install_code = "\n".join(line.split(";", 1)[0] for line in DIRECT_MAP_INSTALL.splitlines())
 for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b", r"\binvpcid\b"):
     if re.search(forbidden, direct_map_install_code, re.IGNORECASE):
@@ -1516,7 +1533,7 @@ if ".leaf_count_done:" not in DIRECT_MAP_INSTALL or DIRECT_MAP_INSTALL.index(".l
     raise AssertionError("Installer must record a published leaf before independent post-commit verification")
 if "(1 << 8)" not in DIRECT_MAP_INSTALL:
     raise AssertionError("Direct-map leaf verification must reject global entries")
-print("Direct-map installer: preflights exact 4-KiB/2-MiB leaf mix and table budget; builds and independently verifies only an inactive kernel-owned root; startup and active CPU/TLB state remain untouched.")
+print("Direct-map installer: preflights exact 4-KiB/2-MiB leaf mix and table budget; builds and independently verifies only an inactive kernel-owned root; startup installs only into the inactive root; active CPU/TLB state remains untouched.")
 
 
 # Read-only PAT/MTRR capture and effective-WB proof gate the prospective
@@ -1604,9 +1621,12 @@ for token in ("extern cache_policy_capture", "call cache_policy_capture",
         raise AssertionError(f"Cache-policy startup integration missing: {token}")
 if not (KERNEL.index("call direct_map_plan_build") < KERNEL.index("call cache_policy_capture") < KERNEL.index("call direct_map_validate_cache") < KERNEL.index("call page_allocator_init")):
     raise AssertionError("Cache policy must verify the direct-map plan after planning and before allocator startup")
-if "call direct_map_install" in KERNEL or "call paging_commit_map_4k_full" in KERNEL:
-    raise AssertionError("Cache-policy verification must not activate direct-map installation during startup")
-print("Cache policy: read-only PAT/MTRR snapshot, CR0 normal-cache gate, MTRR/PAT type validation, effective-WB interval checks, and direct-map proof marker; no cache-state or page-table writes.")
+if not (KERNEL.index("call direct_map_validate_cache") < KERNEL.index("call page_allocator_init")
+        < KERNEL.index("call page_allocator_inactive_root_smoke")
+        < KERNEL.index("call page_allocator_inactive_mapping_smoke")
+        < KERNEL.index("call direct_map_install")):
+    raise AssertionError("Direct-map installation must follow cache proof and inactive-root allocator smoke tests")
+print("Cache policy: read-only PAT/MTRR snapshot, CR0 normal-cache gate, MTRR/PAT type validation, effective-WB interval checks, and direct-map proof marker; startup installation remains confined to a private inactive root.")
 
 # Boot-continuity mapping plan preserves kernel execution resources in a future
 # address space. Startup builds only a PLAN_ONLY record; no root installation
