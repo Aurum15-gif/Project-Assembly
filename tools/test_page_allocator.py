@@ -421,7 +421,7 @@ def test_inactive_mapping_smoke_contract() -> None:
         "page_allocator_mapping_refresh_access:",
     ):
         assert token in source, token
-    refresh = source[source.index("page_allocator_mapping_refresh_access:"):source.index("; M171 startup smoke")]
+    refresh = source[source.index("page_allocator_mapping_refresh_access:"):source.index("; M172 startup smoke")]
     paging_abi = (ROOT / "include/paging.inc").read_text(encoding="utf-8")
     assert "PAGING_SPACE_UNMAP_CONTEXT_size != 56" in paging_abi
     assert "MAP_SMOKE_PAGE_COUNT         3" in source
