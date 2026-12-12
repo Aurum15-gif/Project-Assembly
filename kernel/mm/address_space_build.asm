@@ -1065,6 +1065,8 @@ address_space_transition_verify_range:
     jnz .transition_range_error
 .transition_range_permissions:
     mov dword [rel address_space_activation_stage_record], 86
+    ; EAX held the leaf size after the size test; reload effective PTE flags.
+    mov eax, [rsp + 8 + PAGING_RESULT.effective_flags]
     test r15d, ADDRESS_SPACE_TRANSITION_MAP_WRITE
     jz .transition_range_readonly
     test eax, PAGING_RESULT_WRITABLE

@@ -620,6 +620,15 @@ assert "call cache_policy_verify_live_snapshot" in range_helper
 assert "mov edx, 0x1000" in range_helper
 assert "call cache_policy_range_is_wb" in range_helper
 assert "jnz .transition_range_error" in range_helper
+# Leaf-size inspection clobbers EAX; permission checks must reload effective
+# PTE flags rather than testing the numeric page-size value (for example 0x1000).
+permission_start = range_helper.index(".transition_range_permissions:")
+page_size_check = range_helper.index("PAGING_RESULT.page_size", range_helper.index(".transition_range_page:"))
+effective_flags_reload = range_helper.index(
+    "mov eax, [rsp + 8 + PAGING_RESULT.effective_flags]", permission_start
+)
+write_permission_check = range_helper.index("test eax, PAGING_RESULT_WRITABLE", permission_start)
+assert page_size_check < permission_start < effective_flags_reload < write_permission_check
 
 transition_start = ASM.index("address_space_build_verify_transition_state:")
 transition_end = ASM.index("GLOBAL address_space_transition_verify_range", transition_start)
