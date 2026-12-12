@@ -41,6 +41,7 @@ global address_space_build_owner_detail
 global address_space_build_owner_pa
 global address_space_build_owner_owner
 global address_space_build_owner_flags
+global address_space_build_owner_probe_status
 extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
@@ -1233,6 +1234,8 @@ kernel_entry:
     call arch_serial_write_hex64
     mov edi, [rel address_space_build_owner_flags]
     call arch_serial_write_hex64
+    mov edi, [rel address_space_build_owner_probe_status]
+    call arch_serial_write_hex64
     jmp .memory_map_done
 .page_access_unavailable:
     lea rdi, [rel serial_page_access_unavailable]
@@ -2078,6 +2081,9 @@ address_space_build_owner_detail:
 address_space_build_owner_owner:
     resd 1
 address_space_build_owner_flags:
+    resd 1
+alignb 16
+address_space_build_owner_probe_status:
     resd 1
 alignb 8
 address_space_build_owner_pa:
