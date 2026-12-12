@@ -491,7 +491,9 @@ class EcamReadAssemblyContractTests(unittest.TestCase):
         self.assertIn(".device_pre_invalid:", helper)
 
     def test_function_header_probe_reads_only_standard_header_dwords(self) -> None:
-        helper = SOURCE[SOURCE.index("pcie_ecam_read_function_header:"):]
+        start = SOURCE.index("pcie_ecam_read_function_header:")
+        end = SOURCE.index("GLOBAL pcie_ecam_scan_device_functions", start)
+        helper = SOURCE[start:end]
         self.assertEqual(helper.count("call pcie_ecam_read32"), 3)
         for token in ("mov r9d, 0x08", "mov r9d, 0x0C", "PCIE_ECAM_READ_STATUS_NOT_PRESENT"):
             self.assertIn(token, helper)
