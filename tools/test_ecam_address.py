@@ -40,7 +40,11 @@ def calculate_address(
     ):
         return None
     allocations = inventory.allocations or []
+    if inventory.flags != (FLAG_TABLE_VALID | FLAG_HAS_ALLOCATIONS):
+        return None
     if not 1 <= len(allocations) <= MAX_ALLOCATIONS:
+        return None
+    if inventory.source_count != len(allocations) or inventory.rejected_count != 0:
         return None
     if not (0 <= segment <= 0xFFFF and 0 <= bus <= 0xFF):
         return None
@@ -121,6 +125,7 @@ class EcamAddressReferenceTests(unittest.TestCase):
         allocation = Allocation(0xE0000000, 0, 32, 63)
         oversized = Inventory(
             flags=FLAG_TABLE_VALID | FLAG_HAS_ALLOCATIONS,
+            source_count=MAX_ALLOCATIONS + 1,
             allocations=[allocation] * (MAX_ALLOCATIONS + 1),
         )
         self.assertIsNone(calculate_address(oversized, 0, 32, 0, 0, 0))
@@ -133,13 +138,29 @@ class EcamAddressReferenceTests(unittest.TestCase):
         ):
             damaged = Inventory(
                 flags=FLAG_TABLE_VALID | FLAG_HAS_ALLOCATIONS,
+                source_count=1,
                 allocations=[allocation],
             )
             self.assertIsNone(calculate_address(damaged, 0, 32, 0, 0, 0))
 
+    def test_partial_truncated_and_rejected_inventories_are_rejected(self) -> None:
+        allocation = Allocation(0xE0000000, 0, 0, 0)
+        for flags, source_count, rejected_count in (
+            (FLAG_TABLE_VALID | FLAG_HAS_ALLOCATIONS | (1 << 1), 1, 0),
+            (FLAG_TABLE_VALID | FLAG_HAS_ALLOCATIONS | (1 << 2), 1, 0),
+            (FLAG_TABLE_VALID | FLAG_HAS_ALLOCATIONS | (1 << 4), 1, 0),
+            (FLAG_TABLE_VALID | FLAG_HAS_ALLOCATIONS, 2, 0),
+            (FLAG_TABLE_VALID | FLAG_HAS_ALLOCATIONS, 1, 1),
+        ):
+            damaged = Inventory(flags=flags, source_count=source_count,
+                                rejected_count=rejected_count, allocations=[allocation])
+            with self.subTest(flags=flags, source_count=source_count, rejected_count=rejected_count):
+                self.assertIsNone(calculate_address(damaged, 0, 0, 0, 0, 0))
+
     def test_window_end_overflow_is_rejected(self) -> None:
         overflowing = Inventory(
             flags=FLAG_TABLE_VALID | FLAG_HAS_ALLOCATIONS,
+            source_count=1,
             allocations=[Allocation(0xFFFFFFFFFFF00000, 0, 0, 0)],
         )
         self.assertIsNone(calculate_address(overflowing, 0, 0, 0, 0, 0))
@@ -156,7 +177,8 @@ class EcamAddressAssemblyContractTests(unittest.TestCase):
             "GLOBAL pcie_ecam_calculate_address",
             "pcie_ecam_calculate_address:",
             "MCFG_FLAG_TABLE_VALID", "MCFG_FLAG_HAS_ALLOCATIONS",
-            "MCFG_MAX_ALLOCATIONS", "cmp r14d, 31", "cmp r15d, 7",
+            "MCFG_MAX_ALLOCATIONS", "MCFG_INFO_size", "MCFG_INFO.source_count",
+            "MCFG_INFO.rejected_count", "test rbx, 7", "cmp r14d, 31", "cmp r15d, 7",
             "cmp ebp, 4092", "test ebp, 3", "jc .return",
             "MCFG_ALLOCATION.segment_group", "MCFG_ALLOCATION.start_bus",
             "MCFG_ALLOCATION.end_bus", "MCFG_ALLOCATION.base_address",
