@@ -257,6 +257,8 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
     def test_preflight_budgets_free_pages_and_owner_slots_before_build(self):
         preflight = INSTALL_ASM.split("direct_map_install_preflight_impl:", 1)[1]
         self.assertIn("DIRECT_MAP_INSTALL_INFO.estimated_table_pages", preflight)
+        self.assertIn("PAGE_ACCESS_MAX_MAPPINGS", preflight)
+        self.assertIn("PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES", preflight)
         self.assertIn("PAGE_ALLOCATOR_INFO.free_pages", preflight)
         self.assertIn("PF_OWNER_SLOTS", preflight)
         self.assertIn("DIRECT_MAP_INSTALL_ERROR_CAPACITY", preflight)
