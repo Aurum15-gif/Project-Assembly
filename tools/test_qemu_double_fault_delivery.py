@@ -60,12 +60,13 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
         self.assertFalse(passed)
         self.assertIn("after READY", detail)
 
-    def test_identity_plan_unavailable_outcome_is_accepted_after_ready(self) -> None:
+    def test_identity_plan_unavailable_cannot_claim_ready(self) -> None:
         markers = list(BOOT_PROGRESS_MARKERS)
         markers[7] = "Project Assembly: boot-continuity identity-map plan unavailable"
         output = "\n".join((*markers, READY_MARKER, DOUBLE_FAULT_DELIVERY_MARKER, FATAL_MARKERS[0]))
         passed, detail = validate_double_fault_serial_output(output)
-        self.assertTrue(passed, detail)
+        self.assertFalse(passed)
+        self.assertIn("kernel READY marker preceded or omitted startup milestones", detail)
 
     def test_qmp_capabilities_and_stop_commands_are_acknowledged(self) -> None:
         client, server = socket.socketpair()
