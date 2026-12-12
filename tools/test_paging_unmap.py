@@ -348,6 +348,53 @@ class PagingUnmapTests(unittest.TestCase):
         self.assertEqual(space.tlb_invalidations, 0)
         self.assertEqual(space.cr3_changes, 0)
 
+    def test_three_page_middle_split_then_outer_unmaps_and_reclaims(self):
+        space = mapped_space(pages=3)
+        root = space.root
+        tables, _indices, _leaf = space._path(0x400000)
+        child_pages = {table.physical for table in tables[1:]}
+
+        space.unmap_page(0x401000, 7)
+        self.assertEqual(space.generation, 2)
+        self.assertEqual(space.reclaimed_count, 0)
+        self.assertEqual(space.leaked_count, 0)
+        self.assertEqual([(m.virtual_base, m.physical_base, m.page_count)
+                          for m in space.mappings],
+                         [(0x400000, 0x800000, 1),
+                          (0x402000, 0x802000, 1)])
+        self.assertTrue(child_pages.issubset(space.owned_table_pages))
+        self.assertEqual(space._path(0x400000)[2].physical, 0x800000)
+        with self.assertRaises(UnmapError):
+            space._path(0x401000)
+        self.assertEqual(space._path(0x402000)[2].physical, 0x802000)
+
+        space.unmap_page(0x400000, 7)
+        self.assertEqual(space.generation, 3)
+        self.assertEqual([(m.virtual_base, m.physical_base, m.page_count)
+                          for m in space.mappings],
+                         [(0x402000, 0x802000, 1)])
+        self.assertEqual(space.reclaimed_count, 0)
+        self.assertTrue(child_pages.issubset(space.owned_table_pages))
+        with self.assertRaises(UnmapError):
+            space._path(0x400000)
+        with self.assertRaises(UnmapError):
+            space._path(0x401000)
+        self.assertEqual(space._path(0x402000)[2].physical, 0x802000)
+
+        space.unmap_page(0x402000, 7)
+        self.assertEqual(space.generation, 4)
+        self.assertEqual(space.mappings, [])
+        self.assertEqual(space.reclaimed_count, len(child_pages))
+        self.assertEqual(space.leaked_count, 0)
+        self.assertTrue(child_pages.issubset(space.released_table_pages))
+        self.assertTrue(child_pages.isdisjoint(space.owned_table_pages))
+        self.assertIn(0x1000, space.owned_table_pages)
+        self.assertIs(space.root, root)
+        self.assertEqual(space.target_owner_pages, {0x800000, 0x801000, 0x802000})
+        self.assertEqual(space.data_release_count, 0)
+        self.assertEqual(space.tlb_invalidations, 0)
+        self.assertEqual(space.cr3_changes, 0)
+
     def test_prunes_only_leaf_table_when_parent_has_another_child_table(self):
         space = mapped_space()
         # Install a sibling PT at the same PD level, making the PD nonempty

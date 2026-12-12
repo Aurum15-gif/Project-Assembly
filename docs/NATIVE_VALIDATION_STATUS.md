@@ -1473,3 +1473,25 @@ M171 remains a narrow BSP-only construction/lifecycle smoke. The complete
 kernel/boot/direct-map build and seal pipeline, AP startup, SMP-safe page-table
 reclamation, activation, TLB/PCID lifecycle, and physical-hardware validation
 remain outstanding.
+
+
+## Milestone 172 — three-page inactive-root ledger split and reclamation
+
+M172 extends the verified inactive-root map/unmap smoke to three contiguous
+4-KiB pages. Removing the interior page splits one three-page lifecycle row
+into two sorted one-page rows. Independent page walks verify the removed
+middle translation is absent while both outer translations remain exact. A
+second unmap removes the left row without reclaiming shared intermediate
+tables; the third removes the last row and reclaims exactly
+`PAGING_INFO.level_count - 1` child-table pages through the allocator-backed
+LIFO release journal.
+
+The address-space generation advances from 2 after registration to 3, 4, and
+5 after the three successful unmaps. The inactive root and all three
+`PAGE_OWNER_GENERIC` data pages remain owned, the mapping ledger becomes empty,
+and the page-access registry is refreshed to the allocator's final generation.
+The smoke does not switch CR3, invalidate TLBs, release data pages, activate
+the target root, or start APs. It does not establish activation readiness.
+
+
+The M172 implementation passed GitHub Actions run #773 (run ID `48917302435`) on commit `e88e3d9b9f59cd3d24f38d52cc9773f1a433630d`. The run passed source/ABI audits, host reference tests, native NASM assembly/link, OVMF/QEMU startup with the required three-page marker, NMI and machine-check delivery, double-fault/IST1 delivery, and final validation-outcome enforcement.
