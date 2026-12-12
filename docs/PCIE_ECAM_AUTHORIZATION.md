@@ -17,6 +17,9 @@ nonzero owner key, allocation index, and output handle. Fixed records must be
 8-byte aligned, non-overlapping, and resident for the complete call. The output
 handle must not overlap any fixed record or the MTRR/UEFI inventory arrays.
 The registry verifies its own header/entry storage and output-token extents.
+The physical-range array and reservation array must also occupy disjoint
+half-open storage intervals; overlapping backing arrays are rejected before
+either ledger is scanned.
 
 The transaction validates the selected MCFG record's bounded extent, then
 performs the existing full-aperture MAXPHYADDR/PAT[3]=UC preflight, followed by
