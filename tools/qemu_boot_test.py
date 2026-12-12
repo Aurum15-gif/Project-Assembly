@@ -34,6 +34,7 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: physical page allocator metadata initialized",
     "Project Assembly: physical page allocator allocate/release runtime smoke passed",
     "Project Assembly: AP stack/CPU-local physical resource reservation runtime smoke passed",
+    "Project Assembly: AP resource zeroing rejected without a verified writable-WB access alias",
     "Project Assembly: verified page-access registry initialized; no mappings yet",
     "Project Assembly: PCIe ECAM allocation inventory complete; windows not mapped",
     "Project Assembly: PCI configuration scan complete",
