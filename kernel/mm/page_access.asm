@@ -34,6 +34,8 @@ GLOBAL page_access_init
 GLOBAL page_access_register_verified
 GLOBAL page_access_zero_owned
 GLOBAL page_access_owner_contains
+GLOBAL page_access_owner_failure_stage
+GLOBAL page_access_owner_failure_index
 
 SECTION .text
 
@@ -70,6 +72,8 @@ page_access_is_canonical:
 ;   owner/free ledger counters and page sums. Callers requiring a stable result
 ;   must serialize allocator mutations and recheck PAGE_ALLOCATOR_INFO.generation.
 page_access_owner_contains:
+    mov dword [rel page_access_owner_failure_stage], 1
+    mov dword [rel page_access_owner_failure_index], 0
     push rbx
     push rbp
     push r12
@@ -81,6 +85,7 @@ page_access_owner_contains:
     mov r12, rsi
     mov r13, rdx
     mov r14d, ecx
+    mov dword [rel page_access_owner_failure_stage], 10
 
     test rbx, rbx
     jz .owner_ledger_error
@@ -100,6 +105,7 @@ page_access_owner_contains:
     test r14d, r14d
     jz .owner_input_error
 
+    mov dword [rel page_access_owner_failure_stage], 20
     mov eax, [rbx + PAGE_ALLOCATOR_INFO.owner_count]
     cmp eax, [rbx + PAGE_ALLOCATOR_INFO.owner_capacity]
     ja .owner_ledger_error
@@ -125,6 +131,7 @@ page_access_owner_contains:
 
     ; Validate the free list too: an access request must not still be marked
     ; free, and malformed/free-overlapping ledgers must fail closed.
+    mov dword [rel page_access_owner_failure_stage], 30
     mov eax, [rbx + PAGE_ALLOCATOR_INFO.free_range_count]
     cmp eax, [rbx + PAGE_ALLOCATOR_INFO.free_range_capacity]
     ja .owner_ledger_error
@@ -144,8 +151,10 @@ page_access_owner_contains:
     mov qword [rsp + 16], 0         ; free-range index
     mov qword [rsp + 24], 0         ; free page sum
     mov qword [rsp + 32], 0         ; previous free end
+    mov dword [rel page_access_owner_failure_stage], 31
 .owner_free_scan:
     mov eax, [rsp + 16]
+    mov [rel page_access_owner_failure_index], eax
     cmp eax, [rbx + PAGE_ALLOCATOR_INFO.free_range_count]
     jae .owner_free_done
     mov rdi, rax
@@ -184,16 +193,20 @@ page_access_owner_contains:
 .owner_free_next:
     inc qword [rsp + 16]
     jmp .owner_free_scan
+    mov dword [rel page_access_owner_failure_stage], 40
 .owner_free_done:
     mov rax, [rsp + 24]
     cmp rax, [rbx + PAGE_ALLOCATOR_INFO.free_pages]
     jne .owner_ledger_error
 
+    mov dword [rel page_access_owner_failure_stage], 50
     mov qword [rsp], 0              ; owner record index
     mov qword [rsp + 8], 0          ; owner page sum
     xor ebp, ebp                    ; number of records containing request
+    mov dword [rel page_access_owner_failure_stage], 51
 .owner_scan:
     mov eax, [rsp]
+    mov [rel page_access_owner_failure_index], eax
     cmp eax, [rbx + PAGE_ALLOCATOR_INFO.owner_count]
     jae .owner_scan_done
     imul rdi, rax, PAGE_OWNER_RANGE_size
@@ -237,12 +250,14 @@ page_access_owner_contains:
     inc qword [rsp]
     jmp .owner_scan
 
+    mov dword [rel page_access_owner_failure_stage], 60
 .owner_scan_done:
     mov rax, [rsp + 8]
     cmp rax, [rbx + PAGE_ALLOCATOR_INFO.owned_pages]
     jne .owner_ledger_error
     test ebp, ebp
     jz .owner_not_owned
+    mov dword [rel page_access_owner_failure_stage], 0
     xor eax, eax
     jmp .owner_return
 .owner_input_error:
@@ -1177,3 +1192,11 @@ page_access_zero_owned:
     pop rbp
     pop rbx
     ret
+
+
+SECTION .bss nobits alloc noexec write align=16
+alignb 4
+page_access_owner_failure_stage:
+    resd 1
+page_access_owner_failure_index:
+    resd 1
