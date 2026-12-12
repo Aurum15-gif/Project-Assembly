@@ -227,12 +227,14 @@ inactive root partial and failed; that root must remain inactive and must not
 be activated or reused.
 
 On success, `DIRECT_MAP_INFO` remains `PLAN_ONLY` and
-`DIRECT_MAP_INSTALL_INFO` records `BUILT_INACTIVE`. After a successful build, startup rebases the active-root page-access
-registry to the new allocator generation and re-registers the inactive root,
-the four retained mapping-smoke data pages, and every newly allocated table
-page. Each row is published only after a fresh active-root writable identity
-alias and effective-WB proof; the final mapping count and allocator generation
-are checked independently. The direct-map leaf extents themselves are not
+`DIRECT_MAP_INSTALL_INFO` records `BUILT_INACTIVE`. After every installer attempt, startup rebases the active-root
+page-access registry to the current allocator generation and re-registers the
+inactive root, the four retained mapping-smoke data pages, and every still-owned
+table page from the allocation journal. Each row is published only after a
+fresh active-root writable identity alias and effective-WB proof; the final
+mapping count and allocator generation are checked independently. If this
+reconciliation fails, the registry is invalidated and the installer is marked
+failed rather than exposing a partially refreshed access ledger. The direct-map leaf extents themselves are not
 represented in the per-root `PAGING_SPACE_INFO` mapping ledger or the active-root
 page-access registry, so this is not an activation-ready address space. No CR3 switch, INVLPG, INVPCID, WRMSR, or other active CPU/TLB mutation is
 performed. OVMF/QEMU startup validation requires the explicit installer success
