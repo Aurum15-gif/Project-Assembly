@@ -3744,7 +3744,7 @@ page_allocator_inactive_mapping_smoke:
     lea rdx, [rsp + MAP_SMOKE_TABLES]
     xor ecx, ecx
 .map_reclaimed_slots:
-    cmp ecx, PAGE_ALLOCATOR_MAPPING_MAX_TABLES
+    cmp ecx, PAGE_ALLOCATOR_MAPPING_SMOKE_TABLES
     jae .map_reclaimed_slots_done
     cmp qword [rdx + rcx * 8], 0
     jne .map_fail
