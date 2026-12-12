@@ -1523,6 +1523,7 @@ for token in (
     "page_allocator_inactive_mapping_data_base",
     "PAGE_ACCESS_INFO.mapping_count",
     "PAGE_ACCESS_INFO.allocator_generation",
+    "DIRECT_MAP_INSTALL_INFO.allocator_generation",
     "serial_direct_map_install_ready",
 ):
     if token not in KERNEL:
