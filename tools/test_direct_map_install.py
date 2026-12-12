@@ -294,6 +294,9 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
         self.assertIn("page_allocator_inactive_mapping_data_base", install)
         self.assertIn("PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES", install)
         self.assertIn("DIRECT_MAP_INSTALL_INFO.allocator_generation", install)
+        self.assertLess(install.index("call direct_map_install"), install.index("call page_allocator_mapping_refresh_access"))
+        self.assertLess(install.index("call page_allocator_mapping_refresh_access"), install.index("cmp dword [rel direct_map_install_status], 0"))
+        self.assertIn("DIRECT_MAP_INSTALL_FLAG_FAILED", install)
 
     def test_table_owner_callback_accepts_new_allocator_claims_without_page_access_registration(self):
         allocator = PAGE_ALLOCATOR_ASM.split("page_allocator_validate_table_owner_claim:", 1)[1].split(
