@@ -5899,8 +5899,11 @@ ap_trampoline_resources_runtime_smoke:
     cmp eax, AP_TRAMPOLINE_RESOURCE_STATUS_INVALID
     je .ap_res_smoke_invalid_request_rejected
     test eax, eax
-    jnz .ap_res_smoke_invalid_request_accepted
-    mov r15d, 7                ; unexpected success must still be cleaned up
+    jz .ap_res_smoke_invalid_request_unexpected_success
+    cmp dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_READY
+    jne .ap_res_smoke_invalid_request_accepted
+.ap_res_smoke_invalid_request_unexpected_success:
+    mov r15d, 7                ; an unexpectedly READY allocation must be cleaned up
 .ap_res_smoke_invalid_request_accepted:
     mov r13d, 3
     jmp .ap_res_smoke_cleanup
