@@ -1085,6 +1085,7 @@ address_space_transition_verify_range:
     test eax, PAGING_RESULT_NO_EXECUTE
     jnz .transition_range_error
 .transition_range_next_page:
+    mov dword [rel address_space_activation_stage_record], 87
     ; Every page used by a transition-critical range must resolve to effective
     ; WB under the live MTRR state and PAT[0]=WB, not merely a matching PTE PAT
     ; selector. Identity translation above makes R13 the physical page base.
@@ -1094,7 +1095,7 @@ address_space_transition_verify_range:
     call cache_policy_range_is_wb
     test eax, eax
     jnz .transition_range_error
-    mov dword [rel address_space_activation_stage_record], 87
+    mov dword [rel address_space_activation_stage_record], 88
     add r13, 0x1000
     jc .transition_range_error
     cmp r13, r14
