@@ -10,6 +10,7 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 INSTALL_ASM = (ROOT / "kernel/mm/direct_map_install.asm").read_text(encoding="utf-8")
+DIRECT_MAP_ASM = (ROOT / "kernel/mm/direct_map.asm").read_text(encoding="utf-8")
 MEMORY_INFO_ASM = (ROOT / "include/memory_info.inc").read_text(encoding="utf-8")
 DIRECT_MAP_ABI = (ROOT / "include/direct_map.inc").read_text(encoding="utf-8")
 INSTALL_ABI = (ROOT / "include/direct_map_install.inc").read_text(encoding="utf-8")
@@ -181,6 +182,16 @@ def iter_leaf_map(extents, level_count: int):
 
 
 class DirectMapInstallAssemblyContractTests(unittest.TestCase):
+    def test_kernel_root_table_resolver_requires_complete_4k_page(self):
+        resolver = DIRECT_MAP_ASM.split("direct_map_resolve_table:", 1)[1].split(
+            "SECTION .note.GNU-stack", 1
+        )[0]
+        self.assertIn("mov r11, rdi", resolver)
+        self.assertIn("add r11, 4096", resolver)
+        self.assertLess(resolver.index("add r11, 4096"), resolver.index("cmp r11, rdx"))
+        self.assertIn("jc .dmr_bad", resolver)
+        self.assertIn("ja .dmr_bad", resolver)
+
     def test_installer_imports_memory_usable_abi(self):
         self.assertIn('%include "include/memory_info.inc"', INSTALL_ASM)
         self.assertIn("DIRECT_MAP_MAX_RANGES", INSTALL_ASM)
