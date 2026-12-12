@@ -123,9 +123,20 @@ acpi_discover:
     call acpi_checksum
     test al, al
     jnz .return
+    ; Prefer XSDT when firmware supplies one. A zero XSDT pointer means
+    ; use the legacy RSDT address retained from the common RSDP prefix.
     mov r14, [r12 + 24]             ; XSDT address
+    test r14, r14
+    jz .extended_rsdt_fallback
     mov byte [r13 + ACPI_INFO.root_entry_width], 8
     mov r15d, 1
+    jmp .root_selected
+
+.extended_rsdt_fallback:
+    mov eax, [r12 + 16]             ; fall back to RSDT when XSDT is absent
+    mov r14, rax
+    mov byte [r13 + ACPI_INFO.root_entry_width], 4
+    xor r15d, r15d
 
 .root_selected:
     bts dword [r13 + ACPI_INFO.flags], ACPI_FLAG_RSDP_VALID

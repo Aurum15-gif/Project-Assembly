@@ -11,7 +11,8 @@ boot information block. The parser validates:
   constrained to 36–4096 bytes.
 - The root payload is limited to 256 table pointers in this bootstrap stage.
 - The root table's SDT header, length, checksum, and matching `RSDT`/`XSDT`
-  signature.
+  signature. XSDT is preferred when its RSDP pointer is nonzero; an absent
+  XSDT falls back to the legacy RSDT pointer, including for revision 2+ RSDPs.
 - Every non-null child SDT referenced by the root, with each child length
   constrained to 36 bytes–1 MiB and checksum verified.
 
@@ -56,6 +57,8 @@ kernel ABI, not a userspace API.
 
 - Assemble and link with NASM.
 - Run synthetic valid and invalid RSDP/RSDT/XSDT fixtures in a test harness.
+  `tools/test_acpi.py` covers root preference, the zero-XSDT RSDT fallback,
+  missing root pointers, and both RSDP checksums.
 - Boot under OVMF and compare discovered tables against firmware tables.
 - Test on the target motherboard and validate every table address against the
   UEFI memory map before relying on it for interrupt or timer setup.
