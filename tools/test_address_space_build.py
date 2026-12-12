@@ -133,7 +133,7 @@ assert "ADDRESS_SPACE_BUILD_ERROR_LEDGER" in ABI
 assert "ADDRESS_SPACE_BUILD_CONTEXT_size != 80" in ABI
 assert "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 24" in ABI
 assert "lea rdx, [rel address_space_build_validate_mapping_owner]" in ASM
-assert "lea rdx, [rel page_allocator_validate_table_owner_claim]" in ASM
+assert "page_allocator_validate_table_owner_claim" not in ledger
 assert "PAGING_SPACE_CONTEXT.table_owner_validator" in ASM
 assert "PAGING_SPACE_CONTEXT.table_owner_cookie" in ASM
 assert "mov rdx, [rel address_space_build_validate_mapping_owner]" not in ASM
