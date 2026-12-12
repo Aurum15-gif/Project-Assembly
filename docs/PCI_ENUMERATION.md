@@ -91,3 +91,13 @@ The next stage must add explicit physical-resource ownership (including a
 check that no conflicting WB normal-RAM alias exists), install the mapping
 only in a controlled inactive address space, then independently verify every
 resulting translation and cache selector before any ECAM read.
+
+
+## Complete-inventory requirement for ECAM address calculation
+
+The arithmetic helper now rejects MCFG summaries that are partial, truncated,
+malformed, or internally inconsistent. It also validates the fixed inventory
+pointer alignment and rejects a wrapping fixed inventory extent before reading
+fields. Address calculation therefore cannot silently select an aperture from
+an incomplete allocation ledger. This remains arithmetic-only and does not
+enable ECAM mapping or configuration-space access.
