@@ -5923,7 +5923,7 @@ ap_trampoline_resources_runtime_smoke:
     call ap_trampoline_resources_allocate
     test eax, eax
     jnz .ap_res_smoke_allocate_failed
-    mov r15d, 3
+    mov r15d, 7                ; two owned extents plus a successful READY allocation
 
     cmp dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_READY
     jne .ap_res_smoke_record_failed
@@ -6056,10 +6056,10 @@ ap_trampoline_resources_runtime_smoke:
 
 .ap_res_smoke_bad_input:
     mov r13d, 1
-    jmp .ap_res_smoke_cleanup
+    jmp .ap_res_smoke_return
 .ap_res_smoke_lock_failure:
     mov r13d, 2
-    jmp .ap_res_smoke_cleanup
+    jmp .ap_res_smoke_return
 .ap_res_smoke_invalid_request_accepted:
     mov r13d, 3
     jmp .ap_res_smoke_cleanup
@@ -6116,10 +6116,10 @@ ap_trampoline_resources_runtime_smoke:
     jz .ap_res_smoke_cleanup_done
     and r15d, ~1
 .ap_res_smoke_cleanup_done:
-    test r15d, r15d
+    test r15d, 3
     jnz .ap_res_smoke_cleanup_unrecovered
-    cmp dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_EMPTY
-    je .ap_res_smoke_unlock
+    test r15d, 4                 ; only a successful allocation can be marked RELEASED
+    jz .ap_res_smoke_unlock
     mov dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_RELEASED
     jmp .ap_res_smoke_unlock
 .ap_res_smoke_cleanup_unrecovered:
