@@ -5,6 +5,7 @@
 %define PAGING_APERTURE_ROW_RESERVED       1
 %define PAGING_APERTURE_ROW_BUILDING       2
 %define PAGING_APERTURE_ROW_VERIFIED       3
+%define PAGING_APERTURE_ROW_FAILED         4
 
 %define PAGING_APERTURE_ERROR_NONE       0
 %define PAGING_APERTURE_ERROR_INPUT      45
@@ -19,6 +20,8 @@
 %define PAGING_APERTURE_ERROR_CAPACITY   54
 %define PAGING_APERTURE_ERROR_REGISTRY   55
 %define PAGING_APERTURE_ERROR_STALE      56
+%define PAGING_APERTURE_ERROR_VERIFY     57
+%define PAGING_APERTURE_ERROR_STATE      58
 
 ; This sparse VA reservation is deliberately distinct from PAGING_SPACE_MAPPING.
 struc PAGING_APERTURE_ROW
@@ -47,3 +50,6 @@ endstruc
 ; Returns EAX=PAGING_APERTURE_ERROR_* and RDX=opaque capability on success.
 ; Release requires the same root/space records and exact capability.
 ; Check: RDI=root PA, RSI=VA, RDX=nonzero byte length; EAX=0 only if clear.
+
+; RDI=root set, RSI=space info, RDX=space context, RCX=exact token, R8=cache policy.
+; Verify all 65,536 slots and atomically transition BUILDING -> VERIFIED.
