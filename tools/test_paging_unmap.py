@@ -376,6 +376,38 @@ class PagingUnmapTests(unittest.TestCase):
                           for m in space.mappings],
                          [(0x400000, 0x800000, 1), (0x402000, 0x802000, 1)])
 
+    def test_interior_split_then_compact_and_reclaim(self):
+        space = mapped_space(pages=3)
+
+        space.unmap_page(0x401000, 7)
+        self.assertEqual(space.generation, 2)
+        self.assertEqual(space.reclaimed_count, 0)
+        self.assertEqual([(m.virtual_base, m.physical_base, m.page_count)
+                          for m in space.mappings],
+                         [(0x400000, 0x800000, 1), (0x402000, 0x802000, 1)])
+        _tables, _indices, left = space._path(0x400000)
+        _tables, _indices, right = space._path(0x402000)
+        self.assertEqual(left.physical, 0x800000)
+        self.assertEqual(right.physical, 0x802000)
+        with self.assertRaises(UnmapError):
+            space._path(0x401000)
+
+        space.unmap_page(0x400000, 7)
+        self.assertEqual(space.generation, 3)
+        self.assertEqual(space.reclaimed_count, 0)
+        self.assertEqual([(m.virtual_base, m.physical_base, m.page_count)
+                          for m in space.mappings],
+                         [(0x402000, 0x802000, 1)])
+        _tables, _indices, right = space._path(0x402000)
+        self.assertEqual(right.physical, 0x802000)
+
+        space.unmap_page(0x402000, 7)
+        self.assertEqual(space.generation, 4)
+        self.assertEqual(space.mappings, [])
+        self.assertEqual(space.reclaimed_count, 3)
+        self.assertIn(space.root_physical, space.owned_table_pages)
+        self.assertEqual(space.target_owner_pages, {0x800000, 0x801000, 0x802000})
+
     def test_full_record_removal_compacts_later_ledger_rows(self):
         space = mapped_space()
         space.map_page(0x401000, 0x801000, WRITE | NX)
