@@ -2,7 +2,42 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — disjoint inactive mapping ranges (Milestone 173)
+## Current milestone — allocator-RAM direct-map installation in an inactive root (Milestone 174)
+
+M174 connects `direct_map_install` to startup after the M173 inactive-root
+mapping/unmapping smoke succeeds. It constructs the complete allocator-RAM
+direct map only in the private inactive root, using 2-MiB leaves for aligned
+interiors and 4-KiB leaves at physical extent boundaries. Each committed leaf
+is independently walked and checked for exact translation, supervisor
+writable/NX permissions, PAT index zero, and Global=0.
+
+Intermediate tables are allocated through allocator-backed callbacks with a
+bounded LIFO journal. Preflight checks the estimated table budget against free
+pages, owner-ledger slots, journal capacity, and the final page-access registry
+capacity before the first leaf commit. A dedicated allocator-ledger callback
+validates newly allocated table pages without relying on a stale page-access
+registry; the active-root writable identity alias and effective-WB policy are
+re-proved before each table page is touched.
+
+After every installer attempt, startup rebases the active-root page-access
+registry to the current allocator generation and re-registers the inactive
+root, the four retained M173 smoke data pages, and all still-owned table pages.
+The final registry count and allocator generation are checked. If reconciliation
+fails, the registry is invalidated and the installer is marked failed. The
+direct-map leaves themselves are not registered in the active-root access
+registry or per-root mapping ledger, so the new root is not activation-ready.
+No CR3 switch, TLB invalidation, AP startup, or active-root page-table edit
+occurs.
+
+M174 was merged to `main` at commit
+`4354886e976cd8b840749ed6ae3f01c9ec244045`. GitHub Actions PR run
+[#48921362494](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48921362494)
+and push run
+[#48921359646](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48921359646)
+passed all required host, source/ABI, build/link, OVMF/QEMU, NMI, machine-check,
+double-fault/IST1, artifact, and final-outcome gates.
+
+## Previous milestone — disjoint inactive mapping ranges (Milestone 173)
 
 M173 maps four allocator-owned data pages into two separate two-page virtual
 ranges with a one-page unmapped hole between them. The ranges are registered
@@ -402,12 +437,12 @@ Added `paging_root_set_finalize_retired` for empty, retired, inactive roots. It 
 - The opt-in boot-continuity installer now preserves its caller-supplied target-validation callback, cookie, and owner across every later validation failure; a source-order regression test covers early returns before lock acquisition. Startup remains plan-only and does not invoke the installer. See `docs/IMPLEMENTATION_STATUS.md`.
 - A read-only paging inspector captures active CR0/CR3/CR4/EFER state and provides a resolver-gated four-/five-level page-table walker for 4 KiB, 2 MiB, and supported 1 GiB pages. A UEFI x64 bootstrap resolver returns identity aliases only for complete table pages contained in eligible firmware descriptors. Startup uses it to verify one kernel-BSS translation. The opt-in AP initializer uses the walker with a caller-provided resolver to prove live writable aliases and effective WB before registration and zeroing. The descriptor WB bit is a capability filter, not proof of the active PTE/PAT/MTRR cache configuration.
 - A prospective allocator-RAM direct-map plan now has a read-only PAT/MTRR cache-policy check. Startup snapshots PAT and fixed/variable MTRRs, requires CR0.PG=1 with CR0.CD/NW clear, validates MTRR encodings/overlaps, and marks the plan cache-WB-verified only when every planned range resolves to WB with PAT[0]=WB. The flag does not mean page tables are installed: the direct map remains `PLAN_ONLY`, cannot be dereferenced, and is not registered for physical access. See `docs/CACHE_POLICY.md` and `docs/DIRECT_MAP.md`.
-- An opt-in direct-map installer now builds the complete allocator-RAM map in an exclusive inactive root. It uses 2-MiB leaves for aligned interiors and 4-KiB leaves at extent boundaries, preflights the intermediate-table budget, verifies each committed translation, and permanently marks partial roots ineligible for activation. The direct-map planner itself remains `PLAN_ONLY`; no new root is activated and the installer is not called during startup. See `docs/DIRECT_MAP_INSTALL.md`.
+- The direct-map installer now runs during startup after the M173 inactive-root mapping/unmapping smoke. It builds and independently verifies the allocator-RAM map in the exclusive inactive root, with 2-MiB aligned interiors and 4-KiB boundaries; preflight includes allocator owner slots, the bounded table journal, and page-access registry capacity. Startup then rebases and verifies the active-root page-access registry for the inactive root and all still-owned table pages. The direct-map planner remains `PLAN_ONLY`, the root is not activation-ready, and no CR3/TLB operation occurs. See `docs/DIRECT_MAP_INSTALL.md`.
 - A read-only 4-KiB page-map preflight validates target ownership through a required policy callback, walks the current hierarchy, records all root-to-leaf indices, identifies missing intermediate levels, computes a proposed leaf PTE, and rejects conflicts, huge-page demotion, and ancestor permission widening. It is only a preflight: no page-table entries are written, no intermediate tables are allocated, and no TLB invalidation is performed. See `docs/PAGING_MAP_PREFLIGHT.md`.
 - An opt-in address-space lifecycle ledger records only existing, independently verified 4-KiB translations in an inactive PCID-0 root. It validates every target page's owner and effective permissions, rejects global leaves, keeps sorted non-overlapping records with a generation counter, verifies PTE absence before dropping a record after an external unmap, and seals the root with an explicit future TLB-flush requirement. It does not itself clear PTEs, reclaim tables, release pages, flush the TLB, or activate CR3. See `docs/PAGING_SPACE.md`.
 - An opt-in one-page unmap backend clears a verified 4-KiB PTE in an exclusive, never-activated address space, reclaims only empty intermediate tables, and trims/removes/splits the mapping ledger. It retains ownership of the mapped data page, reports detached table-page release leaks, rejects global leaves, and performs no TLB operation because the root has never been loaded. Active or previously activated roots are rejected. See `docs/PAGING_UNMAP.md`.
 
-**Validation status (December 11, 2026):** GitHub Actions run [#563](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48898102540) passed all 18 workflow steps for M161 implementation commit `828d3350339a14d8c9505cdcf2f4bd3d7db0d41d`. CI passed the five bounded host-validation groups, native NASM assembly/link, ordinary OVMF/QEMU boot, and separate QEMU delivery tests for NMI vector 2 / IST2, synthetic uncorrected machine check vector 18 / IST3, and generated double fault vector 8 / IST1.
+**Validation status (December 12, 2026):** M174 head `3da839c81ba12787bbabd64421a1c251bbe034c9` passed PR run [#48921362494](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48921362494) and push run [#48921359646](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48921359646), including all host/source/ABI gates, NASM assembly/link, OVMF/QEMU boot with the inactive direct-map and page-access-registry success marker, NMI vector 2, machine-check vector 18, double-fault vector 8 via IST1, artifact upload, and final outcome enforcement. M174 was merged to `main` at `4354886e976cd8b840749ed6ae3f01c9ec244045`.
 
 M161 adds `page_allocator_allocate`, a bounded first-fit allocator for contiguous physical page runs with power-of-two page alignment. It scans the canonical free-range table while the caller holds the global paging mutation lock with IF clear and the SMP reclamation barrier satisfied, then commits ownership through the existing transactional claim path. The caller's output slot is written only after claim succeeds and is checked not to overlap allocator metadata.
 
@@ -499,7 +534,7 @@ boot.
 
 Physical-memory classification and explicit reservation overlays are documented in `docs/PHYSICAL_MEMORY_INVENTORY.md`; the fail-closed, page-aligned candidate plan is documented in `docs/USABLE_MEMORY_PLAN.md`; bounded allocator metadata, ownership claims, owner-checked release, free-range coalescing, and allocator generations are documented in `docs/PAGE_ALLOCATOR.md`; the verified physical-to-virtual access registry and guarded zeroing contract are documented in `docs/PAGE_ACCESS.md`. UEFI ACPI range validation is documented in `docs/UEFI_MEMORY_MAP_VALIDATION.md`.
 The ACPI summary ABI is documented in `docs/ACPI_DISCOVERY.md`; FADT metadata extraction is documented in `docs/FADT_METADATA.md`; SSDT inventory and AML-range limitations are covered in `docs/ACPI_DISCOVERY.md`; the bounded AML package parser and namespace inventory are documented in `docs/AML_FOUNDATION.md`; MADT CPU and interrupt-controller topology is documented in `docs/MADT_TOPOLOGY.md`, with read-only BSP APIC validation and INIT/SIPI planning in `docs/APIC_DISCOVERY.md`; the PCI inventory ABI and its safety limits are documented in `docs/PCI_ENUMERATION.md`; mapping preflight and address-space lifecycle contracts are documented in `docs/PAGING_MAP_PREFLIGHT.md` and `docs/PAGING_SPACE.md`.
-These facilities depend on the bootstrap firmware mapping, but bounded portions are now assembled and exercised. The page-access registry does not install page tables. The read-only paging walker is integrated with a constrained UEFI identity resolver and is used for the kernel-BSS startup check, inactive-root table validation, and independent walks of the M170 mapping smoke. A separate mapping preflight validates proposed 4-KiB/2-MiB mappings. The commit backend builds complete page-table chains in an exclusive inactive root and is exercised by M170 for the first leaf; the adjacent second leaf uses the existing-parent 4-KiB commit path. The direct-map installer remains plan-only: it preflights table-page requirements and independently verifies 2-MiB interiors plus 4-KiB boundary leaves for allocator RAM, then leaves the result marked `PLAN_ONLY`; a partial root must be destroyed and can never be activated. The address-space lifecycle ledger accepts contiguous 4-KiB ranges and M170 verifies a two-page range in one record; the unmap backend remains 4-KiB-only. The complete kernel/boot/direct-map address-space build and seal pipeline is not run during startup, and no CR3 activation or TLB operation is performed. The page-access registry begins empty and is populated only after active-root aliases pass exact translation, permission, and WB-policy checks. The opt-in AP resource initializer remains separate from M170; AP startup and physical-hardware execution are still unvalidated.
+These facilities depend on the bootstrap firmware mapping, but bounded portions are now assembled and exercised. The read-only paging walker is integrated with a constrained UEFI identity resolver and is used for the kernel-BSS startup check, inactive-root table validation, and independent walks of the M170/M173 mapping smokes. The commit backend builds complete page-table chains in an exclusive inactive root. M174 installs the allocator-RAM direct map in that inactive root, using 2-MiB interiors and 4-KiB boundary leaves, independently verifies every committed translation, and refreshes the active-root page-access registry for the root and still-owned table pages. The direct-map planner itself remains `PLAN_ONLY`; the constructed root is not activation-ready because its complete kernel/boot mapping ledger and seal pipeline are not yet complete. The address-space lifecycle ledger accepts contiguous 4-KiB ranges and the unmap backend remains 4-KiB-only. Startup does not activate the new root, change CR3, or perform TLB operations. The page-access registry is populated only after active-root aliases pass exact translation, permission, and WB-policy checks. AP startup and physical-hardware execution remain unvalidated.
 Neither firmware module is a replacement for complete ACPI or PCI subsystem
 support.
 
