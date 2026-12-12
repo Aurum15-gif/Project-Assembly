@@ -1216,8 +1216,11 @@ direct_map_install_preflight_impl:
 .pre_return:
     cmp dword [rsp + PF_ACQUIRED], 1
     jne .pre_return_unlocked
-    mov rax, [rsp + PF_LOCK]
+    ; The lock helper preserves RAX, so save the preflight result before
+    ; releasing the shared global lock and restore it afterward.
+    mov [rsp + PF_TEMP], rax
     call paging_global_lock_release
+    mov rax, [rsp + PF_TEMP]
 .pre_return_unlocked:
     add rsp, 200
     pop r15
