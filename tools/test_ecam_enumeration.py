@@ -61,6 +61,15 @@ class PciEnumerationBoundsTests(unittest.TestCase):
                       "test ecx, 3", ".invalid_request", "mov eax, 0xFFFFFFFF"):
             self.assertIn(token, helper)
 
+    def test_named_function_record_fields_and_present_flag_are_fixed(self) -> None:
+        self.assertIn("struc PCI_DEVICE_RECORD", ABI)
+        for field in ("vendor_device", "class_revision", "bus", "device", "function", "header_type", "flags"):
+            self.assertIn(f". {field}", ABI.replace(". ", "."))
+        self.assertIn("PCI_DEVICE_FLAG_PRESENT", ABI)
+        self.assertIn("PCI_DEVICE_RECORD.flags != 12", ABI)
+        self.assertIn("mov dword [r8 + PCI_DEVICE_RECORD.flags], PCI_DEVICE_FLAG_PRESENT", SOURCE)
+        self.assertNotIn("mov dword [r8 + 12], 0", SOURCE)
+
     def test_inventory_abi_capacity_and_record_layout_are_fixed(self) -> None:
         self.assertIn("%define PCI_MAX_FUNCTIONS         128", ABI)
         self.assertIn("%define PCI_DEVICE_RECORD_SIZE    16", ABI)
