@@ -2,7 +2,17 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — BSP kernel-root CR3 activation (Milestone 179)
+## Current milestone — post-activation kernel-root self-walk (Milestone 180)
+
+After the M179 CR3 handoff, the kernel walks its own live page tables. The new
+`direct_map_resolve_table` resolver reaches table pages only through the
+high-half direct map, and only when the live CR3 is the root that map was
+installed into. The walk proves kernel code is identity-mapped read/execute,
+the live stack is read/write and NX, and the root table's direct-map alias
+translates back to the root page. A source check now rejects exported code
+placed outside `.text`, the mistake this milestone's first boot exposed.
+
+## Previous milestone — BSP kernel-root CR3 activation (Milestone 179)
 
 M179 performs the first real address-space switch. After all firmware-backed
 startup work is complete, `paging_root_set_activate_kernel_root` reruns the

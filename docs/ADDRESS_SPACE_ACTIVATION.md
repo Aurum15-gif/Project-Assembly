@@ -71,6 +71,16 @@ QEMU/OVMF validation: the boot reaches the handoff marker and idle loop, an
 independent QEMU monitor read of CR3 matches the kernel-reported root, and NMI,
 machine-check, and double-fault (IST1) delivery succeed after the switch.
 
+## Post-activation self-walk — M180
+
+The identity-based resolvers cannot reach kernel-root table pages after the
+handoff. `direct_map_resolve_table(RDI=table PA, RSI=DIRECT_MAP_RESOLVER_CONTEXT *)`
+returns the upper-half direct-map alias instead, and refuses unless the direct
+map installation completed cleanly, its plan is WB-verified, and the live CR3
+equals the installed root. Startup uses it with `paging_walk_virtual` to verify
+kernel code (identity, RX), the live stack (identity, RW+NX), and the root
+table's own alias (RW+NX, translating back to the root page).
+
 ## Preconditions checked
 
 1. `ADDRESS_SPACE_BUILD_INFO` must show successful direct-map installation,

@@ -2127,3 +2127,61 @@ if KERNEL.count("call acpi_discover") != 1 or KERNEL.count("call madt_parse") !=
 if "call apic_prepare_startup_sequence" in KERNEL or "call paging_smp_install_ipi_sender" in KERNEL:
     raise AssertionError("AP startup planning/transport must remain disconnected from startup")
 print("BSP APIC: read-only IA32_APIC_BASE/x2APIC identity verified against MADT; INIT/SIPI templates only, with AP startup and IPI delivery disabled.")
+
+
+def _exported_code_outside_text() -> list[str]:
+    """Exported labels whose first statement is an instruction must be in .text."""
+    data_kw = re.compile(r"^(db|dw|dd|dq|resb|resw|resd|resq|times|align|alignb|istruc|at|iend|incbin)\b", re.I)
+    label_only = re.compile(r"^[A-Za-z_.][\w.]*:\s*$")
+    problems = []
+    for path in sorted((ROOT / "kernel").glob("**/*.asm")):
+        lines = path.read_text(encoding="utf-8").splitlines()
+        exported = {m.group(1) for line in lines
+                    for m in [re.match(r"\s*(?:GLOBAL|global)\s+([A-Za-z_]\w*)", line)] if m}
+        section = ".text"
+        for index, line in enumerate(lines):
+            code = line.split(";", 1)[0].strip()
+            match = re.match(r"(?:SECTION|section)\s+(\S+)", code)
+            if match:
+                section = match.group(1)
+                continue
+            match = re.match(r"([A-Za-z_]\w*):\s*(.*)$", code)
+            if not match or match.group(1) not in exported:
+                continue
+            rest, cursor = match.group(2), index + 1
+            while (not rest or label_only.match(rest)) and cursor < len(lines):
+                rest = lines[cursor].split(";", 1)[0].strip()
+                cursor += 1
+            if label_only.match(rest or "x:"):
+                continue
+            if re.match(r"(?:SECTION|section)\b", rest):
+                continue  # an end-of-section marker label, not code
+            if rest and not data_kw.match(rest) and not rest.startswith("%") and not section.startswith(".text"):
+                problems.append(f"{path.relative_to(ROOT)}:{index + 1}: {match.group(1)} in {section}")
+    return problems
+
+
+_misplaced_code = _exported_code_outside_text()
+if _misplaced_code:
+    raise AssertionError("Exported code must be assembled into .text (it would be mapped NX): " + "; ".join(_misplaced_code))
+
+
+_direct_map_source = (ROOT / "kernel/mm/direct_map.asm").read_text(encoding="utf-8")
+_resolver = _direct_map_source.split("direct_map_resolve_table:", 1)[1].split(".dmr_bad:", 1)[0]
+_resolver_code = "\n".join(line.split(";", 1)[0] for line in _resolver.splitlines())
+if re.search(r"^\s*(mov|add|sub|inc|dec|and|or|xor)\s+(byte |word |dword |qword )?\[", _resolver_code, re.M):
+    raise AssertionError("direct_map_resolve_table must not write memory")
+if re.search(r"\bmov\s+cr\d\s*,", _resolver_code):
+    raise AssertionError("direct_map_resolve_table must not write control registers")
+if not (_resolver_code.index("mov rax, cr3") < _resolver_code.index(".dmr_scan:")
+        and "DIRECT_MAP_INSTALL_INFO.root_physical" in _resolver_code
+        and "DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE" in _resolver_code
+        and "(DIRECT_MAP_INSTALL_FLAG_FAILED | DIRECT_MAP_INSTALL_FLAG_PARTIAL)" in _resolver_code
+        and "DIRECT_MAP_FLAG_CACHE_WB_VERIFIED" in _resolver_code):
+    raise AssertionError("direct_map_resolve_table must prove the installed direct map is live before translating")
+_entry_idle = KERNEL.split("kernel_idle:", 1)[1].split("kernel_halt:", 1)[0]
+if not (_entry_idle.index("call paging_root_set_activate_kernel_root")
+        < _entry_idle.index("lea rdx, [rel direct_map_resolve_table]")
+        < _entry_idle.index(".idle_loop:")):
+    raise AssertionError("The kernel-root self-walk must run after the CR3 handoff and before idling")
+

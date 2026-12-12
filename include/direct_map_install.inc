@@ -70,3 +70,18 @@ endstruc
 %if DIRECT_MAP_INSTALL_INFO_size != 88
     %error "DIRECT_MAP_INSTALL_INFO must remain 88 bytes"
 %endif
+
+; Post-activation page-table resolver context (M180). The resolver translates a
+; physical page-table page to its high-half direct-map alias only when the
+; direct map was fully installed and its root is the live CR3.
+%define DIRECT_MAP_RESOLVER_CONTEXT_VALID 1
+struc DIRECT_MAP_RESOLVER_CONTEXT
+    .plan_info:     resq 1   ; DIRECT_MAP_INFO *
+    .install_info:  resq 1   ; DIRECT_MAP_INSTALL_INFO *
+    .flags:         resd 1
+    .reserved:      resd 1
+endstruc
+
+%if DIRECT_MAP_RESOLVER_CONTEXT_size != 24
+    %error "DIRECT_MAP_RESOLVER_CONTEXT must remain 24 bytes"
+%endif

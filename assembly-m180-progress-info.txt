@@ -1,0 +1,31 @@
+Milestone 180 — post-activation kernel-root self-walk
+
+Branch: claude/m179-kernel-root-activation (stacked on M179)
+Scope: kernel/mm/direct_map.asm, include/direct_map_install.inc,
+kernel/entry.asm, source contracts, QEMU boot ordering, documentation.
+
+Added direct_map_resolve_table, a page-table resolver with the same ABI as
+paging_resolve_uefi_identity. It returns the high-half direct-map alias of a
+physical table page only when its DIRECT_MAP_RESOLVER_CONTEXT is valid, the
+install record is VALID|BUILT_INACTIVE without FAILED/PARTIAL, the plan record
+is VALID and WB-verified, the live CR3 (masked) equals the install root, and the
+page lies inside a planned range. It is read-only.
+
+Immediately after the M179 handoff, startup walks the live kernel root from
+inside itself using this resolver:
+1. kernel_idle code: identity translation, present, not writable, executable;
+2. the current stack: identity translation, writable, NX;
+3. the kernel root table's own direct-map alias (upper half): translates back
+   to the root physical page, writable, NX.
+Any failure prints stage, VA, and effective flags, then halts. The QEMU boot test
+requires the self-walk marker before READY.
+
+Bug found by this milestone: the resolver was first appended after
+direct_map.asm's .rdata section, so it was assembled as data and mapped NX; the
+first self-walk took an instruction-fetch page fault (error 0x11, CR2 = RIP).
+tools/check_source.py now fails if any exported label whose first statement is
+an instruction lies outside a .text section, and it was confirmed to flag the
+original mistake.
+
+Validation in this session: native build, `make check`, OVMF/QEMU boot through
+the self-walk marker, and NMI/MCE/double-fault delivery. Hosted CI pending.

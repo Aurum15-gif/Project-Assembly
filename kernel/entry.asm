@@ -123,6 +123,7 @@ extern paging_uefi_resolver_diag_cover_attributes
 extern paging_root_set_init_active
 extern paging_root_set_prepare_kernel_activation
 extern paging_root_set_activate_kernel_root
+extern direct_map_resolve_table
 extern paging_validate_uefi_table_owner
 extern paging_alias_guard_callback
 extern mmio_registry_init
@@ -1625,11 +1626,99 @@ kernel_idle:
     call arch_serial_write
     mov rdi, cr3
     call arch_serial_write_hex64
+
+    ; M180: walk the live kernel root from inside itself. Table pages are
+    ; reached only through the high-half direct map, which the resolver
+    ; accepts solely because the live CR3 is the root it was installed into.
+    lea rax, [rel direct_map_info_record]
+    mov [rel kernel_root_resolver_context + DIRECT_MAP_RESOLVER_CONTEXT.plan_info], rax
+    lea rax, [rel direct_map_install_info]
+    mov [rel kernel_root_resolver_context + DIRECT_MAP_RESOLVER_CONTEXT.install_info], rax
+    mov dword [rel kernel_root_resolver_context + DIRECT_MAP_RESOLVER_CONTEXT.flags], DIRECT_MAP_RESOLVER_CONTEXT_VALID
+    mov dword [rel kernel_root_resolver_context + DIRECT_MAP_RESOLVER_CONTEXT.reserved], 0
+    mov dword [rel kernel_root_walk_stage], 1
+    lea rsi, [rel kernel_idle]
+    mov [rel kernel_root_walk_va], rsi
+    lea rdi, [rel inactive_root_smoke_target_info]
+    lea rdx, [rel direct_map_resolve_table]
+    lea rcx, [rel kernel_root_resolver_context]
+    lea r8, [rel kernel_root_walk_result]
+    call paging_walk_virtual
+    test eax, eax
+    jnz .kernel_root_walk_failed
+    test qword [rel kernel_root_walk_result + PAGING_RESULT.effective_flags], PAGING_RESULT_PRESENT
+    jz .kernel_root_walk_failed
+    mov rax, [rel kernel_root_walk_va]
+    cmp [rel kernel_root_walk_result + PAGING_RESULT.physical_address], rax
+    jne .kernel_root_walk_failed
+    test qword [rel kernel_root_walk_result + PAGING_RESULT.effective_flags], PAGING_RESULT_WRITABLE
+    jnz .kernel_root_walk_failed
+    test qword [rel kernel_root_walk_result + PAGING_RESULT.effective_flags], PAGING_RESULT_NO_EXECUTE
+    jnz .kernel_root_walk_failed
+    mov dword [rel kernel_root_walk_stage], 2
+    mov rsi, rsp
+    and rsi, -16
+    mov [rel kernel_root_walk_va], rsi
+    lea rdi, [rel inactive_root_smoke_target_info]
+    lea rdx, [rel direct_map_resolve_table]
+    lea rcx, [rel kernel_root_resolver_context]
+    lea r8, [rel kernel_root_walk_result]
+    call paging_walk_virtual
+    test eax, eax
+    jnz .kernel_root_walk_failed
+    test qword [rel kernel_root_walk_result + PAGING_RESULT.effective_flags], PAGING_RESULT_PRESENT
+    jz .kernel_root_walk_failed
+    mov rax, [rel kernel_root_walk_va]
+    cmp [rel kernel_root_walk_result + PAGING_RESULT.physical_address], rax
+    jne .kernel_root_walk_failed
+    test qword [rel kernel_root_walk_result + PAGING_RESULT.effective_flags], PAGING_RESULT_WRITABLE
+    jz .kernel_root_walk_failed
+    test qword [rel kernel_root_walk_result + PAGING_RESULT.effective_flags], PAGING_RESULT_NO_EXECUTE
+    jz .kernel_root_walk_failed
+    mov dword [rel kernel_root_walk_stage], 3
+    mov rdi, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
+    lea rsi, [rel kernel_root_resolver_context]
+    call direct_map_resolve_table
+    test rax, rax
+    jz .kernel_root_walk_failed
+    bt rax, 63
+    jnc .kernel_root_walk_failed
+    mov dword [rel kernel_root_walk_stage], 4
+    mov rsi, rax
+    mov [rel kernel_root_walk_va], rsi
+    lea rdi, [rel inactive_root_smoke_target_info]
+    lea rdx, [rel direct_map_resolve_table]
+    lea rcx, [rel kernel_root_resolver_context]
+    lea r8, [rel kernel_root_walk_result]
+    call paging_walk_virtual
+    test eax, eax
+    jnz .kernel_root_walk_failed
+    test qword [rel kernel_root_walk_result + PAGING_RESULT.effective_flags], PAGING_RESULT_PRESENT
+    jz .kernel_root_walk_failed
+    mov rax, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
+    cmp [rel kernel_root_walk_result + PAGING_RESULT.physical_address], rax
+    jne .kernel_root_walk_failed
+    test qword [rel kernel_root_walk_result + PAGING_RESULT.effective_flags], PAGING_RESULT_WRITABLE
+    jz .kernel_root_walk_failed
+    test qword [rel kernel_root_walk_result + PAGING_RESULT.effective_flags], PAGING_RESULT_NO_EXECUTE
+    jz .kernel_root_walk_failed
+    lea rdi, [rel serial_kernel_root_walk_ready]
+    call arch_serial_write
 .idle_loop:
     lea rdi, [rel serial_kernel_idle]
     call arch_serial_write
     hlt
     jmp .idle_loop
+.kernel_root_walk_failed:
+    lea rdi, [rel serial_kernel_root_walk_failed]
+    call arch_serial_write
+    mov edi, [rel kernel_root_walk_stage]
+    call arch_serial_write_hex64
+    mov rdi, [rel kernel_root_walk_va]
+    call arch_serial_write_hex64
+    mov rdi, [rel kernel_root_walk_result + PAGING_RESULT.effective_flags]
+    call arch_serial_write_hex64
+    jmp kernel_halt
 .kernel_root_activation_failed:
     lea rdi, [rel serial_kernel_root_activation_failed]
     call arch_serial_write
@@ -1797,6 +1886,10 @@ serial_kernel_root_activated:
     db 'Project Assembly: CR3 handed off to sealed kernel root (PCID 0, full TLB flush); firmware root inactive', 13, 10, 0
 serial_kernel_root_cr3:
     db 'Project Assembly: live CR3 (hex): ', 0
+serial_kernel_root_walk_ready:
+    db 'Project Assembly: kernel root self-walk via high direct map verified code RX, stack RW+NX, and root-table alias', 13, 10, 0
+serial_kernel_root_walk_failed:
+    db 'Project Assembly: kernel root self-walk failed; stage, VA, flags (hex): ', 0
 serial_kernel_root_activation_failed:
     db 'Project Assembly: kernel-root CR3 activation failed; status (hex): ', 0
 serial_kernel_idle:
@@ -2299,6 +2392,14 @@ alignb 16
 kernel_root_inventory_preflight_status: resd 1
 kernel_root_activation_status: resd 1
 kernel_root_activation_attempted: resd 1
+kernel_root_walk_stage: resd 1
+alignb 8
+kernel_root_walk_va: resq 1
+kernel_root_resolver_context:
+    resb DIRECT_MAP_RESOLVER_CONTEXT_size
+alignb 8
+kernel_root_walk_result:
+    resb PAGING_RESULT_size
 address_space_activation_stage_record:
     resd 1
 alignb 16
