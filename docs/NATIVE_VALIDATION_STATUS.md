@@ -1,3 +1,24 @@
+## Milestone 172 — scrub vacated mapping-ledger slots
+
+The inactive-root unmap backend now clears the first unused mapping-ledger
+slot after deleting a complete row and compacting any sorted tail rows. It
+decrements mapping_count first, derives the vacated slot from the reduced
+count, and zeroes exactly one fixed-size record with the direction flag clear.
+This keeps caller-owned ledger storage deterministic without touching a live
+record or changing the transaction's PTE, table-release, data-ownership, or
+TLB semantics.
+
+Added a two-row reference case that removes the first mapping, verifies the
+later row was compacted intact and its translation remains present, then
+removes that remaining row and checks the ledger and child-table teardown.
+The source audit enforces the count-before-scrub order and record-sized clear.
+
+This milestone changes the assembly backend and host-side contracts but does
+not add a startup runtime smoke. Native NASM assembly/link and OVMF/QEMU
+execution must be established by the hosted validation workflow; no such
+result is claimed in this progress note.
+
+---
 # Native validation status
 
 ## Milestone 169 — first verified mapping in an inactive root
