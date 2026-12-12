@@ -3106,7 +3106,7 @@ page_allocator_inactive_mapping_smoke:
     cld
     rep stosq
 
-    ; Allocate one contiguous two-page data extent. No physical contents are accessed here.
+    ; Allocate one contiguous three-page data extent. No physical contents are accessed here.
     mov dword [rsp + MAP_SMOKE_STAGE], 2
     call paging_global_lock_try_acquire
     test eax, eax
@@ -3625,6 +3625,15 @@ page_allocator_inactive_mapping_smoke:
     call page_allocator_validate_mapping_owner
     cmp eax, 1
     jne .map_fail
+    mov rdi, [rsp + MAP_SMOKE_TARGET_PA]
+    add rdi, 2 * PAGE_ALLOCATOR_PAGE_SIZE
+    jc .map_fail
+    mov esi, PAGE_OWNER_GENERIC
+    mov edx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+    mov rcx, r15
+    call page_allocator_validate_mapping_owner
+    cmp eax, 1
+    jne .map_fail
 
     mov dword [rsp + MAP_SMOKE_STAGE], 12
     mov rdi, r13
@@ -3636,7 +3645,7 @@ page_allocator_inactive_mapping_smoke:
     cmp eax, 1
     jne .map_fail
     mov rax, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.page_access_info]
-    cmp dword [rax + PAGE_ACCESS_INFO.mapping_count], 3
+    cmp dword [rax + PAGE_ACCESS_INFO.mapping_count], 4
     jne .map_fail
     mov rcx, [r15 + PAGE_ALLOCATOR_INFO.generation]
     cmp [rax + PAGE_ACCESS_INFO.allocator_generation], rcx
