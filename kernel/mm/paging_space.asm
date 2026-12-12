@@ -1074,9 +1074,9 @@ paging_space_register_verified:
     cmp eax, 1
     jne .owner_error
     mov rdi, [r13 + PAGING_SPACE_CONTEXT.target_paging_info]
-    lea rsi, [rel paging_space_checked_table_resolver]
-    mov rdx, r13
-    mov rcx, [rsp + SPACE_LOCAL_VA]
+    mov rsi, [rsp + SPACE_LOCAL_VA]
+    lea rdx, [rel paging_space_checked_table_resolver]
+    mov rcx, r13
     lea r8, [rsp + SPACE_LOCAL_WALK]
     call paging_walk_virtual
     test eax, eax
@@ -1374,9 +1374,9 @@ paging_space_unregister_unmapped:
     cmp eax, 1
     jne .owner_error
     mov rdi, [r13 + PAGING_SPACE_CONTEXT.target_paging_info]
-    lea rsi, [rel paging_space_checked_table_resolver]
-    mov rdx, r13
-    mov rcx, [rsp + SPACE_LOCAL_VA_END]
+    mov rsi, [rsp + SPACE_LOCAL_VA_END]
+    lea rdx, [rel paging_space_checked_table_resolver]
+    mov rcx, r13
     lea r8, [rsp + SPACE_LOCAL_WALK]
     call paging_walk_virtual
     cmp eax, PAGING_ERROR_NOT_PRESENT
@@ -2067,9 +2067,9 @@ paging_guard_reserve:
     ; Existing ledger integrity plus this walk proves the reserved guard page
     ; itself is absent. A pre-existing translation is never adopted.
     mov rdi, r15
-    lea rsi, [rel paging_space_checked_table_resolver]
-    mov rdx, r13
-    mov rcx, [r14 + PAGING_GUARD_RESERVATION.guard_virtual_base]
+    mov rsi, [r14 + PAGING_GUARD_RESERVATION.guard_virtual_base]
+    lea rdx, [rel paging_space_checked_table_resolver]
+    mov rcx, r13
     lea r8, [rsp + 48]
     call paging_walk_virtual
     cmp eax, PAGING_ERROR_NOT_PRESENT
@@ -2096,9 +2096,9 @@ paging_guard_reserve:
     add rax, [r14 + PAGING_GUARD_RESERVATION.stack_virtual_base]
     jc .reserve_registry_error
     mov rdi, r15
-    lea rsi, [rel paging_space_checked_table_resolver]
-    mov rdx, r13
-    mov rcx, rax
+    mov rsi, rax
+    lea rdx, [rel paging_space_checked_table_resolver]
+    mov rcx, r13
     lea r8, [rsp + 48]
     call paging_walk_virtual
     cmp eax, PAGING_ERROR_NOT_PRESENT
@@ -2341,9 +2341,9 @@ paging_guard_release:
     jz .release_ledger_error
     ; Guard PTE and every 4-KiB stack leaf must be absent.
     mov rdi, r15
-    lea rsi, [rel paging_space_checked_table_resolver]
-    mov rdx, r13
-    mov rcx, [r14 + PAGING_GUARD_RESERVATION.guard_virtual_base]
+    mov rsi, [r14 + PAGING_GUARD_RESERVATION.guard_virtual_base]
+    lea rdx, [rel paging_space_checked_table_resolver]
+    mov rcx, r13
     lea r8, [rsp + 48]
     call paging_walk_virtual
     cmp eax, PAGING_ERROR_NOT_PRESENT
@@ -2357,9 +2357,9 @@ paging_guard_release:
     add rax, [r14 + PAGING_GUARD_RESERVATION.stack_virtual_base]
     jc .release_registry_error
     mov rdi, r15
-    lea rsi, [rel paging_space_checked_table_resolver]
-    mov rdx, r13
-    mov rcx, rax
+    mov rsi, rax
+    lea rdx, [rel paging_space_checked_table_resolver]
+    mov rcx, r13
     lea r8, [rsp + 48]
     call paging_walk_virtual
     cmp eax, PAGING_ERROR_NOT_PRESENT

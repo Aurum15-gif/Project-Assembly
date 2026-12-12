@@ -382,9 +382,9 @@ paging_space_unmap_page:
 
     ; Confirm this is an exact present 4-KiB translation with matching policy.
     mov rdi, [rsp + UNMAP_LOCAL_TARGET_INFO]
-    lea rsi, [rel paging_space_checked_table_resolver]
-    mov rdx, r14
-    mov rcx, [rsp + UNMAP_LOCAL_VA]
+    mov rsi, [rsp + UNMAP_LOCAL_VA]
+    lea rdx, [rel paging_space_checked_table_resolver]
+    mov rcx, r14
     lea r8, [rsp + UNMAP_LOCAL_WALK]
     call paging_walk_virtual
     test eax, eax
@@ -689,9 +689,9 @@ paging_space_unmap_page:
     jmp .recheck_tables
 .recheck_walk:
     mov rdi, [rsp + UNMAP_LOCAL_TARGET_INFO]
-    lea rsi, [rel paging_space_checked_table_resolver]
-    mov rdx, r14
-    mov rcx, [rsp + UNMAP_LOCAL_VA]
+    mov rsi, [rsp + UNMAP_LOCAL_VA]
+    lea rdx, [rel paging_space_checked_table_resolver]
+    mov rcx, r14
     lea r8, [rsp + UNMAP_LOCAL_ALIAS_WALK]
     call paging_walk_virtual
     test eax, eax

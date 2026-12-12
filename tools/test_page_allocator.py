@@ -6,6 +6,8 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 PAGE_ALLOCATOR_ASM = (ROOT / "kernel/mm/page_allocator.asm").read_text(encoding="utf-8")
+PAGING_SPACE_ASM = (ROOT / "kernel/mm/paging_space.asm").read_text(encoding="utf-8")
+PAGING_UNMAP_ASM = (ROOT / "kernel/mm/paging_unmap.asm").read_text(encoding="utf-8")
 
 PAGE_SIZE = 4096
 U64_MAX = (1 << 64) - 1
@@ -381,6 +383,27 @@ def test_inactive_root_smoke_contract() -> None:
     assert entry.index("serial_paging_space_active_root_rejected") < entry.index("call page_allocator_inactive_root_smoke")
     assert "inactive_root_smoke_mappings" in entry
 
+def test_checked_table_walk_call_abi() -> None:
+    """Every checked-table walk passes VA, resolver, and cookie in ABI order."""
+    def checked_calls(source: str, expected_cookie: str) -> int:
+        lines = source.splitlines()
+        count = 0
+        for index, line in enumerate(lines):
+            if "call paging_walk_virtual" not in line:
+                continue
+            window = lines[max(0, index - 5):index]
+            if not any("paging_space_checked_table_resolver" in item for item in window):
+                continue
+            joined = "\\n".join(window)
+            assert re.search(r"(?m)^\\s*mov rsi, (?:\\[.*\\]|rax)$", joined), joined
+            assert re.search(r"(?m)^\\s*lea rdx, \\[rel paging_space_checked_table_resolver\\]$", joined), joined
+            assert re.search(rf"(?m)^\\s*mov rcx, {re.escape(expected_cookie)}$", joined), joined
+            count += 1
+        return count
+
+    assert checked_calls(PAGING_SPACE_ASM, "r13") == 6
+    assert checked_calls(PAGING_UNMAP_ASM, "r14") == 2
+
 
 def test_inactive_mapping_smoke_contract() -> None:
     """The first live mapping uses the transaction and exact ledger verifier."""
@@ -429,6 +452,7 @@ def test_inactive_mapping_smoke_contract() -> None:
 
 def main() -> None:
     test_inactive_root_smoke_contract()
+    test_checked_table_walk_call_abi()
     test_inactive_mapping_smoke_contract()
     assert "GLOBAL page_allocator_allocate" in PAGE_ALLOCATOR_ASM
     allocate_start = PAGE_ALLOCATOR_ASM.index("page_allocator_allocate:")
