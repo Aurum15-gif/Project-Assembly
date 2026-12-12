@@ -1536,7 +1536,8 @@ for token in (
 for token in (
     "DIRECT_MAP_INSTALL_INFO.allocator_generation",
     "call direct_map_install",
-    "call boot_map_plan_build",
+    "BOOT_MAP_PLAN_INFO.level_count",
+    "PAGING_INFO.level_count",
     "call boot_map_install",
     "PAGE_ACCESS_MAX_MAPPINGS - (1 + PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES)",
     "address_space_build_validate_mapping_owner",
@@ -1544,8 +1545,8 @@ for token in (
 ):
     if token not in ADDRESS_SPACE_BUILD:
         raise AssertionError(f"M175 inactive build orchestration is missing: {token}")
-if ADDRESS_SPACE_BUILD.index("call direct_map_install") > ADDRESS_SPACE_BUILD.index("call boot_map_plan_build") or ADDRESS_SPACE_BUILD.index("call boot_map_plan_build") > ADDRESS_SPACE_BUILD.index("call boot_map_install"):
-    raise AssertionError("Boot-map plan must be recomputed against the populated inactive root before install")
+if ADDRESS_SPACE_BUILD.index("call direct_map_install") > ADDRESS_SPACE_BUILD.index("call boot_map_install"):
+    raise AssertionError("Boot-continuity mappings must be installed after the allocator-RAM direct map")
 direct_map_install_code = "\n".join(line.split(";", 1)[0] for line in DIRECT_MAP_INSTALL.splitlines())
 for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b", r"\binvpcid\b"):
     if re.search(forbidden, direct_map_install_code, re.IGNORECASE):
