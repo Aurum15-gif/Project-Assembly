@@ -91,7 +91,6 @@ struc PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT
     .resolver_cookie:      resq 1
     .cache_policy_info:    resq 1
     .root_set:             resq 1
-    .alias_guard_context:  resq 1
     .target_paging_info:   resq 1
     .root_descriptor:      resq 1
     .space_info:           resq 1
@@ -102,6 +101,6 @@ struc PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT
     .reserved:             resq 1
 endstruc
 
-%if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT_size != 112
-    %error "PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT must remain 112 bytes"
+%if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT_size != 104
+    %error "PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT must remain 104 bytes"
 %endif
