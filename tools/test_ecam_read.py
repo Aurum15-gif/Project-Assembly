@@ -1,0 +1,274 @@
+#!/usr/bin/env python3
+"""Reference and source-contract tests for the verified PCIe ECAM dword reader."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import re
+import unittest
+from pathlib import Path
+
+from test_ecam_address import calculate_address
+from test_mcfg import Allocation, FLAG_HAS_ALLOCATIONS, FLAG_TABLE_VALID, Inventory
+
+ROOT = Path(__file__).resolve().parents[1]
+SOURCE = (ROOT / "kernel/bus/pcie_ecam_read.asm").read_text(encoding="utf-8")
+ABI = (ROOT / "include/pcie_ecam_auth.inc").read_text(encoding="utf-8")
+BUILD = (ROOT / "build.sh").read_text(encoding="utf-8")
+ENTRY = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
+MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
+
+OK = 0
+INVALID = 1
+BUSY = 2
+PAGING = 3
+APERTURE = 4
+HANDLE = 5
+MAPPING = 6
+CACHE = 7
+LEAF = 8
+ECAM_KIND = 1
+PAGE_4K = 4096
+PAGE_2M = 2 * 1024 * 1024
+
+
+@dataclass(frozen=True)
+class Claim:
+    base: int
+    length: int
+    owner: int = 7
+    generation: int = 3
+    kind: int = ECAM_KIND
+    active: bool = True
+
+
+@dataclass(frozen=True)
+class Mapping:
+    physical_base: int
+    virtual_base: int = 0xFFFF800000000000
+    page_size: int = PAGE_4K
+    translation_bias: int = 0
+    present: bool = True
+    writable: bool = True
+    user: bool = False
+    nx: bool = True
+    pwt: bool = True
+    pcd: bool = True
+    pat: bool = False
+    uc: bool = True
+
+
+def read_preflight(
+    inventory: Inventory,
+    *,
+    segment: int,
+    bus: int,
+    device: int,
+    function: int,
+    register_offset: int,
+    allocation_index: int,
+    claim: Claim | None,
+    mapping: Mapping | None,
+    lock_held: bool = True,
+    interrupts_disabled: bool = True,
+    aperture_uc: bool = True,
+) -> tuple[int, int | None]:
+    """Model the fail-closed checks before the assembly routine's sole load."""
+    if not lock_held or not interrupts_disabled:
+        return BUSY, None
+    if not (0 <= segment <= 0xFFFF and 0 <= bus <= 0xFF):
+        return INVALID, None
+    if not (0 <= device <= 31 and 0 <= function <= 7):
+        return INVALID, None
+    if not (0 <= register_offset <= 4092 and register_offset % 4 == 0):
+        return INVALID, None
+
+    allocations = inventory.allocations or []
+    if not (0 <= allocation_index < len(allocations)):
+        return INVALID, None
+    allocation = allocations[allocation_index]
+    if allocation.segment != segment or not allocation.start_bus <= bus <= allocation.end_bus:
+        return INVALID, None
+    address = calculate_address(inventory, segment, bus, device, function, register_offset)
+    if address is None:
+        return INVALID, None
+    aperture_length = (allocation.end_bus - allocation.start_bus + 1) << 20
+    aperture_end = allocation.base + aperture_length
+    if not aperture_uc or aperture_end <= allocation.base:
+        return APERTURE, None
+
+    if (claim is None or not claim.active or claim.kind != ECAM_KIND
+            or claim.owner == 0 or claim.generation == 0
+            or claim.base != allocation.base or claim.length != aperture_length):
+        return HANDLE, None
+
+    if mapping is None:
+        return MAPPING, None
+    if mapping.page_size not in (PAGE_4K, PAGE_2M):
+        return LEAF, None
+
+    offset = address - allocation.base
+    virtual_address = mapping.virtual_base + offset
+    translated = mapping.physical_base + (virtual_address - mapping.virtual_base) + mapping.translation_bias
+    if translated != address or not allocation.base <= address < aperture_end:
+        return MAPPING, None
+
+    leaf_base = translated & ~(mapping.page_size - 1)
+    leaf_end = leaf_base + mapping.page_size
+    if leaf_base < claim.base or leaf_end > claim.base + claim.length:
+        return HANDLE, None
+
+    if not mapping.present or not mapping.writable or mapping.user or not mapping.nx:
+        return MAPPING, None
+    if not mapping.pwt or not mapping.pcd or mapping.pat or not mapping.uc:
+        return CACHE, None
+    return OK, address
+
+
+class EcamReadReferenceTests(unittest.TestCase):
+    def setUp(self) -> None:
+        self.inventory = Inventory(
+            flags=FLAG_TABLE_VALID | FLAG_HAS_ALLOCATIONS,
+            allocations=[Allocation(0xE0000000, 0, 0, 3)],
+            source_count=1,
+        )
+        self.claim = Claim(0xE0000000, 4 * (1 << 20))
+        self.mapping = Mapping(0xE0000000)
+
+    def call(self, **overrides: object) -> tuple[int, int | None]:
+        args: dict[str, object] = {
+            "inventory": self.inventory,
+            "segment": 0,
+            "bus": 1,
+            "device": 2,
+            "function": 3,
+            "register_offset": 0x40,
+            "allocation_index": 0,
+            "claim": self.claim,
+            "mapping": self.mapping,
+        }
+        args.update(overrides)
+        inventory = args.pop("inventory")
+        return read_preflight(inventory, **args)  # type: ignore[arg-type]
+
+    def test_valid_4k_leaf_passes(self) -> None:
+        status, physical = self.call()
+        self.assertEqual(status, OK)
+        self.assertEqual(physical, 0xE0000000 + (1 << 20) + (2 << 15) + (3 << 12) + 0x40)
+
+    def test_valid_2m_leaf_passes_when_entire_leaf_is_claimed(self) -> None:
+        mapping = Mapping(0xE0000000, page_size=PAGE_2M)
+        status, _ = self.call(mapping=mapping)
+        self.assertEqual(status, OK)
+
+    def test_no_outer_lock_or_interrupts_enabled_is_refused(self) -> None:
+        self.assertEqual(self.call(lock_held=False)[0], BUSY)
+        self.assertEqual(self.call(interrupts_disabled=False)[0], BUSY)
+
+    def test_malformed_bdf_or_register_offset_is_refused(self) -> None:
+        for args in (
+            {"device": 32}, {"function": 8}, {"register_offset": 4096},
+            {"register_offset": 0x42}, {"bus": 4}, {"allocation_index": 1},
+        ):
+            with self.subTest(args=args):
+                self.assertEqual(self.call(**args)[0], INVALID)
+
+    def test_handle_must_be_active_exact_ecam_claim(self) -> None:
+        for claim in (
+            None,
+            Claim(0xE0000000, 4 * (1 << 20), active=False),
+            Claim(0xE0000000, 4 * (1 << 20), generation=0),
+            Claim(0xE0000000, 4 * (1 << 20), owner=0),
+            Claim(0xE0000000, 4 * (1 << 20), kind=2),
+            Claim(0xE0000000, 1 << 20),
+            Claim(0xE0100000, 4 * (1 << 20)),
+        ):
+            with self.subTest(claim=claim):
+                self.assertEqual(self.call(claim=claim)[0], HANDLE)
+
+    def test_mapping_must_translate_exact_requested_ecam_address(self) -> None:
+        wrong = Mapping(0xE0000000, translation_bias=PAGE_4K)
+        self.assertEqual(self.call(mapping=wrong)[0], MAPPING)
+
+    def test_complete_large_leaf_must_be_inside_claim(self) -> None:
+        one_bus = Inventory(
+            flags=FLAG_TABLE_VALID | FLAG_HAS_ALLOCATIONS,
+            allocations=[Allocation(0xE0000000, 0, 0, 0)],
+            source_count=1,
+        )
+        claim = Claim(0xE0000000, 1 << 20)
+        mapping = Mapping(0xE0000000, page_size=PAGE_2M)
+        status, _ = read_preflight(
+            one_bus, segment=0, bus=0, device=0, function=0,
+            register_offset=0, allocation_index=0, claim=claim, mapping=mapping,
+        )
+        self.assertEqual(status, HANDLE)
+
+    def test_user_or_nonwritable_or_executable_translation_is_refused(self) -> None:
+        for mapping in (
+            Mapping(0xE0000000, user=True),
+            Mapping(0xE0000000, writable=False),
+            Mapping(0xE0000000, nx=False),
+            Mapping(0xE0000000, present=False),
+        ):
+            with self.subTest(mapping=mapping):
+                self.assertEqual(self.call(mapping=mapping)[0], MAPPING)
+
+    def test_pat3_uc_is_required(self) -> None:
+        for mapping in (
+            Mapping(0xE0000000, pwt=False),
+            Mapping(0xE0000000, pcd=False),
+            Mapping(0xE0000000, pat=True),
+            Mapping(0xE0000000, uc=False),
+        ):
+            with self.subTest(mapping=mapping):
+                self.assertEqual(self.call(mapping=mapping)[0], CACHE)
+        self.assertEqual(self.call(aperture_uc=False)[0], APERTURE)
+
+    def test_1g_leaf_is_not_accepted_for_an_mcfg_window(self) -> None:
+        self.assertEqual(self.call(mapping=Mapping(0xE0000000, page_size=1 << 30))[0], LEAF)
+
+
+class EcamReadAssemblyContractTests(unittest.TestCase):
+    def test_read_context_and_backend_are_built_and_linked(self) -> None:
+        self.assertIn("PCIE_ECAM_READ_CONTEXT_size != 80", ABI)
+        self.assertIn('"$ROOT/kernel/bus/pcie_ecam_read.asm"', BUILD)
+        self.assertEqual(BUILD.count('"$BUILD/obj/kernel-pcie-ecam-read.o"'), 3)
+        self.assertIn("tools/test_ecam_read.py", MAKEFILE)
+
+    def test_checks_precede_the_only_volatile_dword_load(self) -> None:
+        code = "\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
+        ordered = (
+            "call paging_global_lock_is_owned",
+            "call paging_capture_context",
+            "call pcie_ecam_validate_uc_aperture",
+            "call pcie_ecam_calculate_address",
+            "call mmio_registry_authorize_mapping",
+            "call paging_walk_virtual",
+            "call cache_policy_range_is_uc",
+            "mov edx, [rax]",
+        )
+        positions = [code.index(token) for token in ordered]
+        self.assertEqual(positions, sorted(positions))
+        self.assertEqual(code.count("mov edx, [rax]"), 1)
+
+    def test_complete_leaf_and_pat_bits_are_checked(self) -> None:
+        self.assertIn("(1 << 12)             ; large-page PAT bit", SOURCE)
+        self.assertIn("(1 << 7)              ; 4-KiB PAT bit", SOURCE)
+        self.assertIn("MMIO_RESOURCE_KIND_ECAM", SOURCE)
+        self.assertIn("PAGING_RESULT.page_size", SOURCE)
+
+    def test_no_pci_writes_or_paging_mutations_are_present(self) -> None:
+        code = "\n".join(line.split(";", 1)[0] for line in SOURCE.lower().splitlines())
+        for pattern in (
+            r"\bin\s+", r"\bout\s+", r"\bwrmsr\b", r"\bmov\s+cr[0-4]\s*,",
+            r"\binvlpg\b", r"\bpaging_commit_map", r"\bpci_config_write",
+        ):
+            with self.subTest(pattern=pattern):
+                self.assertIsNone(re.search(pattern, code))
+        self.assertIsNone(re.search(r"mov\s+(?:byte\s+|dword\s+|qword\s+)?\[(?!rsp\b)[^]]*\]\s*,", code))
+        self.assertNotIn("call pcie_ecam_read32", ENTRY)
+        self.assertNotIn("call pcie_ecam_authorize_resource", ENTRY)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

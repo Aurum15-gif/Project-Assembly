@@ -1924,6 +1924,48 @@ if "tools/test_ecam_authorization.py" not in MAKEFILE:
     raise AssertionError("PCIe ECAM authorization reference tests are not in make check")
 print("PCIe ECAM authorization: CPU/UC and UEFI ownership gates precede alias-guarded registry claims; mapping and device access remain disabled.")
 
+# M70: a callable ECAM read must prove the live claim, current translation,
+# and PAT[3]=UC before its sole volatile dword load. It remains opt-in.
+PCIE_ECAM_READ = (ROOT / "kernel/bus/pcie_ecam_read.asm").read_text()
+PCIE_ECAM_READ_ABI = (ROOT / "include/pcie_ecam_auth.inc").read_text()
+if "kernel/bus/pcie_ecam_read.asm" not in BUILD or "kernel-pcie-ecam-read.o" not in BUILD:
+    raise AssertionError("Verified read-only PCIe ECAM access is not assembled and linked")
+if BUILD.count('"$BUILD/obj/kernel-pcie-ecam-read.o"') != 3:
+    raise AssertionError("PCIe ECAM read backend must be linked into both kernel outputs")
+for token in (
+    "GLOBAL pcie_ecam_read32",
+    "call paging_global_lock_is_owned",
+    "call paging_capture_context",
+    "call pcie_ecam_validate_uc_aperture",
+    "call pcie_ecam_calculate_address",
+    "call mmio_registry_authorize_mapping",
+    "MMIO_RESOURCE_KIND_ECAM",
+    "call paging_walk_virtual",
+    "PAGING_RESULT.physical_address",
+    "PAGING_RESULT.effective_flags",
+    "PAGING_RESULT.leaf_entry",
+    "cache_policy_range_is_uc",
+    "PAGING_RESULT.page_size",
+):
+    if token not in PCIE_ECAM_READ:
+        raise AssertionError(f"ECAM read backend is missing validation: {token}")
+if "PCIE_ECAM_READ_CONTEXT_size != 80" not in PCIE_ECAM_READ_ABI:
+    raise AssertionError("ECAM read-context ABI size changed")
+READ_CODE = "\n".join(line.split(";", 1)[0] for line in PCIE_ECAM_READ.splitlines())
+for forbidden in (
+    r"\bin\s+", r"\bout\s+", r"\bwrmsr\b", r"\bmov\s+cr[0-4]\s*,",
+    r"\binvlpg\b", r"\bpaging_commit_map", r"\bpci_config_write",
+):
+    if re.search(forbidden, READ_CODE, re.IGNORECASE):
+        raise AssertionError(f"ECAM read backend must not configure hardware or mutate paging: {forbidden}")
+if re.search(r"mov\s+(?:byte\s+|dword\s+|qword\s+)?\[(?!rsp\b)[^]]*\]\s*,", READ_CODE, re.IGNORECASE):
+    raise AssertionError("ECAM read backend must not store through a non-stack memory address")
+if "call pcie_ecam_read32" in KERNEL or "call pcie_ecam_authorize_resource" in KERNEL:
+    raise AssertionError("PCIe ECAM authorization/access must remain disconnected from startup")
+if "tools/test_ecam_read.py" not in MAKEFILE:
+    raise AssertionError("PCIe ECAM read reference/source tests are not in make check")
+print("PCIe ECAM read: exact ECAM claim, live translation, supervisor/RW/NX, PAT[3]=UC, and complete leaf coverage are required before one read-only dword load.")
+
 # Global page-table alias guard: its inventory is caller-supplied and closed
 # world; the primitive itself must remain detached from startup/hardware access.
 PAGING_ALIAS_GUARD = (ROOT / "kernel/mm/paging_alias_guard.asm").read_text()
