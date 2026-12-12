@@ -31,15 +31,34 @@ DEFAULT REL
 
 %include "include/memory_info.inc"
 %include "include/page_allocator.inc"
+%include "include/page_access.inc"
+%include "include/paging.inc"
+%include "include/paging_alias_guard.inc"
+%include "include/cache_policy.inc"
 
 EXTERN paging_global_lock_is_owned
 EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_release
+EXTERN paging_global_mutation_lock
 EXTERN paging_smp_reclamation_allowed
+EXTERN page_access_init
+EXTERN page_access_register_verified
+EXTERN page_access_zero_owned
+EXTERN page_access_owner_contains
+EXTERN paging_walk_virtual
+EXTERN paging_resolve_uefi_identity
+EXTERN cache_policy_range_is_wb
+EXTERN paging_root_set_register_inactive
+EXTERN paging_root_set_unregister_inactive
+EXTERN paging_root_set_validate_locked
+EXTERN paging_space_init
 
 GLOBAL page_allocator_init
 GLOBAL page_allocator_claim
 GLOBAL page_allocator_allocate
+GLOBAL page_allocator_validate_table_owner
+GLOBAL page_allocator_validate_mapping_owner
+GLOBAL page_allocator_inactive_root_smoke
 
 SECTION .text
 
