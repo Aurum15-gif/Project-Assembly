@@ -495,6 +495,45 @@ class APResourceAllocationTests(unittest.TestCase):
         self.assertIn("mov r11d, 0xFFFFFFFF\n    cmp rdx, r11", ALLOC)
         self.assertNotIn("cmp rdx, 0xFFFFFFFF", ALLOC)
 
+    def test_live_ap_resource_smoke_covers_invalid_request_extent_owners_and_release(self) -> None:
+        smoke = ALLOC.split("ap_trampoline_resources_runtime_smoke:", 1)[1]
+        self.assertIn("call paging_global_lock_try_acquire", smoke)
+        self.assertIn("AP_RES_SMOKE_BAD_CANONICAL_VA", smoke)
+        self.assertIn("AP_TRAMPOLINE_RESOURCE_STATUS_INVALID", smoke)
+        self.assertIn("AP_RES_SMOKE_CPU_LOCAL_VA", smoke)
+        self.assertIn("mov r15d, 7", smoke)
+        self.assertIn("AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count], 1", smoke)
+        self.assertIn("AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count], 2", smoke)
+        self.assertIn("PAGE_OWNER_AP_STACK", smoke)
+        self.assertIn("PAGE_OWNER_AP_CPU_LOCAL", smoke)
+        self.assertIn("call page_allocator_release", smoke)
+        self.assertIn("call paging_global_lock_release", smoke)
+        self.assertIn("AP_TRAMPOLINE_RESOURCE_STATE_ROLLBACK_REQUIRED", smoke)
+        for token in (
+            "PAGE_ALLOCATOR_INFO.free_pages",
+            "PAGE_ALLOCATOR_INFO.owned_pages",
+            "PAGE_ALLOCATOR_INFO.total_pages",
+            "PAGE_ALLOCATOR_INFO.generation",
+            "PAGE_ALLOCATOR_INFO.free_range_count",
+            "PAGE_ALLOCATOR_INFO.owner_count",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, smoke)
+        for forbidden in ("wrmsr", "invlpg", "mov cr3", "APIC_ICR_INIT_ASSERT", "APIC_ICR_STARTUP_BASE"):
+            self.assertNotIn(forbidden, smoke.lower())
+
+    def test_live_ap_resource_smoke_is_between_allocator_and_page_access_smokes(self) -> None:
+        entry = (ROOT / "kernel" / "entry.asm").read_text(encoding="utf-8")
+        allocator = entry.index("call page_allocator_runtime_smoke")
+        ap_resource = entry.index("call ap_trampoline_resources_runtime_smoke")
+        access = entry.index("call page_access_init")
+        self.assertLess(allocator, ap_resource)
+        self.assertLess(ap_resource, access)
+        self.assertIn("serial_ap_resource_runtime_smoke_ready", entry[ap_resource:access])
+        self.assertIn("serial_ap_resource_runtime_smoke_failed", entry[ap_resource:access])
+        self.assertIn("ap_resource_runtime_smoke_record:", entry)
+        self.assertIn("ap_resource_runtime_smoke_request:", entry)
+
     def test_resource_module_does_not_start_or_reconfigure_cpus(self) -> None:
         forbidden = (
             "wrmsr", "invlpg", "mov cr0", "mov cr3", "mov cr4",
