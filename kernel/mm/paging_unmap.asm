@@ -44,7 +44,6 @@ EXTERN paging_space_checked_table_resolver
 EXTERN paging_space_ranges_disjoint
 EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_release
-EXTERN page_allocator_mapping_smoke_status ; temporary M171 diagnostics
 
 SECTION .text
 GLOBAL paging_space_unmap_page
@@ -486,23 +485,19 @@ paging_space_unmap_page:
     mov [rsp + UNMAP_LOCAL_PATH_RO + r9 * 8], rax
 
     ; Obtain and independently verify the writable alias before any edit.
-    mov dword [rel page_allocator_mapping_smoke_status], 0x7101
     mov rax, [r13 + PAGING_SPACE_UNMAP_CONTEXT.writable_alias_resolver]
     mov rdi, [rsp + UNMAP_LOCAL_CURRENT_PA]
     mov rsi, [r13 + PAGING_SPACE_UNMAP_CONTEXT.writable_cookie]
     call rax
     test rax, rax
     jz .alias_error
-    mov dword [rel page_allocator_mapping_smoke_status], 0x7102
     mov [rsp + UNMAP_LOCAL_TEMP], rax
     mov rdi, [rsp + UNMAP_LOCAL_CURRENT_PA]
     mov rsi, rax
     mov rdx, r13
-    mov dword [rel page_allocator_mapping_smoke_status], 0x7103
     call paging_unmap_verify_writable_alias
     test eax, eax
     jnz .fail_code
-    mov dword [rel page_allocator_mapping_smoke_status], 0x7104
     mov ecx, [rsp + UNMAP_LOCAL_DEPTH]
     mov rax, [rsp + UNMAP_LOCAL_TEMP]
     mov [rsp + UNMAP_LOCAL_PATH_RW + rcx * 8], rax
