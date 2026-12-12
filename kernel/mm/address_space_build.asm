@@ -433,6 +433,7 @@ address_space_build_inactive:
     ; remain valid for later ledger validation and unmapping.
     lea rdx, [rel address_space_build_validate_mapping_owner]
     mov [r15 + PAGING_SPACE_CONTEXT.target_validator], rdx
+    mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context]
     mov [r15 + PAGING_SPACE_CONTEXT.target_cookie], rax
 
     ; Assert the callback pair survived the earlier root/installer setup, then
