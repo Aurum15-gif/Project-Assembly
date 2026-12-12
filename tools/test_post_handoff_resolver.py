@@ -1027,18 +1027,18 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
 
 
     def test_capability_authorizes_only_exact_ro_supervisor_nx_wb_manifest_slots(self) -> None:
-        root = minimal_root()
-        manifest = tuple(sorted({root.root_pa, *root.children.keys()}))
+        root_pa = 0x1000
+        manifest = (0x2000, 0x3000, 0x4000)
         aliases = build_aperture_alias_plan(manifest, 0xFFFF800000000000, 48)
         reservation = reserve_aperture_model(
-            root.root_pa, 9, manifest, aliases, 0xFFFF800000000000
+            root_pa, 9, manifest, aliases, 0xFFFF800000000000
         )
         self.assertIsNotNone(reservation)
         assert reservation is not None
         item = aliases[0]
         self.assertTrue(
             aperture_map_authorized(
-                reservation, reservation.token, root.root_pa, 9,
+                reservation, reservation.token, root_pa, 9,
                 item.virtual_page, item.physical_page,
             )
         )
