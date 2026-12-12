@@ -77,6 +77,17 @@ assert "PAGING_SPACE_CONTEXT.table_owner_validator" in post_refresh
 assert "PAGING_SPACE_CONTEXT.table_owner_cookie" in post_refresh
 print("M175 composite ledger owner validation and probes: 18 checks passed")
 
+# M175 keeps the original lock-independent table-owner callback in the
+# persistent space context so the initial root-pair validation succeeds before
+# paging_space_register_verified acquires the global mutation lock.
+ledger_start = ASM.index("address_space_build_inactive:")
+ledger_end = ASM.index("GLOBAL address_space_build_verify_transition_state")
+ledger = ASM[ledger_start:ledger_end]
+assert "page_allocator_validate_table_owner_claim" not in ledger
+assert "PAGING_SPACE_CONTEXT.table_owner_validator" not in ledger
+assert "address_space_build_validate_mapping_owner" in ledger
+assert "PAGING_SPACE_CONTEXT.target_validator" in ledger
+
 
 # Milestone 35 seal validates final installer accounting and never activates CR3.
 assert "GLOBAL address_space_build_seal" in ASM
