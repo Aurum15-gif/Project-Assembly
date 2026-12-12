@@ -3522,6 +3522,7 @@ paging_aperture_authorize_commit:
     call paging_aperture_registry_validate_internal
     test eax, eax
     jz .apcommit_bad
+    mov rdi, [rsp + 0]
     mov r15d, [rel paging_aperture_registry_count]
     xor r9d, r9d
 .apcommit_find:
