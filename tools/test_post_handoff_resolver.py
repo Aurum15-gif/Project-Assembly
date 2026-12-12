@@ -1108,7 +1108,7 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_RESULT_PRESENT | PAGING_RESULT_NO_EXECUTE", block)
         self.assertIn("PAGING_RESULT.page_size", block)
         self.assertIn("PAGING_RESULT.leaf_entry", block)
-        self.assertIn("test rax, 0x98", block)
+        self.assertIn("test rax, 0x198", block)
         self.assertIn("call paging_alias_manifest_validate", block)
         self.assertIn("PAGING_APERTURE_ROW_VERIFIED", block)
         self.assertIn("PAGING_APERTURE_ERROR_VERIFY", block)
