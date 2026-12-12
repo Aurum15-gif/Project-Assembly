@@ -1511,3 +1511,6 @@ chain be reclaimed through the allocator-backed LIFO journal.
 The inactive root and all four caller-owned data pages remain allocated. The
 page-access registry is refreshed to the allocator's final generation. No CR3
 switch, TLB invalidation, data-page release, activation, or AP startup occurs.
+
+
+The M173 implementation passed GitHub Actions run #789 (run ID `48918647297`) on commit `1279d88b2c473d99d8e306f0cf5466ea5615f583`. The run passed source/ABI/build-manifest audits, boot and artifact regressions, transactional build tests, ACPI/PCIe/AML/UEFI inventory tests, allocator/paging/address-space reference tests, native NASM assembly/link, OVMF/QEMU startup with the disjoint-range markers, NMI vector 2, machine-check vector 18, double-fault vector 8 via IST1, and final validation-outcome enforcement.
