@@ -129,6 +129,7 @@ class EcamReadReferenceTests(unittest.TestCase):
         self.inventory = Inventory(
             flags=FLAG_TABLE_VALID | FLAG_HAS_ALLOCATIONS,
             allocations=[Allocation(0xE0000000, 0, 0, 3)],
+            source_count=1,
         )
         self.claim = Claim(0xE0000000, 4 * (1 << 20))
         self.mapping = Mapping(0xE0000000)
@@ -192,6 +193,7 @@ class EcamReadReferenceTests(unittest.TestCase):
         one_bus = Inventory(
             flags=FLAG_TABLE_VALID | FLAG_HAS_ALLOCATIONS,
             allocations=[Allocation(0xE0000000, 0, 0, 0)],
+            source_count=1,
         )
         claim = Claim(0xE0000000, 1 << 20)
         mapping = Mapping(0xE0000000, page_size=PAGE_2M)
