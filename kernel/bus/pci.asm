@@ -109,7 +109,8 @@ pci_enumerate:
     mov [r8 + PCI_DEVICE_RECORD.device], r13b
     mov [r8 + PCI_DEVICE_RECORD.function], r14b
     mov [r8 + PCI_DEVICE_RECORD.header_type], r11b
-    mov dword [r8 + PCI_DEVICE_RECORD.flags], PCI_DEVICE_FLAG_PRESENT
+    mov word [r8 + PCI_DEVICE_RECORD.segment], 0 ; legacy mechanism-1 is segment zero
+    mov word [r8 + PCI_DEVICE_RECORD.flags], PCI_DEVICE_FLAG_PRESENT
     inc dword [rbx + PCI_INFO.device_count]
 
 .next_function:

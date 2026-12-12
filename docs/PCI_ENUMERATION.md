@@ -11,10 +11,11 @@ For each present function, it records a fixed 16-byte `PCI_DEVICE_RECORD`:
 
 - Vendor ID and device ID (configuration dword at offset `0x00`).
 - Revision, programming interface, subclass, and class (dword at `0x08`).
-- Bus, device, function, and header type.
-- An explicit `PCI_DEVICE_FLAG_PRESENT` bit in the record flags word.
+- Segment, bus, device, function, and header type. Legacy CF8/CFC discovery
+  records segment zero; PCIe discovery can retain the MCFG segment identifier.
+- An explicit `PCI_DEVICE_FLAG_PRESENT` bit in the 16-bit record flags word.
 
-The assembly and tests use named record fields with compile-time size and
+The assembly and tests use named record fields with compile-time size, segment-offset, and
 flags-offset assertions instead of relying on anonymous byte offsets.
 
 The inventory is fixed at 128 functions. If more are present, `truncated` is
