@@ -284,3 +284,28 @@ This gate does not itself install all manifest slots, verify the completed
 65,536-slot aperture, or rebind the resolver. The resolver-ready state and
 post-handoff mutation remain disabled until a separate complete-aperture
 verification and lifecycle transition succeeds.
+
+
+## M182 complete-aperture verification gate
+
+The production verifier accepts only a root-set record, the matching
+PAGING_SPACE_INFO/PAGING_SPACE_CONTEXT pair, the exact reservation capability,
+and the captured cache-policy snapshot. With interrupts disabled and the
+shared mutation lock held, it validates the sealed inactive-root membership,
+root and space generations, manifest identity, and BUILDING lifecycle state.
+
+It walks all 65,536 virtual slots independently. Occupied manifest entries
+must resolve to their exact physical page as a 4-KiB leaf with Present,
+supervisor-only, read-only, NX, and PAT index zero; the effective physical
+cache policy must remain WB. Empty manifest entries must return
+PAGING_ERROR_NOT_PRESENT. The occupied and absent counts must exactly match
+the manifest and the complement of its slot count. The manifest fingerprint
+is checked again before publication.
+
+Only a complete successful pass transitions BUILDING to VERIFIED. Any
+verification failure transitions the reservation to FAILED while preserving
+the full-range exclusion. FAILED, RESERVED, and BUILDING reservations block
+kernel-root activation; activation preflight and the locked pre-CR3 handoff
+both require every reservation belonging to the candidate root to be VERIFIED.
+This gate does not install mappings or rebind resolvers; it makes the required
+verification state enforceable before a later installer is enabled.
