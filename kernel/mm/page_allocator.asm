@@ -2976,9 +2976,10 @@ page_allocator_mapping_refresh_access:
     xor eax, eax
     ret
 
-; M169 startup smoke: install one normal-RAM 4-KiB PTE in the new inactive
-; root, verify it independently, and publish one exact ledger row.
+; M170 startup smoke: install two contiguous normal-RAM 4-KiB PTEs in the new
+; inactive root, verify them independently, and publish one two-page ledger row.
 ; RDI=PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT *, EAX=0 on success.
+%define MAP_SMOKE_PAGE_COUNT         2
 %define MAP_SMOKE_TARGET_PA          0
 %define MAP_SMOKE_STAGE              8
 %define MAP_SMOKE_COMMITTED         12
@@ -3108,7 +3109,7 @@ page_allocator_inactive_mapping_smoke:
     test eax, eax
     jz .map_fail
     mov rdi, r15
-    mov esi, 1
+    mov esi, MAP_SMOKE_PAGE_COUNT
     mov edx, 1
     mov ecx, PAGE_OWNER_GENERIC
     lea r8, [rsp + MAP_SMOKE_TARGET_PA]
@@ -3123,7 +3124,9 @@ page_allocator_inactive_mapping_smoke:
     test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
     jnz .map_fail
 
-    ; Prepare the target-root edit context and a read-only first-map plan.
+    ; Prepare the target-root edit context. Each page is planned immediately
+    ; before its own commit so the second plan must observe the first page's
+    ; already-published parent chain.
     mov dword [rsp + MAP_SMOKE_STAGE], 3
     mov [rsp + MAP_SMOKE_EDIT + PAGING_EDIT_CONTEXT.paging_info], rbp
     lea rax, [rel paging_resolve_uefi_identity]
@@ -3136,19 +3139,6 @@ page_allocator_inactive_mapping_smoke:
     mov dword [rsp + MAP_SMOKE_EDIT + PAGING_EDIT_CONTEXT.target_owner_id], PAGE_OWNER_GENERIC
     mov dword [rsp + MAP_SMOKE_EDIT + PAGING_EDIT_CONTEXT.flags], PAGING_EDIT_CONTEXT_VALID
     mov qword [rsp + MAP_SMOKE_EDIT + PAGING_EDIT_CONTEXT.reserved], 0
-    lea rdi, [rsp + MAP_SMOKE_EDIT]
-    mov rsi, r14
-    mov rdx, [rsp + MAP_SMOKE_TARGET_PA]
-    mov ecx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
-    lea r8, [rsp + MAP_SMOKE_PLAN]
-    call paging_plan_map_4k
-    test eax, eax
-    jnz .map_fail
-    cmp dword [rsp + MAP_SMOKE_PLAN + PAGING_EDIT_PLAN.plan_flags], (PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING)
-    jne .map_fail
-    mov eax, [rbp + PAGING_INFO.level_count]
-    cmp [rsp + MAP_SMOKE_PLAN + PAGING_EDIT_PLAN.missing_level], eax
-    jne .map_fail
 
     ; Bind allocator-backed child-table ownership, active aliases, WB policy,
     ; the shared lock, and the initialized MMIO registry.
@@ -3185,9 +3175,48 @@ page_allocator_inactive_mapping_smoke:
     mov dword [rsp + MAP_SMOKE_ALLOC_CTX + PAGING_TABLE_ALLOC_CONTEXT.flags], PAGING_TABLE_ALLOC_CONTEXT_VALID
     mov dword [rsp + MAP_SMOKE_ALLOC_CTX + PAGING_TABLE_ALLOC_CONTEXT.reserved], 0
 
-    ; The backend allocates and zeros every missing table before publishing any
-    ; link. Its failure path releases each unlinked allocation in reverse order.
+; Commit two adjacent 4-KiB leaves in ascending order. The first commit
+    ; creates the missing intermediate tables. The second plan must therefore
+    ; report no missing parent level and the second commit must allocate none.
+    mov dword [rsp + MAP_SMOKE_TABLE_INDEX], 0
+.map_page_commit_loop:
+    mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]
+    cmp eax, MAP_SMOKE_PAGE_COUNT
+    jae .map_page_commits_done
+    mov rax, [rsp + MAP_SMOKE_TABLE_INDEX]
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rax, r14
+    jc .map_fail
+    mov [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.virtual_base], rax
+    mov rax, [rsp + MAP_SMOKE_TABLE_INDEX]
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rax, [rsp + MAP_SMOKE_TARGET_PA]
+    jc .map_fail
+    mov [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.physical_base], rax
+
     mov dword [rsp + MAP_SMOKE_STAGE], 4
+    lea rdi, [rsp + MAP_SMOKE_EDIT]
+    mov rsi, [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.virtual_base]
+    mov rdx, [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.physical_base]
+    mov ecx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+    lea r8, [rsp + MAP_SMOKE_PLAN]
+    call paging_plan_map_4k
+    test eax, eax
+    jnz .map_fail
+    cmp dword [rsp + MAP_SMOKE_PLAN + PAGING_EDIT_PLAN.plan_flags], (PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING)
+    jne .map_fail
+    cmp dword [rsp + MAP_SMOKE_TABLE_INDEX], 0
+    jne .map_existing_parent_chain
+    mov eax, [rbp + PAGING_INFO.level_count]
+    cmp [rsp + MAP_SMOKE_PLAN + PAGING_EDIT_PLAN.missing_level], eax
+    jne .map_fail
+    jmp .map_plan_ready
+.map_existing_parent_chain:
+    cmp dword [rsp + MAP_SMOKE_PLAN + PAGING_EDIT_PLAN.missing_level], 0
+    jne .map_fail
+.map_plan_ready:
+    ; Every missing table is allocated, alias-verified and zeroed before the
+    ; backend publishes a link. Any failure rolls back only unlinked tables.
     lea rdi, [rsp + MAP_SMOKE_COMMIT]
     lea rsi, [rsp + MAP_SMOKE_PLAN]
     lea rdx, [rsp + MAP_SMOKE_ALLOC_CTX]
@@ -3195,21 +3224,25 @@ page_allocator_inactive_mapping_smoke:
     test eax, eax
     jnz .map_fail
     mov dword [rsp + MAP_SMOKE_COMMITTED], 1
-    mov eax, [rbp + PAGING_INFO.level_count]
-    dec eax
-    cmp [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], eax
-    jne .map_fail
     cmp dword [rsp + MAP_SMOKE_PLAN + PAGING_EDIT_PLAN.plan_flags], (PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_COMMITTED)
     jne .map_fail
     cmp dword [rsp + MAP_SMOKE_PLAN + PAGING_EDIT_PLAN.missing_level], 0
     jne .map_fail
+    inc dword [rsp + MAP_SMOKE_TABLE_INDEX]
+    jmp .map_page_commit_loop
 
-    ; Publish the lifecycle ledger row only after the PTE transaction succeeds.
+.map_page_commits_done:
+    mov eax, [rbp + PAGING_INFO.level_count]
+    dec eax
+    cmp [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], eax
+    jne .map_fail
+
+    ; Publish exactly one lifecycle ledger row for the contiguous two-page range.
     mov dword [rsp + MAP_SMOKE_STAGE], 5
     mov [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.virtual_base], r14
     mov rax, [rsp + MAP_SMOKE_TARGET_PA]
     mov [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.physical_base], rax
-    mov qword [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.page_count], 1
+    mov qword [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.page_count], MAP_SMOKE_PAGE_COUNT
     mov dword [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.owner_id], PAGE_OWNER_GENERIC
     mov dword [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.map_flags], (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
     mov rdi, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
@@ -3230,7 +3263,7 @@ page_allocator_inactive_mapping_smoke:
     mov rcx, [rsp + MAP_SMOKE_TARGET_PA]
     cmp [rdx + PAGING_SPACE_MAPPING.physical_base], rcx
     jne .map_fail
-    cmp qword [rdx + PAGING_SPACE_MAPPING.page_count], 1
+    cmp qword [rdx + PAGING_SPACE_MAPPING.page_count], MAP_SMOKE_PAGE_COUNT
     jne .map_fail
     cmp dword [rdx + PAGING_SPACE_MAPPING.owner_id], PAGE_OWNER_GENERIC
     jne .map_fail
@@ -3241,11 +3274,26 @@ page_allocator_inactive_mapping_smoke:
     cmp dword [rdx + PAGING_SPACE_MAPPING.reserved], 0
     jne .map_fail
 
-    ; Independently walk the inactive root and verify exact physical translation,
-    ; 4-KiB leaf size, supervisor RW, NX, non-global, and PAT index zero.
+; Independently walk both leaves and verify their exact physical translations,
+    ; 4-KiB size, supervisor RW, NX, non-global, and PAT index zero.
     mov dword [rsp + MAP_SMOKE_STAGE], 6
+    mov dword [rsp + MAP_SMOKE_TABLE_INDEX], 0
+.map_leaf_verify_loop:
+    mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]
+    cmp eax, MAP_SMOKE_PAGE_COUNT
+    jae .map_leaves_verified
+    mov rax, [rsp + MAP_SMOKE_TABLE_INDEX]
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rax, r14
+    jc .map_fail
+    mov [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.virtual_base], rax
+    mov rax, [rsp + MAP_SMOKE_TABLE_INDEX]
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rax, [rsp + MAP_SMOKE_TARGET_PA]
+    jc .map_fail
+    mov [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.physical_base], rax
     mov rdi, rbp
-    mov rsi, r14
+    mov rsi, [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.virtual_base]
     lea rdx, [rel paging_space_checked_table_resolver]
     mov rcx, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_context]
     lea r8, [rsp + MAP_SMOKE_WALK]
@@ -3253,7 +3301,7 @@ page_allocator_inactive_mapping_smoke:
     test eax, eax
     jnz .map_fail
     mov rax, [rsp + MAP_SMOKE_WALK + PAGING_RESULT.physical_address]
-    cmp rax, [rsp + MAP_SMOKE_TARGET_PA]
+    cmp rax, [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.physical_base]
     jne .map_fail
     cmp qword [rsp + MAP_SMOKE_WALK + PAGING_RESULT.page_size], PAGE_ALLOCATOR_PAGE_SIZE
     jne .map_fail
@@ -3271,7 +3319,7 @@ page_allocator_inactive_mapping_smoke:
     mov rcx, rax
     mov rdx, 0x000FFFFFFFFFF000
     and rcx, rdx
-    cmp rcx, [rsp + MAP_SMOKE_TARGET_PA]
+    cmp rcx, [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.physical_base]
     jne .map_fail
     mov eax, [rsp + MAP_SMOKE_WALK + PAGING_RESULT.effective_flags]
     test eax, PAGING_RESULT_PRESENT
@@ -3282,6 +3330,9 @@ page_allocator_inactive_mapping_smoke:
     jnz .map_fail
     test dword [rsp + MAP_SMOKE_WALK + PAGING_RESULT.effective_flags], PAGING_RESULT_NO_EXECUTE
     jz .map_fail
+    inc dword [rsp + MAP_SMOKE_TABLE_INDEX]
+    jmp .map_leaf_verify_loop
+.map_leaves_verified:
 
     ; Recheck every child table's exact PAGE_OWNER_PAGE_TABLE claim and its
     ; separately walked writable/WB alias before refreshing page-access metadata.
@@ -3315,6 +3366,7 @@ page_allocator_inactive_mapping_smoke:
     lea rsi, [rsp + MAP_SMOKE_ALIAS]
     mov rdx, [rsp + MAP_SMOKE_TARGET_PA]
     lea rcx, [rsp + MAP_SMOKE_TABLE_COOKIE]
+    mov r9d, MAP_SMOKE_PAGE_COUNT
     call page_allocator_mapping_refresh_access
     cmp eax, 1
     jne .map_fail
@@ -3335,7 +3387,7 @@ page_allocator_inactive_mapping_smoke:
     jz .map_refresh_failure
     mov rdi, r15
     mov rsi, [rsp + MAP_SMOKE_TARGET_PA]
-    mov edx, 1
+    mov edx, MAP_SMOKE_PAGE_COUNT
     mov ecx, PAGE_OWNER_GENERIC
     call page_allocator_release
     mov [rsp + MAP_SMOKE_RELEASE_RESULT], eax
@@ -3351,6 +3403,7 @@ page_allocator_inactive_mapping_smoke:
     lea rsi, [rsp + MAP_SMOKE_ALIAS]
     mov rdx, [rsp + MAP_SMOKE_TARGET_PA]
     lea rcx, [rsp + MAP_SMOKE_TABLE_COOKIE]
+    mov r9d, MAP_SMOKE_PAGE_COUNT
     call page_allocator_mapping_refresh_access
     cmp eax, 1
     je .map_return_error
