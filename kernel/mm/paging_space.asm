@@ -3270,10 +3270,10 @@ paging_aperture_release:
     ret
 
 SECTION .bss
-align 64
+alignb 64
 paging_aperture_registry_state: resd 1 ; 0=empty, 1=valid, 2=mutation in progress
 paging_aperture_registry_count: resd 1
 paging_aperture_token_counter: resq 1
-align 64
+alignb 64
 paging_aperture_registry_rows:
     resb (PAGING_APERTURE_MAX_RESERVATIONS * PAGING_APERTURE_ROW_size)
