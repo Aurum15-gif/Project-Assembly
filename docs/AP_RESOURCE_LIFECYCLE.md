@@ -29,6 +29,15 @@ a mailbox, send INIT/SIPI, activate CR3, or execute code on an AP. Only the
 resource-allocation API is executed at runtime; mapping, binding, initialization,
 and the lifecycle dispatcher remain source/reference tested only.
 
+GitHub Actions run #605 (run ID 48903090439) passed on commit
+`94e7715dbf6bf253157e1cc8a2af9007b3b70e87`. The full host validation groups,
+native NASM assembly/link, normal OVMF/QEMU boot with the explicit AP-resource
+smoke milestone, NMI/vector-2, machine-check/vector-18, and
+double-fault/vector-8 through IST1 tests all passed; final outcome enforcement
+passed. This verifies the BSP-side resource reservation API in QEMU only. The
+AP mapping, binding, initialization, lifecycle dispatch, INIT/SIPI launch,
+AP-side execution, and physical hardware remain untested and disconnected.
+
 
 
 ## Scope
