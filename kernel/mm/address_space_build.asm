@@ -33,6 +33,8 @@ EXTERN cache_policy_range_is_wb
 EXTERN arch_capture_transition_state
 EXTERN paging_root_set_register_inactive
 EXTERN address_space_build_stage
+EXTERN address_space_build_ledger_range
+EXTERN address_space_build_ledger_error
 EXTERN isr_common
 EXTERN isr_common_end
 EXTERN kernel_exception_dispatch
