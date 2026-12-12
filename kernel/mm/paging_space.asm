@@ -2013,6 +2013,14 @@ paging_guard_reserve:
     cmp eax, 57
     jne .reserve_return
 .reserve_width_valid:
+    ; AP stack reservations must not claim any part of a sparse aperture.
+    mov rdi, [r15 + PAGING_INFO.root_physical]
+    mov rsi, rbx
+    mov rdx, [rsp + 24]
+    sub rdx, rbx
+    call paging_aperture_check_range
+    test eax, eax
+    jnz .reserve_conflict
     pushfq
     pop rax
     test rax, 0x200
