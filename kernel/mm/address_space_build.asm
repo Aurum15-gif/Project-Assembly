@@ -2761,6 +2761,8 @@ address_space_build_seal:
     ; The M173 bootstrap already registered this inactive root. Reuse that
     ; descriptor only when every resolver/owner field exactly matches; a
     ; same-physical-root descriptor with different metadata remains an error.
+    cmp dword [r10 + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAGS_REQUIRED
+    jne .seal_root_registry_error
     mov r8, [r10 + PAGING_ROOT_SET_INFO.roots_pointer]
     test r8, r8
     jz .seal_root_registry_error
