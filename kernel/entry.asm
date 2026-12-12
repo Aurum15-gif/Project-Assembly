@@ -34,6 +34,7 @@ default rel
 
 global kernel_entry
 global paging_root_set_info_record
+global address_space_build_stage
 extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
@@ -1079,6 +1080,7 @@ kernel_entry:
     ; Build both maps and register the boot-continuity extents in the lifecycle
     ; ledger. The orchestration leaves the root inactive and does not seal or
     ; activate it; the final seal follows access-registry reconciliation.
+    mov dword [rel address_space_build_stage], 0x100
     lea rdi, [rel address_space_build_context_record]
     call address_space_build_inactive
     mov [rel address_space_build_status], eax
@@ -2040,6 +2042,9 @@ direct_map_install_lock:
     resq 1
 alignb 16
 address_space_build_status:
+    resd 1
+alignb 16
+address_space_build_stage:
     resd 1
 alignb 16
 address_space_build_seal_status:
