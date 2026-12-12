@@ -3584,12 +3584,21 @@ paging_aperture_authorize_commit:
     inc ecx
     jmp .apcommit_root_loop
 .apcommit_root_found:
+    ; Full manifest integrity is rechecked once, before RESERVED -> BUILDING.
+    ; Subsequent slots use the immutable generation/hash identity plus exact
+    ; PA->slot lookup; the complete aperture verifier rechecks the fingerprint.
+    mov r10, [rsp + 16]
+    mov eax, [r10 + PAGING_APERTURE_ROW.flags]
+    cmp eax, PAGING_APERTURE_ROW_RESERVED
+    jne .apcommit_manifest_identity
     call paging_alias_manifest_validate
     cmp eax, 1
     jne .apcommit_bad
     mov r10, [rsp + 16]
     cmp rdx, [r10 + PAGING_APERTURE_ROW.manifest_fingerprint]
     jne .apcommit_bad
+.apcommit_manifest_identity:
+    mov r10, [rsp + 16]
     mov rax, [rel paging_alias_manifest_generation]
     cmp rax, [r10 + PAGING_APERTURE_ROW.manifest_generation]
     jne .apcommit_bad
