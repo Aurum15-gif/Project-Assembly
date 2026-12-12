@@ -21,9 +21,9 @@ def make_rsdp(revision: int, rsdt: int, xsdt: int = 0) -> bytes:
     if revision >= 2:
         struct.pack_into("<I", data, 20, length)
         struct.pack_into("<Q", data, 24, xsdt)
-        data[32] = (-sum(data)) & 0xFF
     data[8] = (-sum(data[:20])) & 0xFF
     if revision >= 2:
+        data[32] = 0
         data[32] = (-sum(data)) & 0xFF
     return bytes(data)
 
