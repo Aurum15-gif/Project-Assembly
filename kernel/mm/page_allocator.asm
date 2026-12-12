@@ -3183,12 +3183,12 @@ page_allocator_inactive_mapping_smoke:
     mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]
     cmp eax, MAP_SMOKE_PAGE_COUNT
     jae .map_page_commits_done
-    mov rax, [rsp + MAP_SMOKE_TABLE_INDEX]
+    mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]
     shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
     add rax, r14
     jc .map_fail
     mov [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.virtual_base], rax
-    mov rax, [rsp + MAP_SMOKE_TABLE_INDEX]
+    mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]
     shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
     add rax, [rsp + MAP_SMOKE_TARGET_PA]
     jc .map_fail
@@ -3290,12 +3290,12 @@ page_allocator_inactive_mapping_smoke:
     mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]
     cmp eax, MAP_SMOKE_PAGE_COUNT
     jae .map_leaves_verified
-    mov rax, [rsp + MAP_SMOKE_TABLE_INDEX]
+    mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]
     shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
     add rax, r14
     jc .map_fail
     mov [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.virtual_base], rax
-    mov rax, [rsp + MAP_SMOKE_TABLE_INDEX]
+    mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]
     shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
     add rax, [rsp + MAP_SMOKE_TARGET_PA]
     jc .map_fail
