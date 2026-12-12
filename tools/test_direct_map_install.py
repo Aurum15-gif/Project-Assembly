@@ -270,8 +270,19 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
         self.assertIn("DIRECT_MAP_INSTALL_INFO.estimated_table_pages", preflight)
         self.assertIn("ja .pre_capacity", preflight)
 
+    def test_table_owner_callback_accepts_new_allocator_claims_without_page_access_registration(self):
+        allocator = PAGE_ALLOCATOR_ASM.split("page_allocator_validate_table_owner:", 1)[1].split(
+            "; Target-owner callback for PAGING_SPACE_CONTEXT.", 1
+        )[0]
+        self.assertIn("PAGE_ALLOCATOR_INFO.owners_pointer", allocator)
+        self.assertIn("PAGE_ALLOCATOR_INFO.owner_count", allocator)
+        self.assertIn("PAGE_OWNER_RANGE.owner_id", allocator)
+        self.assertIn("PAGE_OWNER_RANGE.flags", allocator)
+        self.assertIn("call paging_global_lock_is_owned", allocator)
+        self.assertNotIn("page_access_owner_contains", allocator)
+
     def test_allocator_table_journal_supports_full_builds_without_expanding_smoke_stack(self):
-        self.assertIn("%define PAGE_ALLOCATOR_MAPPING_MAX_TABLES 65536", PAGE_ALLOCATOR_ABI)
+        self.assertIn("%define PAGE_ALLOCATOR_MAPPING_MAX_TABLES PAGE_ALLOCATOR_MAX_OWNERS", PAGE_ALLOCATOR_ABI)
         self.assertIn("%define PAGE_ALLOCATOR_MAPPING_SMOKE_TABLES 4", PAGE_ALLOCATOR_ABI)
         smoke = PAGE_ALLOCATOR_ASM.split("page_allocator_inactive_mapping_smoke:", 1)[1]
         self.assertIn("PAGE_ALLOCATOR_MAPPING_SMOKE_TABLES", smoke)
