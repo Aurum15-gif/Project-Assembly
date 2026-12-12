@@ -122,6 +122,7 @@ pcie_ecam_validate_resource_ownership:
     shl rax, 5
     add rax, r12
     jc .invalid
+    mov r8, rax                     ; exclusive end of range-array storage
 
     ; All four boot overlays must be present so the ECAM range cannot alias
     ; the kernel, boot info, memory-map buffer, or framebuffer reservation.
@@ -137,6 +138,16 @@ pcie_ecam_validate_resource_ownership:
     mov rax, r13
     add rax, MEMORY_MAP_MAX_RESERVATIONS * MEMORY_RESERVATION_size
     jc .invalid
+
+    ; The two caller-owned arrays are independent ledgers. If they overlap,
+    ; the same bytes could be interpreted as both physical ranges and boot
+    ; reservations, so reject the malformed inventory before either scan.
+    cmp r12, rax                    ; ranges start >= reservation end?
+    jae .inventory_storage_disjoint
+    cmp r13, r8                     ; reservations start >= ranges end?
+    jae .inventory_storage_disjoint
+    jmp .invalid
+.inventory_storage_disjoint:
 
     ; Exactly one descriptor may intersect the aperture, and it must be a
     ; single EFI_MEMORY_MAPPED_IO descriptor containing the entire interval.
