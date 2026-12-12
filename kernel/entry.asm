@@ -78,6 +78,7 @@ extern page_allocator_mapping_table_allocate
 extern page_allocator_mapping_table_release
 extern page_allocator_mapping_resolve_writable_alias
 extern page_allocator_mapping_refresh_access
+extern page_allocator_mapping_refresh_failure_stage
 extern page_allocator_validate_table_owner
 extern ap_trampoline_resources_runtime_smoke
 extern page_access_init
@@ -1013,6 +1014,10 @@ kernel_entry:
     jmp .allocator_inactive_mapping_done
 .allocator_direct_map_refresh_failed:
     mov dword [rel direct_map_install_status], 0x100
+    lea rdi, [rel serial_direct_map_refresh_failed]
+    call arch_serial_write
+    mov edi, [rel page_allocator_mapping_refresh_failure_stage]
+    call arch_serial_write_hex64
     jmp .allocator_direct_map_failed
 .allocator_direct_map_verify_failed:
     mov dword [rel direct_map_install_status], 0x200
@@ -1596,6 +1601,8 @@ serial_direct_map_install_ready:
     db 'Project Assembly: allocator RAM direct map installed and independently verified in inactive root; not activation-ready', 13, 10, 0
 serial_direct_map_install_failed:
     db 'Project Assembly: inactive allocator RAM direct-map installation failed; stage (hex): ', 0
+serial_direct_map_refresh_failed:
+    db 'Project Assembly: page-access registry refresh failed at phase (hex): ', 0
 serial_paging_context_ready:
     db 'Project Assembly: active x86-64 paging context captured; walking is resolver-gated', 13, 10, 0
 serial_paging_context_unavailable:
