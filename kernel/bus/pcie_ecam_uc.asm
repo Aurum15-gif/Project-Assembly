@@ -60,7 +60,8 @@ pcie_ecam_validate_uc_aperture:
     ; Validate the bounded MCFG inventory envelope and required flags.
     ; A retained allocation from a partial/truncated MCFG table is not a
     ; complete ownership inventory. Require the exact complete-state flags
-    ; and internally consistent source/accepted/rejected counters.
+    ; and internally consistent source/accepted/rejected counters. The exact mask
+    ; also rejects MCFG_FLAG_PARTIAL, MCFG_FLAG_TRUNCATED, and MCFG_FLAG_MALFORMED.
     cmp dword [rbx + MCFG_INFO.flags], ((1 << MCFG_FLAG_TABLE_VALID) | (1 << MCFG_FLAG_HAS_ALLOCATIONS))
     jne .invalid
     mov eax, [rbx + MCFG_INFO.entry_count]
