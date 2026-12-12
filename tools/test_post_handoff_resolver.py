@@ -246,11 +246,13 @@ class FirmwareTableManifestTests(unittest.TestCase):
 
     def test_manifest_resolver_has_no_identity_fallback(self) -> None:
         manifest = (0x1000, 0x2000)
-        aliases = (Alias(0x1000, 0xFFFF900000001000),)
+        aliases = (Alias(0x1000, 0xFFFF900000001000),
+                   Alias(0x2000, 0xFFFF900000002000))
         self.assertEqual(resolve_manifest_alias(manifest, aliases, 0x1000, 0xFFFF900000000000, 0x3000), 0xFFFF900000001000)
-        self.assertIsNone(resolve_manifest_alias(manifest, aliases, 0x2000, 0xFFFF900000000000, 0x3000))
+        self.assertEqual(resolve_manifest_alias(manifest, aliases, 0x2000, 0xFFFF900000000000, 0x3000), 0xFFFF900000002000)
         self.assertIsNone(resolve_manifest_alias(manifest, aliases, 0x3000, 0xFFFF900000000000, 0x3000))
         self.assertIsNone(resolve_manifest_alias(manifest, aliases, 0x1001, 0xFFFF900000000000, 0x3000))
+        self.assertIsNone(resolve_manifest_alias(manifest, aliases[:1], 0x1000, 0xFFFF900000000000, 0x3000))
 
 
 if __name__ == "__main__":
