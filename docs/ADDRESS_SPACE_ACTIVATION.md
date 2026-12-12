@@ -6,6 +6,25 @@ replacement kernel address space. The gate produces an
 ledger. It does **not** load CR3, modify CR0/CR4/EFER, execute `INVLPG`, issue an
 INVPCID operation, or otherwise change active paging state.
 
+## Current startup integration — M175
+
+Startup now calls `address_space_build_inactive` after the M173 inactive-root
+mapping/unmapping smoke. M174's allocator-RAM direct map and M175's
+boot-continuity identity mappings are both installed in the same private
+inactive root. The boot-continuity ranges are registered in the sorted
+`PAGING_SPACE_INFO` ledger; startup refreshes and verifies the active-root
+page-access registry for the root, retained smoke data pages, and all still-owned
+table pages. `address_space_build_seal` verifies installer accounting and
+boot-map translations and publishes `ADDRESS_SPACE_BUILD_FLAG_SEALED`.
+
+This build seal is distinct from activation readiness. The generic lifecycle
+ledger currently does not record the direct-map leaf extents, and startup does
+not call `address_space_build_prepare_activation`. The candidate root remains
+inactive and is not activation-ready. No CR3 switch, TLB invalidation, AP
+startup, or physical-hardware activation occurs. The preconditions below
+describe the separate later transition-readiness gate, not a transition
+performed by M175.
+
 ## Preconditions checked
 
 1. `ADDRESS_SPACE_BUILD_INFO` must show successful direct-map installation,
@@ -62,16 +81,17 @@ ready; it must not be activated and should be discarded with its metadata.
 
 Source/ABI regression checks cover the 144-byte transition-state ABI,
 activation-call ordering, stack-frame alignment, fail-closed error propagation,
-and the absence of CR3/TLB/descriptor mutations. The M157 native CI baseline has
-already assembled and linked the surrounding kernel and booted the ordinary
-image under OVMF/QEMU. M159's exact activation-readiness call path is assembled
-and linked by this branch's CI, but ordinary startup does not call
-`address_space_build_prepare_activation`; no QEMU test has executed the
-candidate-root readiness gate itself. No CR3 transition or physical-hardware
-activation has been performed. M159 branch-head CI run #510, attempt 2 (run ID
-48894077805) passed all 18 workflow steps, including native assembly/link and
-ordinary QEMU boot plus separate NMI/MCE/#DF delivery tests. The readiness gate
-itself remains unexecuted because startup does not call it.
+and the absence of CR3/TLB/descriptor mutations. M175 branch head
+`ef8588c4b39fb5bf349741074125947d6edabec9` passed PR run
+[#48930577909](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48930577909)
+and push run
+[#48930394877](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48930394877),
+including native assembly/link, QEMU/OVMF build and seal, and NMI/MCE/double
+fault delivery. M175 was merged to `main` at
+`c53b4a5bf49bb0b4bef2d50f31b8769cd385866b`. The separate
+`address_space_build_prepare_activation` gate itself remains uncalled by
+startup; no candidate-root CR3 transition or physical-hardware activation has
+been performed.
 
 ## Runtime integration boundary
 
@@ -91,15 +111,17 @@ called by startup or exercised by the ordinary QEMU boot path.
 Milestone 145 adds the bounded source audit in `docs/ADDRESS_SPACE_TRANSITION_AUDIT.md`. It inventories the immediate BSP identity-map footprint and explicitly lists resources that are not included. Passing that audit does not authorize a CR3 transition; the runtime gates below remain mandatory.
 
 
-The current kernel entry path does not call
-`address_space_build_prepare_activation`, `paging_space_seal_for_activation`,
-or an address-space activation backend. Startup only inventories and plans the
-kernel/boot/ACPI/framebuffer identity mappings; the corresponding serial marker
-explicitly states that those mappings are not installed by the startup planner.
-The active UEFI paging root therefore remains in use. This separation is
-intentional until a separate transition audit proves continuity for the live
-instruction pointer, stack, descriptors, interrupt state, and all memory and
-device accesses across a root switch.
+M175 changes the startup build path: the current kernel entry invokes
+`address_space_build_inactive`, installs both allocator-RAM direct-map and
+boot-continuity mappings in the private candidate root, registers the
+boot-continuity ranges in the per-root lifecycle ledger, refreshes the active
+page-access registry, and calls `address_space_build_seal`. The active UEFI
+paging root remains in use. Startup still does not call
+`address_space_build_prepare_activation` or
+`paging_space_seal_for_activation`, and there is no CR3 activation backend.
+The separate transition audit must still prove continuity for the live
+instruction pointer, stack, descriptors, interrupt state, and all memory/device
+accesses before any root switch can be considered.
 
 
 Milestone 150 adds a read-only CPU-mode and segment-base verifier that revalidates
@@ -195,11 +217,10 @@ changes. It is a BSP software metadata-consistency check, not an SMP lock/epoch
 protocol and not a physical transition test.
 
 
-The separate NMI/MCE delivery smoke tests accept either the completed
-identity-map plan milestone or the explicit identity-map-plan-unavailable
-startup outcome, while requiring all remaining ordered startup markers and
-READY. This exception-test allowance does not weaken the ordinary QEMU boot
-gate, which continues to require the completed identity-map plan milestone.
+The NMI/MCE and double-fault delivery tests now run after the M175
+inactive address-space build/seal success marker and normal kernel readiness.
+They validate QEMU-emulated exception delivery only; they do not execute the
+separate transition-readiness gate or switch the candidate root into CR3.
 
 
 

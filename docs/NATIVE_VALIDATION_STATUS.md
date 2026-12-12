@@ -1547,3 +1547,43 @@ checks, NASM assembly/link, QEMU/OVMF boot with the installer/access-registry
 marker, NMI, machine-check, double-fault/IST1, and final outcome enforcement.
 M174 was merged to `main` at `4354886e976cd8b840749ed6ae3f01c9ec244045`.
 Physical hardware and future activation remain unvalidated.
+
+
+## Milestone 175 — complete boot-continuity address-space build in an inactive root
+
+M175 invokes `address_space_build_inactive` during startup after the M173
+inactive-root mapping/unmapping smoke. The builder installs the M174
+allocator-RAM direct map and then the boot-continuity identity map in the same
+private inactive root. The boot map covers page-separated kernel sections,
+boot-info, the retained UEFI memory-map buffer, ACPI Reclaim/NVS, and the GOP
+framebuffer, preserving W^X permissions and WB/PAT0 versus UC/PAT3 cache policy.
+
+A composite owner callback validates allocator-owned M173 pages against the
+allocator owner ledger and boot-continuity pages against the exact planned boot
+ranges and original flags. The existing root-inventory table-owner callback
+remains unchanged and lock-independent during lifecycle-ledger prevalidation.
+The builder registers every boot-continuity extent in the sorted
+`PAGING_SPACE_INFO` ledger, splitting large extents at the per-record limit.
+It preflights the shared table allocation journal and final page-access
+registry capacity before the boot-map commits.
+
+After each build attempt, startup refreshes and verifies the active-root
+page-access registry for the inactive root, retained M173 data pages, and all
+still-owned page-table pages. The build seal checks both installers' accounting,
+re-walks all boot-continuity translations and permissions/cache selectors, and
+records the sealed build generation. The QEMU success marker confirms the
+direct map and boot-continuity mappings were installed, ledger-registered, and
+sealed in the private inactive root, with the page-access registry verified and
+the candidate root not activated.
+
+Validation: PR run #48930577909 and push run #48930394877 passed all 17 native
+workflow steps on head `ef8588c4b39fb5bf349741074125947d6edabec9`, including
+source/ABI/host regressions, NASM assembly/link, QEMU/OVMF boot, NMI vector 2,
+machine-check vector 18, double-fault vector 8 via IST1, artifact validation,
+and final outcome enforcement. M175 was merged to `main` at
+`c53b4a5bf49bb0b4bef2d50f31b8769cd385866b`.
+
+The candidate root remains inactive and is not activation-ready: the generic
+lifecycle ledger does not model allocator-RAM direct-map leaves, and the
+separate transition-readiness/activation gate is not called. No CR3/TLB
+transition, AP startup, or physical-hardware qualification is claimed.

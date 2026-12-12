@@ -241,6 +241,56 @@ page-access registry, so this is not an activation-ready address space. No CR3 s
 performed. OVMF/QEMU startup validation requires the explicit installer success
 marker before the kernel may report readiness.
 
+## Complete boot-continuity build and lifecycle ledger registration — Milestone 175
+
+M175 connects the ordered inactive address-space builder to startup. After the
+M173 range-mapping/unmapping smoke and M174 allocator-RAM direct-map install,
+`boot_map_install` maps the boot-continuity plan into the same candidate root.
+The plan covers page-separated kernel image sections, boot-info, the retained
+UEFI memory-map buffer, ACPI Reclaim/NVS ranges, and the GOP framebuffer.
+Normal RAM uses WB/PAT0; the framebuffer uses verified UC/PAT3. Every
+boot-continuity translation is independently re-walked for its identity
+physical address, 4-KiB leaf size, supervisor permissions, W^X policy, cache
+selector, and Global=0.
+
+The composite target-owner callback validates M173 allocator-owned smoke pages
+against allocator owner claims and boot-continuity pages against the exact
+immutable `BOOT_MAP_PLAN_INFO` ranges, including original full mapping flags.
+The root's existing table-owner callback/cookie remains unchanged and
+lock-independent for `paging_space_validate_pair`; commit backends retain
+their stricter lock-owned table-owner validation. Before the boot-map commit,
+the builder budgets the shared table-allocation journal and final
+`PAGE_ACCESS_INFO` registry capacity.
+
+Each planned boot-continuity extent is registered with
+`paging_space_register_verified` in sorted, non-overlapping ledger order.
+Extents larger than `PAGING_SPACE_MAX_PAGES_PER_MAP` are split into bounded
+records. The build seal checks direct-map and boot-map installer accounting,
+re-walks every boot-continuity range and its permissions/cache selector, then
+publishes the build generation and `ADDRESS_SPACE_BUILD_FLAG_SEALED`.
+
+After every build attempt, startup refreshes the active-root page-access
+registry to the current allocator generation and registers the inactive root,
+the four retained M173 smoke data pages, and every still-owned table page after
+fresh writable identity-alias and effective-WB checks. Failed reconciliation
+invalidates the registry and marks the build failed.
+
+This is a populated and build-sealed candidate, not activation readiness. The
+generic per-root lifecycle ledger still does not contain the allocator-RAM
+direct-map leaf extents, and startup does not call
+`address_space_build_prepare_activation` or
+`paging_space_seal_for_activation`. The candidate root remains inactive.
+No CR3 switch, TLB invalidation, AP startup, or hardware activation occurs.
+
+M175 passed PR run
+[#48930577909](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48930577909)
+and push run
+[#48930394877](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48930394877)
+on head `ef8588c4b39fb5bf349741074125947d6edabec9`; both passed all 17
+native-validation gates, including NASM/link, QEMU/OVMF boot with the
+build/seal marker, NMI, machine-check, and double-fault/IST1. M175 was merged
+to `main` at `c53b4a5bf49bb0b4bef2d50f31b8769cd385866b`.
+
 ## Two-page verified mapping in an inactive root — Milestone 170
 
 The M170 startup smoke allocates one contiguous two-page `PAGE_OWNER_GENERIC`

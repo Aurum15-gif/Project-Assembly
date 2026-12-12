@@ -122,3 +122,11 @@ access-registry marker, NMI, machine-check, double-fault/IST1, and final
 outcome enforcement. The milestone was merged to `main` at
 `4354886e976cd8b840749ed6ae3f01c9ec244045`. Physical-hardware testing remains
 outstanding; do not treat the inactive root as activation-ready.
+
+
+M175 uses the M174 direct-map installation as the first stage of the ordered
+inactive address-space build. It then installs boot-continuity identity ranges
+and registers those ranges in the per-root lifecycle ledger. The direct-map
+leaves themselves remain outside that generic ledger, so this does not make the
+candidate root activation-ready. See `docs/BOOT_CONTINUITY_MAP.md` and
+`docs/PAGING_SPACE.md`.
