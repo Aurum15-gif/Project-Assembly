@@ -3096,13 +3096,13 @@ page_allocator_inactive_mapping_smoke:
     mov [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.allocator_info], r15
     lea rax, [rsp + MAP_SMOKE_TABLES]
     mov [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer], rax
-    mov dword [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity], PAGE_ALLOCATOR_MAPPING_MAX_TABLES
+    mov dword [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity], PAGE_ALLOCATOR_MAPPING_SMOKE_TABLES
     mov dword [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], 0
     mov dword [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags], PAGE_ALLOCATOR_TABLE_COOKIE_VALID
     mov dword [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.reserved], 0
     lea rdi, [rsp + MAP_SMOKE_TABLES]
     xor eax, eax
-    mov ecx, PAGE_ALLOCATOR_MAPPING_MAX_TABLES
+    mov ecx, PAGE_ALLOCATOR_MAPPING_SMOKE_TABLES
     cld
     rep stosq
 
