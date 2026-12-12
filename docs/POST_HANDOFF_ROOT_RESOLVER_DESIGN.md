@@ -251,3 +251,36 @@ This milestone does not reclaim firmware table pages, free the old firmware
 root, remove the firmware descriptor, or enable general mapping mutation.
 Those operations require a separate ownership/lifecycle proof after the
 full-tree resolver scan has passed.
+
+
+## M182 aperture mapping capability gate
+
+The aperture reservation token is carried in the existing
+`PAGING_EDIT_CONTEXT.reserved` qword. It is not an owner cookie and is never
+accepted as a substitute for the target-owner validator. A capability-bearing
+commit context must also provide the corresponding `PAGING_SPACE_INFO *` in
+`PAGING_COMMIT_CONTEXT.reserved`; ordinary commits require both fields to be
+zero.
+
+The planner accepts a reservation overlap only for a single 4-KiB leaf whose
+virtual page is exactly the deterministic slot assigned to the supplied
+physical page by the sealed manifest hash table. The only accepted leaf policy
+is supervisor, read-only, NX, WB, with `PAGE_OWNER_PAGE_TABLE`. A 2-MiB leaf,
+a different owner, writable/user/executable/cache-modified flags, a forged
+token, a different root, or a VA/PA slot mismatch is rejected. All ordinary
+requests continue to be denied throughout the complete reservation, including
+empty hash slots.
+
+Both commit backends revalidate the live reservation after all callbacks and
+under the shared mutation lock immediately before their first PTE/link store.
+That check binds the exact token to the current space generation, sealed
+root-set pointer and generation, manifest hash-table address, occupied count,
+and full-manifest fingerprint. The first authorized PTE commit atomically
+moves the reservation from `RESERVED` to `BUILDING`; subsequent authorized
+slots must use the same capability. `VERIFIED` is terminal for further
+mapping.
+
+This gate does not itself install all manifest slots, verify the completed
+65,536-slot aperture, or rebind the resolver. The resolver-ready state and
+post-handoff mutation remain disabled until a separate complete-aperture
+verification and lifecycle transition succeeds.
