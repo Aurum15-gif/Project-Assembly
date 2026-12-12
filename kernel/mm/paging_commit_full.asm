@@ -40,6 +40,7 @@ BITS 64
 DEFAULT REL
 
 %include "include/paging.inc"
+%include "include/paging_space.inc"
 %include "include/page_allocator.inc"
 
 EXTERN paging_plan_map_4k
