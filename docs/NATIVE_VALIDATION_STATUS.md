@@ -1443,3 +1443,32 @@ kernel/boot/direct-map address space, run the full post-registration alias
 guard scan or build/seal pipeline, activate the root, switch CR3, invalidate
 TLBs, or start APs. Physical-hardware and SMP activation validation remain
 outstanding.
+
+## Milestone 171 — two-page inactive-root unmap and child-table reclamation
+
+M171 extends the M170 two-page inactive-root construction smoke through two
+checked unmap operations. The first removes the lower leaf while retaining
+the adjacent sibling, trims the mapping ledger to one page, and reclaims no
+intermediate tables. The second removes the last leaf, empties the ledger, and
+reclaims exactly `PAGING_INFO.level_count - 1` child-table pages through the
+allocator-backed LIFO release journal. The root and both
+`PAGE_OWNER_GENERIC` data pages remain owned; the final page-access registry
+is refreshed at the allocator's current generation.
+
+The active-root writable-alias verifier accepts 4-KiB, 2-MiB, and 1-GiB
+leaves only when an independent walk proves the exact table-frame translation
+and effective present/supervisor/writable permissions. The target mapping
+being unmapped remains a verified 4-KiB non-global leaf. The runtime path does
+not switch CR3, invalidate TLB entries, or activate the target root.
+
+GitHub Actions run #719 (run ID `48914668081`) passed the M171 runtime path,
+including native NASM assembly/link, OVMF/QEMU startup and ordered M171
+progress markers, NMI, machine-check, double-fault/IST1, and final required
+outcome enforcement. That run used implementation commit
+`81435b8c8ad29326d11a9f00d4c7e0897dac113c`; a final validation is being run
+on the cleaned and documentation-inclusive milestone head.
+
+M171 remains a narrow BSP-only construction/lifecycle smoke. The complete
+kernel/boot/direct-map build and seal pipeline, AP startup, SMP-safe page-table
+reclamation, activation, TLB/PCID lifecycle, and physical-hardware validation
+remain outstanding.
