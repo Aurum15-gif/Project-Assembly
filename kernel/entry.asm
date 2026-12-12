@@ -684,11 +684,16 @@ kernel_entry:
     lea rdi, [rel page_allocator_info_record]
     lea rsi, [rel ap_resource_runtime_smoke_record]
     lea rdx, [rel ap_resource_runtime_smoke_request]
+    lea rcx, [rel page_access_info_record]
+    lea r8, [rel page_access_ranges]
+    mov r9d, [rel paging_info_record + PAGING_INFO.virtual_address_bits]
     call ap_trampoline_resources_runtime_smoke
     mov [rel ap_resource_runtime_smoke_status], eax
     test eax, eax
     jnz .ap_resource_runtime_smoke_failed
     lea rdi, [rel serial_ap_resource_runtime_smoke_ready]
+    call arch_serial_write
+    lea rdi, [rel serial_ap_resource_zero_gate_ready]
     call arch_serial_write
     jmp .ap_resource_runtime_smoke_done
 .ap_resource_runtime_smoke_prerequisite_failed:
@@ -1254,6 +1259,8 @@ serial_page_allocator_runtime_smoke_failed:
     db 'Project Assembly: physical page allocator runtime smoke failed; stage (hex): ', 0
 serial_ap_resource_runtime_smoke_ready:
     db 'Project Assembly: AP stack/CPU-local physical resource reservation runtime smoke passed', 13, 10, 0
+serial_ap_resource_zero_gate_ready:
+    db 'Project Assembly: AP resource zeroing rejected without a verified writable-WB access alias', 13, 10, 0
 serial_ap_resource_runtime_smoke_failed:
     db 'Project Assembly: AP physical resource reservation runtime smoke failed; stage (hex): ', 0
 serial_page_allocator_unavailable:
