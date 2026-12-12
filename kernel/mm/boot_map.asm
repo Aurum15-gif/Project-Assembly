@@ -1156,9 +1156,13 @@ boot_map_plan_build:
     cmp dword [r15 + PAGING_INFO.flags], 0
     je .plan_paging
     mov eax, [r15 + PAGING_INFO.flags]
-    and eax, (PAGING_FLAG_VALID | PAGING_FLAG_UEFI_IDENTITY_VALIDATED)
-    cmp eax, (PAGING_FLAG_VALID | PAGING_FLAG_UEFI_IDENTITY_VALIDATED)
-    jne .plan_paging
+    test eax, PAGING_FLAG_VALID
+    jz .plan_paging
+    ; The target may be a private kernel-created inactive root. It must describe
+    ; a supported paging mode, but it need not carry the firmware-root-only
+    ; UEFI_IDENTITY_VALIDATED provenance bit.
+    test eax, ~(PAGING_FLAG_VALID | PAGING_FLAG_NXE | PAGING_FLAG_LA57 | PAGING_FLAG_PCID | PAGING_FLAG_WRITE_PROTECT | PAGING_FLAG_GLOBAL_PAGES | PAGING_FLAG_PAGE_1G | PAGING_FLAG_UEFI_IDENTITY_VALIDATED)
+    jnz .plan_paging
     mov eax, [r15 + PAGING_INFO.level_count]
     cmp eax, 4
     je .plan_four_level
