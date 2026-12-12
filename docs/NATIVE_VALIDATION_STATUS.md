@@ -1,3 +1,24 @@
+## Milestone 173 — runtime interior unmap split and compaction
+
+Expanded the allocator-backed inactive-root smoke from two to three contiguous
+4-KiB data pages. It now unmaps the middle page first, verifies the one-row
+ledger split into two sorted one-page records, and confirms both outer PTEs
+remain exact while no page-table pages are released. It next removes the lower
+row, checks that the upper row compacts into slot zero and the vacated row is
+zeroed, then removes the final upper leaf and verifies full child-table-chain
+reclamation.
+
+The smoke checks generation progression, ledger contents, absent middle and
+lower translations, the surviving upper translation, zero release leaks,
+empty LIFO allocation journal, retained ownership of all three data pages,
+retained inactive root, and final page-access registry generation. The host
+reference suite adds the corresponding split/compact/prune sequence.
+
+The native build, QEMU/OVMF boot, and exception-delivery gates are required
+from hosted CI for this milestone. No result is claimed in this progress note.
+
+---
+
 ## Milestone 172 — scrub vacated mapping-ledger slots
 
 The inactive-root unmap backend now clears the first unused mapping-ledger
