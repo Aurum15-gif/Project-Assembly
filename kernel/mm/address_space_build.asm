@@ -2713,6 +2713,8 @@ address_space_build_seal:
     jz .seal_root_registry_error
     test r10, 7
     jnz .seal_root_registry_error
+    cmp dword [r10 + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAGS_REQUIRED
+    jne .seal_root_registry_error
     mov r11, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.root_descriptor]
     test r11, r11
     jz .seal_root_registry_error
