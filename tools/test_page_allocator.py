@@ -382,6 +382,8 @@ def test_inactive_root_smoke_contract() -> None:
     assert "call page_allocator_inactive_root_smoke" in entry
     assert entry.index("serial_paging_space_active_root_rejected") < entry.index("call page_allocator_inactive_root_smoke")
     assert "inactive_root_smoke_mappings" in entry
+    assert "PAGING_SPACE_MAX_MAPPINGS * PAGING_SPACE_MAPPING_size" in entry
+    assert "PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.mapping_capacity], PAGING_SPACE_MAX_MAPPINGS" in entry
 
 def test_checked_table_walk_call_abi() -> None:
     """Every checked-table walk passes VA, resolver, and cookie in ABI order."""

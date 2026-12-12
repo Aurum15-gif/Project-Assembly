@@ -696,20 +696,12 @@ paging_commit_map_4k_full:
     test eax, eax
     jnz .full_fail
 
-    ; Build identical permission restrictions on every newly created parent.
-    mov r11d, 1
-    test dword [rbp + PAGING_EDIT_PLAN.map_flags], PAGING_MAP_FLAG_WRITE
-    jz .full_link_no_write
-    or r11d, 2
-.full_link_no_write:
-    test dword [rbp + PAGING_EDIT_PLAN.map_flags], PAGING_MAP_FLAG_USER
-    jz .full_link_no_user
-    or r11d, 4
-.full_link_no_user:
-    test dword [rbp + PAGING_EDIT_PLAN.map_flags], PAGING_MAP_FLAG_NX
-    jz .full_link_flags_ready
-    bts r11, 63
-.full_link_flags_ready:
+    ; Non-leaf entries must remain permissive so adjacent leaves can carry
+    ; different W^X and user policies under the same page-table ancestors.
+    ; RW=1 and US=1 permit the leaf to decide; NX=0 avoids propagating one
+    ; sibling's NX restriction to executable siblings. Leaf PTEs retain the
+    ; exact requested permissions, so supervisor/RO/NX isolation is unchanged.
+    mov r11d, (1 | 2 | 4) ; Present | RW | US; NX deliberately clear.
 
     ; Commit point. Every allocation, zero, callback, validation, alias walk,
     ; active-state check, replan, and zero-slot check has completed. The root is

@@ -50,6 +50,7 @@ GLOBAL boot_map_descriptor_find
 GLOBAL boot_map_target_validate
 GLOBAL boot_map_plan_build
 GLOBAL boot_map_plan_failure_stage
+GLOBAL boot_map_plan_paging_detail
 GLOBAL boot_map_plan_helper_status
 GLOBAL boot_map_plan_pages_diag
 GLOBAL boot_map_plan_ranges_diag
@@ -1153,35 +1154,70 @@ boot_map_plan_build:
     mov dword [rel boot_map_plan_ranges_diag], 0
     mov qword [rel boot_map_plan_tables_diag], 0       ; set only for a GOP framebuffer absent from all UEFI descriptors
 
+    mov dword [rel boot_map_plan_paging_detail], 0
     cmp dword [r15 + PAGING_INFO.flags], 0
-    je .plan_paging
+    jne .plan_paging_flags_nonzero
+    mov dword [rel boot_map_plan_paging_detail], 1
+    jmp .plan_paging
+.plan_paging_flags_nonzero:
     mov eax, [r15 + PAGING_INFO.flags]
-    and eax, (PAGING_FLAG_VALID | PAGING_FLAG_UEFI_IDENTITY_VALIDATED)
-    cmp eax, (PAGING_FLAG_VALID | PAGING_FLAG_UEFI_IDENTITY_VALIDATED)
-    jne .plan_paging
+    test eax, PAGING_FLAG_VALID
+    jnz .plan_paging_valid_flag
+    mov dword [rel boot_map_plan_paging_detail], 2
+    jmp .plan_paging
+.plan_paging_valid_flag:
+    ; The target may be a private kernel-created inactive root. It must describe
+    ; a supported paging mode, but it need not carry the firmware-root-only
+    ; UEFI_IDENTITY_VALIDATED provenance bit.
+    test eax, ~(PAGING_FLAG_VALID | PAGING_FLAG_NXE | PAGING_FLAG_LA57 | PAGING_FLAG_PCID | PAGING_FLAG_WRITE_PROTECT | PAGING_FLAG_GLOBAL_PAGES | PAGING_FLAG_PAGE_1G | PAGING_FLAG_UEFI_IDENTITY_VALIDATED)
+    jz .plan_paging_flags_supported
+    mov dword [rel boot_map_plan_paging_detail], 3
+    jmp .plan_paging
+.plan_paging_flags_supported:
     mov eax, [r15 + PAGING_INFO.level_count]
     cmp eax, 4
     je .plan_four_level
     cmp eax, 5
-    jne .plan_paging
+    je .plan_five_level
+    mov dword [rel boot_map_plan_paging_detail], 4
+    jmp .plan_paging
+.plan_five_level:
     cmp dword [r15 + PAGING_INFO.virtual_address_bits], 57
-    jne .plan_paging
+    je .plan_five_width
+    mov dword [rel boot_map_plan_paging_detail], 5
+    jmp .plan_paging
+.plan_five_width:
     test dword [r15 + PAGING_INFO.flags], PAGING_FLAG_LA57
-    jz .plan_paging
+    jnz .plan_five_la57
+    mov dword [rel boot_map_plan_paging_detail], 6
+    jmp .plan_paging
+.plan_five_la57:
     mov dword [rsp + 32], 5
     jmp .plan_paging_valid
 .plan_four_level:
     cmp dword [r15 + PAGING_INFO.virtual_address_bits], 48
-    jne .plan_paging
+    je .plan_four_width
+    mov dword [rel boot_map_plan_paging_detail], 7
+    jmp .plan_paging
+.plan_four_width:
     test dword [r15 + PAGING_INFO.flags], PAGING_FLAG_LA57
-    jnz .plan_paging
+    jz .plan_four_la57
+    mov dword [rel boot_map_plan_paging_detail], 8
+    jmp .plan_paging
+.plan_four_la57:
     mov dword [rsp + 32], 4
 .plan_paging_valid:
     mov ecx, [r15 + PAGING_INFO.physical_address_bits]
     cmp ecx, 32
-    jb .plan_paging
+    jae .plan_phys_width_low
+    mov dword [rel boot_map_plan_paging_detail], 9
+    jmp .plan_paging
+.plan_phys_width_low:
     cmp ecx, 52
-    ja .plan_paging
+    jbe .plan_phys_width_valid
+    mov dword [rel boot_map_plan_paging_detail], 10
+    jmp .plan_paging
+.plan_phys_width_valid:
 
     ; WB and PAT state must match the captured active CR0. PAT[3] must be UC
     ; for the PWT|PCD framebuffer leaf selector (index three).
@@ -1845,7 +1881,7 @@ boot_map_install:
     mov [r13 + BOOT_MAP_INSTALL_INFO.allocator_generation], rax
     mov qword [r13 + BOOT_MAP_INSTALL_INFO.failed_physical], 0
     mov dword [r13 + BOOT_MAP_INSTALL_INFO.current_range], 0
-    mov dword [r13 + BOOT_MAP_INSTALL_INFO.reserved], 0
+    mov dword [r13 + BOOT_MAP_INSTALL_INFO.plan_error], 0
     mov dword [r13 + BOOT_MAP_INSTALL_INFO.flags], (BOOT_MAP_INSTALL_FLAG_VALID | BOOT_MAP_INSTALL_FLAG_BUILDING)
     mov dword [r13 + BOOT_MAP_INSTALL_INFO.last_error], BOOT_MAP_ERROR_NONE
 
@@ -1988,6 +2024,7 @@ boot_map_install:
     jmp .install_return
 
 .install_plan_failed:
+    mov [r13 + BOOT_MAP_INSTALL_INFO.plan_error], eax
     mov dword [rsp + BMINST_ERROR], BOOT_MAP_ERROR_PLAN
     jmp .install_record_failed_page
 .install_commit_failed:
@@ -2047,7 +2084,7 @@ boot_map_install:
     mov qword [r13 + BOOT_MAP_INSTALL_INFO.estimated_table_pages], 0
     mov qword [r13 + BOOT_MAP_INSTALL_INFO.failed_physical], 0
     mov dword [r13 + BOOT_MAP_INSTALL_INFO.current_range], 0
-    mov dword [r13 + BOOT_MAP_INSTALL_INFO.reserved], 0
+    mov dword [r13 + BOOT_MAP_INSTALL_INFO.plan_error], 0
     mov qword [r13 + BOOT_MAP_INSTALL_INFO.allocator_generation], 0
     mov dword [r13 + BOOT_MAP_INSTALL_INFO.flags], (BOOT_MAP_INSTALL_FLAG_VALID | BOOT_MAP_INSTALL_FLAG_FAILED)
     jmp .install_return
@@ -2087,6 +2124,8 @@ boot_map_install:
 SECTION .bss nobits alloc noexec write align=4
 alignb 4
 boot_map_plan_failure_stage:
+    resd 1
+boot_map_plan_paging_detail:
     resd 1
 boot_map_plan_helper_status:
     resd 1

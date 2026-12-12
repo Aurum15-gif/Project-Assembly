@@ -30,6 +30,7 @@ DIRECT_MAP_INFO = (ROOT / "include/direct_map.inc").read_text()
 DIRECT_MAP = (ROOT / "kernel/mm/direct_map.asm").read_text()
 DIRECT_MAP_INSTALL_INFO = (ROOT / "include/direct_map_install.inc").read_text()
 DIRECT_MAP_INSTALL = (ROOT / "kernel/mm/direct_map_install.asm").read_text()
+ADDRESS_SPACE_BUILD = (ROOT / "kernel/mm/address_space_build.asm").read_text()
 CACHE_POLICY_INFO = (ROOT / "include/cache_policy.inc").read_text()
 CACHE_POLICY = (ROOT / "kernel/mm/cache_policy.asm").read_text()
 PAGING_INFO = (ROOT / "include/paging.inc").read_text()
@@ -1131,6 +1132,8 @@ for token in (
     "FULL_LOCAL_TABLE_COUNT", "FULL_LOCAL_PHYS_ARRAY", "FULL_LOCAL_ALIAS_ARRAY",
     "FULL_LOCAL_ROLLBACK_FAIL", "call rax", "call paging_global_lock_try_acquire", "mfence",
     "FULL_LOCAL_START_INDEX", "FULL_LOCAL_LEAF_LEVEL",
+    "mov r11d, (1 | 2 | 4)",
+    "Non-leaf entries must remain permissive",
     "PAGING_MAP_FLAG_LARGE_2M", ".full_leaf_slot_parent_alias",
     ".full_publish_leaf_parent_alias", "mov [r8 + rdx * 8], rax",
     "PAGING_PLAN_FLAG_COMMITTED", "PAGING_ERROR_COMMIT_ACTIVE_ROOT",
@@ -1503,15 +1506,19 @@ if '"$BUILD/obj/kernel-direct-map-install.o"' not in BUILD.split("ld.lld", 1)[1]
     raise AssertionError("Direct-map installer is not linked")
 if "tools/test_direct_map_install.py" not in MAKEFILE or "tools/test_direct_map_install.py" not in MAKEFILE.split("py_compile", 1)[1]:
     raise AssertionError("Direct-map installer reference tests are not in make check/py_compile")
-if "call direct_map_install" not in KERNEL:
-    raise AssertionError("M174 inactive-root direct-map installation is not wired into startup")
+if "call address_space_build_inactive" not in KERNEL or "call address_space_build_seal" not in KERNEL:
+    raise AssertionError("M175 inactive direct-map + boot-continuity build/seal is not wired into startup")
 if "DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE" not in DIRECT_MAP_INSTALL:
     raise AssertionError("Installer success state does not distinguish a completed inactive build")
-install_call = KERNEL.index("call direct_map_install")
+build_call = KERNEL.index("call address_space_build_inactive")
+seal_call = KERNEL.index("call address_space_build_seal")
 mapping_smoke_call = KERNEL.index("call page_allocator_inactive_mapping_smoke")
-mapping_success_guard = KERNEL.rfind("cmp dword [rel page_allocator_mapping_smoke_status], 0", 0, install_call)
-if install_call <= mapping_smoke_call or mapping_success_guard <= mapping_smoke_call:
-    raise AssertionError("Direct-map installation must follow a successful inactive mapping/unmapping smoke")
+mapping_success_guard = KERNEL.rfind("cmp dword [rel page_allocator_mapping_smoke_status], 0", 0, build_call)
+refresh_call = KERNEL.index("call page_allocator_mapping_refresh_access", build_call)
+if build_call <= mapping_smoke_call or mapping_success_guard <= mapping_smoke_call:
+    raise AssertionError("Inactive address-space build must follow a successful M173 mapping/unmapping smoke")
+if not (build_call < refresh_call < seal_call):
+    raise AssertionError("Page-access registry reconciliation must occur after both installers and before sealing")
 for token in (
     "DIRECT_MAP_INSTALL_CONTEXT.target_paging_info",
     "inactive_root_smoke_target_info",
@@ -1523,11 +1530,30 @@ for token in (
     "page_allocator_inactive_mapping_data_base",
     "PAGE_ACCESS_INFO.mapping_count",
     "PAGE_ACCESS_INFO.allocator_generation",
-    "DIRECT_MAP_INSTALL_INFO.allocator_generation",
-    "serial_direct_map_install_ready",
+    "BOOT_MAP_INSTALL_INFO.allocator_generation",
+    "serial_address_space_build_ready",
 ):
     if token not in KERNEL:
-        raise AssertionError(f"Inactive direct-map startup integration is missing: {token}")
+        raise AssertionError(f"Inactive address-space startup integration is missing: {token}")
+for token in (
+    "DIRECT_MAP_INSTALL_INFO.allocator_generation",
+    "call direct_map_install",
+    "BOOT_MAP_PLAN_INFO.level_count",
+    "PAGING_INFO.level_count",
+    "call boot_map_install",
+    "PAGE_ACCESS_MAX_MAPPINGS - (1 + PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES)",
+    "address_space_build_validate_mapping_owner",
+    "lea rdx, [rel address_space_build_validate_mapping_owner]",
+    "PAGING_SPACE_CONTEXT.table_owner_cookie",
+    "PAGING_SPACE_CONTEXT.table_owner_validator",
+    "call paging_space_register_verified",
+):
+    if token not in ADDRESS_SPACE_BUILD:
+        raise AssertionError(f"M175 inactive build orchestration is missing: {token}")
+if re.search(r"mov\s+\[r15\s*\+\s*PAGING_SPACE_CONTEXT\.table_owner_validator\]", ADDRESS_SPACE_BUILD):
+    raise AssertionError("M175 must preserve the root-inventory table-owner callback during ledger registration")
+if ADDRESS_SPACE_BUILD.index("call direct_map_install") > ADDRESS_SPACE_BUILD.index("call boot_map_install"):
+    raise AssertionError("Boot-continuity mappings must be installed after the allocator-RAM direct map")
 direct_map_install_code = "\n".join(line.split(";", 1)[0] for line in DIRECT_MAP_INSTALL.splitlines())
 for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b", r"\binvpcid\b"):
     if re.search(forbidden, direct_map_install_code, re.IGNORECASE):
@@ -1629,13 +1655,16 @@ if not (KERNEL.index("call direct_map_plan_build") < KERNEL.index("call cache_po
 if not (KERNEL.index("call direct_map_validate_cache") < KERNEL.index("call page_allocator_init")
         < KERNEL.index("call page_allocator_inactive_root_smoke")
         < KERNEL.index("call page_allocator_inactive_mapping_smoke")
-        < KERNEL.index("call direct_map_install")):
-    raise AssertionError("Direct-map installation must follow cache proof and inactive-root allocator smoke tests")
+        < KERNEL.index("call address_space_build_inactive")):
+    raise AssertionError("The complete inactive address-space build must follow cache proof and inactive-root allocator smoke tests")
+if "call direct_map_install" in KERNEL or "call boot_map_install" in KERNEL:
+    raise AssertionError("Individual map installers must be called only by the address-space orchestrator")
+if not (ADDRESS_SPACE_BUILD.index("call direct_map_install") < ADDRESS_SPACE_BUILD.index("call boot_map_install")):
+    raise AssertionError("Allocator-RAM direct map must be installed before boot-continuity ranges")
 print("Cache policy: read-only PAT/MTRR snapshot, CR0 normal-cache gate, MTRR/PAT type validation, effective-WB interval checks, and direct-map proof marker; startup installation remains confined to a private inactive root.")
 
-# Boot-continuity mapping plan preserves kernel execution resources in a future
-# address space. Startup builds only a PLAN_ONLY record; no root installation
-# or CR3 transition occurs until a complete target space is assembled/tested.
+# Boot-continuity ranges are planned before allocator startup, then installed
+# into the private inactive root by the combined address-space builder.
 boot_map_structs = {
     "BOOT_MAP_RANGE": (24, {
         "base": 0, "length": 8, "map_flags": 16, "owner_id": 20,
@@ -1651,7 +1680,7 @@ boot_map_structs = {
         "flags": 0, "last_error": 4, "root_physical": 8,
         "expected_pages": 16, "committed_pages": 24, "committed_bytes": 32,
         "estimated_table_pages": 40, "failed_physical": 48,
-        "current_range": 56, "reserved": 60, "allocator_generation": 64,
+        "current_range": 56, "plan_error": 60, "allocator_generation": 64,
     }),
     "BOOT_MAP_CONTEXT": (120, {
         "boot_info": 0, "memory_map_info": 8, "cache_policy_info": 16,
@@ -1710,9 +1739,12 @@ for token in (
     if token not in KERNEL:
         raise AssertionError(f"Boot-continuity startup planning is missing {token}")
 if "call boot_map_install" in KERNEL:
-    raise AssertionError("Boot-continuity installer must remain disconnected until target-root preparation is complete")
-if not (KERNEL.index("call direct_map_validate_cache") < KERNEL.index("call boot_map_plan_build") < KERNEL.index("call page_allocator_init")):
-    raise AssertionError("Boot-continuity plan must follow memory/cache discovery and precede allocator startup")
+    raise AssertionError("Boot-map install must remain encapsulated by the address-space builder")
+if "call boot_map_install" not in ADDRESS_SPACE_BUILD:
+    raise AssertionError("The address-space builder must install the planned boot-continuity ranges")
+if not (KERNEL.index("call direct_map_validate_cache") < KERNEL.index("call boot_map_plan_build")
+        < KERNEL.index("call page_allocator_init") < KERNEL.index("call address_space_build_inactive")):
+    raise AssertionError("Boot-continuity plan must precede allocator startup and later inactive-root installation")
 boot_map_code = "\n".join(line.split(";", 1)[0] for line in BOOT_MAP.splitlines())
 for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b", r"\binvpcid\b"):
     if re.search(forbidden, boot_map_code, re.IGNORECASE):
@@ -1727,7 +1759,7 @@ for token in (
 ):
     if token not in BOOT_MAP:
         raise AssertionError(f"Boot-map validation/permission invariant is missing: {token}")
-print("Boot continuity: page-separated W^X kernel sections, read-only boot metadata/ACPI, UC framebuffer, bounded descriptor ABI checks, and PLAN_ONLY startup; no target-root install or CR3/TLB change.")
+print("Boot continuity: page-separated W^X kernel sections, read-only boot metadata/ACPI, UC framebuffer, bounded descriptor ABI checks; installed only in a private inactive root with no active-root or CR3/TLB change.")
 
 
 # ACPI MCFG parsing inventories PCIe ECAM windows without accessing device MMIO.

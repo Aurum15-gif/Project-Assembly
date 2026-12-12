@@ -97,7 +97,7 @@ struc BOOT_MAP_INSTALL_INFO
     .estimated_table_pages: resq 1
     .failed_physical:       resq 1
     .current_range:         resd 1
-    .reserved:              resd 1
+    .plan_error:            resd 1 ; underlying PAGING_ERROR_* when last_error is PLAN
     .allocator_generation:  resq 1
 endstruc
 

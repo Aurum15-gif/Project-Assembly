@@ -231,13 +231,9 @@ def commit_full(
         if state.tables[leaf_table_pa][leaf_index] != 0:
             raise FullCommitError(ERR_STALE)
 
-        link_flags = PRESENT
-        if plan.map_flags & MAP_WRITE:
-            link_flags |= WRITABLE
-        if plan.map_flags & MAP_USER:
-            link_flags |= USER
-        if plan.map_flags & MAP_NX:
-            link_flags |= NX
+        # Non-leaf entries stay permissive. Effective permissions are
+        # determined by the leaf, allowing adjacent W^X sections to coexist.
+        link_flags = PRESENT | WRITABLE | USER
 
         # No callback or failure-capable operation after the first link store.
         for i, child_pa in enumerate(allocated_this_call):
@@ -300,10 +296,35 @@ def run() -> None:
     start = plan.level_count - plan.missing_level
     parent_pa = plan.parent_table_physical
     for i, child_pa in enumerate(sorted(state.allocated, key=lambda pa: pa)):
-        assert state.tables[parent_pa][plan.indices[start + i]] == child_pa | (PRESENT | WRITABLE | NX)
+        assert state.tables[parent_pa][plan.indices[start + i]] == child_pa | (PRESENT | WRITABLE | USER)
         parent_pa = child_pa
     assert state.tables[parent_pa][plan.indices[plan.level_count - 1]] == plan.leaf_entry
     assert state.writes == 4 and state.tlb_invalidations == 0 and not state.lock.held
+
+    # Newly created parents must not inherit one leaf's NX/RO policy. A
+    # later executable sibling shares those ancestors while its own leaf
+    # retains executable, supervisor, read-only policy.
+    plan_nx, state_nx, *_ = make_plan(4, 4, MAP_NX)
+    done_nx = commit_full(plan_nx, state_nx)
+    parent_nx = plan_nx.parent_table_physical
+    for i, child_pa in enumerate(sorted(state_nx.allocated)):
+        entry = state_nx.tables[parent_nx][plan_nx.indices[plan_nx.level_count - plan_nx.missing_level + i]]
+        assert entry == child_pa | (PRESENT | WRITABLE | USER)
+        assert not (entry & NX)
+        parent_nx = child_pa
+    assert done_nx.leaf_entry & NX
+
+    plan_exec, state_exec, *_ = make_plan(4, 4, 0)
+    done_exec = commit_full(plan_exec, state_exec)
+    parent_exec = plan_exec.parent_table_physical
+    for i, child_pa in enumerate(sorted(state_exec.allocated)):
+        entry = state_exec.tables[parent_exec][plan_exec.indices[plan_exec.level_count - plan_exec.missing_level + i]]
+        assert entry == child_pa | (PRESENT | WRITABLE | USER)
+        assert not (entry & NX)
+        parent_exec = child_pa
+    assert not (done_exec.leaf_entry & NX)
+    assert not (done_exec.leaf_entry & WRITABLE)
+    assert not (done_exec.leaf_entry & USER)
 
     # Five-level high-root absence constructs four tables; a near-leaf absence
     # needs only one PT page.

@@ -30,6 +30,7 @@ global double_fault_test_trigger_end
 global double_fault_test_armed
 extern arch_serial_write
 extern arch_serial_write_hex64
+extern address_space_build_stage
 
 
 %define TSS_SIZE                    BSP_TSS_SIZE
@@ -463,6 +464,14 @@ kernel_exception_dispatch:
     mov rdi, [rel last_exception_cr2]
     call arch_serial_write_hex64
     add rsp, 8
+    sub rsp, 8
+    lea rdi, [rel exception_build_stage_diagnostic]
+    call arch_serial_write
+    add rsp, 8
+    sub rsp, 8
+    mov edi, [rel address_space_build_stage]
+    call arch_serial_write_hex64
+    add rsp, 8
 
     hlt
     jmp .exception_halt
@@ -489,6 +498,8 @@ exception_rip_diagnostic:
     db 'Project Assembly: exception RIP (hex): ', 0
 exception_cr2_diagnostic:
     db 'Project Assembly: exception CR2 (hex): ', 0
+exception_build_stage_diagnostic:
+    db 'Project Assembly: address-space build stage (hex): ', 0
 nmi_exception_message:
     db 'Project Assembly: NMI vector 2 dispatched', 13, 10, 0
 nmi_exception_message_end:

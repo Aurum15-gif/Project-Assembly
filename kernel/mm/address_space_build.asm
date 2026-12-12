@@ -13,10 +13,14 @@ DEFAULT REL
 %include "include/paging.inc"
 %include "include/paging_alias_guard.inc"
 %include "include/page_allocator.inc"
+%include "include/page_access.inc"
 %include "include/direct_map.inc"
 %include "include/cache_policy.inc"
 EXTERN direct_map_install
 EXTERN boot_map_install
+EXTERN boot_map_target_validate
+EXTERN page_allocator_validate_mapping_owner
+EXTERN page_allocator_validate_table_owner_claim
 EXTERN paging_space_register_verified
 EXTERN paging_walk_virtual
 EXTERN paging_space_seal_for_activation
@@ -28,6 +32,22 @@ EXTERN cache_policy_verify_live_snapshot
 EXTERN cache_policy_range_is_wb
 EXTERN arch_capture_transition_state
 EXTERN paging_root_set_register_inactive
+EXTERN address_space_build_stage
+EXTERN address_space_build_ledger_range
+EXTERN address_space_build_ledger_error
+EXTERN address_space_build_owner_detail
+EXTERN address_space_build_owner_pa
+EXTERN address_space_build_owner_owner
+EXTERN address_space_build_owner_flags
+EXTERN address_space_build_owner_probe_status
+EXTERN address_space_build_owner_call_count
+EXTERN address_space_build_owner_callback_result
+EXTERN address_space_ledger_validator_seen
+EXTERN address_space_ledger_cookie_seen
+EXTERN address_space_ledger_pa_seen
+EXTERN address_space_ledger_owner_seen
+EXTERN address_space_ledger_flags_seen
+EXTERN address_space_ledger_return_seen
 EXTERN isr_common
 EXTERN isr_common_end
 EXTERN kernel_exception_dispatch
@@ -50,6 +70,156 @@ EXTERN serial_ready
 EXTERN serial_ready_end
 SECTION .text
 GLOBAL address_space_build_inactive
+GLOBAL address_space_build_validate_mapping_owner
+
+; RDI=physical page, ESI=owner ID, EDX=map flags, RCX=ADDRESS_SPACE_MAPPING_OWNER_CONTEXT *.
+; Allocator-owned M173 pages use the allocator ledger; boot-continuity owners
+; are validated against the exact immutable BOOT_MAP_PLAN_INFO range set.
+address_space_build_validate_mapping_owner:
+    inc dword [rel address_space_build_owner_call_count]
+    mov dword [rel address_space_build_owner_detail], 1
+    mov [rel address_space_build_owner_pa], rdi
+    mov [rel address_space_build_owner_owner], esi
+    mov [rel address_space_build_owner_flags], edx
+    test rdi, 0xFFF
+    jnz .mapping_owner_no
+    test esi, esi
+    jz .mapping_owner_no
+    test rcx, rcx
+    jz .mapping_owner_no
+    test rcx, 7
+    jnz .mapping_owner_no
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 8
+    mov rbx, rcx
+    mov r12, rdi
+    mov r13d, esi
+    mov r14d, edx
+    cmp dword [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.flags], ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID
+    jne .mapping_owner_done_no
+    cmp dword [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.reserved], 0
+    jne .mapping_owner_done_no
+    mov rax, [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.allocator_info]
+    test rax, rax
+    jz .mapping_owner_done_no
+    test rax, 7
+    jnz .mapping_owner_done_no
+    mov rax, [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.boot_map_context]
+    test rax, rax
+    jz .mapping_owner_done_no
+    test rax, 7
+    jnz .mapping_owner_done_no
+    mov dword [rel address_space_build_owner_detail], 2
+
+    cmp r13d, PAGE_OWNER_AP_CPU_LOCAL
+    jbe .mapping_owner_allocator
+    mov r15, [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.boot_map_context]
+    cmp dword [r15 + BOOT_MAP_CONTEXT.flags], BOOT_MAP_CONTEXT_VALID
+    jne .mapping_owner_done_no
+    cmp dword [r15 + BOOT_MAP_CONTEXT.reserved], 0
+    jne .mapping_owner_done_no
+    mov rax, [r15 + BOOT_MAP_CONTEXT.plan_info]
+    test rax, rax
+    jz .mapping_owner_done_no
+    test rax, 7
+    jnz .mapping_owner_done_no
+    mov edx, [rax + BOOT_MAP_PLAN_INFO.flags]
+    mov ecx, edx
+    and ecx, ~(BOOT_MAP_FLAG_VALID | BOOT_MAP_FLAG_PLAN_ONLY | BOOT_MAP_FLAG_GOP_FB_UNDESCRIBED)
+    jnz .mapping_owner_done_no
+    and edx, (BOOT_MAP_FLAG_VALID | BOOT_MAP_FLAG_PLAN_ONLY)
+    cmp edx, (BOOT_MAP_FLAG_VALID | BOOT_MAP_FLAG_PLAN_ONLY)
+    jne .mapping_owner_done_no
+    mov dword [rel address_space_build_owner_detail], 3
+    mov r8, [rax + BOOT_MAP_PLAN_INFO.ranges_pointer]
+    test r8, r8
+    jz .mapping_owner_done_no
+    cmp r8, [r15 + BOOT_MAP_CONTEXT.ranges_pointer]
+    jne .mapping_owner_done_no
+    mov [rsp], r8
+    mov dword [rel address_space_build_owner_detail], 4
+    mov ebp, [rax + BOOT_MAP_PLAN_INFO.range_count]
+    cmp ebp, [rax + BOOT_MAP_PLAN_INFO.range_capacity]
+    ja .mapping_owner_done_no
+    cmp ebp, [r15 + BOOT_MAP_CONTEXT.ranges_capacity]
+    ja .mapping_owner_done_no
+    cmp ebp, BOOT_MAP_MAX_RANGES
+    ja .mapping_owner_done_no
+    xor ebp, ebp
+.mapping_owner_boot_range_loop:
+    cmp ebp, [r15 + BOOT_MAP_CONTEXT.ranges_capacity]
+    jae .mapping_owner_done_no
+    mov rax, [r15 + BOOT_MAP_CONTEXT.plan_info]
+    cmp ebp, [rax + BOOT_MAP_PLAN_INFO.range_count]
+    jae .mapping_owner_done_no
+    mov rax, rbp
+    imul rax, BOOT_MAP_RANGE_size
+    add rax, r8
+    ; The lifecycle ledger intentionally omits PAT selector bits. Compare its
+    ; permission subset with the planned range, then use the range's original
+    ; full flags (including UC framebuffer PWT/PCD) for owner validation.
+    cmp [rax + BOOT_MAP_RANGE.owner_id], r13d
+    je .mapping_owner_owner_match
+    mov dword [rel address_space_build_owner_detail], 0x81
+    jmp .mapping_owner_boot_next
+.mapping_owner_owner_match:
+    mov edx, [rax + BOOT_MAP_RANGE.map_flags]
+    mov ecx, edx
+    and ecx, PAGING_SPACE_MAP_MASK
+    cmp ecx, r14d
+    je .mapping_owner_flags_match
+    mov dword [rel address_space_build_owner_detail], 0x82
+    jmp .mapping_owner_boot_next
+.mapping_owner_flags_match:
+    mov rdi, r12
+    mov esi, r13d
+    mov rcx, rax
+    mov dword [rel address_space_build_stage], 7
+    mov dword [rel address_space_build_owner_detail], 0x83
+    call boot_map_target_validate
+    cmp eax, 1
+    je .mapping_owner_validated
+    mov dword [rel address_space_build_owner_detail], 0x84
+    jmp .mapping_owner_boot_next
+.mapping_owner_validated:
+    mov dword [rel address_space_build_owner_detail], 0xFF
+    jmp .mapping_owner_done_yes
+.mapping_owner_boot_next:
+    mov r8, [rsp]
+    inc ebp
+    jmp .mapping_owner_boot_range_loop
+
+.mapping_owner_allocator:
+    mov rdi, r12
+    mov esi, r13d
+    mov edx, r14d
+    mov rcx, [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.allocator_info]
+    call page_allocator_validate_mapping_owner
+    cmp eax, 1
+    je .mapping_owner_done_yes
+.mapping_owner_done_no:
+    xor eax, eax
+    jmp .mapping_owner_done
+.mapping_owner_done_yes:
+    mov eax, 1
+.mapping_owner_done:
+    mov [rel address_space_build_owner_callback_result], eax
+    add rsp, 8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.mapping_owner_no:
+    xor eax, eax
+    ret
 
 ; RDI=ADDRESS_SPACE_BUILD_CONTEXT * -> EAX=ADDRESS_SPACE_BUILD_ERROR_*.
 address_space_build_inactive:
@@ -63,6 +233,7 @@ address_space_build_inactive:
     push r14
     push r15
     mov rbx, rdi
+    mov dword [rel address_space_build_stage], 1
     cmp dword [rbx + ADDRESS_SPACE_BUILD_CONTEXT.flags], ADDRESS_SPACE_BUILD_CONTEXT_VALID
     jne .bad_context
     cmp dword [rbx + ADDRESS_SPACE_BUILD_CONTEXT.reserved], 0
@@ -101,6 +272,22 @@ address_space_build_inactive:
     jne .root_error
     test rax, 7
     jnz .root_error
+    ; The mapping-owner validator context binds allocator-owned smoke pages
+    ; and boot-map ranges for both ledger registration and later unmapping.
+    mov rdx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context]
+    test rdx, rdx
+    jz .bad_context
+    test rdx, 7
+    jnz .bad_context
+    cmp dword [rdx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.flags], ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID
+    jne .bad_context
+    cmp dword [rdx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.reserved], 0
+    jne .bad_context
+    mov rcx, [r12 + DIRECT_MAP_INSTALL_CONTEXT.page_allocator_info]
+    cmp rcx, [rdx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.allocator_info]
+    jne .bad_context
+    cmp r13, [rdx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.boot_map_context]
+    jne .bad_context
     ; Require a fresh, initialized ledger for this same inactive root before
     ; either installer mutates the page tables.
     mov r14, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_info]
@@ -129,10 +316,12 @@ address_space_build_inactive:
     mov dword [rcx + ADDRESS_SPACE_BUILD_INFO.direct_error], 0
     mov dword [rcx + ADDRESS_SPACE_BUILD_INFO.boot_error], 0
 
+    mov dword [rel address_space_build_stage], 2
     mov rdi, r12
     call direct_map_install
     test eax, eax
     jnz .direct_failed
+    mov dword [rel address_space_build_stage], 3
     mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
     or dword [rcx + ADDRESS_SPACE_BUILD_INFO.flags], ADDRESS_SPACE_BUILD_FLAG_DIRECT_OK
 
@@ -147,10 +336,54 @@ address_space_build_inactive:
     cmp rdx, [rcx + ADDRESS_SPACE_BUILD_INFO.root_physical]
     jne .partial
 
+    ; The boot-map planner records a conservative full-tree table bound.
+    ; Its estimate is independent of existing root entries; require the plan's
+    ; paging depth to match the inactive root before using that bound.
+    mov rax, [r13 + BOOT_MAP_CONTEXT.plan_info]
+    mov rdx, [r13 + BOOT_MAP_CONTEXT.target_paging_info]
+    mov ecx, [rax + BOOT_MAP_PLAN_INFO.level_count]
+    cmp ecx, [rdx + PAGING_INFO.level_count]
+    jne .boot_plan_mode_error
+
+    ; The boot-map estimate must fit in the remaining shared allocation journal
+    ; and in the final active-root access registry before its first leaf commit.
+    mov rax, [r13 + BOOT_MAP_CONTEXT.plan_info]
+    test rax, rax
+    jz .allocator_error
+    mov rdx, [rax + BOOT_MAP_PLAN_INFO.table_pages]
+    mov rax, [r12 + DIRECT_MAP_INSTALL_CONTEXT.table_alloc_context]
+    test rax, rax
+    jz .allocator_error
+    mov rax, [rax + PAGING_TABLE_ALLOC_CONTEXT.allocate_cookie]
+    test rax, rax
+    jz .allocator_error
+    test rax, 7
+    jnz .allocator_error
+    cmp dword [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags], PAGE_ALLOCATOR_TABLE_COOKIE_VALID
+    jne .allocator_error
+    cmp dword [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.reserved], 0
+    jne .allocator_error
+    mov ecx, [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
+    mov r8d, [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity]
+    test r8d, r8d
+    jz .allocator_error
+    cmp r8d, PAGE_ALLOCATOR_MAPPING_MAX_TABLES
+    ja .allocator_error
+    cmp ecx, r8d
+    ja .allocator_error
+    add rdx, rcx
+    jc .allocator_error
+    cmp rdx, r8
+    ja .allocator_error
+    cmp rdx, PAGE_ACCESS_MAX_MAPPINGS - (1 + PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES)
+    ja .allocator_error
+
+    mov dword [rel address_space_build_stage], 4
     mov rdi, r13
     call boot_map_install
     test eax, eax
     jnz .boot_failed
+    mov dword [rel address_space_build_stage], 5
     mov rax, [r13 + BOOT_MAP_CONTEXT.install_info]
     test rax, rax
     jz .partial
@@ -162,6 +395,7 @@ address_space_build_inactive:
     jne .partial
     or dword [rcx + ADDRESS_SPACE_BUILD_INFO.flags], ADDRESS_SPACE_BUILD_FLAG_BOOT_OK
 
+    mov dword [rel address_space_build_stage], 6
     ; The generic lifecycle ledger currently models 4-KiB leaves. Register
     ; boot-continuity identity extents here; the direct-map installer retains
     ; its own verified 4-KiB/2-MiB leaf accounting and is checked by the seal.
@@ -189,6 +423,60 @@ address_space_build_inactive:
     jz .ledger_error
     cmp dword [r14 + PAGING_SPACE_INFO.mapping_count], 0
     jne .ledger_error
+    ; Preserve the M173 table-owner callback/cookie already registered with
+    ; the root inventory. It validates the allocator ledger without requiring
+    ; the global mutation lock, so paging_space_validate_pair can run before
+    ; paging_space_register_verified acquires that lock. The strict locked
+    ; callback remains confined to direct/boot-map commit backends.
+
+    ; Install the composite owner validator persistently so boot-map owner IDs
+    ; remain valid for later ledger validation and unmapping.
+    lea rdx, [rel address_space_build_validate_mapping_owner]
+    mov [r15 + PAGING_SPACE_CONTEXT.target_validator], rdx
+    mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context]
+    mov [r15 + PAGING_SPACE_CONTEXT.target_cookie], rax
+
+    ; Assert the callback pair survived the earlier root/installer setup, then
+    ; probe both ends of the first immutable boot-map range before ledger writes.
+    mov rax, [r15 + PAGING_SPACE_CONTEXT.target_validator]
+    lea rcx, [rel address_space_build_validate_mapping_owner]
+    cmp rax, rcx
+    jne .ledger_owner_context_error
+    mov rax, [r15 + PAGING_SPACE_CONTEXT.target_cookie]
+    mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context]
+    cmp rax, rcx
+    jne .ledger_owner_context_error
+
+    mov rax, [r13 + BOOT_MAP_CONTEXT.plan_info]
+    mov rcx, [rax + BOOT_MAP_PLAN_INFO.ranges_pointer]
+    test rcx, rcx
+    jz .ledger_owner_context_error
+    mov rdi, [rcx + BOOT_MAP_RANGE.base]
+    mov esi, [rcx + BOOT_MAP_RANGE.owner_id]
+    mov edx, [rcx + BOOT_MAP_RANGE.map_flags]
+    and edx, PAGING_SPACE_MAP_MASK
+    mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context]
+    call address_space_build_validate_mapping_owner
+    mov [rel address_space_build_owner_probe_status], eax
+    cmp eax, 1
+    jne .ledger_owner_probe_error
+
+    mov rax, [r13 + BOOT_MAP_CONTEXT.plan_info]
+    mov rcx, [rax + BOOT_MAP_PLAN_INFO.ranges_pointer]
+    mov rdi, [rcx + BOOT_MAP_RANGE.base]
+    mov rdx, [rcx + BOOT_MAP_RANGE.length]
+    add rdi, rdx
+    jc .ledger_owner_context_error
+    sub rdi, PAGE_ALLOCATOR_PAGE_SIZE
+    mov esi, [rcx + BOOT_MAP_RANGE.owner_id]
+    mov edx, [rcx + BOOT_MAP_RANGE.map_flags]
+    and edx, PAGING_SPACE_MAP_MASK
+    mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context]
+    call address_space_build_validate_mapping_owner
+    mov [rel address_space_build_owner_probe_status], eax
+    cmp eax, 1
+    jne .ledger_owner_probe_error
+
     sub rsp, 80
 
     mov rax, [r13 + BOOT_MAP_CONTEXT.plan_info]
@@ -208,6 +496,7 @@ address_space_build_inactive:
     mov qword [rsp + 64], 0
 .boot_range_loop:
     mov r10, [rsp + 64]
+    mov [rel address_space_build_ledger_range], r10d
     cmp r10, [rsp + 56]
     jae .ledger_done
     imul rax, r10, BOOT_MAP_RANGE_size
@@ -236,13 +525,33 @@ address_space_build_inactive:
     jmp .boot_range_loop
 
 .ledger_done:
+    mov dword [rel address_space_build_stage], 9
     add rsp, 80
     mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
     or dword [rcx + ADDRESS_SPACE_BUILD_INFO.flags], ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK
     xor eax, eax
     jmp .return
 .ledger_boot_fail:
+    cmp dword [rel address_space_build_ledger_error], 0
+    jne .ledger_boot_fail_recorded
+    mov dword [rel address_space_build_ledger_error], 0xFFFFFFFF
+.ledger_boot_fail_recorded:
     add rsp, 80
+    jmp .ledger_error
+.ledger_owner_context_error:
+    mov dword [rel address_space_build_ledger_error], 0xFFFFFFFD
+    mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
+    mov dword [rcx + ADDRESS_SPACE_BUILD_INFO.last_error], ADDRESS_SPACE_BUILD_ERROR_MAPPING_OWNER
+    or dword [rcx + ADDRESS_SPACE_BUILD_INFO.flags], ADDRESS_SPACE_BUILD_FLAG_FAILED
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_MAPPING_OWNER
+    jmp .return
+.ledger_owner_probe_error:
+    mov dword [rel address_space_build_ledger_error], 0xFFFFFFFC
+    mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
+    mov dword [rcx + ADDRESS_SPACE_BUILD_INFO.last_error], ADDRESS_SPACE_BUILD_ERROR_MAPPING_OWNER
+    or dword [rcx + ADDRESS_SPACE_BUILD_INFO.flags], ADDRESS_SPACE_BUILD_FLAG_FAILED
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_MAPPING_OWNER
+    jmp .return
 .ledger_error:
     mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
     mov dword [rcx + ADDRESS_SPACE_BUILD_INFO.last_error], ADDRESS_SPACE_BUILD_ERROR_LEDGER
@@ -264,6 +573,26 @@ address_space_build_inactive:
 .ledger_set_chunk:
     mov [rsp + 16 + PAGING_SPACE_MAP_REQUEST.page_count], rax
     mov [rsp + 48], rax ; preserve chunk across the API call
+    mov dword [rel address_space_build_stage], 8
+    ; Re-check the persistent validator/cookie pair at the exact API
+    ; boundary; record the first request before the API's callback instrumentation.
+    mov rax, [r15 + PAGING_SPACE_CONTEXT.target_validator]
+    mov [rel address_space_ledger_validator_seen], rax
+    lea rcx, [rel address_space_build_validate_mapping_owner]
+    cmp rax, rcx
+    jne .ledger_owner_context_error
+    mov rax, [r15 + PAGING_SPACE_CONTEXT.target_cookie]
+    mov [rel address_space_ledger_cookie_seen], rax
+    mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context]
+    cmp rax, rcx
+    jne .ledger_owner_context_error
+    mov rax, [rsp + 16 + PAGING_SPACE_MAP_REQUEST.physical_base]
+    mov [rel address_space_ledger_pa_seen], rax
+    mov eax, [rsp + 16 + PAGING_SPACE_MAP_REQUEST.owner_id]
+    mov [rel address_space_ledger_owner_seen], eax
+    mov eax, [rsp + 16 + PAGING_SPACE_MAP_REQUEST.map_flags]
+    mov [rel address_space_ledger_flags_seen], eax
+    mov dword [rel address_space_ledger_return_seen], 0xFFFFFFFF
     mov rdi, r14
     mov rsi, r15
     lea rdx, [rsp + 16]
@@ -282,8 +611,20 @@ address_space_build_inactive:
     pop rdx
     ret
 .ledger_chunk_error:
+    mov [rel address_space_build_ledger_error], eax
     pop rdx
     ret
+.boot_plan_mode_error:
+    mov eax, BOOT_MAP_ERROR_PAGING
+    jmp .boot_failed
+
+.allocator_error:
+    mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
+    mov dword [rcx + ADDRESS_SPACE_BUILD_INFO.last_error], ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR
+    mov dword [rcx + ADDRESS_SPACE_BUILD_INFO.boot_error], BOOT_MAP_ERROR_CAPACITY
+    or dword [rcx + ADDRESS_SPACE_BUILD_INFO.flags], ADDRESS_SPACE_BUILD_FLAG_FAILED
+    mov eax, ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR
+    jmp .return
 .direct_failed:
     mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
     mov [rcx + ADDRESS_SPACE_BUILD_INFO.direct_error], eax
@@ -2467,7 +2808,7 @@ address_space_build_seal:
     jne .seal_incomplete
     cmp dword [rax + BOOT_MAP_INSTALL_INFO.last_error], BOOT_MAP_ERROR_NONE
     jne .seal_incomplete
-    cmp dword [rax + BOOT_MAP_INSTALL_INFO.reserved], 0
+    cmp dword [rax + BOOT_MAP_INSTALL_INFO.plan_error], 0
     jne .seal_incomplete
     mov rdx, [rax + BOOT_MAP_INSTALL_INFO.expected_pages]
     cmp rdx, [rax + BOOT_MAP_INSTALL_INFO.committed_pages]
@@ -2521,6 +2862,8 @@ address_space_build_seal:
     jz .seal_root_registry_error
     test r10, 7
     jnz .seal_root_registry_error
+    cmp dword [r10 + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAGS_REQUIRED
+    jne .seal_root_registry_error
     mov r11, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.root_descriptor]
     test r11, r11
     jz .seal_root_registry_error
@@ -2564,12 +2907,69 @@ address_space_build_seal:
     mov [r11 + PAGING_ROOT_DESCRIPTOR.owner_cookie], rdx
     mov dword [r11 + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
     mov dword [r11 + PAGING_ROOT_DESCRIPTOR.reserved], 0
+    ; The M173 bootstrap already registered this inactive root. Reuse that
+    ; descriptor only when every resolver/owner field exactly matches; a
+    ; same-physical-root descriptor with different metadata remains an error.
+    cmp dword [r10 + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAGS_REQUIRED
+    jne .seal_root_registry_error
+    mov r8, [r10 + PAGING_ROOT_SET_INFO.roots_pointer]
+    test r8, r8
+    jz .seal_root_registry_error
+    test r8, 7
+    jnz .seal_root_registry_error
+    mov ecx, [r10 + PAGING_ROOT_SET_INFO.count]
+    cmp ecx, [r10 + PAGING_ROOT_SET_INFO.capacity]
+    ja .seal_root_registry_error
+    cmp dword [r10 + PAGING_ROOT_SET_INFO.capacity], PAGING_ROOT_SET_MAX_ROOTS
+    ja .seal_root_registry_error
+    cmp ecx, PAGING_ROOT_SET_MAX_ROOTS
+    ja .seal_root_registry_error
+    mov rax, [r11 + PAGING_ROOT_DESCRIPTOR.paging_info]
+    mov r9, [rax + PAGING_INFO.root_physical]
+    xor edx, edx
+.seal_root_existing_loop:
+    cmp edx, ecx
+    jae .seal_root_register_new
+    mov rax, rdx
+    imul rax, PAGING_ROOT_DESCRIPTOR_size
+    add rax, r8
+    mov rcx, [rax + PAGING_ROOT_DESCRIPTOR.paging_info]
+    cmp rcx, [r11 + PAGING_ROOT_DESCRIPTOR.paging_info]
+    je .seal_root_existing_match
+    test rcx, rcx
+    jz .seal_root_registry_error
+    test rcx, 7
+    jnz .seal_root_registry_error
+    cmp [rcx + PAGING_INFO.root_physical], r9
+    je .seal_root_registry_error
+    inc edx
+    mov ecx, [r10 + PAGING_ROOT_SET_INFO.count]
+    jmp .seal_root_existing_loop
+.seal_root_existing_match:
+    mov rdx, [r11 + PAGING_ROOT_DESCRIPTOR.table_resolver]
+    cmp [rax + PAGING_ROOT_DESCRIPTOR.table_resolver], rdx
+    jne .seal_root_registry_error
+    mov rdx, [r11 + PAGING_ROOT_DESCRIPTOR.resolver_cookie]
+    cmp [rax + PAGING_ROOT_DESCRIPTOR.resolver_cookie], rdx
+    jne .seal_root_registry_error
+    mov rdx, [r11 + PAGING_ROOT_DESCRIPTOR.table_owner_validator]
+    cmp [rax + PAGING_ROOT_DESCRIPTOR.table_owner_validator], rdx
+    jne .seal_root_registry_error
+    mov rdx, [r11 + PAGING_ROOT_DESCRIPTOR.owner_cookie]
+    cmp [rax + PAGING_ROOT_DESCRIPTOR.owner_cookie], rdx
+    jne .seal_root_registry_error
+    cmp dword [rax + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
+    jne .seal_root_registry_error
+    cmp dword [rax + PAGING_ROOT_DESCRIPTOR.reserved], 0
+    jne .seal_root_registry_error
+    jmp .seal_root_registered
+.seal_root_register_new:
     mov rdi, r10
     mov rsi, r11
     call paging_root_set_register_inactive
     test eax, eax
     jnz .seal_root_registry_error
-
+.seal_root_registered:
     mov r10, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
     mov [r10 + ADDRESS_SPACE_BUILD_INFO.sealed_generation], r14
     or dword [r10 + ADDRESS_SPACE_BUILD_INFO.flags], ADDRESS_SPACE_BUILD_FLAG_SEALED
@@ -2798,7 +3198,7 @@ address_space_build_prepare_activation:
     jne .activation_allocator
     cmp dword [rax + BOOT_MAP_INSTALL_INFO.last_error], BOOT_MAP_ERROR_NONE
     jne .activation_allocator
-    cmp dword [rax + BOOT_MAP_INSTALL_INFO.reserved], 0
+    cmp dword [rax + BOOT_MAP_INSTALL_INFO.plan_error], 0
     jne .activation_incomplete
     mov rdx, [rax + BOOT_MAP_INSTALL_INFO.root_physical]
     cmp rdx, [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.root_physical]

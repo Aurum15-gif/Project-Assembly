@@ -24,12 +24,16 @@
 %define ADDRESS_SPACE_BUILD_ERROR_STALE       14
 %define ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY 15
 %define ADDRESS_SPACE_BUILD_ERROR_CPU_MODE 16
+%define ADDRESS_SPACE_BUILD_ERROR_MAPPING_OWNER 21
+%define ADDRESS_SPACE_BUILD_ERROR_ACCESS_REGISTRY 22
 
 %define ADDRESS_SPACE_TRANSITION_MAP_WRITE      (1 << 0)
 %define ADDRESS_SPACE_TRANSITION_MAP_NX         (1 << 1)
 %define ADDRESS_SPACE_TRANSITION_MAP_EXEC       (1 << 2)
 %define ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY  (1 << 3)
 %define ADDRESS_SPACE_TRANSITION_MAP_ALLOW_LARGE (1 << 4)
+
+%define ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID (1 << 0)
 
 %define ADDRESS_SPACE_ACTIVATION_REPORT_VALID             (1 << 0)
 %define ADDRESS_SPACE_ACTIVATION_REPORT_READY             (1 << 1)
@@ -52,6 +56,16 @@ endstruc
     %error "ADDRESS_SPACE_BUILD_INFO must remain 32 bytes"
 %endif
 
+struc ADDRESS_SPACE_MAPPING_OWNER_CONTEXT
+    .allocator_info:    resq 1
+    .boot_map_context:  resq 1
+    .flags:             resd 1
+    .reserved:          resd 1
+endstruc
+%if ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 24
+    %error "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT must remain 24 bytes"
+%endif
+
 struc ADDRESS_SPACE_BUILD_CONTEXT
     .direct_map_context: resq 1
     .boot_map_context:   resq 1
@@ -63,9 +77,10 @@ struc ADDRESS_SPACE_BUILD_CONTEXT
     .activation_report:  resq 1 ; ADDRESS_SPACE_ACTIVATION_REPORT *
     .root_set:           resq 1 ; sealed PAGING_ROOT_SET_INFO *
     .root_descriptor:    resq 1 ; caller-owned PAGING_ROOT_DESCRIPTOR scratch
+    .mapping_owner_context: resq 1 ; allocator + boot-map owner validator context
 endstruc
-%if ADDRESS_SPACE_BUILD_CONTEXT_size != 72
-    %error "ADDRESS_SPACE_BUILD_CONTEXT must remain 72 bytes"
+%if ADDRESS_SPACE_BUILD_CONTEXT_size != 80
+    %error "ADDRESS_SPACE_BUILD_CONTEXT must remain 80 bytes"
 %endif
 
 struc ADDRESS_SPACE_ACTIVATION_REPORT

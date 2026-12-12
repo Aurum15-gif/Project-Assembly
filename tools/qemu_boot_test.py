@@ -20,8 +20,8 @@ from ovmf_firmware import are_distinct_files, resolve_ovmf_pair
 ROOT = Path(__file__).resolve().parents[1]
 READY_MARKER = "Project Assembly: kernel reached idle loop"
 # These ordered milestones define the startup work that must complete before
-# the kernel may claim READY. The active root remains unchanged; M174 separately
-# verifies the allocator-RAM direct map in a private inactive root.
+# the kernel may claim READY. M175 builds and seals direct-map plus boot-continuity
+# mappings in a private inactive root; the active root remains unchanged.
 BOOT_PROGRESS_MARKERS = (
     "Project Assembly: CPU capability discovery complete",
     "Project Assembly: physical memory inventory complete",
@@ -41,7 +41,7 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: inactive-root two-range mapping smoke completed with verified allocator ownership; not activation-ready",
     "Project Assembly: four allocator-owned pages mapped as two disjoint 2-page inactive-root ledger ranges with a one-page hole; not activation-ready",
     "Project Assembly: first disjoint mapping range fully unmapped while second survived; both ranges then removed; shared tables reclaimed; data pages and inactive root retained",
-    "Project Assembly: allocator-RAM direct map installed; translations and active-root page-access registry verified for inactive-root tables; root not activated",
+    "Project Assembly: allocator-RAM direct map and boot-continuity mappings installed, ledger-registered, and sealed in private inactive root; page-access registry verified; root not activated",
     "Project Assembly: PCIe ECAM allocation inventory complete; windows not mapped",
     "Project Assembly: PCI configuration scan complete",
 )
@@ -75,16 +75,8 @@ def missing_boot_progress(output: str) -> tuple[str, ...]:
 
 
 
-EXCEPTION_BOOT_PROGRESS_ALTERNATES = {
-    # The inactive identity-map plan is optional for the current kernel idle
-    # loop. Resource-limited firmware maps may reject planning while ordinary
-    # startup still reaches READY; fault-delivery tests can validate that
-    # documented outcome without weakening the normal boot gate.
-    "Project Assembly: kernel/boot/ACPI/framebuffer identity-map plan complete; not installed": (
-        "Project Assembly: boot-continuity identity-map plan unavailable",
-    ),
-}
-
+# M175 requires boot-continuity mappings before READY; an unavailable plan is fatal.
+EXCEPTION_BOOT_PROGRESS_ALTERNATES = {}
 
 def missing_exception_boot_progress(output: str) -> tuple[str, ...]:
     """Validate ordered startup for fault tests, accepting the documented optional-plan outcome."""

@@ -291,14 +291,18 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
         self.assertIn("PAGE_ACCESS_INFO.allocator_generation", refresh)
         self.assertIn("PAGE_ACCESS_INFO.mapping_count", refresh)
         entry = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
-        install = entry[entry.index("call direct_map_install"):].split(".memory_map_done:", 1)[0]
+        install = entry[entry.index("call address_space_build_inactive"):].split(".memory_map_done:", 1)[0]
+        self.assertIn("call address_space_build_inactive", install)
         self.assertIn("call page_allocator_mapping_refresh_access", install)
         self.assertIn("page_allocator_inactive_mapping_data_base", install)
         self.assertIn("PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES", install)
-        self.assertIn("DIRECT_MAP_INSTALL_INFO.allocator_generation", install)
-        self.assertLess(install.index("call direct_map_install"), install.index("call page_allocator_mapping_refresh_access"))
-        self.assertLess(install.index("call page_allocator_mapping_refresh_access"), install.index("cmp dword [rel direct_map_install_status], 0"))
-        self.assertIn("DIRECT_MAP_INSTALL_FLAG_FAILED", install)
+        self.assertIn("PAGE_ACCESS_INFO.allocator_generation", install)
+        self.assertIn("PAGE_ACCESS_INFO.mapping_count", install)
+        self.assertIn("BOOT_MAP_INSTALL_INFO.allocator_generation", install)
+        self.assertIn("call address_space_build_seal", install)
+        self.assertLess(install.index("call address_space_build_inactive"), install.index("call page_allocator_mapping_refresh_access"))
+        self.assertLess(install.index("call page_allocator_mapping_refresh_access"), install.index("call address_space_build_seal"))
+        self.assertIn("ADDRESS_SPACE_BUILD_FLAG_FAILED", install)
 
     def test_table_owner_callback_accepts_new_allocator_claims_without_page_access_registration(self):
         allocator = PAGE_ALLOCATOR_ASM.split("page_allocator_validate_table_owner_claim:", 1)[1].split(

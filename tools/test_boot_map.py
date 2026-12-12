@@ -249,6 +249,15 @@ def build_plan(*, sections, descriptors, boot_info, memory_map, acpi_ranges,
 
 
 class BootMapFramebufferSourceTests(unittest.TestCase):
+    def test_planner_accepts_valid_private_inactive_root_without_uefi_provenance(self):
+        source = (Path(__file__).resolve().parents[1] / "kernel/mm/boot_map.asm").read_text()
+        planner = source.split("boot_map_plan_build:", 1)[1].split(".plan_four_level:", 1)[0]
+        self.assertIn("test eax, PAGING_FLAG_VALID", planner)
+        self.assertIn("PAGING_FLAG_UEFI_IDENTITY_VALIDATED", planner)
+        self.assertNotIn("cmp eax, (PAGING_FLAG_VALID | PAGING_FLAG_UEFI_IDENTITY_VALIDATED)", planner)
+        self.assertIn("PAGING_FLAG_GLOBAL_PAGES", planner)
+        self.assertIn("PAGING_FLAG_PAGE_1G", planner)
+
     def test_nonempty_plan_check_branches_on_nonzero_page_count(self):
         source = (Path(__file__).resolve().parents[1] / "kernel/mm/boot_map.asm").read_text()
         compare = source.index("cmp qword [rbp + BOOT_MAP_PLAN_INFO.total_pages], 0")
