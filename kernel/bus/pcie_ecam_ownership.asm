@@ -49,6 +49,20 @@ pcie_ecam_validate_resource_ownership:
     add rax, MEMORY_MAP_INFO_size
     jc .invalid
 
+    ; The two fixed control records must be independent objects too.
+    mov rdx, rbx
+    add rdx, MCFG_INFO_size
+    jc .invalid
+    mov rcx, rbp
+    add rcx, MEMORY_MAP_INFO_size
+    jc .invalid
+    cmp rbx, rcx
+    jae .fixed_records_disjoint
+    cmp rbp, rdx
+    jae .fixed_records_disjoint
+    jmp .invalid
+.fixed_records_disjoint:
+
     ; MCFG must be complete: partial or truncated allocation inventories do
     ; not prove that the selected physical interval is conflict-free.
     mov eax, [rbx + MCFG_INFO.flags]
@@ -143,8 +157,47 @@ pcie_ecam_validate_resource_ownership:
     ; the same bytes could be interpreted as both physical ranges and boot
     ; reservations, so reject the malformed inventory before either scan.
     cmp r12, rax                    ; ranges start >= reservation end?
-    jae .inventory_storage_disjoint
+    jae .range_reservation_disjoint
     cmp r13, r8                     ; reservations start >= ranges end?
+    jae .range_reservation_disjoint
+    jmp .invalid
+.range_reservation_disjoint:
+
+    ; Neither mutable inventory array may alias either fixed control record.
+    ; Such an alias could reinterpret metadata bytes as descriptors or
+    ; reservations, undermining the completeness proof.
+    mov rdx, rbx
+    add rdx, MCFG_INFO_size
+    jc .invalid
+    mov rcx, rbp
+    add rcx, MEMORY_MAP_INFO_size
+    jc .invalid
+
+    ; [ranges_pointer, ranges_end) vs MCFG_INFO.
+    cmp r12, rdx
+    jae .ranges_mcfg_disjoint
+    cmp rbx, r8
+    jae .ranges_mcfg_disjoint
+    jmp .invalid
+.ranges_mcfg_disjoint:
+    ; [ranges_pointer, ranges_end) vs MEMORY_MAP_INFO.
+    cmp r12, rcx
+    jae .ranges_map_disjoint
+    cmp rbp, r8
+    jae .ranges_map_disjoint
+    jmp .invalid
+.ranges_map_disjoint:
+    ; [reservations_pointer, reservations_end) vs MCFG_INFO.
+    cmp r13, rdx
+    jae .reservations_mcfg_disjoint
+    cmp rbx, rax
+    jae .reservations_mcfg_disjoint
+    jmp .invalid
+.reservations_mcfg_disjoint:
+    ; [reservations_pointer, reservations_end) vs MEMORY_MAP_INFO.
+    cmp r13, rcx
+    jae .inventory_storage_disjoint
+    cmp rbp, rax
     jae .inventory_storage_disjoint
     jmp .invalid
 .inventory_storage_disjoint:
