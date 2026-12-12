@@ -261,6 +261,13 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
         self.assertIn("PF_OWNER_SLOTS", preflight)
         self.assertIn("DIRECT_MAP_INSTALL_ERROR_CAPACITY", preflight)
 
+    def test_install_lock_does_not_impersonate_the_global_paging_lock(self):
+        wrapper = INSTALL_ASM.split("direct_map_install_preflight_locked:", 1)[1].split(
+            "direct_map_install_preflight_impl:", 1
+        )[0]
+        self.assertIn("xor esi, esi", wrapper)
+        self.assertNotIn("mov esi, 1", wrapper)
+
     def test_preflight_rejects_an_undersized_or_dirty_table_journal(self):
         preflight = INSTALL_ASM.split("direct_map_install_preflight_impl:", 1)[1]
         self.assertIn("PAGING_TABLE_ALLOC_CONTEXT.allocate_cookie", preflight)
