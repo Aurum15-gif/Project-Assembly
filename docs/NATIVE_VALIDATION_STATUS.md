@@ -1492,3 +1492,6 @@ The address-space generation advances from 2 after registration to 3, 4, and
 and the page-access registry is refreshed to the allocator's final generation.
 The smoke does not switch CR3, invalidate TLBs, release data pages, activate
 the target root, or start APs. It does not establish activation readiness.
+
+
+The M172 implementation passed GitHub Actions run #773 (run ID `48917302435`) on commit `e88e3d9b9f59cd3d24f38d52cc9773f1a433630d`. The run passed source/ABI audits, host reference tests, native NASM assembly/link, OVMF/QEMU startup with the required three-page marker, NMI and machine-check delivery, double-fault/IST1 delivery, and final validation-outcome enforcement.
