@@ -67,6 +67,7 @@ GLOBAL page_allocator_validate_mapping_owner
 GLOBAL page_allocator_mapping_resolve_writable_alias
 GLOBAL page_allocator_mapping_table_allocate
 GLOBAL page_allocator_mapping_table_release
+GLOBAL page_allocator_mapping_refresh_access
 GLOBAL page_allocator_inactive_root_smoke
 
 SECTION .text
