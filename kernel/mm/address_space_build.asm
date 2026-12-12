@@ -2769,13 +2769,17 @@ address_space_build_seal:
     mov ecx, [r10 + PAGING_ROOT_SET_INFO.count]
     jmp .seal_root_existing_loop
 .seal_root_existing_match:
-    cmp qword [rax + PAGING_ROOT_DESCRIPTOR.table_resolver], [r11 + PAGING_ROOT_DESCRIPTOR.table_resolver]
+    mov rdx, [r11 + PAGING_ROOT_DESCRIPTOR.table_resolver]
+    cmp [rax + PAGING_ROOT_DESCRIPTOR.table_resolver], rdx
     jne .seal_root_registry_error
-    cmp qword [rax + PAGING_ROOT_DESCRIPTOR.resolver_cookie], [r11 + PAGING_ROOT_DESCRIPTOR.resolver_cookie]
+    mov rdx, [r11 + PAGING_ROOT_DESCRIPTOR.resolver_cookie]
+    cmp [rax + PAGING_ROOT_DESCRIPTOR.resolver_cookie], rdx
     jne .seal_root_registry_error
-    cmp qword [rax + PAGING_ROOT_DESCRIPTOR.table_owner_validator], [r11 + PAGING_ROOT_DESCRIPTOR.table_owner_validator]
+    mov rdx, [r11 + PAGING_ROOT_DESCRIPTOR.table_owner_validator]
+    cmp [rax + PAGING_ROOT_DESCRIPTOR.table_owner_validator], rdx
     jne .seal_root_registry_error
-    cmp qword [rax + PAGING_ROOT_DESCRIPTOR.owner_cookie], [r11 + PAGING_ROOT_DESCRIPTOR.owner_cookie]
+    mov rdx, [r11 + PAGING_ROOT_DESCRIPTOR.owner_cookie]
+    cmp [rax + PAGING_ROOT_DESCRIPTOR.owner_cookie], rdx
     jne .seal_root_registry_error
     cmp dword [rax + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
     jne .seal_root_registry_error
