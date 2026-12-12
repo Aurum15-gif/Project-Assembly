@@ -23,12 +23,13 @@ class QemuMceDeliveryTests(unittest.TestCase):
         passed, detail = validate_mce_serial_output(output)
         self.assertTrue(passed, detail)
 
-    def test_identity_plan_unavailable_outcome_is_accepted_after_ready(self) -> None:
+    def test_identity_plan_unavailable_cannot_claim_ready(self) -> None:
         markers = list(BOOT_PROGRESS_MARKERS)
         markers[7] = "Project Assembly: boot-continuity identity-map plan unavailable"
         output = "\n".join((*markers, READY_MARKER, MCE_DELIVERY_MARKER, FATAL_MARKERS[0]))
         passed, detail = validate_mce_serial_output(output)
-        self.assertTrue(passed, detail)
+        self.assertFalse(passed)
+        self.assertIn("kernel READY marker preceded or omitted startup milestones", detail)
 
     def test_generic_fatal_without_vector_two_marker_is_not_mce_pass(self) -> None:
         output = "\n".join((self._ready_output(), FATAL_MARKERS[0]))
