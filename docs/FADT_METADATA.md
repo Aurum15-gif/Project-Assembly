@@ -22,7 +22,14 @@ reading its fields.
 - Legacy PM1a/PM1b event and control block addresses, PM timer block address,
   and the corresponding PM1 event, PM1 control, and PM timer lengths.
 - Extended `X_PM_TMR_BLK` Generic Address Structure (GAS), when the complete
-  field exists and its address is nonzero.
+  field exists and its address is nonzero. A usable GAS must identify System
+  Memory or System I/O space, describe a 32-bit register at bit offset zero,
+  and specify either undefined access size (0) or DWORD access size (3).
+  Unsupported nonzero GAS encodings remain visible in the raw metadata but set
+  `PM_TIMER_GAS_INVALID` instead of `PM_TIMER_GAS`. A zero address denotes
+  the optional GAS being absent. The PM timer register is accessed as 32 bits
+  even when the counter value itself is 24 bits; `TMR_VAL_EXT` does not change
+  the GAS register width.
 - DSDT pointer, preferring nonzero `X_DSDT` over the legacy 32-bit pointer.
   The referenced DSDT's 36-byte header is range-checked before reading its
   signature or length. Its complete declared range must then fit one ACPI
@@ -43,8 +50,8 @@ ready for use.
 ## ABI
 
 `include/fadt_info.inc` defines an 88-byte `FADT_INFO` record. Its `flags` field
-contains parser results (`VALID`, `HW_REDUCED`, `DSDT_VALID`, and
-`PM_TIMER_GAS`). The distinct `fadt_flags` field retains the raw 32-bit flags
+contains parser results (`VALID`, `HW_REDUCED`, `DSDT_VALID`, `PM_TIMER_GAS`, and
+`PM_TIMER_GAS_INVALID`). The distinct `fadt_flags` field retains the raw 32-bit flags
 from the firmware table. The FADT and referenced DSDT ranges are checked against the preserved UEFI
 memory map before access. The FACS pointer and register/GAS addresses remain
 opaque physical addresses; this milestone does not map or access them. Accepted
@@ -67,5 +74,9 @@ payloads are not interpreted.
 
 ## Specification reference
 
-The field offsets and `HW_REDUCED_ACPI` semantics follow the UEFI-hosted
-[ACPI Specification, Release 6.5, section 5.2.9 and Table 5.9](https://uefi.org/specs/ACPI/6.5/05_ACPI_Software_Programming_Model.html).
+The FADT offsets and `HW_REDUCED_ACPI` semantics follow ACPI Specification
+6.5, section 5.2.9 and Table 5.9. GAS field encodings follow Table 5.2, and
+the PM timer's 32-bit register access and System I/O/System Memory location
+follow section 4.8.3.3:
+[ACPI 6.5 software programming model](https://uefi.org/specs/ACPI/6.5/05_ACPI_Software_Programming_Model.html),
+[ACPI 6.5 hardware specification](https://uefi.org/specs/ACPI/6.5/04_ACPI_Hardware_Specification.html).

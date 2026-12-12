@@ -7,6 +7,7 @@
 %define FADT_FLAG_HW_REDUCED        1
 %define FADT_FLAG_DSDT_VALID        2
 %define FADT_FLAG_PM_TIMER_GAS      3
+%define FADT_FLAG_PM_TIMER_GAS_INVALID 4
 
 struc FADT_INFO
     .flags:                     resd 1
