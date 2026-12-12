@@ -488,6 +488,11 @@ def test_inactive_mapping_smoke_contract() -> None:
     assert "GLOBAL page_allocator_mapping_refresh_failure_index" in source
     assert "GLOBAL page_allocator_mapping_refresh_failure_physical" in source
     assert "mov [rel page_allocator_mapping_refresh_failure_physical], r12" in refresh
+    page_access_source = (ROOT / "kernel/mm/page_access.asm").read_text()
+    assert "GLOBAL page_access_owner_failure_stage" in page_access_source
+    assert "GLOBAL page_access_owner_failure_index" in page_access_source
+    for stage in (1, 10, 20, 30, 31, 40, 50, 51, 60, 0):
+        assert f"page_access_owner_failure_stage], {stage}" in page_access_source
     assert "mov [rel page_allocator_mapping_refresh_failure_result], eax" in refresh
     assert "mov [rel page_allocator_mapping_refresh_failure_index], eax" in refresh
     for stage in (1, 10, 20, 30, 40, 41, 42, 50, 51, 52, 70, 71, 72, 80):
