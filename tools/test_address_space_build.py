@@ -1037,6 +1037,7 @@ for token in ("PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count",
     assert token in build, token
 assert "mov [r15 + PAGING_SPACE_CONTEXT.target_validator], rdx" in build
 assert "mov [r15 + PAGING_SPACE_CONTEXT.target_cookie], rax" in build
+assert "mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context]\n    mov [r15 + PAGING_SPACE_CONTEXT.target_cookie], rax" in build
 
 # M175: the final seal accepts an already-registered inactive root only when
 # its resolver and ownership descriptor exactly match the build context.
