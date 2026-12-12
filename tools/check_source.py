@@ -2184,4 +2184,9 @@ if not (_entry_idle.index("call paging_root_set_activate_kernel_root")
         < _entry_idle.index("lea rdx, [rel direct_map_resolve_table]")
         < _entry_idle.index(".idle_loop:")):
     raise AssertionError("The kernel-root self-walk must run after the CR3 handoff and before idling")
+_isolation = _entry_idle.split("serial_kernel_root_walk_ready]", 1)[1].split("serial_kernel_root_isolation_ready]", 1)[0]
+if not (_isolation.count("cmp eax, PAGING_ERROR_NOT_PRESENT") == 2
+        and "[rel paging_info_record + PAGING_INFO.root_physical]" in _isolation
+        and "xor esi, esi" in _isolation):
+    raise AssertionError("M181 must prove the firmware root page and null page are absent from the kernel root")
 

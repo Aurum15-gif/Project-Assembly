@@ -1704,6 +1704,34 @@ kernel_idle:
     jz .kernel_root_walk_failed
     lea rdi, [rel serial_kernel_root_walk_ready]
     call arch_serial_write
+    ; M181: firmware isolation. The retired firmware root page (at its former
+    ; identity address) and the null page must be absent from the kernel root.
+    mov dword [rel kernel_root_walk_stage], 5
+    mov rsi, [rel paging_info_record + PAGING_INFO.root_physical]
+    test rsi, rsi
+    jz .kernel_root_walk_failed
+    cmp rsi, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
+    je .kernel_root_walk_failed
+    mov [rel kernel_root_walk_va], rsi
+    lea rdi, [rel inactive_root_smoke_target_info]
+    lea rdx, [rel direct_map_resolve_table]
+    lea rcx, [rel kernel_root_resolver_context]
+    lea r8, [rel kernel_root_walk_result]
+    call paging_walk_virtual
+    cmp eax, PAGING_ERROR_NOT_PRESENT
+    jne .kernel_root_walk_failed
+    mov dword [rel kernel_root_walk_stage], 6
+    xor esi, esi
+    mov [rel kernel_root_walk_va], rsi
+    lea rdi, [rel inactive_root_smoke_target_info]
+    lea rdx, [rel direct_map_resolve_table]
+    lea rcx, [rel kernel_root_resolver_context]
+    lea r8, [rel kernel_root_walk_result]
+    call paging_walk_virtual
+    cmp eax, PAGING_ERROR_NOT_PRESENT
+    jne .kernel_root_walk_failed
+    lea rdi, [rel serial_kernel_root_isolation_ready]
+    call arch_serial_write
 .idle_loop:
     lea rdi, [rel serial_kernel_idle]
     call arch_serial_write
@@ -1888,6 +1916,8 @@ serial_kernel_root_cr3:
     db 'Project Assembly: live CR3 (hex): ', 0
 serial_kernel_root_walk_ready:
     db 'Project Assembly: kernel root self-walk via high direct map verified code RX, stack RW+NX, and root-table alias', 13, 10, 0
+serial_kernel_root_isolation_ready:
+    db 'Project Assembly: firmware root page and null page are not present in the live kernel root', 13, 10, 0
 serial_kernel_root_walk_failed:
     db 'Project Assembly: kernel root self-walk failed; stage, VA, flags (hex): ', 0
 serial_kernel_root_activation_failed:

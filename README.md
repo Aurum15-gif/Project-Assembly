@@ -2,7 +2,13 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — post-activation kernel-root self-walk (Milestone 180)
+## Current milestone — firmware isolation after activation (Milestone 181)
+
+Running on its own root, the kernel now proves that the retired firmware root
+page (at its old identity address) and the null page are not present in its
+address space. Firmware page tables are unreachable, and null dereferences fault.
+
+## Previous milestone — post-activation kernel-root self-walk (Milestone 180)
 
 After the M179 CR3 handoff, the kernel walks its own live page tables. The new
 `direct_map_resolve_table` resolver reaches table pages only through the

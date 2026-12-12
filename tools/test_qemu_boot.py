@@ -53,6 +53,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_pci_discovery",
             "serial_kernel_root_activated",
             "serial_kernel_root_walk_ready",
+            "serial_kernel_root_isolation_ready",
         )
         self.assertEqual(len(serial_labels), len(BOOT_PROGRESS_MARKERS))
         call_positions = []
