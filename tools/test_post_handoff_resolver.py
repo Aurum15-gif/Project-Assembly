@@ -358,7 +358,7 @@ class FirmwareTableManifestTests(unittest.TestCase):
         self.assertEqual(aliases, (Alias(0x1000, base), Alias(0x2000, base + PAGE)))
         self.assertIsNone(build_aperture_alias_plan((0x1000,), base, 48))
 
-    def test_existing_space_ledger_supports_manifest_sized_single_extent(self) -> None:
+    def test_existing_space_ledger_page_limit_exceeds_manifest_budget(self) -> None:
         from pathlib import Path
 
         root = Path(__file__).resolve().parents[1]
@@ -372,6 +372,9 @@ class FirmwareTableManifestTests(unittest.TestCase):
         self.assertIn("call paging_walk_virtual", register)
         self.assertIn("PAGING_RESULT.physical_address", register)
         self.assertIn("PAGING_RESULT_NO_EXECUTE", paging_abi)
+        # This API records one contiguous PA extent, not an arbitrary PA->VA set.
+        self.assertIn("add qword [rsp + SPACE_LOCAL_PA], 4096", register)
+        self.assertIn("cmp rax, [rsp + SPACE_LOCAL_PA]", register)
 
 
 if __name__ == "__main__":
