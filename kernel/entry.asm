@@ -1024,6 +1024,16 @@ kernel_entry:
     call arch_serial_write
     mov edi, [rel page_allocator_mapping_refresh_failure_result]
     call arch_serial_write_hex64
+    lea rdi, [rel serial_direct_map_refresh_last_error]
+    call arch_serial_write
+    mov edi, [rel page_access_info_record + PAGE_ACCESS_INFO.last_error]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_direct_map_refresh_ledger]
+    call arch_serial_write
+    mov edi, [rel page_access_info_record + PAGE_ACCESS_INFO.mapping_count]
+    call arch_serial_write_hex64
+    mov edi, [rel page_access_info_record + PAGE_ACCESS_INFO.mapping_capacity]
+    call arch_serial_write_hex64
     lea rdi, [rel serial_direct_map_refresh_index]
     call arch_serial_write
     mov edi, [rel page_allocator_mapping_refresh_failure_index]
@@ -1615,6 +1625,10 @@ serial_direct_map_refresh_failed:
     db 'Project Assembly: page-access registry refresh failed at phase (hex): ', 0
 serial_direct_map_refresh_result:
     db '; registry result (hex): ', 0
+serial_direct_map_refresh_last_error:
+    db '; PAGE_ACCESS last_error (hex): ', 0
+serial_direct_map_refresh_ledger:
+    db '; mapping_count/capacity (hex): ', 0
 serial_direct_map_refresh_index:
     db '; page-table index (hex): ', 0
 serial_paging_context_ready:
