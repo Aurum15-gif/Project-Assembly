@@ -137,14 +137,24 @@ address_space_build_validate_mapping_owner:
     mov rax, rbp
     imul rax, BOOT_MAP_RANGE_size
     add rax, r8
+    ; The lifecycle ledger intentionally omits PAT selector bits. Compare its
+    ; permission subset with the planned range, then use the range's original
+    ; full flags (including UC framebuffer PWT/PCD) for owner validation.
+    cmp [rax + BOOT_MAP_RANGE.owner_id], r13d
+    jne .mapping_owner_boot_next
+    mov edx, [rax + BOOT_MAP_RANGE.map_flags]
+    mov ecx, edx
+    and ecx, PAGING_SPACE_MAP_MASK
+    cmp ecx, r14d
+    jne .mapping_owner_boot_next
     mov rdi, r12
     mov esi, r13d
-    mov edx, r14d
     mov rcx, rax
     mov dword [rel address_space_build_stage], 7
     call boot_map_target_validate
     cmp eax, 1
     je .mapping_owner_done_yes
+.mapping_owner_boot_next:
     mov r8, [rsp]
     inc ebp
     jmp .mapping_owner_boot_range_loop
