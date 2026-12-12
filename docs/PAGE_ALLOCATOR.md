@@ -128,6 +128,43 @@ change CR0/CR3/CR4/EFER, descriptors, or TLB state. It tests the allocator API
 on the BSP only; it is not SMP allocation stress or physical-hardware
 validation.
 
+## Empty inactive-root bootstrap — Milestone 168
+
+The allocator's claim/allocate/release APIs remain metadata-only: their
+physical addresses are numeric values, and they never inspect or initialize
+page contents. M168 adds a separate `page_allocator_inactive_root_smoke`
+that composes the allocator with the trusted paging and verified-access
+backends. It allocates exactly one page as `PAGE_OWNER_PAGE_TABLE`, verifies
+that the active root maps the physical identity alias with effective
+supervisor-RW permissions and PAT index zero, and proves effective WB using
+the live cache-policy snapshot.
+
+The smoke rebases the page-access registry after allocation, registers the
+verified one-page alias, zeroes the page through `page_access_zero_owned`,
+and checks that all 512 qwords are zero. It then constructs a distinct
+`PAGING_INFO` snapshot for the empty root, inserts an inactive descriptor
+into the already sealed root inventory using allocator-backed owner validation,
+and initializes an empty `PAGING_SPACE_INFO` mapping ledger. The expected
+postconditions are one additional root descriptor, one root-set generation
+increment, an unsealed space with `TLB_FLUSH_REQUIRED`, space generation 1,
+and no mapping ledger rows.
+
+The separate root smoke is the only code here that reads/writes the allocated
+root page, and it does so only after a verified writable WB alias is registered.
+It does not claim that all kernel page-table pages have a direct map. The
+registered root is empty, has no child tables or kernel mappings, is not
+activation-ready, and is not an AP resource root. Failure handling removes the
+inactive descriptor before attempting to release the root page and refreshes
+the access registry to the allocator's current generation; the success path
+leaves the root allocated and registered.
+
+GitHub Actions run #645 (run ID 48906668501) passed on commit
+`aa97e6fcd127e1220229fbd1dd274abc96497b0d`. Native NASM assembly/link,
+OVMF/QEMU boot with the required empty-root marker, all host-validation
+groups, and NMI/MCE/double-fault/IST1 delivery passed. Final CI outcome
+enforcement passed. The test is QEMU/BSP-side only, not physical-hardware or
+SMP allocator validation.
+
 ## Owner-checked page release — Milestone 19
 
 `page_allocator_release` accepts an initialized allocator, page-aligned base,
@@ -173,7 +210,7 @@ Allocation, claim, and release modify only kernel-owned BSS metadata. They do no
   non-conventional firmware ranges.
 - Enable interrupts, start additional processors, or provide synchronization.
 
-Consequently, all three APIs are ownership/accounting operations only. `docs/PAGE_ACCESS.md` defines the generation-bound verified mapping contract and guarded zero routine. No current boot path supplies verified mappings, so the zero routine remains unavailable at runtime until a paging backend is implemented. Locking/SMP synchronization and the firmware bootstrap mapping model remain future work.
+Consequently, the allocator's three core APIs are ownership/accounting operations only. `docs/PAGE_ACCESS.md` defines the generation-bound verified mapping contract and guarded zero routine. M168 composes these APIs with the separate page-access, walker, and cache-policy backends to initialize one empty inactive root page; it does not change the contract of claim/allocate/release themselves. SMP synchronization and a complete firmware-bootstrap mapping model remain future work.
 
 ## Validation
 
