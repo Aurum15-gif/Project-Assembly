@@ -270,6 +270,15 @@ class UnmapAssemblyContractTests(unittest.TestCase):
         self.assertIn("mov r9d, [rsp + UNMAP_LOCAL_DEPTH]", UNMAP_ASM)
         self.assertNotIn("mov r9, [rsp + UNMAP_LOCAL_DEPTH]", UNMAP_ASM)
 
+    def test_writable_alias_accepts_supported_large_active_root_leaves(self):
+        block = UNMAP_ASM.split("paging_unmap_verify_writable_alias:", 1)[1].split("paging_space_unmap_page:", 1)[0]
+        self.assertIn("cmp rax, PAGE_ALLOCATOR_PAGE_SIZE", block)
+        self.assertIn("cmp rax, 0x200000", block)
+        self.assertIn("cmp rax, 0x40000000", block)
+        self.assertIn("PAGING_RESULT.physical_address", block)
+        self.assertIn("PAGING_RESULT_WRITABLE", block)
+        self.assertIn("PAGING_RESULT_USER", block)
+
     def test_read_only_alias_has_a_reserved_frame_slot_and_encodable_mask(self):
         self.assertIn("%define UNMAP_LOCAL_RO_ALIAS    496", UNMAP_ASM)
         self.assertIn("mov [rsp + UNMAP_LOCAL_RO_ALIAS], rax", UNMAP_ASM)
