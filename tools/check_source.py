@@ -334,7 +334,7 @@ if "%include \"include/pci_info.inc\"" not in KERNEL:
     raise AssertionError("Kernel does not include the PCI_INFO record layout")
 if "extern pci_enumerate" not in KERNEL or "call pci_enumerate" not in KERNEL:
     raise AssertionError("PCI enumeration is not integrated into kernel startup")
-for token in ("PCI_MAX_FUNCTIONS         128", "PCI_DEVICE_RECORD_SIZE    16",
+for token in ("PCI_MAX_FUNCTIONS         65536", "PCI_DEVICE_RECORD_SIZE    16",
               "mov dx, 0x0CF8", "mov dx, 0x0CFC", "cmp ax, 0xFFFF",
               "test r15b, 0x80", "cmp r12d, 256", "cmp r13d, 32",
               "mov dword [rbx + PCI_INFO.truncated], 1"):
