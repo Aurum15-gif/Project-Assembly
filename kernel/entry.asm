@@ -33,6 +33,7 @@ default rel
 %include "include/ap_trampoline.inc"
 
 global kernel_entry
+global address_space_activation_stage_record
 global paging_root_set_info_record
 global address_space_build_stage
 global address_space_build_ledger_range
@@ -1205,6 +1206,8 @@ kernel_entry:
     call arch_serial_write_hex64
     mov edi, [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.pcid]
     call arch_serial_write_hex64
+    mov edi, [rel address_space_activation_stage_record]
+    call arch_serial_write_hex64
     jmp kernel_halt
 .address_space_access_refresh_failed:
     ; A partial registry is not safe to consume; fail closed and keep the root
@@ -1900,7 +1903,7 @@ serial_address_space_build_ready:
 serial_address_space_activation_ready:
     db 'Project Assembly: software activation-readiness preconditions passed; paging-space metadata sealed; PCID 0 flush required; candidate root remains inactive', 13, 10, 0
 serial_address_space_activation_failed:
-    db 'Project Assembly: software activation-readiness gate failed; error, report flags, root, space generation, allocator generation, required CR3 flush, PCID (hex): ', 0
+    db 'Project Assembly: software activation-readiness gate failed; error, report flags, root, space generation, allocator generation, required CR3 flush, PCID, stage (hex): ', 0
 serial_address_space_build_failed:
     db 'Project Assembly: inactive address-space build, ledger, access-registry, or seal failed; build status, build error, boot error, plan stage, plan error, install error, inner paging error, range, failed PA, committed, expected, range base, range length, owner, map flags, context install-info ptr, install-info address, context plan ptr, plan-info address, context ranges ptr, ranges address, plan range count, plan total pages, install flags, install root, build stage, ledger range/error, space error/count, owner validator detail/PA/owner/flags (hex): ', 0
 serial_allocator_inactive_mapping_failed:
@@ -2231,6 +2234,9 @@ address_space_build_info_record:
 alignb 16
 address_space_activation_report_record:
     resb ADDRESS_SPACE_ACTIVATION_REPORT_size
+alignb 16
+address_space_activation_stage_record:
+    resd 1
 alignb 16
 address_space_mapping_owner_context_record:
     resb ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size

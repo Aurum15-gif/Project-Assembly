@@ -3011,6 +3011,7 @@ address_space_build_seal:
 ; RDI=ADDRESS_SPACE_BUILD_CONTEXT * -> EAX=ADDRESS_SPACE_BUILD_ERROR_*.
 ; The caller must have IF=0, as required by the allocator and paging-space APIs.
 GLOBAL address_space_build_prepare_activation
+extern address_space_activation_stage_record
 address_space_build_prepare_activation:
     test rdi, rdi
     jz .activation_input
@@ -3063,6 +3064,7 @@ address_space_build_prepare_activation:
     mov qword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.activation_generation], 0
     mov dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.required_cr3_flush], 0
     mov dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.pcid], 0
+    mov dword [rel address_space_activation_stage_record], 1
 
     ; The build seal, not a mere successful installer return, is required.
     mov eax, [rbp + ADDRESS_SPACE_BUILD_INFO.flags]
@@ -3222,6 +3224,7 @@ address_space_build_prepare_activation:
     test eax, eax
     jnz .activation_verify
     or dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.flags], ADDRESS_SPACE_ACTIVATION_REPORT_BOOT_VERIFIED
+    mov dword [rel address_space_activation_stage_record], 3
 
     ; Capture the current BSP continuation and run the aggregate, generation-
     ; sealed descriptor/range/cache transition audit immediately before seal.
@@ -3231,11 +3234,13 @@ address_space_build_prepare_activation:
     call arch_capture_transition_state
     test eax, eax
     jnz .activation_capture_error
+    mov dword [rel address_space_activation_stage_record], 4
     mov rdi, rbx
     mov rsi, rsp
     call address_space_build_verify_transition_preconditions
     test eax, eax
     jnz .activation_record
+    mov dword [rel address_space_activation_stage_record], 5
 
     ; The paging-space API acquires the shared lock, rechecks the active-root
     ; snapshot and page-table ownership, validates every ledger record, and
@@ -3246,6 +3251,7 @@ address_space_build_prepare_activation:
     call paging_space_seal_for_activation
     test eax, eax
     jnz .activation_seal_error
+    mov dword [rel address_space_activation_stage_record], 6
     mov eax, [r14 + PAGING_SPACE_INFO.flags]
     cmp eax, (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
     jne .activation_stale
@@ -3263,6 +3269,7 @@ address_space_build_prepare_activation:
     or dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.flags], ADDRESS_SPACE_ACTIVATION_REPORT_LEDGER_SEALED | ADDRESS_SPACE_ACTIVATION_REPORT_READY
     mov dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.last_error], ADDRESS_SPACE_BUILD_ERROR_NONE
     mov dword [rbp + ADDRESS_SPACE_BUILD_INFO.last_error], ADDRESS_SPACE_BUILD_ERROR_NONE
+    mov dword [rel address_space_activation_stage_record], 7
     xor eax, eax
     jmp .activation_return
 
