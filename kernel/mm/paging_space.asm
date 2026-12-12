@@ -3828,6 +3828,10 @@ paging_aperture_verify:
     mov rax, [rsp + 64]
     cmp [r10 + PAGING_APERTURE_ROW.manifest_fingerprint], rax
     jne .apverify_manifest
+    mov rax, [rsp + 40]
+    mov eax, [rax + PAGING_INFO.virtual_address_bits]
+    cmp eax, [r10 + PAGING_APERTURE_ROW.virtual_address_bits]
+    jne .apverify_stale
     cmp dword [r10 + PAGING_APERTURE_ROW.flags], PAGING_APERTURE_ROW_BUILDING
     jne .apverify_state
 
@@ -3866,6 +3870,9 @@ paging_aperture_verify:
     jne .apverify_manifest
     cmp qword [rsp + 112 + PAGING_RESULT.page_size], PAGE_ALLOCATOR_PAGE_SIZE
     jne .apverify_manifest
+    mov rax, [rsp + 112 + PAGING_RESULT.leaf_entry]
+    test rax, ((1 << 3) | (1 << 4) | (1 << 7)) ; PWT, PCD, PAT must select index 0
+    jnz .apverify_manifest
     mov eax, [rsp + 112 + PAGING_RESULT.effective_flags]
     test eax, PAGING_RESULT_PRESENT
     jz .apverify_manifest
