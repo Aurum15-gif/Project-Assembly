@@ -728,12 +728,16 @@ address_space_build_verify_transition_state:
     ; a 16-byte TSS descriptor occupying the final two 8-byte slots.
     cmp word [r12 + BSP_TRANSITION_STATE.gdtr_limit], 39
     jb .transition_bad_record
+    mov dword [rel address_space_activation_stage_record], 71
     cmp word [r12 + BSP_TRANSITION_STATE.idtr_limit], 4095
     jne .transition_bad_record
+    mov dword [rel address_space_activation_stage_record], 72
     cmp qword [r12 + BSP_TRANSITION_STATE.gdtr_base], 0
     je .transition_bad_record
+    mov dword [rel address_space_activation_stage_record], 73
     cmp qword [r12 + BSP_TRANSITION_STATE.idtr_base], 0
     je .transition_bad_record
+    mov dword [rel address_space_activation_stage_record], 74
     mov dword [rel address_space_activation_stage_record], 61
 
     ; Validate selector shape and bounds against the captured GDTR. The
