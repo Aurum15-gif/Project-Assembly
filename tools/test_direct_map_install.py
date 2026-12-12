@@ -186,10 +186,10 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
         self.assertIn("call direct_map_install_preflight\n", install)
         self.assertNotIn("call direct_map_install_preflight_locked", install)
 
-        preflight = INSTALL_ASM.split("direct_map_install_preflight_impl:", 1)[1]
-        preflight = preflight.split(".pre_alias:", 1)[0]
-        self.assertIn("call paging_global_lock_try_acquire", preflight)
-        cleanup = preflight.split("\n.pre_return:\n", 1)[1].split("\n.pre_return_unlocked:\n", 1)[0]
+        preflight_impl = INSTALL_ASM.split("direct_map_install_preflight_impl:", 1)[1]
+        preflight_body = preflight_impl.split("\n.pre_alias:", 1)[0]
+        self.assertIn("call paging_global_lock_try_acquire", preflight_body)
+        cleanup = preflight_impl.split("\n.pre_return:\n", 1)[1].split("\n.pre_return_unlocked:\n", 1)[0]
         self.assertIn("cmp dword [rsp + PF_ACQUIRED], 1", cleanup)
         self.assertIn("mov [rsp + PF_TEMP], rax", cleanup)
         self.assertIn("call paging_global_lock_release", cleanup)
