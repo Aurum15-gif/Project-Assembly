@@ -40,6 +40,7 @@ GLOBAL paging_alias_scan_table
 GLOBAL paging_alias_guard_held_for_range
 GLOBAL paging_alias_manifest_ready
 GLOBAL paging_alias_manifest_count
+GLOBAL paging_alias_manifest_generation
 GLOBAL paging_alias_manifest_hash
 GLOBAL paging_alias_manifest_find
 
@@ -121,6 +122,7 @@ paging_alias_guard_callback:
     cmp dword [rsp + AG_LOCAL_MODE], 1
     jne .begin_manifest_invalidate_done
     mov dword [rel paging_alias_manifest_ready], 0
+    mov qword [rel paging_alias_manifest_generation], 0
 .begin_manifest_invalidate_done:
 
     ; Validate scalar envelope and immutable input records before taking lock.
@@ -319,6 +321,7 @@ paging_alias_guard_callback:
     jne .manifest_reset_done
     mov dword [rel paging_alias_manifest_ready], 0
     mov dword [rel paging_alias_manifest_count], 0
+    mov qword [rel paging_alias_manifest_generation], 0
     lea rdi, [rel paging_alias_manifest_hash]
     xor eax, eax
     mov ecx, PAGING_ALIAS_MANIFEST_HASH_SLOTS
@@ -633,6 +636,10 @@ paging_alias_guard_callback:
     mov rax, [rsp + AG_LOCAL_ROOTSET]
     cmp dword [rax + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAG_READY
     jne .root_set_fail
+    mov rdx, [rax + PAGING_ROOT_SET_INFO.generation]
+    test rdx, rdx
+    jz .root_set_fail
+    mov [rel paging_alias_manifest_generation], rdx
     mov dword [rel paging_alias_manifest_ready], 1
     mov dword [rax + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAGS_REQUIRED
     call paging_global_lock_release
@@ -1125,6 +1132,8 @@ paging_alias_manifest_find:
     mov r12, rdi
     cmp dword [rel paging_alias_manifest_ready], 1
     jne .manifest_find_fail
+    cmp qword [rel paging_alias_manifest_generation], 0
+    je .manifest_find_fail
     mov ebx, [rel paging_alias_manifest_count]
     cmp ebx, 1
     jb .manifest_find_fail
@@ -1183,6 +1192,9 @@ paging_alias_manifest_ready:
     resd 1
 paging_alias_manifest_count:
     resd 1
+align 8
+paging_alias_manifest_generation:
+    resq 1
 align 64
 paging_alias_manifest_hash:
     resq PAGING_ALIAS_MANIFEST_HASH_SLOTS
