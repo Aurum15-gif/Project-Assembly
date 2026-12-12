@@ -259,6 +259,14 @@ class KernelStartupContractTests(unittest.TestCase):
         )
         self.assertNotIn("replacement address space activated", SOURCE.lower())
 
+    def test_kernel_root_inventory_handoff_preflight_runs_after_readiness(self) -> None:
+        readiness = SOURCE.index("call address_space_build_prepare_activation")
+        preflight = SOURCE.index("call paging_root_set_prepare_kernel_activation")
+        self.assertGreater(preflight, readiness)
+        self.assertIn("serial_kernel_root_inventory_preflight_ready", SOURCE)
+        self.assertIn("extern paging_root_set_prepare_kernel_activation", SOURCE)
+        self.assertIn("kernel-active root inventory handoff preflight passed; firmware root remains active", SOURCE)
+
     def test_private_gdt_clears_inherited_fs_gs_selectors(self) -> None:
         init = DESCRIPTORS.split("arch_init_descriptors:", 1)[1].split(
             "arch_capture_transition_state:", 1

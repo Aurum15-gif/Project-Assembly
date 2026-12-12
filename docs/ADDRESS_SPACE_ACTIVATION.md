@@ -319,3 +319,18 @@ WB proof for every physical extent.
 This is a read-only verification of the candidate's existing page tables. It
 does not register the large direct-map leaves in the 4-KiB-only lifecycle
 ledger, issue a CR3 load, invalidate TLBs, or authorize activation.
+
+
+## M178 kernel-active root inventory preflight
+
+After the M176 readiness report has been checked, startup performs a second,
+read-only preflight through `paging_root_set_prepare_kernel_activation`. It
+verifies that the sealed inventory can identify the candidate as a kernel-owned
+root while preserving exactly one active descriptor. The validator and alias
+guard now accept a kernel-covered active descriptor at any registered slot;
+the original firmware descriptor remains in the inventory as inactive after a
+future handoff.
+
+This is only an inventory compatibility and eligibility check. The serial
+marker explicitly states that the firmware root remains active. M178 does not
+write CR3, toggle CR4.PGE, flush TLB entries, or mark the candidate active.

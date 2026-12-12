@@ -337,7 +337,10 @@ paging_alias_guard_callback:
     jmp .root_flags_ok
 .root_active:
     cmp eax, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_FIRMWARE_COVERED)
+    je .root_active_count
+    cmp eax, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_KERNEL_COVERED)
     jne .root_fail
+.root_active_count:
     inc dword [rsp + AG_LOCAL_ACTIVE]
 .root_flags_ok:
     mov rax, [rbp + PAGING_ROOT_DESCRIPTOR.paging_info]

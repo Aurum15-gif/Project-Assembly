@@ -121,6 +121,7 @@ extern paging_uefi_resolver_diag_page
 extern paging_uefi_resolver_diag_descriptor_attributes
 extern paging_uefi_resolver_diag_cover_attributes
 extern paging_root_set_init_active
+extern paging_root_set_prepare_kernel_activation
 extern paging_validate_uefi_table_owner
 extern paging_alias_guard_callback
 extern mmio_registry_init
@@ -1182,7 +1183,28 @@ kernel_entry:
 
     lea rdi, [rel serial_address_space_activation_ready]
     call arch_serial_write
+
+    ; M178: verify that the sealed candidate can become the active kernel root
+    ; in the closed-world root inventory. This is a metadata-only preflight.
+    lea rdi, [rel paging_root_set_info_record]
+    mov rsi, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
+    mov rdx, [rel paging_root_set_info_record + PAGING_ROOT_SET_INFO.generation]
+    call paging_root_set_prepare_kernel_activation
+    mov [rel kernel_root_inventory_preflight_status], eax
+    test eax, eax
+    jnz .kernel_root_inventory_preflight_failed
+    lea rdi, [rel serial_kernel_root_inventory_preflight_ready]
+    call arch_serial_write
     jmp .memory_map_done
+
+.kernel_root_inventory_preflight_failed:
+    lea rdi, [rel serial_kernel_root_inventory_preflight_failed]
+    call arch_serial_write
+    mov edi, [rel kernel_root_inventory_preflight_status]
+    call arch_serial_write_hex64
+    mov rdi, [rel paging_root_set_info_record + PAGING_ROOT_SET_INFO.generation]
+    call arch_serial_write_hex64
+    jmp kernel_halt
 
 .address_space_activation_report_invalid:
     mov dword [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.last_error], ADDRESS_SPACE_BUILD_ERROR_ACTIVATION
@@ -1902,6 +1924,10 @@ serial_address_space_build_ready:
     db 'Project Assembly: allocator-RAM direct map and boot-continuity mappings installed, ledger-registered, and sealed in private inactive root; page-access registry verified; root not activated', 13, 10, 0
 serial_address_space_activation_ready:
     db 'Project Assembly: software activation-readiness preconditions passed; paging-space metadata sealed; PCID 0 flush required; candidate root remains inactive', 13, 10, 0
+serial_kernel_root_inventory_preflight_ready:
+    db 'Project Assembly: kernel-active root inventory handoff preflight passed; firmware root remains active', 13, 10, 0
+serial_kernel_root_inventory_preflight_failed:
+    db 'Project Assembly: kernel-active root inventory handoff preflight failed; status and root-set generation (hex): ', 0
 serial_address_space_activation_failed:
     db 'Project Assembly: software activation-readiness gate failed; error, report flags, root, space generation, allocator generation, required CR3 flush, PCID, stage (hex): ', 0
 serial_address_space_build_failed:
@@ -2235,6 +2261,7 @@ alignb 16
 address_space_activation_report_record:
     resb ADDRESS_SPACE_ACTIVATION_REPORT_size
 alignb 16
+kernel_root_inventory_preflight_status: resd 1
 address_space_activation_stage_record:
     resd 1
 alignb 16
