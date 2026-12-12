@@ -19,6 +19,7 @@ DEFAULT REL
 %include "include/cpu_info.inc"
 %include "include/paging.inc"
 %include "include/paging_guard.inc"
+%include "include/paging_aperture.inc"
 %include "include/page_allocator.inc"
 %include "boot/uefi/bootinfo.inc"
 %include "include/memory_info.inc"
@@ -28,6 +29,7 @@ GLOBAL paging_capture_context
 GLOBAL paging_walk_virtual
 GLOBAL paging_resolve_uefi_identity
 EXTERN paging_guard_check_range
+EXTERN paging_aperture_check_range
 
 ; Resolve a physical page-table page through the UEFI x64 identity map.
 ;
@@ -842,6 +844,21 @@ paging_plan_map_4k:
     mov edx, PAGE_ALLOCATOR_PAGE_SIZE
 .plan_guard_check:
     call paging_guard_check_range
+    test eax, eax
+    jnz .plan_guard_error
+
+    ; Ordinary plans cannot overlap any root-scoped aperture reservation,
+    ; including the deliberately unmapped sparse hash slots.
+    mov rdi, [rsp + 80]
+    mov rsi, r12
+    cmp dword [rsp + 88], 2
+    jne .plan_aperture_4k
+    mov edx, 0x200000
+    jmp .plan_aperture_check
+.plan_aperture_4k:
+    mov edx, PAGE_ALLOCATOR_PAGE_SIZE
+.plan_aperture_check:
+    call paging_aperture_check_range
     test eax, eax
     jnz .plan_guard_error
 
