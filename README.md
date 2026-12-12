@@ -2,7 +2,24 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — scrub vacated mapping-ledger slots (Milestone 172)
+## Current milestone — runtime interior unmap split and compaction (Milestone 173)
+
+M173 expands the inactive-root runtime smoke to three contiguous allocator-owned
+4-KiB pages. It removes the middle page first, requiring the assembly backend to
+split one sorted ledger row into two one-page rows while preserving both outer
+translations and all shared page-table pages. It then removes the lower page,
+which compacts the upper row into slot zero and scrubs the vacated slot, before
+removing the final upper page and reclaiming the now-empty child-table chain.
+
+The smoke checks generation changes, exact ledger ordering and translations,
+absence of the removed middle/lower leaves, the zeroed unused ledger row,
+zero table-release leaks, LIFO journal exhaustion, retained ownership of all
+three data pages, and retention of the inactive root. The Python reference
+suite adds the same split → compact → prune sequence. The target root remains
+inactive; no CR3 switch, TLB invalidation, AP startup, or AP resource mapping
+is introduced. Native NASM/OVMF/QEMU validation is required through hosted CI.
+
+## Previous milestone — scrub vacated mapping-ledger slots (Milestone 172)
 
 M172 hardens inactive-root unmap bookkeeping after a complete mapping-row
 removal. When a row is deleted and later sorted rows are compacted, the
