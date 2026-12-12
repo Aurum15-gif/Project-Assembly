@@ -19,7 +19,12 @@ EFI_CONVENTIONAL_MEMORY = 7
 EFI_MEMORY_MAPPED_IO = 11
 EFI_MEMORY_MAPPED_IO_PORT_SPACE = 12
 EFI_MEMORY_UC = 1 << 0
+EFI_MEMORY_WC = 1 << 1
+EFI_MEMORY_WT = 1 << 2
 EFI_MEMORY_WB = 1 << 3
+EFI_MEMORY_UCE = 1 << 4
+EFI_MEMORY_WP = 1 << 8
+EFI_MEMORY_CACHEABILITY_MASK = EFI_MEMORY_UC | EFI_MEMORY_WC | EFI_MEMORY_WT | EFI_MEMORY_WB | EFI_MEMORY_UCE | EFI_MEMORY_WP
 
 MCFG_VALID = 1 << 0
 MCFG_PARTIAL = 1 << 1
@@ -190,7 +195,7 @@ def validate_resource_ownership(mcfg: Mcfg | None, memory: MemoryInventory | Non
             return False
         if region_start > aperture_start or region_end < aperture_end:
             return False
-        if not (region.attributes & EFI_MEMORY_UC) or region.attributes & EFI_MEMORY_WB:
+        if region.attributes & EFI_MEMORY_CACHEABILITY_MASK != EFI_MEMORY_UC:
             return False
         owners += 1
         if owners > 1:
@@ -304,6 +309,23 @@ class EcamResourceOwnershipReferenceTests(unittest.TestCase):
         memory = MemoryInventory(ranges=(Region(EFI_MEMORY_MAPPED_IO, 0xE0000000, 0x100000,
                                                 attributes=EFI_MEMORY_UC | EFI_MEMORY_WB),))
         self.assertFalse(validate_resource_ownership(Mcfg(), memory, 0))
+
+    def test_descriptor_must_have_exactly_uc_cacheability_attributes(self) -> None:
+        conflicting = (EFI_MEMORY_WC, EFI_MEMORY_WT, EFI_MEMORY_UCE, EFI_MEMORY_WP)
+        for attribute in conflicting:
+            with self.subTest(attribute=attribute):
+                memory = MemoryInventory(ranges=(Region(
+                    EFI_MEMORY_MAPPED_IO, 0xE0000000, 0x100000,
+                    attributes=EFI_MEMORY_UC | attribute,
+                ),))
+                self.assertFalse(validate_resource_ownership(Mcfg(), memory, 0))
+
+        # Unrelated non-cacheability attributes do not change UC classification.
+        memory = MemoryInventory(ranges=(Region(
+            EFI_MEMORY_MAPPED_IO, 0xE0000000, 0x100000,
+            attributes=EFI_MEMORY_UC | (1 << 10) | (1 << 13),
+        ),))
+        self.assertTrue(validate_resource_ownership(Mcfg(), memory, 0))
 
     def test_map_partial_or_unknown_state_is_rejected(self) -> None:
         for flags in (MAP_VALID | (1 << 1), MAP_VALID | (1 << 2), 0, 1 << 20):
@@ -445,7 +467,7 @@ class EcamResourceOwnershipAssemblyContractTests(unittest.TestCase):
     def test_validator_requires_one_uc_mmio_owner_without_alias(self) -> None:
         for token in (
             "MEMORY_RANGE_FLAG_MMIO", "MEMORY_RANGE_FLAG_CONVENTIONAL",
-            "MEMORY_RANGE_FLAG_MAP_INELIGIBLE", "EFI_MEMORY_UC", "EFI_MEMORY_WB",
+            "MEMORY_RANGE_FLAG_MAP_INELIGIBLE", "EFI_MEMORY_UC", "EFI_MEMORY_WC", "EFI_MEMORY_WT", "EFI_MEMORY_WB", "EFI_MEMORY_UCE", "EFI_MEMORY_WP",
             "owner descriptor count",
             "reservation overlaps ECAM",
         ):
