@@ -263,7 +263,7 @@ class EcamReadAssemblyContractTests(unittest.TestCase):
         ):
             with self.subTest(pattern=pattern):
                 self.assertIsNone(re.search(pattern, code))
-        self.assertIsNone(re.search(r"mov\s+\[[^]]*\],", code))
+        self.assertIsNone(re.search(r"mov\s+(?:byte\s+|dword\s+|qword\s+)?\[(?!rsp\b)[^]]*\]\s*,", code))
         self.assertNotIn("call pcie_ecam_read32", ENTRY)
         self.assertNotIn("call pcie_ecam_authorize_resource", ENTRY)
 

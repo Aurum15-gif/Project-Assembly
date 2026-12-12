@@ -1952,13 +1952,14 @@ for token in (
 if "PCIE_ECAM_READ_CONTEXT_size != 80" not in PCIE_ECAM_READ_ABI:
     raise AssertionError("ECAM read-context ABI size changed")
 READ_CODE = "\n".join(line.split(";", 1)[0] for line in PCIE_ECAM_READ.splitlines())
-for forbidden in (r"\bin\s+, r"\bout\s+, r"\bwrmsr\b",
-                  r"\bmov\s+cr[0-4]\s*,, r"\binvlpg\b",
-                  r"\bpaging_commit_map", r"\bpci_config_write"):
+for forbidden in (
+    r"\bin\s+", r"\bout\s+", r"\bwrmsr\b", r"\bmov\s+cr[0-4]\s*,",
+    r"\binvlpg\b", r"\bpaging_commit_map", r"\bpci_config_write",
+):
     if re.search(forbidden, READ_CODE, re.IGNORECASE):
         raise AssertionError(f"ECAM read backend must not configure hardware or mutate paging: {forbidden}")
-if re.search(r"mov\s+(?:dword\s+)?\[(?!rsp\b)[^]]*\],, READ_CODE, re.IGNORECASE):
-    raise AssertionError("ECAM read backend must not store through a memory-mapped address")
+if re.search(r"mov\s+(?:byte\s+|dword\s+|qword\s+)?\[(?!rsp\b)[^]]*\]\s*,", READ_CODE, re.IGNORECASE):
+    raise AssertionError("ECAM read backend must not store through a non-stack memory address")
 if "call pcie_ecam_read32" in KERNEL or "call pcie_ecam_authorize_resource" in KERNEL:
     raise AssertionError("PCIe ECAM authorization/access must remain disconnected from startup")
 if "tools/test_ecam_read.py" not in MAKEFILE:
