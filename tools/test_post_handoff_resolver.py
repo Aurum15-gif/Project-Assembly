@@ -166,6 +166,53 @@ def resolve_manifest_alias(
     return matches[0].virtual_page if len(matches) == 1 else None
 
 
+def build_aperture_alias_plan(
+    manifest: tuple[int, ...],
+    aperture_base: int,
+    virtual_bits: int = 48,
+    max_pages: int = 32768,
+    slot_count: int = 65536,
+) -> tuple[Alias, ...] | None:
+    """Mirror the kernel open-addressed hash and use each occupied slot as its VA index."""
+    if not manifest or len(manifest) > max_pages:
+        return None
+    if len(set(manifest)) != len(manifest):
+        return None
+    if slot_count <= 0 or slot_count & (slot_count - 1) or slot_count < 2 * len(manifest):
+        return None
+    if aperture_base & (PAGE - 1) or not is_canonical_high(aperture_base, virtual_bits):
+        return None
+    length = slot_count * PAGE
+    end = aperture_base + length
+    if end > U64_LIMIT or end <= aperture_base:
+        return None
+    if not is_canonical_high(end - 1, virtual_bits):
+        return None
+
+    occupied: dict[int, int] = {}
+    for pa in manifest:
+        if pa < 0 or pa & (PAGE - 1) or pa + PAGE > U64_LIMIT:
+            return None
+        slot = (((pa >> 12) * 0x7F4A7C15) & (slot_count - 1))
+        for _ in range(slot_count):
+            if slot not in occupied:
+                occupied[slot] = pa
+                break
+            if occupied[slot] == pa:
+                return None
+            slot = (slot + 1) & (slot_count - 1)
+        else:
+            return None
+
+    aliases = tuple(
+        Alias(pa, aperture_base + slot * PAGE)
+        for slot, pa in sorted(occupied.items())
+    )
+    if not validate_alias_aperture(manifest, aliases, aperture_base, length, virtual_bits):
+        return None
+    return aliases
+
+
 class FirmwareTableManifestTests(unittest.TestCase):
     def test_manifest_includes_every_level_and_root(self) -> None:
         root = minimal_root()
@@ -302,6 +349,77 @@ class FirmwareTableManifestTests(unittest.TestCase):
         self.assertIsNone(resolve_manifest_alias(manifest, aliases, 0x3000, 0xFFFF900000000000, 0x3000))
         self.assertIsNone(resolve_manifest_alias(manifest, aliases, 0x1001, 0xFFFF900000000000, 0x3000))
         self.assertIsNone(resolve_manifest_alias(manifest, aliases[:1], 0x1000, 0xFFFF900000000000, 0x3000))
+
+
+    def test_aperture_plan_uses_sparse_hash_slots_at_full_manifest_capacity(self) -> None:
+        manifest = tuple(0x100000 + i * PAGE for i in range(32768))
+        base = 0xFFFF900000000000
+        aliases = build_aperture_alias_plan(manifest, base)
+        self.assertIsNotNone(aliases)
+        assert aliases is not None
+        self.assertEqual(len(aliases), 32768)
+        self.assertEqual(len({a.virtual_page for a in aliases}), 32768)
+        self.assertTrue(all((a.virtual_page - base) % PAGE == 0 for a in aliases))
+        self.assertTrue(validate_alias_aperture(
+            manifest, aliases, base, 65536 * PAGE
+        ))
+        self.assertGreater(max(a.virtual_page for a in aliases) - base, 32767 * PAGE)
+
+    def test_aperture_plan_rejects_duplicate_unaligned_and_oversized_manifests(self) -> None:
+        base = 0xFFFF900000000000
+        self.assertIsNone(build_aperture_alias_plan((0x1000, 0x1000), base))
+        self.assertIsNone(build_aperture_alias_plan((0x1000, 0x2001), base))
+        self.assertIsNone(build_aperture_alias_plan(tuple(i * PAGE for i in range(32769)), base))
+        self.assertIsNone(build_aperture_alias_plan((0x1000,), 0x0000900000000000))
+        self.assertIsNone(build_aperture_alias_plan((0x1000, 0x2000), 0xFFFFFFFFFFFFF000))
+
+    def test_aperture_plan_mirrors_hash_collision_linear_probing(self) -> None:
+        base = 0xFFFF900000000000
+        by_hash: dict[int, int] = {}
+        collision = None
+        for page in range(1, 200000):
+            pa = page * PAGE
+            initial = ((pa >> 12) * 0x7F4A7C15) & 0xFFFF
+            if initial in by_hash:
+                collision = (by_hash[initial] * PAGE, pa, initial)
+                break
+            by_hash[initial] = page
+        self.assertIsNotNone(collision)
+        assert collision is not None
+        first_pa, second_pa, initial = collision
+        aliases = build_aperture_alias_plan((first_pa, second_pa), base)
+        self.assertIsNotNone(aliases)
+        assert aliases is not None
+        by_pa = {a.physical_page: a.virtual_page for a in aliases}
+        self.assertEqual(by_pa[first_pa], base + initial * PAGE)
+        self.assertEqual(by_pa[second_pa], base + ((initial + 1) & 0xFFFF) * PAGE)
+
+    def test_five_level_aperture_plan_checks_entire_range_canonicality(self) -> None:
+        base = 0xFF10000000000000
+        aliases = build_aperture_alias_plan((0x1000, 0x2000), base, 57)
+        self.assertEqual(
+            {a.physical_page: a.virtual_page for a in aliases},
+            {0x1000: base + 0x7C15 * PAGE, 0x2000: base + 0xF82A * PAGE},
+        )
+        self.assertIsNone(build_aperture_alias_plan((0x1000,), base, 48))
+
+    def test_existing_space_ledger_page_limit_exceeds_manifest_budget(self) -> None:
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        paging_abi = (root / "include" / "paging.inc").read_text()
+        paging_space = (root / "kernel" / "mm" / "paging_space.asm").read_text()
+        self.assertIn("%define PAGING_SPACE_MAX_PAGES_PER_MAP  65536", paging_abi)
+        register = paging_space.split("paging_space_register_verified:", 1)[1].split(
+            "paging_space_unregister_unmapped:", 1
+        )[0]
+        self.assertIn("PAGING_SPACE_MAX_PAGES_PER_MAP", register)
+        self.assertIn("call paging_walk_virtual", register)
+        self.assertIn("PAGING_RESULT.physical_address", register)
+        self.assertIn("PAGING_RESULT_NO_EXECUTE", paging_abi)
+        # This API records one contiguous PA extent, not an arbitrary PA->VA set.
+        self.assertIn("add qword [rsp + SPACE_LOCAL_PA], 4096", register)
+        self.assertIn("cmp rax, [rsp + SPACE_LOCAL_PA]", register)
 
 
 if __name__ == "__main__":
