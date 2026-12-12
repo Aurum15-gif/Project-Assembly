@@ -64,7 +64,7 @@ class PciEnumerationBoundsTests(unittest.TestCase):
     def test_named_function_record_fields_and_present_flag_are_fixed(self) -> None:
         self.assertIn("struc PCI_DEVICE_RECORD", ABI)
         for field in ("vendor_device", "class_revision", "bus", "device", "function", "header_type", "flags"):
-            self.assertIn(f". {field}", ABI.replace(". ", "."))
+            self.assertIn(f".{field}:", ABI)
         self.assertIn("PCI_DEVICE_FLAG_PRESENT", ABI)
         self.assertIn("PCI_DEVICE_RECORD.flags != 12", ABI)
         self.assertIn("mov dword [r8 + PCI_DEVICE_RECORD.flags], PCI_DEVICE_FLAG_PRESENT", SOURCE)
