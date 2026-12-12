@@ -801,7 +801,7 @@ print("Serial diagnostics: optional COM1, bounded polling.")
 print("CPU discovery: guarded CPUID leaves, read-only capability capture.")
 print("ACPI discovery: bounded RSDP/RSDT/XSDT validation, key table pointers, and SSDT inventory.")
 print("FADT discovery: checksum-validated metadata and a bounded DSDT AML byte-range descriptor; read-only.")
-print("PCI discovery: read-only mechanism #1 inventory, 128-function cap.")
+print("PCI discovery: read-only mechanism #1 inventory, 65,536-function cap.")
 print("MADT discovery: bounded CPU / I/O APIC / interrupt-override / NMI inventory.")
 
 # AML parsing is deliberately non-executing. It validates PkgLength fields,
