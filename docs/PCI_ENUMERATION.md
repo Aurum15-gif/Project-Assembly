@@ -72,6 +72,9 @@ CF8/CFC enumeration remains the only active PCI configuration scan.
 
 ## ECAM physical-address-width guard
 
+The UC aperture preflight validates the alignment and non-wrapping extents
+of its fixed CPU and cache-policy input records before reading their fields.
+
 A separate validator now checks ECAM candidate physical addresses against the
 CPU `MAXPHYADDR` recorded by the existing CPUID discovery record. It fails
 closed when the required extended CPUID leaf is absent, the reported width is

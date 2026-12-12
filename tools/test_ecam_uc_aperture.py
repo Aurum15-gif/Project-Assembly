@@ -235,6 +235,11 @@ class EcamUcApertureAssemblyContractTests(unittest.TestCase):
         self.assertIn('"$BUILD/obj/kernel-pcie-ecam-uc.o"', BUILD)
         self.assertEqual(BUILD.count('"$BUILD/obj/kernel-pcie-ecam-uc.o"'), 3)
 
+    def test_cpu_and_cache_policy_fixed_record_extents_are_checked(self) -> None:
+        self.assertIn("add rax, CPU_INFO_size", UC_SOURCE)
+        self.assertIn("add rax, CACHE_POLICY_INFO_size", UC_SOURCE)
+        self.assertIn("jc .invalid", UC_SOURCE)
+
     def test_uc_preflight_binds_mcfg_cpu_and_cache_policy(self) -> None:
         for token in (
             'GLOBAL pcie_ecam_validate_uc_aperture',

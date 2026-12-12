@@ -52,10 +52,16 @@ pcie_ecam_validate_uc_aperture:
     jz .invalid
     test r12, 7
     jnz .invalid
+    mov rax, r12
+    add rax, CPU_INFO_size         ; reject a wrapping CPU_INFO extent before dereference
+    jc .invalid
     test r13, r13
     jz .invalid
     test r13, 7
     jnz .invalid
+    mov rax, r13
+    add rax, CACHE_POLICY_INFO_size ; reject a wrapping cache-policy extent before dereference
+    jc .invalid
 
     ; Validate the bounded MCFG inventory envelope and required flags.
     mov eax, [rbx + MCFG_INFO.flags]
