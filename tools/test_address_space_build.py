@@ -37,6 +37,37 @@ assert "ADDRESS_SPACE_BUILD_FLAG_DIRECT_OK" in ABI
 assert "ADDRESS_SPACE_BUILD_FLAG_BOOT_OK" in ABI
 print("address-space build orchestration: 12 structural checks passed")
 
+# M175: owner validation is installed in the persistent ledger context and
+# both the first and last page of the first immutable boot range are probed
+# before any ledger record is published.
+owner_callback = ASM[ASM.index("address_space_build_validate_mapping_owner:"):ASM.index("address_space_build_inactive:")]
+for token in (
+    "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.flags",
+    "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.allocator_info",
+    "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.boot_map_context",
+    "BOOT_MAP_PLAN_INFO.ranges_pointer",
+    "BOOT_MAP_RANGE.owner_id",
+    "BOOT_MAP_RANGE.map_flags",
+    "and ecx, PAGING_SPACE_MAP_MASK",
+    "call boot_map_target_validate",
+    "call page_allocator_validate_mapping_owner",
+):
+    assert token in owner_callback, token
+ledger = ASM[ASM.index("address_space_build_inactive:"):ASM.index("GLOBAL address_space_build_verify_transition_state")]
+for token in (
+    "PAGING_SPACE_CONTEXT.target_validator",
+    "PAGING_SPACE_CONTEXT.target_cookie",
+    "address_space_build_validate_mapping_owner",
+    "address_space_build_owner_probe_status",
+    "sub rdi, PAGE_ALLOCATOR_PAGE_SIZE",
+    "ADDRESS_SPACE_BUILD_ERROR_MAPPING_OWNER",
+):
+    assert token in ledger, token
+assert ledger.index("call address_space_build_validate_mapping_owner") < ledger.index("call paging_space_register_verified")
+assert "mov cr3" not in owner_callback.lower() and "invlpg" not in owner_callback.lower()
+print("M175 composite ledger owner validation and probes: 18 checks passed")
+
+
 # Milestone 35 seal validates final installer accounting and never activates CR3.
 assert "GLOBAL address_space_build_seal" in ASM
 seal = ASM[ASM.index("address_space_build_seal:"): ]
