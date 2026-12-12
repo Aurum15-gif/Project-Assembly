@@ -3103,7 +3103,7 @@ page_allocator_inactive_mapping_smoke:
     cld
     rep stosq
 
-    ; Allocate one data page. No physical contents are accessed here.
+    ; Allocate one contiguous two-page data extent. No physical contents are accessed here.
     mov dword [rsp + MAP_SMOKE_STAGE], 2
     call paging_global_lock_try_acquire
     test eax, eax
@@ -3175,7 +3175,7 @@ page_allocator_inactive_mapping_smoke:
     mov dword [rsp + MAP_SMOKE_ALLOC_CTX + PAGING_TABLE_ALLOC_CONTEXT.flags], PAGING_TABLE_ALLOC_CONTEXT_VALID
     mov dword [rsp + MAP_SMOKE_ALLOC_CTX + PAGING_TABLE_ALLOC_CONTEXT.reserved], 0
 
-; Commit two adjacent 4-KiB leaves in ascending order. The first commit
+    ; Commit two adjacent 4-KiB leaves in ascending order. The first commit
     ; creates the missing intermediate tables. The second plan must therefore
     ; report no missing parent level and the second commit must allocate none.
     mov dword [rsp + MAP_SMOKE_TABLE_INDEX], 0
@@ -3274,7 +3274,7 @@ page_allocator_inactive_mapping_smoke:
     cmp dword [rdx + PAGING_SPACE_MAPPING.reserved], 0
     jne .map_fail
 
-; Independently walk both leaves and verify their exact physical translations,
+    ; Independently walk both leaves and verify their exact physical translations,
     ; 4-KiB size, supervisor RW, NX, non-global, and PAT index zero.
     mov dword [rsp + MAP_SMOKE_STAGE], 6
     mov dword [rsp + MAP_SMOKE_TABLE_INDEX], 0
