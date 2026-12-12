@@ -1,6 +1,47 @@
 # Implementation Status
 
-## Current validation snapshot — M161 bounded physical page allocation (December 11, 2026)
+## Current validation snapshot — M174 inactive allocator-RAM direct map (December 12, 2026)
+
+M174 is merged to `main` at commit
+`4354886e976cd8b840749ed6ae3f01c9ec244045`. PR workflow run
+[#48921362494](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48921362494)
+and push workflow run
+[#48921359646](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48921359646)
+passed all required gates on head
+`3da839c81ba12787bbabd64421a1c251bbe034c9`: source/ABI/build-manifest
+audits, all host regression groups, allocator/paging/address-space reference
+tests, NASM assembly/link, OVMF/QEMU boot with the inactive direct-map and
+page-access-registry marker, NMI, machine-check, double-fault/IST1, artifact
+upload, and final outcome enforcement.
+
+M174 calls `direct_map_install` during startup after the M173 inactive-root
+mapping/unmapping smoke. The installer builds the allocator-RAM direct map only
+in the private inactive root, using 2-MiB aligned interiors and 4-KiB extent
+boundaries. Every leaf is independently verified for exact translation,
+supervisor writable/NX permissions, PAT index zero, and Global=0. Preflight
+checks free pages, owner slots, the table-allocation journal, and the final
+page-access registry capacity before any leaf is committed.
+
+A dedicated allocator-ledger callback validates newly allocated table pages
+while the global paging mutation lock is held; the page-access-backed validator
+remains in use for root inventory and address-space lifecycle checks. The
+active-root writable identity alias and effective-WB policy are independently
+re-proved before each table page is touched. After every installer attempt,
+startup rebases the active-root page-access registry to the current allocator
+generation and re-registers the inactive root, the four retained M173 data
+pages, and every still-owned table page. Registry count and generation are
+checked; failed reconciliation invalidates the registry and marks the
+installer failed.
+
+The direct-map planner remains `PLAN_ONLY`, and the built target root remains
+inactive and not activation-ready: its direct-map leaves are not in the
+per-root mapping ledger or active-root page-access registry. No CR3 switch,
+TLB invalidation, AP startup, or physical-hardware execution is performed.
+Future complete kernel/boot mapping registration, alias-guard scan, build/seal,
+and activation remain separate work.
+
+
+## Previous validation snapshot — M161 bounded physical page allocation (December 11, 2026)
 
 The current validated development line is
 `work/m161-bounded-physical-page-allocation`. GitHub Actions run
