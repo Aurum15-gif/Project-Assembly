@@ -100,6 +100,7 @@ def read_preflight(
         (0x2D0000, 0x2D0098),  # CACHE_POLICY_INFO (152 bytes)
         (0x280000, 0x280028),  # MMIO_REGISTRY_INFO
         (0x290000, 0x290018),  # MMIO_REGISTRY_HANDLE
+        (0x700000, 0x7000D8),  # pcie_ecam_read32 writable stack frame
     )
     if any(registry_entries_pointer < end and start < entries_end
            for start, end in fixed_records):
@@ -201,6 +202,23 @@ class EcamReadReferenceTests(unittest.TestCase):
                 self.assertEqual(self.call(registry_entries_pointer=pointer)[0], INVALID)
         self.assertEqual(self.call(registry_entries_pointer=0x2A0050 - 8)[0], INVALID)
         self.assertEqual(self.call(registry_entries_pointer=0x2D0098)[0], OK)
+        self.assertEqual(self.call(registry_entries_pointer=0x7000D8)[0], OK)
+        self.assertEqual(self.call(registry_entries_pointer=0x7000D0)[0], INVALID)
+
+    def test_caller_records_are_separated_from_the_writable_stack_frame_before_stores(self) -> None:
+        context_guard = SOURCE.index("ECAM_READ_DISJOINT rbx, PCIE_ECAM_READ_CONTEXT_size, rsp, 216")
+        first_stack_store = SOURCE.index("mov [rsp + 196], esi")
+        self.assertLess(context_guard, first_stack_store)
+        for token in (
+            "ECAM_READ_DISJOINT r12, MCFG_INFO_size, rsp, 216",
+            "ECAM_READ_DISJOINT r13, CPU_INFO_size, rsp, 216",
+            "ECAM_READ_DISJOINT r14, CACHE_POLICY_INFO_size, rsp, 216",
+            "ECAM_READ_DISJOINT r15, MMIO_REGISTRY_INFO_size, rsp, 216",
+            "ECAM_READ_DISJOINT rbp, MMIO_REGISTRY_HANDLE_size, rsp, 216",
+            "ECAM_READ_ARRAY_DISJOINT r10, r11, rsp, 216",
+            ".resolver_cookie_stack_disjoint:",
+        ):
+            self.assertIn(token, SOURCE)
 
     def test_registry_entry_storage_is_checked_before_mapping_authorization(self) -> None:
         capacity = SOURCE.index("mov ecx, [r15 + MMIO_REGISTRY_INFO.capacity]")
