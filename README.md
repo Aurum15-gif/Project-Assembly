@@ -4,9 +4,10 @@ Project Assembly is a custom x86-64 desktop operating-system project. Its curren
 
 ## Current milestone — firmware isolation after activation (Milestone 181)
 
-Running on its own root, the kernel now proves that the retired firmware root
-page (at its old identity address) and the null page are not present in its
-address space. Firmware page tables are unreachable, and null dereferences fault.
+Running on its own root, the kernel verifies that the retired firmware root
+page's old identity address and the null page are not present in its address
+space. This checks those two aliases; it does not claim that every former
+firmware page-table page is inaccessible through all possible aliases.
 
 ## Previous milestone — post-activation kernel-root self-walk (Milestone 180)
 
