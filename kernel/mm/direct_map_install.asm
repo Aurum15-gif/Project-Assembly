@@ -29,6 +29,7 @@ DEFAULT REL
 %include "include/direct_map_install.inc"
 %include "include/paging.inc"
 %include "include/page_allocator.inc"
+%include "include/page_access.inc"
 %include "include/memory_info.inc"
 %include "include/cache_policy.inc"
 
@@ -528,6 +529,7 @@ direct_map_install_estimate:
 %define PF_INFO_SAFE       168
 %define PF_CALLER_HELD     176
 %define PF_ACQUIRED        180
+%define PF_RETURN_STATUS    184
 
 direct_map_install_preflight:
     xor esi, esi
@@ -535,7 +537,9 @@ direct_map_install_preflight:
 
 ; Internal entry used only after direct_map_install acquired install_lock.
 direct_map_install_preflight_locked:
-    mov esi, 1
+    ; install_lock serializes installer callers, but does not own the paging
+    ; mutation lock. Let preflight acquire/release the global lock itself.
+    xor esi, esi
     jmp direct_map_install_preflight_impl
 
 direct_map_install_preflight_impl:
@@ -1168,7 +1172,50 @@ direct_map_install_preflight_impl:
     mov eax, [rsp + PF_OWNER_SLOTS]
     cmp rcx, rax
     ja .pre_capacity
-    mov rax, [rdx + PAGE_ALLOCATOR_INFO.generation]
+    ; Final access-registry refresh needs one root row, four retained generic
+    ; smoke-data rows, and one row for every still-owned table page.
+    mov rax, PAGE_ACCESS_MAX_MAPPINGS - (1 + PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES)
+    cmp rcx, rax
+    ja .pre_capacity
+
+    ; The callback journal is a separate hard resource limit. Validate it
+    ; before the first leaf commit so a short journal cannot leave a partial
+    ; inactive root after allocator mutations have begun.
+    mov rdx, [rsp + PF_ALLOC]
+    cmp dword [rdx + PAGING_TABLE_ALLOC_CONTEXT.flags], PAGING_TABLE_ALLOC_CONTEXT_VALID
+    jne .pre_context
+    cmp dword [rdx + PAGING_TABLE_ALLOC_CONTEXT.reserved], 0
+    jne .pre_context
+    mov rax, [rdx + PAGING_TABLE_ALLOC_CONTEXT.allocate_cookie]
+    test rax, rax
+    jz .pre_context
+    test rax, 7
+    jnz .pre_context
+    cmp dword [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags], PAGE_ALLOCATOR_TABLE_COOKIE_VALID
+    jne .pre_context
+    cmp dword [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.reserved], 0
+    jne .pre_context
+    mov rdx, [rsp + PF_ALLOCATOR]
+    cmp [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.allocator_info], rdx
+    jne .pre_context
+    cmp dword [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], 0
+    jne .pre_context
+    mov ecx, [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity]
+    test ecx, ecx
+    jz .pre_capacity
+    cmp ecx, PAGE_ALLOCATOR_MAPPING_MAX_TABLES
+    ja .pre_context
+    mov rdx, [rsp + PF_INFO]
+    mov rdx, [rdx + DIRECT_MAP_INSTALL_INFO.estimated_table_pages]
+    cmp rdx, rcx
+    ja .pre_capacity
+    mov rdx, [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer]
+    test rdx, rdx
+    jz .pre_context
+    test rdx, 7
+    jnz .pre_context
+    mov rax, [rsp + PF_ALLOCATOR]
+    mov rax, [rax + PAGE_ALLOCATOR_INFO.generation]
     mov [rsp + PF_TEMP], rax
     mov rax, [rsp + PF_INFO]
     mov rdx, [rsp + PF_TEMP]
@@ -1214,11 +1261,15 @@ direct_map_install_preflight_impl:
     mov [rdx + DIRECT_MAP_INSTALL_INFO.last_error], eax
     mov dword [rdx + DIRECT_MAP_INSTALL_INFO.flags], (DIRECT_MAP_INSTALL_FLAG_VALID | DIRECT_MAP_INSTALL_FLAG_FAILED)
 .pre_return:
+    ; Lock release is a callback and may clobber EAX. Preserve the installer
+    ; preflight result across it so success remains exactly zero.
+    mov [rsp + PF_RETURN_STATUS], eax
     cmp dword [rsp + PF_ACQUIRED], 1
     jne .pre_return_unlocked
     mov rax, [rsp + PF_LOCK]
     call paging_global_lock_release
 .pre_return_unlocked:
+    mov eax, [rsp + PF_RETURN_STATUS]
     add rsp, 200
     pop r15
     pop r14

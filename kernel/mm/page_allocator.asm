@@ -62,7 +62,13 @@ GLOBAL page_allocator_init
 GLOBAL page_allocator_claim
 GLOBAL page_allocator_allocate
 GLOBAL page_allocator_validate_table_owner
+GLOBAL page_allocator_validate_table_owner_claim
 GLOBAL page_allocator_validate_mapping_owner
+GLOBAL page_allocator_mapping_resolve_writable_alias
+GLOBAL page_allocator_mapping_table_allocate
+GLOBAL page_allocator_mapping_table_release
+GLOBAL page_allocator_mapping_refresh_access
+GLOBAL page_allocator_inactive_mapping_data_base
 GLOBAL page_allocator_inactive_root_smoke
 
 SECTION .text
@@ -2026,6 +2032,9 @@ page_allocator_runtime_smoke:
 ; RDI=page physical base, RSI=required owner, RDX=PAGE_ALLOCATOR_INFO cookie.
 ; Returns exactly one only when the complete 4-KiB page is exclusively owned.
 page_allocator_validate_table_owner:
+    ; Existing page-access-backed callback for root inventory and address-space
+    ; lifecycle checks. Direct-map commits use the allocator-ledger callback
+    ; below because newly allocated table pages are not yet access-registered.
     push rbx
     mov rbx, rdi
     cmp esi, PAGE_OWNER_PAGE_TABLE
@@ -2046,6 +2055,116 @@ page_allocator_validate_table_owner:
     ret
 .table_owner_invalid:
     xor eax, eax
+    pop rbx
+    ret
+
+page_allocator_validate_table_owner_claim:
+    ; Newly allocated table pages are not yet in PAGE_ACCESS_INFO. Validate
+    ; their exclusive allocator owner claim directly; the commit backend
+    ; independently proves a writable WB alias before touching page contents.
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 8
+    mov rbx, rdi
+    mov ebp, esi
+    mov r12, rdx
+
+    cmp ebp, PAGE_OWNER_PAGE_TABLE
+    jne .table_owner_claim_invalid
+    test r12, r12
+    jz .table_owner_claim_invalid
+    test r12, 7
+    jnz .table_owner_claim_invalid
+    test rbx, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .table_owner_claim_invalid
+    mov rax, rbx
+    add rax, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .table_owner_claim_invalid
+
+    cmp dword [r12 + PAGE_ALLOCATOR_INFO.flags], PAGE_ALLOCATOR_FLAG_VALID
+    jne .table_owner_claim_invalid
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .table_owner_claim_invalid
+    call paging_global_lock_is_owned
+    test eax, eax
+    jz .table_owner_claim_invalid
+
+    mov ecx, [r12 + PAGE_ALLOCATOR_INFO.owner_count]
+    cmp ecx, [r12 + PAGE_ALLOCATOR_INFO.owner_capacity]
+    ja .table_owner_claim_invalid
+    cmp dword [r12 + PAGE_ALLOCATOR_INFO.owner_capacity], PAGE_ALLOCATOR_MAX_OWNERS
+    ja .table_owner_claim_invalid
+    cmp ecx, PAGE_ALLOCATOR_MAX_OWNERS
+    ja .table_owner_claim_invalid
+    test ecx, ecx
+    jz .table_owner_claim_invalid
+    mov r13, [r12 + PAGE_ALLOCATOR_INFO.owners_pointer]
+    test r13, r13
+    jz .table_owner_claim_invalid
+    test r13, 7
+    jnz .table_owner_claim_invalid
+
+    xor r14d, r14d
+    xor r15d, r15d
+.table_owner_claim_scan:
+    cmp r14d, [r12 + PAGE_ALLOCATOR_INFO.owner_count]
+    jae .table_owner_claim_scan_done
+    mov rdx, r14
+    imul rdx, PAGE_OWNER_RANGE_size
+    add rdx, r13
+    jc .table_owner_claim_invalid
+    cmp dword [rdx + PAGE_OWNER_RANGE.flags], PAGE_OWNER_FLAG_VALID
+    jne .table_owner_claim_invalid
+    cmp dword [rdx + PAGE_OWNER_RANGE.owner_id], 0
+    je .table_owner_claim_invalid
+    mov rcx, [rdx + PAGE_OWNER_RANGE.page_count]
+    test rcx, rcx
+    jz .table_owner_claim_invalid
+    mov rax, rcx
+    shr rax, (64 - PAGE_ALLOCATOR_PAGE_SHIFT)
+    test rax, rax
+    jnz .table_owner_claim_invalid
+    shl rcx, PAGE_ALLOCATOR_PAGE_SHIFT
+    mov rdi, [rdx + PAGE_OWNER_RANGE.base]
+    test rdi, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .table_owner_claim_invalid
+    mov rax, rcx
+    add rax, rdi
+    jc .table_owner_claim_invalid
+
+    cmp dword [rdx + PAGE_OWNER_RANGE.owner_id], PAGE_OWNER_PAGE_TABLE
+    jne .table_owner_claim_next
+    cmp rbx, rdi
+    jb .table_owner_claim_next
+    lea rdx, [rbx + PAGE_ALLOCATOR_PAGE_SIZE]
+    cmp rdx, rax
+    ja .table_owner_claim_next
+    inc r15d
+    cmp r15d, 1
+    ja .table_owner_claim_invalid
+.table_owner_claim_next:
+    inc r14d
+    jmp .table_owner_claim_scan
+.table_owner_claim_scan_done:
+    cmp r15d, 1
+    jne .table_owner_claim_invalid
+    mov eax, 1
+    jmp .table_owner_claim_return
+.table_owner_claim_invalid:
+    xor eax, eax
+.table_owner_claim_return:
+    add rsp, 8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
     pop rbx
     ret
 
@@ -2981,7 +3100,7 @@ page_allocator_mapping_refresh_access:
 ; root, then remove one complete range while preserving the other. Reclaim the
 ; shared child-table chain only after the final range is unmapped.
 ; RDI=PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT *, EAX=0 on success.
-%define MAP_SMOKE_PAGE_COUNT         4
+%define MAP_SMOKE_PAGE_COUNT         PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES
 %define MAP_SMOKE_TARGET_PA          0
 %define MAP_SMOKE_STAGE              8
 %define MAP_SMOKE_COMMITTED         12
@@ -3020,6 +3139,7 @@ page_allocator_inactive_mapping_smoke:
     cld
     mov r12, rdi
     mov qword [rsp + MAP_SMOKE_TARGET_PA], 0
+    mov qword [rel page_allocator_inactive_mapping_data_base], 0
     mov dword [rsp + MAP_SMOKE_STAGE], 1
     mov dword [rsp + MAP_SMOKE_COMMITTED], 0
     mov dword [rsp + MAP_SMOKE_RESULT], 1
@@ -3096,13 +3216,13 @@ page_allocator_inactive_mapping_smoke:
     mov [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.allocator_info], r15
     lea rax, [rsp + MAP_SMOKE_TABLES]
     mov [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer], rax
-    mov dword [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity], PAGE_ALLOCATOR_MAPPING_MAX_TABLES
+    mov dword [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity], PAGE_ALLOCATOR_MAPPING_SMOKE_TABLES
     mov dword [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], 0
     mov dword [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags], PAGE_ALLOCATOR_TABLE_COOKIE_VALID
     mov dword [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.reserved], 0
     lea rdi, [rsp + MAP_SMOKE_TABLES]
     xor eax, eax
-    mov ecx, PAGE_ALLOCATOR_MAPPING_MAX_TABLES
+    mov ecx, PAGE_ALLOCATOR_MAPPING_SMOKE_TABLES
     cld
     rep stosq
 
@@ -3744,7 +3864,7 @@ page_allocator_inactive_mapping_smoke:
     lea rdx, [rsp + MAP_SMOKE_TABLES]
     xor ecx, ecx
 .map_reclaimed_slots:
-    cmp ecx, PAGE_ALLOCATOR_MAPPING_MAX_TABLES
+    cmp ecx, PAGE_ALLOCATOR_MAPPING_SMOKE_TABLES
     jae .map_reclaimed_slots_done
     cmp qword [rdx + rcx * 8], 0
     jne .map_fail
@@ -3778,6 +3898,8 @@ page_allocator_inactive_mapping_smoke:
     inc dword [rsp + MAP_SMOKE_TABLE_INDEX]
     jmp .map_data_owner_loop
 .map_data_owner_done:
+    mov rax, [rsp + MAP_SMOKE_TARGET_PA]
+    mov [rel page_allocator_inactive_mapping_data_base], rax
     mov dword [rsp + MAP_SMOKE_STAGE], 16
     mov rdi, r13
     lea rsi, [rsp + MAP_SMOKE_ALIAS]
@@ -3856,3 +3978,8 @@ page_allocator_inactive_mapping_smoke:
 .map_input_nostack:
     mov eax, 1
     ret
+
+SECTION .bss nobits alloc noexec write align=16
+alignb 16
+page_allocator_inactive_mapping_data_base:
+    resq 1

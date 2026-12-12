@@ -198,6 +198,49 @@ exception-delivery gates in GitHub Actions run #719 on implementation commit
 validation passed in GitHub Actions run #737 (run ID `48914977303`) on commit
 `93621c730670e124dfbd52bc29f21f1e6ed93417`.
 
+## Allocator-RAM direct-map installation in an inactive root — Milestone 174
+
+M174 wires `direct_map_install` into startup after the M170 inactive-root
+mapping/unmapping smoke succeeds. The installer builds the planned allocator-RAM
+ranges only in the private inactive root. It uses 4-KiB leaves for physical
+boundaries and 2-MiB leaves for aligned interiors. Each leaf commit is followed
+by an independent walk of the target root that verifies the exact physical
+translation, leaf size, supervisor writable/NX permissions, and PAT index zero;
+global, PWT, and PCD attributes are rejected.
+
+The commit backend allocates intermediate tables through the allocator's
+table-page callbacks. The journal capacity is bounded by the allocator owner
+ledger's 256-record limit, and preflight checks the estimated table budget
+against free pages, available owner slots, and the final page-access registry
+capacity (root + retained data pages + table pages) before the first leaf commit.
+A dedicated ownership callback checks newly allocated table pages directly in
+the allocator owner ledger while the paging mutation lock is held. The existing
+page-access-backed validator remains in use for root-inventory and
+address-space lifecycle paths. Every table page is separately resolved through
+the active root's writable identity alias and checked for effective WB policy
+before it is touched.
+
+The installer uses a separate lock from the global paging mutation lock;
+preflight acquires the global lock independently and preserves its return status
+across lock release. A too-small journal or invalid ownership state is rejected
+before page-table publication. A failure after any leaf is published marks the
+inactive root partial and failed; that root must remain inactive and must not
+be activated or reused.
+
+On success, `DIRECT_MAP_INFO` remains `PLAN_ONLY` and
+`DIRECT_MAP_INSTALL_INFO` records `BUILT_INACTIVE`. After every installer attempt, startup rebases the active-root
+page-access registry to the current allocator generation and re-registers the
+inactive root, the four retained mapping-smoke data pages, and every still-owned
+table page from the allocation journal. Each row is published only after a
+fresh active-root writable identity alias and effective-WB proof; the final
+mapping count and allocator generation are checked independently. If this
+reconciliation fails, the registry is invalidated and the installer is marked
+failed rather than exposing a partially refreshed access ledger. The direct-map leaf extents themselves are not
+represented in the per-root `PAGING_SPACE_INFO` mapping ledger or the active-root
+page-access registry, so this is not an activation-ready address space. No CR3 switch, INVLPG, INVPCID, WRMSR, or other active CPU/TLB mutation is
+performed. OVMF/QEMU startup validation requires the explicit installer success
+marker before the kernel may report readiness.
+
 ## Two-page verified mapping in an inactive root — Milestone 170
 
 The M170 startup smoke allocates one contiguous two-page `PAGE_OWNER_GENERIC`
