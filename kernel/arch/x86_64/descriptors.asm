@@ -478,7 +478,7 @@ kernel_exception_dispatch:
     call arch_serial_write
     add rsp, 8
     mov rax, [rel kernel_boot_info_pointer]
-    mov rax, [rax + BI_KERNEL_BASE]
+    mov rax, [rax + EXCEPTION_BI_KERNEL_BASE_OFFSET]
     sub rsp, 8
     mov rdi, rax
     call arch_serial_write_hex64
@@ -488,7 +488,7 @@ kernel_exception_dispatch:
     call arch_serial_write
     add rsp, 8
     mov rax, [rel kernel_boot_info_pointer]
-    mov rax, [rax + BI_KERNEL_BASE]
+    mov rax, [rax + EXCEPTION_BI_KERNEL_BASE_OFFSET]
     mov rdi, [rel last_exception_rip]
     sub rdi, rax
     sub rsp, 8
