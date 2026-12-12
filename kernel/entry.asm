@@ -1440,9 +1440,9 @@ serial_allocator_inactive_root_failed:
 serial_allocator_inactive_mapping_ready:
     db 'Project Assembly: first allocator-owned 4-KiB mapping committed and ledger-verified in inactive root; not activation-ready', 13, 10, 0
 serial_allocator_inactive_multi_mapping_ready:
-    db 'Project Assembly: two contiguous allocator-owned 4-KiB pages committed and verified as one inactive-root ledger range; not activation-ready', 13, 10, 0
+    db 'Project Assembly: three contiguous allocator-owned 4-KiB pages committed and verified as one inactive-root ledger range; not activation-ready', 13, 10, 0
 serial_allocator_inactive_unmap_ready:
-    db 'Project Assembly: both inactive-root pages unmapped; ledger empty; empty child-table chain reclaimed; data pages and inactive root retained', 13, 10, 0
+    db 'Project Assembly: middle page split from three-page inactive-root mapping; remaining rows compacted and unmapped; ledger empty; child-table chain reclaimed; all data pages and root retained', 13, 10, 0
 serial_allocator_inactive_mapping_failed:
     db 'Project Assembly: inactive-root first mapping smoke failed; stage (hex): ', 0
 serial_paging_context_ready:
