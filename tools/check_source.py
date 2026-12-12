@@ -1546,6 +1546,7 @@ for token in (
     "lea rdx, [rel address_space_build_validate_mapping_owner]",
     "lea rdx, [rel page_allocator_validate_table_owner_claim]",
     "PAGING_SPACE_CONTEXT.table_owner_cookie",
+    "PAGING_SPACE_CONTEXT.table_owner_validator",
     "call paging_space_register_verified",
 ):
     if token not in ADDRESS_SPACE_BUILD:
