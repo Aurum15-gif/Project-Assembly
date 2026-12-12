@@ -267,6 +267,9 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
         )[0]
         self.assertIn("xor esi, esi", wrapper)
         self.assertNotIn("mov esi, 1", wrapper)
+        release = INSTALL_ASM.split(".pre_return:", 1)[1].split(".pre_input:", 1)[0]
+        self.assertIn("mov [rsp + PF_RETURN_STATUS], eax", release)
+        self.assertIn("mov eax, [rsp + PF_RETURN_STATUS]", release)
 
     def test_preflight_rejects_an_undersized_or_dirty_table_journal(self):
         preflight = INSTALL_ASM.split("direct_map_install_preflight_impl:", 1)[1]
