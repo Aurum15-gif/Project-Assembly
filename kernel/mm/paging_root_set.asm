@@ -973,10 +973,13 @@ paging_root_set_activate_kernel_root:
     mov rax, r12                    ; PCID 0, bit 63 (no-flush) clear
     mov cr3, rax
     mov rax, cr4
+    test rax, (1 << 7)
+    jz .act_pge_flush_done          ; CR3 already flushed all entries when PGE=0
     mov rcx, rax
-    xor rcx, (1 << 7)               ; toggle PGE: flush all incl. global entries
+    xor rcx, (1 << 7)               ; PGE 1->0 flushes global entries
     mov cr4, rcx
-    mov cr4, rax
+    mov cr4, rax                    ; restore the original PGE state
+.act_pge_flush_done:
 
     ; Prove the live CR3 now names the kernel root with PCID 0.
     mov rax, cr3
