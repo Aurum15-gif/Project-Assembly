@@ -52,6 +52,9 @@ extern memory_map_plan_usable
 extern direct_map_plan_build
 extern direct_map_validate_cache
 extern direct_map_install
+extern boot_map_target_validate
+extern address_space_build_inactive
+extern address_space_build_seal
 extern direct_map_install_target_validate
 extern direct_map_cache_failure_stage
 extern direct_map_cache_inner_error
@@ -1594,10 +1597,10 @@ serial_allocator_inactive_multi_mapping_ready:
     db 'Project Assembly: four allocator-owned pages mapped as two disjoint 2-page inactive-root ledger ranges with a one-page hole; not activation-ready', 13, 10, 0
 serial_allocator_inactive_unmap_ready:
     db 'Project Assembly: first disjoint mapping range fully unmapped while second survived; both ranges then removed; shared tables reclaimed; data pages and inactive root retained', 13, 10, 0
-serial_direct_map_install_ready:
-    db 'Project Assembly: allocator-RAM direct map installed; translations and active-root page-access registry verified for inactive-root tables; root not activated', 13, 10, 0
-serial_direct_map_install_failed:
-    db 'Project Assembly: inactive direct-map installation or access-registry refresh failed; status and verification error (hex): ', 0
+serial_address_space_build_ready:
+    db 'Project Assembly: allocator-RAM direct map and boot-continuity mappings installed, ledger-registered, and sealed in private inactive root; page-access registry verified; root not activated', 13, 10, 0
+serial_address_space_build_failed:
+    db 'Project Assembly: inactive address-space build, ledger, access-registry, or seal failed; status and verification error (hex): ', 0
 serial_allocator_inactive_mapping_failed:
     db 'Project Assembly: inactive-root first mapping smoke failed; stage (hex): ', 0
 serial_paging_context_ready:
@@ -1862,11 +1865,32 @@ alignb 16
 direct_map_install_lock:
     resq 1
 alignb 16
-direct_map_install_status:
+address_space_build_status:
+    resd 1
+alignb 16
+address_space_build_seal_status:
     resd 1
 alignb 16
 direct_map_access_refresh_status:
     resd 1
+alignb 16
+boot_map_edit_context:
+    resb PAGING_EDIT_CONTEXT_size
+alignb 16
+boot_map_commit_context:
+    resb PAGING_COMMIT_CONTEXT_size
+alignb 16
+address_space_build_context_record:
+    resb ADDRESS_SPACE_BUILD_CONTEXT_size
+alignb 16
+address_space_build_info_record:
+    resb ADDRESS_SPACE_BUILD_INFO_size
+alignb 16
+address_space_activation_report_record:
+    resb ADDRESS_SPACE_ACTIVATION_REPORT_size
+alignb 16
+address_space_mapping_owner_context_record:
+    resb ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size
 alignb 16
 inactive_root_smoke_target_info:
     resb PAGING_INFO_size
