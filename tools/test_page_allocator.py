@@ -404,6 +404,7 @@ def test_checked_table_walk_call_abi() -> None:
         return count
 
     assert checked_calls(PAGING_SPACE_ASM, "r13") == 6
+    assert checked_calls(PAGING_SPACE_ASM, "r12") == 2
     assert checked_calls(PAGING_UNMAP_ASM, "r14") == 2
 
 
