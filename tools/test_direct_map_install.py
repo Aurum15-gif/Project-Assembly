@@ -271,7 +271,7 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
         self.assertIn("ja .pre_capacity", preflight)
 
     def test_table_owner_callback_accepts_new_allocator_claims_without_page_access_registration(self):
-        allocator = PAGE_ALLOCATOR_ASM.split("page_allocator_validate_table_owner:", 1)[1].split(
+        allocator = PAGE_ALLOCATOR_ASM.split("page_allocator_validate_table_owner_claim:", 1)[1].split(
             "; Target-owner callback for PAGING_SPACE_CONTEXT.", 1
         )[0]
         self.assertIn("PAGE_ALLOCATOR_INFO.owners_pointer", allocator)
