@@ -812,7 +812,9 @@ paging_root_set_prepare_kernel_activation:
     test qword [r11 + PAGING_INFO.cr3_raw], 0xFFF
     jnz .prepare_space
 .prepare_pcid_ok:
-    mov rdi, r12
+    mov rdi, rbx
+    mov rsi, r12
+    xor edx, edx
     call paging_aperture_root_activation_ready
     cmp eax, 1
     jne .prepare_space
@@ -945,7 +947,9 @@ paging_root_set_activate_kernel_root:
     jne .act_space
     cmp qword [r14 + PAGING_SPACE_INFO.activation_generation], -1
     je .act_space
-    mov rdi, r12
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r14
     call paging_aperture_root_activation_ready
     cmp eax, 1
     jne .act_space
