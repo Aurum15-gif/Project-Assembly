@@ -130,3 +130,22 @@ and registers those ranges in the per-root lifecycle ledger. The direct-map
 leaves themselves remain outside that generic ledger, so this does not make the
 candidate root activation-ready. See `docs/BOOT_CONTINUITY_MAP.md` and
 `docs/PAGING_SPACE.md`.
+
+
+## Final-boundary direct-map rewalk — Milestone 177
+
+M177 adds address_space_build_verify_direct_mappings to the ordered
+address-space builder. It independently validates the direct-map plan and
+installer result, checks the target root and exact committed-byte/leaf totals,
+then walks every planned leaf again. It follows the installer's deterministic
+4-KiB prefix, 2-MiB interior, and 4-KiB suffix split, requiring exact physical
+translation and page size, supervisor writable/NX permissions, PAT index
+zero, and Global=0. Effective WB is re-proved over each complete physical
+extent using the live PAT/MTRR verifier.
+
+The verifier runs once during address_space_build_seal and again at the
+activation-readiness boundary, before the boot-continuity rewalk and aggregate
+transition audit. Installer counters therefore cannot conceal later PTE
+drift. The direct-map ranges remain intentionally outside the generic
+4-KiB-only lifecycle ledger; this milestone does not add large-page unmap or
+change that ledger's semantics. It does not activate CR3 or alter TLB state.

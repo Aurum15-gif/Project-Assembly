@@ -1107,3 +1107,41 @@ assert "mov cr3" not in activation_block.lower()
 assert "invlpg" not in activation_block.lower()
 assert "invpcid" not in activation_block.lower()
 print("M176 startup activation-readiness report and fail-closed checks passed")
+
+# M177: the installed RAM direct map is re-walked at both final boundaries.
+direct_verify = ASM[
+    ASM.index("address_space_build_verify_direct_mappings:"):
+    ASM.index("; RDI=ADDRESS_SPACE_BUILD_CONTEXT * -> EAX=ADDRESS_SPACE_BUILD_ERROR_*.\n; This final seal")
+]
+for token in ("DIRECT_MAP_INFO.range_count", "DIRECT_MAP_RANGE.physical_base",
+              "DIRECT_MAP_RANGE.virtual_base", "DIRECT_MAP_RANGE.page_count",
+              "DIRECT_MAP_INSTALL_INFO.expected_4k_leaves",
+              "DIRECT_MAP_INSTALL_INFO.committed_4k_leaves",
+              "DIRECT_MAP_INSTALL_INFO.expected_2m_leaves",
+              "DIRECT_MAP_INSTALL_INFO.committed_2m_leaves",
+              "DIRECT_MAP_INFO.total_bytes", "call cache_policy_range_is_wb",
+              "call paging_walk_virtual", "PAGING_RESULT.physical_address",
+              "PAGING_RESULT.page_size", "PAGING_RESULT_PRESENT",
+              "PAGING_RESULT_WRITABLE", "PAGING_RESULT_NO_EXECUTE",
+              "PAGING_RESULT_USER", "DIRECT_MAP_INFO.virtual_base"):
+    assert token in direct_verify, token
+assert "cmp dword [r10 + DIRECT_MAP_RANGE.reserved], 0" in direct_verify
+assert "cmp rax, [r10 + DIRECT_MAP_RANGE.virtual_base]" in direct_verify
+assert "rsp + 88 + DIRECT_MAP_RANGE" not in direct_verify
+assert direct_verify.count("call paging_walk_virtual") == 1
+assert ASM.count("call address_space_build_verify_direct_mappings") == 2
+seal_start = ASM.index("address_space_build_seal:")
+seal_end = ASM.index(".seal_verify_error:", seal_start)
+seal = ASM[seal_start:seal_end]
+assert seal.index("call address_space_build_verify_boot_mappings") < seal.index("call address_space_build_verify_direct_mappings")
+activation = ASM[ASM.index("address_space_build_prepare_activation:"):]
+assert activation.index("call address_space_build_verify_direct_mappings") < activation.index("call address_space_build_verify_boot_mappings")
+assert "mov cr3" not in direct_verify.lower() and "invlpg" not in direct_verify.lower()
+print("M177 direct-map final rewalk source contracts passed")
+
+leaf_helper = ASM[ASM.index(".dmv_check_leaf:"):ASM.index(".dmv_leaf_bad:")]
+assert "mov rsi, [rsp + 72]" in leaf_helper
+assert "cmp rax, [rsp + 56]" in leaf_helper
+assert "add [rsp + 56], rax" in leaf_helper
+assert "add [rsp + 72], rax" in leaf_helper
+

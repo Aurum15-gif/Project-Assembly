@@ -470,3 +470,19 @@ remove its descriptor from the root inventory. It then marks the info record
 DESTROYED; caller-owned metadata may be freed only after successful return.
 The finalizer does not perform the unmaps or recursively drain a populated
 root. See `docs/PAGING_ROOT_DESTROY.md` for the full contract.
+
+
+## Final allocator-RAM direct-map revalidation — Milestone 177
+
+M177 independently re-walks the entire allocator-RAM direct map at both the
+address-space build seal and the activation-readiness boundary. For every
+planned extent it checks the target root, exact virtual-to-physical mapping,
+expected 4-KiB boundary / 2-MiB interior leaf size, Present/Writable/NX,
+supervisor-only access, PAT index zero, and Global=0. The complete physical
+extent must still pass the live effective-WB PAT/MTRR verifier. Range order,
+extent totals, installer leaf counts, and committed bytes must agree.
+
+The generic lifecycle ledger remains limited to verified 4-KiB leaves and
+continues to omit the 2-MiB direct-map leaves. M177 does not claim those large
+leaves are generically unmap-able or lifecycle-registered. The candidate root
+remains inactive and no CR3/TLB operation is performed.
