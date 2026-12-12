@@ -219,10 +219,10 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
         self.assertIn("(1 << 7)", leaf)
 
     def test_installer_never_activates_root_or_invalidates_tlbs(self):
-        code = "\\n".join(line.split(";", 1)[0] for line in INSTALL_ASM.splitlines())
-        self.assertNotRegex(code, r"(?im)^\\s*mov\\s+cr3\\b")
-        self.assertNotRegex(code, r"(?im)^\\s*invlpg\\b")
-        self.assertNotRegex(code, r"(?im)^\\s*wrmsr\\b")
+        code = "\n".join(line.split(";", 1)[0] for line in INSTALL_ASM.splitlines())
+        self.assertNotRegex(code, r"(?im)^\s*mov\s+cr3\b")
+        self.assertNotRegex(code, r"(?im)^\s*invlpg\b")
+        self.assertNotRegex(code, r"(?im)^\s*wrmsr\b")
 
     def test_target_validator_restricts_owner_and_direct_map_window(self):
         validator = INSTALL_ASM.split("direct_map_install_target_validate:", 1)[1].split(
