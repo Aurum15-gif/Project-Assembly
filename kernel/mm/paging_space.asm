@@ -2736,7 +2736,6 @@ paging_aperture_check_range:
     push rbx
     push r12
     push r13
-    sub rsp, 8
     mov rbx, rdi
     mov r12, rsi
     mov r13, rax
@@ -2778,7 +2777,6 @@ paging_aperture_check_range:
 .apcheck_registry_error:
     mov eax, PAGING_APERTURE_ERROR_REGISTRY
 .apcheck_done:
-    add rsp, 8
     pop r13
     pop r12
     pop rbx
