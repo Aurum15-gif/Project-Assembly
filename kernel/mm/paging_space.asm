@@ -3278,6 +3278,8 @@ paging_aperture_registry_rows:
     resb (PAGING_APERTURE_MAX_RESERVATIONS * PAGING_APERTURE_ROW_size)
 
 
+SECTION .text
+
 ; RDI=root PA. EAX=0 if clear, 1 if reserved, 2 if registry corrupt/busy.
 ; Root-set teardown calls this while holding the shared mutation lock.
 paging_aperture_root_has_reservation:
