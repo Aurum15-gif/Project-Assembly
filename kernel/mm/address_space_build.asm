@@ -964,6 +964,7 @@ address_space_build_verify_transition_state:
 ; supervisor, WB PAT0, and satisfy the requested W^X permissions.
 GLOBAL address_space_transition_verify_range
 address_space_transition_verify_range:
+    mov dword [rel address_space_activation_stage_record], 80
     ; R10=CACHE_POLICY_INFO *; PAT/MTRR policy is revalidated before each
     ; critical range walk, then every touched 4-KiB page is checked for WB.
     ; Require IF=0 for a bounded single-CPU continuity audit (NMI/MCE remain).
@@ -1000,6 +1001,7 @@ address_space_transition_verify_range:
     push r14
     push r15
     sub rsp, 40
+    mov dword [rel address_space_activation_stage_record], 81
     mov [rsp], r10              ; validated cache-policy snapshot
     mov rbx, rdi
     mov rbp, rsi
@@ -1022,6 +1024,7 @@ address_space_transition_verify_range:
     call cache_policy_verify_live_snapshot
     test eax, eax
     jnz .transition_range_error
+    mov dword [rel address_space_activation_stage_record], 82
 .transition_range_page:
     mov rdi, rbx
     mov rsi, r13
@@ -1031,14 +1034,17 @@ address_space_transition_verify_range:
     call paging_walk_virtual
     test eax, eax
     jnz .transition_range_error
+    mov dword [rel address_space_activation_stage_record], 83
     mov eax, [rsp + 8 + PAGING_RESULT.effective_flags]
     test eax, PAGING_RESULT_PRESENT
     jz .transition_range_error
     test eax, PAGING_RESULT_USER
     jnz .transition_range_error
+    mov dword [rel address_space_activation_stage_record], 84
     mov rax, [rsp + 8 + PAGING_RESULT.physical_address]
     cmp rax, r13
     jne .transition_range_error
+    mov dword [rel address_space_activation_stage_record], 85
     mov rax, [rsp + 8 + PAGING_RESULT.page_size]
     cmp rax, 0x1000
     je .transition_range_small_leaf
@@ -1058,6 +1064,7 @@ address_space_transition_verify_range:
     test qword [rsp + 8 + PAGING_RESULT.leaf_entry], (1 << 3) | (1 << 4) | (1 << 7) | (1 << 8)
     jnz .transition_range_error
 .transition_range_permissions:
+    mov dword [rel address_space_activation_stage_record], 86
     test r15d, ADDRESS_SPACE_TRANSITION_MAP_WRITE
     jz .transition_range_readonly
     test eax, PAGING_RESULT_WRITABLE
@@ -1087,6 +1094,7 @@ address_space_transition_verify_range:
     call cache_policy_range_is_wb
     test eax, eax
     jnz .transition_range_error
+    mov dword [rel address_space_activation_stage_record], 87
     add r13, 0x1000
     jc .transition_range_error
     cmp r13, r14
