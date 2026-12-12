@@ -1228,6 +1228,13 @@ direct_map_resolve_table:
     jc .dmr_bad
     cmp rdi, rdx
     jae .dmr_next
+    ; The resolver ABI promises a complete readable 4-KiB page, not just an
+    ; in-range first byte. Reject a page that straddles the planned extent.
+    mov r11, rdi
+    add r11, 4096
+    jc .dmr_bad
+    cmp r11, rdx
+    ja .dmr_bad
     ; Found: alias = range.virtual_base + (PA - range.physical_base).
     mov rdx, rdi
     sub rdx, rax
