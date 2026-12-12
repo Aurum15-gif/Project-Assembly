@@ -20,4 +20,4 @@ Reference coverage includes aligned and unaligned extents, boundary fragments,
 missing/altered translations, permission and cache-selector drift, effective
 WB rejection, and physical holes.
 
-GitHub Actions validation is pending pull-request execution.
+GitHub Actions: both native validation runs passed, including source/reference tests, assembly/link, OVMF QEMU boot, and NMI, machine-check, and double-fault delivery checks.
