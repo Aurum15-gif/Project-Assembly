@@ -122,6 +122,7 @@ endstruc
 ; LIFO journal for the full mapping backend's intermediate-table callbacks.
 %define PAGE_ALLOCATOR_MAPPING_MAX_TABLES PAGE_ALLOCATOR_MAX_OWNERS
 %define PAGE_ALLOCATOR_MAPPING_SMOKE_TABLES 4
+%define PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES 4
 %define PAGE_ALLOCATOR_TABLE_COOKIE_VALID (1 << 0)
 struc PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE
     .allocator_info:       resq 1
