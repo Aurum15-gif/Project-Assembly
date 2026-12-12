@@ -2026,26 +2026,106 @@ page_allocator_runtime_smoke:
 ; RDI=page physical base, RSI=required owner, RDX=PAGE_ALLOCATOR_INFO cookie.
 ; Returns exactly one only when the complete 4-KiB page is exclusively owned.
 page_allocator_validate_table_owner:
+    ; Newly allocated table pages are not yet in PAGE_ACCESS_INFO. Validate
+    ; their exclusive allocator owner claim directly; the commit backend
+    ; independently proves a writable WB alias before touching page contents.
     push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 8
     mov rbx, rdi
-    cmp esi, PAGE_OWNER_PAGE_TABLE
+    mov ebp, esi
+    mov r12, rdx
+
+    cmp ebp, PAGE_OWNER_PAGE_TABLE
     jne .table_owner_invalid
-    test rdx, rdx
+    test r12, r12
     jz .table_owner_invalid
-    mov rdi, rdx
-    mov rsi, rbx
-    mov rdx, rbx
-    add rdx, PAGE_ALLOCATOR_PAGE_SIZE
+    test r12, 7
+    jnz .table_owner_invalid
+    test rbx, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .table_owner_invalid
+    mov rax, rbx
+    add rax, PAGE_ALLOCATOR_PAGE_SIZE
     jc .table_owner_invalid
-    mov ecx, PAGE_OWNER_PAGE_TABLE
-    call page_access_owner_contains
+
+    cmp dword [r12 + PAGE_ALLOCATOR_INFO.flags], PAGE_ALLOCATOR_FLAG_VALID
+    jne .table_owner_invalid
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .table_owner_invalid
+    call paging_global_lock_is_owned
     test eax, eax
-    sete al
-    movzx eax, al
-    pop rbx
-    ret
+    jz .table_owner_invalid
+
+    mov ecx, [r12 + PAGE_ALLOCATOR_INFO.owner_count]
+    cmp ecx, [r12 + PAGE_ALLOCATOR_INFO.owner_capacity]
+    ja .table_owner_invalid
+    cmp ecx, PAGE_ALLOCATOR_MAX_OWNERS
+    ja .table_owner_invalid
+    test ecx, ecx
+    jz .table_owner_invalid
+    mov r13, [r12 + PAGE_ALLOCATOR_INFO.owners_pointer]
+    test r13, r13
+    jz .table_owner_invalid
+    test r13, 7
+    jnz .table_owner_invalid
+
+    xor r14d, r14d
+    xor r15d, r15d
+.table_owner_scan:
+    cmp r14d, [r12 + PAGE_ALLOCATOR_INFO.owner_count]
+    jae .table_owner_scan_done
+    mov rdx, r14
+    imul rdx, PAGE_OWNER_RANGE_size
+    add rdx, r13
+    jc .table_owner_invalid
+    cmp dword [rdx + PAGE_OWNER_RANGE.flags], PAGE_OWNER_FLAG_VALID
+    jne .table_owner_invalid
+    cmp dword [rdx + PAGE_OWNER_RANGE.owner_id], 0
+    je .table_owner_invalid
+    mov rax, [rdx + PAGE_OWNER_RANGE.page_count]
+    test rax, rax
+    jz .table_owner_invalid
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    jc .table_owner_invalid
+    mov rcx, [rdx + PAGE_OWNER_RANGE.base]
+    test rcx, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .table_owner_invalid
+    add rax, rcx
+    jc .table_owner_invalid
+
+    cmp dword [rdx + PAGE_OWNER_RANGE.owner_id], PAGE_OWNER_PAGE_TABLE
+    jne .table_owner_next
+    cmp rbx, rcx
+    jb .table_owner_next
+    lea rdx, [rbx + PAGE_ALLOCATOR_PAGE_SIZE]
+    cmp rdx, rax
+    ja .table_owner_next
+    inc r15d
+    cmp r15d, 1
+    ja .table_owner_invalid
+.table_owner_next:
+    inc r14d
+    jmp .table_owner_scan
+.table_owner_scan_done:
+    cmp r15d, 1
+    jne .table_owner_invalid
+    mov eax, 1
+    jmp .table_owner_return
 .table_owner_invalid:
     xor eax, eax
+.table_owner_return:
+    add rsp, 8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
     pop rbx
     ret
 
