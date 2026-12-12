@@ -29,6 +29,7 @@ DEFAULT REL
 %include "include/direct_map_install.inc"
 %include "include/paging.inc"
 %include "include/page_allocator.inc"
+%include "include/page_access.inc"
 %include "include/memory_info.inc"
 %include "include/cache_policy.inc"
 
@@ -1169,6 +1170,11 @@ direct_map_install_preflight_impl:
     cmp rcx, [rdx + PAGE_ALLOCATOR_INFO.free_pages]
     ja .pre_capacity
     mov eax, [rsp + PF_OWNER_SLOTS]
+    cmp rcx, rax
+    ja .pre_capacity
+    ; Final access-registry refresh needs one root row, four retained generic
+    ; smoke-data rows, and one row for every still-owned table page.
+    mov rax, PAGE_ACCESS_MAX_MAPPINGS - (1 + PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES)
     cmp rcx, rax
     ja .pre_capacity
 
