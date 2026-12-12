@@ -211,7 +211,8 @@ global, PWT, and PCD attributes are rejected.
 The commit backend allocates intermediate tables through the allocator's
 table-page callbacks. The journal capacity is bounded by the allocator owner
 ledger's 256-record limit, and preflight checks the estimated table budget
-against both free pages and available owner slots before the first leaf commit.
+against free pages, available owner slots, and the final page-access registry
+capacity (root + retained data pages + table pages) before the first leaf commit.
 A dedicated ownership callback checks newly allocated table pages directly in
 the allocator owner ledger while the paging mutation lock is held. The existing
 page-access-backed validator remains in use for root-inventory and
