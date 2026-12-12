@@ -2977,11 +2977,11 @@ page_allocator_mapping_refresh_access:
     xor eax, eax
     ret
 
-; M172 startup smoke: build a contiguous three-page mapping in the inactive root,
-; split its ledger by unmapping the middle leaf, then remove both outer leaves and
-; reclaim the now-empty child tables. Data pages and the root remain caller-owned.
+; M173 startup smoke: build two disjoint two-page mapping ranges in the inactive
+; root, then remove one complete range while preserving the other. Reclaim the
+; shared child-table chain only after the final range is unmapped.
 ; RDI=PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT *, EAX=0 on success.
-%define MAP_SMOKE_PAGE_COUNT         3
+%define MAP_SMOKE_PAGE_COUNT         4
 %define MAP_SMOKE_TARGET_PA          0
 %define MAP_SMOKE_STAGE              8
 %define MAP_SMOKE_COMMITTED         12
@@ -3106,7 +3106,7 @@ page_allocator_inactive_mapping_smoke:
     cld
     rep stosq
 
-    ; Allocate one contiguous three-page data extent. No physical contents are accessed here.
+    ; Allocate one contiguous four-page data extent for two disjoint mappings.
     mov dword [rsp + MAP_SMOKE_STAGE], 2
     call paging_global_lock_try_acquire
     test eax, eax
@@ -3178,15 +3178,19 @@ page_allocator_inactive_mapping_smoke:
     mov dword [rsp + MAP_SMOKE_ALLOC_CTX + PAGING_TABLE_ALLOC_CONTEXT.flags], PAGING_TABLE_ALLOC_CONTEXT_VALID
     mov dword [rsp + MAP_SMOKE_ALLOC_CTX + PAGING_TABLE_ALLOC_CONTEXT.reserved], 0
 
-    ; Commit three adjacent 4-KiB leaves in ascending order. The first commit
-    ; creates the missing intermediate tables. Later plans must observe the
-    ; existing parent chain and allocate no additional intermediate tables.
+    ; Commit four physical pages into two virtual ranges: pages 0-1 at the base,
+    ; pages 2-3 at base+3 pages. The one-page virtual hole keeps the two ledger
+    ; records distinct while all leaves share the same PT and upper-level chain.
     mov dword [rsp + MAP_SMOKE_TABLE_INDEX], 0
 .map_page_commit_loop:
     mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]
     cmp eax, MAP_SMOKE_PAGE_COUNT
     jae .map_page_commits_done
     mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]
+    cmp eax, 2
+    jb .map_commit_va_offset_ready
+    inc eax
+.map_commit_va_offset_ready:
     shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
     add rax, r14
     jc .map_fail
@@ -3268,12 +3272,12 @@ page_allocator_inactive_mapping_smoke:
     cmp [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], eax
     jne .map_fail
 
-    ; Publish exactly one lifecycle ledger row for the contiguous three-page range.
+    ; Register the first two-page range at the low virtual base.
     mov dword [rsp + MAP_SMOKE_STAGE], 5
     mov [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.virtual_base], r14
     mov rax, [rsp + MAP_SMOKE_TARGET_PA]
     mov [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.physical_base], rax
-    mov qword [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.page_count], MAP_SMOKE_PAGE_COUNT
+    mov qword [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.page_count], 2
     mov dword [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.owner_id], PAGE_OWNER_GENERIC
     mov dword [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.map_flags], (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
     mov rdi, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
@@ -3283,10 +3287,28 @@ page_allocator_inactive_mapping_smoke:
     test eax, eax
     jnz .map_fail
 
+    ; Register the second range after one unmapped virtual page.
+    mov rax, r14
+    add rax, (3 * PAGE_ALLOCATOR_PAGE_SIZE)
+    jc .map_fail
+    mov [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.virtual_base], rax
+    mov rax, [rsp + MAP_SMOKE_TARGET_PA]
+    add rax, (2 * PAGE_ALLOCATOR_PAGE_SIZE)
+    jc .map_fail
+    mov [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.physical_base], rax
+    mov qword [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.page_count], 2
+    mov rdi, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
+    mov rsi, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_context]
+    lea rdx, [rsp + MAP_SMOKE_REQUEST]
+    call paging_space_register_verified
+    test eax, eax
+    jnz .map_fail
+
+    ; Both separately registered ranges must be sorted and generation-stamped.
     mov rax, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
-    cmp dword [rax + PAGING_SPACE_INFO.mapping_count], 1
+    cmp dword [rax + PAGING_SPACE_INFO.mapping_count], 2
     jne .map_fail
-    cmp qword [rax + PAGING_SPACE_INFO.generation], 2
+    cmp qword [rax + PAGING_SPACE_INFO.generation], 3
     jne .map_fail
     mov rdx, [rax + PAGING_SPACE_INFO.mappings_pointer]
     cmp [rdx + PAGING_SPACE_MAPPING.virtual_base], r14
@@ -3294,7 +3316,28 @@ page_allocator_inactive_mapping_smoke:
     mov rcx, [rsp + MAP_SMOKE_TARGET_PA]
     cmp [rdx + PAGING_SPACE_MAPPING.physical_base], rcx
     jne .map_fail
-    cmp qword [rdx + PAGING_SPACE_MAPPING.page_count], MAP_SMOKE_PAGE_COUNT
+    cmp qword [rdx + PAGING_SPACE_MAPPING.page_count], 2
+    jne .map_fail
+    cmp dword [rdx + PAGING_SPACE_MAPPING.owner_id], PAGE_OWNER_GENERIC
+    jne .map_fail
+    cmp dword [rdx + PAGING_SPACE_MAPPING.map_flags], (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+    jne .map_fail
+    cmp dword [rdx + PAGING_SPACE_MAPPING.flags], PAGING_SPACE_MAP_FLAG_VALID
+    jne .map_fail
+    cmp dword [rdx + PAGING_SPACE_MAPPING.reserved], 0
+    jne .map_fail
+    add rdx, PAGING_SPACE_MAPPING_size
+    mov rax, r14
+    add rax, (3 * PAGE_ALLOCATOR_PAGE_SIZE)
+    jc .map_fail
+    cmp [rdx + PAGING_SPACE_MAPPING.virtual_base], rax
+    jne .map_fail
+    mov rax, [rsp + MAP_SMOKE_TARGET_PA]
+    add rax, (2 * PAGE_ALLOCATOR_PAGE_SIZE)
+    jc .map_fail
+    cmp [rdx + PAGING_SPACE_MAPPING.physical_base], rax
+    jne .map_fail
+    cmp qword [rdx + PAGING_SPACE_MAPPING.page_count], 2
     jne .map_fail
     cmp dword [rdx + PAGING_SPACE_MAPPING.owner_id], PAGE_OWNER_GENERIC
     jne .map_fail
@@ -3305,8 +3348,8 @@ page_allocator_inactive_mapping_smoke:
     cmp dword [rdx + PAGING_SPACE_MAPPING.reserved], 0
     jne .map_fail
 
-    ; Independently walk all three leaves and verify exact physical translations,
-    ; 4-KiB size, supervisor RW, NX, non-global, and PAT index zero.
+    ; Walk every mapped leaf at virtual offsets 0,1,3,4 and physical offsets
+    ; 0,1,2,3. The one-page virtual hole at offset 2 remains absent.
     mov dword [rsp + MAP_SMOKE_STAGE], 6
     mov dword [rsp + MAP_SMOKE_TABLE_INDEX], 0
 .map_leaf_verify_loop:
@@ -3314,6 +3357,10 @@ page_allocator_inactive_mapping_smoke:
     cmp eax, MAP_SMOKE_PAGE_COUNT
     jae .map_leaves_verified
     mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]
+    cmp eax, 2
+    jb .map_verify_va_offset_ready
+    inc eax
+.map_verify_va_offset_ready:
     shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
     add rax, r14
     jc .map_fail
@@ -3392,8 +3439,7 @@ page_allocator_inactive_mapping_smoke:
     jmp .map_table_verify
 
 .map_access_refresh:
-    ; M172: remove the middle page first and require the single three-page
-    ; ledger row to split into two sorted one-page rows.
+    ; M173: prepare checked unmap callbacks for the two disjoint ledger ranges.
     mov rax, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_context]
     mov [rsp + MAP_SMOKE_UNMAP + PAGING_SPACE_UNMAP_CONTEXT.space_context], rax
     lea rax, [rel page_allocator_mapping_resolve_writable_alias]
@@ -3409,23 +3455,23 @@ page_allocator_inactive_mapping_smoke:
     mov dword [rsp + MAP_SMOKE_UNMAP + PAGING_SPACE_UNMAP_CONTEXT.flags], PAGING_SPACE_UNMAP_CONTEXT_VALID
     mov dword [rsp + MAP_SMOKE_UNMAP + PAGING_SPACE_UNMAP_CONTEXT.reserved], 0
 
+    ; Remove the first page of range A. It trims that row to one page while
+    ; range B and the common page-table path remain untouched.
     mov dword [rsp + MAP_SMOKE_STAGE], 8
     mov rdi, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
     lea rsi, [rsp + MAP_SMOKE_UNMAP]
     mov rdx, r14
-    add rdx, PAGE_ALLOCATOR_PAGE_SIZE
-    jc .map_fail
     mov ecx, PAGE_OWNER_GENERIC
     call paging_space_unmap_page
     test eax, eax
-    jz .map_middle_unmap_ok
+    jz .map_range_a_first_unmap_ok
     mov [rsp + MAP_SMOKE_STAGE], eax
     jmp .map_fail
-.map_middle_unmap_ok:
+.map_range_a_first_unmap_ok:
     mov rax, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
     cmp dword [rax + PAGING_SPACE_INFO.mapping_count], 2
     jne .map_fail
-    cmp qword [rax + PAGING_SPACE_INFO.generation], 3
+    cmp qword [rax + PAGING_SPACE_INFO.generation], 4
     jne .map_fail
     cmp dword [rax + PAGING_SPACE_INFO.last_error], PAGING_SPACE_ERROR_NONE
     jne .map_fail
@@ -3434,53 +3480,47 @@ page_allocator_inactive_mapping_smoke:
     cmp dword [rsp + MAP_SMOKE_UNMAP + PAGING_SPACE_UNMAP_CONTEXT.leaked_count], 0
     jne .map_fail
     mov rdx, [rax + PAGING_SPACE_INFO.mappings_pointer]
-    cmp [rdx + PAGING_SPACE_MAPPING.virtual_base], r14
+    mov rcx, r14
+    add rcx, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .map_fail
+    cmp [rdx + PAGING_SPACE_MAPPING.virtual_base], rcx
     jne .map_fail
     mov rcx, [rsp + MAP_SMOKE_TARGET_PA]
+    add rcx, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .map_fail
     cmp [rdx + PAGING_SPACE_MAPPING.physical_base], rcx
     jne .map_fail
     cmp qword [rdx + PAGING_SPACE_MAPPING.page_count], 1
     jne .map_fail
-    cmp dword [rdx + PAGING_SPACE_MAPPING.owner_id], PAGE_OWNER_GENERIC
-    jne .map_fail
-    cmp dword [rdx + PAGING_SPACE_MAPPING.flags], PAGING_SPACE_MAP_FLAG_VALID
-    jne .map_fail
     add rdx, PAGING_SPACE_MAPPING_size
-    mov rax, r14
-    add rax, (2 * PAGE_ALLOCATOR_PAGE_SIZE)
+    mov rcx, r14
+    add rcx, (3 * PAGE_ALLOCATOR_PAGE_SIZE)
     jc .map_fail
-    cmp [rdx + PAGING_SPACE_MAPPING.virtual_base], rax
+    cmp [rdx + PAGING_SPACE_MAPPING.virtual_base], rcx
     jne .map_fail
-    mov rax, [rsp + MAP_SMOKE_TARGET_PA]
-    add rax, (2 * PAGE_ALLOCATOR_PAGE_SIZE)
+    mov rcx, [rsp + MAP_SMOKE_TARGET_PA]
+    add rcx, (2 * PAGE_ALLOCATOR_PAGE_SIZE)
     jc .map_fail
-    cmp [rdx + PAGING_SPACE_MAPPING.physical_base], rax
+    cmp [rdx + PAGING_SPACE_MAPPING.physical_base], rcx
     jne .map_fail
-    cmp qword [rdx + PAGING_SPACE_MAPPING.page_count], 1
-    jne .map_fail
-    cmp dword [rdx + PAGING_SPACE_MAPPING.owner_id], PAGE_OWNER_GENERIC
-    jne .map_fail
-    cmp dword [rdx + PAGING_SPACE_MAPPING.flags], PAGING_SPACE_MAP_FLAG_VALID
-    jne .map_fail
-    mov eax, [rbp + PAGING_INFO.level_count]
-    dec eax
-    cmp [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], eax
+    cmp qword [rdx + PAGING_SPACE_MAPPING.page_count], 2
     jne .map_fail
 
-    ; The middle PTE is absent while both outer leaves retain exact translations.
+    ; Prove A0 is absent, A1 remains mapped, the virtual hole is absent, and
+    ; both translations in range B remain exact.
     mov dword [rsp + MAP_SMOKE_STAGE], 9
     mov rdi, rbp
     mov rsi, r14
-    add rsi, PAGE_ALLOCATOR_PAGE_SIZE
-    jc .map_fail
     lea rdx, [rel paging_space_checked_table_resolver]
     mov rcx, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_context]
     lea r8, [rsp + MAP_SMOKE_WALK]
     call paging_walk_virtual
     cmp eax, PAGING_ERROR_NOT_PRESENT
     jne .map_fail
-    mov rdi, rbp
     mov rsi, r14
+    add rsi, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .map_fail
+    mov rdi, rbp
     lea rdx, [rel paging_space_checked_table_resolver]
     mov rcx, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_context]
     lea r8, [rsp + MAP_SMOKE_WALK]
@@ -3488,9 +3528,9 @@ page_allocator_inactive_mapping_smoke:
     test eax, eax
     jnz .map_fail
     mov rax, [rsp + MAP_SMOKE_TARGET_PA]
+    add rax, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .map_fail
     cmp [rsp + MAP_SMOKE_WALK + PAGING_RESULT.physical_address], rax
-    jne .map_fail
-    cmp qword [rsp + MAP_SMOKE_WALK + PAGING_RESULT.page_size], PAGE_ALLOCATOR_PAGE_SIZE
     jne .map_fail
     mov rsi, r14
     add rsi, (2 * PAGE_ALLOCATOR_PAGE_SIZE)
@@ -3500,6 +3540,16 @@ page_allocator_inactive_mapping_smoke:
     mov rcx, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_context]
     lea r8, [rsp + MAP_SMOKE_WALK]
     call paging_walk_virtual
+    cmp eax, PAGING_ERROR_NOT_PRESENT
+    jne .map_fail
+    mov rsi, r14
+    add rsi, (3 * PAGE_ALLOCATOR_PAGE_SIZE)
+    jc .map_fail
+    mov rdi, rbp
+    lea rdx, [rel paging_space_checked_table_resolver]
+    mov rcx, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_context]
+    lea r8, [rsp + MAP_SMOKE_WALK]
+    call paging_walk_virtual
     test eax, eax
     jnz .map_fail
     mov rax, [rsp + MAP_SMOKE_TARGET_PA]
@@ -3507,49 +3557,49 @@ page_allocator_inactive_mapping_smoke:
     jc .map_fail
     cmp [rsp + MAP_SMOKE_WALK + PAGING_RESULT.physical_address], rax
     jne .map_fail
-    cmp qword [rsp + MAP_SMOKE_WALK + PAGING_RESULT.page_size], PAGE_ALLOCATOR_PAGE_SIZE
-    jne .map_fail
 
-    ; Remove the left edge. The right page must remain and shared tables survive.
+    ; Remove A's final page. Exactly one ledger record (B) must remain.
     mov dword [rsp + MAP_SMOKE_STAGE], 10
     mov rdi, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
     lea rsi, [rsp + MAP_SMOKE_UNMAP]
     mov rdx, r14
+    add rdx, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .map_fail
     mov ecx, PAGE_OWNER_GENERIC
     call paging_space_unmap_page
     test eax, eax
-    jz .map_left_unmap_ok
+    jz .map_range_a_final_unmap_ok
     mov [rsp + MAP_SMOKE_STAGE], eax
     jmp .map_fail
-.map_left_unmap_ok:
+.map_range_a_final_unmap_ok:
     mov rax, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
     cmp dword [rax + PAGING_SPACE_INFO.mapping_count], 1
     jne .map_fail
-    cmp qword [rax + PAGING_SPACE_INFO.generation], 4
+    cmp qword [rax + PAGING_SPACE_INFO.generation], 5
     jne .map_fail
     cmp dword [rsp + MAP_SMOKE_UNMAP + PAGING_SPACE_UNMAP_CONTEXT.reclaimed_count], 0
     jne .map_fail
     cmp dword [rsp + MAP_SMOKE_UNMAP + PAGING_SPACE_UNMAP_CONTEXT.leaked_count], 0
     jne .map_fail
     mov rdx, [rax + PAGING_SPACE_INFO.mappings_pointer]
-    mov rax, r14
-    add rax, (2 * PAGE_ALLOCATOR_PAGE_SIZE)
+    mov rcx, r14
+    add rcx, (3 * PAGE_ALLOCATOR_PAGE_SIZE)
     jc .map_fail
-    cmp [rdx + PAGING_SPACE_MAPPING.virtual_base], rax
+    cmp [rdx + PAGING_SPACE_MAPPING.virtual_base], rcx
     jne .map_fail
-    mov rax, [rsp + MAP_SMOKE_TARGET_PA]
-    add rax, (2 * PAGE_ALLOCATOR_PAGE_SIZE)
+    mov rcx, [rsp + MAP_SMOKE_TARGET_PA]
+    add rcx, (2 * PAGE_ALLOCATOR_PAGE_SIZE)
     jc .map_fail
-    cmp [rdx + PAGING_SPACE_MAPPING.physical_base], rax
+    cmp [rdx + PAGING_SPACE_MAPPING.physical_base], rcx
     jne .map_fail
-    cmp qword [rdx + PAGING_SPACE_MAPPING.page_count], 1
+    cmp qword [rdx + PAGING_SPACE_MAPPING.page_count], 2
     jne .map_fail
     mov eax, [rbp + PAGING_INFO.level_count]
     dec eax
     cmp [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], eax
     jne .map_fail
 
-    ; The left and middle PTEs are absent; the right PTE remains exact.
+    ; A is fully absent. Both leaves in B remain independently translatable.
     mov dword [rsp + MAP_SMOKE_STAGE], 11
     mov rdi, rbp
     mov rsi, r14
@@ -3559,10 +3609,10 @@ page_allocator_inactive_mapping_smoke:
     call paging_walk_virtual
     cmp eax, PAGING_ERROR_NOT_PRESENT
     jne .map_fail
-    mov rdi, rbp
     mov rsi, r14
-    add rsi, (2 * PAGE_ALLOCATOR_PAGE_SIZE)
+    add rsi, (3 * PAGE_ALLOCATOR_PAGE_SIZE)
     jc .map_fail
+    mov rdi, rbp
     lea rdx, [rel paging_space_checked_table_resolver]
     mov rcx, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_context]
     lea r8, [rsp + MAP_SMOKE_WALK]
@@ -3574,15 +3624,97 @@ page_allocator_inactive_mapping_smoke:
     jc .map_fail
     cmp [rsp + MAP_SMOKE_WALK + PAGING_RESULT.physical_address], rax
     jne .map_fail
-    cmp qword [rsp + MAP_SMOKE_WALK + PAGING_RESULT.page_size], PAGE_ALLOCATOR_PAGE_SIZE
+    mov rsi, r14
+    add rsi, (4 * PAGE_ALLOCATOR_PAGE_SIZE)
+    jc .map_fail
+    mov rdi, rbp
+    lea rdx, [rel paging_space_checked_table_resolver]
+    mov rcx, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_context]
+    lea r8, [rsp + MAP_SMOKE_WALK]
+    call paging_walk_virtual
+    test eax, eax
+    jnz .map_fail
+    mov rax, [rsp + MAP_SMOKE_TARGET_PA]
+    add rax, (3 * PAGE_ALLOCATOR_PAGE_SIZE)
+    jc .map_fail
+    cmp [rsp + MAP_SMOKE_WALK + PAGING_RESULT.physical_address], rax
     jne .map_fail
 
-    ; Remove the final right leaf. The complete intermediate chain is now empty.
+    ; Remove the first page of B. Its row trims to the final page.
     mov dword [rsp + MAP_SMOKE_STAGE], 12
     mov rdi, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
     lea rsi, [rsp + MAP_SMOKE_UNMAP]
     mov rdx, r14
-    add rdx, (2 * PAGE_ALLOCATOR_PAGE_SIZE)
+    add rdx, (3 * PAGE_ALLOCATOR_PAGE_SIZE)
+    jc .map_fail
+    mov ecx, PAGE_OWNER_GENERIC
+    call paging_space_unmap_page
+    test eax, eax
+    jz .map_range_b_first_unmap_ok
+    mov [rsp + MAP_SMOKE_STAGE], eax
+    jmp .map_fail
+.map_range_b_first_unmap_ok:
+    mov rax, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
+    cmp dword [rax + PAGING_SPACE_INFO.mapping_count], 1
+    jne .map_fail
+    cmp qword [rax + PAGING_SPACE_INFO.generation], 6
+    jne .map_fail
+    cmp dword [rsp + MAP_SMOKE_UNMAP + PAGING_SPACE_UNMAP_CONTEXT.reclaimed_count], 0
+    jne .map_fail
+    cmp dword [rsp + MAP_SMOKE_UNMAP + PAGING_SPACE_UNMAP_CONTEXT.leaked_count], 0
+    jne .map_fail
+    mov rdx, [rax + PAGING_SPACE_INFO.mappings_pointer]
+    mov rcx, r14
+    add rcx, (4 * PAGE_ALLOCATOR_PAGE_SIZE)
+    jc .map_fail
+    cmp [rdx + PAGING_SPACE_MAPPING.virtual_base], rcx
+    jne .map_fail
+    mov rcx, [rsp + MAP_SMOKE_TARGET_PA]
+    add rcx, (3 * PAGE_ALLOCATOR_PAGE_SIZE)
+    jc .map_fail
+    cmp [rdx + PAGING_SPACE_MAPPING.physical_base], rcx
+    jne .map_fail
+    cmp qword [rdx + PAGING_SPACE_MAPPING.page_count], 1
+    jne .map_fail
+    mov eax, [rbp + PAGING_INFO.level_count]
+    dec eax
+    cmp [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], eax
+    jne .map_fail
+
+    ; Only B1 remains mapped.
+    mov dword [rsp + MAP_SMOKE_STAGE], 13
+    mov rdi, rbp
+    mov rsi, r14
+    add rsi, (3 * PAGE_ALLOCATOR_PAGE_SIZE)
+    jc .map_fail
+    lea rdx, [rel paging_space_checked_table_resolver]
+    mov rcx, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_context]
+    lea r8, [rsp + MAP_SMOKE_WALK]
+    call paging_walk_virtual
+    cmp eax, PAGING_ERROR_NOT_PRESENT
+    jne .map_fail
+    mov rsi, r14
+    add rsi, (4 * PAGE_ALLOCATOR_PAGE_SIZE)
+    jc .map_fail
+    mov rdi, rbp
+    lea rdx, [rel paging_space_checked_table_resolver]
+    mov rcx, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_context]
+    lea r8, [rsp + MAP_SMOKE_WALK]
+    call paging_walk_virtual
+    test eax, eax
+    jnz .map_fail
+    mov rax, [rsp + MAP_SMOKE_TARGET_PA]
+    add rax, (3 * PAGE_ALLOCATOR_PAGE_SIZE)
+    jc .map_fail
+    cmp [rsp + MAP_SMOKE_WALK + PAGING_RESULT.physical_address], rax
+    jne .map_fail
+
+    ; Remove B1, empty the ledger, and reclaim the shared child-table chain.
+    mov dword [rsp + MAP_SMOKE_STAGE], 14
+    mov rdi, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
+    lea rsi, [rsp + MAP_SMOKE_UNMAP]
+    mov rdx, r14
+    add rdx, (4 * PAGE_ALLOCATOR_PAGE_SIZE)
     jc .map_fail
     mov ecx, PAGE_OWNER_GENERIC
     call paging_space_unmap_page
@@ -3594,7 +3726,7 @@ page_allocator_inactive_mapping_smoke:
     mov rax, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
     cmp dword [rax + PAGING_SPACE_INFO.mapping_count], 0
     jne .map_fail
-    cmp qword [rax + PAGING_SPACE_INFO.generation], 5
+    cmp qword [rax + PAGING_SPACE_INFO.generation], 7
     jne .map_fail
     cmp dword [rax + PAGING_SPACE_INFO.last_error], PAGING_SPACE_ERROR_NONE
     jne .map_fail
@@ -3626,8 +3758,8 @@ page_allocator_inactive_mapping_smoke:
     cmp dword [rax + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
     jne .map_fail
 
-    ; Unmapping retains ownership of all three data pages.
-    mov dword [rsp + MAP_SMOKE_STAGE], 13
+    ; Unmapping never releases caller data. Revalidate all four owner claims.
+    mov dword [rsp + MAP_SMOKE_STAGE], 15
     mov dword [rsp + MAP_SMOKE_TABLE_INDEX], 0
 .map_data_owner_loop:
     mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]
@@ -3646,7 +3778,7 @@ page_allocator_inactive_mapping_smoke:
     inc dword [rsp + MAP_SMOKE_TABLE_INDEX]
     jmp .map_data_owner_loop
 .map_data_owner_done:
-    mov dword [rsp + MAP_SMOKE_STAGE], 14
+    mov dword [rsp + MAP_SMOKE_STAGE], 16
     mov rdi, r13
     lea rsi, [rsp + MAP_SMOKE_ALIAS]
     mov rdx, [rsp + MAP_SMOKE_TARGET_PA]
@@ -3656,7 +3788,7 @@ page_allocator_inactive_mapping_smoke:
     cmp eax, 1
     jne .map_fail
     mov rax, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.page_access_info]
-    cmp dword [rax + PAGE_ACCESS_INFO.mapping_count], 4
+    cmp dword [rax + PAGE_ACCESS_INFO.mapping_count], 5
     jne .map_fail
     mov rcx, [r15 + PAGE_ALLOCATOR_INFO.generation]
     cmp [rax + PAGE_ACCESS_INFO.allocator_generation], rcx

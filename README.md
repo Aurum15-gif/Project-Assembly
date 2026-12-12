@@ -2,25 +2,37 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — three-page ledger split and table reclamation (Milestone 172)
+## Current milestone — disjoint inactive mapping ranges (Milestone 173)
 
-M172 extends the inactive-root map/unmap smoke to three contiguous
-4-KiB pages. Removing the middle page must split the one mapping-ledger row
-into two ordered one-page rows while preserving both outer PTEs and all shared
-page tables. Removing the left page then trims the first row away without
-reclaiming shared tables. Removing the final right page empties the ledger and
-reclaims exactly the child-table chain through the allocator-backed LIFO
-journal.
+M173 maps four allocator-owned data pages into two separate two-page virtual
+ranges with a one-page unmapped hole between them. The ranges are registered
+independently, producing two sorted ledger records. Independent walks verify
+each physical translation and that the hole remains absent.
 
-The root and all three caller-owned data pages remain allocated. The
-page-access registry is refreshed to the allocator's final generation. The
-inactive root remains unsealed and inactive: no CR3 switch, TLB invalidation,
-data-page release, or AP startup occurs. This tests the checked ledger
-split/trim/reclaim lifecycle, not activation readiness.
-
+The first range is unmapped page-by-page. Its ledger row is removed while the
+second range remains fully mapped and verifiable. The second range is then
+unmapped page-by-page; its row trims before its final removal empties the
+ledger and reclaims the shared child-table chain. All four caller-owned data
+pages and the inactive root remain owned, and page-access metadata is refreshed
+to the allocator's final generation. No CR3 switch, TLB invalidation, data-page
+release, root activation, or AP startup occurs.
 
 
-The M172 implementation passed GitHub Actions run #773 (run ID `48917302435`) on commit `e88e3d9b9f59cd3d24f38d52cc9773f1a433630d`. The run passed source/ABI audits, host reference tests, native NASM assembly/link, OVMF/QEMU startup with the required three-page marker, NMI and machine-check delivery, double-fault/IST1 delivery, and final validation-outcome enforcement.
+
+The M173 implementation passed GitHub Actions run #789 (run ID `48918647297`) on commit `1279d88b2c473d99d8e306f0cf5466ea5615f583`. The run passed source/ABI/build-manifest audits, boot and artifact regressions, transactional build tests, ACPI/PCIe/AML/UEFI inventory tests, allocator/paging/address-space reference tests, native NASM assembly/link, OVMF/QEMU startup with the disjoint-range markers, NMI vector 2, machine-check vector 18, double-fault vector 8 via IST1, and final validation-outcome enforcement.
+## Previous milestone — three-page ledger split and table reclamation (Milestone 172)
+
+M172 mapped three contiguous 4-KiB pages into one inactive-root ledger row.
+Removing the middle page split that row into two one-page rows. Removing the
+left page trimmed the ledger again; removing the final right page emptied the
+ledger and reclaimed exactly the child-table chain. The root and all three
+caller-owned data pages remained owned. The page-access registry was refreshed
+to the allocator's final generation. No CR3 switch, TLB invalidation, or AP
+startup occurred.
+
+The M172 implementation passed GitHub Actions run #773 on its implementation
+commit and run #776 on its documentation-inclusive final head.
+
 ## Previous milestone — two-page unmap and table reclamation (Milestone 171)
 
 M171 extended the M170 two-page inactive-root mapping smoke through two

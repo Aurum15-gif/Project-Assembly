@@ -104,6 +104,34 @@ not create or edit page-table entries. All page-table writers for the same
 address space must use the same serialization contract or provide stronger
 external exclusion.
 
+## Two disjoint inactive mapping ranges and independent unmap — Milestone 173
+
+M173 extends the inactive-root startup smoke with four allocator-owned physical
+pages mapped into two non-overlapping two-page virtual ranges. The ranges are
+separated by one unmapped 4-KiB page but share the same PT and upper-level table
+chain. `paging_space_register_verified` is called once per range; the ledger
+must contain two sorted rows with exact virtual/physical bases and page counts.
+Page walks independently verify all four translations and require the virtual
+hole to remain absent.
+
+The smoke removes the first page of range A, requiring only that row to trim
+while range B remains unchanged. Removing A's final page deletes its ledger row
+entirely, while both pages in B remain present and the shared page-table chain
+remains allocated. The two pages in B are then removed in sequence: its row
+trims to one page, and its final removal empties the ledger and reclaims exactly
+`level_count - 1` child tables through the allocator-backed LIFO release journal.
+The address-space generation advances to 3 after the two registrations and
+then to 4, 5, 6, and 7 after the four unmaps.
+
+All four `PAGE_OWNER_GENERIC` data pages and the inactive root remain owned.
+The page-access registry is refreshed to the final allocator generation. The
+root is not sealed or activated; no CR3 switch, TLB invalidation, data-page
+release, or AP startup occurs. This is a lifecycle test, not activation proof.
+
+
+
+The M173 implementation passed GitHub Actions run #789 (run ID `48918647297`) on commit `1279d88b2c473d99d8e306f0cf5466ea5615f583`. The run passed source/ABI/build-manifest audits, boot and artifact regressions, transactional build tests, ACPI/PCIe/AML/UEFI inventory tests, allocator/paging/address-space reference tests, native NASM assembly/link, OVMF/QEMU startup with the disjoint-range markers, NMI vector 2, machine-check vector 18, double-fault vector 8 via IST1, and final validation-outcome enforcement.
+
 ## Three-page interior unmap, ledger split, and reclamation — Milestone 172
 
 M172 extends the inactive-root startup smoke to a three-page contiguous 4-KiB
