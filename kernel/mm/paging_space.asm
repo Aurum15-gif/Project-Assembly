@@ -2054,6 +2054,14 @@ paging_guard_reserve:
     call paging_guard_registry_validate_internal
     test eax, eax
     jz .reserve_registry_error
+    ; Recheck under the shared lock to close the read-side reservation race.
+    mov rdi, [r15 + PAGING_INFO.root_physical]
+    mov rsi, rbx
+    mov rdx, [rsp + 24]
+    sub rdx, rbx
+    call paging_aperture_check_range
+    test eax, eax
+    jnz .reserve_conflict
 
 .reserve_scan:
     mov rax, [rsp + 16]
@@ -2825,6 +2833,9 @@ paging_aperture_reserve:
     mov rsi, r12
     call paging_space_validate_pair
     test eax, eax
+    jnz .apreserve_context
+    mov eax, [rbp + PAGING_SPACE_INFO.flags]
+    test eax, (PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_RETIRING | PAGING_SPACE_FLAG_DESTROYED)
     jnz .apreserve_context
     mov rdi, rbp
     mov rsi, r12
