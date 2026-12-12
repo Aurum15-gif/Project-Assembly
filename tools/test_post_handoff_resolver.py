@@ -163,7 +163,7 @@ class FirmwareTableManifestTests(unittest.TestCase):
 
     def test_manifest_rejects_cycle_missing_page_and_budget_exhaustion(self) -> None:
         root = minimal_root()
-        root.tables[0x4000][0] = 0x1000 | 1
+        root.tables[0x1000][1] = 0x1000 | 1
         with self.assertRaises(ScanError):
             enumerate_table_pages(root, 16)
         root = minimal_root()
@@ -187,6 +187,10 @@ class FirmwareTableManifestTests(unittest.TestCase):
         ))
         self.assertFalse(validate_firmware_table_ownership(
             manifest, (FirmwareDescriptor(0x1000, 0x1000 + 0x800, EFI_LOADER_DATA),)
+        ))
+        self.assertFalse(validate_firmware_table_ownership(
+            manifest, (FirmwareDescriptor(0x1000, 0x2000, EFI_LOADER_DATA),
+                       FirmwareDescriptor(0x1000, 0x2000, EFI_BOOT_SERVICES_DATA))
         ))
         self.assertFalse(validate_firmware_table_ownership(
             manifest, (FirmwareDescriptor(0x1000, 0x2000, EFI_LOADER_DATA, wb=False),)
