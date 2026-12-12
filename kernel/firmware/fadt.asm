@@ -153,8 +153,30 @@ fadt_parse:
     mov rax, [r12 + 212]            ; 64-bit register address
     mov [r13 + FADT_INFO.pm_timer_gas_address], rax
     test rax, rax
-    jz .mark_valid
+    jz .mark_valid                    ; zero address means the optional GAS is absent
+
+    ; PM_TMR is a 32-bit register in System I/O or System Memory space.
+    ; GAS access size 0 is unspecified; 3 explicitly requests a DWORD access.
+    mov al, [r13 + FADT_INFO.pm_timer_gas_space_id]
+    cmp al, 0
+    je .gas_space_valid
+    cmp al, 1
+    jne .gas_invalid
+.gas_space_valid:
+    cmp byte [r13 + FADT_INFO.pm_timer_gas_bit_width], 32
+    jne .gas_invalid
+    cmp byte [r13 + FADT_INFO.pm_timer_gas_bit_offset], 0
+    jne .gas_invalid
+    mov al, [r13 + FADT_INFO.pm_timer_gas_access_size]
+    test al, al
+    jz .gas_valid
+    cmp al, 3
+    jne .gas_invalid
+.gas_valid:
     bts dword [r13 + FADT_INFO.flags], FADT_FLAG_PM_TIMER_GAS
+    jmp .mark_valid
+.gas_invalid:
+    bts dword [r13 + FADT_INFO.flags], FADT_FLAG_PM_TIMER_GAS_INVALID
 
 .mark_valid:
     bts dword [r13 + FADT_INFO.flags], FADT_FLAG_VALID
