@@ -236,23 +236,42 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertNotIn("call paging_smp_install_ipi_sender", code)
         self.assertNotIn("call apic_prepare_startup_sequence", code)
 
-    def test_replacement_address_space_readiness_is_not_yet_in_boot_call_graph(self) -> None:
+    def test_replacement_address_space_readiness_gate_runs_without_root_switch(self) -> None:
         code = "\\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
-        forbidden_calls = (
-            "call address_space_build_prepare_activation",
+        self.assertEqual(code.lower().count("call address_space_build_prepare_activation"), 1)
+        for instruction in (
             "call paging_space_seal_for_activation",
             "call paging_space_activate",
-        )
-        for instruction in forbidden_calls:
+        ):
             with self.subTest(instruction=instruction):
                 self.assertNotIn(instruction, code.lower())
+        self.assertLess(
+            code.lower().index("call address_space_build_seal"),
+            code.lower().index("call address_space_build_prepare_activation"),
+        )
         self.assertIsNone(re.search(r"(?im)^\\s*mov\\s+cr3\\s*,", code))
         self.assertIsNone(re.search(r"(?i)\\binvlpg\\b|\\binvpcid\\b", code))
+        self.assertIn("serial_address_space_activation_ready", SOURCE)
+        self.assertIn("ADDRESS_SPACE_ACTIVATION_REPORT_READY", SOURCE)
         self.assertIn(
             "kernel/boot/ACPI/framebuffer identity-map plan complete; not installed",
             SOURCE,
         )
         self.assertNotIn("replacement address space activated", SOURCE.lower())
+
+    def test_private_gdt_clears_inherited_fs_gs_selectors(self) -> None:
+        init = DESCRIPTORS.split("arch_init_descriptors:", 1)[1].split(
+            "arch_capture_transition_state:", 1
+        )[0].lower()
+        reload = init.split(".reload_cs:", 1)[1]
+        self.assertIn("mov ss, ax", reload)
+        self.assertIn("xor eax, eax", reload)
+        self.assertIn("mov fs, ax", reload)
+        self.assertIn("mov gs, ax", reload)
+        self.assertLess(reload.index("mov ss, ax"), reload.index("mov fs, ax"))
+        self.assertLess(reload.index("mov fs, ax"), reload.index("mov gs, ax"))
+        self.assertLess(reload.index("mov gs, ax"), reload.index("ltr ax"))
+        self.assertNotIn("wrmsr", reload)
 
     def test_transition_state_capture_is_read_only_and_records_the_call_boundary(self) -> None:
         capture = DESCRIPTORS.split("arch_capture_transition_state:", 1)[1].split(

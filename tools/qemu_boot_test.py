@@ -20,8 +20,8 @@ from ovmf_firmware import are_distinct_files, resolve_ovmf_pair
 ROOT = Path(__file__).resolve().parents[1]
 READY_MARKER = "Project Assembly: kernel reached idle loop"
 # These ordered milestones define the startup work that must complete before
-# the kernel may claim READY. M175 builds and seals direct-map plus boot-continuity
-# mappings in a private inactive root; the active root remains unchanged.
+# the kernel may claim READY. M176 also runs the metadata-only software
+# activation-readiness gate; no CR3 transition is performed.
 BOOT_PROGRESS_MARKERS = (
     "Project Assembly: CPU capability discovery complete",
     "Project Assembly: physical memory inventory complete",
@@ -42,6 +42,7 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: four allocator-owned pages mapped as two disjoint 2-page inactive-root ledger ranges with a one-page hole; not activation-ready",
     "Project Assembly: first disjoint mapping range fully unmapped while second survived; both ranges then removed; shared tables reclaimed; data pages and inactive root retained",
     "Project Assembly: allocator-RAM direct map and boot-continuity mappings installed, ledger-registered, and sealed in private inactive root; page-access registry verified; root not activated",
+    "Project Assembly: software activation-readiness preconditions passed; paging-space metadata sealed; PCID 0 flush required; candidate root remains inactive",
     "Project Assembly: PCIe ECAM allocation inventory complete; windows not mapped",
     "Project Assembly: PCI configuration scan complete",
 )

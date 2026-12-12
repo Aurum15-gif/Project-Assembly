@@ -33,6 +33,7 @@ default rel
 %include "include/ap_trampoline.inc"
 
 global kernel_entry
+global address_space_activation_stage_record
 global paging_root_set_info_record
 global address_space_build_stage
 global address_space_build_ledger_range
@@ -73,6 +74,7 @@ extern boot_map_target_validate
 extern boot_map_plan_paging_detail
 extern address_space_build_inactive
 extern address_space_build_seal
+extern address_space_build_prepare_activation
 extern direct_map_install_target_validate
 extern direct_map_cache_failure_stage
 extern direct_map_cache_inner_error
@@ -1143,7 +1145,70 @@ kernel_entry:
     jz .address_space_seal_failed
     lea rdi, [rel serial_address_space_build_ready]
     call arch_serial_write
+
+    ; M176: prove software activation readiness and seal the lifecycle ledger.
+    ; This publishes metadata only; the inherited UEFI root remains active.
+    lea rdi, [rel address_space_build_context_record]
+    call address_space_build_prepare_activation
+    test eax, eax
+    jnz .address_space_activation_failed
+
+    ; Independently validate every activation-report field before declaring
+    ; readiness. The candidate must remain inactive and require a PCID-0 flush.
+    cmp dword [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.flags], (ADDRESS_SPACE_ACTIVATION_REPORT_VALID | ADDRESS_SPACE_ACTIVATION_REPORT_READY | ADDRESS_SPACE_ACTIVATION_REPORT_LEDGER_SEALED | ADDRESS_SPACE_ACTIVATION_REPORT_ALLOCATOR_STABLE | ADDRESS_SPACE_ACTIVATION_REPORT_ROOT_INACTIVE | ADDRESS_SPACE_ACTIVATION_REPORT_TLB_FLUSH_REQUIRED | ADDRESS_SPACE_ACTIVATION_REPORT_BOOT_VERIFIED)
+    jne .address_space_activation_report_invalid
+    cmp dword [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.last_error], ADDRESS_SPACE_BUILD_ERROR_NONE
+    jne .address_space_activation_report_invalid
+    mov rax, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
+    cmp [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.root_physical], rax
+    jne .address_space_activation_report_invalid
+    mov rax, [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.generation]
+    cmp [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.space_generation], rax
+    jne .address_space_activation_report_invalid
+    mov rax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.generation]
+    cmp [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation], rax
+    jne .address_space_activation_report_invalid
+    mov rax, [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.activation_generation]
+    cmp [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.activation_generation], rax
+    jne .address_space_activation_report_invalid
+    cmp dword [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.required_cr3_flush], ADDRESS_SPACE_ACTIVATION_CR3_FLUSH_PCID0
+    jne .address_space_activation_report_invalid
+    cmp dword [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.pcid], 0
+    jne .address_space_activation_report_invalid
+    cmp dword [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
+    jne .address_space_activation_report_invalid
+    cmp dword [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.pcid], 0
+    jne .address_space_activation_report_invalid
+
+    lea rdi, [rel serial_address_space_activation_ready]
+    call arch_serial_write
     jmp .memory_map_done
+
+.address_space_activation_report_invalid:
+    mov dword [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.last_error], ADDRESS_SPACE_BUILD_ERROR_ACTIVATION
+    mov dword [rel address_space_build_info_record + ADDRESS_SPACE_BUILD_INFO.last_error], ADDRESS_SPACE_BUILD_ERROR_ACTIVATION
+.address_space_activation_failed:
+    ; Never continue normal startup with a failed or inconsistent readiness
+    ; report. Emit the captured state for diagnosis, then halt with root inactive.
+    lea rdi, [rel serial_address_space_activation_failed]
+    call arch_serial_write
+    mov edi, [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.last_error]
+    call arch_serial_write_hex64
+    mov edi, [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.flags]
+    call arch_serial_write_hex64
+    mov rdi, [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.root_physical]
+    call arch_serial_write_hex64
+    mov rdi, [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.space_generation]
+    call arch_serial_write_hex64
+    mov rdi, [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation]
+    call arch_serial_write_hex64
+    mov edi, [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.required_cr3_flush]
+    call arch_serial_write_hex64
+    mov edi, [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.pcid]
+    call arch_serial_write_hex64
+    mov edi, [rel address_space_activation_stage_record]
+    call arch_serial_write_hex64
+    jmp kernel_halt
 .address_space_access_refresh_failed:
     ; A partial registry is not safe to consume; fail closed and keep the root
     ; inactive even if both installers had completed.
@@ -1835,6 +1900,10 @@ serial_allocator_inactive_unmap_ready:
     db 'Project Assembly: first disjoint mapping range fully unmapped while second survived; both ranges then removed; shared tables reclaimed; data pages and inactive root retained', 13, 10, 0
 serial_address_space_build_ready:
     db 'Project Assembly: allocator-RAM direct map and boot-continuity mappings installed, ledger-registered, and sealed in private inactive root; page-access registry verified; root not activated', 13, 10, 0
+serial_address_space_activation_ready:
+    db 'Project Assembly: software activation-readiness preconditions passed; paging-space metadata sealed; PCID 0 flush required; candidate root remains inactive', 13, 10, 0
+serial_address_space_activation_failed:
+    db 'Project Assembly: software activation-readiness gate failed; error, report flags, root, space generation, allocator generation, required CR3 flush, PCID, stage (hex): ', 0
 serial_address_space_build_failed:
     db 'Project Assembly: inactive address-space build, ledger, access-registry, or seal failed; build status, build error, boot error, plan stage, plan error, install error, inner paging error, range, failed PA, committed, expected, range base, range length, owner, map flags, context install-info ptr, install-info address, context plan ptr, plan-info address, context ranges ptr, ranges address, plan range count, plan total pages, install flags, install root, build stage, ledger range/error, space error/count, owner validator detail/PA/owner/flags (hex): ', 0
 serial_allocator_inactive_mapping_failed:
@@ -2165,6 +2234,9 @@ address_space_build_info_record:
 alignb 16
 address_space_activation_report_record:
     resb ADDRESS_SPACE_ACTIVATION_REPORT_size
+alignb 16
+address_space_activation_stage_record:
+    resd 1
 alignb 16
 address_space_mapping_owner_context_record:
     resb ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size

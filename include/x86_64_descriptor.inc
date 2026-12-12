@@ -8,8 +8,10 @@
 %define BSP_GDT_BYTE_SIZE             (BSP_GDT_ENTRY_COUNT * 8)
 %define BSP_GDT_TSS_DESCRIPTOR_OFFSET 24
 %define BSP_GDT_TSS_DESCRIPTOR_BYTES  16
-%define BSP_GDT_CODE_DESCRIPTOR       0x00AF9A000000FFFF
-%define BSP_GDT_DATA_DESCRIPTOR       0x00CF92000000FFFF
+; Set the accessed bit before loading selectors so the CPU does not mutate
+; GDT bytes during later descriptor-continuity verification.
+%define BSP_GDT_CODE_DESCRIPTOR       0x00AF9B000000FFFF
+%define BSP_GDT_DATA_DESCRIPTOR       0x00CF93000000FFFF
 %define BSP_GDT_TSS_ACCESS_AVAILABLE  0x89 ; value written before LTR
 %define BSP_GDT_TSS_ACCESS_BUSY       0x8B ; hardware sets the busy type on LTR
 

@@ -1,5 +1,41 @@
 # Native validation status
 
+## Milestone 176 — startup activation-readiness gate
+
+Startup now calls `address_space_build_prepare_activation` after the M175
+inactive-root address-space build and `address_space_build_seal`. The call
+captures a fresh BSP transition snapshot, runs the generation-sealed aggregate
+precondition audit (including descriptor/IST and exception-delivery mappings),
+seals the paging-space lifecycle metadata, and publishes an
+`ADDRESS_SPACE_ACTIVATION_REPORT`. Startup then independently validates the
+report's exact flags, error state, candidate root, address-space/allocator/
+activation generations, and required PCID-0 flushing CR3 policy. Any mismatch
+emits failure diagnostics and halts. The success marker is emitted only after
+the report and sealed ledger agree.
+
+Supporting corrections:
+- The private GDT switch clears inherited FS/GS selectors. The kernel does not
+  use FS/GS for bootstrap addressing; live segment bases remain separately
+  captured from their MSRs.
+- The BSP and AP-trampoline code/data GDT entries pre-set the accessed bit so
+  selector loads do not modify the descriptor image behind the verifier.
+- The transition range helper reloads `PAGING_RESULT.effective_flags` after
+  leaf-size inspection before checking writable/NX permissions.
+
+GitHub Actions run #1096 (run ID `48997775468`) passed the complete required
+workflow on commit `c96886836922f4a317d43e54ca0eb538d0ee32ec`, including
+source/ABI audits, all host regression groups, NASM assembly/link, OVMF/QEMU
+boot through the M176 readiness success marker, NMI/vector-2,
+machine-check/vector-18, double-fault/vector-8 via IST1, artifact collection,
+and final outcome enforcement.
+
+Validation boundary: this is a software readiness proof, not an activation.
+The candidate root remains inactive; startup does not call
+`paging_space_activate`, switch CR3, or invalidate TLB entries. PCID 0 requires
+a future flushing CR3 load. AP startup, SMP-safe transition, and physical-
+hardware qualification remain outstanding.
+
+
 ## Milestone 169 — first verified mapping in an inactive root
 
 Added a bounded BSP startup smoke after the M168 empty-root bootstrap. The

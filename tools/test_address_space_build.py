@@ -620,6 +620,15 @@ assert "call cache_policy_verify_live_snapshot" in range_helper
 assert "mov edx, 0x1000" in range_helper
 assert "call cache_policy_range_is_wb" in range_helper
 assert "jnz .transition_range_error" in range_helper
+# Leaf-size inspection clobbers EAX; permission checks must reload effective
+# PTE flags rather than testing the numeric page-size value (for example 0x1000).
+permission_start = range_helper.index(".transition_range_permissions:")
+page_size_check = range_helper.index("PAGING_RESULT.page_size", range_helper.index(".transition_range_page:"))
+effective_flags_reload = range_helper.index(
+    "mov eax, [rsp + 8 + PAGING_RESULT.effective_flags]", permission_start
+)
+write_permission_check = range_helper.index("test eax, PAGING_RESULT_WRITABLE", permission_start)
+assert page_size_check < permission_start < effective_flags_reload < write_permission_check
 
 transition_start = ASM.index("address_space_build_verify_transition_state:")
 transition_end = ASM.index("GLOBAL address_space_transition_verify_range", transition_start)
@@ -1061,3 +1070,40 @@ assert "serial_address_space_build_ready" in ENTRY
 assert "address_space_build_info_record + ADDRESS_SPACE_BUILD_INFO.flags" in ENTRY
 assert "mov cr3" not in startup.lower() and "invlpg" not in startup.lower()
 print("M175 inactive boot-continuity build and seal integration checks passed")
+
+
+# M176: startup consumes the metadata-only activation-readiness gate only after
+# M175 build sealing, validates the complete report, and halts on any mismatch.
+assert "extern address_space_build_prepare_activation" in ENTRY
+assert ENTRY.count("call address_space_build_prepare_activation") == 1
+activation_call = ENTRY.index("call address_space_build_prepare_activation")
+seal_call = ENTRY.index("call address_space_build_seal")
+ready_marker = ENTRY.index("serial_address_space_activation_ready")
+memory_done = ENTRY.index(".memory_map_done:", activation_call)
+assert seal_call < activation_call < ready_marker < memory_done
+activation_start = ENTRY.rindex("call address_space_build_prepare_activation")
+activation_block = ENTRY[activation_start:memory_done]
+for token in (
+    "ADDRESS_SPACE_ACTIVATION_REPORT_VALID",
+    "ADDRESS_SPACE_ACTIVATION_REPORT_READY",
+    "ADDRESS_SPACE_ACTIVATION_REPORT_LEDGER_SEALED",
+    "ADDRESS_SPACE_ACTIVATION_REPORT_ALLOCATOR_STABLE",
+    "ADDRESS_SPACE_ACTIVATION_REPORT_ROOT_INACTIVE",
+    "ADDRESS_SPACE_ACTIVATION_REPORT_TLB_FLUSH_REQUIRED",
+    "ADDRESS_SPACE_ACTIVATION_REPORT_BOOT_VERIFIED",
+    "ADDRESS_SPACE_ACTIVATION_REPORT.root_physical",
+    "ADDRESS_SPACE_ACTIVATION_REPORT.space_generation",
+    "ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation",
+    "ADDRESS_SPACE_ACTIVATION_REPORT.activation_generation",
+    "ADDRESS_SPACE_ACTIVATION_CR3_FLUSH_PCID0",
+    "PAGING_SPACE_FLAG_SEALED",
+    "PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED",
+    ".address_space_activation_report_invalid:",
+    ".address_space_activation_failed:",
+    "jmp kernel_halt",
+):
+    assert token in activation_block, token
+assert "mov cr3" not in activation_block.lower()
+assert "invlpg" not in activation_block.lower()
+assert "invpcid" not in activation_block.lower()
+print("M176 startup activation-readiness report and fail-closed checks passed")

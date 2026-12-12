@@ -162,6 +162,15 @@ arch_init_descriptors:
     mov ds, ax
     mov es, ax
     mov ss, ax
+
+    ; The firmware may leave FS/GS selectors pointing into its private GDT.
+    ; This kernel uses neither segment for addressing, so clear both selectors
+    ; after LGDT and before any later transition-state audit. This also avoids
+    ; retaining hidden descriptor-cache state from the retired firmware GDT.
+    xor eax, eax
+    mov fs, ax
+    mov gs, ax
+
     mov ax, BSP_TSS_SELECTOR
     ltr ax
     lidt [rel idtr]

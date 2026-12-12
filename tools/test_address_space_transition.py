@@ -112,8 +112,14 @@ class AddressSpaceTransitionContinuityTests(unittest.TestCase):
         for pattern in (r"\bmov\s+cr3\s*,", r"\binvlpg\b", r"\binvpcid\b", r"\bwrmsr\b"):
             with self.subTest(pattern=pattern):
                 self.assertIsNone(re.search(pattern, code))
-        self.assertNotIn("call address_space_build_prepare_activation", code)
+        self.assertEqual(code.count("call address_space_build_prepare_activation"), 1)
         self.assertNotIn("call paging_space_activate", code)
+        self.assertLess(code.index("call address_space_build_seal"),
+                        code.index("call address_space_build_prepare_activation"))
+        self.assertIn("serial_address_space_activation_ready", ENTRY)
+        self.assertIn("ADDRESS_SPACE_ACTIVATION_REPORT_READY", ENTRY)
+        self.assertIn("ADDRESS_SPACE_ACTIVATION_CR3_FLUSH_PCID0", ENTRY)
+        self.assertIn("candidate root remains inactive", ENTRY.lower())
         self.assertIn("not installed", ENTRY.lower())
 
     def test_documented_transition_gate_keeps_unproven_runtime_resources_explicit(self) -> None:
