@@ -42,6 +42,12 @@ EXTERN address_space_build_owner_flags
 EXTERN address_space_build_owner_probe_status
 EXTERN address_space_build_owner_call_count
 EXTERN address_space_build_owner_callback_result
+EXTERN address_space_ledger_validator_seen
+EXTERN address_space_ledger_cookie_seen
+EXTERN address_space_ledger_pa_seen
+EXTERN address_space_ledger_owner_seen
+EXTERN address_space_ledger_flags_seen
+EXTERN address_space_ledger_return_seen
 EXTERN isr_common
 EXTERN isr_common_end
 EXTERN kernel_exception_dispatch
@@ -570,6 +576,25 @@ address_space_build_inactive:
     mov [rsp + 16 + PAGING_SPACE_MAP_REQUEST.page_count], rax
     mov [rsp + 48], rax ; preserve chunk across the API call
     mov dword [rel address_space_build_stage], 8
+    ; Re-check the persistent validator/cookie pair at the exact API
+    ; boundary; record the first request before the API's callback instrumentation.
+    mov rax, [r15 + PAGING_SPACE_CONTEXT.target_validator]
+    mov [rel address_space_ledger_validator_seen], rax
+    lea rcx, [rel address_space_build_validate_mapping_owner]
+    cmp rax, rcx
+    jne .ledger_owner_context_error
+    mov rax, [r15 + PAGING_SPACE_CONTEXT.target_cookie]
+    mov [rel address_space_ledger_cookie_seen], rax
+    mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context]
+    cmp rax, rcx
+    jne .ledger_owner_context_error
+    mov rax, [rsp + 16 + PAGING_SPACE_MAP_REQUEST.physical_base]
+    mov [rel address_space_ledger_pa_seen], rax
+    mov eax, [rsp + 16 + PAGING_SPACE_MAP_REQUEST.owner_id]
+    mov [rel address_space_ledger_owner_seen], eax
+    mov eax, [rsp + 16 + PAGING_SPACE_MAP_REQUEST.map_flags]
+    mov [rel address_space_ledger_flags_seen], eax
+    mov dword [rel address_space_ledger_return_seen], 0xFFFFFFFF
     mov rdi, r14
     mov rsi, r15
     lea rdx, [rsp + 16]
