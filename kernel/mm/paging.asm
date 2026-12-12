@@ -552,15 +552,11 @@ paging_walk_virtual:
     jz .walk_unsupported_error
 
 .walk_huge_leaf:
-    ; Large-leaf PAT is bit 12; global is bit 8.
+    ; Large-leaf PAT is bit 12.
     test r10, 0x1000
     jz .walk_huge_pat_done
     or dword [rsp], PAGING_RESULT_PAT
 .walk_huge_pat_done:
-    test r10, 0x100
-    jz .walk_huge_global_done
-    or dword [rsp], PAGING_RESULT_GLOBAL
-.walk_huge_global_done:
     mov ecx, ebx
     dec ecx
     imul ecx, 9
@@ -582,15 +578,11 @@ paging_walk_virtual:
     jmp .walk_finish_leaf
 
 .walk_4k_leaf:
-    ; A 4-KiB leaf uses bit 7 for PAT and bit 8 for global.
+    ; A 4-KiB leaf uses bit 7 for PAT.
     test r10, 0x80
     jz .walk_4k_pat_done
     or dword [rsp], PAGING_RESULT_PAT
 .walk_4k_pat_done:
-    test r10, 0x100
-    jz .walk_4k_global_done
-    or dword [rsp], PAGING_RESULT_GLOBAL
-.walk_4k_global_done:
     mov qword [rsp + 8], 4096
     mov rax, r10
     and rax, rdx
