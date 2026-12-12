@@ -181,9 +181,9 @@ def iter_leaf_map(extents, level_count: int):
 
 class DirectMapInstallAssemblyContractTests(unittest.TestCase):
     def test_installer_preflight_releases_global_lock_before_leaf_transactions(self):
-        install = INSTALL_ASM.split("direct_map_install:\\n", 1)[1]
+        install = INSTALL_ASM.split("direct_map_install:\n", 1)[1]
         install = install.split(".install_input:", 1)[0]
-        self.assertIn("call direct_map_install_preflight\\n", install)
+        self.assertIn("call direct_map_install_preflight\n", install)
         self.assertNotIn("call direct_map_install_preflight_locked", install)
 
         preflight = INSTALL_ASM.split("direct_map_install_preflight_impl:", 1)[1]
