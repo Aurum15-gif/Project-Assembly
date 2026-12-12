@@ -69,6 +69,7 @@ GLOBAL page_allocator_mapping_refresh_access
 GLOBAL page_allocator_mapping_refresh_failure_stage
 GLOBAL page_allocator_mapping_refresh_failure_result
 GLOBAL page_allocator_mapping_refresh_failure_index
+GLOBAL page_allocator_mapping_refresh_failure_physical
 GLOBAL page_allocator_inactive_root_smoke
 
 SECTION .text
@@ -3043,6 +3044,7 @@ page_allocator_mapping_refresh_access:
     cmp rax, r12
     jne .refresh_bad
     mov dword [rel page_allocator_mapping_refresh_failure_stage], 72
+    mov [rel page_allocator_mapping_refresh_failure_physical], r12
     mov rdi, r15
     mov rsi, r14
     mov rdx, rax
@@ -3574,6 +3576,9 @@ page_allocator_mapping_refresh_failure_result:
     resd 1
 page_allocator_mapping_refresh_failure_index:
     resd 1
+alignb 8
+page_allocator_mapping_refresh_failure_physical:
+    resq 1
 alignb 16
 page_allocator_mapping_rebase_ranges:
     resb PAGE_ACCESS_MAX_MAPPINGS * PAGE_ACCESS_RANGE_size
