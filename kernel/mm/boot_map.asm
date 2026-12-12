@@ -1881,7 +1881,7 @@ boot_map_install:
     mov [r13 + BOOT_MAP_INSTALL_INFO.allocator_generation], rax
     mov qword [r13 + BOOT_MAP_INSTALL_INFO.failed_physical], 0
     mov dword [r13 + BOOT_MAP_INSTALL_INFO.current_range], 0
-    mov dword [r13 + BOOT_MAP_INSTALL_INFO.reserved], 0
+    mov dword [r13 + BOOT_MAP_INSTALL_INFO.plan_error], 0
     mov dword [r13 + BOOT_MAP_INSTALL_INFO.flags], (BOOT_MAP_INSTALL_FLAG_VALID | BOOT_MAP_INSTALL_FLAG_BUILDING)
     mov dword [r13 + BOOT_MAP_INSTALL_INFO.last_error], BOOT_MAP_ERROR_NONE
 
@@ -2024,6 +2024,7 @@ boot_map_install:
     jmp .install_return
 
 .install_plan_failed:
+    mov [r13 + BOOT_MAP_INSTALL_INFO.plan_error], eax
     mov dword [rsp + BMINST_ERROR], BOOT_MAP_ERROR_PLAN
     jmp .install_record_failed_page
 .install_commit_failed:
@@ -2083,7 +2084,7 @@ boot_map_install:
     mov qword [r13 + BOOT_MAP_INSTALL_INFO.estimated_table_pages], 0
     mov qword [r13 + BOOT_MAP_INSTALL_INFO.failed_physical], 0
     mov dword [r13 + BOOT_MAP_INSTALL_INFO.current_range], 0
-    mov dword [r13 + BOOT_MAP_INSTALL_INFO.reserved], 0
+    mov dword [r13 + BOOT_MAP_INSTALL_INFO.plan_error], 0
     mov qword [r13 + BOOT_MAP_INSTALL_INFO.allocator_generation], 0
     mov dword [r13 + BOOT_MAP_INSTALL_INFO.flags], (BOOT_MAP_INSTALL_FLAG_VALID | BOOT_MAP_INSTALL_FLAG_FAILED)
     jmp .install_return
