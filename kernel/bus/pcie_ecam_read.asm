@@ -1,0 +1,386 @@
+; Project Assembly - verified, read-only PCIe ECAM configuration access.
+;
+; This is an access primitive, not a mapper or PCI enumerator. The selected
+; MCFG aperture must already have a live MMIO registry claim and a contiguous
+; virtual mapping installed with the normal page-table commit backend.
+; All accesses require IF=0 and the global page-table mutation lock.
+
+BITS 64
+DEFAULT REL
+
+%include "include/cpu_info.inc"
+%include "include/mcfg_info.inc"
+%include "include/cache_policy.inc"
+%include "include/paging.inc"
+%include "include/mmio_registry.inc"
+%include "include/pcie_ecam_read.inc"
+
+EXTERN pcie_ecam_calculate_address
+EXTERN pcie_ecam_validate_uc_aperture
+EXTERN paging_capture_context
+EXTERN paging_walk_virtual
+EXTERN paging_global_lock_is_owned
+EXTERN mmio_registry_authorize_mapping
+EXTERN cache_policy_range_is_uc
+
+GLOBAL pcie_ecam_read32
+
+; Reject overlapping fixed records before using them as independent inputs.
+%macro ECAM_READ_DISJOINT 4
+    mov rax, %1
+    mov rdx, rax
+    add rdx, %2
+    jc .invalid
+    mov r10, %3
+    mov r11, r10
+    add r11, %4
+    jc .invalid
+    cmp rax, r11
+    jae %%safe
+    cmp r10, rdx
+    jae %%safe
+    jmp .invalid
+%%safe:
+%endmacro
+
+SECTION .text
+
+; Stack-local layout (216 bytes):
+;   0..63   freshly captured PAGING_INFO
+;   64..95  PAGING_RESULT
+;   96      current physical page/leaf base
+;   104     current aperture/page length
+;   112     requested physical ECAM address
+;   120     requested virtual alias
+;   128     table resolver
+;   136     resolver cookie
+;   144     MCFG_INFO
+;   152     CPU_INFO
+;   160     CACHE_POLICY_INFO
+;   168     MMIO_REGISTRY_INFO
+;   176     MMIO_REGISTRY_HANDLE
+;   184     virtual alias corresponding to MCFG base
+;   192     allocation index
+;   196..212 BDF and register inputs
+pcie_ecam_read32:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 216
+
+    mov rbx, rdi                    ; context
+    mov [rsp + 196], esi            ; segment
+    mov [rsp + 200], edx            ; bus
+    mov [rsp + 204], ecx            ; device
+    mov [rsp + 208], r8d            ; function
+    mov [rsp + 212], r9d            ; register offset
+
+    test rbx, rbx
+    jz .invalid
+    test rbx, 7
+    jnz .invalid
+    mov rax, rbx
+    add rax, PCIE_ECAM_READ_CONTEXT_size
+    jc .invalid
+    cmp dword [rbx + PCIE_ECAM_READ_CONTEXT.reserved0], 0
+    jne .invalid
+    cmp qword [rbx + PCIE_ECAM_READ_CONTEXT.reserved1], 0
+    jne .invalid
+
+    cmp dword [rsp + 196], 0xFFFF
+    ja .invalid
+    cmp dword [rsp + 200], 0xFF
+    ja .invalid
+    cmp dword [rsp + 204], 31
+    ja .invalid
+    cmp dword [rsp + 208], 7
+    ja .invalid
+    cmp dword [rsp + 212], 4092
+    ja .invalid
+    test dword [rsp + 212], 3
+    jnz .invalid
+
+    mov r12, [rbx + PCIE_ECAM_READ_CONTEXT.mcfg_info]
+    mov r13, [rbx + PCIE_ECAM_READ_CONTEXT.cpu_info]
+    mov r14, [rbx + PCIE_ECAM_READ_CONTEXT.cache_policy_info]
+    mov r15, [rbx + PCIE_ECAM_READ_CONTEXT.mmio_registry]
+    mov rbp, [rbx + PCIE_ECAM_READ_CONTEXT.mmio_handle]
+    mov rax, [rbx + PCIE_ECAM_READ_CONTEXT.table_resolver]
+    mov [rsp + 128], rax
+    mov rax, [rbx + PCIE_ECAM_READ_CONTEXT.resolver_cookie]
+    mov [rsp + 136], rax
+    mov rax, [rbx + PCIE_ECAM_READ_CONTEXT.mapping_virtual_base]
+    mov [rsp + 184], rax
+    mov eax, [rbx + PCIE_ECAM_READ_CONTEXT.allocation_index]
+    mov [rsp + 192], eax
+
+    test r12, r12
+    jz .invalid
+    test r12, 7
+    jnz .invalid
+    test r13, r13
+    jz .invalid
+    test r13, 7
+    jnz .invalid
+    test r14, r14
+    jz .invalid
+    test r14, 7
+    jnz .invalid
+    test r15, r15
+    jz .invalid
+    test r15, 7
+    jnz .invalid
+    test rbp, rbp
+    jz .invalid
+    test rbp, 7
+    jnz .invalid
+    cmp qword [rsp + 128], 0
+    je .invalid
+    cmp qword [rsp + 136], 0
+    je .invalid
+    mov rax, [rsp + 184]
+    test rax, rax
+    jz .invalid
+    test rax, 0xFFF
+    jnz .invalid
+
+    ; Fixed caller records must be distinct; no record may reinterpret or
+    ; overwrite another record's trusted metadata.
+    ECAM_READ_DISJOINT rbx, PCIE_ECAM_READ_CONTEXT_size, r12, MCFG_INFO_size
+    ECAM_READ_DISJOINT rbx, PCIE_ECAM_READ_CONTEXT_size, r13, CPU_INFO_size
+    ECAM_READ_DISJOINT rbx, PCIE_ECAM_READ_CONTEXT_size, r14, CACHE_POLICY_INFO_size
+    ECAM_READ_DISJOINT rbx, PCIE_ECAM_READ_CONTEXT_size, r15, MMIO_REGISTRY_INFO_size
+    ECAM_READ_DISJOINT rbx, PCIE_ECAM_READ_CONTEXT_size, rbp, MMIO_REGISTRY_HANDLE_size
+    ECAM_READ_DISJOINT r12, MCFG_INFO_size, r13, CPU_INFO_size
+    ECAM_READ_DISJOINT r12, MCFG_INFO_size, r14, CACHE_POLICY_INFO_size
+    ECAM_READ_DISJOINT r12, MCFG_INFO_size, r15, MMIO_REGISTRY_INFO_size
+    ECAM_READ_DISJOINT r12, MCFG_INFO_size, rbp, MMIO_REGISTRY_HANDLE_size
+    ECAM_READ_DISJOINT r13, CPU_INFO_size, r14, CACHE_POLICY_INFO_size
+    ECAM_READ_DISJOINT r13, CPU_INFO_size, r15, MMIO_REGISTRY_INFO_size
+    ECAM_READ_DISJOINT r13, CPU_INFO_size, rbp, MMIO_REGISTRY_HANDLE_size
+    ECAM_READ_DISJOINT r14, CACHE_POLICY_INFO_size, r15, MMIO_REGISTRY_INFO_size
+    ECAM_READ_DISJOINT r14, CACHE_POLICY_INFO_size, rbp, MMIO_REGISTRY_HANDLE_size
+    ECAM_READ_DISJOINT r15, MMIO_REGISTRY_INFO_size, rbp, MMIO_REGISTRY_HANDLE_size
+%unmacro ECAM_READ_DISJOINT 4
+
+    ; Reads are serialized against claim/release, mapping publication, and
+    ; root mutation. Never spin or proceed with interrupts enabled.
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .busy
+    call paging_global_lock_is_owned
+    test eax, eax
+    jz .busy
+
+    ; Capture the live CR0/CR3/CR4/EFER snapshot into a private local record.
+    lea rdi, [rsp]
+    mov rsi, r13
+    call paging_capture_context
+    test eax, eax
+    jnz .paging_error
+
+    ; Recheck the selected complete MCFG aperture against MAXPHYADDR and the
+    ; current PAT[3]=UC snapshot before trusting either the claim or the map.
+    mov rdi, r12
+    mov rsi, r13
+    mov rdx, r14
+    mov ecx, [rsp + 192]
+    call pcie_ecam_validate_uc_aperture
+    cmp eax, 1
+    jne .aperture_error
+
+    ; Derive and retain the exact half-open allocation interval.
+    mov eax, [rsp + 192]
+    shl rax, 4
+    lea r10, [r12 + MCFG_INFO.allocations]
+    add r10, rax
+    jc .invalid
+    mov rax, [r10 + MCFG_ALLOCATION.base_address]
+    test rax, rax
+    jz .invalid
+    test rax, 0xFFFFF
+    jnz .invalid
+    cmp dword [r10 + MCFG_ALLOCATION.reserved], 0
+    jne .invalid
+    mov [rsp + 96], rax             ; aperture physical base
+    movzx ecx, byte [r10 + MCFG_ALLOCATION.start_bus]
+    movzx edx, byte [r10 + MCFG_ALLOCATION.end_bus]
+    cmp ecx, edx
+    ja .invalid
+    sub edx, ecx
+    inc edx
+    shl rdx, 20
+    test rdx, rdx
+    jz .invalid
+    mov [rsp + 104], rdx            ; aperture byte length
+    add rax, rdx
+    jc .invalid
+
+    ; Resolve the requested BDF/register dword using the validated MCFG row.
+    mov rdi, r12
+    mov esi, [rsp + 196]
+    mov edx, [rsp + 200]
+    mov ecx, [rsp + 204]
+    mov r8d, [rsp + 208]
+    mov r9d, [rsp + 212]
+    call pcie_ecam_calculate_address
+    test rax, rax
+    jz .invalid
+    mov [rsp + 112], rax
+    mov rcx, [rsp + 96]
+    cmp rax, rcx
+    jb .invalid
+    add rcx, [rsp + 104]
+    jc .invalid
+    cmp rax, rcx
+    jae .invalid
+
+    ; First prove that the caller's live handle covers this entire MCFG
+    ; allocation with the required supervisor/RW/NX/PAT[3] mapping policy.
+    mov rdi, r15
+    mov rsi, rbp
+    mov rdx, [rsp + 96]
+    mov rcx, [rsp + 104]
+    mov r8d, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD)
+    mov r9, r14
+    call mmio_registry_authorize_mapping
+    test eax, eax
+    jnz .handle_error
+
+    ; The supplied VA is a base for the selected MCFG physical base. The
+    ; per-function offset is applied only after checking the physical extent.
+    mov rax, [rsp + 112]
+    sub rax, [rsp + 96]
+    cmp rax, [rsp + 104]
+    jae .invalid
+    add rax, [rsp + 184]
+    jc .invalid
+    mov [rsp + 120], rax
+
+    ; Walk the live root, not a caller-supplied stale paging snapshot. The
+    ; translation must identify the exact ECAM dword and be supervisor/RW/NX.
+    lea rdi, [rsp]
+    mov rsi, [rsp + 120]
+    mov rdx, [rsp + 128]
+    mov rcx, [rsp + 136]
+    lea r8, [rsp + 64]
+    call paging_walk_virtual
+    test eax, eax
+    jnz .mapping_error
+    mov rax, [rsp + 64 + PAGING_RESULT.physical_address]
+    cmp rax, [rsp + 112]
+    jne .mapping_error
+    mov rax, [rsp + 64 + PAGING_RESULT.effective_flags]
+    and eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_USER | PAGING_RESULT_NO_EXECUTE)
+    cmp eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_NO_EXECUTE)
+    jne .mapping_error
+
+    ; Only 4-KiB and 2-MiB leaves are accepted. The PAT selector is
+    ; PWT=1, PCD=1, PAT=0 (index 3) for each supported leaf size.
+    mov rcx, [rsp + 64 + PAGING_RESULT.page_size]
+    cmp rcx, 4096
+    je .leaf_4k
+    cmp rcx, 2097152
+    jne .leaf_error
+    mov rdx, [rsp + 64 + PAGING_RESULT.leaf_entry]
+    test rdx, ((1 << 3) | (1 << 4))
+    jz .cache_error
+    mov rax, rdx
+    and eax, ((1 << 3) | (1 << 4))
+    cmp eax, ((1 << 3) | (1 << 4))
+    jne .cache_error
+    test rdx, (1 << 12)             ; large-page PAT bit
+    jnz .cache_error
+    jmp .leaf_selector_valid
+
+.leaf_4k:
+    mov rdx, [rsp + 64 + PAGING_RESULT.leaf_entry]
+    mov rax, rdx
+    and eax, ((1 << 3) | (1 << 4))
+    cmp eax, ((1 << 3) | (1 << 4))
+    jne .cache_error
+    test rdx, (1 << 7)              ; 4-KiB PAT bit
+    jnz .cache_error
+
+.leaf_selector_valid:
+    ; A large leaf may straddle the MCFG boundary even when the requested
+    ; dword is inside it. Require the complete physical leaf to be in the
+    ; authorized claim before permitting the volatile access.
+    mov rax, [rsp + 112]
+    mov rcx, [rsp + 64 + PAGING_RESULT.page_size]
+    mov rdx, rcx
+    dec rdx
+    not rdx
+    and rax, rdx
+    mov [rsp + 96], rax             ; complete leaf physical base
+    mov [rsp + 104], rcx            ; complete leaf length
+    mov rdi, r15
+    mov rsi, rbp
+    mov rdx, rax
+    mov rcx, [rsp + 104]
+    mov r8d, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD)
+    mov r9, r14
+    call mmio_registry_authorize_mapping
+    test eax, eax
+    jnz .handle_error
+
+    ; Re-read live PAT[3] and validate the effective UC policy over the whole
+    ; mapped leaf, including bytes outside the requested dword.
+    mov rdi, r14
+    mov rsi, [rsp + 96]
+    mov rdx, [rsp + 104]
+    call cache_policy_range_is_uc
+    test eax, eax
+    jnz .cache_error
+
+    ; The only ECAM dereference in this module. It is a naturally aligned
+    ; 32-bit load; no PCI configuration write or command/BAR mutation occurs.
+    mov rax, [rsp + 120]
+    mov edx, [rax]
+    xor eax, eax
+    jmp .return
+
+.invalid:
+    mov eax, PCIE_ECAM_READ_STATUS_INVALID
+    xor edx, edx
+    jmp .return
+.busy:
+    mov eax, PCIE_ECAM_READ_STATUS_BUSY
+    xor edx, edx
+    jmp .return
+.paging_error:
+    mov eax, PCIE_ECAM_READ_STATUS_PAGING
+    xor edx, edx
+    jmp .return
+.aperture_error:
+    mov eax, PCIE_ECAM_READ_STATUS_APERTURE
+    xor edx, edx
+    jmp .return
+.handle_error:
+    mov eax, PCIE_ECAM_READ_STATUS_HANDLE
+    xor edx, edx
+    jmp .return
+.mapping_error:
+    mov eax, PCIE_ECAM_READ_STATUS_MAPPING
+    xor edx, edx
+    jmp .return
+.cache_error:
+    mov eax, PCIE_ECAM_READ_STATUS_CACHE
+    xor edx, edx
+    jmp .return
+.leaf_error:
+    mov eax, PCIE_ECAM_READ_STATUS_LEAF
+    xor edx, edx
+.return:
+    add rsp, 216
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
