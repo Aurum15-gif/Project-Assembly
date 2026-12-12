@@ -176,6 +176,29 @@ class FirmwareTableManifestTests(unittest.TestCase):
         root.tables[0x2000][1] = 0x3000 | 1
         self.assertEqual(enumerate_table_pages(root, 8), (0x1000, 0x2000, 0x3000, 0x4000))
 
+    def test_manifest_stops_at_valid_large_page_leaves(self) -> None:
+        root = minimal_root()
+        root.tables[0x2000] = {0: 0x40000000 | 1 | (1 << 7)}
+        root.tables.pop(0x3000)
+        root.tables.pop(0x4000)
+        self.assertEqual(enumerate_table_pages(root, 8), (0x1000, 0x2000))
+
+        root = minimal_root()
+        root.tables[0x3000] = {0: 0x200000 | 1 | (1 << 7)}
+        root.tables.pop(0x4000)
+        self.assertEqual(enumerate_table_pages(root, 8), (0x1000, 0x2000, 0x3000))
+
+    def test_manifest_rejects_root_or_child_outside_physical_width(self) -> None:
+        root = minimal_root(root_pa=1 << 48)
+        with self.assertRaises(ScanError):
+            enumerate_table_pages(root, 8)
+
+        root = minimal_root()
+        root.physical_bits = 32
+        root.tables[0x1000][1] = 0x100000000 | 1
+        with self.assertRaises(ScanError):
+            enumerate_table_pages(root, 8)
+
     def test_manifest_rejects_cycle_missing_page_and_budget_exhaustion(self) -> None:
         root = minimal_root()
         root.tables[0x1000][1] = 0x1000 | 1
@@ -243,6 +266,32 @@ class FirmwareTableManifestTests(unittest.TestCase):
             manifest, (aliases[0], Alias(0x2000, 0xFFFF900000002000, wb=False)),
             0xFFFF900000000000, 0x3000
         ))
+
+    def test_aperture_rejects_duplicate_pa_va_noncanonical_and_wrap(self) -> None:
+        manifest = (0x1000, 0x2000)
+        base = 0xFFFF900000000000
+        valid = (Alias(0x1000, base + 0x1000), Alias(0x2000, base + 0x2000))
+        self.assertFalse(validate_alias_aperture(
+            manifest, (valid[0], Alias(0x1000, base + 0x2000)), base, 0x3000
+        ))
+        self.assertFalse(validate_alias_aperture(
+            manifest, (valid[0], Alias(0x2000, base + 0x1000)), base, 0x3000
+        ))
+        self.assertFalse(validate_alias_aperture(
+            manifest, (valid[0], Alias(0x2000, 0x0000900000002000)), base, 0x3000
+        ))
+        self.assertFalse(validate_alias_aperture(
+            manifest, valid, 0xFFFFFFFFFFFFF000, 0x2000
+        ))
+        self.assertFalse(validate_alias_aperture(
+            manifest, valid, base, 0x1000
+        ))
+
+    def test_five_level_canonical_aperture_addresses(self) -> None:
+        base = 0xFF10000000000000
+        aliases = (Alias(0x1000, base + 0x1000),)
+        self.assertTrue(validate_alias_aperture((0x1000,), aliases, base, 0x2000, 57))
+        self.assertFalse(validate_alias_aperture((0x1000,), aliases, base, 0x2000, 48))
 
     def test_manifest_resolver_has_no_identity_fallback(self) -> None:
         manifest = (0x1000, 0x2000)
