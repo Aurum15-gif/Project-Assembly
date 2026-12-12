@@ -451,7 +451,8 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("call paging_root_set_register_inactive", SPACE)
         self.assertLess(SPACE.index("call paging_root_set_register_inactive"), SPACE.index("ADDRESS_SPACE_BUILD_FLAG_SEALED", SPACE.index("address_space_build_seal:")))
         self.assertIn("ADDRESS_SPACE_BUILD_ERROR_ROOT_REGISTRY", SPACE_ABI)
-        self.assertIn("ADDRESS_SPACE_BUILD_CONTEXT_size != 72", SPACE_ABI)
+        self.assertIn("ADDRESS_SPACE_BUILD_CONTEXT_size != 80", SPACE_ABI)
+        self.assertIn("ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 24", SPACE_ABI)
 
     def test_root_removal_is_inactive_only_and_serialized(self):
         self.assertIn("GLOBAL paging_root_set_unregister_inactive", ASM)
