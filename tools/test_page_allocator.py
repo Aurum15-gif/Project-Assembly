@@ -483,6 +483,11 @@ def test_inactive_mapping_smoke_contract() -> None:
     assert "cmp eax, (PAGE_ALLOCATOR_MAX_OWNERS - 1)" in table_allocate
     assert "GLOBAL page_allocator_mapping_table_allocate" in source
     assert "GLOBAL page_allocator_mapping_table_release" in source
+    assert "GLOBAL page_allocator_mapping_refresh_failure_stage" in source
+    for stage in (1, 10, 20, 30, 40, 41, 42, 50, 51, 52, 70, 71, 72, 80):
+        assert f"page_allocator_mapping_refresh_failure_stage], {stage}" in refresh
+    assert "page_allocator_mapping_refresh_failure_stage], 0" in refresh
+    assert "page_allocator_mapping_refresh_failure_stage:" in source
     assert smoke.count("call page_allocator_mapping_refresh_access") == 2
     assert "mov cr3" not in smoke.lower()
     assert not re.search(r"\binvlpg\b|\binvpcid\b", smoke, re.IGNORECASE)
