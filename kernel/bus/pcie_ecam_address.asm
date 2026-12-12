@@ -37,15 +37,23 @@ pcie_ecam_calculate_address:
     xor eax, eax
     test rbx, rbx
     jz .return
-    test dword [rbx + MCFG_INFO.flags], (1 << MCFG_FLAG_TABLE_VALID)
-    jz .return
-    test dword [rbx + MCFG_INFO.flags], (1 << MCFG_FLAG_HAS_ALLOCATIONS)
-    jz .return
+    test rbx, 7                     ; MCFG_INFO is an aligned fixed ABI record
+    jnz .return
+    mov rax, rbx
+    add rax, MCFG_INFO_size         ; reject a wrapping record extent before dereference
+    jc .return
+    cmp dword [rbx + MCFG_INFO.flags], ((1 << MCFG_FLAG_TABLE_VALID) | (1 << MCFG_FLAG_HAS_ALLOCATIONS))
+    jne .return                     ; partial, truncated, or malformed inventories are unusable
 
-    cmp dword [rbx + MCFG_INFO.entry_count], 1
+    mov eax, [rbx + MCFG_INFO.entry_count]
+    cmp eax, 1
     jb .return
-    cmp dword [rbx + MCFG_INFO.entry_count], MCFG_MAX_ALLOCATIONS
+    cmp eax, MCFG_MAX_ALLOCATIONS
     ja .return
+    cmp eax, [rbx + MCFG_INFO.source_count]
+    jne .return                     ; every source allocation must be represented
+    cmp dword [rbx + MCFG_INFO.rejected_count], 0
+    jne .return
 
     cmp r12d, 0xFFFF
     ja .return
