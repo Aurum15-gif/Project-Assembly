@@ -28,7 +28,7 @@ class QemuNmiDeliveryTests(unittest.TestCase):
         output = "\n".join((*markers, READY_MARKER, NMI_DELIVERY_MARKER, FATAL_MARKERS[0]))
         passed, detail = validate_nmi_serial_output(output)
         self.assertFalse(passed)
-        self.assertIn(BOOT_PROGRESS_MARKERS[18], detail)
+        self.assertIn("kernel READY marker preceded or omitted startup milestones", detail)
 
     def test_generic_fatal_without_vector_two_marker_is_not_nmi_pass(self) -> None:
         output = "\n".join((self._ready_output(), FATAL_MARKERS[0]))
