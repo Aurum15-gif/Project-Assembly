@@ -178,6 +178,45 @@ def read_function_header(
     return OK, config_dwords
 
 
+
+
+def scan_device_functions(
+    inventory: Inventory, *, segment: int, bus: int, device: int,
+    claim: Claim | None, mapping: Mapping | None,
+    function0: tuple[int, int, int] | None,
+    additional_vendor_ids: dict[int, int] | None = None,
+    lock_held: bool = True, interrupts_disabled: bool = True,
+) -> tuple[int, int]:
+    """Model one-device function-presence scan; returns status and 8-bit mask."""
+    if function0 is None:
+        function0 = (0xFFFFFFFF, 0, 0)
+    status, header = read_function_header(
+        inventory, segment=segment, bus=bus, device=device, function=0,
+        claim=claim, mapping=mapping, config_dwords=function0,
+        lock_held=lock_held, interrupts_disabled=interrupts_disabled,
+    )
+    if status == NOT_PRESENT:
+        return OK, 0
+    if status != OK or header is None:
+        return status, 0
+    mask = 1
+    header_type = (header[2] >> 16) & 0xFF
+    if not (header_type & 0x80):
+        return OK, mask
+    for function in range(1, 8):
+        status, _ = read_preflight(
+            inventory, segment=segment, bus=bus, device=device, function=function,
+            register_offset=0, allocation_index=0, claim=claim, mapping=mapping,
+            lock_held=lock_held, interrupts_disabled=interrupts_disabled,
+        )
+        if status != OK:
+            return status, 0
+        vendor_device = (additional_vendor_ids or {}).get(function, 0xFFFFFFFF)
+        if vendor_device & 0xFFFF != 0xFFFF:
+            mask |= 1 << function
+    return OK, mask
+
+
 class EcamReadReferenceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.inventory = Inventory(
@@ -203,6 +242,37 @@ class EcamReadReferenceTests(unittest.TestCase):
         args.update(overrides)
         inventory = args.pop("inventory")
         return read_preflight(inventory, **args)  # type: ignore[arg-type]
+
+    def test_device_scan_uses_multifunction_bit_and_returns_presence_mask(self) -> None:
+        multifunction = (0x12348086, 0x06010002, 0x00800000)
+        status, mask = scan_device_functions(
+            self.inventory, segment=0, bus=1, device=2, claim=self.claim,
+            mapping=self.mapping, function0=multifunction,
+            additional_vendor_ids={1: 0x11111234, 3: 0x33335678, 7: 0x777790AB},
+        )
+        self.assertEqual((status, mask), (OK, 0x8B))
+
+    def test_device_scan_skips_extra_functions_for_single_function_header(self) -> None:
+        single = (0x12348086, 0x06010002, 0x00000000)
+        status, mask = scan_device_functions(
+            self.inventory, segment=0, bus=1, device=2, claim=self.claim,
+            mapping=self.mapping, function0=single,
+            additional_vendor_ids={1: 0x11111234, 2: 0x22225678},
+        )
+        self.assertEqual((status, mask), (OK, 1))
+
+    def test_device_scan_absent_function_zero_and_read_errors_are_atomic(self) -> None:
+        status, mask = scan_device_functions(
+            self.inventory, segment=0, bus=1, device=2, claim=self.claim,
+            mapping=self.mapping, function0=None,
+        )
+        self.assertEqual((status, mask), (OK, 0))
+        status, mask = scan_device_functions(
+            self.inventory, segment=0, bus=1, device=2, claim=self.claim,
+            mapping=self.mapping, function0=(0x12348086, 0, 0x00800000),
+            additional_vendor_ids={1: 0x11111234}, lock_held=False,
+        )
+        self.assertEqual((status, mask), (BUSY, 0))
 
     def test_function_header_probe_returns_three_standard_dwords(self) -> None:
         config = (0x12348086, 0x06010002, 0x00008000)
@@ -406,8 +476,24 @@ class EcamReadAssemblyContractTests(unittest.TestCase):
         ):
             self.assertIn(token, helper)
 
+    def test_device_scan_uses_header_multifunction_bit_and_vendor_presence(self) -> None:
+        helper = SOURCE[SOURCE.index("pcie_ecam_scan_device_functions:"):]
+        self.assertEqual(helper.count("call pcie_ecam_read_function_header"), 1)
+        self.assertEqual(helper.count("call pcie_ecam_read32"), 1)
+        for token in ("test r15d, 0x00800000", "bts r14d, r13d", "cmp r13d, 8", "PCIE_ECAM_READ_STATUS_NOT_PRESENT"):
+            self.assertIn(token, helper)
+        self.assertIn("GLOBAL pcie_ecam_scan_device_functions", SOURCE)
+
+    def test_device_scan_validates_inputs_before_stack_saves(self) -> None:
+        helper = SOURCE[SOURCE.index("pcie_ecam_scan_device_functions:"):]
+        self.assertLess(helper.index("ECAM_FUNCTION_PREPUSH_RECORD PCIE_ECAM_READ_CONTEXT.mcfg_info"), helper.index("push rbx"))
+        self.assertIn("mov r11, [rax + MMIO_REGISTRY_INFO.entries_pointer]", helper)
+        self.assertIn(".device_pre_invalid:", helper)
+
     def test_function_header_probe_reads_only_standard_header_dwords(self) -> None:
-        helper = SOURCE[SOURCE.index("pcie_ecam_read_function_header:"):]
+        start = SOURCE.index("pcie_ecam_read_function_header:")
+        end = SOURCE.index("GLOBAL pcie_ecam_scan_device_functions", start)
+        helper = SOURCE[start:end]
         self.assertEqual(helper.count("call pcie_ecam_read32"), 3)
         for token in ("mov r9d, 0x08", "mov r9d, 0x0C", "PCIE_ECAM_READ_STATUS_NOT_PRESENT"):
             self.assertIn(token, helper)

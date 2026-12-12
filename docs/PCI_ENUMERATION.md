@@ -114,3 +114,15 @@ resulting translation and cache selector before any ECAM read.
 The read backend exposes a bounded pcie_ecam_read_function_header helper for one caller-selected BDF. It reads vendor/device (0x00), class/revision (0x08), and header/BIST (0x0C) through the verified dword accessor. It returns the three raw dwords in registers, reports NOT_PRESENT for vendor ID 0xFFFF, and propagates authorization or mapping failures without partial results. It does not scan buses, write an inventory record, or acquire the global lock; the caller must already hold that lock with interrupts disabled.
 
 The helper validates the context, fixed input records, registry entry-array extent, and resolver-cookie pointer against its own 40-byte callee-save area before the first push. This prevents caller-provided storage from being overwritten by the probe's register saves.
+
+
+## PCIe per-device function-presence scan
+
+The next read-only primitive scans one device's function slots and returns an
+8-bit presence bitmap. Function zero is probed first; functions 1 through 7 are
+read only when the header-type multifunction bit is set. Missing functions do
+not fail the scan, while authorization, mapping, or lock failures return an
+error with a zero bitmap (no partial result). The caller still chooses which
+present functions to turn into inventory records by calling the single-function
+header probe. The scan does not walk buses, allocate records, or write PCI
+configuration space.
