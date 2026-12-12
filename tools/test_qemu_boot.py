@@ -59,6 +59,33 @@ class QemuBootHarnessTests(unittest.TestCase):
         idle_call = entry.index("lea rdi, [rel serial_kernel_idle]")
         self.assertGreater(idle_call, call_positions[-1])
 
+    def test_inactive_space_smoke_rejects_the_active_root_before_mapping(self):
+        entry = (Path(__file__).resolve().parents[1] / "kernel" / "entry.asm").read_text(encoding="utf-8")
+        smoke = entry[entry.index("Exercise the real inactive-space initializer's active-root rejection."):entry.index(".paging_space_active_root_smoke_done:")]
+        for token in (
+            "paging_space_active_root_smoke_target_info",
+            "PAGING_SPACE_CONTEXT.target_paging_info",
+            "PAGING_SPACE_CONTEXT.active_paging_info",
+            "mov ecx, PAGING_INFO_size / 8",
+            "rep movsq",
+            "call paging_space_init",
+            "PAGING_SPACE_ERROR_ACTIVE_ROOT",
+            "PAGING_SPACE_INFO.last_error",
+            "PAGING_SPACE_MAPPING.virtual_base",
+            "PAGING_SPACE_MAPPING.physical_base",
+            "PAGING_SPACE_MAPPING.page_count",
+            "PAGING_SPACE_MAPPING.owner_id",
+            "PAGING_SPACE_MAPPING.map_flags",
+            "PAGING_SPACE_MAPPING.flags",
+            "PAGING_SPACE_MAPPING.reserved",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, smoke)
+        self.assertIn("serial_paging_space_active_root_rejected", smoke)
+        self.assertIn("serial_paging_space_active_root_failed", smoke)
+        self.assertNotIn("call ap_trampoline_resources_map", smoke)
+        self.assertNotIn("call paging_commit_map_4k_full", smoke)
+
     def test_ready_marker_classification_requires_ordered_startup_progress(self):
         output = "\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER))
         self.assertEqual(classify_serial_output(output), "READY")
