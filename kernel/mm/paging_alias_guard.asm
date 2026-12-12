@@ -9,6 +9,9 @@
 ;       the lock; return EAX=1 only after release.
 ;   operation 3 (VALIDATE/SEAL): scan the READY root inventory without a target
 ;       interval, then seal it COMPLETE|SEALED and release the lock.
+;   operation 4 (VERIFY MANIFEST): scan every root against the existing sealed
+;       manifest without clearing/rebuilding it. May borrow the lock only when
+;       the current CPU is its verified owner; otherwise acquires it normally.
 ;
 ; The root inventory must be sealed and complete. Its active root must include
 ; the inherited UEFI/firmware mappings. The root manager must update that set
