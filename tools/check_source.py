@@ -1371,6 +1371,8 @@ if "PAGING_SPACE_UNMAP_CONTEXT.writable_alias_resolver" not in recheck_block or 
     raise AssertionError("Unmap must re-resolve writable aliases immediately before page-table mutation")
 if not re.search(r"lea rsi, \[rdi \+ rax \+ PAGING_SPACE_MAPPING_size - 8\]\s+lea rdi, \[rsi \+ PAGING_SPACE_MAPPING_size\]\s+imul ecx, PAGING_SPACE_MAPPING_size / 8\s+std\s+rep movsq\s+cld", unmap_code):
     raise AssertionError("Interior mapping-ledger split must shift records backward from the final qword")
+if not re.search(r"\.delete_tail_done:\s+dec dword \[r12 \+ PAGING_SPACE_INFO\.mapping_count\]\s+.*?mov rdi, \[r12 \+ PAGING_SPACE_INFO\.mappings_pointer\]\s+mov eax, \[r12 \+ PAGING_SPACE_INFO\.mapping_count\]\s+imul rax, PAGING_SPACE_MAPPING_size\s+add rdi, rax\s+xor eax, eax\s+mov ecx, PAGING_SPACE_MAPPING_size / 8\s+cld\s+rep stosq", unmap_code, re.S):
+    raise AssertionError("Removing a ledger row must scrub the newly unused final slot after compaction")
 first_pte_clear = PAGING_UNMAP.index("mov qword [rdx + rcx * 8], 0       ; Clear the one verified leaf PTE.")
 release_start = PAGING_UNMAP.index(".release_detached_tables:", first_pte_clear)
 mutation_code = PAGING_UNMAP[first_pte_clear:release_start]
