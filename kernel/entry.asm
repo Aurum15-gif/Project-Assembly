@@ -1136,6 +1136,8 @@ kernel_entry:
     call arch_serial_write_hex64
     mov edi, [rel address_space_build_info_record + ADDRESS_SPACE_BUILD_INFO.boot_error]
     call arch_serial_write_hex64
+    mov edi, [rel boot_map_plan_failure_stage]
+    call arch_serial_write_hex64
     mov edi, [rel boot_map_plan_info_record + BOOT_MAP_PLAN_INFO.last_error]
     call arch_serial_write_hex64
     mov edi, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.last_error]
