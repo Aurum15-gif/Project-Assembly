@@ -42,6 +42,14 @@ global address_space_build_owner_pa
 global address_space_build_owner_owner
 global address_space_build_owner_flags
 global address_space_build_owner_probe_status
+global address_space_build_owner_call_count
+global address_space_build_owner_callback_result
+global address_space_ledger_validator_seen
+global address_space_ledger_cookie_seen
+global address_space_ledger_pa_seen
+global address_space_ledger_owner_seen
+global address_space_ledger_flags_seen
+global address_space_ledger_return_seen
 extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
@@ -1245,6 +1253,22 @@ kernel_entry:
     call arch_serial_write_hex64
     mov edi, [rel address_space_build_owner_probe_status]
     call arch_serial_write_hex64
+    mov edi, [rel address_space_build_owner_call_count]
+    call arch_serial_write_hex64
+    mov edi, [rel address_space_build_owner_callback_result]
+    call arch_serial_write_hex64
+    mov rdi, [rel address_space_ledger_validator_seen]
+    call arch_serial_write_hex64
+    mov rdi, [rel address_space_ledger_cookie_seen]
+    call arch_serial_write_hex64
+    mov rdi, [rel address_space_ledger_pa_seen]
+    call arch_serial_write_hex64
+    mov edi, [rel address_space_ledger_owner_seen]
+    call arch_serial_write_hex64
+    mov edi, [rel address_space_ledger_flags_seen]
+    call arch_serial_write_hex64
+    mov edi, [rel address_space_ledger_return_seen]
+    call arch_serial_write_hex64
     jmp .memory_map_done
 .page_access_unavailable:
     lea rdi, [rel serial_page_access_unavailable]
@@ -2093,6 +2117,26 @@ address_space_build_owner_flags:
     resd 1
 alignb 16
 address_space_build_owner_probe_status:
+    resd 1
+alignb 16
+address_space_build_owner_call_count:
+    resd 1
+alignb 16
+address_space_build_owner_callback_result:
+    resd 1
+alignb 16
+address_space_ledger_validator_seen:
+    resq 1
+address_space_ledger_cookie_seen:
+    resq 1
+address_space_ledger_pa_seen:
+    resq 1
+alignb 16
+address_space_ledger_owner_seen:
+    resd 1
+address_space_ledger_flags_seen:
+    resd 1
+address_space_ledger_return_seen:
     resd 1
 alignb 8
 address_space_build_owner_pa:
