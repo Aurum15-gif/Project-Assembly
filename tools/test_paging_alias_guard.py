@@ -283,6 +283,52 @@ def manifest_slot_lookup(manifest: tuple[int, ...], physical_page: int) -> int |
     return None
 
 
+def manifest_table_model(manifest: tuple[int, ...]) -> list[int]:
+    slots = [0] * 65536
+    for page in manifest:
+        if page <= 0 or page & (PAGE - 1):
+            raise ValueError("invalid manifest page")
+        index = ((page >> 12) * 0x7F4A7C15) & 0xFFFF
+        for _ in range(65536):
+            if slots[index] == 0:
+                slots[index] = page + 1
+                break
+            if slots[index] == page + 1:
+                break
+            index = (index + 1) & 0xFFFF
+        else:
+            raise ValueError("manifest hash full")
+    return slots
+
+
+def validate_manifest_table_model(
+    slots: list[int], expected_count: int
+) -> int | None:
+    if len(slots) != 65536 or not (1 <= expected_count <= 32768):
+        return None
+    observed = 0
+    fingerprint = 0xCBF29CE484222325
+    for index, value in enumerate(slots):
+        fingerprint ^= index
+        fingerprint ^= value
+        fingerprint = (fingerprint * 0x100000001B3) & U64_MAX
+        if value == 0:
+            continue
+        physical_page = value - 1
+        if physical_page <= 0 or physical_page & (PAGE - 1):
+            return None
+        if manifest_slot_lookup(
+            tuple(v - 1 for v in slots if v), physical_page
+        ) != index:
+            return None
+        observed += 1
+        if observed > 32768:
+            return None
+    if observed != expected_count:
+        return None
+    return fingerprint
+
+
 class AliasGuardReferenceTests(unittest.TestCase):
 
     def test_manifest_lookup_returns_exact_slot_after_linear_probe_collisions(self) -> None:
@@ -308,6 +354,28 @@ class AliasGuardReferenceTests(unittest.TestCase):
         for page in manifest:
             self.assertEqual(manifest_slot_lookup(manifest, page), expected[page])
         self.assertIsNone(manifest_slot_lookup(manifest, 0x70000000))
+
+    def test_manifest_integrity_fingerprint_covers_all_slots_and_matches_count(self) -> None:
+        manifest = (0x1000, 0x2000, 0x3000)
+        slots = manifest_table_model(manifest)
+        fingerprint = validate_manifest_table_model(slots, len(manifest))
+        self.assertIsNotNone(fingerprint)
+        self.assertEqual(fingerprint, validate_manifest_table_model(slots, len(manifest)))
+        self.assertIsNone(validate_manifest_table_model(slots, len(manifest) + 1))
+        self.assertIsNone(validate_manifest_table_model(slots, 0))
+
+    def test_manifest_integrity_rejects_duplicate_or_malformed_hash_entries(self) -> None:
+        slots = manifest_table_model((0x1000, 0x2000))
+        occupied = [i for i, value in enumerate(slots) if value]
+        duplicate = slots.copy()
+        duplicate[(occupied[-1] + 1) & 0xFFFF] = duplicate[occupied[0]]
+        self.assertIsNone(validate_manifest_table_model(duplicate, 3))
+        malformed = slots.copy()
+        malformed[occupied[0]] = 0x1002
+        self.assertIsNone(validate_manifest_table_model(malformed, 2))
+        zero_page = slots.copy()
+        zero_page[occupied[0]] = 1
+        self.assertIsNone(validate_manifest_table_model(zero_page, 2))
 
     def test_manifest_lookup_rejects_unaligned_and_zero_physical_pages(self) -> None:
         manifest = (0x1000, 0x2000)
@@ -490,6 +558,17 @@ class AliasGuardReferenceTests(unittest.TestCase):
 
 
 class AliasGuardSourceContractTests(unittest.TestCase):
+
+    def test_manifest_integrity_validator_scans_all_slots_and_checks_each_hash_probe(self) -> None:
+        self.assertIn("GLOBAL paging_alias_manifest_validate", SOURCE)
+        block = SOURCE[SOURCE.index("paging_alias_manifest_validate:") : SOURCE.index("SECTION .bss")]
+        self.assertIn("PAGING_ALIAS_MANIFEST_HASH_SLOTS", block)
+        self.assertIn("PAGING_ALIAS_MANIFEST_MAX_TABLES", block)
+        self.assertIn("call paging_alias_manifest_find", block)
+        self.assertIn("cmp edx, r12d", block)
+        self.assertIn("cmp ebx, r14d", block)
+        self.assertIn("0xCBF29CE484222325", block)
+        self.assertIn("0x100000001B3", block)
 
     def test_manifest_generation_is_invalidated_and_published_before_ready(self) -> None:
         self.assertIn("GLOBAL paging_alias_manifest_generation", SOURCE)
