@@ -728,8 +728,16 @@ kernel_entry:
     ; Both root pointers intentionally name the currently active firmware CR3.
     ; The API must refuse to publish an inactive-space ledger and leave the
     ; caller's mapping storage untouched; it performs no page-table writes.
-    lea rax, [rel paging_info_record]
+    ; Use a distinct metadata record with the same CR3 root. The space
+    ; initializer independently rejects aliasing of its two PAGING_INFO inputs
+    ; before it reaches the more specific active-root identity check.
+    lea rsi, [rel paging_info_record]
+    lea rdi, [rel paging_space_active_root_smoke_target_info]
+    mov ecx, PAGING_INFO_size / 8
+    rep movsq
+    lea rax, [rel paging_space_active_root_smoke_target_info]
     mov [rel paging_space_active_root_smoke_context + PAGING_SPACE_CONTEXT.target_paging_info], rax
+    lea rax, [rel paging_info_record]
     mov [rel paging_space_active_root_smoke_context + PAGING_SPACE_CONTEXT.active_paging_info], rax
     lea rax, [rel paging_resolve_uefi_identity]
     mov [rel paging_space_active_root_smoke_context + PAGING_SPACE_CONTEXT.table_resolver], rax
@@ -1555,6 +1563,9 @@ page_access_ranges:
 alignb 16
 paging_space_active_root_smoke_info:
     resb PAGING_SPACE_INFO_size
+alignb 16
+paging_space_active_root_smoke_target_info:
+    resb PAGING_INFO_size
 alignb 16
 paging_space_active_root_smoke_mapping:
     resb PAGING_SPACE_MAPPING_size
