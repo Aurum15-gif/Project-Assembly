@@ -1,5 +1,40 @@
 # Native validation status
 
+## Milestone 167 — inactive address-space active-root rejection
+
+Added one bounded startup probe of the actual paging_space_init entry point.
+The probe clones the active PAGING_INFO into a distinct target metadata record
+but retains the same root physical address. It initializes a caller-owned
+address-space context and seeds the mapping row with sentinels. The routine
+must return PAGING_SPACE_ERROR_ACTIVE_ROOT, leave PAGING_SPACE_INFO invalid
+with the exact last_error code, and leave all mapping-row fields unchanged.
+
+This exact active-root result proves rejection occurs before the global
+mutation lock is acquired and before mapping storage is cleared. The source
+audit allows only this one paging_space_init call and checks its target/active
+identity setup and postconditions. Other mutating address-space and AP mapping
+APIs remain prohibited from startup.
+
+Hosted validation:
+- GitHub Actions run #630 (run ID 48905013014) passed on commit
+  cea05364bc68b7a9d29bdda9f4685538d888483c.
+- Source/ABI audits, boot regressions, transactional build checks, ACPI/PCIe/
+  AML/UEFI checks, and allocator/paging/address-space reference tests passed.
+- Native NASM assembly/link and OVMF/QEMU boot passed. The serial log confirms
+  the active-CR3 rejection marker followed by the kernel idle-loop marker.
+- NMI/vector-2, machine-check/vector-18, and double-fault/vector-8 via IST1
+  delivery passed. Native build and virtual boot were recorded as true;
+  final CI outcome enforcement passed.
+
+Validation boundary:
+- This is a negative active-root gate test. It does not create/register an
+  inactive root, map AP pages, write page tables, seal an address space,
+  switch CR3, or launch an AP.
+- Successful private-root construction, AP resource mapping and mapping-ledger
+  publication remain future work; physical-hardware validation is outstanding.
+
+---
+
 ## Milestone 166 — live AP page-access zero gate
 
 Extended ap_trampoline_resources_runtime_smoke to receive the actual
