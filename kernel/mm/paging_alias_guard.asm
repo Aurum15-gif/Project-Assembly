@@ -40,7 +40,7 @@ GLOBAL paging_alias_scan_table
 GLOBAL paging_alias_guard_held_for_range
 GLOBAL paging_alias_manifest_ready
 GLOBAL paging_alias_manifest_count
-GLOBAL paging_alias_manifest_pages
+GLOBAL paging_alias_manifest_hash
 
 %define AG_LOCAL_BASE       0
 %define AG_LOCAL_END        8
@@ -1075,7 +1075,6 @@ paging_alias_manifest_add:
     imul rax, rax, 0x7F4A7C15
     and eax, (PAGING_ALIAS_MANIFEST_HASH_SLOTS - 1)
     lea r8, [rel paging_alias_manifest_hash]
-    lea r9, [rel paging_alias_manifest_pages]
     xor ecx, ecx
 .manifest_add_probe:
     mov rdx, [r8 + rax * 8]
@@ -1094,7 +1093,6 @@ paging_alias_manifest_add:
     mov ebx, [rel paging_alias_manifest_count]
     cmp ebx, PAGING_ALIAS_MANIFEST_MAX_TABLES
     jae .manifest_add_fail
-    mov [r9 + rbx * 8], r12
     inc ebx
     mov [rel paging_alias_manifest_count], ebx
     lea rdx, [r12 + 1]
@@ -1125,11 +1123,10 @@ paging_alias_guard_roots_pointer: resq 1
 paging_alias_guard_root_count: resd 1
 paging_alias_guard_root_capacity: resd 1
 align 64
-paging_alias_manifest_ready: resd 1
-paging_alias_manifest_count: resd 1
-align 64
-paging_alias_manifest_pages:
-    resq PAGING_ALIAS_MANIFEST_MAX_TABLES
+paging_alias_manifest_ready:
+    resd 1
+paging_alias_manifest_count:
+    resd 1
 align 64
 paging_alias_manifest_hash:
     resq PAGING_ALIAS_MANIFEST_HASH_SLOTS
