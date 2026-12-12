@@ -426,4 +426,7 @@ The root inventory's existing firmware-identity table resolvers have not yet
 been migrated to a post-handoff resolver set for future alias-guard scans;
 no alias-guard scan or page-table mutation is performed after the handoff in
 this milestone. Future root mutations must first provide resolvers that remain
-valid in the kernel root for every retained root descriptor.
+valid in the kernel root for every retained root descriptor. The concrete
+coverage blocker and required full-tree manifest/aperture/scan sequence are
+documented in `docs/POST_HANDOFF_ROOT_RESOLVER_DESIGN.md` (M182); that design
+is not yet implemented and does not change the mutation-disabled boundary.
