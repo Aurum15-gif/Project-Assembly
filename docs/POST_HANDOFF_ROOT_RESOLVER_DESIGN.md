@@ -57,6 +57,78 @@ UEFI table-page owner validator for each target page, and the established
 MMIO/cache-policy checks. It must not claim, zero, free, or otherwise transfer
 ownership of firmware table pages.
 
+#### Sparse aperture layout derived from the existing manifest hash
+
+The manifest implementation already maintains a 65,536-slot open-addressed
+hash table, with PA+1 as the occupied-slot value and zero as the empty sentinel.
+Its initial slot is:
+
+```text
+slot = ((physical_page >> 12) * 0x7F4A7C15) & 0xFFFF
+```
+
+Collisions advance by one slot with wraparound. The aperture can reuse that
+exact slot as its virtual-page index:
+
+```text
+VA = aperture_base + slot * 4096
+```
+
+Only occupied hash slots receive PTEs. Empty slots remain unmapped. At the
+current 32,768-page manifest limit this is a sparse 65,536-slot (256 MiB)
+virtual interval with at most 32,768 4-KiB leaves. This avoids a second
+per-page PA-to-VA index and makes lookup use the same probe sequence as
+manifest insertion. The slot-to-VA arithmetic is valid only while the
+manifest table is ready, immutable, and bound to the exact root-set generation
+captured by the aperture record.
+
+The dedicated aperture lifecycle record must bind at least:
+- candidate root physical address and candidate-root generation;
+- sealed root-set generation and inherited firmware-root identity;
+- manifest hash-table address, slot count, and occupied-page count;
+- aperture virtual base and full 256 MiB extent;
+- mapping policy (present, supervisor, read-only, NX, WB/PAT index zero);
+- a manifest fingerprint or equivalent immutable-content check;
+- lifecycle state distinguishing reserved, building, verified, and failed.
+
+The record is not a PAGING_SPACE_MAPPING: that ledger describes a contiguous
+physical extent, while these aliases intentionally map noncontiguous physical
+pages. The aperture record is the authority for the sparse PA-to-slot mapping;
+it must not be converted into a fabricated contiguous mapping row.
+
+#### Reservation and installation serialization
+
+The full aperture interval must be reserved against unrelated virtual mappings
+before the first PTE is committed. The current guard registry only models one
+unmapped AP stack guard page followed by its stack; it does not reserve an
+arbitrary 256 MiB interval. Do not overload that AP-stack record or publish the
+aperture without an equivalent range reservation.
+
+A future generic reservation must be root-scoped, generation-bound, checked
+against all existing mappings and reservations, and serialized by the shared
+mutation lock. The aperture installer needs an explicit authorization token
+that permits it to populate occupied hash slots inside its own reservation;
+ordinary mapping requests must continue to reject the entire reserved interval.
+The token must be checked by the planner and commit path, not trusted from a
+caller-supplied owner integer alone.
+
+#### Independent sparse-range verification
+
+Verification must cover all 65,536 slots, not only occupied entries:
+- For an occupied PA+1 slot, independently walk the candidate root at
+  aperture_base + slot * 4096 and require the exact PA, present, supervisor,
+  read-only, NX, and WB/PAT-index-zero effective attributes.
+- For an empty slot, require that no present translation exists at its VA.
+- Require the number of occupied slots and successful exact translations to
+  equal the manifest count; reject duplicate PAs, duplicate VAs, stale
+  generations, malformed hash entries, and any unexpected leaf in the extent.
+
+A partial installation or failed verification leaves the candidate root
+unactivatable and the aperture lifecycle failed. Do not publish resolver
+readiness, rebind root descriptors, or enable post-handoff mutation on that
+path. Firmware table pages remain firmware-owned and are never reclaimed by
+aperture teardown.
+
 The aperture layout must be checked against all existing kernel mappings and
 the direct-map window before any PTE is committed. Keep a manifest mapping
 each table PA to its assigned VA. Do not infer an alias by arithmetic unless
