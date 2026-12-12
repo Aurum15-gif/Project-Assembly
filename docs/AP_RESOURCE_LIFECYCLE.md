@@ -1,5 +1,36 @@
 # AP resource lifecycle coordinator and concrete dispatcher — Milestone 90
 
+## Live AP resource reservation smoke — Milestone 165
+
+Startup now executes a bounded BSP-side smoke of
+`ap_trampoline_resources_allocate` against the initialized physical-page
+allocator. The routine takes the shared paging mutation lock with IF clear and
+uses caller-owned BSS storage for one 96-byte resource record and one
+128-byte request. It first supplies a deliberately noncanonical CPU-local VA
+and requires `AP_TRAMPOLINE_RESOURCE_STATUS_INVALID` while the resource record
+and allocator counters/generation remain unchanged.
+
+The valid request uses a one-page (4-KiB) stack and a 4-KiB CPU-local object
+whose VA begins at offset `0x123`. The allocator must therefore reserve two
+physical pages for the CPU-local extent. The smoke checks the READY state,
+the resource record's allocator generation, exact stack/local page counts,
+dedicated `PAGE_OWNER_AP_STACK` and `PAGE_OWNER_AP_CPU_LOCAL` ledger rows,
+and the allocator page-counter changes. It then releases CPU-local followed
+by stack, as required by reverse acquisition order, and proves the original
+free/owned page totals, generation delta, owner count, and free-range count
+are restored. If a release fails, the smoke retries only the exact extent it
+still tracks; any remaining ownership is kept in
+`AP_TRAMPOLINE_RESOURCE_STATE_ROLLBACK_REQUIRED`.
+
+The smoke runs after M164's general allocator test and before
+`page_access_init` snapshots the allocator generation. It does not map or
+initialize AP pages, inspect their contents, create an inactive root, prepare
+a mailbox, send INIT/SIPI, activate CR3, or execute code on an AP. Only the
+resource-allocation API is executed at runtime; mapping, binding, initialization,
+and the lifecycle dispatcher remain source/reference tested only.
+
+
+
 ## Scope
 
 Milestone 89 introduced a durable coordinator for the lifetime of one AP's
@@ -175,10 +206,11 @@ space, teardown, allocator, request, journal, and callback metadata must stay
 resident until completion. A FAILED lifecycle intentionally retains any pages
 whose safe release has not been proven.
 
-This is a source implementation with reference and source-contract tests, not
-an executed NASM runtime. `make check-audit`, `check-boot`,
-`check-build-transaction`, `check-firmware`, and `check-memory` passed
-independently for Milestone 90. Native NASM assembly/link, QEMU/OVMF boot, and
-hardware validation are still required. The dispatcher is not called by
-startup; AP startup, INIT/SIPI delivery, CR3 activation, TLB invalidation,
-AP-side execution, and multicore operation remain disabled.
+The lifecycle coordinator, concrete dispatcher, mapping/recovery,
+binding, initialization, root retirement, teardown, and AP-side paths remain
+reference/source-contract implementations and are not invoked by startup.
+M165 executes only the separate physical resource reservation API described
+above. The normal native/QEMU validation gates must pass before relying on
+that smoke; physical-hardware validation is still outstanding. AP startup,
+INIT/SIPI delivery, CR3 activation, TLB invalidation for AP execution, AP-side
+execution, and multicore operation remain disabled.
