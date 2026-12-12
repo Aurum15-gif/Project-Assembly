@@ -1673,7 +1673,7 @@ boot_map_structs = {
         "flags": 0, "last_error": 4, "root_physical": 8,
         "expected_pages": 16, "committed_pages": 24, "committed_bytes": 32,
         "estimated_table_pages": 40, "failed_physical": 48,
-        "current_range": 56, "reserved": 60, "allocator_generation": 64,
+        "current_range": 56, "plan_error": 60, "allocator_generation": 64,
     }),
     "BOOT_MAP_CONTEXT": (120, {
         "boot_info": 0, "memory_map_info": 8, "cache_policy_info": 16,
