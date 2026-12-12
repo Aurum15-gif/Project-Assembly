@@ -54,6 +54,7 @@ extern direct_map_plan_build
 extern direct_map_validate_cache
 extern direct_map_install
 extern boot_map_target_validate
+extern boot_map_plan_paging_detail
 extern address_space_build_inactive
 extern address_space_build_seal
 extern direct_map_install_target_validate
@@ -1137,6 +1138,16 @@ kernel_entry:
     mov edi, [rel address_space_build_info_record + ADDRESS_SPACE_BUILD_INFO.boot_error]
     call arch_serial_write_hex64
     mov edi, [rel boot_map_plan_failure_stage]
+    call arch_serial_write_hex64
+    mov edi, [rel boot_map_plan_paging_detail]
+    call arch_serial_write_hex64
+    mov edi, [rel inactive_root_smoke_target_info + PAGING_INFO.flags]
+    call arch_serial_write_hex64
+    mov edi, [rel inactive_root_smoke_target_info + PAGING_INFO.level_count]
+    call arch_serial_write_hex64
+    mov edi, [rel inactive_root_smoke_target_info + PAGING_INFO.virtual_address_bits]
+    call arch_serial_write_hex64
+    mov edi, [rel inactive_root_smoke_target_info + PAGING_INFO.physical_address_bits]
     call arch_serial_write_hex64
     mov edi, [rel boot_map_plan_info_record + BOOT_MAP_PLAN_INFO.last_error]
     call arch_serial_write_hex64
