@@ -1823,12 +1823,11 @@ fault-injection gates. The candidate remains inactive and is not activation-
 ready; physical-hardware testing is still outstanding.
 
 
-## Milestone 35 — inactive address-space accounting seal
+## Milestone 35 — inactive address-space accounting seal (native/startup integration completed by M175)
 
-**Source integrated:** yes
-**Reference/source-structure checks:** passing (`make check`)
-**NASM assembly and link:** not verified in this environment
-**QEMU/OVMF boot:** not performed
+**Original source integration:** yes
+**M35-era reference/source checks:** passing
+**Native assembly/link and QEMU/OVMF:** verified by M175 PR/push CI
 **Physical hardware:** not tested
 
 ### Implemented
@@ -1850,10 +1849,12 @@ ready; physical-hardware testing is still outstanding.
    INVLPG, or perform TLB operations. Existing leaf-by-leaf verification stays
    the responsibility of the installers.
 
-The new assembly routine is covered only by source-structure checks and Python
-reference suites; NASM is unavailable, so native assembly/link validation and
-QEMU/OVMF boot tests remain outstanding. Do not use this source on the target
-PC yet.
+At the M35 implementation stage this routine had only source-structure
+and Python reference coverage. M175 later integrated it into startup and
+validated the combined direct-map/boot-map installer accounting, translation
+re-walk, and build-seal path with native assembly/link and OVMF/QEMU. The
+candidate root remains inactive and not activation-ready; physical-hardware
+testing is still outstanding.
 
 
 ## Milestone 36 — Verified mapping-ledger integration
@@ -1878,16 +1879,17 @@ root identity, and allocator generation; the final seal checks those fields.
 Boot-map registration is not transactional across multiple extents. If a
 later extent fails, the inactive root and its partially populated ledger must
 both be discarded and initialized again; callers must not attempt to activate
-or resume that build. The current build path remains an unintegrated kernel API, not a
-boot-time invocation. No CR3 activation was added.
+or resume that build. At M36 this builder was not yet called by startup. M175
+supersedes that integration boundary: startup now invokes the ordered builder,
+registers each planned continuity extent, verifies the resulting mappings, and
+publishes the build seal. No CR3 activation or TLB operation is added.
 
 
 ## Milestone 37 — mapping permission and cache-selector re-verification
 
-**Source integrated:** yes
-**Reference/source-structure checks:** passing (`make check`)
-**NASM assembly and link:** not verified in this environment
-**QEMU/OVMF boot:** not performed
+**Original source integration:** yes
+**M37-era source/reference checks:** passing
+**Native assembly/link and QEMU/OVMF:** verified by M175 PR/push CI
 **Physical hardware:** not tested
 
 ### Implemented
