@@ -3996,6 +3996,8 @@ paging_aperture_root_activation_ready:
     push rbx
     push r12
     push r13
+    push r14
+    push r15
     mov rbx, rdi
     mov r12, rsi
     mov r13, rdx
@@ -4042,6 +4044,8 @@ paging_aperture_root_activation_ready:
 .apready_bad_frame:
     xor eax, eax
 .apready_done:
+    pop r15
+    pop r14
     pop r13
     pop r12
     pop rbx
