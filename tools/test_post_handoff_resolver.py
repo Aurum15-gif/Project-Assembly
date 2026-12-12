@@ -959,10 +959,6 @@ class FirmwareTableManifestTests(unittest.TestCase):
         self.assertIn("cmp rax, [rsp + SPACE_LOCAL_PA]", register)
 
 
-if __name__ == "__main__":
-    unittest.main(verbosity=2)
-
-
 class ApertureRegistrySourceContractTests(unittest.TestCase):
     def test_registry_is_distinct_root_scoped_and_bounded(self) -> None:
         self.assertIn("%define PAGING_APERTURE_MAX_RESERVATIONS 16", APERTURE_ABI)
@@ -1001,3 +997,7 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
         self.assertIn("call paging_space_validate_pair", block)
         self.assertIn("PAGING_ERROR_NOT_PRESENT", block)
         self.assertIn("PAGING_APERTURE_ERROR_MAPPED", block)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
