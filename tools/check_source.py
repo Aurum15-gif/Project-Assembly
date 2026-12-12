@@ -1380,7 +1380,7 @@ if re.search(r"\bcall\b", "\n".join(line.split(";", 1)[0] for line in mutation_c
     raise AssertionError("Unmap must perform no callbacks between the first PTE clear and ledger completion")
 if "paging_space_unmap_page" in KERNEL:
     raise AssertionError("The inactive unmap backend must not be enabled on the boot path")
-print("Paging unmap: verified single-page PTE clear, empty-table pruning, ledger split, table-page reclamation, no active-root/TLB operation.")
+print("Paging unmap: verified single-page PTE clear, empty-table pruning, ledger split/compaction, vacated-slot scrub, table-page reclamation, no active-root/TLB operation.")
 
 # The direct-map subsystem produces a fail-closed layout for allocator-managed
 # WB-eligible RAM only. Its addresses remain prospective until a later backend
