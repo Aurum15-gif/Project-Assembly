@@ -846,7 +846,7 @@ kernel_entry:
     mov [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_context], rax
     lea rax, [rel inactive_root_smoke_mappings]
     mov [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.mapping_storage], rax
-    mov dword [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.mapping_capacity], 8
+    mov dword [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.mapping_capacity], PAGING_SPACE_MAX_MAPPINGS
     mov dword [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.flags], PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT_VALID
     mov qword [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.reserved], 0
     lea rdi, [rel page_allocator_root_smoke_context]
@@ -2084,7 +2084,7 @@ inactive_root_smoke_space_context:
     resb PAGING_SPACE_CONTEXT_size
 alignb 16
 inactive_root_smoke_mappings:
-    resb (8 * PAGING_SPACE_MAPPING_size)
+    resb (PAGING_SPACE_MAX_MAPPINGS * PAGING_SPACE_MAPPING_size)
 alignb 16
 boot_map_plan_info_record:
     resb BOOT_MAP_PLAN_INFO_size
