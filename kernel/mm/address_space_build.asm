@@ -106,12 +106,23 @@ address_space_build_validate_mapping_owner:
     jz .mapping_owner_done_no
     test rax, 7
     jnz .mapping_owner_done_no
+    mov edx, [rax + BOOT_MAP_PLAN_INFO.flags]
+    mov ecx, edx
+    and ecx, ~(BOOT_MAP_FLAG_VALID | BOOT_MAP_FLAG_PLAN_ONLY | BOOT_MAP_FLAG_GOP_FB_UNDESCRIBED)
+    jnz .mapping_owner_done_no
+    and edx, (BOOT_MAP_FLAG_VALID | BOOT_MAP_FLAG_PLAN_ONLY)
+    cmp edx, (BOOT_MAP_FLAG_VALID | BOOT_MAP_FLAG_PLAN_ONLY)
+    jne .mapping_owner_done_no
     mov r8, [rax + BOOT_MAP_PLAN_INFO.ranges_pointer]
     test r8, r8
     jz .mapping_owner_done_no
+    cmp r8, [r15 + BOOT_MAP_CONTEXT.ranges_pointer]
+    jne .mapping_owner_done_no
     mov [rsp], r8
     mov ebp, [rax + BOOT_MAP_PLAN_INFO.range_count]
     cmp ebp, [rax + BOOT_MAP_PLAN_INFO.range_capacity]
+    ja .mapping_owner_done_no
+    cmp ebp, [r15 + BOOT_MAP_CONTEXT.ranges_capacity]
     ja .mapping_owner_done_no
     cmp ebp, BOOT_MAP_MAX_RANGES
     ja .mapping_owner_done_no
