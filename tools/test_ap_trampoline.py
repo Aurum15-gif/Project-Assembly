@@ -396,6 +396,10 @@ class ReferenceTests(unittest.TestCase):
 
 
 class SourceContractTests(unittest.TestCase):
+    def test_gdt_code_and_data_descriptors_predeclare_accessed_bits(self):
+        self.assertIn("dq 0x00AF9B000000FFFF", IMAGE)
+        self.assertIn("dq 0x00CF93000000FFFF", IMAGE)
+
     def test_image_is_assembled_as_one_page(self):
         self.assertIn("CPU X64", IMAGE)
         self.assertIn("BITS 16", IMAGE)
