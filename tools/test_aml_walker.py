@@ -100,11 +100,11 @@ def parse_namestring(data: bytes, start: int, end: int) -> int:
             raise ValueError("truncated NameSeg")
         segment = data[cursor:cursor + 4]
         first = segment[0]
-        if not (first == 0x5F or 0x41 <= first <= 0x5A or 0x61 <= first <= 0x7A):
+        if not (first == 0x5F or 0x41 <= first <= 0x5A):
             raise ValueError("invalid NameSeg lead character")
         for char in segment[1:]:
             if not (char == 0x5F or 0x30 <= char <= 0x39
-                    or 0x41 <= char <= 0x5A or 0x61 <= char <= 0x7A):
+                    or 0x41 <= char <= 0x5A):
                 raise ValueError("invalid NameSeg character")
         cursor += 4
     return cursor
@@ -199,6 +199,8 @@ def main() -> None:
     expect_status(b"\x10\x70\x01", STATUS_MALFORMED, "reserved PkgLength bits")
     expect_status(b"\x10\x06ABCD", STATUS_MALFORMED, "package range overrun")
     expect_status(aml_package(b"\x10", b"1BCD"), STATUS_MALFORMED, "invalid NameSeg")
+    expect_status(aml_package(b"\x10", b"abcd"), STATUS_MALFORMED, "lowercase NameSeg lead")
+    expect_status(aml_package(b"\x10", b"ABCd"), STATUS_MALFORMED, "lowercase NameSeg character")
     expect_status(aml_package(b"\x14", b"MTHD"), STATUS_MALFORMED, "missing MethodFlags")
     expect_status(aml_package(b"\x5B\x83", b"CPU0\x01\x00"), STATUS_MALFORMED,
                   "short Processor header")

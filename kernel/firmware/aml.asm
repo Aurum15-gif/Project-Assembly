@@ -156,8 +156,8 @@ aml_parse_namestring:
     jmp .segments
 
 .segments:
-    ; Each NameSeg is exactly four bytes. The first byte must be a letter or
-    ; underscore; the remaining three may also contain decimal digits.
+    ; AML NameSeg uses uppercase ASCII A-Z or underscore as its lead, then
+    ; uppercase A-Z, digits, or underscore for the remaining three bytes.
 .segment_loop:
     mov rcx, rsi
     sub rcx, r8
@@ -168,13 +168,8 @@ aml_parse_namestring:
     cmp al, '_'
     je .lead_valid
     cmp al, 'A'
-    jb .lead_lower
-    cmp al, 'Z'
-    jbe .lead_valid
-.lead_lower:
-    cmp al, 'a'
     jb .invalid
-    cmp al, 'z'
+    cmp al, 'Z'
     ja .invalid
 .lead_valid:
     movzx eax, byte [r8 + 1]
@@ -211,13 +206,8 @@ aml_parse_namestring:
     jbe .char_valid
 .char_upper:
     cmp al, 'A'
-    jb .char_lower
-    cmp al, 'Z'
-    jbe .char_valid
-.char_lower:
-    cmp al, 'a'
     jb .char_invalid
-    cmp al, 'z'
+    cmp al, 'Z'
     ja .char_invalid
 .char_valid:
     clc
