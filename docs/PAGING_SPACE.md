@@ -96,6 +96,34 @@ not create or edit page-table entries. All page-table writers for the same
 address space must use the same serialization contract or provide stronger
 external exclusion.
 
+## Runtime active-root rejection guard — Milestone 167
+
+Startup now invokes paging_space_init once with two distinct PAGING_INFO
+records whose root_physical fields both identify the currently active firmware
+CR3 root. The call must return PAGING_SPACE_ERROR_ACTIVE_ROOT. The test checks
+that PAGING_SPACE_INFO remains invalid and reports that exact error, while all
+sentinel fields in the caller-provided PAGING_SPACE_MAPPING row remain
+unchanged.
+
+This probe specifically verifies the root-identity gate, not merely rejection
+of aliased control-block pointers: the target metadata record is a separate
+copy of the active paging snapshot. The API therefore reaches its explicit
+active-root rejection before acquiring the global mutation lock or clearing
+the mapping array. No map callback, page-table writer, table allocator,
+address-space seal, CR3 change, or AP launch is involved.
+
+GitHub Actions run #630 (run ID 48905013014) passed on commit
+cea05364bc68b7a9d29bdda9f4685538d888483c. Native NASM assembly/link and
+OVMF/QEMU boot passed; the serial log records the active-root rejection
+before the idle-loop marker. All five host-validation groups, NMI/vector-2,
+machine-check/vector-18, and double-fault/vector-8 via IST1 tests passed, as
+did final CI outcome enforcement.
+
+The result is limited to a live rejection test. It does not construct or
+register a private inactive root, commit an AP mapping, or exercise the
+successful paging-space registration path. The active firmware root remains
+untouched and AP startup remains disabled.
+
 ## Unregistering after a separate unmap
 
 `paging_space_unregister_unmapped` accepts only an exact match for one whole
