@@ -88,6 +88,7 @@ extern page_allocator_runtime_smoke
 extern page_allocator_inactive_root_smoke
 extern page_allocator_inactive_mapping_smoke
 extern page_allocator_validate_table_owner_claim
+extern page_allocator_validate_table_owner
 extern page_allocator_mapping_resolve_writable_alias
 extern page_allocator_mapping_table_allocate
 extern page_allocator_mapping_table_release
@@ -1116,6 +1117,14 @@ kernel_entry:
     jne .address_space_build_failed
     cmp rax, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.allocator_generation]
     jne .address_space_access_refresh_failed
+
+    ; The root-set descriptor was enrolled by M173 with the original
+    ; allocator-ledger callback. M175 used the stricter callback while building;
+    ; restore the descriptor-identical callback before the seal reuses it.
+    lea rax, [rel page_allocator_validate_table_owner]
+    mov [rel inactive_root_smoke_space_context + PAGING_SPACE_CONTEXT.table_owner_validator], rax
+    lea rax, [rel page_allocator_info_record]
+    mov [rel inactive_root_smoke_space_context + PAGING_SPACE_CONTEXT.table_owner_cookie], rax
 
     lea rdi, [rel address_space_build_context_record]
     call address_space_build_seal
