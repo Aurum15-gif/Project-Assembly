@@ -6,6 +6,7 @@
 ; PCID 0 is reserved and the target has never been loaded, so no target TLB
 ; translations can exist; this routine does not issue INVLPG/INVPCID. Global
 ; entries are rejected. Data-page ownership is intentionally retained.
+; Whole-row deletion scrubs the newly unused ledger slot after compaction.
 ;
 ; ABI:
 ;   paging_space_unmap_page(
@@ -827,6 +828,18 @@ paging_space_unmap_page:
     rep movsq
 .delete_tail_done:
     dec dword [r12 + PAGING_SPACE_INFO.mapping_count]
+
+    ; Keep the first unused ledger slot deterministic after row compaction.
+    ; The active count is already reduced, so this address is exactly the
+    ; vacated final row and remains within the caller's allocated capacity.
+    mov rdi, [r12 + PAGING_SPACE_INFO.mappings_pointer]
+    mov eax, [r12 + PAGING_SPACE_INFO.mapping_count]
+    imul rax, PAGING_SPACE_MAPPING_size
+    add rdi, rax
+    xor eax, eax
+    mov ecx, PAGING_SPACE_MAPPING_size / 8
+    cld
+    rep stosq
 .ledger_done:
     inc qword [r12 + PAGING_SPACE_INFO.generation]
     mov dword [r12 + PAGING_SPACE_INFO.last_error], PAGING_SPACE_ERROR_NONE

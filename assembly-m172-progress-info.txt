@@ -1,0 +1,23 @@
+Milestone 172 — scrub vacated mapping-ledger slots
+
+Changed kernel/mm/paging_unmap.asm so whole-row removal clears the first
+unused mapping-array slot after tail compaction and after decrementing
+mapping_count. The slot is computed from the reduced active count and the
+record size, then zeroed with cld/rep stosq. This makes inactive caller-owned
+ledger storage deterministic without changing any live mapping row.
+
+Extended tools/test_paging_unmap.py with a two-row sequence. Removing the
+first row must compact the second row intact, preserve its exact page-table
+translation and allocator owner claim, and reclaim no shared intermediate
+tables. Removing the remaining row must empty the ledger and reclaim the
+ordinary child-table chain while retaining the root.
+
+Extended tools/check_source.py to require the count-decrement-before-scrub
+ordering and the exact record-sized zeroing loop. Updated the README current
+milestone section, paging-space and unmap contracts, and native-validation
+progress documentation.
+
+Validation status at commit preparation: reference tests and source audits
+have not yet been executed in a native repository checkout. Hosted CI is the
+required validation for this direct GitHub edit. No NASM/QEMU/OVMF result is
+claimed here.

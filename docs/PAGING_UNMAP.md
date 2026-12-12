@@ -1,5 +1,14 @@
 # One-page inactive address-space unmap — Milestone 27
 
+## Milestone 172 ledger-slot hygiene
+
+After whole-row removal and sorted-tail compaction, the backend decrements
+`mapping_count` and zeroes exactly the first unused `PAGING_SPACE_MAPPING`
+slot. Its address is derived from the reduced count, so the scrub is confined
+to caller-provided capacity and cannot overwrite a live record. This is
+metadata hygiene only; PTE mutation, child-table reclamation, data-page
+ownership, and inactive-root TLB policy are unchanged.
+
 ## Scope and TLB policy
 
 `kernel/mm/paging_unmap.asm` implements `paging_space_unmap_page` for one
