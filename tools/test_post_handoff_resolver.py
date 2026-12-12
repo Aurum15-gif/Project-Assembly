@@ -246,6 +246,11 @@ def reserve_aperture_model(
         return None
     if not is_canonical_high(aperture_base, virtual_bits) or not is_canonical_high(end - 1, virtual_bits):
         return None
+    expected_aliases = build_aperture_alias_plan(
+        manifest, aperture_base, virtual_bits, slot_count=slot_count
+    )
+    if aliases != expected_aliases:
+        return None
     if not validate_alias_aperture(manifest, aliases, aperture_base, length, virtual_bits):
         return None
     for start, stop in existing_ranges:
@@ -547,8 +552,10 @@ class FirmwareTableManifestTests(unittest.TestCase):
         self.assertIsNone(reserve_aperture_model(0, 1, manifest, aliases, base))
         self.assertIsNone(reserve_aperture_model(0x8001, 1, manifest, aliases, base))
         self.assertIsNone(reserve_aperture_model(0x8000, 0, manifest, aliases, base))
-        wrong = (Alias(0x2000, aliases[0].virtual_page),)
-        self.assertIsNone(reserve_aperture_model(0x8000, 1, manifest, wrong, base))
+        wrong_pa = (Alias(0x2000, aliases[0].virtual_page),)
+        wrong_slot = (Alias(0x1000, base + PAGE),)
+        self.assertIsNone(reserve_aperture_model(0x8000, 1, manifest, wrong_pa, base))
+        self.assertIsNone(reserve_aperture_model(0x8000, 1, manifest, wrong_slot, base))
 
     def test_existing_space_ledger_page_limit_exceeds_manifest_budget(self) -> None:
         from pathlib import Path
