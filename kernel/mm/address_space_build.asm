@@ -529,6 +529,7 @@ address_space_build_inactive:
     mov dword [rel address_space_build_ledger_error], 0xFFFFFFFF
 .ledger_boot_fail_recorded:
     add rsp, 80
+    jmp .ledger_error
 .ledger_owner_context_error:
     mov dword [rel address_space_build_ledger_error], 0xFFFFFFFD
     mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
