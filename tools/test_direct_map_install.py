@@ -233,6 +233,32 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
         self.assertIn("call direct_map_plan_address", validator)
         self.assertIn("DIRECT_MAP_FLAG_PLAN_ONLY", validator)
 
+    def test_preflight_requires_distinct_inactive_root_and_matching_cpu_mode(self):
+        preflight = INSTALL_ASM.split("direct_map_install_preflight_impl:", 1)[1]
+        self.assertIn("cmp rdx, [r12 + PAGING_INFO.root_physical]", preflight)
+        self.assertIn("je .pre_paging", preflight)
+        self.assertIn("PAGING_INFO.cr0", preflight)
+        self.assertIn("PAGING_INFO.cr4", preflight)
+        self.assertIn("PAGING_INFO.efer", preflight)
+        self.assertIn("PAGING_INFO.cr3_raw", preflight)
+        self.assertIn("PAGING_FLAG_LA57", preflight)
+
+    def test_preflight_requires_interrupts_disabled_and_global_lock(self):
+        preflight = INSTALL_ASM.split("direct_map_install_preflight_impl:", 1)[1]
+        self.assertIn("pushfq", preflight)
+        self.assertIn("test ecx, 0x200", preflight)
+        self.assertIn("call paging_global_lock_try_acquire", preflight)
+        self.assertIn("call paging_global_lock_is_owned", preflight)
+        self.assertIn("DIRECT_MAP_INSTALL_ERROR_IF_ENABLED", preflight)
+        self.assertIn("DIRECT_MAP_INSTALL_ERROR_LOCKED", preflight)
+
+    def test_preflight_budgets_free_pages_and_owner_slots_before_build(self):
+        preflight = INSTALL_ASM.split("direct_map_install_preflight_impl:", 1)[1]
+        self.assertIn("DIRECT_MAP_INSTALL_INFO.estimated_table_pages", preflight)
+        self.assertIn("PAGE_ALLOCATOR_INFO.free_pages", preflight)
+        self.assertIn("PF_OWNER_SLOTS", preflight)
+        self.assertIn("DIRECT_MAP_INSTALL_ERROR_CAPACITY", preflight)
+
     def test_preflight_checks_root_ownership_and_allocator_generation(self):
         preflight = INSTALL_ASM.split("direct_map_install_preflight_impl:", 1)[1]
         self.assertIn("PAGING_COMMIT_CONTEXT.table_owner_validator", preflight)
