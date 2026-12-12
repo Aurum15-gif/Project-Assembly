@@ -1010,6 +1010,8 @@ kernel_entry:
     mov rax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.generation]
     cmp rax, [rel page_access_info_record + PAGE_ACCESS_INFO.allocator_generation]
     jne .direct_map_access_refresh_failed
+    cmp rax, [rel direct_map_install_info + DIRECT_MAP_INSTALL_INFO.allocator_generation]
+    jne .direct_map_access_refresh_failed
 
     lea rdi, [rel serial_direct_map_install_ready]
     call arch_serial_write
