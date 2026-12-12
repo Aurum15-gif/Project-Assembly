@@ -16,6 +16,7 @@ PAGING_COMMIT_SOURCE = (ROOT / "kernel/mm/paging_commit.asm").read_text()
 PAGING_COMMIT_FULL_SOURCE = (ROOT / "kernel/mm/paging_commit_full.asm").read_text()
 ROOT_SET_SOURCE = (ROOT / "kernel/mm/paging_root_set.asm").read_text()
 APERTURE_ABI = (ROOT / "include/paging_aperture.inc").read_text()
+PAGING_ABI = (ROOT / "include/paging.inc").read_text()
 
 PAGE = 0x1000
 U64_LIMIT = 1 << 64
@@ -1109,6 +1110,12 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_RESULT.page_size", block)
         self.assertIn("PAGING_RESULT.leaf_entry", block)
         self.assertIn("test rax, 0x198", block)
+        self.assertIn("PAGING_RESULT_WRITE_THROUGH", PAGING_SOURCE)
+        self.assertIn("PAGING_RESULT_CACHE_DISABLE", PAGING_SOURCE)
+        self.assertIn("PAGING_RESULT_PAT", PAGING_SOURCE)
+        self.assertIn("PAGING_RESULT_WRITE_THROUGH", PAGING_ABI)
+        self.assertIn("PAGING_RESULT_CACHE_DISABLE", PAGING_ABI)
+        self.assertIn("PAGING_RESULT_PAT", PAGING_ABI)
         self.assertIn("call paging_alias_manifest_validate", block)
         self.assertIn("PAGING_APERTURE_ROW_VERIFIED", block)
         self.assertIn("PAGING_APERTURE_ERROR_VERIFY", block)
