@@ -522,7 +522,7 @@ class APResourceAllocationTests(unittest.TestCase):
         self.assertIn("test r15d, 3", smoke)
         self.assertIn("test r15d, 4", smoke)
         self.assertIn("AP_TRAMPOLINE_RESOURCE_STATE_READY", smoke)
-        self.assertIn("unexpected success must still be cleaned up", smoke)
+        self.assertIn("an unexpectedly READY allocation must be cleaned up", smoke)
         for forbidden in ("wrmsr", "invlpg", "mov cr3", "apic_icr_init_assert", "apic_icr_startup_base"):
             self.assertNotIn(forbidden, smoke.lower())
 
