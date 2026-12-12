@@ -4,9 +4,13 @@
 
 The root inventory is the closed-world list used by the page-table alias guard.
 It tracks the currently active firmware-inherited CR3 root and every additional
-inactive address space that has passed the address-space build seal. A root
-record contains its `PAGING_INFO`, page-table resolver and cookie, table-owner
-validator and cookie, and lifecycle flags.
+inactive root admitted by a narrowly validated registration transaction. The
+normal full-address-space path registers roots only after the address-space
+build seal. Milestone 168 also registers one deliberately empty bootstrap root
+after verifying its allocator ownership, active writable-WB identity alias,
+and 512 zero root entries; that root is not build-sealed or activation-ready.
+A root record contains its `PAGING_INFO`, page-table resolver and cookie,
+table-owner validator and cookie, and lifecycle flags.
 
 The inventory does not activate a root, allocate page tables, publish mappings,
 or authorize device access. `paging_root_set_init_active` records the inherited
@@ -41,6 +45,19 @@ before setting its build record's SEALED bit. The root descriptor references
 the same `PAGING_INFO`, resolver, and owner-validation context used during the
 build. Those records and callbacks must remain resident, stable, and valid for
 the full lifetime of the registered root.
+
+Milestone 168 adds one deliberately narrower bootstrap exception: the BSP
+claims a single page-table-owned page, verifies the active identity translation
+and effective WB policy, zeroes that page only through a registered verified
+alias, checks all 512 entries are zero, and then registers a synthetic
+`PAGING_INFO` with the UEFI-provenance bit cleared and an allocator-backed
+table-owner callback. The root is structurally empty and its address-space
+mapping ledger is initialized, but it has no kernel/boot/direct mappings, no
+full build seal, and no activation readiness. The smoke does not run the
+full alias-guard scan a second time after this new descriptor is added. The
+sealed inventory's insertion API validates descriptor/root metadata and
+generation under the shared lock; subsequent full alias scans will include
+the added root. This bootstrap root is not an AP execution root.
 
 `paging_root_set_register_inactive` and
 `paging_root_set_unregister_inactive` require interrupts disabled and serialize
@@ -113,6 +130,42 @@ registry starts empty, startup does not invoke `pcie_ecam_authorize_resource`,
 and no ECAM/device mapping or PCI configuration access is enabled. A future
 activation backend must update the active-root lifecycle in a separately
 validated transaction before changing CR3.
+
+## Runtime empty-root registration — Milestone 168
+
+The BSP QEMU smoke invokes `page_allocator_inactive_root_smoke` after the
+initial inherited-root inventory is sealed and the allocator/page-access
+registry are ready. It allocates one page as `PAGE_OWNER_PAGE_TABLE`, walks
+the active identity alias, requires exact translation, effective RW supervisor
+permissions, PAT selector zero, and WB cache policy, then initializes the page
+through `page_access_register_verified` and `page_access_zero_owned`. The
+routine verifies every qword in the root page is zero before publishing it.
+
+It then copies the active paging-mode snapshot to a distinct target
+`PAGING_INFO`, substitutes the newly allocated root physical/CR3 base, clears
+`PAGING_FLAG_UEFI_IDENTITY_VALIDATED`, builds an inactive descriptor with the
+allocator-backed table-owner callback, and calls
+`paging_root_set_register_inactive`. It verifies the sealed root inventory's
+count/generation increment and the new descriptor row. Finally it initializes
+an empty `PAGING_SPACE_INFO` ledger for the same root and verifies generation
+1 and mapping count zero. The registered root page remains allocated and its
+verified active identity alias remains the sole page-access row created by
+this smoke.
+
+GitHub Actions run #645 (run ID 48906668501) passed on commit
+`aa97e6fcd127e1220229fbd1dd274abc96497b0d`. The ordered QEMU serial log
+contains the inactive-root registration success marker before the kernel
+idle-loop marker. Source/ABI audits, all host-validation groups, native
+NASM assembly/link, normal OVMF/QEMU boot, NMI/vector-2,
+machine-check/vector-18, and double-fault/vector-8 via IST1 passed; final CI
+outcome enforcement passed.
+
+This smoke proves only construction and metadata registration of an empty
+inactive root. The newly added root has not yet undergone a second independent
+full-tree alias scan, has no kernel/boot/direct-map leaves, and is not
+build-sealed or activation-ready. It is not used for AP resources, and no CR3
+or TLB state changes. AP startup and physical-hardware validation remain
+outstanding.
 
 ## Validation
 
