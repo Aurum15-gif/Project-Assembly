@@ -37,6 +37,10 @@ global paging_root_set_info_record
 global address_space_build_stage
 global address_space_build_ledger_range
 global address_space_build_ledger_error
+global address_space_build_owner_detail
+global address_space_build_owner_pa
+global address_space_build_owner_owner
+global address_space_build_owner_flags
 extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
@@ -1221,6 +1225,14 @@ kernel_entry:
     call arch_serial_write_hex64
     mov edi, [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.mapping_count]
     call arch_serial_write_hex64
+    mov edi, [rel address_space_build_owner_detail]
+    call arch_serial_write_hex64
+    mov rdi, [rel address_space_build_owner_pa]
+    call arch_serial_write_hex64
+    mov edi, [rel address_space_build_owner_owner]
+    call arch_serial_write_hex64
+    mov edi, [rel address_space_build_owner_flags]
+    call arch_serial_write_hex64
     jmp .memory_map_done
 .page_access_unavailable:
     lea rdi, [rel serial_page_access_unavailable]
@@ -1788,7 +1800,7 @@ serial_allocator_inactive_unmap_ready:
 serial_address_space_build_ready:
     db 'Project Assembly: allocator-RAM direct map and boot-continuity mappings installed, ledger-registered, and sealed in private inactive root; page-access registry verified; root not activated', 13, 10, 0
 serial_address_space_build_failed:
-    db 'Project Assembly: inactive address-space build, ledger, access-registry, or seal failed; build status, build error, boot error, plan stage, plan error, install error, inner paging error, range, failed PA, committed, expected, range base, range length, owner, map flags, context install-info ptr, install-info address, context plan ptr, plan-info address, context ranges ptr, ranges address, plan range count, plan total pages, install flags, install root, build stage, ledger range/error, space error/count (hex): ', 0
+    db 'Project Assembly: inactive address-space build, ledger, access-registry, or seal failed; build status, build error, boot error, plan stage, plan error, install error, inner paging error, range, failed PA, committed, expected, range base, range length, owner, map flags, context install-info ptr, install-info address, context plan ptr, plan-info address, context ranges ptr, ranges address, plan range count, plan total pages, install flags, install root, build stage, ledger range/error, space error/count, owner validator detail/PA/owner/flags (hex): ', 0
 serial_allocator_inactive_mapping_failed:
     db 'Project Assembly: inactive-root first mapping smoke failed; stage (hex): ', 0
 serial_paging_context_ready:
@@ -2060,6 +2072,16 @@ address_space_build_ledger_range:
     resd 1
 address_space_build_ledger_error:
     resd 1
+alignb 16
+address_space_build_owner_detail:
+    resd 1
+address_space_build_owner_owner:
+    resd 1
+address_space_build_owner_flags:
+    resd 1
+alignb 8
+address_space_build_owner_pa:
+    resq 1
 alignb 16
 address_space_build_stage:
     resd 1
