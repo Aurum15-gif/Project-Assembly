@@ -275,6 +275,8 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
         self.assertIn("%define PAGE_ALLOCATOR_MAPPING_SMOKE_TABLES 4", PAGE_ALLOCATOR_ABI)
         smoke = PAGE_ALLOCATOR_ASM.split("page_allocator_inactive_mapping_smoke:", 1)[1]
         self.assertIn("PAGE_ALLOCATOR_MAPPING_SMOKE_TABLES", smoke)
+        self.assertIn("cmp ecx, PAGE_ALLOCATOR_MAPPING_SMOKE_TABLES", smoke)
+        self.assertNotIn("cmp ecx, PAGE_ALLOCATOR_MAPPING_MAX_TABLES", smoke)
 
     def test_preflight_checks_root_ownership_and_allocator_generation(self):
         preflight = INSTALL_ASM.split("direct_map_install_preflight_impl:", 1)[1]
