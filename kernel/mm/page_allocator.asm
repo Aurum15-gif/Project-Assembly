@@ -3211,18 +3211,26 @@ page_allocator_inactive_mapping_smoke:
     mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]
     add eax, 0x70
     mov [rsp + MAP_SMOKE_STAGE], eax
+    cmp dword [rsp + MAP_SMOKE_TABLE_INDEX], 0
+    jne .map_existing_parent_chain
     cmp dword [rsp + MAP_SMOKE_PLAN + PAGING_EDIT_PLAN.plan_flags], (PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING)
     jne .map_fail
     mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]
     add eax, 0x80
     mov [rsp + MAP_SMOKE_STAGE], eax
-    cmp dword [rsp + MAP_SMOKE_TABLE_INDEX], 0
-    jne .map_existing_parent_chain
     mov eax, [rbp + PAGING_INFO.level_count]
     cmp [rsp + MAP_SMOKE_PLAN + PAGING_EDIT_PLAN.missing_level], eax
     jne .map_fail
     jmp .map_plan_ready
 .map_existing_parent_chain:
+    ; No intermediate parent is missing now, so the planner reports VALID only.
+    ; The full backend dispatches this zero-table case to the existing 4-KiB
+    ; commit path, preserving the same inactive-root serialization checks.
+    cmp dword [rsp + MAP_SMOKE_PLAN + PAGING_EDIT_PLAN.plan_flags], PAGING_PLAN_FLAG_VALID
+    jne .map_fail
+    mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]
+    add eax, 0x80
+    mov [rsp + MAP_SMOKE_STAGE], eax
     cmp dword [rsp + MAP_SMOKE_PLAN + PAGING_EDIT_PLAN.missing_level], 0
     jne .map_fail
 .map_plan_ready:
