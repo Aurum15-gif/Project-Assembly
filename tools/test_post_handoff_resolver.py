@@ -993,7 +993,7 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
     def test_planner_and_ledger_reject_full_reserved_interval(self) -> None:
         self.assertIn("EXTERN paging_aperture_check_range", PAGING_SOURCE)
         self.assertIn("call paging_aperture_check_range", PAGING_SOURCE)
-        self.assertIn("EXTERN paging_aperture_check_range", PAGING_SPACE_SOURCE)
+        self.assertIn("GLOBAL paging_aperture_check_range", PAGING_SPACE_SOURCE)
         self.assertIn("call paging_aperture_check_range", PAGING_SPACE_SOURCE)
         self.assertIn("PAGING_APERTURE_ERROR_RESERVED", PAGING_SPACE_SOURCE)
 
