@@ -127,6 +127,10 @@ CR3 change, TLB invalidation, data-page release, root activation, or AP startup
 is performed. The smoke exercises ledger split/trim/reclaim behavior only; it
 does not make the partially populated root activation-ready.
 
+
+
+The M172 implementation passed GitHub Actions run #773 (run ID `48917302435`) on commit `e88e3d9b9f59cd3d24f38d52cc9773f1a433630d`. The run passed source/ABI audits, host reference tests, native NASM assembly/link, OVMF/QEMU startup with the required three-page marker, NMI and machine-check delivery, double-fault/IST1 delivery, and final validation-outcome enforcement.
+
 ## Two-page unmap and child-table reclamation — Milestone 171
 
 M171 extends the M170 startup smoke by exercising
