@@ -1,5 +1,23 @@
 # Address-space mapping lifecycle ledger
 
+## Runtime interior unmap split and compaction — Milestone 173
+
+M173 expands the allocator-backed inactive-root startup smoke to three
+contiguous 4-KiB pages. It unmaps the middle page first and verifies that the
+single ledger row becomes two sorted one-page rows, with the lower and upper
+PTEs still resolving to their original physical pages and no table page
+reclaimed. It then removes the lower row, verifies that the upper row compacts
+into slot zero and the now-unused slot is zeroed, and finally removes the upper
+page to reclaim the empty child-table chain.
+
+The smoke requires the address-space generation to advance once per unmap,
+checks exact ledger bases/counts and PTE translations after each transition,
+requires zero release leaks and an empty LIFO table journal at completion, and
+proves all three caller-owned data pages and the inactive root remain owned.
+This is still a construction/lifecycle smoke only: the root is never activated
+and no CR3, TLB, AP, or SMP behavior is added.
+
+
 ## Vacated ledger-slot scrubbing — Milestone 172
 
 M172 makes whole-row removal leave the caller-owned sorted mapping array in a
