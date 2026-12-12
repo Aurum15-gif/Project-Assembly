@@ -18,6 +18,7 @@ DEFAULT REL
 %include "include/cache_policy.inc"
 EXTERN direct_map_install
 EXTERN boot_map_install
+EXTERN boot_map_plan_build
 EXTERN boot_map_target_validate
 EXTERN page_allocator_validate_mapping_owner
 EXTERN paging_space_register_verified
@@ -272,6 +273,14 @@ address_space_build_inactive:
     mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
     cmp rdx, [rcx + ADDRESS_SPACE_BUILD_INFO.root_physical]
     jne .partial
+
+    ; Re-plan against the now-populated inactive root. The initial boot-map
+    ; plan was produced against the firmware root and cannot budget new tables
+    ; accurately for this private root.
+    mov rdi, r13
+    call boot_map_plan_build
+    test eax, eax
+    jnz .boot_failed
 
     ; The boot-map estimate must fit in the remaining shared allocation journal
     ; and in the final active-root access registry before its first leaf commit.
