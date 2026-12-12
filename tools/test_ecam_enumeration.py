@@ -9,7 +9,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "kernel/bus/pci.asm").read_text(encoding="utf-8")
 ABI = (ROOT / "include/pci_info.inc").read_text(encoding="utf-8")
 U64_MAX = (1 << 64) - 1
-PCI_INFO_SIZE = 16 + 128 * 16
+PCI_INFO_SIZE = 16 + 65536 * 16
 
 
 def valid_output_extent(pointer: int) -> bool:
@@ -27,6 +27,11 @@ def valid_config_request(bus: int, device: int, function: int, offset: int) -> b
 
 
 class PciEnumerationBoundsTests(unittest.TestCase):
+    def test_inventory_capacity_covers_every_bdf_in_one_segment(self) -> None:
+        self.assertEqual(PCI_INFO_SIZE, 16 + (256 * 32 * 8) * 16)
+        self.assertTrue(valid_output_extent(0x100000))
+        self.assertFalse(valid_output_extent(U64_MAX - 0x100))
+
     def test_output_extent_requires_alignment_and_no_wrap(self) -> None:
         self.assertTrue(valid_output_extent(0x100000))
         self.assertFalse(valid_output_extent(0))
@@ -73,7 +78,7 @@ class PciEnumerationBoundsTests(unittest.TestCase):
         self.assertNotIn("mov dword [r8 + 12], 0", SOURCE)
 
     def test_inventory_abi_capacity_and_record_layout_are_fixed(self) -> None:
-        self.assertIn("%define PCI_MAX_FUNCTIONS         128", ABI)
+        self.assertIn("%define PCI_MAX_FUNCTIONS         65536", ABI)
         self.assertIn("%define PCI_DEVICE_RECORD_SIZE    16", ABI)
         self.assertIn("PCI_INFO_size != (16 + PCI_MAX_FUNCTIONS * PCI_DEVICE_RECORD_SIZE)", ABI)
 

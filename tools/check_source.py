@@ -334,7 +334,7 @@ if "%include \"include/pci_info.inc\"" not in KERNEL:
     raise AssertionError("Kernel does not include the PCI_INFO record layout")
 if "extern pci_enumerate" not in KERNEL or "call pci_enumerate" not in KERNEL:
     raise AssertionError("PCI enumeration is not integrated into kernel startup")
-for token in ("PCI_MAX_FUNCTIONS         128", "PCI_DEVICE_RECORD_SIZE    16",
+for token in ("PCI_MAX_FUNCTIONS         65536", "PCI_DEVICE_RECORD_SIZE    16",
               "mov dx, 0x0CF8", "mov dx, 0x0CFC", "cmp ax, 0xFFFF",
               "test r15b, 0x80", "cmp r12d, 256", "cmp r13d, 32",
               "mov dword [rbx + PCI_INFO.truncated], 1"):
@@ -801,7 +801,7 @@ print("Serial diagnostics: optional COM1, bounded polling.")
 print("CPU discovery: guarded CPUID leaves, read-only capability capture.")
 print("ACPI discovery: bounded RSDP/RSDT/XSDT validation, key table pointers, and SSDT inventory.")
 print("FADT discovery: checksum-validated metadata and a bounded DSDT AML byte-range descriptor; read-only.")
-print("PCI discovery: read-only mechanism #1 inventory, 128-function cap.")
+print("PCI discovery: read-only mechanism #1 inventory, 65,536-function cap.")
 print("MADT discovery: bounded CPU / I/O APIC / interrupt-override / NMI inventory.")
 
 # AML parsing is deliberately non-executing. It validates PkgLength fields,
