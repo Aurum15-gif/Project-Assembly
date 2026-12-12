@@ -71,6 +71,10 @@ extern page_allocator_init
 extern page_allocator_runtime_smoke
 extern ap_trampoline_resources_runtime_smoke
 extern page_access_init
+extern paging_space_init
+extern paging_global_mutation_lock
+extern paging_validate_uefi_table_owner
+extern paging_resolve_uefi_identity
 extern paging_capture_context
 extern paging_walk_virtual
 extern paging_resolve_uefi_identity
@@ -719,6 +723,77 @@ kernel_entry:
     jz .page_access_unavailable
     lea rdi, [rel serial_page_access_ready]
     call arch_serial_write
+
+    ; Exercise the real inactive-space initializer's active-root rejection.
+    ; Both root pointers intentionally name the currently active firmware CR3.
+    ; The API must refuse to publish an inactive-space ledger and leave the
+    ; caller's mapping storage untouched; it performs no page-table writes.
+    lea rax, [rel paging_info_record]
+    mov [rel paging_space_active_root_smoke_context + PAGING_SPACE_CONTEXT.target_paging_info], rax
+    mov [rel paging_space_active_root_smoke_context + PAGING_SPACE_CONTEXT.active_paging_info], rax
+    lea rax, [rel paging_resolve_uefi_identity]
+    mov [rel paging_space_active_root_smoke_context + PAGING_SPACE_CONTEXT.table_resolver], rax
+    lea rax, [rel paging_uefi_resolver_context]
+    mov [rel paging_space_active_root_smoke_context + PAGING_SPACE_CONTEXT.resolver_cookie], rax
+    lea rax, [rel paging_validate_uefi_table_owner]
+    mov [rel paging_space_active_root_smoke_context + PAGING_SPACE_CONTEXT.table_owner_validator], rax
+    lea rax, [rel memory_map_info_record]
+    mov [rel paging_space_active_root_smoke_context + PAGING_SPACE_CONTEXT.table_owner_cookie], rax
+    lea rax, [rel paging_validate_uefi_table_owner]
+    mov [rel paging_space_active_root_smoke_context + PAGING_SPACE_CONTEXT.target_validator], rax
+    lea rax, [rel memory_map_info_record]
+    mov [rel paging_space_active_root_smoke_context + PAGING_SPACE_CONTEXT.target_cookie], rax
+    lea rax, [rel paging_global_mutation_lock]
+    mov [rel paging_space_active_root_smoke_context + PAGING_SPACE_CONTEXT.serialization_lock], rax
+    mov dword [rel paging_space_active_root_smoke_context + PAGING_SPACE_CONTEXT.flags], PAGING_SPACE_CONTEXT_VALID
+    mov dword [rel paging_space_active_root_smoke_context + PAGING_SPACE_CONTEXT.reserved], 0
+
+    mov qword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.virtual_base], 0x101
+    mov qword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.physical_base], 0x202
+    mov qword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.page_count], 0x303
+    mov dword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.owner_id], 0x404
+    mov dword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.map_flags], 0x505
+    mov dword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.flags], 0x606
+    mov dword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.reserved], 0x707
+
+    lea rdi, [rel paging_space_active_root_smoke_info]
+    lea rsi, [rel paging_space_active_root_smoke_mapping]
+    mov edx, 1
+    lea rcx, [rel paging_space_active_root_smoke_context]
+    call paging_space_init
+    mov [rel paging_space_active_root_smoke_status], eax
+    cmp eax, PAGING_SPACE_ERROR_ACTIVE_ROOT
+    jne .paging_space_active_root_smoke_failed
+    cmp dword [rel paging_space_active_root_smoke_info + PAGING_SPACE_INFO.flags], 0
+    jne .paging_space_active_root_smoke_failed
+    cmp dword [rel paging_space_active_root_smoke_info + PAGING_SPACE_INFO.last_error], PAGING_SPACE_ERROR_ACTIVE_ROOT
+    jne .paging_space_active_root_smoke_failed
+    mov rax, [rel paging_info_record + PAGING_INFO.root_physical]
+    cmp [rel paging_space_active_root_smoke_info + PAGING_SPACE_INFO.root_physical], rax
+    jne .paging_space_active_root_smoke_failed
+    cmp qword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.virtual_base], 0x101
+    jne .paging_space_active_root_smoke_failed
+    cmp qword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.physical_base], 0x202
+    jne .paging_space_active_root_smoke_failed
+    cmp qword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.page_count], 0x303
+    jne .paging_space_active_root_smoke_failed
+    cmp dword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.owner_id], 0x404
+    jne .paging_space_active_root_smoke_failed
+    cmp dword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.map_flags], 0x505
+    jne .paging_space_active_root_smoke_failed
+    cmp dword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.flags], 0x606
+    jne .paging_space_active_root_smoke_failed
+    cmp dword [rel paging_space_active_root_smoke_mapping + PAGING_SPACE_MAPPING.reserved], 0x707
+    jne .paging_space_active_root_smoke_failed
+    lea rdi, [rel serial_paging_space_active_root_rejected]
+    call arch_serial_write
+    jmp .paging_space_active_root_smoke_done
+.paging_space_active_root_smoke_failed:
+    lea rdi, [rel serial_paging_space_active_root_failed]
+    call arch_serial_write
+    mov edi, [rel paging_space_active_root_smoke_status]
+    call arch_serial_write_hex64
+.paging_space_active_root_smoke_done:
     jmp .memory_map_done
 .page_access_unavailable:
     lea rdi, [rel serial_page_access_unavailable]
@@ -1269,6 +1344,10 @@ serial_page_access_ready:
     db 'Project Assembly: verified page-access registry initialized; no mappings yet', 13, 10, 0
 serial_page_access_unavailable:
     db 'Project Assembly: verified page-access registry unavailable', 13, 10, 0
+serial_paging_space_active_root_rejected:
+    db 'Project Assembly: inactive address-space initialization rejected the active CR3 root without touching mapping storage', 13, 10, 0
+serial_paging_space_active_root_failed:
+    db 'Project Assembly: active-root rejection smoke failed; stage (hex): ', 0
 serial_paging_context_ready:
     db 'Project Assembly: active x86-64 paging context captured; walking is resolver-gated', 13, 10, 0
 serial_paging_context_unavailable:
@@ -1473,6 +1552,18 @@ page_access_info_record:
 alignb 16
 page_access_ranges:
     resb PAGE_ACCESS_MAX_MAPPINGS * PAGE_ACCESS_RANGE_size
+alignb 16
+paging_space_active_root_smoke_info:
+    resb PAGING_SPACE_INFO_size
+alignb 16
+paging_space_active_root_smoke_mapping:
+    resb PAGING_SPACE_MAPPING_size
+alignb 16
+paging_space_active_root_smoke_context:
+    resb PAGING_SPACE_CONTEXT_size
+alignb 16
+paging_space_active_root_smoke_status:
+    resd 1
 alignb 16
 boot_map_plan_info_record:
     resb BOOT_MAP_PLAN_INFO_size
