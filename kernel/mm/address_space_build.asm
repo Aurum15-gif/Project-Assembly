@@ -420,6 +420,7 @@ address_space_build_inactive:
     mov qword [rsp + 64], 0
 .boot_range_loop:
     mov r10, [rsp + 64]
+    mov [rel address_space_build_ledger_range], r10d
     cmp r10, [rsp + 56]
     jae .ledger_done
     imul rax, r10, BOOT_MAP_RANGE_size
@@ -455,6 +456,10 @@ address_space_build_inactive:
     xor eax, eax
     jmp .return
 .ledger_boot_fail:
+    cmp dword [rel address_space_build_ledger_error], 0
+    jne .ledger_boot_fail_recorded
+    mov dword [rel address_space_build_ledger_error], 0xFFFFFFFF
+.ledger_boot_fail_recorded:
     add rsp, 80
 .ledger_error:
     mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
@@ -496,6 +501,7 @@ address_space_build_inactive:
     pop rdx
     ret
 .ledger_chunk_error:
+    mov [rel address_space_build_ledger_error], eax
     pop rdx
     ret
 .boot_plan_mode_error:
