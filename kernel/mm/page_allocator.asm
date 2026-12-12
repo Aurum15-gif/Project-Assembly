@@ -3423,7 +3423,10 @@ page_allocator_inactive_mapping_smoke:
     mov ecx, PAGE_OWNER_GENERIC
     call paging_space_unmap_page
     test eax, eax
-    jnz .map_fail
+    jz .map_first_unmap_ok
+    mov [rsp + MAP_SMOKE_STAGE], eax ; return exact paging_space_unmap_page error
+    jmp .map_fail
+.map_first_unmap_ok:
     mov dword [rel page_allocator_mapping_smoke_status], 0x7002
 
     mov rax, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
@@ -3502,7 +3505,10 @@ page_allocator_inactive_mapping_smoke:
     mov ecx, PAGE_OWNER_GENERIC
     call paging_space_unmap_page
     test eax, eax
-    jnz .map_fail
+    jz .map_second_unmap_ok
+    mov [rsp + MAP_SMOKE_STAGE], eax ; return exact paging_space_unmap_page error
+    jmp .map_fail
+.map_second_unmap_ok:
     mov dword [rel page_allocator_mapping_smoke_status], 0x7004
 
     mov rax, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
