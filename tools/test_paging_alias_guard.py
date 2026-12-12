@@ -713,6 +713,9 @@ class AliasGuardSourceContractTests(unittest.TestCase):
         self.assertIn("call paging_alias_manifest_validate", verify)
         self.assertNotIn("rep stosq", verify)
         self.assertIn("cmp dword [rsp + AG_LOCAL_MODE], 2", SOURCE)
+        self.assertIn("AG_LOCAL_LOCK_ACQUIRED", SOURCE)
+        self.assertIn("call paging_global_lock_is_owned", SOURCE)
+        self.assertIn(".manifest_verify_no_release:", SOURCE)
 
 
 
