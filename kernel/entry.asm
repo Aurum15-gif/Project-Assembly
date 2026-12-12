@@ -35,6 +35,8 @@ default rel
 global kernel_entry
 global paging_root_set_info_record
 global address_space_build_stage
+global address_space_build_ledger_range
+global address_space_build_ledger_error
 extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
