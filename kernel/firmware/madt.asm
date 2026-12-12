@@ -64,6 +64,10 @@ madt_parse:
     test dl, dl
     jnz .invalid
 
+    ; Only PCAT_COMPAT (bit 0) is defined in the fixed MADT flags.
+    test dword [r12 + 40], 0xFFFFFFFE
+    jnz .invalid
+
     ; Fixed MADT header fields.
     mov eax, [r12 + 36]
     mov [r14 + MADT_INFO.local_apic_address], rax
@@ -121,6 +125,9 @@ madt_parse:
 .local_apic:
     cmp byte [rbx + 1], 8
     jb .invalid
+    mov edx, [rbx + 4]
+    test edx, 0xFFFFFFFC
+    jnz .invalid
     mov eax, [r14 + MADT_INFO.processor_count]
     cmp eax, MADT_MAX_PROCESSORS
     jae .processor_capacity
@@ -139,6 +146,11 @@ madt_parse:
 .local_x2apic:
     cmp byte [rbx + 1], 16
     jb .invalid
+    cmp word [rbx + 2], 0
+    jne .invalid
+    mov edx, [rbx + 8]
+    test edx, 0xFFFFFFFC
+    jnz .invalid
     mov eax, [r14 + MADT_INFO.processor_count]
     cmp eax, MADT_MAX_PROCESSORS
     jae .processor_capacity
@@ -161,6 +173,8 @@ madt_parse:
 .io_apic:
     cmp byte [rbx + 1], 12
     jb .invalid
+    cmp byte [rbx + 3], 0
+    jne .invalid
     mov eax, [r14 + MADT_INFO.ioapic_count]
     cmp eax, MADT_MAX_IOAPICS
     jae .ioapic_capacity
@@ -183,6 +197,9 @@ madt_parse:
 .interrupt_override:
     cmp byte [rbx + 1], 10
     jb .invalid
+    movzx edx, word [rbx + 8]
+    call .validate_interrupt_flags
+    jc .invalid
     mov eax, [r14 + MADT_INFO.iso_count]
     cmp eax, MADT_MAX_ISO
     jae .iso_capacity
@@ -209,6 +226,9 @@ madt_parse:
 .nmi_source:
     cmp byte [rbx + 1], 8
     jb .invalid
+    movzx edx, word [rbx + 2]
+    call .validate_interrupt_flags
+    jc .invalid
     mov eax, [r14 + MADT_INFO.nmi_count]
     cmp eax, MADT_MAX_NMI
     jae .nmi_capacity
@@ -228,6 +248,11 @@ madt_parse:
 .local_apic_nmi:
     cmp byte [rbx + 1], 6
     jb .invalid
+    movzx edx, word [rbx + 3]
+    call .validate_interrupt_flags
+    jc .invalid
+    cmp byte [rbx + 5], 1
+    ja .invalid
     mov eax, [r14 + MADT_INFO.nmi_count]
     cmp eax, MADT_MAX_NMI
     jae .nmi_capacity
@@ -252,6 +277,15 @@ madt_parse:
 .local_x2apic_nmi:
     cmp byte [rbx + 1], 12
     jb .invalid
+    movzx edx, word [rbx + 2]
+    call .validate_interrupt_flags
+    jc .invalid
+    cmp byte [rbx + 8], 1
+    ja .invalid
+    cmp word [rbx + 9], 0
+    jne .invalid
+    cmp byte [rbx + 11], 0
+    jne .invalid
     mov eax, [r14 + MADT_INFO.nmi_count]
     cmp eax, MADT_MAX_NMI
     jae .nmi_capacity
@@ -276,12 +310,33 @@ madt_parse:
 .local_apic_override:
     cmp byte [rbx + 1], 12
     jb .invalid
+    cmp word [rbx + 2], 0
+    jne .invalid
     mov rax, [rbx + 4]
     test rax, rax
     jz .invalid
     mov [r14 + MADT_INFO.local_apic_address], rax
     bts dword [r14 + MADT_INFO.flags], MADT_FLAG_LAPIC_OVERRIDE
     jmp .advance
+
+; Validate the ACPI two-bit polarity and trigger encodings. Input: EDX.
+.validate_interrupt_flags:
+    mov eax, edx
+    test eax, 0xFFFFFFF0
+    jnz .bad_interrupt_flags
+    and eax, 3
+    cmp eax, 2
+    je .bad_interrupt_flags
+    mov eax, edx
+    shr eax, 2
+    and eax, 3
+    cmp eax, 2
+    je .bad_interrupt_flags
+    clc
+    ret
+.bad_interrupt_flags:
+    stc
+    ret
 
 .ignored_entry:
     inc dword [r14 + MADT_INFO.ignored_count]

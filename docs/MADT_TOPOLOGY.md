@@ -15,14 +15,16 @@ The kernel parses a checksum-valid ACPI Multiple APIC Description Table
 - Type 10 x2APIC NMI entries (12-byte minimum).
 
 The fixed MADT header supplies the default 32-bit Local APIC physical address
-and the PCAT compatibility flag. A type 5 address override replaces the default
-address when present.
+and the PCAT compatibility flag; all other header flag bits must be zero. A type 5
+address override replaces the default address when present.
 
 ## Bounds and failure handling
 
 The parser independently checks the `APIC` signature, the declared table length
 (44 bytes through 1 MiB), pointer arithmetic, the complete table checksum, the
-minimum extent of every subtable, and every subtable's end pointer. It processes
+minimum extent of every subtable, every subtable's end pointer, and reserved
+field / flag encodings. Defined reserved bytes and bits must be zero; interrupt
+polarity and trigger encodings and LINT indices are validated. It processes
 at most 4,096 entries. The fixed output capacities are 64 processors, 16 I/O
 APICs, 32 interrupt-source overrides, and 64 NMI records. Capacity exhaustion
 sets the `MADT_FLAG_TRUNCATED` bit without writing past the record. Malformed
