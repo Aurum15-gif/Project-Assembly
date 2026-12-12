@@ -13,6 +13,8 @@ INSTALL_ASM = (ROOT / "kernel/mm/direct_map_install.asm").read_text(encoding="ut
 MEMORY_INFO_ASM = (ROOT / "include/memory_info.inc").read_text(encoding="utf-8")
 DIRECT_MAP_ABI = (ROOT / "include/direct_map.inc").read_text(encoding="utf-8")
 INSTALL_ABI = (ROOT / "include/direct_map_install.inc").read_text(encoding="utf-8")
+PAGE_ALLOCATOR_ABI = (ROOT / "include/page_allocator.inc").read_text(encoding="utf-8")
+PAGE_ALLOCATOR_ASM = (ROOT / "kernel/mm/page_allocator.asm").read_text(encoding="utf-8")
 
 PAGE = 0x1000
 LARGE = 0x200000
@@ -258,6 +260,21 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
         self.assertIn("PAGE_ALLOCATOR_INFO.free_pages", preflight)
         self.assertIn("PF_OWNER_SLOTS", preflight)
         self.assertIn("DIRECT_MAP_INSTALL_ERROR_CAPACITY", preflight)
+
+    def test_preflight_rejects_an_undersized_or_dirty_table_journal(self):
+        preflight = INSTALL_ASM.split("direct_map_install_preflight_impl:", 1)[1]
+        self.assertIn("PAGING_TABLE_ALLOC_CONTEXT.allocate_cookie", preflight)
+        self.assertIn("PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity", preflight)
+        self.assertIn("PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count", preflight)
+        self.assertIn("PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.allocator_info", preflight)
+        self.assertIn("DIRECT_MAP_INSTALL_INFO.estimated_table_pages", preflight)
+        self.assertIn("ja .pre_capacity", preflight)
+
+    def test_allocator_table_journal_supports_full_builds_without_expanding_smoke_stack(self):
+        self.assertIn("%define PAGE_ALLOCATOR_MAPPING_MAX_TABLES 65536", PAGE_ALLOCATOR_ABI)
+        self.assertIn("%define PAGE_ALLOCATOR_MAPPING_SMOKE_TABLES 4", PAGE_ALLOCATOR_ABI)
+        smoke = PAGE_ALLOCATOR_ASM.split("page_allocator_inactive_mapping_smoke:", 1)[1]
+        self.assertIn("PAGE_ALLOCATOR_MAPPING_SMOKE_TABLES", smoke)
 
     def test_preflight_checks_root_ownership_and_allocator_generation(self):
         preflight = INSTALL_ASM.split("direct_map_install_preflight_impl:", 1)[1]
