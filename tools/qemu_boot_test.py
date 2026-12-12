@@ -20,8 +20,8 @@ from ovmf_firmware import are_distinct_files, resolve_ovmf_pair
 ROOT = Path(__file__).resolve().parents[1]
 READY_MARKER = "Project Assembly: kernel reached idle loop"
 # These ordered milestones define the startup work that must complete before
-# the kernel may claim READY. Planning-only messages intentionally state that
-# the direct map and boot-continuity identity map are not installed.
+# the kernel may claim READY. The active root remains unchanged; M174 separately
+# verifies the allocator-RAM direct map in a private inactive root.
 BOOT_PROGRESS_MARKERS = (
     "Project Assembly: CPU capability discovery complete",
     "Project Assembly: physical memory inventory complete",
