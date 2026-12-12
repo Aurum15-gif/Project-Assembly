@@ -96,6 +96,42 @@ not create or edit page-table entries. All page-table writers for the same
 address space must use the same serialization contract or provide stronger
 external exclusion.
 
+## Runtime empty inactive-root bootstrap — Milestone 168
+
+Startup now executes a bounded bootstrap of one allocator-owned empty root.
+The physical allocator reserves one page as `PAGE_OWNER_PAGE_TABLE`. Before
+dereferencing the page, the smoke walks its physical identity address through
+the active firmware root and checks exact translation, present/effective
+writable supervisor access, and a PAT index-zero selector. It independently
+proves effective WB memory type with the live PAT/MTRR verifier.
+
+Only after those proofs does the smoke reinitialize the page-access registry
+to the current allocator generation, register the exact identity alias, and
+call `page_access_zero_owned`. It checks all 512 qwords of the root page are
+zero through that verified alias. The new target `PAGING_INFO` is copied from
+the active mode snapshot, given the allocated root/CR3 base, and has
+`PAGING_FLAG_UEFI_IDENTITY_VALIDATED` cleared. An inactive descriptor is
+published to the sealed root inventory with an allocator-backed table-owner
+validator. The inventory count and generation must each advance exactly once.
+
+The smoke then fills a separate `PAGING_SPACE_CONTEXT` for the target root
+and calls `paging_space_init` with caller-owned mapping storage. It verifies
+a valid, unsealed, never-activated space with `TLB_FLUSH_REQUIRED`, generation
+1, and zero mapping rows. The root remains allocated and registered after the
+smoke succeeds.
+
+This is a bootstrap of an empty root only. It does not install mappings or
+allocate child page tables, execute `address_space_build_inactive`, complete
+the build/seal pipeline, or perform a second full alias-guard scan after root
+registration. Consequently the new root is not activation-ready. No CR3 or
+TLB change, AP resource mapping, INIT/SIPI, or AP execution is involved.
+
+GitHub Actions run #645 (run ID 48906668501) passed on commit
+`aa97e6fcd127e1220229fbd1dd274abc96497b0d`. The native build and OVMF/QEMU
+boot passed, with the root-registration serial marker preceding the idle-loop
+marker. All host-validation groups and NMI/MCE/double-fault/IST1 delivery
+tests passed, as did final CI outcome enforcement.
+
 ## Runtime active-root rejection guard — Milestone 167
 
 Startup now invokes paging_space_init once with two distinct PAGING_INFO
