@@ -5859,7 +5859,8 @@ ap_trampoline_resources_runtime_smoke:
     mov dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.rollback_error], 0
     mov dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.reserved], 0
 
-    mov qword [r12 + AP_TRAMPOLINE_REQUEST.cpu_local], AP_RES_SMOKE_BAD_CANONICAL_VA
+    mov rax, AP_RES_SMOKE_BAD_CANONICAL_VA
+    mov [r12 + AP_TRAMPOLINE_REQUEST.cpu_local], rax
     mov qword [r12 + AP_TRAMPOLINE_REQUEST.launch_generation], AP_RES_SMOKE_LAUNCH_GENERATION
     mov dword [r12 + AP_TRAMPOLINE_REQUEST.virtual_address_bits], 48
     mov dword [r12 + AP_TRAMPOLINE_REQUEST.flags], 0
@@ -5917,7 +5918,8 @@ ap_trampoline_resources_runtime_smoke:
     jne .ap_res_smoke_invalid_request_mutated_allocator
 
     ; A 4-KiB object at offset 0x123 spans two physical pages.
-    mov qword [r12 + AP_TRAMPOLINE_REQUEST.cpu_local], AP_RES_SMOKE_CPU_LOCAL_VA
+    mov rax, AP_RES_SMOKE_CPU_LOCAL_VA
+    mov [r12 + AP_TRAMPOLINE_REQUEST.cpu_local], rax
     mov rdi, rbp
     mov rsi, r12
     call ap_trampoline_resources_allocate
