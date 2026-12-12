@@ -101,3 +101,14 @@ pointer alignment and rejects a wrapping fixed inventory extent before reading
 fields. Address calculation therefore cannot silently select an aperture from
 an incomplete allocation ledger. This remains arithmetic-only and does not
 enable ECAM mapping or configuration-space access.
+
+
+## Complete MCFG inventory for ECAM preflights
+
+Both ECAM address calculation and the UC-aperture preflight now require the
+same complete MCFG ledger: exactly the table-valid and has-allocations flags,
+accepted-entry count equal to the source-entry count, and zero rejected
+entries. Partial or truncated MCFG data is not sufficient evidence for
+selecting or authorizing an aperture, even when the retained allocation record
+is individually well-formed. The resource-ownership transaction applies the
+same complete-inventory rule before it can claim an aperture.
