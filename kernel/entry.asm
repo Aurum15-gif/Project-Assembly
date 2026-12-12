@@ -1153,6 +1153,8 @@ kernel_entry:
     call arch_serial_write_hex64
     mov edi, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.last_error]
     call arch_serial_write_hex64
+    mov edi, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.plan_error]
+    call arch_serial_write_hex64
     mov edi, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.current_range]
     call arch_serial_write_hex64
     mov rdi, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.failed_physical]
@@ -1758,7 +1760,7 @@ serial_allocator_inactive_unmap_ready:
 serial_address_space_build_ready:
     db 'Project Assembly: allocator-RAM direct map and boot-continuity mappings installed, ledger-registered, and sealed in private inactive root; page-access registry verified; root not activated', 13, 10, 0
 serial_address_space_build_failed:
-    db 'Project Assembly: inactive address-space build, ledger, access-registry, or seal failed; build status, build error, boot error, plan stage, plan error, install error, range, failed PA, committed, expected, range base, range length, owner, map flags, range flags (hex): ', 0
+    db 'Project Assembly: inactive address-space build, ledger, access-registry, or seal failed; build status, build error, boot error, plan stage, plan error, install error, inner paging error, range, failed PA, committed, expected, range base, range length, owner, map flags, range flags (hex): ', 0
 serial_allocator_inactive_mapping_failed:
     db 'Project Assembly: inactive-root first mapping smoke failed; stage (hex): ', 0
 serial_paging_context_ready:
