@@ -1115,6 +1115,8 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_RESULT_USER", verifier)
         self.assertIn("PAGING_RESULT.leaf_entry", verifier)
         self.assertIn("cache_policy_range_is_wb", verifier)
+        self.assertIn("PAGING_ROOT_DESCRIPTOR.table_resolver", verifier)
+        self.assertIn("PAGING_ROOT_DESCRIPTOR.owner_cookie", verifier)
         self.assertIn("PAGING_APERTURE_ROW_FAILED", verifier)
         self.assertIn("PAGING_APERTURE_ROW_VERIFIED", verifier)
         readiness = PAGING_SPACE_SOURCE.split(
