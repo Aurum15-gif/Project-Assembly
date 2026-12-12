@@ -73,6 +73,7 @@ def read_preflight(
     aperture_uc: bool = True,
     registry_entries_pointer: int = 0x300000,
     registry_capacity: int = 8,
+    resolver_cookie_pointer: int = 0x800000,
 ) -> tuple[int, int | None]:
     """Model the fail-closed checks before the assembly routine's sole load."""
     if not lock_held or not interrupts_disabled:
@@ -82,6 +83,11 @@ def read_preflight(
     if not (0 <= device <= 31 and 0 <= function <= 7):
         return INVALID, None
     if not (0 <= register_offset <= 4092 and register_offset % 4 == 0):
+        return INVALID, None
+
+    # Opaque resolver state must not point into the stack frame overwritten by
+    # the paging snapshot and translation result.
+    if 0x700000 <= resolver_cookie_pointer < 0x7000D8:
         return INVALID, None
 
     # The registry entry ledger is untrusted caller storage until its full
@@ -204,6 +210,14 @@ class EcamReadReferenceTests(unittest.TestCase):
         self.assertEqual(self.call(registry_entries_pointer=0x2D0098)[0], OK)
         self.assertEqual(self.call(registry_entries_pointer=0x7000D8)[0], OK)
         self.assertEqual(self.call(registry_entries_pointer=0x7000D0)[0], INVALID)
+        self.assertEqual(self.call(resolver_cookie_pointer=0x700000)[0], INVALID)
+        self.assertEqual(self.call(resolver_cookie_pointer=0x7000D7)[0], INVALID)
+        self.assertEqual(self.call(resolver_cookie_pointer=0x7000D8)[0], OK)
+
+    def test_bdf_inputs_survive_validation_until_scratch_copy(self) -> None:
+        self.assertIn("mov edi, edx                    ; preserve bus while validation macros use RDX", SOURCE)
+        self.assertIn("mov [rsp + 200], edi            ; bus", SOURCE)
+        self.assertIn("mov edx, [r15 + MMIO_REGISTRY_INFO.capacity]", SOURCE)
 
     def test_caller_records_are_separated_from_the_writable_stack_frame_before_stores(self) -> None:
         context_guard = SOURCE.index("ECAM_READ_DISJOINT rbx, PCIE_ECAM_READ_CONTEXT_size, rsp, 216")
