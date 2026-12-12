@@ -3371,7 +3371,7 @@ paging_aperture_authorize_plan:
     mov rbp, rsi
     mov r12, rdx
     mov r13d, ecx
-    mov rax, [rbx + PAGING_EDIT_CONTEXT.aperture_capability]
+    mov rax, [rbx + PAGING_EDIT_CONTEXT.reserved]
     test rax, rax
     jz .applan_bad_frame
     mov [rsp + 0], rax
@@ -3479,7 +3479,7 @@ paging_aperture_authorize_commit:
     mov r12, [rbx + PAGING_COMMIT_CONTEXT.edit_context]
     test r12, r12
     jz .apcommit_bad
-    mov r13, [r12 + PAGING_EDIT_CONTEXT.aperture_capability]
+    mov r13, [r12 + PAGING_EDIT_CONTEXT.reserved]
     mov r14, [rbx + PAGING_COMMIT_CONTEXT.reserved]
     test r13, r13
     jnz .apcommit_has_capability
