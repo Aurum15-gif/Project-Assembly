@@ -63,6 +63,10 @@ GLOBAL address_space_build_validate_mapping_owner
 ; Allocator-owned M173 pages use the allocator ledger; boot-continuity owners
 ; are validated against the exact immutable BOOT_MAP_PLAN_INFO range set.
 address_space_build_validate_mapping_owner:
+    mov dword [rel address_space_build_owner_detail], 1
+    mov [rel address_space_build_owner_pa], rdi
+    mov [rel address_space_build_owner_owner], esi
+    mov [rel address_space_build_owner_flags], edx
     test rdi, 0xFFF
     jnz .mapping_owner_no
     test esi, esi
@@ -96,6 +100,7 @@ address_space_build_validate_mapping_owner:
     jz .mapping_owner_done_no
     test rax, 7
     jnz .mapping_owner_done_no
+    mov dword [rel address_space_build_owner_detail], 2
 
     cmp r13d, PAGE_OWNER_AP_CPU_LOCAL
     jbe .mapping_owner_allocator
@@ -116,12 +121,14 @@ address_space_build_validate_mapping_owner:
     and edx, (BOOT_MAP_FLAG_VALID | BOOT_MAP_FLAG_PLAN_ONLY)
     cmp edx, (BOOT_MAP_FLAG_VALID | BOOT_MAP_FLAG_PLAN_ONLY)
     jne .mapping_owner_done_no
+    mov dword [rel address_space_build_owner_detail], 3
     mov r8, [rax + BOOT_MAP_PLAN_INFO.ranges_pointer]
     test r8, r8
     jz .mapping_owner_done_no
     cmp r8, [r15 + BOOT_MAP_CONTEXT.ranges_pointer]
     jne .mapping_owner_done_no
     mov [rsp], r8
+    mov dword [rel address_space_build_owner_detail], 4
     mov ebp, [rax + BOOT_MAP_PLAN_INFO.range_count]
     cmp ebp, [rax + BOOT_MAP_PLAN_INFO.range_capacity]
     ja .mapping_owner_done_no
@@ -143,19 +150,31 @@ address_space_build_validate_mapping_owner:
     ; permission subset with the planned range, then use the range's original
     ; full flags (including UC framebuffer PWT/PCD) for owner validation.
     cmp [rax + BOOT_MAP_RANGE.owner_id], r13d
-    jne .mapping_owner_boot_next
+    je .mapping_owner_owner_match
+    mov dword [rel address_space_build_owner_detail], 0x81
+    jmp .mapping_owner_boot_next
+.mapping_owner_owner_match:
     mov edx, [rax + BOOT_MAP_RANGE.map_flags]
     mov ecx, edx
     and ecx, PAGING_SPACE_MAP_MASK
     cmp ecx, r14d
-    jne .mapping_owner_boot_next
+    je .mapping_owner_flags_match
+    mov dword [rel address_space_build_owner_detail], 0x82
+    jmp .mapping_owner_boot_next
+.mapping_owner_flags_match:
     mov rdi, r12
     mov esi, r13d
     mov rcx, rax
     mov dword [rel address_space_build_stage], 7
+    mov dword [rel address_space_build_owner_detail], 0x83
     call boot_map_target_validate
     cmp eax, 1
-    je .mapping_owner_done_yes
+    je .mapping_owner_validated
+    mov dword [rel address_space_build_owner_detail], 0x84
+    jmp .mapping_owner_boot_next
+.mapping_owner_validated:
+    mov dword [rel address_space_build_owner_detail], 0xFF
+    jmp .mapping_owner_done_yes
 .mapping_owner_boot_next:
     mov r8, [rsp]
     inc ebp
