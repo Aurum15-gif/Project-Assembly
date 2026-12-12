@@ -26,6 +26,7 @@ HANDLE = 5
 MAPPING = 6
 CACHE = 7
 LEAF = 8
+NOT_PRESENT = 9
 ECAM_KIND = 1
 PAGE_4K = 4096
 PAGE_2M = 2 * 1024 * 1024
@@ -154,6 +155,27 @@ def read_preflight(
     return OK, address
 
 
+
+def read_function_header(
+    inventory: Inventory, *, segment: int, bus: int, device: int, function: int,
+    claim: Claim | None, mapping: Mapping | None,
+    config_dwords: tuple[int, int, int], lock_held: bool = True,
+    interrupts_disabled: bool = True,
+) -> tuple[int, tuple[int, int, int] | None]:
+    """Model the three-read presence/class/header probe used by enumeration."""
+    for offset in (0x00, 0x08, 0x0C):
+        status, _ = read_preflight(
+            inventory, segment=segment, bus=bus, device=device, function=function,
+            register_offset=offset, allocation_index=0, claim=claim, mapping=mapping,
+            lock_held=lock_held, interrupts_disabled=interrupts_disabled,
+        )
+        if status != OK:
+            return status, None
+    if config_dwords[0] & 0xFFFF == 0xFFFF:
+        return NOT_PRESENT, None
+    return OK, config_dwords
+
+
 class EcamReadReferenceTests(unittest.TestCase):
     def setUp(self) -> None:
         self.inventory = Inventory(
@@ -179,6 +201,29 @@ class EcamReadReferenceTests(unittest.TestCase):
         args.update(overrides)
         inventory = args.pop("inventory")
         return read_preflight(inventory, **args)  # type: ignore[arg-type]
+
+    def test_function_header_probe_returns_three_standard_dwords(self) -> None:
+        config = (0x12348086, 0x06010002, 0x00008000)
+        status, values = read_function_header(
+            self.inventory, segment=0, bus=1, device=2, function=3,
+            claim=self.claim, mapping=self.mapping, config_dwords=config,
+        )
+        self.assertEqual(status, OK)
+        self.assertEqual(values, config)
+
+    def test_function_header_probe_stops_on_absent_function_or_read_error(self) -> None:
+        absent = (0xFFFFFFFF, 0, 0)
+        status, values = read_function_header(
+            self.inventory, segment=0, bus=1, device=2, function=3,
+            claim=self.claim, mapping=self.mapping, config_dwords=absent,
+        )
+        self.assertEqual((status, values), (NOT_PRESENT, None))
+        status, values = read_function_header(
+            self.inventory, segment=0, bus=1, device=2, function=3,
+            claim=self.claim, mapping=self.mapping, config_dwords=(0x12348086, 0, 0),
+            lock_held=False,
+        )
+        self.assertEqual((status, values), (BUSY, None))
 
     def test_valid_4k_leaf_passes(self) -> None:
         status, physical = self.call()
@@ -336,6 +381,14 @@ class EcamReadAssemblyContractTests(unittest.TestCase):
         positions = [code.index(token) for token in ordered]
         self.assertEqual(positions, sorted(positions))
         self.assertEqual(code.count("mov edx, [rax]"), 1)
+
+    def test_function_header_probe_reads_only_standard_header_dwords(self) -> None:
+        helper = SOURCE[SOURCE.index("pcie_ecam_read_function_header:"):]
+        self.assertEqual(helper.count("call pcie_ecam_read32"), 3)
+        for token in ("mov r9d, 0x08", "mov r9d, 0x0C", "PCIE_ECAM_READ_STATUS_NOT_PRESENT"):
+            self.assertIn(token, helper)
+        self.assertIn("GLOBAL pcie_ecam_read_function_header", SOURCE)
+        self.assertIn("test eax, eax\n    jnz .function_error", helper)
 
     def test_complete_leaf_and_pat_bits_are_checked(self) -> None:
         self.assertIn("(1 << 12)             ; large-page PAT bit", SOURCE)
