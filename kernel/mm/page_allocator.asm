@@ -3205,8 +3205,14 @@ page_allocator_inactive_mapping_smoke:
     call paging_plan_map_4k
     test eax, eax
     jnz .map_fail
+    mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]
+    add eax, 0x70
+    mov [rsp + MAP_SMOKE_STAGE], eax
     cmp dword [rsp + MAP_SMOKE_PLAN + PAGING_EDIT_PLAN.plan_flags], (PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING)
     jne .map_fail
+    mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]
+    add eax, 0x80
+    mov [rsp + MAP_SMOKE_STAGE], eax
     cmp dword [rsp + MAP_SMOKE_TABLE_INDEX], 0
     jne .map_existing_parent_chain
     mov eax, [rbp + PAGING_INFO.level_count]
@@ -3217,6 +3223,9 @@ page_allocator_inactive_mapping_smoke:
     cmp dword [rsp + MAP_SMOKE_PLAN + PAGING_EDIT_PLAN.missing_level], 0
     jne .map_fail
 .map_plan_ready:
+    mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]
+    add eax, 0x90
+    mov [rsp + MAP_SMOKE_STAGE], eax
     ; Every missing table is allocated, alias-verified and zeroed before the
     ; backend publishes a link. Any failure rolls back only unlinked tables.
     mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]
