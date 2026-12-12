@@ -83,3 +83,13 @@ callback is now implemented as a standalone module, but the address-space
 lifecycle manager does not yet construct and seal the required complete root
 inventory. Native assembly/link and QEMU/OVMF boot remain required validation
 gates.
+
+## Verified read-only ECAM access boundary
+
+`pcie_ecam_read32` is an opt-in dword accessor after a caller has separately authorized and mapped the complete MCFG aperture. It is not a mapper, resource authorizer, enumerator, or device initializer. Startup remains on the legacy CF8/CFC scan.
+
+The caller supplies an 80-byte `PCIE_ECAM_READ_CONTEXT` with the MCFG inventory, CPU capability and cache-policy snapshots, initialized MMIO registry, exact live handle returned by `pcie_ecam_authorize_resource`, trusted page-table resolver/cookie, and the virtual base corresponding to the selected MCFG base. Before calling it, the caller must keep the claim live, install a contiguous supervisor/RW/NX mapping with PAT index 3 (UC) through the normal page-table commit path, disable interrupts, and hold the global paging mutation lock.
+
+For every request the accessor validates segment/bus/device/function/register bounds, captures a fresh live paging snapshot, revalidates the full aperture against MAXPHYADDR and PAT[3]=UC, calculates the exact physical address, and verifies that the handle names the exact active ECAM registry entry. It then walks the live translation and requires the requested VA to resolve to the exact physical dword with present, supervisor, writable, NX permissions. Only 4-KiB and 2-MiB leaves are accepted; PWT=1, PCD=1, PAT=0 is required, and the complete physical leaf must remain within the authorized claim and UC before the single aligned 32-bit load.
+
+The ABI returns status in EAX and the configuration dword in EDX on success; failures return EDX=0. It does not write configuration space, BARs, command registers, or page tables, and it does not switch CR3 or invalidate TLBs. `tools/test_ecam_read.py` covers the reference model and source contract; it does not execute the NASM routine or create a real ECAM mapping. The accessor is linked but remains disconnected from startup. Native validation and target-hardware validation are required before enabling a runtime ECAM scan.
