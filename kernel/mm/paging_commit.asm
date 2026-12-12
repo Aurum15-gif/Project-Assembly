@@ -59,6 +59,8 @@ GLOBAL paging_commit_map_4k
 %define COMMIT_LOCAL_ACTIVE_INFO  168
 %define COMMIT_LOCAL_LOCK_HELD    176
 %define COMMIT_LOCAL_EDIT_VALID   180
+%define COMMIT_LOCAL_PTE_SLOT     184
+%define COMMIT_LOCAL_LEAF_ENTRY   192
 
 paging_commit_map_4k:
     test rdi, rdi
@@ -82,7 +84,7 @@ paging_commit_map_4k:
     push r13
     push r14
     push r15
-    sub rsp, 184                 ; RSP 16-byte aligned for all callbacks.
+    sub rsp, 200                 ; RSP 16-byte aligned for all callbacks.
     mov qword [rsp + COMMIT_LOCAL_LOCK_HELD], 0
     mov dword [rsp + COMMIT_LOCAL_EDIT_VALID], 0
 
@@ -337,6 +339,8 @@ paging_commit_map_4k:
     jz .commit_context_error
 
     ; Last live authority check after all callbacks and immediately before store.
+    mov [rsp + COMMIT_LOCAL_PTE_SLOT], rdx
+    mov [rsp + COMMIT_LOCAL_LEAF_ENTRY], rax
     mov rdi, rbx
     mov rsi, rbp
     call paging_aperture_authorize_commit
@@ -345,6 +349,8 @@ paging_commit_map_4k:
 
     ; Commit point: one aligned 64-bit store into a private, inactive PT page.
     ; No callback or failure-capable operation follows this instruction.
+    mov rdx, [rsp + COMMIT_LOCAL_PTE_SLOT]
+    mov rax, [rsp + COMMIT_LOCAL_LEAF_ENTRY]
     mov [rdx], rax
     mfence
     or dword [rbp + PAGING_EDIT_PLAN.plan_flags], PAGING_PLAN_FLAG_COMMITTED
@@ -401,7 +407,7 @@ paging_commit_map_4k:
 .commit_return_error:
     mov eax, r11d
 .commit_done:
-    add rsp, 184
+    add rsp, 200
     pop r15
     pop r14
     pop r13
