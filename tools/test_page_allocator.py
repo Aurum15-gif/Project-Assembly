@@ -486,6 +486,8 @@ def test_inactive_mapping_smoke_contract() -> None:
     assert "GLOBAL page_allocator_mapping_refresh_failure_stage" in source
     assert "GLOBAL page_allocator_mapping_refresh_failure_result" in source
     assert "GLOBAL page_allocator_mapping_refresh_failure_index" in source
+    assert "GLOBAL page_allocator_mapping_refresh_failure_physical" in source
+    assert "mov [rel page_allocator_mapping_refresh_failure_physical], r12" in refresh
     assert "mov [rel page_allocator_mapping_refresh_failure_result], eax" in refresh
     assert "mov [rel page_allocator_mapping_refresh_failure_index], eax" in refresh
     for stage in (1, 10, 20, 30, 40, 41, 42, 50, 51, 52, 70, 71, 72, 80):
