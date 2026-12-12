@@ -28,6 +28,11 @@ pci_enumerate:
     mov rbx, rdi                    ; summary pointer
     test rbx, rbx
     jz .no_output
+    test rbx, 7                     ; PCI_INFO is an aligned fixed ABI record
+    jnz .no_output
+    mov rax, rbx
+    add rax, PCI_INFO_size          ; reject a wrapping output extent before clearing it
+    jc .no_output
     mov rdi, rbx
     xor eax, eax
     mov ecx, PCI_INFO_size / 8
@@ -139,6 +144,19 @@ pci_enumerate:
 ; -> EAX=configuration dword. Uses legacy PCI configuration mechanism #1.
 ; The I/O address is naturally dword-aligned; low register bits are masked.
 pci_config_read32:
+    ; Reject malformed BDF/register inputs rather than silently masking them
+    ; into a different function. Invalid requests perform no port I/O.
+    cmp edi, 0xFF
+    ja .invalid_request
+    cmp esi, 31
+    ja .invalid_request
+    cmp edx, 7
+    ja .invalid_request
+    cmp ecx, 0xFC
+    ja .invalid_request
+    test ecx, 3
+    jnz .invalid_request
+
     mov eax, edi
     shl eax, 16
     or eax, 0x80000000
@@ -156,4 +174,7 @@ pci_config_read32:
     out dx, eax
     mov dx, 0x0CFC
     in eax, dx
+    ret
+.invalid_request:
+    mov eax, 0xFFFFFFFF           ; vendor ID 0xFFFF denotes no function
     ret
