@@ -375,9 +375,17 @@ address_space_build_inactive:
     jz .ledger_error
     cmp dword [r14 + PAGING_SPACE_INFO.mapping_count], 0
     jne .ledger_error
+    ; The inactive root now owns newly allocated page tables that are not
+    ; yet in PAGE_ACCESS_INFO. Use the allocator ledger for table ownership,
+    ; and the composite validator for data-page owner classes.
+    lea rdx, [rel page_allocator_validate_table_owner_claim]
+    mov [r15 + PAGING_SPACE_CONTEXT.table_owner_validator], rdx
+    mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context]
+    mov rcx, [rax + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.allocator_info]
+    mov [r15 + PAGING_SPACE_CONTEXT.table_owner_cookie], rcx
+
     ; Install the composite owner validator persistently so boot-map owner IDs
     ; remain valid for later ledger validation and unmapping.
-    mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context]
     lea rdx, [rel address_space_build_validate_mapping_owner]
     mov [r15 + PAGING_SPACE_CONTEXT.target_validator], rdx
     mov [r15 + PAGING_SPACE_CONTEXT.target_cookie], rax
