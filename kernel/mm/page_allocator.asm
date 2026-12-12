@@ -67,6 +67,8 @@ GLOBAL page_allocator_mapping_table_allocate
 GLOBAL page_allocator_mapping_table_release
 GLOBAL page_allocator_mapping_refresh_access
 GLOBAL page_allocator_mapping_refresh_failure_stage
+GLOBAL page_allocator_mapping_refresh_failure_result
+GLOBAL page_allocator_mapping_refresh_failure_index
 GLOBAL page_allocator_inactive_root_smoke
 
 SECTION .text
@@ -2804,6 +2806,8 @@ page_allocator_mapping_table_release:
 ; RCX=table allocation cookie, R9=contiguous data-page count.
 page_allocator_mapping_refresh_access:
     mov dword [rel page_allocator_mapping_refresh_failure_stage], 1
+    mov dword [rel page_allocator_mapping_refresh_failure_result], 0
+    mov dword [rel page_allocator_mapping_refresh_failure_index], 0
     test rdi, rdi
     jz .refresh_bad_nostack
     test rdi, 7
@@ -3021,6 +3025,7 @@ page_allocator_mapping_refresh_access:
     mov [rsp + 16], eax
 .refresh_table_loop:
     mov eax, [rsp + 24]
+    mov [rel page_allocator_mapping_refresh_failure_index], eax
     cmp eax, [rsp + 16]
     jae .refresh_verify
     mov rdx, [r13 + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer]
@@ -3061,6 +3066,7 @@ page_allocator_mapping_refresh_access:
     mov eax, 1
     jmp .refresh_return
 .refresh_bad:
+    mov [rel page_allocator_mapping_refresh_failure_result], eax
     xor eax, eax
 .refresh_return:
     add rsp, 104
@@ -3563,6 +3569,10 @@ page_allocator_inactive_mapping_smoke:
 SECTION .bss nobits alloc noexec write align=16
 alignb 16
 page_allocator_mapping_refresh_failure_stage:
+    resd 1
+page_allocator_mapping_refresh_failure_result:
+    resd 1
+page_allocator_mapping_refresh_failure_index:
     resd 1
 alignb 16
 page_allocator_mapping_rebase_ranges:
