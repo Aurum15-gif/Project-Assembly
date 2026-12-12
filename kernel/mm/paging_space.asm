@@ -3981,17 +3981,24 @@ paging_aperture_verify:
     mov eax, PAGING_APERTURE_ERROR_INPUT
     ret
 
-; RDI=root PA. Caller holds IF=0 and the shared mutation lock.
-; EAX=1 when no reservation exists or every reservation for this root is VERIFIED.
+; RDI=root set, RSI=root PA, RDX=optional PAGING_SPACE_INFO *.
+; Caller holds IF=0 and the shared mutation lock. EAX=1 only when every row
+; is bound to this exact root set/generation and VERIFIED.
 paging_aperture_root_activation_ready:
     test rdi, rdi
     jz .apready_bad
-    test rdi, 0xFFF
+    test rsi, rsi
+    jz .apready_bad
+    test rdi, 7
+    jnz .apready_bad
+    test rsi, 0xFFF
     jnz .apready_bad
     push rbx
     push r12
     push r13
     mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
     pushfq
     pop rax
     test rax, 0x200
@@ -4002,21 +4009,32 @@ paging_aperture_root_activation_ready:
     call paging_aperture_registry_validate_internal
     test eax, eax
     jz .apready_bad_frame
-    mov r12d, [rel paging_aperture_registry_count]
-    xor r13d, r13d
+    mov r14d, [rel paging_aperture_registry_count]
+    xor r15d, r15d
 .apready_loop:
-    cmp r13d, r12d
+    cmp r15d, r14d
     jae .apready_yes
-    mov eax, r13d
+    mov eax, r15d
     imul rax, PAGING_APERTURE_ROW_size
     lea rdx, [rel paging_aperture_registry_rows]
     add rdx, rax
-    cmp [rdx + PAGING_APERTURE_ROW.root_physical], rbx
+    cmp [rdx + PAGING_APERTURE_ROW.root_physical], r12
     jne .apready_next
+    cmp [rdx + PAGING_APERTURE_ROW.root_set_pointer], rbx
+    jne .apready_bad_frame
+    mov rax, [rbx + PAGING_ROOT_SET_INFO.generation]
+    cmp [rdx + PAGING_APERTURE_ROW.root_set_generation], rax
+    jne .apready_bad_frame
+    test r13, r13
+    jz .apready_space_ok
+    mov rax, [r13 + PAGING_SPACE_INFO.generation]
+    cmp [rdx + PAGING_APERTURE_ROW.root_generation], rax
+    jne .apready_bad_frame
+.apready_space_ok:
     cmp dword [rdx + PAGING_APERTURE_ROW.flags], PAGING_APERTURE_ROW_VERIFIED
     jne .apready_bad_frame
 .apready_next:
-    inc r13d
+    inc r15d
     jmp .apready_loop
 .apready_yes:
     mov eax, 1
