@@ -508,6 +508,9 @@ class AliasGuardSourceContractTests(unittest.TestCase):
     def test_initial_inventory_scan_publishes_bounded_deduplicated_manifest(self) -> None:
         self.assertIn("PAGING_ALIAS_MANIFEST_MAX_TABLES", ABI)
         self.assertIn("PAGING_ALIAS_MANIFEST_HASH_SLOTS", ABI)
+        self.assertIn("PAGING_ALIAS_MANIFEST_MAX_TABLES    32768", ABI)
+        self.assertNotIn("paging_alias_manifest_pages", SOURCE)
+        self.assertIn("GLOBAL paging_alias_manifest_hash", SOURCE)
         self.assertIn("paging_alias_manifest_add", SOURCE)
         self.assertIn("AG_STATE_MANIFEST", SOURCE)
         self.assertIn("rep stosq", SOURCE)
