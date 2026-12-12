@@ -395,6 +395,63 @@ class PagingUnmapTests(unittest.TestCase):
         self.assertEqual(space.tlb_invalidations, 0)
         self.assertEqual(space.cr3_changes, 0)
 
+    def test_two_disjoint_two_page_ranges_unmap_independently(self):
+        space = mapped_space(pages=4)
+        root = space.root
+        # Move physical pages 2-3 to a second virtual interval at +3/+4 pages,
+        # leaving +2 pages unmapped and retaining one shared PT chain.
+        for va in (0x402000, 0x403000):
+            tables, indices, _leaf = space._path(va)
+            del tables[-1].entries[indices[-1]]
+        space.map_page(0x403000, 0x802000, WRITE | NX)
+        space.map_page(0x404000, 0x803000, WRITE | NX)
+        space.mappings = [
+            Mapping(0x400000, 0x800000, 2, 7, WRITE | NX),
+            Mapping(0x403000, 0x802000, 2, 7, WRITE | NX),
+        ]
+        tables, _indices, _leaf = space._path(0x400000)
+        child_pages = {table.physical for table in tables[1:]}
+
+        space.unmap_page(0x400000, 7)
+        self.assertEqual(space.generation, 2)
+        self.assertEqual([(m.virtual_base, m.physical_base, m.page_count)
+                          for m in space.mappings],
+                         [(0x401000, 0x801000, 1), (0x403000, 0x802000, 2)])
+        self.assertEqual(space.reclaimed_count, 0)
+        self.assertEqual(space._path(0x403000)[2].physical, 0x802000)
+        self.assertEqual(space._path(0x404000)[2].physical, 0x803000)
+        with self.assertRaises(UnmapError):
+            space._path(0x402000)
+
+        space.unmap_page(0x401000, 7)
+        self.assertEqual(space.generation, 3)
+        self.assertEqual([(m.virtual_base, m.physical_base, m.page_count)
+                          for m in space.mappings],
+                         [(0x403000, 0x802000, 2)])
+        self.assertEqual(space.reclaimed_count, 0)
+        self.assertTrue(child_pages.issubset(space.owned_table_pages))
+
+        space.unmap_page(0x403000, 7)
+        self.assertEqual(space.generation, 4)
+        self.assertEqual([(m.virtual_base, m.physical_base, m.page_count)
+                          for m in space.mappings],
+                         [(0x404000, 0x803000, 1)])
+        self.assertEqual(space.reclaimed_count, 0)
+        self.assertEqual(space._path(0x404000)[2].physical, 0x803000)
+
+        space.unmap_page(0x404000, 7)
+        self.assertEqual(space.generation, 5)
+        self.assertEqual(space.mappings, [])
+        self.assertEqual(space.reclaimed_count, len(child_pages))
+        self.assertEqual(space.leaked_count, 0)
+        self.assertTrue(child_pages.issubset(space.released_table_pages))
+        self.assertTrue(child_pages.isdisjoint(space.owned_table_pages))
+        self.assertIs(space.root, root)
+        self.assertEqual(space.target_owner_pages, {0x800000, 0x801000, 0x802000, 0x803000})
+        self.assertEqual(space.data_release_count, 0)
+        self.assertEqual(space.tlb_invalidations, 0)
+        self.assertEqual(space.cr3_changes, 0)
+
     def test_prunes_only_leaf_table_when_parent_has_another_child_table(self):
         space = mapped_space()
         # Install a sibling PT at the same PD level, making the PD nonempty
