@@ -46,7 +46,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_allocator_inactive_mapping_ready",
             "serial_allocator_inactive_multi_mapping_ready",
             "serial_allocator_inactive_unmap_ready",
-            "serial_direct_map_install_ready",
+            "serial_address_space_build_ready",
             "serial_mcfg_discovery",
             "serial_pci_discovery",
         )
@@ -103,11 +103,11 @@ class QemuBootHarnessTests(unittest.TestCase):
         markers[0], markers[1] = markers[1], markers[0]
         self.assertEqual(classify_serial_output("\n".join((*markers, READY_MARKER))), "INCOMPLETE")
 
-    def test_fault_delivery_progress_accepts_explicit_unavailable_identity_plan(self):
+    def test_fault_delivery_progress_requires_boot_continuity_plan(self):
         markers = list(BOOT_PROGRESS_MARKERS)
         markers[7] = "Project Assembly: boot-continuity identity-map plan unavailable"
-        output = "\n".join((*markers, READY_MARKER))
-        self.assertEqual(missing_exception_boot_progress(output), ())
+        output = "\\n".join((*markers, READY_MARKER))
+        self.assertEqual(missing_exception_boot_progress(output), (BOOT_PROGRESS_MARKERS[7],))
 
     def test_fault_delivery_progress_still_requires_all_other_markers(self):
         markers = list(BOOT_PROGRESS_MARKERS)
