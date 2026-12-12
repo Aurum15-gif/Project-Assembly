@@ -19,6 +19,7 @@
 %define PAGING_APERTURE_ERROR_CAPACITY   54
 %define PAGING_APERTURE_ERROR_REGISTRY   55
 %define PAGING_APERTURE_ERROR_STALE      56
+%define PAGING_APERTURE_ERROR_VERIFY     57
 
 ; This sparse VA reservation is deliberately distinct from PAGING_SPACE_MAPPING.
 struc PAGING_APERTURE_ROW
@@ -46,4 +47,6 @@ endstruc
 ; RDI=root-set info, RSI=space info, RDX=space context, RCX=256-MiB-aligned VA.
 ; Returns EAX=PAGING_APERTURE_ERROR_* and RDX=opaque capability on success.
 ; Release requires the same root/space records and exact capability.
+; Verify: RDI=root-set info, RSI=space info, RDX=space context, RCX=token;
+; EAX=status. Verifies all slots and transitions BUILDING -> VERIFIED.
 ; Check: RDI=root PA, RSI=VA, RDX=nonzero byte length; EAX=0 only if clear.

@@ -514,6 +514,15 @@ paging_walk_virtual:
     jnz .walk_user_done
     and dword [rsp], ~PAGING_RESULT_USER
 .walk_user_done:
+    ; PWT/PCD are effective at every paging level, not only the leaf.
+    test r10, 8
+    jz .walk_pwt_done
+    or dword [rsp], PAGING_RESULT_WRITE_THROUGH
+.walk_pwt_done:
+    test r10, 16
+    jz .walk_pcd_done
+    or dword [rsp], PAGING_RESULT_CACHE_DISABLE
+.walk_pcd_done:
 
     ; Validate that address bits above MAXPHYADDR are clear.
     mov ecx, [r12 + PAGING_INFO.physical_address_bits]
@@ -543,6 +552,11 @@ paging_walk_virtual:
     jz .walk_unsupported_error
 
 .walk_huge_leaf:
+    ; Large-leaf PAT is bit 12.
+    test r10, 0x1000
+    jz .walk_huge_pat_done
+    or dword [rsp], PAGING_RESULT_PAT
+.walk_huge_pat_done:
     mov ecx, ebx
     dec ecx
     imul ecx, 9
@@ -564,6 +578,11 @@ paging_walk_virtual:
     jmp .walk_finish_leaf
 
 .walk_4k_leaf:
+    ; A 4-KiB leaf uses bit 7 for PAT.
+    test r10, 0x80
+    jz .walk_4k_pat_done
+    or dword [rsp], PAGING_RESULT_PAT
+.walk_4k_pat_done:
     mov qword [rsp + 8], 4096
     mov rax, r10
     and rax, rdx

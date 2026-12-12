@@ -15,6 +15,9 @@
 %define PAGING_RESULT_WRITABLE      (1 << 1)
 %define PAGING_RESULT_USER          (1 << 2)
 %define PAGING_RESULT_NO_EXECUTE    (1 << 3)
+%define PAGING_RESULT_WRITE_THROUGH (1 << 4)
+%define PAGING_RESULT_CACHE_DISABLE (1 << 5)
+%define PAGING_RESULT_PAT           (1 << 6)
 
 %define PAGING_ERROR_NONE           0
 %define PAGING_ERROR_INPUT          1
