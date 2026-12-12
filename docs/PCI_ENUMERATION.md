@@ -61,7 +61,10 @@ remains the only active PCI scan in this milestone.
 The kernel now includes a non-I/O helper that converts a BDF/register request
 to a physical ECAM address using the validated MCFG allocation inventory. It
 checks segment and bus membership, device/function limits, dword register
-alignment, the 4 KiB function boundary, and physical-end arithmetic. The helper
+alignment, the 4 KiB function boundary, and physical-end arithmetic. It also
+rejects misaligned or wrapping MCFG_INFO storage and requires an exact complete
+inventory: no partial/truncated/malformed flags, no rejected entries, and every
+source allocation represented in the retained allocation array. The helper
 is linked into both kernel outputs but is not called during startup. It does
 not establish a virtual mapping or access configuration registers. Legacy
 CF8/CFC enumeration remains the only active PCI configuration scan.
