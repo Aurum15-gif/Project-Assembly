@@ -2095,6 +2095,7 @@ page_allocator_validate_mapping_owner:
 %define ROOT_SMOKE_LOCAL_MAPS       128
 %define ROOT_SMOKE_LOCAL_MAP_CAP    136
 %define ROOT_SMOKE_LOCAL_RELEASE    140
+%define ROOT_SMOKE_LOCAL_ALLOCATED  152
 
 page_allocator_inactive_root_smoke:
     test rdi, rdi
@@ -2120,6 +2121,7 @@ page_allocator_inactive_root_smoke:
     mov dword [rsp + ROOT_SMOKE_LOCAL_OWNED], 0
     mov dword [rsp + ROOT_SMOKE_LOCAL_REGISTERED], 0
     mov dword [rsp + ROOT_SMOKE_LOCAL_ACCESS_READY], 0
+    mov dword [rsp + ROOT_SMOKE_LOCAL_ALLOCATED], 0
 
     pushfq
     pop rax
@@ -2275,6 +2277,7 @@ page_allocator_inactive_root_smoke:
     cmp dword [rsp + ROOT_SMOKE_LOCAL_RESULT], 1
     jne .root_smoke_fail
     mov dword [rsp + ROOT_SMOKE_LOCAL_OWNED], 1
+    mov dword [rsp + ROOT_SMOKE_LOCAL_ALLOCATED], 1
     mov rax, [rsp + ROOT_SMOKE_LOCAL_ROOT_PA]
     test rax, rax
     jz .root_smoke_fail
@@ -2491,9 +2494,11 @@ page_allocator_inactive_root_smoke:
     jne .root_smoke_fail
     cmp dword [rax + PAGING_SPACE_INFO.mapping_count], 0
     jne .root_smoke_fail
-    cmp [rax + PAGING_SPACE_INFO.mappings_pointer], qword [rsp + ROOT_SMOKE_LOCAL_MAPS]
+    mov rdx, [rsp + ROOT_SMOKE_LOCAL_MAPS]
+    cmp [rax + PAGING_SPACE_INFO.mappings_pointer], rdx
     jne .root_smoke_fail
-    cmp [rax + PAGING_SPACE_INFO.mapping_capacity], dword [rsp + ROOT_SMOKE_LOCAL_MAP_CAP]
+    mov edx, [rsp + ROOT_SMOKE_LOCAL_MAP_CAP]
+    cmp [rax + PAGING_SPACE_INFO.mapping_capacity], edx
     jne .root_smoke_fail
 
     xor eax, eax
@@ -2513,6 +2518,8 @@ page_allocator_inactive_root_smoke:
     test eax, eax
     jnz .root_smoke_cleanup_blocked
     mov dword [rsp + ROOT_SMOKE_LOCAL_REGISTERED], 0
+    mov rax, [rsp + ROOT_SMOKE_LOCAL_SPACE_INFO]
+    mov dword [rax + PAGING_SPACE_INFO.flags], 0
 
 .root_smoke_cleanup_page:
     cmp dword [rsp + ROOT_SMOKE_LOCAL_OWNED], 0
@@ -2534,11 +2541,8 @@ page_allocator_inactive_root_smoke:
 .root_smoke_cleanup_access:
     ; Allocation and release both advance the allocator generation. Restore a
     ; valid empty access registry even when failure happened before registration.
-    cmp dword [rsp + ROOT_SMOKE_LOCAL_ACCESS_READY], 0
-    jne .root_smoke_reinit_access
-    cmp dword [rsp + ROOT_SMOKE_LOCAL_OWNED], 0
+    cmp dword [rsp + ROOT_SMOKE_LOCAL_ALLOCATED], 0
     je .root_smoke_fail_return
-.root_smoke_reinit_access:
     mov rdi, rbp
     mov rsi, [rbp + PAGE_ACCESS_INFO.mappings_pointer]
     mov edx, [rbp + PAGE_ACCESS_INFO.mapping_capacity]
