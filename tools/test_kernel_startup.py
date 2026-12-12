@@ -238,6 +238,8 @@ class KernelStartupContractTests(unittest.TestCase):
             "DIRECT_MAP_INSTALL_INFO.expected_2m_leaves",
             "DIRECT_MAP_INFO.total_bytes",
             "call page_allocator_mapping_refresh_access",
+            "page_allocator_mapping_refresh_failure_stage",
+            "serial_direct_map_refresh_failed",
             "serial_direct_map_install_ready",
             "DIRECT_MAP_OWNER_RAM",
             "PAGING_TABLE_ALLOC_CONTEXT.allocate_page",
