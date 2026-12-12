@@ -3545,7 +3545,7 @@ paging_aperture_authorize_commit:
     mov rax, [rsp + 8]
     cmp [r10 + PAGING_APERTURE_ROW.root_generation], rax
     jne .apcommit_bad
-    cmp [r10 + PAGING_APERTURE_ROW.root_set_pointer], qword 0
+    cmp qword [r10 + PAGING_APERTURE_ROW.root_set_pointer], 0
     je .apcommit_bad
     mov rdi, [r10 + PAGING_APERTURE_ROW.root_set_pointer]
     mov [rsp + 24], rdi
