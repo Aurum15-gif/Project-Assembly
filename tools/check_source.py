@@ -501,7 +501,7 @@ if "GLOBAL page_allocator_allocate" not in PAGE_ALLOCATOR:
     raise AssertionError("Aligned contiguous page-allocation API is missing")
 claim_body = allocator_code.split("page_allocator_claim:", 1)[1].split("page_allocator_allocate:", 1)[0]
 allocate_body = allocator_code.split("page_allocator_allocate:", 1)[1].split("page_allocator_release:", 1)[0]
-release_body = allocator_code.split("page_allocator_release:", 1)[1]
+release_body = allocator_code.split("page_allocator_release:", 1)[1].split("GLOBAL page_allocator_runtime_smoke", 1)[0]
 for name, body in (("claim", claim_body), ("allocate", allocate_body), ("release", release_body)):
     if re.search(r"\[[^]]*\br12\b", body):
         raise AssertionError(f"Page {name}s must treat requested physical metadata as a number, not dereference it")
