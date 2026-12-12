@@ -1,5 +1,27 @@
 # Address-space mapping lifecycle ledger
 
+## Vacated ledger-slot scrubbing — Milestone 172
+
+M172 makes whole-row removal leave the caller-owned sorted mapping array in a
+deterministic state. After the backend shifts any later rows left and reduces
+mapping_count, it computes the first inactive slot as
+mappings_pointer + mapping_count * PAGING_SPACE_MAPPING_size and clears
+exactly one PAGING_SPACE_MAPPING record. The capacity and array-range checks
+already performed by the transaction prove this slot is within the supplied
+storage. No live row is touched, including when the removed row was already
+the final row.
+
+The reference model exercises two separate one-page mappings. Removing the
+first row must compact the second row without disturbing its PTE, owner claim,
+or shared intermediate tables. Removing the remaining row then empties the
+ledger and permits the ordinary bottom-up table-pruning path. The assembly
+source contract requires count decrement before slot clearing and verifies
+that the zeroing loop clears one complete record with the direction flag clear.
+
+This change is metadata hygiene, not a new runtime activation path. The root
+remains inactive; data-page ownership remains with the caller; no CR3, TLB,
+SMP, or AP behavior changes.
+
 ## Scope
 
 `kernel/mm/paging_space.asm` provides bookkeeping for a private, inactive
