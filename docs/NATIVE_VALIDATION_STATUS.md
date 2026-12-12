@@ -26,8 +26,19 @@ Validation boundary:
 - If the commit backend fails before publication, its own reverse-order
   rollback keeps the root unchanged. If a later ledger or verification step
   fails after publication, reachable pages are retained and never freed.
-- Hosted native build, QEMU boot, and fault-delivery results are recorded after
-  the final commit's CI run completes.
+Hosted validation:
+- GitHub Actions run ID 48910255513 passed on commit
+  `f5c193159226da707fef4d788f03a29bc25bff79`.
+- Source/ABI/build-manifest audits, boot/artifact regression tests,
+  transactional build tests, ACPI/PCIe/AML/UEFI inventory tests, and allocator,
+  paging, and address-space reference tests passed.
+- Native NASM assembly/link and OVMF/QEMU boot passed. The ordered serial
+  milestone includes the first-mapping success marker and the kernel reached
+  its ready state.
+- NMI/vector-2, machine-check/vector-18, and double-fault/vector-8 via IST1
+  delivery passed. Final CI outcome enforcement passed.
+
+
 
 ---
 
@@ -51,8 +62,8 @@ complete a bootable kernel address-space build, run a full post-registration
 alias scan, or permit AP mapping/activation.
 
 Hosted validation:
-- GitHub Actions run #645 (run ID 48906668501) passed on commit
-  `aa97e6fcd127e1220229fbd1dd274abc96497b0d`.
+- GitHub Actions run ID 48907925914 passed on the default branch at the M168
+  head `5e4d2701d865c80a36d9fc2735aba29c512f6229`.
 - Source/ABI audits, all host-validation groups, transactional build tests,
   firmware inventory tests, and allocator/paging/address-space reference tests
   passed.

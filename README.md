@@ -27,6 +27,10 @@ invalidation, AP startup, or AP resource mapping occurs. If the PTE transaction
 succeeds but later ledger verification fails, reachable pages stay allocated
 and the root remains inactive rather than attempting unsafe partial rollback.
 
+The complete hosted/native validation pipeline passed on the M169 code tree:
+source and ABI audits, host reference tests, NASM assembly/link, OVMF/QEMU
+boot, NMI and machine-check delivery, and the IST1 double-fault test.
+
 ## Previous milestone — allocator-owned empty inactive root (Milestone 168)
 
 M168 adds a bounded BSP startup smoke that creates one empty, private,

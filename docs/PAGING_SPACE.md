@@ -13,6 +13,14 @@ all address-space metadata operations serialized through the shared lock and
 must not enable APs or permit another CPU to mutate the target tree or owner
 ledger without adding an SMP-safe lock protocol.
 
+## Walker ABI
+
+The read-only walker is called as
+`paging_walk_virtual(RDI=PAGING_INFO *, RSI=linear address, RDX=resolver,
+RCX=resolver cookie, R8=PAGING_RESULT *)`. The checked table resolver uses
+`RDI=table physical address, RSI=PAGING_SPACE_CONTEXT *`. Keep the resolver
+function and resolver cookie in the walker's RDX/RCX argument positions.
+
 ## ABI
 
 `PAGING_SPACE_INFO` is 64 bytes and contains the target root physical address,
