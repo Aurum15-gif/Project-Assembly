@@ -479,3 +479,189 @@ pcie_ecam_read32:
     pop rbp
     pop rbx
     ret
+
+; Read the first three standard configuration dwords for one function.
+; ABI: RDI=context, RSI=segment, RDX=bus, RCX=device, R8=function.
+; Returns EAX=status; on success EDX=vendor/device, ECX=class/revision,
+; R8D=header dword at 0x0C. A missing vendor ID returns NOT_PRESENT.
+; The caller must hold the global paging lock with interrupts disabled; this
+; helper never acquires locks, maps memory, writes configuration, or scans buses.
+GLOBAL pcie_ecam_read_function_header
+
+%macro ECAM_FUNCTION_READ_BDF 0
+    mov rdi, rbx
+    mov esi, r12d
+    and esi, 0xFFFF
+    mov edx, r12d
+    shr edx, 16
+    and edx, 0xFF
+    mov ecx, r12d
+    shr ecx, 24
+    and ecx, 0x1F
+    mov r8d, r12d
+    shr r8d, 29
+%endmacro
+
+%macro ECAM_FUNCTION_PREPUSH_RECORD 2
+    mov rax, [rdi + %1]
+    test rax, rax
+    jz .function_pre_invalid
+    test rax, 7
+    jnz .function_pre_invalid
+    mov rdx, rax
+    add rdx, %2
+    jc .function_pre_invalid
+    lea r10, [rsp - 40]             ; five callee-saved pushes below entry RSP
+    cmp rax, rsp
+    jae %%safe
+    cmp r10, rdx
+    jae %%safe
+    jmp .function_pre_invalid
+%%safe:
+%endmacro
+
+pcie_ecam_read_function_header:
+    ; Check the context before touching the future save area.
+    mov r9d, edx                    ; preserve bus while RDX is scratch
+    test rdi, rdi
+    jz .function_pre_invalid
+    test rdi, 7
+    jnz .function_pre_invalid
+    mov rax, rdi
+    add rax, PCIE_ECAM_READ_CONTEXT_size
+    jc .function_pre_invalid
+    lea r10, [rsp - 40]
+    cmp rdi, rsp
+    jae .function_context_stack_disjoint
+    cmp r10, rax
+    jae .function_context_stack_disjoint
+    jmp .function_pre_invalid
+.function_context_stack_disjoint:
+
+    ; All fixed records must survive the wrapper's callee-saved pushes.
+    ECAM_FUNCTION_PREPUSH_RECORD PCIE_ECAM_READ_CONTEXT.mcfg_info, MCFG_INFO_size
+    ECAM_FUNCTION_PREPUSH_RECORD PCIE_ECAM_READ_CONTEXT.cpu_info, CPU_INFO_size
+    ECAM_FUNCTION_PREPUSH_RECORD PCIE_ECAM_READ_CONTEXT.cache_policy_info, CACHE_POLICY_INFO_size
+    ECAM_FUNCTION_PREPUSH_RECORD PCIE_ECAM_READ_CONTEXT.mmio_registry, MMIO_REGISTRY_INFO_size
+    ECAM_FUNCTION_PREPUSH_RECORD PCIE_ECAM_READ_CONTEXT.mmio_handle, MMIO_REGISTRY_HANDLE_size
+
+    ; The opaque resolver cookie is also caller-owned storage.
+    mov rax, [rdi + PCIE_ECAM_READ_CONTEXT.resolver_cookie]
+    test rax, rax
+    jz .function_pre_invalid
+    lea r10, [rsp - 40]
+    cmp rax, rsp
+    jae .function_cookie_stack_disjoint
+    cmp rax, r10
+    jae .function_pre_invalid
+.function_cookie_stack_disjoint:
+    cmp qword [rdi + PCIE_ECAM_READ_CONTEXT.table_resolver], 0
+    je .function_pre_invalid
+
+    ; Protect the dynamic registry ledger from the wrapper's save area too.
+    mov rax, [rdi + PCIE_ECAM_READ_CONTEXT.mmio_registry]
+    mov edx, [rax + MMIO_REGISTRY_INFO.capacity]
+    cmp edx, 1
+    jb .function_pre_invalid
+    cmp edx, MMIO_REGISTRY_MAX_ENTRIES
+    ja .function_pre_invalid
+    mov r11, [rax + MMIO_REGISTRY_INFO.entries_pointer]
+    test r11, r11
+    jz .function_pre_invalid
+    test r11, 7
+    jnz .function_pre_invalid
+    imul rdx, MMIO_REGISTRY_ENTRY_size
+    add rdx, r11
+    jc .function_pre_invalid
+    lea r10, [rsp - 40]
+    cmp r11, rsp
+    jae .function_entries_stack_disjoint
+    cmp r10, rdx
+    jae .function_entries_stack_disjoint
+    jmp .function_pre_invalid
+.function_entries_stack_disjoint:
+
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    mov rbx, rdi                    ; read context
+    cmp esi, 0xFFFF
+    ja .function_invalid
+    cmp r9d, 0xFF
+    ja .function_invalid
+    cmp ecx, 31
+    ja .function_invalid
+    cmp r8d, 7
+    ja .function_invalid
+    mov r12d, esi
+    mov eax, r9d
+    shl eax, 16
+    or r12d, eax
+    mov eax, ecx
+    shl eax, 24
+    or r12d, eax
+    mov eax, r8d
+    shl eax, 29
+    or r12d, eax
+
+    ECAM_FUNCTION_READ_BDF
+    xor r9d, r9d
+    call pcie_ecam_read32
+    test eax, eax
+    jnz .function_error
+    mov r13d, edx
+    cmp dx, 0xFFFF
+    je .function_absent
+
+    ECAM_FUNCTION_READ_BDF
+    mov r9d, 0x08
+    call pcie_ecam_read32
+    test eax, eax
+    jnz .function_error
+    mov r14d, edx
+
+    ECAM_FUNCTION_READ_BDF
+    mov r9d, 0x0C
+    call pcie_ecam_read32
+    test eax, eax
+    jnz .function_error
+    mov r15d, edx
+
+    xor eax, eax
+    mov edx, r13d
+    mov ecx, r14d
+    mov r8d, r15d
+    jmp .function_exit
+
+.function_absent:
+    mov eax, PCIE_ECAM_READ_STATUS_NOT_PRESENT
+    jmp .function_clear_outputs
+.function_invalid:
+    mov eax, PCIE_ECAM_READ_STATUS_INVALID
+    jmp .function_clear_outputs
+.function_error:
+    ; Preserve the failing read status returned by pcie_ecam_read32.
+.function_clear_outputs:
+    xor edx, edx
+    xor ecx, ecx
+    xor r8d, r8d
+.function_exit:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+.function_pre_invalid:
+    mov eax, PCIE_ECAM_READ_STATUS_INVALID
+    xor edx, edx
+    xor ecx, ecx
+    xor r8d, r8d
+    ret
+
+%unmacro ECAM_FUNCTION_PREPUSH_RECORD 2
+%unmacro ECAM_FUNCTION_READ_BDF 0

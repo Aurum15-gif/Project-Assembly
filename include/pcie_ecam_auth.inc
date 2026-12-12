@@ -53,6 +53,7 @@ endstruc
 %define PCIE_ECAM_READ_STATUS_MAPPING     6
 %define PCIE_ECAM_READ_STATUS_CACHE       7
 %define PCIE_ECAM_READ_STATUS_LEAF        8
+%define PCIE_ECAM_READ_STATUS_NOT_PRESENT 9
 
 struc PCIE_ECAM_READ_CONTEXT
     .mcfg_info:             resq 1

@@ -104,3 +104,10 @@ The next stage must add explicit physical-resource ownership (including a
 check that no conflicting WB normal-RAM alias exists), install the mapping
 only in a controlled inactive address space, then independently verify every
 resulting translation and cache selector before any ECAM read.
+
+
+## PCIe single-function header probe
+
+The read backend exposes a bounded pcie_ecam_read_function_header helper for one caller-selected BDF. It reads vendor/device (0x00), class/revision (0x08), and header/BIST (0x0C) through the verified dword accessor. It returns the three raw dwords in registers, reports NOT_PRESENT for vendor ID 0xFFFF, and propagates authorization or mapping failures without partial results. It does not scan buses, write an inventory record, or acquire the global lock; the caller must already hold that lock with interrupts disabled.
+
+The helper validates the context, fixed input records, registry entry-array extent, and resolver-cookie pointer against its own 40-byte callee-save area before the first push. This prevents caller-provided storage from being overwritten by the probe's register saves.
