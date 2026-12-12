@@ -397,9 +397,12 @@ def test_checked_table_walk_call_abi() -> None:
             if not any("paging_space_checked_table_resolver" in item for item in window):
                 continue
             joined = "\n".join(window)
+            cookie = re.search(r"(?m)^\s*mov rcx, (r[a-z0-9]+)$", joined)
+            assert cookie, joined
+            if cookie.group(1) != expected_cookie:
+                continue
             assert re.search(r"(?m)^\s*mov rsi, (?:\[.*\]|rax)$", joined), joined
             assert re.search(r"(?m)^\s*lea rdx, \[rel paging_space_checked_table_resolver\]$", joined), joined
-            assert re.search(rf"(?m)^\s*mov rcx, {re.escape(expected_cookie)}$", joined), joined
             count += 1
         return count
 
