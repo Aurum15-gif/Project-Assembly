@@ -20,6 +20,7 @@ EXTERN direct_map_install
 EXTERN boot_map_install
 EXTERN boot_map_target_validate
 EXTERN page_allocator_validate_mapping_owner
+EXTERN page_allocator_validate_table_owner_claim
 EXTERN paging_space_register_verified
 EXTERN paging_walk_virtual
 EXTERN paging_space_seal_for_activation
