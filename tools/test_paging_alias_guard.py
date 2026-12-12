@@ -491,6 +491,22 @@ class AliasGuardReferenceTests(unittest.TestCase):
 
 class AliasGuardSourceContractTests(unittest.TestCase):
 
+    def test_manifest_generation_is_invalidated_and_published_before_ready(self) -> None:
+        self.assertIn("GLOBAL paging_alias_manifest_generation", SOURCE)
+        self.assertIn("paging_alias_manifest_generation:\n    resq 1", SOURCE)
+        invalidate = SOURCE[SOURCE.index(".begin_common:") : SOURCE.index(".begin_manifest_invalidate_done:")]
+        self.assertIn("mov qword [rel paging_alias_manifest_generation], 0", invalidate)
+        reset = SOURCE[SOURCE.index(".root_header_cache_disjoint:") : SOURCE.index(".manifest_reset_done:")]
+        self.assertIn("mov qword [rel paging_alias_manifest_generation], 0", reset)
+        publish = SOURCE[SOURCE.index(".inventory_validation_success:") : SOURCE.index(".scan_failed:")]
+        self.assertLess(
+            publish.index("mov [rel paging_alias_manifest_generation], rdx"),
+            publish.index("mov dword [rel paging_alias_manifest_ready], 1"),
+        )
+        self.assertIn("PAGING_ROOT_SET_INFO.generation", publish)
+        lookup = SOURCE[SOURCE.index("paging_alias_manifest_find:") : SOURCE.index("SECTION .bss")]
+        self.assertIn("cmp qword [rel paging_alias_manifest_generation], 0", lookup)
+
     def test_manifest_lookup_is_exported_and_requires_published_bounded_state(self) -> None:
         self.assertIn("GLOBAL paging_alias_manifest_find", SOURCE)
         block = SOURCE[SOURCE.index("paging_alias_manifest_find:") : SOURCE.index("SECTION .bss")]
