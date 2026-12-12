@@ -301,6 +301,40 @@ class PagingUnmapTests(unittest.TestCase):
         self.assertEqual(space.mappings[0].physical_base, 0x801000)
         self.assertEqual(space.mappings[0].page_count, 1)
 
+    def test_two_page_extent_unmap_sequence_trims_then_reclaims_shared_tables(self):
+        space = mapped_space(pages=2)
+        root = space.root
+        tables, _indices, _leaf = space._path(0x400000)
+        child_pages = {table.physical for table in tables[1:]}
+
+        space.unmap_page(0x400000, 7)
+        self.assertEqual(space.generation, 2)
+        self.assertEqual(space.reclaimed_count, 0)
+        self.assertEqual(space.leaked_count, 0)
+        self.assertEqual(len(space.mappings), 1)
+        self.assertEqual((space.mappings[0].virtual_base,
+                          space.mappings[0].physical_base,
+                          space.mappings[0].page_count),
+                         (0x401000, 0x801000, 1))
+        self.assertTrue(child_pages.issubset(space.owned_table_pages))
+        with self.assertRaises(UnmapError):
+            space._path(0x400000)
+        self.assertEqual(space._path(0x401000)[2].physical, 0x801000)
+
+        space.unmap_page(0x401000, 7)
+        self.assertEqual(space.generation, 3)
+        self.assertEqual(space.mappings, [])
+        self.assertEqual(space.reclaimed_count, len(child_pages))
+        self.assertEqual(space.leaked_count, 0)
+        self.assertTrue(child_pages.issubset(space.released_table_pages))
+        self.assertTrue(child_pages.isdisjoint(space.owned_table_pages))
+        self.assertIn(0x1000, space.owned_table_pages)
+        self.assertIs(space.root, root)
+        self.assertEqual(space.target_owner_pages, {0x800000, 0x801000})
+        self.assertEqual(space.data_release_count, 0)
+        self.assertEqual(space.tlb_invalidations, 0)
+        self.assertEqual(space.cr3_changes, 0)
+
     def test_prunes_only_leaf_table_when_parent_has_another_child_table(self):
         space = mapped_space()
         # Install a sibling PT at the same PD level, making the PD nonempty

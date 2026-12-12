@@ -134,8 +134,9 @@ endstruc
     %error "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE must remain 32 bytes"
 %endif
 
-; Startup-only request to exercise two contiguous 4-KiB normal-RAM pages in
-; an inactive root. This request never authorizes activation or CR3 changes.
+; Startup-only request to exercise a two-page 4-KiB map/unmap lifecycle in
+; an inactive root. Child tables are reclaimed after both leaves are removed;
+; caller-owned data pages and the root remain owned. No activation is authorized.
 %define PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT_VALID (1 << 0)
 struc PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT
     .root_context:         resq 1

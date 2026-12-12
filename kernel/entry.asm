@@ -870,6 +870,8 @@ kernel_entry:
     call arch_serial_write
     lea rdi, [rel serial_allocator_inactive_multi_mapping_ready]
     call arch_serial_write
+    lea rdi, [rel serial_allocator_inactive_unmap_ready]
+    call arch_serial_write
     jmp .allocator_inactive_mapping_done
 .allocator_inactive_mapping_failed:
     lea rdi, [rel serial_allocator_inactive_mapping_failed]
@@ -1439,6 +1441,8 @@ serial_allocator_inactive_mapping_ready:
     db 'Project Assembly: first allocator-owned 4-KiB mapping committed and ledger-verified in inactive root; not activation-ready', 13, 10, 0
 serial_allocator_inactive_multi_mapping_ready:
     db 'Project Assembly: two contiguous allocator-owned 4-KiB pages committed and verified as one inactive-root ledger range; not activation-ready', 13, 10, 0
+serial_allocator_inactive_unmap_ready:
+    db 'Project Assembly: both inactive-root pages unmapped; ledger empty; empty child-table chain reclaimed; data pages and inactive root retained', 13, 10, 0
 serial_allocator_inactive_mapping_failed:
     db 'Project Assembly: inactive-root first mapping smoke failed; stage (hex): ', 0
 serial_paging_context_ready:

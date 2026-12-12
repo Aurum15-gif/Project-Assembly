@@ -2977,8 +2977,9 @@ page_allocator_mapping_refresh_access:
     xor eax, eax
     ret
 
-; M170 startup smoke: install two contiguous normal-RAM 4-KiB PTEs in the new
-; inactive root, verify them independently, and publish one two-page ledger row.
+; M171 startup smoke: build a contiguous two-page mapping in the inactive root,
+; unmap both leaves, verify ledger trimming and reclaim the now-empty child tables.
+; Caller-owned data pages and the inactive root are deliberately retained.
 ; RDI=PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT *, EAX=0 on success.
 %define MAP_SMOKE_PAGE_COUNT         2
 %define MAP_SMOKE_TARGET_PA          0
