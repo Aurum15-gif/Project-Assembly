@@ -3432,11 +3432,11 @@ page_allocator_inactive_mapping_smoke:
     jne .map_fail
     cmp dword [rsp + MAP_SMOKE_UNMAP + PAGING_SPACE_UNMAP_CONTEXT.leaked_count], 0
     jne .map_fail
+    mov rdx, [rax + PAGING_SPACE_INFO.mappings_pointer]
     mov eax, [rbp + PAGING_INFO.level_count]
     dec eax
     cmp [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], eax
     jne .map_fail
-    mov rdx, [rax + PAGING_SPACE_INFO.mappings_pointer]
     mov rax, r14
     add rax, PAGE_ALLOCATOR_PAGE_SIZE
     jc .map_fail
