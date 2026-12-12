@@ -30,6 +30,7 @@ GLOBAL paging_walk_virtual
 GLOBAL paging_resolve_uefi_identity
 EXTERN paging_guard_check_range
 EXTERN paging_aperture_check_range
+EXTERN paging_aperture_authorize_plan
 
 ; Resolve a physical page-table page through the UEFI x64 identity map.
 ;
@@ -688,8 +689,6 @@ paging_plan_map_4k:
     ; Validate context and all callback pointers before following them.
     cmp dword [rbx + PAGING_EDIT_CONTEXT.flags], PAGING_EDIT_CONTEXT_VALID
     jne .plan_context_error
-    cmp qword [rbx + PAGING_EDIT_CONTEXT.reserved], 0
-    jne .plan_context_error
     mov rdi, [rbx + PAGING_EDIT_CONTEXT.paging_info]
     test rdi, rdi
     jz .plan_context_error
@@ -860,7 +859,29 @@ paging_plan_map_4k:
 .plan_aperture_check:
     call paging_aperture_check_range
     test eax, eax
+    jz .plan_aperture_clear
+    cmp eax, PAGING_APERTURE_ERROR_RESERVED
+    jne .plan_guard_error
+    ; A capability authorizes only the exact 4-KiB RO/S/NX/WB manifest slot.
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    mov ecx, r14d
+    cmp dword [rsp + 88], 2
+    jne .plan_aperture_authorize_4k
+    mov r8d, 0x200000
+    jmp .plan_aperture_authorize
+.plan_aperture_authorize_4k:
+    mov r8d, PAGE_ALLOCATOR_PAGE_SIZE
+.plan_aperture_authorize:
+    call paging_aperture_authorize_plan
+    test eax, eax
     jnz .plan_guard_error
+    jmp .plan_aperture_done
+.plan_aperture_clear:
+    cmp qword [rbx + PAGING_EDIT_CONTEXT.reserved], 0
+    jne .plan_context_error
+.plan_aperture_done:
 
     ; The policy callback must validate ownership and mapping eligibility for
     ; the exact target page. No page-table state has been read or changed yet.

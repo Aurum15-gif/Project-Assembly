@@ -47,6 +47,7 @@ EXTERN paging_global_mutation_lock
 EXTERN paging_walk_virtual
 EXTERN paging_commit_map_4k
 EXTERN paging_mapping_policy_validate
+EXTERN paging_aperture_authorize_commit
 EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_release
 
@@ -283,8 +284,6 @@ paging_commit_map_4k_full:
     ; Validate the shared base context and all callback/state pointers.
     cmp dword [rbx + PAGING_COMMIT_CONTEXT.flags], PAGING_COMMIT_CONTEXT_VALID
     jne .full_context_error
-    cmp qword [rbx + PAGING_COMMIT_CONTEXT.reserved], 0
-    jne .full_context_error
     cmp dword [rbx + PAGING_COMMIT_CONTEXT.table_owner_id], PAGE_OWNER_PAGE_TABLE
     jne .full_context_error
     mov r12, [rbx + PAGING_COMMIT_CONTEXT.edit_context]
@@ -297,8 +296,21 @@ paging_commit_map_4k_full:
     jc .full_context_error
     cmp dword [r12 + PAGING_EDIT_CONTEXT.flags], PAGING_EDIT_CONTEXT_VALID
     jne .full_context_error
-    cmp qword [r12 + PAGING_EDIT_CONTEXT.reserved], 0
+    mov rax, [r12 + PAGING_EDIT_CONTEXT.reserved]
+    test rax, rax
+    jz .full_no_aperture_context
+    mov rax, [rbx + PAGING_COMMIT_CONTEXT.reserved]
+    test rax, rax
+    jz .full_context_error
+    test rax, 7
+    jnz .full_context_error
+    add rax, PAGING_SPACE_INFO_size
+    jc .full_context_error
+    jmp .full_aperture_context_valid
+.full_no_aperture_context:
+    cmp qword [rbx + PAGING_COMMIT_CONTEXT.reserved], 0
     jne .full_context_error
+.full_aperture_context_valid:
     mov rax, [r12 + PAGING_EDIT_CONTEXT.paging_info]
     test rax, rax
     jz .full_context_error
@@ -693,6 +705,12 @@ paging_commit_map_4k_full:
     mov rdi, rbx
     mov rsi, rbp
     call paging_mapping_policy_validate
+    test eax, eax
+    jnz .full_fail
+    ; Revalidate live aperture authority after every callback and before stores.
+    mov rdi, rbx
+    mov rsi, rbp
+    call paging_aperture_authorize_commit
     test eax, eax
     jnz .full_fail
 

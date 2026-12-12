@@ -43,6 +43,7 @@ DEFAULT REL
 EXTERN paging_plan_map_4k
 EXTERN paging_global_mutation_lock
 EXTERN paging_mapping_policy_validate
+EXTERN paging_aperture_authorize_commit
 EXTERN paging_walk_virtual
 EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_release
@@ -58,6 +59,8 @@ GLOBAL paging_commit_map_4k
 %define COMMIT_LOCAL_ACTIVE_INFO  168
 %define COMMIT_LOCAL_LOCK_HELD    176
 %define COMMIT_LOCAL_EDIT_VALID   180
+%define COMMIT_LOCAL_PTE_SLOT     184
+%define COMMIT_LOCAL_LEAF_ENTRY   192
 
 paging_commit_map_4k:
     test rdi, rdi
@@ -81,7 +84,7 @@ paging_commit_map_4k:
     push r13
     push r14
     push r15
-    sub rsp, 184                 ; RSP 16-byte aligned for all callbacks.
+    sub rsp, 200                 ; RSP 16-byte aligned for all callbacks.
     mov qword [rsp + COMMIT_LOCAL_LOCK_HELD], 0
     mov dword [rsp + COMMIT_LOCAL_EDIT_VALID], 0
 
@@ -91,8 +94,6 @@ paging_commit_map_4k:
 
     ; Context and callback validation.
     cmp dword [rbx + PAGING_COMMIT_CONTEXT.flags], PAGING_COMMIT_CONTEXT_VALID
-    jne .commit_context_error
-    cmp qword [rbx + PAGING_COMMIT_CONTEXT.reserved], 0
     jne .commit_context_error
     cmp dword [rbx + PAGING_COMMIT_CONTEXT.table_owner_id], PAGE_OWNER_PAGE_TABLE
     jne .commit_context_error
@@ -105,7 +106,21 @@ paging_commit_map_4k:
     mov rax, r12
     add rax, PAGING_EDIT_CONTEXT_size
     jc .commit_context_error
-
+    mov rax, [r12 + PAGING_EDIT_CONTEXT.reserved]
+    test rax, rax
+    jz .commit_no_aperture_context
+    mov rax, [rbx + PAGING_COMMIT_CONTEXT.reserved]
+    test rax, rax
+    jz .commit_context_error
+    test rax, 7
+    jnz .commit_context_error
+    add rax, PAGING_SPACE_INFO_size
+    jc .commit_context_error
+    jmp .commit_aperture_context_valid
+.commit_no_aperture_context:
+    cmp qword [rbx + PAGING_COMMIT_CONTEXT.reserved], 0
+    jne .commit_context_error
+.commit_aperture_context_valid:
     mov rax, [rbx + PAGING_COMMIT_CONTEXT.active_paging_info]
     test rax, rax
     jz .commit_context_error
@@ -319,12 +334,23 @@ paging_commit_map_4k:
     lea rdx, [r15 + rdx * 8]
     cmp qword [rdx], 0
     jne .commit_stale
-
-    ; Commit point: one aligned 64-bit store into a private, inactive PT page.
-    ; No callback or failure-capable operation follows this instruction.
     mov rax, [rbp + PAGING_EDIT_PLAN.leaf_entry]
     test rax, 1                  ; PTE.Present
     jz .commit_context_error
+
+    ; Last live authority check after all callbacks and immediately before store.
+    mov [rsp + COMMIT_LOCAL_PTE_SLOT], rdx
+    mov [rsp + COMMIT_LOCAL_LEAF_ENTRY], rax
+    mov rdi, rbx
+    mov rsi, rbp
+    call paging_aperture_authorize_commit
+    test eax, eax
+    jnz .commit_fail
+
+    ; Commit point: one aligned 64-bit store into a private, inactive PT page.
+    ; No callback or failure-capable operation follows this instruction.
+    mov rdx, [rsp + COMMIT_LOCAL_PTE_SLOT]
+    mov rax, [rsp + COMMIT_LOCAL_LEAF_ENTRY]
     mov [rdx], rax
     mfence
     or dword [rbp + PAGING_EDIT_PLAN.plan_flags], PAGING_PLAN_FLAG_COMMITTED
@@ -381,7 +407,7 @@ paging_commit_map_4k:
 .commit_return_error:
     mov eax, r11d
 .commit_done:
-    add rsp, 184
+    add rsp, 200
     pop r15
     pop r14
     pop r13

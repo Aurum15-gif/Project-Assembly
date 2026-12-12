@@ -44,6 +44,7 @@ EXTERN paging_global_lock_release
 EXTERN paging_global_lock_is_owned
 EXTERN paging_root_set_validate_locked
 EXTERN paging_alias_manifest_validate
+EXTERN paging_alias_manifest_find
 EXTERN paging_alias_manifest_generation
 EXTERN paging_alias_manifest_count
 EXTERN paging_alias_manifest_hash
@@ -73,6 +74,8 @@ GLOBAL paging_aperture_reserve
 GLOBAL paging_aperture_release
 GLOBAL paging_aperture_check_range
 GLOBAL paging_aperture_root_has_reservation
+GLOBAL paging_aperture_authorize_plan
+GLOBAL paging_aperture_authorize_commit
 
 %define SPACE_LOCAL_VA_END       0
 %define SPACE_LOCAL_PA_END       8
@@ -2619,7 +2622,7 @@ paging_aperture_registry_validate_internal:
     mov eax, 1
     jmp .apreg_done
 .apreg_initialized:
-    cmp eax, PAGING_APERTURE_ROW_VALID
+    cmp eax, PAGING_APERTURE_REGISTRY_VALID
     jne .apreg_invalid
     mov ebx, [rel paging_aperture_registry_count]
     cmp ebx, PAGING_APERTURE_MAX_RESERVATIONS
@@ -2632,6 +2635,11 @@ paging_aperture_registry_validate_internal:
     imul rax, PAGING_APERTURE_ROW_size
     lea r13, [rel paging_aperture_registry_rows]
     add r13, rax
+    mov rax, [r13 + PAGING_APERTURE_ROW.root_set_pointer]
+    test rax, rax
+    jz .apreg_invalid
+    test rax, 7
+    jnz .apreg_invalid
     mov rax, [r13 + PAGING_APERTURE_ROW.root_physical]
     test rax, rax
     jz .apreg_invalid
@@ -2677,8 +2685,14 @@ paging_aperture_registry_validate_internal:
     jz .apreg_invalid
     cmp eax, PAGING_ALIAS_MANIFEST_MAX_TABLES
     ja .apreg_invalid
-    cmp dword [r13 + PAGING_APERTURE_ROW.flags], PAGING_APERTURE_ROW_VALID
+    mov eax, [r13 + PAGING_APERTURE_ROW.flags]
+    cmp eax, PAGING_APERTURE_ROW_RESERVED
+    je .apreg_row_state_valid
+    cmp eax, PAGING_APERTURE_ROW_BUILDING
+    je .apreg_row_state_valid
+    cmp eax, PAGING_APERTURE_ROW_VERIFIED
     jne .apreg_invalid
+.apreg_row_state_valid:
     cmp dword [r13 + PAGING_APERTURE_ROW.reserved], 0
     jne .apreg_invalid
     ; A stale row still reserves its interval. Never allow same-root overlap.
@@ -3000,11 +3014,12 @@ paging_aperture_reserve:
     mov rax, [rsp + 40]
     mov eax, [rax + PAGING_INFO.virtual_address_bits]
     mov [r15 + PAGING_APERTURE_ROW.virtual_address_bits], eax
-    mov dword [r15 + PAGING_APERTURE_ROW.flags], PAGING_APERTURE_ROW_VALID
+    mov [r15 + PAGING_APERTURE_ROW.root_set_pointer], rbx
+    mov dword [r15 + PAGING_APERTURE_ROW.flags], PAGING_APERTURE_ROW_RESERVED
     mov dword [r15 + PAGING_APERTURE_ROW.reserved], 0
     inc dword [rel paging_aperture_registry_count]
     mfence
-    mov dword [rel paging_aperture_registry_state], PAGING_APERTURE_ROW_VALID
+    mov dword [rel paging_aperture_registry_state], PAGING_APERTURE_REGISTRY_VALID
     xor eax, eax
     mov rdx, [rsp + 112]
     jmp .apreserve_done
@@ -3142,6 +3157,8 @@ paging_aperture_release:
     mov rax, [rbp + PAGING_SPACE_INFO.root_physical]
     cmp [rdx + PAGING_APERTURE_ROW.root_physical], rax
     jne .aprelease_next
+    cmp [rdx + PAGING_APERTURE_ROW.root_set_pointer], rbx
+    jne .aprelease_next
     mov rax, [rbp + PAGING_SPACE_INFO.generation]
     cmp [rdx + PAGING_APERTURE_ROW.root_generation], rax
     jne .aprelease_next
@@ -3224,7 +3241,7 @@ paging_aperture_release:
     mov dword [rel paging_aperture_registry_state], 0
     jmp .aprelease_success
 .aprelease_publish_valid:
-    mov dword [rel paging_aperture_registry_state], PAGING_APERTURE_ROW_VALID
+    mov dword [rel paging_aperture_registry_state], PAGING_APERTURE_REGISTRY_VALID
 .aprelease_success:
     xor eax, eax
     jmp .aprelease_done
@@ -3321,4 +3338,314 @@ paging_aperture_root_has_reservation:
     ret
 .aproot_bad:
     mov eax, 2
+    ret
+
+SECTION .text
+
+
+; RDI=PAGING_EDIT_CONTEXT*, RSI=VA, RDX=PA, ECX=map flags, R8=byte length.
+; Only the exact manifest PA at its deterministic sparse slot is authorized.
+paging_aperture_authorize_plan:
+    test rdi, rdi
+    jz .applan_bad
+    test rdi, 7
+    jnz .applan_bad
+    cmp r8, PAGE_ALLOCATOR_PAGE_SIZE
+    jne .applan_bad
+    cmp ecx, PAGING_MAP_FLAG_NX
+    jne .applan_bad
+    cmp dword [rdi + PAGING_EDIT_CONTEXT.target_owner_id], PAGE_OWNER_PAGE_TABLE
+    jne .applan_bad
+    test rsi, 0xFFF
+    jnz .applan_bad
+    test rdx, 0xFFF
+    jnz .applan_bad
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 56
+    mov rbx, rdi
+    mov rbp, rsi
+    mov r12, rdx
+    mov r13d, ecx
+    mov rax, [rbx + PAGING_EDIT_CONTEXT.reserved]
+    test rax, rax
+    jz .applan_bad_frame
+    mov [rsp + 0], rax
+    mov rax, [rbx + PAGING_EDIT_CONTEXT.paging_info]
+    test rax, rax
+    jz .applan_bad_frame
+    mov r14, [rax + PAGING_INFO.root_physical]
+    test r14, r14
+    jz .applan_bad_frame
+    call paging_aperture_registry_validate_internal
+    test eax, eax
+    jz .applan_bad_frame
+    mov r15d, [rel paging_aperture_registry_count]
+    xor r9d, r9d
+.applan_find:
+    cmp r9d, r15d
+    jae .applan_bad_frame
+    mov eax, r9d
+    imul rax, PAGING_APERTURE_ROW_size
+    lea r10, [rel paging_aperture_registry_rows]
+    add r10, rax
+    cmp [r10 + PAGING_APERTURE_ROW.root_physical], r14
+    jne .applan_next
+    mov rax, [r10 + PAGING_APERTURE_ROW.capability]
+    cmp rax, [rsp + 0]
+    je .applan_row_found
+.applan_next:
+    inc r9d
+    jmp .applan_find
+.applan_row_found:
+    mov eax, [r10 + PAGING_APERTURE_ROW.flags]
+    cmp eax, PAGING_APERTURE_ROW_RESERVED
+    je .applan_state_ok
+    cmp eax, PAGING_APERTURE_ROW_BUILDING
+    jne .applan_bad_frame
+.applan_state_ok:
+    mov rax, [rbx + PAGING_EDIT_CONTEXT.paging_info]
+    mov eax, [rax + PAGING_INFO.virtual_address_bits]
+    cmp eax, [r10 + PAGING_APERTURE_ROW.virtual_address_bits]
+    jne .applan_bad_frame
+    mov rax, [r10 + PAGING_APERTURE_ROW.manifest_generation]
+    cmp rax, [rel paging_alias_manifest_generation]
+    jne .applan_bad_frame
+    lea rax, [rel paging_alias_manifest_hash]
+    cmp rax, [r10 + PAGING_APERTURE_ROW.manifest_hash]
+    jne .applan_bad_frame
+    mov eax, [rel paging_alias_manifest_count]
+    cmp eax, [r10 + PAGING_APERTURE_ROW.manifest_count]
+    jne .applan_bad_frame
+    mov rax, [r10 + PAGING_APERTURE_ROW.virtual_base]
+    cmp rbp, rax
+    jb .applan_bad_frame
+    mov rdx, [r10 + PAGING_APERTURE_ROW.virtual_end]
+    cmp rbp, rdx
+    jae .applan_bad_frame
+    mov rdx, rbp
+    sub rdx, rax
+    shr rdx, 12
+    cmp rdx, PAGING_ALIAS_MANIFEST_HASH_SLOTS
+    jae .applan_bad_frame
+    mov [rsp + 8], rdx
+    mov rdi, r12
+    call paging_alias_manifest_find
+    cmp eax, 1
+    jne .applan_bad_frame
+    cmp edx, [rsp + 8]
+    jne .applan_bad_frame
+    xor eax, eax
+    jmp .applan_done
+.applan_bad_frame:
+    mov eax, PAGING_APERTURE_ERROR_RESERVED
+.applan_done:
+    add rsp, 56
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.applan_bad:
+    mov eax, PAGING_APERTURE_ERROR_RESERVED
+    ret
+
+; RDI=PAGING_COMMIT_CONTEXT*, RSI=immutable plan. Called under IF=0/shared lock
+; after all callbacks and immediately before the first PTE/link store.
+paging_aperture_authorize_commit:
+    test rdi, rdi
+    jz .apcommit_bad_nostack
+    test rsi, rsi
+    jz .apcommit_bad_nostack
+    test rdi, 7
+    jnz .apcommit_bad_nostack
+    test rsi, 7
+    jnz .apcommit_bad_nostack
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 88
+    mov rbx, rdi
+    mov rbp, rsi
+    mov r12, [rbx + PAGING_COMMIT_CONTEXT.edit_context]
+    test r12, r12
+    jz .apcommit_bad
+    mov r13, [r12 + PAGING_EDIT_CONTEXT.reserved]
+    mov r14, [rbx + PAGING_COMMIT_CONTEXT.reserved]
+    test r13, r13
+    jnz .apcommit_has_capability
+    test r14, r14
+    jnz .apcommit_bad
+    xor eax, eax
+    jmp .apcommit_done
+.apcommit_has_capability:
+    test r14, r14
+    jz .apcommit_bad
+    test r14, 7
+    jnz .apcommit_bad
+    mov rax, r14
+    add rax, PAGING_SPACE_INFO_size
+    jc .apcommit_bad
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .apcommit_bad
+    call paging_global_lock_is_owned
+    cmp eax, 1
+    jne .apcommit_bad
+    mov rdi, [rbp + PAGING_EDIT_PLAN.root_physical]
+    test rdi, rdi
+    jz .apcommit_bad
+    mov [rsp + 0], rdi
+    mov rax, [r14 + PAGING_SPACE_INFO.root_physical]
+    cmp rax, rdi
+    jne .apcommit_bad
+    mov eax, [r14 + PAGING_SPACE_INFO.flags]
+    test eax, PAGING_SPACE_FLAG_VALID
+    jz .apcommit_bad
+    test eax, PAGING_SPACE_FLAG_SEALED
+    jz .apcommit_bad
+    test eax, (PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_RETIRING | PAGING_SPACE_FLAG_DESTROYED)
+    jnz .apcommit_bad
+    mov rax, [r14 + PAGING_SPACE_INFO.generation]
+    mov [rsp + 8], rax
+    ; Find the exact root/token row and retain its address across validation.
+    call paging_aperture_registry_validate_internal
+    test eax, eax
+    jz .apcommit_bad
+    mov rdi, [rsp + 0]
+    mov r15d, [rel paging_aperture_registry_count]
+    xor r9d, r9d
+.apcommit_find:
+    cmp r9d, r15d
+    jae .apcommit_bad
+    mov eax, r9d
+    imul rax, PAGING_APERTURE_ROW_size
+    lea r10, [rel paging_aperture_registry_rows]
+    add r10, rax
+    cmp [r10 + PAGING_APERTURE_ROW.root_physical], rdi
+    jne .apcommit_next
+    cmp [r10 + PAGING_APERTURE_ROW.capability], r13
+    je .apcommit_row_found
+.apcommit_next:
+    inc r9d
+    jmp .apcommit_find
+.apcommit_row_found:
+    mov [rsp + 16], r10
+    ; Compare the row against the current space generation.
+    mov rax, [rsp + 8]
+    cmp [r10 + PAGING_APERTURE_ROW.root_generation], rax
+    jne .apcommit_bad
+    cmp qword [r10 + PAGING_APERTURE_ROW.root_set_pointer], 0
+    je .apcommit_bad
+    mov rdi, [r10 + PAGING_APERTURE_ROW.root_set_pointer]
+    mov [rsp + 24], rdi
+    call paging_root_set_validate_locked
+    cmp eax, 1
+    jne .apcommit_bad
+    mov r10, [rsp + 16]
+    mov rax, [rsp + 24]
+    cmp [r10 + PAGING_APERTURE_ROW.root_set_pointer], rax
+    jne .apcommit_bad
+    mov rax, [rax + PAGING_ROOT_SET_INFO.generation]
+    cmp rax, [r10 + PAGING_APERTURE_ROW.root_set_generation]
+    jne .apcommit_bad
+    cmp rax, [r10 + PAGING_APERTURE_ROW.manifest_generation]
+    jne .apcommit_bad
+    ; The sealed descriptor must still identify this exact inactive paging info.
+    mov rax, [r12 + PAGING_EDIT_CONTEXT.paging_info]
+    mov [rsp + 32], rax
+    mov rdi, [rsp + 24]
+    mov r15d, [rdi + PAGING_ROOT_SET_INFO.count]
+    mov rdi, [rdi + PAGING_ROOT_SET_INFO.roots_pointer]
+    xor ecx, ecx
+.apcommit_root_loop:
+    cmp ecx, r15d
+    jae .apcommit_bad
+    mov eax, ecx
+    imul rax, PAGING_ROOT_DESCRIPTOR_size
+    lea rdx, [rdi + rax]
+    mov rax, [rdx + PAGING_ROOT_DESCRIPTOR.paging_info]
+    cmp rax, [rsp + 32]
+    jne .apcommit_root_next
+    cmp dword [rdx + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
+    jne .apcommit_bad
+    jmp .apcommit_root_found
+.apcommit_root_next:
+    inc ecx
+    jmp .apcommit_root_loop
+.apcommit_root_found:
+    ; Full manifest integrity is rechecked once, before RESERVED -> BUILDING.
+    ; Subsequent slots use the immutable generation/hash identity plus exact
+    ; PA->slot lookup; the complete aperture verifier rechecks the fingerprint.
+    mov r10, [rsp + 16]
+    mov eax, [r10 + PAGING_APERTURE_ROW.flags]
+    cmp eax, PAGING_APERTURE_ROW_RESERVED
+    jne .apcommit_manifest_identity
+    call paging_alias_manifest_validate
+    cmp eax, 1
+    jne .apcommit_bad
+    mov r10, [rsp + 16]
+    cmp rdx, [r10 + PAGING_APERTURE_ROW.manifest_fingerprint]
+    jne .apcommit_bad
+.apcommit_manifest_identity:
+    mov r10, [rsp + 16]
+    mov rax, [rel paging_alias_manifest_generation]
+    cmp rax, [r10 + PAGING_APERTURE_ROW.manifest_generation]
+    jne .apcommit_bad
+    lea rax, [rel paging_alias_manifest_hash]
+    cmp rax, [r10 + PAGING_APERTURE_ROW.manifest_hash]
+    jne .apcommit_bad
+    mov eax, [rel paging_alias_manifest_count]
+    cmp eax, [r10 + PAGING_APERTURE_ROW.manifest_count]
+    jne .apcommit_bad
+    ; Recheck exact PA->slot mapping and strict RO/supervisor/NX/WB policy.
+    mov rdi, r12
+    mov rsi, [rbp + PAGING_EDIT_PLAN.virtual_address]
+    mov rdx, [rbp + PAGING_EDIT_PLAN.physical_address]
+    mov ecx, [rbp + PAGING_EDIT_PLAN.map_flags]
+    mov r8d, PAGE_ALLOCATOR_PAGE_SIZE
+    call paging_aperture_authorize_plan
+    test eax, eax
+    jnz .apcommit_bad
+    ; First authorized PTE commit moves RESERVED -> BUILDING. VERIFIED is
+    ; terminal for further mapping and cannot be reopened with this token.
+    mov r10, [rsp + 16]
+    mov eax, [r10 + PAGING_APERTURE_ROW.flags]
+    cmp eax, PAGING_APERTURE_ROW_RESERVED
+    je .apcommit_begin_build
+    cmp eax, PAGING_APERTURE_ROW_BUILDING
+    jne .apcommit_bad
+    xor eax, eax
+    jmp .apcommit_done
+.apcommit_begin_build:
+    mov dword [rel paging_aperture_registry_state], 2
+    mfence
+    mov dword [r10 + PAGING_APERTURE_ROW.flags], PAGING_APERTURE_ROW_BUILDING
+    mfence
+    mov dword [rel paging_aperture_registry_state], PAGING_APERTURE_REGISTRY_VALID
+    xor eax, eax
+    jmp .apcommit_done
+.apcommit_bad:
+    mov eax, PAGING_APERTURE_ERROR_STALE
+.apcommit_done:
+    add rsp, 88
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.apcommit_bad_nostack:
+    mov eax, PAGING_APERTURE_ERROR_INPUT
     ret
