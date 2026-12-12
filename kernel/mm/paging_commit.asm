@@ -332,6 +332,9 @@ paging_commit_map_4k:
     lea rdx, [r15 + rdx * 8]
     cmp qword [rdx], 0
     jne .commit_stale
+    mov rax, [rbp + PAGING_EDIT_PLAN.leaf_entry]
+    test rax, 1                  ; PTE.Present
+    jz .commit_context_error
 
     ; Last live authority check after all callbacks and immediately before store.
     mov rdi, rbx
@@ -342,9 +345,6 @@ paging_commit_map_4k:
 
     ; Commit point: one aligned 64-bit store into a private, inactive PT page.
     ; No callback or failure-capable operation follows this instruction.
-    mov rax, [rbp + PAGING_EDIT_PLAN.leaf_entry]
-    test rax, 1                  ; PTE.Present
-    jz .commit_context_error
     mov [rdx], rax
     mfence
     or dword [rbp + PAGING_EDIT_PLAN.plan_flags], PAGING_PLAN_FLAG_COMMITTED
