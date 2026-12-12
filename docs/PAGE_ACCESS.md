@@ -97,15 +97,36 @@ but a per-mapping VM invalidation mechanism remains future work. The
 initializer also requires the caller to provide the bounds of the complete BSP
 call stack and excludes that stack from every candidate zeroing alias.
 
+## Runtime verification — Milestone 166
+
+The BSP QEMU startup smoke now exercises the fail-closed portion of the real
+page_access_zero_owned routine against two actual allocator-owned AP extents.
+It initializes an empty access registry at the post-allocation epoch, then
+requires the stack and CPU-local zero requests to fail with
+PAGE_ACCESS_ERROR_NOT_MAPPED. The tests verify the mapping count remains zero
+and that the allocator generation/owner ledger are unchanged by those rejected
+operations. After releasing the extents, the registry is reinitialized at the
+final allocator epoch.
+
+GitHub Actions run #619 (run ID 48904078421) passed on commit
+99cfac6d1211669712c34adbd8941b9e1b3f8921, including native assembly/link,
+OVMF/QEMU boot with both smoke diagnostics, and final CI enforcement.
+
+This is a negative-path runtime test only. It does not exercise
+page_access_register_verified, a successful zero, or the complete AP resource
+initializer's active-root PTE/cache-policy verification path. The existing
+Python tests continue to cover successful zeroing in a reference model; no
+claim is made that the successful NASM zero path has been executed.
+
 ## Validation
 
-`tools/test_page_access.py` models owner checks, 48/57-bit canonical ranges,
+tools/test_page_access.py models owner checks, 48/57-bit canonical ranges,
 exact-idempotent registration, virtual/physical overlap rejection,
 stale-generation invalidation, unique mapping resolution, and zero-before-use
-preflight. `tools/test_ap_trampoline_resource_initialize.py` adds reference and
+preflight. tools/test_ap_trampoline_resource_initialize.py adds reference and
 source-contract coverage for active-root identity, PTE and cache proofs,
 metadata/call-stack disjointness, registry preflight, and two-extent
-zero-initialization order. These Python tests do not execute NASM machine code.
-NASM, QEMU, and OVMF are unavailable in the current workspace; native assembly,
-link, and firmware boot have not been performed. See `docs/PAGING.md` for the
+zero-initialization order. These Python tests remain reference and source
+contracts; the hosted M166 QEMU smoke separately executes the real
+empty-registry rejection path described above. See docs/PAGING.md for the
 resolver contract and walker limits.
