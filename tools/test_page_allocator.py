@@ -406,7 +406,7 @@ def test_checked_table_walk_call_abi() -> None:
 
 
 def test_inactive_mapping_smoke_contract() -> None:
-    """The three-page map/unmap smoke verifies interior split and reclamation."""
+    """The two-range map/unmap smoke verifies disjoint rows and reclamation."""
     abi = (ROOT / "include/page_allocator.inc").read_text(encoding="utf-8")
     entry = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
     source = PAGE_ALLOCATOR_ASM
@@ -421,10 +421,10 @@ def test_inactive_mapping_smoke_contract() -> None:
         "page_allocator_mapping_refresh_access:",
     ):
         assert token in source, token
-    refresh = source[source.index("page_allocator_mapping_refresh_access:"):source.index("; M172 startup smoke")]
+    refresh = source[source.index("page_allocator_mapping_refresh_access:"):source.index("; M173 startup smoke")]
     paging_abi = (ROOT / "include/paging.inc").read_text(encoding="utf-8")
     assert "PAGING_SPACE_UNMAP_CONTEXT_size != 56" in paging_abi
-    assert "MAP_SMOKE_PAGE_COUNT         3" in source
+    assert "MAP_SMOKE_PAGE_COUNT         4" in source
     assert "mov rax, [rsp + MAP_SMOKE_TABLE_INDEX]" not in smoke
     assert smoke.count("mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]") >= 4
     for token in (
@@ -477,13 +477,21 @@ def test_inactive_mapping_smoke_contract() -> None:
     assert smoke.count("call page_allocator_mapping_refresh_access") == 2
     unmap_smoke = smoke[smoke.index(".map_access_refresh:"):smoke.index(".map_fail:")]
     assert unmap_smoke.count("call page_allocator_mapping_refresh_access") == 1
-    assert unmap_smoke.count("call paging_space_unmap_page") == 3
+    assert unmap_smoke.count("call paging_space_unmap_page") == 4
     for token in (".map_middle_unmap_ok:", ".map_left_unmap_ok:", ".map_final_unmap_ok:",
                   "PAGING_SPACE_INFO.mapping_count], 2", "PAGING_SPACE_INFO.generation], 3",
                   "PAGING_SPACE_INFO.generation], 4", "PAGING_SPACE_INFO.generation], 5",
                   "PAGING_SPACE_MAPPING_size"):
         assert token in unmap_smoke, token
     assert unmap_smoke.index("call paging_space_unmap_page") < unmap_smoke.rindex("call paging_space_unmap_page")
+    assert smoke.count("call paging_space_register_verified") == 2
+    for token in ("PAGING_SPACE_INFO.mapping_count], 2", "PAGING_SPACE_INFO.mapping_count], 1",
+                  "PAGING_SPACE_INFO.mapping_count], 0", "PAGING_SPACE_INFO.generation], 3",
+                  "PAGING_SPACE_INFO.generation], 4", "PAGING_SPACE_INFO.generation], 5",
+                  "PAGING_SPACE_INFO.generation], 6", "PAGING_SPACE_INFO.generation], 7",
+                  "PAGING_SPACE_MAPPING_size", "add rax, (3 * PAGE_ALLOCATOR_PAGE_SIZE)",
+                  "add rax, (4 * PAGE_ALLOCATOR_PAGE_SIZE)"):
+        assert token in smoke, token
     assert unmap_smoke.rindex("call paging_space_unmap_page") < unmap_smoke.rindex("PAGING_SPACE_UNMAP_CONTEXT.reclaimed_count")
     assert unmap_smoke.rindex("call paging_space_unmap_page") < unmap_smoke.index("call page_allocator_mapping_refresh_access")
     assert "mov dword [rsp + MAP_SMOKE_UNMAP + PAGING_SPACE_UNMAP_CONTEXT.flags], PAGING_SPACE_UNMAP_CONTEXT_VALID" in unmap_smoke
