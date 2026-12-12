@@ -1647,13 +1647,16 @@ if not (KERNEL.index("call direct_map_plan_build") < KERNEL.index("call cache_po
 if not (KERNEL.index("call direct_map_validate_cache") < KERNEL.index("call page_allocator_init")
         < KERNEL.index("call page_allocator_inactive_root_smoke")
         < KERNEL.index("call page_allocator_inactive_mapping_smoke")
-        < KERNEL.index("call direct_map_install")):
-    raise AssertionError("Direct-map installation must follow cache proof and inactive-root allocator smoke tests")
+        < KERNEL.index("call address_space_build_inactive")):
+    raise AssertionError("The complete inactive address-space build must follow cache proof and inactive-root allocator smoke tests")
+if "call direct_map_install" in KERNEL or "call boot_map_install" in KERNEL:
+    raise AssertionError("Individual map installers must be called only by the address-space orchestrator")
+if not (ADDRESS_SPACE_BUILD.index("call direct_map_install") < ADDRESS_SPACE_BUILD.index("call boot_map_install")):
+    raise AssertionError("Allocator-RAM direct map must be installed before boot-continuity ranges")
 print("Cache policy: read-only PAT/MTRR snapshot, CR0 normal-cache gate, MTRR/PAT type validation, effective-WB interval checks, and direct-map proof marker; startup installation remains confined to a private inactive root.")
 
-# Boot-continuity mapping plan preserves kernel execution resources in a future
-# address space. Startup builds only a PLAN_ONLY record; no root installation
-# or CR3 transition occurs until a complete target space is assembled/tested.
+# Boot-continuity ranges are planned before allocator startup, then installed
+# into the private inactive root by the combined address-space builder.
 boot_map_structs = {
     "BOOT_MAP_RANGE": (24, {
         "base": 0, "length": 8, "map_flags": 16, "owner_id": 20,
@@ -1728,9 +1731,12 @@ for token in (
     if token not in KERNEL:
         raise AssertionError(f"Boot-continuity startup planning is missing {token}")
 if "call boot_map_install" in KERNEL:
-    raise AssertionError("Boot-continuity installer must remain disconnected until target-root preparation is complete")
-if not (KERNEL.index("call direct_map_validate_cache") < KERNEL.index("call boot_map_plan_build") < KERNEL.index("call page_allocator_init")):
-    raise AssertionError("Boot-continuity plan must follow memory/cache discovery and precede allocator startup")
+    raise AssertionError("Boot-map install must remain encapsulated by the address-space builder")
+if "call boot_map_install" not in ADDRESS_SPACE_BUILD:
+    raise AssertionError("The address-space builder must install the planned boot-continuity ranges")
+if not (KERNEL.index("call direct_map_validate_cache") < KERNEL.index("call boot_map_plan_build")
+        < KERNEL.index("call page_allocator_init") < KERNEL.index("call address_space_build_inactive")):
+    raise AssertionError("Boot-continuity plan must precede allocator startup and later inactive-root installation")
 boot_map_code = "\n".join(line.split(";", 1)[0] for line in BOOT_MAP.splitlines())
 for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b", r"\binvpcid\b"):
     if re.search(forbidden, boot_map_code, re.IGNORECASE):
@@ -1745,7 +1751,7 @@ for token in (
 ):
     if token not in BOOT_MAP:
         raise AssertionError(f"Boot-map validation/permission invariant is missing: {token}")
-print("Boot continuity: page-separated W^X kernel sections, read-only boot metadata/ACPI, UC framebuffer, bounded descriptor ABI checks, and PLAN_ONLY startup; no target-root install or CR3/TLB change.")
+print("Boot continuity: page-separated W^X kernel sections, read-only boot metadata/ACPI, UC framebuffer, bounded descriptor ABI checks; installed only in a private inactive root with no active-root or CR3/TLB change.")
 
 
 # ACPI MCFG parsing inventories PCIe ECAM windows without accessing device MMIO.
