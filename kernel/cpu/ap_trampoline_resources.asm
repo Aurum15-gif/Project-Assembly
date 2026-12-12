@@ -47,6 +47,7 @@ EXTERN paging_space_teardown_step
 EXTERN paging_capture_context
 EXTERN paging_walk_virtual
 EXTERN cache_policy_range_is_wb
+EXTERN page_access_init
 EXTERN page_access_register_verified
 EXTERN page_access_zero_owned
 
@@ -5787,15 +5788,16 @@ ap_trampoline_resources_lifecycle_dispatch:
 ; RDI = initialized PAGE_ALLOCATOR_INFO *
 ; RSI = caller-owned 16-byte-aligned AP_TRAMPOLINE_RESOURCE_RECORD *
 ; RDX = caller-owned 16-byte-aligned AP_TRAMPOLINE_REQUEST *
+; RCX = PAGE_ACCESS_INFO *, R8 = PAGE_ACCESS_RANGE storage, R9D = VA width
 ; EAX = 0 on success, nonzero internal stage on failure.
 ;
-; The caller supplies distinct BSS records that remain disjoint from allocator
-; metadata. IF must be clear. The smoke owns the shared mutation lock, first
-; rejects a noncanonical CPU-local request without mutation, then allocates a
-; 4-KiB stack and a 4-KiB CPU-local object whose 0x123 VA offset requires two
-; physical pages. It checks the exact dedicated owner records/generation and
-; releases CPU-local then stack. No returned physical page is dereferenced,
-; mapped, zeroed, or inspected.
+; The caller supplies disjoint BSS metadata. IF must be clear. The smoke owns
+; the shared mutation lock, rejects a noncanonical request, then allocates a
+; one-page stack and a 4-KiB CPU-local object whose 0x123 VA offset requires two
+; physical pages. It proves page_access_zero_owned refuses both newly owned
+; extents while the verified-access registry is empty, then releases the
+; extents and rebases the empty registry to the restored allocator generation.
+; No returned physical page is dereferenced, mapped, zeroed, or inspected.
 ;
 %define AP_RES_SMOKE_LOCAL_FREE        0
 %define AP_RES_SMOKE_LOCAL_OWNED       8
@@ -5803,10 +5805,23 @@ ap_trampoline_resources_lifecycle_dispatch:
 %define AP_RES_SMOKE_LOCAL_GENERATION 24
 %define AP_RES_SMOKE_LOCAL_FREE_COUNT 32
 %define AP_RES_SMOKE_LOCAL_OWNER_COUNT 36
+%define AP_RES_SMOKE_LOCAL_ACCESS_INFO 40
+%define AP_RES_SMOKE_LOCAL_ACCESS_RANGES 48
+%define AP_RES_SMOKE_LOCAL_ACCESS_INFO_END 56
+%define AP_RES_SMOKE_LOCAL_ACCESS_RANGES_END 64
+%define AP_RES_SMOKE_LOCAL_RECORD_END 72
+%define AP_RES_SMOKE_LOCAL_REQUEST_END 80
+%define AP_RES_SMOKE_LOCAL_ALLOC_END 88
+%define AP_RES_SMOKE_LOCAL_FREE_END 96
+%define AP_RES_SMOKE_LOCAL_OWNERS_END 104
+%define AP_RES_SMOKE_LOCAL_FREE_PTR 112
+%define AP_RES_SMOKE_LOCAL_OWNERS_PTR 120
+%define AP_RES_SMOKE_LOCAL_ACCESS_WIDTH 128
+%define AP_RES_SMOKE_LOCAL_FRAME_END 136
 
 %define AP_RES_SMOKE_CPU_LOCAL_VA 0xFFFF800000001123
 %define AP_RES_SMOKE_BAD_CANONICAL_VA 0x0000800000000000
-%define AP_RES_SMOKE_LAUNCH_GENERATION 0x0000000000000165
+%define AP_RES_SMOKE_LAUNCH_GENERATION 0x0000000000000166
 
 GLOBAL ap_trampoline_resources_runtime_smoke
 ap_trampoline_resources_runtime_smoke:
@@ -5816,12 +5831,15 @@ ap_trampoline_resources_runtime_smoke:
     push r13
     push r14
     push r15
-    sub rsp, 56                    ; aligned before nested SysV calls
+    sub rsp, 152                   ; aligned; includes allocator and access-registry bounds
     cld
 
     mov rbx, rdi                    ; page allocator
     mov rbp, rsi                    ; resource record
     mov r12, rdx                    ; AP request
+    mov [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO], rcx
+    mov [rsp + AP_RES_SMOKE_LOCAL_ACCESS_RANGES], r8
+    mov [rsp + AP_RES_SMOKE_LOCAL_ACCESS_WIDTH], r9d
     xor r13d, r13d                 ; result stage
     xor r14d, r14d                 ; shared lock held
     xor r15d, r15d                 ; bit 0=stack owned, bit 1=CPU-local owned
@@ -5838,8 +5856,104 @@ ap_trampoline_resources_runtime_smoke:
     jz .ap_res_smoke_bad_input
     test r12, 15
     jnz .ap_res_smoke_bad_input
+    mov rax, [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO]
+    test rax, rax
+    jz .ap_res_smoke_bad_input
+    test rax, 7
+    jnz .ap_res_smoke_bad_input
+    mov rax, [rsp + AP_RES_SMOKE_LOCAL_ACCESS_RANGES]
+    test rax, rax
+    jz .ap_res_smoke_bad_input
+    test rax, 7
+    jnz .ap_res_smoke_bad_input
+    mov eax, [rsp + AP_RES_SMOKE_LOCAL_ACCESS_WIDTH]
+    cmp eax, 48
+    je .ap_res_smoke_access_width_valid
+    cmp eax, 57
+    jne .ap_res_smoke_bad_input
+.ap_res_smoke_access_width_valid:
     cmp dword [rbx + PAGE_ALLOCATOR_INFO.flags], PAGE_ALLOCATOR_FLAG_VALID
     jne .ap_res_smoke_bad_input
+
+    ; Bound every region page_access_init will clear and exclude allocator,
+    ; request, resource, and this routine's live stack before doing any write.
+    mov rax, rbp
+    add rax, AP_TRAMPOLINE_RESOURCE_RECORD_size
+    jc .ap_res_smoke_bad_input
+    mov [rsp + AP_RES_SMOKE_LOCAL_RECORD_END], rax
+    mov rax, r12
+    add rax, AP_TRAMPOLINE_REQUEST_size
+    jc .ap_res_smoke_bad_input
+    mov [rsp + AP_RES_SMOKE_LOCAL_REQUEST_END], rax
+    mov rax, rbx
+    add rax, PAGE_ALLOCATOR_INFO_size
+    jc .ap_res_smoke_bad_input
+    mov [rsp + AP_RES_SMOKE_LOCAL_ALLOC_END], rax
+    mov rax, [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO]
+    add rax, PAGE_ACCESS_INFO_size
+    jc .ap_res_smoke_bad_input
+    mov [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO_END], rax
+    mov rax, [rsp + AP_RES_SMOKE_LOCAL_ACCESS_RANGES]
+    mov rdx, PAGE_ACCESS_MAX_MAPPINGS
+    shl rdx, 5
+    add rax, rdx
+    jc .ap_res_smoke_bad_input
+    mov [rsp + AP_RES_SMOKE_LOCAL_ACCESS_RANGES_END], rax
+    mov rax, rsp
+    add rax, 208                ; local frame + saved registers + return address
+    jc .ap_res_smoke_bad_input
+    mov [rsp + AP_RES_SMOKE_LOCAL_FRAME_END], rax
+
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.free_range_capacity]
+    test eax, eax
+    jz .ap_res_smoke_bad_input
+    cmp eax, PAGE_ALLOCATOR_MAX_FREE_RANGES
+    ja .ap_res_smoke_bad_input
+    mov rdx, [rbx + PAGE_ALLOCATOR_INFO.free_ranges_pointer]
+    test rdx, rdx
+    jz .ap_res_smoke_bad_input
+    test rdx, 7
+    jnz .ap_res_smoke_bad_input
+    mov [rsp + AP_RES_SMOKE_LOCAL_FREE_PTR], rdx
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.free_range_capacity]
+    shl rax, 4
+    add rax, rdx
+    jc .ap_res_smoke_bad_input
+    mov [rsp + AP_RES_SMOKE_LOCAL_FREE_END], rax
+
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.owner_capacity]
+    test eax, eax
+    jz .ap_res_smoke_bad_input
+    cmp eax, PAGE_ALLOCATOR_MAX_OWNERS
+    ja .ap_res_smoke_bad_input
+    mov rdx, [rbx + PAGE_ALLOCATOR_INFO.owners_pointer]
+    test rdx, rdx
+    jz .ap_res_smoke_bad_input
+    test rdx, 7
+    jnz .ap_res_smoke_bad_input
+    mov [rsp + AP_RES_SMOKE_LOCAL_OWNERS_PTR], rdx
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.owner_capacity]
+    imul rax, PAGE_OWNER_RANGE_size
+    add rax, rdx
+    jc .ap_res_smoke_bad_input
+    mov [rsp + AP_RES_SMOKE_LOCAL_OWNERS_END], rax
+
+    RES_REQUIRE_DISJOINT rbp, [rsp + AP_RES_SMOKE_LOCAL_RECORD_END], r12, [rsp + AP_RES_SMOKE_LOCAL_REQUEST_END], .ap_res_smoke_bad_input
+    RES_REQUIRE_DISJOINT rbx, [rsp + AP_RES_SMOKE_LOCAL_ALLOC_END], rbp, [rsp + AP_RES_SMOKE_LOCAL_RECORD_END], .ap_res_smoke_bad_input
+    RES_REQUIRE_DISJOINT rbx, [rsp + AP_RES_SMOKE_LOCAL_ALLOC_END], r12, [rsp + AP_RES_SMOKE_LOCAL_REQUEST_END], .ap_res_smoke_bad_input
+    RES_REQUIRE_DISJOINT [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO], [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO_END], [rsp + AP_RES_SMOKE_LOCAL_ACCESS_RANGES], [rsp + AP_RES_SMOKE_LOCAL_ACCESS_RANGES_END], .ap_res_smoke_bad_input
+    RES_REQUIRE_DISJOINT [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO], [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO_END], rbp, [rsp + AP_RES_SMOKE_LOCAL_RECORD_END], .ap_res_smoke_bad_input
+    RES_REQUIRE_DISJOINT [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO], [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO_END], r12, [rsp + AP_RES_SMOKE_LOCAL_REQUEST_END], .ap_res_smoke_bad_input
+    RES_REQUIRE_DISJOINT [rsp + AP_RES_SMOKE_LOCAL_ACCESS_RANGES], [rsp + AP_RES_SMOKE_LOCAL_ACCESS_RANGES_END], rbp, [rsp + AP_RES_SMOKE_LOCAL_RECORD_END], .ap_res_smoke_bad_input
+    RES_REQUIRE_DISJOINT [rsp + AP_RES_SMOKE_LOCAL_ACCESS_RANGES], [rsp + AP_RES_SMOKE_LOCAL_ACCESS_RANGES_END], r12, [rsp + AP_RES_SMOKE_LOCAL_REQUEST_END], .ap_res_smoke_bad_input
+    RES_REQUIRE_DISJOINT [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO], [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO_END], rbx, [rsp + AP_RES_SMOKE_LOCAL_ALLOC_END], .ap_res_smoke_bad_input
+    RES_REQUIRE_DISJOINT [rsp + AP_RES_SMOKE_LOCAL_ACCESS_RANGES], [rsp + AP_RES_SMOKE_LOCAL_ACCESS_RANGES_END], rbx, [rsp + AP_RES_SMOKE_LOCAL_ALLOC_END], .ap_res_smoke_bad_input
+    RES_REQUIRE_DISJOINT [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO], [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO_END], [rsp + AP_RES_SMOKE_LOCAL_FREE_PTR], [rsp + AP_RES_SMOKE_LOCAL_FREE_END], .ap_res_smoke_bad_input
+    RES_REQUIRE_DISJOINT [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO], [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO_END], [rsp + AP_RES_SMOKE_LOCAL_OWNERS_PTR], [rsp + AP_RES_SMOKE_LOCAL_OWNERS_END], .ap_res_smoke_bad_input
+    RES_REQUIRE_DISJOINT [rsp + AP_RES_SMOKE_LOCAL_ACCESS_RANGES], [rsp + AP_RES_SMOKE_LOCAL_ACCESS_RANGES_END], [rsp + AP_RES_SMOKE_LOCAL_FREE_PTR], [rsp + AP_RES_SMOKE_LOCAL_FREE_END], .ap_res_smoke_bad_input
+    RES_REQUIRE_DISJOINT [rsp + AP_RES_SMOKE_LOCAL_ACCESS_RANGES], [rsp + AP_RES_SMOKE_LOCAL_ACCESS_RANGES_END], [rsp + AP_RES_SMOKE_LOCAL_OWNERS_PTR], [rsp + AP_RES_SMOKE_LOCAL_OWNERS_END], .ap_res_smoke_bad_input
+    RES_REQUIRE_DISJOINT [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO], [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO_END], rsp, [rsp + AP_RES_SMOKE_LOCAL_FRAME_END], .ap_res_smoke_bad_input
+    RES_REQUIRE_DISJOINT [rsp + AP_RES_SMOKE_LOCAL_ACCESS_RANGES], [rsp + AP_RES_SMOKE_LOCAL_ACCESS_RANGES_END], rsp, [rsp + AP_RES_SMOKE_LOCAL_FRAME_END], .ap_res_smoke_bad_input
 
     ; Seed every resource-record input/output field. The request only needs the
     ; CPU-local VA, launch generation, canonical width, and zero reserved flags.
