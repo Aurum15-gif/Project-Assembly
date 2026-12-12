@@ -3424,7 +3424,8 @@ page_allocator_inactive_mapping_smoke:
     call paging_space_unmap_page
     test eax, eax
     jz .map_first_unmap_ok
-    mov [rsp + MAP_SMOKE_STAGE], eax ; return exact paging_space_unmap_page error
+    mov eax, [rel page_allocator_mapping_smoke_status]
+    mov [rsp + MAP_SMOKE_STAGE], eax ; preserve unmap alias diagnostic
     jmp .map_fail
 .map_first_unmap_ok:
     mov dword [rel page_allocator_mapping_smoke_status], 0x7002
@@ -3506,7 +3507,8 @@ page_allocator_inactive_mapping_smoke:
     call paging_space_unmap_page
     test eax, eax
     jz .map_second_unmap_ok
-    mov [rsp + MAP_SMOKE_STAGE], eax ; return exact paging_space_unmap_page error
+    mov eax, [rel page_allocator_mapping_smoke_status]
+    mov [rsp + MAP_SMOKE_STAGE], eax ; preserve unmap alias diagnostic
     jmp .map_fail
 .map_second_unmap_ok:
     mov dword [rel page_allocator_mapping_smoke_status], 0x7004
