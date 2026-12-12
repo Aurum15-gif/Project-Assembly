@@ -194,12 +194,14 @@ pcie_ecam_validate_resource_ownership:
     cmp rax, r15                    ; owner must end at/after ECAM
     jb .invalid
 
-    ; The UEFI resource descriptor must advertise UC and must not advertise WB.
+    ; ECAM ownership requires an unambiguous UC cacheability classification.
+    ; UEFI's UC, WC, WT, WB, UCE, and WP attributes are mutually exclusive;
+    ; accepting UC alongside another cache type would authorize an ambiguous
+    ; firmware description as though it were a proven UC resource.
     mov rdx, [rdi + MEMORY_RANGE.attributes]
-    test rdx, EFI_MEMORY_UC
-    jz .invalid
-    test rdx, EFI_MEMORY_WB
-    jnz .invalid
+    and edx, (EFI_MEMORY_UC | EFI_MEMORY_WC | EFI_MEMORY_WT | EFI_MEMORY_WB | EFI_MEMORY_UCE | EFI_MEMORY_WP)
+    cmp edx, EFI_MEMORY_UC
+    jne .invalid
 
     inc ecx
     cmp ecx, 1
