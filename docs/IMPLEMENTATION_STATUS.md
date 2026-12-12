@@ -1,6 +1,55 @@
 # Implementation Status
 
-## Current validation snapshot — M174 inactive allocator-RAM direct map (December 12, 2026)
+## Current validation snapshot — M175 complete boot-continuity address-space build (December 11, 2026)
+
+M175 is merged to `main` at commit
+`c53b4a5bf49bb0b4bef2d50f31b8769cd385866b`. PR workflow run
+[#48930577909](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48930577909)
+and push workflow run
+[#48930394877](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/48930394877)
+passed all 17 required steps on head
+`ef8588c4b39fb5bf349741074125947d6edabec9`: source/ABI/build-manifest
+audits, all host regression groups, allocator/paging/address-space tests,
+NASM assembly/link, OVMF/QEMU boot with the full build/seal marker, NMI,
+machine-check, double-fault/IST1, artifact upload, and final outcome
+enforcement.
+
+Startup calls `address_space_build_inactive` after the M173 inactive-root
+mapping/unmapping smoke. The builder installs the M174 allocator-RAM direct
+map first, then installs boot-continuity identity mappings in the same private
+inactive root: page-separated kernel header/text/rodata/data-BSS, boot-info,
+the retained UEFI memory-map buffer, ACPI Reclaim/NVS, and the GOP framebuffer.
+The boot-map installer preserves the planned W^X and cache policy (WB/PAT0 for
+normal RAM, verified UC/PAT3 for the framebuffer) and independently re-walks
+every 4-KiB translation, supervisor permissions, selector bits, and Global=0.
+
+A composite lifecycle owner validator checks M173 allocator pages against the
+allocator ledger and boot-continuity pages against the immutable boot-map plan,
+including the original full cache-selector flags. Each boot-continuity extent
+is registered in the sorted per-root ledger; large extents are split at the
+mapping API's maximum per-record page count. Preflight includes the shared
+table-allocation journal and final page-access registry capacity before the
+boot-map installation stage.
+
+After every build attempt, startup refreshes the active-root page-access
+registry for the inactive root, the four retained M173 smoke data pages, and
+all still-owned page-table pages. The registry count and allocator generation
+are verified. The builder's seal checks installer accounting and re-walks all
+boot-continuity mappings before recording `ADDRESS_SPACE_BUILD_FLAG_SEALED`.
+The existing global root-inventory descriptor retains its original
+lock-independent table-owner callback; the stricter lock-owned callback is
+used only inside commit backends.
+
+The candidate root is populated and build-sealed but remains inactive and is
+not activation-ready. The allocator-RAM direct-map leaf extents are not
+represented in the per-root lifecycle ledger, and the separate
+`address_space_build_prepare_activation` transition-readiness gate is not
+called. No CR3 switch, TLB invalidation, AP startup, or physical-hardware
+activation is performed. Physical-hardware qualification and the future
+activation backend remain outstanding.
+
+
+## Previous validation snapshot — M174 allocator-RAM direct map (December 11, 2026)
 
 M174 is merged to `main` at commit
 `4354886e976cd8b840749ed6ae3f01c9ec244045`. PR workflow run
@@ -39,6 +88,7 @@ per-root mapping ledger or active-root page-access registry. No CR3 switch,
 TLB invalidation, AP startup, or physical-hardware execution is performed.
 Future complete kernel/boot mapping registration, alias-guard scan, build/seal,
 and activation remain separate work.
+
 
 
 ## Previous validation snapshot — M161 bounded physical page allocation (December 11, 2026)
