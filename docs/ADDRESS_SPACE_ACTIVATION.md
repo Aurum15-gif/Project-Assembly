@@ -304,3 +304,18 @@ passed all 18 workflow steps. The aggregate precondition path now calls
 audit and the fatal exception dependency mappings. The function remains
 opt-in and is not executed by normal startup; no candidate-root transition
 or CR3 activation is claimed.
+
+
+## M177 final direct-map verification
+
+M177 closes the gap between install-time direct-map verification and the
+later activation-readiness boundary. The builder re-walks every planned
+allocator-RAM leaf during the final build seal and repeats the walk immediately
+before the aggregate transition precondition audit. The walk validates the
+4-KiB prefix/suffix and 2-MiB aligned interior independently, including exact
+translation, supervisor RW/NX, PAT index zero, Global=0, and a fresh effective
+WB proof for every physical extent.
+
+This is a read-only verification of the candidate's existing page tables. It
+does not register the large direct-map leaves in the 4-KiB-only lifecycle
+ledger, issue a CR3 load, invalidate TLBs, or authorize activation.

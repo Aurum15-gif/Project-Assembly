@@ -2,7 +2,25 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — startup activation-readiness gate (Milestone 176)
+## Current milestone — final allocator-RAM direct-map rewalk (Milestone 177)
+
+M177 adds an independent final-boundary audit of every allocator-RAM direct-map
+leaf. The installer verifies each publication, but its counters alone are not
+treated as sufficient evidence after later build stages. The verifier checks
+the immutable range plan, target root, committed leaf accounting and byte
+total, then re-proves effective WB for each complete physical extent against
+the live PAT/MTRR snapshot.
+
+Every deterministic 4-KiB boundary leaf and 2-MiB interior leaf is re-walked.
+Translations, page sizes, supervisor writable/NX permissions, PAT index zero,
+and Global=0 must match. The verifier runs during the final build seal and
+again immediately before activation readiness.
+
+The direct-map leaves remain outside the generic per-root lifecycle ledger,
+whose unmap path supports only 4-KiB leaves. M177 does not add a CR3 transition
+or claim large-leaf unmap support. The candidate root remains inactive.
+
+## Previous milestone — startup activation-readiness gate (Milestone 176)
 
 M176 connects the final software activation-readiness gate to the normal BSP
 startup path. After M175 completes the private inactive-root build and
