@@ -574,6 +574,10 @@ These facilities depend on the bootstrap firmware mapping, but M175 now assemble
 Neither firmware module is a replacement for complete ACPI or PCI subsystem
 support.
 
+## PCIe ECAM read boundary — Milestone 70
+
+A callable pcie_ecam_read32 primitive now describes the verified read-only access path after a separate MCFG resource claim and an already-installed UC mapping. Each read revalidates the exact ECAM registry entry, live CR3 translation, supervisor/RW/NX permissions, PAT index 3, and complete leaf containment. This helper is not wired into startup; the legacy CF8/CFC scan remains the only active PCI configuration path. See docs/PCIE_ECAM_READ.md. Host reference/source-contract tests are added; native NASM/QEMU validation remains pending.
+
 ## Boot protocol
 
 The boot information block is defined in `boot/uefi/bootinfo.inc`. Its magic value, version, size, and field offsets are shared by the bootloader and kernel. The kernel obtains its conventional-memory capacity summary from the validated, typed UEFI physical-memory inventory, derives sorted, page-aligned candidate ranges after subtracting reserved/runtime firmware descriptors and boot-owned overlays, and initializes a bounded free-extent allocator and owner ledger. Page-claim and owner-checked page-release APIs update metadata and increment a generation counter. Startup captures active paging state and uses a read-only UEFI identity resolver to validate the translation of one kernel BSS record. The verified access registry initializes empty at boot. The opt-in AP resource initializer can register and zero AP-owned extents only after independently proving active-root writable-WB aliases; startup does not invoke it. The kernel entry convention is `RDI = boot information pointer`. The current exception-frame layout is documented in `docs/X86_64_EXCEPTION_HANDLING.md`. The CPU capability record and interpretation limits are documented in `docs/CPU_CAPABILITY_DISCOVERY.md`.
