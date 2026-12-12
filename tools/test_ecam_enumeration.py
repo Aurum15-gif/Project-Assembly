@@ -66,8 +66,10 @@ class PciEnumerationBoundsTests(unittest.TestCase):
         for field in ("vendor_device", "class_revision", "bus", "device", "function", "header_type", "flags"):
             self.assertIn(f".{field}:", ABI)
         self.assertIn("PCI_DEVICE_FLAG_PRESENT", ABI)
-        self.assertIn("PCI_DEVICE_RECORD.flags != 12", ABI)
+        self.assertIn("PCI_DEVICE_RECORD.segment != 12", ABI)
+        self.assertIn("PCI_DEVICE_RECORD.flags != 14", ABI)
         self.assertIn("mov dword [r8 + PCI_DEVICE_RECORD.flags], PCI_DEVICE_FLAG_PRESENT", SOURCE)
+        self.assertIn("mov word [r8 + PCI_DEVICE_RECORD.segment], 0", SOURCE)
         self.assertNotIn("mov dword [r8 + 12], 0", SOURCE)
 
     def test_inventory_abi_capacity_and_record_layout_are_fixed(self) -> None:
