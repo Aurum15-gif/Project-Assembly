@@ -108,6 +108,7 @@ address_space_build_validate_mapping_owner:
     mov r8, [rax + BOOT_MAP_PLAN_INFO.ranges_pointer]
     test r8, r8
     jz .mapping_owner_done_no
+    mov [rsp], r8
     mov ebp, [rax + BOOT_MAP_PLAN_INFO.range_count]
     cmp ebp, [rax + BOOT_MAP_PLAN_INFO.range_capacity]
     ja .mapping_owner_done_no
@@ -130,6 +131,7 @@ address_space_build_validate_mapping_owner:
     call boot_map_target_validate
     cmp eax, 1
     je .mapping_owner_done_yes
+    mov r8, [rsp]
     inc ebp
     jmp .mapping_owner_boot_range_loop
 
