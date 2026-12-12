@@ -65,6 +65,8 @@ for token in (
     assert token in ledger, token
 assert ledger.index("call address_space_build_validate_mapping_owner") < ledger.index("call paging_space_register_verified")
 assert " .ledger_boot_fail_recorded:\n    add rsp, 80\n    jmp .ledger_error" .strip() in ASM
+assert "Re-check the persistent validator/cookie pair at the exact API" in ASM
+assert "address_space_ledger_validator_seen" in ASM
 assert "mov cr3" not in owner_callback.lower() and "invlpg" not in owner_callback.lower()
 seal = ASM[ASM.index("address_space_build_seal:"):ASM.index("address_space_build_prepare_activation:")]
 assert "PAGING_ROOT_DESCRIPTOR.table_owner_validator" in seal
