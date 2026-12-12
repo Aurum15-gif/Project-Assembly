@@ -1019,7 +1019,8 @@ kernel_entry:
     ; A partially rebuilt registry must not be consumed by later callers.
     mov dword [rel page_access_info_record + PAGE_ACCESS_INFO.flags], 0
     mov dword [rel page_access_info_record + PAGE_ACCESS_INFO.last_error], PAGE_ACCESS_ERROR_LEDGER
-    or dword [rel direct_map_install_info + DIRECT_MAP_INSTALL_INFO.flags], DIRECT_MAP_INSTALL_FLAG_FAILED
+    and dword [rel direct_map_install_info + DIRECT_MAP_INSTALL_INFO.flags], ~DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE
+    or dword [rel direct_map_install_info + DIRECT_MAP_INSTALL_INFO.flags], (DIRECT_MAP_INSTALL_FLAG_VALID | DIRECT_MAP_INSTALL_FLAG_FAILED)
     mov dword [rel direct_map_install_info + DIRECT_MAP_INSTALL_INFO.last_error], DIRECT_MAP_INSTALL_ERROR_VERIFY
     jmp .direct_map_install_failed
 .direct_map_install_failed:
