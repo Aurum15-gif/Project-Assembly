@@ -29,6 +29,7 @@ global double_fault_test_trigger
 global double_fault_test_trigger_end
 global double_fault_test_armed
 extern arch_serial_write
+extern arch_serial_write_hex64
 
 %define TSS_SIZE                    BSP_TSS_SIZE
 %define TSS_LIMIT                   BSP_TSS_LIMIT
@@ -429,6 +430,38 @@ kernel_exception_dispatch:
     lea rdi, [rel exception_halt_message]
     call arch_serial_write
 .exception_halt:
+    sub rsp, 8
+    lea rdi, [rel exception_vector_diagnostic]
+    call arch_serial_write
+    add rsp, 8
+    sub rsp, 8
+    mov rdi, [rel last_exception_vector]
+    call arch_serial_write_hex64
+    add rsp, 8
+    sub rsp, 8
+    lea rdi, [rel exception_error_diagnostic]
+    call arch_serial_write
+    add rsp, 8
+    sub rsp, 8
+    mov rdi, [rel last_exception_error]
+    call arch_serial_write_hex64
+    add rsp, 8
+    sub rsp, 8
+    lea rdi, [rel exception_rip_diagnostic]
+    call arch_serial_write
+    add rsp, 8
+    sub rsp, 8
+    mov rdi, [rel last_exception_rip]
+    call arch_serial_write_hex64
+    add rsp, 8
+    sub rsp, 8
+    lea rdi, [rel exception_cr2_diagnostic]
+    call arch_serial_write
+    add rsp, 8
+    sub rsp, 8
+    mov rdi, [rel last_exception_cr2]
+    call arch_serial_write_hex64
+    add rsp, 8
     hlt
     jmp .exception_halt
 kernel_exception_dispatch_end:
@@ -446,6 +479,14 @@ section .rdata progbits alloc noexec nowrite align=1
 exception_halt_message:
     db 'Project Assembly: fatal CPU exception; system halted', 13, 10, 0
 exception_halt_message_end:
+exception_vector_diagnostic:
+    db 'Project Assembly: exception vector (hex): ', 0
+exception_error_diagnostic:
+    db 'Project Assembly: exception error (hex): ', 0
+exception_rip_diagnostic:
+    db 'Project Assembly: exception RIP (hex): ', 0
+exception_cr2_diagnostic:
+    db 'Project Assembly: exception CR2 (hex): ', 0
 nmi_exception_message:
     db 'Project Assembly: NMI vector 2 dispatched', 13, 10, 0
 nmi_exception_message_end:

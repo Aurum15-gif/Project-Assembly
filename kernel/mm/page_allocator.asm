@@ -3245,7 +3245,8 @@ page_allocator_inactive_mapping_smoke:
     bt rax, 63
     jnc .map_fail
     mov rcx, rax
-    and rcx, 0x000FFFFFFFFFF000
+    mov rdx, 0x000FFFFFFFFFF000
+    and rcx, rdx
     cmp rcx, [rsp + MAP_SMOKE_TARGET_PA]
     jne .map_fail
     mov eax, [rsp + MAP_SMOKE_WALK + PAGING_RESULT.effective_flags]
