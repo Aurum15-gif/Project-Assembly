@@ -18,9 +18,11 @@ For each present function, it records a fixed 16-byte `PCI_DEVICE_RECORD`:
 The assembly and tests use named record fields with compile-time size, segment-offset, and
 flags-offset assertions instead of relying on anonymous byte offsets.
 
-The inventory is fixed at 128 functions. If more are present, `truncated` is
-set and enumeration stops without writing outside the record. The 2,064-byte
-`PCI_INFO` structure is reserved in kernel BSS. The enumerator rejects a null,
+The inventory is fixed at 65,536 functions, the maximum BDF population of one
+PCI segment (256 buses × 32 devices × 8 functions). If an unexpected additional
+record is encountered, `truncated` is set and enumeration stops without
+writing outside the record. The 1,048,592-byte `PCI_INFO` structure is reserved
+in kernel BSS. The enumerator rejects a null,
 misaligned, or wrapping output record before clearing it. Its configuration-read
 helper independently rejects bus, device, function, and register-offset values
 outside the mechanism-1 encoding before issuing any port I/O.
