@@ -1123,6 +1123,9 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
             "paging_aperture_root_activation_ready:", 1
         )[1]
         self.assertIn("PAGING_APERTURE_ROW_VERIFIED", readiness)
+        self.assertIn("PAGING_APERTURE_ROW.root_set_pointer", readiness)
+        self.assertIn("PAGING_ROOT_SET_INFO.generation", readiness)
+        self.assertIn("PAGING_SPACE_INFO.generation", readiness)
         self.assertIn("call paging_aperture_root_activation_ready", ROOT_SET_SOURCE)
 
 
