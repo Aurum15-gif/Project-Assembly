@@ -62,7 +62,11 @@ GLOBAL page_allocator_init
 GLOBAL page_allocator_claim
 GLOBAL page_allocator_allocate
 GLOBAL page_allocator_validate_table_owner
+GLOBAL page_allocator_validate_table_owner_claim
 GLOBAL page_allocator_validate_mapping_owner
+GLOBAL page_allocator_mapping_resolve_writable_alias
+GLOBAL page_allocator_mapping_table_allocate
+GLOBAL page_allocator_mapping_table_release
 GLOBAL page_allocator_inactive_root_smoke
 
 SECTION .text
