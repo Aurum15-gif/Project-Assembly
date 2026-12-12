@@ -9,6 +9,17 @@ to caller-provided capacity and cannot overwrite a live record. This is
 metadata hygiene only; PTE mutation, child-table reclamation, data-page
 ownership, and inactive-root TLB policy are unchanged.
 
+## Milestone 173 runtime coverage
+
+The allocator-backed startup smoke now drives the interior-split path with a
+three-page contiguous mapping. Removing the middle page must leave two sorted
+one-page ledger rows and preserve both outer translations. Removing the lower
+page then compacts the upper row and scrubs the vacated slot; removing the
+upper page finally empties the ledger and permits bottom-up table reclamation.
+The smoke checks generation increments, exact translations, the unused slot,
+release counters, retained data-page ownership, and retained inactive root.
+The reference model exercises the same split/compact/prune sequence.
+
 ## Scope and TLB policy
 
 `kernel/mm/paging_unmap.asm` implements `paging_space_unmap_page` for one
