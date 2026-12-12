@@ -24,8 +24,9 @@ M179 performs the first real address-space switch. After all firmware-backed
 startup work is complete, `paging_root_set_activate_kernel_root` reruns the
 M178 handoff preflight, revalidates the root set, generation, and sealed
 candidate space under the shared lock with IF=0, then loads CR3 with the kernel
-root (PCID 0, no-flush bit clear) and toggles CR4.PGE for a full TLB flush,
-including firmware global entries. It verifies the CR3 readback, publishes the
+root (PCID 0, no-flush bit clear). If PGE was enabled, it toggles CR4.PGE
+1->0->1 to flush firmware global entries; with PGE clear, the CR3 reload
+already flushes all entries and the PGE bit is left untouched. It verifies the CR3 readback, publishes the
 handoff (firmware root inactive, kernel root ACTIVE|KERNEL_COVERED, generations
 advanced, space EVER_ACTIVATED), and requires full root-set validation against
 the live CR3 before releasing the lock. In QEMU/OVMF the kernel idles on its own
