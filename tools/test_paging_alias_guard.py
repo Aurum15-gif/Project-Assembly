@@ -254,7 +254,66 @@ def minimal_root(*, active: bool = True, alias_entry: int | None = None, root_pa
     )
 
 
+def manifest_slot_lookup(manifest: tuple[int, ...], physical_page: int) -> int | None:
+    """Model the production PA+1, multiply-hash, linear-probe lookup."""
+    if physical_page <= 0 or physical_page & (PAGE - 1):
+        return None
+    slots = [0] * 65536
+    for page in manifest:
+        if page <= 0 or page & (PAGE - 1):
+            raise ValueError("invalid manifest page")
+        index = ((page >> 12) * 0x7F4A7C15) & 0xFFFF
+        for _ in range(65536):
+            if slots[index] == 0:
+                slots[index] = page + 1
+                break
+            if slots[index] == page + 1:
+                break
+            index = (index + 1) & 0xFFFF
+        else:
+            raise ValueError("manifest hash full")
+    index = ((physical_page >> 12) * 0x7F4A7C15) & 0xFFFF
+    for _ in range(65536):
+        value = slots[index]
+        if value == 0:
+            return None
+        if value == physical_page + 1:
+            return index
+        index = (index + 1) & 0xFFFF
+    return None
+
+
 class AliasGuardReferenceTests(unittest.TestCase):
+
+    def test_manifest_lookup_returns_exact_slot_after_linear_probe_collisions(self) -> None:
+        # Find a small colliding set to force wrap/probe behavior.
+        pages: list[int] = []
+        first_slot: int | None = None
+        for page in range(1, 200000):
+            pa = page * PAGE
+            slot = ((pa >> 12) * 0x7F4A7C15) & 0xFFFF
+            if first_slot is None:
+                first_slot = slot
+                pages.append(pa)
+            elif slot == first_slot:
+                pages.append(pa)
+                if len(pages) == 3:
+                    break
+        self.assertEqual(len(pages), 3)
+        manifest = tuple(pages)
+        expected = {
+            page: ((page >> 12) * 0x7F4A7C15 + offset) & 0xFFFF
+            for offset, page in enumerate(manifest)
+        }
+        for page in manifest:
+            self.assertEqual(manifest_slot_lookup(manifest, page), expected[page])
+        self.assertIsNone(manifest_slot_lookup(manifest, 0x70000000))
+
+    def test_manifest_lookup_rejects_unaligned_and_zero_physical_pages(self) -> None:
+        manifest = (0x1000, 0x2000)
+        self.assertIsNone(manifest_slot_lookup(manifest, 0))
+        self.assertIsNone(manifest_slot_lookup(manifest, 0x1001))
+
     def setUp(self) -> None:
         self.guard = AliasGuard()
         self.root = minimal_root()
@@ -431,6 +490,19 @@ class AliasGuardReferenceTests(unittest.TestCase):
 
 
 class AliasGuardSourceContractTests(unittest.TestCase):
+
+    def test_manifest_lookup_is_exported_and_requires_published_bounded_state(self) -> None:
+        self.assertIn("GLOBAL paging_alias_manifest_find", SOURCE)
+        block = SOURCE[SOURCE.index("paging_alias_manifest_find:") : SOURCE.index("SECTION .bss")]
+        self.assertIn("paging_alias_manifest_ready], 1", block)
+        self.assertIn("PAGING_ALIAS_MANIFEST_MAX_TABLES", block)
+        self.assertIn("0x7F4A7C15", block)
+        self.assertIn("PAGING_ALIAS_MANIFEST_HASH_SLOTS - 1", block)
+        self.assertIn("lea rbx, [r12 + 1]", block)
+        self.assertIn("mov edx, eax", block)
+        self.assertIn("mov eax, 1", block)
+        self.assertIn("xor edx, edx", block)
+
     def test_end_callback_and_end_value_use_distinct_symbols(self) -> None:
         self.assertIn("paging_alias_guard_end:", SOURCE)
         self.assertIn("paging_alias_guard_end_value: resq 1", SOURCE)
