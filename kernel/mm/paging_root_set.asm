@@ -33,6 +33,7 @@ EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_is_owned
 EXTERN paging_global_lock_release
 EXTERN paging_aperture_root_has_reservation
+EXTERN paging_aperture_root_activation_ready
 EXTERN paging_smp_root_quiescent
 EXTERN paging_smp_mutations_allowed
 
@@ -811,6 +812,10 @@ paging_root_set_prepare_kernel_activation:
     test qword [r11 + PAGING_INFO.cr3_raw], 0xFFF
     jnz .prepare_space
 .prepare_pcid_ok:
+    mov rdi, r12
+    call paging_aperture_root_activation_ready
+    cmp eax, 1
+    jne .prepare_space
     mov eax, PAGING_ROOT_SET_STATUS_OK
     jmp .prepare_release
 .prepare_owner:
@@ -940,6 +945,10 @@ paging_root_set_activate_kernel_root:
     jne .act_space
     cmp qword [r14 + PAGING_SPACE_INFO.activation_generation], -1
     je .act_space
+    mov rdi, r12
+    call paging_aperture_root_activation_ready
+    cmp eax, 1
+    jne .act_space
 
     ; Slot zero must be the active firmware root; locate the unique inactive
     ; candidate descriptor (the preflight proved uniqueness and ownership).
