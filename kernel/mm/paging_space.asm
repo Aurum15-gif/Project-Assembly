@@ -2627,8 +2627,9 @@ paging_aperture_registry_validate_internal:
     jz .apreg_invalid
     cmp rax, [r13 + PAGING_APERTURE_ROW.manifest_generation]
     jne .apreg_invalid
-    cmp qword [r13 + PAGING_APERTURE_ROW.manifest_hash], 0
-    je .apreg_invalid
+    lea rax, [rel paging_alias_manifest_hash]
+    cmp rax, [r13 + PAGING_APERTURE_ROW.manifest_hash]
+    jne .apreg_invalid
     mov rax, [r13 + PAGING_APERTURE_ROW.virtual_base]
     test rax, (PAGING_APERTURE_SIZE - 1)
     jnz .apreg_invalid
@@ -2637,8 +2638,23 @@ paging_aperture_registry_validate_internal:
     jc .apreg_invalid
     cmp rdx, [r13 + PAGING_APERTURE_ROW.virtual_end]
     jne .apreg_invalid
-    cmp qword [r13 + PAGING_APERTURE_ROW.capability], 0
-    je .apreg_invalid
+    mov eax, [r13 + PAGING_APERTURE_ROW.virtual_address_bits]
+    cmp eax, 48
+    je .apreg_canonical_width
+    cmp eax, 57
+    jne .apreg_invalid
+.apreg_canonical_width:
+    mov edx, eax
+    mov rdi, [r13 + PAGING_APERTURE_ROW.virtual_base]
+    mov esi, PAGING_APERTURE_SIZE
+    call paging_guard_canonical_range
+    test eax, eax
+    jz .apreg_invalid
+    mov rax, [r13 + PAGING_APERTURE_ROW.capability]
+    test rax, rax
+    jz .apreg_invalid
+    cmp rax, [rel paging_aperture_token_counter]
+    ja .apreg_invalid
     mov eax, [r13 + PAGING_APERTURE_ROW.manifest_count]
     test eax, eax
     jz .apreg_invalid
@@ -2646,7 +2662,7 @@ paging_aperture_registry_validate_internal:
     ja .apreg_invalid
     cmp dword [r13 + PAGING_APERTURE_ROW.flags], PAGING_APERTURE_ROW_VALID
     jne .apreg_invalid
-    cmp qword [r13 + PAGING_APERTURE_ROW.reserved], 0
+    cmp dword [r13 + PAGING_APERTURE_ROW.reserved], 0
     jne .apreg_invalid
     ; A stale row still reserves its interval. Never allow same-root overlap.
     xor r14d, r14d
@@ -2657,6 +2673,9 @@ paging_aperture_registry_validate_internal:
     imul rax, PAGING_APERTURE_ROW_size
     lea r15, [rel paging_aperture_registry_rows]
     add r15, rax
+    mov rax, [r15 + PAGING_APERTURE_ROW.capability]
+    cmp rax, [r13 + PAGING_APERTURE_ROW.capability]
+    je .apreg_invalid
     mov rax, [r15 + PAGING_APERTURE_ROW.root_physical]
     cmp rax, [r13 + PAGING_APERTURE_ROW.root_physical]
     jne .apreg_prior_next
@@ -2958,8 +2977,11 @@ paging_aperture_reserve:
     mov [r15 + PAGING_APERTURE_ROW.capability], rax
     mov eax, [rsp + 72]
     mov [r15 + PAGING_APERTURE_ROW.manifest_count], eax
+    mov rax, [rsp + 40]
+    mov eax, [rax + PAGING_INFO.virtual_address_bits]
+    mov [r15 + PAGING_APERTURE_ROW.virtual_address_bits], eax
     mov dword [r15 + PAGING_APERTURE_ROW.flags], PAGING_APERTURE_ROW_VALID
-    mov qword [r15 + PAGING_APERTURE_ROW.reserved], 0
+    mov dword [r15 + PAGING_APERTURE_ROW.reserved], 0
     inc dword [rel paging_aperture_registry_count]
     mfence
     mov dword [rel paging_aperture_registry_state], PAGING_APERTURE_ROW_VALID
@@ -3063,6 +3085,28 @@ paging_aperture_release:
     call paging_space_validate_ledger
     test eax, eax
     jnz .aprelease_context
+    ; The root must still be an inactive member of the validated root set.
+    mov rax, [r12 + PAGING_SPACE_CONTEXT.target_paging_info]
+    mov [rsp + 72], rax
+    mov r14d, [rbx + PAGING_ROOT_SET_INFO.count]
+    mov r15, [rbx + PAGING_ROOT_SET_INFO.roots_pointer]
+    xor ecx, ecx
+.aprelease_root_loop:
+    cmp ecx, r14d
+    jae .aprelease_rootset
+    mov eax, ecx
+    imul rax, PAGING_ROOT_DESCRIPTOR_size
+    lea rdx, [r15 + rax]
+    mov rax, [rdx + PAGING_ROOT_DESCRIPTOR.paging_info]
+    cmp rax, [rsp + 72]
+    jne .aprelease_root_next
+    cmp dword [rdx + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
+    jne .aprelease_rootset
+    jmp .aprelease_root_found
+.aprelease_root_next:
+    inc ecx
+    jmp .aprelease_root_loop
+.aprelease_root_found:
     call paging_aperture_registry_validate_internal
     test eax, eax
     jz .aprelease_registry
@@ -3090,6 +3134,28 @@ paging_aperture_release:
     mov [rsp + 8], rdx
     mov rax, [rdx + PAGING_APERTURE_ROW.virtual_base]
     mov [rsp + 16], rax
+    ; A ledger row, even if stale, prevents release until explicitly removed.
+    mov r15, [rbp + PAGING_SPACE_INFO.mappings_pointer]
+    mov r14d, [rbp + PAGING_SPACE_INFO.mapping_count]
+    xor ecx, ecx
+.aprelease_ledger:
+    cmp ecx, r14d
+    jae .aprelease_ledger_done
+    mov eax, ecx
+    imul rax, PAGING_SPACE_MAPPING_size
+    lea rdx, [r15 + rax]
+    mov rdi, [rsp + 16]
+    mov esi, PAGING_APERTURE_SIZE
+    mov rcx, [rdx + PAGING_SPACE_MAPPING.virtual_base]
+    mov rax, [rdx + PAGING_SPACE_MAPPING.page_count]
+    shl rax, 12
+    mov rdx, rax
+    call paging_space_ranges_disjoint
+    test eax, eax
+    jz .aprelease_reserved
+    inc ecx
+    jmp .aprelease_ledger
+.aprelease_ledger_done:
     mov qword [rsp + 24], 0
 .aprelease_walk:
     mov rax, [rsp + 24]
@@ -3156,6 +3222,9 @@ paging_aperture_release:
     jmp .aprelease_done
 .aprelease_context:
     mov eax, PAGING_APERTURE_ERROR_CONTEXT
+    jmp .aprelease_done
+.aprelease_reserved:
+    mov eax, PAGING_APERTURE_ERROR_RESERVED
     jmp .aprelease_done
 .aprelease_if:
     mov eax, PAGING_APERTURE_ERROR_IF_ENABLED
