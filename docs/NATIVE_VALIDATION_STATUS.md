@@ -23,11 +23,23 @@ initialization, AP launch, or CR3 activation occurs. The AP resource mapping,
 binding, initialization, and lifecycle dispatcher are not runtime-tested by
 this milestone.
 
+Hosted validation:
+- GitHub Actions run #605 (run ID 48903090439) passed on commit
+  `94e7715dbf6bf253157e1cc8a2af9007b3b70e87`.
+- All five host-validation groups passed, including the AP-resource smoke
+  source-contract and startup-order tests.
+- Native NASM assembly/link succeeded.
+- OVMF/QEMU boot reached READY; the serial log contains the AP stack/CPU-local
+  resource reservation smoke success marker before the idle-loop marker.
+- Separate NMI/vector-2, machine-check/vector-18, and double-fault/vector-8
+  through IST1 delivery tests passed. The validation report records native
+  build and virtual boot as true; final outcome enforcement passed.
+
 Validation boundary:
-- Hosted native assembly/link and QEMU/OVMF validation are pending.
-- This is BSP/emulator validation, not physical-hardware testing or SMP
-  execution. INIT/SIPI, AP-side execution, page-table activation, and
-  multicore operation remain disabled.
+- This is BSP-side emulated resource-allocation validation, not physical
+  hardware testing or SMP execution.
+- AP mapping, binding, initialization, lifecycle dispatch, INIT/SIPI, AP-side
+  execution, page-table activation, and multicore operation remain disabled.
 
 ---
 
