@@ -1089,5 +1089,17 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_APERTURE_ROW.manifest_fingerprint", commit)
 
 
+    def test_capability_is_revalidated_at_commit_after_callbacks(self) -> None:
+        self.assertIn("PAGING_EDIT_CONTEXT.reserved", PAGING_SOURCE)
+        self.assertIn("PAGING_COMMIT_CONTEXT.reserved", PAGING_COMMIT_SOURCE)
+        self.assertIn("PAGING_COMMIT_CONTEXT.reserved", PAGING_COMMIT_FULL_SOURCE)
+        simple = PAGING_COMMIT_SOURCE.split("call paging_aperture_authorize_commit", 1)[0]
+        full = PAGING_COMMIT_FULL_SOURCE.split("call paging_aperture_authorize_commit", 1)[0]
+        self.assertIn("call paging_mapping_policy_validate", simple)
+        self.assertIn("call paging_mapping_policy_validate", full)
+        self.assertIn("call paging_aperture_authorize_commit", PAGING_COMMIT_SOURCE)
+        self.assertIn("call paging_aperture_authorize_commit", PAGING_COMMIT_FULL_SOURCE)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
