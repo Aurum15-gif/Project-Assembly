@@ -1514,3 +1514,36 @@ switch, TLB invalidation, data-page release, activation, or AP startup occurs.
 
 
 The M173 implementation passed GitHub Actions run #789 (run ID `48918647297`) on commit `1279d88b2c473d99d8e306f0cf5466ea5615f583`. The run passed source/ABI/build-manifest audits, boot and artifact regressions, transactional build tests, ACPI/PCIe/AML/UEFI inventory tests, allocator/paging/address-space reference tests, native NASM assembly/link, OVMF/QEMU startup with the disjoint-range markers, NMI vector 2, machine-check vector 18, double-fault vector 8 via IST1, and final validation-outcome enforcement.
+
+
+## Milestone 174 — allocator-RAM direct-map installation in an inactive root
+
+M174 connects the direct-map installer to startup after the M173 inactive-root
+mapping/unmapping smoke. It builds the allocator-RAM map only in the private
+inactive root, using 2-MiB leaves for aligned interiors and 4-KiB leaves at
+extent boundaries. Every committed leaf is independently walked and checked
+for exact physical translation, leaf size, supervisor writable/NX permissions,
+PAT index zero, and Global=0.
+
+The allocator table-page journal is bounded by the 256-entry owner ledger.
+Preflight checks estimated table pages against free pages, owner slots, journal
+capacity, and the final page-access registry capacity before the first commit.
+A dedicated allocator-ledger validator recognizes newly allocated page tables
+without weakening the page-access-backed callback used by root inventory and
+address-space lifecycle paths. Writable active-root identity aliases and
+effective-WB policy are verified before page-table pages are touched.
+
+After every installer attempt, startup rebases the active-root page-access
+registry to the current allocator generation and registers the inactive root,
+the four retained M173 data pages, and all still-owned table pages. The final
+registry count and generation are checked. A failed reconciliation invalidates
+the registry and marks the installer failed. The direct-map leaves are not
+registered in the active-root access registry or per-root mapping ledger, so
+the new root is not activation-ready. No CR3 switch or TLB invalidation occurs.
+
+Validation: PR run #48921362494 and push run #48921359646 passed on head
+`3da839c81ba12787bbabd64421a1c251bbe034c9`, including all host/source/ABI
+checks, NASM assembly/link, QEMU/OVMF boot with the installer/access-registry
+marker, NMI, machine-check, double-fault/IST1, and final outcome enforcement.
+M174 was merged to `main` at `4354886e976cd8b840749ed6ae3f01c9ec244045`.
+Physical hardware and future activation remain unvalidated.
