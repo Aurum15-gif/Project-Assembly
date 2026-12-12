@@ -1543,6 +1543,7 @@ for token in (
     "call boot_map_install",
     "PAGE_ACCESS_MAX_MAPPINGS - (1 + PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES)",
     "address_space_build_validate_mapping_owner",
+    "lea rdx, [rel address_space_build_validate_mapping_owner]",
     "call paging_space_register_verified",
 ):
     if token not in ADDRESS_SPACE_BUILD:
