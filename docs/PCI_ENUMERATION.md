@@ -15,7 +15,10 @@ For each present function, it records:
 
 The inventory is fixed at 128 functions. If more are present, `truncated` is
 set and enumeration stops without writing outside the record. The 2,064-byte
-`PCI_INFO` structure is reserved in kernel BSS.
+`PCI_INFO` structure is reserved in kernel BSS. The enumerator rejects a null,
+misaligned, or wrapping output record before clearing it. Its configuration-read
+helper independently rejects bus, device, function, and register-offset values
+outside the mechanism-1 encoding before issuing any port I/O.
 
 ## Safety boundaries
 
