@@ -3241,7 +3241,7 @@ paging_aperture_release:
     mov dword [rel paging_aperture_registry_state], 0
     jmp .aprelease_success
 .aprelease_publish_valid:
-    mov dword [rel paging_aperture_registry_state], PAGING_APERTURE_ROW_VALID
+    mov dword [rel paging_aperture_registry_state], PAGING_APERTURE_REGISTRY_VALID
 .aprelease_success:
     xor eax, eax
     jmp .aprelease_done
@@ -3536,8 +3536,7 @@ paging_aperture_authorize_commit:
     jmp .apcommit_find
 .apcommit_row_found:
     mov [rsp + 16], r10
-    cmp [r10 + PAGING_APERTURE_ROW.root_generation], rax
-    ; Reload the saved space generation; RAX above is the token compare scratch.
+    ; Compare the row against the current space generation.
     mov rax, [rsp + 8]
     cmp [r10 + PAGING_APERTURE_ROW.root_generation], rax
     jne .apcommit_bad
@@ -3560,7 +3559,6 @@ paging_aperture_authorize_commit:
     ; The sealed descriptor must still identify this exact inactive paging info.
     mov rax, [r12 + PAGING_EDIT_CONTEXT.paging_info]
     mov [rsp + 32], rax
-    mov r11d, [rsp + 0] ; root PA, used only as a saved nonzero sanity value
     mov rdi, [rsp + 24]
     mov r15d, [rdi + PAGING_ROOT_SET_INFO.count]
     mov rdi, [rdi + PAGING_ROOT_SET_INFO.roots_pointer]
