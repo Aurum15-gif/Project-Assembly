@@ -2944,14 +2944,12 @@ page_allocator_mapping_refresh_access:
     jz .refresh_bad
     mov r12, [rax + PAGING_INFO.root_physical]
     mov dword [rel page_allocator_mapping_refresh_failure_stage], 51
-    mov dword [rel page_allocator_mapping_refresh_failure_stage], 71
     mov rdi, r12
     mov rsi, rbp
     call page_allocator_mapping_resolve_writable_alias
     cmp rax, r12
     jne .refresh_bad
     mov dword [rel page_allocator_mapping_refresh_failure_stage], 52
-    mov dword [rel page_allocator_mapping_refresh_failure_stage], 72
     mov rdi, r15
     mov rsi, r14
     mov rdx, rax
@@ -3033,11 +3031,13 @@ page_allocator_mapping_refresh_access:
     mov r12, [rdx + rax * 8]
     test r12, r12
     jz .refresh_bad
+    mov dword [rel page_allocator_mapping_refresh_failure_stage], 71
     mov rdi, r12
     mov rsi, rbp
     call page_allocator_mapping_resolve_writable_alias
     cmp rax, r12
     jne .refresh_bad
+    mov dword [rel page_allocator_mapping_refresh_failure_stage], 72
     mov rdi, r15
     mov rsi, r14
     mov rdx, rax
