@@ -20,8 +20,11 @@ The registry verifies its own header/entry storage and output-token extents.
 
 The transaction validates the selected MCFG record's bounded extent, then
 performs the existing full-aperture MAXPHYADDR/PAT[3]=UC preflight, followed by
-the strict single-descriptor UEFI MMIO ownership preflight. No claim is made if
-either validation fails.
+the strict single-descriptor UEFI MMIO ownership preflight. The owning UEFI
+descriptor must classify its cacheability attributes as UC alone: WC, WT, WB,
+UCE, or WP may not be combined with UC or substitute for it. Unrelated
+non-cacheability attributes do not alter that classification. No claim is made
+if either validation fails.
 
 ## Alias-guard callback contract
 
