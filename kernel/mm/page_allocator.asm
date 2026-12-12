@@ -2793,9 +2793,10 @@ page_allocator_mapping_table_release:
     xor eax, eax
     ret
 
-; Rebase PAGE_ACCESS_INFO and register all still-owned pages whose active-root
-; identity aliases have just been re-proved. RDI=root smoke context, RSI=alias
-; context, RDX=optional data page, RCX=optional table allocation cookie.
+; Rebase PAGE_ACCESS_INFO and register every still-owned page whose active-root
+; identity alias has just been re-proved. RDI=root smoke context, RSI=alias
+; context, RDX=data extent base (zero to omit), RCX=table allocation cookie,
+; R9=contiguous data-page count.
 page_allocator_mapping_refresh_access:
     test rdi, rdi
     jz .refresh_bad_nostack
@@ -2811,13 +2812,15 @@ page_allocator_mapping_refresh_access:
     push r13
     push r14
     push r15
-    sub rsp, 40
+    sub rsp, 56
     mov rbx, rdi
     mov rbp, rsi
-    mov [rsp + 0], rdx
-    mov [rsp + 8], rcx
-    mov qword [rsp + 16], 0
-    mov qword [rsp + 24], 0
+    mov [rsp + 0], rdx       ; data extent base
+    mov [rsp + 8], rcx       ; table allocation cookie
+    mov qword [rsp + 16], 0  ; table count
+    mov qword [rsp + 24], 0  ; loop index
+    mov [rsp + 32], r9       ; data page count
+    mov qword [rsp + 40], 0  ; current data page
     mov r14, [rbx + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.allocator_info]
     mov r15, [rbx + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.page_access_info]
     test r14, r14
@@ -2865,23 +2868,47 @@ page_allocator_mapping_refresh_access:
 
     mov r12, [rsp + 0]
     test r12, r12
-    jz .refresh_tables
-    mov rdi, r12
+    jz .refresh_no_data
+    cmp qword [rsp + 32], 0
+    je .refresh_bad
+    mov rax, [rsp + 32]
+    cmp rax, PAGE_ACCESS_MAX_MAPPINGS
+    ja .refresh_bad
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    jc .refresh_bad
+    add rax, r12
+    jc .refresh_bad
+    mov qword [rsp + 24], 0
+.refresh_data_loop:
+    mov rax, [rsp + 24]
+    cmp rax, [rsp + 32]
+    jae .refresh_tables
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rax, [rsp + 0]
+    jc .refresh_bad
+    mov [rsp + 40], rax
+    mov rdi, rax
     mov rsi, rbp
     call page_allocator_mapping_resolve_writable_alias
-    cmp rax, r12
+    cmp rax, [rsp + 40]
     jne .refresh_bad
     mov rdi, r15
     mov rsi, r14
     mov rdx, rax
-    mov rcx, r12
+    mov rcx, [rsp + 40]
     mov r8d, 1
     mov r9d, PAGE_OWNER_GENERIC
     call page_access_register_verified
     cmp eax, 1
     jne .refresh_bad
+    inc qword [rsp + 24]
+    jmp .refresh_data_loop
+
+.refresh_no_data:
+    mov qword [rsp + 32], 0
 
 .refresh_tables:
+    mov qword [rsp + 24], 0
     mov r13, [rsp + 8]
     test r13, r13
     jz .refresh_verify
@@ -2926,10 +2953,7 @@ page_allocator_mapping_refresh_access:
 .refresh_verify:
     mov eax, [rsp + 16]
     lea ecx, [rax + 1]
-    cmp qword [rsp + 0], 0
-    je .refresh_count_ready
-    inc ecx
-.refresh_count_ready:
+    add ecx, [rsp + 32]
     cmp [r15 + PAGE_ACCESS_INFO.mapping_count], ecx
     jne .refresh_bad
     mov rax, [r14 + PAGE_ALLOCATOR_INFO.generation]
@@ -2940,7 +2964,7 @@ page_allocator_mapping_refresh_access:
 .refresh_bad:
     xor eax, eax
 .refresh_return:
-    add rsp, 40
+    add rsp, 56
     pop r15
     pop r14
     pop r13
