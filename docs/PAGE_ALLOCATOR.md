@@ -244,6 +244,28 @@ exception-delivery gates in GitHub Actions run #674
 (run ID `48912240051`), implementation commit
 `19321e219884a49f338a16aad416d2b7bcc932d9`.
 
+## Two-page unmap consumer — Milestone 171
+
+M171 drives the checked unmap API with the same allocator-owned two-page
+extent introduced in M170. The first 4-KiB unmap trims the address-space ledger
+to its surviving sibling and must not release any table because that sibling
+still uses the shared path. The second unmap removes the final leaf and
+reclaims the complete empty child-table chain through
+`page_allocator_mapping_table_release`.
+
+The table callback releases only `PAGE_OWNER_PAGE_TABLE` pages and updates
+the mapping smoke's LIFO table journal. On success the journal count and every
+journal slot are zero, the address-space ledger count is zero, the release
+failure/leak counters are zero, and the inactive root remains owned. Both
+`PAGE_OWNER_GENERIC` data pages remain allocator-owned and are not freed by
+unmap. The page-access registry is rebased to the final allocator generation.
+
+This is runtime-tested in OVMF/QEMU as part of M171; it does not change the
+metadata-only contract of the allocator's ordinary claim/release interface.
+The unmap consumer explicitly supplies a checked active-root alias resolver
+and allocator-backed table release callback. It neither activates the target
+root nor performs CR3/TLB operations.
+
 ## Safety boundary
 
 Allocation, claim, and release modify only kernel-owned BSS metadata. They do not:
