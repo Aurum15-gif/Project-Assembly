@@ -43,6 +43,7 @@ DEFAULT REL
 EXTERN paging_plan_map_4k
 EXTERN paging_global_mutation_lock
 EXTERN paging_mapping_policy_validate
+EXTERN paging_aperture_authorize_commit
 EXTERN paging_walk_virtual
 EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_release
@@ -92,8 +93,6 @@ paging_commit_map_4k:
     ; Context and callback validation.
     cmp dword [rbx + PAGING_COMMIT_CONTEXT.flags], PAGING_COMMIT_CONTEXT_VALID
     jne .commit_context_error
-    cmp qword [rbx + PAGING_COMMIT_CONTEXT.reserved], 0
-    jne .commit_context_error
     cmp dword [rbx + PAGING_COMMIT_CONTEXT.table_owner_id], PAGE_OWNER_PAGE_TABLE
     jne .commit_context_error
 
@@ -105,7 +104,21 @@ paging_commit_map_4k:
     mov rax, r12
     add rax, PAGING_EDIT_CONTEXT_size
     jc .commit_context_error
-
+    mov rax, [r12 + PAGING_EDIT_CONTEXT.reserved]
+    test rax, rax
+    jz .commit_no_aperture_context
+    mov rax, [rbx + PAGING_COMMIT_CONTEXT.reserved]
+    test rax, rax
+    jz .commit_context_error
+    test rax, 7
+    jnz .commit_context_error
+    add rax, PAGING_SPACE_INFO_size
+    jc .commit_context_error
+    jmp .commit_aperture_context_valid
+.commit_no_aperture_context:
+    cmp qword [rbx + PAGING_COMMIT_CONTEXT.reserved], 0
+    jne .commit_context_error
+.commit_aperture_context_valid:
     mov rax, [rbx + PAGING_COMMIT_CONTEXT.active_paging_info]
     test rax, rax
     jz .commit_context_error
@@ -308,6 +321,13 @@ paging_commit_map_4k:
     mov rdi, rbx
     mov rsi, rbp
     call paging_mapping_policy_validate
+    test eax, eax
+    jnz .commit_fail
+
+    ; Revalidate the live root/manifest/token binding under the shared lock.
+    mov rdi, rbx
+    mov rsi, rbp
+    call paging_aperture_authorize_commit
     test eax, eax
     jnz .commit_fail
 
