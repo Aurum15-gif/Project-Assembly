@@ -1544,13 +1544,14 @@ for token in (
     "PAGE_ACCESS_MAX_MAPPINGS - (1 + PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES)",
     "address_space_build_validate_mapping_owner",
     "lea rdx, [rel address_space_build_validate_mapping_owner]",
-    "lea rdx, [rel page_allocator_validate_table_owner_claim]",
     "PAGING_SPACE_CONTEXT.table_owner_cookie",
     "PAGING_SPACE_CONTEXT.table_owner_validator",
     "call paging_space_register_verified",
 ):
     if token not in ADDRESS_SPACE_BUILD:
         raise AssertionError(f"M175 inactive build orchestration is missing: {token}")
+if re.search(r"mov\s+\[r15\s*\+\s*PAGING_SPACE_CONTEXT\.table_owner_validator\]", ADDRESS_SPACE_BUILD):
+    raise AssertionError("M175 must preserve the root-inventory table-owner callback during ledger registration")
 if ADDRESS_SPACE_BUILD.index("call direct_map_install") > ADDRESS_SPACE_BUILD.index("call boot_map_install"):
     raise AssertionError("Boot-continuity mappings must be installed after the allocator-RAM direct map")
 direct_map_install_code = "\n".join(line.split(";", 1)[0] for line in DIRECT_MAP_INSTALL.splitlines())
