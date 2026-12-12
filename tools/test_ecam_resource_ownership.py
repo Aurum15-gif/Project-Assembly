@@ -71,6 +71,7 @@ class Mcfg:
     allocations: tuple[Allocation, ...] = (Allocation(),)
     source_count: int = 1
     rejected_count: int = 0
+    pointer: int = 0x300000
 
 
 @dataclass(frozen=True)
@@ -93,6 +94,7 @@ class Reservation:
 @dataclass(frozen=True)
 class MemoryInventory:
     flags: int = MAP_VALID
+    info_pointer: int = 0x400000
     descriptor_count: int = 1
     valid_count: int = 1
     stored_count: int = 1
@@ -128,6 +130,14 @@ def validate_resource_ownership(mcfg: Mcfg | None, memory: MemoryInventory | Non
     if mcfg is None or memory is None:
         return False
     if mcfg.flags != MCFG_COMPLETE_FLAGS or mcfg.rejected_count != 0:
+        return False
+    if mcfg.pointer <= 0 or mcfg.pointer % 8 or mcfg.pointer + 16 + 32 * 16 > U64_MAX:
+        return False
+    if memory.info_pointer <= 0 or memory.info_pointer % 8 or memory.info_pointer + 104 > U64_MAX:
+        return False
+    mcfg_info = (mcfg.pointer, mcfg.pointer + 16 + 32 * 16)
+    memory_info = (memory.info_pointer, memory.info_pointer + 104)
+    if mcfg_info[0] < memory_info[1] and memory_info[0] < mcfg_info[1]:
         return False
     if not 0 < len(mcfg.allocations) <= 32 or mcfg.source_count != len(mcfg.allocations):
         return False
@@ -173,6 +183,11 @@ def validate_resource_ownership(mcfg: Mcfg | None, memory: MemoryInventory | Non
     if (memory.ranges_pointer < reservations_end
             and memory.reservations_pointer < ranges_end):
         return False
+    for array in ((memory.ranges_pointer, ranges_end),
+                  (memory.reservations_pointer, reservations_end)):
+        for record in (mcfg_info, memory_info):
+            if array[0] < record[1] and record[0] < array[1]:
+                return False
 
     owners = 0
     for region in memory.ranges:
@@ -358,6 +373,25 @@ class EcamResourceOwnershipReferenceTests(unittest.TestCase):
             with self.subTest(mutation=mutation):
                 self.assertFalse(validate_resource_ownership(Mcfg(), replace(MemoryInventory(), **mutation), 0))
 
+    def test_inventory_arrays_must_not_alias_fixed_control_records(self) -> None:
+        default = MemoryInventory()
+        mcfg_end = Mcfg().pointer + 16 + 32 * 16
+        map_end = default.info_pointer + 104
+        cases = (
+            replace(default, ranges_pointer=Mcfg().pointer),
+            replace(default, ranges_pointer=mcfg_end - 8),
+            replace(default, reservations_pointer=default.info_pointer),
+            replace(default, reservations_pointer=map_end - 8),
+        )
+        for memory in cases:
+            with self.subTest(ranges=memory.ranges_pointer, reservations=memory.reservations_pointer):
+                self.assertFalse(validate_resource_ownership(Mcfg(), memory, 0))
+
+    def test_fixed_control_records_must_not_overlap(self) -> None:
+        mcfg = Mcfg(pointer=0x400000)
+        memory = MemoryInventory(info_pointer=0x400100)
+        self.assertFalse(validate_resource_ownership(mcfg, memory, 0))
+
     def test_range_and_reservation_storage_must_not_overlap(self) -> None:
         for ranges_pointer, reservations_pointer in (
             (0x200000, 0x200000),
@@ -492,6 +526,8 @@ class EcamResourceOwnershipAssemblyContractTests(unittest.TestCase):
             "MEMORY_MAP_INFO.stored_count", "MEMORY_MAP_INFO.rejected_count",
             "MEMORY_RANGE.type", "EFI_MEMORY_MAPPED_IO", "MEMORY_MAP_MAX_RESERVATIONS",
             "exclusive end of range-array storage", "inventory_storage_disjoint",
+            "fixed_records_disjoint", "ranges_mcfg_disjoint", "ranges_map_disjoint",
+            "reservations_mcfg_disjoint",
         ):
             self.assertIn(token, SOURCE)
 
