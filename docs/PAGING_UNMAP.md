@@ -59,7 +59,10 @@ CR0/CR3/CR4/EFER or page-table contents.
    write/user/NX policy, and reject the global bit.
 3. Resolve and owner-check every table page from root to PT. Capture each
    table's physical address, read alias, writable alias, link index, and exact
-   entry. Independently walk all writable aliases through the active root.
+   entry. Independently walk all writable aliases through the active root. The
+   writable alias may be covered by a 4-KiB, 2-MiB, or 1-GiB active-root leaf;
+   the walk must still resolve the exact requested table frame and prove
+   effective present, supervisor-RW permissions.
 4. Scan from the PT upward. A child table is reclaimable only when every entry
    except the one target leaf or child link is exactly zero. Stop at the first
    table that contains any other nonzero entry; never reclaim the root.
@@ -103,7 +106,17 @@ and permission checks, global/huge rejection, stale/active/sealed roots,
 lock/IF policy, alias failures, capacity/generation limits, release leaks, and
 retention of data-page ownership. It does not execute the NASM module.
 
-The module is linked into the kernel but is not called at startup. NASM is not
-installed in the current workspace, so native assembly and linking remain
-unverified. QEMU/OVMF and target-hardware testing remain mandatory before this
-operation can be used by a running OS.
+The module is linked into the kernel and is exercised by the M171
+startup smoke against two adjacent pages in an inactive root. The smoke checks
+that the first unmap preserves the second mapping and reclaims no shared table,
+then removes the second mapping and verifies that every now-empty child table
+is reclaimed, the ledger is empty, the root and data pages remain owned, and
+the page-access registry matches the final allocator generation.
+
+The reference model includes a two-page trim-then-prune sequence and a source
+contract for all supported active-root alias leaf sizes. The M171 OVMF/QEMU
+runtime path and exception-delivery gates passed in GitHub Actions run #719;
+final documentation-inclusive validation is being run against the cleaned
+milestone head. This startup smoke remains BSP-only and leaves the root
+inactive; physical hardware, SMP, activation, and TLB lifecycle validation are
+still required before production use.
