@@ -16,7 +16,8 @@ struc PCI_DEVICE_RECORD
     .device:                resb 1
     .function:              resb 1
     .header_type:           resb 1
-    .flags:                 resd 1
+    .segment:               resw 1
+    .flags:                 resw 1
 endstruc
 
 struc PCI_INFO
@@ -30,7 +31,10 @@ endstruc
 %if PCI_DEVICE_RECORD_size != PCI_DEVICE_RECORD_SIZE
     %error "PCI_DEVICE_RECORD layout changed; update the enumerator"
 %endif
-%if PCI_DEVICE_RECORD.flags != 12
+%if PCI_DEVICE_RECORD.segment != 12
+    %error "PCI_DEVICE_RECORD segment offset changed"
+%endif
+%if PCI_DEVICE_RECORD.flags != 14
     %error "PCI_DEVICE_RECORD flags offset changed"
 %endif
 %if PCI_INFO.records != PCI_INFO_RECORDS_OFFSET
