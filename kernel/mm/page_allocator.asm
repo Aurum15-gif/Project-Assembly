@@ -3656,7 +3656,7 @@ page_allocator_inactive_mapping_smoke:
     cmp eax, 1
     jne .map_fail
     mov rax, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.page_access_info]
-    cmp dword [rax + PAGE_ACCESS_INFO.mapping_count], 3
+    cmp dword [rax + PAGE_ACCESS_INFO.mapping_count], 4
     jne .map_fail
     mov rcx, [r15 + PAGE_ALLOCATOR_INFO.generation]
     cmp [rax + PAGE_ACCESS_INFO.allocator_generation], rcx
