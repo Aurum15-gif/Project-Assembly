@@ -36,6 +36,8 @@ GLOBAL page_access_zero_owned
 GLOBAL page_access_owner_contains
 GLOBAL page_access_owner_failure_stage
 GLOBAL page_access_owner_failure_index
+GLOBAL page_access_register_failure_stage
+GLOBAL page_access_register_failure_index
 
 SECTION .text
 
@@ -581,6 +583,8 @@ page_access_init:
 ; Register one already-verified linear physical-to-virtual mapping for a single
 ; allocator-owned extent. This is a trusted paging-backend entry point.
 page_access_register_verified:
+    mov dword [rel page_access_register_failure_stage], 1
+    mov dword [rel page_access_register_failure_index], 0
     push rbx
     push rbp
     push r12
@@ -674,6 +678,7 @@ page_access_register_verified:
     call page_access_owner_contains
     test eax, eax
     jnz .reg_fail_owner_result
+    mov dword [rel page_access_register_failure_stage], 10
 
     ; Validate the registry storage before invalidating stale-generation rows.
     mov eax, [rbx + PAGE_ACCESS_INFO.mapping_capacity]
@@ -708,10 +713,13 @@ page_access_register_verified:
     mov [rsp + 32], rax             ; insertion index defaults to count
     mov qword [rsp + 40], 0         ; previous virtual end
     mov qword [rsp + 48], 0         ; insertion index found flag
+    mov dword [rel page_access_register_failure_stage], 20
     mov dword [rsp + 68], 0         ; exact existing row found
     xor ecx, ecx                    ; mapping index
+    mov dword [rel page_access_register_failure_stage], 30
 .reg_validate_loop:
     mov [rsp + 56], ecx
+    mov [rel page_access_register_failure_index], ecx
     cmp ecx, [rsp + 16]
     jae .reg_insert
     mov eax, ecx
@@ -742,6 +750,7 @@ page_access_register_verified:
     mov [rsp + 64], rax             ; existing physical end
     cmp dword [rdi + PAGE_ACCESS_RANGE.owner_id], 0
     je .reg_fail_ledger
+    mov dword [rel page_access_register_failure_stage], 31
     cmp dword [rdi + PAGE_ACCESS_RANGE.flags], PAGE_ACCESS_RANGE_REQUIRED
     jne .reg_fail_ledger
     mov rdi, r8
@@ -781,6 +790,7 @@ page_access_register_verified:
     and edi, 1
     cmp eax, edi
     jne .reg_fail_ledger
+    mov dword [rel page_access_register_failure_stage], 35
     cmp r8, [rsp + 40]
     jb .reg_fail_ledger             ; sorted and disjoint virtual intervals
     mov [rsp + 40], rdx
@@ -808,6 +818,7 @@ page_access_register_verified:
     mov dword [rsp + 72], 1
     mov dword [rsp + 68], 1
 .reg_check_physical_overlap:
+    mov dword [rel page_access_register_failure_stage], 36
     mov rax, r9
     cmp rax, [rsp + 8]
     jae .reg_no_physical_overlap
@@ -817,6 +828,7 @@ page_access_register_verified:
     jne .reg_fail_input
 .reg_no_physical_overlap:
     ; Any virtual overlap is likewise ambiguous unless this exact row matches.
+    mov dword [rel page_access_register_failure_stage], 37
     cmp r12, rdx
     jae .reg_no_virtual_overlap
     cmp r8, [rsp]
@@ -837,6 +849,7 @@ page_access_register_verified:
     jmp .reg_validate_loop
 
 .reg_insert:
+    mov dword [rel page_access_register_failure_stage], 40
     cmp dword [rsp + 68], 1
     je .reg_existing_success
     mov eax, [rsp + 16]
@@ -877,6 +890,7 @@ page_access_register_verified:
     mov eax, 1
     jmp .reg_return
 .reg_existing_success:
+    mov dword [rel page_access_register_failure_stage], 0
     mov dword [rbx + PAGE_ACCESS_INFO.last_error], PAGE_ACCESS_ERROR_NONE
     mov eax, 1
     jmp .reg_return
@@ -1199,4 +1213,12 @@ alignb 4
 page_access_owner_failure_stage:
     resd 1
 page_access_owner_failure_index:
+    resd 1
+
+
+SECTION .bss nobits alloc noexec write align=16
+alignb 4
+page_access_register_failure_stage:
+    resd 1
+page_access_register_failure_index:
     resd 1
