@@ -20,8 +20,10 @@ from ovmf_firmware import are_distinct_files, resolve_ovmf_pair
 ROOT = Path(__file__).resolve().parents[1]
 READY_MARKER = "Project Assembly: kernel reached idle loop"
 # These ordered milestones define the startup work that must complete before
-# the kernel may claim READY. M176 also runs the metadata-only software
-# activation-readiness and kernel-root inventory handoff preflight; no CR3 transition is performed.
+# the kernel may claim READY. M176 runs the software activation-readiness
+# gate and M178 the kernel-root inventory handoff preflight. Immediately before
+# the idle loop, startup then performs the BSP CR3 handoff to the sealed kernel
+# root (PCID 0, full TLB flush) and must report it before READY.
 BOOT_PROGRESS_MARKERS = (
     "Project Assembly: CPU capability discovery complete",
     "Project Assembly: physical memory inventory complete",
@@ -46,6 +48,9 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: kernel-active root inventory handoff preflight passed; firmware root remains active",
     "Project Assembly: PCIe ECAM allocation inventory complete; windows not mapped",
     "Project Assembly: PCI configuration scan complete",
+    "Project Assembly: CR3 handed off to sealed kernel root (PCID 0, full TLB flush); firmware root inactive",
+    "Project Assembly: kernel root self-walk via high direct map verified code RX, stack RW+NX, and root-table alias",
+    "Project Assembly: firmware root page and null page are not present in the live kernel root",
 )
 FATAL_MARKERS = (
     "Project Assembly: fatal CPU exception; system halted",

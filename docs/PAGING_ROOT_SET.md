@@ -208,3 +208,25 @@ root remains active.
 M178 provides the inventory state needed by a later activation transaction; it
 does not perform that transaction. No CR3 load, PGE toggle, TLB invalidation,
 AP launch, or physical-hardware activation is claimed.
+
+
+## BSP kernel-root activation — Milestones 179–181
+
+M179 adds `paging_root_set_activate_kernel_root`, which reruns the M178
+preflight, revalidates the root set and sealed candidate under the shared lock
+with IF=0, loads the candidate CR3 with PCID 0/no-flush clear, and publishes
+the firmware root as inactive and the kernel root as active/kernel-covered.
+When PGE was initially enabled, the routine toggles it 1->0->1 to flush global
+translations; when PGE was clear, the CR3 reload is sufficient and PGE remains
+untouched. It validates the new active descriptor against live CR3 before
+releasing the lock.
+
+M180 adds a read-only direct-map table resolver and self-walks the kernel code,
+live stack, and root-table direct-map alias after activation. M181 verifies that
+the former firmware root page's identity address and VA 0 are not present.
+
+Post-handoff root mutation remains disabled. The root descriptors still need
+resolvers that can read every retained root's table pages from the kernel root
+before a later alias-guard scan or mapping transaction can be safely enabled.
+The generic lifecycle unmap path remains 4-KiB-only; AP/SMP and physical
+hardware validation remain outstanding.

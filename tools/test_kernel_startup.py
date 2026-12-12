@@ -377,10 +377,38 @@ class KernelStartupContractTests(unittest.TestCase):
         idle = SOURCE.split("kernel_idle:", 1)[1].split("kernel_halt:", 1)[0]
         halt = SOURCE.split("kernel_halt:", 1)[1].split("; draw_text input:", 1)[0]
         self.assertRegex(idle, r"(?m)^\s*hlt\s*$")
-        self.assertRegex(idle, r"(?m)^\s*jmp\s+kernel_idle\s*$")
+        self.assertRegex(idle, r"(?m)^\s*jmp\s+\.idle_loop\s*$")
+        # The one-shot kernel-root handoff precedes the idle marker, and its
+        # failure path halts instead of idling on an undefined root.
+        self.assertLess(idle.index("call paging_root_set_activate_kernel_root"), idle.index(".idle_loop:"))
+        self.assertLess(idle.index("kernel_root_activation_attempted], 1"), idle.index("call paging_root_set_activate_kernel_root"))
+        failed = idle.split(".kernel_root_activation_failed:", 1)[1]
+        self.assertIn("jmp kernel_halt", failed)
         self.assertRegex(halt, r"(?m)^\s*cli\s*$")
         self.assertRegex(halt, r"(?m)^\s*hlt\s*$")
         self.assertRegex(halt, r"(?m)^\s*jmp\s+\.halt\s*$")
+
+    def test_post_handoff_path_does_not_mutate_or_rescan_roots(self) -> None:
+        idle = SOURCE.split("kernel_idle:", 1)[1].split("kernel_halt:", 1)[0]
+        post_handoff = idle.split("call paging_root_set_activate_kernel_root", 1)[1].split(
+            ".idle_loop:", 1
+        )[0]
+        # Until retained root descriptors have post-handoff table resolvers,
+        # the live-root verification is read-only and no alias-guard scan or
+        # page-table/ledger mutation may run after the CR3 switch.
+        forbidden = (
+            "paging_alias_guard_callback",
+            "paging_commit_map",
+            "paging_commit_map_full",
+            "paging_space_register_verified",
+            "paging_space_unmap",
+            "paging_plan_map",
+            "page_allocator_allocate",
+        )
+        for symbol in forbidden:
+            self.assertNotIn(symbol, post_handoff)
+        self.assertGreaterEqual(post_handoff.count("call paging_walk_virtual"), 3)
+        self.assertIn("call direct_map_resolve_table", post_handoff)
 
     def test_kernel_idle_marker_is_emitted_from_idle_path(self) -> None:
         idle = SOURCE.split("kernel_idle:", 1)[1].split("kernel_halt:", 1)[0]

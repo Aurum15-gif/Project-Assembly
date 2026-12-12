@@ -410,3 +410,31 @@ load, TLB invalidation, PCID transition, AP startup, SMP transition, or
 physical-hardware activation is performed. PCID 0 and a flushing CR3 load are
 required for a future activation; the actual transition trampoline and
 post-switch recovery design remain separate work.
+
+
+## M179–M181 BSP root handoff and post-switch checks
+
+M179 adds a one-way BSP CR3 handoff at `kernel_idle`, after all firmware-backed
+discovery and framebuffer work. The handoff reruns the M178 preflight, then
+revalidates the root set, candidate lifecycle metadata, and BSP-only mutation
+policy under the shared lock with IF=0. It loads the candidate root with PCID 0
+and the no-flush bit clear. When PGE was initially enabled, a 1->0->1 toggle
+flushes global translations; when PGE was clear, the CR3 reload already flushes
+all entries and PGE is left untouched. Root descriptors and activation
+generations are published only after CR3 readback succeeds, and the complete
+root-set metadata is checked against live CR3 before unlocking.
+
+M180 then walks the live kernel root using a resolver that returns allocator
+table-page aliases through the verified high-half direct map. It checks code,
+stack, and root-table self-mapping. M181 checks that the former firmware root
+page's old identity address and VA 0 are absent. These are specific address
+checks, not a proof that every former firmware table page is inaccessible via
+all possible aliases.
+
+The transition is BSP-only and is validated in OVMF/QEMU, including NMI,
+machine-check, and double-fault delivery after handoff. AP startup, SMP TLB
+shootdown, PCID>0, and physical-hardware qualification remain outstanding.
+No alias-guard scan or page-table mutation is performed after handoff: the
+retained root descriptors still need resolvers that can read all their table
+pages through aliases available in the kernel root. Future root mutations must
+not be enabled until that resolver migration is implemented and validated.

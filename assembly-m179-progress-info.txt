@@ -1,0 +1,40 @@
+Milestone 179 — BSP kernel-root CR3 activation
+
+Branch: claude/m179-kernel-root-activation
+Scope: kernel/mm/paging_root_set.asm, kernel/entry.asm, root-set reference model
+and source contracts, QEMU boot ordering, README and activation documentation.
+
+Added paging_root_set_activate_kernel_root. It runs the M178 read-only handoff
+preflight, then with IF=0 and the shared mutation lock held revalidates the
+complete root set, SMP mutation policy, the expected root-set generation, and
+the candidate PAGING_SPACE_INFO (VALID|SEALED|TLB_FLUSH_REQUIRED, PCID 0, same
+root, activation generation not saturated). It locates slot zero (the active
+firmware root) and the unique inactive candidate descriptor.
+
+The switch loads CR3 with the bare root physical address (PCID 0, no-flush bit
+clear) and immediately toggles CR4.PGE twice, which invalidates every TLB entry
+including firmware global translations. CR3 is read back and must name the
+kernel root with PCID 0 and bit 63 clear. The handoff is then published under
+the same lock: slot zero becomes VALID|INACTIVE, the candidate becomes
+VALID|ACTIVE|KERNEL_COVERED, the root-set generation advances, and the space
+becomes VALID|SEALED|EVER_ACTIVATED with its activation generation incremented.
+paging_root_set_validate_locked, including its live-CR3 identity check, must
+pass before the lock is released.
+
+Startup performs the handoff exactly once at kernel_idle, after all
+firmware-backed work (ACPI/MCFG/FADT/AML parsing, PCI scan, framebuffer
+drawing) is complete. It prints the success marker and the live CR3, or the
+failure status and halts. The QEMU boot test now requires the handoff marker
+before READY.
+
+Validation in this session (QEMU/OVMF, TCG, -cpu max):
+- native NASM build and full `make check` passed;
+- normal boot reached the handoff marker and the idle loop;
+- an independent QEMU monitor `info registers` read CR3=0x1000, equal to the
+  kernel-printed live CR3, with CR4.PGE restored to its original (clear) value;
+- NMI/vector 2, machine-check/vector 18, and double-fault/vector 8 via IST1
+  were all injected after the handoff and delivered through the kernel root.
+
+Not covered: AP startup or SMP TLB shootdown, PCID>0, five-level paging on real
+hardware, runtime page-table walking through the high direct map after the
+switch, and physical-hardware qualification. Hosted CI validation pending.

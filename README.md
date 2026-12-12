@@ -2,7 +2,39 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — kernel-root inventory handoff preflight (Milestone 178)
+## Current milestone — firmware isolation after activation (Milestone 181)
+
+Running on its own root, the kernel verifies that the retired firmware root
+page's old identity address and the null page are not present in its address
+space. This checks those two aliases; it does not claim that every former
+firmware page-table page is inaccessible through all possible aliases.
+
+## Previous milestone — post-activation kernel-root self-walk (Milestone 180)
+
+After the M179 CR3 handoff, the kernel walks its own live page tables. The new
+`direct_map_resolve_table` resolver reaches table pages only through the
+high-half direct map, and only when the live CR3 is the root that map was
+installed into. The walk proves kernel code is identity-mapped read/execute,
+the live stack is read/write and NX, and the root table's direct-map alias
+translates back to the root page. A source check now rejects exported code
+placed outside `.text`, the mistake this milestone's first boot exposed.
+
+## Previous milestone — BSP kernel-root CR3 activation (Milestone 179)
+
+M179 performs the first real address-space switch. After all firmware-backed
+startup work is complete, `paging_root_set_activate_kernel_root` reruns the
+M178 handoff preflight, revalidates the root set, generation, and sealed
+candidate space under the shared lock with IF=0, then loads CR3 with the kernel
+root (PCID 0, no-flush bit clear). If PGE was enabled, it toggles CR4.PGE
+1->0->1 to flush firmware global entries; with PGE clear, the CR3 reload
+already flushes all entries and the PGE bit is left untouched. It verifies the CR3 readback, publishes the
+handoff (firmware root inactive, kernel root ACTIVE|KERNEL_COVERED, generations
+advanced, space EVER_ACTIVATED), and requires full root-set validation against
+the live CR3 before releasing the lock. In QEMU/OVMF the kernel idles on its own
+root, and NMI, machine-check, and double-fault delivery all work after the
+switch. AP startup, SMP TLB shootdown, and hardware qualification remain open.
+
+## Previous milestone — kernel-root inventory handoff preflight (Milestone 178)
 
 M178 extends the sealed root inventory to represent a future kernel-owned
 active root without weakening the initial firmware-root contract. Exactly one
@@ -647,7 +679,7 @@ boot.
 
 Physical-memory classification and explicit reservation overlays are documented in `docs/PHYSICAL_MEMORY_INVENTORY.md`; the fail-closed, page-aligned candidate plan is documented in `docs/USABLE_MEMORY_PLAN.md`; bounded allocator metadata, ownership claims, owner-checked release, free-range coalescing, and allocator generations are documented in `docs/PAGE_ALLOCATOR.md`; the verified physical-to-virtual access registry and guarded zeroing contract are documented in `docs/PAGE_ACCESS.md`. UEFI ACPI range validation is documented in `docs/UEFI_MEMORY_MAP_VALIDATION.md`.
 The ACPI summary ABI is documented in `docs/ACPI_DISCOVERY.md`; FADT metadata extraction is documented in `docs/FADT_METADATA.md`; SSDT inventory and AML-range limitations are covered in `docs/ACPI_DISCOVERY.md`; the bounded AML package parser and namespace inventory are documented in `docs/AML_FOUNDATION.md`; MADT CPU and interrupt-controller topology is documented in `docs/MADT_TOPOLOGY.md`, with read-only BSP APIC validation and INIT/SIPI planning in `docs/APIC_DISCOVERY.md`; the PCI inventory ABI and its safety limits are documented in `docs/PCI_ENUMERATION.md`; mapping preflight and address-space lifecycle contracts are documented in `docs/PAGING_MAP_PREFLIGHT.md` and `docs/PAGING_SPACE.md`.
-These facilities depend on the bootstrap firmware mapping, but M175 now assembles, installs, and build-seals a complete candidate kernel address space in a private inactive root. Startup runs the M174 allocator-RAM direct-map installer, then the boot-continuity identity-map installer for kernel sections, boot information, the UEFI memory map, ACPI Reclaim/NVS, and the framebuffer. Every direct-map and boot-map leaf is independently walked; boot-continuity ranges are also registered in the verified per-root lifecycle ledger. The active-root page-access registry is refreshed to the current allocator generation after every build attempt. `address_space_build_seal` records the build seal after installer accounting and boot-map re-verification. The direct-map leaf extents are not yet represented in the lifecycle ledger, and `address_space_build_prepare_activation` is not called. Therefore the candidate root remains inactive and is not activation-ready. No CR3 switch, TLB invalidation, AP startup, or physical-hardware activation is performed. The lifecycle unmap backend remains 4-KiB-only.
+These facilities initially depend on the bootstrap firmware mapping, but startup now builds and seals a complete candidate kernel address space, including the allocator-RAM direct map and boot-continuity identity mappings for kernel sections, boot information, the UEFI memory map, ACPI Reclaim/NVS, and the framebuffer. Every direct-map and boot-map leaf is independently walked; boot-continuity ranges are registered in the verified per-root lifecycle ledger. The page-access registry is refreshed to the final allocator generation before handoff. M179 then switches the BSP to the sealed kernel root after firmware-backed discovery and framebuffer work complete; M180 self-walks the active root through its high-half direct map, and M181 verifies that the former firmware-root identity page and null page are absent. The firmware root remains registered as inactive. Allocator-RAM direct-map leaves are not represented in the generic lifecycle ledger, whose unmap backend remains 4-KiB-only. AP startup, SMP TLB shootdown, general device MMIO, and physical-hardware qualification remain disabled.
 Neither firmware module is a replacement for complete ACPI or PCI subsystem
 support.
 
@@ -664,7 +696,7 @@ A hosted GitHub Actions workflow at `.github/workflows/native-validation.yml` us
 
 Do not use this build on a computer containing important data without first testing it in a virtual machine and using a separate, disposable USB device. The current code has not been validated on physical hardware. Secure Boot must be disabled for this unsigned custom EFI application.
 
-Kernel entry invariants are documented in `docs/KERNEL_STARTUP_CONTRACT.md`. Boot-continuity mapping policy and activation limitations are documented in `docs/BOOT_CONTINUITY_MAP.md`. Startup generates a read-only plan; it does not install it or switch CR3.
+Kernel entry invariants are documented in `docs/KERNEL_STARTUP_CONTRACT.md`. Boot-continuity mapping policy and activation limitations are documented in `docs/BOOT_CONTINUITY_MAP.md`. Startup installs and verifies the candidate kernel address space, then performs the BSP CR3 handoff at `kernel_idle`; the post-switch self-walk and firmware/null-page absence checks are part of the QEMU boot gate. This remains virtual-machine validation, not physical-hardware qualification.
 
 ### Kernel ELF relocation evidence
 

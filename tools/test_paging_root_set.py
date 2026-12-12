@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 from pathlib import Path
+import re
 import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -177,6 +178,24 @@ class RootSet:
         self.generation += 1
         return True
 
+    def activate_kernel_root(self, pa: int, expected_generation: int, current_cr3: int,
+                             space: dict) -> tuple[bool, int]:
+        """Model of paging_root_set_activate_kernel_root -> (ok, live CR3)."""
+        if not self.prepare_kernel_activation(pa, expected_generation, current_cr3):
+            return False, current_cr3
+        if space.get("flags") != {"valid", "sealed", "flush"} or space.get("pcid") != 0:
+            return False, current_cr3
+        if space.get("root") != pa or space.get("activation_generation", 0) == (1 << 64) - 1:
+            return False, current_cr3
+        before = self.generation
+        assert self.simulate_kernel_activation(pa)
+        assert self.generation == before + 1
+        space["flags"] = {"valid", "sealed", "ever_activated"}
+        space["activation_generation"] = space.get("activation_generation", 0) + 1
+        new_cr3 = pa  # PCID 0, no-flush bit clear
+        assert self.validate(new_cr3)
+        return True, new_cr3
+
     def unregister(self, pa: int, current_cr3: int) -> bool:
         if self.flags != COMPLETE_SEALED or pa == self.active_pa:
             return False
@@ -316,6 +335,87 @@ class RootSetLifecycleTests(unittest.TestCase):
         self.assertTrue(self.roots.simulate_kernel_activation(0x5000))
         self.roots.roots[1].firmware_identity_validated = True
         self.assertFalse(self.roots.validate(0x5000))
+
+    def _sealed_space(self, pa=0x5000):
+        return {"flags": {"valid", "sealed", "flush"}, "pcid": 0, "root": pa, "activation_generation": 0}
+
+    def test_kernel_root_activation_switches_cr3_and_publishes_handoff(self):
+        self.assertTrue(self.roots.register(Root(pa=0x5000, info_identity=2, cr3=0x5000)))
+        space = self._sealed_space()
+        generation = self.roots.generation
+        ok, cr3 = self.roots.activate_kernel_root(0x5000, generation, 0x1000, space)
+        self.assertTrue(ok)
+        self.assertEqual(cr3, 0x5000)
+        self.assertEqual(self.roots.generation, generation + 1)
+        self.assertEqual([r.flags for r in self.roots.roots], [VALID_INACTIVE, VALID_ACTIVE_KERNEL])
+        self.assertEqual(space["flags"], {"valid", "sealed", "ever_activated"})
+        self.assertEqual(space["activation_generation"], 1)
+        # A second handoff is refused: the firmware root is no longer active.
+        ok, cr3 = self.roots.activate_kernel_root(0x5000, self.roots.generation, cr3, self._sealed_space())
+        self.assertFalse(ok)
+        self.assertEqual(cr3, 0x5000)
+
+    def test_kernel_root_activation_refuses_without_mutation(self):
+        self.assertTrue(self.roots.register(Root(pa=0x5000, info_identity=2, cr3=0x5000)))
+        cases = (
+            (0x5000, self.roots.generation - 1, self._sealed_space()),           # stale generation
+            (0x9000, self.roots.generation, self._sealed_space(0x9000)),        # unknown root
+            (0x5000, self.roots.generation, {**self._sealed_space(), "flags": {"valid", "flush"}}),  # not sealed
+            (0x5000, self.roots.generation, {**self._sealed_space(), "pcid": 1}),
+            (0x5000, self.roots.generation, {**self._sealed_space(), "root": 0x6000}),
+            (0x5000, self.roots.generation, {**self._sealed_space(), "activation_generation": (1 << 64) - 1}),
+        )
+        for pa, generation, space in cases:
+            before = (self.roots.generation, [r.flags for r in self.roots.roots], self.roots.active_pa, dict(space))
+            ok, cr3 = self.roots.activate_kernel_root(pa, generation, 0x1000, space)
+            self.assertFalse(ok)
+            self.assertEqual(cr3, 0x1000)
+            self.assertEqual((self.roots.generation, [r.flags for r in self.roots.roots], self.roots.active_pa, space), before)
+
+    def test_activation_backend_ordering_contract(self):
+        body = ASM.split("paging_root_set_activate_kernel_root:", 1)[1].split("paging_root_set_register_inactive:", 1)[0]
+        code = "\n".join(line.split(";", 1)[0] for line in body.splitlines())
+        order = [
+            "call paging_root_set_prepare_kernel_activation",
+            "test rax, 0x200",
+            "call paging_global_lock_try_acquire",
+            "call paging_root_set_validate_locked",
+            "call paging_smp_mutations_allowed",
+            "cmp rax, r13",
+            "(PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)",
+            "mfence",
+            "mov cr3, rax",
+            "mov rax, cr4",
+            "test rax, (1 << 7)",
+            "jz .act_pge_flush_done",
+            "xor rcx, (1 << 7)",
+            "mov cr4, rcx",
+            "mov cr4, rax",
+            ".act_pge_flush_done:",
+            "mov rax, cr3",
+            "bt rax, 63",
+            "(PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)\n",
+            "(PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_KERNEL_COVERED)",
+            "inc qword [rbx + PAGING_ROOT_SET_INFO.generation]",
+            "PAGING_SPACE_FLAG_EVER_ACTIVATED",
+            "inc qword [r14 + PAGING_SPACE_INFO.activation_generation]",
+        ]
+        position = 0
+        for token in order:
+            index = code.find(token, position)
+            self.assertGreaterEqual(index, 0, token)
+            position = index + len(token)
+        # Post-switch validation precedes the lock release on the success path.
+        tail = code[code.index("inc qword [r14 + PAGING_SPACE_INFO.activation_generation]"):]
+        self.assertLess(tail.index("call paging_root_set_validate_locked"), tail.index("call paging_global_lock_release"))
+        self.assertLess(code.index("jz .act_pge_flush_done"), code.index("mov cr4, rcx"))
+        self.assertLess(code.index("mov cr3, rax"), code.index("test rax, (1 << 7)"))
+        # Exactly one CR3 write; CR3 is loaded with the bare root PA (PCID 0).
+        self.assertEqual(len(re.findall(r"\bmov\s+cr3\s*,", code)), 1)
+        self.assertIn("mov rax, r12", code.split("mov cr3, rax")[0].rsplit("mfence", 1)[1])
+        self.assertNotIn("invlpg", code.lower())
+        self.assertNotIn("invpcid", code.lower())
+        self.assertNotIn("sti", re.findall(r"\b\w+\b", code))
 
     def test_inventory_accepts_kernel_active_root_after_handoff(self):
         self.assertTrue(self.roots.register(Root(pa=0x5000, info_identity=2, cr3=0x5000)))
@@ -607,7 +707,7 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn(".validate_active_kernel:", ASM)
         self.assertIn("PAGING_ROOT_FLAG_KERNEL_COVERED", ASM)
         self.assertIn("PAGING_ROOT_FLAG_KERNEL_COVERED", ALIAS)
-        body = ASM.split("paging_root_set_prepare_kernel_activation:", 1)[1].split("paging_root_set_register_inactive:", 1)[0]
+        body = ASM.split("paging_root_set_prepare_kernel_activation:", 1)[1].split("paging_root_set_activate_kernel_root:", 1)[0]
         self.assertIn("call paging_root_set_validate_locked", body)
         self.assertIn("call paging_smp_mutations_allowed", body)
         self.assertIn("call paging_global_lock_try_acquire", body)
