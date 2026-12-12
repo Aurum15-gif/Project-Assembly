@@ -39,6 +39,12 @@ EXTERN paging_global_mutation_lock
 EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_release
 EXTERN paging_global_lock_is_owned
+EXTERN address_space_ledger_validator_seen
+EXTERN address_space_ledger_cookie_seen
+EXTERN address_space_ledger_pa_seen
+EXTERN address_space_ledger_owner_seen
+EXTERN address_space_ledger_flags_seen
+EXTERN address_space_ledger_return_seen
 
 SECTION .text
 GLOBAL paging_space_init
@@ -1066,11 +1072,17 @@ paging_space_register_verified:
     cmp rax, [rsp + SPACE_LOCAL_PAGE_COUNT]
     jae .verified_all
     mov rax, [r13 + PAGING_SPACE_CONTEXT.target_validator]
+    mov [rel address_space_ledger_validator_seen], rax
     mov rdi, [rsp + SPACE_LOCAL_PA]
+    mov [rel address_space_ledger_pa_seen], rdi
     mov esi, [rsp + SPACE_LOCAL_OWNER]
+    mov [rel address_space_ledger_owner_seen], esi
     mov edx, [rsp + SPACE_LOCAL_MAP_FLAGS]
+    mov [rel address_space_ledger_flags_seen], edx
     mov rcx, [r13 + PAGING_SPACE_CONTEXT.target_cookie]
+    mov [rel address_space_ledger_cookie_seen], rcx
     call rax
+    mov [rel address_space_ledger_return_seen], eax
     cmp eax, 1
     jne .owner_error
     mov rdi, [r13 + PAGING_SPACE_CONTEXT.target_paging_info]
