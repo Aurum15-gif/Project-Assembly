@@ -70,6 +70,8 @@ class McfgAllocation:
 class McfgInventory:
     flags: int = MCFG_VALID | MCFG_HAS_ALLOCATIONS
     allocations: tuple[McfgAllocation, ...] = (McfgAllocation(0xE0000000, 0, 255),)
+    source_count: int = 1
+    rejected_count: int = 0
 
 
 def address_fits(cpu: CpuInfo, address: int) -> bool:
@@ -116,13 +118,13 @@ def validate_uc_aperture(
 ) -> bool:
     if inventory is None or cpu is None or policy is None:
         return False
-    if inventory.flags & ~MCFG_ALLOWED_FLAGS:
+    if inventory.flags != (MCFG_VALID | MCFG_HAS_ALLOCATIONS):
         return False
-    if (inventory.flags & (MCFG_VALID | MCFG_HAS_ALLOCATIONS)) != (MCFG_VALID | MCFG_HAS_ALLOCATIONS):
+    if not 1 <= len(inventory.allocations) <= 32:
         return False
-    if inventory.flags & MCFG_MALFORMED:
+    if inventory.source_count != len(inventory.allocations) or inventory.rejected_count != 0:
         return False
-    if not 0 <= allocation_index < min(len(inventory.allocations), 32):
+    if not 0 <= allocation_index < len(inventory.allocations):
         return False
     record = inventory.allocations[allocation_index]
     if record.base <= 0 or record.base & 0xFFFFF:
@@ -165,10 +167,25 @@ class EcamUcApertureReferenceTests(unittest.TestCase):
             with self.subTest(flags=flags):
                 self.assertFalse(validate_uc_aperture(McfgInventory(flags=flags), CpuInfo(), CachePolicy(pat_msr=0x0006060600060606), 0))
 
-    def test_partial_inventory_does_not_invalidate_a_retained_record(self) -> None:
-        inventory = McfgInventory(flags=MCFG_VALID | MCFG_PARTIAL | MCFG_HAS_ALLOCATIONS)
+    def test_partial_truncated_and_malformed_inventories_are_rejected(self) -> None:
         policy = CachePolicy(pat_msr=0x0006060600060606)
-        self.assertTrue(validate_uc_aperture(inventory, CpuInfo(), policy, 0))
+        invalid_flags = (
+            MCFG_VALID | MCFG_PARTIAL | MCFG_HAS_ALLOCATIONS,
+            MCFG_VALID | MCFG_TRUNCATED | MCFG_HAS_ALLOCATIONS,
+            MCFG_VALID | MCFG_MALFORMED | MCFG_HAS_ALLOCATIONS,
+        )
+        for flags in invalid_flags:
+            with self.subTest(flags=flags):
+                self.assertFalse(validate_uc_aperture(McfgInventory(flags=flags), CpuInfo(), policy, 0))
+
+    def test_inconsistent_mcfg_counters_are_rejected(self) -> None:
+        policy = CachePolicy(pat_msr=0x0006060600060606)
+        for inventory in (
+            McfgInventory(source_count=2),
+            McfgInventory(rejected_count=1),
+        ):
+            with self.subTest(inventory=inventory):
+                self.assertFalse(validate_uc_aperture(inventory, CpuInfo(), policy, 0))
 
     def test_out_of_range_record_index_is_rejected(self) -> None:
         self.assertFalse(validate_uc_aperture(McfgInventory(), CpuInfo(), CachePolicy(pat_msr=0x0006060600060606), 1))
@@ -239,6 +256,10 @@ class EcamUcApertureAssemblyContractTests(unittest.TestCase):
         for token in (
             'GLOBAL pcie_ecam_validate_uc_aperture',
             'MCFG_INFO.entry_count',
+            'MCFG_INFO.source_count',
+            'MCFG_INFO.rejected_count',
+            'MCFG_FLAG_PARTIAL',
+            'MCFG_FLAG_TRUNCATED',
             'MCFG_ALLOCATION.base_address',
             'CPU_INFO.physical_address_bits',
             'pcie_ecam_validate_physical_address',
