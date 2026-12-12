@@ -2756,6 +2756,8 @@ address_space_build_seal:
     mov ecx, [r10 + PAGING_ROOT_SET_INFO.count]
     cmp ecx, [r10 + PAGING_ROOT_SET_INFO.capacity]
     ja .seal_root_registry_error
+    cmp dword [r10 + PAGING_ROOT_SET_INFO.capacity], PAGING_ROOT_SET_MAX_ROOTS
+    ja .seal_root_registry_error
     cmp ecx, PAGING_ROOT_SET_MAX_ROOTS
     ja .seal_root_registry_error
     mov rax, [r11 + PAGING_ROOT_DESCRIPTOR.paging_info]
@@ -2770,6 +2772,10 @@ address_space_build_seal:
     mov rcx, [rax + PAGING_ROOT_DESCRIPTOR.paging_info]
     cmp rcx, [r11 + PAGING_ROOT_DESCRIPTOR.paging_info]
     je .seal_root_existing_match
+    test rcx, rcx
+    jz .seal_root_registry_error
+    test rcx, 7
+    jnz .seal_root_registry_error
     cmp [rcx + PAGING_INFO.root_physical], r9
     je .seal_root_registry_error
     inc edx
