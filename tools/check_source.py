@@ -1544,6 +1544,8 @@ for token in (
     "PAGE_ACCESS_MAX_MAPPINGS - (1 + PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES)",
     "address_space_build_validate_mapping_owner",
     "lea rdx, [rel address_space_build_validate_mapping_owner]",
+    "lea rdx, [rel page_allocator_validate_table_owner_claim]",
+    "PAGING_SPACE_CONTEXT.table_owner_cookie",
     "call paging_space_register_verified",
 ):
     if token not in ADDRESS_SPACE_BUILD:
