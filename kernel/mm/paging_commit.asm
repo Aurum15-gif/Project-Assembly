@@ -38,7 +38,6 @@ BITS 64
 DEFAULT REL
 
 %include "include/paging.inc"
-%include "include/paging_space.inc"
 %include "include/page_allocator.inc"
 
 EXTERN paging_plan_map_4k
@@ -325,13 +324,6 @@ paging_commit_map_4k:
     test eax, eax
     jnz .commit_fail
 
-    ; Revalidate the live root/manifest/token binding under the shared lock.
-    mov rdi, rbx
-    mov rsi, rbp
-    call paging_aperture_authorize_commit
-    test eax, eax
-    jnz .commit_fail
-
     mov ecx, [rbp + PAGING_EDIT_PLAN.level_count]
     dec ecx
     mov rdx, [rbp + PAGING_EDIT_PLAN.indices + rcx * 8]
@@ -340,6 +332,13 @@ paging_commit_map_4k:
     lea rdx, [r15 + rdx * 8]
     cmp qword [rdx], 0
     jne .commit_stale
+
+    ; Last live authority check after all callbacks and immediately before store.
+    mov rdi, rbx
+    mov rsi, rbp
+    call paging_aperture_authorize_commit
+    test eax, eax
+    jnz .commit_fail
 
     ; Commit point: one aligned 64-bit store into a private, inactive PT page.
     ; No callback or failure-capable operation follows this instruction.
