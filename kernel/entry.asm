@@ -69,6 +69,7 @@ extern boot_map_descriptor_diag_length
 extern boot_map_descriptor_diag_flags
 extern page_allocator_init
 extern page_allocator_runtime_smoke
+extern page_allocator_inactive_root_smoke
 extern ap_trampoline_resources_runtime_smoke
 extern page_access_init
 extern paging_space_init
@@ -802,6 +803,50 @@ kernel_entry:
     mov edi, [rel paging_space_active_root_smoke_status]
     call arch_serial_write_hex64
 .paging_space_active_root_smoke_done:
+    ; Construct one empty, allocator-owned inactive root. The smoke verifies
+    ; the live identity alias and WB policy, zeroes only through the verified
+    ; page-access registry, registers the root in the sealed inventory, and
+    ; initializes an empty mapping ledger. It installs no mappings and cannot
+    ; make this root activation-ready.
+    lea rax, [rel page_allocator_info_record]
+    mov [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.allocator_info], rax
+    lea rax, [rel page_access_info_record]
+    mov [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.page_access_info], rax
+    lea rax, [rel paging_info_record]
+    mov [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.active_paging_info], rax
+    lea rax, [rel paging_uefi_resolver_context]
+    mov [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.resolver_cookie], rax
+    lea rax, [rel cache_policy_info_record]
+    mov [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.cache_policy_info], rax
+    lea rax, [rel paging_root_set_info_record]
+    mov [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.root_set], rax
+    lea rax, [rel inactive_root_smoke_target_info]
+    mov [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.target_paging_info], rax
+    lea rax, [rel inactive_root_smoke_descriptor]
+    mov [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.root_descriptor], rax
+    lea rax, [rel inactive_root_smoke_space_info]
+    mov [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info], rax
+    lea rax, [rel inactive_root_smoke_space_context]
+    mov [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_context], rax
+    lea rax, [rel inactive_root_smoke_mappings]
+    mov [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.mapping_storage], rax
+    mov dword [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.mapping_capacity], 8
+    mov dword [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.flags], PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT_VALID
+    mov qword [rel page_allocator_root_smoke_context + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.reserved], 0
+    lea rdi, [rel page_allocator_root_smoke_context]
+    call page_allocator_inactive_root_smoke
+    mov [rel page_allocator_root_smoke_status], eax
+    test eax, eax
+    jnz .allocator_inactive_root_failed
+    lea rdi, [rel serial_allocator_inactive_root_ready]
+    call arch_serial_write
+    jmp .allocator_inactive_root_done
+.allocator_inactive_root_failed:
+    lea rdi, [rel serial_allocator_inactive_root_failed]
+    call arch_serial_write
+    mov edi, [rel page_allocator_root_smoke_status]
+    call arch_serial_write_hex64
+.allocator_inactive_root_done:
     jmp .memory_map_done
 .page_access_unavailable:
     lea rdi, [rel serial_page_access_unavailable]
@@ -1356,6 +1401,10 @@ serial_paging_space_active_root_rejected:
     db 'Project Assembly: inactive address-space initialization rejected the active CR3 root without touching mapping storage', 13, 10, 0
 serial_paging_space_active_root_failed:
     db 'Project Assembly: active-root rejection smoke failed; stage (hex): ', 0
+serial_allocator_inactive_root_ready:
+    db 'Project Assembly: allocator-owned empty inactive root registered with an empty mapping ledger; not activation-ready', 13, 10, 0
+serial_allocator_inactive_root_failed:
+    db 'Project Assembly: allocator-owned inactive-root bootstrap failed; stage (hex): ', 0
 serial_paging_context_ready:
     db 'Project Assembly: active x86-64 paging context captured; walking is resolver-gated', 13, 10, 0
 serial_paging_context_unavailable:
@@ -1575,6 +1624,27 @@ paging_space_active_root_smoke_context:
 alignb 16
 paging_space_active_root_smoke_status:
     resd 1
+alignb 16
+page_allocator_root_smoke_context:
+    resb PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT_size
+alignb 16
+page_allocator_root_smoke_status:
+    resd 1
+alignb 16
+inactive_root_smoke_target_info:
+    resb PAGING_INFO_size
+alignb 16
+inactive_root_smoke_descriptor:
+    resb PAGING_ROOT_DESCRIPTOR_size
+alignb 16
+inactive_root_smoke_space_info:
+    resb PAGING_SPACE_INFO_size
+alignb 16
+inactive_root_smoke_space_context:
+    resb PAGING_SPACE_CONTEXT_size
+alignb 16
+inactive_root_smoke_mappings:
+    resb (8 * PAGING_SPACE_MAPPING_size)
 alignb 16
 boot_map_plan_info_record:
     resb BOOT_MAP_PLAN_INFO_size
