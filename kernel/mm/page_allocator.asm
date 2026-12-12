@@ -56,7 +56,6 @@ EXTERN paging_space_checked_table_resolver
 EXTERN paging_space_register_verified
 EXTERN paging_commit_map_full
 EXTERN paging_plan_map_4k
-EXTERN page_allocator_mapping_smoke_status
 EXTERN paging_space_unmap_page
 
 GLOBAL page_allocator_init
@@ -3004,7 +3003,6 @@ page_allocator_mapping_refresh_access:
 
 GLOBAL page_allocator_inactive_mapping_smoke
 page_allocator_inactive_mapping_smoke:
-    mov dword [rel page_allocator_mapping_smoke_status], 0x7000
     test rdi, rdi
     jz .map_input_nostack
     test rdi, 7
@@ -3415,7 +3413,6 @@ page_allocator_inactive_mapping_smoke:
     ; First remove the lower virtual page. Its adjacent sibling still uses the
     ; same PT and upper tables, so this must trim one mapping row without
     ; detaching or releasing any intermediate table.
-    mov dword [rel page_allocator_mapping_smoke_status], 0x7001
     mov dword [rsp + MAP_SMOKE_STAGE], 8
     mov rdi, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
     lea rsi, [rsp + MAP_SMOKE_UNMAP]
@@ -3424,11 +3421,9 @@ page_allocator_inactive_mapping_smoke:
     call paging_space_unmap_page
     test eax, eax
     jz .map_first_unmap_ok
-    mov eax, [rel page_allocator_mapping_smoke_status]
-    mov [rsp + MAP_SMOKE_STAGE], eax ; preserve unmap alias diagnostic
+    mov [rsp + MAP_SMOKE_STAGE], eax ; preserve the exact unmap API error
     jmp .map_fail
 .map_first_unmap_ok:
-    mov dword [rel page_allocator_mapping_smoke_status], 0x7002
 
     mov rax, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
     cmp dword [rax + PAGING_SPACE_INFO.mapping_count], 1
@@ -3496,7 +3491,6 @@ page_allocator_inactive_mapping_smoke:
     ; Then remove the remaining page. The whole child-table chain is now empty
     ; and is detached PT-first; the callback must reclaim every table while
     ; preserving the root and both caller-owned data pages.
-    mov dword [rel page_allocator_mapping_smoke_status], 0x7003
     mov dword [rsp + MAP_SMOKE_STAGE], 10
     mov rdi, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
     lea rsi, [rsp + MAP_SMOKE_UNMAP]
@@ -3507,11 +3501,9 @@ page_allocator_inactive_mapping_smoke:
     call paging_space_unmap_page
     test eax, eax
     jz .map_second_unmap_ok
-    mov eax, [rel page_allocator_mapping_smoke_status]
-    mov [rsp + MAP_SMOKE_STAGE], eax ; preserve unmap alias diagnostic
+    mov [rsp + MAP_SMOKE_STAGE], eax ; preserve the exact unmap API error
     jmp .map_fail
 .map_second_unmap_ok:
-    mov dword [rel page_allocator_mapping_smoke_status], 0x7004
 
     mov rax, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
     cmp dword [rax + PAGING_SPACE_INFO.mapping_count], 0
@@ -3570,7 +3562,6 @@ page_allocator_inactive_mapping_smoke:
     cmp eax, 1
     jne .map_fail
 
-    mov dword [rel page_allocator_mapping_smoke_status], 0x7005
     mov dword [rsp + MAP_SMOKE_STAGE], 12
     mov rdi, r13
     lea rsi, [rsp + MAP_SMOKE_ALIAS]
