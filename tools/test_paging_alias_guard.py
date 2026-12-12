@@ -505,6 +505,18 @@ class AliasGuardSourceContractTests(unittest.TestCase):
         self.assertIn(obj, BUILD)
         self.assertEqual(BUILD.count(obj), 3)  # assemble once, link into both kernels
 
+    def test_initial_inventory_scan_publishes_bounded_deduplicated_manifest(self) -> None:
+        self.assertIn("PAGING_ALIAS_MANIFEST_MAX_TABLES", ABI)
+        self.assertIn("PAGING_ALIAS_MANIFEST_HASH_SLOTS", ABI)
+        self.assertIn("PAGING_ALIAS_MANIFEST_MAX_TABLES    32768", ABI)
+        self.assertNotIn("paging_alias_manifest_pages", SOURCE)
+        self.assertIn("GLOBAL paging_alias_manifest_hash", SOURCE)
+        self.assertIn("paging_alias_manifest_add", SOURCE)
+        self.assertIn("AG_STATE_MANIFEST", SOURCE)
+        self.assertIn("rep stosq", SOURCE)
+        self.assertIn(".begin_manifest_invalidate_done:", SOURCE)
+        self.assertIn("mov dword [rel paging_alias_manifest_ready], 1", SOURCE)
+        self.assertIn("PAGING_ALIAS_ERROR_MANIFEST", SOURCE)
     def test_firmware_group_runs_reference_and_source_contract_suite(self) -> None:
         self.assertIn("python3 tools/test_paging_alias_guard.py", MAKEFILE)
         self.assertIn("tools/test_paging_alias_guard.py", MAKEFILE)
