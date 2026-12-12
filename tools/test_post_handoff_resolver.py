@@ -166,6 +166,33 @@ def resolve_manifest_alias(
     return matches[0].virtual_page if len(matches) == 1 else None
 
 
+def build_aperture_alias_plan(
+    manifest: tuple[int, ...],
+    aperture_base: int,
+    virtual_bits: int = 48,
+    max_pages: int = 32768,
+) -> tuple[Alias, ...] | None:
+    """Assign each manifest page one consecutive 4-KiB VA in a canonical high range."""
+    if not manifest or len(manifest) > max_pages:
+        return None
+    if len(set(manifest)) != len(manifest):
+        return None
+    if aperture_base & (PAGE - 1) or not is_canonical_high(aperture_base, virtual_bits):
+        return None
+    length = len(manifest) * PAGE
+    end = aperture_base + length
+    if end > U64_LIMIT or end <= aperture_base:
+        return None
+    if not is_canonical_high(end - 1, virtual_bits):
+        return None
+    aliases: list[Alias] = []
+    for index, pa in enumerate(manifest):
+        if pa < 0 or pa & (PAGE - 1) or pa + PAGE > U64_LIMIT:
+            return None
+        aliases.append(Alias(pa, aperture_base + index * PAGE))
+    return tuple(aliases)
+
+
 class FirmwareTableManifestTests(unittest.TestCase):
     def test_manifest_includes_every_level_and_root(self) -> None:
         root = minimal_root()
@@ -302,6 +329,49 @@ class FirmwareTableManifestTests(unittest.TestCase):
         self.assertIsNone(resolve_manifest_alias(manifest, aliases, 0x3000, 0xFFFF900000000000, 0x3000))
         self.assertIsNone(resolve_manifest_alias(manifest, aliases, 0x1001, 0xFFFF900000000000, 0x3000))
         self.assertIsNone(resolve_manifest_alias(manifest, aliases[:1], 0x1000, 0xFFFF900000000000, 0x3000))
+
+
+    def test_aperture_plan_is_contiguous_and_covers_full_manifest_capacity(self) -> None:
+        manifest = tuple(0x100000 + i * PAGE for i in range(32768))
+        base = 0xFFFF900000000000
+        aliases = build_aperture_alias_plan(manifest, base)
+        self.assertIsNotNone(aliases)
+        assert aliases is not None
+        self.assertEqual(len(aliases), 32768)
+        self.assertEqual(aliases[0], Alias(manifest[0], base))
+        self.assertEqual(aliases[-1], Alias(manifest[-1], base + 32767 * PAGE))
+        self.assertTrue(validate_alias_aperture(
+            manifest, aliases, base, 32768 * PAGE
+        ))
+
+    def test_aperture_plan_rejects_duplicate_unaligned_and_oversized_manifests(self) -> None:
+        base = 0xFFFF900000000000
+        self.assertIsNone(build_aperture_alias_plan((0x1000, 0x1000), base))
+        self.assertIsNone(build_aperture_alias_plan((0x1000, 0x2001), base))
+        self.assertIsNone(build_aperture_alias_plan(tuple(i * PAGE for i in range(32769)), base))
+        self.assertIsNone(build_aperture_alias_plan((0x1000,), 0x0000900000000000))
+        self.assertIsNone(build_aperture_alias_plan((0x1000,), 0xFFFFFFFFFFFFF000))
+
+    def test_five_level_aperture_plan_checks_entire_range_canonicality(self) -> None:
+        base = 0xFF10000000000000
+        aliases = build_aperture_alias_plan((0x1000, 0x2000), base, 57)
+        self.assertEqual(aliases, (Alias(0x1000, base), Alias(0x2000, base + PAGE)))
+        self.assertIsNone(build_aperture_alias_plan((0x1000,), base, 48))
+
+    def test_existing_space_ledger_supports_manifest_sized_single_extent(self) -> None:
+        from pathlib import Path
+
+        root = Path(__file__).resolve().parents[1]
+        paging_abi = (root / "include" / "paging.inc").read_text()
+        paging_space = (root / "kernel" / "mm" / "paging_space.asm").read_text()
+        self.assertIn("%define PAGING_SPACE_MAX_PAGES_PER_MAP  65536", paging_abi)
+        register = paging_space.split("paging_space_register_verified:", 1)[1].split(
+            "paging_space_unregister_unmapped:", 1
+        )[0]
+        self.assertIn("PAGING_SPACE_MAX_PAGES_PER_MAP", register)
+        self.assertIn("call paging_walk_virtual", register)
+        self.assertIn("PAGING_RESULT.physical_address", register)
+        self.assertIn("PAGING_RESULT_NO_EXECUTE", paging_abi)
 
 
 if __name__ == "__main__":
