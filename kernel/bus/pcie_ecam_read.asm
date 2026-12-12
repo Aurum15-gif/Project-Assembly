@@ -86,6 +86,7 @@ pcie_ecam_read32:
     sub rsp, 216
 
     mov rbx, rdi                    ; context
+    mov edi, edx                    ; preserve bus while validation macros use RDX
     test rbx, rbx
     jz .invalid
     test rbx, 7
@@ -105,7 +106,7 @@ pcie_ecam_read32:
 
     cmp esi, 0xFFFF
     ja .invalid
-    cmp edx, 0xFF
+    cmp edi, 0xFF
     ja .invalid
     cmp ecx, 31
     ja .invalid
@@ -191,17 +192,17 @@ pcie_ecam_read32:
 
     ; Validate the dynamic registry entry array and keep it separate from
     ; every fixed record and from this routine's writable stack frame.
-    mov ecx, [r15 + MMIO_REGISTRY_INFO.capacity]
-    cmp ecx, 1
+    mov edx, [r15 + MMIO_REGISTRY_INFO.capacity]
+    cmp edx, 1
     jb .invalid
-    cmp ecx, MMIO_REGISTRY_MAX_ENTRIES
+    cmp edx, MMIO_REGISTRY_MAX_ENTRIES
     ja .invalid
     mov r10, [r15 + MMIO_REGISTRY_INFO.entries_pointer]
     test r10, r10
     jz .invalid
     test r10, 7
     jnz .invalid
-    mov r11, rcx
+    mov r11, rdx
     imul r11, MMIO_REGISTRY_ENTRY_size
     add r11, r10
     jc .invalid
@@ -217,7 +218,7 @@ pcie_ecam_read32:
 
     ; Only now is it safe to write the private scratch frame.
     mov [rsp + 196], esi            ; segment
-    mov [rsp + 200], edx            ; bus
+    mov [rsp + 200], edi            ; bus
     mov [rsp + 204], ecx            ; device
     mov [rsp + 208], r8d            ; function
     mov [rsp + 212], r9d            ; register offset
