@@ -266,6 +266,19 @@ def mapped_space(*, levels: int = 4, pages: int = 1, flags: int = WRITE | NX,
 
 
 class UnmapAssemblyContractTests(unittest.TestCase):
+    def test_path_depth_is_zero_extended_before_stack_array_indexing(self):
+        self.assertIn("mov r9d, [rsp + UNMAP_LOCAL_DEPTH]", UNMAP_ASM)
+        self.assertNotIn("mov r9, [rsp + UNMAP_LOCAL_DEPTH]", UNMAP_ASM)
+
+    def test_writable_alias_accepts_supported_large_active_root_leaves(self):
+        block = UNMAP_ASM.split("paging_unmap_verify_writable_alias:", 1)[1].split("paging_space_unmap_page:", 1)[0]
+        self.assertIn("cmp rax, PAGE_ALLOCATOR_PAGE_SIZE", block)
+        self.assertIn("cmp rax, 0x200000", block)
+        self.assertIn("cmp rax, 0x40000000", block)
+        self.assertIn("PAGING_RESULT.physical_address", block)
+        self.assertIn("PAGING_RESULT_WRITABLE", block)
+        self.assertIn("PAGING_RESULT_USER", block)
+
     def test_read_only_alias_has_a_reserved_frame_slot_and_encodable_mask(self):
         self.assertIn("%define UNMAP_LOCAL_RO_ALIAS    496", UNMAP_ASM)
         self.assertIn("mov [rsp + UNMAP_LOCAL_RO_ALIAS], rax", UNMAP_ASM)
@@ -300,6 +313,40 @@ class PagingUnmapTests(unittest.TestCase):
         self.assertEqual(space.mappings[0].virtual_base, 0x401000)
         self.assertEqual(space.mappings[0].physical_base, 0x801000)
         self.assertEqual(space.mappings[0].page_count, 1)
+
+    def test_two_page_extent_unmap_sequence_trims_then_reclaims_shared_tables(self):
+        space = mapped_space(pages=2)
+        root = space.root
+        tables, _indices, _leaf = space._path(0x400000)
+        child_pages = {table.physical for table in tables[1:]}
+
+        space.unmap_page(0x400000, 7)
+        self.assertEqual(space.generation, 2)
+        self.assertEqual(space.reclaimed_count, 0)
+        self.assertEqual(space.leaked_count, 0)
+        self.assertEqual(len(space.mappings), 1)
+        self.assertEqual((space.mappings[0].virtual_base,
+                          space.mappings[0].physical_base,
+                          space.mappings[0].page_count),
+                         (0x401000, 0x801000, 1))
+        self.assertTrue(child_pages.issubset(space.owned_table_pages))
+        with self.assertRaises(UnmapError):
+            space._path(0x400000)
+        self.assertEqual(space._path(0x401000)[2].physical, 0x801000)
+
+        space.unmap_page(0x401000, 7)
+        self.assertEqual(space.generation, 3)
+        self.assertEqual(space.mappings, [])
+        self.assertEqual(space.reclaimed_count, len(child_pages))
+        self.assertEqual(space.leaked_count, 0)
+        self.assertTrue(child_pages.issubset(space.released_table_pages))
+        self.assertTrue(child_pages.isdisjoint(space.owned_table_pages))
+        self.assertIn(0x1000, space.owned_table_pages)
+        self.assertIs(space.root, root)
+        self.assertEqual(space.target_owner_pages, {0x800000, 0x801000})
+        self.assertEqual(space.data_release_count, 0)
+        self.assertEqual(space.tlb_invalidations, 0)
+        self.assertEqual(space.cr3_changes, 0)
 
     def test_prunes_only_leaf_table_when_parent_has_another_child_table(self):
         space = mapped_space()

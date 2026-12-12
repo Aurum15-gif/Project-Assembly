@@ -31,6 +31,7 @@ global double_fault_test_armed
 extern arch_serial_write
 extern arch_serial_write_hex64
 
+
 %define TSS_SIZE                    BSP_TSS_SIZE
 %define TSS_LIMIT                   BSP_TSS_LIMIT
 %define TSS_RSP0                    BSP_TSS_RSP0
@@ -462,6 +463,7 @@ kernel_exception_dispatch:
     mov rdi, [rel last_exception_cr2]
     call arch_serial_write_hex64
     add rsp, 8
+
     hlt
     jmp .exception_halt
 kernel_exception_dispatch_end:
