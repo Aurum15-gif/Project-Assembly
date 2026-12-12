@@ -734,6 +734,7 @@ address_space_build_verify_transition_state:
     je .transition_bad_record
     cmp qword [r12 + BSP_TRANSITION_STATE.idtr_base], 0
     je .transition_bad_record
+    mov dword [rel address_space_activation_stage_record], 61
 
     ; Validate selector shape and bounds against the captured GDTR. The
     ; follow-on descriptor audit will inspect descriptor contents and TSS.
@@ -749,6 +750,7 @@ address_space_build_verify_transition_state:
     movzx edx, word [r12 + BSP_TRANSITION_STATE.gdtr_limit]
     cmp ecx, edx
     ja .transition_bad_record
+    mov dword [rel address_space_activation_stage_record], 62
 
 %macro CHECK_TRANSITION_SELECTOR 2
     movzx eax, word [r12 + %1]
@@ -771,11 +773,17 @@ address_space_build_verify_transition_state:
 %%selector_done:
 %endmacro
     CHECK_TRANSITION_SELECTOR BSP_TRANSITION_STATE.cs_selector, 0
+    mov dword [rel address_space_activation_stage_record], 63
     CHECK_TRANSITION_SELECTOR BSP_TRANSITION_STATE.ss_selector, 0
+    mov dword [rel address_space_activation_stage_record], 64
     CHECK_TRANSITION_SELECTOR BSP_TRANSITION_STATE.ds_selector, 1
+    mov dword [rel address_space_activation_stage_record], 65
     CHECK_TRANSITION_SELECTOR BSP_TRANSITION_STATE.es_selector, 1
+    mov dword [rel address_space_activation_stage_record], 66
     CHECK_TRANSITION_SELECTOR BSP_TRANSITION_STATE.fs_selector, 1
+    mov dword [rel address_space_activation_stage_record], 67
     CHECK_TRANSITION_SELECTOR BSP_TRANSITION_STATE.gs_selector, 1
+    mov dword [rel address_space_activation_stage_record], 68
 %undef CHECK_TRANSITION_SELECTOR
     mov dword [rel address_space_activation_stage_record], 52
 
