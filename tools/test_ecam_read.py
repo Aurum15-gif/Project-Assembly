@@ -71,6 +71,8 @@ def read_preflight(
     lock_held: bool = True,
     interrupts_disabled: bool = True,
     aperture_uc: bool = True,
+    registry_entries_pointer: int = 0x300000,
+    registry_capacity: int = 8,
 ) -> tuple[int, int | None]:
     """Model the fail-closed checks before the assembly routine's sole load."""
     if not lock_held or not interrupts_disabled:
@@ -80,6 +82,27 @@ def read_preflight(
     if not (0 <= device <= 31 and 0 <= function <= 7):
         return INVALID, None
     if not (0 <= register_offset <= 4092 and register_offset % 4 == 0):
+        return INVALID, None
+
+    # The registry entry ledger is untrusted caller storage until its full
+    # extent and separation from every fixed read-context record are proven.
+    if registry_entries_pointer <= 0 or registry_entries_pointer % 8:
+        return INVALID, None
+    if not 1 <= registry_capacity <= 64:
+        return INVALID, None
+    entries_end = registry_entries_pointer + registry_capacity * 48
+    if entries_end > (1 << 64) - 1:
+        return INVALID, None
+    fixed_records = (
+        (0x2A0000, 0x2A0050),  # PCIE_ECAM_READ_CONTEXT
+        (0x2B0000, 0x2B0210),  # MCFG_INFO
+        (0x2C0000, 0x2C0100),  # CPU_INFO
+        (0x2D0000, 0x2D0080),  # CACHE_POLICY_INFO
+        (0x280000, 0x280028),  # MMIO_REGISTRY_INFO
+        (0x290000, 0x290018),  # MMIO_REGISTRY_HANDLE
+    )
+    if any(registry_entries_pointer < end and start < entries_end
+           for start, end in fixed_records):
         return INVALID, None
 
     allocations = inventory.allocations or []
@@ -171,6 +194,18 @@ class EcamReadReferenceTests(unittest.TestCase):
         ):
             with self.subTest(args=args):
                 self.assertEqual(self.call(**args)[0], INVALID)
+
+    def test_registry_entry_array_must_be_disjoint_from_fixed_records(self) -> None:
+        for pointer in (0x2A0000, 0x2B0000, 0x2B0208, 0x2C0000, 0x2D0000, 0x280000, 0x290000):
+            with self.subTest(pointer=hex(pointer)):
+                self.assertEqual(self.call(registry_entries_pointer=pointer)[0], INVALID)
+        self.assertEqual(self.call(registry_entries_pointer=0x2A0050 - 8)[0], INVALID)
+        self.assertEqual(self.call(registry_entries_pointer=0x2D0080)[0], OK)
+
+    def test_registry_entry_array_extent_and_capacity_are_bounded(self) -> None:
+        self.assertEqual(self.call(registry_capacity=65)[0], INVALID)
+        self.assertEqual(self.call(registry_entries_pointer=(1 << 64) - 200)[0], INVALID)
+        self.assertEqual(self.call(registry_entries_pointer=0x300001)[0], INVALID)
 
     def test_handle_must_be_active_exact_ecam_claim(self) -> None:
         for claim in (
