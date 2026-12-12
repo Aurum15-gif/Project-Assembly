@@ -114,7 +114,7 @@ struc PAGING_EDIT_CONTEXT
     .target_cookie:         resq 1
     .target_owner_id:       resd 1
     .flags:                 resd 1
-    .reserved:              resq 1
+    .reserved:              resq 1 ; opaque aperture capability; zero for ordinary mappings
 endstruc
 
 %if PAGING_EDIT_CONTEXT_size != 56
@@ -154,7 +154,7 @@ struc PAGING_COMMIT_CONTEXT
     .serialization_lock:        resq 1 ; must equal &paging_global_mutation_lock
     .flags:                     resd 1
     .table_owner_id:            resd 1 ; must be PAGE_OWNER_PAGE_TABLE
-    .reserved:                  resq 1
+    .reserved:                  resq 1 ; PAGING_SPACE_INFO * for capability-authorized aperture commits; zero otherwise
     .mmio_registry:             resq 1 ; required registry; every new mapping consults it
     .mmio_handle:               resq 1 ; zero for RAM, live resource handle for MMIO
     .cache_policy:              resq 1 ; required for every map; live WB/UC recheck
