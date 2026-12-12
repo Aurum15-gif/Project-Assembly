@@ -8,7 +8,10 @@ The kernel source now contains five bounded, read-only AML parsing helpers:
    fields, rejects nonzero reserved lead bits in multi-byte encodings, and
    bounds the complete package within the caller's enclosing byte range.
 2. `aml_parse_namestring` validates root and parent prefixes, `NullName`,
-   `NameSeg`, `DualNamePrefix`, and `MultiNamePrefix` encodings.
+   `NameSeg`, `DualNamePrefix`, and `MultiNamePrefix` encodings. NameSeg
+   validation follows the AML grammar: uppercase ASCII `A`–`Z` and `_` are
+   valid lead characters; the remaining three positions also allow `0`–`9`.
+   Lowercase bytes are rejected rather than normalized.
 3. `aml_walk_package_terms` retains the earlier narrow top-level inventory
    interface for six package-bearing opcodes.
 4. `aml_skip_scalar_data_object` skips only Zero/One/Ones, Byte/Word/DWord/QWord
