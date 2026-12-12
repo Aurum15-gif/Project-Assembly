@@ -1,5 +1,45 @@
 # AP resource lifecycle coordinator and concrete dispatcher — Milestone 90
 
+## Live AP zero-access rejection — Milestone 166
+
+M166 extends the BSP runtime smoke so allocator ownership cannot be mistaken
+for permission to access physical page contents. The routine receives the
+kernel's PAGE_ACCESS_INFO record and full mapping-row storage, validates that
+those buffers are disjoint from the allocator metadata, AP resource and
+request records, and its own live call stack, then initializes the registry
+at the allocator generation after both AP extents have been claimed.
+
+With the mapping count still zero, it calls page_access_zero_owned on the
+one-page AP stack using PAGE_OWNER_AP_STACK, then on the two-page
+offset-rounded CPU-local extent using PAGE_OWNER_AP_CPU_LOCAL. Both calls
+must return failure with PAGE_ACCESS_ERROR_NOT_MAPPED. The test also requires
+the registry mapping count and allocator generation to remain unchanged and
+verifies the owner ledger still contains the two exact extents. This proves
+that a valid owner claim is insufficient to authorize a write: the trusted
+page-table backend must first verify a complete active-root writable/WB alias
+and register it.
+
+The resources are then released in reverse acquisition order. The empty
+page-access registry is reinitialized and checked against the post-release
+allocator generation, so the smoke does not leave a stale registry epoch for
+the remainder of startup. The regular startup page_access_init follows and
+establishes its final empty registry state as before.
+
+GitHub Actions run #619 (run ID 48904078421) passed on commit
+99cfac6d1211669712c34adbd8941b9e1b3f8921. The source/ABI/boot regressions,
+all five host-validation groups, native NASM assembly/link, and OVMF/QEMU boot
+passed. The serial log contains both AP resource markers and both individual
+zero-request rejection diagnostics before the page-access-ready and idle-loop
+markers. NMI/vector-2, machine-check/vector-18, and double-fault/vector-8 via
+IST1 tests passed, as did final CI outcome enforcement.
+
+This validates only the fail-closed path of page_access_zero_owned for real
+allocator-owned AP extents. It does not execute a successful zero, publish a
+verified access mapping, install the direct map, map AP resources into an
+inactive root, or run the complete ap_trampoline_resources_initialize path.
+AP startup, INIT/SIPI, AP-side execution, CR3 activation, and physical-hardware
+validation remain disabled.
+
 ## Live AP resource reservation smoke — Milestone 165
 
 Startup now executes a bounded BSP-side smoke of
