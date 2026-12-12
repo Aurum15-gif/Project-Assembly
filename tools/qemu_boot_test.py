@@ -36,6 +36,7 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: AP stack/CPU-local physical resource reservation runtime smoke passed",
     "Project Assembly: AP resource zeroing rejected without a verified writable-WB access alias",
     "Project Assembly: verified page-access registry initialized; no mappings yet",
+    "Project Assembly: inactive address-space initialization rejected the active CR3 root without touching mapping storage",
     "Project Assembly: PCIe ECAM allocation inventory complete; windows not mapped",
     "Project Assembly: PCI configuration scan complete",
 )
