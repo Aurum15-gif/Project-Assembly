@@ -2,42 +2,42 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — two-page unmap and table reclamation (Milestone 171)
+## Current milestone — three-page ledger split and table reclamation (Milestone 172)
 
-M171 extends the M170 two-page inactive-root mapping smoke through the
-corresponding teardown path. It first unmaps the lower virtual page while the
-adjacent upper page remains mapped. The operation must trim the one ledger row
-to the surviving page, increment the space generation, and leave all shared
-intermediate tables owned and linked.
+M172 extends the inactive-root map/unmap smoke to three contiguous
+4-KiB pages. Removing the middle page must split the one mapping-ledger row
+into two ordered one-page rows while preserving both outer PTEs and all shared
+page tables. Removing the left page then trims the first row away without
+reclaiming shared tables. Removing the final right page empties the ledger and
+reclaims exactly the child-table chain through the allocator-backed LIFO
+journal.
 
-The smoke then unmaps the remaining page. With the last leaf removed, the
-backend proves each child table in the path is empty, detaches the chain from
-leaf level toward the root, removes the final ledger row, and increments the
-generation again. The allocator-backed release callback must reclaim every
-detached child page in LIFO order; the table allocation journal must end empty.
-The inactive root is retained and the caller-owned two-page data extent is
-never released by unmap. The page-access registry is refreshed to the final
-allocator generation after the removals.
+The root and all three caller-owned data pages remain allocated. The
+page-access registry is refreshed to the allocator's final generation. The
+inactive root remains unsealed and inactive: no CR3 switch, TLB invalidation,
+data-page release, or AP startup occurs. This tests the checked ledger
+split/trim/reclaim lifecycle, not activation readiness.
 
-The smoke checks the absent first PTE and still-present sibling after the first
-unmap, then checks an empty ledger, zero table-release failures, the exact
-reclaimed-table count, retained root ownership, and retained ownership of both
-data pages after the second unmap. The writable-alias verifier accepts a
-verified 4-KiB, 2-MiB, or 1-GiB active-root leaf while requiring exact physical
-translation and effective supervisor-RW permissions; the target mapping being
-removed remains an exact 4-KiB non-global leaf.
+## Previous milestone — two-page unmap and table reclamation (Milestone 171)
 
-This is still a narrow construction/lifecycle smoke, not a complete or
-activation-ready address space. It does not populate kernel/boot mappings or a
-direct map, perform the full post-registration alias-guard scan, run the full
-address-space build/seal pipeline, or activate the root. No CR3 switch, TLB
-invalidation, AP startup, or AP resource mapping occurs.
+M171 extended the M170 two-page inactive-root mapping smoke through two
+checked unmaps. The first removed the lower leaf while retaining the adjacent
+sibling, trimmed the ledger to one page, and reclaimed no intermediate tables.
+The second removed the last leaf, emptied the ledger, and reclaimed exactly
+`PAGING_INFO.level_count - 1` child-table pages through the allocator-backed
+LIFO release journal. The inactive root and both caller-owned data pages
+remained owned; the page-access registry was refreshed to the final allocator
+generation.
 
-The M171 runtime path passed OVMF/QEMU startup and the exception-delivery gates
-in GitHub Actions run #719 (run ID `48914668081`) on implementation commit
-`81435b8c8ad29326d11a9f00d4c7e0897dac113c`. The final documentation-inclusive
-validation passed in GitHub Actions run #737 (run ID `48914977303`) on commit
-`93621c730670e124dfbd52bc29f21f1e6ed93417`.
+The active-root writable-alias verifier accepts verified 4-KiB, 2-MiB, and
+1-GiB leaves while requiring exact frame translation and effective
+supervisor-writable permissions. The target mapping being unmapped remains an
+exact 4-KiB non-global leaf. The runtime path does not switch CR3, invalidate
+TLBs, or activate the target root.
+
+This milestone did not populate the complete kernel/boot/direct-map address
+space, perform the full post-registration alias-guard scan, or run the full
+address-space build/seal pipeline.
 
 ## Previous milestone — two-page mapping in an inactive root (Milestone 170)
 

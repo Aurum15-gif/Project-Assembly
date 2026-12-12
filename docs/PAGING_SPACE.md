@@ -104,6 +104,29 @@ not create or edit page-table entries. All page-table writers for the same
 address space must use the same serialization contract or provide stronger
 external exclusion.
 
+## Three-page interior unmap, ledger split, and reclamation — Milestone 172
+
+M172 extends the inactive-root startup smoke to a three-page contiguous 4-KiB
+mapping. After one ledger row is registered, the smoke unmaps the middle page.
+The ledger must split into two sorted one-page rows representing the original
+left and right leaves, while the shared PT and upper-level tables remain
+linked and owned. Independent walks require the middle translation to be
+absent and both outer translations to remain exact.
+
+The smoke then removes the left page. The left row disappears, the right row
+remains as one page, and the intermediate table chain must still not be
+reclaimed. Removing the final right page empties the ledger and permits exactly
+`level_count - 1` child-table pages to be detached and reclaimed through the
+allocator-backed LIFO journal. The space generation advances once per
+successful operation: registration at generation 2, then generations 3, 4,
+and 5 after the three unmaps.
+
+All three `PAGE_OWNER_GENERIC` data pages and the inactive root remain owned.
+The page-access registry is refreshed to the final allocator generation. No
+CR3 change, TLB invalidation, data-page release, root activation, or AP startup
+is performed. The smoke exercises ledger split/trim/reclaim behavior only; it
+does not make the partially populated root activation-ready.
+
 ## Two-page unmap and child-table reclamation — Milestone 171
 
 M171 extends the M170 startup smoke by exercising
