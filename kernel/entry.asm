@@ -122,6 +122,7 @@ extern paging_uefi_resolver_diag_descriptor_attributes
 extern paging_uefi_resolver_diag_cover_attributes
 extern paging_root_set_init_active
 extern paging_root_set_prepare_kernel_activation
+extern paging_root_set_activate_kernel_root
 extern paging_validate_uefi_table_owner
 extern paging_alias_guard_callback
 extern mmio_registry_init
@@ -1603,10 +1604,38 @@ kernel_entry:
     ; This milestone intentionally stops here. No scheduler, external IRQ
     ; routing, device drivers, or user processes exist yet.
 kernel_idle:
+    ; Firmware-backed startup work (ACPI/PCI parsing, framebuffer drawing) is
+    ; complete. Hand the CPU over to the sealed kernel root exactly once. After
+    ; this point only kernel-root mappings (image, stacks, descriptors, fault
+    ; path, allocator RAM via the high direct map) may be touched.
+    cmp dword [rel kernel_root_activation_attempted], 0
+    jne .idle_loop
+    mov dword [rel kernel_root_activation_attempted], 1
+    lea rdi, [rel paging_root_set_info_record]
+    mov rsi, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
+    mov rdx, [rel paging_root_set_info_record + PAGING_ROOT_SET_INFO.generation]
+    lea rcx, [rel inactive_root_smoke_space_info]
+    call paging_root_set_activate_kernel_root
+    mov [rel kernel_root_activation_status], eax
+    test eax, eax
+    jnz .kernel_root_activation_failed
+    lea rdi, [rel serial_kernel_root_activated]
+    call arch_serial_write
+    lea rdi, [rel serial_kernel_root_cr3]
+    call arch_serial_write
+    mov rdi, cr3
+    call arch_serial_write_hex64
+.idle_loop:
     lea rdi, [rel serial_kernel_idle]
     call arch_serial_write
     hlt
-    jmp kernel_idle
+    jmp .idle_loop
+.kernel_root_activation_failed:
+    lea rdi, [rel serial_kernel_root_activation_failed]
+    call arch_serial_write
+    mov edi, [rel kernel_root_activation_status]
+    call arch_serial_write_hex64
+    jmp kernel_halt
 
 kernel_halt:
     cli
@@ -1764,6 +1793,12 @@ status_text:
     db 'KERNEL ONLINE', 0
 serial_kernel_start:
     db 'Project Assembly: kernel entry reached', 13, 10, 0
+serial_kernel_root_activated:
+    db 'Project Assembly: CR3 handed off to sealed kernel root (PCID 0, full TLB flush); firmware root inactive', 13, 10, 0
+serial_kernel_root_cr3:
+    db 'Project Assembly: live CR3 (hex): ', 0
+serial_kernel_root_activation_failed:
+    db 'Project Assembly: kernel-root CR3 activation failed; status (hex): ', 0
 serial_kernel_idle:
     db 'Project Assembly: kernel reached idle loop', 13, 10, 0
 serial_kernel_halt:
@@ -2262,6 +2297,8 @@ address_space_activation_report_record:
     resb ADDRESS_SPACE_ACTIVATION_REPORT_size
 alignb 16
 kernel_root_inventory_preflight_status: resd 1
+kernel_root_activation_status: resd 1
+kernel_root_activation_attempted: resd 1
 address_space_activation_stage_record:
     resd 1
 alignb 16

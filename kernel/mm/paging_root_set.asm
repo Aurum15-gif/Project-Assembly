@@ -41,6 +41,7 @@ GLOBAL paging_root_set_unregister_inactive
 GLOBAL paging_root_set_retire_inactive
 GLOBAL paging_root_set_validate_locked
 GLOBAL paging_root_set_prepare_kernel_activation
+GLOBAL paging_root_set_activate_kernel_root
 GLOBAL paging_root_set_finalize_retired
 GLOBAL paging_validate_uefi_table_owner
 
@@ -842,6 +843,205 @@ paging_root_set_prepare_kernel_activation:
     pop rbx
     ret
 .prepare_invalid_nostack:
+    mov eax, PAGING_ROOT_SET_STATUS_INVALID
+    ret
+
+; ---------------------------------------------------------------------------
+; paging_root_set_activate_kernel_root
+;   RDI = sealed root set
+;   RSI = candidate kernel root physical address (sealed, never activated)
+;   RDX = expected root-set generation
+;   RCX = candidate PAGING_SPACE_INFO *
+; -> EAX = PAGING_ROOT_SET_STATUS_*
+;
+; Performs the BSP firmware-to-kernel CR3 handoff. The read-only M178 preflight
+; runs first; then, with IF=0 and the shared mutation lock held, the generation,
+; root set, and candidate space are revalidated so nothing can have changed
+; between preflight and switch. CR3 is loaded with PCID 0 and the no-flush bit
+; clear, and CR4.PGE is toggled immediately afterwards so every TLB entry,
+; including firmware global translations, is invalidated. The inventory is
+; then updated in one locked step: the firmware root becomes inactive, the
+; kernel root becomes ACTIVE|KERNEL_COVERED, the root-set generation advances,
+; and the space is marked EVER_ACTIVATED with its flush requirement satisfied.
+; The full root-set validation (including the live-CR3 identity check) must pass
+; before the lock is released.
+;
+; After CR3 changes, only memory mapped by the kernel root may be touched. The
+; caller must not return to firmware-backed data. BSP-only; APs are not running.
+; If the post-switch validation fails the CPU is already on the kernel root and
+; the routine returns PAGING_ROOT_SET_STATUS_STATE; the caller must halt.
+; ---------------------------------------------------------------------------
+paging_root_set_activate_kernel_root:
+    test rdi, rdi
+    jz .act_invalid_nostack
+    test rdi, 7
+    jnz .act_invalid_nostack
+    test rsi, rsi
+    jz .act_invalid_nostack
+    test rsi, 0xFFF
+    jnz .act_invalid_nostack
+    test rdx, rdx
+    jz .act_invalid_nostack
+    test rcx, rcx
+    jz .act_invalid_nostack
+    test rcx, 7
+    jnz .act_invalid_nostack
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 8
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+
+    ; Full read-only preflight (acquires and releases the lock itself).
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call paging_root_set_prepare_kernel_activation
+    test eax, eax
+    jnz .act_return
+
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .act_locked
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .act_locked
+
+    ; Revalidate under the lock. An unchanged generation means no descriptor
+    ; was added, removed, or changed since the preflight on this BSP-only path.
+    mov rdi, rbx
+    call paging_root_set_validate_locked
+    test eax, eax
+    jz .act_state
+    call paging_smp_mutations_allowed
+    test eax, eax
+    jz .act_state
+    mov rax, [rbx + PAGING_ROOT_SET_INFO.generation]
+    cmp rax, r13
+    jne .act_generation
+    cmp rax, -1
+    je .act_generation
+
+    ; Candidate lifecycle record: sealed for activation, never activated,
+    ; PCID 0, flush required, and describing exactly this root.
+    cmp dword [r14 + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
+    jne .act_space
+    cmp dword [r14 + PAGING_SPACE_INFO.pcid], 0
+    jne .act_space
+    cmp [r14 + PAGING_SPACE_INFO.root_physical], r12
+    jne .act_space
+    cmp qword [r14 + PAGING_SPACE_INFO.activation_generation], -1
+    je .act_space
+
+    ; Slot zero must be the active firmware root; locate the unique inactive
+    ; candidate descriptor (the preflight proved uniqueness and ownership).
+    mov r15, [rbx + PAGING_ROOT_SET_INFO.roots_pointer]
+    cmp dword [r15 + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_FIRMWARE_COVERED)
+    jne .act_active
+    xor ecx, ecx
+    xor ebp, ebp
+    xor r8d, r8d
+.act_scan:
+    cmp ecx, [rbx + PAGING_ROOT_SET_INFO.count]
+    jae .act_scan_done
+    mov eax, ecx
+    imul rax, PAGING_ROOT_DESCRIPTOR_size
+    add rax, r15
+    cmp dword [rax + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
+    jne .act_scan_next
+    mov rdx, [rax + PAGING_ROOT_DESCRIPTOR.paging_info]
+    cmp [rdx + PAGING_INFO.root_physical], r12
+    jne .act_scan_next
+    mov rbp, rax
+    inc r8d
+.act_scan_next:
+    inc ecx
+    jmp .act_scan
+.act_scan_done:
+    cmp r8d, 1
+    jne .act_space
+
+    ; ---- Point of no return: switch to the kernel root. ----
+    mfence
+    mov rax, r12                    ; PCID 0, bit 63 (no-flush) clear
+    mov cr3, rax
+    mov rax, cr4
+    mov rcx, rax
+    xor rcx, (1 << 7)               ; toggle PGE: flush all incl. global entries
+    mov cr4, rcx
+    mov cr4, rax
+
+    ; Prove the live CR3 now names the kernel root with PCID 0.
+    mov rax, cr3
+    mov rcx, rax
+    and rcx, 0xFFF
+    jnz .act_post_state
+    bt rax, 63
+    jc .act_post_state
+    mov rdx, [rbp + PAGING_ROOT_DESCRIPTOR.paging_info]
+    mov ecx, [rdx + PAGING_INFO.physical_address_bits]
+    mov r9, 1
+    shl r9, cl
+    dec r9
+    and r9, -4096
+    and rax, r9
+    cmp rax, r12
+    jne .act_post_state
+
+    ; Publish the handoff in one locked step.
+    mov dword [r15 + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
+    mov dword [rbp + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_KERNEL_COVERED)
+    inc qword [rbx + PAGING_ROOT_SET_INFO.generation]
+    mov dword [r14 + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
+    inc qword [r14 + PAGING_SPACE_INFO.activation_generation]
+
+    ; The complete set, including the live-CR3 identity of the new active
+    ; descriptor, must validate before the lock is released.
+    mov rdi, rbx
+    call paging_root_set_validate_locked
+    test eax, eax
+    jz .act_post_state
+    mov eax, PAGING_ROOT_SET_STATUS_OK
+    jmp .act_release
+
+.act_post_state:
+    mov eax, PAGING_ROOT_SET_STATUS_STATE
+    jmp .act_release
+.act_space:
+    mov eax, PAGING_ROOT_SET_STATUS_SPACE
+    jmp .act_release
+.act_active:
+    mov eax, PAGING_ROOT_SET_STATUS_ACTIVE
+    jmp .act_release
+.act_generation:
+    mov eax, PAGING_ROOT_SET_STATUS_GENERATION
+    jmp .act_release
+.act_state:
+    mov eax, PAGING_ROOT_SET_STATUS_STATE
+.act_release:
+    mov [rsp], eax
+    call paging_global_lock_release
+    mov eax, [rsp]
+    jmp .act_return
+.act_locked:
+    mov eax, PAGING_ROOT_SET_STATUS_LOCKED
+.act_return:
+    add rsp, 8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.act_invalid_nostack:
     mov eax, PAGING_ROOT_SET_STATUS_INVALID
     ret
 

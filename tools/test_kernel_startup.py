@@ -377,7 +377,13 @@ class KernelStartupContractTests(unittest.TestCase):
         idle = SOURCE.split("kernel_idle:", 1)[1].split("kernel_halt:", 1)[0]
         halt = SOURCE.split("kernel_halt:", 1)[1].split("; draw_text input:", 1)[0]
         self.assertRegex(idle, r"(?m)^\s*hlt\s*$")
-        self.assertRegex(idle, r"(?m)^\s*jmp\s+kernel_idle\s*$")
+        self.assertRegex(idle, r"(?m)^\s*jmp\s+\.idle_loop\s*$")
+        # The one-shot kernel-root handoff precedes the idle marker, and its
+        # failure path halts instead of idling on an undefined root.
+        self.assertLess(idle.index("call paging_root_set_activate_kernel_root"), idle.index(".idle_loop:"))
+        self.assertLess(idle.index("kernel_root_activation_attempted], 1"), idle.index("call paging_root_set_activate_kernel_root"))
+        failed = idle.split(".kernel_root_activation_failed:", 1)[1]
+        self.assertIn("jmp kernel_halt", failed)
         self.assertRegex(halt, r"(?m)^\s*cli\s*$")
         self.assertRegex(halt, r"(?m)^\s*hlt\s*$")
         self.assertRegex(halt, r"(?m)^\s*jmp\s+\.halt\s*$")

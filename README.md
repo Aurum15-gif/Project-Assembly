@@ -2,7 +2,21 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — kernel-root inventory handoff preflight (Milestone 178)
+## Current milestone — BSP kernel-root CR3 activation (Milestone 179)
+
+M179 performs the first real address-space switch. After all firmware-backed
+startup work is complete, `paging_root_set_activate_kernel_root` reruns the
+M178 handoff preflight, revalidates the root set, generation, and sealed
+candidate space under the shared lock with IF=0, then loads CR3 with the kernel
+root (PCID 0, no-flush bit clear) and toggles CR4.PGE for a full TLB flush,
+including firmware global entries. It verifies the CR3 readback, publishes the
+handoff (firmware root inactive, kernel root ACTIVE|KERNEL_COVERED, generations
+advanced, space EVER_ACTIVATED), and requires full root-set validation against
+the live CR3 before releasing the lock. In QEMU/OVMF the kernel idles on its own
+root, and NMI, machine-check, and double-fault delivery all work after the
+switch. AP startup, SMP TLB shootdown, and hardware qualification remain open.
+
+## Previous milestone — kernel-root inventory handoff preflight (Milestone 178)
 
 M178 extends the sealed root inventory to represent a future kernel-owned
 active root without weakening the initial firmware-root contract. Exactly one

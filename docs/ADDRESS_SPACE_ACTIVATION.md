@@ -37,6 +37,40 @@ required native workflow outcomes on commit
 OVMF/QEMU boot through the readiness marker, NMI, machine-check,
 double-fault/IST1 delivery, and final outcome enforcement.
 
+## CR3 activation backend — M179
+
+`paging_root_set_activate_kernel_root(RDI=root set, RSI=kernel root PA,
+RDX=expected root-set generation, RCX=PAGING_SPACE_INFO *)` performs the BSP
+firmware-to-kernel handoff. Startup calls it once at `kernel_idle`, after
+ACPI/PCI parsing and framebuffer drawing, because those touch firmware memory
+the kernel root does not map.
+
+1. Run the read-only `paging_root_set_prepare_kernel_activation` preflight.
+2. Require IF=0 and acquire the shared mutation lock; revalidate the root set,
+   SMP mutation policy, and the exact expected generation.
+3. Require the candidate space to be VALID|SEALED|TLB_FLUSH_REQUIRED with PCID 0
+   and the same root, and locate the unique inactive candidate descriptor.
+4. `mov cr3` with the bare root PA (PCID 0, bit 63 clear), then toggle CR4.PGE
+   off and back to its original value. That invalidates all TLB entries,
+   including global ones, regardless of whether PGE was originally set.
+5. Read CR3 back; it must name the kernel root with PCID 0.
+6. Publish: slot zero becomes VALID|INACTIVE, the candidate becomes
+   VALID|ACTIVE|KERNEL_COVERED, the root-set generation advances, and the space
+   becomes VALID|SEALED|EVER_ACTIVATED with `activation_generation` incremented.
+7. `paging_root_set_validate_locked` (including the live-CR3 identity check)
+   must pass before the lock is released.
+
+A failure before step 4 changes nothing. A failure after step 4 returns
+`PAGING_ROOT_SET_STATUS_STATE` with the CPU already on the kernel root; startup
+prints the status and halts. After the switch only kernel-root mappings may be
+touched: the kernel image, stacks, descriptor tables, the fault path, and
+allocator RAM through the high-half direct map. The identity-based page-table
+resolvers must not be used to walk kernel-root tables afterwards.
+
+QEMU/OVMF validation: the boot reaches the handoff marker and idle loop, an
+independent QEMU monitor read of CR3 matches the kernel-reported root, and NMI,
+machine-check, and double-fault (IST1) delivery succeed after the switch.
+
 ## Preconditions checked
 
 1. `ADDRESS_SPACE_BUILD_INFO` must show successful direct-map installation,
