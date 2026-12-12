@@ -68,6 +68,7 @@ GLOBAL address_space_build_validate_mapping_owner
 ; Allocator-owned M173 pages use the allocator ledger; boot-continuity owners
 ; are validated against the exact immutable BOOT_MAP_PLAN_INFO range set.
 address_space_build_validate_mapping_owner:
+    inc dword [rel address_space_build_owner_call_count]
     mov dword [rel address_space_build_owner_detail], 1
     mov [rel address_space_build_owner_pa], rdi
     mov [rel address_space_build_owner_owner], esi
@@ -199,6 +200,7 @@ address_space_build_validate_mapping_owner:
 .mapping_owner_done_yes:
     mov eax, 1
 .mapping_owner_done:
+    mov [rel address_space_build_owner_callback_result], eax
     add rsp, 8
     pop r15
     pop r14
