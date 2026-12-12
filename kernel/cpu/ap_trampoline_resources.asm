@@ -6393,7 +6393,7 @@ ap_trampoline_resources_runtime_smoke:
     call paging_global_lock_release
 .ap_res_smoke_return:
     mov eax, r13d
-    add rsp, 56
+    add rsp, 152
     pop r15
     pop r14
     pop r13
