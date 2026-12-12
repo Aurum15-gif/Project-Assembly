@@ -5897,7 +5897,14 @@ ap_trampoline_resources_runtime_smoke:
     mov rsi, r12
     call ap_trampoline_resources_allocate
     cmp eax, AP_TRAMPOLINE_RESOURCE_STATUS_INVALID
-    jne .ap_res_smoke_invalid_request_accepted
+    je .ap_res_smoke_invalid_request_rejected
+    test eax, eax
+    jnz .ap_res_smoke_invalid_request_accepted
+    mov r15d, 7                ; unexpected success must still be cleaned up
+.ap_res_smoke_invalid_request_accepted:
+    mov r13d, 3
+    jmp .ap_res_smoke_cleanup
+.ap_res_smoke_invalid_request_rejected:
     cmp dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_EMPTY
     jne .ap_res_smoke_invalid_request_mutated_record
     cmp dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.last_error], 0
@@ -5916,6 +5923,9 @@ ap_trampoline_resources_runtime_smoke:
     mov eax, [rbx + PAGE_ALLOCATOR_INFO.owner_count]
     cmp eax, [rsp + AP_RES_SMOKE_LOCAL_OWNER_COUNT]
     jne .ap_res_smoke_invalid_request_mutated_allocator
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.free_range_count]
+    cmp eax, [rsp + AP_RES_SMOKE_LOCAL_FREE_COUNT]
+    jne .ap_res_smoke_invalid_request_mutated_allocator
 
     ; A 4-KiB object at offset 0x123 spans two physical pages.
     mov rax, AP_RES_SMOKE_CPU_LOCAL_VA
@@ -5924,7 +5934,12 @@ ap_trampoline_resources_runtime_smoke:
     mov rsi, r12
     call ap_trampoline_resources_allocate
     test eax, eax
-    jnz .ap_res_smoke_allocate_failed
+    jz .ap_res_smoke_allocation_ready
+    cmp dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_READY
+    jne .ap_res_smoke_allocate_failed
+    mov r15d, 7                ; clean up an unexpectedly successful allocation
+    jmp .ap_res_smoke_allocate_failed
+.ap_res_smoke_allocation_ready:
     mov r15d, 7                ; two owned extents plus a successful READY allocation
 
     cmp dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_READY
@@ -5964,6 +5979,11 @@ ap_trampoline_resources_runtime_smoke:
     jne .ap_res_smoke_accounting_failed
 
     ; The first appended row must be AP_STACK and the second AP_CPU_LOCAL.
+    mov eax, [rsp + AP_RES_SMOKE_LOCAL_OWNER_COUNT]
+    add eax, 2
+    jc .ap_res_smoke_accounting_failed
+    cmp [rbx + PAGE_ALLOCATOR_INFO.owner_count], eax
+    jne .ap_res_smoke_accounting_failed
     mov eax, [rsp + AP_RES_SMOKE_LOCAL_OWNER_COUNT]
     imul rax, PAGE_OWNER_RANGE_size
     mov rdi, [rbx + PAGE_ALLOCATOR_INFO.owners_pointer]
@@ -6126,6 +6146,7 @@ ap_trampoline_resources_runtime_smoke:
     jmp .ap_res_smoke_unlock
 .ap_res_smoke_cleanup_unrecovered:
     mov dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_ROLLBACK_REQUIRED
+    mov dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.last_error], AP_TRAMPOLINE_RESOURCE_STATUS_ROLLBACK
     mov eax, [rbx + PAGE_ALLOCATOR_INFO.last_error]
     mov [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.rollback_error], eax
 .ap_res_smoke_unlock:
