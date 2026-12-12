@@ -1209,6 +1209,16 @@ kernel_entry:
     call arch_serial_write_hex64
     mov rdi, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.root_physical]
     call arch_serial_write_hex64
+    mov edi, [rel address_space_build_stage]
+    call arch_serial_write_hex64
+    mov edi, [rel address_space_build_ledger_range]
+    call arch_serial_write_hex64
+    mov edi, [rel address_space_build_ledger_error]
+    call arch_serial_write_hex64
+    mov edi, [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.last_error]
+    call arch_serial_write_hex64
+    mov edi, [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.mapping_count]
+    call arch_serial_write_hex64
     jmp .memory_map_done
 .page_access_unavailable:
     lea rdi, [rel serial_page_access_unavailable]
@@ -1776,7 +1786,7 @@ serial_allocator_inactive_unmap_ready:
 serial_address_space_build_ready:
     db 'Project Assembly: allocator-RAM direct map and boot-continuity mappings installed, ledger-registered, and sealed in private inactive root; page-access registry verified; root not activated', 13, 10, 0
 serial_address_space_build_failed:
-    db 'Project Assembly: inactive address-space build, ledger, access-registry, or seal failed; build status, build error, boot error, plan stage, plan error, install error, inner paging error, range, failed PA, committed, expected, range base, range length, owner, map flags, context install-info ptr, install-info address, context plan ptr, plan-info address, context ranges ptr, ranges address, plan range count, plan total pages, install flags, install root (hex): ', 0
+    db 'Project Assembly: inactive address-space build, ledger, access-registry, or seal failed; build status, build error, boot error, plan stage, plan error, install error, inner paging error, range, failed PA, committed, expected, range base, range length, owner, map flags, context install-info ptr, install-info address, context plan ptr, plan-info address, context ranges ptr, ranges address, plan range count, plan total pages, install flags, install root, build stage, ledger range/error, space error/count (hex): ', 0
 serial_allocator_inactive_mapping_failed:
     db 'Project Assembly: inactive-root first mapping smoke failed; stage (hex): ', 0
 serial_paging_context_ready:
@@ -2042,6 +2052,11 @@ direct_map_install_lock:
     resq 1
 alignb 16
 address_space_build_status:
+    resd 1
+alignb 16
+address_space_build_ledger_range:
+    resd 1
+address_space_build_ledger_error:
     resd 1
 alignb 16
 address_space_build_stage:
