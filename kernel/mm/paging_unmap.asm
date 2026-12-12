@@ -128,8 +128,17 @@ paging_unmap_verify_writable_alias:
     mov rax, [rsp + 8 + PAGING_RESULT.physical_address]
     cmp rax, rbx
     jne .bad
-    cmp qword [rsp + 8 + PAGING_RESULT.page_size], PAGE_ALLOCATOR_PAGE_SIZE
+    ; A verified identity alias may be covered by any supported active-root
+    ; leaf size. The exact physical-address comparison above proves that this
+    ; virtual page resolves to the requested table frame even in a large leaf.
+    mov rax, [rsp + 8 + PAGING_RESULT.page_size]
+    cmp rax, PAGE_ALLOCATOR_PAGE_SIZE
+    je .alias_leaf_size_valid
+    cmp rax, 0x200000
+    je .alias_leaf_size_valid
+    cmp rax, 0x40000000
     jne .bad
+.alias_leaf_size_valid:
     mov rax, [rsp + 8 + PAGING_RESULT.effective_flags]
     test eax, PAGING_RESULT_PRESENT
     jz .bad
