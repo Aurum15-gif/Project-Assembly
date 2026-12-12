@@ -6148,6 +6148,76 @@ ap_trampoline_resources_runtime_smoke:
     jmp .ap_res_smoke_record_failed
 .ap_res_smoke_extents_disjoint:
 
+    ; Capture the just-allocated epoch with an empty verified-access registry.
+    ; No caller-supplied alias is registered: this specifically checks that an
+    ; AP-owned extent cannot be zeroed merely because its physical owner is known.
+    mov rdi, [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO]
+    mov rsi, [rsp + AP_RES_SMOKE_LOCAL_ACCESS_RANGES]
+    mov edx, PAGE_ACCESS_MAX_MAPPINGS
+    mov rcx, rbx
+    mov r8d, [rsp + AP_RES_SMOKE_LOCAL_ACCESS_WIDTH]
+    call page_access_init
+    test eax, eax
+    jz .ap_res_smoke_access_init_failed
+    or r15d, 8
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.generation]
+    cmp [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO], rax
+    ; Check the registry epoch through its field, not the pointer value.
+    mov rdi, [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO]
+    cmp [rdi + PAGE_ACCESS_INFO.allocator_generation], rax
+    jne .ap_res_smoke_access_registry_failed
+    cmp dword [rdi + PAGE_ACCESS_INFO.flags], PAGE_ACCESS_FLAG_VALID
+    jne .ap_res_smoke_access_registry_failed
+    cmp dword [rdi + PAGE_ACCESS_INFO.mapping_count], 0
+    jne .ap_res_smoke_access_registry_failed
+
+    ; The stack owner is valid, but no independently verified writable-WB
+    ; alias exists. zero_owned must reject before its first memory store.
+    mov rdi, [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO]
+    mov rsi, rbx
+    mov rdx, [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    mov rcx, [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count]
+    mov r8d, PAGE_OWNER_AP_STACK
+    call page_access_zero_owned
+    test eax, eax
+    jnz .ap_res_smoke_zero_gate_accepted
+    mov rdi, [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO]
+    cmp dword [rdi + PAGE_ACCESS_INFO.last_error], PAGE_ACCESS_ERROR_NOT_MAPPED
+    jne .ap_res_smoke_zero_gate_error
+    cmp dword [rdi + PAGE_ACCESS_INFO.mapping_count], 0
+    jne .ap_res_smoke_access_registry_failed
+
+    ; Repeat for the offset-rounded CPU-local extent. It too remains owned but
+    ; inaccessible until the trusted initializer proves every active-root PTE.
+    mov rdi, [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO]
+    mov rsi, rbx
+    mov rdx, [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    mov rcx, [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
+    mov r8d, PAGE_OWNER_AP_CPU_LOCAL
+    call page_access_zero_owned
+    test eax, eax
+    jnz .ap_res_smoke_zero_gate_accepted
+    mov rdi, [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO]
+    cmp dword [rdi + PAGE_ACCESS_INFO.last_error], PAGE_ACCESS_ERROR_NOT_MAPPED
+    jne .ap_res_smoke_zero_gate_error
+    cmp dword [rdi + PAGE_ACCESS_INFO.mapping_count], 0
+    jne .ap_res_smoke_access_registry_failed
+
+    ; The rejected writes must be metadata-only: the generation and ownership
+    ; totals must still describe both complete AP extents exactly.
+    mov rax, [rsp + AP_RES_SMOKE_LOCAL_GENERATION]
+    add rax, 2
+    jc .ap_res_smoke_access_registry_failed
+    cmp [rbx + PAGE_ALLOCATOR_INFO.generation], rax
+    jne .ap_res_smoke_access_registry_failed
+    cmp [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_generation], rax
+    jne .ap_res_smoke_access_registry_failed
+    mov eax, [rsp + AP_RES_SMOKE_LOCAL_OWNER_COUNT]
+    add eax, 2
+    jc .ap_res_smoke_access_registry_failed
+    cmp [rbx + PAGE_ALLOCATOR_INFO.owner_count], eax
+    jne .ap_res_smoke_access_registry_failed
+
     ; Release in reverse acquisition order, matching the AP lifecycle contract.
     mov rdi, rbx
     mov rsi, [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
@@ -6214,6 +6284,18 @@ ap_trampoline_resources_runtime_smoke:
 .ap_res_smoke_record_failed:
     mov r13d, 7
     jmp .ap_res_smoke_cleanup
+.ap_res_smoke_access_init_failed:
+    mov r13d, 13
+    jmp .ap_res_smoke_cleanup
+.ap_res_smoke_access_registry_failed:
+    mov r13d, 14
+    jmp .ap_res_smoke_cleanup
+.ap_res_smoke_zero_gate_accepted:
+    mov r13d, 15
+    jmp .ap_res_smoke_cleanup
+.ap_res_smoke_zero_gate_error:
+    mov r13d, 16
+    jmp .ap_res_smoke_cleanup
 .ap_res_smoke_accounting_failed:
     mov r13d, 8
     jmp .ap_res_smoke_cleanup
@@ -6257,6 +6339,34 @@ ap_trampoline_resources_runtime_smoke:
 .ap_res_smoke_cleanup_done:
     test r15d, 3
     jnz .ap_res_smoke_cleanup_unrecovered
+    test r15d, 8
+    jz .ap_res_smoke_cleanup_access_done
+    ; Allocator releases advanced the epoch. Reinitialize the empty registry
+    ; so later startup observes the final epoch, never the smoke's stale one.
+    mov rdi, [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO]
+    mov rsi, [rsp + AP_RES_SMOKE_LOCAL_ACCESS_RANGES]
+    mov edx, PAGE_ACCESS_MAX_MAPPINGS
+    mov rcx, rbx
+    mov r8d, [rsp + AP_RES_SMOKE_LOCAL_ACCESS_WIDTH]
+    call page_access_init
+    test eax, eax
+    jz .ap_res_smoke_cleanup_access_failed
+    mov rdi, [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO]
+    cmp dword [rdi + PAGE_ACCESS_INFO.flags], PAGE_ACCESS_FLAG_VALID
+    jne .ap_res_smoke_cleanup_access_failed
+    cmp dword [rdi + PAGE_ACCESS_INFO.mapping_count], 0
+    jne .ap_res_smoke_cleanup_access_failed
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.generation]
+    cmp [rdi + PAGE_ACCESS_INFO.allocator_generation], rax
+    jne .ap_res_smoke_cleanup_access_failed
+    and r15d, ~8
+    jmp .ap_res_smoke_cleanup_access_done
+.ap_res_smoke_cleanup_access_failed:
+    and r15d, ~8
+    test r13d, r13d
+    jnz .ap_res_smoke_cleanup_access_done
+    mov r13d, 17
+.ap_res_smoke_cleanup_access_done:
     test r15d, 4                 ; only a successful allocation can be marked RELEASED
     jz .ap_res_smoke_unlock
     mov dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_RELEASED
