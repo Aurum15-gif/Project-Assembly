@@ -6161,7 +6161,6 @@ ap_trampoline_resources_runtime_smoke:
     jz .ap_res_smoke_access_init_failed
     or r15d, 8
     mov rax, [rbx + PAGE_ALLOCATOR_INFO.generation]
-    cmp [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO], rax
     ; Check the registry epoch through its field, not the pointer value.
     mov rdi, [rsp + AP_RES_SMOKE_LOCAL_ACCESS_INFO]
     cmp [rdi + PAGE_ACCESS_INFO.allocator_generation], rax
