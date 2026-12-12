@@ -86,12 +86,7 @@ pcie_ecam_read32:
     sub rsp, 216
 
     mov rbx, rdi                    ; context
-    mov [rsp + 196], esi            ; segment
-    mov [rsp + 200], edx            ; bus
-    mov [rsp + 204], ecx            ; device
-    mov [rsp + 208], r8d            ; function
-    mov [rsp + 212], r9d            ; register offset
-
+    mov edi, edx                    ; preserve bus while validation macros use RDX
     test rbx, rbx
     jz .invalid
     test rbx, 7
@@ -99,22 +94,27 @@ pcie_ecam_read32:
     mov rax, rbx
     add rax, PCIE_ECAM_READ_CONTEXT_size
     jc .invalid
+
+    ; The callee's 216-byte scratch frame is writable by this routine. No
+    ; caller-owned input record or registry array may alias it. Check the
+    ; context before storing even the BDF arguments into local slots.
+    ECAM_READ_DISJOINT rbx, PCIE_ECAM_READ_CONTEXT_size, rsp, 216
     cmp dword [rbx + PCIE_ECAM_READ_CONTEXT.reserved0], 0
     jne .invalid
     cmp qword [rbx + PCIE_ECAM_READ_CONTEXT.reserved1], 0
     jne .invalid
 
-    cmp dword [rsp + 196], 0xFFFF
+    cmp esi, 0xFFFF
     ja .invalid
-    cmp dword [rsp + 200], 0xFF
+    cmp edi, 0xFF
     ja .invalid
-    cmp dword [rsp + 204], 31
+    cmp ecx, 31
     ja .invalid
-    cmp dword [rsp + 208], 7
+    cmp r8d, 7
     ja .invalid
-    cmp dword [rsp + 212], 4092
+    cmp r9d, 4092
     ja .invalid
-    test dword [rsp + 212], 3
+    test r9d, 3
     jnz .invalid
 
     mov r12, [rbx + PCIE_ECAM_READ_CONTEXT.mcfg_info]
@@ -122,14 +122,6 @@ pcie_ecam_read32:
     mov r14, [rbx + PCIE_ECAM_READ_CONTEXT.cache_policy_info]
     mov r15, [rbx + PCIE_ECAM_READ_CONTEXT.mmio_registry]
     mov rbp, [rbx + PCIE_ECAM_READ_CONTEXT.mmio_handle]
-    mov rax, [rbx + PCIE_ECAM_READ_CONTEXT.table_resolver]
-    mov [rsp + 128], rax
-    mov rax, [rbx + PCIE_ECAM_READ_CONTEXT.resolver_cookie]
-    mov [rsp + 136], rax
-    mov rax, [rbx + PCIE_ECAM_READ_CONTEXT.mapping_virtual_base]
-    mov [rsp + 184], rax
-    mov eax, [rbx + PCIE_ECAM_READ_CONTEXT.allocation_index]
-    mov [rsp + 192], eax
 
     test r12, r12
     jz .invalid
@@ -151,18 +143,16 @@ pcie_ecam_read32:
     jz .invalid
     test rbp, 7
     jnz .invalid
-    cmp qword [rsp + 128], 0
-    je .invalid
-    cmp qword [rsp + 136], 0
-    je .invalid
-    mov rax, [rsp + 184]
-    test rax, rax
-    jz .invalid
-    test rax, 0xFFF
-    jnz .invalid
 
-    ; Fixed caller records must be distinct; no record may reinterpret or
-    ; overwrite another record's trusted metadata.
+    ; Every fixed record must be disjoint from the writable scratch frame
+    ; before any context values or arguments are copied into that frame.
+    ECAM_READ_DISJOINT r12, MCFG_INFO_size, rsp, 216
+    ECAM_READ_DISJOINT r13, CPU_INFO_size, rsp, 216
+    ECAM_READ_DISJOINT r14, CACHE_POLICY_INFO_size, rsp, 216
+    ECAM_READ_DISJOINT r15, MMIO_REGISTRY_INFO_size, rsp, 216
+    ECAM_READ_DISJOINT rbp, MMIO_REGISTRY_HANDLE_size, rsp, 216
+
+    ; Fixed caller records must also be distinct from each other.
     ECAM_READ_DISJOINT rbx, PCIE_ECAM_READ_CONTEXT_size, r12, MCFG_INFO_size
     ECAM_READ_DISJOINT rbx, PCIE_ECAM_READ_CONTEXT_size, r13, CPU_INFO_size
     ECAM_READ_DISJOINT rbx, PCIE_ECAM_READ_CONTEXT_size, r14, CACHE_POLICY_INFO_size
@@ -179,23 +169,44 @@ pcie_ecam_read32:
     ECAM_READ_DISJOINT r14, CACHE_POLICY_INFO_size, rbp, MMIO_REGISTRY_HANDLE_size
     ECAM_READ_DISJOINT r15, MMIO_REGISTRY_INFO_size, rbp, MMIO_REGISTRY_HANDLE_size
 
-    ; The registry's dynamic entry ledger is another caller-owned array. It
-    ; must not alias any read context, inventory, or handle storage; otherwise
-    ; forged ledger bytes could be interpreted as trusted MCFG/CPU metadata.
-    mov ecx, [r15 + MMIO_REGISTRY_INFO.capacity]
-    cmp ecx, 1
+    ; Resolver cookie is opaque, but it must not point into the local scratch
+    ; frame that subsequent paging snapshots and translations overwrite.
+    mov rax, [rbx + PCIE_ECAM_READ_CONTEXT.resolver_cookie]
+    test rax, rax
+    jz .invalid
+    lea rdx, [rsp]
+    cmp rax, rdx
+    jb .resolver_cookie_stack_disjoint
+    lea rdx, [rsp + 216]
+    cmp rax, rdx
+    jae .resolver_cookie_stack_disjoint
+    jmp .invalid
+.resolver_cookie_stack_disjoint:
+    cmp qword [rbx + PCIE_ECAM_READ_CONTEXT.table_resolver], 0
+    je .invalid
+    mov rax, [rbx + PCIE_ECAM_READ_CONTEXT.mapping_virtual_base]
+    test rax, rax
+    jz .invalid
+    test rax, 0xFFF
+    jnz .invalid
+
+    ; Validate the dynamic registry entry array and keep it separate from
+    ; every fixed record and from this routine's writable stack frame.
+    mov edx, [r15 + MMIO_REGISTRY_INFO.capacity]
+    cmp edx, 1
     jb .invalid
-    cmp ecx, MMIO_REGISTRY_MAX_ENTRIES
+    cmp edx, MMIO_REGISTRY_MAX_ENTRIES
     ja .invalid
     mov r10, [r15 + MMIO_REGISTRY_INFO.entries_pointer]
     test r10, r10
     jz .invalid
     test r10, 7
     jnz .invalid
-    mov r11, rcx
+    mov r11, rdx
     imul r11, MMIO_REGISTRY_ENTRY_size
     add r11, r10
     jc .invalid
+    ECAM_READ_ARRAY_DISJOINT r10, r11, rsp, 216
     ECAM_READ_ARRAY_DISJOINT r10, r11, rbx, PCIE_ECAM_READ_CONTEXT_size
     ECAM_READ_ARRAY_DISJOINT r10, r11, r12, MCFG_INFO_size
     ECAM_READ_ARRAY_DISJOINT r10, r11, r13, CPU_INFO_size
@@ -204,6 +215,21 @@ pcie_ecam_read32:
     ECAM_READ_ARRAY_DISJOINT r10, r11, rbp, MMIO_REGISTRY_HANDLE_size
 %unmacro ECAM_READ_ARRAY_DISJOINT 4
 %unmacro ECAM_READ_DISJOINT 4
+
+    ; Only now is it safe to write the private scratch frame.
+    mov [rsp + 196], esi            ; segment
+    mov [rsp + 200], edi            ; bus
+    mov [rsp + 204], ecx            ; device
+    mov [rsp + 208], r8d            ; function
+    mov [rsp + 212], r9d            ; register offset
+    mov rax, [rbx + PCIE_ECAM_READ_CONTEXT.table_resolver]
+    mov [rsp + 128], rax
+    mov rax, [rbx + PCIE_ECAM_READ_CONTEXT.resolver_cookie]
+    mov [rsp + 136], rax
+    mov rax, [rbx + PCIE_ECAM_READ_CONTEXT.mapping_virtual_base]
+    mov [rsp + 184], rax
+    mov eax, [rbx + PCIE_ECAM_READ_CONTEXT.allocation_index]
+    mov [rsp + 192], eax
 
     ; Reads are serialized against claim/release, mapping publication, and
     ; root mutation. Never spin or proceed with interrupts enabled.
