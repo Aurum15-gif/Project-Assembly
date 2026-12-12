@@ -38,6 +38,9 @@ GLOBAL paging_alias_guard_callback
 GLOBAL paging_global_mutation_lock
 GLOBAL paging_alias_scan_table
 GLOBAL paging_alias_guard_held_for_range
+GLOBAL paging_alias_manifest_ready
+GLOBAL paging_alias_manifest_count
+GLOBAL paging_alias_manifest_pages
 
 %define AG_LOCAL_BASE       0
 %define AG_LOCAL_END        8
@@ -70,6 +73,7 @@ GLOBAL paging_alias_guard_held_for_range
 %define AG_STATE_OWNER_COOKIE 48
 %define AG_STATE_VISITS    56
 %define AG_STATE_LIMIT     60
+%define AG_STATE_MANIFEST  64
 %define AG_STATE_ANCESTORS 80
 
 SECTION .text
@@ -306,6 +310,16 @@ paging_alias_guard_callback:
     jbe .root_header_cache_disjoint
     jmp .root_set_fail
 .root_header_cache_disjoint:
+    cmp dword [rsp + AG_LOCAL_MODE], 1
+    jne .manifest_reset_done
+    mov dword [rel paging_alias_manifest_ready], 0
+    mov dword [rel paging_alias_manifest_count], 0
+    lea rdi, [rel paging_alias_manifest_hash]
+    xor eax, eax
+    mov ecx, PAGING_ALIAS_MANIFEST_HASH_SLOTS
+    cld
+    rep stosq
+.manifest_reset_done:
     mov rax, [rsp + AG_LOCAL_CONTEXT]
     mov dword [rax + PAGING_ALIAS_GUARD_CONTEXT.last_error], PAGING_ALIAS_ERROR_NONE
     mov dword [rax + PAGING_ALIAS_GUARD_CONTEXT.last_root_index], -1
@@ -538,6 +552,8 @@ paging_alias_guard_callback:
     mov [rsp + AG_LOCAL_STATE + AG_STATE_OWNER], rax
     mov rax, [rbp + PAGING_ROOT_DESCRIPTOR.owner_cookie]
     mov [rsp + AG_LOCAL_STATE + AG_STATE_OWNER_COOKIE], rax
+    mov eax, [rsp + AG_LOCAL_MODE]
+    mov [rsp + AG_LOCAL_STATE + AG_STATE_MANIFEST], rax
     ; Zero all path-history slots before scanning a different root.
     mov qword [rsp + AG_LOCAL_STATE + AG_STATE_ANCESTORS + 0], 0
     mov qword [rsp + AG_LOCAL_STATE + AG_STATE_ANCESTORS + 8], 0
@@ -612,6 +628,7 @@ paging_alias_guard_callback:
     mov rax, [rsp + AG_LOCAL_ROOTSET]
     cmp dword [rax + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAG_READY
     jne .root_set_fail
+    mov dword [rel paging_alias_manifest_ready], 1
     mov dword [rax + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAGS_REQUIRED
     call paging_global_lock_release
     mov rax, [rsp + AG_LOCAL_CONTEXT]
@@ -631,6 +648,11 @@ paging_alias_guard_callback:
     mov dword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_BUDGET
     jmp .scan_failure_record
 .scan_not_budget:
+    cmp eax, 6
+    jne .scan_not_manifest
+    mov dword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_MANIFEST
+    jmp .scan_failure_record
+.scan_not_manifest:
     cmp eax, 4
     jne .scan_not_owner
     mov dword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_OWNER
@@ -866,6 +888,14 @@ paging_alias_scan_table:
     inc eax
     mov [r12 + AG_STATE_VISITS], eax
 
+    ; Record each unique page, but continue traversing shared subtrees.
+    cmp qword [r12 + AG_STATE_MANIFEST], 0
+    je .manifest_record_done
+    mov rdi, r13
+    call paging_alias_manifest_add
+    test eax, eax
+    jnz .scan_manifest
+.manifest_record_done:
     ; Validate that this is a page-table-owned physical page before resolving
     ; its stable read-only virtual alias.
     mov rax, [r12 + AG_STATE_OWNER]
@@ -1009,6 +1039,9 @@ paging_alias_scan_table:
     jb .scan_entry_loop
     xor eax, eax
     jmp .scan_return
+.scan_manifest:
+    mov eax, 6
+    jmp .scan_return
 .scan_owner:
     mov eax, 4
     jmp .scan_return
@@ -1028,6 +1061,53 @@ paging_alias_scan_table:
     pop rbx
     ret
 
+; Add one aligned physical table page to the bounded firmware manifest.
+; RDI=table PA -> EAX=0 success (including duplicate), 1 capacity failure.
+; Hash entries store PA+1 so zero remains the empty-slot sentinel.
+paging_alias_manifest_add:
+    push rbx
+    push r12
+    mov r12, rdi
+    test r12, 0xFFF
+    jnz .manifest_add_fail
+    mov rax, r12
+    shr rax, 12
+    imul rax, rax, 0x7F4A7C15
+    and eax, (PAGING_ALIAS_MANIFEST_HASH_SLOTS - 1)
+    xor ecx, ecx
+.manifest_add_probe:
+    mov rdx, [rel paging_alias_manifest_hash + rax * 8]
+    test rdx, rdx
+    jz .manifest_add_insert
+    lea rbx, [r12 + 1]
+    cmp rdx, rbx
+    je .manifest_add_ok
+    inc eax
+    and eax, (PAGING_ALIAS_MANIFEST_HASH_SLOTS - 1)
+    inc ecx
+    cmp ecx, PAGING_ALIAS_MANIFEST_HASH_SLOTS
+    jb .manifest_add_probe
+    jmp .manifest_add_fail
+.manifest_add_insert:
+    mov ebx, [rel paging_alias_manifest_count]
+    cmp ebx, PAGING_ALIAS_MANIFEST_MAX_TABLES
+    jae .manifest_add_fail
+    mov [rel paging_alias_manifest_pages + rbx * 8], r12
+    inc ebx
+    mov [rel paging_alias_manifest_count], ebx
+    lea rdx, [r12 + 1]
+    mov [rel paging_alias_manifest_hash + rax * 8], rdx
+.manifest_add_ok:
+    xor eax, eax
+    pop r12
+    pop rbx
+    ret
+.manifest_add_fail:
+    mov eax, 1
+    pop r12
+    pop rbx
+    ret
+
 SECTION .bss
 align 64
 paging_global_mutation_lock:
@@ -1042,3 +1122,12 @@ paging_alias_guard_generation: resq 1
 paging_alias_guard_roots_pointer: resq 1
 paging_alias_guard_root_count: resd 1
 paging_alias_guard_root_capacity: resd 1
+align 64
+paging_alias_manifest_ready: resd 1
+paging_alias_manifest_count: resd 1
+align 64
+paging_alias_manifest_pages:
+    resq PAGING_ALIAS_MANIFEST_MAX_TABLES
+align 64
+paging_alias_manifest_hash:
+    resq PAGING_ALIAS_MANIFEST_HASH_SLOTS
