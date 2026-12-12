@@ -139,6 +139,7 @@ address_space_build_validate_mapping_owner:
     mov esi, r13d
     mov edx, r14d
     mov rcx, rax
+    mov dword [rel address_space_build_stage], 7
     call boot_map_target_validate
     cmp eax, 1
     je .mapping_owner_done_yes
@@ -184,6 +185,7 @@ address_space_build_inactive:
     push r14
     push r15
     mov rbx, rdi
+    mov dword [rel address_space_build_stage], 1
     cmp dword [rbx + ADDRESS_SPACE_BUILD_CONTEXT.flags], ADDRESS_SPACE_BUILD_CONTEXT_VALID
     jne .bad_context
     cmp dword [rbx + ADDRESS_SPACE_BUILD_CONTEXT.reserved], 0
@@ -266,10 +268,12 @@ address_space_build_inactive:
     mov dword [rcx + ADDRESS_SPACE_BUILD_INFO.direct_error], 0
     mov dword [rcx + ADDRESS_SPACE_BUILD_INFO.boot_error], 0
 
+    mov dword [rel address_space_build_stage], 2
     mov rdi, r12
     call direct_map_install
     test eax, eax
     jnz .direct_failed
+    mov dword [rel address_space_build_stage], 3
     mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
     or dword [rcx + ADDRESS_SPACE_BUILD_INFO.flags], ADDRESS_SPACE_BUILD_FLAG_DIRECT_OK
 
@@ -326,10 +330,12 @@ address_space_build_inactive:
     cmp rdx, PAGE_ACCESS_MAX_MAPPINGS - (1 + PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES)
     ja .allocator_error
 
+    mov dword [rel address_space_build_stage], 4
     mov rdi, r13
     call boot_map_install
     test eax, eax
     jnz .boot_failed
+    mov dword [rel address_space_build_stage], 5
     mov rax, [r13 + BOOT_MAP_CONTEXT.install_info]
     test rax, rax
     jz .partial
@@ -341,6 +347,7 @@ address_space_build_inactive:
     jne .partial
     or dword [rcx + ADDRESS_SPACE_BUILD_INFO.flags], ADDRESS_SPACE_BUILD_FLAG_BOOT_OK
 
+    mov dword [rel address_space_build_stage], 6
     ; The generic lifecycle ledger currently models 4-KiB leaves. Register
     ; boot-continuity identity extents here; the direct-map installer retains
     ; its own verified 4-KiB/2-MiB leaf accounting and is checked by the seal.
@@ -421,6 +428,7 @@ address_space_build_inactive:
     jmp .boot_range_loop
 
 .ledger_done:
+    mov dword [rel address_space_build_stage], 9
     add rsp, 80
     mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
     or dword [rcx + ADDRESS_SPACE_BUILD_INFO.flags], ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK
@@ -449,6 +457,7 @@ address_space_build_inactive:
 .ledger_set_chunk:
     mov [rsp + 16 + PAGING_SPACE_MAP_REQUEST.page_count], rax
     mov [rsp + 48], rax ; preserve chunk across the API call
+    mov dword [rel address_space_build_stage], 8
     mov rdi, r14
     mov rsi, r15
     lea rdx, [rsp + 16]
