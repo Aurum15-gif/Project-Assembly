@@ -1,0 +1,20 @@
+Milestone 173 — runtime interior unmap split and compaction
+
+Expanded the allocator-backed inactive-root runtime smoke from two to three
+contiguous 4-KiB data pages. The smoke removes the middle page first and
+requires the single mapping-ledger row to split into two sorted one-page rows,
+while both outer PTEs and the shared child-table chain remain intact.
+
+It next removes the lower row, verifies that the upper row compacts into slot
+zero and the vacated slot is zeroed, then removes the upper row and verifies
+that the now-empty child-table chain is reclaimed in LIFO order. The smoke
+checks generation changes, exact mapping rows and translations, release/leak
+counters, empty table journal, retained ownership of all three data pages,
+retained inactive root, and final page-access allocator generation.
+
+Extended tools/test_paging_unmap.py with the same split/compact/prune sequence.
+Updated QEMU boot markers and README, paging-space, page-allocator, unmap, and
+native-validation documentation. No firmware or bus files were changed.
+
+Native NASM/link, OVMF/QEMU, and exception-delivery validation are required
+from hosted CI. No validation result is claimed before those checks complete.
