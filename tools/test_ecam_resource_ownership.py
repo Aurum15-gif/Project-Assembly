@@ -362,7 +362,7 @@ class EcamResourceOwnershipReferenceTests(unittest.TestCase):
         for ranges_pointer, reservations_pointer in (
             (0x200000, 0x200000),
             (0x200000, 0x200010),
-            (0x200100, 0x200000),
+            (0x200040, 0x200000),
         ):
             memory = replace(
                 MemoryInventory(),
