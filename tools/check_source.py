@@ -1623,10 +1623,12 @@ for token in ("extern cache_policy_capture", "call cache_policy_capture",
               "serial_direct_map_cache_verified", "serial_direct_map_cache_unavailable"):
     if token not in KERNEL:
         raise AssertionError(f"Cache-policy startup integration missing: {token}")
-if not (KERNEL.index("call direct_map_plan_build") < KERNEL.index("call cache_policy_capture") < KERNEL.index("call direct_map_validate_cache") < KERNEL.index("call page_allocator_init")):
-    raise AssertionError("Cache policy must verify the direct-map plan after planning and before allocator startup")
-if "call direct_map_install" in KERNEL or "call paging_commit_map_4k_full" in KERNEL:
-    raise AssertionError("Cache-policy verification must not activate direct-map installation during startup")
+if not (KERNEL.index("call direct_map_plan_build") < KERNEL.index("call cache_policy_capture") < KERNEL.index("call direct_map_validate_cache") < KERNEL.index("call page_allocator_init") < KERNEL.index("call direct_map_install")):
+    raise AssertionError("Cache policy must verify the direct-map plan before allocator startup and M171 installation")
+if KERNEL.index("call direct_map_install") < KERNEL.index("call direct_map_validate_cache"):
+    raise AssertionError("M171 may install the allocator-RAM direct map only after effective-WB validation")
+if re.search(r"(?i)\\bcall\\s+direct_map_install\\b", cache_policy_code):
+    raise AssertionError("Cache-policy capture/verification itself must remain disconnected from page-table installation")
 print("Cache policy: read-only PAT/MTRR snapshot, CR0 normal-cache gate, MTRR/PAT type validation, effective-WB interval checks, and direct-map proof marker; no cache-state or page-table writes.")
 
 # Boot-continuity mapping plan preserves kernel execution resources in a future
