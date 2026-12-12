@@ -347,6 +347,9 @@ def test_inactive_root_smoke_contract() -> None:
     for token in (
         "page_allocator_validate_table_owner:",
         "page_allocator_validate_mapping_owner:",
+    ):
+        assert token in PAGE_ALLOCATOR_ASM, token
+    for token in (
         "call page_allocator_allocate",
         "call paging_walk_virtual",
         "PAGING_RESULT.physical_address",
@@ -371,7 +374,7 @@ def test_inactive_root_smoke_contract() -> None:
     assert smoke.index("repe scasq") < smoke.index("call paging_root_set_register_inactive")
     assert smoke.index("call paging_root_set_unregister_inactive") < smoke.index("call page_allocator_release")
     assert "mov cr3" not in smoke.lower()
-    assert not re.search(r"\\binvlpg\\b|\\binvpcid\\b", smoke, re.IGNORECASE)
+    assert not re.search(r"\binvlpg\b|\binvpcid\b", smoke, re.IGNORECASE)
     assert "and dword [r15 + PAGING_INFO.flags], ~PAGING_FLAG_UEFI_IDENTITY_VALIDATED" in smoke
     assert "serial_allocator_inactive_root_ready" in entry
     assert "call page_allocator_inactive_root_smoke" in entry
