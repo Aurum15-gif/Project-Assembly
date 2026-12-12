@@ -690,6 +690,7 @@ address_space_build_verify_transition_state:
     sub rsp, 56
     mov rbx, rdi
     mov r12, rsi
+    mov dword [rel address_space_activation_stage_record], 50
 
     ; The record is accepted only after the capture API's VALID-last publish.
     cmp dword [r12 + BSP_TRANSITION_STATE.flags], BSP_TRANSITION_STATE_FLAG_VALID
@@ -721,6 +722,7 @@ address_space_build_verify_transition_state:
     test rax, rax
     jz .transition_bad_record
     mov [rsp], rax              ; caller's current stack pointer
+    mov dword [rel address_space_activation_stage_record], 51
 
     ; The current descriptor image is a five-slot GDT: null, code, data, and
     ; a 16-byte TSS descriptor occupying the final two 8-byte slots.
@@ -775,6 +777,7 @@ address_space_build_verify_transition_state:
     CHECK_TRANSITION_SELECTOR BSP_TRANSITION_STATE.fs_selector, 1
     CHECK_TRANSITION_SELECTOR BSP_TRANSITION_STATE.gs_selector, 1
 %undef CHECK_TRANSITION_SELECTOR
+    mov dword [rel address_space_activation_stage_record], 52
 
     ; Require a complete sealed build and a distinct inactive candidate root.
     cmp dword [rbx + ADDRESS_SPACE_BUILD_CONTEXT.flags], ADDRESS_SPACE_BUILD_CONTEXT_VALID
@@ -789,6 +792,7 @@ address_space_build_verify_transition_state:
     mov eax, [rbp + ADDRESS_SPACE_BUILD_INFO.flags]
     cmp eax, (ADDRESS_SPACE_BUILD_FLAG_VALID | ADDRESS_SPACE_BUILD_FLAG_STARTED | ADDRESS_SPACE_BUILD_FLAG_DIRECT_OK | ADDRESS_SPACE_BUILD_FLAG_BOOT_OK | ADDRESS_SPACE_BUILD_FLAG_SEALED | ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK)
     jne .transition_incomplete
+    mov dword [rel address_space_activation_stage_record], 53
 
     mov r14, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_context]
     test r14, r14
@@ -818,6 +822,7 @@ address_space_build_verify_transition_state:
     mov rdx, [rax + PAGING_INFO.root_physical]
     cmp rdx, [r13 + PAGING_INFO.root_physical]
     je .transition_active_root
+    mov dword [rel address_space_activation_stage_record], 54
 
     ; The direct-map and boot-map contexts must be the same candidate root
     ; whose completed build seal is being verified.
@@ -847,6 +852,7 @@ address_space_build_verify_transition_state:
     jne .transition_bad_context
     cmp [rax + BOOT_MAP_CONTEXT.target_paging_info], r13
     jne .transition_bad_context
+    mov dword [rel address_space_activation_stage_record], 55
 
     mov rdx, [r13 + PAGING_INFO.root_physical]
     cmp rdx, [rbp + ADDRESS_SPACE_BUILD_INFO.root_physical]
@@ -854,6 +860,7 @@ address_space_build_verify_transition_state:
     mov rax, [r14 + PAGING_SPACE_CONTEXT.table_resolver]
     test rax, rax
     jz .transition_bad_context
+    mov dword [rel address_space_activation_stage_record], 56
 
     ; Candidate translation of the return address (RIP) must be supervisor,
     ; read-only, executable identity-mapped text.
@@ -867,6 +874,7 @@ address_space_build_verify_transition_state:
     call address_space_transition_verify_range
     test eax, eax
     jnz .transition_failed
+    mov dword [rel address_space_activation_stage_record], 57
 
     ; The 8-byte stack-top probe at the recorded caller RSP must be supervisor,
     ; writable, NX memory. RSP is the caller's stack pointer after the capture
@@ -881,6 +889,7 @@ address_space_build_verify_transition_state:
     call address_space_transition_verify_range
     test eax, eax
     jnz .transition_failed
+    mov dword [rel address_space_activation_stage_record], 58
 
     ; GDTR and IDTR storage must remain resident, writable, supervisor and NX.
     mov rdi, r13
@@ -894,6 +903,7 @@ address_space_build_verify_transition_state:
     call address_space_transition_verify_range
     test eax, eax
     jnz .transition_failed
+    mov dword [rel address_space_activation_stage_record], 59
 
     mov rdi, r13
     mov rsi, [r14 + PAGING_SPACE_CONTEXT.table_resolver]
@@ -905,6 +915,7 @@ address_space_build_verify_transition_state:
     call address_space_transition_verify_range
     test eax, eax
     jnz .transition_failed
+    mov dword [rel address_space_activation_stage_record], 60
 
     xor eax, eax
     jmp .transition_return
