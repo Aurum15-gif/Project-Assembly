@@ -128,7 +128,36 @@ change CR0/CR3/CR4/EFER, descriptors, or TLB state. It tests the allocator API
 on the BSP only; it is not SMP allocation stress or physical-hardware
 validation.
 
-## Empty inactive-root bootstrap — Milestone 168
+## First verified inactive-root mapping — Milestone 169
+
+The allocator itself remains metadata-only. M169 composes it with the existing
+paging commit and address-space ledger APIs. One data page is claimed as
+PAGE_OWNER_GENERIC; missing page-table levels are claimed as
+PAGE_OWNER_PAGE_TABLE through the full-commit allocator callbacks. The
+callback journal enforces LIFO release on pre-publication rollback.
+
+Every new table gets an independently checked writable active-root identity
+alias and live WB proof before the commit backend zeros it. The backend
+re-plans and revalidates the active context, owner claims, aliases, empty PTE
+slots, and MMIO/cache policy under the shared lock before publishing the
+intermediate links and leaf. No callback or fallible operation follows the
+first link store.
+
+The mapping ledger is updated only after paging_space_register_verified
+walks the inactive root and checks target ownership, exact translation, and
+supervisor-RW/NX permissions. Startup separately checks the PTE and refreshes
+the generation-bound page-access registry with root/data/table aliases after
+fresh active-root and WB validation.
+
+The root remains inactive and not activation-ready. Only one 4-KiB mapping
+is installed; no full kernel address space, direct map, build/seal, CR3/TLB
+transition, or AP mapping is performed. If a failure occurs after PTE
+publication, reachable pages remain allocated; the smoke does not claim a
+rollback that could free live page-table or mapped-data pages.
+
+## Previous empty inactive-root bootstrap — Milestone 168
+
+
 
 The allocator's claim/allocate/release APIs remain metadata-only: their
 physical addresses are numeric values, and they never inspect or initialize

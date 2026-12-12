@@ -104,3 +104,46 @@ endstruc
 %if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT_size != 104
     %error "PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT must remain 104 bytes"
 %endif
+
+
+; Verified writable identity alias supplied to the inactive mapping commit.
+%define PAGE_ALLOCATOR_ALIAS_CONTEXT_VALID (1 << 0)
+struc PAGE_ALLOCATOR_ALIAS_CONTEXT
+    .active_paging_info:  resq 1
+    .resolver_cookie:     resq 1
+    .cache_policy_info:   resq 1
+    .flags:               resd 1
+    .reserved:            resd 1
+endstruc
+%if PAGE_ALLOCATOR_ALIAS_CONTEXT_size != 32
+    %error "PAGE_ALLOCATOR_ALIAS_CONTEXT must remain 32 bytes"
+%endif
+
+; LIFO journal for the full mapping backend's intermediate-table callbacks.
+%define PAGE_ALLOCATOR_MAPPING_MAX_TABLES 4
+%define PAGE_ALLOCATOR_TABLE_COOKIE_VALID (1 << 0)
+struc PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE
+    .allocator_info:       resq 1
+    .table_pages_pointer:  resq 1
+    .table_capacity:       resd 1
+    .table_count:          resd 1
+    .flags:                resd 1
+    .reserved:             resd 1
+endstruc
+%if PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE_size != 32
+    %error "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE must remain 32 bytes"
+%endif
+
+; Startup-only request to exercise one 4-KiB normal-RAM mapping in an inactive
+; root. This request never authorizes activation or CR3 changes.
+%define PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT_VALID (1 << 0)
+struc PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT
+    .root_context:         resq 1
+    .mmio_registry:        resq 1
+    .virtual_address:      resq 1
+    .flags:                resd 1
+    .reserved:             resd 1
+endstruc
+%if PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT_size != 32
+    %error "PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT must remain 32 bytes"
+%endif

@@ -2,7 +2,32 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — allocator-owned empty inactive root (Milestone 168)
+## Current milestone — first verified mapping in an inactive root (Milestone 169)
+
+M169 extends the M168 empty-root bootstrap by allocating one ordinary RAM page
+and mapping it at one controlled 4-KiB virtual address in the new inactive
+root. The existing read-only planner confirms the first missing path. The
+transactional full-commit backend allocates and zeros every intermediate
+page-table page, verifies allocator ownership and active writable WB aliases,
+rechecks the live cache/MMIO policy, and publishes the parent links and leaf
+PTE only after all fallible checks complete.
+
+After commit, the address-space lifecycle API independently walks the target
+root, verifies the target page's exact owner and supervisor-RW/NX permissions,
+and inserts one sorted mapping-ledger record. Startup then re-walks the leaf
+and re-bases the page-access registry to the final allocator generation,
+registering the root, target page, and child tables only after their active
+identity aliases and WB type are re-verified.
+
+The result remains a construction smoke, not a completed kernel address space.
+It installs one leaf only; it does not copy kernel/boot mappings, build a
+direct map, perform a full post-registration alias-guard scan, run the full
+address-space build/seal pipeline, or activate the root. No CR3 switch, TLB
+invalidation, AP startup, or AP resource mapping occurs. If the PTE transaction
+succeeds but later ledger verification fails, reachable pages stay allocated
+and the root remains inactive rather than attempting unsafe partial rollback.
+
+## Previous milestone — allocator-owned empty inactive root (Milestone 168)
 
 M168 adds a bounded BSP startup smoke that creates one empty, private,
 allocator-owned inactive page-table root. The allocator claims one page with

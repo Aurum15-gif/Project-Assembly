@@ -382,9 +382,54 @@ def test_inactive_root_smoke_contract() -> None:
     assert "inactive_root_smoke_mappings" in entry
 
 
+def test_inactive_mapping_smoke_contract() -> None:
+    """The first live mapping uses the transaction and exact ledger verifier."""
+    abi = (ROOT / "include/page_allocator.inc").read_text(encoding="utf-8")
+    entry = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
+    source = PAGE_ALLOCATOR_ASM
+    smoke = source[source.index("page_allocator_inactive_mapping_smoke:"):]
+    assert "%if PAGE_ALLOCATOR_ALIAS_CONTEXT_size != 32" in abi
+    assert "%if PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE_size != 32" in abi
+    assert "%if PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT_size != 32" in abi
+    for token in (
+        "page_allocator_mapping_resolve_writable_alias:",
+        "page_allocator_mapping_table_allocate:",
+        "page_allocator_mapping_table_release:",
+        "page_allocator_mapping_refresh_access:",
+    ):
+        assert token in source, token
+    for token in (
+        "call page_allocator_allocate",
+        "call paging_plan_map_4k",
+        "call paging_commit_map_full",
+        "call paging_space_register_verified",
+        "call paging_walk_virtual",
+        "paging_space_checked_table_resolver",
+        "call page_allocator_validate_table_owner",
+        "call page_allocator_mapping_resolve_writable_alias",
+        "call page_allocator_mapping_refresh_access",
+        "PAGING_SPACE_MAPPING.virtual_base",
+        "PAGING_SPACE_MAPPING.physical_base",
+        "PAGING_RESULT.page_size",
+        "PAGING_RESULT.effective_flags",
+        "PAGE_OWNER_GENERIC",
+        "PAGE_OWNER_PAGE_TABLE",
+    ):
+        assert token in smoke, token
+    assert smoke.index("call paging_plan_map_4k") < smoke.index("call paging_commit_map_full")
+    assert smoke.index("call paging_commit_map_full") < smoke.index("call paging_space_register_verified")
+    assert smoke.index("call paging_space_register_verified") < smoke.index("call paging_walk_virtual")
+    assert "mov cr3" not in smoke.lower()
+    assert not re.search(r"\binvlpg\b|\binvpcid\b", smoke, re.IGNORECASE)
+    assert "serial_allocator_inactive_mapping_ready" in entry
+    assert "call page_allocator_inactive_mapping_smoke" in entry
+    assert entry.index("serial_allocator_inactive_root_ready") < entry.index("call page_allocator_inactive_mapping_smoke")
+
+
 
 def main() -> None:
     test_inactive_root_smoke_contract()
+    test_inactive_mapping_smoke_contract()
     assert "GLOBAL page_allocator_allocate" in PAGE_ALLOCATOR_ASM
     allocate_start = PAGE_ALLOCATOR_ASM.index("page_allocator_allocate:")
     allocate_end = PAGE_ALLOCATOR_ASM.index("GLOBAL page_allocator_release", allocate_start)

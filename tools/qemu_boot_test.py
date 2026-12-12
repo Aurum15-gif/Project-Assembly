@@ -38,6 +38,7 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: verified page-access registry initialized; no mappings yet",
     "Project Assembly: inactive address-space initialization rejected the active CR3 root without touching mapping storage",
     "Project Assembly: allocator-owned empty inactive root registered with an empty mapping ledger; not activation-ready",
+    "Project Assembly: first allocator-owned 4-KiB mapping committed and ledger-verified in inactive root; not activation-ready",
     "Project Assembly: PCIe ECAM allocation inventory complete; windows not mapped",
     "Project Assembly: PCI configuration scan complete",
 )

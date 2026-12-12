@@ -70,6 +70,7 @@ extern boot_map_descriptor_diag_flags
 extern page_allocator_init
 extern page_allocator_runtime_smoke
 extern page_allocator_inactive_root_smoke
+extern page_allocator_inactive_mapping_smoke
 extern ap_trampoline_resources_runtime_smoke
 extern page_access_init
 extern paging_space_init
@@ -847,6 +848,33 @@ kernel_entry:
     mov edi, [rel page_allocator_root_smoke_status]
     call arch_serial_write_hex64
 .allocator_inactive_root_done:
+    cmp dword [rel page_allocator_root_smoke_status], 0
+    jne .memory_map_done
+
+    ; M169: create one allocator-owned RAM mapping in the new inactive root.
+    ; Intermediate tables are committed transactionally, then the target PTE
+    ; and lifecycle ledger are independently verified. The root stays inactive.
+    lea rax, [rel page_allocator_root_smoke_context]
+    mov [rel page_allocator_mapping_smoke_context + PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.root_context], rax
+    lea rax, [rel mmio_registry_info_record]
+    mov [rel page_allocator_mapping_smoke_context + PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.mmio_registry], rax
+    mov qword [rel page_allocator_mapping_smoke_context + PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.virtual_address], 0x0000000040000000
+    mov dword [rel page_allocator_mapping_smoke_context + PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.flags], PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT_VALID
+    mov dword [rel page_allocator_mapping_smoke_context + PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.reserved], 0
+    lea rdi, [rel page_allocator_mapping_smoke_context]
+    call page_allocator_inactive_mapping_smoke
+    mov [rel page_allocator_mapping_smoke_status], eax
+    test eax, eax
+    jnz .allocator_inactive_mapping_failed
+    lea rdi, [rel serial_allocator_inactive_mapping_ready]
+    call arch_serial_write
+    jmp .allocator_inactive_mapping_done
+.allocator_inactive_mapping_failed:
+    lea rdi, [rel serial_allocator_inactive_mapping_failed]
+    call arch_serial_write
+    mov edi, [rel page_allocator_mapping_smoke_status]
+    call arch_serial_write_hex64
+.allocator_inactive_mapping_done:
     jmp .memory_map_done
 .page_access_unavailable:
     lea rdi, [rel serial_page_access_unavailable]
@@ -1405,6 +1433,10 @@ serial_allocator_inactive_root_ready:
     db 'Project Assembly: allocator-owned empty inactive root registered with an empty mapping ledger; not activation-ready', 13, 10, 0
 serial_allocator_inactive_root_failed:
     db 'Project Assembly: allocator-owned inactive-root bootstrap failed; stage (hex): ', 0
+serial_allocator_inactive_mapping_ready:
+    db 'Project Assembly: first allocator-owned 4-KiB mapping committed and ledger-verified in inactive root; not activation-ready', 13, 10, 0
+serial_allocator_inactive_mapping_failed:
+    db 'Project Assembly: inactive-root first mapping smoke failed; stage (hex): ', 0
 serial_paging_context_ready:
     db 'Project Assembly: active x86-64 paging context captured; walking is resolver-gated', 13, 10, 0
 serial_paging_context_unavailable:
@@ -1629,6 +1661,12 @@ page_allocator_root_smoke_context:
     resb PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT_size
 alignb 16
 page_allocator_root_smoke_status:
+    resd 1
+alignb 16
+page_allocator_mapping_smoke_context:
+    resb PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT_size
+alignb 16
+page_allocator_mapping_smoke_status:
     resd 1
 alignb 16
 inactive_root_smoke_target_info:

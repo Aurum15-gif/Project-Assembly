@@ -1,5 +1,37 @@
 # Native validation status
 
+## Milestone 169 — first verified mapping in an inactive root
+
+Added a bounded BSP startup smoke after the M168 empty-root bootstrap. The
+smoke allocates one PAGE_OWNER_GENERIC RAM page, plans a 4-KiB mapping in
+the inactive root, and calls paging_commit_map_full with allocator-backed
+intermediate-table callbacks. Every new page-table page is exclusively owned,
+has a separately walked active writable WB alias, and is zeroed before any
+parent link is published. The backend revalidates the plan, active paging
+snapshot, ownership, aliases, zero link slots, and MMIO/cache policy before
+the infallible aligned-store commit point.
+
+After commit, paging_space_register_verified independently validates the
+target leaf and inserts one mapping-ledger row. Startup performs another
+target-root walk and refreshes PAGE_ACCESS_INFO to the final allocator
+generation, re-registering the root, data page, and child tables after fresh
+active identity-alias and WB checks.
+
+Validation boundary:
+- One 4-KiB supervisor-RW/NX mapping is installed; the root remains inactive
+  and is explicitly not activation-ready.
+- No kernel/boot/direct-map population, full address-space build/seal,
+  complete post-registration alias-guard scan, CR3/TLB transition, AP mapping,
+  INIT/SIPI, or AP execution is included.
+- If the commit backend fails before publication, its own reverse-order
+  rollback keeps the root unchanged. If a later ledger or verification step
+  fails after publication, reachable pages are retained and never freed.
+- Hosted native build, QEMU boot, and fault-delivery results are recorded after
+  the final commit's CI run completes.
+
+---
+
+
 ## Milestone 168 — allocator-owned empty inactive root
 
 Added `page_allocator_inactive_root_smoke` to the BSP startup path. It

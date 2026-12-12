@@ -52,6 +52,10 @@ EXTERN paging_root_set_register_inactive
 EXTERN paging_root_set_unregister_inactive
 EXTERN paging_root_set_validate_locked
 EXTERN paging_space_init
+EXTERN paging_space_checked_table_resolver
+EXTERN paging_space_register_verified
+EXTERN paging_commit_map_full
+EXTERN paging_plan_map_4k
 
 GLOBAL page_allocator_init
 GLOBAL page_allocator_claim
@@ -2573,5 +2577,780 @@ page_allocator_inactive_root_smoke:
     ret
 
 .root_smoke_input_nostack:
+    mov eax, 1
+    ret
+
+
+; Return an active-root identity alias only after independent PTE and WB checks.
+; RDI=physical page, RSI=PAGE_ALLOCATOR_ALIAS_CONTEXT * -> RAX=alias or zero.
+page_allocator_mapping_resolve_writable_alias:
+    test rsi, rsi
+    jz .alias_bad_nostack
+    test rsi, 7
+    jnz .alias_bad_nostack
+    test rdi, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .alias_bad_nostack
+    push rbx
+    push rbp
+    push r12
+    sub rsp, 80
+    mov rbx, rdi
+    mov rbp, rsi
+    cmp dword [rbp + PAGE_ALLOCATOR_ALIAS_CONTEXT.flags], PAGE_ALLOCATOR_ALIAS_CONTEXT_VALID
+    jne .alias_bad
+    cmp dword [rbp + PAGE_ALLOCATOR_ALIAS_CONTEXT.reserved], 0
+    jne .alias_bad
+    mov r12, [rbp + PAGE_ALLOCATOR_ALIAS_CONTEXT.active_paging_info]
+    test r12, r12
+    jz .alias_bad
+    test r12, 7
+    jnz .alias_bad
+    test dword [r12 + PAGING_INFO.flags], PAGING_FLAG_VALID
+    jz .alias_bad
+    mov ecx, [r12 + PAGING_INFO.physical_address_bits]
+    cmp ecx, 32
+    jb .alias_bad
+    cmp ecx, 52
+    ja .alias_bad
+    mov rax, rbx
+    shr rax, cl
+    test rax, rax
+    jnz .alias_bad
+    mov rax, [rbp + PAGE_ALLOCATOR_ALIAS_CONTEXT.resolver_cookie]
+    test rax, rax
+    jz .alias_bad
+    test rax, 7
+    jnz .alias_bad
+    cmp [rax + PAGING_UEFI_RESOLVER_CONTEXT.paging_info], r12
+    jne .alias_bad
+    mov [rsp + 0], rax
+    mov rax, [rbp + PAGE_ALLOCATOR_ALIAS_CONTEXT.cache_policy_info]
+    test rax, rax
+    jz .alias_bad
+    test rax, 7
+    jnz .alias_bad
+    mov [rsp + 8], rax
+    mov rdi, r12
+    mov rsi, rbx
+    lea rdx, [rel paging_resolve_uefi_identity]
+    mov rcx, [rsp + 0]
+    lea r8, [rsp + 32]
+    call paging_walk_virtual
+    test eax, eax
+    jnz .alias_bad
+    mov rax, [rsp + 32 + PAGING_RESULT.physical_address]
+    cmp rax, rbx
+    jne .alias_bad
+    mov rax, [rsp + 32 + PAGING_RESULT.page_size]
+    cmp rax, PAGE_ALLOCATOR_PAGE_SIZE
+    je .alias_small_leaf
+    cmp rax, 0x200000
+    je .alias_large_leaf
+    cmp rax, 0x40000000
+    jne .alias_bad
+.alias_large_leaf:
+    mov rax, [rsp + 32 + PAGING_RESULT.leaf_entry]
+    test rax, ((1 << 3) | (1 << 4) | (1 << 12))
+    jnz .alias_bad
+    jmp .alias_permissions
+.alias_small_leaf:
+    mov rax, [rsp + 32 + PAGING_RESULT.leaf_entry]
+    test rax, ((1 << 3) | (1 << 4) | (1 << 7))
+    jnz .alias_bad
+.alias_permissions:
+    mov eax, [rsp + 32 + PAGING_RESULT.effective_flags]
+    and eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE)
+    cmp eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE)
+    jne .alias_bad
+    test dword [rsp + 32 + PAGING_RESULT.effective_flags], PAGING_RESULT_USER
+    jnz .alias_bad
+    mov rdi, [rsp + 8]
+    mov rsi, rbx
+    mov edx, PAGE_ALLOCATOR_PAGE_SIZE
+    call cache_policy_range_is_wb
+    test eax, eax
+    jnz .alias_bad
+    mov rax, rbx
+    jmp .alias_return
+.alias_bad:
+    xor eax, eax
+.alias_return:
+    add rsp, 80
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.alias_bad_nostack:
+    xor eax, eax
+    ret
+
+; Table-page callbacks used by paging_commit_map_full. The backend holds the
+; shared mutation lock throughout both callbacks.
+page_allocator_mapping_table_allocate:
+    cmp edi, PAGE_OWNER_PAGE_TABLE
+    jne .table_alloc_bad_nostack
+    test rsi, rsi
+    jz .table_alloc_bad_nostack
+    test rsi, 7
+    jnz .table_alloc_bad_nostack
+    push rbx
+    sub rsp, 16
+    mov rbx, rsi
+    cmp dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags], PAGE_ALLOCATOR_TABLE_COOKIE_VALID
+    jne .table_alloc_bad
+    cmp dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.reserved], 0
+    jne .table_alloc_bad
+    mov eax, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity]
+    test eax, eax
+    jz .table_alloc_bad
+    cmp eax, PAGE_ALLOCATOR_MAPPING_MAX_TABLES
+    ja .table_alloc_bad
+    mov edx, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
+    cmp edx, eax
+    jae .table_alloc_bad
+    mov rax, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer]
+    test rax, rax
+    jz .table_alloc_bad
+    test rax, 7
+    jnz .table_alloc_bad
+    cmp qword [rax + rdx * 8], 0
+    jne .table_alloc_bad
+    mov rdi, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.allocator_info]
+    mov esi, 1
+    mov edx, 1
+    mov ecx, PAGE_OWNER_PAGE_TABLE
+    lea r8, [rsp]
+    call page_allocator_allocate
+    cmp eax, 1
+    jne .table_alloc_bad
+    mov rax, [rsp]
+    mov ecx, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
+    mov rdx, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer]
+    mov [rdx + rcx * 8], rax
+    inc dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
+    mov rdx, rax
+    mov eax, 1
+    jmp .table_alloc_return
+.table_alloc_bad:
+    xor eax, eax
+    xor edx, edx
+.table_alloc_return:
+    add rsp, 16
+    pop rbx
+    ret
+.table_alloc_bad_nostack:
+    xor eax, eax
+    xor edx, edx
+    ret
+
+page_allocator_mapping_table_release:
+    cmp esi, PAGE_OWNER_PAGE_TABLE
+    jne .table_release_bad_nostack
+    test rdx, rdx
+    jz .table_release_bad_nostack
+    test rdx, 7
+    jnz .table_release_bad_nostack
+    push rbx
+    push rbp
+    sub rsp, 8
+    mov rbp, rdi
+    mov rbx, rdx
+    cmp dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags], PAGE_ALLOCATOR_TABLE_COOKIE_VALID
+    jne .table_release_bad
+    cmp dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.reserved], 0
+    jne .table_release_bad
+    mov ecx, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
+    test ecx, ecx
+    jz .table_release_bad
+    dec ecx
+    mov rdx, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer]
+    test rdx, rdx
+    jz .table_release_bad
+    cmp [rdx + rcx * 8], rbp
+    jne .table_release_bad
+    mov rdi, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.allocator_info]
+    mov rsi, rbp
+    mov edx, 1
+    mov ecx, PAGE_OWNER_PAGE_TABLE
+    call page_allocator_release
+    cmp eax, 1
+    jne .table_release_bad
+    mov ecx, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
+    dec ecx
+    mov [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], ecx
+    mov rdx, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer]
+    mov qword [rdx + rcx * 8], 0
+    mov eax, 1
+    jmp .table_release_return
+.table_release_bad:
+    xor eax, eax
+.table_release_return:
+    add rsp, 8
+    pop rbp
+    pop rbx
+    ret
+.table_release_bad_nostack:
+    xor eax, eax
+    ret
+
+; Rebase PAGE_ACCESS_INFO and register all still-owned pages whose active-root
+; identity aliases have just been re-proved. RDI=root smoke context, RSI=alias
+; context, RDX=optional data page, RCX=optional table allocation cookie.
+page_allocator_mapping_refresh_access:
+    test rdi, rdi
+    jz .refresh_bad_nostack
+    test rdi, 7
+    jnz .refresh_bad_nostack
+    test rsi, rsi
+    jz .refresh_bad_nostack
+    test rsi, 7
+    jnz .refresh_bad_nostack
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 40
+    mov rbx, rdi
+    mov rbp, rsi
+    mov [rsp + 0], rdx
+    mov [rsp + 8], rcx
+    mov qword [rsp + 16], 0
+    mov qword [rsp + 24], 0
+    mov r14, [rbx + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.allocator_info]
+    mov r15, [rbx + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.page_access_info]
+    test r14, r14
+    jz .refresh_bad
+    test r15, r15
+    jz .refresh_bad
+    mov rsi, [r15 + PAGE_ACCESS_INFO.mappings_pointer]
+    test rsi, rsi
+    jz .refresh_bad
+    test rsi, 7
+    jnz .refresh_bad
+    mov edx, [r15 + PAGE_ACCESS_INFO.mapping_capacity]
+    test edx, edx
+    jz .refresh_bad
+    cmp edx, PAGE_ACCESS_MAX_MAPPINGS
+    ja .refresh_bad
+    mov rdi, r15
+    mov rcx, r14
+    mov rax, [rbx + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.active_paging_info]
+    test rax, rax
+    jz .refresh_bad
+    mov r8d, [rax + PAGING_INFO.virtual_address_bits]
+    call page_access_init
+    cmp eax, 1
+    jne .refresh_bad
+
+    mov rax, [rbx + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.target_paging_info]
+    test rax, rax
+    jz .refresh_bad
+    mov r12, [rax + PAGING_INFO.root_physical]
+    mov rdi, r12
+    mov rsi, rbp
+    call page_allocator_mapping_resolve_writable_alias
+    cmp rax, r12
+    jne .refresh_bad
+    mov rdi, r15
+    mov rsi, r14
+    mov rdx, rax
+    mov rcx, r12
+    mov r8d, 1
+    mov r9d, PAGE_OWNER_PAGE_TABLE
+    call page_access_register_verified
+    cmp eax, 1
+    jne .refresh_bad
+
+    mov r12, [rsp + 0]
+    test r12, r12
+    jz .refresh_tables
+    mov rdi, r12
+    mov rsi, rbp
+    call page_allocator_mapping_resolve_writable_alias
+    cmp rax, r12
+    jne .refresh_bad
+    mov rdi, r15
+    mov rsi, r14
+    mov rdx, rax
+    mov rcx, r12
+    mov r8d, 1
+    mov r9d, PAGE_OWNER_GENERIC
+    call page_access_register_verified
+    cmp eax, 1
+    jne .refresh_bad
+
+.refresh_tables:
+    mov r13, [rsp + 8]
+    test r13, r13
+    jz .refresh_verify
+    cmp dword [r13 + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags], PAGE_ALLOCATOR_TABLE_COOKIE_VALID
+    jne .refresh_bad
+    cmp dword [r13 + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.reserved], 0
+    jne .refresh_bad
+    mov eax, [r13 + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
+    cmp eax, [r13 + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity]
+    ja .refresh_bad
+    cmp eax, PAGE_ALLOCATOR_MAPPING_MAX_TABLES
+    ja .refresh_bad
+    mov [rsp + 16], eax
+.refresh_table_loop:
+    mov eax, [rsp + 24]
+    cmp eax, [rsp + 16]
+    jae .refresh_verify
+    mov rdx, [r13 + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer]
+    test rdx, rdx
+    jz .refresh_bad
+    test rdx, 7
+    jnz .refresh_bad
+    mov r12, [rdx + rax * 8]
+    test r12, r12
+    jz .refresh_bad
+    mov rdi, r12
+    mov rsi, rbp
+    call page_allocator_mapping_resolve_writable_alias
+    cmp rax, r12
+    jne .refresh_bad
+    mov rdi, r15
+    mov rsi, r14
+    mov rdx, rax
+    mov rcx, r12
+    mov r8d, 1
+    mov r9d, PAGE_OWNER_PAGE_TABLE
+    call page_access_register_verified
+    cmp eax, 1
+    jne .refresh_bad
+    inc qword [rsp + 24]
+    jmp .refresh_table_loop
+.refresh_verify:
+    mov eax, [rsp + 16]
+    lea ecx, [rax + 1]
+    cmp qword [rsp + 0], 0
+    je .refresh_count_ready
+    inc ecx
+.refresh_count_ready:
+    cmp [r15 + PAGE_ACCESS_INFO.mapping_count], ecx
+    jne .refresh_bad
+    mov rax, [r14 + PAGE_ALLOCATOR_INFO.generation]
+    cmp [r15 + PAGE_ACCESS_INFO.allocator_generation], rax
+    jne .refresh_bad
+    mov eax, 1
+    jmp .refresh_return
+.refresh_bad:
+    xor eax, eax
+.refresh_return:
+    add rsp, 40
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.refresh_bad_nostack:
+    xor eax, eax
+    ret
+
+; M169 startup smoke: install one normal-RAM 4-KiB PTE in the new inactive
+; root, verify it independently, and publish one exact ledger row.
+; RDI=PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT *, EAX=0 on success.
+%define MAP_SMOKE_TARGET_PA          0
+%define MAP_SMOKE_STAGE              8
+%define MAP_SMOKE_COMMITTED         12
+%define MAP_SMOKE_RFLAGS            16
+%define MAP_SMOKE_ALIAS             32
+%define MAP_SMOKE_EDIT              64
+%define MAP_SMOKE_PLAN             128
+%define MAP_SMOKE_COMMIT           240
+%define MAP_SMOKE_ALLOC_CTX        352
+%define MAP_SMOKE_TABLE_COOKIE     400
+%define MAP_SMOKE_TABLES           432
+%define MAP_SMOKE_REQUEST          464
+%define MAP_SMOKE_WALK             496
+%define MAP_SMOKE_TABLE_INDEX      528
+%define MAP_SMOKE_RELEASE_RESULT   532
+%define MAP_SMOKE_RESULT           536
+%define MAP_SMOKE_TEMP_PA          544
+
+GLOBAL page_allocator_inactive_mapping_smoke
+page_allocator_inactive_mapping_smoke:
+    test rdi, rdi
+    jz .map_input_nostack
+    test rdi, 7
+    jnz .map_input_nostack
+    mov rax, rdi
+    add rax, PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT_size
+    jc .map_input_nostack
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 648
+    cld
+    mov r12, rdi
+    mov qword [rsp + MAP_SMOKE_TARGET_PA], 0
+    mov dword [rsp + MAP_SMOKE_STAGE], 1
+    mov dword [rsp + MAP_SMOKE_COMMITTED], 0
+    mov dword [rsp + MAP_SMOKE_RESULT], 1
+    pushfq
+    pop rax
+    mov [rsp + MAP_SMOKE_RFLAGS], rax
+    cli
+
+    cmp dword [r12 + PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.flags], PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT_VALID
+    jne .map_validation_fail
+    cmp dword [r12 + PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.reserved], 0
+    jne .map_validation_fail
+    mov r13, [r12 + PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.root_context]
+    test r13, r13
+    jz .map_validation_fail
+    test r13, 7
+    jnz .map_validation_fail
+    cmp dword [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.flags], PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT_VALID
+    jne .map_validation_fail
+    cmp qword [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.reserved], 0
+    jne .map_validation_fail
+
+    mov r15, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.allocator_info]
+    test r15, r15
+    jz .map_validation_fail
+    mov rbx, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.active_paging_info]
+    test rbx, rbx
+    jz .map_validation_fail
+    mov rbp, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.target_paging_info]
+    test rbp, rbp
+    jz .map_validation_fail
+    mov rax, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.page_access_info]
+    test rax, rax
+    jz .map_validation_fail
+    mov rax, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.resolver_cookie]
+    test rax, rax
+    jz .map_validation_fail
+    mov rax, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.cache_policy_info]
+    test rax, rax
+    jz .map_validation_fail
+    mov rax, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
+    test rax, rax
+    jz .map_validation_fail
+    cmp dword [rax + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
+    jne .map_validation_fail
+    cmp dword [rax + PAGING_SPACE_INFO.mapping_count], 0
+    jne .map_validation_fail
+    cmp qword [rax + PAGING_SPACE_INFO.generation], 1
+    jne .map_validation_fail
+    mov rdx, [rbp + PAGING_INFO.root_physical]
+    cmp [rax + PAGING_SPACE_INFO.root_physical], rdx
+    jne .map_validation_fail
+    mov rax, [r12 + PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.mmio_registry]
+    test rax, rax
+    jz .map_validation_fail
+    test rax, 7
+    jnz .map_validation_fail
+    mov rax, [r12 + PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.virtual_address]
+    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .map_validation_fail
+    test rax, rax
+    jz .map_validation_fail
+    mov r14, rax
+
+    mov [rsp + MAP_SMOKE_ALIAS + PAGE_ALLOCATOR_ALIAS_CONTEXT.active_paging_info], rbx
+    mov rax, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.resolver_cookie]
+    mov [rsp + MAP_SMOKE_ALIAS + PAGE_ALLOCATOR_ALIAS_CONTEXT.resolver_cookie], rax
+    mov rax, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.cache_policy_info]
+    mov [rsp + MAP_SMOKE_ALIAS + PAGE_ALLOCATOR_ALIAS_CONTEXT.cache_policy_info], rax
+    mov dword [rsp + MAP_SMOKE_ALIAS + PAGE_ALLOCATOR_ALIAS_CONTEXT.flags], PAGE_ALLOCATOR_ALIAS_CONTEXT_VALID
+    mov dword [rsp + MAP_SMOKE_ALIAS + PAGE_ALLOCATOR_ALIAS_CONTEXT.reserved], 0
+
+    ; The callback journal is ready before the first allocator mutation.
+    mov [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.allocator_info], r15
+    lea rax, [rsp + MAP_SMOKE_TABLES]
+    mov [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer], rax
+    mov dword [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity], PAGE_ALLOCATOR_MAPPING_MAX_TABLES
+    mov dword [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], 0
+    mov dword [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags], PAGE_ALLOCATOR_TABLE_COOKIE_VALID
+    mov dword [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.reserved], 0
+    lea rdi, [rsp + MAP_SMOKE_TABLES]
+    xor eax, eax
+    mov ecx, PAGE_ALLOCATOR_MAPPING_MAX_TABLES
+    cld
+    rep stosq
+
+    ; Allocate one data page. No physical contents are accessed here.
+    mov dword [rsp + MAP_SMOKE_STAGE], 2
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .map_fail
+    mov rdi, r15
+    mov esi, 1
+    mov edx, 1
+    mov ecx, PAGE_OWNER_GENERIC
+    lea r8, [rsp + MAP_SMOKE_TARGET_PA]
+    call page_allocator_allocate
+    mov [rsp + MAP_SMOKE_RELEASE_RESULT], eax
+    call paging_global_lock_release
+    cmp dword [rsp + MAP_SMOKE_RELEASE_RESULT], 1
+    jne .map_fail
+    mov rax, [rsp + MAP_SMOKE_TARGET_PA]
+    test rax, rax
+    jz .map_fail
+    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .map_fail
+
+    ; Prepare the target-root edit context and a read-only first-map plan.
+    mov dword [rsp + MAP_SMOKE_STAGE], 3
+    mov [rsp + MAP_SMOKE_EDIT + PAGING_EDIT_CONTEXT.paging_info], rbp
+    lea rax, [rel paging_resolve_uefi_identity]
+    mov [rsp + MAP_SMOKE_EDIT + PAGING_EDIT_CONTEXT.table_resolver], rax
+    mov rax, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.resolver_cookie]
+    mov [rsp + MAP_SMOKE_EDIT + PAGING_EDIT_CONTEXT.resolver_cookie], rax
+    lea rax, [rel page_allocator_validate_mapping_owner]
+    mov [rsp + MAP_SMOKE_EDIT + PAGING_EDIT_CONTEXT.target_validator], rax
+    mov [rsp + MAP_SMOKE_EDIT + PAGING_EDIT_CONTEXT.target_cookie], r15
+    mov dword [rsp + MAP_SMOKE_EDIT + PAGING_EDIT_CONTEXT.target_owner_id], PAGE_OWNER_GENERIC
+    mov dword [rsp + MAP_SMOKE_EDIT + PAGING_EDIT_CONTEXT.flags], PAGING_EDIT_CONTEXT_VALID
+    mov qword [rsp + MAP_SMOKE_EDIT + PAGING_EDIT_CONTEXT.reserved], 0
+    lea rdi, [rsp + MAP_SMOKE_EDIT]
+    mov rsi, r14
+    mov rdx, [rsp + MAP_SMOKE_TARGET_PA]
+    mov ecx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+    lea r8, [rsp + MAP_SMOKE_PLAN]
+    call paging_plan_map_4k
+    test eax, eax
+    jnz .map_fail
+    cmp dword [rsp + MAP_SMOKE_PLAN + PAGING_EDIT_PLAN.plan_flags], (PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING)
+    jne .map_fail
+    mov eax, [rbp + PAGING_INFO.level_count]
+    cmp [rsp + MAP_SMOKE_PLAN + PAGING_EDIT_PLAN.missing_level], eax
+    jne .map_fail
+
+    ; Bind allocator-backed child-table ownership, active aliases, WB policy,
+    ; the shared lock, and the initialized MMIO registry.
+    lea rax, [rsp + MAP_SMOKE_EDIT]
+    mov [rsp + MAP_SMOKE_COMMIT + PAGING_COMMIT_CONTEXT.edit_context], rax
+    mov [rsp + MAP_SMOKE_COMMIT + PAGING_COMMIT_CONTEXT.active_paging_info], rbx
+    lea rax, [rel page_allocator_validate_table_owner]
+    mov [rsp + MAP_SMOKE_COMMIT + PAGING_COMMIT_CONTEXT.table_owner_validator], rax
+    mov [rsp + MAP_SMOKE_COMMIT + PAGING_COMMIT_CONTEXT.table_owner_cookie], r15
+    lea rax, [rel page_allocator_mapping_resolve_writable_alias]
+    mov [rsp + MAP_SMOKE_COMMIT + PAGING_COMMIT_CONTEXT.writable_alias_resolver], rax
+    lea rax, [rsp + MAP_SMOKE_ALIAS]
+    mov [rsp + MAP_SMOKE_COMMIT + PAGING_COMMIT_CONTEXT.writable_cookie], rax
+    lea rax, [rel paging_global_mutation_lock]
+    mov [rsp + MAP_SMOKE_COMMIT + PAGING_COMMIT_CONTEXT.serialization_lock], rax
+    mov dword [rsp + MAP_SMOKE_COMMIT + PAGING_COMMIT_CONTEXT.flags], PAGING_COMMIT_CONTEXT_VALID
+    mov dword [rsp + MAP_SMOKE_COMMIT + PAGING_COMMIT_CONTEXT.table_owner_id], PAGE_OWNER_PAGE_TABLE
+    mov qword [rsp + MAP_SMOKE_COMMIT + PAGING_COMMIT_CONTEXT.reserved], 0
+    mov rax, [r12 + PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.mmio_registry]
+    mov [rsp + MAP_SMOKE_COMMIT + PAGING_COMMIT_CONTEXT.mmio_registry], rax
+    mov qword [rsp + MAP_SMOKE_COMMIT + PAGING_COMMIT_CONTEXT.mmio_handle], 0
+    mov rax, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.cache_policy_info]
+    mov [rsp + MAP_SMOKE_COMMIT + PAGING_COMMIT_CONTEXT.cache_policy], rax
+    mov qword [rsp + MAP_SMOKE_COMMIT + PAGING_COMMIT_CONTEXT.reserved2], 0
+
+    lea rax, [rel page_allocator_mapping_table_allocate]
+    mov [rsp + MAP_SMOKE_ALLOC_CTX + PAGING_TABLE_ALLOC_CONTEXT.allocate_page], rax
+    lea rax, [rsp + MAP_SMOKE_TABLE_COOKIE]
+    mov [rsp + MAP_SMOKE_ALLOC_CTX + PAGING_TABLE_ALLOC_CONTEXT.allocate_cookie], rax
+    lea rax, [rel page_allocator_mapping_table_release]
+    mov [rsp + MAP_SMOKE_ALLOC_CTX + PAGING_TABLE_ALLOC_CONTEXT.release_page], rax
+    lea rax, [rsp + MAP_SMOKE_TABLE_COOKIE]
+    mov [rsp + MAP_SMOKE_ALLOC_CTX + PAGING_TABLE_ALLOC_CONTEXT.release_cookie], rax
+    mov dword [rsp + MAP_SMOKE_ALLOC_CTX + PAGING_TABLE_ALLOC_CONTEXT.flags], PAGING_TABLE_ALLOC_CONTEXT_VALID
+    mov dword [rsp + MAP_SMOKE_ALLOC_CTX + PAGING_TABLE_ALLOC_CONTEXT.reserved], 0
+
+    ; The backend allocates and zeros every missing table before publishing any
+    ; link. Its failure path releases each unlinked allocation in reverse order.
+    mov dword [rsp + MAP_SMOKE_STAGE], 4
+    lea rdi, [rsp + MAP_SMOKE_COMMIT]
+    lea rsi, [rsp + MAP_SMOKE_PLAN]
+    lea rdx, [rsp + MAP_SMOKE_ALLOC_CTX]
+    call paging_commit_map_full
+    test eax, eax
+    jnz .map_fail
+    mov dword [rsp + MAP_SMOKE_COMMITTED], 1
+    mov eax, [rbp + PAGING_INFO.level_count]
+    dec eax
+    cmp [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], eax
+    jne .map_fail
+    cmp dword [rsp + MAP_SMOKE_PLAN + PAGING_EDIT_PLAN.plan_flags], (PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_COMMITTED)
+    jne .map_fail
+    cmp dword [rsp + MAP_SMOKE_PLAN + PAGING_EDIT_PLAN.missing_level], 0
+    jne .map_fail
+
+    ; Publish the lifecycle ledger row only after the PTE transaction succeeds.
+    mov dword [rsp + MAP_SMOKE_STAGE], 5
+    mov [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.virtual_base], r14
+    mov rax, [rsp + MAP_SMOKE_TARGET_PA]
+    mov [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.physical_base], rax
+    mov qword [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.page_count], 1
+    mov dword [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.owner_id], PAGE_OWNER_GENERIC
+    mov dword [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.map_flags], (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+    mov rdi, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
+    mov rsi, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_context]
+    lea rdx, [rsp + MAP_SMOKE_REQUEST]
+    call paging_space_register_verified
+    test eax, eax
+    jnz .map_fail
+
+    mov rax, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
+    cmp dword [rax + PAGING_SPACE_INFO.mapping_count], 1
+    jne .map_fail
+    cmp qword [rax + PAGING_SPACE_INFO.generation], 2
+    jne .map_fail
+    mov rdx, [rax + PAGING_SPACE_INFO.mappings_pointer]
+    cmp [rdx + PAGING_SPACE_MAPPING.virtual_base], r14
+    jne .map_fail
+    mov rcx, [rsp + MAP_SMOKE_TARGET_PA]
+    cmp [rdx + PAGING_SPACE_MAPPING.physical_base], rcx
+    jne .map_fail
+    cmp qword [rdx + PAGING_SPACE_MAPPING.page_count], 1
+    jne .map_fail
+    cmp dword [rdx + PAGING_SPACE_MAPPING.owner_id], PAGE_OWNER_GENERIC
+    jne .map_fail
+    cmp dword [rdx + PAGING_SPACE_MAPPING.map_flags], (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+    jne .map_fail
+    cmp dword [rdx + PAGING_SPACE_MAPPING.flags], PAGING_SPACE_MAP_FLAG_VALID
+    jne .map_fail
+    cmp dword [rdx + PAGING_SPACE_MAPPING.reserved], 0
+    jne .map_fail
+
+    ; Independently walk the inactive root and verify exact physical translation,
+    ; 4-KiB leaf size, supervisor RW, NX, non-global, and PAT index zero.
+    mov dword [rsp + MAP_SMOKE_STAGE], 6
+    mov rdi, rbp
+    mov rsi, r14
+    lea rdx, [rel paging_space_checked_table_resolver]
+    mov rcx, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_context]
+    lea r8, [rsp + MAP_SMOKE_WALK]
+    call paging_walk_virtual
+    test eax, eax
+    jnz .map_fail
+    mov rax, [rsp + MAP_SMOKE_WALK + PAGING_RESULT.physical_address]
+    cmp rax, [rsp + MAP_SMOKE_TARGET_PA]
+    jne .map_fail
+    cmp qword [rsp + MAP_SMOKE_WALK + PAGING_RESULT.page_size], PAGE_ALLOCATOR_PAGE_SIZE
+    jne .map_fail
+    mov rax, [rsp + MAP_SMOKE_WALK + PAGING_RESULT.leaf_entry]
+    test rax, 1
+    jz .map_fail
+    test rax, 2
+    jz .map_fail
+    test rax, 4
+    jnz .map_fail
+    test rax, ((1 << 3) | (1 << 4) | (1 << 7) | (1 << 8))
+    jnz .map_fail
+    bt rax, 63
+    jnc .map_fail
+    mov rcx, rax
+    and rcx, 0x000FFFFFFFFFF000
+    cmp rcx, [rsp + MAP_SMOKE_TARGET_PA]
+    jne .map_fail
+    mov eax, [rsp + MAP_SMOKE_WALK + PAGING_RESULT.effective_flags]
+    test eax, PAGING_RESULT_PRESENT
+    jz .map_fail
+    test eax, PAGING_RESULT_WRITABLE
+    jz .map_fail
+    test eax, PAGING_RESULT_USER
+    jnz .map_fail
+    test dword [rsp + MAP_SMOKE_WALK + PAGING_RESULT.effective_flags], PAGING_RESULT_NO_EXECUTE
+    jz .map_fail
+
+    ; Recheck every child table's exact PAGE_OWNER_PAGE_TABLE claim and its
+    ; separately walked writable/WB alias before refreshing page-access metadata.
+    mov dword [rsp + MAP_SMOKE_TABLE_INDEX], 0
+.map_table_verify:
+    mov eax, [rsp + MAP_SMOKE_TABLE_INDEX]
+    cmp eax, [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
+    jae .map_access_refresh
+    mov rdx, [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer]
+    mov rsi, [rdx + rax * 8]
+    test rsi, rsi
+    jz .map_fail
+    mov [rsp + MAP_SMOKE_TEMP_PA], rsi
+    mov rdi, rsi
+    mov esi, PAGE_OWNER_PAGE_TABLE
+    mov rdx, r15
+    call page_allocator_validate_table_owner
+    cmp eax, 1
+    jne .map_fail
+    mov rdi, [rsp + MAP_SMOKE_TEMP_PA]
+    lea rsi, [rsp + MAP_SMOKE_ALIAS]
+    call page_allocator_mapping_resolve_writable_alias
+    cmp rax, [rsp + MAP_SMOKE_TEMP_PA]
+    jne .map_fail
+    inc dword [rsp + MAP_SMOKE_TABLE_INDEX]
+    jmp .map_table_verify
+
+.map_access_refresh:
+    mov dword [rsp + MAP_SMOKE_STAGE], 7
+    mov rdi, r13
+    lea rsi, [rsp + MAP_SMOKE_ALIAS]
+    mov rdx, [rsp + MAP_SMOKE_TARGET_PA]
+    lea rcx, [rsp + MAP_SMOKE_TABLE_COOKIE]
+    call page_allocator_mapping_refresh_access
+    cmp eax, 1
+    jne .map_fail
+    xor eax, eax
+    jmp .map_return
+
+.map_fail:
+    mov eax, [rsp + MAP_SMOKE_STAGE]
+    mov [rsp + MAP_SMOKE_RESULT], eax
+    cmp dword [rsp + MAP_SMOKE_COMMITTED], 0
+    jne .map_refresh_failure
+    cmp qword [rsp + MAP_SMOKE_TARGET_PA], 0
+    je .map_refresh_failure
+    ; A failed full commit has published no links. Return the target data page
+    ; only after its exact owner is still known and the shared lock is acquired.
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .map_refresh_failure
+    mov rdi, r15
+    mov rsi, [rsp + MAP_SMOKE_TARGET_PA]
+    mov edx, 1
+    mov ecx, PAGE_OWNER_GENERIC
+    call page_allocator_release
+    mov [rsp + MAP_SMOKE_RELEASE_RESULT], eax
+    call paging_global_lock_release
+    cmp dword [rsp + MAP_SMOKE_RELEASE_RESULT], 1
+    jne .map_refresh_failure
+    mov qword [rsp + MAP_SMOKE_TARGET_PA], 0
+
+.map_refresh_failure:
+    ; On post-commit failures, preserve every reachable page. On rollback
+    ; failures, retain and register the callback journal's still-owned pages.
+    mov rdi, r13
+    lea rsi, [rsp + MAP_SMOKE_ALIAS]
+    mov rdx, [rsp + MAP_SMOKE_TARGET_PA]
+    lea rcx, [rsp + MAP_SMOKE_TABLE_COOKIE]
+    call page_allocator_mapping_refresh_access
+    cmp eax, 1
+    je .map_return_error
+    mov dword [rsp + MAP_SMOKE_RESULT], 0xFF
+.map_return_error:
+    mov eax, [rsp + MAP_SMOKE_RESULT]
+    jmp .map_return
+
+.map_validation_fail:
+    mov eax, 1
+    jmp .map_return
+
+.map_return:
+    mov edx, [rsp + MAP_SMOKE_RFLAGS]
+    push rdx
+    popfq
+    add rsp, 648
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+.map_input_nostack:
     mov eax, 1
     ret

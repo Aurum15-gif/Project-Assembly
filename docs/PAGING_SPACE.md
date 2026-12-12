@@ -96,7 +96,37 @@ not create or edit page-table entries. All page-table writers for the same
 address space must use the same serialization contract or provide stronger
 external exclusion.
 
-## Runtime empty inactive-root bootstrap — Milestone 168
+## First verified inactive-root mapping — Milestone 169
+
+Startup now allocates one PAGE_OWNER_GENERIC RAM page and maps it at one
+controlled 4-KiB virtual address in the M168 inactive root. paging_plan_map_4k
+first produces a read-only plan and must identify the root's first missing
+parent. paging_commit_map_full then allocates each missing intermediate
+table through allocator callbacks. Each table is required to be an exclusive
+PAGE_OWNER_PAGE_TABLE claim, receives a separately verified active-root
+writable WB alias, and is zeroed before any parent link is published.
+
+The full commit re-plans while holding the shared mutation lock, revalidates
+the active paging snapshot, ownership and aliases, checks every link slot is
+still zero, and runs the current MMIO/cache-policy gate before the commit point.
+Only then does it publish parent links and the 4-KiB leaf. Any failure before
+that point leaves the root unchanged and releases the unique unlinked table
+allocations in reverse order; a failed release remains an owned leak.
+
+After publication, paging_space_register_verified independently verifies
+the target page's owner, physical translation, leaf size, and requested
+permissions before inserting exactly one mapping-ledger row. Startup performs
+a second target-root walk of the leaf and refreshes the page-access registry
+at the final allocator generation, registering the root, data page, and
+intermediate tables only after fresh active identity-alias and WB checks.
+
+This remains a one-mapping construction smoke. The root is inactive and
+not activation-ready; there is no kernel/boot/direct-map population, complete
+build/seal or post-registration alias-guard scan, CR3/TLB operation, or AP
+mapping. If a post-commit ledger or verification step fails, reachable pages
+are deliberately retained and the root is not activated.
+
+## Previous runtime empty inactive-root bootstrap — Milestone 168
 
 Startup now executes a bounded bootstrap of one allocator-owned empty root.
 The physical allocator reserves one page as `PAGE_OWNER_PAGE_TABLE`. Before
