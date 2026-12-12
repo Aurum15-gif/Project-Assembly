@@ -228,6 +228,37 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertLess(entry.index("call apic_probe_bsp"), entry.index("call mmio_registry_init"))
         self.assertIn("AP startup remains offline", entry)
 
+    def test_m171_builds_allocator_direct_map_only_in_the_inactive_root(self) -> None:
+        code = "\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
+        for token in (
+            "call direct_map_install",
+            "DIRECT_MAP_INSTALL_CONTEXT.target_paging_info",
+            "DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE",
+            "DIRECT_MAP_INSTALL_INFO.expected_4k_leaves",
+            "DIRECT_MAP_INSTALL_INFO.expected_2m_leaves",
+            "DIRECT_MAP_INFO.total_bytes",
+            "call page_allocator_mapping_refresh_access",
+            "serial_direct_map_install_ready",
+            "DIRECT_MAP_OWNER_RAM",
+            "PAGING_TABLE_ALLOC_CONTEXT.allocate_page",
+            "PAGE_ALLOCATOR_MAX_OWNERS - 1",
+        ):
+            self.assertIn(token, code)
+        self.assertLess(
+            code.index("serial_allocator_inactive_multi_mapping_ready"),
+            code.index("call direct_map_install"),
+        )
+        refresh = code.index("call page_allocator_mapping_refresh_access", code.index("call direct_map_install"))
+        ready = code.index("serial_direct_map_install_ready")
+        self.assertLess(code.index("call direct_map_install"), refresh)
+        self.assertLess(refresh, ready)
+        self.assertIn("inactive_root_smoke_target_info", code)
+        self.assertNotIn("call boot_map_install", code)
+        self.assertNotIn("call paging_space_seal_for_activation", code)
+        self.assertNotIn("call paging_space_activate", code)
+        self.assertIsNone(re.search(r"(?im)^\s*mov\s+cr3\s*,", code))
+        self.assertIsNone(re.search(r"(?i)\binvlpg\b|\binvpcid\b", code))
+
     def test_startup_does_not_send_ipis_or_start_application_processors(self) -> None:
         code = "\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
         for pattern in (r"\bwrmsr\b", r"\bmov\s+cr3\s*,", r"\binvlpg\b", r"\binvpcid\b"):
