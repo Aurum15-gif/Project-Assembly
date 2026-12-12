@@ -259,6 +259,20 @@ class KernelStartupContractTests(unittest.TestCase):
         )
         self.assertNotIn("replacement address space activated", SOURCE.lower())
 
+    def test_private_gdt_clears_inherited_fs_gs_selectors(self) -> None:
+        init = DESCRIPTORS.split("arch_init_descriptors:", 1)[1].split(
+            "arch_capture_transition_state:", 1
+        )[0].lower()
+        reload = init.split(".reload_cs:", 1)[1]
+        self.assertIn("mov ss, ax", reload)
+        self.assertIn("xor eax, eax", reload)
+        self.assertIn("mov fs, ax", reload)
+        self.assertIn("mov gs, ax", reload)
+        self.assertLess(reload.index("mov ss, ax"), reload.index("mov fs, ax"))
+        self.assertLess(reload.index("mov fs, ax"), reload.index("mov gs, ax"))
+        self.assertLess(reload.index("mov gs, ax"), reload.index("ltr ax"))
+        self.assertNotIn("wrmsr", reload)
+
     def test_transition_state_capture_is_read_only_and_records_the_call_boundary(self) -> None:
         capture = DESCRIPTORS.split("arch_capture_transition_state:", 1)[1].split(
             "; RDI = IDT entry address", 1

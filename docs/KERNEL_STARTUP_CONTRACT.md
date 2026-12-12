@@ -20,6 +20,10 @@ so later work cannot silently weaken them.
 7. Both the idle path and fatal startup path remain bounded halt loops; the
    fatal path explicitly disables interrupts.
 8. The kernel-ready serial marker is emitted only from the idle path.
+9. After installing its private GDT, the kernel clears inherited FS/GS
+   selectors so no hidden selector state continues to reference the firmware
+   descriptor table. The kernel does not use FS/GS for bootstrap addressing;
+   the later transition snapshot records their live bases independently.
 
 ## Validation boundary
 

@@ -52,14 +52,19 @@ including their native limit-then-base ordering.
   MSR writes. It does not change the active paging root.
 - Does not parse the GDT/IDT, decode the TSS descriptor, inspect TSS RSP0/IST
   pointers, or walk any candidate-root translation.
-- Captures FS/GS selectors, not IA32_FS_BASE, IA32_GS_BASE, or
-  IA32_KERNEL_GS_BASE. It therefore does not describe all segment-related
-  addressing state.
+- Captures FS/GS selector values and the IA32_FS_BASE, IA32_GS_BASE, and
+  IA32_KERNEL_GS_BASE MSRs as separate fields. The selector and base state are
+  not interchangeable.
 - Does not capture the current CR3/CR4/EFER values; those must be refreshed and
   reconciled with the existing paging-context snapshot separately.
-- Is not called from kernel_entry; startup and the inherited UEFI root are
-  unchanged. The caller must provide a resident writable output record and
-  arrange an appropriate quiescent capture point (currently IF remains clear).
+- Kernel startup installs a private GDT and clears inherited FS/GS selectors
+  because bootstrap code does not use FS/GS addressing. The later snapshot
+  records the live FS/GS bases independently; no WRMSR is used to normalize
+  these selectors.
+- The routine is called by the opt-in M176 activation-readiness path only after
+  the candidate address space is built and sealed. The caller must provide a
+  resident writable output record and arrange a quiescent capture point
+  (currently IF remains clear). The candidate root remains inactive.
 
 This snapshot is deliberately partial. A later verifier must interpret the
 captured paging mode, PCID semantics, segment bases, descriptor state, TSS
