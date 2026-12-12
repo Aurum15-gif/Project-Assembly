@@ -987,12 +987,9 @@ kernel_entry:
     lea rdi, [rel direct_map_install_context]
     call direct_map_install
     mov [rel direct_map_install_status], eax
-    test eax, eax
-    jnz .direct_map_install_failed
 
-    ; Rebase the active-root page-access registry after allocator table-page
-    ; claims, then register the inactive root and every newly allocated table
-    ; page through fresh writable identity-alias and WB proofs.
+    ; Rebase the active-root page-access registry after any installer attempt,
+    ; including partial failures that may have allocated still-owned tables.
     lea rdi, [rel page_allocator_root_smoke_context]
     lea rsi, [rel direct_map_alias_context]
     mov rdx, [rel page_allocator_inactive_mapping_data_base]
@@ -1010,9 +1007,11 @@ kernel_entry:
     mov rax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.generation]
     cmp rax, [rel page_access_info_record + PAGE_ACCESS_INFO.allocator_generation]
     jne .direct_map_access_refresh_failed
+
+    cmp dword [rel direct_map_install_status], 0
+    jne .direct_map_install_failed
     cmp rax, [rel direct_map_install_info + DIRECT_MAP_INSTALL_INFO.allocator_generation]
     jne .direct_map_access_refresh_failed
-
     lea rdi, [rel serial_direct_map_install_ready]
     call arch_serial_write
     jmp .memory_map_done
@@ -1020,13 +1019,13 @@ kernel_entry:
     ; A partially rebuilt registry must not be consumed by later callers.
     mov dword [rel page_access_info_record + PAGE_ACCESS_INFO.flags], 0
     mov dword [rel page_access_info_record + PAGE_ACCESS_INFO.last_error], PAGE_ACCESS_ERROR_LEDGER
-    mov dword [rel direct_map_install_info + DIRECT_MAP_INSTALL_INFO.flags], (DIRECT_MAP_INSTALL_FLAG_VALID | DIRECT_MAP_INSTALL_FLAG_FAILED)
+    or dword [rel direct_map_install_info + DIRECT_MAP_INSTALL_INFO.flags], DIRECT_MAP_INSTALL_FLAG_FAILED
     mov dword [rel direct_map_install_info + DIRECT_MAP_INSTALL_INFO.last_error], DIRECT_MAP_INSTALL_ERROR_VERIFY
     jmp .direct_map_install_failed
 .direct_map_install_failed:
     lea rdi, [rel serial_direct_map_install_failed]
     call arch_serial_write
-    mov edi, [rel direct_map_access_refresh_status]
+    mov edi, [rel direct_map_install_status]
     call arch_serial_write_hex64
     mov edi, [rel direct_map_install_info + DIRECT_MAP_INSTALL_INFO.last_error]
     call arch_serial_write_hex64
