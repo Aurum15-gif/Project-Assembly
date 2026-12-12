@@ -479,7 +479,7 @@ def test_inactive_mapping_smoke_contract() -> None:
     assert unmap_smoke.count("call page_allocator_mapping_refresh_access") == 1
     assert unmap_smoke.count("call paging_space_unmap_page") == 2
     assert unmap_smoke.index("call paging_space_unmap_page") < unmap_smoke.rindex("call paging_space_unmap_page")
-    assert unmap_smoke.index("call paging_space_unmap_page") < unmap_smoke.index("PAGING_SPACE_UNMAP_CONTEXT.reclaimed_count")
+    assert unmap_smoke.rindex("call paging_space_unmap_page") < unmap_smoke.rindex("PAGING_SPACE_UNMAP_CONTEXT.reclaimed_count")
     assert unmap_smoke.rindex("call paging_space_unmap_page") < unmap_smoke.index("call page_allocator_mapping_refresh_access")
     assert "mov dword [rsp + MAP_SMOKE_UNMAP + PAGING_SPACE_UNMAP_CONTEXT.flags], PAGING_SPACE_UNMAP_CONTEXT_VALID" in unmap_smoke
     assert "cmp dword [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], 0" in unmap_smoke
