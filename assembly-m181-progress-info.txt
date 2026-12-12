@@ -7,8 +7,9 @@ that must not be mapped and requires PAGING_ERROR_NOT_PRESENT for each:
 1. the former firmware root page at its identity address (taken from the
    original active PAGING_INFO, and required to differ from the kernel root);
 2. the null page (VA 0).
-This shows firmware page tables are no longer reachable from the kernel's
-address space and that null dereferences fault. Failure prints stage, VA, and
+This verifies that the former firmware root page's old identity alias and the
+null page are absent from the kernel root. It does not prove that every former
+firmware page-table page is inaccessible through all possible aliases. Failure prints stage, VA, and
 flags and halts. The QEMU boot test requires the isolation marker before READY,
 and tools/check_source.py enforces both negative walks.
 
