@@ -30,6 +30,7 @@ DIRECT_MAP_INFO = (ROOT / "include/direct_map.inc").read_text()
 DIRECT_MAP = (ROOT / "kernel/mm/direct_map.asm").read_text()
 DIRECT_MAP_INSTALL_INFO = (ROOT / "include/direct_map_install.inc").read_text()
 DIRECT_MAP_INSTALL = (ROOT / "kernel/mm/direct_map_install.asm").read_text()
+ADDRESS_SPACE_BUILD = (ROOT / "kernel/mm/address_space_build.asm").read_text()
 CACHE_POLICY_INFO = (ROOT / "include/cache_policy.inc").read_text()
 CACHE_POLICY = (ROOT / "kernel/mm/cache_policy.asm").read_text()
 PAGING_INFO = (ROOT / "include/paging.inc").read_text()
@@ -1503,15 +1504,19 @@ if '"$BUILD/obj/kernel-direct-map-install.o"' not in BUILD.split("ld.lld", 1)[1]
     raise AssertionError("Direct-map installer is not linked")
 if "tools/test_direct_map_install.py" not in MAKEFILE or "tools/test_direct_map_install.py" not in MAKEFILE.split("py_compile", 1)[1]:
     raise AssertionError("Direct-map installer reference tests are not in make check/py_compile")
-if "call direct_map_install" not in KERNEL:
-    raise AssertionError("M174 inactive-root direct-map installation is not wired into startup")
+if "call address_space_build_inactive" not in KERNEL or "call address_space_build_seal" not in KERNEL:
+    raise AssertionError("M175 inactive direct-map + boot-continuity build/seal is not wired into startup")
 if "DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE" not in DIRECT_MAP_INSTALL:
     raise AssertionError("Installer success state does not distinguish a completed inactive build")
-install_call = KERNEL.index("call direct_map_install")
+build_call = KERNEL.index("call address_space_build_inactive")
+seal_call = KERNEL.index("call address_space_build_seal")
 mapping_smoke_call = KERNEL.index("call page_allocator_inactive_mapping_smoke")
-mapping_success_guard = KERNEL.rfind("cmp dword [rel page_allocator_mapping_smoke_status], 0", 0, install_call)
-if install_call <= mapping_smoke_call or mapping_success_guard <= mapping_smoke_call:
-    raise AssertionError("Direct-map installation must follow a successful inactive mapping/unmapping smoke")
+mapping_success_guard = KERNEL.rfind("cmp dword [rel page_allocator_mapping_smoke_status], 0", 0, build_call)
+refresh_call = KERNEL.index("call page_allocator_mapping_refresh_access", build_call)
+if build_call <= mapping_smoke_call or mapping_success_guard <= mapping_smoke_call:
+    raise AssertionError("Inactive address-space build must follow a successful M173 mapping/unmapping smoke")
+if not (build_call < refresh_call < seal_call):
+    raise AssertionError("Page-access registry reconciliation must occur after both installers and before sealing")
 for token in (
     "DIRECT_MAP_INSTALL_CONTEXT.target_paging_info",
     "inactive_root_smoke_target_info",
@@ -1523,11 +1528,24 @@ for token in (
     "page_allocator_inactive_mapping_data_base",
     "PAGE_ACCESS_INFO.mapping_count",
     "PAGE_ACCESS_INFO.allocator_generation",
-    "DIRECT_MAP_INSTALL_INFO.allocator_generation",
-    "serial_direct_map_install_ready",
+    "BOOT_MAP_INSTALL_INFO.allocator_generation",
+    "serial_address_space_build_ready",
 ):
     if token not in KERNEL:
-        raise AssertionError(f"Inactive direct-map startup integration is missing: {token}")
+        raise AssertionError(f"Inactive address-space startup integration is missing: {token}")
+for token in (
+    "DIRECT_MAP_INSTALL_INFO.allocator_generation",
+    "call direct_map_install",
+    "call boot_map_plan_build",
+    "call boot_map_install",
+    "PAGE_ACCESS_MAX_MAPPINGS - (1 + PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES)",
+    "address_space_build_validate_mapping_owner",
+    "call paging_space_register_verified",
+):
+    if token not in ADDRESS_SPACE_BUILD:
+        raise AssertionError(f"M175 inactive build orchestration is missing: {token}")
+if ADDRESS_SPACE_BUILD.index("call direct_map_install") > ADDRESS_SPACE_BUILD.index("call boot_map_plan_build") or ADDRESS_SPACE_BUILD.index("call boot_map_plan_build") > ADDRESS_SPACE_BUILD.index("call boot_map_install"):
+    raise AssertionError("Boot-map plan must be recomputed against the populated inactive root before install")
 direct_map_install_code = "\n".join(line.split(";", 1)[0] for line in DIRECT_MAP_INSTALL.splitlines())
 for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b", r"\binvpcid\b"):
     if re.search(forbidden, direct_map_install_code, re.IGNORECASE):
