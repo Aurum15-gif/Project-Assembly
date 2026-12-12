@@ -18,7 +18,6 @@ DEFAULT REL
 %include "include/cache_policy.inc"
 EXTERN direct_map_install
 EXTERN boot_map_install
-EXTERN boot_map_plan_build
 EXTERN boot_map_target_validate
 EXTERN page_allocator_validate_mapping_owner
 EXTERN paging_space_register_verified
