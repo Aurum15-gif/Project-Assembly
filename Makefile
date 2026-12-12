@@ -58,6 +58,7 @@ check-firmware:
 	python3 tools/test_ecam_authorization.py
 	python3 tools/test_ecam_read.py
 	python3 tools/test_paging_alias_guard.py
+	python3 tools/test_post_handoff_resolver.py
 	python3 tools/test_aml_pkglen.py
 	python3 tools/test_aml_walker.py
 	python3 tools/test_aml_namespace.py

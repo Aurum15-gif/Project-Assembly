@@ -1,0 +1,259 @@
+#!/usr/bin/env python3
+"""Reference model for M182 firmware page-table manifest and alias validation."""
+from __future__ import annotations
+
+from dataclasses import dataclass
+import unittest
+
+from test_paging_alias_guard import Root, ScanError, _scan_root, minimal_root
+
+PAGE = 0x1000
+U64_LIMIT = 1 << 64
+EFI_LOADER_DATA = 2
+EFI_BOOT_SERVICES_DATA = 4
+
+
+def enumerate_table_pages(root: Root, visit_limit: int) -> tuple[int, ...]:
+    """Return a deduplicated manifest after a complete structural tree scan."""
+    _scan_root(root, 0, 0, visit_limit)
+    address_limit = 1 << root.physical_bits
+    manifest: set[int] = set()
+    ancestors: set[int] = set()
+
+    def visit(table_pa: int, level: int) -> None:
+        if table_pa & (PAGE - 1) or table_pa + PAGE > address_limit:
+            raise ScanError("invalid table extent")
+        if table_pa in ancestors:
+            raise ScanError("page-table cycle")
+        if table_pa in manifest:
+            return
+        entries = root.tables.get(table_pa)
+        if entries is None:
+            raise ScanError("missing table backing")
+        manifest.add(table_pa)
+        ancestors.add(table_pa)
+        try:
+            for entry in entries.values():
+                if not (entry & 1):
+                    continue
+                is_leaf = level == 1 or (level in (2, 3) and (entry & (1 << 7)))
+                if not is_leaf:
+                    child = entry & 0x000FFFFFFFFFF000
+                    if child == 0:
+                        raise ScanError("zero child table address")
+                    visit(child, level - 1)
+        finally:
+            ancestors.remove(table_pa)
+
+    visit(root.root_pa, root.level_count)
+    if len(manifest) > visit_limit:
+        raise ScanError("manifest budget exhausted")
+    return tuple(sorted(manifest))
+
+
+@dataclass(frozen=True)
+class FirmwareDescriptor:
+    base: int
+    length: int
+    memory_type: int
+    wb: bool = True
+    safe_attributes: bool = True
+
+    @property
+    def end(self) -> int:
+        return self.base + self.length
+
+
+def validate_firmware_table_ownership(
+    manifest: tuple[int, ...], descriptors: tuple[FirmwareDescriptor, ...]
+) -> bool:
+    """Every page intersects exactly one safe descriptor that fully contains it."""
+    for descriptor in descriptors:
+        if (
+            descriptor.base < 0 or descriptor.base & (PAGE - 1)
+            or descriptor.length <= 0 or descriptor.length & (PAGE - 1)
+            or descriptor.end > U64_LIMIT
+        ):
+            return False
+    for pa in manifest:
+        if pa < 0 or pa & (PAGE - 1) or pa + PAGE > U64_LIMIT:
+            return False
+        intersecting = [
+            d for d in descriptors
+            if d.base < pa + PAGE and d.end > pa
+        ]
+        if len(intersecting) != 1:
+            return False
+        owner = intersecting[0]
+        if not (owner.base <= pa and pa + PAGE <= owner.end):
+            return False
+        if owner.memory_type not in (EFI_LOADER_DATA, EFI_BOOT_SERVICES_DATA):
+            return False
+        if not owner.wb or not owner.safe_attributes:
+            return False
+    return True
+
+
+@dataclass(frozen=True)
+class Alias:
+    physical_page: int
+    virtual_page: int
+    present: bool = True
+    writable: bool = False
+    user: bool = False
+    executable: bool = False
+    wb: bool = True
+
+
+def is_canonical_high(va: int, virtual_bits: int) -> bool:
+    if not 1 <= virtual_bits <= 63 or not 0 <= va < U64_LIMIT:
+        return False
+    sign = (va >> (virtual_bits - 1)) & 1
+    upper = va >> virtual_bits
+    expected = (1 << (64 - virtual_bits)) - 1 if sign else 0
+    return upper == expected and sign == 1
+
+
+def validate_alias_aperture(
+    manifest: tuple[int, ...],
+    aliases: tuple[Alias, ...],
+    aperture_base: int,
+    aperture_length: int,
+    virtual_bits: int = 48,
+) -> bool:
+    """Require a one-to-one, exact, read-only/NX/WB high-half alias per page."""
+    if aperture_base & (PAGE - 1) or aperture_length <= 0 or aperture_length & (PAGE - 1):
+        return False
+    aperture_end = aperture_base + aperture_length
+    if aperture_end > U64_LIMIT or aperture_end <= aperture_base:
+        return False
+    if len(aliases) != len(manifest):
+        return False
+    by_pa: dict[int, Alias] = {}
+    seen_va: set[int] = set()
+    for alias in aliases:
+        if alias.physical_page in by_pa or alias.virtual_page in seen_va:
+            return False
+        if alias.physical_page & (PAGE - 1) or alias.virtual_page & (PAGE - 1):
+            return False
+        if not (aperture_base <= alias.virtual_page and alias.virtual_page + PAGE <= aperture_end):
+            return False
+        if not is_canonical_high(alias.virtual_page, virtual_bits):
+            return False
+        if not alias.present or alias.writable or alias.user or alias.executable or not alias.wb:
+            return False
+        by_pa[alias.physical_page] = alias
+        seen_va.add(alias.virtual_page)
+    return set(by_pa) == set(manifest)
+
+
+def resolve_manifest_alias(
+    manifest: tuple[int, ...],
+    aliases: tuple[Alias, ...],
+    pa: int,
+    aperture_base: int,
+    aperture_length: int,
+    virtual_bits: int = 48,
+) -> int | None:
+    """No identity fallback: return only a fully validated manifest alias."""
+    if pa & (PAGE - 1) or pa not in manifest:
+        return None
+    if not validate_alias_aperture(
+        manifest, aliases, aperture_base, aperture_length, virtual_bits
+    ):
+        return None
+    matches = [a for a in aliases if a.physical_page == pa]
+    return matches[0].virtual_page if len(matches) == 1 else None
+
+
+class FirmwareTableManifestTests(unittest.TestCase):
+    def test_manifest_includes_every_level_and_root(self) -> None:
+        root = minimal_root()
+        self.assertEqual(enumerate_table_pages(root, 4), (0x1000, 0x2000, 0x3000, 0x4000))
+
+    def test_manifest_deduplicates_shared_child_tables(self) -> None:
+        root = minimal_root()
+        root.tables[0x2000][1] = 0x3000 | 1
+        self.assertEqual(enumerate_table_pages(root, 8), (0x1000, 0x2000, 0x3000, 0x4000))
+
+    def test_manifest_rejects_cycle_missing_page_and_budget_exhaustion(self) -> None:
+        root = minimal_root()
+        root.tables[0x1000][1] = 0x1000 | 1
+        with self.assertRaises(ScanError):
+            enumerate_table_pages(root, 16)
+        root = minimal_root()
+        del root.tables[0x3000]
+        with self.assertRaises(ScanError):
+            enumerate_table_pages(root, 16)
+        with self.assertRaises(ScanError):
+            enumerate_table_pages(minimal_root(), 3)
+
+    def test_firmware_owner_requires_full_page_in_reserved_loader_memory(self) -> None:
+        manifest = (0x1000, 0x2000)
+        self.assertTrue(validate_firmware_table_ownership(
+            manifest, (FirmwareDescriptor(0x1000, 0x2000, EFI_LOADER_DATA),)
+        ))
+        self.assertTrue(validate_firmware_table_ownership(
+            manifest, (FirmwareDescriptor(0x1000, 0x1000, EFI_LOADER_DATA),
+                       FirmwareDescriptor(0x2000, 0x1000, EFI_BOOT_SERVICES_DATA))
+        ))
+        self.assertFalse(validate_firmware_table_ownership(
+            manifest, (FirmwareDescriptor(0x1000, 0x2000, 7),)
+        ))
+        self.assertFalse(validate_firmware_table_ownership(
+            manifest, (FirmwareDescriptor(0x1000, 0x1000 + 0x800, EFI_LOADER_DATA),)
+        ))
+        self.assertFalse(validate_firmware_table_ownership(
+            manifest, (FirmwareDescriptor(0x1000, 0x2000, EFI_LOADER_DATA),
+                       FirmwareDescriptor(0x1000, 0x2000, EFI_BOOT_SERVICES_DATA))
+        ))
+        self.assertFalse(validate_firmware_table_ownership(
+            manifest, (FirmwareDescriptor(0x1000, 0x2000, EFI_LOADER_DATA),
+                       FirmwareDescriptor(0x1800, 0x1000, EFI_BOOT_SERVICES_DATA))
+        ))
+        self.assertFalse(validate_firmware_table_ownership(
+            manifest, (FirmwareDescriptor(0x1000, U64_LIMIT, EFI_LOADER_DATA),)
+        ))
+        self.assertFalse(validate_firmware_table_ownership(
+            manifest, (FirmwareDescriptor(0x1000, 0x2000, EFI_LOADER_DATA, wb=False),)
+        ))
+        self.assertFalse(validate_firmware_table_ownership(
+            manifest, (FirmwareDescriptor(0x1000, 0x2000, EFI_LOADER_DATA, safe_attributes=False),)
+        ))
+
+    def test_aperture_requires_exact_ro_nx_wb_supervisor_aliases(self) -> None:
+        manifest = (0x1000, 0x2000)
+        aliases = (Alias(0x1000, 0xFFFF900000001000),
+                   Alias(0x2000, 0xFFFF900000002000))
+        self.assertTrue(validate_alias_aperture(manifest, aliases, 0xFFFF900000000000, 0x3000))
+        self.assertFalse(validate_alias_aperture(manifest, aliases[:1], 0xFFFF900000000000, 0x3000))
+        self.assertFalse(validate_alias_aperture(
+            manifest, (aliases[0], Alias(0x2000, 0xFFFF900000002000, writable=True)),
+            0xFFFF900000000000, 0x3000
+        ))
+        self.assertFalse(validate_alias_aperture(
+            manifest, (aliases[0], Alias(0x2000, 0xFFFF900000002000, executable=True)),
+            0xFFFF900000000000, 0x3000
+        ))
+        self.assertFalse(validate_alias_aperture(
+            manifest, (aliases[0], Alias(0x2000, 0xFFFF900000002000, user=True)),
+            0xFFFF900000000000, 0x3000
+        ))
+        self.assertFalse(validate_alias_aperture(
+            manifest, (aliases[0], Alias(0x2000, 0xFFFF900000002000, wb=False)),
+            0xFFFF900000000000, 0x3000
+        ))
+
+    def test_manifest_resolver_has_no_identity_fallback(self) -> None:
+        manifest = (0x1000, 0x2000)
+        aliases = (Alias(0x1000, 0xFFFF900000001000),
+                   Alias(0x2000, 0xFFFF900000002000))
+        self.assertEqual(resolve_manifest_alias(manifest, aliases, 0x1000, 0xFFFF900000000000, 0x3000), 0xFFFF900000001000)
+        self.assertEqual(resolve_manifest_alias(manifest, aliases, 0x2000, 0xFFFF900000000000, 0x3000), 0xFFFF900000002000)
+        self.assertIsNone(resolve_manifest_alias(manifest, aliases, 0x3000, 0xFFFF900000000000, 0x3000))
+        self.assertIsNone(resolve_manifest_alias(manifest, aliases, 0x1001, 0xFFFF900000000000, 0x3000))
+        self.assertIsNone(resolve_manifest_alias(manifest, aliases[:1], 0x1000, 0xFFFF900000000000, 0x3000))
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
