@@ -32,6 +32,7 @@ default rel
 
 global kernel_entry
 global paging_root_set_info_record
+global kernel_boot_info_pointer
 extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
@@ -121,6 +122,7 @@ kernel_entry:
     mov rcx, rax
     xor eax, eax
     rep stosb
+    mov [rel kernel_boot_info_pointer], r12
 
     ; Replace firmware descriptor tables before installing our own IDT.
     call arch_init_descriptors
@@ -1516,6 +1518,9 @@ font8x8:
     db 0x7E,0x02,0x04,0x18,0x20,0x40,0x7E,0x00 ; Z
 
 section .bss nobits alloc noexec write align=16
+alignb 8
+kernel_boot_info_pointer:
+    resq 1
 alignb 16
 paging_info_record:
     resb PAGING_INFO_size
