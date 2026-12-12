@@ -12,6 +12,8 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 PAGING_SPACE_SOURCE = (ROOT / "kernel/mm/paging_space.asm").read_text()
 PAGING_SOURCE = (ROOT / "kernel/mm/paging.asm").read_text()
+PAGING_COMMIT_SOURCE = (ROOT / "kernel/mm/paging_commit.asm").read_text()
+PAGING_COMMIT_FULL_SOURCE = (ROOT / "kernel/mm/paging_commit_full.asm").read_text()
 ROOT_SET_SOURCE = (ROOT / "kernel/mm/paging_root_set.asm").read_text()
 APERTURE_ABI = (ROOT / "include/paging_aperture.inc").read_text()
 
@@ -284,8 +286,13 @@ def aperture_map_authorized(
     root_generation: int,
     virtual_page: int,
     physical_page: int,
+    *,
+    map_flags: int = 1 << 2,  # PAGING_MAP_FLAG_NX: supervisor, read-only, NX, WB
+    page_size: int = PAGE,
 ) -> bool:
-    """Authorize exactly one occupied hash slot for the bound inactive root generation."""
+    """Authorize exactly one RO/supervisor/NX/WB manifest slot for the bound root."""
+    if map_flags != (1 << 2) or page_size != PAGE:
+        return False
     if token is not reservation.token:
         return False
     if root_pa != reservation.root_pa or root_generation != reservation.root_generation:
@@ -971,7 +978,7 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
     def test_registry_is_distinct_root_scoped_and_bounded(self) -> None:
         self.assertIn("%define PAGING_APERTURE_MAX_RESERVATIONS 16", APERTURE_ABI)
         self.assertIn("struc PAGING_APERTURE_ROW", APERTURE_ABI)
-        self.assertIn("PAGING_APERTURE_ROW_size != 88", APERTURE_ABI)
+        self.assertIn("PAGING_APERTURE_ROW_size != 96", APERTURE_ABI)
         self.assertIn("PAGING_APERTURE_ROW.root_generation", PAGING_SPACE_SOURCE)
         self.assertIn("PAGING_APERTURE_ROW.manifest_fingerprint", PAGING_SPACE_SOURCE)
         self.assertIn("paging_aperture_registry_validate_internal", PAGING_SPACE_SOURCE)
@@ -989,7 +996,8 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_ALIAS_MANIFEST_HASH_SLOTS", block)
         self.assertIn("PAGING_ERROR_NOT_PRESENT", block)
         self.assertIn("mov dword [rel paging_aperture_registry_state], 2", block)
-        self.assertIn("mov dword [rel paging_aperture_registry_state], PAGING_APERTURE_ROW_VALID", block)
+        self.assertIn("mov dword [rel paging_aperture_registry_state], PAGING_APERTURE_REGISTRY_VALID", block)
+        self.assertIn("PAGING_APERTURE_ROW.root_set_pointer", block)
 
     def test_planner_and_ledger_reject_full_reserved_interval(self) -> None:
         self.assertIn("EXTERN paging_aperture_check_range", PAGING_SOURCE)
@@ -1016,6 +1024,69 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_ROOT_SET_STATUS_NOT_EMPTY", unregister)
         self.assertIn("call paging_aperture_root_has_reservation", finalize)
         self.assertIn(".finalize_not_empty", finalize)
+
+
+    def test_capability_authorizes_only_exact_ro_supervisor_nx_wb_manifest_slots(self) -> None:
+        root = minimal_root()
+        manifest = tuple(sorted({root.root_pa, *root.children.keys()}))
+        aliases = build_aperture_alias_plan(manifest, 0xFFFF800000000000, 48)
+        reservation = reserve_aperture_model(
+            root.root_pa, 9, manifest, aliases, 0xFFFF800000000000
+        )
+        self.assertIsNotNone(reservation)
+        assert reservation is not None
+        item = aliases[0]
+        self.assertTrue(
+            aperture_map_authorized(
+                reservation, reservation.token, root.root_pa, 9,
+                item.virtual_page, item.physical_page,
+            )
+        )
+        self.assertFalse(
+            aperture_map_authorized(
+                reservation, reservation.token, root.root_pa, 9,
+                item.virtual_page, item.physical_page, map_flags=0,
+            )
+        )
+        self.assertFalse(
+            aperture_map_authorized(
+                reservation, reservation.token, root.root_pa, 9,
+                item.virtual_page, item.physical_page, map_flags=(1 << 0) | (1 << 2),
+            )
+        )
+        self.assertFalse(
+            aperture_map_authorized(
+                reservation, reservation.token, root.root_pa, 9,
+                item.virtual_page, item.physical_page, map_flags=(1 << 1) | (1 << 2),
+            )
+        )
+        self.assertFalse(
+            aperture_map_authorized(
+                reservation, reservation.token, root.root_pa, 9,
+                item.virtual_page, item.physical_page, map_flags=(1 << 3) | (1 << 2),
+            )
+        )
+        self.assertFalse(
+            aperture_map_authorized(
+                reservation, reservation.token, root.root_pa, 9,
+                item.virtual_page, item.physical_page, page_size=0x200000,
+            )
+        )
+
+    def test_planner_and_both_commit_backends_revalidate_capability(self) -> None:
+        self.assertIn("call paging_aperture_authorize_plan", PAGING_SOURCE)
+        self.assertIn("call paging_aperture_authorize_commit", PAGING_COMMIT_SOURCE)
+        self.assertIn("call paging_aperture_authorize_commit", PAGING_COMMIT_FULL_SOURCE)
+        plan = PAGING_SPACE_SOURCE.split("paging_aperture_authorize_plan:", 1)[1].split(
+            "paging_aperture_authorize_commit:", 1
+        )[0]
+        commit = PAGING_SPACE_SOURCE.split("paging_aperture_authorize_commit:", 1)[1]
+        self.assertIn("PAGING_MAP_FLAG_NX", plan)
+        self.assertIn("PAGING_APERTURE_ROW_BUILDING", commit)
+        self.assertIn("PAGING_SPACE_INFO.generation", commit)
+        self.assertIn("PAGING_ROOT_SET_INFO.generation", commit)
+        self.assertIn("call paging_alias_manifest_validate", commit)
+        self.assertIn("PAGING_APERTURE_ROW.manifest_fingerprint", commit)
 
 
 if __name__ == "__main__":
