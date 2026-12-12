@@ -1408,6 +1408,7 @@ address_space_build_verify_descriptor_state:
     sub rsp, 88
     mov rbx, rdi
     mov r12, rsi
+    mov dword [rel address_space_activation_stage_record], 40
 
     ; The captured descriptor snapshot must still match live CPU state.
     ; Require IF=0 and re-read GDTR/IDTR/TR and all segment selectors.
@@ -1458,6 +1459,7 @@ address_space_build_verify_descriptor_state:
     call address_space_build_verify_transition_state
     test eax, eax
     jnz .descriptor_return
+    mov dword [rel address_space_activation_stage_record], 41
 
     ; Validate the paging-mode snapshot and mapped FS/GS base anchors before
     ; inspecting the descriptor bytes that rely on this CPU state.
@@ -1466,6 +1468,7 @@ address_space_build_verify_descriptor_state:
     call address_space_build_verify_cpu_state
     test eax, eax
     jnz .descriptor_return
+    mov dword [rel address_space_activation_stage_record], 42
 
     ; Share the validated live cache-policy snapshot with all later GDT,
     ; TSS stack, and IDT handler range walks.
@@ -1480,6 +1483,7 @@ address_space_build_verify_descriptor_state:
     test rax, 7
     jnz .descriptor_input
     mov [rsp + 16], rax
+    mov dword [rel address_space_activation_stage_record], 43
 
     ; This bootstrap GDT has exactly five 8-byte slots, including a 16-byte
     ; 64-bit TSS descriptor at selector 0x18.
@@ -1714,6 +1718,7 @@ address_space_build_verify_descriptor_state:
     jmp .descriptor_idt_loop
 
 .descriptor_ok:
+    mov dword [rel address_space_activation_stage_record], 44
     xor eax, eax
     jmp .descriptor_return
 .descriptor_failed:
@@ -1759,6 +1764,7 @@ address_space_build_verify_transition_preconditions:
     mov rbx, rdi
     mov r12, rsi
     mov dword [rsp + 320], 0      ; global mutation lock held
+    mov dword [rel address_space_activation_stage_record], 10
 
     ; A BSP-only, quiescent audit requires interrupts already disabled.
     pushfq
@@ -1795,6 +1801,7 @@ address_space_build_verify_transition_preconditions:
     call paging_space_validate_pair
     test eax, eax
     jnz .precond_stale
+    mov dword [rel address_space_activation_stage_record], 11
 
     ; Take all mutable metadata snapshots under the shared mutation lock.
     pushfq
@@ -1805,6 +1812,7 @@ address_space_build_verify_transition_preconditions:
     test eax, eax
     jz .precond_lock_error
     mov dword [rsp + 320], 1
+    mov dword [rel address_space_activation_stage_record], 12
 
     cmp dword [rbp + ADDRESS_SPACE_BUILD_INFO.flags], (ADDRESS_SPACE_BUILD_FLAG_VALID | ADDRESS_SPACE_BUILD_FLAG_STARTED | ADDRESS_SPACE_BUILD_FLAG_DIRECT_OK | ADDRESS_SPACE_BUILD_FLAG_BOOT_OK | ADDRESS_SPACE_BUILD_FLAG_SEALED | ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK)
     jne .precond_incomplete
@@ -1966,6 +1974,7 @@ address_space_build_verify_transition_preconditions:
     cmp rcx, [rsp + 112]          ; sealed build generation == allocator generation
     jne .precond_bad_allocator
     mov [rsp + 80], rcx
+    mov dword [rel address_space_activation_stage_record], 13
     mov eax, [rax + PAGE_ALLOCATOR_INFO.flags]
     mov [rsp + 324], eax
     mov rax, [rsp + 40]
@@ -2006,6 +2015,7 @@ address_space_build_verify_transition_preconditions:
     call cache_policy_verify_live_snapshot
     test eax, eax
     jnz .precond_stale
+    mov dword [rel address_space_activation_stage_record], 14
 
     ; Capture the immutable install-result records and their root/generation
     ; identities. Direct-map allocator generation may precede boot-map's final
@@ -2049,6 +2059,7 @@ address_space_build_verify_transition_preconditions:
     cmp rdx, [rsp + 80]
     jne .precond_bad_allocator
     mov [rsp + 304], rax
+    mov dword [rel address_space_activation_stage_record], 15
 
     ; Root inventory is mandatory and must be complete, sealed, and inactive
     ; for this candidate root. A lock protects generation/row snapshot reads.
@@ -2089,15 +2100,18 @@ address_space_build_verify_transition_preconditions:
     jz .precond_registry_locked
     call paging_global_lock_release
     mov dword [rsp + 320], 0
+    mov dword [rel address_space_activation_stage_record], 16
 
     ; Run the full M152 fatal exception-path audit. It composes the descriptor,
     ; CPU-mode, stack and handler-target checks, then verifies the exception
     ; entry/dispatcher, serial writer, diagnostic strings and state mappings.
     mov rdi, rbx
     mov rsi, r12
+    mov dword [rel address_space_activation_stage_record], 17
     call address_space_build_verify_fault_path
     test eax, eax
     jnz .precond_return
+    mov dword [rel address_space_activation_stage_record], 18
 
     ; Revalidate the active/candidate pair and live raw cache state after the
     ; long range walk, before taking the second metadata generation snapshot.
@@ -2110,6 +2124,7 @@ address_space_build_verify_transition_preconditions:
     call cache_policy_verify_live_snapshot
     test eax, eax
     jnz .precond_stale
+    mov dword [rel address_space_activation_stage_record], 19
 
     pushfq
     pop rax
@@ -2119,6 +2134,7 @@ address_space_build_verify_transition_preconditions:
     test eax, eax
     jz .precond_lock_error
     mov dword [rsp + 320], 1
+    mov dword [rel address_space_activation_stage_record], 20
     mov rdi, [rsp + 48]
     call paging_root_set_validate_locked
     cmp eax, 1
@@ -2165,6 +2181,7 @@ address_space_build_verify_transition_preconditions:
     mov eax, [r13 + PAGING_SPACE_INFO.mapping_capacity]
     cmp eax, [rsp + 316]
     jne .precond_generation_locked
+    mov dword [rel address_space_activation_stage_record], 21
     mov rax, [r13 + PAGING_SPACE_INFO.root_physical]
     cmp rax, [rsp + 128]
     jne .precond_generation_locked
@@ -2220,6 +2237,7 @@ address_space_build_verify_transition_preconditions:
     mov eax, [r15 + PAGE_ALLOCATOR_INFO.owner_capacity]
     cmp eax, [rsp + 452]
     jne .precond_generation_locked
+    mov dword [rel address_space_activation_stage_record], 22
 
     ; The installer contexts/results and cache-policy pointer are immutable
     ; inputs to the audit. Refuse a context swap even if all generations match.
@@ -2302,6 +2320,7 @@ address_space_build_verify_transition_preconditions:
     mov rax, [r14 + PAGING_SPACE_CONTEXT.flags]
     cmp rax, [rsp + 416]
     jne .precond_generation_locked
+    mov dword [rel address_space_activation_stage_record], 23
 
     mov r15, [rsp + 24]
     mov eax, [r15 + PAGING_INFO.flags]
@@ -2374,6 +2393,7 @@ address_space_build_verify_transition_preconditions:
     call cache_policy_verify_live_snapshot
     test eax, eax
     jnz .precond_stale
+    mov dword [rel address_space_activation_stage_record], 24
     xor eax, eax
     jmp .precond_return
 
@@ -2495,6 +2515,7 @@ address_space_build_verify_fault_path:
     sub rsp, 8
     mov rbx, rdi
     mov r12, rsi
+    mov dword [rel address_space_activation_stage_record], 30
 
     ; Reuse the descriptor verifier: it proves all gate targets and TSS IST
     ; stacks are present, supervisor-only, identity mapped, and cache-valid.
@@ -2503,6 +2524,7 @@ address_space_build_verify_fault_path:
     call address_space_build_verify_descriptor_state
     test eax, eax
     jnz .fault_return
+    mov dword [rel address_space_activation_stage_record], 31
 
     mov r13, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_context]
     test r13, r13
@@ -2526,6 +2548,7 @@ address_space_build_verify_fault_path:
     jz .fault_bad_context
     test r15, 7
     jnz .fault_bad_context
+    mov dword [rel address_space_activation_stage_record], 32
 
 %macro VERIFY_FAULT_PATH_RANGE 3
     lea rcx, [rel %1]
@@ -2559,6 +2582,7 @@ address_space_build_verify_fault_path:
     VERIFY_FAULT_PATH_RANGE fault_diagnostics_start, fault_diagnostics_end, ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX
     VERIFY_FAULT_PATH_RANGE serial_ready, serial_ready_end, ADDRESS_SPACE_TRANSITION_MAP_WRITE | ADDRESS_SPACE_TRANSITION_MAP_NX
 %undef VERIFY_FAULT_PATH_RANGE
+    mov dword [rel address_space_activation_stage_record], 33
 
     xor eax, eax
     jmp .fault_return
