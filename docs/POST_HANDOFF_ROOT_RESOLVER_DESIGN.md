@@ -284,3 +284,21 @@ This gate does not itself install all manifest slots, verify the completed
 65,536-slot aperture, or rebind the resolver. The resolver-ready state and
 post-handoff mutation remain disabled until a separate complete-aperture
 verification and lifecycle transition succeeds.
+
+
+## M182 complete-aperture verification
+
+`paging_aperture_verify(root_set_info, space_info, space_context, token)`
+is the only transition from `BUILDING` to `VERIFIED`. With interrupts disabled
+and the shared mutation lock held, it revalidates the exact inactive root,
+space generation, root-set pointer/generation, manifest identity, and full
+manifest fingerprint. It then walks all 65,536 4-KiB virtual slots. Every
+occupied hash slot must translate to its exact manifest PA with a 4-KiB leaf,
+effective supervisor/read-only/NX permissions, and WB cache attributes; every
+empty hash slot must remain not-present. The manifest fingerprint and root
+identities are checked again after the walk. Any mismatch leaves the
+reservation unverified and fails closed.
+
+A `VERIFIED` reservation is terminal for further aperture mapping. This
+verifier does not itself rebind the resolver or enable post-handoff mutation;
+those remain separately gated.
