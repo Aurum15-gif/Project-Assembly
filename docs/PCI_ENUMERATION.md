@@ -7,11 +7,15 @@ Mechanism #1 through I/O ports `0xCF8` and `0xCFC`. It scans bus numbers 0–255
 device numbers 0–31, and functions 0–7 only when function zero reports the
 multifunction bit.
 
-For each present function, it records:
+For each present function, it records a fixed 16-byte `PCI_DEVICE_RECORD`:
 
 - Vendor ID and device ID (configuration dword at offset `0x00`).
 - Revision, programming interface, subclass, and class (dword at `0x08`).
 - Bus, device, function, and header type.
+- An explicit `PCI_DEVICE_FLAG_PRESENT` bit in the record flags word.
+
+The assembly and tests use named record fields with compile-time size and
+flags-offset assertions instead of relying on anonymous byte offsets.
 
 The inventory is fixed at 128 functions. If more are present, `truncated` is
 set and enumeration stops without writing outside the record. The 2,064-byte
