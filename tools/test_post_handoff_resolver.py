@@ -67,17 +67,26 @@ class FirmwareDescriptor:
 def validate_firmware_table_ownership(
     manifest: tuple[int, ...], descriptors: tuple[FirmwareDescriptor, ...]
 ) -> bool:
-    """Every full page must fit in exactly one safe reserved firmware descriptor."""
+    """Every page intersects exactly one safe descriptor that fully contains it."""
+    for descriptor in descriptors:
+        if (
+            descriptor.base < 0 or descriptor.base & (PAGE - 1)
+            or descriptor.length <= 0 or descriptor.length & (PAGE - 1)
+            or descriptor.end > U64_LIMIT
+        ):
+            return False
     for pa in manifest:
-        if pa & (PAGE - 1) or pa + PAGE > U64_LIMIT:
+        if pa < 0 or pa & (PAGE - 1) or pa + PAGE > U64_LIMIT:
             return False
-        covers = [
+        intersecting = [
             d for d in descriptors
-            if d.base <= pa and pa + PAGE <= d.end
+            if d.base < pa + PAGE and d.end > pa
         ]
-        if len(covers) != 1:
+        if len(intersecting) != 1:
             return False
-        owner = covers[0]
+        owner = intersecting[0]
+        if not (owner.base <= pa and pa + PAGE <= owner.end):
+            return False
         if owner.memory_type not in (EFI_LOADER_DATA, EFI_BOOT_SERVICES_DATA):
             return False
         if not owner.wb or not owner.safe_attributes:
@@ -138,17 +147,23 @@ def validate_alias_aperture(
     return set(by_pa) == set(manifest)
 
 
-def resolve_manifest_alias(manifest: tuple[int, ...], aliases: tuple[Alias, ...], pa: int) -> int | None:
-    """No identity fallback: return only a manifest-backed complete page alias."""
+def resolve_manifest_alias(
+    manifest: tuple[int, ...],
+    aliases: tuple[Alias, ...],
+    pa: int,
+    aperture_base: int,
+    aperture_length: int,
+    virtual_bits: int = 48,
+) -> int | None:
+    """No identity fallback: return only a fully validated manifest alias."""
     if pa & (PAGE - 1) or pa not in manifest:
         return None
+    if not validate_alias_aperture(
+        manifest, aliases, aperture_base, aperture_length, virtual_bits
+    ):
+        return None
     matches = [a for a in aliases if a.physical_page == pa]
-    if len(matches) != 1:
-        return None
-    alias = matches[0]
-    if not alias.present or alias.writable or alias.user or alias.executable or not alias.wb:
-        return None
-    return alias.virtual_page
+    return matches[0].virtual_page if len(matches) == 1 else None
 
 
 class FirmwareTableManifestTests(unittest.TestCase):
@@ -193,6 +208,13 @@ class FirmwareTableManifestTests(unittest.TestCase):
                        FirmwareDescriptor(0x1000, 0x2000, EFI_BOOT_SERVICES_DATA))
         ))
         self.assertFalse(validate_firmware_table_ownership(
+            manifest, (FirmwareDescriptor(0x1000, 0x2000, EFI_LOADER_DATA),
+                       FirmwareDescriptor(0x1800, 0x1000, EFI_BOOT_SERVICES_DATA))
+        ))
+        self.assertFalse(validate_firmware_table_ownership(
+            manifest, (FirmwareDescriptor(0x1000, U64_LIMIT, EFI_LOADER_DATA),)
+        ))
+        self.assertFalse(validate_firmware_table_ownership(
             manifest, (FirmwareDescriptor(0x1000, 0x2000, EFI_LOADER_DATA, wb=False),)
         ))
         self.assertFalse(validate_firmware_table_ownership(
@@ -225,10 +247,10 @@ class FirmwareTableManifestTests(unittest.TestCase):
     def test_manifest_resolver_has_no_identity_fallback(self) -> None:
         manifest = (0x1000, 0x2000)
         aliases = (Alias(0x1000, 0xFFFF900000001000),)
-        self.assertEqual(resolve_manifest_alias(manifest, aliases, 0x1000), 0xFFFF900000001000)
-        self.assertIsNone(resolve_manifest_alias(manifest, aliases, 0x2000))
-        self.assertIsNone(resolve_manifest_alias(manifest, aliases, 0x3000))
-        self.assertIsNone(resolve_manifest_alias(manifest, aliases, 0x1001))
+        self.assertEqual(resolve_manifest_alias(manifest, aliases, 0x1000, 0xFFFF900000000000, 0x3000), 0xFFFF900000001000)
+        self.assertIsNone(resolve_manifest_alias(manifest, aliases, 0x2000, 0xFFFF900000000000, 0x3000))
+        self.assertIsNone(resolve_manifest_alias(manifest, aliases, 0x3000, 0xFFFF900000000000, 0x3000))
+        self.assertIsNone(resolve_manifest_alias(manifest, aliases, 0x1001, 0xFFFF900000000000, 0x3000))
 
 
 if __name__ == "__main__":
