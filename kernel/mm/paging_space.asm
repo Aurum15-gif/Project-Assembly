@@ -35,6 +35,7 @@ DEFAULT REL
 %include "include/paging_alias_guard.inc"
 %include "include/paging_root_set.inc"
 %include "include/paging_aperture.inc"
+%include "include/cache_policy.inc"
 %include "include/page_allocator.inc"
 
 EXTERN paging_walk_virtual
