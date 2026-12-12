@@ -213,6 +213,90 @@ def build_aperture_alias_plan(
     return aliases
 
 
+@dataclass(frozen=True)
+class ApertureReservation:
+    root_pa: int
+    root_generation: int
+    aperture_base: int
+    slot_count: int
+    manifest_by_slot: tuple[tuple[int, int], ...]
+    token: object
+
+    @property
+    def aperture_end(self) -> int:
+        return self.aperture_base + self.slot_count * PAGE
+
+
+def reserve_aperture_model(
+    root_pa: int,
+    root_generation: int,
+    manifest: tuple[int, ...],
+    aliases: tuple[Alias, ...],
+    aperture_base: int,
+    existing_ranges: tuple[tuple[int, int], ...] = (),
+    virtual_bits: int = 48,
+) -> ApertureReservation | None:
+    """Reserve the whole sparse aperture only when its complete VA interval is unused."""
+    slot_count = 65536
+    length = slot_count * PAGE
+    end = aperture_base + length
+    if root_pa <= 0 or root_pa & (PAGE - 1) or root_generation <= 0:
+        return None
+    if end > U64_LIMIT or end <= aperture_base:
+        return None
+    if not is_canonical_high(aperture_base, virtual_bits) or not is_canonical_high(end - 1, virtual_bits):
+        return None
+    if not validate_alias_aperture(manifest, aliases, aperture_base, length, virtual_bits):
+        return None
+    for start, stop in existing_ranges:
+        if start < 0 or stop <= start or stop > U64_LIMIT:
+            return None
+        if start < end and aperture_base < stop:
+            return None
+    manifest_by_slot = tuple(sorted(
+        ((a.virtual_page - aperture_base) // PAGE, a.physical_page)
+        for a in aliases
+    ))
+    if len(manifest_by_slot) != len(manifest):
+        return None
+    return ApertureReservation(
+        root_pa, root_generation, aperture_base, slot_count, manifest_by_slot, object()
+    )
+
+
+def aperture_map_authorized(
+    reservation: ApertureReservation,
+    token: object,
+    root_pa: int,
+    root_generation: int,
+    virtual_page: int,
+    physical_page: int,
+) -> bool:
+    """Authorize exactly one occupied hash slot for the bound inactive root generation."""
+    if token is not reservation.token:
+        return False
+    if root_pa != reservation.root_pa or root_generation != reservation.root_generation:
+        return False
+    if virtual_page & (PAGE - 1) or physical_page & (PAGE - 1):
+        return False
+    offset = virtual_page - reservation.aperture_base
+    if offset < 0 or offset >= reservation.slot_count * PAGE or offset % PAGE:
+        return False
+    slot = offset // PAGE
+    return (slot, physical_page) in reservation.manifest_by_slot
+
+
+def ordinary_mapping_overlaps_aperture(
+    reservation: ApertureReservation, virtual_base: int, byte_length: int
+) -> bool:
+    if virtual_base < 0 or byte_length <= 0:
+        return True
+    end = virtual_base + byte_length
+    if end > U64_LIMIT or end <= virtual_base:
+        return True
+    return virtual_base < reservation.aperture_end and reservation.aperture_base < end
+
+
 class FirmwareTableManifestTests(unittest.TestCase):
     def test_manifest_includes_every_level_and_root(self) -> None:
         root = minimal_root()
@@ -402,6 +486,69 @@ class FirmwareTableManifestTests(unittest.TestCase):
             {0x1000: base + 0x7C15 * PAGE, 0x2000: base + 0xF82A * PAGE},
         )
         self.assertIsNone(build_aperture_alias_plan((0x1000,), base, 48))
+
+    def test_aperture_reservation_binds_root_generation_and_occupied_slots(self) -> None:
+        manifest = (0x1000, 0x2000)
+        base = 0xFFFF900000000000
+        aliases = build_aperture_alias_plan(manifest, base)
+        self.assertIsNotNone(aliases)
+        assert aliases is not None
+        reservation = reserve_aperture_model(0x8000, 7, manifest, aliases, base)
+        self.assertIsNotNone(reservation)
+        assert reservation is not None
+        by_pa = {a.physical_page: a.virtual_page for a in aliases}
+        self.assertTrue(aperture_map_authorized(
+            reservation, reservation.token, 0x8000, 7, by_pa[0x1000], 0x1000
+        ))
+        self.assertFalse(aperture_map_authorized(
+            reservation, object(), 0x8000, 7, by_pa[0x1000], 0x1000
+        ))
+        self.assertFalse(aperture_map_authorized(
+            reservation, reservation.token, 0x9000, 7, by_pa[0x1000], 0x1000
+        ))
+        self.assertFalse(aperture_map_authorized(
+            reservation, reservation.token, 0x8000, 8, by_pa[0x1000], 0x1000
+        ))
+        self.assertFalse(aperture_map_authorized(
+            reservation, reservation.token, 0x8000, 7, by_pa[0x1000], 0x3000
+        ))
+        self.assertFalse(aperture_map_authorized(
+            reservation, reservation.token, 0x8000, 7, base + PAGE, 0x1000
+        ))
+
+    def test_aperture_reservation_rejects_any_existing_interval_overlap(self) -> None:
+        manifest = (0x1000,)
+        base = 0xFFFF900000000000
+        aliases = build_aperture_alias_plan(manifest, base)
+        self.assertIsNotNone(aliases)
+        assert aliases is not None
+        length = 65536 * PAGE
+        for interval in (
+            (base, base + PAGE),
+            (base - PAGE, base + PAGE),
+            (base + length - PAGE, base + length + PAGE),
+        ):
+            self.assertIsNone(reserve_aperture_model(
+                0x8000, 1, manifest, aliases, base, (interval,)
+            ))
+        reservation = reserve_aperture_model(0x8000, 1, manifest, aliases, base)
+        self.assertIsNotNone(reservation)
+        assert reservation is not None
+        self.assertTrue(ordinary_mapping_overlaps_aperture(reservation, base + 17 * PAGE, PAGE))
+        self.assertTrue(ordinary_mapping_overlaps_aperture(reservation, base - PAGE, 2 * PAGE))
+        self.assertFalse(ordinary_mapping_overlaps_aperture(reservation, base - PAGE, PAGE))
+
+    def test_aperture_reservation_rejects_invalid_root_and_stale_aliases(self) -> None:
+        manifest = (0x1000,)
+        base = 0xFFFF900000000000
+        aliases = build_aperture_alias_plan(manifest, base)
+        self.assertIsNotNone(aliases)
+        assert aliases is not None
+        self.assertIsNone(reserve_aperture_model(0, 1, manifest, aliases, base))
+        self.assertIsNone(reserve_aperture_model(0x8001, 1, manifest, aliases, base))
+        self.assertIsNone(reserve_aperture_model(0x8000, 0, manifest, aliases, base))
+        wrong = (Alias(0x2000, aliases[0].virtual_page),)
+        self.assertIsNone(reserve_aperture_model(0x8000, 1, manifest, wrong, base))
 
     def test_existing_space_ledger_page_limit_exceeds_manifest_budget(self) -> None:
         from pathlib import Path
