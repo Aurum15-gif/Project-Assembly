@@ -266,6 +266,10 @@ def mapped_space(*, levels: int = 4, pages: int = 1, flags: int = WRITE | NX,
 
 
 class UnmapAssemblyContractTests(unittest.TestCase):
+    def test_path_depth_is_zero_extended_before_stack_array_indexing(self):
+        self.assertIn("mov r9d, [rsp + UNMAP_LOCAL_DEPTH]", UNMAP_ASM)
+        self.assertNotIn("mov r9, [rsp + UNMAP_LOCAL_DEPTH]", UNMAP_ASM)
+
     def test_read_only_alias_has_a_reserved_frame_slot_and_encodable_mask(self):
         self.assertIn("%define UNMAP_LOCAL_RO_ALIAS    496", UNMAP_ASM)
         self.assertIn("mov [rsp + UNMAP_LOCAL_RO_ALIAS], rax", UNMAP_ASM)
