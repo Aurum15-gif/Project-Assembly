@@ -45,6 +45,7 @@ check-build-transaction:
 	python3 tools/test_build_transaction.py
 
 check-firmware:
+	python3 tools/test_ecam_enumeration.py
 	python3 tools/test_madt.py
 	python3 tools/test_mcfg.py
 	python3 tools/test_ecam_address.py
