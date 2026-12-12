@@ -467,6 +467,22 @@ def test_inactive_mapping_smoke_contract() -> None:
     assert refresh.count(".refresh_data_loop:") == 1
     assert "R9=contiguous data-page count" in source
     assert "PAGE_ACCESS_MAX_MAPPINGS" in refresh
+    assert "page_allocator_mapping_rebase_ranges" in refresh
+    assert "rep movsq" in refresh
+    assert ".refresh_rebase_row_loop:" in refresh
+    assert ".refresh_rebase_page_loop:" in refresh
+    assert "PAGE_ACCESS_RANGE.virtual_base" in refresh
+    assert "PAGE_ACCESS_RANGE.physical_base" in refresh
+    assert "PAGE_ACCESS_RANGE.owner_id" in refresh
+    assert "PAGE_ACCESS_RANGE_REQUIRED" in refresh
+    assert "call page_allocator_mapping_resolve_writable_alias" in refresh
+    assert "sub rsp, 104" in refresh
+    assert "cmp eax, (PAGE_ALLOCATOR_MAX_OWNERS - 1)" in refresh
+    assert "PAGE_ACCESS_MAX_MAPPINGS * PAGE_ACCESS_RANGE_size" in source
+    table_allocate = source[source.index("page_allocator_mapping_table_allocate:"):source.index("page_allocator_mapping_table_release:")]
+    assert "cmp eax, (PAGE_ALLOCATOR_MAX_OWNERS - 1)" in table_allocate
+    assert "GLOBAL page_allocator_mapping_table_allocate" in source
+    assert "GLOBAL page_allocator_mapping_table_release" in source
     assert smoke.count("call page_allocator_mapping_refresh_access") == 2
     assert "mov cr3" not in smoke.lower()
     assert not re.search(r"\binvlpg\b|\binvpcid\b", smoke, re.IGNORECASE)
