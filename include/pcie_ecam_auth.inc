@@ -41,3 +41,33 @@ endstruc
 %if PCIE_ECAM_AUTH_CONTEXT_size != 80
     %error "PCIE_ECAM_AUTH_CONTEXT must remain exactly 80 bytes"
 %endif
+
+
+; Verified read-only ECAM access ABI (the mapping/claim must already exist).
+%define PCIE_ECAM_READ_STATUS_OK          0
+%define PCIE_ECAM_READ_STATUS_INVALID     1
+%define PCIE_ECAM_READ_STATUS_BUSY        2
+%define PCIE_ECAM_READ_STATUS_PAGING      3
+%define PCIE_ECAM_READ_STATUS_APERTURE    4
+%define PCIE_ECAM_READ_STATUS_HANDLE      5
+%define PCIE_ECAM_READ_STATUS_MAPPING     6
+%define PCIE_ECAM_READ_STATUS_CACHE       7
+%define PCIE_ECAM_READ_STATUS_LEAF        8
+
+struc PCIE_ECAM_READ_CONTEXT
+    .mcfg_info:             resq 1
+    .cpu_info:              resq 1
+    .cache_policy_info:     resq 1
+    .mmio_registry:         resq 1
+    .mmio_handle:           resq 1
+    .table_resolver:        resq 1
+    .resolver_cookie:       resq 1
+    .mapping_virtual_base:  resq 1 ; VA corresponding to selected MCFG base
+    .allocation_index:      resd 1
+    .reserved0:             resd 1
+    .reserved1:             resq 1
+endstruc
+
+%if PCIE_ECAM_READ_CONTEXT_size != 80
+    %error "PCIE_ECAM_READ_CONTEXT must remain exactly 80 bytes"
+%endif
