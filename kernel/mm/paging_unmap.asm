@@ -471,7 +471,7 @@ paging_space_unmap_page:
     add edx, 12
     mov [rsp + UNMAP_LOCAL_RO_ALIAS], rax
     mov r8, [rsp + UNMAP_LOCAL_CURRENT_PA]
-    mov r9, [rsp + UNMAP_LOCAL_DEPTH]
+    mov r9d, [rsp + UNMAP_LOCAL_DEPTH] ; zero-extend the dword depth index
     mov [rsp + UNMAP_LOCAL_PATH_PA + r9 * 8], r8
     mov [rsp + UNMAP_LOCAL_PATH_RO + r9 * 8], rax
 
