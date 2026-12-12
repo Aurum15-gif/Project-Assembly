@@ -301,6 +301,20 @@ def manifest_table_model(manifest: tuple[int, ...]) -> list[int]:
     return slots
 
 
+def _manifest_slot_in_table(slots: list[int], physical_page: int) -> int | None:
+    if physical_page <= 0 or physical_page & (PAGE - 1):
+        return None
+    index = ((physical_page >> 12) * 0x7F4A7C15) & 0xFFFF
+    for _ in range(65536):
+        value = slots[index]
+        if value == 0:
+            return None
+        if value == physical_page + 1:
+            return index
+        index = (index + 1) & 0xFFFF
+    return None
+
+
 def validate_manifest_table_model(
     slots: list[int], expected_count: int
 ) -> int | None:
@@ -317,9 +331,7 @@ def validate_manifest_table_model(
         physical_page = value - 1
         if physical_page <= 0 or physical_page & (PAGE - 1):
             return None
-        if manifest_slot_lookup(
-            tuple(v - 1 for v in slots if v), physical_page
-        ) != index:
+        if _manifest_slot_in_table(slots, physical_page) != index:
             return None
         observed += 1
         if observed > 32768:
