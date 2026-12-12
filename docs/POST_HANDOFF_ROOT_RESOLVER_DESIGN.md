@@ -112,6 +112,51 @@ ordinary mapping requests must continue to reject the entire reserved interval.
 The token must be checked by the planner and commit path, not trusted from a
 caller-supplied owner integer alone.
 
+#### Required reservation enforcement across planner, commit, and ledger
+
+The current AP-stack guard check is called by the generic map planner and again
+by the space-ledger registration path. The sparse aperture reservation must be
+a separate root-scoped range registry; extending the AP-stack row would mix
+incompatible ownership and extent semantics.
+
+The enforcement path must be complete at all three boundaries:
+
+1. **Planner:** after root/canonical-range validation and before target-page
+   validation, reject every overlap with a reserved aperture unless the
+   request carries the exact opaque reservation capability. The capability
+   must match the registry row, target root, root generation, and one occupied
+   hash slot's exact VA/PA pair. A caller-supplied owner ID or cookie is not a
+   capability.
+2. **Commit:** while holding the shared mutation lock, re-run the planner with
+   the same capability, then revalidate the reservation row and generation
+   immediately before the first page-table write. The commit path must reject a
+   stale, released, failed, or differently rooted capability.
+3. **Lifecycle ledger:** ordinary mapping registration must reject any overlap
+   with the full aperture interval, including empty hash slots. The aperture
+   registration path must be distinct from PAGING_SPACE_MAPPING, and must
+   independently validate the capability and occupied-slot PA/VA relation.
+   Unregistration/teardown must first prove every occupied alias absent and
+   must never infer contiguity of the firmware table PAs.
+
+The capability must be represented explicitly in both the edit-planner context
+and the lifecycle operation context; it must not be smuggled through the
+physical-page owner cookie. Zero capability means an ordinary mapping request.
+The public structures and assembly ABI sizes must be updated deliberately,
+with compile-time size assertions and source-contract tests for every caller.
+The commit backend must not trust a capability copied only into a mutable plan:
+it must compare the plan's root, VA, PA, and capability against the live
+reservation registry under lock.
+
+Reservation creation must run under IF=0 and the shared mutation lock. Before
+publishing the reservation it must verify the complete 256 MiB interval is
+canonical, does not overlap any existing reservation or lifecycle-ledger row,
+and has no present translation in the candidate root at any 4-KiB slot. It
+must bind the root generation and manifest identity. The reservation is
+published only after all checks complete; every failure leaves it unpublished.
+The registry itself needs bounded capacity, generation/seal validation, and
+fail-closed corruption handling. Root teardown must remove only rows belonging
+to that root while serialized and only after the root is proven inactive.
+
 #### Independent sparse-range verification
 
 Verification must cover all 65,536 slots, not only occupied entries:
