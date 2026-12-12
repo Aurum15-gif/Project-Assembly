@@ -302,6 +302,69 @@ def ordinary_mapping_overlaps_aperture(
     return virtual_base < reservation.aperture_end and reservation.aperture_base < end
 
 
+@dataclass
+class ApertureLifecycle:
+    reservation: ApertureReservation
+    manifest_fingerprint: tuple[int, ...]
+    state: str = "reserved"
+
+
+def begin_aperture_build(
+    lifecycle: ApertureLifecycle,
+    token: object,
+    root_pa: int,
+    root_generation: int,
+    manifest: tuple[int, ...],
+) -> bool:
+    if lifecycle.state != "reserved":
+        return False
+    if token is not lifecycle.reservation.token:
+        return False
+    if (root_pa, root_generation) != (
+        lifecycle.reservation.root_pa, lifecycle.reservation.root_generation
+    ):
+        return False
+    if manifest != lifecycle.manifest_fingerprint:
+        return False
+    lifecycle.state = "building"
+    return True
+
+
+def verify_aperture_slots(
+    lifecycle: ApertureLifecycle,
+    manifest: tuple[int, ...],
+    mappings: dict[int, tuple[int, tuple[bool, bool, bool, bool, str]]],
+) -> bool:
+    """Verify every slot: exact RO/S/NX/WB alias when occupied, absent when empty."""
+    if lifecycle.state != "building" or manifest != lifecycle.manifest_fingerprint:
+        lifecycle.state = "failed"
+        return False
+    expected = dict(lifecycle.reservation.manifest_by_slot)
+    base = lifecycle.reservation.aperture_base
+    if len(expected) != len(manifest) or len(set(expected.values())) != len(manifest):
+        lifecycle.state = "failed"
+        return False
+    # Mapping tuple is (physical PA, (present, supervisor, writable, NX, cache)).
+    for slot in range(lifecycle.reservation.slot_count):
+        va = base + slot * PAGE
+        actual = mappings.get(va)
+        if slot not in expected:
+            if actual is not None:
+                lifecycle.state = "failed"
+                return False
+            continue
+        if actual != (expected[slot], (True, True, False, True, "WB")):
+            lifecycle.state = "failed"
+            return False
+    if set(mappings) != {
+        base + slot * PAGE for slot in expected
+    }:
+        lifecycle.state = "failed"
+        return False
+    lifecycle.state = "verified"
+    return True
+
+
 class FirmwareTableManifestTests(unittest.TestCase):
     def test_manifest_includes_every_level_and_root(self) -> None:
         root = minimal_root()
@@ -556,6 +619,96 @@ class FirmwareTableManifestTests(unittest.TestCase):
         wrong_slot = (Alias(0x1000, base + PAGE),)
         self.assertIsNone(reserve_aperture_model(0x8000, 1, manifest, wrong_pa, base))
         self.assertIsNone(reserve_aperture_model(0x8000, 1, manifest, wrong_slot, base))
+
+    def test_aperture_lifecycle_requires_exact_manifest_and_root_binding(self) -> None:
+        manifest = (0x1000, 0x2000)
+        base = 0xFFFF900000000000
+        aliases = build_aperture_alias_plan(manifest, base)
+        self.assertIsNotNone(aliases)
+        assert aliases is not None
+        reservation = reserve_aperture_model(0x8000, 11, manifest, aliases, base)
+        self.assertIsNotNone(reservation)
+        assert reservation is not None
+        lifecycle = ApertureLifecycle(reservation, manifest)
+        self.assertFalse(begin_aperture_build(
+            lifecycle, object(), 0x8000, 11, manifest
+        ))
+        self.assertEqual(lifecycle.state, "reserved")
+        self.assertFalse(begin_aperture_build(
+            lifecycle, reservation.token, 0x8000, 12, manifest
+        ))
+        self.assertFalse(begin_aperture_build(
+            lifecycle, reservation.token, 0x8000, 11, (0x1000,)
+        ))
+        self.assertTrue(begin_aperture_build(
+            lifecycle, reservation.token, 0x8000, 11, manifest
+        ))
+        self.assertFalse(begin_aperture_build(
+            lifecycle, reservation.token, 0x8000, 11, manifest
+        ))
+
+    def test_aperture_verifier_checks_all_slots_and_effective_policy(self) -> None:
+        manifest = (0x1000, 0x2000, 0x3000)
+        base = 0xFFFF900000000000
+        aliases = build_aperture_alias_plan(manifest, base)
+        self.assertIsNotNone(aliases)
+        assert aliases is not None
+        reservation = reserve_aperture_model(0x8000, 3, manifest, aliases, base)
+        self.assertIsNotNone(reservation)
+        assert reservation is not None
+        expected = dict(reservation.manifest_by_slot)
+        mappings = {
+            base + slot * PAGE: (pa, (True, True, False, True, "WB"))
+            for slot, pa in expected.items()
+        }
+        lifecycle = ApertureLifecycle(reservation, manifest, "building")
+        self.assertTrue(verify_aperture_slots(lifecycle, manifest, mappings))
+        self.assertEqual(lifecycle.state, "verified")
+
+        # An occupied slot with a writable or executable effective alias fails.
+        for bad_policy in (
+            (True, True, True, True, "WB"),
+            (True, True, False, False, "WB"),
+            (True, False, False, True, "WB"),
+            (True, True, False, True, "UC"),
+        ):
+            bad = dict(mappings)
+            va = next(iter(bad))
+            bad[va] = (bad[va][0], bad_policy)
+            failed = ApertureLifecycle(reservation, manifest, "building")
+            self.assertFalse(verify_aperture_slots(failed, manifest, bad))
+            self.assertEqual(failed.state, "failed")
+
+        # An empty hash slot must stay absent; no extra alias is permitted.
+        hole = next(slot for slot in range(65536) if slot not in expected)
+        with_hole = dict(mappings)
+        with_hole[base + hole * PAGE] = (0x9000, (True, True, False, True, "WB"))
+        failed = ApertureLifecycle(reservation, manifest, "building")
+        self.assertFalse(verify_aperture_slots(failed, manifest, with_hole))
+        self.assertEqual(failed.state, "failed")
+
+    def test_aperture_verifier_fails_closed_on_manifest_drift_or_partial_install(self) -> None:
+        manifest = (0x1000, 0x2000)
+        base = 0xFFFF900000000000
+        aliases = build_aperture_alias_plan(manifest, base)
+        self.assertIsNotNone(aliases)
+        assert aliases is not None
+        reservation = reserve_aperture_model(0x8000, 4, manifest, aliases, base)
+        self.assertIsNotNone(reservation)
+        assert reservation is not None
+        good = {
+            base + slot * PAGE: (pa, (True, True, False, True, "WB"))
+            for slot, pa in reservation.manifest_by_slot
+        }
+        drift = ApertureLifecycle(reservation, manifest, "building")
+        self.assertFalse(verify_aperture_slots(drift, (0x1000,), good))
+        self.assertEqual(drift.state, "failed")
+        partial = dict(good)
+        partial.pop(next(iter(partial)))
+        failed = ApertureLifecycle(reservation, manifest, "building")
+        self.assertFalse(verify_aperture_slots(failed, manifest, partial))
+        self.assertEqual(failed.state, "failed")
+        self.assertFalse(verify_aperture_slots(failed, manifest, good))
 
     def test_existing_space_ledger_page_limit_exceeds_manifest_budget(self) -> None:
         from pathlib import Path
