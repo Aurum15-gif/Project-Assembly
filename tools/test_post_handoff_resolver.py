@@ -171,26 +171,46 @@ def build_aperture_alias_plan(
     aperture_base: int,
     virtual_bits: int = 48,
     max_pages: int = 32768,
+    slot_count: int = 65536,
 ) -> tuple[Alias, ...] | None:
-    """Assign each manifest page one consecutive 4-KiB VA in a canonical high range."""
+    """Mirror the kernel open-addressed hash and use each occupied slot as its VA index."""
     if not manifest or len(manifest) > max_pages:
         return None
     if len(set(manifest)) != len(manifest):
         return None
+    if slot_count <= 0 or slot_count & (slot_count - 1) or slot_count < 2 * len(manifest):
+        return None
     if aperture_base & (PAGE - 1) or not is_canonical_high(aperture_base, virtual_bits):
         return None
-    length = len(manifest) * PAGE
+    length = slot_count * PAGE
     end = aperture_base + length
     if end > U64_LIMIT or end <= aperture_base:
         return None
     if not is_canonical_high(end - 1, virtual_bits):
         return None
-    aliases: list[Alias] = []
-    for index, pa in enumerate(manifest):
+
+    occupied: dict[int, int] = {}
+    for pa in manifest:
         if pa < 0 or pa & (PAGE - 1) or pa + PAGE > U64_LIMIT:
             return None
-        aliases.append(Alias(pa, aperture_base + index * PAGE))
-    return tuple(aliases)
+        slot = (((pa >> 12) * 0x7F4A7C15) & (slot_count - 1))
+        for _ in range(slot_count):
+            if slot not in occupied:
+                occupied[slot] = pa
+                break
+            if occupied[slot] == pa:
+                return None
+            slot = (slot + 1) & (slot_count - 1)
+        else:
+            return None
+
+    aliases = tuple(
+        Alias(pa, aperture_base + slot * PAGE)
+        for slot, pa in sorted(occupied.items())
+    )
+    if not validate_alias_aperture(manifest, aliases, aperture_base, length, virtual_bits):
+        return None
+    return aliases
 
 
 class FirmwareTableManifestTests(unittest.TestCase):
@@ -338,11 +358,12 @@ class FirmwareTableManifestTests(unittest.TestCase):
         self.assertIsNotNone(aliases)
         assert aliases is not None
         self.assertEqual(len(aliases), 32768)
-        self.assertEqual(aliases[0], Alias(manifest[0], base))
-        self.assertEqual(aliases[-1], Alias(manifest[-1], base + 32767 * PAGE))
+        self.assertEqual(len({a.virtual_page for a in aliases}), 32768)
+        self.assertTrue(all((a.virtual_page - base) % PAGE == 0 for a in aliases))
         self.assertTrue(validate_alias_aperture(
-            manifest, aliases, base, 32768 * PAGE
+            manifest, aliases, base, 65536 * PAGE
         ))
+        self.assertGreater(max(a.virtual_page for a in aliases) - base, 32767 * PAGE)
 
     def test_aperture_plan_rejects_duplicate_unaligned_and_oversized_manifests(self) -> None:
         base = 0xFFFF900000000000
@@ -350,7 +371,28 @@ class FirmwareTableManifestTests(unittest.TestCase):
         self.assertIsNone(build_aperture_alias_plan((0x1000, 0x2001), base))
         self.assertIsNone(build_aperture_alias_plan(tuple(i * PAGE for i in range(32769)), base))
         self.assertIsNone(build_aperture_alias_plan((0x1000,), 0x0000900000000000))
-        self.assertIsNone(build_aperture_alias_plan((0x1000,), 0xFFFFFFFFFFFFF000))
+        self.assertIsNone(build_aperture_alias_plan((0x1000, 0x2000), 0xFFFFFFFFFFFFF000))
+
+    def test_aperture_plan_mirrors_hash_collision_linear_probing(self) -> None:
+        base = 0xFFFF900000000000
+        by_hash: dict[int, int] = {}
+        collision = None
+        for page in range(1, 200000):
+            pa = page * PAGE
+            initial = ((pa >> 12) * 0x7F4A7C15) & 0xFFFF
+            if initial in by_hash:
+                collision = (by_hash[initial] * PAGE, pa, initial)
+                break
+            by_hash[initial] = page
+        self.assertIsNotNone(collision)
+        assert collision is not None
+        first_pa, second_pa, initial = collision
+        aliases = build_aperture_alias_plan((first_pa, second_pa), base)
+        self.assertIsNotNone(aliases)
+        assert aliases is not None
+        by_pa = {a.physical_page: a.virtual_page for a in aliases}
+        self.assertEqual(by_pa[first_pa], base + initial * PAGE)
+        self.assertEqual(by_pa[second_pa], base + ((initial + 1) & 0xFFFF) * PAGE)
 
     def test_five_level_aperture_plan_checks_entire_range_canonicality(self) -> None:
         base = 0xFF10000000000000
