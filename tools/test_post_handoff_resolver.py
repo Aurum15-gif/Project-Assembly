@@ -1044,31 +1044,31 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
         )
         self.assertFalse(
             aperture_map_authorized(
-                reservation, reservation.token, root.root_pa, 9,
+                reservation, reservation.token, root_pa, 9,
                 item.virtual_page, item.physical_page, map_flags=0,
             )
         )
         self.assertFalse(
             aperture_map_authorized(
-                reservation, reservation.token, root.root_pa, 9,
+                reservation, reservation.token, root_pa, 9,
                 item.virtual_page, item.physical_page, map_flags=(1 << 0) | (1 << 2),
             )
         )
         self.assertFalse(
             aperture_map_authorized(
-                reservation, reservation.token, root.root_pa, 9,
+                reservation, reservation.token, root_pa, 9,
                 item.virtual_page, item.physical_page, map_flags=(1 << 1) | (1 << 2),
             )
         )
         self.assertFalse(
             aperture_map_authorized(
-                reservation, reservation.token, root.root_pa, 9,
+                reservation, reservation.token, root_pa, 9,
                 item.virtual_page, item.physical_page, map_flags=(1 << 3) | (1 << 2),
             )
         )
         self.assertFalse(
             aperture_map_authorized(
-                reservation, reservation.token, root.root_pa, 9,
+                reservation, reservation.token, root_pa, 9,
                 item.virtual_page, item.physical_page, page_size=0x200000,
             )
         )
