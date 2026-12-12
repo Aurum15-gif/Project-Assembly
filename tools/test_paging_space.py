@@ -373,6 +373,34 @@ class PagingSpaceLifecycleTests(unittest.TestCase):
         self.assertEqual([m.virtual_base for m in self.space.mappings], [0x4000, 0x5000])
         self.assertEqual(self.space.generation, 3)
 
+    def test_register_two_disjoint_two_page_ranges_as_sorted_rows(self) -> None:
+        space = AddressSpace(root=0x20000, capacity=4)
+        ctx = Context(
+            target_root=0x20000,
+            active_root_snapshot=0x10000,
+            active_root_live=0x10000,
+            table_owners={0x20000: 2},
+            page_owners={0x40000: 10, 0x41000: 10, 0x42000: 10, 0x43000: 10},
+            translations={
+                0x4000: Walk(0x40000, writable=True, nx=True),
+                0x5000: Walk(0x41000, writable=True, nx=True),
+                0x7000: Walk(0x42000, writable=True, nx=True),
+                0x8000: Walk(0x43000, writable=True, nx=True),
+            },
+        )
+        # Register the higher range first. The ledger must sort both records
+        # and preserve the unmapped page between their virtual extents.
+        space.register_verified(ctx, Request(0x7000, 0x42000, 2, 10, MAP_WRITE | MAP_NX))
+        space.register_verified(ctx, Request(0x4000, 0x40000, 2, 10, MAP_WRITE | MAP_NX))
+        self.assertEqual(
+            [(m.virtual_base, m.physical_base, m.page_count) for m in space.mappings],
+            [(0x4000, 0x40000, 2), (0x7000, 0x42000, 2)],
+        )
+        self.assertEqual(space.generation, 3)
+        with self.assertRaises(SpaceError) as caught:
+            ctx.walk(0x6000)
+        self.assertEqual(caught.exception.code, ERR_NOT_PRESENT)
+
     def test_register_two_contiguous_pages_as_one_ledger_range(self) -> None:
         request = self.request(pages=2)
         self.space.register_verified(self.ctx, request)
