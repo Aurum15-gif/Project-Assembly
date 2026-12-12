@@ -68,6 +68,7 @@ GLOBAL page_allocator_mapping_resolve_writable_alias
 GLOBAL page_allocator_mapping_table_allocate
 GLOBAL page_allocator_mapping_table_release
 GLOBAL page_allocator_mapping_refresh_access
+GLOBAL page_allocator_inactive_mapping_data_base
 GLOBAL page_allocator_inactive_root_smoke
 
 SECTION .text
@@ -3099,7 +3100,7 @@ page_allocator_mapping_refresh_access:
 ; root, then remove one complete range while preserving the other. Reclaim the
 ; shared child-table chain only after the final range is unmapped.
 ; RDI=PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT *, EAX=0 on success.
-%define MAP_SMOKE_PAGE_COUNT         4
+%define MAP_SMOKE_PAGE_COUNT         PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES
 %define MAP_SMOKE_TARGET_PA          0
 %define MAP_SMOKE_STAGE              8
 %define MAP_SMOKE_COMMITTED         12
@@ -3138,6 +3139,7 @@ page_allocator_inactive_mapping_smoke:
     cld
     mov r12, rdi
     mov qword [rsp + MAP_SMOKE_TARGET_PA], 0
+    mov qword [rel page_allocator_inactive_mapping_data_base], 0
     mov dword [rsp + MAP_SMOKE_STAGE], 1
     mov dword [rsp + MAP_SMOKE_COMMITTED], 0
     mov dword [rsp + MAP_SMOKE_RESULT], 1
@@ -3896,6 +3898,8 @@ page_allocator_inactive_mapping_smoke:
     inc dword [rsp + MAP_SMOKE_TABLE_INDEX]
     jmp .map_data_owner_loop
 .map_data_owner_done:
+    mov rax, [rsp + MAP_SMOKE_TARGET_PA]
+    mov [rel page_allocator_inactive_mapping_data_base], rax
     mov dword [rsp + MAP_SMOKE_STAGE], 16
     mov rdi, r13
     lea rsi, [rsp + MAP_SMOKE_ALIAS]
@@ -3974,3 +3978,8 @@ page_allocator_inactive_mapping_smoke:
 .map_input_nostack:
     mov eax, 1
     ret
+
+SECTION .bss nobits alloc noexec write align=16
+alignb 16
+page_allocator_inactive_mapping_data_base:
+    resq 1
