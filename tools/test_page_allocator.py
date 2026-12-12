@@ -422,10 +422,10 @@ def test_inactive_mapping_smoke_contract() -> None:
     ):
         assert token in source, token
     refresh = source[source.index("page_allocator_mapping_refresh_access:"):source.index("; M170 startup smoke")]
+    assert "MAP_SMOKE_PAGE_COUNT         2" in source
     for token in (
         "call page_allocator_allocate",
         "mov esi, MAP_SMOKE_PAGE_COUNT",
-        "MAP_SMOKE_PAGE_COUNT         2",
         ".map_page_commit_loop:",
         ".map_existing_parent_chain:",
         "call paging_plan_map_4k",
@@ -433,7 +433,7 @@ def test_inactive_mapping_smoke_contract() -> None:
         "call paging_space_register_verified",
         "call paging_walk_virtual",
         ".map_leaf_verify_loop:",
-        "cmp qword [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.page_count], MAP_SMOKE_PAGE_COUNT",
+        "mov qword [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.page_count], MAP_SMOKE_PAGE_COUNT",
         "cmp qword [rdx + PAGING_SPACE_MAPPING.page_count], MAP_SMOKE_PAGE_COUNT",
         "mov edx, MAP_SMOKE_PAGE_COUNT",
         "paging_space_checked_table_resolver",
