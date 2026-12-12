@@ -514,6 +514,7 @@ class AliasGuardSourceContractTests(unittest.TestCase):
         self.assertIn("paging_alias_manifest_add", SOURCE)
         self.assertIn("AG_STATE_MANIFEST", SOURCE)
         self.assertIn("rep stosq", SOURCE)
+        self.assertIn(".begin_manifest_invalidate_done:", SOURCE)
         self.assertIn("mov dword [rel paging_alias_manifest_ready], 1", SOURCE)
         self.assertIn("PAGING_ALIAS_ERROR_MANIFEST", SOURCE)
     def test_firmware_group_runs_reference_and_source_contract_suite(self) -> None:
