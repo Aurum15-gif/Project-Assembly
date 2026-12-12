@@ -1221,11 +1221,47 @@ for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b", r"\binvpc
         raise AssertionError(f"Address-space lifecycle bookkeeping must not modify active paging/TLB state: {forbidden}")
 if "kernel/mm/paging_space.asm" not in BUILD or "kernel-paging-space.o" not in BUILD:
     raise AssertionError("Address-space lifecycle module is not assembled and linked")
+# Startup has one deliberately negative paging_space_init probe: two
+# distinct metadata records describe the same live CR3 root, so the API must
+# return PAGING_SPACE_ERROR_ACTIVE_ROOT before taking the lock or clearing the
+# caller's mapping ledger. All mutating address-space lifecycle APIs remain
+# disconnected from startup.
+if KERNEL.count("call paging_space_init") != 1:
+    raise AssertionError("Startup must contain exactly one active-root rejection probe")
+active_root_probe_start = KERNEL.find(
+    "Exercise the real inactive-space initializer's active-root rejection."
+)
+active_root_probe_end = KERNEL.find(
+    ".paging_space_active_root_smoke_done:", active_root_probe_start
+)
+if active_root_probe_start < 0 or active_root_probe_end < 0:
+    raise AssertionError("The bounded active-root rejection probe is missing")
+active_root_probe = KERNEL[active_root_probe_start:active_root_probe_end]
+for token in (
+    "paging_space_active_root_smoke_target_info",
+    "PAGING_SPACE_CONTEXT.target_paging_info",
+    "PAGING_SPACE_CONTEXT.active_paging_info",
+    "mov ecx, PAGING_INFO_size / 8",
+    "rep movsq",
+    "call paging_space_init",
+    "PAGING_SPACE_ERROR_ACTIVE_ROOT",
+    "PAGING_SPACE_INFO.last_error",
+    "PAGING_SPACE_MAPPING.virtual_base",
+    "PAGING_SPACE_MAPPING.physical_base",
+    "PAGING_SPACE_MAPPING.page_count",
+    "PAGING_SPACE_MAPPING.owner_id",
+    "PAGING_SPACE_MAPPING.map_flags",
+    "PAGING_SPACE_MAPPING.flags",
+    "PAGING_SPACE_MAPPING.reserved",
+):
+    if token not in active_root_probe:
+        raise AssertionError(f"Active-root rejection probe is missing: {token}")
 if any(f"call {name}" in KERNEL for name in (
-    "paging_space_init", "paging_space_register_verified",
-    "paging_space_unregister_unmapped", "paging_space_seal_for_activation",
+    "paging_space_register_verified", "paging_space_unregister_unmapped",
+    "paging_space_seal_for_activation", "paging_space_unmap_page",
+    "ap_trampoline_resources_map",
 )):
-    raise AssertionError("Address-space lifecycle APIs must remain opt-in and disconnected from startup")
+    raise AssertionError("Mutating address-space lifecycle APIs must remain opt-in and disconnected from startup")
 if "tools/test_paging_space.py" not in makefile or "tools/test_paging_space.py" not in makefile.split("py_compile", 1)[1]:
     raise AssertionError("Address-space lifecycle reference tests are missing from make check/py_compile")
 pair_block = PAGING_SPACE.split("paging_space_validate_pair:", 1)[1].split("; RDI=table PA", 1)[0]
