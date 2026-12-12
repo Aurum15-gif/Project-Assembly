@@ -479,3 +479,103 @@ pcie_ecam_read32:
     pop rbp
     pop rbx
     ret
+
+; Read the first three standard configuration dwords for one function.
+; ABI: RDI=context, RSI=segment, RDX=bus, RCX=device, R8=function.
+; Returns EAX=status; on success EDX=vendor/device, ECX=class/revision,
+; R8D=header dword at 0x0C. A missing vendor ID returns NOT_PRESENT.
+; The caller must hold the global paging lock with interrupts disabled; this
+; helper never acquires locks, maps memory, writes configuration, or scans buses.
+GLOBAL pcie_ecam_read_function_header
+
+%macro ECAM_FUNCTION_READ_BDF 0
+    mov rdi, rbx
+    mov esi, r12d
+    and esi, 0xFFFF
+    mov edx, r12d
+    shr edx, 16
+    and edx, 0xFF
+    mov ecx, r12d
+    shr ecx, 24
+    and ecx, 0x1F
+    mov r8d, r12d
+    shr r8d, 29
+%endmacro
+
+pcie_ecam_read_function_header:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+
+    mov rbx, rdi                    ; read context
+    cmp esi, 0xFFFF
+    ja .function_invalid
+    cmp edx, 0xFF
+    ja .function_invalid
+    cmp ecx, 31
+    ja .function_invalid
+    cmp r8d, 7
+    ja .function_invalid
+    mov r12d, esi
+    mov eax, edx
+    shl eax, 16
+    or r12d, eax
+    mov eax, ecx
+    shl eax, 24
+    or r12d, eax
+    mov eax, r8d
+    shl eax, 29
+    or r12d, eax
+
+    ECAM_FUNCTION_READ_BDF
+    xor r9d, r9d
+    call pcie_ecam_read32
+    test eax, eax
+    jnz .function_error
+    mov r13d, edx
+    cmp dx, 0xFFFF
+    je .function_absent
+
+    ECAM_FUNCTION_READ_BDF
+    mov r9d, 0x08
+    call pcie_ecam_read32
+    test eax, eax
+    jnz .function_error
+    mov r14d, edx
+
+    ECAM_FUNCTION_READ_BDF
+    mov r9d, 0x0C
+    call pcie_ecam_read32
+    test eax, eax
+    jnz .function_error
+    mov r15d, edx
+
+    xor eax, eax
+    mov edx, r13d
+    mov ecx, r14d
+    mov r8d, r15d
+    jmp .function_exit
+
+.function_absent:
+    mov eax, PCIE_ECAM_READ_STATUS_NOT_PRESENT
+    jmp .function_clear_outputs
+.function_invalid:
+    mov eax, PCIE_ECAM_READ_STATUS_INVALID
+    jmp .function_clear_outputs
+.function_error:
+    ; Preserve the failing read status returned by pcie_ecam_read32.
+.function_clear_outputs:
+    xor edx, edx
+    xor ecx, ecx
+    xor r8d, r8d
+.function_exit:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+%unmacro ECAM_FUNCTION_READ_BDF 0
