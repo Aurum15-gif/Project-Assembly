@@ -519,7 +519,11 @@ class APResourceAllocationTests(unittest.TestCase):
         ):
             with self.subTest(token=token):
                 self.assertIn(token, smoke)
-        for forbidden in ("wrmsr", "invlpg", "mov cr3", "APIC_ICR_INIT_ASSERT", "APIC_ICR_STARTUP_BASE"):
+        self.assertIn("test r15d, 3", smoke)
+        self.assertIn("test r15d, 4", smoke)
+        self.assertIn("AP_TRAMPOLINE_RESOURCE_STATE_READY", smoke)
+        self.assertIn("unexpected success must still be cleaned up", smoke)
+        for forbidden in ("wrmsr", "invlpg", "mov cr3", "apic_icr_init_assert", "apic_icr_startup_base"):
             self.assertNotIn(forbidden, smoke.lower())
 
     def test_live_ap_resource_smoke_is_between_allocator_and_page_access_smokes(self) -> None:
@@ -529,6 +533,7 @@ class APResourceAllocationTests(unittest.TestCase):
         access = entry.index("call page_access_init")
         self.assertLess(allocator, ap_resource)
         self.assertLess(ap_resource, access)
+        self.assertIn("cmp dword [rel page_allocator_runtime_smoke_status], 0", entry[allocator:ap_resource])
         self.assertIn("serial_ap_resource_runtime_smoke_ready", entry[ap_resource:access])
         self.assertIn("serial_ap_resource_runtime_smoke_failed", entry[ap_resource:access])
         self.assertIn("ap_resource_runtime_smoke_record:", entry)
