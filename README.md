@@ -2,7 +2,42 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — active-root rejection for inactive address spaces (Milestone 167)
+## Current milestone — allocator-owned empty inactive root (Milestone 168)
+
+M168 adds a bounded BSP startup smoke that creates one empty, private,
+allocator-owned inactive page-table root. The allocator claims one page with
+the PAGE_OWNER_PAGE_TABLE tag. Before reading or writing that physical page,
+the smoke walks its actual active-root identity alias, checks an exact
+physical translation, present/writable supervisor permissions, PAT selector
+zero, and effective write-back (WB) cache policy. It then rebases the
+page-access registry to the new allocator generation, registers that exact
+alias, zeroes the page through page_access_zero_owned, and verifies all 512
+root entries are zero.
+
+The smoke constructs a separate PAGING_INFO snapshot for the new root, clears
+the firmware-inherited identity-validation provenance bit, and registers an
+inactive descriptor in the already sealed root inventory using allocator-backed
+table-owner validation. It initializes a PAGING_SPACE_INFO and empty mapping
+ledger for that root, then checks the root-inventory and space-ledger generation
+and count postconditions.
+
+This is intentionally an empty-root bootstrap, not a complete kernel address
+space. It installs no mappings, allocates no child tables, does not execute the
+full address-space build/seal pipeline, and does not perform an additional full
+alias-guard scan of the newly registered root. The root is not activation-ready.
+No CR3 switch, TLB operation, AP resource mapping, INIT/SIPI, or AP execution
+occurs. The allocator APIs themselves remain metadata-only; the separate
+bootstrap smoke accesses the root page only after the writable WB alias proof.
+
+GitHub Actions run #645 (run ID 48906668501) passed on commit
+aa97e6fcd127e1220229fbd1dd274abc96497b0d. All host-validation groups,
+source/ABI audits, native NASM assembly/link, OVMF/QEMU boot, and NMI,
+machine-check, and double-fault/IST1 delivery tests passed. The serial artifact
+confirms the empty inactive-root success marker before the kernel idle-loop
+marker. Native build and virtual boot were recorded as verified; physical
+hardware remains untested.
+
+## Previous milestone — active-root rejection for inactive address spaces (Milestone 167)
 
 M167 adds a live startup probe of the actual paging_space_init API. It supplies
 two distinct PAGING_INFO records containing the same root physical address:
