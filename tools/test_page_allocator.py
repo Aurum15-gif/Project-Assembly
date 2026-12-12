@@ -474,8 +474,9 @@ def test_inactive_mapping_smoke_contract() -> None:
     assert refresh.count(".refresh_data_loop:") == 1
     assert "R9=contiguous data-page count" in source
     assert "PAGE_ACCESS_MAX_MAPPINGS" in refresh
-    assert smoke.count("call page_allocator_mapping_refresh_access") == 1
+    assert smoke.count("call page_allocator_mapping_refresh_access") == 2
     unmap_smoke = smoke[smoke.index(".map_access_refresh:"):smoke.index(".map_fail:")]
+    assert unmap_smoke.count("call page_allocator_mapping_refresh_access") == 1
     assert unmap_smoke.count("call paging_space_unmap_page") == 2
     assert unmap_smoke.index("call paging_space_unmap_page") < unmap_smoke.rindex("call paging_space_unmap_page")
     assert unmap_smoke.index("call paging_space_unmap_page") < unmap_smoke.index("PAGING_SPACE_UNMAP_CONTEXT.reclaimed_count")
