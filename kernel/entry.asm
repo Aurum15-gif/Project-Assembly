@@ -69,6 +69,7 @@ extern boot_map_descriptor_diag_length
 extern boot_map_descriptor_diag_flags
 extern page_allocator_init
 extern page_allocator_runtime_smoke
+extern ap_trampoline_resources_runtime_smoke
 extern page_access_init
 extern paging_capture_context
 extern paging_walk_virtual
@@ -674,6 +675,31 @@ kernel_entry:
     mov edi, [rel page_allocator_runtime_smoke_status]
     call arch_serial_write_hex64
 .page_allocator_runtime_smoke_done:
+    ; Exercise the BSP AP resource reservation transaction against the same
+    ; live allocator before page_access_init snapshots its final generation.
+    ; This only reserves/releases numeric physical ownership; it does not map,
+    ; initialize, launch, or otherwise access an AP resource.
+    cmp dword [rel page_allocator_runtime_smoke_status], 0
+    jne .ap_resource_runtime_smoke_prerequisite_failed
+    lea rdi, [rel page_allocator_info_record]
+    lea rsi, [rel ap_resource_runtime_smoke_record]
+    lea rdx, [rel ap_resource_runtime_smoke_request]
+    call ap_trampoline_resources_runtime_smoke
+    mov [rel ap_resource_runtime_smoke_status], eax
+    test eax, eax
+    jnz .ap_resource_runtime_smoke_failed
+    lea rdi, [rel serial_ap_resource_runtime_smoke_ready]
+    call arch_serial_write
+    jmp .ap_resource_runtime_smoke_done
+.ap_resource_runtime_smoke_prerequisite_failed:
+    mov dword [rel ap_resource_runtime_smoke_status], 0x100
+    jmp .ap_resource_runtime_smoke_failed
+.ap_resource_runtime_smoke_failed:
+    lea rdi, [rel serial_ap_resource_runtime_smoke_failed]
+    call arch_serial_write
+    mov edi, [rel ap_resource_runtime_smoke_status]
+    call arch_serial_write_hex64
+.ap_resource_runtime_smoke_done:
     ; Initialize an empty verified-access registry tied to the allocator epoch.
     ; The opt-in AP resource initializer may add entries only after its own
     ; active-root PTE, permissions, ownership, and WB cache-policy proof.
@@ -1226,6 +1252,10 @@ serial_page_allocator_runtime_smoke_ready:
     db 'Project Assembly: physical page allocator allocate/release runtime smoke passed', 13, 10, 0
 serial_page_allocator_runtime_smoke_failed:
     db 'Project Assembly: physical page allocator runtime smoke failed; stage (hex): ', 0
+serial_ap_resource_runtime_smoke_ready:
+    db 'Project Assembly: AP stack/CPU-local physical resource reservation runtime smoke passed', 13, 10, 0
+serial_ap_resource_runtime_smoke_failed:
+    db 'Project Assembly: AP physical resource reservation runtime smoke failed; stage (hex): ', 0
 serial_page_allocator_unavailable:
     db 'Project Assembly: physical page allocator metadata unavailable', 13, 10, 0
 serial_page_access_ready:
@@ -1421,6 +1451,15 @@ page_allocator_free_ranges:
 alignb 16
 page_allocator_owners:
     resb PAGE_ALLOCATOR_MAX_OWNERS * PAGE_OWNER_RANGE_size
+alignb 16
+ap_resource_runtime_smoke_status:
+    resd 1
+alignb 16
+ap_resource_runtime_smoke_record:
+    resb AP_TRAMPOLINE_RESOURCE_RECORD_size
+alignb 16
+ap_resource_runtime_smoke_request:
+    resb AP_TRAMPOLINE_REQUEST_size
 alignb 16
 page_access_info_record:
     resb PAGE_ACCESS_INFO_size
