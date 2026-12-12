@@ -18,7 +18,13 @@ The test runs after the M164 allocator smoke and before `page_access_init`.
 It exercises physical ownership metadata only: no AP page is mapped, read,
 written, zeroed, or launched. The AP mapping/lifecycle dispatcher, INIT/SIPI,
 AP-side execution, and CR3 activation remain disconnected from startup.
-Hosted native and QEMU validation are pending for this branch.
+GitHub Actions run #605 (run ID 48903090439) passed on commit
+`94e7715dbf6bf253157e1cc8a2af9007b3b70e87`. All five host-validation
+groups, native NASM assembly/link, normal OVMF/QEMU boot with the AP-resource
+smoke marker, and NMI, machine-check, and double-fault/IST1 delivery tests
+passed. Final CI outcome enforcement passed. This is emulated BSP-side
+resource-allocation validation only, not AP execution or physical-hardware
+validation.
 
 ## Previous milestone — live physical-page allocator runtime smoke (Milestone 164)
 
