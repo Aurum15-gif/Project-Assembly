@@ -2065,6 +2065,8 @@ page_allocator_validate_table_owner:
     mov ecx, [r12 + PAGE_ALLOCATOR_INFO.owner_count]
     cmp ecx, [r12 + PAGE_ALLOCATOR_INFO.owner_capacity]
     ja .table_owner_invalid
+    cmp dword [r12 + PAGE_ALLOCATOR_INFO.owner_capacity], PAGE_ALLOCATOR_MAX_OWNERS
+    ja .table_owner_invalid
     cmp ecx, PAGE_ALLOCATOR_MAX_OWNERS
     ja .table_owner_invalid
     test ecx, ecx
@@ -2096,15 +2098,16 @@ page_allocator_validate_table_owner:
     test rax, rax
     jnz .table_owner_invalid
     shl rcx, PAGE_ALLOCATOR_PAGE_SHIFT
-    mov rax, [rdx + PAGE_OWNER_RANGE.base]
-    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    mov rdi, [rdx + PAGE_OWNER_RANGE.base]
+    test rdi, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
     jnz .table_owner_invalid
-    add rax, rcx
+    mov rax, rcx
+    add rax, rdi
     jc .table_owner_invalid
 
     cmp dword [rdx + PAGE_OWNER_RANGE.owner_id], PAGE_OWNER_PAGE_TABLE
     jne .table_owner_next
-    cmp rbx, rcx
+    cmp rbx, rdi
     jb .table_owner_next
     lea rdx, [rbx + PAGE_ALLOCATOR_PAGE_SIZE]
     cmp rdx, rax
