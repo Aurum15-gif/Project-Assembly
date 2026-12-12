@@ -378,7 +378,7 @@ address_space_build_inactive:
     ; Install the composite owner validator persistently so boot-map owner IDs
     ; remain valid for later ledger validation and unmapping.
     mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context]
-    mov rdx, [rel address_space_build_validate_mapping_owner]
+    lea rdx, [rel address_space_build_validate_mapping_owner]
     mov [r15 + PAGING_SPACE_CONTEXT.target_validator], rdx
     mov [r15 + PAGING_SPACE_CONTEXT.target_cookie], rax
     sub rsp, 80
