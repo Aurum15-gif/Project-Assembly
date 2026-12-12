@@ -770,26 +770,29 @@ Do not use this source on the target PC yet.
    counter, and corrected the early invalid-context return to avoid touching
    stack locals before the function prologue. The source checks lock down both
    the ABI offsets and that early-return path.
-6. Added `boot_map_install`, which can augment a previously built direct-map
-   root with the identity ranges, but startup deliberately does not call it.
-   It requires an exclusive inactive root, revalidates table ownership and
-   aliases, uses the full paging commit backend, independently walks every
-   mapping, and permanently marks partial roots failed.
+6. Added `boot_map_install`, initially as an opt-in operation that could
+   augment a previously built direct-map root with identity ranges. M175
+   supersedes that disconnected startup boundary by invoking it from
+   `address_space_build_inactive` after M174's direct-map installer succeeds.
+   The installer still requires an exclusive inactive root, validates table
+   ownership and aliases, uses the full paging commit backend, independently
+   walks every mapping, and permanently marks partial roots failed.
 
-### Runtime boundary
+### Runtime boundary — historical M29 state, superseded by M175
 
-Startup currently calls only `boot_map_plan_build`, producing a `VALID |
-PLAN_ONLY` record. It does not call `boot_map_install`, does not create a
-complete replacement root, and does not switch CR3. The direct-map RAM root and
-boot-continuity plan remain separate prerequisites that a later integration
-stage must combine. Active firmware page tables, CR0/CR3/CR4/EFER, PAT/MTRRs,
-and TLB state are unchanged. Guarded page zeroing remains unavailable until
-verified writable direct-map aliases are installed and tested.
+At Milestone 29 startup called only `boot_map_plan_build`, producing a
+`VALID | PLAN_ONLY` record; it did not call `boot_map_install` or combine the
+direct-map and boot-continuity plans. M175 now invokes the ordered builder:
+M174 installs the allocator-RAM direct map, then M175 installs and ledger-
+registers the boot-continuity ranges in the same private inactive root and
+records the build seal. Active firmware page tables, CR0/CR3/CR4/EFER, PAT/MTRRs,
+and TLB state remain unchanged. The candidate root remains inactive and not
+activation-ready because direct-map leaves are not yet in the generic lifecycle
+ledger and the separate transition-readiness gate is not called.
 
-`tools/test_boot_map.py` and `tools/check_source.py` use reference models and
-source/ABI inspection; they do not execute NASM. NASM is unavailable, so no
-assembly or link validation has been performed. QEMU/OVMF and physical-hardware
-boot tests remain outstanding. Do not use this source on the target PC yet.
+M175's current native assembly/link and QEMU/OVMF validation is recorded in
+the current implementation snapshot at the top of this document. Physical
+hardware activation remains outstanding.
 
 ---
 
@@ -1680,12 +1683,15 @@ on the target PC yet.
    A source-structure regression check and explicit descriptor-base reference
    vectors cover the correction.
 
-The direct map is not installed. The planner and translator never dereference
-physical memory, write PTEs, change CR0/CR3/CR4/EFER, configure PAT/MTRRs,
-invalidate TLB entries, or register page-access windows. The UEFI WB attribute
-is only an eligibility filter; a future installer must establish and verify
-the effective cache type and all mappings before any returned VA is used.
-Startup only reports that the layout was planned.
+At Milestone 28 this was a layout-planning-only stage: the planner and
+translator did not dereference physical memory, write PTEs, configure cache
+state, invalidate TLB entries, or register page-access windows. M174 later
+added and integrated `direct_map_install`, which establishes and independently
+verifies the allocator-RAM leaves only in a private inactive root. M175 then
+builds the boot-continuity map in that same root and records the candidate
+build seal. The prospective `DIRECT_MAP_INFO` layout remains `PLAN_ONLY`;
+the separate `DIRECT_MAP_INSTALL_INFO` record describes the installed inactive
+subtree. The candidate root is still not activation-ready.
 
 `tools/test_direct_map.py` covers four-/five-level bases, physical-width and
 canonical bounds, lookup across ranges and holes, empty plans, aggregate and
@@ -1785,12 +1791,11 @@ delivery. It was merged to `main` at
 `4354886e976cd8b840749ed6ae3f01c9ec244045`. Physical-hardware testing and
 future address-space activation remain outstanding.
 
-## Milestone 34 — ordered inactive address-space construction
+## Milestone 34 — original ordered inactive address-space construction (startup integration completed by M175)
 
-**Source integrated:** yes
-**Reference/source-structure checks:** passing (`make check`)
-**NASM assembly and link:** not verified in this environment
-**QEMU/OVMF boot:** not performed
+**Original source integration:** yes
+**M34-era reference/source checks:** passing
+**Native assembly/link and QEMU/OVMF:** subsequently verified by M175 CI
 **Physical hardware:** not tested
 
 ### Implemented
@@ -1811,9 +1816,11 @@ future address-space activation remain outstanding.
    or perform TLB operations. Added ABI definitions, build/link integration,
    and 12 structural checks.
 
-The tests validate source structure and the pre-existing Python reference
-models; they do not execute the new NASM routine. Native assembly/link and
-QEMU/OVMF validation remain mandatory before this entry point is used by boot.
+At M34 this routine was not yet called by startup and its NASM/OVMF path
+had not been validated. M175 now invokes the builder during startup; the M175
+PR and push workflows passed native assembly/link, QEMU/OVMF build/seal, and
+fault-injection gates. The candidate remains inactive and is not activation-
+ready; physical-hardware testing is still outstanding.
 
 
 ## Milestone 35 — inactive address-space accounting seal
