@@ -3782,6 +3782,10 @@ paging_aperture_verify:
     ; Confirm this exact PAGING_INFO remains a valid inactive root descriptor.
     mov rax, [r12 + PAGING_SPACE_CONTEXT.target_paging_info]
     mov [rsp + 128], rax
+    mov eax, [rax + PAGING_INFO.virtual_address_bits]
+    mov rdx, [rsp + 40]
+    cmp eax, [rdx + PAGING_APERTURE_ROW.virtual_address_bits]
+    jne .apverify_stale
     mov r14d, [rbx + PAGING_ROOT_SET_INFO.count]
     mov r15, [rbx + PAGING_ROOT_SET_INFO.roots_pointer]
     xor ecx, ecx
@@ -3843,7 +3847,7 @@ paging_aperture_verify:
     cmp rax, (PAGING_RESULT_PRESENT | PAGING_RESULT_NO_EXECUTE)
     jne .apverify_mapping
     mov rax, [rsp + 96 + PAGING_RESULT.leaf_entry]
-    test rax, 0x98
+    test rax, 0x198
     jnz .apverify_mapping
     jmp .apverify_slot_next
 .apverify_expect_hole:
