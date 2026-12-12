@@ -378,3 +378,52 @@ future handoff.
 This is only an inventory compatibility and eligibility check. The serial
 marker explicitly states that the firmware root remains active. M178 does not
 write CR3, toggle CR4.PGE, flush TLB entries, or mark the candidate active.
+
+
+## M179 BSP kernel-root CR3 handoff
+
+M179 adds the first production-path address-space transition through
+`paging_root_set_activate_kernel_root`. At `kernel_idle`, after firmware-backed
+ACPI/PCI discovery and framebuffer work are complete, the BSP reruns the M178
+preflight, requires IF=0, acquires the shared mutation lock, and revalidates the
+root set, SMP mutation policy, expected generation, candidate root, and sealed
+PCID-0 lifecycle metadata.
+
+The routine loads CR3 with the bare candidate root physical address (PCID 0,
+no-flush bit clear). If CR4.PGE was enabled, it toggles PGE 1->0->1; the
+1->0 transition flushes global translations. If PGE was already clear, the
+CR3 reload flushes all entries and PGE is not modified. The routine reads CR3
+back, publishes the firmware descriptor as inactive and the kernel descriptor
+as active/kernel-covered, advances root-set and activation generations, then
+requires full root-set metadata validation against live CR3 before releasing
+the lock. A post-switch failure is terminal: callers must halt, not resume
+firmware-root execution.
+
+## M180 post-activation kernel-root self-walk
+
+Immediately after handoff, startup uses `direct_map_resolve_table` to walk the
+live kernel root from inside itself. The resolver is read-only and only returns
+a high-half direct-map alias for table pages within the verified allocator-RAM
+plan when the live CR3 matches the installed kernel root. The walk checks the
+kernel idle code (identity RX), current stack (identity RW/NX), and the root
+table's high-half direct-map alias (RW/NX, translating back to the root PA).
+
+## M181 former firmware-root and null-page checks
+
+Startup then requires the former firmware root's old identity virtual address
+and virtual address zero to return `PAGING_ERROR_NOT_PRESENT` in the live
+kernel root. This proves those two aliases are absent; it does not prove that
+every former firmware page-table page is inaccessible through every possible
+alias.
+
+## Post-handoff scope boundary
+
+The transition is BSP-only. AP startup, SMP TLB shootdown, PCID>0, general
+device-MMIO activation, and physical-hardware qualification remain disabled.
+Allocator-RAM direct-map leaves are not represented in the generic 4-KiB
+lifecycle ledger, so its unmap backend does not support those large leaves.
+The root inventory's existing firmware-identity table resolvers have not yet
+been migrated to a post-handoff resolver set for future alias-guard scans;
+no alias-guard scan or page-table mutation is performed after the handoff in
+this milestone. Future root mutations must first provide resolvers that remain
+valid in the kernel root for every retained root descriptor.
