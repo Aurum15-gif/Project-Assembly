@@ -1,9 +1,9 @@
 ; Project Assembly early PCI inventory.
 ; Internal kernel ABI: pci_enumerate(RDI=PCI_INFO*).
 ; Uses PCI Configuration Mechanism #1 (CF8/CFC), scans buses 0..255 and
-; records at most 128 functions. Each record is a raw configuration snapshot.
+; records at most 65,536 functions. Each record is a raw configuration snapshot.
 
-%define PCI_MAX_FUNCTIONS         128
+%define PCI_MAX_FUNCTIONS         65536
 %define PCI_CONFIG_MECHANISM_1    1
 %define PCI_INFO_RECORDS_OFFSET   16
 %define PCI_DEVICE_RECORD_SIZE    16
