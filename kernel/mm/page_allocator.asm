@@ -2981,7 +2981,7 @@ page_allocator_mapping_refresh_access:
 ; unmap both leaves, verify ledger trimming and reclaim the now-empty child tables.
 ; Caller-owned data pages and the inactive root are deliberately retained.
 ; RDI=PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT *, EAX=0 on success.
-%define MAP_SMOKE_PAGE_COUNT         2
+%define MAP_SMOKE_PAGE_COUNT         3
 %define MAP_SMOKE_TARGET_PA          0
 %define MAP_SMOKE_STAGE              8
 %define MAP_SMOKE_COMMITTED         12
@@ -3410,23 +3410,24 @@ page_allocator_inactive_mapping_smoke:
     mov dword [rsp + MAP_SMOKE_UNMAP + PAGING_SPACE_UNMAP_CONTEXT.flags], PAGING_SPACE_UNMAP_CONTEXT_VALID
     mov dword [rsp + MAP_SMOKE_UNMAP + PAGING_SPACE_UNMAP_CONTEXT.reserved], 0
 
-    ; First remove the lower virtual page. Its adjacent sibling still uses the
-    ; same PT and upper tables, so this must trim one mapping row without
-    ; detaching or releasing any intermediate table.
+    ; M173: remove the middle page first. This must split the one three-page
+    ; ledger row into two sorted one-page rows while preserving both outer PTEs.
     mov dword [rsp + MAP_SMOKE_STAGE], 8
     mov rdi, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
     lea rsi, [rsp + MAP_SMOKE_UNMAP]
     mov rdx, r14
+    add rdx, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .map_fail
     mov ecx, PAGE_OWNER_GENERIC
     call paging_space_unmap_page
     test eax, eax
-    jz .map_first_unmap_ok
-    mov [rsp + MAP_SMOKE_STAGE], eax ; preserve the exact unmap API error
+    jz .map_middle_unmap_ok
+    mov [rsp + MAP_SMOKE_STAGE], eax
     jmp .map_fail
-.map_first_unmap_ok:
+.map_middle_unmap_ok:
 
     mov rax, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
-    cmp dword [rax + PAGING_SPACE_INFO.mapping_count], 1
+    cmp dword [rax + PAGING_SPACE_INFO.mapping_count], 2
     jne .map_fail
     cmp qword [rax + PAGING_SPACE_INFO.generation], 3
     jne .map_fail
@@ -3437,17 +3438,21 @@ page_allocator_inactive_mapping_smoke:
     cmp dword [rsp + MAP_SMOKE_UNMAP + PAGING_SPACE_UNMAP_CONTEXT.leaked_count], 0
     jne .map_fail
     mov rdx, [rax + PAGING_SPACE_INFO.mappings_pointer]
-    mov eax, [rbp + PAGING_INFO.level_count]
-    dec eax
-    cmp [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], eax
+    cmp [rdx + PAGING_SPACE_MAPPING.virtual_base], r14
     jne .map_fail
+    mov rcx, [rsp + MAP_SMOKE_TARGET_PA]
+    cmp [rdx + PAGING_SPACE_MAPPING.physical_base], rcx
+    jne .map_fail
+    cmp qword [rdx + PAGING_SPACE_MAPPING.page_count], 1
+    jne .map_fail
+    lea rdx, [rdx + PAGING_SPACE_MAPPING_size]
     mov rax, r14
-    add rax, PAGE_ALLOCATOR_PAGE_SIZE
+    add rax, 2 * PAGE_ALLOCATOR_PAGE_SIZE
     jc .map_fail
     cmp [rdx + PAGING_SPACE_MAPPING.virtual_base], rax
     jne .map_fail
     mov rax, [rsp + MAP_SMOKE_TARGET_PA]
-    add rax, PAGE_ALLOCATOR_PAGE_SIZE
+    add rax, 2 * PAGE_ALLOCATOR_PAGE_SIZE
     jc .map_fail
     cmp [rdx + PAGING_SPACE_MAPPING.physical_base], rax
     jne .map_fail
@@ -3458,8 +3463,7 @@ page_allocator_inactive_mapping_smoke:
     cmp dword [rdx + PAGING_SPACE_MAPPING.flags], PAGING_SPACE_MAP_FLAG_VALID
     jne .map_fail
 
-    ; Independently confirm that the removed PTE is absent while its sibling
-    ; still translates to the second page of the owned physical extent.
+    ; The removed middle PTE must be absent; both outer pages remain mapped.
     mov dword [rsp + MAP_SMOKE_STAGE], 9
     mov rdi, rbp
     mov rsi, r14
@@ -3467,7 +3471,10 @@ page_allocator_inactive_mapping_smoke:
     mov rcx, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_context]
     lea r8, [rsp + MAP_SMOKE_WALK]
     call paging_walk_virtual
-    cmp eax, PAGING_ERROR_NOT_PRESENT
+    test eax, eax
+    jnz .map_fail
+    mov rax, [rsp + MAP_SMOKE_TARGET_PA]
+    cmp [rsp + MAP_SMOKE_WALK + PAGING_RESULT.physical_address], rax
     jne .map_fail
     mov rax, r14
     add rax, PAGE_ALLOCATOR_PAGE_SIZE
@@ -3478,37 +3485,94 @@ page_allocator_inactive_mapping_smoke:
     mov rcx, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_context]
     lea r8, [rsp + MAP_SMOKE_WALK]
     call paging_walk_virtual
+    cmp eax, PAGING_ERROR_NOT_PRESENT
+    jne .map_fail
+    mov rax, r14
+    add rax, 2 * PAGE_ALLOCATOR_PAGE_SIZE
+    jc .map_fail
+    mov rdi, rbp
+    mov rsi, rax
+    lea rdx, [rel paging_space_checked_table_resolver]
+    mov rcx, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_context]
+    lea r8, [rsp + MAP_SMOKE_WALK]
+    call paging_walk_virtual
     test eax, eax
     jnz .map_fail
     mov rax, [rsp + MAP_SMOKE_TARGET_PA]
-    add rax, PAGE_ALLOCATOR_PAGE_SIZE
+    add rax, 2 * PAGE_ALLOCATOR_PAGE_SIZE
     jc .map_fail
     cmp [rsp + MAP_SMOKE_WALK + PAGING_RESULT.physical_address], rax
     jne .map_fail
-    cmp qword [rsp + MAP_SMOKE_WALK + PAGING_RESULT.page_size], PAGE_ALLOCATOR_PAGE_SIZE
-    jne .map_fail
 
-    ; Then remove the remaining page. The whole child-table chain is now empty
-    ; and is detached PT-first; the callback must reclaim every table while
-    ; preserving the root and both caller-owned data pages.
+    ; Delete the lower row. The upper row compacts into slot zero and the now
+    ; unused second slot must be scrubbed; the shared PT remains attached.
     mov dword [rsp + MAP_SMOKE_STAGE], 10
     mov rdi, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
     lea rsi, [rsp + MAP_SMOKE_UNMAP]
     mov rdx, r14
-    add rdx, PAGE_ALLOCATOR_PAGE_SIZE
+    mov ecx, PAGE_OWNER_GENERIC
+    call paging_space_unmap_page
+    test eax, eax
+    jz .map_lower_unmap_ok
+    mov [rsp + MAP_SMOKE_STAGE], eax
+    jmp .map_fail
+.map_lower_unmap_ok:
+
+    mov rax, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
+    cmp dword [rax + PAGING_SPACE_INFO.mapping_count], 1
+    jne .map_fail
+    cmp qword [rax + PAGING_SPACE_INFO.generation], 4
+    jne .map_fail
+    cmp dword [rsp + MAP_SMOKE_UNMAP + PAGING_SPACE_UNMAP_CONTEXT.reclaimed_count], 0
+    jne .map_fail
+    cmp dword [rsp + MAP_SMOKE_UNMAP + PAGING_SPACE_UNMAP_CONTEXT.leaked_count], 0
+    jne .map_fail
+    mov rdx, [rax + PAGING_SPACE_INFO.mappings_pointer]
+    mov rax, r14
+    add rax, 2 * PAGE_ALLOCATOR_PAGE_SIZE
+    jc .map_fail
+    cmp [rdx + PAGING_SPACE_MAPPING.virtual_base], rax
+    jne .map_fail
+    mov rax, [rsp + MAP_SMOKE_TARGET_PA]
+    add rax, 2 * PAGE_ALLOCATOR_PAGE_SIZE
+    jc .map_fail
+    cmp [rdx + PAGING_SPACE_MAPPING.physical_base], rax
+    jne .map_fail
+    cmp qword [rdx + PAGING_SPACE_MAPPING.page_count], 1
+    jne .map_fail
+    lea rdx, [rdx + PAGING_SPACE_MAPPING_size]
+    mov rcx, PAGING_SPACE_MAPPING_size / 8
+    xor eax, eax
+.map_unused_ledger_slot_check:
+    cmp rcx, 0
+    je .map_unused_ledger_slot_ok
+    cmp qword [rdx], 0
+    jne .map_fail
+    add rdx, 8
+    dec rcx
+    jmp .map_unused_ledger_slot_check
+.map_unused_ledger_slot_ok:
+
+    ; Finally remove the upper page. The child-table chain is now empty and
+    ; must be detached PT-first and reclaimed while all three data pages remain.
+    mov dword [rsp + MAP_SMOKE_STAGE], 11
+    mov rdi, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
+    lea rsi, [rsp + MAP_SMOKE_UNMAP]
+    mov rdx, r14
+    add rdx, 2 * PAGE_ALLOCATOR_PAGE_SIZE
     jc .map_fail
     mov ecx, PAGE_OWNER_GENERIC
     call paging_space_unmap_page
     test eax, eax
-    jz .map_second_unmap_ok
-    mov [rsp + MAP_SMOKE_STAGE], eax ; preserve the exact unmap API error
+    jz .map_final_unmap_ok
+    mov [rsp + MAP_SMOKE_STAGE], eax
     jmp .map_fail
-.map_second_unmap_ok:
+.map_final_unmap_ok:
 
     mov rax, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
     cmp dword [rax + PAGING_SPACE_INFO.mapping_count], 0
     jne .map_fail
-    cmp qword [rax + PAGING_SPACE_INFO.generation], 4
+    cmp qword [rax + PAGING_SPACE_INFO.generation], 5
     jne .map_fail
     cmp dword [rax + PAGING_SPACE_INFO.last_error], PAGING_SPACE_ERROR_NONE
     jne .map_fail
