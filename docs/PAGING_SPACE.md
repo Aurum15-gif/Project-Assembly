@@ -104,6 +104,44 @@ not create or edit page-table entries. All page-table writers for the same
 address space must use the same serialization contract or provide stronger
 external exclusion.
 
+## Two-page unmap and child-table reclamation — Milestone 171
+
+M171 extends the M170 startup smoke by exercising
+`paging_space_unmap_page` twice against the same inactive root. The first
+operation removes the lower of two adjacent 4-KiB leaves. Because the second
+leaf still depends on the same PT and upper-level path, the operation must
+trim the ledger row to one page and reclaim zero child tables. The smoke then
+walks both addresses: the first must return `PAGING_ERROR_NOT_PRESENT`, while
+the second must still translate to the exact second physical page.
+
+The second operation removes the remaining leaf. It must leave the mapping
+ledger empty, reclaim exactly `level_count - 1` child-table pages (PT through
+the first child below the root), and leave the root allocated. The allocator
+release callback uses the mapping transaction's table-page journal, so every
+successfully released table removes the most recent journal entry. The smoke
+requires an empty journal, zero `table_page_release_failures`, and zero
+`leaked_count` before accepting the result.
+
+Both data pages remain owned by the caller. The smoke revalidates both exact
+`PAGE_OWNER_GENERIC` claims after unmap and refreshes the page-access registry
+to the allocator's final generation. The mapping ledger progresses from one
+two-page row at generation 2, to one one-page row at generation 3, to an empty
+ledger at generation 4. The inactive root and its
+`PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED` state are retained.
+
+The alias verifier for page-table editing accepts the three page sizes
+supported by the active-root walker (4 KiB, 2 MiB, and 1 GiB), but still checks
+that the alias resolves to the exact requested table frame and has effective
+present, supervisor, writable permissions. The target being removed is always
+checked as an exact 4-KiB non-global leaf.
+
+The smoke does not activate the target root, change CR3, invalidate a TLB,
+release either data page, or start APs. It is not a complete kernel/boot/direct
+map build or activation pipeline. The runtime path passed OVMF/QEMU and the
+exception-delivery gates in GitHub Actions run #719 on implementation commit
+`81435b8c8ad29326d11a9f00d4c7e0897dac113c`; final cleaned-head validation is
+being run after documentation changes.
+
 ## Two-page verified mapping in an inactive root — Milestone 170
 
 The M170 startup smoke allocates one contiguous two-page `PAGE_OWNER_GENERIC`
