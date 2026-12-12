@@ -1504,9 +1504,30 @@ if '"$BUILD/obj/kernel-direct-map-install.o"' not in BUILD.split("ld.lld", 1)[1]
     raise AssertionError("Direct-map installer is not linked")
 if "tools/test_direct_map_install.py" not in MAKEFILE or "tools/test_direct_map_install.py" not in MAKEFILE.split("py_compile", 1)[1]:
     raise AssertionError("Direct-map installer reference tests are not in make check/py_compile")
-if "call direct_map_install" in KERNEL or "call direct_map_install_preflight" in KERNEL:
-    raise AssertionError("Direct-map installer must remain disconnected from startup")
-direct_map_install_code = "\n".join(line.split(";", 1)[0] for line in DIRECT_MAP_INSTALL.splitlines())
+# M171 exercises the installer during BSP startup, but only in the private
+# inactive root created by the M168-M170 smoke sequence. It refreshes all
+# verified identity aliases after allocator generation changes and must not
+# make the root activation-ready or modify live CPU/TLB state.
+for token in (
+    "call direct_map_install",
+    "call page_allocator_mapping_refresh_access",
+    "direct_map_install_context_record",
+    "DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE",
+    "serial_direct_map_install_ready",
+    "DIRECT_MAP_INSTALL_INFO.expected_4k_leaves",
+    "DIRECT_MAP_INSTALL_INFO.expected_2m_leaves",
+    "DIRECT_MAP_INFO.total_bytes",
+):
+    if token not in KERNEL:
+        raise AssertionError(f"M171 inactive direct-map startup is missing: {token}")
+if KERNEL.index("serial_allocator_inactive_multi_mapping_ready") > KERNEL.index("call direct_map_install"):
+    raise AssertionError("M171 direct-map install must follow the verified M170 inactive-root mappings")
+direct_map_call = KERNEL.index("call direct_map_install")
+access_refresh_call = KERNEL.index("call page_allocator_mapping_refresh_access", direct_map_call)
+success_marker = KERNEL.index("serial_direct_map_install_ready")
+if not (direct_map_call < access_refresh_call < success_marker):
+    raise AssertionError("M171 must refresh allocator aliases before publishing the direct-map success marker")
+direct_map_install_code = "\n".join(line.split(";")[0] for line in DIRECT_MAP_INSTALL.splitlines())
 for forbidden in (r"\bmov\s+cr[0-4]\s*,", r"\bwrmsr\b", r"\binvlpg\b", r"\binvpcid\b"):
     if re.search(forbidden, direct_map_install_code, re.IGNORECASE):
         raise AssertionError(f"Inactive direct-map installer must not change live CPU/TLB state: {forbidden}")
@@ -1516,7 +1537,7 @@ if ".leaf_count_done:" not in DIRECT_MAP_INSTALL or DIRECT_MAP_INSTALL.index(".l
     raise AssertionError("Installer must record a published leaf before independent post-commit verification")
 if "(1 << 8)" not in DIRECT_MAP_INSTALL:
     raise AssertionError("Direct-map leaf verification must reject global entries")
-print("Direct-map installer: preflights exact 4-KiB/2-MiB leaf mix and table budget; builds and independently verifies only an inactive kernel-owned root; startup and active CPU/TLB state remain untouched.")
+print("Direct-map installer: preflights exact 4-KiB/2-MiB leaf mix and table budget; M171 builds and independently verifies it only in the private inactive root; no live CPU/TLB state changes.")
 
 
 # Read-only PAT/MTRR capture and effective-WB proof gate the prospective
