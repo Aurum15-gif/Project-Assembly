@@ -2835,6 +2835,8 @@ paging_aperture_reserve:
     test eax, eax
     jnz .apreserve_context
     mov eax, [rbp + PAGING_SPACE_INFO.flags]
+    test eax, PAGING_SPACE_FLAG_SEALED
+    jz .apreserve_context
     test eax, (PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_RETIRING | PAGING_SPACE_FLAG_DESTROYED)
     jnz .apreserve_context
     mov rdi, rbp
