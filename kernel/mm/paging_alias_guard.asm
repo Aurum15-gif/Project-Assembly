@@ -59,7 +59,8 @@ GLOBAL paging_alias_manifest_validate
 %define AG_LOCAL_ROOTS_END 184
 %define AG_LOCAL_ROOTSET_END 192
 %define AG_LOCAL_ROOT_GEN  200
-%define AG_LOCAL_MODE      208 ; 0=range guard, 1=validate/seal root inventory
+%define AG_LOCAL_MODE      208 ; 0=range guard, 1=rebuild manifest, 2=verify existing
+%define AG_LOCAL_LOCK_ACQUIRED 212
 %define AG_LOCAL_FRAME    216
 
 ; PAGING_ALIAS_SCAN_STATE, private stack record:
@@ -127,6 +128,7 @@ paging_alias_guard_callback:
     mov r14, rcx                  ; cache-policy snapshot
     mov r15, r8                   ; guard context
     mov qword [rsp + AG_LOCAL_CONTEXT], 0
+    mov dword [rsp + AG_LOCAL_LOCK_ACQUIRED], 0
     mov qword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_INPUT
     cmp dword [rsp + AG_LOCAL_MODE], 1
     jne .begin_manifest_invalidate_done
@@ -220,9 +222,22 @@ paging_alias_guard_callback:
     pop rax
     test rax, 0x200
     jnz .begin_fail
+    cmp dword [rsp + AG_LOCAL_MODE], 2
+    jne .begin_try_lock
+    ; Mode 2 may be nested by the current lock owner during atomic resolver
+    ; binding. Never mistake another CPU's lock for our own.
+    call paging_global_lock_is_owned
+    cmp eax, 1
+    je .begin_borrowed_lock
+.begin_try_lock:
     call paging_global_lock_try_acquire
     test eax, eax
     jz .begin_locked
+    mov dword [rsp + AG_LOCAL_LOCK_ACQUIRED], 1
+    jmp .begin_have_lock
+.begin_borrowed_lock:
+    mov dword [rsp + AG_LOCAL_LOCK_ACQUIRED], 0
+.begin_have_lock:
     cmp qword [rel paging_alias_guard_active], 0
     jne .root_set_fail
 
@@ -658,7 +673,10 @@ paging_alias_guard_callback:
     mov rax, [rsp + AG_LOCAL_CONTEXT]
     mov dword [rax + PAGING_ALIAS_GUARD_CONTEXT.last_error], PAGING_ALIAS_ERROR_NONE
     mov dword [rax + PAGING_ALIAS_GUARD_CONTEXT.last_root_index], -1
+    cmp dword [rsp + AG_LOCAL_LOCK_ACQUIRED], 1
+    jne .manifest_verify_no_release
     call paging_global_lock_release
+.manifest_verify_no_release:
     mov eax, 1
     jmp .begin_return
 
@@ -732,6 +750,8 @@ paging_alias_guard_callback:
     mov rax, [rsp + AG_LOCAL_CONTEXT]
     mov edx, [rsp + AG_LOCAL_STATUS]
     mov [rax + PAGING_ALIAS_GUARD_CONTEXT.last_error], edx
+    cmp dword [rsp + AG_LOCAL_LOCK_ACQUIRED], 1
+    jne .begin_fail
     call paging_global_lock_release
 .begin_fail:
     mov eax, [rsp + AG_LOCAL_STATUS]
