@@ -2663,7 +2663,7 @@ address_space_build_seal:
     jne .seal_incomplete
     cmp dword [rax + BOOT_MAP_INSTALL_INFO.last_error], BOOT_MAP_ERROR_NONE
     jne .seal_incomplete
-    cmp dword [rax + BOOT_MAP_INSTALL_INFO.reserved], 0
+    cmp dword [rax + BOOT_MAP_INSTALL_INFO.plan_error], 0
     jne .seal_incomplete
     mov rdx, [rax + BOOT_MAP_INSTALL_INFO.expected_pages]
     cmp rdx, [rax + BOOT_MAP_INSTALL_INFO.committed_pages]
@@ -3053,7 +3053,7 @@ address_space_build_prepare_activation:
     jne .activation_allocator
     cmp dword [rax + BOOT_MAP_INSTALL_INFO.last_error], BOOT_MAP_ERROR_NONE
     jne .activation_allocator
-    cmp dword [rax + BOOT_MAP_INSTALL_INFO.reserved], 0
+    cmp dword [rax + BOOT_MAP_INSTALL_INFO.plan_error], 0
     jne .activation_incomplete
     mov rdx, [rax + BOOT_MAP_INSTALL_INFO.root_physical]
     cmp rdx, [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.root_physical]
