@@ -291,7 +291,7 @@ address_space_build_inactive:
     mov rdx, [r13 + BOOT_MAP_CONTEXT.target_paging_info]
     mov ecx, [rax + BOOT_MAP_PLAN_INFO.level_count]
     cmp ecx, [rdx + PAGING_INFO.level_count]
-    jne .boot_failed
+    jne .boot_plan_mode_error
 
     ; The boot-map estimate must fit in the remaining shared allocation journal
     ; and in the final active-root access registry before its first leaf commit.
@@ -469,6 +469,10 @@ address_space_build_inactive:
 .ledger_chunk_error:
     pop rdx
     ret
+.boot_plan_mode_error:
+    mov eax, BOOT_MAP_ERROR_PAGING
+    jmp .boot_failed
+
 .allocator_error:
     mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
     mov dword [rcx + ADDRESS_SPACE_BUILD_INFO.last_error], ADDRESS_SPACE_BUILD_ERROR_ALLOCATOR
