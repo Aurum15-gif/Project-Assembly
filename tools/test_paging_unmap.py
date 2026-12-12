@@ -396,15 +396,17 @@ class PagingUnmapTests(unittest.TestCase):
         self.assertEqual(space.cr3_changes, 0)
 
     def test_two_disjoint_two_page_ranges_unmap_independently(self):
-        space = mapped_space(pages=4)
+        space = AddressSpace()
         root = space.root
-        # Move physical pages 2-3 to a second virtual interval at +3/+4 pages,
-        # leaving +2 pages unmapped and retaining one shared PT chain.
-        for va in (0x402000, 0x403000):
-            tables, indices, _leaf = space._path(va)
-            del tables[-1].entries[indices[-1]]
-        space.map_page(0x403000, 0x802000, WRITE | NX)
-        space.map_page(0x404000, 0x803000, WRITE | NX)
+        # Four owned pages occupy two disjoint virtual ranges at offsets 0-1
+        # and 3-4; the virtual page at offset 2 is never mapped.
+        for va, pa in (
+            (0x400000, 0x800000),
+            (0x401000, 0x801000),
+            (0x403000, 0x802000),
+            (0x404000, 0x803000),
+        ):
+            space.map_page(va, pa, WRITE | NX)
         space.mappings = [
             Mapping(0x400000, 0x800000, 2, 7, WRITE | NX),
             Mapping(0x403000, 0x802000, 2, 7, WRITE | NX),
