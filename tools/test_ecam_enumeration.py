@@ -63,7 +63,7 @@ class PciEnumerationBoundsTests(unittest.TestCase):
 
     def test_inventory_abi_capacity_and_record_layout_are_fixed(self) -> None:
         self.assertIn("%define PCI_MAX_FUNCTIONS         128", ABI)
-        self.assertIn("%define PCI_DEVICE_RECORD_SIZE   16", ABI)
+        self.assertIn("%define PCI_DEVICE_RECORD_SIZE    16", ABI)
         self.assertIn("PCI_INFO_size != (16 + PCI_MAX_FUNCTIONS * PCI_DEVICE_RECORD_SIZE)", ABI)
 
     def test_enumerator_remains_read_only_and_bounded(self) -> None:
