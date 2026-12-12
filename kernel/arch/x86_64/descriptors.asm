@@ -30,11 +30,7 @@ global double_fault_test_trigger_end
 global double_fault_test_armed
 extern arch_serial_write
 extern arch_serial_write_hex64
-extern kernel_boot_info_pointer
-extern page_allocator_mapping_smoke_status
 
-; EXCEPTION_BI_KERNEL_BASE_OFFSET byte offset in boot/uefi/bootinfo.inc.
-%define EXCEPTION_BI_KERNEL_BASE_OFFSET 96
 
 %define TSS_SIZE                    BSP_TSS_SIZE
 %define TSS_LIMIT                   BSP_TSS_LIMIT
@@ -468,41 +464,6 @@ kernel_exception_dispatch:
     call arch_serial_write_hex64
     add rsp, 8
 
-    ; Temporary M171 fault diagnostics: print the UEFI runtime kernel base,
-    ; link-relative exception RIP, and the last completed mapping/unmap stage.
-    mov rax, [rel kernel_boot_info_pointer]
-    test rax, rax
-    jz .exception_skip_kernel_base
-    sub rsp, 8
-    lea rdi, [rel exception_kernel_base_diagnostic]
-    call arch_serial_write
-    add rsp, 8
-    mov rax, [rel kernel_boot_info_pointer]
-    mov rax, [rax + EXCEPTION_BI_KERNEL_BASE_OFFSET]
-    sub rsp, 8
-    mov rdi, rax
-    call arch_serial_write_hex64
-    add rsp, 8
-    sub rsp, 8
-    lea rdi, [rel exception_kernel_offset_diagnostic]
-    call arch_serial_write
-    add rsp, 8
-    mov rax, [rel kernel_boot_info_pointer]
-    mov rax, [rax + EXCEPTION_BI_KERNEL_BASE_OFFSET]
-    mov rdi, [rel last_exception_rip]
-    sub rdi, rax
-    sub rsp, 8
-    call arch_serial_write_hex64
-    add rsp, 8
-.exception_skip_kernel_base:
-    sub rsp, 8
-    lea rdi, [rel exception_smoke_stage_diagnostic]
-    call arch_serial_write
-    add rsp, 8
-    sub rsp, 8
-    mov edi, [rel page_allocator_mapping_smoke_status]
-    call arch_serial_write_hex64
-    add rsp, 8
     hlt
     jmp .exception_halt
 kernel_exception_dispatch_end:
@@ -528,12 +489,6 @@ exception_rip_diagnostic:
     db 'Project Assembly: exception RIP (hex): ', 0
 exception_cr2_diagnostic:
     db 'Project Assembly: exception CR2 (hex): ', 0
-exception_kernel_base_diagnostic:
-    db 'Project Assembly: kernel runtime base (hex): ', 0
-exception_kernel_offset_diagnostic:
-    db 'Project Assembly: exception RIP offset (hex): ', 0
-exception_smoke_stage_diagnostic:
-    db 'Project Assembly: allocator map/unmap smoke stage (hex): ', 0
 nmi_exception_message:
     db 'Project Assembly: NMI vector 2 dispatched', 13, 10, 0
 nmi_exception_message_end:
