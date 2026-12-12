@@ -32,6 +32,7 @@ EXTERN paging_global_mutation_lock
 EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_is_owned
 EXTERN paging_global_lock_release
+EXTERN paging_aperture_root_has_reservation
 EXTERN paging_smp_root_quiescent
 EXTERN paging_smp_mutations_allowed
 
@@ -1669,6 +1670,10 @@ paging_root_set_unregister_inactive:
     add rax, r12
     cmp dword [rax + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
     jne .unregister_active
+    mov rdi, r15
+    call paging_aperture_root_has_reservation
+    test eax, eax
+    jnz .unregister_not_empty
     cmp qword [rbx + PAGING_ROOT_SET_INFO.generation], -1
     je .unregister_generation
     ; The active CR3 root can never be removed, even if flags were corrupted.
@@ -1719,6 +1724,9 @@ paging_root_set_unregister_inactive:
     jmp .unregister_release
 .unregister_active:
     mov eax, PAGING_ROOT_SET_STATUS_ACTIVE
+    jmp .unregister_release
+.unregister_not_empty:
+    mov eax, PAGING_ROOT_SET_STATUS_NOT_EMPTY
     jmp .unregister_release
 .unregister_generation:
     mov eax, PAGING_ROOT_SET_STATUS_GENERATION
@@ -1928,6 +1936,11 @@ paging_root_set_finalize_retired:
     call paging_space_validate_ledger
     test eax, eax
     jnz .finalize_metadata
+    ; A root cannot be unregistered/freed while its sparse aperture hold exists.
+    mov rdi, r14
+    call paging_aperture_root_has_reservation
+    test eax, eax
+    jnz .finalize_not_empty
 
     ; Only an inactive, never-activated, quarantined PCID-0 space is eligible.
     mov eax, [r12 + PAGING_SPACE_INFO.flags]

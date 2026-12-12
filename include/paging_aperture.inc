@@ -1,0 +1,45 @@
+; Root-scoped sparse firmware page-table aperture reservation ABI.
+%define PAGING_APERTURE_MAX_RESERVATIONS 16
+%define PAGING_APERTURE_SIZE             0x10000000
+%define PAGING_APERTURE_ROW_VALID        1
+
+%define PAGING_APERTURE_ERROR_NONE       0
+%define PAGING_APERTURE_ERROR_INPUT      45
+%define PAGING_APERTURE_ERROR_IF_ENABLED 46
+%define PAGING_APERTURE_ERROR_LOCKED     47
+%define PAGING_APERTURE_ERROR_CONTEXT    48
+%define PAGING_APERTURE_ERROR_ROOT_SET   49
+%define PAGING_APERTURE_ERROR_MANIFEST   50
+%define PAGING_APERTURE_ERROR_RANGE      51
+%define PAGING_APERTURE_ERROR_MAPPED     52
+%define PAGING_APERTURE_ERROR_RESERVED   53
+%define PAGING_APERTURE_ERROR_CAPACITY   54
+%define PAGING_APERTURE_ERROR_REGISTRY   55
+%define PAGING_APERTURE_ERROR_STALE      56
+
+; This sparse VA reservation is deliberately distinct from PAGING_SPACE_MAPPING.
+struc PAGING_APERTURE_ROW
+    .root_physical:        resq 1
+    .root_generation:      resq 1
+    .root_set_generation:  resq 1
+    .manifest_generation:  resq 1
+    .manifest_fingerprint: resq 1
+    .manifest_hash:        resq 1
+    .virtual_base:         resq 1
+    .virtual_end:          resq 1
+    .capability:           resq 1
+    .manifest_count:       resd 1
+    .virtual_address_bits:  resd 1
+    .flags:                resd 1
+    .reserved:              resd 1
+endstruc
+
+%if PAGING_APERTURE_ROW_size != 88
+    %error "PAGING_APERTURE_ROW must remain exactly 88 bytes"
+%endif
+
+; Reserve an entirely unmapped 256-MiB interval for one inactive root.
+; RDI=root-set info, RSI=space info, RDX=space context, RCX=256-MiB-aligned VA.
+; Returns EAX=PAGING_APERTURE_ERROR_* and RDX=opaque capability on success.
+; Release requires the same root/space records and exact capability.
+; Check: RDI=root PA, RSI=VA, RDX=nonzero byte length; EAX=0 only if clear.

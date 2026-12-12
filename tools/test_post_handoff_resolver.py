@@ -7,6 +7,14 @@ import unittest
 
 from test_paging_alias_guard import Root, ScanError, _scan_root, minimal_root
 
+from pathlib import Path
+
+ROOT = Path(__file__).resolve().parents[1]
+PAGING_SPACE_SOURCE = (ROOT / "kernel/mm/paging_space.asm").read_text()
+PAGING_SOURCE = (ROOT / "kernel/mm/paging.asm").read_text()
+ROOT_SET_SOURCE = (ROOT / "kernel/mm/paging_root_set.asm").read_text()
+APERTURE_ABI = (ROOT / "include/paging_aperture.inc").read_text()
+
 PAGE = 0x1000
 U64_LIMIT = 1 << 64
 EFI_LOADER_DATA = 2
@@ -957,6 +965,57 @@ class FirmwareTableManifestTests(unittest.TestCase):
         # This API records one contiguous PA extent, not an arbitrary PA->VA set.
         self.assertIn("add qword [rsp + SPACE_LOCAL_PA], 4096", register)
         self.assertIn("cmp rax, [rsp + SPACE_LOCAL_PA]", register)
+
+
+class ApertureRegistrySourceContractTests(unittest.TestCase):
+    def test_registry_is_distinct_root_scoped_and_bounded(self) -> None:
+        self.assertIn("%define PAGING_APERTURE_MAX_RESERVATIONS 16", APERTURE_ABI)
+        self.assertIn("struc PAGING_APERTURE_ROW", APERTURE_ABI)
+        self.assertIn("PAGING_APERTURE_ROW_size != 88", APERTURE_ABI)
+        self.assertIn("PAGING_APERTURE_ROW.root_generation", PAGING_SPACE_SOURCE)
+        self.assertIn("PAGING_APERTURE_ROW.manifest_fingerprint", PAGING_SPACE_SOURCE)
+        self.assertIn("paging_aperture_registry_validate_internal", PAGING_SPACE_SOURCE)
+        self.assertIn("PAGING_APERTURE_ERROR_REGISTRY", PAGING_SPACE_SOURCE)
+
+    def test_reservation_requires_locked_inactive_root_and_sealed_manifest(self) -> None:
+        block = PAGING_SPACE_SOURCE.split("paging_aperture_reserve:", 1)[1].split("paging_aperture_release:", 1)[0]
+        self.assertIn("test rax, 0x200", block)
+        self.assertIn("call paging_global_lock_try_acquire", block)
+        self.assertIn("call paging_root_set_validate_locked", block)
+        self.assertIn("call paging_space_validate_pair", block)
+        self.assertIn("call paging_alias_manifest_validate", block)
+        self.assertIn("PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE", block)
+        self.assertIn("PAGING_APERTURE_SIZE", block)
+        self.assertIn("PAGING_ALIAS_MANIFEST_HASH_SLOTS", block)
+        self.assertIn("PAGING_ERROR_NOT_PRESENT", block)
+        self.assertIn("mov dword [rel paging_aperture_registry_state], 2", block)
+        self.assertIn("mov dword [rel paging_aperture_registry_state], PAGING_APERTURE_ROW_VALID", block)
+
+    def test_planner_and_ledger_reject_full_reserved_interval(self) -> None:
+        self.assertIn("EXTERN paging_aperture_check_range", PAGING_SOURCE)
+        self.assertIn("call paging_aperture_check_range", PAGING_SOURCE)
+        self.assertIn("GLOBAL paging_aperture_check_range", PAGING_SPACE_SOURCE)
+        self.assertIn("call paging_aperture_check_range", PAGING_SPACE_SOURCE)
+        self.assertIn("PAGING_APERTURE_ERROR_RESERVED", PAGING_SPACE_SOURCE)
+
+    def test_release_requires_exact_capability_and_absent_translations(self) -> None:
+        block = PAGING_SPACE_SOURCE.split("paging_aperture_release:", 1)[1].split("SECTION .bss", 1)[0]
+        self.assertIn("PAGING_APERTURE_ROW.capability", block)
+        self.assertIn("PAGING_APERTURE_ROW.root_generation", block)
+        self.assertIn("call paging_space_validate_pair", block)
+        self.assertIn("PAGING_ERROR_NOT_PRESENT", block)
+        self.assertIn("PAGING_APERTURE_ERROR_MAPPED", block)
+
+    def test_root_teardown_refuses_live_aperture_reservations(self) -> None:
+        self.assertIn("EXTERN paging_aperture_root_has_reservation", ROOT_SET_SOURCE)
+        unregister = ROOT_SET_SOURCE.split("paging_root_set_unregister_inactive:", 1)[1].split(
+            "paging_root_set_finalize_retired:", 1
+        )[0]
+        finalize = ROOT_SET_SOURCE.split("paging_root_set_finalize_retired:", 1)[1]
+        self.assertIn("call paging_aperture_root_has_reservation", unregister)
+        self.assertIn("PAGING_ROOT_SET_STATUS_NOT_EMPTY", unregister)
+        self.assertIn("call paging_aperture_root_has_reservation", finalize)
+        self.assertIn(".finalize_not_empty", finalize)
 
 
 if __name__ == "__main__":
