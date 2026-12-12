@@ -58,20 +58,20 @@ pcie_ecam_validate_uc_aperture:
     jnz .invalid
 
     ; Validate the bounded MCFG inventory envelope and required flags.
-    mov eax, [rbx + MCFG_INFO.flags]
-    test eax, (1 << MCFG_FLAG_TABLE_VALID)
-    jz .invalid
-    test eax, (1 << MCFG_FLAG_HAS_ALLOCATIONS)
-    jz .invalid
-    test eax, (1 << MCFG_FLAG_MALFORMED)
-    jnz .invalid
-    test eax, ~((1 << MCFG_FLAG_TABLE_VALID) | (1 << MCFG_FLAG_PARTIAL) | (1 << MCFG_FLAG_TRUNCATED) | (1 << MCFG_FLAG_HAS_ALLOCATIONS) | (1 << MCFG_FLAG_MALFORMED))
-    jnz .invalid
+    ; A retained allocation from a partial/truncated MCFG table is not a
+    ; complete ownership inventory. Require the exact complete-state flags
+    ; and internally consistent source/accepted/rejected counters.
+    cmp dword [rbx + MCFG_INFO.flags], ((1 << MCFG_FLAG_TABLE_VALID) | (1 << MCFG_FLAG_HAS_ALLOCATIONS))
+    jne .invalid
     mov eax, [rbx + MCFG_INFO.entry_count]
     test eax, eax
     jz .invalid
     cmp eax, MCFG_MAX_ALLOCATIONS
     ja .invalid
+    cmp eax, [rbx + MCFG_INFO.source_count]
+    jne .invalid
+    cmp dword [rbx + MCFG_INFO.rejected_count], 0
+    jne .invalid
     cmp r14d, eax
     jae .invalid
 
