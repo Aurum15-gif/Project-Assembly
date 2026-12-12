@@ -5780,3 +5780,364 @@ ap_trampoline_resources_lifecycle_dispatch:
     ret
 
 %undef LIFE_DISPATCH_REQUIRE_DISJOINT
+
+
+; Live BSP runtime smoke for the transactional AP stack/CPU-local reservation.
+;
+; RDI = initialized PAGE_ALLOCATOR_INFO *
+; RSI = caller-owned 16-byte-aligned AP_TRAMPOLINE_RESOURCE_RECORD *
+; RDX = caller-owned 16-byte-aligned AP_TRAMPOLINE_REQUEST *
+; EAX = 0 on success, nonzero internal stage on failure.
+;
+; The caller supplies distinct BSS records that remain disjoint from allocator
+; metadata. IF must be clear. The smoke owns the shared mutation lock, first
+; rejects a noncanonical CPU-local request without mutation, then allocates a
+; 4-KiB stack and a 4-KiB CPU-local object whose 0x123 VA offset requires two
+; physical pages. It checks the exact dedicated owner records/generation and
+; releases CPU-local then stack. No returned physical page is dereferenced,
+; mapped, zeroed, or inspected.
+;
+%define AP_RES_SMOKE_LOCAL_FREE        0
+%define AP_RES_SMOKE_LOCAL_OWNED       8
+%define AP_RES_SMOKE_LOCAL_TOTAL      16
+%define AP_RES_SMOKE_LOCAL_GENERATION 24
+%define AP_RES_SMOKE_LOCAL_FREE_COUNT 32
+%define AP_RES_SMOKE_LOCAL_OWNER_COUNT 36
+
+%define AP_RES_SMOKE_CPU_LOCAL_VA 0xFFFF800000001123
+%define AP_RES_SMOKE_BAD_CANONICAL_VA 0x0000800000000000
+%define AP_RES_SMOKE_LAUNCH_GENERATION 0x0000000000000165
+
+GLOBAL ap_trampoline_resources_runtime_smoke
+ap_trampoline_resources_runtime_smoke:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 56                    ; aligned before nested SysV calls
+    cld
+
+    mov rbx, rdi                    ; page allocator
+    mov rbp, rsi                    ; resource record
+    mov r12, rdx                    ; AP request
+    xor r13d, r13d                 ; result stage
+    xor r14d, r14d                 ; shared lock held
+    xor r15d, r15d                 ; bit 0=stack owned, bit 1=CPU-local owned
+
+    test rbx, rbx
+    jz .ap_res_smoke_bad_input
+    test rbx, 7
+    jnz .ap_res_smoke_bad_input
+    test rbp, rbp
+    jz .ap_res_smoke_bad_input
+    test rbp, 15
+    jnz .ap_res_smoke_bad_input
+    test r12, r12
+    jz .ap_res_smoke_bad_input
+    test r12, 15
+    jnz .ap_res_smoke_bad_input
+    cmp dword [rbx + PAGE_ALLOCATOR_INFO.flags], PAGE_ALLOCATOR_FLAG_VALID
+    jne .ap_res_smoke_bad_input
+
+    ; Seed every resource-record input/output field. The request only needs the
+    ; CPU-local VA, launch generation, canonical width, and zero reserved flags.
+    mov dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_EMPTY
+    mov dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.flags], AP_TRAMPOLINE_RESOURCE_FLAG_VALID
+    mov dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id], 0x7E
+    mov dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.last_error], 0
+    mov qword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.launch_generation], AP_RES_SMOKE_LAUNCH_GENERATION
+    mov [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info], rbx
+    mov qword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_generation], 0
+    mov qword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base], 0
+    mov qword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count], 0
+    mov qword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base], 0
+    mov qword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count], 0
+    mov qword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes], PAGE_ALLOCATOR_PAGE_SIZE
+    mov qword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_bytes], PAGE_ALLOCATOR_PAGE_SIZE
+    mov dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.rollback_error], 0
+    mov dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.reserved], 0
+
+    mov qword [r12 + AP_TRAMPOLINE_REQUEST.cpu_local], AP_RES_SMOKE_BAD_CANONICAL_VA
+    mov qword [r12 + AP_TRAMPOLINE_REQUEST.launch_generation], AP_RES_SMOKE_LAUNCH_GENERATION
+    mov dword [r12 + AP_TRAMPOLINE_REQUEST.virtual_address_bits], 48
+    mov dword [r12 + AP_TRAMPOLINE_REQUEST.flags], 0
+    mov qword [r12 + AP_TRAMPOLINE_REQUEST.reserved], 0
+    mov qword [r12 + AP_TRAMPOLINE_REQUEST.reserved2], 0
+
+    ; The kernel's normal startup path is CLI-only. Acquire the same lock used
+    ; by the allocator and the resource allocator's checked mutation API.
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .ap_res_smoke_lock_failure
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .ap_res_smoke_lock_failure
+    mov r14d, 1
+
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.free_pages]
+    mov [rsp + AP_RES_SMOKE_LOCAL_FREE], rax
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.owned_pages]
+    mov [rsp + AP_RES_SMOKE_LOCAL_OWNED], rax
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.total_pages]
+    mov [rsp + AP_RES_SMOKE_LOCAL_TOTAL], rax
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.generation]
+    mov [rsp + AP_RES_SMOKE_LOCAL_GENERATION], rax
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.free_range_count]
+    mov [rsp + AP_RES_SMOKE_LOCAL_FREE_COUNT], eax
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.owner_count]
+    mov [rsp + AP_RES_SMOKE_LOCAL_OWNER_COUNT], eax
+
+    ; The resource allocator must reject noncanonical CPU-local addresses
+    ; before setting CLAIMING or changing allocator metadata.
+    mov rdi, rbp
+    mov rsi, r12
+    call ap_trampoline_resources_allocate
+    cmp eax, AP_TRAMPOLINE_RESOURCE_STATUS_INVALID
+    jne .ap_res_smoke_invalid_request_accepted
+    cmp dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_EMPTY
+    jne .ap_res_smoke_invalid_request_mutated_record
+    cmp dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.last_error], 0
+    jne .ap_res_smoke_invalid_request_mutated_record
+    cmp qword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_generation], 0
+    jne .ap_res_smoke_invalid_request_mutated_record
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.free_pages]
+    cmp rax, [rsp + AP_RES_SMOKE_LOCAL_FREE]
+    jne .ap_res_smoke_invalid_request_mutated_allocator
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.owned_pages]
+    cmp rax, [rsp + AP_RES_SMOKE_LOCAL_OWNED]
+    jne .ap_res_smoke_invalid_request_mutated_allocator
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.generation]
+    cmp rax, [rsp + AP_RES_SMOKE_LOCAL_GENERATION]
+    jne .ap_res_smoke_invalid_request_mutated_allocator
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.owner_count]
+    cmp eax, [rsp + AP_RES_SMOKE_LOCAL_OWNER_COUNT]
+    jne .ap_res_smoke_invalid_request_mutated_allocator
+
+    ; A 4-KiB object at offset 0x123 spans two physical pages.
+    mov qword [r12 + AP_TRAMPOLINE_REQUEST.cpu_local], AP_RES_SMOKE_CPU_LOCAL_VA
+    mov rdi, rbp
+    mov rsi, r12
+    call ap_trampoline_resources_allocate
+    test eax, eax
+    jnz .ap_res_smoke_allocate_failed
+    mov r15d, 3
+
+    cmp dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_READY
+    jne .ap_res_smoke_record_failed
+    cmp dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.flags], AP_TRAMPOLINE_RESOURCE_FLAG_VALID
+    jne .ap_res_smoke_record_failed
+    cmp [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info], rbx
+    jne .ap_res_smoke_record_failed
+    cmp qword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count], 1
+    jne .ap_res_smoke_record_failed
+    cmp qword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count], 2
+    jne .ap_res_smoke_record_failed
+    cmp dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.last_error], AP_TRAMPOLINE_RESOURCE_STATUS_OK
+    jne .ap_res_smoke_record_failed
+    cmp dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.rollback_error], 0
+    jne .ap_res_smoke_record_failed
+
+    mov rax, [rsp + AP_RES_SMOKE_LOCAL_GENERATION]
+    add rax, 2
+    jc .ap_res_smoke_accounting_failed
+    cmp [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_generation], rax
+    jne .ap_res_smoke_accounting_failed
+    cmp [rbx + PAGE_ALLOCATOR_INFO.generation], rax
+    jne .ap_res_smoke_accounting_failed
+    mov rax, [rsp + AP_RES_SMOKE_LOCAL_FREE]
+    sub rax, 3
+    jc .ap_res_smoke_accounting_failed
+    cmp [rbx + PAGE_ALLOCATOR_INFO.free_pages], rax
+    jne .ap_res_smoke_accounting_failed
+    mov rax, [rsp + AP_RES_SMOKE_LOCAL_OWNED]
+    add rax, 3
+    jc .ap_res_smoke_accounting_failed
+    cmp [rbx + PAGE_ALLOCATOR_INFO.owned_pages], rax
+    jne .ap_res_smoke_accounting_failed
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.total_pages]
+    cmp rax, [rsp + AP_RES_SMOKE_LOCAL_TOTAL]
+    jne .ap_res_smoke_accounting_failed
+
+    ; The first appended row must be AP_STACK and the second AP_CPU_LOCAL.
+    mov eax, [rsp + AP_RES_SMOKE_LOCAL_OWNER_COUNT]
+    imul rax, PAGE_OWNER_RANGE_size
+    mov rdi, [rbx + PAGE_ALLOCATOR_INFO.owners_pointer]
+    add rdi, rax
+    jc .ap_res_smoke_owner_failed
+    mov rax, [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    cmp [rdi + PAGE_OWNER_RANGE.base], rax
+    jne .ap_res_smoke_owner_failed
+    cmp qword [rdi + PAGE_OWNER_RANGE.page_count], 1
+    jne .ap_res_smoke_owner_failed
+    cmp dword [rdi + PAGE_OWNER_RANGE.owner_id], PAGE_OWNER_AP_STACK
+    jne .ap_res_smoke_owner_failed
+    cmp dword [rdi + PAGE_OWNER_RANGE.flags], PAGE_OWNER_FLAG_VALID
+    jne .ap_res_smoke_owner_failed
+
+    add rdi, PAGE_OWNER_RANGE_size
+    jc .ap_res_smoke_owner_failed
+    mov rax, [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    cmp [rdi + PAGE_OWNER_RANGE.base], rax
+    jne .ap_res_smoke_owner_failed
+    cmp qword [rdi + PAGE_OWNER_RANGE.page_count], 2
+    jne .ap_res_smoke_owner_failed
+    cmp dword [rdi + PAGE_OWNER_RANGE.owner_id], PAGE_OWNER_AP_CPU_LOCAL
+    jne .ap_res_smoke_owner_failed
+    cmp dword [rdi + PAGE_OWNER_RANGE.flags], PAGE_OWNER_FLAG_VALID
+    jne .ap_res_smoke_owner_failed
+
+    ; The two physical extents must be aligned, nonempty, and disjoint.
+    mov rax, [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .ap_res_smoke_record_failed
+    mov rdx, rax
+    add rdx, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .ap_res_smoke_record_failed
+    mov rax, [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .ap_res_smoke_record_failed
+    mov rcx, rax
+    add rcx, 2 * PAGE_ALLOCATOR_PAGE_SIZE
+    jc .ap_res_smoke_record_failed
+    cmp rdx, rax
+    jbe .ap_res_smoke_extents_disjoint
+    cmp rcx, [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    jbe .ap_res_smoke_extents_disjoint
+    jmp .ap_res_smoke_record_failed
+.ap_res_smoke_extents_disjoint:
+
+    ; Release in reverse acquisition order, matching the AP lifecycle contract.
+    mov rdi, rbx
+    mov rsi, [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    mov edx, [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
+    mov ecx, PAGE_OWNER_AP_CPU_LOCAL
+    call page_allocator_release
+    test eax, eax
+    jz .ap_res_smoke_release_local_failed
+    and r15d, ~2
+
+    mov rdi, rbx
+    mov rsi, [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    mov edx, [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count]
+    mov ecx, PAGE_OWNER_AP_STACK
+    call page_allocator_release
+    test eax, eax
+    jz .ap_res_smoke_release_stack_failed
+    and r15d, ~1
+
+    mov dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_RELEASED
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.free_pages]
+    cmp rax, [rsp + AP_RES_SMOKE_LOCAL_FREE]
+    jne .ap_res_smoke_final_accounting_failed
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.owned_pages]
+    cmp rax, [rsp + AP_RES_SMOKE_LOCAL_OWNED]
+    jne .ap_res_smoke_final_accounting_failed
+    mov rax, [rbx + PAGE_ALLOCATOR_INFO.total_pages]
+    cmp rax, [rsp + AP_RES_SMOKE_LOCAL_TOTAL]
+    jne .ap_res_smoke_final_accounting_failed
+    mov rax, [rsp + AP_RES_SMOKE_LOCAL_GENERATION]
+    add rax, 4
+    jc .ap_res_smoke_final_accounting_failed
+    cmp [rbx + PAGE_ALLOCATOR_INFO.generation], rax
+    jne .ap_res_smoke_final_accounting_failed
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.free_range_count]
+    cmp eax, [rsp + AP_RES_SMOKE_LOCAL_FREE_COUNT]
+    jne .ap_res_smoke_final_accounting_failed
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.owner_count]
+    cmp eax, [rsp + AP_RES_SMOKE_LOCAL_OWNER_COUNT]
+    jne .ap_res_smoke_final_accounting_failed
+    cmp dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_RELEASED
+    jne .ap_res_smoke_final_accounting_failed
+    xor r13d, r13d
+    jmp .ap_res_smoke_cleanup
+
+.ap_res_smoke_bad_input:
+    mov r13d, 1
+    jmp .ap_res_smoke_cleanup
+.ap_res_smoke_lock_failure:
+    mov r13d, 2
+    jmp .ap_res_smoke_cleanup
+.ap_res_smoke_invalid_request_accepted:
+    mov r13d, 3
+    jmp .ap_res_smoke_cleanup
+.ap_res_smoke_invalid_request_mutated_record:
+    mov r13d, 4
+    jmp .ap_res_smoke_cleanup
+.ap_res_smoke_invalid_request_mutated_allocator:
+    mov r13d, 5
+    jmp .ap_res_smoke_cleanup
+.ap_res_smoke_allocate_failed:
+    mov r13d, 6
+    jmp .ap_res_smoke_cleanup
+.ap_res_smoke_record_failed:
+    mov r13d, 7
+    jmp .ap_res_smoke_cleanup
+.ap_res_smoke_accounting_failed:
+    mov r13d, 8
+    jmp .ap_res_smoke_cleanup
+.ap_res_smoke_owner_failed:
+    mov r13d, 9
+    jmp .ap_res_smoke_cleanup
+.ap_res_smoke_release_local_failed:
+    mov r13d, 10
+    jmp .ap_res_smoke_cleanup
+.ap_res_smoke_release_stack_failed:
+    mov r13d, 11
+    jmp .ap_res_smoke_cleanup
+.ap_res_smoke_final_accounting_failed:
+    mov r13d, 12
+
+.ap_res_smoke_cleanup:
+    ; Reclaim only extents whose successful allocation was recorded in the
+    ; local ownership mask. A failed AP resource allocation with
+    ; ROLLBACK_REQUIRED is deliberately not guessed at or auto-released.
+    test r15d, 2
+    jz .ap_res_smoke_cleanup_stack
+    mov rdi, rbx
+    mov rsi, [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    mov edx, [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
+    mov ecx, PAGE_OWNER_AP_CPU_LOCAL
+    call page_allocator_release
+    test eax, eax
+    jz .ap_res_smoke_cleanup_stack
+    and r15d, ~2
+.ap_res_smoke_cleanup_stack:
+    test r15d, 1
+    jz .ap_res_smoke_cleanup_done
+    mov rdi, rbx
+    mov rsi, [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    mov edx, [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count]
+    mov ecx, PAGE_OWNER_AP_STACK
+    call page_allocator_release
+    test eax, eax
+    jz .ap_res_smoke_cleanup_done
+    and r15d, ~1
+.ap_res_smoke_cleanup_done:
+    test r15d, r15d
+    jnz .ap_res_smoke_cleanup_unrecovered
+    cmp dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_EMPTY
+    je .ap_res_smoke_unlock
+    mov dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_RELEASED
+    jmp .ap_res_smoke_unlock
+.ap_res_smoke_cleanup_unrecovered:
+    mov dword [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_ROLLBACK_REQUIRED
+    mov eax, [rbx + PAGE_ALLOCATOR_INFO.last_error]
+    mov [rbp + AP_TRAMPOLINE_RESOURCE_RECORD.rollback_error], eax
+.ap_res_smoke_unlock:
+    test r14d, r14d
+    jz .ap_res_smoke_return
+    xor eax, eax
+    call paging_global_lock_release
+.ap_res_smoke_return:
+    mov eax, r13d
+    add rsp, 56
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
