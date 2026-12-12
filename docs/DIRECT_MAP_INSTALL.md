@@ -5,7 +5,7 @@
 `direct_map_install` constructs a permanent-looking RAM direct-map subtree in a
 kernel-owned **inactive** paging root. It does not activate that root, change
 CR0/CR3/CR4/EFER, write PAT or MTRRs, invalidate a TLB, or register a physical
-access window. The original `DIRECT_MAP_INFO` record remains
+the direct-map leaf extents as an active-root physical-access window. The original `DIRECT_MAP_INFO` record remains
 `VALID | PLAN_ONLY`; only `DIRECT_MAP_INSTALL_INFO` receives
 `BUILT_INACTIVE` after every leaf has been independently verified.
 
