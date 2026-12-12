@@ -72,6 +72,7 @@ GLOBAL paging_guard_forget_root
 GLOBAL paging_aperture_reserve
 GLOBAL paging_aperture_release
 GLOBAL paging_aperture_check_range
+GLOBAL paging_aperture_root_has_reservation
 
 %define SPACE_LOCAL_VA_END       0
 %define SPACE_LOCAL_PA_END       8
@@ -3275,3 +3276,47 @@ paging_aperture_token_counter: resq 1
 alignb 64
 paging_aperture_registry_rows:
     resb (PAGING_APERTURE_MAX_RESERVATIONS * PAGING_APERTURE_ROW_size)
+
+
+; RDI=root PA. EAX=0 if clear, 1 if reserved, 2 if registry corrupt/busy.
+; Root-set teardown calls this while holding the shared mutation lock.
+paging_aperture_root_has_reservation:
+    test rdi, rdi
+    jz .aproot_bad
+    test rdi, 0xFFF
+    jnz .aproot_bad
+    push rbx
+    push r12
+    sub rsp, 8
+    mov rbx, rdi
+    call paging_aperture_registry_validate_internal
+    test eax, eax
+    jz .aproot_corrupt
+    xor r12d, r12d
+.aproot_loop:
+    cmp r12d, [rel paging_aperture_registry_count]
+    jae .aproot_clear
+    mov eax, r12d
+    imul rax, PAGING_APERTURE_ROW_size
+    lea rdx, [rel paging_aperture_registry_rows]
+    add rdx, rax
+    cmp [rdx + PAGING_APERTURE_ROW.root_physical], rbx
+    je .aproot_reserved
+    inc r12d
+    jmp .aproot_loop
+.aproot_clear:
+    xor eax, eax
+    jmp .aproot_done
+.aproot_reserved:
+    mov eax, 1
+    jmp .aproot_done
+.aproot_corrupt:
+    mov eax, 2
+.aproot_done:
+    add rsp, 8
+    pop r12
+    pop rbx
+    ret
+.aproot_bad:
+    mov eax, 2
+    ret
