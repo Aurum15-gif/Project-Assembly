@@ -2736,12 +2736,59 @@ address_space_build_seal:
     mov [r11 + PAGING_ROOT_DESCRIPTOR.owner_cookie], rdx
     mov dword [r11 + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
     mov dword [r11 + PAGING_ROOT_DESCRIPTOR.reserved], 0
+    ; The M173 bootstrap already registered this inactive root. Reuse that
+    ; descriptor only when every resolver/owner field exactly matches; a
+    ; same-physical-root descriptor with different metadata remains an error.
+    cmp dword [r10 + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAG_VALID
+    jne .seal_root_registry_error
+    mov r8, [r10 + PAGING_ROOT_SET_INFO.roots_pointer]
+    test r8, r8
+    jz .seal_root_registry_error
+    test r8, 7
+    jnz .seal_root_registry_error
+    mov ecx, [r10 + PAGING_ROOT_SET_INFO.count]
+    cmp ecx, [r10 + PAGING_ROOT_SET_INFO.capacity]
+    ja .seal_root_registry_error
+    cmp ecx, PAGING_ROOT_SET_MAX_ROOTS
+    ja .seal_root_registry_error
+    mov rax, [r11 + PAGING_ROOT_DESCRIPTOR.paging_info]
+    mov r9, [rax + PAGING_INFO.root_physical]
+    xor edx, edx
+.seal_root_existing_loop:
+    cmp edx, ecx
+    jae .seal_root_register_new
+    mov rax, rdx
+    imul rax, PAGING_ROOT_DESCRIPTOR_size
+    add rax, r8
+    mov rcx, [rax + PAGING_ROOT_DESCRIPTOR.paging_info]
+    cmp rcx, [r11 + PAGING_ROOT_DESCRIPTOR.paging_info]
+    je .seal_root_existing_match
+    cmp [rcx + PAGING_INFO.root_physical], r9
+    je .seal_root_registry_error
+    inc edx
+    mov ecx, [r10 + PAGING_ROOT_SET_INFO.count]
+    jmp .seal_root_existing_loop
+.seal_root_existing_match:
+    cmp qword [rax + PAGING_ROOT_DESCRIPTOR.table_resolver], [r11 + PAGING_ROOT_DESCRIPTOR.table_resolver]
+    jne .seal_root_registry_error
+    cmp qword [rax + PAGING_ROOT_DESCRIPTOR.resolver_cookie], [r11 + PAGING_ROOT_DESCRIPTOR.resolver_cookie]
+    jne .seal_root_registry_error
+    cmp qword [rax + PAGING_ROOT_DESCRIPTOR.table_owner_validator], [r11 + PAGING_ROOT_DESCRIPTOR.table_owner_validator]
+    jne .seal_root_registry_error
+    cmp qword [rax + PAGING_ROOT_DESCRIPTOR.owner_cookie], [r11 + PAGING_ROOT_DESCRIPTOR.owner_cookie]
+    jne .seal_root_registry_error
+    cmp dword [rax + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
+    jne .seal_root_registry_error
+    cmp dword [rax + PAGING_ROOT_DESCRIPTOR.reserved], 0
+    jne .seal_root_registry_error
+    jmp .seal_root_registered
+.seal_root_register_new:
     mov rdi, r10
     mov rsi, r11
     call paging_root_set_register_inactive
     test eax, eax
     jnz .seal_root_registry_error
-
+.seal_root_registered:
     mov r10, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
     mov [r10 + ADDRESS_SPACE_BUILD_INFO.sealed_generation], r14
     or dword [r10 + ADDRESS_SPACE_BUILD_INFO.flags], ADDRESS_SPACE_BUILD_FLAG_SEALED
