@@ -285,13 +285,14 @@ address_space_build_inactive:
     cmp rdx, [rcx + ADDRESS_SPACE_BUILD_INFO.root_physical]
     jne .partial
 
-    ; Re-plan against the now-populated inactive root. The initial boot-map
-    ; plan was produced against the firmware root and cannot budget new tables
-    ; accurately for this private root.
-    mov rdi, r13
-    call boot_map_plan_build
-    test eax, eax
-    jnz .boot_failed
+    ; The boot-map planner records a conservative full-tree table bound.
+    ; Its estimate is independent of existing root entries; require the plan's
+    ; paging depth to match the inactive root before using that bound.
+    mov rax, [r13 + BOOT_MAP_CONTEXT.plan_info]
+    mov rdx, [r13 + BOOT_MAP_CONTEXT.target_paging_info]
+    mov ecx, [rax + BOOT_MAP_PLAN_INFO.level_count]
+    cmp ecx, [rdx + PAGING_INFO.level_count]
+    jne .boot_failed
 
     ; The boot-map estimate must fit in the remaining shared allocation journal
     ; and in the final active-root access registry before its first leaf commit.
