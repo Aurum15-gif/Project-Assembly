@@ -2026,6 +2026,33 @@ page_allocator_runtime_smoke:
 ; RDI=page physical base, RSI=required owner, RDX=PAGE_ALLOCATOR_INFO cookie.
 ; Returns exactly one only when the complete 4-KiB page is exclusively owned.
 page_allocator_validate_table_owner:
+    ; Existing page-access-backed callback for root inventory and address-space
+    ; lifecycle checks. Direct-map commits use the allocator-ledger callback
+    ; below because newly allocated table pages are not yet access-registered.
+    push rbx
+    mov rbx, rdi
+    cmp esi, PAGE_OWNER_PAGE_TABLE
+    jne .table_owner_invalid
+    test rdx, rdx
+    jz .table_owner_invalid
+    mov rdi, rdx
+    mov rsi, rbx
+    mov rdx, rbx
+    add rdx, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .table_owner_invalid
+    mov ecx, PAGE_OWNER_PAGE_TABLE
+    call page_access_owner_contains
+    test eax, eax
+    sete al
+    movzx eax, al
+    pop rbx
+    ret
+.table_owner_invalid:
+    xor eax, eax
+    pop rbx
+    ret
+
+page_allocator_validate_table_owner_claim:
     ; Newly allocated table pages are not yet in PAGE_ACCESS_INFO. Validate
     ; their exclusive allocator owner claim directly; the commit backend
     ; independently proves a writable WB alias before touching page contents.
@@ -2041,91 +2068,91 @@ page_allocator_validate_table_owner:
     mov r12, rdx
 
     cmp ebp, PAGE_OWNER_PAGE_TABLE
-    jne .table_owner_invalid
+    jne .table_owner_claim_invalid
     test r12, r12
-    jz .table_owner_invalid
+    jz .table_owner_claim_invalid
     test r12, 7
-    jnz .table_owner_invalid
+    jnz .table_owner_claim_invalid
     test rbx, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
-    jnz .table_owner_invalid
+    jnz .table_owner_claim_invalid
     mov rax, rbx
     add rax, PAGE_ALLOCATOR_PAGE_SIZE
-    jc .table_owner_invalid
+    jc .table_owner_claim_invalid
 
     cmp dword [r12 + PAGE_ALLOCATOR_INFO.flags], PAGE_ALLOCATOR_FLAG_VALID
-    jne .table_owner_invalid
+    jne .table_owner_claim_invalid
     pushfq
     pop rax
     test rax, 0x200
-    jnz .table_owner_invalid
+    jnz .table_owner_claim_invalid
     call paging_global_lock_is_owned
     test eax, eax
-    jz .table_owner_invalid
+    jz .table_owner_claim_invalid
 
     mov ecx, [r12 + PAGE_ALLOCATOR_INFO.owner_count]
     cmp ecx, [r12 + PAGE_ALLOCATOR_INFO.owner_capacity]
-    ja .table_owner_invalid
+    ja .table_owner_claim_invalid
     cmp dword [r12 + PAGE_ALLOCATOR_INFO.owner_capacity], PAGE_ALLOCATOR_MAX_OWNERS
-    ja .table_owner_invalid
+    ja .table_owner_claim_invalid
     cmp ecx, PAGE_ALLOCATOR_MAX_OWNERS
-    ja .table_owner_invalid
+    ja .table_owner_claim_invalid
     test ecx, ecx
-    jz .table_owner_invalid
+    jz .table_owner_claim_invalid
     mov r13, [r12 + PAGE_ALLOCATOR_INFO.owners_pointer]
     test r13, r13
-    jz .table_owner_invalid
+    jz .table_owner_claim_invalid
     test r13, 7
-    jnz .table_owner_invalid
+    jnz .table_owner_claim_invalid
 
     xor r14d, r14d
     xor r15d, r15d
-.table_owner_scan:
+.table_owner_claim_scan:
     cmp r14d, [r12 + PAGE_ALLOCATOR_INFO.owner_count]
-    jae .table_owner_scan_done
+    jae .table_owner_claim_scan_done
     mov rdx, r14
     imul rdx, PAGE_OWNER_RANGE_size
     add rdx, r13
-    jc .table_owner_invalid
+    jc .table_owner_claim_invalid
     cmp dword [rdx + PAGE_OWNER_RANGE.flags], PAGE_OWNER_FLAG_VALID
-    jne .table_owner_invalid
+    jne .table_owner_claim_invalid
     cmp dword [rdx + PAGE_OWNER_RANGE.owner_id], 0
-    je .table_owner_invalid
+    je .table_owner_claim_invalid
     mov rcx, [rdx + PAGE_OWNER_RANGE.page_count]
     test rcx, rcx
-    jz .table_owner_invalid
+    jz .table_owner_claim_invalid
     mov rax, rcx
     shr rax, (64 - PAGE_ALLOCATOR_PAGE_SHIFT)
     test rax, rax
-    jnz .table_owner_invalid
+    jnz .table_owner_claim_invalid
     shl rcx, PAGE_ALLOCATOR_PAGE_SHIFT
     mov rdi, [rdx + PAGE_OWNER_RANGE.base]
     test rdi, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
-    jnz .table_owner_invalid
+    jnz .table_owner_claim_invalid
     mov rax, rcx
     add rax, rdi
-    jc .table_owner_invalid
+    jc .table_owner_claim_invalid
 
     cmp dword [rdx + PAGE_OWNER_RANGE.owner_id], PAGE_OWNER_PAGE_TABLE
-    jne .table_owner_next
+    jne .table_owner_claim_next
     cmp rbx, rdi
-    jb .table_owner_next
+    jb .table_owner_claim_next
     lea rdx, [rbx + PAGE_ALLOCATOR_PAGE_SIZE]
     cmp rdx, rax
-    ja .table_owner_next
+    ja .table_owner_claim_next
     inc r15d
     cmp r15d, 1
-    ja .table_owner_invalid
-.table_owner_next:
+    ja .table_owner_claim_invalid
+.table_owner_claim_next:
     inc r14d
-    jmp .table_owner_scan
-.table_owner_scan_done:
+    jmp .table_owner_claim_scan
+.table_owner_claim_scan_done:
     cmp r15d, 1
-    jne .table_owner_invalid
+    jne .table_owner_claim_invalid
     mov eax, 1
-    jmp .table_owner_return
-.table_owner_invalid:
+    jmp .table_owner_claim_return
+.table_owner_claim_invalid:
     xor eax, eax
-.table_owner_return:
+.table_owner_claim_return:
     add rsp, 8
     pop r15
     pop r14
