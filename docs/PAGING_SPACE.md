@@ -223,7 +223,8 @@ The installer uses a separate lock from the global paging mutation lock;
 preflight acquires the global lock independently and preserves its return status
 across lock release. A too-small journal or invalid ownership state is rejected
 before page-table publication. A failure after any leaf is published marks the
-inactive root partial and failed; the root is never activated or reused.
+inactive root partial and failed; that root must remain inactive and must not
+be activated or reused.
 
 On success, `DIRECT_MAP_INFO` remains `PLAN_ONLY` and
 `DIRECT_MAP_INSTALL_INFO` records `BUILT_INACTIVE`. The direct-map leaves are
