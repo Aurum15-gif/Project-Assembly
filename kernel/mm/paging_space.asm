@@ -3775,10 +3775,6 @@ paging_aperture_verify:
     call paging_alias_manifest_validate
     cmp eax, 1
     jne .apverify_manifest
-    mov rdx, [rsp + 40]
-    cmp rdx, 0
-    je .apverify_stale
-    cmp rdx, [rsp + 40]
     ; RDX is the validated manifest fingerprint from the validator.
     mov rax, [rsp + 40]
     cmp rdx, [rax + PAGING_APERTURE_ROW.manifest_fingerprint]
@@ -3876,9 +3872,6 @@ paging_aperture_verify:
     call paging_alias_manifest_validate
     cmp eax, 1
     jne .apverify_manifest
-    mov rdx, [rsp + 40]
-    cmp rdx, 0
-    je .apverify_stale
     mov rax, [rsp + 40]
     cmp rdx, [rax + PAGING_APERTURE_ROW.manifest_fingerprint]
     jne .apverify_manifest
