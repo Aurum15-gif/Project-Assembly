@@ -23,6 +23,7 @@ PAGE = 4096
 READY = 1
 COMPLETE_SEALED = 7
 VALID_ACTIVE_FIRMWARE = 1 | 2 | 8
+VALID_ACTIVE_KERNEL = 1 | 2 | 32
 VALID_INACTIVE = 1 | 4
 RETIRING = 1 << 4
 SPACE_VALID = 1 << 0
@@ -95,6 +96,7 @@ class Root:
     global_register: bool = False
     global_flag: bool = False
     page_1g: bool = False
+    firmware_identity_validated: bool = False
 
     @property
     def info_interval(self) -> tuple[int, int]:
@@ -114,7 +116,7 @@ class RootSet:
         self.flags = COMPLETE_SEALED
         self.header = (0x100000, 0x100000 + 40)
         self.array = (0x110000, 0x110000 + capacity * 48)
-        self.roots = [Root(**{**active.__dict__, "flags": VALID_ACTIVE_FIRMWARE})]
+        self.roots = [Root(**{**active.__dict__, "flags": VALID_ACTIVE_FIRMWARE, "firmware_identity_validated": True})]
         self.active_pa = active.pa
         self.unused_slots_zero = True
 
@@ -135,7 +137,7 @@ class RootSet:
             return False
         if (root.cr3 & (((1 << root.physical_bits) - 1) & ~0xFFF)) != root.pa:
             return False
-        active = next(r for r in self.roots if r.flags == VALID_ACTIVE_FIRMWARE)
+        active = next(r for r in self.roots if r.flags in (VALID_ACTIVE_FIRMWARE, VALID_ACTIVE_KERNEL))
         if (root.physical_bits, root.levels, root.virtual_bits) != (active.physical_bits, active.levels, active.virtual_bits):
             return False
         if any(r.pa == root.pa or r.info_identity == root.info_identity for r in self.roots):
@@ -143,6 +145,35 @@ class RootSet:
         if len(self.roots) >= self.capacity or self.generation == (1 << 64) - 1:
             return False
         self.roots.append(root)
+        self.generation += 1
+        return True
+
+    def prepare_kernel_activation(self, pa: int, expected_generation: int, current_cr3: int) -> bool:
+        if not self.validate(current_cr3) or self.generation != expected_generation:
+            return False
+        if self.generation == (1 << 64) - 1 or not self.roots or self.roots[0].flags != VALID_ACTIVE_FIRMWARE:
+            return False
+        if pa == self.active_pa:
+            return False
+        matches = [r for r in self.roots[1:] if r.pa == pa and r.flags == VALID_INACTIVE]
+        if len(matches) != 1:
+            return False
+        candidate = matches[0]
+        mask = ((1 << candidate.physical_bits) - 1) & ~0xFFF
+        return (not candidate.firmware_identity_validated and candidate.mode_consistent
+                and candidate.pa % PAGE == 0 and (candidate.cr3 & mask) == candidate.pa
+                and (not candidate.pcid_register or (candidate.cr3 & 0xFFF) == 0)
+                and candidate.info_identity != self.roots[0].info_identity)
+
+    def simulate_kernel_activation(self, pa: int) -> bool:
+        if not self.roots or self.roots[0].flags != VALID_ACTIVE_FIRMWARE:
+            return False
+        candidates = [r for r in self.roots[1:] if r.pa == pa and r.flags == VALID_INACTIVE]
+        if len(candidates) != 1:
+            return False
+        self.roots[0].flags = VALID_INACTIVE
+        candidates[0].flags = VALID_ACTIVE_KERNEL
+        self.active_pa = pa
         self.generation += 1
         return True
 
@@ -195,10 +226,16 @@ class RootSet:
         return False
 
     def validate(self, current_cr3: int) -> bool:
-        actives = [r for r in self.roots if r.flags == VALID_ACTIVE_FIRMWARE]
-        if self.flags != COMPLETE_SEALED or len(actives) != 1 or not self.roots or self.roots[0].flags != VALID_ACTIVE_FIRMWARE or not self.unused_slots_zero:
+        actives = [r for r in self.roots if r.flags in (VALID_ACTIVE_FIRMWARE, VALID_ACTIVE_KERNEL)]
+        if self.flags != COMPLETE_SEALED or len(actives) != 1 or not self.roots or not self.unused_slots_zero:
+            return False
+        if actives[0].flags == VALID_ACTIVE_FIRMWARE and self.roots[0] is not actives[0]:
             return False
         active = actives[0]
+        if active.flags == VALID_ACTIVE_FIRMWARE and not active.firmware_identity_validated:
+            return False
+        if active.flags == VALID_ACTIVE_KERNEL and active.firmware_identity_validated:
+            return False
         mask = ((1 << active.physical_bits) - 1) & ~0xFFF
         if (current_cr3 & mask) != active.pa:
             return False
@@ -206,7 +243,7 @@ class RootSet:
             return False
         if len({r.info_identity for r in self.roots}) != len(self.roots):
             return False
-        return all(r.flags in (VALID_INACTIVE, VALID_INACTIVE | RETIRING, VALID_ACTIVE_FIRMWARE) and r.pa % PAGE == 0 and r.mode_consistent and self._storage_valid(r) and r.resolver and r.resolver_cookie and r.owner_validator and r.owner_cookie for r in self.roots)
+        return all(r.flags in (VALID_INACTIVE, VALID_INACTIVE | RETIRING, VALID_ACTIVE_FIRMWARE, VALID_ACTIVE_KERNEL) and r.pa % PAGE == 0 and r.mode_consistent and self._storage_valid(r) and r.resolver and r.resolver_cookie and r.owner_validator and r.owner_cookie for r in self.roots)
 
 
 class FirmwareOwnerTests(unittest.TestCase):
@@ -251,6 +288,45 @@ class RootSetLifecycleTests(unittest.TestCase):
     def test_active_root_set_validates_against_current_cr3(self):
         self.assertTrue(self.roots.validate(0x1000))
         self.assertFalse(self.roots.validate(0x2000))
+
+
+    def test_kernel_root_handoff_preflight_is_read_only_and_generation_sealed(self):
+        self.assertTrue(self.roots.register(Root(pa=0x5000, info_identity=2, cr3=0x5000)))
+        before = (self.roots.generation, [r.flags for r in self.roots.roots], self.roots.active_pa)
+        self.assertTrue(self.roots.prepare_kernel_activation(0x5000, self.roots.generation, 0x1000))
+        self.assertEqual((self.roots.generation, [r.flags for r in self.roots.roots], self.roots.active_pa), before)
+        self.assertFalse(self.roots.prepare_kernel_activation(0x5000, self.roots.generation - 1, 0x1000))
+        self.assertFalse(self.roots.prepare_kernel_activation(0x9000, self.roots.generation, 0x1000))
+
+    def test_kernel_handoff_requires_pcid_zero_in_candidate_cr3(self):
+        candidate = Root(pa=0x5000, info_identity=2, cr3=0x5001, pcid_register=True, pcid_flag=True)
+        self.assertTrue(self.roots.register(candidate))
+        self.assertFalse(self.roots.prepare_kernel_activation(0x5000, self.roots.generation, 0x1000))
+
+    def test_kernel_handoff_rejects_firmware_provenance_and_cr3_mismatch(self):
+        self.assertTrue(self.roots.register(Root(pa=0x5000, info_identity=2, cr3=0x5000)))
+        self.roots.roots[1].firmware_identity_validated = True
+        self.assertFalse(self.roots.prepare_kernel_activation(0x5000, self.roots.generation, 0x1000))
+        self.roots.roots[1].firmware_identity_validated = False
+        self.roots.roots[1].cr3 = 0x9000
+        self.assertFalse(self.roots.prepare_kernel_activation(0x5000, self.roots.generation, 0x1000))
+
+    def test_kernel_active_root_rejects_firmware_provenance_flag(self):
+        self.assertTrue(self.roots.register(Root(pa=0x5000, info_identity=2, cr3=0x5000)))
+        self.assertTrue(self.roots.simulate_kernel_activation(0x5000))
+        self.roots.roots[1].firmware_identity_validated = True
+        self.assertFalse(self.roots.validate(0x5000))
+
+    def test_inventory_accepts_kernel_active_root_after_handoff(self):
+        self.assertTrue(self.roots.register(Root(pa=0x5000, info_identity=2, cr3=0x5000)))
+        self.assertTrue(self.roots.prepare_kernel_activation(0x5000, self.roots.generation, 0x1000))
+        self.assertTrue(self.roots.simulate_kernel_activation(0x5000))
+        self.assertEqual(self.roots.roots[0].flags, VALID_INACTIVE)
+        self.assertEqual(self.roots.roots[1].flags, VALID_ACTIVE_KERNEL)
+        self.assertTrue(self.roots.validate(0x5000))
+        self.assertFalse(self.roots.validate(0x1000))
+        self.assertTrue(self.roots.register(Root(pa=0x9000, info_identity=3, cr3=0x9000)))
+        self.assertTrue(self.roots.validate(0x5000))
 
     def test_register_inactive_root_and_generation(self):
         self.assertTrue(self.roots.register(Root(pa=0x5000, info_identity=2, cr3=0x5000)))
@@ -467,7 +543,7 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_INFO_size", ASM)
         self.assertIn(".validate_previous_info_disjoint:", ASM)
         self.assertIn(".register_source_previous_info_disjoint:", ASM)
-        self.assertIn("the firmware-active root is the stable slot 0", ASM)
+        self.assertIn("the inherited firmware root remains slot 0", ASM)
         self.assertIn(".validate_free_slots_zero:", ASM)
         self.assertIn("PAGING_FLAG_LA57", ASM)
         self.assertIn("PAGING_FLAG_NXE", ASM)
@@ -523,6 +599,25 @@ class SourceContractTests(unittest.TestCase):
     def test_new_module_is_assembled_and_linked_into_both_kernels(self):
         self.assertIn('"$ROOT/kernel/mm/paging_root_set.asm"', BUILD)
         self.assertEqual(BUILD.count('"$BUILD/obj/kernel-paging-root-set.o"'), 3)
+
+
+    def test_kernel_active_root_inventory_state_and_handoff_preflight(self):
+        self.assertIn("PAGING_ROOT_FLAG_KERNEL_COVERED", ALIAS_ABI)
+        self.assertIn("%define PAGING_ROOT_FLAG_MASK              0x3F", ALIAS_ABI)
+        self.assertIn(".validate_active_kernel:", ASM)
+        self.assertIn("PAGING_ROOT_FLAG_KERNEL_COVERED", ASM)
+        self.assertIn("PAGING_ROOT_FLAG_KERNEL_COVERED", ALIAS)
+        body = ASM.split("paging_root_set_prepare_kernel_activation:", 1)[1].split("paging_root_set_register_inactive:", 1)[0]
+        self.assertIn("call paging_root_set_validate_locked", body)
+        self.assertIn("call paging_smp_mutations_allowed", body)
+        self.assertIn("call paging_global_lock_try_acquire", body)
+        self.assertIn("call paging_global_lock_release", body)
+        self.assertIn("PAGING_FLAG_UEFI_IDENTITY_VALIDATED", body)
+        self.assertIn("PAGING_FLAG_UEFI_IDENTITY_VALIDATED", ASM)
+        self.assertIn("paging_validate_uefi_table_owner", body)
+        self.assertIn("PAGING_FLAG_PCID", body)
+        self.assertNotRegex(body.lower(), r"\bmov\s+cr3\s*,")
+        self.assertNotIn("invlpg", body.lower())
 
     def test_test_suite_is_wired_to_exactly_one_group(self):
         self.assertEqual(MAKE.count("python3 tools/test_paging_root_set.py"), 1)

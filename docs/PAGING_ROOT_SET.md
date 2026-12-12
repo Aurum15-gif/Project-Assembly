@@ -111,10 +111,12 @@ Retirement is irreversible. Finalization is possible only after the entire
 root has been emptied through independently verified unmap/teardown operations.
 The finalization callback runs under the shared lock and is BSP-only; this does
 not solve AP/SMP synchronization, interrupt reentrancy, or stuck-lock recovery.
-The root-set currently requires exactly one active descriptor, which is the
-firmware-inherited root. It does not yet implement activation/deactivation of
-new roots, AP/SMP lifecycle synchronization, or recovery from a stuck global
-lock. The lock and callbacks are BSP-only, non-reentrant, bounded operations;
+The root-set requires exactly one active descriptor. Initially that is the
+firmware-inherited root in slot zero. M178 adds a kernel-covered active-root
+state that may occupy any registered slot and validates it against live CR3;
+the firmware root then remains registered as inactive. The metadata-only
+handoff preflight is not a CR3 transition. AP/SMP lifecycle synchronization
+and recovery from a stuck global lock remain unsupported. The lock and callbacks are BSP-only, non-reentrant, bounded operations;
 they are not approved for interrupt-handler use.
 
 ## Alias scanning and MMIO
@@ -181,3 +183,28 @@ Retired-root finalization is separately covered by
 `tools/test_paging_root_destroy.py`, including the empty-root, release-failure,
 metadata terminal-state, and callback ordering requirements. The test suite
 still does not execute NASM machine code.
+
+
+## Kernel-root inventory handoff preflight — Milestone 178
+
+M178 extends the sealed root inventory so it can describe either the initial
+firmware-covered active root or a future kernel-covered active root. Exactly
+one active descriptor is permitted. The firmware root remains pinned to slot
+zero while it is active; after a future handoff it may remain registered as an
+inactive root, while the kernel-covered descriptor may be active at its
+registered slot. The alias guard accepts and scans either active-root kind and
+still verifies that the active descriptor matches live CR3.
+
+Startup calls `paging_root_set_prepare_kernel_activation` after M176's
+activation-readiness report has been independently checked. The preflight
+requires the sealed root set and expected generation, a single firmware-active
+root, and exactly one registered inactive candidate whose root physical and
+CR3 snapshot agree. The candidate must use allocator-backed ownership metadata
+rather than the UEFI identity-provenance flag. The operation is serialized
+under the shared lock, requires the BSP mutation policy, and changes no root
+flags, CR3, or TLB state. Startup emits an explicit marker that the firmware
+root remains active.
+
+M178 provides the inventory state needed by a later activation transaction; it
+does not perform that transaction. No CR3 load, PGE toggle, TLB invalidation,
+AP launch, or physical-hardware activation is claimed.

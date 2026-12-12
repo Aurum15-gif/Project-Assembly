@@ -48,6 +48,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_allocator_inactive_unmap_ready",
             "serial_address_space_build_ready",
             "serial_address_space_activation_ready",
+            "serial_kernel_root_inventory_preflight_ready",
             "serial_mcfg_discovery",
             "serial_pci_discovery",
         )

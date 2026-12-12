@@ -2,7 +2,27 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — final allocator-RAM direct-map rewalk (Milestone 177)
+## Current milestone — kernel-root inventory handoff preflight (Milestone 178)
+
+M178 extends the sealed root inventory to represent a future kernel-owned
+active root without weakening the initial firmware-root contract. Exactly one
+active descriptor is accepted. The firmware root remains pinned to slot zero
+while active; after a later handoff it can remain registered as inactive, while
+a kernel-covered active descriptor may occupy any registered slot. The alias
+guard scans either active-root kind and verifies the live CR3 identity.
+
+After M176's software activation-readiness report is independently checked,
+startup calls `paging_root_set_prepare_kernel_activation`. The read-only
+preflight verifies the sealed root set and expected generation, the current
+firmware-active root, and exactly one inactive candidate with matching root
+physical/CR3 metadata and allocator-backed ownership provenance. It runs under
+the shared mutation lock and BSP-only policy. It does not change root flags,
+CR3, CR4, or TLB state; the firmware root remains active.
+
+M178 prepares the root inventory for a future explicit activation transaction.
+It does not perform a CR3 transition or claim physical-hardware activation.
+
+## Previous milestone — final allocator-RAM direct-map rewalk (Milestone 177)
 
 M177 adds an independent final-boundary audit of every allocator-RAM direct-map
 leaf. The installer verifies each publication, but its counters alone are not
