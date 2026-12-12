@@ -535,7 +535,9 @@ direct_map_install_preflight:
 
 ; Internal entry used only after direct_map_install acquired install_lock.
 direct_map_install_preflight_locked:
-    mov esi, 1
+    ; install_lock serializes installer callers, but does not own the paging
+    ; mutation lock. Let preflight acquire/release the global lock itself.
+    xor esi, esi
     jmp direct_map_install_preflight_impl
 
 direct_map_install_preflight_impl:
