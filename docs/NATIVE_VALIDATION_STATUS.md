@@ -1,5 +1,46 @@
 # Native validation status
 
+## Milestone 168 — allocator-owned empty inactive root
+
+Added `page_allocator_inactive_root_smoke` to the BSP startup path. It
+allocates one page-table-owned physical page, verifies its identity alias via
+the active firmware root, checks supervisor read/write permission and PAT
+selector zero, and validates effective WB memory type. It initializes the
+page-access registry at the new allocator generation, registers that verified
+alias, zeroes the root through `page_access_zero_owned`, and confirms all 512
+root entries are zero.
+
+The smoke builds a distinct target `PAGING_INFO` for the new root, clears the
+firmware-inherited UEFI provenance bit, registers an inactive descriptor into
+the sealed root inventory with allocator-backed table-owner validation, and
+initializes the root's empty `PAGING_SPACE_INFO` ledger. The root remains
+allocated, registered, unsealed, never activated, and empty. This does not
+complete a bootable kernel address-space build, run a full post-registration
+alias scan, or permit AP mapping/activation.
+
+Hosted validation:
+- GitHub Actions run #645 (run ID 48906668501) passed on commit
+  `aa97e6fcd127e1220229fbd1dd274abc96497b0d`.
+- Source/ABI audits, all host-validation groups, transactional build tests,
+  firmware inventory tests, and allocator/paging/address-space reference tests
+  passed.
+- Native NASM assembly/link and OVMF/QEMU boot passed. The serial artifact
+  contains the M168 inactive-root success marker before the kernel idle-loop
+  marker; the validation report records native build and virtual boot as true.
+- NMI/vector-2, machine-check/vector-18, and double-fault/vector-8 via IST1
+  delivery passed. Final CI outcome enforcement passed.
+
+Validation boundary:
+- This constructs one empty root page and its empty address-space ledger only.
+  It does not allocate child tables, install kernel/boot/direct-map leaves,
+  complete `address_space_build_inactive` or its seal, or conduct an
+  additional full alias-guard scan after root registration.
+- The root is not activation-ready and is not an AP mapping destination.
+  CR3/TLB transitions, AP startup, INIT/SIPI, SMP execution, and
+  physical-hardware validation remain outstanding.
+
+---
+
 ## Milestone 167 — inactive address-space active-root rejection
 
 Added one bounded startup probe of the actual paging_space_init entry point.
