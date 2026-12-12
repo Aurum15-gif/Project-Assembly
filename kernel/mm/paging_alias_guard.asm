@@ -41,6 +41,7 @@ GLOBAL paging_alias_guard_held_for_range
 GLOBAL paging_alias_manifest_ready
 GLOBAL paging_alias_manifest_count
 GLOBAL paging_alias_manifest_hash
+GLOBAL paging_alias_manifest_find
 
 %define AG_LOCAL_BASE       0
 %define AG_LOCAL_END        8
@@ -1108,6 +1109,57 @@ paging_alias_manifest_add:
     ret
 .manifest_add_fail:
     mov eax, 1
+    pop r12
+    pop rbx
+    ret
+
+
+; Read-only lookup in the sealed firmware table manifest.
+; RDI=aligned physical table page -> EAX=1 and EDX=exact hash slot on hit;
+; EAX=0 and EDX=0 on miss, malformed state, or unpublished manifest.
+; The manifest is immutable while ready; callers that use the result for a
+; mapping transaction must also hold paging_global_mutation_lock.
+paging_alias_manifest_find:
+    push rbx
+    push r12
+    mov r12, rdi
+    cmp dword [rel paging_alias_manifest_ready], 1
+    jne .manifest_find_fail
+    mov ebx, [rel paging_alias_manifest_count]
+    cmp ebx, 1
+    jb .manifest_find_fail
+    cmp ebx, PAGING_ALIAS_MANIFEST_MAX_TABLES
+    ja .manifest_find_fail
+    test r12, 0xFFF
+    jnz .manifest_find_fail
+    test r12, r12
+    jz .manifest_find_fail
+    mov rax, r12
+    shr rax, 12
+    imul rax, rax, 0x7F4A7C15
+    and eax, (PAGING_ALIAS_MANIFEST_HASH_SLOTS - 1)
+    lea r8, [rel paging_alias_manifest_hash]
+    xor ecx, ecx
+.manifest_find_probe:
+    mov rdx, [r8 + rax * 8]
+    test rdx, rdx
+    jz .manifest_find_fail
+    lea rbx, [r12 + 1]
+    cmp rdx, rbx
+    je .manifest_find_hit
+    inc eax
+    and eax, (PAGING_ALIAS_MANIFEST_HASH_SLOTS - 1)
+    inc ecx
+    cmp ecx, PAGING_ALIAS_MANIFEST_HASH_SLOTS
+    jb .manifest_find_probe
+.manifest_find_fail:
+    xor eax, eax
+    xor edx, edx
+    jmp .manifest_find_return
+.manifest_find_hit:
+    mov edx, eax
+    mov eax, 1
+.manifest_find_return:
     pop r12
     pop rbx
     ret
