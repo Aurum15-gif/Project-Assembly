@@ -41,7 +41,7 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: inactive-root two-range mapping smoke completed with verified allocator ownership; not activation-ready",
     "Project Assembly: four allocator-owned pages mapped as two disjoint 2-page inactive-root ledger ranges with a one-page hole; not activation-ready",
     "Project Assembly: first disjoint mapping range fully unmapped while second survived; both ranges then removed; shared tables reclaimed; data pages and inactive root retained",
-    "Project Assembly: allocator-RAM direct map installed and independently verified in private inactive root; root not activated",
+    "Project Assembly: allocator-RAM direct map installed; translations and active-root page-access registry verified for inactive-root tables; root not activated",
     "Project Assembly: PCIe ECAM allocation inventory complete; windows not mapped",
     "Project Assembly: PCI configuration scan complete",
 )
