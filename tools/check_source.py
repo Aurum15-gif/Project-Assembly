@@ -1519,6 +1519,10 @@ for token in (
     "page_allocator_mapping_resolve_writable_alias",
     "page_allocator_mapping_table_allocate",
     "page_allocator_mapping_table_release",
+    "page_allocator_mapping_refresh_access",
+    "page_allocator_inactive_mapping_data_base",
+    "PAGE_ACCESS_INFO.mapping_count",
+    "PAGE_ACCESS_INFO.allocator_generation",
     "serial_direct_map_install_ready",
 ):
     if token not in KERNEL:
