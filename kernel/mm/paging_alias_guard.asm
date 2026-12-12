@@ -657,16 +657,19 @@ paging_alias_guard_callback:
     jmp .begin_return
 
 
+.manifest_verify_fail:
+    mov dword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_MANIFEST
+    jmp .release_lock_failure
 .manifest_verify_success:
     mov rax, [rsp + AG_LOCAL_ROOTSET]
     mov rdx, [rax + PAGING_ROOT_SET_INFO.generation]
     cmp rdx, [rsp + AG_LOCAL_ROOT_GEN]
     jne .root_set_fail
     cmp rdx, [rel paging_alias_manifest_generation]
-    jne .scan_manifest
+    jne .manifest_verify_fail
     call paging_alias_manifest_validate
     cmp eax, 1
-    jne .scan_manifest
+    jne .manifest_verify_fail
     mov rax, [rsp + AG_LOCAL_ROOTSET]
     cmp dword [rax + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAGS_REQUIRED
     jne .root_set_fail
@@ -1299,7 +1302,7 @@ paging_alias_manifest_validate:
     ret
 
 SECTION .bss
-align 64
+alignb 64
 paging_global_mutation_lock:
     resq 1
 paging_alias_guard_active:   resq 1
@@ -1312,7 +1315,7 @@ paging_alias_guard_generation: resq 1
 paging_alias_guard_roots_pointer: resq 1
 paging_alias_guard_root_count: resd 1
 paging_alias_guard_root_capacity: resd 1
-align 64
+alignb 64
 paging_alias_manifest_ready:
     resd 1
 paging_alias_manifest_count:
@@ -1320,6 +1323,6 @@ paging_alias_manifest_count:
 align 8
 paging_alias_manifest_generation:
     resq 1
-align 64
+alignb 64
 paging_alias_manifest_hash:
     resq PAGING_ALIAS_MANIFEST_HASH_SLOTS
