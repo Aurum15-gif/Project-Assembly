@@ -954,6 +954,7 @@ kernel_entry:
     mov [rel direct_map_table_alloc_context + PAGING_TABLE_ALLOC_CONTEXT.allocate_cookie], rax
     lea rax, [rel page_allocator_mapping_table_release]
     mov [rel direct_map_table_alloc_context + PAGING_TABLE_ALLOC_CONTEXT.release_page], rax
+    lea rax, [rel direct_map_table_cookie]
     mov [rel direct_map_table_alloc_context + PAGING_TABLE_ALLOC_CONTEXT.release_cookie], rax
     mov dword [rel direct_map_table_alloc_context + PAGING_TABLE_ALLOC_CONTEXT.flags], PAGING_TABLE_ALLOC_CONTEXT_VALID
     mov dword [rel direct_map_table_alloc_context + PAGING_TABLE_ALLOC_CONTEXT.reserved], 0
