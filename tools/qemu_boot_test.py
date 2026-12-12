@@ -39,8 +39,8 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: inactive address-space initialization rejected the active CR3 root without touching mapping storage",
     "Project Assembly: allocator-owned empty inactive root registered with an empty mapping ledger; not activation-ready",
     "Project Assembly: first allocator-owned 4-KiB mapping committed and ledger-verified in inactive root; not activation-ready",
-    "Project Assembly: two contiguous allocator-owned 4-KiB pages committed and verified as one inactive-root ledger range; not activation-ready",
-    "Project Assembly: both inactive-root pages unmapped; ledger empty; empty child-table chain reclaimed; data pages and inactive root retained",
+    "Project Assembly: three contiguous allocator-owned 4-KiB pages committed and verified as one inactive-root ledger range; not activation-ready",
+    "Project Assembly: middle page split from three-page inactive-root mapping; remaining rows compacted and unmapped; ledger empty; child-table chain reclaimed; all data pages and root retained",
     "Project Assembly: PCIe ECAM allocation inventory complete; windows not mapped",
     "Project Assembly: PCI configuration scan complete",
 )
