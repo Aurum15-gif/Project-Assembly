@@ -428,6 +428,8 @@ def test_inactive_mapping_smoke_contract() -> None:
         "mov esi, MAP_SMOKE_PAGE_COUNT",
         ".map_page_commit_loop:",
         ".map_existing_parent_chain:",
+        "cmp dword [rsp + MAP_SMOKE_PLAN + PAGING_EDIT_PLAN.plan_flags], (PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING)",
+        "cmp dword [rsp + MAP_SMOKE_PLAN + PAGING_EDIT_PLAN.plan_flags], PAGING_PLAN_FLAG_VALID",
         "call paging_plan_map_4k",
         "call paging_commit_map_full",
         "call paging_space_register_verified",
@@ -448,6 +450,12 @@ def test_inactive_mapping_smoke_contract() -> None:
         "PAGE_OWNER_PAGE_TABLE",
     ):
         assert token in smoke, token
+    first_plan = smoke[smoke.index(".map_page_commit_loop:"):smoke.index(".map_existing_parent_chain:")]
+    existing_plan = smoke[smoke.index(".map_existing_parent_chain:"):smoke.index(".map_plan_ready:")]
+    assert "PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING" in first_plan
+    assert "PAGING_PLAN_FLAG_VALID" not in first_plan.split("PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING", 1)[1]
+    assert "plan_flags], PAGING_PLAN_FLAG_VALID" in existing_plan
+    assert "PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING" not in existing_plan
     assert smoke.index(".map_page_commit_loop:") < smoke.index("call paging_plan_map_4k")
     assert smoke.index("call paging_plan_map_4k") < smoke.index("call paging_commit_map_full")
     assert smoke.index("call paging_commit_map_full") < smoke.index("call paging_space_register_verified")
