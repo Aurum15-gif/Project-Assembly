@@ -50,7 +50,7 @@ class MadtReservedTests(unittest.TestCase):
         vectors = [
             bytes([0, 8, 0, 0]) + struct.pack("<I", 4),
             bytes([1, 12, 0, 1]) + bytes(8),
-            bytes([5, 12, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
+            bytes([5, 12, 1, 0, 0, 0, 0, 0, 0, 0, 0, 0]),
             bytes([9, 16, 1, 0]) + bytes(12),
             bytes([10, 12, 0, 0, 0, 0, 0, 0, 0, 0, 1, 0]),
         ]
