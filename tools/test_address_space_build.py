@@ -65,6 +65,13 @@ for token in (
     assert token in ledger, token
 assert ledger.index("call address_space_build_validate_mapping_owner") < ledger.index("call paging_space_register_verified")
 assert "mov cr3" not in owner_callback.lower() and "invlpg" not in owner_callback.lower()
+seal = ASM[ASM.index("address_space_build_seal:"):ASM.index("address_space_build_prepare_activation:")]
+assert "PAGING_ROOT_DESCRIPTOR.table_owner_validator" in seal
+assert "PAGING_ROOT_DESCRIPTOR.owner_cookie" in seal
+post_refresh = ENTRY[ENTRY.index("call page_allocator_mapping_refresh_access"):ENTRY.index("call address_space_build_seal")]
+assert "page_allocator_validate_table_owner" in post_refresh
+assert "PAGING_SPACE_CONTEXT.table_owner_validator" in post_refresh
+assert "PAGING_SPACE_CONTEXT.table_owner_cookie" in post_refresh
 print("M175 composite ledger owner validation and probes: 18 checks passed")
 
 
