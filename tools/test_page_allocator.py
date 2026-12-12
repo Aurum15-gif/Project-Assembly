@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Reference-model tests for bounded physical-page metadata and ownership."""
 from dataclasses import dataclass, field
+import re
 from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -336,7 +337,51 @@ def expect_failure_without_mutation(state: Allocator, base: int,
     assert state.last_error == expected_error
 
 
+
+def test_inactive_root_smoke_contract() -> None:
+    """The live smoke must build only an empty, owned, inactive root."""
+    abi = (ROOT / "include/page_allocator.inc").read_text(encoding="utf-8")
+    entry = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
+    smoke = PAGE_ALLOCATOR_ASM[PAGE_ALLOCATOR_ASM.index("page_allocator_inactive_root_smoke:"):]
+    assert "%if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT_size != 104" in abi
+    for token in (
+        "page_allocator_validate_table_owner:",
+        "page_allocator_validate_mapping_owner:",
+        "call page_allocator_allocate",
+        "call paging_walk_virtual",
+        "PAGING_RESULT.physical_address",
+        "PAGING_RESULT_WRITABLE",
+        "PAGING_RESULT_USER",
+        "call cache_policy_range_is_wb",
+        "call page_access_init",
+        "call page_access_register_verified",
+        "call page_access_zero_owned",
+        "repe scasq",
+        "call paging_root_set_register_inactive",
+        "call paging_root_set_validate_locked",
+        "call paging_space_init",
+        "PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED",
+        "PAGING_ROOT_FLAG_INACTIVE",
+        "PAGING_FLAG_UEFI_IDENTITY_VALIDATED",
+        "call paging_root_set_unregister_inactive",
+        "call page_allocator_release",
+    ):
+        assert token in smoke, token
+    assert smoke.index("call page_access_register_verified") < smoke.index("call page_access_zero_owned")
+    assert smoke.index("repe scasq") < smoke.index("call paging_root_set_register_inactive")
+    assert smoke.index("call paging_root_set_unregister_inactive") < smoke.index("call page_allocator_release")
+    assert "mov cr3" not in smoke.lower()
+    assert not re.search(r"\\binvlpg\\b|\\binvpcid\\b", smoke, re.IGNORECASE)
+    assert "and dword [r15 + PAGING_INFO.flags], ~PAGING_FLAG_UEFI_IDENTITY_VALIDATED" in smoke
+    assert "serial_allocator_inactive_root_ready" in entry
+    assert "call page_allocator_inactive_root_smoke" in entry
+    assert entry.index("serial_paging_space_active_root_rejected") < entry.index("call page_allocator_inactive_root_smoke")
+    assert "inactive_root_smoke_mappings" in entry
+
+
+
 def main() -> None:
+    test_inactive_root_smoke_contract()
     assert "GLOBAL page_allocator_allocate" in PAGE_ALLOCATOR_ASM
     allocate_start = PAGE_ALLOCATOR_ASM.index("page_allocator_allocate:")
     allocate_end = PAGE_ALLOCATOR_ASM.index("GLOBAL page_allocator_release", allocate_start)
