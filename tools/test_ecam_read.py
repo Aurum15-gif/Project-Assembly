@@ -96,8 +96,8 @@ def read_preflight(
     fixed_records = (
         (0x2A0000, 0x2A0050),  # PCIE_ECAM_READ_CONTEXT
         (0x2B0000, 0x2B0210),  # MCFG_INFO
-        (0x2C0000, 0x2C0100),  # CPU_INFO
-        (0x2D0000, 0x2D0080),  # CACHE_POLICY_INFO
+        (0x2C0000, 0x2C0040),  # CPU_INFO (64 bytes)
+        (0x2D0000, 0x2D0098),  # CACHE_POLICY_INFO (152 bytes)
         (0x280000, 0x280028),  # MMIO_REGISTRY_INFO
         (0x290000, 0x290018),  # MMIO_REGISTRY_HANDLE
     )
@@ -200,7 +200,7 @@ class EcamReadReferenceTests(unittest.TestCase):
             with self.subTest(pointer=hex(pointer)):
                 self.assertEqual(self.call(registry_entries_pointer=pointer)[0], INVALID)
         self.assertEqual(self.call(registry_entries_pointer=0x2A0050 - 8)[0], INVALID)
-        self.assertEqual(self.call(registry_entries_pointer=0x2D0080)[0], OK)
+        self.assertEqual(self.call(registry_entries_pointer=0x2D0098)[0], OK)
 
     def test_registry_entry_array_extent_and_capacity_are_bounded(self) -> None:
         self.assertEqual(self.call(registry_capacity=65)[0], INVALID)
