@@ -20,8 +20,8 @@ from ovmf_firmware import are_distinct_files, resolve_ovmf_pair
 ROOT = Path(__file__).resolve().parents[1]
 READY_MARKER = "Project Assembly: kernel reached idle loop"
 # These ordered milestones define the startup work that must complete before
-# the kernel may claim READY. Planning-only messages intentionally state that
-# the direct map and boot-continuity identity map are not installed.
+# the kernel may claim READY. The initial direct-map message reports cache-policy
+# preflight; M171 later requires the installed, independently verified inactive map.
 BOOT_PROGRESS_MARKERS = (
     "Project Assembly: CPU capability discovery complete",
     "Project Assembly: physical memory inventory complete",
@@ -40,6 +40,7 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: allocator-owned empty inactive root registered with an empty mapping ledger; not activation-ready",
     "Project Assembly: first allocator-owned 4-KiB mapping committed and ledger-verified in inactive root; not activation-ready",
     "Project Assembly: two contiguous allocator-owned 4-KiB pages committed and verified as one inactive-root ledger range; not activation-ready",
+    "Project Assembly: allocator RAM direct map installed and independently verified in inactive root; not activation-ready",
     "Project Assembly: PCIe ECAM allocation inventory complete; windows not mapped",
     "Project Assembly: PCI configuration scan complete",
 )
