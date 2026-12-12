@@ -388,6 +388,28 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertRegex(halt, r"(?m)^\s*hlt\s*$")
         self.assertRegex(halt, r"(?m)^\s*jmp\s+\.halt\s*$")
 
+    def test_post_handoff_path_does_not_mutate_or_rescan_roots(self) -> None:
+        idle = SOURCE.split("kernel_idle:", 1)[1].split("kernel_halt:", 1)[0]
+        post_handoff = idle.split("call paging_root_set_activate_kernel_root", 1)[1].split(
+            ".idle_loop:", 1
+        )[0]
+        # Until retained root descriptors have post-handoff table resolvers,
+        # the live-root verification is read-only and no alias-guard scan or
+        # page-table/ledger mutation may run after the CR3 switch.
+        forbidden = (
+            "paging_alias_guard_callback",
+            "paging_commit_map",
+            "paging_commit_map_full",
+            "paging_space_register_verified",
+            "paging_space_unmap",
+            "paging_plan_map",
+            "page_allocator_allocate",
+        )
+        for symbol in forbidden:
+            self.assertNotIn(symbol, post_handoff)
+        self.assertGreaterEqual(post_handoff.count("call paging_walk_virtual"), 3)
+        self.assertIn("call direct_map_resolve_table", post_handoff)
+
     def test_kernel_idle_marker_is_emitted_from_idle_path(self) -> None:
         idle = SOURCE.split("kernel_idle:", 1)[1].split("kernel_halt:", 1)[0]
         self.assertIn("serial_kernel_idle", idle)
