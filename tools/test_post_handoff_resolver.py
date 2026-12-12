@@ -351,7 +351,7 @@ class FirmwareTableManifestTests(unittest.TestCase):
         self.assertIsNone(resolve_manifest_alias(manifest, aliases[:1], 0x1000, 0xFFFF900000000000, 0x3000))
 
 
-    def test_aperture_plan_is_contiguous_and_covers_full_manifest_capacity(self) -> None:
+    def test_aperture_plan_uses_sparse_hash_slots_at_full_manifest_capacity(self) -> None:
         manifest = tuple(0x100000 + i * PAGE for i in range(32768))
         base = 0xFFFF900000000000
         aliases = build_aperture_alias_plan(manifest, base)
@@ -397,7 +397,10 @@ class FirmwareTableManifestTests(unittest.TestCase):
     def test_five_level_aperture_plan_checks_entire_range_canonicality(self) -> None:
         base = 0xFF10000000000000
         aliases = build_aperture_alias_plan((0x1000, 0x2000), base, 57)
-        self.assertEqual(aliases, (Alias(0x1000, base), Alias(0x2000, base + PAGE)))
+        self.assertEqual(
+            {a.physical_page: a.virtual_page for a in aliases},
+            {0x1000: base + 0x7C15 * PAGE, 0x2000: base + 0xF82A * PAGE},
+        )
         self.assertIsNone(build_aperture_alias_plan((0x1000,), base, 48))
 
     def test_existing_space_ledger_page_limit_exceeds_manifest_budget(self) -> None:
