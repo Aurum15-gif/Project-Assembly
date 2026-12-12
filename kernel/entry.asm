@@ -78,6 +78,7 @@ extern page_allocator_validate_table_owner_claim
 extern page_allocator_mapping_resolve_writable_alias
 extern page_allocator_mapping_table_allocate
 extern page_allocator_mapping_table_release
+extern page_allocator_mapping_refresh_access
 extern ap_trampoline_resources_runtime_smoke
 extern page_access_init
 extern paging_space_init
@@ -987,13 +988,41 @@ kernel_entry:
     mov [rel direct_map_install_status], eax
     test eax, eax
     jnz .direct_map_install_failed
+
+    ; Rebase the active-root page-access registry after allocator table-page
+    ; claims, then register the inactive root and every newly allocated table
+    ; page through fresh writable identity-alias and WB proofs.
+    lea rdi, [rel page_allocator_root_smoke_context]
+    lea rsi, [rel direct_map_alias_context]
+    xor edx, edx
+    lea rcx, [rel direct_map_table_cookie]
+    xor r9d, r9d
+    call page_allocator_mapping_refresh_access
+    mov [rel direct_map_access_refresh_status], eax
+    cmp eax, 1
+    jne .direct_map_access_refresh_failed
+    mov eax, [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
+    inc eax
+    cmp eax, [rel page_access_info_record + PAGE_ACCESS_INFO.mapping_count]
+    jne .direct_map_access_refresh_failed
+    mov rax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.generation]
+    cmp rax, [rel page_access_info_record + PAGE_ACCESS_INFO.allocator_generation]
+    jne .direct_map_access_refresh_failed
+
     lea rdi, [rel serial_direct_map_install_ready]
     call arch_serial_write
     jmp .memory_map_done
+.direct_map_access_refresh_failed:
+    ; A partially rebuilt registry must not be consumed by later callers.
+    mov dword [rel page_access_info_record + PAGE_ACCESS_INFO.flags], 0
+    mov dword [rel page_access_info_record + PAGE_ACCESS_INFO.last_error], PAGE_ACCESS_ERROR_LEDGER
+    mov dword [rel direct_map_install_info + DIRECT_MAP_INSTALL_INFO.flags], (DIRECT_MAP_INSTALL_FLAG_VALID | DIRECT_MAP_INSTALL_FLAG_FAILED)
+    mov dword [rel direct_map_install_info + DIRECT_MAP_INSTALL_INFO.last_error], DIRECT_MAP_INSTALL_ERROR_VERIFY
+    jmp .direct_map_install_failed
 .direct_map_install_failed:
     lea rdi, [rel serial_direct_map_install_failed]
     call arch_serial_write
-    mov edi, [rel direct_map_install_status]
+    mov edi, [rel direct_map_access_refresh_status]
     call arch_serial_write_hex64
     mov edi, [rel direct_map_install_info + DIRECT_MAP_INSTALL_INFO.last_error]
     call arch_serial_write_hex64
@@ -1562,9 +1591,9 @@ serial_allocator_inactive_multi_mapping_ready:
 serial_allocator_inactive_unmap_ready:
     db 'Project Assembly: first disjoint mapping range fully unmapped while second survived; both ranges then removed; shared tables reclaimed; data pages and inactive root retained', 13, 10, 0
 serial_direct_map_install_ready:
-    db 'Project Assembly: allocator-RAM direct map installed and independently verified in private inactive root; root not activated', 13, 10, 0
+    db 'Project Assembly: allocator-RAM direct map installed; translations and active-root page-access registry verified for inactive-root tables; root not activated', 13, 10, 0
 serial_direct_map_install_failed:
-    db 'Project Assembly: inactive direct-map installation failed; root remains inactive; status and installer error (hex): ', 0
+    db 'Project Assembly: inactive direct-map installation or access-registry refresh failed; status and verification error (hex): ', 0
 serial_allocator_inactive_mapping_failed:
     db 'Project Assembly: inactive-root first mapping smoke failed; stage (hex): ', 0
 serial_paging_context_ready:
@@ -1830,6 +1859,9 @@ direct_map_install_lock:
     resq 1
 alignb 16
 direct_map_install_status:
+    resd 1
+alignb 16
+direct_map_access_refresh_status:
     resd 1
 alignb 16
 inactive_root_smoke_target_info:
