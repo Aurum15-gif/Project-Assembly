@@ -1074,9 +1074,11 @@ paging_alias_manifest_add:
     shr rax, 12
     imul rax, rax, 0x7F4A7C15
     and eax, (PAGING_ALIAS_MANIFEST_HASH_SLOTS - 1)
+    lea r8, [rel paging_alias_manifest_hash]
+    lea r9, [rel paging_alias_manifest_pages]
     xor ecx, ecx
 .manifest_add_probe:
-    mov rdx, [rel paging_alias_manifest_hash + rax * 8]
+    mov rdx, [r8 + rax * 8]
     test rdx, rdx
     jz .manifest_add_insert
     lea rbx, [r12 + 1]
@@ -1092,11 +1094,11 @@ paging_alias_manifest_add:
     mov ebx, [rel paging_alias_manifest_count]
     cmp ebx, PAGING_ALIAS_MANIFEST_MAX_TABLES
     jae .manifest_add_fail
-    mov [rel paging_alias_manifest_pages + rbx * 8], r12
+    mov [r9 + rbx * 8], r12
     inc ebx
     mov [rel paging_alias_manifest_count], ebx
     lea rdx, [r12 + 1]
-    mov [rel paging_alias_manifest_hash + rax * 8], rdx
+    mov [r8 + rax * 8], rdx
 .manifest_add_ok:
     xor eax, eax
     pop r12
