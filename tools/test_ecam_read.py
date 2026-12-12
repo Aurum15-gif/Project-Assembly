@@ -160,9 +160,11 @@ def read_function_header(
     inventory: Inventory, *, segment: int, bus: int, device: int, function: int,
     claim: Claim | None, mapping: Mapping | None,
     config_dwords: tuple[int, int, int], lock_held: bool = True,
-    interrupts_disabled: bool = True,
+    interrupts_disabled: bool = True, wrapper_stack_alias: bool = False,
 ) -> tuple[int, tuple[int, int, int] | None]:
     """Model the three-read presence/class/header probe used by enumeration."""
+    if wrapper_stack_alias:
+        return INVALID, None
     for offset in (0x00, 0x08, 0x0C):
         status, _ = read_preflight(
             inventory, segment=segment, bus=bus, device=device, function=function,
@@ -210,6 +212,14 @@ class EcamReadReferenceTests(unittest.TestCase):
         )
         self.assertEqual(status, OK)
         self.assertEqual(values, config)
+
+    def test_function_header_probe_rejects_inputs_aliasing_its_save_area(self) -> None:
+        status, values = read_function_header(
+            self.inventory, segment=0, bus=1, device=2, function=3,
+            claim=self.claim, mapping=self.mapping, config_dwords=(0x12348086, 0, 0),
+            wrapper_stack_alias=True,
+        )
+        self.assertEqual((status, values), (INVALID, None))
 
     def test_function_header_probe_stops_on_absent_function_or_read_error(self) -> None:
         absent = (0xFFFFFFFF, 0, 0)
@@ -381,6 +391,20 @@ class EcamReadAssemblyContractTests(unittest.TestCase):
         positions = [code.index(token) for token in ordered]
         self.assertEqual(positions, sorted(positions))
         self.assertEqual(code.count("mov edx, [rax]"), 1)
+
+    def test_function_probe_validates_all_caller_storage_before_pushes(self) -> None:
+        helper = SOURCE[SOURCE.index("pcie_ecam_read_function_header:"):]
+        prepush = helper.index("ECAM_FUNCTION_PREPUSH_RECORD PCIE_ECAM_READ_CONTEXT.mcfg_info")
+        pushes = helper.index("push rbx")
+        self.assertLess(prepush, pushes)
+        for token in (
+            "lea r10, [rsp - 40]",
+            "mov rax, [rdi + PCIE_ECAM_READ_CONTEXT.resolver_cookie]",
+            "mov r11, [rax + MMIO_REGISTRY_INFO.entries_pointer]",
+            "cmp r11, rsp",
+            ".function_pre_invalid:",
+        ):
+            self.assertIn(token, helper)
 
     def test_function_header_probe_reads_only_standard_header_dwords(self) -> None:
         helper = SOURCE[SOURCE.index("pcie_ecam_read_function_header:"):]
