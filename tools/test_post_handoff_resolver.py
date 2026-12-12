@@ -303,6 +303,112 @@ def ordinary_mapping_overlaps_aperture(
 
 
 @dataclass
+class ApertureReservationRegistry:
+    max_reservations: int = 64
+    rows: list[ApertureReservation] | None = None
+    valid: bool = True
+
+    def __post_init__(self) -> None:
+        if self.rows is None:
+            self.rows = []
+
+
+def registry_reserve_aperture(
+    registry: ApertureReservationRegistry,
+    root_pa: int,
+    root_generation: int,
+    manifest: tuple[int, ...],
+    aliases: tuple[Alias, ...],
+    aperture_base: int,
+    existing_ranges: tuple[tuple[int, int], ...] = (),
+    *,
+    interrupts_disabled: bool,
+    mutation_lock_held: bool,
+    virtual_bits: int = 48,
+) -> ApertureReservation | None:
+    """Validate completely, then atomically publish one root-scoped reservation."""
+    if not registry.valid or registry.rows is None:
+        return None
+    if not interrupts_disabled or not mutation_lock_held:
+        return None
+    if len(registry.rows) > registry.max_reservations:
+        registry.valid = False
+        return None
+    candidate = reserve_aperture_model(
+        root_pa, root_generation, manifest, aliases, aperture_base,
+        existing_ranges, virtual_bits,
+    )
+    if candidate is None:
+        return None
+    for row in registry.rows:
+        if row.root_pa != root_pa:
+            continue
+        if row.root_generation != root_generation:
+            return None
+        if aperture_base < row.aperture_end and row.aperture_base < candidate.aperture_end:
+            return None
+    if len(registry.rows) >= registry.max_reservations:
+        return None
+    registry.rows.append(candidate)
+    return candidate
+
+
+def registry_check_ordinary_range(
+    registry: ApertureReservationRegistry,
+    root_pa: int,
+    root_generation: int,
+    virtual_base: int,
+    byte_length: int,
+) -> bool:
+    """Return true only when a well-formed registry proves no overlap."""
+    if not registry.valid or registry.rows is None:
+        return False
+    if len(registry.rows) > registry.max_reservations:
+        registry.valid = False
+        return False
+    if virtual_base < 0 or byte_length <= 0:
+        return False
+    end = virtual_base + byte_length
+    if end > U64_LIMIT or end <= virtual_base:
+        return False
+    for row in registry.rows:
+        if row.root_pa != root_pa:
+            continue
+        if row.root_generation != root_generation:
+            return False
+        if virtual_base < row.aperture_end and row.aperture_base < end:
+            return False
+    return True
+
+
+def registry_release_aperture(
+    registry: ApertureReservationRegistry,
+    token: object,
+    root_pa: int,
+    root_generation: int,
+    *,
+    root_inactive: bool,
+    interrupts_disabled: bool,
+    mutation_lock_held: bool,
+) -> bool:
+    """Retire only the exact reservation after its root is proven inactive."""
+    if (
+        not registry.valid or registry.rows is None or not root_inactive
+        or not interrupts_disabled or not mutation_lock_held
+    ):
+        return False
+    matches = [
+        row for row in registry.rows
+        if row.token is token and row.root_pa == root_pa
+        and row.root_generation == root_generation
+    ]
+    if len(matches) != 1:
+        return False
+    registry.rows.remove(matches[0])
+    return True
+
+
+@dataclass
 class ApertureLifecycle:
     reservation: ApertureReservation
     manifest_fingerprint: tuple[int, ...]
@@ -619,6 +725,130 @@ class FirmwareTableManifestTests(unittest.TestCase):
         wrong_slot = (Alias(0x1000, base + PAGE),)
         self.assertIsNone(reserve_aperture_model(0x8000, 1, manifest, wrong_pa, base))
         self.assertIsNone(reserve_aperture_model(0x8000, 1, manifest, wrong_slot, base))
+
+
+    def test_aperture_registry_publishes_only_after_all_reservation_checks(self) -> None:
+        manifest = (0x1000, 0x2000)
+        base = 0xFFFF900000000000
+        aliases = build_aperture_alias_plan(manifest, base)
+        self.assertIsNotNone(aliases)
+        assert aliases is not None
+        registry = ApertureReservationRegistry(max_reservations=2)
+        self.assertIsNone(registry_reserve_aperture(
+            registry, 0x8000, 1, manifest, aliases, base,
+            interrupts_disabled=False, mutation_lock_held=True,
+        ))
+        self.assertEqual(registry.rows, [])
+        self.assertIsNone(registry_reserve_aperture(
+            registry, 0x8000, 1, manifest, aliases, base,
+            interrupts_disabled=True, mutation_lock_held=False,
+        ))
+        self.assertEqual(registry.rows, [])
+        self.assertIsNone(registry_reserve_aperture(
+            registry, 0x8000, 1, manifest, aliases, base,
+            ((base + PAGE, base + 2 * PAGE),),
+            interrupts_disabled=True, mutation_lock_held=True,
+        ))
+        self.assertEqual(registry.rows, [])
+        self.assertIsNone(registry_reserve_aperture(
+            registry, 0x8000, 1, manifest, (Alias(0x3000, base),), base,
+            interrupts_disabled=True, mutation_lock_held=True,
+        ))
+        self.assertEqual(registry.rows, [])
+        reservation = registry_reserve_aperture(
+            registry, 0x8000, 1, manifest, aliases, base,
+            interrupts_disabled=True, mutation_lock_held=True,
+        )
+        self.assertIsNotNone(reservation)
+        self.assertEqual(registry.rows, [reservation])
+
+    def test_aperture_registry_is_root_generation_scoped_and_rejects_overlap(self) -> None:
+        manifest = (0x1000,)
+        base = 0xFFFF900000000000
+        aliases = build_aperture_alias_plan(manifest, base)
+        self.assertIsNotNone(aliases)
+        assert aliases is not None
+        registry = ApertureReservationRegistry(max_reservations=3)
+        first = registry_reserve_aperture(
+            registry, 0x8000, 1, manifest, aliases, base,
+            interrupts_disabled=True, mutation_lock_held=True,
+        )
+        self.assertIsNotNone(first)
+        other_root = registry_reserve_aperture(
+            registry, 0x9000, 1, manifest, aliases, base,
+            interrupts_disabled=True, mutation_lock_held=True,
+        )
+        self.assertIsNotNone(other_root)
+        self.assertIsNone(registry_reserve_aperture(
+            registry, 0x8000, 1, manifest, aliases, base + PAGE,
+            interrupts_disabled=True, mutation_lock_held=True,
+        ))
+        self.assertIsNone(registry_reserve_aperture(
+            registry, 0x8000, 2, manifest, aliases, base + 0x20000000,
+            interrupts_disabled=True, mutation_lock_held=True,
+        ))
+        self.assertFalse(registry_check_ordinary_range(
+            registry, 0x8000, 1, base + PAGE, PAGE
+        ))
+        self.assertFalse(registry_check_ordinary_range(
+            registry, 0x8000, 2, base + 0x20000000, PAGE
+        ))
+        self.assertTrue(registry_check_ordinary_range(
+            registry, 0x9000, 1, base - PAGE, PAGE
+        ))
+
+    def test_aperture_registry_release_requires_exact_token_and_inactive_root(self) -> None:
+        manifest = (0x1000,)
+        base = 0xFFFF900000000000
+        aliases = build_aperture_alias_plan(manifest, base)
+        self.assertIsNotNone(aliases)
+        assert aliases is not None
+        registry = ApertureReservationRegistry()
+        reservation = registry_reserve_aperture(
+            registry, 0x8000, 9, manifest, aliases, base,
+            interrupts_disabled=True, mutation_lock_held=True,
+        )
+        self.assertIsNotNone(reservation)
+        assert reservation is not None
+        self.assertFalse(registry_release_aperture(
+            registry, reservation.token, 0x8000, 9,
+            root_inactive=False, interrupts_disabled=True, mutation_lock_held=True,
+        ))
+        self.assertFalse(registry_release_aperture(
+            registry, object(), 0x8000, 9,
+            root_inactive=True, interrupts_disabled=True, mutation_lock_held=True,
+        ))
+        self.assertEqual(registry.rows, [reservation])
+        self.assertTrue(registry_release_aperture(
+            registry, reservation.token, 0x8000, 9,
+            root_inactive=True, interrupts_disabled=True, mutation_lock_held=True,
+        ))
+        self.assertEqual(registry.rows, [])
+
+    def test_aperture_registry_fails_closed_on_corrupt_or_exhausted_state(self) -> None:
+        manifest = (0x1000,)
+        base = 0xFFFF900000000000
+        aliases = build_aperture_alias_plan(manifest, base)
+        self.assertIsNotNone(aliases)
+        assert aliases is not None
+        corrupt = ApertureReservationRegistry()
+        corrupt.valid = False
+        self.assertIsNone(registry_reserve_aperture(
+            corrupt, 0x8000, 1, manifest, aliases, base,
+            interrupts_disabled=True, mutation_lock_held=True,
+        ))
+        self.assertFalse(registry_check_ordinary_range(corrupt, 0x8000, 1, base, PAGE))
+        full = ApertureReservationRegistry(max_reservations=1)
+        first = registry_reserve_aperture(
+            full, 0x8000, 1, manifest, aliases, base,
+            interrupts_disabled=True, mutation_lock_held=True,
+        )
+        self.assertIsNotNone(first)
+        self.assertIsNone(registry_reserve_aperture(
+            full, 0x9000, 1, manifest, aliases, base,
+            interrupts_disabled=True, mutation_lock_held=True,
+        ))
+        self.assertEqual(len(full.rows), 1)
 
     def test_aperture_lifecycle_requires_exact_manifest_and_root_binding(self) -> None:
         manifest = (0x1000, 0x2000)
