@@ -1,5 +1,36 @@
 # Native validation status
 
+## Milestone 165 — live AP physical resource reservation smoke
+
+Added `ap_trampoline_resources_runtime_smoke` to
+`kernel/cpu/ap_trampoline_resources.asm`. It takes the shared BSP mutation
+lock, rejects a noncanonical CPU-local VA without changing allocator state,
+then calls the real `ap_trampoline_resources_allocate` routine with a
+one-page stack and a 4-KiB CPU-local object beginning at VA offset `0x123`.
+The expected CPU-local backing extent is two physical pages.
+
+The smoke validates the READY resource record, exact generation and page
+counter deltas, stack/local disjointness, and both dedicated owner-ledger rows.
+It releases CPU-local then stack and verifies the original free/owned totals,
+owner count, free-range count, and expected four-generation increment are
+restored. A tracked release failure is retried only for the still-owned exact
+extent; unresolved ownership remains marked ROLLBACK_REQUIRED.
+
+Kernel startup invokes this smoke after the M164 allocator smoke and before
+`page_access_init`. The normal QEMU startup progress gate now requires its
+success marker. AP pages remain numeric-only reservations: no mapping,
+initialization, AP launch, or CR3 activation occurs. The AP resource mapping,
+binding, initialization, and lifecycle dispatcher are not runtime-tested by
+this milestone.
+
+Validation boundary:
+- Hosted native assembly/link and QEMU/OVMF validation are pending.
+- This is BSP/emulator validation, not physical-hardware testing or SMP
+  execution. INIT/SIPI, AP-side execution, page-table activation, and
+  multicore operation remain disabled.
+
+---
+
 ## Milestone 164 — live physical-page allocator runtime smoke
 
 Added `page_allocator_runtime_smoke` to the existing allocator assembly
