@@ -21,6 +21,7 @@ default rel
 %include "include/page_access.inc"
 %include "include/paging.inc"
 %include "include/direct_map.inc"
+%include "include/direct_map_install.inc"
 %include "include/cache_policy.inc"
 %include "include/boot_map.inc"
 %include "include/paging_alias_guard.inc"
@@ -50,6 +51,8 @@ extern memory_map_inventory
 extern memory_map_plan_usable
 extern direct_map_plan_build
 extern direct_map_validate_cache
+extern direct_map_install
+extern direct_map_install_target_validate
 extern direct_map_cache_failure_stage
 extern direct_map_cache_inner_error
 extern cache_policy_capture
@@ -71,6 +74,10 @@ extern page_allocator_init
 extern page_allocator_runtime_smoke
 extern page_allocator_inactive_root_smoke
 extern page_allocator_inactive_mapping_smoke
+extern page_allocator_validate_table_owner_claim
+extern page_allocator_mapping_resolve_writable_alias
+extern page_allocator_mapping_table_allocate
+extern page_allocator_mapping_table_release
 extern ap_trampoline_resources_runtime_smoke
 extern page_access_init
 extern paging_space_init
@@ -879,6 +886,116 @@ kernel_entry:
     mov edi, [rel page_allocator_mapping_smoke_status]
     call arch_serial_write_hex64
 .allocator_inactive_mapping_done:
+    cmp dword [rel page_allocator_mapping_smoke_status], 0
+    jne .memory_map_done
+
+    ; M174: install the allocator-RAM direct map into the private inactive root.
+    ; The root remains inactive; all leaf commits use the allocator ledger and
+    ; active-root identity aliases, and the installer verifies every translation.
+    lea rax, [rel page_allocator_info_record]
+    mov [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.allocator_info], rax
+    lea rax, [rel direct_map_table_pages]
+    mov [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer], rax
+    mov dword [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity], PAGE_ALLOCATOR_MAPPING_MAX_TABLES
+    mov dword [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], 0
+    mov dword [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags], PAGE_ALLOCATOR_TABLE_COOKIE_VALID
+    mov dword [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.reserved], 0
+
+    lea rax, [rel paging_info_record]
+    mov [rel direct_map_alias_context + PAGE_ALLOCATOR_ALIAS_CONTEXT.active_paging_info], rax
+    lea rax, [rel paging_uefi_resolver_context]
+    mov [rel direct_map_alias_context + PAGE_ALLOCATOR_ALIAS_CONTEXT.resolver_cookie], rax
+    lea rax, [rel cache_policy_info_record]
+    mov [rel direct_map_alias_context + PAGE_ALLOCATOR_ALIAS_CONTEXT.cache_policy_info], rax
+    mov dword [rel direct_map_alias_context + PAGE_ALLOCATOR_ALIAS_CONTEXT.flags], PAGE_ALLOCATOR_ALIAS_CONTEXT_VALID
+    mov dword [rel direct_map_alias_context + PAGE_ALLOCATOR_ALIAS_CONTEXT.reserved], 0
+
+    lea rax, [rel inactive_root_smoke_target_info]
+    mov [rel direct_map_edit_context + PAGING_EDIT_CONTEXT.paging_info], rax
+    lea rax, [rel paging_resolve_uefi_identity]
+    mov [rel direct_map_edit_context + PAGING_EDIT_CONTEXT.table_resolver], rax
+    lea rax, [rel paging_uefi_resolver_context]
+    mov [rel direct_map_edit_context + PAGING_EDIT_CONTEXT.resolver_cookie], rax
+    lea rax, [rel direct_map_install_target_validate]
+    mov [rel direct_map_edit_context + PAGING_EDIT_CONTEXT.target_validator], rax
+    lea rax, [rel direct_map_info_record]
+    mov [rel direct_map_edit_context + PAGING_EDIT_CONTEXT.target_cookie], rax
+    mov dword [rel direct_map_edit_context + PAGING_EDIT_CONTEXT.target_owner_id], DIRECT_MAP_OWNER_RAM
+    mov dword [rel direct_map_edit_context + PAGING_EDIT_CONTEXT.flags], PAGING_EDIT_CONTEXT_VALID
+    mov qword [rel direct_map_edit_context + PAGING_EDIT_CONTEXT.reserved], 0
+
+    lea rax, [rel direct_map_edit_context]
+    mov [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.edit_context], rax
+    lea rax, [rel paging_info_record]
+    mov [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.active_paging_info], rax
+    lea rax, [rel page_allocator_validate_table_owner_claim]
+    mov [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.table_owner_validator], rax
+    lea rax, [rel page_allocator_info_record]
+    mov [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.table_owner_cookie], rax
+    lea rax, [rel page_allocator_mapping_resolve_writable_alias]
+    mov [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.writable_alias_resolver], rax
+    lea rax, [rel direct_map_alias_context]
+    mov [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.writable_cookie], rax
+    lea rax, [rel paging_global_mutation_lock]
+    mov [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.serialization_lock], rax
+    mov dword [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.flags], PAGING_COMMIT_CONTEXT_VALID
+    mov dword [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.table_owner_id], PAGE_OWNER_PAGE_TABLE
+    mov qword [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.reserved], 0
+    lea rax, [rel mmio_registry_info_record]
+    mov [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.mmio_registry], rax
+    mov qword [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.mmio_handle], 0
+    lea rax, [rel cache_policy_info_record]
+    mov [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.cache_policy], rax
+    mov qword [rel direct_map_commit_context + PAGING_COMMIT_CONTEXT.reserved2], 0
+
+    lea rax, [rel page_allocator_mapping_table_allocate]
+    mov [rel direct_map_table_alloc_context + PAGING_TABLE_ALLOC_CONTEXT.allocate_page], rax
+    lea rax, [rel direct_map_table_cookie]
+    mov [rel direct_map_table_alloc_context + PAGING_TABLE_ALLOC_CONTEXT.allocate_cookie], rax
+    lea rax, [rel page_allocator_mapping_table_release]
+    mov [rel direct_map_table_alloc_context + PAGING_TABLE_ALLOC_CONTEXT.release_page], rax
+    mov [rel direct_map_table_alloc_context + PAGING_TABLE_ALLOC_CONTEXT.release_cookie], rax
+    mov dword [rel direct_map_table_alloc_context + PAGING_TABLE_ALLOC_CONTEXT.flags], PAGING_TABLE_ALLOC_CONTEXT_VALID
+    mov dword [rel direct_map_table_alloc_context + PAGING_TABLE_ALLOC_CONTEXT.reserved], 0
+
+    lea rax, [rel direct_map_info_record]
+    mov [rel direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.direct_map_info], rax
+    lea rax, [rel cache_policy_info_record]
+    mov [rel direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.cache_policy_info], rax
+    lea rax, [rel inactive_root_smoke_target_info]
+    mov [rel direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.target_paging_info], rax
+    lea rax, [rel direct_map_edit_context]
+    mov [rel direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.edit_context], rax
+    lea rax, [rel direct_map_commit_context]
+    mov [rel direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.commit_context], rax
+    lea rax, [rel direct_map_table_alloc_context]
+    mov [rel direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.table_alloc_context], rax
+    lea rax, [rel page_allocator_info_record]
+    mov [rel direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.page_allocator_info], rax
+    lea rax, [rel direct_map_install_plan_scratch]
+    mov [rel direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.plan_scratch], rax
+    lea rax, [rel direct_map_install_info]
+    mov [rel direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.install_info], rax
+    lea rax, [rel direct_map_install_lock]
+    mov [rel direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.install_lock], rax
+    mov dword [rel direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.flags], DIRECT_MAP_INSTALL_CONTEXT_VALID
+    mov dword [rel direct_map_install_context + DIRECT_MAP_INSTALL_CONTEXT.reserved], 0
+
+    lea rdi, [rel direct_map_install_context]
+    call direct_map_install
+    mov [rel direct_map_install_status], eax
+    test eax, eax
+    jnz .direct_map_install_failed
+    lea rdi, [rel serial_direct_map_install_ready]
+    call arch_serial_write
+    jmp .memory_map_done
+.direct_map_install_failed:
+    lea rdi, [rel serial_direct_map_install_failed]
+    call arch_serial_write
+    mov edi, [rel direct_map_install_status]
+    call arch_serial_write_hex64
+    mov edi, [rel direct_map_install_info + DIRECT_MAP_INSTALL_INFO.last_error]
+    call arch_serial_write_hex64
     jmp .memory_map_done
 .page_access_unavailable:
     lea rdi, [rel serial_page_access_unavailable]
@@ -1443,6 +1560,10 @@ serial_allocator_inactive_multi_mapping_ready:
     db 'Project Assembly: four allocator-owned pages mapped as two disjoint 2-page inactive-root ledger ranges with a one-page hole; not activation-ready', 13, 10, 0
 serial_allocator_inactive_unmap_ready:
     db 'Project Assembly: first disjoint mapping range fully unmapped while second survived; both ranges then removed; shared tables reclaimed; data pages and inactive root retained', 13, 10, 0
+serial_direct_map_install_ready:
+    db 'Project Assembly: allocator-RAM direct map installed and independently verified in private inactive root; root not activated', 13, 10, 0
+serial_direct_map_install_failed:
+    db 'Project Assembly: inactive direct-map installation failed; root remains inactive; status and installer error (hex): ', 0
 serial_allocator_inactive_mapping_failed:
     db 'Project Assembly: inactive-root first mapping smoke failed; stage (hex): ', 0
 serial_paging_context_ready:
@@ -1675,6 +1796,39 @@ page_allocator_mapping_smoke_context:
     resb PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT_size
 alignb 16
 page_allocator_mapping_smoke_status:
+    resd 1
+alignb 16
+direct_map_alias_context:
+    resb PAGE_ALLOCATOR_ALIAS_CONTEXT_size
+alignb 16
+direct_map_edit_context:
+    resb PAGING_EDIT_CONTEXT_size
+alignb 16
+direct_map_commit_context:
+    resb PAGING_COMMIT_CONTEXT_size
+alignb 16
+direct_map_table_alloc_context:
+    resb PAGING_TABLE_ALLOC_CONTEXT_size
+alignb 16
+direct_map_table_cookie:
+    resb PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE_size
+alignb 16
+direct_map_table_pages:
+    resq PAGE_ALLOCATOR_MAPPING_MAX_TABLES
+alignb 16
+direct_map_install_context:
+    resb DIRECT_MAP_INSTALL_CONTEXT_size
+alignb 16
+direct_map_install_info:
+    resb DIRECT_MAP_INSTALL_INFO_size
+alignb 16
+direct_map_install_plan_scratch:
+    resb PAGING_EDIT_PLAN_size
+alignb 16
+direct_map_install_lock:
+    resq 1
+alignb 16
+direct_map_install_status:
     resd 1
 alignb 16
 inactive_root_smoke_target_info:
