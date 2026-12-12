@@ -217,11 +217,10 @@ changes. It is a BSP software metadata-consistency check, not an SMP lock/epoch
 protocol and not a physical transition test.
 
 
-The separate NMI/MCE delivery smoke tests accept either the completed
-identity-map plan milestone or the explicit identity-map-plan-unavailable
-startup outcome, while requiring all remaining ordered startup markers and
-READY. This exception-test allowance does not weaken the ordinary QEMU boot
-gate, which continues to require the completed identity-map plan milestone.
+The NMI/MCE and double-fault delivery tests now run after the M175
+inactive address-space build/seal success marker and normal kernel readiness.
+They validate QEMU-emulated exception delivery only; they do not execute the
+separate transition-readiness gate or switch the candidate root into CR3.
 
 
 
