@@ -1,5 +1,42 @@
 # Native validation status
 
+## Milestone 166 — live AP page-access zero gate
+
+Extended ap_trampoline_resources_runtime_smoke to receive the actual
+PAGE_ACCESS_INFO record and mapping-row storage. It bounds and checks those
+buffers against the AP allocator/resource/request metadata and the current
+call stack. After the BSP-side allocation of the one-page stack and two-page
+offset-rounded CPU-local extent, it initializes an empty access registry at
+the resulting allocator generation.
+
+The smoke invokes page_access_zero_owned once for each exact AP owner extent.
+Both calls must reject with PAGE_ACCESS_ERROR_NOT_MAPPED; the mapping count
+must remain zero, and allocator generation/owner accounting must remain
+unchanged. It then releases CPU-local followed by stack and reinitializes the
+empty access registry at the final allocator generation. The ordinary startup
+page_access_init runs afterward as the final startup registry initialization.
+
+Hosted validation:
+- GitHub Actions run #619 (run ID 48904078421) passed on commit
+  99cfac6d1211669712c34adbd8941b9e1b3f8921.
+- All five host-validation groups passed, including the source-contract checks
+  for two NOT_MAPPED outcomes and exact stack-frame restoration.
+- Native NASM assembly/link and OVMF/QEMU boot passed. The serial log confirms
+  both the stack and CPU-local zero requests were rejected as unmapped, then
+  the page-access registry and kernel idle-loop markers were reached.
+- NMI/vector-2, machine-check/vector-18, and double-fault/vector-8 through
+  IST1 delivery passed. Native build and virtual boot were recorded as true;
+  final CI outcome enforcement passed.
+
+Validation boundary:
+- This executes the rejection-only path of page_access_zero_owned; it does
+  not publish a verified access alias or perform a successful zero.
+- The direct map remains planning-only. AP mapping, successful initialization,
+  lifecycle dispatch, INIT/SIPI, AP-side execution, CR3 activation, SMP
+  execution, and physical-hardware validation remain outstanding.
+
+---
+
 ## Milestone 165 — live AP physical resource reservation smoke
 
 Added `ap_trampoline_resources_runtime_smoke` to
