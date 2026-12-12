@@ -302,3 +302,16 @@ reservation unverified and fails closed.
 A `VERIFIED` reservation is terminal for further aperture mapping. This
 verifier does not itself rebind the resolver or enable post-handoff mutation;
 those remain separately gated.
+
+
+## M182 sealed-manifest alias-guard verification mode
+
+The alias-guard callback operation `4` performs a full root-inventory scan
+against the already published manifest. Unlike the inventory-rebuild operation,
+it does not clear, add to, or republish the hash table. Every table page reached
+while scanning every root must already resolve through
+`paging_alias_manifest_find`; the callback then validates the complete
+manifest table and confirms the root-set generation is unchanged. This mode
+is intended for the resolver-rebinding gate after the aperture has reached
+`VERIFIED`, so the target root can be scanned through its provisional
+read-only aperture resolver without invalidating the manifest it depends on.
