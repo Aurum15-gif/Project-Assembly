@@ -2088,13 +2088,16 @@ page_allocator_validate_table_owner:
     jne .table_owner_invalid
     cmp dword [rdx + PAGE_OWNER_RANGE.owner_id], 0
     je .table_owner_invalid
-    mov rax, [rdx + PAGE_OWNER_RANGE.page_count]
-    test rax, rax
+    mov rcx, [rdx + PAGE_OWNER_RANGE.page_count]
+    test rcx, rcx
     jz .table_owner_invalid
-    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
-    jc .table_owner_invalid
-    mov rcx, [rdx + PAGE_OWNER_RANGE.base]
-    test rcx, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    mov rax, rcx
+    shr rax, (64 - PAGE_ALLOCATOR_PAGE_SHIFT)
+    test rax, rax
+    jnz .table_owner_invalid
+    shl rcx, PAGE_ALLOCATOR_PAGE_SHIFT
+    mov rax, [rdx + PAGE_OWNER_RANGE.base]
+    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
     jnz .table_owner_invalid
     add rax, rcx
     jc .table_owner_invalid
