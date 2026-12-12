@@ -66,6 +66,7 @@ GLOBAL page_allocator_mapping_resolve_writable_alias
 GLOBAL page_allocator_mapping_table_allocate
 GLOBAL page_allocator_mapping_table_release
 GLOBAL page_allocator_mapping_refresh_access
+GLOBAL page_allocator_mapping_refresh_failure_stage
 GLOBAL page_allocator_inactive_root_smoke
 
 SECTION .text
@@ -2802,6 +2803,7 @@ page_allocator_mapping_table_release:
 ; RDI=root smoke context, RSI=alias context, RDX=data extent base (zero to omit),
 ; RCX=table allocation cookie, R9=contiguous data-page count.
 page_allocator_mapping_refresh_access:
+    mov dword [rel page_allocator_mapping_refresh_failure_stage], 1
     test rdi, rdi
     jz .refresh_bad_nostack
     test rdi, 7
@@ -2832,6 +2834,7 @@ page_allocator_mapping_refresh_access:
     mov qword [rsp + 80], 0   ; access-row owner ID
     mov qword [rsp + 88], 0   ; access-row page index
     mov qword [rsp + 96], 0   ; current access-row physical page
+    mov dword [rel page_allocator_mapping_refresh_failure_stage], 10
     mov r14, [rbx + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.allocator_info]
     mov r15, [rbx + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.page_access_info]
     test r14, r14
@@ -2839,6 +2842,7 @@ page_allocator_mapping_refresh_access:
     test r15, r15
     jz .refresh_bad
 
+    mov dword [rel page_allocator_mapping_refresh_failure_stage], 20
     ; Snapshot the old registry before page_access_init rebases its generation.
     ; Startup entries are identity aliases and are restored only after checking
     ; every page against allocator ownership and the live writable/WB mapping.
@@ -2862,6 +2866,7 @@ page_allocator_mapping_refresh_access:
     cld
     rep movsq
 
+    mov dword [rel page_allocator_mapping_refresh_failure_stage], 30
     ; Reinitialize the registry against the current allocator generation.
     mov rdi, r15
     mov rsi, [r15 + PAGE_ACCESS_INFO.mappings_pointer]
@@ -2875,6 +2880,7 @@ page_allocator_mapping_refresh_access:
     cmp eax, 1
     jne .refresh_bad
 
+    mov dword [rel page_allocator_mapping_refresh_failure_stage], 40
     ; Restore prior entries only if they are well formed and still independently
     ; verified as exact active-root identity aliases with the original owner.
 .refresh_rebase_row_loop:
@@ -2884,6 +2890,7 @@ page_allocator_mapping_refresh_access:
     shl rax, 5
     lea r12, [rel page_allocator_mapping_rebase_ranges]
     add r12, rax
+    mov dword [rel page_allocator_mapping_refresh_failure_stage], 41
     mov rax, [r12 + PAGE_ACCESS_RANGE.virtual_base]
     cmp rax, [r12 + PAGE_ACCESS_RANGE.physical_base]
     jne .refresh_bad
@@ -2917,6 +2924,7 @@ page_allocator_mapping_refresh_access:
     inc qword [rsp + 88]
     jmp .refresh_rebase_page_loop
 .refresh_rebase_register:
+    mov dword [rel page_allocator_mapping_refresh_failure_stage], 42
     mov rdi, r15
     mov rsi, r14
     mov rdx, [rsp + 64]
@@ -2930,15 +2938,20 @@ page_allocator_mapping_refresh_access:
     jmp .refresh_rebase_row_loop
 .refresh_rebase_done:
 
+    mov dword [rel page_allocator_mapping_refresh_failure_stage], 50
     mov rax, [rbx + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.target_paging_info]
     test rax, rax
     jz .refresh_bad
     mov r12, [rax + PAGING_INFO.root_physical]
+    mov dword [rel page_allocator_mapping_refresh_failure_stage], 51
+    mov dword [rel page_allocator_mapping_refresh_failure_stage], 71
     mov rdi, r12
     mov rsi, rbp
     call page_allocator_mapping_resolve_writable_alias
     cmp rax, r12
     jne .refresh_bad
+    mov dword [rel page_allocator_mapping_refresh_failure_stage], 52
+    mov dword [rel page_allocator_mapping_refresh_failure_stage], 72
     mov rdi, r15
     mov rsi, r14
     mov rdx, rax
@@ -2993,6 +3006,7 @@ page_allocator_mapping_refresh_access:
     mov qword [rsp + 32], 0
 
 .refresh_tables:
+    mov dword [rel page_allocator_mapping_refresh_failure_stage], 70
     mov qword [rsp + 24], 0
     mov r13, [rsp + 8]
     test r13, r13
@@ -3036,12 +3050,14 @@ page_allocator_mapping_refresh_access:
     inc qword [rsp + 24]
     jmp .refresh_table_loop
 .refresh_verify:
+    mov dword [rel page_allocator_mapping_refresh_failure_stage], 80
     mov eax, [r15 + PAGE_ACCESS_INFO.mapping_count]
     cmp eax, [r15 + PAGE_ACCESS_INFO.mapping_capacity]
     ja .refresh_bad
     mov rax, [r14 + PAGE_ALLOCATOR_INFO.generation]
     cmp [r15 + PAGE_ACCESS_INFO.allocator_generation], rax
     jne .refresh_bad
+    mov dword [rel page_allocator_mapping_refresh_failure_stage], 0
     mov eax, 1
     jmp .refresh_return
 .refresh_bad:
@@ -3545,6 +3561,9 @@ page_allocator_inactive_mapping_smoke:
     ret
 
 SECTION .bss nobits alloc noexec write align=16
+alignb 16
+page_allocator_mapping_refresh_failure_stage:
+    resd 1
 alignb 16
 page_allocator_mapping_rebase_ranges:
     resb PAGE_ACCESS_MAX_MAPPINGS * PAGE_ACCESS_RANGE_size
