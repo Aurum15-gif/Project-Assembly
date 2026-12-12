@@ -2,7 +2,27 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — two-page unmap and table reclamation (Milestone 171)
+## Current milestone — scrub vacated mapping-ledger slots (Milestone 172)
+
+M172 hardens inactive-root unmap bookkeeping after a complete mapping-row
+removal. When a row is deleted and later sorted rows are compacted, the
+backend now clears the newly unused final slot in the caller-owned mapping
+array. The slot is zeroed only after the active mapping count is decremented,
+and its address is derived from that reduced count. The write therefore stays
+inside the already validated mapping capacity and cannot erase a live row.
+
+The reference suite adds a two-row case: removing the first one-page mapping
+must compact the later mapping into the first slot, preserve its exact PTE and
+owner claim, and reclaim no shared page-table pages. Removing the surviving
+mapping then empties the ledger and prunes its child-table chain. The source
+contract checks that the assembly decrements the count before scrubbing exactly
+one record-sized slot with DF cleared.
+
+This is bookkeeping hardening only. It does not add a new startup smoke, change
+the inactive-root/TLB policy, release mapped data pages, or activate the root.
+Native assembly/link and OVMF/QEMU validation remain subject to hosted CI.
+
+## Previous milestone — two-page unmap and table reclamation (Milestone 171)
 
 M171 extends the M170 two-page inactive-root mapping smoke through the
 corresponding teardown path. It first unmaps the lower virtual page while the
