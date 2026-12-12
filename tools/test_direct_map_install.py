@@ -289,7 +289,7 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
         self.assertIn("PAGE_ACCESS_INFO.allocator_generation", refresh)
         self.assertIn("PAGE_ACCESS_INFO.mapping_count", refresh)
         entry = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
-        install = entry.split("call direct_map_install", 1)[1].split(".memory_map_done:", 1)[0]
+        install = entry[entry.index("call direct_map_install"):].split(".memory_map_done:", 1)[0]
         self.assertIn("call page_allocator_mapping_refresh_access", install)
         self.assertIn("page_allocator_inactive_mapping_data_base", install)
         self.assertIn("PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES", install)
