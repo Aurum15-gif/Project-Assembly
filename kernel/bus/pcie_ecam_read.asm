@@ -43,6 +43,20 @@ GLOBAL pcie_ecam_read32
 %%safe:
 %endmacro
 
+; Compare a validated dynamic array interval with one fixed record.
+%macro ECAM_READ_ARRAY_DISJOINT 4
+    mov rax, %3
+    mov rdx, rax
+    add rdx, %4
+    jc .invalid
+    cmp %1, rdx
+    jae %%safe
+    cmp %3, %2
+    jae %%safe
+    jmp .invalid
+%%safe:
+%endmacro
+
 SECTION .text
 
 ; Stack-local layout (216 bytes):
@@ -164,6 +178,31 @@ pcie_ecam_read32:
     ECAM_READ_DISJOINT r14, CACHE_POLICY_INFO_size, r15, MMIO_REGISTRY_INFO_size
     ECAM_READ_DISJOINT r14, CACHE_POLICY_INFO_size, rbp, MMIO_REGISTRY_HANDLE_size
     ECAM_READ_DISJOINT r15, MMIO_REGISTRY_INFO_size, rbp, MMIO_REGISTRY_HANDLE_size
+
+    ; The registry's dynamic entry ledger is another caller-owned array. It
+    ; must not alias any read context, inventory, or handle storage; otherwise
+    ; forged ledger bytes could be interpreted as trusted MCFG/CPU metadata.
+    mov ecx, [r15 + MMIO_REGISTRY_INFO.capacity]
+    cmp ecx, 1
+    jb .invalid
+    cmp ecx, MMIO_REGISTRY_MAX_ENTRIES
+    ja .invalid
+    mov r10, [r15 + MMIO_REGISTRY_INFO.entries_pointer]
+    test r10, r10
+    jz .invalid
+    test r10, 7
+    jnz .invalid
+    mov r11, rcx
+    imul r11, MMIO_REGISTRY_ENTRY_size
+    add r11, r10
+    jc .invalid
+    ECAM_READ_ARRAY_DISJOINT r10, r11, rbx, PCIE_ECAM_READ_CONTEXT_size
+    ECAM_READ_ARRAY_DISJOINT r10, r11, r12, MCFG_INFO_size
+    ECAM_READ_ARRAY_DISJOINT r10, r11, r13, CPU_INFO_size
+    ECAM_READ_ARRAY_DISJOINT r10, r11, r14, CACHE_POLICY_INFO_size
+    ECAM_READ_ARRAY_DISJOINT r10, r11, r15, MMIO_REGISTRY_INFO_size
+    ECAM_READ_ARRAY_DISJOINT r10, r11, rbp, MMIO_REGISTRY_HANDLE_size
+%unmacro ECAM_READ_ARRAY_DISJOINT 4
 %unmacro ECAM_READ_DISJOINT 4
 
     ; Reads are serialized against claim/release, mapping publication, and
