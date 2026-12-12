@@ -280,6 +280,20 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
         self.assertIn("DIRECT_MAP_INSTALL_INFO.estimated_table_pages", preflight)
         self.assertIn("ja .pre_capacity", preflight)
 
+    def test_successful_install_rebases_and_revalidates_page_access_registry(self):
+        refresh = PAGE_ALLOCATOR_ASM.split("page_allocator_mapping_refresh_access:", 1)[1].split(
+            "; M173 startup smoke:", 1
+        )[0]
+        self.assertIn("call page_access_init", refresh)
+        self.assertIn("call page_access_register_verified", refresh)
+        self.assertIn("PAGE_ACCESS_INFO.allocator_generation", refresh)
+        self.assertIn("PAGE_ACCESS_INFO.mapping_count", refresh)
+        entry = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
+        install = entry.split("call direct_map_install", 1)[1].split(".memory_map_done:", 1)[0]
+        self.assertIn("call page_allocator_mapping_refresh_access", install)
+        self.assertIn("page_allocator_inactive_mapping_data_base", install)
+        self.assertIn("PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES", install)
+
     def test_table_owner_callback_accepts_new_allocator_claims_without_page_access_registration(self):
         allocator = PAGE_ALLOCATOR_ASM.split("page_allocator_validate_table_owner_claim:", 1)[1].split(
             "; Target-owner callback for PAGING_SPACE_CONTEXT.", 1
