@@ -33,6 +33,7 @@ default rel
 global kernel_entry
 global paging_root_set_info_record
 global kernel_boot_info_pointer
+global page_allocator_mapping_smoke_status
 extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
