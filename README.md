@@ -2,7 +2,25 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — live physical-page allocator runtime smoke (Milestone 164)
+## Current milestone — live AP resource reservation smoke (Milestone 165)
+
+M165 connects the BSP-side `ap_trampoline_resources_allocate` routine to the
+live physical-page allocator during startup. A deliberately noncanonical
+CPU-local request is first rejected without allocator or record mutation. The
+valid request reserves a one-page stack and a two-page CPU-local extent: the
+object is 4 KiB, but its virtual address begins at offset `0x123`, so the
+allocator must claim two backing pages. The smoke verifies the READY resource
+record, AP-specific owner tags, disjoint physical extents, generation/counter
+deltas, then releases CPU-local and stack extents in reverse acquisition
+order and checks the original free/owner counts and page totals are restored.
+
+The test runs after the M164 allocator smoke and before `page_access_init`.
+It exercises physical ownership metadata only: no AP page is mapped, read,
+written, zeroed, or launched. The AP mapping/lifecycle dispatcher, INIT/SIPI,
+AP-side execution, and CR3 activation remain disconnected from startup.
+Hosted native and QEMU validation are pending for this branch.
+
+## Previous milestone — live physical-page allocator runtime smoke (Milestone 164)
 
 The M164 working branch adds a bounded boot-time exercise of the assembled
 `page_allocator_allocate` and `page_allocator_release` APIs after the BSP mutation lock and root inventory
