@@ -118,6 +118,29 @@ initializer's active-root PTE/cache-policy verification path. The existing
 Python tests continue to cover successful zeroing in a reference model; no
 claim is made that the successful NASM zero path has been executed.
 
+## Runtime verified root-page zero — Milestone 168
+
+M168 extends the active-root alias/zero contract with one page-table-owned root
+page. The BSP smoke allocates that page, resolves its active identity alias
+through the UEFI identity resolver, checks exact physical identity and
+supervisor RW permissions, verifies PWT/PCD/PAT selector zero, and proves
+effective WB with the live cache-policy verifier. Only then does it rebase
+`PAGE_ACCESS_INFO` to the post-allocation generation, register the exact
+one-page identity alias, and call `page_access_zero_owned`. All 512 root
+entries are read back through the verified alias and required to be zero.
+
+This is the one successful NASM runtime use of
+`page_access_register_verified` and `page_access_zero_owned` currently
+executed by startup. It accesses only the empty inactive-root page; it does
+not zero AP stack or CPU-local pages, install a direct map, or make the new
+root activation-ready. The access row remains valid for the root page because
+the allocator does not mutate after the smoke.
+
+GitHub Actions run #645 (run ID 48906668501) passed on commit
+`aa97e6fcd127e1220229fbd1dd274abc96497b0d`. The ordered QEMU log confirms
+the empty inactive root was registered before idle; all native, host, and
+exception-delivery checks passed.
+
 ## Validation
 
 tools/test_page_access.py models owner checks, 48/57-bit canonical ranges,
