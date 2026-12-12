@@ -1101,5 +1101,28 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
         self.assertIn("call paging_aperture_authorize_commit", PAGING_COMMIT_FULL_SOURCE)
 
 
+    def test_production_aperture_verifier_checks_all_slots_and_gates_activation(self) -> None:
+        self.assertIn("PAGING_APERTURE_ROW_FAILED", APERTURE_ABI)
+        self.assertIn("PAGING_APERTURE_ERROR_VERIFY", APERTURE_ABI)
+        verifier = PAGING_SPACE_SOURCE.split("paging_aperture_verify:", 1)[1].split(
+            "paging_aperture_root_activation_ready:", 1
+        )[0]
+        self.assertIn("PAGING_ALIAS_MANIFEST_HASH_SLOTS", verifier)
+        self.assertIn("call paging_walk_virtual", verifier)
+        self.assertIn("PAGING_ERROR_NOT_PRESENT", verifier)
+        self.assertIn("PAGING_RESULT_NO_EXECUTE", verifier)
+        self.assertIn("PAGING_RESULT_WRITABLE", verifier)
+        self.assertIn("PAGING_RESULT_USER", verifier)
+        self.assertIn("PAGING_RESULT.leaf_entry", verifier)
+        self.assertIn("cache_policy_range_is_wb", verifier)
+        self.assertIn("PAGING_APERTURE_ROW_FAILED", verifier)
+        self.assertIn("PAGING_APERTURE_ROW_VERIFIED", verifier)
+        readiness = PAGING_SPACE_SOURCE.split(
+            "paging_aperture_root_activation_ready:", 1
+        )[1]
+        self.assertIn("PAGING_APERTURE_ROW_VERIFIED", readiness)
+        self.assertIn("call paging_aperture_root_activation_ready", ROOT_SET_SOURCE)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)
