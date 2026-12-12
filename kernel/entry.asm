@@ -81,6 +81,7 @@ extern page_allocator_mapping_refresh_access
 extern page_allocator_mapping_refresh_failure_stage
 extern page_allocator_mapping_refresh_failure_result
 extern page_allocator_mapping_refresh_failure_index
+extern page_allocator_mapping_refresh_failure_physical
 extern page_allocator_validate_table_owner
 extern ap_trampoline_resources_runtime_smoke
 extern page_access_init
@@ -1038,6 +1039,20 @@ kernel_entry:
     call arch_serial_write
     mov edi, [rel page_allocator_mapping_refresh_failure_index]
     call arch_serial_write_hex64
+    lea rdi, [rel serial_direct_map_refresh_physical]
+    call arch_serial_write
+    mov rdi, [rel page_allocator_mapping_refresh_failure_physical]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_direct_map_refresh_allocator]
+    call arch_serial_write
+    mov edi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.owner_count]
+    call arch_serial_write_hex64
+    mov edi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.owner_capacity]
+    call arch_serial_write_hex64
+    mov edi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.free_range_count]
+    call arch_serial_write_hex64
+    mov edi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.free_range_capacity]
+    call arch_serial_write_hex64
     jmp .allocator_direct_map_failed
 .allocator_direct_map_verify_failed:
     mov dword [rel direct_map_install_status], 0x200
@@ -1631,6 +1646,10 @@ serial_direct_map_refresh_ledger:
     db '; mapping_count/capacity (hex): ', 0
 serial_direct_map_refresh_index:
     db '; page-table index (hex): ', 0
+serial_direct_map_refresh_physical:
+    db '; rejected table PA (hex): ', 0
+serial_direct_map_refresh_allocator:
+    db '; owner count/capacity and free-range count/capacity (hex): ', 0
 serial_paging_context_ready:
     db 'Project Assembly: active x86-64 paging context captured; walking is resolver-gated', 13, 10, 0
 serial_paging_context_unavailable:
