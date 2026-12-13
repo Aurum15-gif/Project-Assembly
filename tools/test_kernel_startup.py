@@ -383,7 +383,9 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertLess(smoke, marker)
         self.assertLess(marker, idle)
         self.assertIn("call arch_register_timer_irq_handler", entry[:smoke])
+        self.assertIn("cmp eax, 1", entry[:smoke])
         self.assertIn("cmp qword [rel kernel_irq_smoke_count], 1", entry[smoke:marker])
+        self.assertIn("cmp qword [rel kernel_irq_smoke_frame_error], 0", entry[smoke:marker])
         self.assertIn("hardware IRQs remain disabled", SOURCE)
 
     def test_idle_and_fatal_paths_are_interrupt_safe_halt_loops(self) -> None:
