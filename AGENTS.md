@@ -49,8 +49,24 @@ check and merge.
   commits to the same branch. Never open `-v2`/`-v3` copies of a branch or PR.
 - If you abandon a change, close its PR and say why in the PR.
 
-## Pull requests
-- Target `main` unless a stacked base is required; say so in the description.
+## Pull requests and merging — the owner never decides merges
+**The repository owner will never tell you when to merge. Deciding and doing it
+is your job.** Do not ask "should I merge?", do not leave finished work waiting
+for approval, and do not end a task with an unmerged finished PR.
+
+- Target `main`. Do not stack PRs on other unmerged PRs; if your work needs an
+  unmerged PR, finish and merge that PR first.
+- Open the PR as a draft only while work is unfinished. When the change is
+  complete, mark it ready for review.
+- A ready (non-draft) PR is merged automatically by the `Auto-merge` workflow
+  as soon as CI passes. If you can merge yourself (GitHub API, `gh pr merge
+  --squash`), do so once these all hold:
+  1. `make check` and `make native-build` pass on the PR head.
+  2. CI passed, or CI could not run (for example Actions minutes are used up)
+     and you ran item 1 yourself and said so in the PR.
+  3. The PR is not labeled `do-not-merge`.
+- If checks fail, fix them and keep going. Only stop and report when you are
+  truly blocked, and say exactly what blocks you.
 - Fill in the PR template. PRs are squash-merged, so the PR title becomes the
   commit on `main`: start it with the milestone, e.g. `M183: verify aperture slots`.
 

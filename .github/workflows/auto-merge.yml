@@ -1,0 +1,42 @@
+name: Auto-merge
+
+# Merges a ready (non-draft) pull request as soon as the native validation
+# workflow succeeds on its head commit. Nobody has to press "Merge".
+# Opt a PR out with the "do-not-merge" label.
+
+on:
+  workflow_run:
+    workflows: ["Native build and UEFI boot validation"]
+    types: [completed]
+
+permissions:
+  contents: write
+  pull-requests: write
+
+jobs:
+  merge:
+    if: >-
+      github.event.workflow_run.conclusion == 'success' &&
+      github.event.workflow_run.event == 'pull_request'
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Merge the passing pull request
+        env:
+          GH_TOKEN: ${{ github.token }}
+          REPO: ${{ github.repository }}
+          HEAD_SHA: ${{ github.event.workflow_run.head_sha }}
+        run: |
+          pr=$(gh api "repos/$REPO/commits/$HEAD_SHA/pulls" \
+            --jq '[.[] | select(.state == "open")][0]')
+          if [ -z "$pr" ] || [ "$pr" = "null" ]; then
+            echo "No open pull request for $HEAD_SHA."; exit 0
+          fi
+          number=$(jq -r .number <<<"$pr")
+          draft=$(jq -r .draft <<<"$pr")
+          head=$(jq -r .head.sha <<<"$pr")
+          labels=$(jq -r '[.labels[].name] | join(",")' <<<"$pr")
+          if [ "$draft" = "true" ]; then echo "#$number is a draft; skipping."; exit 0; fi
+          if [ "$head" != "$HEAD_SHA" ]; then echo "#$number has newer commits; skipping."; exit 0; fi
+          case ",$labels," in *,do-not-merge,*) echo "#$number is labeled do-not-merge."; exit 0;; esac
+          gh pr merge "$number" --repo "$REPO" --squash --match-head-commit "$HEAD_SHA"
