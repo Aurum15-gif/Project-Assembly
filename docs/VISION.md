@@ -35,11 +35,35 @@ Project Assembly runs on exactly one PC. Support nothing else.
 
 ## Priorities
 
-1. **Lowest possible input and audio latency, highest performance.** The owner
-   is a gamer. When a design choice trades latency or performance against
-   generality, choose latency and performance.
-2. Correctness and safety, so the system is stable while gaming.
-3. Everything else.
+1. **Lowest possible end-to-end system latency** — from a mouse click or key
+   press to the resulting pixel on the monitor ("click-to-photon"), and from
+   an application's sound to the headset. This outranks every other goal,
+   including throughput, power saving, generality, and visual polish. Every
+   design choice must state its latency cost; when in doubt, pick the
+   lower-latency option.
+2. Highest performance (frame rate, frame-time consistency).
+3. Correctness and stability while gaming.
+4. Everything else.
+
+## Latency rules (apply to every subsystem)
+
+- **Input path:** USB HID interrupts are delivered immediately to the CPU
+  handling input; events go straight to the focused application with a
+  hardware timestamp. Never batch, coalesce, smooth, or accelerate input.
+- **Scheduling:** fully preemptive kernel; the foreground game and its input
+  and audio threads get the highest priority and dedicated cores; background
+  work never preempts them. No periodic housekeeping on those cores
+  (tickless/no-hz on game cores).
+- **Interrupts:** route GPU, USB, and audio interrupts to fixed cores; keep
+  interrupt handlers short and defer nothing the user is waiting for.
+- **Display:** variable refresh rate on; fullscreen games use direct scan-out
+  (no compositor copy); no frame queueing beyond one frame; tear-free VRR
+  instead of fixed vsync.
+- **Power:** while a game runs, CPU and GPU stay at full clocks; no deep CPU
+  sleep states on game cores. Power saving only when idle on the desktop.
+- **Measure, don't guess:** the kernel records timestamps at input arrival,
+  application delivery, frame submission, and scan-out. A latency change must
+  show before/after numbers from these timestamps in its PR.
 
 ## Performance targets
 
