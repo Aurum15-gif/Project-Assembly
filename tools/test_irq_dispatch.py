@@ -54,6 +54,8 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("IRQ_FRAME_VECTOR_OFFSET       IRQ_FRAME.vector", IRQ_ABI)
         self.assertIn("IRQ_FRAME_size != 160", IRQ_ABI)
         self.assertIn("kernel_irq_smoke_frame_error", ENTRY)
+        self.assertIn("smoke_frame_bad_error", ENTRY)
+        self.assertIn("smoke_frame_bad_if", ENTRY)
         for offset in (
             "IRQ_FRAME_VECTOR_OFFSET       IRQ_FRAME.vector",
             "IRQ_FRAME_ERROR_OFFSET        IRQ_FRAME.error",
@@ -76,6 +78,8 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("cmp qword [rel kernel_irq_smoke_count], 1", idle)
         self.assertIn("cmp qword [rel kernel_irq_smoke_frame_error], 0", idle)
         self.assertIn("IRQ_FRAME_VECTOR_OFFSET", ENTRY)
+        self.assertIn("IRQ_FRAME_ERROR_OFFSET", ENTRY)
+        self.assertIn("IRQ_FRAME_RFLAGS_OFFSET", ENTRY)
         self.assertIn("hardware IRQs remain disabled", ENTRY)
 
     def test_smoke_handler_validates_vector_before_counting(self):
@@ -86,11 +90,21 @@ class TimerVectorDispatchTests(unittest.TestCase):
                         if line.strip() and not line.lstrip().startswith(";")]
         self.assertEqual(instructions, [
             "cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 32",
-            "jne .smoke_frame_invalid",
+            "jne .smoke_frame_bad_vector",
+            "cmp qword [rdi + IRQ_FRAME_ERROR_OFFSET], 0",
+            "jne .smoke_frame_bad_error",
+            "test qword [rdi + IRQ_FRAME_RFLAGS_OFFSET], 0x200",
+            "jnz .smoke_frame_bad_if",
             "inc qword [rel kernel_irq_smoke_count]",
             "ret",
-            ".smoke_frame_invalid:",
+            ".smoke_frame_bad_vector:",
             "mov qword [rel kernel_irq_smoke_frame_error], 1",
+            "ret",
+            ".smoke_frame_bad_error:",
+            "mov qword [rel kernel_irq_smoke_frame_error], 2",
+            "ret",
+            ".smoke_frame_bad_if:",
+            "mov qword [rel kernel_irq_smoke_frame_error], 3",
             "ret",
         ])
 
