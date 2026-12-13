@@ -57,7 +57,7 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("IRQ_FRAME_IST_SS_OFFSET != 168", IRQ_ABI)
         self.assertIn("kernel_irq_smoke_frame_error", ENTRY)
         self.assertIn("smoke_frame_bad_error", ENTRY)
-        self.assertIn("smoke_frame_bad_if", ENTRY)
+        self.assertIn(".apic_timer_interrupt:", ENTRY)
         for offset in (
             "IRQ_FRAME_R15_OFFSET          IRQ_FRAME.r15",
             "IRQ_FRAME_R14_OFFSET          IRQ_FRAME.r14",
