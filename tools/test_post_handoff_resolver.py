@@ -13,6 +13,7 @@ ROOT = Path(__file__).resolve().parents[1]
 PAGING_SPACE_SOURCE = (ROOT / "kernel/mm/paging_space.asm").read_text()
 PAGING_SOURCE = (ROOT / "kernel/mm/paging.asm").read_text()
 ALIAS_GUARD_SOURCE = (ROOT / "kernel/mm/paging_alias_guard.asm").read_text()
+ENTRY_SOURCE = (ROOT / "kernel/entry.asm").read_text()
 PAGING_COMMIT_SOURCE = (ROOT / "kernel/mm/paging_commit.asm").read_text()
 PAGING_COMMIT_FULL_SOURCE = (ROOT / "kernel/mm/paging_commit_full.asm").read_text()
 PAGING_POLICY_SOURCE = (ROOT / "kernel/mm/paging_map_policy.asm").read_text()
@@ -1688,6 +1689,45 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
         self.assertIn("parallel 16-entry sidecar array", design)
         self.assertIn("all-zero sidecar", design)
         self.assertIn("Token and root PA must both match", design)
+
+
+    def test_sealed_manifest_refresh_rebuilds_without_unsealing_inventory(self) -> None:
+        block = ALIAS_GUARD_SOURCE.split(
+            "paging_alias_guard_callback:", 1
+        )[1].split("; Read-only proof for registry claim/release callers", 1)[0]
+        self.assertIn("cmp rdi, 5", block)
+        self.assertIn(".begin_refresh_manifest:", block)
+        self.assertIn("mov r10d, 5", block)
+        self.assertIn("mov r11d, 1", block)
+        self.assertIn("mov [rsp + AG_LOCAL_OPERATION], r10d", block)
+        self.assertIn("cmp dword [rsp + AG_LOCAL_OPERATION], 5", block)
+        refresh = block.split(".manifest_refresh_success:", 1)[1].split(
+            ".inventory_validation_success:", 1
+        )[0]
+        self.assertIn("PAGING_ROOT_SET_FLAGS_REQUIRED", refresh)
+        self.assertIn("PAGING_ROOT_SET_INFO.generation", refresh)
+        self.assertIn("paging_alias_manifest_generation", refresh)
+        self.assertIn("paging_alias_manifest_ready], 1", refresh)
+        self.assertNotIn("PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAGS_REQUIRED", refresh.split("mov dword [rel paging_alias_manifest_ready], 1", 1)[1])
+        self.assertLess(block.index("call paging_global_lock_try_acquire"), block.index("mov dword [rel paging_alias_manifest_ready], 0"))
+        self.assertLess(block.index(".root_loop_done:"), block.index(".manifest_refresh_success:"))
+        self.assertIn("%define AG_LOCAL_FRAME    232", ALIAS_GUARD_SOURCE)
+        self.assertIn("cmp dword [rsp + AG_LOCAL_OPERATION], 5", block)
+
+
+    def test_boot_refreshes_manifest_after_candidate_registration_and_before_activation_preflight(self) -> None:
+        root_init = ENTRY_SOURCE.index("call paging_root_set_init_active")
+        initial_scan = ENTRY_SOURCE.index("mov edi, 3", root_init)
+        candidate_build = ENTRY_SOURCE.index("call address_space_build_inactive", initial_scan)
+        prepare = ENTRY_SOURCE.index("call address_space_build_prepare_activation", candidate_build)
+        refresh = ENTRY_SOURCE.index("mov edi, 5", prepare)
+        callback = ENTRY_SOURCE.index("call paging_alias_guard_callback", refresh)
+        preflight = ENTRY_SOURCE.index("call paging_root_set_prepare_kernel_activation", callback)
+        self.assertLess(initial_scan, candidate_build)
+        self.assertLess(candidate_build, prepare)
+        self.assertLess(prepare, refresh)
+        self.assertLess(refresh, callback)
+        self.assertLess(callback, preflight)
 
 
 if __name__ == "__main__":

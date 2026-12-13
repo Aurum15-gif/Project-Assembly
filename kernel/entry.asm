@@ -1183,6 +1183,18 @@ kernel_entry:
     cmp dword [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.pcid], 0
     jne .address_space_activation_report_invalid
 
+    ; Candidate registration advanced the sealed root-set generation after
+    ; the firmware inventory scan. Rebuild the manifest for the complete,
+    ; still-sealed inventory before any aperture reservation can use it.
+    mov edi, 5
+    xor esi, esi
+    xor edx, edx
+    lea rcx, [rel cache_policy_info_record]
+    lea r8, [rel paging_alias_guard_context_record]
+    call paging_alias_guard_callback
+    cmp eax, 1
+    jne .address_space_manifest_refresh_failed
+
     lea rdi, [rel serial_address_space_activation_ready]
     call arch_serial_write
 
@@ -1207,6 +1219,10 @@ kernel_entry:
     mov rdi, [rel paging_root_set_info_record + PAGING_ROOT_SET_INFO.generation]
     call arch_serial_write_hex64
     jmp kernel_halt
+
+.address_space_manifest_refresh_failed:
+    mov dword [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.last_error], ADDRESS_SPACE_BUILD_ERROR_ACTIVATION
+    jmp .address_space_activation_failed
 
 .address_space_activation_report_invalid:
     mov dword [rel address_space_activation_report_record + ADDRESS_SPACE_ACTIVATION_REPORT.last_error], ADDRESS_SPACE_BUILD_ERROR_ACTIVATION
