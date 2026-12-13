@@ -137,6 +137,9 @@ class TimerVectorDispatchTests(unittest.TestCase):
         ):
             self.assertIn(token, idle)
         self.assertIn("serial_apic_timer_ready", idle)
+        self.assertIn("cmp dword [rel lapic_mapping_status], 1", idle)
+        self.assertLess(idle.index("call paging_root_set_activate_kernel_root"), idle.index("mov dword [rbx + 0x080], 0"))
+        self.assertLess(idle.index("out 0x21, al"), idle.index("sti"))
         self.assertLess(idle.index("sti"), idle.index("cli"))
         self.assertLess(idle.index("cli"), idle.index("serial_apic_timer_ready"))
 
