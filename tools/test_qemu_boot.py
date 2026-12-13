@@ -171,8 +171,10 @@ class QemuBootHarnessTests(unittest.TestCase):
             APIC_TIMER_MARKER + " 0000000000000000",
             READY_MARKER,
         ))
+        late_count = "\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER, "0000000000000001"))
         self.assertEqual(missing_exception_boot_progress(missing_count), (APIC_TIMER_MARKER,))
         self.assertEqual(missing_exception_boot_progress(zero_count), (APIC_TIMER_MARKER,))
+        self.assertEqual(missing_exception_boot_progress(late_count), (APIC_TIMER_MARKER,))
         self.assertEqual(missing_exception_boot_progress(ready_progress_output()), ())
 
     def test_fatal_markers_take_precedence(self):
