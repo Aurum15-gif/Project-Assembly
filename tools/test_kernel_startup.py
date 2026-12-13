@@ -245,9 +245,15 @@ class KernelStartupContractTests(unittest.TestCase):
 
     def test_startup_does_not_send_ipis_or_start_application_processors(self) -> None:
         code = "\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
-        for pattern in (r"\bwrmsr\b", r"\bmov\s+cr3\s*,", r"\binvlpg\b", r"\binvpcid\b"):
+        for pattern in (r"\bmov\s+cr3\s*,", r"\binvlpg\b", r"\binvpcid\b"):
             with self.subTest(pattern=pattern):
                 self.assertIsNone(re.search(pattern, code, flags=re.IGNORECASE))
+        # x2APIC MSR writes are limited to TPR, SVR, timer LVT/divide/count,
+        # and EOI. The ICR MSR and xAPIC ICR MMIO registers remain untouched.
+        self.assertNotIn("mov ecx, 0x830", code)
+        self.assertNotIn("[rbx + 0x300]", code)
+        self.assertNotIn("[rbx + 0x310]", code)
+        self.assertIn("mov ecx, 0x80B", code)
         self.assertNotIn("call paging_smp_install_ipi_sender", code)
         self.assertNotIn("call apic_prepare_startup_sequence", code)
 
