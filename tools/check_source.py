@@ -1915,9 +1915,9 @@ for token in (
 ):
     if token not in LAPIC_OWNERSHIP:
         raise AssertionError(f"BSP Local APIC ownership validator is missing {token}")
-LAPIC_OWNERSHIP_CODE = "\\n".join(line.split(";", 1)[0] for line in LAPIC_OWNERSHIP.splitlines())
-for forbidden in (r"\\bin\\s+", r"\\bout\\s+", r"\\brdmsr\\b", r"\\bwrmsr\\b",
-                  r"\\bmov\\s+cr[0-4]\\s*,", r"\\binvlpg\\b"):
+LAPIC_OWNERSHIP_CODE = "\n".join(line.split(";", 1)[0] for line in LAPIC_OWNERSHIP.splitlines())
+for forbidden in (r"\bin\s+", r"\bout\s+", r"\brdmsr\b", r"\bwrmsr\b",
+                  r"\bmov\s+cr[0-4]\s*,", r"\binvlpg\b"):
     if re.search(forbidden, LAPIC_OWNERSHIP_CODE, re.IGNORECASE):
         raise AssertionError(f"BSP Local APIC ownership preflight must remain metadata-only: {forbidden}")
 if "tools/test_lapic_resource_ownership.py" not in MAKEFILE:
