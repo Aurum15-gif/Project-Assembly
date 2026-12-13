@@ -109,6 +109,9 @@ extern page_allocator_inactive_mapping_data_base
 extern ap_trampoline_resources_runtime_smoke
 extern page_access_init
 extern paging_space_init
+extern paging_space_register_verified
+extern paging_plan_map_4k
+extern paging_commit_map_4k_guarded
 extern paging_global_mutation_lock
 extern paging_validate_uefi_table_owner
 extern paging_resolve_uefi_identity
@@ -137,6 +140,7 @@ extern paging_smp_init_failure_stage
 extern paging_smp_init_failure_status
 extern apic_probe_bsp
 extern lapic_validate_resource_ownership
+extern lapic_mapping_target_validate
 
 section .kernel_header progbits alloc noexec nowrite align=8
     dq KERNEL_IMAGE_MAGIC
@@ -582,6 +586,8 @@ kernel_entry:
     ; exact no-alias transaction, then END releases the lock.
     cmp dword [rel lapic_ownership_status], 1
     jne .lapic_claim_skipped
+    cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_XAPIC
+    jne .lapic_claim_x2apic
     mov edi, 1
     mov rsi, [rel apic_info_record + APIC_INFO.local_apic_base]
     mov edx, 4096
@@ -666,6 +672,14 @@ kernel_entry:
 .lapic_claim_unavailable:
     mov dword [rel lapic_claim_status], 0
     lea rdi, [rel serial_lapic_claim_unavailable]
+    call arch_serial_write
+    jmp .paging_root_set_done
+
+.lapic_claim_x2apic:
+    ; x2APIC uses MSR access and must not claim or map the legacy MMIO page.
+    mov dword [rel lapic_claim_status], 0
+    mov dword [rel lapic_mapping_policy_status], 0
+    lea rdi, [rel serial_lapic_x2apic_no_mmio]
     call arch_serial_write
     jmp .paging_root_set_done
 
@@ -1229,6 +1243,176 @@ kernel_entry:
     lea rdi, [rel address_space_build_context_record]
     call address_space_build_inactive
     mov [rel address_space_build_status], eax
+
+    ; A claimed xAPIC page is mapped only after the private kernel root and
+    ; its composite lifecycle-owner context exist. The second exact guard
+    ; spans PTE publication and all-root manifest refresh. The table allocator
+    ; reuses direct_map_table_cookie, preserving its persistent LIFO journal.
+    cmp dword [rel address_space_build_status], 0
+    jne .lapic_mapping_done
+    cmp dword [rel lapic_claim_status], 1
+    jne .lapic_mapping_done
+    cmp dword [rel lapic_mapping_policy_status], 1
+    jne .lapic_mapping_done
+    cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_XAPIC
+    jne .lapic_mapping_done
+
+    lea rax, [rel inactive_root_smoke_target_info]
+    mov [rel lapic_mapping_edit_context + PAGING_EDIT_CONTEXT.paging_info], rax
+    lea rax, [rel paging_resolve_uefi_identity]
+    mov [rel lapic_mapping_edit_context + PAGING_EDIT_CONTEXT.table_resolver], rax
+    lea rax, [rel paging_uefi_resolver_context]
+    mov [rel lapic_mapping_edit_context + PAGING_EDIT_CONTEXT.resolver_cookie], rax
+    lea rax, [rel lapic_mapping_target_validate]
+    mov [rel lapic_mapping_edit_context + PAGING_EDIT_CONTEXT.target_validator], rax
+    lea rax, [rel address_space_mapping_owner_context_record]
+    mov [rel lapic_mapping_edit_context + PAGING_EDIT_CONTEXT.target_cookie], rax
+    mov dword [rel lapic_mapping_edit_context + PAGING_EDIT_CONTEXT.target_owner_id], 0x4C415049
+    mov dword [rel lapic_mapping_edit_context + PAGING_EDIT_CONTEXT.flags], PAGING_EDIT_CONTEXT_VALID
+    mov qword [rel lapic_mapping_edit_context + PAGING_EDIT_CONTEXT.reserved], 0
+
+    lea rax, [rel lapic_mapping_edit_context]
+    mov [rel lapic_mapping_commit_context + PAGING_COMMIT_CONTEXT.edit_context], rax
+    lea rax, [rel paging_info_record]
+    mov [rel lapic_mapping_commit_context + PAGING_COMMIT_CONTEXT.active_paging_info], rax
+    lea rax, [rel page_allocator_validate_table_owner_claim]
+    mov [rel lapic_mapping_commit_context + PAGING_COMMIT_CONTEXT.table_owner_validator], rax
+    lea rax, [rel page_allocator_info_record]
+    mov [rel lapic_mapping_commit_context + PAGING_COMMIT_CONTEXT.table_owner_cookie], rax
+    lea rax, [rel page_allocator_mapping_resolve_writable_alias]
+    mov [rel lapic_mapping_commit_context + PAGING_COMMIT_CONTEXT.writable_alias_resolver], rax
+    lea rax, [rel direct_map_alias_context]
+    mov [rel lapic_mapping_commit_context + PAGING_COMMIT_CONTEXT.writable_cookie], rax
+    lea rax, [rel paging_global_mutation_lock]
+    mov [rel lapic_mapping_commit_context + PAGING_COMMIT_CONTEXT.serialization_lock], rax
+    mov dword [rel lapic_mapping_commit_context + PAGING_COMMIT_CONTEXT.flags], PAGING_COMMIT_CONTEXT_VALID
+    mov dword [rel lapic_mapping_commit_context + PAGING_COMMIT_CONTEXT.table_owner_id], PAGE_OWNER_PAGE_TABLE
+    mov qword [rel lapic_mapping_commit_context + PAGING_COMMIT_CONTEXT.reserved], 0
+    lea rax, [rel mmio_registry_info_record]
+    mov [rel lapic_mapping_commit_context + PAGING_COMMIT_CONTEXT.mmio_registry], rax
+    lea rax, [rel lapic_mmio_handle]
+    mov [rel lapic_mapping_commit_context + PAGING_COMMIT_CONTEXT.mmio_handle], rax
+    lea rax, [rel cache_policy_info_record]
+    mov [rel lapic_mapping_commit_context + PAGING_COMMIT_CONTEXT.cache_policy], rax
+    mov qword [rel lapic_mapping_commit_context + PAGING_COMMIT_CONTEXT.reserved2], 0
+
+    ; Begin a fresh exact-page no-alias transaction. Failure here leaves the
+    ; claimed resource unmapped and does not acquire the mutation lock.
+    mov edi, 1
+    mov rsi, [rel apic_info_record + APIC_INFO.local_apic_base]
+    mov edx, 4096
+    lea rcx, [rel cache_policy_info_record]
+    lea r8, [rel paging_alias_guard_context_record]
+    call paging_alias_guard_callback
+    mov [rel lapic_mapping_begin_status], eax
+    cmp eax, 1
+    jne .lapic_mapping_begin_failed
+
+    ; Plan the exact identity mapping with the xAPIC UC PAT selector.
+    lea rdi, [rel lapic_mapping_edit_context]
+    mov rsi, [rel apic_info_record + APIC_INFO.local_apic_base]
+    mov rdx, rsi
+    mov ecx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD)
+    lea r8, [rel lapic_mapping_plan]
+    call paging_plan_map_4k
+    test eax, eax
+    jnz .lapic_mapping_abort_guard
+    cmp dword [rel lapic_mapping_plan + PAGING_EDIT_PLAN.plan_flags], PAGING_PLAN_FLAG_VALID
+    je .lapic_mapping_plan_ready
+    cmp dword [rel lapic_mapping_plan + PAGING_EDIT_PLAN.plan_flags], (PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING)
+    jne .lapic_mapping_abort_guard
+.lapic_mapping_plan_ready:
+    ; Both existing-parent and missing-parent paths borrow the exact guard.
+    ; Missing tables append to the same persistent startup allocation journal.
+    lea rdi, [rel lapic_mapping_commit_context]
+    lea rsi, [rel lapic_mapping_plan]
+    lea rdx, [rel direct_map_table_alloc_context]
+    call paging_commit_map_4k_guarded
+    mov [rel lapic_mapping_commit_status], eax
+    test eax, eax
+    jnz .lapic_mapping_abort_guard
+
+    ; Publication invalidates the old sealed manifest. Operation 5 rebuilds
+    ; it under the borrowed lock and retains the original exact range guard.
+    mov edi, 5
+    mov rsi, [rel apic_info_record + APIC_INFO.local_apic_base]
+    mov edx, 4096
+    lea rcx, [rel cache_policy_info_record]
+    lea r8, [rel paging_alias_guard_context_record]
+    call paging_alias_guard_callback
+    mov [rel lapic_mapping_refresh_status], eax
+    cmp eax, 1
+    jne .lapic_mapping_fatal_locked
+
+    ; Only after a successful all-root refresh may the physical alias guard end.
+    mov edi, 2
+    mov rsi, [rel apic_info_record + APIC_INFO.local_apic_base]
+    mov edx, 4096
+    lea rcx, [rel cache_policy_info_record]
+    lea r8, [rel paging_alias_guard_context_record]
+    call paging_alias_guard_callback
+    mov [rel lapic_mapping_end_status], eax
+    cmp eax, 1
+    jne .lapic_mapping_fatal_locked
+
+    ; The verified lifecycle ledger records the new leaf after the guarded PTE
+    ; commit. It intentionally stores RW/NX only; the commit policy independently
+    ; checked the live MMIO handle and effective UC PAT/MTRR policy.
+    mov rax, [rel apic_info_record + APIC_INFO.local_apic_base]
+    mov [rel lapic_mapping_request + PAGING_SPACE_MAP_REQUEST.virtual_base], rax
+    mov [rel lapic_mapping_request + PAGING_SPACE_MAP_REQUEST.physical_base], rax
+    mov qword [rel lapic_mapping_request + PAGING_SPACE_MAP_REQUEST.page_count], 1
+    mov dword [rel lapic_mapping_request + PAGING_SPACE_MAP_REQUEST.owner_id], 0x4C415049
+    mov dword [rel lapic_mapping_request + PAGING_SPACE_MAP_REQUEST.map_flags], (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+    lea rdi, [rel inactive_root_smoke_space_info]
+    lea rsi, [rel inactive_root_smoke_space_context]
+    lea rdx, [rel lapic_mapping_request]
+    call paging_space_register_verified
+    mov [rel lapic_mapping_ledger_status], eax
+    test eax, eax
+    jnz .lapic_mapping_fatal_unlocked
+    mov dword [rel lapic_mapping_status], 1
+    lea rdi, [rel serial_lapic_mapping_installed]
+    call arch_serial_write
+    jmp .lapic_mapping_done
+
+.lapic_mapping_abort_guard:
+    ; Planning or pre-publication commit failure is safe to unwind: no leaf was
+    ; stored. END must match the exact BEGIN tuple or startup halts with lock held.
+    mov edi, 2
+    mov rsi, [rel apic_info_record + APIC_INFO.local_apic_base]
+    mov edx, 4096
+    lea rcx, [rel cache_policy_info_record]
+    lea r8, [rel paging_alias_guard_context_record]
+    call paging_alias_guard_callback
+    mov [rel lapic_mapping_end_status], eax
+    cmp eax, 1
+    jne .lapic_mapping_fatal_locked
+.lapic_mapping_begin_failed:
+    mov dword [rel lapic_mapping_status], 0
+    lea rdi, [rel serial_lapic_mapping_unavailable]
+    call arch_serial_write
+    jmp .lapic_mapping_done
+
+.lapic_mapping_fatal_locked:
+    ; A committed PTE with a stale manifest, or a failed END, is unrecoverable.
+    lea rdi, [rel serial_lapic_mapping_fatal_locked]
+    call arch_serial_write
+    cli
+.lapic_mapping_halt_locked:
+    hlt
+    jmp .lapic_mapping_halt_locked
+
+.lapic_mapping_fatal_unlocked:
+    ; The PTE exists but could not be represented in the lifecycle ledger.
+    lea rdi, [rel serial_lapic_mapping_fatal_ledger]
+    call arch_serial_write
+    cli
+.lapic_mapping_halt_unlocked:
+    hlt
+    jmp .lapic_mapping_halt_unlocked
+
+.lapic_mapping_done:
 
     ; Rebase the active-root access registry after any build attempt, including
     ; partial direct/boot-map failures that retain allocator-owned tables.
@@ -2232,6 +2416,16 @@ serial_lapic_mapping_policy_ready:
     db 'Project Assembly: BSP Local APIC future RW/NX UC mapping policy authorized; no page-table entry installed', 13, 10, 0
 serial_lapic_mapping_policy_unavailable:
     db 'Project Assembly: BSP Local APIC mapping policy proof unavailable; page remains claimed but unmapped', 13, 10, 0
+serial_lapic_x2apic_no_mmio:
+    db 'Project Assembly: x2APIC mode selected; legacy Local APIC MMIO page is not claimed or mapped', 13, 10, 0
+serial_lapic_mapping_installed:
+    db 'Project Assembly: BSP xAPIC page mapped RW/NX/UC in inactive kernel root, manifest refreshed, lifecycle ledger registered', 13, 10, 0
+serial_lapic_mapping_unavailable:
+    db 'Project Assembly: BSP xAPIC mapping not installed; inactive root remains unsealed', 13, 10, 0
+serial_lapic_mapping_fatal_locked:
+    db 'Project Assembly: fatal BSP xAPIC mapping/manifest/guard failure; halting with mutation lock retained', 13, 10, 0
+serial_lapic_mapping_fatal_ledger:
+    db 'Project Assembly: fatal BSP xAPIC mapping lifecycle-ledger failure; halting', 13, 10, 0
 serial_mmio_registry_unavailable:
     db 'Project Assembly: MMIO ownership registry initialization failed', 13, 10, 0
 serial_page_allocator_ready:
@@ -2404,6 +2598,18 @@ lapic_mapping_authorization_status:
 lapic_cache_uc_status:
     resd 1
 lapic_mapping_policy_status:
+    resd 1
+lapic_mapping_begin_status:
+    resd 1
+lapic_mapping_commit_status:
+    resd 1
+lapic_mapping_refresh_status:
+    resd 1
+lapic_mapping_end_status:
+    resd 1
+lapic_mapping_ledger_status:
+    resd 1
+lapic_mapping_status:
     resd 1
 alignb 8
 lapic_mmio_handle:
@@ -2618,6 +2824,18 @@ address_space_build_seal_status:
 alignb 16
 direct_map_access_refresh_status:
     resd 1
+alignb 16
+lapic_mapping_edit_context:
+    resb PAGING_EDIT_CONTEXT_size
+alignb 16
+lapic_mapping_commit_context:
+    resb PAGING_COMMIT_CONTEXT_size
+alignb 16
+lapic_mapping_plan:
+    resb PAGING_EDIT_PLAN_size
+alignb 16
+lapic_mapping_request:
+    resb PAGING_SPACE_MAP_REQUEST_size
 alignb 16
 boot_map_edit_context:
     resb PAGING_EDIT_CONTEXT_size
