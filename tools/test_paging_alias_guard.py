@@ -14,6 +14,7 @@ MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
 COMMIT = (ROOT / "kernel/mm/paging_commit.asm").read_text(encoding="utf-8")
 FULL_COMMIT = (ROOT / "kernel/mm/paging_commit_full.asm").read_text(encoding="utf-8")
 UNMAP = (ROOT / "kernel/mm/paging_unmap.asm").read_text(encoding="utf-8")
+SPACE = (ROOT / "kernel/mm/paging_space.asm").read_text(encoding="utf-8")
 SMP = (ROOT / "kernel/mm/paging_smp.asm").read_text(encoding="utf-8")
 
 PAGE = 0x1000
