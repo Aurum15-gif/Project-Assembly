@@ -59,6 +59,13 @@ A stage is done only when its automated test passes; never claim a stage or
   commits to the same branch. Never open `-v2`/`-v3` copies of a branch or PR.
 - If you abandon a change, close its PR and say why in the PR.
 
+## Automated check comments — read these first, every time
+
+- An hourly bot (Claude) is the CI for this repo. It runs `make check` and `make native-build` on every open PR, **merges PRs that pass**, and posts a comment starting `Automated check (head <sha>): FAILED` on PRs that don't.
+- **Before starting any new work, read every "Automated check" comment on your open PRs and fix those PRs first.** A failing or conflicting PR blocks everything after it.
+- A PR that says "PASSED ... merge conflict" only needs main merged into it.
+- After you push a fix, do not wait: the next hourly run re-tests and merges it. Move on to the next PR or task.
+
 ## GitHub Actions is permanently unavailable — read this every time
 
 - GitHub Actions runs on this repo **never start** (account billing limit; the owner will not pay). A run that fails in seconds with `runner_id: 0`, no runner name and no steps is this, not a code problem. It will not "recover".
