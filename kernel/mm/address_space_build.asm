@@ -116,6 +116,20 @@ address_space_build_validate_mapping_owner:
     jnz .mapping_owner_done_no
     mov dword [rel address_space_build_owner_detail], 2
 
+    ; The LAPIC ledger owner is a dedicated stable tag, not a page-allocator
+    ; owner class or a boot-map range. Its physical extent is exactly the
+    ; preflighted MADT LAPIC page; the guarded commit independently revalidates
+    ; the live MMIO handle and UC policy before publishing its PTE.
+    cmp r13d, 0x4C415049
+    jne .mapping_owner_classify
+    cmp r12, [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base]
+    jne .mapping_owner_done_no
+    cmp r14d, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+    jne .mapping_owner_done_no
+    mov dword [rel address_space_build_owner_detail], 0x4C415049
+    jmp .mapping_owner_done_yes
+
+.mapping_owner_classify:
     cmp r13d, PAGE_OWNER_AP_CPU_LOCAL
     jbe .mapping_owner_allocator
     mov r15, [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.boot_map_context]
