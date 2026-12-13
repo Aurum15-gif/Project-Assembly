@@ -47,13 +47,199 @@ struc PAGING_APERTURE_BUILD_SIDECAR
     .journal_pointer:         resq 1
     .journal_count:           resd 1
     .reserved2:               resd 1
+    .allocator_info:           resq 1
+    .allocator_generation:     resq 1
     .allocate_callback:       resq 1
     .release_callback:        resq 1
     .allocate_cookie:         resq 1
     .release_cookie:          resq 1
+    .space_context:            resq 1
 endstruc
-%if PAGING_APERTURE_BUILD_SIDECAR_size != 160
-    %error "PAGING_APERTURE_BUILD_SIDECAR must remain exactly 160 bytes"
+%if PAGING_APERTURE_BUILD_SIDECAR_size != 184
+    %error "PAGING_APERTURE_BUILD_SIDECAR must remain exactly 184 bytes"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.state != 0
+    %error "PAGING_APERTURE_BUILD_SIDECAR.state offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.reserved != 4
+    %error "PAGING_APERTURE_BUILD_SIDECAR.reserved offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.capability != 8
+    %error "PAGING_APERTURE_BUILD_SIDECAR.capability offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.root_physical != 16
+    %error "PAGING_APERTURE_BUILD_SIDECAR.root_physical offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.root_set_pointer != 24
+    %error "PAGING_APERTURE_BUILD_SIDECAR.root_set_pointer offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.root_set_generation != 32
+    %error "PAGING_APERTURE_BUILD_SIDECAR.root_set_generation offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.build_context != 40
+    %error "PAGING_APERTURE_BUILD_SIDECAR.build_context offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.build_info != 48
+    %error "PAGING_APERTURE_BUILD_SIDECAR.build_info offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.build_sealed_generation != 56
+    %error "PAGING_APERTURE_BUILD_SIDECAR.build_sealed_generation offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.space_info != 64
+    %error "PAGING_APERTURE_BUILD_SIDECAR.space_info offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.space_generation != 72
+    %error "PAGING_APERTURE_BUILD_SIDECAR.space_generation offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.manifest_generation != 80
+    %error "PAGING_APERTURE_BUILD_SIDECAR.manifest_generation offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.manifest_fingerprint != 88
+    %error "PAGING_APERTURE_BUILD_SIDECAR.manifest_fingerprint offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.manifest_hash != 96
+    %error "PAGING_APERTURE_BUILD_SIDECAR.manifest_hash offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.manifest_count != 104
+    %error "PAGING_APERTURE_BUILD_SIDECAR.manifest_count offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.journal_capacity != 108
+    %error "PAGING_APERTURE_BUILD_SIDECAR.journal_capacity offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.journal_pointer != 112
+    %error "PAGING_APERTURE_BUILD_SIDECAR.journal_pointer offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.journal_count != 120
+    %error "PAGING_APERTURE_BUILD_SIDECAR.journal_count offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.reserved2 != 124
+    %error "PAGING_APERTURE_BUILD_SIDECAR.reserved2 offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.allocator_info != 128
+    %error "PAGING_APERTURE_BUILD_SIDECAR.allocator_info offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.allocator_generation != 136
+    %error "PAGING_APERTURE_BUILD_SIDECAR.allocator_generation offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.allocate_callback != 144
+    %error "PAGING_APERTURE_BUILD_SIDECAR.allocate_callback offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.release_callback != 152
+    %error "PAGING_APERTURE_BUILD_SIDECAR.release_callback offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.allocate_cookie != 160
+    %error "PAGING_APERTURE_BUILD_SIDECAR.allocate_cookie offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.release_cookie != 168
+    %error "PAGING_APERTURE_BUILD_SIDECAR.release_cookie offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_SIDECAR.space_context != 176
+    %error "PAGING_APERTURE_BUILD_SIDECAR.space_context offset changed"
+%endif
+
+; Caller-owned, immutable input for the additive build reservation publisher.
+; RDI=PAGING_APERTURE_BUILD_REQUEST*. The publisher validates every pointer,
+; generation, manifest snapshot, journal bound, and callback/cookie pair before
+; publishing a BUILDING row and its parallel sidecar under the mutation lock.
+; RDX returns the opaque construction capability on success. This request ABI
+; does not itself grant authority; only the publisher may mint the capability.
+%define PAGING_APERTURE_BUILD_REQUEST_VALID (1 << 0)
+struc PAGING_APERTURE_BUILD_REQUEST
+    .build_context:          resq 1
+    .build_info:             resq 1
+    .root_set_pointer:       resq 1
+    .space_info:             resq 1
+    .space_context:          resq 1
+    .allocator_info:         resq 1
+    .manifest_pointer:       resq 1
+    .journal_pointer:        resq 1
+    .allocate_callback:      resq 1
+    .release_callback:       resq 1
+    .allocate_cookie:        resq 1
+    .release_cookie:         resq 1
+    .root_physical:          resq 1
+    .virtual_base:           resq 1
+    .space_generation:       resq 1
+    .allocator_generation:   resq 1
+    .manifest_generation:    resq 1
+    .manifest_fingerprint:   resq 1
+    .manifest_hash:          resq 1
+    .manifest_count:         resd 1
+    .journal_capacity:       resd 1
+    .flags:                  resd 1
+    .reserved:               resd 1
+endstruc
+%if PAGING_APERTURE_BUILD_REQUEST_size != 168
+    %error "PAGING_APERTURE_BUILD_REQUEST must remain exactly 168 bytes"
+%endif
+%if PAGING_APERTURE_BUILD_REQUEST.build_context != 0
+    %error "PAGING_APERTURE_BUILD_REQUEST.build_context offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_REQUEST.build_info != 8
+    %error "PAGING_APERTURE_BUILD_REQUEST.build_info offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_REQUEST.root_set_pointer != 16
+    %error "PAGING_APERTURE_BUILD_REQUEST.root_set_pointer offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_REQUEST.space_info != 24
+    %error "PAGING_APERTURE_BUILD_REQUEST.space_info offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_REQUEST.space_context != 32
+    %error "PAGING_APERTURE_BUILD_REQUEST.space_context offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_REQUEST.allocator_info != 40
+    %error "PAGING_APERTURE_BUILD_REQUEST.allocator_info offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_REQUEST.manifest_pointer != 48
+    %error "PAGING_APERTURE_BUILD_REQUEST.manifest_pointer offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_REQUEST.journal_pointer != 56
+    %error "PAGING_APERTURE_BUILD_REQUEST.journal_pointer offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_REQUEST.allocate_callback != 64
+    %error "PAGING_APERTURE_BUILD_REQUEST.allocate_callback offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_REQUEST.release_callback != 72
+    %error "PAGING_APERTURE_BUILD_REQUEST.release_callback offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_REQUEST.allocate_cookie != 80
+    %error "PAGING_APERTURE_BUILD_REQUEST.allocate_cookie offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_REQUEST.release_cookie != 88
+    %error "PAGING_APERTURE_BUILD_REQUEST.release_cookie offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_REQUEST.root_physical != 96
+    %error "PAGING_APERTURE_BUILD_REQUEST.root_physical offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_REQUEST.virtual_base != 104
+    %error "PAGING_APERTURE_BUILD_REQUEST.virtual_base offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_REQUEST.space_generation != 112
+    %error "PAGING_APERTURE_BUILD_REQUEST.space_generation offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_REQUEST.allocator_generation != 120
+    %error "PAGING_APERTURE_BUILD_REQUEST.allocator_generation offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_REQUEST.manifest_generation != 128
+    %error "PAGING_APERTURE_BUILD_REQUEST.manifest_generation offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_REQUEST.manifest_fingerprint != 136
+    %error "PAGING_APERTURE_BUILD_REQUEST.manifest_fingerprint offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_REQUEST.manifest_hash != 144
+    %error "PAGING_APERTURE_BUILD_REQUEST.manifest_hash offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_REQUEST.manifest_count != 152
+    %error "PAGING_APERTURE_BUILD_REQUEST.manifest_count offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_REQUEST.journal_capacity != 156
+    %error "PAGING_APERTURE_BUILD_REQUEST.journal_capacity offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_REQUEST.flags != 160
+    %error "PAGING_APERTURE_BUILD_REQUEST.flags offset changed"
+%endif
+%if PAGING_APERTURE_BUILD_REQUEST.reserved != 164
+    %error "PAGING_APERTURE_BUILD_REQUEST.reserved offset changed"
 %endif
 
 ; This sparse VA reservation is deliberately distinct from PAGING_SPACE_MAPPING.
@@ -76,6 +262,48 @@ endstruc
 
 %if PAGING_APERTURE_ROW_size != 96
     %error "PAGING_APERTURE_ROW must remain exactly 96 bytes"
+%endif
+%if PAGING_APERTURE_ROW.root_physical != 0
+    %error "PAGING_APERTURE_ROW.root_physical offset changed"
+%endif
+%if PAGING_APERTURE_ROW.root_set_pointer != 8
+    %error "PAGING_APERTURE_ROW.root_set_pointer offset changed"
+%endif
+%if PAGING_APERTURE_ROW.root_generation != 16
+    %error "PAGING_APERTURE_ROW.root_generation offset changed"
+%endif
+%if PAGING_APERTURE_ROW.root_set_generation != 24
+    %error "PAGING_APERTURE_ROW.root_set_generation offset changed"
+%endif
+%if PAGING_APERTURE_ROW.manifest_generation != 32
+    %error "PAGING_APERTURE_ROW.manifest_generation offset changed"
+%endif
+%if PAGING_APERTURE_ROW.manifest_fingerprint != 40
+    %error "PAGING_APERTURE_ROW.manifest_fingerprint offset changed"
+%endif
+%if PAGING_APERTURE_ROW.manifest_hash != 48
+    %error "PAGING_APERTURE_ROW.manifest_hash offset changed"
+%endif
+%if PAGING_APERTURE_ROW.virtual_base != 56
+    %error "PAGING_APERTURE_ROW.virtual_base offset changed"
+%endif
+%if PAGING_APERTURE_ROW.virtual_end != 64
+    %error "PAGING_APERTURE_ROW.virtual_end offset changed"
+%endif
+%if PAGING_APERTURE_ROW.capability != 72
+    %error "PAGING_APERTURE_ROW.capability offset changed"
+%endif
+%if PAGING_APERTURE_ROW.manifest_count != 80
+    %error "PAGING_APERTURE_ROW.manifest_count offset changed"
+%endif
+%if PAGING_APERTURE_ROW.virtual_address_bits != 84
+    %error "PAGING_APERTURE_ROW.virtual_address_bits offset changed"
+%endif
+%if PAGING_APERTURE_ROW.flags != 88
+    %error "PAGING_APERTURE_ROW.flags offset changed"
+%endif
+%if PAGING_APERTURE_ROW.reserved != 92
+    %error "PAGING_APERTURE_ROW.reserved offset changed"
 %endif
 
 ; Reserve an entirely unmapped 256-MiB interval for one inactive root.

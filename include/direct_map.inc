@@ -40,6 +40,21 @@ endstruc
 %if DIRECT_MAP_RANGE_size != 32
     %error "DIRECT_MAP_RANGE must remain exactly 32 bytes"
 %endif
+%if DIRECT_MAP_RANGE.physical_base != 0
+    %error "DIRECT_MAP_RANGE.physical_base offset changed"
+%endif
+%if DIRECT_MAP_RANGE.virtual_base != 8
+    %error "DIRECT_MAP_RANGE.virtual_base offset changed"
+%endif
+%if DIRECT_MAP_RANGE.page_count != 16
+    %error "DIRECT_MAP_RANGE.page_count offset changed"
+%endif
+%if DIRECT_MAP_RANGE.flags != 24
+    %error "DIRECT_MAP_RANGE.flags offset changed"
+%endif
+%if DIRECT_MAP_RANGE.reserved != 28
+    %error "DIRECT_MAP_RANGE.reserved offset changed"
+%endif
 
 struc DIRECT_MAP_INFO
     .flags:                     resd 1
@@ -59,4 +74,43 @@ endstruc
 
 %if DIRECT_MAP_INFO_size != 72
     %error "DIRECT_MAP_INFO must remain exactly 72 bytes"
+%endif
+%if DIRECT_MAP_INFO.flags != 0
+    %error "DIRECT_MAP_INFO.flags offset changed"
+%endif
+%if DIRECT_MAP_INFO.last_error != 4
+    %error "DIRECT_MAP_INFO.last_error offset changed"
+%endif
+%if DIRECT_MAP_INFO.range_count != 8
+    %error "DIRECT_MAP_INFO.range_count offset changed"
+%endif
+%if DIRECT_MAP_INFO.range_capacity != 12
+    %error "DIRECT_MAP_INFO.range_capacity offset changed"
+%endif
+%if DIRECT_MAP_INFO.ranges_pointer != 16
+    %error "DIRECT_MAP_INFO.ranges_pointer offset changed"
+%endif
+%if DIRECT_MAP_INFO.virtual_base != 24
+    %error "DIRECT_MAP_INFO.virtual_base offset changed"
+%endif
+%if DIRECT_MAP_INFO.total_pages != 32
+    %error "DIRECT_MAP_INFO.total_pages offset changed"
+%endif
+%if DIRECT_MAP_INFO.total_bytes != 40
+    %error "DIRECT_MAP_INFO.total_bytes offset changed"
+%endif
+%if DIRECT_MAP_INFO.highest_physical_end != 48
+    %error "DIRECT_MAP_INFO.highest_physical_end offset changed"
+%endif
+%if DIRECT_MAP_INFO.physical_address_bits != 56
+    %error "DIRECT_MAP_INFO.physical_address_bits offset changed"
+%endif
+%if DIRECT_MAP_INFO.virtual_address_bits != 60
+    %error "DIRECT_MAP_INFO.virtual_address_bits offset changed"
+%endif
+%if DIRECT_MAP_INFO.level_count != 64
+    %error "DIRECT_MAP_INFO.level_count offset changed"
+%endif
+%if DIRECT_MAP_INFO.reserved != 68
+    %error "DIRECT_MAP_INFO.reserved offset changed"
 %endif
