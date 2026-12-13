@@ -292,6 +292,20 @@ class LapicOwnershipAssemblyContractTests(unittest.TestCase):
                         r"\bmov\s+\[[^]]+\]\s*,"):
             self.assertIsNone(re.search(pattern, code, re.IGNORECASE), pattern)
 
+    def test_mapping_target_callback_requires_exact_lapi_page_and_uc_selector(self) -> None:
+        self.assertIn("GLOBAL lapic_mapping_target_validate", SOURCE)
+        body = SOURCE.split("lapic_mapping_target_validate:", 1)[1]
+        for token in (
+            "cmp esi, 0x4C415049",
+            "PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD",
+            "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.flags",
+            "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base",
+            "cmp rdi, rax",
+        ):
+            self.assertIn(token, body)
+        self.assertIn('%include "include/address_space_build.inc"', SOURCE)
+        self.assertIn('%include "include/paging.inc"', SOURCE)
+
     def test_reference_suite_is_in_make_check_and_source_audit(self) -> None:
         self.assertGreaterEqual(MAKEFILE.count("tools/test_lapic_resource_ownership.py"), 2)
         self.assertIn("lapic_validate_resource_ownership", CHECK_SOURCE)
