@@ -736,6 +736,31 @@ class AliasGuardSourceContractTests(unittest.TestCase):
         self.assertIn("Operation 5 refreshes the manifest", ABI)
         self.assertIn("paging_alias_guard_refresh_locked", ABI)
 
+    def test_guarded_full_commit_borrows_only_exact_guard_and_retains_lock_on_success(self) -> None:
+        self.assertIn("GLOBAL paging_commit_map_4k_guarded", FULL_COMMIT)
+        wrapper = FULL_COMMIT.split("paging_commit_map_4k_guarded:", 1)[1].split(
+            "paging_commit_map_full:", 1
+        )[0]
+        self.assertIn("(PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING)", wrapper)
+        self.assertIn("PAGING_MAP_FLAG_LARGE_2M", wrapper)
+        lock_path = FULL_COMMIT.split("; Acquire the shared writer lock", 1)[1].split(
+            "; Regenerate and compare", 1
+        )[0]
+        self.assertIn("call paging_global_lock_try_acquire", lock_path)
+        self.assertIn("call paging_global_lock_is_owned", lock_path)
+        self.assertIn("call paging_alias_guard_held_for_range", lock_path)
+        self.assertIn("mov esi, 4096", lock_path)
+        success = FULL_COMMIT.split(".full_success_lock_borrowed:", 1)[1].split(
+            ".full_active_root:", 1
+        )[0]
+        self.assertNotIn("call paging_global_lock_release", success)
+        self.assertIn("cmp dword [rsp + FULL_LOCAL_LOCK_HELD], 1", FULL_COMMIT)
+        failure = FULL_COMMIT.split(".full_unlock_failure:", 1)[1].split(
+            ".full_record_error:", 1
+        )[0]
+        self.assertIn("cmp dword [rsp + FULL_LOCAL_LOCK_HELD], 0", failure)
+        self.assertIn("call paging_global_lock_release", failure)
+
     def test_firmware_group_runs_reference_and_source_contract_suite(self) -> None:
         self.assertIn("python3 tools/test_paging_alias_guard.py", MAKEFILE)
         self.assertIn("tools/test_paging_alias_guard.py", MAKEFILE)
