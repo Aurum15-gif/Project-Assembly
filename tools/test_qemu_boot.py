@@ -119,6 +119,8 @@ class QemuBootHarnessTests(unittest.TestCase):
         zero_count = (*BOOT_PROGRESS_MARKERS[:-1], APIC_TIMER_MARKER + "0000000000000000", READY_MARKER)
         self.assertEqual(classify_serial_output("\n".join(missing_count)), "INCOMPLETE")
         self.assertEqual(classify_serial_output("\n".join(zero_count)), "INCOMPLETE")
+        late_count = "\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER, "0000000000000001"))
+        self.assertEqual(classify_serial_output(late_count), "INCOMPLETE")
         self.assertEqual(classify_serial_output(ready_progress_output()), "READY")
 
     def test_out_of_order_startup_progress_is_incomplete(self):
