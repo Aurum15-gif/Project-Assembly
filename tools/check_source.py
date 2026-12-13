@@ -2400,6 +2400,8 @@ for token in (
         raise AssertionError(f"Stage 1 APIC timer startup is missing: {token}")
 if apic_timer_startup.index("sti") > apic_timer_startup.index("mov ecx, 100"):
     raise AssertionError("APIC timer must be enabled before the one-second reference interval")
+if KERNEL.index("call paging_root_set_activate_kernel_root") > KERNEL.index("mov dword [rbx + 0x080], 0"):
+    raise AssertionError("xAPIC register access must follow the kernel-root handoff")
 if "kernel_apic_timer_ticks" not in KERNEL or "mov ecx, 0x80B" not in KERNEL or "mov dword [rax + 0x0B0], 0" not in KERNEL:
     raise AssertionError("Vector-32 hardware dispatch must count APIC ticks and issue mode-specific EOI")
 if "Project Assembly: APIC timer ticks counted on serial for 1 s:" not in KERNEL:
