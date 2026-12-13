@@ -174,8 +174,14 @@ Startup now performs, in order:
 4. BSP-only `paging_smp_init` from the validated MADT.
 5. Nonfatal `apic_probe_bsp` read-only validation.
 6. Empty MMIO registry initialization, only if the earlier root/SMP gates pass.
-7. Conditional LAPIC ownership claim under a page-table alias-guard transaction.
+7. Conditional LAPIC ownership claim under a page-table alias-guard transaction
+   (xAPIC only; x2APIC does not use the legacy MMIO page).
 8. Exact-handle RW/NX UC mapping-policy authorization and live PAT/MTRR proof.
+9. After the inactive kernel root is built, install the xAPIC page through a
+   second exact alias-guard transaction. The guarded commit reuses the
+   persistent table-allocation journal, rebuilds the complete active-root
+   page-access registry, refreshes the all-root alias manifest, registers the
+   exact LAPI mapping in the lifecycle ledger, and only then ends the guard.
 
 An APIC probe failure is reported but does not attempt to repair or reconfigure
 firmware APIC mode. The APs remain PRESENT/OFFLINE in the SMP inventory.
@@ -184,10 +190,12 @@ firmware APIC mode. The APs remain PRESENT/OFFLINE in the SMP inventory.
 
 This milestone does not provide:
 
-- Local APIC MMIO mapping, xAPIC register access, or x2APIC writes (the
-  exclusive registry claim and UC mapping authorization are established, but
-  no mapping is installed);
-- Local APIC timer setup, EOI, ICR writes, INIT/SIPI delivery, or startup retry;
+- LAPIC register reads/writes, EOI, ICR writes, timer configuration, or
+  hardware timer delivery. In xAPIC mode the register page is now mapped
+  supervisor RW/NX with effective UC policy in the inactive kernel root, but
+  startup never dereferences it. In x2APIC mode no legacy MMIO page is claimed
+  or mapped; future register access must use the x2APIC MSR interface;
+- INIT/SIPI delivery or startup retry;
 - an AP startup stack allocator and root-specific identity-map proof for the
   already-loaded low SIPI page. Milestone 76 loads the 4 KiB image into a
   reserved `EfiLoaderData` page and publishes it in BootInfo v2; it is not
@@ -203,7 +211,8 @@ IDT/handler registration, INIT/SIPI transport with bounded timeout and recovery
 behavior, and per-CPU initialization. See `docs/AP_TRAMPOLINE.md` for the
 current trampoline-specific constraints, including its 32-bit CR3 bridge.
 The current system remains BSP-only. The IPI sender is not installed and the
-TLB shootdown handler is not connected.
+TLB shootdown handler is not connected. The LAPIC mapping is not evidence of
+timer readiness or interrupt delivery.
 
 ## Validation boundary
 
@@ -232,3 +241,25 @@ before the seal.
 ### LAPIC lifecycle-ledger owner validation
 
 The composite address-space mapping-owner context includes the probed LAPIC physical base. Its dedicated `0x4C415049` owner case accepts only that exact nonzero page and the ledger permission subset `WRITE|NX` (supervisor because USER is absent). It does not replace the mapping-commit policy: `paging_mapping_policy_validate` must still validate the live MMIO registry handle and independently recheck the complete leaf's effective UC type before publishing a PTE. The new branch therefore permits a future verified LAPIC mapping to be represented in the lifecycle ledger without allowing arbitrary pages to claim the LAPIC owner tag. Startup has not yet invoked this path.
+
+
+### Guarded xAPIC mapping integration
+
+For xAPIC mode only, startup now installs the exact MADT/APIC-probed 4-KiB
+physical page at its identity virtual address in the inactive kernel root.
+The planner callback accepts only owner `0x4C415049`, the exact bound physical
+base, and supervisor `WRITE|NX|PWT|PCD` mapping flags. The commit context carries
+the live MMIO registry handle and cache-policy snapshot, so the commit-policy
+gate independently revalidates the registry claim and effective UC type.
+
+The second alias-guard transaction spans the guarded commit, full page-access
+registry reconstruction, operation-5 all-root manifest refresh, and verified
+lifecycle-ledger registration. The existing-parent commit path and missing-
+parent allocation path both borrow only the exact guard lock and retain it
+until the caller completes all publication steps. Newly allocated table pages
+remain in the persistent direct-map allocation journal; rollback retains its
+LIFO release contract. Any post-publication refresh, ledger, or guard-END
+failure halts rather than exposing an inconsistent inactive root.
+
+This does not enable xAPIC register access, timer delivery, EOI, IPI transport,
+or AP startup. Native assembly/link and OVMF/QEMU execution are still required.
