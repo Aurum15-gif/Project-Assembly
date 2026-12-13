@@ -726,8 +726,14 @@ class AliasGuardSourceContractTests(unittest.TestCase):
         self.assertIn("cmp eax, 1", refresh_success)
         self.assertLess(
             refresh_success.index("mov [rel paging_alias_manifest_generation], rdx"),
+            refresh_success.index("call paging_alias_manifest_validate"),
+        )
+        self.assertLess(
+            refresh_success.index("call paging_alias_manifest_validate"),
             refresh_success.index("mov dword [rel paging_alias_manifest_ready], 1"),
         )
+        self.assertIn(".manifest_refresh_invalid:", SOURCE)
+        self.assertIn("mov qword [rel paging_alias_manifest_generation], 0", SOURCE)
         self.assertNotIn("call paging_global_lock_release", refresh_success)
         self.assertIn("mov eax, 1", refresh_success)
         self.assertIn("refresh scans rebuild, not verify, the manifest", SOURCE)
