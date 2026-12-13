@@ -167,6 +167,8 @@ print("address-space permission/cache re-verification: 12 structural checks pass
 # the boot-map installation baseline after guarded page-table allocations.
 seal = ASM[ASM.index("address_space_build_seal:"): ]
 assert "mov r14, [rax + PAGE_ALLOCATOR_INFO.generation]" in seal
+assert "mov rcx, [r13 + BOOT_MAP_CONTEXT.page_allocator_info]" in seal
+assert "cmp rax, rcx" in seal and "jne .seal_generation" in seal
 assert "cmp r14, rdx" in seal and "jb .seal_generation" in seal
 assert "mov [r10 + ADDRESS_SPACE_BUILD_INFO.sealed_generation], r14" in seal
 assert "push r14" in seal and "pop r14" in seal
