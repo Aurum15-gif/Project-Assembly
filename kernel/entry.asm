@@ -2087,14 +2087,14 @@ kernel_idle:
     lea rdi, [rel serial_kernel_root_isolation_ready]
     call arch_serial_write
 
-    ; M183: exercise the reserved timer vector through a software interrupt.
-    ; IF stays clear; this validates the IDT/stub/dispatch/IRET path without
-    ; claiming that a hardware timer or APIC route is configured.
+    ; Register one vector-32 callback. The software INT below exercises the
+    ; normalized frame with saved IF=0; hardware APIC timer deliveries arrive
+    ; with saved IF=1 and take the EOI/counting path in the same callback.
     lea rdi, [rel kernel_irq_smoke_handler]
     call arch_register_timer_irq_handler
     test eax, eax
     jnz .irq_dispatch_smoke_failed
-    ; A second registration must fail without replacing the first callback.
+    ; Registration is one-shot and must not replace the first callback.
     lea rdi, [rel kernel_irq_smoke_handler]
     call arch_register_timer_irq_handler
     cmp eax, 1
@@ -2106,9 +2106,116 @@ kernel_idle:
     jne .irq_dispatch_smoke_failed
     lea rdi, [rel serial_irq_dispatch_smoke_ready]
     call arch_serial_write
+
+    ; The xAPIC register page is usable only after its exact guarded mapping
+    ; was published in the candidate root and that root became active. x2APIC
+    ; uses MSR registers and deliberately has no legacy MMIO mapping.
+    cmp dword [rel apic_probe_status], 0
+    jne .apic_timer_failed
+    cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_X2APIC
+    je .apic_timer_configure_x2
+    cmp dword [rel lapic_mapping_status], 1
+    jne .apic_timer_failed
+
+    ; Mask legacy PIC lines so STI admits only the local APIC timer (plus
+    ; architecturally independent NMI/fault delivery).
+    mov al, 0xFF
+    out 0x21, al
+    out 0xA1, al
+
+    ; Enable the local APIC, mask vector 32 while programming it, select a
+    ; divide-by-16 clock, and start a periodic timer at a conservative count.
+    cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_X2APIC
+    je .apic_timer_configure_x2
+    mov rbx, [rel apic_info_record + APIC_INFO.local_apic_base]
+    mov dword [rbx + 0x0F0], 0x1FF
+    mov dword [rbx + 0x320], 0x10020
+    mov dword [rbx + 0x3E0], 0x3
+    mov dword [rbx + 0x380], 100000
+    mov dword [rbx + 0x320], 0x20020
+    jmp .apic_timer_started
+
+.apic_timer_configure_x2:
+    mov ecx, 0x80F
+    mov eax, 0x1FF
+    xor edx, edx
+    wrmsr
+    mov ecx, 0x832
+    mov eax, 0x10020
+    xor edx, edx
+    wrmsr
+    mov ecx, 0x83E
+    mov eax, 0x3
+    xor edx, edx
+    wrmsr
+    mov ecx, 0x838
+    mov eax, 100000
+    xor edx, edx
+    wrmsr
+    mov ecx, 0x832
+    mov eax, 0x20020
+    xor edx, edx
+    wrmsr
+
+.apic_timer_started:
+    mov qword [rel kernel_apic_timer_ticks], 0
+    sti
+
+    ; PIT channel 2 is used only as a bounded one-second reference. Its
+    ; 1.193182-MHz clock counts 11,932 cycles per interval; 100 intervals
+    ; provide the serial test window without relying on an assumed TSC rate.
+    mov ecx, 100
+.apic_timer_second_loop:
+    mov dx, 0x61
+    in al, dx
+    and al, 0xFC
+    out dx, al
+    mov dx, 0x43
+    mov al, 0xB0
+    out dx, al
+    mov dx, 0x42
+    mov ax, 11932
+    out dx, al
+    mov al, ah
+    out dx, al
+    mov dx, 0x61
+    in al, dx
+    or al, 0x01
+    out dx, al
+.apic_timer_pit_wait:
+    in al, dx
+    test al, 0x20
+    jz .apic_timer_pit_wait
+    loop .apic_timer_second_loop
+
+    cli
+    ; Stop periodic delivery before inspecting and reporting the final count.
+    cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_X2APIC
+    je .apic_timer_stop_x2
+    mov rbx, [rel apic_info_record + APIC_INFO.local_apic_base]
+    mov dword [rbx + 0x320], 0x10020
+    jmp .apic_timer_stopped
+.apic_timer_stop_x2:
+    mov ecx, 0x832
+    mov eax, 0x10020
+    xor edx, edx
+    wrmsr
+.apic_timer_stopped:
+    cmp qword [rel kernel_apic_timer_ticks], 0
+    je .apic_timer_failed
+    lea rdi, [rel serial_apic_timer_ready]
+    call arch_serial_write
+    mov rdi, [rel kernel_apic_timer_ticks]
+    call arch_serial_write_hex64
     jmp .idle_loop
+
 .irq_dispatch_smoke_failed:
     lea rdi, [rel serial_irq_dispatch_smoke_failed]
+    call arch_serial_write
+    jmp kernel_halt
+.apic_timer_failed:
+    cli
+    lea rdi, [rel serial_apic_timer_failed]
     call arch_serial_write
     jmp kernel_halt
 .idle_loop:
@@ -2287,17 +2394,33 @@ kernel_irq_smoke_handler:
     cmp qword [rdi + IRQ_FRAME_ERROR_OFFSET], 0
     jne .smoke_frame_bad_error
     test qword [rdi + IRQ_FRAME_RFLAGS_OFFSET], 0x200
-    jnz .smoke_frame_bad_if
+    jnz .apic_timer_interrupt
+
+    ; Software INT 0x20 runs with saved IF=0 and validates the dispatch path.
     inc qword [rel kernel_irq_smoke_count]
     ret
+
+.apic_timer_interrupt:
+    ; A hardware interrupt arrives with saved IF=1. Count it and issue the
+    ; mode-appropriate local APIC EOI before returning through IRETQ.
+    inc qword [rel kernel_apic_timer_ticks]
+    cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_X2APIC
+    jne .apic_timer_eoi_xapic
+    mov ecx, 0x80B
+    xor eax, eax
+    xor edx, edx
+    wrmsr
+    ret
+.apic_timer_eoi_xapic:
+    mov rax, [rel apic_info_record + APIC_INFO.local_apic_base]
+    mov dword [rax + 0x0B0], 0
+    ret
+
 .smoke_frame_bad_vector:
     mov qword [rel kernel_irq_smoke_frame_error], 1
     ret
 .smoke_frame_bad_error:
     mov qword [rel kernel_irq_smoke_frame_error], 2
-    ret
-.smoke_frame_bad_if:
-    mov qword [rel kernel_irq_smoke_frame_error], 3
     ret
 
 section .rdata progbits alloc noexec nowrite align=8
@@ -2321,7 +2444,11 @@ serial_kernel_root_walk_failed:
 serial_kernel_root_activation_failed:
     db 'Project Assembly: kernel-root CR3 activation failed; status (hex): ', 0
 serial_irq_dispatch_smoke_ready:
-    db 'Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed; hardware IRQs remain disabled', 13, 10, 0
+    db 'Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed', 13, 10, 0
+serial_apic_timer_ready:
+    db 'Project Assembly: APIC timer ticks counted on serial for 1 s: ', 0
+serial_apic_timer_failed:
+    db 'Project Assembly: APIC timer failed to deliver ticks during the one-second test', 13, 10, 0
 serial_irq_dispatch_smoke_failed:
     db 'Project Assembly: software interrupt vector 32 dispatch smoke failed', 13, 10, 0
 serial_kernel_idle:
@@ -2592,6 +2719,9 @@ section .bss nobits alloc noexec write align=16
 
 alignb 8
 kernel_irq_smoke_count:
+    resq 1
+alignb 8
+kernel_apic_timer_ticks:
     resq 1
 alignb 8
 kernel_irq_smoke_frame_error:
