@@ -1322,6 +1322,31 @@ kernel_entry:
     cmp dword [rel lapic_mapping_plan + PAGING_EDIT_PLAN.plan_flags], (PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING)
     jne .lapic_mapping_abort_guard
 .lapic_mapping_plan_ready:
+    ; Reserve all metadata capacity before the commit point. A full ledger,
+    ; table journal, or access registry must fail before any LAPIC PTE is stored.
+    mov eax, [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.mapping_count]
+    cmp eax, [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.mapping_capacity]
+    jae .lapic_mapping_abort_guard
+    xor ecx, ecx
+    cmp dword [rel lapic_mapping_plan + PAGING_EDIT_PLAN.plan_flags], PAGING_PLAN_FLAG_VALID
+    je .lapic_mapping_capacity_tables_ready
+    mov ecx, [rel lapic_mapping_plan + PAGING_EDIT_PLAN.missing_level]
+    cmp ecx, 1
+    jbe .lapic_mapping_abort_guard
+    dec ecx
+.lapic_mapping_capacity_tables_ready:
+    mov eax, [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
+    add eax, ecx
+    jc .lapic_mapping_abort_guard
+    cmp eax, [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity]
+    ja .lapic_mapping_abort_guard
+    add eax, 1
+    jc .lapic_mapping_abort_guard
+    add eax, PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES
+    jc .lapic_mapping_abort_guard
+    cmp eax, [rel page_access_info_record + PAGE_ACCESS_INFO.mapping_capacity]
+    ja .lapic_mapping_abort_guard
+
     ; Both existing-parent and missing-parent paths borrow the exact guard.
     ; Missing tables append to the same persistent startup allocation journal.
     lea rdi, [rel lapic_mapping_commit_context]
