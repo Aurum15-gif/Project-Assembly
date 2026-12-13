@@ -227,3 +227,8 @@ final seal, while requiring the boot-map generation only to be no newer than
 the current allocator generation. This preserves detection of post-seal
 mutation without rejecting legitimate, explicitly audited allocations made
 before the seal.
+
+
+### LAPIC lifecycle-ledger owner validation
+
+The composite address-space mapping-owner context includes the probed LAPIC physical base. Its dedicated `0x4C415049` owner case accepts only that exact nonzero page and the ledger permission subset `WRITE|NX` (supervisor because USER is absent). It does not replace the mapping-commit policy: `paging_mapping_policy_validate` must still validate the live MMIO registry handle and independently recheck the complete leaf's effective UC type before publishing a PTE. The new branch therefore permits a future verified LAPIC mapping to be represented in the lifecycle ledger without allowing arbitrary pages to claim the LAPIC owner tag. Startup has not yet invoked this path.
