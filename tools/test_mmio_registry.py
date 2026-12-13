@@ -283,6 +283,9 @@ class MmioRegistrySourceContractTests(unittest.TestCase):
         self.assertIn("MMIO_RESOURCE_KIND_LAPIC", kernel_entry)
         self.assertIn("lapic_mmio_handle", kernel_entry)
         self.assertIn("lapic_claim_transaction_fatal", kernel_entry)
+        self.assertLess(claim, kernel_entry.index("call mmio_registry_authorize_mapping"))
+        self.assertLess(kernel_entry.index("call mmio_registry_authorize_mapping"), kernel_entry.index("call cache_policy_range_is_uc"))
+        self.assertLess(kernel_entry.index("call cache_policy_range_is_uc"), end)
         self.assertNotIn("call pcie_ecam_authorize_resource", kernel_entry)
 
     def test_module_is_linked_into_both_kernel_outputs(self) -> None:
