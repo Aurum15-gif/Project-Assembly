@@ -132,6 +132,11 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertEqual(apic_timer_tick_count(APIC_TIMER_MARKER + " 00000000000000AF\r\n"), 0xAF)
         self.assertEqual(apic_timer_tick_count(APIC_TIMER_MARKER + " 0000000000000000\n"), 0)
         self.assertIsNone(apic_timer_tick_count(APIC_TIMER_MARKER + "00000000000000AF\n"))
+        duplicate_marker = (
+            APIC_TIMER_MARKER + " malformed\n"
+            + APIC_TIMER_MARKER + " 00000000000000AF\n"
+        )
+        self.assertIsNone(apic_timer_tick_count(duplicate_marker))
         for suffix in (" 00000000000000G1\n", " 00000000000000A\n", " 000000000000000AF\n", " 00000000000000AF"):
             with self.subTest(suffix=suffix):
                 self.assertIsNone(apic_timer_tick_count(APIC_TIMER_MARKER + suffix))
