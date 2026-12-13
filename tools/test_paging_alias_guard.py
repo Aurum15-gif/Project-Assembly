@@ -759,6 +759,10 @@ class AliasGuardSourceContractTests(unittest.TestCase):
         )[0]
         self.assertIn("(PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING)", wrapper)
         self.assertIn("PAGING_MAP_FLAG_LARGE_2M", wrapper)
+        self.assertIn("call paging_alias_guard_held_for_range", wrapper)
+        self.assertIn("PAGING_EDIT_PLAN.physical_address", wrapper)
+        self.assertIn("mov esi, 4096", wrapper)
+        self.assertIn("PAGING_ERROR_COMMIT_LOCKED", wrapper)
         lock_path = FULL_COMMIT.split("; Acquire the shared writer lock", 1)[1].split(
             "; Regenerate and compare", 1
         )[0]
