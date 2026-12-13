@@ -12,8 +12,11 @@ DEFAULT REL
 
 %include "include/madt_info.inc"
 %include "include/memory_info.inc"
+%include "include/address_space_build.inc"
+%include "include/paging.inc"
 
 GLOBAL lapic_validate_resource_ownership
+GLOBAL lapic_mapping_target_validate
 
 SECTION .text
 
@@ -279,4 +282,36 @@ lapic_validate_resource_ownership:
     pop r12
     pop rbp
     pop rbx
+    ret
+
+
+; Planner target callback:
+; RDI=physical page, ESI=owner ID, EDX=complete map flags,
+; RCX=ADDRESS_SPACE_MAPPING_OWNER_CONTEXT *.
+; The generic commit policy separately validates the live MMIO handle and
+; effective UC cache policy immediately before PTE publication.
+lapic_mapping_target_validate:
+    test rdi, 0xFFF
+    jnz .target_no
+    cmp esi, 0x4C415049             ; stable "LAPI" lifecycle owner
+    jne .target_no
+    cmp edx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD)
+    jne .target_no
+    test rcx, rcx
+    jz .target_no
+    test rcx, 7
+    jnz .target_no
+    cmp dword [rcx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.flags], ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID
+    jne .target_no
+    cmp dword [rcx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.reserved], 0
+    jne .target_no
+    mov rax, [rcx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base]
+    test rax, rax
+    jz .target_no
+    cmp rdi, rax
+    jne .target_no
+    mov eax, 1
+    ret
+.target_no:
+    xor eax, eax
     ret
