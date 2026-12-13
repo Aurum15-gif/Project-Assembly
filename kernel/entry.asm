@@ -1931,11 +1931,21 @@ draw_rectangle:
 
 kernel_irq_smoke_handler:
     cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 32
-    jne .smoke_frame_invalid
+    jne .smoke_frame_bad_vector
+    cmp qword [rdi + IRQ_FRAME_ERROR_OFFSET], 0
+    jne .smoke_frame_bad_error
+    test qword [rdi + IRQ_FRAME_RFLAGS_OFFSET], 0x200
+    jnz .smoke_frame_bad_if
     inc qword [rel kernel_irq_smoke_count]
     ret
-.smoke_frame_invalid:
+.smoke_frame_bad_vector:
     mov qword [rel kernel_irq_smoke_frame_error], 1
+    ret
+.smoke_frame_bad_error:
+    mov qword [rel kernel_irq_smoke_frame_error], 2
+    ret
+.smoke_frame_bad_if:
+    mov qword [rel kernel_irq_smoke_frame_error], 3
     ret
 
 section .rdata progbits alloc noexec nowrite align=8
@@ -1959,7 +1969,7 @@ serial_kernel_root_walk_failed:
 serial_kernel_root_activation_failed:
     db 'Project Assembly: kernel-root CR3 activation failed; status (hex): ', 0
 serial_irq_dispatch_smoke_ready:
-    db 'Project Assembly: software interrupt vector 32 frame, dispatch, duplicate-registration, and IRET smoke passed; hardware IRQs remain disabled', 13, 10, 0
+    db 'Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed; hardware IRQs remain disabled', 13, 10, 0
 serial_irq_dispatch_smoke_failed:
     db 'Project Assembly: software interrupt vector 32 dispatch smoke failed', 13, 10, 0
 serial_kernel_idle:
