@@ -229,14 +229,20 @@ paging_full_check_active_snapshot:
 ; fails after this function publishes the PTE.
 paging_commit_map_4k_guarded:
     test rsi, rsi
-    jz .full_input
+    jz .guarded_input
     test rsi, 7
-    jnz .full_input
+    jnz .guarded_input
     cmp dword [rsi + PAGING_EDIT_PLAN.plan_flags], (PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING)
-    jne .full_unsupported_input
+    jne .guarded_unsupported
     test dword [rsi + PAGING_EDIT_PLAN.map_flags], PAGING_MAP_FLAG_LARGE_2M
-    jnz .full_unsupported_input
+    jnz .guarded_unsupported
     jmp paging_commit_map_full
+.guarded_input:
+    mov eax, PAGING_ERROR_INPUT
+    ret
+.guarded_unsupported:
+    mov eax, PAGING_ERROR_COMMIT_UNSUPPORTED
+    ret
 
 paging_commit_map_full:
 paging_commit_map_4k_full:
