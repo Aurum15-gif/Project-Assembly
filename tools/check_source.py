@@ -176,6 +176,8 @@ if not timer_gate:
     raise AssertionError("IDT vector 32 is not bound to the timer IRQ entry stub")
 if "global arch_register_timer_irq_handler" not in ARCH or "call kernel_timer_irq_dispatch" not in ARCH:
     raise AssertionError("Timer IRQ registration/dispatch path is incomplete")
+if 'include "include/irq_dispatch.inc"' not in ARCH or "IRQ_FRAME_VECTOR_OFFSET" not in ARCH:
+    raise AssertionError("Timer dispatch must consume the shared normalized interrupt-frame ABI")
 expected_ist = {2: 2, 8: 1, 18: 3}
 for vector in range(32):
     _stub, ist = idt_installations[vector]
