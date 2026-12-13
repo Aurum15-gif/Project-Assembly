@@ -51,6 +51,7 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: CR3 handed off to sealed kernel root (PCID 0, full TLB flush); firmware root inactive",
     "Project Assembly: kernel root self-walk via high direct map verified code RX, stack RW+NX, and root-table alias",
     "Project Assembly: firmware root page and null page are not present in the live kernel root",
+    "Project Assembly: software interrupt vector 32 dispatch and IRET smoke passed; hardware IRQs remain disabled",
 )
 FATAL_MARKERS = (
     "Project Assembly: fatal CPU exception; system halted",
