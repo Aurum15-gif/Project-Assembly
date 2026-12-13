@@ -8,7 +8,7 @@ import threading
 import unittest
 from pathlib import Path
 
-from qemu_boot_test import BOOT_PROGRESS_MARKERS, FATAL_MARKERS, READY_MARKER
+from qemu_boot_test import APIC_TIMER_MARKER, BOOT_PROGRESS_MARKERS, FATAL_MARKERS, READY_MARKER
 from qemu_double_fault_delivery_test import (
     DOUBLE_FAULT_BAD_RSP,
     DOUBLE_FAULT_DELIVERY_MARKER,
@@ -23,6 +23,13 @@ from qemu_double_fault_delivery_test import (
     parse_stopped_thread_id,
     validate_double_fault_serial_output,
 )
+
+
+def _ready_markers(markers=BOOT_PROGRESS_MARKERS):
+    progress = list(markers)
+    if progress and progress[-1] == APIC_TIMER_MARKER:
+        progress[-1] += "0000000000000001"
+    return tuple(progress)
 
 
 class QemuDoubleFaultDeliveryTests(unittest.TestCase):
