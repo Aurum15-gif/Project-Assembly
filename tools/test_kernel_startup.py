@@ -373,6 +373,19 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("bsp_transition_state.idtr_base != 50", TRANSITION_ABI.lower())
         self.assertNotIn("call arch_capture_transition_state", SOURCE.lower())
 
+    def test_timer_vector_software_smoke_runs_only_after_kernel_root_activation(self) -> None:
+        entry = SOURCE.split("kernel_idle:", 1)[1]
+        activation = entry.index("call paging_root_set_activate_kernel_root")
+        smoke = entry.index("int 0x20")
+        marker = entry.index("serial_irq_dispatch_smoke_ready")
+        idle = entry.index(".idle_loop:")
+        self.assertLess(activation, smoke)
+        self.assertLess(smoke, marker)
+        self.assertLess(marker, idle)
+        self.assertIn("call arch_register_timer_irq_handler", entry[:smoke])
+        self.assertIn("cmp qword [rel kernel_irq_smoke_count], 1", entry[smoke:marker])
+        self.assertIn("hardware IRQs remain disabled", SOURCE)
+
     def test_idle_and_fatal_paths_are_interrupt_safe_halt_loops(self) -> None:
         idle = SOURCE.split("kernel_idle:", 1)[1].split("kernel_halt:", 1)[0]
         halt = SOURCE.split("kernel_halt:", 1)[1].split("; draw_text input:", 1)[0]
