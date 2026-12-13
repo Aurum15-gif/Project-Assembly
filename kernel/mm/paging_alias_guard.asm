@@ -262,6 +262,8 @@ paging_alias_guard_callback:
     call paging_global_lock_is_owned
     cmp eax, 1
     je .begin_borrowed_lock
+    cmp dword [rsp + AG_LOCAL_MODE], 3
+    je .begin_fail                 ; refresh must never acquire a new lock
 .begin_try_lock:
     call paging_global_lock_try_acquire
     test eax, eax
