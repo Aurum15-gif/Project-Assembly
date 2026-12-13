@@ -682,8 +682,8 @@ if 'extern paging_walk_virtual' not in KERNEL or 'call paging_walk_virtual' not 
     raise AssertionError("Kernel does not exercise the trusted paging resolver")
 if 'extern paging_resolve_uefi_identity' not in KERNEL or 'paging_resolve_uefi_identity]' not in KERNEL:
     raise AssertionError("Kernel does not supply the UEFI identity resolver callback")
-if 'call paging_plan_map_4k' in KERNEL:
-    raise AssertionError("Read-only mapping preflight must not be enabled in startup yet")
+if "call paging_plan_map_4k" not in KERNEL:
+    raise AssertionError("The BSP xAPIC LAPIC mapping preflight must run during startup")
 if KERNEL.index("call cpu_detect") > KERNEL.index("call paging_capture_context"):
     raise AssertionError("Paging context capture must follow CPU capability discovery")
 if KERNEL.index("cmp dword [r12 + BI_SIZE], BOOTINFO_SIZE") > KERNEL.index("call paging_walk_virtual"):
@@ -782,8 +782,10 @@ if "kernel/mm/paging_commit.asm" not in BUILD or "kernel-paging-commit.o" not in
     raise AssertionError("Paging commit module is not included in the kernel build")
 if "kernel-paging-commit.o" not in (ROOT / "build.sh").read_text():
     raise AssertionError("Paging commit object is not linked into the kernel")
-if "call paging_commit_map_4k" in KERNEL:
-    raise AssertionError("Inactive-root page-table commit must remain opt-in, not run at startup")
+if "call paging_commit_map_4k_guarded" not in KERNEL:
+    raise AssertionError("The BSP xAPIC LAPIC mapping must use the exact-guarded commit path")
+if re.search(r"call\\s+paging_commit_map_4k(?:\\s|$)", KERNEL):
+    raise AssertionError("Startup must not use the unguarded 4-KiB page-table commit entry")
 if "tools/test_paging_commit.py" not in makefile or "tools/test_paging_commit.py" not in makefile.split("py_compile", 1)[1]:
     raise AssertionError("Paging commit reference tests are missing from make check/py_compile")
 commit_struct = re.search(r"struc PAGING_COMMIT_CONTEXT\n(.*?)endstruc", PAGING_INFO, re.S)
