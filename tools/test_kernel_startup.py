@@ -317,6 +317,7 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("PAGING_SPACE_MAP_REQUEST.owner_id", mapping)
         self.assertIn("0x4C415049", mapping)
         self.assertIn("PAGING_SPACE_INFO.mapping_capacity", mapping)
+        self.assertIn("PAGING_SPACE_INFO.generation], -1", mapping)
         self.assertIn("PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity", mapping)
         self.assertIn("PAGE_ACCESS_INFO.mapping_capacity", mapping)
         self.assertIn(".lapic_mapping_fatal_locked:", mapping)
