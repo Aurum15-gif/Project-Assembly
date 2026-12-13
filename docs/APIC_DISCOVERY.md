@@ -18,8 +18,9 @@ and must not touch x87/MMX/SSE/AVX state until an interrupt FPU-state policy
 exists. This validates the IDT gate, stub, dispatch, and return path without
 enabling hardware interrupts. The callback owns any
 future device-specific EOI operation. No PIC/PIT or Local APIC register is
-programmed, no MMIO is dereferenced, and IF remains clear. The next hardware step must claim the Local APIC page in the MMIO registry and
-map it under the sealed-root alias guard before configuring its timer.
+programmed, no MMIO is dereferenced, and IF remains clear. The Local APIC page is now conditionally claimed and its future UC mapping
+policy is authorized below; the remaining hardware step is an atomic PTE
+installation under the sealed-root alias-manifest transaction.
 
 The new `lapic_validate_resource_ownership` preflight runs after the BSP probe
 and before MMIO registry initialization. It checks that the MADT's 4-KiB Local
@@ -32,8 +33,22 @@ registry claim or install a mapping. After registry initialization, startup
 conditionally claims the page as `MMIO_RESOURCE_KIND_LAPIC` inside an exact
 alias-guard BEGIN/END transaction. A failed BEGIN or claim leaves the page
 unmapped; a failed END halts with the global mutation lock retained. A
-successful claim is retained in `lapic_mmio_handle`, but the page remains
-unmapped and is not dereferenced.
+successful claim is retained in `lapic_mmio_handle`. While the same guard
+transaction remains held, startup also pre-authorizes the exact future
+supervisor RW/NX, PAT-index-3 mapping against that live handle and verifies
+PAT[3]/MTRR UC policy with `cache_policy_range_is_uc`. This is mapping-policy
+authorization only; the page remains unmapped and is not dereferenced.
+
+PTE installation is deliberately deferred. The current full-commit backend
+acquires the global mutation lock itself and accepts only inactive roots, so it
+cannot be nested inside the alias-guard transaction protecting the resource
+claim. Simply installing a PTE and ending the guard would also leave the sealed
+all-root alias manifest stale. A future mapping backend must perform registry
+authorization, inactive-root PTE publication, root-set revalidation, and
+alias-manifest refresh as one owner-held transaction before releasing the
+shared lock. It must preserve the no-active-root-mutation rule and prove the
+UC policy for the exact leaf. Until that API exists, startup stops after claim
+and mapping-policy authorization.
 
 
 Milestone 75 adds a separate, packaged AP trampoline image and a mailbox
