@@ -77,3 +77,9 @@ CI follow-up (2026-12-13, latest-head check):
 - PR-head run #2539 (#49162568229) on `ea4a6840870d7aae8c0df9a20dcfaa0526dbd548` again completed in approximately three seconds before runner allocation. The job record explicitly reports `runner_id: 0`, empty `runner_name`, and `steps: []`; the job-log endpoint returns `BlobNotFound`. No workflow command ran, so this is not a native build/test result or source diagnostic.
 - The workflow remains enabled and targets `ubuntu-24.04`; the failure is occurring before any job step. No rerun was initiated because repeated immediate failures with no runner or logs have not produced new validation evidence.
 - Keep PR #78 draft. `make check`, NASM assembly/link, and OVMF/QEMU boot remain unverified and are still required before merge.
+
+
+Stage 1 timer follow-up (2026-12-13):
+- Replaced the two obsolete startup guards in `tools/check_source.py`: mapping preflight is now required at startup, and page-table publication is required to use the exact-guarded entry (the unguarded entry remains forbidden). The existing LAPIC transaction assertions still validate owner, UC flags, metadata preflight, registry reconstruction, manifest refresh, ledger publication, and guard ordering.
+- Added the BSP periodic timer for both xAPIC and x2APIC, mode-specific EOI, a PIT channel-2 one-second reference interval, a nonzero serial tick count, and a QEMU boot-gate marker. The source-contract tests cover both register modes, priority setup, interrupt delivery, and marker ordering.
+- Local execution of `make check`, `make native-build`, and OVMF/QEMU was not possible in this session: the repository could not be cloned because the execution environment could not resolve github.com. These tests remain unverified; do not mark Stage 1 complete until the QEMU done-when test passes.
