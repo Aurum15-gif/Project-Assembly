@@ -5,6 +5,7 @@ import unittest
 
 ROOT = Path(__file__).resolve().parents[1]
 ARCH = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text(encoding="utf-8")
+IRQ_ABI = (ROOT / "include/irq_dispatch.inc").read_text(encoding="utf-8")
 ENTRY = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
 BOOT = (ROOT / "tools/qemu_boot_test.py").read_text(encoding="utf-8")
 
@@ -37,7 +38,10 @@ class TimerVectorDispatchTests(unittest.TestCase):
         dispatch = ARCH.split("kernel_timer_irq_dispatch:", 1)[1].split(
             "; RDI = IDT entry address", 1
         )[0]
-        self.assertIn("cmp qword [rbx + 120], 32", dispatch)
+        self.assertIn("cmp qword [rbx + IRQ_FRAME_VECTOR_OFFSET], 32", dispatch)
+        self.assertIn('include "include/irq_dispatch.inc"', ARCH)
+        self.assertIn("IRQ_FRAME_VECTOR_OFFSET       IRQ_FRAME.vector", IRQ_ABI)
+        self.assertIn("IRQ_FRAME_size != 160", IRQ_ABI)
         self.assertIn("mov rax, [rel timer_irq_handler_slot]", dispatch)
         self.assertIn("jmp kernel_exception_dispatch", dispatch)
         self.assertIn("call rax", dispatch)
