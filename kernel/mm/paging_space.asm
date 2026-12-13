@@ -48,6 +48,7 @@ EXTERN paging_alias_manifest_find
 EXTERN paging_alias_manifest_generation
 EXTERN paging_alias_manifest_count
 EXTERN paging_alias_manifest_hash
+EXTERN paging_alias_guard_held_for_range
 EXTERN address_space_ledger_validator_seen
 EXTERN address_space_ledger_cookie_seen
 EXTERN address_space_ledger_pa_seen
@@ -901,6 +902,11 @@ paging_space_validate_ledger:
 
 ; Register one mapping only after a full target-root walk and per-page owner
 ; validation. Request is one contiguous, aligned extent of 4-KiB leaves.
+; If the current BSP already owns the global lock, this routine may borrow it
+; only when paging_alias_guard_held_for_range covers the exact request extent.
+; In borrowed mode it never releases the caller's lock; this lets an MMIO
+; mapping transaction publish its PTE, refresh the sealed alias manifest, add
+; the verified ledger row, and only then END the original alias guard.
 paging_space_register_verified:
     test rdi, rdi
     jz .input
@@ -944,8 +950,28 @@ paging_space_register_verified:
     mov rbx, [r13 + PAGING_SPACE_CONTEXT.serialization_lock]
     call paging_global_lock_try_acquire
     test eax, eax
+    jnz .register_lock_acquired
+    ; A guarded MMIO mapping transaction already owns the shared lock. Borrow
+    ; it only when the exact requested physical extent is covered by the active
+    ; alias-guard BEGIN tuple. Keep SPACE_LOCAL_LOCK zero so this routine never
+    ; releases a lock owned by its caller.
+    call paging_global_lock_is_owned
+    cmp eax, 1
+    jne .locked
+    mov rdi, [r14 + PAGING_SPACE_MAP_REQUEST.physical_base]
+    mov rax, [r14 + PAGING_SPACE_MAP_REQUEST.page_count]
+    test rax, rax
     jz .locked
+    shl rax, PAGE_ALLOCATOR_PAGE_SHIFT
+    jc .locked
+    mov rsi, rax
+    call paging_alias_guard_held_for_range
+    cmp eax, 1
+    jne .locked
+    jmp .register_have_lock
+.register_lock_acquired:
     mov [rsp + SPACE_LOCAL_LOCK], rbx
+.register_have_lock:
     mov rdi, r12
     mov rsi, r13
     call paging_space_validate_pair
