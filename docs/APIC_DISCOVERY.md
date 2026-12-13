@@ -28,7 +28,7 @@ reprogrammed for 100 intervals of 11,932 input-clock cycles (approximately
 nonzero tick count, and prints the count on serial. The QEMU boot gate requires
 the serial marker `Project Assembly: APIC timer ticks counted on serial for
 1 s:` followed by a nonzero 16-digit hexadecimal count before READY. The host
-boot gate parses that count rather than accepting the marker alone.
+standard and exception-delivery boot gates parse that count rather than accepting the marker alone.
 
 The timer test does not configure the I/O APIC, unmask legacy PIC interrupts,
 route external devices, send IPIs, or start APs. The BSP remains the only online
