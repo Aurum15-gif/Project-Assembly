@@ -38,6 +38,7 @@ EXTERN paging_global_lock_is_owned
 EXTERN paging_global_lock_release
 
 GLOBAL paging_alias_guard_callback
+GLOBAL paging_alias_guard_refresh_locked
 GLOBAL paging_global_mutation_lock
 GLOBAL paging_alias_scan_table
 GLOBAL paging_alias_guard_held_for_range
@@ -94,6 +95,8 @@ paging_alias_guard_callback:
     je .begin_validate_roots
     cmp rdi, 4
     je .begin_verify_manifest
+    cmp rdi, 5
+    je .begin_refresh_locked
     jmp .callback_fail
 .callback_fail:
     xor eax, eax
@@ -116,6 +119,14 @@ paging_alias_guard_callback:
     test rdx, rdx
     jnz .callback_fail
     mov r11d, 2
+    jmp .begin_common
+.begin_refresh_locked:
+    ; Refresh is legal only within the exact active range transaction.
+    test rsi, rsi
+    jz .callback_fail
+    test rdx, rdx
+    jz .callback_fail
+    mov r11d, 3
 .begin_common:
     push rbx
     push rbp
@@ -214,8 +225,15 @@ paging_alias_guard_callback:
     jc .begin_fail
     ; Context/cache/header overlap is checked again under the global lock.
     mov [rsp + AG_LOCAL_ROOTSET_END], rdx
+    cmp dword [rsp + AG_LOCAL_MODE], 3
+    jne .begin_store_scan_range
+    mov qword [rsp + AG_LOCAL_BASE], 0
+    mov qword [rsp + AG_LOCAL_END], 0
+    jmp .begin_scan_range_stored
+.begin_store_scan_range:
     mov [rsp + AG_LOCAL_BASE], r12
     mov [rsp + AG_LOCAL_END], r13
+.begin_scan_range_stored:
     mov [rsp + AG_LOCAL_CACHE], r14
     mov [rsp + AG_LOCAL_CONTEXT], r15
 
@@ -226,9 +244,12 @@ paging_alias_guard_callback:
     test rax, 0x200
     jnz .begin_fail
     cmp dword [rsp + AG_LOCAL_MODE], 2
+    je .begin_check_borrowed_lock
+    cmp dword [rsp + AG_LOCAL_MODE], 3
     jne .begin_try_lock
-    ; Mode 2 may be nested by the current lock owner during atomic resolver
-    ; binding. Never mistake another CPU's lock for our own.
+.begin_check_borrowed_lock:
+    ; Modes 2 and 3 may borrow only the current lock owner. Mode 3 additionally
+    ; validates the active range tuple before rebuilding the sealed manifest.
     call paging_global_lock_is_owned
     cmp eax, 1
     je .begin_borrowed_lock
@@ -241,13 +262,39 @@ paging_alias_guard_callback:
 .begin_borrowed_lock:
     mov dword [rsp + AG_LOCAL_LOCK_ACQUIRED], 0
 .begin_have_lock:
+    cmp dword [rsp + AG_LOCAL_MODE], 3
+    je .refresh_require_active_guard
     cmp qword [rel paging_alias_guard_active], 0
     jne .root_set_fail
+    jmp .guard_state_valid
+.refresh_require_active_guard:
+    cmp qword [rel paging_alias_guard_active], 1
+    jne .root_set_fail
+    mov rdi, r12
+    mov rsi, rdx
+    sub rsi, r12
+    call paging_alias_guard_held_for_range
+    cmp eax, 1
+    jne .root_set_fail
+    mov rax, [rsp + AG_LOCAL_CACHE]
+    cmp rax, [rel paging_alias_guard_cache]
+    jne .root_set_fail
+    mov rax, [rsp + AG_LOCAL_CONTEXT]
+    cmp rax, [rel paging_alias_guard_context]
+    jne .root_set_fail
+    mov rax, [rsp + AG_LOCAL_ROOTSET]
+    cmp rax, [rel paging_alias_guard_root_set]
+    jne .root_set_fail
+.guard_state_valid:
 
     ; Revalidate the sealed root inventory while serialized.
     mov rax, [rsp + AG_LOCAL_ROOTSET]
     cmp dword [rsp + AG_LOCAL_MODE], 1
-    jne .root_set_require_sealed
+    je .root_set_require_unsealed
+    cmp dword [rax + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAGS_REQUIRED
+    jne .root_set_fail
+    jmp .root_set_flags_ok
+.root_set_require_unsealed:
     cmp dword [rax + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAG_READY
     jne .root_set_fail
     jmp .root_set_flags_ok
@@ -345,7 +392,10 @@ paging_alias_guard_callback:
     jmp .root_set_fail
 .root_header_cache_disjoint:
     cmp dword [rsp + AG_LOCAL_MODE], 1
+    je .manifest_reset
+    cmp dword [rsp + AG_LOCAL_MODE], 3
     jne .manifest_reset_done
+.manifest_reset:
     mov dword [rel paging_alias_manifest_ready], 0
     mov dword [rel paging_alias_manifest_count], 0
     mov qword [rel paging_alias_manifest_generation], 0
@@ -588,6 +638,10 @@ paging_alias_guard_callback:
     mov rax, [rbp + PAGING_ROOT_DESCRIPTOR.owner_cookie]
     mov [rsp + AG_LOCAL_STATE + AG_STATE_OWNER_COOKIE], rax
     mov eax, [rsp + AG_LOCAL_MODE]
+    cmp eax, 3
+    jne .scan_manifest_mode_ready
+    mov eax, 1                    ; refresh scans rebuild, not verify, the manifest
+.scan_manifest_mode_ready:
     mov [rsp + AG_LOCAL_STATE + AG_STATE_MANIFEST], rax
     ; Zero all path-history slots before scanning a different root.
     mov qword [rsp + AG_LOCAL_STATE + AG_STATE_ANCESTORS + 0], 0
@@ -629,6 +683,8 @@ paging_alias_guard_callback:
     je .inventory_validation_success
     cmp dword [rsp + AG_LOCAL_MODE], 2
     je .manifest_verify_success
+    cmp dword [rsp + AG_LOCAL_MODE], 3
+    je .manifest_refresh_success
 
     ; Publish the exact transaction tuple while retaining the global lock.
     mov rax, [rsp + AG_LOCAL_BASE]
@@ -659,6 +715,23 @@ paging_alias_guard_callback:
     mov eax, 1                    ; callback success is exactly one
     jmp .begin_return
 
+
+.manifest_refresh_success:
+    ; The caller still owns the original BEGIN transaction and global lock.
+    ; Only replace the sealed manifest after the complete root-set walk passed.
+    mov rax, [rsp + AG_LOCAL_ROOTSET]
+    cmp dword [rax + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAGS_REQUIRED
+    jne .root_set_fail
+    mov rdx, [rax + PAGING_ROOT_SET_INFO.generation]
+    cmp rdx, [rsp + AG_LOCAL_ROOT_GEN]
+    jne .root_set_fail
+    mov [rel paging_alias_manifest_generation], rdx
+    mov dword [rel paging_alias_manifest_ready], 1
+    mov rax, [rsp + AG_LOCAL_CONTEXT]
+    mov dword [rax + PAGING_ALIAS_GUARD_CONTEXT.last_error], PAGING_ALIAS_ERROR_NONE
+    mov dword [rax + PAGING_ALIAS_GUARD_CONTEXT.last_root_index], -1
+    mov eax, 1
+    jmp .begin_return
 
 .manifest_verify_fail:
     mov dword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_MANIFEST
