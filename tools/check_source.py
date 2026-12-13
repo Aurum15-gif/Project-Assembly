@@ -2044,7 +2044,7 @@ for forbidden in (r"\bin\s+", r"\bout\s+", r"\brdmsr\b", r"\bwrmsr\b",
         raise AssertionError(f"BSP Local APIC ownership preflight must remain metadata-only: {forbidden}")
 if "tools/test_lapic_resource_ownership.py" not in MAKEFILE:
     raise AssertionError("BSP Local APIC ownership reference tests are not in make check")
-print("BSP Local APIC: exact UC MMIO ownership and xAPIC mapping target are validated; startup maps only the xAPIC page in the inactive root and never dereferences it.")
+print("BSP Local APIC: exact UC MMIO ownership and xAPIC mapping target are validated; startup conditionally maps only the xAPIC page in the inactive root and never dereferences it.")
 
 
 
@@ -2179,7 +2179,7 @@ if "call paging_alias_guard_callback" not in KERNEL or "mov edi, 3" not in KERNE
 if KERNEL.index("call paging_alias_guard_callback") > KERNEL.index("call mmio_registry_init"):
     raise AssertionError("The MMIO registry must be initialized only after the complete root scan")
 if KERNEL.count("mov edi, 1") != 2 or KERNEL.count("mov edi, 2") != 3:
-    raise AssertionError("Startup must have one inventory scan, one LAPIC claim pair, and one mapping END")
+    raise AssertionError("Startup must have one LAPIC claim BEGIN/END and one mapping BEGIN with success/abort END sites")
 if KERNEL.count("call mmio_registry_claim") != 1:
     raise AssertionError("Startup must make exactly one conditional BSP LAPIC registry claim")
 lapic_begin = KERNEL.index("mov edi, 1", KERNEL.index("call mmio_registry_init"))
