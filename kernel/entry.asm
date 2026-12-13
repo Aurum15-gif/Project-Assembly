@@ -2129,6 +2129,7 @@ kernel_idle:
     cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_X2APIC
     je .apic_timer_configure_x2
     mov rbx, [rel apic_info_record + APIC_INFO.local_apic_base]
+    mov dword [rbx + 0x080], 0
     mov dword [rbx + 0x0F0], 0x1FF
     mov dword [rbx + 0x320], 0x10020
     mov dword [rbx + 0x3E0], 0x3
@@ -2137,6 +2138,10 @@ kernel_idle:
     jmp .apic_timer_started
 
 .apic_timer_configure_x2:
+    mov ecx, 0x808
+    xor eax, eax
+    xor edx, edx
+    wrmsr
     mov ecx, 0x80F
     mov eax, 0x1FF
     xor edx, edx
