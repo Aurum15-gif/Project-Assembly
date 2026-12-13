@@ -2615,9 +2615,6 @@ paging_guard_forget_root:
 ; ---------------------------------------------------------------------------
 
 ; EAX=1 only for a structurally valid registry.
-; Common validator is callable from lockless readers: never dereference sidecar
-; pointers or invoke callbacks here. Until the lock-held deep validator and its
-; lifecycle call-site split exist, every live sidecar must remain all-zero.
 paging_aperture_registry_validate_internal:
     push rbx
     push rbp

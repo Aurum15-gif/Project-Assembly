@@ -25,11 +25,6 @@ Implemented in current M182 work
   permissions and WB cache policy, preserves page-table owner validation during
   every walk, marks failed reservations terminal, and gates both activation
   preflight and the final locked CR3 handoff on VERIFIED reservations.
-- PR #71 adds a 184-byte construction-sidecar storage ABI and 168-byte
-  immutable build-reservation request ABI, including allocator identity/generation
-  baseline and retained paging-space context. The sidecar remains zero-only;
-  allocator callback journal bounds, LIFO release, mutation accounting, and
-  paired-cookie guards are hardened, but no construction publisher is enabled.
 - The allocator table cookie now counts successful allocate/release callbacks
   and rejects counter exhaustion; the separate aperture sidecar remains
   zero-only and fail-closed.

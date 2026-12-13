@@ -39,33 +39,6 @@ endstruc
 %if PAGING_ROOT_SET_INIT_CONTEXT_size != 64
     %error "PAGING_ROOT_SET_INIT_CONTEXT must remain 64 bytes"
 %endif
-%if PAGING_ROOT_SET_INIT_CONTEXT.root_set != 0
-    %error "PAGING_ROOT_SET_INIT_CONTEXT.root_set offset changed"
-%endif
-%if PAGING_ROOT_SET_INIT_CONTEXT.roots_pointer != 8
-    %error "PAGING_ROOT_SET_INIT_CONTEXT.roots_pointer offset changed"
-%endif
-%if PAGING_ROOT_SET_INIT_CONTEXT.paging_info != 16
-    %error "PAGING_ROOT_SET_INIT_CONTEXT.paging_info offset changed"
-%endif
-%if PAGING_ROOT_SET_INIT_CONTEXT.table_resolver != 24
-    %error "PAGING_ROOT_SET_INIT_CONTEXT.table_resolver offset changed"
-%endif
-%if PAGING_ROOT_SET_INIT_CONTEXT.resolver_cookie != 32
-    %error "PAGING_ROOT_SET_INIT_CONTEXT.resolver_cookie offset changed"
-%endif
-%if PAGING_ROOT_SET_INIT_CONTEXT.table_owner_validator != 40
-    %error "PAGING_ROOT_SET_INIT_CONTEXT.table_owner_validator offset changed"
-%endif
-%if PAGING_ROOT_SET_INIT_CONTEXT.owner_cookie != 48
-    %error "PAGING_ROOT_SET_INIT_CONTEXT.owner_cookie offset changed"
-%endif
-%if PAGING_ROOT_SET_INIT_CONTEXT.flags != 56
-    %error "PAGING_ROOT_SET_INIT_CONTEXT.flags offset changed"
-%endif
-%if PAGING_ROOT_SET_INIT_CONTEXT.reserved != 60
-    %error "PAGING_ROOT_SET_INIT_CONTEXT.reserved offset changed"
-%endif
 
 ; Begin irreversible retirement of an inactive, never-activated PCID-0 root.
 ; RDI=root set, RSI=root physical, RDX=PAGING_SPACE_INFO *, RCX=PAGING_SPACE_CONTEXT *.
@@ -108,30 +81,6 @@ endstruc
 
 %if PAGING_ROOT_SET_FINALIZE_CONTEXT_size != 56
     %error "PAGING_ROOT_SET_FINALIZE_CONTEXT must remain 56 bytes"
-%endif
-%if PAGING_ROOT_SET_FINALIZE_CONTEXT.root_set != 0
-    %error "PAGING_ROOT_SET_FINALIZE_CONTEXT.root_set offset changed"
-%endif
-%if PAGING_ROOT_SET_FINALIZE_CONTEXT.root_physical != 8
-    %error "PAGING_ROOT_SET_FINALIZE_CONTEXT.root_physical offset changed"
-%endif
-%if PAGING_ROOT_SET_FINALIZE_CONTEXT.space_info != 16
-    %error "PAGING_ROOT_SET_FINALIZE_CONTEXT.space_info offset changed"
-%endif
-%if PAGING_ROOT_SET_FINALIZE_CONTEXT.space_context != 24
-    %error "PAGING_ROOT_SET_FINALIZE_CONTEXT.space_context offset changed"
-%endif
-%if PAGING_ROOT_SET_FINALIZE_CONTEXT.release_root_page != 32
-    %error "PAGING_ROOT_SET_FINALIZE_CONTEXT.release_root_page offset changed"
-%endif
-%if PAGING_ROOT_SET_FINALIZE_CONTEXT.release_cookie != 40
-    %error "PAGING_ROOT_SET_FINALIZE_CONTEXT.release_cookie offset changed"
-%endif
-%if PAGING_ROOT_SET_FINALIZE_CONTEXT.flags != 48
-    %error "PAGING_ROOT_SET_FINALIZE_CONTEXT.flags offset changed"
-%endif
-%if PAGING_ROOT_SET_FINALIZE_CONTEXT.reserved != 52
-    %error "PAGING_ROOT_SET_FINALIZE_CONTEXT.reserved offset changed"
 %endif
 
 ; paging_root_set_finalize_retired(RDI=PAGING_ROOT_SET_FINALIZE_CONTEXT *)

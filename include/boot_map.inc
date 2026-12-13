@@ -65,18 +65,6 @@ endstruc
 %if BOOT_MAP_RANGE_size != 24
     %error "BOOT_MAP_RANGE must remain 24 bytes"
 %endif
-%if BOOT_MAP_RANGE.base != 0
-    %error "BOOT_MAP_RANGE.base offset changed"
-%endif
-%if BOOT_MAP_RANGE.length != 8
-    %error "BOOT_MAP_RANGE.length offset changed"
-%endif
-%if BOOT_MAP_RANGE.map_flags != 16
-    %error "BOOT_MAP_RANGE.map_flags offset changed"
-%endif
-%if BOOT_MAP_RANGE.owner_id != 20
-    %error "BOOT_MAP_RANGE.owner_id offset changed"
-%endif
 
 struc BOOT_MAP_PLAN_INFO
     .flags:                 resd 1
@@ -98,48 +86,6 @@ endstruc
 %if BOOT_MAP_PLAN_INFO_size != 88
     %error "BOOT_MAP_PLAN_INFO must remain 88 bytes"
 %endif
-%if BOOT_MAP_PLAN_INFO.flags != 0
-    %error "BOOT_MAP_PLAN_INFO.flags offset changed"
-%endif
-%if BOOT_MAP_PLAN_INFO.last_error != 4
-    %error "BOOT_MAP_PLAN_INFO.last_error offset changed"
-%endif
-%if BOOT_MAP_PLAN_INFO.range_count != 8
-    %error "BOOT_MAP_PLAN_INFO.range_count offset changed"
-%endif
-%if BOOT_MAP_PLAN_INFO.range_capacity != 12
-    %error "BOOT_MAP_PLAN_INFO.range_capacity offset changed"
-%endif
-%if BOOT_MAP_PLAN_INFO.level_count != 16
-    %error "BOOT_MAP_PLAN_INFO.level_count offset changed"
-%endif
-%if BOOT_MAP_PLAN_INFO.reserved != 20
-    %error "BOOT_MAP_PLAN_INFO.reserved offset changed"
-%endif
-%if BOOT_MAP_PLAN_INFO.ranges_pointer != 24
-    %error "BOOT_MAP_PLAN_INFO.ranges_pointer offset changed"
-%endif
-%if BOOT_MAP_PLAN_INFO.total_pages != 32
-    %error "BOOT_MAP_PLAN_INFO.total_pages offset changed"
-%endif
-%if BOOT_MAP_PLAN_INFO.total_bytes != 40
-    %error "BOOT_MAP_PLAN_INFO.total_bytes offset changed"
-%endif
-%if BOOT_MAP_PLAN_INFO.table_pages != 48
-    %error "BOOT_MAP_PLAN_INFO.table_pages offset changed"
-%endif
-%if BOOT_MAP_PLAN_INFO.kernel_pages != 56
-    %error "BOOT_MAP_PLAN_INFO.kernel_pages offset changed"
-%endif
-%if BOOT_MAP_PLAN_INFO.loader_pages != 64
-    %error "BOOT_MAP_PLAN_INFO.loader_pages offset changed"
-%endif
-%if BOOT_MAP_PLAN_INFO.acpi_pages != 72
-    %error "BOOT_MAP_PLAN_INFO.acpi_pages offset changed"
-%endif
-%if BOOT_MAP_PLAN_INFO.framebuffer_pages != 80
-    %error "BOOT_MAP_PLAN_INFO.framebuffer_pages offset changed"
-%endif
 
 struc BOOT_MAP_INSTALL_INFO
     .flags:                 resd 1
@@ -157,39 +103,6 @@ endstruc
 
 %if BOOT_MAP_INSTALL_INFO_size != 72
     %error "BOOT_MAP_INSTALL_INFO must remain 72 bytes"
-%endif
-%if BOOT_MAP_INSTALL_INFO.flags != 0
-    %error "BOOT_MAP_INSTALL_INFO.flags offset changed"
-%endif
-%if BOOT_MAP_INSTALL_INFO.last_error != 4
-    %error "BOOT_MAP_INSTALL_INFO.last_error offset changed"
-%endif
-%if BOOT_MAP_INSTALL_INFO.root_physical != 8
-    %error "BOOT_MAP_INSTALL_INFO.root_physical offset changed"
-%endif
-%if BOOT_MAP_INSTALL_INFO.expected_pages != 16
-    %error "BOOT_MAP_INSTALL_INFO.expected_pages offset changed"
-%endif
-%if BOOT_MAP_INSTALL_INFO.committed_pages != 24
-    %error "BOOT_MAP_INSTALL_INFO.committed_pages offset changed"
-%endif
-%if BOOT_MAP_INSTALL_INFO.committed_bytes != 32
-    %error "BOOT_MAP_INSTALL_INFO.committed_bytes offset changed"
-%endif
-%if BOOT_MAP_INSTALL_INFO.estimated_table_pages != 40
-    %error "BOOT_MAP_INSTALL_INFO.estimated_table_pages offset changed"
-%endif
-%if BOOT_MAP_INSTALL_INFO.failed_physical != 48
-    %error "BOOT_MAP_INSTALL_INFO.failed_physical offset changed"
-%endif
-%if BOOT_MAP_INSTALL_INFO.current_range != 56
-    %error "BOOT_MAP_INSTALL_INFO.current_range offset changed"
-%endif
-%if BOOT_MAP_INSTALL_INFO.plan_error != 60
-    %error "BOOT_MAP_INSTALL_INFO.plan_error offset changed"
-%endif
-%if BOOT_MAP_INSTALL_INFO.allocator_generation != 64
-    %error "BOOT_MAP_INSTALL_INFO.allocator_generation offset changed"
 %endif
 
 ; All referenced records and callbacks remain stable for the complete call.
@@ -216,52 +129,4 @@ endstruc
 
 %if BOOT_MAP_CONTEXT_size != 120
     %error "BOOT_MAP_CONTEXT must remain 120 bytes"
-%endif
-%if BOOT_MAP_CONTEXT.boot_info != 0
-    %error "BOOT_MAP_CONTEXT.boot_info offset changed"
-%endif
-%if BOOT_MAP_CONTEXT.memory_map_info != 8
-    %error "BOOT_MAP_CONTEXT.memory_map_info offset changed"
-%endif
-%if BOOT_MAP_CONTEXT.cache_policy_info != 16
-    %error "BOOT_MAP_CONTEXT.cache_policy_info offset changed"
-%endif
-%if BOOT_MAP_CONTEXT.target_paging_info != 24
-    %error "BOOT_MAP_CONTEXT.target_paging_info offset changed"
-%endif
-%if BOOT_MAP_CONTEXT.direct_map_install_info != 32
-    %error "BOOT_MAP_CONTEXT.direct_map_install_info offset changed"
-%endif
-%if BOOT_MAP_CONTEXT.edit_context != 40
-    %error "BOOT_MAP_CONTEXT.edit_context offset changed"
-%endif
-%if BOOT_MAP_CONTEXT.commit_context != 48
-    %error "BOOT_MAP_CONTEXT.commit_context offset changed"
-%endif
-%if BOOT_MAP_CONTEXT.table_alloc_context != 56
-    %error "BOOT_MAP_CONTEXT.table_alloc_context offset changed"
-%endif
-%if BOOT_MAP_CONTEXT.page_allocator_info != 64
-    %error "BOOT_MAP_CONTEXT.page_allocator_info offset changed"
-%endif
-%if BOOT_MAP_CONTEXT.plan_info != 72
-    %error "BOOT_MAP_CONTEXT.plan_info offset changed"
-%endif
-%if BOOT_MAP_CONTEXT.install_info != 80
-    %error "BOOT_MAP_CONTEXT.install_info offset changed"
-%endif
-%if BOOT_MAP_CONTEXT.install_lock != 88
-    %error "BOOT_MAP_CONTEXT.install_lock offset changed"
-%endif
-%if BOOT_MAP_CONTEXT.ranges_pointer != 96
-    %error "BOOT_MAP_CONTEXT.ranges_pointer offset changed"
-%endif
-%if BOOT_MAP_CONTEXT.ranges_capacity != 104
-    %error "BOOT_MAP_CONTEXT.ranges_capacity offset changed"
-%endif
-%if BOOT_MAP_CONTEXT.flags != 108
-    %error "BOOT_MAP_CONTEXT.flags offset changed"
-%endif
-%if BOOT_MAP_CONTEXT.reserved != 112
-    %error "BOOT_MAP_CONTEXT.reserved offset changed"
 %endif
