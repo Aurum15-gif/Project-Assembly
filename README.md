@@ -9,6 +9,10 @@ page's old identity address and the null page are not present in its address
 space. This checks those two aliases; it does not claim that every former
 firmware page-table page is inaccessible through all possible aliases.
 
+## Roadmap
+
+The 1.0 goal and the ordered stages to reach it are in [ROADMAP.md](ROADMAP.md).
+
 ## Earlier milestones
 
 See [docs/MILESTONE_HISTORY.md](docs/MILESTONE_HISTORY.md) for milestones 63–180, and
