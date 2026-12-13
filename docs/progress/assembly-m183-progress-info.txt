@@ -44,3 +44,5 @@ Allocator-generation integration:
   current allocator generation to match the final seal, while accepting a
   boot-map install generation less than or equal to that current generation.
   This still rejects any mutation after the final seal.
+
+- Added a dedicated lifecycle-ledger owner case for the BSP LAPIC resource. The owner context is extended with the exact nonzero MADT LAPIC physical base; the `LAPI` owner tag is accepted only for that page and only with the ledger's supervisor RW/NX permission subset. The MMIO commit-policy gate remains responsible for live-handle and UC cache-policy revalidation. This enables future ledger registration but does not install a LAPIC PTE or change startup behavior.
