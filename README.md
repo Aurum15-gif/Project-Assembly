@@ -14,7 +14,9 @@ runs a metadata-only Local APIC ownership preflight: the MADT register page
 must be covered by one exclusive UC EFI MMIO descriptor with no aliases or
 boot-reservation overlap. Startup conditionally claims the page in the MMIO
 registry inside the exact global alias-guard transaction and retains its
-handle; the page is not yet mapped or dereferenced. The preceding
+handle and validates its exact future supervisor RW/NX PAT-index-3 mapping
+against the registry and live PAT/MTRR state; the page is not yet mapped or
+dereferenced. The preceding
 M181 firmware-isolation checks remain part of the boot gate.
 
 ## Roadmap
