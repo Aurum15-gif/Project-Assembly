@@ -465,7 +465,9 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("cmp qword [rel kernel_irq_smoke_frame_error], 0", entry[smoke:marker])
         self.assertIn("IRQ_FRAME_ERROR_OFFSET", entry[smoke:marker])
         self.assertIn("IRQ_FRAME_RFLAGS_OFFSET", entry[smoke:marker])
-        self.assertIn("hardware IRQs remain disabled", SOURCE)
+        self.assertIn("APIC timer ticks counted on serial for 1 s", SOURCE)
+        self.assertIn("sti", entry)
+        self.assertIn("kernel_apic_timer_ticks", entry)
 
     def test_idle_and_fatal_paths_are_interrupt_safe_halt_loops(self) -> None:
         idle = SOURCE.split("kernel_idle:", 1)[1].split("kernel_halt:", 1)[0]
