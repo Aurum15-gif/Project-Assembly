@@ -115,6 +115,18 @@ class QemuBootHarnessTests(unittest.TestCase):
     def test_idle_marker_without_startup_progress_is_incomplete(self):
         self.assertEqual(classify_serial_output(READY_MARKER), "INCOMPLETE")
 
+    def test_kernel_prints_tick_count_immediately_after_timer_marker_before_ready(self):
+        entry = (Path(__file__).resolve().parents[1] / "kernel" / "entry.asm").read_text(encoding="utf-8")
+        marker = entry.index("lea rdi, [rel serial_apic_timer_ready]")
+        marker_write = entry.index("call arch_serial_write", marker)
+        count_load = entry.index("mov rdi, [rel kernel_apic_timer_ticks]", marker_write)
+        count_write = entry.index("call arch_serial_write_hex64", count_load)
+        ready = entry.index("lea rdi, [rel serial_kernel_idle]", count_write)
+        self.assertLess(marker, marker_write)
+        self.assertLess(marker_write, count_load)
+        self.assertLess(count_load, count_write)
+        self.assertLess(count_write, ready)
+
     def test_timer_tick_parser_requires_exact_sixteen_digit_hex_and_line_end(self):
         self.assertEqual(apic_timer_tick_count(APIC_TIMER_MARKER + "00000000000000AF\r\n"), 0xAF)
         self.assertEqual(apic_timer_tick_count(APIC_TIMER_MARKER + "0000000000000000\n"), 0)
