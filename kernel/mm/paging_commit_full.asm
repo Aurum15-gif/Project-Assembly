@@ -12,7 +12,17 @@
 ;   paging_commit_map_full (also exported as paging_commit_map_4k_full)
 ;                            RDI=PAGING_COMMIT_CONTEXT *, RSI=PAGING_EDIT_PLAN *,
 ;                            RDX=PAGING_TABLE_ALLOC_CONTEXT *)
+;   paging_commit_map_4k_guarded (same registers; missing-path 4-KiB only)
 ;   EAX = PAGING_ERROR_* (zero on success).
+;
+; The guarded entry may borrow the global lock only if it is already owned and
+; paging_alias_guard_held_for_range proves the exact physical 4-KiB leaf is
+; covered by the active BEGIN tuple. On success it deliberately retains that
+; borrowed lock after publishing the inactive-root PTE. The caller must then
+; invoke paging_alias_guard_refresh_locked with operation 5 and the exact
+; BEGIN tuple, followed by operation 2 END. A refresh failure after publication
+; is fatal; the old manifest has been invalidated. The ordinary entry never
+; borrows a lock unless this same exact range proof succeeds.
 ;
 ; Allocation callback:
 ;   RDI=PAGE_OWNER_PAGE_TABLE, RSI=cookie -> EAX=1, RDX=one fresh page base.
