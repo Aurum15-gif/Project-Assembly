@@ -15,6 +15,8 @@ Project Assembly runs on exactly one PC. Support nothing else.
 | Memory | 16 GB DDR4-3200 |
 | Storage | 256 GB KIOXIA M.2 NVMe SSD (no HDD) |
 | Wireless | None installed (no WLAN card) |
+| Ethernet | Realtek RTL8111/8168 family, PCI ID `10ec:8168`, rev 0x16 (wired, used for all networking) |
+| Monitor | onn 24" 100027813: 1920×1080, 165 Hz, 1 ms, FreeSync (use as G-SYNC Compatible over DisplayPort) |
 
 ## Supported accessories — the only devices
 
@@ -39,6 +41,14 @@ Project Assembly runs on exactly one PC. Support nothing else.
 2. Correctness and safety, so the system is stable while gaming.
 3. Everything else.
 
+## Performance targets
+
+- Display: 1920×1080 at 165 Hz (6.06 ms frame budget) with variable refresh
+  rate enabled; no compositor-added frame of latency in fullscreen games.
+- Input: mouse and keyboard events reach the focused application within one
+  USB poll interval; never batch or coalesce input for efficiency.
+- Audio: low-latency path for the ROG Pelta (target ≤ 10 ms buffer).
+
 ## 1.0 definition
 
 Installable on the target machine and usable as a daily desktop: Firefox,
@@ -53,12 +63,34 @@ plan is to port that interface layer to Project Assembly and run NVIDIA's
 Linux user-space driver through the Linux ABI. Until then the UEFI GOP
 framebuffer provides the display.
 
-## Open decisions (not yet made by the owner)
+## Languages
 
-- Network connection (wired Ethernet is required for Steam/Discord/Firefox; the
-  exact Ethernet chip is not yet recorded).
-- Monitor resolution and refresh rate.
-- Desktop look and feel.
-- Other applications beyond Firefox, Discord, Steam, Aim Lab.
-- Whether components may be written in C (needed to reuse NVIDIA's driver).
-- Install layout: replace the existing OS or dual-boot.
+Assembly remains the core language, but **C is allowed** where it makes the
+goal reachable: the Linux ABI layer, ported drivers (NVIDIA open kernel
+modules), and other large reused components.
+
+## Installation
+
+**No dual boot.** Project Assembly replaces the existing operating system and
+uses the whole 256 GB SSD.
+
+## Applications
+
+Only Firefox, Discord, Steam, and Aim Lab are required for now. Do not add
+support work for other applications unless the owner asks.
+
+## Desktop design
+
+Project Assembly has **its own visual identity**, not a copy of Windows or
+macOS, but with a layout a Windows user understands immediately. Rules:
+
+- Layout: one bottom taskbar with a launcher button, pinned apps, open windows,
+  and a clock; windows with title bar and close/maximize/minimize at top right.
+- Style: dark theme by default, one accent color, flat surfaces, no blur or
+  transparency effects that cost GPU time or add latency.
+- Performance over decoration: no animations longer than 100 ms; fullscreen
+  games bypass the compositor (direct scan-out).
+- Consistency: one font family, one icon style, an 8-pixel spacing grid,
+  everything sized for 1920×1080.
+- Any new screen or visual change must be described with a mockup or
+  screenshot in its PR before it is merged.

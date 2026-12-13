@@ -34,7 +34,7 @@ drivers through a compatibility shim, as FreeBSD's LinuxKPI does.
 | 6 | Linux syscall ABI, core (files, memory, signals, `fork`/`execve`, futex, threads) | Static BusyBox shell runs scripted commands | |
 | 7 | Dynamic linking: glibc/musl, `/proc`, `/sys`, `/dev` | Unmodified Debian userland boots to a login shell | |
 | 8 | Input and framebuffer: xHCI + USB HID (SK-8165 keyboard, AW720M mouse), `/dev/input`, DRM dumb buffers | Wayland compositor (cage/weston) shows a window | |
-| 9 | Networking: virtio-net, then the target PC's wired Ethernet chip; TCP/IP, sockets, DNS, TLS-capable | `curl https://example.com` succeeds | |
+| 9 | Networking: virtio-net, then the target PC's Realtek RTL8168 (`10ec:8168`); TCP/IP, sockets, DNS, TLS-capable | `curl https://example.com` succeeds | |
 | 10 | Firefox | Firefox loads a page in QEMU (virtio-gpu, software rendering) | |
 | 11 | Audio: USB Audio Class for the ROG Pelta dongle, PipeWire-compatible | A test tone plays through virtio-sound, then on the Pelta | |
 | 12 | Discord | Discord (Electron) logs in to its login screen | |
