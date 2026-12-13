@@ -968,6 +968,7 @@ paging_space_register_verified:
     call paging_alias_guard_held_for_range
     cmp eax, 1
     jne .locked
+    mov qword [rsp + SPACE_LOCAL_LOCK], 0
     jmp .register_have_lock
 .register_lock_acquired:
     mov [rsp + SPACE_LOCAL_LOCK], rbx
