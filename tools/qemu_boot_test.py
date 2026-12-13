@@ -21,9 +21,9 @@ ROOT = Path(__file__).resolve().parents[1]
 READY_MARKER = "Project Assembly: kernel reached idle loop"
 # These ordered milestones define the startup work that must complete before
 # the kernel may claim READY. M176 runs the software activation-readiness
-# gate and M178 the kernel-root inventory handoff preflight. Immediately before
-# the idle loop, startup then performs the BSP CR3 handoff to the sealed kernel
-# root (PCID 0, full TLB flush) and must report it before READY.
+# gate and M178 the kernel-root inventory handoff preflight. After the BSP CR3
+# handoff, Stage 1 must also deliver vector-32 APIC timer ticks for a PIT-
+# referenced second and report the nonzero count before READY.
 BOOT_PROGRESS_MARKERS = (
     "Project Assembly: CPU capability discovery complete",
     "Project Assembly: physical memory inventory complete",
