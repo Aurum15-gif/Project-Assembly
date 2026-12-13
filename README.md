@@ -6,7 +6,8 @@ Project Assembly is a custom x86-64 desktop operating-system project. Its curren
 
 The private IDT now reserves vector 32 for a timer callback and exercises its
 entry/dispatch/IRET path with a software interrupt after the kernel-root
-handoff. Hardware IRQ routing and Local APIC timer programming remain disabled;
+handoff. The shared `include/irq_dispatch.inc` file defines the normalized
+callback frame and its register/return-state offsets. Hardware IRQ routing and Local APIC timer programming remain disabled;
 this is dispatch-path validation, not a timer-tick milestone. The preceding
 M181 firmware-isolation checks remain part of the boot gate.
 
