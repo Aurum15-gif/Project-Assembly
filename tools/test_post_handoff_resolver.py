@@ -494,6 +494,38 @@ def verify_aperture_slots(
     return True
 
 
+
+@dataclass(frozen=True)
+class ApertureActivationReservation:
+    root_pa: int
+    root_set_identity: object
+    root_set_generation: int
+    space_generation: int
+    state: str
+
+
+def aperture_root_activation_ready(
+    reservations: tuple[ApertureActivationReservation, ...],
+    root_set_identity: object,
+    root_pa: int,
+    root_set_generation: int,
+    space_generation: int | None = None,
+) -> bool:
+    """Every reservation for this root must be VERIFIED and generation-bound."""
+    for reservation in reservations:
+        if reservation.root_pa != root_pa:
+            continue
+        if reservation.root_set_identity is not root_set_identity:
+            return False
+        if reservation.root_set_generation != root_set_generation:
+            return False
+        if space_generation is not None and reservation.space_generation != space_generation:
+            return False
+        if reservation.state != "verified":
+            return False
+    return True
+
+
 class FirmwareTableManifestTests(unittest.TestCase):
     def test_manifest_includes_every_level_and_root(self) -> None:
         root = minimal_root()
@@ -1144,6 +1176,34 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
         self.assertIn("call paging_mapping_policy_validate", full)
         self.assertIn("call paging_aperture_authorize_commit", PAGING_COMMIT_SOURCE)
         self.assertIn("call paging_aperture_authorize_commit", PAGING_COMMIT_FULL_SOURCE)
+
+
+    def test_root_activation_requires_every_matching_aperture_reservation_verified(self) -> None:
+        root_set = object()
+        unrelated_root_set = object()
+        verified = ApertureActivationReservation(0x8000, root_set, 9, 12, "verified")
+        other_root = ApertureActivationReservation(0x9000, unrelated_root_set, 2, 3, "building")
+        self.assertTrue(aperture_root_activation_ready(
+            (verified, other_root), root_set, 0x8000, 9
+        ))
+        self.assertTrue(aperture_root_activation_ready(
+            (verified, other_root), root_set, 0x8000, 9, 12
+        ))
+        self.assertFalse(aperture_root_activation_ready(
+            (verified,), unrelated_root_set, 0x8000, 9
+        ))
+        self.assertFalse(aperture_root_activation_ready(
+            (verified,), root_set, 0x8000, 10
+        ))
+        self.assertFalse(aperture_root_activation_ready(
+            (verified,), root_set, 0x8000, 9, 13
+        ))
+        for state in ("reserved", "building", "failed"):
+            pending = ApertureActivationReservation(0x8000, root_set, 9, 12, state)
+            self.assertFalse(aperture_root_activation_ready(
+                (verified, pending), root_set, 0x8000, 9, 12
+            ))
+        self.assertTrue(aperture_root_activation_ready((), root_set, 0x8000, 9, 12))
 
 
     def test_production_aperture_verifier_checks_all_slots_and_gates_activation(self) -> None:
