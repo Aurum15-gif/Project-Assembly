@@ -3,6 +3,9 @@
 ; RFLAGS after the software stub's vector/error pair. The common entry then
 ; pushes all 15 general-purpose registers in the order below.
 ;
+; arch_register_timer_irq_handler(RDI=trusted kernel-text callback) returns
+; EAX=0 on first registration, EAX=1 for invalid input, IF set, or occupied slot.
+; Registration is one-shot on the BSP and must occur with IF clear.
 ; IRQ callbacks receive RDI = pointer to this frame and return normally.
 ; They execute with IF clear and must obey the kernel's x86-64 callee-saved
 ; register convention. Until an interrupt FPU-state policy exists, callbacks
