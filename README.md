@@ -184,3 +184,6 @@ its retained x86-64 relocation records. Only PC-relative relocations are
 accepted in allocated kernel sections, apart from the two defined image-offset
 fields in the 32-byte transport header. This is a build-time safety check; it
 does not perform runtime relocation or replace VM/hardware validation.
+
+
+The address-space mapping-owner context now has a dedicated LAPIC owner case. It binds the stable `LAPI` owner tag to the exact nonzero MADT LAPIC physical page and permits only the lifecycle ledger's supervisor RW/NX permission subset. The commit policy remains responsible for validating the live MMIO handle and effective UC cache policy before any PTE publication. This adds ledger validation support only; startup still does not map the LAPIC page.
