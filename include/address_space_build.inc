@@ -55,6 +55,24 @@ endstruc
 %if ADDRESS_SPACE_BUILD_INFO_size != 32
     %error "ADDRESS_SPACE_BUILD_INFO must remain 32 bytes"
 %endif
+%if ADDRESS_SPACE_BUILD_INFO.flags != 0
+    %error "ADDRESS_SPACE_BUILD_INFO.flags offset changed"
+%endif
+%if ADDRESS_SPACE_BUILD_INFO.last_error != 4
+    %error "ADDRESS_SPACE_BUILD_INFO.last_error offset changed"
+%endif
+%if ADDRESS_SPACE_BUILD_INFO.root_physical != 8
+    %error "ADDRESS_SPACE_BUILD_INFO.root_physical offset changed"
+%endif
+%if ADDRESS_SPACE_BUILD_INFO.direct_error != 16
+    %error "ADDRESS_SPACE_BUILD_INFO.direct_error offset changed"
+%endif
+%if ADDRESS_SPACE_BUILD_INFO.boot_error != 20
+    %error "ADDRESS_SPACE_BUILD_INFO.boot_error offset changed"
+%endif
+%if ADDRESS_SPACE_BUILD_INFO.sealed_generation != 24
+    %error "ADDRESS_SPACE_BUILD_INFO.sealed_generation offset changed"
+%endif
 
 struc ADDRESS_SPACE_MAPPING_OWNER_CONTEXT
     .allocator_info:    resq 1
@@ -64,6 +82,18 @@ struc ADDRESS_SPACE_MAPPING_OWNER_CONTEXT
 endstruc
 %if ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 24
     %error "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT must remain 24 bytes"
+%endif
+%if ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.allocator_info != 0
+    %error "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.allocator_info offset changed"
+%endif
+%if ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.boot_map_context != 8
+    %error "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.boot_map_context offset changed"
+%endif
+%if ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.flags != 16
+    %error "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.flags offset changed"
+%endif
+%if ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.reserved != 20
+    %error "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.reserved offset changed"
 %endif
 
 struc ADDRESS_SPACE_BUILD_CONTEXT
@@ -82,6 +112,39 @@ endstruc
 %if ADDRESS_SPACE_BUILD_CONTEXT_size != 80
     %error "ADDRESS_SPACE_BUILD_CONTEXT must remain 80 bytes"
 %endif
+%if ADDRESS_SPACE_BUILD_CONTEXT.direct_map_context != 0
+    %error "ADDRESS_SPACE_BUILD_CONTEXT.direct_map_context offset changed"
+%endif
+%if ADDRESS_SPACE_BUILD_CONTEXT.boot_map_context != 8
+    %error "ADDRESS_SPACE_BUILD_CONTEXT.boot_map_context offset changed"
+%endif
+%if ADDRESS_SPACE_BUILD_CONTEXT.build_info != 16
+    %error "ADDRESS_SPACE_BUILD_CONTEXT.build_info offset changed"
+%endif
+%if ADDRESS_SPACE_BUILD_CONTEXT.flags != 24
+    %error "ADDRESS_SPACE_BUILD_CONTEXT.flags offset changed"
+%endif
+%if ADDRESS_SPACE_BUILD_CONTEXT.reserved != 28
+    %error "ADDRESS_SPACE_BUILD_CONTEXT.reserved offset changed"
+%endif
+%if ADDRESS_SPACE_BUILD_CONTEXT.paging_space_info != 32
+    %error "ADDRESS_SPACE_BUILD_CONTEXT.paging_space_info offset changed"
+%endif
+%if ADDRESS_SPACE_BUILD_CONTEXT.paging_space_context != 40
+    %error "ADDRESS_SPACE_BUILD_CONTEXT.paging_space_context offset changed"
+%endif
+%if ADDRESS_SPACE_BUILD_CONTEXT.activation_report != 48
+    %error "ADDRESS_SPACE_BUILD_CONTEXT.activation_report offset changed"
+%endif
+%if ADDRESS_SPACE_BUILD_CONTEXT.root_set != 56
+    %error "ADDRESS_SPACE_BUILD_CONTEXT.root_set offset changed"
+%endif
+%if ADDRESS_SPACE_BUILD_CONTEXT.root_descriptor != 64
+    %error "ADDRESS_SPACE_BUILD_CONTEXT.root_descriptor offset changed"
+%endif
+%if ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context != 72
+    %error "ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context offset changed"
+%endif
 
 struc ADDRESS_SPACE_ACTIVATION_REPORT
     .flags:                 resd 1
@@ -95,6 +158,30 @@ struc ADDRESS_SPACE_ACTIVATION_REPORT
 endstruc
 %if ADDRESS_SPACE_ACTIVATION_REPORT_size != 48
     %error "ADDRESS_SPACE_ACTIVATION_REPORT must remain 48 bytes"
+%endif
+%if ADDRESS_SPACE_ACTIVATION_REPORT.flags != 0
+    %error "ADDRESS_SPACE_ACTIVATION_REPORT.flags offset changed"
+%endif
+%if ADDRESS_SPACE_ACTIVATION_REPORT.last_error != 4
+    %error "ADDRESS_SPACE_ACTIVATION_REPORT.last_error offset changed"
+%endif
+%if ADDRESS_SPACE_ACTIVATION_REPORT.root_physical != 8
+    %error "ADDRESS_SPACE_ACTIVATION_REPORT.root_physical offset changed"
+%endif
+%if ADDRESS_SPACE_ACTIVATION_REPORT.space_generation != 16
+    %error "ADDRESS_SPACE_ACTIVATION_REPORT.space_generation offset changed"
+%endif
+%if ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation != 24
+    %error "ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation offset changed"
+%endif
+%if ADDRESS_SPACE_ACTIVATION_REPORT.activation_generation != 32
+    %error "ADDRESS_SPACE_ACTIVATION_REPORT.activation_generation offset changed"
+%endif
+%if ADDRESS_SPACE_ACTIVATION_REPORT.required_cr3_flush != 40
+    %error "ADDRESS_SPACE_ACTIVATION_REPORT.required_cr3_flush offset changed"
+%endif
+%if ADDRESS_SPACE_ACTIVATION_REPORT.pcid != 44
+    %error "ADDRESS_SPACE_ACTIVATION_REPORT.pcid offset changed"
 %endif
 
 ; M182 lifecycle ordering (the aperture API-level binder is implemented,

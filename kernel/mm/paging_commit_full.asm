@@ -312,6 +312,17 @@ paging_commit_map_4k_full:
     cmp qword [rbx + PAGING_COMMIT_CONTEXT.reserved], 0
     jne .full_context_error
 .full_aperture_context_valid:
+    ; Aperture construction uses one persistent callback cookie for both
+    ; allocation and LIFO release. A split cookie would make rollback and the
+    ; sidecar journal describe different allocator state.
+    cmp qword [r12 + PAGING_EDIT_CONTEXT.reserved], 0
+    je .full_callback_cookie_pair_valid
+    mov rax, [r14 + PAGING_TABLE_ALLOC_CONTEXT.allocate_cookie]
+    test rax, rax
+    jz .full_context_error
+    cmp rax, [r14 + PAGING_TABLE_ALLOC_CONTEXT.release_cookie]
+    jne .full_context_error
+.full_callback_cookie_pair_valid:
     mov rax, [r12 + PAGING_EDIT_CONTEXT.paging_info]
     test rax, rax
     jz .full_context_error

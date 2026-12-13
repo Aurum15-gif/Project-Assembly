@@ -2818,6 +2818,11 @@ page_allocator_mapping_table_allocate:
     mov rbx, rsi
     cmp dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags], PAGE_ALLOCATOR_TABLE_COOKIE_VALID
     jne .table_alloc_bad
+    mov rax, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.allocator_info]
+    test rax, rax
+    jz .table_alloc_bad
+    test rax, 7
+    jnz .table_alloc_bad
     cmp dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count], -1
     je .table_alloc_bad
     mov eax, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity]
@@ -2833,7 +2838,13 @@ page_allocator_mapping_table_allocate:
     jz .table_alloc_bad
     test rax, 7
     jnz .table_alloc_bad
-    cmp qword [rax + rdx * 8], 0
+    mov r9, rax
+    mov rcx, rax
+    mov eax, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity]
+    shl rax, 3
+    add rcx, rax
+    jc .table_alloc_bad
+    cmp qword [r9 + rdx * 8], 0
     jne .table_alloc_bad
     mov rdi, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.allocator_info]
     mov esi, 1
@@ -2878,15 +2889,36 @@ page_allocator_mapping_table_release:
     mov rbx, rdx
     cmp dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags], PAGE_ALLOCATOR_TABLE_COOKIE_VALID
     jne .table_release_bad
+    mov rax, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.allocator_info]
+    test rax, rax
+    jz .table_release_bad
+    test rax, 7
+    jnz .table_release_bad
     cmp dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count], -1
     je .table_release_bad
+    mov eax, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity]
+    test eax, eax
+    jz .table_release_bad
+    cmp eax, PAGE_ALLOCATOR_MAPPING_MAX_TABLES
+    ja .table_release_bad
     mov ecx, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
     test ecx, ecx
     jz .table_release_bad
+    cmp ecx, eax
+    ja .table_release_bad
     dec ecx
     mov rdx, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer]
     test rdx, rdx
     jz .table_release_bad
+    test rdx, 7
+    jnz .table_release_bad
+    mov rax, rdx
+    mov ecx, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity]
+    shl rcx, 3
+    add rax, rcx
+    jc .table_release_bad
+    mov ecx, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
+    dec ecx
     cmp [rdx + rcx * 8], rbp
     jne .table_release_bad
     mov rdi, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.allocator_info]
@@ -3034,16 +3066,33 @@ page_allocator_mapping_refresh_access:
     mov r13, [rsp + 8]
     test r13, r13
     jz .refresh_verify
+    test r13, 7
+    jnz .refresh_bad
     cmp dword [r13 + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags], PAGE_ALLOCATOR_TABLE_COOKIE_VALID
     jne .refresh_bad
     cmp dword [r13 + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count], -1
     je .refresh_bad
-    mov eax, [r13 + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
-    cmp eax, [r13 + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity]
-    ja .refresh_bad
+    mov rax, [r13 + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.allocator_info]
+    cmp rax, r14
+    jne .refresh_bad
+    mov eax, [r13 + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity]
+    test eax, eax
+    jz .refresh_bad
     cmp eax, PAGE_ALLOCATOR_MAPPING_MAX_TABLES
     ja .refresh_bad
-    mov [rsp + 16], eax
+    mov ecx, [r13 + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
+    cmp ecx, eax
+    ja .refresh_bad
+    mov rdx, [r13 + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer]
+    test rdx, rdx
+    jz .refresh_bad
+    test rdx, 7
+    jnz .refresh_bad
+    mov [rsp + 16], ecx
+    mov rcx, rdx
+    shl rax, 3
+    add rcx, rax
+    jc .refresh_bad
 .refresh_table_loop:
     mov eax, [rsp + 24]
     cmp eax, [rsp + 16]
