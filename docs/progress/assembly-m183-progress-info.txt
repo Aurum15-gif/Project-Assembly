@@ -33,6 +33,9 @@ Safety boundary:
 
 Validation status:
 - GitHub source updates are committed to this branch.
+- Latest observed GitHub Actions run: #2530. Its single OVMF/native-build job
+  failed with no exposed steps (`steps:null`); the job-log endpoint returned
+  `BlobNotFound`. This provides no usable build or test diagnostic.
 - make check, make native-build, NASM assembly/link, and OVMF/QEMU boot have
   not been run in this execution environment. Do not mark the stage complete
   or merge this work until those checks pass.
