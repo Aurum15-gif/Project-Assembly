@@ -9,8 +9,8 @@ used by the exception path, calls the registered callback with that frame,
 and returns through `IRETQ`. An absent callback or unexpected vector is fatal.
 
 The boot test invokes `INT 0x20` after the kernel-root CR3 handoff and requires
-exactly one callback, a valid vector field in the normalized frame, and rejection
-of a duplicate callback registration before READY. The shared `include/irq_dispatch.inc` ABI
+exactly one callback, valid vector and zero error-code fields, IF clear in the
+saved RFLAGS, and rejection of duplicate callback registration before READY. The shared `include/irq_dispatch.inc` ABI
 defines the normalized 160-byte frame (15 saved GPRs, vector, error code, RIP,
 CS, and RFLAGS); callbacks receive its address in RDI and return normally.
 Callbacks run with IF clear, obey the x86-64 callee-saved register convention,
