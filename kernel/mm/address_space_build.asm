@@ -2100,7 +2100,7 @@ address_space_build_verify_transition_preconditions:
     jne .precond_incomplete
     mov rdx, [rax + BOOT_MAP_INSTALL_INFO.allocator_generation]
     cmp rdx, [rsp + 80]
-    jne .precond_bad_allocator
+    ja .precond_bad_allocator
     mov [rsp + 304], rax
     mov dword [rel address_space_activation_stage_record], 15
 
@@ -2328,7 +2328,7 @@ address_space_build_verify_transition_preconditions:
     jne .precond_generation_locked
     mov rdx, [rax + BOOT_MAP_INSTALL_INFO.allocator_generation]
     cmp rdx, [rsp + 80]
-    jne .precond_generation_locked
+    ja .precond_generation_locked
 
     ; Paging context and both PAGING_INFO records must still describe exactly
     ; the same active/candidate roots and mode metadata as the initial snapshot.
@@ -3210,7 +3210,18 @@ address_space_build_seal:
     mov r10, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
     cmp r9, [r10 + ADDRESS_SPACE_BUILD_INFO.root_physical]
     jne .seal_incomplete
-    mov r14, rdx                  ; Preserve final allocator generation across verifier call.
+    ; The boot-map generation is the installation baseline, not the final
+    ; allocator seal. Later guarded mapping transactions may allocate tables.
+    mov rax, [r12 + DIRECT_MAP_INSTALL_CONTEXT.page_allocator_info]
+    test rax, rax
+    jz .seal_generation
+    test rax, 7
+    jnz .seal_generation
+    mov r14, [rax + PAGE_ALLOCATOR_INFO.generation]
+    test r14, r14
+    jz .seal_generation
+    cmp r14, rdx
+    jb .seal_generation
     mov rdi, rbx
     call address_space_build_verify_boot_mappings
     test eax, eax
@@ -3578,10 +3589,12 @@ address_space_build_prepare_activation:
     je .activation_incomplete
     mov rdx, [rax + BOOT_MAP_INSTALL_INFO.allocator_generation]
     cmp rdx, [rsp + 144]
+    ja .activation_allocator
+    mov rcx, [rbp + ADDRESS_SPACE_BUILD_INFO.sealed_generation]
+    cmp rcx, [rsp + 144]
     jne .activation_allocator
-    cmp rdx, [rbp + ADDRESS_SPACE_BUILD_INFO.sealed_generation]
-    jne .activation_allocator
-    mov [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation], rdx
+    mov rax, [rsp + 144]
+    mov [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation], rax
     or dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.flags], ADDRESS_SPACE_ACTIVATION_REPORT_ALLOCATOR_STABLE
 
     ; Independent mapping rewalk is repeated at this final boundary.
