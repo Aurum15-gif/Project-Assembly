@@ -538,8 +538,10 @@ kernel_entry:
     call arch_serial_write
 
     ; Prove that the MADT's LAPIC register page has one exclusive UC MMIO
-    ; owner in the complete UEFI inventory. This remains metadata-only: no
-    ; registry claim, page-table mapping, or APIC register access is performed.
+    ; owner in the complete UEFI inventory. The validator itself is
+    ; metadata-only; the later guarded transaction separately publishes the
+    ; exclusive registry claim. No page-table mapping or APIC register access
+    ; is performed in this startup stage.
     lea rdi, [rel madt_info_record]
     lea rsi, [rel memory_map_info_record]
     call lapic_validate_resource_ownership
@@ -560,9 +562,8 @@ kernel_entry:
 .apic_probe_done:
 
     ; Only after both the complete root scan and SMP coordinator publication
-    ; succeed is the empty MMIO ownership registry made available.
-    ; registry made available to future mapping transactions. No resource is
-    ; claimed and no ECAM/device aperture is mapped in this startup stage.
+    ; succeed is the MMIO ownership registry initialized. The BSP LAPIC page
+    ; is claimed below under the alias guard; no ECAM/device aperture is mapped.
     lea rdi, [rel mmio_registry_info_record]
     lea rsi, [rel mmio_registry_entries]
     mov edx, MMIO_REGISTRY_MAX_ENTRIES
