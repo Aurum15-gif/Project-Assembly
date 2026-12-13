@@ -1332,6 +1332,29 @@ kernel_entry:
     test eax, eax
     jnz .lapic_mapping_abort_guard
 
+    ; Allocator generation changed when the missing table path was claimed.
+    ; Rebuild the entire active-root access registry from root, retained data
+    ; pages, and every page in the persistent allocation journal while the
+    ; same global guard lock still prevents allocator/page-table mutation.
+    lea rdi, [rel page_allocator_root_smoke_context]
+    lea rsi, [rel direct_map_alias_context]
+    mov rdx, [rel page_allocator_inactive_mapping_data_base]
+    lea rcx, [rel direct_map_table_cookie]
+    mov r9d, PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES
+    call page_allocator_mapping_refresh_access
+    mov [rel direct_map_access_refresh_status], eax
+    mov [rel lapic_mapping_access_refresh_status], eax
+    cmp eax, 1
+    jne .lapic_mapping_fatal_locked
+    mov eax, [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
+    inc eax
+    add eax, PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES
+    cmp eax, [rel page_access_info_record + PAGE_ACCESS_INFO.mapping_count]
+    jne .lapic_mapping_fatal_locked
+    mov rax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.generation]
+    cmp rax, [rel page_access_info_record + PAGE_ACCESS_INFO.allocator_generation]
+    jne .lapic_mapping_fatal_locked
+
     ; Publication invalidates the old sealed manifest. Operation 5 rebuilds
     ; it under the borrowed lock and retains the original exact range guard.
     mov edi, 5
@@ -1405,8 +1428,11 @@ kernel_entry:
 
 .lapic_mapping_done:
 
-    ; Rebase the active-root access registry after any build attempt, including
-    ; partial direct/boot-map failures that retain allocator-owned tables.
+    ; If xAPIC mapping allocated tables, its guarded transaction already
+    ; rebuilt the complete registry under the global lock. Otherwise refresh
+    ; here, including after a failed build/rollback that advanced allocator epoch.
+    cmp dword [rel lapic_mapping_access_refresh_status], 1
+    je .lapic_access_registry_ready
     lea rdi, [rel page_allocator_root_smoke_context]
     lea rsi, [rel direct_map_alias_context]
     mov rdx, [rel page_allocator_inactive_mapping_data_base]
@@ -1425,8 +1451,10 @@ kernel_entry:
     cmp rax, [rel page_access_info_record + PAGE_ACCESS_INFO.allocator_generation]
     jne .address_space_access_refresh_failed
 
+.lapic_access_registry_ready:
     cmp dword [rel address_space_build_status], 0
     jne .address_space_build_failed
+    mov rax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.generation]
     cmp rax, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.allocator_generation]
     jb .address_space_access_refresh_failed
 
@@ -2599,6 +2627,8 @@ lapic_mapping_end_status:
 lapic_mapping_ledger_status:
     resd 1
 lapic_mapping_status:
+    resd 1
+lapic_mapping_access_refresh_status:
     resd 1
 alignb 8
 lapic_mmio_handle:
