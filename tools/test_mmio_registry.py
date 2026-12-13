@@ -267,14 +267,22 @@ class MmioRegistrySourceContractTests(unittest.TestCase):
         self.assertIn("generations are unique within a registry", ASM)
         self.assertIn("inc dword [r12 + MMIO_REGISTRY_INFO.active_count]", ASM)
 
-    def test_registry_is_initialized_only_after_root_validation_and_never_claims_in_startup(self) -> None:
+    def test_lapic_claim_runs_inside_exact_alias_guard_transaction(self) -> None:
         lower = ASM.lower()
         self.assertNotRegex(lower, r"(?m)^\s*(?:wrmsr|mov\s+cr[0-4]|in\s+[a-z]|out\s+[a-z])\b")
         kernel_entry = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
         self.assertIn("call paging_root_set_init_active", kernel_entry)
         self.assertIn("call paging_alias_guard_callback", kernel_entry)
         self.assertLess(kernel_entry.index("call paging_alias_guard_callback"), kernel_entry.index("call mmio_registry_init"))
-        self.assertNotIn("call mmio_registry_claim", kernel_entry)
+        begin = kernel_entry.index("mov edi, 1", kernel_entry.index("call mmio_registry_init"))
+        claim = kernel_entry.index("call mmio_registry_claim")
+        end = kernel_entry.index("mov edi, 2", claim)
+        self.assertLess(kernel_entry.index("call mmio_registry_init"), begin)
+        self.assertLess(begin, claim)
+        self.assertLess(claim, end)
+        self.assertIn("MMIO_RESOURCE_KIND_LAPIC", kernel_entry)
+        self.assertIn("lapic_mmio_handle", kernel_entry)
+        self.assertIn("lapic_claim_transaction_fatal", kernel_entry)
         self.assertNotIn("call pcie_ecam_authorize_resource", kernel_entry)
 
     def test_module_is_linked_into_both_kernel_outputs(self) -> None:
