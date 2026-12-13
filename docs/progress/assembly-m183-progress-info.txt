@@ -80,6 +80,6 @@ CI follow-up (2026-12-13, latest-head check):
 
 
 Stage 1 timer follow-up (2026-12-13):
-- Replaced the two obsolete startup guards in `tools/check_source.py`: mapping preflight is now required at startup, and page-table publication is required to use the exact-guarded entry (the unguarded entry remains forbidden). The existing LAPIC transaction assertions still validate owner, UC flags, metadata preflight, registry reconstruction, manifest refresh, ledger publication, and guard ordering.
+- Replaced the obsolete startup guards in `tools/check_source.py`: mapping preflight is required at startup, page-table publication must use the exact-guarded entry (the unguarded entry remains forbidden), and the only new lifecycle-ledger mutation allowed at startup is the guarded LAPIC registration. The existing LAPIC transaction assertions still validate owner, UC flags, metadata preflight, registry reconstruction, manifest refresh, ledger publication, and guard ordering.
 - Added the BSP periodic timer for both xAPIC and x2APIC, mode-specific EOI, a PIT channel-2 one-second reference interval, a nonzero serial tick count, and a QEMU boot-gate marker. The source-contract tests cover both register modes, priority setup, interrupt delivery, and marker ordering.
 - Local execution of `make check`, `make native-build`, and OVMF/QEMU was not possible in this session: the repository could not be cloned because the execution environment could not resolve github.com. These tests remain unverified; do not mark Stage 1 complete until the QEMU done-when test passes.
