@@ -122,7 +122,10 @@ address_space_build_validate_mapping_owner:
     ; the live MMIO handle and UC policy before publishing its PTE.
     cmp r13d, 0x4C415049
     jne .mapping_owner_classify
-    cmp r12, [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base]
+    mov rax, [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base]
+    test rax, rax
+    jz .mapping_owner_done_no
+    cmp r12, rax
     jne .mapping_owner_done_no
     cmp r14d, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
     jne .mapping_owner_done_no
