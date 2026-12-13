@@ -18,12 +18,12 @@ The boot gate now requires
 vector/error-code/saved-IF frame validation, duplicate-registration rejection,
 and exact one-dispatch success marker before READY. Source-contract coverage
 checks gate installation, IF/slot validation, frame normalization, fatal
-fallback, and startup ordering.
+fallback, startup ordering, and LAPIC ownership rejection cases.
 
 Safety boundary:
 - No STI or external interrupt enable was added.
-- No PIC/PIT or Local APIC register is programmed.
-- No MMIO mapping or dereference is attempted.
+- A metadata-only LAPIC ownership preflight now runs after the BSP APIC probe. It requires one exclusive UC EFI MMIO descriptor for the MADT register page and rejects aliases or boot-reservation overlap.
+- The LAPIC page is not yet claimed in the MMIO registry, mapped, or dereferenced; no PIC/PIT or Local APIC register is programmed.
 - This validates the software interrupt dispatch/IRET path only; timer tick
   delivery and the Stage 1 roadmap test remain incomplete.
 
