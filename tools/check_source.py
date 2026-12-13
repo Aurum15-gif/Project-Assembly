@@ -168,8 +168,8 @@ for vector, (stub, _ist) in idt_installations.items():
     if stub != vector:
         raise AssertionError(f"IDT vector {vector} points to exception stub {stub}")
 timer_gate = re.search(
-    r"lea rdi, \\[rel idt_table \\+ \\(32 \\* BSP_IDT_GATE_BYTES\\)\\]\\s+"
-    r"lea rsi, \\[rel isr_timer_irq32\\]\\s+xor edx, edx\\s+call idt_set_gate",
+    r"lea rdi, \[rel idt_table \+ \(32 \* BSP_IDT_GATE_BYTES\)\]\s+"
+    r"lea rsi, \[rel isr_timer_irq32\]\s+xor edx, edx\s+call idt_set_gate",
     ARCH,
 )
 if not timer_gate:
