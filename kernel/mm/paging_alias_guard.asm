@@ -146,7 +146,12 @@ paging_alias_guard_callback:
     mov dword [rsp + AG_LOCAL_LOCK_ACQUIRED], 0
     mov qword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_INPUT
     cmp dword [rsp + AG_LOCAL_MODE], 1
+    je .begin_invalidate_manifest
+    cmp dword [rsp + AG_LOCAL_MODE], 3
     jne .begin_manifest_invalidate_done
+.begin_invalidate_manifest:
+    ; A failed refresh after a page-table publication must never leave the
+    ; previous, now-stale manifest advertised as ready.
     mov dword [rel paging_alias_manifest_ready], 0
     mov qword [rel paging_alias_manifest_generation], 0
 .begin_manifest_invalidate_done:
