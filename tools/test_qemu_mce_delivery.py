@@ -23,7 +23,7 @@ def _ready_markers(markers=BOOT_PROGRESS_MARKERS):
 
 class QemuMceDeliveryTests(unittest.TestCase):
     def _ready_output(self) -> str:
-        return "\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER))
+        return "\n".join((*_ready_markers(), READY_MARKER))
 
     def test_mce_marker_and_fatal_halt_must_follow_ready(self) -> None:
         output = "\n".join((self._ready_output(), MCE_DELIVERY_MARKER, FATAL_MARKERS[0]))
@@ -33,6 +33,7 @@ class QemuMceDeliveryTests(unittest.TestCase):
     def test_identity_plan_unavailable_cannot_claim_ready(self) -> None:
         markers = list(BOOT_PROGRESS_MARKERS)
         markers[7] = "Project Assembly: boot-continuity identity-map plan unavailable"
+        markers[-1] += "0000000000000001"
         output = "\n".join((*markers, READY_MARKER, MCE_DELIVERY_MARKER, FATAL_MARKERS[0]))
         passed, detail = validate_mce_serial_output(output)
         self.assertFalse(passed)
@@ -51,7 +52,7 @@ class QemuMceDeliveryTests(unittest.TestCase):
         self.assertIn("fatal halt", detail)
 
     def test_mce_marker_before_ready_is_rejected(self) -> None:
-        output = "\n".join((MCE_DELIVERY_MARKER, *BOOT_PROGRESS_MARKERS, READY_MARKER, FATAL_MARKERS[0]))
+        output = "\n".join((MCE_DELIVERY_MARKER, *_ready_markers(), READY_MARKER, FATAL_MARKERS[0]))
         passed, detail = validate_mce_serial_output(output)
         self.assertFalse(passed)
         self.assertIn("after READY", detail)
