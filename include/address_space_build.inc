@@ -64,7 +64,7 @@ struc ADDRESS_SPACE_MAPPING_OWNER_CONTEXT
     .reserved:             resd 1
 endstruc
 %if ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 32
-    %error "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT must remain 24 bytes"
+    %error "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT must remain 32 bytes"
 %endif
 
 struc ADDRESS_SPACE_BUILD_CONTEXT
