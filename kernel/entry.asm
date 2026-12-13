@@ -2440,7 +2440,7 @@ serial_lapic_x2apic_no_mmio:
 serial_lapic_mapping_installed:
     db 'Project Assembly: BSP xAPIC page mapped RW/NX/UC in inactive kernel root, manifest refreshed, lifecycle ledger registered', 13, 10, 0
 serial_lapic_mapping_unavailable:
-    db 'Project Assembly: BSP xAPIC mapping not installed; inactive root remains unsealed', 13, 10, 0
+    db 'Project Assembly: BSP xAPIC mapping unavailable; startup continues without LAPIC register access or timer delivery', 13, 10, 0
 serial_lapic_mapping_fatal_locked:
     db 'Project Assembly: fatal BSP xAPIC mapping/manifest/guard failure; halting with mutation lock retained', 13, 10, 0
 serial_mmio_registry_unavailable:
