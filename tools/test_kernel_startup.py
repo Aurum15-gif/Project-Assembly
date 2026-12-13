@@ -206,12 +206,15 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("[rsp + SMOKE_LOCAL_OUTPUT + 8]", helpers)
         self.assertIn("[rsp + SMOKE_LOCAL_OUTPUT + 8]", helpers)
 
-    def test_startup_does_not_activate_or_modify_paging_state(self) -> None:
+    def test_pre_handoff_startup_does_not_enable_interrupts_or_modify_paging_state(self) -> None:
         forbidden = (
             r"\bsti\b", r"\bmov\s+cr[034]\s*,", r"\bmov\s+cr[034],",
             r"\bwrmsr\b", r"\binvlpg\b", r"\binvpcid\b",
         )
-        code = "\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
+        # APIC timer register writes and STI are intentionally allowed only
+        # after the sealed kernel root has been activated in kernel_idle.
+        pre_handoff = SOURCE.split("kernel_entry:", 1)[1].split("kernel_idle:", 1)[0]
+        code = "\n".join(line.split(";", 1)[0] for line in pre_handoff.splitlines())
         for pattern in forbidden:
             with self.subTest(pattern=pattern):
                 self.assertIsNone(re.search(pattern, code, flags=re.IGNORECASE))
