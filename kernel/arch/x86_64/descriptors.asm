@@ -11,6 +11,7 @@ default rel
 
 global arch_init_descriptors
 global arch_capture_transition_state
+global arch_register_timer_irq_handler
 global kernel_exception_dispatch
 global kernel_exception_dispatch_end
 global isr_common
@@ -149,6 +150,13 @@ arch_init_descriptors:
     INSTALL_ISR 31, 31, 0
 %undef INSTALL_ISR
 
+    ; Reserve vector 32 for the BSP timer IRQ path. The gate is present while
+    ; IF remains clear; hardware routing is deliberately not enabled here.
+    lea rdi, [rel idt_table + (32 * BSP_IDT_GATE_BYTES)]
+    lea rsi, [rel isr_timer_irq32]
+    xor edx, edx
+    call idt_set_gate
+
     ; Switch to the private GDT, reload CS and data segments, then load the
     ; already prepared TSS and IDT. The old firmware IDT remains active for
     ; only this short descriptor-transition sequence.
@@ -265,6 +273,44 @@ arch_capture_transition_state:
     mov eax, BSP_TRANSITION_CAPTURE_ERROR_INPUT
     ret
 
+; Register the single BSP timer-vector callback before external interrupts
+; are enabled. RDI is a trusted kernel text address; the caller must keep IF=0.
+; EAX=0 on success, 1 for invalid input/state or an already occupied slot.
+arch_register_timer_irq_handler:
+    test rdi, rdi
+    jz .timer_register_fail
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .timer_register_fail
+    cmp qword [rel timer_irq_handler_slot], 0
+    jne .timer_register_fail
+    mov [rel timer_irq_handler_slot], rdi
+    xor eax, eax
+    ret
+.timer_register_fail:
+    mov eax, 1
+    ret
+
+; RDI points at the normalized interrupt frame. Unregistered or unexpected
+; vectors are fatal; the registered handler owns device-specific EOI policy.
+kernel_timer_irq_dispatch:
+    push rbx
+    mov rbx, rdi
+    cmp qword [rbx + 120], 32
+    jne .timer_dispatch_fatal
+    mov rax, [rel timer_irq_handler_slot]
+    test rax, rax
+    jz .timer_dispatch_fatal
+    mov rdi, rbx
+    call rax
+    pop rbx
+    ret
+.timer_dispatch_fatal:
+    mov rdi, rbx
+    pop rbx
+    jmp kernel_exception_dispatch
+
 ; RDI = IDT entry address, RSI = 64-bit handler address,
 ; EDX = IST index (0..7). Caller-saved registers only are modified.
 idt_set_gate:
@@ -332,6 +378,53 @@ isr_default:
     push qword 0
     push qword 255
     jmp isr_common
+
+; Vector 32 uses the same normalized frame shape as CPU exceptions. The
+; interrupt gate clears IF on entry; the callback returns through IRETQ.
+isr_timer_irq32:
+    push qword 0
+    push qword 32
+    jmp isr_timer_irq_common
+
+isr_timer_irq_common:
+    cld
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rbp
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rdi, rsp
+    mov r12, rsp
+    and rsp, -16
+    call kernel_timer_irq_dispatch
+    mov rsp, r12
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdi
+    pop rsi
+    pop rbp
+    pop rdx
+    pop rcx
+    pop rbx
+    pop rax
+    add rsp, 16
+    iretq
 
 ; Common stack at entry to kernel_exception_dispatch (RDI points here):
 ; +0..+112: R15,R14,R13,R12,R11,R10,R9,R8,RDI,RSI,RBP,RDX,RCX,RBX,RAX
@@ -544,6 +637,10 @@ section .bss nobits alloc noexec write align=16
 alignb 16
 idt_table:
     resb BSP_IDT_BYTE_SIZE
+
+alignb 8
+timer_irq_handler_slot:
+    resq 1
 
 alignb 8
 fault_diagnostics_start:
