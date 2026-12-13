@@ -4,6 +4,11 @@ These rules keep the repository clean and the kernel correct. Follow them on
 every task. Keep each task to one milestone step; small PRs are easier to
 check and merge.
 
+## Owner decisions
+Read [docs/VISION.md](docs/VISION.md) first. It lists the only supported
+computer and devices, hard exclusions (no Bluetooth, no Wi-Fi), and the
+latency/performance priority. Never add support for other hardware.
+
 ## What to work on
 Read [ROADMAP.md](ROADMAP.md). Always work on the earliest unfinished stage.
 A stage is done only when its automated test passes; never claim a stage or

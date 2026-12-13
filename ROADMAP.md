@@ -33,12 +33,12 @@ drivers through a compatibility shim, as FreeBSD's LinuxKPI does.
 | 5 | Storage: virtio-blk/NVMe, ext4 read/write | Reads and writes a file on an ext4 image | |
 | 6 | Linux syscall ABI, core (files, memory, signals, `fork`/`execve`, futex, threads) | Static BusyBox shell runs scripted commands | |
 | 7 | Dynamic linking: glibc/musl, `/proc`, `/sys`, `/dev` | Unmodified Debian userland boots to a login shell | |
-| 8 | Input and framebuffer: keyboard, mouse, `/dev/input`, DRM dumb buffers | Wayland compositor (cage/weston) shows a window | |
-| 9 | Networking: virtio-net, TCP/IP, sockets, DNS, TLS-capable | `curl https://example.com` succeeds | |
+| 8 | Input and framebuffer: xHCI + USB HID (SK-8165 keyboard, AW720M mouse), `/dev/input`, DRM dumb buffers | Wayland compositor (cage/weston) shows a window | |
+| 9 | Networking: virtio-net, then the target PC's wired Ethernet chip; TCP/IP, sockets, DNS, TLS-capable | `curl https://example.com` succeeds | |
 | 10 | Firefox | Firefox loads a page in QEMU (virtio-gpu, software rendering) | |
-| 11 | Audio: PipeWire-compatible device | A test tone plays through virtio-sound | |
+| 11 | Audio: USB Audio Class for the ROG Pelta dongle, PipeWire-compatible | A test tone plays through virtio-sound, then on the Pelta | |
 | 12 | Discord | Discord (Electron) logs in to its login screen | |
-| 13 | GPU acceleration: virtio-gpu Venus in QEMU, then LinuxKPI shim for amdgpu/i915 | `vkcube` renders; Mesa reports a hardware device | |
+| 13 | GPU acceleration: virtio-gpu Venus in QEMU, then NVIDIA open kernel modules ported for the GTX 1660 SUPER | `vkcube` renders; Mesa reports a hardware device | |
 | 14 | Steam and Proton | Steam starts; a Proton test game reaches its menu | |
-| 15 | Real hardware: one reference PC, installer | Installs from USB and boots to the desktop on that PC | |
-| 16 | **1.0** | Aim Lab runs on the reference PC | |
+| 15 | Target PC: HP Pavilion TG01-2260xt (see docs/VISION.md), installer | Installs from USB and boots to the desktop on that PC | |
+| 16 | **1.0** | Aim Lab runs on the target PC | |
