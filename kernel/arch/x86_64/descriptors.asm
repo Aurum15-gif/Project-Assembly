@@ -1,11 +1,12 @@
 ; Project Assembly - x86-64 descriptor tables and exception entry points.
 ; This module installs a private flat GDT and a complete 256-entry IDT.
-; Interrupts remain disabled; all vectors currently enter a fatal exception path.
+; Hardware interrupts remain disabled; vector 32 has a software-tested dispatch path.
 
 bits 64
 default rel
 
 %include "include/x86_64_descriptor.inc"
+%include "include/irq_dispatch.inc"
 
 %include "include/transition_state.inc"
 
@@ -297,7 +298,7 @@ arch_register_timer_irq_handler:
 kernel_timer_irq_dispatch:
     push rbx
     mov rbx, rdi
-    cmp qword [rbx + 120], 32
+    cmp qword [rbx + IRQ_FRAME_VECTOR_OFFSET], 32
     jne .timer_dispatch_fatal
     mov rax, [rel timer_irq_handler_slot]
     test rax, rax
