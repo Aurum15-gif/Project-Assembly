@@ -2049,6 +2049,13 @@ if not (KERNEL.index("call mmio_registry_init") < lapic_begin < lapic_claim < la
     raise AssertionError("BSP LAPIC claim must be nested inside its exact alias-guard transaction")
 if "MMIO_RESOURCE_KIND_LAPIC" not in KERNEL or "lapic_mmio_handle" not in KERNEL:
     raise AssertionError("BSP LAPIC claim must retain a typed resource handle")
+if KERNEL.count("call mmio_registry_authorize_mapping") != 1 or KERNEL.count("call cache_policy_range_is_uc") != 1:
+    raise AssertionError("BSP LAPIC must pre-authorize one exact UC mapping policy")
+if not (lapic_claim < KERNEL.index("call mmio_registry_authorize_mapping") < KERNEL.index("call cache_policy_range_is_uc") < lapic_end):
+    raise AssertionError("BSP LAPIC mapping authorization and PAT/MTRR proof must run inside the alias-guard transaction")
+for token in ("PAGING_MAP_FLAG_WRITE", "PAGING_MAP_FLAG_NX", "PAGING_MAP_FLAG_PWT", "PAGING_MAP_FLAG_PCD"):
+    if token not in KERNEL:
+        raise AssertionError(f"BSP LAPIC future mapping must request supervisor RW/NX PAT index 3: {token}")
 if "lapic_claim_transaction_fatal" not in KERNEL:
     raise AssertionError("A failed alias-guard END must halt rather than continue with the global lock held")
 if "call pcie_ecam_authorize_resource" in KERNEL:
