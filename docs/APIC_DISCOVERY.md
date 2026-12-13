@@ -18,9 +18,9 @@ and must not touch x87/MMX/SSE/AVX state until an interrupt FPU-state policy
 exists. This validates the IDT gate, stub, dispatch, and return path without
 enabling hardware interrupts. The callback owns any
 future device-specific EOI operation. No PIC/PIT or Local APIC register is
-programmed, no MMIO is dereferenced, and IF remains clear. The Local APIC page is now conditionally claimed and its future UC mapping
-policy is authorized below; the remaining hardware step is an atomic PTE
-installation under the sealed-root alias-manifest transaction.
+programmed, no MMIO is dereferenced, and IF remains clear. The Local APIC page
+is conditionally claimed and, in xAPIC mode, installed in the inactive kernel
+root through the guarded mapping transaction described below.
 
 The new `lapic_validate_resource_ownership` preflight runs after the BSP probe
 and before MMIO registry initialization. It checks that the MADT's 4-KiB Local
@@ -39,41 +39,19 @@ supervisor RW/NX, PAT-index-3 mapping against that live handle and verifies
 PAT[3]/MTRR UC policy with `cache_policy_range_is_uc`. This is mapping-policy
 authorization only; the page remains unmapped and is not dereferenced.
 
-PTE installation is deliberately deferred. The current full-commit backend
-acquires the global mutation lock itself and accepts only inactive roots, so it
-cannot be nested inside the alias-guard transaction protecting the resource
-claim. The alias guard now exposes operation 5,
-`paging_alias_guard_refresh_locked`: after a guarded inactive-root mutation,
-it borrows the existing lock, revalidates the exact BEGIN tuple and root-set
-snapshot, rescans every root, and rebuilds the sealed manifest without
-releasing the transaction. A failed refresh invalidates the old manifest and
-must be treated as fatal after any PTE publication. The full-commit backend now exposes
-`paging_commit_map_4k_guarded`, restricted to a missing-path 4-KiB leaf. It
-borrows the global lock only when the caller owns the exact range guard and
-retains that lock after successful PTE publication. The verified address-space
-ledger API can now also borrow the lock, but only when the exact requested
-physical extent is covered by the active alias guard; it does not release the
-caller's lock. This enables one transaction to publish the PTE, refresh the
-active-root page-access registry for newly allocated table pages, rebuild and
-validate the sealed all-root alias manifest, register the verified translation
-in the candidate root's mapping ledger, and finally END the original guard.
-Every post-publication step must succeed; otherwise startup must halt with the
-lock retained. Allocator-generation detail: `page_access_register_verified` deliberately
-invalidates all existing access rows when the page allocator generation
-changes. Registering only the newly allocated table pages after the guarded
-commit would therefore discard the prior root/table/data access inventory.
-The refresh must rebuild the complete access registry from the candidate root,
-the persistent table-allocation journal (including the newly appended pages),
-and every retained data extent. The table journal's LIFO release contract must
-remain intact; a transaction-local cookie containing only the new tables is
-not a sufficient refresh source.
-
-The remaining integration work is to construct the kernel-root edit plan and
-allocator context, append new table allocations to the complete persistent
-journal, rebuild and verify the complete page-access registry, and connect the
-MMIO-specific owner validator and ledger request.
-The no-active-root-mutation rule and UC proof for the exact leaf remain
-mandatory. Startup still stops after claim and mapping-policy authorization.
+The guarded mapping integration is now active in startup after the
+inactive kernel root has been built. `paging_commit_map_4k_guarded` accepts the
+exact missing-path 4-KiB plan, borrows the global mutation lock only while the
+matching alias guard is held, and retains that lock after PTE publication.
+Startup then reconstructs the complete page-access registry from the
+candidate root, persistent table-allocation journal, and retained data extents;
+refreshes and validates the all-root alias manifest; registers the verified
+LAPI translation in the lifecycle ledger; and finally ends the original guard.
+Any post-publication failure halts with interrupts disabled and the lock
+retained. The table journal preserves its LIFO rollback contract. The mapping
+is xAPIC-only; x2APIC skips the legacy MMIO page. This remains mapping
+infrastructure only: the register page is not dereferenced and no timer,
+EOI, IPI, or hardware interrupt delivery is enabled.
 
 
 Milestone 75 adds a separate, packaged AP trampoline image and a mailbox
