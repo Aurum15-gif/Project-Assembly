@@ -151,8 +151,8 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertEqual(missing_exception_boot_progress(output), (BOOT_PROGRESS_MARKERS[3],))
 
     def test_fault_delivery_progress_requires_nonzero_timer_count(self):
-        missing_count = "\\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER))
-        zero_count = "\\n".join((
+        missing_count = "\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER))
+        zero_count = "\n".join((
             *BOOT_PROGRESS_MARKERS[:-1],
             APIC_TIMER_MARKER + "0000000000000000",
             READY_MARKER,
