@@ -777,6 +777,17 @@ class AliasGuardSourceContractTests(unittest.TestCase):
         self.assertIn("cmp dword [rsp + FULL_LOCAL_LOCK_HELD], 0", failure)
         self.assertIn("call paging_global_lock_release", failure)
 
+    def test_guarded_existing_path_commit_borrows_the_exact_physical_leaf_lock(self) -> None:
+        self.assertIn("EXTERN paging_alias_guard_held_for_range", COMMIT)
+        commit = COMMIT.split("paging_commit_map_4k:", 1)[1].split(".commit_active_root:", 1)[0]
+        self.assertIn("call paging_global_lock_try_acquire", commit)
+        self.assertIn("call paging_alias_guard_held_for_range", commit)
+        self.assertIn("mov rdi, [rbp + PAGING_EDIT_PLAN.physical_address]", commit)
+        self.assertIn("mov esi, 4096", commit)
+        success = commit.split("mov [rdx], rax", 1)[1].split(".commit_active_root:", 1)[0]
+        self.assertIn(".commit_success_borrowed_lock:", success)
+        self.assertNotIn("call paging_global_lock_release", success.split(".commit_success_borrowed_lock:", 1)[1])
+
     def test_verified_ledger_registration_borrows_only_an_exact_guarded_lock(self) -> None:
         self.assertIn("EXTERN paging_global_lock_is_owned", SPACE)
         self.assertIn("EXTERN paging_alias_guard_held_for_range", SPACE)
