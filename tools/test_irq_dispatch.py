@@ -34,7 +34,7 @@ class TimerVectorDispatchTests(unittest.TestCase):
                       "call kernel_timer_irq_dispatch", "pop r15", "add rsp, 16", "iretq"):
             self.assertIn(token, stub)
 
-    def test_dispatch_rejects_unregistered_or_wrong_vectors(self):
+    def test_dispatch_uses_shared_frame_abi_and_rejects_invalid_vectors(self):
         dispatch = ARCH.split("kernel_timer_irq_dispatch:", 1)[1].split(
             "; RDI = IDT entry address", 1
         )[0]
@@ -67,7 +67,7 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("IRQ_FRAME_VECTOR_OFFSET", ENTRY)
         self.assertIn("hardware IRQs remain disabled", ENTRY)
 
-    def test_smoke_handler_only_updates_its_counter(self):
+    def test_smoke_handler_validates_vector_before_counting(self):
         handler = ENTRY.split("kernel_irq_smoke_handler:", 1)[1].split(
             "section .rdata", 1
         )[0]
