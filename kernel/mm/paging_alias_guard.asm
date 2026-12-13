@@ -289,6 +289,18 @@ paging_alias_guard_callback:
     mov rax, [rsp + AG_LOCAL_ROOTSET]
     cmp rax, [rel paging_alias_guard_root_set]
     jne .root_set_fail
+    mov rdx, [rax + PAGING_ROOT_SET_INFO.generation]
+    cmp rdx, [rel paging_alias_guard_generation]
+    jne .root_set_fail
+    mov rdx, [rax + PAGING_ROOT_SET_INFO.roots_pointer]
+    cmp rdx, [rel paging_alias_guard_roots_pointer]
+    jne .root_set_fail
+    mov edx, [rax + PAGING_ROOT_SET_INFO.count]
+    cmp edx, [rel paging_alias_guard_root_count]
+    jne .root_set_fail
+    mov edx, [rax + PAGING_ROOT_SET_INFO.capacity]
+    cmp edx, [rel paging_alias_guard_root_capacity]
+    jne .root_set_fail
 .guard_state_valid:
 
     ; Revalidate the sealed root inventory while serialized.
