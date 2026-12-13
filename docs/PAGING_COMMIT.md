@@ -5,7 +5,9 @@
 Milestone 24 adds the first page-table write operation, but it is not a general
 virtual-memory mapper. `paging_commit_map_4k` installs exactly one 4-KiB leaf
 PTE into a **kernel-owned, inactive page-table tree** when the complete parent
-hierarchy already exists and the selected PT slot is exactly zero.
+hierarchy already exists and the selected PT slot is exactly zero. The guarded
+entry `paging_commit_map_4k_guarded` accepts either that existing-parent plan
+or a 4-KiB missing-path plan handled by the full allocator backend.
 
 It rejects a target whose root physical page matches the current CR3 root,
 even if the current CR3 uses another PCID. It rejects plans with a missing
@@ -87,9 +89,15 @@ All failure-capable checks precede the PTE store. Any failure releases the
 lock and leaves the page table unchanged. The implementation has no rollback
 path because it performs no allocation and has exactly one final store.
 
-The backend requires IF=0 and a lock pointer. A busy lock returns an error
-rather than spinning. It does not execute `CLI`, modify CR0/CR3/CR4/EFER, or
-execute `INVLPG`. It is not called during startup.
+The backend requires IF=0 and the shared lock pointer. Ordinary calls acquire
+and release the lock. When the lock is already held, the single-page backend
+borrows it only if `paging_alias_guard_held_for_range` proves the exact 4-KiB
+physical leaf is covered by the active BEGIN tuple. A successful borrowed-lock
+commit deliberately retains the lock so the caller can refresh the all-root
+manifest and publish the lifecycle ledger before END. A failed borrowed-lock
+commit also leaves the lock to the caller, which must close the exact guard.
+The backend does not execute `CLI`, modify CR0/CR3/CR4/EFER, or execute
+`INVLPG`.
 
 ## Milestone 68 — registry and cache-policy gate before publication
 
