@@ -86,6 +86,7 @@ GLOBAL paging_alias_manifest_validate
 
 SECTION .text
 
+paging_alias_guard_refresh_locked:
 paging_alias_guard_callback:
     cmp rdi, 2
     je paging_alias_guard_end
@@ -152,7 +153,10 @@ paging_alias_guard_callback:
 
     ; Validate scalar envelope and immutable input records before taking lock.
     cmp dword [rsp + AG_LOCAL_MODE], 0
+    je .begin_validate_range
+    cmp dword [rsp + AG_LOCAL_MODE], 3
     jne .begin_range_done
+.begin_validate_range:
     test r12, r12
     jz .begin_fail
     test r13, r13
@@ -271,7 +275,7 @@ paging_alias_guard_callback:
     cmp qword [rel paging_alias_guard_active], 1
     jne .root_set_fail
     mov rdi, r12
-    mov rsi, rdx
+    mov rsi, r13
     sub rsi, r12
     call paging_alias_guard_held_for_range
     cmp eax, 1
