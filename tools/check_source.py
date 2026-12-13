@@ -2159,6 +2159,10 @@ if "GLOBAL paging_commit_map_4k_guarded" not in FULL_PAGING_COMMIT:
     raise AssertionError("Full paging commit lacks the guarded 4-KiB publication entry")
 if "call paging_alias_guard_held_for_range" not in FULL_PAGING_COMMIT:
     raise AssertionError("Guarded full commit must borrow only an exact active range guard")
+guarded_entry = FULL_PAGING_COMMIT.split("paging_commit_map_4k_guarded:", 1)[1].split("paging_commit_map_full:", 1)[0]
+for token in ("call paging_alias_guard_held_for_range", "PAGING_EDIT_PLAN.physical_address", "mov esi, 4096", "PAGING_ERROR_COMMIT_LOCKED"):
+    if token not in guarded_entry:
+        raise AssertionError(f"Guarded commit entry does not enforce its exact BEGIN tuple: {token}")
 if ".full_success_lock_borrowed:" not in FULL_PAGING_COMMIT:
     raise AssertionError("Guarded full commit must retain the borrowed lock after PTE publication")
 if "call paging_global_lock_release" in FULL_PAGING_COMMIT.split(".full_success_lock_borrowed:", 1)[1].split(".full_active_root:", 1)[0]:
