@@ -297,9 +297,9 @@ class KernelStartupContractTests(unittest.TestCase):
             "call paging_commit_map_4k_guarded",
             "mov edi, 5",
             "call paging_alias_guard_callback",
+            "call paging_space_register_verified",
             "mov edi, 2",
             "call paging_alias_guard_callback",
-            "call paging_space_register_verified",
             "call page_allocator_mapping_refresh_access",
         )
         # The final access-registry refresh follows this block in startup.
@@ -318,7 +318,7 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("PAGING_SPACE_MAP_REQUEST.owner_id", mapping)
         self.assertIn("0x4C415049", mapping)
         self.assertIn(".lapic_mapping_fatal_locked:", mapping)
-        self.assertIn(".lapic_mapping_fatal_unlocked:", mapping)
+        self.assertNotIn(".lapic_mapping_fatal_unlocked:", mapping)
         refresh = SOURCE.index("call page_allocator_mapping_refresh_access", end)
         ledger = SOURCE.index("call paging_space_register_verified", start)
         self.assertLess(ledger, refresh)
