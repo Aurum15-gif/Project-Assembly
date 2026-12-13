@@ -382,7 +382,7 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertLess(activation, smoke)
         self.assertLess(smoke, marker)
         self.assertLess(marker, idle)
-        self.assertIn("call arch_register_timer_irq_handler", entry[:smoke])
+        self.assertEqual(entry[:smoke].count("call arch_register_timer_irq_handler"), 2)
         self.assertIn("cmp eax, 1", entry[:smoke])
         self.assertIn("cmp qword [rel kernel_irq_smoke_count], 1", entry[smoke:marker])
         self.assertIn("cmp qword [rel kernel_irq_smoke_frame_error], 0", entry[smoke:marker])
