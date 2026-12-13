@@ -67,3 +67,8 @@ CI follow-up (2026-12-13, continued):
 - The PR remains draft. Do not treat the infrastructure failures or source inspection as native validation; NASM assembly/link, `make check`, and OVMF/QEMU boot remain outstanding.
 
 - Latest-head run #2534 on commit `10852903e2dfe3a3df3291f0418569c57318ec26` reproduced the same infrastructure failure: the job completed in about two seconds with `runner_id: 0`, an empty runner name, and zero steps. No workflow command executed. Repeated retries are not useful until GitHub-hosted runner provisioning recovers.
+
+CI and documentation follow-up (2026-12-13):
+- The APIC guide and README were corrected to describe the implemented guarded xAPIC mapping rather than deferred PTE installation. These follow-ups change documentation only; they do not change kernel code.
+- Latest observed PR-head workflow run #49162457846 on `3c22c8ab8e8653f7a745c25cb95801f402a7f8c0` completed as failure with no workflow steps reported (`steps:null`). Earlier runs #2531–#2536 and #49161635597 exhibited the same pre-execution failure pattern. No runner-backed test, assembly, link, or QEMU result is available from these runs.
+- The PR description records the same validation boundary and remains draft. Do not merge until a runner-backed `make check`, native assembly/link, and OVMF/QEMU boot succeed.
