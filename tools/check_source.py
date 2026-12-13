@@ -1598,6 +1598,8 @@ seal_generation = ADDRESS_SPACE_BUILD.split("address_space_build_seal:", 1)[1].s
 )[0]
 for token in (
     "mov r14, [rax + PAGE_ALLOCATOR_INFO.generation]",
+    "mov rcx, [r13 + BOOT_MAP_CONTEXT.page_allocator_info]",
+    "cmp rax, rcx",
     "cmp r14, rdx",
     "jb .seal_generation",
     "mov [r10 + ADDRESS_SPACE_BUILD_INFO.sealed_generation], r14",
