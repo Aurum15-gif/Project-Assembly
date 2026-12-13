@@ -59,6 +59,14 @@ A stage is done only when its automated test passes; never claim a stage or
   commits to the same branch. Never open `-v2`/`-v3` copies of a branch or PR.
 - If you abandon a change, close its PR and say why in the PR.
 
+## GitHub Actions is permanently unavailable — read this every time
+
+- GitHub Actions runs on this repo **never start** (account billing limit; the owner will not pay). A run that fails in seconds with `runner_id: 0`, no runner name and no steps is this, not a code problem. It will not "recover".
+- **Never wait for CI.** Never say "waiting for runner allocation". Never push documentation-only or empty commits to retrigger CI.
+- Instead, the gate is the repo's own checks: `make check` and `make native-build`. Run them, or if you cannot run them, read `tools/check_source.py` and the `tools/test_*.py` files your change touches and make sure your change satisfies every assertion.
+- If your change intentionally does something an old check forbids (e.g. "must not be enabled in startup yet"), **update that check** to describe the new intended behaviour, in the same PR. Do not delete checks wholesale.
+- Then mark the PR ready and merge it yourself, as described below. Do not ask the owner.
+
 ## Pull requests and merging — the owner never decides merges
 **The repository owner will never tell you when to merge. Deciding and doing it
 is your job.** Do not ask "should I merge?", do not leave finished work waiting
