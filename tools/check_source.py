@@ -2374,7 +2374,32 @@ if KERNEL.count("call acpi_discover") != 1 or KERNEL.count("call madt_parse") !=
     raise AssertionError("ACPI root and MADT discovery must each execute exactly once")
 if "call apic_prepare_startup_sequence" in KERNEL or "call paging_smp_install_ipi_sender" in KERNEL:
     raise AssertionError("AP startup planning/transport must remain disconnected from startup")
-print("BSP APIC: read-only IA32_APIC_BASE/x2APIC identity verified against MADT; INIT/SIPI templates only, with AP startup and IPI delivery disabled.")
+apic_timer_startup = KERNEL.split("kernel_idle:", 1)[1].split(".idle_loop:", 1)[0]
+for token in (
+    "call arch_register_timer_irq_handler",
+    "mov dword [rbx + 0x080], 0",
+    "mov dword [rbx + 0x0F0], 0x1FF",
+    "mov dword [rbx + 0x320], 0x20020",
+    "mov ecx, 0x808",
+    "mov ecx, 0x80F",
+    "mov ecx, 0x832",
+    "mov ecx, 0x83E",
+    "mov ecx, 0x838",
+    "mov ecx, 100",
+    "mov ax, 11932",
+    "sti",
+    "cli",
+    "serial_apic_timer_ready",
+):
+    if token not in apic_timer_startup:
+        raise AssertionError(f"Stage 1 APIC timer startup is missing: {token}")
+if apic_timer_startup.index("sti") > apic_timer_startup.index("mov ecx, 100"):
+    raise AssertionError("APIC timer must be enabled before the one-second reference interval")
+if "kernel_apic_timer_ticks" not in KERNEL or "mov ecx, 0x80B" not in KERNEL or "mov dword [rax + 0x0B0], 0" not in KERNEL:
+    raise AssertionError("Vector-32 hardware dispatch must count APIC ticks and issue mode-specific EOI")
+if "Project Assembly: APIC timer ticks counted on serial for 1 s:" not in KERNEL:
+    raise AssertionError("Stage 1 timer completion must be reported on serial")
+print("BSP APIC: read-only mode discovery plus guarded LAPIC mapping; Stage 1 enables periodic xAPIC/x2APIC timer delivery and counts one PIT-referenced second.")
 
 
 def _exported_code_outside_text() -> list[str]:
