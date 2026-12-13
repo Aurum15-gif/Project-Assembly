@@ -130,6 +130,8 @@ extern paging_validate_uefi_table_owner
 extern paging_alias_guard_callback
 extern mmio_registry_init
 extern mmio_registry_claim
+extern mmio_registry_authorize_mapping
+extern cache_policy_range_is_uc
 extern paging_smp_init
 extern paging_smp_init_failure_stage
 extern paging_smp_init_failure_status
@@ -598,6 +600,32 @@ kernel_entry:
     call mmio_registry_claim
     mov [rel lapic_registry_claim_status], eax
 
+    ; Pre-authorize the exact future 4-KiB supervisor RW/NX PAT-index-3
+    ; mapping while the same guard transaction is held. The registry verifies
+    ; the live handle; the cache-policy verifier independently proves PAT[3]
+    ; and MTRR resolve the complete leaf to UC. No PTE is written here.
+    cmp dword [rel lapic_registry_claim_status], MMIO_REGISTRY_STATUS_OK
+    jne .lapic_mapping_policy_done
+    lea rdi, [rel mmio_registry_info_record]
+    lea rsi, [rel lapic_mmio_handle]
+    mov rdx, [rel apic_info_record + APIC_INFO.local_apic_base]
+    mov ecx, 4096
+    mov r8d, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD)
+    lea r9, [rel cache_policy_info_record]
+    call mmio_registry_authorize_mapping
+    mov [rel lapic_mapping_authorization_status], eax
+    test eax, eax
+    jnz .lapic_mapping_policy_done
+    lea rdi, [rel cache_policy_info_record]
+    mov rsi, [rel apic_info_record + APIC_INFO.local_apic_base]
+    mov edx, 4096
+    call cache_policy_range_is_uc
+    mov [rel lapic_cache_uc_status], eax
+    test eax, eax
+    jnz .lapic_mapping_policy_done
+    mov dword [rel lapic_mapping_policy_status], 1
+.lapic_mapping_policy_done:
+
     ; END must match the exact BEGIN tuple even when the registry claim fails.
     mov edi, 2
     mov rsi, [rel apic_info_record + APIC_INFO.local_apic_base]
@@ -612,6 +640,15 @@ kernel_entry:
     jne .lapic_claim_unavailable
     mov dword [rel lapic_claim_status], 1
     lea rdi, [rel serial_lapic_claim_ready]
+    call arch_serial_write
+    cmp dword [rel lapic_mapping_policy_status], 1
+    jne .lapic_mapping_policy_unavailable
+    lea rdi, [rel serial_lapic_mapping_policy_ready]
+    call arch_serial_write
+    jmp .paging_root_set_done
+
+.lapic_mapping_policy_unavailable:
+    lea rdi, [rel serial_lapic_mapping_policy_unavailable]
     call arch_serial_write
     jmp .paging_root_set_done
 
@@ -2188,6 +2225,10 @@ serial_lapic_claim_skipped:
     db 'Project Assembly: BSP Local APIC MMIO claim skipped because ownership preflight did not pass', 13, 10, 0
 serial_lapic_claim_fatal:
     db 'Project Assembly: fatal BSP Local APIC alias-guard END failure; halting with mutation lock retained', 13, 10, 0
+serial_lapic_mapping_policy_ready:
+    db 'Project Assembly: BSP Local APIC future RW/NX UC mapping policy authorized; no page-table entry installed', 13, 10, 0
+serial_lapic_mapping_policy_unavailable:
+    db 'Project Assembly: BSP Local APIC mapping policy proof unavailable; page remains claimed but unmapped', 13, 10, 0
 serial_mmio_registry_unavailable:
     db 'Project Assembly: MMIO ownership registry initialization failed', 13, 10, 0
 serial_page_allocator_ready:
@@ -2354,6 +2395,12 @@ lapic_registry_claim_status:
 lapic_alias_guard_end_status:
     resd 1
 lapic_claim_status:
+    resd 1
+lapic_mapping_authorization_status:
+    resd 1
+lapic_cache_uc_status:
+    resd 1
+lapic_mapping_policy_status:
     resd 1
 alignb 8
 lapic_mmio_handle:
