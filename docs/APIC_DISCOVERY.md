@@ -42,10 +42,12 @@ below-1-MiB page/root provenance callbacks succeed. No code sends the command.
 
 ## Scope
 
-Milestone 74 adds a read-only BSP Local APIC preflight and a pure INIT/SIPI
-command-template builder. It does not initialize or enable an APIC, map or read
-Local APIC registers, configure the I/O APIC, install an APIC interrupt handler,
-send an IPI, or start an application processor.
+Milestone 74 established a read-only BSP Local APIC preflight and a pure
+INIT/SIPI command-template builder. Those discovery and planning routines
+remain read-only. Stage 1's Milestone 183 timer path is a separate, explicit
+post-handoff operation: it uses the already-probed APIC mode and, in xAPIC
+mode, the guarded UC LAPIC mapping. It does not configure the I/O APIC, route
+external devices, send an IPI, or start an application processor.
 
 The ACPI/MADT startup order was corrected in this milestone. The validated
 usable-memory plan and direct-map cache-policy checks now complete before
@@ -137,8 +139,8 @@ Startup now performs, in order:
 8. Exact-handle RW/NX UC mapping-policy authorization and live PAT/MTRR proof.
 9. After the inactive kernel root is built, conditionally install the xAPIC
    page through a second exact alias-guard transaction. If any pre-publication
-   check fails, startup continues without LAPIC mapping or register access.
-   The guarded commit reuses the
+   check fails, the page remains unmapped and the later Stage 1 timer gate
+   halts rather than attempting register access. The guarded commit reuses the
    persistent table-allocation journal, rebuilds the complete active-root
    page-access registry, refreshes the all-root alias manifest, registers the
    exact LAPI mapping in the lifecycle ledger, and only then ends the guard.
