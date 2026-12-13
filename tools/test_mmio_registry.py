@@ -317,7 +317,7 @@ class MmioRegistrySourceContractTests(unittest.TestCase):
         for forbidden in ("call paging_commit_map_full", "call paging_commit_map_4k_full",
                           "call paging_commit_map_4k", "invlpg", "mov cr3"):
             self.assertNotIn(forbidden, startup)
-        self.assertIn("no page-table entry installed", startup)
+        self.assertIn("no page-table entry installed", kernel_entry)
 
     def test_module_is_linked_into_both_kernel_outputs(self) -> None:
         self.assertEqual(BUILD.count('"$ROOT/kernel/mm/mmio_registry.asm"'), 1)
