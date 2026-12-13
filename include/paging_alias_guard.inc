@@ -1,6 +1,18 @@
-; Project Assembly page-table alias-scan and ECAM guard ABI.
+; Project Assembly page-table alias-scan and physical-MMIO alias-guard ABI.
 ; The root set is a sealed, closed-world inventory supplied by the address-space
 ; lifecycle manager. Every live CR3 root and every inactive root must be present.
+;
+; paging_alias_guard_callback(RDI=operation, RSI=physical base, RDX=length,
+;     RCX=CACHE_POLICY_INFO *, R8=PAGING_ALIAS_GUARD_CONTEXT *) -> EAX.
+; Operation 1 begins an exact range guard; operation 2 ends that same tuple.
+; Operation 3 builds the initial sealed all-root manifest; operation 4 verifies
+; it without mutation. Operation 5 refreshes the manifest after an inactive-root
+; mapping change while the caller still owns the exact operation-1 guard and
+; global mutation lock. Operation 5 borrows (never releases) that lock and
+; returns with the original range guard still active. The caller must halt if
+; refresh fails after publishing any page-table entry.
+; paging_alias_guard_refresh_locked is an alias for the callback entry and uses
+; the same operation-5 register contract.
 
 %define PAGING_ROOT_SET_MAX_ROOTS          64
 %define PAGING_ALIAS_GUARD_MAX_TABLES      262144
