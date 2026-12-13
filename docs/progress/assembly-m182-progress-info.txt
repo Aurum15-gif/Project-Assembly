@@ -11,7 +11,6 @@ Implemented in current M182 work
 
 - M182 resolver implementation was rebased onto main and merged as PR #62.
 - PR #63 implements atomic resolver binding and locked activation validation, including disjointness checks for resolver/cache/guard contexts against the construction-sidecar array.
-- PR #64 adds operation 5 to refresh the manifest after candidate-root registration, while preserving the sealed root-set flags and publishing readiness only after a complete scan.
 - The resolver context ABI is extended to 64 bytes so it retains the live
   paging-space record as well as the root-set, root, manifest, and capability
   identity.

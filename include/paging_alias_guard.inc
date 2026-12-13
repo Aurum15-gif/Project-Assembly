@@ -1,8 +1,4 @@
 ; Project Assembly page-table alias-scan and ECAM guard ABI.
-; Callback operations: 1=range guard, 3=initial READY inventory build/seal,
-; 4=verify the existing sealed manifest, 5=rebuild the manifest for an
-; already sealed inventory after root-set generation changes. Operation 5
-; preserves COMPLETE|SEALED flags and publishes readiness only after a full scan.
 ; The root set is a sealed, closed-world inventory supplied by the address-space
 ; lifecycle manager. Every live CR3 root and every inactive root must be present.
 
