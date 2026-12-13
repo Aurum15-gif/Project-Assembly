@@ -30,6 +30,7 @@ default rel
 %include "include/mmio_registry.inc"
 %include "include/paging_smp.inc"
 %include "include/apic_info.inc"
+%include "include/irq_dispatch.inc"
 %include "include/ap_trampoline.inc"
 
 global kernel_entry
@@ -1741,8 +1742,15 @@ kernel_idle:
     call arch_register_timer_irq_handler
     test eax, eax
     jnz .irq_dispatch_smoke_failed
+    ; A second registration must fail without replacing the first callback.
+    lea rdi, [rel kernel_irq_smoke_handler]
+    call arch_register_timer_irq_handler
+    cmp eax, 1
+    jne .irq_dispatch_smoke_failed
     int 0x20
     cmp qword [rel kernel_irq_smoke_count], 1
+    jne .irq_dispatch_smoke_failed
+    cmp qword [rel kernel_irq_smoke_frame_error], 0
     jne .irq_dispatch_smoke_failed
     lea rdi, [rel serial_irq_dispatch_smoke_ready]
     call arch_serial_write
@@ -1922,7 +1930,12 @@ draw_rectangle:
     ret
 
 kernel_irq_smoke_handler:
+    cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 32
+    jne .smoke_frame_invalid
     inc qword [rel kernel_irq_smoke_count]
+    ret
+.smoke_frame_invalid:
+    mov qword [rel kernel_irq_smoke_frame_error], 1
     ret
 
 section .rdata progbits alloc noexec nowrite align=8
@@ -1946,7 +1959,7 @@ serial_kernel_root_walk_failed:
 serial_kernel_root_activation_failed:
     db 'Project Assembly: kernel-root CR3 activation failed; status (hex): ', 0
 serial_irq_dispatch_smoke_ready:
-    db 'Project Assembly: software interrupt vector 32 dispatch and IRET smoke passed; hardware IRQs remain disabled', 13, 10, 0
+    db 'Project Assembly: software interrupt vector 32 frame, dispatch, duplicate-registration, and IRET smoke passed; hardware IRQs remain disabled', 13, 10, 0
 serial_irq_dispatch_smoke_failed:
     db 'Project Assembly: software interrupt vector 32 dispatch smoke failed', 13, 10, 0
 serial_kernel_idle:
@@ -2193,6 +2206,9 @@ section .bss nobits alloc noexec write align=16
 
 alignb 8
 kernel_irq_smoke_count:
+    resq 1
+alignb 8
+kernel_irq_smoke_frame_error:
     resq 1
 alignb 16
 paging_info_record:
