@@ -206,9 +206,9 @@ This milestone does not provide:
 - AP admission to the online CPU inventory, scheduler execution, or CR3 switching.
 
 Those operations require root-specific mapping validation of the reserved AP
-trampoline, an AP startup stack, explicit LAPIC resource authorization and mapping,
-IDT/handler registration, INIT/SIPI transport with bounded timeout and recovery
-behavior, and per-CPU initialization. See `docs/AP_TRAMPOLINE.md` for the
+trampoline, an AP startup stack, use of the already-authorized xAPIC mapping (or
+the x2APIC MSR interface), IDT/handler registration, INIT/SIPI transport with
+bounded timeout and recovery behavior, and per-CPU initialization. See `docs/AP_TRAMPOLINE.md` for the
 current trampoline-specific constraints, including its 32-bit CR3 bridge.
 The current system remains BSP-only. The IPI sender is not installed and the
 TLB shootdown handler is not connected. The LAPIC mapping is not evidence of
