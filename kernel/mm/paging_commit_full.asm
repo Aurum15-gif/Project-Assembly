@@ -241,9 +241,17 @@ paging_full_check_active_snapshot:
 ; page-access registry, refresh the sealed root manifest, publish the lifecycle
 ; ledger, and only then END the guard. Post-publication failures are fatal.
 paging_commit_map_4k_guarded:
+    test rdi, rdi
+    jz .guarded_input
     test rsi, rsi
     jz .guarded_input
+    test rdx, rdx
+    jz .guarded_input
+    test rdi, 7
+    jnz .guarded_input
     test rsi, 7
+    jnz .guarded_input
+    test rdx, 7
     jnz .guarded_input
     cmp dword [rsi + PAGING_EDIT_PLAN.plan_flags], PAGING_PLAN_FLAG_VALID
     je .guarded_plan_supported
@@ -252,7 +260,33 @@ paging_commit_map_4k_guarded:
 .guarded_plan_supported:
     test dword [rsi + PAGING_EDIT_PLAN.map_flags], PAGING_MAP_FLAG_LARGE_2M
     jnz .guarded_unsupported
+
+    ; Do not let the wrapper silently become an ordinary lock-acquiring commit:
+    ; prove the exact active BEGIN tuple before dispatching either backend.
+    push rbx
+    push rbp
+    push r12
+    mov rbx, rdi
+    mov rbp, rsi
+    mov r12, rdx
+    mov rdi, [rbp + PAGING_EDIT_PLAN.physical_address]
+    mov esi, 4096
+    call paging_alias_guard_held_for_range
+    cmp eax, 1
+    jne .guarded_guard_missing
+    mov rdi, rbx
+    mov rsi, rbp
+    mov rdx, r12
+    pop r12
+    pop rbp
+    pop rbx
     jmp paging_commit_map_full
+.guarded_guard_missing:
+    pop r12
+    pop rbp
+    pop rbx
+    mov eax, PAGING_ERROR_COMMIT_LOCKED
+    ret
 .guarded_input:
     mov eax, PAGING_ERROR_INPUT
     ret
