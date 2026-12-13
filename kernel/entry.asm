@@ -133,6 +133,7 @@ extern paging_smp_init
 extern paging_smp_init_failure_stage
 extern paging_smp_init_failure_status
 extern apic_probe_bsp
+extern lapic_validate_resource_ownership
 
 section .kernel_header progbits alloc noexec nowrite align=8
     dq KERNEL_IMAGE_MAGIC
@@ -532,8 +533,25 @@ kernel_entry:
     jnz .apic_probe_unavailable
     lea rdi, [rel serial_apic_probe_ready]
     call arch_serial_write
+
+    ; Prove that the MADT's LAPIC register page has one exclusive UC MMIO
+    ; owner in the complete UEFI inventory. This remains metadata-only: no
+    ; registry claim, page-table mapping, or APIC register access is performed.
+    lea rdi, [rel madt_info_record]
+    lea rsi, [rel memory_map_info_record]
+    call lapic_validate_resource_ownership
+    mov [rel lapic_ownership_status], eax
+    test eax, eax
+    jz .lapic_ownership_unavailable
+    lea rdi, [rel serial_lapic_ownership_ready]
+    call arch_serial_write
+    jmp .apic_probe_done
+.lapic_ownership_unavailable:
+    lea rdi, [rel serial_lapic_ownership_unavailable]
+    call arch_serial_write
     jmp .apic_probe_done
 .apic_probe_unavailable:
+    mov dword [rel lapic_ownership_status], 0
     lea rdi, [rel serial_apic_probe_unavailable]
     call arch_serial_write
 .apic_probe_done:
@@ -2094,6 +2112,10 @@ serial_apic_probe_ready:
     db 'Project Assembly: BSP Local APIC mode and MADT identity verified; AP startup remains offline', 13, 10, 0
 serial_apic_probe_unavailable:
     db 'Project Assembly: BSP APIC preflight unavailable; all application processors remain offline', 13, 10, 0
+serial_lapic_ownership_ready:
+    db 'Project Assembly: BSP Local APIC MMIO ownership preflight passed; page is not claimed or mapped', 13, 10, 0
+serial_lapic_ownership_unavailable:
+    db 'Project Assembly: BSP Local APIC MMIO ownership preflight unavailable; LAPIC access remains disabled', 13, 10, 0
 serial_mmio_registry_unavailable:
     db 'Project Assembly: MMIO ownership registry initialization failed', 13, 10, 0
 serial_page_allocator_ready:
@@ -2249,6 +2271,9 @@ apic_info_record:
     resb APIC_INFO_size
 alignb 16
 apic_probe_status:
+    resd 1
+alignb 16
+lapic_ownership_status:
     resd 1
 alignb 16
 mcfg_info_record:
