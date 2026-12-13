@@ -13,6 +13,7 @@ from pathlib import Path
 import ovmf_firmware
 
 from qemu_boot_test import (
+    APIC_TIMER_MARKER,
     BOOT_PROGRESS_MARKERS,
     FATAL_MARKERS,
     READY_MARKER,
@@ -22,6 +23,14 @@ from qemu_boot_test import (
     discover_firmware_pair,
     run_boot_test,
 )
+
+
+
+def ready_progress_output(markers=BOOT_PROGRESS_MARKERS) -> str:
+    progress = list(markers)
+    if progress and progress[-1] == APIC_TIMER_MARKER:
+        progress[-1] += "0000000000000001"
+    return "\\n".join((*progress, READY_MARKER))
 
 
 class QemuBootHarnessTests(unittest.TestCase):
@@ -105,6 +114,11 @@ class QemuBootHarnessTests(unittest.TestCase):
     def test_idle_marker_without_startup_progress_is_incomplete(self):
         self.assertEqual(classify_serial_output(READY_MARKER), "INCOMPLETE")
 
+    def test_timer_marker_requires_a_printed_nonzero_hex_tick_count(self):
+        markers = (*BOOT_PROGRESS_MARKERS[:-1], APIC_TIMER_MARKER + "0000000000000000")
+        self.assertEqual(classify_serial_output("\\n".join((*markers, READY_MARKER))), "INCOMPLETE")
+        self.assertEqual(classify_serial_output(ready_progress_output()), "READY")
+
     def test_out_of_order_startup_progress_is_incomplete(self):
         markers = list(BOOT_PROGRESS_MARKERS)
         markers[0], markers[1] = markers[1], markers[0]
@@ -142,7 +156,11 @@ class QemuBootHarnessTests(unittest.TestCase):
         qemu = root / "fake-qemu"
         ready_printf = (
             "printf '%s\\n' "
-            + " ".join("'" + marker + "'" for marker in (*BOOT_PROGRESS_MARKERS, READY_MARKER))
+            + " ".join("'" + marker + "'" for marker in (
+                *BOOT_PROGRESS_MARKERS[:-1],
+                APIC_TIMER_MARKER + "0000000000000001",
+                READY_MARKER,
+            ))
             + ' > "$SERIAL"'
         )
         qemu.write_text(textwrap.dedent("""\
