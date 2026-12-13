@@ -23,7 +23,7 @@ fallback, startup ordering, and LAPIC ownership rejection cases.
 Safety boundary:
 - No STI or external interrupt enable was added.
 - A metadata-only LAPIC ownership preflight now runs after the BSP APIC probe. It requires one exclusive UC EFI MMIO descriptor for the MADT register page and rejects aliases or boot-reservation overlap.
-- The LAPIC page is not yet claimed in the MMIO registry, mapped, or dereferenced; no PIC/PIT or Local APIC register is programmed.
+- After registry initialization, startup conditionally claims the LAPIC page as a typed MMIO resource inside the exact alias-guard BEGIN/END transaction. The handle is retained; the page is not yet mapped or dereferenced. No PIC/PIT or Local APIC register is programmed.
 - This validates the software interrupt dispatch/IRET path only; timer tick
   delivery and the Stage 1 roadmap test remain incomplete.
 
