@@ -63,7 +63,7 @@ GLOBAL paging_alias_manifest_validate
 %define AG_LOCAL_ROOTS_END 184
 %define AG_LOCAL_ROOTSET_END 192
 %define AG_LOCAL_ROOT_GEN  200
-%define AG_LOCAL_MODE      208 ; 0=range guard, 1=rebuild manifest, 2=verify existing
+%define AG_LOCAL_MODE      208 ; 0=range guard, 1=initial build, 2=verify, 3=guarded refresh
 %define AG_LOCAL_LOCK_ACQUIRED 212
 %define AG_LOCAL_FRAME    216
 
