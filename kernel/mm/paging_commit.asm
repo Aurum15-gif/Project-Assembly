@@ -47,6 +47,7 @@ EXTERN paging_aperture_authorize_commit
 EXTERN paging_walk_virtual
 EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_release
+EXTERN paging_alias_guard_held_for_range
 
 SECTION .text
 GLOBAL paging_commit_map_4k
@@ -221,8 +222,19 @@ paging_commit_map_4k:
     ; Non-blocking atomic lock acquisition. A busy lock returns immediately.
     call paging_global_lock_try_acquire
     test eax, eax
-    jz .commit_locked
+    jnz .commit_lock_acquired
+    ; The guarded single-page wrapper may borrow only the exact active
+    ; physical-page transaction. The helper also proves IF=0 and lock ownership.
+    mov rdi, [rbp + PAGING_EDIT_PLAN.physical_address]
+    mov esi, 4096
+    call paging_alias_guard_held_for_range
+    cmp eax, 1
+    jne .commit_locked
+    mov dword [rsp + COMMIT_LOCAL_LOCK_HELD], 0
+    jmp .commit_lock_ready
+.commit_lock_acquired:
     mov dword [rsp + COMMIT_LOCAL_LOCK_HELD], 1
+.commit_lock_ready:
 
     ; Re-run the read-only preflight under the lock and compare the complete
     ; 112-byte plan. Any change to CR3, indices, permissions, parent table,
@@ -355,8 +367,11 @@ paging_commit_map_4k:
     mfence
     or dword [rbp + PAGING_EDIT_PLAN.plan_flags], PAGING_PLAN_FLAG_COMMITTED
 
+    cmp dword [rsp + COMMIT_LOCAL_LOCK_HELD], 0
+    je .commit_success_borrowed_lock
     call paging_global_lock_release
     mov dword [rsp + COMMIT_LOCAL_LOCK_HELD], 0
+.commit_success_borrowed_lock:
     mov rax, [r12 + PAGING_EDIT_CONTEXT.paging_info]
     test rax, rax
     jz .commit_success_no_error_record
