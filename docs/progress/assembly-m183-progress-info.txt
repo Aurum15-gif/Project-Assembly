@@ -15,8 +15,8 @@ and its register/return-state offsets. Callbacks receive the frame in RDI,
 return under the x86-64 callee-saved convention, and must avoid extended
 floating-point/vector state until the kernel defines an interrupt save policy.
 The boot gate now requires
-frame-validation, duplicate-registration rejection, and exact one-dispatch
-success marker before READY. Source-contract coverage
+vector/error-code/saved-IF frame validation, duplicate-registration rejection,
+and exact one-dispatch success marker before READY. Source-contract coverage
 checks gate installation, IF/slot validation, frame normalization, fatal
 fallback, and startup ordering.
 
