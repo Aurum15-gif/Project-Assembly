@@ -261,12 +261,14 @@ gate independently revalidates the registry claim and effective UC type.
 
 The second alias-guard transaction spans the guarded commit, full page-access
 registry reconstruction, operation-5 all-root manifest refresh, and verified
-lifecycle-ledger registration. The existing-parent commit path and missing-
-parent allocation path both borrow only the exact guard lock and retain it
-until the caller completes all publication steps. Newly allocated table pages
-remain in the persistent direct-map allocation journal; rollback retains its
-LIFO release contract. Any post-publication refresh, ledger, or guard-END
-failure halts rather than exposing an inconsistent inactive root.
+lifecycle-ledger registration. Before PTE publication, startup reserves room in
+the lifecycle ledger, persistent table journal, and rebuilt page-access
+registry, and rejects ledger-generation overflow. The existing-parent commit
+path and missing-parent allocation path both borrow only the exact guard lock
+and retain it until the caller completes all publication steps. Newly allocated
+table pages remain in the persistent direct-map allocation journal; rollback
+retains its LIFO release contract. Any post-publication refresh, ledger, or
+guard-END failure halts rather than exposing an inconsistent inactive root.
 
 This does not enable xAPIC register access, timer delivery, EOI, IPI transport,
 or AP startup. Native assembly/link and OVMF/QEMU execution are still required.
