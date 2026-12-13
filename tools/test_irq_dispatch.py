@@ -127,7 +127,7 @@ class TimerVectorDispatchTests(unittest.TestCase):
 
     def test_qemu_gate_requires_the_dispatch_marker(self):
         self.assertIn(
-            "Project Assembly: software interrupt vector 32 frame, dispatch, duplicate-registration, and IRET smoke passed; hardware IRQs remain disabled",
+            "Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed; hardware IRQs remain disabled",
             BOOT,
         )
 
