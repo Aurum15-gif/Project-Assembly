@@ -29,7 +29,7 @@ assert "PAGING_INFO.root_physical" in ASM
 assert "mov cr3" not in ASM.lower() and "invlpg" not in ASM.lower()
 assert "kernel/mm/address_space_build.asm" in BUILD
 assert "kernel-address-space-build.o" in BUILD
-for name, size in (("ADDRESS_SPACE_BUILD_INFO", 32), ("ADDRESS_SPACE_BUILD_CONTEXT", 80), ("ADDRESS_SPACE_ACTIVATION_REPORT", 48)):
+for name, size in (("ADDRESS_SPACE_BUILD_INFO", 32), ("ADDRESS_SPACE_BUILD_CONTEXT", 80), ("ADDRESS_SPACE_MAPPING_OWNER_CONTEXT", 32), ("ADDRESS_SPACE_ACTIVATION_REPORT", 48)):
     match = re.search(rf"struc {name}\n(.*?)endstruc", ABI, re.S)
     assert match, name
     assert f"%if {name}_size != {size}" in ABI
@@ -45,6 +45,9 @@ for token in (
     "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.flags",
     "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.allocator_info",
     "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.boot_map_context",
+    "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base",
+    "cmp r13d, 0x4C415049",
+    "PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX",
     "BOOT_MAP_PLAN_INFO.ranges_pointer",
     "BOOT_MAP_RANGE.owner_id",
     "BOOT_MAP_RANGE.map_flags",
@@ -131,7 +134,9 @@ assert ASM.index("PAGING_SPACE_INFO.mapping_count") < ASM.index("call direct_map
 assert "push rax" in ASM and "lea rdx, [rsp + 16]" in ASM
 assert "ADDRESS_SPACE_BUILD_ERROR_LEDGER" in ABI
 assert "ADDRESS_SPACE_BUILD_CONTEXT_size != 80" in ABI
-assert "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 24" in ABI
+assert "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 32" in ABI
+assert "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base" in ENTRY
+
 assert "lea rdx, [rel address_space_build_validate_mapping_owner]" in ASM
 assert "page_allocator_validate_table_owner_claim" not in ledger
 assert "PAGING_SPACE_CONTEXT.table_owner_validator" in ASM
