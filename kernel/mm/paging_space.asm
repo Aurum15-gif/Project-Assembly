@@ -42,7 +42,6 @@ EXTERN paging_global_mutation_lock
 EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_is_owned
 EXTERN paging_global_lock_release
-EXTERN paging_global_lock_is_owned
 EXTERN paging_root_set_validate_locked
 EXTERN paging_alias_manifest_validate
 EXTERN paging_alias_manifest_find
