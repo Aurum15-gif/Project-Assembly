@@ -6,6 +6,7 @@ import unittest
 ROOT = Path(__file__).resolve().parents[1]
 ARCH = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text(encoding="utf-8")
 IRQ_ABI = (ROOT / "include/irq_dispatch.inc").read_text(encoding="utf-8")
+DESC_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text(encoding="utf-8")
 ENTRY = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
 BOOT = (ROOT / "tools/qemu_boot_test.py").read_text(encoding="utf-8")
 
@@ -17,6 +18,12 @@ class TimerVectorDispatchTests(unittest.TestCase):
             r"lea rdi, \[rel idt_table \+ \(32 \* BSP_IDT_GATE_BYTES\)\]\s+"
             r"lea rsi, \[rel isr_timer_irq32\]\s+xor edx, edx\s+call idt_set_gate",
         )
+
+    def test_vector_32_uses_a_ring_zero_interrupt_gate(self):
+        self.assertIn("%define BSP_IDT_INTERRUPT_GATE_ATTR   0x8E", DESC_ABI)
+        gate = ARCH.split("idt_set_gate:", 1)[1].split("ISR_ERROR_CODE", 1)[0]
+        self.assertIn("mov byte [rdi + 5], BSP_IDT_INTERRUPT_GATE_ATTR", gate)
+        self.assertIn("xor edx, edx", ARCH.split("lea rdi, [rel idt_table + (32 * BSP_IDT_GATE_BYTES)]", 1)[1].split("call idt_set_gate", 1)[0])
 
     def test_registration_requires_if_clear_and_an_empty_slot(self):
         register = ARCH.split("arch_register_timer_irq_handler:", 1)[1].split(
@@ -30,9 +37,13 @@ class TimerVectorDispatchTests(unittest.TestCase):
     def test_stub_normalizes_frame_and_returns_with_iretq(self):
         stub = ARCH.split("isr_timer_irq32:", 1)[1].split("isr_common_end:", 1)[0]
         for token in ("push qword 0", "push qword 32", "jmp isr_timer_irq_common",
-                      "push r15", "mov rdi, rsp", "and rsp, -16",
-                      "call kernel_timer_irq_dispatch", "pop r15", "add rsp, 16", "iretq"):
+                      "mov rdi, rsp", "and rsp, -16",
+                      "call kernel_timer_irq_dispatch", "add rsp, 16", "iretq"):
             self.assertIn(token, stub)
+        for register in ("rax", "rbx", "rcx", "rdx", "rbp", "rsi", "rdi",
+                         "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15"):
+            self.assertIn(f"push {register}", stub)
+            self.assertIn(f"pop {register}", stub)
 
     def test_dispatch_uses_shared_frame_abi_and_rejects_invalid_vectors(self):
         dispatch = ARCH.split("kernel_timer_irq_dispatch:", 1)[1].split(
