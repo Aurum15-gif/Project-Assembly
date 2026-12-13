@@ -13,6 +13,9 @@ TRANSITION_ABI = (ROOT / "include" / "transition_state.inc").read_text(encoding=
 SERIAL = (ROOT / "kernel" / "arch" / "x86_64" / "serial.asm").read_text(encoding="utf-8")
 DIRECT_MAP = (ROOT / "kernel" / "mm" / "direct_map.asm").read_text(encoding="utf-8")
 ALLOCATOR = (ROOT / "kernel" / "mm" / "page_allocator.asm").read_text(encoding="utf-8")
+PAGING_COMMIT = (ROOT / "kernel" / "mm" / "paging_commit.asm").read_text(encoding="utf-8")
+PAGING_FULL_COMMIT = (ROOT / "kernel" / "mm" / "paging_commit_full.asm").read_text(encoding="utf-8")
+LAPIC_OWNERSHIP = (ROOT / "kernel" / "bus" / "lapic_ownership.asm").read_text(encoding="utf-8")
 
 
 class KernelStartupContractTests(unittest.TestCase):
@@ -275,6 +278,62 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("serial_kernel_root_inventory_preflight_ready", SOURCE)
         self.assertIn("extern paging_root_set_prepare_kernel_activation", SOURCE)
         self.assertIn("kernel-active root inventory handoff preflight passed; firmware root remains active", SOURCE)
+
+
+    def test_x2apic_mode_never_claims_or_maps_legacy_lapic_mmio(self) -> None:
+        entry = SOURCE.split("call mmio_registry_init", 1)[1].split(".paging_root_set_done:", 1)[0]
+        self.assertIn("APIC_MODE_XAPIC", entry)
+        self.assertIn(".lapic_claim_x2apic:", entry)
+        self.assertIn("x2APIC uses MSR access", entry)
+        self.assertLess(entry.index("APIC_MODE_XAPIC"), entry.index("call mmio_registry_claim"))
+
+    def test_xapic_mapping_uses_guarded_commit_journal_manifest_and_ledger(self) -> None:
+        start = SOURCE.index("; A claimed xAPIC page is mapped only after")
+        end = SOURCE.index(".lapic_mapping_done:", start)
+        mapping = SOURCE[start:end]
+        ordered = (
+            "call paging_alias_guard_callback",
+            "call paging_plan_map_4k",
+            "call paging_commit_map_4k_guarded",
+            "mov edi, 5",
+            "call paging_alias_guard_callback",
+            "mov edi, 2",
+            "call paging_alias_guard_callback",
+            "call paging_space_register_verified",
+            "call page_allocator_mapping_refresh_access",
+        )
+        # The final access-registry refresh follows this block in startup.
+        positions = [mapping.index(token) for token in ordered[:-1]]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("direct_map_table_alloc_context", mapping)
+        self.assertIn("direct_map_table_cookie", SOURCE)
+        self.assertIn("lapic_mapping_target_validate", mapping)
+        self.assertIn("lapic_mmio_handle", mapping)
+        self.assertIn("PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD", mapping)
+        self.assertIn("PAGING_SPACE_MAP_REQUEST.owner_id", mapping)
+        self.assertIn("0x4C415049", mapping)
+        self.assertIn(".lapic_mapping_fatal_locked:", mapping)
+        self.assertIn(".lapic_mapping_fatal_unlocked:", mapping)
+        refresh = SOURCE.index("call page_allocator_mapping_refresh_access", end)
+        ledger = SOURCE.index("call paging_space_register_verified", start)
+        self.assertLess(ledger, refresh)
+
+    def test_guarded_existing_path_commit_borrows_only_exact_active_range(self) -> None:
+        self.assertIn("EXTERN paging_alias_guard_held_for_range", PAGING_COMMIT)
+        self.assertIn("call paging_alias_guard_held_for_range", PAGING_COMMIT)
+        self.assertIn("mov rdi, [rbp + PAGING_EDIT_PLAN.physical_address]", PAGING_COMMIT)
+        self.assertIn("mov esi, 4096", PAGING_COMMIT)
+        self.assertIn(".commit_success_borrowed_lock:", PAGING_COMMIT)
+        wrapper = PAGING_FULL_COMMIT.split("paging_commit_map_4k_guarded:", 1)[1].split("paging_commit_map_full:", 1)[0]
+        self.assertIn("cmp dword [rsi + PAGING_EDIT_PLAN.plan_flags], PAGING_PLAN_FLAG_VALID", wrapper)
+        self.assertIn("PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING", wrapper)
+
+    def test_lapic_target_callback_checks_exact_uc_plan_and_owner_context(self) -> None:
+        self.assertIn("GLOBAL lapic_mapping_target_validate", LAPIC_OWNERSHIP)
+        body = LAPIC_OWNERSHIP.split("lapic_mapping_target_validate:", 1)[1]
+        self.assertIn("cmp esi, 0x4C415049", body)
+        self.assertIn("PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD", body)
+        self.assertIn("ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base", body)
 
     def test_private_gdt_clears_inherited_fs_gs_selectors(self) -> None:
         init = DESCRIPTORS.split("arch_init_descriptors:", 1)[1].split(
