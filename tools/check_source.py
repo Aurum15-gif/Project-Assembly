@@ -167,6 +167,15 @@ if set(idt_installations) != set(range(32)):
 for vector, (stub, _ist) in idt_installations.items():
     if stub != vector:
         raise AssertionError(f"IDT vector {vector} points to exception stub {stub}")
+timer_gate = re.search(
+    r"lea rdi, \\[rel idt_table \\+ \\(32 \\* BSP_IDT_GATE_BYTES\\)\\]\\s+"
+    r"lea rsi, \\[rel isr_timer_irq32\\]\\s+xor edx, edx\\s+call idt_set_gate",
+    ARCH,
+)
+if not timer_gate:
+    raise AssertionError("IDT vector 32 is not bound to the timer IRQ entry stub")
+if "global arch_register_timer_irq_handler" not in ARCH or "call kernel_timer_irq_dispatch" not in ARCH:
+    raise AssertionError("Timer IRQ registration/dispatch path is incomplete")
 expected_ist = {2: 2, 8: 1, 18: 3}
 for vector in range(32):
     _stub, ist = idt_installations[vector]
