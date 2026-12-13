@@ -722,6 +722,8 @@ class AliasGuardSourceContractTests(unittest.TestCase):
             ".manifest_verify_fail:", 1
         )[0]
         self.assertIn("PAGING_ROOT_SET_FLAGS_REQUIRED", refresh_success)
+        self.assertIn("call paging_alias_manifest_validate", refresh_success)
+        self.assertIn("cmp eax, 1", refresh_success)
         self.assertLess(
             refresh_success.index("mov [rel paging_alias_manifest_generation], rdx"),
             refresh_success.index("mov dword [rel paging_alias_manifest_ready], 1"),
