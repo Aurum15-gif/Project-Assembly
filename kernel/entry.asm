@@ -55,6 +55,7 @@ extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
 extern arch_init_descriptors
+extern arch_register_timer_irq_handler
 extern arch_serial_init
 extern arch_serial_write
 extern arch_serial_write_hex64
@@ -1732,6 +1733,24 @@ kernel_idle:
     jne .kernel_root_walk_failed
     lea rdi, [rel serial_kernel_root_isolation_ready]
     call arch_serial_write
+
+    ; M183: exercise the reserved timer vector through a software interrupt.
+    ; IF stays clear; this validates the IDT/stub/dispatch/IRET path without
+    ; claiming that a hardware timer or APIC route is configured.
+    lea rdi, [rel kernel_irq_smoke_handler]
+    call arch_register_timer_irq_handler
+    test eax, eax
+    jnz .irq_dispatch_smoke_failed
+    int 0x20
+    cmp qword [rel kernel_irq_smoke_count], 1
+    jne .irq_dispatch_smoke_failed
+    lea rdi, [rel serial_irq_dispatch_smoke_ready]
+    call arch_serial_write
+    jmp .idle_loop
+.irq_dispatch_smoke_failed:
+    lea rdi, [rel serial_irq_dispatch_smoke_failed]
+    call arch_serial_write
+    jmp kernel_halt
 .idle_loop:
     lea rdi, [rel serial_kernel_idle]
     call arch_serial_write
@@ -1902,6 +1921,10 @@ draw_rectangle:
     pop rbp
     ret
 
+kernel_irq_smoke_handler:
+    inc qword [rel kernel_irq_smoke_count]
+    ret
+
 section .rdata progbits alloc noexec nowrite align=8
 
 title_text:
@@ -1922,6 +1945,10 @@ serial_kernel_root_walk_failed:
     db 'Project Assembly: kernel root self-walk failed; stage, VA, flags (hex): ', 0
 serial_kernel_root_activation_failed:
     db 'Project Assembly: kernel-root CR3 activation failed; status (hex): ', 0
+serial_irq_dispatch_smoke_ready:
+    db 'Project Assembly: software interrupt vector 32 dispatch and IRET smoke passed; hardware IRQs remain disabled', 13, 10, 0
+serial_irq_dispatch_smoke_failed:
+    db 'Project Assembly: software interrupt vector 32 dispatch smoke failed', 13, 10, 0
 serial_kernel_idle:
     db 'Project Assembly: kernel reached idle loop', 13, 10, 0
 serial_kernel_halt:
@@ -2163,6 +2190,10 @@ font8x8:
     db 0x7E,0x02,0x04,0x18,0x20,0x40,0x7E,0x00 ; Z
 
 section .bss nobits alloc noexec write align=16
+
+alignb 8
+kernel_irq_smoke_count:
+    resq 1
 alignb 16
 paging_info_record:
     resb PAGING_INFO_size
