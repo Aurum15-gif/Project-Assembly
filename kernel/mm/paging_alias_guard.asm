@@ -745,20 +745,24 @@ paging_alias_guard_callback:
     mov rax, [rsp + AG_LOCAL_ROOTSET]
     cmp dword [rax + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAGS_REQUIRED
     jne .root_set_fail
-    call paging_alias_manifest_validate
-    cmp eax, 1
-    jne .manifest_verify_fail
-    mov rax, [rsp + AG_LOCAL_ROOTSET]
     mov rdx, [rax + PAGING_ROOT_SET_INFO.generation]
     cmp rdx, [rsp + AG_LOCAL_ROOT_GEN]
     jne .root_set_fail
     mov [rel paging_alias_manifest_generation], rdx
+    call paging_alias_manifest_validate
+    cmp eax, 1
+    jne .manifest_refresh_invalid
     mov dword [rel paging_alias_manifest_ready], 1
     mov rax, [rsp + AG_LOCAL_CONTEXT]
     mov dword [rax + PAGING_ALIAS_GUARD_CONTEXT.last_error], PAGING_ALIAS_ERROR_NONE
     mov dword [rax + PAGING_ALIAS_GUARD_CONTEXT.last_root_index], -1
     mov eax, 1
     jmp .begin_return
+
+.manifest_refresh_invalid:
+    mov dword [rel paging_alias_manifest_ready], 0
+    mov qword [rel paging_alias_manifest_generation], 0
+    jmp .manifest_verify_fail
 
 .manifest_verify_fail:
     mov dword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_MANIFEST
@@ -1298,8 +1302,15 @@ paging_alias_manifest_find:
     push rbx
     push r12
     mov r12, rdi
+    sub rsp, 8                    ; align the borrowed-lock state check call
     cmp dword [rel paging_alias_manifest_ready], 1
+    je .manifest_find_state_ready
+    ; During an unpublished rebuild, only the current global-lock owner may
+    ; inspect the table. Other callers still observe an unavailable manifest.
+    call paging_global_lock_is_owned
+    cmp eax, 1
     jne .manifest_find_fail
+.manifest_find_state_ready:
     cmp qword [rel paging_alias_manifest_generation], 0
     je .manifest_find_fail
     mov ebx, [rel paging_alias_manifest_count]
@@ -1337,6 +1348,7 @@ paging_alias_manifest_find:
     mov edx, eax
     mov eax, 1
 .manifest_find_return:
+    add rsp, 8
     pop r12
     pop rbx
     ret
@@ -1352,7 +1364,13 @@ paging_alias_manifest_validate:
     push r14
     push r15
     cmp dword [rel paging_alias_manifest_ready], 1
+    je .manifest_validate_state_ready
+    ; A freshly rebuilt manifest remains unpublished until its full integrity
+    ; pass succeeds. Only the current global-lock owner may validate that state.
+    call paging_global_lock_is_owned
+    cmp eax, 1
     jne .manifest_validate_fail
+.manifest_validate_state_ready:
     cmp qword [rel paging_alias_manifest_generation], 0
     je .manifest_validate_fail
     mov r14d, [rel paging_alias_manifest_count]
