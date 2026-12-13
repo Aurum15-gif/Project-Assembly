@@ -295,17 +295,16 @@ class KernelStartupContractTests(unittest.TestCase):
             "call paging_alias_guard_callback",
             "call paging_plan_map_4k",
             "call paging_commit_map_4k_guarded",
+            "call page_allocator_mapping_refresh_access",
             "mov edi, 5",
             "call paging_alias_guard_callback",
             "call paging_space_register_verified",
             "mov edi, 2",
             "call paging_alias_guard_callback",
-            "call page_allocator_mapping_refresh_access",
         )
-        # The final access-registry refresh follows this block in startup.
         positions = []
         cursor = 0
-        for token in ordered[:-1]:
+        for token in ordered:
             position = mapping.index(token, cursor)
             positions.append(position)
             cursor = position + len(token)
