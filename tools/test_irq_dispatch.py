@@ -42,6 +42,7 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn('include "include/irq_dispatch.inc"', ARCH)
         self.assertIn("IRQ_FRAME_VECTOR_OFFSET       IRQ_FRAME.vector", IRQ_ABI)
         self.assertIn("IRQ_FRAME_size != 160", IRQ_ABI)
+        self.assertIn("kernel_irq_smoke_frame_error", ENTRY)
         for offset in (
             "IRQ_FRAME_VECTOR_OFFSET       IRQ_FRAME.vector",
             "IRQ_FRAME_ERROR_OFFSET        IRQ_FRAME.error",
@@ -59,7 +60,10 @@ class TimerVectorDispatchTests(unittest.TestCase):
         idle = ENTRY.split("kernel_idle:", 1)[1]
         self.assertLess(idle.index("call paging_root_set_activate_kernel_root"), idle.index("int 0x20"))
         self.assertIn("call arch_register_timer_irq_handler", idle)
+        self.assertIn("cmp eax, 1", idle)
         self.assertIn("cmp qword [rel kernel_irq_smoke_count], 1", idle)
+        self.assertIn("cmp qword [rel kernel_irq_smoke_frame_error], 0", idle)
+        self.assertIn("IRQ_FRAME_VECTOR_OFFSET", ENTRY)
         self.assertIn("hardware IRQs remain disabled", ENTRY)
 
     def test_smoke_handler_only_updates_its_counter(self):
@@ -68,11 +72,19 @@ class TimerVectorDispatchTests(unittest.TestCase):
         )[0]
         instructions = [line.strip() for line in handler.splitlines()
                         if line.strip() and not line.lstrip().startswith(";")]
-        self.assertEqual(instructions, ["inc qword [rel kernel_irq_smoke_count]", "ret"])
+        self.assertEqual(instructions, [
+            "cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 32",
+            "jne .smoke_frame_invalid",
+            "inc qword [rel kernel_irq_smoke_count]",
+            "ret",
+            ".smoke_frame_invalid:",
+            "mov qword [rel kernel_irq_smoke_frame_error], 1",
+            "ret",
+        ])
 
     def test_qemu_gate_requires_the_dispatch_marker(self):
         self.assertIn(
-            "Project Assembly: software interrupt vector 32 dispatch and IRET smoke passed; hardware IRQs remain disabled",
+            "Project Assembly: software interrupt vector 32 frame, dispatch, duplicate-registration, and IRET smoke passed; hardware IRQs remain disabled",
             BOOT,
         )
 
