@@ -163,12 +163,14 @@ assert "ADDRESS_SPACE_BUILD_ERROR_VERIFY" in ABI
 assert "mov cr3" not in verify.lower() and "invlpg" not in verify.lower()
 print("address-space permission/cache re-verification: 12 structural checks passed")
 
-# The seal must preserve the allocator generation across the verifier call.
+# The seal captures the final allocator generation, which may be newer than
+# the boot-map installation baseline after guarded page-table allocations.
 seal = ASM[ASM.index("address_space_build_seal:"): ]
-assert "mov r14, rdx" in seal
+assert "mov r14, [rax + PAGE_ALLOCATOR_INFO.generation]" in seal
+assert "cmp r14, rdx" in seal and "jb .seal_generation" in seal
 assert "mov [r10 + ADDRESS_SPACE_BUILD_INFO.sealed_generation], r14" in seal
 assert "push r14" in seal and "pop r14" in seal
-print("address-space seal call-preservation checks passed")
+print("address-space final allocator-generation seal checks passed")
 
 
 # Milestone 38: final activation-readiness gate verifies allocator stability,
