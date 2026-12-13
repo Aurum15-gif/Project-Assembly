@@ -232,6 +232,9 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("lapic_ownership_status", entry)
         self.assertIn("lapic_claim_status", entry)
         self.assertIn("lapic_claim_transaction_fatal", entry)
+        self.assertLess(entry.index("call mmio_registry_claim"), entry.index("call mmio_registry_authorize_mapping"))
+        self.assertLess(entry.index("call mmio_registry_authorize_mapping"), entry.index("call cache_policy_range_is_uc"))
+        self.assertIn("lapic_mapping_policy_status", entry)
         self.assertIn("AP startup remains offline", entry)
 
     def test_startup_does_not_send_ipis_or_start_application_processors(self) -> None:
