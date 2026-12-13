@@ -55,6 +55,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_kernel_root_walk_ready",
             "serial_kernel_root_isolation_ready",
             "serial_irq_dispatch_smoke_ready",
+            "serial_apic_timer_ready",
         )
         self.assertEqual(len(serial_labels), len(BOOT_PROGRESS_MARKERS))
         call_positions = []
