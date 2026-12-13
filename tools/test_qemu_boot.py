@@ -115,8 +115,10 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertEqual(classify_serial_output(READY_MARKER), "INCOMPLETE")
 
     def test_timer_marker_requires_a_printed_nonzero_hex_tick_count(self):
-        markers = (*BOOT_PROGRESS_MARKERS[:-1], APIC_TIMER_MARKER + "0000000000000000")
-        self.assertEqual(classify_serial_output("\n".join((*markers, READY_MARKER))), "INCOMPLETE")
+        missing_count = (*BOOT_PROGRESS_MARKERS, READY_MARKER)
+        zero_count = (*BOOT_PROGRESS_MARKERS[:-1], APIC_TIMER_MARKER + "0000000000000000", READY_MARKER)
+        self.assertEqual(classify_serial_output("\n".join(missing_count)), "INCOMPLETE")
+        self.assertEqual(classify_serial_output("\n".join(zero_count)), "INCOMPLETE")
         self.assertEqual(classify_serial_output(ready_progress_output()), "READY")
 
     def test_out_of_order_startup_progress_is_incomplete(self):
