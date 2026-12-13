@@ -61,6 +61,8 @@ lapic_validate_resource_ownership:
     cmp dword [r12 + MADT_INFO.reserved], 0
     jne .invalid
     mov eax, [r12 + MADT_INFO.entry_count]
+    test eax, eax
+    jz .invalid
     cmp eax, MADT_MAX_ENTRIES
     ja .invalid
     mov eax, [r12 + MADT_INFO.processor_count]
