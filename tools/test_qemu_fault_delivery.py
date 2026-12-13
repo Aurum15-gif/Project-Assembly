@@ -5,12 +5,19 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-from qemu_boot_test import BOOT_PROGRESS_MARKERS, FATAL_MARKERS, READY_MARKER
+from qemu_boot_test import APIC_TIMER_MARKER, BOOT_PROGRESS_MARKERS, FATAL_MARKERS, READY_MARKER
 from qemu_fault_delivery_test import (
     NMI_DELIVERY_MARKER,
     build_nmi_qemu_command,
     validate_nmi_serial_output,
 )
+
+
+def _ready_markers(markers=BOOT_PROGRESS_MARKERS):
+    progress = list(markers)
+    if progress and progress[-1] == APIC_TIMER_MARKER:
+        progress[-1] += "0000000000000001"
+    return tuple(progress)
 
 
 class QemuNmiDeliveryTests(unittest.TestCase):
