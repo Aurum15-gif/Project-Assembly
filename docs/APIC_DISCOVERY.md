@@ -144,6 +144,10 @@ Startup now performs, in order:
    persistent table-allocation journal, rebuilds the complete active-root
    page-access registry, refreshes the all-root alias manifest, registers the
    exact LAPI mapping in the lifecycle ledger, and only then ends the guard.
+10. After the kernel-root handoff, register vector 32, enable the local APIC
+    timer in periodic mode (xAPIC MMIO or x2APIC MSRs), mask the legacy PICs,
+    and send EOI from the timer callback. Use 100 PIT channel-2 intervals to
+    measure one second, then require and print a nonzero tick count on serial.
 
 An APIC probe failure is reported without attempting to repair or reconfigure
 firmware APIC mode. The Stage 1 timer gate then fails closed rather than
