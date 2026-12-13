@@ -72,3 +72,9 @@ CI and documentation follow-up (2026-12-13):
 - The APIC guide and README were corrected to describe the implemented guarded xAPIC mapping rather than deferred PTE installation. These follow-ups change documentation only; they do not change kernel code.
 - Latest observed PR-head workflow run #49162457846 on `3c22c8ab8e8653f7a745c25cb95801f402a7f8c0` completed as failure with no workflow steps reported (`steps:null`). Earlier runs #2531–#2536 and #49161635597 exhibited the same pre-execution failure pattern. No runner-backed test, assembly, link, or QEMU result is available from these runs.
 - The PR description records the same validation boundary and remains draft. Do not merge until a runner-backed `make check`, native assembly/link, and OVMF/QEMU boot succeed.
+
+
+CI follow-up (2026-12-13, latest-head check):
+- PR-head run #2539 (#49162568229) on `ea4a6840870d7aae8c0df9a20dcfaa0526dbd548` again completed in approximately three seconds before runner allocation. The job record explicitly reports `runner_id: 0`, empty `runner_name`, and `steps: []`; the job-log endpoint returns `BlobNotFound`. No workflow command ran, so this is not a native build/test result or source diagnostic.
+- The workflow remains enabled and targets `ubuntu-24.04`; the failure is occurring before any job step. No rerun was initiated because repeated immediate failures with no runner or logs have not produced new validation evidence.
+- Keep PR #78 draft. `make check`, NASM assembly/link, and OVMF/QEMU boot remain unverified and are still required before merge.
