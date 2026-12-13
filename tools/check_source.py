@@ -1897,6 +1897,34 @@ if "tools/test_ecam_resource_ownership.py" not in MAKEFILE:
     raise AssertionError("PCIe ECAM resource-ownership reference tests are not in make check")
 print("PCIe ECAM: exactly one UC-capable EFI MMIO owner required; overlapping memory descriptors and boot reservations rejected; mapping and hardware access remain disabled.")
 
+# BSP Local APIC ownership preflight: validate the MADT page against the complete
+# UEFI memory inventory before any future registry claim or page-table mapping.
+LAPIC_OWNERSHIP = (ROOT / "kernel/bus/lapic_ownership.asm").read_text()
+if "kernel/bus/lapic_ownership.asm" not in BUILD or "kernel-lapic-ownership.o" not in BUILD:
+    raise AssertionError("BSP Local APIC ownership validator is not assembled and linked")
+if BUILD.count('"$BUILD/obj/kernel-lapic-ownership.o"') != 3:
+    raise AssertionError("BSP Local APIC ownership validator must be linked into both kernel outputs")
+for token in (
+    "GLOBAL lapic_validate_resource_ownership", "MADT_FLAG_VALID",
+    "MADT_FLAG_TRUNCATED", "MADT_INFO.local_apic_address",
+    "MEMORY_MAP_FLAG_VALID", "MEMORY_MAP_INFO.stored_count",
+    "EFI_MEMORY_MAPPED_IO", "MEMORY_RANGE_FLAG_MMIO",
+    "MEMORY_RANGE_FLAG_MAP_INELIGIBLE", "EFI_MEMORY_UC",
+    "MEMORY_MAP_MAX_RESERVATIONS", "fixed_records_disjoint",
+    "inventory_storage_disjoint",
+):
+    if token not in LAPIC_OWNERSHIP:
+        raise AssertionError(f"BSP Local APIC ownership validator is missing {token}")
+LAPIC_OWNERSHIP_CODE = "\\n".join(line.split(";", 1)[0] for line in LAPIC_OWNERSHIP.splitlines())
+for forbidden in (r"\\bin\\s+", r"\\bout\\s+", r"\\brdmsr\\b", r"\\bwrmsr\\b",
+                  r"\\bmov\\s+cr[0-4]\\s*,", r"\\binvlpg\\b"):
+    if re.search(forbidden, LAPIC_OWNERSHIP_CODE, re.IGNORECASE):
+        raise AssertionError(f"BSP Local APIC ownership preflight must remain metadata-only: {forbidden}")
+if "tools/test_lapic_resource_ownership.py" not in MAKEFILE:
+    raise AssertionError("BSP Local APIC ownership reference tests are not in make check")
+print("BSP Local APIC: one complete UC EFI MMIO descriptor must own the MADT register page; aliases and boot reservations rejected; mapping and register access remain disabled.")
+
+
 
 # PCIe ECAM authorization composes every earlier preflight with the exclusive
 # resource registry under a caller-provided global alias/map-mutation guard.
