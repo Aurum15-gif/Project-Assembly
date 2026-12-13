@@ -2,6 +2,17 @@
 
 Earlier milestones, newest first. The current milestone is in the [README](../README.md).
 
+## firmware isolation after kernel-root activation (Milestone 181)
+
+After the M180 self-walk, startup walks two addresses in the live kernel root
+that must not be mapped and requires `PAGING_ERROR_NOT_PRESENT` for each:
+the former firmware root page at its identity address and the null page at
+VA 0. This verifies those two absent aliases; it does not prove that every
+former firmware page-table page is inaccessible through all possible aliases.
+Failure prints the stage, VA, and flags, then halts. The QEMU boot test requires
+the isolation marker before READY, and `tools/check_source.py` enforces both
+negative walks.
+
 ## post-activation kernel-root self-walk (Milestone 180)
 
 After the M179 CR3 handoff, the kernel walks its own live page tables. The new
