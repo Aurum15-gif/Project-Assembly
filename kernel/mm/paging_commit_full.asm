@@ -48,7 +48,6 @@ EXTERN paging_walk_virtual
 EXTERN paging_commit_map_4k
 EXTERN paging_mapping_policy_validate
 EXTERN paging_aperture_authorize_commit
-EXTERN paging_aperture_authorize_plan
 EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_release
 
@@ -495,22 +494,6 @@ paging_commit_map_4k_full:
     call paging_full_verify_writable_alias
     test eax, eax
     jnz .full_alias_error
-
-    ; Aperture commits must prove the exact manifest slot before any
-    ; allocator callback can create ownership side effects. This reuses the
-    ; reservation's exact-plan validator; the sealed authorizer below still
-    ; repeats the check after callbacks immediately before publication.
-    cmp qword [r12 + PAGING_EDIT_CONTEXT.reserved], 0
-    je .full_aperture_plan_authorized
-    mov rdi, r12
-    mov rsi, [rbp + PAGING_EDIT_PLAN.virtual_address]
-    mov rdx, [rbp + PAGING_EDIT_PLAN.physical_address]
-    mov ecx, [rbp + PAGING_EDIT_PLAN.map_flags]
-    mov r8d, PAGE_ALLOCATOR_PAGE_SIZE
-    call paging_aperture_authorize_plan
-    test eax, eax
-    jnz .full_context_error
-.full_aperture_plan_authorized:
 
     ; Allocate/verify/zero every missing child table before modifying any link.
     mov dword [rsp + FULL_LOCAL_INDEX], 0

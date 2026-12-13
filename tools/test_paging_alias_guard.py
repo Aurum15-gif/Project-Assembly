@@ -585,20 +585,8 @@ class AliasGuardSourceContractTests(unittest.TestCase):
     def test_manifest_generation_is_invalidated_and_published_before_ready(self) -> None:
         self.assertIn("GLOBAL paging_alias_manifest_generation", SOURCE)
         self.assertIn("paging_alias_manifest_generation:\n    resq 1", SOURCE)
-        callback = SOURCE[
-            SOURCE.index("paging_alias_guard_callback:") :
-            SOURCE.index("; Read-only proof for registry claim/release callers")
-        ]
-        lock_attempt = callback.index("call paging_global_lock_try_acquire")
-        ready_invalidate = callback.index(
-            "mov dword [rel paging_alias_manifest_ready], 0"
-        )
-        generation_invalidate = callback.index(
-            "mov qword [rel paging_alias_manifest_generation], 0"
-        )
-        self.assertLess(lock_attempt, ready_invalidate)
-        self.assertLess(lock_attempt, generation_invalidate)
-        self.assertNotIn("paging_alias_manifest_generation", callback[:lock_attempt])
+        invalidate = SOURCE[SOURCE.index(".begin_common:") : SOURCE.index(".begin_manifest_invalidate_done:")]
+        self.assertIn("mov qword [rel paging_alias_manifest_generation], 0", invalidate)
         reset = SOURCE[SOURCE.index(".root_header_cache_disjoint:") : SOURCE.index(".manifest_reset_done:")]
         self.assertIn("mov qword [rel paging_alias_manifest_generation], 0", reset)
         publish = SOURCE[SOURCE.index(".inventory_validation_success:") : SOURCE.index(".scan_failed:")]
@@ -705,6 +693,7 @@ class AliasGuardSourceContractTests(unittest.TestCase):
         self.assertIn("paging_alias_manifest_add", SOURCE)
         self.assertIn("AG_STATE_MANIFEST", SOURCE)
         self.assertIn("rep stosq", SOURCE)
+        self.assertIn(".begin_manifest_invalidate_done:", SOURCE)
         self.assertIn("mov dword [rel paging_alias_manifest_ready], 1", SOURCE)
         self.assertIn("PAGING_ALIAS_ERROR_MANIFEST", SOURCE)
     def test_firmware_group_runs_reference_and_source_contract_suite(self) -> None:

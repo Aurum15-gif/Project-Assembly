@@ -130,7 +130,7 @@ struc PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE
     .table_capacity:       resd 1
     .table_count:          resd 1
     .flags:                resd 1
-    .mutation_count:       resd 1 ; cumulative successful allocate/release callbacks, including rollback; saturates fail-closed
+    .reserved:             resd 1
 endstruc
 %if PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE_size != 32
     %error "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE must remain 32 bytes"

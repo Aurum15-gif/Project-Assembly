@@ -16,15 +16,12 @@ DEFAULT REL
 %include "include/page_access.inc"
 %include "include/direct_map.inc"
 %include "include/cache_policy.inc"
-%include "include/paging_aperture.inc"
 EXTERN direct_map_install
 EXTERN boot_map_install
 EXTERN boot_map_target_validate
 EXTERN page_allocator_validate_mapping_owner
 EXTERN page_allocator_validate_table_owner_claim
 EXTERN paging_space_register_verified
-EXTERN paging_aperture_verify
-EXTERN paging_aperture_bind_root_resolver
 EXTERN paging_walk_virtual
 EXTERN paging_space_seal_for_activation
 EXTERN paging_space_validate_pair
@@ -364,8 +361,8 @@ address_space_build_inactive:
     jnz .allocator_error
     cmp dword [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags], PAGE_ALLOCATOR_TABLE_COOKIE_VALID
     jne .allocator_error
-    cmp dword [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count], -1
-    je .allocator_error
+    cmp dword [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.reserved], 0
+    jne .allocator_error
     mov ecx, [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
     mov r8d, [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity]
     test r8d, r8d
@@ -3372,98 +3369,6 @@ address_space_build_seal:
     pop r13
     pop r12
     pop rbx
-    ret
-
-
-; Verify a pre-reserved aperture and bind its resolver after the paging-space
-; activation seal. This is deliberately separate from prepare_activation:
-; callers reserve the range after root registration, then invoke this gate
-; after prepare_activation has sealed the candidate space and before CR3 switch.
-; RDI=root set, RSI=space info, RDX=space context, RCX=capability,
-; R8=caller-owned resolver context, R9=CACHE_POLICY_INFO *,
-; stack arg 7=PAGING_ALIAS_GUARD_CONTEXT *.
-; -> EAX=PAGING_APERTURE_ERROR_*.
-; IF must be clear. The reservation remains VERIFIED if binding fails, so the
-; caller may correct the supplied contexts and retry without rebuilding it.
-GLOBAL address_space_build_bind_aperture_resolver
-address_space_build_bind_aperture_resolver:
-    test rdi, rdi
-    jz .apgate_input
-    test rsi, rsi
-    jz .apgate_input
-    test rdx, rdx
-    jz .apgate_input
-    test rcx, rcx
-    jz .apgate_input
-    test r8, r8
-    jz .apgate_input
-    test r9, r9
-    jz .apgate_input
-    mov r10, [rsp + 8]
-    test r10, r10
-    jz .apgate_input
-    test r10, 7
-    jnz .apgate_input
-    mov rax, r10
-    add rax, PAGING_ALIAS_GUARD_CONTEXT_size
-    jc .apgate_input
-    pushfq
-    pop rax
-    test rax, 0x200
-    jnz .apgate_if
-    push rbx
-    push rbp
-    push r12
-    push r13
-    push r14
-    push r15
-    sub rsp, 8
-    mov [rsp], r10
-    mov rbx, rdi
-    mov rbp, rsi
-    mov r12, rdx
-    mov r13, rcx
-    mov r14, r8
-    mov r15, r9
-    ; Reject a guard context for any inventory other than this exact root set
-    ; before transitioning the reservation from RESERVED to VERIFIED.
-    cmp [r10 + PAGING_ALIAS_GUARD_CONTEXT.root_set], rbx
-    jne .apgate_input_stack
-
-    mov rdi, rbx
-    mov rsi, rbp
-    mov rdx, r12
-    mov rcx, r13
-    call paging_aperture_verify
-    test eax, eax
-    jnz .apgate_return
-
-    mov rdi, rbx
-    mov rsi, rbp
-    mov rdx, r12
-    mov rcx, r13
-    mov r8, r14
-    mov r9, r15
-    ; The seventh argument is already staged at [RSP] for the binder call.
-    call paging_aperture_bind_root_resolver
-    jmp .apgate_return
-
-.apgate_input_stack:
-    mov eax, PAGING_APERTURE_ERROR_INPUT
-.apgate_return:
-    add rsp, 8
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbp
-    pop rbx
-    ret
-.apgate_if:
-    mov eax, PAGING_APERTURE_ERROR_IF_ENABLED
-    ret
-.apgate_input:
-    mov eax, PAGING_APERTURE_ERROR_INPUT
     ret
 
 
