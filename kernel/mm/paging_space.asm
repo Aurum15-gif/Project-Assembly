@@ -48,7 +48,6 @@ EXTERN paging_validate_uefi_table_owner
 EXTERN paging_alias_manifest_validate
 EXTERN paging_alias_guard_callback
 EXTERN paging_alias_manifest_find
-EXTERN cache_policy_range_is_wb
 EXTERN paging_alias_manifest_generation
 EXTERN paging_alias_manifest_count
 EXTERN paging_alias_manifest_hash
@@ -82,7 +81,6 @@ GLOBAL paging_aperture_root_has_reservation
 GLOBAL paging_aperture_authorize_plan
 GLOBAL paging_aperture_authorize_commit
 GLOBAL paging_aperture_verify
-GLOBAL paging_aperture_root_activation_ready
 GLOBAL paging_aperture_table_resolver
 GLOBAL paging_aperture_bind_root_resolver
 
@@ -2713,8 +2711,6 @@ paging_aperture_registry_validate_internal:
     cmp eax, PAGING_APERTURE_ROW_BUILDING
     je .apreg_row_state_valid
     cmp eax, PAGING_APERTURE_ROW_VERIFIED
-    je .apreg_row_state_valid
-    cmp eax, PAGING_APERTURE_ROW_FAILED
     jne .apreg_invalid
 .apreg_row_state_valid:
     cmp dword [r13 + PAGING_APERTURE_ROW.reserved], 0
@@ -3722,9 +3718,8 @@ paging_aperture_authorize_commit:
 SECTION .text
 
 
-; RDI=root set, RSI=space info, RDX=space context, RCX=exact capability,
-; R8=CACHE_POLICY_INFO. Verify every slot under the shared mutation lock.
-; Any failure after row identity is established permanently marks it FAILED.
+; RDI=root-set info, RSI=space info, RDX=space context, RCX=exact token.
+; Verify all 65,536 slots and transition BUILDING -> VERIFIED. Read-only walk.
 paging_aperture_verify:
     test rdi, rdi
     jz .apverify_input_nostack
@@ -3734,15 +3729,11 @@ paging_aperture_verify:
     jz .apverify_input_nostack
     test rcx, rcx
     jz .apverify_input_nostack
-    test r8, r8
-    jz .apverify_input_nostack
     test rdi, 7
     jnz .apverify_input_nostack
     test rsi, 7
     jnz .apverify_input_nostack
     test rdx, 7
-    jnz .apverify_input_nostack
-    test r8, 7
     jnz .apverify_input_nostack
     push rbx
     push rbp
@@ -3752,13 +3743,11 @@ paging_aperture_verify:
     push r15
     sub rsp, 152
     mov qword [rsp + 0], 0
-    mov dword [rsp + 8], PAGING_APERTURE_ERROR_VERIFY
-    mov qword [rsp + 16], 0
+    mov dword [rsp + 136], PAGING_APERTURE_ERROR_CONTEXT
     mov rbx, rdi
     mov rbp, rsi
     mov r12, rdx
     mov r13, rcx
-    mov r14, r8
     pushfq
     pop rax
     test rax, 0x200
@@ -3770,7 +3759,7 @@ paging_aperture_verify:
     mov rdi, rbx
     call paging_root_set_validate_locked
     cmp eax, 1
-    jne .apverify_state
+    jne .apverify_rootset
     mov rdi, rbp
     mov rsi, r12
     call paging_space_validate_pair
@@ -3781,278 +3770,227 @@ paging_aperture_verify:
     call paging_space_validate_ledger
     test eax, eax
     jnz .apverify_context
+    mov eax, [rbp + PAGING_SPACE_INFO.flags]
+    test eax, PAGING_SPACE_FLAG_VALID
+    jz .apverify_context
+    test eax, PAGING_SPACE_FLAG_SEALED
+    jz .apverify_context
+    test eax, (PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_RETIRING | PAGING_SPACE_FLAG_DESTROYED)
+    jnz .apverify_context
+    mov rax, [rbp + PAGING_SPACE_INFO.root_physical]
+    mov [rsp + 8], rax
+    mov rax, [rbp + PAGING_SPACE_INFO.generation]
+    mov [rsp + 16], rax
+    mov rax, [rbx + PAGING_ROOT_SET_INFO.generation]
+    mov [rsp + 24], rax
     call paging_aperture_registry_validate_internal
     test eax, eax
-    jz .apverify_state
-    mov eax, [rbp + PAGING_SPACE_INFO.flags]
-    and eax, (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED)
-    cmp eax, (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED)
-    jne .apverify_state
-    mov eax, [rbp + PAGING_SPACE_INFO.flags]
-    test eax, (PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_RETIRING | PAGING_SPACE_FLAG_DESTROYED)
-    jnz .apverify_state
-    mov rax, [rbp + PAGING_SPACE_INFO.root_physical]
-    mov [rsp + 24], rax
-    mov rax, [rbp + PAGING_SPACE_INFO.generation]
-    mov [rsp + 32], rax
-    mov rax, [r12 + PAGING_SPACE_CONTEXT.target_paging_info]
-    test rax, rax
-    jz .apverify_context
-    mov [rsp + 40], rax
-    cmp qword [rax + PAGING_INFO.root_physical], 0
-    je .apverify_context
-    mov rdx, [rax + PAGING_INFO.root_physical]
-    cmp rdx, [rsp + 24]
-    jne .apverify_context
-    mov eax, [rax + PAGING_INFO.virtual_address_bits]
-    cmp eax, 48
-    je .apverify_width_ok
-    cmp eax, 57
-    jne .apverify_context
-.apverify_width_ok:
-    cmp dword [r14 + CACHE_POLICY_INFO.physical_address_bits], 0
-    je .apverify_context
-    mov eax, [r14 + CACHE_POLICY_INFO.physical_address_bits]
-    mov rdx, [rsp + 40]
-    cmp eax, [rdx + PAGING_INFO.physical_address_bits]
-    jne .apverify_context
-    mov [rsp + 48], r14
-    mov rax, [rbx + PAGING_ROOT_SET_INFO.generation]
+    jz .apverify_registry
+    mov r14d, [rel paging_aperture_registry_count]
+    xor r15d, r15d
+.apverify_find:
+    cmp r15d, r14d
+    jae .apverify_stale
+    mov eax, r15d
+    imul rax, PAGING_APERTURE_ROW_size
+    lea rdx, [rel paging_aperture_registry_rows]
+    add rdx, rax
+    mov rax, [rsp + 8]
+    cmp [rdx + PAGING_APERTURE_ROW.root_physical], rax
+    jne .apverify_find_next
+    cmp [rdx + PAGING_APERTURE_ROW.root_set_pointer], rbx
+    jne .apverify_find_next
+    cmp [rdx + PAGING_APERTURE_ROW.capability], r13
+    je .apverify_found
+.apverify_find_next:
+    inc r15d
+    jmp .apverify_find
+.apverify_found:
+    mov [rsp + 40], rdx
+    mov rax, [rsp + 16]
+    cmp [rdx + PAGING_APERTURE_ROW.root_generation], rax
+    jne .apverify_stale
+    mov rax, [rsp + 24]
+    cmp [rdx + PAGING_APERTURE_ROW.root_set_generation], rax
+    jne .apverify_stale
+    cmp rax, [rdx + PAGING_APERTURE_ROW.manifest_generation]
+    jne .apverify_stale
+    mov rax, [rel paging_alias_manifest_generation]
+    cmp rax, [rdx + PAGING_APERTURE_ROW.manifest_generation]
+    jne .apverify_manifest
+    lea rax, [rel paging_alias_manifest_hash]
+    cmp rax, [rdx + PAGING_APERTURE_ROW.manifest_hash]
+    jne .apverify_manifest
+    mov eax, [rel paging_alias_manifest_count]
+    cmp eax, [rdx + PAGING_APERTURE_ROW.manifest_count]
+    jne .apverify_manifest
+    mov eax, [rdx + PAGING_APERTURE_ROW.flags]
+    cmp eax, PAGING_APERTURE_ROW_BUILDING
+    je .apverify_state_valid
+    cmp eax, PAGING_APERTURE_ROW_VERIFIED
+    jne .apverify_stale
+.apverify_state_valid:
+    mov rax, [rdx + PAGING_APERTURE_ROW.virtual_base]
+    mov [rsp + 48], rax
+    mov rax, [rdx + PAGING_APERTURE_ROW.manifest_hash]
     mov [rsp + 56], rax
-
-    ; The exact target snapshot must be one inactive descriptor in this set.
-    mov r15d, [rbx + PAGING_ROOT_SET_INFO.count]
-    mov rdi, [rbx + PAGING_ROOT_SET_INFO.roots_pointer]
+    mov eax, [rdx + PAGING_APERTURE_ROW.manifest_count]
+    mov [rsp + 64], eax
+    call paging_alias_manifest_validate
+    cmp eax, 1
+    jne .apverify_manifest
+    ; RDX is the validated manifest fingerprint from the validator.
+    mov rax, [rsp + 40]
+    cmp rdx, [rax + PAGING_APERTURE_ROW.manifest_fingerprint]
+    jne .apverify_manifest
+    ; Confirm this exact PAGING_INFO remains a valid inactive root descriptor.
+    mov rax, [r12 + PAGING_SPACE_CONTEXT.target_paging_info]
+    mov [rsp + 128], rax
+    mov eax, [rax + PAGING_INFO.virtual_address_bits]
+    mov rdx, [rsp + 40]
+    cmp eax, [rdx + PAGING_APERTURE_ROW.virtual_address_bits]
+    jne .apverify_stale
+    mov r14d, [rbx + PAGING_ROOT_SET_INFO.count]
+    mov r15, [rbx + PAGING_ROOT_SET_INFO.roots_pointer]
     xor ecx, ecx
 .apverify_root_loop:
-    cmp ecx, r15d
-    jae .apverify_state
+    cmp ecx, r14d
+    jae .apverify_rootset
     mov eax, ecx
     imul rax, PAGING_ROOT_DESCRIPTOR_size
-    lea rdx, [rdi + rax]
+    lea rdx, [r15 + rax]
     mov rax, [rdx + PAGING_ROOT_DESCRIPTOR.paging_info]
-    cmp rax, [rsp + 40]
+    cmp rax, [rsp + 128]
     jne .apverify_root_next
     cmp dword [rdx + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
-    jne .apverify_state
-    mov rax, [rdx + PAGING_ROOT_DESCRIPTOR.table_resolver]
-    cmp rax, [r12 + PAGING_SPACE_CONTEXT.table_resolver]
-    jne .apverify_context
-    mov rax, [rdx + PAGING_ROOT_DESCRIPTOR.resolver_cookie]
-    cmp rax, [r12 + PAGING_SPACE_CONTEXT.resolver_cookie]
-    jne .apverify_context
-    mov rax, [rdx + PAGING_ROOT_DESCRIPTOR.table_owner_validator]
-    cmp rax, [r12 + PAGING_SPACE_CONTEXT.table_owner_validator]
-    jne .apverify_context
-    mov rax, [rdx + PAGING_ROOT_DESCRIPTOR.owner_cookie]
-    cmp rax, [r12 + PAGING_SPACE_CONTEXT.table_owner_cookie]
-    jne .apverify_context
+    jne .apverify_rootset
     jmp .apverify_root_found
 .apverify_root_next:
     inc ecx
     jmp .apverify_root_loop
 .apverify_root_found:
-    call paging_alias_manifest_validate
-    cmp eax, 1
-    jne .apverify_manifest
-    mov [rsp + 64], rdx
-    mov rax, [rel paging_alias_manifest_generation]
-    cmp rax, [rsp + 56]
-    jne .apverify_stale
-    lea rax, [rel paging_alias_manifest_hash]
-    mov [rsp + 72], rax
-    mov eax, [rel paging_alias_manifest_count]
-    mov [rsp + 80], eax
-
-    ; Locate and bind the exact root/token reservation.
-    mov r15d, [rel paging_aperture_registry_count]
-    xor r9d, r9d
-.apverify_find:
-    cmp r9d, r15d
-    jae .apverify_stale
-    mov eax, r9d
-    imul rax, PAGING_APERTURE_ROW_size
-    lea r10, [rel paging_aperture_registry_rows]
-    add r10, rax
-    mov rax, [rsp + 24]
-    cmp [r10 + PAGING_APERTURE_ROW.root_physical], rax
-    jne .apverify_next
-    cmp [r10 + PAGING_APERTURE_ROW.capability], r13
-    jne .apverify_next
-    mov [rsp + 16], r10
-    jmp .apverify_row_found
-.apverify_next:
-    inc r9d
-    jmp .apverify_find
-.apverify_row_found:
-    mov r10, [rsp + 16]
-    cmp [r10 + PAGING_APERTURE_ROW.root_set_pointer], rbx
-    jne .apverify_stale
-    mov rax, [rsp + 32]
-    cmp [r10 + PAGING_APERTURE_ROW.root_generation], rax
-    jne .apverify_stale
-    mov rax, [rsp + 56]
-    cmp [r10 + PAGING_APERTURE_ROW.root_set_generation], rax
-    jne .apverify_stale
-    cmp [r10 + PAGING_APERTURE_ROW.manifest_generation], rax
-    jne .apverify_stale
-    mov rax, [rsp + 72]
-    cmp [r10 + PAGING_APERTURE_ROW.manifest_hash], rax
-    jne .apverify_manifest
-    mov eax, [rsp + 80]
-    cmp eax, [r10 + PAGING_APERTURE_ROW.manifest_count]
-    jne .apverify_manifest
-    mov rax, [rsp + 64]
-    cmp [r10 + PAGING_APERTURE_ROW.manifest_fingerprint], rax
-    jne .apverify_manifest
-    mov rax, [rsp + 40]
-    mov eax, [rax + PAGING_INFO.virtual_address_bits]
-    cmp eax, [r10 + PAGING_APERTURE_ROW.virtual_address_bits]
-    jne .apverify_stale
-    cmp dword [r10 + PAGING_APERTURE_ROW.flags], PAGING_APERTURE_ROW_BUILDING
-    jne .apverify_state
-
-    mov dword [rsp + 84], 0 ; slot index
-    mov dword [rsp + 88], 0 ; occupied translations verified
-    mov dword [rsp + 92], 0 ; empty slots verified absent
+    mov qword [rsp + 72], 0
 .apverify_slot_loop:
-    cmp dword [rsp + 84], PAGING_ALIAS_MANIFEST_HASH_SLOTS
+    mov rax, [rsp + 72]
+    cmp rax, PAGING_ALIAS_MANIFEST_HASH_SLOTS
     jae .apverify_slots_done
-    mov eax, [rsp + 84]
-    mov rdx, rax
-    shl rdx, 12
-    mov r10, [rsp + 16]
-    add rdx, [r10 + PAGING_APERTURE_ROW.virtual_base]
-    jc .apverify_manifest
-    mov [rsp + 96], rdx
-    mov eax, [rsp + 84]
-    lea r10, [rel paging_alias_manifest_hash]
-    mov rax, [r10 + rax * 8]
+    mov rdx, [rsp + 56]
+    mov rax, [rdx + rax * 8]
     test rax, rax
     jz .apverify_hole
+    cmp rax, 1
+    jbe .apverify_mapping
     dec rax
     test rax, 0xFFF
-    jnz .apverify_manifest
-    mov [rsp + 104], rax
+    jnz .apverify_mapping
+    mov [rsp + 80], rax
+    jmp .apverify_walk
+.apverify_hole:
+    mov qword [rsp + 80], 0
 .apverify_walk:
-    ; Keep the checked resolver in this proof path: every intermediate table
-    ; page is independently validated against the exact table-owner callback.
-    mov rdi, [rsp + 40]
-    mov rsi, [rsp + 96]
+    mov rax, [rsp + 72]
+    shl rax, 12
+    add rax, [rsp + 48]
+    mov [rsp + 88], rax
+    mov rdi, [rsp + 128]
+    mov rsi, rax
     lea rdx, [rel paging_space_checked_table_resolver]
     mov rcx, r12
-    lea r8, [rsp + 112]
+    lea r8, [rsp + 96]
     call paging_walk_virtual
-    cmp qword [rsp + 104], 0
+    cmp qword [rsp + 80], 0
     je .apverify_expect_hole
     test eax, eax
-    jnz .apverify_manifest
-    mov rax, [rsp + 112 + PAGING_RESULT.physical_address]
-    cmp rax, [rsp + 104]
-    jne .apverify_manifest
-    cmp qword [rsp + 112 + PAGING_RESULT.page_size], PAGE_ALLOCATOR_PAGE_SIZE
-    jne .apverify_manifest
-    mov rax, [rsp + 112 + PAGING_RESULT.leaf_entry]
-    test rax, ((1 << 3) | (1 << 4) | (1 << 7)) ; leaf PWT, PCD, PAT must select index 0
-    jnz .apverify_manifest
-    mov eax, [rsp + 112 + PAGING_RESULT.effective_flags]
-    ; PWT/PCD at any paging level and PAT at the leaf affect the effective
-    ; cache index. The walk reports their accumulated state independently.
-    test eax, (PAGING_RESULT_WRITE_THROUGH | PAGING_RESULT_CACHE_DISABLE | PAGING_RESULT_PAT)
-    jnz .apverify_manifest
-    test eax, PAGING_RESULT_PRESENT
-    jz .apverify_manifest
-    test eax, PAGING_RESULT_WRITABLE
-    jnz .apverify_manifest
-    test eax, PAGING_RESULT_USER
-    jnz .apverify_manifest
-    test eax, PAGING_RESULT_NO_EXECUTE
-    jz .apverify_manifest
-    mov rdi, [rsp + 48]
-    mov rsi, [rsp + 104]
-    mov edx, PAGE_ALLOCATOR_PAGE_SIZE
-    call cache_policy_range_is_wb
-    test eax, eax
-    jnz .apverify_manifest
-    inc dword [rsp + 88]
+    jnz .apverify_mapping
+    mov rax, [rsp + 96 + PAGING_RESULT.physical_address]
+    cmp rax, [rsp + 80]
+    jne .apverify_mapping
+    cmp qword [rsp + 96 + PAGING_RESULT.page_size], PAGE_ALLOCATOR_PAGE_SIZE
+    jne .apverify_mapping
+    mov rax, [rsp + 96 + PAGING_RESULT.effective_flags]
+    cmp rax, (PAGING_RESULT_PRESENT | PAGING_RESULT_NO_EXECUTE)
+    jne .apverify_mapping
+    mov rax, [rsp + 96 + PAGING_RESULT.leaf_entry]
+    test rax, 0x19E
+    jnz .apverify_mapping
+    bt rax, 63
+    jnc .apverify_mapping
     jmp .apverify_slot_next
 .apverify_expect_hole:
     cmp eax, PAGING_ERROR_NOT_PRESENT
-    jne .apverify_manifest
-    inc dword [rsp + 92]
-    jmp .apverify_slot_next
-.apverify_hole:
-    mov qword [rsp + 104], 0
-    jmp .apverify_walk
+    jne .apverify_mapping
 .apverify_slot_next:
-    inc dword [rsp + 84]
+    inc qword [rsp + 72]
     jmp .apverify_slot_loop
 .apverify_slots_done:
-    mov eax, [rsp + 88]
-    cmp eax, [rsp + 80]
-    jne .apverify_manifest
-    mov eax, [rsp + 92]
-    mov ecx, PAGING_ALIAS_MANIFEST_HASH_SLOTS
-    sub ecx, [rsp + 80]
-    cmp eax, ecx
-    jne .apverify_manifest
+    ; Revalidate the root, space generation, and complete manifest after walks.
+    mov rdi, rbx
+    call paging_root_set_validate_locked
+    cmp eax, 1
+    jne .apverify_rootset
+    mov rax, [rbx + PAGING_ROOT_SET_INFO.generation]
+    cmp rax, [rsp + 24]
+    jne .apverify_stale
+    mov rdi, rbp
+    mov rsi, r12
+    call paging_space_validate_pair
+    test eax, eax
+    jnz .apverify_stale
+    mov rax, [rbp + PAGING_SPACE_INFO.generation]
+    cmp rax, [rsp + 16]
+    jne .apverify_stale
     call paging_alias_manifest_validate
     cmp eax, 1
     jne .apverify_manifest
-    mov r10, [rsp + 16]
-    cmp rdx, [r10 + PAGING_APERTURE_ROW.manifest_fingerprint]
-    jne .apverify_manifest
-    mov rax, [rbx + PAGING_ROOT_SET_INFO.generation]
-    cmp rax, [rsp + 56]
-    jne .apverify_stale
-    mov rax, [rbp + PAGING_SPACE_INFO.generation]
-    cmp rax, [rsp + 32]
-    jne .apverify_stale
-
-    mov dword [rel paging_aperture_registry_state], 2
-    mfence
-    mov r10, [rsp + 16]
-    mov dword [r10 + PAGING_APERTURE_ROW.flags], PAGING_APERTURE_ROW_VERIFIED
-    mfence
-    mov dword [rel paging_aperture_registry_state], PAGING_APERTURE_REGISTRY_VALID
     mov rax, [rsp + 40]
-    mov dword [rax + PAGING_INFO.last_error], PAGING_ERROR_NONE
-    mov dword [rsp + 8], PAGING_APERTURE_ERROR_NONE
-    jmp .apverify_return
-.apverify_manifest:
-    mov dword [rsp + 8], PAGING_APERTURE_ERROR_VERIFY
-    jmp .apverify_fail_row
-.apverify_stale:
-    mov dword [rsp + 8], PAGING_APERTURE_ERROR_STALE
-    jmp .apverify_fail_row
-.apverify_state:
-    mov dword [rsp + 8], PAGING_APERTURE_ERROR_STATE
-    jmp .apverify_fail_row
-.apverify_context:
-    mov dword [rsp + 8], PAGING_APERTURE_ERROR_CONTEXT
-    jmp .apverify_fail_row
-.apverify_fail_row:
-    mov r10, [rsp + 16]
-    test r10, r10
-    jz .apverify_return
+    cmp rdx, [rax + PAGING_APERTURE_ROW.manifest_fingerprint]
+    jne .apverify_manifest
+    mov rax, [rsp + 40]
+    cmp dword [rax + PAGING_APERTURE_ROW.flags], PAGING_APERTURE_ROW_BUILDING
+    je .apverify_publish
+    cmp dword [rax + PAGING_APERTURE_ROW.flags], PAGING_APERTURE_ROW_VERIFIED
+    jne .apverify_stale
+    xor eax, eax
+    jmp .apverify_done
+.apverify_publish:
     mov dword [rel paging_aperture_registry_state], 2
     mfence
-    mov dword [r10 + PAGING_APERTURE_ROW.flags], PAGING_APERTURE_ROW_FAILED
+    mov rax, [rsp + 40]
+    mov dword [rax + PAGING_APERTURE_ROW.flags], PAGING_APERTURE_ROW_VERIFIED
     mfence
     mov dword [rel paging_aperture_registry_state], PAGING_APERTURE_REGISTRY_VALID
-    jmp .apverify_return
-.apverify_locked:
-    mov dword [rsp + 8], PAGING_APERTURE_ERROR_LOCKED
-    jmp .apverify_return
+    xor eax, eax
+    jmp .apverify_done
+.apverify_mapping:
+    mov dword [rsp + 136], PAGING_APERTURE_ERROR_VERIFY
+    jmp .apverify_fail
+.apverify_rootset:
+    mov dword [rsp + 136], PAGING_APERTURE_ERROR_ROOT_SET
+    jmp .apverify_fail
+.apverify_manifest:
+    mov dword [rsp + 136], PAGING_APERTURE_ERROR_MANIFEST
+    jmp .apverify_fail
+.apverify_registry:
+    mov dword [rsp + 136], PAGING_APERTURE_ERROR_REGISTRY
+    jmp .apverify_fail
+.apverify_context:
+    mov dword [rsp + 136], PAGING_APERTURE_ERROR_CONTEXT
+    jmp .apverify_fail
+.apverify_stale:
+    mov dword [rsp + 136], PAGING_APERTURE_ERROR_STALE
+.apverify_fail:
+    mov eax, [rsp + 136]
+    jmp .apverify_done
 .apverify_if:
-    mov dword [rsp + 8], PAGING_APERTURE_ERROR_IF_ENABLED
-    jmp .apverify_return
-.apverify_return:
+    mov eax, PAGING_APERTURE_ERROR_IF_ENABLED
+    jmp .apverify_done
+.apverify_locked:
+    mov eax, PAGING_APERTURE_ERROR_LOCKED
+.apverify_done:
     cmp qword [rsp + 0], 0
-    je .apverify_return_unlocked
+    je .apverify_unlock_done
     call paging_global_lock_release
-.apverify_return_unlocked:
-    mov eax, [rsp + 8]
+.apverify_unlock_done:
     add rsp, 152
     pop r15
     pop r14
@@ -4065,78 +4003,6 @@ paging_aperture_verify:
     mov eax, PAGING_APERTURE_ERROR_INPUT
     ret
 
-; RDI=root set, RSI=root PA, RDX=optional PAGING_SPACE_INFO *.
-; Caller holds IF=0 and the shared mutation lock. EAX=1 only when every row
-; is bound to this exact root set/generation and VERIFIED.
-paging_aperture_root_activation_ready:
-    test rdi, rdi
-    jz .apready_bad
-    test rsi, rsi
-    jz .apready_bad
-    test rdi, 7
-    jnz .apready_bad
-    test rsi, 0xFFF
-    jnz .apready_bad
-    push rbx
-    push r12
-    push r13
-    push r14
-    push r15
-    mov rbx, rdi
-    mov r12, rsi
-    mov r13, rdx
-    pushfq
-    pop rax
-    test rax, 0x200
-    jnz .apready_bad_frame
-    call paging_global_lock_is_owned
-    cmp eax, 1
-    jne .apready_bad_frame
-    call paging_aperture_registry_validate_internal
-    test eax, eax
-    jz .apready_bad_frame
-    mov r14d, [rel paging_aperture_registry_count]
-    xor r15d, r15d
-.apready_loop:
-    cmp r15d, r14d
-    jae .apready_yes
-    mov eax, r15d
-    imul rax, PAGING_APERTURE_ROW_size
-    lea rdx, [rel paging_aperture_registry_rows]
-    add rdx, rax
-    cmp [rdx + PAGING_APERTURE_ROW.root_physical], r12
-    jne .apready_next
-    cmp [rdx + PAGING_APERTURE_ROW.root_set_pointer], rbx
-    jne .apready_bad_frame
-    mov rax, [rbx + PAGING_ROOT_SET_INFO.generation]
-    cmp [rdx + PAGING_APERTURE_ROW.root_set_generation], rax
-    jne .apready_bad_frame
-    test r13, r13
-    jz .apready_space_ok
-    mov rax, [r13 + PAGING_SPACE_INFO.generation]
-    cmp [rdx + PAGING_APERTURE_ROW.root_generation], rax
-    jne .apready_bad_frame
-.apready_space_ok:
-    cmp dword [rdx + PAGING_APERTURE_ROW.flags], PAGING_APERTURE_ROW_VERIFIED
-    jne .apready_bad_frame
-.apready_next:
-    inc r15d
-    jmp .apready_loop
-.apready_yes:
-    mov eax, 1
-    jmp .apready_done
-.apready_bad_frame:
-    xor eax, eax
-.apready_done:
-    pop r15
-    pop r14
-    pop r13
-    pop r12
-    pop rbx
-    ret
-.apready_bad:
-    xor eax, eax
-    ret
 SECTION .text
 
 

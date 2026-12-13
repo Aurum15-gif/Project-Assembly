@@ -5,7 +5,6 @@
 %define PAGING_APERTURE_ROW_RESERVED       1
 %define PAGING_APERTURE_ROW_BUILDING       2
 %define PAGING_APERTURE_ROW_VERIFIED       3
-%define PAGING_APERTURE_ROW_FAILED         4
 
 %define PAGING_APERTURE_ERROR_NONE       0
 %define PAGING_APERTURE_ERROR_INPUT      45
@@ -21,7 +20,6 @@
 %define PAGING_APERTURE_ERROR_REGISTRY   55
 %define PAGING_APERTURE_ERROR_STALE      56
 %define PAGING_APERTURE_ERROR_VERIFY     57
-%define PAGING_APERTURE_ERROR_STATE      58
 
 ; Construction authority is stored separately from the stable 96-byte row ABI.
 %define PAGING_APERTURE_SIDECAR_EMPTY 0
@@ -83,8 +81,8 @@ endstruc
 ; Returns EAX=PAGING_APERTURE_ERROR_* and RDX=opaque capability on success.
 ; Release requires the same root/space records and exact capability.
 ; Resolver: RDI=table PA, RSI=PAGING_APERTURE_RESOLVER_CONTEXT *; RAX=VA or 0.
-; Verify: RDI=root-set info, RSI=space info, RDX=space context, RCX=token,
-; R8=CACHE_POLICY_INFO *. Verifies every slot and transitions BUILDING -> VERIFIED.
+; Verify: RDI=root-set info, RSI=space info, RDX=space context, RCX=token;
+; EAX=status. Verifies all slots and transitions BUILDING -> VERIFIED.
 ; Check: RDI=root PA, RSI=VA, RDX=nonzero byte length; EAX=0 only if clear.
 ; Bind a VERIFIED reservation to the target root descriptor after verify.
 ; RDI=root set, RSI=space info, RDX=space context, RCX=capability, R8=64-byte resolver context,

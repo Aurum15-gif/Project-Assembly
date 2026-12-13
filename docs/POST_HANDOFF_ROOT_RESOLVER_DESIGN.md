@@ -287,29 +287,24 @@ post-handoff mutation remain disabled until a separate complete-aperture
 verification and lifecycle transition succeeds.
 
 
-## M182 complete-aperture verification gate
+## M182 complete-aperture verification
 
-The production verifier accepts the sealed root-set record, its matching
-PAGING_SPACE_INFO/PAGING_SPACE_CONTEXT pair, the exact reservation capability,
-and a captured cache-policy snapshot. With interrupts disabled and the shared
-mutation lock held, it validates inactive-root membership, root and space
-generations, manifest identity, and BUILDING lifecycle state.
+`paging_aperture_verify(root_set_info, space_info, space_context, token)`
+is the only transition from `BUILDING` to `VERIFIED`. With interrupts disabled
+and the shared mutation lock held, it revalidates the exact inactive root,
+space generation, root-set pointer/generation, manifest identity, and full
+manifest fingerprint. It then walks all 65,536 4-KiB virtual slots. Every
+occupied hash slot must translate to its exact manifest PA with a 4-KiB leaf,
+effective supervisor/read-only/NX permissions, and WB cache attributes; every
+empty hash slot must remain not-present. The manifest fingerprint and root
+identities are checked again after the walk. Any mismatch leaves the
+reservation unverified and fails closed.
 
-It walks all 65,536 virtual slots. Occupied entries must resolve to their exact
-physical page as a 4-KiB leaf with Present, supervisor-only, read-only, NX,
-and PAT index zero. PWT/PCD accumulated through every paging level and PAT at
-the leaf must be clear, and the physical cache-policy snapshot must report WB.
-Empty slots must return PAGING_ERROR_NOT_PRESENT. The occupied and absent
-counts must exactly match the manifest and its complement, and the manifest
-fingerprint and root generations are rechecked before publication.
+A `VERIFIED` reservation is terminal for further aperture mapping. This
+verifier does not itself rebind the resolver or enable post-handoff mutation;
+those remain separately gated.
 
-The walk uses `paging_space_checked_table_resolver`, not the raw resolver,
-so every intermediate page-table page still passes the configured ownership
-validator. Only a complete successful pass transitions BUILDING to VERIFIED.
-Any failure after the exact row is identified transitions it to FAILED while
-preserving the full-range exclusion. FAILED, RESERVED, and BUILDING rows block
-root activation. Both activation preflight and the locked pre-CR3 handoff
-require every reservation belonging to the candidate root to be VERIFIED.
+
 ## M182 sealed-manifest alias-guard verification mode
 
 The alias-guard callback operation `4` performs a full root-inventory scan

@@ -21,10 +21,6 @@ Implemented in current M182 work
 - Kernel-root activation validates the bound aperture immediately before CR3
   handoff. The handoff changes active/inactive descriptor flags but does not
   change root-set inventory generation.
-- PR #61 adds a full 65,536-slot production verifier, validates effective
-  permissions and WB cache policy, preserves page-table owner validation during
-  every walk, marks failed reservations terminal, and gates both activation
-  preflight and the final locked CR3 handoff on VERIFIED reservations.
 - The allocator table cookie now counts successful allocate/release callbacks
   and rejects counter exhaustion; the separate aperture sidecar remains
   zero-only and fail-closed.
