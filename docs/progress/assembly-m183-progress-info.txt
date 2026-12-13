@@ -86,7 +86,7 @@ Stage 1 timer follow-up (2026-12-13):
 
 
 QEMU done-when assertion refinement:
-- `tools/qemu_boot_test.py` now parses the 16-digit hexadecimal count immediately following the timer marker and treats a missing or zero count as incomplete, even if READY appears.
+- `tools/qemu_boot_test.py` now parses the 16-digit hexadecimal count immediately following the timer marker's required separating space and treats a missing or zero count as incomplete, even if READY appears.
 - `tools/test_qemu_boot.py` covers zero-count rejection and a nonzero-count READY fixture. The fake-QEMU success fixture emits the same marker/count format as the kernel serial routine.
 - This strengthens the done-when assertion but is not a substitute for running OVMF/QEMU; no runtime pass is claimed.
 
