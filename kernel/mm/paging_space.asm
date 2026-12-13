@@ -40,6 +40,7 @@ DEFAULT REL
 EXTERN paging_walk_virtual
 EXTERN paging_global_mutation_lock
 EXTERN paging_global_lock_try_acquire
+EXTERN paging_global_lock_is_owned
 EXTERN paging_global_lock_release
 EXTERN paging_global_lock_is_owned
 EXTERN paging_root_set_validate_locked
