@@ -117,6 +117,7 @@ class QemuBootHarnessTests(unittest.TestCase):
 
     def test_kernel_prints_tick_count_immediately_after_timer_marker_before_ready(self):
         entry = (Path(__file__).resolve().parents[1] / "kernel" / "entry.asm").read_text(encoding="utf-8")
+        self.assertIn("db 'Project Assembly: APIC timer ticks counted on serial for 1 s: ', 0", entry)
         marker = entry.index("lea rdi, [rel serial_apic_timer_ready]")
         marker_write = entry.index("call arch_serial_write", marker)
         count_load = entry.index("mov rdi, [rel kernel_apic_timer_ticks]", marker_write)
