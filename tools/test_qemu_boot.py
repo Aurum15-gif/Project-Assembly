@@ -17,6 +17,7 @@ from qemu_boot_test import (
     BOOT_PROGRESS_MARKERS,
     FATAL_MARKERS,
     READY_MARKER,
+    apic_timer_tick_count,
     build_qemu_command,
     classify_serial_output,
     missing_exception_boot_progress,
@@ -113,6 +114,13 @@ class QemuBootHarnessTests(unittest.TestCase):
 
     def test_idle_marker_without_startup_progress_is_incomplete(self):
         self.assertEqual(classify_serial_output(READY_MARKER), "INCOMPLETE")
+
+    def test_timer_tick_parser_requires_exact_sixteen_digit_hex_and_line_end(self):
+        self.assertEqual(apic_timer_tick_count(APIC_TIMER_MARKER + "00000000000000AF\\r\\n"), 0xAF)
+        self.assertEqual(apic_timer_tick_count(APIC_TIMER_MARKER + "0000000000000000\\n"), 0)
+        for suffix in ("00000000000000G1\\n", "00000000000000A\\n", "000000000000000AF\\n", "00000000000000AF"):
+            with self.subTest(suffix=suffix):
+                self.assertIsNone(apic_timer_tick_count(APIC_TIMER_MARKER + suffix))
 
     def test_timer_marker_requires_a_printed_nonzero_hex_tick_count(self):
         missing_count = (*BOOT_PROGRESS_MARKERS, READY_MARKER)
