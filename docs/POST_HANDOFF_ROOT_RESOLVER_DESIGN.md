@@ -416,6 +416,30 @@ descriptor/cookie identity, active architectural snapshot validation, and
 generation-neutral handoff. These checks are not native assembly/link or
 OVMF/QEMU runtime evidence; those validation gates remain mandatory.
 
+## Sealed root-inventory manifest refresh
+
+The initial firmware-root inventory scan (alias-guard operation 3) builds the
+manifest and seals the root set. Registering the inactive candidate root then
+advances the root-set generation. The original manifest is consequently stale
+and cannot authorize aperture reservation. Alias-guard operation 4 is
+validate-only and must continue to reject that stale generation.
+
+Alias-guard operation 5 performs a serialized rebuild for an already sealed
+inventory. It acquires the global mutation lock with IF=0, requires the exact
+COMPLETE|SEALED flags, invalidates the old manifest only after lock acquisition,
+and traverses every root in manifest-build mode. It rechecks the captured root
+set generation after traversal and publishes the new manifest generation and
+ready flag only after the full scan succeeds. The operation never clears or
+changes the root-set lifecycle flags. A failed scan leaves the manifest
+unavailable, so aperture reservation remains fail-closed.
+
+The boot path invokes operation 5 after candidate registration and successful
+address_space_build_prepare_activation, before root-activation preflight. This
+refresh includes the candidate root's complete table hierarchy and binds the
+manifest to the current root-set generation. Aperture reservation and
+verification must use that refreshed generation.
+
+
 ## Activation-generation sequencing constraint
 
 `address_space_build_bind_aperture_resolver` is documented and implemented as a post-`address_space_build_prepare_activation` operation. The preparation routine publishes an activation report containing `PAGE_ALLOCATOR_INFO.generation`; its idempotent revalidation requires that generation to remain exactly unchanged. `paging_commit_map_4k_full` can allocate intermediate page-table pages for missing aperture hierarchy and therefore mutate the allocator generation.
