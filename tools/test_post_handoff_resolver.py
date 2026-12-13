@@ -494,6 +494,38 @@ def verify_aperture_slots(
     return True
 
 
+
+@dataclass(frozen=True)
+class ApertureActivationReservation:
+    root_pa: int
+    root_set_identity: object
+    root_set_generation: int
+    space_generation: int
+    state: str
+
+
+def aperture_root_activation_ready(
+    reservations: tuple[ApertureActivationReservation, ...],
+    root_set_identity: object,
+    root_pa: int,
+    root_set_generation: int,
+    space_generation: int | None = None,
+) -> bool:
+    """Every reservation for this root must be VERIFIED and generation-bound."""
+    for reservation in reservations:
+        if reservation.root_pa != root_pa:
+            continue
+        if reservation.root_set_identity is not root_set_identity:
+            return False
+        if reservation.root_set_generation != root_set_generation:
+            return False
+        if space_generation is not None and reservation.space_generation != space_generation:
+            return False
+        if reservation.state != "verified":
+            return False
+    return True
+
+
 class FirmwareTableManifestTests(unittest.TestCase):
     def test_manifest_includes_every_level_and_root(self) -> None:
         root = minimal_root()
@@ -1146,26 +1178,67 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
         self.assertIn("call paging_aperture_authorize_commit", PAGING_COMMIT_FULL_SOURCE)
 
 
-    def test_production_verifier_scans_all_slots_and_publishes_verified_state(self) -> None:
-        block = PAGING_SPACE_SOURCE.split("paging_aperture_verify:", 1)[1]
-        self.assertIn("PAGING_ALIAS_MANIFEST_HASH_SLOTS", block)
-        self.assertIn("PAGING_ERROR_NOT_PRESENT", block)
-        self.assertIn("PAGING_RESULT_PRESENT | PAGING_RESULT_NO_EXECUTE", block)
-        self.assertIn("PAGING_RESULT.page_size", block)
-        self.assertIn("PAGING_RESULT.leaf_entry", block)
-        self.assertIn("test rax, 0x19E", block)
-        self.assertIn("bt rax, 63", block)
-        self.assertIn("PAGING_RESULT_WRITE_THROUGH", PAGING_SOURCE)
-        self.assertIn("PAGING_RESULT_CACHE_DISABLE", PAGING_SOURCE)
-        self.assertIn("PAGING_RESULT_PAT", PAGING_SOURCE)
+    def test_root_activation_requires_every_matching_aperture_reservation_verified(self) -> None:
+        root_set = object()
+        unrelated_root_set = object()
+        verified = ApertureActivationReservation(0x8000, root_set, 9, 12, "verified")
+        other_root = ApertureActivationReservation(0x9000, unrelated_root_set, 2, 3, "building")
+        self.assertTrue(aperture_root_activation_ready(
+            (verified, other_root), root_set, 0x8000, 9
+        ))
+        self.assertTrue(aperture_root_activation_ready(
+            (verified, other_root), root_set, 0x8000, 9, 12
+        ))
+        self.assertFalse(aperture_root_activation_ready(
+            (verified,), unrelated_root_set, 0x8000, 9
+        ))
+        self.assertFalse(aperture_root_activation_ready(
+            (verified,), root_set, 0x8000, 10
+        ))
+        self.assertFalse(aperture_root_activation_ready(
+            (verified,), root_set, 0x8000, 9, 13
+        ))
+        for state in ("reserved", "building", "failed"):
+            pending = ApertureActivationReservation(0x8000, root_set, 9, 12, state)
+            self.assertFalse(aperture_root_activation_ready(
+                (verified, pending), root_set, 0x8000, 9, 12
+            ))
+        self.assertTrue(aperture_root_activation_ready((), root_set, 0x8000, 9, 12))
+
+
+    def test_production_aperture_verifier_checks_all_slots_and_gates_activation(self) -> None:
+        self.assertIn("PAGING_APERTURE_ROW_FAILED", APERTURE_ABI)
+        self.assertIn("PAGING_APERTURE_ERROR_VERIFY", APERTURE_ABI)
+        verifier = PAGING_SPACE_SOURCE.split("paging_aperture_verify:", 1)[1].split(
+            "paging_aperture_root_activation_ready:", 1
+        )[0]
+        self.assertIn("PAGING_ALIAS_MANIFEST_HASH_SLOTS", verifier)
+        self.assertIn("call paging_walk_virtual", verifier)
+        self.assertIn("paging_space_checked_table_resolver", verifier)
+        self.assertIn("PAGING_ERROR_NOT_PRESENT", verifier)
+        self.assertIn("PAGING_RESULT_NO_EXECUTE", verifier)
+        self.assertIn("PAGING_RESULT_WRITABLE", verifier)
+        self.assertIn("PAGING_RESULT_USER", verifier)
+        self.assertIn("PAGING_RESULT.leaf_entry", verifier)
+        self.assertIn("PAGING_RESULT_WRITE_THROUGH", verifier)
+        self.assertIn("PAGING_RESULT_CACHE_DISABLE", verifier)
+        self.assertIn("PAGING_RESULT_PAT", verifier)
         self.assertIn("PAGING_RESULT_WRITE_THROUGH", PAGING_ABI)
         self.assertIn("PAGING_RESULT_CACHE_DISABLE", PAGING_ABI)
         self.assertIn("PAGING_RESULT_PAT", PAGING_ABI)
-        self.assertIn("call paging_alias_manifest_validate", block)
-        self.assertIn("PAGING_APERTURE_ROW_VERIFIED", block)
-        self.assertIn("PAGING_APERTURE_ERROR_VERIFY", block)
-
-
+        self.assertIn("cache_policy_range_is_wb", verifier)
+        self.assertIn("PAGING_ROOT_DESCRIPTOR.table_resolver", verifier)
+        self.assertIn("PAGING_ROOT_DESCRIPTOR.owner_cookie", verifier)
+        self.assertIn("PAGING_APERTURE_ROW_FAILED", verifier)
+        self.assertIn("PAGING_APERTURE_ROW_VERIFIED", verifier)
+        readiness = PAGING_SPACE_SOURCE.split(
+            "paging_aperture_root_activation_ready:", 1
+        )[1]
+        self.assertIn("PAGING_APERTURE_ROW_VERIFIED", readiness)
+        self.assertIn("PAGING_APERTURE_ROW.root_set_pointer", readiness)
+        self.assertIn("PAGING_ROOT_SET_INFO.generation", readiness)
+        self.assertIn("PAGING_SPACE_INFO.generation", readiness)
+        self.assertEqual(ROOT_SET_SOURCE.count("call paging_aperture_root_activation_ready"), 2)
     def test_aperture_resolver_context_abi_is_defined_and_fixed_size(self) -> None:
         self.assertIn("PAGING_APERTURE_RESOLVER_VERIFYING 1", APERTURE_ABI)
         self.assertIn("PAGING_APERTURE_RESOLVER_BOUND     2", APERTURE_ABI)
@@ -1316,6 +1389,8 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_ALIAS_GUARD_CONTEXT_size", block)
         self.assertIn("add rax, PAGING_ALIAS_GUARD_CONTEXT_size", block)
         self.assertIn("call paging_aperture_verify", block)
+        verify_call = block.index("call paging_aperture_verify")
+        self.assertIn("mov r8, r15", block[:verify_call])
         self.assertIn("call paging_aperture_bind_root_resolver", block)
         self.assertLess(
             block.index("call paging_aperture_verify"),

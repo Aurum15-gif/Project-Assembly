@@ -3434,6 +3434,7 @@ address_space_build_bind_aperture_resolver:
     mov rsi, rbp
     mov rdx, r12
     mov rcx, r13
+    mov r8, r15
     call paging_aperture_verify
     test eax, eax
     jnz .apgate_return
