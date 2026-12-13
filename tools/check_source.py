@@ -1230,6 +1230,41 @@ if not (
     and "call paging_global_lock_release" in unlock_block
 ):
     raise AssertionError("Ledger registration must release only a lock it acquired itself")
+if not (
+    space_register.index("test rax, 0x200")
+    < space_register.index("call paging_global_lock_try_acquire")
+    < space_register.index("call paging_global_lock_is_owned")
+    < space_register.index("call paging_alias_guard_held_for_range")
+    < space_register.index(".register_have_lock:")
+):
+    raise AssertionError("Guarded ledger borrowing must occur only after IF-clear validation")
+
+page_access_register = PAGE_ACCESS.split("page_access_register_verified:", 1)[1].split(
+    "page_access_zero_owned:", 1
+)[0]
+generation_change = page_access_register.split(
+    "cmp rax, [rbx + PAGE_ACCESS_INFO.allocator_generation]", 1
+)[1].split(".reg_generation_current:", 1)[0]
+if not (
+    "mov dword [rbx + PAGE_ACCESS_INFO.mapping_count], 0" in generation_change
+    and "mov [rbx + PAGE_ACCESS_INFO.allocator_generation], rax" in generation_change
+):
+    raise AssertionError("Allocator generation changes must invalidate stale page-access rows")
+
+access_refresh = PAGE_ALLOCATOR.split("page_allocator_mapping_refresh_access:", 1)[1].split(
+    "; M173 startup smoke", 1
+)[0]
+for token in (
+    "call page_access_init",
+    "PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.target_paging_info",
+    "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count",
+    "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer",
+    "call page_access_register_verified",
+    "cmp [r15 + PAGE_ACCESS_INFO.mapping_count], ecx",
+    "PAGE_ACCESS_INFO.allocator_generation",
+):
+    if token not in access_refresh:
+        raise AssertionError(f"Complete page-access registry refresh is missing: {token}")
 space_structs = {
     "PAGING_SPACE_INFO": (64, {"flags": 0, "last_error": 4, "root_physical": 8,
                                 "generation": 16, "mapping_count": 24, "mapping_capacity": 28,
