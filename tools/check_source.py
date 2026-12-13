@@ -1306,8 +1306,10 @@ if "kernel/mm/paging_space.asm" not in BUILD or "kernel-paging-space.o" not in B
 # Startup has one deliberately negative paging_space_init probe: two
 # distinct metadata records describe the same live CR3 root, so the API must
 # return PAGING_SPACE_ERROR_ACTIVE_ROOT before taking the lock or clearing the
-# caller's mapping ledger. All mutating address-space lifecycle APIs remain
-# disconnected from startup.
+# caller's mapping ledger. The only permitted lifecycle mutation is the single
+# paging_space_register_verified call inside the exact-guarded LAPIC mapping
+# transaction below; unregister, unmap, sealing, and AP-resource mutations
+# remain disconnected from startup.
 if KERNEL.count("call paging_space_init") != 1:
     raise AssertionError("Startup must contain exactly one active-root rejection probe")
 active_root_probe_start = KERNEL.find(
