@@ -17,9 +17,10 @@ registry inside the exact global alias-guard transaction and retains its
 handle and validates its exact future supervisor RW/NX PAT-index-3 mapping
 against the registry and live PAT/MTRR state; the page is not yet mapped or
 dereferenced. The paging backend now exposes a guarded missing-path 4-KiB
-commit entry that can borrow the exact active alias-guard lock and retain it
-for a subsequent all-root manifest refresh. Startup does not yet invoke that
-entry. The preceding M181 firmware-isolation checks remain part of the boot
+commit entry and an exact-guard borrowed-lock path for verified mapping-ledger
+registration. Together with operation-5 all-root manifest refresh, these are
+the transaction primitives for a future LAPIC mapping. Startup does not yet
+invoke the mapping path. The preceding M181 firmware-isolation checks remain part of the boot
 gate.
 
 ## Roadmap
