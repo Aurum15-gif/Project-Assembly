@@ -701,5 +701,26 @@ class AliasGuardSourceContractTests(unittest.TestCase):
         self.assertIn("tools/test_paging_alias_guard.py", MAKEFILE)
 
 
+    def test_existing_manifest_scan_verifies_without_rebuilding(self) -> None:
+        self.assertIn("cmp rdi, 4\n    je .begin_verify_manifest", SOURCE)
+        mode = SOURCE.split(".begin_verify_manifest:", 1)[1].split(".begin_common:", 1)[0]
+        self.assertIn("mov r11d, 2", mode)
+        scan = SOURCE.split("paging_alias_scan_table:", 1)[1].split(".scan_manifest:", 1)[0]
+        self.assertIn("call paging_alias_manifest_find", scan)
+        verify = SOURCE.split(".manifest_verify_success:", 1)[1].split(
+            ".inventory_validation_success:", 1
+        )[0]
+        self.assertIn("call paging_alias_manifest_validate", verify)
+        self.assertNotIn("rep stosq", verify)
+        self.assertIn("cmp dword [rsp + AG_LOCAL_MODE], 2", SOURCE)
+        self.assertIn("operation 4 (VERIFY MANIFEST)", SOURCE)
+        self.assertIn("cmp dword [rsp + AG_LOCAL_MODE], 1", SOURCE)
+        self.assertIn("mov dword [rel paging_alias_manifest_ready], 0", SOURCE)
+        self.assertIn("AG_LOCAL_LOCK_ACQUIRED", SOURCE)
+        self.assertIn("call paging_global_lock_is_owned", SOURCE)
+        self.assertIn(".manifest_verify_no_release:", SOURCE)
+
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

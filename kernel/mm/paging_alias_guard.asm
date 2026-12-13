@@ -9,6 +9,9 @@
 ;       the lock; return EAX=1 only after release.
 ;   operation 3 (VALIDATE/SEAL): scan the READY root inventory without a target
 ;       interval, then seal it COMPLETE|SEALED and release the lock.
+;   operation 4 (VERIFY MANIFEST): scan every root against the existing sealed
+;       manifest without clearing/rebuilding it. May borrow the lock only when
+;       the current CPU is its verified owner; otherwise acquires it normally.
 ;
 ; The root inventory must be sealed and complete. Its active root must include
 ; the inherited UEFI/firmware mappings. The root manager must update that set
@@ -59,7 +62,8 @@ GLOBAL paging_alias_manifest_validate
 %define AG_LOCAL_ROOTS_END 184
 %define AG_LOCAL_ROOTSET_END 192
 %define AG_LOCAL_ROOT_GEN  200
-%define AG_LOCAL_MODE      208 ; 0=range guard, 1=validate/seal root inventory
+%define AG_LOCAL_MODE      208 ; 0=range guard, 1=rebuild manifest, 2=verify existing
+%define AG_LOCAL_LOCK_ACQUIRED 212
 %define AG_LOCAL_FRAME    216
 
 ; PAGING_ALIAS_SCAN_STATE, private stack record:
@@ -88,6 +92,8 @@ paging_alias_guard_callback:
     je .begin_range
     cmp rdi, 3
     je .begin_validate_roots
+    cmp rdi, 4
+    je .begin_verify_manifest
     jmp .callback_fail
 .callback_fail:
     xor eax, eax
@@ -96,14 +102,20 @@ paging_alias_guard_callback:
     mov r11d, 0
     jmp .begin_common
 .begin_validate_roots:
-    ; Validate the entire root inventory without reserving a physical interval.
-    ; RSI/RDX must be zero; the common walker uses [0,0) so every leaf is
-    ; checked structurally/for ownership but none is treated as a target alias.
+    ; Rebuild the sealed manifest from the complete root inventory.
     test rsi, rsi
     jnz .callback_fail
     test rdx, rdx
     jnz .callback_fail
     mov r11d, 1
+    jmp .begin_common
+.begin_verify_manifest:
+    ; Validate against the existing sealed manifest without clearing or adding entries.
+    test rsi, rsi
+    jnz .callback_fail
+    test rdx, rdx
+    jnz .callback_fail
+    mov r11d, 2
 .begin_common:
     push rbx
     push rbp
@@ -119,6 +131,7 @@ paging_alias_guard_callback:
     mov r14, rcx                  ; cache-policy snapshot
     mov r15, r8                   ; guard context
     mov qword [rsp + AG_LOCAL_CONTEXT], 0
+    mov dword [rsp + AG_LOCAL_LOCK_ACQUIRED], 0
     mov qword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_INPUT
     cmp dword [rsp + AG_LOCAL_MODE], 1
     jne .begin_manifest_invalidate_done
@@ -127,8 +140,8 @@ paging_alias_guard_callback:
 .begin_manifest_invalidate_done:
 
     ; Validate scalar envelope and immutable input records before taking lock.
-    cmp dword [rsp + AG_LOCAL_MODE], 1
-    je .begin_range_done
+    cmp dword [rsp + AG_LOCAL_MODE], 0
+    jne .begin_range_done
     test r12, r12
     jz .begin_fail
     test r13, r13
@@ -212,9 +225,22 @@ paging_alias_guard_callback:
     pop rax
     test rax, 0x200
     jnz .begin_fail
+    cmp dword [rsp + AG_LOCAL_MODE], 2
+    jne .begin_try_lock
+    ; Mode 2 may be nested by the current lock owner during atomic resolver
+    ; binding. Never mistake another CPU's lock for our own.
+    call paging_global_lock_is_owned
+    cmp eax, 1
+    je .begin_borrowed_lock
+.begin_try_lock:
     call paging_global_lock_try_acquire
     test eax, eax
     jz .begin_locked
+    mov dword [rsp + AG_LOCAL_LOCK_ACQUIRED], 1
+    jmp .begin_have_lock
+.begin_borrowed_lock:
+    mov dword [rsp + AG_LOCAL_LOCK_ACQUIRED], 0
+.begin_have_lock:
     cmp qword [rel paging_alias_guard_active], 0
     jne .root_set_fail
 
@@ -601,6 +627,8 @@ paging_alias_guard_callback:
     jne .root_set_fail
     cmp dword [rsp + AG_LOCAL_MODE], 1
     je .inventory_validation_success
+    cmp dword [rsp + AG_LOCAL_MODE], 2
+    je .manifest_verify_success
 
     ; Publish the exact transaction tuple while retaining the global lock.
     mov rax, [rsp + AG_LOCAL_BASE]
@@ -629,6 +657,33 @@ paging_alias_guard_callback:
     mov dword [rax + PAGING_ALIAS_GUARD_CONTEXT.last_error], PAGING_ALIAS_ERROR_NONE
     mov dword [rax + PAGING_ALIAS_GUARD_CONTEXT.last_root_index], -1
     mov eax, 1                    ; callback success is exactly one
+    jmp .begin_return
+
+
+.manifest_verify_fail:
+    mov dword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_MANIFEST
+    jmp .release_lock_failure
+.manifest_verify_success:
+    mov rax, [rsp + AG_LOCAL_ROOTSET]
+    mov rdx, [rax + PAGING_ROOT_SET_INFO.generation]
+    cmp rdx, [rsp + AG_LOCAL_ROOT_GEN]
+    jne .root_set_fail
+    cmp rdx, [rel paging_alias_manifest_generation]
+    jne .manifest_verify_fail
+    call paging_alias_manifest_validate
+    cmp eax, 1
+    jne .manifest_verify_fail
+    mov rax, [rsp + AG_LOCAL_ROOTSET]
+    cmp dword [rax + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAGS_REQUIRED
+    jne .root_set_fail
+    mov rax, [rsp + AG_LOCAL_CONTEXT]
+    mov dword [rax + PAGING_ALIAS_GUARD_CONTEXT.last_error], PAGING_ALIAS_ERROR_NONE
+    mov dword [rax + PAGING_ALIAS_GUARD_CONTEXT.last_root_index], -1
+    cmp dword [rsp + AG_LOCAL_LOCK_ACQUIRED], 1
+    jne .manifest_verify_no_release
+    call paging_global_lock_release
+.manifest_verify_no_release:
+    mov eax, 1
     jmp .begin_return
 
 .inventory_validation_success:
@@ -701,6 +756,8 @@ paging_alias_guard_callback:
     mov rax, [rsp + AG_LOCAL_CONTEXT]
     mov edx, [rsp + AG_LOCAL_STATUS]
     mov [rax + PAGING_ALIAS_GUARD_CONTEXT.last_error], edx
+    cmp dword [rsp + AG_LOCAL_LOCK_ACQUIRED], 1
+    jne .begin_fail
     call paging_global_lock_release
 .begin_fail:
     mov eax, [rsp + AG_LOCAL_STATUS]
@@ -901,13 +958,23 @@ paging_alias_scan_table:
     inc eax
     mov [r12 + AG_STATE_VISITS], eax
 
-    ; Record each unique page, but continue traversing shared subtrees.
-    cmp qword [r12 + AG_STATE_MANIFEST], 0
-    je .manifest_record_done
+    ; Mode 1 rebuilds the manifest; mode 2 verifies against it without mutation.
+    cmp qword [r12 + AG_STATE_MANIFEST], 1
+    je .manifest_record_add
+    cmp qword [r12 + AG_STATE_MANIFEST], 2
+    je .manifest_record_verify
+    jmp .manifest_record_done
+.manifest_record_add:
     mov rdi, r13
     call paging_alias_manifest_add
     test eax, eax
     jnz .scan_manifest
+    jmp .manifest_record_done
+.manifest_record_verify:
+    mov rdi, r13
+    call paging_alias_manifest_find
+    cmp eax, 1
+    jne .scan_manifest
 .manifest_record_done:
     ; Validate that this is a page-table-owned physical page before resolving
     ; its stable read-only virtual alias.
@@ -1238,7 +1305,7 @@ paging_alias_manifest_validate:
     ret
 
 SECTION .bss
-align 64
+alignb 64
 paging_global_mutation_lock:
     resq 1
 paging_alias_guard_active:   resq 1
@@ -1251,7 +1318,7 @@ paging_alias_guard_generation: resq 1
 paging_alias_guard_roots_pointer: resq 1
 paging_alias_guard_root_count: resd 1
 paging_alias_guard_root_capacity: resd 1
-align 64
+alignb 64
 paging_alias_manifest_ready:
     resd 1
 paging_alias_manifest_count:
@@ -1259,6 +1326,6 @@ paging_alias_manifest_count:
 align 8
 paging_alias_manifest_generation:
     resq 1
-align 64
+alignb 64
 paging_alias_manifest_hash:
     resq PAGING_ALIAS_MANIFEST_HASH_SLOTS
