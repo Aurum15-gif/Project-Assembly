@@ -376,6 +376,15 @@ class ApicSourceContractTests(unittest.TestCase):
         self.assertIn("serial_lapic_claim_ready", ENTRY)
         self.assertIn("serial_lapic_claim_unavailable", ENTRY)
         self.assertIn("lapic_claim_transaction_fatal", ENTRY)
+        self.assertLess(ENTRY.index("call mmio_registry_claim"), ENTRY.index("call mmio_registry_authorize_mapping"))
+        self.assertLess(ENTRY.index("call mmio_registry_authorize_mapping"), ENTRY.index("call cache_policy_range_is_uc"))
+        self.assertLess(ENTRY.index("call cache_policy_range_is_uc"), ENTRY.index("mov edi, 2", ENTRY.index("call mmio_registry_claim")))
+        self.assertIn("PAGING_MAP_FLAG_WRITE", ENTRY)
+        self.assertIn("PAGING_MAP_FLAG_NX", ENTRY)
+        self.assertIn("PAGING_MAP_FLAG_PWT", ENTRY)
+        self.assertIn("PAGING_MAP_FLAG_PCD", ENTRY)
+        self.assertIn("serial_lapic_mapping_policy_ready", ENTRY)
+        self.assertIn("no page-table entry installed", ENTRY)
 
     def test_apic_module_is_in_both_kernel_link_outputs(self) -> None:
         self.assertIn('"$ROOT/kernel/cpu/apic.asm"', BUILD)
