@@ -34,3 +34,13 @@ Validation status:
 - make check, make native-build, NASM assembly/link, and OVMF/QEMU boot have
   not been run in this execution environment. Do not mark the stage complete
   or merge this work until those checks pass.
+
+Allocator-generation integration:
+- The address-space build seal now records the final allocator generation,
+  rather than copying the boot-map install generation. The boot-map generation
+  is an earlier lower-bound checkpoint; guarded table allocations may advance
+  the allocator before the final seal.
+- Activation readiness and the transition-precondition recheck require the
+  current allocator generation to match the final seal, while accepting a
+  boot-map install generation less than or equal to that current generation.
+  This still rejects any mutation after the final seal.
