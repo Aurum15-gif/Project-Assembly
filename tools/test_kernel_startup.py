@@ -227,7 +227,11 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn(".apic_probe_unavailable:", entry)
         self.assertLess(entry.index("call apic_probe_bsp"), entry.index("call lapic_validate_resource_ownership"))
         self.assertLess(entry.index("call lapic_validate_resource_ownership"), entry.index("call mmio_registry_init"))
+        self.assertLess(entry.index("call mmio_registry_init"), entry.index("call mmio_registry_claim"))
+        self.assertLess(entry.index("call mmio_registry_claim"), entry.index("mov edi, 2", entry.index("call mmio_registry_claim")))
         self.assertIn("lapic_ownership_status", entry)
+        self.assertIn("lapic_claim_status", entry)
+        self.assertIn("lapic_claim_transaction_fatal", entry)
         self.assertIn("AP startup remains offline", entry)
 
     def test_startup_does_not_send_ipis_or_start_application_processors(self) -> None:
