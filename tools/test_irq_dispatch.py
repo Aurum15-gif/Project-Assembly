@@ -117,7 +117,9 @@ class TimerVectorDispatchTests(unittest.TestCase):
     def test_startup_programs_both_apic_timer_modes_and_waits_one_second(self):
         idle = ENTRY.split("kernel_idle:", 1)[1]
         for token in (
+            "mov dword [rbx + 0x080], 0",
             "mov dword [rbx + 0x0F0], 0x1FF",
+            "mov ecx, 0x808",
             "mov dword [rbx + 0x320], 0x10020",
             "mov dword [rbx + 0x3E0], 0x3",
             "mov dword [rbx + 0x380], 100000",
@@ -141,6 +143,10 @@ class TimerVectorDispatchTests(unittest.TestCase):
     def test_qemu_gate_requires_the_dispatch_marker(self):
         self.assertIn(
             "Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed",
+            BOOT,
+        )
+        self.assertIn(
+            "Project Assembly: APIC timer ticks counted on serial for 1 s:",
             BOOT,
         )
 
