@@ -90,12 +90,15 @@ lock and leaves the page table unchanged. The implementation has no rollback
 path because it performs no allocation and has exactly one final store.
 
 The backend requires IF=0 and the shared lock pointer. Ordinary calls acquire
-and release the lock. When the lock is already held, the single-page backend
-borrows it only if `paging_alias_guard_held_for_range` proves the exact 4-KiB
-physical leaf is covered by the active BEGIN tuple. A successful borrowed-lock
-commit deliberately retains the lock so the caller can refresh the all-root
-manifest and publish the lifecycle ledger before END. A failed borrowed-lock
-commit also leaves the lock to the caller, which must close the exact guard.
+and release the lock. The guarded wrapper first requires IF=0, current lock ownership, and an exact
+`paging_alias_guard_held_for_range` proof for the planned physical page; it
+cannot fall back to an ordinary lock acquisition when the proof is absent.
+When the lock is already held, the single-page backend borrows it only if the
+same exact 4-KiB physical leaf remains covered by the active BEGIN tuple. A
+successful borrowed-lock commit deliberately retains the lock so the caller
+can rebuild the page-access registry, refresh the all-root manifest, and
+publish the lifecycle ledger before END. A failed borrowed-lock commit also
+leaves the lock to the caller, which must close the exact guard.
 The backend does not execute `CLI`, modify CR0/CR3/CR4/EFER, or execute
 `INVLPG`.
 
