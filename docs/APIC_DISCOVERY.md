@@ -135,6 +135,7 @@ Startup now performs, in order:
 5. Nonfatal `apic_probe_bsp` read-only validation.
 6. Empty MMIO registry initialization, only if the earlier root/SMP gates pass.
 7. Conditional LAPIC ownership claim under a page-table alias-guard transaction.
+8. Exact-handle RW/NX UC mapping-policy authorization and live PAT/MTRR proof.
 
 An APIC probe failure is reported but does not attempt to repair or reconfigure
 firmware APIC mode. The APs remain PRESENT/OFFLINE in the SMP inventory.
@@ -144,7 +145,8 @@ firmware APIC mode. The APs remain PRESENT/OFFLINE in the SMP inventory.
 This milestone does not provide:
 
 - Local APIC MMIO mapping, xAPIC register access, or x2APIC writes (the
-  exclusive registry claim is established, but no mapping is installed);
+  exclusive registry claim and UC mapping authorization are established, but
+  no mapping is installed);
 - Local APIC timer setup, EOI, ICR writes, INIT/SIPI delivery, or startup retry;
 - an AP startup stack allocator and root-specific identity-map proof for the
   already-loaded low SIPI page. Milestone 76 loads the 4 KiB image into a
