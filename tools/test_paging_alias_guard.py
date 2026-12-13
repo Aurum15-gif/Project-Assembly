@@ -696,6 +696,42 @@ class AliasGuardSourceContractTests(unittest.TestCase):
         self.assertIn(".begin_manifest_invalidate_done:", SOURCE)
         self.assertIn("mov dword [rel paging_alias_manifest_ready], 1", SOURCE)
         self.assertIn("PAGING_ALIAS_ERROR_MANIFEST", SOURCE)
+    def test_locked_manifest_refresh_borrows_exact_active_guard_and_keeps_lock(self) -> None:
+        self.assertIn("GLOBAL paging_alias_guard_refresh_locked", SOURCE)
+        self.assertIn("paging_alias_guard_refresh_locked:\npaging_alias_guard_callback:", SOURCE)
+        self.assertIn("cmp rdi, 5\n    je .begin_refresh_locked", SOURCE)
+        refresh_input = SOURCE.split(".begin_refresh_locked:", 1)[1].split(".begin_common:", 1)[0]
+        self.assertIn("test rsi, rsi", refresh_input)
+        self.assertIn("test rdx, rdx", refresh_input)
+        lock_gate = SOURCE.split("; The guard is non-blocking", 1)[1].split(".guard_state_valid:", 1)[0]
+        self.assertIn("cmp dword [rsp + AG_LOCAL_MODE], 3", lock_gate)
+        self.assertIn("call paging_global_lock_is_owned", lock_gate)
+        self.assertIn("je .begin_borrowed_lock", lock_gate)
+        self.assertIn("call paging_alias_guard_held_for_range", lock_gate)
+        for token in (
+            "paging_alias_guard_cache",
+            "paging_alias_guard_context",
+            "paging_alias_guard_root_set",
+            "paging_alias_guard_generation",
+            "paging_alias_guard_roots_pointer",
+            "paging_alias_guard_root_count",
+            "paging_alias_guard_root_capacity",
+        ):
+            self.assertIn(token, lock_gate)
+        refresh_success = SOURCE.split(".manifest_refresh_success:", 1)[1].split(
+            ".manifest_verify_fail:", 1
+        )[0]
+        self.assertIn("PAGING_ROOT_SET_FLAGS_REQUIRED", refresh_success)
+        self.assertLess(
+            refresh_success.index("mov [rel paging_alias_manifest_generation], rdx"),
+            refresh_success.index("mov dword [rel paging_alias_manifest_ready], 1"),
+        )
+        self.assertNotIn("call paging_global_lock_release", refresh_success)
+        self.assertIn("mov eax, 1", refresh_success)
+        self.assertIn("refresh scans rebuild, not verify, the manifest", SOURCE)
+        self.assertIn("operation 5 refreshes the manifest", ABI)
+        self.assertIn("paging_alias_guard_refresh_locked", ABI)
+
     def test_firmware_group_runs_reference_and_source_contract_suite(self) -> None:
         self.assertIn("python3 tools/test_paging_alias_guard.py", MAKEFILE)
         self.assertIn("tools/test_paging_alias_guard.py", MAKEFILE)
