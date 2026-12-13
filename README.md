@@ -12,7 +12,9 @@ callback frame and its register/return-state offsets. Hardware IRQ routing and L
 this is dispatch-path validation, not a timer-tick milestone. Startup also
 runs a metadata-only Local APIC ownership preflight: the MADT register page
 must be covered by one exclusive UC EFI MMIO descriptor with no aliases or
-boot-reservation overlap. The page is not yet claimed or mapped. The preceding
+boot-reservation overlap. Startup conditionally claims the page in the MMIO
+registry inside the exact global alias-guard transaction and retains its
+handle; the page is not yet mapped or dereferenced. The preceding
 M181 firmware-isolation checks remain part of the boot gate.
 
 ## Roadmap
