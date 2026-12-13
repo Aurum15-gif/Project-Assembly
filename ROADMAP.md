@@ -26,7 +26,7 @@ drivers through a compatibility shim, as FreeBSD's LinuxKPI does.
 | # | Stage | Done when (automated test) | Status |
 |---|---|---|---|
 | 0 | Boot, memory management, own page tables | QEMU boot test passes on kernel root | done (M181) |
-| 1 | Interrupts: APIC, timer, exceptions | Timer ticks counted on serial for 1 s | |
+| 1 | Interrupts: APIC, timer, exceptions | Timer ticks counted on serial for 1 s | **current** |
 | 2 | Scheduler and kernel threads | Two threads alternate output on serial | |
 | 3 | Multicore (AP startup, per-CPU state, TLB shootdown) | All QEMU vCPUs report online and run threads | |
 | 4 | User mode, processes, ELF loader | A static ELF prints "hello" and exits | |

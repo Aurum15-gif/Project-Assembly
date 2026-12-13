@@ -193,4 +193,4 @@ Notes:
 | M179 | BSP kernel-root CR3 activation | docs/MILESTONE_HISTORY.md |
 | M180 | Post-activation kernel-root self-walk | docs/MILESTONE_HISTORY.md |
 | M181 | Firmware isolation after activation | README.md |
-| M182 | Firmware-table aperture (hash-slot model, resolver, verification) — IN PROGRESS | open PRs |
+| M182 | Firmware-table aperture (hash-slot model, resolver, verification) — CLOSED, not required by the roadmap; #61/#63/#64/#71 reverted for failing checks | main commits |
