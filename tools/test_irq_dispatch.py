@@ -97,37 +97,50 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("IRQ_FRAME_VECTOR_OFFSET", ENTRY)
         self.assertIn("IRQ_FRAME_ERROR_OFFSET", ENTRY)
         self.assertIn("IRQ_FRAME_RFLAGS_OFFSET", ENTRY)
-        self.assertIn("hardware IRQs remain disabled", ENTRY)
+        self.assertIn("call arch_register_timer_irq_handler", idle)
+        self.assertIn("sti", idle)
+        self.assertIn("APIC timer ticks counted on serial for 1 s", ENTRY)
 
-    def test_smoke_handler_validates_vector_before_counting(self):
+    def test_handler_separates_software_smoke_from_hardware_timer_and_sends_eoi(self):
         handler = ENTRY.split("kernel_irq_smoke_handler:", 1)[1].split(
             "section .rdata", 1
         )[0]
-        instructions = [line.strip() for line in handler.splitlines()
-                        if line.strip() and not line.lstrip().startswith(";")]
-        self.assertEqual(instructions, [
-            "cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 32",
-            "jne .smoke_frame_bad_vector",
-            "cmp qword [rdi + IRQ_FRAME_ERROR_OFFSET], 0",
-            "jne .smoke_frame_bad_error",
-            "test qword [rdi + IRQ_FRAME_RFLAGS_OFFSET], 0x200",
-            "jnz .smoke_frame_bad_if",
-            "inc qword [rel kernel_irq_smoke_count]",
-            "ret",
-            ".smoke_frame_bad_vector:",
-            "mov qword [rel kernel_irq_smoke_frame_error], 1",
-            "ret",
-            ".smoke_frame_bad_error:",
-            "mov qword [rel kernel_irq_smoke_frame_error], 2",
-            "ret",
-            ".smoke_frame_bad_if:",
-            "mov qword [rel kernel_irq_smoke_frame_error], 3",
-            "ret",
-        ])
+        self.assertIn("cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 32", handler)
+        self.assertIn("cmp qword [rdi + IRQ_FRAME_ERROR_OFFSET], 0", handler)
+        self.assertIn("test qword [rdi + IRQ_FRAME_RFLAGS_OFFSET], 0x200", handler)
+        self.assertIn("inc qword [rel kernel_irq_smoke_count]", handler)
+        self.assertIn("inc qword [rel kernel_apic_timer_ticks]", handler)
+        self.assertIn("mov ecx, 0x80B", handler)
+        self.assertIn("wrmsr", handler)
+        self.assertIn("mov dword [rax + 0x0B0], 0", handler)
+
+    def test_startup_programs_both_apic_timer_modes_and_waits_one_second(self):
+        idle = ENTRY.split("kernel_idle:", 1)[1]
+        for token in (
+            "mov dword [rbx + 0x0F0], 0x1FF",
+            "mov dword [rbx + 0x320], 0x10020",
+            "mov dword [rbx + 0x3E0], 0x3",
+            "mov dword [rbx + 0x380], 100000",
+            "mov dword [rbx + 0x320], 0x20020",
+            "mov ecx, 0x80F",
+            "mov ecx, 0x832",
+            "mov ecx, 0x83E",
+            "mov ecx, 0x838",
+            "mov ecx, 100",
+            "mov ax, 11932",
+            "test al, 0x20",
+            "sti",
+            "cli",
+            "kernel_apic_timer_ticks",
+        ):
+            self.assertIn(token, idle)
+        self.assertIn("serial_apic_timer_ready", idle)
+        self.assertLess(idle.index("sti"), idle.index("cli"))
+        self.assertLess(idle.index("cli"), idle.index("serial_apic_timer_ready"))
 
     def test_qemu_gate_requires_the_dispatch_marker(self):
         self.assertIn(
-            "Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed; hardware IRQs remain disabled",
+            "Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed",
             BOOT,
         )
 
