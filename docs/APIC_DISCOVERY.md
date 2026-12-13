@@ -1,58 +1,38 @@
 # BSP Local APIC discovery and AP-start planning (Milestone 74)
 
-## Milestone 183 — timer-vector dispatch substrate
+## Milestone 183 — BSP timer-vector dispatch and one-second tick gate
 
-The private IDT reserves vector 32 for the BSP timer interrupt. A single
+The private IDT reserves vector 32 for the BSP local-APIC timer. A single
 trusted kernel callback can be registered only while IF=0 and only before the
-slot is occupied. The vector stub builds the same normalized register frame
-used by the exception path, calls the registered callback with that frame,
-and returns through `IRETQ`. An absent callback or unexpected vector is fatal.
+slot is occupied. The vector stub builds the normalized 160-byte interrupt
+frame, dispatches the callback, and returns through `IRETQ`. An absent
+callback or unexpected vector is fatal. Callbacks obey the x86-64 callee-saved
+register convention and must not touch x87/MMX/SSE/AVX state until an interrupt
+FPU-state policy exists.
 
-The boot test invokes `INT 0x20` after the kernel-root CR3 handoff and requires
-exactly one callback, valid vector and zero error-code fields, IF clear in the
-saved RFLAGS, and rejection of duplicate callback registration before READY. The shared `include/irq_dispatch.inc` ABI
-defines the normalized 160-byte frame (15 saved GPRs, vector, error code, RIP,
-CS, and RFLAGS); callbacks receive its address in RDI and return normally.
-Callbacks run with IF clear, obey the x86-64 callee-saved register convention,
-and must not touch x87/MMX/SSE/AVX state until an interrupt FPU-state policy
-exists. This validates the IDT gate, stub, dispatch, and return path without
-enabling hardware interrupts. The callback owns any
-future device-specific EOI operation. No PIC/PIT or Local APIC register is
-programmed, no MMIO is dereferenced, and IF remains clear. The Local APIC page
-is conditionally claimed and, in xAPIC mode, installed in the inactive kernel
-root through the guarded mapping transaction described below.
+After the kernel-root CR3 handoff, startup registers the callback, verifies
+the software `INT 0x20` path with saved IF clear, and confirms duplicate
+registration is rejected. It then configures the local APIC timer. xAPIC mode
+uses the exact guarded UC identity mapping described below; x2APIC mode uses
+MSRs and does not claim or map the legacy MMIO page. Both modes clear TPR,
+enable the local APIC in SVR, select divide-by-16, and start periodic vector 32
+with an initial count of 100,000. The legacy PIC master and slave masks are
+set to `0xFF` before STI.
 
-The new `lapic_validate_resource_ownership` preflight runs after the BSP probe
-and before MMIO registry initialization. It checks that the MADT's 4-KiB Local
-APIC register page is contained in exactly one UC
-`EFI_MEMORY_MAPPED_IO` descriptor in the complete UEFI memory inventory. It
-rejects descriptor aliases, incomplete inventories, malformed reservation
-ledgers, and any overlap with the five boot-owned reservations. It is metadata
-validation only: it records a pass/fail status but does not itself create a
-registry claim or install a mapping. After registry initialization, startup
-conditionally claims the page as `MMIO_RESOURCE_KIND_LAPIC` inside an exact
-alias-guard BEGIN/END transaction. A failed BEGIN or claim leaves the page
-unmapped; a failed END halts with the global mutation lock retained. A
-successful claim is retained in `lapic_mmio_handle`. While the same guard
-transaction remains held, startup also pre-authorizes the exact future
-supervisor RW/NX, PAT-index-3 mapping against that live handle and verifies
-PAT[3]/MTRR UC policy with `cache_policy_range_is_uc`. This is mapping-policy
-authorization only; the page remains unmapped and is not dereferenced.
+The callback distinguishes the software smoke (saved IF=0) from hardware
+timer deliveries (saved IF=1). Hardware deliveries increment the BSP tick
+counter and issue EOI through xAPIC MMIO or the x2APIC EOI MSR. Startup enables
+interrupts only for a bounded one-second reference window: PIT channel 2 is
+reprogrammed for 100 intervals of 11,932 input-clock cycles (approximately
+10 ms each). Startup then executes CLI, masks the local timer, requires a
+nonzero tick count, and prints the count on serial. The QEMU boot gate requires
+the serial marker `Project Assembly: APIC timer ticks counted on serial for
+1 s:` before READY.
 
-The guarded mapping integration is now active in startup after the
-inactive kernel root has been built. `paging_commit_map_4k_guarded` accepts the
-exact missing-path 4-KiB plan, borrows the global mutation lock only while the
-matching alias guard is held, and retains that lock after PTE publication.
-Startup then reconstructs the complete page-access registry from the
-candidate root, persistent table-allocation journal, and retained data extents;
-refreshes and validates the all-root alias manifest; registers the verified
-LAPI translation in the lifecycle ledger; and finally ends the original guard.
-Any post-publication failure halts with interrupts disabled and the lock
-retained. The table journal preserves its LIFO rollback contract. The mapping
-is xAPIC-only; x2APIC skips the legacy MMIO page. This remains mapping
-infrastructure only: the register page is not dereferenced and no timer,
-EOI, IPI, or hardware interrupt delivery is enabled.
-
+The timer test does not configure the I/O APIC, unmask legacy PIC interrupts,
+route external devices, send IPIs, or start APs. The BSP remains the only online
+processor; the existing AP-start command-template helper remains a pure
+preparation API.
 
 Milestone 75 adds a separate, packaged AP trampoline image and a mailbox
 preparation helper. See `docs/AP_TRAMPOLINE.md` for its image/ABI, transition,
@@ -163,20 +143,19 @@ Startup now performs, in order:
    page-access registry, refreshes the all-root alias manifest, registers the
    exact LAPI mapping in the lifecycle ledger, and only then ends the guard.
 
-An APIC probe failure is reported but does not attempt to repair or reconfigure
-firmware APIC mode. The APs remain PRESENT/OFFLINE in the SMP inventory.
+An APIC probe failure is reported without attempting to repair or reconfigure
+firmware APIC mode. The Stage 1 timer gate then fails closed rather than
+claiming timer readiness. The APs remain PRESENT/OFFLINE in the SMP inventory.
 
 ## Deliberate limits and next gates
 
 This milestone does not provide:
 
-- LAPIC register reads/writes, EOI, ICR writes, timer configuration, or
-  hardware timer delivery. When all xAPIC preflights and guarded publication
-  steps succeed, the register page is mapped supervisor RW/NX with effective
-  UC policy in the inactive kernel root, but startup never dereferences it.
-  If the mapping transaction cannot complete before PTE publication, it is
-  skipped safely. In x2APIC mode no legacy MMIO page is claimed
-  or mapped; future register access must use the x2APIC MSR interface;
+- I/O APIC configuration, external-device interrupt routing, or device-specific
+  interrupt handlers. The BSP local timer is enabled only after the kernel-root
+  handoff; xAPIC register access uses the verified UC mapping and x2APIC uses
+  the architectural MSR interface. If the xAPIC mapping cannot be published,
+  the Stage 1 timer gate halts instead of continuing without timer delivery;
 - INIT/SIPI delivery or startup retry;
 - an AP startup stack allocator and root-specific identity-map proof for the
   already-loaded low SIPI page. Milestone 76 loads the 4 KiB image into a
@@ -193,16 +172,18 @@ the x2APIC MSR interface), IDT/handler registration, INIT/SIPI transport with
 bounded timeout and recovery behavior, and per-CPU initialization. See `docs/AP_TRAMPOLINE.md` for the
 current trampoline-specific constraints, including its 32-bit CR3 bridge.
 The current system remains BSP-only. The IPI sender is not installed and the
-TLB shootdown handler is not connected. The LAPIC mapping is not evidence of
-timer readiness or interrupt delivery.
+TLB shootdown handler is not connected. Timer readiness is reported only after
+the one-second QEMU gate observes a nonzero BSP tick count on serial.
 
 ## Validation boundary
 
 `tools/test_apic_discovery.py` provides a Python reference model and source
-contracts. `tools/test_kernel_startup.py` checks startup ordering and confirms
-that APIC probing is nonfatal and no IPI/AP-start path is called. These tests
-do not execute NASM or hardware registers. NASM assembly/link and QEMU/OVMF
-boot remain required before this code can be trusted on hardware.
+contracts for read-only mode discovery. `tools/test_irq_dispatch.py` and
+`tools/test_kernel_startup.py` cover vector-32 software/hardware dispatch,
+mode-specific EOI, guarded xAPIC access, and the one-second timer marker.
+`tools/qemu_boot_test.py` requires the nonzero serial tick-count marker before
+READY. These source tests do not execute NASM or hardware registers; the
+OVMF/QEMU done-when test and native assembly/link remain required.
 
 
 ### Allocator generation and final address-space seal
@@ -222,7 +203,8 @@ before the seal.
 
 ### LAPIC lifecycle-ledger owner validation
 
-The composite address-space mapping-owner context includes the probed LAPIC physical base. Its dedicated `0x4C415049` owner case accepts only that exact nonzero page and the ledger permission subset `WRITE|NX` (supervisor because USER is absent). It does not replace the mapping-commit policy: `paging_mapping_policy_validate` must still validate the live MMIO registry handle and independently recheck the complete leaf's effective UC type before publishing a PTE. The new branch therefore permits a future verified LAPIC mapping to be represented in the lifecycle ledger without allowing arbitrary pages to claim the LAPIC owner tag. Startup has not yet invoked this path.
+The composite address-space mapping-owner context includes the probed LAPIC physical base. Its dedicated `0x4C415049` owner case accepts only that exact nonzero page and the ledger permission subset `WRITE|NX` (supervisor because USER is absent). It does not replace the mapping-commit policy: `paging_mapping_policy_validate` must still validate the live MMIO registry handle and independently recheck the complete leaf's effective UC type before publishing a PTE. The new branch therefore permits a future verified LAPIC mapping to be represented in the lifecycle ledger without allowing arbitrary pages to claim the LAPIC owner tag. Startup invokes this path exactly once, inside the second exact alias-guard
+transaction, after PTE publication and manifest refresh preflights.
 
 
 ### Guarded xAPIC mapping integration
@@ -248,5 +230,7 @@ table pages remain in the persistent direct-map allocation journal; rollback
 retains its LIFO release contract. Any post-publication refresh, ledger, or
 guard-END failure halts rather than exposing an inconsistent inactive root.
 
-This does not enable xAPIC register access, timer delivery, EOI, IPI transport,
-or AP startup. Native assembly/link and OVMF/QEMU execution are still required.
+After the kernel-root handoff, startup dereferences the xAPIC page only to
+program the BSP timer and send EOI; x2APIC uses MSRs. This does not enable IPI
+transport, I/O APIC routing, or AP startup. Native assembly/link and OVMF/QEMU
+execution are still required.
