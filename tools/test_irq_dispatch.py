@@ -51,6 +51,7 @@ class TimerVectorDispatchTests(unittest.TestCase):
             "IRQ_FRAME_RFLAGS_OFFSET       IRQ_FRAME.rflags",
         ):
             self.assertIn(offset, IRQ_ABI)
+        self.assertIn("Registration is one-shot on the BSP", IRQ_ABI)
         self.assertIn("must not use x87, MMX, SSE, AVX", IRQ_ABI)
         self.assertIn("mov rax, [rel timer_irq_handler_slot]", dispatch)
         self.assertIn("jmp kernel_exception_dispatch", dispatch)
