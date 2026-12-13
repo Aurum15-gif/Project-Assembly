@@ -58,9 +58,20 @@ active-root page-access registry for newly allocated table pages, rebuild and
 validate the sealed all-root alias manifest, register the verified translation
 in the candidate root's mapping ledger, and finally END the original guard.
 Every post-publication step must succeed; otherwise startup must halt with the
-lock retained. The remaining integration work is to construct the kernel-root
-edit plan and allocator context, perform the page-access refresh in the correct
-order, and connect the MMIO-specific owner validator and ledger request.
+lock retained. Allocator-generation detail: `page_access_register_verified` deliberately
+invalidates all existing access rows when the page allocator generation
+changes. Registering only the newly allocated table pages after the guarded
+commit would therefore discard the prior root/table/data access inventory.
+The refresh must rebuild the complete access registry from the candidate root,
+the persistent table-allocation journal (including the newly appended pages),
+and every retained data extent. The table journal's LIFO release contract must
+remain intact; a transaction-local cookie containing only the new tables is
+not a sufficient refresh source.
+
+The remaining integration work is to construct the kernel-root edit plan and
+allocator context, append new table allocations to the complete persistent
+journal, rebuild and verify the complete page-access registry, and connect the
+MMIO-specific owner validator and ledger request.
 The no-active-root-mutation rule and UC proof for the exact leaf remain
 mandatory. Startup still stops after claim and mapping-policy authorization.
 
