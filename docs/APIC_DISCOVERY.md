@@ -27,8 +27,13 @@ APIC register page is contained in exactly one UC
 `EFI_MEMORY_MAPPED_IO` descriptor in the complete UEFI memory inventory. It
 rejects descriptor aliases, incomplete inventories, malformed reservation
 ledgers, and any overlap with the five boot-owned reservations. It is metadata
-validation only: it records a pass/fail status but does not create a registry
-claim or install a mapping.
+validation only: it records a pass/fail status but does not itself create a
+registry claim or install a mapping. After registry initialization, startup
+conditionally claims the page as `MMIO_RESOURCE_KIND_LAPIC` inside an exact
+alias-guard BEGIN/END transaction. A failed BEGIN or claim leaves the page
+unmapped; a failed END halts with the global mutation lock retained. A
+successful claim is retained in `lapic_mmio_handle`, but the page remains
+unmapped and is not dereferenced.
 
 
 Milestone 75 adds a separate, packaged AP trampoline image and a mailbox
@@ -129,6 +134,7 @@ Startup now performs, in order:
 4. BSP-only `paging_smp_init` from the validated MADT.
 5. Nonfatal `apic_probe_bsp` read-only validation.
 6. Empty MMIO registry initialization, only if the earlier root/SMP gates pass.
+7. Conditional LAPIC ownership claim under a page-table alias-guard transaction.
 
 An APIC probe failure is reported but does not attempt to repair or reconfigure
 firmware APIC mode. The APs remain PRESENT/OFFLINE in the SMP inventory.
@@ -137,7 +143,8 @@ firmware APIC mode. The APs remain PRESENT/OFFLINE in the SMP inventory.
 
 This milestone does not provide:
 
-- Local APIC MMIO mapping/ownership, xAPIC register access, or x2APIC writes;
+- Local APIC MMIO mapping, xAPIC register access, or x2APIC writes (the
+  exclusive registry claim is established, but no mapping is installed);
 - Local APIC timer setup, EOI, ICR writes, INIT/SIPI delivery, or startup retry;
 - an AP startup stack allocator and root-specific identity-map proof for the
   already-loaded low SIPI page. Milestone 76 loads the 4 KiB image into a
