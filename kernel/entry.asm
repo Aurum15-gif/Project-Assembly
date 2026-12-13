@@ -2113,10 +2113,11 @@ kernel_idle:
     cmp dword [rel apic_probe_status], 0
     jne .apic_timer_failed
     cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_X2APIC
-    je .apic_timer_configure_x2
+    je .apic_timer_pic_mask
     cmp dword [rel lapic_mapping_status], 1
     jne .apic_timer_failed
 
+.apic_timer_pic_mask:
     ; Mask legacy PIC lines so STI admits only the local APIC timer (plus
     ; architecturally independent NMI/fault delivery).
     mov al, 0xFF
