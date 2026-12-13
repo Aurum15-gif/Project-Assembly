@@ -25,9 +25,8 @@ releases the guard. x2APIC mode skips the legacy MMIO mapping. The page is not
 dereferenced and timer delivery remains disabled. The address-space seal
 now captures the final allocator generation; the boot-map installer generation
 is treated as an earlier lower-bound baseline so guarded table allocations can
-be included before activation readiness. Startup does not yet invoke the
-mapping path. The preceding M181 firmware-isolation checks remain part of the boot
-gate.
+be included before activation readiness. The preceding M181 firmware-isolation
+checks remain part of the boot gate.
 
 ## Roadmap
 
@@ -72,7 +71,7 @@ M161 adds `page_allocator_allocate`, a bounded first-fit allocator for contiguou
 
 The new API is metadata-only: it does not zero or map physical pages, create page tables, or modify CR3/TLB state. It is assembled, linked, and covered by reference/source-contract tests, but normal startup does not call it and no QEMU runtime allocation or candidate-root construction is claimed. The system remains BSP-only; page-access initialization is still empty at boot. The separate QEMU fault tests validate emulated exception delivery, not physical hardware, machine-check recovery, nested NMI policy, or AP-local exception state. Do not deploy to target hardware on CI evidence alone.
 
-This is a minimal boot milestone, not a usable desktop operating system. It has no scheduler, interrupt-controller routing, enabled hardware interrupts, device drivers, filesystem implementation, graphics driver, networking, audio, installer, or application support yet. MADT data is only inventoried; APIC MMIO has not been mapped or initialized. The current TSS/IST setup is limited to the bootstrap processor. Serial diagnostics use legacy COM1 I/O ports and are optional; a missing UART is not treated as a boot failure.
+This is a minimal boot milestone, not a usable desktop operating system. It has no scheduler, enabled hardware interrupt delivery, device drivers, filesystem implementation, graphics driver, networking, audio, installer, or application support yet. In xAPIC mode the LAPIC register page is conditionally mapped into the inactive kernel root with supervisor RW/NX and UC attributes, but it is not dereferenced or initialized; x2APIC mode skips the legacy MMIO mapping. The current TSS/IST setup is limited to the bootstrap processor. Serial diagnostics use legacy COM1 I/O ports and are optional; a missing UART is not treated as a boot failure.
 
 ## Build
 
