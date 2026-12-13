@@ -925,6 +925,13 @@ page_allocator_allocate:
     mov rdx, r13
     neg rdx
     and rax, rdx
+    ; Physical page 0 is never handed out: a zero base is the "no allocation"
+    ; sentinel for every caller. Firmware may report it as conventional
+    ; memory, so step to the next aligned page in the same extent instead.
+    test rax, rax
+    jnz .alloc_candidate_nonzero
+    mov rax, r13
+.alloc_candidate_nonzero:
     mov rcx, rax
     shr rcx, 52
     test rcx, rcx

@@ -213,6 +213,8 @@ def allocate(state: Allocator, pages: int, alignment_pages: int,
     for base, extent_pages in state.free:
         first_page = base // PAGE_SIZE
         aligned_page = (first_page + alignment_pages - 1) & -alignment_pages
+        if aligned_page == 0:
+            aligned_page = alignment_pages  # physical page 0 is never returned
         candidate = aligned_page * PAGE_SIZE
         extent_end = base + extent_pages * PAGE_SIZE
         end = candidate + pages * PAGE_SIZE
@@ -573,6 +575,12 @@ def main() -> None:
     assert allocate(alloc_state, 4, 4, 43) == 0x204000
     assert alloc_state.free == []
     assert alloc_state.owned_pages == 11
+
+    # Physical page 0 is never handed out, even when firmware reports it free.
+    zero_based = init_allocator(Plan(True, [(0, 1024 * PAGE_SIZE)], 1024 * PAGE_SIZE, 1024))
+    assert zero_based is not None
+    assert allocate(zero_based, 1, 1, 1) == PAGE_SIZE
+    assert allocate(zero_based, 2, 512, 1) == 512 * PAGE_SIZE
 
     # Invalid alignment and no-fit failures leave ownership/counters unchanged.
     invalid_alloc = init_allocator(alloc_plan)
