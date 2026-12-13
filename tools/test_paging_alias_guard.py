@@ -734,6 +734,11 @@ class AliasGuardSourceContractTests(unittest.TestCase):
         )
         self.assertIn(".manifest_refresh_invalid:", SOURCE)
         self.assertIn("mov qword [rel paging_alias_manifest_generation], 0", SOURCE)
+        find = SOURCE.split("paging_alias_manifest_find:", 1)[1].split(".manifest_find_state_ready:", 1)[0]
+        self.assertIn("sub rsp, 8", find)
+        self.assertIn("call paging_global_lock_is_owned", find)
+        validate = SOURCE.split("paging_alias_manifest_validate:", 1)[1].split(".manifest_validate_state_ready:", 1)[0]
+        self.assertIn("call paging_global_lock_is_owned", validate)
         self.assertNotIn("call paging_global_lock_release", refresh_success)
         self.assertIn("mov eax, 1", refresh_success)
         self.assertIn("refresh scans rebuild, not verify, the manifest", SOURCE)
