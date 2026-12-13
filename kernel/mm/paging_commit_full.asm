@@ -242,8 +242,11 @@ paging_commit_map_4k_guarded:
     jz .guarded_input
     test rsi, 7
     jnz .guarded_input
+    cmp dword [rsi + PAGING_EDIT_PLAN.plan_flags], PAGING_PLAN_FLAG_VALID
+    je .guarded_plan_supported
     cmp dword [rsi + PAGING_EDIT_PLAN.plan_flags], (PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING)
     jne .guarded_unsupported
+.guarded_plan_supported:
     test dword [rsi + PAGING_EDIT_PLAN.map_flags], PAGING_MAP_FLAG_LARGE_2M
     jnz .guarded_unsupported
     jmp paging_commit_map_full
