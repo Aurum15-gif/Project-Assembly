@@ -745,6 +745,10 @@ paging_alias_guard_callback:
     mov rax, [rsp + AG_LOCAL_ROOTSET]
     cmp dword [rax + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAGS_REQUIRED
     jne .root_set_fail
+    call paging_alias_manifest_validate
+    cmp eax, 1
+    jne .manifest_verify_fail
+    mov rax, [rsp + AG_LOCAL_ROOTSET]
     mov rdx, [rax + PAGING_ROOT_SET_INFO.generation]
     cmp rdx, [rsp + AG_LOCAL_ROOT_GEN]
     jne .root_set_fail
