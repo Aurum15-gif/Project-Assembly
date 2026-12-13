@@ -94,3 +94,7 @@ make native-build
 run `sudo tools/bootstrap_toolchain.sh --apply` (Debian/Ubuntu) first.
 Report in the PR which checks you ran and which you could not run (for example
 the QEMU boot tests when QEMU/OVMF is unavailable).
+
+## Milestone index
+
+Every milestone must have a row in `docs/MILESTONES.md`. When you start or finish a milestone, add or update its row in the same PR.
