@@ -2062,7 +2062,7 @@ address_space_build_verify_transition_preconditions:
 
     ; Capture the immutable install-result records and their root/generation
     ; identities. Direct-map allocator generation may precede boot-map's final
-    ; commit generation; the boot-map generation must equal the build seal.
+    ; commit generation; the boot-map baseline may precede the final build seal.
     mov r15, [rsp + 280]
     mov rax, [r15 + DIRECT_MAP_INSTALL_CONTEXT.install_info]
     test rax, rax
@@ -3486,8 +3486,8 @@ address_space_build_prepare_activation:
     or dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.flags], ADDRESS_SPACE_ACTIVATION_REPORT_ROOT_INACTIVE | ADDRESS_SPACE_ACTIVATION_REPORT_TLB_FLUSH_REQUIRED
 
     ; Both installers must reference exactly the same allocator. Its current
-    ; generation must equal the last boot-map commit generation; otherwise an
-    ; owner/free-list mutation happened after the candidate mappings were built.
+    ; generation must equal the final build seal; the boot-map commit generation
+    ; is an earlier lower bound, not a prohibition on later guarded allocations.
     mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.direct_map_context]
     test rax, rax
     jz .activation_bad_context
