@@ -87,7 +87,9 @@ def missing_boot_progress(output: str) -> tuple[str, ...]:
             missing.append(marker)
         else:
             cursor = position + len(marker)
-    if APIC_TIMER_MARKER not in missing and apic_timer_tick_count(output) in (None, 0):
+    ready_position = output.find(READY_MARKER)
+    pre_ready_output = output if ready_position < 0 else output[:ready_position]
+    if APIC_TIMER_MARKER not in missing and apic_timer_tick_count(pre_ready_output) in (None, 0):
         missing.append(APIC_TIMER_MARKER)
     return tuple(missing)
 
