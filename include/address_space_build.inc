@@ -57,12 +57,13 @@ endstruc
 %endif
 
 struc ADDRESS_SPACE_MAPPING_OWNER_CONTEXT
-    .allocator_info:    resq 1
-    .boot_map_context:  resq 1
-    .flags:             resd 1
-    .reserved:          resd 1
+    .allocator_info:       resq 1
+    .boot_map_context:     resq 1
+    .lapic_physical_base:  resq 1 ; exact exclusive 4-KiB LAPIC owner, zero when unavailable
+    .flags:                resd 1
+    .reserved:             resd 1
 endstruc
-%if ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 24
+%if ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 32
     %error "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT must remain 24 bytes"
 %endif
 
