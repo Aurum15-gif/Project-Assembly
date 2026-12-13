@@ -50,14 +50,19 @@ releasing the transaction. A failed refresh invalidates the old manifest and
 must be treated as fatal after any PTE publication. The full-commit backend now exposes
 `paging_commit_map_4k_guarded`, restricted to a missing-path 4-KiB leaf. It
 borrows the global lock only when the caller owns the exact range guard and
-retains that lock after successful PTE publication. The caller must immediately
-invoke operation 5 to rebuild the manifest, then operation 2 to end the guard;
-a refresh failure after publication is fatal. The remaining integration work
-is to construct and validate the kernel-root edit plan and allocator context,
-call this guarded entry for the selected inactive kernel root, and wire the
-refresh/END failure paths into startup. The no-active-root-mutation rule and
-UC proof for the exact leaf remain mandatory. Startup still stops after claim
-and mapping-policy authorization.
+retains that lock after successful PTE publication. The verified address-space
+ledger API can now also borrow the lock, but only when the exact requested
+physical extent is covered by the active alias guard; it does not release the
+caller's lock. This enables one transaction to publish the PTE, refresh the
+active-root page-access registry for newly allocated table pages, rebuild and
+validate the sealed all-root alias manifest, register the verified translation
+in the candidate root's mapping ledger, and finally END the original guard.
+Every post-publication step must succeed; otherwise startup must halt with the
+lock retained. The remaining integration work is to construct the kernel-root
+edit plan and allocator context, perform the page-access refresh in the correct
+order, and connect the MMIO-specific owner validator and ledger request.
+The no-active-root-mutation rule and UC proof for the exact leaf remain
+mandatory. Startup still stops after claim and mapping-policy authorization.
 
 
 Milestone 75 adds a separate, packaged AP trampoline image and a mailbox
