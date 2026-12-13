@@ -53,10 +53,27 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn('include "include/irq_dispatch.inc"', ARCH)
         self.assertIn("IRQ_FRAME_VECTOR_OFFSET       IRQ_FRAME.vector", IRQ_ABI)
         self.assertIn("IRQ_FRAME_size != 160", IRQ_ABI)
+        self.assertIn("IRQ_FRAME_IST_RSP_OFFSET != 160", IRQ_ABI)
+        self.assertIn("IRQ_FRAME_IST_SS_OFFSET != 168", IRQ_ABI)
         self.assertIn("kernel_irq_smoke_frame_error", ENTRY)
         self.assertIn("smoke_frame_bad_error", ENTRY)
         self.assertIn("smoke_frame_bad_if", ENTRY)
         for offset in (
+            "IRQ_FRAME_R15_OFFSET          IRQ_FRAME.r15",
+            "IRQ_FRAME_R14_OFFSET          IRQ_FRAME.r14",
+            "IRQ_FRAME_R13_OFFSET          IRQ_FRAME.r13",
+            "IRQ_FRAME_R12_OFFSET          IRQ_FRAME.r12",
+            "IRQ_FRAME_R11_OFFSET          IRQ_FRAME.r11",
+            "IRQ_FRAME_R10_OFFSET          IRQ_FRAME.r10",
+            "IRQ_FRAME_R9_OFFSET           IRQ_FRAME.r9",
+            "IRQ_FRAME_R8_OFFSET           IRQ_FRAME.r8",
+            "IRQ_FRAME_RDI_OFFSET          IRQ_FRAME.rdi",
+            "IRQ_FRAME_RSI_OFFSET          IRQ_FRAME.rsi",
+            "IRQ_FRAME_RBP_OFFSET          IRQ_FRAME.rbp",
+            "IRQ_FRAME_RDX_OFFSET          IRQ_FRAME.rdx",
+            "IRQ_FRAME_RCX_OFFSET          IRQ_FRAME.rcx",
+            "IRQ_FRAME_RBX_OFFSET          IRQ_FRAME.rbx",
+            "IRQ_FRAME_RAX_OFFSET          IRQ_FRAME.rax",
             "IRQ_FRAME_VECTOR_OFFSET       IRQ_FRAME.vector",
             "IRQ_FRAME_ERROR_OFFSET        IRQ_FRAME.error",
             "IRQ_FRAME_RIP_OFFSET          IRQ_FRAME.rip",
