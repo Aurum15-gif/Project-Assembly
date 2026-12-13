@@ -209,6 +209,20 @@ assert "ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT" in ABI
 assert "ADDRESS_SPACE_BUILD_ERROR_TLB_POLICY" in ABI
 assert "ADDRESS_SPACE_ACTIVATION_REPORT_size != 48" in ABI
 print("activation readiness gate: 14 structural checks passed")
+# The boot-map installer generation is a lower-bound baseline. The build seal
+# captures the final allocator generation after any later guarded table allocs.
+assert "cmp rdx, [rsp + 144]" in prepare
+assert "cmp rcx, [rsp + 144]" in prepare
+assert "ja .activation_allocator" in prepare
+assert "mov [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation], rax" in prepare
+pre_start = ASM.index("address_space_build_verify_transition_preconditions:")
+pre_end = ASM.index("GLOBAL address_space_build_verify_fault_path", pre_start)
+pre = ASM[pre_start:pre_end]
+assert "cmp rdx, [rsp + 80]" in pre
+assert pre.count("ja .precond_bad_allocator") >= 1
+assert "ja .precond_generation_locked" in pre
+print("post-boot-map allocator-generation sealing policy checks passed")
+
 
 # Milestone 69: a sealed inactive root is enrolled into the global root set
 # before the address-space build seal becomes visible.
