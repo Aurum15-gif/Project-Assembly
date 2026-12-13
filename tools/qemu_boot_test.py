@@ -72,8 +72,12 @@ class BootTestResult:
 
 
 def apic_timer_tick_count(output: str) -> int | None:
-    """Return the fixed-width serial tick count, or None if it was not printed."""
-    match = re.search(re.escape(APIC_TIMER_MARKER) + r" ([0-9A-Fa-f]{16})\r?\n", output)
+    """Parse the count immediately following the first timer marker, if valid."""
+    marker_at = output.find(APIC_TIMER_MARKER)
+    if marker_at < 0:
+        return None
+    count_start = marker_at + len(APIC_TIMER_MARKER)
+    match = re.match(r" ([0-9A-Fa-f]{16})\r?\n", output[count_start:])
     return int(match.group(1), 16) if match else None
 
 
