@@ -1,6 +1,44 @@
 # Rules for AI agents (ChatGPT/Codex, Claude, and others)
 
-These rules keep the repository clean. Follow them on every task.
+These rules keep the repository clean and the kernel correct. Follow them on
+every task. Keep each task to one milestone step; small PRs are easier to
+check and merge.
+
+## Repository map
+- `boot/` — UEFI bootloader (PE/COFF), builds the boot information block.
+- `kernel/entry.asm` — kernel entry, startup order, and all serial messages.
+- `kernel/mm/` — physical page allocator, paging, direct map, address spaces,
+  root-set activation.
+- `kernel/firmware/` — UEFI memory map, ACPI, MADT, FADT, MCFG, AML.
+- `kernel/bus/` — PCI and PCIe ECAM.
+- `kernel/cpu/` — CPUID, APIC, AP trampoline and AP resources.
+- `include/*.inc` — shared structs and constants; every `struc` has a size
+  assertion.
+- `tools/` — source audits (`check_*.py`), Python reference models of the
+  kernel algorithms (`test_*.py`), and QEMU boot tests (`qemu_*_test.py`).
+- `docs/` — design contracts per subsystem; `docs/progress/` holds milestone
+  notes; `docs/MILESTONE_HISTORY.md` holds earlier milestone summaries.
+
+## When you change X, also update Y
+- A `struc` in `include/` → its size assertion and every `.asm` user.
+- Kernel algorithm in `kernel/mm/` or `kernel/firmware/` → the matching Python
+  reference model in `tools/test_*.py`, with a test for the new case.
+- A new or reordered boot serial message → `tools/test_qemu_boot.py` markers.
+- A subsystem contract → its document in `docs/`.
+- The current milestone → the top of `README.md`; move the previous one to
+  `docs/MILESTONE_HISTORY.md`.
+
+## Known pitfalls
+- Physical address 0 means "no allocation" everywhere. Never put PA 0 on a
+  free list or return it from an allocator; some firmware reports page 0 as
+  usable memory.
+- Different OVMF/QEMU versions produce different memory maps. Do not assume a
+  fixed layout; treat firmware data as untrusted input.
+- Exported code must live in `.text`; `make check-audit` rejects it elsewhere.
+- Keep the SysV ABI: preserve callee-saved registers and 16-byte stack
+  alignment before every `call`.
+- When the QEMU boot test fails, read `build/boot-test.serial.log`: search for
+  `fail|reject|invalid`. Some "rejected" lines are expected negative tests.
 
 ## Branches
 - Branch from the latest `main`. Never push to `main` directly.
@@ -23,8 +61,10 @@ These rules keep the repository clean. Follow them on every task.
 
 ## Checks before every push
 ```
-make check-audit check-boot check-build-transaction check-firmware check-memory
+make check
 make native-build
 ```
+`make check` runs every fast source/reference check. If the tools are missing,
+run `sudo tools/bootstrap_toolchain.sh --apply` (Debian/Ubuntu) first.
 Report in the PR which checks you ran and which you could not run (for example
 the QEMU boot tests when QEMU/OVMF is unavailable).
