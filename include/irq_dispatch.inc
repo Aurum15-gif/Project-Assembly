@@ -5,7 +5,9 @@
 ;
 ; IRQ callbacks receive RDI = pointer to this frame and return normally.
 ; They execute with IF clear and must obey the kernel's x86-64 callee-saved
-; register convention. Device-specific callbacks own their EOI operation.
+; register convention. Until an interrupt FPU-state policy exists, callbacks
+; must not use x87, MMX, SSE, AVX, or other extended register state. Device-
+; specific callbacks own their EOI operation.
 ; IST entries may have old RSP/SS at offsets 160/168; vector 32 does not use IST.
 
 struc IRQ_FRAME
