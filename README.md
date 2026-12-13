@@ -15,8 +15,9 @@ must be covered by one exclusive UC EFI MMIO descriptor with no aliases or
 boot-reservation overlap. Startup conditionally claims the page in the MMIO
 registry inside the exact global alias-guard transaction and retains its
 handle and validates the exact supervisor RW/NX/PAT-index-3 mapping against
-the registry and live PAT/MTRR state. In xAPIC mode, startup now installs the
-page in the inactive kernel root using a second exact alias-guard transaction.
+the registry and live PAT/MTRR state. In xAPIC mode, startup conditionally
+installs the page in the inactive kernel root using a second exact alias-guard
+transaction; a pre-publication failure leaves it unmapped and unused.
 That transaction rebuilds the complete page-access registry from the persistent
 table-allocation journal and retained data extents, refreshes the all-root
 manifest, registers the LAPI mapping in the lifecycle ledger, and only then
