@@ -729,7 +729,11 @@ class AliasGuardSourceContractTests(unittest.TestCase):
         self.assertNotIn("call paging_global_lock_release", refresh_success)
         self.assertIn("mov eax, 1", refresh_success)
         self.assertIn("refresh scans rebuild, not verify, the manifest", SOURCE)
-        self.assertIn("operation 5 refreshes the manifest", ABI)
+        invalidate = SOURCE.split(".begin_common:", 1)[1].split(".begin_manifest_invalidate_done:", 1)[0]
+        self.assertIn("cmp dword [rsp + AG_LOCAL_MODE], 3", invalidate)
+        self.assertIn("mov dword [rel paging_alias_manifest_ready], 0", invalidate)
+        self.assertIn("mov qword [rel paging_alias_manifest_generation], 0", invalidate)
+        self.assertIn("Operation 5 refreshes the manifest", ABI)
         self.assertIn("paging_alias_guard_refresh_locked", ABI)
 
     def test_firmware_group_runs_reference_and_source_contract_suite(self) -> None:
