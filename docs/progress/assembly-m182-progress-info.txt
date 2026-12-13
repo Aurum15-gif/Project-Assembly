@@ -6,11 +6,11 @@ Status
 
 In progress. M182 remains the earliest unfinished milestone.
 
-Completed in this work
+Implemented in current M182 work
 ----------------------
 
 - M182 resolver implementation was rebased onto main and merged as PR #62.
-- PR #63 is being rebased and reviewed as the atomic resolver-binding step.
+- PR #63 implements atomic resolver binding and locked activation validation, including disjointness checks for resolver/cache/guard contexts against the construction-sidecar array.
 - The resolver context ABI is extended to 64 bytes so it retains the live
   paging-space record as well as the root-set, root, manifest, and capability
   identity.
