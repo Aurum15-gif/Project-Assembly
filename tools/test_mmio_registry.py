@@ -288,6 +288,37 @@ class MmioRegistrySourceContractTests(unittest.TestCase):
         self.assertLess(kernel_entry.index("call cache_policy_range_is_uc"), end)
         self.assertNotIn("call pcie_ecam_authorize_resource", kernel_entry)
 
+    def test_lapic_mapping_authorization_fails_closed_without_installing_a_pte(self) -> None:
+        kernel_entry = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
+        ownership_gate = kernel_entry.index("cmp dword [rel lapic_ownership_status], 1")
+        begin_call = kernel_entry.index("call paging_alias_guard_callback", ownership_gate)
+        begin_failure = kernel_entry.index("jne .lapic_claim_unavailable", begin_call)
+        claim_call = kernel_entry.index("call mmio_registry_claim", begin_call)
+        self.assertLess(ownership_gate, begin_call)
+        self.assertLess(begin_call, begin_failure)
+        self.assertLess(begin_failure, claim_call)
+
+        claim_gate = kernel_entry.index("cmp dword [rel lapic_registry_claim_status], MMIO_REGISTRY_STATUS_OK")
+        auth_call = kernel_entry.index("call mmio_registry_authorize_mapping")
+        uc_call = kernel_entry.index("call cache_policy_range_is_uc")
+        policy_publish = kernel_entry.index("mov dword [rel lapic_mapping_policy_status], 1")
+        guard_end = kernel_entry.index("mov edi, 2", claim_call)
+        self.assertLess(claim_gate, auth_call)
+        self.assertLess(auth_call, uc_call)
+        self.assertLess(uc_call, policy_publish)
+        self.assertLess(policy_publish, guard_end)
+        self.assertIn("jne .lapic_mapping_policy_done", kernel_entry[claim_gate:auth_call])
+        self.assertIn("test eax, eax", kernel_entry[auth_call:uc_call])
+        self.assertIn("test eax, eax", kernel_entry[uc_call:policy_publish])
+
+        # Authorization is intentionally not a mapping operation. Startup must
+        # not write a page-table entry or call a page-table commit backend here.
+        startup = kernel_entry[ownership_gate:kernel_entry.index(".paging_root_set_done:", ownership_gate)]
+        for forbidden in ("call paging_commit_map_full", "call paging_commit_map_4k_full",
+                          "call paging_commit_map_4k", "invlpg", "mov cr3"):
+            self.assertNotIn(forbidden, startup)
+        self.assertIn("no page-table entry installed", startup)
+
     def test_module_is_linked_into_both_kernel_outputs(self) -> None:
         self.assertEqual(BUILD.count('"$ROOT/kernel/mm/mmio_registry.asm"'), 1)
         self.assertEqual(BUILD.count('"$BUILD/obj/kernel-mmio-registry.o"'), 3)
