@@ -1344,19 +1344,8 @@ kernel_entry:
     cmp eax, 1
     jne .lapic_mapping_fatal_locked
 
-    ; Only after a successful all-root refresh may the physical alias guard end.
-    mov edi, 2
-    mov rsi, [rel apic_info_record + APIC_INFO.local_apic_base]
-    mov edx, 4096
-    lea rcx, [rel cache_policy_info_record]
-    lea r8, [rel paging_alias_guard_context_record]
-    call paging_alias_guard_callback
-    mov [rel lapic_mapping_end_status], eax
-    cmp eax, 1
-    jne .lapic_mapping_fatal_locked
-
-    ; The verified lifecycle ledger records the new leaf after the guarded PTE
-    ; commit. It intentionally stores RW/NX only; the commit policy independently
+    ; The verified lifecycle ledger borrows the still-held exact guard lock.
+    ; It intentionally stores RW/NX only; the commit policy independently
     ; checked the live MMIO handle and effective UC PAT/MTRR policy.
     mov rax, [rel apic_info_record + APIC_INFO.local_apic_base]
     mov [rel lapic_mapping_request + PAGING_SPACE_MAP_REQUEST.virtual_base], rax
@@ -1370,7 +1359,18 @@ kernel_entry:
     call paging_space_register_verified
     mov [rel lapic_mapping_ledger_status], eax
     test eax, eax
-    jnz .lapic_mapping_fatal_unlocked
+    jnz .lapic_mapping_fatal_locked
+
+    ; Release the original guard only after both manifest and ledger publication.
+    mov edi, 2
+    mov rsi, [rel apic_info_record + APIC_INFO.local_apic_base]
+    mov edx, 4096
+    lea rcx, [rel cache_policy_info_record]
+    lea r8, [rel paging_alias_guard_context_record]
+    call paging_alias_guard_callback
+    mov [rel lapic_mapping_end_status], eax
+    cmp eax, 1
+    jne .lapic_mapping_fatal_locked
     mov dword [rel lapic_mapping_status], 1
     lea rdi, [rel serial_lapic_mapping_installed]
     call arch_serial_write
@@ -1402,15 +1402,6 @@ kernel_entry:
 .lapic_mapping_halt_locked:
     hlt
     jmp .lapic_mapping_halt_locked
-
-.lapic_mapping_fatal_unlocked:
-    ; The PTE exists but could not be represented in the lifecycle ledger.
-    lea rdi, [rel serial_lapic_mapping_fatal_ledger]
-    call arch_serial_write
-    cli
-.lapic_mapping_halt_unlocked:
-    hlt
-    jmp .lapic_mapping_halt_unlocked
 
 .lapic_mapping_done:
 
@@ -2424,8 +2415,6 @@ serial_lapic_mapping_unavailable:
     db 'Project Assembly: BSP xAPIC mapping not installed; inactive root remains unsealed', 13, 10, 0
 serial_lapic_mapping_fatal_locked:
     db 'Project Assembly: fatal BSP xAPIC mapping/manifest/guard failure; halting with mutation lock retained', 13, 10, 0
-serial_lapic_mapping_fatal_ledger:
-    db 'Project Assembly: fatal BSP xAPIC mapping lifecycle-ledger failure; halting', 13, 10, 0
 serial_mmio_registry_unavailable:
     db 'Project Assembly: MMIO ownership registry initialization failed', 13, 10, 0
 serial_page_allocator_ready:
