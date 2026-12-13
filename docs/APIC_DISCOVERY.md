@@ -47,13 +47,17 @@ claim. The alias guard now exposes operation 5,
 it borrows the existing lock, revalidates the exact BEGIN tuple and root-set
 snapshot, rescans every root, and rebuilds the sealed manifest without
 releasing the transaction. A failed refresh invalidates the old manifest and
-must be treated as fatal after any PTE publication. The remaining work is a
-guard-aware full-commit entry point that borrows the same lock only for the
-exact guarded physical range, publishes the inactive-root PTE, and invokes
-operation 5 before the caller ends the guard. It must preserve the
-no-active-root-mutation rule and prove the UC policy for the exact leaf. Until
-that commit path exists, startup stops after claim and mapping-policy
-authorization.
+must be treated as fatal after any PTE publication. The full-commit backend now exposes
+`paging_commit_map_4k_guarded`, restricted to a missing-path 4-KiB leaf. It
+borrows the global lock only when the caller owns the exact range guard and
+retains that lock after successful PTE publication. The caller must immediately
+invoke operation 5 to rebuild the manifest, then operation 2 to end the guard;
+a refresh failure after publication is fatal. The remaining integration work
+is to construct and validate the kernel-root edit plan and allocator context,
+call this guarded entry for the selected inactive kernel root, and wire the
+refresh/END failure paths into startup. The no-active-root-mutation rule and
+UC proof for the exact leaf remain mandatory. Startup still stops after claim
+and mapping-policy authorization.
 
 
 Milestone 75 adds a separate, packaged AP trampoline image and a mailbox
