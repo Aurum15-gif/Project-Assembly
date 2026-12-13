@@ -1898,7 +1898,7 @@ if "tools/test_ecam_resource_ownership.py" not in MAKEFILE:
 print("PCIe ECAM: exactly one UC-capable EFI MMIO owner required; overlapping memory descriptors and boot reservations rejected; mapping and hardware access remain disabled.")
 
 # BSP Local APIC ownership preflight: validate the MADT page against the complete
-# UEFI memory inventory before any future registry claim or page-table mapping.
+# UEFI memory inventory before the alias-guarded registry claim.
 LAPIC_OWNERSHIP = (ROOT / "kernel/bus/lapic_ownership.asm").read_text()
 if "kernel/bus/lapic_ownership.asm" not in BUILD or "kernel-lapic-ownership.o" not in BUILD:
     raise AssertionError("BSP Local APIC ownership validator is not assembled and linked")
@@ -2036,12 +2036,23 @@ for writer_name, writer_text in (
         raise AssertionError(f"{writer_name} does not enforce the shared page-table mutation lock")
 if "call paging_alias_guard_callback" not in KERNEL or "mov edi, 3" not in KERNEL:
     raise AssertionError("Startup must use only the validate-and-seal root-inventory alias-guard operation")
-if "mov edi, 1" in KERNEL or "mov edi, 2" in KERNEL:
-    raise AssertionError("Startup must not begin or end a physical MMIO alias reservation")
 if KERNEL.index("call paging_alias_guard_callback") > KERNEL.index("call mmio_registry_init"):
     raise AssertionError("The MMIO registry must be initialized only after the complete root scan")
-if "call pcie_ecam_authorize_resource" in KERNEL or "call mmio_registry_claim" in KERNEL:
-    raise AssertionError("Startup must not authorize or claim device MMIO resources")
+if KERNEL.count("mov edi, 1") != 1 or KERNEL.count("mov edi, 2") != 1:
+    raise AssertionError("Startup must have exactly one LAPIC alias-guard BEGIN/END pair")
+if KERNEL.count("call mmio_registry_claim") != 1:
+    raise AssertionError("Startup must make exactly one conditional BSP LAPIC registry claim")
+lapic_begin = KERNEL.index("mov edi, 1", KERNEL.index("call mmio_registry_init"))
+lapic_claim = KERNEL.index("call mmio_registry_claim")
+lapic_end = KERNEL.index("mov edi, 2", lapic_claim)
+if not (KERNEL.index("call mmio_registry_init") < lapic_begin < lapic_claim < lapic_end):
+    raise AssertionError("BSP LAPIC claim must be nested inside its exact alias-guard transaction")
+if "MMIO_RESOURCE_KIND_LAPIC" not in KERNEL or "lapic_mmio_handle" not in KERNEL:
+    raise AssertionError("BSP LAPIC claim must retain a typed resource handle")
+if "lapic_claim_transaction_fatal" not in KERNEL:
+    raise AssertionError("A failed alias-guard END must halt rather than continue with the global lock held")
+if "call pcie_ecam_authorize_resource" in KERNEL:
+    raise AssertionError("Startup must not authorize ECAM resources")
 if "call paging_root_set_init_active" not in KERNEL:
     raise AssertionError("Startup must initialize the inherited active-root inventory")
 if "GLOBAL paging_root_set_finalize_retired" not in PAGING_ROOT_SET:
@@ -2157,7 +2168,9 @@ for earlier, later in (
     ("call acpi_discover", "call madt_parse"),
     ("call madt_parse", "call paging_smp_init"),
     ("call paging_smp_init", "call apic_probe_bsp"),
-    ("call apic_probe_bsp", "call mmio_registry_init"),
+    ("call apic_probe_bsp", "call lapic_validate_resource_ownership"),
+    ("call lapic_validate_resource_ownership", "call mmio_registry_init"),
+    ("call mmio_registry_init", "call mmio_registry_claim"),
 ):
     if earlier not in KERNEL or later not in KERNEL or KERNEL.index(earlier) >= KERNEL.index(later):
         raise AssertionError(f"BSP APIC startup ordering is invalid: {earlier} must precede {later}")
