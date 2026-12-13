@@ -1,6 +1,6 @@
 ; Project Assembly - x86-64 descriptor tables and exception entry points.
 ; This module installs a private flat GDT and a complete 256-entry IDT.
-; Hardware interrupts remain disabled; vector 32 has a software-tested dispatch path.
+; Vector 32 dispatches the BSP APIC timer after explicit startup registration.
 
 bits 64
 default rel
