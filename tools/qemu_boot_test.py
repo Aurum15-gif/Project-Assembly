@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import math
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -19,6 +20,7 @@ from ovmf_firmware import are_distinct_files, resolve_ovmf_pair
 
 ROOT = Path(__file__).resolve().parents[1]
 READY_MARKER = "Project Assembly: kernel reached idle loop"
+APIC_TIMER_MARKER = "Project Assembly: APIC timer ticks counted on serial for 1 s:"
 # These ordered milestones define the startup work that must complete before
 # the kernel may claim READY. M176 runs the software activation-readiness
 # gate and M178 the kernel-root inventory handoff preflight. After the BSP CR3
@@ -69,8 +71,14 @@ class BootTestResult:
     stderr_log: Path
 
 
+def apic_timer_tick_count(output: str) -> int | None:
+    """Return the fixed-width serial tick count, or None if it was not printed."""
+    match = re.search(re.escape(APIC_TIMER_MARKER) + r"([0-9A-Fa-f]{16})\\r?\\n", output)
+    return int(match.group(1), 16) if match else None
+
+
 def missing_boot_progress(output: str) -> tuple[str, ...]:
-    """Return required startup markers that are missing or out of order."""
+    """Return required startup markers that are missing, out of order, or invalid."""
     cursor = 0
     missing = []
     for marker in BOOT_PROGRESS_MARKERS:
@@ -79,6 +87,8 @@ def missing_boot_progress(output: str) -> tuple[str, ...]:
             missing.append(marker)
         else:
             cursor = position + len(marker)
+    if APIC_TIMER_MARKER not in missing and apic_timer_tick_count(output) in (None, 0):
+        missing.append(APIC_TIMER_MARKER)
     return tuple(missing)
 
 
