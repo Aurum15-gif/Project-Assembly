@@ -97,12 +97,41 @@ endstruc
     %error "ADDRESS_SPACE_ACTIVATION_REPORT must remain 48 bytes"
 %endif
 
+; M182 lifecycle ordering (the aperture API-level binder is implemented,
+; but full boot integration remains blocked on the two-phase work tracked by
+; issue #70):
+;
+; 1. Build and verify the inactive candidate root; address_space_build_seal
+;    publishes ADDRESS_SPACE_BUILD_FLAG_SEALED and registers the root. This is
+;    not the same as PAGING_SPACE_FLAG_SEALED.
+; 2. Construct the sparse aperture against that build-sealed candidate using
+;    a reservation-scoped construction capability. The capability must bind
+;    the exact build context/info, candidate root, root-set identity, and
+;    manifest identity. It must authorize only the aperture-specific commit
+;    path; it must not relax general paging-space mutation gates.
+; 3. Account for all aperture-created intermediate table pages and their
+;    allocator ownership in a final readiness proof. Revalidate the mapping
+;    ledger, manifest, root inventory, aliases/cache policy, and allocator
+;    state under serialization. Do not merely refresh sealed_generation or
+;    the activation report's allocator generation.
+; 4. Only after the final proof succeeds, seal PAGING_SPACE_INFO metadata,
+;    revoke the construction capability, verify the full aperture, and bind
+;    the exact resolver context before CR3 activation.
+; 5. After the CR3 handoff, exercise the firmware-table walk through the bound
+;    aperture resolver. The direct-map smoke walk is a separate test.
+;
+; address_space_build_bind_aperture_resolver remains the pre-activation
+; verification/bind gate; it is not by itself the build-time authorization or
+; final readiness mechanism. It returns PAGING_APERTURE_ERROR_*.
+; RDI=root set, RSI=space info, RDX=space context, RCX=capability,
+; R8=resolver context, R9=CACHE_POLICY_INFO *, stack arg 7=alias-guard context.
 ; address_space_build_verify_boot_mappings re-walks every boot-continuity
 ; page and validates translation, supervisor, W^X, and PAT selector bits.
-; address_space_build_seal runs this verification before recording the build
-; seal. address_space_build_prepare_activation captures a fresh BSP transition
-; snapshot and runs the generation-sealed transition-precondition verifier
-; immediately before sealing PAGING_SPACE_INFO metadata. It never loads CR3.
+; address_space_build_seal verifies the build before recording its build seal.
+; address_space_build_prepare_activation currently requires the exact
+; allocator-generation snapshot and seals PAGING_SPACE_INFO; issue #70 must
+; extend that final proof to account for authorized aperture construction.
+; This routine never loads CR3.
 
 %define ADDRESS_SPACE_BUILD_ERROR_TRANSITION_LOCK 17
 %define ADDRESS_SPACE_BUILD_ERROR_TRANSITION_REGISTRY 18

@@ -1,0 +1,51 @@
+M182 — Firmware-table aperture
+================================
+
+Status
+------
+
+In progress. M182 remains the earliest unfinished milestone.
+
+Implemented in current M182 work
+----------------------
+
+- M182 resolver implementation was rebased onto main and merged as PR #62.
+- PR #63 implements atomic resolver binding and locked activation validation, including disjointness checks for resolver/cache/guard contexts against the construction-sidecar array.
+- The resolver context ABI is extended to 64 bytes so it retains the live
+  paging-space record as well as the root-set, root, manifest, and capability
+  identity.
+- The resolver binding path verifies the exact inactive descriptor, performs
+  alias-guard operation 4 against the sealed manifest under the shared lock,
+  publishes BOUND only after a successful scan, and rolls back on failure.
+- Kernel-root activation validates the bound aperture immediately before CR3
+  handoff. The handoff changes active/inactive descriptor flags but does not
+  change root-set inventory generation.
+- The allocator table cookie now counts successful allocate/release callbacks
+  and rejects counter exhaustion; the separate aperture sidecar remains
+  zero-only and fail-closed.
+
+Remaining M182 work
+-------------------
+
+- Add build-time, reservation-scoped construction authorization tied to the
+  exact build context, build-info seal, candidate root, root-set identity, and
+  manifest identity.
+- Maintain a reservation-scoped journal of all aperture-created intermediate
+  table pages and their allocator ownership.
+- Prove exact ownership and page-table reachability, then reconcile allocator
+  generations under serialization before activation readiness is published.
+- Revoke construction authority, verify the full aperture, and bind the exact
+  resolver before CR3 activation.
+- Add the QEMU test that resolves firmware tables through the bound aperture
+  after handoff. Keep this separate from the direct-map smoke walk.
+
+Validation
+----------
+
+GitHub Actions is permanently unavailable for this repository. The local
+execution environment used during this work cannot resolve github.com, so
+make check and make native-build have not been executed. The applicable
+source audits, reference tests, ABI assertions, and assembly call-site stack
+alignment must be reviewed manually under AGENTS.md when local execution is
+unavailable. Do not mark M182 complete until its automated QEMU handoff test
+passes.

@@ -123,10 +123,29 @@ paging_mapping_policy_validate:
     mov rbp, rsi
     cmp dword [rbx + PAGING_COMMIT_CONTEXT.flags], PAGING_COMMIT_CONTEXT_VALID
     jne .context_pop
-    cmp qword [rbx + PAGING_COMMIT_CONTEXT.reserved], 0
-    jne .context_pop
+    ; Ordinary commits require a zero reserved pointer. Aperture commits
+    ; may carry the paired PAGING_SPACE_INFO pointer, but only when the edit
+    ; context carries a nonzero opaque aperture capability. This is plumbing,
+    ; not authorization: the sealed aperture authorizer still validates the
+    ; exact row/manifest/space tuple immediately before publication.
     cmp qword [rbx + PAGING_COMMIT_CONTEXT.reserved2], 0
     jne .context_pop
+    mov rax, [rbx + PAGING_COMMIT_CONTEXT.reserved]
+    test rax, rax
+    jz .reserved_pointer_valid
+    test rax, 7
+    jnz .context_pop
+    mov rdx, [rbx + PAGING_COMMIT_CONTEXT.edit_context]
+    test rdx, rdx
+    jz .context_pop
+    test rdx, 7
+    jnz .context_pop
+    mov rcx, rdx
+    add rcx, PAGING_EDIT_CONTEXT_size
+    jc .context_pop
+    cmp qword [rdx + PAGING_EDIT_CONTEXT.reserved], 0
+    je .context_pop
+.reserved_pointer_valid:
     lea rax, [rel paging_global_mutation_lock]
     cmp [rbx + PAGING_COMMIT_CONTEXT.serialization_lock], rax
     jne .context_pop

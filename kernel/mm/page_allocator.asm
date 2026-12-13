@@ -2818,8 +2818,8 @@ page_allocator_mapping_table_allocate:
     mov rbx, rsi
     cmp dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags], PAGE_ALLOCATOR_TABLE_COOKIE_VALID
     jne .table_alloc_bad
-    cmp dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.reserved], 0
-    jne .table_alloc_bad
+    cmp dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count], -1
+    je .table_alloc_bad
     mov eax, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity]
     test eax, eax
     jz .table_alloc_bad
@@ -2843,6 +2843,7 @@ page_allocator_mapping_table_allocate:
     call page_allocator_allocate
     cmp eax, 1
     jne .table_alloc_bad
+    inc dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count]
     mov rax, [rsp]
     mov ecx, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
     mov rdx, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer]
@@ -2877,8 +2878,8 @@ page_allocator_mapping_table_release:
     mov rbx, rdx
     cmp dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags], PAGE_ALLOCATOR_TABLE_COOKIE_VALID
     jne .table_release_bad
-    cmp dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.reserved], 0
-    jne .table_release_bad
+    cmp dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count], -1
+    je .table_release_bad
     mov ecx, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
     test ecx, ecx
     jz .table_release_bad
@@ -2895,6 +2896,7 @@ page_allocator_mapping_table_release:
     call page_allocator_release
     cmp eax, 1
     jne .table_release_bad
+    inc dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count]
     mov ecx, [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
     dec ecx
     mov [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], ecx
@@ -3034,8 +3036,8 @@ page_allocator_mapping_refresh_access:
     jz .refresh_verify
     cmp dword [r13 + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags], PAGE_ALLOCATOR_TABLE_COOKIE_VALID
     jne .refresh_bad
-    cmp dword [r13 + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.reserved], 0
-    jne .refresh_bad
+    cmp dword [r13 + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count], -1
+    je .refresh_bad
     mov eax, [r13 + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
     cmp eax, [r13 + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity]
     ja .refresh_bad
@@ -3219,7 +3221,7 @@ page_allocator_inactive_mapping_smoke:
     mov dword [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity], PAGE_ALLOCATOR_MAPPING_SMOKE_TABLES
     mov dword [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], 0
     mov dword [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags], PAGE_ALLOCATOR_TABLE_COOKIE_VALID
-    mov dword [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.reserved], 0
+    mov dword [rsp + MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count], 0
     lea rdi, [rsp + MAP_SMOKE_TABLES]
     xor eax, eax
     mov ecx, PAGE_ALLOCATOR_MAPPING_SMOKE_TABLES

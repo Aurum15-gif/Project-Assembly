@@ -1193,8 +1193,8 @@ direct_map_install_preflight_impl:
     jnz .pre_context
     cmp dword [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags], PAGE_ALLOCATOR_TABLE_COOKIE_VALID
     jne .pre_context
-    cmp dword [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.reserved], 0
-    jne .pre_context
+    cmp dword [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count], -1
+    je .pre_context
     mov rdx, [rsp + PF_ALLOCATOR]
     cmp [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.allocator_info], rdx
     jne .pre_context
