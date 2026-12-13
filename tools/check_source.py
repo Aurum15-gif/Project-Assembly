@@ -2171,8 +2171,8 @@ if "call paging_alias_guard_callback" not in KERNEL or "mov edi, 3" not in KERNE
     raise AssertionError("Startup must use only the validate-and-seal root-inventory alias-guard operation")
 if KERNEL.index("call paging_alias_guard_callback") > KERNEL.index("call mmio_registry_init"):
     raise AssertionError("The MMIO registry must be initialized only after the complete root scan")
-if KERNEL.count("mov edi, 1") != 2 or KERNEL.count("mov edi, 2") != 2:
-    raise AssertionError("Startup must have exactly one LAPIC claim pair and one mapping pair")
+if KERNEL.count("mov edi, 1") != 2 or KERNEL.count("mov edi, 2") != 3:
+    raise AssertionError("Startup must have one inventory scan, one LAPIC claim pair, and one mapping END")
 if KERNEL.count("call mmio_registry_claim") != 1:
     raise AssertionError("Startup must make exactly one conditional BSP LAPIC registry claim")
 lapic_begin = KERNEL.index("mov edi, 1", KERNEL.index("call mmio_registry_init"))
@@ -2199,6 +2199,7 @@ for token in (
     "call paging_alias_guard_callback",
     "call paging_plan_map_4k",
     "call paging_commit_map_4k_guarded",
+    "call page_allocator_mapping_refresh_access",
     "mov edi, 5",
     "call paging_space_register_verified",
     "mov edi, 2",
@@ -2210,6 +2211,7 @@ if not (
     lapic_map.index("call paging_alias_guard_callback")
     < lapic_map.index("call paging_plan_map_4k")
     < lapic_map.index("call paging_commit_map_4k_guarded")
+    < lapic_map.index("call page_allocator_mapping_refresh_access")
     < lapic_map.index("mov edi, 5")
     < lapic_map.index("call paging_space_register_verified")
     < lapic_map.rindex("mov edi, 2")
