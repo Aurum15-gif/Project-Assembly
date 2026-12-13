@@ -1593,6 +1593,41 @@ mapping_success_guard = KERNEL.rfind("cmp dword [rel page_allocator_mapping_smok
 refresh_call = KERNEL.index("call page_allocator_mapping_refresh_access", build_call)
 if build_call <= mapping_smoke_call or mapping_success_guard <= mapping_smoke_call:
     raise AssertionError("Inactive address-space build must follow a successful M173 mapping/unmapping smoke")
+seal_generation = ADDRESS_SPACE_BUILD.split("address_space_build_seal:", 1)[1].split(
+    "GLOBAL address_space_build_prepare_activation", 1
+)[0]
+for token in (
+    "mov r14, [rax + PAGE_ALLOCATOR_INFO.generation]",
+    "cmp r14, rdx",
+    "jb .seal_generation",
+    "mov [r10 + ADDRESS_SPACE_BUILD_INFO.sealed_generation], r14",
+):
+    if token not in seal_generation:
+        raise AssertionError(f"Final allocator-generation seal is missing: {token}")
+
+activation_generation = ADDRESS_SPACE_BUILD.split(
+    "address_space_build_prepare_activation:", 1
+)[1].split("GLOBAL address_space_build_verify_transition_preconditions", 1)[0]
+for token in (
+    "cmp rdx, [rsp + 144]",
+    "ja .activation_allocator",
+    "cmp rcx, [rsp + 144]",
+    "mov [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation], rax",
+):
+    if token not in activation_generation:
+        raise AssertionError(f"Activation final-generation policy is missing: {token}")
+
+transition_generation = ADDRESS_SPACE_BUILD.split(
+    "address_space_build_verify_transition_preconditions:", 1
+)[1].split("GLOBAL address_space_build_verify_fault_path", 1)[0]
+if transition_generation.count("ja .precond_bad_allocator") < 1 or "ja .precond_generation_locked" not in transition_generation:
+    raise AssertionError("Transition precondition must treat boot-map generation as a lower bound")
+
+startup_refresh = KERNEL.split("call page_allocator_mapping_refresh_access", 1)[1].split(
+    "call address_space_build_seal", 1
+)[0]
+if "cmp rax, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.allocator_generation]" not in startup_refresh or "jb .address_space_access_refresh_failed" not in startup_refresh:
+    raise AssertionError("Startup must permit only allocator generations at or above the boot-map baseline")
 if not (build_call < refresh_call < seal_call):
     raise AssertionError("Page-access registry reconciliation must occur after both installers and before sealing")
 for token in (
