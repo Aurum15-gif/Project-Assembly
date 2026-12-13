@@ -1,5 +1,22 @@
 # BSP Local APIC discovery and AP-start planning (Milestone 74)
 
+## Milestone 183 — timer-vector dispatch substrate
+
+The private IDT reserves vector 32 for the BSP timer interrupt. A single
+trusted kernel callback can be registered only while IF=0 and only before the
+slot is occupied. The vector stub builds the same normalized register frame
+used by the exception path, calls the registered callback with that frame,
+and returns through `IRETQ`. An absent callback or unexpected vector is fatal.
+
+The boot test invokes `INT 0x20` after the kernel-root CR3 handoff and requires
+exactly one callback before READY. This validates the IDT gate, stub, dispatch,
+and return path without enabling hardware interrupts. The callback owns any
+future device-specific EOI operation. No PIC/PIT or Local APIC register is
+programmed, no MMIO is dereferenced, and IF remains clear. The next hardware
+step must authorize and map the Local APIC resource under the sealed-root
+alias guard before configuring its timer.
+
+
 Milestone 75 adds a separate, packaged AP trampoline image and a mailbox
 preparation helper. See `docs/AP_TRAMPOLINE.md` for its image/ABI, transition,
 and activation boundary. The BSP probe and INIT/SIPI command-template format
