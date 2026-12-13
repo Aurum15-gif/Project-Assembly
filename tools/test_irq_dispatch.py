@@ -42,6 +42,15 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn('include "include/irq_dispatch.inc"', ARCH)
         self.assertIn("IRQ_FRAME_VECTOR_OFFSET       IRQ_FRAME.vector", IRQ_ABI)
         self.assertIn("IRQ_FRAME_size != 160", IRQ_ABI)
+        for offset in (
+            "IRQ_FRAME_VECTOR_OFFSET       IRQ_FRAME.vector",
+            "IRQ_FRAME_ERROR_OFFSET        IRQ_FRAME.error",
+            "IRQ_FRAME_RIP_OFFSET          IRQ_FRAME.rip",
+            "IRQ_FRAME_CS_OFFSET           IRQ_FRAME.cs",
+            "IRQ_FRAME_RFLAGS_OFFSET       IRQ_FRAME.rflags",
+        ):
+            self.assertIn(offset, IRQ_ABI)
+        self.assertIn("must not use x87, MMX, SSE, AVX", IRQ_ABI)
         self.assertIn("mov rax, [rel timer_irq_handler_slot]", dispatch)
         self.assertIn("jmp kernel_exception_dispatch", dispatch)
         self.assertIn("call rax", dispatch)
