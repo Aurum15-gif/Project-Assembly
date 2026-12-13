@@ -1200,6 +1200,36 @@ for token in (
     elif token not in PAGING_SPACE and token not in PAGING_INFO:
         raise AssertionError(f"Address-space lifecycle backend is missing: {token}")
 
+space_register = PAGING_SPACE.split("paging_space_register_verified:", 1)[1].split(
+    "paging_space_unregister_unmapped:", 1
+)[0]
+for token in (
+    "EXTERN paging_global_lock_is_owned",
+    "EXTERN paging_alias_guard_held_for_range",
+    ".register_lock_acquired:",
+    ".register_have_lock:",
+    "mov qword [rsp + SPACE_LOCAL_LOCK], 0",
+):
+    if token not in PAGING_SPACE:
+        raise AssertionError(f"Guarded ledger registration is missing: {token}")
+if not (
+    space_register.index("call paging_global_lock_try_acquire")
+    < space_register.index("call paging_global_lock_is_owned")
+    < space_register.index("call paging_alias_guard_held_for_range")
+    < space_register.index(".register_have_lock:")
+):
+    raise AssertionError("Ledger lock borrowing must prove current ownership and exact alias-guard coverage")
+borrowed_lock = space_register.split("call paging_alias_guard_held_for_range", 1)[1].split(
+    ".register_lock_acquired:", 1
+)[0]
+if "mov qword [rsp + SPACE_LOCAL_LOCK], 0" not in borrowed_lock:
+    raise AssertionError("Borrowed ledger lock must remain caller-owned")
+unlock_block = space_register.split(".unlock:", 1)[1].split(".return:", 1)[0]
+if not (
+    "test rbx, rbx" in unlock_block
+    and "call paging_global_lock_release" in unlock_block
+):
+    raise AssertionError("Ledger registration must release only a lock it acquired itself")
 space_structs = {
     "PAGING_SPACE_INFO": (64, {"flags": 0, "last_error": 4, "root_physical": 8,
                                 "generation": 16, "mapping_count": 24, "mapping_capacity": 28,
