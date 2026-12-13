@@ -83,8 +83,8 @@ endstruc
 ; Returns EAX=PAGING_APERTURE_ERROR_* and RDX=opaque capability on success.
 ; Release requires the same root/space records and exact capability.
 ; Resolver: RDI=table PA, RSI=PAGING_APERTURE_RESOLVER_CONTEXT *; RAX=VA or 0.
-; Verify: RDI=root-set info, RSI=space info, RDX=space context, RCX=token;
-; EAX=status. Verifies all slots and transitions BUILDING -> VERIFIED.
+; Verify: RDI=root-set info, RSI=space info, RDX=space context, RCX=token,
+; R8=CACHE_POLICY_INFO *. Verifies every slot and transitions BUILDING -> VERIFIED.
 ; Check: RDI=root PA, RSI=VA, RDX=nonzero byte length; EAX=0 only if clear.
 ; Bind a VERIFIED reservation to the target root descriptor after verify.
 ; RDI=root set, RSI=space info, RDX=space context, RCX=capability, R8=64-byte resolver context,
