@@ -21,15 +21,14 @@ checks gate installation, IF/slot validation, frame normalization, fatal
 fallback, startup ordering, and LAPIC ownership rejection cases.
 
 Safety boundary:
-- No STI or external interrupt enable was added.
+- STI is used only for the bounded BSP local-APIC timer test after the kernel-root handoff; both legacy PICs are masked, and no external-device IRQ route is enabled.
 - A metadata-only LAPIC ownership preflight now runs after the BSP APIC probe. It requires one exclusive UC EFI MMIO descriptor for the MADT register page and rejects aliases or boot-reservation overlap.
 - After registry initialization, xAPIC startup conditionally claims the LAPIC page as a typed MMIO resource inside an exact alias-guard transaction. x2APIC mode skips the legacy MMIO claim. The retained handle and live PAT/MTRR proof authorize only supervisor RW/NX UC mapping attributes.
 - Startup now conditionally installs the xAPIC page in the inactive kernel root through a second exact alias-guard transaction. The planner callback binds the LAPI owner to the exact probed physical page and the full PWT/PCD UC selector. The commit policy rechecks the live MMIO handle and effective UC type.
 - The guarded 4-KiB entry now accepts both an existing parent path and a missing parent path. The existing-parent backend borrows the lock only after proving the exact guarded physical page; the missing-path backend uses the same persistent `direct_map_table_cookie` journal and strict LIFO rollback. Both retain the borrowed lock after successful publication.
 - Before releasing the second guard, startup preflights lifecycle-ledger capacity/generation, table-journal capacity, and page-access registry capacity. It rebuilds the complete active-root page-access registry from the root, retained data pages, and all journaled table pages; operation 5 refreshes the all-root alias manifest; and `paging_space_register_verified` publishes the exact LAPI mapping in the lifecycle ledger. Any post-publication refresh, ledger, or END failure halts with the lock retained. No Local APIC register is dereferenced and no timer/EOI/IPI is enabled.
 - A further integration constraint is now source-tested: `page_access_register_verified` clears the existing access rows whenever the allocator generation changes. After allocating the LAPIC mapping's intermediate tables, registering only the new pages would discard the existing root/table/data access inventory. The refresh must reconstruct the complete registry from the candidate root, the persistent table-allocation journal, and all retained data extents; the journal's LIFO release semantics must remain intact.
-- This validates the software interrupt dispatch/IRET path only; timer tick
-  delivery and the Stage 1 roadmap test remain incomplete.
+- The BSP timer is configured in periodic mode for both xAPIC and x2APIC. Vector 32 distinguishes the IF-clear software smoke from hardware deliveries, increments the timer counter, and sends the mode-appropriate EOI. Startup uses 100 PIT channel-2 intervals of 11,932 input-clock cycles as a one-second reference, then prints the nonzero tick count on serial. The QEMU boot gate requires this marker; Stage 1 remains incomplete until that QEMU done-when test is actually run and passes.
 
 Validation status:
 - GitHub source updates are committed to this branch.
