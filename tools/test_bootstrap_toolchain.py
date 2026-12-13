@@ -11,6 +11,10 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "tools" / "bootstrap_toolchain.sh"
 
 
+@unittest.skipUnless(
+    Path("/etc/debian_version").is_file(),
+    "bootstrap_toolchain.sh only supports Debian/Ubuntu package environments",
+)
 class BootstrapToolchainTests(unittest.TestCase):
     PACKAGES = ("make", "nasm", "qemu-system-x86", "ovmf", "python3")
 
