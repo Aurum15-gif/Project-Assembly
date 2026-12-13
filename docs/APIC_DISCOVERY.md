@@ -177,8 +177,10 @@ Startup now performs, in order:
 7. Conditional LAPIC ownership claim under a page-table alias-guard transaction
    (xAPIC only; x2APIC does not use the legacy MMIO page).
 8. Exact-handle RW/NX UC mapping-policy authorization and live PAT/MTRR proof.
-9. After the inactive kernel root is built, install the xAPIC page through a
-   second exact alias-guard transaction. The guarded commit reuses the
+9. After the inactive kernel root is built, conditionally install the xAPIC
+   page through a second exact alias-guard transaction. If any pre-publication
+   check fails, startup continues without LAPIC mapping or register access.
+   The guarded commit reuses the
    persistent table-allocation journal, rebuilds the complete active-root
    page-access registry, refreshes the all-root alias manifest, registers the
    exact LAPI mapping in the lifecycle ledger, and only then ends the guard.
@@ -191,9 +193,11 @@ firmware APIC mode. The APs remain PRESENT/OFFLINE in the SMP inventory.
 This milestone does not provide:
 
 - LAPIC register reads/writes, EOI, ICR writes, timer configuration, or
-  hardware timer delivery. In xAPIC mode the register page is now mapped
-  supervisor RW/NX with effective UC policy in the inactive kernel root, but
-  startup never dereferences it. In x2APIC mode no legacy MMIO page is claimed
+  hardware timer delivery. When all xAPIC preflights and guarded publication
+  steps succeed, the register page is mapped supervisor RW/NX with effective
+  UC policy in the inactive kernel root, but startup never dereferences it.
+  If the mapping transaction cannot complete before PTE publication, it is
+  skipped safely. In x2APIC mode no legacy MMIO page is claimed
   or mapped; future register access must use the x2APIC MSR interface;
 - INIT/SIPI delivery or startup retry;
 - an AP startup stack allocator and root-specific identity-map proof for the
@@ -245,8 +249,11 @@ The composite address-space mapping-owner context includes the probed LAPIC phys
 
 ### Guarded xAPIC mapping integration
 
-For xAPIC mode only, startup now installs the exact MADT/APIC-probed 4-KiB
-physical page at its identity virtual address in the inactive kernel root.
+For xAPIC mode only, startup attempts to install the exact MADT/APIC-probed
+4-KiB physical page at its identity virtual address in the inactive kernel root.
+The attempt is conditional on successful ownership, registry, and cache-policy
+preflights; a pre-publication failure leaves the page unmapped and does not
+enable register access.
 The planner callback accepts only owner `0x4C415049`, the exact bound physical
 base, and supervisor `WRITE|NX|PWT|PCD` mapping flags. The commit context carries
 the live MMIO registry handle and cache-policy snapshot, so the commit-policy
