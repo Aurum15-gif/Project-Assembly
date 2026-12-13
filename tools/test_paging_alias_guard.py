@@ -15,6 +15,8 @@ COMMIT = (ROOT / "kernel/mm/paging_commit.asm").read_text(encoding="utf-8")
 FULL_COMMIT = (ROOT / "kernel/mm/paging_commit_full.asm").read_text(encoding="utf-8")
 UNMAP = (ROOT / "kernel/mm/paging_unmap.asm").read_text(encoding="utf-8")
 SPACE = (ROOT / "kernel/mm/paging_space.asm").read_text(encoding="utf-8")
+PAGE_ACCESS = (ROOT / "kernel/mm/page_access.asm").read_text(encoding="utf-8")
+PAGE_ALLOCATOR = (ROOT / "kernel/mm/page_allocator.asm").read_text(encoding="utf-8")
 SMP = (ROOT / "kernel/mm/paging_smp.asm").read_text(encoding="utf-8")
 
 PAGE = 0x1000
@@ -799,6 +801,39 @@ class AliasGuardSourceContractTests(unittest.TestCase):
         self.assertIn("call paging_global_lock_release", unlock)
         self.assertIn("If the current BSP already owns the global lock", SPACE)
         self.assertIn("it never releases the caller's lock", SPACE)
+
+    def test_allocator_generation_change_rebuilds_complete_access_registry(self) -> None:
+        register = PAGE_ACCESS.split("page_access_register_verified:", 1)[1].split(
+            "page_access_zero_owned:", 1
+        )[0]
+        generation = register.split(
+            "cmp rax, [rbx + PAGE_ACCESS_INFO.allocator_generation]", 1
+        )[1].split(".reg_generation_current:", 1)[0]
+        self.assertIn("mov dword [rbx + PAGE_ACCESS_INFO.mapping_count], 0", generation)
+        self.assertIn("mov [rbx + PAGE_ACCESS_INFO.allocator_generation], rax", generation)
+
+        refresh = PAGE_ALLOCATOR.split("page_allocator_mapping_refresh_access:", 1)[1].split(
+            "; M173 startup smoke", 1
+        )[0]
+        self.assertIn("call page_access_init", refresh)
+        self.assertIn("PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.target_paging_info", refresh)
+        self.assertIn("PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count", refresh)
+        self.assertIn("PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer", refresh)
+        self.assertIn("call page_access_register_verified", refresh)
+        self.assertIn("cmp [r15 + PAGE_ACCESS_INFO.mapping_count], ecx", refresh)
+        self.assertIn("PAGE_ACCESS_INFO.allocator_generation", refresh)
+
+        allocate = PAGE_ALLOCATOR.split("page_allocator_mapping_table_allocate:", 1)[1].split(
+            "page_allocator_mapping_table_release:", 1
+        )[0]
+        release = PAGE_ALLOCATOR.split("page_allocator_mapping_table_release:", 1)[1].split(
+            "page_allocator_mapping_refresh_access:", 1
+        )[0]
+        self.assertIn("mov [rdx + rcx * 8], rax", allocate)
+        self.assertIn("inc dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]", allocate)
+        self.assertIn("dec ecx", release)
+        self.assertIn("cmp [rdx + rcx * 8], rbp", release)
+        self.assertIn("mov qword [rdx + rcx * 8], 0", release)
 
     def test_firmware_group_runs_reference_and_source_contract_suite(self) -> None:
         self.assertIn("python3 tools/test_paging_alias_guard.py", MAKEFILE)
