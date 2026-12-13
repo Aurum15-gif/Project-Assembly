@@ -3217,6 +3217,9 @@ address_space_build_seal:
     jz .seal_generation
     test rax, 7
     jnz .seal_generation
+    mov rcx, [r13 + BOOT_MAP_CONTEXT.page_allocator_info]
+    cmp rax, rcx
+    jne .seal_generation
     mov r14, [rax + PAGE_ALLOCATOR_INFO.generation]
     test r14, r14
     jz .seal_generation
