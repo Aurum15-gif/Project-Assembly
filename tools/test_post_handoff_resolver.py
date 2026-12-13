@@ -1329,6 +1329,8 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_ALIAS_GUARD_CONTEXT_size", block)
         self.assertIn("add rax, PAGING_ALIAS_GUARD_CONTEXT_size", block)
         self.assertIn("call paging_aperture_verify", block)
+        verify_call = block.index("call paging_aperture_verify")
+        self.assertIn("mov r8, r15", block[:verify_call])
         self.assertIn("call paging_aperture_bind_root_resolver", block)
         self.assertLess(
             block.index("call paging_aperture_verify"),
