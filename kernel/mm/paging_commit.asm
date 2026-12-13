@@ -219,7 +219,8 @@ paging_commit_map_4k:
     test rax, 0x200
     jnz .commit_if_enabled
 
-    ; Non-blocking atomic lock acquisition. A busy lock returns immediately.
+    ; Non-blocking atomic lock acquisition. A busy lock may be borrowed only
+    ; when the caller owns an exact alias-guard transaction for this leaf.
     call paging_global_lock_try_acquire
     test eax, eax
     jnz .commit_lock_acquired
