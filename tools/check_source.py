@@ -2016,7 +2016,12 @@ if BUILD.count('"$BUILD/obj/kernel-paging-alias-guard.o"') != 3:
     raise AssertionError("Page-table alias guard must be linked into both kernel outputs")
 for token in (
     "GLOBAL paging_alias_guard_callback",
+    "GLOBAL paging_alias_guard_refresh_locked",
     "GLOBAL paging_global_mutation_lock",
+    "cmp rdi, 5",
+    ".manifest_refresh_success:",
+    "call paging_alias_guard_held_for_range",
+    "refresh scans rebuild, not verify, the manifest",
     "call paging_global_lock_try_acquire",
     "PAGING_ROOT_SET_FLAGS_REQUIRED",
     "PAGING_ROOT_FLAG_FIRMWARE_COVERED",
