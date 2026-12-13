@@ -2,6 +2,13 @@
 
 Earlier milestones, newest first. The current milestone is in the [README](../README.md).
 
+## Firmware isolation after activation (Milestone 181)
+
+Running on its own root, the kernel verifies that the retired firmware root
+page's old identity address and the null page are not present in its address
+space. This checks those two aliases; it does not claim that every former
+firmware page-table page is inaccessible through all possible aliases.
+
 ## post-activation kernel-root self-walk (Milestone 180)
 
 After the M179 CR3 handoff, the kernel walks its own live page tables. The new

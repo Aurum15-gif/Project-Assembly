@@ -420,6 +420,24 @@ def test_inactive_mapping_smoke_contract() -> None:
     assert "%if PAGE_ALLOCATOR_ALIAS_CONTEXT_size != 32" in abi
     assert "%if PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE_size != 32" in abi
     assert "%if PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT_size != 32" in abi
+    allocate = source.split("page_allocator_mapping_table_allocate:", 1)[1].split("page_allocator_mapping_table_release:", 1)[0]
+    release = source.split("page_allocator_mapping_table_release:", 1)[1].split("page_allocator_mapping_refresh_access:", 1)[0]
+    assert "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count" in allocate
+    assert "cmp dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count], -1" in allocate
+    assert "inc dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count]" in allocate
+    assert "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count" in release
+    assert "cmp dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count], -1" in release
+    assert "inc dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count]" in release
+    assert allocate.index("call page_allocator_allocate") < allocate.index("inc dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count]")
+    assert release.index("call page_allocator_release") < release.index("inc dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count]")
+    assert ".mutation_count:       resd 1" in abi
+    assert "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count], 0" in entry
+    direct_install = (ROOT / "kernel/mm/direct_map_install.asm").read_text(encoding="utf-8")
+    build_source = (ROOT / "kernel/mm/address_space_build.asm").read_text(encoding="utf-8")
+    assert "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count], -1" in direct_install
+    assert "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count], -1" in build_source
+    assert "MAP_SMOKE_TABLE_COOKIE + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count], 0" in source
+
     for token in (
         "page_allocator_mapping_resolve_writable_alias:",
         "page_allocator_mapping_table_allocate:",

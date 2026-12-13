@@ -133,12 +133,6 @@ paging_alias_guard_callback:
     mov qword [rsp + AG_LOCAL_CONTEXT], 0
     mov dword [rsp + AG_LOCAL_LOCK_ACQUIRED], 0
     mov qword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_INPUT
-    cmp dword [rsp + AG_LOCAL_MODE], 1
-    jne .begin_manifest_invalidate_done
-    mov dword [rel paging_alias_manifest_ready], 0
-    mov qword [rel paging_alias_manifest_generation], 0
-.begin_manifest_invalidate_done:
-
     ; Validate scalar envelope and immutable input records before taking lock.
     cmp dword [rsp + AG_LOCAL_MODE], 0
     jne .begin_range_done

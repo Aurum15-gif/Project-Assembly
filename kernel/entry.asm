@@ -928,7 +928,7 @@ kernel_entry:
     mov dword [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity], PAGE_ALLOCATOR_MAPPING_MAX_TABLES
     mov dword [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], 0
     mov dword [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags], PAGE_ALLOCATOR_TABLE_COOKIE_VALID
-    mov dword [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.reserved], 0
+    mov dword [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count], 0
 
     lea rax, [rel paging_info_record]
     mov [rel direct_map_alias_context + PAGE_ALLOCATOR_ALIAS_CONTEXT.active_paging_info], rax
