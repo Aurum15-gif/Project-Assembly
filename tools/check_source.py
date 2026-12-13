@@ -31,6 +31,7 @@ DIRECT_MAP = (ROOT / "kernel/mm/direct_map.asm").read_text()
 DIRECT_MAP_INSTALL_INFO = (ROOT / "include/direct_map_install.inc").read_text()
 DIRECT_MAP_INSTALL = (ROOT / "kernel/mm/direct_map_install.asm").read_text()
 ADDRESS_SPACE_BUILD = (ROOT / "kernel/mm/address_space_build.asm").read_text()
+ADDRESS_SPACE_BUILD_ABI = (ROOT / "include/address_space_build.inc").read_text()
 CACHE_POLICY_INFO = (ROOT / "include/cache_policy.inc").read_text()
 CACHE_POLICY = (ROOT / "kernel/mm/cache_policy.asm").read_text()
 PAGING_INFO = (ROOT / "include/paging.inc").read_text()
@@ -1584,6 +1585,22 @@ if "tools/test_direct_map_install.py" not in MAKEFILE or "tools/test_direct_map_
     raise AssertionError("Direct-map installer reference tests are not in make check/py_compile")
 if "call address_space_build_inactive" not in KERNEL or "call address_space_build_seal" not in KERNEL:
     raise AssertionError("M175 inactive direct-map + boot-continuity build/seal is not wired into startup")
+# Dedicated LAPIC ledger owner is bound to the exact preflighted physical page.
+lapic_owner = ADDRESS_SPACE_BUILD.split(
+    "address_space_build_validate_mapping_owner:", 1
+)[1].split("address_space_build_inactive:", 1)[0]
+for token in (
+    "cmp r13d, 0x4C415049",
+    "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base",
+    "PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX",
+    ".mapping_owner_classify:",
+):
+    if token not in lapic_owner:
+        raise AssertionError(f"Exact LAPIC ledger-owner validation is missing: {token}")
+if "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 32" not in ADDRESS_SPACE_BUILD_ABI:
+    raise AssertionError("LAPIC owner-context ABI size changed without audit")
+if "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base" not in KERNEL:
+    raise AssertionError("Startup does not bind LAPIC owner context to the probed MADT base")
 if "DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE" not in DIRECT_MAP_INSTALL:
     raise AssertionError("Installer success state does not distinguish a completed inactive build")
 build_call = KERNEL.index("call address_space_build_inactive")
