@@ -5,6 +5,7 @@
 %define PAGING_APERTURE_ROW_RESERVED       1
 %define PAGING_APERTURE_ROW_BUILDING       2
 %define PAGING_APERTURE_ROW_VERIFIED       3
+%define PAGING_APERTURE_ROW_FAILED         4
 
 %define PAGING_APERTURE_ERROR_NONE       0
 %define PAGING_APERTURE_ERROR_INPUT      45
@@ -20,6 +21,7 @@
 %define PAGING_APERTURE_ERROR_REGISTRY   55
 %define PAGING_APERTURE_ERROR_STALE      56
 %define PAGING_APERTURE_ERROR_VERIFY     57
+%define PAGING_APERTURE_ERROR_STATE      58
 
 ; Construction authority is stored separately from the stable 96-byte row ABI.
 %define PAGING_APERTURE_SIDECAR_EMPTY 0
