@@ -2032,6 +2032,15 @@ for token in (
 ):
     if token not in PAGING_ALIAS_GUARD and token not in PAGING_ALIAS_GUARD_ABI and token not in PAGING_SMP:
         raise AssertionError(f"Page-table alias guard is missing {token}")
+FULL_PAGING_COMMIT = (ROOT / "kernel/mm/paging_commit_full.asm").read_text()
+if "GLOBAL paging_commit_map_4k_guarded" not in FULL_PAGING_COMMIT:
+    raise AssertionError("Full paging commit lacks the guarded 4-KiB publication entry")
+if "call paging_alias_guard_held_for_range" not in FULL_PAGING_COMMIT:
+    raise AssertionError("Guarded full commit must borrow only an exact active range guard")
+if ".full_success_lock_borrowed:" not in FULL_PAGING_COMMIT:
+    raise AssertionError("Guarded full commit must retain the borrowed lock after PTE publication")
+if "call paging_global_lock_release" in FULL_PAGING_COMMIT.split(".full_success_lock_borrowed:", 1)[1].split(".full_active_root:", 1)[0]:
+    raise AssertionError("Guarded full commit must leave the lock held for manifest refresh")
 for writer_name, writer_text in (
     ("4-KiB commit", (ROOT / "kernel/mm/paging_commit.asm").read_text()),
     ("full commit", (ROOT / "kernel/mm/paging_commit_full.asm").read_text()),
