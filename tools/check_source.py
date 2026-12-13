@@ -2024,13 +2024,16 @@ if "kernel/bus/lapic_ownership.asm" not in BUILD or "kernel-lapic-ownership.o" n
 if BUILD.count('"$BUILD/obj/kernel-lapic-ownership.o"') != 3:
     raise AssertionError("BSP Local APIC ownership validator must be linked into both kernel outputs")
 for token in (
-    "GLOBAL lapic_validate_resource_ownership", "MADT_FLAG_VALID",
+    "GLOBAL lapic_validate_resource_ownership", "GLOBAL lapic_mapping_target_validate", "MADT_FLAG_VALID",
     "MADT_FLAG_TRUNCATED", "MADT_INFO.local_apic_address",
     "MEMORY_MAP_FLAG_VALID", "MEMORY_MAP_INFO.stored_count",
     "EFI_MEMORY_MAPPED_IO", "MEMORY_RANGE_FLAG_MMIO",
     "MEMORY_RANGE_FLAG_MAP_INELIGIBLE", "EFI_MEMORY_UC",
     "MEMORY_MAP_MAX_RESERVATIONS", "fixed_records_disjoint",
     "inventory_storage_disjoint",
+    "cmp esi, 0x4C415049",
+    "PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD",
+    "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base",
 ):
     if token not in LAPIC_OWNERSHIP:
         raise AssertionError(f"BSP Local APIC ownership validator is missing {token}")
@@ -2041,7 +2044,7 @@ for forbidden in (r"\bin\s+", r"\bout\s+", r"\brdmsr\b", r"\bwrmsr\b",
         raise AssertionError(f"BSP Local APIC ownership preflight must remain metadata-only: {forbidden}")
 if "tools/test_lapic_resource_ownership.py" not in MAKEFILE:
     raise AssertionError("BSP Local APIC ownership reference tests are not in make check")
-print("BSP Local APIC: one complete UC EFI MMIO descriptor must own the MADT register page; aliases and boot reservations rejected; mapping and register access remain disabled.")
+print("BSP Local APIC: exact UC MMIO ownership and xAPIC mapping target are validated; startup maps only the xAPIC page in the inactive root and never dereferences it.")
 
 
 
