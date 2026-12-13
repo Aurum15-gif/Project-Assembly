@@ -2214,17 +2214,26 @@ for token in (
 ):
     if token not in lapic_map:
         raise AssertionError(f"xAPIC mapping transaction is missing {token}")
-if not (
-    lapic_map.index("call paging_alias_guard_callback")
-    < lapic_map.index("call paging_plan_map_4k")
-    < lapic_map.index("call paging_commit_map_4k_guarded")
-    < lapic_map.index("call page_allocator_mapping_refresh_access")
-    < lapic_map.index("mov edi, 5")
-    < lapic_map.index("call paging_space_register_verified")
-    < lapic_map.rindex("mov edi, 2")
-    < lapic_map.rindex("call paging_alias_guard_callback")
-):
-    raise AssertionError("xAPIC mapping must refresh manifest and publish ledger before guard END")
+lapic_success = lapic_map.split(".lapic_mapping_abort_guard:", 1)[0]
+lapic_order = (
+    "call paging_alias_guard_callback",
+    "call paging_plan_map_4k",
+    "call paging_commit_map_4k_guarded",
+    "call page_allocator_mapping_refresh_access",
+    "mov edi, 5",
+    "call paging_alias_guard_callback",
+    "call paging_space_register_verified",
+    "mov edi, 2",
+    "call paging_alias_guard_callback",
+)
+lapic_positions = []
+lapic_cursor = 0
+for token in lapic_order:
+    position = lapic_success.index(token, lapic_cursor)
+    lapic_positions.append(position)
+    lapic_cursor = position + len(token)
+if lapic_positions != sorted(lapic_positions):
+    raise AssertionError("xAPIC mapping must refresh access/alias registries and publish the ledger before guard END")
 if "direct_map_table_alloc_context" not in lapic_map or "direct_map_table_cookie" not in KERNEL:
     raise AssertionError("xAPIC missing-path commit must reuse the persistent startup table journal")
 if "lapic_mapping_target_validate" not in lapic_map or "lapic_mmio_handle" not in lapic_map:
