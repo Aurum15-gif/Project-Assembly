@@ -139,14 +139,27 @@ class QemuBootHarnessTests(unittest.TestCase):
     def test_fault_delivery_progress_requires_boot_continuity_plan(self):
         markers = list(BOOT_PROGRESS_MARKERS)
         markers[7] = "Project Assembly: boot-continuity identity-map plan unavailable"
+        markers[-1] += "0000000000000001"
         output = "\n".join((*markers, READY_MARKER))
         self.assertEqual(missing_exception_boot_progress(output), (BOOT_PROGRESS_MARKERS[7],))
 
     def test_fault_delivery_progress_still_requires_all_other_markers(self):
         markers = list(BOOT_PROGRESS_MARKERS)
         markers[3] = "missing required progress"
+        markers[-1] += "0000000000000001"
         output = "\n".join((*markers, READY_MARKER))
         self.assertEqual(missing_exception_boot_progress(output), (BOOT_PROGRESS_MARKERS[3],))
+
+    def test_fault_delivery_progress_requires_nonzero_timer_count(self):
+        missing_count = "\\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER))
+        zero_count = "\\n".join((
+            *BOOT_PROGRESS_MARKERS[:-1],
+            APIC_TIMER_MARKER + "0000000000000000",
+            READY_MARKER,
+        ))
+        self.assertEqual(missing_exception_boot_progress(missing_count), (APIC_TIMER_MARKER,))
+        self.assertEqual(missing_exception_boot_progress(zero_count), (APIC_TIMER_MARKER,))
+        self.assertEqual(missing_exception_boot_progress(ready_progress_output()), ())
 
     def test_fatal_markers_take_precedence(self):
         for marker in FATAL_MARKERS:
