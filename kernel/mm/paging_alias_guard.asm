@@ -12,8 +12,6 @@
 ;   operation 4 (VERIFY MANIFEST): scan every root against the existing sealed
 ;       manifest without clearing/rebuilding it. May borrow the lock only when
 ;       the current CPU is its verified owner; otherwise acquires it normally.
-;   operation 5 (REFRESH MANIFEST): rebuild every root's manifest while the
-;       inventory remains COMPLETE|SEALED; publish only after the full scan.
 ;
 ; The root inventory must be sealed and complete. Its active root must include
 ; the inherited UEFI/firmware mappings. The root manager must update that set
@@ -64,10 +62,9 @@ GLOBAL paging_alias_manifest_validate
 %define AG_LOCAL_ROOTS_END 184
 %define AG_LOCAL_ROOTSET_END 192
 %define AG_LOCAL_ROOT_GEN  200
-%define AG_LOCAL_MODE      208 ; scanner mode: 0=range, 1=build, 2=verify
+%define AG_LOCAL_MODE      208 ; 0=range guard, 1=rebuild manifest, 2=verify existing
 %define AG_LOCAL_LOCK_ACQUIRED 212
-%define AG_LOCAL_OPERATION 216 ; callback operation identity (1, 3, 4, or 5)
-%define AG_LOCAL_FRAME    232
+%define AG_LOCAL_FRAME    216
 
 ; PAGING_ALIAS_SCAN_STATE, private stack record:
 ;   +0 target base, +8 target end, +16 PAGING_INFO *, +24 resolver,
@@ -97,19 +94,15 @@ paging_alias_guard_callback:
     je .begin_validate_roots
     cmp rdi, 4
     je .begin_verify_manifest
-    cmp rdi, 5
-    je .begin_refresh_manifest
     jmp .callback_fail
 .callback_fail:
     xor eax, eax
     ret
 .begin_range:
-    mov r10d, 1
     mov r11d, 0
     jmp .begin_common
 .begin_validate_roots:
-    ; Initial manifest build from the READY root inventory.
-    mov r10d, 3
+    ; Rebuild the sealed manifest from the complete root inventory.
     test rsi, rsi
     jnz .callback_fail
     test rdx, rdx
@@ -118,21 +111,11 @@ paging_alias_guard_callback:
     jmp .begin_common
 .begin_verify_manifest:
     ; Validate against the existing sealed manifest without clearing or adding entries.
-    mov r10d, 4
     test rsi, rsi
     jnz .callback_fail
     test rdx, rdx
     jnz .callback_fail
     mov r11d, 2
-    jmp .begin_common
-.begin_refresh_manifest:
-    ; Rebuild after root registration while preserving the sealed inventory.
-    test rsi, rsi
-    jnz .callback_fail
-    test rdx, rdx
-    jnz .callback_fail
-    mov r10d, 5
-    mov r11d, 1
 .begin_common:
     push rbx
     push rbp
@@ -143,7 +126,6 @@ paging_alias_guard_callback:
     sub rsp, AG_LOCAL_FRAME       ; aligned before all nested calls
 
     mov [rsp + AG_LOCAL_MODE], r11d
-    mov [rsp + AG_LOCAL_OPERATION], r10d
     mov r12, rsi                  ; target physical base, zero in validate-only mode
     mov r13, rdx                  ; target byte length, zero in validate-only mode
     mov r14, rcx                  ; cache-policy snapshot
@@ -151,9 +133,11 @@ paging_alias_guard_callback:
     mov qword [rsp + AG_LOCAL_CONTEXT], 0
     mov dword [rsp + AG_LOCAL_LOCK_ACQUIRED], 0
     mov qword [rsp + AG_LOCAL_STATUS], PAGING_ALIAS_ERROR_INPUT
-    ; Do not mutate the published manifest before acquiring the shared lock.
-    ; The rebuild path invalidates it only after lock acquisition and the
-    ; structural input-record checks; earlier failures preserve the old state.
+    cmp dword [rsp + AG_LOCAL_MODE], 1
+    jne .begin_manifest_invalidate_done
+    mov dword [rel paging_alias_manifest_ready], 0
+    mov qword [rel paging_alias_manifest_generation], 0
+.begin_manifest_invalidate_done:
 
     ; Validate scalar envelope and immutable input records before taking lock.
     cmp dword [rsp + AG_LOCAL_MODE], 0
@@ -264,8 +248,6 @@ paging_alias_guard_callback:
     mov rax, [rsp + AG_LOCAL_ROOTSET]
     cmp dword [rsp + AG_LOCAL_MODE], 1
     jne .root_set_require_sealed
-    cmp dword [rsp + AG_LOCAL_OPERATION], 5
-    je .root_set_require_sealed
     cmp dword [rax + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAG_READY
     jne .root_set_fail
     jmp .root_set_flags_ok
@@ -644,11 +626,7 @@ paging_alias_guard_callback:
     cmp rdx, [rsp + AG_LOCAL_ROOT_GEN]
     jne .root_set_fail
     cmp dword [rsp + AG_LOCAL_MODE], 1
-    jne .dispatch_verify_mode
-    cmp dword [rsp + AG_LOCAL_OPERATION], 5
-    je .manifest_refresh_success
-    jmp .inventory_validation_success
-.dispatch_verify_mode:
+    je .inventory_validation_success
     cmp dword [rsp + AG_LOCAL_MODE], 2
     je .manifest_verify_success
 
@@ -705,29 +683,6 @@ paging_alias_guard_callback:
     jne .manifest_verify_no_release
     call paging_global_lock_release
 .manifest_verify_no_release:
-    mov eax, 1
-    jmp .begin_return
-
-.manifest_refresh_success:
-    ; Publish only after the complete scan and generation recheck. Keep the
-    ; root inventory sealed; a failed scan leaves the manifest unavailable.
-    mov rax, [rsp + AG_LOCAL_ROOTSET]
-    cmp dword [rax + PAGING_ROOT_SET_INFO.flags], PAGING_ROOT_SET_FLAGS_REQUIRED
-    jne .root_set_fail
-    mov rdx, [rax + PAGING_ROOT_SET_INFO.generation]
-    cmp rdx, [rsp + AG_LOCAL_ROOT_GEN]
-    jne .root_set_fail
-    test rdx, rdx
-    jz .root_set_fail
-    mov [rel paging_alias_manifest_generation], rdx
-    mov dword [rel paging_alias_manifest_ready], 1
-    mov rax, [rsp + AG_LOCAL_CONTEXT]
-    mov dword [rax + PAGING_ALIAS_GUARD_CONTEXT.last_error], PAGING_ALIAS_ERROR_NONE
-    mov dword [rax + PAGING_ALIAS_GUARD_CONTEXT.last_root_index], -1
-    cmp dword [rsp + AG_LOCAL_LOCK_ACQUIRED], 1
-    jne .manifest_refresh_no_release
-    call paging_global_lock_release
-.manifest_refresh_no_release:
     mov eax, 1
     jmp .begin_return
 

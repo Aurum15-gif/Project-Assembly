@@ -17,7 +17,6 @@ DEFAULT REL
 %include "include/paging.inc"
 %include "include/paging_alias_guard.inc"
 %include "include/paging_root_set.inc"
-%include "include/paging_aperture.inc"
 %include "include/memory_info.inc"
 %include "include/mmio_registry.inc"
 %include "include/page_allocator.inc"
@@ -34,8 +33,6 @@ EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_is_owned
 EXTERN paging_global_lock_release
 EXTERN paging_aperture_root_has_reservation
-EXTERN paging_aperture_validate_activation_locked
-EXTERN paging_aperture_root_activation_ready
 EXTERN paging_smp_root_quiescent
 EXTERN paging_smp_mutations_allowed
 
@@ -742,6 +739,8 @@ paging_root_set_prepare_kernel_activation:
     mov rax, [rbx + PAGING_ROOT_SET_INFO.generation]
     cmp rax, r13
     jne .prepare_generation
+    cmp rax, -1
+    je .prepare_generation
     mov r14, [rbx + PAGING_ROOT_SET_INFO.roots_pointer]
     mov r15d, [rbx + PAGING_ROOT_SET_INFO.count]
     cmp dword [r14 + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_FIRMWARE_COVERED)
@@ -812,12 +811,6 @@ paging_root_set_prepare_kernel_activation:
     test qword [r11 + PAGING_INFO.cr3_raw], 0xFFF
     jnz .prepare_space
 .prepare_pcid_ok:
-    mov rdi, rbx
-    mov rsi, r12
-    xor edx, edx
-    call paging_aperture_root_activation_ready
-    cmp eax, 1
-    jne .prepare_space
     mov eax, PAGING_ROOT_SET_STATUS_OK
     jmp .prepare_release
 .prepare_owner:
@@ -868,10 +861,9 @@ paging_root_set_prepare_kernel_activation:
 ; between preflight and switch. CR3 is loaded with PCID 0 and the no-flush bit
 ; clear, and CR4.PGE is toggled immediately afterwards so every TLB entry,
 ; including firmware global translations, is invalidated. The inventory is
-; then updated in one locked step: the firmware root becomes inactive and the
-; kernel root becomes ACTIVE|KERNEL_COVERED. This flag-only transition does not
-; advance inventory generation; PAGING_SPACE_INFO.activation_generation records
-; the handoff. The space is marked EVER_ACTIVATED with flush complete.
+; then updated in one locked step: the firmware root becomes inactive, the
+; kernel root becomes ACTIVE|KERNEL_COVERED, the root-set generation advances,
+; and the space is marked EVER_ACTIVATED with its flush requirement satisfied.
 ; The full root-set validation (including the live-CR3 identity check) must pass
 ; before the lock is released.
 ;
@@ -935,7 +927,9 @@ paging_root_set_activate_kernel_root:
     mov rax, [rbx + PAGING_ROOT_SET_INFO.generation]
     cmp rax, r13
     jne .act_generation
-    
+    cmp rax, -1
+    je .act_generation
+
     ; Candidate lifecycle record: sealed for activation, never activated,
     ; PCID 0, flush required, and describing exactly this root.
     cmp dword [r14 + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
@@ -946,12 +940,6 @@ paging_root_set_activate_kernel_root:
     jne .act_space
     cmp qword [r14 + PAGING_SPACE_INFO.activation_generation], -1
     je .act_space
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, r14
-    call paging_aperture_root_activation_ready
-    cmp eax, 1
-    jne .act_space
 
     ; Slot zero must be the active firmware root; locate the unique inactive
     ; candidate descriptor (the preflight proved uniqueness and ownership).
@@ -979,15 +967,6 @@ paging_root_set_activate_kernel_root:
     jmp .act_scan
 .act_scan_done:
     cmp r8d, 1
-    jne .act_space
-
-    ; The bound aperture tuple is revalidated under this final lock, after
-    ; descriptor selection and immediately before the CR3 point of no return.
-    mov rdi, rbx
-    mov rsi, r12
-    mov rdx, r14
-    call paging_aperture_validate_activation_locked
-    cmp eax, 1
     jne .act_space
 
     ; ---- Point of no return: switch to the kernel root. ----
@@ -1023,9 +1002,7 @@ paging_root_set_activate_kernel_root:
     ; Publish the handoff in one locked step.
     mov dword [r15 + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
     mov dword [rbp + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_KERNEL_COVERED)
-    ; Activation changes only ACTIVE/INACTIVE lifecycle flags. Root-set
-    ; generation tracks inventory membership/identity and invalidating
-    ; lifecycle transitions, not this membership-neutral handoff.
+    inc qword [rbx + PAGING_ROOT_SET_INFO.generation]
     mov dword [r14 + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
     inc qword [r14 + PAGING_SPACE_INFO.activation_generation]
 

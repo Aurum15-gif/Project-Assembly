@@ -55,24 +55,6 @@ endstruc
 %if ADDRESS_SPACE_BUILD_INFO_size != 32
     %error "ADDRESS_SPACE_BUILD_INFO must remain 32 bytes"
 %endif
-%if ADDRESS_SPACE_BUILD_INFO.flags != 0
-    %error "ADDRESS_SPACE_BUILD_INFO.flags offset changed"
-%endif
-%if ADDRESS_SPACE_BUILD_INFO.last_error != 4
-    %error "ADDRESS_SPACE_BUILD_INFO.last_error offset changed"
-%endif
-%if ADDRESS_SPACE_BUILD_INFO.root_physical != 8
-    %error "ADDRESS_SPACE_BUILD_INFO.root_physical offset changed"
-%endif
-%if ADDRESS_SPACE_BUILD_INFO.direct_error != 16
-    %error "ADDRESS_SPACE_BUILD_INFO.direct_error offset changed"
-%endif
-%if ADDRESS_SPACE_BUILD_INFO.boot_error != 20
-    %error "ADDRESS_SPACE_BUILD_INFO.boot_error offset changed"
-%endif
-%if ADDRESS_SPACE_BUILD_INFO.sealed_generation != 24
-    %error "ADDRESS_SPACE_BUILD_INFO.sealed_generation offset changed"
-%endif
 
 struc ADDRESS_SPACE_MAPPING_OWNER_CONTEXT
     .allocator_info:    resq 1
@@ -82,18 +64,6 @@ struc ADDRESS_SPACE_MAPPING_OWNER_CONTEXT
 endstruc
 %if ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 24
     %error "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT must remain 24 bytes"
-%endif
-%if ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.allocator_info != 0
-    %error "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.allocator_info offset changed"
-%endif
-%if ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.boot_map_context != 8
-    %error "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.boot_map_context offset changed"
-%endif
-%if ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.flags != 16
-    %error "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.flags offset changed"
-%endif
-%if ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.reserved != 20
-    %error "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.reserved offset changed"
 %endif
 
 struc ADDRESS_SPACE_BUILD_CONTEXT
@@ -112,39 +82,6 @@ endstruc
 %if ADDRESS_SPACE_BUILD_CONTEXT_size != 80
     %error "ADDRESS_SPACE_BUILD_CONTEXT must remain 80 bytes"
 %endif
-%if ADDRESS_SPACE_BUILD_CONTEXT.direct_map_context != 0
-    %error "ADDRESS_SPACE_BUILD_CONTEXT.direct_map_context offset changed"
-%endif
-%if ADDRESS_SPACE_BUILD_CONTEXT.boot_map_context != 8
-    %error "ADDRESS_SPACE_BUILD_CONTEXT.boot_map_context offset changed"
-%endif
-%if ADDRESS_SPACE_BUILD_CONTEXT.build_info != 16
-    %error "ADDRESS_SPACE_BUILD_CONTEXT.build_info offset changed"
-%endif
-%if ADDRESS_SPACE_BUILD_CONTEXT.flags != 24
-    %error "ADDRESS_SPACE_BUILD_CONTEXT.flags offset changed"
-%endif
-%if ADDRESS_SPACE_BUILD_CONTEXT.reserved != 28
-    %error "ADDRESS_SPACE_BUILD_CONTEXT.reserved offset changed"
-%endif
-%if ADDRESS_SPACE_BUILD_CONTEXT.paging_space_info != 32
-    %error "ADDRESS_SPACE_BUILD_CONTEXT.paging_space_info offset changed"
-%endif
-%if ADDRESS_SPACE_BUILD_CONTEXT.paging_space_context != 40
-    %error "ADDRESS_SPACE_BUILD_CONTEXT.paging_space_context offset changed"
-%endif
-%if ADDRESS_SPACE_BUILD_CONTEXT.activation_report != 48
-    %error "ADDRESS_SPACE_BUILD_CONTEXT.activation_report offset changed"
-%endif
-%if ADDRESS_SPACE_BUILD_CONTEXT.root_set != 56
-    %error "ADDRESS_SPACE_BUILD_CONTEXT.root_set offset changed"
-%endif
-%if ADDRESS_SPACE_BUILD_CONTEXT.root_descriptor != 64
-    %error "ADDRESS_SPACE_BUILD_CONTEXT.root_descriptor offset changed"
-%endif
-%if ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context != 72
-    %error "ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context offset changed"
-%endif
 
 struc ADDRESS_SPACE_ACTIVATION_REPORT
     .flags:                 resd 1
@@ -159,66 +96,13 @@ endstruc
 %if ADDRESS_SPACE_ACTIVATION_REPORT_size != 48
     %error "ADDRESS_SPACE_ACTIVATION_REPORT must remain 48 bytes"
 %endif
-%if ADDRESS_SPACE_ACTIVATION_REPORT.flags != 0
-    %error "ADDRESS_SPACE_ACTIVATION_REPORT.flags offset changed"
-%endif
-%if ADDRESS_SPACE_ACTIVATION_REPORT.last_error != 4
-    %error "ADDRESS_SPACE_ACTIVATION_REPORT.last_error offset changed"
-%endif
-%if ADDRESS_SPACE_ACTIVATION_REPORT.root_physical != 8
-    %error "ADDRESS_SPACE_ACTIVATION_REPORT.root_physical offset changed"
-%endif
-%if ADDRESS_SPACE_ACTIVATION_REPORT.space_generation != 16
-    %error "ADDRESS_SPACE_ACTIVATION_REPORT.space_generation offset changed"
-%endif
-%if ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation != 24
-    %error "ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation offset changed"
-%endif
-%if ADDRESS_SPACE_ACTIVATION_REPORT.activation_generation != 32
-    %error "ADDRESS_SPACE_ACTIVATION_REPORT.activation_generation offset changed"
-%endif
-%if ADDRESS_SPACE_ACTIVATION_REPORT.required_cr3_flush != 40
-    %error "ADDRESS_SPACE_ACTIVATION_REPORT.required_cr3_flush offset changed"
-%endif
-%if ADDRESS_SPACE_ACTIVATION_REPORT.pcid != 44
-    %error "ADDRESS_SPACE_ACTIVATION_REPORT.pcid offset changed"
-%endif
 
-; M182 lifecycle ordering (the aperture API-level binder is implemented,
-; but full boot integration remains blocked on the two-phase work tracked by
-; issue #70):
-;
-; 1. Build and verify the inactive candidate root; address_space_build_seal
-;    publishes ADDRESS_SPACE_BUILD_FLAG_SEALED and registers the root. This is
-;    not the same as PAGING_SPACE_FLAG_SEALED.
-; 2. Construct the sparse aperture against that build-sealed candidate using
-;    a reservation-scoped construction capability. The capability must bind
-;    the exact build context/info, candidate root, root-set identity, and
-;    manifest identity. It must authorize only the aperture-specific commit
-;    path; it must not relax general paging-space mutation gates.
-; 3. Account for all aperture-created intermediate table pages and their
-;    allocator ownership in a final readiness proof. Revalidate the mapping
-;    ledger, manifest, root inventory, aliases/cache policy, and allocator
-;    state under serialization. Do not merely refresh sealed_generation or
-;    the activation report's allocator generation.
-; 4. Only after the final proof succeeds, seal PAGING_SPACE_INFO metadata,
-;    revoke the construction capability, verify the full aperture, and bind
-;    the exact resolver context before CR3 activation.
-; 5. After the CR3 handoff, exercise the firmware-table walk through the bound
-;    aperture resolver. The direct-map smoke walk is a separate test.
-;
-; address_space_build_bind_aperture_resolver remains the pre-activation
-; verification/bind gate; it is not by itself the build-time authorization or
-; final readiness mechanism. It returns PAGING_APERTURE_ERROR_*.
-; RDI=root set, RSI=space info, RDX=space context, RCX=capability,
-; R8=resolver context, R9=CACHE_POLICY_INFO *, stack arg 7=alias-guard context.
 ; address_space_build_verify_boot_mappings re-walks every boot-continuity
 ; page and validates translation, supervisor, W^X, and PAT selector bits.
-; address_space_build_seal verifies the build before recording its build seal.
-; address_space_build_prepare_activation currently requires the exact
-; allocator-generation snapshot and seals PAGING_SPACE_INFO; issue #70 must
-; extend that final proof to account for authorized aperture construction.
-; This routine never loads CR3.
+; address_space_build_seal runs this verification before recording the build
+; seal. address_space_build_prepare_activation captures a fresh BSP transition
+; snapshot and runs the generation-sealed transition-precondition verifier
+; immediately before sealing PAGING_SPACE_INFO metadata. It never loads CR3.
 
 %define ADDRESS_SPACE_BUILD_ERROR_TRANSITION_LOCK 17
 %define ADDRESS_SPACE_BUILD_ERROR_TRANSITION_REGISTRY 18

@@ -48,39 +48,6 @@ endstruc
 %if PAGING_INFO_size != 64
     %error "PAGING_INFO must remain exactly 64 bytes"
 %endif
-%if PAGING_INFO.flags != 0
-    %error "PAGING_INFO.flags offset changed"
-%endif
-%if PAGING_INFO.last_error != 4
-    %error "PAGING_INFO.last_error offset changed"
-%endif
-%if PAGING_INFO.cr0 != 8
-    %error "PAGING_INFO.cr0 offset changed"
-%endif
-%if PAGING_INFO.cr3_raw != 16
-    %error "PAGING_INFO.cr3_raw offset changed"
-%endif
-%if PAGING_INFO.root_physical != 24
-    %error "PAGING_INFO.root_physical offset changed"
-%endif
-%if PAGING_INFO.cr4 != 32
-    %error "PAGING_INFO.cr4 offset changed"
-%endif
-%if PAGING_INFO.efer != 40
-    %error "PAGING_INFO.efer offset changed"
-%endif
-%if PAGING_INFO.physical_address_bits != 48
-    %error "PAGING_INFO.physical_address_bits offset changed"
-%endif
-%if PAGING_INFO.virtual_address_bits != 52
-    %error "PAGING_INFO.virtual_address_bits offset changed"
-%endif
-%if PAGING_INFO.level_count != 56
-    %error "PAGING_INFO.level_count offset changed"
-%endif
-%if PAGING_INFO.reserved != 60
-    %error "PAGING_INFO.reserved offset changed"
-%endif
 
 struc PAGING_RESULT
     .physical_address:          resq 1
@@ -92,18 +59,6 @@ endstruc
 %if PAGING_RESULT_size != 32
     %error "PAGING_RESULT must remain exactly 32 bytes"
 %endif
-%if PAGING_RESULT.physical_address != 0
-    %error "PAGING_RESULT.physical_address offset changed"
-%endif
-%if PAGING_RESULT.page_size != 8
-    %error "PAGING_RESULT.page_size offset changed"
-%endif
-%if PAGING_RESULT.leaf_entry != 16
-    %error "PAGING_RESULT.leaf_entry offset changed"
-%endif
-%if PAGING_RESULT.effective_flags != 24
-    %error "PAGING_RESULT.effective_flags offset changed"
-%endif
 
 ; Cookie for the conservative UEFI identity resolver. The boot-information
 ; block must remain valid, and PAGING_INFO must be a validated capture.
@@ -114,12 +69,6 @@ endstruc
 
 %if PAGING_UEFI_RESOLVER_CONTEXT_size != 16
     %error "PAGING_UEFI_RESOLVER_CONTEXT must remain 16 bytes"
-%endif
-%if PAGING_UEFI_RESOLVER_CONTEXT.boot_info != 0
-    %error "PAGING_UEFI_RESOLVER_CONTEXT.boot_info offset changed"
-%endif
-%if PAGING_UEFI_RESOLVER_CONTEXT.paging_info != 8
-    %error "PAGING_UEFI_RESOLVER_CONTEXT.paging_info offset changed"
 %endif
 
 ; Read-only preflight for future 4-KiB or 2-MiB mapping transactions. The
@@ -174,30 +123,6 @@ endstruc
 %if PAGING_EDIT_CONTEXT_size != 56
     %error "PAGING_EDIT_CONTEXT must remain exactly 56 bytes"
 %endif
-%if PAGING_EDIT_CONTEXT.paging_info != 0
-    %error "PAGING_EDIT_CONTEXT.paging_info offset changed"
-%endif
-%if PAGING_EDIT_CONTEXT.table_resolver != 8
-    %error "PAGING_EDIT_CONTEXT.table_resolver offset changed"
-%endif
-%if PAGING_EDIT_CONTEXT.resolver_cookie != 16
-    %error "PAGING_EDIT_CONTEXT.resolver_cookie offset changed"
-%endif
-%if PAGING_EDIT_CONTEXT.target_validator != 24
-    %error "PAGING_EDIT_CONTEXT.target_validator offset changed"
-%endif
-%if PAGING_EDIT_CONTEXT.target_cookie != 32
-    %error "PAGING_EDIT_CONTEXT.target_cookie offset changed"
-%endif
-%if PAGING_EDIT_CONTEXT.target_owner_id != 40
-    %error "PAGING_EDIT_CONTEXT.target_owner_id offset changed"
-%endif
-%if PAGING_EDIT_CONTEXT.flags != 44
-    %error "PAGING_EDIT_CONTEXT.flags offset changed"
-%endif
-%if PAGING_EDIT_CONTEXT.reserved != 48
-    %error "PAGING_EDIT_CONTEXT.reserved offset changed"
-%endif
 
 struc PAGING_EDIT_PLAN
     .virtual_address:       resq 1
@@ -217,45 +142,6 @@ endstruc
 
 %if PAGING_EDIT_PLAN_size != 112
     %error "PAGING_EDIT_PLAN must remain exactly 112 bytes"
-%endif
-%if PAGING_EDIT_PLAN.virtual_address != 0
-    %error "PAGING_EDIT_PLAN.virtual_address offset changed"
-%endif
-%if PAGING_EDIT_PLAN.physical_address != 8
-    %error "PAGING_EDIT_PLAN.physical_address offset changed"
-%endif
-%if PAGING_EDIT_PLAN.leaf_entry != 16
-    %error "PAGING_EDIT_PLAN.leaf_entry offset changed"
-%endif
-%if PAGING_EDIT_PLAN.parent_table_physical != 24
-    %error "PAGING_EDIT_PLAN.parent_table_physical offset changed"
-%endif
-%if PAGING_EDIT_PLAN.indices != 32
-    %error "PAGING_EDIT_PLAN.indices offset changed"
-%endif
-%if PAGING_EDIT_PLAN.level_count != 72
-    %error "PAGING_EDIT_PLAN.level_count offset changed"
-%endif
-%if PAGING_EDIT_PLAN.missing_level != 76
-    %error "PAGING_EDIT_PLAN.missing_level offset changed"
-%endif
-%if PAGING_EDIT_PLAN.map_flags != 80
-    %error "PAGING_EDIT_PLAN.map_flags offset changed"
-%endif
-%if PAGING_EDIT_PLAN.owner_id != 84
-    %error "PAGING_EDIT_PLAN.owner_id offset changed"
-%endif
-%if PAGING_EDIT_PLAN.plan_flags != 88
-    %error "PAGING_EDIT_PLAN.plan_flags offset changed"
-%endif
-%if PAGING_EDIT_PLAN.reserved != 92
-    %error "PAGING_EDIT_PLAN.reserved offset changed"
-%endif
-%if PAGING_EDIT_PLAN.root_physical != 96
-    %error "PAGING_EDIT_PLAN.root_physical offset changed"
-%endif
-%if PAGING_EDIT_PLAN.cr3_raw != 104
-    %error "PAGING_EDIT_PLAN.cr3_raw offset changed"
 %endif
 
 
@@ -281,48 +167,6 @@ endstruc
 %if PAGING_COMMIT_CONTEXT_size != 104
     %error "PAGING_COMMIT_CONTEXT must remain exactly 104 bytes"
 %endif
-%if PAGING_COMMIT_CONTEXT.edit_context != 0
-    %error "PAGING_COMMIT_CONTEXT.edit_context offset changed"
-%endif
-%if PAGING_COMMIT_CONTEXT.active_paging_info != 8
-    %error "PAGING_COMMIT_CONTEXT.active_paging_info offset changed"
-%endif
-%if PAGING_COMMIT_CONTEXT.table_owner_validator != 16
-    %error "PAGING_COMMIT_CONTEXT.table_owner_validator offset changed"
-%endif
-%if PAGING_COMMIT_CONTEXT.table_owner_cookie != 24
-    %error "PAGING_COMMIT_CONTEXT.table_owner_cookie offset changed"
-%endif
-%if PAGING_COMMIT_CONTEXT.writable_alias_resolver != 32
-    %error "PAGING_COMMIT_CONTEXT.writable_alias_resolver offset changed"
-%endif
-%if PAGING_COMMIT_CONTEXT.writable_cookie != 40
-    %error "PAGING_COMMIT_CONTEXT.writable_cookie offset changed"
-%endif
-%if PAGING_COMMIT_CONTEXT.serialization_lock != 48
-    %error "PAGING_COMMIT_CONTEXT.serialization_lock offset changed"
-%endif
-%if PAGING_COMMIT_CONTEXT.flags != 56
-    %error "PAGING_COMMIT_CONTEXT.flags offset changed"
-%endif
-%if PAGING_COMMIT_CONTEXT.table_owner_id != 60
-    %error "PAGING_COMMIT_CONTEXT.table_owner_id offset changed"
-%endif
-%if PAGING_COMMIT_CONTEXT.reserved != 64
-    %error "PAGING_COMMIT_CONTEXT.reserved offset changed"
-%endif
-%if PAGING_COMMIT_CONTEXT.mmio_registry != 72
-    %error "PAGING_COMMIT_CONTEXT.mmio_registry offset changed"
-%endif
-%if PAGING_COMMIT_CONTEXT.mmio_handle != 80
-    %error "PAGING_COMMIT_CONTEXT.mmio_handle offset changed"
-%endif
-%if PAGING_COMMIT_CONTEXT.cache_policy != 88
-    %error "PAGING_COMMIT_CONTEXT.cache_policy offset changed"
-%endif
-%if PAGING_COMMIT_CONTEXT.reserved2 != 96
-    %error "PAGING_COMMIT_CONTEXT.reserved2 offset changed"
-%endif
 
 
 ; Optional allocator callbacks for constructing missing intermediate tables.
@@ -341,24 +185,6 @@ endstruc
 
 %if PAGING_TABLE_ALLOC_CONTEXT_size != 40
     %error "PAGING_TABLE_ALLOC_CONTEXT must remain exactly 40 bytes"
-%endif
-%if PAGING_TABLE_ALLOC_CONTEXT.allocate_page != 0
-    %error "PAGING_TABLE_ALLOC_CONTEXT.allocate_page offset changed"
-%endif
-%if PAGING_TABLE_ALLOC_CONTEXT.allocate_cookie != 8
-    %error "PAGING_TABLE_ALLOC_CONTEXT.allocate_cookie offset changed"
-%endif
-%if PAGING_TABLE_ALLOC_CONTEXT.release_page != 16
-    %error "PAGING_TABLE_ALLOC_CONTEXT.release_page offset changed"
-%endif
-%if PAGING_TABLE_ALLOC_CONTEXT.release_cookie != 24
-    %error "PAGING_TABLE_ALLOC_CONTEXT.release_cookie offset changed"
-%endif
-%if PAGING_TABLE_ALLOC_CONTEXT.flags != 32
-    %error "PAGING_TABLE_ALLOC_CONTEXT.flags offset changed"
-%endif
-%if PAGING_TABLE_ALLOC_CONTEXT.reserved != 36
-    %error "PAGING_TABLE_ALLOC_CONTEXT.reserved offset changed"
 %endif
 
 ; Address-space mapping lifecycle metadata. This ledger describes only mappings
@@ -412,42 +238,6 @@ endstruc
 %if PAGING_SPACE_INFO_size != 64
     %error "PAGING_SPACE_INFO must remain exactly 64 bytes"
 %endif
-%if PAGING_SPACE_INFO.flags != 0
-    %error "PAGING_SPACE_INFO.flags offset changed"
-%endif
-%if PAGING_SPACE_INFO.last_error != 4
-    %error "PAGING_SPACE_INFO.last_error offset changed"
-%endif
-%if PAGING_SPACE_INFO.root_physical != 8
-    %error "PAGING_SPACE_INFO.root_physical offset changed"
-%endif
-%if PAGING_SPACE_INFO.generation != 16
-    %error "PAGING_SPACE_INFO.generation offset changed"
-%endif
-%if PAGING_SPACE_INFO.mapping_count != 24
-    %error "PAGING_SPACE_INFO.mapping_count offset changed"
-%endif
-%if PAGING_SPACE_INFO.mapping_capacity != 28
-    %error "PAGING_SPACE_INFO.mapping_capacity offset changed"
-%endif
-%if PAGING_SPACE_INFO.mappings_pointer != 32
-    %error "PAGING_SPACE_INFO.mappings_pointer offset changed"
-%endif
-%if PAGING_SPACE_INFO.pcid != 40
-    %error "PAGING_SPACE_INFO.pcid offset changed"
-%endif
-%if PAGING_SPACE_INFO.level_count != 44
-    %error "PAGING_SPACE_INFO.level_count offset changed"
-%endif
-%if PAGING_SPACE_INFO.activation_generation != 48
-    %error "PAGING_SPACE_INFO.activation_generation offset changed"
-%endif
-%if PAGING_SPACE_INFO.table_page_release_failures != 56
-    %error "PAGING_SPACE_INFO.table_page_release_failures offset changed"
-%endif
-%if PAGING_SPACE_INFO.physical_address_bits != 60
-    %error "PAGING_SPACE_INFO.physical_address_bits offset changed"
-%endif
 
 struc PAGING_SPACE_MAPPING
     .virtual_base:          resq 1
@@ -461,27 +251,6 @@ endstruc
 
 %if PAGING_SPACE_MAPPING_size != 40
     %error "PAGING_SPACE_MAPPING must remain exactly 40 bytes"
-%endif
-%if PAGING_SPACE_MAPPING.virtual_base != 0
-    %error "PAGING_SPACE_MAPPING.virtual_base offset changed"
-%endif
-%if PAGING_SPACE_MAPPING.physical_base != 8
-    %error "PAGING_SPACE_MAPPING.physical_base offset changed"
-%endif
-%if PAGING_SPACE_MAPPING.page_count != 16
-    %error "PAGING_SPACE_MAPPING.page_count offset changed"
-%endif
-%if PAGING_SPACE_MAPPING.owner_id != 24
-    %error "PAGING_SPACE_MAPPING.owner_id offset changed"
-%endif
-%if PAGING_SPACE_MAPPING.map_flags != 28
-    %error "PAGING_SPACE_MAPPING.map_flags offset changed"
-%endif
-%if PAGING_SPACE_MAPPING.flags != 32
-    %error "PAGING_SPACE_MAPPING.flags offset changed"
-%endif
-%if PAGING_SPACE_MAPPING.reserved != 36
-    %error "PAGING_SPACE_MAPPING.reserved offset changed"
 %endif
 
 struc PAGING_SPACE_CONTEXT
@@ -501,39 +270,6 @@ endstruc
 %if PAGING_SPACE_CONTEXT_size != 80
     %error "PAGING_SPACE_CONTEXT must remain exactly 80 bytes"
 %endif
-%if PAGING_SPACE_CONTEXT.target_paging_info != 0
-    %error "PAGING_SPACE_CONTEXT.target_paging_info offset changed"
-%endif
-%if PAGING_SPACE_CONTEXT.active_paging_info != 8
-    %error "PAGING_SPACE_CONTEXT.active_paging_info offset changed"
-%endif
-%if PAGING_SPACE_CONTEXT.table_resolver != 16
-    %error "PAGING_SPACE_CONTEXT.table_resolver offset changed"
-%endif
-%if PAGING_SPACE_CONTEXT.resolver_cookie != 24
-    %error "PAGING_SPACE_CONTEXT.resolver_cookie offset changed"
-%endif
-%if PAGING_SPACE_CONTEXT.table_owner_validator != 32
-    %error "PAGING_SPACE_CONTEXT.table_owner_validator offset changed"
-%endif
-%if PAGING_SPACE_CONTEXT.table_owner_cookie != 40
-    %error "PAGING_SPACE_CONTEXT.table_owner_cookie offset changed"
-%endif
-%if PAGING_SPACE_CONTEXT.target_validator != 48
-    %error "PAGING_SPACE_CONTEXT.target_validator offset changed"
-%endif
-%if PAGING_SPACE_CONTEXT.target_cookie != 56
-    %error "PAGING_SPACE_CONTEXT.target_cookie offset changed"
-%endif
-%if PAGING_SPACE_CONTEXT.serialization_lock != 64
-    %error "PAGING_SPACE_CONTEXT.serialization_lock offset changed"
-%endif
-%if PAGING_SPACE_CONTEXT.flags != 72
-    %error "PAGING_SPACE_CONTEXT.flags offset changed"
-%endif
-%if PAGING_SPACE_CONTEXT.reserved != 76
-    %error "PAGING_SPACE_CONTEXT.reserved offset changed"
-%endif
 
 struc PAGING_SPACE_MAP_REQUEST
     .virtual_base:          resq 1
@@ -545,21 +281,6 @@ endstruc
 
 %if PAGING_SPACE_MAP_REQUEST_size != 32
     %error "PAGING_SPACE_MAP_REQUEST must remain exactly 32 bytes"
-%endif
-%if PAGING_SPACE_MAP_REQUEST.virtual_base != 0
-    %error "PAGING_SPACE_MAP_REQUEST.virtual_base offset changed"
-%endif
-%if PAGING_SPACE_MAP_REQUEST.physical_base != 8
-    %error "PAGING_SPACE_MAP_REQUEST.physical_base offset changed"
-%endif
-%if PAGING_SPACE_MAP_REQUEST.page_count != 16
-    %error "PAGING_SPACE_MAP_REQUEST.page_count offset changed"
-%endif
-%if PAGING_SPACE_MAP_REQUEST.owner_id != 24
-    %error "PAGING_SPACE_MAP_REQUEST.owner_id offset changed"
-%endif
-%if PAGING_SPACE_MAP_REQUEST.map_flags != 28
-    %error "PAGING_SPACE_MAP_REQUEST.map_flags offset changed"
 %endif
 
 
@@ -589,31 +310,4 @@ endstruc
 
 %if PAGING_SPACE_UNMAP_CONTEXT_size != 56
     %error "PAGING_SPACE_UNMAP_CONTEXT must remain exactly 56 bytes"
-%endif
-%if PAGING_SPACE_UNMAP_CONTEXT.space_context != 0
-    %error "PAGING_SPACE_UNMAP_CONTEXT.space_context offset changed"
-%endif
-%if PAGING_SPACE_UNMAP_CONTEXT.writable_alias_resolver != 8
-    %error "PAGING_SPACE_UNMAP_CONTEXT.writable_alias_resolver offset changed"
-%endif
-%if PAGING_SPACE_UNMAP_CONTEXT.writable_cookie != 16
-    %error "PAGING_SPACE_UNMAP_CONTEXT.writable_cookie offset changed"
-%endif
-%if PAGING_SPACE_UNMAP_CONTEXT.release_table_page != 24
-    %error "PAGING_SPACE_UNMAP_CONTEXT.release_table_page offset changed"
-%endif
-%if PAGING_SPACE_UNMAP_CONTEXT.release_cookie != 32
-    %error "PAGING_SPACE_UNMAP_CONTEXT.release_cookie offset changed"
-%endif
-%if PAGING_SPACE_UNMAP_CONTEXT.reclaimed_count != 40
-    %error "PAGING_SPACE_UNMAP_CONTEXT.reclaimed_count offset changed"
-%endif
-%if PAGING_SPACE_UNMAP_CONTEXT.leaked_count != 44
-    %error "PAGING_SPACE_UNMAP_CONTEXT.leaked_count offset changed"
-%endif
-%if PAGING_SPACE_UNMAP_CONTEXT.flags != 48
-    %error "PAGING_SPACE_UNMAP_CONTEXT.flags offset changed"
-%endif
-%if PAGING_SPACE_UNMAP_CONTEXT.reserved != 52
-    %error "PAGING_SPACE_UNMAP_CONTEXT.reserved offset changed"
 %endif

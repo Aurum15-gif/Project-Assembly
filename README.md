@@ -2,13 +2,12 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — firmware-table aperture (Milestone 182)
+## Current milestone — firmware isolation after activation (Milestone 181)
 
-M182 is adding a verified sparse aperture for the sealed firmware-table
-manifest and an atomic resolver binding to the inactive kernel root. Resolver
-verification and binding are source-level work; reservation-scoped construction
-authority, allocator journaling, final activation-readiness reconciliation,
-and the post-handoff firmware-table walk remain unfinished.
+Running on its own root, the kernel verifies that the retired firmware root
+page's old identity address and the null page are not present in its address
+space. This checks those two aliases; it does not claim that every former
+firmware page-table page is inaccessible through all possible aliases.
 
 ## Roadmap
 
@@ -18,7 +17,7 @@ The 1.0 goal and the ordered stages to reach it are in [ROADMAP.md](ROADMAP.md).
 
 Full list of every milestone (M0 onward): [`docs/MILESTONES.md`](docs/MILESTONES.md).
 
-See [docs/MILESTONE_HISTORY.md](docs/MILESTONE_HISTORY.md) for milestones 63–181, and
+See [docs/MILESTONE_HISTORY.md](docs/MILESTONE_HISTORY.md) for milestones 63–180, and
 [docs/progress/](docs/progress/) for per-milestone progress notes.
 
 ## Kernel and platform foundation

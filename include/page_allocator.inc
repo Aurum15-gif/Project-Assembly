@@ -47,12 +47,6 @@ endstruc
 %if PAGE_FREE_RANGE_size != 16
     %error "PAGE_FREE_RANGE must remain exactly 16 bytes"
 %endif
-%if PAGE_FREE_RANGE.base != 0
-    %error "PAGE_FREE_RANGE.base offset changed"
-%endif
-%if PAGE_FREE_RANGE.page_count != 8
-    %error "PAGE_FREE_RANGE.page_count offset changed"
-%endif
 
 struc PAGE_OWNER_RANGE
     .base:          resq 1   ; first physical page in this owned extent
@@ -63,18 +57,6 @@ endstruc
 
 %if PAGE_OWNER_RANGE_size != 24
     %error "PAGE_OWNER_RANGE must remain exactly 24 bytes"
-%endif
-%if PAGE_OWNER_RANGE.base != 0
-    %error "PAGE_OWNER_RANGE.base offset changed"
-%endif
-%if PAGE_OWNER_RANGE.page_count != 8
-    %error "PAGE_OWNER_RANGE.page_count offset changed"
-%endif
-%if PAGE_OWNER_RANGE.owner_id != 16
-    %error "PAGE_OWNER_RANGE.owner_id offset changed"
-%endif
-%if PAGE_OWNER_RANGE.flags != 20
-    %error "PAGE_OWNER_RANGE.flags offset changed"
 %endif
 
 struc PAGE_ALLOCATOR_INFO
@@ -94,42 +76,6 @@ endstruc
 
 %if PAGE_ALLOCATOR_INFO_size != 72
     %error "PAGE_ALLOCATOR_INFO layout changed without ABI review"
-%endif
-%if PAGE_ALLOCATOR_INFO.flags != 0
-    %error "PAGE_ALLOCATOR_INFO.flags offset changed"
-%endif
-%if PAGE_ALLOCATOR_INFO.last_error != 4
-    %error "PAGE_ALLOCATOR_INFO.last_error offset changed"
-%endif
-%if PAGE_ALLOCATOR_INFO.free_range_count != 8
-    %error "PAGE_ALLOCATOR_INFO.free_range_count offset changed"
-%endif
-%if PAGE_ALLOCATOR_INFO.free_range_capacity != 12
-    %error "PAGE_ALLOCATOR_INFO.free_range_capacity offset changed"
-%endif
-%if PAGE_ALLOCATOR_INFO.owner_count != 16
-    %error "PAGE_ALLOCATOR_INFO.owner_count offset changed"
-%endif
-%if PAGE_ALLOCATOR_INFO.owner_capacity != 20
-    %error "PAGE_ALLOCATOR_INFO.owner_capacity offset changed"
-%endif
-%if PAGE_ALLOCATOR_INFO.total_pages != 24
-    %error "PAGE_ALLOCATOR_INFO.total_pages offset changed"
-%endif
-%if PAGE_ALLOCATOR_INFO.free_pages != 32
-    %error "PAGE_ALLOCATOR_INFO.free_pages offset changed"
-%endif
-%if PAGE_ALLOCATOR_INFO.owned_pages != 40
-    %error "PAGE_ALLOCATOR_INFO.owned_pages offset changed"
-%endif
-%if PAGE_ALLOCATOR_INFO.free_ranges_pointer != 48
-    %error "PAGE_ALLOCATOR_INFO.free_ranges_pointer offset changed"
-%endif
-%if PAGE_ALLOCATOR_INFO.owners_pointer != 56
-    %error "PAGE_ALLOCATOR_INFO.owners_pointer offset changed"
-%endif
-%if PAGE_ALLOCATOR_INFO.generation != 64
-    %error "PAGE_ALLOCATOR_INFO.generation offset changed"
 %endif
 
 ; Bounded BSP smoke for constructing an empty, allocator-owned inactive root.
@@ -158,48 +104,6 @@ endstruc
 %if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT_size != 104
     %error "PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT must remain 104 bytes"
 %endif
-%if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.allocator_info != 0
-    %error "PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.allocator_info offset changed"
-%endif
-%if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.page_access_info != 8
-    %error "PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.page_access_info offset changed"
-%endif
-%if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.active_paging_info != 16
-    %error "PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.active_paging_info offset changed"
-%endif
-%if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.resolver_cookie != 24
-    %error "PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.resolver_cookie offset changed"
-%endif
-%if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.cache_policy_info != 32
-    %error "PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.cache_policy_info offset changed"
-%endif
-%if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.root_set != 40
-    %error "PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.root_set offset changed"
-%endif
-%if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.target_paging_info != 48
-    %error "PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.target_paging_info offset changed"
-%endif
-%if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.root_descriptor != 56
-    %error "PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.root_descriptor offset changed"
-%endif
-%if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info != 64
-    %error "PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info offset changed"
-%endif
-%if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_context != 72
-    %error "PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_context offset changed"
-%endif
-%if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.mapping_storage != 80
-    %error "PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.mapping_storage offset changed"
-%endif
-%if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.mapping_capacity != 88
-    %error "PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.mapping_capacity offset changed"
-%endif
-%if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.flags != 92
-    %error "PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.flags offset changed"
-%endif
-%if PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.reserved != 96
-    %error "PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.reserved offset changed"
-%endif
 
 
 ; Verified writable identity alias supplied to the inactive mapping commit.
@@ -214,21 +118,6 @@ endstruc
 %if PAGE_ALLOCATOR_ALIAS_CONTEXT_size != 32
     %error "PAGE_ALLOCATOR_ALIAS_CONTEXT must remain 32 bytes"
 %endif
-%if PAGE_ALLOCATOR_ALIAS_CONTEXT.active_paging_info != 0
-    %error "PAGE_ALLOCATOR_ALIAS_CONTEXT.active_paging_info offset changed"
-%endif
-%if PAGE_ALLOCATOR_ALIAS_CONTEXT.resolver_cookie != 8
-    %error "PAGE_ALLOCATOR_ALIAS_CONTEXT.resolver_cookie offset changed"
-%endif
-%if PAGE_ALLOCATOR_ALIAS_CONTEXT.cache_policy_info != 16
-    %error "PAGE_ALLOCATOR_ALIAS_CONTEXT.cache_policy_info offset changed"
-%endif
-%if PAGE_ALLOCATOR_ALIAS_CONTEXT.flags != 24
-    %error "PAGE_ALLOCATOR_ALIAS_CONTEXT.flags offset changed"
-%endif
-%if PAGE_ALLOCATOR_ALIAS_CONTEXT.reserved != 28
-    %error "PAGE_ALLOCATOR_ALIAS_CONTEXT.reserved offset changed"
-%endif
 
 ; LIFO journal for the full mapping backend's intermediate-table callbacks.
 %define PAGE_ALLOCATOR_MAPPING_MAX_TABLES PAGE_ALLOCATOR_MAX_OWNERS
@@ -241,28 +130,10 @@ struc PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE
     .table_capacity:       resd 1
     .table_count:          resd 1
     .flags:                resd 1
-    .mutation_count:       resd 1 ; cumulative successful allocate/release callbacks, including rollback; saturates fail-closed
+    .reserved:             resd 1
 endstruc
 %if PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE_size != 32
     %error "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE must remain 32 bytes"
-%endif
-%if PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.allocator_info != 0
-    %error "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.allocator_info offset changed"
-%endif
-%if PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer != 8
-    %error "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer offset changed"
-%endif
-%if PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity != 16
-    %error "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity offset changed"
-%endif
-%if PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count != 20
-    %error "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count offset changed"
-%endif
-%if PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags != 24
-    %error "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags offset changed"
-%endif
-%if PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count != 28
-    %error "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.mutation_count offset changed"
 %endif
 
 ; Startup-only request to exercise a two-page 4-KiB map/unmap lifecycle in
@@ -278,19 +149,4 @@ struc PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT
 endstruc
 %if PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT_size != 32
     %error "PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT must remain 32 bytes"
-%endif
-%if PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.root_context != 0
-    %error "PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.root_context offset changed"
-%endif
-%if PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.mmio_registry != 8
-    %error "PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.mmio_registry offset changed"
-%endif
-%if PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.virtual_address != 16
-    %error "PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.virtual_address offset changed"
-%endif
-%if PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.flags != 24
-    %error "PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.flags offset changed"
-%endif
-%if PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.reserved != 28
-    %error "PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT.reserved offset changed"
 %endif

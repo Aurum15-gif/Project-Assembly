@@ -152,7 +152,7 @@ class RootSet:
     def prepare_kernel_activation(self, pa: int, expected_generation: int, current_cr3: int) -> bool:
         if not self.validate(current_cr3) or self.generation != expected_generation:
             return False
-        if not self.roots or self.roots[0].flags != VALID_ACTIVE_FIRMWARE:
+        if self.generation == (1 << 64) - 1 or not self.roots or self.roots[0].flags != VALID_ACTIVE_FIRMWARE:
             return False
         if pa == self.active_pa:
             return False
@@ -175,7 +175,7 @@ class RootSet:
         self.roots[0].flags = VALID_INACTIVE
         candidates[0].flags = VALID_ACTIVE_KERNEL
         self.active_pa = pa
-        # Activation changes lifecycle flags, not root inventory membership.
+        self.generation += 1
         return True
 
     def activate_kernel_root(self, pa: int, expected_generation: int, current_cr3: int,
@@ -189,7 +189,7 @@ class RootSet:
             return False, current_cr3
         before = self.generation
         assert self.simulate_kernel_activation(pa)
-        assert self.generation == before
+        assert self.generation == before + 1
         space["flags"] = {"valid", "sealed", "ever_activated"}
         space["activation_generation"] = space.get("activation_generation", 0) + 1
         new_cr3 = pa  # PCID 0, no-flush bit clear
@@ -346,7 +346,7 @@ class RootSetLifecycleTests(unittest.TestCase):
         ok, cr3 = self.roots.activate_kernel_root(0x5000, generation, 0x1000, space)
         self.assertTrue(ok)
         self.assertEqual(cr3, 0x5000)
-        self.assertEqual(self.roots.generation, generation)
+        self.assertEqual(self.roots.generation, generation + 1)
         self.assertEqual([r.flags for r in self.roots.roots], [VALID_INACTIVE, VALID_ACTIVE_KERNEL])
         self.assertEqual(space["flags"], {"valid", "sealed", "ever_activated"})
         self.assertEqual(space["activation_generation"], 1)
@@ -354,15 +354,6 @@ class RootSetLifecycleTests(unittest.TestCase):
         ok, cr3 = self.roots.activate_kernel_root(0x5000, self.roots.generation, cr3, self._sealed_space())
         self.assertFalse(ok)
         self.assertEqual(cr3, 0x5000)
-
-    def test_kernel_activation_does_not_consume_root_inventory_generation(self):
-        self.assertTrue(self.roots.register(Root(pa=0x5000, info_identity=2, cr3=0x5000)))
-        self.roots.generation = (1 << 64) - 1
-        generation = self.roots.generation
-        ok, cr3 = self.roots.activate_kernel_root(0x5000, generation, 0x1000, self._sealed_space())
-        self.assertTrue(ok)
-        self.assertEqual(cr3, 0x5000)
-        self.assertEqual(self.roots.generation, generation)
 
     def test_kernel_root_activation_refuses_without_mutation(self):
         self.assertTrue(self.roots.register(Root(pa=0x5000, info_identity=2, cr3=0x5000)))
@@ -405,6 +396,7 @@ class RootSetLifecycleTests(unittest.TestCase):
             "bt rax, 63",
             "(PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)\n",
             "(PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_KERNEL_COVERED)",
+            "inc qword [rbx + PAGING_ROOT_SET_INFO.generation]",
             "PAGING_SPACE_FLAG_EVER_ACTIVATED",
             "inc qword [r14 + PAGING_SPACE_INFO.activation_generation]",
         ]
@@ -413,7 +405,6 @@ class RootSetLifecycleTests(unittest.TestCase):
             index = code.find(token, position)
             self.assertGreaterEqual(index, 0, token)
             position = index + len(token)
-        self.assertNotIn("inc qword [rbx + PAGING_ROOT_SET_INFO.generation]", code)
         # Post-switch validation precedes the lock release on the success path.
         tail = code[code.index("inc qword [r14 + PAGING_SPACE_INFO.activation_generation]"):]
         self.assertLess(tail.index("call paging_root_set_validate_locked"), tail.index("call paging_global_lock_release"))
