@@ -3,7 +3,7 @@
 ; This first kernel milestone is intentionally small: it validates the handoff,
 ; initializes a private stack, clears the UEFI framebuffer, and draws a status
 ; banner. A private GDT, TSS, IDT, and emergency IST stacks are installed;
-; hardware interrupts remain disabled.
+; the BSP local-APIC timer is enabled after the kernel-root handoff.
 
 bits 64
 default rel
