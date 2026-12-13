@@ -1251,7 +1251,7 @@ kernel_entry:
     cmp dword [rel address_space_build_status], 0
     jne .address_space_build_failed
     cmp rax, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.allocator_generation]
-    jne .address_space_access_refresh_failed
+    jb .address_space_access_refresh_failed
 
     ; The root-set descriptor was enrolled by M173 with the original
     ; allocator-ledger callback. M175 used the stricter callback while building;
