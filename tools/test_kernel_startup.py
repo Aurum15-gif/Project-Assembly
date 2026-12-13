@@ -318,9 +318,8 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("0x4C415049", mapping)
         self.assertIn(".lapic_mapping_fatal_locked:", mapping)
         self.assertNotIn(".lapic_mapping_fatal_unlocked:", mapping)
-        refresh = SOURCE.index("call page_allocator_mapping_refresh_access", end)
-        ledger = SOURCE.index("call paging_space_register_verified", start)
-        self.assertLess(ledger, refresh)
+        self.assertIn("lapic_mapping_access_refresh_status", mapping)
+        self.assertIn("cmp dword [rel lapic_mapping_access_refresh_status], 1", SOURCE)
 
     def test_guarded_existing_path_commit_borrows_only_exact_active_range(self) -> None:
         self.assertIn("EXTERN paging_alias_guard_held_for_range", PAGING_COMMIT)
