@@ -12,7 +12,7 @@
 ;   paging_commit_map_full (also exported as paging_commit_map_4k_full)
 ;                            RDI=PAGING_COMMIT_CONTEXT *, RSI=PAGING_EDIT_PLAN *,
 ;                            RDX=PAGING_TABLE_ALLOC_CONTEXT *)
-;   paging_commit_map_4k_guarded (same registers; missing-path 4-KiB only)
+;   paging_commit_map_4k_guarded (same registers; existing or missing-path 4-KiB)
 ;   EAX = PAGING_ERROR_* (zero on success).
 ;
 ; The guarded entry may borrow the global lock only if it is already owned and
@@ -232,11 +232,14 @@ paging_full_check_active_snapshot:
     pop rbx
     ret
 
-; Guarded variant for a single missing-path 4-KiB leaf. It requires the
-; caller to hold an exact alias-guard BEGIN for the physical page. Success
-; borrows (and retains) that lock so the caller can refresh the sealed root
-; manifest before ending the guard. The caller must halt if manifest refresh
-; fails after this function publishes the PTE.
+; Guarded variant for one 4-KiB leaf, whether its parent PT already exists
+; or one or more intermediate tables are missing. It requires the caller to
+; hold an exact alias-guard BEGIN for the physical page. The existing-parent
+; path delegates to paging_commit_map_4k, which borrows only that exact guard;
+; the missing-path backend performs the journaled allocation transaction.
+; Both success paths retain the borrowed lock so the caller can rebuild the
+; page-access registry, refresh the sealed root manifest, publish the lifecycle
+; ledger, and only then END the guard. Post-publication failures are fatal.
 paging_commit_map_4k_guarded:
     test rsi, rsi
     jz .guarded_input
