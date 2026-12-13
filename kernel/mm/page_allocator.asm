@@ -208,6 +208,19 @@ page_allocator_init:
     cmp rax, [r12 + MEMORY_USABLE_INFO.usable_bytes]
     jne .init_fail_input
 
+    ; Physical page 0 is never managed: a zero physical base is the "no
+    ; allocation" sentinel throughout the kernel, yet some firmware reports it
+    ; as conventional memory. Ranges are sorted, so only the first can start at
+    ; PA 0; drop that one page here. LAST_END is reused as the trim flag.
+    mov qword [rsp + INIT_LOCAL_LAST_END], 0
+    test r13d, r13d
+    jz .init_page_zero_checked
+    cmp qword [r15 + MEMORY_USABLE_RANGE.base], 0
+    jne .init_page_zero_checked
+    mov qword [rsp + INIT_LOCAL_LAST_END], 1
+    dec qword [rsp + INIT_LOCAL_TOTAL_PAGES]
+.init_page_zero_checked:
+
     ; Only now initialize the output summary, free extents, and empty owner
     ; table. A zero-range plan is a valid, initialized empty allocator.
     mov rdi, rbx
@@ -224,24 +237,37 @@ page_allocator_init:
     mov [rbx + PAGE_ALLOCATOR_INFO.free_ranges_pointer], rbp
     mov [rbx + PAGE_ALLOCATOR_INFO.owners_pointer], r14
 
+    xor r8d, r8d                   ; output free-range index
     mov dword [rsp + INIT_LOCAL_INDEX], 0
 .init_copy_loop:
     mov eax, [rsp + INIT_LOCAL_INDEX]
     cmp eax, r13d
-    jae .init_clear_owner_table
+    jae .init_copy_done
     mov rdi, rax
     shl rdi, 4
     add rdi, r15
     mov rsi, [rdi + MEMORY_USABLE_RANGE.base]
     mov rdx, [rdi + MEMORY_USABLE_RANGE.length]
     shr rdx, PAGE_ALLOCATOR_PAGE_SHIFT
-    mov eax, [rsp + INIT_LOCAL_INDEX]
+    cmp qword [rsp + INIT_LOCAL_LAST_END], 0
+    je .init_copy_store
+    test rsi, rsi
+    jnz .init_copy_store
+    add rsi, PAGE_ALLOCATOR_PAGE_SIZE
+    dec rdx
+    jz .init_copy_next              ; the range was only page 0
+.init_copy_store:
+    mov eax, r8d
     shl rax, 4
     lea rdi, [rbp + rax]
     mov [rdi + PAGE_FREE_RANGE.base], rsi
     mov [rdi + PAGE_FREE_RANGE.page_count], rdx
+    inc r8d
+.init_copy_next:
     inc dword [rsp + INIT_LOCAL_INDEX]
     jmp .init_copy_loop
+.init_copy_done:
+    mov [rbx + PAGE_ALLOCATOR_INFO.free_range_count], r8d
 
 .init_clear_owner_table:
     mov rdi, r14
@@ -925,13 +951,6 @@ page_allocator_allocate:
     mov rdx, r13
     neg rdx
     and rax, rdx
-    ; Physical page 0 is never handed out: a zero base is the "no allocation"
-    ; sentinel for every caller. Firmware may report it as conventional
-    ; memory, so step to the next aligned page in the same extent instead.
-    test rax, rax
-    jnz .alloc_candidate_nonzero
-    mov rax, r13
-.alloc_candidate_nonzero:
     mov rcx, rax
     shr rcx, 52
     test rcx, rcx

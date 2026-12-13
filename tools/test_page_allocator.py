@@ -87,6 +87,14 @@ def init_allocator(plan: Plan, free_capacity=MAX_FREE_RANGES,
         previous_end = end
     if total_pages != plan.page_count or total_pages * PAGE_SIZE != plan.usable_bytes:
         return None
+    # Physical page 0 is the kernel-wide "no allocation" sentinel, so it is
+    # never managed even when firmware reports it as conventional memory.
+    if parsed and parsed[0][0] == 0:
+        total_pages -= 1
+        if parsed[0][1] == 1:
+            parsed.pop(0)
+        else:
+            parsed[0] = (PAGE_SIZE, parsed[0][1] - 1)
     return Allocator(True, total_pages, total_pages, 0,
                      free_capacity, owner_capacity, parsed, [])
 
@@ -213,8 +221,6 @@ def allocate(state: Allocator, pages: int, alignment_pages: int,
     for base, extent_pages in state.free:
         first_page = base // PAGE_SIZE
         aligned_page = (first_page + alignment_pages - 1) & -alignment_pages
-        if aligned_page == 0:
-            aligned_page = alignment_pages  # physical page 0 is never returned
         candidate = aligned_page * PAGE_SIZE
         extent_end = base + extent_pages * PAGE_SIZE
         end = candidate + pages * PAGE_SIZE
@@ -576,11 +582,13 @@ def main() -> None:
     assert alloc_state.free == []
     assert alloc_state.owned_pages == 11
 
-    # Physical page 0 is never handed out, even when firmware reports it free.
+    # A plan that starts at physical page 0 never exposes that page.
     zero_based = init_allocator(Plan(True, [(0, 1024 * PAGE_SIZE)], 1024 * PAGE_SIZE, 1024))
-    assert zero_based is not None
-    assert allocate(zero_based, 1, 1, 1) == PAGE_SIZE
+    assert zero_based is not None and zero_based.total_pages == 1023
+    assert zero_based.free == [(PAGE_SIZE, 1023)]
     assert allocate(zero_based, 2, 512, 1) == 512 * PAGE_SIZE
+    only_zero = init_allocator(Plan(True, [(0, PAGE_SIZE), (0x100000, PAGE_SIZE)], 2 * PAGE_SIZE, 2))
+    assert only_zero is not None and only_zero.free == [(0x100000, 1)] and only_zero.total_pages == 1
 
     # Invalid alignment and no-fit failures leave ownership/counters unchanged.
     invalid_alloc = init_allocator(alloc_plan)
