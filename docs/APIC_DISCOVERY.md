@@ -212,3 +212,18 @@ contracts. `tools/test_kernel_startup.py` checks startup ordering and confirms
 that APIC probing is nonfatal and no IPI/AP-start path is called. These tests
 do not execute NASM or hardware registers. NASM assembly/link and QEMU/OVMF
 boot remain required before this code can be trusted on hardware.
+
+
+### Allocator generation and final address-space seal
+
+The boot-map install record is an installation baseline, not the final
+allocator seal. A guarded mapping transaction may allocate additional
+intermediate page-table pages after boot-map installation. The final
+`address_space_build_seal` therefore captures the allocator's current
+generation after those operations, and requires it to be at least the
+boot-map install generation. Activation readiness and the aggregate transition
+precondition audit require the current allocator generation to equal that
+final seal, while requiring the boot-map generation only to be no newer than
+the current allocator generation. This preserves detection of post-seal
+mutation without rejecting legitimate, explicitly audited allocations made
+before the seal.
