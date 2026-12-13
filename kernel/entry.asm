@@ -129,6 +129,7 @@ extern direct_map_resolve_table
 extern paging_validate_uefi_table_owner
 extern paging_alias_guard_callback
 extern mmio_registry_init
+extern mmio_registry_claim
 extern paging_smp_init
 extern paging_smp_init_failure_stage
 extern paging_smp_init_failure_status
@@ -570,6 +571,69 @@ kernel_entry:
     lea rdi, [rel serial_paging_root_inventory_ready]
     call arch_serial_write
     lea rdi, [rel serial_mmio_registry_ready]
+    call arch_serial_write
+
+    ; Claim the BSP Local APIC page only after the metadata ownership proof
+    ; and registry initialization. BEGIN scans every sealed root and retains
+    ; the global mutation lock; the registry claim is published under that
+    ; exact no-alias transaction, then END releases the lock.
+    cmp dword [rel lapic_ownership_status], 1
+    jne .lapic_claim_skipped
+    mov edi, 1
+    mov rsi, [rel apic_info_record + APIC_INFO.local_apic_base]
+    mov edx, 4096
+    lea rcx, [rel cache_policy_info_record]
+    lea r8, [rel paging_alias_guard_context_record]
+    call paging_alias_guard_callback
+    mov [rel lapic_alias_guard_begin_status], eax
+    cmp eax, 1
+    jne .lapic_claim_unavailable
+
+    lea rdi, [rel mmio_registry_info_record]
+    mov rsi, [rel apic_info_record + APIC_INFO.local_apic_base]
+    mov edx, 4096
+    mov ecx, 0x4C415049             ; stable BSP Local APIC owner key ("LAPI")
+    mov r8d, MMIO_RESOURCE_KIND_LAPIC
+    lea r9, [rel lapic_mmio_handle]
+    call mmio_registry_claim
+    mov [rel lapic_registry_claim_status], eax
+
+    ; END must match the exact BEGIN tuple even when the registry claim fails.
+    mov edi, 2
+    mov rsi, [rel apic_info_record + APIC_INFO.local_apic_base]
+    mov edx, 4096
+    lea rcx, [rel cache_policy_info_record]
+    lea r8, [rel paging_alias_guard_context_record]
+    call paging_alias_guard_callback
+    mov [rel lapic_alias_guard_end_status], eax
+    cmp eax, 1
+    jne .lapic_claim_transaction_fatal
+    cmp dword [rel lapic_registry_claim_status], MMIO_REGISTRY_STATUS_OK
+    jne .lapic_claim_unavailable
+    mov dword [rel lapic_claim_status], 1
+    lea rdi, [rel serial_lapic_claim_ready]
+    call arch_serial_write
+    jmp .paging_root_set_done
+
+.lapic_claim_transaction_fatal:
+    ; A failed END deliberately retains the global lock. Continuing could
+    ; deadlock or violate the serialized page-table/registry mutation model.
+    lea rdi, [rel serial_lapic_claim_fatal]
+    call arch_serial_write
+    cli
+.lapic_claim_fatal_halt:
+    hlt
+    jmp .lapic_claim_fatal_halt
+
+.lapic_claim_unavailable:
+    mov dword [rel lapic_claim_status], 0
+    lea rdi, [rel serial_lapic_claim_unavailable]
+    call arch_serial_write
+    jmp .paging_root_set_done
+
+.lapic_claim_skipped:
+    mov dword [rel lapic_claim_status], 0
+    lea rdi, [rel serial_lapic_claim_skipped]
     call arch_serial_write
     jmp .paging_root_set_done
 .paging_root_set_init_unavailable:
@@ -2116,6 +2180,14 @@ serial_lapic_ownership_ready:
     db 'Project Assembly: BSP Local APIC MMIO ownership preflight passed; page is not claimed or mapped', 13, 10, 0
 serial_lapic_ownership_unavailable:
     db 'Project Assembly: BSP Local APIC MMIO ownership preflight unavailable; LAPIC access remains disabled', 13, 10, 0
+serial_lapic_claim_ready:
+    db 'Project Assembly: BSP Local APIC MMIO page exclusively claimed under the global alias guard; mapping remains disabled', 13, 10, 0
+serial_lapic_claim_unavailable:
+    db 'Project Assembly: BSP Local APIC MMIO claim unavailable; register mapping and access remain disabled', 13, 10, 0
+serial_lapic_claim_skipped:
+    db 'Project Assembly: BSP Local APIC MMIO claim skipped because ownership preflight did not pass', 13, 10, 0
+serial_lapic_claim_fatal:
+    db 'Project Assembly: fatal BSP Local APIC alias-guard END failure; halting with mutation lock retained', 13, 10, 0
 serial_mmio_registry_unavailable:
     db 'Project Assembly: MMIO ownership registry initialization failed', 13, 10, 0
 serial_page_allocator_ready:
@@ -2275,6 +2347,17 @@ apic_probe_status:
 alignb 16
 lapic_ownership_status:
     resd 1
+lapic_alias_guard_begin_status:
+    resd 1
+lapic_registry_claim_status:
+    resd 1
+lapic_alias_guard_end_status:
+    resd 1
+lapic_claim_status:
+    resd 1
+alignb 8
+lapic_mmio_handle:
+    resb MMIO_REGISTRY_HANDLE_size
 alignb 16
 mcfg_info_record:
     resb MCFG_INFO_size
