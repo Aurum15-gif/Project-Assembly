@@ -59,3 +59,9 @@ CI follow-up (2026-12-13):
 - Workflow definition uses `ubuntu-24.04` and runs source audits, reference tests, native assembly/link, and OVMF/QEMU checks. Keep PR #78 in draft pending a run with an actual runner and complete logs.
 
 - A follow-up PR-head run #2532 on commit `41fde615acfd55049ef9448d74f860116e54adc7` showed the same failure mode. Its first attempt and one retry both ended with `runner_id: 0` and no steps; no workflow command executed. This confirms the blocker persists across a fresh run and retry.
+
+
+CI follow-up (2026-12-13, continued):
+- PR-head run #2533 on the current source head also failed before runner allocation: the OVMF/native-build job completed in approximately three seconds with `runner_id: 0`, an empty runner name, and zero execution steps. This adds another fresh-run confirmation; no assembly, test, or boot command ran.
+- Source audit of the guarded LAPIC post-commit path confirms `page_allocator_mapping_refresh_access` rebuilds the full registry after allocator-generation changes. Its `page_access_init` and `page_access_register_verified` callees do not reacquire the global paging mutation lock, so the refresh is compatible with the borrowed exact-guard lock contract.
+- The PR remains draft. Do not treat the infrastructure failures or source inspection as native validation; NASM assembly/link, `make check`, and OVMF/QEMU boot remain outstanding.
