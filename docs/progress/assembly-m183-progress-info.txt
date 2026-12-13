@@ -1,0 +1,28 @@
+Milestone 183 — BSP timer-vector dispatch foundation
+
+Branch: m183/irq-vector-dispatch (based on main)
+
+Reserved IDT vector 32 for the BSP timer path. Added a registration API that
+accepts one trusted kernel callback only while IF=0 and only when the slot is
+empty. The vector stub builds the normalized interrupt frame, dispatches the
+registered callback, and returns through IRETQ. Missing callbacks and
+unexpected vectors use the existing fatal exception path.
+
+After the kernel-root CR3 handoff, startup registers a counter-only test
+handler and executes INT 0x20 with IF still clear. The boot gate now requires
+the exact one-dispatch success marker before READY. Source-contract coverage
+checks gate installation, IF/slot validation, frame normalization, fatal
+fallback, and startup ordering.
+
+Safety boundary:
+- No STI or external interrupt enable was added.
+- No PIC/PIT or Local APIC register is programmed.
+- No MMIO mapping or dereference is attempted.
+- This validates the software interrupt dispatch/IRET path only; timer tick
+  delivery and the Stage 1 roadmap test remain incomplete.
+
+Validation status:
+- GitHub source updates are committed to this branch.
+- make check, make native-build, NASM assembly/link, and OVMF/QEMU boot have
+  not been run in this execution environment. Do not mark the stage complete
+  or merge this work until those checks pass.
