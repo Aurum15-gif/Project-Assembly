@@ -2,12 +2,13 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — firmware isolation after activation (Milestone 181)
+## Current milestone — interrupt dispatch foundation (Milestone 183)
 
-Running on its own root, the kernel verifies that the retired firmware root
-page's old identity address and the null page are not present in its address
-space. This checks those two aliases; it does not claim that every former
-firmware page-table page is inaccessible through all possible aliases.
+The private IDT now reserves vector 32 for a timer callback and exercises its
+entry/dispatch/IRET path with a software interrupt after the kernel-root
+handoff. Hardware IRQ routing and Local APIC timer programming remain disabled;
+this is dispatch-path validation, not a timer-tick milestone. The preceding
+M181 firmware-isolation checks remain part of the boot gate.
 
 ## Roadmap
 
