@@ -89,3 +89,5 @@ QEMU done-when assertion refinement:
 - `tools/qemu_boot_test.py` now parses the 16-digit hexadecimal count immediately following the timer marker and treats a missing or zero count as incomplete, even if READY appears.
 - `tools/test_qemu_boot.py` covers zero-count rejection and a nonzero-count READY fixture. The fake-QEMU success fixture emits the same marker/count format as the kernel serial routine.
 - This strengthens the done-when assertion but is not a substitute for running OVMF/QEMU; no runtime pass is claimed.
+
+- The NMI, machine-check, and double-fault QEMU readiness validators now enforce the same nonzero 16-digit timer count before READY. Their host fixtures include a valid timer count, and regression coverage rejects missing and zero counts for both standard and exception-delivery gates.
