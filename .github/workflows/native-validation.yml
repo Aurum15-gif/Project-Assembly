@@ -11,7 +11,7 @@ permissions:
 jobs:
   native-build-and-boot:
     name: Assemble, link, and boot with OVMF
-    runs-on: ubuntu-24.04
+    runs-on: self-hosted
     timeout-minutes: 20
     steps:
       - name: Check out source
@@ -20,7 +20,14 @@ jobs:
       - name: Install native toolchain and VM firmware
         id: bootstrap
         continue-on-error: true
-        run: sudo env APT_ACQUIRE_TIMEOUT=30 tools/bootstrap_toolchain.sh --apply
+        run: |
+          # The self-hosted runner has its toolchain installed by hand; only
+          # bootstrap on Debian/Ubuntu machines that have passwordless sudo.
+          if [ -r /etc/debian_version ] && sudo -n true 2>/dev/null; then
+            sudo env APT_ACQUIRE_TIMEOUT=30 tools/bootstrap_toolchain.sh --apply
+          else
+            echo "Skipping toolchain bootstrap on this runner."
+          fi
 
       - name: Report toolchain readiness
         id: doctor
