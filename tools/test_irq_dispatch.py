@@ -1,0 +1,68 @@
+#!/usr/bin/env python3
+"""Source-contract tests for the BSP timer-vector dispatch foundation."""
+from pathlib import Path
+import unittest
+
+ROOT = Path(__file__).resolve().parents[1]
+ARCH = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text(encoding="utf-8")
+ENTRY = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
+BOOT = (ROOT / "tools/qemu_boot_test.py").read_text(encoding="utf-8")
+
+
+class TimerVectorDispatchTests(unittest.TestCase):
+    def test_vector_32_gate_targets_the_timer_stub(self):
+        self.assertRegex(
+            ARCH,
+            r"lea rdi, \[rel idt_table \+ \(32 \* BSP_IDT_GATE_BYTES\)\]\s+"
+            r"lea rsi, \[rel isr_timer_irq32\]\s+xor edx, edx\s+call idt_set_gate",
+        )
+
+    def test_registration_requires_if_clear_and_an_empty_slot(self):
+        register = ARCH.split("arch_register_timer_irq_handler:", 1)[1].split(
+            ".timer_register_fail:", 1
+        )[0]
+        self.assertIn("pushfq", register)
+        self.assertIn("test rax, 0x200", register)
+        self.assertIn("cmp qword [rel timer_irq_handler_slot], 0", register)
+        self.assertIn("mov [rel timer_irq_handler_slot], rdi", register)
+
+    def test_stub_normalizes_frame_and_returns_with_iretq(self):
+        stub = ARCH.split("isr_timer_irq32:", 1)[1].split("isr_common_end:", 1)[0]
+        for token in ("push qword 0", "push qword 32", "jmp isr_timer_irq_common",
+                      "push r15", "mov rdi, rsp", "and rsp, -16",
+                      "call kernel_timer_irq_dispatch", "pop r15", "add rsp, 16", "iretq"):
+            self.assertIn(token, stub)
+
+    def test_dispatch_rejects_unregistered_or_wrong_vectors(self):
+        dispatch = ARCH.split("kernel_timer_irq_dispatch:", 1)[1].split(
+            "; RDI = IDT entry address", 1
+        )[0]
+        self.assertIn("cmp qword [rbx + 120], 32", dispatch)
+        self.assertIn("mov rax, [rel timer_irq_handler_slot]", dispatch)
+        self.assertIn("jmp kernel_exception_dispatch", dispatch)
+        self.assertIn("call rax", dispatch)
+
+    def test_runtime_smoke_executes_after_kernel_root_handoff(self):
+        idle = ENTRY.split("kernel_idle:", 1)[1]
+        self.assertLess(idle.index("call paging_root_set_activate_kernel_root"), idle.index("int 0x20"))
+        self.assertIn("call arch_register_timer_irq_handler", idle)
+        self.assertIn("cmp qword [rel kernel_irq_smoke_count], 1", idle)
+        self.assertIn("hardware IRQs remain disabled", ENTRY)
+
+    def test_smoke_handler_only_updates_its_counter(self):
+        handler = ENTRY.split("kernel_irq_smoke_handler:", 1)[1].split(
+            "section .rdata", 1
+        )[0]
+        instructions = [line.strip() for line in handler.splitlines()
+                        if line.strip() and not line.lstrip().startswith(";")]
+        self.assertEqual(instructions, ["inc qword [rel kernel_irq_smoke_count]", "ret"])
+
+    def test_qemu_gate_requires_the_dispatch_marker(self):
+        self.assertIn(
+            "Project Assembly: software interrupt vector 32 dispatch and IRET smoke passed; hardware IRQs remain disabled",
+            BOOT,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)
