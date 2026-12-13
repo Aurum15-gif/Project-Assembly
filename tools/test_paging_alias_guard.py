@@ -739,7 +739,7 @@ class AliasGuardSourceContractTests(unittest.TestCase):
     def test_guarded_full_commit_borrows_only_exact_guard_and_retains_lock_on_success(self) -> None:
         self.assertIn("GLOBAL paging_commit_map_4k_guarded", FULL_COMMIT)
         wrapper = FULL_COMMIT.split("paging_commit_map_4k_guarded:", 1)[1].split(
-            "\\npaging_commit_map_full:", 1
+            "\npaging_commit_map_full:", 1
         )[0]
         self.assertIn("(PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING)", wrapper)
         self.assertIn("PAGING_MAP_FLAG_LARGE_2M", wrapper)
