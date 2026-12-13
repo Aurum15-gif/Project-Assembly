@@ -14,15 +14,14 @@ runs a metadata-only Local APIC ownership preflight: the MADT register page
 must be covered by one exclusive UC EFI MMIO descriptor with no aliases or
 boot-reservation overlap. Startup conditionally claims the page in the MMIO
 registry inside the exact global alias-guard transaction and retains its
-handle and validates its exact future supervisor RW/NX PAT-index-3 mapping
-against the registry and live PAT/MTRR state; the page is not yet mapped or
-dereferenced. The paging backend now exposes a guarded missing-path 4-KiB
-commit entry and an exact-guard borrowed-lock path for verified mapping-ledger
-registration. Together with operation-5 all-root manifest refresh, these are
-the transaction primitives for a future LAPIC mapping. Allocator generation
-changes invalidate prior page-access registry rows, so mapping integration
-must rebuild the complete registry from the persistent table-allocation
-journal and retained data extents before proceeding. The address-space seal
+handle and validates the exact supervisor RW/NX/PAT-index-3 mapping against
+the registry and live PAT/MTRR state. In xAPIC mode, startup now installs the
+page in the inactive kernel root using a second exact alias-guard transaction.
+That transaction rebuilds the complete page-access registry from the persistent
+table-allocation journal and retained data extents, refreshes the all-root
+manifest, registers the LAPI mapping in the lifecycle ledger, and only then
+releases the guard. x2APIC mode skips the legacy MMIO mapping. The page is not
+dereferenced and timer delivery remains disabled. The address-space seal
 now captures the final allocator generation; the boot-map installer generation
 is treated as an earlier lower-bound baseline so guarded table allocations can
 be included before activation readiness. Startup does not yet invoke the
