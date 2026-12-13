@@ -2171,8 +2171,8 @@ if "call paging_alias_guard_callback" not in KERNEL or "mov edi, 3" not in KERNE
     raise AssertionError("Startup must use only the validate-and-seal root-inventory alias-guard operation")
 if KERNEL.index("call paging_alias_guard_callback") > KERNEL.index("call mmio_registry_init"):
     raise AssertionError("The MMIO registry must be initialized only after the complete root scan")
-if KERNEL.count("mov edi, 1") != 1 or KERNEL.count("mov edi, 2") != 1:
-    raise AssertionError("Startup must have exactly one LAPIC alias-guard BEGIN/END pair")
+if KERNEL.count("mov edi, 1") != 2 or KERNEL.count("mov edi, 2") != 2:
+    raise AssertionError("Startup must have exactly one LAPIC claim pair and one mapping pair")
 if KERNEL.count("call mmio_registry_claim") != 1:
     raise AssertionError("Startup must make exactly one conditional BSP LAPIC registry claim")
 lapic_begin = KERNEL.index("mov edi, 1", KERNEL.index("call mmio_registry_init"))
@@ -2191,6 +2191,37 @@ for token in ("PAGING_MAP_FLAG_WRITE", "PAGING_MAP_FLAG_NX", "PAGING_MAP_FLAG_PW
         raise AssertionError(f"BSP LAPIC future mapping must request supervisor RW/NX PAT index 3: {token}")
 if "lapic_claim_transaction_fatal" not in KERNEL:
     raise AssertionError("A failed alias-guard END must halt rather than continue with the global lock held")
+
+lapic_map_start = KERNEL.index("; A claimed xAPIC page is mapped only after")
+lapic_map_end = KERNEL.index(".lapic_mapping_done:", lapic_map_start)
+lapic_map = KERNEL[lapic_map_start:lapic_map_end]
+for token in (
+    "call paging_alias_guard_callback",
+    "call paging_plan_map_4k",
+    "call paging_commit_map_4k_guarded",
+    "mov edi, 5",
+    "call paging_space_register_verified",
+    "mov edi, 2",
+    "call paging_alias_guard_callback",
+):
+    if token not in lapic_map:
+        raise AssertionError(f"xAPIC mapping transaction is missing {token}")
+if not (
+    lapic_map.index("call paging_alias_guard_callback")
+    < lapic_map.index("call paging_plan_map_4k")
+    < lapic_map.index("call paging_commit_map_4k_guarded")
+    < lapic_map.index("mov edi, 5")
+    < lapic_map.index("call paging_space_register_verified")
+    < lapic_map.rindex("mov edi, 2")
+    < lapic_map.rindex("call paging_alias_guard_callback")
+):
+    raise AssertionError("xAPIC mapping must refresh manifest and publish ledger before guard END")
+if "direct_map_table_alloc_context" not in lapic_map or "direct_map_table_cookie" not in KERNEL:
+    raise AssertionError("xAPIC missing-path commit must reuse the persistent startup table journal")
+if "lapic_mapping_target_validate" not in lapic_map or "lapic_mmio_handle" not in lapic_map:
+    raise AssertionError("xAPIC plan/commit must bind the exact LAPIC target and live MMIO handle")
+if ".lapic_mapping_fatal_locked:" not in lapic_map:
+    raise AssertionError("xAPIC post-publication failures must halt with the guard lock retained")
 if "call pcie_ecam_authorize_resource" in KERNEL:
     raise AssertionError("Startup must not authorize ECAM resources")
 if "call paging_root_set_init_active" not in KERNEL:
