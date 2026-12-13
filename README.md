@@ -9,7 +9,10 @@ entry/dispatch/IRET path with a software interrupt after the kernel-root
 handoff. The smoke handler checks the delivered vector, zero error code, and saved IF-clear state, and verifies
 that a second callback registration is rejected. The shared `include/irq_dispatch.inc` file defines the normalized
 callback frame and its register/return-state offsets. Hardware IRQ routing and Local APIC timer programming remain disabled;
-this is dispatch-path validation, not a timer-tick milestone. The preceding
+this is dispatch-path validation, not a timer-tick milestone. Startup also
+runs a metadata-only Local APIC ownership preflight: the MADT register page
+must be covered by one exclusive UC EFI MMIO descriptor with no aliases or
+boot-reservation overlap. The page is not yet claimed or mapped. The preceding
 M181 firmware-isolation checks remain part of the boot gate.
 
 ## Roadmap
