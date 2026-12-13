@@ -4,6 +4,11 @@ These rules keep the repository clean and the kernel correct. Follow them on
 every task. Keep each task to one milestone step; small PRs are easier to
 check and merge.
 
+## What to work on
+Read [ROADMAP.md](ROADMAP.md). Always work on the earliest unfinished stage.
+A stage is done only when its automated test passes; never claim a stage or
+1.0 is reached without that test.
+
 ## Repository map
 - `boot/` — UEFI bootloader (PE/COFF), builds the boot information block.
 - `kernel/entry.asm` — kernel entry, startup order, and all serial messages.

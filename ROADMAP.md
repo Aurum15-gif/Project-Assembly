@@ -1,0 +1,44 @@
+# Project Assembly roadmap
+
+## 1.0 goal
+
+Install Project Assembly on a real x86-64 PC and use it as a normal desktop:
+browse with Firefox, chat in Discord, and play Steam games such as Aim Lab.
+
+## Strategy: run unmodified Linux applications
+
+Firefox, Discord, Steam, and Proton are built for Linux. Project Assembly will
+not port them. Instead its kernel implements the **Linux system-call ABI**, so
+the stock Linux user space (C library, Mesa, a Wayland compositor, Firefox,
+Discord, Steam, Proton) runs on it unmodified. FreeBSD runs Steam the same way
+with its Linux compatibility layer. Hardware GPU support reuses Linux DRM
+drivers through a compatibility shim, as FreeBSD's LinuxKPI does.
+
+## Rules for every stage
+
+- Work on the **earliest unfinished stage** only.
+- A stage is done only when its **automated test** passes in CI (QEMU unless the
+  stage says real hardware). Never mark a stage done on reasoning alone.
+- Mark a stage done here in the same PR that adds its passing test.
+
+## Stages
+
+| # | Stage | Done when (automated test) | Status |
+|---|---|---|---|
+| 0 | Boot, memory management, own page tables | QEMU boot test passes on kernel root | done (M181) |
+| 1 | Interrupts: APIC, timer, exceptions | Timer ticks counted on serial for 1 s | |
+| 2 | Scheduler and kernel threads | Two threads alternate output on serial | |
+| 3 | Multicore (AP startup, per-CPU state, TLB shootdown) | All QEMU vCPUs report online and run threads | |
+| 4 | User mode, processes, ELF loader | A static ELF prints "hello" and exits | |
+| 5 | Storage: virtio-blk/NVMe, ext4 read/write | Reads and writes a file on an ext4 image | |
+| 6 | Linux syscall ABI, core (files, memory, signals, `fork`/`execve`, futex, threads) | Static BusyBox shell runs scripted commands | |
+| 7 | Dynamic linking: glibc/musl, `/proc`, `/sys`, `/dev` | Unmodified Debian userland boots to a login shell | |
+| 8 | Input and framebuffer: keyboard, mouse, `/dev/input`, DRM dumb buffers | Wayland compositor (cage/weston) shows a window | |
+| 9 | Networking: virtio-net, TCP/IP, sockets, DNS, TLS-capable | `curl https://example.com` succeeds | |
+| 10 | Firefox | Firefox loads a page in QEMU (virtio-gpu, software rendering) | |
+| 11 | Audio: PipeWire-compatible device | A test tone plays through virtio-sound | |
+| 12 | Discord | Discord (Electron) logs in to its login screen | |
+| 13 | GPU acceleration: virtio-gpu Venus in QEMU, then LinuxKPI shim for amdgpu/i915 | `vkcube` renders; Mesa reports a hardware device | |
+| 14 | Steam and Proton | Steam starts; a Proton test game reaches its menu | |
+| 15 | Real hardware: one reference PC, installer | Installs from USB and boots to the desktop on that PC | |
+| 16 | **1.0** | Aim Lab runs on the reference PC | |
