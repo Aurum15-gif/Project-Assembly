@@ -100,7 +100,7 @@ def missing_boot_progress(output: str) -> tuple[str, ...]:
 EXCEPTION_BOOT_PROGRESS_ALTERNATES = {}
 
 def missing_exception_boot_progress(output: str) -> tuple[str, ...]:
-    """Validate ordered startup for fault tests, accepting the documented optional-plan outcome."""
+    """Validate ordered startup and the nonzero timer count for fault-test readiness."""
     cursor = 0
     missing = []
     for marker in BOOT_PROGRESS_MARKERS:
