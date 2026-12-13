@@ -1338,12 +1338,17 @@ for token in (
 ):
     if token not in active_root_probe:
         raise AssertionError(f"Active-root rejection probe is missing: {token}")
-if any(f"call {name}" in KERNEL for name in (
-    "paging_space_register_verified", "paging_space_unregister_unmapped",
-    "paging_space_seal_for_activation", "paging_space_unmap_page",
+for name in (
+    "paging_space_unregister_unmapped",
+    "paging_space_seal_for_activation",
+    "paging_space_unmap_page",
     "ap_trampoline_resources_map",
-)):
-    raise AssertionError("Mutating address-space lifecycle APIs must remain opt-in and disconnected from startup")
+):
+    if f"call {name}" in KERNEL:
+        raise AssertionError(f"Unrelated address-space lifecycle mutation must remain disconnected from startup: {name}")
+lapic_lifecycle_startup = KERNEL.split("; A claimed xAPIC page is mapped only after", 1)[1].split(".lapic_mapping_done:", 1)[0]
+if KERNEL.count("call paging_space_register_verified") != 1 or "call paging_space_register_verified" not in lapic_lifecycle_startup:
+    raise AssertionError("Startup may publish only the exact guarded BSP LAPIC mapping in the lifecycle ledger")
 if "tools/test_paging_space.py" not in makefile or "tools/test_paging_space.py" not in makefile.split("py_compile", 1)[1]:
     raise AssertionError("Address-space lifecycle reference tests are missing from make check/py_compile")
 pair_block = PAGING_SPACE.split("paging_space_validate_pair:", 1)[1].split("; RDI=table PA", 1)[0]
