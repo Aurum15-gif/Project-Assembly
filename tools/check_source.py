@@ -2236,6 +2236,9 @@ if lapic_positions != sorted(lapic_positions):
     raise AssertionError("xAPIC mapping must refresh access/alias registries and publish the ledger before guard END")
 if "direct_map_table_alloc_context" not in lapic_map or "direct_map_table_cookie" not in KERNEL:
     raise AssertionError("xAPIC missing-path commit must reuse the persistent startup table journal")
+for token in ("PAGING_SPACE_INFO.mapping_capacity", "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity", "PAGE_ACCESS_INFO.mapping_capacity"):
+    if token not in lapic_map:
+        raise AssertionError(f"xAPIC mapping must preflight post-publication metadata capacity: {token}")
 if "lapic_mapping_target_validate" not in lapic_map or "lapic_mmio_handle" not in lapic_map:
     raise AssertionError("xAPIC plan/commit must bind the exact LAPIC target and live MMIO handle")
 if ".lapic_mapping_fatal_locked:" not in lapic_map:
