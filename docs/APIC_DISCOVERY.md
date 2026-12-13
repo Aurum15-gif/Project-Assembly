@@ -9,8 +9,13 @@ used by the exception path, calls the registered callback with that frame,
 and returns through `IRETQ`. An absent callback or unexpected vector is fatal.
 
 The boot test invokes `INT 0x20` after the kernel-root CR3 handoff and requires
-exactly one callback before READY. This validates the IDT gate, stub, dispatch,
-and return path without enabling hardware interrupts. The callback owns any
+exactly one callback before READY. The shared `include/irq_dispatch.inc` ABI
+defines the normalized 160-byte frame (15 saved GPRs, vector, error code, RIP,
+CS, and RFLAGS); callbacks receive its address in RDI and return normally.
+Callbacks run with IF clear, obey the x86-64 callee-saved register convention,
+and must not touch x87/MMX/SSE/AVX state until an interrupt FPU-state policy
+exists. This validates the IDT gate, stub, dispatch, and return path without
+enabling hardware interrupts. The callback owns any
 future device-specific EOI operation. No PIC/PIT or Local APIC register is
 programmed, no MMIO is dereferenced, and IF remains clear. The next hardware
 step must authorize and map the Local APIC resource under the sealed-root
