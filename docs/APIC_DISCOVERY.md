@@ -18,9 +18,15 @@ and must not touch x87/MMX/SSE/AVX state until an interrupt FPU-state policy
 exists. This validates the IDT gate, stub, dispatch, and return path without
 enabling hardware interrupts. The callback owns any
 future device-specific EOI operation. No PIC/PIT or Local APIC register is
-programmed, no MMIO is dereferenced, and IF remains clear. The next hardware
-step must authorize and map the Local APIC resource under the sealed-root
-alias guard before configuring its timer.
+programmed, no MMIO is dereferenced, and IF remains clear. The next hardware step must claim the Local APIC page in the MMIO registry and
+map it under the sealed-root alias guard before configuring its timer.
+
+The new `lapic_validate_resource_ownership` preflight checks that the MADT's
+4-KiB Local APIC register page is contained in exactly one UC
+`EFI_MEMORY_MAPPED_IO` descriptor in the complete UEFI memory inventory. It
+rejects descriptor aliases, incomplete inventories, malformed reservation
+ledgers, and any overlap with the five boot-owned reservations. It is metadata
+validation only: it does not create a registry claim or install a mapping.
 
 
 Milestone 75 adds a separate, packaged AP trampoline image and a mailbox
