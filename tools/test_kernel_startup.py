@@ -303,7 +303,12 @@ class KernelStartupContractTests(unittest.TestCase):
             "call page_allocator_mapping_refresh_access",
         )
         # The final access-registry refresh follows this block in startup.
-        positions = [mapping.index(token) for token in ordered[:-1]]
+        positions = []
+        cursor = 0
+        for token in ordered[:-1]:
+            position = mapping.index(token, cursor)
+            positions.append(position)
+            cursor = position + len(token)
         self.assertEqual(positions, sorted(positions))
         self.assertIn("direct_map_table_alloc_context", mapping)
         self.assertIn("direct_map_table_cookie", SOURCE)
