@@ -2,39 +2,32 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — interrupt dispatch foundation (Milestone 183)
+## Current milestone — Stage 1 APIC timer (Milestone 183)
 
-The private IDT now reserves vector 32 for a timer callback and exercises its
-entry/dispatch/IRET path with a software interrupt after the kernel-root
-handoff. The smoke handler checks the delivered vector, zero error code, and saved IF-clear state, and verifies
-that a second callback registration is rejected. The shared `include/irq_dispatch.inc` file defines the normalized
-callback frame and its register/return-state offsets. Hardware IRQ routing and Local APIC timer programming remain disabled;
-this is dispatch-path validation, not a timer-tick milestone. Startup also
-runs a metadata-only Local APIC ownership preflight: the MADT register page
-must be covered by one exclusive UC EFI MMIO descriptor with no aliases or
-boot-reservation overlap. Startup conditionally claims the page in the MMIO
-registry inside the exact global alias-guard transaction and retains its
-handle and validates the exact supervisor RW/NX/PAT-index-3 mapping against
-the registry and live PAT/MTRR state. In xAPIC mode, startup conditionally
-installs the page in the inactive kernel root using a second exact alias-guard
-transaction; a pre-publication failure leaves it unmapped and unused.
-That transaction rebuilds the complete page-access registry from the persistent
-table-allocation journal and retained data extents, refreshes the all-root
-manifest, registers the LAPI mapping in the lifecycle ledger, and only then
-releases the guard. x2APIC mode skips the legacy MMIO mapping. The page is not
-dereferenced and timer delivery remains disabled. The address-space seal
-now captures the final allocator generation; the boot-map installer generation
-is treated as an earlier lower-bound baseline so guarded table allocations can
-be included before activation readiness. The preceding M181 firmware-isolation
-checks remain part of the boot gate.
+The BSP local APIC timer is configured in periodic mode after the sealed
+kernel-root handoff. IDT vector 32 dispatches a registered callback, counts
+hardware timer deliveries, and sends the mode-specific EOI in xAPIC or
+x2APIC mode. A bounded PIT channel-2 reference interval measures one second;
+startup requires a nonzero tick count and reports it on serial before READY.
 
+The xAPIC register page is admitted only through the exact guarded UC mapping
+transaction, including complete page-access registry reconstruction,
+all-root alias-manifest refresh, and lifecycle-ledger publication. x2APIC
+uses architectural MSRs and skips the legacy MMIO mapping. Both legacy PICs
+remain masked. This milestone does not route external-device interrupts,
+send IPIs, or start APs.
+
+The source-level and QEMU boot-gate requirements are in place, but Stage 1 is
+not complete until the OVMF/QEMU done-when test passes with the one-second
+serial tick-count marker. Native assembly/link and `make check` validation
+also remain outstanding in the current execution environment.
 ## Roadmap
 
 The 1.0 goal and the ordered stages to reach it are in [ROADMAP.md](ROADMAP.md).
 
 ## Earlier milestones
 
-See [docs/MILESTONE_HISTORY.md](docs/MILESTONE_HISTORY.md) for milestones 63–180, and
+See [docs/MILESTONE_HISTORY.md](docs/MILESTONE_HISTORY.md) for milestones 63–181, and
 [docs/progress/](docs/progress/) for per-milestone progress notes.
 
 ## Kernel and platform foundation
@@ -71,7 +64,7 @@ M161 adds `page_allocator_allocate`, a bounded first-fit allocator for contiguou
 
 The new API is metadata-only: it does not zero or map physical pages, create page tables, or modify CR3/TLB state. It is assembled, linked, and covered by reference/source-contract tests, but normal startup does not call it and no QEMU runtime allocation or candidate-root construction is claimed. The system remains BSP-only; page-access initialization is still empty at boot. The separate QEMU fault tests validate emulated exception delivery, not physical hardware, machine-check recovery, nested NMI policy, or AP-local exception state. Do not deploy to target hardware on CI evidence alone.
 
-This is a minimal boot milestone, not a usable desktop operating system. It has no scheduler, enabled hardware interrupt delivery, device drivers, filesystem implementation, graphics driver, networking, audio, installer, or application support yet. In xAPIC mode the LAPIC register page is conditionally mapped into the inactive kernel root with supervisor RW/NX and UC attributes, but it is not dereferenced or initialized; x2APIC mode skips the legacy MMIO mapping. The current TSS/IST setup is limited to the bootstrap processor. Serial diagnostics use legacy COM1 I/O ports and are optional; a missing UART is not treated as a boot failure.
+This is an early kernel milestone, not a usable desktop operating system. It has no scheduler, external-device interrupt routing, device drivers, filesystem implementation, graphics driver, networking, audio, installer, or application support yet. Only the BSP local-APIC timer is enabled for the bounded Stage 1 tick-count test; both legacy PICs remain masked, and AP startup/IPI delivery remain disabled. The current TSS/IST setup is limited to the bootstrap processor. Serial diagnostics use legacy COM1 I/O ports and are optional; a missing UART is not treated as a boot failure.
 
 ## Build
 
@@ -184,5 +177,3 @@ accepted in allocated kernel sections, apart from the two defined image-offset
 fields in the 32-byte transport header. This is a build-time safety check; it
 does not perform runtime relocation or replace VM/hardware validation.
 
-
-The address-space mapping-owner context has a dedicated LAPIC owner case bound to the exact nonzero MADT/APIC physical page. In xAPIC mode, startup maps that page identity-mapped into the private kernel root with supervisor RW/NX and effective UC attributes. A second exact alias-guard transaction spans PTE publication, complete page-access registry reconstruction from the persistent table-allocation journal, all-root alias-manifest refresh, lifecycle-ledger registration, and guard release. x2APIC mode skips the legacy MMIO mapping and uses the architectural APIC MSRs. After the kernel-root handoff, startup configures a periodic BSP APIC timer, dispatches vector 32 with mode-specific EOI, and counts ticks during a one-second PIT channel-2 reference interval before reporting the count on serial. Legacy PIC lines remain masked; AP startup, external-device IRQ routing, and IPIs are not enabled. Native assembly/link and OVMF/QEMU validation remain required.
