@@ -30,7 +30,7 @@ def ready_progress_output(markers=BOOT_PROGRESS_MARKERS) -> str:
     progress = list(markers)
     if progress and progress[-1] == APIC_TIMER_MARKER:
         progress[-1] += "0000000000000001"
-    return "\\n".join((*progress, READY_MARKER))
+    return "\n".join((*progress, READY_MARKER))
 
 
 class QemuBootHarnessTests(unittest.TestCase):
@@ -108,7 +108,7 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertNotIn("call paging_commit_map_4k_full", smoke)
 
     def test_ready_marker_classification_requires_ordered_startup_progress(self):
-        output = "\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER))
+        output = ready_progress_output()
         self.assertEqual(classify_serial_output(output), "READY")
 
     def test_idle_marker_without_startup_progress_is_incomplete(self):
@@ -116,7 +116,7 @@ class QemuBootHarnessTests(unittest.TestCase):
 
     def test_timer_marker_requires_a_printed_nonzero_hex_tick_count(self):
         markers = (*BOOT_PROGRESS_MARKERS[:-1], APIC_TIMER_MARKER + "0000000000000000")
-        self.assertEqual(classify_serial_output("\\n".join((*markers, READY_MARKER))), "INCOMPLETE")
+        self.assertEqual(classify_serial_output("\n".join((*markers, READY_MARKER))), "INCOMPLETE")
         self.assertEqual(classify_serial_output(ready_progress_output()), "READY")
 
     def test_out_of_order_startup_progress_is_incomplete(self):
