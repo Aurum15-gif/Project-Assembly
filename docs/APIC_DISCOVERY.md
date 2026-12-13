@@ -42,13 +42,18 @@ authorization only; the page remains unmapped and is not dereferenced.
 PTE installation is deliberately deferred. The current full-commit backend
 acquires the global mutation lock itself and accepts only inactive roots, so it
 cannot be nested inside the alias-guard transaction protecting the resource
-claim. Simply installing a PTE and ending the guard would also leave the sealed
-all-root alias manifest stale. A future mapping backend must perform registry
-authorization, inactive-root PTE publication, root-set revalidation, and
-alias-manifest refresh as one owner-held transaction before releasing the
-shared lock. It must preserve the no-active-root-mutation rule and prove the
-UC policy for the exact leaf. Until that API exists, startup stops after claim
-and mapping-policy authorization.
+claim. The alias guard now exposes operation 5,
+`paging_alias_guard_refresh_locked`: after a guarded inactive-root mutation,
+it borrows the existing lock, revalidates the exact BEGIN tuple and root-set
+snapshot, rescans every root, and rebuilds the sealed manifest without
+releasing the transaction. A failed refresh invalidates the old manifest and
+must be treated as fatal after any PTE publication. The remaining work is a
+guard-aware full-commit entry point that borrows the same lock only for the
+exact guarded physical range, publishes the inactive-root PTE, and invokes
+operation 5 before the caller ends the guard. It must preserve the
+no-active-root-mutation rule and prove the UC policy for the exact leaf. Until
+that commit path exists, startup stops after claim and mapping-policy
+authorization.
 
 
 Milestone 75 adds a separate, packaged AP trampoline image and a mailbox
