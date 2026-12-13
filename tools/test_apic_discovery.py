@@ -366,7 +366,10 @@ class ApicSourceContractTests(unittest.TestCase):
         self.assertIn("call apic_probe_bsp", ENTRY)
         self.assertIn(".apic_probe_unavailable:", ENTRY)
         self.assertLess(ENTRY.index("call paging_smp_init"), ENTRY.index("call apic_probe_bsp"))
-        self.assertLess(ENTRY.index("call apic_probe_bsp"), ENTRY.index("call mmio_registry_init"))
+        self.assertLess(ENTRY.index("call apic_probe_bsp"), ENTRY.index("call lapic_validate_resource_ownership"))
+        self.assertLess(ENTRY.index("call lapic_validate_resource_ownership"), ENTRY.index("call mmio_registry_init"))
+        self.assertIn("serial_lapic_ownership_ready", ENTRY)
+        self.assertIn("serial_lapic_ownership_unavailable", ENTRY)
 
     def test_apic_module_is_in_both_kernel_link_outputs(self) -> None:
         self.assertIn('"$ROOT/kernel/cpu/apic.asm"', BUILD)
