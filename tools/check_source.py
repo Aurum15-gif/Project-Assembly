@@ -784,7 +784,7 @@ if "kernel-paging-commit.o" not in (ROOT / "build.sh").read_text():
     raise AssertionError("Paging commit object is not linked into the kernel")
 if "call paging_commit_map_4k_guarded" not in KERNEL:
     raise AssertionError("The BSP xAPIC LAPIC mapping must use the exact-guarded commit path")
-if re.search(r"call\\s+paging_commit_map_4k(?:\\s|$)", KERNEL):
+if re.search(r"call\s+paging_commit_map_4k(?:\s|$)", KERNEL):
     raise AssertionError("Startup must not use the unguarded 4-KiB page-table commit entry")
 if "tools/test_paging_commit.py" not in makefile or "tools/test_paging_commit.py" not in makefile.split("py_compile", 1)[1]:
     raise AssertionError("Paging commit reference tests are missing from make check/py_compile")
