@@ -1327,6 +1327,8 @@ kernel_entry:
     mov eax, [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.mapping_count]
     cmp eax, [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.mapping_capacity]
     jae .lapic_mapping_abort_guard
+    cmp qword [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.generation], -1
+    je .lapic_mapping_abort_guard
     xor ecx, ecx
     cmp dword [rel lapic_mapping_plan + PAGING_EDIT_PLAN.plan_flags], PAGING_PLAN_FLAG_VALID
     je .lapic_mapping_capacity_tables_ready
