@@ -128,10 +128,10 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertLess(count_write, ready)
 
     def test_timer_tick_parser_requires_exact_sixteen_digit_hex_and_line_end(self):
-        self.assertEqual(apic_timer_tick_count(APIC_TIMER_MARKER + " 00000000000000AF\\r\\n"), 0xAF)
-        self.assertEqual(apic_timer_tick_count(APIC_TIMER_MARKER + " 0000000000000000\\n"), 0)
-        self.assertIsNone(apic_timer_tick_count(APIC_TIMER_MARKER + "00000000000000AF\\n"))
-        for suffix in (" 00000000000000G1\\n", " 00000000000000A\\n", " 000000000000000AF\\n", " 00000000000000AF"):
+        self.assertEqual(apic_timer_tick_count(APIC_TIMER_MARKER + " 00000000000000AF\r\n"), 0xAF)
+        self.assertEqual(apic_timer_tick_count(APIC_TIMER_MARKER + " 0000000000000000\n"), 0)
+        self.assertIsNone(apic_timer_tick_count(APIC_TIMER_MARKER + "00000000000000AF\n"))
+        for suffix in (" 00000000000000G1\n", " 00000000000000A\n", " 000000000000000AF\n", " 00000000000000AF"):
             with self.subTest(suffix=suffix):
                 self.assertIsNone(apic_timer_tick_count(APIC_TIMER_MARKER + suffix))
 
