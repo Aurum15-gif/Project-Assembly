@@ -116,14 +116,20 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertEqual(classify_serial_output(READY_MARKER), "INCOMPLETE")
 
     def test_kernel_prints_tick_count_immediately_after_timer_marker_before_ready(self):
-        entry = (Path(__file__).resolve().parents[1] / "kernel" / "entry.asm").read_text(encoding="utf-8")
+        root = Path(__file__).resolve().parents[1]
+        entry = (root / "kernel" / "entry.asm").read_text(encoding="utf-8")
+        serial = (root / "kernel" / "arch" / "x86_64" / "serial.asm").read_text(encoding="utf-8")
         self.assertIn("db 'Project Assembly: APIC timer ticks counted on serial for 1 s: ', 0", entry)
+        self.assertIn("mov ecx, 16", serial)
+        self.assertIn("mov byte [r12], 13", serial)
+        self.assertIn("mov byte [r12 + 1], 10", serial)
         marker = entry.index("lea rdi, [rel serial_apic_timer_ready]")
         marker_write = entry.index("call arch_serial_write", marker)
         count_load = entry.index("mov rdi, [rel kernel_apic_timer_ticks]", marker_write)
         count_write = entry.index("call arch_serial_write_hex64", count_load)
         ready = entry.index("lea rdi, [rel serial_kernel_idle]", count_write)
         self.assertLess(marker, marker_write)
+        self.assertEqual(entry[marker_write:count_load].count("call arch_serial_write"), 1)
         self.assertLess(marker_write, count_load)
         self.assertLess(count_load, count_write)
         self.assertLess(count_write, ready)
