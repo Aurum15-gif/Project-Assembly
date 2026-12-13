@@ -331,6 +331,8 @@ class KernelStartupContractTests(unittest.TestCase):
         wrapper = PAGING_FULL_COMMIT.split("paging_commit_map_4k_guarded:", 1)[1].split("paging_commit_map_full:", 1)[0]
         self.assertIn("cmp dword [rsi + PAGING_EDIT_PLAN.plan_flags], PAGING_PLAN_FLAG_VALID", wrapper)
         self.assertIn("PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING", wrapper)
+        self.assertIn("call paging_alias_guard_held_for_range", wrapper)
+        self.assertIn("PAGING_EDIT_PLAN.physical_address", wrapper)
 
     def test_lapic_target_callback_checks_exact_uc_plan_and_owner_context(self) -> None:
         self.assertIn("GLOBAL lapic_mapping_target_validate", LAPIC_OWNERSHIP)
