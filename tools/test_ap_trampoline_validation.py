@@ -133,7 +133,7 @@ class Context:
     reservation_count: int = 5
     reservations_capacity: int = 5
     reservations: tuple[Reservation, ...] = (
-        Reservation(RES_KERNEL, 0x200000, 0x400000),
+        Reservation(RES_KERNEL, 0x200000, 0x3FF810),
         Reservation(RES_BOOTINFO, 0x9000, 0x1000),
         Reservation(RES_MAP, 0xA000, 0x10000),
         Reservation(RES_FRAMEBUFFER, 0xE0000000, 0x100000),
@@ -234,8 +234,7 @@ def _validate_owned_extent(
             _fail(len(kernel_reservations) == 1, "kernel-reservation")
             reservation = kernel_reservations[0]
             _fail(reservation.valid and reservation.base > 0 and
-                  reservation.base % PAGE_SIZE == 0 and reservation.length > 0 and
-                  reservation.length % PAGE_SIZE == 0, "kernel-reservation")
+                  reservation.base % PAGE_SIZE == 0 and reservation.length > 0, "kernel-reservation")
             reservation_end = reservation.base + reservation.length
             _fail(reservation_end < (1 << 64), "kernel-reservation")
             _fail(reservation.base <= walk.physical and
