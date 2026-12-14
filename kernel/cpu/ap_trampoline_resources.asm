@@ -2635,8 +2635,11 @@ ap_trampoline_resources_initialize:
     mov rax, [r14 + PAGE_ALLOCATOR_INFO.generation]
     test rax, rax
     jz .init_generation
+    ; Mapping page tables may advance the allocator epoch after the AP
+    ; extents were claimed. The record generation is a lower bound; exact
+    ; current owner-ledger proofs below establish that both claims still exist.
     cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_generation]
-    jne .init_generation
+    jb .init_generation
     RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, .init_invalid
     RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, rbp, AP_TRAMPOLINE_REQUEST_size, .init_invalid
     RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, r12, AP_TRAMPOLINE_MAP_TRANSACTION_size, .init_invalid
