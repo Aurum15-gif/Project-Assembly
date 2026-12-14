@@ -1683,7 +1683,8 @@ kernel_entry:
     cmp rax, rdx
     jne .ap_startup_map_invalid
 
-    mov qword [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top], 0xFFFFC00000005000
+    mov rax, 0xFFFFC00000005000
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top], rax
     mov rax, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.root_physical], rax
     mov rax, [rel paging_root_set_info_record + PAGING_ROOT_SET_INFO.generation]
@@ -1861,16 +1862,19 @@ kernel_entry:
     mov [rel ap_startup_init_status], eax
     call paging_global_lock_release
     cmp qword [rel paging_global_mutation_lock], 0
-    jne .ap_startup_init_failed
+    je .ap_startup_init_lock_released
+    mov dword [rel ap_startup_init_status], AP_TRAMPOLINE_RESOURCE_STATUS_LOCK
+    jmp .ap_startup_init_failed
+.ap_startup_init_lock_released:
     test eax, eax
     jnz .ap_startup_init_failed
     mov eax, [rel page_access_info_record + PAGE_ACCESS_INFO.mapping_count]
     sub eax, [rel ap_startup_access_count_before]
     cmp eax, 2
-    jne .ap_startup_init_failed
+    jne .ap_startup_init_invalid
     mov rax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.generation]
     cmp rax, [rel page_access_info_record + PAGE_ACCESS_INFO.allocator_generation]
-    jne .ap_startup_init_failed
+    jne .ap_startup_init_invalid
 
     ; Read back every qword through the same proven identity aliases. This
     ; verifies the actual zeroing side effect, not only the initializer status.
@@ -1911,6 +1915,9 @@ kernel_entry:
     mov edi, [rel ap_startup_map_status]
     call arch_serial_write_hex64
     jmp kernel_halt
+.ap_startup_init_invalid:
+    mov dword [rel ap_startup_init_status], AP_TRAMPOLINE_RESOURCE_STATUS_INVALID
+    jmp .ap_startup_init_failed
 .ap_startup_init_lock_failed:
     mov dword [rel ap_startup_init_status], AP_TRAMPOLINE_RESOURCE_STATUS_LOCK
     jmp .ap_startup_init_failed
