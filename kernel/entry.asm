@@ -3605,6 +3605,52 @@ kernel_idle:
     lea rdi, [rel serial_tlb_ipi_ready]
     call arch_serial_write
 
+    ; Admission is requested only after the immutable TLB-IPI transport is
+    ; installed and the BSP self-delivery smoke has passed. The AP performs
+    ; paging_smp_cpu_online itself with IF clear, then enables interrupts.
+    cmp dword [rel apic_info_record + APIC_INFO.ap_candidate_count], 0
+    je .ap_online_admission_skipped
+    mov rbx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
+    test rbx, rbx
+    jz .ap_online_admission_failed
+    mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags], (AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_OFFLINE | AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ADMIT_REQUEST)
+    mfence
+    mov ecx, 0x04000000
+.ap_online_admission_wait:
+    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FAILED
+    je .ap_online_admission_failed
+    mov eax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags]
+    and eax, (AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ONLINE | AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_INTERRUPTS_ENABLED)
+    cmp eax, (AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ONLINE | AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_INTERRUPTS_ENABLED)
+    je .ap_online_admission_observed
+    pause
+    dec ecx
+    jnz .ap_online_admission_wait
+    jmp .ap_online_admission_failed
+.ap_online_admission_observed:
+    cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 2
+    jne .ap_online_admission_failed
+    mov eax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
+    cmp eax, [rel apic_init_target_id]
+    jne .ap_online_admission_failed
+    lea rdi, [rel serial_ap_online]
+    call arch_serial_write
+    mov edi, [rel apic_init_target_id]
+    call arch_serial_write_hex64
+    jmp .ap_online_admission_complete
+.ap_online_admission_skipped:
+    lea rdi, [rel serial_ap_online_skipped]
+    call arch_serial_write
+    jmp .ap_online_admission_complete
+.ap_online_admission_failed:
+    mov dword [rel apic_init_failure_stage], 9
+    cli
+    lea rdi, [rel serial_ap_online_failed]
+    call arch_serial_write
+    mov edi, [rel apic_init_failure_stage]
+    call arch_serial_write_hex64
+    jmp kernel_halt
+.ap_online_admission_complete:
     call kernel_scheduler_init
     test eax, eax
     jnz .scheduler_failed
@@ -4425,6 +4471,12 @@ serial_ap_scheduler_idle_running:
     db 'Project Assembly: AP entered its local idle thread for APIC ID: ', 0
 serial_ap_scheduler_idle_skipped:
     db 'Project Assembly: no enabled AP candidate; AP idle thread startup skipped', 13, 10, 0
+serial_ap_online:
+    db 'Project Assembly: AP admitted online with interrupts enabled for APIC ID: ', 0
+serial_ap_online_skipped:
+    db 'Project Assembly: no enabled AP candidate; online admission skipped', 13, 10, 0
+serial_ap_online_failed:
+    db 'Project Assembly: AP online admission failed; stage (hex): ', 0
 serial_ap_trampoline_arrived_skipped:
     db 'Project Assembly: no enabled AP candidate; AP entry launch skipped', 13, 10, 0
 serial_ap_trampoline_sipi_failed:
