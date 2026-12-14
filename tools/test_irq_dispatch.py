@@ -63,6 +63,16 @@ class TimerVectorDispatchTests(unittest.TestCase):
         )
         positions = [stub.index(token) for token in ordered]
         self.assertEqual(positions, sorted(positions))
+        saved_registers = (
+            "rax", "rbx", "rcx", "rdx", "rbp", "rsi", "rdi",
+            "r8", "r9", "r10", "r11", "r12", "r13", "r14", "r15",
+        )
+        pushes = [stub.index(f"push {register}") for register in saved_registers]
+        pops = [stub.index(f"pop {register}") for register in reversed(saved_registers)]
+        self.assertEqual(pushes, sorted(pushes))
+        self.assertEqual(pops, sorted(pops))
+        self.assertLess(stub.index("push r15"), stub.index("mov rdi, rsp"))
+        self.assertLess(stub.index("pop r15"), stub.index("add rsp, 16"))
         self.assertIn("cld", stub)
         self.assertIn("add rsp, 16", stub)
 
