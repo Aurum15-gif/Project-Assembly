@@ -60,6 +60,9 @@ global address_space_ledger_owner_seen
 global address_space_ledger_flags_seen
 global address_space_ledger_return_seen
 global ap_trampoline_resources_init_debug_stage
+global ap_trampoline_resources_init_debug_effective_flags
+global ap_trampoline_resources_init_debug_page_size
+global ap_trampoline_resources_init_debug_leaf_entry
 extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
@@ -1973,6 +1976,19 @@ kernel_entry:
     call arch_serial_write_hex64
     mov rdi, [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.bsp_stack_bytes]
     call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_startup_init_pte]
+    call arch_serial_write
+    mov edi, [rel ap_trampoline_resources_init_debug_effective_flags]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_trampoline_resources_init_debug_page_size]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_trampoline_resources_init_debug_leaf_entry]
+    call arch_serial_write_hex64
+    mov rax, [rel inactive_root_smoke_space_context + PAGING_SPACE_CONTEXT.active_paging_info]
+    mov edi, [rax + PAGING_INFO.flags]
+    call arch_serial_write_hex64
+    mov rdi, [rax + PAGING_INFO.efer]
+    call arch_serial_write_hex64
     jmp kernel_halt
 .ap_startup_map_gate:
     ; Restore the generic RAM mapper context after the AP-specific callbacks.
@@ -3702,6 +3718,8 @@ serial_ap_startup_init_stage:
     db 'Project Assembly: AP resource initialization stage (hex): ', 0
 serial_ap_startup_init_ranges:
     db 'Project Assembly: AP init active-info/stack base/top/input base/bytes (hex): ', 0
+serial_ap_startup_init_pte:
+    db 'Project Assembly: AP init alias effective-flags/page-size/leaf-entry/active-flags/efer (hex): ', 0
 serial_ap_startup_resources_failed:
     db 'Project Assembly: AP startup resource reservation failed; stage (hex): ', 0
 serial_page_allocator_unavailable:
@@ -4040,6 +4058,12 @@ ap_startup_init_status:
     resd 1
 ap_trampoline_resources_init_debug_stage:
     resd 1
+ap_trampoline_resources_init_debug_effective_flags:
+    resd 1
+ap_trampoline_resources_init_debug_page_size:
+    resq 1
+ap_trampoline_resources_init_debug_leaf_entry:
+    resq 1
 alignb 16
 page_access_info_record:
     resb PAGE_ACCESS_INFO_size
