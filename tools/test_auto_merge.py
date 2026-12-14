@@ -80,7 +80,7 @@ class AutoMergeTests(unittest.TestCase):
     def test_pull_request_targeting_another_branch_is_not_merged(self):
         wrong_base = pull_request()
         wrong_base["base"]["ref"] = "release"
-        opener = QueueOpener([[wrong_base]])
+        opener = QueueOpener([wrong_base])
         self.assertEqual(
             merge_passing_pull_request("owner/repo", "abc123", "token", opener=opener),
             "no-open-pr",
