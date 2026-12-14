@@ -420,10 +420,16 @@ class APResourceInitializeSourceTests(unittest.TestCase):
             self.assertIn(token, body)
         self.assertIn("RI_ALIAS_DISJOINT_MAIN RI_LOCAL_LOCAL_ALIAS, RI_LOCAL_LOCAL_EXTENT_BYTES", body)
 
-    def test_initializer_is_not_connected_to_ap_startup_or_paging_activation(self) -> None:
-        self.assertNotIn("call ap_trampoline_resources_initialize", KERNEL)
+    def test_initializer_is_called_before_kernel_root_seal_without_activation(self) -> None:
+        self.assertEqual(KERNEL.count("call ap_trampoline_resources_initialize"), 1)
+        startup = KERNEL.split("call ap_trampoline_resources_initialize", 1)[0]
+        self.assertIn("call ap_trampoline_resources_map", startup)
+        self.assertLess(startup.rfind("call ap_trampoline_resources_map"),
+                        startup.rfind("call ap_trampoline_resources_initialize"))
+        self.assertNotIn("call paging_root_set_activate_kernel_root", startup)
+        self.assertNotIn("call ap_trampoline_prepare", startup)
         code = "\n".join(line.split(";", 1)[0]
-                          for line in ALLOC.split("ap_trampoline_resources_initialize:", 1)[1].split(".init_invalid_nostack:", 1)[0].splitlines())
+                         for line in ALLOC.split("ap_trampoline_resources_initialize:", 1)[1].split(".init_invalid_nostack:", 1)[0].splitlines())
         self.assertNotRegex(code, r"\bmov\s+cr3\b|\binvlpg\b|\bwrmsr\b")
 
     def test_test_script_is_in_bounded_validation_and_bytecode_checks(self) -> None:
