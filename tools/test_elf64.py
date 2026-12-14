@@ -29,6 +29,7 @@ from elf64_model import (
     ELF64_STATUS_UNSUPPORTED,
     ELF64_USER_ADDRESS_LIMIT,
     ElfPlanError,
+    MappedPage,
     build_load_plan,
     build_page_plan,
     materialize_page_backing,
