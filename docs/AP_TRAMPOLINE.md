@@ -379,7 +379,7 @@ routines; those routines are still disconnected from the BSP startup path.
 
 ## Validation boundary
 
-`tools/test_ap_trampoline_validation.py` contains 58 reference-model and
+`tools/test_ap_trampoline_validation.py` contains 60 reference-model and
 source-contract tests for the concrete page/root, complete resource-extent, and
 AP-local cache gates. The SMP suite additionally tests the cross-CPU lock-owner
 query. `tools/test_ap_trampoline_resources.py` contains 20 resource-allocation,
@@ -395,7 +395,7 @@ boot suites. These checks do not execute the NASM implementation.
 
 The required native validation workflow assembles and links the kernel,
 validates the flat trampoline artifact, boots under OVMF/QEMU, and checks the
-AP INIT, READY mailbox, SIPI launch, and AP-side ARRIVED markers. The M194
+AP INIT, READY mailbox, SIPI launch, and AP-side ARRIVED markers. The M196
 progress note records the exact workflow run and each gate result. This QEMU
 evidence does not claim validation on the physical target PC. No USB device or
 target SSD is accessed or modified.
