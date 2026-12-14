@@ -9,8 +9,8 @@ construction. The first enabled non-BSP processor's four-page stack and
 CPU-local extent are mapped page-by-page with supervisor RW/NX, effective-WB
 translations, independently verified and recorded in the address-space
 lifecycle ledger. A guard page is reserved below the stack. The initializer
-proves active-root writable-WB aliases, registers them, zeroes both complete
-extents, and startup reads every qword back as zero. QEMU requires the mapped
+proves active-root writable-WB aliases, registers them, and zeroes both
+complete extents. QEMU requires the mapped
 APIC ID to match both the earlier reservation and later INIT target. AP entry
 binding, mailbox preparation, SIPI launch, and online admission remain
 outstanding.
