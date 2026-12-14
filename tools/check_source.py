@@ -2506,7 +2506,7 @@ if not (ap_idle.index("call apic_enable_local") <
         ap_idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING") <
         ap_idle.index("call paging_smp_cpu_online") <
         ap_idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ONLINE") <
-        ap_idle.index("sti") <
+        ap_idle.index("\\n    sti\\n") <
         ap_idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_INTERRUPTS_ENABLED")):
     raise AssertionError("M199 AP must publish online state before enabling interrupt delivery")
 if not (KERNEL.index("call paging_smp_set_ipi_sender") <
