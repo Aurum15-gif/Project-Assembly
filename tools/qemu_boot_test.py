@@ -232,7 +232,7 @@ def ap_scheduler_idle_target_id(output: str) -> int | None:
     if marker_at < 0:
         return None
     value_start = marker_at + len(AP_SCHEDULER_IDLE_MARKER)
-    match = re.match(r" ([0-9A-Fa-f]{16})\\r?\\n", output[value_start:])
+    match = re.match(r" ([0-9A-Fa-f]{16})\r?\n", output[value_start:])
     return int(match.group(1), 16) if match else None
 
 def missing_ap_trampoline_progress(output: str) -> tuple[str, ...]:
