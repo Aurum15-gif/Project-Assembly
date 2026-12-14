@@ -594,6 +594,15 @@ class ReclamationTests(unittest.TestCase):
         self.assertTrue(model.reclamation_allowed())
         self.assertTrue(model.root_quiescent(0, 0x3000))
 
+    def test_reclamation_finds_active_root_after_earlier_inactive_descriptor(self):
+        model = SmpModel()
+        model.registered_roots = {
+            0x3000: (2, "inactive"),
+            model.firmware_root: (1, "firmware"),
+        }
+        model.lock.acquire(0)
+        self.assertTrue(model.reclamation_allowed())
+
     def test_poisoned_barrier_blocks_allocator_and_mapping_mutations(self):
         model = SmpModel()
         model.poisoned = True
@@ -689,6 +698,12 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_SMP_FLAG_HAS_IPI", fn)
         self.assertIn("PAGING_SMP_INFO.send_ipi", fn)
         self.assertIn("PAGING_SMP_INFO.send_cookie", fn)
+
+    def test_reclamation_checks_current_root_by_exact_inventory_membership(self):
+        fn = ASM.split("paging_smp_reclamation_allowed:", 1)[1].split(
+            "paging_smp_mutations_allowed:", 1)[0]
+        self.assertIn("call paging_smp_find_root_info_locked", fn)
+        self.assertNotIn("[r13 + PAGING_ROOT_DESCRIPTOR.paging_info]", fn)
 
     def test_root_quiescence_reuses_full_inventory_integrity_gate(self):
         fn = ASM.split("paging_smp_root_quiescent:", 1)[1].split("SECTION .bss", 1)[0]
