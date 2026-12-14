@@ -111,3 +111,26 @@ and corrected two pre-existing cross-function local-label branches. The extent
 walker source contract explicitly checks that its loop bound loads the stored
 page count rather than treating the frame offset as an immediate bound. The API is not integrated into startup
 and does not enable AP execution.
+
+
+## Milestone 192 — initialization after startup page-table allocation
+
+The startup integration maps the AP stack and CPU-local extent into the
+inactive kernel root before invoking the initializer. Those mappings can
+allocate intermediate page tables and advance PAGE_ALLOCATOR_INFO.generation
+after the resource allocator recorded its original generation.
+
+The initializer now accepts a current allocator generation equal to or newer
+than the resource record's allocation generation. It rejects a zero or
+backward epoch, then continues to prove the exact AP stack and CPU-local owner
+extents and requires the verified page-access registry to match the current
+allocator epoch. The BSP holds the global mutation lock with interrupts
+disabled throughout initialization. This preserves the original ownership
+proof while allowing legitimate page-table allocations made after the AP
+extents were claimed.
+
+The startup supplies the physical identity aliases in the still-active UEFI
+root, checks the initializer's result and the two new access-registry rows,
+and reads back every qword in both extents to verify the zeroing side effect.
+The target kernel root is still inactive; no AP entry binding, mailbox
+preparation, SIPI delivery, or online admission occurs in M192.
