@@ -318,3 +318,5 @@ inactive and unsealed. The mapped APIC ID must match the resource reservation
 and the later bounded INIT target. No trampoline mailbox is prepared, no SIPI
 is sent, and the AP remains offline. The concrete AP entry and resource bind
 are deferred until the next milestone supplies the AP entry contract.
+
+The temporary UEFI identity-alias access registry used by M192 is invalidated at the subsequent CR3 handoff. The target-root mapping ledger and the AP physical owner claims remain intact; later cleanup must establish aliases in the then-active root before touching the extents.
