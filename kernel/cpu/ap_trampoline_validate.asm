@@ -341,8 +341,6 @@ ap_trampoline_validate_page:
     mov eax, [rdx + MEMORY_RANGE.flags]
     test eax, MEMORY_RANGE_FLAG_VALID
     jz .page_bad
-    test eax, MEMORY_RANGE_FLAG_MAP_INELIGIBLE
-    jnz .page_bad
     test eax, ~((1 << 10) - 1)
     jnz .page_bad
     mov eax, [rdx + MEMORY_RANGE.type]
@@ -365,6 +363,11 @@ ap_trampoline_validate_page:
     cmp r8, rdi
     jae .page_descriptor_next
     ; Any overlap must be one full containing EfiLoaderData descriptor.
+    ; Unrelated descriptors may be map-ineligible (for example, UC MMIO); only
+    ; the descriptor that actually owns this reserved page must be WB-eligible.
+    mov eax, [rdx + MEMORY_RANGE.flags]
+    test eax, MEMORY_RANGE_FLAG_MAP_INELIGIBLE
+    jnz .page_bad
     cmp rax, r8
     ja .page_bad
     cmp rdi, r15
