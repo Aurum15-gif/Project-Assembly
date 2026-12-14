@@ -2983,7 +2983,7 @@ kernel_idle:
     jne .elf64_plan_failed
     cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.entry_point], 0x400000
     jne .elf64_plan_failed
-    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count], 2
+    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count], 3
     jne .elf64_plan_failed
     cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.file_offset], 0x1000
     jne .elf64_plan_failed
@@ -3009,12 +3009,24 @@ kernel_idle:
     jne .elf64_plan_failed
     cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.alignment], 0x1000
     jne .elf64_plan_failed
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + (2 * ELF64_LOAD_SEGMENT_size) + ELF64_LOAD_SEGMENT.file_offset], 0x1000
+    jne .elf64_plan_failed
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + (2 * ELF64_LOAD_SEGMENT_size) + ELF64_LOAD_SEGMENT.virtual_address], ELF64_BOOTSTRAP_STACK_BASE
+    jne .elf64_plan_failed
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + (2 * ELF64_LOAD_SEGMENT_size) + ELF64_LOAD_SEGMENT.file_size], 0
+    jne .elf64_plan_failed
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + (2 * ELF64_LOAD_SEGMENT_size) + ELF64_LOAD_SEGMENT.memory_size], (ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE)
+    jne .elf64_plan_failed
+    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + (2 * ELF64_LOAD_SEGMENT_size) + ELF64_LOAD_SEGMENT.flags], (ELF64_PF_R | ELF64_PF_W)
+    jne .elf64_plan_failed
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + (2 * ELF64_LOAD_SEGMENT_size) + ELF64_LOAD_SEGMENT.alignment], ELF64_PAGE_SIZE
+    jne .elf64_plan_failed
     lea rdi, [rel serial_kernel_elf64_plan_ready]
     call arch_serial_write
 
     ; M206: derive exact 4-KiB user mapping extents and their per-page policy.
-    ; The valid fixture includes an RX file-backed segment and a separate RW
-    ; BSS-only segment; no pages are allocated, mapped, copied, or activated.
+    ; The valid fixture includes an RX segment, RW BSS, and a four-page RW+NX
+    ; bootstrap stack reservation; M206 only derives descriptors and maps nothing.
     lea rdi, [rel kernel_elf64_test_plan]
     lea rsi, [rel kernel_elf64_test_page_plan]
     call kernel_elf64_build_page_plan
@@ -3023,9 +3035,9 @@ kernel_idle:
     jnz .elf64_page_plan_failed
     cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
     jne .elf64_page_plan_failed
-    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segment_count], 2
+    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segment_count], 3
     jne .elf64_page_plan_failed
-    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.total_page_count], 2
+    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.total_page_count], 6
     jne .elf64_page_plan_failed
     cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT.virtual_page_base], 0x400000
     jne .elf64_page_plan_failed
@@ -3042,6 +3054,21 @@ kernel_idle:
     cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT_size + ELF64_PAGE_SEGMENT.file_size], 0
     jne .elf64_page_plan_failed
     cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT_size + ELF64_PAGE_SEGMENT.map_flags], (ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
+    jne .elf64_page_plan_failed
+
+    ; The third extent is a 16-KiB initial stack. Its permissions are user,
+    ; writable, and NX; the preceding guard page is intentionally omitted.
+    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (2 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.virtual_page_base], ELF64_BOOTSTRAP_STACK_BASE
+    jne .elf64_page_plan_failed
+    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (2 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.page_count], ELF64_BOOTSTRAP_STACK_PAGE_COUNT
+    jne .elf64_page_plan_failed
+    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (2 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.file_size], 0
+    jne .elf64_page_plan_failed
+    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (2 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.memory_size], (ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE)
+    jne .elf64_page_plan_failed
+    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (2 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.first_page_offset], 0
+    jne .elf64_page_plan_failed
+    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (2 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.map_flags], (ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
     jne .elf64_page_plan_failed
 
     ; Byte-disjoint segments can still share a page. Such a plan would need
@@ -3080,14 +3107,21 @@ kernel_idle:
     jnz .elf64_page_plan_failed
     cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
     jne .elf64_page_plan_failed
-    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segment_count], 2
+    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segment_count], 3
     jne .elf64_page_plan_failed
-    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.total_page_count], 2
+    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.total_page_count], 6
+    jne .elf64_page_plan_failed
+    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (2 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.virtual_page_base], ELF64_BOOTSTRAP_STACK_BASE
+    jne .elf64_page_plan_failed
+    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (2 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.page_count], ELF64_BOOTSTRAP_STACK_PAGE_COUNT
+    jne .elf64_page_plan_failed
+    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (2 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.map_flags], (ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
     jne .elf64_page_plan_failed
     lea rdi, [rel serial_kernel_elf64_page_plan_ready]
     call arch_serial_write
 
-    ; M208: materialize the page plan into allocator-owned frames. The active
+    ; M208: materialize the page plan, including the four-page zero-fill stack,
+    ; into allocator-owned frames. The active
     ; direct map is validated against the live CR3, WB policy and per-page
     ; permissions before page_access registers the aliases. The routine zeros
     ; every page, copies file bytes, checks BSS/padding zeroes, and returns only
@@ -3123,13 +3157,13 @@ kernel_idle:
     jnz .elf64_backing_failed
     cmp dword [rel kernel_elf64_test_backing_plan + ELF64_BACKING_PLAN.flags], ELF64_BACKING_PLAN_FLAG_VALID
     jne .elf64_backing_failed
-    cmp dword [rel kernel_elf64_test_backing_plan + ELF64_BACKING_PLAN.segment_count], 2
+    cmp dword [rel kernel_elf64_test_backing_plan + ELF64_BACKING_PLAN.segment_count], 3
     jne .elf64_backing_failed
-    cmp qword [rel kernel_elf64_test_backing_plan + ELF64_BACKING_PLAN.total_page_count], 2
+    cmp qword [rel kernel_elf64_test_backing_plan + ELF64_BACKING_PLAN.total_page_count], 6
     jne .elf64_backing_failed
     cmp dword [rel page_access_info_record + PAGE_ACCESS_INFO.flags], PAGE_ACCESS_FLAG_VALID
     jne .elf64_backing_failed
-    cmp dword [rel page_access_info_record + PAGE_ACCESS_INFO.mapping_count], 2
+    cmp dword [rel page_access_info_record + PAGE_ACCESS_INFO.mapping_count], 3
     jne .elf64_backing_failed
     mov rax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.generation]
     cmp rax, [rel page_access_info_record + PAGE_ACCESS_INFO.allocator_generation]
@@ -3165,6 +3199,21 @@ kernel_idle:
     test eax, eax
     jnz .elf64_backing_failed
 
+    ; The full four-page stack extent must have one matching image-owner row.
+    mov rsi, [rel kernel_elf64_test_backing_plan + ELF64_BACKING_PLAN.segments + (2 * ELF64_BACKING_SEGMENT_size) + ELF64_BACKING_SEGMENT.physical_base]
+    test rsi, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .elf64_backing_failed
+    test rsi, rsi
+    jz .elf64_backing_failed
+    mov rdx, rsi
+    add rdx, (ELF64_BOOTSTRAP_STACK_PAGE_COUNT * PAGE_ALLOCATOR_PAGE_SIZE)
+    jc .elf64_backing_failed
+    lea rdi, [rel page_allocator_info_record]
+    mov ecx, PAGE_OWNER_USER_IMAGE
+    call page_access_owner_contains
+    test eax, eax
+    jnz .elf64_backing_failed
+
     ; These prepared frames remain supervisor-only. No user PTE at the ELF
     ; entry address may appear before the later mapping/process milestones.
     lea rdi, [rel inactive_root_smoke_target_info]
@@ -3179,8 +3228,8 @@ kernel_idle:
     lea rdi, [rel serial_kernel_elf64_backing_ready]
     call arch_serial_write
 
-    ; M209: map populated ELF pages in a distinct inactive process root.
-    ; Verify exact RX/RW+NX leaves and the mapping ledger, unmap every page,
+    ; M209/M210: map the ELF image and guarded stack in a distinct inactive
+    ; process root. Verify exact RX/RW+NX leaves and the mapping ledger, unmap
     ; reclaim all process page tables and the empty root, then rebase
     ; PAGE_ACCESS_INFO to the allocator's new generation.
     lea rax, [rel page_allocator_info_record]
@@ -3211,6 +3260,8 @@ kernel_idle:
     test eax, eax
     jnz .elf64_process_map_failed
     lea rdi, [rel serial_kernel_elf64_process_map_ready]
+    call arch_serial_write
+    lea rdi, [rel serial_kernel_elf64_user_stack_ready]
     call arch_serial_write
 
     ; Verify IRETQ restores every interrupted GPR, the exact stack pointer,
@@ -5027,6 +5078,8 @@ serial_kernel_elf64_backing_failed:
     db 'Project Assembly: ELF64 physical backing population failed; status (hex): ', 0
 serial_kernel_elf64_process_map_ready:
     db 'Project Assembly: ELF64 image pages mapped as user RX and RW+NX in a private inactive root, verified, unmapped and reclaimed; kernel root unchanged', 13, 10, 0
+serial_kernel_elf64_user_stack_ready:
+    db 'Project Assembly: ELF64 user stack verified as 16 KiB RW+NX with a non-present lower guard page and 16-byte-aligned top', 13, 10, 0
 serial_kernel_elf64_process_map_failed:
     db 'Project Assembly: ELF64 private process-root mapping/teardown smoke failed; status (hex): ', 0
 serial_kernel_elf64_process_map_diag_stage:

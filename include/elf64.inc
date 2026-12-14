@@ -35,6 +35,28 @@
 %define ELF64_PAGE_MASK                  (ELF64_PAGE_SIZE - 1)
 %define ELF64_MAX_USER_PAGES             65536
 
+; M210 bootstrap fixture: a 16-KiB user stack with one absent lower guard page.
+; The stack is a dedicated zero-fill PT_LOAD in the static smoke image so the
+; existing allocator/populator and private-root mapper exercise real backing.
+%define ELF64_BOOTSTRAP_STACK_BASE          0x0000000070000000
+%define ELF64_BOOTSTRAP_STACK_PAGE_COUNT    4
+%define ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX 2
+%define ELF64_BOOTSTRAP_STACK_GUARD_BASE    (ELF64_BOOTSTRAP_STACK_BASE - ELF64_PAGE_SIZE)
+%define ELF64_BOOTSTRAP_STACK_TOP           (ELF64_BOOTSTRAP_STACK_BASE + (ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE))
+
+%if (ELF64_BOOTSTRAP_STACK_BASE & ELF64_PAGE_MASK) != 0
+    %error "bootstrap user-stack base must be page-aligned"
+%endif
+%if ELF64_BOOTSTRAP_STACK_GUARD_BASE < ELF64_USER_MIN_ADDRESS
+    %error "bootstrap user-stack guard is below the supported user range"
+%endif
+%if ELF64_BOOTSTRAP_STACK_TOP >= ELF64_USER_ADDRESS_LIMIT
+    %error "bootstrap user-stack top exceeds the canonical lower-half range"
+%endif
+%if (ELF64_BOOTSTRAP_STACK_TOP & 15) != 0
+    %error "bootstrap user-stack top must be 16-byte aligned"
+%endif
+
 %define ELF64_STATUS_OK                 0
 %define ELF64_STATUS_INVALID            1
 %define ELF64_STATUS_BOUNDS             2

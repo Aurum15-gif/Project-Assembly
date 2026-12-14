@@ -2,17 +2,32 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — M209: map populated ELF64 backing in a private inactive process root (Stage 4)
+## Current milestone — M210: guarded initial user-stack preparation (in progress, Stage 4)
 
-M209 maps each M208-populated physical segment at its ELF virtual-page base
-inside a separate, registered but inactive root. The kernel commits every
-4-KiB leaf using the page plan's exact user RX or user RW+NX policy, verifies
-physical translations and effective permissions through the complete walk,
-and validates the address-space ledger. It then retires the root, unmaps every
-page, reclaims all child tables and the root itself, and verifies the user VAs
-are absent from the active kernel root. Finally, it rebuilds PAGE_ACCESS_INFO
-for the retained image frames at the allocator's current generation. The
-kernel CR3 never changes and no CPL3 transition occurs in M209.
+The first M210 substep provisions a four-page (16-KiB) stack reservation at
+`0x70000000` in the static ELF boot fixture. M208 allocates and zeroes its
+physical backing; the M209 private-root smoke maps it user RW+NX and verifies
+all four translations and effective permissions. Before retiring the root,
+the kernel verifies that the page immediately below the stack is non-present
+and that the exclusive stack top (`0x70004000`) is 16-byte aligned. The QEMU
+READY gate requires a dedicated stack/guard marker.
+
+This is stack-mapping groundwork, not a completed user-mode implementation.
+The fixture currently represents the reservation as a zero-fill PT_LOAD and
+uses the existing user-image owner tag. A separate process-stack allocator and
+ABI frame, ring-3 descriptors, privilege-transition stack audit, and controlled
+CPL3 entry/exit remain outstanding. Stage 4 still requires a static ELF to
+print `hello` and exit.
+
+## Latest completed milestone — M209: map populated ELF64 backing in a private inactive process root (Stage 4)
+
+M209 consumes the M208 backing plan and maps every populated load segment at
+its ELF virtual-page base in a separate registered but inactive root. It
+commits exact user RX or user RW+NX permissions, verifies translations and
+effective permissions through the complete walk, validates the mapping ledger,
+then retires and reclaims the process root and all child tables without changing
+CR3. The page-access registry is rebuilt for retained image frames at the
+allocator's current generation.
 
 ## Latest completed milestone — M208: allocate and populate ELF64 physical backing (Stage 4)
 

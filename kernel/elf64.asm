@@ -1277,6 +1277,8 @@ kernel_elf64_map_backing_smoke:
     mov eax, [rbx + ELF64_PAGE_PLAN.segment_count]
     test eax, eax
     jz .pmap_plan
+    cmp eax, (ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX + 1)
+    jne .pmap_plan
     cmp eax, ELF64_MAX_LOAD_SEGMENTS
     ja .pmap_plan
     cmp eax, [rbp + ELF64_BACKING_PLAN.segment_count]
@@ -1818,6 +1820,36 @@ kernel_elf64_map_backing_smoke:
     jmp .pmap_verify_segment
 
 .pmap_verified:
+    ; M210: the third plan segment is the bootstrap user stack. Its exclusive
+    ; top is the initial RSP value and must satisfy the 16-byte entry alignment.
+    mov rax, [rbx + ELF64_PAGE_PLAN.segments + (ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.virtual_page_base]
+    cmp rax, ELF64_BOOTSTRAP_STACK_BASE
+    jne .pmap_plan
+    mov rcx, [rbx + ELF64_PAGE_PLAN.segments + (ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.page_count]
+    cmp rcx, ELF64_BOOTSTRAP_STACK_PAGE_COUNT
+    jne .pmap_plan
+    mov edx, [rbx + ELF64_PAGE_PLAN.segments + (ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.map_flags]
+    cmp edx, (ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
+    jne .pmap_plan
+    shl rcx, 12
+    add rax, rcx
+    jc .pmap_plan
+    cmp rax, ELF64_BOOTSTRAP_STACK_TOP
+    jne .pmap_plan
+    test rax, 15
+    jnz .pmap_plan
+
+    ; The page immediately below the stack must remain non-present in the
+    ; private root; a successful walk to any translation is a guard failure.
+    lea rdi, [rel elf64_process_map_paging_info]
+    mov rsi, ELF64_BOOTSTRAP_STACK_GUARD_BASE
+    lea rdx, [rel direct_map_resolve_table]
+    mov rcx, [r12 + ELF64_PROCESS_MAP_CONTEXT.direct_map_context]
+    lea r8, [rel elf64_process_map_walk_result]
+    call paging_walk_virtual
+    cmp eax, PAGING_ERROR_NOT_PRESENT
+    jne .pmap_walk
+
     ; Confirm that mapping the user image did not alter the live CR3 root.
     mov eax, [r15 + PAGING_INFO.physical_address_bits]
     cmp eax, 32
@@ -2196,7 +2228,7 @@ kernel_elf64_test_image:
     dd 0
     dw ELF64_EHDR_SIZE
     dw ELF64_PHDR_SIZE
-    dw 2
+    dw 3
     dw ELF64_EHDR_SIZE
     dw 0
     dw 0
@@ -2220,6 +2252,18 @@ kernel_elf64_test_image:
     dq 0
     dq 16
     dq 0x1000
+
+    ; M210: reserve a distinct four-page user stack extent. It is deliberately
+    ; zero-fill, writable and non-executable; the preceding page is the guard.
+    dd ELF64_PT_LOAD
+    dd (ELF64_PF_R | ELF64_PF_W)
+    dq 0x1000
+    dq ELF64_BOOTSTRAP_STACK_BASE
+    dq 0
+    dq 0
+    dq (ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE)
+    dq ELF64_PAGE_SIZE
+
     times (0x1000 - ($ - kernel_elf64_test_image)) db 0
     db 0xC3                           ; single-byte RET fixture
 kernel_elf64_test_image_end:

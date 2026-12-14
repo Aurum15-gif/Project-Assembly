@@ -46,6 +46,7 @@ ELF64_PAGE_PLAN_READY_MARKER = "Project Assembly: ELF64 page-granular mapping pl
 ELF64_BACKING_READY_MARKER = "Project Assembly: ELF64 image pages allocated, verified, zeroed and populated; still supervisor-only"
 ELF64_BACKING_FAILED_MARKER = "Project Assembly: ELF64 physical backing population failed; status (hex):"
 ELF64_PROCESS_MAP_READY_MARKER = "Project Assembly: ELF64 image pages mapped as user RX and RW+NX in a private inactive root, verified, unmapped and reclaimed; kernel root unchanged"
+ELF64_USER_STACK_READY_MARKER = "Project Assembly: ELF64 user stack verified as 16 KiB RW+NX with a non-present lower guard page and 16-byte-aligned top"
 ELF64_PROCESS_MAP_FAILED_MARKER = "Project Assembly: ELF64 private process-root mapping/teardown smoke failed; status (hex):"
 USER_MAPPING_MARKER = "Project Assembly: private inactive root verified user RX and RW+NX page permissions; root remains inactive"
 USER_MAPPING_FAILED_MARKER = "Project Assembly: inactive-root user mapping smoke failed; stage (hex):"
@@ -104,6 +105,7 @@ BOOT_PROGRESS_MARKERS = (
     ELF64_PAGE_PLAN_READY_MARKER,
     ELF64_BACKING_READY_MARKER,
     ELF64_PROCESS_MAP_READY_MARKER,
+    ELF64_USER_STACK_READY_MARKER,
     "Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ",
     "Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed",
     "Project Assembly: APIC timer ticks counted on serial for 1 s:",

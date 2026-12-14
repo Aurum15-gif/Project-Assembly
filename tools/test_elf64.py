@@ -12,6 +12,7 @@ from elf64_model import (
     ELF64_EV_CURRENT,
     ELF64_MAX_PHDRS,
     ELF64_MAX_USER_PAGES,
+    ELF64_PAGE_SIZE,
     ELF64_PAGE_MAP_NX,
     ELF64_PAGE_MAP_USER,
     ELF64_PAGE_MAP_WRITE,
@@ -228,6 +229,55 @@ class Elf64LoadPlanTests(unittest.TestCase):
                            ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX),
             ),
         )
+
+    def test_m210_user_stack_is_four_rw_nx_pages_with_an_unmapped_guard(self) -> None:
+        bss = dict(
+            DEFAULT_LOAD,
+            p_vaddr=0x401000,
+            p_filesz=0,
+            p_memsz=16,
+            p_flags=ELF64_PF_R | ELF64_PF_W,
+        )
+        stack_base = 0x70000000
+        stack_pages = 4
+        stack = dict(
+            DEFAULT_LOAD,
+            p_offset=0x1000,
+            p_vaddr=stack_base,
+            p_filesz=0,
+            p_memsz=stack_pages * ELF64_PAGE_SIZE,
+            p_flags=ELF64_PF_R | ELF64_PF_W,
+            p_align=ELF64_PAGE_SIZE,
+        )
+        image = make_elf(loads=[DEFAULT_LOAD, bss, stack])
+        plan = build_page_plan(build_load_plan(image))
+
+        self.assertEqual(len(plan.segments), 3)
+        self.assertEqual(plan.total_page_count, 1 + 1 + stack_pages)
+        stack_segment = plan.segments[2]
+        self.assertEqual(stack_segment.virtual_page_base, stack_base)
+        self.assertEqual(stack_segment.page_count, stack_pages)
+        self.assertEqual(stack_segment.first_page_offset, 0)
+        self.assertEqual(stack_segment.file_size, 0)
+        self.assertEqual(stack_segment.memory_size, stack_pages * ELF64_PAGE_SIZE)
+        self.assertEqual(
+            stack_segment.map_flags,
+            ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX,
+        )
+        top = stack_segment.virtual_page_base + stack_segment.page_count * ELF64_PAGE_SIZE
+        guard = stack_base - ELF64_PAGE_SIZE
+        self.assertEqual(top, 0x70004000)
+        self.assertEqual(top % 16, 0)
+        backing = materialize_page_backing(image, plan)
+        self.assertEqual(backing[2], bytes(stack_pages * ELF64_PAGE_SIZE))
+        mapped = map_page_backing(plan, (0x200000, 0x300000, 0x400000))
+        stack_pages_mapped = tuple(page for page in mapped if stack_base <= page.virtual_address < top)
+        self.assertEqual(len(stack_pages_mapped), stack_pages)
+        self.assertEqual(
+            {page.map_flags for page in stack_pages_mapped},
+            {ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX},
+        )
+        self.assertNotIn(guard, {page.virtual_address for page in mapped})
 
     def test_m209_rejects_overlapping_physical_backing_extents(self) -> None:
         second = dict(
