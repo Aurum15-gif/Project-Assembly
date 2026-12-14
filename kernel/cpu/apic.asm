@@ -822,10 +822,8 @@ apic_send_init_sequence:
     rdmsr
     test eax, APIC_ICR_DELIVERY_STATUS
     jnz .send_command_x2_busy
-    cmp eax, r8d
-    jne .send_command_state
-    cmp edx, r14d
-    jne .send_command_state
+    ; ICR delivery-status clear is the architectural completion signal. Do
+    ; not depend on a readback echo of command bits that hardware may mask.
     xor eax, eax
     ret
 .send_command_x2_busy:
@@ -853,8 +851,6 @@ apic_send_init_sequence:
     mov eax, [rbx + APIC_XAPIC_ICR_LOW_OFFSET]
     test eax, APIC_ICR_DELIVERY_STATUS
     jnz .send_command_xapic_busy
-    cmp eax, r8d
-    jne .send_command_state
     xor eax, eax
     ret
 .send_command_xapic_busy:
