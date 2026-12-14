@@ -331,6 +331,10 @@ class QemuBootHarnessTests(unittest.TestCase):
         fixture_progress = list(BOOT_PROGRESS_MARKERS)
         fixture_progress[fixture_progress.index(APIC_TIMER_MARKER)] += " 0000000000000001"
         fixture_progress.insert(
+            fixture_progress.index(AP_RESOURCE_GATE_MARKER),
+            AP_RESOURCE_RESERVED_MARKER + " 0000000000000001",
+        )
+        fixture_progress.insert(
             fixture_progress.index(AP_INIT_COMPLETE_MARKER),
             AP_INIT_MARKER + " 0000000000000001",
         )
