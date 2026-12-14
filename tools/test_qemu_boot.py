@@ -635,6 +635,7 @@ class QemuBootHarnessTests(unittest.TestCase):
     def test_command_is_headless_and_uses_generated_esp(self):
         command = build_qemu_command("qemu", Path("build/esp"), Path("CODE.fd"), Path("VARS.fd"), Path("serial.log"))
         self.assertIn("-display", command)
+        self.assertEqual(command[command.index("-smp") + 1], str(QEMU_VCPU_COUNT))
         self.assertEqual(command[command.index("-display") + 1], "none")
         self.assertEqual(command[command.index("-monitor") + 1], "none")
         self.assertIn("file:serial.log", command)
