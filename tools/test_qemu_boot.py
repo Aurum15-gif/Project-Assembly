@@ -26,6 +26,8 @@ from qemu_boot_test import (
     AP_SCHEDULER_IDLE_MARKER,
     AP_SCHEDULER_IDLE_SKIPPED_MARKER,
     AP_ONLINE_MARKER,
+    AP_REMOTE_TLB_MARKER,
+    AP_REMOTE_TLB_SKIPPED_MARKER,
     AP_ONLINE_SKIPPED_MARKER,
     AP_REMOTE_TLB_MARKER,
     AP_REMOTE_TLB_SKIPPED_MARKER,
@@ -47,6 +49,8 @@ from qemu_boot_test import (
     ap_scheduler_target_id,
     ap_scheduler_idle_target_id,
     ap_online_target_id,
+    ap_remote_tlb_target_id,
+    missing_ap_remote_tlb_progress,
     ap_remote_tlb_target_id,
     missing_ap_online_progress,
     missing_ap_remote_tlb_progress,
@@ -145,6 +149,14 @@ def ready_progress_output(markers=BOOT_PROGRESS_MARKERS, *, ap_init="delivered",
         elif ap_init == "skipped":
             progress[index] = AP_REMOTE_TLB_SKIPPED_MARKER
         else:
+            raise ValueError("unknown AP admission fixture mode")
+    if AP_REMOTE_TLB_MARKER in progress:
+        index = progress.index(AP_REMOTE_TLB_MARKER)
+        if ap_init == "delivered":
+            progress[index] = AP_REMOTE_TLB_MARKER + " 0000000000000001"
+        elif ap_init == "skipped":
+            progress[index] = AP_REMOTE_TLB_SKIPPED_MARKER
+        else:
             raise ValueError("unknown remote TLB fixture mode")
     if SCHEDULER_MARKER in progress:
         progress.insert(progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE)
@@ -152,6 +164,23 @@ def ready_progress_output(markers=BOOT_PROGRESS_MARKERS, *, ap_init="delivered",
 
 
 class QemuBootHarnessTests(unittest.TestCase):
+    def test_remote_tlb_marker_must_match_the_admitted_ap(self):
+        output = ready_progress_output()
+        self.assertEqual(ap_remote_tlb_target_id(output), 1)
+        self.assertEqual(missing_ap_remote_tlb_progress(output), ())
+        mismatch = output.replace(AP_REMOTE_TLB_MARKER + " 0000000000000001",
+                                 AP_REMOTE_TLB_MARKER + " 0000000000000002")
+        self.assertEqual(missing_ap_remote_tlb_progress(mismatch),
+                         (AP_REMOTE_TLB_MARKER,))
+        missing = output.replace(AP_REMOTE_TLB_MARKER + " 0000000000000001", "")
+        self.assertEqual(missing_ap_remote_tlb_progress(missing),
+                         (AP_REMOTE_TLB_MARKER,))
+
+    def test_no_ap_fixture_requires_remote_tlb_skip_marker(self):
+        output = ready_progress_output(ap_init="skipped")
+        self.assertIn(AP_REMOTE_TLB_SKIPPED_MARKER, output)
+        self.assertEqual(missing_ap_remote_tlb_progress(output), ())
+
     def test_ap_online_marker_must_match_the_started_idle_thread(self):
         output = ready_progress_output()
         self.assertEqual(ap_online_target_id(output), 1)
@@ -245,6 +274,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_ap_init_complete",
             "serial_tlb_ipi_ready",
             "serial_ap_online",
+            "serial_remote_tlb_ready",
             "serial_scheduler_ready",
         )
         self.assertEqual(len(serial_labels), len(BOOT_PROGRESS_MARKERS))
@@ -566,6 +596,9 @@ class QemuBootHarnessTests(unittest.TestCase):
         fixture_progress[
             fixture_progress.index(AP_ONLINE_MARKER)
         ] = AP_ONLINE_MARKER + " 0000000000000001"
+        fixture_progress[
+            fixture_progress.index(AP_REMOTE_TLB_MARKER)
+        ] = AP_REMOTE_TLB_MARKER + " 0000000000000001"
         fixture_progress.insert(
             fixture_progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE
         )
