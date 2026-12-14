@@ -8,6 +8,7 @@ ARCH = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text(encoding="utf-8")
 IRQ_ABI = (ROOT / "include/irq_dispatch.inc").read_text(encoding="utf-8")
 DESC_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text(encoding="utf-8")
 ENTRY = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
+SCHEDULER = (ROOT / "kernel/scheduler.asm").read_text(encoding="utf-8")
 
 
 def _code(text: str) -> str:
