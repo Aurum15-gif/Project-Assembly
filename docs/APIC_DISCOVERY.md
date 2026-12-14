@@ -1,5 +1,31 @@
 # BSP Local APIC discovery and AP-start planning (Milestone 74)
 
+## Milestone 188 — bounded BSP TLB IPI transport
+
+After the kernel-root handoff and successful BSP APIC/timer preflight, startup
+installs the write-once `paging_smp_set_ipi_sender` callback under the
+owner-aware global paging lock. The callback uses the already-probed APIC mode:
+xAPIC writes the destination high dword and fixed-vector low dword through the
+guarded UC LAPIC mapping; x2APIC writes the complete destination/vector value
+to MSR `0x830`. Both modes poll ICR delivery status with a finite budget.
+The sender accepts only vector `PAGING_SMP_VECTOR_TLB` (`0xF1`), verifies
+the lock is owned with IF clear, and never emits INIT/SIPI commands.
+
+IDT vector 0xF1 uses the normalized long-mode interrupt frame. The handler
+checks the current APIC ID, resolves the corresponding published SMP CPU
+descriptor, and calls `paging_smp_handle_tlb_ipi` for live mailbox requests.
+It then sends the mode-specific EOI. A one-shot startup smoke arms a BSP-only
+branch, sends a real fixed IPI to the BSP through the same ICR transport, and
+requires the vector handler to validate the BSP ID, clear the arm, count the
+delivery, and EOI before printing the serial marker. The QEMU boot gate requires
+that marker before scheduler readiness. This proves local IPI delivery and
+handler wiring, not remote AP startup or multi-CPU shootdown.
+
+The callback is immutable after installation and is ready for future remote
+shootdown requests. AP admission remains gated until AP startup has installed
+per-CPU resources and descriptors and the target CPU has passed
+`paging_smp_cpu_online`.
+
 ## Milestone 184 — bounded PIT reference polling
 
 The one-second Stage 1 timer gate uses 100 PIT channel-2 intervals of 11,932
@@ -161,6 +187,9 @@ Startup now performs, in order:
     timer in periodic mode (xAPIC MMIO or x2APIC MSRs), mask the legacy PICs,
     and send EOI from the timer callback. Use 100 PIT channel-2 intervals to
     measure one second, then require and print a nonzero tick count on serial.
+11. Install the write-once TLB IPI callback under the global mutation lock,
+    send one fixed vector 0xF1 IPI to the BSP, and require the installed IDT
+    handler to validate, count, and EOI the actual hardware delivery.
 
 An APIC probe failure is reported without attempting to repair or reconfigure
 firmware APIC mode. The Stage 1 timer gate then fails closed rather than
