@@ -381,7 +381,7 @@ routines; those routines are still disconnected from the BSP startup path.
 
 ## Validation boundary
 
-`tools/test_ap_trampoline_validation.py` contains 60 reference-model and
+`tools/test_ap_trampoline_validation.py` contains 61 reference-model and
 source-contract tests for the concrete page/root, complete resource-extent, and
 AP-local cache gates. The SMP suite additionally tests the cross-CPU lock-owner
 query. `tools/test_ap_trampoline_resources.py` contains 20 resource-allocation,
