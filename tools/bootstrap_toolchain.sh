@@ -16,6 +16,17 @@ case "${1:-}" in
     *) printf 'Unknown option: %s\n' "$1" >&2; exit 2 ;;
 esac
 
+# A host that already provides every prerequisite (on any distribution, such as
+# a self-hosted runner) needs no package changes and no root access.
+# BOOTSTRAP_IGNORE_INSTALLED=1 forces the package path, for tests.
+if [[ "${BOOTSTRAP_IGNORE_INSTALLED:-0}" != 1 ]] \
+    && command -v make >/dev/null 2>&1 \
+    && command -v python3 >/dev/null 2>&1 \
+    && PYTHONDONTWRITEBYTECODE=1 python3 "$ROOT/tools/check_environment.py" --require-build --require-vm >/dev/null 2>&1; then
+    printf 'Project Assembly toolchain is already installed; no changes made.\n'
+    exit 0
+fi
+
 if [[ ! -r /etc/debian_version ]] || ! command -v apt-get >/dev/null 2>&1; then
     printf 'Unsupported package environment. Install NASM, QEMU, OVMF, and LLVM lld using your distribution package manager.\n' >&2
     exit 2
