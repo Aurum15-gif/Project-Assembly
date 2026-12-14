@@ -183,7 +183,7 @@ def initialize_resources(
             if page is None or len(page) != PAGE:
                 return "zero"
     registry.rows = staged
-    registry.generation = context.allocator_generation
+    registry.generation = generation
     for extent, _alias in extents:
         for offset in range(extent.pages):
             physical_memory[extent.physical_base + offset * PAGE][:] = bytes(PAGE)
