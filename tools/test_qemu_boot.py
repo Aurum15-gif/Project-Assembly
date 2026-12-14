@@ -326,6 +326,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_allocator_inactive_mapping_ready",
             "serial_allocator_inactive_multi_mapping_ready",
             "serial_allocator_inactive_unmap_ready",
+            "serial_allocator_inactive_user_permissions_ready",
             "serial_ap_startup_resources_map_gate_ready",
             "serial_address_space_build_ready",
             "serial_address_space_activation_ready",
