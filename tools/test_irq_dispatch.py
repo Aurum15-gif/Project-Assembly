@@ -217,6 +217,17 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertLess(idle.index("sti"), idle.index("cli"))
         self.assertLess(idle.index("cli"), idle.index("serial_apic_timer_ready"))
 
+        # Arm the periodic source while masked, clear accounting before IF
+        # opens, and only then begin the PIT-referenced measurement window.
+        self.assertLess(idle.index("mov dword [rbx + 0x320], 0x10020"), idle.index("mov dword [rbx + 0x320], 0x20020"))
+        self.assertLess(idle.index("mov dword [rbx + 0x320], 0x20020"), idle.index("mov qword [rel kernel_apic_timer_ticks], 0"))
+        self.assertLess(idle.index("mov ecx, 0x832\n    mov eax, 0x10020"), idle.index("mov ecx, 0x832\n    mov eax, 0x20020"))
+        self.assertLess(idle.index("mov ecx, 0x832\n    mov eax, 0x20020"), idle.index("mov qword [rel kernel_apic_timer_ticks], 0"))
+        self.assertLess(idle.index("mov qword [rel kernel_apic_timer_ticks], 0"), idle.index("sti"))
+        self.assertLess(idle.index("mov ecx, 100"), idle.index(".apic_timer_second_loop:"))
+        self.assertLess(idle.index(".apic_timer_pit_complete:"), idle.index("loop .apic_timer_second_loop"))
+        self.assertLess(idle.index("loop .apic_timer_second_loop"), idle.index("    cli\n    ; Stop periodic delivery"))
+
     def test_timer_callback_only_counts_and_eois_hardware_delivery(self):
         handler = ENTRY.split("kernel_irq_smoke_handler:", 1)[1].split(
             ".smoke_frame_bad_vector:", 1
