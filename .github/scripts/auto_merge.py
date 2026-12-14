@@ -54,7 +54,15 @@ def merge_passing_pull_request(
         token,
         opener=opener,
     )
-    pull = next((item for item in pulls if item.get("state") == "open"), None)
+    pull = next(
+        (
+            item for item in pulls
+            if item.get("state") == "open"
+            and item.get("base", {}).get("ref") == "main"
+            and item.get("head", {}).get("sha") == head_sha
+        ),
+        None,
+    )
     if pull is None:
         print(f"No open pull request for {head_sha}.")
         return "no-open-pr"
@@ -63,9 +71,6 @@ def merge_passing_pull_request(
     if pull.get("draft"):
         print(f"#{number} is a draft; skipping.")
         return "draft"
-    if pull.get("head", {}).get("sha") != head_sha:
-        print(f"#{number} has newer commits; skipping.")
-        return "stale-head"
     labels = {label.get("name") for label in pull.get("labels", [])}
     if "do-not-merge" in labels:
         print(f"#{number} is labeled do-not-merge; skipping.")
