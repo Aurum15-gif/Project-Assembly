@@ -174,10 +174,10 @@ equality, then retries the existing reverse-order unmap helper.
 The three APIs preserve the 136-byte mapping journal and 40-byte callback
 context ABIs. The focused AP resource-map suite now has 94 passing tests,
 including regression checks for capacity-limit preservation during recovery
-and exact stack-frame restoration. These remain Python reference/source-contract
-checks, not execution of NASM
-machine code. NASM, QEMU, and OVMF remain unavailable; AP startup and CR3/TLB
-activation remain disabled.
+and exact stack-frame restoration. These remain Python reference/source-contract checks, not execution of NASM
+machine code. This M88 validation note predates M191/M192 native integration:
+M192 now maps and initializes the first AP's resources in the inactive kernel
+root, while SIPI launch and AP CR3 activation remain disabled.
 
 ## Milestone 88 — AP stack guard-page reservation
 
