@@ -377,6 +377,8 @@ class TimerVectorDispatchTests(unittest.TestCase):
             "mov qword [rdi + IRQ_FRAME_RFLAGS_OFFSET], 0x2",
             "kernel_thread_a_stack_bottom:",
             "kernel_thread_b_stack_bottom:",
+            "lea rsp, [rel kernel_thread_a_stack_top]",
+            "lea rsp, [rel kernel_thread_b_stack_top]",
             "mov [rel kernel_scheduler_switch_frame], rax",
         ):
             self.assertIn(token, SCHEDULER)
