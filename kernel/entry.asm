@@ -3730,13 +3730,17 @@ kernel_idle:
     mov rbx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
     test rbx, rbx
     jz .ap_timer_delivery_failed
-    mov r8d, 0x01000000
+    ; Yield the BSP vCPU while waiting. This is important for TCG builds
+    ; that schedule the halted AP only after the BSP executes HLT.
+    mov r8d, 1000
 .ap_timer_tick_poll:
     cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error], 0
     jne .ap_timer_delivery_failed
     cmp qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count], 0
     jne .ap_timer_tick_observed
-    pause
+    sti
+    hlt
+    cli
     dec r8d
     jnz .ap_timer_tick_poll
     jmp .ap_timer_delivery_failed
