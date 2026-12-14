@@ -52,11 +52,15 @@ its active root, then enables interrupts. BSP verifies the AP's interrupt-ready
 state and the online count of two. M200 performs a bounded GLOBAL TLB
 invalidation through the real TLB-IPI vector, verifies the AP's matching
 request/acknowledgement generation and empty pending barrier, and only then
-starts the BSP scheduler. The AP remains in its idle thread; M201 starts a dedicated periodic local-APIC
+starts the BSP scheduler. M201 starts a dedicated periodic local-APIC
 timer on vector 33 and requires a real nonzero AP tick before BSP scheduler
 startup. The AP timer ISR is isolated from the BSP scheduler switch-frame
-state. Per-CPU preemptive dispatch and admission of every QEMU vCPU remain.
-Stage 3 remains incomplete until every QEMU vCPU is online and runs threads.
+state. M202 adds two private AP thread contexts and uses vector 33 to preempt
+between them. Its six-page stack keeps the RSP0 and three IST pages separate
+from the two additional thread stacks; the QEMU gate requires actual AP output
+in the sequence a-b-a-b. M203 must extend admission and per-CPU dispatch to
+every QEMU vCPU. Stage 3 remains incomplete until every QEMU vCPU is online
+and runs threads.
 
 ## Rules for every stage
 
