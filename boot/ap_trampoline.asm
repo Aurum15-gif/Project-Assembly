@@ -297,12 +297,10 @@ ap_trampoline_pm32:
     rdmsr
     or eax, (1 << 8) | (1 << 11)     ; LME | NXE
     wrmsr
-    ; INIT leaves the AP with CR0.CD=1 and CR0.NW=1. Flush any stale
-    ; cache state, then enter the BSP's normal-cache mode before the AP-local
-    ; PAT/MTRR capture. The qualification gate still verifies the actual MSRs.
-    wbinvd
+    ; INIT leaves the AP with CR0.CD=1 and CR0.NW=1. Keep caches disabled
+    ; through the long-mode entry; the AP-local qualification path first
+    ; installs the BSP's validated PAT/MTRR state, then enables normal caching.
     mov eax, cr0
-    and eax, ~((1 << 30) | (1 << 29)) ; clear CD | NW
     or eax, (1 << 31) | 1            ; PG | PE
     mov cr0, eax
     lea eax, [ebp + ap_trampoline_long_mode]
