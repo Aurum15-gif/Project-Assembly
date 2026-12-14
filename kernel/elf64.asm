@@ -88,7 +88,8 @@ kernel_elf64_build_plan:
     mov rax, [rbx + ELF64_EHDR_ENTRY]
     cmp rax, ELF64_USER_MIN_ADDRESS
     jb .invalid
-    cmp rax, ELF64_USER_ADDRESS_LIMIT
+    mov rdx, ELF64_USER_ADDRESS_LIMIT
+    cmp rax, rdx
     jae .invalid
     mov [r12 + ELF64_LOAD_PLAN.entry_point], rax
 
@@ -161,12 +162,13 @@ kernel_elf64_build_plan:
     mov r11, [r14 + ELF64_PHDR_VADDR]
     cmp r11, ELF64_USER_MIN_ADDRESS
     jb .invalid
-    cmp r11, ELF64_USER_ADDRESS_LIMIT
+    mov rdx, ELF64_USER_ADDRESS_LIMIT
+    cmp r11, rdx
     jae .invalid
     mov r9, r11
     add r9, rcx
     jc .invalid
-    cmp r9, ELF64_USER_ADDRESS_LIMIT
+    cmp r9, rdx
     ja .invalid
 
     ; ELF p_align is 0/1 or a power of two. Offset and VA must be congruent.
