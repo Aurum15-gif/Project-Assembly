@@ -472,7 +472,7 @@ class QemuBootHarnessTests(unittest.TestCase):
 
     def test_fake_qemu_ready_is_success(self):
         result = self._run_fake("ready")
-        self.assertTrue(result.success)
+        self.assertTrue(result.success, result.detail)
         self.assertEqual(result.status, "READY")
 
     def test_fake_qemu_idle_marker_without_progress_is_failure(self):
