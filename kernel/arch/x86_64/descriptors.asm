@@ -220,6 +220,8 @@ arch_init_ap_descriptors:
     jz .ap_descriptor_invalid
     test rsi, rsi
     jz .ap_descriptor_invalid
+    cmp rsi, [rdi + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
+    jne .ap_descriptor_invalid
     pushfq
     pop rax
     test rax, 0x200
@@ -305,7 +307,7 @@ arch_init_ap_descriptors:
     pop rbx
     ret
 
- .ap_descriptor_bad_state:
+.ap_descriptor_bad_state:
     mov eax, 1
     pop rbx
     ret
