@@ -1091,6 +1091,19 @@ apic_send_startup_sequence:
     mov rax, [r12 + APIC_INFO.local_apic_base]
     cmp rax, [rbp + AP_TRAMPOLINE_MAILBOX.local_apic_base]
     jne .sipi_invalid
+    mov rax, [r14 + AP_TRAMPOLINE_REQUEST.stack_top]
+    cmp rax, [rbp + AP_TRAMPOLINE_MAILBOX.stack_top]
+    jne .sipi_invalid
+    mov rax, [r14 + AP_TRAMPOLINE_REQUEST.entry]
+    cmp rax, [rbp + AP_TRAMPOLINE_MAILBOX.entry]
+    jne .sipi_invalid
+    mov rax, [r14 + AP_TRAMPOLINE_REQUEST.cpu_local]
+    cmp rax, [rbp + AP_TRAMPOLINE_MAILBOX.cpu_local]
+    jne .sipi_invalid
+    cmp dword [rbp + AP_TRAMPOLINE_MAILBOX.flags], AP_TRAMPOLINE_FLAG_NXE
+    jne .sipi_invalid
+    cmp dword [rbp + AP_TRAMPOLINE_MAILBOX.reserved], 0
+    jne .sipi_invalid
 
     ; Rebuild INIT fields from the validated MADT and compare them to the
     ; caller's prepared sequence. The mailbox and SIPI vector are checked
