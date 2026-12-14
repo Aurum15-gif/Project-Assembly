@@ -118,6 +118,7 @@ extern kernel_breakpoint_test_rsp
 extern kernel_breakpoint_test_rflags
 extern kernel_scheduler_init
 extern kernel_scheduler_ap_init
+extern kernel_scheduler_ap_idle
 extern kernel_scheduler_enabled
 extern kernel_scheduler_tick
 extern cpu_detect
