@@ -97,7 +97,8 @@ struc AP_TRAMPOLINE_CPU_LOCAL
     .gdt:               resb 40
     .tss:               resb 104
     .gdtr:              resb 10
-    .reserved:          resb 62
+    .idtr:              resb 10
+    .reserved:          resb 52
 endstruc
 
 %if AP_TRAMPOLINE_CPU_LOCAL_size != 256
