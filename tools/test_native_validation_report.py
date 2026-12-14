@@ -43,40 +43,56 @@ from qemu_boot_test import (
 # A complete boot log includes the timer count and real thread-output gate.
 def _boot_log_lines() -> tuple[str, ...]:
     lines = []
+    apic_ids = range(1, QEMU_VCPU_COUNT)
     for marker in BOOT_PROGRESS_MARKERS:
         if marker == APIC_TIMER_MARKER:
             lines.append(f"{marker} 00000000000003E8")
         elif marker == AP_RESOURCE_BATCH_MARKER:
             lines.extend(
                 f"{AP_RESOURCE_RESERVED_MARKER} {apic_id:016X}"
-                for apic_id in range(1, QEMU_VCPU_COUNT)
+                for apic_id in apic_ids
             )
             lines.append(f"{marker} {QEMU_VCPU_COUNT - 1:016X}")
         elif marker == AP_RESOURCE_GATE_MARKER:
             lines.append(marker)
         elif marker == AP_RESOURCE_MAP_GATE_MARKER:
-            lines.extend((f"{AP_RESOURCE_MAPPED_MARKER} 0000000000000001", marker))
+            lines.extend(
+                f"{AP_RESOURCE_MAPPED_MARKER} {apic_id:016X}"
+                for apic_id in apic_ids
+            )
+            lines.append(marker)
         elif marker == AP_TRAMPOLINE_READY_MARKER:
-            lines.extend((f"{AP_INIT_MARKER} 0000000000000001",
-                          f"{marker} 0000000000000001"))
-        elif marker == AP_TRAMPOLINE_ARRIVED_MARKER:
-            lines.append(f"{marker} 0000000000000001")
-        elif marker == AP_SCHEDULER_READY_MARKER:
-            lines.append(f"{marker} 0000000000000001")
-        elif marker == AP_SCHEDULER_IDLE_MARKER:
-            lines.append(f"{marker} 0000000000000001")
-        elif marker == AP_ONLINE_MARKER:
-            lines.append(f"{marker} 0000000000000001")
-        elif marker == AP_REMOTE_TLB_MARKER:
-            lines.append(f"{marker} 0000000000000001")
+            for apic_id in apic_ids:
+                value = f" {apic_id:016X}"
+                lines.extend((
+                    AP_INIT_MARKER + value,
+                    AP_TRAMPOLINE_READY_MARKER + value,
+                    AP_TRAMPOLINE_ARRIVED_MARKER + value,
+                    AP_SCHEDULER_READY_MARKER + value,
+                    AP_SCHEDULER_IDLE_MARKER + value,
+                ))
+        elif marker in (
+            AP_TRAMPOLINE_ARRIVED_MARKER,
+            AP_SCHEDULER_READY_MARKER,
+            AP_SCHEDULER_IDLE_MARKER,
+        ):
+            continue
+        elif marker in (AP_ONLINE_MARKER, AP_REMOTE_TLB_MARKER):
+            lines.extend(f"{marker} {apic_id:016X}" for apic_id in apic_ids)
         elif marker == AP_LOCAL_TIMER_MARKER:
-            lines.extend((f"{marker} 0000000000000001",
-                          f"{AP_LOCAL_TIMER_COUNT_MARKER} 0000000000000001"))
+            for apic_id in apic_ids:
+                lines.extend((
+                    f"{marker} {apic_id:016X}",
+                    f"{AP_LOCAL_TIMER_COUNT_MARKER} 0000000000000001",
+                ))
         elif marker == AP_LOCAL_SCHEDULER_MARKER:
-            lines.extend((f"{marker} 0000000000000001",
-                          f"{AP_LOCAL_SCHEDULER_A_RUNS_MARKER} 0000000000000001",
-                          f"{AP_LOCAL_SCHEDULER_B_RUNS_MARKER} 0000000000000001",
-                          f"{AP_LOCAL_SCHEDULER_SWITCHES_MARKER} 0000000000000002"))
+            for apic_id in apic_ids:
+                lines.extend((
+                    f"{marker} {apic_id:016X}",
+                    f"{AP_LOCAL_SCHEDULER_A_RUNS_MARKER} 0000000000000001",
+                    f"{AP_LOCAL_SCHEDULER_B_RUNS_MARKER} 0000000000000001",
+                    f"{AP_LOCAL_SCHEDULER_SWITCHES_MARKER} 0000000000000002",
+                ))
         elif marker == AP_INIT_COMPLETE_MARKER:
             lines.append(marker)
         elif marker == SCHEDULER_MARKER:

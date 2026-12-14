@@ -2,23 +2,35 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — Stage 3 all-AP mapping, launch, and admission (Milestone 204)
+## Current stage — Stage 4 user mode, processes, and ELF loading
 
-M204 uses M203's retained per-AP stack and CPU-local resources to map and
-initialize every AP's private execution context, launch each enabled processor,
-admit it online, and enable AP-local preemptive dispatch. Stage 3 is complete
-only when all four QEMU vCPUs report online and run kernel threads.
+Stage 3 multicore bring-up is complete. Native validation run #2982 passed
+all 17 required gates on the four-vCPU QEMU/OVMF configuration: all three
+application processors mapped their private resources, launched, arrived,
+entered idle, joined the online inventory, acknowledged the global TLB
+shootdown, and ran both AP-local worker threads. Stage 4's done-when test is
+a static ELF that prints "hello" and exits. The next milestone is M205.
 
-## Latest completed milestone — Stage 3 per-AP startup resource reservation (Milestone 203)
+## Latest completed milestone — Stage 3 all-AP mapping, launch, and admission (Milestone 204)
+
+M204 maps and initializes every enabled AP's retained six-page stack and
+CPU-local extent, preserving a guard page for each stack. The BSP launches
+APs serially through the single-flight trampoline mailbox, then admits them
+individually after TLB-IPI transport is ready. Each AP acknowledges the
+bounded global TLB shootdown before its private vector-33 dispatcher starts.
+The four-vCPU QEMU gate verifies a nonzero local timer count, both worker
+threads, and multiple context switches on every AP. Native validation run
+#2982 passed all 17 required gates, including native linking, QEMU UEFI boot,
+NMI, machine-check, double-fault/IST1, and final enforcement.
+
+## Previous completed milestone — Stage 3 per-AP startup resource reservation (Milestone 203)
 
 M203 reserves a distinct six-page stack and CPU-local extent for every enabled
 non-BSP MADT processor before page-access initialization seals the allocator
 generation. Each AP retains its MADT-indexed resource record and launch
 request, with independent allocator-generation and owner-ledger validation.
 The four-vCPU QEMU gate requires three distinct AP reservations. Native
-validation run #2975 passed all 17 required validation steps, including native
-linking, QEMU UEFI boot, NMI, machine-check, double-fault/IST1, and final
-enforcement.
+validation run #2975 passed all 17 required validation steps.
 
 ## Previous completed milestone — Stage 3 AP-local periodic timer delivery (Milestone 201)
 

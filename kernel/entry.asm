@@ -1011,8 +1011,9 @@ kernel_entry:
 
 .ap_startup_resource_found:
     mov [rel apic_init_target_id], eax
-    ; The canonical placeholder contributes only the intended 0x123 object
-    ; offset. A later mapping milestone will bind it to the allocated extent.
+    ; The canonical placeholder contributes a nonzero 16-byte-aligned
+    ; object offset. The AP CPU-local ABI contains qword state and its
+    ; scheduler initializer requires a 16-byte-aligned object base.
     mov dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_EMPTY
     mov dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.flags], AP_TRAMPOLINE_RESOURCE_FLAG_VALID
     mov [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id], eax
@@ -1034,7 +1035,7 @@ kernel_entry:
     mov dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.rollback_error], 0
     mov dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.reserved], 0
 
-    mov rax, 0xFFFFC00000010123
+    mov rax, 0xFFFFC00000010120
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local], rax
     mov eax, r15d
     inc eax
@@ -1798,10 +1799,9 @@ kernel_entry:
     cmp rax, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.allocator_generation]
     jb .address_space_access_refresh_failed
 
-    ; M192 maps the retained AP stack and CPU-local extent into the private
-    ; inactive kernel root, publishes one verified ledger row per page, and
-    ; zero-initializes both extents through separately verified UEFI identity
-    ; aliases. No AP entry is installed and no SIPI is sent in this milestone.
+    ; M204 maps and zero-initializes every retained AP stack/CPU-local extent
+    ; in the private inactive kernel root. Each slot receives a disjoint stack
+    ; interval and a separately selected CPU-local virtual page.
     cmp dword [rel apic_info_record + APIC_INFO.ap_candidate_count], 0
     jne .ap_startup_map_candidate
     lea rdi, [rel serial_ap_startup_resources_map_skipped]
@@ -1809,6 +1809,38 @@ kernel_entry:
     jmp .ap_startup_map_gate
 
 .ap_startup_map_candidate:
+    mov dword [rel ap_startup_slot_index], 0
+.ap_startup_map_slot_loop:
+    mov eax, [rel ap_startup_slot_index]
+    cmp eax, [rel ap_startup_resource_slot_count]
+    jae .ap_startup_map_gate
+    ; Restore the retained allocation/request pair for this AP. All mapping
+    ; helpers remain single-flight; each completed pair is saved back to its
+    ; MADT-indexed slot before the next AP is processed.
+    imul rax, AP_TRAMPOLINE_RESOURCE_RECORD_size
+    lea rsi, [rel ap_startup_resource_records]
+    add rsi, rax
+    lea rdi, [rel ap_startup_resource_record]
+    mov ecx, AP_TRAMPOLINE_RESOURCE_RECORD_size / 8
+    rep movsq
+    mov eax, [rel ap_startup_slot_index]
+    imul rax, AP_TRAMPOLINE_REQUEST_size
+    lea rsi, [rel ap_startup_resource_requests]
+    add rsi, rax
+    lea rdi, [rel ap_startup_resource_request]
+    mov ecx, AP_TRAMPOLINE_REQUEST_size / 8
+    rep movsq
+    ; The validation target is per-slot, not the first AP selected by M203.
+    ; Keep the shared diagnostic/transport target synchronized with the
+    ; resource record just restored before validating this AP's mapping.
+    mov eax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
+    mov [rel apic_init_target_id], eax
+    ; A fresh transaction is required for each independent AP mapping.
+    lea rdi, [rel ap_startup_map_transaction]
+    xor eax, eax
+    mov ecx, AP_TRAMPOLINE_MAP_TRANSACTION_size / 8
+    rep stosq
+.ap_startup_map_candidate_loaded:
     cmp dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_READY
     jne .ap_startup_map_invalid
     mov eax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
@@ -1819,8 +1851,14 @@ kernel_entry:
     cmp rax, rdx
     jne .ap_startup_map_invalid
 
-    mov rax, 0xFFFFC00000005000
-    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top], rax
+    ; Reserve a disjoint stack/guard interval for each AP. The stride is
+    ; six stack pages plus the mapper's one-page guard interval.
+    mov eax, [rel ap_startup_slot_index]
+    imul rax, 0x7000
+    mov rdx, 0xFFFFC00000005000
+    add rdx, rax
+    jc .ap_startup_map_invalid
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top], rdx
     mov rax, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.root_physical], rax
     mov rax, [rel paging_root_set_info_record + PAGING_ROOT_SET_INFO.generation]
@@ -1828,7 +1866,7 @@ kernel_entry:
     mov eax, [rel inactive_root_smoke_target_info + PAGING_INFO.virtual_address_bits]
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.virtual_address_bits], eax
 
-    ; The allocation-time CPU-local pointer supplied only its 0x123 object
+    ; The allocation-time CPU-local pointer supplied only its 0x120 object
     ; offset. Select a genuinely unused target-root page for the mapping: the
     ; UEFI root may already occupy individual high-half pages for runtime data.
     ; Check the target PTE, guard registry, and lifecycle ledger before choosing.
@@ -2053,7 +2091,28 @@ kernel_entry:
     call arch_serial_write_hex64
     mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
     call arch_serial_write_hex64
-    jmp .ap_startup_map_gate
+    ; Convert the mapping transaction's base into the permanent stack top.
+    mov rax, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.stack_virtual_base]
+    add rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes]
+    jc .ap_startup_map_invalid
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top], rax
+    ; Retain the mapped virtual addresses with this AP's allocation record.
+    mov eax, [rel ap_startup_slot_index]
+    imul rax, AP_TRAMPOLINE_RESOURCE_RECORD_size
+    lea rdi, [rel ap_startup_resource_records]
+    add rdi, rax
+    lea rsi, [rel ap_startup_resource_record]
+    mov ecx, AP_TRAMPOLINE_RESOURCE_RECORD_size / 8
+    rep movsq
+    mov eax, [rel ap_startup_slot_index]
+    imul rax, AP_TRAMPOLINE_REQUEST_size
+    lea rdi, [rel ap_startup_resource_requests]
+    add rdi, rax
+    lea rsi, [rel ap_startup_resource_request]
+    mov ecx, AP_TRAMPOLINE_REQUEST_size / 8
+    rep movsq
+    inc dword [rel ap_startup_slot_index]
+    jmp .ap_startup_map_slot_loop
 
 .ap_startup_map_invalid:
     mov dword [rel ap_startup_map_status], AP_TRAMPOLINE_RESOURCE_STATUS_INVALID
@@ -3107,26 +3166,27 @@ kernel_idle:
     call arch_serial_write
     jmp .apic_init_complete
 .apic_init_have_candidate:
-    mov ecx, [rbx + MADT_INFO.processor_count]
-    xor r8d, r8d
-.apic_init_find_loop:
-    cmp r8d, ecx
-    jb .apic_init_scan_record
-    mov dword [rel apic_init_failure_stage], 3
-    jmp .apic_init_failed
-.apic_init_scan_record:
-    mov rax, r8
-    shl rax, 4
-    lea rdx, [rbx + MADT_INFO_PROCESSORS_OFFSET + rax]
-    test dword [rdx + 8], 1
-    jz .apic_init_find_next
-    mov eax, [rdx + 4]
-    cmp eax, [rel apic_info_record + APIC_INFO.bsp_apic_id]
-    jne .apic_init_found
-.apic_init_find_next:
-    inc r8d
-    jmp .apic_init_find_loop
-.apic_init_found:
+    mov dword [rel ap_startup_slot_index], 0
+.apic_init_load_slot:
+    mov eax, [rel ap_startup_slot_index]
+    cmp eax, [rel ap_startup_resource_slot_count]
+    jae .apic_init_all_launched
+    ; Load this AP's mapped resource pair. APs are launched serially while
+    ; every previously started AP remains OFFLINE with IF clear.
+    imul rax, AP_TRAMPOLINE_RESOURCE_RECORD_size
+    lea rsi, [rel ap_startup_resource_records]
+    add rsi, rax
+    lea rdi, [rel ap_startup_resource_record]
+    mov ecx, AP_TRAMPOLINE_RESOURCE_RECORD_size / 8
+    rep movsq
+    mov eax, [rel ap_startup_slot_index]
+    imul rax, AP_TRAMPOLINE_REQUEST_size
+    lea rsi, [rel ap_startup_resource_requests]
+    add rsi, rax
+    lea rdi, [rel ap_startup_resource_request]
+    mov ecx, AP_TRAMPOLINE_REQUEST_size / 8
+    rep movsq
+    mov eax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
     mov [rel apic_init_target_id], eax
     lea rdi, [rel apic_info_record]
     mov esi, eax
@@ -3179,19 +3239,20 @@ kernel_idle:
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.sequence], rax
     mov rax, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.root_physical], rax
-    mov rax, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.stack_virtual_base]
-    add rax, AP_TRAMPOLINE_SCHEDULER_STACK_BYTES
-    jc .ap_trampoline_prepare_failed
-    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top], rax
-    lea rax, [rel ap_entry]
-    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.entry], rax
-    mov rax, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_virtual_base]
-    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local], rax
+    ; Mapping stored each AP's private virtual stack top and CPU-local
+    ; pointer in its retained request slot. Do not reuse the last map journal.
     mov rdx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top]
+    test rdx, rdx
+    jz .ap_trampoline_prepare_failed
+    mov rax, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
+    test rax, rax
+    jz .ap_trampoline_prepare_failed
     mov [rax + AP_TRAMPOLINE_CPU_LOCAL.stack_top], rdx
     mov dword [rax + AP_TRAMPOLINE_CPU_LOCAL.descriptor_state], AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_EMPTY
     mov dword [rax + AP_TRAMPOLINE_CPU_LOCAL.cache_state], AP_TRAMPOLINE_CPU_LOCAL_CACHE_EMPTY
     mov dword [rax + AP_TRAMPOLINE_CPU_LOCAL.cache_error], 0
+    lea rax, [rel ap_entry]
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.entry], rax
     mov rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.launch_generation]
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.launch_generation], rax
     mov rax, [rel paging_root_set_info_record + PAGING_ROOT_SET_INFO.generation]
@@ -3522,6 +3583,11 @@ kernel_idle:
     jne .ap_trampoline_arrival_bad_record
     cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
     jne .ap_trampoline_arrival_bad_record
+    ; The AP has completed the trampoline and published scheduler RUNNING.
+    ; Its mailbox is no longer read, so clear it under the lock for the next
+    ; serialized AP launch.
+    mov dword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.state], AP_TRAMPOLINE_STATE_EMPTY
+    mfence
     call paging_global_lock_release
     cmp qword [rel paging_global_mutation_lock], 0
     jne .ap_trampoline_sipi_lock_release_failed
@@ -3537,6 +3603,29 @@ kernel_idle:
     call arch_serial_write
     mov edi, [rel apic_init_target_id]
     call arch_serial_write_hex64
+    ; Preserve the fully bound request and resource record before preparing
+    ; the next AP in the validated MADT order.
+    mov eax, [rel ap_startup_slot_index]
+    imul rax, AP_TRAMPOLINE_RESOURCE_RECORD_size
+    lea rdi, [rel ap_startup_resource_records]
+    add rdi, rax
+    lea rsi, [rel ap_startup_resource_record]
+    mov ecx, AP_TRAMPOLINE_RESOURCE_RECORD_size / 8
+    rep movsq
+    mov eax, [rel ap_startup_slot_index]
+    imul rax, AP_TRAMPOLINE_REQUEST_size
+    lea rdi, [rel ap_startup_resource_requests]
+    add rdi, rax
+    lea rsi, [rel ap_startup_resource_request]
+    mov ecx, AP_TRAMPOLINE_REQUEST_size / 8
+    rep movsq
+    inc dword [rel ap_startup_slot_index]
+    mov eax, [rel ap_startup_slot_index]
+    cmp eax, [rel ap_startup_resource_slot_count]
+    jb .apic_init_load_slot
+    jmp .apic_init_all_launched
+
+.apic_init_all_launched:
     jmp .apic_init_complete
 
 .ap_trampoline_sipi_send_failed_locked:
@@ -3590,6 +3679,24 @@ kernel_idle:
     mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.cache_state]
     call arch_serial_write_hex64
     mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.cache_error]
+    call arch_serial_write_hex64
+    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.descriptor_state]
+    call arch_serial_write_hex64
+    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state]
+    call arch_serial_write_hex64
+    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags]
+    call arch_serial_write_hex64
+    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error]
+    call arch_serial_write_hex64
+    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
+    call arch_serial_write_hex64
+    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_thread]
+    call arch_serial_write_hex64
+    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_idle_entry]
+    call arch_serial_write_hex64
+    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_a_frame]
+    call arch_serial_write_hex64
+    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_b_frame]
     call arch_serial_write_hex64
     mov edi, [rel ap_startup_local_cache_policy_info + CACHE_POLICY_INFO.last_error]
     call arch_serial_write_hex64
@@ -3690,7 +3797,15 @@ kernel_idle:
     ; paging_smp_cpu_online itself with IF clear, then enables interrupts.
     cmp dword [rel apic_info_record + APIC_INFO.ap_candidate_count], 0
     je .ap_online_admission_skipped
-    mov rbx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
+    mov dword [rel ap_startup_slot_index], 0
+.ap_online_admission_slot_loop:
+    mov eax, [rel ap_startup_slot_index]
+    cmp eax, [rel ap_startup_resource_slot_count]
+    jae .ap_online_admission_all_observed
+    imul rax, AP_TRAMPOLINE_REQUEST_size
+    lea rdx, [rel ap_startup_resource_requests]
+    add rdx, rax
+    mov rbx, [rdx + AP_TRAMPOLINE_REQUEST.cpu_local]
     test rbx, rbx
     jz .ap_online_admission_failed
     mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags], (AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_OFFLINE | AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ADMIT_REQUEST)
@@ -3706,15 +3821,24 @@ kernel_idle:
     jnz .ap_online_admission_wait
     jmp .ap_online_admission_failed
 .ap_online_admission_observed:
-    cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 2
+    mov eax, [rel ap_startup_slot_index]
+    add eax, 2                       ; BSP plus every AP admitted so far
+    cmp [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], eax
     jne .ap_online_admission_failed
     mov eax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
-    cmp eax, [rel apic_init_target_id]
+    mov edx, [rel ap_startup_slot_index]
+    imul rdx, AP_TRAMPOLINE_RESOURCE_RECORD_size
+    lea rsi, [rel ap_startup_resource_records]
+    add rsi, rdx
+    cmp eax, [rsi + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
     jne .ap_online_admission_failed
     lea rdi, [rel serial_ap_online]
     call arch_serial_write
-    mov edi, [rel apic_init_target_id]
+    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
     call arch_serial_write_hex64
+    inc dword [rel ap_startup_slot_index]
+    jmp .ap_online_admission_slot_loop
+.ap_online_admission_all_observed:
     jmp .ap_remote_tlb_shootdown
 .ap_online_admission_skipped:
     cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
@@ -3753,27 +3877,45 @@ kernel_idle:
     mov [rel remote_tlb_failure_status], eax
     test eax, eax
     jnz .remote_tlb_release_failed
+    mov dword [rel ap_startup_slot_index], 0
+.remote_tlb_ack_loop:
+    mov eax, [rel ap_startup_slot_index]
+    cmp eax, [rel ap_startup_resource_slot_count]
+    jae .remote_tlb_ack_all
+    imul rax, AP_TRAMPOLINE_RESOURCE_RECORD_size
+    lea rdx, [rel ap_startup_resource_records]
+    add rdx, rax
+    mov esi, [rdx + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
     lea rdi, [rel paging_smp_info_record]
-    mov esi, [rel apic_init_target_id]
     call paging_smp_find_cpu
     test rax, rax
+    jz .remote_tlb_ack_failed
+    mov rbx, rax
+    test dword [rbx + PAGING_SMP_CPU.flags], PAGING_SMP_CPU_FLAG_ONLINE
     jz .remote_tlb_ack_failed
     mov rdx, [rel paging_smp_info_record + PAGING_SMP_INFO.next_shootdown_generation]
     test rdx, rdx
     jz .remote_tlb_ack_failed
-    cmp [rax + PAGING_SMP_CPU.request_generation], rdx
+    cmp [rbx + PAGING_SMP_CPU.request_generation], rdx
     jne .remote_tlb_ack_failed
-    cmp [rax + PAGING_SMP_CPU.acknowledge_generation], rdx
+    cmp [rbx + PAGING_SMP_CPU.acknowledge_generation], rdx
     jne .remote_tlb_ack_failed
-    cmp dword [rax + PAGING_SMP_CPU.last_error], 0
+    cmp dword [rbx + PAGING_SMP_CPU.last_error], 0
     jne .remote_tlb_ack_failed
+    lea rdi, [rel serial_remote_tlb_ready]
+    call arch_serial_write
+    mov eax, [rel ap_startup_slot_index]
+    imul rax, AP_TRAMPOLINE_RESOURCE_RECORD_size
+    lea rdx, [rel ap_startup_resource_records]
+    add rdx, rax
+    mov edi, [rdx + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
+    call arch_serial_write_hex64
+    inc dword [rel ap_startup_slot_index]
+    jmp .remote_tlb_ack_loop
+.remote_tlb_ack_all:
     test dword [rel paging_smp_info_record + PAGING_SMP_INFO.flags], PAGING_SMP_FLAG_SHOOTDOWN_PENDING
     jnz .remote_tlb_ack_failed
     call paging_global_lock_release
-    lea rdi, [rel serial_remote_tlb_ready]
-    call arch_serial_write
-    mov edi, [rel apic_init_target_id]
-    call arch_serial_write_hex64
     jmp .ap_online_admission_complete
 .remote_tlb_root_failed:
     mov dword [rel remote_tlb_failure_status], PAGING_SMP_STATUS_ROOT
@@ -3796,25 +3938,35 @@ kernel_idle:
     ; M201: require a real AP-local periodic timer interrupt before starting
     ; the BSP scheduler. A one-CPU firmware configuration reports an explicit
     ; skip; a two-CPU configuration must observe a tick on the admitted AP.
-    cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 2
-    je .ap_timer_wait_for_tick
-    cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
+    mov eax, [rel ap_startup_resource_slot_count]
+    inc eax
+    cmp [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], eax
     jne .ap_timer_delivery_failed
+    cmp dword [rel ap_startup_resource_slot_count], 0
+    jne .ap_timer_wait_for_tick
     lea rdi, [rel serial_ap_timer_skipped]
     call arch_serial_write
     lea rdi, [rel serial_ap_dispatch_skipped]
     call arch_serial_write
     jmp .ap_timer_delivery_complete
 .ap_timer_wait_for_tick:
-    mov rbx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
+    ; Every admitted AP has its own timer and private two-thread dispatcher.
+    ; Open and verify each local dispatch gate independently after the global
+    ; TLB acknowledgement barrier.
+    mov dword [rel ap_startup_slot_index], 0
+.ap_timer_slot_loop:
+    mov eax, [rel ap_startup_slot_index]
+    cmp eax, [rel ap_startup_resource_slot_count]
+    jae .ap_timer_all_observed
+    imul rax, AP_TRAMPOLINE_REQUEST_size
+    lea rdx, [rel ap_startup_resource_requests]
+    add rdx, rax
+    mov rbx, [rdx + AP_TRAMPOLINE_REQUEST.cpu_local]
     test rbx, rbx
     jz .ap_timer_delivery_failed
-    ; The remote GLOBAL TLB acknowledgement barrier is complete. Only now may
-    ; vector 33 begin preemptive dispatch between the AP's worker threads.
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local], rbx
     mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_dispatch_enabled], 1
     mfence
-    ; Yield the BSP vCPU while waiting. This is important for TCG builds
-    ; that schedule the halted AP only after the BSP executes HLT.
     mov r8d, 1000
 .ap_timer_tick_poll:
     cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error], 0
@@ -3859,6 +4011,9 @@ kernel_idle:
     call arch_serial_write
     mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_switch_count]
     call arch_serial_write_hex64
+    inc dword [rel ap_startup_slot_index]
+    jmp .ap_timer_slot_loop
+.ap_timer_all_observed:
 .ap_timer_delivery_complete:
     ; Keep the BSP scheduler's global dispatch state quiescent during init.
     cli
@@ -5108,6 +5263,8 @@ ap_startup_resource_request:
     resb AP_TRAMPOLINE_REQUEST_size
 alignb 16
 ap_startup_resource_slot_count:
+    resd 1
+ap_startup_slot_index:
     resd 1
 alignb 16
 ap_startup_resource_records:

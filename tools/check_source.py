@@ -1367,8 +1367,12 @@ for name in (
     if f"call {name}" in KERNEL:
         raise AssertionError(f"Unrelated address-space lifecycle mutation must remain disconnected from startup: {name}")
 
-ap_startup_resource_mapping = KERNEL.split("; M192 maps the retained AP stack", 1)[1].split(".ap_startup_map_gate:", 1)[0]
+ap_startup_resource_mapping = KERNEL.split("; M204 maps and zero-initializes every retained AP", 1)[1].split(".ap_startup_map_gate:", 1)[0]
 for token in (
+    "ap_startup_resource_slot_count",
+    "ap_startup_slot_index",
+    "AP_TRAMPOLINE_RESOURCE_RECORD_size",
+    "AP_TRAMPOLINE_REQUEST_size",
     "call ap_trampoline_resources_map",
     "call ap_trampoline_resources_initialize",
     "call page_allocator_mapping_refresh_access",
@@ -2524,10 +2528,12 @@ if not (KERNEL.index("call paging_smp_set_ipi_sender") <
         KERNEL.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ADMIT_REQUEST") <
         KERNEL.index("serial_ap_online")):
     raise AssertionError("M199 BSP must install TLB-IPI transport before requesting AP admission")
-if ("PAGING_SMP_INFO.online_count], 2" not in KERNEL or
+if ("add eax, 2" not in KERNEL or
+        "cmp [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], eax" not in KERNEL or
+        "cmp eax, [rel ap_startup_resource_slot_count]" not in KERNEL or
         "serial_ap_online_skipped" not in KERNEL or
         "serial_ap_online_failed" not in KERNEL):
-    raise AssertionError("M199 online-count verification and fail-closed reporting are incomplete")
+    raise AssertionError("M204 must verify each AP's ordered online-count admission and fail-closed reporting")
 remote_tlb = KERNEL.split(".ap_remote_tlb_shootdown:", 1)[1].split(
     ".ap_online_admission_complete:", 1
 )[0]
@@ -2634,7 +2640,7 @@ if ("AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes], AP_TRAMPOLINE_SCHEDULER_STACK_B
     raise AssertionError("M202 AP startup must reserve the expanded per-CPU scheduler state and stacks")
 if ("AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count], 6" not in KERNEL or
         "PAGE_OWNER_RANGE.page_count], 6" not in KERNEL or
-        "add rax, AP_TRAMPOLINE_SCHEDULER_STACK_BYTES" not in KERNEL):
+        "add rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes]" not in KERNEL):
     raise AssertionError("M202 AP stack reservation and mapped stack-top calculation must agree")
 for token in ("scheduler_thread_a_frame", "scheduler_thread_b_frame",
               "scheduler_thread_a_runs", "scheduler_thread_b_runs",

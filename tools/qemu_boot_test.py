@@ -140,23 +140,33 @@ def apic_timer_tick_count(output: str) -> int | None:
     return int(match.group(1), 16) if match else None
 
 
+def _marker_target_ids(output: str, marker: str) -> tuple[int, ...]:
+    """Parse every APIC ID printed immediately after a repeated startup marker."""
+    pattern = re.escape(marker) + r" ([0-9A-Fa-f]{16})\r?\n"
+    return tuple(int(match.group(1), 16) for match in re.finditer(pattern, output))
+
+
+def ap_init_target_ids(output: str) -> tuple[int, ...]:
+    return _marker_target_ids(output, AP_INIT_MARKER)
+
+
 def ap_init_target_id(output: str) -> int | None:
-    """Parse the APIC ID reported after the bounded BSP INIT delivery marker."""
-    marker_at = output.find(AP_INIT_MARKER)
-    if marker_at < 0:
-        return None
-    value_start = marker_at + len(AP_INIT_MARKER)
-    match = re.match(r" ([0-9A-Fa-f]{16})\r?\n", output[value_start:])
-    return int(match.group(1), 16) if match else None
+    ids = ap_init_target_ids(output)
+    return ids[0] if ids else None
 
 
 def missing_ap_init_progress(output: str) -> tuple[str, ...]:
-    """Require exactly one valid AP INIT delivery or no-candidate outcome."""
-    delivered_marker = AP_INIT_MARKER in output
+    """Require one bounded INIT delivery for every retained AP resource set."""
+    delivered = ap_init_target_ids(output)
     skipped_marker = AP_INIT_SKIPPED_MARKER in output
-    if delivered_marker == skipped_marker:
+    if bool(delivered) == skipped_marker:
         return (AP_INIT_MARKER,)
-    if delivered_marker and ap_init_target_id(output) is None:
+    if skipped_marker:
+        return ()
+    resource_ids = ap_startup_resource_target_ids(output)
+    if (len(delivered) != QEMU_VCPU_COUNT - 1 or
+            len(set(delivered)) != len(delivered) or
+            set(delivered) != set(resource_ids)):
         return (AP_INIT_MARKER,)
     return ()
 
@@ -194,42 +204,41 @@ def missing_ap_startup_resource_progress(output: str) -> tuple[str, ...]:
         return () if (
             AP_INIT_SKIPPED_MARKER in output and count == 0
         ) else (AP_RESOURCE_RESERVED_MARKER,)
-    init_id = ap_init_target_id(output)
+    init_ids = ap_init_target_ids(output)
     if (len(resource_ids) != QEMU_VCPU_COUNT - 1 or
             len(set(resource_ids)) != len(resource_ids) or
-            init_id is None or init_id not in resource_ids or
+            set(init_ids) != set(resource_ids) or
             count != len(resource_ids)):
         return (AP_RESOURCE_BATCH_MARKER,)
     return ()
 
 
+def ap_startup_resource_mapped_target_ids(output: str) -> tuple[int, ...]:
+    return _marker_target_ids(output, AP_RESOURCE_MAPPED_MARKER)
+
+
 def ap_startup_resource_mapped_target_id(output: str) -> int | None:
-    """Parse the APIC ID whose target-root mappings and zeroing were verified."""
-    marker_at = output.find(AP_RESOURCE_MAPPED_MARKER)
-    if marker_at < 0:
-        return None
-    value_start = marker_at + len(AP_RESOURCE_MAPPED_MARKER)
-    match = re.match(r" ([0-9A-Fa-f]{16})\r?\n", output[value_start:])
-    return int(match.group(1), 16) if match else None
+    ids = ap_startup_resource_mapped_target_ids(output)
+    return ids[0] if ids else None
 
 
 def missing_ap_startup_resource_mapping_progress(output: str) -> tuple[str, ...]:
-    """Require mapped/initialized AP resources to match reservation and INIT."""
-    mapped = AP_RESOURCE_MAPPED_MARKER in output
+    """Require every AP's mapped/initialized resources to match its reservation."""
+    mapped_ids = ap_startup_resource_mapped_target_ids(output)
     skipped = AP_RESOURCE_MAP_SKIPPED_MARKER in output
-    if mapped == skipped:
+    if bool(mapped_ids) == skipped:
         return (AP_RESOURCE_MAPPED_MARKER,)
     if skipped:
         return () if (
             AP_RESOURCE_SKIPPED_MARKER in output and
             AP_INIT_SKIPPED_MARKER in output
         ) else (AP_RESOURCE_MAPPED_MARKER,)
-    mapped_id = ap_startup_resource_mapped_target_id(output)
-    reserved_id = ap_startup_resource_target_id(output)
-    init_id = ap_init_target_id(output)
-    if mapped_id is None or reserved_id is None or init_id is None:
-        return (AP_RESOURCE_MAPPED_MARKER,)
-    if mapped_id != reserved_id or mapped_id != init_id:
+    reserved_ids = ap_startup_resource_target_ids(output)
+    init_ids = ap_init_target_ids(output)
+    if (len(mapped_ids) != QEMU_VCPU_COUNT - 1 or
+            len(set(mapped_ids)) != len(mapped_ids) or
+            set(mapped_ids) != set(reserved_ids) or
+            set(mapped_ids) != set(init_ids)):
         return (AP_RESOURCE_MAPPED_MARKER,)
     return ()
 
@@ -297,12 +306,16 @@ def ap_remote_tlb_target_id(output: str) -> int | None:
 
 
 def missing_ap_remote_tlb_progress(output: str) -> tuple[str, ...]:
-    """Require remote TLB acknowledgement from the AP admitted earlier."""
-    online_id = ap_online_target_id(output)
-    if online_id is None:
+    """Require remote TLB acknowledgement from every admitted AP."""
+    online_ids = _marker_target_ids(output, AP_ONLINE_MARKER)
+    remote_ids = _marker_target_ids(output, AP_REMOTE_TLB_MARKER)
+    if not online_ids:
         return () if AP_REMOTE_TLB_SKIPPED_MARKER in output else (AP_REMOTE_TLB_MARKER,)
-    remote_id = ap_remote_tlb_target_id(output)
-    if remote_id != online_id or AP_REMOTE_TLB_SKIPPED_MARKER in output:
+    if (len(set(online_ids)) != len(online_ids) or
+            len(set(remote_ids)) != len(remote_ids) or
+            set(remote_ids) != set(online_ids) or
+            len(remote_ids) != len(online_ids) or
+            AP_REMOTE_TLB_SKIPPED_MARKER in output):
         return (AP_REMOTE_TLB_MARKER,)
     return ()
 
@@ -327,18 +340,31 @@ def ap_local_timer_tick_count(output: str) -> int | None:
     return int(match.group(1), 16) if match else None
 
 
+def _ap_local_timer_observations(output: str) -> dict[int, int]:
+    pattern = (
+        re.escape(AP_LOCAL_TIMER_MARKER) + r" ([0-9A-Fa-f]{16})\r?\n" +
+        re.escape(AP_LOCAL_TIMER_COUNT_MARKER) + r" ([0-9A-Fa-f]{16})\r?\n"
+    )
+    return {
+        int(match.group(1), 16): int(match.group(2), 16)
+        for match in re.finditer(pattern, output)
+    }
+
+
 def missing_ap_local_timer_progress(output: str) -> tuple[str, ...]:
-    """Require a nonzero timer tick from the same AP admitted and shot down."""
-    online_id = ap_online_target_id(output)
-    if online_id is None:
+    """Require a nonzero local timer tick from every admitted AP."""
+    online_ids = _marker_target_ids(output, AP_ONLINE_MARKER)
+    if not online_ids:
         return () if (
             AP_ONLINE_SKIPPED_MARKER in output and
             AP_REMOTE_TLB_SKIPPED_MARKER in output and
             AP_LOCAL_TIMER_SKIPPED_MARKER in output
         ) else (AP_LOCAL_TIMER_MARKER,)
-    timer_id = ap_local_timer_target_id(output)
-    ticks = ap_local_timer_tick_count(output)
-    if (timer_id != online_id or ticks in (None, 0) or
+    observations = _ap_local_timer_observations(output)
+    if (len(set(online_ids)) != len(online_ids) or
+            len(observations) != len(online_ids) or
+            set(observations) != set(online_ids) or
+            any(count == 0 for count in observations.values()) or
             AP_LOCAL_TIMER_SKIPPED_MARKER in output):
         return (AP_LOCAL_TIMER_MARKER,)
     return ()
@@ -363,33 +389,54 @@ def _ap_local_scheduler_count(output: str, marker: str) -> int | None:
     return int(match.group(1), 16) if match else None
 
 
+def _ap_local_scheduler_observations(output: str) -> dict[int, tuple[int, int, int]]:
+    pattern = (
+        re.escape(AP_LOCAL_SCHEDULER_MARKER) + r" ([0-9A-Fa-f]{16})\r?\n" +
+        re.escape(AP_LOCAL_SCHEDULER_A_RUNS_MARKER) + r" ([0-9A-Fa-f]{16})\r?\n" +
+        re.escape(AP_LOCAL_SCHEDULER_B_RUNS_MARKER) + r" ([0-9A-Fa-f]{16})\r?\n" +
+        re.escape(AP_LOCAL_SCHEDULER_SWITCHES_MARKER) + r" ([0-9A-Fa-f]{16})\r?\n"
+    )
+    return {
+        int(match.group(1), 16): (
+            int(match.group(2), 16),
+            int(match.group(3), 16),
+            int(match.group(4), 16),
+        )
+        for match in re.finditer(pattern, output)
+    }
+
+
 def missing_ap_local_scheduler_progress(output: str) -> tuple[str, ...]:
-    """Require both AP-local threads to run on the admitted AP and switch."""
-    online_id = ap_online_target_id(output)
-    if online_id is None:
+    """Require both private AP threads to run and switch on every admitted AP."""
+    online_ids = _marker_target_ids(output, AP_ONLINE_MARKER)
+    if not online_ids:
         return () if (
             AP_ONLINE_SKIPPED_MARKER in output and
             AP_LOCAL_TIMER_SKIPPED_MARKER in output and
             AP_LOCAL_SCHEDULER_SKIPPED_MARKER in output
         ) else (AP_LOCAL_SCHEDULER_MARKER,)
-    scheduler_id = ap_local_scheduler_target_id(output)
-    a_runs = _ap_local_scheduler_count(output, AP_LOCAL_SCHEDULER_A_RUNS_MARKER)
-    b_runs = _ap_local_scheduler_count(output, AP_LOCAL_SCHEDULER_B_RUNS_MARKER)
-    switches = _ap_local_scheduler_count(output, AP_LOCAL_SCHEDULER_SWITCHES_MARKER)
-    if (scheduler_id != online_id or a_runs in (None, 0) or
-            b_runs in (None, 0) or switches is None or switches < 2 or
+    observations = _ap_local_scheduler_observations(output)
+    if (len(set(online_ids)) != len(online_ids) or
+            len(observations) != len(online_ids) or
+            set(observations) != set(online_ids) or
+            any(a == 0 or b == 0 or switches < 2
+                for a, b, switches in observations.values()) or
             AP_LOCAL_SCHEDULER_SKIPPED_MARKER in output):
         return (AP_LOCAL_SCHEDULER_MARKER,)
     return ()
 
 
 def missing_ap_online_progress(output: str) -> tuple[str, ...]:
-    """Require online admission to match the AP whose idle thread started."""
-    idle_id = ap_scheduler_idle_target_id(output)
-    if idle_id is None:
+    """Require every launched AP's idle thread to publish online admission."""
+    idle_ids = _marker_target_ids(output, AP_SCHEDULER_IDLE_MARKER)
+    online_ids = _marker_target_ids(output, AP_ONLINE_MARKER)
+    if not idle_ids:
         return () if AP_ONLINE_SKIPPED_MARKER in output else (AP_ONLINE_MARKER,)
-    online_id = ap_online_target_id(output)
-    if online_id != idle_id or AP_ONLINE_SKIPPED_MARKER in output:
+    if (len(set(idle_ids)) != len(idle_ids) or
+            len(set(online_ids)) != len(online_ids) or
+            set(online_ids) != set(idle_ids) or
+            len(online_ids) != len(idle_ids) or
+            AP_ONLINE_SKIPPED_MARKER in output):
         return (AP_ONLINE_MARKER,)
     return ()
 
@@ -398,7 +445,7 @@ def missing_ap_online_progress(output: str) -> tuple[str, ...]:
 
 
 def missing_ap_trampoline_progress(output: str) -> tuple[str, ...]:
-    """Require matching AP-side ARRIVED and idle-thread records after READY."""
+    """Require per-AP READY, ARRIVED, scheduler-ready, and idle events in order."""
     ready = AP_TRAMPOLINE_READY_MARKER in output
     skipped = AP_TRAMPOLINE_SKIPPED_MARKER in output
     arrived = AP_TRAMPOLINE_ARRIVED_MARKER in output
@@ -416,21 +463,52 @@ def missing_ap_trampoline_progress(output: str) -> tuple[str, ...]:
         ) else (AP_TRAMPOLINE_READY_MARKER,)
     if not arrived or arrival_skipped:
         return (AP_TRAMPOLINE_ARRIVED_MARKER,)
-    mailbox_id = ap_trampoline_target_id(output)
-    arrived_id = ap_trampoline_arrived_target_id(output)
-    resource_id = ap_startup_resource_target_id(output)
-    init_id = ap_init_target_id(output)
-    if None in (mailbox_id, arrived_id, resource_id, init_id):
+
+    resource_ids = ap_startup_resource_target_ids(output)
+    init_ids = ap_init_target_ids(output)
+    ready_ids = _marker_target_ids(output, AP_TRAMPOLINE_READY_MARKER)
+    arrived_ids = _marker_target_ids(output, AP_TRAMPOLINE_ARRIVED_MARKER)
+    scheduler_ids = _marker_target_ids(output, AP_SCHEDULER_READY_MARKER)
+    idle_ids = _marker_target_ids(output, AP_SCHEDULER_IDLE_MARKER)
+    expected = set(resource_ids)
+    if (len(ready_ids) != len(resource_ids) or
+            len(arrived_ids) != len(resource_ids) or
+            set(ready_ids) != expected or set(arrived_ids) != expected or
+            set(init_ids) != expected):
         return (AP_TRAMPOLINE_ARRIVED_MARKER,)
-    scheduler_id = ap_scheduler_target_id(output)
-    idle_id = ap_scheduler_idle_target_id(output)
-    if mailbox_id != arrived_id or mailbox_id != resource_id or mailbox_id != init_id:
-        return (AP_TRAMPOLINE_ARRIVED_MARKER,)
-    if scheduler_id != arrived_id:
+    if set(scheduler_ids) != expected or len(scheduler_ids) != len(resource_ids):
         return (AP_SCHEDULER_READY_MARKER,)
-    if idle_id != arrived_id:
+    if set(idle_ids) != expected or len(idle_ids) != len(resource_ids):
         return (AP_SCHEDULER_IDLE_MARKER,)
+
+    # Every AP is launched independently. Matching sets alone are insufficient:
+    # a later ARRIVED record must not be allowed to satisfy an earlier READY.
+    per_cpu_markers = (
+        AP_INIT_MARKER,
+        AP_TRAMPOLINE_READY_MARKER,
+        AP_TRAMPOLINE_ARRIVED_MARKER,
+        AP_SCHEDULER_READY_MARKER,
+        AP_SCHEDULER_IDLE_MARKER,
+    )
+    last_idle = -1
+    for apic_id in resource_ids:
+        value = f" {apic_id:016X}\r?\n"
+        positions = []
+        for marker in per_cpu_markers:
+            match = re.search(re.escape(marker) + value, output)
+            if match is None:
+                return (marker,)
+            positions.append(match.start())
+        for index in range(1, len(positions)):
+            if positions[index] <= positions[index - 1]:
+                return (per_cpu_markers[index],)
+        last_idle = max(last_idle, positions[-1])
+
+    init_complete = output.find(AP_INIT_COMPLETE_MARKER)
+    if init_complete < 0 or init_complete <= last_idle:
+        return (AP_INIT_COMPLETE_MARKER,)
     return ()
+
 
 
 def missing_boot_progress(output: str) -> tuple[str, ...]:

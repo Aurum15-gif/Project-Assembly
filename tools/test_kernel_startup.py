@@ -283,7 +283,9 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("PAGING_SMP_INFO.online_count], 1", code[arrival:sender_ready])
         self.assertLess(sender_ready, admission_request)
         self.assertLess(admission_request, online_marker)
-        self.assertIn("PAGING_SMP_INFO.online_count], 2", code)
+        self.assertIn("add eax, 2", code)
+        self.assertIn("cmp [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], eax", code)
+        self.assertIn("cmp eax, [rel ap_startup_resource_slot_count]", code)
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_INTERRUPTS_ENABLED", code)
         remote_start = code.index(".ap_remote_tlb_shootdown:")
         remote_call = code.index("call paging_smp_tlb_shootdown", remote_start)
@@ -324,6 +326,67 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("jmp .apic_init_complete", no_ap)
         self.assertNotIn("jmp .apic_init_failed", no_ap)
         self.assertNotIn("APIC_ICR_STARTUP_BASE", code)
+
+    def test_each_ap_mapping_uses_the_loaded_slot_apic_id(self) -> None:
+        mapping = SOURCE.split(
+            "; M204 maps and zero-initializes every retained AP", 1
+        )[1].split(".ap_startup_map_gate:", 1)[0]
+        slot_loop = mapping.split(".ap_startup_map_slot_loop:", 1)[1].split(
+            ".ap_startup_map_candidate_loaded:", 1
+        )[0]
+        record_restore = slot_loop.index(
+            "lea rdi, [rel ap_startup_resource_record]"
+        )
+        record_copy = slot_loop.index("rep movsq", record_restore)
+        request_restore = slot_loop.index(
+            "lea rdi, [rel ap_startup_resource_request]", record_copy
+        )
+        request_copy = slot_loop.index("rep movsq", request_restore)
+        load_apic_id = slot_loop.index(
+            "mov eax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]",
+            request_copy,
+        )
+        select_target = slot_loop.index(
+            "mov [rel apic_init_target_id], eax", load_apic_id
+        )
+        validate_target = mapping.index(
+            "cmp eax, [rel apic_init_target_id]",
+            mapping.index(".ap_startup_map_candidate_loaded:"),
+        )
+        self.assertLess(record_copy, request_copy)
+        self.assertLess(request_copy, load_apic_id)
+        self.assertLess(load_apic_id, select_target)
+        self.assertLess(select_target, validate_target)
+
+    def test_ap_cpu_local_runtime_pointer_is_nonzero_and_16_byte_aligned(self) -> None:
+        allocation = SOURCE.split(".ap_startup_resource_found:", 1)[1].split(
+            ".ap_startup_resource_lock_failed:", 1
+        )[0]
+        self.assertIn("mov rax, 0xFFFFC00000010120", allocation)
+        self.assertNotIn("mov rax, 0xFFFFC00000010123", allocation)
+        scheduler = (ROOT / "kernel" / "scheduler.asm").read_text(encoding="utf-8")
+        initializer = scheduler.split("kernel_scheduler_ap_init:", 1)[1].split(
+            ".ap_scheduler_invalid:", 1
+        )[0]
+        self.assertIn("test rdi, 15", initializer)
+
+    def test_ap_arrival_failure_reports_scheduler_and_stack_state(self) -> None:
+        failure = SOURCE.split(
+            ".ap_trampoline_arrival_failed:", 1
+        )[1].split(".apic_init_complete:", 1)[0]
+        for field in (
+            "descriptor_state",
+            "scheduler_state",
+            "scheduler_flags",
+            "scheduler_error",
+            "stack_top",
+            "scheduler_current_thread",
+            "scheduler_idle_entry",
+            "scheduler_thread_a_frame",
+            "scheduler_thread_b_frame",
+        ):
+            with self.subTest(field=field):
+                self.assertIn(f"AP_TRAMPOLINE_CPU_LOCAL.{field}", failure)
 
     def test_replacement_address_space_readiness_gate_runs_without_root_switch(self) -> None:
         code = "\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())

@@ -28,55 +28,71 @@ from qemu_double_fault_delivery_test import (
 
 def _ready_markers(markers=BOOT_PROGRESS_MARKERS):
     progress = list(markers)
+    apic_ids = range(1, QEMU_VCPU_COUNT)
     if APIC_TIMER_MARKER in progress:
         progress[progress.index(APIC_TIMER_MARKER)] += " 0000000000000001"
     if AP_RESOURCE_BATCH_MARKER in progress:
         index = progress.index(AP_RESOURCE_BATCH_MARKER)
-        for apic_id in range(QEMU_VCPU_COUNT - 1, 0, -1):
-            progress.insert(index, AP_RESOURCE_RESERVED_MARKER + f" {apic_id:016X}")
-        progress[index + QEMU_VCPU_COUNT - 1] = (
-            AP_RESOURCE_BATCH_MARKER + f" {QEMU_VCPU_COUNT - 1:016X}"
-        )
+        reservations = [
+            AP_RESOURCE_RESERVED_MARKER + f" {apic_id:016X}"
+            for apic_id in apic_ids
+        ]
+        progress[index:index + 1] = [
+            *reservations,
+            AP_RESOURCE_BATCH_MARKER + f" {QEMU_VCPU_COUNT - 1:016X}",
+        ]
     if AP_RESOURCE_MAP_GATE_MARKER in progress:
-        progress.insert(
-            progress.index(AP_RESOURCE_MAP_GATE_MARKER),
-            AP_RESOURCE_MAPPED_MARKER + " 0000000000000001",
-        )
+        index = progress.index(AP_RESOURCE_MAP_GATE_MARKER)
+        progress[index:index] = [
+            AP_RESOURCE_MAPPED_MARKER + f" {apic_id:016X}"
+            for apic_id in apic_ids
+        ]
     if AP_TRAMPOLINE_READY_MARKER in progress:
         index = progress.index(AP_TRAMPOLINE_READY_MARKER)
-        progress.insert(index, AP_INIT_MARKER + " 0000000000000001")
-        progress[index + 1] = AP_TRAMPOLINE_READY_MARKER + " 0000000000000001"
-    if AP_TRAMPOLINE_ARRIVED_MARKER in progress:
-        index = progress.index(AP_TRAMPOLINE_ARRIVED_MARKER)
-        progress[index] = AP_TRAMPOLINE_ARRIVED_MARKER + " 0000000000000001"
-    if AP_SCHEDULER_READY_MARKER in progress:
-        index = progress.index(AP_SCHEDULER_READY_MARKER)
-        progress[index] = AP_SCHEDULER_READY_MARKER + " 0000000000000001"
-    if AP_SCHEDULER_IDLE_MARKER in progress:
-        index = progress.index(AP_SCHEDULER_IDLE_MARKER)
-        progress[index] = AP_SCHEDULER_IDLE_MARKER + " 0000000000000001"
+        groups = []
+        for apic_id in apic_ids:
+            value = f" {apic_id:016X}"
+            groups.extend((
+                AP_INIT_MARKER + value,
+                AP_TRAMPOLINE_READY_MARKER + value,
+                AP_TRAMPOLINE_ARRIVED_MARKER + value,
+                AP_SCHEDULER_READY_MARKER + value,
+                AP_SCHEDULER_IDLE_MARKER + value,
+            ))
+        progress[index:index + 4] = groups
     if AP_ONLINE_MARKER in progress:
         index = progress.index(AP_ONLINE_MARKER)
-        progress[index] = AP_ONLINE_MARKER + " 0000000000000001"
+        progress[index:index + 1] = [
+            AP_ONLINE_MARKER + f" {apic_id:016X}" for apic_id in apic_ids
+        ]
     if AP_REMOTE_TLB_MARKER in progress:
         index = progress.index(AP_REMOTE_TLB_MARKER)
-        progress[index] = AP_REMOTE_TLB_MARKER + " 0000000000000001"
+        progress[index:index + 1] = [
+            AP_REMOTE_TLB_MARKER + f" {apic_id:016X}" for apic_id in apic_ids
+        ]
     if AP_LOCAL_TIMER_MARKER in progress:
         index = progress.index(AP_LOCAL_TIMER_MARKER)
-        progress[index] = AP_LOCAL_TIMER_MARKER + " 0000000000000001"
-        progress.insert(index + 1, AP_LOCAL_TIMER_COUNT_MARKER + " 0000000000000001")
+        timer_records = []
+        for apic_id in apic_ids:
+            timer_records.extend((
+                AP_LOCAL_TIMER_MARKER + f" {apic_id:016X}",
+                AP_LOCAL_TIMER_COUNT_MARKER + " 0000000000000001",
+            ))
+        progress[index:index + 1] = timer_records
     if AP_LOCAL_SCHEDULER_MARKER in progress:
         index = progress.index(AP_LOCAL_SCHEDULER_MARKER)
-        progress[index] = AP_LOCAL_SCHEDULER_MARKER + " 0000000000000001"
-        progress[index + 1:index + 1] = (
-            AP_LOCAL_SCHEDULER_A_RUNS_MARKER + " 0000000000000001",
-            AP_LOCAL_SCHEDULER_B_RUNS_MARKER + " 0000000000000001",
-            AP_LOCAL_SCHEDULER_SWITCHES_MARKER + " 0000000000000002",
-        )
+        scheduler_records = []
+        for apic_id in apic_ids:
+            scheduler_records.extend((
+                AP_LOCAL_SCHEDULER_MARKER + f" {apic_id:016X}",
+                AP_LOCAL_SCHEDULER_A_RUNS_MARKER + " 0000000000000001",
+                AP_LOCAL_SCHEDULER_B_RUNS_MARKER + " 0000000000000001",
+                AP_LOCAL_SCHEDULER_SWITCHES_MARKER + " 0000000000000002",
+            ))
+        progress[index:index + 1] = scheduler_records
     if SCHEDULER_MARKER in progress:
         progress.insert(progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE)
     return tuple(progress)
-
 
 class QemuDoubleFaultDeliveryTests(unittest.TestCase):
     def _ready_output(self) -> str:

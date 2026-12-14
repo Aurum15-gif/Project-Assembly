@@ -766,3 +766,31 @@ per-CPU dispatch, and remote TLB shootdown remain outstanding.
 ## M199 — admit the first AP online after TLB transport readiness
 
 M199 enables and verifies the AP-local APIC software interface (including per-CPU x2APIC mode when required), installs the immutable BSP TLB-IPI sender before admission, and has the AP call `paging_smp_cpu_online` with IF clear and its active kernel root. The SMP layer publishes the AP CPU record ONLINE under the owner-aware mutation lock; the AP then enables interrupts and reports readiness. BSP verifies the matching APIC ID and online_count == 2. Native validation run #2925 passed all audits, host tests, native build, QEMU UEFI boot, NMI, machine-check, double-fault/IST1, and final enforcement. The AP still has no timer or preemptive dispatch.
+
+## M204 — map, launch, admit, and schedule every enabled AP
+
+M204 consumes the MADT-indexed resource reservations from M203. It maps and
+initializes each AP's six-page stack and CPU-local extent in the inactive
+kernel root, retaining one unmapped guard page per stack. After the BSP
+activates the sealed root, it launches each AP serially through the
+single-flight trampoline mailbox. Each AP publishes cache/descriptor-qualified
+ARRIVED and scheduler RUNNING before the BSP clears and reuses the mailbox.
+All APs remain offline with IF clear during the launch batch.
+
+After the write-once TLB-IPI transport is installed, the BSP requests admission
+on each AP. Each CPU publishes ONLINE and enables interrupts only after its
+private online transition. BSP then performs a bounded GLOBAL TLB shootdown
+and verifies every AP's matching request/acknowledgement generation and the
+empty global pending barrier. Only then does the BSP open each AP-local
+preemptive dispatcher. The QEMU gate requires a real local timer tick, both
+private AP worker threads, and at least two scheduler switches on every AP
+before BSP scheduler startup.
+
+Native validation run #2982 passed all 17 required gates. The four-vCPU
+QEMU serial log confirmed APIC IDs 1, 2, and 3 each reserved, mapped,
+launched, arrived, entered idle, joined the online set, acknowledged the
+global TLB shootdown, received local timer interrupts, and ran both worker
+threads. Their observed switch counts were 88, 85, and 48 respectively.
+NMI, machine-check, and double-fault/IST1 delivery also passed. Stage 3's
+done-when condition is therefore satisfied (all four QEMU vCPUs online and
+running threads).
