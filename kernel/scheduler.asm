@@ -169,10 +169,14 @@ section .bss nobits alloc noexec write align=16
 alignb 8
 kernel_scheduler_switch_frame:
     resq 1
-kernel_scheduler_debug_frame: resq 1
-kernel_scheduler_debug_rip: resq 1
-kernel_scheduler_debug_cs: resq 1
-kernel_scheduler_debug_rflags: resq 1
+kernel_scheduler_debug_frame:
+    resq 1
+kernel_scheduler_debug_rip:
+    resq 1
+kernel_scheduler_debug_cs:
+    resq 1
+kernel_scheduler_debug_rflags:
+    resq 1
 kernel_scheduler_thread_frames: resq 2
 kernel_scheduler_enabled:
     resb 1
