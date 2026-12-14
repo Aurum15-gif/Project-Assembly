@@ -442,6 +442,14 @@ class Elf64LoadPlanTests(unittest.TestCase):
                 plan, initial, mapped, **bad_kernel_root,
                 kernel_mappings=(direct, identity),
             )
+        bad_kernel_alias = dict(base)
+        bad_kernel_alias["active_root_physical"] = mapped[0].physical_address
+        bad_kernel_alias["kernel_root_physical"] = mapped[0].physical_address
+        with self.assertRaises(ElfPlanError):
+            retain_process_root(
+                plan, initial, mapped, **bad_kernel_alias,
+                kernel_mappings=(direct, identity),
+            )
         with self.assertRaises(ElfPlanError):
             retain_process_root(
                 plan, initial, mapped, **base,

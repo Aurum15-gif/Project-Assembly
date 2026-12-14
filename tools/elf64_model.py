@@ -429,6 +429,7 @@ def retain_process_root(
         or kernel_root_physical >= (1 << 52)
         or kernel_root_physical % ELF64_PAGE_SIZE
         or kernel_root_physical == root_physical
+        or kernel_root_physical in physical_pages
         or direct_map_verified is not True
         or boot_map_verified is not True
         or not isinstance(kernel_mappings, (tuple, list))
