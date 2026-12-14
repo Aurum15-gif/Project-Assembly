@@ -34,6 +34,7 @@ default rel
 %include "include/ap_trampoline.inc"
 
 global kernel_entry
+global kernel_scheduler_report_ready
 global address_space_activation_stage_record
 global paging_root_set_info_record
 global address_space_build_stage
@@ -63,6 +64,9 @@ extern arch_serial_write_hex64
 extern kernel_breakpoint_count
 extern kernel_breakpoint_test_rsp
 extern kernel_breakpoint_test_rflags
+extern kernel_scheduler_init
+extern kernel_scheduler_enabled
+extern kernel_scheduler_tick
 extern cpu_detect
 extern acpi_discover
 extern fadt_parse
@@ -2303,24 +2307,17 @@ kernel_idle:
     loop .apic_timer_second_loop
 
     cli
-    ; Stop periodic delivery before inspecting and reporting the final count.
-    cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_X2APIC
-    je .apic_timer_stop_x2
-    mov rbx, [rel apic_info_record + APIC_INFO.local_apic_base]
-    mov dword [rbx + 0x320], 0x10020
-    jmp .apic_timer_stopped
-.apic_timer_stop_x2:
-    mov ecx, 0x832
-    mov eax, 0x10020
-    xor edx, edx
-    wrmsr
-.apic_timer_stopped:
+.apic_timer_measurement_complete:
+    ; Keep periodic vector-32 delivery active as the scheduler clock.
     cmp qword [rel kernel_apic_timer_ticks], 0
     je .apic_timer_failed
     lea rdi, [rel serial_apic_timer_ready]
     call arch_serial_write
     mov rdi, [rel kernel_apic_timer_ticks]
     call arch_serial_write_hex64
+    call kernel_scheduler_init
+    test eax, eax
+    jnz .scheduler_failed
     jmp .idle_loop
 
 .breakpoint_exception_smoke_failed:
@@ -2337,10 +2334,24 @@ kernel_idle:
     call arch_serial_write
     jmp kernel_halt
 .idle_loop:
-    lea rdi, [rel serial_kernel_idle]
-    call arch_serial_write
+    sti
     hlt
     jmp .idle_loop
+.scheduler_failed:
+    lea rdi, [rel serial_scheduler_failed]
+    call arch_serial_write
+    jmp kernel_halt
+
+; Emitted only after a thread observes the real A-B-A-B serial sequence.
+kernel_scheduler_report_ready:
+    sub rsp, 8
+    lea rdi, [rel serial_scheduler_ready]
+    call arch_serial_write
+    lea rdi, [rel serial_kernel_idle]
+    call arch_serial_write
+    add rsp, 8
+    ret
+
 .kernel_root_walk_failed:
     lea rdi, [rel serial_kernel_root_walk_failed]
     call arch_serial_write
@@ -2528,10 +2539,17 @@ kernel_irq_smoke_handler:
     xor eax, eax
     xor edx, edx
     wrmsr
-    ret
+    jmp .apic_timer_schedule
 .apic_timer_eoi_xapic:
     mov rax, [rel apic_info_record + APIC_INFO.local_apic_base]
     mov dword [rax + 0x0B0], 0
+.apic_timer_schedule:
+    cmp byte [rel kernel_scheduler_enabled], 0
+    je .apic_timer_callback_done
+    sub rsp, 8
+    call kernel_scheduler_tick
+    add rsp, 8
+.apic_timer_callback_done:
     ret
 
 .smoke_frame_bad_vector:
@@ -2571,6 +2589,10 @@ serial_apic_timer_ready:
     db 'Project Assembly: APIC timer ticks counted on serial for 1 s: ', 0
 serial_apic_timer_failed:
     db 'Project Assembly: APIC timer failed to deliver ticks during the one-second test', 13, 10, 0
+serial_scheduler_ready:
+    db 'Project Assembly: two kernel threads alternated output A-B-A-B', 13, 10, 0
+serial_scheduler_failed:
+    db 'Project Assembly: kernel scheduler initialization failed', 13, 10, 0
 serial_irq_dispatch_smoke_failed:
     db 'Project Assembly: software interrupt vector 32 dispatch smoke failed', 13, 10, 0
 serial_kernel_idle:
