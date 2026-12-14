@@ -50,6 +50,9 @@ global address_space_build_owner_detail
 global address_space_build_owner_pa
 global ap_startup_map_transaction_entry_ptr
 global ap_startup_map_transaction_loop_ptr
+global ap_startup_map_stack_loop_ptr
+global ap_startup_map_stack_loop_base
+global ap_startup_map_stack_loop_va
 global address_space_build_owner_owner
 global address_space_build_owner_flags
 global address_space_build_owner_probe_status
@@ -1963,6 +1966,12 @@ kernel_entry:
     mov rdi, [rel ap_startup_map_transaction_entry_ptr]
     call arch_serial_write_hex64
     mov rdi, [rel ap_startup_map_transaction_loop_ptr]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_map_stack_loop_ptr]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_map_stack_loop_base]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_map_stack_loop_va]
     call arch_serial_write_hex64
     lea rdi, [rel serial_ap_startup_map_progress]
     call arch_serial_write
@@ -4091,6 +4100,12 @@ ap_startup_map_callback_expected_end:
 ap_startup_map_transaction_entry_ptr:
     resq 1
 ap_startup_map_transaction_loop_ptr:
+    resq 1
+ap_startup_map_stack_loop_ptr:
+    resq 1
+ap_startup_map_stack_loop_base:
+    resq 1
+ap_startup_map_stack_loop_va:
     resq 1
 ap_startup_init_status:
     resd 1
