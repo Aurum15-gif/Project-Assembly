@@ -8,6 +8,25 @@ ARCH = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text(encoding="utf-8")
 IRQ_ABI = (ROOT / "include/irq_dispatch.inc").read_text(encoding="utf-8")
 DESC_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text(encoding="utf-8")
 ENTRY = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
+
+
+def _code(text: str) -> str:
+    """Return assembly with comments removed, one instruction per line.
+
+    Counting or ordering instructions on raw source also matches comments
+    (for example "ret" inside "returning"), so compare code only.
+    """
+    lines = (line.split(";", 1)[0].strip() for line in text.splitlines())
+    return "\n".join(line for line in lines if line)
+
+
+def _count_instruction(text: str, instruction: str) -> int:
+    return sum(1 for line in _code(text).splitlines() if line == instruction)
+
+
+def _instruction_index(text: str, instruction: str) -> int:
+    lines = _code(text).splitlines()
+    return lines.index(instruction)
 BOOT = (ROOT / "tools/qemu_boot_test.py").read_text(encoding="utf-8")
 
 
@@ -149,9 +168,11 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertNotIn("wrmsr", dispatch)
         self.assertNotIn("0x0B0", dispatch)
         self.assertEqual(dispatch.count("call rax"), 1)
-        self.assertEqual(dispatch.count("ret"), 1)
+        self.assertEqual(_count_instruction(dispatch, "ret"), 1)
         self.assertLess(dispatch.index("push rbx"), dispatch.index("call rax"))
-        self.assertLess(dispatch.index("pop rbx"), dispatch.index("ret"))
+        self.assertLess(
+            _instruction_index(dispatch, "pop rbx"), _instruction_index(dispatch, "ret")
+        )
         # The stub aligns RSP before calling this dispatcher. Saving RBX
         # makes RSP call-aligned for the registered callback under SysV ABI.
         self.assertEqual(dispatch.count("push rbx"), 1)
@@ -317,20 +338,32 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("wrmsr", x2apic)
         self.assertIn("mov rax, [rel apic_info_record + APIC_INFO.local_apic_base]", xapic)
         self.assertIn("mov dword [rax + 0x0B0], 0", xapic)
-        self.assertEqual(x2apic.count("ret"), 1)
-        self.assertEqual(xapic.count("ret"), 1)
+        self.assertEqual(_count_instruction(x2apic, "ret"), 1)
+        self.assertEqual(_count_instruction(xapic, "ret"), 1)
         self.assertLess(
-            x2apic.index("inc qword [rel kernel_apic_timer_ticks]"),
-            x2apic.index("wrmsr"),
-        )
-        self.assertLess(x2apic.index("wrmsr"), x2apic.index("ret"))
-        self.assertLess(
-            xapic.index("inc qword [rel kernel_apic_timer_ticks]"),
-            xapic.index("mov dword [rax + 0x0B0], 0"),
+            _instruction_index(x2apic, "inc qword [rel kernel_apic_timer_ticks]"),
+            _instruction_index(x2apic, "wrmsr"),
         )
         self.assertLess(
-            xapic.index("mov dword [rax + 0x0B0], 0"),
-            xapic.index("ret"),
+            _instruction_index(x2apic, "wrmsr"), _instruction_index(x2apic, "ret")
+        )
+        # The tick is counted once, before the mode branch, so it precedes
+        # the EOI on both the x2APIC and the xAPIC path.
+        self.assertLess(
+            _instruction_index(hardware, "inc qword [rel kernel_apic_timer_ticks]"),
+            _instruction_index(hardware, "mov dword [rax + 0x0B0], 0"),
+        )
+        self.assertLess(
+            _instruction_index(xapic, "mov dword [rax + 0x0B0], 0"),
+            _instruction_index(xapic, "ret"),
+        )
+
+    def test_instruction_helpers_ignore_comments(self):
+        source = "    ; returning through IRETQ\n    wrmsr\n    ret ; done\n"
+        self.assertEqual(source.count("ret"), 2)
+        self.assertEqual(_count_instruction(source, "ret"), 1)
+        self.assertLess(
+            _instruction_index(source, "wrmsr"), _instruction_index(source, "ret")
         )
 
     def test_pit_reference_poll_is_bounded_and_fails_closed(self):
