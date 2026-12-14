@@ -2454,6 +2454,15 @@ kernel_idle:
     mov r12, [rel paging_smp_info_record + PAGING_SMP_INFO.cpus_pointer]
     mov rdi, r12
     call arch_serial_write_hex64
+    lea rdi, [rel serial_tlb_ipi_diag_bsp]
+    call arch_serial_write
+    mov edi, [rel apic_info_record + APIC_INFO.bsp_apic_id]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_tlb_ipi_diag_current]
+    call arch_serial_write
+    call paging_smp_current_apic_id
+    mov edi, eax
+    call arch_serial_write_hex64
     test r12, r12
     jz .tlb_ipi_diag_cpu_done
     lea rdi, [rel serial_tlb_ipi_diag_cpuflags]
@@ -2742,6 +2751,10 @@ serial_tlb_ipi_diag_cpuptr:
     db 'SMP CPU array: ', 0
 serial_tlb_ipi_diag_cpuflags:
     db 'BSP CPU flags: ', 0
+serial_tlb_ipi_diag_bsp:
+    db 'APIC_INFO BSP ID: ', 0
+serial_tlb_ipi_diag_current:
+    db 'Current APIC ID: ', 0
 serial_scheduler_ready:
     db 'Project Assembly: two kernel threads alternated output A-B-A-B', 13, 10, 0
 serial_scheduler_failed:
