@@ -86,6 +86,10 @@ global ap_startup_page_descriptor_type
 global ap_startup_page_descriptor_base
 global ap_startup_page_descriptor_length
 global ap_startup_page_descriptor_attributes
+global ap_startup_page_walk_status
+global ap_startup_page_walk_physical
+global ap_startup_page_walk_size
+global ap_startup_page_walk_flags
 extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
