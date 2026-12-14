@@ -11,8 +11,11 @@ mapping flags. Segments that share a page are rejected even when their byte
 ranges do not overlap, so the initial loader never has to merge conflicting
 page permissions. The plan is capped at 65,536 user pages. Startup validates
 both an RX file-backed segment and an RW BSS-only segment, then verifies that
-a byte-disjoint shared-page case is rejected. This remains planning only:
-no physical pages or PTEs are allocated, copied, zeroed, or activated.
+a byte-disjoint shared-page case is rejected. Native validation run #2992
+passed all 17 required gates on four-vCPU QEMU/OVMF, including native
+assembly/linking, the page-plan boot smoke, all three AP scheduler workers,
+and NMI, machine-check, and double-fault/IST1 delivery. This remains planning
+only: no physical pages or PTEs are allocated, copied, zeroed, or activated.
 
 ## Latest completed milestone — M205: validate static ELF64 load plans (Stage 4)
 
