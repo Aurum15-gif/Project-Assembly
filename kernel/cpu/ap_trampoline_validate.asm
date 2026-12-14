@@ -38,6 +38,7 @@ EXTERN ap_startup_page_walk_status
 EXTERN ap_startup_page_walk_physical
 EXTERN ap_startup_page_walk_size
 EXTERN ap_startup_page_walk_flags
+EXTERN ap_startup_code_range_stage
 EXTERN paging_capture_context
 EXTERN cache_policy_capture
 EXTERN cache_policy_range_is_wb
@@ -571,6 +572,7 @@ ap_trampoline_validate_owned_range:
     sub rsp, 72                     ; PAGING_RESULT at [rsp], call-site aligned
     mov rbx, rdi                    ; request
     mov ebp, ecx                    ; required owner ID
+    mov dword [rel ap_startup_code_range_stage], 1
     mov r12, [rdi + AP_TRAMPOLINE_REQUEST.cookie]
     test r12, r12
     jz .owned_bad
@@ -628,6 +630,7 @@ ap_trampoline_validate_owned_range:
     call ap_trampoline_validate_canonical
     test eax, eax
     jz .owned_bad
+    mov dword [rel ap_startup_code_range_stage], 2
 
     ; Stack and CPU-local size policy is intentionally bounded. Stack ranges
     ; are page-granular; CPU-local objects may begin/end within their pages.
@@ -646,6 +649,7 @@ ap_trampoline_validate_owned_range:
     jz .owned_bad
     cmp rax, [r15 + PAGE_ALLOCATOR_INFO.generation]
     jne .owned_bad
+    mov dword [rel ap_startup_code_range_stage], 3
 
 .owned_page_loop:
     cmp r13, r14
@@ -659,6 +663,7 @@ ap_trampoline_validate_owned_range:
     call ap_trampoline_walk_one
     test eax, eax
     jnz .owned_bad
+    mov dword [rel ap_startup_code_range_stage], 4
     mov eax, [rsp + PAGING_RESULT.effective_flags]
     and eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_USER | PAGING_RESULT_NO_EXECUTE)
     cmp ebp, PAGE_OWNER_KERNEL
@@ -671,6 +676,7 @@ ap_trampoline_validate_owned_range:
     jne .owned_bad                    ; kernel entry code is supervisor RO and executable
 .owned_permissions_done:
     AP_REQUIRE_WB_LEAF .owned_bad
+    mov dword [rel ap_startup_code_range_stage], 5
 
     ; Convert the page-aligned VA walk result to one full physical page and
     ; query the allocator's checked ownership ledger. This also rejects a
@@ -678,6 +684,7 @@ ap_trampoline_validate_owned_range:
     mov rsi, [rsp + PAGING_RESULT.physical_address]
     test rsi, 4095
     jnz .owned_bad
+    mov dword [rel ap_startup_code_range_stage], 6
     mov rax, [rsp + 64]
     test rax, rax
     jz .owned_expected_phys_ok
@@ -742,6 +749,7 @@ ap_trampoline_validate_owned_range:
 .owned_kernel_reservation_done:
     cmp r9d, 1
     jne .owned_bad
+    mov dword [rel ap_startup_code_range_stage], 7
 
 .owned_page_advance:
     add r13, PAGE_ALLOCATOR_PAGE_SIZE
@@ -749,6 +757,7 @@ ap_trampoline_validate_owned_range:
     jmp .owned_page_loop
 
 .owned_pages_done:
+    mov dword [rel ap_startup_code_range_stage], 8
     mov rax, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.expected_allocator_generation]
     cmp rax, [r15 + PAGE_ALLOCATOR_INFO.generation]
     jne .owned_bad
