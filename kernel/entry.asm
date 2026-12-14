@@ -38,6 +38,7 @@ global kernel_entry
 global kernel_scheduler_report_ready
 global ap_entry
 global ap_startup_resource_request
+global ap_startup_resource_failure_stage
 global apic_info_record
 global lapic_mapping_status
 global paging_smp_info_record
