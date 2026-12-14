@@ -192,6 +192,8 @@ skipped and allocator claims/releases remain disabled by the SMP gate.
 reference model, sender/callback contracts, vector installation, EOI behavior,
 the required self-IPI serial marker, and the M189 AP INIT target-ID marker. These
 source/host tests do not execute the NASM routines or deliver a hardware IPI.
-Native assembly/link and QEMU/OVMF validation remain required; no SIPI,
-per-CPU AP admission, or remote multi-CPU shootdown is claimed. CR3 activation, ECAM/device MMIO, USB writes,
-and target-SSD writes remain disabled.
+Native assembly/link and QEMU/OVMF validation remain required. M194–M196 now
+execute the first AP through SIPI, install its per-CPU descriptors, and require
+AP-local cache qualification before ARRIVED; the AP is still not admitted to
+the online CPU inventory and no remote multi-CPU shootdown is claimed. CR3
+activation, ECAM/device MMIO, USB writes, and target-SSD writes remain disabled.
