@@ -130,8 +130,16 @@ for approval, and do not end a task with an unmerged finished PR.
   unmerged PR, finish and merge that PR first.
 - Open the PR as a draft only while work is unfinished. When the change is
   complete, mark it ready for review.
-- **Do not merge PRs yourself.** The hourly Claude checker
-  runs them and squash-merges every passing, mergeable, non-`do-not-merge` PR
+- **Passing PRs merge automatically.** The Auto-merge workflow squash-merges a
+  ready (non-draft) PR about a minute after its native validation passes on
+  the PR's latest commit. Opt a PR out with the `do-not-merge` label.
+- **Keep the pipeline moving.** Do not wait for a merge before starting the
+  next PR. When an earlier PR of yours merges and a later one conflicts with
+  `main`, merge `main` into the later PR, fix conflicts and any test that the
+  combination breaks, and push; CI and auto-merge then run again.
+- **Do not merge PRs yourself.** Auto-merge and the hourly Claude checker
+  (a backup)
+  run checks and squash-merge every passing, mergeable, non-`do-not-merge` PR
   (drafts included, unless the description says WIP). On 2026-12-13 four
   self-merged PRs (#61, #63, #64, #71) broke `main` and had to be reverted.
 - So: push, mark the PR ready, and move on to the next piece of work. Never
