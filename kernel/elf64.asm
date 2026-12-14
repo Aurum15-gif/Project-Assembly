@@ -445,6 +445,7 @@ kernel_elf64_build_page_plan:
     jz .pg_invalid
     cmp rax, ELF64_MAX_USER_PAGES
     ja .pg_capacity
+    mov [r12 + ELF64_PAGE_SEGMENT.page_count], rax
     mov rsi, rax
     shl rsi, 12                  ; bounded because page count <= 65536
     add rsi, rdx                 ; exclusive page-aligned end
@@ -453,7 +454,6 @@ kernel_elf64_build_page_plan:
     cmp rsi, rax
     ja .pg_invalid
     mov [r12 + ELF64_PAGE_SEGMENT.virtual_page_base], rdx
-    mov [r12 + ELF64_PAGE_SEGMENT.page_count], rax
     mov [r12 + ELF64_PAGE_SEGMENT.first_page_offset], edi
 
     ; Reject any page sharing, even when the original byte ranges did not
