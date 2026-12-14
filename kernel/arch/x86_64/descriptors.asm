@@ -609,6 +609,10 @@ isr_ap_timer_irq33:
     and rsp, -16
     call kernel_timer_irq_dispatch
     mov rsp, r12
+    test rax, rax
+    jz .ap_timer_restore_current
+    mov rsp, rax
+.ap_timer_restore_current:
     pop r15
     pop r14
     pop r13
