@@ -2365,6 +2365,8 @@ for token in (
     "APIC_ICR_STARTUP_BASE",
     "APIC_MSR_X2APIC_ICR",
     "APIC_ICR_POLL_BUDGET",
+    "apic_info_record",
+    "lapic_mapping_status",
 ):
     if token not in APIC:
         raise AssertionError(f"BSP APIC discovery/transport is missing {token}")
