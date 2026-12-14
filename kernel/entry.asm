@@ -3679,6 +3679,24 @@ kernel_idle:
     call arch_serial_write_hex64
     mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.cache_error]
     call arch_serial_write_hex64
+    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.descriptor_state]
+    call arch_serial_write_hex64
+    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state]
+    call arch_serial_write_hex64
+    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags]
+    call arch_serial_write_hex64
+    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error]
+    call arch_serial_write_hex64
+    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
+    call arch_serial_write_hex64
+    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_thread]
+    call arch_serial_write_hex64
+    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_idle_entry]
+    call arch_serial_write_hex64
+    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_a_frame]
+    call arch_serial_write_hex64
+    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_b_frame]
+    call arch_serial_write_hex64
     mov edi, [rel ap_startup_local_cache_policy_info + CACHE_POLICY_INFO.last_error]
     call arch_serial_write_hex64
     mov edi, [rel ap_startup_local_cache_policy_info + CACHE_POLICY_INFO.flags]
