@@ -7,6 +7,8 @@ default rel
 
 %include "include/x86_64_descriptor.inc"
 %include "include/irq_dispatch.inc"
+%include "include/apic_info.inc"
+%include "include/paging_smp.inc"
 
 %include "include/transition_state.inc"
 
@@ -37,6 +39,14 @@ extern arch_serial_write
 extern arch_serial_write_hex64
 extern kernel_scheduler_switch_frame
 extern address_space_build_stage
+extern apic_info_record
+extern paging_smp_info_record
+extern paging_smp_ipi_smoke_armed
+extern paging_smp_ipi_smoke_count
+extern paging_smp_ipi_last_error
+extern paging_smp_current_apic_id
+extern paging_smp_find_cpu
+extern paging_smp_handle_tlb_ipi
 
 
 %define TSS_SIZE                    BSP_TSS_SIZE
@@ -159,6 +169,13 @@ arch_init_descriptors:
     ; IF remains clear; hardware routing is deliberately not enabled here.
     lea rdi, [rel idt_table + (32 * BSP_IDT_GATE_BYTES)]
     lea rsi, [rel isr_timer_irq32]
+    xor edx, edx
+    call idt_set_gate
+
+    ; Install the owner-validated TLB shootdown IPI vector. The handler is
+    ; present before the BSP publishes the sender callback or enables IF.
+    lea rdi, [rel idt_table + (PAGING_SMP_VECTOR_TLB * BSP_IDT_GATE_BYTES)]
+    lea rsi, [rel isr_tlb_ipi]
     xor edx, edx
     call idt_set_gate
 
@@ -379,6 +396,11 @@ ISR_ERROR_CODE    29
 ISR_ERROR_CODE    30
 ISR_NO_ERROR_CODE 31
 
+isr_tlb_ipi:
+    push qword 0
+    push qword PAGING_SMP_VECTOR_TLB
+    jmp isr_common
+
 isr_default:
     push qword 0
     push qword 255
@@ -489,6 +511,55 @@ isr_common_end:
 ; serial/diagnostic output, then halt. No recovery is attempted yet.
 kernel_exception_dispatch:
     cli
+    ; The TLB shootdown IPI is handled on the receiving CPU with IF clear.
+    ; The armed self-IPI smoke uses the same hardware vector but bypasses the
+    ; mailbox handler, proving real delivery/EOI before any AP is admitted.
+    cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], PAGING_SMP_VECTOR_TLB
+    jne .exception_check_breakpoint
+    cmp byte [rel paging_smp_ipi_smoke_armed], 1
+    jne .exception_tlb_ipi_live
+    push r12
+    call paging_smp_current_apic_id
+    cmp eax, [rel apic_info_record + APIC_INFO.bsp_apic_id]
+    jne .exception_tlb_ipi_smoke_wrong_cpu
+    mov byte [rel paging_smp_ipi_smoke_armed], 0
+    inc qword [rel paging_smp_ipi_smoke_count]
+    mov dword [rel paging_smp_ipi_last_error], 0
+    pop r12
+    jmp .exception_tlb_ipi_eoi
+.exception_tlb_ipi_smoke_wrong_cpu:
+    mov dword [rel paging_smp_ipi_last_error], PAGING_SMP_STATUS_OWNER
+    pop r12
+    jmp .exception_tlb_ipi_eoi
+.exception_tlb_ipi_live:
+    push r12
+    call paging_smp_current_apic_id
+    mov esi, eax
+    lea rdi, [rel paging_smp_info_record]
+    call paging_smp_find_cpu
+    test rax, rax
+    jz .exception_tlb_ipi_no_cpu
+    mov rdi, rax
+    call paging_smp_handle_tlb_ipi
+    mov [rel paging_smp_ipi_last_error], eax
+    pop r12
+    jmp .exception_tlb_ipi_eoi
+.exception_tlb_ipi_no_cpu:
+    mov dword [rel paging_smp_ipi_last_error], PAGING_SMP_STATUS_NOT_FOUND
+    pop r12
+.exception_tlb_ipi_eoi:
+    cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_X2APIC
+    jne .exception_tlb_ipi_eoi_xapic
+    mov ecx, APIC_MSR_X2APIC_EOI
+    xor eax, eax
+    xor edx, edx
+    wrmsr
+    ret
+.exception_tlb_ipi_eoi_xapic:
+    mov rax, [rel apic_info_record + APIC_INFO.local_apic_base]
+    mov dword [rax + APIC_XAPIC_EOI_OFFSET], 0
+    ret
+.exception_check_breakpoint:
     ; #BP is a resumable kernel exception: the CPU saved the address after
     ; INT3, so count it and return through the common IRETQ frame.
     cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 3
