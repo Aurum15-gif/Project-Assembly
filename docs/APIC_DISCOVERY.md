@@ -44,6 +44,23 @@ per-AP execution resources, or admit an AP to the scheduler. The existing
 fixed TLB IPI transport remains separate and is still exercised by the BSP
 self-delivery smoke.
 
+## Milestone 190 — bounded SIPI delivery for a prepared trampoline
+
+`apic_send_startup_sequence` accepts only the same request and command
+sequence that `ap_trampoline_prepare` has successfully published. It
+rechecks the exact below-1-MiB image page, identity-mapped image alias, SIPI
+vector, READY mailbox state, APIC destination/mode, CR3, stack, entry,
+CPU-local pointer, and both generation tokens. It independently rebuilds the
+INIT template from the validated MADT before allowing hardware delivery.
+
+The sender requires IF clear, the owner-verified global paging lock, and an
+online count of exactly one. Both xAPIC and x2APIC paths poll ICR delivery
+status with finite budgets. It sends two SIPIs with a bounded 200-us PIT
+channel-2 interval and restores the previous speaker/gate bits. It never
+modifies the mailbox. This is a transport primitive only: BSP startup does
+not yet prepare a mailbox or call the SIPI sender, so APs remain offline.
+The QEMU boot gate still tests INIT delivery, not AP trampoline execution.
+
 ## Milestone 184 — bounded PIT reference polling
 
 The one-second Stage 1 timer gate uses 100 PIT channel-2 intervals of 11,932
@@ -101,9 +118,9 @@ Milestone 75 adds a separate, packaged AP trampoline image and a mailbox
 preparation helper. See `docs/AP_TRAMPOLINE.md` for its image/ABI, transition,
 and activation boundary. The BSP probe and INIT/SIPI command-template format
 below remain read-only; the v75 helper only fills the SIPI vector after its
-below-1-MiB page/root provenance callbacks succeed. M189 sends INIT only; SIPI
-delivery remains disabled until the trampoline's execution environment and
-per-CPU resources are ready.
+below-1-MiB page/root provenance callbacks succeed. M190 adds a bounded SIPI sender for a fully prepared mailbox. Startup does not
+yet call the preparation helper or sender; the trampoline's resource setup,
+AP entry execution, and per-CPU admission remain disconnected.
 
 ## Scope
 

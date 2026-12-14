@@ -202,3 +202,4 @@ Notes:
 | M187 | Preemptive BSP scheduler with two alternating kernel threads | docs/SCHEDULER.md + QEMU serial gate |
 | M188 | Bounded BSP TLB IPI transport and real self-delivery smoke | docs/APIC_DISCOVERY.md + docs/PAGING_SMP.md |
 | M189 | Bounded AP INIT assert/deassert transport and QEMU delivery smoke | docs/APIC_DISCOVERY.md + docs/AP_TRAMPOLINE.md |
+| M190 | Bounded xAPIC/x2APIC SIPI delivery for a prepared trampoline mailbox | docs/APIC_DISCOVERY.md + docs/AP_TRAMPOLINE.md |

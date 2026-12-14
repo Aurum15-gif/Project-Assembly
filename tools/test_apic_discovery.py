@@ -167,7 +167,138 @@ def send_init_sequence(probe: Probe, sequence: dict[str, int] | None, *,
         return TIMEOUT
     return OK
 
+def send_startup_sequence(
+    probe: Probe,
+    sequence: dict[str, int] | None,
+    *,
+    image_physical: int,
+    mailbox: dict[str, int],
+    root_physical: int = 0x200000,
+    launch_generation: int = 7,
+    root_generation: int = 9,
+    lock_owned: bool = True,
+    interrupts_disabled: bool = True,
+    online_count: int = 1,
+    delivery_complete: bool = True,
+    delay_ok: bool = True,
+) -> int:
+    """Model the hardware sender's fail-closed READY-mailbox contract."""
+    if probe.status != OK or sequence is None:
+        return STATE
+    if not lock_owned or not interrupts_disabled:
+        return LOCK
+    if online_count != 1:
+        return STATE
+    destination = sequence.get("destination_id", -1)
+    status, expected = prepare_sequence(probe, destination)
+    if status != OK or expected is None:
+        return status
+    if any(sequence.get(key) != value for key, value in expected.items()
+           if key != "startup_low_base"):
+        return INVALID
+    if not 0x1000 <= image_physical <= 0xFF000 or image_physical % 4096:
+        return INVALID
+    vector_command = ICR_STARTUP_BASE | (image_physical >> 12)
+    if not 1 <= (vector_command & 0xFF) <= 0xFF:
+        return INVALID
+    if sequence.get("startup_low_base") != vector_command:
+        return INVALID
+    required = {
+        "state": 1, "error": 0, "apic_id": destination,
+        "mode": probe.mode, "cr3_low": root_physical,
+        "launch_generation": launch_generation,
+        "root_generation": root_generation,
+        "local_apic_base": probe.base,
+    }
+    if any(mailbox.get(key) != value for key, value in required.items()):
+        return STATE
+    if not root_physical or not launch_generation or not root_generation:
+        return INVALID
+    if not delivery_complete or not delay_ok:
+        return TIMEOUT
+    return OK
+
+
 class ApicDiscoveryModelTests(unittest.TestCase):
+    def test_sipi_sender_requires_ready_mailbox_and_exact_low_page_vector(self) -> None:
+        p = probe_bsp()
+        status, seq = prepare_sequence(p, 1)
+        self.assertEqual(status, OK)
+        assert seq is not None
+        mailbox = {
+            "state": 1, "error": 0, "apic_id": 1, "mode": 1,
+            "cr3_low": 0x200000, "launch_generation": 7,
+            "root_generation": 9, "local_apic_base": 0xFEE00000,
+        }
+        prepared = {**seq, "startup_low_base": ICR_STARTUP_BASE | 0x80}
+        self.assertEqual(send_startup_sequence(
+            p, prepared, image_physical=0x80000, mailbox=mailbox
+        ), OK)
+        self.assertEqual(send_startup_sequence(
+            p, {**prepared, "startup_low_base": 0x600},
+            image_physical=0x80000, mailbox=mailbox
+        ), INVALID)
+        self.assertEqual(send_startup_sequence(
+            p, prepared, image_physical=0x100000, mailbox=mailbox
+        ), INVALID)
+        self.assertEqual(send_startup_sequence(
+            p, prepared, image_physical=0x80000,
+            mailbox={**mailbox, "state": 0}
+        ), STATE)
+        self.assertEqual(send_startup_sequence(
+            p, prepared, image_physical=0x80000,
+            mailbox={**mailbox, "apic_id": 0}
+        ), STATE)
+
+    def test_sipi_sender_preserves_full_x2apic_destination(self) -> None:
+        p = probe_bsp(
+            features=APIC_FEATURE | MSR_FEATURE | X2APIC_FEATURE,
+            apic_base_msr=APIC_ENABLED | APIC_BSP | APIC_X2 | 0xFEE00000,
+            processors=(Processor(0, 0x123, 1, 9), Processor(1, 0xFEDCBA98, 1, 9)),
+            x2apic_id=0x123,
+        )
+        status, seq = prepare_sequence(p, 0xFEDCBA98)
+        self.assertEqual(status, OK)
+        assert seq is not None
+        mailbox = {
+            "state": 1, "error": 0, "apic_id": 0xFEDCBA98, "mode": 2,
+            "cr3_low": 0x200000, "launch_generation": 7,
+            "root_generation": 9, "local_apic_base": p.base,
+        }
+        prepared = {**seq, "startup_low_base": ICR_STARTUP_BASE | 0x80}
+        self.assertEqual(send_startup_sequence(
+            p, prepared, image_physical=0x80000, mailbox=mailbox
+        ), OK)
+
+    def test_sipi_sender_requires_bsp_only_lock_and_bounded_delivery(self) -> None:
+        p = probe_bsp()
+        status, seq = prepare_sequence(p, 1)
+        self.assertEqual(status, OK)
+        assert seq is not None
+        mailbox = {
+            "state": 1, "error": 0, "apic_id": 1, "mode": 1,
+            "cr3_low": 0x200000, "launch_generation": 7,
+            "root_generation": 9, "local_apic_base": p.base,
+        }
+        prepared = {**seq, "startup_low_base": ICR_STARTUP_BASE | 0x80}
+        self.assertEqual(send_startup_sequence(
+            p, prepared, image_physical=0x80000, mailbox=mailbox,
+            lock_owned=False
+        ), LOCK)
+        self.assertEqual(send_startup_sequence(
+            p, prepared, image_physical=0x80000, mailbox=mailbox,
+            online_count=2
+        ), STATE)
+        self.assertEqual(send_startup_sequence(
+            p, prepared, image_physical=0x80000, mailbox=mailbox,
+            delivery_complete=False
+        ), TIMEOUT)
+        self.assertEqual(send_startup_sequence(
+            p, prepared, image_physical=0x80000, mailbox=mailbox,
+            delay_ok=False
+        ), TIMEOUT)
+
+
     def test_valid_xapic_probe(self) -> None:
         p = probe_bsp()
         self.assertEqual((p.status, p.mode, p.base, p.bsp_id, p.ap_count),
@@ -381,7 +512,7 @@ class ApicSourceContractTests(unittest.TestCase):
 
     def test_init_sender_is_bounded_and_sends_only_init_assert_deassert(self) -> None:
         sender = ASM.split("apic_send_init_sequence:", 1)[1].split(
-            "apic_tlb_ipi_eoi:", 1
+            "apic_send_startup_sequence:", 1
         )[0]
         for token in (
             "paging_global_lock_is_owned", "test rax, 0x200",
@@ -397,6 +528,26 @@ class ApicSourceContractTests(unittest.TestCase):
         self.assertIn("call .delay_10ms", sender)
         self.assertNotIn("mov eax, [r13 + APIC_IPI_SEQUENCE.startup_low_base]", sender)
         self.assertIn("APIC_INIT_DELAY_POLL_BUDGET", sender)
+
+    def test_sipi_transport_validates_prepared_mailbox_and_sends_twice(self) -> None:
+        self.assertIn("GLOBAL apic_send_startup_sequence", ASM)
+        sender = ASM.split("apic_send_startup_sequence:", 1)[1].split(
+            "apic_tlb_ipi_eoi:", 1
+        )[0]
+        for token in (
+            "AP_TRAMPOLINE_STATE_READY", "AP_TRAMPOLINE_MAILBOX.apic_id",
+            "AP_TRAMPOLINE_MAILBOX.launch_generation",
+            "AP_TRAMPOLINE_MAILBOX.root_generation",
+            "AP_TRAMPOLINE_MAILBOX.stack_top", "AP_TRAMPOLINE_MAILBOX.entry",
+            "AP_TRAMPOLINE_MAILBOX.cpu_local",
+            "APIC_ICR_STARTUP_BASE", "APIC_ICR_POLL_BUDGET",
+            "APIC_SIPI_DELAY_PIT_TICKS", "APIC_SIPI_DELAY_POLL_BUDGET",
+            "PAGING_SMP_INFO.online_count", "paging_global_lock_is_owned",
+            "APIC_MSR_X2APIC_ICR", "APIC_XAPIC_ICR_LOW_OFFSET",
+            "APIC_XAPIC_ICR_HIGH_OFFSET", "APIC_STATUS_TIMEOUT",
+        ):
+            self.assertIn(token, sender)
+        self.assertEqual(sender.count("call .sipi_send_command"), 2)
 
     def test_fixed_ipi_sender_is_bounded_and_lock_owned(self) -> None:
         sender = ASM.split("apic_send_fixed_ipi:", 1)[1].split("apic_send_init_sequence:", 1)[0]
@@ -452,7 +603,7 @@ class ApicSourceContractTests(unittest.TestCase):
     def test_init_transport_is_bounded_and_requires_owned_lock(self) -> None:
         self.assertIn("GLOBAL apic_send_init_sequence", ASM)
         sender = ASM.split("apic_send_init_sequence:", 1)[1].split(
-            "apic_tlb_ipi_eoi:", 1
+            "apic_send_startup_sequence:", 1
         )[0]
         for token in (
             "pushfq", "test rax, 0x200", "call paging_global_lock_is_owned",

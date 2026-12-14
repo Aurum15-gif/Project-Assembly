@@ -1,8 +1,7 @@
-; Project Assembly BSP Local APIC discovery, fixed-IPI transport, and
-; startup-sequence ABI. Discovery/planning remain read-only. The fixed TLB-IPI
-; sender uses only the already-enabled BSP APIC mode; the separate bounded INIT
-; sender requires the owner lock and the caller-authorized xAPIC mapping or
-; x2APIC MSR path. Neither routine enables APIC mode or sends a SIPI.
+; Project Assembly BSP Local APIC discovery, fixed-IPI, INIT, and SIPI ABI.
+; Discovery/planning remain read-only. The fixed TLB-IPI sender uses the
+; already-enabled BSP APIC mode. INIT and SIPI senders require the owner lock;
+; SIPI additionally requires a READY mailbox from trampoline preparation.
 
 %define APIC_INFO_FLAG_VALID             (1 << 0)
 %define APIC_INFO_FLAG_ENABLED           (1 << 1)
@@ -44,6 +43,8 @@
 %define APIC_ICR_STARTUP_BASE            0x00000600
 %define APIC_INIT_DELAY_PIT_TICKS         11932
 %define APIC_INIT_DELAY_POLL_BUDGET      0x01000000
+%define APIC_SIPI_DELAY_PIT_TICKS         239
+%define APIC_SIPI_DELAY_POLL_BUDGET       0x01000000
 
 struc APIC_INFO
     .flags:                         resd 1
@@ -81,8 +82,9 @@ endstruc
 ;
 ; apic_prepare_startup_sequence(RDI=APIC_INFO*, RSI=destination APIC ID,
 ;                               RDX=APIC_IPI_SEQUENCE*) -> APIC_STATUS_*.
-; Produces command fields only. The SIPI vector remains zero until a future
-; validated low-memory trampoline is reserved. No hardware register is written.
+; Produces INIT/SIPI template fields only; the SIPI vector remains zero here.
+; ap_trampoline_prepare fills the vector only after low-page and root proofs.
+; No hardware register is written.
 ;
 ; apic_send_fixed_ipi(RDI=APIC_INFO*, RSI=destination APIC ID, EDX=vector)
 ; -> APIC_STATUS_*. Only PAGING_SMP_VECTOR_TLB is accepted. Caller must have
@@ -91,7 +93,13 @@ endstruc
 ; apic_send_init_sequence(RDI=APIC_INFO*, RSI=prepared APIC_IPI_SEQUENCE*)
 ; -> APIC_STATUS_*. Requires IF=0 and the owner-verified mutation lock. Sends
 ; INIT assert/deassert with finite ICR polling and two bounded 10-ms PIT-channel-2
-; delays. It deliberately does not send SIPI; the target AP remains waiting for one.
+; delays.
+;
+; apic_send_startup_sequence(RDI=APIC_INFO*, RSI=prepared APIC_IPI_SEQUENCE*,
+;                            RDX=prepared AP_TRAMPOLINE_REQUEST*)
+; -> APIC_STATUS_*. Requires a READY mailbox published by ap_trampoline_prepare,
+; the exact low-memory SIPI vector, IF=0, the owner lock, and one online BSP.
+; Sends two fixed SIPIs with bounded ICR polling and a 200-us PIT interval.
 ;
 ; apic_send_tlb_ipi is the PAGING_SMP_INFO.send_ipi callback. It validates the
 ; destination descriptor/request generation, then delegates to the fixed-IPI

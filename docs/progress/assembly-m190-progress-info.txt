@@ -1,0 +1,25 @@
+Milestone M190 — bounded SIPI delivery for a prepared AP trampoline
+
+Objective
+- Add the hardware SIPI transport needed after INIT and successful trampoline mailbox preparation.
+- Keep the sender fail-closed: no command may be sent unless the exact low-memory image page, SIPI vector, READY mailbox, destination identity, root, and generations agree.
+
+Implementation
+- Add apic_send_startup_sequence for the probed xAPIC/x2APIC mode.
+- Require IF clear, the owner-verified global paging mutation lock, and exactly one online CPU.
+- Rebuild the INIT/SIPI destination template from the validated MADT and compare all destination and INIT fields.
+- Verify the request refers to the kernel's APIC_INFO and sequence records, the image is the identity-mapped physical page below 1 MiB, and the SIPI vector is derived from that page.
+- Verify mailbox READY/error state, APIC ID, APIC mode, CR3, stack top, entry, CPU-local pointer, local APIC base, NXE flag, and launch/root generation values.
+- Poll xAPIC/x2APIC ICR delivery status with finite budgets. Send two SIPIs separated by a bounded ~200-us PIT channel-2 interval; restore the prior speaker/gate bits.
+- Do not modify or claim the mailbox from the BSP sender.
+
+Boundary
+- This milestone adds the SIPI transport primitive only. BSP startup does not yet call ap_trampoline_prepare or apic_send_startup_sequence.
+- No AP is launched or admitted; the QEMU readiness gate continues to require the M189 INIT marker and exactly one online CPU.
+- AP entry execution, AP-local descriptor/TSS/IST setup, scheduler participation, and remote TLB shootdown remain future Stage 3 work.
+
+Validation
+- Added reference-model tests for READY mailbox validation, exact low-page vector derivation, lock/IF and BSP-only constraints, and delivery/delay timeout outcomes.
+- Added source contracts for the xAPIC/x2APIC ICR paths, finite polling, full mailbox binding, and two-SIPI sequence.
+- Local make check and make native-build have not been run in this environment. CI results will be recorded after the PR run.
+- Physical hardware validation not performed.
