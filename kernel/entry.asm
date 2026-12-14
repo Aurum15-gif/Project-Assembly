@@ -1984,6 +1984,34 @@ kernel_entry:
     call arch_serial_write_hex64
     mov rdi, [rel ap_trampoline_resources_init_debug_leaf_entry]
     call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_startup_init_registry]
+    call arch_serial_write
+    mov rax, [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.page_access_info]
+    mov edi, [rax + PAGE_ACCESS_INFO.mapping_count]
+    call arch_serial_write_hex64
+    mov edi, [rax + PAGE_ACCESS_INFO.mapping_capacity]
+    call arch_serial_write_hex64
+    mov rdi, [rax + PAGE_ACCESS_INFO.allocator_generation]
+    call arch_serial_write_hex64
+    mov rax, [rax + PAGE_ACCESS_INFO.mappings_pointer]
+    mov rdi, [rax + PAGE_ACCESS_RANGE.virtual_base]
+    call arch_serial_write_hex64
+    mov rdi, [rax + PAGE_ACCESS_RANGE.physical_base]
+    call arch_serial_write_hex64
+    mov rdi, [rax + PAGE_ACCESS_RANGE.page_count]
+    call arch_serial_write_hex64
+    mov edi, [rax + PAGE_ACCESS_RANGE.owner_id]
+    call arch_serial_write_hex64
+    mov edi, [rax + PAGE_ACCESS_RANGE.flags]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.stack_alias]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.cpu_local_alias]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    call arch_serial_write_hex64
     mov rax, [rel inactive_root_smoke_space_context + PAGING_SPACE_CONTEXT.active_paging_info]
     mov edi, [rax + PAGING_INFO.flags]
     call arch_serial_write_hex64
@@ -3720,6 +3748,8 @@ serial_ap_startup_init_ranges:
     db 'Project Assembly: AP init active-info/stack base/top/input base/bytes (hex): ', 0
 serial_ap_startup_init_pte:
     db 'Project Assembly: AP init alias effective-flags/page-size/leaf-entry/active-flags/efer (hex): ', 0
+serial_ap_startup_init_registry:
+    db 'Project Assembly: AP init registry count/capacity/generation/row VA/PA/pages/owner/flags/aliases/physical bases (hex): ', 0
 serial_ap_startup_resources_failed:
     db 'Project Assembly: AP startup resource reservation failed; stage (hex): ', 0
 serial_page_allocator_unavailable:
