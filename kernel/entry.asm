@@ -150,7 +150,6 @@ extern mmio_registry_authorize_mapping
 extern cache_policy_range_is_uc
 extern paging_smp_init
 extern paging_smp_set_ipi_sender
-extern paging_smp_current_apic_id
 extern paging_smp_bsp_root_handoff
 extern paging_global_lock_try_acquire
 extern paging_global_lock_release
@@ -2428,91 +2427,6 @@ kernel_idle:
     cli
     lea rdi, [rel serial_tlb_ipi_failed]
     call arch_serial_write
-    lea rdi, [rel serial_tlb_ipi_diag_setup]
-    call arch_serial_write
-    mov edi, [rel paging_smp_ipi_setup_status]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_tlb_ipi_diag_send]
-    call arch_serial_write
-    mov edi, [rel paging_smp_ipi_send_status]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_tlb_ipi_diag_error]
-    call arch_serial_write
-    mov edi, [rel paging_smp_ipi_last_error]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_tlb_ipi_diag_count]
-    call arch_serial_write
-    mov rdi, [rel paging_smp_ipi_smoke_count]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_tlb_ipi_diag_armed]
-    call arch_serial_write
-    movzx edi, byte [rel paging_smp_ipi_smoke_armed]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_tlb_ipi_diag_lock]
-    call arch_serial_write
-    mov rdi, [rel paging_global_mutation_lock]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_tlb_ipi_diag_flags]
-    call arch_serial_write
-    mov edi, [rel paging_smp_info_record + PAGING_SMP_INFO.flags]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_tlb_ipi_diag_online]
-    call arch_serial_write
-    mov edi, [rel paging_smp_info_record + PAGING_SMP_INFO.online_count]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_tlb_ipi_diag_sendptr]
-    call arch_serial_write
-    mov rdi, [rel paging_smp_info_record + PAGING_SMP_INFO.send_ipi]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_tlb_ipi_diag_cookie]
-    call arch_serial_write
-    mov rdi, [rel paging_smp_info_record + PAGING_SMP_INFO.send_cookie]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_tlb_ipi_diag_cpuptr]
-    call arch_serial_write
-    mov r12, [rel paging_smp_info_record + PAGING_SMP_INFO.cpus_pointer]
-    mov rdi, r12
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_tlb_ipi_diag_bsp]
-    call arch_serial_write
-    mov edi, [rel apic_info_record + APIC_INFO.bsp_apic_id]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_tlb_ipi_diag_current]
-    call arch_serial_write
-    call paging_smp_current_apic_id
-    mov edi, eax
-    call arch_serial_write_hex64
-    test r12, r12
-    jz .tlb_ipi_diag_cpu_done
-    lea rdi, [rel serial_tlb_ipi_diag_cpuflags]
-    call arch_serial_write
-    mov edi, [r12 + PAGING_SMP_CPU.flags]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_tlb_ipi_diag_cpuroot]
-    call arch_serial_write
-    mov rdi, [r12 + PAGING_SMP_CPU.active_root_physical]
-    call arch_serial_write_hex64
-    mov r13, [rel paging_smp_info_record + PAGING_SMP_INFO.root_set]
-    lea rdi, [rel serial_tlb_ipi_diag_rootcount]
-    call arch_serial_write
-    mov edi, [r13 + PAGING_ROOT_SET_INFO.count]
-    call arch_serial_write_hex64
-    mov r14, [r13 + PAGING_ROOT_SET_INFO.roots_pointer]
-    lea rdi, [rel serial_tlb_ipi_diag_root0]
-    call arch_serial_write
-    mov r15, [r14 + PAGING_ROOT_DESCRIPTOR.paging_info]
-    mov rdi, [r15 + PAGING_INFO.root_physical]
-    call arch_serial_write_hex64
-    mov edi, [r14 + PAGING_ROOT_DESCRIPTOR.flags]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_tlb_ipi_diag_root1]
-    call arch_serial_write
-    mov r15, [r14 + PAGING_ROOT_DESCRIPTOR_size + PAGING_ROOT_DESCRIPTOR.paging_info]
-    mov rdi, [r15 + PAGING_INFO.root_physical]
-    call arch_serial_write_hex64
-    mov edi, [r14 + PAGING_ROOT_DESCRIPTOR_size + PAGING_ROOT_DESCRIPTOR.flags]
-    call arch_serial_write_hex64
-.tlb_ipi_diag_cpu_done:
     jmp kernel_halt
 .scheduler_failed:
     lea rdi, [rel serial_scheduler_failed]
@@ -2770,42 +2684,6 @@ serial_tlb_ipi_ready:
     db 'Project Assembly: BSP TLB IPI vector delivered, validated, and EOI completed', 13, 10, 0
 serial_tlb_ipi_failed:
     db 'Project Assembly: BSP TLB IPI transport or self-delivery failed', 13, 10, 0
-serial_tlb_ipi_diag_setup:
-    db 'IPI setup status: ', 0
-serial_tlb_ipi_diag_send:
-    db 'IPI send status: ', 0
-serial_tlb_ipi_diag_error:
-    db 'IPI handler error: ', 0
-serial_tlb_ipi_diag_count:
-    db 'IPI smoke count: ', 0
-serial_tlb_ipi_diag_armed:
-    db 'IPI smoke armed: ', 0
-serial_tlb_ipi_diag_lock:
-    db 'Mutation lock state: ', 0
-serial_tlb_ipi_diag_flags:
-    db 'SMP info flags: ', 0
-serial_tlb_ipi_diag_online:
-    db 'SMP online count: ', 0
-serial_tlb_ipi_diag_sendptr:
-    db 'SMP send callback: ', 0
-serial_tlb_ipi_diag_cookie:
-    db 'SMP send cookie: ', 0
-serial_tlb_ipi_diag_cpuptr:
-    db 'SMP CPU array: ', 0
-serial_tlb_ipi_diag_cpuflags:
-    db 'BSP CPU flags: ', 0
-serial_tlb_ipi_diag_bsp:
-    db 'APIC_INFO BSP ID: ', 0
-serial_tlb_ipi_diag_current:
-    db 'Current APIC ID: ', 0
-serial_tlb_ipi_diag_cpuroot:
-    db 'BSP active root PA: ', 0
-serial_tlb_ipi_diag_rootcount:
-    db 'Root set count: ', 0
-serial_tlb_ipi_diag_root0:
-    db 'Root descriptor 0 PA/flags: ', 0
-serial_tlb_ipi_diag_root1:
-    db 'Root descriptor 1 PA/flags: ', 0
 serial_scheduler_ready:
     db 'Project Assembly: two kernel threads alternated output A-B-A-B', 13, 10, 0
 serial_scheduler_failed:
