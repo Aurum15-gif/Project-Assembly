@@ -3728,7 +3728,7 @@ kernel_idle:
     jne .ap_timer_delivery_failed
     lea rdi, [rel serial_ap_timer_skipped]
     call arch_serial_write
-    lea rdi, [rel serial_ap_scheduler_skipped]
+    lea rdi, [rel serial_ap_dispatch_skipped]
     call arch_serial_write
     jmp .ap_timer_delivery_complete
 .ap_timer_wait_for_tick:
@@ -3769,7 +3769,7 @@ kernel_idle:
     call arch_serial_write
     mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count]
     call arch_serial_write_hex64
-    lea rdi, [rel serial_ap_scheduler_ready]
+    lea rdi, [rel serial_ap_dispatch_ready]
     call arch_serial_write
     mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
     call arch_serial_write_hex64
@@ -4676,7 +4676,7 @@ serial_ap_timer_ticks:
     db 'AP-local timer ticks: ', 0
 serial_ap_timer_mode:
     db 'APIC mode: ', 0
-serial_ap_scheduler_ready:
+serial_ap_dispatch_ready:
     db 'Project Assembly: AP-local scheduler ran both threads for APIC ID: ', 0
 serial_ap_scheduler_a_runs:
     db 'Project Assembly: AP-local scheduler thread A run count: ', 0
@@ -4684,7 +4684,7 @@ serial_ap_scheduler_b_runs:
     db 'Project Assembly: AP-local scheduler thread B run count: ', 0
 serial_ap_scheduler_switches:
     db 'Project Assembly: AP-local scheduler switch count: ', 0
-serial_ap_scheduler_skipped:
+serial_ap_dispatch_skipped:
     db 'Project Assembly: no admitted AP; AP-local thread dispatch skipped', 13, 10, 0
 serial_ap_trampoline_arrived_skipped:
     db 'Project Assembly: no enabled AP candidate; AP entry launch skipped', 13, 10, 0
