@@ -3237,6 +3237,16 @@ kernel_idle:
     call arch_serial_write_hex64
     mov rdi, [rel ap_startup_kernel_reservation_length]
     call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_owned_virtual_page]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_owned_actual_physical]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_owned_expected_physical]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_owned_owner]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_owned_owner_status]
+    call arch_serial_write_hex64
     lea rdi, [rel serial_ap_trampoline_mailbox_state]
     call arch_serial_write
     mov edi, [rel ap_startup_mailbox_state_before]
@@ -4472,6 +4482,16 @@ ap_startup_kernel_reservation_base:
     resq 1
 ap_startup_kernel_reservation_length:
     resq 1
+ap_startup_owned_virtual_page:
+    resq 1
+ap_startup_owned_actual_physical:
+    resq 1
+ap_startup_owned_expected_physical:
+    resq 1
+ap_startup_owned_owner:
+    resd 1
+ap_startup_owned_owner_status:
+    resd 1
 alignb 16
 ap_startup_active_paging_info:
     resb PAGING_INFO_size
