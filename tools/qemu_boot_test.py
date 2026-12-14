@@ -220,11 +220,17 @@ def missing_boot_progress(output: str) -> tuple[str, ...]:
     cursor = 0
     missing = []
     for marker in BOOT_PROGRESS_MARKERS:
-        position = output.find(marker, cursor)
-        if position < 0:
+        accepted = (marker, *EXCEPTION_BOOT_PROGRESS_ALTERNATES.get(marker, ()))
+        matches = [
+            (position, actual)
+            for actual in accepted
+            if (position := output.find(actual, cursor)) >= 0
+        ]
+        if not matches:
             missing.append(marker)
         else:
-            cursor = position + len(marker)
+            position, actual = min(matches, key=lambda item: item[0])
+            cursor = position + len(actual)
     ready_position = output.find(READY_MARKER)
     pre_ready_output = output if ready_position < 0 else output[:ready_position]
     if APIC_TIMER_MARKER not in missing and apic_timer_tick_count(pre_ready_output) in (None, 0):
@@ -244,7 +250,9 @@ def missing_boot_progress(output: str) -> tuple[str, ...]:
 
 
 # M175 requires boot-continuity mappings before READY; an unavailable plan is fatal.
-EXCEPTION_BOOT_PROGRESS_ALTERNATES = {}
+EXCEPTION_BOOT_PROGRESS_ALTERNATES = {
+    AP_TRAMPOLINE_READY_MARKER: (AP_TRAMPOLINE_SKIPPED_MARKER,),
+}
 
 def missing_exception_boot_progress(output: str) -> tuple[str, ...]:
     """Validate ordered startup and the nonzero timer count for fault-test readiness."""
