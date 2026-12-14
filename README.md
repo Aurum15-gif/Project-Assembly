@@ -4,9 +4,11 @@ Project Assembly is a custom x86-64 desktop operating-system project. Its curren
 
 ## Current milestone — Stage 3 AP-local cache qualification (Milestone 196)
 
-M196 connects the AP-local cache validator to the real SIPI entry path. The AP
-captures its own CPU features, paging, PAT, and MTRR state and revalidates the
-complete startup-resource root before publishing ARRIVED. BSP retains the
+M196 connects the AP-local cache validator to the real SIPI entry path. With
+caching disabled, the AP installs the BSP's validated PAT and fixed/variable
+MTRR state, enables normal caching, then captures its own CPU features, paging,
+PAT, and MTRR state and revalidates the complete startup-resource root before
+publishing ARRIVED. BSP retains the
 global mutation lock through this proof. The AP remains offline with IF clear.
 Native validation is pending for this milestone.
 
