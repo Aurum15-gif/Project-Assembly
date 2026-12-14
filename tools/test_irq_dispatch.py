@@ -45,6 +45,27 @@ class TimerVectorDispatchTests(unittest.TestCase):
             self.assertIn(f"push {register}", stub)
             self.assertIn(f"pop {register}", stub)
 
+    def test_timer_stub_preserves_callback_state_and_aligns_call_stack(self):
+        stub = ARCH.split("isr_timer_irq_common:", 1)[1].split(
+            "; Common stack at entry to kernel_exception_dispatch", 1
+        )[0]
+        ordered = (
+            "push r8",
+            "push r12",
+            "mov rdi, rsp",
+            "mov r12, rsp",
+            "and rsp, -16",
+            "call kernel_timer_irq_dispatch",
+            "mov rsp, r12",
+            "pop r12",
+            "pop r8",
+            "iretq",
+        )
+        positions = [stub.index(token) for token in ordered]
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("cld", stub)
+        self.assertIn("add rsp, 16", stub)
+
     def test_dispatch_uses_shared_frame_abi_and_rejects_invalid_vectors(self):
         dispatch = ARCH.split("kernel_timer_irq_dispatch:", 1)[1].split(
             "; RDI = IDT entry address", 1
