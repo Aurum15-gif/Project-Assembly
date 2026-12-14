@@ -4345,11 +4345,11 @@ kernel_idle:
     call arch_serial_write_hex64
     lea rdi, [rel serial_kernel_elf64_backing_diag_s0_first_page_offset]
     call arch_serial_write
-    mov rdi, dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (0 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.first_page_offset]
+    mov edi, dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (0 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.first_page_offset]
     call arch_serial_write_hex64
     lea rdi, [rel serial_kernel_elf64_backing_diag_s0_map_flags]
     call arch_serial_write
-    mov rdi, dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (0 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.map_flags]
+    mov edi, dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (0 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.map_flags]
     call arch_serial_write_hex64
     lea rdi, [rel serial_kernel_elf64_backing_diag_s1_virtual_page_base]
     call arch_serial_write
@@ -4377,11 +4377,11 @@ kernel_idle:
     call arch_serial_write_hex64
     lea rdi, [rel serial_kernel_elf64_backing_diag_s1_first_page_offset]
     call arch_serial_write
-    mov rdi, dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (1 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.first_page_offset]
+    mov edi, dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (1 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.first_page_offset]
     call arch_serial_write_hex64
     lea rdi, [rel serial_kernel_elf64_backing_diag_s1_map_flags]
     call arch_serial_write
-    mov rdi, dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (1 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.map_flags]
+    mov edi, dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (1 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.map_flags]
     call arch_serial_write_hex64
     lea rdi, [rel serial_kernel_elf64_backing_failed]
     call arch_serial_write
