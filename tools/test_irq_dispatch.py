@@ -37,6 +37,13 @@ class TimerVectorDispatchTests(unittest.TestCase):
             register.index("cmp qword [rel timer_irq_handler_slot], 0"),
             register.index("mov [rel timer_irq_handler_slot], rdi"),
         )
+        self.assertIn("jz .timer_register_fail", register)
+        self.assertIn("jnz .timer_register_fail", register)
+        self.assertIn("jne .timer_register_fail", register)
+        success = register.split("mov [rel timer_irq_handler_slot], rdi", 1)[1]
+        self.assertIn("xor eax, eax", success)
+        self.assertIn("ret", success)
+        self.assertLess(success.index("xor eax, eax"), success.index("ret"))
         failure = ARCH.split(".timer_register_fail:", 1)[1].split(
             "; RDI points at the normalized interrupt frame", 1
         )[0]
