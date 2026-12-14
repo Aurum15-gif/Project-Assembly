@@ -597,6 +597,11 @@ class QemuBootHarnessTests(unittest.TestCase):
         output = ready_progress_output().replace(BOOT_PROGRESS_MARKERS[3], "missing required progress")
         self.assertEqual(missing_exception_boot_progress(output), (BOOT_PROGRESS_MARKERS[3],))
 
+    def test_fault_delivery_readiness_does_not_repeat_stage_two_sequence_gate(self):
+        output = ready_progress_output().replace(SCHEDULER_OUTPUT_SEQUENCE + "\\n", "")
+        self.assertIn(SCHEDULER_MARKER, missing_boot_progress(output))
+        self.assertEqual(missing_exception_boot_progress(output), ())
+
     def test_fault_delivery_progress_requires_nonzero_timer_count(self):
         valid = ready_progress_output()
         tick = APIC_TIMER_MARKER + " 0000000000000001"
