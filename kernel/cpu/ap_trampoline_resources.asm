@@ -285,6 +285,14 @@ ap_trampoline_resources_allocate:
     mov dword [rel ap_startup_resource_failure_stage], 71
     RES_REQUIRE_DISJOINT r12, [rsp + RES_LOCAL_RECORD_END], r13, [rsp + RES_LOCAL_ALLOC_END], .invalid
     mov dword [rel ap_startup_resource_failure_stage], 72
+    mov rdi, r12
+    call arch_serial_write_hex64
+    mov rdi, r8
+    call arch_serial_write_hex64
+    mov rdi, [rsp + RES_LOCAL_RECORD_END]
+    call arch_serial_write_hex64
+    mov rdi, [rsp + RES_LOCAL_FREE_END]
+    call arch_serial_write_hex64
     RES_REQUIRE_DISJOINT r12, [rsp + RES_LOCAL_RECORD_END], r8, [rsp + RES_LOCAL_FREE_END], .invalid
     mov dword [rel ap_startup_resource_failure_stage], 73
     RES_REQUIRE_DISJOINT r12, [rsp + RES_LOCAL_RECORD_END], r9, [rsp + RES_LOCAL_OWNER_END], .invalid
