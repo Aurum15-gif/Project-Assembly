@@ -71,6 +71,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_breakpoint_exception_ready",
             "serial_irq_dispatch_smoke_ready",
             "serial_apic_timer_ready",
+            "serial_tlb_ipi_ready",
             "serial_scheduler_ready",
         )
         self.assertEqual(len(serial_labels), len(BOOT_PROGRESS_MARKERS))
@@ -120,6 +121,21 @@ class QemuBootHarnessTests(unittest.TestCase):
 
     def test_idle_marker_without_startup_progress_is_incomplete(self):
         self.assertEqual(classify_serial_output(READY_MARKER), "INCOMPLETE")
+
+    def test_tlb_ipi_marker_requires_hardware_self_delivery_before_scheduler(self):
+        entry = (Path(__file__).resolve().parents[1] / "kernel" / "entry.asm").read_text(encoding="utf-8")
+        sender = entry.index("call apic_send_fixed_ipi")
+        enable = entry.index("sti", sender)
+        wait = entry.index(".tlb_ipi_wait:", enable)
+        marker = entry.index("lea rdi, [rel serial_tlb_ipi_ready]", wait)
+        scheduler = entry.index("call kernel_scheduler_init", marker)
+        self.assertLess(sender, enable)
+        self.assertLess(enable, wait)
+        self.assertLess(wait, marker)
+        self.assertLess(marker, scheduler)
+        self.assertIn("PAGING_SMP_VECTOR_TLB", entry[sender:enable])
+        self.assertIn("paging_smp_ipi_smoke_count", entry[wait:marker])
+        self.assertIn("call paging_smp_set_ipi_sender", entry[:sender])
 
     def test_scheduler_marker_requires_actual_alternating_thread_output(self):
         output = ready_progress_output()
