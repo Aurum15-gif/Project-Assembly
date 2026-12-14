@@ -14,8 +14,9 @@ The first timer interrupt switches from the bootstrap HLT loop to thread A.
 Subsequent ticks alternate between A and B. Synthetic frames use the shared
 IRQ_FRAME offsets, kernel CS selector, and RFLAGS with IF clear so a new
 thread starts without an interrupt window before its first operation. Each
-thread has a private 16-KiB stack and enters with SysV stack alignment. Threads
-write one character per time slice, then execute STI/HLT. The QEMU gate
+thread bootstrap explicitly selects its private 16-KiB stack and reserves the
+SysV call-alignment slot before using the stack. Threads write one character
+per time slice, then execute STI/HLT. The QEMU gate
 requires the actual serial sequence A-B-A-B before the scheduler-ready marker.
 
 The scheduler is BSP-only. It does not start APs, add user mode, use
