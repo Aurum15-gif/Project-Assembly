@@ -54,18 +54,21 @@ def merge_passing_pull_request(
         token,
         opener=opener,
     )
+    main_pulls = [
+        item for item in pulls
+        if item.get("state") == "open" and item.get("base", {}).get("ref") == "main"
+    ]
+    if not main_pulls:
+        print(f"No open main pull request for {head_sha}.")
+        return "no-open-pr"
+
     pull = next(
-        (
-            item for item in pulls
-            if item.get("state") == "open"
-            and item.get("base", {}).get("ref") == "main"
-            and item.get("head", {}).get("sha") == head_sha
-        ),
+        (item for item in main_pulls if item.get("head", {}).get("sha") == head_sha),
         None,
     )
     if pull is None:
-        print(f"No open pull request for {head_sha}.")
-        return "no-open-pr"
+        print(f"Open main pull request has a newer head than {head_sha}; skipping.")
+        return "stale-head"
 
     number = pull["number"]
     if pull.get("draft"):
