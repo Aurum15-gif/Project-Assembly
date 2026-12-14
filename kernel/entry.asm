@@ -216,6 +216,7 @@ kernel_entry:
     mov rcx, rax
     xor eax, eax
     rep stosb
+    mov [rel kernel_boot_info_pointer], r12
 
     ; Replace firmware descriptor tables before installing our own IDT.
     call arch_init_descriptors
@@ -3054,7 +3055,8 @@ kernel_idle:
 
     ; M193 binds the retained stack/local extents to a real, kernel-owned AP
     ; entry and publishes a READY mailbox. This still does not send SIPI.
-    mov rax, [r12 + BI_AP_TRAMPOLINE_BASE]
+    mov rax, [rel kernel_boot_info_pointer]
+    mov rax, [rax + BI_AP_TRAMPOLINE_BASE]
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.image_virtual], rax
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.image_physical], rax
     lea rax, [rel apic_info_record]
@@ -3089,7 +3091,8 @@ kernel_idle:
 
     ; Bind the image reservation, executable AP-entry extent, resource owner
     ; rows, and target-root translations independently.
-    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.boot_info], r12
+    mov rax, [rel kernel_boot_info_pointer]
+    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.boot_info], rax
     lea rax, [rel memory_map_info_record]
     mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.memory_map_info], rax
     lea rax, [rel inactive_root_smoke_target_info]
@@ -3140,7 +3143,8 @@ kernel_idle:
     jne .ap_trampoline_prepare_lock_failed
     cmp dword [rel ap_startup_prepare_status], AP_TRAMPOLINE_STATUS_OK
     jne .ap_trampoline_prepare_failed
-    mov rax, [r12 + BI_AP_TRAMPOLINE_BASE]
+    mov rax, [rel kernel_boot_info_pointer]
+    mov rax, [rax + BI_AP_TRAMPOLINE_BASE]
     cmp dword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.state], AP_TRAMPOLINE_STATE_READY
     jne .ap_trampoline_prepare_failed
     mov edx, [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.apic_id]
@@ -4338,6 +4342,9 @@ ap_startup_unmap_context:
 alignb 16
 ap_startup_resource_init_context:
     resb AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size
+alignb 8
+kernel_boot_info_pointer:
+    resq 1
 alignb 16
 ap_startup_validate_context:
     resb AP_TRAMPOLINE_VALIDATE_CONTEXT_size
