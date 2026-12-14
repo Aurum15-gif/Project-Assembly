@@ -28,6 +28,12 @@ EXTERN ap_trampoline_resources_init_debug_stage
 EXTERN ap_trampoline_resources_init_debug_effective_flags
 EXTERN ap_trampoline_resources_init_debug_page_size
 EXTERN ap_trampoline_resources_init_debug_leaf_entry
+EXTERN ap_trampoline_resources_init_debug_row_index
+EXTERN ap_trampoline_resources_init_debug_row_virtual
+EXTERN ap_trampoline_resources_init_debug_row_physical
+EXTERN ap_trampoline_resources_init_debug_row_pages
+EXTERN ap_trampoline_resources_init_debug_row_owner
+EXTERN ap_trampoline_resources_init_debug_row_flags
 EXTERN paging_global_lock_is_owned
 EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_release
@@ -3173,6 +3179,20 @@ ap_trampoline_resources_initialize:
     jae .init_registry_current_done
     shl rax, 5
     add rax, [rsp + RI_LOCAL_ACCESS_RANGES]
+    mov ecx, [rsp + RI_LOCAL_INDEX]
+    mov [rel ap_trampoline_resources_init_debug_row_index], ecx
+    add ecx, 0x100
+    mov [rel ap_trampoline_resources_init_debug_stage], ecx
+    mov rdx, [rax + PAGE_ACCESS_RANGE.virtual_base]
+    mov [rel ap_trampoline_resources_init_debug_row_virtual], rdx
+    mov rdx, [rax + PAGE_ACCESS_RANGE.physical_base]
+    mov [rel ap_trampoline_resources_init_debug_row_physical], rdx
+    mov rdx, [rax + PAGE_ACCESS_RANGE.page_count]
+    mov [rel ap_trampoline_resources_init_debug_row_pages], rdx
+    mov ecx, [rax + PAGE_ACCESS_RANGE.owner_id]
+    mov [rel ap_trampoline_resources_init_debug_row_owner], ecx
+    mov ecx, [rax + PAGE_ACCESS_RANGE.flags]
+    mov [rel ap_trampoline_resources_init_debug_row_flags], ecx
     ; Validate the existing row's range arithmetic before comparing it with
     ; the two candidate ranges. Any malformed extent fails before insertion.
     mov r8, [rax + PAGE_ACCESS_RANGE.page_count]
