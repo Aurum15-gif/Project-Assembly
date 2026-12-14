@@ -124,6 +124,7 @@ extern ap_trampoline_resources_runtime_smoke
 extern ap_trampoline_resources_allocate
 extern ap_trampoline_resources_map
 extern ap_trampoline_resources_initialize
+extern ap_trampoline_resources_init_debug_stage
 extern page_access_init
 extern paging_space_init
 extern paging_space_register_verified
@@ -1956,6 +1957,10 @@ kernel_entry:
     call arch_serial_write_hex64
     mov rdi, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count]
     call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_startup_init_stage]
+    call arch_serial_write
+    mov edi, [rel ap_trampoline_resources_init_debug_stage]
+    call arch_serial_write_hex64
     jmp kernel_halt
 .ap_startup_map_gate:
     ; Restore the generic RAM mapper context after the AP-specific callbacks.
@@ -3685,6 +3690,8 @@ serial_ap_startup_resource_init_failed:
     db 'Project Assembly: AP resource initialization failed; status (hex): ', 0
 serial_ap_startup_map_transaction_state:
     db 'Project Assembly: AP map transaction state/stack/local progress (hex): ', 0
+serial_ap_startup_init_stage:
+    db 'Project Assembly: AP resource initialization stage (hex): ', 0
 serial_ap_startup_resources_failed:
     db 'Project Assembly: AP startup resource reservation failed; stage (hex): ', 0
 serial_page_allocator_unavailable:
