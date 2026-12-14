@@ -4,11 +4,13 @@ The Stage 2 scheduler is a small, preemptive round-robin scheduler for the
 bootstrap processor. It starts two kernel threads on separate 16-KiB stacks
 and alternates them on the existing periodic local-APIC vector-32 timer.
 
-Each timer interrupt creates the normalized 160-byte IRQ frame. The callback
-counts the tick and sends the mode-specific local-APIC EOI before selecting a
-thread. It saves the interrupted thread's frame pointer and publishes the
-next thread's frame. The timer ISR changes its restore stack to that frame
-before restoring registers and executing IRETQ.
+Each timer interrupt creates the normalized 176-byte IRQ frame. In
+64-bit mode the processor always saves RIP, CS, RFLAGS, RSP and SS, even
+without a privilege or IST stack switch. The callback counts the tick and
+sends the mode-specific local-APIC EOI before selecting a thread. It saves the
+interrupted thread's complete frame pointer and publishes the next thread's
+complete frame. The timer ISR changes its restore stack to that frame before
+restoring registers and executing IRETQ.
 
 The first timer interrupt switches from the bootstrap HLT loop to thread A.
 Subsequent ticks alternate between A and B. Synthetic frames use the shared
