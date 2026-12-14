@@ -620,7 +620,6 @@ class ReferenceTests(unittest.TestCase):
         rows = dict(Context().walks)
         rows[0xFFFF800000031000] = Walk(0x601000, PAGE_SIZE, PRESENT | WRITABLE | NX)
         owners = (
-            OwnerRange(0x400000, 1, PAGE_OWNER_KERNEL),
             OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
             OwnerRange(0x600000, 2, PAGE_OWNER_AP_CPU_LOCAL),
         )
@@ -632,7 +631,6 @@ class ReferenceTests(unittest.TestCase):
         rows = dict(Context().walks)
         rows[0xFFFF800000031000] = Walk(0x601000, PAGE_SIZE, PRESENT | WRITABLE | NX)
         owners = (
-            OwnerRange(0x400000, 1, PAGE_OWNER_KERNEL),
             OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
             OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL),
         )
@@ -640,7 +638,6 @@ class ReferenceTests(unittest.TestCase):
             validate_root(request, replace(Context(), cpu_local_size=64, owner_ranges=owners, walks=tuple(rows.items())))
 
         owners = (
-            OwnerRange(0x400000, 1, PAGE_OWNER_KERNEL),
             OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
             OwnerRange(0x600000, 2, PAGE_OWNER_AP_CPU_LOCAL),
         )
@@ -648,13 +645,9 @@ class ReferenceTests(unittest.TestCase):
         with self.assertRaisesRegex(Reject, "cpu-local-permissions"):
             validate_root(request, replace(Context(), cpu_local_size=64, owner_ranges=owners, walks=tuple(rows.items())))
 
-    def test_complete_entry_code_extent_requires_kernel_owned_rx_wb_pages(self):
+    def test_complete_entry_code_extent_requires_kernel_reservation_and_rx_wb_pages(self):
         request = replace(Request(), entry=0xFFFF800000020100)
         context = replace(Context(), entry_code_base=0xFFFF800000020000, entry_code_size=0x1800,
-                          owner_ranges=(
-                              OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
-                              OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL),
-                          ),
                           walks=Context().walks + ((0xFFFF800000021000, Walk(0x401000, PAGE_SIZE, PRESENT)),))
         validate_root(request, context)
 
@@ -662,10 +655,7 @@ class ReferenceTests(unittest.TestCase):
         request = replace(Request(), entry=0xFFFF800000020100)
         rows = dict(Context().walks)
         rows[0xFFFF800000021000] = Walk(0x401000, PAGE_SIZE, PRESENT | NX)
-        context = replace(Context(), entry_code_size=0x1800,
-                                        OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
-                                        OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL)),
-                          walks=tuple(rows.items()))
+        context = replace(Context(), entry_code_size=0x1800, walks=tuple(rows.items()))
         with self.assertRaisesRegex(Reject, "entry-code-permissions"):
             validate_root(request, context)
 
@@ -711,9 +701,6 @@ class ReferenceTests(unittest.TestCase):
         ap = replace(APState(), non_wb_pages=(0x401000,))
         request = replace(Request(), entry=Request().entry + 0x100)
         context = replace(Context(), entry_code_size=0x1800,
-                          owner_ranges=(OwnerRange(0x400000, 2, PAGE_OWNER_KERNEL),
-                                        OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
-                                        OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL)),
                           walks=Context().walks + ((0xFFFF800000021000, Walk(0x401000, PAGE_SIZE, PRESENT)),))
         with self.assertRaisesRegex(Reject, "entry-code-cache"):
             validate_local_cache(request, context, ap)
