@@ -6,6 +6,10 @@ global kernel_scheduler_init
 global kernel_scheduler_tick
 global kernel_scheduler_switch_frame
 global kernel_scheduler_enabled
+global kernel_scheduler_debug_frame
+global kernel_scheduler_debug_rip
+global kernel_scheduler_debug_cs
+global kernel_scheduler_debug_rflags
 extern arch_serial_write
 extern arch_serial_write_hex64
 extern kernel_scheduler_report_ready
