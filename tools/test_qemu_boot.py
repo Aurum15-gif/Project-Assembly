@@ -20,6 +20,9 @@ from qemu_boot_test import (
     AP_RESOURCE_RESERVED_MARKER,
     AP_RESOURCE_SKIPPED_MARKER,
     AP_RESOURCE_GATE_MARKER,
+    AP_RESOURCE_MAPPED_MARKER,
+    AP_RESOURCE_MAP_SKIPPED_MARKER,
+    AP_RESOURCE_MAP_GATE_MARKER,
     SCHEDULER_MARKER,
     SCHEDULER_OUTPUT_SEQUENCE,
     BOOT_PROGRESS_MARKERS,
@@ -28,7 +31,9 @@ from qemu_boot_test import (
     apic_timer_tick_count,
     ap_init_target_id,
     ap_startup_resource_target_id,
+    ap_startup_resource_mapped_target_id,
     missing_ap_startup_resource_progress,
+    missing_ap_startup_resource_mapping_progress,
     build_qemu_command,
     classify_serial_output,
     missing_exception_boot_progress,
@@ -38,7 +43,7 @@ from qemu_boot_test import (
 
 
 
-def ready_progress_output(markers=BOOT_PROGRESS_MARKERS, *, ap_init="delivered", ap_resource=None) -> str:
+def ready_progress_output(markers=BOOT_PROGRESS_MARKERS, *, ap_init="delivered", ap_resource=None, ap_resource_map=None) -> str:
     progress = list(markers)
     if APIC_TIMER_MARKER in progress:
         progress[progress.index(APIC_TIMER_MARKER)] += " 0000000000000001"
@@ -52,6 +57,16 @@ def ready_progress_output(markers=BOOT_PROGRESS_MARKERS, *, ap_init="delivered",
             progress.insert(index, AP_RESOURCE_SKIPPED_MARKER)
         else:
             raise ValueError("unknown AP resource fixture mode")
+    if ap_resource_map is None:
+        ap_resource_map = "mapped" if ap_init == "delivered" else "skipped"
+    if AP_RESOURCE_MAP_GATE_MARKER in progress:
+        index = progress.index(AP_RESOURCE_MAP_GATE_MARKER)
+        if ap_resource_map == "mapped":
+            progress.insert(index, AP_RESOURCE_MAPPED_MARKER + " 0000000000000001")
+        elif ap_resource_map == "skipped":
+            progress.insert(index, AP_RESOURCE_MAP_SKIPPED_MARKER)
+        else:
+            raise ValueError("unknown AP resource mapping fixture mode")
     if AP_INIT_COMPLETE_MARKER in progress:
         index = progress.index(AP_INIT_COMPLETE_MARKER)
         if ap_init == "delivered":
@@ -88,6 +103,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_allocator_inactive_mapping_ready",
             "serial_allocator_inactive_multi_mapping_ready",
             "serial_allocator_inactive_unmap_ready",
+            "serial_ap_startup_resources_map_gate_ready",
             "serial_address_space_build_ready",
             "serial_address_space_activation_ready",
             "serial_kernel_root_inventory_preflight_ready",
@@ -172,6 +188,22 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertEqual(classify_serial_output(skipped), "READY")
         self.assertEqual(classify_serial_output(
             skipped.replace(AP_RESOURCE_SKIPPED_MARKER, "")
+        ), "INCOMPLETE")
+
+    def test_ap_startup_mapping_matches_reservation_and_later_init_target(self):
+        output = ready_progress_output()
+        self.assertEqual(ap_startup_resource_mapped_target_id(output), 1)
+        self.assertEqual(missing_ap_startup_resource_mapping_progress(output), ())
+        mismatch = output.replace(
+            AP_RESOURCE_MAPPED_MARKER + " 0000000000000001",
+            AP_RESOURCE_MAPPED_MARKER + " 0000000000000002",
+        )
+        self.assertEqual(classify_serial_output(mismatch), "INCOMPLETE")
+        skipped = ready_progress_output(ap_init="skipped")
+        self.assertEqual(missing_ap_startup_resource_mapping_progress(skipped), ())
+        self.assertEqual(classify_serial_output(skipped), "READY")
+        self.assertEqual(classify_serial_output(
+            skipped.replace(AP_RESOURCE_MAP_SKIPPED_MARKER, "")
         ), "INCOMPLETE")
 
     def test_ap_init_transport_runs_after_timer_and_before_tlb_ipi(self):
