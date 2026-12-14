@@ -168,9 +168,11 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertEqual(classify_serial_output(
             skipped.replace(AP_INIT_SKIPPED_MARKER, "")
         ), "INCOMPLETE")
-        self.assertEqual(classify_serial_output(
-            skipped.replace(AP_INIT_SKIPPED_MARKER, AP_INIT_MARKER + " 0000000000000001")
-        ), "INCOMPLETE")
+        conflicting = skipped.replace(
+            AP_INIT_SKIPPED_MARKER,
+            AP_INIT_SKIPPED_MARKER + "\\n" + marker,
+        )
+        self.assertEqual(classify_serial_output(conflicting), "INCOMPLETE")
 
     def test_tlb_ipi_marker_requires_hardware_self_delivery_before_scheduler(self):
         entry = (Path(__file__).resolve().parents[1] / "kernel" / "entry.asm").read_text(encoding="utf-8")
