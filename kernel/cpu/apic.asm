@@ -1,9 +1,9 @@
-; Project Assembly - Local APIC discovery, fixed-IPI and INIT transport.
+; Project Assembly - Local APIC discovery, fixed-IPI, INIT, and SIPI transport.
 ;
-; Discovery and INIT/SIPI planning are read-only. The fixed TLB-IPI sender
-; writes only the already-enabled BSP's xAPIC/x2APIC ICR. The separate bounded
-; INIT sender requires the owner-verified global paging lock, IF clear, and a
-; BSP-only online inventory. Neither transport enables APIC mode or sends SIPI.
+; Discovery and startup planning are read-only. The fixed TLB-IPI sender writes
+; only the enabled BSP's xAPIC/x2APIC ICR. INIT and SIPI senders require the
+; owner-verified global paging lock, IF clear, and a BSP-only online inventory.
+; SIPI additionally requires a READY mailbox published by trampoline prepare.
 
 BITS 64
 DEFAULT REL
