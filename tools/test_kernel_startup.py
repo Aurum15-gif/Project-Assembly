@@ -249,7 +249,8 @@ class KernelStartupContractTests(unittest.TestCase):
             with self.subTest(pattern=pattern):
                 self.assertIsNone(re.search(pattern, code, flags=re.IGNORECASE))
         # Entry calls the dedicated APIC transport; ICR writes remain isolated
-        # in the APIC module. M194 launches only after READY and verifies ARRIVED.
+        # in the APIC module. M194 launches after READY; M196 requires local
+        # cache qualification before the AP's ARRIVED publication.
         self.assertNotIn("mov ecx, 0x830", code)
         self.assertNotIn("[rbx + 0x300]", code)
         self.assertNotIn("[rbx + 0x310]", code)
