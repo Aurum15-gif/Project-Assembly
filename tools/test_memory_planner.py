@@ -115,6 +115,9 @@ def plan_usable(inv, capacity: int = MAX_USABLE_RANGES) -> UsablePlan:
 
     output: list[tuple[int, int]] = []
     blockers = blocked + reservations
+    # Physical address 0 means "no allocation"; page 0 is never offered, even
+    # when firmware reports it as conventional RAM. Not counted as a blocker.
+    page_zero = (0, PAGE_SIZE)
     for candidate in conventional:
         segments = [candidate]
         for block in blockers:
@@ -124,6 +127,7 @@ def plan_usable(inv, capacity: int = MAX_USABLE_RANGES) -> UsablePlan:
             segments = next_segments
             if len(output) + len(segments) > capacity:
                 return failed(USABLE_CAPACITY)
+        segments = [part for segment in segments for part in _subtract(segment, page_zero)]
         output.extend(segments)
         if len(output) > capacity:
             return failed(USABLE_CAPACITY)
@@ -194,6 +198,20 @@ def main() -> None:
     trampoline_reserved = plan_usable(inventory(raw, 40, boot))
     assert trampoline_reserved.flags == USABLE_VALID
     assert trampoline_reserved.ranges == [(0x100000, 0x103000)]
+
+    # Some firmware reports page 0 as conventional RAM. Physical address 0
+    # means "no allocation", so the plan must start at the next page.
+    raw = make_map(Descriptor(EFI_CONVENTIONAL_MEMORY, 0x0, 4))
+    boot = boot_data(len(raw))
+    boot.update({
+        "kernel_base": 0x200000, "kernel_size": 0x1000,
+        "bootinfo_base": 0x300000, "map_base": 0x400000,
+        "framebuffer_base": 0xD0000000, "framebuffer_size": 0x1000,
+    })
+    page_zero = plan_usable(inventory(raw, 40, boot))
+    assert page_zero.flags == USABLE_VALID
+    assert page_zero.ranges == [(0x1000, 0x4000)]
+    assert page_zero.page_count == 3
 
     # Full coverage can remove a whole candidate; an empty valid plan is legal.
     raw = make_map(Descriptor(EFI_CONVENTIONAL_MEMORY, 0x800000, 2))
