@@ -1358,14 +1358,15 @@ for token in (
     "call page_allocator_mapping_refresh_access",
     "AP_TRAMPOLINE_MAP_TXN_STATE_LEDGERED",
     "AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_VALID",
-    "AP_TRAMPOLINE_MAP_ADAPTER_RESULT_COMMITTED",
-    "PAGE_OWNER_AP_STACK",
-    "PAGE_OWNER_AP_CPU_LOCAL",
 ):
     if token not in ap_startup_resource_mapping:
         raise AssertionError(f"M192 AP startup mapping/initialization gate is incomplete: {token}")
-if "call paging_commit_map_full" not in KERNEL.split("ap_startup_map_page:", 1)[1].split("ap_startup_verify_page:", 1)[0]:
+ap_startup_map_callback = KERNEL.split("ap_startup_map_page:", 1)[1].split("ap_startup_verify_page:", 1)[0]
+if "call paging_commit_map_full" not in ap_startup_map_callback:
     raise AssertionError("AP map adapter must use the controlled full paging commit backend")
+for token in ("PAGE_OWNER_AP_STACK", "PAGE_OWNER_AP_CPU_LOCAL", "AP_TRAMPOLINE_MAP_ADAPTER_RESULT_COMMITTED"):
+    if token not in ap_startup_map_callback:
+        raise AssertionError(f"AP map adapter does not bind its exact allocator owner: {token}")
 if "call paging_walk_virtual" not in KERNEL.split("ap_startup_verify_page:", 1)[1].split("kernel_halt:", 1)[0]:
     raise AssertionError("AP map adapter must independently walk every committed target translation")
 if KERNEL.index("call ap_trampoline_resources_map") < KERNEL.index("call address_space_build_inactive"):
