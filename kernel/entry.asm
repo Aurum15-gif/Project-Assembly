@@ -1203,6 +1203,10 @@ kernel_entry:
     call arch_serial_write
     mov edi, [rel ap_startup_resource_status]
     call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_resource_failure_stage]
+    call arch_serial_write
+    mov edi, [rel ap_startup_resource_failure_stage]
+    call arch_serial_write_hex64
     lea rdi, [rel serial_ap_resource_diag]
     call arch_serial_write
     mov edi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.state]
@@ -4830,6 +4834,8 @@ serial_ap_startup_resources_failed:
     db 'Project Assembly: AP startup resource reservation failed; stage (hex): ', 0
 serial_ap_resource_diag:
     db 'AP resource state/error/stack-bytes/local-bytes/stack-pages/local-pages/allocator-error/free-pages/free-ranges: ', 0
+serial_ap_resource_failure_stage:
+    db 'Project Assembly: AP resource allocation preflight stage: ', 0
 serial_page_allocator_unavailable:
     db 'Project Assembly: physical page allocator metadata unavailable', 13, 10, 0
 serial_page_access_ready:
@@ -5131,6 +5137,8 @@ ap_resource_runtime_smoke_request:
     resb AP_TRAMPOLINE_REQUEST_size
 alignb 16
 ap_startup_resource_status:
+    resd 1
+ap_startup_resource_failure_stage:
     resd 1
 ap_startup_resource_owner_start:
     resd 1
