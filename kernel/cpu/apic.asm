@@ -995,12 +995,21 @@ apic_send_startup_sequence:
     cmp rdx, r14
     ja .sipi_invalid
 .sipi_request_sequence_disjoint:
-    ; Both request and sequence are caller-owned static records below the
-    ; active stack. Require their complete intervals to end before our scratch.
+    ; The saved-register/scratch interval is [RSP, entry-RSP). Permit
+    ; caller-owned records on either side, but never overlapping this frame.
+    lea r10, [rsp + 88]
+    cmp r13, r10
+    jae .sipi_sequence_stack_disjoint
     cmp rdx, rsp
-    ja .sipi_invalid
+    jbe .sipi_sequence_stack_disjoint
+    jmp .sipi_invalid
+.sipi_sequence_stack_disjoint:
+    cmp r14, r10
+    jae .sipi_request_stack_disjoint
     cmp rax, rsp
-    ja .sipi_invalid
+    jbe .sipi_request_stack_disjoint
+    jmp .sipi_invalid
+.sipi_request_stack_disjoint:
     pushfq
     pop rax
     test rax, 0x200
