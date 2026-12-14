@@ -92,6 +92,7 @@ FATAL_MARKERS = (
     "Project Assembly: fatal CPU exception; system halted",
     "Project Assembly: kernel halted during startup",
     "Project Assembly: BSP TLB IPI transport or self-delivery failed",
+    "Project Assembly: AP online admission failed; stage (hex):",
     "Project Assembly: BSP AP INIT transport failed",
     "Project Assembly: AP resource binding or trampoline preparation failed",
     "Project Assembly: AP SIPI transport failed",
