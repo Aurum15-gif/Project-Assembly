@@ -220,6 +220,7 @@ def send_startup_sequence(
     return OK
 
 
+class ApicDiscoveryModelTests(unittest.TestCase):
     def test_sipi_sender_requires_ready_mailbox_and_exact_low_page_vector(self) -> None:
         p = probe_bsp()
         status, seq = prepare_sequence(p, 1)
@@ -279,7 +280,6 @@ def send_startup_sequence(
         ), TIMEOUT)
 
 
-class ApicDiscoveryModelTests(unittest.TestCase):
     def test_valid_xapic_probe(self) -> None:
         p = probe_bsp()
         self.assertEqual((p.status, p.mode, p.base, p.bsp_id, p.ap_count),
