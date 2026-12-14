@@ -124,7 +124,6 @@ extern kernel_scheduler_ap_idle
 extern kernel_scheduler_enabled
 extern kernel_scheduler_tick
 extern kernel_scheduler_ap_timer_tick
-extern kernel_scheduler_ap_timer_interrupts
 extern cpu_detect
 extern acpi_discover
 extern fadt_parse
@@ -3779,10 +3778,6 @@ kernel_idle:
     call arch_serial_write
     mov edi, [rel apic_info_record + APIC_INFO.mode]
     call arch_serial_write_hex64
-    lea rdi, [rel serial_ap_timer_isr_count]
-    call arch_serial_write
-    mov rdi, [rel kernel_scheduler_ap_timer_interrupts]
-    call arch_serial_write_hex64
 .ap_timer_delivery_halt:
     jmp kernel_halt
 
@@ -4636,8 +4631,6 @@ serial_ap_timer_ticks:
     db 'AP-local timer ticks: ', 0
 serial_ap_timer_mode:
     db 'APIC mode: ', 0
-serial_ap_timer_isr_count:
-    db 'AP timer ISR entries: ', 0
 serial_ap_trampoline_arrived_skipped:
     db 'Project Assembly: no enabled AP candidate; AP entry launch skipped', 13, 10, 0
 serial_ap_trampoline_sipi_failed:
