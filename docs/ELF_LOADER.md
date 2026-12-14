@@ -13,6 +13,36 @@ truncated image and requires a bounds error with an invalid plan, then passes a
 well-formed static executable fixture and checks each returned plan field.
 This keeps the first loader step independent of process address-space state.
 
+## M206 page-granular mapping plan
+
+`kernel_elf64_build_page_plan(load_plan, page_plan)` converts a valid
+`ELF64_LOAD_PLAN` into an `ELF64_PAGE_PLAN`. Each
+`ELF64_PAGE_SEGMENT` stores the page-aligned virtual base, 4-KiB page count,
+original file offset/size, original virtual address/memory size, byte offset
+within the first page, and mapping policy.
+
+The page policy always includes user access. Writable segments add WRITE;
+non-executable segments add NX. The plan retains file and memory byte ranges
+so a later population step can zero allocated pages and copy only the
+file-backed bytes at the exact first-page offset.
+
+The builder rejects a plan when different PT_LOAD segments round onto the
+same 4-KiB page. Their byte ranges may be disjoint, but page protections would
+still be ambiguous; this initial mapper chooses a clear rejection over
+permission merging. All segments remain within the canonical lower-half user
+range, and the total mapping is capped at 65,536 pages.
+
+The QEMU boot smoke runs the assembly builder against the valid M205 fixture,
+checks the RX/file-backed and RW/BSS-only descriptors and their flags, then
+uses a modified kernel-owned plan to prove that byte-disjoint same-page
+segments are rejected and stale output validity/counts are cleared. No
+physical pages or page tables are allocated or modified in M206. There is no
+CR3 switch, process creation, user stack, or CPL3 transition.
+
+The builder runs once during image preparation. Its bounded, at-most-16
+segment scan adds process-startup work only; it does not affect steady-state
+input-to-display or audio latency.
+
 ## Accepted image ABI
 
 - ELF class: ELF64, little-endian, current version, System V ABI.
