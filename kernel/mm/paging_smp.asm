@@ -353,6 +353,8 @@ paging_smp_root_registered_locked:
     mov eax, [rdx + PAGING_ROOT_DESCRIPTOR.flags]
     cmp eax, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_FIRMWARE_COVERED)
     je .root_reg_good
+    cmp eax, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_KERNEL_COVERED)
+    je .root_reg_good
     jmp .root_reg_bad
 .root_reg_next:
     inc r8d
@@ -426,6 +428,8 @@ paging_smp_find_root_info_locked:
     jne .find_root_info_next
     mov ecx, [rax + PAGING_ROOT_DESCRIPTOR.flags]
     cmp ecx, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_FIRMWARE_COVERED)
+    je .find_root_info_yes
+    cmp ecx, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_KERNEL_COVERED)
     je .find_root_info_yes
     jmp .find_root_info_no
 .find_root_info_yes:
