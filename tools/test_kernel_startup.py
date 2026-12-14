@@ -27,7 +27,7 @@ class KernelStartupContractTests(unittest.TestCase):
 
     def test_retained_process_root_builds_supervisor_maps_without_activation(self) -> None:
         helper = SOURCE.split("kernel_elf64_build_process_kernel_mappings:", 1)[1].split(
-            "kernel_entry:", 1
+            "section .rdata", 1
         )[0]
         for symbol in (
             "call address_space_build_inactive",
