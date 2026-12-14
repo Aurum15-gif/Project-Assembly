@@ -33,7 +33,6 @@ DEFAULT REL
 EXTERN paging_global_mutation_lock
 EXTERN paging_root_set_validate_locked
 EXTERN paging_space_ranges_disjoint
-EXTERN paging_smp_ipi_last_error
 
 SECTION .text
 GLOBAL paging_smp_current_apic_id
@@ -899,7 +898,6 @@ paging_smp_init:
 ; RDI=info, RSI=callback, RDX=cookie. This is write-once and requires exactly
 ; one online CPU (the BSP); the callback cannot be replaced after AP admission.
 paging_smp_set_ipi_sender:
-    mov dword [rel paging_smp_ipi_last_error], 101
     test rdi, rdi
     jz .sender_invalid
     test rsi, rsi
@@ -910,50 +908,41 @@ paging_smp_set_ipi_sender:
     mov rbx, rdi
     mov r12, rsi
     mov [rsp], rdx
-    mov dword [rel paging_smp_ipi_last_error], 102
     cmp [rel paging_smp_global_info_pointer], rbx
     jne .sender_state
     pushfq
     pop rax
     test rax, 0x200
     jnz .sender_busy
-    mov dword [rel paging_smp_ipi_last_error], 103
     call paging_global_lock_is_owned
     test eax, eax
     jz .sender_busy
-    mov dword [rel paging_smp_ipi_last_error], 104
     cmp dword [rbx + PAGING_SMP_INFO.flags], (PAGING_SMP_FLAG_VALID | PAGING_SMP_FLAG_READY)
     jne .sender_state
     cmp dword [rbx + PAGING_SMP_INFO.online_count], 1
     jne .sender_state
-    mov dword [rel paging_smp_ipi_last_error], 105
     cmp qword [rbx + PAGING_SMP_INFO.send_ipi], 0
     jne .sender_state
     cmp qword [rbx + PAGING_SMP_INFO.send_cookie], 0
     jne .sender_state
-    mov dword [rel paging_smp_ipi_last_error], 106
     call paging_smp_current_apic_id
     mov rdi, rbx
     mov esi, eax
     call paging_smp_find_cpu
     test rax, rax
     jz .sender_state
-    mov dword [rel paging_smp_ipi_last_error], 107
     mov edx, [rax + PAGING_SMP_CPU.flags]
     and edx, (PAGING_SMP_CPU_FLAG_BSP | PAGING_SMP_CPU_FLAG_ONLINE)
     cmp edx, (PAGING_SMP_CPU_FLAG_BSP | PAGING_SMP_CPU_FLAG_ONLINE)
     jne .sender_state
-    mov dword [rel paging_smp_ipi_last_error], 108
     test dword [rbx + PAGING_SMP_INFO.flags], (PAGING_SMP_FLAG_HAS_IPI | PAGING_SMP_FLAG_SHOOTDOWN_PENDING)
     jnz .sender_state
-    mov dword [rel paging_smp_ipi_last_error], 109
     call paging_smp_reclamation_allowed
     test eax, eax
     jz .sender_state
     cmp qword [rbx + PAGING_SMP_INFO.generation], -1
     je .sender_generation
 .sender_publish:
-    mov dword [rel paging_smp_ipi_last_error], 110
     mov [rbx + PAGING_SMP_INFO.send_ipi], r12
     mov rax, [rsp]
     mov [rbx + PAGING_SMP_INFO.send_cookie], rax
@@ -2096,7 +2085,6 @@ paging_smp_handle_tlb_ipi:
 ; These gates are called by the page allocator and mapping-policy layer. An
 ; uninitialized registry or any outstanding shootdown forbids reuse/publication.
 paging_smp_reclamation_allowed:
-    mov dword [rel paging_smp_ipi_last_error], 1
     ; This gate is called by mapping and allocator writers while the same
     ; owner-verified global mutation lock is held. It validates the stable CPU
     ; inventory before allowing physical reuse or new page-table publication.
@@ -2112,13 +2100,11 @@ paging_smp_reclamation_allowed:
     call paging_global_lock_is_owned
     test eax, eax
     jz .reclaim_denied
-    mov dword [rel paging_smp_ipi_last_error], 2
     mov rax, [rel paging_smp_global_info_pointer]
     test rax, rax
     jz .reclaim_denied
     test rax, 7
     jnz .reclaim_denied
-    mov dword [rel paging_smp_ipi_last_error], 3
     mov rdi, [rax + PAGING_SMP_INFO.root_set]
     test rdi, rdi
     jz .reclaim_denied
@@ -2127,7 +2113,6 @@ paging_smp_reclamation_allowed:
     call paging_root_set_validate_locked
     test eax, eax
     jz .reclaim_denied
-    mov dword [rel paging_smp_ipi_last_error], 4
     mov rax, [rel paging_smp_global_info_pointer]
     mov rbp, [rax + PAGING_SMP_INFO.root_set]
     mov r15, [rbp + PAGING_ROOT_SET_INFO.generation]
@@ -2154,7 +2139,6 @@ paging_smp_reclamation_allowed:
     cmp qword [rax + PAGING_SMP_INFO.send_cookie], 0
     jne .reclaim_denied
 .reclaim_ipi_consistent:
-    mov dword [rel paging_smp_ipi_last_error], 5
     ; An idle set must have no residual mailbox state.
     cmp qword [rax + PAGING_SMP_INFO.pending_generation], 0
     jne .reclaim_denied
@@ -2174,7 +2158,6 @@ paging_smp_reclamation_allowed:
     jne .reclaim_denied
     cmp qword [rax + PAGING_SMP_INFO.generation], 0
     je .reclaim_denied
-    mov dword [rel paging_smp_ipi_last_error], 6
     mov r9, [rax + PAGING_SMP_INFO.cpus_pointer]
     test r9, r9
     jz .reclaim_denied
@@ -2205,7 +2188,6 @@ paging_smp_reclamation_allowed:
     test dword [rax + PAGING_SMP_INFO.flags], PAGING_SMP_FLAG_HAS_IPI
     jz .reclaim_denied
 .reclaim_transport_ok:
-    mov dword [rel paging_smp_ipi_last_error], 7
     xor r8d, r8d
     xor r11d, r11d
     xor edi, edi                 ; exactly one BSP must remain online
@@ -2261,7 +2243,6 @@ paging_smp_reclamation_allowed:
     ; CPU's actual CR3 membership, so only require a nonzero snapshot here.
     cmp qword [rax + PAGING_SMP_CPU.active_root_generation], 0
     je .reclaim_denied
-    mov dword [rel paging_smp_ipi_last_error], 8
     ; The executing root may be any active descriptor in the sealed set.
     ; Do not assume the active kernel root is descriptor zero: inactive roots
     ; can precede it after registration. Reuse the locked exact-membership scan.
@@ -2298,7 +2279,6 @@ paging_smp_reclamation_allowed:
     jne .reclaim_denied
     cmp edi, 1
     jne .reclaim_denied
-    mov dword [rel paging_smp_ipi_last_error], 9
     ; Capacity beyond cpu_count is initialized to zero and must remain unused.
     mov r8d, edx
 .reclaim_unused_cpu_loop:
@@ -2317,7 +2297,6 @@ paging_smp_reclamation_allowed:
     inc r8d
     jmp .reclaim_unused_cpu_loop
 .reclaim_unused_cpu_done:
-    mov dword [rel paging_smp_ipi_last_error], 10
     mov eax, 1
     pop r15
     pop r14
