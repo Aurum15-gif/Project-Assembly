@@ -297,6 +297,11 @@ kernel_entry:
     call arch_serial_init
     lea rdi, [rel serial_kernel_start]
     call arch_serial_write
+    lea rdi, [rel kernel_load_base_diagnostic]
+    call arch_serial_write
+    lea rdi, [rel kernel_entry]
+    sub rdi, 0x1000
+    call arch_serial_write_hex64
 
     ; Verify the exact DPL3 descriptors and the loaded BSP TSS/RSP0 stack.
     call arch_verify_user_descriptors
@@ -5530,6 +5535,8 @@ status_text:
     db 'KERNEL ONLINE', 0
 serial_kernel_start:
     db 'Project Assembly: kernel entry reached', 13, 10, 0
+kernel_load_base_diagnostic:
+    db 'Project Assembly: kernel load base (hex): ', 0
 serial_user_descriptors_ready:
     db 'Project Assembly: ring-3 GDT descriptors and BSP TSS RSP0 stack verified; CPL3 entry not yet enabled', 13, 10, 0
 serial_kernel_root_activated:

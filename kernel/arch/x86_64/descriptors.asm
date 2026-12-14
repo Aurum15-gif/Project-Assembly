@@ -824,6 +824,14 @@ kernel_exception_dispatch:
     mov [rel last_exception_cs], rax
     mov rax, [rdi + 152]
     mov [rel last_exception_rflags], rax
+    mov rax, [rdi + 80]
+    mov [rel last_exception_rbp], rax
+    mov rax, [rdi + 160]
+    mov [rel last_exception_saved_rsp], rax
+    mov rax, [rdi + 72]
+    mov [rel last_exception_rsi], rax
+    mov rax, [rdi + 112]
+    mov [rel last_exception_rax], rax
     ; CR2 is meaningful for a page fault; record it for every exception as a
     ; raw diagnostic register value, without assuming it is otherwise valid.
     mov rax, cr2
@@ -893,6 +901,38 @@ kernel_exception_dispatch:
     call arch_serial_write_hex64
     add rsp, 8
     sub rsp, 8
+    lea rdi, [rel exception_rbp_diagnostic]
+    call arch_serial_write
+    add rsp, 8
+    sub rsp, 8
+    mov rdi, [rel last_exception_rbp]
+    call arch_serial_write_hex64
+    add rsp, 8
+    sub rsp, 8
+    lea rdi, [rel exception_saved_rsp_diagnostic]
+    call arch_serial_write
+    add rsp, 8
+    sub rsp, 8
+    mov rdi, [rel last_exception_saved_rsp]
+    call arch_serial_write_hex64
+    add rsp, 8
+    sub rsp, 8
+    lea rdi, [rel exception_rsi_diagnostic]
+    call arch_serial_write
+    add rsp, 8
+    sub rsp, 8
+    mov rdi, [rel last_exception_rsi]
+    call arch_serial_write_hex64
+    add rsp, 8
+    sub rsp, 8
+    lea rdi, [rel exception_rax_diagnostic]
+    call arch_serial_write
+    add rsp, 8
+    sub rsp, 8
+    mov rdi, [rel last_exception_rax]
+    call arch_serial_write_hex64
+    add rsp, 8
+    sub rsp, 8
     lea rdi, [rel exception_build_stage_diagnostic]
     call arch_serial_write
     add rsp, 8
@@ -927,6 +967,14 @@ exception_cr2_diagnostic:
     db 'Project Assembly: exception CR2 (hex): ', 0
 exception_build_stage_diagnostic:
     db 'Project Assembly: address-space build stage (hex): ', 0
+exception_rbp_diagnostic:
+    db 'Project Assembly: fault-frame RBP (hex): ', 0
+exception_saved_rsp_diagnostic:
+    db 'Project Assembly: fault-frame saved RSP (hex): ', 0
+exception_rsi_diagnostic:
+    db 'Project Assembly: fault-frame RSI (hex): ', 0
+exception_rax_diagnostic:
+    db 'Project Assembly: fault-frame RAX (hex): ', 0
 nmi_exception_message:
     db 'Project Assembly: NMI vector 2 dispatched', 13, 10, 0
 nmi_exception_message_end:
@@ -995,6 +1043,14 @@ last_exception_cs:
 last_exception_rflags:
     resq 1
 last_exception_cr2:
+    resq 1
+last_exception_rbp:
+    resq 1
+last_exception_saved_rsp:
+    resq 1
+last_exception_rsi:
+    resq 1
+last_exception_rax:
     resq 1
 fault_diagnostics_end:
 
