@@ -209,6 +209,16 @@ def ap_trampoline_arrived_target_id(output: str) -> int | None:
     return int(match.group(1), 16) if match else None
 
 
+def ap_scheduler_target_id(output: str) -> int | None:
+    """Parse the BSP-confirmed AP-local scheduler context APIC ID."""
+    marker_at = output.find(AP_SCHEDULER_READY_MARKER)
+    if marker_at < 0:
+        return None
+    value_start = marker_at + len(AP_SCHEDULER_READY_MARKER)
+    match = re.match(r" ([0-9A-Fa-f]{16})\\r?\\n", output[value_start:])
+    return int(match.group(1), 16) if match else None
+
+
 def missing_ap_trampoline_progress(output: str) -> tuple[str, ...]:
     """Require a matching AP-side ARRIVED record after the READY mailbox."""
     ready = AP_TRAMPOLINE_READY_MARKER in output
@@ -232,8 +242,11 @@ def missing_ap_trampoline_progress(output: str) -> tuple[str, ...]:
     init_id = ap_init_target_id(output)
     if None in (mailbox_id, arrived_id, resource_id, init_id):
         return (AP_TRAMPOLINE_ARRIVED_MARKER,)
+    scheduler_id = ap_scheduler_target_id(output)
     if mailbox_id != arrived_id or mailbox_id != resource_id or mailbox_id != init_id:
         return (AP_TRAMPOLINE_ARRIVED_MARKER,)
+    if scheduler_id != arrived_id:
+        return (AP_SCHEDULER_READY_MARKER,)
     return ()
 
 
