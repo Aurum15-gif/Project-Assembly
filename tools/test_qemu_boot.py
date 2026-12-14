@@ -599,7 +599,7 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertEqual(missing_exception_boot_progress(output), (BOOT_PROGRESS_MARKERS[3],))
 
     def test_fault_delivery_readiness_does_not_repeat_stage_two_sequence_gate(self):
-        output = ready_progress_output().replace(SCHEDULER_OUTPUT_SEQUENCE + "\\n", "")
+        output = ready_progress_output().replace(SCHEDULER_OUTPUT_SEQUENCE + "\n", "")
         self.assertIn(SCHEDULER_MARKER, missing_boot_progress(output))
         self.assertEqual(missing_exception_boot_progress(output), ())
 
