@@ -68,6 +68,18 @@ four vCPUs and requires three distinct AP reservations. M204 maps, launches,
 admits, and enables preemptive dispatch on every AP; the Stage 3 done-when
 test requires every QEMU vCPU online and running threads.
 
+## Stage 4 implementation sequence
+
+M205 validates bounded static x86-64 ELF64 ET_EXEC images and builds a
+kernel-owned PT_LOAD load plan. Reject malformed or out-of-image headers,
+unsupported interpreter/dynamic/TLS segments, non-user virtual ranges,
+writable-executable segments, overlapping PT_LOAD ranges, and entry points
+outside executable segments. The first milestone's automated QEMU smoke
+accepts a valid static fixture and rejects a truncated image; it does not
+allocate user pages or enter CPL3. Subsequent milestones map the plan into a
+private process address space, add a user stack and controlled ring-3 IRET
+entry, and prove a static ELF prints "hello" and exits.
+
 ## Rules for every stage
 
 - Work on the **earliest unfinished stage** only.
