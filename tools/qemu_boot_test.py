@@ -21,6 +21,7 @@ from ovmf_firmware import are_distinct_files, resolve_ovmf_pair
 ROOT = Path(__file__).resolve().parents[1]
 READY_MARKER = "Project Assembly: kernel reached idle loop"
 APIC_TIMER_MARKER = "Project Assembly: APIC timer ticks counted on serial for 1 s:"
+AP_INIT_MARKER = "Project Assembly: BSP INIT delivered to APIC ID:"
 SCHEDULER_MARKER = "Project Assembly: two kernel threads alternated output A-B-A-B"
 SCHEDULER_OUTPUT_SEQUENCE = "A\nB\nA\nB"
 # These ordered milestones define the startup work that must complete before
@@ -58,6 +59,7 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ",
     "Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed",
     "Project Assembly: APIC timer ticks counted on serial for 1 s:",
+    AP_INIT_MARKER,
     "Project Assembly: BSP TLB IPI vector delivered, validated, and EOI completed",
     SCHEDULER_MARKER,
 )
@@ -65,6 +67,7 @@ FATAL_MARKERS = (
     "Project Assembly: fatal CPU exception; system halted",
     "Project Assembly: kernel halted during startup",
     "Project Assembly: BSP TLB IPI transport or self-delivery failed",
+    "Project Assembly: BSP AP INIT transport failed",
 )
 
 
@@ -87,6 +90,16 @@ def apic_timer_tick_count(output: str) -> int | None:
     return int(match.group(1), 16) if match else None
 
 
+def ap_init_target_id(output: str) -> int | None:
+    """Parse the APIC ID reported after the bounded BSP INIT delivery marker."""
+    marker_at = output.find(AP_INIT_MARKER)
+    if marker_at < 0:
+        return None
+    value_start = marker_at + len(AP_INIT_MARKER)
+    match = re.match(r" ([0-9A-Fa-f]{16})\\r?\\n", output[value_start:])
+    return int(match.group(1), 16) if match else None
+
+
 def missing_boot_progress(output: str) -> tuple[str, ...]:
     """Return required startup markers that are missing, out of order, or invalid."""
     cursor = 0
@@ -101,6 +114,8 @@ def missing_boot_progress(output: str) -> tuple[str, ...]:
     pre_ready_output = output if ready_position < 0 else output[:ready_position]
     if APIC_TIMER_MARKER not in missing and apic_timer_tick_count(pre_ready_output) in (None, 0):
         missing.append(APIC_TIMER_MARKER)
+    if AP_INIT_MARKER not in missing and ap_init_target_id(pre_ready_output) in (None, 0):
+        missing.append(AP_INIT_MARKER)
     normalized_pre_ready = pre_ready_output.replace("\r\n", "\n").replace("\r", "\n")
     scheduler_position = normalized_pre_ready.find(SCHEDULER_MARKER)
     sequence_position = normalized_pre_ready.find(SCHEDULER_OUTPUT_SEQUENCE)
