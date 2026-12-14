@@ -243,7 +243,7 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("lapic_mapping_policy_status", entry)
         self.assertIn("AP startup remains offline", entry)
 
-    def test_startup_sends_init_and_sipi_but_keeps_ap_admission_offline(self) -> None:
+    def test_startup_requests_ap_admission_only_after_tlb_transport_is_ready(self) -> None:
         code = "\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
         for pattern in (r"\bmov\s+cr3\s*,", r"\binvlpg\b", r"\binvpcid\b"):
             with self.subTest(pattern=pattern):
@@ -276,9 +276,30 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED", code[sipi:arrived])
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_CACHE_READY", code[sipi:arrived])
         self.assertLess(code.index("AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED", sipi), code.index("call paging_global_lock_release", sipi))
-        self.assertIn("PAGING_SMP_INFO.online_count], 1", code)
+        arrival = code.index(".ap_trampoline_scheduler_running_observed:")
+        sender_ready = code.index("call paging_smp_set_ipi_sender")
+        admission_request = code.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ADMIT_REQUEST")
+        online_marker = code.index("serial_ap_online")
+        self.assertIn("PAGING_SMP_INFO.online_count], 1", code[arrival:sender_ready])
+        self.assertLess(sender_ready, admission_request)
+        self.assertLess(admission_request, online_marker)
+        self.assertIn("PAGING_SMP_INFO.online_count], 2", code)
+        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_INTERRUPTS_ENABLED", code)
+        self.assertIn("serial_ap_online_skipped", code)
         self.assertIn("serial_ap_init_skipped", code)
         self.assertIn("serial_ap_init_complete", code)
+
+        scheduler = (ROOT / "kernel" / "scheduler.asm").read_text(encoding="utf-8")
+        ap_idle = scheduler.split("kernel_scheduler_ap_idle:", 1)[1].split(
+            ".ap_scheduler_idle_fault:", 1
+        )[0]
+        online_call = ap_idle.index("call paging_smp_cpu_online")
+        online_flag = ap_idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ONLINE")
+        sti = ap_idle.index("sti")
+        interrupt_ready = ap_idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_INTERRUPTS_ENABLED")
+        self.assertLess(online_call, online_flag)
+        self.assertLess(online_flag, sti)
+        self.assertLess(sti, interrupt_ready)
         no_ap = code.split(".apic_init_have_madt:", 1)[1].split(
             ".apic_init_have_candidate:", 1
         )[0]
