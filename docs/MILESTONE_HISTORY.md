@@ -1,3 +1,14 @@
+## Bounded AP INIT transport (Milestone 189)
+
+M189 uses the validated MADT inventory to select the first enabled non-BSP
+processor, prepares its INIT/SIPI command template, and sends only INIT assert
+and INIT deassert through bounded xAPIC or x2APIC ICR delivery. Each command
+has a finite ICR delivery-status poll; two 10-ms INIT delays use bounded PIT
+channel-2 polling rather than an assumed TSC frequency. The QEMU boot gate
+requires the selected APIC ID in the serial log and verifies the SMP online
+count remains one. The target AP is left waiting for SIPI. No SIPI is sent, no
+trampoline executes, and no AP is admitted to the scheduler.
+
 ## BSP TLB IPI transport (Milestone 188)
 
 M188 installs the write-once `apic_send_tlb_ipi` callback under the owner-aware
@@ -7,9 +18,11 @@ fixed TLB-vector IPI using bounded xAPIC ICR or x2APIC ICR delivery. The vector
 handler resolves the current APIC ID, routes live requests to
 `paging_smp_handle_tlb_ipi`, and issues the mode-specific EOI. Startup sends a
 real self-IPI to the BSP and requires the armed handler branch to acknowledge
-it before READY. APs remain PRESENT/OFFLINE; this proves local delivery and
-callback wiring, not remote shootdown or AP startup. Native validation is
-pending at this checkpoint.
+it before READY. The BSP root metadata handoff, 128-byte CPU inventory alignment,
+and kernel-covered root membership checks are part of this milestone. APs
+remain PRESENT/OFFLINE; this proves local delivery and callback wiring, not
+remote shootdown or AP startup. Native validation run #49219993115 passed all
+required build, QEMU/OVMF boot, NMI, machine-check, and double-fault gates.
 
 ## BSP scheduler and kernel threads (Milestone 187)
 
