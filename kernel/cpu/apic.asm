@@ -695,7 +695,8 @@ apic_send_init_sequence:
     mov r14d, [r13 + APIC_IPI_SEQUENCE.destination_id]
     cmp r14d, [r12 + APIC_INFO.bsp_apic_id]
     je .init_invalid
-    cmp [r13 + APIC_IPI_SEQUENCE.mode], dword [r12 + APIC_INFO.mode]
+    mov eax, [r12 + APIC_INFO.mode]
+    cmp [r13 + APIC_IPI_SEQUENCE.mode], eax
     jne .init_state
     cmp dword [r13 + APIC_IPI_SEQUENCE.init_assert_low], APIC_ICR_INIT_ASSERT
     jne .init_invalid
