@@ -1,3 +1,17 @@
+## AP-local preemptive thread dispatch (Milestone 202)
+
+M202 extends the first admitted AP's six-page retained stack with two private
+worker stacks and CPU-local frame slots. The AP's dedicated vector-33 timer
+saves the interrupted worker frame and publishes the other worker's frame;
+the AP ISR restores through the CPU-local pending-frame pointer without
+reading or clearing the BSP scheduler's switch-frame state. BSP opens AP
+dispatch only after the remote GLOBAL TLB acknowledgement barrier, then
+requires both worker counters and multiple context switches. QEMU verifies the
+AP scheduler identity matches the online-admission identity. Native
+validation run #2951 passed all 17 required gates, including host audits,
+native assembly/linking, QEMU UEFI boot, NMI, machine-check, double-fault/IST1,
+and final enforcement.
+
 ## AP-local periodic timer delivery (Milestone 201)
 
 After M199 admits the first AP and M200 completes the remote global TLB
