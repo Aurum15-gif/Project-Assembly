@@ -3175,7 +3175,8 @@ ap_trampoline_resources_initialize:
     mov qword [rsp + RI_LOCAL_INDEX], 0
 .init_registry_loop:
     mov rax, [rsp + RI_LOCAL_INDEX]
-    cmp rax, [rsp + RI_LOCAL_REGISTRY_COUNT]
+    mov ecx, [rsp + RI_LOCAL_REGISTRY_COUNT]
+    cmp rax, rcx
     jae .init_registry_current_done
     shl rax, 5
     add rax, [rsp + RI_LOCAL_ACCESS_RANGES]
