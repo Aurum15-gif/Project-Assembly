@@ -25,6 +25,9 @@ DEFAULT REL
 
 EXTERN arch_serial_write
 EXTERN ap_trampoline_resources_init_debug_stage
+EXTERN ap_trampoline_resources_init_debug_effective_flags
+EXTERN ap_trampoline_resources_init_debug_page_size
+EXTERN ap_trampoline_resources_init_debug_leaf_entry
 EXTERN paging_global_lock_is_owned
 EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_release
@@ -2410,6 +2413,12 @@ ap_trampoline_resources_map_entry:
     call paging_walk_virtual
     test eax, eax
     jnz .init_alias
+    mov eax, [rsp + RI_LOCAL_RESULT + PAGING_RESULT.effective_flags]
+    mov [rel ap_trampoline_resources_init_debug_effective_flags], eax
+    mov rax, [rsp + RI_LOCAL_RESULT + PAGING_RESULT.page_size]
+    mov [rel ap_trampoline_resources_init_debug_page_size], rax
+    mov rax, [rsp + RI_LOCAL_RESULT + PAGING_RESULT.leaf_entry]
+    mov [rel ap_trampoline_resources_init_debug_leaf_entry], rax
     mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 1)
     mov rax, [rsp + RI_LOCAL_PHYSICAL]
     cmp [rsp + RI_LOCAL_RESULT + PAGING_RESULT.physical_address], rax
