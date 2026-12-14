@@ -21,6 +21,8 @@ from qemu_boot_test import (
     AP_SCHEDULER_IDLE_MARKER,
     AP_ONLINE_MARKER,
     AP_REMOTE_TLB_MARKER,
+    AP_LOCAL_TIMER_MARKER,
+    AP_LOCAL_TIMER_COUNT_MARKER,
     AP_RESOURCE_RESERVED_MARKER,
     AP_RESOURCE_GATE_MARKER,
     AP_RESOURCE_MAPPED_MARKER,
@@ -55,6 +57,9 @@ def _boot_log_lines() -> tuple[str, ...]:
             lines.append(f"{marker} 0000000000000001")
         elif marker == AP_REMOTE_TLB_MARKER:
             lines.append(f"{marker} 0000000000000001")
+        elif marker == AP_LOCAL_TIMER_MARKER:
+            lines.extend((f"{marker} 0000000000000001",
+                          f"{AP_LOCAL_TIMER_COUNT_MARKER} 0000000000000001"))
         elif marker == AP_INIT_COMPLETE_MARKER:
             lines.append(marker)
         elif marker == SCHEDULER_MARKER:
