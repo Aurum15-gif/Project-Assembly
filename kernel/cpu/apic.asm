@@ -17,6 +17,7 @@ SECTION .text
 GLOBAL apic_probe_bsp
 GLOBAL apic_prepare_startup_sequence
 GLOBAL apic_send_fixed_ipi
+GLOBAL apic_send_init_sequence
 GLOBAL apic_tlb_ipi_eoi
 GLOBAL apic_send_tlb_ipi
 EXTERN paging_global_lock_is_owned
@@ -643,6 +644,242 @@ apic_send_fixed_ipi:
     pop rbx
     ret
 .fixed_ipi_invalid_nostack:
+    mov eax, APIC_STATUS_INVALID
+    ret
+
+; Send the validated INIT assert/deassert pair to one enabled AP.
+; RDI=APIC_INFO*, RSI=prepared APIC_IPI_SEQUENCE*.
+; Requires IF=0 and the owner-verified global mutation lock. The AP is left in
+; wait-for-SIPI state; this routine deliberately does not send a startup IPI.
+; Both 10-ms INIT delays use PIT channel 2 and have a finite polling budget.
+apic_send_init_sequence:
+    test rdi, rdi
+    jz .init_invalid_nostack
+    test rsi, rsi
+    jz .init_invalid_nostack
+    test rdi, 7
+    jnz .init_invalid_nostack
+    test rsi, 7
+    jnz .init_invalid_nostack
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    lea rax, [rel apic_info_record]
+    cmp r12, rax
+    jne .init_invalid
+    mov rax, r12
+    add rax, APIC_INFO_size
+    jc .init_invalid
+    mov rbx, rax
+    mov rax, r13
+    add rax, APIC_IPI_SEQUENCE_size
+    jc .init_invalid
+    cmp r12, rax
+    jae .init_records_disjoint
+    cmp r13, rbx
+    jb .init_invalid
+.init_records_disjoint:
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .init_lock
+    cmp qword [r12 + APIC_INFO.reserved1], 0
+    jne .init_invalid
+    mov eax, [r12 + APIC_INFO.flags]
+    test eax, ~APIC_INFO_FLAG_MASK
+    jnz .init_state
+    mov r14d, [r13 + APIC_IPI_SEQUENCE.destination_id]
+    cmp r14d, [r12 + APIC_INFO.bsp_apic_id]
+    je .init_invalid
+    cmp [r13 + APIC_IPI_SEQUENCE.mode], dword [r12 + APIC_INFO.mode]
+    jne .init_state
+    cmp dword [r13 + APIC_IPI_SEQUENCE.init_assert_low], APIC_ICR_INIT_ASSERT
+    jne .init_invalid
+    cmp dword [r13 + APIC_IPI_SEQUENCE.init_deassert_low], APIC_ICR_INIT_DEASSERT
+    jne .init_invalid
+    cmp dword [r13 + APIC_IPI_SEQUENCE.startup_low_base], APIC_ICR_STARTUP_BASE
+    jne .init_invalid
+    mov eax, [r12 + APIC_INFO.mode]
+    cmp eax, APIC_MODE_XAPIC
+    je .init_xapic_validate
+    cmp eax, APIC_MODE_X2APIC
+    jne .init_invalid
+    test dword [r12 + APIC_INFO.flags], APIC_INFO_FLAG_X2APIC
+    jz .init_state
+    cmp [r13 + APIC_IPI_SEQUENCE.destination_high], r14d
+    jne .init_invalid
+    jmp .init_lock_owner
+.init_xapic_validate:
+    test dword [r12 + APIC_INFO.flags], APIC_INFO_FLAG_X2APIC
+    jnz .init_state
+    cmp r14d, 0xFF
+    ja .init_unsupported
+    mov eax, r14d
+    shl eax, 24
+    cmp [r13 + APIC_IPI_SEQUENCE.destination_high], eax
+    jne .init_invalid
+.init_lock_owner:
+    mov eax, [r12 + APIC_INFO.flags]
+    and eax, (APIC_INFO_FLAG_VALID | APIC_INFO_FLAG_ENABLED | APIC_INFO_FLAG_BSP | APIC_INFO_FLAG_TOPOLOGY_COMPLETE)
+    cmp eax, (APIC_INFO_FLAG_VALID | APIC_INFO_FLAG_ENABLED | APIC_INFO_FLAG_BSP | APIC_INFO_FLAG_TOPOLOGY_COMPLETE)
+    jne .init_state
+    call paging_global_lock_is_owned
+    test eax, eax
+    jz .init_lock
+
+    cmp dword [r12 + APIC_INFO.mode], APIC_MODE_XAPIC
+    jne .init_send_assert
+    cmp dword [rel lapic_mapping_status], 1
+    jne .init_state
+    mov rbx, [r12 + APIC_INFO.local_apic_base]
+    test rbx, rbx
+    jz .init_state
+    test rbx, 0xFFF
+    jnz .init_state
+    mov r15d, [r13 + APIC_IPI_SEQUENCE.destination_high]
+    jmp .init_send_assert
+.init_send_assert:
+    mov eax, [r13 + APIC_IPI_SEQUENCE.init_assert_low]
+    call .send_command
+    test eax, eax
+    jnz .init_done
+    call .delay_10ms
+    test eax, eax
+    jnz .init_done
+    mov eax, [r13 + APIC_IPI_SEQUENCE.init_deassert_low]
+    call .send_command
+    test eax, eax
+    jnz .init_done
+    call .delay_10ms
+    jmp .init_done
+
+; EAX=INIT low command. R14D=destination, R15D=xAPIC high dword.
+.send_command:
+    mov r8d, eax
+    cmp dword [r12 + APIC_INFO.mode], APIC_MODE_X2APIC
+    jne .send_command_xapic
+    mov r9d, APIC_ICR_POLL_BUDGET
+.send_command_x2_wait:
+    mov ecx, APIC_MSR_X2APIC_ICR
+    rdmsr
+    test eax, APIC_ICR_DELIVERY_STATUS
+    jz .send_command_x2_write
+    pause
+    dec r9d
+    jnz .send_command_x2_wait
+    jmp .send_command_timeout
+.send_command_x2_write:
+    mov ecx, APIC_MSR_X2APIC_ICR
+    mov eax, r8d
+    mov edx, r14d
+    wrmsr
+    mov r9d, APIC_ICR_POLL_BUDGET
+.send_command_x2_poll:
+    mov ecx, APIC_MSR_X2APIC_ICR
+    rdmsr
+    test eax, APIC_ICR_DELIVERY_STATUS
+    jnz .send_command_x2_busy
+    cmp eax, r8d
+    jne .send_command_state
+    cmp edx, r14d
+    jne .send_command_state
+    xor eax, eax
+    ret
+.send_command_x2_busy:
+    pause
+    dec r9d
+    jnz .send_command_x2_poll
+    jmp .send_command_timeout
+
+.send_command_xapic:
+    mov r9d, APIC_ICR_POLL_BUDGET
+.send_command_xapic_wait:
+    mov eax, [rbx + APIC_XAPIC_ICR_LOW_OFFSET]
+    test eax, APIC_ICR_DELIVERY_STATUS
+    jz .send_command_xapic_write
+    pause
+    dec r9d
+    jnz .send_command_xapic_wait
+    jmp .send_command_timeout
+.send_command_xapic_write:
+    mov [rbx + APIC_XAPIC_ICR_HIGH_OFFSET], r15d
+    mfence
+    mov [rbx + APIC_XAPIC_ICR_LOW_OFFSET], r8d
+    mov r9d, APIC_ICR_POLL_BUDGET
+.send_command_xapic_poll:
+    mov eax, [rbx + APIC_XAPIC_ICR_LOW_OFFSET]
+    test eax, APIC_ICR_DELIVERY_STATUS
+    jnz .send_command_xapic_busy
+    cmp eax, r8d
+    jne .send_command_state
+    xor eax, eax
+    ret
+.send_command_xapic_busy:
+    pause
+    dec r9d
+    jnz .send_command_xapic_poll
+.send_command_timeout:
+    mov eax, APIC_STATUS_TIMEOUT
+    ret
+.send_command_state:
+    mov eax, APIC_STATUS_STATE
+    ret
+
+; Program PIT channel 2 for 11,932 input clocks (~10 ms), then poll OUT2.
+; This avoids assuming a TSC frequency and fails closed on a stopped PIT.
+.delay_10ms:
+    mov dx, 0x61
+    in al, dx
+    and al, 0xFC
+    out dx, al
+    mov dx, 0x43
+    mov al, 0xB0
+    out dx, al
+    mov dx, 0x42
+    mov ax, 11932
+    out dx, al
+    mov al, ah
+    out dx, al
+    mov dx, 0x61
+    in al, dx
+    or al, 0x01
+    out dx, al
+    mov ecx, 0x01000000
+.delay_10ms_poll:
+    in al, dx
+    test al, 0x20
+    jnz .delay_10ms_done
+    dec ecx
+    jnz .delay_10ms_poll
+    mov eax, APIC_STATUS_TIMEOUT
+    ret
+.delay_10ms_done:
+    xor eax, eax
+    ret
+
+.init_invalid:
+    mov eax, APIC_STATUS_INVALID
+    jmp .init_done
+.init_state:
+    mov eax, APIC_STATUS_STATE
+    jmp .init_done
+.init_lock:
+    mov eax, APIC_STATUS_LOCK
+    jmp .init_done
+.init_unsupported:
+    mov eax, APIC_STATUS_UNSUPPORTED
+.init_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.init_invalid_nostack:
     mov eax, APIC_STATUS_INVALID
     ret
 
