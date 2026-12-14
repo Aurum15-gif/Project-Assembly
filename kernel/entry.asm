@@ -2333,6 +2333,7 @@ kernel_idle:
     call paging_global_lock_try_acquire
     test eax, eax
     jz .tlb_ipi_failed
+    mov dword [rel paging_smp_ipi_last_error], 0
     lea rdi, [rel paging_smp_info_record]
     lea rsi, [rel apic_send_tlb_ipi]
     lea rdx, [rel apic_info_record]
