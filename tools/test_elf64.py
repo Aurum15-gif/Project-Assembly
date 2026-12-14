@@ -109,6 +109,11 @@ class Elf64LoadPlanTests(unittest.TestCase):
         image[5] = 2
         self.assert_status(image, ELF64_STATUS_INVALID)
 
+    def test_ehdr_size_field_must_match_the_64_byte_header(self) -> None:
+        image = make_elf()
+        struct.pack_into("<H", image, 52, 52)
+        self.assert_status(image, ELF64_STATUS_INVALID)
+
     def test_wrong_machine_and_non_executable_image_type_are_unsupported(self) -> None:
         image = make_elf()
         struct.pack_into("<H", image, 18, 3)
