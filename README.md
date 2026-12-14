@@ -2,17 +2,25 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — Stage 3 AP-local preemptive thread dispatch (Milestone 202)
+## Current milestone — Stage 3 per-AP startup resource reservation (Milestone 203)
+
+M203 reserves a distinct six-page stack and CPU-local extent for every enabled
+non-BSP MADT processor before the allocator generation is sealed by the
+page-access registry. The four-vCPU QEMU gate requires three independent AP
+resource reservations. AP mapping, launch, online admission, and preemptive
+dispatch for every AP remain outstanding.
+
+## Latest completed milestone — Stage 3 AP-local preemptive thread dispatch (Milestone 202)
 
 M202 builds two private normalized IRET frames and stack pages for the first
 admitted AP. Its vector-33 timer preempts between two AP-local worker threads;
 the AP ISR saves and restores frames only through that CPU's scheduler record,
 never the BSP's shared switch-frame slot. BSP opens the AP dispatch gate only
 after the remote GLOBAL TLB barrier is acknowledged, then requires both AP
-thread counters and at least two AP-local switches before continuing. Native validation is
-pending for M202.
+thread counters and at least two AP-local switches before continuing. Native
+validation run #2951 passed all 17 required validation steps.
 
-## Latest completed milestone — Stage 3 AP-local periodic timer delivery (Milestone 201)
+## Previous completed milestone — Stage 3 AP-local periodic timer delivery (Milestone 201)
 
 M201 programs a periodic local-APIC timer on the admitted AP using dedicated
 vector 33. Its interrupt path validates the current APIC ID, increments the
