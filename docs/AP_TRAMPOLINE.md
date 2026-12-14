@@ -501,3 +501,8 @@ code/trampoline/stack/CPU-local mapping and ownership proof. BSP retains the
 owner-verified mutation lock throughout. CACHE_READY and ARRIVED are published
 only after the complete local proof succeeds. The AP remains offline with IF
 clear.
+
+
+## Milestone 199 — AP online admission
+
+After the BSP has installed the write-once TLB-IPI sender and passed its real self-delivery smoke, it publishes an admission request in the AP's CPU-local scheduler record. The AP idle thread is still running with IF clear. It calls `paging_smp_cpu_online` locally, passing its own APIC ID, live CR3 physical root, and startup root-set generation. The SMP layer requires the installed IPI callback, a registered ACTIVE and firmware-covered/kernel-covered root, a valid PRESENT/OFFLINE CPU record, no pending shootdown, and the owner-aware mutation lock. It initializes the AP's active-root metadata, publishes the CPU ONLINE flag, increments `PAGING_SMP_INFO.online_count`, and releases the lock. The AP then publishes its local ONLINE state, executes STI, records interrupt readiness, and waits in HLT. BSP accepts admission only after the AP's ONLINE and INTERRUPTS_ENABLED flags are visible and online_count is exactly two. The AP remains an idle CPU: no local timer, preemptive scheduler dispatch, or remote shootdown exercise is added by M199.
