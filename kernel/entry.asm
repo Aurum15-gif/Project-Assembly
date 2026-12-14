@@ -3411,6 +3411,16 @@ kernel_idle:
     call arch_serial_write_hex64
     mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.cache_error]
     call arch_serial_write_hex64
+    mov edi, [rel ap_startup_local_cache_policy_info + CACHE_POLICY_INFO.last_error]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_local_cache_policy_info + CACHE_POLICY_INFO.flags]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_local_cache_policy_info + CACHE_POLICY_INFO.mtrr_def_type]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_local_cache_policy_info + CACHE_POLICY_INFO.mtrr_cap]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_local_cache_policy_info + CACHE_POLICY_INFO.pat_msr]
+    call arch_serial_write_hex64
     mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
     call arch_serial_write_hex64
     mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.launch_generation]
