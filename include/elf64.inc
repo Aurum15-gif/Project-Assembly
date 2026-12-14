@@ -26,6 +26,15 @@
 
 %define ELF64_PLAN_FLAG_VALID           1
 
+; M206 converts validated byte ranges into disjoint 4-KiB user mapping extents.
+%define ELF64_PAGE_PLAN_FLAG_VALID       1
+%define ELF64_PAGE_MAP_USER              (1 << 0)
+%define ELF64_PAGE_MAP_WRITE             (1 << 1)
+%define ELF64_PAGE_MAP_NX                (1 << 2)
+%define ELF64_PAGE_SIZE                  4096
+%define ELF64_PAGE_MASK                  (ELF64_PAGE_SIZE - 1)
+%define ELF64_MAX_USER_PAGES             65536
+
 %define ELF64_STATUS_OK                 0
 %define ELF64_STATUS_INVALID            1
 %define ELF64_STATUS_BOUNDS             2
@@ -73,9 +82,39 @@ struc ELF64_LOAD_PLAN
     .segments:          resb ELF64_MAX_LOAD_SEGMENTS * ELF64_LOAD_SEGMENT_size
 endstruc
 
+; A page-granular translation of the byte-range plan. Each descriptor retains
+; the original byte extents so a later loader can zero pages then copy file data.
+struc ELF64_PAGE_SEGMENT
+    .virtual_page_base: resq 1
+    .page_count:        resq 1
+    .file_offset:       resq 1
+    .file_size:         resq 1
+    .virtual_address:   resq 1
+    .memory_size:       resq 1
+    .first_page_offset: resd 1
+    .map_flags:         resd 1
+endstruc
+
+struc ELF64_PAGE_PLAN
+    .image_size:        resq 1
+    .entry_point:       resq 1
+    .total_page_count:  resq 1
+    .segment_count:     resd 1
+    .flags:             resd 1
+    .reserved:          resq 1
+    .reserved2:         resq 1
+    .segments:          resb ELF64_MAX_LOAD_SEGMENTS * ELF64_PAGE_SEGMENT_size
+endstruc
+
 %if ELF64_LOAD_SEGMENT_size != 48
     %error "ELF64 load-segment ABI changed"
 %endif
 %if ELF64_LOAD_PLAN.segments != 32 || ELF64_LOAD_PLAN_size != 800
     %error "ELF64 load-plan ABI changed"
+%endif
+%if ELF64_PAGE_SEGMENT_size != 56
+    %error "ELF64 page-segment ABI changed"
+%endif
+%if ELF64_PAGE_PLAN.segments != 48 || ELF64_PAGE_PLAN_size != 944
+    %error "ELF64 page-plan ABI changed"
 %endif
