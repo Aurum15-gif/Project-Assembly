@@ -17,11 +17,12 @@ validates the immutable image header and canonical EMPTY mailbox, then publishes
 the physical base/size in BootInfo v2 and records an explicit reservation in
 the memory inventory. The page is loaded but is not executed. M189 adds bounded INIT assert/deassert
 transport to the first enabled non-BSP processor; the AP is left waiting for
-SIPI. M191 reserves that AP's physical stack and CPU-local extents, but does not
-map or initialize them. Kernel startup still does not call
+SIPI. M191 reserves that AP's physical stack and CPU-local extents. M192 maps
+those extents into the private inactive kernel root, reserves the unmapped
+stack guard, verifies each translation, and zero-initializes both resources
+through active-root writable-WB aliases. Kernel startup still does not call
 `ap_trampoline_prepare`, send SIPI, or execute an AP entry. Host
-source-contract tests do not establish UEFI firmware behavior or actual
-assembly correctness.
+source-contract tests do not establish physical-hardware behavior.
 
 ## UEFI low-memory image handoff (Milestone 76)
 
@@ -408,3 +409,16 @@ prepare the trampoline mailbox, send SIPI, or change PAGING_SMP_INFO.online_coun
 The AP remains PRESENT/OFFLINE. The QEMU gate requires the resource reservation
 APIC ID to match the subsequent INIT target and checks the live serial marker;
 it does not claim AP execution.
+
+
+## Milestone 192 — startup mapping and initialization
+
+The first enabled non-BSP processor's four-page stack and CPU-local page are
+mapped into the inactive kernel root with supervisor RW/NX, PAT0/WB
+translations. The mapping adapter commits and independently verifies each
+4-KiB leaf before publishing its lifecycle row. A virtual guard page is
+reserved immediately below the stack. The initializer then verifies writable
+WB aliases in the still-active UEFI root and zeroes both physical extents.
+Startup checks the mapped APIC ID against the reservation and later INIT
+target. The AP remains offline; mailbox preparation, SIPI launch, and AP entry
+execution remain future work.
