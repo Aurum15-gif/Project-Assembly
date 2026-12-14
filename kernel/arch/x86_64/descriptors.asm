@@ -304,13 +304,17 @@ arch_init_ap_descriptors:
     mov word [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET], BSP_TSS_LIMIT
     mov rax, r9
     mov word [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 2], ax
-    shr rax, 16
+    ; Save the upper base dword before using EAX to split the low 32 bits.
+    ; AH cannot be encoded with the REX prefix required by the R8-based store.
+    mov rdx, rax
+    shr rdx, 32
+    mov dword [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 8], edx
+    shr eax, 16
     mov byte [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 4], al
     mov byte [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 5], BSP_GDT_TSS_ACCESS_AVAILABLE
     mov byte [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 6], 0
-    mov byte [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 7], ah
-    shr rax, 16
-    mov dword [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 8], eax
+    shr eax, 8
+    mov byte [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 7], al
     mov dword [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 12], 0
 
     ; Zero all reserved TSS fields before publishing the stack pointers.
