@@ -3874,8 +3874,6 @@ serial_ap_startup_init_row33:
     db 'Project Assembly: AP registry row 33 VA/PA/pages/owner/flags (hex): ', 0
 serial_ap_startup_init_row34:
     db 'Project Assembly: AP registry row 34 VA/PA/pages/owner/flags (hex): ', 0
-serial_ap_startup_init_row1:
-    db 'Project Assembly: AP init registry row 1 VA/PA/pages/owner/flags (hex): ', 0
 serial_ap_startup_init_row:
     db 'Project Assembly: AP init current row index/VA/PA/pages/owner/flags (hex): ', 0
 serial_ap_startup_resources_failed:
