@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-from qemu_boot_test import (APIC_TIMER_MARKER, AP_INIT_MARKER, AP_INIT_COMPLETE_MARKER, AP_RESOURCE_RESERVED_MARKER, AP_RESOURCE_GATE_MARKER, BOOT_PROGRESS_MARKERS, FATAL_MARKERS, READY_MARKER, SCHEDULER_MARKER, SCHEDULER_OUTPUT_SEQUENCE)
+from qemu_boot_test import (APIC_TIMER_MARKER, AP_INIT_MARKER, AP_INIT_COMPLETE_MARKER, AP_RESOURCE_RESERVED_MARKER, AP_RESOURCE_GATE_MARKER, AP_RESOURCE_MAPPED_MARKER, AP_RESOURCE_MAP_GATE_MARKER, BOOT_PROGRESS_MARKERS, FATAL_MARKERS, READY_MARKER, SCHEDULER_MARKER, SCHEDULER_OUTPUT_SEQUENCE)
 from qemu_fault_delivery_test import (
     NMI_DELIVERY_MARKER,
     build_nmi_qemu_command,
@@ -21,6 +21,11 @@ def _ready_markers(markers=BOOT_PROGRESS_MARKERS):
         progress.insert(
             progress.index(AP_RESOURCE_GATE_MARKER),
             AP_RESOURCE_RESERVED_MARKER + " 0000000000000001",
+        )
+    if AP_RESOURCE_MAP_GATE_MARKER in progress:
+        progress.insert(
+            progress.index(AP_RESOURCE_MAP_GATE_MARKER),
+            AP_RESOURCE_MAPPED_MARKER + " 0000000000000001",
         )
     if AP_INIT_COMPLETE_MARKER in progress:
         index = progress.index(AP_INIT_COMPLETE_MARKER)
