@@ -3161,26 +3161,27 @@ kernel_idle:
     call arch_serial_write
     jmp .apic_init_complete
 .apic_init_have_candidate:
-    mov ecx, [rbx + MADT_INFO.processor_count]
-    xor r8d, r8d
-.apic_init_find_loop:
-    cmp r8d, ecx
-    jb .apic_init_scan_record
-    mov dword [rel apic_init_failure_stage], 3
-    jmp .apic_init_failed
-.apic_init_scan_record:
-    mov rax, r8
-    shl rax, 4
-    lea rdx, [rbx + MADT_INFO_PROCESSORS_OFFSET + rax]
-    test dword [rdx + 8], 1
-    jz .apic_init_find_next
-    mov eax, [rdx + 4]
-    cmp eax, [rel apic_info_record + APIC_INFO.bsp_apic_id]
-    jne .apic_init_found
-.apic_init_find_next:
-    inc r8d
-    jmp .apic_init_find_loop
-.apic_init_found:
+    mov dword [rel ap_startup_slot_index], 0
+.apic_init_load_slot:
+    mov eax, [rel ap_startup_slot_index]
+    cmp eax, [rel ap_startup_resource_slot_count]
+    jae .apic_init_all_launched
+    ; Load this AP's mapped resource pair. APs are launched serially while
+    ; every previously started AP remains OFFLINE with IF clear.
+    imul rax, AP_TRAMPOLINE_RESOURCE_RECORD_size
+    lea rsi, [rel ap_startup_resource_records]
+    add rsi, rax
+    lea rdi, [rel ap_startup_resource_record]
+    mov ecx, AP_TRAMPOLINE_RESOURCE_RECORD_size / 8
+    rep movsq
+    mov eax, [rel ap_startup_slot_index]
+    imul rax, AP_TRAMPOLINE_REQUEST_size
+    lea rsi, [rel ap_startup_resource_requests]
+    add rsi, rax
+    lea rdi, [rel ap_startup_resource_request]
+    mov ecx, AP_TRAMPOLINE_REQUEST_size / 8
+    rep movsq
+    mov eax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
     mov [rel apic_init_target_id], eax
     lea rdi, [rel apic_info_record]
     mov esi, eax
@@ -3233,19 +3234,20 @@ kernel_idle:
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.sequence], rax
     mov rax, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.root_physical], rax
-    mov rax, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.stack_virtual_base]
-    add rax, AP_TRAMPOLINE_SCHEDULER_STACK_BYTES
-    jc .ap_trampoline_prepare_failed
-    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top], rax
-    lea rax, [rel ap_entry]
-    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.entry], rax
-    mov rax, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_virtual_base]
-    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local], rax
+    ; Mapping stored each AP's private virtual stack top and CPU-local
+    ; pointer in its retained request slot. Do not reuse the last map journal.
     mov rdx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top]
+    test rdx, rdx
+    jz .ap_trampoline_prepare_failed
+    mov rax, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
+    test rax, rax
+    jz .ap_trampoline_prepare_failed
     mov [rax + AP_TRAMPOLINE_CPU_LOCAL.stack_top], rdx
     mov dword [rax + AP_TRAMPOLINE_CPU_LOCAL.descriptor_state], AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_EMPTY
     mov dword [rax + AP_TRAMPOLINE_CPU_LOCAL.cache_state], AP_TRAMPOLINE_CPU_LOCAL_CACHE_EMPTY
     mov dword [rax + AP_TRAMPOLINE_CPU_LOCAL.cache_error], 0
+    lea rax, [rel ap_entry]
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.entry], rax
     mov rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.launch_generation]
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.launch_generation], rax
     mov rax, [rel paging_root_set_info_record + PAGING_ROOT_SET_INFO.generation]
@@ -3576,6 +3578,11 @@ kernel_idle:
     jne .ap_trampoline_arrival_bad_record
     cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
     jne .ap_trampoline_arrival_bad_record
+    ; The AP has completed the trampoline and published scheduler RUNNING.
+    ; Its mailbox is no longer read, so clear it under the lock for the next
+    ; serialized AP launch.
+    mov dword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.state], AP_TRAMPOLINE_STATE_EMPTY
+    mfence
     call paging_global_lock_release
     cmp qword [rel paging_global_mutation_lock], 0
     jne .ap_trampoline_sipi_lock_release_failed
@@ -3591,6 +3598,29 @@ kernel_idle:
     call arch_serial_write
     mov edi, [rel apic_init_target_id]
     call arch_serial_write_hex64
+    ; Preserve the fully bound request and resource record before preparing
+    ; the next AP in the validated MADT order.
+    mov eax, [rel ap_startup_slot_index]
+    imul rax, AP_TRAMPOLINE_RESOURCE_RECORD_size
+    lea rdi, [rel ap_startup_resource_records]
+    add rdi, rax
+    lea rsi, [rel ap_startup_resource_record]
+    mov ecx, AP_TRAMPOLINE_RESOURCE_RECORD_size / 8
+    rep movsq
+    mov eax, [rel ap_startup_slot_index]
+    imul rax, AP_TRAMPOLINE_REQUEST_size
+    lea rdi, [rel ap_startup_resource_requests]
+    add rdi, rax
+    lea rsi, [rel ap_startup_resource_request]
+    mov ecx, AP_TRAMPOLINE_REQUEST_size / 8
+    rep movsq
+    inc dword [rel ap_startup_slot_index]
+    mov eax, [rel ap_startup_slot_index]
+    cmp eax, [rel ap_startup_resource_slot_count]
+    jb .apic_init_load_slot
+    jmp .apic_init_all_launched
+
+.apic_init_all_launched:
     jmp .apic_init_complete
 
 .ap_trampoline_sipi_send_failed_locked:
