@@ -33,8 +33,12 @@ default rel
 %include "include/irq_dispatch.inc"
 %include "include/x86_64_descriptor.inc"
 %include "include/ap_trampoline.inc"
+%include "include/elf64.inc"
 
 global kernel_entry
+EXTERN kernel_elf64_build_plan
+EXTERN kernel_elf64_test_image
+EXTERN kernel_elf64_test_image_end
 global kernel_scheduler_report_ready
 global ap_entry
 global ap_startup_resource_request
@@ -2927,6 +2931,70 @@ kernel_idle:
     lea rdi, [rel serial_kernel_root_isolation_ready]
     call arch_serial_write
 
+    ; M205: run the real kernel ELF64 parser against a valid static ET_EXEC
+    ; fixture and a truncated copy. Seed the output as a previously published
+    ; plan so the truncated-header case proves failure invalidates stale state.
+    mov dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.flags], ELF64_PLAN_FLAG_VALID
+    mov dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count], 1
+    lea rdi, [rel kernel_elf64_test_image]
+    mov esi, 0x1000
+    lea rdx, [rel kernel_elf64_test_plan]
+    call kernel_elf64_build_plan
+    mov [rel kernel_elf64_test_status], eax
+    cmp eax, ELF64_STATUS_BOUNDS
+    jne .elf64_plan_failed
+    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.flags], 0
+    jne .elf64_plan_failed
+    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count], 0
+    jne .elf64_plan_failed
+
+    lea rdi, [rel kernel_elf64_test_image]
+    lea rsi, [rel kernel_elf64_test_image_end]
+    lea rax, [rel kernel_elf64_test_image]
+    sub rsi, rax
+    lea rdx, [rel kernel_elf64_test_plan]
+    call kernel_elf64_build_plan
+    mov [rel kernel_elf64_test_status], eax
+    test eax, eax
+    jnz .elf64_plan_failed
+    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.flags], ELF64_PLAN_FLAG_VALID
+    jne .elf64_plan_failed
+    lea rax, [rel kernel_elf64_test_image_end]
+    lea rdx, [rel kernel_elf64_test_image]
+    sub rax, rdx
+    cmp [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.image_size], rax
+    jne .elf64_plan_failed
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.entry_point], 0x400000
+    jne .elf64_plan_failed
+    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count], 2
+    jne .elf64_plan_failed
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.file_offset], 0x1000
+    jne .elf64_plan_failed
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.virtual_address], 0x400000
+    jne .elf64_plan_failed
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.file_size], 1
+    jne .elf64_plan_failed
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.memory_size], 16
+    jne .elf64_plan_failed
+    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.flags], (ELF64_PF_R | ELF64_PF_X)
+    jne .elf64_plan_failed
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.alignment], 0x1000
+    jne .elf64_plan_failed
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.file_offset], 0x1000
+    jne .elf64_plan_failed
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.virtual_address], 0x401000
+    jne .elf64_plan_failed
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.file_size], 0
+    jne .elf64_plan_failed
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.memory_size], 16
+    jne .elf64_plan_failed
+    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.flags], (ELF64_PF_R | ELF64_PF_W)
+    jne .elf64_plan_failed
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.alignment], 0x1000
+    jne .elf64_plan_failed
+    lea rdi, [rel serial_kernel_elf64_plan_ready]
+    call arch_serial_write
+
     ; Verify IRETQ restores every interrupted GPR, the exact stack pointer,
     ; and selected RFLAGS bits. Preserve startup's register state around the
     ; sentinel test; no function calls occur until the original state is back.
@@ -4043,6 +4111,19 @@ kernel_idle:
 .ap_timer_delivery_halt:
     jmp kernel_halt
 
+.elf64_plan_failed:
+    mov eax, [rel kernel_elf64_test_status]
+    test eax, eax
+    jnz .elf64_plan_report
+    mov eax, 0xFFFF
+    mov [rel kernel_elf64_test_status], eax
+.elf64_plan_report:
+    lea rdi, [rel serial_kernel_elf64_plan_failed]
+    call arch_serial_write
+    mov edi, [rel kernel_elf64_test_status]
+    call arch_serial_write_hex64
+    jmp kernel_halt
+
 .breakpoint_exception_smoke_failed:
     lea rdi, [rel serial_breakpoint_exception_failed]
     call arch_serial_write
@@ -4653,6 +4734,10 @@ serial_kernel_root_walk_ready:
     db 'Project Assembly: kernel root self-walk via high direct map verified code RX, stack RW+NX, and root-table alias', 13, 10, 0
 serial_kernel_root_isolation_ready:
     db 'Project Assembly: firmware root page and null page are not present in the live kernel root', 13, 10, 0
+serial_kernel_elf64_plan_ready:
+    db 'Project Assembly: ELF64 static executable load-plan validation passed; no user transition yet', 13, 10, 0
+serial_kernel_elf64_plan_failed:
+    db 'Project Assembly: ELF64 load-plan validation failed; status (hex): ', 0
 serial_breakpoint_exception_ready:
     db 'Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ', 13, 10, 0
 serial_breakpoint_exception_failed:
@@ -5607,6 +5692,12 @@ boot_map_ranges:
 alignb 16
 boot_map_install_lock:
     resq 1
+alignb 16
+kernel_elf64_test_plan:
+    resb ELF64_LOAD_PLAN_size
+alignb 8
+kernel_elf64_test_status:
+    resd 1
 alignb 16
 kernel_stack_bottom:
     resb 16384

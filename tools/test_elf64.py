@@ -1,0 +1,191 @@
+#!/usr/bin/env python3
+"""Host reference tests for bounded static ELF64 load-plan validation."""
+from __future__ import annotations
+
+import struct
+import unittest
+
+from elf64_model import (
+    ELF64_EM_X86_64,
+    ELF64_EHDR_SIZE,
+    ELF64_ET_EXEC,
+    ELF64_EV_CURRENT,
+    ELF64_MAX_PHDRS,
+    ELF64_PF_R,
+    ELF64_PF_W,
+    ELF64_PF_X,
+    ELF64_PHDR_SIZE,
+    ELF64_PT_DYNAMIC,
+    ELF64_PT_INTERP,
+    ELF64_PT_LOAD,
+    ELF64_PT_TLS,
+    ELF64_STATUS_BOUNDS,
+    ELF64_STATUS_CAPACITY,
+    ELF64_STATUS_INVALID,
+    ELF64_STATUS_UNSUPPORTED,
+    ELF64_USER_ADDRESS_LIMIT,
+    ElfPlanError,
+    build_load_plan,
+)
+
+DEFAULT_LOAD = {
+    "p_type": ELF64_PT_LOAD,
+    "p_flags": ELF64_PF_R | ELF64_PF_X,
+    "p_offset": 0x1000,
+    "p_vaddr": 0x400000,
+    "p_filesz": 1,
+    "p_memsz": 16,
+    "p_align": 0x1000,
+}
+
+
+def make_elf(*, loads=None, entry=0x400000, phdr_types=None, phnum=None) -> bytearray:
+    """Build a compact ELF64 fixture with one file-backed page and a PHDR table."""
+    rows = list(loads if loads is not None else [DEFAULT_LOAD])
+    if phdr_types is not None:
+        rows = [dict(DEFAULT_LOAD, p_type=t) for t in phdr_types]
+    count = len(rows) if phnum is None else phnum
+    image_size = 0x1001
+    image = bytearray(image_size)
+    image[:16] = b"\x7fELF" + bytes((2, 1, 1, 0, 0)) + bytes(7)
+    struct.pack_into(
+        "<HHIQQQIHHHHHH", image, 16,
+        ELF64_ET_EXEC, ELF64_EM_X86_64, ELF64_EV_CURRENT,
+        entry, ELF64_EHDR_SIZE, 0, 0,
+        ELF64_EHDR_SIZE, ELF64_PHDR_SIZE, count, ELF64_EHDR_SIZE, 0, 0,
+    )
+    for index, row in enumerate(rows):
+        struct.pack_into(
+            "<IIQQQQQQ", image, ELF64_EHDR_SIZE + index * ELF64_PHDR_SIZE,
+            row.get("p_type", ELF64_PT_LOAD), row.get("p_flags", ELF64_PF_R | ELF64_PF_X),
+            row.get("p_offset", 0x1000), row.get("p_vaddr", 0x400000), 0,
+            row.get("p_filesz", 1), row.get("p_memsz", 16), row.get("p_align", 0x1000),
+        )
+    image[0x1000] = 0xC3
+    return image
+
+
+class Elf64LoadPlanTests(unittest.TestCase):
+    def assert_status(self, image, status: int) -> None:
+        with self.assertRaises(ElfPlanError) as caught:
+            build_load_plan(image)
+        self.assertEqual(caught.exception.status, status)
+
+    def test_valid_static_executable_builds_one_load_segment_plan(self) -> None:
+        plan = build_load_plan(make_elf())
+        self.assertEqual(plan.entry_point, 0x400000)
+        self.assertEqual(plan.image_size, 0x1001)
+        self.assertEqual(len(plan.segments), 1)
+        self.assertEqual(plan.segments[0].file_offset, 0x1000)
+        self.assertEqual(plan.segments[0].virtual_address, 0x400000)
+        self.assertEqual(plan.segments[0].file_size, 1)
+        self.assertEqual(plan.segments[0].memory_size, 16)
+        self.assertEqual(plan.segments[0].flags, ELF64_PF_R | ELF64_PF_X)
+
+    def test_valid_executable_with_bss_only_load_segment(self) -> None:
+        bss = dict(
+            DEFAULT_LOAD,
+            p_vaddr=0x401000,
+            p_filesz=0,
+            p_memsz=16,
+            p_flags=ELF64_PF_R | ELF64_PF_W,
+        )
+        plan = build_load_plan(make_elf(loads=[DEFAULT_LOAD, bss]))
+        self.assertEqual(len(plan.segments), 2)
+        self.assertEqual(plan.segments[0].flags, ELF64_PF_R | ELF64_PF_X)
+        self.assertEqual(plan.segments[1].virtual_address, 0x401000)
+        self.assertEqual(plan.segments[1].file_size, 0)
+        self.assertEqual(plan.segments[1].memory_size, 16)
+        self.assertEqual(plan.segments[1].flags, ELF64_PF_R | ELF64_PF_W)
+
+    def test_truncated_header_is_bounds_error(self) -> None:
+        self.assert_status(b"\x7fELF", ELF64_STATUS_BOUNDS)
+
+    def test_wrong_class_or_endianness_is_rejected(self) -> None:
+        image = make_elf()
+        image[4] = 1
+        self.assert_status(image, ELF64_STATUS_INVALID)
+        image = make_elf()
+        image[5] = 2
+        self.assert_status(image, ELF64_STATUS_INVALID)
+
+    def test_ehdr_size_field_must_match_the_64_byte_header(self) -> None:
+        image = make_elf()
+        struct.pack_into("<H", image, 52, 52)
+        self.assert_status(image, ELF64_STATUS_INVALID)
+
+    def test_wrong_machine_and_non_executable_image_type_are_unsupported(self) -> None:
+        image = make_elf()
+        struct.pack_into("<H", image, 18, 3)
+        self.assert_status(image, ELF64_STATUS_UNSUPPORTED)
+        image = make_elf()
+        struct.pack_into("<H", image, 16, 3)
+        self.assert_status(image, ELF64_STATUS_UNSUPPORTED)
+
+    def test_program_header_table_must_fit_image(self) -> None:
+        image = make_elf()
+        struct.pack_into("<Q", image, 32, len(image) - 8)
+        self.assert_status(image, ELF64_STATUS_BOUNDS)
+
+    def test_program_header_count_is_bounded(self) -> None:
+        image = make_elf()
+        struct.pack_into("<H", image, 56, ELF64_MAX_PHDRS + 1)
+        self.assert_status(image, ELF64_STATUS_CAPACITY)
+
+    def test_dynamic_interpreter_and_tls_segments_are_unsupported(self) -> None:
+        for segment_type in (ELF64_PT_DYNAMIC, ELF64_PT_INTERP, ELF64_PT_TLS):
+            with self.subTest(segment_type=segment_type):
+                self.assert_status(make_elf(phdr_types=[segment_type]), ELF64_STATUS_UNSUPPORTED)
+
+    def test_file_and_memory_sizes_must_be_consistent(self) -> None:
+        row = dict(DEFAULT_LOAD, p_filesz=17, p_memsz=16)
+        self.assert_status(make_elf(loads=[row]), ELF64_STATUS_INVALID)
+        row = dict(DEFAULT_LOAD, p_memsz=0)
+        self.assert_status(make_elf(loads=[row]), ELF64_STATUS_INVALID)
+
+    def test_file_extent_must_fit_image_and_rejects_wrap(self) -> None:
+        row = dict(DEFAULT_LOAD, p_offset=0xFFFFFFFFFFFFFFF8, p_filesz=16, p_memsz=16)
+        self.assert_status(make_elf(loads=[row]), ELF64_STATUS_BOUNDS)
+        row = dict(DEFAULT_LOAD, p_offset=len(make_elf()) - 1, p_filesz=4, p_memsz=4)
+        self.assert_status(make_elf(loads=[row]), ELF64_STATUS_BOUNDS)
+
+    def test_user_memory_range_must_be_canonical_and_nonwrapping(self) -> None:
+        row = dict(DEFAULT_LOAD, p_vaddr=ELF64_USER_ADDRESS_LIMIT - 8, p_memsz=16, p_filesz=1)
+        self.assert_status(make_elf(loads=[row]), ELF64_STATUS_INVALID)
+        row = dict(DEFAULT_LOAD, p_vaddr=0x8000)
+        self.assert_status(make_elf(loads=[row]), ELF64_STATUS_INVALID)
+
+    def test_writable_executable_and_unknown_permission_bits_are_rejected(self) -> None:
+        row = dict(DEFAULT_LOAD, p_flags=ELF64_PF_R | ELF64_PF_W | ELF64_PF_X)
+        self.assert_status(make_elf(loads=[row]), ELF64_STATUS_INVALID)
+        row = dict(DEFAULT_LOAD, p_flags=ELF64_PF_R | 8)
+        self.assert_status(make_elf(loads=[row]), ELF64_STATUS_INVALID)
+
+    def test_alignment_must_be_power_of_two_and_offset_congruent(self) -> None:
+        row = dict(DEFAULT_LOAD, p_align=24)
+        self.assert_status(make_elf(loads=[row]), ELF64_STATUS_INVALID)
+        # Keep the file extent in bounds so this case isolates only the
+        # ELF p_offset/p_vaddr alignment-congruence violation.
+        row = dict(DEFAULT_LOAD, p_vaddr=0x400001)
+        self.assert_status(make_elf(loads=[row]), ELF64_STATUS_INVALID)
+
+    def test_load_segments_may_not_overlap(self) -> None:
+        second = dict(DEFAULT_LOAD, p_offset=0x1000, p_vaddr=0x400008, p_align=1)
+        self.assert_status(make_elf(loads=[DEFAULT_LOAD, second]), ELF64_STATUS_INVALID)
+
+    def test_entry_must_reside_inside_an_executable_load_segment(self) -> None:
+        row = dict(DEFAULT_LOAD, p_flags=ELF64_PF_R | ELF64_PF_W)
+        self.assert_status(make_elf(loads=[row]), ELF64_STATUS_INVALID)
+        self.assert_status(make_elf(entry=0x500000), ELF64_STATUS_INVALID)
+
+    def test_image_with_no_loadable_segments_is_rejected(self) -> None:
+        self.assert_status(make_elf(phdr_types=[0]), ELF64_STATUS_INVALID)
+
+    def test_segment_capacity_is_bounded(self) -> None:
+        rows = [dict(DEFAULT_LOAD, p_vaddr=0x400000 + index * 0x1000,
+                     p_offset=0x1000, p_align=1) for index in range(17)]
+        self.assert_status(make_elf(loads=rows), ELF64_STATUS_CAPACITY)
+
+
+if __name__ == "__main__":
+    unittest.main(verbosity=2)

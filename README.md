@@ -2,14 +2,18 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current stage — Stage 4 user mode, processes, and ELF loading
+## Current milestone — M205: validate a static ELF64 load plan (Stage 4)
 
-Stage 3 multicore bring-up is complete. Native validation run #2982 passed
-all 17 required gates on the four-vCPU QEMU/OVMF configuration: all three
-application processors mapped their private resources, launched, arrived,
-entered idle, joined the online inventory, acknowledged the global TLB
-shootdown, and ran both AP-local worker threads. Stage 4's done-when test is
-a static ELF that prints "hello" and exits. The next milestone is M205.
+M205 adds a bounded x86-64 ELF64 ET_EXEC parser and produces a kernel-owned
+PT_LOAD load plan. It validates the program-header table and file extents,
+lower-half user virtual ranges, permissions, alignment, non-overlapping
+segments, and an executable entry point. Dynamic linking, interpreters, TLS,
+and writable-executable segments are rejected. A boot-time fixture tests one
+valid static image and a truncated-image rejection. Native validation run
+#2988 passed all 17 required gates on four-vCPU QEMU/OVMF, including the ELF64
+parser smoke, native linking, and NMI, machine-check, and double-fault/IST1
+delivery. This milestone does not yet map user pages or transition to CPL3;
+those remain subsequent Stage 4 steps.
 
 ## Latest completed milestone — Stage 3 all-AP mapping, launch, and admission (Milestone 204)
 
