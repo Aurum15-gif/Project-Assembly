@@ -68,6 +68,13 @@ kernel_scheduler_tick:
     xor eax, 1
     mov [rel kernel_scheduler_current], al
     mov rax, [rdx + rax * 8]
+    mov [rel kernel_scheduler_debug_frame], rax
+    mov rcx, [rax + IRQ_FRAME_RIP_OFFSET]
+    mov [rel kernel_scheduler_debug_rip], rcx
+    mov rcx, [rax + IRQ_FRAME_CS_OFFSET]
+    mov [rel kernel_scheduler_debug_cs], rcx
+    mov rcx, [rax + IRQ_FRAME_RFLAGS_OFFSET]
+    mov [rel kernel_scheduler_debug_rflags], rcx
     mov [rel kernel_scheduler_switch_frame], rax
     ret
 
@@ -138,6 +145,10 @@ section .bss nobits alloc noexec write align=16
 alignb 8
 kernel_scheduler_switch_frame:
     resq 1
+kernel_scheduler_debug_frame: resq 1
+kernel_scheduler_debug_rip: resq 1
+kernel_scheduler_debug_cs: resq 1
+kernel_scheduler_debug_rflags: resq 1
 kernel_scheduler_thread_frames: resq 2
 kernel_scheduler_enabled:
     resb 1
