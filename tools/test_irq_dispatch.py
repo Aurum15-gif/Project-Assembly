@@ -63,6 +63,14 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("je .timer_dispatch_valid", dispatch)
         self.assertIn("kernel_scheduler_ap_timer_tick", ENTRY)
 
+    def test_registered_timer_callback_accepts_ap_vector_33(self):
+        callback = ENTRY.split("kernel_irq_smoke_handler:", 1)[1].split(
+            ".apic_timer_interrupt:", 1
+        )[0]
+        self.assertIn("cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 33", callback)
+        self.assertIn("IRQ_FRAME_RFLAGS_OFFSET], 0x200", callback)
+        self.assertIn("jmp .apic_timer_interrupt", callback)
+
     def test_registration_requires_if_clear_and_an_empty_slot(self):
         register = ARCH.split("arch_register_timer_irq_handler:", 1)[1].split(
             ".timer_register_fail:", 1
