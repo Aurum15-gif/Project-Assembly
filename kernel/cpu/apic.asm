@@ -19,6 +19,8 @@ GLOBAL apic_prepare_startup_sequence
 GLOBAL apic_send_fixed_ipi
 GLOBAL apic_send_tlb_ipi
 EXTERN paging_global_lock_is_owned
+EXTERN apic_info_record
+EXTERN lapic_mapping_status
 
 ; RDI=CPU_INFO*, RSI=MADT_INFO*, RDX=APIC_INFO*.
 ; EAX=APIC_STATUS_*.
@@ -516,6 +518,9 @@ apic_send_fixed_ipi:
     mov r12, rdi
     mov r13d, esi
     mov r14d, edx
+    lea rax, [rel apic_info_record]
+    cmp r12, rax
+    jne .fixed_ipi_invalid
 
     pushfq
     pop rax
@@ -574,6 +579,8 @@ apic_send_fixed_ipi:
     jmp .fixed_ipi_timeout
 
 .fixed_ipi_xapic:
+    cmp dword [rel lapic_mapping_status], 1
+    jne .fixed_ipi_state
     test dword [r12 + APIC_INFO.flags], APIC_INFO_FLAG_X2APIC
     jnz .fixed_ipi_state
     cmp r13d, 0xFF
@@ -662,6 +669,9 @@ apic_send_tlb_ipi:
     mov r14, rdx
     mov r15, rcx
     mov rbx, r8
+    lea rax, [rel apic_info_record]
+    cmp rbx, rax
+    jne .tlb_ipi_callback_invalid
 
     test r14, r14
     jz .tlb_ipi_callback_invalid
