@@ -336,6 +336,7 @@ class BootMapInstallerSourceTests(unittest.TestCase):
 class BootMapTests(unittest.TestCase):
     def setUp(self):
         self.descriptors = [
+            Descriptor(EFI_LOADER_DATA, 0x9F000, PAGE, True),
             Descriptor(EFI_LOADER_DATA, 0x100000, 0x300000, True),
             Descriptor(EFI_ACPI_RECLAIM_MEMORY, 0x800000, 0x2000, True),
             Descriptor(EFI_ACPI_MEMORY_NVS, 0x802000, 0x2000, True),
@@ -392,17 +393,17 @@ class BootMapTests(unittest.TestCase):
         self.assertEqual((entry.base, entry.length, entry.flags), (0x300000, PAGE, NX))
 
     def test_ap_trampoline_page_is_identity_mapped_rw_executable(self):
-        plan = self.build(ap_trampoline=(0x200000, PAGE))
+        plan = self.build(ap_trampoline=(0x9F000, PAGE))
         entry = next(
             r for r in plan["ranges"]
-            if r.owner == OWNER_LOADER and r.base == 0x200000
+            if r.owner == OWNER_LOADER and r.base == 0x9F000
         )
         self.assertEqual((entry.base, entry.length, entry.flags),
-                         (0x200000, PAGE, WRITE))
+                         (0x9F000, PAGE, WRITE))
         self.assertFalse(entry.flags & NX)
 
     def test_rejects_invalid_ap_trampoline_extent(self):
-        for extent in ((0x200001, PAGE), (0x200000, 2 * PAGE)):
+        for extent in ((0x9F001, PAGE), (0x9F000, 2 * PAGE)):
             with self.subTest(extent=extent), self.assertRaises(ValueError):
                 self.build(ap_trampoline=extent)
 
