@@ -11,8 +11,28 @@ ROOT = Path(__file__).resolve().parents[1]
 SCRIPT = ROOT / "tools" / "bootstrap_toolchain.sh"
 
 
+def _is_debian_host() -> bool:
+    return Path("/etc/debian_version").is_file() and shutil.which("apt-get") is not None
+
+
+def _toolchain_installed() -> bool:
+    if shutil.which("make") is None:
+        return False
+    probe = subprocess.run(
+        ["python3", str(ROOT / "tools" / "check_environment.py"), "--require-build", "--require-vm"],
+        capture_output=True,
+    )
+    return probe.returncode == 0
+
+
 class BootstrapToolchainTests(unittest.TestCase):
     PACKAGES = ("make", "nasm", "qemu-system-x86", "ovmf", "python3")
+    # Force the apt path even when the host already has every tool.
+    FORCE_ENV = {"BOOTSTRAP_IGNORE_INSTALLED": "1"}
+
+    def setUp(self) -> None:
+        if self._testMethodName != "test_installed_toolchain_needs_no_changes" and not _is_debian_host():
+            self.skipTest("apt package-path tests require a Debian/Ubuntu host")
 
     def _fake_apt(self, directory: Path, exit_code: int = 0) -> Path:
         log = directory / "apt.log"
@@ -44,7 +64,7 @@ class BootstrapToolchainTests(unittest.TestCase):
         return log
 
     def _run(self, directory: Path, extra_env=None):
-        env = dict(os.environ, PATH=f"{directory}:{os.environ['PATH']}")
+        env = dict(os.environ, PATH=f"{directory}:{os.environ['PATH']}", **self.FORCE_ENV)
         if extra_env:
             env.update(extra_env)
 
@@ -57,7 +77,7 @@ class BootstrapToolchainTests(unittest.TestCase):
             probe = subprocess.run([sudo, "-n", "true"], text=True, capture_output=True)
             if probe.returncode != 0:
                 self.skipTest("bootstrap --apply tests require root or passwordless sudo")
-            root_env = [f"PATH={env['PATH']}"]
+            root_env = [f"PATH={env['PATH']}", "BOOTSTRAP_IGNORE_INSTALLED=1"]
             if "APT_ACQUIRE_TIMEOUT" in env:
                 root_env.append(f"APT_ACQUIRE_TIMEOUT={env['APT_ACQUIRE_TIMEOUT']}")
             command = [sudo, "-n", "env", *root_env, str(SCRIPT), "--apply"]
@@ -69,7 +89,7 @@ class BootstrapToolchainTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
             log = self._fake_apt(directory)
-            env = dict(os.environ, PATH=f"{directory}:{os.environ['PATH']}")
+            env = dict(os.environ, PATH=f"{directory}:{os.environ['PATH']}", **self.FORCE_ENV)
             result = subprocess.run([str(SCRIPT)], text=True, capture_output=True, env=env)
             self.assertEqual(result.returncode, 0, result.stderr)
             self.assertIn("No changes made", result.stdout)
@@ -143,7 +163,7 @@ class BootstrapToolchainTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as temporary:
             directory = Path(temporary)
             apt_log = self._fake_apt(directory)
-            env = dict(os.environ, PATH=f"{directory}:{os.environ['PATH']}")
+            env = dict(os.environ, PATH=f"{directory}:{os.environ['PATH']}", **self.FORCE_ENV)
             result = subprocess.run([str(SCRIPT), "--apply"], text=True, capture_output=True, env=env)
             self.assertEqual(result.returncode, 2)
             self.assertIn("Run with sudo:", result.stderr)
@@ -161,6 +181,20 @@ class BootstrapToolchainTests(unittest.TestCase):
             self.assertTrue(calls[0].endswith("update"))
             self.assertIn("Could not query package candidates", result.stderr)
 
+    def test_installed_toolchain_needs_no_changes(self) -> None:
+        if not _toolchain_installed():
+            self.skipTest("host does not already provide the full toolchain")
+        with tempfile.TemporaryDirectory() as temporary:
+            directory = Path(temporary)
+            apt_log = self._fake_apt(directory)
+            env = dict(os.environ, PATH=f"{directory}:{os.environ['PATH']}")
+            env.pop("BOOTSTRAP_IGNORE_INSTALLED", None)
+            for args in ([], ["--apply"]):
+                with self.subTest(args=args):
+                    result = subprocess.run([str(SCRIPT), *args], text=True, capture_output=True, env=env)
+                    self.assertEqual(result.returncode, 0, result.stderr)
+                    self.assertIn("already installed; no changes made", result.stdout)
+            self.assertFalse(apt_log.exists())
 
 if __name__ == "__main__":
     unittest.main(verbosity=2)

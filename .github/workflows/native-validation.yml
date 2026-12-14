@@ -28,7 +28,13 @@ jobs:
       - name: Install native toolchain and VM firmware
         id: bootstrap
         continue-on-error: true
-        run: sudo env APT_ACQUIRE_TIMEOUT=30 tools/bootstrap_toolchain.sh --apply
+        # Self-hosted runners may already have every tool and no passwordless sudo.
+        run: |
+          if command -v make >/dev/null && python3 tools/check_environment.py --require-build --require-vm; then
+            tools/bootstrap_toolchain.sh --apply
+          else
+            sudo env APT_ACQUIRE_TIMEOUT=30 tools/bootstrap_toolchain.sh --apply
+          fi
 
       - name: Report toolchain readiness
         id: doctor
