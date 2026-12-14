@@ -17,6 +17,8 @@ from qemu_boot_test import (
     AP_INIT_COMPLETE_MARKER,
     AP_RESOURCE_RESERVED_MARKER,
     AP_RESOURCE_GATE_MARKER,
+    AP_RESOURCE_MAPPED_MARKER,
+    AP_RESOURCE_MAP_GATE_MARKER,
     BOOT_PROGRESS_MARKERS,
     FATAL_MARKERS,
     READY_MARKER,
@@ -32,6 +34,8 @@ def _boot_log_lines() -> tuple[str, ...]:
             lines.append(f"{marker} 00000000000003E8")
         elif marker == AP_RESOURCE_GATE_MARKER:
             lines.extend((f"{AP_RESOURCE_RESERVED_MARKER} 0000000000000001", marker))
+        elif marker == AP_RESOURCE_MAP_GATE_MARKER:
+            lines.extend((f"{AP_RESOURCE_MAPPED_MARKER} 0000000000000001", marker))
         elif marker == AP_INIT_COMPLETE_MARKER:
             lines.extend((f"{AP_INIT_MARKER} 0000000000000001", marker))
         elif marker == SCHEDULER_MARKER:
