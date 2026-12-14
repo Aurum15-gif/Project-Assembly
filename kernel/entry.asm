@@ -2345,6 +2345,57 @@ kernel_idle:
     mov rdi, [rel kernel_apic_timer_ticks]
     call arch_serial_write_hex64
 
+    ; Select the first enabled non-BSP MADT processor and deliver the
+    ; bounded INIT assert/deassert pair. The AP remains offline, waiting for
+    ; the later SIPI/trampoline admission milestone.
+    mov rbx, [rel apic_info_record + APIC_INFO.madt_info]
+    test rbx, rbx
+    jz .apic_init_failed
+    cmp dword [rel apic_info_record + APIC_INFO.ap_candidate_count], 0
+    je .apic_init_failed
+    mov ecx, [rbx + MADT_INFO.processor_count]
+    xor r8d, r8d
+.apic_init_find_loop:
+    cmp r8d, ecx
+    jae .apic_init_failed
+    mov rax, r8
+    shl rax, 4
+    lea rdx, [rbx + MADT_INFO_PROCESSORS_OFFSET + rax]
+    test dword [rdx + 8], 1
+    jz .apic_init_find_next
+    mov eax, [rdx + 4]
+    cmp eax, [rel apic_info_record + APIC_INFO.bsp_apic_id]
+    jne .apic_init_found
+.apic_init_find_next:
+    inc r8d
+    jmp .apic_init_find_loop
+.apic_init_found:
+    mov [rel apic_init_target_id], eax
+    lea rdi, [rel apic_info_record]
+    mov esi, eax
+    lea rdx, [rel apic_startup_sequence_record]
+    call apic_prepare_startup_sequence
+    test eax, eax
+    jnz .apic_init_failed
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .apic_init_failed
+    lea rdi, [rel apic_info_record]
+    lea rsi, [rel apic_startup_sequence_record]
+    call apic_send_init_sequence
+    mov [rel apic_init_transport_status], eax
+    call paging_global_lock_release
+    cmp qword [rel paging_global_mutation_lock], 0
+    jne .apic_init_failed
+    cmp dword [rel apic_init_transport_status], 0
+    jne .apic_init_failed
+    cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
+    jne .apic_init_failed
+    lea rdi, [rel serial_ap_init_ready]
+    call arch_serial_write
+    mov edi, [rel apic_init_target_id]
+    call arch_serial_write_hex64
+
     ; Publish the bounded fixed-IPI transport only after the APIC mode, xAPIC
     ; UC mapping (when needed), and kernel-root handoff are all verified.
     ; The write-once SMP callback is installed under the owner-aware lock.
@@ -2423,6 +2474,11 @@ kernel_idle:
     sti
     hlt
     jmp .idle_loop
+.apic_init_failed:
+    cli
+    lea rdi, [rel serial_ap_init_failed]
+    call arch_serial_write
+    jmp kernel_halt
 .tlb_ipi_failed:
     cli
     lea rdi, [rel serial_tlb_ipi_failed]
@@ -2676,6 +2732,10 @@ serial_kernel_root_activation_failed:
     db 'Project Assembly: kernel-root CR3 activation failed; status (hex): ', 0
 serial_irq_dispatch_smoke_ready:
     db 'Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed', 13, 10, 0
+serial_ap_init_ready:
+    db 'Project Assembly: BSP INIT delivered to APIC ID: ', 0
+serial_ap_init_failed:
+    db 'Project Assembly: BSP AP INIT transport failed', 13, 10, 0
 serial_apic_timer_ready:
     db 'Project Assembly: APIC timer ticks counted on serial for 1 s: ', 0
 serial_apic_timer_failed:
@@ -2992,6 +3052,13 @@ madt_info_record:
 alignb 16
 apic_info_record:
     resb APIC_INFO_size
+alignb 16
+apic_startup_sequence_record:
+    resb APIC_IPI_SEQUENCE_size
+apic_init_transport_status:
+    resd 1
+apic_init_target_id:
+    resd 1
 alignb 16
 paging_smp_ipi_setup_status:
     resd 1
