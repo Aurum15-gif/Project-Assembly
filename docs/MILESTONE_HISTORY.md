@@ -691,8 +691,7 @@ admission, and remote TLB shootdown remain outstanding.
 ## M198 — build and enter the AP-local initial idle thread
 
 After M197 scheduler-context preparation, `kernel_scheduler_ap_init` now
-constructs a complete 176-byte normalized `IRQ_FRAME` at `stack_top -
-IRQ_FRAME_size`, in the AP's ordinary RSP0 stack slice above the three IST
+constructs a complete 176-byte normalized `IRQ_FRAME` at `stack_top - IRQ_FRAME_size`, in the AP's ordinary RSP0 stack slice above the three IST
 slices. The frame targets `kernel_scheduler_ap_idle`, passes the CPU-local
 record in RDI, restores kernel CS/SS, starts with IF clear, and uses
 `stack_top - 8` as its initial RSP. AP entry publishes ARRIVED, restores all
