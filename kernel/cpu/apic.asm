@@ -896,12 +896,14 @@ apic_send_init_sequence:
 .delay_10ms_done:
     xor eax, eax
 .delay_10ms_restore:
+    mov r11d, eax                ; port-61 restoration uses AL; preserve status
     mov dx, 0x61
     in al, dx
     and al, 0xFC
     and r10b, 0x03
     or al, r10b
     out dx, al
+    mov eax, r11d
     ret
 
 .init_invalid:
