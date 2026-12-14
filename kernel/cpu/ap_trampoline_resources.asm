@@ -2061,6 +2061,7 @@ ap_trampoline_resources_map_entry:
     ; Reacquire the journal after the stack-page adapter/verification/ledger
     ; callbacks before constructing the CPU-local pending mapping tuple.
     mov r12, [rsp + 248]
+    mov [rel ap_startup_map_transaction_loop_ptr], r12
     mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_CPU_LOCAL
     mov qword [rsp + 128], 0
 .map_local_loop:
