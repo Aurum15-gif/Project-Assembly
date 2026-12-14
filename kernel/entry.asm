@@ -2350,16 +2350,27 @@ kernel_idle:
     ; Select the first enabled non-BSP MADT processor and deliver the
     ; bounded INIT assert/deassert pair. The AP remains offline pending
     ; SIPI/trampoline admission in the next startup milestone.
+    mov dword [rel apic_init_failure_stage], 0
+    mov dword [rel apic_init_transport_status], 0
     mov rbx, [rel apic_info_record + APIC_INFO.madt_info]
     test rbx, rbx
-    jz .apic_init_failed
+    jnz .apic_init_have_madt
+    mov dword [rel apic_init_failure_stage], 1
+    jmp .apic_init_failed
+.apic_init_have_madt:
     cmp dword [rel apic_info_record + APIC_INFO.ap_candidate_count], 0
-    je .apic_init_failed
+    jne .apic_init_have_candidate
+    mov dword [rel apic_init_failure_stage], 2
+    jmp .apic_init_failed
+.apic_init_have_candidate:
     mov ecx, [rbx + MADT_INFO.processor_count]
     xor r8d, r8d
 .apic_init_find_loop:
     cmp r8d, ecx
-    jae .apic_init_failed
+    jb .apic_init_scan_record
+    mov dword [rel apic_init_failure_stage], 3
+    jmp .apic_init_failed
+.apic_init_scan_record:
     mov rax, r8
     shl rax, 4
     lea rdx, [rbx + MADT_INFO_PROCESSORS_OFFSET + rax]
@@ -2378,21 +2389,38 @@ kernel_idle:
     lea rdx, [rel apic_startup_sequence_record]
     call apic_prepare_startup_sequence
     test eax, eax
-    jnz .apic_init_failed
+    jz .apic_init_template_ready
+    mov [rel apic_init_transport_status], eax
+    mov dword [rel apic_init_failure_stage], 4
+    jmp .apic_init_failed
+.apic_init_template_ready:
     call paging_global_lock_try_acquire
     test eax, eax
-    jz .apic_init_failed
+    jnz .apic_init_lock_ready
+    mov dword [rel apic_init_transport_status], APIC_STATUS_LOCK
+    mov dword [rel apic_init_failure_stage], 5
+    jmp .apic_init_failed
+.apic_init_lock_ready:
     lea rdi, [rel apic_info_record]
     lea rsi, [rel apic_startup_sequence_record]
     call apic_send_init_sequence
     mov [rel apic_init_transport_status], eax
     call paging_global_lock_release
     cmp qword [rel paging_global_mutation_lock], 0
-    jne .apic_init_failed
+    je .apic_init_lock_released
+    mov dword [rel apic_init_failure_stage], 6
+    jmp .apic_init_failed
+.apic_init_lock_released:
     cmp dword [rel apic_init_transport_status], 0
-    jne .apic_init_failed
+    je .apic_init_transport_ok
+    mov dword [rel apic_init_failure_stage], 7
+    jmp .apic_init_failed
+.apic_init_transport_ok:
     cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
-    jne .apic_init_failed
+    je .apic_init_membership_ok
+    mov dword [rel apic_init_failure_stage], 8
+    jmp .apic_init_failed
+.apic_init_membership_ok:
     lea rdi, [rel serial_ap_init_ready]
     call arch_serial_write
     mov edi, [rel apic_init_target_id]
@@ -2480,6 +2508,10 @@ kernel_idle:
     cli
     lea rdi, [rel serial_ap_init_failed]
     call arch_serial_write
+    mov edi, [rel apic_init_failure_stage]
+    call arch_serial_write_hex64
+    mov edi, [rel apic_init_transport_status]
+    call arch_serial_write_hex64
     jmp kernel_halt
 .tlb_ipi_failed:
     cli
@@ -3058,6 +3090,8 @@ alignb 16
 apic_startup_sequence_record:
     resb APIC_IPI_SEQUENCE_size
 apic_init_transport_status:
+    resd 1
+apic_init_failure_stage:
     resd 1
 apic_init_target_id:
     resd 1
