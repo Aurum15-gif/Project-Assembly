@@ -1184,7 +1184,7 @@ if commit_call not in map_adapter:
 for token in (
     "call paging_plan_map_4k", "PAGING_PLAN_FLAG_MISSING",
     "AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.commit_context",
-    "PAGING_MAP_FLAG_WRITE", "PAGING_MAP_FLAG_NO_EXECUTE",
+    "PAGING_MAP_FLAG_WRITE", "PAGING_MAP_FLAG_NX",
 ):
     if token not in map_adapter:
         raise AssertionError(f"AP mapping adapter lost required guard: {token}")
