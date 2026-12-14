@@ -273,6 +273,8 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertLess(arrived, callback)
         self.assertIn("AP_TRAMPOLINE_STATE_LONG_MODE", code[sipi:arrived])
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED", code[sipi:arrived])
+        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_CACHE_READY", code[sipi:arrived])
+        self.assertLess(code.index("AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED", sipi), code.index("call paging_global_lock_release", sipi))
         self.assertIn("PAGING_SMP_INFO.online_count], 1", code)
         self.assertIn("serial_ap_init_skipped", code)
         self.assertIn("serial_ap_init_complete", code)
