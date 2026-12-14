@@ -325,7 +325,6 @@ ap_trampoline_validate_page:
     add rax, rdx
     jc .page_bad
     mov dword [rel ap_startup_page_validate_stage], 4
-    mov dword [rel ap_startup_page_validate_stage], 4
 
     ; Validate every stored descriptor as a proper non-wrapping interval.
     ; Exactly one descriptor may overlap the trampoline, and it must contain
