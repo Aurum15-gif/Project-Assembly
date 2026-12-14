@@ -2780,8 +2780,6 @@ serial_ap_init_diag_stage:
     db 'AP INIT stage: ', 0
 serial_ap_init_diag_status:
     db 'AP INIT status: ', 0
-serial_ap_init_diag_target:
-    db 'AP INIT target: ', 0
 serial_apic_timer_ready:
     db 'Project Assembly: APIC timer ticks counted on serial for 1 s: ', 0
 serial_apic_timer_failed:
