@@ -2,7 +2,23 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — Stage 3 per-CPU AP descriptor installation (Milestone 195)\n\nM195 installs a private GDT/TSS and three stack-backed ISTs on the first\nSIPI-launched AP, loads the shared immutable IDT locally, and verifies GDTR,\nTR, the TSS busy bit, and IDTR before publishing ARRIVED. The AP remains\noffline with IF clear; local cache qualification, scheduler initialization,\nonline admission, and remote TLB shootdown remain outstanding. Native\nvalidation is pending for this milestone.\n\n## Latest completed milestone — Stage 3 AP launch and ARRIVED confirmation (Milestone 194)\n\nM194 sends the validated READY mailbox through bounded SIPI transport and\nrequires the first AP to reach long-mode `ap_entry` and publish a matching\nARRIVED tuple. The AP remains offline and parked with IF clear. Its native\nvalidation passed all required gates in workflow run #2888.\n\n## Previous completed milestone — Stage 3 AP resource mapping and initialization (Milestone 192)
+## Current milestone — Stage 3 per-CPU AP descriptor installation (Milestone 195)
+
+M195 installs a private GDT/TSS and three stack-backed ISTs on the first
+SIPI-launched AP, loads the shared immutable IDT locally, and verifies GDTR,
+TR, the TSS busy bit, and IDTR before publishing ARRIVED. The AP remains
+offline with IF clear; local cache qualification, scheduler initialization,
+online admission, and remote TLB shootdown remain outstanding. Native
+validation is pending for this milestone.
+
+## Latest completed milestone — Stage 3 AP launch and ARRIVED confirmation (Milestone 194)
+
+M194 sends the validated READY mailbox through bounded SIPI transport and
+requires the first AP to reach long-mode `ap_entry` and publish a matching
+ARRIVED tuple. The AP remains offline and parked with IF clear. Its native
+validation passed all required gates in workflow run #2888.
+
+## Previous completed milestone — Stage 3 AP resource mapping and initialization (Milestone 192)
 
 M192 maps the first enabled non-BSP processor's four-page stack and CPU-local
 extent into the private inactive kernel root, reserves the unmapped stack
