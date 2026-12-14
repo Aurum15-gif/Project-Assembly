@@ -2,7 +2,7 @@ Milestone 204 — map, launch, admit, and schedule every enabled AP
 
 Goal
 - Complete the remaining Stage 3 multicore path for all enabled non-BSP processors.
-- Require every QEMU vCPU to join the online inventory and execute both private AP worker threads under AP-local preemptive dispatch.
+- Require every QEMU vCPU to join the online inventory and execute both private AP worker threads under AP-local preemptive preemptive dispatch.
 
 Behavior
 - Restore each AP's retained M203 allocation record and request in MADT order.
@@ -11,14 +11,15 @@ Behavior
 - Once all APs are waiting in their private idle threads, admit them one at a time after installing the write-once TLB-IPI transport. Verify each APIC ID and the incrementing online count.
 - Issue a bounded GLOBAL TLB shootdown, verify each AP's matching request/acknowledgement generation and empty global pending barrier, then open each AP's private dispatch gate.
 - Require each AP's own timer tick, both worker-thread counters, and at least two scheduler switches before BSP scheduler startup.
-- Extend serial validation to require identical unique APIC-ID sets across resource reservation, mapping, INIT, trampoline READY/ARRIVED, scheduler/idle readiness, online admission, remote TLB acknowledgement, timer delivery, and both-thread execution.
+- Extend serial validation to require identical unique APIC-ID sets across reservation, mapping, INIT, trampoline READY/ARRIVED, scheduler/idle readiness, online admission, remote TLB acknowledgement, timer delivery, and both-thread execution.
 
 Boundary
 - Stage 3 remains incomplete until the automated four-vCPU QEMU test proves every processor is online and runs threads.
 - Shared trampoline preparation, SIPI delivery, and mailbox reuse remain serialized; APs do not begin dispatch until the global TLB acknowledgement barrier is empty.
 
-Validation
-- Initial M204 native validation run #2977 stopped before QEMU. A stale single-AP stack-top expectation in the source audit and AP trampoline test caused build-related regressions; both assertions now use the retained resource record's stack size.
-- The next boot reached QEMU (run #2979, head 4f3c2ee) and AP1's resource mapping/initialization gate passed. AP2 was then rejected because the mapping loop still compared against the singleton APIC-ID target left at AP1.
-- The mapping loop now refreshes its APIC-ID target from the currently restored resource record. A source regression test requires this per-slot target selection to occur before the per-slot mapping validation.
+Validation and fixes
+- Initial M204 run #2977 stopped before QEMU because source-audit and AP trampoline tests still assumed a fixed single-AP stack size. Those assertions now use the stack size in the retained resource record.
+- Run #2979 reached QEMU. AP1 mapped and initialized successfully; AP2 was rejected because the mapping loop compared its APIC ID against the stale singleton AP1 target. The loop now refreshes the target from each restored slot's record.
+- Run #2980 confirmed all three AP stacks and CPU-local extents mapped and initialized. AP1 then reached mailbox LONG_MODE with local cache READY but failed to publish ARRIVED before the bounded wait expired. The BSP failure diagnostic now also prints descriptor state, scheduler state/flags/error, stack top, and all initial thread-frame pointers to localize the AP-side stall.
+- The QEMU host fixtures now build readiness output for all three AP IDs. The startup progress checker enforces INIT → READY → ARRIVED → scheduler-ready → idle-running order independently for each AP.
 - Local `make check` and `make native-build` have not been run in this session. Do not mark M204 or Stage 3 complete until the four-vCPU runtime gate passes.
