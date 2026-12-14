@@ -1055,6 +1055,28 @@ kernel_entry:
     call arch_serial_write_hex64
     mov rdi, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.launch_generation]
     call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.virtual_address_bits]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.state]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.flags]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.last_error]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]
+    call arch_serial_write_hex64
+    mov edi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.owner_count]
+    call arch_serial_write_hex64
+    mov edi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.owner_capacity]
+    call arch_serial_write_hex64
+    mov edi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.free_range_count]
+    call arch_serial_write_hex64
+    mov edi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.free_range_capacity]
+    call arch_serial_write_hex64
+    mov rdi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.generation]
+    call arch_serial_write_hex64
     mov eax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.owner_count]
     mov [rel ap_startup_resource_owner_start], eax
     call paging_global_lock_try_acquire
