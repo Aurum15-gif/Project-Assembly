@@ -80,6 +80,23 @@ endstruc
     %error "AP_TRAMPOLINE_MAILBOX must remain exactly 80 bytes"
 %endif
 
+; First AP-entry handoff record. The trampoline passes this object in RDI.
+; The entry stores the validated APIC/launch/root tuple, then publishes ARRIVED.
+%define AP_TRAMPOLINE_CPU_LOCAL_STATE_EMPTY   0
+%define AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED 1
+struc AP_TRAMPOLINE_CPU_LOCAL
+    .state:             resd 1
+    .apic_id:           resd 1
+    .launch_generation: resq 1
+    .root_generation:   resq 1
+    .reserved:          resb 104
+endstruc
+
+%if AP_TRAMPOLINE_CPU_LOCAL_size != 128
+    %error "AP_TRAMPOLINE_CPU_LOCAL must remain exactly 128 bytes"
+%endif
+
+
 struc AP_TRAMPOLINE_REQUEST
     .image_virtual:                  resq 1
     .image_physical:                 resq 1

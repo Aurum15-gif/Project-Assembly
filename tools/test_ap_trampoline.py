@@ -499,9 +499,20 @@ class SourceContractTests(unittest.TestCase):
         # The helper may stage the SIPI command template but may not send it.
         self.assertIn("APIC_ICR_STARTUP_BASE", PREPARE)
 
-    def test_startup_does_not_invoke_trampoline_preparer(self):
-        self.assertNotIn("call ap_trampoline_prepare", ENTRY)
-        self.assertNotIn("extern ap_trampoline_prepare", ENTRY)
+    def test_startup_binds_and_prepares_a_ready_mailbox_without_sending_sipi(self):
+        init = ENTRY.index("call apic_send_init_sequence")
+        bind = ENTRY.index("call ap_trampoline_resources_bind")
+        prepare = ENTRY.index("call ap_trampoline_prepare")
+        ready = ENTRY.index("lea rdi, [rel serial_ap_trampoline_ready]")
+        tlb = ENTRY.index("call apic_send_fixed_ipi")
+        self.assertLess(init, bind)
+        self.assertLess(bind, prepare)
+        self.assertLess(prepare, ready)
+        self.assertLess(ready, tlb)
+        self.assertIn("extern ap_trampoline_prepare", ENTRY)
+        self.assertNotIn("call apic_send_startup_sequence", ENTRY)
+        self.assertIn("AP_TRAMPOLINE_STATE_READY", ENTRY[ready - 3000:ready])
+        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED", ENTRY)
 
     def test_build_packages_binary_separately_from_kernel_objects(self):
         self.assertIn('nasm -f bin', BUILD)

@@ -26,6 +26,29 @@ DEFAULT REL
 %include "include/page_access.inc"
 
 EXTERN paging_walk_virtual
+EXTERN ap_startup_root_validate_stage
+EXTERN ap_startup_page_validate_stage
+EXTERN ap_startup_page_descriptor_index
+EXTERN ap_startup_page_descriptor_flags
+EXTERN ap_startup_page_descriptor_type
+EXTERN ap_startup_page_descriptor_base
+EXTERN ap_startup_page_descriptor_length
+EXTERN ap_startup_page_descriptor_attributes
+EXTERN ap_startup_page_walk_status
+EXTERN ap_startup_page_walk_physical
+EXTERN ap_startup_page_walk_size
+EXTERN ap_startup_page_walk_flags
+EXTERN ap_startup_code_range_stage
+EXTERN ap_startup_owned_actual_physical
+EXTERN ap_startup_owned_virtual_page
+EXTERN ap_startup_owned_owner
+EXTERN ap_startup_owned_expected_physical
+EXTERN ap_startup_owned_owner_status
+EXTERN ap_startup_code_physical
+EXTERN ap_startup_kernel_reservation_count
+EXTERN ap_startup_kernel_reservation_base
+EXTERN ap_startup_kernel_reservation_length
+EXTERN ap_startup_kernel_reservation_match_count
 EXTERN paging_capture_context
 EXTERN cache_policy_capture
 EXTERN cache_policy_range_is_wb
@@ -169,6 +192,7 @@ ap_trampoline_validate_page:
     mov rax, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.expected_root_generation]
     cmp rax, [rbx + AP_TRAMPOLINE_REQUEST.root_generation]
     jne .page_bad
+    mov dword [rel ap_startup_page_validate_stage], 1
 
     mov r13, [rbx + AP_TRAMPOLINE_REQUEST.image_physical]
     mov r8, r13                     ; preserve physical page base across inventory scans
@@ -207,6 +231,7 @@ ap_trampoline_validate_page:
     jne .page_bad
     cmp qword [rbp + BI_AP_TRAMPOLINE_SIZE], AP_TRAMPOLINE_IMAGE_SIZE
     jne .page_bad
+    mov dword [rel ap_startup_page_validate_stage], 2
 
     ; The target paging snapshot must describe the requested root and mode.
     mov r14, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.target_paging_info]
@@ -268,6 +293,7 @@ ap_trampoline_validate_page:
     test qword [r14 + PAGING_INFO.cr4], (1 << 12)
     jnz .page_bad
 .page_root_mode_valid:
+    mov dword [rel ap_startup_page_validate_stage], 3
 
     ; Require a complete, untruncated inventory and a full set of five boot
     ; reservations. This validator is not a fallback for a partial memory map.
@@ -319,6 +345,7 @@ ap_trampoline_validate_page:
     imul rdx, MEMORY_RESERVATION_size
     add rax, rdx
     jc .page_bad
+    mov dword [rel ap_startup_page_validate_stage], 4
 
     ; Validate every stored descriptor as a proper non-wrapping interval.
     ; Exactly one descriptor may overlap the trampoline, and it must contain
@@ -332,11 +359,20 @@ ap_trampoline_validate_page:
     mov eax, r10d
     shl rax, 5
     lea rdx, [r14 + rax]
+    mov [rel ap_startup_page_descriptor_index], r10d
+    mov eax, [rdx + MEMORY_RANGE.flags]
+    mov [rel ap_startup_page_descriptor_flags], eax
+    mov eax, [rdx + MEMORY_RANGE.type]
+    mov [rel ap_startup_page_descriptor_type], eax
+    mov rax, [rdx + MEMORY_RANGE.base]
+    mov [rel ap_startup_page_descriptor_base], rax
+    mov rax, [rdx + MEMORY_RANGE.length]
+    mov [rel ap_startup_page_descriptor_length], rax
+    mov rax, [rdx + MEMORY_RANGE.attributes]
+    mov [rel ap_startup_page_descriptor_attributes], rax
     mov eax, [rdx + MEMORY_RANGE.flags]
     test eax, MEMORY_RANGE_FLAG_VALID
     jz .page_bad
-    test eax, MEMORY_RANGE_FLAG_MAP_INELIGIBLE
-    jnz .page_bad
     test eax, ~((1 << 10) - 1)
     jnz .page_bad
     mov eax, [rdx + MEMORY_RANGE.type]
@@ -359,6 +395,11 @@ ap_trampoline_validate_page:
     cmp r8, rdi
     jae .page_descriptor_next
     ; Any overlap must be one full containing EfiLoaderData descriptor.
+    ; Unrelated descriptors may be map-ineligible (for example, UC MMIO); only
+    ; the descriptor that actually owns this reserved page must be WB-eligible.
+    mov eax, [rdx + MEMORY_RANGE.flags]
+    test eax, MEMORY_RANGE_FLAG_MAP_INELIGIBLE
+    jnz .page_bad
     cmp rax, r8
     ja .page_bad
     cmp rdi, r15
@@ -366,10 +407,8 @@ ap_trampoline_validate_page:
     cmp dword [rdx + MEMORY_RANGE.type], EFI_LOADER_DATA
     jne .page_bad
     mov rsi, [rdx + MEMORY_RANGE.attributes]
-    mov eax, esi
-    and eax, 0x1F
-    cmp eax, EFI_MEMORY_WB
-    jne .page_bad
+    test rsi, EFI_MEMORY_WB
+    jz .page_bad
     test rsi, (EFI_MEMORY_RP | EFI_MEMORY_WP | EFI_MEMORY_RO | EFI_MEMORY_NV | EFI_MEMORY_SP | EFI_MEMORY_CPU_CRYPTO | EFI_MEMORY_HOT_PLUGGABLE | EFI_MEMORY_XP)
     jnz .page_bad
     bt qword [rdx + MEMORY_RANGE.attributes], 62
@@ -381,6 +420,7 @@ ap_trampoline_validate_page:
 .page_descriptor_done:
     cmp r11d, 1
     jne .page_bad
+    mov dword [rel ap_startup_page_validate_stage], 5
 
     ; Validate all five unique reservation kinds and reject every competing
     ; reservation that intersects the SIPI page.
@@ -435,27 +475,41 @@ ap_trampoline_validate_page:
     jne .page_bad
     cmp r10d, 1
     jne .page_bad
+    mov dword [rel ap_startup_page_validate_stage], 6
 
     ; Verify a true 4-KiB identity leaf in the AP target root. It must be
     ; present, writable, supervisor-only, executable, and PAT index zero/WB.
+    mov dword [rel ap_startup_page_validate_stage], 61
     mov rdi, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.target_paging_info]
     mov rsi, [rbx + AP_TRAMPOLINE_REQUEST.image_physical]
     mov rdx, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.table_resolver]
     mov rcx, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.resolver_cookie]
     mov r8, rsp
     call ap_trampoline_walk_one
-    test eax, eax
-    jnz .page_bad
+    mov [rel ap_startup_page_walk_status], eax
+    mov rax, [rsp + PAGING_RESULT.physical_address]
+    mov [rel ap_startup_page_walk_physical], rax
+    mov rax, [rsp + PAGING_RESULT.page_size]
+    mov [rel ap_startup_page_walk_size], rax
+    mov rax, [rsp + PAGING_RESULT.effective_flags]
+    mov [rel ap_startup_page_walk_flags], rax
+    cmp dword [rel ap_startup_page_walk_status], 0
+    jne .page_bad
+    mov dword [rel ap_startup_page_validate_stage], 62
     mov rax, [rbx + AP_TRAMPOLINE_REQUEST.image_physical]
     cmp [rsp + PAGING_RESULT.physical_address], rax
     jne .page_bad
+    mov dword [rel ap_startup_page_validate_stage], 63
     cmp qword [rsp + PAGING_RESULT.page_size], 4096
     jne .page_bad
+    mov dword [rel ap_startup_page_validate_stage], 64
     mov eax, [rsp + PAGING_RESULT.effective_flags]
     and eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_USER | PAGING_RESULT_NO_EXECUTE)
     cmp eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE)
     jne .page_bad
+    mov dword [rel ap_startup_page_validate_stage], 65
     AP_REQUIRE_WB_LEAF .page_bad
+    mov dword [rel ap_startup_page_validate_stage], 7
 
     mov eax, 1
     jmp .page_done
@@ -528,6 +582,7 @@ ap_trampoline_validate_owned_range:
     sub rsp, 72                     ; PAGING_RESULT at [rsp], call-site aligned
     mov rbx, rdi                    ; request
     mov ebp, ecx                    ; required owner ID
+    mov dword [rel ap_startup_code_range_stage], 1
     mov r12, [rdi + AP_TRAMPOLINE_REQUEST.cookie]
     test r12, r12
     jz .owned_bad
@@ -585,6 +640,7 @@ ap_trampoline_validate_owned_range:
     call ap_trampoline_validate_canonical
     test eax, eax
     jz .owned_bad
+    mov dword [rel ap_startup_code_range_stage], 2
 
     ; Stack and CPU-local size policy is intentionally bounded. Stack ranges
     ; are page-granular; CPU-local objects may begin/end within their pages.
@@ -603,6 +659,7 @@ ap_trampoline_validate_owned_range:
     jz .owned_bad
     cmp rax, [r15 + PAGE_ALLOCATOR_INFO.generation]
     jne .owned_bad
+    mov dword [rel ap_startup_code_range_stage], 3
 
 .owned_page_loop:
     cmp r13, r14
@@ -616,6 +673,7 @@ ap_trampoline_validate_owned_range:
     call ap_trampoline_walk_one
     test eax, eax
     jnz .owned_bad
+    mov dword [rel ap_startup_code_range_stage], 4
     mov eax, [rsp + PAGING_RESULT.effective_flags]
     and eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_USER | PAGING_RESULT_NO_EXECUTE)
     cmp ebp, PAGE_OWNER_KERNEL
@@ -628,14 +686,20 @@ ap_trampoline_validate_owned_range:
     jne .owned_bad                    ; kernel entry code is supervisor RO and executable
 .owned_permissions_done:
     AP_REQUIRE_WB_LEAF .owned_bad
+    mov dword [rel ap_startup_code_range_stage], 5
 
     ; Convert the page-aligned VA walk result to one full physical page and
     ; query the allocator's checked ownership ledger. This also rejects a
     ; free-page overlap, duplicate/partial owner coverage, and malformed ledgers.
     mov rsi, [rsp + PAGING_RESULT.physical_address]
+    mov [rel ap_startup_owned_actual_physical], rsi
+    mov [rel ap_startup_owned_virtual_page], r13
+    mov [rel ap_startup_owned_owner], ebp
     test rsi, 4095
     jnz .owned_bad
+    mov dword [rel ap_startup_code_range_stage], 6
     mov rax, [rsp + 64]
+    mov [rel ap_startup_owned_expected_physical], rax
     test rax, rax
     jz .owned_expected_phys_ok
     mov rcx, r13
@@ -645,20 +709,82 @@ ap_trampoline_validate_owned_range:
     cmp rax, rsi
     jne .owned_bad                  ; each VA page must map its allocated PA page
 .owned_expected_phys_ok:
+    cmp ebp, PAGE_OWNER_KERNEL
+    je .owned_kernel_reservation
+
+    ; AP stack and CPU-local pages must be represented by one exact allocator
+    ; owner row. Kernel text is firmware-reserved, not allocator-owned, so it
+    ; is checked against the immutable kernel reservation below instead.
     mov rdx, rsi
     add rdx, PAGE_ALLOCATOR_PAGE_SIZE
     jc .owned_bad
     mov rdi, r15
     mov ecx, ebp
     call page_access_owner_contains
+    mov [rel ap_startup_owned_owner_status], eax
     test eax, eax
     jnz .owned_bad
+    mov dword [rel ap_startup_code_range_stage], 7
+    jmp .owned_page_advance
 
+.owned_kernel_reservation:
+    mov rsi, [rsp + PAGING_RESULT.physical_address]
+    mov [rel ap_startup_code_physical], rsi
+    mov r10, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.memory_map_info]
+    test r10, r10
+    jz .owned_bad
+    mov r11, [r10 + MEMORY_MAP_INFO.reservations_pointer]
+    test r11, r11
+    jz .owned_bad
+    mov ecx, [r10 + MEMORY_MAP_INFO.reservation_count]
+    mov [rel ap_startup_kernel_reservation_count], ecx
+    xor r9d, r9d                    ; matching kernel reservations
+.owned_kernel_reservation_loop:
+    test ecx, ecx
+    jz .owned_kernel_reservation_done
+    cmp dword [r11 + MEMORY_RESERVATION.kind], MEMORY_RESERVATION_KERNEL
+    jne .owned_kernel_reservation_next
+    inc r9d
+    mov rax, [r11 + MEMORY_RESERVATION.base]
+    mov [rel ap_startup_kernel_reservation_base], rax
+    test rax, rax
+    jz .owned_bad
+    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .owned_bad
+    mov dword [rel ap_startup_code_range_stage], 61
+    cmp rsi, rax
+    jb .owned_bad
+    mov rdx, [r11 + MEMORY_RESERVATION.length]
+    mov [rel ap_startup_kernel_reservation_length], rdx
+    test rdx, rdx
+    jz .owned_bad
+    mov dword [rel ap_startup_code_range_stage], 62
+    add rax, rdx
+    jc .owned_bad
+    mov dword [rel ap_startup_code_range_stage], 63
+    mov rdx, rsi
+    add rdx, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .owned_bad
+    cmp rdx, rax
+    ja .owned_bad                   ; the complete physical page must be reserved
+    mov dword [rel ap_startup_code_range_stage], 64
+.owned_kernel_reservation_next:
+    add r11, MEMORY_RESERVATION_size
+    dec ecx
+    jmp .owned_kernel_reservation_loop
+.owned_kernel_reservation_done:
+    mov [rel ap_startup_kernel_reservation_match_count], r9d
+    cmp r9d, 1
+    jne .owned_bad
+    mov dword [rel ap_startup_code_range_stage], 65
+
+.owned_page_advance:
     add r13, PAGE_ALLOCATOR_PAGE_SIZE
     jc .owned_bad
     jmp .owned_page_loop
 
 .owned_pages_done:
+    mov dword [rel ap_startup_code_range_stage], 8
     mov rax, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.expected_allocator_generation]
     cmp rax, [r15 + PAGE_ALLOCATOR_INFO.generation]
     jne .owned_bad
@@ -702,6 +828,7 @@ ap_trampoline_validate_root:
     call ap_trampoline_validate_page
     cmp eax, 1
     jne .root_bad
+    mov dword [rel ap_startup_root_validate_stage], 1
     mov r12, [rbx + AP_TRAMPOLINE_REQUEST.cookie]
     mov r13, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.target_paging_info]
     mov r14, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.table_resolver]
@@ -741,6 +868,7 @@ ap_trampoline_validate_root:
     jae .root_ranges_disjoint
     jmp .root_bad
 .root_ranges_disjoint:
+    mov dword [rel ap_startup_root_validate_stage], 2
 
     ; Validate the complete executable kernel-entry code extent. The entry
     ; address must lie inside the caller-supplied, bounded byte interval; all
@@ -795,6 +923,7 @@ ap_trampoline_validate_root:
     cmp rcx, rdx
     jb .root_bad
 .root_code_cpu_disjoint:
+    mov dword [rel ap_startup_root_validate_stage], 3
 
     mov rdi, rbx
     mov rsi, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.entry_code_base]
@@ -804,6 +933,7 @@ ap_trampoline_validate_root:
     call ap_trampoline_validate_owned_range
     cmp eax, 1
     jne .root_bad
+    mov dword [rel ap_startup_root_validate_stage], 4
 
     ; The full virtual stack extent must map to pages exclusively tagged for
     ; AP-stack ownership in the allocator ledger.
@@ -815,6 +945,7 @@ ap_trampoline_validate_root:
     call ap_trampoline_validate_owned_range
     cmp eax, 1
     jne .root_bad
+    mov dword [rel ap_startup_root_validate_stage], 5
 
     ; The CPU-local object may span multiple pages; validate every page touched
     ; and require the dedicated CPU-local owner tag for all backing pages.
@@ -826,6 +957,7 @@ ap_trampoline_validate_root:
     call ap_trampoline_validate_owned_range
     cmp eax, 1
     jne .root_bad
+    mov dword [rel ap_startup_root_validate_stage], 6
 
     ; AP entry must be present, supervisor, executable, and WB.
     mov rdi, r13
@@ -841,6 +973,7 @@ ap_trampoline_validate_root:
     cmp eax, PAGING_RESULT_PRESENT
     jne .root_bad
     AP_REQUIRE_WB_LEAF .root_bad
+    mov dword [rel ap_startup_root_validate_stage], 7
 
     mov eax, 1
     jmp .root_done

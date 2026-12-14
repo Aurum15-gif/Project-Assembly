@@ -35,6 +35,7 @@ default rel
 
 global kernel_entry
 global kernel_scheduler_report_ready
+global ap_entry
 global apic_info_record
 global lapic_mapping_status
 global paging_smp_info_record
@@ -75,6 +76,31 @@ global ap_trampoline_resources_init_debug_zero_actual
 global ap_trampoline_resources_init_debug_zero_index
 global ap_trampoline_resources_init_debug_row_address
 global ap_trampoline_resources_init_debug_ranges_pointer
+global ap_startup_mailbox_state_first
+global ap_startup_mailbox_state_second
+global ap_startup_root_validate_stage
+global ap_startup_page_validate_stage
+global ap_startup_page_descriptor_index
+global ap_startup_page_descriptor_flags
+global ap_startup_page_descriptor_type
+global ap_startup_page_descriptor_base
+global ap_startup_page_descriptor_length
+global ap_startup_page_descriptor_attributes
+global ap_startup_page_walk_status
+global ap_startup_page_walk_physical
+global ap_startup_page_walk_size
+global ap_startup_page_walk_flags
+global ap_startup_code_range_stage
+global ap_startup_owned_actual_physical
+global ap_startup_owned_virtual_page
+global ap_startup_owned_owner
+global ap_startup_owned_expected_physical
+global ap_startup_owned_owner_status
+global ap_startup_code_physical
+global ap_startup_kernel_reservation_count
+global ap_startup_kernel_reservation_base
+global ap_startup_kernel_reservation_length
+global ap_startup_kernel_reservation_match_count
 extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
@@ -140,6 +166,10 @@ extern ap_trampoline_resources_runtime_smoke
 extern ap_trampoline_resources_allocate
 extern ap_trampoline_resources_map
 extern ap_trampoline_resources_initialize
+extern ap_trampoline_resources_bind
+extern ap_trampoline_prepare
+extern ap_trampoline_validate_page
+extern ap_trampoline_validate_root
 extern page_access_init
 extern paging_space_init
 extern paging_space_register_verified
@@ -211,6 +241,7 @@ kernel_entry:
     mov rcx, rax
     xor eax, eax
     rep stosb
+    mov [rel kernel_boot_info_pointer], r12
 
     ; Replace firmware descriptor tables before installing our own IDT.
     call arch_init_descriptors
@@ -3044,9 +3075,205 @@ kernel_idle:
     lea rdi, [rel serial_ap_init_ready]
     call arch_serial_write
     mov edi, [rel apic_init_target_id]
+
     call arch_serial_write_hex64
 
+    ; M193 binds the retained stack/local extents to a real, kernel-owned AP
+    ; entry and publishes a READY mailbox. This still does not send SIPI.
+    mov rax, [rel kernel_boot_info_pointer]
+    mov rax, [rax + BI_AP_TRAMPOLINE_BASE]
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.image_virtual], rax
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.image_physical], rax
+    lea rax, [rel apic_info_record]
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.apic_info], rax
+    lea rax, [rel apic_startup_sequence_record]
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.sequence], rax
+    mov rax, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.root_physical], rax
+    mov rax, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.stack_virtual_base]
+    add rax, 16384
+    jc .ap_trampoline_prepare_failed
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top], rax
+    lea rax, [rel ap_entry]
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.entry], rax
+    mov rax, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_virtual_base]
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local], rax
+    mov rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.launch_generation]
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.launch_generation], rax
+    mov rax, [rel paging_root_set_info_record + PAGING_ROOT_SET_INFO.generation]
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.root_generation], rax
+    lea rax, [rel ap_trampoline_validate_page]
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.validate_page], rax
+    lea rax, [rel ap_trampoline_validate_root]
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.validate_root], rax
+    lea rax, [rel ap_startup_validate_context]
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cookie], rax
+    mov eax, [rel inactive_root_smoke_target_info + PAGING_INFO.virtual_address_bits]
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.virtual_address_bits], eax
+    mov dword [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.flags], 0
+    mov qword [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.reserved], 0
+    mov qword [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.reserved2], 0
+
+    ; Bind the image reservation, executable AP-entry extent, resource owner
+    ; rows, and target-root translations independently.
+    mov rax, [rel kernel_boot_info_pointer]
+    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.boot_info], rax
+    lea rax, [rel memory_map_info_record]
+    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.memory_map_info], rax
+    lea rax, [rel inactive_root_smoke_target_info]
+    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.target_paging_info], rax
+    lea rax, [rel direct_map_resolve_table]
+    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.table_resolver], rax
+    lea rax, [rel kernel_root_resolver_context]
+    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.resolver_cookie], rax
+    lea rax, [rel cache_policy_info_record]
+    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.cache_policy_info], rax
+    mov rax, [rel paging_root_set_info_record + PAGING_ROOT_SET_INFO.generation]
+    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.expected_root_generation], rax
+    mov dword [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.flags], AP_TRAMPOLINE_VALIDATE_CONTEXT_VALID
+    mov dword [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.reserved], 0
+    lea rax, [rel page_allocator_info_record]
+    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.allocator_info], rax
+    mov rax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.generation]
+    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.expected_allocator_generation], rax
+    mov rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes]
+    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.stack_size], rax
+    mov rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_bytes]
+    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.cpu_local_size], rax
+    lea rax, [rel ap_entry]
+    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.entry_code_base], rax
+    lea rdx, [rel ap_entry_end]
+    sub rdx, rax
+    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.entry_code_size], rdx
+    mov rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.stack_physical_base], rax
+    mov rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    mov [rel ap_startup_validate_context + AP_TRAMPOLINE_VALIDATE_CONTEXT.cpu_local_physical_base], rax
+
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .ap_trampoline_prepare_lock_failed
+    mov dword [rel ap_startup_root_validate_stage], 0
+    mov dword [rel ap_startup_code_range_stage], 0
+    mov dword [rel ap_startup_page_validate_stage], 0
+    lea rdi, [rel ap_startup_resource_request]
+    call ap_trampoline_validate_root
+    mov [rel ap_startup_root_validate_status], eax
+    cmp eax, 1
+    jne .ap_trampoline_prepare_release_failed
+    lea rdi, [rel ap_startup_resource_record]
+    lea rsi, [rel ap_startup_resource_request]
+    lea rdx, [rel ap_startup_validate_context]
+    call ap_trampoline_resources_bind
+    mov [rel ap_startup_bind_status], eax
+    cmp eax, 1
+    jne .ap_trampoline_prepare_release_failed
+    mov rax, [rel kernel_boot_info_pointer]
+    mov rax, [rax + BI_AP_TRAMPOLINE_BASE]
+    mov eax, [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.state]
+    mov [rel ap_startup_mailbox_state_before], eax
+    lea rdi, [rel ap_startup_resource_request]
+    call ap_trampoline_prepare
+    mov [rel ap_startup_prepare_status], eax
+    call paging_global_lock_release
+    cmp qword [rel paging_global_mutation_lock], 0
+    jne .ap_trampoline_prepare_lock_failed
+    cmp dword [rel ap_startup_prepare_status], AP_TRAMPOLINE_STATUS_OK
+    jne .ap_trampoline_prepare_failed
+    mov rax, [rel kernel_boot_info_pointer]
+    mov rax, [rax + BI_AP_TRAMPOLINE_BASE]
+    cmp dword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.state], AP_TRAMPOLINE_STATE_READY
+    jne .ap_trampoline_prepare_failed
+    mov edx, [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.apic_id]
+    cmp edx, [rel apic_init_target_id]
+    jne .ap_trampoline_prepare_failed
+    mov rdx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.entry]
+    cmp [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.entry], rdx
+    jne .ap_trampoline_prepare_failed
+    lea rdi, [rel serial_ap_trampoline_ready]
+    call arch_serial_write
+    mov edi, [rel apic_init_target_id]
+    call arch_serial_write_hex64
+    jmp .ap_trampoline_prepare_complete
+
+.ap_trampoline_prepare_release_failed:
+    call paging_global_lock_release
+.ap_trampoline_prepare_lock_failed:
+    mov dword [rel ap_startup_prepare_status], AP_TRAMPOLINE_STATUS_BUSY
+.ap_trampoline_prepare_failed:
+    lea rdi, [rel serial_ap_trampoline_failed]
+    call arch_serial_write
+    mov edi, [rel ap_startup_bind_status]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_prepare_status]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_root_validate_status]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_root_validate_stage]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_page_validate_stage]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_page_descriptor_index]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_page_descriptor_flags]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_page_descriptor_type]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_page_descriptor_base]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_page_descriptor_length]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_page_descriptor_attributes]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_page_walk_status]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_page_walk_physical]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_page_walk_size]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_page_walk_flags]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_code_range_stage]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_code_physical]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_kernel_reservation_count]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_kernel_reservation_base]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_kernel_reservation_length]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_kernel_reservation_match_count]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_owned_virtual_page]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_owned_actual_physical]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_owned_expected_physical]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_owned_owner]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_owned_owner_status]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_trampoline_mailbox_state]
+    call arch_serial_write
+    mov edi, [rel ap_startup_mailbox_state_before]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_mailbox_state_first]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_mailbox_state_second]
+    call arch_serial_write_hex64
+    jmp kernel_halt
+
+.ap_trampoline_prepare_complete:
+    jmp .apic_init_complete
+
 .apic_init_complete:
+    cmp dword [rel apic_info_record + APIC_INFO.ap_candidate_count], 0
+    jne .apic_init_online_count_check
+    lea rdi, [rel serial_ap_trampoline_skipped]
+    call arch_serial_write
+.apic_init_online_count_check:
     cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
     je .apic_init_online_count_ok
     mov dword [rel apic_init_failure_stage], 8
@@ -3412,6 +3639,7 @@ kernel_halt:
     jmp .halt
 
 ; Emitted only after a thread observes the real A-B-A-B serial sequence.
+
 kernel_scheduler_report_ready:
     sub rsp, 8
     lea rdi, [rel serial_scheduler_ready]
@@ -3420,6 +3648,31 @@ kernel_scheduler_report_ready:
     call arch_serial_write
     add rsp, 8
     ret
+
+; Final long-mode landing point supplied to the SIPI trampoline. The trampoline
+; has already validated the APIC identity, active root, stack and CPU-local
+; pointer. Record the launch tuple in the zeroed per-CPU object, publish ARRIVED
+; last, and park until the later per-CPU descriptor/admission milestone.
+ap_entry:
+    cli
+    cld
+    test rdi, rdi
+    jz .ap_entry_halt
+    test rdx, rdx
+    jz .ap_entry_halt
+    test rcx, rcx
+    jz .ap_entry_halt
+    mov dword [rdi + AP_TRAMPOLINE_CPU_LOCAL.state], AP_TRAMPOLINE_CPU_LOCAL_STATE_EMPTY
+    mov [rdi + AP_TRAMPOLINE_CPU_LOCAL.apic_id], esi
+    mov [rdi + AP_TRAMPOLINE_CPU_LOCAL.launch_generation], rdx
+    mov [rdi + AP_TRAMPOLINE_CPU_LOCAL.root_generation], rcx
+    mfence
+    mov dword [rdi + AP_TRAMPOLINE_CPU_LOCAL.state], AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED
+.ap_entry_halt:
+    cli
+    hlt
+    jmp .ap_entry_halt
+ap_entry_end:
 
 ; draw_text input:
 ;   RDI = framebuffer base, RSI = pixels per scan line,
@@ -3833,6 +4086,14 @@ serial_ap_startup_resources_map_gate_ready:
     db 'Project Assembly: AP startup resource mapping and initialization gate complete', 13, 10, 0
 serial_ap_startup_resource_mapping_failed:
     db 'Project Assembly: AP startup resource mapping or initialization failed; stage (hex): ', 0
+serial_ap_trampoline_ready:
+    db 'Project Assembly: AP trampoline mailbox READY for APIC ID: ', 0
+serial_ap_trampoline_skipped:
+    db 'Project Assembly: no enabled AP candidate; AP trampoline preparation skipped', 13, 10, 0
+serial_ap_trampoline_failed:
+    db 'Project Assembly: AP resource binding or trampoline preparation failed; bind/preparation status (hex): ', 0
+serial_ap_trampoline_mailbox_state:
+    db 'Project Assembly: AP trampoline mailbox state before/after prepare (hex): ', 0
 serial_ap_startup_map_transaction_state:
     db 'Project Assembly: AP map transaction state/stack/local progress (hex): ', 0
 serial_ap_startup_init_stage:
@@ -4176,6 +4437,71 @@ ap_startup_unmap_context:
 alignb 16
 ap_startup_resource_init_context:
     resb AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size
+alignb 8
+kernel_boot_info_pointer:
+    resq 1
+alignb 16
+ap_startup_validate_context:
+    resb AP_TRAMPOLINE_VALIDATE_CONTEXT_size
+alignb 16
+ap_startup_bind_status:
+    resd 1
+ap_startup_prepare_status:
+    resd 1
+ap_startup_mailbox_state_before:
+    resd 1
+ap_startup_mailbox_state_first:
+    resd 1
+ap_startup_mailbox_state_second:
+    resd 1
+ap_startup_root_validate_status:
+    resd 1
+ap_startup_root_validate_stage:
+    resd 1
+ap_startup_page_validate_stage:
+    resd 1
+ap_startup_page_descriptor_index:
+    resd 1
+ap_startup_page_descriptor_flags:
+    resd 1
+ap_startup_page_descriptor_type:
+    resd 1
+ap_startup_page_descriptor_base:
+    resq 1
+ap_startup_page_descriptor_length:
+    resq 1
+ap_startup_page_descriptor_attributes:
+    resq 1
+ap_startup_page_walk_status:
+    resd 1
+ap_startup_page_walk_physical:
+    resq 1
+ap_startup_page_walk_size:
+    resq 1
+ap_startup_page_walk_flags:
+    resq 1
+ap_startup_code_range_stage:
+    resd 1
+ap_startup_code_physical:
+    resq 1
+ap_startup_kernel_reservation_count:
+    resd 1
+ap_startup_kernel_reservation_base:
+    resq 1
+ap_startup_kernel_reservation_length:
+    resq 1
+ap_startup_kernel_reservation_match_count:
+    resd 1
+ap_startup_owned_virtual_page:
+    resq 1
+ap_startup_owned_actual_physical:
+    resq 1
+ap_startup_owned_expected_physical:
+    resq 1
+ap_startup_owned_owner:
+    resd 1
+ap_startup_owned_owner_status:
+    resd 1
 alignb 16
 ap_startup_active_paging_info:
     resb PAGING_INFO_size

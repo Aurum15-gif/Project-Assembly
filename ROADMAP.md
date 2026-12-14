@@ -28,11 +28,13 @@ private inactive kernel root, reserves the unmapped stack guard, verifies each
 RW/NX/effective-WB translation, publishes per-page lifecycle rows, and
 zero-initializes both extents through independently verified active-root
 aliases. The QEMU gate ties the mapped APIC ID to the reservation and later
-INIT target. Remaining Stage 3 work is to bind the resources to a real AP
-entry, prepare and launch the trampoline with SIPI, execute and validate the
-AP entry, install per-CPU GDT/TSS/IST and scheduler state, admit APs, and
-implement remote TLB shootdown. Stage 3 remains incomplete until every QEMU
-vCPU is online and runs threads.
+INIT target. M193 binds those resources to a kernel-owned AP entry, validates
+the complete code/stack/CPU-local/image mapping contract, and publishes a
+READY trampoline mailbox for the same APIC ID without sending SIPI. Remaining
+Stage 3 work is to deliver SIPI, execute and validate the AP entry, install
+per-CPU GDT/TSS/IST and scheduler state, admit APs, and implement remote TLB
+shootdown. Stage 3 remains incomplete until every QEMU vCPU is online and
+runs threads.
 
 ## Rules for every stage
 

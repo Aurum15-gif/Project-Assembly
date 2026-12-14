@@ -1,0 +1,45 @@
+Milestone 193 — bind AP resources to a real entry
+===================================================
+
+Change
+------
+
+BSP startup now binds the first enabled non-BSP processor's retained stack and
+CPU-local allocation to a real kernel-owned long-mode AP entry. The request
+names the low trampoline image, active kernel root, mapped stack top, mapped
+CPU-local address, APIC target, launch generation, and root generation.
+
+The validator context describes the complete AP entry code interval and
+requires each executable physical page to be contained in the firmware
+MEMORY_RESERVATION_KERNEL range. Kernel image pages are reserved loader memory,
+not runtime allocator claims. The AP stack and CPU-local extents continue to
+require exact allocator owner-ledger coverage. Under the BSP paging mutation
+lock, startup calls ap_trampoline_resources_bind and then
+ap_trampoline_prepare after the bounded INIT assert/deassert transport. The
+preparation helper independently checks the boot-owned trampoline page and
+target-root mappings and publishes the single-flight mailbox READY last.
+Startup rechecks mailbox state, APIC ID, and entry pointer before emitting the
+QEMU progress marker.
+
+The initial ap_entry landing point stores the APIC ID, launch generation, and
+root generation in the zeroed 128-byte AP_TRAMPOLINE_CPU_LOCAL record, then
+publishes ARRIVED last and halts with interrupts disabled. The entry is not
+executed in this milestone: no SIPI is sent. AP execution, per-CPU descriptor
+installation, scheduler state, and admission remain outstanding.
+
+Validation
+----------
+
+The QEMU boot gate now requires a READY mailbox marker and checks that its
+APIC ID matches both the earlier resource reservation and INIT target. The
+no-enabled-AP path requires the explicit preparation-skipped marker.
+
+Native validation passed in PR workflow run #2870 (run ID
+49251967928) at branch-head commit a4f75975c58c5ceedc7bfe6683134582838d5615.
+All required workflow gates passed: source/ABI/build audits, boot regression
+tests, transactional build, firmware tests, memory and paging tests, native
+NASM assembly/link, QEMU UEFI boot, NMI delivery, machine-check delivery, and
+double-fault/IST1 delivery. The serial classifier reported READY and confirmed
+AP startup resources reserved and mapped, INIT delivered to APIC ID 1, and
+the AP trampoline mailbox READY for APIC ID 1. No SIPI was sent; the AP entry
+was not executed or admitted.

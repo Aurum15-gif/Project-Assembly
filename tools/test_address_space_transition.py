@@ -102,12 +102,17 @@ class AddressSpaceTransitionContinuityTests(unittest.TestCase):
         self.assertIn("apic_probe_bsp", ENTRY)
         self.assertNotIn("call apic_map", code_only(ENTRY))
 
-    def test_inactive_plan_does_not_claim_ecam_or_ap_trampoline_coverage(self) -> None:
+    def test_inactive_plan_maps_the_sipi_page_rw_executable_but_not_ecam(self) -> None:
         planner = BOOT_MAP.split("boot_map_plan_build:", 1)[1].split(".plan_normalize_ok:", 1)[0]
         self.assertNotIn("MCFG", planner)
         self.assertNotIn("ECAM", planner)
-        self.assertNotIn("BI_AP_TRAMPOLINE_BASE", planner)
-        self.assertNotIn("AP_TRAMPOLINE", planner)
+        self.assertIn("BOOTINFO_FLAG_AP_TRAMPOLINE", planner)
+        self.assertIn("BI_AP_TRAMPOLINE_BASE", planner)
+        self.assertIn("BOOT_MAP_OWNER_LOADER_DATA", planner)
+        ap_page = planner.split("; The SIPI page is a special executable loader-data reservation.", 1)[1]
+        ap_page = ap_page.split(".plan_ap_trampoline_done:", 1)[0]
+        self.assertIn("mov ecx, PAGING_MAP_FLAG_WRITE", ap_page)
+        self.assertNotIn("PAGING_MAP_FLAG_NX", ap_page)
 
     def test_startup_has_no_root_switch_or_tlb_mutation_instruction(self) -> None:
         code = code_only(ENTRY)

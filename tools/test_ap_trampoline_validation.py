@@ -61,6 +61,7 @@ class Descriptor:
     length: int = PAGE_SIZE
     attributes: int = EFI_MEMORY_WB
     valid: bool = True
+    map_eligible: bool = True
 
 
 @dataclass(frozen=True)
@@ -132,7 +133,7 @@ class Context:
     reservation_count: int = 5
     reservations_capacity: int = 5
     reservations: tuple[Reservation, ...] = (
-        Reservation(RES_KERNEL, 0x200000, 0x400000),
+        Reservation(RES_KERNEL, 0x200000, 0x3FF810),
         Reservation(RES_BOOTINFO, 0x9000, 0x1000),
         Reservation(RES_MAP, 0xA000, 0x10000),
         Reservation(RES_FRAMEBUFFER, 0xE0000000, 0x100000),
@@ -160,7 +161,6 @@ class Context:
     entry_code_size: int = 512
     owner_ledger_valid: bool = True
     owner_ranges: tuple[OwnerRange, ...] = (
-        OwnerRange(0x400000, 1, PAGE_OWNER_KERNEL),
         OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
         OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL),
     )
@@ -229,15 +229,26 @@ def _validate_owned_extent(
         _fail(walk.physical > 0 and walk.physical % PAGE_SIZE == 0, "physical-page-alignment")
         physical_end = walk.physical + PAGE_SIZE
         _fail(physical_end < (1 << 64), "physical-page-overflow")
-        owners = []
-        for owner in context.owner_ranges:
-            _fail(owner.valid and owner.base > 0 and owner.base % PAGE_SIZE == 0 and owner.page_count > 0, "owner-ledger")
-            owner_end = owner.base + owner.page_count * PAGE_SIZE
-            _fail(owner_end < (1 << 64), "owner-ledger")
-            if owner.base < physical_end and walk.physical < owner_end:
-                _fail(owner.base <= walk.physical and owner_end >= physical_end, "owner-partial")
-                owners.append(owner)
-        _fail(len(owners) == 1 and owners[0].owner_id == expected_owner, "owner-mismatch")
+        if expected_owner == PAGE_OWNER_KERNEL:
+            kernel_reservations = [r for r in context.reservations if r.kind == RES_KERNEL]
+            _fail(len(kernel_reservations) == 1, "kernel-reservation")
+            reservation = kernel_reservations[0]
+            _fail(reservation.valid and reservation.base > 0 and
+                  reservation.base % PAGE_SIZE == 0 and reservation.length > 0, "kernel-reservation")
+            reservation_end = reservation.base + reservation.length
+            _fail(reservation_end < (1 << 64), "kernel-reservation")
+            _fail(reservation.base <= walk.physical and
+                  reservation_end >= physical_end, "kernel-reservation")
+        else:
+            owners = []
+            for owner in context.owner_ranges:
+                _fail(owner.valid and owner.base > 0 and owner.base % PAGE_SIZE == 0 and owner.page_count > 0, "owner-ledger")
+                owner_end = owner.base + owner.page_count * PAGE_SIZE
+                _fail(owner_end < (1 << 64), "owner-ledger")
+                if owner.base < physical_end and walk.physical < owner_end:
+                    _fail(owner.base <= walk.physical and owner_end >= physical_end, "owner-partial")
+                    owners.append(owner)
+            _fail(len(owners) == 1 and owners[0].owner_id == expected_owner, "owner-mismatch")
 
 
 def validate_local_cache(request: Request, context: Context, ap: APState) -> None:
@@ -291,8 +302,9 @@ def validate_page(request: Request, context: Context) -> None:
         _fail(end < (1 << 64), "descriptor-overflow")
         if descriptor.base < page_end and request.image_physical < end:
             _fail(descriptor.base <= request.image_physical and end >= page_end, "descriptor-partial-overlap")
+            _fail(descriptor.map_eligible, "descriptor-map-ineligible")
             _fail(descriptor.kind == EFI_LOADER_DATA, "descriptor-type")
-            _fail((descriptor.attributes & 0x1F) == EFI_MEMORY_WB, "descriptor-cache")
+            _fail((descriptor.attributes & EFI_MEMORY_WB) != 0, "descriptor-cache")
             _fail((descriptor.attributes & disallowed_attrs) == 0, "descriptor-attributes")
             owners += 1
     _fail(owners == 1, "descriptor-owner-count")
@@ -409,6 +421,10 @@ class ReferenceTests(unittest.TestCase):
         with self.assertRaisesRegex(Reject, "descriptor-counts"):
             validate_page(Request(), replace(Context(), valid_count=0))
 
+    def test_accepts_descriptor_with_multiple_cache_capabilities_including_wb(self):
+        descriptor = replace(Descriptor(), attributes=0xF)
+        validate_page(Request(), replace(Context(), descriptors=(descriptor,)))
+
     def test_rejects_descriptor_with_unaligned_length(self):
         descriptor = replace(Descriptor(), length=PAGE_SIZE + 1)
         with self.assertRaisesRegex(Reject, "descriptor-range"):
@@ -424,6 +440,23 @@ class ReferenceTests(unittest.TestCase):
         ctx = replace(Context(), descriptor_count=2, valid_count=2, stored_count=2, ranges_capacity=2, descriptors=descriptors)
         with self.assertRaisesRegex(Reject, "descriptor-owner-count"):
             validate_page(Request(), ctx)
+
+    def test_ignores_unrelated_map_ineligible_descriptors(self):
+        descriptors = (
+            Descriptor(),
+            Descriptor(kind=11, base=0x2000000, length=PAGE_SIZE,
+                       attributes=0, map_eligible=False),
+        )
+        ctx = replace(
+            Context(), descriptor_count=2, valid_count=2, stored_count=2,
+            ranges_capacity=2, descriptors=descriptors,
+        )
+        validate_page(Request(), ctx)
+
+    def test_rejects_map_ineligible_trampoline_owner(self):
+        descriptor = replace(Descriptor(), map_eligible=False)
+        with self.assertRaisesRegex(Reject, "descriptor-map-ineligible"):
+            validate_page(Request(), replace(Context(), descriptors=(descriptor,)))
 
     def test_rejects_non_wb_or_special_memory_attributes(self):
         for attributes, reason in ((0, "descriptor-cache"), (EFI_MEMORY_WB | EFI_MEMORY_RP, "descriptor-attributes"), (EFI_MEMORY_WB | EFI_MEMORY_NV, "descriptor-attributes"), (EFI_MEMORY_WB | EFI_MEMORY_XP, "descriptor-attributes")):
@@ -574,7 +607,6 @@ class ReferenceTests(unittest.TestCase):
 
     def test_each_stack_page_requires_the_dedicated_allocator_owner(self):
         owners = (
-            OwnerRange(0x400000, 1, PAGE_OWNER_KERNEL),
             OwnerRange(0x500000, 1, PAGE_OWNER_AP_STACK),
             OwnerRange(0x501000, 1, PAGE_OWNER_GENERIC),
             OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL),
@@ -587,7 +619,6 @@ class ReferenceTests(unittest.TestCase):
         rows = dict(Context().walks)
         rows[0xFFFF800000031000] = Walk(0x601000, PAGE_SIZE, PRESENT | WRITABLE | NX)
         owners = (
-            OwnerRange(0x400000, 1, PAGE_OWNER_KERNEL),
             OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
             OwnerRange(0x600000, 2, PAGE_OWNER_AP_CPU_LOCAL),
         )
@@ -599,7 +630,6 @@ class ReferenceTests(unittest.TestCase):
         rows = dict(Context().walks)
         rows[0xFFFF800000031000] = Walk(0x601000, PAGE_SIZE, PRESENT | WRITABLE | NX)
         owners = (
-            OwnerRange(0x400000, 1, PAGE_OWNER_KERNEL),
             OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
             OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL),
         )
@@ -607,7 +637,6 @@ class ReferenceTests(unittest.TestCase):
             validate_root(request, replace(Context(), cpu_local_size=64, owner_ranges=owners, walks=tuple(rows.items())))
 
         owners = (
-            OwnerRange(0x400000, 1, PAGE_OWNER_KERNEL),
             OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
             OwnerRange(0x600000, 2, PAGE_OWNER_AP_CPU_LOCAL),
         )
@@ -615,26 +644,24 @@ class ReferenceTests(unittest.TestCase):
         with self.assertRaisesRegex(Reject, "cpu-local-permissions"):
             validate_root(request, replace(Context(), cpu_local_size=64, owner_ranges=owners, walks=tuple(rows.items())))
 
-    def test_complete_entry_code_extent_requires_kernel_owned_rx_wb_pages(self):
+    def test_complete_entry_code_extent_requires_kernel_reservation_and_rx_wb_pages(self):
         request = replace(Request(), entry=0xFFFF800000020100)
         context = replace(Context(), entry_code_base=0xFFFF800000020000, entry_code_size=0x1800,
-                          owner_ranges=(
-                              OwnerRange(0x400000, 2, PAGE_OWNER_KERNEL),
-                              OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
-                              OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL),
-                          ),
                           walks=Context().walks + ((0xFFFF800000021000, Walk(0x401000, PAGE_SIZE, PRESENT)),))
         validate_root(request, context)
+
+    def test_accepts_non_page_rounded_kernel_reservation_length(self):
+        reservations = (
+            Reservation(RES_KERNEL, 0x200000, 0x201810),
+            *Context().reservations[1:],
+        )
+        validate_root(Request(), replace(Context(), reservations=reservations))
 
     def test_entry_code_extent_checks_every_interior_page(self):
         request = replace(Request(), entry=0xFFFF800000020100)
         rows = dict(Context().walks)
         rows[0xFFFF800000021000] = Walk(0x401000, PAGE_SIZE, PRESENT | NX)
-        context = replace(Context(), entry_code_size=0x1800,
-                          owner_ranges=(OwnerRange(0x400000, 2, PAGE_OWNER_KERNEL),
-                                        OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
-                                        OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL)),
-                          walks=tuple(rows.items()))
+        context = replace(Context(), entry_code_size=0x1800, walks=tuple(rows.items()))
         with self.assertRaisesRegex(Reject, "entry-code-permissions"):
             validate_root(request, context)
 
@@ -680,21 +707,24 @@ class ReferenceTests(unittest.TestCase):
         ap = replace(APState(), non_wb_pages=(0x401000,))
         request = replace(Request(), entry=Request().entry + 0x100)
         context = replace(Context(), entry_code_size=0x1800,
-                          owner_ranges=(OwnerRange(0x400000, 2, PAGE_OWNER_KERNEL),
-                                        OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
-                                        OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL)),
                           walks=Context().walks + ((0xFFFF800000021000, Walk(0x401000, PAGE_SIZE, PRESENT)),))
         with self.assertRaisesRegex(Reject, "entry-code-cache"):
             validate_local_cache(request, context, ap)
 
-    def test_entry_code_extent_requires_kernel_owner_for_each_page(self):
-        context = replace(Context(), owner_ranges=(
-            OwnerRange(0x400000, 1, PAGE_OWNER_GENERIC),
-            OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
-            OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL),
-        ))
-        with self.assertRaisesRegex(Reject, "owner-mismatch"):
-            validate_root(Request(), context)
+    def test_entry_code_extent_requires_full_kernel_reservation_coverage(self):
+        without_kernel = tuple(r for r in Context().reservations if r.kind != RES_KERNEL)
+        with self.assertRaisesRegex(Reject, "reservation-storage"):
+            validate_root(Request(), replace(Context(), reservations=without_kernel))
+
+        for reservation in (
+            Reservation(RES_KERNEL, 0x400000, PAGE_SIZE - 1),
+            Reservation(RES_KERNEL, 0x401000, PAGE_SIZE),
+        ):
+            reservations = (reservation,) + tuple(
+                r for r in Context().reservations if r.kind != RES_KERNEL
+            )
+            with self.subTest(reservation=reservation), self.assertRaisesRegex(Reject, "kernel-reservation"):
+                validate_root(Request(), replace(Context(), reservations=reservations))
 
     def test_entry_must_be_inside_declared_code_extent(self):
         request = replace(Request(), entry=Request().entry + 128)

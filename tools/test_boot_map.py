@@ -159,10 +159,10 @@ def validate_gop_framebuffer_descriptor(descriptors, base, length):
 
 
 def build_plan(*, sections, descriptors, boot_info, memory_map, acpi_ranges,
-               framebuffer, pat3, physical_bits=48, virtual_bits=48, levels=4,
-               memory_map_descriptor_size=64, memory_map_descriptor_version=1,
-               memory_map_descriptor_count=None, inventory_complete=True,
-               identity_validated=True):
+               framebuffer, pat3, ap_trampoline=None, physical_bits=48,
+               virtual_bits=48, levels=4, memory_map_descriptor_size=64,
+               memory_map_descriptor_version=1, memory_map_descriptor_count=None,
+               inventory_complete=True, identity_validated=True):
     if not inventory_complete or not identity_validated:
         raise ValueError("incomplete boot or paging inventory")
     if (levels, virtual_bits) not in ((4, 48), (5, 57)):
@@ -210,6 +210,21 @@ def build_plan(*, sections, descriptors, boot_info, memory_map, acpi_ranges,
     map_end = page_ceil(map_ptr + map_size)
     contains_descriptor(descriptors, map_base, map_end - map_base, EFI_LOADER_DATA, True)
     out.append(MapRange(map_base, map_end - map_base, NX, OWNER_LOADER))
+
+    if ap_trampoline is not None:
+        trampoline_base, trampoline_size = ap_trampoline
+        if trampoline_size != PAGE or trampoline_base < PAGE or trampoline_base > 0xFF000:
+            raise ValueError("invalid AP trampoline page")
+        contains_descriptor(
+            descriptors, trampoline_base, trampoline_size, EFI_LOADER_DATA, True
+        )
+        if not canonical_positive(
+            trampoline_base, trampoline_size, physical_bits, virtual_bits
+        ):
+            raise ValueError("AP trampoline outside canonical physical range")
+        # WRITE without NX makes the identity page executable for the AP's
+        # real-mode/protected-mode transition and writable for the mailbox.
+        out.append(MapRange(trampoline_base, trampoline_size, WRITE, OWNER_LOADER))
 
     for kind, base, length in acpi_ranges:
         if kind not in (EFI_ACPI_RECLAIM_MEMORY, EFI_ACPI_MEMORY_NVS):
@@ -321,6 +336,7 @@ class BootMapInstallerSourceTests(unittest.TestCase):
 class BootMapTests(unittest.TestCase):
     def setUp(self):
         self.descriptors = [
+            Descriptor(EFI_LOADER_DATA, 0x9F000, PAGE, True),
             Descriptor(EFI_LOADER_DATA, 0x100000, 0x300000, True),
             Descriptor(EFI_ACPI_RECLAIM_MEMORY, 0x800000, 0x2000, True),
             Descriptor(EFI_ACPI_MEMORY_NVS, 0x802000, 0x2000, True),
@@ -375,6 +391,21 @@ class BootMapTests(unittest.TestCase):
         plan = self.build()
         entry = next(r for r in plan["ranges"] if r.owner == OWNER_LOADER and r.base == 0x300000)
         self.assertEqual((entry.base, entry.length, entry.flags), (0x300000, PAGE, NX))
+
+    def test_ap_trampoline_page_is_identity_mapped_rw_executable(self):
+        plan = self.build(ap_trampoline=(0x9F000, PAGE))
+        entry = next(
+            r for r in plan["ranges"]
+            if r.owner == OWNER_LOADER and r.base == 0x9F000
+        )
+        self.assertEqual((entry.base, entry.length, entry.flags),
+                         (0x9F000, PAGE, WRITE))
+        self.assertFalse(entry.flags & NX)
+
+    def test_rejects_invalid_ap_trampoline_extent(self):
+        for extent in ((0x9F001, PAGE), (0x9F000, 2 * PAGE)):
+            with self.subTest(extent=extent), self.assertRaises(ValueError):
+                self.build(ap_trampoline=extent)
 
     def test_acpi_adjacent_ranges_merge_readonly_nx(self):
         plan = self.build()

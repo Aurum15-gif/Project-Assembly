@@ -11,6 +11,8 @@ DEFAULT REL
 %include "include/paging_smp.inc"
 
 EXTERN paging_global_lock_is_owned
+EXTERN ap_startup_mailbox_state_first
+EXTERN ap_startup_mailbox_state_second
 
 SECTION .text
 GLOBAL ap_trampoline_prepare
@@ -199,7 +201,9 @@ ap_trampoline_prepare:
     cmp dword [rbx + AP_TRAMPOLINE_HEADER_OFFSET + AP_TRAMPOLINE_IMAGE_HEADER.reserved], 0
     jne .state
 
-    cmp dword [rbx + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.state], AP_TRAMPOLINE_STATE_EMPTY
+    mov eax, [rbx + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.state]
+    mov [rel ap_startup_mailbox_state_first], eax
+    cmp eax, AP_TRAMPOLINE_STATE_EMPTY
     jne .busy
 
     ; Validate the already-built APIC command template and destination identity.
@@ -482,7 +486,9 @@ ap_trampoline_prepare:
 
     ; Recheck the single-flight state after the callbacks, then populate all
     ; fields and publish READY last. No AP startup command is sent here.
-    cmp dword [rbp + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.state], AP_TRAMPOLINE_STATE_EMPTY
+    mov eax, [rbp + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.state]
+    mov [rel ap_startup_mailbox_state_second], eax
+    cmp eax, AP_TRAMPOLINE_STATE_EMPTY
     jne .busy
     mov dword [rbp + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.error], AP_TRAMPOLINE_ERROR_NONE
     mov eax, [r15 + APIC_IPI_SEQUENCE.destination_id]

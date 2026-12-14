@@ -20,8 +20,11 @@ transport to the first enabled non-BSP processor; the AP is left waiting for
 SIPI. M191 reserves that AP's physical stack and CPU-local extents. M192 maps
 those extents into the private inactive kernel root, reserves the unmapped
 stack guard, verifies each translation, and zero-initializes both resources
-through active-root writable-WB aliases. Kernel startup still does not call
-`ap_trampoline_prepare`, send SIPI, or execute an AP entry. Host
+through active-root writable-WB aliases. M193 binds the resources to the real
+`ap_entry` landing point, validates its complete executable extent alongside
+the trampoline image, stack, CPU-local object, and target-root translations,
+and calls `ap_trampoline_prepare` to publish a READY mailbox. The AP remains
+in wait-for-SIPI state; no SIPI is sent and no AP code executes. Host
 source-contract tests do not establish physical-hardware behavior.
 
 ## UEFI low-memory image handoff (Milestone 76)
@@ -159,9 +162,11 @@ walked.
 requires the request entry to lie inside the context's nonempty, non-wrapping,
 canonical executable-code interval, bounded to 1 MiB. Every 4-KiB page
 intersecting that full interval must map supervisor read-only, executable, and
-effectively WB; its physical backing page must be fully contained in exactly
-one `PAGE_OWNER_KERNEL` record and overlap no free extent. The code interval
-may not overlap the writable stack or CPU-local byte ranges. The stack remains
+effectively WB; each physical backing page must be fully contained in the
+`MEMORY_RESERVATION_KERNEL` firmware reservation. Kernel image pages are
+reserved loader-owned memory, not pages allocated by the runtime page
+allocator, so they are not expected to appear in its owner ledger. The code
+interval may not overlap the writable stack or CPU-local byte ranges. The stack remains
 page-aligned and 4–64 KiB; every intersecting page must be supervisor RW/NX/WB
 and owned under `PAGE_OWNER_AP_STACK`. The CPU-local object may be sub-page
 aligned, is bounded to 16 KiB, and every intersecting page must be supervisor
@@ -252,8 +257,10 @@ inactive target root, and controlled map/verify callbacks. That routine creates
 one absent 4-KiB mapping at a time and publishes its lifecycle-ledger row before
 advancing. It must return success before the caller invokes
 `ap_trampoline_resources_bind`; bind then independently checks allocator-owner
-coverage and the complete root/permission/cache-policy proof. Only after binding
-may a separate active-root writable-WB alias proof authorize initialization.
+coverage for the AP stack and CPU-local extents, plus the kernel-reservation
+coverage and complete root/permission/cache-policy proof for the executable
+entry. Only after binding may a separate active-root writable-WB alias proof
+authorize initialization.
 The active-root alias resolver, actual zero-initialization, and guard-page setup
 are not implemented by this mapping adapter.
 
@@ -422,3 +429,12 @@ WB aliases in the still-active UEFI root and zeroes both physical extents.
 Startup checks the mapped APIC ID against the reservation and later INIT
 target. The AP remains offline; mailbox preparation, SIPI launch, and AP entry
 execution remain future work.
+
+
+## Milestone 193 — bind resources to a real AP entry
+
+The BSP now supplies the kernel-owned `ap_entry` as the long-mode destination in the validated launch request. Its complete executable byte interval is included in the root-validation context and must be backed by supervisor read-only, executable, effectively-WB pages owned by the kernel. The existing resource binder independently rechecks the full AP stack and CPU-local translations and allocator owner extents before accepting the request.
+
+After the bounded INIT assert/deassert delivery, startup fills the trampoline request with the reserved low image page, active kernel-root CR3, mapped stack top, mapped CPU-local address, APIC identity, launch generation, and root generation. Under the BSP mutation lock it binds the resource record and calls `ap_trampoline_prepare`. The preparation helper independently validates the boot-owned trampoline page and target root, then publishes `READY` last in the single-flight mailbox. Startup re-reads the mailbox state, APIC ID, and entry pointer before reporting success. The QEMU gate requires that marker to name the same APIC ID as the physical resource reservation and INIT target.
+
+The initial `ap_entry` landing point records the trampoline-supplied APIC ID, launch generation, and root generation into the zeroed 128-byte `AP_TRAMPOLINE_CPU_LOCAL` record, publishes `ARRIVED` last, and parks with interrupts disabled. It is not reached yet: no SIPI is sent. Per-CPU GDT/TSS/IST installation, local-cache revalidation, scheduler state, and online admission remain future work.
