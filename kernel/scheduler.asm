@@ -3,6 +3,7 @@ default rel
 %include "include/irq_dispatch.inc"
 %include "include/x86_64_descriptor.inc"
 %include "include/ap_trampoline.inc"
+%include "include/apic_info.inc"
 global kernel_scheduler_init
 global kernel_scheduler_tick
 global kernel_scheduler_switch_frame
