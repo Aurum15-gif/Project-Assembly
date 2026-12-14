@@ -1265,7 +1265,8 @@ kernel_elf64_prepare_initial_stack:
     push r13
     push r14
     push r15
-    sub rsp, 8
+    sub rsp, 24
+    mov dword [rsp], 0              ; shared mutation lock held flag
     cld
     mov rbx, rdi
     mov rbp, rsi
@@ -1348,6 +1349,18 @@ kernel_elf64_prepare_initial_stack:
     je .stack_backing
     cmp qword [r12 + ELF64_BACKING_CONTEXT.page_access_ranges], 0
     je .stack_backing
+
+    ; This operation reads allocator ownership and writes the active direct
+    ; alias. Require IF=0 and serialize the complete check/write transaction.
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .stack_state
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .stack_lock
+    mov dword [rsp], 1
+
     mov rax, [r12 + ELF64_BACKING_CONTEXT.allocator_info]
     mov rdx, [rax + PAGE_ALLOCATOR_INFO.generation]
     mov rax, [r12 + ELF64_BACKING_CONTEXT.page_access_info]
@@ -1425,6 +1438,8 @@ kernel_elf64_prepare_initial_stack:
     jne .stack_verify
     mov qword [rel kernel_elf64_initial_stack_rsp], (ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_FRAME_OFFSET)
     mov qword [rel kernel_elf64_initial_stack_argv0], (ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET)
+    call paging_global_lock_release
+    mov dword [rsp], 0
     xor eax, eax
     jmp .stack_return
 
@@ -1444,11 +1459,24 @@ kernel_elf64_prepare_initial_stack:
     jmp .stack_clear_publish
 .stack_verify:
     mov eax, ELF64_STACK_STATUS_VERIFY
+    jmp .stack_clear_publish
+.stack_state:
+    mov eax, ELF64_STACK_STATUS_STATE
+    jmp .stack_clear_publish
+.stack_lock:
+    mov eax, ELF64_STACK_STATUS_LOCK
 .stack_clear_publish:
+    mov [rsp + 8], eax
+    cmp dword [rsp], 1
+    jne .stack_publish_failure
+    call paging_global_lock_release
+    mov dword [rsp], 0
+.stack_publish_failure:
     mov qword [rel kernel_elf64_initial_stack_rsp], 0
     mov qword [rel kernel_elf64_initial_stack_argv0], 0
+    mov eax, [rsp + 8]
 .stack_return:
-    add rsp, 8
+    add rsp, 24
     pop r15
     pop r14
     pop r13

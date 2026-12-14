@@ -174,6 +174,8 @@ endstruc
 %define ELF64_STACK_STATUS_BACKING        3
 %define ELF64_STACK_STATUS_ALIAS          4
 %define ELF64_STACK_STATUS_VERIFY         5
+%define ELF64_STACK_STATUS_STATE          6
+%define ELF64_STACK_STATUS_LOCK           7
 
 struc ELF64_BACKING_SEGMENT
     .physical_base:     resq 1
