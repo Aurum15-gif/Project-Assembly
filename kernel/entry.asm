@@ -3774,7 +3774,15 @@ kernel_idle:
     ; paging_smp_cpu_online itself with IF clear, then enables interrupts.
     cmp dword [rel apic_info_record + APIC_INFO.ap_candidate_count], 0
     je .ap_online_admission_skipped
-    mov rbx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
+    mov dword [rel ap_startup_slot_index], 0
+.ap_online_admission_slot_loop:
+    mov eax, [rel ap_startup_slot_index]
+    cmp eax, [rel ap_startup_resource_slot_count]
+    jae .ap_online_admission_all_observed
+    imul rax, AP_TRAMPOLINE_REQUEST_size
+    lea rdx, [rel ap_startup_resource_requests]
+    add rdx, rax
+    mov rbx, [rdx + AP_TRAMPOLINE_REQUEST.cpu_local]
     test rbx, rbx
     jz .ap_online_admission_failed
     mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags], (AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_OFFLINE | AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ADMIT_REQUEST)
@@ -3790,15 +3798,17 @@ kernel_idle:
     jnz .ap_online_admission_wait
     jmp .ap_online_admission_failed
 .ap_online_admission_observed:
-    cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 2
-    jne .ap_online_admission_failed
-    mov eax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
-    cmp eax, [rel apic_init_target_id]
+    mov eax, [rel ap_startup_slot_index]
+    add eax, 2                       ; BSP plus every AP admitted so far
+    cmp [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], eax
     jne .ap_online_admission_failed
     lea rdi, [rel serial_ap_online]
     call arch_serial_write
-    mov edi, [rel apic_init_target_id]
+    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
     call arch_serial_write_hex64
+    inc dword [rel ap_startup_slot_index]
+    jmp .ap_online_admission_slot_loop
+.ap_online_admission_all_observed:
     jmp .ap_remote_tlb_shootdown
 .ap_online_admission_skipped:
     cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
@@ -3837,27 +3847,43 @@ kernel_idle:
     mov [rel remote_tlb_failure_status], eax
     test eax, eax
     jnz .remote_tlb_release_failed
+    mov dword [rel ap_startup_slot_index], 0
+.remote_tlb_ack_loop:
+    mov eax, [rel ap_startup_slot_index]
+    cmp eax, [rel ap_startup_resource_slot_count]
+    jae .remote_tlb_ack_all
+    imul rax, AP_TRAMPOLINE_RESOURCE_RECORD_size
+    lea rdx, [rel ap_startup_resource_records]
+    add rdx, rax
+    mov esi, [rdx + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
     lea rdi, [rel paging_smp_info_record]
-    mov esi, [rel apic_init_target_id]
     call paging_smp_find_cpu
     test rax, rax
     jz .remote_tlb_ack_failed
+    mov rbx, rax
     mov rdx, [rel paging_smp_info_record + PAGING_SMP_INFO.next_shootdown_generation]
     test rdx, rdx
     jz .remote_tlb_ack_failed
-    cmp [rax + PAGING_SMP_CPU.request_generation], rdx
+    cmp [rbx + PAGING_SMP_CPU.request_generation], rdx
     jne .remote_tlb_ack_failed
-    cmp [rax + PAGING_SMP_CPU.acknowledge_generation], rdx
+    cmp [rbx + PAGING_SMP_CPU.acknowledge_generation], rdx
     jne .remote_tlb_ack_failed
-    cmp dword [rax + PAGING_SMP_CPU.last_error], 0
+    cmp dword [rbx + PAGING_SMP_CPU.last_error], 0
     jne .remote_tlb_ack_failed
+    lea rdi, [rel serial_remote_tlb_ready]
+    call arch_serial_write
+    mov eax, [rel ap_startup_slot_index]
+    imul rax, AP_TRAMPOLINE_RESOURCE_RECORD_size
+    lea rdx, [rel ap_startup_resource_records]
+    add rdx, rax
+    mov edi, [rdx + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
+    call arch_serial_write_hex64
+    inc dword [rel ap_startup_slot_index]
+    jmp .remote_tlb_ack_loop
+.remote_tlb_ack_all:
     test dword [rel paging_smp_info_record + PAGING_SMP_INFO.flags], PAGING_SMP_FLAG_SHOOTDOWN_PENDING
     jnz .remote_tlb_ack_failed
     call paging_global_lock_release
-    lea rdi, [rel serial_remote_tlb_ready]
-    call arch_serial_write
-    mov edi, [rel apic_init_target_id]
-    call arch_serial_write_hex64
     jmp .ap_online_admission_complete
 .remote_tlb_root_failed:
     mov dword [rel remote_tlb_failure_status], PAGING_SMP_STATUS_ROOT
@@ -3880,25 +3906,35 @@ kernel_idle:
     ; M201: require a real AP-local periodic timer interrupt before starting
     ; the BSP scheduler. A one-CPU firmware configuration reports an explicit
     ; skip; a two-CPU configuration must observe a tick on the admitted AP.
-    cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 2
-    je .ap_timer_wait_for_tick
-    cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
+    mov eax, [rel ap_startup_resource_slot_count]
+    inc eax
+    cmp [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], eax
     jne .ap_timer_delivery_failed
+    cmp dword [rel ap_startup_resource_slot_count], 0
+    jne .ap_timer_wait_for_tick
     lea rdi, [rel serial_ap_timer_skipped]
     call arch_serial_write
     lea rdi, [rel serial_ap_dispatch_skipped]
     call arch_serial_write
     jmp .ap_timer_delivery_complete
 .ap_timer_wait_for_tick:
-    mov rbx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
+    ; Every admitted AP has its own timer and private two-thread dispatcher.
+    ; Open and verify each local dispatch gate independently after the global
+    ; TLB acknowledgement barrier.
+    mov dword [rel ap_startup_slot_index], 0
+.ap_timer_slot_loop:
+    mov eax, [rel ap_startup_slot_index]
+    cmp eax, [rel ap_startup_resource_slot_count]
+    jae .ap_timer_all_observed
+    imul rax, AP_TRAMPOLINE_REQUEST_size
+    lea rdx, [rel ap_startup_resource_requests]
+    add rdx, rax
+    mov rbx, [rdx + AP_TRAMPOLINE_REQUEST.cpu_local]
     test rbx, rbx
     jz .ap_timer_delivery_failed
-    ; The remote GLOBAL TLB acknowledgement barrier is complete. Only now may
-    ; vector 33 begin preemptive dispatch between the AP's worker threads.
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local], rbx
     mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_dispatch_enabled], 1
     mfence
-    ; Yield the BSP vCPU while waiting. This is important for TCG builds
-    ; that schedule the halted AP only after the BSP executes HLT.
     mov r8d, 1000
 .ap_timer_tick_poll:
     cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error], 0
@@ -3943,6 +3979,9 @@ kernel_idle:
     call arch_serial_write
     mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_switch_count]
     call arch_serial_write_hex64
+    inc dword [rel ap_startup_slot_index]
+    jmp .ap_timer_slot_loop
+.ap_timer_all_observed:
 .ap_timer_delivery_complete:
     ; Keep the BSP scheduler's global dispatch state quiescent during init.
     cli
