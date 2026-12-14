@@ -2949,7 +2949,9 @@ kernel_idle:
     jne .elf64_plan_failed
 
     lea rdi, [rel kernel_elf64_test_image]
-    mov esi, (kernel_elf64_test_image_end - kernel_elf64_test_image)
+    lea rsi, [rel kernel_elf64_test_image_end]
+    lea rax, [rel kernel_elf64_test_image]
+    sub rsi, rax
     lea rdx, [rel kernel_elf64_test_plan]
     call kernel_elf64_build_plan
     mov [rel kernel_elf64_test_status], eax
@@ -2957,7 +2959,10 @@ kernel_idle:
     jnz .elf64_plan_failed
     cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.flags], ELF64_PLAN_FLAG_VALID
     jne .elf64_plan_failed
-    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.image_size], (kernel_elf64_test_image_end - kernel_elf64_test_image)
+    lea rax, [rel kernel_elf64_test_image_end]
+    lea rdx, [rel kernel_elf64_test_image]
+    sub rax, rdx
+    cmp [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.image_size], rax
     jne .elf64_plan_failed
     cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.entry_point], 0x400000
     jne .elf64_plan_failed
