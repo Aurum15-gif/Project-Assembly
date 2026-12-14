@@ -422,10 +422,10 @@ class APResourceInitializeSourceTests(unittest.TestCase):
 
     def test_initializer_is_called_before_kernel_root_seal_without_activation(self) -> None:
         self.assertEqual(KERNEL.count("call ap_trampoline_resources_initialize"), 1)
-        startup = KERNEL.split("call ap_trampoline_resources_initialize", 1)[0]
+        startup = KERNEL.split("call address_space_build_seal", 1)[0]
         self.assertIn("call ap_trampoline_resources_map", startup)
-        self.assertLess(startup.rfind("call ap_trampoline_resources_map"),
-                        startup.rfind("call ap_trampoline_resources_initialize"))
+        self.assertLess(startup.index("call ap_trampoline_resources_map"),
+                        startup.index("call ap_trampoline_resources_initialize"))
         self.assertNotIn("call paging_root_set_activate_kernel_root", startup)
         self.assertNotIn("call ap_trampoline_prepare", startup)
         code = "\n".join(line.split(";", 1)[0]
