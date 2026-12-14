@@ -285,6 +285,19 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertLess(admission_request, online_marker)
         self.assertIn("PAGING_SMP_INFO.online_count], 2", code)
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_INTERRUPTS_ENABLED", code)
+        remote_start = code.index(".ap_remote_tlb_shootdown:")
+        remote_call = code.index("call paging_smp_tlb_shootdown", remote_start)
+        remote_marker = code.index("serial_remote_tlb_ready", remote_start)
+        scheduler_start = code.index("call kernel_scheduler_init", remote_start)
+        self.assertLess(online_marker, remote_start)
+        self.assertLess(remote_call, remote_marker)
+        self.assertLess(remote_marker, scheduler_start)
+        remote = code[remote_start:scheduler_start]
+        self.assertIn("PAGING_SMP_SCOPE_GLOBAL", remote)
+        self.assertIn("PAGING_SMP_INFO.next_shootdown_generation", remote)
+        self.assertIn("PAGING_SMP_CPU.acknowledge_generation", remote)
+        self.assertIn("PAGING_SMP_FLAG_SHOOTDOWN_PENDING", remote)
+        self.assertIn("serial_remote_tlb_skipped", code)
         self.assertIn("serial_ap_online_skipped", code)
         no_ap_admission = code.split(".ap_online_admission_skipped:", 1)[1].split(
             ".ap_online_admission_failed:", 1

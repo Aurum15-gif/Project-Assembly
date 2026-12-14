@@ -187,11 +187,15 @@ admission. The AP calls `paging_smp_cpu_online` itself with IF clear, a matching
 APIC ID, its live CR3, and the startup root generation. The SMP layer verifies
 the active root and empty shootdown mailbox under the owner-aware mutation
 lock, publishes the CPU record ONLINE, and increments online_count. The AP
-then enables interrupts and reports interrupt readiness; BSP requires
-online_count == 2. The AP can now service a remote TLB IPI, but no real remote
-shootdown is yet exercised and no AP timer or preemptive dispatch is enabled.
-Stage 3 remains incomplete until all QEMU vCPUs are online and run threads.
-See `docs/AP_TRAMPOLINE.md`.
+then enables interrupts and reports readiness; BSP requires online_count == 2.
+M200 acquires the mutation lock and runs a bounded GLOBAL TLB invalidation
+through the real 0xF1 IPI path. The AP validates the mailbox, performs local
+invalidation (including global translations), publishes the matching
+acknowledgement generation, and BSP verifies the AP's request/ack pair and
+cleared pending barrier before scheduler startup. This proves remote delivery
+and acknowledgement; the same protocol will be used after future PTE changes.
+No AP timer or preemptive dispatch is enabled yet. Stage 3 remains incomplete
+until all QEMU vCPUs are online and run threads. See `docs/AP_TRAMPOLINE.md`.
 
 Startup calls `paging_smp_init` only after the inherited page-table root has
 passed the complete alias/ownership scan and before the empty MMIO registry is
@@ -205,8 +209,16 @@ skipped and allocator claims/releases remain disabled by the SMP gate.
 reference model, sender/callback contracts, vector installation, EOI behavior,
 the required self-IPI serial marker, and the M189 AP INIT target-ID marker. These
 source/host tests do not execute the NASM routines or deliver a hardware IPI.
-Native assembly/link and QEMU/OVMF validation remain required. M194–M196 now
-execute the first AP through SIPI, install its per-CPU descriptors, and require
-AP-local cache qualification before ARRIVED; the AP is still not admitted to
-the online CPU inventory and no remote multi-CPU shootdown is claimed. CR3
-activation, ECAM/device MMIO, USB writes, and target-SSD writes remain disabled.
+Native assembly/link and QEMU/OVMF validation remain required. M194–M199 now
+execute the first AP through SIPI, install its per-CPU descriptors, qualify its
+cache state, enter its idle thread, and admit it ONLINE with interrupts enabled.
+M200 exercises a real remote GLOBAL TLB invalidation and verifies the AP's
+acknowledgement before the BSP scheduler starts. Per-CPU scheduler dispatch,
+PTE-mutation-triggered reclamation, and multi-AP admission remain future work.
+CR3 activation for user address spaces, ECAM/device MMIO, USB writes, and
+target-SSD writes remain disabled.
+
+
+## Milestone 200 — remote global TLB invalidation
+
+After M199 admits the AP with IF enabled, BSP acquires the owner-aware mutation lock and invokes `paging_smp_tlb_shootdown` with GLOBAL scope and the current root-set generation. This is an explicit global translation-cache synchronization barrier after AP startup; it clears non-global and global translations on every online CPU. The AP receives vector 0xF1 through its local APIC/IDT, validates the mailbox and root-set epoch, performs the local invalidation, and publishes the exact acknowledgement generation. BSP verifies the AP's request and acknowledgement generations match, its last_error is zero, and the global pending flag is clear before releasing the lock and starting the scheduler. A later mapping-change milestone will use the same path after PTE mutation and before page reclamation.

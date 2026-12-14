@@ -46,13 +46,16 @@ cache-qualified arrival. M197 initializes an AP-local scheduler context after
 cache and descriptor qualification, records its idle entry and retained stack,
 and leaves it explicitly OFFLINE with no current thread or timer ticks. M198 builds a real normalized IRET frame for the AP's initial idle thread
 on its private RSP0 stack slice, enters it with IRETQ and IF clear, and waits
-for the AP to publish RUNNING before BSP accepts startup. M199 installs the
-write-once TLB-IPI transport before requesting admission; the AP calls the
-guarded paging_smp_cpu_online path with IF clear, publishes its active root,
-then enables interrupts. BSP verifies the AP's interrupt-ready state and the
-online count of two. The AP remains in its idle thread; no AP timer or
+for the AP to publish RUNNING before BSP accepts startup. M199 installs the write-once TLB-IPI transport before requesting admission;
+the AP calls the guarded paging_smp_cpu_online path with IF clear, publishes
+its active root, then enables interrupts. BSP verifies the AP's interrupt-ready
+state and the online count of two. M200 performs a bounded GLOBAL TLB
+invalidation through the real TLB-IPI vector, verifies the AP's matching
+request/acknowledgement generation and empty pending barrier, and only then
+starts the BSP scheduler. The AP remains in its idle thread; no AP timer or
 preemptive dispatch is enabled. Remaining Stage 3 work is per-CPU scheduler
-dispatch and remote TLB shootdown. Stage 3 remains incomplete until
+dispatch. Stage 3 remains incomplete until every QEMU vCPU is online and runs
+threads. Stage 3 remains incomplete until
 every QEMU vCPU is online and runs threads.
 
 ## Rules for every stage

@@ -706,3 +706,8 @@ scheduler-context IDs. Native validation run #2913 passed all audits, host
 tests, native build, QEMU UEFI boot, NMI, machine-check, double-fault/IST1,
 and final enforcement. AP online admission, local timer delivery, preemptive
 per-CPU dispatch, and remote TLB shootdown remain outstanding.
+
+
+## M199 — admit the first AP online after TLB transport readiness
+
+M199 enables and verifies the AP-local APIC software interface (including per-CPU x2APIC mode when required), installs the immutable BSP TLB-IPI sender before admission, and has the AP call `paging_smp_cpu_online` with IF clear and its active kernel root. The SMP layer publishes the AP CPU record ONLINE under the owner-aware mutation lock; the AP then enables interrupts and reports readiness. BSP verifies the matching APIC ID and online_count == 2. Native validation run #2925 passed all audits, host tests, native build, QEMU UEFI boot, NMI, machine-check, double-fault/IST1, and final enforcement. The AP still has no timer or preemptive dispatch.

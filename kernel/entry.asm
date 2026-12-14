@@ -210,6 +210,8 @@ extern cache_policy_range_is_uc
 extern cache_policy_range_is_wb
 extern paging_smp_init
 extern paging_smp_set_ipi_sender
+extern paging_smp_tlb_shootdown
+extern paging_smp_find_cpu
 extern paging_smp_bsp_root_handoff
 extern paging_global_lock_try_acquire
 extern paging_global_lock_release
@@ -3635,11 +3637,13 @@ kernel_idle:
     call arch_serial_write
     mov edi, [rel apic_init_target_id]
     call arch_serial_write_hex64
-    jmp .ap_online_admission_complete
+    jmp .ap_remote_tlb_shootdown
 .ap_online_admission_skipped:
     cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
     jne .ap_online_admission_failed
     lea rdi, [rel serial_ap_online_skipped]
+    call arch_serial_write
+    lea rdi, [rel serial_remote_tlb_skipped]
     call arch_serial_write
     jmp .ap_online_admission_complete
 .ap_online_admission_failed:
@@ -3648,6 +3652,66 @@ kernel_idle:
     lea rdi, [rel serial_ap_online_failed]
     call arch_serial_write
     mov edi, [rel apic_init_failure_stage]
+    call arch_serial_write_hex64
+    jmp kernel_halt
+.ap_remote_tlb_shootdown:
+    ; Exercise the real remote vector/invalidation/ack path before scheduler
+    ; startup. This global flush also clears translations retained from AP
+    ; trampoline execution and the initial kernel-root transition.
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .remote_tlb_lock_failed
+    lea rdi, [rel paging_smp_info_record]
+    mov rsi, cr3
+    and rsi, -4096
+    mov rax, [rel paging_smp_info_record + PAGING_SMP_INFO.root_set]
+    test rax, rax
+    jz .remote_tlb_root_failed
+    mov rdx, [rax + PAGING_ROOT_SET_INFO.generation]
+    xor ecx, ecx
+    mov r8d, PAGING_SMP_SCOPE_GLOBAL
+    mov r9d, 10000000
+    call paging_smp_tlb_shootdown
+    mov [rel remote_tlb_failure_status], eax
+    test eax, eax
+    jnz .remote_tlb_release_failed
+    lea rdi, [rel paging_smp_info_record]
+    mov esi, [rel apic_init_target_id]
+    call paging_smp_find_cpu
+    test rax, rax
+    jz .remote_tlb_ack_failed
+    mov rdx, [rel paging_smp_info_record + PAGING_SMP_INFO.next_shootdown_generation]
+    test rdx, rdx
+    jz .remote_tlb_ack_failed
+    cmp [rax + PAGING_SMP_CPU.request_generation], rdx
+    jne .remote_tlb_ack_failed
+    cmp [rax + PAGING_SMP_CPU.acknowledge_generation], rdx
+    jne .remote_tlb_ack_failed
+    cmp dword [rax + PAGING_SMP_CPU.last_error], 0
+    jne .remote_tlb_ack_failed
+    test dword [rel paging_smp_info_record + PAGING_SMP_INFO.flags], PAGING_SMP_FLAG_SHOOTDOWN_PENDING
+    jnz .remote_tlb_ack_failed
+    call paging_global_lock_release
+    lea rdi, [rel serial_remote_tlb_ready]
+    call arch_serial_write
+    mov edi, [rel apic_init_target_id]
+    call arch_serial_write_hex64
+    jmp .ap_online_admission_complete
+.remote_tlb_root_failed:
+    mov dword [rel remote_tlb_failure_status], PAGING_SMP_STATUS_ROOT
+    jmp .remote_tlb_release_failed
+.remote_tlb_ack_failed:
+    mov dword [rel remote_tlb_failure_status], PAGING_SMP_STATUS_ACK
+.remote_tlb_release_failed:
+    call paging_global_lock_release
+    jmp .remote_tlb_failed
+.remote_tlb_lock_failed:
+    mov dword [rel remote_tlb_failure_status], PAGING_SMP_STATUS_BUSY
+.remote_tlb_failed:
+    cli
+    lea rdi, [rel serial_remote_tlb_failed]
+    call arch_serial_write
+    mov edi, [rel remote_tlb_failure_status]
     call arch_serial_write_hex64
     jmp kernel_halt
 .ap_online_admission_complete:
@@ -4477,6 +4541,12 @@ serial_ap_online_skipped:
     db 'Project Assembly: no enabled AP candidate; online admission skipped', 13, 10, 0
 serial_ap_online_failed:
     db 'Project Assembly: AP online admission failed; stage (hex): ', 0
+serial_remote_tlb_ready:
+    db 'Project Assembly: remote global TLB invalidation completed and AP acknowledged generation for APIC ID: ', 0
+serial_remote_tlb_skipped:
+    db 'Project Assembly: no enabled AP candidate; remote TLB invalidation skipped', 13, 10, 0
+serial_remote_tlb_failed:
+    db 'Project Assembly: remote TLB invalidation failed; status (hex): ', 0
 serial_ap_trampoline_arrived_skipped:
     db 'Project Assembly: no enabled AP candidate; AP entry launch skipped', 13, 10, 0
 serial_ap_trampoline_sipi_failed:
@@ -4657,6 +4727,8 @@ apic_startup_sequence_record:
 apic_init_transport_status:
     resd 1
 apic_init_failure_stage:
+    resd 1
+remote_tlb_failure_status:
     resd 1
 apic_init_target_id:
     resd 1
