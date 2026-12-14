@@ -652,7 +652,7 @@ class QemuBootHarnessTests(unittest.TestCase):
     def test_elf64_initial_stack_builder_failure_is_fatal(self):
         self.assertEqual(classify_serial_output(ELF64_INITIAL_STACK_FAILED_MARKER), "FATAL")
 
-    def test_elf64_private_process_mapping_and_teardown_smoke_is_required(self):
+    def test_elf64_retained_inactive_process_root_is_required_for_ready(self):
         output = ready_progress_output()
         self.assertEqual(classify_serial_output(output), "READY")
         self.assertIn(ELF64_PROCESS_MAP_READY_MARKER, output)

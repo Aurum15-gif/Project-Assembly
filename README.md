@@ -7,10 +7,11 @@ Project Assembly is a custom x86-64 desktop operating-system project. Its curren
 The first M210 substep provisions a four-page (16-KiB) stack reservation at
 `0x70000000` in the static ELF boot fixture. M208 allocates and zeroes its
 physical backing; the M209 private-root smoke maps it user RW+NX and verifies
-all four translations and effective permissions. Before retiring the root,
-the kernel verifies that the page immediately below the stack is non-present
-and that the exclusive stack top (`0x70004000`) is 16-byte aligned. The QEMU
-READY gate requires a dedicated stack/guard marker.
+all four translations and effective permissions. The kernel verifies that
+the page immediately below the stack is non-present and that the exclusive
+stack top (`0x70004000`) is 16-byte aligned. The process root is now retained
+as a registered inactive image, and the QEMU READY gate requires a dedicated
+stack/guard marker.
 
 The descriptor tables now include accessed DPL3 code/data entries for the BSP
 and each AP, with the TSS descriptor moved to the final GDT slots. BSP startup
@@ -24,9 +25,12 @@ AT_PAGESZ/AT_ENTRY/AT_NULL auxiliary entries. The published initial RSP is
 16-byte aligned. The QEMU READY gate requires this frame-construction marker.
 
 The stack still uses the user-image owner tag and remains a boot-fixture
-PT_LOAD. A reusable process-stack allocator, retained process root, validated
-user interrupt/exception return path, and controlled CPL3 entry/exit remain
-outstanding. Stage 4 still requires a static ELF to print `hello` and exit.
+PT_LOAD. The process root and user mappings are retained in the root inventory,
+but the root is deliberately not activated: it still lacks the supervisor
+kernel mappings and exception/interrupt return path needed for a safe CPL3
+switch. A reusable process-stack allocator and controlled entry/exit/syscall
+path remain outstanding. Stage 4 still requires a static ELF to print `hello`
+and exit.
 
 ## Latest completed milestone — M209: map populated ELF64 backing in a private inactive process root (Stage 4)
 

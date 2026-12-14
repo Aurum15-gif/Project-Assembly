@@ -100,6 +100,20 @@ class InitialStack:
 
 
 @dataclass(frozen=True)
+class RetainedProcessRoot:
+    """Registered inactive process image; it is deliberately not switch-ready."""
+    root_physical: int
+    root_set_generation: int
+    entry_point: int
+    initial_rsp: int
+    stack_base: int
+    stack_top: int
+    mapped_pages: tuple["MappedPage", ...]
+    cr3_switched: bool = False
+    activation_ready: bool = False
+
+
+@dataclass(frozen=True)
 class MappedPage:
     virtual_address: int
     physical_address: int
@@ -337,6 +351,89 @@ def build_initial_stack(
     prepared = list(backing)
     prepared[ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX] = bytes(stack_bytes)
     return tuple(prepared), InitialStack(rsp, argv0, 1, plan.entry_point, auxv)
+
+
+def retain_process_root(
+    plan: PagePlan,
+    initial: InitialStack,
+    mapped_pages: tuple[MappedPage, ...] | list[MappedPage],
+    *,
+    root_physical: int,
+    root_set_generation: int,
+    active_root_physical: int,
+) -> RetainedProcessRoot:
+    """Validate metadata for an inactive process root without activating CR3."""
+    if (
+        not isinstance(plan, PagePlan)
+        or len(plan.segments) != 3
+        or not isinstance(initial, InitialStack)
+    ):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "missing validated three-segment process image or initial stack")
+    if (
+        root_physical <= 0
+        or root_physical >= (1 << 52)
+        or root_physical % ELF64_PAGE_SIZE
+        or root_physical == active_root_physical
+        or root_set_generation <= 0
+    ):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "process root must be a distinct registered inactive root")
+    if initial.entry_point != plan.entry_point or initial.rsp & 0xF:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "initial process ABI does not match the image plan")
+    if not isinstance(mapped_pages, (tuple, list)) or len(mapped_pages) != plan.total_page_count:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "retained root mapping count disagrees with the page plan")
+
+    by_va: dict[int, MappedPage] = {}
+    physical_pages: set[int] = set()
+    for page in mapped_pages:
+        if (
+            not isinstance(page, MappedPage)
+            or page.virtual_address % ELF64_PAGE_SIZE
+            or page.physical_address <= 0
+            or page.physical_address % ELF64_PAGE_SIZE
+            or page.virtual_address in by_va
+            or page.physical_address in physical_pages
+        ):
+            raise ElfPlanError(ELF64_STATUS_INVALID, "retained root contains an invalid or aliased page")
+        by_va[page.virtual_address] = page
+        physical_pages.add(page.physical_address)
+
+    expected_vas: set[int] = set()
+    for segment in plan.segments:
+        for page_index in range(segment.page_count):
+            virtual = segment.virtual_page_base + page_index * ELF64_PAGE_SIZE
+            page = by_va.get(virtual)
+            if page is None or page.map_flags != segment.map_flags:
+                raise ElfPlanError(ELF64_STATUS_INVALID, "retained root mapping or permission mismatch")
+            expected_vas.add(virtual)
+    if set(by_va) != expected_vas:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "retained root contains unexpected user mappings")
+
+    if root_physical in physical_pages:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "process root page aliases user image backing")
+
+    stack = plan.segments[ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX]
+    stack_top = stack.virtual_page_base + stack.page_count * ELF64_PAGE_SIZE
+    guard = stack.virtual_page_base - ELF64_PAGE_SIZE
+    if (
+        stack.virtual_page_base != ELF64_BOOTSTRAP_STACK_BASE
+        or stack.page_count != ELF64_BOOTSTRAP_STACK_PAGE_COUNT
+        or stack.map_flags != (ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
+        or not (stack.virtual_page_base <= initial.rsp < stack_top)
+        or initial.rsp != ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_FRAME_OFFSET
+        or initial.argv0 != ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET
+        or guard in by_va
+    ):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "retained process stack or guard-page invariant failed")
+
+    return RetainedProcessRoot(
+        root_physical=root_physical,
+        root_set_generation=root_set_generation,
+        entry_point=plan.entry_point,
+        initial_rsp=initial.rsp,
+        stack_base=stack.virtual_page_base,
+        stack_top=stack_top,
+        mapped_pages=tuple(mapped_pages),
+    )
 
 
 def map_page_backing(plan: PagePlan, physical_bases: tuple[int, ...] | list[int]) -> tuple[MappedPage, ...]:

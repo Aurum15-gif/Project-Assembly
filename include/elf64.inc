@@ -219,7 +219,35 @@ endstruc
 
 ; M209 process-root mapping smoke inputs. All pointers refer to kernel-owned
 ; metadata; the process root is created and destroyed by the kernel routine.
-%define ELF64_PROCESS_MAP_CONTEXT_VALID 1
+%define ELF64_PROCESS_MAP_CONTEXT_VALID       (1 << 0)
+%define ELF64_PROCESS_MAP_CONTEXT_KEEP_ROOT   (1 << 1)
+
+%define ELF64_PROCESS_STATE_FLAG_VALID          (1 << 0)
+%define ELF64_PROCESS_STATE_FLAG_ROOT_RETAINED   (1 << 1)
+%define ELF64_PROCESS_STATE_FLAG_IMAGE_MAPPED    (1 << 2)
+%define ELF64_PROCESS_STATE_FLAG_STACK_VALID     (1 << 3)
+%define ELF64_PROCESS_STATE_FLAG_NOT_ACTIVATION_READY (1 << 4)
+%define ELF64_PROCESS_STATE_RETAINED_FLAGS       0x1F
+
+struc ELF64_PROCESS_STATE
+    .flags:               resd 1
+    .reserved:            resd 1
+    .root_physical:       resq 1
+    .root_set_generation: resq 1
+    .entry_point:         resq 1
+    .initial_rsp:         resq 1
+    .stack_base:          resq 1
+    .stack_top:           resq 1
+    .paging_info:         resq 1
+    .root_set:            resq 1
+    .space_info:          resq 1
+    .space_context:       resq 1
+endstruc
+
+%if ELF64_PROCESS_STATE_size != 88
+    %error "ELF64 retained-process state ABI changed"
+%endif
+
 %define ELF64_PROCESS_MAP_STATUS_OK       0
 %define ELF64_PROCESS_MAP_STATUS_INPUT    1
 %define ELF64_PROCESS_MAP_STATUS_ALLOC    2

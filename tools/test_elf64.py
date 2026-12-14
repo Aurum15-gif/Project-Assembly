@@ -41,10 +41,12 @@ from elf64_model import (
     ELF64_USER_ADDRESS_LIMIT,
     ElfPlanError,
     MappedPage,
+    RetainedProcessRoot,
     build_load_plan,
     build_page_plan,
     materialize_page_backing,
     build_initial_stack,
+    retain_process_root,
     map_page_backing,
 )
 
@@ -364,6 +366,73 @@ class Elf64LoadPlanTests(unittest.TestCase):
             build_initial_stack(plan, backing)
         with self.assertRaises(ElfPlanError):
             build_initial_stack(plan, backing[:2])
+
+    def test_m210_retains_a_valid_process_root_without_marking_it_activatable(self) -> None:
+        bss = dict(DEFAULT_LOAD, p_vaddr=0x401000, p_filesz=0,
+                   p_memsz=16, p_flags=ELF64_PF_R | ELF64_PF_W)
+        stack = dict(DEFAULT_LOAD, p_vaddr=ELF64_BOOTSTRAP_STACK_BASE,
+                     p_filesz=0, p_memsz=ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE,
+                     p_flags=ELF64_PF_R | ELF64_PF_W)
+        image = make_elf(loads=[DEFAULT_LOAD, bss, stack])
+        plan = build_page_plan(build_load_plan(image))
+        _prepared, initial = build_initial_stack(plan, materialize_page_backing(image, plan))
+        mapped = map_page_backing(plan, (0x200000, 0x300000, 0x400000))
+
+        process = retain_process_root(
+            plan, initial, mapped,
+            root_physical=0x800000, root_set_generation=9,
+            active_root_physical=0x900000,
+        )
+        self.assertIsInstance(process, RetainedProcessRoot)
+        self.assertEqual(process.root_physical, 0x800000)
+        self.assertEqual(process.root_set_generation, 9)
+        self.assertEqual(process.entry_point, plan.entry_point)
+        self.assertEqual(process.initial_rsp, initial.rsp)
+        self.assertEqual(process.stack_base, ELF64_BOOTSTRAP_STACK_BASE)
+        self.assertEqual(process.stack_top, ELF64_BOOTSTRAP_STACK_TOP)
+        self.assertEqual(len(process.mapped_pages), plan.total_page_count)
+        self.assertFalse(process.cr3_switched)
+        self.assertFalse(process.activation_ready)
+
+    def test_m210_retained_process_root_rejects_active_or_incomplete_roots(self) -> None:
+        bss = dict(DEFAULT_LOAD, p_vaddr=0x401000, p_filesz=0,
+                   p_memsz=16, p_flags=ELF64_PF_R | ELF64_PF_W)
+        stack = dict(DEFAULT_LOAD, p_vaddr=ELF64_BOOTSTRAP_STACK_BASE,
+                     p_filesz=0, p_memsz=ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE,
+                     p_flags=ELF64_PF_R | ELF64_PF_W)
+        image = make_elf(loads=[DEFAULT_LOAD, bss, stack])
+        plan = build_page_plan(build_load_plan(image))
+        _prepared, initial = build_initial_stack(plan, materialize_page_backing(image, plan))
+        mapped = map_page_backing(plan, (0x200000, 0x300000, 0x400000))
+        with self.assertRaises(ElfPlanError):
+            retain_process_root(
+                plan, initial, mapped,
+                root_physical=0x800000, root_set_generation=1,
+                active_root_physical=0x800000,
+            )
+        with self.assertRaises(ElfPlanError):
+            retain_process_root(
+                plan, initial, mapped[:-1],
+                root_physical=0x800000, root_set_generation=1,
+                active_root_physical=0x900000,
+            )
+        with self.assertRaises(ElfPlanError):
+            retain_process_root(
+                plan, initial, mapped,
+                root_physical=mapped[0].physical_address, root_set_generation=1,
+                active_root_physical=0x900000,
+            )
+        altered = list(mapped)
+        altered[0] = MappedPage(
+            altered[0].virtual_address, altered[0].physical_address,
+            ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX,
+        )
+        with self.assertRaises(ElfPlanError):
+            retain_process_root(
+                plan, initial, altered,
+                root_physical=0x800000, root_set_generation=1,
+                active_root_physical=0x900000,
+            )
 
     def test_m209_rejects_overlapping_physical_backing_extents(self) -> None:
         second = dict(

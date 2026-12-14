@@ -15,9 +15,12 @@ Implementation
 - Existing M208 materialization allocates and zeroes this extent. Existing
   M209 process-root mapping commits the pages into the private inactive root
   and checks physical translations and effective U/S, R/W, and NX permissions.
-- Before root retirement, the M209 smoke checks that 0x6ffff000 (the page
-  immediately below the stack) is non-present and that the exclusive top
-  0x70004000 is 16-byte aligned.
+- The process root is now retained as a registered inactive root after the
+  M209 smoke verifies that 0x6ffff000 (the page immediately below the stack)
+  is non-present and that the exclusive top 0x70004000 is 16-byte aligned.
+  The mapper refreshes PAGE_ACCESS_INFO after allocating process page tables
+  and publishes a process-state record only after checking the retained root,
+  mapping ledger, stack RSP, and active-kernel-root identity.
 - The kernel builds a minimal System V AMD64 process-entry frame in the
   verified writable direct-map alias of the stack extent: argc=1,
   argv[0]="hello", NULL argv terminator, empty envp, and auxv entries
@@ -33,8 +36,10 @@ The stack is currently represented as a zero-fill PT_LOAD in the test image
 and remains tagged PAGE_OWNER_USER_IMAGE. This is only a boot-fixture
 qualification, not a reusable process-stack allocator or runtime process.
 The initial argc/argv/envp/auxv frame is now materialized and verified, but
-the process root is still destroyed after the smoke and no CPL3 IRETQ path,
-controlled syscall/exit mechanism, or user-mode hello/exit test exists. The BSP and AP now prepare the matching DPL3 GDT
+the process root is retained but remains inactive and not activation-ready:
+it has only the user image/stack leaves and lacks the supervisor kernel
+mappings and interrupt/exception return path needed for CPL3. No controlled
+CPL3 IRETQ path, syscall/exit mechanism, or user-mode hello/exit test exists. The BSP and AP now prepare the matching DPL3 GDT
 descriptors; BSP startup checks the descriptor slots and TSS RSP0 stack.
 
 Validation

@@ -46,7 +46,7 @@ ELF64_PLAN_READY_MARKER = "Project Assembly: ELF64 static executable load-plan v
 ELF64_PAGE_PLAN_READY_MARKER = "Project Assembly: ELF64 page-granular mapping plan passed; ELF segment pages not mapped yet"
 ELF64_BACKING_READY_MARKER = "Project Assembly: ELF64 image pages allocated, verified, zeroed and populated; still supervisor-only"
 ELF64_BACKING_FAILED_MARKER = "Project Assembly: ELF64 physical backing population failed; status (hex):"
-ELF64_PROCESS_MAP_READY_MARKER = "Project Assembly: ELF64 image pages mapped as user RX and RW+NX in a private inactive root, verified, unmapped and reclaimed; kernel root unchanged"
+ELF64_PROCESS_MAP_READY_MARKER = "Project Assembly: ELF64 user image and guarded stack retained in a registered inactive root; process ABI verified; CR3 unchanged; root not activation-ready"
 ELF64_USER_STACK_READY_MARKER = "Project Assembly: ELF64 user stack verified as 16 KiB RW+NX with a non-present lower guard page and 16-byte-aligned top"
 ELF64_INITIAL_STACK_READY_MARKER = "Project Assembly: ELF64 initial user stack frame verified: argc=1 argv[0]=hello envp=empty auxv=AT_PAGESZ,AT_ENTRY,AT_NULL RSP aligned"
 ELF64_INITIAL_STACK_FAILED_MARKER = "Project Assembly: ELF64 initial user stack frame preparation failed; status (hex): "

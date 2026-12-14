@@ -121,8 +121,11 @@ PAGE_ACCESS_INFO for the retained image frames at the current allocator
 generation. QEMU requires the full mapping/teardown success marker. The kernel
 CR3 is never changed and M209 does not enter CPL3.
 
-M210 will add a user stack and controlled ring-3 entry/exit path. Stage 4
-remains incomplete until a static ELF prints "hello" and exits.
+M210 adds a guarded user stack, a System V AMD64 initial process stack,
+DPL3 descriptors, and a registered retained inactive process root. The root
+is deliberately not activation-ready yet: it lacks supervisor kernel mappings
+and a validated ring-3 interrupt/exception return path. Stage 4 remains
+incomplete until a static ELF prints "hello" and exits.
 
 ## Rules for every stage
 

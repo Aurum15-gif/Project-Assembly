@@ -44,6 +44,7 @@ EXTERN kernel_elf64_initial_stack_rsp
 EXTERN kernel_elf64_initial_stack_argv0
 EXTERN kernel_elf64_map_backing_smoke
 EXTERN kernel_elf64_process_map_context
+EXTERN kernel_elf64_process_state
 EXTERN kernel_elf64_process_map_diag_stage
 EXTERN kernel_elf64_process_map_diag_segment
 EXTERN kernel_elf64_process_map_diag_page
@@ -3277,7 +3278,7 @@ kernel_idle:
     mov [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.page_access_info], rax
     lea rax, [rel page_access_ranges]
     mov [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.page_access_ranges], rax
-    mov dword [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.flags], ELF64_PROCESS_MAP_CONTEXT_VALID
+    mov dword [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.flags], (ELF64_PROCESS_MAP_CONTEXT_VALID | ELF64_PROCESS_MAP_CONTEXT_KEEP_ROOT)
     mov dword [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.reserved], 0
     lea rdi, [rel kernel_elf64_test_page_plan]
     lea rsi, [rel kernel_elf64_test_backing_plan]
@@ -3286,6 +3287,33 @@ kernel_idle:
     mov [rel kernel_elf64_process_map_status], eax
     test eax, eax
     jnz .elf64_process_map_failed
+    cmp dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.flags], ELF64_PROCESS_STATE_RETAINED_FLAGS
+    jne .elf64_process_map_failed
+    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical], 0
+    je .elf64_process_map_failed
+    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.entry_point], 0x400000
+    jne .elf64_process_map_failed
+    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set_generation], 0
+    je .elf64_process_map_failed
+    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.initial_rsp], (ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_FRAME_OFFSET)
+    jne .elf64_process_map_failed
+    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.stack_base], ELF64_BOOTSTRAP_STACK_BASE
+    jne .elf64_process_map_failed
+    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.stack_top], ELF64_BOOTSTRAP_STACK_TOP
+    jne .elf64_process_map_failed
+    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.paging_info], 0
+    je .elf64_process_map_failed
+    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set], 0
+    je .elf64_process_map_failed
+    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info], 0
+    je .elf64_process_map_failed
+    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_context], 0
+    je .elf64_process_map_failed
+    mov rax, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
+    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .elf64_process_map_failed
+    cmp rax, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
+    je .elf64_process_map_failed
     lea rdi, [rel serial_kernel_elf64_process_map_ready]
     call arch_serial_write
     lea rdi, [rel serial_kernel_elf64_user_stack_ready]
@@ -5120,7 +5148,7 @@ serial_kernel_elf64_initial_stack_failed:
 serial_kernel_elf64_backing_failed:
     db 'Project Assembly: ELF64 physical backing population failed; status (hex): ', 0
 serial_kernel_elf64_process_map_ready:
-    db 'Project Assembly: ELF64 image pages mapped as user RX and RW+NX in a private inactive root, verified, unmapped and reclaimed; kernel root unchanged', 13, 10, 0
+    db 'Project Assembly: ELF64 user image and guarded stack retained in a registered inactive root; process ABI verified; CR3 unchanged; root not activation-ready', 13, 10, 0
 serial_kernel_elf64_user_stack_ready:
     db 'Project Assembly: ELF64 user stack verified as 16 KiB RW+NX with a non-present lower guard page and 16-byte-aligned top', 13, 10, 0
 serial_kernel_elf64_process_map_failed:
