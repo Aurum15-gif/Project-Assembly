@@ -668,3 +668,21 @@ The first SIPI-launched AP now builds a private GDT and TSS in its 256-byte CPU-
 ## M196 — require AP-local cache qualification before ARRIVED
 
 BSP now supplies separate AP scratch records for CPU_INFO, PAGING_INFO, CACHE_POLICY_INFO, variable-MTRR ranges, and raw variable-MTRR MSR pairs. Before sending SIPI, it snapshots the exact BSP variable-MTRR base/mask values, initializes the local-cache context, and retains the owner-verified global mutation lock across AP startup. After installing its private descriptors, the AP calls `ap_trampoline_validate_local_cache`. With caching disabled, it installs the BSP's validated PAT, fixed/variable MTRRs, and default type, flushes caches, enables normal caching, and flushes local translations. It then captures CPU features, active paging, PAT, and MTRRs on the executing AP, compares the result to the BSP snapshot, and re-runs the complete code, trampoline, stack, CPU-local mapping, permission, effective-WB, and allocator-ownership checks against those local snapshots. The AP checks that the BSP still owns the global lock before and after validation. It publishes CACHE_READY only after the full proof succeeds; failure publishes CACHE_FAILED and parks. ARRIVED is published only after CACHE_READY and descriptor-ready. BSP accepts only the matching cache-qualified tuple and releases the mutation lock after acceptance. The AP remains offline with IF clear; scheduler initialization, online admission, and remote TLB shootdown remain outstanding.
+
+
+## M197 — initialize AP-local scheduler context before admission
+
+After AP-local descriptor installation and PAT/MTRR qualification, the AP
+calls `kernel_scheduler_ap_init` with its CPU-local record. The initializer
+requires IF clear, cache-ready and descriptor-ready prerequisites, an EMPTY
+scheduler context, and a nonzero aligned retained stack. It records the AP
+idle-entry address and stack top, leaves the current-thread pointer null and
+tick count zero, and publishes READY with the OFFLINE flag. A failed
+precondition publishes a FAILED state and error code; BSP detects failure
+while waiting for AP startup. Before accepting ARRIVED, BSP verifies the
+scheduler state, offline flag, idle entry, stack, zero tick/current-thread
+fields, and matching APIC ID. The QEMU boot gate requires the BSP-confirmed
+AP-local scheduler marker and checks that its APIC ID matches ARRIVED. No
+scheduler timer is routed to the AP, it remains absent from the online CPU
+inventory, and it stays parked with IF clear. Per-CPU dispatch, online
+admission, and remote TLB shootdown remain outstanding.

@@ -209,3 +209,4 @@ Notes:
 | M194 | Launch the first AP with SIPI and verify its long-mode ARRIVED record | docs/AP_TRAMPOLINE.md + QEMU serial gate |
 | M195 | Install AP-local GDT/TSS/IST state and load the shared IDT | docs/AP_TRAMPOLINE.md + QEMU serial gate |
 | M196 | Require AP-local PAT/MTRR and root/resource qualification before ARRIVED | docs/AP_TRAMPOLINE.md + QEMU serial gate |
+| M197 | Initialize AP-local scheduler context before CPU admission | docs/SCHEDULER.md + QEMU serial gate |

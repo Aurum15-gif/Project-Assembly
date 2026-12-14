@@ -404,6 +404,35 @@ class TimerVectorDispatchTests(unittest.TestCase):
         positions = [_instruction_index(stub, instruction) for instruction in ordered]
         self.assertEqual(positions, sorted(positions))
 
+    def test_ap_scheduler_context_is_initialized_offline_before_arrival(self):
+        local = SCHEDULER.split("kernel_scheduler_ap_init:", 1)[1].split(
+            "kernel_scheduler_ap_idle:", 1
+        )[0]
+        for token in (
+            "pushfq",
+            "test rax, 0x200",
+            "AP_TRAMPOLINE_CPU_LOCAL_CACHE_READY",
+            "AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_READY",
+            "AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_EMPTY",
+            "AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_BUSY",
+            "AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_OFFLINE",
+            "kernel_scheduler_ap_idle",
+            "scheduler_idle_stack_top",
+            "scheduler_tick_count",
+            "AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_READY",
+        ):
+            self.assertIn(token, local)
+        self.assertLess(local.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_BUSY"),
+                        local.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_READY"))
+        entry = ENTRY[ENTRY.index("ap_entry:"):ENTRY.index("ap_entry_end:")]
+        self.assertLess(entry.index("call ap_trampoline_validate_local_cache"),
+                        entry.index("call kernel_scheduler_ap_init"))
+        self.assertLess(entry.index("call kernel_scheduler_ap_init"),
+                        entry.index("AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED"))
+        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FAILED", ENTRY)
+        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_OFFLINE", ENTRY)
+        self.assertIn("AP_SCHEDULER_READY_MARKER", BOOT)
+
     def test_scheduler_builds_two_private_thread_frames_and_stacks(self):
         for token in (
             "sub rdi, IRQ_FRAME_size",

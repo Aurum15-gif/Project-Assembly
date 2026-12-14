@@ -90,6 +90,12 @@ endstruc
 %define AP_TRAMPOLINE_CPU_LOCAL_CACHE_BUSY                1
 %define AP_TRAMPOLINE_CPU_LOCAL_CACHE_READY               2
 %define AP_TRAMPOLINE_CPU_LOCAL_CACHE_FAILED              3
+%define AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_EMPTY             0
+%define AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_BUSY              1
+%define AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_READY             2
+%define AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FAILED            3
+%define AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_OFFLINE      (1 << 0)
+%define AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_MASK         0x01
 struc AP_TRAMPOLINE_CPU_LOCAL
     .state:             resd 1
     .apic_id:           resd 1
@@ -104,7 +110,13 @@ struc AP_TRAMPOLINE_CPU_LOCAL
     .idtr:              resb 10
     .cache_state:       resd 1
     .cache_error:       resd 1
-    .reserved:          resb 44
+    .scheduler_state:   resd 1
+    .scheduler_flags:   resd 1
+    .scheduler_error:   resd 1
+    .scheduler_current_thread: resq 1
+    .scheduler_idle_entry:     resq 1
+    .scheduler_idle_stack_top: resq 1
+    .scheduler_tick_count:     resq 1
 endstruc
 
 %if AP_TRAMPOLINE_CPU_LOCAL_size != 256
