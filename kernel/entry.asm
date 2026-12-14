@@ -4548,6 +4548,14 @@ kernel_idle:
     call arch_serial_write
     mov edi, [rel kernel_process_address_space_build_info + ADDRESS_SPACE_BUILD_INFO.last_error]
     call arch_serial_write_hex64
+    lea rdi, [rel serial_process_direct_map_preflight_stage]
+    call arch_serial_write
+    mov edi, [rel kernel_process_direct_map_install_info + DIRECT_MAP_INSTALL_INFO.current_range]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_process_direct_map_install_error]
+    call arch_serial_write
+    mov edi, [rel kernel_process_direct_map_install_info + DIRECT_MAP_INSTALL_INFO.last_error]
+    call arch_serial_write_hex64
     jmp kernel_halt
 
 .breakpoint_exception_smoke_failed:
@@ -5589,6 +5597,10 @@ serial_process_build_info_flags:
     db 'Project Assembly: process supervisor build flags (hex): ', 0
 serial_process_build_info_error:
     db 'Project Assembly: process supervisor build error (hex): ', 0
+serial_process_direct_map_preflight_stage:
+    db 'Project Assembly: process direct-map preflight stage (hex): ', 0
+serial_process_direct_map_install_error:
+    db 'Project Assembly: process direct-map install error (hex): ', 0
 serial_kernel_elf64_process_map_diag_stage:
     db 'Project Assembly: M209 diagnostic stage: ', 0
 serial_kernel_elf64_process_map_diag_segment:
