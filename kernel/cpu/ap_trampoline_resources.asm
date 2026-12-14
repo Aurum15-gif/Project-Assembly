@@ -2830,6 +2830,8 @@ ap_trampoline_resources_initialize:
     cmp rax, [rcx + PAGING_INFO.root_physical]
     jne .init_invalid
     mov dword [rel ap_trampoline_resources_init_debug_stage], 36
+    ; active_paging_info belongs to the validated context, not space_info.
+    mov rdx, [rsp + RI_LOCAL_SPACE_CONTEXT]
     mov rcx, [rdx + PAGING_SPACE_CONTEXT.active_paging_info]
     test rcx, rcx
     jz .init_invalid
