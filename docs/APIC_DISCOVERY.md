@@ -361,3 +361,8 @@ shootdown paths remain separate future milestones.
 ## Milestones 195–196 — AP descriptors and local cache qualification
 
 M195 installs the AP's private GDT/TSS/IST state and loads the shared immutable IDT locally. M196 synchronizes the BSP's validated PAT and fixed/variable MTRRs to the AP with caching disabled, enables normal caching, captures AP-local CPU/paging/PAT/MTRR state, and rechecks the complete resource root before ARRIVED. BSP retains the global mutation lock until it accepts the cache-qualified ARRIVED tuple. The AP remains offline and IF remains clear.
+
+
+## Milestone 199 — AP online admission after TLB transport setup
+
+The BSP first installs the write-once TLB-IPI sender and verifies real self-delivery. It then requests admission from the already-running AP idle thread. The AP performs `paging_smp_cpu_online` with IF clear and its current CR3/root generation; the routine validates the active root and publishes the AP's CPU record ONLINE under the global mutation lock. The AP enables interrupts only after the online publication, so a TLB IPI arriving in that short window remains pending until STI and is then serviced by the AP-local IDT. BSP waits for the explicit interrupt-ready flag and online_count == 2. No AP timer is enabled; per-CPU timer dispatch and actual remote shootdown validation remain future work.
