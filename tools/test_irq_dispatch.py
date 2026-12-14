@@ -238,6 +238,14 @@ class TimerVectorDispatchTests(unittest.TestCase):
         )[0]
 
         self.assertIn("mov ecx, 100", idle)
+        self.assertIn("mov dx, 0x61\\n    in al, dx\\n    and al, 0xFC\\n    out dx, al", interval)
+        gate_reset = interval.index("and al, 0xFC")
+        mode_program = interval.index("mov al, 0xB0")
+        reload_program = interval.index("mov ax, 11932")
+        gate_enable = interval.index("or al, 0x01")
+        self.assertLess(gate_reset, mode_program)
+        self.assertLess(mode_program, reload_program)
+        self.assertLess(reload_program, gate_enable)
         self.assertIn("mov dx, 0x43\n    mov al, 0xB0\n    out dx, al", interval)
         self.assertIn("mov dx, 0x42\n    mov ax, 11932", interval)
         self.assertIn("out dx, al\n    mov al, ah\n    out dx, al", interval)
