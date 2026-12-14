@@ -472,8 +472,12 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("cmp eax, 1", entry[:smoke])
         self.assertIn("cmp qword [rel kernel_irq_smoke_count], 1", entry[smoke:marker])
         self.assertIn("cmp qword [rel kernel_irq_smoke_frame_error], 0", entry[smoke:marker])
-        self.assertIn("IRQ_FRAME_ERROR_OFFSET", entry[smoke:marker])
-        self.assertIn("IRQ_FRAME_RFLAGS_OFFSET", entry[smoke:marker])
+        # The frame error-code and IF-clear checks run inside the smoke handler,
+        # which records any violation in kernel_irq_smoke_frame_error.
+        handler = SOURCE.split("kernel_irq_smoke_handler:", 1)[1][:2000]
+        self.assertIn("IRQ_FRAME_ERROR_OFFSET", handler)
+        self.assertIn("IRQ_FRAME_RFLAGS_OFFSET", handler)
+        self.assertIn("kernel_irq_smoke_frame_error", handler)
         self.assertIn("APIC timer ticks counted on serial for 1 s", SOURCE)
         self.assertIn("sti", entry)
         self.assertIn("kernel_apic_timer_ticks", entry)

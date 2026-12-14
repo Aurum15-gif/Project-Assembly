@@ -78,6 +78,7 @@ GLOBAL paging_aperture_root_has_reservation
 GLOBAL paging_aperture_authorize_plan
 GLOBAL paging_aperture_authorize_commit
 GLOBAL paging_aperture_verify
+GLOBAL paging_aperture_table_resolver
 
 %define SPACE_LOCAL_VA_END       0
 %define SPACE_LOCAL_PA_END       8
@@ -3964,4 +3965,196 @@ paging_aperture_verify:
     ret
 .apverify_input_nostack:
     mov eax, PAGING_APERTURE_ERROR_INPUT
+    ret
+
+SECTION .text
+
+
+; RDI=aligned page-table PA, RSI=PAGING_APERTURE_RESOLVER_CONTEXT *.
+; Returns the exact sparse aperture VA, or zero on any stale/unverified state.
+paging_aperture_table_resolver:
+    test rdi, rdi
+    jz .apresolver_bad_nostack
+    test rsi, rsi
+    jz .apresolver_bad_nostack
+    test rsi, 7
+    jnz .apresolver_bad_nostack
+    ; The resolver shares the paging mutation lock contract: IF must be clear.
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .apresolver_bad_nostack
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 24
+    mov qword [rsp], 0
+    mov qword [rsp + 8], 0
+    mov r12, rsi
+    mov r13, rdi
+    test r13, 0xFFF
+    jnz .apresolver_bad
+    cmp dword [r12 + PAGING_APERTURE_RESOLVER_CONTEXT.reserved], 0
+    jne .apresolver_bad
+    mov eax, [r12 + PAGING_APERTURE_RESOLVER_CONTEXT.flags]
+    cmp eax, PAGING_APERTURE_RESOLVER_VERIFYING
+    je .apresolver_verifying
+    cmp eax, PAGING_APERTURE_RESOLVER_BOUND
+    jne .apresolver_bad
+    ; BOUND lookups serialize against reservation release/compaction. Borrow
+    ; only a lock positively owned by this CPU; otherwise acquire it ourselves.
+    call paging_global_lock_is_owned
+    cmp eax, 1
+    je .apresolver_context_valid
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .apresolver_bad
+    mov qword [rsp], 1
+    jmp .apresolver_context_valid
+.apresolver_verifying:
+    ; VERIFYING is legal only inside the caller's atomic bind/scan transaction.
+    call paging_global_lock_is_owned
+    cmp eax, 1
+    jne .apresolver_bad
+.apresolver_context_valid:
+    mov rbx, [r12 + PAGING_APERTURE_RESOLVER_CONTEXT.root_set_info]
+    test rbx, rbx
+    jz .apresolver_bad
+    test rbx, 7
+    jnz .apresolver_bad
+    cmp qword [r12 + PAGING_APERTURE_RESOLVER_CONTEXT.root_physical], 0
+    je .apresolver_bad
+    cmp qword [r12 + PAGING_APERTURE_RESOLVER_CONTEXT.root_generation], 0
+    je .apresolver_bad
+    cmp qword [r12 + PAGING_APERTURE_RESOLVER_CONTEXT.root_set_generation], 0
+    je .apresolver_bad
+    cmp qword [r12 + PAGING_APERTURE_RESOLVER_CONTEXT.manifest_generation], 0
+    je .apresolver_bad
+    cmp qword [r12 + PAGING_APERTURE_RESOLVER_CONTEXT.capability], 0
+    je .apresolver_bad
+    call paging_aperture_registry_validate_internal
+    test eax, eax
+    jz .apresolver_bad
+    mov rax, [rbx + PAGING_ROOT_SET_INFO.generation]
+    cmp rax, [r12 + PAGING_APERTURE_RESOLVER_CONTEXT.root_set_generation]
+    jne .apresolver_bad
+    cmp rax, [rel paging_alias_manifest_generation]
+    jne .apresolver_bad
+    cmp rax, [r12 + PAGING_APERTURE_RESOLVER_CONTEXT.manifest_generation]
+    jne .apresolver_bad
+    mov r15d, [rel paging_aperture_registry_count]
+    xor r14d, r14d
+.apresolver_find:
+    cmp r14d, r15d
+    jae .apresolver_bad
+    mov eax, r14d
+    imul rax, PAGING_APERTURE_ROW_size
+    lea rbp, [rel paging_aperture_registry_rows]
+    add rbp, rax
+    mov rax, [r12 + PAGING_APERTURE_RESOLVER_CONTEXT.root_physical]
+    cmp [rbp + PAGING_APERTURE_ROW.root_physical], rax
+    jne .apresolver_next
+    cmp [rbp + PAGING_APERTURE_ROW.root_set_pointer], rbx
+    jne .apresolver_next
+    mov rax, [r12 + PAGING_APERTURE_RESOLVER_CONTEXT.capability]
+    cmp [rbp + PAGING_APERTURE_ROW.capability], rax
+    jne .apresolver_next
+    jmp .apresolver_found
+.apresolver_next:
+    inc r14d
+    jmp .apresolver_find
+.apresolver_found:
+    cmp dword [rbp + PAGING_APERTURE_ROW.flags], PAGING_APERTURE_ROW_VERIFIED
+    jne .apresolver_bad
+    mov rax, [r12 + PAGING_APERTURE_RESOLVER_CONTEXT.root_generation]
+    cmp [rbp + PAGING_APERTURE_ROW.root_generation], rax
+    jne .apresolver_bad
+    mov rax, [r12 + PAGING_APERTURE_RESOLVER_CONTEXT.root_set_generation]
+    cmp [rbp + PAGING_APERTURE_ROW.root_set_generation], rax
+    jne .apresolver_bad
+    mov rax, [r12 + PAGING_APERTURE_RESOLVER_CONTEXT.manifest_generation]
+    cmp [rbp + PAGING_APERTURE_ROW.manifest_generation], rax
+    jne .apresolver_bad
+    lea rax, [rel paging_alias_manifest_hash]
+    cmp [rbp + PAGING_APERTURE_ROW.manifest_hash], rax
+    jne .apresolver_bad
+    mov eax, [rel paging_alias_manifest_count]
+    cmp [rbp + PAGING_APERTURE_ROW.manifest_count], eax
+    jne .apresolver_bad
+    mov rdi, r13
+    call paging_alias_manifest_find
+    cmp eax, 1
+    jne .apresolver_bad
+    mov rax, rdx
+    shl rax, 12
+    add rax, [rbp + PAGING_APERTURE_ROW.virtual_base]
+    jc .apresolver_bad
+    cmp rax, [rbp + PAGING_APERTURE_ROW.virtual_end]
+    jae .apresolver_bad
+    mov [rsp + 8], rax
+    ; Recheck registry and generations before returning the borrowed VA.
+    call paging_aperture_registry_validate_internal
+    test eax, eax
+    jz .apresolver_bad
+    ; Re-find the row because an unrelated reservation may have compacted the
+    ; registry between the first lookup and this final consistency check.
+    mov r15d, [rel paging_aperture_registry_count]
+    xor r14d, r14d
+.apresolver_recheck:
+    cmp r14d, r15d
+    jae .apresolver_bad
+    mov eax, r14d
+    imul rax, PAGING_APERTURE_ROW_size
+    lea rbp, [rel paging_aperture_registry_rows]
+    add rbp, rax
+    mov rax, [r12 + PAGING_APERTURE_RESOLVER_CONTEXT.root_physical]
+    cmp [rbp + PAGING_APERTURE_ROW.root_physical], rax
+    jne .apresolver_recheck_next
+    cmp [rbp + PAGING_APERTURE_ROW.root_set_pointer], rbx
+    jne .apresolver_recheck_next
+    mov rax, [r12 + PAGING_APERTURE_RESOLVER_CONTEXT.capability]
+    cmp [rbp + PAGING_APERTURE_ROW.capability], rax
+    je .apresolver_rechecked
+.apresolver_recheck_next:
+    inc r14d
+    jmp .apresolver_recheck
+.apresolver_rechecked:
+    cmp dword [rbp + PAGING_APERTURE_ROW.flags], PAGING_APERTURE_ROW_VERIFIED
+    jne .apresolver_bad
+    mov rax, [r12 + PAGING_APERTURE_RESOLVER_CONTEXT.root_generation]
+    cmp [rbp + PAGING_APERTURE_ROW.root_generation], rax
+    jne .apresolver_bad
+    mov rax, [r12 + PAGING_APERTURE_RESOLVER_CONTEXT.root_set_generation]
+    cmp [rbp + PAGING_APERTURE_ROW.root_set_generation], rax
+    jne .apresolver_bad
+    mov rax, [r12 + PAGING_APERTURE_RESOLVER_CONTEXT.manifest_generation]
+    cmp [rbp + PAGING_APERTURE_ROW.manifest_generation], rax
+    jne .apresolver_bad
+    mov rax, [rbx + PAGING_ROOT_SET_INFO.generation]
+    cmp rax, [r12 + PAGING_APERTURE_RESOLVER_CONTEXT.root_set_generation]
+    jne .apresolver_bad
+    cmp rax, [rel paging_alias_manifest_generation]
+    jne .apresolver_bad
+    mov rax, [rsp + 8]
+    jmp .apresolver_done
+.apresolver_bad:
+    xor eax, eax
+.apresolver_done:
+    cmp qword [rsp], 1
+    jne .apresolver_unlock_done
+    call paging_global_lock_release
+.apresolver_unlock_done:
+    add rsp, 24
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.apresolver_bad_nostack:
+    xor eax, eax
     ret

@@ -27,6 +27,8 @@ The 1.0 goal and the ordered stages to reach it are in [ROADMAP.md](ROADMAP.md).
 
 ## Earlier milestones
 
+Full list of every milestone (M0 onward): [`docs/MILESTONES.md`](docs/MILESTONES.md).
+
 See [docs/MILESTONE_HISTORY.md](docs/MILESTONE_HISTORY.md) for milestones 63–181, and
 [docs/progress/](docs/progress/) for per-milestone progress notes.
 

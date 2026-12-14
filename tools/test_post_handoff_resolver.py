@@ -1122,5 +1122,26 @@ class ApertureRegistrySourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_APERTURE_ERROR_VERIFY", block)
 
 
+    def test_aperture_table_resolver_requires_verified_token_and_exact_manifest_slot(self) -> None:
+        self.assertIn("PAGING_APERTURE_RESOLVER_CONTEXT_size != 56", APERTURE_ABI)
+        block = PAGING_SPACE_SOURCE.split("paging_aperture_table_resolver:", 1)[1]
+        self.assertIn("PAGING_APERTURE_RESOLVER_VERIFYING", block)
+        self.assertIn("PAGING_APERTURE_RESOLVER_BOUND", block)
+        self.assertIn("call paging_global_lock_is_owned", block)
+        self.assertIn("call paging_global_lock_try_acquire", block)
+        self.assertIn("call paging_global_lock_release", block)
+        self.assertIn("mov qword [rsp], 1", block)
+        self.assertIn("pushfq", block)
+        self.assertIn("test rax, 0x200", block)
+        self.assertIn("sub rsp, 24", block)
+        self.assertIn("add rsp, 24", block)
+        self.assertIn("call paging_aperture_registry_validate_internal", block)
+        self.assertIn("PAGING_APERTURE_ROW_VERIFIED", block)
+        self.assertIn("call paging_alias_manifest_find", block)
+        self.assertIn("PAGING_APERTURE_ROW.virtual_base", block)
+        self.assertIn("PAGING_APERTURE_ROW.virtual_end", block)
+        self.assertIn(".apresolver_recheck:", block)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

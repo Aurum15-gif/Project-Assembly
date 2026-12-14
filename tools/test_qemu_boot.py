@@ -207,7 +207,7 @@ class QemuBootHarnessTests(unittest.TestCase):
     def _fixture(self, root: Path) -> tuple[Path, Path, Path, Path]:
         qemu = root / "fake-qemu"
         ready_printf = (
-            "printf '%s\n' "
+            "printf '%s\\n' "
             + " ".join("'" + marker + "'" for marker in (
                 *BOOT_PROGRESS_MARKERS[:-1],
                 APIC_TIMER_MARKER + " 0000000000000001",
@@ -225,7 +225,7 @@ class QemuBootHarnessTests(unittest.TestCase):
                         if=pflash,format=raw,file=*)
                             VARS_PATH="${1##*file=}"
                             if [ -n "${ASSEMBLY_FAKE_QEMU_CAPTURE_PATH:-}" ]; then
-                                printf '%s\n' "$VARS_PATH" > "$ASSEMBLY_FAKE_QEMU_CAPTURE_PATH"
+                                printf '%s\\n' "$VARS_PATH" > "$ASSEMBLY_FAKE_QEMU_CAPTURE_PATH"
                             fi
                             if [ -n "${ASSEMBLY_FAKE_QEMU_CAPTURE_BYTES:-}" ]; then
                                 cp "$VARS_PATH" "$ASSEMBLY_FAKE_QEMU_CAPTURE_BYTES"
@@ -244,11 +244,11 @@ class QemuBootHarnessTests(unittest.TestCase):
                     sleep 20
                     ;;
                 incomplete)
-                    printf '%s\n' 'Project Assembly: kernel reached idle loop' > "$SERIAL"
+                    printf '%s\\n' 'Project Assembly: kernel reached idle loop' > "$SERIAL"
                     sleep 20
                     ;;
                 fatal)
-                    printf '%s\n' 'Project Assembly: fatal CPU exception; system halted' > "$SERIAL"
+                    printf '%s\\n' 'Project Assembly: fatal CPU exception; system halted' > "$SERIAL"
                     sleep 20
                     ;;
                 timeout) sleep 20 ;;

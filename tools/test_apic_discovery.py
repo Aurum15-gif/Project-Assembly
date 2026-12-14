@@ -358,8 +358,14 @@ class ApicSourceContractTests(unittest.TestCase):
         self.assertEqual(ENTRY.count("call madt_parse"), 1)
 
     def test_startup_keeps_ap_start_and_apic_writes_disabled(self) -> None:
-        for forbidden in (r"(?m)^\s*wrmsr\b", r"(?m)^\s*sti\b", r"(?m)^\s*invlpg\b"):
-            self.assertIsNone(__import__("re").search(forbidden, ENTRY, flags=__import__("re").IGNORECASE))
+        # Stage 1: APIC timer programming (wrmsr) and interrupt enable (sti)
+        # are allowed only after the BSP runs on the sealed kernel root.
+        import re
+        activation = ENTRY.index("call paging_root_set_activate_kernel_root")
+        before = ENTRY[:activation]
+        for forbidden in (r"(?m)^\s*wrmsr\b", r"(?m)^\s*sti\b"):
+            self.assertIsNone(re.search(forbidden, before, flags=re.IGNORECASE))
+        self.assertIsNone(re.search(r"(?m)^\s*invlpg\b", ENTRY, flags=re.IGNORECASE))
         self.assertIn("AP startup remains offline", ENTRY)
 
     def test_startup_apic_probe_is_nonfatal_and_after_smp_initialization(self) -> None:

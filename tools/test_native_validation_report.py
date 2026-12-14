@@ -11,7 +11,13 @@ import unittest
 from unittest import mock
 
 import native_validation_report as report_module
-from qemu_boot_test import BOOT_PROGRESS_MARKERS, READY_MARKER, FATAL_MARKERS
+from qemu_boot_test import APIC_TIMER_MARKER, BOOT_PROGRESS_MARKERS, READY_MARKER, FATAL_MARKERS
+
+# A complete boot log: the timer marker carries its 16-hex-digit tick count.
+BOOT_LOG_LINES = tuple(
+    f"{marker} 00000000000003E8" if marker == APIC_TIMER_MARKER else marker
+    for marker in BOOT_PROGRESS_MARKERS
+)
 from qemu_fault_delivery_test import NMI_DELIVERY_MARKER
 from qemu_mce_delivery_test import MCE_DELIVERY_MARKER
 from qemu_double_fault_delivery_test import DOUBLE_FAULT_DELIVERY_MARKER
@@ -107,7 +113,7 @@ class NativeValidationReportTests(unittest.TestCase):
             build = Path(temporary) / "build"
             build.mkdir()
             (build / "boot-test.serial.log").write_text(
-                "\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER)) + "\n", encoding="utf-8"
+                "\n".join((*BOOT_LOG_LINES, READY_MARKER)) + "\n", encoding="utf-8"
             )
             report = report_module.collect_report(
                 build_dir=build, root=Path(temporary),
@@ -121,7 +127,7 @@ class NativeValidationReportTests(unittest.TestCase):
             build = Path(temporary) / "build"
             build.mkdir()
             (build / "nmi-test.serial.log").write_text(
-                "\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER, NMI_DELIVERY_MARKER, FATAL_MARKERS[0])) + "\n",
+                "\n".join((*BOOT_LOG_LINES, READY_MARKER, NMI_DELIVERY_MARKER, FATAL_MARKERS[0])) + "\n",
                 encoding="utf-8",
             )
             passed = report_module.collect_report(
@@ -141,7 +147,7 @@ class NativeValidationReportTests(unittest.TestCase):
             build = Path(temporary) / "build"
             build.mkdir()
             (build / "mce-test.serial.log").write_text(
-                "\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER, MCE_DELIVERY_MARKER, FATAL_MARKERS[0])) + "\n",
+                "\n".join((*BOOT_LOG_LINES, READY_MARKER, MCE_DELIVERY_MARKER, FATAL_MARKERS[0])) + "\n",
                 encoding="utf-8",
             )
             passed = report_module.collect_report(
@@ -161,7 +167,7 @@ class NativeValidationReportTests(unittest.TestCase):
             build = Path(temporary) / "build"
             build.mkdir()
             (build / "double-fault-test.serial.log").write_text(
-                "\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER, DOUBLE_FAULT_DELIVERY_MARKER, FATAL_MARKERS[0])) + "\n",
+                "\n".join((*BOOT_LOG_LINES, READY_MARKER, DOUBLE_FAULT_DELIVERY_MARKER, FATAL_MARKERS[0])) + "\n",
                 encoding="utf-8",
             )
             passed = report_module.collect_report(

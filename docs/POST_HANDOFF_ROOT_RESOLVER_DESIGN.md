@@ -315,3 +315,18 @@ manifest table and confirms the root-set generation is unchanged. This mode
 is intended for the resolver-rebinding gate after the aperture has reached
 `VERIFIED`, so the target root can be scanned through its provisional
 read-only aperture resolver without invalidating the manifest it depends on.
+
+## M182 verified aperture table resolver
+
+`paging_aperture_table_resolver(table_pa, resolver_context)` is a read-only
+resolver callback for the verified aperture. It accepts only a 4-KiB PA in
+the sealed manifest, requires the exact root-set/root/manifest generations and
+capability, and returns the deterministic VA assigned to that manifest hash
+slot. A provisional `VERIFYING` context is accepted only while the current
+CPU owns the shared mutation lock; a `BOUND` context is accepted after the
+alias-guard binding transaction completes. The callback serializes registry reads against release/compaction. All paths
+require IF=0; a BOUND lookup borrows the mutation lock only when the current
+CPU is its verified owner, otherwise it acquires and releases the lock itself.
+A VERIFYING lookup must borrow the current CPU's already-owned lock. The
+callback revalidates registry state and re-finds its row before returning, so
+unrelated registry compaction cannot leave it using a stale row pointer.

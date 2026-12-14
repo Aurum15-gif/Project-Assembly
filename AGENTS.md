@@ -10,9 +10,35 @@ computer and devices, hard exclusions (no Bluetooth, no Wi-Fi), and the
 latency/performance priority. Never add support for other hardware.
 
 ## What to work on
-Read [ROADMAP.md](ROADMAP.md). Always work on the earliest unfinished stage.
+Read [ROADMAP.md](ROADMAP.md). Work on the earliest ROADMAP **stage** whose
+Status column is empty. **Stages, not milestone numbers, decide what is next.**
 A stage is done only when its automated test passes; never claim a stage or
 1.0 is reached without that test.
+
+- **Current stage: Stage 1 (interrupts: APIC, timer, exceptions).** Stage 0 is
+  done (M181).
+- **M182 (firmware-table aperture) is closed and is not required by any stage.**
+  Do not continue it, and do not treat it as blocking anything. M183 and later
+  milestones are Stage 1 work.
+- If a stage needs something earlier code lacks, add it as part of that stage's
+  work; do not go back and open a new side project.
+
+## Do real work every time — owner's standing order
+- Every session must end with **a pushed commit that changes kernel or test
+  code** toward the current stage, in an open PR. Docs-only or "status report"
+  sessions are failures.
+- **Never close a PR to "wait"** or because it is "out of sequence". If an
+  Automated check failed, fix it in the same PR. Close a PR only if a newer PR
+  replaces it, and say which.
+- **Never stop to ask the owner**, and never end with "the next step is…"
+  without doing that step. If unsure between two reasonable options, pick one,
+  note it in the PR description, and continue.
+- If a check from an earlier milestone forbids what the current stage needs
+  (e.g. "must not be enabled in startup yet"), update that check to describe
+  the new intended behaviour in the same PR. Old guards are not a reason to stop.
+- Prefer the smallest change that makes the stage's done-when test pass. Do not
+  add extra verification layers, sealed manifests or generation checks unless
+  the test needs them.
 
 ## Repository map
 - `boot/` — UEFI bootloader (PE/COFF), builds the boot information block.
@@ -59,6 +85,21 @@ A stage is done only when its automated test passes; never claim a stage or
   commits to the same branch. Never open `-v2`/`-v3` copies of a branch or PR.
 - If you abandon a change, close its PR and say why in the PR.
 
+## Automated check comments — read these first, every time
+
+- An hourly bot (Claude) is the CI for this repo. It runs `make check` and `make native-build` on every open PR, **merges PRs that pass**, and posts a comment starting `Automated check (head <sha>): FAILED` on PRs that don't.
+- **Before starting any new work, read every "Automated check" comment on your open PRs and fix those PRs first.** A failing or conflicting PR blocks everything after it.
+- A PR that says "PASSED ... merge conflict" only needs main merged into it.
+- After you push a fix, do not wait: the next hourly run re-tests and merges it. Move on to the next PR or task.
+
+## GitHub Actions is permanently unavailable — read this every time
+
+- GitHub Actions runs on this repo **never start** (account billing limit; the owner will not pay). A run that fails in seconds with `runner_id: 0`, no runner name and no steps is this, not a code problem. It will not "recover".
+- **Never wait for CI.** Never say "waiting for runner allocation". Never push documentation-only or empty commits to retrigger CI.
+- Instead, the gate is the repo's own checks: `make check` and `make native-build`. Run them, or if you cannot run them, read `tools/check_source.py` and the `tools/test_*.py` files your change touches and make sure your change satisfies every assertion.
+- If your change intentionally does something an old check forbids (e.g. "must not be enabled in startup yet"), **update that check** to describe the new intended behaviour, in the same PR. Do not delete checks wholesale.
+- Then mark the PR ready and merge it yourself, as described below. Do not ask the owner.
+
 ## Pull requests and merging — the owner never decides merges
 **The repository owner will never tell you when to merge. Deciding and doing it
 is your job.** Do not ask "should I merge?", do not leave finished work waiting
@@ -68,13 +109,13 @@ for approval, and do not end a task with an unmerged finished PR.
   unmerged PR, finish and merge that PR first.
 - Open the PR as a draft only while work is unfinished. When the change is
   complete, mark it ready for review.
-- A ready (non-draft) PR is merged automatically by the `Auto-merge` workflow
-  as soon as CI passes. If you can merge yourself (GitHub API, `gh pr merge
-  --squash`), do so once these all hold:
-  1. `make check` and `make native-build` pass on the PR head.
-  2. CI passed, or CI could not run (for example Actions minutes are used up)
-     and you ran item 1 yourself and said so in the PR.
-  3. The PR is not labeled `do-not-merge`.
+- **Do not merge PRs yourself.** You cannot run `make check` / `make
+  native-build`, so you cannot know a PR passes. The hourly Claude checker
+  runs them and squash-merges every passing, mergeable, non-`do-not-merge` PR
+  (drafts included, unless the description says WIP). On 2026-12-13 four
+  self-merged PRs (#61, #63, #64, #71) broke `main` and had to be reverted.
+- So: push, mark the PR ready, and move on to the next piece of work. Never
+  wait for the merge.
 - If checks fail, fix them and keep going. Only stop and report when you are
   truly blocked, and say exactly what blocks you.
 - Fill in the PR template. PRs are squash-merged, so the PR title becomes the
@@ -94,3 +135,7 @@ make native-build
 run `sudo tools/bootstrap_toolchain.sh --apply` (Debian/Ubuntu) first.
 Report in the PR which checks you ran and which you could not run (for example
 the QEMU boot tests when QEMU/OVMF is unavailable).
+
+## Milestone index
+
+Every milestone must have a row in `docs/MILESTONES.md`. When you start or finish a milestone, add or update its row in the same PR.
