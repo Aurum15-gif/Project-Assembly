@@ -120,9 +120,11 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("cmp qword [rbx + IRQ_FRAME_VECTOR_OFFSET], 32", dispatch)
         self.assertIn('include "include/irq_dispatch.inc"', ARCH)
         self.assertIn("IRQ_FRAME_VECTOR_OFFSET       IRQ_FRAME.vector", IRQ_ABI)
-        self.assertIn("IRQ_FRAME_size != 160", IRQ_ABI)
-        self.assertIn("IRQ_FRAME_IST_RSP_OFFSET != 160", IRQ_ABI)
-        self.assertIn("IRQ_FRAME_IST_SS_OFFSET != 168", IRQ_ABI)
+        self.assertIn("IRQ_FRAME_size != 176", IRQ_ABI)
+        self.assertIn("IRQ_FRAME_RSP_OFFSET          IRQ_FRAME.rsp", IRQ_ABI)
+        self.assertIn("IRQ_FRAME_SS_OFFSET           IRQ_FRAME.ss", IRQ_ABI)
+        self.assertIn("IRQ_FRAME_IST_RSP_OFFSET      IRQ_FRAME_RSP_OFFSET", IRQ_ABI)
+        self.assertIn("IRQ_FRAME_IST_SS_OFFSET       IRQ_FRAME_SS_OFFSET", IRQ_ABI)
         self.assertIn("kernel_irq_smoke_frame_error", ENTRY)
         self.assertIn("smoke_frame_bad_error", ENTRY)
         self.assertIn(".apic_timer_interrupt:", ENTRY)
@@ -370,11 +372,15 @@ class TimerVectorDispatchTests(unittest.TestCase):
 
     def test_scheduler_builds_two_private_thread_frames_and_stacks(self):
         for token in (
-            "sub rdi, IRQ_FRAME_size + 8",
+            "sub rdi, IRQ_FRAME_size",
             "IRQ_FRAME_RIP_OFFSET",
             "IRQ_FRAME_CS_OFFSET",
             "IRQ_FRAME_RFLAGS_OFFSET",
+            "IRQ_FRAME_RSP_OFFSET",
+            "IRQ_FRAME_SS_OFFSET",
             "mov qword [rdi + IRQ_FRAME_RFLAGS_OFFSET], 0x2",
+            "mov [rdi + IRQ_FRAME_RSP_OFFSET], rax",
+            "mov qword [rdi + IRQ_FRAME_SS_OFFSET], BSP_KERNEL_DS_SELECTOR",
             "kernel_thread_a_stack_bottom:",
             "kernel_thread_b_stack_bottom:",
             "lea rsp, [rel kernel_thread_a_stack_top]",
