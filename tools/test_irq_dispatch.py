@@ -228,6 +228,39 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertLess(idle.index(".apic_timer_pit_complete:"), idle.index("loop .apic_timer_second_loop"))
         self.assertLess(idle.index("loop .apic_timer_second_loop"), idle.index("    cli\n    ; Stop periodic delivery"))
 
+    def test_timer_is_masked_before_final_tick_count_is_read(self):
+        idle = ENTRY.split("kernel_idle:", 1)[1]
+        stop_xapic = idle.split(".apic_timer_stop_x2:", 1)[0]
+        stop_x2apic = idle.split(".apic_timer_stop_x2:", 1)[1].split(
+            ".apic_timer_stopped:", 1
+        )[0]
+        stopped = idle.split(".apic_timer_stopped:", 1)[1].split(
+            ".irq_dispatch_smoke_failed:", 1
+        )[0]
+
+        self.assertIn("mov dword [rbx + 0x320], 0x10020", stop_xapic)
+        self.assertIn("mov ecx, 0x832", stop_x2apic)
+        self.assertIn("mov eax, 0x10020", stop_x2apic)
+        self.assertIn("wrmsr", stop_x2apic)
+        self.assertIn("cmp qword [rel kernel_apic_timer_ticks], 0", stopped)
+        self.assertLess(
+            stop_xapic.index("mov dword [rbx + 0x320], 0x10020"),
+            idle.index(".apic_timer_stopped:"),
+        )
+        self.assertLess(
+            stop_x2apic.index("wrmsr"),
+            idle.index(".apic_timer_stopped:"),
+        )
+        self.assertLess(
+            stopped.index("cmp qword [rel kernel_apic_timer_ticks], 0"),
+            stopped.index("serial_apic_timer_ready"),
+        )
+        self.assertLess(
+            stopped.index("serial_apic_timer_ready"),
+            stopped.index("call arch_serial_write_hex64"),
+        )
+        self.assertNotIn("sti", stopped)
+
     def test_timer_callback_only_counts_and_eois_hardware_delivery(self):
         handler = ENTRY.split("kernel_irq_smoke_handler:", 1)[1].split(
             ".smoke_frame_bad_vector:", 1
