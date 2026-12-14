@@ -311,7 +311,9 @@ def missing_ap_remote_tlb_progress(output: str) -> tuple[str, ...]:
     remote_ids = _marker_target_ids(output, AP_REMOTE_TLB_MARKER)
     if not online_ids:
         return () if AP_REMOTE_TLB_SKIPPED_MARKER in output else (AP_REMOTE_TLB_MARKER,)
-    if (set(remote_ids) != set(online_ids) or
+    if (len(set(online_ids)) != len(online_ids) or
+            len(set(remote_ids)) != len(remote_ids) or
+            set(remote_ids) != set(online_ids) or
             len(remote_ids) != len(online_ids) or
             AP_REMOTE_TLB_SKIPPED_MARKER in output):
         return (AP_REMOTE_TLB_MARKER,)
@@ -359,7 +361,9 @@ def missing_ap_local_timer_progress(output: str) -> tuple[str, ...]:
             AP_LOCAL_TIMER_SKIPPED_MARKER in output
         ) else (AP_LOCAL_TIMER_MARKER,)
     observations = _ap_local_timer_observations(output)
-    if (set(observations) != set(online_ids) or
+    if (len(set(online_ids)) != len(online_ids) or
+            len(observations) != len(online_ids) or
+            set(observations) != set(online_ids) or
             any(count == 0 for count in observations.values()) or
             AP_LOCAL_TIMER_SKIPPED_MARKER in output):
         return (AP_LOCAL_TIMER_MARKER,)
@@ -412,7 +416,9 @@ def missing_ap_local_scheduler_progress(output: str) -> tuple[str, ...]:
             AP_LOCAL_SCHEDULER_SKIPPED_MARKER in output
         ) else (AP_LOCAL_SCHEDULER_MARKER,)
     observations = _ap_local_scheduler_observations(output)
-    if (set(observations) != set(online_ids) or
+    if (len(set(online_ids)) != len(online_ids) or
+            len(observations) != len(online_ids) or
+            set(observations) != set(online_ids) or
             any(a == 0 or b == 0 or switches < 2
                 for a, b, switches in observations.values()) or
             AP_LOCAL_SCHEDULER_SKIPPED_MARKER in output):
@@ -426,7 +432,9 @@ def missing_ap_online_progress(output: str) -> tuple[str, ...]:
     online_ids = _marker_target_ids(output, AP_ONLINE_MARKER)
     if not idle_ids:
         return () if AP_ONLINE_SKIPPED_MARKER in output else (AP_ONLINE_MARKER,)
-    if (set(online_ids) != set(idle_ids) or
+    if (len(set(idle_ids)) != len(idle_ids) or
+            len(set(online_ids)) != len(online_ids) or
+            set(online_ids) != set(idle_ids) or
             len(online_ids) != len(idle_ids) or
             AP_ONLINE_SKIPPED_MARKER in output):
         return (AP_ONLINE_MARKER,)
