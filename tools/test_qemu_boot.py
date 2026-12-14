@@ -128,8 +128,8 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_breakpoint_exception_ready",
             "serial_irq_dispatch_smoke_ready",
             "serial_apic_timer_ready",
-            "serial_ap_init_ready",
             "serial_ap_trampoline_ready",
+            "serial_ap_init_complete",
             "serial_tlb_ipi_ready",
             "serial_scheduler_ready",
         )
