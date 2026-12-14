@@ -243,3 +243,11 @@ is sent, and the AP remains offline. The concrete AP entry and resource bind
 are deferred until the next milestone supplies the AP entry contract.
 
 The page-access rows used for zeroing are UEFI-root identity aliases. Startup clears the registry validity, row count, and allocator epoch immediately after the later CR3 handoff; the AP's dedicated virtual mappings in the kernel root remain intact.
+
+## Milestone 202 — extend the mapped AP stack for preemptive threads
+
+M202 increases the first AP's stack extent from four to six pages. The existing
+mapping, lifecycle-ledger, effective-WB, and owner checks are size-driven and
+continue to cover the complete extent. The guard remains the unmapped page
+immediately below the six-page stack. The additional pages are reserved for
+two private preemptive thread stacks below the RSP0 and IST pages.
