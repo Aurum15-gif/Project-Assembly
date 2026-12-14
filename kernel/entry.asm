@@ -2360,8 +2360,9 @@ kernel_idle:
 .apic_init_have_madt:
     cmp dword [rel apic_info_record + APIC_INFO.ap_candidate_count], 0
     jne .apic_init_have_candidate
-    mov dword [rel apic_init_failure_stage], 2
-    jmp .apic_init_failed
+    lea rdi, [rel serial_ap_init_skipped]
+    call arch_serial_write
+    jmp .apic_init_complete
 .apic_init_have_candidate:
     mov ecx, [rbx + MADT_INFO.processor_count]
     xor r8d, r8d
@@ -2416,15 +2417,19 @@ kernel_idle:
     mov dword [rel apic_init_failure_stage], 7
     jmp .apic_init_failed
 .apic_init_transport_ok:
-    cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
-    je .apic_init_membership_ok
-    mov dword [rel apic_init_failure_stage], 8
-    jmp .apic_init_failed
-.apic_init_membership_ok:
     lea rdi, [rel serial_ap_init_ready]
     call arch_serial_write
     mov edi, [rel apic_init_target_id]
     call arch_serial_write_hex64
+
+.apic_init_complete:
+    cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
+    je .apic_init_online_count_ok
+    mov dword [rel apic_init_failure_stage], 8
+    jmp .apic_init_failed
+.apic_init_online_count_ok:
+    lea rdi, [rel serial_ap_init_complete]
+    call arch_serial_write
 
     ; Publish the bounded fixed-IPI transport only after the APIC mode, xAPIC
     ; UC mapping (when needed), and kernel-root handoff are all verified.
@@ -2772,6 +2777,10 @@ serial_irq_dispatch_smoke_ready:
     db 'Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed', 13, 10, 0
 serial_ap_init_ready:
     db 'Project Assembly: BSP INIT delivered to APIC ID: ', 0
+serial_ap_init_skipped:
+    db 'Project Assembly: no enabled AP candidate; INIT transport skipped', 13, 10, 0
+serial_ap_init_complete:
+    db 'Project Assembly: AP INIT startup gate complete', 13, 10, 0
 serial_ap_init_failed:
     db 'Project Assembly: BSP AP INIT transport failed', 13, 10, 0
 serial_ap_init_diag_target:
