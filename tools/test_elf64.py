@@ -160,7 +160,7 @@ class Elf64LoadPlanTests(unittest.TestCase):
 
     def test_segment_capacity_is_bounded(self) -> None:
         rows = [dict(DEFAULT_LOAD, p_vaddr=0x400000 + index * 0x1000,
-                     p_offset=0x1000, p_align=1) for index in range(ELF64_MAX_PHDRS)]
+                     p_offset=0x1000, p_align=1) for index in range(17)]
         self.assert_status(make_elf(loads=rows), ELF64_STATUS_BOUNDS)
 
 
