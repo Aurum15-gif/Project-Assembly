@@ -2624,6 +2624,50 @@ if ("AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count]" not in ap_timer_wait or
     raise AssertionError("M201 BSP must observe a real AP timer tick before scheduler startup")
 print("AP-local APIC timer: vector 33 is isolated from BSP scheduling; the admitted AP's real periodic tick is required before READY.")
 
+# M202 switches the AP between two private kernel-thread frames. The AP ISR
+# consumes the callback's returned frame pointer; it never publishes or reads
+# the BSP's single global scheduler switch frame.
+if "kernel_scheduler_ap_prepare_threads:" not in SCHEDULER:
+    raise AssertionError("M202 AP thread-frame preparation is missing")
+ap_idle_setup = SCHEDULER.split("kernel_scheduler_ap_idle:", 1)[1].split(
+    "kernel_scheduler_ap_prepare_threads:", 1
+)[0]
+if not (ap_idle_setup.index("call paging_smp_cpu_online") <
+        ap_idle_setup.index("call kernel_scheduler_ap_prepare_threads") <
+        ap_idle_setup.index("call apic_start_local_timer")):
+    raise AssertionError("M202 AP thread frames must be prepared after online admission and before timer start")
+ap_prepare = SCHEDULER.split("kernel_scheduler_ap_prepare_threads:", 1)[1].split(
+    "kernel_scheduler_ap_timer_tick:", 1
+)[0]
+for token in ("kernel_scheduler_ap_thread_a", "kernel_scheduler_ap_thread_b",
+              "2 * AP_TRAMPOLINE_STACK_SLICE_SIZE", "3 * AP_TRAMPOLINE_STACK_SLICE_SIZE",
+              "scheduler_idle_entry", "scheduler_idle_stack_top"):
+    if token not in ap_prepare:
+        raise AssertionError(f"M202 AP thread-frame preparation is missing {token}")
+ap_switch = SCHEDULER.split("kernel_scheduler_ap_timer_tick:", 1)[1].split(
+    "kernel_scheduler_ap_thread_a:", 1
+)[0]
+for token in ("paging_smp_current_apic_id", "IRQ_FRAME_R12_OFFSET",
+              "scheduler_current_thread", "scheduler_idle_entry",
+              "scheduler_idle_stack_top", "call apic_tlb_ipi_eoi"):
+    if token not in ap_switch:
+        raise AssertionError(f"M202 per-CPU AP switch path is missing {token}")
+if "kernel_scheduler_switch_frame" in ap_switch:
+    raise AssertionError("M202 AP switch path must not use the BSP global switch frame")
+for token in ("kernel_scheduler_ap_note_output", "ap_scheduler_thread_a_output",
+              "ap_scheduler_thread_b_output", "sti", "hlt"):
+    if token not in SCHEDULER:
+        raise AssertionError(f"M202 AP thread execution path is missing {token}")
+if ("test rax, rax" not in ap_timer_isr or "mov rsp, rax" not in ap_timer_isr):
+    raise AssertionError("M202 AP timer ISR must restore the selected per-CPU frame")
+ap_wait = KERNEL.split(".ap_scheduler_wait_for_threads:", 1)[1].split(
+    ".ap_timer_delivery_complete:", 1
+)[0]
+if ("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_THREADS_READY" not in ap_wait or
+        "sti" not in ap_wait or "hlt" not in ap_wait):
+    raise AssertionError("M202 BSP must wait for actual AP-local thread execution")
+print("AP-local scheduler: vector 33 preempts between private A/B stacks and requires verified a-b-a-b execution before BSP scheduler startup.")
+
 
 def _exported_code_outside_text() -> list[str]:
     """Exported labels whose first statement is an instruction must be in .text."""
