@@ -2289,9 +2289,17 @@ kernel_idle:
     or al, 0x01
     out dx, al
 .apic_timer_pit_wait:
+    ; Fail closed if PIT channel 2 never asserts OUT2. Keep the timeout
+    ; counter in R8D; the interrupt stub saves/restores it around every tick.
+    mov r8d, 0x01000000
+.apic_timer_pit_poll:
     in al, dx
     test al, 0x20
-    jz .apic_timer_pit_wait
+    jnz .apic_timer_pit_complete
+    dec r8d
+    jnz .apic_timer_pit_poll
+    jmp .apic_timer_failed
+.apic_timer_pit_complete:
     loop .apic_timer_second_loop
 
     cli
