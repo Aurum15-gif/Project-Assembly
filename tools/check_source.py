@@ -2377,9 +2377,20 @@ if "call paging_smp_init" not in KERNEL:
     raise AssertionError("Startup must initialize the BSP-only SMP paging coordinator")
 if "call paging_smp_handle_tlb_ipi" in KERNEL:
     raise AssertionError("The TLB IPI handler must remain disconnected until APIC/IDT setup")
-if "call paging_smp_tlb_shootdown" in KERNEL:
-    raise AssertionError("TLB shootdown must remain opt-in until AP bring-up is implemented")
-print("SMP paging: owner-aware mutation lock, MADT CPU inventory, and generation/ACK barriers are present; AP startup, IPI delivery, and CR3 switching remain opt-in.")
+if "call paging_smp_tlb_shootdown" not in KERNEL:
+    raise AssertionError("M200 must execute the bounded remote TLB shootdown smoke")
+remote_shootdown = KERNEL.split("kernel_smp_remote_tlb_shootdown_smoke:", 1)[1].split("; One-page AP stack/CPU-local mapper callback.", 1)[0]
+for token in ("call paging_global_lock_try_acquire", "call paging_smp_tlb_shootdown",
+              "PAGING_SMP_SCOPE_PAGE", "call paging_smp_find_cpu",
+              "PAGING_SMP_CPU.acknowledge_generation", "PAGING_SMP_CPU.request_generation",
+              "call paging_global_lock_release", "serial_remote_tlb_shootdown"):
+    if token not in remote_shootdown:
+        raise AssertionError(f"M200 remote TLB shootdown proof is missing {token}")
+if not (KERNEL.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ADMIT_REQUEST") <
+        KERNEL.index("call kernel_smp_remote_tlb_shootdown_smoke") <
+        KERNEL.index("call kernel_scheduler_init")):
+    raise AssertionError("M200 remote shootdown must run after AP admission and before scheduler startup")
+print("SMP paging: owner-aware lock, AP online admission, and real remote PAGE-scope TLB shootdown acknowledgement are connected.")
 
 
 # APIC discovery and INIT/SIPI planning stay read-only; M188 adds a narrowly
