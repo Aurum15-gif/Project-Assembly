@@ -34,6 +34,8 @@ EXTERN ap_trampoline_resources_init_debug_row_physical
 EXTERN ap_trampoline_resources_init_debug_row_pages
 EXTERN ap_trampoline_resources_init_debug_row_owner
 EXTERN ap_trampoline_resources_init_debug_row_flags
+EXTERN ap_trampoline_resources_init_debug_row_address
+EXTERN ap_trampoline_resources_init_debug_ranges_pointer
 EXTERN paging_global_lock_is_owned
 EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_release
@@ -3180,6 +3182,9 @@ ap_trampoline_resources_initialize:
     jae .init_registry_current_done
     shl rax, 5
     add rax, [rsp + RI_LOCAL_ACCESS_RANGES]
+    mov [rel ap_trampoline_resources_init_debug_row_address], rax
+    mov rdx, [rsp + RI_LOCAL_ACCESS_RANGES]
+    mov [rel ap_trampoline_resources_init_debug_ranges_pointer], rdx
     mov ecx, [rsp + RI_LOCAL_INDEX]
     mov [rel ap_trampoline_resources_init_debug_row_index], ecx
     add ecx, 0x100
