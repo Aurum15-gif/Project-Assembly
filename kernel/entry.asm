@@ -1930,6 +1930,14 @@ kernel_entry:
     call arch_serial_write_hex64
     jmp kernel_halt
 .ap_startup_map_gate:
+    ; Restore the generic RAM mapper context after the AP-specific callbacks.
+    ; The edit/commit bundle is shared with the direct-map builder but no
+    ; longer carries AP-owner policy once the five AP leaves are committed.
+    lea rax, [rel direct_map_install_target_validate]
+    mov [rel direct_map_edit_context + PAGING_EDIT_CONTEXT.target_validator], rax
+    lea rax, [rel direct_map_info_record]
+    mov [rel direct_map_edit_context + PAGING_EDIT_CONTEXT.target_cookie], rax
+    mov dword [rel direct_map_edit_context + PAGING_EDIT_CONTEXT.target_owner_id], DIRECT_MAP_OWNER_RAM
     lea rdi, [rel serial_ap_startup_resources_map_gate_ready]
     call arch_serial_write
 
