@@ -1055,7 +1055,7 @@ kernel_entry:
     mov eax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
     cmp eax, [rel apic_init_target_id]
     jne .ap_startup_resource_invalid
-    cmp qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count], 4
+    cmp qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count], 6
     jne .ap_startup_resource_invalid
     cmp qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count], 1
     jne .ap_startup_resource_invalid
