@@ -442,7 +442,7 @@ class ApicSourceContractTests(unittest.TestCase):
         self.assertIn("APIC_ICR_STARTUP_BASE", ASM)
         self.assertIn("SIPI vector bits remain zero", ASM)
         builder = ASM.split("apic_prepare_startup_sequence:", 1)[1].split(
-            "apic_send_init_sequence:", 1
+            "apic_send_fixed_ipi:", 1
         )[0]
         self.assertNotIn("wrmsr", builder.lower())
         self.assertNotIn("out ", builder.lower())
