@@ -3057,6 +3057,21 @@ kernel_idle:
     jne .elf64_page_plan_failed
     cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.total_page_count], 0
     jne .elf64_page_plan_failed
+
+    ; The intentional overlap-negative test above clears its output plan.
+    ; Rebuild the valid fixture page plan before M208 consumes it.
+    lea rdi, [rel kernel_elf64_test_plan]
+    lea rsi, [rel kernel_elf64_test_page_plan]
+    call kernel_elf64_build_page_plan
+    mov [rel kernel_elf64_page_plan_status], eax
+    test eax, eax
+    jnz .elf64_page_plan_failed
+    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
+    jne .elf64_page_plan_failed
+    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segment_count], 2
+    jne .elf64_page_plan_failed
+    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.total_page_count], 2
+    jne .elf64_page_plan_failed
     lea rdi, [rel serial_kernel_elf64_page_plan_ready]
     call arch_serial_write
 
@@ -4289,100 +4304,6 @@ kernel_idle:
     jmp kernel_halt
 
 .elf64_backing_failed:
-    lea rdi, [rel serial_kernel_elf64_backing_diag]
-    call arch_serial_write
-    lea rdi, [rel serial_kernel_elf64_backing_diag_image_size]
-    call arch_serial_write
-    mov rdi, [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.image_size]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_backing_diag_entry_point]
-    call arch_serial_write
-    mov rdi, [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.entry_point]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_backing_diag_total_page_count]
-    call arch_serial_write
-    mov rdi, [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.total_page_count]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_backing_diag_segment_count]
-    call arch_serial_write
-    mov rdi, [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segment_count]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_backing_diag_flags]
-    call arch_serial_write
-    mov rdi, [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.flags]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_backing_diag_reserved]
-    call arch_serial_write
-    mov rdi, [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.reserved]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_backing_diag_reserved2]
-    call arch_serial_write
-    mov rdi, [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.reserved2]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_backing_diag_s0_virtual_page_base]
-    call arch_serial_write
-    mov rdi, qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (0 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.virtual_page_base]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_backing_diag_s0_page_count]
-    call arch_serial_write
-    mov rdi, qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (0 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.page_count]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_backing_diag_s0_file_offset]
-    call arch_serial_write
-    mov rdi, qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (0 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.file_offset]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_backing_diag_s0_file_size]
-    call arch_serial_write
-    mov rdi, qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (0 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.file_size]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_backing_diag_s0_virtual_address]
-    call arch_serial_write
-    mov rdi, qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (0 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.virtual_address]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_backing_diag_s0_memory_size]
-    call arch_serial_write
-    mov rdi, qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (0 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.memory_size]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_backing_diag_s0_first_page_offset]
-    call arch_serial_write
-    mov edi, dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (0 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.first_page_offset]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_backing_diag_s0_map_flags]
-    call arch_serial_write
-    mov edi, dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (0 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.map_flags]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_backing_diag_s1_virtual_page_base]
-    call arch_serial_write
-    mov rdi, qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (1 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.virtual_page_base]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_backing_diag_s1_page_count]
-    call arch_serial_write
-    mov rdi, qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (1 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.page_count]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_backing_diag_s1_file_offset]
-    call arch_serial_write
-    mov rdi, qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (1 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.file_offset]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_backing_diag_s1_file_size]
-    call arch_serial_write
-    mov rdi, qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (1 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.file_size]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_backing_diag_s1_virtual_address]
-    call arch_serial_write
-    mov rdi, qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (1 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.virtual_address]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_backing_diag_s1_memory_size]
-    call arch_serial_write
-    mov rdi, qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (1 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.memory_size]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_backing_diag_s1_first_page_offset]
-    call arch_serial_write
-    mov edi, dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (1 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.first_page_offset]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_kernel_elf64_backing_diag_s1_map_flags]
-    call arch_serial_write
-    mov edi, dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (1 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.map_flags]
-    call arch_serial_write_hex64
     lea rdi, [rel serial_kernel_elf64_backing_failed]
     call arch_serial_write
     mov edi, [rel kernel_elf64_backing_status]
@@ -5009,54 +4930,6 @@ serial_kernel_elf64_page_plan_failed:
     db 'Project Assembly: ELF64 page-plan preparation failed; status (hex): ', 0
 serial_kernel_elf64_backing_ready:
     db 'Project Assembly: ELF64 image pages allocated, verified, zeroed and populated; still supervisor-only', 13, 10, 0
-serial_kernel_elf64_backing_diag:
-    db 'M208 page-plan diagnostic dump', 13, 10, 0
-serial_kernel_elf64_backing_diag_image_size:
-    db 'page plan image_size: ', 0
-serial_kernel_elf64_backing_diag_entry_point:
-    db 'page plan entry_point: ', 0
-serial_kernel_elf64_backing_diag_total_page_count:
-    db 'page plan total_page_count: ', 0
-serial_kernel_elf64_backing_diag_segment_count:
-    db 'page plan segment_count: ', 0
-serial_kernel_elf64_backing_diag_flags:
-    db 'page plan flags: ', 0
-serial_kernel_elf64_backing_diag_reserved:
-    db 'page plan reserved: ', 0
-serial_kernel_elf64_backing_diag_reserved2:
-    db 'page plan reserved2: ', 0
-serial_kernel_elf64_backing_diag_s0_virtual_page_base:
-    db 'segment 0 virtual_page_base: ', 0
-serial_kernel_elf64_backing_diag_s0_page_count:
-    db 'segment 0 page_count: ', 0
-serial_kernel_elf64_backing_diag_s0_file_offset:
-    db 'segment 0 file_offset: ', 0
-serial_kernel_elf64_backing_diag_s0_file_size:
-    db 'segment 0 file_size: ', 0
-serial_kernel_elf64_backing_diag_s0_virtual_address:
-    db 'segment 0 virtual_address: ', 0
-serial_kernel_elf64_backing_diag_s0_memory_size:
-    db 'segment 0 memory_size: ', 0
-serial_kernel_elf64_backing_diag_s0_first_page_offset:
-    db 'segment 0 first_page_offset: ', 0
-serial_kernel_elf64_backing_diag_s0_map_flags:
-    db 'segment 0 map_flags: ', 0
-serial_kernel_elf64_backing_diag_s1_virtual_page_base:
-    db 'segment 1 virtual_page_base: ', 0
-serial_kernel_elf64_backing_diag_s1_page_count:
-    db 'segment 1 page_count: ', 0
-serial_kernel_elf64_backing_diag_s1_file_offset:
-    db 'segment 1 file_offset: ', 0
-serial_kernel_elf64_backing_diag_s1_file_size:
-    db 'segment 1 file_size: ', 0
-serial_kernel_elf64_backing_diag_s1_virtual_address:
-    db 'segment 1 virtual_address: ', 0
-serial_kernel_elf64_backing_diag_s1_memory_size:
-    db 'segment 1 memory_size: ', 0
-serial_kernel_elf64_backing_diag_s1_first_page_offset:
-    db 'segment 1 first_page_offset: ', 0
-serial_kernel_elf64_backing_diag_s1_map_flags:
-    db 'segment 1 map_flags: ', 0
 serial_kernel_elf64_backing_failed:
     db 'Project Assembly: ELF64 physical backing population failed; status (hex): ', 0
 serial_breakpoint_exception_ready:
