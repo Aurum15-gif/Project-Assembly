@@ -3728,6 +3728,8 @@ kernel_idle:
     jne .ap_timer_delivery_failed
     lea rdi, [rel serial_ap_timer_skipped]
     call arch_serial_write
+    lea rdi, [rel serial_ap_scheduler_skipped]
+    call arch_serial_write
     jmp .ap_timer_delivery_complete
 .ap_timer_wait_for_tick:
     mov rbx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
@@ -4678,6 +4680,8 @@ serial_ap_scheduler_b_runs:
     db 'Project Assembly: AP-local scheduler thread B run count: ', 0
 serial_ap_scheduler_switches:
     db 'Project Assembly: AP-local scheduler switch count: ', 0
+serial_ap_scheduler_skipped:
+    db 'Project Assembly: no admitted AP; AP-local thread dispatch skipped', 13, 10, 0
 serial_ap_trampoline_arrived_skipped:
     db 'Project Assembly: no enabled AP candidate; AP entry launch skipped', 13, 10, 0
 serial_ap_trampoline_sipi_failed:
