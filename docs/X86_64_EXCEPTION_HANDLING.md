@@ -229,10 +229,14 @@ executes IRETQ. Other exception vectors retain the existing fatal policy,
 including the one-shot test-only NMI return used by the isolated double-fault
 harness.
 
-Normal startup executes one INT3 after the kernel-root handoff and verifies
-that the counter is exactly one before continuing. The QEMU/OVMF boot gate
-requires the serial marker confirming the breakpoint returned through IRETQ;
-this exercises the real exception stub, normalized frame, dispatcher, and
-architectural return rather than a source-text-only assertion. The smoke runs
-with IF clear and does not enable external interrupt routing or alter the
-existing NMI, machine-check, or double-fault paths.
+Normal startup executes one INT3 after the kernel-root handoff with distinct
+sentinel values in every general-purpose register and DF set while IF remains
+clear. After IRETQ it verifies every GPR and the exact RSP, then captures
+RFLAGS before executing CLD and requires DF to be restored, IF to remain clear,
+and the architectural reserved bit to remain set. It also requires the
+breakpoint counter to equal exactly one. The QEMU/OVMF boot gate requires the
+serial marker emitted only after all of these runtime checks pass. This
+exercises the real exception stub, normalized frame, dispatcher, register
+restore, and architectural return rather than a source-text-only assertion.
+It does not enable external interrupt routing or alter the existing NMI,
+machine-check, or double-fault paths.
