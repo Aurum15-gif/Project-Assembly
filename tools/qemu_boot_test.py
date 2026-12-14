@@ -85,6 +85,8 @@ FATAL_MARKERS = (
     "Project Assembly: BSP TLB IPI transport or self-delivery failed",
     "Project Assembly: BSP AP INIT transport failed",
     "Project Assembly: AP resource binding or trampoline preparation failed",
+    "Project Assembly: AP SIPI transport failed",
+    "Project Assembly: AP failed to publish a valid ARRIVED record",
     "Project Assembly: AP startup resource reservation failed",
     "Project Assembly: AP startup resource mapping or initialization failed",
 )
