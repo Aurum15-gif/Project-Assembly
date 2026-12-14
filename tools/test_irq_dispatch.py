@@ -106,6 +106,24 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("sub rax, (5 * AP_TRAMPOLINE_STACK_SLICE_SIZE)", prepare)
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL.cache_error", prepare)
 
+    def test_ap_thread_stacks_are_below_the_three_ist_slices(self):
+        self.assertIn(
+            "AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes], 24576", ENTRY
+        )
+        self.assertIn(
+            "AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count], 6", ENTRY
+        )
+        prepare = SCHEDULER.split("kernel_scheduler_ap_prepare_threads:", 1)[1].split(
+            "kernel_scheduler_ap_timer_tick:", 1
+        )[0]
+        for instruction in (
+            "sub rsi, (5 * AP_TRAMPOLINE_STACK_SLICE_SIZE)",
+            "sub rsi, (6 * AP_TRAMPOLINE_STACK_SLICE_SIZE)",
+            "sub rax, (4 * AP_TRAMPOLINE_STACK_SLICE_SIZE)",
+            "sub rax, (5 * AP_TRAMPOLINE_STACK_SLICE_SIZE)",
+        ):
+            self.assertIn(instruction, prepare)
+
     def test_registration_requires_if_clear_and_an_empty_slot(self):
         register = ARCH.split("arch_register_timer_irq_handler:", 1)[1].split(
             ".timer_register_fail:", 1
