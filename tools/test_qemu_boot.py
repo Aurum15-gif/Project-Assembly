@@ -505,6 +505,9 @@ class QemuBootHarnessTests(unittest.TestCase):
         fixture_progress[
             fixture_progress.index(AP_SCHEDULER_READY_MARKER)
         ] = AP_SCHEDULER_READY_MARKER + " 0000000000000001"
+        fixture_progress[
+            fixture_progress.index(AP_SCHEDULER_IDLE_MARKER)
+        ] = AP_SCHEDULER_IDLE_MARKER + " 0000000000000001"
         fixture_progress.insert(
             fixture_progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE
         )
