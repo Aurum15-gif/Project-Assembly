@@ -482,8 +482,8 @@ ap_trampoline_validate_page:
     mov [rel ap_startup_page_walk_size], rax
     mov rax, [rsp + PAGING_RESULT.effective_flags]
     mov [rel ap_startup_page_walk_flags], rax
-    test eax, eax
-    jnz .page_bad
+    cmp dword [rel ap_startup_page_walk_status], 0
+    jne .page_bad
     mov dword [rel ap_startup_page_validate_stage], 62
     mov rax, [rbx + AP_TRAMPOLINE_REQUEST.image_physical]
     cmp [rsp + PAGING_RESULT.physical_address], rax
