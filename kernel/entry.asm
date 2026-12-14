@@ -59,6 +59,7 @@ global address_space_ledger_pa_seen
 global address_space_ledger_owner_seen
 global address_space_ledger_flags_seen
 global address_space_ledger_return_seen
+global ap_trampoline_resources_init_debug_stage
 extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
@@ -124,7 +125,6 @@ extern ap_trampoline_resources_runtime_smoke
 extern ap_trampoline_resources_allocate
 extern ap_trampoline_resources_map
 extern ap_trampoline_resources_initialize
-extern ap_trampoline_resources_init_debug_stage
 extern page_access_init
 extern paging_space_init
 extern paging_space_register_verified
@@ -1927,7 +1927,7 @@ kernel_entry:
 .ap_startup_map_refresh_failed:
     mov dword [rel ap_startup_map_status], AP_TRAMPOLINE_RESOURCE_STATUS_GENERATION
 .ap_startup_map_failed:
-    lea rdi, [rel serial_ap_startup_resource_map_failed]
+    lea rdi, [rel serial_ap_startup_resource_mapping_failed]
     call arch_serial_write
     mov edi, [rel ap_startup_map_status]
     call arch_serial_write_hex64
@@ -1945,7 +1945,7 @@ kernel_entry:
     mov dword [rel ap_startup_init_status], AP_TRAMPOLINE_RESOURCE_STATUS_LOCK
     jmp .ap_startup_init_failed
 .ap_startup_init_failed:
-    lea rdi, [rel serial_ap_startup_resource_init_failed]
+    lea rdi, [rel serial_ap_startup_resource_mapping_failed]
     call arch_serial_write
     mov edi, [rel ap_startup_init_status]
     call arch_serial_write_hex64
@@ -3684,10 +3684,6 @@ serial_ap_startup_resources_map_gate_ready:
     db 'Project Assembly: AP startup resource mapping and initialization gate complete', 13, 10, 0
 serial_ap_startup_resource_mapping_failed:
     db 'Project Assembly: AP startup resource mapping or initialization failed; stage (hex): ', 0
-serial_ap_startup_resource_map_failed:
-    db 'Project Assembly: AP resource mapping failed; status (hex): ', 0
-serial_ap_startup_resource_init_failed:
-    db 'Project Assembly: AP resource initialization failed; status (hex): ', 0
 serial_ap_startup_map_transaction_state:
     db 'Project Assembly: AP map transaction state/stack/local progress (hex): ', 0
 serial_ap_startup_init_stage:
@@ -4027,6 +4023,8 @@ alignb 16
 ap_startup_map_status:
     resd 1
 ap_startup_init_status:
+    resd 1
+ap_trampoline_resources_init_debug_stage:
     resd 1
 alignb 16
 page_access_info_record:
