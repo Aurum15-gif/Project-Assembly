@@ -21,7 +21,7 @@ def _ready_markers(markers=BOOT_PROGRESS_MARKERS):
         index = progress.index(AP_RESOURCE_BATCH_MARKER)
         reservations = [
             AP_RESOURCE_RESERVED_MARKER + f" {apic_id:016X}"
-            for apic_id in range(QEMU_VCPU_COUNT - 1, 0, -1)
+            for apic_id in range(1, QEMU_VCPU_COUNT)
         ]
         progress[index:index + 1] = [
             *reservations,
