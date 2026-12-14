@@ -13,6 +13,7 @@ default rel
 %include "include/transition_state.inc"
 
 global arch_init_descriptors
+global arch_init_ap_descriptors
 global arch_capture_transition_state
 global arch_register_timer_irq_handler
 global kernel_breakpoint_count
@@ -207,6 +208,84 @@ arch_init_descriptors:
     lidt [rel idtr]
 
     add rsp, 8
+    ret
+
+; Install the AP's permanent descriptor state using its private CPU-local
+; storage and four disjoint 4-KiB slices of its 16-KiB bootstrap stack.
+; RDI = AP_TRAMPOLINE_CPU_LOCAL *, RSI = stack top. IF must remain clear.
+; The IDT table is immutable/shared; LIDT is executed locally on every AP.
+arch_init_ap_descriptors:
+    test rdi, rdi
+    jz .ap_descriptor_invalid
+    test rsi, rsi
+    jz .ap_descriptor_invalid
+    push rbx
+    mov rbx, rdi
+
+    ; Build a private GDT: null, kernel code, kernel data, and this CPU's TSS.
+    lea r8, [rbx + AP_TRAMPOLINE_CPU_LOCAL.gdt]
+    mov qword [r8], 0
+    mov qword [r8 + 8], BSP_GDT_CODE_DESCRIPTOR
+    mov qword [r8 + 16], BSP_GDT_DATA_DESCRIPTOR
+    lea r9, [rbx + AP_TRAMPOLINE_CPU_LOCAL.tss]
+    mov word [r8 + 24], BSP_TSS_LIMIT
+    mov rax, r9
+    mov word [r8 + 26], ax
+    shr rax, 16
+    mov byte [r8 + 28], al
+    mov byte [r8 + 29], BSP_GDT_TSS_ACCESS_AVAILABLE
+    mov byte [r8 + 30], 0
+    mov byte [r8 + 31], ah
+    shr rax, 16
+    mov dword [r8 + 32], eax
+    mov dword [r8 + 36], 0
+
+    ; Zero all reserved TSS fields before publishing the stack pointers.
+    mov rdi, r9
+    xor eax, eax
+    mov ecx, BSP_TSS_SIZE / 8
+    rep stosq
+    mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
+    test rax, rax
+    jz .ap_descriptor_bad_stack
+    mov [r9 + BSP_TSS_RSP0], rax
+    lea rdx, [rax - PAGE_ALLOCATOR_PAGE_SIZE]
+    mov [r9 + BSP_TSS_IST1], rdx
+    lea rdx, [rax - (2 * PAGE_ALLOCATOR_PAGE_SIZE)]
+    mov [r9 + BSP_TSS_IST2], rdx
+    lea rdx, [rax - (3 * PAGE_ALLOCATOR_PAGE_SIZE)]
+    mov [r9 + BSP_TSS_IST3], rdx
+    mov word [r9 + BSP_TSS_IO_MAP_BASE], BSP_TSS_SIZE
+
+    ; The GDTR itself lives beside the private GDT/TSS in CPU-local memory.
+    mov word [rbx + AP_TRAMPOLINE_CPU_LOCAL.gdtr], BSP_GDT_BYTE_SIZE - 1
+    mov [rbx + AP_TRAMPOLINE_CPU_LOCAL.gdtr + 2], r8
+    lgdt [rbx + AP_TRAMPOLINE_CPU_LOCAL.gdtr]
+    push qword BSP_KERNEL_CS_SELECTOR
+    lea rax, [rel .ap_descriptor_reload_cs]
+    push rax
+    retfq
+.ap_descriptor_reload_cs:
+    mov ax, BSP_KERNEL_DS_SELECTOR
+    mov ds, ax
+    mov es, ax
+    mov ss, ax
+    xor eax, eax
+    mov fs, ax
+    mov gs, ax
+    mov ax, BSP_TSS_SELECTOR
+    ltr ax
+    lidt [rel idtr]
+    xor eax, eax
+    pop rbx
+    ret
+
+.ap_descriptor_bad_stack:
+    mov eax, 1
+    pop rbx
+    ret
+.ap_descriptor_invalid:
+    mov eax, 1
     ret
 
 ; Capture the caller's continuation state without changing paging or
