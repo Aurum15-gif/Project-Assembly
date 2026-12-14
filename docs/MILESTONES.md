@@ -218,3 +218,4 @@ Notes:
 | M203 | Reserve distinct startup stacks and CPU-local extents for every enabled AP | docs/AP_RESOURCE_LIFECYCLE.md + four-vCPU QEMU gate |
 | M204 | Map, launch, admit, and schedule every enabled AP | docs/SCHEDULER.md + four-vCPU QEMU gate |
 | M205 | Validate bounded static ELF64 ET_EXEC load plans | docs/ELF_LOADER.md + QEMU boot smoke and malformed/valid ELF64 reference tests |
+| M206 | Build disjoint 4-KiB user mapping extents from validated ELF64 segments | docs/ELF_LOADER.md + QEMU page-plan smoke and ELF64 page-plan reference tests |
