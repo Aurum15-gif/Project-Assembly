@@ -1778,7 +1778,7 @@ kernel_entry:
     dec r13d
     jnz .ap_startup_cpu_local_scan
 .ap_startup_cpu_local_scan_failed:
-    mov dword [rel ap_startup_map_status], AP_TRAMPOLINE_RESOURCE_STATUS_MAP
+    mov dword [rel ap_startup_map_status], AP_TRAMPOLINE_RESOURCE_STATUS_INVALID
     pop r15
     pop r14
     pop r13
