@@ -1530,11 +1530,13 @@ kernel_elf64_map_backing_smoke:
     mov rax, [rdx + ELF64_BACKING_SEGMENT.page_count]
     test rax, rax
     jz .pmap_plan
-    cmp rax, [rsp + 40 + ELF64_PAGE_SEGMENT.page_count]
+    mov rcx, [rsp + 40]
+    cmp rax, [rcx + ELF64_PAGE_SEGMENT.page_count]
     jne .pmap_plan
     mov dword [rel kernel_elf64_process_map_diag_stage], 0x51
     mov rax, [rdx + ELF64_BACKING_SEGMENT.virtual_page_base]
-    cmp rax, [rsp + 40 + ELF64_PAGE_SEGMENT.virtual_page_base]
+    mov rcx, [rsp + 40]
+    cmp rax, [rcx + ELF64_PAGE_SEGMENT.virtual_page_base]
     jne .pmap_plan
     mov dword [rel kernel_elf64_process_map_diag_stage], 0x52
     mov rax, [rdx + ELF64_BACKING_SEGMENT.physical_base]
