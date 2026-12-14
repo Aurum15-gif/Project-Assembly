@@ -29,10 +29,20 @@ class TimerVectorDispatchTests(unittest.TestCase):
         register = ARCH.split("arch_register_timer_irq_handler:", 1)[1].split(
             ".timer_register_fail:", 1
         )[0]
-        self.assertIn("pushfq", register)
-        self.assertIn("test rax, 0x200", register)
-        self.assertIn("cmp qword [rel timer_irq_handler_slot], 0", register)
-        self.assertIn("mov [rel timer_irq_handler_slot], rdi", register)
+        self.assertIn("test rdi, rdi", register)
+        self.assertLess(register.index("test rdi, rdi"), register.index("pushfq"))
+        self.assertLess(register.index("pushfq"), register.index("test rax, 0x200"))
+        self.assertLess(register.index("test rax, 0x200"), register.index("cmp qword [rel timer_irq_handler_slot], 0"))
+        self.assertLess(
+            register.index("cmp qword [rel timer_irq_handler_slot], 0"),
+            register.index("mov [rel timer_irq_handler_slot], rdi"),
+        )
+        failure = ARCH.split(".timer_register_fail:", 1)[1].split(
+            "; RDI points at the normalized interrupt frame", 1
+        )[0]
+        self.assertIn("mov eax, 1", failure)
+        self.assertIn("ret", failure)
+        self.assertNotIn("timer_irq_handler_slot", failure)
 
     def test_stub_normalizes_frame_and_returns_with_iretq(self):
         stub = ARCH.split("isr_timer_irq32:", 1)[1].split("isr_common_end:", 1)[0]
