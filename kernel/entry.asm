@@ -37,6 +37,7 @@ default rel
 
 global kernel_entry
 EXTERN kernel_elf64_build_plan
+EXTERN kernel_elf64_build_page_plan
 EXTERN kernel_elf64_test_image
 EXTERN kernel_elf64_test_image_end
 global kernel_scheduler_report_ready
@@ -2995,6 +2996,66 @@ kernel_idle:
     lea rdi, [rel serial_kernel_elf64_plan_ready]
     call arch_serial_write
 
+    ; M206: derive exact 4-KiB user mapping extents and their per-page policy.
+    ; The valid fixture includes an RX file-backed segment and a separate RW
+    ; BSS-only segment; no pages are allocated, mapped, copied, or activated.
+    lea rdi, [rel kernel_elf64_test_plan]
+    lea rsi, [rel kernel_elf64_test_page_plan]
+    call kernel_elf64_build_page_plan
+    mov [rel kernel_elf64_page_plan_status], eax
+    test eax, eax
+    jnz .elf64_page_plan_failed
+    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
+    jne .elf64_page_plan_failed
+    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segment_count], 2
+    jne .elf64_page_plan_failed
+    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.total_page_count], 2
+    jne .elf64_page_plan_failed
+    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT.virtual_page_base], 0x400000
+    jne .elf64_page_plan_failed
+    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT.page_count], 1
+    jne .elf64_page_plan_failed
+    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT.first_page_offset], 0
+    jne .elf64_page_plan_failed
+    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT.map_flags], ELF64_PAGE_MAP_USER
+    jne .elf64_page_plan_failed
+    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT_size + ELF64_PAGE_SEGMENT.virtual_page_base], 0x401000
+    jne .elf64_page_plan_failed
+    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT_size + ELF64_PAGE_SEGMENT.page_count], 1
+    jne .elf64_page_plan_failed
+    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT_size + ELF64_PAGE_SEGMENT.file_size], 0
+    jne .elf64_page_plan_failed
+    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT_size + ELF64_PAGE_SEGMENT.map_flags], (ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
+    jne .elf64_page_plan_failed
+
+    ; Byte-disjoint segments can still share a page. Such a plan would need
+    ; ambiguous page-level permissions, so the builder must reject it and
+    ; clear a previously valid output page plan.
+    lea rdi, [rel kernel_elf64_test_plan]
+    lea rsi, [rel kernel_elf64_test_overlap_plan]
+    mov ecx, ELF64_LOAD_PLAN_size / 8
+    cld
+    rep movsq
+    mov qword [rel kernel_elf64_test_overlap_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.virtual_address], 0x400018
+    mov qword [rel kernel_elf64_test_overlap_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.alignment], 1
+    mov dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
+    mov dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segment_count], 1
+    mov qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.total_page_count], 1
+    lea rdi, [rel kernel_elf64_test_overlap_plan]
+    lea rsi, [rel kernel_elf64_test_page_plan]
+    call kernel_elf64_build_page_plan
+    mov [rel kernel_elf64_page_plan_status], eax
+    cmp eax, ELF64_STATUS_INVALID
+    jne .elf64_page_plan_failed
+    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.flags], 0
+    jne .elf64_page_plan_failed
+    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segment_count], 0
+    jne .elf64_page_plan_failed
+    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.total_page_count], 0
+    jne .elf64_page_plan_failed
+    lea rdi, [rel serial_kernel_elf64_page_plan_ready]
+    call arch_serial_write
+
     ; Verify IRETQ restores every interrupted GPR, the exact stack pointer,
     ; and selected RFLAGS bits. Preserve startup's register state around the
     ; sentinel test; no function calls occur until the original state is back.
@@ -4124,6 +4185,13 @@ kernel_idle:
     call arch_serial_write_hex64
     jmp kernel_halt
 
+.elf64_page_plan_failed:
+    lea rdi, [rel serial_kernel_elf64_page_plan_failed]
+    call arch_serial_write
+    mov edi, [rel kernel_elf64_page_plan_status]
+    call arch_serial_write_hex64
+    jmp kernel_halt
+
 .breakpoint_exception_smoke_failed:
     lea rdi, [rel serial_breakpoint_exception_failed]
     call arch_serial_write
@@ -4738,6 +4806,10 @@ serial_kernel_elf64_plan_ready:
     db 'Project Assembly: ELF64 static executable load-plan validation passed; no user transition yet', 13, 10, 0
 serial_kernel_elf64_plan_failed:
     db 'Project Assembly: ELF64 load-plan validation failed; status (hex): ', 0
+serial_kernel_elf64_page_plan_ready:
+    db 'Project Assembly: ELF64 page-granular mapping plan passed; no pages mapped yet', 13, 10, 0
+serial_kernel_elf64_page_plan_failed:
+    db 'Project Assembly: ELF64 page-plan preparation failed; status (hex): ', 0
 serial_breakpoint_exception_ready:
     db 'Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ', 13, 10, 0
 serial_breakpoint_exception_failed:
@@ -5695,8 +5767,16 @@ boot_map_install_lock:
 alignb 16
 kernel_elf64_test_plan:
     resb ELF64_LOAD_PLAN_size
+alignb 16
+kernel_elf64_test_overlap_plan:
+    resb ELF64_LOAD_PLAN_size
+alignb 16
+kernel_elf64_test_page_plan:
+    resb ELF64_PAGE_PLAN_size
 alignb 8
 kernel_elf64_test_status:
+    resd 1
+kernel_elf64_page_plan_status:
     resd 1
 alignb 16
 kernel_stack_bottom:
