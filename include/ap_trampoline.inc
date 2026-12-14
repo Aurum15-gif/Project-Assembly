@@ -112,11 +112,11 @@ struc AP_TRAMPOLINE_CPU_LOCAL
     .cache_error:       resd 1
     .scheduler_state:   resd 1
     .scheduler_flags:   resd 1
+    .scheduler_error:   resd 1
     .scheduler_current_thread: resq 1
     .scheduler_idle_entry:     resq 1
     .scheduler_idle_stack_top: resq 1
     .scheduler_tick_count:     resq 1
-    .scheduler_error:   resd 1
 endstruc
 
 %if AP_TRAMPOLINE_CPU_LOCAL_size != 256
