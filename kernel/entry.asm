@@ -3191,6 +3191,18 @@ kernel_idle:
     call arch_serial_write_hex64
     mov edi, [rel ap_startup_page_validate_stage]
     call arch_serial_write_hex64
+    mov edi, [rel ap_startup_page_descriptor_index]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_page_descriptor_flags]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_page_descriptor_type]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_page_descriptor_base]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_page_descriptor_length]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_page_descriptor_attributes]
+    call arch_serial_write_hex64
     lea rdi, [rel serial_ap_trampoline_mailbox_state]
     call arch_serial_write
     mov edi, [rel ap_startup_mailbox_state_before]
@@ -4396,6 +4408,18 @@ ap_startup_root_validate_stage:
     resd 1
 ap_startup_page_validate_stage:
     resd 1
+ap_startup_page_descriptor_index:
+    resd 1
+ap_startup_page_descriptor_flags:
+    resd 1
+ap_startup_page_descriptor_type:
+    resd 1
+ap_startup_page_descriptor_base:
+    resq 1
+ap_startup_page_descriptor_length:
+    resq 1
+ap_startup_page_descriptor_attributes:
+    resq 1
 alignb 16
 ap_startup_active_paging_info:
     resb PAGING_INFO_size
