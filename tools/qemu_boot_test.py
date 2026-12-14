@@ -235,8 +235,9 @@ def ap_scheduler_idle_target_id(output: str) -> int | None:
     match = re.match(r" ([0-9A-Fa-f]{16})\r?\n", output[value_start:])
     return int(match.group(1), 16) if match else None
 
+
 def missing_ap_trampoline_progress(output: str) -> tuple[str, ...]:
-    """Require a matching AP-side ARRIVED record after the READY mailbox."""
+    """Require matching AP-side ARRIVED and idle-thread records after READY."""
     ready = AP_TRAMPOLINE_READY_MARKER in output
     skipped = AP_TRAMPOLINE_SKIPPED_MARKER in output
     arrived = AP_TRAMPOLINE_ARRIVED_MARKER in output
