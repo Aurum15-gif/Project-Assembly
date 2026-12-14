@@ -37,6 +37,7 @@ from qemu_boot_test import (
     ap_trampoline_target_id,
     ap_trampoline_arrived_target_id,
     missing_ap_trampoline_progress,
+    missing_boot_progress,
     ap_startup_resource_target_id,
     ap_startup_resource_mapped_target_id,
     missing_ap_startup_resource_progress,
