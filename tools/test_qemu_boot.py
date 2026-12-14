@@ -648,6 +648,11 @@ class QemuBootHarnessTests(unittest.TestCase):
         fixture_progress.insert(
             ap_timer_index + 1, AP_LOCAL_TIMER_COUNT_MARKER + " 0000000000000001"
         )
+        ap_scheduler_index = fixture_progress.index(AP_PREEMPTIVE_SCHEDULER_MARKER)
+        fixture_progress[ap_scheduler_index] = (
+            AP_PREEMPTIVE_SCHEDULER_MARKER + " 0000000000000001"
+        )
+        fixture_progress.insert(ap_scheduler_index, AP_PREEMPTIVE_SCHEDULER_OUTPUT_SEQUENCE)
         fixture_progress.insert(
             fixture_progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE
         )
