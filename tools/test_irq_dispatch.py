@@ -9,6 +9,7 @@ IRQ_ABI = (ROOT / "include/irq_dispatch.inc").read_text(encoding="utf-8")
 DESC_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text(encoding="utf-8")
 ENTRY = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
 SCHEDULER = (ROOT / "kernel/scheduler.asm").read_text(encoding="utf-8")
+APIC = (ROOT / "kernel/cpu/apic.asm").read_text(encoding="utf-8")
 
 
 def _code(text: str) -> str:
@@ -70,6 +71,39 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("mov eax, 1", failure)
         self.assertIn("ret", failure)
         self.assertNotIn("timer_irq_handler_slot", failure)
+
+    def test_tlb_ipi_vector_is_installed_and_uses_common_frame(self):
+        self.assertIn(
+            "lea rdi, [rel idt_table + (PAGING_SMP_VECTOR_TLB * BSP_IDT_GATE_BYTES)]",
+            ARCH,
+        )
+        self.assertIn("lea rsi, [rel isr_tlb_ipi]", ARCH)
+        self.assertIn("xor edx, edx\n    call idt_set_gate", ARCH)
+        stub = ARCH.split("isr_tlb_ipi:", 1)[1].split("isr_default:", 1)[0]
+        self.assertIn("push qword 0", stub)
+        self.assertIn("push qword PAGING_SMP_VECTOR_TLB", stub)
+        self.assertIn("jmp isr_common", stub)
+
+    def test_tlb_ipi_dispatch_validates_mailbox_and_sends_mode_specific_eoi(self):
+        dispatch = ARCH.split("kernel_exception_dispatch:", 1)[1].split(
+            "kernel_exception_dispatch_end:", 1
+        )[0]
+        for token in (
+            "PAGING_SMP_VECTOR_TLB", "paging_smp_ipi_smoke_armed",
+            "paging_smp_current_apic_id", "paging_smp_find_cpu",
+            "paging_smp_handle_tlb_ipi", "call apic_tlb_ipi_eoi",
+            "PAGING_SMP_STATUS_NOT_FOUND",
+        ):
+            self.assertIn(token, dispatch)
+        self.assertNotIn("wrmsr", dispatch)
+        self.assertLess(dispatch.index("paging_smp_handle_tlb_ipi"),
+                        dispatch.index(".exception_tlb_ipi_eoi:"))
+        eoi = APIC.split("apic_tlb_ipi_eoi:", 1)[1].split(
+            "; paging_smp send_ipi callback:", 1
+        )[0]
+        self.assertIn("APIC_MSR_X2APIC_EOI", eoi)
+        self.assertIn("wrmsr", eoi)
+        self.assertIn("APIC_XAPIC_EOI_OFFSET", eoi)
 
     def test_stub_normalizes_frame_and_returns_with_iretq(self):
         stub = ARCH.split("isr_timer_irq32:", 1)[1].split("isr_common_end:", 1)[0]

@@ -1,7 +1,7 @@
-; Project Assembly BSP Local APIC discovery and startup-sequence ABI.
-; This interface is read-only. It snapshots the firmware-selected APIC mode and
-; prepares INIT/SIPI command values, but never changes IA32_APIC_BASE, maps APIC
-; registers, sends an IPI, or admits an application processor.
+; Project Assembly BSP Local APIC discovery, fixed-IPI transport, and
+; startup-sequence ABI. Discovery/planning remain read-only; the fixed-IPI
+; sender uses only the already-enabled BSP APIC mode and caller-authorized
+; xAPIC mapping. It does not enable APIC mode or send INIT/SIPI.
 
 %define APIC_INFO_FLAG_VALID             (1 << 0)
 %define APIC_INFO_FLAG_ENABLED           (1 << 1)
@@ -21,9 +21,20 @@
 %define APIC_STATUS_BASE_MISMATCH        5
 %define APIC_STATUS_DUPLICATE            6
 %define APIC_STATUS_CAPACITY             7
+%define APIC_STATUS_LOCK                 8
+%define APIC_STATUS_TIMEOUT              9
+%define APIC_STATUS_TRANSPORT            10
 
 %define APIC_MSR_BASE                    0x1B
 %define APIC_MSR_X2APIC_ID               0x802
+%define APIC_MSR_X2APIC_ICR              0x830
+%define APIC_MSR_X2APIC_EOI              0x80B
+%define APIC_XAPIC_ICR_LOW_OFFSET        0x300
+%define APIC_XAPIC_ICR_HIGH_OFFSET       0x310
+%define APIC_XAPIC_EOI_OFFSET            0x0B0
+%define APIC_ICR_FIXED_ASSERT_EDGE       0x00004000
+%define APIC_ICR_DELIVERY_STATUS         (1 << 12)
+%define APIC_ICR_POLL_BUDGET             0x00100000
 %define APIC_BASE_PHYSICAL_MASK          0x0000000FFFFFF000
 %define APIC_BASE_ALLOWED_MASK           (APIC_BASE_PHYSICAL_MASK | 0xD00)
 
@@ -69,3 +80,11 @@ endstruc
 ;                               RDX=APIC_IPI_SEQUENCE*) -> APIC_STATUS_*.
 ; Produces command fields only. The SIPI vector remains zero until a future
 ; validated low-memory trampoline is reserved. No hardware register is written.
+;
+; apic_send_fixed_ipi(RDI=APIC_INFO*, RSI=destination APIC ID, EDX=vector)
+; -> APIC_STATUS_*. Only PAGING_SMP_VECTOR_TLB is accepted. Caller must have
+; IF=0 and own the global paging mutation lock. Delivery polling is bounded.
+;
+; apic_send_tlb_ipi is the PAGING_SMP_INFO.send_ipi callback. It validates the
+; destination descriptor/request generation, then delegates to the fixed-IPI
+; sender. It never takes the mutation lock or edits the mailbox.

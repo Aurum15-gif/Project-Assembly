@@ -1,5 +1,31 @@
 # BSP Local APIC discovery and AP-start planning (Milestone 74)
 
+## Milestone 188 — bounded BSP TLB IPI transport
+
+After the kernel-root handoff and successful BSP APIC/timer preflight, startup
+installs the write-once `paging_smp_set_ipi_sender` callback under the
+owner-aware global paging lock. The callback uses the already-probed APIC mode:
+xAPIC writes the destination high dword and fixed-vector low dword through the
+guarded UC LAPIC mapping; x2APIC writes the complete destination/vector value
+to MSR `0x830`. Both modes poll ICR delivery status with a finite budget.
+The sender accepts only vector `PAGING_SMP_VECTOR_TLB` (`0xF1`), verifies
+the lock is owned with IF clear, and never emits INIT/SIPI commands.
+
+IDT vector 0xF1 uses the normalized long-mode interrupt frame. The handler
+checks the current APIC ID, resolves the corresponding published SMP CPU
+descriptor, and calls `paging_smp_handle_tlb_ipi` for live mailbox requests.
+It then sends the mode-specific EOI. A one-shot startup smoke arms a BSP-only
+branch, sends a real fixed IPI to the BSP through the same ICR transport, and
+requires the vector handler to validate the BSP ID, clear the arm, count the
+delivery, and EOI before printing the serial marker. The QEMU boot gate requires
+that marker before scheduler readiness. This proves local IPI delivery and
+handler wiring, not remote AP startup or multi-CPU shootdown.
+
+The callback is immutable after installation and is ready for future remote
+shootdown requests. AP admission remains gated until AP startup has installed
+per-CPU resources and descriptors and the target CPU has passed
+`paging_smp_cpu_online`.
+
 ## Milestone 184 — bounded PIT reference polling
 
 The one-second Stage 1 timer gate uses 100 PIT channel-2 intervals of 11,932
@@ -8,15 +34,16 @@ iteration counter. If OUT2 never asserts, startup disables maskable interrupts
 and takes the existing fatal timer path instead of spinning forever. The
 timeout counter uses R8D, which the normalized vector-32 stub saves and restores
 around hardware timer deliveries. A successful PIT interval advances the
-outer 100-interval count; only after all intervals complete does startup stop
-the APIC timer and publish the tick count.
+outer 100-interval count; only after all intervals complete does startup
+publish the tick count. The periodic timer remains enabled as the Stage 2
+scheduler clock.
 
 ## Milestone 183 — BSP timer-vector dispatch and one-second tick gate
 
 The private IDT reserves vector 32 for the BSP local-APIC timer. A single
 trusted kernel callback can be registered only while IF=0 and only before the
-slot is occupied. The vector stub builds the normalized 160-byte interrupt
-frame, dispatches the callback, and returns through `IRETQ`. An absent
+slot is occupied. The vector stub builds the normalized 176-byte long-mode
+interrupt frame, dispatches the callback, and returns through `IRETQ`. An absent
 callback or unexpected vector is fatal. Callbacks obey the x86-64 callee-saved
 register convention and must not touch x87/MMX/SSE/AVX state until an interrupt
 FPU-state policy exists.
@@ -33,19 +60,21 @@ set to `0xFF` before STI.
 The callback distinguishes the software smoke (saved IF=0) from hardware
 timer deliveries (saved IF=1). Hardware deliveries increment the BSP tick
 counter and issue EOI through xAPIC MMIO or the x2APIC EOI MSR. Startup enables
-interrupts only for a one-second reference window: PIT channel 2 is
-reprogrammed for 100 intervals of 11,932 input-clock cycles (approximately
-10 ms each). Each OUT2 poll has the finite retry budget described in Milestone
-184. Startup then executes CLI, masks the local timer, requires a nonzero tick
-count, and prints the count on serial. The QEMU boot gate requires
-the serial marker `Project Assembly: APIC timer ticks counted on serial for
+interrupts for a one-second reference window: PIT channel 2 is reprogrammed
+for 100 intervals of 11,932 input-clock cycles (approximately 10 ms each).
+Each OUT2 poll has the finite retry budget described in Milestone 184. Startup
+then executes CLI, requires a nonzero tick count, and prints the count on
+serial. The periodic timer remains enabled as the Stage 2 scheduler clock.
+After the IPI callback is installed, startup briefly re-enables interrupts to
+receive the BSP self-IPI. The QEMU boot gate requires the serial marker `Project Assembly: APIC timer ticks counted on serial for
 1 s:` followed by a nonzero 16-digit hexadecimal count before READY. The host
 standard and exception-delivery boot gates parse that count rather than accepting the marker alone.
 
 The timer test does not configure the I/O APIC, unmask legacy PIC interrupts,
-route external devices, send IPIs, or start APs. The BSP remains the only online
-processor; the existing AP-start command-template helper remains a pure
-preparation API.
+route external devices, send INIT/SIPI, or start APs. M188 separately sends
+one fixed TLB-vector IPI to the BSP as a transport smoke. The BSP remains the
+only online processor; the existing AP-start command-template helper remains
+a pure preparation API.
 
 Milestone 75 adds a separate, packaged AP trampoline image and a mailbox
 preparation helper. See `docs/AP_TRAMPOLINE.md` for its image/ABI, transition,
@@ -60,7 +89,8 @@ INIT/SIPI command-template builder. Those discovery and planning routines
 remain read-only. Stage 1's Milestone 183 timer path is a separate, explicit
 post-handoff operation: it uses the already-probed APIC mode and, in xAPIC
 mode, the guarded UC LAPIC mapping. It does not configure the I/O APIC, route
-external devices, send an IPI, or start an application processor.
+external devices, send INIT/SIPI, or start an application processor. M188's
+fixed TLB IPI is a separate post-handoff transport path.
 
 The ACPI/MADT startup order was corrected in this milestone. The validated
 usable-memory plan and direct-map cache-policy checks now complete before
@@ -161,6 +191,9 @@ Startup now performs, in order:
     timer in periodic mode (xAPIC MMIO or x2APIC MSRs), mask the legacy PICs,
     and send EOI from the timer callback. Use 100 PIT channel-2 intervals to
     measure one second, then require and print a nonzero tick count on serial.
+11. Install the write-once TLB IPI callback under the global mutation lock,
+    send one fixed vector 0xF1 IPI to the BSP, and require the installed IDT
+    handler to validate, count, and EOI the actual hardware delivery.
 
 An APIC probe failure is reported without attempting to repair or reconfigure
 firmware APIC mode. The Stage 1 timer gate then fails closed rather than
@@ -171,18 +204,18 @@ claiming timer readiness. The APs remain PRESENT/OFFLINE in the SMP inventory.
 This milestone does not provide:
 
 - I/O APIC configuration, external-device interrupt routing, or device-specific
-  interrupt handlers. The BSP local timer is enabled only after the kernel-root
-  handoff; xAPIC register access uses the verified UC mapping and x2APIC uses
-  the architectural MSR interface. If the xAPIC mapping cannot be published,
-  the Stage 1 timer gate halts instead of continuing without timer delivery;
-- INIT/SIPI delivery or startup retry;
+  interrupt handlers. The BSP local timer and fixed TLB IPI are enabled only
+  after the kernel-root handoff; xAPIC register access uses the verified UC
+  mapping and x2APIC uses the architectural MSR interface. If the xAPIC mapping
+  cannot be published, the Stage 1 timer gate halts instead of continuing
+  without timer delivery;
 - an AP startup stack allocator and root-specific identity-map proof for the
   already-loaded low SIPI page. Milestone 76 loads the 4 KiB image into a
   reserved `EfiLoaderData` page and publishes it in BootInfo v2; it is not
   invoked by startup;
-- Local APIC ICR writes or INIT/SIPI transport. The v75 helper prepares a
+- INIT/SIPI delivery and AP-start retry/recovery. The v75 helper prepares a
   single-flight mailbox and SIPI vector only;
-- per-AP permanent GDT/TSS/IST/IDT setup or the TLB shootdown IPI vector handler;
+- per-AP permanent GDT/TSS/IST/IDT setup and AP-side online admission;
 - AP admission to the online CPU inventory, scheduler execution, or CR3 switching.
 
 Those operations require root-specific mapping validation of the reserved AP
@@ -190,19 +223,22 @@ trampoline, an AP startup stack, use of the already-authorized xAPIC mapping (or
 the x2APIC MSR interface), IDT/handler registration, INIT/SIPI transport with
 bounded timeout and recovery behavior, and per-CPU initialization. See `docs/AP_TRAMPOLINE.md` for the
 current trampoline-specific constraints, including its 32-bit CR3 bridge.
-The current system remains BSP-only. The IPI sender is not installed and the
-TLB shootdown handler is not connected. Timer readiness is reported only after
-the one-second QEMU gate observes a nonzero BSP tick count on serial.
+The current system remains BSP-only. The fixed TLB IPI sender and vector 0xF1
+handler are installed and self-tested, but no remote AP is online to receive a
+shootdown. Timer readiness is reported only after the one-second QEMU gate
+observes a nonzero BSP tick count on serial; the separate IPI marker is also
+required before READY.
 
 ## Validation boundary
 
 `tools/test_apic_discovery.py` provides a Python reference model and source
-contracts for read-only mode discovery. `tools/test_irq_dispatch.py` and
-`tools/test_kernel_startup.py` cover vector-32 software/hardware dispatch,
-mode-specific EOI, guarded xAPIC access, and the one-second timer marker.
-`tools/qemu_boot_test.py` requires the nonzero serial tick-count marker before
-READY. These source tests do not execute NASM or hardware registers; the
-OVMF/QEMU done-when test and native assembly/link remain required.
+contracts for read-only discovery plus bounded fixed-IPI transport.
+`tools/test_irq_dispatch.py` covers vector-32 and vector-0xF1 dispatch,
+mode-specific EOI, and normalized frame behavior. `tools/test_kernel_startup.py`
+covers the post-handoff timer path. `tools/qemu_boot_test.py` requires both
+the nonzero serial tick-count marker and the BSP self-IPI delivery marker
+before READY. These source tests do not execute NASM or hardware registers;
+native assembly/link and OVMF/QEMU validation remain required.
 
 
 ### Allocator generation and final address-space seal

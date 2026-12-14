@@ -321,12 +321,40 @@ class ApicSourceContractTests(unittest.TestCase):
         self.assertIn("mov ecx, APIC_MSR_X2APIC_ID", ASM)
         self.assertGreaterEqual(ASM.lower().count("rdmsr"), 2)
 
-    def test_module_never_writes_apic_msrs_or_registers(self) -> None:
-        self.assertNotRegex(ASM.lower(), r"(?m)^\s*wrmsr\b")
-        self.assertNotIn("APIC_MSR_X2APIC_ICR", ABI)
-        self.assertNotRegex(ASM.lower(), r"(?m)^\s*out\b")
-        self.assertNotRegex(ASM.lower(), r"(?m)^\s*invlpg\b")
-        self.assertNotRegex(ASM.lower(), r"(?m)^\s*mov\s+cr[034]\s*,")
+    def test_discovery_and_startup_planning_remain_read_only(self) -> None:
+        probe = ASM.split("apic_probe_bsp:", 1)[1].split("apic_prepare_startup_sequence:", 1)[0]
+        sequence = ASM.split("apic_prepare_startup_sequence:", 1)[1].split("apic_send_fixed_ipi:", 1)[0]
+        for function in (probe, sequence):
+            self.assertNotRegex(function.lower(), r"(?m)^\s*wrmsr\b")
+            self.assertNotRegex(function.lower(), r"(?m)^\s*out\b")
+            self.assertNotRegex(function.lower(), r"(?m)^\s*invlpg\b")
+            self.assertNotRegex(function.lower(), r"(?m)^\s*mov\s+cr[034]\s*,")
+        self.assertIn("%define APIC_MSR_X2APIC_ICR              0x830", ABI)
+        self.assertIn("%define APIC_MSR_X2APIC_EOI              0x80B", ABI)
+
+    def test_fixed_ipi_sender_is_bounded_and_lock_owned(self) -> None:
+        sender = ASM.split("apic_send_fixed_ipi:", 1)[1].split("apic_send_tlb_ipi:", 1)[0]
+        for token in (
+            "paging_global_lock_is_owned", "test rax, 0x200",
+            "apic_info_record", "cmp r12, rax", "lapic_mapping_status",
+            "PAGING_SMP_VECTOR_TLB", "APIC_MSR_X2APIC_ICR",
+            "APIC_XAPIC_ICR_LOW_OFFSET", "APIC_XAPIC_ICR_HIGH_OFFSET",
+            "APIC_ICR_DELIVERY_STATUS", "APIC_ICR_POLL_BUDGET", "pause", "wrmsr",
+        ):
+            self.assertIn(token, sender)
+        self.assertNotIn("APIC_ICR_INIT_ASSERT", sender)
+        self.assertNotIn("APIC_ICR_INIT_DEASSERT", sender)
+        self.assertNotIn("APIC_ICR_STARTUP_BASE", sender)
+
+    def test_smp_callback_binds_destination_generation_and_online_cpu(self) -> None:
+        callback = ASM.split("apic_send_tlb_ipi:", 1)[1]
+        for token in (
+            "PAGING_SMP_VECTOR_TLB", "apic_info_record", "cmp rbx, rax",
+            "PAGING_SMP_CPU.apic_id", "PAGING_SMP_CPU.request_generation",
+            "PAGING_SMP_CPU_FLAG_VALID | PAGING_SMP_CPU_FLAG_PRESENT | PAGING_SMP_CPU_FLAG_ONLINE",
+            "call apic_send_fixed_ipi", "mov eax, 1",
+        ):
+            self.assertIn(token, callback)
 
     def test_probe_requires_apic_msr_x2apic_and_madt_state(self) -> None:
         for token in ("CPU_FEAT_APIC", "CPU_FEAT_MSR", "CPU_FEAT_X2APIC",
@@ -367,6 +395,10 @@ class ApicSourceContractTests(unittest.TestCase):
             self.assertIsNone(re.search(forbidden, before, flags=re.IGNORECASE))
         self.assertIsNone(re.search(r"(?m)^\s*invlpg\b", ENTRY, flags=re.IGNORECASE))
         self.assertIn("AP startup remains offline", ENTRY)
+        self.assertNotIn("call apic_prepare_startup_sequence", ENTRY)
+        self.assertNotIn("call ap_trampoline_prepare", ENTRY)
+        self.assertNotIn("APIC_ICR_INIT_ASSERT", ENTRY)
+        self.assertNotIn("APIC_ICR_STARTUP_BASE", ENTRY)
 
     def test_startup_apic_probe_is_nonfatal_and_after_smp_initialization(self) -> None:
         self.assertIn("call apic_probe_bsp", ENTRY)

@@ -6,14 +6,11 @@ Milestone 73 adds the owner-aware global page-table mutation lock, a MADT-derive
 CPU inventory, and a generation/acknowledgement-based TLB shootdown protocol.
 Milestone 79 adds a read-only cross-CPU query so an AP can prove the BSP still
 owns the mutation lock during its local resource/cache qualification.
-It is a coordination foundation, not complete SMP bring-up. Startup publishes
-only the bootstrap processor (BSP) as ONLINE. Other MADT processors are
-recorded as PRESENT but OFFLINE. No AP is started, no local-APIC/x2APIC IPI
-transport is installed, no IDT vector is registered, and no CR3 switch is
-performed by this milestone.
-
-The IPI vector value `0xF1` is part of the callback contract only. It is not
-installed in the current IDT, and no hardware IPI is sent by startup.
+It remains a coordination foundation, not complete SMP bring-up. Startup
+publishes only the bootstrap processor (BSP) as ONLINE. Other MADT processors
+are PRESENT but OFFLINE. M188 installs the fixed TLB-IPI transport and vector
+0xF1, then proves delivery to the BSP itself; no AP is started and no CR3
+switch is performed.
 
 ## Owner-aware global mutation lock
 
@@ -67,6 +64,24 @@ agreement, request/acknowledgement equality while idle, root membership, and
 zeroed unused CPU slots. It also checks callback/flag consistency and refuses
 all changes while a shootdown is pending or poisoned.
 
+## BSP kernel-root metadata handoff
+
+Kernel-root activation changes the active root-set descriptor from the
+firmware-covered root to a kernel-covered root. The BSP CPU record is created
+earlier by `paging_smp_init`, while the firmware root is still active, so its
+`active_root_physical` field must be rebased after CR3 changes. M188 calls
+`paging_smp_bsp_root_handoff` immediately after successful kernel-root
+activation, under the owner-verified mutation lock with IF clear.
+
+This narrow handoff requires exactly one online CPU (the BSP), no installed
+IPI callback, an empty shootdown mailbox, a current CR3 matching the registered
+active kernel-covered root, and a valid BSP CPU descriptor. It updates the
+BSP's active-root physical address, root generation, paging mode, and virtual
+address width. It intentionally does not call the general reclamation gate:
+that gate correctly rejects the stale firmware-root record until this
+one-time transition completes. The ordinary root-change API retains its
+stronger post-handoff checks.
+
 ## IPI transport callback
 
 `paging_smp_set_ipi_sender` installs one write-once callback while exactly one
@@ -81,9 +96,12 @@ ABI is documented in `include/paging_smp.inc`:
 - EAX: exactly `1` only when the IPI has been queued
 
 The callback must not acquire the global mutation lock or change mailbox
-contents. It is not installed by current startup because local APIC/x2APIC
-initialization, an IDT entry/interrupt stub, and AP startup are not yet
-implemented.
+contents. M188 installs `apic_send_tlb_ipi` after the kernel-root handoff and
+only while the BSP owns the global mutation lock with IF clear. The callback
+validates the destination CPU descriptor and exact request generation, then
+uses a bounded xAPIC ICR or x2APIC ICR write. xAPIC delivery-status polling is
+bounded; x2APIC preserves the full 32-bit destination ID. INIT/SIPI delivery
+is not part of this fixed-vector transport.
 
 ## Shootdown protocol
 
@@ -143,18 +161,18 @@ allocate resources, activate CR3, or send an IPI. Startup remains BSP-only. See
 
 ## Current integration boundary
 
-The APIs and invariants are implemented and linked into both kernel outputs,
-but current mapping/unmapping operations still target inactive roots and do
-not call `paging_smp_tlb_shootdown`. There is no CR3 activation path and only
-the BSP is online, so no live multi-CPU shootdown can occur in this build.
-The BSP can prepare a validated AP trampoline mailbox, and the UEFI loader
-loads/reserves its low-memory image. Read-only callbacks validate the target
-root, the full code/stack/CPU-local extents, allocator ownership, and the
-executing AP's cache policy. None is wired into startup. There is still no
-APIC MMIO mapping, ICR/MSR write, INIT/SIPI delivery, AP IDT vector handler, or
-installed sender callback. The BSP-only initialization state must not be
-mistaken for AP startup or validated SMP execution. See
-`docs/APIC_DISCOVERY.md` and `docs/AP_TRAMPOLINE.md`.
+The APIs and invariants are implemented and linked into both kernel outputs.
+M188 installs the xAPIC/x2APIC fixed TLB-IPI sender, vector 0xF1 handler, and
+write-once paging callback after the kernel-root handoff. A real BSP self-IPI
+smoke proves the ICR path, vector dispatch, APIC-ID check, and EOI before READY.
+The sender is bounded and restricted to the TLB vector; INIT/SIPI is still not
+sent. Only the BSP is online, so this is transport validation rather than a
+multi-CPU shootdown. Mapping/unmapping operations still target inactive roots
+and do not call `paging_smp_tlb_shootdown` in normal startup. The BSP can
+prepare a validated AP trampoline mailbox, and the UEFI loader reserves its
+low-memory image, but AP resources, per-CPU descriptors, AP admission, and AP
+scheduling are not yet wired into startup. See `docs/APIC_DISCOVERY.md` and
+`docs/AP_TRAMPOLINE.md`.
 
 Startup calls `paging_smp_init` only after the inherited page-table root has
 passed the complete alias/ownership scan and before the empty MMIO registry is
@@ -163,14 +181,11 @@ skipped and allocator claims/releases remain disabled by the SMP gate.
 
 ## Validation boundary
 
-`tools/test_paging_smp.py` exercises a Python reference model and source
-contracts for owner checks (including the cross-CPU owner query), CPU inventory,
-shootdown generations, timeout and late acknowledgements, poison handling,
-invalidation selection, and startup wiring. The suite contains 69 passing
-cases at this checkpoint. It does not execute the NASM routines or deliver a
-hardware IPI.
-NASM is unavailable in the current build environment, so no native assembly
-or link is claimed. QEMU and OVMF are also unavailable, so no virtual firmware
-boot, AP startup, SMP execution, TLB shootdown, or physical-hardware validation
-is claimed. CR3 activation, ECAM/device MMIO, USB writes, and target-SSD writes
-remain disabled.
+`tools/test_paging_smp.py`, `tools/test_apic_discovery.py`,
+`tools/test_irq_dispatch.py`, and `tools/test_qemu_boot.py` cover the
+reference model, sender/callback contracts, vector installation, EOI behavior,
+and the required self-IPI serial marker. These source/host tests do not execute
+the NASM routines or deliver a hardware IPI. Native assembly/link and
+QEMU/OVMF validation for M188 are pending; no AP startup or remote
+multi-CPU shootdown is claimed. CR3 activation, ECAM/device MMIO, USB writes,
+and target-SSD writes remain disabled.

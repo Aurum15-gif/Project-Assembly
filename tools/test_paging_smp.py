@@ -146,7 +146,7 @@ class SmpModel:
             return BUSY
         try:
             if self.registered_roots.get(root) not in (
-                (generation, "active"), (generation, "firmware")
+                (generation, "active"), (generation, "firmware"), (generation, "kernel"), (generation, "kernel")
             ):
                 return ROOT_ERROR
             cpu = self.find_cpu(caller_id)
@@ -162,6 +162,22 @@ class SmpModel:
 
     def find_cpu(self, apic_id: int) -> CPU | None:
         return next((cpu for cpu in self.cpus if cpu.apic_id == apic_id), None)
+
+    def bsp_root_handoff(self, caller_id: int, root: int, generation: int,
+                         current_cr3: int) -> int:
+        if not self._owns(caller_id):
+            return BUSY
+        if (self.has_ipi or self.pending is not None or self.online_count != 1 or
+                current_cr3 != root):
+            return STATE
+        if self.registered_roots.get(root) != (generation, "kernel"):
+            return ROOT_ERROR
+        cpu = self.find_cpu(caller_id)
+        if cpu is None or not cpu.bsp or not cpu.online:
+            return STATE
+        cpu.active_root = root
+        cpu.active_generation = generation
+        return OK
 
     def set_root(self, caller_id: int, root: int, generation: int,
                  current_cr3: int) -> int:
@@ -207,7 +223,7 @@ class SmpModel:
             return INVALID
         if scope != SCOPE_GLOBAL:
             if self.registered_roots.get(root) not in (
-                (root_generation, "active"), (root_generation, "firmware")
+                (root_generation, "active"), (root_generation, "firmware"), (root_generation, "kernel")
             ):
                 return ROOT_ERROR
             if root in self.global_page_roots and scope in (SCOPE_PAGE, SCOPE_ROOT):
@@ -296,6 +312,7 @@ class SmpModel:
                 if self.registered_roots.get(cpu.active_root) not in (
                     (cpu.active_generation, "active"),
                     (cpu.active_generation, "firmware"),
+                    (cpu.active_generation, "kernel"),
                 ):
                     return False
             elif cpu.active_root or cpu.active_generation:
@@ -587,12 +604,38 @@ class ReclamationTests(unittest.TestCase):
         model.lock.acquire(0)
         self.assertFalse(model.reclamation_allowed())
 
+    def test_kernel_covered_active_root_is_valid_for_reclamation(self):
+        model = SmpModel()
+        model.registered_roots[model.firmware_root] = (1, "kernel")
+        model.lock.acquire(0)
+        self.assertTrue(model.reclamation_allowed())
+
+    def test_bsp_root_handoff_repairs_metadata_after_kernel_cr3_switch(self):
+        model = SmpModel(root=0x7000)
+        model.registered_roots[0x7000] = (1, "inactive")
+        model.registered_roots[0x1000] = (2, "kernel")
+        model.lock.acquire(0)
+        self.assertFalse(model.reclamation_allowed())
+        self.assertEqual(model.bsp_root_handoff(0, 0x1000, 2, 0x1000), OK)
+        self.assertEqual(model.find_cpu(0).active_root, 0x1000)
+        self.assertTrue(model.reclamation_allowed())
+        model.lock.release(0)
+
     def test_unrelated_root_inventory_epoch_change_does_not_stale_cpu_membership(self):
         model = SmpModel()
         model.lock.acquire(0)
         model.root_generation += 1  # registering/removing another inactive root
         self.assertTrue(model.reclamation_allowed())
         self.assertTrue(model.root_quiescent(0, 0x3000))
+
+    def test_reclamation_finds_active_root_after_earlier_inactive_descriptor(self):
+        model = SmpModel()
+        model.registered_roots = {
+            0x3000: (2, "inactive"),
+            model.firmware_root: (1, "firmware"),
+        }
+        model.lock.acquire(0)
+        self.assertTrue(model.reclamation_allowed())
 
     def test_poisoned_barrier_blocks_allocator_and_mapping_mutations(self):
         model = SmpModel()
@@ -671,6 +714,7 @@ class SourceContractTests(unittest.TestCase):
         fn = ASM.split("paging_smp_find_root_info_locked:", 1)[1].split(
             "paging_smp_is_canonical:", 1)[0]
         self.assertIn("PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_FIRMWARE_COVERED", fn)
+        self.assertIn("PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_KERNEL_COVERED", fn)
         self.assertNotIn("PAGING_ROOT_FLAG_INACTIVE", fn)
 
     def test_ipi_sender_is_write_once_before_ap_admission(self):
@@ -689,6 +733,30 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_SMP_FLAG_HAS_IPI", fn)
         self.assertIn("PAGING_SMP_INFO.send_ipi", fn)
         self.assertIn("PAGING_SMP_INFO.send_cookie", fn)
+
+    def test_reclamation_checks_current_root_by_exact_inventory_membership(self):
+        fn = ASM.split("paging_smp_reclamation_allowed:", 1)[1].split(
+            "paging_smp_mutations_allowed:", 1)[0]
+        self.assertIn("call paging_smp_find_root_info_locked", fn)
+        self.assertNotIn("[r13 + PAGING_ROOT_DESCRIPTOR.paging_info]", fn)
+
+    def test_bsp_root_handoff_is_narrow_and_does_not_reenter_reclamation_gate(self):
+        fn = ASM.split("paging_smp_bsp_root_handoff:", 1)[1].split(
+            "paging_smp_cpu_set_root:", 1)[0]
+        for token in (
+            "PAGING_SMP_INFO.online_count], 1",
+            "PAGING_SMP_INFO.send_ipi], 0",
+            "PAGING_SMP_INFO.pending_generation], 0",
+            "call paging_smp_find_root_info_locked",
+            "PAGING_SMP_CPU.active_root_physical",
+        ):
+            self.assertIn(token, fn)
+        self.assertNotIn("call paging_smp_reclamation_allowed", fn)
+        handoff = ENTRY.index("call paging_root_set_activate_kernel_root")
+        rebase = ENTRY.index("call paging_smp_bsp_root_handoff")
+        sender = ENTRY.index("call paging_smp_set_ipi_sender")
+        self.assertLess(handoff, rebase)
+        self.assertLess(rebase, sender)
 
     def test_root_quiescence_reuses_full_inventory_integrity_gate(self):
         fn = ASM.split("paging_smp_root_quiescent:", 1)[1].split("SECTION .bss", 1)[0]
@@ -841,6 +909,10 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_SMP_CPU_FLAG_BSP | PAGING_SMP_CPU_FLAG_ONLINE", init_fn)
         self.assertIn("PAGING_SMP_INFO.online_count], 1", init_fn)
 
+    def test_smp_cpu_array_alignment_matches_128_byte_descriptor_abi(self):
+        section = ENTRY.split("paging_smp_cpu_records:", 1)[0]
+        self.assertTrue(section.rstrip().endswith("alignb 128"))
+
     def test_startup_initializes_smp_after_root_scan_and_before_mmio_registry(self):
         alias = ENTRY.index("call paging_alias_guard_callback")
         smp = ENTRY.index("call paging_smp_init")
@@ -848,6 +920,20 @@ class SourceContractTests(unittest.TestCase):
         self.assertLess(alias, smp)
         self.assertLess(smp, mmio)
         self.assertIn(".paging_smp_unavailable:", ENTRY)
+
+    def test_startup_installs_tlb_sender_and_self_tests_the_real_ipi(self):
+        activation = ENTRY.index("call paging_root_set_activate_kernel_root")
+        install = ENTRY.index("call paging_smp_set_ipi_sender")
+        send = ENTRY.index("call apic_send_fixed_ipi")
+        marker = ENTRY.index("lea rdi, [rel serial_tlb_ipi_ready]")
+        scheduler = ENTRY.index("call kernel_scheduler_init", marker)
+        self.assertLess(activation, install)
+        self.assertLess(install, send)
+        self.assertLess(send, marker)
+        self.assertLess(marker, scheduler)
+        self.assertIn("lea rsi, [rel apic_send_tlb_ipi]", ENTRY[install - 160:install + 120])
+        self.assertIn("PAGING_SMP_VECTOR_TLB", ENTRY[send - 120:send + 160])
+        self.assertIn("paging_smp_ipi_smoke_count", ENTRY[send:scheduler])
 
     def test_allocator_and_map_policy_are_gated_by_smp_barriers(self):
         self.assertIn("call paging_smp_reclamation_allowed", ALLOCATOR)
@@ -870,7 +956,7 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_SMP_VECTOR_TLB", ABI)
         self.assertIn("send_ipi", ABI)
         self.assertIn("Other CPUs remain PRESENT but OFFLINE", ABI)
-        self.assertIn("No AP startup", ASM)
+        self.assertIn("no ap startup", ASM.lower())
 
 
 if __name__ == "__main__":

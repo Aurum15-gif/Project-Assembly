@@ -58,11 +58,13 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ",
     "Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed",
     "Project Assembly: APIC timer ticks counted on serial for 1 s:",
+    "Project Assembly: BSP TLB IPI vector delivered, validated, and EOI completed",
     SCHEDULER_MARKER,
 )
 FATAL_MARKERS = (
     "Project Assembly: fatal CPU exception; system halted",
     "Project Assembly: kernel halted during startup",
+    "Project Assembly: BSP TLB IPI transport or self-delivery failed",
 )
 
 

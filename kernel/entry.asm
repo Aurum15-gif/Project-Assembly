@@ -35,6 +35,12 @@ default rel
 
 global kernel_entry
 global kernel_scheduler_report_ready
+global apic_info_record
+global lapic_mapping_status
+global paging_smp_info_record
+global paging_smp_ipi_smoke_armed
+global paging_smp_ipi_smoke_count
+global paging_smp_ipi_last_error
 global address_space_activation_stage_record
 global paging_root_set_info_record
 global address_space_build_stage
@@ -143,6 +149,12 @@ extern mmio_registry_claim
 extern mmio_registry_authorize_mapping
 extern cache_policy_range_is_uc
 extern paging_smp_init
+extern paging_smp_set_ipi_sender
+extern paging_smp_bsp_root_handoff
+extern paging_global_lock_try_acquire
+extern paging_global_lock_release
+extern apic_send_fixed_ipi
+extern apic_send_tlb_ipi
 extern paging_smp_init_failure_stage
 extern paging_smp_init_failure_status
 extern apic_probe_bsp
@@ -1981,6 +1993,23 @@ kernel_idle:
     mov [rel kernel_root_activation_status], eax
     test eax, eax
     jnz .kernel_root_activation_failed
+
+    ; Root activation changes CR3 and root-set flags. Rebase the sole online
+    ; BSP's SMP descriptor under the mutation lock before enabling any IPI path.
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .kernel_root_activation_failed
+    lea rdi, [rel paging_smp_info_record]
+    mov esi, [rel apic_info_record + APIC_INFO.bsp_apic_id]
+    mov rdx, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
+    mov rcx, [rel paging_root_set_info_record + PAGING_ROOT_SET_INFO.generation]
+    call paging_smp_bsp_root_handoff
+    call paging_global_lock_release
+    cmp qword [rel paging_global_mutation_lock], 0
+    jne .kernel_root_activation_failed
+    test eax, eax
+    jnz .kernel_root_activation_failed
+
     lea rdi, [rel serial_kernel_root_activated]
     call arch_serial_write
     lea rdi, [rel serial_kernel_root_cr3]
@@ -2315,6 +2344,63 @@ kernel_idle:
     call arch_serial_write
     mov rdi, [rel kernel_apic_timer_ticks]
     call arch_serial_write_hex64
+
+    ; Publish the bounded fixed-IPI transport only after the APIC mode, xAPIC
+    ; UC mapping (when needed), and kernel-root handoff are all verified.
+    ; The write-once SMP callback is installed under the owner-aware lock.
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .tlb_ipi_failed
+    mov dword [rel paging_smp_ipi_last_error], 0
+    lea rdi, [rel paging_smp_info_record]
+    lea rsi, [rel apic_send_tlb_ipi]
+    lea rdx, [rel apic_info_record]
+    call paging_smp_set_ipi_sender
+    mov [rel paging_smp_ipi_setup_status], eax
+    call paging_global_lock_release
+    cmp qword [rel paging_global_mutation_lock], 0
+    jne .tlb_ipi_failed
+    cmp dword [rel paging_smp_ipi_setup_status], PAGING_SMP_STATUS_OK
+    jne .tlb_ipi_failed
+
+    ; Deliver the reserved TLB vector to the BSP itself. The handler's armed
+    ; smoke branch verifies the current APIC ID, clears the arm, and EOIs.
+    ; This is a real ICR/MSR delivery test, not a software INT instruction.
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .tlb_ipi_failed
+    mov qword [rel paging_smp_ipi_smoke_count], 0
+    mov dword [rel paging_smp_ipi_last_error], 0
+    mov byte [rel paging_smp_ipi_smoke_armed], 1
+    lea rdi, [rel apic_info_record]
+    mov esi, [rel apic_info_record + APIC_INFO.bsp_apic_id]
+    mov edx, PAGING_SMP_VECTOR_TLB
+    call apic_send_fixed_ipi
+    mov [rel paging_smp_ipi_send_status], eax
+    call paging_global_lock_release
+    cmp qword [rel paging_global_mutation_lock], 0
+    jne .tlb_ipi_failed
+    cmp dword [rel paging_smp_ipi_send_status], APIC_STATUS_OK
+    jne .tlb_ipi_failed
+    sti
+    mov ecx, 0x01000000
+.tlb_ipi_wait:
+    cmp qword [rel paging_smp_ipi_smoke_count], 1
+    je .tlb_ipi_wait_complete
+    pause
+    dec ecx
+    jnz .tlb_ipi_wait
+    cli
+    jmp .tlb_ipi_failed
+.tlb_ipi_wait_complete:
+    cli
+    cmp byte [rel paging_smp_ipi_smoke_armed], 0
+    jne .tlb_ipi_failed
+    cmp dword [rel paging_smp_ipi_last_error], 0
+    jne .tlb_ipi_failed
+    lea rdi, [rel serial_tlb_ipi_ready]
+    call arch_serial_write
+
     call kernel_scheduler_init
     test eax, eax
     jnz .scheduler_failed
@@ -2337,6 +2423,11 @@ kernel_idle:
     sti
     hlt
     jmp .idle_loop
+.tlb_ipi_failed:
+    cli
+    lea rdi, [rel serial_tlb_ipi_failed]
+    call arch_serial_write
+    jmp kernel_halt
 .scheduler_failed:
     lea rdi, [rel serial_scheduler_failed]
     call arch_serial_write
@@ -2589,6 +2680,10 @@ serial_apic_timer_ready:
     db 'Project Assembly: APIC timer ticks counted on serial for 1 s: ', 0
 serial_apic_timer_failed:
     db 'Project Assembly: APIC timer failed to deliver ticks during the one-second test', 13, 10, 0
+serial_tlb_ipi_ready:
+    db 'Project Assembly: BSP TLB IPI vector delivered, validated, and EOI completed', 13, 10, 0
+serial_tlb_ipi_failed:
+    db 'Project Assembly: BSP TLB IPI transport or self-delivery failed', 13, 10, 0
 serial_scheduler_ready:
     db 'Project Assembly: two kernel threads alternated output A-B-A-B', 13, 10, 0
 serial_scheduler_failed:
@@ -2898,6 +2993,18 @@ alignb 16
 apic_info_record:
     resb APIC_INFO_size
 alignb 16
+paging_smp_ipi_setup_status:
+    resd 1
+paging_smp_ipi_send_status:
+    resd 1
+paging_smp_ipi_last_error:
+    resd 1
+alignb 8
+paging_smp_ipi_smoke_count:
+    resq 1
+paging_smp_ipi_smoke_armed:
+    resb 1
+alignb 16
 apic_probe_status:
     resd 1
 alignb 16
@@ -2982,7 +3089,7 @@ paging_root_set_init_context_record:
 alignb 16
 paging_alias_guard_context_record:
     resb PAGING_ALIAS_GUARD_CONTEXT_size
-alignb 64
+alignb 128
 paging_smp_cpu_records:
     resb PAGING_SMP_MAX_CPUS * PAGING_SMP_CPU_size
 alignb 16

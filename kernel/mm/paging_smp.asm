@@ -17,9 +17,9 @@
 ; barrier; map publication and physical page allocator mutations are blocked
 ; until poll observes every target acknowledgement.
 ;
-; No AP startup, APIC MMIO access, IDT vector installation, or CR3 activation is
-; performed here. The IPI sender is a trusted architecture callback installed
-; only after that separate interrupt-controller path is operational.
+; BSP startup now installs the architecture's bounded fixed TLB-IPI sender
+; and vector 0xF1. This coordinator still performs no AP startup or CR3
+; activation; APs remain offline until per-CPU descriptor/resource setup passes.
 
 BITS 64
 DEFAULT REL
@@ -45,6 +45,7 @@ GLOBAL paging_smp_init_failure_stage
 GLOBAL paging_smp_init_failure_status
 GLOBAL paging_smp_find_cpu
 GLOBAL paging_smp_set_ipi_sender
+GLOBAL paging_smp_bsp_root_handoff
 GLOBAL paging_smp_cpu_online
 GLOBAL paging_smp_cpu_set_root
 GLOBAL paging_smp_cpu_offline
@@ -352,6 +353,8 @@ paging_smp_root_registered_locked:
     mov eax, [rdx + PAGING_ROOT_DESCRIPTOR.flags]
     cmp eax, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_FIRMWARE_COVERED)
     je .root_reg_good
+    cmp eax, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_KERNEL_COVERED)
+    je .root_reg_good
     jmp .root_reg_bad
 .root_reg_next:
     inc r8d
@@ -425,6 +428,8 @@ paging_smp_find_root_info_locked:
     jne .find_root_info_next
     mov ecx, [rax + PAGING_ROOT_DESCRIPTOR.flags]
     cmp ecx, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_FIRMWARE_COVERED)
+    je .find_root_info_yes
+    cmp ecx, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_KERNEL_COVERED)
     je .find_root_info_yes
     jmp .find_root_info_no
 .find_root_info_yes:
@@ -1070,6 +1075,125 @@ paging_smp_cpu_online:
 ; Change one online CPU's root membership as part of a future serialized CR3
 ; switch. This routine does not execute MOV CR3. RDI=info, RSI=APIC ID,
 ; RDX=new root PA, RCX=root-set generation.
+; One-time BSP handoff immediately after the kernel root becomes live.
+; Unlike ordinary root changes, the CPU record still names the now-inactive
+; firmware root, so the general reclamation gate cannot be used recursively.
+; This narrow path requires a single online BSP, no installed transport, an
+; empty mailbox, the owned mutation lock, and a live CR3 matching a registered
+; active kernel-covered root.
+; RDI=PAGING_SMP_INFO*, ESI=BSP APIC ID, RDX=live root physical, RCX=root generation.
+paging_smp_bsp_root_handoff:
+    test rdi, rdi
+    jz .bsp_handoff_invalid_nostack
+    test rdi, 7
+    jnz .bsp_handoff_invalid_nostack
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    mov rbx, rdi
+    mov ebp, esi
+    mov r12, rdx
+    mov r13, rcx
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .bsp_handoff_busy
+    call paging_smp_current_apic_id
+    cmp eax, ebp
+    jne .bsp_handoff_owner
+    mov rax, cr3
+    and rax, -4096
+    cmp rax, r12
+    jne .bsp_handoff_root
+    call paging_global_lock_is_owned
+    test eax, eax
+    jz .bsp_handoff_busy
+    cmp [rel paging_smp_global_info_pointer], rbx
+    jne .bsp_handoff_state
+    cmp dword [rbx + PAGING_SMP_INFO.flags], (PAGING_SMP_FLAG_VALID | PAGING_SMP_FLAG_READY)
+    jne .bsp_handoff_state
+    cmp dword [rbx + PAGING_SMP_INFO.online_count], 1
+    jne .bsp_handoff_state
+    cmp qword [rbx + PAGING_SMP_INFO.send_ipi], 0
+    jne .bsp_handoff_state
+    cmp qword [rbx + PAGING_SMP_INFO.send_cookie], 0
+    jne .bsp_handoff_state
+    cmp qword [rbx + PAGING_SMP_INFO.pending_generation], 0
+    jne .bsp_handoff_state
+    cmp qword [rbx + PAGING_SMP_INFO.pending_root_physical], 0
+    jne .bsp_handoff_state
+    cmp qword [rbx + PAGING_SMP_INFO.pending_root_generation], 0
+    jne .bsp_handoff_state
+    cmp qword [rbx + PAGING_SMP_INFO.pending_virtual_address], 0
+    jne .bsp_handoff_state
+    cmp qword [rbx + PAGING_SMP_INFO.pending_target_mask], 0
+    jne .bsp_handoff_state
+    cmp qword [rbx + PAGING_SMP_INFO.pending_ack_mask], 0
+    jne .bsp_handoff_state
+    cmp dword [rbx + PAGING_SMP_INFO.pending_scope], 0
+    jne .bsp_handoff_state
+    cmp dword [rbx + PAGING_SMP_INFO.pending_count], 0
+    jne .bsp_handoff_state
+    cmp qword [rbx + PAGING_SMP_INFO.generation], -1
+    je .bsp_handoff_generation
+
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call paging_smp_find_root_info_locked
+    test rax, rax
+    jz .bsp_handoff_root
+    mov r14, rax
+    mov rdi, rbx
+    mov esi, ebp
+    call paging_smp_find_cpu
+    test rax, rax
+    jz .bsp_handoff_missing
+    cmp dword [rax + PAGING_SMP_CPU.flags], (PAGING_SMP_CPU_FLAG_VALID | PAGING_SMP_CPU_FLAG_PRESENT | PAGING_SMP_CPU_FLAG_BSP | PAGING_SMP_CPU_FLAG_ONLINE)
+    jne .bsp_handoff_state
+    cmp dword [rax + PAGING_SMP_CPU.reserved], 0
+    jne .bsp_handoff_state
+    mov [rax + PAGING_SMP_CPU.active_root_physical], r12
+    mov [rax + PAGING_SMP_CPU.active_root_generation], r13
+    mov edx, [r14 + PAGING_INFO.virtual_address_bits]
+    mov [rax + PAGING_SMP_CPU.virtual_address_bits], edx
+    mov edx, [r14 + PAGING_INFO.level_count]
+    mov [rax + PAGING_SMP_CPU.level_count], edx
+    mov edx, [r14 + PAGING_INFO.flags]
+    mov [rax + PAGING_SMP_CPU.paging_flags], edx
+    inc qword [rbx + PAGING_SMP_INFO.generation]
+    xor eax, eax
+    jmp .bsp_handoff_done
+.bsp_handoff_root:
+    mov eax, PAGING_SMP_STATUS_ROOT
+    jmp .bsp_handoff_done
+.bsp_handoff_missing:
+    mov eax, PAGING_SMP_STATUS_NOT_FOUND
+    jmp .bsp_handoff_done
+.bsp_handoff_state:
+    mov eax, PAGING_SMP_STATUS_STATE
+    jmp .bsp_handoff_done
+.bsp_handoff_generation:
+    mov eax, PAGING_SMP_STATUS_GENERATION
+    jmp .bsp_handoff_done
+.bsp_handoff_busy:
+    mov eax, PAGING_SMP_STATUS_BUSY
+    jmp .bsp_handoff_done
+.bsp_handoff_owner:
+    mov eax, PAGING_SMP_STATUS_OWNER
+.bsp_handoff_done:
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.bsp_handoff_invalid_nostack:
+    mov eax, PAGING_SMP_STATUS_INVALID
+    ret
+
 paging_smp_cpu_set_root:
     push rbx
     push rbp
@@ -2119,12 +2243,28 @@ paging_smp_reclamation_allowed:
     ; CPU's actual CR3 membership, so only require a nonzero snapshot here.
     cmp qword [rax + PAGING_SMP_CPU.active_root_generation], 0
     je .reclaim_denied
-    mov r12, [rax + PAGING_SMP_CPU.active_root_physical]
-    mov rcx, [r13 + PAGING_ROOT_DESCRIPTOR.paging_info]
-    test rcx, rcx
+    ; The executing root may be any active descriptor in the sealed set.
+    ; Do not assume the active kernel root is descriptor zero: inactive roots
+    ; can precede it after registration. Reuse the locked exact-membership scan.
+    push rdi
+    push rdx
+    push r8
+    push r9
+    push r10
+    push r11
+    mov rdi, [rel paging_smp_global_info_pointer]
+    mov rsi, [rax + PAGING_SMP_CPU.active_root_physical]
+    mov rdx, [rbp + PAGING_ROOT_SET_INFO.generation]
+    call paging_smp_find_root_info_locked
+    mov r12, rax
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdx
+    pop rdi
+    test r12, r12
     jz .reclaim_denied
-    cmp [rcx + PAGING_INFO.root_physical], r12
-    jne .reclaim_denied
     jmp .reclaim_cpu_next
 .reclaim_cpu_offline:
     cmp qword [rax + PAGING_SMP_CPU.active_root_physical], 0

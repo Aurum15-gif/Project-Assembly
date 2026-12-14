@@ -1,9 +1,9 @@
-; Project Assembly - read-only Local APIC mode discovery and AP startup planning.
+; Project Assembly - Local APIC discovery, fixed-IPI transport, and AP startup planning.
 ;
-; This module intentionally does not enable/disable APIC mode, map LAPIC MMIO,
-; write ICR, configure the IDT, or start an AP. It validates the BSP's current
-; IA32_APIC_BASE state against CPUID and the checksum-validated MADT and builds
-; a command template for a later, separately validated AP-start transport.
+; Discovery and INIT/SIPI planning are read-only. The fixed TLB-IPI transport
+; writes only the already-enabled BSP's xAPIC/x2APIC ICR and requires the
+; owner-verified global paging lock with IF clear. INIT/SIPI delivery remains
+; outside this module.
 
 BITS 64
 DEFAULT REL
@@ -11,10 +11,17 @@ DEFAULT REL
 %include "include/cpu_info.inc"
 %include "include/madt_info.inc"
 %include "include/apic_info.inc"
+%include "include/paging_smp.inc"
 
 SECTION .text
 GLOBAL apic_probe_bsp
 GLOBAL apic_prepare_startup_sequence
+GLOBAL apic_send_fixed_ipi
+GLOBAL apic_tlb_ipi_eoi
+GLOBAL apic_send_tlb_ipi
+EXTERN paging_global_lock_is_owned
+EXTERN apic_info_record
+EXTERN lapic_mapping_status
 
 ; RDI=CPU_INFO*, RSI=MADT_INFO*, RDX=APIC_INFO*.
 ; EAX=APIC_STATUS_*.
@@ -492,4 +499,242 @@ apic_prepare_startup_sequence:
     ret
 .sequence_invalid_nostack:
     mov eax, APIC_STATUS_INVALID
+    ret
+
+
+; apic_send_fixed_ipi(RDI=APIC_INFO*, RSI=destination APIC ID, EDX=vector).
+; Requires IF=0 and the caller-owned global paging mutation lock. This bounded
+; transport sends only the reserved TLB vector; it never sends INIT or SIPI.
+; Returns APIC_STATUS_* and waits for ICR delivery completion.
+apic_send_fixed_ipi:
+    test rdi, rdi
+    jz .fixed_ipi_invalid_nostack
+    test rdi, 7
+    jnz .fixed_ipi_invalid_nostack
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13d, esi
+    mov r14d, edx
+    lea rax, [rel apic_info_record]
+    cmp r12, rax
+    jne .fixed_ipi_invalid
+
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .fixed_ipi_lock
+    cmp r14d, PAGING_SMP_VECTOR_TLB
+    jne .fixed_ipi_invalid
+    cmp qword [r12 + APIC_INFO.reserved1], 0
+    jne .fixed_ipi_invalid
+    mov eax, [r12 + APIC_INFO.flags]
+    test eax, ~APIC_INFO_FLAG_MASK
+    jnz .fixed_ipi_state
+    and eax, (APIC_INFO_FLAG_VALID | APIC_INFO_FLAG_ENABLED | APIC_INFO_FLAG_BSP | APIC_INFO_FLAG_TOPOLOGY_COMPLETE)
+    cmp eax, (APIC_INFO_FLAG_VALID | APIC_INFO_FLAG_ENABLED | APIC_INFO_FLAG_BSP | APIC_INFO_FLAG_TOPOLOGY_COMPLETE)
+    jne .fixed_ipi_state
+
+    call paging_global_lock_is_owned
+    test eax, eax
+    jz .fixed_ipi_lock
+
+    mov eax, [r12 + APIC_INFO.mode]
+    cmp eax, APIC_MODE_XAPIC
+    je .fixed_ipi_xapic
+    cmp eax, APIC_MODE_X2APIC
+    jne .fixed_ipi_invalid
+    test dword [r12 + APIC_INFO.flags], APIC_INFO_FLAG_X2APIC
+    jz .fixed_ipi_state
+
+    ; x2APIC ICR is a single 64-bit MSR write; the destination ID occupies
+    ; the high dword, preserving the complete architectural APIC ID.
+    mov r15d, APIC_ICR_POLL_BUDGET
+.fixed_ipi_x2_wait:
+    mov ecx, APIC_MSR_X2APIC_ICR
+    rdmsr
+    test eax, APIC_ICR_DELIVERY_STATUS
+    jz .fixed_ipi_x2_send
+    pause
+    dec r15d
+    jnz .fixed_ipi_x2_wait
+    jmp .fixed_ipi_timeout
+.fixed_ipi_x2_send:
+    mov ecx, APIC_MSR_X2APIC_ICR
+    mov eax, r14d
+    or eax, APIC_ICR_FIXED_ASSERT_EDGE
+    mov edx, r13d
+    wrmsr
+    mov r15d, APIC_ICR_POLL_BUDGET
+.fixed_ipi_x2_poll:
+    mov ecx, APIC_MSR_X2APIC_ICR
+    rdmsr
+    test eax, APIC_ICR_DELIVERY_STATUS
+    jz .fixed_ipi_ok
+    pause
+    dec r15d
+    jnz .fixed_ipi_x2_poll
+    jmp .fixed_ipi_timeout
+
+.fixed_ipi_xapic:
+    cmp dword [rel lapic_mapping_status], 1
+    jne .fixed_ipi_state
+    test dword [r12 + APIC_INFO.flags], APIC_INFO_FLAG_X2APIC
+    jnz .fixed_ipi_state
+    cmp r13d, 0xFF
+    ja .fixed_ipi_unsupported
+    mov rbx, [r12 + APIC_INFO.local_apic_base]
+    test rbx, rbx
+    jz .fixed_ipi_state
+    test rbx, 0xFFF
+    jnz .fixed_ipi_state
+    mov r15d, APIC_ICR_POLL_BUDGET
+.fixed_ipi_xapic_wait:
+    mov eax, [rbx + APIC_XAPIC_ICR_LOW_OFFSET]
+    test eax, APIC_ICR_DELIVERY_STATUS
+    jz .fixed_ipi_xapic_send
+    pause
+    dec r15d
+    jnz .fixed_ipi_xapic_wait
+    jmp .fixed_ipi_timeout
+.fixed_ipi_xapic_send:
+    mov eax, r13d
+    shl eax, 24
+    mov [rbx + APIC_XAPIC_ICR_HIGH_OFFSET], eax
+    mfence
+    mov eax, r14d
+    or eax, APIC_ICR_FIXED_ASSERT_EDGE
+    mov [rbx + APIC_XAPIC_ICR_LOW_OFFSET], eax
+    mov r15d, APIC_ICR_POLL_BUDGET
+.fixed_ipi_xapic_poll:
+    mov eax, [rbx + APIC_XAPIC_ICR_LOW_OFFSET]
+    test eax, APIC_ICR_DELIVERY_STATUS
+    jz .fixed_ipi_ok
+    pause
+    dec r15d
+    jnz .fixed_ipi_xapic_poll
+    jmp .fixed_ipi_timeout
+
+.fixed_ipi_ok:
+    xor eax, eax
+    jmp .fixed_ipi_done
+.fixed_ipi_invalid:
+    mov eax, APIC_STATUS_INVALID
+    jmp .fixed_ipi_done
+.fixed_ipi_state:
+    mov eax, APIC_STATUS_STATE
+    jmp .fixed_ipi_done
+.fixed_ipi_lock:
+    mov eax, APIC_STATUS_LOCK
+    jmp .fixed_ipi_done
+.fixed_ipi_unsupported:
+    mov eax, APIC_STATUS_UNSUPPORTED
+    jmp .fixed_ipi_done
+.fixed_ipi_timeout:
+    mov eax, APIC_STATUS_TIMEOUT
+.fixed_ipi_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.fixed_ipi_invalid_nostack:
+    mov eax, APIC_STATUS_INVALID
+    ret
+
+; Complete a received TLB fixed IPI with the mode-specific local APIC EOI.
+; RDI=the published APIC_INFO record. This is kept in the APIC module so the
+; generic exception dispatcher contains no APIC MSR or MMIO instructions.
+apic_tlb_ipi_eoi:
+    test rdi, rdi
+    jz .tlb_ipi_eoi_done
+    lea rax, [rel apic_info_record]
+    cmp rdi, rax
+    jne .tlb_ipi_eoi_done
+    cmp dword [rdi + APIC_INFO.mode], APIC_MODE_X2APIC
+    jne .tlb_ipi_eoi_xapic
+    mov ecx, APIC_MSR_X2APIC_EOI
+    xor eax, eax
+    xor edx, edx
+    wrmsr
+    ret
+.tlb_ipi_eoi_xapic:
+    cmp dword [rdi + APIC_INFO.mode], APIC_MODE_XAPIC
+    jne .tlb_ipi_eoi_done
+    mov rax, [rdi + APIC_INFO.local_apic_base]
+    test rax, rax
+    jz .tlb_ipi_eoi_done
+    mov dword [rax + APIC_XAPIC_EOI_OFFSET], 0
+.tlb_ipi_eoi_done:
+    ret
+
+; paging_smp send_ipi callback:
+; RDI=destination APIC ID, RSI=vector, RDX=generation,
+; RCX=destination PAGING_SMP_CPU *, R8=APIC_INFO* cookie.
+; Returns EAX=1 only after the bounded hardware IPI write completes.
+; The caller already owns the global mutation lock; this routine never takes it.
+apic_send_tlb_ipi:
+    test rcx, rcx
+    jz .tlb_ipi_callback_invalid_nostack
+    test rcx, (PAGING_SMP_CPU_size - 1)
+    jnz .tlb_ipi_callback_invalid_nostack
+    test r8, r8
+    jz .tlb_ipi_callback_invalid_nostack
+    test r8, 7
+    jnz .tlb_ipi_callback_invalid_nostack
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12d, edi
+    mov r13d, esi
+    mov r14, rdx
+    mov r15, rcx
+    mov rbx, r8
+    lea rax, [rel apic_info_record]
+    cmp rbx, rax
+    jne .tlb_ipi_callback_invalid
+
+    test r14, r14
+    jz .tlb_ipi_callback_invalid
+    cmp r13d, PAGING_SMP_VECTOR_TLB
+    jne .tlb_ipi_callback_invalid
+    cmp [r15 + PAGING_SMP_CPU.apic_id], r12d
+    jne .tlb_ipi_callback_invalid
+    cmp [r15 + PAGING_SMP_CPU.request_generation], r14
+    jne .tlb_ipi_callback_invalid
+    mov eax, [r15 + PAGING_SMP_CPU.flags]
+    test eax, ~PAGING_SMP_CPU_FLAG_MASK
+    jnz .tlb_ipi_callback_invalid
+    and eax, (PAGING_SMP_CPU_FLAG_VALID | PAGING_SMP_CPU_FLAG_PRESENT | PAGING_SMP_CPU_FLAG_ONLINE)
+    cmp eax, (PAGING_SMP_CPU_FLAG_VALID | PAGING_SMP_CPU_FLAG_PRESENT | PAGING_SMP_CPU_FLAG_ONLINE)
+    jne .tlb_ipi_callback_invalid
+
+    mov rdi, rbx
+    mov esi, r12d
+    mov edx, r13d
+    call apic_send_fixed_ipi
+    test eax, eax
+    jnz .tlb_ipi_callback_failed
+    mov eax, 1
+    jmp .tlb_ipi_callback_done
+.tlb_ipi_callback_invalid:
+    xor eax, eax
+    jmp .tlb_ipi_callback_done
+.tlb_ipi_callback_failed:
+    xor eax, eax
+.tlb_ipi_callback_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.tlb_ipi_callback_invalid_nostack:
+    xor eax, eax
     ret

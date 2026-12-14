@@ -1,3 +1,16 @@
+## BSP TLB IPI transport (Milestone 188)
+
+M188 installs the write-once `apic_send_tlb_ipi` callback under the owner-aware
+global paging lock and enables IDT vector 0xF1. The callback validates the
+destination CPU descriptor and exact request generation, then sends only a
+fixed TLB-vector IPI using bounded xAPIC ICR or x2APIC ICR delivery. The vector
+handler resolves the current APIC ID, routes live requests to
+`paging_smp_handle_tlb_ipi`, and issues the mode-specific EOI. Startup sends a
+real self-IPI to the BSP and requires the armed handler branch to acknowledge
+it before READY. APs remain PRESENT/OFFLINE; this proves local delivery and
+callback wiring, not remote shootdown or AP startup. Native validation is
+pending at this checkpoint.
+
 ## BSP scheduler and kernel threads (Milestone 187)
 
 A preemptive BSP round-robin scheduler runs two kernel threads on separate
