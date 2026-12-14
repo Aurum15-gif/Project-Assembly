@@ -275,6 +275,7 @@ class QemuBootHarnessTests(unittest.TestCase):
         qemu = root / "fake-qemu"
         fixture_progress = list(BOOT_PROGRESS_MARKERS)
         fixture_progress[fixture_progress.index(APIC_TIMER_MARKER)] += " 0000000000000001"
+        fixture_progress[fixture_progress.index(AP_INIT_MARKER)] += " 0000000000000001"
         fixture_progress.insert(
             fixture_progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE
         )
