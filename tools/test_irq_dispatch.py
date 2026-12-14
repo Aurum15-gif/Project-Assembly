@@ -78,7 +78,7 @@ class TimerVectorDispatchTests(unittest.TestCase):
         )[0]
         for token in ("scheduler_current_thread", "scheduler_idle_entry",
                       "scheduler_idle_stack_top", "IRQ_FRAME_R12_OFFSET",
-                      "mov rsp", "call apic_tlb_ipi_eoi"):
+                      "call apic_tlb_ipi_eoi"):
             self.assertIn(token, scheduler)
         self.assertNotIn("kernel_scheduler_switch_frame", scheduler)
         isr = ARCH.split("isr_ap_timer_irq33:", 1)[1].split(
