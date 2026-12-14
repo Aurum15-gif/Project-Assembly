@@ -523,7 +523,7 @@ apic_send_fixed_ipi:
     jnz .fixed_ipi_lock
     cmp r14d, PAGING_SMP_VECTOR_TLB
     jne .fixed_ipi_invalid
-    cmp dword [r12 + APIC_INFO.reserved1], 0
+    cmp qword [r12 + APIC_INFO.reserved1], 0
     jne .fixed_ipi_invalid
     mov eax, [r12 + APIC_INFO.flags]
     test eax, ~APIC_INFO_FLAG_MASK
