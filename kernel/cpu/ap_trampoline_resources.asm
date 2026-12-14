@@ -251,7 +251,7 @@ ap_trampoline_resources_allocate:
     jz .invalid
     test r8, 7
     jnz .invalid
-    mov rax, [r13 + PAGE_ALLOCATOR_INFO.free_range_capacity]
+    mov eax, [r13 + PAGE_ALLOCATOR_INFO.free_range_capacity]
     shl rax, 4
     add rax, r8
     jc .invalid
