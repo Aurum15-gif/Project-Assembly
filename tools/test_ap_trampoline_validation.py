@@ -713,7 +713,7 @@ class ReferenceTests(unittest.TestCase):
 
     def test_entry_code_extent_requires_full_kernel_reservation_coverage(self):
         without_kernel = tuple(r for r in Context().reservations if r.kind != RES_KERNEL)
-        with self.assertRaisesRegex(Reject, "reservation-set"):
+        with self.assertRaisesRegex(Reject, "reservation-storage"):
             validate_root(Request(), replace(Context(), reservations=without_kernel))
 
         for reservation in (
