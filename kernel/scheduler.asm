@@ -110,13 +110,13 @@ kernel_scheduler_ap_idle:
     ; Entered through the synthetic IRQ_FRAME with IF clear. Publish that the
     ; per-CPU idle thread is executing before the BSP accepts AP startup.
     mov r12, rdi
+    cmp dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_READY
+    jne .ap_scheduler_idle_fault
     sub rsp, 8
     call apic_enable_local
     add rsp, 8
     test eax, eax
     jnz .ap_scheduler_admission_failed
-    cmp dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_READY
-    jne .ap_scheduler_idle_fault
     mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING
     mfence
 .ap_scheduler_admission_wait:
