@@ -2026,6 +2026,49 @@ kernel_entry:
     mov edi, [r13 + PAGE_ACCESS_INFO.last_error]
     call arch_serial_write_hex64
     mov r12, [r13 + PAGE_ACCESS_INFO.mappings_pointer]
+    lea rdi, [rel serial_ap_startup_init_row1]
+    call arch_serial_write
+    lea r14, [r12 + PAGE_ACCESS_RANGE_size]
+    mov rdi, [r14 + PAGE_ACCESS_RANGE.virtual_base]
+    call arch_serial_write_hex64
+    mov rdi, [r14 + PAGE_ACCESS_RANGE.physical_base]
+    call arch_serial_write_hex64
+    mov rdi, [r14 + PAGE_ACCESS_RANGE.page_count]
+    call arch_serial_write_hex64
+    mov edi, [r14 + PAGE_ACCESS_RANGE.owner_id]
+    call arch_serial_write_hex64
+    mov edi, [r14 + PAGE_ACCESS_RANGE.flags]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_startup_init_owner_rows]
+    call arch_serial_write
+    mov r13, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]
+    mov r12, [r13 + PAGE_ALLOCATOR_INFO.owners_pointer]
+    mov r15d, [r13 + PAGE_ALLOCATOR_INFO.owner_count]
+    xor ebx, ebx
+.ap_init_diag_owner_loop:
+    cmp ebx, r15d
+    jae .ap_init_diag_owner_done
+    mov r14, rbx
+    imul r14, PAGE_OWNER_RANGE_size
+    add r14, r12
+    mov rax, [r14 + PAGE_OWNER_RANGE.base]
+    cmp rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    je .ap_init_diag_owner_print
+    cmp rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    jne .ap_init_diag_owner_next
+.ap_init_diag_owner_print:
+    mov rdi, [r14 + PAGE_OWNER_RANGE.base]
+    call arch_serial_write_hex64
+    mov rdi, [r14 + PAGE_OWNER_RANGE.page_count]
+    call arch_serial_write_hex64
+    mov edi, [r14 + PAGE_OWNER_RANGE.owner_id]
+    call arch_serial_write_hex64
+    mov edi, [r14 + PAGE_OWNER_RANGE.flags]
+    call arch_serial_write_hex64
+.ap_init_diag_owner_next:
+    inc ebx
+    jmp .ap_init_diag_owner_loop
+.ap_init_diag_owner_done:
     lea rdi, [rel serial_ap_startup_init_row33]
     call arch_serial_write
     lea r14, [r12 + (33 * PAGE_ACCESS_RANGE_size)]
@@ -3823,6 +3866,10 @@ serial_ap_startup_init_registry:
     db 'Project Assembly: AP init registry count/capacity/generation/row VA/PA/pages/owner/flags/aliases/physical bases (hex): ', 0
 serial_ap_startup_init_last_error:
     db 'Project Assembly: AP access registry last_error (hex): ', 0
+serial_ap_startup_init_row1:
+    db 'Project Assembly: AP registry row 1 VA/PA/pages/owner/flags (hex): ', 0
+serial_ap_startup_init_owner_rows:
+    db 'Project Assembly: AP allocator owner rows matching stack/local base (hex): ', 0
 serial_ap_startup_init_row33:
     db 'Project Assembly: AP registry row 33 VA/PA/pages/owner/flags (hex): ', 0
 serial_ap_startup_init_row34:
