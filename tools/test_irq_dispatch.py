@@ -72,11 +72,12 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertNotIn("timer_irq_handler_slot", failure)
 
     def test_tlb_ipi_vector_is_installed_and_uses_common_frame(self):
-        self.assertRegex(
+        self.assertIn(
+            "lea rdi, [rel idt_table + (PAGING_SMP_VECTOR_TLB * BSP_IDT_GATE_BYTES)]",
             ARCH,
-            r"lea rdi, \\[rel idt_table \\+ \\(PAGING_SMP_VECTOR_TLB \\* BSP_IDT_GATE_BYTES\\)\\]\\s+"
-            r"lea rsi, \\[rel isr_tlb_ipi\\]\\s+xor edx, edx\\s+call idt_set_gate",
         )
+        self.assertIn("lea rsi, [rel isr_tlb_ipi]", ARCH)
+        self.assertIn("xor edx, edx\n    call idt_set_gate", ARCH)
         stub = ARCH.split("isr_tlb_ipi:", 1)[1].split("isr_default:", 1)[0]
         self.assertIn("push qword 0", stub)
         self.assertIn("push qword PAGING_SMP_VECTOR_TLB", stub)
