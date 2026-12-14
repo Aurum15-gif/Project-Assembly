@@ -84,6 +84,7 @@ from qemu_boot_test import (
 
 def ready_progress_output(markers=BOOT_PROGRESS_MARKERS, *, ap_init="delivered", ap_resource=None, ap_resource_map=None) -> str:
     progress = list(markers)
+    apic_ids = range(1, QEMU_VCPU_COUNT)
     if APIC_TIMER_MARKER in progress:
         progress[progress.index(APIC_TIMER_MARKER)] += " 0000000000000001"
     if ap_resource is None:
@@ -91,11 +92,14 @@ def ready_progress_output(markers=BOOT_PROGRESS_MARKERS, *, ap_init="delivered",
     if AP_RESOURCE_GATE_MARKER in progress:
         batch_index = progress.index(AP_RESOURCE_BATCH_MARKER)
         if ap_resource == "reserved":
-            for apic_id in range(QEMU_VCPU_COUNT - 1, 0, -1):
-                progress.insert(batch_index, AP_RESOURCE_RESERVED_MARKER + f" {apic_id:016X}")
-            progress[batch_index + QEMU_VCPU_COUNT - 1] = (
-                AP_RESOURCE_BATCH_MARKER + f" {QEMU_VCPU_COUNT - 1:016X}"
-            )
+            reservations = [
+                AP_RESOURCE_RESERVED_MARKER + f" {apic_id:016X}"
+                for apic_id in apic_ids
+            ]
+            progress[batch_index:batch_index + 1] = [
+                *reservations,
+                AP_RESOURCE_BATCH_MARKER + f" {QEMU_VCPU_COUNT - 1:016X}",
+            ]
         elif ap_resource == "skipped":
             progress.insert(batch_index, AP_RESOURCE_SKIPPED_MARKER)
             progress[batch_index + 1] = AP_RESOURCE_BATCH_MARKER + " 0000000000000000"
@@ -106,7 +110,10 @@ def ready_progress_output(markers=BOOT_PROGRESS_MARKERS, *, ap_init="delivered",
     if AP_RESOURCE_MAP_GATE_MARKER in progress:
         index = progress.index(AP_RESOURCE_MAP_GATE_MARKER)
         if ap_resource_map == "mapped":
-            progress.insert(index, AP_RESOURCE_MAPPED_MARKER + " 0000000000000001")
+            progress[index:index] = [
+                AP_RESOURCE_MAPPED_MARKER + f" {apic_id:016X}"
+                for apic_id in apic_ids
+            ]
         elif ap_resource_map == "skipped":
             progress.insert(index, AP_RESOURCE_MAP_SKIPPED_MARKER)
         else:
@@ -114,48 +121,33 @@ def ready_progress_output(markers=BOOT_PROGRESS_MARKERS, *, ap_init="delivered",
     if AP_INIT_COMPLETE_MARKER in progress:
         index = progress.index(AP_TRAMPOLINE_READY_MARKER)
         if ap_init == "delivered":
-            progress.insert(index, AP_INIT_MARKER + " 0000000000000001")
+            groups = []
+            for apic_id in apic_ids:
+                value = f" {apic_id:016X}"
+                groups.extend((
+                    AP_INIT_MARKER + value,
+                    AP_TRAMPOLINE_READY_MARKER + value,
+                    AP_TRAMPOLINE_ARRIVED_MARKER + value,
+                    AP_SCHEDULER_READY_MARKER + value,
+                    AP_SCHEDULER_IDLE_MARKER + value,
+                ))
+            progress[index:index + 4] = groups
         elif ap_init == "skipped":
+            progress[index:index + 4] = [
+                AP_TRAMPOLINE_SKIPPED_MARKER,
+                AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER,
+                AP_SCHEDULER_SKIPPED_MARKER,
+                AP_SCHEDULER_IDLE_SKIPPED_MARKER,
+            ]
             progress.insert(index, AP_INIT_SKIPPED_MARKER)
         else:
             raise ValueError("unknown AP INIT fixture mode")
-
-    if AP_TRAMPOLINE_READY_MARKER in progress:
-        index = progress.index(AP_TRAMPOLINE_READY_MARKER)
-        if ap_init == "delivered":
-            progress[index] = AP_TRAMPOLINE_READY_MARKER + " 0000000000000001"
-        elif ap_init == "skipped":
-            progress[index] = AP_TRAMPOLINE_SKIPPED_MARKER
-        else:
-            raise ValueError("unknown AP trampoline fixture mode")
-    if AP_TRAMPOLINE_ARRIVED_MARKER in progress:
-        index = progress.index(AP_TRAMPOLINE_ARRIVED_MARKER)
-        if ap_init == "delivered":
-            progress[index] = AP_TRAMPOLINE_ARRIVED_MARKER + " 0000000000000001"
-        elif ap_init == "skipped":
-            progress[index] = AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER
-        else:
-            raise ValueError("unknown AP trampoline fixture mode")
-    if AP_SCHEDULER_READY_MARKER in progress:
-        index = progress.index(AP_SCHEDULER_READY_MARKER)
-        if ap_init == "delivered":
-            progress[index] = AP_SCHEDULER_READY_MARKER + " 0000000000000001"
-        elif ap_init == "skipped":
-            progress[index] = AP_SCHEDULER_SKIPPED_MARKER
-        else:
-            raise ValueError("unknown AP scheduler fixture mode")
-    if AP_SCHEDULER_IDLE_MARKER in progress:
-        index = progress.index(AP_SCHEDULER_IDLE_MARKER)
-        if ap_init == "delivered":
-            progress[index] = AP_SCHEDULER_IDLE_MARKER + " 0000000000000001"
-        elif ap_init == "skipped":
-            progress[index] = AP_SCHEDULER_IDLE_SKIPPED_MARKER
-        else:
-            raise ValueError("unknown AP idle fixture mode")
     if AP_ONLINE_MARKER in progress:
         index = progress.index(AP_ONLINE_MARKER)
         if ap_init == "delivered":
-            progress[index] = AP_ONLINE_MARKER + " 0000000000000001"
+            progress[index:index + 1] = [
+                AP_ONLINE_MARKER + f" {apic_id:016X}" for apic_id in apic_ids
+            ]
         elif ap_init == "skipped":
             progress[index] = AP_ONLINE_SKIPPED_MARKER
         else:
@@ -163,7 +155,9 @@ def ready_progress_output(markers=BOOT_PROGRESS_MARKERS, *, ap_init="delivered",
     if AP_REMOTE_TLB_MARKER in progress:
         index = progress.index(AP_REMOTE_TLB_MARKER)
         if ap_init == "delivered":
-            progress[index] = AP_REMOTE_TLB_MARKER + " 0000000000000001"
+            progress[index:index + 1] = [
+                AP_REMOTE_TLB_MARKER + f" {apic_id:016X}" for apic_id in apic_ids
+            ]
         elif ap_init == "skipped":
             progress[index] = AP_REMOTE_TLB_SKIPPED_MARKER
         else:
@@ -171,8 +165,13 @@ def ready_progress_output(markers=BOOT_PROGRESS_MARKERS, *, ap_init="delivered",
     if AP_LOCAL_TIMER_MARKER in progress:
         index = progress.index(AP_LOCAL_TIMER_MARKER)
         if ap_init == "delivered":
-            progress[index] = AP_LOCAL_TIMER_MARKER + " 0000000000000001"
-            progress.insert(index + 1, AP_LOCAL_TIMER_COUNT_MARKER + " 0000000000000001")
+            records = []
+            for apic_id in apic_ids:
+                records.extend((
+                    AP_LOCAL_TIMER_MARKER + f" {apic_id:016X}",
+                    AP_LOCAL_TIMER_COUNT_MARKER + " 0000000000000001",
+                ))
+            progress[index:index + 1] = records
         elif ap_init == "skipped":
             progress[index] = AP_LOCAL_TIMER_SKIPPED_MARKER
         else:
@@ -180,12 +179,15 @@ def ready_progress_output(markers=BOOT_PROGRESS_MARKERS, *, ap_init="delivered",
     if AP_LOCAL_SCHEDULER_MARKER in progress:
         index = progress.index(AP_LOCAL_SCHEDULER_MARKER)
         if ap_init == "delivered":
-            progress[index] = AP_LOCAL_SCHEDULER_MARKER + " 0000000000000001"
-            progress[index + 1:index + 1] = (
-                AP_LOCAL_SCHEDULER_A_RUNS_MARKER + " 0000000000000001",
-                AP_LOCAL_SCHEDULER_B_RUNS_MARKER + " 0000000000000001",
-                AP_LOCAL_SCHEDULER_SWITCHES_MARKER + " 0000000000000002",
-            )
+            records = []
+            for apic_id in apic_ids:
+                records.extend((
+                    AP_LOCAL_SCHEDULER_MARKER + f" {apic_id:016X}",
+                    AP_LOCAL_SCHEDULER_A_RUNS_MARKER + " 0000000000000001",
+                    AP_LOCAL_SCHEDULER_B_RUNS_MARKER + " 0000000000000001",
+                    AP_LOCAL_SCHEDULER_SWITCHES_MARKER + " 0000000000000002",
+                ))
+            progress[index:index + 1] = records
         elif ap_init == "skipped":
             progress[index] = AP_LOCAL_SCHEDULER_SKIPPED_MARKER
         else:
