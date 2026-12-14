@@ -6,12 +6,7 @@ global kernel_scheduler_init
 global kernel_scheduler_tick
 global kernel_scheduler_switch_frame
 global kernel_scheduler_enabled
-global kernel_scheduler_debug_frame
-global kernel_scheduler_debug_rip
-global kernel_scheduler_debug_cs
-global kernel_scheduler_debug_rflags
 extern arch_serial_write
-extern arch_serial_write_hex64
 extern kernel_scheduler_report_ready
 section .text progbits alloc exec nowrite align=16
 
@@ -24,7 +19,7 @@ kernel_scheduler_init:
     mov byte [rel kernel_scheduler_ready], 0
     mov qword [rel kernel_scheduler_switch_frame], 0
     lea rdi, [rel kernel_thread_a_stack_top]
-    sub rdi, IRQ_FRAME_size + 8
+    sub rdi, IRQ_FRAME_size
     mov rsi, rdi
     xor eax, eax
     mov ecx, IRQ_FRAME_size / 8
@@ -33,13 +28,16 @@ kernel_scheduler_init:
     lea rax, [rel kernel_scheduler_thread_a]
     mov [rdi + IRQ_FRAME_RIP_OFFSET], rax
     mov qword [rdi + IRQ_FRAME_CS_OFFSET], BSP_KERNEL_CS_SELECTOR
-    ; New threads start with IF clear, enabling it only at their first wait.
+    ; IRETQ in 64-bit mode always restores RSP and SS as well as RIP/CS/RFLAGS.
+    ; Start with IF clear; the thread enables interrupts only at its first wait.
     mov qword [rdi + IRQ_FRAME_RFLAGS_OFFSET], 0x2
-    lea rax, [rel kernel_scheduler_thread_exit]
-    mov [rdi + IRQ_FRAME_size], rax
+    lea rax, [rel kernel_thread_a_stack_top]
+    sub rax, 8
+    mov [rdi + IRQ_FRAME_RSP_OFFSET], rax
+    mov qword [rdi + IRQ_FRAME_SS_OFFSET], BSP_KERNEL_DS_SELECTOR
     mov [rel kernel_scheduler_thread_frames], rdi
     lea rdi, [rel kernel_thread_b_stack_top]
-    sub rdi, IRQ_FRAME_size + 8
+    sub rdi, IRQ_FRAME_size
     mov rsi, rdi
     xor eax, eax
     mov ecx, IRQ_FRAME_size / 8
@@ -49,26 +47,11 @@ kernel_scheduler_init:
     mov [rdi + IRQ_FRAME_RIP_OFFSET], rax
     mov qword [rdi + IRQ_FRAME_CS_OFFSET], BSP_KERNEL_CS_SELECTOR
     mov qword [rdi + IRQ_FRAME_RFLAGS_OFFSET], 0x2
-    lea rax, [rel kernel_scheduler_thread_exit]
-    mov [rdi + IRQ_FRAME_size], rax
+    lea rax, [rel kernel_thread_b_stack_top]
+    sub rax, 8
+    mov [rdi + IRQ_FRAME_RSP_OFFSET], rax
+    mov qword [rdi + IRQ_FRAME_SS_OFFSET], BSP_KERNEL_DS_SELECTOR
     mov [rel kernel_scheduler_thread_frames + 8], rdi
-
-    ; Temporary native-boot diagnostics: confirm both synthetic frames and
-    ; their CS selectors before the first timer-driven context switch.
-    sub rsp, 8
-    lea rdi, [rel scheduler_frame_debug]
-    call arch_serial_write
-    mov rdi, [rel kernel_scheduler_thread_frames]
-    call arch_serial_write_hex64
-    mov rdi, [rel kernel_scheduler_thread_frames + 8]
-    call arch_serial_write_hex64
-    mov rax, [rel kernel_scheduler_thread_frames]
-    mov rdi, [rax + IRQ_FRAME_CS_OFFSET]
-    call arch_serial_write_hex64
-    mov rax, [rel kernel_scheduler_thread_frames + 8]
-    mov rdi, [rax + IRQ_FRAME_CS_OFFSET]
-    call arch_serial_write_hex64
-    add rsp, 8
 
     mov byte [rel kernel_scheduler_enabled], 1
     xor eax, eax
@@ -91,13 +74,6 @@ kernel_scheduler_tick:
     xor eax, 1
     mov [rel kernel_scheduler_current], al
     mov rax, [rdx + rax * 8]
-    mov [rel kernel_scheduler_debug_frame], rax
-    mov rcx, [rax + IRQ_FRAME_RIP_OFFSET]
-    mov [rel kernel_scheduler_debug_rip], rcx
-    mov rcx, [rax + IRQ_FRAME_CS_OFFSET]
-    mov [rel kernel_scheduler_debug_cs], rcx
-    mov rcx, [rax + IRQ_FRAME_RFLAGS_OFFSET]
-    mov [rel kernel_scheduler_debug_rflags], rcx
     mov [rel kernel_scheduler_switch_frame], rax
     ret
 
@@ -154,28 +130,13 @@ kernel_scheduler_thread_b:
     hlt
     jmp .scheduler_thread_b_loop
 
-kernel_scheduler_thread_exit:
-    cli
-.scheduler_thread_exit_halt:
-    hlt
-    jmp .scheduler_thread_exit_halt
-
 section .rdata progbits alloc noexec nowrite align=8
-scheduler_frame_debug: db 'Project Assembly: scheduler frame pointers and CS selectors (hex): ', 0
 scheduler_thread_a_output: db 'A', 13, 10, 0
 scheduler_thread_b_output: db 'B', 13, 10, 0
 
 section .bss nobits alloc noexec write align=16
 alignb 8
 kernel_scheduler_switch_frame:
-    resq 1
-kernel_scheduler_debug_frame:
-    resq 1
-kernel_scheduler_debug_rip:
-    resq 1
-kernel_scheduler_debug_cs:
-    resq 1
-kernel_scheduler_debug_rflags:
     resq 1
 kernel_scheduler_thread_frames: resq 2
 kernel_scheduler_enabled:
