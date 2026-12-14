@@ -730,7 +730,8 @@ kernel_elf64_materialize_backing:
     mov rcx, ELF64_USER_ADDRESS_LIMIT
     cmp rax, rcx
     ja .back_plan
-    mov rdx, [rdi + ELF64_PAGE_SEGMENT.first_page_offset]
+    ; The ABI field is 32-bit; zero-extend instead of consuming map_flags.
+    mov edx, [rdi + ELF64_PAGE_SEGMENT.first_page_offset]
     cmp edx, ELF64_PAGE_SIZE
     jae .back_plan
     mov [rsp + BACK_LOCAL_FIRST_OFFSET], rdx
@@ -1072,7 +1073,8 @@ kernel_elf64_materialize_backing:
     mov [rsp + BACK_LOCAL_ALIAS], rax
 
     mov rdi, [rsp + BACK_LOCAL_PAGE_SEG]
-    mov rax, [rdi + ELF64_PAGE_SEGMENT.first_page_offset]
+    ; The ABI field is 32-bit; zero-extend instead of consuming map_flags.
+    mov eax, [rdi + ELF64_PAGE_SEGMENT.first_page_offset]
     mov [rsp + BACK_LOCAL_FIRST_OFFSET], rax
     mov rax, [rdi + ELF64_PAGE_SEGMENT.file_size]
     mov [rsp + BACK_LOCAL_FILE_SIZE], rax
