@@ -177,10 +177,17 @@ the AP publishes ARRIVED. BSP retains the owner-verified global mutation lock
 through the AP-side proof and releases it only after checking the cache-ready
 state and matching APIC/launch/root tuple.
 
-The AP is still parked offline with IF clear. No scheduler state is initialized
-on the AP, it is not admitted to the online CPU inventory, and the BSP-only
-self-IPI smoke is not a remote TLB shootdown test. Stage 3 remains incomplete
-until all QEMU vCPUs are online and run threads. See `docs/AP_TRAMPOLINE.md`.
+M197–M198 prepare and enter the AP-local idle thread while keeping the AP
+OFFLINE. M199 installs the write-once TLB-IPI sender before the BSP requests
+admission. The AP calls `paging_smp_cpu_online` itself with IF clear, a matching
+APIC ID, its live CR3, and the startup root generation. The SMP layer verifies
+the active root and empty shootdown mailbox under the owner-aware mutation
+lock, publishes the CPU record ONLINE, and increments online_count. The AP
+then enables interrupts and reports interrupt readiness; BSP requires
+online_count == 2. The AP can now service a remote TLB IPI, but no real remote
+shootdown is yet exercised and no AP timer or preemptive dispatch is enabled.
+Stage 3 remains incomplete until all QEMU vCPUs are online and run threads.
+See `docs/AP_TRAMPOLINE.md`.
 
 Startup calls `paging_smp_init` only after the inherited page-table root has
 passed the complete alias/ownership scan and before the empty MMIO registry is
