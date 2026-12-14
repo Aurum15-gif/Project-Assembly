@@ -83,9 +83,9 @@ def ready_progress_output(markers=BOOT_PROGRESS_MARKERS, *, ap_init="delivered",
     if AP_TRAMPOLINE_READY_MARKER in progress:
         index = progress.index(AP_TRAMPOLINE_READY_MARKER)
         if ap_init == "delivered":
-            progress.insert(index, AP_TRAMPOLINE_READY_MARKER + " 0000000000000001")
+            progress[index] = AP_TRAMPOLINE_READY_MARKER + " 0000000000000001"
         elif ap_init == "skipped":
-            progress.insert(index, AP_TRAMPOLINE_SKIPPED_MARKER)
+            progress[index] = AP_TRAMPOLINE_SKIPPED_MARKER
         else:
             raise ValueError("unknown AP trampoline fixture mode")
     if SCHEDULER_MARKER in progress:
@@ -419,10 +419,9 @@ class QemuBootHarnessTests(unittest.TestCase):
             fixture_progress.index(AP_TRAMPOLINE_READY_MARKER),
             AP_INIT_MARKER + " 0000000000000001",
         )
-        fixture_progress.insert(
-            fixture_progress.index(AP_TRAMPOLINE_READY_MARKER),
-            AP_TRAMPOLINE_READY_MARKER + " 0000000000000001",
-        )
+        fixture_progress[
+            fixture_progress.index(AP_TRAMPOLINE_READY_MARKER)
+        ] = AP_TRAMPOLINE_READY_MARKER + " 0000000000000001"
         fixture_progress.insert(
             fixture_progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE
         )
