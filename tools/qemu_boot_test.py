@@ -19,6 +19,7 @@ from typing import Mapping
 from ovmf_firmware import are_distinct_files, resolve_ovmf_pair
 
 ROOT = Path(__file__).resolve().parents[1]
+QEMU_VCPU_COUNT = 4
 READY_MARKER = "Project Assembly: kernel reached idle loop"
 APIC_TIMER_MARKER = "Project Assembly: APIC timer ticks counted on serial for 1 s:"
 AP_INIT_MARKER = "Project Assembly: BSP INIT delivered to APIC ID:"
@@ -46,6 +47,7 @@ AP_LOCAL_SCHEDULER_SWITCHES_MARKER = "Project Assembly: AP-local scheduler switc
 AP_LOCAL_SCHEDULER_SKIPPED_MARKER = "Project Assembly: no admitted AP; AP-local thread dispatch skipped"
 AP_RESOURCE_RESERVED_MARKER = "Project Assembly: AP startup resources reserved for APIC ID:"
 AP_RESOURCE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP startup resources skipped"
+AP_RESOURCE_BATCH_MARKER = "Project Assembly: AP startup resource reservations completed for enabled AP count:"
 AP_RESOURCE_GATE_MARKER = "Project Assembly: AP startup resource reservation gate complete"
 AP_RESOURCE_MAPPED_MARKER = "Project Assembly: AP startup resources mapped and initialized for APIC ID:"
 AP_RESOURCE_MAP_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP resource mapping and initialization skipped"
@@ -70,6 +72,7 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: physical page allocator allocate/release runtime smoke passed",
     "Project Assembly: AP stack/CPU-local physical resource reservation runtime smoke passed",
     "Project Assembly: AP resource zeroing rejected without a verified writable-WB access alias",
+    AP_RESOURCE_BATCH_MARKER,
     AP_RESOURCE_GATE_MARKER,
     "Project Assembly: verified page-access registry initialized; no mappings yet",
     "Project Assembly: inactive address-space initialization rejected the active CR3 root without touching mapping storage",
@@ -168,18 +171,32 @@ def ap_startup_resource_target_id(output: str) -> int | None:
     return int(match.group(1), 16) if match else None
 
 
+def ap_startup_resource_batch_count(output: str) -> int | None:
+    """Parse the number of distinct AP startup resource sets reserved."""
+    marker_at = output.find(AP_RESOURCE_BATCH_MARKER)
+    if marker_at < 0:
+        return None
+    value_start = marker_at + len(AP_RESOURCE_BATCH_MARKER)
+    match = re.match(r" ([0-9A-Fa-f]{16})\\r?\\n", output[value_start:])
+    return int(match.group(1), 16) if match else None
+
+
 def missing_ap_startup_resource_progress(output: str) -> tuple[str, ...]:
-    """Require a retained resource reservation for the same AP as INIT."""
+    """Require a resource set for every enabled non-BSP QEMU processor."""
     reserved = AP_RESOURCE_RESERVED_MARKER in output
     skipped = AP_RESOURCE_SKIPPED_MARKER in output
-    if reserved == skipped:
-        return (AP_RESOURCE_RESERVED_MARKER,)
+    count = ap_startup_resource_batch_count(output)
+    if reserved == skipped or count is None:
+        return (AP_RESOURCE_BATCH_MARKER,)
     if skipped:
-        return () if AP_INIT_SKIPPED_MARKER in output else (AP_RESOURCE_RESERVED_MARKER,)
+        return () if (
+            AP_INIT_SKIPPED_MARKER in output and count == 0
+        ) else (AP_RESOURCE_RESERVED_MARKER,)
     resource_id = ap_startup_resource_target_id(output)
     init_id = ap_init_target_id(output)
-    if resource_id is None or init_id is None or resource_id != init_id:
-        return (AP_RESOURCE_RESERVED_MARKER,)
+    if (resource_id is None or init_id is None or resource_id != init_id or
+            count != QEMU_VCPU_COUNT - 1):
+        return (AP_RESOURCE_BATCH_MARKER,)
     return ()
 
 
@@ -533,7 +550,7 @@ def build_qemu_command(
         "-machine", "q35,accel=tcg",
         "-cpu", "max",
         "-m", "2048",
-        "-smp", "2",
+        "-smp", str(QEMU_VCPU_COUNT),
         "-drive", f"if=pflash,format=raw,readonly=on,file={ovmf_code}",
         "-drive", f"if=pflash,format=raw,file={ovmf_vars_copy}",
         "-drive", f"format=raw,file=fat:rw:{esp}",
