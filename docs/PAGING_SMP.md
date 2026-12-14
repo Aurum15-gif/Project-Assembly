@@ -9,8 +9,9 @@ owns the mutation lock during its local resource/cache qualification.
 It remains a coordination foundation, not complete SMP bring-up. Startup
 publishes only the bootstrap processor (BSP) as ONLINE. Other MADT processors
 are PRESENT but OFFLINE. M188 installs the fixed TLB-IPI transport and vector
-0xF1, then proves delivery to the BSP itself; no AP is started and no CR3
-switch is performed.
+0xF1, then proves delivery to the BSP itself. M189 sends a bounded INIT
+assert/deassert sequence to the first enabled non-BSP MADT processor but does
+not send SIPI or change the online inventory.
 
 ## Owner-aware global mutation lock
 
@@ -165,9 +166,11 @@ The APIs and invariants are implemented and linked into both kernel outputs.
 M188 installs the xAPIC/x2APIC fixed TLB-IPI sender, vector 0xF1 handler, and
 write-once paging callback after the kernel-root handoff. A real BSP self-IPI
 smoke proves the ICR path, vector dispatch, APIC-ID check, and EOI before READY.
-The sender is bounded and restricted to the TLB vector; INIT/SIPI is still not
-sent. Only the BSP is online, so this is transport validation rather than a
-multi-CPU shootdown. Mapping/unmapping operations still target inactive roots
+The TLB sender is bounded and restricted to the TLB vector. M189 adds a
+separate bounded INIT sender using the same probed APIC mode and the guarded
+xAPIC mapping or x2APIC MSR interface. It sends INIT assert/deassert only;
+SIPI remains disabled. Only the BSP is online, so this is startup transport
+validation rather than a multi-CPU shootdown. Mapping/unmapping operations still target inactive roots
 and do not call `paging_smp_tlb_shootdown` in normal startup. The BSP can
 prepare a validated AP trampoline mailbox, and the UEFI loader reserves its
 low-memory image, but AP resources, per-CPU descriptors, AP admission, and AP
@@ -184,8 +187,8 @@ skipped and allocator claims/releases remain disabled by the SMP gate.
 `tools/test_paging_smp.py`, `tools/test_apic_discovery.py`,
 `tools/test_irq_dispatch.py`, and `tools/test_qemu_boot.py` cover the
 reference model, sender/callback contracts, vector installation, EOI behavior,
-and the required self-IPI serial marker. These source/host tests do not execute
-the NASM routines or deliver a hardware IPI. Native assembly/link and
-QEMU/OVMF validation for M188 are pending; no AP startup or remote
-multi-CPU shootdown is claimed. CR3 activation, ECAM/device MMIO, USB writes,
+the required self-IPI serial marker, and the M189 AP INIT target-ID marker. These
+source/host tests do not execute the NASM routines or deliver a hardware IPI.
+Native assembly/link and QEMU/OVMF validation remain required; no SIPI,
+per-CPU AP admission, or remote multi-CPU shootdown is claimed. CR3 activation, ECAM/device MMIO, USB writes,
 and target-SSD writes remain disabled.
