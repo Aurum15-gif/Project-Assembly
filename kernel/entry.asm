@@ -2052,6 +2052,19 @@ kernel_entry:
     call arch_serial_write_hex64
     mov edi, [r14 + PAGE_ACCESS_RANGE.flags]
     call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_startup_init_row1]
+    call arch_serial_write
+    lea r14, [r12 + PAGE_ACCESS_RANGE_size]
+    mov rdi, [r14 + PAGE_ACCESS_RANGE.virtual_base]
+    call arch_serial_write_hex64
+    mov rdi, [r14 + PAGE_ACCESS_RANGE.physical_base]
+    call arch_serial_write_hex64
+    mov rdi, [r14 + PAGE_ACCESS_RANGE.page_count]
+    call arch_serial_write_hex64
+    mov edi, [r14 + PAGE_ACCESS_RANGE.owner_id]
+    call arch_serial_write_hex64
+    mov edi, [r14 + PAGE_ACCESS_RANGE.flags]
+    call arch_serial_write_hex64
     lea rdi, [rel serial_ap_startup_init_row]
     call arch_serial_write
     mov edi, [rel ap_trampoline_resources_init_debug_row_index]
@@ -3814,6 +3827,8 @@ serial_ap_startup_init_row33:
     db 'Project Assembly: AP registry row 33 VA/PA/pages/owner/flags (hex): ', 0
 serial_ap_startup_init_row34:
     db 'Project Assembly: AP registry row 34 VA/PA/pages/owner/flags (hex): ', 0
+serial_ap_startup_init_row1:
+    db 'Project Assembly: AP init registry row 1 VA/PA/pages/owner/flags (hex): ', 0
 serial_ap_startup_init_row:
     db 'Project Assembly: AP init current row index/VA/PA/pages/owner/flags (hex): ', 0
 serial_ap_startup_resources_failed:
