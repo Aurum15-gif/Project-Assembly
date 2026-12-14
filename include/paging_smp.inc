@@ -133,8 +133,9 @@ endstruc
 ; the general reclamation gate.
 ; paging_smp_cpu_online(RDI=info, RSI=APIC ID, RDX=root PA, RCX=root-set generation).
 ; May only be called by the CPU whose APIC ID is RSI, with IF=0. The root must
-; already have the ACTIVE|FIRMWARE_COVERED descriptor state; registered inactive
-; roots are never treated as executing until a separate activation protocol exists.
+; already have an ACTIVE|FIRMWARE_COVERED or ACTIVE|KERNEL_COVERED descriptor
+; state; registered inactive roots are never treated as executing until a
+; separate activation protocol exists.
 
 ; paging_smp_cpu_set_root(RDI=info, RSI=APIC ID, RDX=root PA, RCX=root-set generation).
 ; Must be called by that CPU while holding the global mutation lock as part of
