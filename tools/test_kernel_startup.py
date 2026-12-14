@@ -358,6 +358,24 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertLess(load_apic_id, select_target)
         self.assertLess(select_target, validate_target)
 
+    def test_ap_arrival_failure_reports_scheduler_and_stack_state(self) -> None:
+        failure = SOURCE.split(
+            ".ap_trampoline_arrival_failed:", 1
+        )[1].split(".apic_init_complete:", 1)[0]
+        for field in (
+            "descriptor_state",
+            "scheduler_state",
+            "scheduler_flags",
+            "scheduler_error",
+            "stack_top",
+            "scheduler_current_thread",
+            "scheduler_idle_entry",
+            "scheduler_thread_a_frame",
+            "scheduler_thread_b_frame",
+        ):
+            with self.subTest(field=field):
+                self.assertIn(f"AP_TRAMPOLINE_CPU_LOCAL.{field}", failure)
+
     def test_replacement_address_space_readiness_gate_runs_without_root_switch(self) -> None:
         code = "\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
         self.assertEqual(code.lower().count("call address_space_build_prepare_activation"), 1)
