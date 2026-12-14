@@ -66,12 +66,30 @@ apic_enable_local:
     pop rbx
     ret
 .local_apic_x2:
-    bt rbx, 10
-    jnc .local_apic_state
     mov rax, rbx
     and rax, APIC_BASE_PHYSICAL_MASK
     cmp rax, [rel apic_info_record + APIC_INFO.local_apic_base]
     jne .local_apic_base
+    bt rbx, 10
+    jc .local_apic_x2_ready
+    ; IA32_APIC_BASE is per logical processor. INIT may leave this AP in
+    ; xAPIC mode even when the BSP uses x2APIC, so enable x2APIC locally.
+    mov eax, 1
+    xor ecx, ecx
+    cpuid
+    bt ecx, 21
+    jnc .local_apic_unsupported
+    mov ecx, APIC_MSR_BASE
+    rdmsr
+    or eax, (1 << 10)
+    wrmsr
+    mov ecx, APIC_MSR_BASE
+    rdmsr
+    test eax, (1 << 11)
+    jz .local_apic_state
+    test eax, (1 << 10)
+    jz .local_apic_state
+.local_apic_x2_ready:
     mov ecx, 0x808
     xor eax, eax
     xor edx, edx
@@ -93,6 +111,10 @@ apic_enable_local:
     test edx, edx
     jnz .local_apic_state
     xor eax, eax
+    pop rbx
+    ret
+.local_apic_unsupported:
+    mov eax, APIC_STATUS_UNSUPPORTED
     pop rbx
     ret
 .local_apic_base:
