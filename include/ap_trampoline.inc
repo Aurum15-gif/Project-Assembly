@@ -82,18 +82,26 @@ endstruc
 
 ; First AP-entry handoff record. The trampoline passes this object in RDI.
 ; The entry stores the validated APIC/launch/root tuple, then publishes ARRIVED.
-%define AP_TRAMPOLINE_CPU_LOCAL_STATE_EMPTY   0
-%define AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED 1
+%define AP_TRAMPOLINE_CPU_LOCAL_STATE_EMPTY              0
+%define AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED            1
+%define AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_EMPTY         0
+%define AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_READY         1
 struc AP_TRAMPOLINE_CPU_LOCAL
     .state:             resd 1
     .apic_id:           resd 1
     .launch_generation: resq 1
     .root_generation:   resq 1
-    .reserved:          resb 104
+    .stack_top:         resq 1
+    .descriptor_state:  resd 1
+    .descriptor_pad:    resd 1
+    .gdt:               resb 40
+    .tss:               resb 104
+    .gdtr:              resb 10
+    .reserved:          resb 62
 endstruc
 
-%if AP_TRAMPOLINE_CPU_LOCAL_size != 128
-    %error "AP_TRAMPOLINE_CPU_LOCAL must remain exactly 128 bytes"
+%if AP_TRAMPOLINE_CPU_LOCAL_size != 256
+    %error "AP_TRAMPOLINE_CPU_LOCAL must remain exactly 256 bytes"
 %endif
 
 
