@@ -131,6 +131,14 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertNotIn("sti", dispatch)
         self.assertNotIn("wrmsr", dispatch)
         self.assertNotIn("0x0B0", dispatch)
+        self.assertEqual(dispatch.count("call rax"), 1)
+        self.assertEqual(dispatch.count("ret"), 1)
+        self.assertLess(dispatch.index("push rbx"), dispatch.index("call rax"))
+        self.assertLess(dispatch.index("pop rbx"), dispatch.index("ret"))
+        # The stub aligns RSP before calling this dispatcher. Saving RBX
+        # makes RSP call-aligned for the registered callback under SysV ABI.
+        self.assertEqual(dispatch.count("push rbx"), 1)
+        self.assertEqual(dispatch.count("pop rbx"), 2)
         fatal = dispatch.split(".timer_dispatch_fatal:", 1)[1]
         self.assertIn("mov rdi, rbx", fatal)
         self.assertIn("pop rbx", fatal)
