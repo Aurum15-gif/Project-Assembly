@@ -1219,16 +1219,25 @@ direct_map_install_preflight_impl:
     mov rdx, [rsp + PF_ALLOCATOR]
     cmp [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.allocator_info], rdx
     jne .pre_context
-    cmp dword [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], 0
-    jne .pre_context
+    ; A composite inactive-root build may already have user-image page tables
+    ; in this journal. Preserve that prefix and budget only the remaining
+    ; append capacity; the caller's LIFO log is shared by later installers.
+    mov r9d, [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
     mov ecx, [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity]
+    cmp r9d, ecx
+    ja .pre_context
     test ecx, ecx
     jz .pre_capacity
     cmp ecx, PAGE_ALLOCATOR_MAPPING_MAX_TABLES
     ja .pre_context
     mov rdx, [rsp + PF_INFO]
     mov rdx, [rdx + DIRECT_MAP_INSTALL_INFO.estimated_table_pages]
-    cmp rdx, rcx
+    mov r8, rdx
+    add r8, r9
+    jc .pre_capacity
+    cmp r8, rcx
+    ja .pre_capacity
+    cmp r8, PAGE_ACCESS_MAX_MAPPINGS - (1 + PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES)
     ja .pre_capacity
     mov rdx, [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer]
     test rdx, rdx

@@ -293,6 +293,18 @@ class DirectMapInstallAssemblyContractTests(unittest.TestCase):
         self.assertIn("DIRECT_MAP_INSTALL_INFO.estimated_table_pages", preflight)
         self.assertIn("ja .pre_capacity", preflight)
 
+    def test_preflight_preserves_an_existing_lifo_journal_prefix(self):
+        preflight = INSTALL_ASM.split("direct_map_install_preflight_impl:", 1)[1]
+        self.assertIn("PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count", preflight)
+        self.assertNotIn(
+            "cmp dword [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], 0",
+            preflight,
+        )
+        self.assertIn("mov r9d, [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]", preflight)
+        self.assertIn("add r8, r9", preflight)
+        self.assertIn("cmp r8, rcx", preflight)
+        self.assertIn("PAGE_ACCESS_MAX_MAPPINGS - (1 + PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES)", preflight)
+
     def test_successful_install_rebases_and_revalidates_page_access_registry(self):
         refresh = PAGE_ALLOCATOR_ASM.split("page_allocator_mapping_refresh_access:", 1)[1].split(
             "; M173 startup smoke:", 1
