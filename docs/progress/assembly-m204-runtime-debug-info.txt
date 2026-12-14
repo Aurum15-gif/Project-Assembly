@@ -19,8 +19,9 @@ M204 completes the Stage 3 multicore bring-up for all enabled non-BSP processors
 - The BSP arrival-failure serial diagnostics now include descriptor state, scheduler state/flags/error, stack top, current thread, idle entry, and both worker-frame pointers.
 - The fake-QEMU readiness fixture now reuses the three-AP readiness builder. The serial progress checker enforces INIT → READY → ARRIVED → scheduler-ready → idle-running order independently for every AP.
 
-## Remaining validation
-- Re-run the host audit and test groups after the latest fixture, diagnostic, and CPU-local alignment changes.
-- Re-run native assembly/link and four-vCPU QEMU/OVMF boot.
-- Require NMI, machine-check, and double-fault/IST1 delivery plus final validation enforcement.
-- Stage 3 remains incomplete until all QEMU vCPUs are online and actually run both private AP threads. Local `make check` and `make native-build` have not been run in this session.
+## Final validation result
+- Native validation run #2982 passed all 17 required gates on commit `05bcd20`: source/ABI/build audits, all host tests, transactional build, firmware/ACPI, memory/paging, native assembly/link, four-vCPU QEMU/OVMF boot, NMI, machine-check, double-fault/IST1, and final enforcement.
+- The boot serial log confirmed three APs (APIC IDs 1, 2, and 3) each mapped and initialized their resources, completed INIT/SIPI/ARRIVED, entered their private idle threads, joined the online inventory, acknowledged the global TLB shootdown, received a local APIC timer tick, and executed both private worker threads. All four QEMU vCPUs, including the BSP, reached the online/running-thread gate.
+- AP-local timer counts were 150, 310, and 171; observed context-switch counts were 88, 85, and 48 for APIC IDs 1, 2, and 3.
+- Local `make check` and `make native-build` were not run in this session; CI ran the complete equivalent gate suite.
+- Stage 3 and M204 are complete. Stage 4 (user mode, processes, ELF loader) is now the earliest unfinished roadmap stage.
