@@ -42,8 +42,10 @@ write-once TLB-IPI sender is installed. The AP calls the online API itself
 with IF clear, and enables interrupts only after its CPU record and active
 root are published ONLINE. M201 adds periodic AP-local timer delivery on
 vector 33; M202 uses that timer for preemptive dispatch between two AP-local
-threads without touching the BSP scheduler state. Further MADT processors
-beyond the current two-vCPU QEMU topology remain future work.
+threads without touching the BSP scheduler state. BSP opens the AP's
+CPU-local dispatch gate only after the remote GLOBAL TLB acknowledgement and
+pending-barrier checks complete. Further MADT processors beyond the current
+two-vCPU QEMU topology remain future work.
 Interrupt/NMI reentrancy is not supported. All current protected callers must
 enter with interrupts disabled and must not call back into a lock-taking path.
 
