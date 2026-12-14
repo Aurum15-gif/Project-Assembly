@@ -90,7 +90,9 @@ standard and exception-delivery boot gates parse that count rather than acceptin
 
 The timer test does not configure the I/O APIC, unmask legacy PIC interrupts,
 or route external devices. M189 separately sends bounded INIT assert/deassert
-commands to the first enabled AP, leaving it in wait-for-SIPI state. M188 sends
+commands to the first enabled AP, leaving it in wait-for-SIPI state. On a
+single-processor topology with no AP candidate, this stage records a clean
+skip and continues without failing boot. M188 sends
 one fixed TLB-vector IPI to the BSP as a transport smoke. The BSP remains the
 only online processor; AP per-CPU initialization, SIPI/trampoline execution,
 admission, and scheduling remain future work.
