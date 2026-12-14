@@ -635,11 +635,10 @@ the stack is retained as an unmapped guard.
 
 The startup refreshes the page-access registry after page-table allocations,
 then initializes both extents through independently verified writable-WB
-aliases in the still-active UEFI root. It refreshes the page-access registry
-after page-table allocation and relies on the initializer's exact owner,
-alias, generation, and zeroing checks. The resource allocator epoch check now
-accepts monotonic generation advancement while still revalidating exact owner
-claims.
+aliases in the still-active UEFI root. The initializer's exact owner, alias,
+generation, and zeroing checks establish completion. The resource allocator
+epoch check now accepts monotonic generation advancement while still
+revalidating exact owner claims.
 The QEMU progress gate requires the mapped APIC ID to match both reservation
 and INIT. No AP entry is bound, no mailbox is prepared, and no SIPI or AP
 admission occurs.
