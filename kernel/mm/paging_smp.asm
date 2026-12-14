@@ -894,6 +894,7 @@ paging_smp_init:
 ; RDI=info, RSI=callback, RDX=cookie. This is write-once and requires exactly
 ; one online CPU (the BSP); the callback cannot be replaced after AP admission.
 paging_smp_set_ipi_sender:
+    mov dword [rel paging_smp_ipi_last_error], 101
     test rdi, rdi
     jz .sender_invalid
     test rsi, rsi
@@ -904,41 +905,50 @@ paging_smp_set_ipi_sender:
     mov rbx, rdi
     mov r12, rsi
     mov [rsp], rdx
+    mov dword [rel paging_smp_ipi_last_error], 102
     cmp [rel paging_smp_global_info_pointer], rbx
     jne .sender_state
     pushfq
     pop rax
     test rax, 0x200
     jnz .sender_busy
+    mov dword [rel paging_smp_ipi_last_error], 103
     call paging_global_lock_is_owned
     test eax, eax
     jz .sender_busy
+    mov dword [rel paging_smp_ipi_last_error], 104
     cmp dword [rbx + PAGING_SMP_INFO.flags], (PAGING_SMP_FLAG_VALID | PAGING_SMP_FLAG_READY)
     jne .sender_state
     cmp dword [rbx + PAGING_SMP_INFO.online_count], 1
     jne .sender_state
+    mov dword [rel paging_smp_ipi_last_error], 105
     cmp qword [rbx + PAGING_SMP_INFO.send_ipi], 0
     jne .sender_state
     cmp qword [rbx + PAGING_SMP_INFO.send_cookie], 0
     jne .sender_state
+    mov dword [rel paging_smp_ipi_last_error], 106
     call paging_smp_current_apic_id
     mov rdi, rbx
     mov esi, eax
     call paging_smp_find_cpu
     test rax, rax
     jz .sender_state
+    mov dword [rel paging_smp_ipi_last_error], 107
     mov edx, [rax + PAGING_SMP_CPU.flags]
     and edx, (PAGING_SMP_CPU_FLAG_BSP | PAGING_SMP_CPU_FLAG_ONLINE)
     cmp edx, (PAGING_SMP_CPU_FLAG_BSP | PAGING_SMP_CPU_FLAG_ONLINE)
     jne .sender_state
+    mov dword [rel paging_smp_ipi_last_error], 108
     test dword [rbx + PAGING_SMP_INFO.flags], (PAGING_SMP_FLAG_HAS_IPI | PAGING_SMP_FLAG_SHOOTDOWN_PENDING)
     jnz .sender_state
+    mov dword [rel paging_smp_ipi_last_error], 109
     call paging_smp_reclamation_allowed
     test eax, eax
     jz .sender_state
     cmp qword [rbx + PAGING_SMP_INFO.generation], -1
     je .sender_generation
 .sender_publish:
+    mov dword [rel paging_smp_ipi_last_error], 110
     mov [rbx + PAGING_SMP_INFO.send_ipi], r12
     mov rax, [rsp]
     mov [rbx + PAGING_SMP_INFO.send_cookie], rax
