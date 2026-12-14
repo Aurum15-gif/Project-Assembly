@@ -645,3 +645,16 @@ revalidating exact owner claims.
 The QEMU progress gate requires the mapped APIC ID to match both reservation
 and INIT. No AP entry is bound, no mailbox is prepared, and no SIPI or AP
 admission occurs.
+
+
+## M193 — bind AP resources to a real entry and publish READY
+
+The first enabled non-BSP processor's reserved stack and CPU-local extent are
+bound to the kernel-owned `ap_entry` landing point. The full executable code
+interval is validated against the firmware kernel-image reservation, while
+stack and CPU-local pages retain allocator owner-ledger proofs. Startup maps the
+low SIPI image page executable in the target root, validates the request and
+root translations, and publishes the READY mailbox only after all bindings
+succeed. QEMU requires the READY mailbox APIC ID to match the resource
+reservation and INIT target. The AP remains waiting for SIPI at this milestone.
+
