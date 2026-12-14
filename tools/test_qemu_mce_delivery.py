@@ -30,10 +30,8 @@ def _ready_markers(markers=BOOT_PROGRESS_MARKERS):
         )
     if AP_TRAMPOLINE_READY_MARKER in progress:
         index = progress.index(AP_TRAMPOLINE_READY_MARKER)
-        progress[index] = AP_TRAMPOLINE_READY_MARKER + " 0000000000000001"
-    if AP_INIT_COMPLETE_MARKER in progress:
-        index = progress.index(AP_INIT_COMPLETE_MARKER)
         progress.insert(index, AP_INIT_MARKER + " 0000000000000001")
+        progress[index + 1] = AP_TRAMPOLINE_READY_MARKER + " 0000000000000001"
     if SCHEDULER_MARKER in progress:
         progress.insert(progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE)
     return tuple(progress)
