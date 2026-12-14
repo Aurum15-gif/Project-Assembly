@@ -1029,7 +1029,7 @@ page_access_zero_owned:
     jc .zero_fail_ledger
     mov [rsp + 40], rax             ; physical end
     mov eax, [rdi + PAGE_ACCESS_RANGE.owner_id]
-    mov [rsp + 44], eax            ; mapping owner ID
+    mov [rsp + 52], eax            ; mapping owner ID
     cmp dword [rdi + PAGE_ACCESS_RANGE.owner_id], 0
     je .zero_fail_ledger
     cmp dword [rdi + PAGE_ACCESS_RANGE.flags], PAGE_ACCESS_RANGE_REQUIRED
@@ -1086,7 +1086,7 @@ page_access_zero_owned:
     cmp rax, [rsp + 40]
     ja .zero_fail_ledger
     ; A containing mapping must belong to the same owner ledger record.
-    mov eax, [rsp + 44]
+    mov eax, [rsp + 52]
     cmp eax, r14d
     jne .zero_fail_owner_mismatch
     cmp qword [rsp + 24], 0
@@ -1159,7 +1159,7 @@ page_access_zero_owned:
     jmp .zero_fail_set
 .zero_fail_owner_mismatch:
     mov [rel ap_trampoline_resources_init_debug_zero_expected], r14d
-    mov eax, [rsp + 44]
+    mov eax, [rsp + 52]
     mov [rel ap_trampoline_resources_init_debug_zero_actual], eax
     mov eax, [rsp + 48]
     mov [rel ap_trampoline_resources_init_debug_zero_index], eax
