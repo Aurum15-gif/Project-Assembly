@@ -205,3 +205,4 @@ Notes:
 | M190 | Bounded xAPIC/x2APIC SIPI delivery for a prepared trampoline mailbox | docs/APIC_DISCOVERY.md + docs/AP_TRAMPOLINE.md |
 | M191 | Retain first AP stack and CPU-local extents during BSP startup | docs/AP_RESOURCE_LIFECYCLE.md + QEMU serial gate |
 | M192 | Map and initialize first AP startup resources in inactive kernel root | docs/AP_RESOURCE_MAPPING.md + QEMU serial gate |
+| M193 | Bind AP resources to a real entry and publish a validated READY trampoline mailbox | docs/AP_TRAMPOLINE.md + QEMU serial gate |
