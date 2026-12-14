@@ -327,6 +327,37 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertNotIn("jmp .apic_init_failed", no_ap)
         self.assertNotIn("APIC_ICR_STARTUP_BASE", code)
 
+    def test_each_ap_mapping_uses_the_loaded_slot_apic_id(self) -> None:
+        mapping = SOURCE.split(
+            "; M204 maps and zero-initializes every retained AP", 1
+        )[1].split(".ap_startup_map_gate:", 1)[0]
+        slot_loop = mapping.split(".ap_startup_map_slot_loop:", 1)[1].split(
+            ".ap_startup_map_candidate_loaded:", 1
+        )[0]
+        record_restore = slot_loop.index(
+            "lea rdi, [rel ap_startup_resource_record]"
+        )
+        record_copy = slot_loop.index("rep movsq", record_restore)
+        request_restore = slot_loop.index(
+            "lea rdi, [rel ap_startup_resource_request]", record_copy
+        )
+        request_copy = slot_loop.index("rep movsq", request_restore)
+        load_apic_id = slot_loop.index(
+            "mov eax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]",
+            request_copy,
+        )
+        select_target = slot_loop.index(
+            "mov [rel apic_init_target_id], eax", load_apic_id
+        )
+        validate_target = mapping.index(
+            "cmp eax, [rel apic_init_target_id]",
+            mapping.index(".ap_startup_map_candidate_loaded:"),
+        )
+        self.assertLess(record_copy, request_copy)
+        self.assertLess(request_copy, load_apic_id)
+        self.assertLess(load_apic_id, select_target)
+        self.assertLess(select_target, validate_target)
+
     def test_replacement_address_space_readiness_gate_runs_without_root_switch(self) -> None:
         code = "\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
         self.assertEqual(code.lower().count("call address_space_build_prepare_activation"), 1)
