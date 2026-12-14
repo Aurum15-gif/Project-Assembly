@@ -102,6 +102,7 @@ global ap_startup_kernel_reservation_base
 global ap_startup_kernel_reservation_length
 global ap_startup_kernel_reservation_match_count
 global ap_startup_local_cache_stage
+global ap_startup_mtrr_raw
 extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
@@ -3286,6 +3287,35 @@ kernel_idle:
     jmp .ap_trampoline_sipi_failed
 .ap_trampoline_sipi_lock_ready:
     mov dword [rel ap_startup_local_cache_stage], 0
+    ; Snapshot the exact BSP variable-MTRR base/mask MSRs. The AP receives
+    ; INIT-reset MTRR state, so it must install this validated snapshot before
+    ; enabling caches and capturing its own local cache-policy record.
+    mov r9d, [rel cache_policy_info_record + CACHE_POLICY_INFO.variable_count]
+    cmp r9d, CACHE_POLICY_MAX_VARIABLE_MTRRS
+    ja .ap_trampoline_cache_snapshot_failed
+    xor r8d, r8d
+    mov ecx, 0x200
+.ap_trampoline_capture_mtrr_pair:
+    cmp r8d, r9d
+    jae .ap_trampoline_capture_mtrr_done
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    mov r10, r8
+    shl r10, 4
+    lea r11, [rel ap_startup_mtrr_raw]
+    add r11, r10
+    mov [r11], rax
+    inc ecx
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    mov [r11 + 8], rax
+    inc ecx
+    inc r8d
+    jmp .ap_trampoline_capture_mtrr_pair
+.ap_trampoline_capture_mtrr_done:
+    mfence
     lea rax, [rel ap_startup_resource_request]
     mov [rel ap_startup_local_cache_context + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.request], rax
     lea rax, [rel ap_startup_local_cache_cpu_info]
@@ -3372,6 +3402,10 @@ kernel_idle:
     cmp qword [rel paging_global_mutation_lock], 0
     jne .ap_trampoline_sipi_lock_release_failed
     jmp .ap_trampoline_sipi_failed
+
+.ap_trampoline_cache_snapshot_failed:
+    mov dword [rel ap_startup_arrival_failure_stage], 4
+    jmp .ap_trampoline_arrival_failed
 
 .ap_trampoline_cache_failed:
     mov dword [rel ap_startup_arrival_failure_stage], 3
@@ -4643,6 +4677,9 @@ ap_startup_validate_context:
 alignb 16
 ap_startup_local_cache_stage:
     resd 1
+alignb 16
+ap_startup_mtrr_raw:
+    resb CACHE_POLICY_MAX_VARIABLE_MTRRS * 16
 alignb 16
 ap_startup_local_cache_context:
     resb AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT_size
