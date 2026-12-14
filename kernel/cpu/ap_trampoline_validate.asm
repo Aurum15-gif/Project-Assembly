@@ -686,10 +686,14 @@ ap_trampoline_validate_owned_range:
     ; query the allocator's checked ownership ledger. This also rejects a
     ; free-page overlap, duplicate/partial owner coverage, and malformed ledgers.
     mov rsi, [rsp + PAGING_RESULT.physical_address]
+    mov [rel ap_startup_owned_actual_physical], rsi
+    mov [rel ap_startup_owned_virtual_page], r13
+    mov [rel ap_startup_owned_owner], ebp
     test rsi, 4095
     jnz .owned_bad
     mov dword [rel ap_startup_code_range_stage], 6
     mov rax, [rsp + 64]
+    mov [rel ap_startup_owned_expected_physical], rax
     test rax, rax
     jz .owned_expected_phys_ok
     mov rcx, r13
@@ -708,8 +712,10 @@ ap_trampoline_validate_owned_range:
     mov rdi, r15
     mov ecx, ebp
     call page_access_owner_contains
+    mov [rel ap_startup_owned_owner_status], eax
     test eax, eax
     jnz .owned_bad
+    mov dword [rel ap_startup_code_range_stage], 7
     jmp .owned_page_advance
 
 .owned_kernel_reservation:
