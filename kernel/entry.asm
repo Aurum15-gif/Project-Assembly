@@ -48,11 +48,6 @@ global address_space_build_ledger_range
 global address_space_build_ledger_error
 global address_space_build_owner_detail
 global address_space_build_owner_pa
-global ap_startup_map_transaction_entry_ptr
-global ap_startup_map_transaction_loop_ptr
-global ap_startup_map_stack_loop_ptr
-global ap_startup_map_stack_loop_base
-global ap_startup_map_stack_loop_va
 global address_space_build_owner_owner
 global address_space_build_owner_flags
 global address_space_build_owner_probe_status
@@ -1935,61 +1930,8 @@ kernel_entry:
     call arch_serial_write
     mov edi, [rel ap_startup_map_status]
     call arch_serial_write_hex64
-    cmp dword [rel ap_startup_map_status], AP_TRAMPOLINE_RESOURCE_STATUS_MAP_FAILED
-    jne .ap_startup_map_guard_detail
-    lea rdi, [rel serial_ap_startup_map_callback_detail]
-    call arch_serial_write
-    mov edi, [rel ap_startup_map_callback_stage]
-    call arch_serial_write_hex64
-    mov edi, [rel ap_startup_map_callback_status]
-    call arch_serial_write_hex64
-    cmp dword [rel ap_startup_map_callback_stage], 130
-    jne .ap_startup_map_guard_detail
-    lea rdi, [rel serial_ap_startup_cpu_local_range_detail]
-    call arch_serial_write
-    mov rdi, [rel ap_startup_map_callback_observed_va]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_map_callback_expected_base]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_map_callback_expected_end]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_ap_startup_map_transaction_local_va]
-    call arch_serial_write
-    mov rdi, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_virtual_base]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_ap_startup_map_pending_va]
-    call arch_serial_write
-    mov rdi, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_ap_startup_map_journal_ptrs]
-    call arch_serial_write
-    mov rdi, [rel ap_startup_map_transaction_entry_ptr]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_map_transaction_loop_ptr]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_map_stack_loop_ptr]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_map_stack_loop_base]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_map_stack_loop_va]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_ap_startup_map_progress]
-    call arch_serial_write
-    mov rdi, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.stack_virtual_base]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count]
-    call arch_serial_write_hex64
-.ap_startup_map_guard_detail:
-    cmp dword [rel ap_startup_map_status], AP_TRAMPOLINE_RESOURCE_STATUS_GUARD
-    jne .ap_startup_map_halt
-    lea rdi, [rel serial_ap_startup_guard_detail]
-    call arch_serial_write
-    mov edi, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.last_error]
-    call arch_serial_write_hex64
-.ap_startup_map_halt:
     jmp kernel_halt
+
 .ap_startup_init_lock_failed:
     mov dword [rel ap_startup_init_status], AP_TRAMPOLINE_RESOURCE_STATUS_LOCK
     jmp .ap_startup_init_failed
@@ -3064,7 +3006,6 @@ kernel_idle:
 ; One-page AP stack/CPU-local mapper callback.
 ; RDI=target PAGING_INFO *, RSI=VA, RDX=PA, ECX=map flags, R8=startup context.
 ap_startup_map_page:
-    mov dword [rel ap_startup_map_callback_stage], 10
     test r8, r8
     jz .map_callback_invalid_nostack
     push rbx
@@ -3103,7 +3044,6 @@ ap_startup_map_page:
     jne .map_callback_invalid
     cmp dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_READY
     jne .map_callback_invalid
-    mov dword [rel ap_startup_map_callback_stage], 11
 
     ; Classify the virtual page against the exact resource object and require
     ; the corresponding physical page offset. Existing translations are never
@@ -3122,20 +3062,15 @@ ap_startup_map_page:
     jc .map_callback_invalid
     cmp rcx, r12
     jne .map_callback_invalid
-    mov dword [rel ap_startup_map_callback_stage], 12
     mov r15d, PAGE_OWNER_AP_STACK
     jmp .map_callback_owner_ready
 
 .map_callback_cpu_local:
-    mov dword [rel ap_startup_map_callback_stage], 130
-    mov [rel ap_startup_map_callback_observed_va], rbp
     mov rax, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
     and rax, -PAGE_ALLOCATOR_PAGE_SIZE
-    mov [rel ap_startup_map_callback_expected_base], rax
     mov rdx, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
     shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
     add rdx, rax
-    mov [rel ap_startup_map_callback_expected_end], rdx
     mov rax, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
     and rax, -PAGE_ALLOCATOR_PAGE_SIZE
     mov rdx, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
@@ -3146,18 +3081,15 @@ ap_startup_map_page:
     jb .map_callback_invalid
     cmp rbp, rdx
     jae .map_callback_invalid
-    mov dword [rel ap_startup_map_callback_stage], 131
     mov rcx, rbp
     sub rcx, rax
     add rcx, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
     jc .map_callback_invalid
-    mov dword [rel ap_startup_map_callback_stage], 132
     cmp rcx, r12
     jne .map_callback_invalid
     mov r15d, PAGE_OWNER_AP_CPU_LOCAL
 
 .map_callback_owner_ready:
-    mov dword [rel ap_startup_map_callback_stage], 14
     mov rax, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.edit_context]
     lea rdx, [rel direct_map_edit_context]
     cmp rax, rdx
@@ -3174,18 +3106,14 @@ ap_startup_map_page:
     mov [rax + PAGING_EDIT_CONTEXT.target_owner_id], r15d
     mov dword [rax + PAGING_EDIT_CONTEXT.flags], PAGING_EDIT_CONTEXT_VALID
     mov qword [rax + PAGING_EDIT_CONTEXT.reserved], 0
-
-    mov dword [rel ap_startup_map_callback_stage], 16
     mov rdi, rax
     mov rsi, rbp
     mov rdx, r12
     mov ecx, r13d
     mov r8, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.plan_scratch]
     call paging_plan_map_4k
-    mov [rel ap_startup_map_callback_status], eax
     test eax, eax
     jnz .map_callback_plan_error
-    mov dword [rel ap_startup_map_callback_stage], 17
     mov rax, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.plan_scratch]
     mov edx, [rax + PAGING_EDIT_PLAN.plan_flags]
     cmp edx, PAGING_PLAN_FLAG_VALID
@@ -3193,16 +3121,13 @@ ap_startup_map_page:
     cmp edx, (PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING)
     jne .map_callback_invalid
 .map_callback_plan_ready:
-    mov dword [rel ap_startup_map_callback_stage], 18
     mov rdi, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.commit_context]
     lea rdx, [rel direct_map_commit_context]
     cmp rdi, rdx
     jne .map_callback_invalid
-    mov dword [rel ap_startup_map_callback_stage], 19
     mov rsi, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.plan_scratch]
     mov rdx, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.table_alloc_context]
     call paging_commit_map_full
-    mov [rel ap_startup_map_callback_status], eax
     test eax, eax
     jnz .map_callback_failed
     mov eax, AP_TRAMPOLINE_MAP_ADAPTER_RESULT_COMMITTED
@@ -3739,20 +3664,6 @@ serial_ap_startup_resources_map_gate_ready:
     db 'Project Assembly: AP startup resource mapping and initialization gate complete', 13, 10, 0
 serial_ap_startup_resource_mapping_failed:
     db 'Project Assembly: AP startup resource mapping or initialization failed; stage (hex): ', 0
-serial_ap_startup_guard_detail:
-    db 'Project Assembly: AP stack guard reservation status (hex): ', 0
-serial_ap_startup_map_callback_detail:
-    db 'Project Assembly: AP map callback stage/status (hex): ', 0
-serial_ap_startup_cpu_local_range_detail:
-    db 'Project Assembly: AP CPU-local observed VA/base/end (hex): ', 0
-serial_ap_startup_map_transaction_local_va:
-    db 'Project Assembly: AP map transaction CPU-local VA (hex): ', 0
-serial_ap_startup_map_pending_va:
-    db 'Project Assembly: AP map transaction pending VA (hex): ', 0
-serial_ap_startup_map_journal_ptrs:
-    db 'Project Assembly: AP map journal entry/loop pointers (hex): ', 0
-serial_ap_startup_map_progress:
-    db 'Project Assembly: AP map stack base/stack count/local count (hex): ', 0
 serial_ap_startup_resources_failed:
     db 'Project Assembly: AP startup resource reservation failed; stage (hex): ', 0
 serial_page_allocator_unavailable:
@@ -4087,26 +3998,6 @@ ap_startup_map_result:
 alignb 16
 ap_startup_map_status:
     resd 1
-ap_startup_map_callback_stage:
-    resd 1
-ap_startup_map_callback_status:
-    resd 1
-ap_startup_map_callback_observed_va:
-    resq 1
-ap_startup_map_callback_expected_base:
-    resq 1
-ap_startup_map_callback_expected_end:
-    resq 1
-ap_startup_map_transaction_entry_ptr:
-    resq 1
-ap_startup_map_transaction_loop_ptr:
-    resq 1
-ap_startup_map_stack_loop_ptr:
-    resq 1
-ap_startup_map_stack_loop_base:
-    resq 1
-ap_startup_map_stack_loop_va:
-    resq 1
 ap_startup_init_status:
     resd 1
 alignb 16
