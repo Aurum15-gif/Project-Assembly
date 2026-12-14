@@ -82,14 +82,12 @@ class BootloaderApTrampolineTests(unittest.TestCase):
         ):
             self.assertIn(token, section)
 
-    def test_ap_transition_enables_normal_cache_mode_before_kernel_entry(self) -> None:
+    def test_ap_transition_keeps_caches_disabled_until_mtrr_sync(self) -> None:
         transition = TRAMPOLINE.split("mov ecx, 0xC0000080", 1)[1].split(".fail_apic_state32:", 1)[0]
-        self.assertIn("wbinvd", transition)
-        self.assertIn("and eax, ~((1 << 30) | (1 << 29))", transition)
         self.assertIn("or eax, (1 << 31) | 1", transition)
-        self.assertLess(transition.index("wbinvd"), transition.index("mov cr0, eax"))
-        self.assertLess(transition.index("and eax, ~((1 << 30) | (1 << 29))"),
-                        transition.index("mov cr0, eax"))
+        self.assertIn("mov cr0, eax", transition)
+        self.assertNotIn("wbinvd", transition)
+        self.assertNotIn("and eax, ~((1 << 30) | (1 << 29))", transition)
 
     def test_trampoline_handle_is_closed_before_exit_boot_services(self) -> None:
         close = BOOT.index("mov rcx, [rel g_ap_trampoline_file]")
