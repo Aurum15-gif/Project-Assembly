@@ -358,6 +358,18 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertLess(load_apic_id, select_target)
         self.assertLess(select_target, validate_target)
 
+    def test_ap_cpu_local_runtime_pointer_is_nonzero_and_16_byte_aligned(self) -> None:
+        allocation = SOURCE.split(".ap_startup_resource_found:", 1)[1].split(
+            ".ap_startup_resource_lock_failed:", 1
+        )[0]
+        self.assertIn("mov rax, 0xFFFFC00000010120", allocation)
+        self.assertNotIn("mov rax, 0xFFFFC00000010123", allocation)
+        scheduler = (ROOT / "kernel" / "scheduler.asm").read_text(encoding="utf-8")
+        initializer = scheduler.split("kernel_scheduler_ap_init:", 1)[1].split(
+            ".ap_scheduler_invalid:", 1
+        )[0]
+        self.assertIn("test rdi, 15", initializer)
+
     def test_ap_arrival_failure_reports_scheduler_and_stack_state(self) -> None:
         failure = SOURCE.split(
             ".ap_trampoline_arrival_failed:", 1
