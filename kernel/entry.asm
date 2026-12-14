@@ -124,6 +124,7 @@ extern kernel_scheduler_ap_idle
 extern kernel_scheduler_enabled
 extern kernel_scheduler_tick
 extern kernel_scheduler_ap_timer_tick
+extern kernel_scheduler_ap_timer_interrupts
 extern cpu_detect
 extern acpi_discover
 extern fadt_parse
