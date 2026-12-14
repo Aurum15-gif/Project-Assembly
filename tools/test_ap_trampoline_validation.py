@@ -812,7 +812,7 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("call paging_capture_context", VALIDATOR)
         self.assertIn("call cache_policy_capture", VALIDATOR)
         self.assertIn("AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT", VALIDATOR)
-        self.assertIn("cmp ecx, 18", VALIDATOR)
+        self.assertIn("cmp ecx, 19", VALIDATOR)
         self.assertIn("PAGING_INFO.root_physical", VALIDATOR)
         self.assertIn("PAGE_OWNER_KERNEL", VALIDATOR)
         self.assertIn("call paging_walk_virtual", VALIDATOR)
