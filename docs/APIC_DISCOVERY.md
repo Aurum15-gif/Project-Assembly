@@ -263,11 +263,16 @@ trampoline, an AP startup stack, use of the already-authorized xAPIC mapping (or
 the x2APIC MSR interface), IDT/handler registration, INIT/SIPI transport with
 bounded timeout and recovery behavior, and per-CPU initialization. See `docs/AP_TRAMPOLINE.md` for the
 current trampoline-specific constraints, including its 32-bit CR3 bridge.
-The current system remains BSP-only. The fixed TLB IPI sender and vector 0xF1
-handler are installed and self-tested, but no remote AP is online to receive a
-shootdown. Timer readiness is reported only after the one-second QEMU gate
-observes a nonzero BSP tick count on serial; the separate IPI marker is also
-required before READY.
+M194 now sends the validated SIPI pair after the READY mailbox is
+published, then waits for the target AP's long-mode entry to publish its
+CPU-local ARRIVED tuple. The BSP verifies the APIC ID and launch/root generation
+against the request and requires the trampoline mailbox to remain in LONG_MODE
+with no error. The AP then parks with IF clear; `PAGING_SMP_INFO.online_count`
+remains one. The kernel is no longer BSP-only at the instruction level, but no
+remote AP is yet admitted to receive TLB shootdowns or run scheduler threads.
+Timer readiness is still reported only after the one-second QEMU gate observes
+a nonzero BSP tick count on serial; the separate IPI marker is also required
+before READY.
 
 ## Validation boundary
 
@@ -329,3 +334,20 @@ After the kernel-root handoff, startup dereferences the xAPIC page only to
 program the BSP timer and send EOI; x2APIC uses MSRs. This does not enable IPI
 transport, I/O APIC routing, or AP startup. Native assembly/link and OVMF/QEMU
 execution are still required.
+
+
+## Milestone 194 — bounded SIPI launch and AP arrival
+
+Startup calls `apic_send_startup_sequence` only after the trampoline preparer
+has published READY and the BSP has reacquired the global mutation lock with IF
+clear. The sender independently revalidates the exact APIC record, request,
+command sequence, low SIPI page/vector, and mailbox tuple before sending the
+bounded two-SIPI sequence. The BSP releases the lock and then waits with a
+finite budget for the AP entry's CPU-local ARRIVED publication.
+
+A launch is considered successful only when the CPU-local APIC ID, launch
+generation, and root generation match the request, the trampoline mailbox is
+LONG_MODE with no error, and the online CPU count remains exactly one. This
+proves AP instruction execution but deliberately does not admit the AP. The
+per-CPU descriptor/IST, local-cache qualification, scheduler, and remote TLB
+shootdown paths remain separate future milestones.
