@@ -146,7 +146,7 @@ class SmpModel:
             return BUSY
         try:
             if self.registered_roots.get(root) not in (
-                (generation, "active"), (generation, "firmware")
+                (generation, "active"), (generation, "firmware"), (generation, "kernel"), (generation, "kernel")
             ):
                 return ROOT_ERROR
             cpu = self.find_cpu(caller_id)
@@ -162,6 +162,22 @@ class SmpModel:
 
     def find_cpu(self, apic_id: int) -> CPU | None:
         return next((cpu for cpu in self.cpus if cpu.apic_id == apic_id), None)
+
+    def bsp_root_handoff(self, caller_id: int, root: int, generation: int,
+                         current_cr3: int) -> int:
+        if not self._owns(caller_id):
+            return BUSY
+        if (self.has_ipi or self.pending is not None or self.online_count != 1 or
+                current_cr3 != root):
+            return STATE
+        if self.registered_roots.get(root) != (generation, "kernel"):
+            return ROOT_ERROR
+        cpu = self.find_cpu(caller_id)
+        if cpu is None or not cpu.bsp or not cpu.online:
+            return STATE
+        cpu.active_root = root
+        cpu.active_generation = generation
+        return OK
 
     def set_root(self, caller_id: int, root: int, generation: int,
                  current_cr3: int) -> int:
@@ -207,7 +223,7 @@ class SmpModel:
             return INVALID
         if scope != SCOPE_GLOBAL:
             if self.registered_roots.get(root) not in (
-                (root_generation, "active"), (root_generation, "firmware")
+                (root_generation, "active"), (root_generation, "firmware"), (root_generation, "kernel")
             ):
                 return ROOT_ERROR
             if root in self.global_page_roots and scope in (SCOPE_PAGE, SCOPE_ROOT):
@@ -594,6 +610,17 @@ class ReclamationTests(unittest.TestCase):
         model.lock.acquire(0)
         self.assertTrue(model.reclamation_allowed())
 
+    def test_bsp_root_handoff_repairs_metadata_after_kernel_cr3_switch(self):
+        model = SmpModel(root=0x7000)
+        model.registered_roots[0x7000] = (1, "inactive")
+        model.registered_roots[0x1000] = (2, "kernel")
+        model.lock.acquire(0)
+        self.assertFalse(model.reclamation_allowed())
+        self.assertEqual(model.bsp_root_handoff(0, 0x1000, 2, 0x1000), OK)
+        self.assertEqual(model.find_cpu(0).active_root, 0x1000)
+        self.assertTrue(model.reclamation_allowed())
+        model.lock.release(0)
+
     def test_unrelated_root_inventory_epoch_change_does_not_stale_cpu_membership(self):
         model = SmpModel()
         model.lock.acquire(0)
@@ -712,6 +739,24 @@ class SourceContractTests(unittest.TestCase):
             "paging_smp_mutations_allowed:", 1)[0]
         self.assertIn("call paging_smp_find_root_info_locked", fn)
         self.assertNotIn("[r13 + PAGING_ROOT_DESCRIPTOR.paging_info]", fn)
+
+    def test_bsp_root_handoff_is_narrow_and_does_not_reenter_reclamation_gate(self):
+        fn = ASM.split("paging_smp_bsp_root_handoff:", 1)[1].split(
+            "paging_smp_cpu_set_root:", 1)[0]
+        for token in (
+            "PAGING_SMP_INFO.online_count], 1",
+            "PAGING_SMP_INFO.send_ipi], 0",
+            "PAGING_SMP_INFO.pending_generation], 0",
+            "call paging_smp_find_root_info_locked",
+            "PAGING_SMP_CPU.active_root_physical",
+        ):
+            self.assertIn(token, fn)
+        self.assertNotIn("call paging_smp_reclamation_allowed", fn)
+        handoff = ENTRY.index("call paging_root_set_activate_kernel_root")
+        rebase = ENTRY.index("call paging_smp_bsp_root_handoff")
+        sender = ENTRY.index("call paging_smp_set_ipi_sender")
+        self.assertLess(handoff, rebase)
+        self.assertLess(rebase, sender)
 
     def test_root_quiescence_reuses_full_inventory_integrity_gate(self):
         fn = ASM.split("paging_smp_root_quiescent:", 1)[1].split("SECTION .bss", 1)[0]
