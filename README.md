@@ -9,9 +9,11 @@ PT_LOAD load plan. It validates the program-header table and file extents,
 lower-half user virtual ranges, permissions, alignment, non-overlapping
 segments, and an executable entry point. Dynamic linking, interpreters, TLS,
 and writable-executable segments are rejected. A boot-time fixture tests one
-valid static image and a truncated-image rejection. This milestone does not
-yet map user pages or transition to CPL3; those remain subsequent Stage 4
-steps. Stage 3 was completed by native validation run #2982 on four QEMU CPUs.
+valid static image and a truncated-image rejection. Native validation run
+#2988 passed all 17 required gates on four-vCPU QEMU/OVMF, including the ELF64
+parser smoke, native linking, and NMI, machine-check, and double-fault/IST1
+delivery. This milestone does not yet map user pages or transition to CPL3;
+those remain subsequent Stage 4 steps.
 
 ## Latest completed milestone — Stage 3 all-AP mapping, launch, and admission (Milestone 204)
 
