@@ -17,6 +17,7 @@ global arch_init_descriptors
 global arch_init_ap_descriptors
 global arch_capture_transition_state
 global arch_register_timer_irq_handler
+global isr_ap_timer_irq33
 global kernel_breakpoint_count
 global kernel_breakpoint_test_rsp
 global kernel_breakpoint_test_rflags
@@ -172,6 +173,13 @@ arch_init_descriptors:
     ; IF remains clear; hardware routing is deliberately not enabled here.
     lea rdi, [rel idt_table + (32 * BSP_IDT_GATE_BYTES)]
     lea rsi, [rel isr_timer_irq32]
+    xor edx, edx
+    call idt_set_gate
+
+    ; Vector 33 is reserved for the AP-local periodic timer. Its ISR has a
+    ; dedicated restore path and never consumes the BSP scheduler switch frame.
+    lea rdi, [rel idt_table + (33 * BSP_IDT_GATE_BYTES)]
+    lea rsi, [rel isr_ap_timer_irq33]
     xor edx, edx
     call idt_set_gate
 
@@ -433,7 +441,10 @@ kernel_timer_irq_dispatch:
     push rbx
     mov rbx, rdi
     cmp qword [rbx + IRQ_FRAME_VECTOR_OFFSET], 32
+    je .timer_dispatch_valid
+    cmp qword [rbx + IRQ_FRAME_VECTOR_OFFSET], 33
     jne .timer_dispatch_fatal
+.timer_dispatch_valid:
     mov rax, [rel timer_irq_handler_slot]
     test rax, rax
     jz .timer_dispatch_fatal
@@ -554,6 +565,50 @@ isr_timer_irq_common:
     mov rsp, rax
     mov qword [rel kernel_scheduler_switch_frame], 0
 .timer_irq_restore_current:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdi
+    pop rsi
+    pop rbp
+    pop rdx
+    pop rcx
+    pop rbx
+    pop rax
+    add rsp, 16
+    iretq
+
+; AP-local vector 33 has an isolated restore path: unlike vector 32 it
+; must never read or clear the BSP's shared scheduler_switch_frame.
+isr_ap_timer_irq33:
+    push qword 0
+    push qword 33
+    cld
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rbp
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rdi, rsp
+    mov r12, rsp
+    and rsp, -16
+    call kernel_timer_irq_dispatch
+    mov rsp, r12
     pop r15
     pop r14
     pop r13
