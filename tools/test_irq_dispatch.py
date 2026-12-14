@@ -166,6 +166,15 @@ class TimerVectorDispatchTests(unittest.TestCase):
         stub = ARCH.split("isr_timer_irq32:", 1)[1].split("isr_common_end:", 1)[0]
         self.assertIn("push r8", stub)
         self.assertIn("pop r8", stub)
+        self.assertLess(stub.index("push r8"), stub.index("pop r8"))
+
+        # A timeout must take the fatal path with IF cleared and must never
+        # reach the success marker or the idle loop.
+        failed = idle.split(".apic_timer_failed:", 1)[1].split(".idle_loop:", 1)[0]
+        self.assertIn("cli", failed)
+        self.assertIn("serial_apic_timer_failed", failed)
+        self.assertIn("jmp kernel_halt", failed)
+        self.assertNotIn("serial_apic_timer_ready", failed)
 
     def test_qemu_gate_requires_the_dispatch_marker(self):
         self.assertIn(
