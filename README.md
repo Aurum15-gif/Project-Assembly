@@ -2,17 +2,22 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — Stage 3 AP-local cache qualification (Milestone 196)
+## Current milestone — Stage 3 AP-local scheduler initialization (Milestone 197)
 
-M196 connects the AP-local cache validator to the real SIPI entry path. With
-caching disabled, the AP installs the BSP's validated PAT and fixed/variable
-MTRR state, enables normal caching, then captures its own CPU features, paging,
-PAT, and MTRR state and revalidates the complete startup-resource root before
-publishing ARRIVED. BSP retains the
-global mutation lock through this proof. The AP remains offline with IF clear.
-Native validation is pending for this milestone.
+M197 initializes a scheduler context in the first AP's CPU-local record after
+its private descriptors and local cache policy have passed qualification. It
+publishes a known idle entry and retained AP stack, zeroes the current-thread
+and tick fields, and marks the context READY but explicitly OFFLINE. The AP
+still has IF clear and is not admitted to the online CPU inventory.
 
-## Latest completed milestone — Stage 3 per-CPU AP descriptor installation (Milestone 195)
+## Latest completed milestone — Stage 3 AP-local cache qualification (Milestone 196)
+
+M196 installs the BSP's validated PAT and fixed/variable MTRRs on the AP with
+caching disabled, enables normal caching, captures the AP's own CPU/paging/
+PAT/MTRR state, and revalidates its startup-resource root before ARRIVED. BSP
+retains the mutation lock through the AP-side proof. The AP remains offline.
+
+## Previous completed milestone — Stage 3 per-CPU AP descriptor installation (Milestone 195)
 
 M195 installs a private GDT/TSS and three stack-backed ISTs on the first
 SIPI-launched AP, loads the shared immutable IDT locally, and verifies GDTR,
