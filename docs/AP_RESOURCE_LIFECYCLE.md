@@ -37,8 +37,9 @@ This validates only the fail-closed path of page_access_zero_owned for real
 allocator-owned AP extents. It does not execute a successful zero, publish a
 verified access mapping, install the direct map, map AP resources into an
 inactive root, or run the complete ap_trampoline_resources_initialize path.
-AP startup, INIT/SIPI, AP-side execution, CR3 activation, and physical-hardware
-validation remain disabled.
+M189 now delivers INIT assert/deassert to one enabled AP, but does not send
+SIPI or execute the AP trampoline. AP startup/admission, AP-side execution,
+CR3 activation, and physical-hardware validation remain disabled.
 
 ## Live AP resource reservation smoke — Milestone 165
 
@@ -260,6 +261,7 @@ binding, initialization, root retirement, teardown, and AP-side paths remain
 reference/source-contract implementations and are not invoked by startup.
 M165 executes only the separate physical resource reservation API described
 above. The normal native/QEMU validation gates must pass before relying on
-that smoke; physical-hardware validation is still outstanding. AP startup,
-INIT/SIPI delivery, CR3 activation, TLB invalidation for AP execution, AP-side
-execution, and multicore operation remain disabled.
+that smoke; physical-hardware validation is still outstanding. SIPI delivery, CR3 activation, TLB invalidation for AP execution, AP-side
+execution, and multicore operation remain disabled. M189's INIT-only transport
+leaves the target AP waiting for SIPI. M189's INIT-only reset
+transport does not change this lifecycle boundary.
