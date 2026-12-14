@@ -2077,6 +2077,7 @@ page_allocator_validate_table_owner_claim:
     push r14
     push r15
     sub rsp, 8
+    mov dword [rsp], 0             ; lock acquired here (0 means borrowed)
     mov rbx, rdi
     mov ebp, esi
     mov r12, rdx
@@ -2101,7 +2102,12 @@ page_allocator_validate_table_owner_claim:
     jnz .table_owner_claim_invalid
     call paging_global_lock_is_owned
     test eax, eax
+    jnz .table_owner_claim_lock_ready
+    call paging_global_lock_try_acquire
+    test eax, eax
     jz .table_owner_claim_invalid
+    mov dword [rsp], 1             ; this callback owns the lock
+.table_owner_claim_lock_ready:
 
     mov ecx, [r12 + PAGE_ALLOCATOR_INFO.owner_count]
     cmp ecx, [r12 + PAGE_ALLOCATOR_INFO.owner_capacity]
@@ -2167,6 +2173,12 @@ page_allocator_validate_table_owner_claim:
 .table_owner_claim_invalid:
     xor eax, eax
 .table_owner_claim_return:
+    mov [rsp + 4], eax
+    cmp dword [rsp], 0
+    je .table_owner_claim_return_value
+    call paging_global_lock_release
+.table_owner_claim_return_value:
+    mov eax, [rsp + 4]
     add rsp, 8
     pop r15
     pop r14
@@ -2983,7 +2995,8 @@ page_allocator_validate_mapping_owner_claim:
     push r13
     push r14
     push r15
-    sub rsp, 8
+    sub rsp, 24
+    mov qword [rsp + 8], 0        ; lock acquired here (0 means borrowed)
     mov rbx, rdi
     mov ebp, esi
     mov r12d, edx
@@ -3011,6 +3024,20 @@ page_allocator_validate_mapping_owner_claim:
     jc .mapping_owner_claim_bad
     mov [rsp], rax
 
+    ; Serialize the owner-ledger snapshot. Commit callbacks borrow the lock;
+    ; standalone plan/space validation acquires and releases it here.
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .mapping_owner_claim_bad
+    call paging_global_lock_is_owned
+    test eax, eax
+    jnz .mapping_owner_claim_lock_ready
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .mapping_owner_claim_bad
+    mov qword [rsp + 8], 1
+.mapping_owner_claim_lock_ready:
     cmp dword [r13 + PAGE_ALLOCATOR_INFO.flags], PAGE_ALLOCATOR_FLAG_VALID
     jne .mapping_owner_claim_bad
     mov r14, [r13 + PAGE_ALLOCATOR_INFO.generation]
@@ -3089,7 +3116,13 @@ page_allocator_validate_mapping_owner_claim:
 .mapping_owner_claim_bad:
     xor eax, eax
 .mapping_owner_claim_return:
-    add rsp, 8
+    mov [rsp + 12], eax
+    cmp qword [rsp + 8], 0
+    je .mapping_owner_claim_return_value
+    call paging_global_lock_release
+.mapping_owner_claim_return_value:
+    mov eax, [rsp + 12]
+    add rsp, 24
     pop r15
     pop r14
     pop r13
