@@ -884,7 +884,7 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_SMP_VECTOR_TLB", ABI)
         self.assertIn("send_ipi", ABI)
         self.assertIn("Other CPUs remain PRESENT but OFFLINE", ABI)
-        self.assertIn("No AP startup", ASM)
+        self.assertIn("no AP startup", ASM.lower())
 
 
 if __name__ == "__main__":
