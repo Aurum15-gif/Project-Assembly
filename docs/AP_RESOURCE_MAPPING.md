@@ -238,3 +238,5 @@ inactive and unsealed. The mapped APIC ID must match the resource reservation
 and the later bounded INIT target. No trampoline mailbox is prepared, no SIPI
 is sent, and the AP remains offline. The concrete AP entry and resource bind
 are deferred until the next milestone supplies the AP entry contract.
+
+The page-access rows used for zeroing are UEFI-root identity aliases. Startup clears the registry validity, row count, and allocator epoch immediately after the later CR3 handoff; the AP's dedicated virtual mappings in the kernel root remain intact.
