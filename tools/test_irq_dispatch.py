@@ -117,6 +117,13 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("mov rax, [rel timer_irq_handler_slot]", dispatch)
         self.assertIn("jmp kernel_exception_dispatch", dispatch)
         self.assertIn("call rax", dispatch)
+        self.assertLess(dispatch.index("push rbx"), dispatch.index("mov rbx, rdi"))
+        self.assertLess(dispatch.index("mov rdi, rbx"), dispatch.index("call rax"))
+        self.assertLess(dispatch.index("call rax"), dispatch.index("pop rbx"))
+        fatal = dispatch.split(".timer_dispatch_fatal:", 1)[1]
+        self.assertIn("mov rdi, rbx", fatal)
+        self.assertIn("pop rbx", fatal)
+        self.assertLess(fatal.index("pop rbx"), fatal.index("jmp kernel_exception_dispatch"))
 
     def test_runtime_smoke_executes_after_kernel_root_handoff(self):
         idle = ENTRY.split("kernel_idle:", 1)[1]
