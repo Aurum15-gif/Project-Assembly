@@ -115,8 +115,8 @@ the first enabled AP; M195 installs its private GDT/TSS/IST state and loads
 the shared IDT; M196 requires AP-local PAT/MTRR and root/resource qualification
 before ARRIVED; M198 enters the AP's initial idle thread. M199 installs the
 write-once TLB-IPI sender, then has the AP call the guarded online-admission API
-with IF clear and its active kernel root. The AP enables interrupts only after
-its CPU record is ONLINE. The BSP verifies online_count == 2. The AP still has
+with IF clear and its active kernel root. The AP first enables and reads back its local APIC software interface (TPR=0,
+SVR=0x1FF); it enables interrupts only after its CPU record is ONLINE. The BSP verifies online_count == 2. The AP still has
 no local timer or preemptive scheduling, and remote TLB shootdown has not yet
 been exercised.
 
