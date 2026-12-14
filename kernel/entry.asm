@@ -2450,14 +2450,14 @@ kernel_idle:
     call arch_serial_write_hex64
     lea rdi, [rel serial_tlb_ipi_diag_cpuptr]
     call arch_serial_write
-    mov rax, [rel paging_smp_info_record + PAGING_SMP_INFO.cpus_pointer]
-    mov rdi, rax
+    mov r12, [rel paging_smp_info_record + PAGING_SMP_INFO.cpus_pointer]
+    mov rdi, r12
     call arch_serial_write_hex64
-    test rax, rax
+    test r12, r12
     jz .tlb_ipi_diag_cpu_done
     lea rdi, [rel serial_tlb_ipi_diag_cpuflags]
     call arch_serial_write
-    mov edi, [rax + PAGING_SMP_CPU.flags]
+    mov edi, [r12 + PAGING_SMP_CPU.flags]
     call arch_serial_write_hex64
 .tlb_ipi_diag_cpu_done:
     jmp kernel_halt
