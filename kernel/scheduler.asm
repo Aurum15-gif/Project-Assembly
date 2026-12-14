@@ -7,6 +7,7 @@ global kernel_scheduler_tick
 global kernel_scheduler_switch_frame
 global kernel_scheduler_enabled
 extern arch_serial_write
+extern arch_serial_write_hex64
 extern kernel_scheduler_report_ready
 section .text progbits alloc exec nowrite align=16
 
@@ -47,6 +48,24 @@ kernel_scheduler_init:
     lea rax, [rel kernel_scheduler_thread_exit]
     mov [rdi + IRQ_FRAME_size], rax
     mov [rel kernel_scheduler_thread_frames + 8], rdi
+
+    ; Temporary native-boot diagnostics: confirm both synthetic frames and
+    ; their CS selectors before the first timer-driven context switch.
+    sub rsp, 8
+    lea rdi, [rel scheduler_frame_debug]
+    call arch_serial_write
+    mov rdi, [rel kernel_scheduler_thread_frames]
+    call arch_serial_write_hex64
+    mov rdi, [rel kernel_scheduler_thread_frames + 8]
+    call arch_serial_write_hex64
+    mov rax, [rel kernel_scheduler_thread_frames]
+    mov rdi, [rax + IRQ_FRAME_CS_OFFSET]
+    call arch_serial_write_hex64
+    mov rax, [rel kernel_scheduler_thread_frames + 8]
+    mov rdi, [rax + IRQ_FRAME_CS_OFFSET]
+    call arch_serial_write_hex64
+    add rsp, 8
+
     mov byte [rel kernel_scheduler_enabled], 1
     xor eax, eax
     ret
@@ -138,6 +157,7 @@ kernel_scheduler_thread_exit:
     jmp .scheduler_thread_exit_halt
 
 section .rdata progbits alloc noexec nowrite align=8
+scheduler_frame_debug: db 'Project Assembly: scheduler frame pointers and CS selectors (hex): ', 0
 scheduler_thread_a_output: db 'A', 13, 10, 0
 scheduler_thread_b_output: db 'B', 13, 10, 0
 
