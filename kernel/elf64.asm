@@ -1831,14 +1831,17 @@ kernel_elf64_map_backing_smoke:
     jne .pmap_walk
 
     ; Retire before unmapping: no new mappings or activation can race teardown.
+    mov dword [rel kernel_elf64_process_map_diag_stage], 0x81
     mov rdi, r14
     mov rsi, [rsp + 8]
     lea rdx, [rel elf64_process_map_space_info]
     lea rcx, [rel elf64_process_map_space_context]
     call paging_root_set_retire_inactive
+    mov [rel kernel_elf64_process_map_diag_error], eax
     test eax, eax
     jnz .pmap_finalize
 
+    mov dword [rel kernel_elf64_process_map_diag_stage], 0x82
     ; Unmap in reverse commit order so the allocator table journal is reclaimed
     ; LIFO. The image frames remain PAGE_OWNER_USER_IMAGE-owned.
     lea rax, [rel elf64_process_map_space_context]
@@ -1855,6 +1858,7 @@ kernel_elf64_map_backing_smoke:
     mov dword [rel elf64_process_map_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.leaked_count], 0
     mov dword [rel elf64_process_map_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.flags], PAGING_SPACE_UNMAP_CONTEXT_VALID
     mov dword [rel elf64_process_map_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.reserved], 0
+    mov dword [rel kernel_elf64_process_map_diag_stage], 0x83
 
     mov eax, [rsp + 96]
     mov [rsp + 24], eax
@@ -1885,24 +1889,41 @@ kernel_elf64_map_backing_smoke:
     lea rdi, [rel elf64_process_map_space_info]
     lea rdx, [rel elf64_process_map_unmap_context]
     mov ecx, PAGE_OWNER_USER_IMAGE
+    mov dword [rel kernel_elf64_process_map_diag_stage], 0x84
     call paging_space_unmap_page
-    test eax, eax
+    mov [rel kernel_elf64_process_map_diag_error], eax
+    mov eax, [rel elf64_process_map_space_info + PAGING_SPACE_INFO.last_error]
+    mov [rel kernel_elf64_process_map_diag_space_error], eax
+    mov eax, [rel elf64_process_map_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.reclaimed_count]
+    mov [rel kernel_elf64_process_map_diag_reclaimed], eax
+    mov eax, [rel elf64_process_map_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.leaked_count]
+    mov [rel kernel_elf64_process_map_diag_leaked], eax
+    mov eax, [rel elf64_process_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
+    mov [rel kernel_elf64_process_map_diag_tables], eax
+    test eax, 0
+    jnz .pmap_unmap_error
+    test dword [rel kernel_elf64_process_map_diag_error], 0
     jnz .pmap_unmap_error
     inc qword [rsp + 32]
     jmp .pmap_unmap_page
 
 .pmap_unmapped:
+    mov dword [rel kernel_elf64_process_map_diag_stage], 0x87
     cmp dword [rel elf64_process_map_space_info + PAGING_SPACE_INFO.mapping_count], 0
     jne .pmap_unmap_error
+    mov dword [rel kernel_elf64_process_map_diag_stage], 0x88
     cmp dword [rel elf64_process_map_space_info + PAGING_SPACE_INFO.table_page_release_failures], 0
     jne .pmap_unmap_error
+    mov dword [rel kernel_elf64_process_map_diag_stage], 0x89
     cmp dword [rel elf64_process_map_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.leaked_count], 0
     jne .pmap_unmap_error
+    mov dword [rel kernel_elf64_process_map_diag_stage], 0x8A
     cmp dword [rel elf64_process_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], 0
     jne .pmap_unmap_error
 
     ; Prove every user VA is absent after teardown and every image frame remains
     ; owned. The process root remains registered until the empty-root finalizer.
+    mov dword [rel kernel_elf64_process_map_diag_stage], 0x8B
     mov dword [rsp + 24], 0
 .pmap_absent_segment:
     mov eax, [rsp + 24]
@@ -2125,6 +2146,14 @@ kernel_elf64_map_backing_smoke:
     mov eax, ELF64_PROCESS_MAP_STATUS_WALK
     jmp .pmap_return
 .pmap_unmap_error:
+    mov eax, [rel elf64_process_map_space_info + PAGING_SPACE_INFO.last_error]
+    mov [rel kernel_elf64_process_map_diag_space_error], eax
+    mov eax, [rel elf64_process_map_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.reclaimed_count]
+    mov [rel kernel_elf64_process_map_diag_reclaimed], eax
+    mov eax, [rel elf64_process_map_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.leaked_count]
+    mov [rel kernel_elf64_process_map_diag_leaked], eax
+    mov eax, [rel elf64_process_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
+    mov [rel kernel_elf64_process_map_diag_tables], eax
     mov eax, ELF64_PROCESS_MAP_STATUS_UNMAP
     jmp .pmap_return
 .pmap_finalize:
@@ -2244,6 +2273,14 @@ kernel_elf64_process_map_diag_segment:
 kernel_elf64_process_map_diag_page:
     resd 1
 kernel_elf64_process_map_diag_error:
+    resd 1
+kernel_elf64_process_map_diag_space_error:
+    resd 1
+kernel_elf64_process_map_diag_reclaimed:
+    resd 1
+kernel_elf64_process_map_diag_leaked:
+    resd 1
+kernel_elf64_process_map_diag_tables:
     resd 1
 alignb 8
 kernel_elf64_process_map_diag_va:

@@ -47,6 +47,10 @@ EXTERN kernel_elf64_process_map_diag_page
 EXTERN kernel_elf64_process_map_diag_error
 EXTERN kernel_elf64_process_map_diag_va
 EXTERN kernel_elf64_process_map_diag_pa
+EXTERN kernel_elf64_process_map_diag_space_error
+EXTERN kernel_elf64_process_map_diag_reclaimed
+EXTERN kernel_elf64_process_map_diag_leaked
+EXTERN kernel_elf64_process_map_diag_tables
 EXTERN kernel_elf64_test_image
 EXTERN kernel_elf64_test_image_end
 EXTERN page_access_owner_contains
@@ -4377,6 +4381,22 @@ kernel_idle:
     call arch_serial_write
     mov rdi, [rel kernel_elf64_process_map_diag_va]
     call arch_serial_write_hex64
+    lea rdi, [rel serial_kernel_elf64_process_map_diag_space_error]
+    call arch_serial_write
+    mov edi, [rel kernel_elf64_process_map_diag_space_error]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_kernel_elf64_process_map_diag_reclaimed]
+    call arch_serial_write
+    mov edi, [rel kernel_elf64_process_map_diag_reclaimed]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_kernel_elf64_process_map_diag_leaked]
+    call arch_serial_write
+    mov edi, [rel kernel_elf64_process_map_diag_leaked]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_kernel_elf64_process_map_diag_tables]
+    call arch_serial_write
+    mov edi, [rel kernel_elf64_process_map_diag_tables]
+    call arch_serial_write_hex64
     lea rdi, [rel serial_kernel_elf64_process_map_diag_pa]
     call arch_serial_write
     mov rdi, [rel kernel_elf64_process_map_diag_pa]
@@ -5021,6 +5041,14 @@ serial_kernel_elf64_process_map_diag_va:
     db 'Project Assembly: M209 virtual address: ', 0
 serial_kernel_elf64_process_map_diag_pa:
     db 'Project Assembly: M209 physical address: ', 0
+serial_kernel_elf64_process_map_diag_space_error:
+    db 'Project Assembly: M209 space last_error: ', 0
+serial_kernel_elf64_process_map_diag_reclaimed:
+    db 'Project Assembly: M209 reclaimed tables: ', 0
+serial_kernel_elf64_process_map_diag_leaked:
+    db 'Project Assembly: M209 leaked tables: ', 0
+serial_kernel_elf64_process_map_diag_tables:
+    db 'Project Assembly: M209 table journal count: ', 0
 serial_breakpoint_exception_ready:
     db 'Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ', 13, 10, 0
 serial_breakpoint_exception_failed:
