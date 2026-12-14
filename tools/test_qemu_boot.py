@@ -15,8 +15,6 @@ import ovmf_firmware
 from qemu_boot_test import (
     APIC_TIMER_MARKER,
     AP_INIT_MARKER,
-    ap_init_target_id,
-    AP_INIT_MARKER,
     SCHEDULER_MARKER,
     SCHEDULER_OUTPUT_SEQUENCE,
     BOOT_PROGRESS_MARKERS,
@@ -37,8 +35,6 @@ def ready_progress_output(markers=BOOT_PROGRESS_MARKERS) -> str:
     progress = list(markers)
     if APIC_TIMER_MARKER in progress:
         progress[progress.index(APIC_TIMER_MARKER)] += " 0000000000000001"
-    if AP_INIT_MARKER in progress:
-        progress[progress.index(AP_INIT_MARKER)] += " 0000000000000001"
     if AP_INIT_MARKER in progress:
         progress[progress.index(AP_INIT_MARKER)] += " 0000000000000001"
     if SCHEDULER_MARKER in progress:
