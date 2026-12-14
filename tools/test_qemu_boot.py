@@ -23,6 +23,8 @@ from qemu_boot_test import (
     AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER,
     AP_SCHEDULER_READY_MARKER,
     AP_SCHEDULER_SKIPPED_MARKER,
+    AP_SCHEDULER_IDLE_MARKER,
+    AP_SCHEDULER_IDLE_SKIPPED_MARKER,
     AP_RESOURCE_RESERVED_MARKER,
     AP_RESOURCE_SKIPPED_MARKER,
     AP_RESOURCE_GATE_MARKER,
@@ -111,6 +113,14 @@ def ready_progress_output(markers=BOOT_PROGRESS_MARKERS, *, ap_init="delivered",
             progress[index] = AP_SCHEDULER_SKIPPED_MARKER
         else:
             raise ValueError("unknown AP scheduler fixture mode")
+    if AP_SCHEDULER_IDLE_MARKER in progress:
+        index = progress.index(AP_SCHEDULER_IDLE_MARKER)
+        if ap_init == "delivered":
+            progress[index] = AP_SCHEDULER_IDLE_MARKER + " 0000000000000001"
+        elif ap_init == "skipped":
+            progress[index] = AP_SCHEDULER_IDLE_SKIPPED_MARKER
+        else:
+            raise ValueError("unknown AP idle fixture mode")
     if SCHEDULER_MARKER in progress:
         progress.insert(progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE)
     return "\n".join((*progress, READY_MARKER))
@@ -126,6 +136,17 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertEqual(missing_ap_trampoline_progress(mismatch), (AP_SCHEDULER_READY_MARKER,))
         skipped = ready_progress_output(ap_init="skipped")
         self.assertIn(AP_SCHEDULER_SKIPPED_MARKER, skipped)
+        self.assertEqual(missing_ap_trampoline_progress(skipped), ())
+
+    def test_ap_idle_thread_marker_is_required_and_matches_arrival_id(self):
+        output = ready_progress_output()
+        self.assertEqual(ap_scheduler_idle_target_id(output), 1)
+        self.assertEqual(missing_ap_trampoline_progress(output), ())
+        mismatch = output.replace(AP_SCHEDULER_IDLE_MARKER + " 0000000000000001",
+                                 AP_SCHEDULER_IDLE_MARKER + " 0000000000000002")
+        self.assertEqual(missing_ap_trampoline_progress(mismatch), (AP_SCHEDULER_IDLE_MARKER,))
+        skipped = ready_progress_output(ap_init="skipped")
+        self.assertIn(AP_SCHEDULER_IDLE_SKIPPED_MARKER, skipped)
         self.assertEqual(missing_ap_trampoline_progress(skipped), ())
 
     def test_boot_progress_markers_match_kernel_serial_call_order(self):
