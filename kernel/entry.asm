@@ -2348,8 +2348,8 @@ kernel_idle:
     call arch_serial_write_hex64
 
     ; Select the first enabled non-BSP MADT processor and deliver the
-    ; bounded INIT assert/deassert pair. The AP remains offline, waiting for
-    ; the later SIPI/trampoline admission milestone.
+    ; bounded INIT assert/deassert pair. The AP remains offline pending
+    ; SIPI/trampoline admission in the next startup milestone.
     mov rbx, [rel apic_info_record + APIC_INFO.madt_info]
     test rbx, rbx
     jz .apic_init_failed
