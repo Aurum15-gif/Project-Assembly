@@ -365,7 +365,8 @@ kernel_scheduler_last_output: resb 1
 kernel_scheduler_alternations: resb 1
 kernel_scheduler_ready: resb 1
 alignb 8
-kernel_scheduler_ap_timer_interrupts: resq 1
+kernel_scheduler_ap_timer_interrupts:
+    resq 1
 alignb 4096
 kernel_thread_a_stack_bottom: resb 16384
 kernel_thread_a_stack_top:
