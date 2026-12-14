@@ -2052,10 +2052,16 @@ kernel_entry:
     imul r14, PAGE_OWNER_RANGE_size
     add r14, r12
     mov rax, [r14 + PAGE_OWNER_RANGE.base]
-    cmp rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
-    je .ap_init_diag_owner_print
-    cmp rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
-    jne .ap_init_diag_owner_next
+    mov rdx, [r14 + PAGE_OWNER_RANGE.page_count]
+    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rdx, rax
+    jc .ap_init_diag_owner_next
+    cmp rdx, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    jbe .ap_init_diag_owner_next
+    mov r10, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    add r10, PAGE_ALLOCATOR_PAGE_SIZE
+    cmp rax, r10
+    jae .ap_init_diag_owner_next
 .ap_init_diag_owner_print:
     mov rdi, [r14 + PAGE_OWNER_RANGE.base]
     call arch_serial_write_hex64
@@ -2069,45 +2075,6 @@ kernel_entry:
     inc ebx
     jmp .ap_init_diag_owner_loop
 .ap_init_diag_owner_done:
-    lea rdi, [rel serial_ap_startup_init_row33]
-    call arch_serial_write
-    lea r14, [r12 + (33 * PAGE_ACCESS_RANGE_size)]
-    mov rdi, [r14 + PAGE_ACCESS_RANGE.virtual_base]
-    call arch_serial_write_hex64
-    mov rdi, [r14 + PAGE_ACCESS_RANGE.physical_base]
-    call arch_serial_write_hex64
-    mov rdi, [r14 + PAGE_ACCESS_RANGE.page_count]
-    call arch_serial_write_hex64
-    mov edi, [r14 + PAGE_ACCESS_RANGE.owner_id]
-    call arch_serial_write_hex64
-    mov edi, [r14 + PAGE_ACCESS_RANGE.flags]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_ap_startup_init_row34]
-    call arch_serial_write
-    lea r14, [r12 + (34 * PAGE_ACCESS_RANGE_size)]
-    mov rdi, [r14 + PAGE_ACCESS_RANGE.virtual_base]
-    call arch_serial_write_hex64
-    mov rdi, [r14 + PAGE_ACCESS_RANGE.physical_base]
-    call arch_serial_write_hex64
-    mov rdi, [r14 + PAGE_ACCESS_RANGE.page_count]
-    call arch_serial_write_hex64
-    mov edi, [r14 + PAGE_ACCESS_RANGE.owner_id]
-    call arch_serial_write_hex64
-    mov edi, [r14 + PAGE_ACCESS_RANGE.flags]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_ap_startup_init_row1]
-    call arch_serial_write
-    lea r14, [r12 + PAGE_ACCESS_RANGE_size]
-    mov rdi, [r14 + PAGE_ACCESS_RANGE.virtual_base]
-    call arch_serial_write_hex64
-    mov rdi, [r14 + PAGE_ACCESS_RANGE.physical_base]
-    call arch_serial_write_hex64
-    mov rdi, [r14 + PAGE_ACCESS_RANGE.page_count]
-    call arch_serial_write_hex64
-    mov edi, [r14 + PAGE_ACCESS_RANGE.owner_id]
-    call arch_serial_write_hex64
-    mov edi, [r14 + PAGE_ACCESS_RANGE.flags]
-    call arch_serial_write_hex64
     lea rdi, [rel serial_ap_startup_init_row]
     call arch_serial_write
     mov edi, [rel ap_trampoline_resources_init_debug_row_index]
@@ -3869,11 +3836,7 @@ serial_ap_startup_init_last_error:
 serial_ap_startup_init_row1:
     db 'Project Assembly: AP registry row 1 VA/PA/pages/owner/flags (hex): ', 0
 serial_ap_startup_init_owner_rows:
-    db 'Project Assembly: AP allocator owner rows matching stack/local base (hex): ', 0
-serial_ap_startup_init_row33:
-    db 'Project Assembly: AP registry row 33 VA/PA/pages/owner/flags (hex): ', 0
-serial_ap_startup_init_row34:
-    db 'Project Assembly: AP registry row 34 VA/PA/pages/owner/flags (hex): ', 0
+    db 'Project Assembly: AP allocator owner rows overlapping CPU-local physical extent (hex): ', 0
 serial_ap_startup_init_row:
     db 'Project Assembly: AP init current row index/VA/PA/pages/owner/flags (hex): ', 0
 serial_ap_startup_resources_failed:
