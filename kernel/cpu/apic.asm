@@ -684,6 +684,15 @@ apic_send_init_sequence:
     cmp r13, rbx
     jb .init_invalid
 .init_records_disjoint:
+    ; Reject an input template that aliases this routine's saved registers
+    ; or 32-byte scratch record before rebuilding the trusted template.
+    lea rdx, [rsp + 72]
+    cmp r13, rdx
+    jae .init_stack_disjoint
+    cmp rax, rsp
+    jbe .init_stack_disjoint
+    jmp .init_invalid
+.init_stack_disjoint:
     pushfq
     pop rax
     test rax, 0x200
