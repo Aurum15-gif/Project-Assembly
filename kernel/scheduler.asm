@@ -85,7 +85,8 @@ kernel_scheduler_note_output:
     ret
 
 kernel_scheduler_thread_a:
-    sub rsp, 8
+    lea rsp, [rel kernel_thread_a_stack_top]
+    sub rsp, 16
 .scheduler_thread_a_loop:
     cli
     lea rdi, [rel scheduler_thread_a_output]
@@ -104,7 +105,8 @@ kernel_scheduler_thread_a:
     jmp .scheduler_thread_a_loop
 
 kernel_scheduler_thread_b:
-    sub rsp, 8
+    lea rsp, [rel kernel_thread_b_stack_top]
+    sub rsp, 16
 .scheduler_thread_b_loop:
     cli
     lea rdi, [rel scheduler_thread_b_output]
