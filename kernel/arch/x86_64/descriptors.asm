@@ -35,6 +35,7 @@ global double_fault_test_trigger_end
 global double_fault_test_armed
 extern arch_serial_write
 extern arch_serial_write_hex64
+extern kernel_scheduler_switch_frame
 extern address_space_build_stage
 
 
@@ -412,6 +413,12 @@ isr_timer_irq_common:
     and rsp, -16
     call kernel_timer_irq_dispatch
     mov rsp, r12
+    mov rax, [rel kernel_scheduler_switch_frame]
+    test rax, rax
+    jz .timer_irq_restore_current
+    mov rsp, rax
+    mov qword [rel kernel_scheduler_switch_frame], 0
+.timer_irq_restore_current:
     pop r15
     pop r14
     pop r13
