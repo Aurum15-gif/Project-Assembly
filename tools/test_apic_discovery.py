@@ -324,6 +324,7 @@ class ApicDiscoveryModelTests(unittest.TestCase):
 
     def test_startup_sequence_rejects_xapic_destination_overflow(self) -> None:
         p = probe_bsp()
+        self.assertEqual(prepare_sequence(p, 0xFF)[0], UNSUPPORTED)
         self.assertEqual(prepare_sequence(p, 0x100)[0], UNSUPPORTED)
 
     def test_startup_sequence_refuses_invalid_probe(self) -> None:
