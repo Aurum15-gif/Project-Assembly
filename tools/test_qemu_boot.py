@@ -15,6 +15,8 @@ import ovmf_firmware
 from qemu_boot_test import (
     APIC_TIMER_MARKER,
     AP_INIT_MARKER,
+    AP_INIT_SKIPPED_MARKER,
+    AP_INIT_COMPLETE_MARKER,
     SCHEDULER_MARKER,
     SCHEDULER_OUTPUT_SEQUENCE,
     BOOT_PROGRESS_MARKERS,
@@ -31,12 +33,18 @@ from qemu_boot_test import (
 
 
 
-def ready_progress_output(markers=BOOT_PROGRESS_MARKERS) -> str:
+def ready_progress_output(markers=BOOT_PROGRESS_MARKERS, *, ap_init="delivered") -> str:
     progress = list(markers)
     if APIC_TIMER_MARKER in progress:
         progress[progress.index(APIC_TIMER_MARKER)] += " 0000000000000001"
-    if AP_INIT_MARKER in progress:
-        progress[progress.index(AP_INIT_MARKER)] += " 0000000000000001"
+    if AP_INIT_COMPLETE_MARKER in progress:
+        index = progress.index(AP_INIT_COMPLETE_MARKER)
+        if ap_init == "delivered":
+            progress.insert(index, AP_INIT_MARKER + " 0000000000000001")
+        elif ap_init == "skipped":
+            progress.insert(index, AP_INIT_SKIPPED_MARKER)
+        else:
+            raise ValueError("unknown AP INIT fixture mode")
     if SCHEDULER_MARKER in progress:
         progress.insert(progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE)
     return "\n".join((*progress, READY_MARKER))
@@ -145,16 +153,24 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertLess(send, marker)
         self.assertLess(marker, tlb)
         self.assertLess(tlb, scheduler)
-        self.assertIn("PAGING_SMP_INFO.online_count], 1", entry[send:marker])
+        self.assertIn("PAGING_SMP_INFO.online_count], 1", entry[marker:tlb])
 
-    def test_ap_init_target_marker_is_required_before_ready(self):
-        output = ready_progress_output()
+    def test_ap_init_delivery_or_valid_no_candidate_skip_is_required_before_ready(self):
+        delivered = ready_progress_output()
         marker = AP_INIT_MARKER + " 0000000000000001"
-        self.assertEqual(classify_serial_output(output), "READY")
-        self.assertEqual(classify_serial_output(output.replace(marker, AP_INIT_MARKER)), "INCOMPLETE")
-        self.assertEqual(classify_serial_output(output.replace(
-            marker, AP_INIT_MARKER + " 000000000000000G\\n"
-        )), "INCOMPLETE")
+        self.assertEqual(classify_serial_output(delivered), "READY")
+        self.assertEqual(classify_serial_output(delivered.replace(marker, AP_INIT_MARKER)), "INCOMPLETE")
+        self.assertEqual(classify_serial_output(
+            delivered.replace(marker, AP_INIT_MARKER + " 000000000000000G\\n")
+        ), "INCOMPLETE")
+        skipped = ready_progress_output(ap_init="skipped")
+        self.assertEqual(classify_serial_output(skipped), "READY")
+        self.assertEqual(classify_serial_output(
+            skipped.replace(AP_INIT_SKIPPED_MARKER, "")
+        ), "INCOMPLETE")
+        self.assertEqual(classify_serial_output(
+            skipped.replace(AP_INIT_SKIPPED_MARKER, AP_INIT_MARKER + " 0000000000000001")
+        ), "INCOMPLETE")
 
     def test_tlb_ipi_marker_requires_hardware_self_delivery_before_scheduler(self):
         entry = (Path(__file__).resolve().parents[1] / "kernel" / "entry.asm").read_text(encoding="utf-8")
@@ -275,7 +291,10 @@ class QemuBootHarnessTests(unittest.TestCase):
         qemu = root / "fake-qemu"
         fixture_progress = list(BOOT_PROGRESS_MARKERS)
         fixture_progress[fixture_progress.index(APIC_TIMER_MARKER)] += " 0000000000000001"
-        fixture_progress[fixture_progress.index(AP_INIT_MARKER)] += " 0000000000000001"
+        fixture_progress.insert(
+            fixture_progress.index(AP_INIT_COMPLETE_MARKER),
+            AP_INIT_MARKER + " 0000000000000001",
+        )
         fixture_progress.insert(
             fixture_progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE
         )
