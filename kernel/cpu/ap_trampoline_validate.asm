@@ -688,15 +688,62 @@ ap_trampoline_validate_owned_range:
     cmp rax, rsi
     jne .owned_bad                  ; each VA page must map its allocated PA page
 .owned_expected_phys_ok:
-    mov rdx, rsi
-    add rdx, PAGE_ALLOCATOR_PAGE_SIZE
-    jc .owned_bad
+    cmp ebp, PAGE_OWNER_KERNEL
+    je .owned_kernel_reservation
+
+    ; AP stack and CPU-local pages must be represented by one exact allocator
+    ; owner row. Kernel text is firmware-reserved, not allocator-owned, so it
+    ; is checked against the immutable kernel reservation below instead.
     mov rdi, r15
     mov ecx, ebp
     call page_access_owner_contains
     test eax, eax
     jnz .owned_bad
+    jmp .owned_page_advance
 
+.owned_kernel_reservation:
+    mov r10, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.memory_map_info]
+    test r10, r10
+    jz .owned_bad
+    mov r11, [r10 + MEMORY_MAP_INFO.reservations_pointer]
+    test r11, r11
+    jz .owned_bad
+    mov ecx, [r10 + MEMORY_MAP_INFO.reservation_count]
+    xor r9d, r9d                    ; matching kernel reservations
+.owned_kernel_reservation_loop:
+    test ecx, ecx
+    jz .owned_kernel_reservation_done
+    cmp dword [r11 + MEMORY_RESERVATION.kind], MEMORY_RESERVATION_KERNEL
+    jne .owned_kernel_reservation_next
+    inc r9d
+    mov rax, [r11 + MEMORY_RESERVATION.base]
+    test rax, rax
+    jz .owned_bad
+    test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .owned_bad
+    cmp rsi, rax
+    jb .owned_bad
+    mov rdx, [r11 + MEMORY_RESERVATION.length]
+    test rdx, rdx
+    jz .owned_bad
+    test rdx, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .owned_bad
+    add rax, rdx
+    jc .owned_bad
+    mov rdx, rsi
+    add rdx, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .owned_bad
+    cmp rdx, rax
+    ja .owned_bad                   ; the complete physical page must be reserved
+.owned_kernel_reservation_next:
+    add r11, MEMORY_RESERVATION_size
+    dec ecx
+    jmp .owned_kernel_reservation_loop
+.owned_kernel_reservation_done:
+    cmp r9d, 1
+    jne .owned_bad
+
+.owned_page_advance:
     add r13, PAGE_ALLOCATOR_PAGE_SIZE
     jc .owned_bad
     jmp .owned_page_loop
