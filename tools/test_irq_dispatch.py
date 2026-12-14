@@ -285,38 +285,22 @@ class TimerVectorDispatchTests(unittest.TestCase):
             idle.index(".apic_timer_pit_wait:"),
         )
 
-    def test_timer_is_masked_before_final_tick_count_is_read(self):
+    def test_timer_remains_active_as_scheduler_clock_after_measurement(self):
         idle = ENTRY.split("kernel_idle:", 1)[1]
-        stop_xapic = idle.split(".apic_timer_stop_x2:", 1)[0]
-        stop_x2apic = idle.split(".apic_timer_stop_x2:", 1)[1].split(
-            ".apic_timer_stopped:", 1
+        measured = idle.split(".apic_timer_measurement_complete:", 1)[1].split(
+            ".scheduler_failed:", 1
         )[0]
-        stopped = idle.split(".apic_timer_stopped:", 1)[1].split(
-            ".irq_dispatch_smoke_failed:", 1
-        )[0]
-
-        self.assertIn("mov dword [rbx + 0x320], 0x10020", stop_xapic)
-        self.assertIn("mov ecx, 0x832", stop_x2apic)
-        self.assertIn("mov eax, 0x10020", stop_x2apic)
-        self.assertIn("wrmsr", stop_x2apic)
-        self.assertIn("cmp qword [rel kernel_apic_timer_ticks], 0", stopped)
-        self.assertLess(
-            stop_xapic.index("mov dword [rbx + 0x320], 0x10020"),
-            idle.index(".apic_timer_stopped:"),
-        )
-        self.assertLess(
-            stop_x2apic.index("wrmsr"),
-            idle.index(".apic_timer_stopped:"),
-        )
-        self.assertLess(
-            stopped.index("cmp qword [rel kernel_apic_timer_ticks], 0"),
-            stopped.index("serial_apic_timer_ready"),
-        )
-        self.assertLess(
-            stopped.index("serial_apic_timer_ready"),
-            stopped.index("call arch_serial_write_hex64"),
-        )
-        self.assertNotIn("sti", stopped)
+        self.assertNotIn("0x10020", measured)
+        self.assertIn("cmp qword [rel kernel_apic_timer_ticks], 0", measured)
+        self.assertLess(measured.index("cmp qword [rel kernel_apic_timer_ticks], 0"), measured.index("serial_apic_timer_ready"))
+        self.assertLess(measured.index("serial_apic_timer_ready"), measured.index("call arch_serial_write_hex64"))
+        self.assertLess(measured.index("call arch_serial_write_hex64"), measured.index("call kernel_scheduler_init"))
+        self.assertIn("test eax, eax", measured)
+        self.assertIn("jnz .scheduler_failed", measured)
+        self.assertIn("kernel_scheduler_enabled", ENTRY)
+        idle_loop = idle.split(".idle_loop:", 1)[1]
+        self.assertIn("sti", idle_loop)
+        self.assertIn("hlt", idle_loop)
 
     def test_timer_callback_only_counts_eois_then_schedules(self):
         handler = ENTRY.split("kernel_irq_smoke_handler:", 1)[1].split(
