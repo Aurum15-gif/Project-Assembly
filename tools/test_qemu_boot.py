@@ -657,58 +657,7 @@ class QemuBootHarnessTests(unittest.TestCase):
 
     def _fixture(self, root: Path) -> tuple[Path, Path, Path, Path]:
         qemu = root / "fake-qemu"
-        fixture_progress = list(BOOT_PROGRESS_MARKERS)
-        fixture_progress[fixture_progress.index(APIC_TIMER_MARKER)] += " 0000000000000001"
-        batch_index = fixture_progress.index(AP_RESOURCE_BATCH_MARKER)
-        for apic_id in range(QEMU_VCPU_COUNT - 1, 0, -1):
-            fixture_progress.insert(
-                batch_index,
-                AP_RESOURCE_RESERVED_MARKER + f" {apic_id:016X}",
-            )
-        fixture_progress[batch_index + QEMU_VCPU_COUNT - 1] = (
-            AP_RESOURCE_BATCH_MARKER + f" {QEMU_VCPU_COUNT - 1:016X}"
-        )
-        fixture_progress.insert(
-            fixture_progress.index(AP_RESOURCE_MAP_GATE_MARKER),
-            AP_RESOURCE_MAPPED_MARKER + " 0000000000000001",
-        )
-        fixture_progress.insert(
-            fixture_progress.index(AP_TRAMPOLINE_READY_MARKER),
-            AP_INIT_MARKER + " 0000000000000001",
-        )
-        fixture_progress[
-            fixture_progress.index(AP_TRAMPOLINE_READY_MARKER)
-        ] = AP_TRAMPOLINE_READY_MARKER + " 0000000000000001"
-        fixture_progress[
-            fixture_progress.index(AP_TRAMPOLINE_ARRIVED_MARKER)
-        ] = AP_TRAMPOLINE_ARRIVED_MARKER + " 0000000000000001"
-        fixture_progress[
-            fixture_progress.index(AP_SCHEDULER_READY_MARKER)
-        ] = AP_SCHEDULER_READY_MARKER + " 0000000000000001"
-        fixture_progress[
-            fixture_progress.index(AP_SCHEDULER_IDLE_MARKER)
-        ] = AP_SCHEDULER_IDLE_MARKER + " 0000000000000001"
-        fixture_progress[
-            fixture_progress.index(AP_ONLINE_MARKER)
-        ] = AP_ONLINE_MARKER + " 0000000000000001"
-        fixture_progress[
-            fixture_progress.index(AP_REMOTE_TLB_MARKER)
-        ] = AP_REMOTE_TLB_MARKER + " 0000000000000001"
-        ap_timer_index = fixture_progress.index(AP_LOCAL_TIMER_MARKER)
-        fixture_progress[ap_timer_index] = AP_LOCAL_TIMER_MARKER + " 0000000000000001"
-        fixture_progress.insert(
-            ap_timer_index + 1, AP_LOCAL_TIMER_COUNT_MARKER + " 0000000000000001"
-        )
-        ap_scheduler_index = fixture_progress.index(AP_LOCAL_SCHEDULER_MARKER)
-        fixture_progress[ap_scheduler_index] = AP_LOCAL_SCHEDULER_MARKER + " 0000000000000001"
-        fixture_progress[ap_scheduler_index + 1:ap_scheduler_index + 1] = [
-            AP_LOCAL_SCHEDULER_A_RUNS_MARKER + " 0000000000000001",
-            AP_LOCAL_SCHEDULER_B_RUNS_MARKER + " 0000000000000001",
-            AP_LOCAL_SCHEDULER_SWITCHES_MARKER + " 0000000000000002",
-        ]
-        fixture_progress.insert(
-            fixture_progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE
-        )
+        fixture_progress = ready_progress_output().splitlines()[:-1]
         ready_printf = (
             "printf '%s\\n' "
             + " ".join("'" + marker + "'" for marker in (*fixture_progress, READY_MARKER))
