@@ -349,7 +349,7 @@ apic_prepare_startup_sequence:
     test dword [r12 + APIC_INFO.flags], APIC_INFO_FLAG_X2APIC
     jnz .sequence_state
     cmp r13d, 0xFF
-    ja .sequence_unsupported
+    jae .sequence_unsupported
     mov r15d, r13d
     shl r15d, 24                  ; xAPIC ICR-high destination field
 .sequence_target:
