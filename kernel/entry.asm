@@ -3130,6 +3130,7 @@ kernel_idle:
     call paging_global_lock_try_acquire
     test eax, eax
     jz .ap_trampoline_prepare_lock_failed
+    mov dword [rel ap_startup_root_validate_stage], 0
     lea rdi, [rel ap_startup_resource_request]
     call ap_trampoline_validate_root
     mov [rel ap_startup_root_validate_status], eax
@@ -3182,6 +3183,8 @@ kernel_idle:
     mov edi, [rel ap_startup_prepare_status]
     call arch_serial_write_hex64
     mov edi, [rel ap_startup_root_validate_status]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_root_validate_stage]
     call arch_serial_write_hex64
     lea rdi, [rel serial_ap_trampoline_mailbox_state]
     call arch_serial_write
@@ -4383,6 +4386,8 @@ ap_startup_mailbox_state_first:
 ap_startup_mailbox_state_second:
     resd 1
 ap_startup_root_validate_status:
+    resd 1
+ap_startup_root_validate_stage:
     resd 1
 alignb 16
 ap_startup_active_paging_info:
