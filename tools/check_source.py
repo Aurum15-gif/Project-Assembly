@@ -2640,7 +2640,7 @@ if ("AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes], AP_TRAMPOLINE_SCHEDULER_STACK_B
     raise AssertionError("M202 AP startup must reserve the expanded per-CPU scheduler state and stacks")
 if ("AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count], 6" not in KERNEL or
         "PAGE_OWNER_RANGE.page_count], 6" not in KERNEL or
-        "add rax, AP_TRAMPOLINE_SCHEDULER_STACK_BYTES" not in KERNEL):
+        "add rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes]" not in KERNEL):
     raise AssertionError("M202 AP stack reservation and mapped stack-top calculation must agree")
 for token in ("scheduler_thread_a_frame", "scheduler_thread_b_frame",
               "scheduler_thread_a_runs", "scheduler_thread_b_runs",
