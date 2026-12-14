@@ -384,6 +384,22 @@ class GuardSourceContractTests(unittest.TestCase):
         self.assertIn("call paging_guard_check_range", register)
         self.assertIn("PAGING_SPACE_ERROR_GUARD", register)
 
+    def test_guard_metadata_operations_preserve_required_activation_flush_state(self) -> None:
+        reserve = PAGING_SPACE[
+            PAGING_SPACE.index("paging_guard_reserve:") :
+            PAGING_SPACE.index("paging_guard_release:")
+        ]
+        release = PAGING_SPACE[
+            PAGING_SPACE.index("paging_guard_release:") :
+            PAGING_SPACE.index("paging_guard_check_range:")
+        ]
+        reserve_state_masks = [line for line in reserve.splitlines() if "test eax, (" in line]
+        release_state_masks = [line for line in release.splitlines() if "test eax, (" in line]
+        self.assertTrue(reserve_state_masks)
+        self.assertTrue(release_state_masks)
+        self.assertTrue(all("PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED" not in line for line in reserve_state_masks))
+        self.assertTrue(all("PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED" not in line for line in release_state_masks))
+
     def test_ap_mapper_reserves_before_callbacks_and_releases_after_unmap(self) -> None:
         mapper = AP_RESOURCES[AP_RESOURCES.index("ap_trampoline_resources_map_entry:") : AP_RESOURCES.index("; Validate and zero both AP resource extents")]
         self.assertLess(mapper.index("call paging_guard_reserve"), mapper.index("call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.map_page]"))
