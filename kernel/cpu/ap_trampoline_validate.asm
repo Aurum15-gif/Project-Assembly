@@ -27,6 +27,7 @@ DEFAULT REL
 
 EXTERN paging_walk_virtual
 EXTERN ap_startup_root_validate_stage
+EXTERN ap_startup_page_validate_stage
 EXTERN paging_capture_context
 EXTERN cache_policy_capture
 EXTERN cache_policy_range_is_wb
@@ -170,6 +171,7 @@ ap_trampoline_validate_page:
     mov rax, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.expected_root_generation]
     cmp rax, [rbx + AP_TRAMPOLINE_REQUEST.root_generation]
     jne .page_bad
+    mov dword [rel ap_startup_page_validate_stage], 1
 
     mov r13, [rbx + AP_TRAMPOLINE_REQUEST.image_physical]
     mov r8, r13                     ; preserve physical page base across inventory scans
@@ -208,6 +210,7 @@ ap_trampoline_validate_page:
     jne .page_bad
     cmp qword [rbp + BI_AP_TRAMPOLINE_SIZE], AP_TRAMPOLINE_IMAGE_SIZE
     jne .page_bad
+    mov dword [rel ap_startup_page_validate_stage], 2
 
     ; The target paging snapshot must describe the requested root and mode.
     mov r14, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.target_paging_info]
@@ -269,6 +272,7 @@ ap_trampoline_validate_page:
     test qword [r14 + PAGING_INFO.cr4], (1 << 12)
     jnz .page_bad
 .page_root_mode_valid:
+    mov dword [rel ap_startup_page_validate_stage], 3
 
     ; Require a complete, untruncated inventory and a full set of five boot
     ; reservations. This validator is not a fallback for a partial memory map.
@@ -318,8 +322,8 @@ ap_trampoline_validate_page:
     mov rax, rbp
     mov edx, [r13 + MEMORY_MAP_INFO.reservations_capacity]
     imul rdx, MEMORY_RESERVATION_size
-    add rax, rdx
-    jc .page_bad
+.page_map_header_valid:
+    mov dword [rel ap_startup_page_validate_stage], 4
 
     ; Validate every stored descriptor as a proper non-wrapping interval.
     ; Exactly one descriptor may overlap the trampoline, and it must contain
@@ -382,6 +386,7 @@ ap_trampoline_validate_page:
 .page_descriptor_done:
     cmp r11d, 1
     jne .page_bad
+    mov dword [rel ap_startup_page_validate_stage], 5
 
     ; Validate all five unique reservation kinds and reject every competing
     ; reservation that intersects the SIPI page.
@@ -434,8 +439,12 @@ ap_trampoline_validate_page:
 .page_reservation_done:
     cmp r11d, 0x3E                  ; kinds 1 through 5, each exactly once
     jne .page_bad
+.page_reservation_done:
+    cmp r11d, 0x3E                  ; kinds 1 through 5, each exactly once
+    jne .page_bad
     cmp r10d, 1
     jne .page_bad
+    mov dword [rel ap_startup_page_validate_stage], 6
 
     ; Verify a true 4-KiB identity leaf in the AP target root. It must be
     ; present, writable, supervisor-only, executable, and PAT index zero/WB.
@@ -456,7 +465,8 @@ ap_trampoline_validate_page:
     and eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_USER | PAGING_RESULT_NO_EXECUTE)
     cmp eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE)
     jne .page_bad
-    AP_REQUIRE_WB_LEAF .page_bad
+.    AP_REQUIRE_WB_LEAF .page_bad
+    mov dword [rel ap_startup_page_validate_stage], 7
 
     mov eax, 1
     jmp .page_done
