@@ -201,3 +201,4 @@ Notes:
 | M186 | Remove GitHub CLI dependency from hourly auto-merge workflow | .github/scripts/auto_merge.py + tools/test_auto_merge.py |
 | M187 | Preemptive BSP scheduler with two alternating kernel threads | docs/SCHEDULER.md + QEMU serial gate |
 | M188 | Bounded BSP TLB IPI transport and real self-delivery smoke | docs/APIC_DISCOVERY.md + docs/PAGING_SMP.md |
+| M189 | Bounded AP INIT assert/deassert transport and QEMU delivery smoke | docs/APIC_DISCOVERY.md + docs/AP_TRAMPOLINE.md |
