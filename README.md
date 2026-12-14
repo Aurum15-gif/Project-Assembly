@@ -4,10 +4,11 @@ Project Assembly is a custom x86-64 desktop operating-system project. Its curren
 
 ## Current milestone — Stage 3 AP trampoline launch and entry validation (Milestone 194)
 
-M194 will send a SIPI to the validated READY mailbox and verify that the first
-AP reaches the long-mode `ap_entry` landing point and publishes its ARRIVED
-record. The AP will remain offline until its per-CPU GDT/TSS/IST state, local
-cache policy, scheduler state, and admission checks are implemented.
+M194 sends the validated READY mailbox through the bounded SIPI transport and
+requires the first AP to reach the long-mode `ap_entry` landing point and
+publish a matching ARRIVED record. The AP remains offline until its per-CPU
+GDT/TSS/IST state, local cache policy, scheduler state, and admission checks
+are implemented. Native validation is pending for this milestone.
 
 ## Latest completed milestone — Stage 3 AP entry binding and READY mailbox (Milestone 193)
 
