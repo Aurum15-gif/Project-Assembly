@@ -2202,3 +2202,15 @@ The callback implementation is supplied by the caller; this module does not
 provide the concrete mapping callback, runtime recovery entry points, writable
 WB alias initialization, or guard pages. AP startup, INIT/SIPI delivery, CR3
 activation, TLB invalidation, and multicore execution remain disabled.
+
+
+## M191 startup resource reservation
+
+BSP startup now retains the first enabled non-BSP processor's AP execution
+resources through ap_trampoline_resources_allocate: a four-page stack and
+a one-page backing extent for a 128-byte CPU-local object. The startup path
+checks the allocator generation and both exact owner-ledger rows before
+continuing, and performs the allocation before page_access_init snapshots
+the allocator epoch. This is physical ownership only; mapping, zeroing,
+mailbox preparation, SIPI delivery, AP entry execution, and online admission
+remain outstanding.
