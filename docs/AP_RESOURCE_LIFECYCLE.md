@@ -333,3 +333,21 @@ independent page verification, lifecycle-ledger publication, and active-root
 zeroing continue to use the complete recorded extents rather than fixed page
 counts. The AP timer dispatcher keeps both thread frames and the pending
 switch-frame pointer in that CPU-local record.
+
+
+## Per-AP startup resource reservation — Milestone 203
+
+M203 extends the existing owner-ledger reservation transaction across every
+enabled non-BSP processor in the validated MADT inventory. The BSP allocates
+a separate six-page scheduler stack and one page-rounded CPU-local extent for
+each AP, then retains the matching resource record and launch request in a
+slot indexed by the MADT candidate order. Each allocation is independently
+checked against the allocator generation and its exact stack/CPU-local owner
+rows. The complete reservation batch is finished before page-access registry
+initialization snapshots the allocator generation.
+
+The QEMU boot test uses four virtual CPUs and requires three distinct AP
+resource reservations. This milestone reserves ownership only for the full AP
+set; the existing map/launch/admission path still operates on the first AP.
+Later work maps and launches each retained slot and verifies that every AP is
+online and running its own preemptive threads.
