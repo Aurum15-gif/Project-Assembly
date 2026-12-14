@@ -1833,6 +1833,13 @@ kernel_entry:
     call arch_serial_write
     mov edi, [rel ap_startup_map_status]
     call arch_serial_write_hex64
+    cmp dword [rel ap_startup_map_status], AP_TRAMPOLINE_RESOURCE_STATUS_GUARD
+    jne .ap_startup_map_halt
+    lea rdi, [rel serial_ap_startup_guard_detail]
+    call arch_serial_write
+    mov edi, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.last_error]
+    call arch_serial_write_hex64
+.ap_startup_map_halt:
     jmp kernel_halt
 .ap_startup_init_lock_failed:
     mov dword [rel ap_startup_init_status], AP_TRAMPOLINE_RESOURCE_STATUS_LOCK
@@ -3561,6 +3568,8 @@ serial_ap_startup_resources_map_gate_ready:
     db 'Project Assembly: AP startup resource mapping and initialization gate complete', 13, 10, 0
 serial_ap_startup_resource_mapping_failed:
     db 'Project Assembly: AP startup resource mapping or initialization failed; stage (hex): ', 0
+serial_ap_startup_guard_detail:
+    db 'Project Assembly: AP stack guard reservation status (hex): ', 0
 serial_ap_startup_resources_failed:
     db 'Project Assembly: AP startup resource reservation failed; stage (hex): ', 0
 serial_page_allocator_unavailable:
