@@ -17,9 +17,9 @@
 ; barrier; map publication and physical page allocator mutations are blocked
 ; until poll observes every target acknowledgement.
 ;
-; No AP startup, APIC MMIO access, IDT vector installation, or CR3 activation is
-; performed here. The IPI sender is a trusted architecture callback installed
-; only after that separate interrupt-controller path is operational.
+; BSP startup now installs the architecture's bounded fixed TLB-IPI sender
+; and vector 0xF1. This coordinator still performs no AP startup or CR3
+; activation; APs remain offline until per-CPU descriptor/resource setup passes.
 
 BITS 64
 DEFAULT REL
