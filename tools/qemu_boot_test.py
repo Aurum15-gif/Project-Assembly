@@ -245,7 +245,7 @@ def ap_online_target_id(output: str) -> int | None:
     if marker_at < 0:
         return None
     value_start = marker_at + len(AP_ONLINE_MARKER)
-    match = re.match(r" ([0-9A-Fa-f]{16})\\r?\\n", output[value_start:])
+    match = re.match(r" ([0-9A-Fa-f]{16})\r?\n", output[value_start:])
     return int(match.group(1), 16) if match else None
 
 
@@ -365,6 +365,7 @@ def missing_exception_boot_progress(output: str) -> tuple[str, ...]:
     missing.extend(missing_ap_startup_resource_progress(pre_ready_output))
     missing.extend(missing_ap_startup_resource_mapping_progress(pre_ready_output))
     missing.extend(missing_ap_trampoline_progress(pre_ready_output))
+    missing.extend(missing_ap_online_progress(pre_ready_output))
     normalized_pre_ready = pre_ready_output.replace("\r\n", "\n").replace("\r", "\n")
     scheduler_position = normalized_pre_ready.find(SCHEDULER_MARKER)
     sequence_position = normalized_pre_ready.find(SCHEDULER_OUTPUT_SEQUENCE)
