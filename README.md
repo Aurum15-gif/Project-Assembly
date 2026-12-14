@@ -16,8 +16,9 @@ pending for this milestone.
 M198 builds a normalized 176-byte IRET frame for the AP's first idle thread
 inside its private RSP0 stack slice. The AP enters it with IRETQ and IF clear,
 publishes scheduler state RUNNING, and waits for an explicit admission request.
-The AP remains OFFLINE until M199. Native validation run #2909 passed all
-required gates.
+The AP remains OFFLINE until M199. Native validation run #2913 passed all
+audits, host tests, native build, QEMU UEFI boot, NMI, machine-check,
+and double-fault/IST1 delivery.
 
 ## Previous completed milestone — Stage 3 AP-local scheduler context preparation (Milestone 197)
 
