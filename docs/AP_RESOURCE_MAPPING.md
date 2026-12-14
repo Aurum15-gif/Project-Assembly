@@ -106,9 +106,11 @@ and ledgered. Milestone 87 adds the separate, opt-in
 supervisor-only, NX, effectively-WB alias for every page through the current
 active root, registers the exact aliases, and zeroes both complete resource
 extents. Its ABI, preconditions, verification order, and activation boundary
-are documented in `docs/AP_RESOURCE_INITIALIZATION.md`. The initializer is
-not connected to startup. Milestone 88 adds a root-scoped, unmapped guard page
-below each AP stack; see `docs/AP_STACK_GUARD.md`.
+are documented in `docs/AP_RESOURCE_INITIALIZATION.md`. M192 connects the
+mapper and initializer to BSP startup for the first enabled non-BSP processor;
+the target root remains inactive and no AP entry is launched. Milestone 88
+adds a root-scoped, unmapped guard page below each AP stack; see
+`docs/AP_STACK_GUARD.md`.
 
 ## Mapping adapter callback ABI (Milestone 84 foundation)
 
@@ -174,10 +176,10 @@ equality, then retries the existing reverse-order unmap helper.
 The three APIs preserve the 136-byte mapping journal and 40-byte callback
 context ABIs. The focused AP resource-map suite now has 94 passing tests,
 including regression checks for capacity-limit preservation during recovery
-and exact stack-frame restoration. These remain Python reference/source-contract
-checks, not execution of NASM
-machine code. NASM, QEMU, and OVMF remain unavailable; AP startup and CR3/TLB
-activation remain disabled.
+and exact stack-frame restoration. These remain Python reference/source-contract checks, not execution of NASM
+machine code. This M88 validation note predates M191/M192 native integration:
+M192 now maps and initializes the first AP's resources in the inactive kernel
+root, while SIPI launch and AP CR3 activation remain disabled.
 
 ## Milestone 88 — AP stack guard-page reservation
 
@@ -200,3 +202,44 @@ ledger and all root entries are empty and the SMP quiescence proof succeeds.
 The root is already permanently RETIRING and non-mappable at that point.
 Detailed policy, ABI, and validation coverage are in
 `docs/AP_STACK_GUARD.md`.
+
+
+## Milestone 192 — startup maps the first AP's resources
+
+BSP startup now invokes ap_trampoline_resources_map after the private kernel
+root has been built but before it is sealed. The first enabled non-BSP MADT
+processor's four-page stack is mapped at 0xFFFFC00000001000. Startup selects
+the CPU-local backing page from a bounded 1-MiB high-half window by checking
+the target PTE, guard registry, and lifecycle ledger; the 128-byte object
+retains its 0x123 offset. The immediately preceding stack page is reserved as
+the AP stack guard.
+
+The startup adapter classifies each callback page against the exact physical
+resource record and virtual request. It uses paging_plan_map_4k and
+paging_commit_map_full for one absent page at a time. A separate verifier
+walks the target root after every commit and requires an exact 4-KiB physical
+match, supervisor RW/NX permissions, PAT index zero, and effective WB cache
+policy. Only then does the mapper publish the one-page owner-tagged lifecycle
+row. The mapper itself requires a complete LEDGERED transaction, matching
+mapped/ledgered counters, no pending tuple, and exact one-page owner rows.
+
+Page-table allocation can advance the allocator epoch after the AP data pages
+were claimed. Resource initialization therefore treats the resource record's
+allocator generation as a lower bound, then revalidates both exact owner
+extents and requires the page-access registry to match the current allocator
+generation. This is not permission to adopt stale ownership.
+
+The startup refreshes the verified access registry after mapping, then calls
+ap_trampoline_resources_initialize under the BSP mutation lock. The
+initializer independently verifies writable supervisor NX effective-WB
+aliases in the still-active UEFI root, registers both aliases, and zeros the
+complete extents. Startup reports success only after the initializer returns
+its verified success status.
+
+The mapping and initialization occur while the target kernel root remains
+inactive and unsealed. The mapped APIC ID must match the resource reservation
+and the later bounded INIT target. No trampoline mailbox is prepared, no SIPI
+is sent, and the AP remains offline. The concrete AP entry and resource bind
+are deferred until the next milestone supplies the AP entry contract.
+
+The page-access rows used for zeroing are UEFI-root identity aliases. Startup clears the registry validity, row count, and allocator epoch immediately after the later CR3 handoff; the AP's dedicated virtual mappings in the kernel root remain intact.

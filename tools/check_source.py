@@ -1170,8 +1170,24 @@ if "kernel/mm/paging_commit_full.asm" not in BUILD or "kernel-paging-commit-full
     raise AssertionError("Full paging commit module is not included in the kernel build")
 if "kernel-paging-commit-full.o" not in (ROOT / "build.sh").read_text():
     raise AssertionError("Full paging commit object is not linked into the kernel")
-if "call paging_commit_map_4k_full" in KERNEL or "call paging_commit_map_full" in KERNEL:
-    raise AssertionError("Full inactive-root page-table commit must remain opt-in, not run at startup")
+# Startup may use the full commit backend only through the bounded AP
+# one-page mapping adapter. It must not expose the backend to other startup
+# paths or bypass the resource mapper's page-by-page verifier/ledger.
+commit_call = "call paging_commit_map_full"
+if KERNEL.count(commit_call) != 1:
+    raise AssertionError("Exactly one guarded AP startup mapping commit is required")
+map_adapter = KERNEL.split("ap_startup_map_page:", 1)[1].split(
+    ".map_callback_plan_error:", 1
+)[0]
+if commit_call not in map_adapter:
+    raise AssertionError("Full page-table commit must remain inside the AP page mapper")
+for token in (
+    "call paging_plan_map_4k", "PAGING_PLAN_FLAG_MISSING",
+    "AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.commit_context",
+    "PAGING_MAP_FLAG_WRITE", "PAGING_MAP_FLAG_NX",
+):
+    if token not in map_adapter:
+        raise AssertionError(f"AP mapping adapter lost required guard: {token}")
 if "PAGING_SPACE_MAP_MASK           0x7" not in PAGING_INFO:
     raise AssertionError("The 4-KiB address-space ledger must not accept 2-MiB map flags")
 if "tools/test_paging_full_commit.py" not in makefile or "tools/test_paging_full_commit.py" not in makefile.split("py_compile", 1)[1]:
@@ -1347,10 +1363,33 @@ for name in (
     "paging_space_unregister_unmapped",
     "paging_space_seal_for_activation",
     "paging_space_unmap_page",
-    "ap_trampoline_resources_map",
 ):
     if f"call {name}" in KERNEL:
         raise AssertionError(f"Unrelated address-space lifecycle mutation must remain disconnected from startup: {name}")
+
+ap_startup_resource_mapping = KERNEL.split("; M192 maps the retained AP stack", 1)[1].split(".ap_startup_map_gate:", 1)[0]
+for token in (
+    "call ap_trampoline_resources_map",
+    "call ap_trampoline_resources_initialize",
+    "call page_allocator_mapping_refresh_access",
+    "AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_VALID",
+):
+    if token not in ap_startup_resource_mapping:
+        raise AssertionError(f"M192 AP startup mapping/initialization gate is incomplete: {token}")
+ap_startup_map_callback = KERNEL.split("ap_startup_map_page:", 1)[1].split("ap_startup_verify_page:", 1)[0]
+if "call paging_commit_map_full" not in ap_startup_map_callback:
+    raise AssertionError("AP map adapter must use the controlled full paging commit backend")
+for token in ("PAGE_OWNER_AP_STACK", "PAGE_OWNER_AP_CPU_LOCAL", "AP_TRAMPOLINE_MAP_ADAPTER_RESULT_COMMITTED"):
+    if token not in ap_startup_map_callback:
+        raise AssertionError(f"AP map adapter does not bind its exact allocator owner: {token}")
+if "call paging_walk_virtual" not in KERNEL.split("ap_startup_verify_page:", 1)[1].split("kernel_halt:", 1)[0]:
+    raise AssertionError("AP map adapter must independently walk every committed target translation")
+if KERNEL.index("call ap_trampoline_resources_map") < KERNEL.index("call address_space_build_inactive"):
+    raise AssertionError("AP resource mapping must target the fully constructed inactive kernel root")
+if KERNEL.index("call ap_trampoline_resources_map") > KERNEL.index("call address_space_build_seal"):
+    raise AssertionError("AP resource mappings must be ledgered before the kernel root is sealed")
+if KERNEL.index("call ap_trampoline_resources_initialize") > KERNEL.index("call address_space_build_seal"):
+    raise AssertionError("AP resource initialization must complete before the kernel root is sealed")
 lapic_lifecycle_startup = KERNEL.split("; A claimed xAPIC page is mapped only after", 1)[1].split(".lapic_mapping_done:", 1)[0]
 if KERNEL.count("call paging_space_register_verified") != 1 or "call paging_space_register_verified" not in lapic_lifecycle_startup:
     raise AssertionError("Startup may publish only the exact guarded BSP LAPIC mapping in the lifecycle ledger")

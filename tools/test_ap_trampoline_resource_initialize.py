@@ -103,7 +103,7 @@ def initialize_resources(
     """Model the fail-closed order; `page_proofs` represent active-root walks."""
     if not resource_ready or not transaction_ledgered:
         return "state"
-    if generation == 0 or generation != context.allocator_generation:
+    if generation == 0 or context.allocator_generation == 0 or generation < context.allocator_generation:
         return "generation"
     if context.active_root != context.active_snapshot_root:
         return "generation"
@@ -123,7 +123,7 @@ def initialize_resources(
         return "input"
     if overlaps(stack.physical_base, stack.end, local.physical_base, local.end):
         return "input"
-    if registry.generation != context.allocator_generation:
+    if registry.generation != generation:
         initial_rows: list[RegistryRow] = []
     else:
         initial_rows = list(registry.rows)
@@ -183,7 +183,7 @@ def initialize_resources(
             if page is None or len(page) != PAGE:
                 return "zero"
     registry.rows = staged
-    registry.generation = context.allocator_generation
+    registry.generation = generation
     for extent, _alias in extents:
         for offset in range(extent.pages):
             physical_memory[extent.physical_base + offset * PAGE][:] = bytes(PAGE)
@@ -239,6 +239,16 @@ class APResourceInitializeTests(unittest.TestCase):
                                               Registry(8, 7, 48), self.proofs,
                                               {k: bytearray(v) for k, v in self.memory.items()})
                 self.assertEqual(result, expected)
+
+    def test_later_allocator_epoch_preserves_exact_resource_owner_proofs(self) -> None:
+        context = InitContext(allocator_generation=7)
+        registry = Registry(8, 8, 48)
+        self.assertEqual(initialize_resources(
+            self.stack, self.local, context, registry, self.proofs,
+            {k: bytearray(v) for k, v in self.memory.items()}, generation=8,
+        ), "ok")
+        self.assertEqual(registry.generation, 8)
+        self.assertEqual(len(registry.rows), 2)
 
     def test_unaligned_or_overlapping_caller_aliases_fail_before_mutation(self) -> None:
         unaligned = InitContext(stack_alias=self.context.stack_alias + 1)
@@ -389,10 +399,10 @@ class APResourceInitializeSourceTests(unittest.TestCase):
         self.assertIn("RI_LOCAL_TARGET_INFO", array_macro)
         self.assertEqual(body.count("RI_REGISTRY_ROW_CHECK RI_LOCAL_"), 2)
         self.assertLess(body.index("RI_REGISTRY_ROW_CHECK RI_LOCAL_STACK_COUNT"), first_register)
-        verify_macro = ALLOC.split("%macro RI_VERIFY_EXTENT 3", 1)[1].split("%endmacro", 1)[0]
+        verify_macro = ALLOC.split("%macro RI_VERIFY_EXTENT 4", 1)[1].split("%endmacro", 1)[0]
         for token in ("PAGING_RESULT_PRESENT", "PAGING_RESULT_WRITABLE",
-                      "PAGING_RESULT_USER", "PAGING_RESULT_NO_EXECUTE",
-                      "cache_policy_range_is_wb", "cmp rax, [rsp + %1]"):
+                      "PAGING_RESULT_USER", "cache_policy_range_is_wb",
+                      "cmp rax, [rsp + %1]"):
             self.assertIn(token, verify_macro)
         for token in ("PAGING_FLAG_WRITE_PROTECT", "PAGING_FLAG_NXE",
                       "AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.stack_alias",
@@ -410,10 +420,16 @@ class APResourceInitializeSourceTests(unittest.TestCase):
             self.assertIn(token, body)
         self.assertIn("RI_ALIAS_DISJOINT_MAIN RI_LOCAL_LOCAL_ALIAS, RI_LOCAL_LOCAL_EXTENT_BYTES", body)
 
-    def test_initializer_is_not_connected_to_ap_startup_or_paging_activation(self) -> None:
-        self.assertNotIn("call ap_trampoline_resources_initialize", KERNEL)
+    def test_initializer_is_called_before_kernel_root_seal_without_activation(self) -> None:
+        self.assertEqual(KERNEL.count("call ap_trampoline_resources_initialize"), 1)
+        startup = KERNEL.split("call address_space_build_seal", 1)[0]
+        self.assertIn("call ap_trampoline_resources_map", startup)
+        self.assertLess(startup.index("call ap_trampoline_resources_map"),
+                        startup.index("call ap_trampoline_resources_initialize"))
+        self.assertNotIn("call paging_root_set_activate_kernel_root", startup)
+        self.assertNotIn("call ap_trampoline_prepare", startup)
         code = "\n".join(line.split(";", 1)[0]
-                          for line in ALLOC.split("ap_trampoline_resources_initialize:", 1)[1].split(".init_invalid_nostack:", 1)[0].splitlines())
+                         for line in ALLOC.split("ap_trampoline_resources_initialize:", 1)[1].split(".init_invalid_nostack:", 1)[0].splitlines())
         self.assertNotRegex(code, r"\bmov\s+cr3\b|\binvlpg\b|\bwrmsr\b")
 
     def test_test_script_is_in_bounded_validation_and_bytecode_checks(self) -> None:

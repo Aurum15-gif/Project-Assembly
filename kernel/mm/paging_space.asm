@@ -1955,6 +1955,10 @@ paging_guard_ledger_range_absent:
 ; RDX=PAGING_GUARD_RESERVATION *. Reserves one absent guard page and binds it
 ; to the immediately following AP stack extent. Exact re-registration is safe.
 paging_guard_reserve:
+    ; TLB_FLUSH_REQUIRED is the normal state of a never-activated root and
+    ; remains set for its eventual PCID-0 activation flush. Guard metadata
+    ; operations do not make that state unsafe, so reject only sealed/active
+    ; or retiring roots below.
     test rdi, rdi
     jz .reserve_invalid_nostack
     test rsi, rsi
@@ -2064,7 +2068,7 @@ paging_guard_reserve:
     test eax, eax
     jnz .reserve_state
     mov eax, [r12 + PAGING_SPACE_INFO.flags]
-    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED | PAGING_SPACE_FLAG_RETIRING | PAGING_SPACE_FLAG_DESTROYED)
+    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_RETIRING | PAGING_SPACE_FLAG_DESTROYED)
     jnz .reserve_state
     call paging_global_lock_try_acquire
     test eax, eax
@@ -2077,7 +2081,7 @@ paging_guard_reserve:
     test eax, eax
     jnz .reserve_state
     mov eax, [r12 + PAGING_SPACE_INFO.flags]
-    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED | PAGING_SPACE_FLAG_RETIRING | PAGING_SPACE_FLAG_DESTROYED)
+    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_RETIRING | PAGING_SPACE_FLAG_DESTROYED)
     jnz .reserve_state
     mov rdi, r12
     mov rsi, r13
@@ -2362,7 +2366,7 @@ paging_guard_release:
     test eax, eax
     jnz .release_state
     mov eax, [r12 + PAGING_SPACE_INFO.flags]
-    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED | PAGING_SPACE_FLAG_RETIRING | PAGING_SPACE_FLAG_DESTROYED)
+    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_RETIRING | PAGING_SPACE_FLAG_DESTROYED)
     jnz .release_state
     mov rdi, r12
     mov rsi, r13

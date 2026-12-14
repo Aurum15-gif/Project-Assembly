@@ -1,0 +1,32 @@
+Milestone M192 — map and initialize AP startup resources
+
+Objective
+- Connect the existing AP resource mapper and initializer to BSP startup before the private kernel root is sealed.
+- Map the first enabled non-BSP processor's stack and CPU-local extent into the inactive kernel root, then initialize both extents while the UEFI root remains active.
+
+Implementation
+- Use a dedicated high-half stack range at 0xFFFFC00000001000 with a four-page extent and reserve the immediately preceding 4-KiB virtual guard.
+- Select the CPU-local page from a bounded 1-MiB high-half window by checking the target PTE, guard registry, and lifecycle ledger; preserve the object's 0x123 offset.
+- The map adapter classifies each page against the resource record, uses paging_plan_map_4k plus paging_commit_map_full, and rejects pre-existing mappings.
+- Guard reserve/release accepts the normal TLB_FLUSH_REQUIRED state of a never-activated root and preserves the required PCID-0 activation flush.
+- The independent verifier walks every committed target-root translation and requires exact PA, 4-KiB page size, supervisor RW/NX, PAT index zero, and effective WB.
+- The mapper publishes one verified owner-tagged lifecycle row per mapped page and returns success only after its transaction and per-page checks pass.
+- Refresh the page-access registry after page-table allocation changes the allocator generation.
+- Initialize through physical identity aliases in the active UEFI root under the global mutation lock. The initializer verifies the aliases, registers them, and zeroes both complete extents.
+- The initializer now permits the allocator epoch to advance monotonically after resource allocation, while rechecking exact owner-ledger extents and requiring the access registry to match the current epoch.
+- The QEMU gate requires the mapped APIC ID to match both the reservation and later INIT target.
+
+Boundary
+- The target kernel root remains inactive until the existing activation milestone.
+- No AP entry binding, trampoline mailbox preparation, SIPI delivery, AP entry execution, online admission, or online-count increment is performed.
+- Physical hardware validation has not been performed.
+
+Validation
+- M191's merged PR #96 run #49229247300 passed all required native workflow steps.
+- M192 run #49237634975 passed source/audit, boot-test, transaction, firmware, memory, and native-build gates; QEMU exposed a zero journal pointer caused by overlap between the saved pointer slot and the 56-byte guard-reservation frame object.
+- The mapper frame is now 280 bytes and stores the journal pointer at rsp+264, beyond the guard object. A separate control-flow defect was then found: fresh journal initialization fell through into pending-page recovery. Fresh transactions now jump directly to the ordinary stack-mapping loop; recovery entrypoints retain the pending-page path.
+- Run #49238724956 still failed before READY with status INVALID. Run #49239143267 passed the reference-test groups but native build failed on a leftover temporary diagnostic symbol. The orphaned diagnostic write has been removed.
+- The source-text-only fresh-journal assertion was removed. QEMU boot is the behavioral check for the fresh mapping path.
+- Hosted run #49239501771 is validating the current head. Local make check and native-build were not run in this environment.
+
+After the later kernel-root CR3 handoff, startup invalidates the UEFI identity-alias page-access registry (flags, row count, allocator epoch) so stale alias evidence cannot be reused under the new root. The five target-root mapping ledger rows and AP owner claims remain intact.

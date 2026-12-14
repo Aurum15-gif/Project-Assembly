@@ -23,12 +23,16 @@ for a READY mailbox published by the existing trampoline preparation helper.
 M191 connects the allocator's AP resource reservation to startup and retains a
 four-page stack plus the page-rounded CPU-local extent for the first enabled
 non-BSP processor. The QEMU gate verifies both dedicated owner-ledger rows and
-the matching APIC target. The extents are not yet mapped or initialized, and
-startup still does not prepare a mailbox or send SIPI. Remaining Stage 3 work
-is to map and initialize those resources, prepare and launch the trampoline,
-execute and validate the AP entry, install per-CPU GDT/TSS/IST and scheduler
-state, admit APs, and implement remote TLB shootdown. Stage 3 remains incomplete
-until every QEMU vCPU is online and runs threads.
+the matching APIC target. M192 maps the stack and CPU-local extent into the
+private inactive kernel root, reserves the unmapped stack guard, verifies each
+RW/NX/effective-WB translation, publishes per-page lifecycle rows, and
+zero-initializes both extents through independently verified active-root
+aliases. The QEMU gate ties the mapped APIC ID to the reservation and later
+INIT target. Remaining Stage 3 work is to bind the resources to a real AP
+entry, prepare and launch the trampoline with SIPI, execute and validate the
+AP entry, install per-CPU GDT/TSS/IST and scheduler state, admit APs, and
+implement remote TLB shootdown. Stage 3 remains incomplete until every QEMU
+vCPU is online and runs threads.
 
 ## Rules for every stage
 

@@ -59,6 +59,22 @@ global address_space_ledger_pa_seen
 global address_space_ledger_owner_seen
 global address_space_ledger_flags_seen
 global address_space_ledger_return_seen
+global ap_trampoline_resources_init_debug_stage
+global ap_trampoline_resources_init_debug_effective_flags
+global ap_trampoline_resources_init_debug_page_size
+global ap_trampoline_resources_init_debug_leaf_entry
+global ap_trampoline_resources_init_debug_row_index
+global ap_trampoline_resources_init_debug_row_virtual
+global ap_trampoline_resources_init_debug_row_physical
+global ap_trampoline_resources_init_debug_row_pages
+global ap_trampoline_resources_init_debug_row_owner
+global ap_trampoline_resources_init_debug_row_flags
+global ap_trampoline_resources_init_debug_owner_check
+global ap_trampoline_resources_init_debug_zero_expected
+global ap_trampoline_resources_init_debug_zero_actual
+global ap_trampoline_resources_init_debug_zero_index
+global ap_trampoline_resources_init_debug_row_address
+global ap_trampoline_resources_init_debug_ranges_pointer
 extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
@@ -88,6 +104,7 @@ extern direct_map_install
 extern boot_map_target_validate
 extern boot_map_plan_paging_detail
 extern address_space_build_inactive
+extern address_space_build_validate_mapping_owner
 extern address_space_build_seal
 extern address_space_build_prepare_activation
 extern direct_map_install_target_validate
@@ -121,16 +138,20 @@ extern page_allocator_mapping_refresh_access
 extern page_allocator_inactive_mapping_data_base
 extern ap_trampoline_resources_runtime_smoke
 extern ap_trampoline_resources_allocate
+extern ap_trampoline_resources_map
+extern ap_trampoline_resources_initialize
 extern page_access_init
 extern paging_space_init
 extern paging_space_register_verified
 extern paging_plan_map_4k
 extern paging_commit_map_4k_guarded
+extern paging_commit_map_full
 extern paging_global_mutation_lock
 extern paging_validate_uefi_table_owner
 extern paging_resolve_uefi_identity
 extern paging_capture_context
 extern paging_walk_virtual
+extern paging_guard_check_range
 extern paging_resolve_uefi_identity
 extern paging_uefi_resolver_diag_stage
 extern paging_uefi_resolver_diag_descriptor_type
@@ -149,6 +170,7 @@ extern mmio_registry_init
 extern mmio_registry_claim
 extern mmio_registry_authorize_mapping
 extern cache_policy_range_is_uc
+extern cache_policy_range_is_wb
 extern paging_smp_init
 extern paging_smp_set_ipi_sender
 extern paging_smp_bsp_root_handoff
@@ -957,7 +979,7 @@ kernel_entry:
     mov dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.rollback_error], 0
     mov dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.reserved], 0
 
-    mov rax, 0xFFFF800000000123
+    mov rax, 0xFFFFC00000010123
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local], rax
     mov qword [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.launch_generation], 1
     mov eax, [rel paging_info_record + PAGING_INFO.virtual_address_bits]
@@ -1657,6 +1679,450 @@ kernel_entry:
     cmp rax, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.allocator_generation]
     jb .address_space_access_refresh_failed
 
+    ; M192 maps the retained AP stack and CPU-local extent into the private
+    ; inactive kernel root, publishes one verified ledger row per page, and
+    ; zero-initializes both extents through separately verified UEFI identity
+    ; aliases. No AP entry is installed and no SIPI is sent in this milestone.
+    cmp dword [rel apic_info_record + APIC_INFO.ap_candidate_count], 0
+    jne .ap_startup_map_candidate
+    lea rdi, [rel serial_ap_startup_resources_map_skipped]
+    call arch_serial_write
+    jmp .ap_startup_map_gate
+
+.ap_startup_map_candidate:
+    cmp dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_READY
+    jne .ap_startup_map_invalid
+    mov eax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
+    cmp eax, [rel apic_init_target_id]
+    jne .ap_startup_map_invalid
+    mov rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]
+    lea rdx, [rel page_allocator_info_record]
+    cmp rax, rdx
+    jne .ap_startup_map_invalid
+
+    mov rax, 0xFFFFC00000005000
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top], rax
+    mov rax, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.root_physical], rax
+    mov rax, [rel paging_root_set_info_record + PAGING_ROOT_SET_INFO.generation]
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.root_generation], rax
+    mov eax, [rel inactive_root_smoke_target_info + PAGING_INFO.virtual_address_bits]
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.virtual_address_bits], eax
+
+    ; The allocation-time CPU-local pointer supplied only its 0x123 object
+    ; offset. Select a genuinely unused target-root page for the mapping: the
+    ; UEFI root may already occupy individual high-half pages for runtime data.
+    ; Check the target PTE, guard registry, and lifecycle ledger before choosing.
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, 0xFFFFD00000000000
+    mov r13d, 256
+    lea r14, [rel inactive_root_smoke_target_info]
+    mov r15, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
+.ap_startup_cpu_local_scan:
+    mov rdi, r14
+    mov rsi, r12
+    lea rdx, [rel paging_resolve_uefi_identity]
+    lea rcx, [rel paging_uefi_resolver_context]
+    lea r8, [rel ap_startup_map_result]
+    call paging_walk_virtual
+    cmp eax, PAGING_ERROR_NOT_PRESENT
+    je .ap_startup_cpu_local_pte_absent
+    test eax, eax
+    jz .ap_startup_cpu_local_next
+    jmp .ap_startup_cpu_local_scan_failed
+
+.ap_startup_cpu_local_pte_absent:
+    mov rdi, r15
+    mov rsi, r12
+    mov edx, PAGE_ALLOCATOR_PAGE_SIZE
+    call paging_guard_check_range
+    cmp eax, PAGING_ERROR_GUARD_RESERVED
+    je .ap_startup_cpu_local_next
+    test eax, eax
+    jnz .ap_startup_cpu_local_scan_failed
+
+    ; A PTE may be absent while a lifecycle row still owns the VA interval.
+    ; Reject any ledger overlap before the mapper attempts publication.
+    mov ecx, [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.mapping_count]
+    mov rbx, [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.mappings_pointer]
+    xor edx, edx
+.ap_startup_cpu_local_ledger_loop:
+    cmp edx, ecx
+    jae .ap_startup_cpu_local_found
+    mov rax, rdx
+    imul rax, PAGING_SPACE_MAPPING_size
+    add rax, rbx
+    mov r8, [rax + PAGING_SPACE_MAPPING.virtual_base]
+    mov r9, [rax + PAGING_SPACE_MAPPING.page_count]
+    shl r9, PAGE_ALLOCATOR_PAGE_SHIFT
+    add r9, r8
+    jc .ap_startup_cpu_local_scan_failed
+    mov r10, r12
+    add r10, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .ap_startup_cpu_local_scan_failed
+    cmp r8, r10
+    jae .ap_startup_cpu_local_ledger_next
+    cmp r12, r9
+    jae .ap_startup_cpu_local_ledger_next
+    jmp .ap_startup_cpu_local_next
+.ap_startup_cpu_local_ledger_next:
+    inc edx
+    jmp .ap_startup_cpu_local_ledger_loop
+
+.ap_startup_cpu_local_found:
+    mov rax, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
+    and eax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    add rax, r12
+    jc .ap_startup_cpu_local_scan_failed
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local], rax
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    jmp .ap_startup_cpu_local_selected
+
+.ap_startup_cpu_local_next:
+    add r12, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .ap_startup_cpu_local_scan_failed
+    dec r13d
+    jnz .ap_startup_cpu_local_scan
+.ap_startup_cpu_local_scan_failed:
+    mov dword [rel ap_startup_map_status], AP_TRAMPOLINE_RESOURCE_STATUS_INVALID
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    jmp .ap_startup_map_failed
+
+.ap_startup_cpu_local_selected:
+    lea rax, [rel apic_info_record]
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.apic_info], rax
+
+    lea rax, [rel inactive_root_smoke_target_info]
+    mov [rel ap_startup_map_context + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.target_paging_info], rax
+    lea rax, [rel ap_startup_resource_record]
+    mov [rel ap_startup_map_context + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.resource_record], rax
+    lea rax, [rel ap_startup_resource_request]
+    mov [rel ap_startup_map_context + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.request], rax
+    lea rax, [rel direct_map_edit_context]
+    mov [rel ap_startup_map_context + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.edit_context], rax
+    lea rax, [rel direct_map_commit_context]
+    mov [rel ap_startup_map_context + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.commit_context], rax
+    lea rax, [rel direct_map_table_alloc_context]
+    mov [rel ap_startup_map_context + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.table_alloc_context], rax
+    lea rax, [rel direct_map_install_plan_scratch]
+    mov [rel ap_startup_map_context + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.plan_scratch], rax
+    lea rax, [rel cache_policy_info_record]
+    mov [rel ap_startup_map_context + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.cache_policy_info], rax
+    lea rax, [rel paging_resolve_uefi_identity]
+    mov [rel ap_startup_map_context + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.table_resolver], rax
+    lea rax, [rel paging_uefi_resolver_context]
+    mov [rel ap_startup_map_context + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.resolver_cookie], rax
+    lea rax, [rel ap_startup_map_result]
+    mov [rel ap_startup_map_context + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.walk_result], rax
+
+    lea rax, [rel ap_startup_map_context]
+    mov [rel ap_startup_map_adapter + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.cookie], rax
+    lea rax, [rel ap_startup_map_page]
+    mov [rel ap_startup_map_adapter + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.map_page], rax
+    lea rax, [rel ap_startup_verify_page]
+    mov [rel ap_startup_map_adapter + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.verify_page], rax
+    lea rax, [rel ap_startup_unmap_context]
+    mov [rel ap_startup_map_adapter + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.unmap_context], rax
+    mov dword [rel ap_startup_map_adapter + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.flags], AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT_VALID
+    mov dword [rel ap_startup_map_adapter + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.reserved], 0
+
+    lea rax, [rel inactive_root_smoke_space_context]
+    mov [rel ap_startup_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.space_context], rax
+    lea rax, [rel page_allocator_mapping_resolve_writable_alias]
+    mov [rel ap_startup_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.writable_alias_resolver], rax
+    lea rax, [rel direct_map_alias_context]
+    mov [rel ap_startup_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.writable_cookie], rax
+    lea rax, [rel page_allocator_mapping_table_release]
+    mov [rel ap_startup_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.release_table_page], rax
+    lea rax, [rel direct_map_table_cookie]
+    mov [rel ap_startup_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.release_cookie], rax
+    mov dword [rel ap_startup_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.reclaimed_count], 0
+    mov dword [rel ap_startup_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.leaked_count], 0
+    mov dword [rel ap_startup_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.flags], PAGING_SPACE_UNMAP_CONTEXT_VALID
+    mov dword [rel ap_startup_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.reserved], 0
+
+    lea rdi, [rel ap_startup_map_transaction]
+    lea rsi, [rel ap_startup_resource_record]
+    lea rdx, [rel ap_startup_resource_request]
+    lea rcx, [rel inactive_root_smoke_space_info]
+    lea r8, [rel inactive_root_smoke_space_context]
+    lea r9, [rel ap_startup_map_adapter]
+    call ap_trampoline_resources_map
+    mov [rel ap_startup_map_status], eax
+    test eax, eax
+    jnz .ap_startup_map_failed
+
+    ; The map API returns only after each target-root page has been
+    ; committed, independently walked, and registered in the lifecycle ledger.
+    ; The mapper may allocate intermediate tables. Rebuild the current-root
+    ; writable-alias registry against the resulting allocator epoch before
+    ; initialization is allowed to register AP resource aliases.
+    lea rdi, [rel page_allocator_root_smoke_context]
+    lea rsi, [rel direct_map_alias_context]
+    mov rdx, [rel page_allocator_inactive_mapping_data_base]
+    lea rcx, [rel direct_map_table_cookie]
+    mov r9d, PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES
+    call page_allocator_mapping_refresh_access
+    mov [rel direct_map_access_refresh_status], eax
+    cmp eax, 1
+    jne .ap_startup_map_refresh_failed
+    ; Initialize through physical identity aliases in the still-active UEFI
+    ; root. The initializer independently walks every page, proves writable
+    ; supervisor NX/PAT0/effective-WB attributes, registers both aliases, and
+    ; zeros the complete extents while the BSP mutation lock is held.
+    lea rax, [rel ap_startup_active_paging_info]
+    mov [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.active_paging_info], rax
+    lea rax, [rel cpu_info_record]
+    mov [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.cpu_info], rax
+    lea rax, [rel paging_resolve_uefi_identity]
+    mov [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.table_resolver], rax
+    lea rax, [rel paging_uefi_resolver_context]
+    mov [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.resolver_cookie], rax
+    lea rax, [rel cache_policy_info_record]
+    mov [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.cache_policy_info], rax
+    lea rax, [rel page_access_info_record]
+    mov [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.page_access_info], rax
+    mov rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    mov [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.stack_alias], rax
+    mov rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    mov [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.cpu_local_alias], rax
+    mov dword [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.flags], AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_VALID
+    mov dword [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.reserved], 0
+    lea rax, [rel kernel_stack_bottom]
+    mov [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.bsp_stack_base], rax
+    mov qword [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.bsp_stack_bytes], 16384
+
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .ap_startup_init_lock_failed
+    lea rdi, [rel ap_startup_resource_record]
+    lea rsi, [rel ap_startup_resource_request]
+    lea rdx, [rel ap_startup_map_transaction]
+    lea rcx, [rel ap_startup_resource_init_context]
+    call ap_trampoline_resources_initialize
+    mov [rel ap_startup_init_status], eax
+    call paging_global_lock_release
+    cmp qword [rel paging_global_mutation_lock], 0
+    je .ap_startup_init_lock_released
+    mov dword [rel ap_startup_init_status], AP_TRAMPOLINE_RESOURCE_STATUS_LOCK
+    jmp .ap_startup_init_failed
+.ap_startup_init_lock_released:
+    cmp dword [rel ap_startup_init_status], 0
+    jne .ap_startup_init_failed
+    lea rdi, [rel serial_ap_startup_resources_mapped_initialized]
+    call arch_serial_write
+    mov edi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_startup_resource_pages]
+    call arch_serial_write
+    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
+    call arch_serial_write_hex64
+    jmp .ap_startup_map_gate
+
+.ap_startup_map_invalid:
+    mov dword [rel ap_startup_map_status], AP_TRAMPOLINE_RESOURCE_STATUS_INVALID
+    jmp .ap_startup_map_failed
+.ap_startup_map_refresh_failed:
+    mov dword [rel ap_startup_map_status], AP_TRAMPOLINE_RESOURCE_STATUS_GENERATION
+.ap_startup_map_failed:
+    lea rdi, [rel serial_ap_startup_resource_mapping_failed]
+    call arch_serial_write
+    mov edi, [rel ap_startup_map_status]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_startup_map_transaction_state]
+    call arch_serial_write
+    mov edi, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.state]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count]
+    call arch_serial_write_hex64
+    jmp kernel_halt
+
+.ap_startup_init_lock_failed:
+    mov dword [rel ap_startup_init_status], AP_TRAMPOLINE_RESOURCE_STATUS_LOCK
+    jmp .ap_startup_init_failed
+.ap_startup_init_failed:
+    lea rdi, [rel serial_ap_startup_resource_mapping_failed]
+    call arch_serial_write
+    mov edi, [rel ap_startup_init_status]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_startup_map_transaction_state]
+    call arch_serial_write
+    mov edi, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.state]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_startup_init_stage]
+    call arch_serial_write
+    mov edi, [rel ap_trampoline_resources_init_debug_stage]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_startup_init_ranges]
+    call arch_serial_write
+    mov rdi, [rel inactive_root_smoke_space_context + PAGING_SPACE_CONTEXT.active_paging_info]
+    call arch_serial_write_hex64
+    lea rdi, [rel kernel_stack_bottom]
+    call arch_serial_write_hex64
+    lea rdi, [rel kernel_stack_top]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.bsp_stack_base]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.bsp_stack_bytes]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_startup_init_pte]
+    call arch_serial_write
+    mov edi, [rel ap_trampoline_resources_init_debug_effective_flags]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_trampoline_resources_init_debug_page_size]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_trampoline_resources_init_debug_leaf_entry]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_startup_init_registry]
+    call arch_serial_write
+    mov r13, [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.page_access_info]
+    mov edi, [r13 + PAGE_ACCESS_INFO.mapping_count]
+    call arch_serial_write_hex64
+    mov edi, [r13 + PAGE_ACCESS_INFO.mapping_capacity]
+    call arch_serial_write_hex64
+    mov rdi, [r13 + PAGE_ACCESS_INFO.allocator_generation]
+    call arch_serial_write_hex64
+    mov r12, [r13 + PAGE_ACCESS_INFO.mappings_pointer]
+    mov rdi, [r12 + PAGE_ACCESS_RANGE.virtual_base]
+    call arch_serial_write_hex64
+    mov rdi, [r12 + PAGE_ACCESS_RANGE.physical_base]
+    call arch_serial_write_hex64
+    mov rdi, [r12 + PAGE_ACCESS_RANGE.page_count]
+    call arch_serial_write_hex64
+    mov edi, [r12 + PAGE_ACCESS_RANGE.owner_id]
+    call arch_serial_write_hex64
+    mov edi, [r12 + PAGE_ACCESS_RANGE.flags]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.stack_alias]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.cpu_local_alias]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_startup_init_last_error]
+    call arch_serial_write
+    mov r13, [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.page_access_info]
+    mov edi, [r13 + PAGE_ACCESS_INFO.last_error]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_trampoline_resources_init_debug_owner_check]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_trampoline_resources_init_debug_zero_expected]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_trampoline_resources_init_debug_zero_actual]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_trampoline_resources_init_debug_zero_index]
+    call arch_serial_write_hex64
+    mov r12, [r13 + PAGE_ACCESS_INFO.mappings_pointer]
+    lea rdi, [rel serial_ap_startup_init_row1]
+    call arch_serial_write
+    lea r14, [r12 + PAGE_ACCESS_RANGE_size]
+    mov rdi, [r14 + PAGE_ACCESS_RANGE.virtual_base]
+    call arch_serial_write_hex64
+    mov rdi, [r14 + PAGE_ACCESS_RANGE.physical_base]
+    call arch_serial_write_hex64
+    mov rdi, [r14 + PAGE_ACCESS_RANGE.page_count]
+    call arch_serial_write_hex64
+    mov edi, [r14 + PAGE_ACCESS_RANGE.owner_id]
+    call arch_serial_write_hex64
+    mov edi, [r14 + PAGE_ACCESS_RANGE.flags]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_startup_init_owner_rows]
+    call arch_serial_write
+    mov r13, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]
+    mov r12, [r13 + PAGE_ALLOCATOR_INFO.owners_pointer]
+    mov r15d, [r13 + PAGE_ALLOCATOR_INFO.owner_count]
+    xor ebx, ebx
+.ap_init_diag_owner_loop:
+    cmp ebx, r15d
+    jae .ap_init_diag_owner_done
+    mov r14, rbx
+    imul r14, PAGE_OWNER_RANGE_size
+    add r14, r12
+    mov rax, [r14 + PAGE_OWNER_RANGE.base]
+    mov rdx, [r14 + PAGE_OWNER_RANGE.page_count]
+    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rdx, rax
+    jc .ap_init_diag_owner_next
+    cmp rdx, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    jbe .ap_init_diag_owner_next
+    mov r10, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    add r10, PAGE_ALLOCATOR_PAGE_SIZE
+    cmp rax, r10
+    jae .ap_init_diag_owner_next
+.ap_init_diag_owner_print:
+    mov rdi, [r14 + PAGE_OWNER_RANGE.base]
+    call arch_serial_write_hex64
+    mov rdi, [r14 + PAGE_OWNER_RANGE.page_count]
+    call arch_serial_write_hex64
+    mov edi, [r14 + PAGE_OWNER_RANGE.owner_id]
+    call arch_serial_write_hex64
+    mov edi, [r14 + PAGE_OWNER_RANGE.flags]
+    call arch_serial_write_hex64
+.ap_init_diag_owner_next:
+    inc ebx
+    jmp .ap_init_diag_owner_loop
+.ap_init_diag_owner_done:
+    lea rdi, [rel serial_ap_startup_init_row]
+    call arch_serial_write
+    mov edi, [rel ap_trampoline_resources_init_debug_row_index]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_trampoline_resources_init_debug_row_virtual]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_trampoline_resources_init_debug_row_physical]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_trampoline_resources_init_debug_row_pages]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_trampoline_resources_init_debug_row_owner]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_trampoline_resources_init_debug_row_flags]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_trampoline_resources_init_debug_row_address]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_trampoline_resources_init_debug_ranges_pointer]
+    call arch_serial_write_hex64
+    mov rax, [rel inactive_root_smoke_space_context + PAGING_SPACE_CONTEXT.active_paging_info]
+    mov edi, [rax + PAGING_INFO.flags]
+    call arch_serial_write_hex64
+    mov rdi, [rax + PAGING_INFO.efer]
+    call arch_serial_write_hex64
+    jmp kernel_halt
+.ap_startup_map_gate:
+    ; Restore the generic RAM mapper context after the AP-specific callbacks.
+    ; The edit/commit bundle is shared with the direct-map builder but no
+    ; longer carries AP-owner policy once the five AP leaves are committed.
+    lea rax, [rel direct_map_install_target_validate]
+    mov [rel direct_map_edit_context + PAGING_EDIT_CONTEXT.target_validator], rax
+    lea rax, [rel direct_map_info_record]
+    mov [rel direct_map_edit_context + PAGING_EDIT_CONTEXT.target_cookie], rax
+    mov dword [rel direct_map_edit_context + PAGING_EDIT_CONTEXT.target_owner_id], DIRECT_MAP_OWNER_RAM
+    lea rdi, [rel serial_ap_startup_resources_map_gate_ready]
+    call arch_serial_write
+
     ; The root-set descriptor was enrolled by M173 with the original
     ; allocator-ledger callback. M175 used the stricter callback while building;
     ; restore the descriptor-identical callback before the seal reuses it.
@@ -2162,6 +2628,13 @@ kernel_idle:
     jne .kernel_root_activation_failed
     test eax, eax
     jnz .kernel_root_activation_failed
+
+    ; The verified access rows above were identity aliases in the UEFI root.
+    ; CR3 handoff invalidates that alias evidence; the AP resources themselves
+    ; remain mapped at their dedicated VAs in the now-active kernel root.
+    mov dword [rel page_access_info_record + PAGE_ACCESS_INFO.flags], 0
+    mov dword [rel page_access_info_record + PAGE_ACCESS_INFO.mapping_count], 0
+    mov qword [rel page_access_info_record + PAGE_ACCESS_INFO.allocator_generation], 0
 
     lea rdi, [rel serial_kernel_root_activated]
     call arch_serial_write
@@ -2700,6 +3173,236 @@ kernel_idle:
     call arch_serial_write_hex64
     jmp kernel_halt
 
+; One-page AP stack/CPU-local mapper callback.
+; RDI=target PAGING_INFO *, RSI=VA, RDX=PA, ECX=map flags, R8=startup context.
+ap_startup_map_page:
+    test r8, r8
+    jz .map_callback_invalid_nostack
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 8
+    mov rbx, rdi
+    mov rbp, rsi
+    mov r12, rdx
+    mov r13d, ecx
+    mov r14, r8
+    lea rax, [rel ap_startup_map_context]
+    cmp r14, rax
+    jne .map_callback_invalid
+    cmp r13d, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+    jne .map_callback_invalid
+    test rbp, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .map_callback_invalid
+    test r12, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .map_callback_invalid
+    mov rax, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.target_paging_info]
+    cmp rbx, rax
+    jne .map_callback_invalid
+    mov rax, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.resource_record]
+    lea rdx, [rel ap_startup_resource_record]
+    cmp rax, rdx
+    jne .map_callback_invalid
+    mov rax, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.request]
+    lea rdx, [rel ap_startup_resource_request]
+    cmp rax, rdx
+    jne .map_callback_invalid
+    cmp dword [rax + AP_TRAMPOLINE_REQUEST.flags], 0
+    jne .map_callback_invalid
+    cmp dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_READY
+    jne .map_callback_invalid
+
+    ; Classify the virtual page against the exact resource object and require
+    ; the corresponding physical page offset. Existing translations are never
+    ; adopted because the transaction has no borrowed-mapping ownership bit.
+    mov rax, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top]
+    sub rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes]
+    jc .map_callback_invalid
+    cmp rbp, rax
+    jb .map_callback_cpu_local
+    mov rdx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top]
+    cmp rbp, rdx
+    jae .map_callback_cpu_local
+    mov rcx, rbp
+    sub rcx, rax
+    add rcx, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
+    jc .map_callback_invalid
+    cmp rcx, r12
+    jne .map_callback_invalid
+    mov r15d, PAGE_OWNER_AP_STACK
+    jmp .map_callback_owner_ready
+
+.map_callback_cpu_local:
+    mov rax, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
+    and rax, -PAGE_ALLOCATOR_PAGE_SIZE
+    mov rdx, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
+    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rdx, rax
+    mov rax, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
+    and rax, -PAGE_ALLOCATOR_PAGE_SIZE
+    mov rdx, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
+    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rdx, rax
+    jc .map_callback_invalid
+    cmp rbp, rax
+    jb .map_callback_invalid
+    cmp rbp, rdx
+    jae .map_callback_invalid
+    mov rcx, rbp
+    sub rcx, rax
+    add rcx, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    jc .map_callback_invalid
+    cmp rcx, r12
+    jne .map_callback_invalid
+    mov r15d, PAGE_OWNER_AP_CPU_LOCAL
+
+.map_callback_owner_ready:
+    mov rax, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.edit_context]
+    lea rdx, [rel direct_map_edit_context]
+    cmp rax, rdx
+    jne .map_callback_invalid
+    mov [rax + PAGING_EDIT_CONTEXT.paging_info], rbx
+    mov rdx, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.table_resolver]
+    mov [rax + PAGING_EDIT_CONTEXT.table_resolver], rdx
+    mov rdx, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.resolver_cookie]
+    mov [rax + PAGING_EDIT_CONTEXT.resolver_cookie], rdx
+    lea rdx, [rel address_space_build_validate_mapping_owner]
+    mov [rax + PAGING_EDIT_CONTEXT.target_validator], rdx
+    lea rdx, [rel address_space_mapping_owner_context_record]
+    mov [rax + PAGING_EDIT_CONTEXT.target_cookie], rdx
+    mov [rax + PAGING_EDIT_CONTEXT.target_owner_id], r15d
+    mov dword [rax + PAGING_EDIT_CONTEXT.flags], PAGING_EDIT_CONTEXT_VALID
+    mov qword [rax + PAGING_EDIT_CONTEXT.reserved], 0
+    mov rdi, rax
+    mov rsi, rbp
+    mov rdx, r12
+    mov ecx, r13d
+    mov r8, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.plan_scratch]
+    call paging_plan_map_4k
+    test eax, eax
+    jnz .map_callback_plan_error
+    mov rax, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.plan_scratch]
+    mov edx, [rax + PAGING_EDIT_PLAN.plan_flags]
+    cmp edx, PAGING_PLAN_FLAG_VALID
+    je .map_callback_plan_ready
+    cmp edx, (PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING)
+    jne .map_callback_invalid
+.map_callback_plan_ready:
+    mov rdi, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.commit_context]
+    lea rdx, [rel direct_map_commit_context]
+    cmp rdi, rdx
+    jne .map_callback_invalid
+    mov rsi, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.plan_scratch]
+    mov rdx, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.table_alloc_context]
+    call paging_commit_map_full
+    test eax, eax
+    jnz .map_callback_failed
+    mov eax, AP_TRAMPOLINE_MAP_ADAPTER_RESULT_COMMITTED
+    jmp .map_callback_return
+
+.map_callback_plan_error:
+    cmp eax, PAGING_ERROR_MAP_CONFLICT
+    jne .map_callback_failed
+    mov eax, AP_TRAMPOLINE_MAP_ADAPTER_RESULT_EXISTING
+    jmp .map_callback_return
+.map_callback_invalid:
+.map_callback_failed:
+    mov eax, AP_TRAMPOLINE_MAP_ADAPTER_RESULT_FAILED
+.map_callback_return:
+    add rsp, 8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.map_callback_invalid_nostack:
+    mov eax, AP_TRAMPOLINE_MAP_ADAPTER_RESULT_FAILED
+    ret
+
+; Independent post-commit verification callback.
+; RDI=target PAGING_INFO *, RSI=VA, RDX=PA, ECX=map flags, R8=startup context.
+ap_startup_verify_page:
+    test r8, r8
+    jz .verify_callback_invalid_nostack
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 8
+    mov rbx, rdi
+    mov rbp, rsi
+    mov r12, rdx
+    mov r13d, ecx
+    mov r14, r8
+    lea rax, [rel ap_startup_map_context]
+    cmp r14, rax
+    jne .verify_callback_invalid
+    cmp r13d, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+    jne .verify_callback_invalid
+    mov rax, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.target_paging_info]
+    cmp rbx, rax
+    jne .verify_callback_invalid
+    mov rdi, rbx
+    mov rsi, rbp
+    mov rdx, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.table_resolver]
+    mov rcx, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.resolver_cookie]
+    mov r8, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.walk_result]
+    call paging_walk_virtual
+    test eax, eax
+    jz .verify_callback_present
+    cmp eax, PAGING_ERROR_NOT_PRESENT
+    je .verify_callback_absent
+    jmp .verify_callback_invalid
+
+.verify_callback_present:
+    mov rax, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.walk_result]
+    cmp qword [rax + PAGING_RESULT.page_size], PAGE_ALLOCATOR_PAGE_SIZE
+    jne .verify_callback_invalid
+    cmp [rax + PAGING_RESULT.physical_address], r12
+    jne .verify_callback_invalid
+    mov rdx, [rax + PAGING_RESULT.effective_flags]
+    mov rcx, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_NO_EXECUTE)
+    cmp edx, ecx
+    jne .verify_callback_invalid
+    test edx, PAGING_RESULT_USER
+    jnz .verify_callback_invalid
+    mov rdx, [rax + PAGING_RESULT.leaf_entry]
+    test rdx, ((1 << 3) | (1 << 4) | (1 << 7))
+    jnz .verify_callback_invalid
+    mov rdi, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.cache_policy_info]
+    mov rsi, r12
+    mov edx, PAGE_ALLOCATOR_PAGE_SIZE
+    call cache_policy_range_is_wb
+    test eax, eax
+    jnz .verify_callback_invalid
+    mov eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_PRESENT
+    jmp .verify_callback_return
+
+.verify_callback_absent:
+    mov eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_ABSENT
+    jmp .verify_callback_return
+.verify_callback_invalid:
+    mov eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_CONFLICT
+.verify_callback_return:
+    add rsp, 8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.verify_callback_invalid_nostack:
+    mov eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_CONFLICT
+    ret
+
 kernel_halt:
     cli
     lea rdi, [rel serial_kernel_halt]
@@ -3122,6 +3825,32 @@ serial_ap_startup_resources_skipped:
     db 'Project Assembly: no enabled AP candidate; AP startup resources skipped', 13, 10, 0
 serial_ap_startup_resources_ready:
     db 'Project Assembly: AP startup resource reservation gate complete', 13, 10, 0
+serial_ap_startup_resources_mapped_initialized:
+    db 'Project Assembly: AP startup resources mapped and initialized for APIC ID: ', 0
+serial_ap_startup_resources_map_skipped:
+    db 'Project Assembly: no enabled AP candidate; AP resource mapping and initialization skipped', 13, 10, 0
+serial_ap_startup_resources_map_gate_ready:
+    db 'Project Assembly: AP startup resource mapping and initialization gate complete', 13, 10, 0
+serial_ap_startup_resource_mapping_failed:
+    db 'Project Assembly: AP startup resource mapping or initialization failed; stage (hex): ', 0
+serial_ap_startup_map_transaction_state:
+    db 'Project Assembly: AP map transaction state/stack/local progress (hex): ', 0
+serial_ap_startup_init_stage:
+    db 'Project Assembly: AP resource initialization stage (hex): ', 0
+serial_ap_startup_init_ranges:
+    db 'Project Assembly: AP init active-info/stack base/top/input base/bytes (hex): ', 0
+serial_ap_startup_init_pte:
+    db 'Project Assembly: AP init alias effective-flags/page-size/leaf-entry/active-flags/efer (hex): ', 0
+serial_ap_startup_init_registry:
+    db 'Project Assembly: AP init registry count/capacity/generation/row VA/PA/pages/owner/flags/aliases/physical bases (hex): ', 0
+serial_ap_startup_init_last_error:
+    db 'Project Assembly: AP access registry last_error (hex): ', 0
+serial_ap_startup_init_row1:
+    db 'Project Assembly: AP registry row 1 VA/PA/pages/owner/flags (hex): ', 0
+serial_ap_startup_init_owner_rows:
+    db 'Project Assembly: AP allocator owner rows overlapping CPU-local physical extent (hex): ', 0
+serial_ap_startup_init_row:
+    db 'Project Assembly: AP init current row index/VA/PA/pages/owner/flags (hex): ', 0
 serial_ap_startup_resources_failed:
     db 'Project Assembly: AP startup resource reservation failed; stage (hex): ', 0
 serial_page_allocator_unavailable:
@@ -3432,6 +4161,64 @@ ap_startup_resource_record:
 alignb 16
 ap_startup_resource_request:
     resb AP_TRAMPOLINE_REQUEST_size
+alignb 16
+ap_startup_map_transaction:
+    resb AP_TRAMPOLINE_MAP_TRANSACTION_size
+alignb 16
+ap_startup_map_adapter:
+    resb AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT_size
+alignb 16
+ap_startup_map_context:
+    resb AP_TRAMPOLINE_STARTUP_MAP_CONTEXT_size
+alignb 16
+ap_startup_unmap_context:
+    resb PAGING_SPACE_UNMAP_CONTEXT_size
+alignb 16
+ap_startup_resource_init_context:
+    resb AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size
+alignb 16
+ap_startup_active_paging_info:
+    resb PAGING_INFO_size
+alignb 16
+ap_startup_map_result:
+    resb PAGING_RESULT_size
+alignb 16
+ap_startup_map_status:
+    resd 1
+ap_startup_init_status:
+    resd 1
+ap_trampoline_resources_init_debug_stage:
+    resd 1
+ap_trampoline_resources_init_debug_effective_flags:
+    resd 1
+ap_trampoline_resources_init_debug_page_size:
+    resq 1
+ap_trampoline_resources_init_debug_leaf_entry:
+    resq 1
+ap_trampoline_resources_init_debug_row_index:
+    resd 1
+ap_trampoline_resources_init_debug_row_virtual:
+    resq 1
+ap_trampoline_resources_init_debug_row_physical:
+    resq 1
+ap_trampoline_resources_init_debug_row_pages:
+    resq 1
+ap_trampoline_resources_init_debug_row_owner:
+    resd 1
+ap_trampoline_resources_init_debug_row_flags:
+    resd 1
+ap_trampoline_resources_init_debug_owner_check:
+    resd 1
+ap_trampoline_resources_init_debug_zero_expected:
+    resd 1
+ap_trampoline_resources_init_debug_zero_actual:
+    resd 1
+ap_trampoline_resources_init_debug_zero_index:
+    resd 1
+ap_trampoline_resources_init_debug_row_address:
+    resq 1
+ap_trampoline_resources_init_debug_ranges_pointer:
+    resq 1
 alignb 16
 page_access_info_record:
     resb PAGE_ACCESS_INFO_size

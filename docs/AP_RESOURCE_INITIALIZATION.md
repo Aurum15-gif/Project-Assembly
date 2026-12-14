@@ -53,8 +53,11 @@ returns prospective addresses which are not dereferenceable until a separate
 backend installs the map. Instead, it walks every 4-KiB page of both
 caller-supplied aliases through `paging_walk_virtual` before publishing either
 registry entry. Every translation must resolve to the exact corresponding
-physical page and have effective PRESENT and WRITABLE permissions, supervisor
-access, and NX set. It additionally requires PAT index zero and asks
+physical page and have effective PRESENT and WRITABLE permissions and
+supervisor access. NX is not required on this temporary alias in the inherited
+active UEFI root: startup does not rewrite that root, and the AP stack and
+CPU-local mappings in the inactive target root are independently verified
+RW/NX. It additionally requires PAT index zero and asks
 `cache_policy_range_is_wb` to prove effective WB under the captured MTRR/PAT
 policy, including live PAT and CR0 consistency checks. A supplied alias that
 is not already mapped with those properties fails closed.
@@ -109,5 +112,30 @@ local-label scope checker over direct branch targets in 40 kernel/boot assembly
 sources (macro bodies are excluded); this caught
 and corrected two pre-existing cross-function local-label branches. The extent
 walker source contract explicitly checks that its loop bound loads the stored
-page count rather than treating the frame offset as an immediate bound. The API is not integrated into startup
-and does not enable AP execution.
+page count rather than treating the frame offset as an immediate bound. Before M192, the API was not integrated into startup. M192 now invokes it
+for the first AP's resources but still does not enable AP execution.
+
+
+## Milestone 192 — initialization after startup page-table allocation
+
+The startup integration maps the AP stack and CPU-local extent into the
+inactive kernel root before invoking the initializer. Those mappings can
+allocate intermediate page tables and advance PAGE_ALLOCATOR_INFO.generation
+after the resource allocator recorded its original generation.
+
+The initializer now accepts a current allocator generation equal to or newer
+than the resource record's allocation generation. It rejects a zero or
+backward epoch, then continues to prove the exact AP stack and CPU-local owner
+extents and requires the verified page-access registry to match the current
+allocator epoch. The BSP holds the global mutation lock with interrupts
+disabled throughout initialization. This preserves the original ownership
+proof while allowing legitimate page-table allocations made after the AP
+extents were claimed.
+
+The startup supplies the physical identity aliases in the still-active UEFI
+root, checks the initializer's result and the two new access-registry rows,
+and reads back every qword in both extents to verify the zeroing side effect.
+The target kernel root is still inactive; no AP entry binding, mailbox
+preparation, SIPI delivery, or online admission occurs in M192. Immediately
+after the later CR3 handoff, startup invalidates this UEFI-root identity-alias
+registry so no caller can reuse stale alias evidence under the kernel root.

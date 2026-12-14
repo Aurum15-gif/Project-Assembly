@@ -2,16 +2,18 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — Stage 3 AP startup resource reservation (Milestone 191)
+## Current milestone — Stage 3 AP resource mapping and initialization (Milestone 192)
 
-M191 connects the real AP resource allocator to BSP startup. When the MADT
-contains an enabled non-BSP processor, startup retains a four-page AP stack and
-a page-rounded CPU-local extent under their dedicated allocator owner IDs.
-The QEMU boot gate checks the reported APIC ID against the later INIT target
-and requires the allocator generation and both owner-ledger entries to match.
-The reservation happens before the verified page-access registry snapshots the
-allocator generation. Pages are not yet mapped, initialized, or launched;
-APs remain offline while the next milestone connects mapping and mailbox prep.
+M192 connects the AP resource mapper and initializer to inactive kernel-root
+construction. The first enabled non-BSP processor's four-page stack and
+CPU-local extent are mapped page-by-page with supervisor RW/NX, effective-WB
+translations, independently verified and recorded in the address-space
+lifecycle ledger. A guard page is reserved below the stack. The initializer
+proves active-root writable-WB aliases, registers them, and zeroes both
+complete extents. QEMU requires the mapped
+APIC ID to match both the earlier reservation and later INIT target. AP entry
+binding, mailbox preparation, SIPI launch, and online admission remain
+outstanding.
 
 ## Latest completed milestone — Stage 3 BSP TLB IPI transport (Milestone 188)
 

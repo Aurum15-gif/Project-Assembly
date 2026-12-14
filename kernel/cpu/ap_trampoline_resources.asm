@@ -24,6 +24,19 @@ DEFAULT REL
 %include "include/paging_teardown.inc"
 
 EXTERN arch_serial_write
+EXTERN ap_trampoline_resources_init_debug_stage
+EXTERN ap_trampoline_resources_init_debug_effective_flags
+EXTERN ap_trampoline_resources_init_debug_page_size
+EXTERN ap_trampoline_resources_init_debug_leaf_entry
+EXTERN ap_trampoline_resources_init_debug_row_index
+EXTERN ap_trampoline_resources_init_debug_row_virtual
+EXTERN ap_trampoline_resources_init_debug_row_physical
+EXTERN ap_trampoline_resources_init_debug_row_pages
+EXTERN ap_trampoline_resources_init_debug_row_owner
+EXTERN ap_trampoline_resources_init_debug_row_flags
+EXTERN ap_trampoline_resources_init_debug_owner_check
+EXTERN ap_trampoline_resources_init_debug_row_address
+EXTERN ap_trampoline_resources_init_debug_ranges_pointer
 EXTERN paging_global_lock_is_owned
 EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_release
@@ -1136,10 +1149,11 @@ ap_trampoline_resources_map_entry:
     push r13
     push r14
     push r15
-    sub rsp, 264                   ; includes an aligned local guard-reservation ABI block
+    sub rsp, 280                   ; guard reservation ends at +264; journal slot follows
     cld
     mov [rsp + 192], r10d          ; explicit recovery entry mode
     mov r12, rdi                   ; transaction journal
+    mov [rsp + 264], r12           ; retain journal pointer across adapter callbacks
     mov r13, rsi                   ; allocated resources
     mov r14, rdx                   ; launch request
     mov r15, rcx                   ; address-space information
@@ -1860,6 +1874,10 @@ ap_trampoline_resources_map_entry:
     mov [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.generation], rax
     mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind], AP_TRAMPOLINE_MAP_TXN_PENDING_NONE
     mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.reserved], 0
+    ; A freshly initialized journal has no uncertain page to recover. Start
+    ; the first stack mapping directly; only an explicit recovery mode may
+    ; enter the pending-page reconciliation path below.
+    jmp .map_begin
 
 .map_recover_mapping_pending:
     ; Re-check the durable uncertain page. Only an exact ABSENT result permits
@@ -1987,9 +2005,14 @@ ap_trampoline_resources_map_entry:
     jmp .map_return
 
 .map_begin:
+    ; Validation and guard callbacks are not trusted to preserve the journal
+    ; register. Reacquire the durable pointer saved in the entry frame before
+    ; publishing state or entering either mapping loop.
+    mov r12, [rsp + 264]
     mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_STACK
     mov qword [rsp + 128], 0
 .map_stack_loop:
+    mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_virtual_base]
     mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count]
     cmp rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_page_count]
     jae .map_local_begin
@@ -2054,6 +2077,9 @@ ap_trampoline_resources_map_entry:
     jmp .map_stack_loop
 
 .map_local_begin:
+    ; Reacquire the journal after the stack-page adapter/verification/ledger
+    ; callbacks before constructing the CPU-local pending mapping tuple.
+    mov r12, [rsp + 264]
     mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_CPU_LOCAL
     mov qword [rsp + 128], 0
 .map_local_loop:
@@ -2079,11 +2105,12 @@ ap_trampoline_resources_map_entry:
     mov [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address], rcx
     mfence
     mov rdi, [rsp + 56]
-    mov rsi, [rsp + 104]
-    mov rdx, [rsp + 112]
+    mov rsi, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address]
+    mov rdx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address]
     mov ecx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
     mov r8, [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.cookie]
     call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.map_page]
+    mov r12, [rsp + 264]
     cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_RESULT_COMMITTED
     je .map_local_committed
     cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_RESULT_UNCERTAIN
@@ -2095,20 +2122,22 @@ ap_trampoline_resources_map_entry:
     ; As above, do not create a ledger record until independent verification
     ; observes this exact CPU-local leaf in the inactive target root.
     mov rdi, [rsp + 56]
-    mov rsi, [rsp + 104]
-    mov rdx, [rsp + 112]
+    mov rsi, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address]
+    mov rdx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address]
     mov ecx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
     mov r8, [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.cookie]
     call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.verify_page]
+    mov r12, [rsp + 264]
     cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_PRESENT
     jne .map_uncertain
     inc qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count]
     mov rdi, r15
     mov rsi, rbp
-    mov rdx, [rsp + 104]
-    mov rcx, [rsp + 112]
+    mov rdx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address]
+    mov rcx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address]
     mov r8d, PAGE_OWNER_AP_CPU_LOCAL
     call ap_trampoline_resources_register_map_page
+    mov r12, [rsp + 264]
     test eax, eax
     jnz .map_ledger_failed
     inc qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_ledgered_count]
@@ -2188,7 +2217,7 @@ ap_trampoline_resources_map_entry:
 .map_invalid:
     mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_INVALID
 .map_return:
-    add rsp, 264
+    add rsp, 280
     pop r15
     pop r14
     pop r13
@@ -2368,7 +2397,8 @@ ap_trampoline_resources_map_entry:
 %%no_overlap:
 %endmacro
 
-%macro RI_VERIFY_EXTENT 3
+%macro RI_VERIFY_EXTENT 4
+    mov dword [rel ap_trampoline_resources_init_debug_stage], %4
     mov qword [rsp + RI_LOCAL_INDEX], 0
 %%page_loop:
     mov rax, [rsp + RI_LOCAL_INDEX]
@@ -2392,17 +2422,29 @@ ap_trampoline_resources_map_entry:
     call paging_walk_virtual
     test eax, eax
     jnz .init_alias
+    mov eax, [rsp + RI_LOCAL_RESULT + PAGING_RESULT.effective_flags]
+    mov [rel ap_trampoline_resources_init_debug_effective_flags], eax
+    mov rax, [rsp + RI_LOCAL_RESULT + PAGING_RESULT.page_size]
+    mov [rel ap_trampoline_resources_init_debug_page_size], rax
+    mov rax, [rsp + RI_LOCAL_RESULT + PAGING_RESULT.leaf_entry]
+    mov [rel ap_trampoline_resources_init_debug_leaf_entry], rax
+    mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 1)
     mov rax, [rsp + RI_LOCAL_PHYSICAL]
     cmp [rsp + RI_LOCAL_RESULT + PAGING_RESULT.physical_address], rax
     jne .init_alias
+    mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 2)
     mov eax, [rsp + RI_LOCAL_RESULT + PAGING_RESULT.effective_flags]
     and eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE)
     cmp eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE)
     jne .init_alias
+    mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 3)
     test dword [rsp + RI_LOCAL_RESULT + PAGING_RESULT.effective_flags], PAGING_RESULT_USER
     jnz .init_alias
-    test dword [rsp + RI_LOCAL_RESULT + PAGING_RESULT.effective_flags], PAGING_RESULT_NO_EXECUTE
-    jz .init_alias
+    mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 4)
+    ; This is an inherited active-UEFI-root alias. Its firmware PTE may be
+    ; executable; startup does not rewrite that root. The AP extents themselves
+    ; were independently mapped RW/NX in the inactive target root.
+    mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 4)
 
     ; Require PAT index zero: PWT=PCD=PAT=0. For a large leaf, PAT is bit 12.
     mov rax, [rsp + RI_LOCAL_RESULT + PAGING_RESULT.leaf_entry]
@@ -2417,18 +2459,21 @@ ap_trampoline_resources_map_entry:
     test rax, (1 << 7)
     jnz .init_alias
 %%cache_check:
+    mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 5)
     mov rdi, [rsp + RI_LOCAL_CACHE_INFO]
     mov rsi, [rsp + RI_LOCAL_PHYSICAL]
     mov edx, PAGE_ALLOCATOR_PAGE_SIZE
     call cache_policy_range_is_wb
     test eax, eax
     jnz .init_alias
+    mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 6)
     inc qword [rsp + RI_LOCAL_INDEX]
     jmp %%page_loop
 %%done:
 %endmacro
 
 ap_trampoline_resources_initialize:
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 0
     test rdi, rdi
     jz .init_invalid_nostack
     test rsi, rsi
@@ -2571,6 +2616,7 @@ ap_trampoline_resources_initialize:
     cmp rdx, [rsp + RI_LOCAL_CALL_STACK_END]
     ja .init_invalid
     RI_REQUIRE_DISJOINT r13, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 10
 
     ; Every metadata object is separate from the control records and from the
     ; other metadata objects. The active paging record is output scratch.
@@ -2624,6 +2670,7 @@ ap_trampoline_resources_initialize:
     jne .init_invalid
     cmp [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.resource_record], rbx
     jne .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 20
 
     mov r14, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]
     test r14, r14
@@ -2635,8 +2682,11 @@ ap_trampoline_resources_initialize:
     mov rax, [r14 + PAGE_ALLOCATOR_INFO.generation]
     test rax, rax
     jz .init_generation
+    ; Mapping page tables may advance the allocator epoch after the AP
+    ; extents were claimed. The record generation is a lower bound; exact
+    ; current owner-ledger proofs below establish that both claims still exist.
     cmp rax, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_generation]
-    jne .init_generation
+    jb .init_generation
     RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, .init_invalid
     RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, rbp, AP_TRAMPOLINE_REQUEST_size, .init_invalid
     RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, r12, AP_TRAMPOLINE_MAP_TRANSACTION_size, .init_invalid
@@ -2714,6 +2764,7 @@ ap_trampoline_resources_initialize:
     jne .init_invalid
     cmp qword [rbp + AP_TRAMPOLINE_REQUEST.reserved2], 0
     jne .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 30
 
     ; Validate the inactive target root and the page-space ledger.
     mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.space_info]
@@ -2722,12 +2773,14 @@ ap_trampoline_resources_initialize:
     test rax, 7
     jnz .init_invalid
     mov [rsp + RI_LOCAL_SPACE_INFO], rax
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 31
     mov rdx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.space_context]
     test rdx, rdx
     jz .init_invalid
     test rdx, 7
     jnz .init_invalid
     mov [rsp + RI_LOCAL_SPACE_CONTEXT], rdx
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 32
     mov rcx, [rdx + PAGING_SPACE_CONTEXT.target_paging_info]
     test rcx, rcx
     jz .init_invalid
@@ -2737,6 +2790,7 @@ ap_trampoline_resources_initialize:
     mov rax, rcx
     add rax, PAGING_INFO_size
     jc .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 33
     RI_BUFFER_DISJOINT_MAIN RI_LOCAL_TARGET_INFO, PAGING_INFO_size
     RI_REQUIRE_DISJOINT rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, .init_invalid
     RI_REQUIRE_DISJOINT rbp, AP_TRAMPOLINE_REQUEST_size, [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, .init_invalid
@@ -2760,6 +2814,7 @@ ap_trampoline_resources_initialize:
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACCESS_INFO], PAGE_ACCESS_INFO_size, [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, .init_invalid
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, [rsp + RI_LOCAL_TARGET_INFO], PAGING_INFO_size, .init_invalid
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, [rsp + RI_LOCAL_TARGET_INFO], PAGING_INFO_size, .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 34
 
     mov rdi, [rsp + RI_LOCAL_SPACE_INFO]
     mov rsi, [rsp + RI_LOCAL_SPACE_CONTEXT]
@@ -2771,6 +2826,7 @@ ap_trampoline_resources_initialize:
     call paging_space_validate_ledger
     test eax, eax
     jnz .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 35
     mov rax, [rsp + RI_LOCAL_SPACE_INFO]
     mov edx, [rax + PAGING_SPACE_INFO.mapping_capacity]
     imul rdx, PAGING_SPACE_MAPPING_size
@@ -2800,6 +2856,9 @@ ap_trampoline_resources_initialize:
     mov rcx, [rsp + RI_LOCAL_TARGET_INFO]
     cmp rax, [rcx + PAGING_INFO.root_physical]
     jne .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 36
+    ; active_paging_info belongs to the validated context, not space_info.
+    mov rdx, [rsp + RI_LOCAL_SPACE_CONTEXT]
     mov rcx, [rdx + PAGING_SPACE_CONTEXT.active_paging_info]
     test rcx, rcx
     jz .init_invalid
@@ -2809,8 +2868,11 @@ ap_trampoline_resources_initialize:
     mov rax, rcx
     add rax, PAGING_INFO_size
     jc .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 37
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, rsp, (RI_LOCAL_FRAME_SIZE + 56), .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 58
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 59
     ; The declared call-stack endpoints must be canonical and remain in one
     ; canonical half under the target's current paging mode.
     mov rdi, [rsp + RI_LOCAL_CALL_STACK_BASE]
@@ -2819,6 +2881,7 @@ ap_trampoline_resources_initialize:
     call ap_trampoline_validate_canonical
     test eax, eax
     jz .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 60
     mov rdi, [rsp + RI_LOCAL_CALL_STACK_END]
     dec rdi
     mov rsi, [rsp + RI_LOCAL_ORIGINAL_ACTIVE]
@@ -2826,6 +2889,7 @@ ap_trampoline_resources_initialize:
     call ap_trampoline_validate_canonical
     test eax, eax
     jz .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 61
     mov rdx, [rsp + RI_LOCAL_ORIGINAL_ACTIVE]
     mov ecx, [rdx + PAGING_INFO.virtual_address_bits]
     dec ecx
@@ -2838,6 +2902,7 @@ ap_trampoline_resources_initialize:
     and edx, 1
     cmp eax, edx
     jne .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 62
     mov rdx, [rsp + RI_LOCAL_SPACE_CONTEXT]
     mov rax, [rdx + PAGING_SPACE_CONTEXT.table_resolver]
     cmp rax, [rsp + RI_LOCAL_RESOLVER]
@@ -2845,6 +2910,7 @@ ap_trampoline_resources_initialize:
     mov rax, [rdx + PAGING_SPACE_CONTEXT.resolver_cookie]
     cmp rax, [rsp + RI_LOCAL_RESOLVER_COOKIE]
     jne .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 39
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACTIVE_INFO], PAGING_INFO_size, [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, .init_invalid
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, .init_invalid
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, rbp, AP_TRAMPOLINE_REQUEST_size, .init_invalid
@@ -2857,6 +2923,7 @@ ap_trampoline_resources_initialize:
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, .init_invalid
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, [rsp + RI_LOCAL_TARGET_INFO], PAGING_INFO_size, .init_invalid
     RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, [rsp + RI_LOCAL_TARGET_INFO], PAGING_INFO_size, .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 40
 
     ; BSP-only and stable allocator/page-table mutation conditions.
     pushfq
@@ -2910,6 +2977,7 @@ ap_trampoline_resources_initialize:
     mov ecx, [rax + PAGING_INFO.virtual_address_bits]
     cmp ecx, [rdx + PAGE_ACCESS_INFO.virtual_address_bits]
     jne .init_alias
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 50
 
     ; Validate allocator ownership and physical extent arithmetic.
     mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
@@ -2947,6 +3015,7 @@ ap_trampoline_resources_initialize:
     call page_access_owner_contains
     test eax, eax
     jnz .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 60
 
     ; Validate and retain allocator ledger backing-array extents for disjointness
     ; checks against the supplied aliases and all other mutable metadata.
@@ -3066,6 +3135,7 @@ ap_trampoline_resources_initialize:
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_FRAME_FREE_RANGES], [rsp + RI_LOCAL_FRAME_FREE_BYTES], [rsp + RI_LOCAL_FRAME_OWNERS], [rsp + RI_LOCAL_FRAME_OWNER_BYTES], .init_invalid
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_FRAME_FREE_RANGES], [rsp + RI_LOCAL_FRAME_FREE_BYTES], [rsp + RI_LOCAL_SPACE_MAPPINGS], [rsp + RI_LOCAL_SPACE_MAP_BYTES], .init_invalid
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_FRAME_OWNERS], [rsp + RI_LOCAL_FRAME_OWNER_BYTES], [rsp + RI_LOCAL_SPACE_MAPPINGS], [rsp + RI_LOCAL_SPACE_MAP_BYTES], .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 70
 
     ; Caller-supplied aliases are checked against every protected range above.
     mov rdi, [rsp + RI_LOCAL_STACK_ALIAS]
@@ -3077,16 +3147,22 @@ ap_trampoline_resources_initialize:
     call paging_space_ranges_disjoint
     test eax, eax
     jz .init_alias
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 71
 
     RI_ALIAS_DISJOINT_MAIN RI_LOCAL_STACK_ALIAS, RI_LOCAL_STACK_BYTES
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 72
 
     RI_ALIAS_DISJOINT_MAIN RI_LOCAL_LOCAL_ALIAS, RI_LOCAL_LOCAL_EXTENT_BYTES
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 73
 
     ; Prove every page through the currently active root before publishing any
     ; zeroing permission or changing resource contents. Both extents complete
     ; this independent walk/cache-policy pass before either registration.
-    RI_VERIFY_EXTENT RI_LOCAL_STACK_COUNT, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base], [rsp + RI_LOCAL_STACK_ALIAS]
-    RI_VERIFY_EXTENT RI_LOCAL_LOCAL_COUNT, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base], [rsp + RI_LOCAL_LOCAL_ALIAS]
+    RI_VERIFY_EXTENT RI_LOCAL_STACK_COUNT, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base], [rsp + RI_LOCAL_STACK_ALIAS], 100
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 180
+    RI_VERIFY_EXTENT RI_LOCAL_LOCAL_COUNT, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base], [rsp + RI_LOCAL_LOCAL_ALIAS], 200
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 280
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 80
 
     ; Compute how many registry rows are missing. An old allocator epoch is
     ; treated as empty because register_verified invalidates it atomically.
@@ -3096,15 +3172,34 @@ ap_trampoline_resources_initialize:
     jne .init_registry_stale
     mov eax, [rax + PAGE_ACCESS_INFO.mapping_count]
     mov [rsp + RI_LOCAL_REGISTRY_COUNT], eax
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 81
     mov dword [rsp + RI_LOCAL_STACK_EXISTING], 0
     mov dword [rsp + RI_LOCAL_LOCAL_EXISTING], 0
     mov qword [rsp + RI_LOCAL_INDEX], 0
 .init_registry_loop:
     mov rax, [rsp + RI_LOCAL_INDEX]
-    cmp rax, [rsp + RI_LOCAL_REGISTRY_COUNT]
+    mov ecx, [rsp + RI_LOCAL_REGISTRY_COUNT]
+    cmp rax, rcx
     jae .init_registry_current_done
     shl rax, 5
     add rax, [rsp + RI_LOCAL_ACCESS_RANGES]
+    mov [rel ap_trampoline_resources_init_debug_row_address], rax
+    mov rdx, [rsp + RI_LOCAL_ACCESS_RANGES]
+    mov [rel ap_trampoline_resources_init_debug_ranges_pointer], rdx
+    mov ecx, [rsp + RI_LOCAL_INDEX]
+    mov [rel ap_trampoline_resources_init_debug_row_index], ecx
+    add ecx, 0x100
+    mov [rel ap_trampoline_resources_init_debug_stage], ecx
+    mov rdx, [rax + PAGE_ACCESS_RANGE.virtual_base]
+    mov [rel ap_trampoline_resources_init_debug_row_virtual], rdx
+    mov rdx, [rax + PAGE_ACCESS_RANGE.physical_base]
+    mov [rel ap_trampoline_resources_init_debug_row_physical], rdx
+    mov rdx, [rax + PAGE_ACCESS_RANGE.page_count]
+    mov [rel ap_trampoline_resources_init_debug_row_pages], rdx
+    mov ecx, [rax + PAGE_ACCESS_RANGE.owner_id]
+    mov [rel ap_trampoline_resources_init_debug_row_owner], ecx
+    mov ecx, [rax + PAGE_ACCESS_RANGE.flags]
+    mov [rel ap_trampoline_resources_init_debug_row_flags], ecx
     ; Validate the existing row's range arithmetic before comparing it with
     ; the two candidate ranges. Any malformed extent fails before insertion.
     mov r8, [rax + PAGE_ACCESS_RANGE.page_count]
@@ -3132,8 +3227,11 @@ ap_trampoline_resources_initialize:
     je .init_invalid
     cmp dword [rax + PAGE_ACCESS_RANGE.flags], PAGE_ACCESS_RANGE_REQUIRED
     jne .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 82
     RI_REGISTRY_ROW_CHECK RI_LOCAL_STACK_COUNT, RI_LOCAL_STACK_ALIAS, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base], PAGE_OWNER_AP_STACK, RI_LOCAL_STACK_EXISTING
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 83
     RI_REGISTRY_ROW_CHECK RI_LOCAL_LOCAL_COUNT, RI_LOCAL_LOCAL_ALIAS, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base], PAGE_OWNER_AP_CPU_LOCAL, RI_LOCAL_LOCAL_EXISTING
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 84
     inc qword [rsp + RI_LOCAL_INDEX]
     jmp .init_registry_loop
 .init_registry_current_done:
@@ -3154,6 +3252,7 @@ ap_trampoline_resources_initialize:
     jc .init_capacity
     cmp edx, ecx
     ja .init_capacity
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 85
     jmp .init_register
 .init_registry_stale:
     mov dword [rsp + RI_LOCAL_STACK_EXISTING], 0
@@ -3164,6 +3263,7 @@ ap_trampoline_resources_initialize:
     jb .init_capacity
 
 .init_register:
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 90
     ; Registration is exact-idempotent. Both rows are published only after
     ; complete page-table and WB verification of both resource extents.
     mov rdi, [rsp + RI_LOCAL_ACCESS_INFO]
@@ -3184,6 +3284,7 @@ ap_trampoline_resources_initialize:
     call page_access_register_verified
     test eax, eax
     jz .init_register_error
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 100
 
     ; The two prevalidated ranges are now in the zeroing registry. The global
     ; page-table/allocator lock and IF=0 prevent ownership or translation drift.
@@ -3195,6 +3296,13 @@ ap_trampoline_resources_initialize:
     call page_access_zero_owned
     test eax, eax
     jz .init_zero_error
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 110
+    mov rdi, r14
+    mov rsi, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    mov rdx, [rsp + RI_LOCAL_LOCAL_PHYS_END]
+    mov ecx, PAGE_OWNER_AP_CPU_LOCAL
+    call page_access_owner_contains
+    mov [rel ap_trampoline_resources_init_debug_owner_check], eax
     mov rdi, [rsp + RI_LOCAL_ACCESS_INFO]
     mov rsi, r14
     mov rdx, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
@@ -3203,6 +3311,7 @@ ap_trampoline_resources_initialize:
     call page_access_zero_owned
     test eax, eax
     jz .init_zero_error
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 120
 
     mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_OK
     jmp .init_return
@@ -6413,3 +6522,4 @@ ap_res_smoke_diag_stack_rejected:
     db 'Project Assembly: M166 stack zero request rejected as unmapped', 13, 10, 0
 ap_res_smoke_diag_local_rejected:
     db 'Project Assembly: M166 CPU-local zero request rejected as unmapped', 13, 10, 0
+

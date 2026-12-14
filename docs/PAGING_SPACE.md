@@ -486,3 +486,14 @@ The generic lifecycle ledger remains limited to verified 4-KiB leaves and
 continues to omit the 2-MiB direct-map leaves. M177 does not claim those large
 leaves are generically unmap-able or lifecycle-registered. The candidate root
 remains inactive and no CR3/TLB operation is performed.
+
+
+## Guard reservations and the activation-flush flag
+
+A newly initialized inactive address space normally carries
+PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED. Guard-page reserve/release operations
+validate that the root is inactive, unsealed, and not retiring, but they allow
+this normal activation-flush state and preserve it unchanged. Reserving a
+virtual guard does not edit a PTE or make the root safe to activate without the
+required PCID-0 flush. Sealed, previously activated, retiring, and destroyed
+roots remain ineligible.

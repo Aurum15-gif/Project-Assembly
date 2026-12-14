@@ -622,3 +622,26 @@ and PAGE_OWNER_AP_CPU_LOCAL owner-ledger rows. QEMU requires the resource APIC
 ID to match the subsequent INIT target. No page is mapped, zeroed, or launched;
 the AP remains offline. Native validation and QEMU results are recorded in the
 M191 progress note after CI completes.
+
+
+## M192 — map and initialize AP startup resources
+
+After M191 reserves the first enabled non-BSP processor's physical resources,
+BSP startup now maps its four-page stack and CPU-local page into the private
+inactive kernel root. The mapping adapter commits one absent 4-KiB leaf at a
+time, independently walks each committed translation, enforces supervisor
+RW/NX and effective WB policy, and publishes one verified lifecycle row per
+page. Startup selects the CPU-local VA from a bounded 1-MiB high-half window
+after checking the target PTE, guard registry, and lifecycle ledger; the
+object's 0x123 offset is preserved. The page immediately below the stack is
+retained as an unmapped guard.
+
+The startup refreshes the page-access registry after page-table allocations,
+then initializes both extents through independently verified writable-WB
+aliases in the still-active UEFI root. The initializer's exact owner, alias,
+generation, and zeroing checks establish completion. The resource allocator
+epoch check now accepts monotonic generation advancement while still
+revalidating exact owner claims.
+The QEMU progress gate requires the mapped APIC ID to match both reservation
+and INIT. No AP entry is bound, no mailbox is prepared, and no SIPI or AP
+admission occurs.

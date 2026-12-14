@@ -204,3 +204,4 @@ Notes:
 | M189 | Bounded AP INIT assert/deassert transport and QEMU delivery smoke | docs/APIC_DISCOVERY.md + docs/AP_TRAMPOLINE.md |
 | M190 | Bounded xAPIC/x2APIC SIPI delivery for a prepared trampoline mailbox | docs/APIC_DISCOVERY.md + docs/AP_TRAMPOLINE.md |
 | M191 | Retain first AP stack and CPU-local extents during BSP startup | docs/AP_RESOURCE_LIFECYCLE.md + QEMU serial gate |
+| M192 | Map and initialize first AP startup resources in inactive kernel root | docs/AP_RESOURCE_MAPPING.md + QEMU serial gate |

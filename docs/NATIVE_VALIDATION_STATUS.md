@@ -1644,3 +1644,24 @@ The candidate root remains inactive and is not activation-ready: the generic
 lifecycle ledger does not model allocator-RAM direct-map leaves, and the
 separate transition-readiness/activation gate is not called. No CR3/TLB
 transition, AP startup, or physical-hardware qualification is claimed.
+
+
+## Milestone 192 — AP startup resource mapping and initialization
+
+The M192 implementation connects the AP mapping transaction and initializer
+to BSP startup before the private kernel root is sealed. It maps the first
+enabled AP's stack and CPU-local extents page-by-page, independently verifies
+each target-root translation, publishes the lifecycle ledger and stack guard,
+refreshes the page-access registry after page-table allocations, and
+zero-initializes both extents through verified active-root aliases. The QEMU
+gate requires the mapped APIC ID to match the reservation and later INIT
+target. The target root remains inactive during mapping and initialization;
+no mailbox, SIPI, AP entry, or online admission is included.
+
+M191's merged PR #96 native workflow run
+https://github.com/Aurum15-gif/Project-Assembly/actions/runs/49229247300
+passed all required steps, including source/ABI audits, host regression groups,
+NASM assembly/link, normal QEMU/OVMF boot, NMI, machine-check, double-fault/IST1
+delivery, artifact collection, and final outcome enforcement. M192 validation
+is pending its own PR workflow. Physical-hardware qualification has not been
+performed.
