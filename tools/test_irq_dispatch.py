@@ -53,7 +53,8 @@ class TimerVectorDispatchTests(unittest.TestCase):
             "; Common stack at entry to kernel_exception_dispatch", 1
         )[0]
         for token in ("push qword 0", "push qword 33",
-                      "call kernel_timer_irq_dispatch", "add rsp, 16", "iretq"):
+                      "call kernel_timer_irq_dispatch", "test rax, rax",
+                      "mov rsp, rax", "add rsp, 16", "iretq"):
             self.assertIn(token, stub)
         self.assertNotIn("kernel_scheduler_switch_frame", stub)
         dispatch = ARCH.split("kernel_timer_irq_dispatch:", 1)[1].split(
@@ -70,6 +71,38 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 33", callback)
         self.assertIn("IRQ_FRAME_RFLAGS_OFFSET], 0x200", callback)
         self.assertIn("jmp .apic_timer_interrupt", callback)
+
+    def test_ap_timer_preempts_only_between_cpu_local_thread_frames(self):
+        scheduler = SCHEDULER.split("kernel_scheduler_ap_timer_tick:", 1)[1].split(
+            "kernel_scheduler_ap_thread_a:", 1
+        )[0]
+        for token in ("scheduler_current_thread", "scheduler_idle_entry",
+                      "scheduler_idle_stack_top", "IRQ_FRAME_R12_OFFSET",
+                      "mov rsp", "call apic_tlb_ipi_eoi"):
+            self.assertIn(token, scheduler)
+        self.assertNotIn("kernel_scheduler_switch_frame", scheduler)
+        isr = ARCH.split("isr_ap_timer_irq33:", 1)[1].split(
+            "; Common stack at entry to kernel_exception_dispatch", 1
+        )[0]
+        self.assertIn("test rax, rax", isr)
+        self.assertIn("mov rsp, rax", isr)
+
+    def test_ap_thread_frames_are_prepared_after_online_admission(self):
+        idle = SCHEDULER.split("kernel_scheduler_ap_idle:", 1)[1].split(
+            "kernel_scheduler_ap_prepare_threads:", 1
+        )[0]
+        self.assertLess(idle.index("call paging_smp_cpu_online"),
+                        idle.index("call kernel_scheduler_ap_prepare_threads"))
+        self.assertLess(idle.index("call kernel_scheduler_ap_prepare_threads"),
+                        idle.index("call apic_start_local_timer"))
+        prepare = SCHEDULER.split("kernel_scheduler_ap_prepare_threads:", 1)[1].split(
+            "kernel_scheduler_ap_timer_tick:", 1
+        )[0]
+        self.assertIn("kernel_scheduler_ap_thread_a", prepare)
+        self.assertIn("kernel_scheduler_ap_thread_b", prepare)
+        self.assertIn("2 * AP_TRAMPOLINE_STACK_SLICE_SIZE", prepare)
+        self.assertIn("3 * AP_TRAMPOLINE_STACK_SLICE_SIZE", prepare)
+        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL.cache_error", prepare)
 
     def test_registration_requires_if_clear_and_an_empty_slot(self):
         register = ARCH.split("arch_register_timer_irq_handler:", 1)[1].split(
