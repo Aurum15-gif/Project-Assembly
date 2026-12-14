@@ -28,6 +28,8 @@ AP_TRAMPOLINE_READY_MARKER = "Project Assembly: AP trampoline mailbox READY for 
 AP_TRAMPOLINE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP trampoline preparation skipped"
 AP_TRAMPOLINE_ARRIVED_MARKER = "Project Assembly: AP passed local cache qualification and published ARRIVED for APIC ID:"
 AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP entry launch skipped"
+AP_SCHEDULER_READY_MARKER = "Project Assembly: AP-local scheduler context initialized offline for APIC ID:"
+AP_SCHEDULER_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP scheduler initialization skipped"
 AP_RESOURCE_RESERVED_MARKER = "Project Assembly: AP startup resources reserved for APIC ID:"
 AP_RESOURCE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP startup resources skipped"
 AP_RESOURCE_GATE_MARKER = "Project Assembly: AP startup resource reservation gate complete"
@@ -75,6 +77,7 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: APIC timer ticks counted on serial for 1 s:",
     AP_TRAMPOLINE_READY_MARKER,
     AP_TRAMPOLINE_ARRIVED_MARKER,
+    AP_SCHEDULER_READY_MARKER,
     AP_INIT_COMPLETE_MARKER,
     "Project Assembly: BSP TLB IPI vector delivered, validated, and EOI completed",
     SCHEDULER_MARKER,
@@ -288,6 +291,7 @@ def missing_boot_progress(output: str) -> tuple[str, ...]:
 EXCEPTION_BOOT_PROGRESS_ALTERNATES = {
     AP_TRAMPOLINE_READY_MARKER: (AP_TRAMPOLINE_SKIPPED_MARKER,),
     AP_TRAMPOLINE_ARRIVED_MARKER: (AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER,),
+    AP_SCHEDULER_READY_MARKER: (AP_SCHEDULER_SKIPPED_MARKER,),
 }
 
 def missing_exception_boot_progress(output: str) -> tuple[str, ...]:
