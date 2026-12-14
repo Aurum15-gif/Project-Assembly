@@ -39,8 +39,10 @@ OFFLINE flag.
 ## AP initial idle thread (Milestone 198)
 
 M198 constructs the shared 176-byte `IRQ_FRAME` ABI at
-`stack_top - IRQ_FRAME_size`, within the AP's ordinary RSP0 stack slice and
-above the three dedicated IST slices. The frame starts
+`stack_top - AP_TRAMPOLINE_STACK_SLICE_SIZE`, at the bottom of the AP's
+ordinary RSP0 stack page and above the three dedicated IST slices. Keeping
+the frame at the bottom of that page prevents it from overwriting the AP
+startup call frames still active near `stack_top`. The frame starts
 `kernel_scheduler_ap_idle` with the AP-local record in RDI, kernel CS/SS,
 RFLAGS=2 (IF clear), and RSP=`stack_top - 8`. After publishing ARRIVED, AP
 entry restores the frame and executes IRETQ. The idle-thread entry verifies
