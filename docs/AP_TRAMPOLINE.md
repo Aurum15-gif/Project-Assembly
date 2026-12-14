@@ -511,3 +511,13 @@ After the BSP has installed the write-once TLB-IPI sender and passed its real se
 ## Milestone 200 — service a remote TLB IPI on the admitted AP
 
 After the AP is ONLINE with IF enabled, BSP invokes the existing bounded GLOBAL TLB invalidation API while holding the mutation lock. The request is published to every online CPU; BSP services its own mailbox synchronously and sends vector 0xF1 to the AP. The AP-local IDT dispatches the handler, which verifies APIC identity, root-set epoch, request generation, root metadata, scope, and target bit, performs the global local-TLB invalidation, and publishes acknowledge_generation. BSP waits for the target mask, then verifies the AP's request_generation equals acknowledge_generation and last_error is zero before clearing the pending barrier and starting the scheduler. No PTE is changed by this startup barrier; future mapping mutations will call the same shootdown protocol after changing PTEs and before reclamation.
+
+## Milestone 202 — reserve AP-local preemptive thread stacks
+
+The first AP's stack reservation grows from four to six 4-KiB pages (24 KiB).
+The existing TSS layout is unchanged: RSP0 uses the top page, while IST1,
+IST2, and IST3 use the next three pages below it. Two further pages below the
+IST region are dedicated to AP-local thread A and thread B. The mapper and
+owner-ledger continue to cover the complete contiguous stack extent, and the
+unmapped guard remains immediately below its base. This prevents preemptive
+thread execution from corrupting NMI, machine-check, or double-fault stacks.
