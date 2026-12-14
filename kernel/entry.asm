@@ -1841,6 +1841,16 @@ kernel_entry:
     call arch_serial_write_hex64
     mov edi, [rel ap_startup_map_callback_status]
     call arch_serial_write_hex64
+    cmp dword [rel ap_startup_map_callback_stage], 130
+    jne .ap_startup_map_guard_detail
+    lea rdi, [rel serial_ap_startup_cpu_local_range_detail]
+    call arch_serial_write
+    mov rdi, [rel ap_startup_map_callback_observed_va]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_map_callback_expected_base]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_map_callback_expected_end]
+    call arch_serial_write_hex64
 .ap_startup_map_guard_detail:
     cmp dword [rel ap_startup_map_status], AP_TRAMPOLINE_RESOURCE_STATUS_GUARD
     jne .ap_startup_map_halt
@@ -2988,6 +2998,14 @@ ap_startup_map_page:
 
 .map_callback_cpu_local:
     mov dword [rel ap_startup_map_callback_stage], 130
+    mov [rel ap_startup_map_callback_observed_va], rbp
+    mov rax, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
+    and rax, -PAGE_ALLOCATOR_PAGE_SIZE
+    mov [rel ap_startup_map_callback_expected_base], rax
+    mov rdx, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
+    shl rdx, PAGE_ALLOCATOR_PAGE_SHIFT
+    add rdx, rax
+    mov [rel ap_startup_map_callback_expected_end], rdx
     mov rax, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
     and rax, -PAGE_ALLOCATOR_PAGE_SIZE
     mov rdx, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
@@ -3595,6 +3613,8 @@ serial_ap_startup_guard_detail:
     db 'Project Assembly: AP stack guard reservation status (hex): ', 0
 serial_ap_startup_map_callback_detail:
     db 'Project Assembly: AP map callback stage/status (hex): ', 0
+serial_ap_startup_cpu_local_range_detail:
+    db 'Project Assembly: AP CPU-local observed VA/base/end (hex): ', 0
 serial_ap_startup_resources_failed:
     db 'Project Assembly: AP startup resource reservation failed; stage (hex): ', 0
 serial_page_allocator_unavailable:
@@ -3933,6 +3953,12 @@ ap_startup_map_callback_stage:
     resd 1
 ap_startup_map_callback_status:
     resd 1
+ap_startup_map_callback_observed_va:
+    resq 1
+ap_startup_map_callback_expected_base:
+    resq 1
+ap_startup_map_callback_expected_end:
+    resq 1
 ap_startup_init_status:
     resd 1
 alignb 16
