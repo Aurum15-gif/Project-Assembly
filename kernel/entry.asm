@@ -3031,8 +3031,8 @@ kernel_idle:
     ; Byte-disjoint segments can still share a page. Such a plan would need
     ; ambiguous page-level permissions, so the builder must reject it and
     ; clear a previously valid output page plan.
-    lea rdi, [rel kernel_elf64_test_plan]
-    lea rsi, [rel kernel_elf64_test_overlap_plan]
+    lea rsi, [rel kernel_elf64_test_plan]
+    lea rdi, [rel kernel_elf64_test_overlap_plan]
     mov ecx, ELF64_LOAD_PLAN_size / 8
     cld
     rep movsq
