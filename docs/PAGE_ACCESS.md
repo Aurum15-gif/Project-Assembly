@@ -75,7 +75,9 @@ the active paging context again under the BSP page-table mutation lock, obtains
 prospective aliases from the direct-map plan, then walks every 4-KiB virtual
 page through the active root. Each walk must resolve to the exact allocated
 physical page with effective PRESENT and WRITABLE permissions, supervisor
-access, NX set, and PAT index zero. The cache-policy helper independently
+access, and PAT index zero. NX is not required on this inherited active-root
+alias; the AP stack and CPU-local mappings in the inactive target root remain
+RW/NX. The cache-policy helper independently
 confirms effective WB under the captured MTRR/PAT state and rechecks live PAT
 and CR0 cache controls.
 
