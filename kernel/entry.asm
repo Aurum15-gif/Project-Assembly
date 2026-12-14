@@ -151,6 +151,7 @@ extern cache_policy_range_is_uc
 extern paging_smp_init
 extern paging_smp_set_ipi_sender
 extern paging_smp_current_apic_id
+extern paging_smp_bsp_root_handoff
 extern paging_global_lock_try_acquire
 extern paging_global_lock_release
 extern apic_send_fixed_ipi
@@ -1993,6 +1994,23 @@ kernel_idle:
     mov [rel kernel_root_activation_status], eax
     test eax, eax
     jnz .kernel_root_activation_failed
+
+    ; Root activation changes CR3 and root-set flags. Rebase the sole online
+    ; BSP's SMP descriptor under the mutation lock before enabling any IPI path.
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .kernel_root_activation_failed
+    lea rdi, [rel paging_smp_info_record]
+    mov esi, [rel apic_info_record + APIC_INFO.bsp_apic_id]
+    mov rdx, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
+    mov rcx, [rel paging_root_set_info_record + PAGING_ROOT_SET_INFO.generation]
+    call paging_smp_bsp_root_handoff
+    call paging_global_lock_release
+    cmp qword [rel paging_global_mutation_lock], 0
+    jne .kernel_root_activation_failed
+    test eax, eax
+    jnz .kernel_root_activation_failed
+
     lea rdi, [rel serial_kernel_root_activated]
     call arch_serial_write
     lea rdi, [rel serial_kernel_root_cr3]
