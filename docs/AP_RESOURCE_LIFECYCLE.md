@@ -321,3 +321,11 @@ is sent, and the AP remains offline. The concrete AP entry and resource bind
 are deferred until the next milestone supplies the AP entry contract.
 
 The temporary UEFI identity-alias access registry used by M192 is invalidated at the subsequent CR3 handoff. The target-root mapping ledger and the AP physical owner claims remain intact; later cleanup must establish aliases in the then-active root before touching the extents.
+
+## Milestone 202 — extend the retained AP stack
+
+M202 changes the first AP's startup stack reservation from four to six pages
+(24 KiB) so two preemptive thread stacks can coexist with the ordinary RSP0
+stack and three dedicated IST stacks. The existing allocation and lifecycle
+ledger bind the complete six-page extent to the same AP owner and launch
+generation; the unmapped guard remains directly below the extent.
