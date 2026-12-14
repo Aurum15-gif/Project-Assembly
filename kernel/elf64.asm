@@ -1950,7 +1950,10 @@ kernel_elf64_map_backing_smoke:
     imul rdx, rax, ELF64_PAGE_SEGMENT_size
     lea rax, [rbx + ELF64_PAGE_PLAN.segments + rdx]
     mov [rsp + 40], rax
-    imul rdx, qword [rsp + 24], ELF64_BACKING_SEGMENT_size
+    ; Segment indices are 32-bit locals. Reload through EAX before the
+    ; 64-bit multiply so stale upper stack bits cannot corrupt the record VA.
+    mov eax, [rsp + 24]
+    imul rdx, rax, ELF64_BACKING_SEGMENT_size
     lea rax, [rbp + ELF64_BACKING_PLAN.segments + rdx]
     mov [rsp + 48], rax
     mov rax, [rsp + 40]
