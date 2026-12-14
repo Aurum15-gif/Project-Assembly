@@ -3163,6 +3163,7 @@ ap_trampoline_resources_initialize:
     jne .init_registry_stale
     mov eax, [rax + PAGE_ACCESS_INFO.mapping_count]
     mov [rsp + RI_LOCAL_REGISTRY_COUNT], eax
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 81
     mov dword [rsp + RI_LOCAL_STACK_EXISTING], 0
     mov dword [rsp + RI_LOCAL_LOCAL_EXISTING], 0
     mov qword [rsp + RI_LOCAL_INDEX], 0
@@ -3199,8 +3200,11 @@ ap_trampoline_resources_initialize:
     je .init_invalid
     cmp dword [rax + PAGE_ACCESS_RANGE.flags], PAGE_ACCESS_RANGE_REQUIRED
     jne .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 82
     RI_REGISTRY_ROW_CHECK RI_LOCAL_STACK_COUNT, RI_LOCAL_STACK_ALIAS, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base], PAGE_OWNER_AP_STACK, RI_LOCAL_STACK_EXISTING
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 83
     RI_REGISTRY_ROW_CHECK RI_LOCAL_LOCAL_COUNT, RI_LOCAL_LOCAL_ALIAS, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base], PAGE_OWNER_AP_CPU_LOCAL, RI_LOCAL_LOCAL_EXISTING
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 84
     inc qword [rsp + RI_LOCAL_INDEX]
     jmp .init_registry_loop
 .init_registry_current_done:
@@ -3221,6 +3225,7 @@ ap_trampoline_resources_initialize:
     jc .init_capacity
     cmp edx, ecx
     ja .init_capacity
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 85
     jmp .init_register
 .init_registry_stale:
     mov dword [rsp + RI_LOCAL_STACK_EXISTING], 0
