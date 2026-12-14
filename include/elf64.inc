@@ -38,7 +38,7 @@
 %define ELF64_EHDR_ENTRY                24
 %define ELF64_EHDR_PHOFF                32
 %define ELF64_EHDR_FLAGS                48
-%define ELF64_EHDR_SIZE                 52
+%define ELF64_EHDR_EHSIZE                52
 %define ELF64_EHDR_PHENTSIZE            54
 %define ELF64_EHDR_PHNUM                56
 
