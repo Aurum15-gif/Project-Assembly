@@ -39,6 +39,11 @@ AP_REMOTE_TLB_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; remot
 AP_LOCAL_TIMER_MARKER = "Project Assembly: AP-local APIC timer ticks observed for APIC ID:"
 AP_LOCAL_TIMER_COUNT_MARKER = "Project Assembly: AP-local APIC timer tick count:"
 AP_LOCAL_TIMER_SKIPPED_MARKER = "Project Assembly: no admitted AP; AP-local timer delivery skipped"
+AP_LOCAL_SCHEDULER_MARKER = "Project Assembly: AP-local scheduler ran both threads for APIC ID:"
+AP_LOCAL_SCHEDULER_A_RUNS_MARKER = "Project Assembly: AP-local scheduler thread A run count:"
+AP_LOCAL_SCHEDULER_B_RUNS_MARKER = "Project Assembly: AP-local scheduler thread B run count:"
+AP_LOCAL_SCHEDULER_SWITCHES_MARKER = "Project Assembly: AP-local scheduler switch count:"
+AP_LOCAL_SCHEDULER_SKIPPED_MARKER = "Project Assembly: no admitted AP; AP-local thread dispatch skipped"
 AP_RESOURCE_RESERVED_MARKER = "Project Assembly: AP startup resources reserved for APIC ID:"
 AP_RESOURCE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP startup resources skipped"
 AP_RESOURCE_GATE_MARKER = "Project Assembly: AP startup resource reservation gate complete"
@@ -93,6 +98,7 @@ BOOT_PROGRESS_MARKERS = (
     AP_ONLINE_MARKER,
     AP_REMOTE_TLB_MARKER,
     AP_LOCAL_TIMER_MARKER,
+    AP_LOCAL_SCHEDULER_MARKER,
     SCHEDULER_MARKER,
 )
 FATAL_MARKERS = (
@@ -319,6 +325,44 @@ def missing_ap_local_timer_progress(output: str) -> tuple[str, ...]:
 
 
 
+def ap_local_scheduler_target_id(output: str) -> int | None:
+    marker_at = output.find(AP_LOCAL_SCHEDULER_MARKER)
+    if marker_at < 0:
+        return None
+    value_start = marker_at + len(AP_LOCAL_SCHEDULER_MARKER)
+    match = re.match(r" ([0-9A-Fa-f]{16})\\r?\\n", output[value_start:])
+    return int(match.group(1), 16) if match else None
+
+
+def _ap_local_scheduler_count(output: str, marker: str) -> int | None:
+    marker_at = output.find(marker)
+    if marker_at < 0:
+        return None
+    value_start = marker_at + len(marker)
+    match = re.match(r" ([0-9A-Fa-f]{16})\\r?\\n", output[value_start:])
+    return int(match.group(1), 16) if match else None
+
+
+def missing_ap_local_scheduler_progress(output: str) -> tuple[str, ...]:
+    """Require both AP-local threads to run on the admitted AP and switch."""
+    online_id = ap_online_target_id(output)
+    if online_id is None:
+        return () if (
+            AP_ONLINE_SKIPPED_MARKER in output and
+            AP_LOCAL_TIMER_SKIPPED_MARKER in output and
+            AP_LOCAL_SCHEDULER_SKIPPED_MARKER in output
+        ) else (AP_LOCAL_SCHEDULER_MARKER,)
+    scheduler_id = ap_local_scheduler_target_id(output)
+    a_runs = _ap_local_scheduler_count(output, AP_LOCAL_SCHEDULER_A_RUNS_MARKER)
+    b_runs = _ap_local_scheduler_count(output, AP_LOCAL_SCHEDULER_B_RUNS_MARKER)
+    switches = _ap_local_scheduler_count(output, AP_LOCAL_SCHEDULER_SWITCHES_MARKER)
+    if (scheduler_id != online_id or a_runs in (None, 0) or
+            b_runs in (None, 0) or switches is None or switches < 2 or
+            AP_LOCAL_SCHEDULER_SKIPPED_MARKER in output):
+        return (AP_LOCAL_SCHEDULER_MARKER,)
+    return ()
+
+
 def missing_ap_online_progress(output: str) -> tuple[str, ...]:
     """Require online admission to match the AP whose idle thread started."""
     idle_id = ap_scheduler_idle_target_id(output)
@@ -396,6 +440,7 @@ def missing_boot_progress(output: str) -> tuple[str, ...]:
     missing.extend(missing_ap_online_progress(pre_ready_output))
     missing.extend(missing_ap_remote_tlb_progress(pre_ready_output))
     missing.extend(missing_ap_local_timer_progress(pre_ready_output))
+    missing.extend(missing_ap_local_scheduler_progress(pre_ready_output))
     normalized_pre_ready = pre_ready_output.replace("\r\n", "\n").replace("\r", "\n")
     scheduler_position = normalized_pre_ready.find(SCHEDULER_MARKER)
     sequence_position = normalized_pre_ready.find(SCHEDULER_OUTPUT_SEQUENCE)
@@ -415,6 +460,7 @@ EXCEPTION_BOOT_PROGRESS_ALTERNATES = {
     AP_ONLINE_MARKER: (AP_ONLINE_SKIPPED_MARKER,),
     AP_REMOTE_TLB_MARKER: (AP_REMOTE_TLB_SKIPPED_MARKER,),
     AP_LOCAL_TIMER_MARKER: (AP_LOCAL_TIMER_SKIPPED_MARKER,),
+    AP_LOCAL_SCHEDULER_MARKER: (AP_LOCAL_SCHEDULER_SKIPPED_MARKER,),
 }
 
 def missing_exception_boot_progress(output: str) -> tuple[str, ...]:
@@ -444,6 +490,7 @@ def missing_exception_boot_progress(output: str) -> tuple[str, ...]:
     missing.extend(missing_ap_online_progress(pre_ready_output))
     missing.extend(missing_ap_remote_tlb_progress(pre_ready_output))
     missing.extend(missing_ap_local_timer_progress(pre_ready_output))
+    missing.extend(missing_ap_local_scheduler_progress(pre_ready_output))
     normalized_pre_ready = pre_ready_output.replace("\r\n", "\n").replace("\r", "\n")
     scheduler_position = normalized_pre_ready.find(SCHEDULER_MARKER)
     sequence_position = normalized_pre_ready.find(SCHEDULER_OUTPUT_SEQUENCE)
