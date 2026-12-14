@@ -4536,6 +4536,18 @@ kernel_idle:
     call arch_serial_write
     mov rdi, [rel kernel_elf64_process_map_diag_pa]
     call arch_serial_write_hex64
+    lea rdi, [rel serial_address_space_build_substage]
+    call arch_serial_write
+    mov edi, [rel address_space_build_stage]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_process_build_info_flags]
+    call arch_serial_write
+    mov edi, [rel kernel_process_address_space_build_info + ADDRESS_SPACE_BUILD_INFO.flags]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_process_build_info_error]
+    call arch_serial_write
+    mov edi, [rel kernel_process_address_space_build_info + ADDRESS_SPACE_BUILD_INFO.last_error]
+    call arch_serial_write_hex64
     jmp kernel_halt
 
 .breakpoint_exception_smoke_failed:
@@ -5571,6 +5583,12 @@ serial_kernel_elf64_user_stack_ready:
     db 'Project Assembly: ELF64 user stack verified as 16 KiB RW+NX with a non-present lower guard page and 16-byte-aligned top', 13, 10, 0
 serial_kernel_elf64_process_map_failed:
     db 'Project Assembly: ELF64 private process-root mapping/teardown smoke failed; status (hex): ', 0
+serial_address_space_build_substage:
+    db 'Project Assembly: process supervisor address-space build substage (hex): ', 0
+serial_process_build_info_flags:
+    db 'Project Assembly: process supervisor build flags (hex): ', 0
+serial_process_build_info_error:
+    db 'Project Assembly: process supervisor build error (hex): ', 0
 serial_kernel_elf64_process_map_diag_stage:
     db 'Project Assembly: M209 diagnostic stage: ', 0
 serial_kernel_elf64_process_map_diag_segment:

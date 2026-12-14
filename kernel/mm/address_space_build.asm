@@ -264,21 +264,25 @@ address_space_build_inactive:
     push r14
     push r15
     mov rbx, rdi
-    mov dword [rel address_space_build_stage], 1
+    mov dword [rel address_space_build_stage], 0x101
     cmp dword [rbx + ADDRESS_SPACE_BUILD_CONTEXT.flags], ADDRESS_SPACE_BUILD_CONTEXT_VALID
     jne .bad_context
+    mov dword [rel address_space_build_stage], 0x102
     cmp dword [rbx + ADDRESS_SPACE_BUILD_CONTEXT.reserved], 0
     jne .bad_context
+    mov dword [rel address_space_build_stage], 0x103
     mov r12, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.direct_map_context]
     test r12, r12
     jz .bad_context
     test r12, 7
     jnz .bad_context
+    mov dword [rel address_space_build_stage], 0x104
     mov r13, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.boot_map_context]
     test r13, r13
     jz .bad_context
     test r13, 7
     jnz .bad_context
+    mov dword [rel address_space_build_stage], 0x105
     mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
     test rax, rax
     jz .bad_context
@@ -296,6 +300,7 @@ address_space_build_inactive:
     test r13, 7
     jnz .bad_context
     ; Both stages must target the exact same PAGING_INFO and hence root.
+    mov dword [rel address_space_build_stage], 0x106
     mov rax, [r12 + DIRECT_MAP_INSTALL_CONTEXT.target_paging_info]
     test rax, rax
     jz .root_error
@@ -305,23 +310,29 @@ address_space_build_inactive:
     jnz .root_error
     ; The mapping-owner validator context binds allocator-owned smoke pages
     ; and boot-map ranges for both ledger registration and later unmapping.
+    mov dword [rel address_space_build_stage], 0x107
     mov rdx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context]
     test rdx, rdx
     jz .bad_context
     test rdx, 7
     jnz .bad_context
+    mov dword [rel address_space_build_stage], 0x108
     cmp dword [rdx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.flags], ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID
     jne .bad_context
     cmp dword [rdx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.reserved], 0
     jne .bad_context
+    mov dword [rel address_space_build_stage], 0x109
     mov rcx, [r12 + DIRECT_MAP_INSTALL_CONTEXT.page_allocator_info]
     cmp rcx, [rdx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.allocator_info]
     jne .bad_context
+    mov dword [rel address_space_build_stage], 0x10A
     cmp r13, [rdx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.boot_map_context]
     jne .bad_context
     ; Require a fresh, initialized ledger for this same inactive root before
     ; either installer mutates the page tables.
+    mov dword [rel address_space_build_stage], 0x10B
     mov r14, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_info]
+    mov dword [rel address_space_build_stage], 0x10C
     mov r15, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_context]
     test r14, r14
     jz .bad_context
@@ -331,6 +342,7 @@ address_space_build_inactive:
     jnz .bad_context
     test r15, 7
     jnz .bad_context
+    mov dword [rel address_space_build_stage], 0x10D
     cmp [r15 + PAGING_SPACE_CONTEXT.target_paging_info], rax
     jne .bad_context
     test dword [r14 + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_VALID
@@ -338,11 +350,13 @@ address_space_build_inactive:
     mov rdx, [rax + PAGING_INFO.root_physical]
     cmp rdx, [r14 + PAGING_SPACE_INFO.root_physical]
     jne .bad_context
+    mov dword [rel address_space_build_stage], 0x10E
     mov rdi, r14
     mov rsi, r15
     call paging_space_validate_pair
     test eax, eax
     jnz .bad_context
+    mov dword [rel address_space_build_stage], 0x10F
     mov rdi, r14
     mov rsi, r15
     call paging_space_validate_ledger
