@@ -82,6 +82,22 @@ class Elf64LoadPlanTests(unittest.TestCase):
         self.assertEqual(plan.segments[0].memory_size, 16)
         self.assertEqual(plan.segments[0].flags, ELF64_PF_R | ELF64_PF_X)
 
+    def test_valid_executable_with_bss_only_load_segment(self) -> None:
+        bss = dict(
+            DEFAULT_LOAD,
+            p_vaddr=0x401000,
+            p_filesz=0,
+            p_memsz=16,
+            p_flags=ELF64_PF_R | ELF64_PF_W,
+        )
+        plan = build_load_plan(make_elf(loads=[DEFAULT_LOAD, bss]))
+        self.assertEqual(len(plan.segments), 2)
+        self.assertEqual(plan.segments[0].flags, ELF64_PF_R | ELF64_PF_X)
+        self.assertEqual(plan.segments[1].virtual_address, 0x401000)
+        self.assertEqual(plan.segments[1].file_size, 0)
+        self.assertEqual(plan.segments[1].memory_size, 16)
+        self.assertEqual(plan.segments[1].flags, ELF64_PF_R | ELF64_PF_W)
+
     def test_truncated_header_is_bounds_error(self) -> None:
         self.assert_status(b"\x7fELF", ELF64_STATUS_BOUNDS)
 
