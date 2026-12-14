@@ -143,6 +143,18 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertLess(idle.index("sti"), idle.index("cli"))
         self.assertLess(idle.index("cli"), idle.index("serial_apic_timer_ready"))
 
+    def test_breakpoint_exception_is_counted_and_returns(self):
+        dispatch = ARCH.split("kernel_exception_dispatch:", 1)[1].split(
+            "kernel_exception_dispatch_end:", 1
+        )[0]
+        breakpoint = dispatch.split(".exception_check_test_nmi:", 1)[0]
+        self.assertIn("cmp qword [rdi + 120], 3", breakpoint)
+        self.assertIn("inc qword [rel kernel_breakpoint_count]", breakpoint)
+        self.assertIn("ret", breakpoint)
+        self.assertIn("int3", ENTRY)
+        self.assertIn("cmp qword [rel kernel_breakpoint_count], 1", ENTRY)
+        self.assertIn("serial_breakpoint_exception_ready", BOOT)
+
     def test_qemu_gate_requires_the_dispatch_marker(self):
         self.assertIn(
             "Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed",

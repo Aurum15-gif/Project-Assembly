@@ -60,6 +60,7 @@ extern arch_register_timer_irq_handler
 extern arch_serial_init
 extern arch_serial_write
 extern arch_serial_write_hex64
+extern kernel_breakpoint_count
 extern cpu_detect
 extern acpi_discover
 extern fadt_parse
@@ -2087,6 +2088,14 @@ kernel_idle:
     lea rdi, [rel serial_kernel_root_isolation_ready]
     call arch_serial_write
 
+    ; INT3 is a resumable #BP exception. The common exception entry must
+    ; return through IRETQ and increment the diagnostic exactly once.
+    int3
+    cmp qword [rel kernel_breakpoint_count], 1
+    jne .breakpoint_exception_smoke_failed
+    lea rdi, [rel serial_breakpoint_exception_ready]
+    call arch_serial_write
+
     ; Register one vector-32 callback. The software INT below exercises the
     ; normalized frame with saved IF=0; hardware APIC timer deliveries arrive
     ; with saved IF=1 and take the EOI/counting path in the same callback.
@@ -2215,6 +2224,10 @@ kernel_idle:
     call arch_serial_write_hex64
     jmp .idle_loop
 
+.breakpoint_exception_smoke_failed:
+    lea rdi, [rel serial_breakpoint_exception_failed]
+    call arch_serial_write
+    jmp kernel_halt
 .irq_dispatch_smoke_failed:
     lea rdi, [rel serial_irq_dispatch_smoke_failed]
     call arch_serial_write
@@ -2445,6 +2458,10 @@ serial_kernel_root_walk_ready:
     db 'Project Assembly: kernel root self-walk via high direct map verified code RX, stack RW+NX, and root-table alias', 13, 10, 0
 serial_kernel_root_isolation_ready:
     db 'Project Assembly: firmware root page and null page are not present in the live kernel root', 13, 10, 0
+serial_breakpoint_exception_ready:
+    db 'Project Assembly: recoverable breakpoint exception vector 3 returned through IRETQ', 13, 10, 0
+serial_breakpoint_exception_failed:
+    db 'Project Assembly: recoverable breakpoint exception smoke failed', 13, 10, 0
 serial_kernel_root_walk_failed:
     db 'Project Assembly: kernel root self-walk failed; stage, VA, flags (hex): ', 0
 serial_kernel_root_activation_failed:

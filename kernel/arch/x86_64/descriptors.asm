@@ -13,6 +13,7 @@ default rel
 global arch_init_descriptors
 global arch_capture_transition_state
 global arch_register_timer_irq_handler
+global kernel_breakpoint_count
 global kernel_exception_dispatch
 global kernel_exception_dispatch_end
 global isr_common
@@ -479,6 +480,13 @@ isr_common_end:
 ; serial/diagnostic output, then halt. No recovery is attempted yet.
 kernel_exception_dispatch:
     cli
+    ; #BP is a resumable kernel exception: the CPU saved the address after
+    ; INT3, so count it and return through the common IRETQ frame.
+    cmp qword [rdi + 120], 3
+    jne .exception_check_test_nmi
+    inc qword [rel kernel_breakpoint_count]
+    ret
+.exception_check_test_nmi:
     ; A private QEMU test may arm exactly one NMI to wake a BSP halted in the
     ; idle loop. Return only for vector 2, consume the flag before IRETQ, and
     ; leave every ordinary NMI on the existing fatal path.
@@ -641,6 +649,10 @@ idt_table:
 
 alignb 8
 timer_irq_handler_slot:
+    resq 1
+
+alignb 8
+kernel_breakpoint_count:
     resq 1
 
 alignb 8

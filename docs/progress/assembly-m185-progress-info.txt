@@ -1,0 +1,25 @@
+M185 — Recoverable kernel breakpoint exception
+
+Change:
+- Made architectural breakpoint vector 3 resumable in the common exception
+  dispatcher. It increments a dedicated counter and returns through the
+  existing normalized frame and IRETQ path.
+- Added a normal-startup INT3 smoke after the kernel-root handoff. Startup
+  requires exactly one successful breakpoint delivery before continuing.
+- Added an ordered serial marker to the QEMU/OVMF boot gate and host harness
+  tests. This exercises actual exception delivery and return in the guest.
+- Updated the exception-handling contract, README milestone, and milestone
+  index.
+
+Scope:
+- Only kernel breakpoint vector 3 is resumable. NMI, machine check, double
+  fault, and all other exception vectors retain their existing behavior.
+- The smoke executes with IF clear. It does not enable external IRQ routing,
+  add scheduler behavior, or change the APIC timer reference interval.
+
+Validation:
+- make check and make native-build are delegated to the repository's
+  self-hosted validation workflow because this GitHub-only session has no
+  checked-out build tree or local NASM/QEMU/OVMF toolchain.
+- The required QEMU/OVMF run must report the breakpoint-return marker before
+  the vector-32 timer marker and READY.
