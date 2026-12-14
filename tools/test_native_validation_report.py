@@ -28,6 +28,7 @@ from qemu_boot_test import (
     AP_LOCAL_SCHEDULER_B_RUNS_MARKER,
     AP_LOCAL_SCHEDULER_SWITCHES_MARKER,
     AP_RESOURCE_RESERVED_MARKER,
+    AP_RESOURCE_BATCH_MARKER,
     AP_RESOURCE_GATE_MARKER,
     AP_RESOURCE_MAPPED_MARKER,
     AP_RESOURCE_MAP_GATE_MARKER,
@@ -36,6 +37,7 @@ from qemu_boot_test import (
     READY_MARKER,
     SCHEDULER_MARKER,
     SCHEDULER_OUTPUT_SEQUENCE,
+    QEMU_VCPU_COUNT,
 )
 
 # A complete boot log includes the timer count and real thread-output gate.
@@ -44,8 +46,14 @@ def _boot_log_lines() -> tuple[str, ...]:
     for marker in BOOT_PROGRESS_MARKERS:
         if marker == APIC_TIMER_MARKER:
             lines.append(f"{marker} 00000000000003E8")
+        elif marker == AP_RESOURCE_BATCH_MARKER:
+            lines.extend(
+                f"{AP_RESOURCE_RESERVED_MARKER} {apic_id:016X}"
+                for apic_id in range(1, QEMU_VCPU_COUNT)
+            )
+            lines.append(f"{marker} {QEMU_VCPU_COUNT - 1:016X}")
         elif marker == AP_RESOURCE_GATE_MARKER:
-            lines.extend((f"{AP_RESOURCE_RESERVED_MARKER} 0000000000000001", marker))
+            lines.append(marker)
         elif marker == AP_RESOURCE_MAP_GATE_MARKER:
             lines.extend((f"{AP_RESOURCE_MAPPED_MARKER} 0000000000000001", marker))
         elif marker == AP_TRAMPOLINE_READY_MARKER:
