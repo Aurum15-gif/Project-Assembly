@@ -53,8 +53,11 @@ returns prospective addresses which are not dereferenceable until a separate
 backend installs the map. Instead, it walks every 4-KiB page of both
 caller-supplied aliases through `paging_walk_virtual` before publishing either
 registry entry. Every translation must resolve to the exact corresponding
-physical page and have effective PRESENT and WRITABLE permissions, supervisor
-access, and NX set. It additionally requires PAT index zero and asks
+physical page and have effective PRESENT and WRITABLE permissions and
+supervisor access. NX is not required on this temporary alias in the inherited
+active UEFI root: startup does not rewrite that root, and the AP stack and
+CPU-local mappings in the inactive target root are independently verified
+RW/NX. It additionally requires PAT index zero and asks
 `cache_policy_range_is_wb` to prove effective WB under the captured MTRR/PAT
 policy, including live PAT and CR0 consistency checks. A supplied alias that
 is not already mapped with those properties fails closed.
