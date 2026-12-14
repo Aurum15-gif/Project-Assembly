@@ -23,7 +23,7 @@ Boundary
 
 Validation
 - M191's merged PR #96 run #49229247300 passed all required native workflow steps.
-- Latest observed M192 workflow run #49236439273: native build succeeded and the memory test group passed after its source-test boundary fix. QEMU/OVMF boot still fails at the AP mapping callback before kernel READY; NMI, machine-check, and double-fault stages were skipped. Follow-up commits add callback/transaction diagnostics; their workflow result is pending.
+- Latest completed M192 workflow run #49237634975: native build and memory/source-audit groups passed, but QEMU/OVMF boot failed before READY. Runtime evidence isolated the defect to the fresh mapping-journal path falling through into pending-page recovery with a zero pending VA. The empty-journal path now jumps directly to the first stack mapping; temporary diagnostics were removed and a source regression test was added. Workflow run #49238896262 is validating the fix.
 - Local make check and native-build were not run in this environment.
 
 After the later kernel-root CR3 handoff, startup invalidates the UEFI identity-alias page-access registry (flags, row count, allocator epoch) so stale alias evidence cannot be reused under the new root. The five target-root mapping ledger rows and AP owner claims remain intact.
