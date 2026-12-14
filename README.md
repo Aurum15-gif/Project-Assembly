@@ -19,7 +19,7 @@ The milestone also corrected the BSP root metadata handoff, CPU inventory
 alignment, and active kernel-covered root validation. Native validation run
 [#49219993115](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/49219993115)
 passed all required checks, including normal boot, NMI, machine-check, and
-double-fault delivery. APs remain offline; M189 begins INIT transport.
+double-fault delivery. APs remain PRESENT/OFFLINE after bounded INIT delivery; M190 must send SIPI and execute the validated trampoline before any AP is admitted.
 
 ## Previous completed milestone — Stage 2 scheduler and kernel threads (Milestone 187)
 
@@ -48,8 +48,7 @@ The xAPIC register page is admitted only through the exact guarded UC mapping
 transaction, including complete page-access registry reconstruction,
 all-root alias-manifest refresh, and lifecycle-ledger publication. x2APIC
 uses architectural MSRs and skips the legacy MMIO mapping. Both legacy PICs
-remain masked. This milestone does not route external-device interrupts,
-send INIT/SIPI, or start APs. M188 adds the fixed TLB-vector IPI path and a BSP self-delivery smoke.
+remain masked. This milestone does not route external-device interrupts or admit APs. M189 sends INIT assert/deassert to one enabled AP but leaves it waiting for SIPI; M188 provides the separate fixed TLB-vector IPI path and BSP self-delivery smoke.
 
 The Stage 1 done-when test passed on the merged M184 head in
 [native validation run #49205951441](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/49205951441).
