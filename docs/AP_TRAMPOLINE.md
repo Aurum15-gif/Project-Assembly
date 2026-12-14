@@ -29,11 +29,13 @@ lock with IF clear. The trampoline validates its APIC identity, enters the
 requested kernel root and long mode, and jumps to `ap_entry`. The AP entry
 records the APIC ID and launch/root generations in the CPU-local record. M195
 installs the private GDT/TSS and stack-backed ISTs, loads the shared immutable
-IDT locally, and verifies GDTR, TR, and IDTR. The AP transition executes WBINVD and clears the INIT-default CR0.CD/CR0.NW
-bits before enabling paging, so the AP enters the kernel with normal caching
-enabled. M196 then captures the AP's own CPU, paging, PAT, and MTRR state and
-revalidates the complete startup-resource root while BSP retains the mutation
-lock. Only after cache qualification succeeds
+IDT locally, and verifies GDTR, TR, and IDTR. The AP enters long mode with the INIT-default CR0.CD/CR0.NW bits set.
+M196 copies the BSP's validated PAT, fixed MTRRs, variable MTRR base/mask
+pairs, and MTRR default type to the AP with caching disabled, flushes caches,
+then enables normal caching and flushes local translations. The AP captures
+its own CPU, paging, PAT, and MTRR state, compares the captured policy to the
+BSP snapshot, and revalidates the complete startup-resource root while BSP
+retains the mutation lock. Only after cache qualification succeeds
 does the AP publish CACHE_READY, descriptor-ready, and ARRIVED. BSP requires
 the mailbox's `LONG_MODE` state, the complete matching CPU-local tuple, and
 CACHE_READY before reporting arrival and releasing the lock. The AP remains
