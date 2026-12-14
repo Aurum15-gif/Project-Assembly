@@ -1532,24 +1532,29 @@ kernel_elf64_map_backing_smoke:
     jz .pmap_plan
     cmp rax, [rsp + 40 + ELF64_PAGE_SEGMENT.page_count]
     jne .pmap_plan
+    mov dword [rel kernel_elf64_process_map_diag_stage], 0x51
     mov rax, [rdx + ELF64_BACKING_SEGMENT.virtual_page_base]
     cmp rax, [rsp + 40 + ELF64_PAGE_SEGMENT.virtual_page_base]
     jne .pmap_plan
+    mov dword [rel kernel_elf64_process_map_diag_stage], 0x52
     mov rax, [rdx + ELF64_BACKING_SEGMENT.physical_base]
     test rax, rax
     jz .pmap_plan
     test rax, (ELF64_PAGE_SIZE - 1)
     jnz .pmap_plan
+    mov dword [rel kernel_elf64_process_map_diag_stage], 0x53
     cmp dword [rdx + ELF64_BACKING_SEGMENT.flags], ELF64_BACKING_SEGMENT_FLAG_VALID
     jne .pmap_plan
     cmp dword [rdx + ELF64_BACKING_SEGMENT.reserved], 0
     jne .pmap_plan
+    mov dword [rel kernel_elf64_process_map_diag_stage], 0x54
     mov rax, [rsp + 40]
     mov eax, [rax + ELF64_PAGE_SEGMENT.map_flags]
     test eax, ELF64_PAGE_MAP_USER
     jz .pmap_plan
     test eax, ~(ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
     jnz .pmap_plan
+    mov dword [rel kernel_elf64_process_map_diag_stage], 0x55
     test eax, ELF64_PAGE_MAP_WRITE
     jz .pmap_permissions_valid
     test eax, ELF64_PAGE_MAP_NX
@@ -1569,6 +1574,7 @@ kernel_elf64_map_backing_smoke:
     or r8d, PAGING_MAP_FLAG_NX
 .pmap_no_nx:
     mov [rsp + 80], r8d
+    mov dword [rel kernel_elf64_process_map_diag_stage], 0x56
     mov rax, [rsp + 40]
     mov rax, [rax + ELF64_PAGE_SEGMENT.page_count]
     mov [rsp + 56], rax
@@ -1579,6 +1585,7 @@ kernel_elf64_map_backing_smoke:
     mov rax, [rdx + ELF64_BACKING_SEGMENT.physical_base]
     mov [rsp + 72], rax
     mov qword [rsp + 32], 0
+    mov dword [rel kernel_elf64_process_map_diag_stage], 0x57
 .pmap_page_commit:
     mov rax, [rsp + 32]
     cmp rax, [rsp + 56]
