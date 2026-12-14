@@ -39,6 +39,10 @@ EXTERN ap_startup_page_walk_physical
 EXTERN ap_startup_page_walk_size
 EXTERN ap_startup_page_walk_flags
 EXTERN ap_startup_code_range_stage
+EXTERN ap_startup_code_physical
+EXTERN ap_startup_kernel_reservation_count
+EXTERN ap_startup_kernel_reservation_base
+EXTERN ap_startup_kernel_reservation_length
 EXTERN paging_capture_context
 EXTERN cache_policy_capture
 EXTERN cache_policy_range_is_wb
@@ -709,6 +713,8 @@ ap_trampoline_validate_owned_range:
     jmp .owned_page_advance
 
 .owned_kernel_reservation:
+    mov rsi, [rsp + PAGING_RESULT.physical_address]
+    mov [rel ap_startup_code_physical], rsi
     mov r10, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.memory_map_info]
     test r10, r10
     jz .owned_bad
@@ -716,6 +722,7 @@ ap_trampoline_validate_owned_range:
     test r11, r11
     jz .owned_bad
     mov ecx, [r10 + MEMORY_MAP_INFO.reservation_count]
+    mov [rel ap_startup_kernel_reservation_count], ecx
     xor r9d, r9d                    ; matching kernel reservations
 .owned_kernel_reservation_loop:
     test ecx, ecx
@@ -724,6 +731,7 @@ ap_trampoline_validate_owned_range:
     jne .owned_kernel_reservation_next
     inc r9d
     mov rax, [r11 + MEMORY_RESERVATION.base]
+    mov [rel ap_startup_kernel_reservation_base], rax
     test rax, rax
     jz .owned_bad
     test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
@@ -731,6 +739,7 @@ ap_trampoline_validate_owned_range:
     cmp rsi, rax
     jb .owned_bad
     mov rdx, [r11 + MEMORY_RESERVATION.length]
+    mov [rel ap_startup_kernel_reservation_length], rdx
     test rdx, rdx
     jz .owned_bad
     test rdx, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
