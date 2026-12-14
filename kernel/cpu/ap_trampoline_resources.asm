@@ -24,7 +24,6 @@ DEFAULT REL
 %include "include/paging_teardown.inc"
 
 EXTERN arch_serial_write
-EXTERN arch_serial_write_hex64
 EXTERN ap_trampoline_resources_init_debug_stage
 EXTERN ap_trampoline_resources_init_debug_effective_flags
 EXTERN ap_trampoline_resources_init_debug_page_size
@@ -286,14 +285,12 @@ ap_trampoline_resources_allocate:
     mov dword [rel ap_startup_resource_failure_stage], 71
     RES_REQUIRE_DISJOINT r12, [rsp + RES_LOCAL_RECORD_END], r13, [rsp + RES_LOCAL_ALLOC_END], .invalid
     mov dword [rel ap_startup_resource_failure_stage], 72
-    mov rdi, r12
-    call arch_serial_write_hex64
-    mov rdi, r8
-    call arch_serial_write_hex64
-    mov rdi, [rsp + RES_LOCAL_RECORD_END]
-    call arch_serial_write_hex64
-    mov rdi, [rsp + RES_LOCAL_FREE_END]
-    call arch_serial_write_hex64
+    mov [rel ap_startup_resource_debug_record], r12
+    mov [rel ap_startup_resource_debug_free_start], r8
+    mov rax, [rsp + RES_LOCAL_RECORD_END]
+    mov [rel ap_startup_resource_debug_record_end], rax
+    mov rax, [rsp + RES_LOCAL_FREE_END]
+    mov [rel ap_startup_resource_debug_free_end], rax
     RES_REQUIRE_DISJOINT r12, [rsp + RES_LOCAL_RECORD_END], r8, [rsp + RES_LOCAL_FREE_END], .invalid
     mov dword [rel ap_startup_resource_failure_stage], 73
     RES_REQUIRE_DISJOINT r12, [rsp + RES_LOCAL_RECORD_END], r9, [rsp + RES_LOCAL_OWNER_END], .invalid
