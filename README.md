@@ -2,13 +2,15 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — Stage 1 APIC timer (Milestone 183)
+## Current milestone — Stage 1 APIC timer (Milestone 184)
 
 The BSP local APIC timer is configured in periodic mode after the sealed
 kernel-root handoff. IDT vector 32 dispatches a registered callback, counts
 hardware timer deliveries, and sends the mode-specific EOI in xAPIC or
-x2APIC mode. A bounded PIT channel-2 reference interval measures one second;
-startup requires a nonzero tick count and reports it on serial before READY.
+x2APIC mode. A PIT channel-2 reference interval measures one second; each
+10-ms OUT2 poll has a finite retry budget and fails closed rather than
+hanging startup if the PIT does not complete. Startup requires a nonzero tick
+count and reports it on serial before READY.
 
 The xAPIC register page is admitted only through the exact guarded UC mapping
 transaction, including complete page-access registry reconstruction,

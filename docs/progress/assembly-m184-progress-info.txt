@@ -1,0 +1,30 @@
+M184 — Bound PIT channel-2 polling in the BSP APIC timer reference window
+
+Change:
+- Replaced the unbounded PIT channel-2 OUT2 polling loop with a per-interval
+  retry counter (R8D, initialized to 0x01000000).
+- A missing OUT2 transition now takes the existing fatal APIC timer path
+  instead of hanging forever with maskable interrupts enabled.
+- The vector-32 interrupt stub already saves/restores R8, so timer deliveries
+  cannot corrupt the active timeout counter.
+- Added a source-contract regression test for the finite retry budget, timeout
+  failure branch, and R8 preservation.
+- Updated README.md, docs/APIC_DISCOVERY.md, and docs/MILESTONES.md.
+
+Scope:
+- The successful path remains 100 PIT channel-2 intervals of 11,932 input
+  clock cycles, followed by CLI, APIC timer masking, and the nonzero serial
+  tick-count requirement.
+- No I/O APIC routing, external-device IRQs, IPIs, or AP startup are enabled.
+- This is a failure-containment improvement; it does not change the one-second
+  reference interval or claim Stage 1 completion.
+
+Validation:
+- Reviewed the modified kernel timer sequence, vector-32 save/restore stub,
+  and affected source-contract test.
+- `make check` and `make native-build` were not run: this GitHub-only
+  execution environment does not provide a checked-out working tree or local
+  NASM/QEMU/OVMF toolchain.
+- GitHub Actions is not a validation dependency for this repository.
+- The OVMF/QEMU one-second timer done-when test has not been run for this
+  milestone. Stage 1 remains incomplete until that test passes.

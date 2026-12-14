@@ -1,5 +1,16 @@
 # BSP Local APIC discovery and AP-start planning (Milestone 74)
 
+## Milestone 184 — bounded PIT reference polling
+
+The one-second Stage 1 timer gate uses 100 PIT channel-2 intervals of 11,932
+input-clock cycles. Each interval's OUT2 wait is bounded by a 0x01000000-
+iteration counter. If OUT2 never asserts, startup disables maskable interrupts
+and takes the existing fatal timer path instead of spinning forever. The
+timeout counter uses R8D, which the normalized vector-32 stub saves and restores
+around hardware timer deliveries. A successful PIT interval advances the
+outer 100-interval count; only after all intervals complete does startup stop
+the APIC timer and publish the tick count.
+
 ## Milestone 183 — BSP timer-vector dispatch and one-second tick gate
 
 The private IDT reserves vector 32 for the BSP local-APIC timer. A single
@@ -22,10 +33,11 @@ set to `0xFF` before STI.
 The callback distinguishes the software smoke (saved IF=0) from hardware
 timer deliveries (saved IF=1). Hardware deliveries increment the BSP tick
 counter and issue EOI through xAPIC MMIO or the x2APIC EOI MSR. Startup enables
-interrupts only for a bounded one-second reference window: PIT channel 2 is
+interrupts only for a one-second reference window: PIT channel 2 is
 reprogrammed for 100 intervals of 11,932 input-clock cycles (approximately
-10 ms each). Startup then executes CLI, masks the local timer, requires a
-nonzero tick count, and prints the count on serial. The QEMU boot gate requires
+10 ms each). Each OUT2 poll has the finite retry budget described in Milestone
+184. Startup then executes CLI, masks the local timer, requires a nonzero tick
+count, and prints the count on serial. The QEMU boot gate requires
 the serial marker `Project Assembly: APIC timer ticks counted on serial for
 1 s:` followed by a nonzero 16-digit hexadecimal count before READY. The host
 standard and exception-delivery boot gates parse that count rather than accepting the marker alone.
