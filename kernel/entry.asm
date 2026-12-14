@@ -1866,8 +1866,8 @@ kernel_entry:
     mov dword [rel ap_startup_init_status], AP_TRAMPOLINE_RESOURCE_STATUS_LOCK
     jmp .ap_startup_init_failed
 .ap_startup_init_lock_released:
-    test eax, eax
-    jnz .ap_startup_init_failed
+    cmp dword [rel ap_startup_init_status], 0
+    jne .ap_startup_init_failed
     mov eax, [rel page_access_info_record + PAGE_ACCESS_INFO.mapping_count]
     sub eax, [rel ap_startup_access_count_before]
     cmp eax, 2
