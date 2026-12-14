@@ -148,7 +148,7 @@ apic_start_local_timer:
     xor edx, edx
     wrmsr
     mov ecx, 0x838
-    mov eax, 100000
+    mov eax, 100
     xor edx, edx
     wrmsr
     mov ecx, 0x832
@@ -178,7 +178,7 @@ apic_start_local_timer:
     jz .local_timer_state
     mov dword [rbx + 0x320], 0x10021
     mov dword [rbx + 0x3E0], 0x3
-    mov dword [rbx + 0x380], 100000
+    mov dword [rbx + 0x380], 100
     mov dword [rbx + 0x320], 0x20021
     cmp dword [rbx + 0x320], 0x20021
     jne .local_timer_state
