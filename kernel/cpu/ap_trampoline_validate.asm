@@ -1236,26 +1236,32 @@ ap_trampoline_validate_local_cache:
     call paging_capture_context
     test eax, eax
     jnz .local_bad
+    mov dword [rel ap_startup_local_cache_stage], 0x51
     mov rax, [rbx + PAGING_INFO.root_physical]
     cmp rax, [r13 + AP_TRAMPOLINE_REQUEST.root_physical]
     jne .local_bad
+    mov dword [rel ap_startup_local_cache_stage], 0x52
     mov eax, [rbx + PAGING_INFO.virtual_address_bits]
     cmp eax, [r13 + AP_TRAMPOLINE_REQUEST.virtual_address_bits]
     jne .local_bad
+    mov dword [rel ap_startup_local_cache_stage], 0x53
     mov rax, [r14 + AP_TRAMPOLINE_VALIDATE_CONTEXT.target_paging_info]
     test rax, rax
     jz .local_bad
     test rax, 7
     jnz .local_bad
+    mov dword [rel ap_startup_local_cache_stage], 0x54
     movzx ecx, byte [r15 + CPU_INFO.physical_address_bits]
     cmp ecx, [rax + PAGING_INFO.physical_address_bits]
     jne .local_bad
+    mov dword [rel ap_startup_local_cache_stage], 0x55
     mov ecx, [rbx + PAGING_INFO.flags]
     test ecx, PAGING_FLAG_VALID
     jz .local_bad
+    mov dword [rel ap_startup_local_cache_stage], 0x56
     test ecx, PAGING_FLAG_NXE
     jz .local_bad
-    mov dword [rel ap_startup_local_cache_stage], 5
+    mov dword [rel ap_startup_local_cache_stage], 0x57
 
     ; Capture the executing AP's actual PAT and MTRRs. Subsequent WB checks
     ; therefore use local AP state, not the BSP's earlier cache-policy record.
