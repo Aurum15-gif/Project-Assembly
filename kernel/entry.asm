@@ -3161,7 +3161,7 @@ paging_root_set_init_context_record:
 alignb 16
 paging_alias_guard_context_record:
     resb PAGING_ALIAS_GUARD_CONTEXT_size
-alignb 64
+alignb 128
 paging_smp_cpu_records:
     resb PAGING_SMP_MAX_CPUS * PAGING_SMP_CPU_size
 alignb 16
