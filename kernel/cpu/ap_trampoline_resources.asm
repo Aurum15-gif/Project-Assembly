@@ -1141,11 +1141,11 @@ ap_trampoline_resources_map_entry:
     push r13
     push r14
     push r15
-    sub rsp, 264                   ; includes an aligned local guard-reservation ABI block
+    sub rsp, 280                   ; guard reservation ends at +264; journal slot follows
     cld
     mov [rsp + 192], r10d          ; explicit recovery entry mode
     mov r12, rdi                   ; transaction journal
-    mov [rsp + 248], r12           ; retain journal pointer across adapter callbacks
+    mov [rsp + 264], r12           ; retain journal pointer across adapter callbacks
     mov [rel ap_startup_map_transaction_entry_ptr], r12
     mov r13, rsi                   ; allocated resources
     mov r14, rdx                   ; launch request
@@ -1997,7 +1997,7 @@ ap_trampoline_resources_map_entry:
     ; Validation and guard callbacks are not trusted to preserve the journal
     ; register. Reacquire the durable pointer saved in the entry frame before
     ; publishing state or entering either mapping loop.
-    mov r12, [rsp + 248]
+    mov r12, [rsp + 264]
     mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_STACK
     mov qword [rsp + 128], 0
 .map_stack_loop:
@@ -2071,7 +2071,7 @@ ap_trampoline_resources_map_entry:
 .map_local_begin:
     ; Reacquire the journal after the stack-page adapter/verification/ledger
     ; callbacks before constructing the CPU-local pending mapping tuple.
-    mov r12, [rsp + 248]
+    mov r12, [rsp + 264]
     mov [rel ap_startup_map_transaction_loop_ptr], r12
     mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_CPU_LOCAL
     mov qword [rsp + 128], 0
@@ -2104,7 +2104,7 @@ ap_trampoline_resources_map_entry:
     mov ecx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
     mov r8, [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.cookie]
     call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.map_page]
-    mov r12, [rsp + 248]
+    mov r12, [rsp + 264]
     cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_RESULT_COMMITTED
     je .map_local_committed
     cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_RESULT_UNCERTAIN
@@ -2121,7 +2121,7 @@ ap_trampoline_resources_map_entry:
     mov ecx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
     mov r8, [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.cookie]
     call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.verify_page]
-    mov r12, [rsp + 248]
+    mov r12, [rsp + 264]
     cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_PRESENT
     jne .map_uncertain
     inc qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count]
@@ -2131,7 +2131,7 @@ ap_trampoline_resources_map_entry:
     mov rcx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address]
     mov r8d, PAGE_OWNER_AP_CPU_LOCAL
     call ap_trampoline_resources_register_map_page
-    mov r12, [rsp + 248]
+    mov r12, [rsp + 264]
     test eax, eax
     jnz .map_ledger_failed
     inc qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_ledgered_count]
@@ -2214,7 +2214,7 @@ ap_trampoline_resources_map_entry:
 .map_invalid:
     mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_INVALID
 .map_return:
-    add rsp, 264
+    add rsp, 280
     pop r15
     pop r14
     pop r13
