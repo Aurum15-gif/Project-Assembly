@@ -19,11 +19,14 @@ def _ready_markers(markers=BOOT_PROGRESS_MARKERS):
         progress[progress.index(APIC_TIMER_MARKER)] += " 0000000000000001"
     if AP_RESOURCE_BATCH_MARKER in progress:
         index = progress.index(AP_RESOURCE_BATCH_MARKER)
-        for apic_id in range(QEMU_VCPU_COUNT - 1, 0, -1):
-            progress.insert(index, AP_RESOURCE_RESERVED_MARKER + f" {apic_id:016X}")
-        progress[index + QEMU_VCPU_COUNT - 1] = (
-            AP_RESOURCE_BATCH_MARKER + f" {QEMU_VCPU_COUNT - 1:016X}"
-        )
+        reservations = [
+            AP_RESOURCE_RESERVED_MARKER + f" {apic_id:016X}"
+            for apic_id in range(QEMU_VCPU_COUNT - 1, 0, -1)
+        ]
+        progress[index:index + 1] = [
+            *reservations,
+            AP_RESOURCE_BATCH_MARKER + f" {QEMU_VCPU_COUNT - 1:016X}",
+        ]
     if AP_RESOURCE_MAP_GATE_MARKER in progress:
         progress.insert(
             progress.index(AP_RESOURCE_MAP_GATE_MARKER),
