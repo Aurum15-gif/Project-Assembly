@@ -43,6 +43,8 @@ apic_enable_local:
     jnc .local_apic_state
     cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_X2APIC
     je .local_apic_x2
+    cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_XAPIC
+    jne .local_apic_state
     bt rbx, 10
     jc .local_apic_state
     mov rax, rbx
