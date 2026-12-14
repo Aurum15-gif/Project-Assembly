@@ -399,7 +399,7 @@ class APResourceInitializeSourceTests(unittest.TestCase):
         self.assertIn("RI_LOCAL_TARGET_INFO", array_macro)
         self.assertEqual(body.count("RI_REGISTRY_ROW_CHECK RI_LOCAL_"), 2)
         self.assertLess(body.index("RI_REGISTRY_ROW_CHECK RI_LOCAL_STACK_COUNT"), first_register)
-        verify_macro = ALLOC.split("%macro RI_VERIFY_EXTENT 3", 1)[1].split("%endmacro", 1)[0]
+        verify_macro = ALLOC.split("%macro RI_VERIFY_EXTENT 4", 1)[1].split("%endmacro", 1)[0]
         for token in ("PAGING_RESULT_PRESENT", "PAGING_RESULT_WRITABLE",
                       "PAGING_RESULT_USER", "PAGING_RESULT_NO_EXECUTE",
                       "cache_policy_range_is_wb", "cmp rax, [rsp + %1]"):
