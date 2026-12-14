@@ -46,9 +46,9 @@ send INIT/SIPI, or start APs. M188 adds the fixed TLB-vector IPI path and a BSP 
 
 The Stage 1 done-when test passed on the merged M184 head in
 [native validation run #49205951441](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/49205951441).
-The Stage 1 timer and M185 breakpoint context-preservation tests passed in
-native validation before this scheduler change. M187 requires a new native
-assembly/link and QEMU/OVMF validation run.
+The Stage 1 timer, M185 breakpoint context-preservation, and M187 scheduler
+tests passed in native validation. M188's real BSP self-IPI test is pending
+native assembly/link and QEMU/OVMF validation.
 ## Roadmap
 
 The 1.0 goal and the ordered stages to reach it are in [ROADMAP.md](ROADMAP.md).
