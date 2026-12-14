@@ -3740,7 +3740,14 @@ kernel_idle:
     cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error], 0
     jne .ap_timer_delivery_failed
     cmp qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count], 0
-    jne .ap_timer_tick_observed
+    je .ap_timer_tick_wait
+    cmp qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_a_runs], 0
+    je .ap_timer_tick_wait
+    cmp qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_b_runs], 0
+    je .ap_timer_tick_wait
+    cmp qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_switch_count], 2
+    jae .ap_timer_tick_observed
+.ap_timer_tick_wait:
     sti
     hlt
     cli
@@ -3755,6 +3762,22 @@ kernel_idle:
     lea rdi, [rel serial_ap_timer_count]
     call arch_serial_write
     mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_scheduler_ready]
+    call arch_serial_write
+    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_scheduler_a_runs]
+    call arch_serial_write
+    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_a_runs]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_scheduler_b_runs]
+    call arch_serial_write
+    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_b_runs]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_scheduler_switches]
+    call arch_serial_write
+    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_switch_count]
     call arch_serial_write_hex64
 .ap_timer_delivery_complete:
     ; Keep the BSP scheduler's global dispatch state quiescent during init.
@@ -4647,6 +4670,14 @@ serial_ap_timer_ticks:
     db 'AP-local timer ticks: ', 0
 serial_ap_timer_mode:
     db 'APIC mode: ', 0
+serial_ap_scheduler_ready:
+    db 'Project Assembly: AP-local scheduler ran both threads for APIC ID: ', 0
+serial_ap_scheduler_a_runs:
+    db 'Project Assembly: AP-local scheduler thread A run count: ', 0
+serial_ap_scheduler_b_runs:
+    db 'Project Assembly: AP-local scheduler thread B run count: ', 0
+serial_ap_scheduler_switches:
+    db 'Project Assembly: AP-local scheduler switch count: ', 0
 serial_ap_trampoline_arrived_skipped:
     db 'Project Assembly: no enabled AP candidate; AP entry launch skipped', 13, 10, 0
 serial_ap_trampoline_sipi_failed:
