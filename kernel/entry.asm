@@ -1961,6 +1961,18 @@ kernel_entry:
     call arch_serial_write
     mov edi, [rel ap_trampoline_resources_init_debug_stage]
     call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_startup_init_ranges]
+    call arch_serial_write
+    mov rdi, [rel inactive_root_smoke_space_context + PAGING_SPACE_CONTEXT.active_paging_info]
+    call arch_serial_write_hex64
+    lea rdi, [rel kernel_stack_bottom]
+    call arch_serial_write_hex64
+    lea rdi, [rel kernel_stack_top]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.bsp_stack_base]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.bsp_stack_bytes]
+    call arch_serial_write_hex64
     jmp kernel_halt
 .ap_startup_map_gate:
     ; Restore the generic RAM mapper context after the AP-specific callbacks.
@@ -3688,6 +3700,8 @@ serial_ap_startup_map_transaction_state:
     db 'Project Assembly: AP map transaction state/stack/local progress (hex): ', 0
 serial_ap_startup_init_stage:
     db 'Project Assembly: AP resource initialization stage (hex): ', 0
+serial_ap_startup_init_ranges:
+    db 'Project Assembly: AP init active-info/stack base/top/input base/bytes (hex): ', 0
 serial_ap_startup_resources_failed:
     db 'Project Assembly: AP startup resource reservation failed; stage (hex): ', 0
 serial_page_allocator_unavailable:
