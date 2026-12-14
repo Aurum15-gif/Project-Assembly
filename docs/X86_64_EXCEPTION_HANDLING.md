@@ -63,7 +63,7 @@ Fatal exceptions record the exception vector, error code, saved RIP, CS,
 RFLAGS, and CR2 register value in kernel data symbols, then halt. Breakpoint
 vector 3 is the sole normal resumable exception and returns through IRETQ. CR2 is most
 useful for page faults; for other exceptions it is retained as a raw register
-snapshot rather than interpreted. No recovery or resume is attempted.
+snapshot rather than interpreted. No recovery or resume is attempted for fatal exceptions.
 
 ## Explicit limitations
 
