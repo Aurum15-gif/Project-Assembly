@@ -835,6 +835,7 @@ apic_send_init_sequence:
 .delay_10ms:
     mov dx, 0x61
     in al, dx
+    mov r10b, al                  ; preserve speaker/gate state for the PIT user
     and al, 0xFC
     out dx, al
     mov dx, 0x43
@@ -857,9 +858,16 @@ apic_send_init_sequence:
     dec ecx
     jnz .delay_10ms_poll
     mov eax, APIC_STATUS_TIMEOUT
-    ret
+    jmp .delay_10ms_restore
 .delay_10ms_done:
     xor eax, eax
+.delay_10ms_restore:
+    mov dx, 0x61
+    in al, dx
+    and al, 0xFC
+    and r10b, 0x03
+    or al, r10b
+    out dx, al
     ret
 
 .init_invalid:
