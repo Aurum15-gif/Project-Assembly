@@ -11,6 +11,7 @@ default rel
 %include "include/paging_smp.inc"
 
 %include "include/transition_state.inc"
+%include "include/ap_trampoline.inc"
 
 global arch_init_descriptors
 global arch_init_ap_descriptors
@@ -249,11 +250,11 @@ arch_init_ap_descriptors:
     test rax, rax
     jz .ap_descriptor_bad_stack
     mov [r9 + BSP_TSS_RSP0], rax
-    lea rdx, [rax - PAGE_ALLOCATOR_PAGE_SIZE]
+    lea rdx, [rax - (BSP_TSS_STACK_BYTES / 4)]
     mov [r9 + BSP_TSS_IST1], rdx
-    lea rdx, [rax - (2 * PAGE_ALLOCATOR_PAGE_SIZE)]
+    lea rdx, [rax - (2 * (BSP_TSS_STACK_BYTES / 4))]
     mov [r9 + BSP_TSS_IST2], rdx
-    lea rdx, [rax - (3 * PAGE_ALLOCATOR_PAGE_SIZE)]
+    lea rdx, [rax - (3 * (BSP_TSS_STACK_BYTES / 4))]
     mov [r9 + BSP_TSS_IST3], rdx
     mov word [r9 + BSP_TSS_IO_MAP_BASE], BSP_TSS_SIZE
 
