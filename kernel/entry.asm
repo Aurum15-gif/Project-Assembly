@@ -69,6 +69,8 @@ global ap_trampoline_resources_init_debug_row_physical
 global ap_trampoline_resources_init_debug_row_pages
 global ap_trampoline_resources_init_debug_row_owner
 global ap_trampoline_resources_init_debug_row_flags
+global ap_trampoline_resources_init_debug_row_address
+global ap_trampoline_resources_init_debug_ranges_pointer
 extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
@@ -2031,6 +2033,10 @@ kernel_entry:
     mov edi, [rel ap_trampoline_resources_init_debug_row_owner]
     call arch_serial_write_hex64
     mov edi, [rel ap_trampoline_resources_init_debug_row_flags]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_trampoline_resources_init_debug_row_address]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_trampoline_resources_init_debug_ranges_pointer]
     call arch_serial_write_hex64
     mov rax, [rel inactive_root_smoke_space_context + PAGING_SPACE_CONTEXT.active_paging_info]
     mov edi, [rax + PAGING_INFO.flags]
@@ -4128,6 +4134,10 @@ ap_trampoline_resources_init_debug_row_owner:
     resd 1
 ap_trampoline_resources_init_debug_row_flags:
     resd 1
+ap_trampoline_resources_init_debug_row_address:
+    resq 1
+ap_trampoline_resources_init_debug_ranges_pointer:
+    resq 1
 alignb 16
 page_access_info_record:
     resb PAGE_ACCESS_INFO_size
