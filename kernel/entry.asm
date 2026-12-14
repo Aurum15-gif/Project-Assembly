@@ -1809,6 +1809,33 @@ kernel_entry:
     jmp .ap_startup_map_gate
 
 .ap_startup_map_candidate:
+    mov dword [rel ap_startup_slot_index], 0
+.ap_startup_map_slot_loop:
+    mov eax, [rel ap_startup_slot_index]
+    cmp eax, [rel ap_startup_resource_slot_count]
+    jae .ap_startup_map_gate
+    ; Restore the retained allocation/request pair for this AP. All mapping
+    ; helpers remain single-flight; each completed pair is saved back to its
+    ; MADT-indexed slot before the next AP is processed.
+    imul rax, AP_TRAMPOLINE_RESOURCE_RECORD_size
+    lea rsi, [rel ap_startup_resource_records]
+    add rsi, rax
+    lea rdi, [rel ap_startup_resource_record]
+    mov ecx, AP_TRAMPOLINE_RESOURCE_RECORD_size / 8
+    rep movsq
+    mov eax, [rel ap_startup_slot_index]
+    imul rax, AP_TRAMPOLINE_REQUEST_size
+    lea rsi, [rel ap_startup_resource_requests]
+    add rsi, rax
+    lea rdi, [rel ap_startup_resource_request]
+    mov ecx, AP_TRAMPOLINE_REQUEST_size / 8
+    rep movsq
+    ; A fresh transaction is required for each independent AP mapping.
+    lea rdi, [rel ap_startup_map_transaction]
+    xor eax, eax
+    mov ecx, AP_TRAMPOLINE_MAP_TRANSACTION_size / 8
+    rep stosq
+.ap_startup_map_candidate_loaded:
     cmp dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_READY
     jne .ap_startup_map_invalid
     mov eax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
@@ -1819,8 +1846,14 @@ kernel_entry:
     cmp rax, rdx
     jne .ap_startup_map_invalid
 
-    mov rax, 0xFFFFC00000005000
-    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top], rax
+    ; Reserve a disjoint stack/guard interval for each AP. The stride is
+    ; six stack pages plus the mapper's one-page guard interval.
+    mov eax, [rel ap_startup_slot_index]
+    imul rax, 0x7000
+    mov rdx, 0xFFFFC00000005000
+    add rdx, rax
+    jc .ap_startup_map_invalid
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top], rdx
     mov rax, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.root_physical], rax
     mov rax, [rel paging_root_set_info_record + PAGING_ROOT_SET_INFO.generation]
@@ -2053,7 +2086,28 @@ kernel_entry:
     call arch_serial_write_hex64
     mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
     call arch_serial_write_hex64
-    jmp .ap_startup_map_gate
+    ; Convert the mapping transaction's base into the permanent stack top.
+    mov rax, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.stack_virtual_base]
+    add rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes]
+    jc .ap_startup_map_invalid
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top], rax
+    ; Retain the mapped virtual addresses with this AP's allocation record.
+    mov eax, [rel ap_startup_slot_index]
+    imul rax, AP_TRAMPOLINE_RESOURCE_RECORD_size
+    lea rdi, [rel ap_startup_resource_records]
+    add rdi, rax
+    lea rsi, [rel ap_startup_resource_record]
+    mov ecx, AP_TRAMPOLINE_RESOURCE_RECORD_size / 8
+    rep movsq
+    mov eax, [rel ap_startup_slot_index]
+    imul rax, AP_TRAMPOLINE_REQUEST_size
+    lea rdi, [rel ap_startup_resource_requests]
+    add rdi, rax
+    lea rsi, [rel ap_startup_resource_request]
+    mov ecx, AP_TRAMPOLINE_REQUEST_size / 8
+    rep movsq
+    inc dword [rel ap_startup_slot_index]
+    jmp .ap_startup_map_slot_loop
 
 .ap_startup_map_invalid:
     mov dword [rel ap_startup_map_status], AP_TRAMPOLINE_RESOURCE_STATUS_INVALID
@@ -5108,6 +5162,8 @@ ap_startup_resource_request:
     resb AP_TRAMPOLINE_REQUEST_size
 alignb 16
 ap_startup_resource_slot_count:
+    resd 1
+ap_startup_slot_index:
     resd 1
 alignb 16
 ap_startup_resource_records:
