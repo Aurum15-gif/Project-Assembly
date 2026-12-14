@@ -18,10 +18,13 @@ drivers through a compatibility shim, as FreeBSD's LinuxKPI does.
 
 M188 establishes bounded BSP TLB-IPI delivery and verifies real self-delivery.
 M189 establishes bounded INIT assert/deassert delivery to an enabled AP while
-leaving that AP waiting for SIPI. Remaining Stage 3 work is to prepare and send
-SIPI through the validated low-memory trampoline, install per-CPU GDT/TSS/IST
-and scheduler state, admit APs, and implement remote TLB shootdown. Stage 3
-remains incomplete until every QEMU vCPU is online and runs threads.
+leaving that AP waiting for SIPI. M190 adds bounded xAPIC/x2APIC SIPI delivery
+for a READY mailbox published by the existing trampoline preparation helper.
+The sender is not yet connected to BSP startup. Remaining Stage 3 work is to
+wire AP resource preparation and SIPI launch into startup, execute and validate
+the AP entry, install per-CPU GDT/TSS/IST and scheduler state, admit APs, and
+implement remote TLB shootdown. Stage 3 remains incomplete until every QEMU
+vCPU is online and runs threads.
 
 ## Rules for every stage
 
