@@ -105,6 +105,7 @@ extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
 extern arch_init_descriptors
+extern arch_init_ap_descriptors
 extern arch_register_timer_irq_handler
 extern arch_serial_init
 extern arch_serial_write
@@ -1007,7 +1008,7 @@ kernel_entry:
     mov qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base], 0
     mov qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count], 0
     mov qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes], 16384
-    mov qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_bytes], 128
+    mov qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_bytes], 256
     mov dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.rollback_error], 0
     mov dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.reserved], 0
 
@@ -3100,6 +3101,9 @@ kernel_idle:
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.entry], rax
     mov rax, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_virtual_base]
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local], rax
+    mov rdx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top]
+    mov [rax + AP_TRAMPOLINE_CPU_LOCAL.stack_top], rdx
+    mov dword [rax + AP_TRAMPOLINE_CPU_LOCAL.descriptor_state], AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_EMPTY
     mov rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.launch_generation]
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.launch_generation], rax
     mov rax, [rel paging_root_set_info_record + PAGING_ROOT_SET_INFO.generation]
@@ -3309,6 +3313,8 @@ kernel_idle:
 
 .ap_trampoline_arrival_observed:
     mfence
+    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.descriptor_state], AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_READY
+    jne .ap_trampoline_arrival_bad_record
     mov eax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
     cmp eax, [rel apic_init_target_id]
     jne .ap_trampoline_arrival_bad_record
@@ -3753,10 +3759,10 @@ kernel_scheduler_report_ready:
     add rsp, 8
     ret
 
-; Final long-mode landing point supplied to the SIPI trampoline. The trampoline
-; has already validated the APIC identity, active root, stack and CPU-local
-; pointer. Record the launch tuple in the zeroed per-CPU object, publish ARRIVED
-; last, and park until the later per-CPU descriptor/admission milestone.
+; Final long-mode landing point supplied to the SIPI trampoline. The BSP
+; pre-populates the AP stack top in the CPU-local record. Install this AP's
+; private GDT/TSS/IST state and load the shared immutable IDT before publishing
+; ARRIVED; the AP remains offline and interrupts stay disabled.
 ap_entry:
     cli
     cld
@@ -3766,12 +3772,20 @@ ap_entry:
     jz .ap_entry_halt
     test rcx, rcx
     jz .ap_entry_halt
-    mov dword [rdi + AP_TRAMPOLINE_CPU_LOCAL.state], AP_TRAMPOLINE_CPU_LOCAL_STATE_EMPTY
-    mov [rdi + AP_TRAMPOLINE_CPU_LOCAL.apic_id], esi
-    mov [rdi + AP_TRAMPOLINE_CPU_LOCAL.launch_generation], rdx
-    mov [rdi + AP_TRAMPOLINE_CPU_LOCAL.root_generation], rcx
+    mov r12, rdi
+    mov [r12 + AP_TRAMPOLINE_CPU_LOCAL.apic_id], esi
+    mov [r12 + AP_TRAMPOLINE_CPU_LOCAL.launch_generation], rdx
+    mov [r12 + AP_TRAMPOLINE_CPU_LOCAL.root_generation], rcx
+    mov rsi, [r12 + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
+    test rsi, rsi
+    jz .ap_entry_halt
+    mov rdi, r12
+    call arch_init_ap_descriptors
+    test eax, eax
+    jnz .ap_entry_halt
+    mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.descriptor_state], AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_READY
     mfence
-    mov dword [rdi + AP_TRAMPOLINE_CPU_LOCAL.state], AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED
+    mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.state], AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED
 .ap_entry_halt:
     cli
     hlt
