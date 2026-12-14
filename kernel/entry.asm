@@ -38,8 +38,10 @@ default rel
 global kernel_entry
 EXTERN kernel_elf64_build_plan
 EXTERN kernel_elf64_build_page_plan
+EXTERN kernel_elf64_materialize_backing
 EXTERN kernel_elf64_test_image
 EXTERN kernel_elf64_test_image_end
+EXTERN page_access_owner_contains
 global kernel_scheduler_report_ready
 global ap_entry
 global ap_startup_resource_request
@@ -3055,7 +3057,114 @@ kernel_idle:
     jne .elf64_page_plan_failed
     cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.total_page_count], 0
     jne .elf64_page_plan_failed
+
+    ; The intentional overlap-negative test above clears its output plan.
+    ; Rebuild the valid fixture page plan before M208 consumes it.
+    lea rdi, [rel kernel_elf64_test_plan]
+    lea rsi, [rel kernel_elf64_test_page_plan]
+    call kernel_elf64_build_page_plan
+    mov [rel kernel_elf64_page_plan_status], eax
+    test eax, eax
+    jnz .elf64_page_plan_failed
+    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
+    jne .elf64_page_plan_failed
+    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segment_count], 2
+    jne .elf64_page_plan_failed
+    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.total_page_count], 2
+    jne .elf64_page_plan_failed
     lea rdi, [rel serial_kernel_elf64_page_plan_ready]
+    call arch_serial_write
+
+    ; M208: materialize the page plan into allocator-owned frames. The active
+    ; direct map is validated against the live CR3, WB policy and per-page
+    ; permissions before page_access registers the aliases. The routine zeros
+    ; every page, copies file bytes, checks BSS/padding zeroes, and returns only
+    ; after the frame ownership and byte-content proofs succeed.
+    lea rax, [rel page_allocator_info_record]
+    mov [rel kernel_elf64_backing_context + ELF64_BACKING_CONTEXT.allocator_info], rax
+    lea rax, [rel page_access_info_record]
+    mov [rel kernel_elf64_backing_context + ELF64_BACKING_CONTEXT.page_access_info], rax
+    lea rax, [rel page_access_ranges]
+    mov [rel kernel_elf64_backing_context + ELF64_BACKING_CONTEXT.page_access_ranges], rax
+    lea rax, [rel kernel_elf64_direct_alias_context]
+    mov [rel kernel_elf64_backing_context + ELF64_BACKING_CONTEXT.direct_alias_context], rax
+    mov dword [rel kernel_elf64_backing_context + ELF64_BACKING_CONTEXT.page_access_capacity], PAGE_ACCESS_MAX_MAPPINGS
+    mov dword [rel kernel_elf64_backing_context + ELF64_BACKING_CONTEXT.flags], ELF64_BACKING_CONTEXT_VALID
+    mov qword [rel kernel_elf64_backing_context + ELF64_BACKING_CONTEXT.reserved], 0
+
+    lea rax, [rel inactive_root_smoke_target_info]
+    mov [rel kernel_elf64_direct_alias_context + PAGE_ALLOCATOR_DIRECT_ALIAS_CONTEXT.active_paging_info], rax
+    lea rax, [rel kernel_root_resolver_context]
+    mov [rel kernel_elf64_direct_alias_context + PAGE_ALLOCATOR_DIRECT_ALIAS_CONTEXT.direct_map_context], rax
+    lea rax, [rel cache_policy_info_record]
+    mov [rel kernel_elf64_direct_alias_context + PAGE_ALLOCATOR_DIRECT_ALIAS_CONTEXT.cache_policy_info], rax
+    mov dword [rel kernel_elf64_direct_alias_context + PAGE_ALLOCATOR_DIRECT_ALIAS_CONTEXT.flags], PAGE_ALLOCATOR_DIRECT_ALIAS_CONTEXT_VALID
+    mov dword [rel kernel_elf64_direct_alias_context + PAGE_ALLOCATOR_DIRECT_ALIAS_CONTEXT.reserved], 0
+
+    lea rdi, [rel kernel_elf64_test_image]
+    lea rsi, [rel kernel_elf64_test_page_plan]
+    lea rdx, [rel kernel_elf64_test_backing_plan]
+    lea rcx, [rel kernel_elf64_backing_context]
+    call kernel_elf64_materialize_backing
+    mov [rel kernel_elf64_backing_status], eax
+    test eax, eax
+    jnz .elf64_backing_failed
+    cmp dword [rel kernel_elf64_test_backing_plan + ELF64_BACKING_PLAN.flags], ELF64_BACKING_PLAN_FLAG_VALID
+    jne .elf64_backing_failed
+    cmp dword [rel kernel_elf64_test_backing_plan + ELF64_BACKING_PLAN.segment_count], 2
+    jne .elf64_backing_failed
+    cmp qword [rel kernel_elf64_test_backing_plan + ELF64_BACKING_PLAN.total_page_count], 2
+    jne .elf64_backing_failed
+    cmp dword [rel page_access_info_record + PAGE_ACCESS_INFO.flags], PAGE_ACCESS_FLAG_VALID
+    jne .elf64_backing_failed
+    cmp dword [rel page_access_info_record + PAGE_ACCESS_INFO.mapping_count], 2
+    jne .elf64_backing_failed
+    mov rax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.generation]
+    cmp rax, [rel page_access_info_record + PAGE_ACCESS_INFO.allocator_generation]
+    jne .elf64_backing_failed
+
+    ; Check each returned frame against the authoritative owner ledger.
+    mov rsi, [rel kernel_elf64_test_backing_plan + ELF64_BACKING_PLAN.segments + ELF64_BACKING_SEGMENT.physical_base]
+    test rsi, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .elf64_backing_failed
+    test rsi, rsi
+    jz .elf64_backing_failed
+    mov rdx, rsi
+    add rdx, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .elf64_backing_failed
+    lea rdi, [rel page_allocator_info_record]
+    mov ecx, PAGE_OWNER_USER_IMAGE
+    call page_access_owner_contains
+    test eax, eax
+    jnz .elf64_backing_failed
+    mov rsi, [rel kernel_elf64_test_backing_plan + ELF64_BACKING_PLAN.segments + ELF64_BACKING_SEGMENT_size + ELF64_BACKING_SEGMENT.physical_base]
+    test rsi, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .elf64_backing_failed
+    test rsi, rsi
+    jz .elf64_backing_failed
+    cmp rsi, [rel kernel_elf64_test_backing_plan + ELF64_BACKING_PLAN.segments + ELF64_BACKING_SEGMENT.physical_base]
+    je .elf64_backing_failed
+    mov rdx, rsi
+    add rdx, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .elf64_backing_failed
+    lea rdi, [rel page_allocator_info_record]
+    mov ecx, PAGE_OWNER_USER_IMAGE
+    call page_access_owner_contains
+    test eax, eax
+    jnz .elf64_backing_failed
+
+    ; These prepared frames remain supervisor-only. No user PTE at the ELF
+    ; entry address may appear before the later mapping/process milestones.
+    lea rdi, [rel inactive_root_smoke_target_info]
+    mov rsi, 0x400000
+    lea rdx, [rel direct_map_resolve_table]
+    lea rcx, [rel kernel_root_resolver_context]
+    lea r8, [rel kernel_root_walk_result]
+    call paging_walk_virtual
+    cmp eax, PAGING_ERROR_NOT_PRESENT
+    jne .elf64_backing_failed
+
+    lea rdi, [rel serial_kernel_elf64_backing_ready]
     call arch_serial_write
 
     ; Verify IRETQ restores every interrupted GPR, the exact stack pointer,
@@ -4194,6 +4303,13 @@ kernel_idle:
     call arch_serial_write_hex64
     jmp kernel_halt
 
+.elf64_backing_failed:
+    lea rdi, [rel serial_kernel_elf64_backing_failed]
+    call arch_serial_write
+    mov edi, [rel kernel_elf64_backing_status]
+    call arch_serial_write_hex64
+    jmp kernel_halt
+
 .breakpoint_exception_smoke_failed:
     lea rdi, [rel serial_breakpoint_exception_failed]
     call arch_serial_write
@@ -4812,6 +4928,10 @@ serial_kernel_elf64_page_plan_ready:
     db 'Project Assembly: ELF64 page-granular mapping plan passed; ELF segment pages not mapped yet', 13, 10, 0
 serial_kernel_elf64_page_plan_failed:
     db 'Project Assembly: ELF64 page-plan preparation failed; status (hex): ', 0
+serial_kernel_elf64_backing_ready:
+    db 'Project Assembly: ELF64 image pages allocated, verified, zeroed and populated; still supervisor-only', 13, 10, 0
+serial_kernel_elf64_backing_failed:
+    db 'Project Assembly: ELF64 physical backing population failed; status (hex): ', 0
 serial_breakpoint_exception_ready:
     db 'Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ', 13, 10, 0
 serial_breakpoint_exception_failed:
@@ -5777,10 +5897,20 @@ kernel_elf64_test_overlap_plan:
 alignb 16
 kernel_elf64_test_page_plan:
     resb ELF64_PAGE_PLAN_size
+kernel_elf64_test_backing_plan:
+    resb ELF64_BACKING_PLAN_size
+alignb 16
+kernel_elf64_backing_context:
+    resb ELF64_BACKING_CONTEXT_size
+alignb 16
+kernel_elf64_direct_alias_context:
+    resb PAGE_ALLOCATOR_DIRECT_ALIAS_CONTEXT_size
 alignb 8
 kernel_elf64_test_status:
     resd 1
 kernel_elf64_page_plan_status:
+    resd 1
+kernel_elf64_backing_status:
     resd 1
 alignb 16
 kernel_stack_bottom:

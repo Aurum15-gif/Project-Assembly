@@ -1,3 +1,18 @@
+## Materialize allocator-owned ELF64 page backing (Milestone 208)
+
+M208 consumes a validated M206 page plan and allocates one contiguous physical
+extent per segment under PAGE_OWNER_USER_IMAGE. The direct-map resolver proves
+complete planned-range coverage, the live root's supervisor RW+NX translation,
+and WB cache policy before a page is accessed. The access registry is rebuilt
+against the post-allocation allocator generation; each extent is registered
+with its verified alias and zeroed in full. The kernel then copies exactly the
+file-backed bytes at the original first-page offset, compares the copy against
+the source image, and independently checks the BSS suffix and page prefix and
+tail padding remain zero. The QEMU startup smoke exercises the real assembly
+materializer using a two-segment image containing an RX file-backed segment
+and an RW BSS-only segment. The pages remain supervisor-only; no user mapping,
+process, or CPL3 transition is performed.
+
 ## User-accessible inactive-root mapping permissions (Milestone 207)
 
 M207 extends the allocator-backed mapping smoke to verify user-mode permissions

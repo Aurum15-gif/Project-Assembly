@@ -38,6 +38,7 @@
 %define PAGE_OWNER_GENERIC              5
 %define PAGE_OWNER_AP_STACK             6
 %define PAGE_OWNER_AP_CPU_LOCAL         7
+%define PAGE_OWNER_USER_IMAGE           8
 
 struc PAGE_FREE_RANGE
     .base:          resq 1   ; physical byte address, page-aligned
@@ -117,6 +118,19 @@ struc PAGE_ALLOCATOR_ALIAS_CONTEXT
 endstruc
 %if PAGE_ALLOCATOR_ALIAS_CONTEXT_size != 32
     %error "PAGE_ALLOCATOR_ALIAS_CONTEXT must remain 32 bytes"
+%endif
+
+; Active-kernel direct-map alias proof after the firmware-root handoff.
+%define PAGE_ALLOCATOR_DIRECT_ALIAS_CONTEXT_VALID (1 << 0)
+struc PAGE_ALLOCATOR_DIRECT_ALIAS_CONTEXT
+    .active_paging_info:        resq 1
+    .direct_map_context:        resq 1
+    .cache_policy_info:         resq 1
+    .flags:                     resd 1
+    .reserved:                  resd 1
+endstruc
+%if PAGE_ALLOCATOR_DIRECT_ALIAS_CONTEXT_size != 32
+    %error "PAGE_ALLOCATOR_DIRECT_ALIAS_CONTEXT must remain 32 bytes"
 %endif
 
 ; LIFO journal for the full mapping backend's intermediate-table callbacks.

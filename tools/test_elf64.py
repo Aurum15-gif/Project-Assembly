@@ -31,6 +31,7 @@ from elf64_model import (
     ElfPlanError,
     build_load_plan,
     build_page_plan,
+    materialize_page_backing,
 )
 
 DEFAULT_LOAD = {
@@ -44,13 +45,12 @@ DEFAULT_LOAD = {
 }
 
 
-def make_elf(*, loads=None, entry=0x400000, phdr_types=None, phnum=None) -> bytearray:
+def make_elf(*, loads=None, entry=0x400000, phdr_types=None, phnum=None, image_size=0x1001) -> bytearray:
     """Build a compact ELF64 fixture with one file-backed page and a PHDR table."""
     rows = list(loads if loads is not None else [DEFAULT_LOAD])
     if phdr_types is not None:
         rows = [dict(DEFAULT_LOAD, p_type=t) for t in phdr_types]
     count = len(rows) if phnum is None else phnum
-    image_size = 0x1001
     image = bytearray(image_size)
     image[:16] = b"\x7fELF" + bytes((2, 1, 1, 0, 0)) + bytes(7)
     struct.pack_into(
@@ -66,7 +66,10 @@ def make_elf(*, loads=None, entry=0x400000, phdr_types=None, phnum=None) -> byte
             row.get("p_offset", 0x1000), row.get("p_vaddr", 0x400000), 0,
             row.get("p_filesz", 1), row.get("p_memsz", 16), row.get("p_align", 0x1000),
         )
-    image[0x1000] = 0xC3
+    if len(image) > 0x1000:
+        image[0x1000] = 0xC3
+    if len(image) > 0x1001:
+        image[0x1001] = 0x90
     return image
 
 
@@ -163,6 +166,49 @@ class Elf64LoadPlanTests(unittest.TestCase):
         oversized = dict(DEFAULT_LOAD, p_memsz=(ELF64_MAX_USER_PAGES + 1) * 4096)
         load = build_load_plan(make_elf(loads=[oversized]))
         self.assert_status_page_plan(load, ELF64_STATUS_CAPACITY)
+
+    def test_page_backing_copies_file_data_and_keeps_bss_and_padding_zero(self) -> None:
+        bss = dict(
+            DEFAULT_LOAD,
+            p_vaddr=0x401000,
+            p_filesz=0,
+            p_memsz=16,
+            p_flags=ELF64_PF_R | ELF64_PF_W,
+        )
+        image = make_elf(loads=[DEFAULT_LOAD, bss])
+        page_plan = build_page_plan(build_load_plan(image))
+        backing = materialize_page_backing(image, page_plan)
+
+        self.assertEqual(len(backing), 2)
+        self.assertEqual(len(backing[0]), 4096)
+        self.assertEqual(backing[0][0], 0xC3)
+        self.assertEqual(backing[0][1:16], bytes(15))
+        self.assertEqual(backing[0][16:], bytes(4096 - 16))
+        self.assertEqual(backing[1], bytes(4096))
+
+    def test_unaligned_file_bytes_are_copied_at_first_page_offset(self) -> None:
+        load = dict(
+            DEFAULT_LOAD,
+            p_offset=0x1001,
+            p_vaddr=0x400001,
+            p_filesz=1,
+            p_memsz=16,
+        )
+        image = make_elf(loads=[load], entry=0x400001, image_size=0x1002)
+        page_plan = build_page_plan(build_load_plan(image))
+        backing = materialize_page_backing(image, page_plan)
+        self.assertEqual(page_plan.segments[0].first_page_offset, 1)
+        self.assertEqual(backing[0][0], 0)
+        self.assertEqual(backing[0][1], 0x90)
+        self.assertEqual(backing[0][2:17], bytes(15))
+        self.assertEqual(backing[0][17:], bytes(4096 - 17))
+
+    def test_page_backing_rejects_a_short_source_image(self) -> None:
+        image = make_elf()
+        plan = build_page_plan(build_load_plan(image))
+        with self.assertRaises(ElfPlanError) as caught:
+            materialize_page_backing(image[:-1], plan)
+        self.assertEqual(caught.exception.status, ELF64_STATUS_BOUNDS)
 
     def test_truncated_header_is_bounds_error(self) -> None:
         self.assert_status(b"\x7fELF", ELF64_STATUS_BOUNDS)

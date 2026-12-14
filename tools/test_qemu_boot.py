@@ -45,6 +45,7 @@ from qemu_boot_test import (
     AP_RESOURCE_MAP_SKIPPED_MARKER,
     AP_RESOURCE_MAP_GATE_MARKER,
     USER_MAPPING_MARKER,
+    ELF64_BACKING_READY_MARKER,
     SCHEDULER_MARKER,
     SCHEDULER_OUTPUT_SEQUENCE,
     BOOT_PROGRESS_MARKERS,
@@ -338,6 +339,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_kernel_root_isolation_ready",
             "serial_kernel_elf64_plan_ready",
             "serial_kernel_elf64_page_plan_ready",
+            "serial_kernel_elf64_backing_ready",
             "serial_breakpoint_exception_ready",
             "serial_irq_dispatch_smoke_ready",
             "serial_apic_timer_ready",
@@ -616,6 +618,15 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertIn(USER_MAPPING_MARKER, output)
         self.assertEqual(
             classify_serial_output(output.replace(USER_MAPPING_MARKER, "")),
+            "INCOMPLETE",
+        )
+
+    def test_elf64_backing_population_smoke_is_required(self):
+        output = ready_progress_output()
+        self.assertEqual(classify_serial_output(output), "READY")
+        self.assertIn(ELF64_BACKING_READY_MARKER, output)
+        self.assertEqual(
+            classify_serial_output(output.replace(ELF64_BACKING_READY_MARKER, "")),
             "INCOMPLETE",
         )
 

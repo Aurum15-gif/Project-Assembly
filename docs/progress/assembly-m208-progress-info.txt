@@ -1,0 +1,21 @@
+Milestone 208 — allocator-owned ELF64 backing and file/BSS population
+
+Goal
+- Turn the validated M206 ELF page plan into allocator-owned physical memory containing the exact PT_LOAD bytes and zero-filled BSS/page padding.
+- Keep all user image frames supervisor-only; do not publish user PTEs or create a process yet.
+
+Implementation
+- Add PAGE_OWNER_USER_IMAGE and a fixed ELF64_BACKING_PLAN/CONTEXT ABI.
+- Validate every page-plan segment, its page alignment, byte offsets, file bounds, permissions, page count, and pairwise disjointness before allocation.
+- Allocate one contiguous physical extent per segment under the global allocator lock and retain the exact owner records.
+- Resolve each full extent through the installed direct-map plan; verify it belongs to the live root, has supervisor RW+NX effective permissions, and has write-back cache policy.
+- Reinitialize the post-CR3 page-access registry at the current allocator generation, register each user-image extent, and zero every page through its verified alias.
+- Copy only p_filesz bytes to first_page_offset; compare the copied bytes and independently verify BSS suffix, page prefix, and tail padding remain zero.
+- Add a QEMU READY/failure marker and boot-harness regression; add reference tests for file-byte population, unaligned segment offsets, zero-fill, and short source input.
+
+Validation
+- Local checks were not run in this session. The required native build and QEMU UEFI boot validation will determine the result after the PR is pushed.
+
+Boundaries
+- M208 allocates and populates physical backing only. It does not install user PTEs, create or activate a process root, build a user stack, or enter CPL3.
+- M209 will map this backing into a separate private inactive process address space. Stage 4 remains incomplete until a static ELF prints "hello" and exits.
