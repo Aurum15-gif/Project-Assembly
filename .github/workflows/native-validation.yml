@@ -19,7 +19,7 @@ permissions:
 jobs:
   native-build-and-boot:
     name: Assemble, link, and boot with OVMF
-    runs-on: runs-on: self-hosted
+    runs-on: self-hosted
     timeout-minutes: 20
     steps:
       - name: Check out source
