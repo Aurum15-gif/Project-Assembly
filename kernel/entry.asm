@@ -3569,12 +3569,12 @@ ap_entry:
     jz .ap_entry_halt
     test rcx, rcx
     jz .ap_entry_halt
-    mov dword [rdi], 0
-    mov dword [rdi + 4], esi
-    mov [rdi + 8], rdx
-    mov [rdi + 16], rcx
+    mov dword [rdi + AP_TRAMPOLINE_CPU_LOCAL.state], AP_TRAMPOLINE_CPU_LOCAL_STATE_EMPTY
+    mov [rdi + AP_TRAMPOLINE_CPU_LOCAL.apic_id], esi
+    mov [rdi + AP_TRAMPOLINE_CPU_LOCAL.launch_generation], rdx
+    mov [rdi + AP_TRAMPOLINE_CPU_LOCAL.root_generation], rcx
     mfence
-    mov dword [rdi], 1
+    mov dword [rdi + AP_TRAMPOLINE_CPU_LOCAL.state], AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED
 .ap_entry_halt:
     cli
     hlt
