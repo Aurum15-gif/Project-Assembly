@@ -12,5 +12,5 @@ Milestone 187 adds a preemptive BSP round-robin scheduler.
   Stage 1 validation and becomes the scheduler clock.
 
 This is BSP-only and does not start APs or use floating-point/SIMD state.
-Native assembly/link and QEMU/OVMF runtime validation are required; this
-GitHub-only session cannot run them locally.
+Native assembly/link and QEMU/OVMF runtime validation passed in run
+#49215744385, including normal boot, NMI, machine-check, and double-fault tests.
