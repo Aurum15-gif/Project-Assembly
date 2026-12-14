@@ -103,7 +103,7 @@ def initialize_resources(
     """Model the fail-closed order; `page_proofs` represent active-root walks."""
     if not resource_ready or not transaction_ledgered:
         return "state"
-    if generation == 0 or generation != context.allocator_generation:
+    if generation == 0 or context.allocator_generation == 0 or generation < context.allocator_generation:
         return "generation"
     if context.active_root != context.active_snapshot_root:
         return "generation"
@@ -123,7 +123,7 @@ def initialize_resources(
         return "input"
     if overlaps(stack.physical_base, stack.end, local.physical_base, local.end):
         return "input"
-    if registry.generation != context.allocator_generation:
+    if registry.generation != generation:
         initial_rows: list[RegistryRow] = []
     else:
         initial_rows = list(registry.rows)
@@ -239,6 +239,16 @@ class APResourceInitializeTests(unittest.TestCase):
                                               Registry(8, 7, 48), self.proofs,
                                               {k: bytearray(v) for k, v in self.memory.items()})
                 self.assertEqual(result, expected)
+
+    def test_later_allocator_epoch_preserves_exact_resource_owner_proofs(self) -> None:
+        context = InitContext(allocator_generation=7)
+        registry = Registry(8, 8, 48)
+        self.assertEqual(initialize_resources(
+            self.stack, self.local, context, registry, self.proofs,
+            {k: bytearray(v) for k, v in self.memory.items()}, generation=8,
+        ), "ok")
+        self.assertEqual(registry.generation, 8)
+        self.assertEqual(len(registry.rows), 2)
 
     def test_unaligned_or_overlapping_caller_aliases_fail_before_mutation(self) -> None:
         unaligned = InitContext(stack_alias=self.context.stack_alias + 1)
