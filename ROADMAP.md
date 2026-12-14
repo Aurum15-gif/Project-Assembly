@@ -82,7 +82,7 @@ test requires every QEMU vCPU online and running threads.
 | 0 | Boot, memory management, own page tables | QEMU boot test passes on kernel root | done (M181) |
 | 1 | Interrupts: APIC, timer, exceptions | Timer ticks counted on serial for 1 s | done (M184) |
 | 2 | Scheduler and kernel threads | Two threads alternate output on serial | done (M187) |
-| 3 | Multicore (AP startup, per-CPU state, TLB shootdown) | All QEMU vCPUs report online and run threads | |
+| 3 | Multicore (AP startup, per-CPU state, TLB shootdown) | All QEMU vCPUs report online and run threads | done (M204) |
 | 4 | User mode, processes, ELF loader | A static ELF prints "hello" and exits | |
 | 5 | Storage: virtio-blk/NVMe, ext4 read/write | Reads and writes a file on an ext4 image | |
 | 6 | Linux syscall ABI, core (files, memory, signals, `fork`/`execve`, futex, threads) | Static BusyBox shell runs scripted commands | |
