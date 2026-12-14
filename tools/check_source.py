@@ -2398,11 +2398,15 @@ for earlier, later in (
         raise AssertionError(f"BSP APIC startup ordering is invalid: {earlier} must precede {later}")
 if KERNEL.count("call acpi_discover") != 1 or KERNEL.count("call madt_parse") != 1:
     raise AssertionError("ACPI root and MADT discovery must each execute exactly once")
-if ("call apic_prepare_startup_sequence" in KERNEL or
-        "call ap_trampoline_prepare" in KERNEL or
-        "APIC_ICR_INIT_ASSERT" in KERNEL or
+if ("call ap_trampoline_prepare" in KERNEL or
+        "call apic_send_sipi" in KERNEL or
         "APIC_ICR_STARTUP_BASE" in KERNEL):
-    raise AssertionError("INIT/SIPI AP startup must remain disconnected from startup")
+    raise AssertionError("SIPI/trampoline AP startup must remain disconnected from startup")
+if ("call apic_prepare_startup_sequence" not in KERNEL or
+        "call apic_send_init_sequence" not in KERNEL or
+        "serial_ap_init_ready" not in KERNEL or
+        "PAGING_SMP_INFO.online_count], 1" not in KERNEL):
+    raise AssertionError("bounded AP INIT transport and offline-state gate are not connected")
 if ("call paging_smp_set_ipi_sender" not in KERNEL or
         "call apic_send_fixed_ipi" not in KERNEL or
         "serial_tlb_ipi_ready" not in KERNEL):
