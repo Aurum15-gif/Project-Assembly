@@ -15,9 +15,13 @@ Implementation
 - The new operation is planning only: no pages are allocated or mapped, no file bytes are copied, no BSS is zeroed, and no process or CPL3 transition is created.
 
 Validation
-- Local `make check` and `make native-build` have not been run because this environment cannot access a working repository checkout and has no local build evidence.
-- Native assembly/link, ordered four-vCPU OVMF/QEMU boot, and the NMI/MCE/double-fault gates have not yet been verified for the current M206 head.
-- The real QEMU boot gate now requires the page-plan success marker before READY and classifies page-plan failures as fatal.
+- Native validation workflow #2992 passed all 17 required steps on the current M206 head.
+- Source, ABI, build-manifest, boot regression, transactional build, firmware/ACPI, and memory/paging tests all passed.
+- Native NASM assembly and linking passed.
+- Four-vCPU OVMF/QEMU boot passed. The serial trace contains both the M205 ELF load-plan marker and the M206 page-plan success marker before READY, then confirms APIC IDs 1, 2, and 3 are all online and each AP's two scheduler workers run.
+- NMI vector 2, machine-check vector 18, and double-fault vector 8 through IST1 all passed. The native-validation report marks native build, virtual boot, and all three exception-delivery tests verified; serial classification is READY.
+- Local `make check` and `make native-build` were not run because this container has no NASM or QEMU and no working repository checkout.
+- The real QEMU boot gate requires the page-plan success marker before READY and classifies page-plan failures as fatal.
 
 Boundary
 - M206 does not complete Stage 4. The roadmap acceptance test remains a static ELF that prints "hello" and exits.
