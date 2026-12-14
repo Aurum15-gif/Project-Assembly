@@ -39,19 +39,19 @@ kernel_elf64_build_plan:
     jz .preflight_invalid
     test r12, 15
     jnz .preflight_invalid
-    cmp rbp, ELF64_EHDR_SIZE
-    jb .preflight_bounds
-    mov rax, rbx
-    add rax, rbp
-    jc .preflight_bounds
     mov rcx, r12
     add rcx, ELF64_LOAD_PLAN_size
     jc .preflight_invalid
+    mov rax, rbx
+    add rax, rbp
+    jc .preflight_bounds
     cmp rbx, rcx
     jae .ranges_disjoint
     cmp r12, rax
     jb .preflight_invalid
 .ranges_disjoint:
+    cmp rbp, ELF64_EHDR_SIZE
+    jb .preflight_bounds_clear
     mov rdi, r12
     xor eax, eax
     mov ecx, ELF64_LOAD_PLAN_size / 8
@@ -273,6 +273,14 @@ kernel_elf64_build_plan:
     mov dword [r12 + ELF64_LOAD_PLAN.flags], 0
     mov eax, ELF64_STATUS_CAPACITY
     jmp .return
+.preflight_bounds_clear:
+    ; The validated output range is disjoint from the input, so invalidate a
+    ; previously published plan even when the image is too short to parse.
+    mov rdi, r12
+    xor eax, eax
+    mov ecx, ELF64_LOAD_PLAN_size / 8
+    cld
+    rep stosq
 .preflight_bounds:
     mov eax, ELF64_STATUS_BOUNDS
     jmp .return
