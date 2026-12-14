@@ -18,7 +18,6 @@ extern apic_enable_local
 extern apic_start_local_timer
 extern apic_tlb_ipi_eoi
 extern apic_info_record
-extern ap_startup_resource_request
 extern paging_smp_current_apic_id
 section .text progbits alloc exec nowrite align=16
 
@@ -174,8 +173,10 @@ kernel_scheduler_ap_idle:
 ; and EOI locally. The BSP vector-32 scheduler state is never touched.
 kernel_scheduler_ap_timer_tick:
     push rbx
+    mov rbx, rdi
     call paging_smp_current_apic_id
-    mov rbx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
+    ; AP idle keeps its CPU-local pointer in the interrupted R12 register.
+    mov rbx, [rbx + IRQ_FRAME_R12_OFFSET]
     test rbx, rbx
     jz .ap_timer_tick_eoi
     cmp eax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
