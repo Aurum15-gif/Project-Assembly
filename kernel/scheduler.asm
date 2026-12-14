@@ -90,7 +90,7 @@ kernel_scheduler_ap_init:
     ; RSP0/IST stack pages. Their normalized frames are private to this CPU.
     mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
     sub rax, AP_TRAMPOLINE_AP_THREAD_A_STACK_OFFSET
-    sub rax, IRQ_FRAME_size
+    sub rax, AP_TRAMPOLINE_STACK_SLICE_SIZE
     mov rsi, rax
     mov rdi, rax
     xor eax, eax
@@ -112,7 +112,7 @@ kernel_scheduler_ap_init:
 
     mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
     sub rax, AP_TRAMPOLINE_AP_THREAD_B_STACK_OFFSET
-    sub rax, IRQ_FRAME_size
+    sub rax, AP_TRAMPOLINE_STACK_SLICE_SIZE
     mov rsi, rax
     mov rdi, rax
     xor eax, eax
