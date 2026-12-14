@@ -389,12 +389,14 @@ class ApicSourceContractTests(unittest.TestCase):
             "APIC_MSR_X2APIC_ICR", "APIC_XAPIC_ICR_LOW_OFFSET",
             "APIC_XAPIC_ICR_HIGH_OFFSET", "APIC_ICR_DELIVERY_STATUS",
             "APIC_ICR_POLL_BUDGET", "APIC_INIT_DELAY_PIT_TICKS",
-            "APIC_INIT_DELAY_POLL_BUDGET", "pause", "wrmsr",
+            "APIC_INIT_DELAY_POLL_BUDGET", "APIC_STATUS_TIMEOUT",
+            "PAGING_SMP_INFO.online_count", "mov r11d, eax", "mov eax, r11d",
+            "pause", "wrmsr",
         ):
             self.assertIn(token, sender)
         self.assertIn("call .delay_10ms", sender)
         self.assertNotIn("mov eax, [r13 + APIC_IPI_SEQUENCE.startup_low_base]", sender)
-        self.assertIn("APIC_STATUS_TIMEOUT", "PAGING_SMP_INFO.online_count", sender)
+        self.assertIn("APIC_INIT_DELAY_POLL_BUDGET", sender)
 
     def test_fixed_ipi_sender_is_bounded_and_lock_owned(self) -> None:
         sender = ASM.split("apic_send_fixed_ipi:", 1)[1].split("apic_send_init_sequence:", 1)[0]
