@@ -686,3 +686,21 @@ AP-local scheduler marker and checks that its APIC ID matches ARRIVED. No
 scheduler timer is routed to the AP, it remains absent from the online CPU
 inventory, and it stays parked with IF clear. Per-CPU dispatch, online
 admission, and remote TLB shootdown remain outstanding.
+
+
+## M198 — build and enter the AP-local initial idle thread
+
+After M197 scheduler-context preparation, `kernel_scheduler_ap_init` now
+constructs a complete 176-byte normalized `IRQ_FRAME` at `stack_top - IRQ_FRAME_size`, in the AP's ordinary RSP0 stack slice above the three IST
+slices. The frame targets `kernel_scheduler_ap_idle`, passes the CPU-local
+record in RDI, restores kernel CS/SS, starts with IF clear, and uses
+`stack_top - 8` as its initial RSP. AP entry publishes ARRIVED, restores all
+GPRs from this frame, skips the vector/error slots, and enters the idle thread
+with IRETQ. The idle entry checks READY, publishes RUNNING, and parks using
+CLI/HLT; it does not enable interrupts, receive a timer, or join the online
+CPU inventory. BSP waits with a bounded budget for RUNNING and validates the
+frame address, entry RIP, argument, selectors, RFLAGS, and stack pointer before
+accepting AP startup. The QEMU serial gate requires the idle-thread marker and
+checks its APIC ID against the matching resource, INIT, mailbox, ARRIVED, and
+scheduler-context IDs. AP online admission, local timer delivery, preemptive
+per-CPU dispatch, and remote TLB shootdown remain outstanding.

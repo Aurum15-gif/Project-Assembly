@@ -431,7 +431,37 @@ class TimerVectorDispatchTests(unittest.TestCase):
                         entry.index("AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED"))
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FAILED", ENTRY)
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_OFFLINE", ENTRY)
+        self.assertIn("AP_TRAMPOLINE_STACK_SLICE_SIZE", local)
+        self.assertIn("IRQ_FRAME_size", local)
+        self.assertIn("IRQ_FRAME_RIP_OFFSET", local)
+        self.assertIn("IRQ_FRAME_RSP_OFFSET", local)
+        self.assertIn("IRQ_FRAME_RDI_OFFSET", local)
+        self.assertIn("scheduler_current_thread], rdi", local)
+        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING", SCHEDULER)
         self.assertIn("AP_SCHEDULER_READY_MARKER", BOOT)
+        self.assertIn("AP_SCHEDULER_IDLE_MARKER", BOOT)
+
+    def test_ap_entry_iretq_starts_the_prepared_idle_thread(self):
+        entry = ENTRY[ENTRY.index("ap_entry:"):ENTRY.index("ap_entry_end:")]
+        ordered = (
+            "AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED",
+            "mov rsp, [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_thread]",
+            "pop r15",
+            "pop rax",
+            "add rsp, 16",
+            "iretq",
+        )
+        positions = [entry.index(token) for token in ordered]
+        self.assertEqual(positions, sorted(positions))
+        idle = SCHEDULER.split("kernel_scheduler_ap_idle:", 1)[1].split(
+            "; Synthetic IRQ frames", 1
+        )[0]
+        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_READY", idle)
+        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING", idle)
+        self.assertLess(idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING"),
+                        idle.index("hlt"))
+        self.assertIn("cli", idle)
+        self.assertNotIn("sti", idle)
 
     def test_scheduler_builds_two_private_thread_frames_and_stacks(self):
         for token in (
