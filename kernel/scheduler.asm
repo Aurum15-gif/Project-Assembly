@@ -12,7 +12,6 @@ global kernel_scheduler_ap_idle
 global kernel_scheduler_ap_timer_tick
 global kernel_scheduler_ap_prepare_threads
 extern arch_serial_write
-extern arch_serial_write_hex64
 extern kernel_scheduler_report_ready
 extern paging_smp_info_record
 extern paging_smp_cpu_online
@@ -363,10 +362,6 @@ kernel_scheduler_ap_note_output:
     jb .ap_note_done
     test dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_THREADS_READY
     jnz .ap_note_done
-    lea rdi, [rel ap_scheduler_ready_marker]
-    call arch_serial_write
-    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
-    call arch_serial_write_hex64
     or dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_THREADS_READY
     mfence
 .ap_note_done:
@@ -505,7 +500,6 @@ scheduler_thread_a_output: db 'A', 13, 10, 0
 scheduler_thread_b_output: db 'B', 13, 10, 0
 ap_scheduler_thread_a_output: db 'a', 13, 10, 0
 ap_scheduler_thread_b_output: db 'b', 13, 10, 0
-ap_scheduler_ready_marker: db 'Project Assembly: AP-local scheduler threads alternated output a-b-a-b for APIC ID: ', 0
 
 section .bss nobits alloc noexec write align=16
 alignb 8
