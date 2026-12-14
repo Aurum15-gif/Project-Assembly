@@ -212,3 +212,4 @@ Notes:
 | M197 | Initialize AP-local scheduler context before CPU admission | docs/SCHEDULER.md + QEMU serial gate |
 | M198 | Build and enter the AP-local initial idle-thread IRET frame | docs/SCHEDULER.md + QEMU serial gate |
 | M199 | Admit the first AP online after TLB-IPI readiness and enable interrupts | docs/PAGING_SMP.md + QEMU serial gate |
+| M200 | Deliver a real remote global TLB invalidation and verify AP acknowledgement | docs/PAGING_SMP.md + QEMU serial gate |
