@@ -125,7 +125,7 @@ reclaims that root without a CR3 switch. The mapping smoke also rebases the
 page-access registry to the new allocator generation while retaining the
 populated ELF frames.
 
-## M210 bootstrap user-stack substep (in progress)
+## M210 retained bootstrap process-root substep (in progress)
 
 The current M210 substep adds a four-page (16-KiB) zero-fill stack reservation
 at `0x70000000` to the static boot fixture. Its lower guard page is

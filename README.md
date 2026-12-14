@@ -2,7 +2,7 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — M210: guarded initial user-stack preparation (in progress, Stage 4)
+## Current milestone — M210: retained inactive bootstrap process root (in progress, Stage 4)
 
 The first M210 substep provisions a four-page (16-KiB) stack reservation at
 `0x70000000` in the static ELF boot fixture. M208 allocates and zeroes its
