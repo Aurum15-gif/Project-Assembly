@@ -465,10 +465,10 @@ fatal; resources are retained and never reused because launch completion is
 uncertain. The QEMU boot gate parses the ARRIVED APIC ID and requires it to
 match the reservation, INIT target, and READY mailbox.
 
-The AP entry does not yet install permanent descriptors, enable interrupts,
-qualify AP-local cache policy, join the online CPU inventory, or run scheduler
-threads. It parks with IF clear after publishing ARRIVED. Those remain Stage 3
-work.
+The AP entry installs its private GDT/TSS/IST state and loads the shared IDT
+before publishing ARRIVED. It still does not enable interrupts, qualify
+AP-local cache policy, join the online CPU inventory, or run scheduler
+threads. It parks with IF clear; those remain Stage 3 work.
 
 
 ## Milestone 195 — install permanent AP-local descriptors
