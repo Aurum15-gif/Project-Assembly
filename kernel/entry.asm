@@ -158,6 +158,8 @@ extern apic_send_tlb_ipi
 extern paging_smp_init_failure_stage
 extern paging_smp_init_failure_status
 extern apic_probe_bsp
+extern apic_prepare_startup_sequence
+extern apic_send_init_sequence
 extern lapic_validate_resource_ownership
 extern lapic_mapping_target_validate
 
