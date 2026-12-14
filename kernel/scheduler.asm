@@ -83,6 +83,7 @@ kernel_scheduler_ap_init:
     mov qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_switch_count], 0
     mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_index], 0xFFFFFFFF
     mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_dispatch_started], 0
+    mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_dispatch_enabled], 0
     mov qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_a_frame], 0
     mov qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_b_frame], 0
 
@@ -247,6 +248,10 @@ kernel_scheduler_ap_timer_tick:
     cmp eax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
     jne .ap_timer_tick_bad_cpu
     inc qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count]
+    ; The AP timer may tick while BSP completes the remote TLB barrier, but
+    ; worker dispatch remains parked until BSP explicitly opens this gate.
+    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_dispatch_enabled], 0
+    je .ap_timer_tick_eoi
     cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_dispatch_started], 0
     jne .ap_timer_tick_running
     ; First AP timer interrupt dispatches from the parked idle context to A.
