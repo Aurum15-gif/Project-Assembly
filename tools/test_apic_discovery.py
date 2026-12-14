@@ -403,7 +403,7 @@ class ApicSourceContractTests(unittest.TestCase):
         self.assertIn("APIC_STATUS_TIMEOUT", sender)
 
     def test_fixed_ipi_sender_is_bounded_and_lock_owned(self) -> None:
-        sender = ASM.split("apic_send_fixed_ipi:", 1)[1].split("apic_send_tlb_ipi:", 1)[0]
+        sender = ASM.split("apic_send_fixed_ipi:", 1)[1].split("apic_send_init_sequence:", 1)[0]
         for token in (
             "paging_global_lock_is_owned", "test rax, 0x200",
             "apic_info_record", "cmp r12, rax", "lapic_mapping_status",
