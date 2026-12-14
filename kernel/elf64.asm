@@ -1890,8 +1890,9 @@ kernel_elf64_map_backing_smoke:
     mov rsi, [rsp + 64]
     add rsi, rdx
     jc .pmap_unmap_error
+    mov rdx, rsi                  ; requested virtual page
+    lea rsi, [rel elf64_process_map_unmap_context]
     lea rdi, [rel elf64_process_map_space_info]
-    lea rdx, [rel elf64_process_map_unmap_context]
     mov ecx, PAGE_OWNER_USER_IMAGE
     mov dword [rel kernel_elf64_process_map_diag_stage], 0x84
     call paging_space_unmap_page
