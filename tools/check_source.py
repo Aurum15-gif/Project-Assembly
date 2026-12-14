@@ -2663,7 +2663,7 @@ ap_scheduler_wait = KERNEL.split(".ap_timer_tick_poll:", 1)[1].split(
 for token in ("scheduler_thread_a_runs", "scheduler_thread_b_runs", "scheduler_switch_count"):
     if token not in ap_scheduler_wait:
         raise AssertionError(f"M202 BSP readiness gate does not require {token}")
-if not (KERNEL.index("call paging_smp_tlb_shootdown") <
+if not (KERNEL.rindex("call paging_smp_tlb_shootdown") <
         KERNEL.index("scheduler_dispatch_enabled], 1") <
         KERNEL.index(".ap_timer_tick_poll:")):
     raise AssertionError("M202 AP thread dispatch must remain gated until remote TLB acknowledgement")
