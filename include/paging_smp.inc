@@ -1,8 +1,8 @@
 ; Project Assembly bounded SMP coordination ABI.
 ; The global paging mutation lock is an owner-aware, non-blocking try-lock.
 ; Contenders fail with BUSY rather than spin with interrupts disabled. The
-; shootdown mailbox protocol is opt-in until an APIC transport and IDT vector
-; are installed by architecture initialization.
+; BSP startup installs the fixed TLB-IPI transport and IDT vector before
+; enabling SMP admission. APs remain PRESENT/OFFLINE until separately started.
 
 %define PAGING_SMP_MAX_CPUS                 64
 %define PAGING_SMP_VECTOR_TLB               0xF1
