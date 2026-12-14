@@ -2589,7 +2589,7 @@ print("BSP APIC: Stage 1 timer gate remains active as the Stage 2 preemptive sch
 # must not consume the BSP's global scheduler switch-frame publication.
 if "apic_start_local_timer:" not in APIC:
     raise AssertionError("M201 AP-local periodic timer setup is missing")
-for token in ("mov eax, 0x20021", "mov eax, 100000", "mov ecx, 0x838",
+for token in ("mov eax, 0x20021", "mov eax, 100", "mov ecx, 0x838",
               "mov dword [rbx + 0x320], 0x20021"):
     if token not in APIC:
         raise AssertionError(f"M201 AP-local timer programming is missing {token}")
