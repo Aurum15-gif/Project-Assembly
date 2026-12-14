@@ -296,6 +296,7 @@ class SmpModel:
                 if self.registered_roots.get(cpu.active_root) not in (
                     (cpu.active_generation, "active"),
                     (cpu.active_generation, "firmware"),
+                    (cpu.active_generation, "kernel"),
                 ):
                     return False
             elif cpu.active_root or cpu.active_generation:
@@ -587,6 +588,12 @@ class ReclamationTests(unittest.TestCase):
         model.lock.acquire(0)
         self.assertFalse(model.reclamation_allowed())
 
+    def test_kernel_covered_active_root_is_valid_for_reclamation(self):
+        model = SmpModel()
+        model.registered_roots[model.firmware_root] = (1, "kernel")
+        model.lock.acquire(0)
+        self.assertTrue(model.reclamation_allowed())
+
     def test_unrelated_root_inventory_epoch_change_does_not_stale_cpu_membership(self):
         model = SmpModel()
         model.lock.acquire(0)
@@ -680,6 +687,7 @@ class SourceContractTests(unittest.TestCase):
         fn = ASM.split("paging_smp_find_root_info_locked:", 1)[1].split(
             "paging_smp_is_canonical:", 1)[0]
         self.assertIn("PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_FIRMWARE_COVERED", fn)
+        self.assertIn("PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_KERNEL_COVERED", fn)
         self.assertNotIn("PAGING_ROOT_FLAG_INACTIVE", fn)
 
     def test_ipi_sender_is_write_once_before_ap_admission(self):
@@ -855,6 +863,10 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_SMP_CPU_FLAG_PRESENT", init_fn)
         self.assertIn("PAGING_SMP_CPU_FLAG_BSP | PAGING_SMP_CPU_FLAG_ONLINE", init_fn)
         self.assertIn("PAGING_SMP_INFO.online_count], 1", init_fn)
+
+    def test_smp_cpu_array_alignment_matches_128_byte_descriptor_abi(self):
+        section = ENTRY.split("paging_smp_cpu_records:", 1)[0]
+        self.assertTrue(section.rstrip().endswith("alignb 128"))
 
     def test_startup_initializes_smp_after_root_scan_and_before_mmio_registry(self):
         alias = ENTRY.index("call paging_alias_guard_callback")
