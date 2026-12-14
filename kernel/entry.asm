@@ -3370,6 +3370,8 @@ kernel_idle:
     mov ecx, 0x04000000
 .ap_trampoline_scheduler_running_wait:
     mfence
+    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FAILED
+    je .ap_trampoline_scheduler_failed
     cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING
     je .ap_trampoline_scheduler_running_observed
     pause
