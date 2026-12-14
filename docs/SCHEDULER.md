@@ -9,7 +9,10 @@ counters.
 
 kernel_scheduler_ap_init constructs both frames before AP launch. After
 online admission and timer programming, the AP clears the already-validated
-initial idle-frame pointer and enables interrupts. The first vector-33 tick
+initial idle-frame pointer and enables interrupts. Timer interrupts count while
+BSP completes the remote GLOBAL TLB barrier, but the CPU-local dispatch-enabled
+flag remains clear. BSP opens that flag only after the shootdown acknowledgement
+and empty pending barrier are verified. The first vector-33 tick
 switches from the idle context to thread A. Later ticks save the interrupted
 frame into the current thread's CPU-local slot and publish the other thread's
 frame. The vector-33 ISR reads the CPU-local pointer from the saved R12 slot,
