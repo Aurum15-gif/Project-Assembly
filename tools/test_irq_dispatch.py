@@ -317,7 +317,7 @@ class TimerVectorDispatchTests(unittest.TestCase):
         )
         self.assertNotIn("sti", stopped)
 
-    def test_timer_callback_only_counts_and_eois_hardware_delivery(self):
+    def test_timer_callback_only_counts_eois_then_schedules(self):
         handler = ENTRY.split("kernel_irq_smoke_handler:", 1)[1].split(
             ".smoke_frame_bad_vector:", 1
         )[0]
@@ -333,30 +333,68 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("inc qword [rel kernel_apic_timer_ticks]", hardware)
         x2apic = hardware.split(".apic_timer_eoi_xapic:", 1)[0]
         xapic = hardware.split(".apic_timer_eoi_xapic:", 1)[1]
+        xapic_eoi = xapic.split(".apic_timer_schedule:", 1)[0]
+        schedule = xapic.split(".apic_timer_schedule:", 1)[1]
         self.assertIn("cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_X2APIC", x2apic)
         self.assertIn("mov ecx, 0x80B", x2apic)
         self.assertIn("wrmsr", x2apic)
-        self.assertIn("mov rax, [rel apic_info_record + APIC_INFO.local_apic_base]", xapic)
-        self.assertIn("mov dword [rax + 0x0B0], 0", xapic)
-        self.assertEqual(_count_instruction(x2apic, "ret"), 1)
-        self.assertEqual(_count_instruction(xapic, "ret"), 1)
+        self.assertIn("jmp .apic_timer_schedule", x2apic)
+        self.assertIn("mov rax, [rel apic_info_record + APIC_INFO.local_apic_base]", xapic_eoi)
+        self.assertIn("mov dword [rax + 0x0B0], 0", xapic_eoi)
+        self.assertEqual(_count_instruction(x2apic, "ret"), 0)
+        self.assertEqual(_count_instruction(xapic_eoi, "ret"), 0)
+        self.assertIn("call kernel_scheduler_tick", schedule)
+        self.assertLess(schedule.index("sub rsp, 8"), schedule.index("call kernel_scheduler_tick"))
+        self.assertLess(schedule.index("call kernel_scheduler_tick"), schedule.index("add rsp, 8"))
+        self.assertEqual(_count_instruction(schedule, "ret"), 1)
         self.assertLess(
             _instruction_index(x2apic, "inc qword [rel kernel_apic_timer_ticks]"),
             _instruction_index(x2apic, "wrmsr"),
         )
         self.assertLess(
-            _instruction_index(x2apic, "wrmsr"), _instruction_index(x2apic, "ret")
+            _instruction_index(x2apic, "wrmsr"),
+            _instruction_index(x2apic, "jmp .apic_timer_schedule"),
         )
-        # The tick is counted once, before the mode branch, so it precedes
-        # the EOI on both the x2APIC and the xAPIC path.
         self.assertLess(
             _instruction_index(hardware, "inc qword [rel kernel_apic_timer_ticks]"),
             _instruction_index(hardware, "mov dword [rax + 0x0B0], 0"),
         )
         self.assertLess(
             _instruction_index(xapic, "mov dword [rax + 0x0B0], 0"),
-            _instruction_index(xapic, "ret"),
+            _instruction_index(xapic, "call kernel_scheduler_tick"),
         )
+
+    def test_timer_isr_restores_the_selected_thread_frame_after_dispatch(self):
+        stub = ARCH.split("isr_timer_irq_common:", 1)[1].split(
+            "; Common stack at entry", 1
+        )[0]
+        self.assertIn("extern kernel_scheduler_switch_frame", ARCH)
+        ordered = (
+            "call kernel_timer_irq_dispatch",
+            "mov rsp, r12",
+            "mov rax, [rel kernel_scheduler_switch_frame]",
+            "test rax, rax",
+            "mov rsp, rax",
+            "pop r15",
+        )
+        positions = [_instruction_index(stub, instruction) for instruction in ordered]
+        self.assertEqual(positions, sorted(positions))
+
+    def test_scheduler_builds_two_private_thread_frames_and_stacks(self):
+        for token in (
+            "sub rdi, IRQ_FRAME_size + 8",
+            "IRQ_FRAME_RIP_OFFSET",
+            "IRQ_FRAME_CS_OFFSET",
+            "IRQ_FRAME_RFLAGS_OFFSET",
+            "mov qword [rdi + IRQ_FRAME_RFLAGS_OFFSET], 0x2",
+            "kernel_thread_a_stack_bottom:",
+            "kernel_thread_b_stack_bottom:",
+            "mov [rel kernel_scheduler_switch_frame], rax",
+        ):
+            self.assertIn(token, SCHEDULER)
+        self.assertIn("call kernel_scheduler_init", ENTRY)
+        self.assertIn("call kernel_scheduler_tick", ENTRY)
+        self.assertIn("kernel_scheduler_enabled", ENTRY)
 
     def test_instruction_helpers_ignore_comments(self):
         source = "    ; returning through IRETQ\n    wrmsr\n    ret ; done\n"
@@ -408,6 +446,11 @@ class TimerVectorDispatchTests(unittest.TestCase):
             "Project Assembly: APIC timer ticks counted on serial for 1 s:",
             BOOT,
         )
+        self.assertIn(
+            "Project Assembly: two kernel threads alternated output A-B-A-B",
+            BOOT,
+        )
+        self.assertIn("SCHEDULER_OUTPUT_SEQUENCE", BOOT)
 
 
     def test_breakpoint_exception_is_counted_and_returns(self):
