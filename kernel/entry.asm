@@ -2932,8 +2932,10 @@ kernel_idle:
     call arch_serial_write
 
     ; M205: run the real kernel ELF64 parser against a valid static ET_EXEC
-    ; fixture and a truncated copy. This builds only a validated load plan;
-    ; physical allocation, mappings, and CPL3 entry are later milestones.
+    ; fixture and a truncated copy. Seed the output as a previously published
+    ; plan so the truncated-header case proves failure invalidates stale state.
+    mov dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.flags], ELF64_PLAN_FLAG_VALID
+    mov dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count], 1
     lea rdi, [rel kernel_elf64_test_image]
     mov esi, 0x1000
     lea rdx, [rel kernel_elf64_test_plan]
@@ -2942,6 +2944,8 @@ kernel_idle:
     cmp eax, ELF64_STATUS_BOUNDS
     jne .elf64_plan_failed
     cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.flags], 0
+    jne .elf64_plan_failed
+    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count], 0
     jne .elf64_plan_failed
 
     lea rdi, [rel kernel_elf64_test_image]
