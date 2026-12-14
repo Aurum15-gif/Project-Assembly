@@ -3247,7 +3247,7 @@ kernel_idle:
     lea rdx, [rel kernel_elf64_backing_context]
     call kernel_elf64_prepare_initial_stack
     test eax, eax
-    jnz .elf64_backing_failed
+    jnz .elf64_initial_stack_failed
     cmp qword [rel kernel_elf64_initial_stack_rsp], (ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_FRAME_OFFSET)
     jne .elf64_backing_failed
     cmp qword [rel kernel_elf64_initial_stack_argv0], (ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET)
@@ -4427,6 +4427,16 @@ kernel_idle:
     call arch_serial_write_hex64
     jmp kernel_halt
 
+.elf64_initial_stack_failed:
+    sub rsp, 16
+    mov [rsp], rax
+    lea rdi, [rel serial_kernel_elf64_initial_stack_failed]
+    call arch_serial_write
+    mov rdi, [rsp]
+    call arch_serial_write_hex64
+    add rsp, 16
+    jmp kernel_halt
+
 .elf64_backing_failed:
     lea rdi, [rel serial_kernel_elf64_backing_failed]
     call arch_serial_write
@@ -5105,6 +5115,8 @@ serial_kernel_elf64_backing_ready:
     db 'Project Assembly: ELF64 image pages allocated, verified, zeroed and populated; still supervisor-only', 13, 10, 0
 serial_kernel_elf64_initial_stack_ready:
     db 'Project Assembly: ELF64 initial user stack frame verified: argc=1 argv[0]=hello envp=empty auxv=AT_PAGESZ,AT_ENTRY,AT_NULL RSP aligned', 13, 10, 0
+serial_kernel_elf64_initial_stack_failed:
+    db 'Project Assembly: ELF64 initial user stack frame preparation failed; status (hex): ', 0
 serial_kernel_elf64_backing_failed:
     db 'Project Assembly: ELF64 physical backing population failed; status (hex): ', 0
 serial_kernel_elf64_process_map_ready:

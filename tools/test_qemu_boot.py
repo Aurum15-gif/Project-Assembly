@@ -48,6 +48,7 @@ from qemu_boot_test import (
     USER_DESCRIPTORS_READY_MARKER,
     ELF64_BACKING_READY_MARKER,
     ELF64_INITIAL_STACK_READY_MARKER,
+    ELF64_INITIAL_STACK_FAILED_MARKER,
     ELF64_PROCESS_MAP_READY_MARKER,
     ELF64_USER_STACK_READY_MARKER,
     ELF64_PROCESS_MAP_FAILED_MARKER,
@@ -647,6 +648,9 @@ class QemuBootHarnessTests(unittest.TestCase):
             classify_serial_output(output.replace(ELF64_INITIAL_STACK_READY_MARKER, "")),
             "INCOMPLETE",
         )
+
+    def test_elf64_initial_stack_builder_failure_is_fatal(self):
+        self.assertEqual(classify_serial_output(ELF64_INITIAL_STACK_FAILED_MARKER), "FATAL")
 
     def test_elf64_private_process_mapping_and_teardown_smoke_is_required(self):
         output = ready_progress_output()

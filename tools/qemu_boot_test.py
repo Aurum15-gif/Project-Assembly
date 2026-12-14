@@ -49,6 +49,7 @@ ELF64_BACKING_FAILED_MARKER = "Project Assembly: ELF64 physical backing populati
 ELF64_PROCESS_MAP_READY_MARKER = "Project Assembly: ELF64 image pages mapped as user RX and RW+NX in a private inactive root, verified, unmapped and reclaimed; kernel root unchanged"
 ELF64_USER_STACK_READY_MARKER = "Project Assembly: ELF64 user stack verified as 16 KiB RW+NX with a non-present lower guard page and 16-byte-aligned top"
 ELF64_INITIAL_STACK_READY_MARKER = "Project Assembly: ELF64 initial user stack frame verified: argc=1 argv[0]=hello envp=empty auxv=AT_PAGESZ,AT_ENTRY,AT_NULL RSP aligned"
+ELF64_INITIAL_STACK_FAILED_MARKER = "Project Assembly: ELF64 initial user stack frame preparation failed; status (hex): "
 ELF64_PROCESS_MAP_FAILED_MARKER = "Project Assembly: ELF64 private process-root mapping/teardown smoke failed; status (hex):"
 USER_MAPPING_MARKER = "Project Assembly: private inactive root verified user RX and RW+NX page permissions; root remains inactive"
 USER_MAPPING_FAILED_MARKER = "Project Assembly: inactive-root user mapping smoke failed; stage (hex):"
@@ -142,6 +143,7 @@ FATAL_MARKERS = (
     ELF64_PLAN_FAILED_MARKER,
     ELF64_PAGE_PLAN_FAILED_MARKER,
     ELF64_BACKING_FAILED_MARKER,
+    ELF64_INITIAL_STACK_FAILED_MARKER,
     ELF64_PROCESS_MAP_FAILED_MARKER,
     USER_MAPPING_FAILED_MARKER,
 )
