@@ -2,6 +2,18 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
+## Current milestone — Stage 3 BSP TLB IPI transport (Milestone 188)
+
+M188 installs the fixed TLB shootdown IPI path on the BSP. The xAPIC sender
+uses the guarded UC ICR mapping; x2APIC uses the architectural ICR MSR. Both
+poll delivery completion with a finite budget and only send vector 0xF1. The
+IDT handler validates the current APIC ID, routes live requests to the existing
+generation-based mailbox handler, and sends the mode-specific EOI. Startup
+installs the callback under the owner-aware mutation lock and requires a real
+BSP self-IPI delivery before READY. This validates local transport only:
+application processors remain offline, and remote shootdown/AP startup are
+still pending native validation and later milestones.
+
 ## Latest completed milestone — Stage 2 scheduler and kernel threads (Milestone 187)
 
 The BSP local APIC timer is configured in periodic mode after the sealed
@@ -23,14 +35,14 @@ A-B-A-B serial output sequence before the scheduler-ready marker. This
 Stage 2's done-when test passed: QEMU observed A-B-A-B before the
 scheduler-ready and kernel READY markers in
 [native validation run #49215744385](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/49215744385).
-Stage 3 multicore bring-up is next in the roadmap.
+Stage 3 multicore bring-up continues with AP startup, per-CPU state, and remote TLB shootdown.
 
 The xAPIC register page is admitted only through the exact guarded UC mapping
 transaction, including complete page-access registry reconstruction,
 all-root alias-manifest refresh, and lifecycle-ledger publication. x2APIC
 uses architectural MSRs and skips the legacy MMIO mapping. Both legacy PICs
 remain masked. This milestone does not route external-device interrupts,
-send IPIs, or start APs.
+send INIT/SIPI, or start APs. M188 adds the fixed TLB-vector IPI path and a BSP self-delivery smoke.
 
 The Stage 1 done-when test passed on the merged M184 head in
 [native validation run #49205951441](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/49205951441).
