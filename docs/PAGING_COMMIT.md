@@ -5,7 +5,9 @@
 Milestone 24 adds the first page-table write operation, but it is not a general
 virtual-memory mapper. `paging_commit_map_4k` installs exactly one 4-KiB leaf
 PTE into a **kernel-owned, inactive page-table tree** when the complete parent
-hierarchy already exists and the selected PT slot is exactly zero.
+hierarchy already exists and the selected PT slot is exactly zero. The guarded
+entry `paging_commit_map_4k_guarded` accepts either that existing-parent plan
+or a 4-KiB missing-path plan handled by the full allocator backend.
 
 It rejects a target whose root physical page matches the current CR3 root,
 even if the current CR3 uses another PCID. It rejects plans with a missing
@@ -87,9 +89,18 @@ All failure-capable checks precede the PTE store. Any failure releases the
 lock and leaves the page table unchanged. The implementation has no rollback
 path because it performs no allocation and has exactly one final store.
 
-The backend requires IF=0 and a lock pointer. A busy lock returns an error
-rather than spinning. It does not execute `CLI`, modify CR0/CR3/CR4/EFER, or
-execute `INVLPG`. It is not called during startup.
+The backend requires IF=0 and the shared lock pointer. Ordinary calls acquire
+and release the lock. The guarded wrapper first requires IF=0, current lock ownership, and an exact
+`paging_alias_guard_held_for_range` proof for the planned physical page; it
+cannot fall back to an ordinary lock acquisition when the proof is absent.
+When the lock is already held, the single-page backend borrows it only if the
+same exact 4-KiB physical leaf remains covered by the active BEGIN tuple. A
+successful borrowed-lock commit deliberately retains the lock so the caller
+can rebuild the page-access registry, refresh the all-root manifest, and
+publish the lifecycle ledger before END. A failed borrowed-lock commit also
+leaves the lock to the caller, which must close the exact guard.
+The backend does not execute `CLI`, modify CR0/CR3/CR4/EFER, or execute
+`INVLPG`.
 
 ## Milestone 68 — registry and cache-policy gate before publication
 
@@ -115,13 +126,13 @@ required before these source-level changes can be considered executable.
 
 ## Explicit limitations and next steps
 
-The current backend only commits into a preconstructed tree with an existing
-empty PT entry. It does not create missing PDPT/PD/PT pages, reclaim allocated
-tables on rollback, install writable access windows into the page-access
-registry, unmap, handle huge-page demotion, share/clone kernel mappings, or
-activate a new root. The exclusive-ownership callback is a trust boundary and
-must be implemented by a future kernel address-space owner manager before
-this backend can be used in a runtime allocator.
+The ordinary `paging_commit_map_4k` entry commits only into a preconstructed
+tree with an existing empty PT entry. The guarded wrapper additionally delegates
+a missing-path 4-KiB plan to `paging_commit_map_full`, which allocates missing
+PDPT/PD/PT pages and rolls them back in LIFO order before publication failures.
+Neither path unmaps, handles huge-page demotion, shares/clones kernel mappings,
+or activates a new root. The exclusive-ownership callback is enforced by the
+current address-space owner context and remains a trust boundary.
 
 `tools/test_paging_commit.py` is a Python reference model. It covers active-root
 rejection, interrupt and lock policy, stale-plan detection, root/parent
@@ -129,7 +140,8 @@ ownership, writable alias translation and permissions, existing leaf conflicts,
 one-store success, and failure atomicity. These tests do not execute NASM.
 NASM remains unavailable in the current workspace, so the module has not been
 assembled or linked. QEMU/OVMF and physical-hardware testing have not been run.
-The commit routine is opt-in and not called during startup.
+The ordinary unguarded commit remains opt-in. Startup uses only the guarded
+xAPIC mapping entry, with exact MMIO ownership and cache-policy checks.
 
 
 ## Root lifecycle requirement
@@ -139,6 +151,7 @@ space has previously run with PCID enabled, its translations may remain tagged
 after it stops being current. The `table_owner_validator` root check is therefore
 a trust boundary: it must prove the root is newly constructed and has never been
 activated, or record that the address-space activation path will perform the
-required flush before reuse. The current bootstrap kernel has no address-space
-activation or PCID manager, so both commit APIs remain opt-in and are not called
-during startup.
+required flush before reuse. The current bootstrap kernel retains a never-activated candidate root and an
+explicit PCID-0 flush requirement. Startup does not activate the root; its only
+commit use is the exact guarded xAPIC mapping described in
+`docs/APIC_DISCOVERY.md`.

@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import math
 import os
+import re
 import shutil
 import signal
 import subprocess
@@ -19,11 +20,12 @@ from ovmf_firmware import are_distinct_files, resolve_ovmf_pair
 
 ROOT = Path(__file__).resolve().parents[1]
 READY_MARKER = "Project Assembly: kernel reached idle loop"
+APIC_TIMER_MARKER = "Project Assembly: APIC timer ticks counted on serial for 1 s:"
 # These ordered milestones define the startup work that must complete before
 # the kernel may claim READY. M176 runs the software activation-readiness
-# gate and M178 the kernel-root inventory handoff preflight. Immediately before
-# the idle loop, startup then performs the BSP CR3 handoff to the sealed kernel
-# root (PCID 0, full TLB flush) and must report it before READY.
+# gate and M178 the kernel-root inventory handoff preflight. After the BSP CR3
+# handoff, Stage 1 must also deliver vector-32 APIC timer ticks for a PIT-
+# referenced second and report the nonzero count before READY.
 BOOT_PROGRESS_MARKERS = (
     "Project Assembly: CPU capability discovery complete",
     "Project Assembly: physical memory inventory complete",
@@ -51,6 +53,8 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: CR3 handed off to sealed kernel root (PCID 0, full TLB flush); firmware root inactive",
     "Project Assembly: kernel root self-walk via high direct map verified code RX, stack RW+NX, and root-table alias",
     "Project Assembly: firmware root page and null page are not present in the live kernel root",
+    "Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed",
+    "Project Assembly: APIC timer ticks counted on serial for 1 s:",
 )
 FATAL_MARKERS = (
     "Project Assembly: fatal CPU exception; system halted",
@@ -67,8 +71,18 @@ class BootTestResult:
     stderr_log: Path
 
 
+def apic_timer_tick_count(output: str) -> int | None:
+    """Parse the count immediately following the first timer marker, if valid."""
+    marker_at = output.find(APIC_TIMER_MARKER)
+    if marker_at < 0:
+        return None
+    count_start = marker_at + len(APIC_TIMER_MARKER)
+    match = re.match(r" ([0-9A-Fa-f]{16})\r?\n", output[count_start:])
+    return int(match.group(1), 16) if match else None
+
+
 def missing_boot_progress(output: str) -> tuple[str, ...]:
-    """Return required startup markers that are missing or out of order."""
+    """Return required startup markers that are missing, out of order, or invalid."""
     cursor = 0
     missing = []
     for marker in BOOT_PROGRESS_MARKERS:
@@ -77,6 +91,10 @@ def missing_boot_progress(output: str) -> tuple[str, ...]:
             missing.append(marker)
         else:
             cursor = position + len(marker)
+    ready_position = output.find(READY_MARKER)
+    pre_ready_output = output if ready_position < 0 else output[:ready_position]
+    if APIC_TIMER_MARKER not in missing and apic_timer_tick_count(pre_ready_output) in (None, 0):
+        missing.append(APIC_TIMER_MARKER)
     return tuple(missing)
 
 
@@ -86,7 +104,7 @@ def missing_boot_progress(output: str) -> tuple[str, ...]:
 EXCEPTION_BOOT_PROGRESS_ALTERNATES = {}
 
 def missing_exception_boot_progress(output: str) -> tuple[str, ...]:
-    """Validate ordered startup for fault tests, accepting the documented optional-plan outcome."""
+    """Validate ordered startup and the nonzero timer count for fault-test readiness."""
     cursor = 0
     missing = []
     for marker in BOOT_PROGRESS_MARKERS:
@@ -101,6 +119,10 @@ def missing_exception_boot_progress(output: str) -> tuple[str, ...]:
             continue
         position, actual = min(matches, key=lambda item: item[0])
         cursor = position + len(actual)
+    ready_position = output.find(READY_MARKER)
+    pre_ready_output = output if ready_position < 0 else output[:ready_position]
+    if APIC_TIMER_MARKER not in missing and apic_timer_tick_count(pre_ready_output) in (None, 0):
+        missing.append(APIC_TIMER_MARKER)
     return tuple(missing)
 
 

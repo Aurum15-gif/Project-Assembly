@@ -12,7 +12,17 @@
 ;   paging_commit_map_full (also exported as paging_commit_map_4k_full)
 ;                            RDI=PAGING_COMMIT_CONTEXT *, RSI=PAGING_EDIT_PLAN *,
 ;                            RDX=PAGING_TABLE_ALLOC_CONTEXT *)
+;   paging_commit_map_4k_guarded (same registers; existing or missing-path 4-KiB)
 ;   EAX = PAGING_ERROR_* (zero on success).
+;
+; The guarded entry may borrow the global lock only if it is already owned and
+; paging_alias_guard_held_for_range proves the exact physical 4-KiB leaf is
+; covered by the active BEGIN tuple. On success it deliberately retains that
+; borrowed lock after publishing the inactive-root PTE. The caller must then
+; invoke paging_alias_guard_refresh_locked with operation 5 and the exact
+; BEGIN tuple, followed by operation 2 END. A refresh failure after publication
+; is fatal; the old manifest has been invalidated. The ordinary entry never
+; borrows a lock unless this same exact range proof succeeds.
 ;
 ; Allocation callback:
 ;   RDI=PAGE_OWNER_PAGE_TABLE, RSI=cookie -> EAX=1, RDX=one fresh page base.
@@ -49,11 +59,14 @@ EXTERN paging_commit_map_4k
 EXTERN paging_mapping_policy_validate
 EXTERN paging_aperture_authorize_commit
 EXTERN paging_global_lock_try_acquire
+EXTERN paging_global_lock_is_owned
 EXTERN paging_global_lock_release
+EXTERN paging_alias_guard_held_for_range
 
 SECTION .text
 GLOBAL paging_commit_map_full
 GLOBAL paging_commit_map_4k_full
+GLOBAL paging_commit_map_4k_guarded
 
 %define FULL_LOCAL_FRESH_PLAN      0
 %define FULL_LOCAL_WALK_RESULT   112
@@ -217,6 +230,68 @@ paging_full_check_active_snapshot:
     mov eax, PAGING_ERROR_COMMIT_CONTEXT
 .snapshot_return:
     pop rbx
+    ret
+
+; Guarded variant for one 4-KiB leaf, whether its parent PT already exists
+; or one or more intermediate tables are missing. It requires the caller to
+; hold an exact alias-guard BEGIN for the physical page. The existing-parent
+; path delegates to paging_commit_map_4k, which borrows only that exact guard;
+; the missing-path backend performs the journaled allocation transaction.
+; Both success paths retain the borrowed lock so the caller can rebuild the
+; page-access registry, refresh the sealed root manifest, publish the lifecycle
+; ledger, and only then END the guard. Post-publication failures are fatal.
+paging_commit_map_4k_guarded:
+    test rdi, rdi
+    jz .guarded_input
+    test rsi, rsi
+    jz .guarded_input
+    test rdx, rdx
+    jz .guarded_input
+    test rdi, 7
+    jnz .guarded_input
+    test rsi, 7
+    jnz .guarded_input
+    test rdx, 7
+    jnz .guarded_input
+    cmp dword [rsi + PAGING_EDIT_PLAN.plan_flags], PAGING_PLAN_FLAG_VALID
+    je .guarded_plan_supported
+    cmp dword [rsi + PAGING_EDIT_PLAN.plan_flags], (PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING)
+    jne .guarded_unsupported
+.guarded_plan_supported:
+    test dword [rsi + PAGING_EDIT_PLAN.map_flags], PAGING_MAP_FLAG_LARGE_2M
+    jnz .guarded_unsupported
+
+    ; Do not let the wrapper silently become an ordinary lock-acquiring commit:
+    ; prove the exact active BEGIN tuple before dispatching either backend.
+    push rbx
+    push rbp
+    push r12
+    mov rbx, rdi
+    mov rbp, rsi
+    mov r12, rdx
+    mov rdi, [rbp + PAGING_EDIT_PLAN.physical_address]
+    mov esi, 4096
+    call paging_alias_guard_held_for_range
+    cmp eax, 1
+    jne .guarded_guard_missing
+    mov rdi, rbx
+    mov rsi, rbp
+    mov rdx, r12
+    pop r12
+    pop rbp
+    pop rbx
+    jmp paging_commit_map_full
+.guarded_guard_missing:
+    pop r12
+    pop rbp
+    pop rbx
+    mov eax, PAGING_ERROR_COMMIT_LOCKED
+    ret
+.guarded_input:
+    mov eax, PAGING_ERROR_INPUT
+    ret
+.guarded_unsupported:
+    mov eax, PAGING_ERROR_COMMIT_UNSUPPORTED
     ret
 
 paging_commit_map_full:
@@ -438,11 +513,24 @@ paging_commit_map_4k_full:
     test rax, 0x200
     jnz .full_if_enabled
 
-    ; Acquire the same per-tree writer lock used by the simple commit backend.
+    ; Acquire the shared writer lock, or borrow it only when the caller owns
+    ; the exact alias-guard transaction covering this physical 4-KiB leaf.
     call paging_global_lock_try_acquire
     test eax, eax
-    jz .full_locked
+    jnz .full_lock_acquired
+    call paging_global_lock_is_owned
+    cmp eax, 1
+    jne .full_locked
+    mov rdi, [rbp + PAGING_EDIT_PLAN.physical_address]
+    mov esi, 4096
+    call paging_alias_guard_held_for_range
+    cmp eax, 1
+    jne .full_locked
+    mov dword [rsp + FULL_LOCAL_LOCK_HELD], 0
+    jmp .full_have_lock
+.full_lock_acquired:
     mov dword [rsp + FULL_LOCAL_LOCK_HELD], 1
+.full_have_lock:
 
     ; Regenerate and compare the complete 112-byte plan under the lock.
     mov rdi, r12
@@ -775,8 +863,11 @@ paging_commit_map_4k_full:
     mov dword [rbp + PAGING_EDIT_PLAN.missing_level], 0
     mov dword [rbp + PAGING_EDIT_PLAN.plan_flags], (PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_COMMITTED)
 
+    cmp dword [rsp + FULL_LOCAL_LOCK_HELD], 1
+    jne .full_success_lock_borrowed
     call paging_global_lock_release
     mov dword [rsp + FULL_LOCAL_LOCK_HELD], 0
+.full_success_lock_borrowed:
     mov rax, [r12 + PAGING_EDIT_CONTEXT.paging_info]
     mov dword [rax + PAGING_INFO.last_error], PAGING_ERROR_NONE
     xor eax, eax

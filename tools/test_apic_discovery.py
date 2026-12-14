@@ -358,15 +358,39 @@ class ApicSourceContractTests(unittest.TestCase):
         self.assertEqual(ENTRY.count("call madt_parse"), 1)
 
     def test_startup_keeps_ap_start_and_apic_writes_disabled(self) -> None:
-        for forbidden in (r"(?m)^\s*wrmsr\b", r"(?m)^\s*sti\b", r"(?m)^\s*invlpg\b"):
-            self.assertIsNone(__import__("re").search(forbidden, ENTRY, flags=__import__("re").IGNORECASE))
+        # Stage 1: APIC timer programming (wrmsr) and interrupt enable (sti)
+        # are allowed only after the BSP runs on the sealed kernel root.
+        import re
+        activation = ENTRY.index("call paging_root_set_activate_kernel_root")
+        before = ENTRY[:activation]
+        for forbidden in (r"(?m)^\s*wrmsr\b", r"(?m)^\s*sti\b"):
+            self.assertIsNone(re.search(forbidden, before, flags=re.IGNORECASE))
+        self.assertIsNone(re.search(r"(?m)^\s*invlpg\b", ENTRY, flags=re.IGNORECASE))
         self.assertIn("AP startup remains offline", ENTRY)
 
     def test_startup_apic_probe_is_nonfatal_and_after_smp_initialization(self) -> None:
         self.assertIn("call apic_probe_bsp", ENTRY)
         self.assertIn(".apic_probe_unavailable:", ENTRY)
         self.assertLess(ENTRY.index("call paging_smp_init"), ENTRY.index("call apic_probe_bsp"))
-        self.assertLess(ENTRY.index("call apic_probe_bsp"), ENTRY.index("call mmio_registry_init"))
+        self.assertLess(ENTRY.index("call apic_probe_bsp"), ENTRY.index("call lapic_validate_resource_ownership"))
+        self.assertLess(ENTRY.index("call lapic_validate_resource_ownership"), ENTRY.index("call mmio_registry_init"))
+        self.assertLess(ENTRY.index("call mmio_registry_init"), ENTRY.index("call mmio_registry_claim"))
+        self.assertLess(ENTRY.index("mov edi, 1", ENTRY.index("call mmio_registry_init")), ENTRY.index("call mmio_registry_claim"))
+        self.assertLess(ENTRY.index("call mmio_registry_claim"), ENTRY.index("mov edi, 2", ENTRY.index("call mmio_registry_claim")))
+        self.assertIn("serial_lapic_ownership_ready", ENTRY)
+        self.assertIn("serial_lapic_ownership_unavailable", ENTRY)
+        self.assertIn("serial_lapic_claim_ready", ENTRY)
+        self.assertIn("serial_lapic_claim_unavailable", ENTRY)
+        self.assertIn("lapic_claim_transaction_fatal", ENTRY)
+        self.assertLess(ENTRY.index("call mmio_registry_claim"), ENTRY.index("call mmio_registry_authorize_mapping"))
+        self.assertLess(ENTRY.index("call mmio_registry_authorize_mapping"), ENTRY.index("call cache_policy_range_is_uc"))
+        self.assertLess(ENTRY.index("call cache_policy_range_is_uc"), ENTRY.index("mov edi, 2", ENTRY.index("call mmio_registry_claim")))
+        self.assertIn("PAGING_MAP_FLAG_WRITE", ENTRY)
+        self.assertIn("PAGING_MAP_FLAG_NX", ENTRY)
+        self.assertIn("PAGING_MAP_FLAG_PWT", ENTRY)
+        self.assertIn("PAGING_MAP_FLAG_PCD", ENTRY)
+        self.assertIn("serial_lapic_mapping_policy_ready", ENTRY)
+        self.assertIn("no page-table entry installed", ENTRY)
 
     def test_apic_module_is_in_both_kernel_link_outputs(self) -> None:
         self.assertIn('"$ROOT/kernel/cpu/apic.asm"', BUILD)

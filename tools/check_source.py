@@ -31,6 +31,7 @@ DIRECT_MAP = (ROOT / "kernel/mm/direct_map.asm").read_text()
 DIRECT_MAP_INSTALL_INFO = (ROOT / "include/direct_map_install.inc").read_text()
 DIRECT_MAP_INSTALL = (ROOT / "kernel/mm/direct_map_install.asm").read_text()
 ADDRESS_SPACE_BUILD = (ROOT / "kernel/mm/address_space_build.asm").read_text()
+ADDRESS_SPACE_BUILD_ABI = (ROOT / "include/address_space_build.inc").read_text()
 CACHE_POLICY_INFO = (ROOT / "include/cache_policy.inc").read_text()
 CACHE_POLICY = (ROOT / "kernel/mm/cache_policy.asm").read_text()
 PAGING_INFO = (ROOT / "include/paging.inc").read_text()
@@ -167,6 +168,17 @@ if set(idt_installations) != set(range(32)):
 for vector, (stub, _ist) in idt_installations.items():
     if stub != vector:
         raise AssertionError(f"IDT vector {vector} points to exception stub {stub}")
+timer_gate = re.search(
+    r"lea rdi, \[rel idt_table \+ \(32 \* BSP_IDT_GATE_BYTES\)\]\s+"
+    r"lea rsi, \[rel isr_timer_irq32\]\s+xor edx, edx\s+call idt_set_gate",
+    ARCH,
+)
+if not timer_gate:
+    raise AssertionError("IDT vector 32 is not bound to the timer IRQ entry stub")
+if "global arch_register_timer_irq_handler" not in ARCH or "call kernel_timer_irq_dispatch" not in ARCH:
+    raise AssertionError("Timer IRQ registration/dispatch path is incomplete")
+if 'include "include/irq_dispatch.inc"' not in ARCH or "IRQ_FRAME_VECTOR_OFFSET" not in ARCH:
+    raise AssertionError("Timer dispatch must consume the shared normalized interrupt-frame ABI")
 expected_ist = {2: 2, 8: 1, 18: 3}
 for vector in range(32):
     _stub, ist = idt_installations[vector]
@@ -670,8 +682,8 @@ if 'extern paging_walk_virtual' not in KERNEL or 'call paging_walk_virtual' not 
     raise AssertionError("Kernel does not exercise the trusted paging resolver")
 if 'extern paging_resolve_uefi_identity' not in KERNEL or 'paging_resolve_uefi_identity]' not in KERNEL:
     raise AssertionError("Kernel does not supply the UEFI identity resolver callback")
-if 'call paging_plan_map_4k' in KERNEL:
-    raise AssertionError("Read-only mapping preflight must not be enabled in startup yet")
+if "call paging_plan_map_4k" not in KERNEL:
+    raise AssertionError("The BSP xAPIC LAPIC mapping preflight must run during startup")
 if KERNEL.index("call cpu_detect") > KERNEL.index("call paging_capture_context"):
     raise AssertionError("Paging context capture must follow CPU capability discovery")
 if KERNEL.index("cmp dword [r12 + BI_SIZE], BOOTINFO_SIZE") > KERNEL.index("call paging_walk_virtual"):
@@ -770,8 +782,10 @@ if "kernel/mm/paging_commit.asm" not in BUILD or "kernel-paging-commit.o" not in
     raise AssertionError("Paging commit module is not included in the kernel build")
 if "kernel-paging-commit.o" not in (ROOT / "build.sh").read_text():
     raise AssertionError("Paging commit object is not linked into the kernel")
-if "call paging_commit_map_4k" in KERNEL:
-    raise AssertionError("Inactive-root page-table commit must remain opt-in, not run at startup")
+if "call paging_commit_map_4k_guarded" not in KERNEL:
+    raise AssertionError("The BSP xAPIC LAPIC mapping must use the exact-guarded commit path")
+if re.search(r"call\s+paging_commit_map_4k(?:\s|$)", KERNEL):
+    raise AssertionError("Startup must not use the unguarded 4-KiB page-table commit entry")
 if "tools/test_paging_commit.py" not in makefile or "tools/test_paging_commit.py" not in makefile.split("py_compile", 1)[1]:
     raise AssertionError("Paging commit reference tests are missing from make check/py_compile")
 commit_struct = re.search(r"struc PAGING_COMMIT_CONTEXT\n(.*?)endstruc", PAGING_INFO, re.S)
@@ -1189,6 +1203,71 @@ for token in (
     elif token not in PAGING_SPACE and token not in PAGING_INFO:
         raise AssertionError(f"Address-space lifecycle backend is missing: {token}")
 
+space_register = PAGING_SPACE.split("paging_space_register_verified:", 1)[1].split(
+    "paging_space_unregister_unmapped:", 1
+)[0]
+for token in (
+    "EXTERN paging_global_lock_is_owned",
+    "EXTERN paging_alias_guard_held_for_range",
+    ".register_lock_acquired:",
+    ".register_have_lock:",
+    "mov qword [rsp + SPACE_LOCAL_LOCK], 0",
+):
+    if token not in PAGING_SPACE:
+        raise AssertionError(f"Guarded ledger registration is missing: {token}")
+if not (
+    space_register.index("call paging_global_lock_try_acquire")
+    < space_register.index("call paging_global_lock_is_owned")
+    < space_register.index("call paging_alias_guard_held_for_range")
+    < space_register.index(".register_have_lock:")
+):
+    raise AssertionError("Ledger lock borrowing must prove current ownership and exact alias-guard coverage")
+borrowed_lock = space_register.split("call paging_alias_guard_held_for_range", 1)[1].split(
+    ".register_lock_acquired:", 1
+)[0]
+if "mov qword [rsp + SPACE_LOCAL_LOCK], 0" not in borrowed_lock:
+    raise AssertionError("Borrowed ledger lock must remain caller-owned")
+unlock_block = space_register.split(".unlock:", 1)[1].split(".return:", 1)[0]
+if not (
+    "test rbx, rbx" in unlock_block
+    and "call paging_global_lock_release" in unlock_block
+):
+    raise AssertionError("Ledger registration must release only a lock it acquired itself")
+if not (
+    space_register.index("test rax, 0x200")
+    < space_register.index("call paging_global_lock_try_acquire")
+    < space_register.index("call paging_global_lock_is_owned")
+    < space_register.index("call paging_alias_guard_held_for_range")
+    < space_register.index(".register_have_lock:")
+):
+    raise AssertionError("Guarded ledger borrowing must occur only after IF-clear validation")
+
+page_access_register = PAGE_ACCESS.split("page_access_register_verified:", 1)[1].split(
+    "page_access_zero_owned:", 1
+)[0]
+generation_change = page_access_register.split(
+    "cmp rax, [rbx + PAGE_ACCESS_INFO.allocator_generation]", 1
+)[1].split(".reg_generation_current:", 1)[0]
+if not (
+    "mov dword [rbx + PAGE_ACCESS_INFO.mapping_count], 0" in generation_change
+    and "mov [rbx + PAGE_ACCESS_INFO.allocator_generation], rax" in generation_change
+):
+    raise AssertionError("Allocator generation changes must invalidate stale page-access rows")
+
+access_refresh = PAGE_ALLOCATOR.split("page_allocator_mapping_refresh_access:", 1)[1].split(
+    "; M173 startup smoke", 1
+)[0]
+for token in (
+    "call page_access_init",
+    "PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.target_paging_info",
+    "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count",
+    "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer",
+    "call page_access_register_verified",
+    "cmp [r15 + PAGE_ACCESS_INFO.mapping_count], ecx",
+    "PAGE_ACCESS_INFO.allocator_generation",
+):
+    if token not in access_refresh:
+        raise AssertionError(f"Complete page-access registry refresh is missing: {token}")
 space_structs = {
     "PAGING_SPACE_INFO": (64, {"flags": 0, "last_error": 4, "root_physical": 8,
                                 "generation": 16, "mapping_count": 24, "mapping_capacity": 28,
@@ -1227,8 +1306,10 @@ if "kernel/mm/paging_space.asm" not in BUILD or "kernel-paging-space.o" not in B
 # Startup has one deliberately negative paging_space_init probe: two
 # distinct metadata records describe the same live CR3 root, so the API must
 # return PAGING_SPACE_ERROR_ACTIVE_ROOT before taking the lock or clearing the
-# caller's mapping ledger. All mutating address-space lifecycle APIs remain
-# disconnected from startup.
+# caller's mapping ledger. The only permitted lifecycle mutation is the single
+# paging_space_register_verified call inside the exact-guarded LAPIC mapping
+# transaction below; unregister, unmap, sealing, and AP-resource mutations
+# remain disconnected from startup.
 if KERNEL.count("call paging_space_init") != 1:
     raise AssertionError("Startup must contain exactly one active-root rejection probe")
 active_root_probe_start = KERNEL.find(
@@ -1259,12 +1340,17 @@ for token in (
 ):
     if token not in active_root_probe:
         raise AssertionError(f"Active-root rejection probe is missing: {token}")
-if any(f"call {name}" in KERNEL for name in (
-    "paging_space_register_verified", "paging_space_unregister_unmapped",
-    "paging_space_seal_for_activation", "paging_space_unmap_page",
+for name in (
+    "paging_space_unregister_unmapped",
+    "paging_space_seal_for_activation",
+    "paging_space_unmap_page",
     "ap_trampoline_resources_map",
-)):
-    raise AssertionError("Mutating address-space lifecycle APIs must remain opt-in and disconnected from startup")
+):
+    if f"call {name}" in KERNEL:
+        raise AssertionError(f"Unrelated address-space lifecycle mutation must remain disconnected from startup: {name}")
+lapic_lifecycle_startup = KERNEL.split("; A claimed xAPIC page is mapped only after", 1)[1].split(".lapic_mapping_done:", 1)[0]
+if KERNEL.count("call paging_space_register_verified") != 1 or "call paging_space_register_verified" not in lapic_lifecycle_startup:
+    raise AssertionError("Startup may publish only the exact guarded BSP LAPIC mapping in the lifecycle ledger")
 if "tools/test_paging_space.py" not in makefile or "tools/test_paging_space.py" not in makefile.split("py_compile", 1)[1]:
     raise AssertionError("Address-space lifecycle reference tests are missing from make check/py_compile")
 pair_block = PAGING_SPACE.split("paging_space_validate_pair:", 1)[1].split("; RDI=table PA", 1)[0]
@@ -1508,6 +1594,22 @@ if "tools/test_direct_map_install.py" not in MAKEFILE or "tools/test_direct_map_
     raise AssertionError("Direct-map installer reference tests are not in make check/py_compile")
 if "call address_space_build_inactive" not in KERNEL or "call address_space_build_seal" not in KERNEL:
     raise AssertionError("M175 inactive direct-map + boot-continuity build/seal is not wired into startup")
+# Dedicated LAPIC ledger owner is bound to the exact preflighted physical page.
+lapic_owner = ADDRESS_SPACE_BUILD.split(
+    "address_space_build_validate_mapping_owner:", 1
+)[1].split("address_space_build_inactive:", 1)[0]
+for token in (
+    "cmp r13d, 0x4C415049",
+    "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base",
+    "PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX",
+    ".mapping_owner_classify:",
+):
+    if token not in lapic_owner:
+        raise AssertionError(f"Exact LAPIC ledger-owner validation is missing: {token}")
+if "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 32" not in ADDRESS_SPACE_BUILD_ABI:
+    raise AssertionError("LAPIC owner-context ABI size changed without audit")
+if "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base" not in KERNEL:
+    raise AssertionError("Startup does not bind LAPIC owner context to the probed MADT base")
 if "DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE" not in DIRECT_MAP_INSTALL:
     raise AssertionError("Installer success state does not distinguish a completed inactive build")
 build_call = KERNEL.index("call address_space_build_inactive")
@@ -1517,6 +1619,43 @@ mapping_success_guard = KERNEL.rfind("cmp dword [rel page_allocator_mapping_smok
 refresh_call = KERNEL.index("call page_allocator_mapping_refresh_access", build_call)
 if build_call <= mapping_smoke_call or mapping_success_guard <= mapping_smoke_call:
     raise AssertionError("Inactive address-space build must follow a successful M173 mapping/unmapping smoke")
+seal_generation = ADDRESS_SPACE_BUILD.split("address_space_build_seal:", 1)[1].split(
+    "GLOBAL address_space_build_prepare_activation", 1
+)[0]
+for token in (
+    "mov r14, [rax + PAGE_ALLOCATOR_INFO.generation]",
+    "mov rcx, [r13 + BOOT_MAP_CONTEXT.page_allocator_info]",
+    "cmp rax, rcx",
+    "cmp r14, rdx",
+    "jb .seal_generation",
+    "mov [r10 + ADDRESS_SPACE_BUILD_INFO.sealed_generation], r14",
+):
+    if token not in seal_generation:
+        raise AssertionError(f"Final allocator-generation seal is missing: {token}")
+
+activation_generation = ADDRESS_SPACE_BUILD.split(
+    "address_space_build_prepare_activation:", 1
+)[1].split("GLOBAL address_space_build_verify_transition_preconditions", 1)[0]
+for token in (
+    "cmp rdx, [rsp + 144]",
+    "ja .activation_allocator",
+    "cmp rcx, [rsp + 144]",
+    "mov [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation], rax",
+):
+    if token not in activation_generation:
+        raise AssertionError(f"Activation final-generation policy is missing: {token}")
+
+transition_generation = ADDRESS_SPACE_BUILD.split(
+    "address_space_build_verify_transition_preconditions:", 1
+)[1].split("GLOBAL address_space_build_verify_fault_path", 1)[0]
+if transition_generation.count("ja .precond_bad_allocator") < 1 or "ja .precond_generation_locked" not in transition_generation:
+    raise AssertionError("Transition precondition must treat boot-map generation as a lower bound")
+
+startup_refresh = KERNEL.split("call page_allocator_mapping_refresh_access", 1)[1].split(
+    "call address_space_build_seal", 1
+)[0]
+if "cmp rax, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.allocator_generation]" not in startup_refresh or "jb .address_space_access_refresh_failed" not in startup_refresh:
+    raise AssertionError("Startup must permit only allocator generations at or above the boot-map baseline")
 if not (build_call < refresh_call < seal_call):
     raise AssertionError("Page-access registry reconciliation must occur after both installers and before sealing")
 for token in (
@@ -1886,6 +2025,37 @@ if "tools/test_ecam_resource_ownership.py" not in MAKEFILE:
     raise AssertionError("PCIe ECAM resource-ownership reference tests are not in make check")
 print("PCIe ECAM: exactly one UC-capable EFI MMIO owner required; overlapping memory descriptors and boot reservations rejected; mapping and hardware access remain disabled.")
 
+# BSP Local APIC ownership preflight: validate the MADT page against the complete
+# UEFI memory inventory before the alias-guarded registry claim.
+LAPIC_OWNERSHIP = (ROOT / "kernel/bus/lapic_ownership.asm").read_text()
+if "kernel/bus/lapic_ownership.asm" not in BUILD or "kernel-lapic-ownership.o" not in BUILD:
+    raise AssertionError("BSP Local APIC ownership validator is not assembled and linked")
+if BUILD.count('"$BUILD/obj/kernel-lapic-ownership.o"') != 3:
+    raise AssertionError("BSP Local APIC ownership validator must be linked into both kernel outputs")
+for token in (
+    "GLOBAL lapic_validate_resource_ownership", "GLOBAL lapic_mapping_target_validate", "MADT_FLAG_VALID",
+    "MADT_FLAG_TRUNCATED", "MADT_INFO.local_apic_address",
+    "MEMORY_MAP_FLAG_VALID", "MEMORY_MAP_INFO.stored_count",
+    "EFI_MEMORY_MAPPED_IO", "MEMORY_RANGE_FLAG_MMIO",
+    "MEMORY_RANGE_FLAG_MAP_INELIGIBLE", "EFI_MEMORY_UC",
+    "MEMORY_MAP_MAX_RESERVATIONS", "fixed_records_disjoint",
+    "inventory_storage_disjoint",
+    "cmp esi, 0x4C415049",
+    "PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD",
+    "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base",
+):
+    if token not in LAPIC_OWNERSHIP:
+        raise AssertionError(f"BSP Local APIC ownership validator is missing {token}")
+LAPIC_OWNERSHIP_CODE = "\n".join(line.split(";", 1)[0] for line in LAPIC_OWNERSHIP.splitlines())
+for forbidden in (r"\bin\s+", r"\bout\s+", r"\brdmsr\b", r"\bwrmsr\b",
+                  r"\bmov\s+cr[0-4]\s*,", r"\binvlpg\b"):
+    if re.search(forbidden, LAPIC_OWNERSHIP_CODE, re.IGNORECASE):
+        raise AssertionError(f"BSP Local APIC ownership preflight must remain metadata-only: {forbidden}")
+if "tools/test_lapic_resource_ownership.py" not in MAKEFILE:
+    raise AssertionError("BSP Local APIC ownership reference tests are not in make check")
+print("BSP Local APIC: exact UC MMIO ownership and xAPIC mapping target are validated; startup conditionally maps only the xAPIC page in the inactive root and never dereferences it.")
+
+
 
 # PCIe ECAM authorization composes every earlier preflight with the exclusive
 # resource registry under a caller-provided global alias/map-mutation guard.
@@ -1977,7 +2147,12 @@ if BUILD.count('"$BUILD/obj/kernel-paging-alias-guard.o"') != 3:
     raise AssertionError("Page-table alias guard must be linked into both kernel outputs")
 for token in (
     "GLOBAL paging_alias_guard_callback",
+    "GLOBAL paging_alias_guard_refresh_locked",
     "GLOBAL paging_global_mutation_lock",
+    "cmp rdi, 5",
+    ".manifest_refresh_success:",
+    "call paging_alias_guard_held_for_range",
+    "refresh scans rebuild, not verify, the manifest",
     "call paging_global_lock_try_acquire",
     "PAGING_ROOT_SET_FLAGS_REQUIRED",
     "PAGING_ROOT_FLAG_FIRMWARE_COVERED",
@@ -1988,6 +2163,19 @@ for token in (
 ):
     if token not in PAGING_ALIAS_GUARD and token not in PAGING_ALIAS_GUARD_ABI and token not in PAGING_SMP:
         raise AssertionError(f"Page-table alias guard is missing {token}")
+FULL_PAGING_COMMIT = (ROOT / "kernel/mm/paging_commit_full.asm").read_text()
+if "GLOBAL paging_commit_map_4k_guarded" not in FULL_PAGING_COMMIT:
+    raise AssertionError("Full paging commit lacks the guarded 4-KiB publication entry")
+if "call paging_alias_guard_held_for_range" not in FULL_PAGING_COMMIT:
+    raise AssertionError("Guarded full commit must borrow only an exact active range guard")
+guarded_entry = FULL_PAGING_COMMIT.split("paging_commit_map_4k_guarded:", 1)[1].split("paging_commit_map_full:", 1)[0]
+for token in ("call paging_alias_guard_held_for_range", "PAGING_EDIT_PLAN.physical_address", "mov esi, 4096", "PAGING_ERROR_COMMIT_LOCKED"):
+    if token not in guarded_entry:
+        raise AssertionError(f"Guarded commit entry does not enforce its exact BEGIN tuple: {token}")
+if ".full_success_lock_borrowed:" not in FULL_PAGING_COMMIT:
+    raise AssertionError("Guarded full commit must retain the borrowed lock after PTE publication")
+if "call paging_global_lock_release" in FULL_PAGING_COMMIT.split(".full_success_lock_borrowed:", 1)[1].split(".full_active_root:", 1)[0]:
+    raise AssertionError("Guarded full commit must leave the lock held for manifest refresh")
 for writer_name, writer_text in (
     ("4-KiB commit", (ROOT / "kernel/mm/paging_commit.asm").read_text()),
     ("full commit", (ROOT / "kernel/mm/paging_commit_full.asm").read_text()),
@@ -1997,12 +2185,77 @@ for writer_name, writer_text in (
         raise AssertionError(f"{writer_name} does not enforce the shared page-table mutation lock")
 if "call paging_alias_guard_callback" not in KERNEL or "mov edi, 3" not in KERNEL:
     raise AssertionError("Startup must use only the validate-and-seal root-inventory alias-guard operation")
-if "mov edi, 1" in KERNEL or "mov edi, 2" in KERNEL:
-    raise AssertionError("Startup must not begin or end a physical MMIO alias reservation")
 if KERNEL.index("call paging_alias_guard_callback") > KERNEL.index("call mmio_registry_init"):
     raise AssertionError("The MMIO registry must be initialized only after the complete root scan")
-if "call pcie_ecam_authorize_resource" in KERNEL or "call mmio_registry_claim" in KERNEL:
-    raise AssertionError("Startup must not authorize or claim device MMIO resources")
+if KERNEL.count("mov edi, 1") != 2 or KERNEL.count("mov edi, 2") != 3:
+    raise AssertionError("Startup must have one LAPIC claim BEGIN/END and one mapping BEGIN with success/abort END sites")
+if KERNEL.count("call mmio_registry_claim") != 1:
+    raise AssertionError("Startup must make exactly one conditional BSP LAPIC registry claim")
+lapic_begin = KERNEL.index("mov edi, 1", KERNEL.index("call mmio_registry_init"))
+lapic_claim = KERNEL.index("call mmio_registry_claim")
+lapic_end = KERNEL.index("mov edi, 2", lapic_claim)
+if not (KERNEL.index("call mmio_registry_init") < lapic_begin < lapic_claim < lapic_end):
+    raise AssertionError("BSP LAPIC claim must be nested inside its exact alias-guard transaction")
+if "MMIO_RESOURCE_KIND_LAPIC" not in KERNEL or "lapic_mmio_handle" not in KERNEL:
+    raise AssertionError("BSP LAPIC claim must retain a typed resource handle")
+if KERNEL.count("call mmio_registry_authorize_mapping") != 1 or KERNEL.count("call cache_policy_range_is_uc") != 1:
+    raise AssertionError("BSP LAPIC must pre-authorize one exact UC mapping policy")
+if not (lapic_claim < KERNEL.index("call mmio_registry_authorize_mapping") < KERNEL.index("call cache_policy_range_is_uc") < lapic_end):
+    raise AssertionError("BSP LAPIC mapping authorization and PAT/MTRR proof must run inside the alias-guard transaction")
+for token in ("PAGING_MAP_FLAG_WRITE", "PAGING_MAP_FLAG_NX", "PAGING_MAP_FLAG_PWT", "PAGING_MAP_FLAG_PCD"):
+    if token not in KERNEL:
+        raise AssertionError(f"BSP LAPIC future mapping must request supervisor RW/NX PAT index 3: {token}")
+if "lapic_claim_transaction_fatal" not in KERNEL:
+    raise AssertionError("A failed alias-guard END must halt rather than continue with the global lock held")
+
+lapic_map_start = KERNEL.index("; A claimed xAPIC page is mapped only after")
+lapic_map_end = KERNEL.index(".lapic_mapping_done:", lapic_map_start)
+lapic_map = KERNEL[lapic_map_start:lapic_map_end]
+for token in (
+    "call paging_alias_guard_callback",
+    "call paging_plan_map_4k",
+    "call paging_commit_map_4k_guarded",
+    "call page_allocator_mapping_refresh_access",
+    "mov edi, 5",
+    "call paging_space_register_verified",
+    "mov edi, 2",
+    "call paging_alias_guard_callback",
+):
+    if token not in lapic_map:
+        raise AssertionError(f"xAPIC mapping transaction is missing {token}")
+lapic_success = lapic_map.split(".lapic_mapping_abort_guard:", 1)[0]
+lapic_order = (
+    "call paging_alias_guard_callback",
+    "call paging_plan_map_4k",
+    "call paging_commit_map_4k_guarded",
+    "call page_allocator_mapping_refresh_access",
+    "mov edi, 5",
+    "call paging_alias_guard_callback",
+    "call paging_space_register_verified",
+    "mov edi, 2",
+    "call paging_alias_guard_callback",
+)
+lapic_positions = []
+lapic_cursor = 0
+for token in lapic_order:
+    position = lapic_success.index(token, lapic_cursor)
+    lapic_positions.append(position)
+    lapic_cursor = position + len(token)
+if lapic_positions != sorted(lapic_positions):
+    raise AssertionError("xAPIC mapping must refresh access/alias registries and publish the ledger before guard END")
+if "direct_map_table_alloc_context" not in lapic_map or "direct_map_table_cookie" not in KERNEL:
+    raise AssertionError("xAPIC missing-path commit must reuse the persistent startup table journal")
+for token in ("PAGING_SPACE_INFO.mapping_capacity", "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity", "PAGE_ACCESS_INFO.mapping_capacity", "PAGING_SPACE_INFO.generation], -1"):
+    if token not in lapic_map:
+        raise AssertionError(f"xAPIC mapping must preflight post-publication metadata capacity: {token}")
+    if lapic_map.index(token) > lapic_map.index("call paging_commit_map_4k_guarded"):
+        raise AssertionError(f"xAPIC metadata capacity preflight must precede PTE commit: {token}")
+if "lapic_mapping_target_validate" not in lapic_map or "lapic_mmio_handle" not in lapic_map:
+    raise AssertionError("xAPIC plan/commit must bind the exact LAPIC target and live MMIO handle")
+if ".lapic_mapping_fatal_locked:" not in lapic_map:
+    raise AssertionError("xAPIC post-publication failures must halt with the guard lock retained")
+if "call pcie_ecam_authorize_resource" in KERNEL:
+    raise AssertionError("Startup must not authorize ECAM resources")
 if "call paging_root_set_init_active" not in KERNEL:
     raise AssertionError("Startup must initialize the inherited active-root inventory")
 if "GLOBAL paging_root_set_finalize_retired" not in PAGING_ROOT_SET:
@@ -2118,7 +2371,9 @@ for earlier, later in (
     ("call acpi_discover", "call madt_parse"),
     ("call madt_parse", "call paging_smp_init"),
     ("call paging_smp_init", "call apic_probe_bsp"),
-    ("call apic_probe_bsp", "call mmio_registry_init"),
+    ("call apic_probe_bsp", "call lapic_validate_resource_ownership"),
+    ("call lapic_validate_resource_ownership", "call mmio_registry_init"),
+    ("call mmio_registry_init", "call mmio_registry_claim"),
 ):
     if earlier not in KERNEL or later not in KERNEL or KERNEL.index(earlier) >= KERNEL.index(later):
         raise AssertionError(f"BSP APIC startup ordering is invalid: {earlier} must precede {later}")
@@ -2126,7 +2381,34 @@ if KERNEL.count("call acpi_discover") != 1 or KERNEL.count("call madt_parse") !=
     raise AssertionError("ACPI root and MADT discovery must each execute exactly once")
 if "call apic_prepare_startup_sequence" in KERNEL or "call paging_smp_install_ipi_sender" in KERNEL:
     raise AssertionError("AP startup planning/transport must remain disconnected from startup")
-print("BSP APIC: read-only IA32_APIC_BASE/x2APIC identity verified against MADT; INIT/SIPI templates only, with AP startup and IPI delivery disabled.")
+apic_timer_startup = KERNEL.split("kernel_idle:", 1)[1].split(".idle_loop:", 1)[0]
+for token in (
+    "call arch_register_timer_irq_handler",
+    "mov dword [rbx + 0x080], 0",
+    "mov dword [rbx + 0x0F0], 0x1FF",
+    "mov dword [rbx + 0x320], 0x20020",
+    "mov ecx, 0x808",
+    "mov ecx, 0x80F",
+    "mov ecx, 0x832",
+    "mov ecx, 0x83E",
+    "mov ecx, 0x838",
+    "mov ecx, 100",
+    "mov ax, 11932",
+    "sti",
+    "cli",
+    "serial_apic_timer_ready",
+):
+    if token not in apic_timer_startup:
+        raise AssertionError(f"Stage 1 APIC timer startup is missing: {token}")
+if apic_timer_startup.index("sti") > apic_timer_startup.index("mov ecx, 100"):
+    raise AssertionError("APIC timer must be enabled before the one-second reference interval")
+if KERNEL.index("call paging_root_set_activate_kernel_root") > KERNEL.index("mov dword [rbx + 0x080], 0"):
+    raise AssertionError("xAPIC register access must follow the kernel-root handoff")
+if "kernel_apic_timer_ticks" not in KERNEL or "mov ecx, 0x80B" not in KERNEL or "mov dword [rax + 0x0B0], 0" not in KERNEL:
+    raise AssertionError("Vector-32 hardware dispatch must count APIC ticks and issue mode-specific EOI")
+if "Project Assembly: APIC timer ticks counted on serial for 1 s:" not in KERNEL:
+    raise AssertionError("Stage 1 timer completion must be reported on serial")
+print("BSP APIC: read-only mode discovery plus guarded LAPIC mapping; Stage 1 enables periodic xAPIC/x2APIC timer delivery and counts one PIT-referenced second.")
 
 
 def _exported_code_outside_text() -> list[str]:

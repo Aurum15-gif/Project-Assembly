@@ -41,7 +41,7 @@ def readiness_error(s: State) -> str | None:
         return "allocator"
     if not s.allocator_generation or s.direct_generation > s.allocator_generation:
         return "allocator"
-    if s.boot_generation != s.allocator_generation or s.sealed_generation != s.allocator_generation:
+    if s.boot_generation > s.allocator_generation or s.sealed_generation != s.allocator_generation:
         return "stale"
     if not s.candidate_root or s.candidate_root == s.active_root:
         return "active-root"
@@ -62,12 +62,16 @@ class ActivationReadinessTests(unittest.TestCase):
         s = State(boot_allocator=2)
         self.assertEqual(readiness_error(s), "allocator")
 
-    def test_allocator_generation_change_blocks_readiness(self):
+    def test_allocator_generation_change_without_new_seal_blocks_readiness(self):
         s = State(allocator_generation=43)
         self.assertEqual(readiness_error(s), "stale")
 
-    def test_boot_install_generation_must_be_current(self):
-        s = State(boot_generation=41)
+    def test_boot_install_generation_may_precede_final_allocator_seal(self):
+        s = State(allocator_generation=43, boot_generation=42, sealed_generation=43)
+        self.assertIsNone(readiness_error(s))
+
+    def test_boot_install_generation_cannot_exceed_final_allocator(self):
+        s = State(allocator_generation=42, boot_generation=43, sealed_generation=42)
         self.assertEqual(readiness_error(s), "stale")
 
     def test_page_accounting_must_balance(self):

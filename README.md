@@ -2,13 +2,25 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — firmware isolation after activation (Milestone 181)
+## Current milestone — Stage 1 APIC timer (Milestone 183)
 
-Running on its own root, the kernel verifies that the retired firmware root
-page's old identity address and the null page are not present in its address
-space. This checks those two aliases; it does not claim that every former
-firmware page-table page is inaccessible through all possible aliases.
+The BSP local APIC timer is configured in periodic mode after the sealed
+kernel-root handoff. IDT vector 32 dispatches a registered callback, counts
+hardware timer deliveries, and sends the mode-specific EOI in xAPIC or
+x2APIC mode. A bounded PIT channel-2 reference interval measures one second;
+startup requires a nonzero tick count and reports it on serial before READY.
 
+The xAPIC register page is admitted only through the exact guarded UC mapping
+transaction, including complete page-access registry reconstruction,
+all-root alias-manifest refresh, and lifecycle-ledger publication. x2APIC
+uses architectural MSRs and skips the legacy MMIO mapping. Both legacy PICs
+remain masked. This milestone does not route external-device interrupts,
+send IPIs, or start APs.
+
+The source-level and QEMU boot-gate requirements are in place, but Stage 1 is
+not complete until the OVMF/QEMU done-when test passes with the one-second
+serial tick-count marker. Native assembly/link and `make check` validation
+also remain outstanding in the current execution environment.
 ## Roadmap
 
 The 1.0 goal and the ordered stages to reach it are in [ROADMAP.md](ROADMAP.md).
@@ -17,7 +29,7 @@ The 1.0 goal and the ordered stages to reach it are in [ROADMAP.md](ROADMAP.md).
 
 Full list of every milestone (M0 onward): [`docs/MILESTONES.md`](docs/MILESTONES.md).
 
-See [docs/MILESTONE_HISTORY.md](docs/MILESTONE_HISTORY.md) for milestones 63–180, and
+See [docs/MILESTONE_HISTORY.md](docs/MILESTONE_HISTORY.md) for milestones 63–181, and
 [docs/progress/](docs/progress/) for per-milestone progress notes.
 
 ## Kernel and platform foundation
@@ -54,7 +66,7 @@ M161 adds `page_allocator_allocate`, a bounded first-fit allocator for contiguou
 
 The new API is metadata-only: it does not zero or map physical pages, create page tables, or modify CR3/TLB state. It is assembled, linked, and covered by reference/source-contract tests, but normal startup does not call it and no QEMU runtime allocation or candidate-root construction is claimed. The system remains BSP-only; page-access initialization is still empty at boot. The separate QEMU fault tests validate emulated exception delivery, not physical hardware, machine-check recovery, nested NMI policy, or AP-local exception state. Do not deploy to target hardware on CI evidence alone.
 
-This is a minimal boot milestone, not a usable desktop operating system. It has no scheduler, interrupt-controller routing, enabled hardware interrupts, device drivers, filesystem implementation, graphics driver, networking, audio, installer, or application support yet. MADT data is only inventoried; APIC MMIO has not been mapped or initialized. The current TSS/IST setup is limited to the bootstrap processor. Serial diagnostics use legacy COM1 I/O ports and are optional; a missing UART is not treated as a boot failure.
+This is an early kernel milestone, not a usable desktop operating system. It has no scheduler, external-device interrupt routing, device drivers, filesystem implementation, graphics driver, networking, audio, installer, or application support yet. Only the BSP local-APIC timer is enabled for the bounded Stage 1 tick-count test; both legacy PICs remain masked, and AP startup/IPI delivery remain disabled. The current TSS/IST setup is limited to the bootstrap processor. Serial diagnostics use legacy COM1 I/O ports and are optional; a missing UART is not treated as a boot failure.
 
 ## Build
 
@@ -166,3 +178,4 @@ its retained x86-64 relocation records. Only PC-relative relocations are
 accepted in allocated kernel sections, apart from the two defined image-offset
 fields in the 32-byte transport header. This is a build-time safety check; it
 does not perform runtime relocation or replace VM/hardware validation.
+

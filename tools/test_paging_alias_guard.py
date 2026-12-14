@@ -14,6 +14,9 @@ MAKEFILE = (ROOT / "Makefile").read_text(encoding="utf-8")
 COMMIT = (ROOT / "kernel/mm/paging_commit.asm").read_text(encoding="utf-8")
 FULL_COMMIT = (ROOT / "kernel/mm/paging_commit_full.asm").read_text(encoding="utf-8")
 UNMAP = (ROOT / "kernel/mm/paging_unmap.asm").read_text(encoding="utf-8")
+SPACE = (ROOT / "kernel/mm/paging_space.asm").read_text(encoding="utf-8")
+PAGE_ACCESS = (ROOT / "kernel/mm/page_access.asm").read_text(encoding="utf-8")
+PAGE_ALLOCATOR = (ROOT / "kernel/mm/page_allocator.asm").read_text(encoding="utf-8")
 SMP = (ROOT / "kernel/mm/paging_smp.asm").read_text(encoding="utf-8")
 
 PAGE = 0x1000
@@ -696,6 +699,157 @@ class AliasGuardSourceContractTests(unittest.TestCase):
         self.assertIn(".begin_manifest_invalidate_done:", SOURCE)
         self.assertIn("mov dword [rel paging_alias_manifest_ready], 1", SOURCE)
         self.assertIn("PAGING_ALIAS_ERROR_MANIFEST", SOURCE)
+    def test_locked_manifest_refresh_borrows_exact_active_guard_and_keeps_lock(self) -> None:
+        self.assertIn("GLOBAL paging_alias_guard_refresh_locked", SOURCE)
+        self.assertIn("paging_alias_guard_refresh_locked:\npaging_alias_guard_callback:", SOURCE)
+        self.assertIn("cmp rdi, 5\n    je .begin_refresh_locked", SOURCE)
+        refresh_input = SOURCE.split(".begin_refresh_locked:", 1)[1].split(".begin_common:", 1)[0]
+        self.assertIn("test rsi, rsi", refresh_input)
+        self.assertIn("test rdx, rdx", refresh_input)
+        lock_gate = SOURCE.split("; The guard is non-blocking", 1)[1].split(".guard_state_valid:", 1)[0]
+        self.assertIn("cmp dword [rsp + AG_LOCAL_MODE], 3", lock_gate)
+        self.assertIn("call paging_global_lock_is_owned", lock_gate)
+        self.assertIn("je .begin_borrowed_lock", lock_gate)
+        self.assertIn("call paging_alias_guard_held_for_range", lock_gate)
+        for token in (
+            "paging_alias_guard_cache",
+            "paging_alias_guard_context",
+            "paging_alias_guard_root_set",
+            "paging_alias_guard_generation",
+            "paging_alias_guard_roots_pointer",
+            "paging_alias_guard_root_count",
+            "paging_alias_guard_root_capacity",
+        ):
+            self.assertIn(token, lock_gate)
+        refresh_success = SOURCE.split(".manifest_refresh_success:", 1)[1].split(
+            ".manifest_verify_fail:", 1
+        )[0]
+        self.assertIn("PAGING_ROOT_SET_FLAGS_REQUIRED", refresh_success)
+        self.assertIn("call paging_alias_manifest_validate", refresh_success)
+        self.assertIn("cmp eax, 1", refresh_success)
+        self.assertLess(
+            refresh_success.index("mov [rel paging_alias_manifest_generation], rdx"),
+            refresh_success.index("call paging_alias_manifest_validate"),
+        )
+        self.assertLess(
+            refresh_success.index("call paging_alias_manifest_validate"),
+            refresh_success.index("mov dword [rel paging_alias_manifest_ready], 1"),
+        )
+        self.assertIn(".manifest_refresh_invalid:", SOURCE)
+        self.assertIn("mov qword [rel paging_alias_manifest_generation], 0", SOURCE)
+        find = SOURCE.split("paging_alias_manifest_find:", 1)[1].split(".manifest_find_state_ready:", 1)[0]
+        self.assertIn("sub rsp, 8", find)
+        self.assertIn("call paging_global_lock_is_owned", find)
+        validate = SOURCE.split("paging_alias_manifest_validate:", 1)[1].split(".manifest_validate_state_ready:", 1)[0]
+        self.assertIn("call paging_global_lock_is_owned", validate)
+        self.assertNotIn("call paging_global_lock_release", refresh_success)
+        self.assertIn("mov eax, 1", refresh_success)
+        self.assertIn("refresh scans rebuild, not verify, the manifest", SOURCE)
+        invalidate = SOURCE.split(".begin_common:", 1)[1].split(".begin_manifest_invalidate_done:", 1)[0]
+        self.assertIn("cmp dword [rsp + AG_LOCAL_MODE], 3", invalidate)
+        self.assertIn("mov dword [rel paging_alias_manifest_ready], 0", invalidate)
+        self.assertIn("mov qword [rel paging_alias_manifest_generation], 0", invalidate)
+        self.assertIn("Operation 5 refreshes the manifest", ABI)
+        self.assertIn("paging_alias_guard_refresh_locked", ABI)
+
+    def test_guarded_full_commit_borrows_only_exact_guard_and_retains_lock_on_success(self) -> None:
+        self.assertIn("GLOBAL paging_commit_map_4k_guarded", FULL_COMMIT)
+        wrapper = FULL_COMMIT.split("paging_commit_map_4k_guarded:", 1)[1].split(
+            "\npaging_commit_map_full:", 1
+        )[0]
+        self.assertIn("(PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING)", wrapper)
+        self.assertIn("PAGING_MAP_FLAG_LARGE_2M", wrapper)
+        self.assertIn("call paging_alias_guard_held_for_range", wrapper)
+        self.assertIn("PAGING_EDIT_PLAN.physical_address", wrapper)
+        self.assertIn("mov esi, 4096", wrapper)
+        self.assertIn("PAGING_ERROR_COMMIT_LOCKED", wrapper)
+        lock_path = FULL_COMMIT.split("; Acquire the shared writer lock", 1)[1].split(
+            "; Regenerate and compare", 1
+        )[0]
+        self.assertIn("call paging_global_lock_try_acquire", lock_path)
+        self.assertIn("call paging_global_lock_is_owned", lock_path)
+        self.assertIn("call paging_alias_guard_held_for_range", lock_path)
+        self.assertIn("mov esi, 4096", lock_path)
+        success = FULL_COMMIT.split(".full_success_lock_borrowed:", 1)[1].split(
+            ".full_active_root:", 1
+        )[0]
+        self.assertNotIn("call paging_global_lock_release", success)
+        self.assertIn("cmp dword [rsp + FULL_LOCAL_LOCK_HELD], 1", FULL_COMMIT)
+        failure = FULL_COMMIT.split(".full_unlock_failure:", 1)[1].split(
+            ".full_record_error:", 1
+        )[0]
+        self.assertIn("cmp dword [rsp + FULL_LOCAL_LOCK_HELD], 0", failure)
+        self.assertIn("call paging_global_lock_release", failure)
+
+    def test_guarded_existing_path_commit_borrows_the_exact_physical_leaf_lock(self) -> None:
+        self.assertIn("EXTERN paging_alias_guard_held_for_range", COMMIT)
+        commit = COMMIT.split("paging_commit_map_4k:", 1)[1].split(".commit_active_root:", 1)[0]
+        self.assertIn("call paging_global_lock_try_acquire", commit)
+        self.assertIn("call paging_alias_guard_held_for_range", commit)
+        self.assertIn("mov rdi, [rbp + PAGING_EDIT_PLAN.physical_address]", commit)
+        self.assertIn("mov esi, 4096", commit)
+        success = commit.split("mov [rdx], rax", 1)[1].split(".commit_active_root:", 1)[0]
+        self.assertIn(".commit_success_borrowed_lock:", success)
+        self.assertNotIn("call paging_global_lock_release", success.split(".commit_success_borrowed_lock:", 1)[1])
+
+    def test_verified_ledger_registration_borrows_only_an_exact_guarded_lock(self) -> None:
+        self.assertIn("EXTERN paging_global_lock_is_owned", SPACE)
+        self.assertIn("EXTERN paging_alias_guard_held_for_range", SPACE)
+        register = SPACE.split("paging_space_register_verified:", 1)[1].split(
+            "paging_space_unregister_unmapped:", 1
+        )[0]
+        lock_path = register.split("mov rbx, [r13 + PAGING_SPACE_CONTEXT.serialization_lock]", 1)[1].split(
+            "mov rdi, r12", 1
+        )[0]
+        self.assertIn("call paging_global_lock_try_acquire", lock_path)
+        self.assertIn("jnz .register_lock_acquired", lock_path)
+        self.assertIn("call paging_global_lock_is_owned", lock_path)
+        self.assertIn("cmp eax, 1", lock_path)
+        self.assertIn("PAGING_SPACE_MAP_REQUEST.physical_base", lock_path)
+        self.assertIn("PAGING_SPACE_MAP_REQUEST.page_count", lock_path)
+        self.assertIn("call paging_alias_guard_held_for_range", lock_path)
+        self.assertIn("mov qword [rsp + SPACE_LOCAL_LOCK], 0", lock_path)
+        self.assertIn(".register_lock_acquired:", lock_path)
+        self.assertIn("mov [rsp + SPACE_LOCAL_LOCK], rbx", lock_path)
+        unlock = register.split(".unlock:", 1)[1].split(".return:", 1)[0]
+        self.assertIn("test rbx, rbx", unlock)
+        self.assertIn("call paging_global_lock_release", unlock)
+        self.assertIn("If the current BSP already owns the global lock", SPACE)
+        self.assertIn("it never releases the caller's lock", SPACE)
+
+    def test_allocator_generation_change_rebuilds_complete_access_registry(self) -> None:
+        register = PAGE_ACCESS.split("page_access_register_verified:", 1)[1].split(
+            "page_access_zero_owned:", 1
+        )[0]
+        generation = register.split(
+            "cmp rax, [rbx + PAGE_ACCESS_INFO.allocator_generation]", 1
+        )[1].split(".reg_generation_current:", 1)[0]
+        self.assertIn("mov dword [rbx + PAGE_ACCESS_INFO.mapping_count], 0", generation)
+        self.assertIn("mov [rbx + PAGE_ACCESS_INFO.allocator_generation], rax", generation)
+
+        refresh = PAGE_ALLOCATOR.split("page_allocator_mapping_refresh_access:", 1)[1].split(
+            "; M173 startup smoke", 1
+        )[0]
+        self.assertIn("call page_access_init", refresh)
+        self.assertIn("PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.target_paging_info", refresh)
+        self.assertIn("PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count", refresh)
+        self.assertIn("PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer", refresh)
+        self.assertIn("call page_access_register_verified", refresh)
+        self.assertIn("cmp [r15 + PAGE_ACCESS_INFO.mapping_count], ecx", refresh)
+        self.assertIn("PAGE_ACCESS_INFO.allocator_generation", refresh)
+
+        allocate = PAGE_ALLOCATOR.split("page_allocator_mapping_table_allocate:", 1)[1].split(
+            "page_allocator_mapping_table_release:", 1
+        )[0]
+        release = PAGE_ALLOCATOR.split("page_allocator_mapping_table_release:", 1)[1].split(
+            "page_allocator_mapping_refresh_access:", 1
+        )[0]
+        self.assertIn("mov [rdx + rcx * 8], rax", allocate)
+        self.assertIn("inc dword [rbx + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]", allocate)
+        self.assertIn("dec ecx", release)
+        self.assertIn("cmp [rdx + rcx * 8], rbp", release)
+        self.assertIn("mov qword [rdx + rcx * 8], 0", release)
+
     def test_firmware_group_runs_reference_and_source_contract_suite(self) -> None:
         self.assertIn("python3 tools/test_paging_alias_guard.py", MAKEFILE)
         self.assertIn("tools/test_paging_alias_guard.py", MAKEFILE)

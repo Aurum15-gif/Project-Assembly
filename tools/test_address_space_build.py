@@ -29,7 +29,7 @@ assert "PAGING_INFO.root_physical" in ASM
 assert "mov cr3" not in ASM.lower() and "invlpg" not in ASM.lower()
 assert "kernel/mm/address_space_build.asm" in BUILD
 assert "kernel-address-space-build.o" in BUILD
-for name, size in (("ADDRESS_SPACE_BUILD_INFO", 32), ("ADDRESS_SPACE_BUILD_CONTEXT", 80), ("ADDRESS_SPACE_ACTIVATION_REPORT", 48)):
+for name, size in (("ADDRESS_SPACE_BUILD_INFO", 32), ("ADDRESS_SPACE_BUILD_CONTEXT", 80), ("ADDRESS_SPACE_MAPPING_OWNER_CONTEXT", 32), ("ADDRESS_SPACE_ACTIVATION_REPORT", 48)):
     match = re.search(rf"struc {name}\n(.*?)endstruc", ABI, re.S)
     assert match, name
     assert f"%if {name}_size != {size}" in ABI
@@ -45,6 +45,12 @@ for token in (
     "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.flags",
     "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.allocator_info",
     "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.boot_map_context",
+    "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base",
+    "cmp r13d, 0x4C415049",
+    "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base",
+    "test rax, rax",
+    "cmp r12, rax",
+    "PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX",
     "BOOT_MAP_PLAN_INFO.ranges_pointer",
     "BOOT_MAP_RANGE.owner_id",
     "BOOT_MAP_RANGE.map_flags",
@@ -131,7 +137,9 @@ assert ASM.index("PAGING_SPACE_INFO.mapping_count") < ASM.index("call direct_map
 assert "push rax" in ASM and "lea rdx, [rsp + 16]" in ASM
 assert "ADDRESS_SPACE_BUILD_ERROR_LEDGER" in ABI
 assert "ADDRESS_SPACE_BUILD_CONTEXT_size != 80" in ABI
-assert "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 24" in ABI
+assert "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 32" in ABI
+assert "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base" in ENTRY
+
 assert "lea rdx, [rel address_space_build_validate_mapping_owner]" in ASM
 assert "page_allocator_validate_table_owner_claim" not in ledger
 assert "PAGING_SPACE_CONTEXT.table_owner_validator" in ASM
@@ -163,12 +171,16 @@ assert "ADDRESS_SPACE_BUILD_ERROR_VERIFY" in ABI
 assert "mov cr3" not in verify.lower() and "invlpg" not in verify.lower()
 print("address-space permission/cache re-verification: 12 structural checks passed")
 
-# The seal must preserve the allocator generation across the verifier call.
+# The seal captures the final allocator generation, which may be newer than
+# the boot-map installation baseline after guarded page-table allocations.
 seal = ASM[ASM.index("address_space_build_seal:"): ]
-assert "mov r14, rdx" in seal
+assert "mov r14, [rax + PAGE_ALLOCATOR_INFO.generation]" in seal
+assert "mov rcx, [r13 + BOOT_MAP_CONTEXT.page_allocator_info]" in seal
+assert "cmp rax, rcx" in seal and "jne .seal_generation" in seal
+assert "cmp r14, rdx" in seal and "jb .seal_generation" in seal
 assert "mov [r10 + ADDRESS_SPACE_BUILD_INFO.sealed_generation], r14" in seal
 assert "push r14" in seal and "pop r14" in seal
-print("address-space seal call-preservation checks passed")
+print("address-space final allocator-generation seal checks passed")
 
 
 # Milestone 38: final activation-readiness gate verifies allocator stability,
@@ -207,6 +219,20 @@ assert "ADDRESS_SPACE_BUILD_ERROR_ACTIVE_ROOT" in ABI
 assert "ADDRESS_SPACE_BUILD_ERROR_TLB_POLICY" in ABI
 assert "ADDRESS_SPACE_ACTIVATION_REPORT_size != 48" in ABI
 print("activation readiness gate: 14 structural checks passed")
+# The boot-map installer generation is a lower-bound baseline. The build seal
+# captures the final allocator generation after any later guarded table allocs.
+assert "cmp rdx, [rsp + 144]" in prepare
+assert "cmp rcx, [rsp + 144]" in prepare
+assert "ja .activation_allocator" in prepare
+assert "mov [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation], rax" in prepare
+pre_start = ASM.index("address_space_build_verify_transition_preconditions:")
+pre_end = ASM.index("GLOBAL address_space_build_verify_fault_path", pre_start)
+pre = ASM[pre_start:pre_end]
+assert "cmp rdx, [rsp + 80]" in pre
+assert pre.count("ja .precond_bad_allocator") >= 1
+assert "ja .precond_generation_locked" in pre
+print("post-boot-map allocator-generation sealing policy checks passed")
+
 
 # Milestone 69: a sealed inactive root is enrolled into the global root set
 # before the address-space build seal becomes visible.

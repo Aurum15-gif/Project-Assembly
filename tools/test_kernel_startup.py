@@ -13,6 +13,9 @@ TRANSITION_ABI = (ROOT / "include" / "transition_state.inc").read_text(encoding=
 SERIAL = (ROOT / "kernel" / "arch" / "x86_64" / "serial.asm").read_text(encoding="utf-8")
 DIRECT_MAP = (ROOT / "kernel" / "mm" / "direct_map.asm").read_text(encoding="utf-8")
 ALLOCATOR = (ROOT / "kernel" / "mm" / "page_allocator.asm").read_text(encoding="utf-8")
+PAGING_COMMIT = (ROOT / "kernel" / "mm" / "paging_commit.asm").read_text(encoding="utf-8")
+PAGING_FULL_COMMIT = (ROOT / "kernel" / "mm" / "paging_commit_full.asm").read_text(encoding="utf-8")
+LAPIC_OWNERSHIP = (ROOT / "kernel" / "bus" / "lapic_ownership.asm").read_text(encoding="utf-8")
 
 
 class KernelStartupContractTests(unittest.TestCase):
@@ -203,12 +206,15 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("[rsp + SMOKE_LOCAL_OUTPUT + 8]", helpers)
         self.assertIn("[rsp + SMOKE_LOCAL_OUTPUT + 8]", helpers)
 
-    def test_startup_does_not_activate_or_modify_paging_state(self) -> None:
+    def test_pre_handoff_startup_does_not_enable_interrupts_or_modify_paging_state(self) -> None:
         forbidden = (
             r"\bsti\b", r"\bmov\s+cr[034]\s*,", r"\bmov\s+cr[034],",
             r"\bwrmsr\b", r"\binvlpg\b", r"\binvpcid\b",
         )
-        code = "\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
+        # APIC timer register writes and STI are intentionally allowed only
+        # after the sealed kernel root has been activated in kernel_idle.
+        pre_handoff = SOURCE.split("kernel_entry:", 1)[1].split("kernel_idle:", 1)[0]
+        code = "\n".join(line.split(";", 1)[0] for line in pre_handoff.splitlines())
         for pattern in forbidden:
             with self.subTest(pattern=pattern):
                 self.assertIsNone(re.search(pattern, code, flags=re.IGNORECASE))
@@ -225,14 +231,29 @@ class KernelStartupContractTests(unittest.TestCase):
         entry = SOURCE.split("kernel_entry:", 1)[1]
         self.assertLess(entry.index("call paging_smp_init"), entry.index("call apic_probe_bsp"))
         self.assertIn(".apic_probe_unavailable:", entry)
-        self.assertLess(entry.index("call apic_probe_bsp"), entry.index("call mmio_registry_init"))
+        self.assertLess(entry.index("call apic_probe_bsp"), entry.index("call lapic_validate_resource_ownership"))
+        self.assertLess(entry.index("call lapic_validate_resource_ownership"), entry.index("call mmio_registry_init"))
+        self.assertLess(entry.index("call mmio_registry_init"), entry.index("call mmio_registry_claim"))
+        self.assertLess(entry.index("call mmio_registry_claim"), entry.index("mov edi, 2", entry.index("call mmio_registry_claim")))
+        self.assertIn("lapic_ownership_status", entry)
+        self.assertIn("lapic_claim_status", entry)
+        self.assertIn("lapic_claim_transaction_fatal", entry)
+        self.assertLess(entry.index("call mmio_registry_claim"), entry.index("call mmio_registry_authorize_mapping"))
+        self.assertLess(entry.index("call mmio_registry_authorize_mapping"), entry.index("call cache_policy_range_is_uc"))
+        self.assertIn("lapic_mapping_policy_status", entry)
         self.assertIn("AP startup remains offline", entry)
 
     def test_startup_does_not_send_ipis_or_start_application_processors(self) -> None:
         code = "\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
-        for pattern in (r"\bwrmsr\b", r"\bmov\s+cr3\s*,", r"\binvlpg\b", r"\binvpcid\b"):
+        for pattern in (r"\bmov\s+cr3\s*,", r"\binvlpg\b", r"\binvpcid\b"):
             with self.subTest(pattern=pattern):
                 self.assertIsNone(re.search(pattern, code, flags=re.IGNORECASE))
+        # x2APIC MSR writes are limited to TPR, SVR, timer LVT/divide/count,
+        # and EOI. The ICR MSR and xAPIC ICR MMIO registers remain untouched.
+        self.assertNotIn("mov ecx, 0x830", code)
+        self.assertNotIn("[rbx + 0x300]", code)
+        self.assertNotIn("[rbx + 0x310]", code)
+        self.assertIn("mov ecx, 0x80B", code)
         self.assertNotIn("call paging_smp_install_ipi_sender", code)
         self.assertNotIn("call apic_prepare_startup_sequence", code)
 
@@ -266,6 +287,71 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("serial_kernel_root_inventory_preflight_ready", SOURCE)
         self.assertIn("extern paging_root_set_prepare_kernel_activation", SOURCE)
         self.assertIn("kernel-active root inventory handoff preflight passed; firmware root remains active", SOURCE)
+
+
+    def test_x2apic_mode_never_claims_or_maps_legacy_lapic_mmio(self) -> None:
+        entry = SOURCE.split("call mmio_registry_init", 1)[1].split(".paging_root_set_done:", 1)[0]
+        self.assertIn("APIC_MODE_XAPIC", entry)
+        self.assertIn(".lapic_claim_x2apic:", entry)
+        self.assertIn("x2APIC uses MSR access", entry)
+        self.assertLess(entry.index("APIC_MODE_XAPIC"), entry.index("call mmio_registry_claim"))
+
+    def test_xapic_mapping_uses_guarded_commit_journal_manifest_and_ledger(self) -> None:
+        start = SOURCE.index("; A claimed xAPIC page is mapped only after")
+        end = SOURCE.index(".lapic_mapping_done:", start)
+        mapping = SOURCE[start:end]
+        ordered = (
+            "call paging_alias_guard_callback",
+            "call paging_plan_map_4k",
+            "call paging_commit_map_4k_guarded",
+            "call page_allocator_mapping_refresh_access",
+            "mov edi, 5",
+            "call paging_alias_guard_callback",
+            "call paging_space_register_verified",
+            "mov edi, 2",
+            "call paging_alias_guard_callback",
+        )
+        positions = []
+        cursor = 0
+        for token in ordered:
+            position = mapping.index(token, cursor)
+            positions.append(position)
+            cursor = position + len(token)
+        self.assertEqual(positions, sorted(positions))
+        self.assertIn("direct_map_table_alloc_context", mapping)
+        self.assertIn("direct_map_table_cookie", SOURCE)
+        self.assertIn("lapic_mapping_target_validate", mapping)
+        self.assertIn("lapic_mmio_handle", mapping)
+        self.assertIn("PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD", mapping)
+        self.assertIn("PAGING_SPACE_MAP_REQUEST.owner_id", mapping)
+        self.assertIn("0x4C415049", mapping)
+        self.assertIn("PAGING_SPACE_INFO.mapping_capacity", mapping)
+        self.assertIn("PAGING_SPACE_INFO.generation], -1", mapping)
+        self.assertIn("PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity", mapping)
+        self.assertIn("PAGE_ACCESS_INFO.mapping_capacity", mapping)
+        self.assertIn(".lapic_mapping_fatal_locked:", mapping)
+        self.assertNotIn(".lapic_mapping_fatal_unlocked:", mapping)
+        self.assertIn("lapic_mapping_access_refresh_status", mapping)
+        self.assertIn("cmp dword [rel lapic_mapping_access_refresh_status], 1", SOURCE)
+
+    def test_guarded_existing_path_commit_borrows_only_exact_active_range(self) -> None:
+        self.assertIn("EXTERN paging_alias_guard_held_for_range", PAGING_COMMIT)
+        self.assertIn("call paging_alias_guard_held_for_range", PAGING_COMMIT)
+        self.assertIn("mov rdi, [rbp + PAGING_EDIT_PLAN.physical_address]", PAGING_COMMIT)
+        self.assertIn("mov esi, 4096", PAGING_COMMIT)
+        self.assertIn(".commit_success_borrowed_lock:", PAGING_COMMIT)
+        wrapper = PAGING_FULL_COMMIT.split("paging_commit_map_4k_guarded:", 1)[1].split("paging_commit_map_full:", 1)[0]
+        self.assertIn("cmp dword [rsi + PAGING_EDIT_PLAN.plan_flags], PAGING_PLAN_FLAG_VALID", wrapper)
+        self.assertIn("PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING", wrapper)
+        self.assertIn("call paging_alias_guard_held_for_range", wrapper)
+        self.assertIn("PAGING_EDIT_PLAN.physical_address", wrapper)
+
+    def test_lapic_target_callback_checks_exact_uc_plan_and_owner_context(self) -> None:
+        self.assertIn("GLOBAL lapic_mapping_target_validate", LAPIC_OWNERSHIP)
+        body = LAPIC_OWNERSHIP.split("lapic_mapping_target_validate:", 1)[1]
+        self.assertIn("cmp esi, 0x4C415049", body)
+        self.assertIn("PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD", body)
+        self.assertIn("ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base", body)
 
     def test_private_gdt_clears_inherited_fs_gs_selectors(self) -> None:
         init = DESCRIPTORS.split("arch_init_descriptors:", 1)[1].split(
@@ -372,6 +458,29 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("%if bsp_transition_state.idtr_limit != 48", TRANSITION_ABI.lower())
         self.assertIn("bsp_transition_state.idtr_base != 50", TRANSITION_ABI.lower())
         self.assertNotIn("call arch_capture_transition_state", SOURCE.lower())
+
+    def test_timer_vector_software_smoke_runs_only_after_kernel_root_activation(self) -> None:
+        entry = SOURCE.split("kernel_idle:", 1)[1]
+        activation = entry.index("call paging_root_set_activate_kernel_root")
+        smoke = entry.index("int 0x20")
+        marker = entry.index("serial_irq_dispatch_smoke_ready")
+        idle = entry.index(".idle_loop:")
+        self.assertLess(activation, smoke)
+        self.assertLess(smoke, marker)
+        self.assertLess(marker, idle)
+        self.assertEqual(entry[:smoke].count("call arch_register_timer_irq_handler"), 2)
+        self.assertIn("cmp eax, 1", entry[:smoke])
+        self.assertIn("cmp qword [rel kernel_irq_smoke_count], 1", entry[smoke:marker])
+        self.assertIn("cmp qword [rel kernel_irq_smoke_frame_error], 0", entry[smoke:marker])
+        # The frame error-code and IF-clear checks run inside the smoke handler,
+        # which records any violation in kernel_irq_smoke_frame_error.
+        handler = SOURCE.split("kernel_irq_smoke_handler:", 1)[1][:2000]
+        self.assertIn("IRQ_FRAME_ERROR_OFFSET", handler)
+        self.assertIn("IRQ_FRAME_RFLAGS_OFFSET", handler)
+        self.assertIn("kernel_irq_smoke_frame_error", handler)
+        self.assertIn("APIC timer ticks counted on serial for 1 s", SOURCE)
+        self.assertIn("sti", entry)
+        self.assertIn("kernel_apic_timer_ticks", entry)
 
     def test_idle_and_fatal_paths_are_interrupt_safe_halt_loops(self) -> None:
         idle = SOURCE.split("kernel_idle:", 1)[1].split("kernel_halt:", 1)[0]

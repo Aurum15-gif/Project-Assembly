@@ -116,6 +116,23 @@ address_space_build_validate_mapping_owner:
     jnz .mapping_owner_done_no
     mov dword [rel address_space_build_owner_detail], 2
 
+    ; The LAPIC ledger owner is a dedicated stable tag, not a page-allocator
+    ; owner class or a boot-map range. Its physical extent is exactly the
+    ; preflighted MADT LAPIC page; the guarded commit independently revalidates
+    ; the live MMIO handle and UC policy before publishing its PTE.
+    cmp r13d, 0x4C415049
+    jne .mapping_owner_classify
+    mov rax, [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base]
+    test rax, rax
+    jz .mapping_owner_done_no
+    cmp r12, rax
+    jne .mapping_owner_done_no
+    cmp r14d, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+    jne .mapping_owner_done_no
+    mov dword [rel address_space_build_owner_detail], 0x4C415049
+    jmp .mapping_owner_done_yes
+
+.mapping_owner_classify:
     cmp r13d, PAGE_OWNER_AP_CPU_LOCAL
     jbe .mapping_owner_allocator
     mov r15, [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.boot_map_context]
@@ -2062,7 +2079,7 @@ address_space_build_verify_transition_preconditions:
 
     ; Capture the immutable install-result records and their root/generation
     ; identities. Direct-map allocator generation may precede boot-map's final
-    ; commit generation; the boot-map generation must equal the build seal.
+    ; commit generation; the boot-map baseline may precede the final build seal.
     mov r15, [rsp + 280]
     mov rax, [r15 + DIRECT_MAP_INSTALL_CONTEXT.install_info]
     test rax, rax
@@ -2100,7 +2117,7 @@ address_space_build_verify_transition_preconditions:
     jne .precond_incomplete
     mov rdx, [rax + BOOT_MAP_INSTALL_INFO.allocator_generation]
     cmp rdx, [rsp + 80]
-    jne .precond_bad_allocator
+    ja .precond_bad_allocator
     mov [rsp + 304], rax
     mov dword [rel address_space_activation_stage_record], 15
 
@@ -2328,7 +2345,7 @@ address_space_build_verify_transition_preconditions:
     jne .precond_generation_locked
     mov rdx, [rax + BOOT_MAP_INSTALL_INFO.allocator_generation]
     cmp rdx, [rsp + 80]
-    jne .precond_generation_locked
+    ja .precond_generation_locked
 
     ; Paging context and both PAGING_INFO records must still describe exactly
     ; the same active/candidate roots and mode metadata as the initial snapshot.
@@ -3210,7 +3227,21 @@ address_space_build_seal:
     mov r10, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
     cmp r9, [r10 + ADDRESS_SPACE_BUILD_INFO.root_physical]
     jne .seal_incomplete
-    mov r14, rdx                  ; Preserve final allocator generation across verifier call.
+    ; The boot-map generation is the installation baseline, not the final
+    ; allocator seal. Later guarded mapping transactions may allocate tables.
+    mov rax, [r12 + DIRECT_MAP_INSTALL_CONTEXT.page_allocator_info]
+    test rax, rax
+    jz .seal_generation
+    test rax, 7
+    jnz .seal_generation
+    mov rcx, [r13 + BOOT_MAP_CONTEXT.page_allocator_info]
+    cmp rax, rcx
+    jne .seal_generation
+    mov r14, [rax + PAGE_ALLOCATOR_INFO.generation]
+    test r14, r14
+    jz .seal_generation
+    cmp r14, rdx
+    jb .seal_generation
     mov rdi, rbx
     call address_space_build_verify_boot_mappings
     test eax, eax
@@ -3475,8 +3506,8 @@ address_space_build_prepare_activation:
     or dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.flags], ADDRESS_SPACE_ACTIVATION_REPORT_ROOT_INACTIVE | ADDRESS_SPACE_ACTIVATION_REPORT_TLB_FLUSH_REQUIRED
 
     ; Both installers must reference exactly the same allocator. Its current
-    ; generation must equal the last boot-map commit generation; otherwise an
-    ; owner/free-list mutation happened after the candidate mappings were built.
+    ; generation must equal the final build seal; the boot-map commit generation
+    ; is an earlier lower bound, not a prohibition on later guarded allocations.
     mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.direct_map_context]
     test rax, rax
     jz .activation_bad_context
@@ -3578,10 +3609,12 @@ address_space_build_prepare_activation:
     je .activation_incomplete
     mov rdx, [rax + BOOT_MAP_INSTALL_INFO.allocator_generation]
     cmp rdx, [rsp + 144]
+    ja .activation_allocator
+    mov rcx, [rbp + ADDRESS_SPACE_BUILD_INFO.sealed_generation]
+    cmp rcx, [rsp + 144]
     jne .activation_allocator
-    cmp rdx, [rbp + ADDRESS_SPACE_BUILD_INFO.sealed_generation]
-    jne .activation_allocator
-    mov [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation], rdx
+    mov rax, [rsp + 144]
+    mov [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.allocator_generation], rax
     or dword [r12 + ADDRESS_SPACE_ACTIVATION_REPORT.flags], ADDRESS_SPACE_ACTIVATION_REPORT_ALLOCATOR_STABLE
 
     ; Independent mapping rewalk is repeated at this final boundary.

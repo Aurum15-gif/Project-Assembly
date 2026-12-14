@@ -14,8 +14,26 @@ case, and is never delegated to the 4-KiB leaf-store backend.
 The target tree must be kernel-owned, exclusive, inactive, and not concurrently
 modified except by writers using the same serialization lock. This API does not
 activate CR3, alter a firmware-owned active hierarchy, unmap, demote huge pages,
-or install writable aliases in the page-access registry. It is not called at
-startup.
+or install writable aliases in the page-access registry.
+
+The `paging_commit_map_4k_guarded` entry accepts a 4-KiB plan with either
+`PAGING_PLAN_FLAG_VALID` (existing parent PT) or
+`PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING` (missing parent path).
+Before dispatch, the wrapper itself requires IF=0, current lock ownership, and
+an exact `paging_alias_guard_held_for_range` proof for the planned physical
+page. It returns `PAGING_ERROR_COMMIT_LOCKED` if that proof is absent; it
+cannot silently fall back to acquiring an ordinary unguarded transaction.
+For the existing-parent case it dispatches to `paging_commit_map_4k`, which
+retains a borrowed lock after success. The missing path uses this full backend's
+allocator transaction and likewise retains the borrowed lock. Both guarded
+success paths leave the lock for the caller's page-access registry rebuild,
+manifest refresh, lifecycle-ledger publication, and exact guard END. The
+ordinary entry still acquires and releases its own lock.
+
+Startup uses this guarded interface only for the xAPIC LAPIC page. New table
+pages are appended to the existing persistent `direct_map_table_cookie`
+journal; successful allocations remain there for the complete access-registry
+rebuild, and rollback continues to release pages in strict LIFO order.
 
 ## Allocation callback ABI
 

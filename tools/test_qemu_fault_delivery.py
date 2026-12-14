@@ -5,7 +5,7 @@ from __future__ import annotations
 import unittest
 from pathlib import Path
 
-from qemu_boot_test import BOOT_PROGRESS_MARKERS, FATAL_MARKERS, READY_MARKER
+from qemu_boot_test import APIC_TIMER_MARKER, BOOT_PROGRESS_MARKERS, FATAL_MARKERS, READY_MARKER
 from qemu_fault_delivery_test import (
     NMI_DELIVERY_MARKER,
     build_nmi_qemu_command,
@@ -13,9 +13,16 @@ from qemu_fault_delivery_test import (
 )
 
 
+def _ready_markers(markers=BOOT_PROGRESS_MARKERS):
+    progress = list(markers)
+    if progress and progress[-1] == APIC_TIMER_MARKER:
+        progress[-1] += " 0000000000000001"
+    return tuple(progress)
+
+
 class QemuNmiDeliveryTests(unittest.TestCase):
     def _ready_output(self) -> str:
-        return "\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER))
+        return "\n".join((*_ready_markers(), READY_MARKER))
 
     def test_nmi_marker_and_fatal_halt_must_follow_ready(self) -> None:
         output = "\n".join((self._ready_output(), NMI_DELIVERY_MARKER, FATAL_MARKERS[0]))
@@ -25,6 +32,7 @@ class QemuNmiDeliveryTests(unittest.TestCase):
     def test_identity_plan_unavailable_cannot_claim_ready_without_sealed_inactive_root(self) -> None:
         markers = list(BOOT_PROGRESS_MARKERS)
         markers[7] = "Project Assembly: boot-continuity identity-map plan unavailable"
+        markers[-1] += " 0000000000000001"
         output = "\n".join((*markers, READY_MARKER, NMI_DELIVERY_MARKER, FATAL_MARKERS[0]))
         passed, detail = validate_nmi_serial_output(output)
         self.assertFalse(passed)
@@ -43,7 +51,7 @@ class QemuNmiDeliveryTests(unittest.TestCase):
         self.assertIn("fatal halt", detail)
 
     def test_nmi_marker_before_ready_is_rejected(self) -> None:
-        output = "\n".join((NMI_DELIVERY_MARKER, *BOOT_PROGRESS_MARKERS, READY_MARKER, FATAL_MARKERS[0]))
+        output = "\n".join((NMI_DELIVERY_MARKER, *_ready_markers(), READY_MARKER, FATAL_MARKERS[0]))
         passed, detail = validate_nmi_serial_output(output)
         self.assertFalse(passed)
         self.assertIn("after READY", detail)

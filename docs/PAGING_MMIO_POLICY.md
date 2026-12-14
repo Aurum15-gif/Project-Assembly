@@ -6,8 +6,10 @@ Milestone 68 closes the source-level gap between the exclusive MMIO resource
 registry and the two page-table PTE publication backends. It prevents a new
 mapping from silently introducing a memory-type alias over a registered
 resource, and it requires a fresh cache-policy proof for every complete leaf.
-The feature remains disconnected from startup and has not been natively
-assembled or booted.
+Startup now uses this policy for the guarded xAPIC LAPIC mapping in the
+inactive kernel root. ECAM mapping and generic device MMIO remain disabled.
+The native assembly/link and OVMF/QEMU path have not yet been validated for
+this integration.
 
 ## Publication order
 
@@ -75,8 +77,9 @@ MAXPHYADDR, WB/UC proof requirements, the framebuffer exception, lock ordering,
 publication ordering, build wiring, and ABI layout. The tests do not execute
 the NASM routines.
 
-The alias guard still depends on a caller-supplied sealed root inventory;
-startup does not build that inventory or invoke ECAM authorization. The lock
+The alias guard depends on the sealed root inventory built during startup.
+The only startup MMIO mapping using this policy is the exact xAPIC LAPIC page;
+ECAM authorization and generic device mappings remain disabled. The lock
 scheme remains BSP-only; AP/SMP synchronization, interrupt reentrancy, root
 lifecycle mutation, and recovery from a stuck/corrupt lock are future work.
 The policy does not map ECAM, access PCI configuration space, enable devices,

@@ -5,8 +5,10 @@
 The MMIO registry is a bounded ownership ledger for physical device-memory
 intervals. It does not map physical addresses, create virtual aliases, inspect
 or program PCI configuration space, modify PAT/MTRRs, or change paging state.
-It is linked into both kernel outputs but is not initialized or called during
-startup.
+It is linked into both kernel outputs and initialized during startup only
+after the sealed root inventory is available. Startup uses it for the
+conditional xAPIC LAPIC claim and mapping authorization; the registry itself
+does not create the PTE.
 
 ## ABI and storage
 
@@ -48,8 +50,9 @@ physical range is device MMIO, lies within `MAXPHYADDR`, is covered by an MCFG
 allocation, is UC under live PAT/MTRR state, or is free of firmware/host-bridge
 conflicts. An ECAM caller must complete the preceding CPU-width, UC-policy,
 and UEFI resource-ownership preflights before requesting a claim. It must also
-prevent any page-table alias with a conflicting memory type. Claiming a range
-does not mean the mapping is installed or may be dereferenced.
+prevent any page-table alias with a conflicting memory type. Claiming a range by itself does not install a mapping or authorize
+dereferencing. The xAPIC startup path performs a separate guarded PTE commit
+only after the exact handle and live UC policy have been revalidated.
 
 The lock is suitable for short bounded ledger operations; this milestone does
 not establish interrupt-context reentrancy or a scheduler-wide lock-order
@@ -79,13 +82,15 @@ leaf interval.
 Claim/release require the same outer lock before acquiring the inner lock, so
 registry mutation cannot race the map decision and PTE publication. The lock
 scheme is BSP-only and not approved for interrupt-handler use or SMP/AP
-operation. These functions are linked but not activated by startup.
+operation. Startup uses only initialization, the conditional LAPIC claim, and
+the exact mapping-authorization check; generic resource release and ECAM/device
+authorization remain unused.
 
 ## Validation
 
 `tools/test_mmio_registry.py` supplies an independent reference state machine
 and source-contract checks for conflict detection, adjacency, capacity,
 release/replay behavior, slot reuse, unique generations, malformed ledgers,
-wrap refusal, lock wiring, build integration, and startup isolation. These
+wrap refusal, lock wiring, build integration, and xAPIC-only startup use. These
 Python tests do not execute the NASM implementation. NASM assembly/link and
 QEMU/OVMF execution remain required native gates.

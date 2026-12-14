@@ -109,9 +109,13 @@ class AddressSpaceTransitionContinuityTests(unittest.TestCase):
 
     def test_startup_has_no_root_switch_or_tlb_mutation_instruction(self) -> None:
         code = code_only(ENTRY)
-        for pattern in (r"\bmov\s+cr3\s*,", r"\binvlpg\b", r"\binvpcid\b", r"\bwrmsr\b"):
+        for pattern in (r"\bmov\s+cr3\s*,", r"\binvlpg\b", r"\binvpcid\b"):
             with self.subTest(pattern=pattern):
                 self.assertIsNone(re.search(pattern, code))
+        # Stage 1 APIC timer MSR writes are allowed only after the kernel-root
+        # handoff; nothing before it may write an MSR.
+        handoff = code.index("call paging_root_set_activate_kernel_root")
+        self.assertIsNone(re.search(r"\bwrmsr\b", code[:handoff]))
         self.assertEqual(code.count("call address_space_build_prepare_activation"), 1)
         self.assertNotIn("call paging_space_activate", code)
         self.assertLess(code.index("call address_space_build_seal"),

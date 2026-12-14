@@ -201,6 +201,9 @@ nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/bus/pcie_ecam_ownership.asm" \
     -o "$BUILD/obj/kernel-pcie-ecam-ownership.o"
 nasm -f elf64 -I "$ROOT/" \
+    "$ROOT/kernel/bus/lapic_ownership.asm" \
+    -o "$BUILD/obj/kernel-lapic-ownership.o"
+nasm -f elf64 -I "$ROOT/" \
     "$ROOT/kernel/mm/mmio_registry.asm" \
     -o "$BUILD/obj/kernel-mmio-registry.o"
 nasm -f elf64 -I "$ROOT/" \
@@ -229,7 +232,7 @@ ld.lld -T "$ROOT/kernel/linker.ld" --oformat=binary \
     "$BUILD/obj/kernel-paging-commit.o" "$BUILD/obj/kernel-paging-commit-full.o" \
     "$BUILD/obj/kernel-paging-space.o" "$BUILD/obj/kernel-paging-unmap.o" "$BUILD/obj/kernel-paging-teardown.o" "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
     "$BUILD/obj/kernel-acpi.o" "$BUILD/obj/kernel-fadt.o" \
-    "$BUILD/obj/kernel-pci.o" "$BUILD/obj/kernel-pcie-ecam-address.o" "$BUILD/obj/kernel-pcie-ecam-width.o" "$BUILD/obj/kernel-pcie-ecam-uc.o" "$BUILD/obj/kernel-pcie-ecam-ownership.o" "$BUILD/obj/kernel-mmio-registry.o" "$BUILD/obj/kernel-pcie-ecam-auth.o" "$BUILD/obj/kernel-pcie-ecam-read.o" "$BUILD/obj/kernel-madt.o" "$BUILD/obj/kernel-mcfg.o" "$BUILD/obj/kernel-aml.o"
+    "$BUILD/obj/kernel-pci.o" "$BUILD/obj/kernel-pcie-ecam-address.o" "$BUILD/obj/kernel-pcie-ecam-width.o" "$BUILD/obj/kernel-pcie-ecam-uc.o" "$BUILD/obj/kernel-pcie-ecam-ownership.o" "$BUILD/obj/kernel-lapic-ownership.o" "$BUILD/obj/kernel-mmio-registry.o" "$BUILD/obj/kernel-pcie-ecam-auth.o" "$BUILD/obj/kernel-pcie-ecam-read.o" "$BUILD/obj/kernel-madt.o" "$BUILD/obj/kernel-mcfg.o" "$BUILD/obj/kernel-aml.o"
 
 printf '[6/6] Linking relocation-preserving kernel ELF...\n'
 ld.lld -T "$ROOT/kernel/linker.ld" --emit-relocs \
@@ -241,7 +244,7 @@ ld.lld -T "$ROOT/kernel/linker.ld" --emit-relocs \
     "$BUILD/obj/kernel-paging-commit.o" "$BUILD/obj/kernel-paging-commit-full.o" \
     "$BUILD/obj/kernel-paging-space.o" "$BUILD/obj/kernel-paging-unmap.o" "$BUILD/obj/kernel-paging-teardown.o" "$BUILD/obj/kernel-boot-map.o" "$BUILD/obj/kernel-address-space-build.o" \
     "$BUILD/obj/kernel-acpi.o" "$BUILD/obj/kernel-fadt.o" \
-    "$BUILD/obj/kernel-pci.o" "$BUILD/obj/kernel-pcie-ecam-address.o" "$BUILD/obj/kernel-pcie-ecam-width.o" "$BUILD/obj/kernel-pcie-ecam-uc.o" "$BUILD/obj/kernel-pcie-ecam-ownership.o" "$BUILD/obj/kernel-mmio-registry.o" "$BUILD/obj/kernel-pcie-ecam-auth.o" "$BUILD/obj/kernel-pcie-ecam-read.o" "$BUILD/obj/kernel-madt.o" "$BUILD/obj/kernel-mcfg.o" "$BUILD/obj/kernel-aml.o"
+    "$BUILD/obj/kernel-pci.o" "$BUILD/obj/kernel-pcie-ecam-address.o" "$BUILD/obj/kernel-pcie-ecam-width.o" "$BUILD/obj/kernel-pcie-ecam-uc.o" "$BUILD/obj/kernel-pcie-ecam-ownership.o" "$BUILD/obj/kernel-lapic-ownership.o" "$BUILD/obj/kernel-mmio-registry.o" "$BUILD/obj/kernel-pcie-ecam-auth.o" "$BUILD/obj/kernel-pcie-ecam-read.o" "$BUILD/obj/kernel-madt.o" "$BUILD/obj/kernel-mcfg.o" "$BUILD/obj/kernel-aml.o"
 python3 "$ROOT/tools/check_relocations.py" "$BUILD/kernel-reloc.elf"
 
 KERNEL_BYTES="$(wc -c < "$ESP/EFI/PROJECT/KERNEL.BIN")"
