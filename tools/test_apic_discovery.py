@@ -519,6 +519,8 @@ class ApicSourceContractTests(unittest.TestCase):
             "AP_TRAMPOLINE_STATE_READY", "AP_TRAMPOLINE_MAILBOX.apic_id",
             "AP_TRAMPOLINE_MAILBOX.launch_generation",
             "AP_TRAMPOLINE_MAILBOX.root_generation",
+            "AP_TRAMPOLINE_MAILBOX.stack_top", "AP_TRAMPOLINE_MAILBOX.entry",
+            "AP_TRAMPOLINE_MAILBOX.cpu_local",
             "APIC_ICR_STARTUP_BASE", "APIC_ICR_POLL_BUDGET",
             "APIC_SIPI_DELAY_PIT_TICKS", "APIC_SIPI_DELAY_POLL_BUDGET",
             "PAGING_SMP_INFO.online_count", "paging_global_lock_is_owned",
@@ -582,7 +584,7 @@ class ApicSourceContractTests(unittest.TestCase):
     def test_init_transport_is_bounded_and_requires_owned_lock(self) -> None:
         self.assertIn("GLOBAL apic_send_init_sequence", ASM)
         sender = ASM.split("apic_send_init_sequence:", 1)[1].split(
-            "apic_tlb_ipi_eoi:", 1
+            "apic_send_startup_sequence:", 1
         )[0]
         for token in (
             "pushfq", "test rax, 0x200", "call paging_global_lock_is_owned",
