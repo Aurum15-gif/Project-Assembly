@@ -10,6 +10,7 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "kernel" / "entry.asm").read_text(encoding="utf-8")
 DESCRIPTORS = (ROOT / "kernel" / "arch" / "x86_64" / "descriptors.asm").read_text(encoding="utf-8")
 TRANSITION_ABI = (ROOT / "include" / "transition_state.inc").read_text(encoding="utf-8")
+ELF64_ABI = (ROOT / "include" / "elf64.inc").read_text(encoding="utf-8")
 SERIAL = (ROOT / "kernel" / "arch" / "x86_64" / "serial.asm").read_text(encoding="utf-8")
 DIRECT_MAP = (ROOT / "kernel" / "mm" / "direct_map.asm").read_text(encoding="utf-8")
 ALLOCATOR = (ROOT / "kernel" / "mm" / "page_allocator.asm").read_text(encoding="utf-8")
@@ -23,6 +24,26 @@ class KernelStartupContractTests(unittest.TestCase):
         entry = SOURCE.split("kernel_entry:", 1)[1]
         instructions = [line.strip().lower() for line in entry.splitlines() if line.strip() and not line.lstrip().startswith(";")]
         self.assertEqual(instructions[:2], ["cli", "cld"])
+
+    def test_retained_process_root_builds_supervisor_maps_without_activation(self) -> None:
+        helper = SOURCE.split("kernel_elf64_build_process_kernel_mappings:", 1)[1].split(
+            "kernel_entry:", 1
+        )[0]
+        for symbol in (
+            "call address_space_build_inactive",
+            "call address_space_build_verify_boot_mappings",
+            "call address_space_build_verify_direct_mappings",
+            "DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE",
+            "BOOT_MAP_INSTALL_FLAG_BUILT_INACTIVE",
+        ):
+            with self.subTest(symbol=symbol):
+                self.assertIn(symbol, helper)
+        self.assertIn("ELF64_PROCESS_STATE_FLAG_NOT_ACTIVATION_READY", ELF64_ABI)
+        self.assertIn("ELF64_PROCESS_STATE_FLAG_KERNEL_MAPPINGS_VALID", ELF64_ABI)
+        self.assertIn("global kernel_elf64_build_process_kernel_mappings", SOURCE)
+        self.assertNotIn("call address_space_build_seal", helper)
+        self.assertNotRegex(helper, r"\bmov\s+cr3\s*,")
+        self.assertIn("PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED", helper)
 
     def test_private_stack_is_aligned_before_first_call(self) -> None:
         entry = SOURCE.split("kernel_entry:", 1)[1]

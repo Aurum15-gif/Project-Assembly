@@ -38,6 +38,8 @@ ELF64_PAGE_PLAN_FLAG_VALID = 1
 ELF64_PAGE_MAP_USER = 1 << 0
 ELF64_PAGE_MAP_WRITE = 1 << 1
 ELF64_PAGE_MAP_NX = 1 << 2
+ELF64_PAGE_MAP_PWT = 1 << 3
+ELF64_PAGE_MAP_PCD = 1 << 4
 
 ELF64_STATUS_INVALID = 1
 ELF64_STATUS_BOUNDS = 2
@@ -109,6 +111,10 @@ class RetainedProcessRoot:
     stack_base: int
     stack_top: int
     mapped_pages: tuple["MappedPage", ...]
+    kernel_root_physical: int | None = None
+    kernel_mappings: tuple["MappedPage", ...] = ()
+    direct_map_verified: bool = False
+    boot_map_verified: bool = False
     cr3_switched: bool = False
     activation_ready: bool = False
 
@@ -361,6 +367,10 @@ def retain_process_root(
     root_physical: int,
     root_set_generation: int,
     active_root_physical: int,
+    kernel_root_physical: int | None = None,
+    kernel_mappings: tuple[MappedPage, ...] | list[MappedPage] = (),
+    direct_map_verified: bool = False,
+    boot_map_verified: bool = False,
 ) -> RetainedProcessRoot:
     """Validate metadata for an inactive process root without activating CR3."""
     if (
@@ -408,6 +418,68 @@ def retain_process_root(
     if set(by_va) != expected_vas:
         raise ElfPlanError(ELF64_STATUS_INVALID, "retained root contains unexpected user mappings")
 
+    # Kernel mappings are independent aliases of the same physical frames.
+    # They may alias user backing physically, but may not expose user virtual
+    # addresses or carry U/S=1. A direct-map and an identity-map witness are
+    # required so the two supervisor mapping classes cannot be omitted.
+    if (
+        kernel_root_physical != active_root_physical
+        or kernel_root_physical is None
+        or kernel_root_physical <= 0
+        or kernel_root_physical >= (1 << 52)
+        or kernel_root_physical % ELF64_PAGE_SIZE
+        or kernel_root_physical == root_physical
+        or direct_map_verified is not True
+        or boot_map_verified is not True
+        or not isinstance(kernel_mappings, (tuple, list))
+        or not kernel_mappings
+    ):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "retained root lacks verified supervisor kernel-map proof")
+
+    kernel_by_va: dict[int, MappedPage] = {}
+    saw_direct_map = False
+    saw_boot_identity = False
+    kernel_allowed_flags = (
+        ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX |
+        ELF64_PAGE_MAP_PWT | ELF64_PAGE_MAP_PCD
+    )
+    for page in kernel_mappings:
+        if (
+            not isinstance(page, MappedPage)
+            or type(page.virtual_address) is not int
+            or type(page.physical_address) is not int
+            or type(page.map_flags) is not int
+            or page.virtual_address < 0
+            or page.virtual_address >= (1 << 64)
+            or page.virtual_address % ELF64_PAGE_SIZE
+            or page.physical_address <= 0
+            or page.physical_address >= (1 << 52)
+            or page.physical_address % ELF64_PAGE_SIZE
+            or page.virtual_address in kernel_by_va
+            or page.virtual_address in expected_vas
+            or page.map_flags < 0
+            or page.map_flags & ~kernel_allowed_flags
+            or (
+                page.map_flags & ELF64_PAGE_MAP_WRITE
+                and not page.map_flags & ELF64_PAGE_MAP_NX
+            )
+            or bool(page.map_flags & ELF64_PAGE_MAP_PWT)
+            != bool(page.map_flags & ELF64_PAGE_MAP_PCD)
+        ):
+            raise ElfPlanError(ELF64_STATUS_INVALID, "retained root has an invalid or user-accessible kernel mapping")
+        kernel_by_va[page.virtual_address] = page
+        if page.virtual_address == page.physical_address:
+            saw_boot_identity = True
+        elif (
+            page.map_flags & (ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
+            == (ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
+            and not page.map_flags & (ELF64_PAGE_MAP_PWT | ELF64_PAGE_MAP_PCD)
+        ):
+            saw_direct_map = True
+
+    if not saw_direct_map or not saw_boot_identity:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "kernel mapping proof lacks direct-map or boot-identity coverage")
+
     if root_physical in physical_pages:
         raise ElfPlanError(ELF64_STATUS_INVALID, "process root page aliases user image backing")
 
@@ -433,6 +505,10 @@ def retain_process_root(
         stack_base=stack.virtual_page_base,
         stack_top=stack_top,
         mapped_pages=tuple(mapped_pages),
+        kernel_root_physical=kernel_root_physical,
+        kernel_mappings=tuple(kernel_mappings),
+        direct_map_verified=True,
+        boot_map_verified=True,
     )
 
 

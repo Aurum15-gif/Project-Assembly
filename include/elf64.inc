@@ -226,10 +226,11 @@ endstruc
 %define ELF64_PROCESS_STATE_FLAG_ROOT_RETAINED   (1 << 1)
 %define ELF64_PROCESS_STATE_FLAG_IMAGE_MAPPED    (1 << 2)
 %define ELF64_PROCESS_STATE_FLAG_STACK_VALID     (1 << 3)
-; A retained process root is inventory-owned but not safe to load into CR3:
-; it still lacks supervisor kernel mappings and a validated CPL3 return path.
+; A retained process root is inventory-owned and has verified supervisor
+; mappings, but is not safe to load until a validated CPL3 return path exists.
 %define ELF64_PROCESS_STATE_FLAG_NOT_ACTIVATION_READY (1 << 4)
-%define ELF64_PROCESS_STATE_RETAINED_FLAGS       (ELF64_PROCESS_STATE_FLAG_VALID | ELF64_PROCESS_STATE_FLAG_ROOT_RETAINED | ELF64_PROCESS_STATE_FLAG_IMAGE_MAPPED | ELF64_PROCESS_STATE_FLAG_STACK_VALID | ELF64_PROCESS_STATE_FLAG_NOT_ACTIVATION_READY)
+%define ELF64_PROCESS_STATE_FLAG_KERNEL_MAPPINGS_VALID (1 << 5)
+%define ELF64_PROCESS_STATE_RETAINED_FLAGS       (ELF64_PROCESS_STATE_FLAG_VALID | ELF64_PROCESS_STATE_FLAG_ROOT_RETAINED | ELF64_PROCESS_STATE_FLAG_IMAGE_MAPPED | ELF64_PROCESS_STATE_FLAG_STACK_VALID | ELF64_PROCESS_STATE_FLAG_NOT_ACTIVATION_READY | ELF64_PROCESS_STATE_FLAG_KERNEL_MAPPINGS_VALID)
 
 struc ELF64_PROCESS_STATE
     .flags:               resd 1
@@ -244,9 +245,11 @@ struc ELF64_PROCESS_STATE
     .root_set:            resq 1
     .space_info:          resq 1
     .space_context:       resq 1
+    .kernel_root_physical: resq 1
+    .kernel_build_context: resq 1
 endstruc
 
-%if ELF64_PROCESS_STATE_size != 88
+%if ELF64_PROCESS_STATE_size != 104
     %error "ELF64 retained-process state ABI changed"
 %endif
 
@@ -264,6 +267,7 @@ endstruc
 %define ELF64_PROCESS_MAP_STATUS_FINALIZE 11
 %define ELF64_PROCESS_MAP_STATUS_OWNER    12
 %define ELF64_PROCESS_MAP_STATUS_ACCESS   13
+%define ELF64_PROCESS_MAP_STATUS_KERNEL_MAP 14
 
 struc ELF64_PROCESS_MAP_CONTEXT
     .allocator_info:        resq 1

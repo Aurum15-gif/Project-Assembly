@@ -25,6 +25,8 @@ EXTERN paging_space_register_verified
 EXTERN paging_walk_virtual
 EXTERN paging_space_seal_for_activation
 EXTERN paging_space_validate_pair
+EXTERN paging_space_validate_ledger
+EXTERN page_allocator_validate_mapping_owner_claim
 EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_release
 EXTERN paging_root_set_validate_locked
@@ -73,8 +75,8 @@ GLOBAL address_space_build_inactive
 GLOBAL address_space_build_validate_mapping_owner
 
 ; RDI=physical page, ESI=owner ID, EDX=map flags, RCX=ADDRESS_SPACE_MAPPING_OWNER_CONTEXT *.
-; Allocator-owned M173 pages use the allocator ledger; boot-continuity owners
-; are validated against the exact immutable BOOT_MAP_PLAN_INFO range set.
+; User-image rows are checked against allocator ownership; boot-continuity
+; owners are checked against the immutable BOOT_MAP_PLAN_INFO range set.
 address_space_build_validate_mapping_owner:
     inc dword [rel address_space_build_owner_call_count]
     mov dword [rel address_space_build_owner_detail], 1
@@ -133,6 +135,8 @@ address_space_build_validate_mapping_owner:
     jmp .mapping_owner_done_yes
 
 .mapping_owner_classify:
+    cmp r13d, PAGE_OWNER_USER_IMAGE
+    je .mapping_owner_user_image
     cmp r13d, PAGE_OWNER_AP_CPU_LOCAL
     jbe .mapping_owner_allocator
     mov r15, [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.boot_map_context]
@@ -210,6 +214,16 @@ address_space_build_validate_mapping_owner:
     mov r8, [rsp]
     inc ebp
     jmp .mapping_owner_boot_range_loop
+
+.mapping_owner_user_image:
+    mov rdi, r12
+    mov esi, r13d
+    mov edx, r14d
+    mov rcx, [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.allocator_info]
+    call page_allocator_validate_mapping_owner_claim
+    cmp eax, 1
+    je .mapping_owner_done_yes
+    jmp .mapping_owner_done_no
 
 .mapping_owner_allocator:
     mov rdi, r12
@@ -321,11 +335,21 @@ address_space_build_inactive:
     jne .bad_context
     test dword [r14 + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_VALID
     jz .bad_context
-    cmp dword [r14 + PAGING_SPACE_INFO.mapping_count], 0
-    jne .bad_context
     mov rdx, [rax + PAGING_INFO.root_physical]
     cmp rdx, [r14 + PAGING_SPACE_INFO.root_physical]
     jne .bad_context
+    mov rdi, r14
+    mov rsi, r15
+    call paging_space_validate_pair
+    test eax, eax
+    jnz .bad_context
+    mov rdi, r14
+    mov rsi, r15
+    call paging_space_validate_ledger
+    test eax, eax
+    jnz .bad_context
+    mov rax, [r12 + DIRECT_MAP_INSTALL_CONTEXT.target_paging_info]
+    mov rdx, [rax + PAGING_INFO.root_physical]
     mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
     mov [rcx + ADDRESS_SPACE_BUILD_INFO.root_physical], rdx
     mov dword [rcx + ADDRESS_SPACE_BUILD_INFO.flags], ADDRESS_SPACE_BUILD_FLAG_VALID | ADDRESS_SPACE_BUILD_FLAG_STARTED
@@ -438,8 +462,7 @@ address_space_build_inactive:
     jne .ledger_error
     test dword [r14 + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_VALID
     jz .ledger_error
-    cmp dword [r14 + PAGING_SPACE_INFO.mapping_count], 0
-    jne .ledger_error
+    ; Retain existing user-image ledger rows while appending boot mappings.
     ; Preserve the M173 table-owner callback/cookie already registered with
     ; the root inventory. It validates the allocator ledger without requiring
     ; the global mutation lock, so paging_space_validate_pair can run before

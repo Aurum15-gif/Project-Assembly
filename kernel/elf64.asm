@@ -29,6 +29,7 @@ extern page_access_owner_contains
 extern page_allocator_mapping_resolve_direct_alias
 extern page_allocator_mapping_resolve_direct_alias_one
 extern page_allocator_mapping_table_allocate
+extern kernel_elf64_build_process_kernel_mappings
 extern page_allocator_mapping_table_release
 extern page_allocator_validate_table_owner_claim
 extern page_allocator_validate_mapping_owner_claim
@@ -1521,6 +1522,10 @@ kernel_elf64_map_backing_smoke:
     mov dword [rel kernel_elf64_process_map_diag_stage], 1
     mov dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.flags], 0
     mov dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.reserved], 0
+    mov qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical], 0
+    mov qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_build_context], 0
+    mov qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical], 0
+    mov qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_build_context], 0
     mov dword [rel kernel_elf64_process_map_diag_segment], 0
     mov dword [rel kernel_elf64_process_map_diag_page], 0
     mov dword [rel kernel_elf64_process_map_diag_error], 0
@@ -1707,7 +1712,7 @@ kernel_elf64_map_backing_smoke:
     mov dword [rel elf64_process_map_space_context + PAGING_SPACE_CONTEXT.reserved], 0
     lea rdi, [rel elf64_process_map_space_info]
     lea rsi, [rel elf64_process_map_mappings]
-    mov edx, ELF64_MAX_LOAD_SEGMENTS
+    mov edx, PAGING_SPACE_MAX_MAPPINGS
     lea rcx, [rel elf64_process_map_space_context]
     call paging_space_init
     test eax, eax
@@ -2357,6 +2362,26 @@ kernel_elf64_map_backing_smoke:
     jmp .pmap_active_absent_segment
 
 .pmap_keep_root:
+    ; Add the supervisor direct map and boot-continuity identity ranges after
+    ; the user leaves. All page-table allocations share the original LIFO log.
+    mov dword [rel kernel_elf64_process_map_diag_stage], 0x90
+    lea rdi, [rel elf64_process_map_paging_info]
+    lea rsi, [rel elf64_process_map_space_info]
+    lea rdx, [rel elf64_process_map_space_context]
+    lea rcx, [rel elf64_process_map_root_descriptor]
+    lea r8, [rel elf64_process_map_table_alloc_context]
+    call kernel_elf64_build_process_kernel_mappings
+    test eax, eax
+    jnz .pmap_kernel_map
+    mov eax, [rel elf64_process_map_space_info + PAGING_SPACE_INFO.mapping_count]
+    test eax, eax
+    jz .pmap_retain_error
+    mov [rsp + 88], eax
+    mov rax, [rel elf64_process_map_space_info + PAGING_SPACE_INFO.generation]
+    test rax, rax
+    jz .pmap_retain_error
+    mov [rsp + 128], rax
+
     ; Validate the retained lifecycle tuple before rebasing the backing-access
     ; registry. The descriptor remains VALID|INACTIVE and the space remains
     ; unsealed, PCID 0, and TLB-flush-required.
@@ -2377,7 +2402,10 @@ kernel_elf64_map_backing_smoke:
     cmp dword [rel elf64_process_map_space_info + PAGING_SPACE_INFO.pcid], 0
     jne .pmap_retain_error
     mov eax, [rel elf64_process_map_space_info + PAGING_SPACE_INFO.mapping_count]
-    cmp eax, [rsp + 96]
+    cmp eax, [rsp + 88]
+    jne .pmap_retain_error
+    mov rax, [rel elf64_process_map_space_info + PAGING_SPACE_INFO.generation]
+    cmp rax, [rsp + 128]
     jne .pmap_retain_error
     lea rax, [rel elf64_process_map_paging_info]
     cmp [rel elf64_process_map_space_context + PAGING_SPACE_CONTEXT.target_paging_info], rax
@@ -2464,6 +2492,10 @@ kernel_elf64_map_backing_smoke:
     mov [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info], rax
     lea rax, [rel elf64_process_map_space_context]
     mov [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_context], rax
+    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical], 0
+    je .pmap_retain_error
+    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_build_context], 0
+    je .pmap_retain_error
     mfence
     mov dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.flags], ELF64_PROCESS_STATE_RETAINED_FLAGS
 .pmap_success:
@@ -2528,6 +2560,10 @@ kernel_elf64_map_backing_smoke:
     jmp .pmap_return
 .pmap_owner:
     mov eax, ELF64_PROCESS_MAP_STATUS_OWNER
+    jmp .pmap_return
+.pmap_kernel_map:
+    mov [rel kernel_elf64_process_map_diag_error], eax
+    mov eax, ELF64_PROCESS_MAP_STATUS_KERNEL_MAP
     jmp .pmap_return
 .pmap_access:
     mov eax, ELF64_PROCESS_MAP_STATUS_ACCESS
@@ -2621,7 +2657,7 @@ elf64_process_map_space_context:
     resb PAGING_SPACE_CONTEXT_size
 alignb 16
 elf64_process_map_mappings:
-    resb ELF64_MAX_LOAD_SEGMENTS * PAGING_SPACE_MAPPING_size
+    resb PAGING_SPACE_MAX_MAPPINGS * PAGING_SPACE_MAPPING_size
 alignb 16
 elf64_process_map_edit_context:
     resb PAGING_EDIT_CONTEXT_size

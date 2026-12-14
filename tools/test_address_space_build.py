@@ -118,7 +118,7 @@ assert "call paging_space_register_verified" in ASM
 # The lifecycle ledger keeps only W/U/NX; owner verification must recover
 # the original cache policy from the immutable boot range (notably UC framebuffer).
 owner_start = ASM.index("address_space_build_validate_mapping_owner:")
-owner_end = ASM.index(".mapping_owner_allocator:", owner_start)
+owner_end = ASM.index(".mapping_owner_done_no:", owner_start)
 owner_code = ASM[owner_start:owner_end]
 assert "and ecx, PAGING_SPACE_MAP_MASK" in owner_code
 assert "BOOT_MAP_RANGE.map_flags" in owner_code
@@ -132,8 +132,11 @@ assert "DIRECT_MAP_INSTALL_INFO.expected_2m_leaves" in ASM
 assert "PAGING_SPACE_MAP_REQUEST" in ASM
 assert "ADDRESS_SPACE_BUILD_FLAG_LEDGER_OK" in ASM
 assert "PAGING_SPACE_INFO.mapping_count" in ASM
-assert "cmp dword [r14 + PAGING_SPACE_INFO.mapping_count], 0" in ASM
-assert ASM.index("PAGING_SPACE_INFO.mapping_count") < ASM.index("call direct_map_install")
+assert "PAGE_OWNER_USER_IMAGE" in owner_code
+assert "call page_allocator_validate_mapping_owner_claim" in owner_code
+assert "call paging_space_validate_ledger" in ledger
+assert ledger.index("call paging_space_validate_ledger") < ledger.index("call direct_map_install")
+assert "cmp dword [r14 + PAGING_SPACE_INFO.mapping_count], 0" not in ledger
 assert "push rax" in ASM and "lea rdx, [rsp + 16]" in ASM
 assert "ADDRESS_SPACE_BUILD_ERROR_LEDGER" in ABI
 assert "ADDRESS_SPACE_BUILD_CONTEXT_size != 80" in ABI

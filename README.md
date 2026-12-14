@@ -24,13 +24,16 @@ inside the zero-filled extent: argc=1, argv[0]="hello", an empty envp, and
 AT_PAGESZ/AT_ENTRY/AT_NULL auxiliary entries. The published initial RSP is
 16-byte aligned. The QEMU READY gate requires this frame-construction marker.
 
-The stack still uses the user-image owner tag and remains a boot-fixture
-PT_LOAD. The process root and user mappings are retained in the root inventory,
-but the root is deliberately not activated: it still lacks the supervisor
-kernel mappings and exception/interrupt return path needed for a safe CPL3
-switch. A reusable process-stack allocator and controlled entry/exit/syscall
-path remain outstanding. Stage 4 still requires a static ELF to print `hello`
-and exit.
+The retained process root now also receives the allocator-RAM supervisor
+direct map and boot-continuity supervisor identity ranges. The existing
+inactive address-space builder appends those mappings after the user leaves,
+preserves the user-image ledger, shares the table-page LIFO journal, and
+independently verifies both supervisor mapping classes. The stack remains a
+boot-fixture PT_LOAD tagged PAGE_OWNER_USER_IMAGE, not a reusable process-stack
+allocator. The root is deliberately not activated because a controlled CPL3
+entry and interrupt/exception return path are still absent. Controlled
+exit/syscall handling remains outstanding. Stage 4 still requires a static ELF
+to print `hello` and exit.
 
 ## Latest completed milestone — M209: map populated ELF64 backing in a private inactive process root (Stage 4)
 

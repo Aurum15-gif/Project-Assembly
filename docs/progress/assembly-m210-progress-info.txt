@@ -29,18 +29,31 @@ Implementation
 - QEMU boot readiness requires a separate serial marker for the frame and
   16-byte-aligned RSP. The Python reference model checks the exact qword layout,
   argument string, auxv, and rejection of dirty/mismatched backing.
+- The retained root gains supervisor allocator-RAM direct-map and
+  boot-continuity identity mappings by cloning the already-qualified install
+  contexts into process-private records and retargeting them to the inactive
+  root. Both installers reuse the user image's table-allocation journal.
+  The address-space builder preserves and revalidates the existing user ledger;
+  independent direct-map and boot-map walkers must pass before the kernel-map
+  proof is published. The active kernel CR3 is checked but never changed.
 
 Explicit limits
 ---------------
 The stack is currently represented as a zero-fill PT_LOAD in the test image
 and remains tagged PAGE_OWNER_USER_IMAGE. This is only a boot-fixture
 qualification, not a reusable process-stack allocator or runtime process.
-The initial argc/argv/envp/auxv frame is now materialized and verified, but
-the process root is retained but remains inactive and not activation-ready:
-it has only the user image/stack leaves and lacks the supervisor kernel
-mappings and interrupt/exception return path needed for CPL3. No controlled
-CPL3 IRETQ path, syscall/exit mechanism, or user-mode hello/exit test exists. The BSP and AP now prepare the matching DPL3 GDT
-descriptors; BSP startup checks the descriptor slots and TSS RSP0 stack.
+The initial argc/argv/envp/auxv frame is now materialized and verified.
+The retained process root also receives the allocator-RAM supervisor direct
+map and boot-continuity supervisor identity mappings, appended after user
+leaves through the existing inactive address-space builder. The builder
+validates the pre-existing user ledger, retains all user-image rows, shares
+the page-table allocation LIFO journal, and independently rewalks both
+supervisor mapping classes. The process-state record retains the active
+kernel-root identity and persistent build/verification context. The root
+remains unsealed, registered, inactive, and TLB-flush-required. The BSP and AP
+prepare matching DPL3 GDT descriptors; BSP startup verifies the descriptor
+slots and TSS RSP0 stack. No controlled CPL3 IRETQ entry, interrupt/exception
+return path, syscall/exit mechanism, or user-mode hello/exit test exists.
 
 Validation
 ----------

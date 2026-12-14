@@ -141,25 +141,31 @@ uses PAGE_OWNER_USER_IMAGE; it is not yet a reusable process-stack allocator
 or runtime process object. The M210 frame builder writes argc=1, argv[0]="hello",
 an empty envp, and AT_PAGESZ/AT_ENTRY/AT_NULL auxv entries through the verified
 active-root writable alias, then reads back every word and the NUL-terminated
-argument string. Its initial RSP is 16-byte aligned. The BSP and AP GDTs now contain accessed DPL3 code/data
-entries, and BSP startup checks the descriptor contents and TSS RSP0 pointer.
-No user instruction has executed at CPL3. The process root and its user
-RX/RW+NX mappings are retained as an inactive address space, but the root is
-not activation-ready: it does not yet contain the supervisor kernel mappings
-needed to service interrupts or return to the kernel after a CPL3 transition.
-The controlled user entry/return path is not implemented.
-Syscall/exit handling and the static-ELF hello/exit test remain outstanding.
-M210 is not complete. The retained root remains inactive and CR3 is unchanged.
+argument string. Its initial RSP is 16-byte aligned. The BSP and AP GDTs contain
+accessed DPL3 code/data entries, and BSP startup checks the descriptor contents
+and TSS RSP0 pointer.
+
+The retained process root now also receives the allocator-RAM supervisor
+direct map and boot-continuity supervisor identity mappings. They are installed
+after the user leaves by the existing inactive address-space builder; user
+ledger rows are preserved, both mapping installers share the same page-table
+allocation journal, and both supervisor mapping classes are independently
+rewalked. The process state records the active kernel-root identity and the
+persistent mapping-build proof. No user instruction has executed at CPL3. The
+root remains unsealed, registered, and inactive, with its TLB-flush-required
+state preserved. M210 is not complete.
+
+The remaining M210 work is a controlled CPL3 entry and a validated
+interrupt/exception return path using the prepared GDT and TSS RSP0 stack.
+Controlled syscall/exit handling and the static-ELF hello/exit test remain
+outstanding. CR3 is unchanged.
 
 ## Later loader work
 
-The remaining M210 work is to add supervisor kernel mappings to the retained
-process root without weakening the W^X or owner-ledger rules, then implement a
-controlled CPL3 entry and a validated interrupt/exception return path using
-the prepared GDT and TSS RSP0 stack. A dedicated user-to-kernel call/exit
-mechanism must report the user program's status and return to the kernel
-without activating a root that lacks the kernel service mappings. Only after
-that real transition exists can the kernel verify the roadmap acceptance
+Implement a validated CPL3 transition and an interrupt/exception return path
+that can operate with the retained supervisor mappings. Add a controlled
+user-to-kernel exit mechanism that reports the program status and returns
+without using an unqualified address space. Then verify the roadmap acceptance
 test: a static ELF prints `hello` and exits.
 
 The parser runs once per image load, not in the interrupt, scheduler, or input
