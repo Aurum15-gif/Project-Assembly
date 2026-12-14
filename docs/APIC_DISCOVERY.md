@@ -34,15 +34,16 @@ iteration counter. If OUT2 never asserts, startup disables maskable interrupts
 and takes the existing fatal timer path instead of spinning forever. The
 timeout counter uses R8D, which the normalized vector-32 stub saves and restores
 around hardware timer deliveries. A successful PIT interval advances the
-outer 100-interval count; only after all intervals complete does startup stop
-the APIC timer and publish the tick count.
+outer 100-interval count; only after all intervals complete does startup
+publish the tick count. The periodic timer remains enabled as the Stage 2
+scheduler clock.
 
 ## Milestone 183 — BSP timer-vector dispatch and one-second tick gate
 
 The private IDT reserves vector 32 for the BSP local-APIC timer. A single
 trusted kernel callback can be registered only while IF=0 and only before the
-slot is occupied. The vector stub builds the normalized 160-byte interrupt
-frame, dispatches the callback, and returns through `IRETQ`. An absent
+slot is occupied. The vector stub builds the normalized 176-byte long-mode
+interrupt frame, dispatches the callback, and returns through `IRETQ`. An absent
 callback or unexpected vector is fatal. Callbacks obey the x86-64 callee-saved
 register convention and must not touch x87/MMX/SSE/AVX state until an interrupt
 FPU-state policy exists.
@@ -63,15 +64,16 @@ interrupts only for a one-second reference window: PIT channel 2 is
 reprogrammed for 100 intervals of 11,932 input-clock cycles (approximately
 10 ms each). Each OUT2 poll has the finite retry budget described in Milestone
 184. Startup then executes CLI, masks the local timer, requires a nonzero tick
-count, and prints the count on serial. The QEMU boot gate requires
-the serial marker `Project Assembly: APIC timer ticks counted on serial for
+count, and prints the count on serial. The periodic timer remains enabled as
+the Stage 2 scheduler clock. The QEMU boot gate requires the serial marker `Project Assembly: APIC timer ticks counted on serial for
 1 s:` followed by a nonzero 16-digit hexadecimal count before READY. The host
 standard and exception-delivery boot gates parse that count rather than accepting the marker alone.
 
 The timer test does not configure the I/O APIC, unmask legacy PIC interrupts,
-route external devices, send IPIs, or start APs. The BSP remains the only online
-processor; the existing AP-start command-template helper remains a pure
-preparation API.
+route external devices, send INIT/SIPI, or start APs. M188 separately sends
+one fixed TLB-vector IPI to the BSP as a transport smoke. The BSP remains the
+only online processor; the existing AP-start command-template helper remains
+a pure preparation API.
 
 Milestone 75 adds a separate, packaged AP trampoline image and a mailbox
 preparation helper. See `docs/AP_TRAMPOLINE.md` for its image/ABI, transition,
@@ -86,7 +88,8 @@ INIT/SIPI command-template builder. Those discovery and planning routines
 remain read-only. Stage 1's Milestone 183 timer path is a separate, explicit
 post-handoff operation: it uses the already-probed APIC mode and, in xAPIC
 mode, the guarded UC LAPIC mapping. It does not configure the I/O APIC, route
-external devices, send an IPI, or start an application processor.
+external devices, send INIT/SIPI, or start an application processor. M188's
+fixed TLB IPI is a separate post-handoff transport path.
 
 The ACPI/MADT startup order was corrected in this milestone. The validated
 usable-memory plan and direct-map cache-policy checks now complete before
@@ -209,9 +212,9 @@ This milestone does not provide:
   already-loaded low SIPI page. Milestone 76 loads the 4 KiB image into a
   reserved `EfiLoaderData` page and publishes it in BootInfo v2; it is not
   invoked by startup;
-- Local APIC ICR writes or INIT/SIPI transport. The v75 helper prepares a
+- INIT/SIPI delivery and AP-start retry/recovery. The v75 helper prepares a
   single-flight mailbox and SIPI vector only;
-- per-AP permanent GDT/TSS/IST/IDT setup or the TLB shootdown IPI vector handler;
+- per-AP permanent GDT/TSS/IST/IDT setup and AP-side online admission;
 - AP admission to the online CPU inventory, scheduler execution, or CR3 switching.
 
 Those operations require root-specific mapping validation of the reserved AP
@@ -219,9 +222,11 @@ trampoline, an AP startup stack, use of the already-authorized xAPIC mapping (or
 the x2APIC MSR interface), IDT/handler registration, INIT/SIPI transport with
 bounded timeout and recovery behavior, and per-CPU initialization. See `docs/AP_TRAMPOLINE.md` for the
 current trampoline-specific constraints, including its 32-bit CR3 bridge.
-The current system remains BSP-only. The IPI sender is not installed and the
-TLB shootdown handler is not connected. Timer readiness is reported only after
-the one-second QEMU gate observes a nonzero BSP tick count on serial.
+The current system remains BSP-only. The fixed TLB IPI sender and vector 0xF1
+handler are installed and self-tested, but no remote AP is online to receive a
+shootdown. Timer readiness is reported only after the one-second QEMU gate
+observes a nonzero BSP tick count on serial; the separate IPI marker is also
+required before READY.
 
 ## Validation boundary
 
