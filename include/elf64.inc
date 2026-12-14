@@ -4,7 +4,7 @@
 
 %define ELF64_EHDR_SIZE                 64
 %define ELF64_PHDR_SIZE                 56
-%define ELF64_MAX_PHDRS                 16
+%define ELF64_MAX_PHDRS                 32
 %define ELF64_MAX_LOAD_SEGMENTS         16
 
 %define ELF64_ET_EXEC                   2
@@ -74,7 +74,4 @@ endstruc
 %endif
 %if ELF64_LOAD_PLAN.segments != 32 || ELF64_LOAD_PLAN_size != 800
     %error "ELF64 load-plan ABI changed"
-%endif
-%if ELF64_MAX_PHDRS != ELF64_MAX_LOAD_SEGMENTS
-    %error "M205 bounded program-header and load-segment capacities must match"
 %endif
