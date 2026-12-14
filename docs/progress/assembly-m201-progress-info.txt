@@ -1,0 +1,19 @@
+Milestone 201 — AP-local periodic timer delivery
+
+Behavior added
+- After M199 admits the first AP and M200 verifies remote GLOBAL TLB invalidation, the AP programs its own periodic local-APIC timer on dedicated vector 33.
+- xAPIC programs the local LVT timer, divide configuration, and initial count through the guarded UC mapping. x2APIC programs the equivalent timer MSRs.
+- Vector 33 has an isolated interrupt entry/restore path. It does not inspect or clear the BSP's shared scheduler switch-frame slot.
+- The AP timer callback validates the current APIC ID against the retained CPU-local record, increments that AP's scheduler_tick_count, and issues the mode-specific local EOI.
+- BSP waits with a finite budget for a nonzero AP-local tick before starting its own scheduler.
+- The QEMU boot gate requires the timer marker to identify the same APIC ID as online admission and remote TLB acknowledgement, and requires a nonzero tick count.
+- Single-CPU firmware configurations report an explicit AP timer skip.
+
+Boundary
+- This milestone proves real periodic AP-local timer delivery and counting.
+- The AP remains in its idle thread. It does not yet preempt or context-switch.
+- Per-CPU dispatch and admission of every QEMU vCPU remain future Stage 3 work.
+
+Validation
+- make check and make native-build were not run locally in this session.
+- Native build, QEMU/OVMF boot, and exception-delivery validation are required in CI.
