@@ -34,8 +34,6 @@ AP_SCHEDULER_IDLE_MARKER = "Project Assembly: AP entered its local idle thread f
 AP_SCHEDULER_IDLE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP idle thread startup skipped"
 AP_ONLINE_MARKER = "Project Assembly: AP admitted online with interrupts enabled for APIC ID:"
 AP_ONLINE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; online admission skipped"
-AP_REMOTE_TLB_MARKER = "Project Assembly: remote TLB shootdown acknowledged by APIC ID:"
-AP_REMOTE_TLB_SKIPPED_MARKER = "Project Assembly: no admitted AP; remote TLB shootdown skipped"
 AP_REMOTE_TLB_MARKER = "Project Assembly: remote global TLB invalidation completed and AP acknowledged generation for APIC ID:"
 AP_REMOTE_TLB_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; remote TLB invalidation skipped"
 AP_RESOURCE_RESERVED_MARKER = "Project Assembly: AP startup resources reserved for APIC ID:"
@@ -263,7 +261,7 @@ def ap_remote_tlb_target_id(output: str) -> int | None:
     if marker_at < 0:
         return None
     value_start = marker_at + len(AP_REMOTE_TLB_MARKER)
-    match = re.match(r" ([0-9A-Fa-f]{16})\\r?\\n", output[value_start:])
+    match = re.match(r" ([0-9A-Fa-f]{16})\r?\n", output[value_start:])
     return int(match.group(1), 16) if match else None
 
 
@@ -290,27 +288,6 @@ def missing_ap_online_progress(output: str) -> tuple[str, ...]:
     return ()
 
 
-def ap_remote_tlb_target_id(output: str) -> int | None:
-    """Parse the AP whose remote TLB shootdown acknowledgement was verified."""
-    marker_at = output.find(AP_REMOTE_TLB_MARKER)
-    if marker_at < 0:
-        return None
-    value_start = marker_at + len(AP_REMOTE_TLB_MARKER)
-    match = re.match(r" ([0-9A-Fa-f]{16})\\r?\\n", output[value_start:])
-    return int(match.group(1), 16) if match else None
-
-
-def missing_ap_remote_tlb_progress(output: str) -> tuple[str, ...]:
-    """Require a remote shootdown acknowledgement from the admitted AP."""
-    online_id = ap_online_target_id(output)
-    if online_id is None:
-        return () if (AP_ONLINE_SKIPPED_MARKER in output and
-                      AP_REMOTE_TLB_SKIPPED_MARKER in output and
-                      AP_REMOTE_TLB_MARKER not in output) else (AP_REMOTE_TLB_MARKER,)
-    if (ap_remote_tlb_target_id(output) != online_id or
-            AP_REMOTE_TLB_SKIPPED_MARKER in output):
-        return (AP_REMOTE_TLB_MARKER,)
-    return ()
 
 
 
@@ -376,7 +353,6 @@ def missing_boot_progress(output: str) -> tuple[str, ...]:
     missing.extend(missing_ap_trampoline_progress(pre_ready_output))
     missing.extend(missing_ap_online_progress(pre_ready_output))
     missing.extend(missing_ap_remote_tlb_progress(pre_ready_output))
-    missing.extend(missing_ap_remote_tlb_progress(pre_ready_output))
     normalized_pre_ready = pre_ready_output.replace("\r\n", "\n").replace("\r", "\n")
     scheduler_position = normalized_pre_ready.find(SCHEDULER_MARKER)
     sequence_position = normalized_pre_ready.find(SCHEDULER_OUTPUT_SEQUENCE)
@@ -394,7 +370,6 @@ EXCEPTION_BOOT_PROGRESS_ALTERNATES = {
     AP_SCHEDULER_READY_MARKER: (AP_SCHEDULER_SKIPPED_MARKER,),
     AP_SCHEDULER_IDLE_MARKER: (AP_SCHEDULER_IDLE_SKIPPED_MARKER,),
     AP_ONLINE_MARKER: (AP_ONLINE_SKIPPED_MARKER,),
-    AP_REMOTE_TLB_MARKER: (AP_REMOTE_TLB_SKIPPED_MARKER,),
     AP_REMOTE_TLB_MARKER: (AP_REMOTE_TLB_SKIPPED_MARKER,),
 }
 
@@ -423,7 +398,6 @@ def missing_exception_boot_progress(output: str) -> tuple[str, ...]:
     missing.extend(missing_ap_startup_resource_mapping_progress(pre_ready_output))
     missing.extend(missing_ap_trampoline_progress(pre_ready_output))
     missing.extend(missing_ap_online_progress(pre_ready_output))
-    missing.extend(missing_ap_remote_tlb_progress(pre_ready_output))
     missing.extend(missing_ap_remote_tlb_progress(pre_ready_output))
     normalized_pre_ready = pre_ready_output.replace("\r\n", "\n").replace("\r", "\n")
     scheduler_position = normalized_pre_ready.find(SCHEDULER_MARKER)
