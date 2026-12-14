@@ -3755,6 +3755,8 @@ kernel_idle:
     mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count]
     call arch_serial_write_hex64
 .ap_timer_delivery_complete:
+    ; Keep the BSP scheduler's global dispatch state quiescent during init.
+    cli
     call kernel_scheduler_init
     test eax, eax
     jnz .scheduler_failed
