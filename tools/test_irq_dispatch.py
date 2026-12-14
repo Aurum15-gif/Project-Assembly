@@ -46,6 +46,23 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("mov byte [rdi + 5], BSP_IDT_INTERRUPT_GATE_ATTR", gate)
         self.assertIn("xor edx, edx", ARCH.split("lea rdi, [rel idt_table + (32 * BSP_IDT_GATE_BYTES)]", 1)[1].split("call idt_set_gate", 1)[0])
 
+    def test_vector_33_ap_timer_uses_an_isolated_restore_path(self):
+        self.assertIn("lea rdi, [rel idt_table + (33 * BSP_IDT_GATE_BYTES)]", ARCH)
+        self.assertIn("lea rsi, [rel isr_ap_timer_irq33]", ARCH)
+        stub = ARCH.split("isr_ap_timer_irq33:", 1)[1].split(
+            "; Common stack at entry to kernel_exception_dispatch", 1
+        )[0]
+        for token in ("push qword 0", "push qword 33",
+                      "call kernel_timer_irq_dispatch", "add rsp, 16", "iretq"):
+            self.assertIn(token, stub)
+        self.assertNotIn("kernel_scheduler_switch_frame", stub)
+        dispatch = ARCH.split("kernel_timer_irq_dispatch:", 1)[1].split(
+            "; RDI = IDT entry address", 1
+        )[0]
+        self.assertIn("cmp qword [rbx + IRQ_FRAME_VECTOR_OFFSET], 33", dispatch)
+        self.assertIn("je .timer_dispatch_valid", dispatch)
+        self.assertIn("kernel_scheduler_ap_timer_tick", ENTRY)
+
     def test_registration_requires_if_clear_and_an_empty_slot(self):
         register = ARCH.split("arch_register_timer_irq_handler:", 1)[1].split(
             ".timer_register_fail:", 1
