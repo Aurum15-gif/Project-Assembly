@@ -282,15 +282,25 @@ ap_trampoline_resources_allocate:
     mov [rsp + RES_LOCAL_OWNER_END], rax
     mov dword [rel ap_startup_resource_failure_stage], 7
 
+    mov dword [rel ap_startup_resource_failure_stage], 71
     RES_REQUIRE_DISJOINT r12, [rsp + RES_LOCAL_RECORD_END], r13, [rsp + RES_LOCAL_ALLOC_END], .invalid
+    mov dword [rel ap_startup_resource_failure_stage], 72
     RES_REQUIRE_DISJOINT r12, [rsp + RES_LOCAL_RECORD_END], r8, [rsp + RES_LOCAL_FREE_END], .invalid
+    mov dword [rel ap_startup_resource_failure_stage], 73
     RES_REQUIRE_DISJOINT r12, [rsp + RES_LOCAL_RECORD_END], r9, [rsp + RES_LOCAL_OWNER_END], .invalid
+    mov dword [rel ap_startup_resource_failure_stage], 74
     RES_REQUIRE_DISJOINT r13, [rsp + RES_LOCAL_ALLOC_END], r8, [rsp + RES_LOCAL_FREE_END], .invalid
+    mov dword [rel ap_startup_resource_failure_stage], 75
     RES_REQUIRE_DISJOINT r13, [rsp + RES_LOCAL_ALLOC_END], r9, [rsp + RES_LOCAL_OWNER_END], .invalid
+    mov dword [rel ap_startup_resource_failure_stage], 76
     RES_REQUIRE_DISJOINT r8, [rsp + RES_LOCAL_FREE_END], r9, [rsp + RES_LOCAL_OWNER_END], .invalid
+    mov dword [rel ap_startup_resource_failure_stage], 77
     RES_REQUIRE_DISJOINT r12, [rsp + RES_LOCAL_RECORD_END], rbp, [rsp + RES_LOCAL_REQUEST_END], .invalid
+    mov dword [rel ap_startup_resource_failure_stage], 78
     RES_REQUIRE_DISJOINT r13, [rsp + RES_LOCAL_ALLOC_END], rbp, [rsp + RES_LOCAL_REQUEST_END], .invalid
+    mov dword [rel ap_startup_resource_failure_stage], 79
     RES_REQUIRE_DISJOINT r8, [rsp + RES_LOCAL_FREE_END], rbp, [rsp + RES_LOCAL_REQUEST_END], .invalid
+    mov dword [rel ap_startup_resource_failure_stage], 80
     RES_REQUIRE_DISJOINT r9, [rsp + RES_LOCAL_OWNER_END], rbp, [rsp + RES_LOCAL_REQUEST_END], .invalid
     mov dword [rel ap_startup_resource_failure_stage], 8
 
