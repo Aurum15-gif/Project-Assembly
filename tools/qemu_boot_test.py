@@ -114,7 +114,7 @@ def missing_boot_progress(output: str) -> tuple[str, ...]:
     pre_ready_output = output if ready_position < 0 else output[:ready_position]
     if APIC_TIMER_MARKER not in missing and apic_timer_tick_count(pre_ready_output) in (None, 0):
         missing.append(APIC_TIMER_MARKER)
-    if AP_INIT_MARKER not in missing and ap_init_target_id(pre_ready_output) in (None, 0):
+    if AP_INIT_MARKER not in missing and ap_init_target_id(pre_ready_output) is None:
         missing.append(AP_INIT_MARKER)
     normalized_pre_ready = pre_ready_output.replace("\r\n", "\n").replace("\r", "\n")
     scheduler_position = normalized_pre_ready.find(SCHEDULER_MARKER)
