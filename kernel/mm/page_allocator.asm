@@ -70,11 +70,6 @@ GLOBAL page_allocator_validate_table_owner_claim
 GLOBAL page_allocator_validate_mapping_owner
 GLOBAL page_allocator_mapping_resolve_writable_alias
 GLOBAL page_allocator_mapping_resolve_direct_alias
-GLOBAL page_allocator_direct_alias_diag_stage
-GLOBAL page_allocator_direct_alias_diag_error
-GLOBAL page_allocator_direct_alias_diag_phys
-GLOBAL page_allocator_direct_alias_diag_pages
-GLOBAL page_allocator_direct_alias_diag_context
 GLOBAL page_allocator_mapping_table_allocate
 GLOBAL page_allocator_mapping_table_release
 GLOBAL page_allocator_mapping_refresh_access
@@ -2815,11 +2810,6 @@ page_allocator_mapping_resolve_writable_alias:
     ret
 
 page_allocator_mapping_resolve_direct_alias:
-    mov dword [rel page_allocator_direct_alias_diag_stage], 1
-    mov dword [rel page_allocator_direct_alias_diag_error], 0
-    mov [rel page_allocator_direct_alias_diag_phys], rdi
-    mov [rel page_allocator_direct_alias_diag_pages], rsi
-    mov [rel page_allocator_direct_alias_diag_context], rdx
     test rdi, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
     jnz .direct_alias_bad_nostack
     test rsi, rsi
@@ -2849,15 +2839,16 @@ page_allocator_mapping_resolve_direct_alias:
     jz .direct_alias_bad
     test r13, 7
     jnz .direct_alias_bad
-    cmp dword [r13 + PAGING_INFO.flags], PAGING_FLAG_VALID
-    jne .direct_alias_bad
+    cmp dword [r13 + PAGING_INFO.flags], 0
+    je .direct_alias_bad
+    test dword [r13 + PAGING_INFO.flags], PAGING_FLAG_VALID
+    jz .direct_alias_bad
     mov eax, [r13 + PAGING_INFO.virtual_address_bits]
     cmp eax, 48
     je .direct_alias_width_ok
     cmp eax, 57
     jne .direct_alias_bad
 .direct_alias_width_ok:
-    mov dword [rel page_allocator_direct_alias_diag_stage], 2
 
     mov r14, [r12 + PAGE_ALLOCATOR_DIRECT_ALIAS_CONTEXT.direct_map_context]
     test r14, r14
@@ -2908,9 +2899,7 @@ page_allocator_mapping_resolve_direct_alias:
     mov rdi, r15
     mov rsi, rbx
     mov rdx, [rsp + 0]             ; complete byte length
-    mov dword [rel page_allocator_direct_alias_diag_stage], 3
     call direct_map_plan_address
-    mov [rel page_allocator_direct_alias_diag_error], eax
     test eax, eax
     jnz .direct_alias_bad
     mov rax, [rsp + 16]
@@ -2919,7 +2908,6 @@ page_allocator_mapping_resolve_direct_alias:
     test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
     jnz .direct_alias_bad
     mov [rsp + 24], rax            ; direct-map alias
-    mov dword [rel page_allocator_direct_alias_diag_stage], 4
 
     ; The first PTE must resolve this exact physical page in the currently
     ; active root with effective supervisor RW+NX permissions.
@@ -2928,9 +2916,7 @@ page_allocator_mapping_resolve_direct_alias:
     lea rdx, [rel direct_map_resolve_table]
     mov rcx, r14
     lea r8, [rsp + 32]
-    mov dword [rel page_allocator_direct_alias_diag_stage], 5
     call paging_walk_virtual
-    mov [rel page_allocator_direct_alias_diag_error], eax
     test eax, eax
     jnz .direct_alias_bad
     mov rax, [rsp + 32 + PAGING_RESULT.physical_address]
@@ -2950,13 +2936,10 @@ page_allocator_mapping_resolve_direct_alias:
     jnz .direct_alias_bad
     mov rsi, rbx
     mov rdx, [rsp + 0]
-    mov dword [rel page_allocator_direct_alias_diag_stage], 6
     call cache_policy_range_is_wb
-    mov [rel page_allocator_direct_alias_diag_error], eax
     test eax, eax
     jnz .direct_alias_bad
 
-    mov dword [rel page_allocator_direct_alias_diag_stage], 7
     mov rax, [rsp + 24]
     jmp .direct_alias_return
 .direct_alias_bad:
@@ -4185,18 +4168,6 @@ page_allocator_inactive_mapping_smoke:
     ret
 
 SECTION .bss nobits alloc noexec write align=16
-alignb 16
-page_allocator_direct_alias_diag_stage:
-    resd 1
-page_allocator_direct_alias_diag_error:
-    resd 1
-alignb 8
-page_allocator_direct_alias_diag_phys:
-    resq 1
-page_allocator_direct_alias_diag_pages:
-    resq 1
-page_allocator_direct_alias_diag_context:
-    resq 1
 alignb 8
 page_allocator_inactive_mapping_data_base:
     resq 1
