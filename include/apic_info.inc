@@ -83,8 +83,9 @@ endstruc
 ;
 ; apic_prepare_startup_sequence(RDI=APIC_INFO*, RSI=destination APIC ID,
 ;                               RDX=APIC_IPI_SEQUENCE*) -> APIC_STATUS_*.
-; Produces command fields only. The SIPI vector remains zero until a future
-; validated low-memory trampoline is reserved. No hardware register is written.
+; Produces INIT/SIPI template fields only; the SIPI vector remains zero here.
+; ap_trampoline_prepare fills the vector only after low-page and root proofs.
+; No hardware register is written.
 ;
 ; apic_send_fixed_ipi(RDI=APIC_INFO*, RSI=destination APIC ID, EDX=vector)
 ; -> APIC_STATUS_*. Only PAGING_SMP_VECTOR_TLB is accepted. Caller must have
