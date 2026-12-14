@@ -147,15 +147,14 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertLess(tlb, scheduler)
         self.assertIn("PAGING_SMP_INFO.online_count], 1", entry[send:marker])
 
-    def test_ap_init_marker_requires_a_parsed_target_id_before_tlb_ipi(self):
+    def test_ap_init_target_marker_is_required_before_ready(self):
         output = ready_progress_output()
         marker = AP_INIT_MARKER + " 0000000000000001"
-        self.assertEqual(ap_init_target_id(output), 1)
         self.assertEqual(classify_serial_output(output), "READY")
-        self.assertIsNone(ap_init_target_id(output.replace(marker, AP_INIT_MARKER)))
-        self.assertIsNone(ap_init_target_id(AP_INIT_MARKER + " 000000000000000G\\n"))
         self.assertEqual(classify_serial_output(output.replace(marker, AP_INIT_MARKER)), "INCOMPLETE")
-        self.assertEqual(classify_serial_output(output.replace(marker, AP_INIT_MARKER + " 0000000000000000")), "READY")
+        self.assertEqual(classify_serial_output(output.replace(
+            marker, AP_INIT_MARKER + " 000000000000000G\\n"
+        )), "INCOMPLETE")
 
     def test_tlb_ipi_marker_requires_hardware_self_delivery_before_scheduler(self):
         entry = (Path(__file__).resolve().parents[1] / "kernel" / "entry.asm").read_text(encoding="utf-8")
