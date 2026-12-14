@@ -2841,7 +2841,9 @@ ap_trampoline_resources_initialize:
     jc .init_invalid
     mov dword [rel ap_trampoline_resources_init_debug_stage], 37
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, rsp, (RI_LOCAL_FRAME_SIZE + 56), .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 58
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 59
     ; The declared call-stack endpoints must be canonical and remain in one
     ; canonical half under the target's current paging mode.
     mov rdi, [rsp + RI_LOCAL_CALL_STACK_BASE]
@@ -2850,6 +2852,7 @@ ap_trampoline_resources_initialize:
     call ap_trampoline_validate_canonical
     test eax, eax
     jz .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 60
     mov rdi, [rsp + RI_LOCAL_CALL_STACK_END]
     dec rdi
     mov rsi, [rsp + RI_LOCAL_ORIGINAL_ACTIVE]
@@ -2857,6 +2860,7 @@ ap_trampoline_resources_initialize:
     call ap_trampoline_validate_canonical
     test eax, eax
     jz .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 61
     mov rdx, [rsp + RI_LOCAL_ORIGINAL_ACTIVE]
     mov ecx, [rdx + PAGING_INFO.virtual_address_bits]
     dec ecx
@@ -2869,7 +2873,7 @@ ap_trampoline_resources_initialize:
     and edx, 1
     cmp eax, edx
     jne .init_invalid
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 38
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 62
     mov rdx, [rsp + RI_LOCAL_SPACE_CONTEXT]
     mov rax, [rdx + PAGING_SPACE_CONTEXT.table_resolver]
     cmp rax, [rsp + RI_LOCAL_RESOLVER]
