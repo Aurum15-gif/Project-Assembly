@@ -149,8 +149,9 @@ endstruc
 
 ; paging_smp_tlb_shootdown(RDI=info, RSI=root PA, RDX=root generation,
 ;                           RCX=virtual address, R8=scope, R9=spin budget).
-; Caller holds the owner-verified global mutation lock and has already changed
-; the relevant PTE(s). TIMEOUT/TRANSPORT leaves a pending generation recorded;
+; Caller holds the owner-verified global mutation lock after changing the
+; relevant PTE(s), or requests an explicit GLOBAL flush for a CPU/root
+; transition barrier. TIMEOUT/TRANSPORT leaves a pending generation recorded;
 ; physical page reclamation and further mapping mutations remain blocked until
 ; paging_smp_tlb_shootdown_poll acknowledges every target CPU.
 
