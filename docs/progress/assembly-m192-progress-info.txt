@@ -23,7 +23,10 @@ Boundary
 
 Validation
 - M191's merged PR #96 run #49229247300 passed all required native workflow steps.
-- Latest completed M192 workflow run #49237634975: native build and memory/source-audit groups passed, but QEMU/OVMF boot failed before READY. Runtime evidence isolated the defect to the fresh mapping-journal path falling through into pending-page recovery with a zero pending VA. The empty-journal path now jumps directly to the first stack mapping; temporary diagnostics were removed and a source regression test was added. Workflow run #49238896262 is validating the fix.
-- Local make check and native-build were not run in this environment.
+- M192 run #49237634975 passed source/audit, boot-test, transaction, firmware, memory, and native-build gates; QEMU exposed a zero journal pointer caused by overlap between the saved pointer slot and the 56-byte guard-reservation frame object.
+- The mapper frame is now 280 bytes and stores the journal pointer at rsp+264, beyond the guard object. A separate control-flow defect was then found: fresh journal initialization fell through into pending-page recovery. Fresh transactions now jump directly to the ordinary stack-mapping loop; recovery entrypoints retain the pending-page path.
+- Run #49238724956 still failed before READY with status INVALID. Run #49239143267 passed the reference-test groups but native build failed on a leftover temporary diagnostic symbol. The orphaned diagnostic write has been removed.
+- The source-text-only fresh-journal assertion was removed. QEMU boot is the behavioral check for the fresh mapping path.
+- Hosted run #49239501771 is validating the current head. Local make check and native-build were not run in this environment.
 
 After the later kernel-root CR3 handoff, startup invalidates the UEFI identity-alias page-access registry (flags, row count, allocator epoch) so stale alias evidence cannot be reused under the new root. The five target-root mapping ledger rows and AP owner claims remain intact.
