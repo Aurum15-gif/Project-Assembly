@@ -143,6 +143,30 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertLess(idle.index("sti"), idle.index("cli"))
         self.assertLess(idle.index("cli"), idle.index("serial_apic_timer_ready"))
 
+    def test_timer_callback_only_counts_and_eois_hardware_delivery(self):
+        handler = ENTRY.split("kernel_irq_smoke_handler:", 1)[1].split(
+            ".smoke_frame_bad_vector:", 1
+        )[0]
+        software = handler.split(".apic_timer_interrupt:", 1)[0]
+        hardware = handler.split(".apic_timer_interrupt:", 1)[1]
+        self.assertIn("test qword [rdi + IRQ_FRAME_RFLAGS_OFFSET], 0x200", software)
+        self.assertIn("jnz .apic_timer_interrupt", software)
+        self.assertIn("inc qword [rel kernel_irq_smoke_count]", software)
+        self.assertNotIn("kernel_apic_timer_ticks", software)
+        self.assertNotIn("wrmsr", software)
+        self.assertNotIn("0x0B0", software)
+
+        self.assertIn("inc qword [rel kernel_apic_timer_ticks]", hardware)
+        x2apic = hardware.split(".apic_timer_eoi_xapic:", 1)[0]
+        xapic = hardware.split(".apic_timer_eoi_xapic:", 1)[1]
+        self.assertIn("cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_X2APIC", x2apic)
+        self.assertIn("mov ecx, 0x80B", x2apic)
+        self.assertIn("wrmsr", x2apic)
+        self.assertIn("mov rax, [rel apic_info_record + APIC_INFO.local_apic_base]", xapic)
+        self.assertIn("mov dword [rax + 0x0B0], 0", xapic)
+        self.assertEqual(x2apic.count("ret"), 1)
+        self.assertEqual(xapic.count("ret"), 1)
+
     def test_pit_reference_poll_is_bounded_and_fails_closed(self):
         idle = ENTRY.split("kernel_idle:", 1)[1]
         wait = idle.split(".apic_timer_pit_wait:", 1)[1].split(
