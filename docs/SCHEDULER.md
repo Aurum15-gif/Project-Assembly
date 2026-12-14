@@ -33,8 +33,19 @@ qualification, `kernel_scheduler_ap_init` initializes scheduler metadata in
 the AP's CPU-local record. It requires IF clear, cache-ready and
 descriptor-ready state, an EMPTY scheduler context, and a nonzero 16-byte-
 aligned retained AP stack. It publishes the idle-entry address and stack top,
-clears the current-thread and tick fields, and marks the context READY with the
-OFFLINE flag. BSP checks the complete context and matching APIC ID before
-accepting ARRIVED. This is preparation only: the AP still has no runnable
-thread, receives no scheduler timer, remains absent from the SMP online count,
-and stays parked with IF clear. No per-CPU dispatch is enabled yet.
+leaves the current-thread field empty, and marks the context READY with the
+OFFLINE flag.
+
+## AP initial idle thread (Milestone 198)
+
+M198 constructs the shared 176-byte `IRQ_FRAME` ABI at
+`stack_top - IRQ_FRAME_size`, within the AP's ordinary RSP0 stack slice and
+above the three dedicated IST slices. The frame starts
+`kernel_scheduler_ap_idle` with the AP-local record in RDI, kernel CS/SS,
+RFLAGS=2 (IF clear), and RSP=`stack_top - 8`. After publishing ARRIVED, AP
+entry restores the frame and executes IRETQ. The idle-thread entry verifies
+READY, publishes RUNNING, and executes CLI/HLT without enabling interrupts.
+BSP waits for RUNNING and independently validates the saved frame, stack,
+selectors, and APIC identity before accepting startup. The AP remains OFFLINE,
+outside the SMP online count, and without a local scheduler timer or
+preemptive dispatch.
