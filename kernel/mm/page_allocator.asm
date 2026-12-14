@@ -3116,12 +3116,12 @@ page_allocator_validate_mapping_owner_claim:
 .mapping_owner_claim_bad:
     xor eax, eax
 .mapping_owner_claim_return:
-    mov [rsp + 12], eax
+    mov [rsp + 16], eax
     cmp qword [rsp + 8], 0
     je .mapping_owner_claim_return_value
     call paging_global_lock_release
 .mapping_owner_claim_return_value:
-    mov eax, [rsp + 12]
+    mov eax, [rsp + 16]
     add rsp, 24
     pop r15
     pop r14
