@@ -24,3 +24,5 @@ Validation
 - M191's merged PR #96 run #49229247300 passed all required native workflow steps.
 - M192's native build, QEMU/OVMF boot, NMI, machine-check, double-fault, and final-outcome results are pending the M192 PR workflow.
 - Local make check and native-build were not run in this environment.
+
+After the later kernel-root CR3 handoff, startup invalidates the UEFI identity-alias page-access registry (flags, row count, allocator epoch) so stale alias evidence cannot be reused under the new root. The five target-root mapping ledger rows and AP owner claims remain intact.
