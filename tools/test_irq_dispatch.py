@@ -384,6 +384,10 @@ class TimerVectorDispatchTests(unittest.TestCase):
         xapic = hardware.split(".apic_timer_eoi_xapic:", 1)[1]
         xapic_eoi = xapic.split(".apic_timer_schedule:", 1)[0]
         schedule = xapic.split(".apic_timer_schedule:", 1)[1]
+        bsp_schedule = schedule.split(".apic_timer_ap_interrupt:", 1)[0]
+        ap_schedule = schedule.split(".apic_timer_ap_interrupt:", 1)[1].split(
+            ".smoke_frame_bad_vector:", 1
+        )[0]
         self.assertIn("cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_X2APIC", x2apic)
         self.assertIn("mov ecx, 0x80B", x2apic)
         self.assertIn("wrmsr", x2apic)
@@ -395,7 +399,9 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("call kernel_scheduler_tick", schedule)
         self.assertLess(schedule.index("sub rsp, 8"), schedule.index("call kernel_scheduler_tick"))
         self.assertLess(schedule.index("call kernel_scheduler_tick"), schedule.index("add rsp, 8"))
-        self.assertEqual(_count_instruction(schedule, "ret"), 1)
+        self.assertEqual(_count_instruction(bsp_schedule, "ret"), 1)
+        self.assertEqual(_count_instruction(ap_schedule, "ret"), 1)
+        self.assertIn("call kernel_scheduler_ap_timer_tick", ap_schedule)
         self.assertLess(
             _instruction_index(x2apic, "inc qword [rel kernel_apic_timer_ticks]"),
             _instruction_index(x2apic, "wrmsr"),
