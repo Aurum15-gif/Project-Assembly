@@ -443,6 +443,7 @@ def missing_exception_boot_progress(output: str) -> tuple[str, ...]:
     missing.extend(missing_ap_trampoline_progress(pre_ready_output))
     missing.extend(missing_ap_online_progress(pre_ready_output))
     missing.extend(missing_ap_remote_tlb_progress(pre_ready_output))
+    missing.extend(missing_ap_local_timer_progress(pre_ready_output))
     normalized_pre_ready = pre_ready_output.replace("\r\n", "\n").replace("\r", "\n")
     scheduler_position = normalized_pre_ready.find(SCHEDULER_MARKER)
     sequence_position = normalized_pre_ready.find(SCHEDULER_OUTPUT_SEQUENCE)
