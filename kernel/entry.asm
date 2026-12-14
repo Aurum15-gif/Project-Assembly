@@ -4313,6 +4313,11 @@ draw_rectangle:
     ret
 
 kernel_irq_smoke_handler:
+    ; The registered callback serves BSP vector 32 and AP-local vector 33.
+    ; Vector 33 must arrive with IF set; it dispatches only to the AP-local
+    ; tick handler and never reaches the BSP scheduler path.
+    cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 33
+    je .smoke_frame_ap_timer
     cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 32
     jne .smoke_frame_bad_vector
     cmp qword [rdi + IRQ_FRAME_ERROR_OFFSET], 0
@@ -4323,6 +4328,12 @@ kernel_irq_smoke_handler:
     ; Software INT 0x20 runs with saved IF=0 and validates the dispatch path.
     inc qword [rel kernel_irq_smoke_count]
     ret
+.smoke_frame_ap_timer:
+    cmp qword [rdi + IRQ_FRAME_ERROR_OFFSET], 0
+    jne .smoke_frame_bad_error
+    test qword [rdi + IRQ_FRAME_RFLAGS_OFFSET], 0x200
+    jz .smoke_frame_bad_if
+    jmp .apic_timer_interrupt
 
 .apic_timer_interrupt:
     ; Vector 33 belongs to the admitted AP. Keep it separate from the BSP's
@@ -4361,6 +4372,9 @@ kernel_irq_smoke_handler:
     ret
 .smoke_frame_bad_error:
     mov qword [rel kernel_irq_smoke_frame_error], 2
+    ret
+.smoke_frame_bad_if:
+    mov qword [rel kernel_irq_smoke_frame_error], 3
     ret
 
 section .rdata progbits alloc noexec nowrite align=8
