@@ -1356,7 +1356,6 @@ for token in (
     "call ap_trampoline_resources_map",
     "call ap_trampoline_resources_initialize",
     "call page_allocator_mapping_refresh_access",
-    "AP_TRAMPOLINE_MAP_TXN_STATE_LEDGERED",
     "AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_VALID",
 ):
     if token not in ap_startup_resource_mapping:
