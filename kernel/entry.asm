@@ -1077,7 +1077,7 @@ kernel_entry:
     mov rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
     cmp [rdi + PAGE_OWNER_RANGE.base], rax
     jne .ap_startup_resource_invalid
-    cmp qword [rdi + PAGE_OWNER_RANGE.page_count], 4
+    cmp qword [rdi + PAGE_OWNER_RANGE.page_count], 6
     jne .ap_startup_resource_invalid
     cmp dword [rdi + PAGE_OWNER_RANGE.owner_id], PAGE_OWNER_AP_STACK
     jne .ap_startup_resource_invalid
