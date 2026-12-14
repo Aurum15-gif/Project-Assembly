@@ -3365,6 +3365,19 @@ kernel_idle:
     jmp .ap_trampoline_arrival_failed
 
 .ap_trampoline_arrival_observed:
+    ; ARRIVED is published before IRETQ. Wait for the AP's first idle-thread
+    ; instruction to publish RUNNING, with a finite startup budget.
+    mov ecx, 0x04000000
+.ap_trampoline_scheduler_running_wait:
+    mfence
+    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING
+    je .ap_trampoline_scheduler_running_observed
+    pause
+    dec ecx
+    jnz .ap_trampoline_scheduler_running_wait
+    mov dword [rel ap_startup_arrival_failure_stage], 6
+    jmp .ap_trampoline_arrival_failed
+.ap_trampoline_scheduler_running_observed:
     mfence
     cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.cache_state], AP_TRAMPOLINE_CPU_LOCAL_CACHE_READY
     jne .ap_trampoline_arrival_bad_record
@@ -3372,11 +3385,29 @@ kernel_idle:
     jne .ap_trampoline_arrival_bad_record
     cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.descriptor_state], AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_READY
     jne .ap_trampoline_arrival_bad_record
-    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_READY
+    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING
     jne .ap_trampoline_arrival_bad_record
     cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_OFFLINE
     jne .ap_trampoline_arrival_bad_record
-    cmp qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_thread], 0
+    mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
+    sub rax, IRQ_FRAME_size
+    cmp [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_thread], rax
+    jne .ap_trampoline_arrival_bad_record
+    mov rdx, rax
+    cmp qword [rdx + IRQ_FRAME_RDI_OFFSET], rbx
+    jne .ap_trampoline_arrival_bad_record
+    lea rax, [rel kernel_scheduler_ap_idle]
+    cmp [rdx + IRQ_FRAME_RIP_OFFSET], rax
+    jne .ap_trampoline_arrival_bad_record
+    cmp qword [rdx + IRQ_FRAME_CS_OFFSET], BSP_KERNEL_CS_SELECTOR
+    jne .ap_trampoline_arrival_bad_record
+    cmp qword [rdx + IRQ_FRAME_RFLAGS_OFFSET], 0x2
+    jne .ap_trampoline_arrival_bad_record
+    mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
+    sub rax, 8
+    cmp [rdx + IRQ_FRAME_RSP_OFFSET], rax
+    jne .ap_trampoline_arrival_bad_record
+    cmp qword [rdx + IRQ_FRAME_SS_OFFSET], BSP_KERNEL_DS_SELECTOR
     jne .ap_trampoline_arrival_bad_record
     lea rax, [rel kernel_scheduler_ap_idle]
     cmp [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_idle_entry], rax
@@ -3416,6 +3447,10 @@ kernel_idle:
     mov edi, [rel apic_init_target_id]
     call arch_serial_write_hex64
     lea rdi, [rel serial_ap_scheduler_ready]
+    call arch_serial_write
+    mov edi, [rel apic_init_target_id]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_scheduler_idle_running]
     call arch_serial_write
     mov edi, [rel apic_init_target_id]
     call arch_serial_write_hex64
@@ -3499,6 +3534,8 @@ kernel_idle:
     lea rdi, [rel serial_ap_trampoline_arrived_skipped]
     call arch_serial_write
     lea rdi, [rel serial_ap_scheduler_skipped]
+    call arch_serial_write
+    lea rdi, [rel serial_ap_scheduler_idle_skipped]
     call arch_serial_write
 .apic_init_online_count_check:
     cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
@@ -4381,6 +4418,10 @@ serial_ap_scheduler_ready:
     db 'Project Assembly: AP-local scheduler context initialized offline for APIC ID: ', 0
 serial_ap_scheduler_skipped:
     db 'Project Assembly: no enabled AP candidate; AP scheduler initialization skipped', 13, 10, 0
+serial_ap_scheduler_idle_running:
+    db 'Project Assembly: AP entered its local idle thread for APIC ID: ', 0
+serial_ap_scheduler_idle_skipped:
+    db 'Project Assembly: no enabled AP candidate; AP idle thread startup skipped', 13, 10, 0
 serial_ap_trampoline_arrived_skipped:
     db 'Project Assembly: no enabled AP candidate; AP entry launch skipped', 13, 10, 0
 serial_ap_trampoline_sipi_failed:
