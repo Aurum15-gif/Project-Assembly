@@ -2602,8 +2602,8 @@ if "kernel_scheduler_switch_frame" in ap_timer_isr:
     raise AssertionError("M201 AP timer ISR must not touch the BSP scheduler switch frame")
 if "kernel_scheduler_ap_timer_tick:" not in SCHEDULER:
     raise AssertionError("M201 AP-local timer tick callback is missing")
-for token in ("paging_smp_current_apic_id", "AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count",
-              "apic_tlb_ipi_eoi"):
+for token in ("paging_smp_current_apic_id", "IRQ_FRAME_R12_OFFSET",
+              "AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count", "apic_tlb_ipi_eoi"):
     if token not in SCHEDULER:
         raise AssertionError(f"M201 AP timer callback is missing {token}")
 ap_idle_timer = SCHEDULER.split(".ap_scheduler_admission_requested:", 1)[1].split(".ap_scheduler_idle_loop:", 1)[0]
