@@ -2470,6 +2470,30 @@ kernel_idle:
     call arch_serial_write
     mov edi, [r12 + PAGING_SMP_CPU.flags]
     call arch_serial_write_hex64
+    lea rdi, [rel serial_tlb_ipi_diag_cpuroot]
+    call arch_serial_write
+    mov rdi, [r12 + PAGING_SMP_CPU.active_root_physical]
+    call arch_serial_write_hex64
+    mov r13, [rel paging_smp_info_record + PAGING_SMP_INFO.root_set]
+    lea rdi, [rel serial_tlb_ipi_diag_rootcount]
+    call arch_serial_write
+    mov edi, [r13 + PAGING_ROOT_SET_INFO.count]
+    call arch_serial_write_hex64
+    mov r14, [r13 + PAGING_ROOT_SET_INFO.roots_pointer]
+    lea rdi, [rel serial_tlb_ipi_diag_root0]
+    call arch_serial_write
+    mov r15, [r14 + PAGING_ROOT_DESCRIPTOR.paging_info]
+    mov rdi, [r15 + PAGING_INFO.root_physical]
+    call arch_serial_write_hex64
+    mov edi, [r14 + PAGING_ROOT_DESCRIPTOR.flags]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_tlb_ipi_diag_root1]
+    call arch_serial_write
+    mov r15, [r14 + PAGING_ROOT_DESCRIPTOR_size + PAGING_ROOT_DESCRIPTOR.paging_info]
+    mov rdi, [r15 + PAGING_INFO.root_physical]
+    call arch_serial_write_hex64
+    mov edi, [r14 + PAGING_ROOT_DESCRIPTOR_size + PAGING_ROOT_DESCRIPTOR.flags]
+    call arch_serial_write_hex64
 .tlb_ipi_diag_cpu_done:
     jmp kernel_halt
 .scheduler_failed:
@@ -2756,6 +2780,14 @@ serial_tlb_ipi_diag_bsp:
     db 'APIC_INFO BSP ID: ', 0
 serial_tlb_ipi_diag_current:
     db 'Current APIC ID: ', 0
+serial_tlb_ipi_diag_cpuroot:
+    db 'BSP active root PA: ', 0
+serial_tlb_ipi_diag_rootcount:
+    db 'Root set count: ', 0
+serial_tlb_ipi_diag_root0:
+    db 'Root descriptor 0 PA/flags: ', 0
+serial_tlb_ipi_diag_root1:
+    db 'Root descriptor 1 PA/flags: ', 0
 serial_scheduler_ready:
     db 'Project Assembly: two kernel threads alternated output A-B-A-B', 13, 10, 0
 serial_scheduler_failed:
