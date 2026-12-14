@@ -34,6 +34,7 @@ EXTERN ap_trampoline_resources_init_debug_row_physical
 EXTERN ap_trampoline_resources_init_debug_row_pages
 EXTERN ap_trampoline_resources_init_debug_row_owner
 EXTERN ap_trampoline_resources_init_debug_row_flags
+EXTERN ap_trampoline_resources_init_debug_owner_check
 EXTERN ap_trampoline_resources_init_debug_row_address
 EXTERN ap_trampoline_resources_init_debug_ranges_pointer
 EXTERN paging_global_lock_is_owned
@@ -3296,6 +3297,12 @@ ap_trampoline_resources_initialize:
     test eax, eax
     jz .init_zero_error
     mov dword [rel ap_trampoline_resources_init_debug_stage], 110
+    mov rdi, r14
+    mov rsi, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
+    mov rdx, [rsp + RI_LOCAL_LOCAL_PHYS_END]
+    mov ecx, PAGE_OWNER_AP_CPU_LOCAL
+    call page_access_owner_contains
+    mov [rel ap_trampoline_resources_init_debug_owner_check], eax
     mov rdi, [rsp + RI_LOCAL_ACCESS_INFO]
     mov rsi, r14
     mov rdx, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
