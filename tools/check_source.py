@@ -2378,19 +2378,19 @@ if "call paging_smp_init" not in KERNEL:
 if "call paging_smp_handle_tlb_ipi" in KERNEL:
     raise AssertionError("The TLB IPI handler must remain disconnected until APIC/IDT setup")
 if "call paging_smp_tlb_shootdown" not in KERNEL:
-    raise AssertionError("M200 must execute the bounded remote TLB shootdown smoke")
-remote_shootdown = KERNEL.split("kernel_smp_remote_tlb_shootdown_smoke:", 1)[1].split("; One-page AP stack/CPU-local mapper callback.", 1)[0]
+    raise AssertionError("M200 must execute the bounded remote global TLB invalidation")
+remote_shootdown = KERNEL.split(".ap_remote_tlb_shootdown:", 1)[1].split(".remote_tlb_root_failed:", 1)[0]
 for token in ("call paging_global_lock_try_acquire", "call paging_smp_tlb_shootdown",
-              "PAGING_SMP_SCOPE_PAGE", "call paging_smp_find_cpu",
+              "PAGING_SMP_SCOPE_GLOBAL", "call paging_smp_find_cpu",
               "PAGING_SMP_CPU.acknowledge_generation", "PAGING_SMP_CPU.request_generation",
-              "call paging_global_lock_release", "serial_remote_tlb_shootdown"):
+              "call paging_global_lock_release", "serial_remote_tlb_ready"):
     if token not in remote_shootdown:
-        raise AssertionError(f"M200 remote TLB shootdown proof is missing {token}")
-if not (KERNEL.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ADMIT_REQUEST") <
-        KERNEL.index("call kernel_smp_remote_tlb_shootdown_smoke") <
+        raise AssertionError(f"M200 remote TLB invalidation proof is missing {token}")
+if not (KERNEL.index("lea rdi, [rel serial_ap_online]") <
+        KERNEL.index(".ap_remote_tlb_shootdown:") <
         KERNEL.index("call kernel_scheduler_init")):
-    raise AssertionError("M200 remote shootdown must run after AP admission and before scheduler startup")
-print("SMP paging: owner-aware lock, AP online admission, and real remote PAGE-scope TLB shootdown acknowledgement are connected.")
+    raise AssertionError("M200 remote TLB invalidation must follow AP admission and precede scheduler startup")
+print("SMP paging: owner-aware lock, AP online admission, and real remote global TLB invalidation with AP acknowledgement are connected.")
 
 
 # APIC discovery and INIT/SIPI planning stay read-only; M188 adds a narrowly
