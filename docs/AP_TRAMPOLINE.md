@@ -162,9 +162,11 @@ walked.
 requires the request entry to lie inside the context's nonempty, non-wrapping,
 canonical executable-code interval, bounded to 1 MiB. Every 4-KiB page
 intersecting that full interval must map supervisor read-only, executable, and
-effectively WB; its physical backing page must be fully contained in exactly
-one `PAGE_OWNER_KERNEL` record and overlap no free extent. The code interval
-may not overlap the writable stack or CPU-local byte ranges. The stack remains
+effectively WB; each physical backing page must be fully contained in the
+`MEMORY_RESERVATION_KERNEL` firmware reservation. Kernel image pages are
+reserved loader-owned memory, not pages allocated by the runtime page
+allocator, so they are not expected to appear in its owner ledger. The code
+interval may not overlap the writable stack or CPU-local byte ranges. The stack remains
 page-aligned and 4–64 KiB; every intersecting page must be supervisor RW/NX/WB
 and owned under `PAGE_OWNER_AP_STACK`. The CPU-local object may be sub-page
 aligned, is bounded to 16 KiB, and every intersecting page must be supervisor
@@ -255,8 +257,10 @@ inactive target root, and controlled map/verify callbacks. That routine creates
 one absent 4-KiB mapping at a time and publishes its lifecycle-ledger row before
 advancing. It must return success before the caller invokes
 `ap_trampoline_resources_bind`; bind then independently checks allocator-owner
-coverage and the complete root/permission/cache-policy proof. Only after binding
-may a separate active-root writable-WB alias proof authorize initialization.
+coverage for the AP stack and CPU-local extents, plus the kernel-reservation
+coverage and complete root/permission/cache-policy proof for the executable
+entry. Only after binding may a separate active-root writable-WB alias proof
+authorize initialization.
 The active-root alias resolver, actual zero-initialization, and guard-page setup
 are not implemented by this mapping adapter.
 
