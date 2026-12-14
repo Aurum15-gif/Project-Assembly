@@ -2649,7 +2649,8 @@ ap_dispatch = SCHEDULER.split("kernel_scheduler_ap_timer_tick:", 1)[1].split(
 )[0]
 for token in ("scheduler_thread_a_frame", "scheduler_thread_b_frame",
               "scheduler_current_index", "scheduler_switch_count",
-              "paging_smp_current_apic_id", "apic_tlb_ipi_eoi"):
+              "scheduler_dispatch_enabled", "paging_smp_current_apic_id",
+              "apic_tlb_ipi_eoi"):
     if token not in ap_dispatch:
         raise AssertionError(f"M202 AP timer callback is missing per-CPU dispatch operation {token}")
 for token in ("kernel_scheduler_ap_thread_a:", "kernel_scheduler_ap_thread_b:",
@@ -2662,6 +2663,10 @@ ap_scheduler_wait = KERNEL.split(".ap_timer_tick_poll:", 1)[1].split(
 for token in ("scheduler_thread_a_runs", "scheduler_thread_b_runs", "scheduler_switch_count"):
     if token not in ap_scheduler_wait:
         raise AssertionError(f"M202 BSP readiness gate does not require {token}")
+if not (KERNEL.index("call paging_smp_tlb_shootdown") <
+        KERNEL.index("scheduler_dispatch_enabled], 1") <
+        KERNEL.index(".ap_timer_tick_poll:")):
+    raise AssertionError("M202 AP thread dispatch must remain gated until remote TLB acknowledgement")
 print("AP-local preemptive scheduler: vector 33 saves and restores per-CPU thread frames; both AP worker threads must run before READY.")
 
 
