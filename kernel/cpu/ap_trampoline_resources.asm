@@ -1867,6 +1867,10 @@ ap_trampoline_resources_map_entry:
     mov [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.generation], rax
     mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind], AP_TRAMPOLINE_MAP_TXN_PENDING_NONE
     mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.reserved], 0
+    ; A freshly initialized journal has no uncertain page to recover. Start
+    ; the first stack mapping directly; only an explicit recovery mode may
+    ; enter the pending-page reconciliation path below.
+    jmp .map_begin
 
 .map_recover_mapping_pending:
     ; Re-check the durable uncertain page. Only an exact ABSENT result permits
