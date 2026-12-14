@@ -3780,7 +3780,9 @@ ap_entry:
     test rsi, rsi
     jz .ap_entry_halt
     mov rdi, r12
+    sub rsp, 8
     call arch_init_ap_descriptors
+    add rsp, 8
     test eax, eax
     jnz .ap_entry_halt
     mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.descriptor_state], AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_READY
