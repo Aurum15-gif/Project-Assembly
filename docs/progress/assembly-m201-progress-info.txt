@@ -16,4 +16,4 @@ Boundary
 
 Validation
 - make check and make native-build were not run locally in this session.
-- Native build, QEMU/OVMF boot, and exception-delivery validation are required in CI.
+- Native validation run #2943 passed the native build, QEMU/OVMF boot, NMI, machine-check, double-fault/IST1, and final enforcement gates.
