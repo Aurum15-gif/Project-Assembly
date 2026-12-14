@@ -187,6 +187,19 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("mov dword [rax + 0x0B0], 0", xapic)
         self.assertEqual(x2apic.count("ret"), 1)
         self.assertEqual(xapic.count("ret"), 1)
+        self.assertLess(
+            x2apic.index("inc qword [rel kernel_apic_timer_ticks]"),
+            x2apic.index("wrmsr"),
+        )
+        self.assertLess(x2apic.index("wrmsr"), x2apic.index("ret"))
+        self.assertLess(
+            xapic.index("inc qword [rel kernel_apic_timer_ticks]"),
+            xapic.index("mov dword [rax + 0x0B0], 0"),
+        )
+        self.assertLess(
+            xapic.index("mov dword [rax + 0x0B0], 0"),
+            xapic.index("ret"),
+        )
 
     def test_pit_reference_poll_is_bounded_and_fails_closed(self):
         idle = ENTRY.split("kernel_idle:", 1)[1]
