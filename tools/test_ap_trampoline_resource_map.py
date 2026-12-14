@@ -795,9 +795,9 @@ class RuntimeMappingAdapterSourceTests(unittest.TestCase):
 
     def test_mapper_restores_the_full_recovery_local_stack_frame(self):
         entry = self.mapper.index("ap_trampoline_resources_map_entry:")
-        allocation = self.mapper.index("sub rsp, 264", entry)
+        allocation = self.mapper.index("sub rsp, 280", entry)
         epilogue = self.mapper.index(".map_return:", allocation)
-        restoration = self.mapper.index("add rsp, 264", epilogue)
+        restoration = self.mapper.index("add rsp, 280", epilogue)
         first_pop = self.mapper.index("pop r15", restoration)
         self.assertLess(allocation, epilogue)
         self.assertLess(restoration, first_pop)
