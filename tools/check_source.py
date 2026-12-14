@@ -2502,7 +2502,9 @@ for token in (
 ):
     if token not in ap_idle:
         raise AssertionError(f"M199 AP online admission is missing: {token}")
-if not (ap_idle.index("call paging_smp_cpu_online") <
+if not (ap_idle.index("call apic_enable_local") <
+        ap_idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING") <
+        ap_idle.index("call paging_smp_cpu_online") <
         ap_idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ONLINE") <
         ap_idle.index("sti") <
         ap_idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_INTERRUPTS_ENABLED")):
