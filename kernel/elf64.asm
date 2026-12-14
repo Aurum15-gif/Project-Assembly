@@ -1665,7 +1665,8 @@ kernel_elf64_map_backing_smoke:
     cmp eax, [rel elf64_process_map_space_info + PAGING_SPACE_INFO.mapping_count]
     jae .pmap_ledger
     imul rdx, rax, PAGING_SPACE_MAPPING_size
-    lea rax, [rel elf64_process_map_mappings + rdx]
+    lea rax, [rel elf64_process_map_mappings]
+    add rax, rdx
     mov rdx, [rsp + 64]
     cmp [rax + PAGING_SPACE_MAPPING.virtual_base], rdx
     je .pmap_ledger_found
@@ -1674,7 +1675,8 @@ kernel_elf64_map_backing_smoke:
 .pmap_ledger_found:
     mov rax, [rsp + 28]
     imul rax, PAGING_SPACE_MAPPING_size
-    add rax, elf64_process_map_mappings
+    lea rdx, [rel elf64_process_map_mappings]
+    add rax, rdx
     mov rdx, [rsp + 72]
     cmp [rax + PAGING_SPACE_MAPPING.physical_base], rdx
     jne .pmap_ledger
