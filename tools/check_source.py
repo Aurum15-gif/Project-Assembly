@@ -2353,6 +2353,7 @@ for token in (
     "GLOBAL apic_probe_bsp",
     "GLOBAL apic_prepare_startup_sequence",
     "GLOBAL apic_send_fixed_ipi",
+    "GLOBAL apic_send_init_sequence",
     "GLOBAL apic_send_tlb_ipi",
     "mov ecx, APIC_MSR_BASE",
     "rdmsr",
@@ -2373,7 +2374,7 @@ for token in (
 apic_read_only = APIC.split("apic_probe_bsp:", 1)[1].split("apic_send_fixed_ipi:", 1)[0]
 if re.search(r"(?im)^\s*wrmsr\b|^\s*invlpg\b|^\s*mov\s+cr[034]\b|^\s*out\b", apic_read_only):
     raise AssertionError("BSP APIC discovery and startup planning must remain read-only")
-fixed_sender = APIC.split("apic_send_fixed_ipi:", 1)[1].split("apic_send_tlb_ipi:", 1)[0]
+fixed_sender = APIC.split("apic_send_fixed_ipi:", 1)[1].split("apic_send_init_sequence:", 1)[0]
 for token in ("paging_global_lock_is_owned", "PAGING_SMP_VECTOR_TLB",
               "APIC_ICR_DELIVERY_STATUS", "pause", "wrmsr"):
     if token not in fixed_sender:
