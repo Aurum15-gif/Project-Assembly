@@ -286,6 +286,10 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("PAGING_SMP_INFO.online_count], 2", code)
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_INTERRUPTS_ENABLED", code)
         self.assertIn("serial_ap_online_skipped", code)
+        no_ap_admission = code.split(".ap_online_admission_skipped:", 1)[1].split(
+            ".ap_online_admission_failed:", 1
+        )[0]
+        self.assertIn("PAGING_SMP_INFO.online_count], 1", no_ap_admission)
         self.assertIn("serial_ap_init_skipped", code)
         self.assertIn("serial_ap_init_complete", code)
 
