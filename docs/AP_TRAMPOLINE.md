@@ -27,13 +27,15 @@ and calls `ap_trampoline_prepare` to publish a READY mailbox. M194 then
 calls the bounded `apic_send_startup_sequence` transport under the BSP mutation
 lock with IF clear. The trampoline validates its APIC identity, enters the
 requested kernel root and long mode, and jumps to `ap_entry`. The AP entry
-publishes the APIC ID, launch generation, and root generation in the CPU-local
-record, then publishes `ARRIVED` last. BSP startup requires the mailbox's
-`LONG_MODE` state and the complete matching CPU-local tuple before reporting
-arrival. The AP remains offline and parked with interrupts disabled; M195 installs its private GDT/TSS and stack-backed ISTs, loads the shared
-immutable IDT locally, and verifies GDTR, TR, and IDTR. M196 additionally
-requires AP-local PAT/MTRR and root/resource qualification before ARRIVED. The
-AP has not joined the scheduler.
+records the APIC ID and launch/root generations in the CPU-local record. M195
+installs the private GDT/TSS and stack-backed ISTs, loads the shared immutable
+IDT locally, and verifies GDTR, TR, and IDTR. M196 captures the AP's own CPU,
+paging, PAT, and MTRR state and revalidates the complete startup-resource root
+while BSP retains the mutation lock. Only after cache qualification succeeds
+does the AP publish CACHE_READY, descriptor-ready, and ARRIVED. BSP requires
+the mailbox's `LONG_MODE` state, the complete matching CPU-local tuple, and
+CACHE_READY before reporting arrival and releasing the lock. The AP remains
+offline and parked with interrupts disabled; it has not joined the scheduler.
 
 ## UEFI low-memory image handoff (Milestone 76)
 
