@@ -526,15 +526,17 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("global arch_init_ap_descriptors", descriptors)
         helper = descriptors[descriptors.index("arch_init_ap_descriptors:"):descriptors.index("; Capture the caller's continuation state")]
         for token in ("BSP_GDT_CODE_DESCRIPTOR", "BSP_GDT_DATA_DESCRIPTOR",
-                      "AP_TRAMPOLINE_CPU_LOCAL.gdt", "AP_TRAMPOLINE_CPU_LOCAL.tss",
-                      "BSP_TSS_IST1", "BSP_TSS_IST2", "BSP_TSS_IST3",
-                      "ltr ax", "str ax", "BSP_GDT_TSS_ACCESS_BUSY",
+                      "BSP_GDT_USER_DATA_DESCRIPTOR", "BSP_GDT_USER_CODE_DESCRIPTOR",
+                      "BSP_GDT_TSS_DESCRIPTOR_OFFSET", "AP_TRAMPOLINE_CPU_LOCAL.gdt",
+                      "AP_TRAMPOLINE_CPU_LOCAL.tss", "BSP_TSS_IST1", "BSP_TSS_IST2",
+                      "BSP_TSS_IST3", "ltr ax", "str ax", "BSP_GDT_TSS_ACCESS_BUSY",
                       "lidt [rbx + AP_TRAMPOLINE_CPU_LOCAL.idtr]",
                       "sidt [rbx + AP_TRAMPOLINE_CPU_LOCAL.idtr]"):
             self.assertIn(token, helper)
         self.assertLess(helper.index("lgdt"), helper.index("ltr ax"))
         self.assertLess(helper.index("ltr ax"), helper.index("lidt"))
-        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_size != 320", ABI)
+        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_size != 336", ABI)
+        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_GDT_BYTES               56", ABI)
 
     def test_ap_entry_publishes_arrival_only_after_descriptor_installation(self):
         entry = ENTRY[ENTRY.index("ap_entry:"):ENTRY.index("ap_entry_end:")]
@@ -543,7 +545,7 @@ class SourceContractTests(unittest.TestCase):
         self.assertLess(entry.index("call arch_init_ap_descriptors"),
                         entry.index("AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED"))
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_READY", ENTRY[ENTRY.index(".ap_trampoline_arrival_observed:"):ENTRY.index(".ap_trampoline_sipi_lock_release_failed:")])
-        self.assertIn("cpu_local_bytes], 320", ENTRY)
+        self.assertIn("cpu_local_bytes], 336", ENTRY)
         self.assertIn("AP_TRAMPOLINE_SCHEDULER_STACK_BYTES                0x6000", ABI)
         self.assertIn("stack_bytes], AP_TRAMPOLINE_SCHEDULER_STACK_BYTES", ENTRY)
         self.assertIn("stack_page_count], 6", ENTRY)

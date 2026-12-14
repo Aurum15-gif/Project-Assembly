@@ -28,8 +28,9 @@ The stack is currently represented as a zero-fill PT_LOAD in the test image
 and remains tagged PAGE_OWNER_USER_IMAGE. This is only a boot-fixture
 qualification; it is not yet a reusable process-stack allocator or a normal
 process ABI frame. No argc/argv/envp/auxv is built, the process root is still
-destroyed after the smoke, and no GDT ring-3 selectors, CPL3 IRETQ path,
-syscall/exit mechanism, or user-mode hello/exit test exists.
+destroyed after the smoke, and no CPL3 IRETQ path, controlled syscall/exit mechanism, or user-mode
+hello/exit test exists. The BSP and AP now prepare the matching DPL3 GDT
+descriptors; BSP startup checks the descriptor slots and TSS RSP0 stack.
 
 Validation
 ----------

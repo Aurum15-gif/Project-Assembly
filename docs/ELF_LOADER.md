@@ -139,16 +139,18 @@ non-present. The boot gate also requires the computed stack top to be
 This is a test-fixture reservation carried as a zero-fill PT_LOAD, not yet a
 general process-stack builder. It currently uses PAGE_OWNER_USER_IMAGE and
 does not build argc/argv/envp/auxv, a dedicated stack ownership record, or a
-runtime process object. The CPL3 transition, ring-3 GDT selectors, controlled
-syscall/exit path, and use of the TSS privilege stack are still unimplemented.
-M210 is not complete, and Stage 4's acceptance test remains a static ELF that
-prints `hello` and exits.
+runtime process object. The BSP and AP GDTs now contain accessed DPL3 code/data
+entries, and BSP startup checks the descriptor contents and TSS RSP0 pointer.
+No user instruction has executed at CPL3: the process root is still retired
+after the smoke and the controlled user entry/return path is not implemented.
+Syscall/exit handling and the static-ELF hello/exit test remain outstanding.
+M210 is not complete.
 
 ## Later loader work
 
-The remaining M210 work is to create an independent process stack, install
-ring-3 code/data selectors and a safe privilege-transition stack, and add a
-controlled user entry/exit path. Only after that real transition exists can
+The remaining M210 work is to create an independent process stack and ABI
+frame, retain the process root, and add a controlled user entry/exit path
+through the already prepared ring-3 GDT and TSS privilege stack. Only after that real transition exists can
 the kernel verify the roadmap acceptance test: a static ELF prints `hello` and
 exits.
 

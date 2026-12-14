@@ -152,9 +152,17 @@ if "lgdt [rel gdtr]" not in ARCH or "lidt [rel idtr]" not in ARCH:
 if "mov [rel gdtr + 2], rax" not in ARCH or "mov [rel idtr + 2], rax" not in ARCH:
     raise AssertionError("Descriptor-table bases are not set to runtime addresses")
 if ("dq BSP_GDT_CODE_DESCRIPTOR" not in ARCH or "dq BSP_GDT_DATA_DESCRIPTOR" not in ARCH
+        or "dq BSP_GDT_USER_DATA_DESCRIPTOR" not in ARCH or "dq BSP_GDT_USER_CODE_DESCRIPTOR" not in ARCH
         or not re.search(r"%define\s+BSP_GDT_CODE_DESCRIPTOR\s+0x00AF9B000000FFFF", DESCRIPTOR_ABI)
-        or not re.search(r"%define\s+BSP_GDT_DATA_DESCRIPTOR\s+0x00CF93000000FFFF", DESCRIPTOR_ABI)):
-    raise AssertionError("Expected flat 64-bit kernel GDT descriptors are missing")
+        or not re.search(r"%define\s+BSP_GDT_DATA_DESCRIPTOR\s+0x00CF93000000FFFF", DESCRIPTOR_ABI)
+        or not re.search(r"%define\s+BSP_GDT_USER_CODE_DESCRIPTOR\s+0x00AFFB000000FFFF", DESCRIPTOR_ABI)
+        or not re.search(r"%define\s+BSP_GDT_USER_DATA_DESCRIPTOR\s+0x00CFF3000000FFFF", DESCRIPTOR_ABI)):
+    raise AssertionError("Expected accessed ring-0/ring-3 flat GDT descriptors are missing")
+if ("BSP_GDT_BYTE_SIZE != 56" not in DESCRIPTOR_ABI
+        or "BSP_USER_DS_SELECTOR != 0x1B" not in DESCRIPTOR_ABI
+        or "BSP_USER_CS_SELECTOR != 0x23" not in DESCRIPTOR_ABI
+        or "BSP_TSS_SELECTOR != 0x28" not in DESCRIPTOR_ABI):
+    raise AssertionError("Seven-slot BSP/AP GDT selector ABI is inconsistent")
 if "resb BSP_IDT_BYTE_SIZE" not in ARCH or "dw BSP_IDT_BYTE_SIZE - 1" not in ARCH:
     raise AssertionError("IDT does not contain 256 16-byte entries")
 idt_installations = {
@@ -2632,11 +2640,12 @@ print("AP-local APIC timer: vector 33 is isolated from BSP scheduling; the admit
 
 # M202 adds AP-local preemptive dispatch using two private worker stacks.
 AP_TRAMPOLINE_ABI = (ROOT / "include/ap_trampoline.inc").read_text()
-if ("AP_TRAMPOLINE_CPU_LOCAL_size != 320" not in AP_TRAMPOLINE_ABI or
-        "AP_TRAMPOLINE_SCHEDULER_STACK_BYTES                0x6000" not in AP_TRAMPOLINE_ABI):
+if ("AP_TRAMPOLINE_CPU_LOCAL_size != 336" not in AP_TRAMPOLINE_ABI
+        or "AP_TRAMPOLINE_CPU_LOCAL_GDT_BYTES               56" not in AP_TRAMPOLINE_ABI
+        or "AP_TRAMPOLINE_SCHEDULER_STACK_BYTES                0x6000" not in AP_TRAMPOLINE_ABI):
     raise AssertionError("M202 AP-local scheduler ABI and six-page stack extent are missing")
 if ("AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes], AP_TRAMPOLINE_SCHEDULER_STACK_BYTES" not in KERNEL or
-        "AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_bytes], 320" not in KERNEL):
+        "AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_bytes], 336" not in KERNEL):
     raise AssertionError("M202 AP startup must reserve the expanded per-CPU scheduler state and stacks")
 if ("AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count], 6" not in KERNEL or
         "PAGE_OWNER_RANGE.page_count], 6" not in KERNEL or

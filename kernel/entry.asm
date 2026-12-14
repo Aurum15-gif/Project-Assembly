@@ -129,6 +129,7 @@ extern __bss_end
 extern __kernel_memory_size
 extern arch_init_descriptors
 extern arch_init_ap_descriptors
+extern arch_verify_user_descriptors
 extern ap_trampoline_validate_local_cache
 extern arch_register_timer_irq_handler
 extern arch_serial_init
@@ -281,6 +282,13 @@ kernel_entry:
     ; absent without affecting the normal boot path.
     call arch_serial_init
     lea rdi, [rel serial_kernel_start]
+    call arch_serial_write
+
+    ; Verify the exact DPL3 descriptors and the loaded BSP TSS/RSP0 stack.
+    call arch_verify_user_descriptors
+    test eax, eax
+    jnz kernel_halt
+    lea rdi, [rel serial_user_descriptors_ready]
     call arch_serial_write
 
     ; Read the architectural CPU capability leaves into a private kernel
@@ -1050,7 +1058,7 @@ kernel_entry:
     ; Four existing RSP0/IST pages remain at the top; two private AP
     ; thread stacks occupy the two pages immediately below them.
     mov qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes], AP_TRAMPOLINE_SCHEDULER_STACK_BYTES
-    mov qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_bytes], 320
+    mov qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_bytes], 336
     mov dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.rollback_error], 0
     mov dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.reserved], 0
 
@@ -5056,6 +5064,8 @@ status_text:
     db 'KERNEL ONLINE', 0
 serial_kernel_start:
     db 'Project Assembly: kernel entry reached', 13, 10, 0
+serial_user_descriptors_ready:
+    db 'Project Assembly: ring-3 GDT descriptors and BSP TSS RSP0 stack verified; CPL3 entry not yet enabled', 13, 10, 0
 serial_kernel_root_activated:
     db 'Project Assembly: CR3 handed off to sealed kernel root (PCID 0, full TLB flush); firmware root inactive', 13, 10, 0
 serial_kernel_root_cr3:

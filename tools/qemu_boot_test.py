@@ -27,6 +27,7 @@ AP_INIT_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; INIT transp
 AP_INIT_COMPLETE_MARKER = "Project Assembly: AP INIT startup gate complete"
 AP_TRAMPOLINE_READY_MARKER = "Project Assembly: AP trampoline mailbox READY for APIC ID:"
 AP_TRAMPOLINE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP trampoline preparation skipped"
+USER_DESCRIPTORS_READY_MARKER = "Project Assembly: ring-3 GDT descriptors and BSP TSS RSP0 stack verified; CPL3 entry not yet enabled"
 AP_TRAMPOLINE_ARRIVED_MARKER = "Project Assembly: AP passed local cache qualification and published ARRIVED for APIC ID:"
 AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP entry launch skipped"
 AP_SCHEDULER_READY_MARKER = "Project Assembly: AP-local scheduler context initialized offline for APIC ID:"
@@ -71,6 +72,7 @@ SCHEDULER_OUTPUT_SEQUENCE = "A\nB\nA\nB"
 # handoff, Stage 1 must also deliver vector-32 APIC timer ticks for a PIT-
 # referenced second and report the nonzero count before READY.
 BOOT_PROGRESS_MARKERS = (
+    USER_DESCRIPTORS_READY_MARKER,
     "Project Assembly: CPU capability discovery complete",
     "Project Assembly: physical memory inventory complete",
     "Project Assembly: physical memory candidate plan complete",

@@ -16,6 +16,7 @@ default rel
 
 global arch_init_descriptors
 global arch_init_ap_descriptors
+global arch_verify_user_descriptors
 global arch_capture_transition_state
 global arch_register_timer_irq_handler
 global isr_ap_timer_irq33
@@ -220,6 +221,49 @@ arch_init_descriptors:
     add rsp, 8
     ret
 
+; Verify the live BSP GDT, loaded task register, and TSS privilege stack before
+; any user-mode transition is permitted. This is a read-only runtime check.
+arch_verify_user_descriptors:
+    push rbx
+    sub rsp, 16
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .user_descriptor_invalid
+    sgdt [rsp]
+    cmp word [rsp], BSP_GDT_BYTE_SIZE - 1
+    jne .user_descriptor_invalid
+    lea rbx, [rel gdt64]
+    cmp qword [rsp + 2], rbx
+    jne .user_descriptor_invalid
+    mov rax, BSP_GDT_USER_DATA_DESCRIPTOR
+    cmp [rbx + BSP_GDT_USER_DATA_DESCRIPTOR_OFFSET], rax
+    jne .user_descriptor_invalid
+    mov rax, BSP_GDT_USER_CODE_DESCRIPTOR
+    cmp [rbx + BSP_GDT_USER_CODE_DESCRIPTOR_OFFSET], rax
+    jne .user_descriptor_invalid
+    str ax
+    cmp ax, BSP_TSS_SELECTOR
+    jne .user_descriptor_invalid
+    cmp byte [rbx + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 5], BSP_GDT_TSS_ACCESS_BUSY
+    jne .user_descriptor_invalid
+    mov rax, [rel tss64 + BSP_TSS_RSP0]
+    lea rdx, [rel privilege_stack_top]
+    cmp rax, rdx
+    jne .user_descriptor_invalid
+    test rax, 15
+    jnz .user_descriptor_invalid
+    cmp word [rel tss64 + BSP_TSS_IO_MAP_BASE], BSP_TSS_SIZE
+    jne .user_descriptor_invalid
+    xor eax, eax
+    jmp .user_descriptor_return
+.user_descriptor_invalid:
+    mov eax, 1
+.user_descriptor_return:
+    add rsp, 16
+    pop rbx
+    ret
+
 ; Install the AP's permanent descriptor state using its private CPU-local
 ; storage and four disjoint 4-KiB slices of its 16-KiB bootstrap stack.
 ; RDI = AP_TRAMPOLINE_CPU_LOCAL *, RSI = stack top. IF must remain clear.
@@ -238,27 +282,29 @@ arch_init_ap_descriptors:
     push rbx
     mov rbx, rdi
 
-    ; Build a private GDT: null, kernel code, kernel data, and this CPU's TSS.
+    ; Build a private seven-slot GDT: ring-0 and ring-3 code/data plus this CPU's TSS.
     lea r8, [rbx + AP_TRAMPOLINE_CPU_LOCAL.gdt]
     mov qword [r8], 0
     mov rax, BSP_GDT_CODE_DESCRIPTOR
     mov [r8 + 8], rax
     mov rax, BSP_GDT_DATA_DESCRIPTOR
     mov [r8 + 16], rax
+    mov rax, BSP_GDT_USER_DATA_DESCRIPTOR
+    mov [r8 + BSP_GDT_USER_DATA_DESCRIPTOR_OFFSET], rax
+    mov rax, BSP_GDT_USER_CODE_DESCRIPTOR
+    mov [r8 + BSP_GDT_USER_CODE_DESCRIPTOR_OFFSET], rax
     lea r9, [rbx + AP_TRAMPOLINE_CPU_LOCAL.tss]
-    mov word [r8 + 24], BSP_TSS_LIMIT
+    mov word [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET], BSP_TSS_LIMIT
     mov rax, r9
-    mov word [r8 + 26], ax
+    mov word [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 2], ax
     shr rax, 16
-    mov byte [r8 + 28], al
-    mov byte [r8 + 29], BSP_GDT_TSS_ACCESS_AVAILABLE
-    mov byte [r8 + 30], 0
-    mov rdx, rax
-    shr rdx, 8
-    mov byte [r8 + 31], dl
+    mov byte [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 4], al
+    mov byte [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 5], BSP_GDT_TSS_ACCESS_AVAILABLE
+    mov byte [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 6], 0
+    mov byte [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 7], ah
     shr rax, 16
-    mov dword [r8 + 32], eax
-    mov dword [r8 + 36], 0
+    mov dword [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 8], eax
+    mov dword [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 12], 0
 
     ; Zero all reserved TSS fields before publishing the stack pointers.
     mov rdi, r9
@@ -298,7 +344,13 @@ arch_init_ap_descriptors:
     str ax
     cmp ax, BSP_TSS_SELECTOR
     jne .ap_descriptor_bad_state
-    cmp byte [r8 + 29], BSP_GDT_TSS_ACCESS_BUSY
+    cmp byte [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 5], BSP_GDT_TSS_ACCESS_BUSY
+    jne .ap_descriptor_bad_state
+    mov rdx, BSP_GDT_USER_DATA_DESCRIPTOR
+    cmp [r8 + BSP_GDT_USER_DATA_DESCRIPTOR_OFFSET], rdx
+    jne .ap_descriptor_bad_state
+    mov rdx, BSP_GDT_USER_CODE_DESCRIPTOR
+    cmp [r8 + BSP_GDT_USER_CODE_DESCRIPTOR_OFFSET], rdx
     jne .ap_descriptor_bad_state
     sgdt [rbx + AP_TRAMPOLINE_CPU_LOCAL.gdtr]
     cmp word [rbx + AP_TRAMPOLINE_CPU_LOCAL.gdtr], BSP_GDT_BYTE_SIZE - 1
@@ -880,6 +932,8 @@ gdt64:
     dq 0x0000000000000000          ; Null descriptor
     dq BSP_GDT_CODE_DESCRIPTOR     ; Ring 0, 64-bit code
     dq BSP_GDT_DATA_DESCRIPTOR     ; Ring 0, data
+    dq BSP_GDT_USER_DATA_DESCRIPTOR ; Ring 3, data (selector RPL=3)
+    dq BSP_GDT_USER_CODE_DESCRIPTOR ; Ring 3, 64-bit code (selector RPL=3)
 gdt_tss_descriptor:
     dq 0                            ; TSS descriptor low qword (filled at runtime)
     dq 0                            ; TSS descriptor high qword

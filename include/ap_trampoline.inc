@@ -95,6 +95,7 @@ endstruc
 %define AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_READY             2
 %define AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FAILED            3
 %define AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING           4
+%define AP_TRAMPOLINE_CPU_LOCAL_GDT_BYTES               56
 %define AP_TRAMPOLINE_STACK_SLICE_SIZE                  0x1000
 %define AP_TRAMPOLINE_AP_THREAD_A_STACK_OFFSET             0x4000
 %define AP_TRAMPOLINE_AP_THREAD_B_STACK_OFFSET             0x5000
@@ -112,7 +113,7 @@ struc AP_TRAMPOLINE_CPU_LOCAL
     .stack_top:         resq 1
     .descriptor_state:  resd 1
     .descriptor_pad:    resd 1
-    .gdt:               resb 40
+    .gdt:               resb AP_TRAMPOLINE_CPU_LOCAL_GDT_BYTES
     .tss:               resb 104
     .gdtr:              resb 10
     .idtr:              resb 10
@@ -136,8 +137,8 @@ struc AP_TRAMPOLINE_CPU_LOCAL
     .scheduler_reserved:       resd 3
 endstruc
 
-%if AP_TRAMPOLINE_CPU_LOCAL_size != 320
-    %error "AP_TRAMPOLINE_CPU_LOCAL must remain exactly 320 bytes"
+%if AP_TRAMPOLINE_CPU_LOCAL_size != 336 || AP_TRAMPOLINE_CPU_LOCAL_GDT_BYTES != 56
+    %error "AP_TRAMPOLINE_CPU_LOCAL must include the seven-slot GDT and remain 336 bytes"
 %endif
 
 

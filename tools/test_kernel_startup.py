@@ -484,6 +484,26 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD", body)
         self.assertIn("ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base", body)
 
+    def test_ring3_descriptor_slots_and_bsp_rsp0_are_verified_before_cpu_discovery(self) -> None:
+        descriptors = DESCRIPTORS.split("arch_verify_user_descriptors:", 1)[1].split(
+            "arch_init_ap_descriptors:", 1
+        )[0]
+        for token in (
+            "BSP_GDT_BYTE_SIZE - 1",
+            "BSP_GDT_USER_DATA_DESCRIPTOR",
+            "BSP_GDT_USER_CODE_DESCRIPTOR",
+            "BSP_GDT_TSS_DESCRIPTOR_OFFSET",
+            "BSP_GDT_TSS_ACCESS_BUSY",
+            "BSP_TSS_SELECTOR",
+            "BSP_TSS_RSP0",
+            "privilege_stack_top",
+            "BSP_TSS_IO_MAP_BASE",
+        ):
+            self.assertIn(token, descriptors)
+        self.assertIn("call arch_verify_user_descriptors", SOURCE)
+        self.assertLess(SOURCE.index("call arch_verify_user_descriptors"), SOURCE.index("call cpu_detect"))
+        self.assertIn("serial_user_descriptors_ready", SOURCE)
+
     def test_private_gdt_clears_inherited_fs_gs_selectors(self) -> None:
         init = DESCRIPTORS.split("arch_init_descriptors:", 1)[1].split(
             "arch_capture_transition_state:", 1

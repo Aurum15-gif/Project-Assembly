@@ -45,6 +45,7 @@ from qemu_boot_test import (
     AP_RESOURCE_MAP_SKIPPED_MARKER,
     AP_RESOURCE_MAP_GATE_MARKER,
     USER_MAPPING_MARKER,
+    USER_DESCRIPTORS_READY_MARKER,
     ELF64_BACKING_READY_MARKER,
     ELF64_PROCESS_MAP_READY_MARKER,
     ELF64_USER_STACK_READY_MARKER,
@@ -310,6 +311,7 @@ class QemuBootHarnessTests(unittest.TestCase):
     def test_boot_progress_markers_match_kernel_serial_call_order(self):
         entry = (Path(__file__).resolve().parents[1] / "kernel" / "entry.asm").read_text(encoding="utf-8")
         serial_labels = (
+            "serial_user_descriptors_ready",
             "serial_cpu_discovery",
             "serial_memory_map_complete",
             "serial_memory_usable_complete",
@@ -651,6 +653,15 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertIn(ELF64_USER_STACK_READY_MARKER, output)
         self.assertEqual(
             classify_serial_output(output.replace(ELF64_USER_STACK_READY_MARKER, "")),
+            "INCOMPLETE",
+        )
+
+    def test_ring3_descriptor_verification_is_required_for_ready(self):
+        output = ready_progress_output()
+        self.assertEqual(classify_serial_output(output), "READY")
+        self.assertIn(USER_DESCRIPTORS_READY_MARKER, output)
+        self.assertEqual(
+            classify_serial_output(output.replace(USER_DESCRIPTORS_READY_MARKER, "")),
             "INCOMPLETE",
         )
 

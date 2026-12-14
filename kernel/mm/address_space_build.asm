@@ -741,9 +741,9 @@ address_space_build_verify_transition_state:
     mov [rsp], rax              ; caller's current stack pointer
     mov dword [rel address_space_activation_stage_record], 51
 
-    ; The current descriptor image is a five-slot GDT: null, code, data, and
-    ; a 16-byte TSS descriptor occupying the final two 8-byte slots.
-    cmp word [r12 + BSP_TRANSITION_STATE.gdtr_limit], 39
+    ; The descriptor image has seven slots: null, ring-0 CS/DS, ring-3 DS/CS,
+    ; and a 16-byte TSS descriptor occupying the final two slots.
+    cmp word [r12 + BSP_TRANSITION_STATE.gdtr_limit], BSP_GDT_BYTE_SIZE - 1
     jb .transition_bad_record
     mov dword [rel address_space_activation_stage_record], 71
     cmp word [r12 + BSP_TRANSITION_STATE.idtr_limit], 4095
@@ -1536,8 +1536,8 @@ address_space_build_verify_descriptor_state:
     mov [rsp + 16], rax
     mov dword [rel address_space_activation_stage_record], 43
 
-    ; This bootstrap GDT has exactly five 8-byte slots, including a 16-byte
-    ; 64-bit TSS descriptor at selector 0x18.
+    ; This bootstrap GDT has exactly seven 8-byte slots: kernel/user code+data
+    ; descriptors followed by the 16-byte TSS descriptor at selector 0x28.
     cmp word [r12 + BSP_TRANSITION_STATE.gdtr_limit], BSP_GDT_BYTE_SIZE - 1
     jne .descriptor_invalid
     cmp word [r12 + BSP_TRANSITION_STATE.idtr_limit], BSP_IDT_BYTE_SIZE - 1
@@ -1577,6 +1577,12 @@ address_space_build_verify_descriptor_state:
     jne .descriptor_invalid
     mov rax, BSP_GDT_DATA_DESCRIPTOR
     cmp [rbp + 16], rax
+    jne .descriptor_invalid
+    mov rax, BSP_GDT_USER_DATA_DESCRIPTOR
+    cmp [rbp + BSP_GDT_USER_DATA_DESCRIPTOR_OFFSET], rax
+    jne .descriptor_invalid
+    mov rax, BSP_GDT_USER_CODE_DESCRIPTOR
+    cmp [rbp + BSP_GDT_USER_CODE_DESCRIPTOR_OFFSET], rax
     jne .descriptor_invalid
     mov dword [rel address_space_activation_stage_record], 101
 
