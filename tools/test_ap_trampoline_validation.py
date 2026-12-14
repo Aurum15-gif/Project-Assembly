@@ -294,7 +294,7 @@ def validate_page(request: Request, context: Context) -> None:
             _fail(descriptor.base <= request.image_physical and end >= page_end, "descriptor-partial-overlap")
             _fail(descriptor.map_eligible, "descriptor-map-ineligible")
             _fail(descriptor.kind == EFI_LOADER_DATA, "descriptor-type")
-            _fail((descriptor.attributes & 0x1F) == EFI_MEMORY_WB, "descriptor-cache")
+            _fail((descriptor.attributes & EFI_MEMORY_WB) != 0, "descriptor-cache")
             _fail((descriptor.attributes & disallowed_attrs) == 0, "descriptor-attributes")
             owners += 1
     _fail(owners == 1, "descriptor-owner-count")
@@ -410,6 +410,10 @@ class ReferenceTests(unittest.TestCase):
     def test_rejects_mismatched_descriptor_counters(self):
         with self.assertRaisesRegex(Reject, "descriptor-counts"):
             validate_page(Request(), replace(Context(), valid_count=0))
+
+    def test_accepts_descriptor_with_multiple_cache_capabilities_including_wb(self):
+        descriptor = replace(Descriptor(), attributes=0xF)
+        validate_page(Request(), replace(Context(), descriptors=(descriptor,)))
 
     def test_rejects_descriptor_with_unaligned_length(self):
         descriptor = replace(Descriptor(), length=PAGE_SIZE + 1)
