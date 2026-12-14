@@ -45,6 +45,15 @@ physical half-open interval with the requested ECAM interval. Adjacent physical
 ranges are not considered aliases. A bounded visit budget makes the operation
 fail closed if a tree exceeds the configured scan limit.
 
+Firmware identity aliases (M183): the active FIRMWARE_COVERED root identity-maps
+all low physical memory, including MMIO such as the xAPIC page at 0xFEE00000.
+For that root only, and only when `cache_policy_range_is_mtrr_uc` proves that
+every byte of the target interval has effective MTRR type UC, the scan still
+walks and validates the whole tree but does not treat overlaps with the target
+as aliases. MTRR UC forces UC for every PAT type, so no cached alias can exist,
+and the firmware root is retired at the kernel-root handoff. Kernel-covered and
+inactive roots remain strict.
+
 Cycle detection tracks only the active ancestor path. Legitimate shared
 subtrees reached through different sibling prefixes are allowed and scanned
 again, because each path can represent a separate virtual alias.

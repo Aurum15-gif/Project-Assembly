@@ -19,6 +19,7 @@ from qemu_double_fault_delivery_test import (
     build_double_fault_qemu_command,
     encode_rsp_packet,
     find_unique_image_offset,
+    parse_current_thread_reply,
     parse_map_symbol,
     parse_stopped_thread_id,
     validate_double_fault_serial_output,
@@ -164,6 +165,16 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
         self.assertEqual(parse_stopped_thread_id("T05;thread:01;core:0;"), "01")
         with self.assertRaises(ValueError):
             parse_stopped_thread_id("T05;core:0;")
+
+    def test_gdb_qc_reply_supplies_thread_when_stop_reply_omits_it(self) -> None:
+        # QEMU 11 replies 'T05core:01;' to '?', so the test falls back to qC.
+        with self.assertRaises(ValueError):
+            parse_stopped_thread_id("T05core:01;")
+        self.assertEqual(parse_current_thread_reply("QCp01.01"), "p01.01")
+        self.assertEqual(parse_current_thread_reply("QC01"), "01")
+        for bad in ("", "QC", "OK", "E01"):
+            with self.subTest(reply=bad), self.assertRaises(ValueError):
+                parse_current_thread_reply(bad)
 
     def test_map_parser_resolves_exact_symbol_vma(self) -> None:
         text = (

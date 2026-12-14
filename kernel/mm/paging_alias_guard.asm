@@ -32,6 +32,7 @@ DEFAULT REL
 %include "include/page_allocator.inc"
 %include "include/cache_policy.inc"
 
+EXTERN cache_policy_range_is_mtrr_uc
 EXTERN paging_space_check_active_snapshot
 EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_is_owned
@@ -82,6 +83,7 @@ GLOBAL paging_alias_manifest_validate
 %define AG_STATE_VISITS    56
 %define AG_STATE_LIMIT     60
 %define AG_STATE_MANIFEST  64
+%define AG_STATE_TOLERATE  72 ; 1: skip overlaps (firmware root, MTRR-UC target)
 %define AG_STATE_ANCESTORS 80
 
 SECTION .text
@@ -482,7 +484,7 @@ paging_alias_guard_callback:
     jmp .root_fail
 .root_info_header_disjoint:
     mov rdi, [rsp + AG_LOCAL_ROOTS]
-    mov rsi, [rsp + AG_LOCAL_COUNT]
+    mov esi, [rsp + AG_LOCAL_COUNT]   ; dword count; INDEX shares the next dword
     imul rsi, PAGING_ROOT_DESCRIPTOR_size
     add rdi, rsi                 ; exact populated descriptor-array end
     jc .root_fail
@@ -666,6 +668,24 @@ paging_alias_guard_callback:
     mov eax, 1                    ; refresh scans rebuild, not verify, the manifest
 .scan_manifest_mode_ready:
     mov [rsp + AG_LOCAL_STATE + AG_STATE_MANIFEST], rax
+    ; The firmware identity map covers all of low physical memory, including
+    ; MMIO such as the xAPIC page. Such an inherited alias is harmless when
+    ; MTRRs make the whole target interval UC: every PAT type then resolves to
+    ; UC, so no cached alias can exist. The firmware root is retired at the
+    ; kernel-root handoff. Kernel-owned and inactive roots stay strict.
+    mov dword [rsp + AG_LOCAL_STATE + AG_STATE_TOLERATE], 0
+    cmp dword [rbp + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_FIRMWARE_COVERED)
+    jne .scan_tolerance_ready
+    mov rsi, [rsp + AG_LOCAL_BASE]
+    mov rdx, [rsp + AG_LOCAL_END]
+    sub rdx, rsi
+    jbe .scan_tolerance_ready     ; validate-only modes carry no target
+    mov rdi, [rsp + AG_LOCAL_CACHE]
+    call cache_policy_range_is_mtrr_uc
+    test eax, eax
+    jnz .scan_tolerance_ready
+    mov dword [rsp + AG_LOCAL_STATE + AG_STATE_TOLERATE], 1
+.scan_tolerance_ready:
     ; Zero all path-history slots before scanning a different root.
     mov qword [rsp + AG_LOCAL_STATE + AG_STATE_ANCESTORS + 0], 0
     mov qword [rsp + AG_LOCAL_STATE + AG_STATE_ANCESTORS + 8], 0
@@ -1215,6 +1235,8 @@ paging_alias_scan_table:
     jae .scan_next_entry
     cmp rax, [r12 + AG_STATE_BASE]
     jbe .scan_next_entry
+    cmp dword [r12 + AG_STATE_TOLERATE], 1
+    je .scan_next_entry
     mov eax, 1
     jmp .scan_return
 .scan_next_entry:
