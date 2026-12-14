@@ -1142,6 +1142,7 @@ ap_trampoline_resources_map_entry:
     cld
     mov [rsp + 192], r10d          ; explicit recovery entry mode
     mov r12, rdi                   ; transaction journal
+    mov [rsp + 248], r12           ; retain journal pointer across adapter callbacks
     mov [rel ap_startup_map_transaction_entry_ptr], r12
     mov r13, rsi                   ; allocated resources
     mov r14, rdx                   ; launch request
@@ -2057,6 +2058,9 @@ ap_trampoline_resources_map_entry:
     jmp .map_stack_loop
 
 .map_local_begin:
+    ; Reacquire the journal after the stack-page adapter/verification/ledger
+    ; callbacks before constructing the CPU-local pending mapping tuple.
+    mov r12, [rsp + 248]
     mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_CPU_LOCAL
     mov qword [rsp + 128], 0
 .map_local_loop:
@@ -2088,6 +2092,7 @@ ap_trampoline_resources_map_entry:
     mov ecx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
     mov r8, [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.cookie]
     call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.map_page]
+    mov r12, [rsp + 248]
     cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_RESULT_COMMITTED
     je .map_local_committed
     cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_RESULT_UNCERTAIN
@@ -2104,6 +2109,7 @@ ap_trampoline_resources_map_entry:
     mov ecx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
     mov r8, [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.cookie]
     call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.verify_page]
+    mov r12, [rsp + 248]
     cmp eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_PRESENT
     jne .map_uncertain
     inc qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count]
@@ -2113,6 +2119,7 @@ ap_trampoline_resources_map_entry:
     mov rcx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address]
     mov r8d, PAGE_OWNER_AP_CPU_LOCAL
     call ap_trampoline_resources_register_map_page
+    mov r12, [rsp + 248]
     test eax, eax
     jnz .map_ledger_failed
     inc qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_ledgered_count]
