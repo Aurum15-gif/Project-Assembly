@@ -1,7 +1,8 @@
 ; Project Assembly BSP Local APIC discovery, fixed-IPI transport, and
-; startup-sequence ABI. Discovery/planning remain read-only; the fixed-IPI
-; sender uses only the already-enabled BSP APIC mode and caller-authorized
-; xAPIC mapping. It does not enable APIC mode or send INIT/SIPI.
+; startup-sequence ABI. Discovery/planning remain read-only. The fixed TLB-IPI
+; sender uses only the already-enabled BSP APIC mode; the separate bounded INIT
+; sender requires the owner lock and the caller-authorized xAPIC mapping or
+; x2APIC MSR path. Neither routine enables APIC mode or sends a SIPI.
 
 %define APIC_INFO_FLAG_VALID             (1 << 0)
 %define APIC_INFO_FLAG_ENABLED           (1 << 1)
