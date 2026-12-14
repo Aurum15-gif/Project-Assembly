@@ -8,6 +8,7 @@ BOOTINFO = (ROOT / "boot/uefi/bootinfo.inc").read_text()
 BOOT = (ROOT / "boot/uefi/bootloader.asm").read_text()
 KERNEL = (ROOT / "kernel/entry.asm").read_text()
 ARCH = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text()
+SCHEDULER = (ROOT / "kernel/scheduler.asm").read_text()
 DESCRIPTOR_ABI = (ROOT / "include/x86_64_descriptor.inc").read_text()
 SERIAL = (ROOT / "kernel/arch/x86_64/serial.asm").read_text()
 CPUID = (ROOT / "kernel/cpu/cpuid.asm").read_text()
@@ -223,6 +224,8 @@ for token in ("arch_serial_init", "arch_serial_write", "UART_POLL_LIMIT", "loop 
         raise AssertionError(f"Serial diagnostics are missing required behavior: {token}")
 if "kernel/arch/x86_64/serial.asm" not in BUILD or "kernel-serial.o" not in BUILD:
     raise AssertionError("Serial diagnostics object is not part of the kernel build")
+if "kernel/scheduler.asm" not in BUILD or BUILD.count("kernel-scheduler.o") != 3:
+    raise AssertionError("The scheduler must be assembled and linked into both kernel outputs")
 if "call arch_serial_init" not in KERNEL or "call arch_serial_write" not in KERNEL:
     raise AssertionError("Kernel startup does not initialize and use optional serial diagnostics")
 if "extern arch_serial_write" not in ARCH or "call arch_serial_write" not in ARCH:
@@ -2408,7 +2411,16 @@ if "kernel_apic_timer_ticks" not in KERNEL or "mov ecx, 0x80B" not in KERNEL or 
     raise AssertionError("Vector-32 hardware dispatch must count APIC ticks and issue mode-specific EOI")
 if "Project Assembly: APIC timer ticks counted on serial for 1 s:" not in KERNEL:
     raise AssertionError("Stage 1 timer completion must be reported on serial")
-print("BSP APIC: read-only mode discovery plus guarded LAPIC mapping; Stage 1 enables periodic xAPIC/x2APIC timer delivery and counts one PIT-referenced second.")
+if "call kernel_scheduler_init" not in KERNEL or "call kernel_scheduler_tick" not in KERNEL:
+    raise AssertionError("Stage 2 scheduler is not connected to startup and vector-32 dispatch")
+if "mov rsp, rax" not in ARCH or "kernel_scheduler_switch_frame" not in ARCH:
+    raise AssertionError("The timer ISR does not restore the selected thread frame")
+for token in ("kernel_scheduler_init:", "kernel_scheduler_tick:", "kernel_scheduler_thread_a:", "kernel_scheduler_thread_b:"):
+    if token not in SCHEDULER:
+        raise AssertionError(f"Stage 2 scheduler implementation is missing {token}")
+if "Project Assembly: two kernel threads alternated output A-B-A-B" not in KERNEL:
+    raise AssertionError("Stage 2 scheduler completion marker is missing")
+print("BSP APIC: Stage 1 timer gate remains active as the Stage 2 preemptive scheduler clock; two kernel threads run on private stacks.")
 
 
 def _exported_code_outside_text() -> list[str]:
