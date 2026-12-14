@@ -59,6 +59,7 @@ GLOBAL ap_trampoline_resources_map_recover
 GLOBAL ap_trampoline_resources_ledger_recover
 GLOBAL ap_trampoline_resources_map_rollback_recover
 GLOBAL ap_trampoline_resources_initialize
+GLOBAL ap_trampoline_resources_init_debug_stage
 GLOBAL ap_trampoline_resources_lifecycle_begin
 GLOBAL ap_trampoline_resources_lifecycle_begin_teardown
 GLOBAL ap_trampoline_resources_lifecycle_step
@@ -2445,6 +2446,7 @@ ap_trampoline_resources_map_entry:
 %endmacro
 
 ap_trampoline_resources_initialize:
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 0
     test rdi, rdi
     jz .init_invalid_nostack
     test rsi, rsi
@@ -2587,6 +2589,7 @@ ap_trampoline_resources_initialize:
     cmp rdx, [rsp + RI_LOCAL_CALL_STACK_END]
     ja .init_invalid
     RI_REQUIRE_DISJOINT r13, AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT_size, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 10
 
     ; Every metadata object is separate from the control records and from the
     ; other metadata objects. The active paging record is output scratch.
@@ -2640,6 +2643,7 @@ ap_trampoline_resources_initialize:
     jne .init_invalid
     cmp [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.resource_record], rbx
     jne .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 20
 
     mov r14, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]
     test r14, r14
@@ -2733,6 +2737,7 @@ ap_trampoline_resources_initialize:
     jne .init_invalid
     cmp qword [rbp + AP_TRAMPOLINE_REQUEST.reserved2], 0
     jne .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 30
 
     ; Validate the inactive target root and the page-space ledger.
     mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.space_info]
@@ -2876,6 +2881,7 @@ ap_trampoline_resources_initialize:
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, .init_invalid
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, [rsp + RI_LOCAL_TARGET_INFO], PAGING_INFO_size, .init_invalid
     RI_REQUIRE_DISJOINT r14, PAGE_ALLOCATOR_INFO_size, [rsp + RI_LOCAL_TARGET_INFO], PAGING_INFO_size, .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 40
 
     ; BSP-only and stable allocator/page-table mutation conditions.
     pushfq
@@ -2929,6 +2935,7 @@ ap_trampoline_resources_initialize:
     mov ecx, [rax + PAGING_INFO.virtual_address_bits]
     cmp ecx, [rdx + PAGE_ACCESS_INFO.virtual_address_bits]
     jne .init_alias
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 50
 
     ; Validate allocator ownership and physical extent arithmetic.
     mov rax, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
@@ -2966,6 +2973,7 @@ ap_trampoline_resources_initialize:
     call page_access_owner_contains
     test eax, eax
     jnz .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 60
 
     ; Validate and retain allocator ledger backing-array extents for disjointness
     ; checks against the supplied aliases and all other mutable metadata.
@@ -3085,6 +3093,7 @@ ap_trampoline_resources_initialize:
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_FRAME_FREE_RANGES], [rsp + RI_LOCAL_FRAME_FREE_BYTES], [rsp + RI_LOCAL_FRAME_OWNERS], [rsp + RI_LOCAL_FRAME_OWNER_BYTES], .init_invalid
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_FRAME_FREE_RANGES], [rsp + RI_LOCAL_FRAME_FREE_BYTES], [rsp + RI_LOCAL_SPACE_MAPPINGS], [rsp + RI_LOCAL_SPACE_MAP_BYTES], .init_invalid
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_FRAME_OWNERS], [rsp + RI_LOCAL_FRAME_OWNER_BYTES], [rsp + RI_LOCAL_SPACE_MAPPINGS], [rsp + RI_LOCAL_SPACE_MAP_BYTES], .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 70
 
     ; Caller-supplied aliases are checked against every protected range above.
     mov rdi, [rsp + RI_LOCAL_STACK_ALIAS]
@@ -3106,6 +3115,7 @@ ap_trampoline_resources_initialize:
     ; this independent walk/cache-policy pass before either registration.
     RI_VERIFY_EXTENT RI_LOCAL_STACK_COUNT, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base], [rsp + RI_LOCAL_STACK_ALIAS]
     RI_VERIFY_EXTENT RI_LOCAL_LOCAL_COUNT, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base], [rsp + RI_LOCAL_LOCAL_ALIAS]
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 80
 
     ; Compute how many registry rows are missing. An old allocator epoch is
     ; treated as empty because register_verified invalidates it atomically.
@@ -3183,6 +3193,7 @@ ap_trampoline_resources_initialize:
     jb .init_capacity
 
 .init_register:
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 90
     ; Registration is exact-idempotent. Both rows are published only after
     ; complete page-table and WB verification of both resource extents.
     mov rdi, [rsp + RI_LOCAL_ACCESS_INFO]
@@ -3203,6 +3214,7 @@ ap_trampoline_resources_initialize:
     call page_access_register_verified
     test eax, eax
     jz .init_register_error
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 100
 
     ; The two prevalidated ranges are now in the zeroing registry. The global
     ; page-table/allocator lock and IF=0 prevent ownership or translation drift.
@@ -3214,6 +3226,7 @@ ap_trampoline_resources_initialize:
     call page_access_zero_owned
     test eax, eax
     jz .init_zero_error
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 110
     mov rdi, [rsp + RI_LOCAL_ACCESS_INFO]
     mov rsi, r14
     mov rdx, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
@@ -3222,6 +3235,7 @@ ap_trampoline_resources_initialize:
     call page_access_zero_owned
     test eax, eax
     jz .init_zero_error
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 120
 
     mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_OK
     jmp .init_return
@@ -6432,3 +6446,7 @@ ap_res_smoke_diag_stack_rejected:
     db 'Project Assembly: M166 stack zero request rejected as unmapped', 13, 10, 0
 ap_res_smoke_diag_local_rejected:
     db 'Project Assembly: M166 CPU-local zero request rejected as unmapped', 13, 10, 0
+
+SECTION .bss
+ALIGN 4
+ap_trampoline_resources_init_debug_stage: resd 1
