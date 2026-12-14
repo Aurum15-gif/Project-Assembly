@@ -431,6 +431,7 @@ class TimerVectorDispatchTests(unittest.TestCase):
                         entry.index("AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED"))
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FAILED", ENTRY)
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_OFFLINE", ENTRY)
+        self.assertIn("AP_TRAMPOLINE_STACK_SLICE_SIZE", local)
         self.assertIn("IRQ_FRAME_size", local)
         self.assertIn("IRQ_FRAME_RIP_OFFSET", local)
         self.assertIn("IRQ_FRAME_RSP_OFFSET", local)
