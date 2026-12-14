@@ -1298,7 +1298,8 @@ kernel_elf64_prepare_initial_stack:
     cmp r15, ELF64_USER_MIN_ADDRESS
     jb .stack_plan
     mov dword [rel kernel_elf64_initial_stack_diag_stage], 7
-    cmp r15, ELF64_USER_ADDRESS_LIMIT
+    mov rax, ELF64_USER_ADDRESS_LIMIT
+    cmp r15, rax
     jae .stack_plan
 
     lea r13, [rbx + ELF64_PAGE_PLAN.segments + (ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX * ELF64_PAGE_SEGMENT_size)]
