@@ -51,6 +51,7 @@ global kernel_elf64_map_backing_smoke
 global kernel_elf64_prepare_initial_stack
 global kernel_elf64_initial_stack_rsp
 global kernel_elf64_initial_stack_argv0
+global kernel_elf64_initial_stack_diag_stage
 global kernel_elf64_process_map_context
 global kernel_elf64_process_state
 global kernel_elf64_process_map_diag_stage
@@ -1269,6 +1270,7 @@ kernel_elf64_prepare_initial_stack:
     push r15
     sub rsp, 24
     mov dword [rsp], 0              ; shared mutation lock held flag
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 0
     cld
     mov rbx, rdi
     mov rbp, rsi
@@ -1276,33 +1278,46 @@ kernel_elf64_prepare_initial_stack:
 
     ; Revalidate the exact third PT_LOAD: four zero-fill pages with user
     ; RW+NX policy. The first two records remain the executable and BSS image.
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 1
     cmp dword [rbx + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
     jne .stack_plan
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 2
     cmp dword [rbx + ELF64_PAGE_PLAN.segment_count], (ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX + 1)
     jne .stack_plan
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 3
     cmp qword [rbx + ELF64_PAGE_PLAN.total_page_count], 6
     jne .stack_plan
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 4
     cmp qword [rbx + ELF64_PAGE_PLAN.reserved], 0
     jne .stack_plan
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 5
     cmp qword [rbx + ELF64_PAGE_PLAN.reserved2], 0
     jne .stack_plan
     mov r15, [rbx + ELF64_PAGE_PLAN.entry_point]
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 6
     cmp r15, ELF64_USER_MIN_ADDRESS
     jb .stack_plan
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 7
     cmp r15, ELF64_USER_ADDRESS_LIMIT
     jae .stack_plan
 
     lea r13, [rbx + ELF64_PAGE_PLAN.segments + (ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX * ELF64_PAGE_SEGMENT_size)]
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 8
     cmp qword [r13 + ELF64_PAGE_SEGMENT.virtual_page_base], ELF64_BOOTSTRAP_STACK_BASE
     jne .stack_plan
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 9
     cmp qword [r13 + ELF64_PAGE_SEGMENT.page_count], ELF64_BOOTSTRAP_STACK_PAGE_COUNT
     jne .stack_plan
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 10
     cmp qword [r13 + ELF64_PAGE_SEGMENT.file_size], 0
     jne .stack_plan
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 11
     cmp qword [r13 + ELF64_PAGE_SEGMENT.memory_size], (ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE)
     jne .stack_plan
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 12
     cmp dword [r13 + ELF64_PAGE_SEGMENT.first_page_offset], 0
     jne .stack_plan
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 13
     cmp dword [r13 + ELF64_PAGE_SEGMENT.map_flags], (ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
     jne .stack_plan
 
@@ -2643,6 +2658,9 @@ kernel_elf64_initial_stack_rsp:
     resq 1
 kernel_elf64_initial_stack_argv0:
     resq 1
+kernel_elf64_initial_stack_diag_stage:
+    resd 1
+alignb 8
 alignb 16
 elf64_process_map_paging_info:
     resb PAGING_INFO_size

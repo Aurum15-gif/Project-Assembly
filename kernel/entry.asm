@@ -43,6 +43,7 @@ EXTERN kernel_elf64_materialize_backing
 EXTERN kernel_elf64_prepare_initial_stack
 EXTERN kernel_elf64_initial_stack_rsp
 EXTERN kernel_elf64_initial_stack_argv0
+EXTERN kernel_elf64_initial_stack_diag_stage
 EXTERN kernel_elf64_map_backing_smoke
 EXTERN kernel_elf64_process_map_context
 EXTERN kernel_elf64_process_state
@@ -4472,6 +4473,10 @@ kernel_idle:
     mov rdi, [rsp]
     call arch_serial_write_hex64
     add rsp, 16
+    lea rdi, [rel serial_kernel_elf64_initial_stack_diag_stage]
+    call arch_serial_write
+    mov edi, [rel kernel_elf64_initial_stack_diag_stage]
+    call arch_serial_write_hex64
     jmp kernel_halt
 
 .elf64_backing_failed:
@@ -5549,6 +5554,8 @@ serial_kernel_elf64_initial_stack_ready:
     db 'Project Assembly: ELF64 initial user stack frame verified: argc=1 argv[0]=hello envp=empty auxv=AT_PAGESZ,AT_ENTRY,AT_NULL RSP aligned', 13, 10, 0
 serial_kernel_elf64_initial_stack_failed:
     db 'Project Assembly: ELF64 initial user stack frame preparation failed; status (hex): ', 0
+serial_kernel_elf64_initial_stack_diag_stage:
+    db 'Project Assembly: initial stack plan validation stage (hex): ', 0
 serial_kernel_elf64_backing_failed:
     db 'Project Assembly: ELF64 physical backing population failed; status (hex): ', 0
 serial_kernel_elf64_process_map_ready:
