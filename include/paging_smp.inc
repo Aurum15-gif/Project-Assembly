@@ -124,6 +124,13 @@ endstruc
 ; live CR3 root. Other CPUs remain PRESENT but OFFLINE until AP startup calls
 ; paging_smp_cpu_online. Requires IF=0 and owns the shared mutation lock.
 
+; paging_smp_bsp_root_handoff(RDI=info, RSI=BSP APIC ID,
+;   RDX=active kernel root PA, RCX=root-set generation).
+; One-time transition after paging_root_set_activate_kernel_root changes CR3.
+; Requires IF=0, the owned mutation lock, exactly one online BSP, no installed
+; IPI callback, an empty mailbox, and the registered active kernel-covered root
+; matching live CR3. Rebases the BSP descriptor without recursively requiring
+; the general reclamation gate.
 ; paging_smp_cpu_online(RDI=info, RSI=APIC ID, RDX=root PA, RCX=root-set generation).
 ; May only be called by the CPU whose APIC ID is RSI, with IF=0. The root must
 ; already have the ACTIVE|FIRMWARE_COVERED descriptor state; registered inactive
