@@ -2432,6 +2432,34 @@ kernel_idle:
     call arch_serial_write
     mov rdi, [rel paging_global_mutation_lock]
     call arch_serial_write_hex64
+    lea rdi, [rel serial_tlb_ipi_diag_flags]
+    call arch_serial_write
+    mov edi, [rel paging_smp_info_record + PAGING_SMP_INFO.flags]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_tlb_ipi_diag_online]
+    call arch_serial_write
+    mov edi, [rel paging_smp_info_record + PAGING_SMP_INFO.online_count]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_tlb_ipi_diag_sendptr]
+    call arch_serial_write
+    mov rdi, [rel paging_smp_info_record + PAGING_SMP_INFO.send_ipi]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_tlb_ipi_diag_cookie]
+    call arch_serial_write
+    mov rdi, [rel paging_smp_info_record + PAGING_SMP_INFO.send_cookie]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_tlb_ipi_diag_cpuptr]
+    call arch_serial_write
+    mov rax, [rel paging_smp_info_record + PAGING_SMP_INFO.cpus_pointer]
+    mov rdi, rax
+    call arch_serial_write_hex64
+    test rax, rax
+    jz .tlb_ipi_diag_cpu_done
+    lea rdi, [rel serial_tlb_ipi_diag_cpuflags]
+    call arch_serial_write
+    mov edi, [rax + PAGING_SMP_CPU.flags]
+    call arch_serial_write_hex64
+.tlb_ipi_diag_cpu_done:
     jmp kernel_halt
 .scheduler_failed:
     lea rdi, [rel serial_scheduler_failed]
@@ -2701,6 +2729,18 @@ serial_tlb_ipi_diag_armed:
     db 'IPI smoke armed: ', 0
 serial_tlb_ipi_diag_lock:
     db 'Mutation lock state: ', 0
+serial_tlb_ipi_diag_flags:
+    db 'SMP info flags: ', 0
+serial_tlb_ipi_diag_online:
+    db 'SMP online count: ', 0
+serial_tlb_ipi_diag_sendptr:
+    db 'SMP send callback: ', 0
+serial_tlb_ipi_diag_cookie:
+    db 'SMP send cookie: ', 0
+serial_tlb_ipi_diag_cpuptr:
+    db 'SMP CPU array: ', 0
+serial_tlb_ipi_diag_cpuflags:
+    db 'BSP CPU flags: ', 0
 serial_scheduler_ready:
     db 'Project Assembly: two kernel threads alternated output A-B-A-B', 13, 10, 0
 serial_scheduler_failed:
