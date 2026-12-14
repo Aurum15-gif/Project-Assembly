@@ -16,6 +16,7 @@ KERNEL = (ROOT / "kernel/entry.asm").read_text(encoding="utf-8")
 MEMORY_INFO = (ROOT / "include/memory_info.inc").read_text(encoding="utf-8")
 MEMORY_MAP = (ROOT / "kernel/firmware/memory_map.asm").read_text(encoding="utf-8")
 BUILD = (ROOT / "build.sh").read_text(encoding="utf-8")
+TRAMPOLINE = (ROOT / "boot/ap_trampoline.asm").read_text(encoding="utf-8")
 
 
 class BootloaderApTrampolineTests(unittest.TestCase):
@@ -80,6 +81,15 @@ class BootloaderApTrampolineTests(unittest.TestCase):
             "AP_TRAMPOLINE_MAILBOX.local_apic_base", ".fail_ap_trampoline_read",
         ):
             self.assertIn(token, section)
+
+    def test_ap_transition_enables_normal_cache_mode_before_kernel_entry(self) -> None:
+        transition = TRAMPOLINE.split("mov ecx, 0xC0000080", 1)[1].split(".fail_apic_state32:", 1)[0]
+        self.assertIn("wbinvd", transition)
+        self.assertIn("and eax, ~((1 << 30) | (1 << 29))", transition)
+        self.assertIn("or eax, (1 << 31) | 1", transition)
+        self.assertLess(transition.index("wbinvd"), transition.index("mov cr0, eax"))
+        self.assertLess(transition.index("and eax, ~((1 << 30) | (1 << 29))"),
+                        transition.index("mov cr0, eax"))
 
     def test_trampoline_handle_is_closed_before_exit_boot_services(self) -> None:
         close = BOOT.index("mov rcx, [rel g_ap_trampoline_file]")
