@@ -102,6 +102,17 @@ def ap_init_target_id(output: str) -> int | None:
     return int(match.group(1), 16) if match else None
 
 
+def missing_ap_init_progress(output: str) -> tuple[str, ...]:
+    """Require exactly one valid AP INIT delivery or no-candidate outcome."""
+    delivered_marker = AP_INIT_MARKER in output
+    skipped_marker = AP_INIT_SKIPPED_MARKER in output
+    if delivered_marker == skipped_marker:
+        return (AP_INIT_MARKER,)
+    if delivered_marker and ap_init_target_id(output) is None:
+        return (AP_INIT_MARKER,)
+    return ()
+
+
 def missing_boot_progress(output: str) -> tuple[str, ...]:
     """Return required startup markers that are missing, out of order, or invalid."""
     cursor = 0
@@ -116,12 +127,7 @@ def missing_boot_progress(output: str) -> tuple[str, ...]:
     pre_ready_output = output if ready_position < 0 else output[:ready_position]
     if APIC_TIMER_MARKER not in missing and apic_timer_tick_count(pre_ready_output) in (None, 0):
         missing.append(APIC_TIMER_MARKER)
-    delivered_marker = AP_INIT_MARKER in pre_ready_output
-    skipped_marker = AP_INIT_SKIPPED_MARKER in pre_ready_output
-    if delivered_marker == skipped_marker:
-        missing.append(AP_INIT_MARKER)
-    elif delivered_marker and ap_init_target_id(pre_ready_output) is None:
-        missing.append(AP_INIT_MARKER)
+    missing.extend(missing_ap_init_progress(pre_ready_output))
     normalized_pre_ready = pre_ready_output.replace("\r\n", "\n").replace("\r", "\n")
     scheduler_position = normalized_pre_ready.find(SCHEDULER_MARKER)
     sequence_position = normalized_pre_ready.find(SCHEDULER_OUTPUT_SEQUENCE)
@@ -155,6 +161,7 @@ def missing_exception_boot_progress(output: str) -> tuple[str, ...]:
     pre_ready_output = output if ready_position < 0 else output[:ready_position]
     if APIC_TIMER_MARKER not in missing and apic_timer_tick_count(pre_ready_output) in (None, 0):
         missing.append(APIC_TIMER_MARKER)
+    missing.extend(missing_ap_init_progress(pre_ready_output))
     normalized_pre_ready = pre_ready_output.replace("\r\n", "\n").replace("\r", "\n")
     scheduler_position = normalized_pre_ready.find(SCHEDULER_MARKER)
     sequence_position = normalized_pre_ready.find(SCHEDULER_OUTPUT_SEQUENCE)
