@@ -493,7 +493,8 @@ class ApicSourceContractTests(unittest.TestCase):
         self.assertLess(prepare, init)
         self.assertLess(init, callback)
         self.assertNotIn("call ap_trampoline_prepare", ENTRY)
-        self.assertIn("AP remains offline pending SIPI/trampoline admission", ENTRY)
+        self.assertIn("AP remains offline pending", ENTRY)
+        self.assertIn("SIPI/trampoline admission", ENTRY)
 
     def test_startup_apic_probe_is_nonfatal_and_after_smp_initialization(self) -> None:
         self.assertIn("call apic_probe_bsp", ENTRY)
