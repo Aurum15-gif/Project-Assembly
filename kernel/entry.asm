@@ -2352,7 +2352,6 @@ kernel_idle:
     ; SIPI/trampoline admission in the next startup milestone.
     mov dword [rel apic_init_failure_stage], 0
     mov dword [rel apic_init_transport_status], 0
-    mov dword [rel apic_init_stage], 1
     mov rbx, [rel apic_info_record + APIC_INFO.madt_info]
     test rbx, rbx
     jnz .apic_init_have_madt
@@ -2384,7 +2383,6 @@ kernel_idle:
     inc r8d
     jmp .apic_init_find_loop
 .apic_init_found:
-    mov dword [rel apic_init_stage], 2
     mov [rel apic_init_target_id], eax
     lea rdi, [rel apic_info_record]
     mov esi, eax
@@ -2513,6 +2511,10 @@ kernel_idle:
     mov edi, [rel apic_init_failure_stage]
     call arch_serial_write_hex64
     mov edi, [rel apic_init_transport_status]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_init_diag_target]
+    call arch_serial_write
+    mov edi, [rel apic_init_target_id]
     call arch_serial_write_hex64
     jmp kernel_halt
 .tlb_ipi_failed:
@@ -2772,6 +2774,8 @@ serial_ap_init_ready:
     db 'Project Assembly: BSP INIT delivered to APIC ID: ', 0
 serial_ap_init_failed:
     db 'Project Assembly: BSP AP INIT transport failed', 13, 10, 0
+serial_ap_init_diag_target:
+    db 'AP INIT target: ', 0
 serial_ap_init_diag_stage:
     db 'AP INIT stage: ', 0
 serial_ap_init_diag_status:
@@ -3102,8 +3106,6 @@ apic_init_transport_status:
 apic_init_failure_stage:
     resd 1
 apic_init_target_id:
-    resd 1
-apic_init_stage:
     resd 1
 alignb 16
 paging_smp_ipi_setup_status:
