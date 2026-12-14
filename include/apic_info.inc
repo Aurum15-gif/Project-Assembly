@@ -44,6 +44,8 @@
 %define APIC_ICR_STARTUP_BASE            0x00000600
 %define APIC_INIT_DELAY_PIT_TICKS         11932
 %define APIC_INIT_DELAY_POLL_BUDGET      0x01000000
+%define APIC_SIPI_DELAY_PIT_TICKS         239
+%define APIC_SIPI_DELAY_POLL_BUDGET       0x01000000
 
 struc APIC_INFO
     .flags:                         resd 1
@@ -91,7 +93,13 @@ endstruc
 ; apic_send_init_sequence(RDI=APIC_INFO*, RSI=prepared APIC_IPI_SEQUENCE*)
 ; -> APIC_STATUS_*. Requires IF=0 and the owner-verified mutation lock. Sends
 ; INIT assert/deassert with finite ICR polling and two bounded 10-ms PIT-channel-2
-; delays. It deliberately does not send SIPI; the target AP remains waiting for one.
+; delays.
+;
+; apic_send_startup_sequence(RDI=APIC_INFO*, RSI=prepared APIC_IPI_SEQUENCE*,
+;                            RDX=prepared AP_TRAMPOLINE_REQUEST*)
+; -> APIC_STATUS_*. Requires a READY mailbox published by ap_trampoline_prepare,
+; the exact low-memory SIPI vector, IF=0, the owner lock, and one online BSP.
+; Sends two fixed SIPIs with bounded ICR polling and a 200-us PIT interval.
 ;
 ; apic_send_tlb_ipi is the PAGING_SMP_INFO.send_ipi callback. It validates the
 ; destination descriptor/request generation, then delegates to the fixed-IPI
