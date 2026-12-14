@@ -1,3 +1,14 @@
+## BSP scheduler and kernel threads (Milestone 187)
+
+A preemptive BSP round-robin scheduler runs two kernel threads on separate
+16-KiB stacks. The periodic local-APIC timer saves the outgoing normalized
+176-byte long-mode interrupt frame and switches to the other thread's frame.
+The frame includes the hardware-saved RSP and SS slots consumed unconditionally
+by IRETQ in 64-bit mode. The QEMU gate requires actual A-B-A-B serial output
+before the scheduler-ready and kernel READY markers. Native validation run
+#49215744385 passed source/audit, assembly/link, normal boot, NMI, machine-check,
+and double-fault tests. Stage 2 is complete; the scheduler remains BSP-only.
+
 ## recoverable kernel breakpoint exception (Milestone 185)
 
 Vector 3 (#BP) is resumable; the startup INT3 smoke verifies that IRETQ
