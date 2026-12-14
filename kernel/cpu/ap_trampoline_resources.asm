@@ -1994,6 +1994,10 @@ ap_trampoline_resources_map_entry:
     jmp .map_return
 
 .map_begin:
+    ; Validation and guard callbacks are not trusted to preserve the journal
+    ; register. Reacquire the durable pointer saved in the entry frame before
+    ; publishing state or entering either mapping loop.
+    mov r12, [rsp + 248]
     mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_STACK
     mov qword [rsp + 128], 0
 .map_stack_loop:
