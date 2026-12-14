@@ -630,15 +630,16 @@ After M191 reserves the first enabled non-BSP processor's physical resources,
 BSP startup now maps its four-page stack and CPU-local page into the private
 inactive kernel root. The mapping adapter commits one absent 4-KiB leaf at a
 time, independently walks each committed translation, enforces supervisor
-RW/NX and effective WB policy, and publishes exactly five one-page lifecycle
-rows. The page immediately below the stack is retained as an unmapped guard.
+RW/NX and effective WB policy, and publishes one verified lifecycle row per page. The page immediately below
+the stack is retained as an unmapped guard.
 
 The startup refreshes the page-access registry after page-table allocations,
 then initializes both extents through independently verified writable-WB
-aliases in the still-active UEFI root. It checks the access-registry epoch,
-requires the initializer to add the two alias rows, and scans every qword to
-confirm both extents are zero. The resource allocator epoch check now accepts
-monotonic generation advancement while still revalidating exact owner claims.
+aliases in the still-active UEFI root. It refreshes the page-access registry
+after page-table allocation and relies on the initializer's exact owner,
+alias, generation, and zeroing checks. The resource allocator epoch check now
+accepts monotonic generation advancement while still revalidating exact owner
+claims.
 The QEMU progress gate requires the mapped APIC ID to match both reservation
 and INIT. No AP entry is bound, no mailbox is prepared, and no SIPI or AP
 admission occurs.
