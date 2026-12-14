@@ -3297,6 +3297,7 @@ kernel_idle:
     mov dword [rel ap_startup_local_cache_context + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.mtrr_capacity], CACHE_POLICY_MAX_VARIABLE_MTRRS
     mov dword [rel ap_startup_local_cache_context + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.flags], AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT_VALID
     mov qword [rel ap_startup_local_cache_context + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.reserved], 0
+    mfence
     lea rdi, [rel apic_info_record]
     lea rsi, [rel apic_startup_sequence_record]
     lea rdx, [rel ap_startup_resource_request]
