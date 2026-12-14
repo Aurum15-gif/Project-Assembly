@@ -206,4 +206,4 @@ Notes:
 | M191 | Retain first AP stack and CPU-local extents during BSP startup | docs/AP_RESOURCE_LIFECYCLE.md + QEMU serial gate |
 | M192 | Map and initialize first AP startup resources in inactive kernel root | docs/AP_RESOURCE_MAPPING.md + QEMU serial gate |
 | M193 | Bind AP resources to a real entry and publish a validated READY trampoline mailbox | docs/AP_TRAMPOLINE.md + QEMU serial gate |
-| M194 | Launch the first AP with SIPI and verify its long-mode ARRIVED record | docs/AP_TRAMPOLINE.md + QEMU serial gate |
+| M194 | Launch the first AP with SIPI and verify its long-mode ARRIVED record | docs/AP_TRAMPOLINE.md + QEMU serial gate |\n| M195 | Install AP-local GDT/TSS/IST state and load the shared IDT | docs/AP_TRAMPOLINE.md + QEMU serial gate |
