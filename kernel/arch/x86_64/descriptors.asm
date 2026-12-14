@@ -36,10 +36,6 @@ global double_fault_test_armed
 extern arch_serial_write
 extern arch_serial_write_hex64
 extern kernel_scheduler_switch_frame
-extern kernel_scheduler_debug_frame
-extern kernel_scheduler_debug_rip
-extern kernel_scheduler_debug_cs
-extern kernel_scheduler_debug_rflags
 extern address_space_build_stage
 
 
@@ -443,9 +439,9 @@ isr_timer_irq_common:
 
 ; Common stack at entry to kernel_exception_dispatch (RDI points here):
 ; +0..+112: R15,R14,R13,R12,R11,R10,R9,R8,RDI,RSI,RBP,RDX,RCX,RBX,RAX
-; +120: vector, +128: error code, +136: RIP, +144: CS, +152: RFLAGS.
-; IST stack switches additionally save old RSP and SS at +160 and +168.
-; Only the three designated catastrophic vectors use IST in this milestone.
+; +120: vector, +128: error code, +136: RIP, +144: CS, +152: RFLAGS,
+; +160: saved RSP, +168: saved SS. Long mode always pushes RSP/SS; IST only
+; changes the stack receiving this same 176-byte hardware/software frame.
 isr_common:
     cld
     push rax
@@ -596,39 +592,6 @@ kernel_exception_dispatch:
     mov edi, [rel address_space_build_stage]
     call arch_serial_write_hex64
     add rsp, 8
-    sub rsp, 8
-    lea rdi, [rel scheduler_fault_frame_message]
-    call arch_serial_write
-    add rsp, 8
-    sub rsp, 8
-    mov rdi, [rel kernel_scheduler_debug_frame]
-    call arch_serial_write_hex64
-    add rsp, 8
-    sub rsp, 8
-    lea rdi, [rel scheduler_fault_rip_message]
-    call arch_serial_write
-    add rsp, 8
-    sub rsp, 8
-    mov rdi, [rel kernel_scheduler_debug_rip]
-    call arch_serial_write_hex64
-    add rsp, 8
-    sub rsp, 8
-    lea rdi, [rel scheduler_fault_cs_message]
-    call arch_serial_write
-    add rsp, 8
-    sub rsp, 8
-    mov rdi, [rel kernel_scheduler_debug_cs]
-    call arch_serial_write_hex64
-    add rsp, 8
-    sub rsp, 8
-    lea rdi, [rel scheduler_fault_flags_message]
-    call arch_serial_write
-    add rsp, 8
-    sub rsp, 8
-    mov rdi, [rel kernel_scheduler_debug_rflags]
-    call arch_serial_write_hex64
-    add rsp, 8
-
     hlt
     jmp .exception_halt
 kernel_exception_dispatch_end:
@@ -665,14 +628,6 @@ mce_exception_message_end:
 double_fault_exception_message:
     db 'Project Assembly: double-fault vector 8 dispatched', 13, 10, 0
 double_fault_exception_message_end:
-scheduler_fault_frame_message:
-    db 'Project Assembly: scheduler target frame (hex): ', 0
-scheduler_fault_rip_message:
-    db 'Project Assembly: scheduler target RIP (hex): ', 0
-scheduler_fault_cs_message:
-    db 'Project Assembly: scheduler target CS (hex): ', 0
-scheduler_fault_flags_message:
-    db 'Project Assembly: scheduler target RFLAGS (hex): ', 0
 
 section .data progbits alloc noexec write align=8
 
