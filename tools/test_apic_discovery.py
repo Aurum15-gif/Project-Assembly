@@ -584,7 +584,7 @@ class ApicSourceContractTests(unittest.TestCase):
             "APIC_MODE_XAPIC",
             "APIC_MODE_X2APIC",
             "APIC_BASE_PHYSICAL_MASK",
-            "CPUID",
+            "cpuid",
             "21",
             "(1 << 10)",
             "APIC_STATUS_UNSUPPORTED",
