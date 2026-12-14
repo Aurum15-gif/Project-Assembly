@@ -19,6 +19,8 @@ from qemu_boot_test import (
     AP_INIT_COMPLETE_MARKER,
     AP_TRAMPOLINE_READY_MARKER,
     AP_TRAMPOLINE_SKIPPED_MARKER,
+    AP_TRAMPOLINE_ARRIVED_MARKER,
+    AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER,
     AP_RESOURCE_RESERVED_MARKER,
     AP_RESOURCE_SKIPPED_MARKER,
     AP_RESOURCE_GATE_MARKER,
@@ -33,6 +35,7 @@ from qemu_boot_test import (
     apic_timer_tick_count,
     ap_init_target_id,
     ap_trampoline_target_id,
+    ap_trampoline_arrived_target_id,
     missing_ap_trampoline_progress,
     ap_startup_resource_target_id,
     ap_startup_resource_mapped_target_id,
@@ -88,6 +91,14 @@ def ready_progress_output(markers=BOOT_PROGRESS_MARKERS, *, ap_init="delivered",
             progress[index] = AP_TRAMPOLINE_SKIPPED_MARKER
         else:
             raise ValueError("unknown AP trampoline fixture mode")
+    if AP_TRAMPOLINE_ARRIVED_MARKER in progress:
+        index = progress.index(AP_TRAMPOLINE_ARRIVED_MARKER)
+        if ap_init == "delivered":
+            progress[index] = AP_TRAMPOLINE_ARRIVED_MARKER + " 0000000000000001"
+        elif ap_init == "skipped":
+            progress[index] = AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER
+        else:
+            raise ValueError("unknown AP trampoline fixture mode")
     if SCHEDULER_MARKER in progress:
         progress.insert(progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE)
     return "\n".join((*progress, READY_MARKER))
@@ -129,6 +140,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_irq_dispatch_smoke_ready",
             "serial_apic_timer_ready",
             "serial_ap_trampoline_ready",
+            "serial_ap_trampoline_arrived",
             "serial_ap_init_complete",
             "serial_tlb_ipi_ready",
             "serial_scheduler_ready",
@@ -258,35 +270,44 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertEqual(classify_serial_output(conflicting), "INCOMPLETE")
 
 
-    def test_ap_trampoline_mailbox_is_bound_to_the_reserved_init_target(self):
+    def test_ap_trampoline_mailbox_and_arrival_match_the_reserved_init_target(self):
         output = ready_progress_output()
         self.assertEqual(ap_trampoline_target_id(output), 1)
+        self.assertEqual(ap_trampoline_arrived_target_id(output), 1)
         self.assertEqual(missing_ap_trampoline_progress(output), ())
         mismatch = output.replace(
-            AP_TRAMPOLINE_READY_MARKER + " 0000000000000001",
-            AP_TRAMPOLINE_READY_MARKER + " 0000000000000002",
+            AP_TRAMPOLINE_ARRIVED_MARKER + " 0000000000000001",
+            AP_TRAMPOLINE_ARRIVED_MARKER + " 0000000000000002",
         )
         self.assertEqual(classify_serial_output(mismatch), "INCOMPLETE")
+        missing = output.replace(AP_TRAMPOLINE_ARRIVED_MARKER + " 0000000000000001", "")
+        self.assertEqual(missing_ap_trampoline_progress(missing), (AP_TRAMPOLINE_ARRIVED_MARKER,))
         skipped = ready_progress_output(ap_init="skipped")
         self.assertEqual(missing_ap_trampoline_progress(skipped), ())
         self.assertEqual(classify_serial_output(skipped), "READY")
         self.assertEqual(classify_serial_output(
-            skipped.replace(AP_TRAMPOLINE_SKIPPED_MARKER, "")
+            skipped.replace(AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER, "")
         ), "INCOMPLETE")
 
-    def test_ap_resource_binding_and_mailbox_publication_follow_init_and_precede_tlb_ipi(self):
+    def test_ap_resource_binding_mailbox_sipi_and_arrival_precede_tlb_ipi(self):
         entry = (Path(__file__).resolve().parents[1] / "kernel" / "entry.asm").read_text(encoding="utf-8")
         init_send = entry.index("call apic_send_init_sequence")
         bind = entry.index("call ap_trampoline_resources_bind")
         prepare = entry.index("call ap_trampoline_prepare")
-        marker = entry.index("lea rdi, [rel serial_ap_trampoline_ready]")
+        ready = entry.index("lea rdi, [rel serial_ap_trampoline_ready]")
+        sipi = entry.index("call apic_send_startup_sequence")
+        arrived = entry.index("lea rdi, [rel serial_ap_trampoline_arrived]")
         tlb = entry.index("call apic_send_fixed_ipi")
         self.assertLess(init_send, bind)
         self.assertLess(bind, prepare)
-        self.assertLess(prepare, marker)
-        self.assertLess(marker, tlb)
-        self.assertIn("AP_TRAMPOLINE_STATE_READY", entry[marker - 3000:marker])
-        self.assertNotIn("call apic_send_sipi", entry[marker:tlb])
+        self.assertLess(prepare, ready)
+        self.assertLess(ready, sipi)
+        self.assertLess(sipi, arrived)
+        self.assertLess(arrived, tlb)
+        self.assertIn("AP_TRAMPOLINE_STATE_READY", entry[ready - 3000:ready])
+        self.assertIn("AP_TRAMPOLINE_STATE_LONG_MODE", entry[sipi:arrived])
+        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED", entry[sipi:arrived])
+        self.assertIn("PAGING_SMP_INFO.online_count], 1", entry[sipi:arrived])
 
     def test_tlb_ipi_marker_requires_hardware_self_delivery_before_scheduler(self):
         entry = (Path(__file__).resolve().parents[1] / "kernel" / "entry.asm").read_text(encoding="utf-8")
