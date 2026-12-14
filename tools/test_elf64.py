@@ -32,6 +32,7 @@ from elf64_model import (
     build_load_plan,
     build_page_plan,
     materialize_page_backing,
+    map_page_backing,
 )
 
 DEFAULT_LOAD = {
@@ -209,6 +210,68 @@ class Elf64LoadPlanTests(unittest.TestCase):
         with self.assertRaises(ElfPlanError) as caught:
             materialize_page_backing(image[:-1], plan)
         self.assertEqual(caught.exception.status, ELF64_STATUS_BOUNDS)
+
+    def test_m209_maps_rx_and_rw_nx_pages_to_exact_backing_frames(self) -> None:
+        second = dict(
+            DEFAULT_LOAD, p_flags=ELF64_PF_R | ELF64_PF_W,
+            p_offset=0x1000, p_vaddr=0x401000,
+            p_filesz=0, p_memsz=16, p_align=0x1000,
+        )
+        plan = build_page_plan(build_load_plan(make_elf(loads=[DEFAULT_LOAD, second])))
+        mapped = map_page_backing(plan, (0x200000, 0x300000))
+        self.assertEqual(
+            mapped,
+            (
+                MappedPage(0x400000, 0x200000, ELF64_PAGE_MAP_USER),
+                MappedPage(0x401000, 0x300000,
+                           ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX),
+            ),
+        )
+
+    def test_m209_rejects_overlapping_physical_backing_extents(self) -> None:
+        second = dict(
+            DEFAULT_LOAD, p_flags=ELF64_PF_R | ELF64_PF_W,
+            p_offset=0x1000, p_vaddr=0x401000,
+            p_filesz=0, p_memsz=16, p_align=0x1000,
+        )
+        plan = build_page_plan(build_load_plan(make_elf(loads=[DEFAULT_LOAD, second])))
+        with self.assertRaises(ElfPlanError):
+            map_page_backing(plan, (0x200000, 0x200000))
+
+    def test_m209_rejects_writable_executable_mapping_flags(self) -> None:
+        second = dict(
+            DEFAULT_LOAD, p_flags=ELF64_PF_R | ELF64_PF_W,
+            p_offset=0x1000, p_vaddr=0x401000,
+            p_filesz=0, p_memsz=16, p_align=0x1000,
+        )
+        plan = build_page_plan(build_load_plan(make_elf(loads=[DEFAULT_LOAD, second])))
+        bad = plan.segments[1]
+        bad = type(bad)(
+            virtual_page_base=bad.virtual_page_base,
+            page_count=bad.page_count,
+            file_offset=bad.file_offset,
+            file_size=bad.file_size,
+            virtual_address=bad.virtual_address,
+            memory_size=bad.memory_size,
+            first_page_offset=bad.first_page_offset,
+            map_flags=ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE,
+        )
+        invalid_plan = type(plan)(plan.image_size, plan.entry_point, plan.total_page_count, (plan.segments[0], bad))
+        with self.assertRaises(ElfPlanError):
+            map_page_backing(invalid_plan, (0x200000, 0x300000))
+
+    def test_m209_requires_the_entry_point_to_remain_executable(self) -> None:
+        second = dict(
+            DEFAULT_LOAD, p_flags=ELF64_PF_R | ELF64_PF_W,
+            p_offset=0x1000, p_vaddr=0x401000,
+            p_filesz=0, p_memsz=16, p_align=0x1000,
+        )
+        plan = build_page_plan(build_load_plan(make_elf(loads=[DEFAULT_LOAD, second])))
+        invalid_plan = type(plan)(
+            plan.image_size, 0x401000, plan.total_page_count, plan.segments
+        )
+        with self.assertRaises(ElfPlanError):
+            map_page_backing(invalid_plan, (0x200000, 0x300000))
 
     def test_truncated_header_is_bounds_error(self) -> None:
         self.assert_status(b"\x7fELF", ELF64_STATUS_BOUNDS)

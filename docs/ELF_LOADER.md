@@ -115,13 +115,21 @@ segments. Invalid or unsupported input clears the published plan validity and
 segment count. The validator is a pure parser: it does not retain the source
 image pointer or mutate it.
 
+## M209 private inactive process-root mapping
+
+M209 consumes the published page and backing plans, maps each segment at its
+ELF virtual-page base with user RX or user RW+NX permissions in a distinct
+inactive root, verifies the page walks and ledger, and then retires and
+reclaims that root without a CR3 switch. The mapping smoke also rebases the
+page-access registry to the new allocator generation while retaining the
+populated ELF frames.
+
 ## Later loader work
 
-Subsequent Stage 4 milestones will consume the validated plan to allocate and
-map private user pages, zero BSS-only portions, establish a user stack, install
-ring-3 code/data selectors and a safe privilege-transition stack, and enter the
-static test program. Only after that real transition exists can the kernel
-verify the roadmap acceptance test: a static ELF prints `hello` and exits.
+M210 will create a user stack, install ring-3 code/data selectors and a safe
+privilege-transition stack, and add a controlled user entry/exit path. Only
+after that real transition exists can the kernel verify the roadmap acceptance
+test: a static ELF prints `hello` and exits.
 
 The parser runs once per image load, not in the interrupt, scheduler, or input
 hot path. Its bounded header/segment scans add process-startup work only; no

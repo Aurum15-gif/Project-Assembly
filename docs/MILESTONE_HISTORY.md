@@ -1,3 +1,28 @@
+## Map populated ELF64 backing in an inactive process root (Milestone 209)
+
+M209 consumes the M206 page plan and the M208 physical backing plan. It
+allocates a fresh PAGE_OWNER_PAGE_TABLE root, zeroes it through a verified
+active-root direct-map alias, and registers the new root in the sealed root
+inventory as inactive. A separate PAGING_SPACE ledger and mapping/commit
+contexts use a generation-independent allocator-ledger validator for
+PAGE_OWNER_USER_IMAGE pages, because page-table allocation legitimately
+changes allocator generation while the image extents remain owned.
+
+Every image page is committed at its exact ELF virtual address with its user
+RX or user RW+NX policy. The kernel verifies each physical translation,
+4-KiB leaf, U/S/RW/NX bits, effective ancestor permissions, and exact ledger
+row. It retires the inactive root, unmaps all image pages, checks that all
+mapping rows and table ownership journal entries are gone, then finalizes the
+empty root so its descriptor and root page are reclaimed. The active kernel
+root is checked for absence at every ELF image VA, and CR3 is checked before
+and after teardown.
+
+Because temporary root and child-table allocations changed allocator
+generation, M209 reinitializes PAGE_ACCESS_INFO and registers the retained
+PAGE_OWNER_USER_IMAGE extents again through fresh verified direct-map aliases.
+The QEMU READY marker is emitted only after this generation rebase succeeds.
+No root activation or CPL3 transition occurs.
+
 ## Materialize allocator-owned ELF64 page backing (Milestone 208)
 
 M208 consumes a validated M206 page plan and allocates one contiguous physical

@@ -79,6 +79,13 @@ class PagePlan:
     segments: tuple[PageSegment, ...]
 
 
+@dataclass(frozen=True)
+class MappedPage:
+    virtual_address: int
+    physical_address: int
+    map_flags: int
+
+
 def build_load_plan(image: bytes | bytearray | memoryview) -> LoadPlan:
     """Validate an ET_EXEC image and return ordered, non-overlapping PT_LOAD segments."""
     data = memoryview(image)
@@ -252,6 +259,78 @@ def build_page_plan(plan: LoadPlan) -> PagePlan:
     if not entry_is_executable:
         raise ElfPlanError(ELF64_STATUS_INVALID, "entry point is not in an executable PT_LOAD segment")
     return PagePlan(plan.image_size, plan.entry_point, total_pages, tuple(page_segments))
+
+def map_page_backing(plan: PagePlan, physical_bases: tuple[int, ...] | list[int]) -> tuple[MappedPage, ...]:
+    """Map materialized physical extents with the exact ELF user-page policy.
+
+    This model mirrors the kernel's M209 page-to-page mapping contract. It does
+    not model page-table allocation or root registration; those are exercised
+    by the assembly smoke under QEMU.
+    """
+    if not isinstance(plan, PagePlan) or not plan.segments:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "invalid ELF64 page plan")
+    if len(plan.segments) > ELF64_MAX_LOAD_SEGMENTS or len(physical_bases) != len(plan.segments):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "backing segment count mismatch")
+    if plan.total_page_count <= 0 or plan.total_page_count > ELF64_MAX_USER_PAGES:
+        raise ElfPlanError(ELF64_STATUS_CAPACITY, "invalid ELF64 page count")
+
+    mapped: list[MappedPage] = []
+    virtual_ranges: list[tuple[int, int]] = []
+    physical_ranges: list[tuple[int, int]] = []
+    total_pages = 0
+    entry_executable = False
+    for segment, physical_base in zip(plan.segments, physical_bases, strict=True):
+        if not isinstance(segment, PageSegment):
+            raise ElfPlanError(ELF64_STATUS_INVALID, "invalid ELF64 page descriptor")
+        if (
+            not isinstance(physical_base, int)
+            or physical_base <= 0
+            or physical_base % ELF64_PAGE_SIZE
+            or segment.virtual_page_base < ELF64_USER_MIN_ADDRESS
+            or segment.virtual_page_base % ELF64_PAGE_SIZE
+            or segment.page_count <= 0
+            or segment.map_flags & ELF64_PAGE_MAP_USER == 0
+            or segment.map_flags & ~(ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
+            or (segment.map_flags & ELF64_PAGE_MAP_WRITE and not segment.map_flags & ELF64_PAGE_MAP_NX)
+        ):
+            raise ElfPlanError(ELF64_STATUS_INVALID, "invalid ELF64 page mapping policy")
+        byte_count = segment.page_count * ELF64_PAGE_SIZE
+        virtual_end = segment.virtual_page_base + byte_count
+        physical_end = physical_base + byte_count
+        if (
+            virtual_end <= segment.virtual_page_base
+            or virtual_end > ELF64_USER_ADDRESS_LIMIT
+            or physical_end <= physical_base
+            or physical_end > (1 << 52)
+        ):
+            raise ElfPlanError(ELF64_STATUS_BOUNDS, "ELF64 mapped extent overflows")
+        if any(segment.virtual_page_base < end and start < virtual_end for start, end in virtual_ranges):
+            raise ElfPlanError(ELF64_STATUS_INVALID, "ELF64 virtual mappings overlap")
+        if any(physical_base < end and start < physical_end for start, end in physical_ranges):
+            raise ElfPlanError(ELF64_STATUS_INVALID, "ELF64 physical backing overlaps")
+        virtual_ranges.append((segment.virtual_page_base, virtual_end))
+        physical_ranges.append((physical_base, physical_end))
+        total_pages += segment.page_count
+        if total_pages > ELF64_MAX_USER_PAGES:
+            raise ElfPlanError(ELF64_STATUS_CAPACITY, "ELF64 mappings exceed page budget")
+        if (
+            segment.virtual_page_base <= plan.entry_point < virtual_end
+            and not (segment.map_flags & ELF64_PAGE_MAP_NX)
+        ):
+            entry_executable = True
+        for page_index in range(segment.page_count):
+            offset = page_index * ELF64_PAGE_SIZE
+            mapped.append(MappedPage(
+                virtual_address=segment.virtual_page_base + offset,
+                physical_address=physical_base + offset,
+                map_flags=segment.map_flags,
+            ))
+
+    if total_pages != plan.total_page_count or not entry_executable:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "ELF64 mapping plan is inconsistent")
+    mapped.sort(key=lambda page: page.virtual_address)
+    return tuple(mapped)
+
 
 def materialize_page_backing(image: bytes | bytearray | memoryview, plan: PagePlan) -> tuple[bytes, ...]:
     """Create zero-filled page extents and copy each segment's exact file bytes.

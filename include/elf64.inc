@@ -173,3 +173,39 @@ endstruc
 %if ELF64_BACKING_CONTEXT_size != 48
     %error "ELF64 backing-context ABI changed"
 %endif
+
+; M209 process-root mapping smoke inputs. All pointers refer to kernel-owned
+; metadata; the process root is created and destroyed by the kernel routine.
+%define ELF64_PROCESS_MAP_CONTEXT_VALID 1
+%define ELF64_PROCESS_MAP_STATUS_OK       0
+%define ELF64_PROCESS_MAP_STATUS_INPUT    1
+%define ELF64_PROCESS_MAP_STATUS_ALLOC    2
+%define ELF64_PROCESS_MAP_STATUS_ALIAS    3
+%define ELF64_PROCESS_MAP_STATUS_ROOT     4
+%define ELF64_PROCESS_MAP_STATUS_SPACE    5
+%define ELF64_PROCESS_MAP_STATUS_PLAN     6
+%define ELF64_PROCESS_MAP_STATUS_COMMIT   7
+%define ELF64_PROCESS_MAP_STATUS_LEDGER   8
+%define ELF64_PROCESS_MAP_STATUS_WALK     9
+%define ELF64_PROCESS_MAP_STATUS_UNMAP    10
+%define ELF64_PROCESS_MAP_STATUS_FINALIZE 11
+%define ELF64_PROCESS_MAP_STATUS_OWNER    12
+%define ELF64_PROCESS_MAP_STATUS_ACCESS   13
+
+struc ELF64_PROCESS_MAP_CONTEXT
+    .allocator_info:        resq 1
+    .root_set:              resq 1
+    .active_paging_info:    resq 1
+    .direct_map_context:    resq 1
+    .direct_alias_context:  resq 1
+    .mmio_registry:         resq 1
+    .cache_policy:          resq 1
+    .page_access_info:      resq 1
+    .page_access_ranges:    resq 1
+    .flags:                 resd 1
+    .reserved:              resd 1
+endstruc
+
+%if ELF64_PROCESS_MAP_CONTEXT_size != 80
+    %error "ELF64 process-map context ABI changed"
+%endif

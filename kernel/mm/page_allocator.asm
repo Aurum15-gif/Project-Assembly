@@ -72,6 +72,9 @@ GLOBAL page_allocator_mapping_resolve_writable_alias
 GLOBAL page_allocator_mapping_resolve_direct_alias
 GLOBAL page_allocator_mapping_table_allocate
 GLOBAL page_allocator_mapping_table_release
+GLOBAL page_allocator_mapping_resolve_direct_alias_one
+GLOBAL page_allocator_process_root_release
+GLOBAL page_allocator_validate_mapping_owner_claim
 GLOBAL page_allocator_mapping_refresh_access
 GLOBAL page_allocator_inactive_mapping_data_base
 GLOBAL page_allocator_inactive_root_smoke
@@ -2954,6 +2957,160 @@ page_allocator_mapping_resolve_direct_alias:
     pop rbx
     ret
 .direct_alias_bad_nostack:
+    xor eax, eax
+    ret
+
+; One-page permanent direct-map resolver adapter for the paging commit
+; and unmap callbacks. RDI=table PA, RSI=direct-alias context -> RAX=alias.
+page_allocator_mapping_resolve_direct_alias_one:
+    mov rdx, rsi
+    mov esi, 1
+    jmp page_allocator_mapping_resolve_direct_alias
+
+; PAGE_OWNER_USER_IMAGE target validator independent of PAGE_ACCESS generation.
+; Page-table allocations change the allocator generation after M208 has sealed
+; the image access registry, so mapping plans and commits must validate the
+; authoritative owner ledger directly. RDI=PA, RSI=owner, RDX=map flags,
+; RCX=PAGE_ALLOCATOR_INFO cookie -> EAX=1 only for one full-page user-image claim.
+page_allocator_validate_mapping_owner_claim:
+    ; PAGE_OWNER_USER_IMAGE validation reads the allocator ledger, not
+    ; PAGE_ACCESS_INFO: page-table allocation changes allocator generation
+    ; while a process root is being built. The generation is rechecked after
+    ; the scan. RDI=PA, RSI=owner, RDX=map flags, RCX=allocator info.
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 8
+    mov rbx, rdi
+    mov ebp, esi
+    mov r12d, edx
+    mov r13, rcx
+
+    cmp ebp, PAGE_OWNER_USER_IMAGE
+    jne .mapping_owner_claim_bad
+    test r12d, PAGING_MAP_FLAG_USER
+    jz .mapping_owner_claim_bad
+    test r12d, ~PAGING_SPACE_MAP_MASK
+    jnz .mapping_owner_claim_bad
+    test r12d, PAGING_MAP_FLAG_WRITE
+    jz .mapping_owner_claim_permissions_ok
+    test r12d, PAGING_MAP_FLAG_NX
+    jz .mapping_owner_claim_bad
+.mapping_owner_claim_permissions_ok:
+    test r13, r13
+    jz .mapping_owner_claim_bad
+    test r13, 7
+    jnz .mapping_owner_claim_bad
+    test rbx, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .mapping_owner_claim_bad
+    mov rax, rbx
+    add rax, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .mapping_owner_claim_bad
+    mov [rsp], rax
+
+    cmp dword [r13 + PAGE_ALLOCATOR_INFO.flags], PAGE_ALLOCATOR_FLAG_VALID
+    jne .mapping_owner_claim_bad
+    mov r14, [r13 + PAGE_ALLOCATOR_INFO.generation]
+    test r14, r14
+    jz .mapping_owner_claim_bad
+    mov ecx, [r13 + PAGE_ALLOCATOR_INFO.owner_count]
+    cmp ecx, [r13 + PAGE_ALLOCATOR_INFO.owner_capacity]
+    ja .mapping_owner_claim_bad
+    cmp ecx, PAGE_ALLOCATOR_MAX_OWNERS
+    ja .mapping_owner_claim_bad
+    test ecx, ecx
+    jz .mapping_owner_claim_bad
+    mov r15, [r13 + PAGE_ALLOCATOR_INFO.owners_pointer]
+    test r15, r15
+    jz .mapping_owner_claim_bad
+    test r15, 7
+    jnz .mapping_owner_claim_bad
+    mov rax, rcx
+    imul rax, PAGE_OWNER_RANGE_size
+    add rax, r15
+    jc .mapping_owner_claim_bad
+
+    xor r10d, r10d
+    xor r11d, r11d                 ; unique intersecting owner range count
+.mapping_owner_claim_scan:
+    cmp r10d, [r13 + PAGE_ALLOCATOR_INFO.owner_count]
+    jae .mapping_owner_claim_done
+    mov rdx, r10
+    imul rdx, PAGE_OWNER_RANGE_size
+    add rdx, r15
+    jc .mapping_owner_claim_bad
+    cmp dword [rdx + PAGE_OWNER_RANGE.flags], PAGE_OWNER_FLAG_VALID
+    jne .mapping_owner_claim_bad
+    cmp dword [rdx + PAGE_OWNER_RANGE.owner_id], 0
+    je .mapping_owner_claim_bad
+    mov rcx, [rdx + PAGE_OWNER_RANGE.page_count]
+    test rcx, rcx
+    jz .mapping_owner_claim_bad
+    mov rax, rcx
+    shr rax, (64 - PAGE_ALLOCATOR_PAGE_SHIFT)
+    test rax, rax
+    jnz .mapping_owner_claim_bad
+    shl rcx, PAGE_ALLOCATOR_PAGE_SHIFT
+    mov rdi, [rdx + PAGE_OWNER_RANGE.base]
+    test rdi, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    jnz .mapping_owner_claim_bad
+    mov rax, rdi
+    add rax, rcx
+    jc .mapping_owner_claim_bad
+
+    ; Reject every overlapping owner record, including one with another ID.
+    cmp rbx, rax
+    jae .mapping_owner_claim_next
+    cmp [rsp], rdi
+    jbe .mapping_owner_claim_next
+    inc r11d
+    cmp r11d, 1
+    jne .mapping_owner_claim_bad
+    cmp dword [rdx + PAGE_OWNER_RANGE.owner_id], PAGE_OWNER_USER_IMAGE
+    jne .mapping_owner_claim_bad
+    cmp rbx, rdi
+    jb .mapping_owner_claim_bad
+    cmp [rsp], rax
+    ja .mapping_owner_claim_bad
+
+.mapping_owner_claim_next:
+    inc r10d
+    jmp .mapping_owner_claim_scan
+.mapping_owner_claim_done:
+    cmp r11d, 1
+    jne .mapping_owner_claim_bad
+    cmp r14, [r13 + PAGE_ALLOCATOR_INFO.generation]
+    jne .mapping_owner_claim_bad
+    mov eax, 1
+    jmp .mapping_owner_claim_return
+.mapping_owner_claim_bad:
+    xor eax, eax
+.mapping_owner_claim_return:
+    add rsp, 8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+; Root-set finalizer callback. It is called with IF=0 and the global mutation
+; lock held; release the exact empty PAGE_OWNER_PAGE_TABLE root page directly.
+; RDI=root PA, RSI=owner, RDX=allocator info -> EAX=1/0.
+page_allocator_process_root_release:
+    cmp esi, PAGE_OWNER_PAGE_TABLE
+    jne .process_root_release_bad
+    mov r8, rdi
+    mov rdi, rdx
+    mov rsi, r8
+    mov edx, 1
+    mov ecx, PAGE_OWNER_PAGE_TABLE
+    jmp page_allocator_release
+.process_root_release_bad:
     xor eax, eax
     ret
 

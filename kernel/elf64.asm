@@ -1,8 +1,9 @@
 ; Project Assembly — bounded ELF64 static-executable load-plan validator.
 ;
-; This module validates static ET_EXEC images, derives disjoint 4-KiB user
-; mapping extents, and materializes allocator-owned physical backing through a
-; verified supervisor direct map. It does not install user PTEs or enter CPL3.
+; This module validates bounded static ET_EXEC images, derives disjoint 4-KiB
+; user extents, materializes allocator-owned backing through a verified
+; supervisor direct map, and qualifies private inactive-root user mappings.
+; It never activates the test process root or enters CPL3.
 ; Dynamic linking, interpreters, TLS, W+X, and ambiguous shared pages are denied.
 
 BITS 64
@@ -12,19 +13,40 @@ DEFAULT REL
 %include "include/page_allocator.inc"
 %include "include/page_access.inc"
 %include "include/paging.inc"
+%include "include/paging_alias_guard.inc"
+%include "include/paging_root_set.inc"
 
 extern paging_global_lock_try_acquire
 extern paging_global_lock_release
+extern paging_global_mutation_lock
+extern direct_map_resolve_table
 extern page_allocator_allocate
 extern page_allocator_release
 extern page_access_init
 extern page_access_register_verified
 extern page_access_zero_owned
 extern page_allocator_mapping_resolve_direct_alias
+extern page_allocator_mapping_resolve_direct_alias_one
+extern page_allocator_mapping_table_allocate
+extern page_allocator_mapping_table_release
+extern page_allocator_validate_table_owner_claim
+extern page_allocator_validate_mapping_owner_claim
+extern page_allocator_process_root_release
+extern paging_plan_map_4k
+extern paging_commit_map_full
+extern paging_walk_virtual
+extern paging_space_init
+extern paging_space_register_verified
+extern paging_space_unmap_page
+extern paging_root_set_register_inactive
+extern paging_root_set_retire_inactive
+extern paging_root_set_finalize_retired
 
 global kernel_elf64_build_plan
 global kernel_elf64_build_page_plan
 global kernel_elf64_materialize_backing
+global kernel_elf64_map_backing_smoke
+global kernel_elf64_process_map_context
 global kernel_elf64_test_image
 global kernel_elf64_test_image_end
 
@@ -1200,6 +1222,896 @@ kernel_elf64_materialize_backing:
     pop rbx
     ret
 
+; M209: map the M208-populated image extents in a private inactive root,
+; verify exact page permissions and ledger rows, then unmap and finalize it.
+; RDI=ELF64_PAGE_PLAN, RSI=ELF64_BACKING_PLAN, RDX=ELF64_PROCESS_MAP_CONTEXT.
+; Returns ELF64_PROCESS_MAP_STATUS_*; never switches CR3 or publishes a user VA
+; in the active kernel root.
+kernel_elf64_map_backing_smoke:
+    test rdi, rdi
+    jz .pmap_input_nostack
+    test rsi, rsi
+    jz .pmap_input_nostack
+    test rdx, rdx
+    jz .pmap_input_nostack
+    test rdi, 15
+    jnz .pmap_input_nostack
+    test rsi, 15
+    jnz .pmap_input_nostack
+    test rdx, 7
+    jnz .pmap_input_nostack
+
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 136
+    cld
+    mov rbx, rdi                    ; immutable page plan
+    mov rbp, rsi                    ; immutable backing plan
+    mov r12, rdx                    ; caller context
+
+    ; Validate both published plans and their exact one-to-one segment ABI.
+    cmp dword [rbx + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
+    jne .pmap_plan
+    cmp dword [rbp + ELF64_BACKING_PLAN.flags], ELF64_BACKING_PLAN_FLAG_VALID
+    jne .pmap_plan
+    mov eax, [rbx + ELF64_PAGE_PLAN.segment_count]
+    test eax, eax
+    jz .pmap_plan
+    cmp eax, ELF64_MAX_LOAD_SEGMENTS
+    ja .pmap_plan
+    cmp eax, [rbp + ELF64_BACKING_PLAN.segment_count]
+    jne .pmap_plan
+    mov [rsp + 96], eax             ; segment count
+    cmp qword [rbx + ELF64_PAGE_PLAN.reserved], 0
+    jne .pmap_plan
+    cmp qword [rbx + ELF64_PAGE_PLAN.reserved2], 0
+    jne .pmap_plan
+    mov rax, [rbx + ELF64_PAGE_PLAN.image_size]
+    cmp rax, [rbp + ELF64_BACKING_PLAN.image_size]
+    jne .pmap_plan
+    cmp qword [rbp + ELF64_BACKING_PLAN.reserved], 0
+    jne .pmap_plan
+    cmp qword [rbp + ELF64_BACKING_PLAN.reserved2], 0
+    jne .pmap_plan
+    mov rax, [rbx + ELF64_PAGE_PLAN.total_page_count]
+    test rax, rax
+    jz .pmap_plan
+    cmp rax, ELF64_MAX_USER_PAGES
+    ja .pmap_plan
+    cmp rax, [rbp + ELF64_BACKING_PLAN.total_page_count]
+    jne .pmap_plan
+    mov [rsp + 104], rax            ; total page count
+    mov rax, [rbx + ELF64_PAGE_PLAN.entry_point]
+    cmp rax, [rbp + ELF64_BACKING_PLAN.entry_point]
+    jne .pmap_plan
+
+    cmp dword [r12 + ELF64_PROCESS_MAP_CONTEXT.flags], ELF64_PROCESS_MAP_CONTEXT_VALID
+    jne .pmap_input
+    cmp dword [r12 + ELF64_PROCESS_MAP_CONTEXT.reserved], 0
+    jne .pmap_input
+    mov r13, [r12 + ELF64_PROCESS_MAP_CONTEXT.allocator_info]
+    test r13, r13
+    jz .pmap_input
+    test r13, 7
+    jnz .pmap_input
+    mov r14, [r12 + ELF64_PROCESS_MAP_CONTEXT.root_set]
+    test r14, r14
+    jz .pmap_input
+    test r14, 7
+    jnz .pmap_input
+    mov r15, [r12 + ELF64_PROCESS_MAP_CONTEXT.active_paging_info]
+    test r15, r15
+    jz .pmap_input
+    test r15, 7
+    jnz .pmap_input
+    cmp dword [r13 + PAGE_ALLOCATOR_INFO.flags], PAGE_ALLOCATOR_FLAG_VALID
+    jne .pmap_input
+    test dword [r15 + PAGING_INFO.flags], PAGING_FLAG_VALID
+    jz .pmap_input
+    cmp qword [r12 + ELF64_PROCESS_MAP_CONTEXT.direct_map_context], 0
+    je .pmap_input
+    cmp qword [r12 + ELF64_PROCESS_MAP_CONTEXT.direct_alias_context], 0
+    je .pmap_input
+    cmp qword [r12 + ELF64_PROCESS_MAP_CONTEXT.mmio_registry], 0
+    je .pmap_input
+    cmp qword [r12 + ELF64_PROCESS_MAP_CONTEXT.cache_policy], 0
+    je .pmap_input
+    cmp qword [r12 + ELF64_PROCESS_MAP_CONTEXT.page_access_info], 0
+    je .pmap_input
+    test qword [r12 + ELF64_PROCESS_MAP_CONTEXT.page_access_info], 7
+    jnz .pmap_input
+    cmp qword [r12 + ELF64_PROCESS_MAP_CONTEXT.page_access_ranges], 0
+    je .pmap_input
+    test qword [r12 + ELF64_PROCESS_MAP_CONTEXT.page_access_ranges], 7
+    jnz .pmap_input
+
+    ; The input ranges must be disjoint from every static object the smoke
+    ; mutates. The page/backing plans and context are caller-owned immutable
+    ; records; all process-root metadata below is in this module's separate BSS.
+    lea rax, [rel elf64_process_map_paging_info]
+    cmp rax, rbx
+    je .pmap_input
+    cmp rax, rbp
+    je .pmap_input
+
+    ; Allocate a fresh root page under the global allocator lock with IF=0.
+    pushfq
+    pop rax
+    mov [rsp + 0], rax
+    cli
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .pmap_alloc_lock
+    mov rdi, r13
+    mov esi, 1
+    mov edx, 1
+    mov ecx, PAGE_OWNER_PAGE_TABLE
+    lea r8, [rsp + 8]
+    call page_allocator_allocate
+    cmp eax, 1
+    jne .pmap_alloc_release_lock
+    call paging_global_lock_release
+    push qword [rsp + 0]
+    popfq
+    mov rax, [rsp + 8]
+    test rax, rax
+    jz .pmap_alloc
+
+    ; Resolve and zero the empty root through the active kernel direct map.
+    mov rdi, rax
+    mov rsi, [r12 + ELF64_PROCESS_MAP_CONTEXT.direct_alias_context]
+    call page_allocator_mapping_resolve_direct_alias_one
+    test rax, rax
+    jz .pmap_alias
+    mov [rsp + 16], rax
+    xor eax, eax
+    mov ecx, 512
+    mov rdi, [rsp + 16]
+    rep stosq
+
+    ; Clone the live architectural mode record, replacing only CR3's root.
+    lea rdi, [rel elf64_process_map_paging_info]
+    mov rsi, r15
+    mov ecx, PAGING_INFO_size / 8
+    rep movsq
+    mov rax, [rsp + 8]
+    mov [rel elf64_process_map_paging_info + PAGING_INFO.root_physical], rax
+    mov rdx, [rel elf64_process_map_paging_info + PAGING_INFO.cr3_raw]
+    and rdx, 0xFFF
+    or rdx, rax
+    mov [rel elf64_process_map_paging_info + PAGING_INFO.cr3_raw], rdx
+    and dword [rel elf64_process_map_paging_info + PAGING_INFO.flags], ~PAGING_FLAG_UEFI_IDENTITY_VALIDATED
+    mov dword [rel elf64_process_map_paging_info + PAGING_INFO.last_error], 0
+    mov dword [rel elf64_process_map_paging_info + PAGING_INFO.reserved], 0
+
+    ; Register the empty root with the sealed all-root inventory before any
+    ; page-table edit can be committed into it.
+    lea rax, [rel elf64_process_map_paging_info]
+    mov [rel elf64_process_map_root_descriptor + PAGING_ROOT_DESCRIPTOR.paging_info], rax
+    lea rax, [rel direct_map_resolve_table]
+    mov [rel elf64_process_map_root_descriptor + PAGING_ROOT_DESCRIPTOR.table_resolver], rax
+    mov rax, [r12 + ELF64_PROCESS_MAP_CONTEXT.direct_map_context]
+    mov [rel elf64_process_map_root_descriptor + PAGING_ROOT_DESCRIPTOR.resolver_cookie], rax
+    lea rax, [rel page_allocator_validate_table_owner_claim]
+    mov [rel elf64_process_map_root_descriptor + PAGING_ROOT_DESCRIPTOR.table_owner_validator], rax
+    mov [rel elf64_process_map_root_descriptor + PAGING_ROOT_DESCRIPTOR.owner_cookie], r13
+    mov dword [rel elf64_process_map_root_descriptor + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
+    mov dword [rel elf64_process_map_root_descriptor + PAGING_ROOT_DESCRIPTOR.reserved], 0
+    mov rdi, r14
+    lea rsi, [rel elf64_process_map_root_descriptor]
+    call paging_root_set_register_inactive
+    test eax, eax
+    jnz .pmap_root
+
+    ; Initialize the mapping ledger and direct-map/owner callbacks.
+    mov rax, [r12 + ELF64_PROCESS_MAP_CONTEXT.active_paging_info]
+    mov [rel elf64_process_map_space_context + PAGING_SPACE_CONTEXT.active_paging_info], rax
+    lea rax, [rel elf64_process_map_paging_info]
+    mov [rel elf64_process_map_space_context + PAGING_SPACE_CONTEXT.target_paging_info], rax
+    lea rax, [rel direct_map_resolve_table]
+    mov [rel elf64_process_map_space_context + PAGING_SPACE_CONTEXT.table_resolver], rax
+    mov rax, [r12 + ELF64_PROCESS_MAP_CONTEXT.direct_map_context]
+    mov [rel elf64_process_map_space_context + PAGING_SPACE_CONTEXT.resolver_cookie], rax
+    lea rax, [rel page_allocator_validate_table_owner_claim]
+    mov [rel elf64_process_map_space_context + PAGING_SPACE_CONTEXT.table_owner_validator], rax
+    mov [rel elf64_process_map_space_context + PAGING_SPACE_CONTEXT.table_owner_cookie], r13
+    lea rax, [rel page_allocator_validate_mapping_owner_claim]
+    mov [rel elf64_process_map_space_context + PAGING_SPACE_CONTEXT.target_validator], rax
+    mov [rel elf64_process_map_space_context + PAGING_SPACE_CONTEXT.target_cookie], r13
+    lea rax, [rel paging_global_mutation_lock]
+    mov [rel elf64_process_map_space_context + PAGING_SPACE_CONTEXT.serialization_lock], rax
+    mov dword [rel elf64_process_map_space_context + PAGING_SPACE_CONTEXT.flags], PAGING_SPACE_CONTEXT_VALID
+    mov dword [rel elf64_process_map_space_context + PAGING_SPACE_CONTEXT.reserved], 0
+    lea rdi, [rel elf64_process_map_space_info]
+    lea rsi, [rel elf64_process_map_mappings]
+    mov edx, ELF64_MAX_LOAD_SEGMENTS
+    lea rcx, [rel elf64_process_map_space_context]
+    call paging_space_init
+    test eax, eax
+    jnz .pmap_space
+
+    ; Initialize the map planner, transaction/allocator backends, and LIFO
+    ; child-table journal. Mapping-owner validation reads the allocator ledger
+    ; directly, so table allocations may advance its generation safely.
+    lea rax, [rel elf64_process_map_paging_info]
+    mov [rel elf64_process_map_edit_context + PAGING_EDIT_CONTEXT.paging_info], rax
+    lea rax, [rel direct_map_resolve_table]
+    mov [rel elf64_process_map_edit_context + PAGING_EDIT_CONTEXT.table_resolver], rax
+    mov rax, [r12 + ELF64_PROCESS_MAP_CONTEXT.direct_map_context]
+    mov [rel elf64_process_map_edit_context + PAGING_EDIT_CONTEXT.resolver_cookie], rax
+    lea rax, [rel page_allocator_validate_mapping_owner_claim]
+    mov [rel elf64_process_map_edit_context + PAGING_EDIT_CONTEXT.target_validator], rax
+    mov [rel elf64_process_map_edit_context + PAGING_EDIT_CONTEXT.target_cookie], r13
+    mov dword [rel elf64_process_map_edit_context + PAGING_EDIT_CONTEXT.target_owner_id], PAGE_OWNER_USER_IMAGE
+    mov dword [rel elf64_process_map_edit_context + PAGING_EDIT_CONTEXT.flags], PAGING_EDIT_CONTEXT_VALID
+    mov qword [rel elf64_process_map_edit_context + PAGING_EDIT_CONTEXT.reserved], 0
+
+    lea rax, [rel elf64_process_map_edit_context]
+    mov [rel elf64_process_map_commit_context + PAGING_COMMIT_CONTEXT.edit_context], rax
+    mov [rel elf64_process_map_commit_context + PAGING_COMMIT_CONTEXT.active_paging_info], r15
+    lea rax, [rel page_allocator_validate_table_owner_claim]
+    mov [rel elf64_process_map_commit_context + PAGING_COMMIT_CONTEXT.table_owner_validator], rax
+    mov [rel elf64_process_map_commit_context + PAGING_COMMIT_CONTEXT.table_owner_cookie], r13
+    lea rax, [rel page_allocator_mapping_resolve_direct_alias_one]
+    mov [rel elf64_process_map_commit_context + PAGING_COMMIT_CONTEXT.writable_alias_resolver], rax
+    mov rax, [r12 + ELF64_PROCESS_MAP_CONTEXT.direct_alias_context]
+    mov [rel elf64_process_map_commit_context + PAGING_COMMIT_CONTEXT.writable_cookie], rax
+    lea rax, [rel paging_global_mutation_lock]
+    mov [rel elf64_process_map_commit_context + PAGING_COMMIT_CONTEXT.serialization_lock], rax
+    mov dword [rel elf64_process_map_commit_context + PAGING_COMMIT_CONTEXT.flags], PAGING_COMMIT_CONTEXT_VALID
+    mov dword [rel elf64_process_map_commit_context + PAGING_COMMIT_CONTEXT.table_owner_id], PAGE_OWNER_PAGE_TABLE
+    mov qword [rel elf64_process_map_commit_context + PAGING_COMMIT_CONTEXT.reserved], 0
+    mov rax, [r12 + ELF64_PROCESS_MAP_CONTEXT.mmio_registry]
+    mov [rel elf64_process_map_commit_context + PAGING_COMMIT_CONTEXT.mmio_registry], rax
+    mov qword [rel elf64_process_map_commit_context + PAGING_COMMIT_CONTEXT.mmio_handle], 0
+    mov rax, [r12 + ELF64_PROCESS_MAP_CONTEXT.cache_policy]
+    mov [rel elf64_process_map_commit_context + PAGING_COMMIT_CONTEXT.cache_policy], rax
+    mov qword [rel elf64_process_map_commit_context + PAGING_COMMIT_CONTEXT.reserved2], 0
+
+    lea rax, [rel page_allocator_mapping_table_allocate]
+    mov [rel elf64_process_map_table_alloc_context + PAGING_TABLE_ALLOC_CONTEXT.allocate_page], rax
+    lea rax, [rel elf64_process_map_table_cookie]
+    mov [rel elf64_process_map_table_alloc_context + PAGING_TABLE_ALLOC_CONTEXT.allocate_cookie], rax
+    lea rax, [rel page_allocator_mapping_table_release]
+    mov [rel elf64_process_map_table_alloc_context + PAGING_TABLE_ALLOC_CONTEXT.release_page], rax
+    lea rax, [rel elf64_process_map_table_cookie]
+    mov [rel elf64_process_map_table_alloc_context + PAGING_TABLE_ALLOC_CONTEXT.release_cookie], rax
+    mov dword [rel elf64_process_map_table_alloc_context + PAGING_TABLE_ALLOC_CONTEXT.flags], PAGING_TABLE_ALLOC_CONTEXT_VALID
+    mov dword [rel elf64_process_map_table_alloc_context + PAGING_TABLE_ALLOC_CONTEXT.reserved], 0
+
+    lea rdi, [rel elf64_process_map_table_cookie]
+    xor eax, eax
+    mov ecx, PAGE_ALLOCATOR_MAPPING_MAX_TABLES
+    lea rdi, [rel elf64_process_map_table_pages]
+    rep stosq
+    lea rdi, [rel elf64_process_map_table_cookie]
+    mov rax, r13
+    mov [rdi + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.allocator_info], rax
+    lea rax, [rel elf64_process_map_table_pages]
+    mov [rdi + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer], rax
+    mov dword [rdi + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity], PAGE_ALLOCATOR_MAPPING_MAX_TABLES
+    mov dword [rdi + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], 0
+    mov dword [rdi + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.flags], PAGE_ALLOCATOR_TABLE_COOKIE_VALID
+    mov dword [rdi + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.reserved], 0
+
+    ; Map every page of each segment with policy translated from the ELF page
+    ; plan into PAGING_MAP_FLAG_* (WRITE is bit 0 here, USER is bit 1).
+    mov dword [rsp + 24], 0
+.pmap_segment_commit:
+    mov eax, [rsp + 24]
+    cmp eax, [rsp + 96]
+    jae .pmap_segments_committed
+    imul rdx, rax, ELF64_PAGE_SEGMENT_size
+    lea rdx, [rbx + ELF64_PAGE_PLAN.segments + rdx]
+    mov [rsp + 40], rdx
+    imul rdx, rax, ELF64_BACKING_SEGMENT_size
+    lea rdx, [rbp + ELF64_BACKING_PLAN.segments + rdx]
+    mov [rsp + 48], rdx
+    mov rax, [rdx + ELF64_BACKING_SEGMENT.page_count]
+    test rax, rax
+    jz .pmap_plan
+    cmp rax, [rsp + 40 + ELF64_PAGE_SEGMENT.page_count]
+    jne .pmap_plan
+    mov rax, [rdx + ELF64_BACKING_SEGMENT.virtual_page_base]
+    cmp rax, [rsp + 40 + ELF64_PAGE_SEGMENT.virtual_page_base]
+    jne .pmap_plan
+    mov rax, [rdx + ELF64_BACKING_SEGMENT.physical_base]
+    test rax, rax
+    jz .pmap_plan
+    test rax, (ELF64_PAGE_SIZE - 1)
+    jnz .pmap_plan
+    cmp dword [rdx + ELF64_BACKING_SEGMENT.flags], ELF64_BACKING_SEGMENT_FLAG_VALID
+    jne .pmap_plan
+    cmp dword [rdx + ELF64_BACKING_SEGMENT.reserved], 0
+    jne .pmap_plan
+    mov rax, [rsp + 40]
+    mov eax, [rax + ELF64_PAGE_SEGMENT.map_flags]
+    test eax, ELF64_PAGE_MAP_USER
+    jz .pmap_plan
+    test eax, ~(ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
+    jnz .pmap_plan
+    test eax, ELF64_PAGE_MAP_WRITE
+    jz .pmap_permissions_valid
+    test eax, ELF64_PAGE_MAP_NX
+    jz .pmap_plan
+.pmap_permissions_valid:
+    xor r8d, r8d
+    test eax, ELF64_PAGE_MAP_USER
+    jz .pmap_no_user
+    or r8d, PAGING_MAP_FLAG_USER
+.pmap_no_user:
+    test eax, ELF64_PAGE_MAP_WRITE
+    jz .pmap_no_write
+    or r8d, PAGING_MAP_FLAG_WRITE
+.pmap_no_write:
+    test eax, ELF64_PAGE_MAP_NX
+    jz .pmap_no_nx
+    or r8d, PAGING_MAP_FLAG_NX
+.pmap_no_nx:
+    mov [rsp + 80], r8d
+    mov rax, [rsp + 40]
+    mov rax, [rax + ELF64_PAGE_SEGMENT.page_count]
+    mov [rsp + 56], rax
+    mov rdx, [rsp + 40]
+    mov rax, [rdx + ELF64_PAGE_SEGMENT.virtual_page_base]
+    mov [rsp + 64], rax
+    mov rdx, [rsp + 48]
+    mov rax, [rdx + ELF64_BACKING_SEGMENT.physical_base]
+    mov [rsp + 72], rax
+    mov qword [rsp + 32], 0
+.pmap_page_commit:
+    mov rax, [rsp + 32]
+    cmp rax, [rsp + 56]
+    jae .pmap_segment_pages_done
+    mov rdx, [rsp + 64]
+    mov r8, [rsp + 72]
+    mov r9, rax
+    shl r9, 12
+    add rdx, r9
+    jc .pmap_plan
+    add r8, r9
+    jc .pmap_plan
+    lea rdi, [rel elf64_process_map_edit_context]
+    mov rsi, rdx
+    mov rdx, r8
+    mov ecx, [rsp + 80]
+    lea r8, [rel elf64_process_map_plan]
+    call paging_plan_map_4k
+    test eax, eax
+    jnz .pmap_plan
+    lea rdi, [rel elf64_process_map_commit_context]
+    lea rsi, [rel elf64_process_map_plan]
+    lea rdx, [rel elf64_process_map_table_alloc_context]
+    call paging_commit_map_full
+    test eax, eax
+    jnz .pmap_commit
+    inc qword [rsp + 32]
+    jmp .pmap_page_commit
+
+.pmap_segment_pages_done:
+    ; Publish exactly one verified ledger row for the segment extent.
+    mov rax, [rsp + 64]
+    mov [rel elf64_process_map_request + PAGING_SPACE_MAP_REQUEST.virtual_base], rax
+    mov rax, [rsp + 72]
+    mov [rel elf64_process_map_request + PAGING_SPACE_MAP_REQUEST.physical_base], rax
+    mov rax, [rsp + 56]
+    mov [rel elf64_process_map_request + PAGING_SPACE_MAP_REQUEST.page_count], rax
+    mov dword [rel elf64_process_map_request + PAGING_SPACE_MAP_REQUEST.owner_id], PAGE_OWNER_USER_IMAGE
+    mov eax, [rsp + 80]
+    mov [rel elf64_process_map_request + PAGING_SPACE_MAP_REQUEST.map_flags], eax
+    lea rdi, [rel elf64_process_map_space_info]
+    lea rsi, [rel elf64_process_map_space_context]
+    lea rdx, [rel elf64_process_map_request]
+    call paging_space_register_verified
+    test eax, eax
+    jnz .pmap_ledger
+    inc dword [rsp + 24]
+    jmp .pmap_segment_commit
+
+.pmap_segments_committed:
+    mov eax, [rsp + 96]
+    cmp eax, [rel elf64_process_map_space_info + PAGING_SPACE_INFO.mapping_count]
+    jne .pmap_ledger
+    inc eax
+    cmp rax, [rel elf64_process_map_space_info + PAGING_SPACE_INFO.generation]
+    jne .pmap_ledger
+
+    ; Independently inspect each leaf through the new root and verify the
+    ; exact PTE + effective permissions propagated through all ancestors.
+    mov dword [rsp + 24], 0
+.pmap_verify_segment:
+    mov eax, [rsp + 24]
+    cmp eax, [rsp + 96]
+    jae .pmap_verified
+    imul rdx, rax, ELF64_PAGE_SEGMENT_size
+    lea rax, [rbx + ELF64_PAGE_PLAN.segments + rdx]
+    mov [rsp + 40], rax
+    imul rdx, qword [rsp + 24], ELF64_BACKING_SEGMENT_size
+    lea rax, [rbp + ELF64_BACKING_PLAN.segments + rdx]
+    mov [rsp + 48], rax
+    mov rax, [rsp + 40]
+    mov rdx, [rax + ELF64_PAGE_SEGMENT.virtual_page_base]
+    mov [rsp + 64], rdx
+    mov rax, [rsp + 48]
+    mov rdx, [rax + ELF64_BACKING_SEGMENT.physical_base]
+    mov [rsp + 72], rdx
+    mov rax, [rsp + 40]
+    mov rcx, [rax + ELF64_PAGE_SEGMENT.page_count]
+    mov [rsp + 56], rcx
+    mov eax, [rax + ELF64_PAGE_SEGMENT.map_flags]
+    xor r8d, r8d
+    test eax, ELF64_PAGE_MAP_USER
+    jz .pmap_verify_no_user
+    or r8d, PAGING_MAP_FLAG_USER
+.pmap_verify_no_user:
+    test eax, ELF64_PAGE_MAP_WRITE
+    jz .pmap_verify_no_write
+    or r8d, PAGING_MAP_FLAG_WRITE
+.pmap_verify_no_write:
+    test eax, ELF64_PAGE_MAP_NX
+    jz .pmap_verify_no_nx
+    or r8d, PAGING_MAP_FLAG_NX
+.pmap_verify_no_nx:
+    mov [rsp + 80], r8d
+
+    ; Find this exact VA base in the sorted lifecycle ledger.
+    mov dword [rsp + 28], 0
+.pmap_ledger_find:
+    mov eax, [rsp + 28]
+    cmp eax, [rel elf64_process_map_space_info + PAGING_SPACE_INFO.mapping_count]
+    jae .pmap_ledger
+    imul rdx, rax, PAGING_SPACE_MAPPING_size
+    lea rax, [rel elf64_process_map_mappings + rdx]
+    mov rdx, [rsp + 64]
+    cmp [rax + PAGING_SPACE_MAPPING.virtual_base], rdx
+    je .pmap_ledger_found
+    inc dword [rsp + 28]
+    jmp .pmap_ledger_find
+.pmap_ledger_found:
+    mov rax, [rsp + 28]
+    imul rax, PAGING_SPACE_MAPPING_size
+    add rax, elf64_process_map_mappings
+    mov rdx, [rsp + 72]
+    cmp [rax + PAGING_SPACE_MAPPING.physical_base], rdx
+    jne .pmap_ledger
+    mov rdx, [rsp + 56]
+    cmp [rax + PAGING_SPACE_MAPPING.page_count], rdx
+    jne .pmap_ledger
+    cmp dword [rax + PAGING_SPACE_MAPPING.owner_id], PAGE_OWNER_USER_IMAGE
+    jne .pmap_ledger
+    mov edx, [rsp + 80]
+    cmp [rax + PAGING_SPACE_MAPPING.map_flags], edx
+    jne .pmap_ledger
+    cmp dword [rax + PAGING_SPACE_MAPPING.flags], PAGING_SPACE_MAP_FLAG_VALID
+    jne .pmap_ledger
+
+    mov qword [rsp + 32], 0
+.pmap_verify_page:
+    mov rax, [rsp + 32]
+    cmp rax, [rsp + 56]
+    jae .pmap_verify_segment_next
+    mov rdx, [rsp + 64]
+    mov r8, [rsp + 72]
+    mov r9, rax
+    shl r9, 12
+    add rdx, r9
+    jc .pmap_walk
+    add r8, r9
+    jc .pmap_walk
+    lea rdi, [rel elf64_process_map_paging_info]
+    mov rsi, rdx
+    lea rdx, [rel direct_map_resolve_table]
+    mov rcx, [r12 + ELF64_PROCESS_MAP_CONTEXT.direct_map_context]
+    lea r8, [rel elf64_process_map_walk_result]
+    ; Preserve expected PA/VA across the resolver call.
+    mov [rsp + 112], rsi
+    mov [rsp + 120], r8
+    mov r8, [rsp + 120]
+    call paging_walk_virtual
+    test eax, eax
+    jnz .pmap_walk
+    mov rax, [rsp + 120]
+    mov rcx, [rsp + 112]
+    mov rdx, [rax + PAGING_RESULT.physical_address]
+    mov rdi, [rsp + 72]
+    mov rsi, [rsp + 32]
+    shl rsi, 12
+    add rdi, rsi
+    cmp rdx, rdi
+    jne .pmap_walk
+    cmp qword [rax + PAGING_RESULT.page_size], ELF64_PAGE_SIZE
+    jne .pmap_walk
+    mov rdx, [rax + PAGING_RESULT.leaf_entry]
+    test rdx, 1
+    jz .pmap_walk
+    test rdx, (1 << 2)
+    jz .pmap_walk
+    mov rsi, [rsp + 80]
+    test rsi, PAGING_MAP_FLAG_WRITE
+    jz .pmap_leaf_read_only
+    test rdx, 2
+    jz .pmap_walk
+    jmp .pmap_leaf_write_done
+.pmap_leaf_read_only:
+    test rdx, 2
+    jnz .pmap_walk
+.pmap_leaf_write_done:
+    test rsi, PAGING_MAP_FLAG_NX
+    jz .pmap_leaf_exec
+    bt rdx, 63
+    jnc .pmap_walk
+    jmp .pmap_leaf_nx_done
+.pmap_leaf_exec:
+    bt rdx, 63
+    jc .pmap_walk
+.pmap_leaf_nx_done:
+    mov eax, [rax + PAGING_RESULT.effective_flags]
+    test eax, PAGING_RESULT_PRESENT
+    jz .pmap_walk
+    test eax, PAGING_RESULT_USER
+    jz .pmap_walk
+    test eax, PAGING_RESULT_WRITABLE
+    jz .pmap_effective_not_writable
+    test rsi, PAGING_MAP_FLAG_WRITE
+    jz .pmap_walk
+    jmp .pmap_effective_write_done
+.pmap_effective_not_writable:
+    test rsi, PAGING_MAP_FLAG_WRITE
+    jnz .pmap_walk
+.pmap_effective_write_done:
+    test eax, PAGING_RESULT_NO_EXECUTE
+    jz .pmap_effective_exec_done
+    test rsi, PAGING_MAP_FLAG_NX
+    jz .pmap_walk
+    jmp .pmap_effective_nx_done
+.pmap_effective_exec_done:
+    test rsi, PAGING_MAP_FLAG_NX
+    jnz .pmap_walk
+.pmap_effective_nx_done:
+    inc qword [rsp + 32]
+    jmp .pmap_verify_page
+
+.pmap_verify_segment_next:
+    inc dword [rsp + 24]
+    jmp .pmap_verify_segment
+
+.pmap_verified:
+    ; Confirm that mapping the user image did not alter the live CR3 root.
+    mov eax, [r15 + PAGING_INFO.physical_address_bits]
+    cmp eax, 32
+    jb .pmap_walk
+    cmp eax, 52
+    ja .pmap_walk
+    mov rdx, 1
+    mov ecx, eax
+    shl rdx, cl
+    dec rdx
+    and rdx, -4096
+    mov rax, cr3
+    and rax, rdx
+    cmp rax, [r15 + PAGING_INFO.root_physical]
+    jne .pmap_walk
+
+    ; Retire before unmapping: no new mappings or activation can race teardown.
+    mov rdi, r14
+    mov rsi, [rsp + 8]
+    lea rdx, [rel elf64_process_map_space_info]
+    lea rcx, [rel elf64_process_map_space_context]
+    call paging_root_set_retire_inactive
+    test eax, eax
+    jnz .pmap_finalize
+
+    ; Unmap in reverse commit order so the allocator table journal is reclaimed
+    ; LIFO. The image frames remain PAGE_OWNER_USER_IMAGE-owned.
+    lea rax, [rel elf64_process_map_space_context]
+    mov [rel elf64_process_map_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.space_context], rax
+    lea rax, [rel page_allocator_mapping_resolve_direct_alias_one]
+    mov [rel elf64_process_map_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.writable_alias_resolver], rax
+    mov rax, [r12 + ELF64_PROCESS_MAP_CONTEXT.direct_alias_context]
+    mov [rel elf64_process_map_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.writable_cookie], rax
+    lea rax, [rel page_allocator_mapping_table_release]
+    mov [rel elf64_process_map_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.release_table_page], rax
+    lea rax, [rel elf64_process_map_table_cookie]
+    mov [rel elf64_process_map_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.release_cookie], rax
+    mov dword [rel elf64_process_map_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.reclaimed_count], 0
+    mov dword [rel elf64_process_map_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.leaked_count], 0
+    mov dword [rel elf64_process_map_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.flags], PAGING_SPACE_UNMAP_CONTEXT_VALID
+    mov dword [rel elf64_process_map_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.reserved], 0
+
+    mov eax, [rsp + 96]
+    mov [rsp + 24], eax
+.pmap_unmap_segment:
+    cmp dword [rsp + 24], 0
+    je .pmap_unmapped
+    dec dword [rsp + 24]
+    mov eax, [rsp + 24]
+    imul rdx, rax, ELF64_PAGE_SEGMENT_size
+    lea rax, [rbx + ELF64_PAGE_PLAN.segments + rdx]
+    mov [rsp + 40], rax
+    mov rcx, [rax + ELF64_PAGE_SEGMENT.page_count]
+    mov [rsp + 56], rcx
+    mov rdx, [rax + ELF64_PAGE_SEGMENT.virtual_page_base]
+    mov [rsp + 64], rdx
+    mov qword [rsp + 32], 0
+.pmap_unmap_page:
+    mov rax, [rsp + 32]
+    cmp rax, [rsp + 56]
+    jae .pmap_unmap_segment
+    mov rdx, [rsp + 56]
+    dec rdx
+    sub rdx, rax
+    shl rdx, 12
+    mov rsi, [rsp + 64]
+    add rsi, rdx
+    jc .pmap_unmap_error
+    lea rdi, [rel elf64_process_map_space_info]
+    lea rdx, [rel elf64_process_map_unmap_context]
+    mov ecx, PAGE_OWNER_USER_IMAGE
+    call paging_space_unmap_page
+    test eax, eax
+    jnz .pmap_unmap_error
+    inc qword [rsp + 32]
+    jmp .pmap_unmap_page
+
+.pmap_unmapped:
+    cmp dword [rel elf64_process_map_space_info + PAGING_SPACE_INFO.mapping_count], 0
+    jne .pmap_unmap_error
+    cmp dword [rel elf64_process_map_space_info + PAGING_SPACE_INFO.table_page_release_failures], 0
+    jne .pmap_unmap_error
+    cmp dword [rel elf64_process_map_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.leaked_count], 0
+    jne .pmap_unmap_error
+    cmp dword [rel elf64_process_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], 0
+    jne .pmap_unmap_error
+
+    ; Prove every user VA is absent after teardown and every image frame remains
+    ; owned. The process root remains registered until the empty-root finalizer.
+    mov dword [rsp + 24], 0
+.pmap_absent_segment:
+    mov eax, [rsp + 24]
+    cmp eax, [rsp + 96]
+    jae .pmap_finalize_root
+    imul rdx, rax, ELF64_PAGE_SEGMENT_size
+    lea rax, [rbx + ELF64_PAGE_PLAN.segments + rdx]
+    mov [rsp + 40], rax
+    mov rax, [rax + ELF64_PAGE_SEGMENT.virtual_page_base]
+    mov [rsp + 64], rax
+    mov rdx, [rsp + 40]
+    mov rdx, [rdx + ELF64_PAGE_SEGMENT.page_count]
+    mov [rsp + 56], rdx
+    ; Use the same segment index for the corresponding backing record.
+    mov eax, [rsp + 24]
+    imul rdx, rax, ELF64_BACKING_SEGMENT_size
+    lea rax, [rbp + ELF64_BACKING_PLAN.segments + rdx]
+    mov [rsp + 48], rax
+    mov rdx, [rax + ELF64_BACKING_SEGMENT.physical_base]
+    mov [rsp + 72], rdx
+    mov qword [rsp + 32], 0
+.pmap_absent_page:
+    mov rax, [rsp + 32]
+    cmp rax, [rsp + 56]
+    jae .pmap_absent_segment_next
+    mov rsi, [rsp + 64]
+    mov rdx, rax
+    shl rdx, 12
+    add rsi, rdx
+    jc .pmap_unmap_error
+    lea rdi, [rel elf64_process_map_paging_info]
+    lea rdx, [rel direct_map_resolve_table]
+    mov rcx, [r12 + ELF64_PROCESS_MAP_CONTEXT.direct_map_context]
+    lea r8, [rel elf64_process_map_walk_result]
+    call paging_walk_virtual
+    cmp eax, PAGING_ERROR_NOT_PRESENT
+    jne .pmap_unmap_error
+    mov rdi, [rsp + 72]
+    mov rsi, [rsp + 32]
+    shl rsi, 12
+    add rdi, rsi
+    mov esi, PAGE_OWNER_USER_IMAGE
+    mov edx, PAGING_MAP_FLAG_USER
+    mov rcx, r13
+    call page_allocator_validate_mapping_owner_claim
+    cmp eax, 1
+    jne .pmap_owner
+    inc qword [rsp + 32]
+    jmp .pmap_absent_page
+.pmap_absent_segment_next:
+    inc dword [rsp + 24]
+    jmp .pmap_absent_segment
+
+.pmap_finalize_root:
+    lea rdi, [rel elf64_process_map_finalize_context]
+    mov rax, r14
+    mov [rdi + PAGING_ROOT_SET_FINALIZE_CONTEXT.root_set], rax
+    mov rax, [rsp + 8]
+    mov [rdi + PAGING_ROOT_SET_FINALIZE_CONTEXT.root_physical], rax
+    lea rax, [rel elf64_process_map_space_info]
+    mov [rdi + PAGING_ROOT_SET_FINALIZE_CONTEXT.space_info], rax
+    lea rax, [rel elf64_process_map_space_context]
+    mov [rdi + PAGING_ROOT_SET_FINALIZE_CONTEXT.space_context], rax
+    lea rax, [rel page_allocator_process_root_release]
+    mov [rdi + PAGING_ROOT_SET_FINALIZE_CONTEXT.release_root_page], rax
+    mov [rdi + PAGING_ROOT_SET_FINALIZE_CONTEXT.release_cookie], r13
+    mov dword [rdi + PAGING_ROOT_SET_FINALIZE_CONTEXT.flags], PAGING_ROOT_SET_FINALIZE_CONTEXT_VALID
+    mov dword [rdi + PAGING_ROOT_SET_FINALIZE_CONTEXT.reserved], 0
+    lea rdi, [rel elf64_process_map_finalize_context]
+    call paging_root_set_finalize_retired
+    test eax, eax
+    jnz .pmap_finalize
+    cmp dword [rel elf64_process_map_space_info + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_DESTROYED
+    jne .pmap_finalize
+    cmp qword [rel elf64_process_map_space_info + PAGING_SPACE_INFO.root_physical], 0
+    jne .pmap_finalize
+
+    ; Finalizer must not have changed the active kernel CR3 root.
+    mov eax, [r15 + PAGING_INFO.physical_address_bits]
+    mov ecx, eax
+    mov rdx, 1
+    shl rdx, cl
+    dec rdx
+    and rdx, -4096
+    mov rax, cr3
+    and rax, rdx
+    cmp rax, [r15 + PAGING_INFO.root_physical]
+    jne .pmap_finalize
+
+    ; The active kernel root must still have no translation for any ELF page.
+    ; Only the private inactive process root ever held these user leaves.
+    mov dword [rsp + 24], 0
+.pmap_active_absent_segment:
+    mov eax, [rsp + 24]
+    cmp eax, [rsp + 96]
+    jae .pmap_refresh_access
+    imul rdx, rax, ELF64_PAGE_SEGMENT_size
+    lea rax, [rbx + ELF64_PAGE_PLAN.segments + rdx]
+    mov [rsp + 40], rax
+    mov rdx, [rax + ELF64_PAGE_SEGMENT.virtual_page_base]
+    mov [rsp + 64], rdx
+    mov rax, [rsp + 40]
+    mov rdx, [rax + ELF64_PAGE_SEGMENT.page_count]
+    mov [rsp + 56], rdx
+    mov qword [rsp + 32], 0
+.pmap_active_absent_page:
+    mov rax, [rsp + 32]
+    cmp rax, [rsp + 56]
+    jae .pmap_active_absent_segment_next
+    mov rsi, [rsp + 64]
+    mov rdx, rax
+    shl rdx, 12
+    add rsi, rdx
+    jc .pmap_walk
+    mov rdi, r15
+    lea rdx, [rel direct_map_resolve_table]
+    mov rcx, [r12 + ELF64_PROCESS_MAP_CONTEXT.direct_map_context]
+    lea r8, [rel elf64_process_map_walk_result]
+    call paging_walk_virtual
+    cmp eax, PAGING_ERROR_NOT_PRESENT
+    jne .pmap_walk
+    inc qword [rsp + 32]
+    jmp .pmap_active_absent_page
+.pmap_active_absent_segment_next:
+    inc dword [rsp + 24]
+    jmp .pmap_active_absent_segment
+
+.pmap_refresh_access:
+    ; Process-root/page-table allocation changed allocator generation. Rebuild
+    ; PAGE_ACCESS_INFO and re-register only the retained ELF frames; no rows
+    ; may remain for the process tables which the finalizer has released.
+    mov rdi, [r12 + ELF64_PROCESS_MAP_CONTEXT.page_access_info]
+    mov rsi, [r12 + ELF64_PROCESS_MAP_CONTEXT.page_access_ranges]
+    mov edx, PAGE_ACCESS_MAX_MAPPINGS
+    mov rcx, r13
+    mov r8d, [r15 + PAGING_INFO.virtual_address_bits]
+    call page_access_init
+    cmp eax, 1
+    jne .pmap_access
+
+    mov dword [rsp + 24], 0
+.pmap_refresh_segment:
+    mov eax, [rsp + 24]
+    cmp eax, [rsp + 96]
+    jae .pmap_access_refreshed
+    imul rdx, rax, ELF64_BACKING_SEGMENT_size
+    lea rax, [rbp + ELF64_BACKING_PLAN.segments + rdx]
+    mov [rsp + 48], rax
+    mov rdx, [rax + ELF64_BACKING_SEGMENT.physical_base]
+    mov [rsp + 72], rdx
+    mov rdx, [rax + ELF64_BACKING_SEGMENT.page_count]
+    mov [rsp + 56], rdx
+    mov rdi, [rsp + 72]
+    mov rsi, [rsp + 56]
+    mov rdx, [r12 + ELF64_PROCESS_MAP_CONTEXT.direct_alias_context]
+    call page_allocator_mapping_resolve_direct_alias
+    test rax, rax
+    jz .pmap_access
+    mov [rsp + 16], rax
+    mov rdi, [r12 + ELF64_PROCESS_MAP_CONTEXT.page_access_info]
+    mov rsi, r13
+    mov rdx, [rsp + 16]
+    mov rcx, [rsp + 72]
+    mov r8, [rsp + 56]
+    mov r9d, PAGE_OWNER_USER_IMAGE
+    call page_access_register_verified
+    cmp eax, 1
+    jne .pmap_access
+    inc dword [rsp + 24]
+    jmp .pmap_refresh_segment
+
+.pmap_access_refreshed:
+    mov rax, [r13 + PAGE_ALLOCATOR_INFO.generation]
+    mov rdx, [r12 + ELF64_PROCESS_MAP_CONTEXT.page_access_info]
+    cmp rax, [rdx + PAGE_ACCESS_INFO.allocator_generation]
+    jne .pmap_access
+    mov eax, [rdx + PAGE_ACCESS_INFO.mapping_count]
+    cmp eax, [rsp + 96]
+    jne .pmap_access
+    xor eax, eax
+    jmp .pmap_return
+.pmap_input:
+    mov eax, ELF64_PROCESS_MAP_STATUS_INPUT
+    jmp .pmap_return
+.pmap_plan:
+    mov eax, ELF64_PROCESS_MAP_STATUS_PLAN
+    jmp .pmap_return
+.pmap_alloc_lock:
+    mov eax, ELF64_PROCESS_MAP_STATUS_ALLOC
+    jmp .pmap_restore_flags
+.pmap_alloc_release_lock:
+    call paging_global_lock_release
+    mov eax, ELF64_PROCESS_MAP_STATUS_ALLOC
+    jmp .pmap_restore_flags
+.pmap_restore_flags:
+    push qword [rsp + 0]
+    popfq
+    jmp .pmap_return
+.pmap_alloc:
+    mov eax, ELF64_PROCESS_MAP_STATUS_ALLOC
+    jmp .pmap_return
+.pmap_alias:
+    mov eax, ELF64_PROCESS_MAP_STATUS_ALIAS
+    jmp .pmap_return
+.pmap_root:
+    mov eax, ELF64_PROCESS_MAP_STATUS_ROOT
+    jmp .pmap_return
+.pmap_space:
+    mov eax, ELF64_PROCESS_MAP_STATUS_SPACE
+    jmp .pmap_return
+.pmap_commit:
+    mov eax, ELF64_PROCESS_MAP_STATUS_COMMIT
+    jmp .pmap_return
+.pmap_ledger:
+    mov eax, ELF64_PROCESS_MAP_STATUS_LEDGER
+    jmp .pmap_return
+.pmap_walk:
+    mov eax, ELF64_PROCESS_MAP_STATUS_WALK
+    jmp .pmap_return
+.pmap_unmap_error:
+    mov eax, ELF64_PROCESS_MAP_STATUS_UNMAP
+    jmp .pmap_return
+.pmap_finalize:
+    mov eax, ELF64_PROCESS_MAP_STATUS_FINALIZE
+    jmp .pmap_return
+.pmap_owner:
+    mov eax, ELF64_PROCESS_MAP_STATUS_OWNER
+    jmp .pmap_return
+.pmap_access:
+    mov eax, ELF64_PROCESS_MAP_STATUS_ACCESS
+.pmap_return:
+    add rsp, 136
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.pmap_input_nostack:
+    mov eax, ELF64_PROCESS_MAP_STATUS_INPUT
+    ret
+
 section .rodata
 align 16
 kernel_elf64_test_image:
@@ -1241,3 +2153,53 @@ kernel_elf64_test_image:
     times (0x1000 - ($ - kernel_elf64_test_image)) db 0
     db 0xC3                           ; single-byte RET fixture
 kernel_elf64_test_image_end:
+
+section .bss nobits alloc noexec write align=16
+alignb 16
+elf64_process_map_paging_info:
+    resb PAGING_INFO_size
+alignb 16
+elf64_process_map_root_descriptor:
+    resb PAGING_ROOT_DESCRIPTOR_size
+alignb 16
+elf64_process_map_space_info:
+    resb PAGING_SPACE_INFO_size
+alignb 16
+elf64_process_map_space_context:
+    resb PAGING_SPACE_CONTEXT_size
+alignb 16
+elf64_process_map_mappings:
+    resb ELF64_MAX_LOAD_SEGMENTS * PAGING_SPACE_MAPPING_size
+alignb 16
+elf64_process_map_edit_context:
+    resb PAGING_EDIT_CONTEXT_size
+alignb 16
+elf64_process_map_plan:
+    resb PAGING_EDIT_PLAN_size
+alignb 16
+elf64_process_map_commit_context:
+    resb PAGING_COMMIT_CONTEXT_size
+alignb 16
+elf64_process_map_table_alloc_context:
+    resb PAGING_TABLE_ALLOC_CONTEXT_size
+alignb 16
+elf64_process_map_table_cookie:
+    resb PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE_size
+alignb 16
+elf64_process_map_table_pages:
+    resq PAGE_ALLOCATOR_MAPPING_MAX_TABLES
+alignb 16
+elf64_process_map_request:
+    resb PAGING_SPACE_MAP_REQUEST_size
+alignb 16
+elf64_process_map_unmap_context:
+    resb PAGING_SPACE_UNMAP_CONTEXT_size
+alignb 16
+elf64_process_map_finalize_context:
+    resb PAGING_ROOT_SET_FINALIZE_CONTEXT_size
+alignb 16
+kernel_elf64_process_map_context:
+    resb ELF64_PROCESS_MAP_CONTEXT_size
+alignb 16
+elf64_process_map_walk_result:
+    resb PAGING_RESULT_size
