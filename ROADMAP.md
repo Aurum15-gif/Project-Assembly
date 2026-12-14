@@ -98,11 +98,24 @@ gate requires the explicit permission-verification marker. This is a mapping
 backend qualification step: it still does not map the M206 ELF descriptors,
 copy ELF bytes, zero BSS, create a process, or enter CPL3.
 
-Next, M208 will allocate and map the disjoint page extents directly from the
-validated M206 ELF page plan into a private process address space. Later steps
-will populate file bytes and zero BSS, create a user stack, and add a
-controlled ring-3 entry/exit path. Stage 4 remains incomplete until a static
-ELF prints "hello" and exits.
+M208 consumes the validated M206 page plan and materializes its file-backed
+and zero-fill memory extents in allocator-owned physical pages. For each
+segment, the kernel allocates a distinct contiguous extent with owner
+PAGE_OWNER_USER_IMAGE, resolves the full range through the installed kernel
+direct map, and verifies the live supervisor RW+NX translation and WB cache
+policy. It registers generation-bound writable aliases, zeroes all allocated
+pages, copies exactly p_filesz bytes at the first-page offset, and checks the
+copied bytes plus the BSS suffix and page padding remain correct. QEMU startup
+executes this real assembly path against a two-segment static ELF fixture and
+requires its success marker. The backing remains supervisor-only: M208 does
+not publish user PTEs, create a process, or enter CPL3.
+
+M209 will map each materialized physical extent at its ELF virtual-page base
+in a private inactive process root using the exact RX or RW+NX user policy
+from the page plan. It will verify the live page-table translations and
+ledger, then tear down the test mappings without activating the root. M210
+will add a user stack and controlled ring-3 entry/exit path. Stage 4 remains
+incomplete until a static ELF prints "hello" and exits.
 
 ## Rules for every stage
 

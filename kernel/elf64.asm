@@ -1,17 +1,30 @@
 ; Project Assembly — bounded ELF64 static-executable load-plan validator.
 ;
-; This milestone does not allocate pages, modify page tables, or enter CPL3.
-; It validates an ET_EXEC image and produces a kernel-owned PT_LOAD plan that
-; a later loader milestone can map. The routine accepts no dynamic linker,
-; interpreter, TLS, writable+executable segment, or overlapping load interval.
+; This module validates static ET_EXEC images, derives disjoint 4-KiB user
+; mapping extents, and materializes allocator-owned physical backing through a
+; verified supervisor direct map. It does not install user PTEs or enter CPL3.
+; Dynamic linking, interpreters, TLS, W+X, and ambiguous shared pages are denied.
 
 BITS 64
 DEFAULT REL
 
 %include "include/elf64.inc"
+%include "include/page_allocator.inc"
+%include "include/page_access.inc"
+%include "include/paging.inc"
+
+extern paging_global_lock_try_acquire
+extern paging_global_lock_release
+extern page_allocator_allocate
+extern page_allocator_release
+extern page_access_init
+extern page_access_register_verified
+extern page_access_zero_owned
+extern page_allocator_mapping_resolve_direct_alias
 
 global kernel_elf64_build_plan
 global kernel_elf64_build_page_plan
+global kernel_elf64_materialize_backing
 global kernel_elf64_test_image
 global kernel_elf64_test_image_end
 
@@ -555,6 +568,628 @@ kernel_elf64_build_page_plan:
     mov eax, ELF64_STATUS_INVALID
 .pg_return:
     add rsp, 16
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+
+; Materialize a validated ELF page plan into private allocator-owned frames.
+;
+; System V AMD64 ABI:
+;   RDI = immutable source image bytes (length is in PAGE_PLAN.image_size)
+;   RSI = valid ELF64_PAGE_PLAN
+;   RDX = writable, 16-byte-aligned ELF64_BACKING_PLAN output
+;   RCX = valid ELF64_BACKING_CONTEXT
+; Returns ELF64_BACKING_STATUS_* in EAX.
+;
+; This is still pre-mapping loader work. Each PT_LOAD receives a distinct,
+; contiguous PAGE_OWNER_USER_IMAGE extent. The direct-map resolver proves that
+; the complete extent belongs to the installed WB-verified RAM direct map;
+; page_access_register_verified then binds that alias to the current allocator
+; generation. Only after registration does the routine zero every page and
+; copy p_filesz bytes at first_page_offset. The remaining BSS and page padding
+; stay zero. It never installs user PTEs or switches CR3.
+%define BACK_LOCAL_SEGMENT_COUNT  0
+%define BACK_LOCAL_INDEX          8
+%define BACK_LOCAL_ALLOCATED     16
+%define BACK_LOCAL_TOTAL_PAGES   24
+%define BACK_LOCAL_PAGE_SEG      32
+%define BACK_LOCAL_BACK_SEG      40
+%define BACK_LOCAL_PHYSICAL      48
+%define BACK_LOCAL_PAGE_COUNT   56
+%define BACK_LOCAL_ALIAS        64
+%define BACK_LOCAL_FILE_SIZE    72
+%define BACK_LOCAL_MEMORY_SIZE  80
+%define BACK_LOCAL_FILE_OFFSET  88
+%define BACK_LOCAL_FIRST_OFFSET 96
+%define BACK_LOCAL_PAGE_BYTES  104
+%define BACK_LOCAL_DEST        112
+%define BACK_LOCAL_SOURCE      120
+%define BACK_LOCAL_RFLAGS      128
+%define BACK_LOCAL_STATUS      136
+%define BACK_LOCAL_PLAN_PAGE_SUM 144
+%define BACK_LOCAL_ACCESS_LOCKED 152
+%define BACK_LOCAL_ACCESS_RFLAGS 160
+
+kernel_elf64_materialize_backing:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 168
+    cld
+    mov r13, rdi                    ; source image
+    mov rbx, rsi                    ; page plan
+    mov rbp, rdx                    ; backing plan output
+    mov r12, rcx                    ; backing context
+
+    ; Validate input objects and the exact page-plan ABI before clearing output.
+    test r13, r13
+    jz .back_input
+    test rbx, rbx
+    jz .back_input
+    test rbp, rbp
+    jz .back_input
+    test rbp, 15
+    jnz .back_input
+    test r12, r12
+    jz .back_input
+    test r12, 15
+    jnz .back_input
+    mov rax, [rbx + ELF64_PAGE_PLAN.image_size]
+    cmp rax, ELF64_EHDR_SIZE
+    jb .back_plan
+    cmp dword [rbx + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
+    jne .back_plan
+    cmp qword [rbx + ELF64_PAGE_PLAN.reserved], 0
+    jne .back_plan
+    cmp qword [rbx + ELF64_PAGE_PLAN.reserved2], 0
+    jne .back_plan
+    cmp rax, -1
+    je .back_plan
+    add rax, r13
+    jc .back_plan
+    mov ecx, [rbx + ELF64_PAGE_PLAN.segment_count]
+    test ecx, ecx
+    jz .back_plan
+    cmp ecx, ELF64_MAX_LOAD_SEGMENTS
+    ja .back_plan
+    mov [rsp + BACK_LOCAL_SEGMENT_COUNT], rcx
+    mov rax, [rbx + ELF64_PAGE_PLAN.total_page_count]
+    test rax, rax
+    jz .back_plan
+    cmp rax, ELF64_MAX_USER_PAGES
+    ja .back_plan
+    mov [rsp + BACK_LOCAL_TOTAL_PAGES], rax
+
+    ; Validate context pointers and capacities before mutating the output plan.
+    cmp dword [r12 + ELF64_BACKING_CONTEXT.flags], ELF64_BACKING_CONTEXT_VALID
+    jne .back_input
+    cmp qword [r12 + ELF64_BACKING_CONTEXT.reserved], 0
+    jne .back_input
+    mov r14, [r12 + ELF64_BACKING_CONTEXT.allocator_info]
+    test r14, r14
+    jz .back_input
+    test r14, 7
+    jnz .back_input
+    cmp dword [r14 + PAGE_ALLOCATOR_INFO.flags], PAGE_ALLOCATOR_FLAG_VALID
+    jne .back_input
+    mov r15, [r12 + ELF64_BACKING_CONTEXT.page_access_info]
+    test r15, r15
+    jz .back_input
+    test r15, 7
+    jnz .back_input
+    mov rax, [r12 + ELF64_BACKING_CONTEXT.page_access_ranges]
+    test rax, rax
+    jz .back_input
+    test rax, 7
+    jnz .back_input
+    mov eax, [r12 + ELF64_BACKING_CONTEXT.page_access_capacity]
+    test eax, eax
+    jz .back_input
+    cmp eax, PAGE_ACCESS_MAX_MAPPINGS
+    ja .back_input
+    cmp eax, [rsp + BACK_LOCAL_SEGMENT_COUNT]
+    jb .back_input
+    mov rax, [r12 + ELF64_BACKING_CONTEXT.direct_alias_context]
+    test rax, rax
+    jz .back_input
+    test rax, 7
+    jnz .back_input
+
+    ; All plan segments must be internally consistent and pairwise page-disjoint.
+    mov qword [rsp + BACK_LOCAL_INDEX], 0
+    mov qword [rsp + BACK_LOCAL_PLAN_PAGE_SUM], 0
+.back_validate_segment:
+    mov rax, [rsp + BACK_LOCAL_INDEX]
+    cmp rax, [rsp + BACK_LOCAL_SEGMENT_COUNT]
+    jae .back_validate_done
+    imul rdx, rax, ELF64_PAGE_SEGMENT_size
+    lea rdi, [rbx + ELF64_PAGE_PLAN.segments + rdx]
+    mov [rsp + BACK_LOCAL_PAGE_SEG], rdi
+    mov r8, [rdi + ELF64_PAGE_SEGMENT.virtual_page_base]
+    test r8, (ELF64_PAGE_SIZE - 1)
+    jnz .back_plan
+    mov rcx, [rdi + ELF64_PAGE_SEGMENT.page_count]
+    test rcx, rcx
+    jz .back_plan
+    cmp rcx, ELF64_MAX_USER_PAGES
+    ja .back_plan
+    mov rax, rcx
+    shl rax, 12
+    jc .back_plan
+    mov [rsp + BACK_LOCAL_PAGE_BYTES], rax
+    add rax, r8
+    jc .back_plan
+    mov rcx, ELF64_USER_ADDRESS_LIMIT
+    cmp rax, rcx
+    ja .back_plan
+    mov rdx, [rdi + ELF64_PAGE_SEGMENT.first_page_offset]
+    cmp edx, ELF64_PAGE_SIZE
+    jae .back_plan
+    mov [rsp + BACK_LOCAL_FIRST_OFFSET], rdx
+    mov rax, [rdi + ELF64_PAGE_SEGMENT.file_size]
+    mov [rsp + BACK_LOCAL_FILE_SIZE], rax
+    mov rdx, [rdi + ELF64_PAGE_SEGMENT.memory_size]
+    test rdx, rdx
+    jz .back_plan
+    mov [rsp + BACK_LOCAL_MEMORY_SIZE], rdx
+    cmp rax, rdx
+    ja .back_plan
+    mov rdx, [rsp + BACK_LOCAL_FIRST_OFFSET]
+    add rdx, [rsp + BACK_LOCAL_MEMORY_SIZE]
+    jc .back_plan
+    cmp rdx, [rsp + BACK_LOCAL_PAGE_BYTES]
+    ja .back_plan
+    mov rdx, [rdi + ELF64_PAGE_SEGMENT.file_offset]
+    mov [rsp + BACK_LOCAL_FILE_OFFSET], rdx
+    mov rax, rdx
+    add rax, [rsp + BACK_LOCAL_FILE_SIZE]
+    jc .back_plan
+    cmp rax, [rbx + ELF64_PAGE_PLAN.image_size]
+    ja .back_plan
+    mov eax, [rdi + ELF64_PAGE_SEGMENT.map_flags]
+    test eax, ELF64_PAGE_MAP_USER
+    jz .back_plan
+    test eax, ~(ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
+    jnz .back_plan
+    test eax, ELF64_PAGE_MAP_WRITE
+    jz .back_permissions_valid
+    test eax, ELF64_PAGE_MAP_NX
+    jz .back_plan
+.back_permissions_valid:
+    ; A page-plan entry must preserve the byte offset implied by VA.
+    mov rax, [rdi + ELF64_PAGE_SEGMENT.virtual_address]
+    mov rdx, rax
+    and edx, ELF64_PAGE_MASK
+    cmp rdx, [rsp + BACK_LOCAL_FIRST_OFFSET]
+    jne .back_plan
+
+    ; Compare this rounded page range with every earlier one.
+    mov qword [rsp + BACK_LOCAL_PAGE_COUNT], 0
+.back_validate_overlap:
+    mov rax, [rsp + BACK_LOCAL_PAGE_COUNT]
+    cmp rax, [rsp + BACK_LOCAL_INDEX]
+    jae .back_validate_overlap_done
+    imul rdx, rax, ELF64_PAGE_SEGMENT_size
+    lea rdi, [rbx + ELF64_PAGE_PLAN.segments + rdx]
+    mov rdx, [rdi + ELF64_PAGE_SEGMENT.virtual_page_base]
+    mov rcx, [rdi + ELF64_PAGE_SEGMENT.page_count]
+    shl rcx, 12
+    add rcx, rdx
+    jc .back_plan
+    mov rax, [rsp + BACK_LOCAL_PAGE_SEG]
+    mov r8, [rax + ELF64_PAGE_SEGMENT.virtual_page_base]
+    cmp r8, rcx
+    jae .back_validate_overlap_next
+    mov r9, [rax + ELF64_PAGE_SEGMENT.page_count]
+    shl r9, 12
+    add r9, r8
+    jc .back_plan
+    cmp rdx, r9
+    jb .back_plan
+.back_validate_overlap_next:
+    inc qword [rsp + BACK_LOCAL_PAGE_COUNT]
+    jmp .back_validate_overlap
+.back_validate_overlap_done:
+    mov rax, [rsp + BACK_LOCAL_PAGE_SEG]
+    mov rax, [rax + ELF64_PAGE_SEGMENT.page_count]
+    add [rsp + BACK_LOCAL_PLAN_PAGE_SUM], rax
+    jc .back_plan
+    cmp qword [rsp + BACK_LOCAL_PLAN_PAGE_SUM], ELF64_MAX_USER_PAGES
+    ja .back_plan
+    inc qword [rsp + BACK_LOCAL_INDEX]
+    jmp .back_validate_segment
+
+.back_validate_done:
+    mov rax, [rsp + BACK_LOCAL_PLAN_PAGE_SUM]
+    cmp rax, [rsp + BACK_LOCAL_TOTAL_PAGES]
+    jne .back_plan
+
+    ; Do not let the output overlap either immutable source object or context.
+    mov rax, rbp
+    add rax, ELF64_BACKING_PLAN_size
+    jc .back_input
+    mov [rsp + BACK_LOCAL_STATUS], rax
+    mov rdx, rbx
+    add rdx, ELF64_PAGE_PLAN_size
+    jc .back_input
+    cmp rbp, rdx
+    jae .back_page_plan_disjoint
+    cmp rbx, [rsp + BACK_LOCAL_STATUS]
+    jb .back_input
+.back_page_plan_disjoint:
+    mov rdx, r13
+    add rdx, [rbx + ELF64_PAGE_PLAN.image_size]
+    jc .back_input
+    cmp rbp, rdx
+    jae .back_image_disjoint
+    cmp r13, [rsp + BACK_LOCAL_STATUS]
+    jb .back_input
+.back_image_disjoint:
+    ; The writable backing plan may not overwrite its context or any metadata
+    ; that governs allocation and zeroing.
+    mov rax, r12
+    add rax, ELF64_BACKING_CONTEXT_size
+    jc .back_input
+    cmp rbp, rax
+    jae .back_context_disjoint
+    cmp r12, [rsp + BACK_LOCAL_STATUS]
+    jb .back_input
+.back_context_disjoint:
+    mov rax, r14
+    add rax, PAGE_ALLOCATOR_INFO_size
+    jc .back_input
+    cmp rbp, rax
+    jae .back_allocator_info_disjoint
+    cmp r14, [rsp + BACK_LOCAL_STATUS]
+    jb .back_input
+.back_allocator_info_disjoint:
+    mov rax, r15
+    add rax, PAGE_ACCESS_INFO_size
+    jc .back_input
+    cmp rbp, rax
+    jae .back_access_info_disjoint
+    cmp r15, [rsp + BACK_LOCAL_STATUS]
+    jb .back_input
+.back_access_info_disjoint:
+    mov rdi, rbp
+    xor eax, eax
+    mov ecx, ELF64_BACKING_PLAN_size / 8
+    cld
+    rep stosq
+    mov rax, [rbx + ELF64_PAGE_PLAN.image_size]
+    mov [rbp + ELF64_BACKING_PLAN.image_size], rax
+    mov rax, [rbx + ELF64_PAGE_PLAN.entry_point]
+    mov [rbp + ELF64_BACKING_PLAN.entry_point], rax
+    mov rax, [rbx + ELF64_PAGE_PLAN.total_page_count]
+    mov [rbp + ELF64_BACKING_PLAN.total_page_count], rax
+    mov eax, [rbx + ELF64_PAGE_PLAN.segment_count]
+    mov [rbp + ELF64_BACKING_PLAN.segment_count], eax
+
+    ; The allocator only mutates under IF=0 and the shared mutation lock.
+    pushfq
+    pop rax
+    mov [rsp + BACK_LOCAL_RFLAGS], rax
+    cli
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .back_lock_failed
+    mov dword [rsp + BACK_LOCAL_ALLOCATED], 0
+    mov qword [rsp + BACK_LOCAL_INDEX], 0
+
+.back_allocate_loop:
+    mov rax, [rsp + BACK_LOCAL_INDEX]
+    cmp rax, [rsp + BACK_LOCAL_SEGMENT_COUNT]
+    jae .back_allocate_done
+    imul rdx, rax, ELF64_PAGE_SEGMENT_size
+    lea rdi, [rbx + ELF64_PAGE_PLAN.segments + rdx]
+    mov [rsp + BACK_LOCAL_PAGE_SEG], rdi
+    imul rdx, rax, ELF64_BACKING_SEGMENT_size
+    lea rdi, [rbp + ELF64_BACKING_PLAN.segments + rdx]
+    mov [rsp + BACK_LOCAL_BACK_SEG], rdi
+    mov rsi, [rsp + BACK_LOCAL_PAGE_SEG]
+    mov rsi, [rsi + ELF64_PAGE_SEGMENT.page_count]
+    mov [rsp + BACK_LOCAL_PAGE_COUNT], rsi
+    mov rdi, r14
+    mov edx, 1
+    mov ecx, PAGE_OWNER_USER_IMAGE
+    mov rax, [rsp + BACK_LOCAL_BACK_SEG]
+    lea r8, [rax + ELF64_BACKING_SEGMENT.physical_base]
+    call page_allocator_allocate
+    test eax, eax
+    jz .back_allocate_failed
+    mov rax, [rsp + BACK_LOCAL_PAGE_COUNT]
+    mov rdi, [rsp + BACK_LOCAL_BACK_SEG]
+    mov [rdi + ELF64_BACKING_SEGMENT.page_count], rax
+    mov rdx, [rsp + BACK_LOCAL_PAGE_SEG]
+    mov rax, [rdx + ELF64_PAGE_SEGMENT.virtual_page_base]
+    mov [rdi + ELF64_BACKING_SEGMENT.virtual_page_base], rax
+    mov dword [rdi + ELF64_BACKING_SEGMENT.flags], ELF64_BACKING_SEGMENT_FLAG_VALID
+    mov dword [rdi + ELF64_BACKING_SEGMENT.reserved], 0
+    inc dword [rsp + BACK_LOCAL_ALLOCATED]
+    inc qword [rsp + BACK_LOCAL_INDEX]
+    jmp .back_allocate_loop
+
+.back_allocate_done:
+    call paging_global_lock_release
+    push qword [rsp + BACK_LOCAL_RFLAGS]
+    popfq
+    jmp .back_page_access_init
+
+.back_allocate_failed:
+    ; Every previous extent is still unpublished and has no access-registry
+    ; row, so it can be returned under the same allocator lock.
+    mov qword [rsp + BACK_LOCAL_INDEX], 0
+.back_rollback_loop:
+    mov eax, [rsp + BACK_LOCAL_INDEX]
+    cmp eax, [rsp + BACK_LOCAL_ALLOCATED]
+    jae .back_rollback_done
+    imul rdx, rax, ELF64_BACKING_SEGMENT_size
+    lea rdi, [rbp + ELF64_BACKING_PLAN.segments + rdx]
+    mov rsi, [rdi + ELF64_BACKING_SEGMENT.physical_base]
+    mov rdx, [rdi + ELF64_BACKING_SEGMENT.page_count]
+    mov rdi, r14
+    mov ecx, PAGE_OWNER_USER_IMAGE
+    call page_allocator_release
+    test eax, eax
+    jz .back_rollback_failed
+    inc qword [rsp + BACK_LOCAL_INDEX]
+    jmp .back_rollback_loop
+.back_rollback_failed:
+    mov dword [rsp + BACK_LOCAL_STATUS], ELF64_BACKING_STATUS_ALLOC
+    jmp .back_rollback_done
+.back_rollback_done:
+    call paging_global_lock_release
+    push qword [rsp + BACK_LOCAL_RFLAGS]
+    popfq
+    mov eax, ELF64_BACKING_STATUS_ALLOC
+    jmp .back_return
+.back_lock_failed:
+    push qword [rsp + BACK_LOCAL_RFLAGS]
+    popfq
+    mov eax, ELF64_BACKING_STATUS_ALLOC
+    jmp .back_return
+
+.back_page_access_init:
+    ; Keep allocator generation stable while the new access registry is built,
+    ; each exact owner row is registered, and every owned page is zeroed.
+    pushfq
+    pop rax
+    mov [rsp + BACK_LOCAL_ACCESS_RFLAGS], rax
+    cli
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .back_access_lock_failed
+    mov dword [rsp + BACK_LOCAL_ACCESS_LOCKED], 1
+
+    ; Snapshot the allocator generation after all claims, then register only
+    ; image-owned frames. The UEFI identity registry was invalidated by CR3
+    ; activation; future process mapping uses these new-generation rows.
+    mov rdi, [r12 + ELF64_BACKING_CONTEXT.page_access_info]
+    mov rsi, [r12 + ELF64_BACKING_CONTEXT.page_access_ranges]
+    mov edx, [r12 + ELF64_BACKING_CONTEXT.page_access_capacity]
+    mov rcx, r14
+    mov rax, [r12 + ELF64_BACKING_CONTEXT.direct_alias_context]
+    mov rax, [rax + PAGE_ALLOCATOR_DIRECT_ALIAS_CONTEXT.active_paging_info]
+    test rax, rax
+    jz .back_access_failed
+    mov r8d, [rax + PAGING_INFO.virtual_address_bits]
+    call page_access_init
+    cmp eax, 1
+    jne .back_access_failed
+
+    mov qword [rsp + BACK_LOCAL_INDEX], 0
+.back_register_loop:
+    mov rax, [rsp + BACK_LOCAL_INDEX]
+    cmp rax, [rsp + BACK_LOCAL_SEGMENT_COUNT]
+    jae .back_zero_begin
+    imul rdx, rax, ELF64_BACKING_SEGMENT_size
+    lea rdi, [rbp + ELF64_BACKING_PLAN.segments + rdx]
+    mov [rsp + BACK_LOCAL_BACK_SEG], rdi
+    mov rdi, [rsp + BACK_LOCAL_BACK_SEG]
+    mov rsi, [rdi + ELF64_BACKING_SEGMENT.page_count]
+    mov rdi, [rdi + ELF64_BACKING_SEGMENT.physical_base]
+    mov rdx, [r12 + ELF64_BACKING_CONTEXT.direct_alias_context]
+    call page_allocator_mapping_resolve_direct_alias
+    test rax, rax
+    jz .back_alias_failed
+    mov [rsp + BACK_LOCAL_ALIAS], rax
+
+    mov rdi, [r12 + ELF64_BACKING_CONTEXT.page_access_info]
+    mov rsi, r14
+    mov rdx, rax
+    mov rcx, [rsp + BACK_LOCAL_BACK_SEG]
+    mov rcx, [rcx + ELF64_BACKING_SEGMENT.physical_base]
+    mov r8, [rsp + BACK_LOCAL_BACK_SEG]
+    mov r8, [r8 + ELF64_BACKING_SEGMENT.page_count]
+    mov r9d, PAGE_OWNER_USER_IMAGE
+    call page_access_register_verified
+    cmp eax, 1
+    jne .back_access_failed
+    inc qword [rsp + BACK_LOCAL_INDEX]
+    jmp .back_register_loop
+
+.back_zero_begin:
+    mov qword [rsp + BACK_LOCAL_INDEX], 0
+.back_zero_loop:
+    mov rax, [rsp + BACK_LOCAL_INDEX]
+    cmp rax, [rsp + BACK_LOCAL_SEGMENT_COUNT]
+    jae .back_access_zeroed
+    imul rdx, rax, ELF64_BACKING_SEGMENT_size
+    lea rdi, [rbp + ELF64_BACKING_PLAN.segments + rdx]
+    mov rdi, [rdi + ELF64_BACKING_SEGMENT.physical_base]
+    mov [rsp + BACK_LOCAL_PHYSICAL], rdi
+    mov rax, [rsp + BACK_LOCAL_INDEX]
+    imul rdx, rax, ELF64_BACKING_SEGMENT_size
+    lea rdi, [rbp + ELF64_BACKING_PLAN.segments + rdx]
+    mov rcx, [rdi + ELF64_BACKING_SEGMENT.page_count]
+    mov rdi, [r12 + ELF64_BACKING_CONTEXT.page_access_info]
+    mov rsi, r14
+    mov rdx, [rsp + BACK_LOCAL_PHYSICAL]
+    mov r8d, PAGE_OWNER_USER_IMAGE
+    call page_access_zero_owned
+    cmp eax, 1
+    jne .back_zero_failed
+    inc qword [rsp + BACK_LOCAL_INDEX]
+    jmp .back_zero_loop
+
+    ; All owner rows and zeroed pages are now generation-consistent. Release
+    ; the allocator lock before copying the bounded file payload.
+    ; (The direct-map aliases remain stable even if unrelated metadata changes.)
+.back_access_zeroed:
+    call paging_global_lock_release
+    mov dword [rsp + BACK_LOCAL_ACCESS_LOCKED], 0
+    push qword [rsp + BACK_LOCAL_ACCESS_RFLAGS]
+    popfq
+    jmp .back_populate_begin
+
+.back_populate_begin:
+    mov qword [rsp + BACK_LOCAL_INDEX], 0
+.back_populate_loop:
+    mov rax, [rsp + BACK_LOCAL_INDEX]
+    cmp rax, [rsp + BACK_LOCAL_SEGMENT_COUNT]
+    jae .back_success
+    imul rdx, rax, ELF64_PAGE_SEGMENT_size
+    lea rdi, [rbx + ELF64_PAGE_PLAN.segments + rdx]
+    mov [rsp + BACK_LOCAL_PAGE_SEG], rdi
+    imul rdx, rax, ELF64_BACKING_SEGMENT_size
+    lea rdi, [rbp + ELF64_BACKING_PLAN.segments + rdx]
+    mov [rsp + BACK_LOCAL_BACK_SEG], rdi
+    mov rdi, [rsp + BACK_LOCAL_BACK_SEG]
+    mov rsi, [rdi + ELF64_BACKING_SEGMENT.page_count]
+    mov rdi, [rdi + ELF64_BACKING_SEGMENT.physical_base]
+    mov rdx, [r12 + ELF64_BACKING_CONTEXT.direct_alias_context]
+    call page_allocator_mapping_resolve_direct_alias
+    test rax, rax
+    jz .back_alias_failed
+    mov [rsp + BACK_LOCAL_ALIAS], rax
+
+    mov rdi, [rsp + BACK_LOCAL_PAGE_SEG]
+    mov rax, [rdi + ELF64_PAGE_SEGMENT.first_page_offset]
+    mov [rsp + BACK_LOCAL_FIRST_OFFSET], rax
+    mov rax, [rdi + ELF64_PAGE_SEGMENT.file_size]
+    mov [rsp + BACK_LOCAL_FILE_SIZE], rax
+    mov rax, [rdi + ELF64_PAGE_SEGMENT.memory_size]
+    mov [rsp + BACK_LOCAL_MEMORY_SIZE], rax
+    mov rax, [rdi + ELF64_PAGE_SEGMENT.file_offset]
+    mov [rsp + BACK_LOCAL_FILE_OFFSET], rax
+
+    ; Copy only p_filesz bytes at the exact first-page offset.
+    mov rdi, [rsp + BACK_LOCAL_ALIAS]
+    add rdi, [rsp + BACK_LOCAL_FIRST_OFFSET]
+    jc .back_populate_failed
+    mov [rsp + BACK_LOCAL_DEST], rdi
+    mov rsi, r13
+    add rsi, [rsp + BACK_LOCAL_FILE_OFFSET]
+    jc .back_populate_failed
+    mov [rsp + BACK_LOCAL_SOURCE], rsi
+    mov rcx, [rsp + BACK_LOCAL_FILE_SIZE]
+    cld
+    rep movsb
+
+    ; Independently compare the copied bytes and prove the BSS suffix is zero.
+    mov rcx, [rsp + BACK_LOCAL_FILE_SIZE]
+    test rcx, rcx
+    jz .back_file_compare_done
+    mov rdi, [rsp + BACK_LOCAL_DEST]
+    mov rsi, [rsp + BACK_LOCAL_SOURCE]
+    repe cmpsb
+    jne .back_populate_failed
+.back_file_compare_done:
+    mov rdi, [rsp + BACK_LOCAL_DEST]
+    add rdi, [rsp + BACK_LOCAL_FILE_SIZE]
+    jc .back_populate_failed
+    mov rcx, [rsp + BACK_LOCAL_MEMORY_SIZE]
+    sub rcx, [rsp + BACK_LOCAL_FILE_SIZE]
+    test rcx, rcx
+    jz .back_bss_check_done
+    xor eax, eax
+    repe scasb
+    jne .back_populate_failed
+.back_bss_check_done:
+
+    ; The entire physical extent was zeroed first. Also sample bytes before
+    ; the virtual start and after the PT_LOAD memory end in the page padding.
+    mov rcx, [rsp + BACK_LOCAL_FIRST_OFFSET]
+    test rcx, rcx
+    jz .back_prefix_check_done
+    mov rdi, [rsp + BACK_LOCAL_ALIAS]
+    xor eax, eax
+    repe scasb
+    jne .back_populate_failed
+.back_prefix_check_done:
+    mov rdi, [rsp + BACK_LOCAL_BACK_SEG]
+    mov rax, [rdi + ELF64_BACKING_SEGMENT.page_count]
+    shl rax, 12
+    mov rdx, [rsp + BACK_LOCAL_FIRST_OFFSET]
+    add rdx, [rsp + BACK_LOCAL_MEMORY_SIZE]
+    jc .back_populate_failed
+    cmp rdx, rax
+    ja .back_populate_failed
+    sub rax, rdx
+    mov rcx, rax
+    test rcx, rcx
+    jz .back_padding_check_done
+    mov rdi, [rsp + BACK_LOCAL_ALIAS]
+    add rdi, rdx
+    jc .back_populate_failed
+    xor eax, eax
+    repe scasb
+    jne .back_populate_failed
+.back_padding_check_done:
+
+    inc qword [rsp + BACK_LOCAL_INDEX]
+    jmp .back_populate_loop
+
+.back_success:
+    mov dword [rbp + ELF64_BACKING_PLAN.flags], ELF64_BACKING_PLAN_FLAG_VALID
+    mov eax, ELF64_BACKING_STATUS_OK
+    jmp .back_return
+.back_input:
+    mov eax, ELF64_BACKING_STATUS_INPUT
+    jmp .back_return
+.back_plan:
+    mov eax, ELF64_BACKING_STATUS_PLAN
+    jmp .back_return
+.back_access_lock_failed:
+    push qword [rsp + BACK_LOCAL_ACCESS_RFLAGS]
+    popfq
+    mov eax, ELF64_BACKING_STATUS_ACCESS
+    jmp .back_failure_clear
+.back_access_failed:
+    mov eax, ELF64_BACKING_STATUS_ACCESS
+    jmp .back_release_access_lock
+.back_alias_failed:
+    mov eax, ELF64_BACKING_STATUS_ALIAS
+    jmp .back_release_access_lock
+.back_zero_failed:
+    mov eax, ELF64_BACKING_STATUS_ZERO
+.back_release_access_lock:
+    cmp dword [rsp + BACK_LOCAL_ACCESS_LOCKED], 0
+    je .back_failure_clear
+    mov [rsp + BACK_LOCAL_STATUS], rax
+    call paging_global_lock_release
+    mov dword [rsp + BACK_LOCAL_ACCESS_LOCKED], 0
+    push qword [rsp + BACK_LOCAL_ACCESS_RFLAGS]
+    popfq
+    mov rax, [rsp + BACK_LOCAL_STATUS]
+    jmp .back_failure_clear
+.back_populate_failed:
+    mov eax, ELF64_BACKING_STATUS_POPULATE
+.back_failure_clear:
+    mov dword [rbp + ELF64_BACKING_PLAN.flags], 0
+    ; Allocator ownership deliberately remains recorded on a post-allocation
+    ; failure. The caller must halt rather than expose or retry this backing set.
+    jmp .back_return
+.back_return:
+    add rsp, 168
     pop r15
     pop r14
     pop r13

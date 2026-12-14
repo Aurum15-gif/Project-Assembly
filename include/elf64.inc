@@ -118,3 +118,58 @@ endstruc
 %if ELF64_PAGE_PLAN.segments != 48 || ELF64_PAGE_PLAN_size != 944
     %error "ELF64 page-plan ABI changed"
 %endif
+
+; Materialized physical backing for each page-plan segment. Page contents are
+; populated through verified supervisor direct-map aliases, never user VAs.
+%define ELF64_BACKING_PLAN_FLAG_VALID  1
+%define ELF64_BACKING_SEGMENT_FLAG_VALID 1
+%define ELF64_BACKING_CONTEXT_VALID      1
+
+%define ELF64_BACKING_STATUS_OK          0
+%define ELF64_BACKING_STATUS_INPUT       1
+%define ELF64_BACKING_STATUS_PLAN        2
+%define ELF64_BACKING_STATUS_ALLOC       3
+%define ELF64_BACKING_STATUS_ALIAS       4
+%define ELF64_BACKING_STATUS_ACCESS      5
+%define ELF64_BACKING_STATUS_ZERO        6
+%define ELF64_BACKING_STATUS_POPULATE    7
+
+struc ELF64_BACKING_SEGMENT
+    .physical_base:     resq 1
+    .page_count:        resq 1
+    .virtual_page_base: resq 1
+    .flags:             resd 1
+    .reserved:          resd 1
+endstruc
+
+struc ELF64_BACKING_PLAN
+    .image_size:        resq 1
+    .entry_point:       resq 1
+    .total_page_count:  resq 1
+    .segment_count:     resd 1
+    .flags:             resd 1
+    .reserved:          resq 1
+    .reserved2:         resq 1
+    .segments:          resb ELF64_MAX_LOAD_SEGMENTS * ELF64_BACKING_SEGMENT_size
+endstruc
+
+%if ELF64_BACKING_SEGMENT_size != 32
+    %error "ELF64 backing-segment ABI changed"
+%endif
+%if ELF64_BACKING_PLAN.segments != 48 || ELF64_BACKING_PLAN_size != 560
+    %error "ELF64 backing-plan ABI changed"
+%endif
+
+struc ELF64_BACKING_CONTEXT
+    .allocator_info:        resq 1
+    .page_access_info:      resq 1
+    .page_access_ranges:    resq 1
+    .direct_alias_context:  resq 1
+    .page_access_capacity:  resd 1
+    .flags:                 resd 1
+    .reserved:              resq 1
+endstruc
+
+%if ELF64_BACKING_CONTEXT_size != 48
+    %error "ELF64 backing-context ABI changed"
+%endif

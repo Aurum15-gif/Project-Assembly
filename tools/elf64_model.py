@@ -253,3 +253,59 @@ def build_page_plan(plan: LoadPlan) -> PagePlan:
         raise ElfPlanError(ELF64_STATUS_INVALID, "entry point is not in an executable PT_LOAD segment")
     return PagePlan(plan.image_size, plan.entry_point, total_pages, tuple(page_segments))
 
+def materialize_page_backing(image: bytes | bytearray | memoryview, plan: PagePlan) -> tuple[bytes, ...]:
+    """Create zero-filled page extents and copy each segment's exact file bytes.
+
+    This reference model mirrors the kernel's physical-backing population
+    order: every allocated page starts zero, then only p_filesz bytes are
+    copied at p_vaddr's offset in the first page. File/BSS padding therefore
+    remains zero. Physical allocation and alias proof remain kernel duties.
+    """
+    data = memoryview(image)
+    if not isinstance(plan, PagePlan) or plan.image_size < ELF64_EHDR_SIZE:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "invalid ELF64 page plan")
+    if len(data) < plan.image_size:
+        raise ElfPlanError(ELF64_STATUS_BOUNDS, "source image is shorter than the validated plan")
+    if not plan.segments or len(plan.segments) > ELF64_MAX_LOAD_SEGMENTS:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "invalid ELF64 page-plan segment count")
+    if plan.total_page_count <= 0 or plan.total_page_count > ELF64_MAX_USER_PAGES:
+        raise ElfPlanError(ELF64_STATUS_CAPACITY, "invalid ELF64 total page count")
+
+    extents: list[bytes] = []
+    total_pages = 0
+    for segment in plan.segments:
+        if not isinstance(segment, PageSegment):
+            raise ElfPlanError(ELF64_STATUS_INVALID, "invalid ELF64 page-plan segment")
+        if (
+            segment.page_count <= 0
+            or segment.first_page_offset < 0
+            or segment.first_page_offset >= ELF64_PAGE_SIZE
+            or segment.file_size < 0
+            or segment.memory_size <= 0
+            or segment.file_size > segment.memory_size
+        ):
+            raise ElfPlanError(ELF64_STATUS_INVALID, "invalid ELF64 backing extent")
+        file_end = segment.file_offset + segment.file_size
+        if segment.file_offset < 0 or file_end > plan.image_size or file_end < segment.file_offset:
+            raise ElfPlanError(ELF64_STATUS_BOUNDS, "ELF64 backing file extent exceeds image")
+        page_bytes = segment.page_count * ELF64_PAGE_SIZE
+        memory_end = segment.first_page_offset + segment.memory_size
+        if memory_end > page_bytes or memory_end <= segment.first_page_offset:
+            raise ElfPlanError(ELF64_STATUS_INVALID, "ELF64 backing memory extent exceeds pages")
+        total_pages += segment.page_count
+        if total_pages > ELF64_MAX_USER_PAGES:
+            raise ElfPlanError(ELF64_STATUS_CAPACITY, "ELF64 backing exceeds page budget")
+
+        extent = bytearray(page_bytes)
+        if segment.file_size:
+            file_bytes = data[segment.file_offset:file_end]
+            if len(file_bytes) != segment.file_size:
+                raise ElfPlanError(ELF64_STATUS_BOUNDS, "short ELF64 file-backed segment")
+            start = segment.first_page_offset
+            extent[start:start + segment.file_size] = file_bytes
+        extents.append(bytes(extent))
+
+    if total_pages != plan.total_page_count:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "ELF64 total page count disagrees with segments")
+    return tuple(extents)
+

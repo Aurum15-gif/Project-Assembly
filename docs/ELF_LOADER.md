@@ -54,6 +54,34 @@ page plan. The next loader step will consume each validated page descriptor
 to allocate and map its corresponding physical extent; file-byte population,
 BSS zeroing, process creation, and CPL3 entry remain separate work.
 
+## M208 allocator-owned physical backing and population
+
+`kernel_elf64_materialize_backing(image, page_plan, backing_plan, context)`
+allocates one contiguous physical extent for each page-plan segment and
+publishes an `ELF64_BACKING_PLAN` only after every extent has been initialized
+and populated. Each allocation is tagged `PAGE_OWNER_USER_IMAGE`. Before
+accessing it, the kernel resolves the complete extent through the installed
+direct map and verifies the active supervisor RW+NX translation and WB cache
+policy. It registers one generation-bound page-access range per extent and
+zeroes the entire extent through that verified alias.
+
+The materializer copies only the segment's original `p_filesz` bytes at the
+retained first-page offset. It compares the copied file bytes against the
+source image, checks the `p_memsz - p_filesz` BSS suffix is zero, and checks
+the unused page prefix and tail padding are also zero. Allocation, access
+registration, zeroing, and failure publication are bounded by the existing
+allocator, page-access, and direct-map contracts. The QEMU boot smoke executes
+this assembly routine on a two-segment static ELF fixture (RX file-backed and
+RW BSS-only), verifies both owner-ledger extents and the access-registry
+generation, and requires the explicit success marker before READY.
+
+M208 deliberately stops before process mapping: no user PTE is installed and
+the active kernel root remains supervisor-only at the ELF entry address.
+M209 will consume the returned backing plan to map each physical extent at its
+ELF virtual-page base in a separate private inactive root using exact RX or
+RW+NX user permissions, verify the translations and ledger, and then unmap
+the test process image. User-stack setup and CPL3 entry remain later work.
+
 ## Accepted image ABI
 
 - ELF class: ELF64, little-endian, current version, System V ABI.

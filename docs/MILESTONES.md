@@ -220,3 +220,4 @@ Notes:
 | M205 | Validate bounded static ELF64 ET_EXEC load plans | docs/ELF_LOADER.md + QEMU boot smoke and malformed/valid ELF64 reference tests |
 | M206 | Build disjoint 4-KiB user mapping extents from validated ELF64 segments | docs/ELF_LOADER.md + QEMU page-plan smoke and ELF64 page-plan reference tests |
 | M207 | Verify user RX and RW+NX mappings in a private inactive root | docs/PAGING_SPACE.md + QEMU user-permission boot gate |
+| M208 | Allocate and populate physical backing for validated ELF64 page plans | docs/ELF_LOADER.md + QEMU backing-population boot gate and ELF64 backing reference tests |
