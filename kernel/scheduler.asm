@@ -11,6 +11,8 @@ global kernel_scheduler_ap_init
 global kernel_scheduler_ap_idle
 extern arch_serial_write
 extern kernel_scheduler_report_ready
+extern paging_smp_global_info_pointer
+extern paging_smp_cpu_online
 section .text progbits alloc exec nowrite align=16
 
 ; Initialize the AP's scheduler-local context without admitting it online.
@@ -111,15 +113,42 @@ kernel_scheduler_ap_idle:
     jne .ap_scheduler_idle_fault
     mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING
     mfence
+.ap_scheduler_admission_wait:
+    cmp dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags], (AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_OFFLINE | AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ADMIT_REQUEST)
+    je .ap_scheduler_admission_requested
+    pause
+    jmp .ap_scheduler_admission_wait
+.ap_scheduler_admission_requested:
+    ; The BSP installs the immutable TLB-IPI sender before requesting admission.
+    ; This CPU publishes its own active root while IF is clear, then enables
+    ; interrupts only after the SMP inventory marks it ONLINE.
+    mov rdi, [rel paging_smp_global_info_pointer]
+    mov esi, [r12 + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
+    mov rdx, cr3
+    and rdx, -4096
+    mov rcx, [r12 + AP_TRAMPOLINE_CPU_LOCAL.root_generation]
+    sub rsp, 8
+    call paging_smp_cpu_online
+    add rsp, 8
+    test eax, eax
+    jnz .ap_scheduler_admission_failed
+    mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ONLINE
+    mfence
 .ap_scheduler_idle_loop:
-    cli
+    sti
+    or dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_INTERRUPTS_ENABLED
+    mfence
     hlt
     jmp .ap_scheduler_idle_loop
-.ap_scheduler_idle_fault:
-    mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error], 7
+.ap_scheduler_admission_failed:
+    mov [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error], eax
     mfence
     mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FAILED
-    jmp .ap_scheduler_idle_loop
+    jmp .ap_scheduler_idle_fault
+.ap_scheduler_idle_fault:
+    cli
+    hlt
+    jmp .ap_scheduler_idle_fault
 
 ; Synthetic IRQ frames enter each thread with SysV RSP mod 16 = 8.
 kernel_scheduler_init:
