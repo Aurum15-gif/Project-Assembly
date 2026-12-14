@@ -360,4 +360,4 @@ shootdown paths remain separate future milestones.
 
 ## Milestones 195–196 — AP descriptors and local cache qualification
 
-M195 installs the AP's private GDT/TSS/IST state and loads the shared immutable IDT locally. M196 runs the existing AP-local qualification callback before ARRIVED, capturing CPU features, paging, PAT, and MTRRs on the AP and rechecking the complete resource root. BSP retains the global mutation lock until it accepts the cache-qualified ARRIVED tuple. The AP remains offline and IF remains clear.
+M195 installs the AP's private GDT/TSS/IST state and loads the shared immutable IDT locally. M196 synchronizes the BSP's validated PAT and fixed/variable MTRRs to the AP with caching disabled, enables normal caching, captures AP-local CPU/paging/PAT/MTRR state, and rechecks the complete resource root before ARRIVED. BSP retains the global mutation lock until it accepts the cache-qualified ARRIVED tuple. The AP remains offline and IF remains clear.
