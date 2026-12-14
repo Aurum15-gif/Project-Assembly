@@ -3771,6 +3771,10 @@ kernel_idle:
     jnz .ap_scheduler_thread_poll
     jmp .ap_scheduler_delivery_failed
 .ap_scheduler_threads_observed:
+    lea rdi, [rel serial_ap_scheduler_ready]
+    call arch_serial_write
+    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
+    call arch_serial_write_hex64
     jmp .ap_timer_delivery_complete
 .ap_scheduler_delivery_failed:
     cli
@@ -4666,6 +4670,8 @@ serial_ap_timer_count:
     db 'Project Assembly: AP-local APIC timer tick count: ', 0
 serial_ap_timer_skipped:
     db 'Project Assembly: no admitted AP; AP-local timer delivery skipped', 13, 10, 0
+serial_ap_scheduler_ready:
+    db 'Project Assembly: AP-local scheduler threads alternated output a-b-a-b for APIC ID: ', 0
 serial_ap_scheduler_skipped:
     db 'Project Assembly: no admitted AP; AP-local scheduler skipped', 13, 10, 0
 serial_ap_scheduler_failed:
