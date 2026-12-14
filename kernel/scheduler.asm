@@ -43,8 +43,8 @@ kernel_scheduler_ap_init:
     cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_EMPTY
     jne .ap_scheduler_bad_state
     mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
-    test rax, rax
-    jz .ap_scheduler_bad_stack
+    cmp rax, AP_TRAMPOLINE_SCHEDULER_STACK_BYTES
+    jb .ap_scheduler_bad_stack
     test rax, 15
     jnz .ap_scheduler_bad_stack
 
