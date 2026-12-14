@@ -14,6 +14,15 @@ Discord, Steam, Proton) runs on it unmodified. FreeBSD runs Steam the same way
 with its Linux compatibility layer. Hardware GPU support reuses Linux DRM
 drivers through a compatibility shim, as FreeBSD's LinuxKPI does.
 
+## Stage 3 implementation sequence
+
+M188 establishes bounded BSP TLB-IPI delivery and verifies real self-delivery.
+M189 establishes bounded INIT assert/deassert delivery to an enabled AP while
+leaving that AP waiting for SIPI. Remaining Stage 3 work is to prepare and send
+SIPI through the validated low-memory trampoline, install per-CPU GDT/TSS/IST
+and scheduler state, admit APs, and implement remote TLB shootdown. Stage 3
+remains incomplete until every QEMU vCPU is online and runs threads.
+
 ## Rules for every stage
 
 - Work on the **earliest unfinished stage** only.
