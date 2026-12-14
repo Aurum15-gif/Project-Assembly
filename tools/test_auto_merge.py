@@ -45,6 +45,7 @@ def pull_request(*, draft=False, head_sha="abc123", labels=()):
         "state": "open",
         "draft": draft,
         "head": {"sha": head_sha},
+        "base": {"ref": "main"},
         "labels": [{"name": label} for label in labels],
     }
 
@@ -74,6 +75,16 @@ class AutoMergeTests(unittest.TestCase):
         opener = QueueOpener([])
         result = merge_passing_pull_request("owner/repo", "abc123", "token", opener=opener)
         self.assertEqual(result, "no-open-pr")
+        self.assertEqual(len(opener.requests), 1)
+
+    def test_pull_request_targeting_another_branch_is_not_merged(self):
+        wrong_base = pull_request()
+        wrong_base["base"]["ref"] = "release"
+        opener = QueueOpener([[wrong_base]])
+        self.assertEqual(
+            merge_passing_pull_request("owner/repo", "abc123", "token", opener=opener),
+            "no-open-pr",
+        )
         self.assertEqual(len(opener.requests), 1)
 
     def test_draft_pull_request_is_not_merged(self):
