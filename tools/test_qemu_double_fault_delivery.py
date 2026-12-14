@@ -8,7 +8,7 @@ import threading
 import unittest
 from pathlib import Path
 
-from qemu_boot_test import (APIC_TIMER_MARKER, BOOT_PROGRESS_MARKERS, FATAL_MARKERS, READY_MARKER, SCHEDULER_MARKER, SCHEDULER_OUTPUT_SEQUENCE)
+from qemu_boot_test import (APIC_TIMER_MARKER, AP_INIT_MARKER, AP_INIT_COMPLETE_MARKER, BOOT_PROGRESS_MARKERS, FATAL_MARKERS, READY_MARKER, SCHEDULER_MARKER, SCHEDULER_OUTPUT_SEQUENCE)
 from qemu_double_fault_delivery_test import (
     DOUBLE_FAULT_BAD_RSP,
     DOUBLE_FAULT_DELIVERY_MARKER,
@@ -30,6 +30,9 @@ def _ready_markers(markers=BOOT_PROGRESS_MARKERS):
     progress = list(markers)
     if APIC_TIMER_MARKER in progress:
         progress[progress.index(APIC_TIMER_MARKER)] += " 0000000000000001"
+    if AP_INIT_COMPLETE_MARKER in progress:
+        index = progress.index(AP_INIT_COMPLETE_MARKER)
+        progress.insert(index, AP_INIT_MARKER + " 0000000000000001")
     if SCHEDULER_MARKER in progress:
         progress.insert(progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE)
     return tuple(progress)

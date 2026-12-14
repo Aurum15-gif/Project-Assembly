@@ -1,7 +1,8 @@
 ; Project Assembly BSP Local APIC discovery, fixed-IPI transport, and
-; startup-sequence ABI. Discovery/planning remain read-only; the fixed-IPI
-; sender uses only the already-enabled BSP APIC mode and caller-authorized
-; xAPIC mapping. It does not enable APIC mode or send INIT/SIPI.
+; startup-sequence ABI. Discovery/planning remain read-only. The fixed TLB-IPI
+; sender uses only the already-enabled BSP APIC mode; the separate bounded INIT
+; sender requires the owner lock and the caller-authorized xAPIC mapping or
+; x2APIC MSR path. Neither routine enables APIC mode or sends a SIPI.
 
 %define APIC_INFO_FLAG_VALID             (1 << 0)
 %define APIC_INFO_FLAG_ENABLED           (1 << 1)
@@ -41,6 +42,8 @@
 %define APIC_ICR_INIT_ASSERT             0x0000C500
 %define APIC_ICR_INIT_DEASSERT           0x00008500
 %define APIC_ICR_STARTUP_BASE            0x00000600
+%define APIC_INIT_DELAY_PIT_TICKS         11932
+%define APIC_INIT_DELAY_POLL_BUDGET      0x01000000
 
 struc APIC_INFO
     .flags:                         resd 1
@@ -84,6 +87,11 @@ endstruc
 ; apic_send_fixed_ipi(RDI=APIC_INFO*, RSI=destination APIC ID, EDX=vector)
 ; -> APIC_STATUS_*. Only PAGING_SMP_VECTOR_TLB is accepted. Caller must have
 ; IF=0 and own the global paging mutation lock. Delivery polling is bounded.
+;
+; apic_send_init_sequence(RDI=APIC_INFO*, RSI=prepared APIC_IPI_SEQUENCE*)
+; -> APIC_STATUS_*. Requires IF=0 and the owner-verified mutation lock. Sends
+; INIT assert/deassert with finite ICR polling and two bounded 10-ms PIT-channel-2
+; delays. It deliberately does not send SIPI; the target AP remains waiting for one.
 ;
 ; apic_send_tlb_ipi is the PAGING_SMP_INFO.send_ipi callback. It validates the
 ; destination descriptor/request generation, then delegates to the fixed-IPI

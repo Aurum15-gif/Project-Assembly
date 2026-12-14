@@ -1,5 +1,23 @@
 # Implementation Status
 
+## Current validation snapshot — M189 bounded AP INIT transport (December 13, 2026)
+
+M189 adds a bounded INIT assert/deassert transport to the first enabled
+non-BSP processor in the validated MADT inventory. The APIC sequence builder
+remains read-only; the new sender consumes its prepared command template under
+the owner-verified mutation lock with IF clear. xAPIC uses the guarded UC ICR
+mapping and x2APIC writes the full destination ID to the ICR MSR. Both paths
+have finite delivery-status polling. Two 10-ms INIT delays use bounded PIT
+channel-2 polling.
+
+The QEMU startup gate now requires the selected APIC ID in serial output and
+checks that the SMP online count remains one. INIT leaves the AP waiting for
+SIPI; M189 does not send SIPI, execute the trampoline, install per-AP
+descriptors, or admit an AP. Remote TLB shootdown remains unimplemented.
+
+Native self-hosted validation is pending at this checkpoint. Physical-hardware
+qualification has not been performed.
+
 ## Current validation snapshot — M176 startup activation-readiness gate (December 12, 2026)
 
 The validated development line is

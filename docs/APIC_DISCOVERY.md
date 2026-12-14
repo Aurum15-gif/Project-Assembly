@@ -26,6 +26,24 @@ shootdown requests. AP admission remains gated until AP startup has installed
 per-CPU resources and descriptors and the target CPU has passed
 `paging_smp_cpu_online`.
 
+## Milestone 189 — bounded AP INIT delivery
+
+After the PIT-referenced BSP timer gate, startup selects the first enabled
+non-BSP processor from the validated MADT inventory and builds the existing
+INIT/SIPI command template. Under the owner-verified mutation lock with IF
+clear, `apic_send_init_sequence` sends only INIT assert and INIT deassert.
+xAPIC uses the guarded UC ICR mapping; x2APIC writes the full destination ID
+and command to the ICR MSR. Both modes poll ICR delivery with a finite budget.
+PIT channel 2 supplies two bounded 10-ms INIT delays without assuming a TSC
+frequency.
+
+The QEMU boot gate requires the APIC ID of the target AP in a serial marker and
+requires the SMP online count to remain exactly one. The AP is left in
+wait-for-SIPI state. M189 does not send SIPI, execute the trampoline, allocate
+per-AP execution resources, or admit an AP to the scheduler. The existing
+fixed TLB IPI transport remains separate and is still exercised by the BSP
+self-delivery smoke.
+
 ## Milestone 184 — bounded PIT reference polling
 
 The one-second Stage 1 timer gate uses 100 PIT channel-2 intervals of 11,932
@@ -71,16 +89,21 @@ receive the BSP self-IPI. The QEMU boot gate requires the serial marker `Project
 standard and exception-delivery boot gates parse that count rather than accepting the marker alone.
 
 The timer test does not configure the I/O APIC, unmask legacy PIC interrupts,
-route external devices, send INIT/SIPI, or start APs. M188 separately sends
+or route external devices. M189 separately sends bounded INIT assert/deassert
+commands to the first enabled AP, leaving it in wait-for-SIPI state. On a
+single-processor topology with no AP candidate, this stage records a clean
+skip and continues without failing boot. M188 sends
 one fixed TLB-vector IPI to the BSP as a transport smoke. The BSP remains the
-only online processor; the existing AP-start command-template helper remains
-a pure preparation API.
+only online processor; AP per-CPU initialization, SIPI/trampoline execution,
+admission, and scheduling remain future work.
 
 Milestone 75 adds a separate, packaged AP trampoline image and a mailbox
 preparation helper. See `docs/AP_TRAMPOLINE.md` for its image/ABI, transition,
 and activation boundary. The BSP probe and INIT/SIPI command-template format
 below remain read-only; the v75 helper only fills the SIPI vector after its
-below-1-MiB page/root provenance callbacks succeed. No code sends the command.
+below-1-MiB page/root provenance callbacks succeed. M189 sends INIT only; SIPI
+delivery remains disabled until the trampoline's execution environment and
+per-CPU resources are ready.
 
 ## Scope
 
@@ -88,9 +111,9 @@ Milestone 74 established a read-only BSP Local APIC preflight and a pure
 INIT/SIPI command-template builder. Those discovery and planning routines
 remain read-only. Stage 1's Milestone 183 timer path is a separate, explicit
 post-handoff operation: it uses the already-probed APIC mode and, in xAPIC
-mode, the guarded UC LAPIC mapping. It does not configure the I/O APIC, route
-external devices, send INIT/SIPI, or start an application processor. M188's
-fixed TLB IPI is a separate post-handoff transport path.
+mode, the guarded UC LAPIC mapping. It does not configure the I/O APIC or route external devices. M189 adds a
+separate post-handoff INIT-only AP transport; SIPI and AP admission remain
+disabled. M188's fixed TLB IPI is a separate post-handoff transport path.
 
 The ACPI/MADT startup order was corrected in this milestone. The validated
 usable-memory plan and direct-map cache-policy checks now complete before

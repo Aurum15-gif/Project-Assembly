@@ -2353,6 +2353,7 @@ for token in (
     "GLOBAL apic_probe_bsp",
     "GLOBAL apic_prepare_startup_sequence",
     "GLOBAL apic_send_fixed_ipi",
+    "GLOBAL apic_send_init_sequence",
     "GLOBAL apic_send_tlb_ipi",
     "mov ecx, APIC_MSR_BASE",
     "rdmsr",
@@ -2373,7 +2374,7 @@ for token in (
 apic_read_only = APIC.split("apic_probe_bsp:", 1)[1].split("apic_send_fixed_ipi:", 1)[0]
 if re.search(r"(?im)^\s*wrmsr\b|^\s*invlpg\b|^\s*mov\s+cr[034]\b|^\s*out\b", apic_read_only):
     raise AssertionError("BSP APIC discovery and startup planning must remain read-only")
-fixed_sender = APIC.split("apic_send_fixed_ipi:", 1)[1].split("apic_send_tlb_ipi:", 1)[0]
+fixed_sender = APIC.split("apic_send_fixed_ipi:", 1)[1].split("apic_send_init_sequence:", 1)[0]
 for token in ("paging_global_lock_is_owned", "PAGING_SMP_VECTOR_TLB",
               "APIC_ICR_DELIVERY_STATUS", "pause", "wrmsr"):
     if token not in fixed_sender:
@@ -2397,11 +2398,17 @@ for earlier, later in (
         raise AssertionError(f"BSP APIC startup ordering is invalid: {earlier} must precede {later}")
 if KERNEL.count("call acpi_discover") != 1 or KERNEL.count("call madt_parse") != 1:
     raise AssertionError("ACPI root and MADT discovery must each execute exactly once")
-if ("call apic_prepare_startup_sequence" in KERNEL or
-        "call ap_trampoline_prepare" in KERNEL or
-        "APIC_ICR_INIT_ASSERT" in KERNEL or
+if ("call ap_trampoline_prepare" in KERNEL or
+        "call apic_send_sipi" in KERNEL or
         "APIC_ICR_STARTUP_BASE" in KERNEL):
-    raise AssertionError("INIT/SIPI AP startup must remain disconnected from startup")
+    raise AssertionError("SIPI/trampoline AP startup must remain disconnected from startup")
+if ("call apic_prepare_startup_sequence" not in KERNEL or
+        "call apic_send_init_sequence" not in KERNEL or
+        "serial_ap_init_ready" not in KERNEL or
+        "serial_ap_init_skipped" not in KERNEL or
+        "serial_ap_init_complete" not in KERNEL or
+        "PAGING_SMP_INFO.online_count], 1" not in KERNEL):
+    raise AssertionError("bounded AP INIT transport and offline-state gate are not connected")
 if ("call paging_smp_set_ipi_sender" not in KERNEL or
         "call apic_send_fixed_ipi" not in KERNEL or
         "serial_tlb_ipi_ready" not in KERNEL):

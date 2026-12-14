@@ -2,19 +2,26 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — Stage 3 BSP TLB IPI transport (Milestone 188)
+## Current milestone — Stage 3 bounded AP INIT transport (Milestone 189)
 
-M188 installs the fixed TLB shootdown IPI path on the BSP. The xAPIC sender
-uses the guarded UC ICR mapping; x2APIC uses the architectural ICR MSR. Both
-poll delivery completion with a finite budget and only send vector 0xF1. The
-IDT handler validates the current APIC ID, routes live requests to the existing
-generation-based mailbox handler, and sends the mode-specific EOI. Startup
-installs the callback under the owner-aware mutation lock and requires a real
-BSP self-IPI delivery before READY. This validates local transport only:
-application processors remain offline, and remote shootdown/AP startup are
-still pending native validation and later milestones.
+M189 selects the first enabled non-BSP processor from the validated MADT
+inventory and sends a bounded INIT assert/deassert sequence using the probed
+xAPIC or x2APIC ICR transport. Both ICR delivery polls and the two 10-ms PIT
+channel-2 delays have finite budgets. The QEMU boot gate requires the target
+APIC ID in serial output and confirms the SMP online count remains one. The AP
+is left waiting for SIPI; no trampoline executes and no AP is admitted yet.
 
-## Latest completed milestone — Stage 2 scheduler and kernel threads (Milestone 187)
+## Latest completed milestone — Stage 3 BSP TLB IPI transport (Milestone 188)
+
+M188 installs the bounded fixed TLB-vector IPI callback and IDT vector 0xF1.
+The QEMU boot gate requires a real BSP self-IPI to be acknowledged and EOI'd.
+The milestone also corrected the BSP root metadata handoff, CPU inventory
+alignment, and active kernel-covered root validation. Native validation run
+[#49219993115](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/49219993115)
+passed all required checks, including normal boot, NMI, machine-check, and
+double-fault delivery. APs remain PRESENT/OFFLINE after bounded INIT delivery; M190 must send SIPI and execute the validated trampoline before any AP is admitted.
+
+## Previous completed milestone — Stage 2 scheduler and kernel threads (Milestone 187)
 
 The BSP local APIC timer is configured in periodic mode after the sealed
 kernel-root handoff. IDT vector 32 dispatches a registered callback, counts
@@ -41,14 +48,14 @@ The xAPIC register page is admitted only through the exact guarded UC mapping
 transaction, including complete page-access registry reconstruction,
 all-root alias-manifest refresh, and lifecycle-ledger publication. x2APIC
 uses architectural MSRs and skips the legacy MMIO mapping. Both legacy PICs
-remain masked. This milestone does not route external-device interrupts,
-send INIT/SIPI, or start APs. M188 adds the fixed TLB-vector IPI path and a BSP self-delivery smoke.
+remain masked. This milestone does not route external-device interrupts or admit APs. M189 sends INIT assert/deassert to one enabled AP but leaves it waiting for SIPI; M188 provides the separate fixed TLB-vector IPI path and BSP self-delivery smoke.
 
 The Stage 1 done-when test passed on the merged M184 head in
 [native validation run #49205951441](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/49205951441).
 The Stage 1 timer, M185 breakpoint context-preservation, and M187 scheduler
-tests passed in native validation. M188's real BSP self-IPI test is pending
-native assembly/link and QEMU/OVMF validation.
+tests passed in native validation. M188's real BSP self-IPI test passed in native validation run
+[#49219993115](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/49219993115).
+M189's bounded AP INIT delivery is under native validation.
 ## Roadmap
 
 The 1.0 goal and the ordered stages to reach it are in [ROADMAP.md](ROADMAP.md).
@@ -57,7 +64,7 @@ The 1.0 goal and the ordered stages to reach it are in [ROADMAP.md](ROADMAP.md).
 
 Full list of every milestone (M0 onward): [`docs/MILESTONES.md`](docs/MILESTONES.md).
 
-See [docs/MILESTONE_HISTORY.md](docs/MILESTONE_HISTORY.md) for milestones 63–188, and
+See [docs/MILESTONE_HISTORY.md](docs/MILESTONE_HISTORY.md) for milestones 63–189, and
 [docs/progress/](docs/progress/) for per-milestone progress notes.
 
 ## Kernel and platform foundation

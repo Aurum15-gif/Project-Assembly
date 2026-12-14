@@ -14,6 +14,7 @@ BUILD = (ROOT / "build.sh").read_text()
 MAKE = (ROOT / "Makefile").read_text()
 
 OK, INVALID, UNSUPPORTED, STATE, ID_MISMATCH, BASE_MISMATCH, DUPLICATE, CAPACITY = range(8)
+LOCK, TIMEOUT = 8, 9
 APIC_FEATURE = 1 << 4
 MSR_FEATURE = 1 << 2
 X2APIC_FEATURE = 1 << 7
@@ -133,7 +134,7 @@ def prepare_sequence(probe: Probe, destination: int) -> tuple[int, dict[str, int
         return STATE, None
     if not 0 <= destination <= 0xFFFFFFFF or destination == probe.bsp_id:
         return INVALID, None
-    if probe.mode == 1 and destination > 0xFF:
+    if probe.mode == 1 and destination >= 0xFF:
         return UNSUPPORTED, None
     # INIT/SIPI is only planned for MADT-enabled CPUs. Online-capable-only
     # entries need the distinct ACPI processor-hotplug enable procedure first.
@@ -150,6 +151,21 @@ def prepare_sequence(probe: Probe, destination: int) -> tuple[int, dict[str, int
         "startup_low_base": ICR_STARTUP_BASE,
     }
 
+
+def send_init_sequence(probe: Probe, sequence: dict[str, int] | None, *,
+                       lock_owned: bool = True, interrupts_disabled: bool = True,
+                       delivery_complete: bool = True, delay_ok: bool = True) -> int:
+    if probe.status != OK or sequence is None:
+        return STATE
+    if not lock_owned or not interrupts_disabled:
+        return LOCK
+    destination = sequence.get("destination_id", -1)
+    status, expected = prepare_sequence(probe, destination)
+    if status != OK or expected is None or sequence != expected:
+        return INVALID if status == OK else status
+    if not delivery_complete or not delay_ok:
+        return TIMEOUT
+    return OK
 
 class ApicDiscoveryModelTests(unittest.TestCase):
     def test_valid_xapic_probe(self) -> None:
@@ -301,6 +317,7 @@ class ApicDiscoveryModelTests(unittest.TestCase):
 
     def test_startup_sequence_rejects_xapic_destination_overflow(self) -> None:
         p = probe_bsp()
+        self.assertEqual(prepare_sequence(p, 0xFF)[0], UNSUPPORTED)
         self.assertEqual(prepare_sequence(p, 0x100)[0], UNSUPPORTED)
 
     def test_startup_sequence_refuses_invalid_probe(self) -> None:
@@ -312,6 +329,36 @@ class ApicDiscoveryModelTests(unittest.TestCase):
         self.assertEqual(status, OK)
         assert seq is not None
         self.assertEqual(seq["startup_low_base"] & 0xFF, 0)
+
+    def test_bounded_xapic_init_transport_requires_lock_and_delays(self) -> None:
+        p = probe_bsp()
+        status, seq = prepare_sequence(p, 1)
+        self.assertEqual(status, OK)
+        self.assertEqual(send_init_sequence(p, seq), OK)
+        self.assertEqual(send_init_sequence(p, seq, lock_owned=False), LOCK)
+        self.assertEqual(send_init_sequence(p, seq, interrupts_disabled=False), LOCK)
+        self.assertEqual(send_init_sequence(p, seq, delivery_complete=False), TIMEOUT)
+        self.assertEqual(send_init_sequence(p, seq, delay_ok=False), TIMEOUT)
+
+    def test_bounded_x2apic_init_transport_preserves_full_destination(self) -> None:
+        p = probe_bsp(features=APIC_FEATURE | MSR_FEATURE | X2APIC_FEATURE,
+                      apic_base_msr=APIC_ENABLED | APIC_BSP | APIC_X2 | 0xFEE00000,
+                      processors=(Processor(0, 0x123, 1, 9), Processor(1, 0x124, 1, 9)),
+                      x2apic_id=0x123)
+        status, seq = prepare_sequence(p, 0x124)
+        self.assertEqual(status, OK)
+        assert seq is not None
+        self.assertEqual(send_init_sequence(p, seq), OK)
+        self.assertEqual(seq["destination_high"], 0x124)
+
+    def test_init_transport_rejects_malformed_or_sipi_modified_template(self) -> None:
+        p = probe_bsp()
+        status, seq = prepare_sequence(p, 1)
+        self.assertEqual(status, OK)
+        assert seq is not None
+        self.assertEqual(send_init_sequence(p, {**seq, "init_assert_low": 0}), INVALID)
+        self.assertEqual(send_init_sequence(p, {**seq, "startup_low_base": 0x601}), INVALID)
+        self.assertEqual(send_init_sequence(p, {**seq, "destination_id": p.bsp_id}), INVALID)
 
 
 class ApicSourceContractTests(unittest.TestCase):
@@ -332,8 +379,27 @@ class ApicSourceContractTests(unittest.TestCase):
         self.assertIn("%define APIC_MSR_X2APIC_ICR              0x830", ABI)
         self.assertIn("%define APIC_MSR_X2APIC_EOI              0x80B", ABI)
 
+    def test_init_sender_is_bounded_and_sends_only_init_assert_deassert(self) -> None:
+        sender = ASM.split("apic_send_init_sequence:", 1)[1].split(
+            "apic_tlb_ipi_eoi:", 1
+        )[0]
+        for token in (
+            "paging_global_lock_is_owned", "test rax, 0x200",
+            "APIC_ICR_INIT_ASSERT", "APIC_ICR_INIT_DEASSERT",
+            "APIC_MSR_X2APIC_ICR", "APIC_XAPIC_ICR_LOW_OFFSET",
+            "APIC_XAPIC_ICR_HIGH_OFFSET", "APIC_ICR_DELIVERY_STATUS",
+            "APIC_ICR_POLL_BUDGET", "APIC_INIT_DELAY_PIT_TICKS",
+            "APIC_INIT_DELAY_POLL_BUDGET", "APIC_STATUS_TIMEOUT",
+            "PAGING_SMP_INFO.online_count", "mov r11d, eax", "mov eax, r11d",
+            "pause", "wrmsr",
+        ):
+            self.assertIn(token, sender)
+        self.assertIn("call .delay_10ms", sender)
+        self.assertNotIn("mov eax, [r13 + APIC_IPI_SEQUENCE.startup_low_base]", sender)
+        self.assertIn("APIC_INIT_DELAY_POLL_BUDGET", sender)
+
     def test_fixed_ipi_sender_is_bounded_and_lock_owned(self) -> None:
-        sender = ASM.split("apic_send_fixed_ipi:", 1)[1].split("apic_send_tlb_ipi:", 1)[0]
+        sender = ASM.split("apic_send_fixed_ipi:", 1)[1].split("apic_send_init_sequence:", 1)[0]
         for token in (
             "paging_global_lock_is_owned", "test rax, 0x200",
             "apic_info_record", "cmp r12, rax", "lapic_mapping_status",
@@ -371,12 +437,36 @@ class ApicSourceContractTests(unittest.TestCase):
         self.assertIn(".sequence_record_type_ok:", ASM)
         self.assertIn("APIC_INFO.reserved1", ASM)
 
-    def test_startup_sequence_is_only_a_template(self) -> None:
+    def test_startup_sequence_builder_remains_hardware_read_only(self) -> None:
         self.assertIn("GLOBAL apic_prepare_startup_sequence", ASM)
         self.assertIn("APIC_ICR_INIT_ASSERT", ASM)
         self.assertIn("APIC_ICR_INIT_DEASSERT", ASM)
         self.assertIn("APIC_ICR_STARTUP_BASE", ASM)
         self.assertIn("SIPI vector bits remain zero", ASM)
+        builder = ASM.split("apic_prepare_startup_sequence:", 1)[1].split(
+            "apic_send_fixed_ipi:", 1
+        )[0]
+        self.assertNotIn("wrmsr", builder.lower())
+        self.assertNotIn("out ", builder.lower())
+
+    def test_init_transport_is_bounded_and_requires_owned_lock(self) -> None:
+        self.assertIn("GLOBAL apic_send_init_sequence", ASM)
+        sender = ASM.split("apic_send_init_sequence:", 1)[1].split(
+            "apic_tlb_ipi_eoi:", 1
+        )[0]
+        for token in (
+            "pushfq", "test rax, 0x200", "call paging_global_lock_is_owned",
+            "APIC_ICR_INIT_ASSERT", "APIC_ICR_INIT_DEASSERT",
+            "APIC_ICR_POLL_BUDGET", "APIC_INIT_DELAY_POLL_BUDGET",
+            "APIC_INIT_DELAY_PIT_TICKS", "mov r11d, eax", "mov eax, r11d",
+            "APIC_XAPIC_ICR_HIGH_OFFSET",
+            "APIC_XAPIC_ICR_LOW_OFFSET", "APIC_MSR_X2APIC_ICR",
+            "APIC_STATUS_TIMEOUT",
+        ):
+            self.assertIn(token, sender)
+        self.assertIn("call apic_send_init_sequence", ENTRY)
+        self.assertIn("call apic_prepare_startup_sequence", ENTRY)
+        self.assertIn("serial_ap_init_ready", ENTRY)
 
     def test_acpi_and_madt_discovery_precede_smp_initialization(self) -> None:
         self.assertLess(ENTRY.index("call acpi_discover"), ENTRY.index("call madt_parse"))
@@ -385,20 +475,23 @@ class ApicSourceContractTests(unittest.TestCase):
         self.assertEqual(ENTRY.count("call acpi_discover"), 1)
         self.assertEqual(ENTRY.count("call madt_parse"), 1)
 
-    def test_startup_keeps_ap_start_and_apic_writes_disabled(self) -> None:
-        # Stage 1: APIC timer programming (wrmsr) and interrupt enable (sti)
-        # are allowed only after the BSP runs on the sealed kernel root.
+    def test_startup_keeps_ap_startup_after_kernel_root_and_before_sipi(self) -> None:
+        # APIC timer programming is still forbidden before the BSP root switch.
         import re
         activation = ENTRY.index("call paging_root_set_activate_kernel_root")
         before = ENTRY[:activation]
         for forbidden in (r"(?m)^\s*wrmsr\b", r"(?m)^\s*sti\b"):
             self.assertIsNone(re.search(forbidden, before, flags=re.IGNORECASE))
         self.assertIsNone(re.search(r"(?m)^\s*invlpg\b", ENTRY, flags=re.IGNORECASE))
-        self.assertIn("AP startup remains offline", ENTRY)
-        self.assertNotIn("call apic_prepare_startup_sequence", ENTRY)
+        prepare = ENTRY.index("call apic_prepare_startup_sequence")
+        init = ENTRY.index("call apic_send_init_sequence")
+        callback = ENTRY.index("call paging_smp_set_ipi_sender")
+        self.assertLess(activation, prepare)
+        self.assertLess(prepare, init)
+        self.assertLess(init, callback)
         self.assertNotIn("call ap_trampoline_prepare", ENTRY)
-        self.assertNotIn("APIC_ICR_INIT_ASSERT", ENTRY)
-        self.assertNotIn("APIC_ICR_STARTUP_BASE", ENTRY)
+        self.assertIn("AP remains offline pending", ENTRY)
+        self.assertIn("SIPI/trampoline admission", ENTRY)
 
     def test_startup_apic_probe_is_nonfatal_and_after_smp_initialization(self) -> None:
         self.assertIn("call apic_probe_bsp", ENTRY)
