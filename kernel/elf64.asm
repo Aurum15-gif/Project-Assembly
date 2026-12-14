@@ -25,6 +25,7 @@ extern page_allocator_release
 extern page_access_init
 extern page_access_register_verified
 extern page_access_zero_owned
+extern page_access_owner_contains
 extern page_allocator_mapping_resolve_direct_alias
 extern page_allocator_mapping_resolve_direct_alias_one
 extern page_allocator_mapping_table_allocate
@@ -1236,9 +1237,10 @@ kernel_elf64_materialize_backing:
     ret
 
 ; M210: build the bootstrap process-entry stack in the already materialized
-; user stack extent. The entire 16-KiB extent is resolved through the verified
-; writable active-root alias; user virtual addresses in the frame are never
-; dereferenced by the kernel.
+; user stack extent. The full range must still be owned by PAGE_OWNER_USER_IMAGE,
+; its page-access registry generation must match the allocator, and the whole
+; extent is resolved through the verified writable active-root alias. User
+; virtual addresses in the frame are never dereferenced by the kernel.
 ;
 ; RDI=valid ELF64_PAGE_PLAN, RSI=valid ELF64_BACKING_PLAN,
 ; RDX=valid ELF64_BACKING_CONTEXT.
@@ -1344,6 +1346,20 @@ kernel_elf64_prepare_initial_stack:
     je .stack_backing
     cmp qword [r12 + ELF64_BACKING_CONTEXT.page_access_ranges], 0
     je .stack_backing
+    mov rax, [r12 + ELF64_BACKING_CONTEXT.allocator_info]
+    mov rdx, [rax + PAGE_ALLOCATOR_INFO.generation]
+    mov rax, [r12 + ELF64_BACKING_CONTEXT.page_access_info]
+    cmp rdx, [rax + PAGE_ACCESS_INFO.allocator_generation]
+    jne .stack_backing
+    mov rsi, [r14 + ELF64_BACKING_SEGMENT.physical_base]
+    mov rdx, rsi
+    add rdx, (ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE)
+    jc .stack_backing
+    mov rdi, [r12 + ELF64_BACKING_CONTEXT.allocator_info]
+    mov ecx, PAGE_OWNER_USER_IMAGE
+    call page_access_owner_contains
+    test eax, eax
+    jnz .stack_backing
     mov rdx, [r12 + ELF64_BACKING_CONTEXT.direct_alias_context]
     test rdx, rdx
     jz .stack_backing
