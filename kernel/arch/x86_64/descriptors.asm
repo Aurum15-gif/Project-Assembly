@@ -18,6 +18,7 @@ global arch_init_ap_descriptors
 global arch_capture_transition_state
 global arch_register_timer_irq_handler
 global isr_ap_timer_irq33
+extern kernel_scheduler_ap_timer_interrupts
 global kernel_breakpoint_count
 global kernel_breakpoint_test_rsp
 global kernel_breakpoint_test_rflags
@@ -588,6 +589,7 @@ isr_timer_irq_common:
 isr_ap_timer_irq33:
     push qword 0
     push qword 33
+    inc qword [rel kernel_scheduler_ap_timer_interrupts]
     cld
     push rax
     push rbx
