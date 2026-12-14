@@ -2961,7 +2961,7 @@ kernel_idle:
     jne .elf64_plan_failed
     cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.entry_point], 0x400000
     jne .elf64_plan_failed
-    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count], 1
+    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count], 2
     jne .elf64_plan_failed
     cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.file_offset], 0x1000
     jne .elf64_plan_failed
@@ -2974,6 +2974,18 @@ kernel_idle:
     cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.flags], (ELF64_PF_R | ELF64_PF_X)
     jne .elf64_plan_failed
     cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.alignment], 0x1000
+    jne .elf64_plan_failed
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.file_offset], 0x1000
+    jne .elf64_plan_failed
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.virtual_address], 0x401000
+    jne .elf64_plan_failed
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.file_size], 0
+    jne .elf64_plan_failed
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.memory_size], 16
+    jne .elf64_plan_failed
+    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.flags], (ELF64_PF_R | ELF64_PF_W)
+    jne .elf64_plan_failed
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT_size + ELF64_LOAD_SEGMENT.alignment], 0x1000
     jne .elf64_plan_failed
     lea rdi, [rel serial_kernel_elf64_plan_ready]
     call arch_serial_write
