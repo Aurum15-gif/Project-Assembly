@@ -8,8 +8,9 @@ The BSP local APIC timer is configured in periodic mode after the sealed
 kernel-root handoff. IDT vector 32 dispatches a registered callback, counts
 hardware timer deliveries, and sends the mode-specific EOI in xAPIC or
 x2APIC mode. Startup also verifies that a kernel breakpoint exception (vector
-3) returns through the normalized exception frame and IRETQ. The one-second
-PIT-referenced timer gate remains required before READY.
+3) returns through IRETQ with all 15 general-purpose registers, RSP, and the
+tested DF/IF RFLAGS state preserved. The one-second PIT-referenced timer gate
+remains required before READY.
 
 The xAPIC register page is admitted only through the exact guarded UC mapping
 transaction, including complete page-access registry reconstruction,
