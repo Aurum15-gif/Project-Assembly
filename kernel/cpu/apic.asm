@@ -33,7 +33,7 @@ EXTERN lapic_mapping_status
 
 ; Enable the executing AP's local APIC software interface before it is
 ; admitted ONLINE. INIT may leave SVR software-enable clear even though the
-; BSP's local APIC is already enabled. No timer is programmed here.
+; BSP's local APIC is already enabled. Timer programming is a separate call.
 ; Returns APIC_STATUS_*.
 apic_enable_local:
     push rbx
