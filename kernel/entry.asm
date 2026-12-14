@@ -4313,9 +4313,7 @@ draw_rectangle:
     ret
 
 kernel_irq_smoke_handler:
-    ; The registered callback serves BSP vector 32 and AP-local vector 33.
-    ; Vector 33 must arrive with IF set; it dispatches only to the AP-local
-    ; tick handler and never reaches the BSP scheduler path.
+    ; Accept BSP vector 32 and AP-local vector 33.
     cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 33
     je .smoke_frame_ap_timer
     cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 32
