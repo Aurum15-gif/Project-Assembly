@@ -150,6 +150,7 @@ extern mmio_registry_authorize_mapping
 extern cache_policy_range_is_uc
 extern paging_smp_init
 extern paging_smp_set_ipi_sender
+extern paging_smp_current_apic_id
 extern paging_global_lock_try_acquire
 extern paging_global_lock_release
 extern apic_send_fixed_ipi
