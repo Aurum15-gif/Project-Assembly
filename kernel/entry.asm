@@ -95,6 +95,7 @@ global ap_startup_code_physical
 global ap_startup_kernel_reservation_count
 global ap_startup_kernel_reservation_base
 global ap_startup_kernel_reservation_length
+global ap_startup_kernel_reservation_match_count
 extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
@@ -3237,6 +3238,8 @@ kernel_idle:
     call arch_serial_write_hex64
     mov rdi, [rel ap_startup_kernel_reservation_length]
     call arch_serial_write_hex64
+    mov edi, [rel ap_startup_kernel_reservation_match_count]
+    call arch_serial_write_hex64
     mov rdi, [rel ap_startup_owned_virtual_page]
     call arch_serial_write_hex64
     mov rdi, [rel ap_startup_owned_actual_physical]
@@ -4482,6 +4485,8 @@ ap_startup_kernel_reservation_base:
     resq 1
 ap_startup_kernel_reservation_length:
     resq 1
+ap_startup_kernel_reservation_match_count:
+    resd 1
 ap_startup_owned_virtual_page:
     resq 1
 ap_startup_owned_actual_physical:
