@@ -170,7 +170,7 @@ class QemuBootHarnessTests(unittest.TestCase):
         ), "INCOMPLETE")
         conflicting = skipped.replace(
             AP_INIT_SKIPPED_MARKER,
-            AP_INIT_SKIPPED_MARKER + "\\n" + marker,
+            AP_INIT_SKIPPED_MARKER + "\n" + marker,
         )
         self.assertEqual(classify_serial_output(conflicting), "INCOMPLETE")
 
