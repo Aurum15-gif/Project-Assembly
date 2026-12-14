@@ -43,6 +43,7 @@ EXTERN ap_startup_code_physical
 EXTERN ap_startup_kernel_reservation_count
 EXTERN ap_startup_kernel_reservation_base
 EXTERN ap_startup_kernel_reservation_length
+EXTERN ap_startup_kernel_reservation_match_count
 EXTERN paging_capture_context
 EXTERN cache_policy_capture
 EXTERN cache_policy_range_is_wb
@@ -742,27 +743,32 @@ ap_trampoline_validate_owned_range:
     jz .owned_bad
     test rax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
     jnz .owned_bad
+    mov dword [rel ap_startup_code_range_stage], 61
     cmp rsi, rax
     jb .owned_bad
     mov rdx, [r11 + MEMORY_RESERVATION.length]
     mov [rel ap_startup_kernel_reservation_length], rdx
     test rdx, rdx
     jz .owned_bad
+    mov dword [rel ap_startup_code_range_stage], 62
     add rax, rdx
     jc .owned_bad
+    mov dword [rel ap_startup_code_range_stage], 63
     mov rdx, rsi
     add rdx, PAGE_ALLOCATOR_PAGE_SIZE
     jc .owned_bad
     cmp rdx, rax
     ja .owned_bad                   ; the complete physical page must be reserved
+    mov dword [rel ap_startup_code_range_stage], 64
 .owned_kernel_reservation_next:
     add r11, MEMORY_RESERVATION_size
     dec ecx
     jmp .owned_kernel_reservation_loop
 .owned_kernel_reservation_done:
+    mov [rel ap_startup_kernel_reservation_match_count], r9d
     cmp r9d, 1
     jne .owned_bad
-    mov dword [rel ap_startup_code_range_stage], 7
+    mov dword [rel ap_startup_code_range_stage], 65
 
 .owned_page_advance:
     add r13, PAGE_ALLOCATOR_PAGE_SIZE
