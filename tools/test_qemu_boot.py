@@ -31,6 +31,11 @@ from qemu_boot_test import (
     AP_LOCAL_TIMER_MARKER,
     AP_LOCAL_TIMER_COUNT_MARKER,
     AP_LOCAL_TIMER_SKIPPED_MARKER,
+    AP_LOCAL_SCHEDULER_MARKER,
+    AP_LOCAL_SCHEDULER_A_RUNS_MARKER,
+    AP_LOCAL_SCHEDULER_B_RUNS_MARKER,
+    AP_LOCAL_SCHEDULER_SWITCHES_MARKER,
+    AP_LOCAL_SCHEDULER_SKIPPED_MARKER,
     AP_ONLINE_SKIPPED_MARKER,
     AP_RESOURCE_RESERVED_MARKER,
     AP_RESOURCE_SKIPPED_MARKER,
@@ -53,7 +58,9 @@ from qemu_boot_test import (
     ap_remote_tlb_target_id,
     ap_local_timer_target_id,
     ap_local_timer_tick_count,
+    ap_local_scheduler_target_id,
     missing_ap_local_timer_progress,
+    missing_ap_local_scheduler_progress,
     missing_ap_online_progress,
     missing_ap_remote_tlb_progress,
     missing_ap_trampoline_progress,
@@ -161,6 +168,19 @@ def ready_progress_output(markers=BOOT_PROGRESS_MARKERS, *, ap_init="delivered",
             progress[index] = AP_LOCAL_TIMER_SKIPPED_MARKER
         else:
             raise ValueError("unknown AP timer fixture mode")
+    if AP_LOCAL_SCHEDULER_MARKER in progress:
+        index = progress.index(AP_LOCAL_SCHEDULER_MARKER)
+        if ap_init == "delivered":
+            progress[index] = AP_LOCAL_SCHEDULER_MARKER + " 0000000000000001"
+            progress[index + 1:index + 1] = (
+                AP_LOCAL_SCHEDULER_A_RUNS_MARKER + " 0000000000000001",
+                AP_LOCAL_SCHEDULER_B_RUNS_MARKER + " 0000000000000001",
+                AP_LOCAL_SCHEDULER_SWITCHES_MARKER + " 0000000000000002",
+            )
+        elif ap_init == "skipped":
+            progress[index] = AP_LOCAL_SCHEDULER_SKIPPED_MARKER
+        else:
+            raise ValueError("unknown AP scheduler dispatch fixture mode")
     if SCHEDULER_MARKER in progress:
         progress.insert(progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE)
     return "\n".join((*progress, READY_MARKER))
@@ -205,6 +225,34 @@ class QemuBootHarnessTests(unittest.TestCase):
         output = ready_progress_output(ap_init="skipped")
         self.assertIn(AP_LOCAL_TIMER_SKIPPED_MARKER, output)
         self.assertEqual(missing_ap_local_timer_progress(output), ())
+
+    def test_ap_local_scheduler_requires_both_threads_on_the_admitted_cpu(self):
+        output = ready_progress_output()
+        self.assertEqual(ap_local_scheduler_target_id(output), 1)
+        self.assertEqual(missing_ap_local_scheduler_progress(output), ())
+        wrong_cpu = output.replace(
+            AP_LOCAL_SCHEDULER_MARKER + " 0000000000000001",
+            AP_LOCAL_SCHEDULER_MARKER + " 0000000000000002",
+        )
+        self.assertEqual(missing_ap_local_scheduler_progress(wrong_cpu),
+                         (AP_LOCAL_SCHEDULER_MARKER,))
+        for marker in (AP_LOCAL_SCHEDULER_A_RUNS_MARKER,
+                       AP_LOCAL_SCHEDULER_B_RUNS_MARKER):
+            zero = output.replace(marker + " 0000000000000001",
+                                  marker + " 0000000000000000")
+            self.assertEqual(missing_ap_local_scheduler_progress(zero),
+                             (AP_LOCAL_SCHEDULER_MARKER,))
+        insufficient_switches = output.replace(
+            AP_LOCAL_SCHEDULER_SWITCHES_MARKER + " 0000000000000002",
+            AP_LOCAL_SCHEDULER_SWITCHES_MARKER + " 0000000000000001",
+        )
+        self.assertEqual(missing_ap_local_scheduler_progress(insufficient_switches),
+                         (AP_LOCAL_SCHEDULER_MARKER,))
+
+    def test_no_ap_fixture_requires_explicit_ap_scheduler_skip(self):
+        output = ready_progress_output(ap_init="skipped")
+        self.assertIn(AP_LOCAL_SCHEDULER_SKIPPED_MARKER, output)
+        self.assertEqual(missing_ap_local_scheduler_progress(output), ())
 
     def test_ap_online_marker_must_match_the_started_idle_thread(self):
         output = ready_progress_output()
@@ -615,6 +663,13 @@ class QemuBootHarnessTests(unittest.TestCase):
         fixture_progress.insert(
             ap_timer_index + 1, AP_LOCAL_TIMER_COUNT_MARKER + " 0000000000000001"
         )
+        ap_scheduler_index = fixture_progress.index(AP_LOCAL_SCHEDULER_MARKER)
+        fixture_progress[ap_scheduler_index] = AP_LOCAL_SCHEDULER_MARKER + " 0000000000000001"
+        fixture_progress[ap_scheduler_index + 1:ap_scheduler_index + 1] = [
+            AP_LOCAL_SCHEDULER_A_RUNS_MARKER + " 0000000000000001",
+            AP_LOCAL_SCHEDULER_B_RUNS_MARKER + " 0000000000000001",
+            AP_LOCAL_SCHEDULER_SWITCHES_MARKER + " 0000000000000002",
+        ]
         fixture_progress.insert(
             fixture_progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE
         )
