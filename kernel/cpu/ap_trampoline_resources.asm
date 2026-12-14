@@ -2070,7 +2070,6 @@ ap_trampoline_resources_map_entry:
     mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_CPU_LOCAL
     mov qword [rsp + 128], 0
 .map_local_loop:
-    mov [rel ap_startup_map_transaction_loop_ptr], r12
     mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count]
     cmp rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_page_count]
     jae .map_success
