@@ -1045,6 +1045,16 @@ kernel_entry:
     mov qword [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.reserved], 0
     mov qword [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.reserved2], 0
 
+    lea rdi, [rel serial_ap_resource_debug]
+    call arch_serial_write
+    mov edi, [rel apic_init_target_id]
+    call arch_serial_write_hex64
+    mov edi, r15d
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.launch_generation]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.launch_generation]
+    call arch_serial_write_hex64
     mov eax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.owner_count]
     mov [rel ap_startup_resource_owner_start], eax
     call paging_global_lock_try_acquire
@@ -4700,6 +4710,8 @@ serial_ap_startup_resources_reserved:
     db 'Project Assembly: AP startup resources reserved for APIC ID: ', 0
 serial_ap_resource_batch_ready:
     db 'Project Assembly: AP startup resource reservations completed for enabled AP count: ', 0
+serial_ap_resource_debug:
+    db 'Project Assembly: AP resource debug APIC/slot/record-generation/request-generation: ', 0
 serial_ap_startup_resource_pages:
     db 'Project Assembly: AP startup resource pages (stack, CPU-local): ', 13, 10, 0
 serial_ap_startup_resources_skipped:
