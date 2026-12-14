@@ -243,13 +243,13 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("lapic_mapping_policy_status", entry)
         self.assertIn("AP startup remains offline", entry)
 
-    def test_startup_sends_init_but_keeps_sipi_and_ap_admission_offline(self) -> None:
+    def test_startup_sends_init_and_sipi_but_keeps_ap_admission_offline(self) -> None:
         code = "\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
         for pattern in (r"\bmov\s+cr3\s*,", r"\binvlpg\b", r"\binvpcid\b"):
             with self.subTest(pattern=pattern):
                 self.assertIsNone(re.search(pattern, code, flags=re.IGNORECASE))
         # Entry calls the dedicated APIC transport; ICR writes remain isolated
-        # in the APIC module. M193 prepares a READY mailbox but does not send SIPI.
+        # in the APIC module. M194 launches only after READY and verifies ARRIVED.
         self.assertNotIn("mov ecx, 0x830", code)
         self.assertNotIn("[rbx + 0x300]", code)
         self.assertNotIn("[rbx + 0x310]", code)
@@ -257,16 +257,22 @@ class KernelStartupContractTests(unittest.TestCase):
         activation = code.index("call paging_root_set_activate_kernel_root")
         prepare = code.index("call apic_prepare_startup_sequence")
         init = code.index("call apic_send_init_sequence")
-        sender = code.index("call paging_smp_set_ipi_sender")
-        self.assertLess(activation, prepare)
-        self.assertLess(prepare, init)
+        callback = code.index("call paging_smp_set_ipi_sender")
         bind = code.index("call ap_trampoline_resources_bind")
         trampoline = code.index("call ap_trampoline_prepare")
+        ready = code.index("lea rdi, [rel serial_ap_trampoline_ready]")
+        sipi = code.index("call apic_send_startup_sequence")
+        arrived = code.index("lea rdi, [rel serial_ap_trampoline_arrived]")
+        self.assertLess(activation, prepare)
+        self.assertLess(prepare, init)
         self.assertLess(init, bind)
         self.assertLess(bind, trampoline)
-        self.assertLess(trampoline, sender)
-        self.assertIn("serial_ap_trampoline_ready", code)
-        self.assertNotIn("call apic_send_startup_sequence", code)
+        self.assertLess(trampoline, ready)
+        self.assertLess(ready, sipi)
+        self.assertLess(sipi, arrived)
+        self.assertLess(arrived, callback)
+        self.assertIn("AP_TRAMPOLINE_STATE_LONG_MODE", code[sipi:arrived])
+        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED", code[sipi:arrived])
         self.assertIn("PAGING_SMP_INFO.online_count], 1", code)
         self.assertIn("serial_ap_init_skipped", code)
         self.assertIn("serial_ap_init_complete", code)

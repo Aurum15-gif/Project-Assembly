@@ -26,6 +26,8 @@ AP_INIT_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; INIT transp
 AP_INIT_COMPLETE_MARKER = "Project Assembly: AP INIT startup gate complete"
 AP_TRAMPOLINE_READY_MARKER = "Project Assembly: AP trampoline mailbox READY for APIC ID:"
 AP_TRAMPOLINE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP trampoline preparation skipped"
+AP_TRAMPOLINE_ARRIVED_MARKER = "Project Assembly: AP reached long-mode entry and published ARRIVED for APIC ID:"
+AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP entry launch skipped"
 AP_RESOURCE_RESERVED_MARKER = "Project Assembly: AP startup resources reserved for APIC ID:"
 AP_RESOURCE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP startup resources skipped"
 AP_RESOURCE_GATE_MARKER = "Project Assembly: AP startup resource reservation gate complete"
@@ -72,6 +74,7 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed",
     "Project Assembly: APIC timer ticks counted on serial for 1 s:",
     AP_TRAMPOLINE_READY_MARKER,
+    AP_TRAMPOLINE_ARRIVED_MARKER,
     AP_INIT_COMPLETE_MARKER,
     "Project Assembly: BSP TLB IPI vector delivered, validated, and EOI completed",
     SCHEDULER_MARKER,
@@ -82,6 +85,8 @@ FATAL_MARKERS = (
     "Project Assembly: BSP TLB IPI transport or self-delivery failed",
     "Project Assembly: BSP AP INIT transport failed",
     "Project Assembly: AP resource binding or trampoline preparation failed",
+    "Project Assembly: AP SIPI transport failed",
+    "Project Assembly: AP failed to publish a valid ARRIVED record",
     "Project Assembly: AP startup resource reservation failed",
     "Project Assembly: AP startup resource mapping or initialization failed",
 )
@@ -194,24 +199,41 @@ def ap_trampoline_target_id(output: str) -> int | None:
     return int(match.group(1), 16) if match else None
 
 
+def ap_trampoline_arrived_target_id(output: str) -> int | None:
+    """Parse the APIC ID reported by the AP's long-mode ARRIVED record."""
+    marker_at = output.find(AP_TRAMPOLINE_ARRIVED_MARKER)
+    if marker_at < 0:
+        return None
+    value_start = marker_at + len(AP_TRAMPOLINE_ARRIVED_MARKER)
+    match = re.match(r" ([0-9A-Fa-f]{16})\r?\n", output[value_start:])
+    return int(match.group(1), 16) if match else None
+
+
 def missing_ap_trampoline_progress(output: str) -> tuple[str, ...]:
-    """Require a READY mailbox bound to the same AP as reservation and INIT."""
+    """Require a matching AP-side ARRIVED record after the READY mailbox."""
     ready = AP_TRAMPOLINE_READY_MARKER in output
     skipped = AP_TRAMPOLINE_SKIPPED_MARKER in output
+    arrived = AP_TRAMPOLINE_ARRIVED_MARKER in output
+    arrival_skipped = AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER in output
     if ready == skipped:
         return (AP_TRAMPOLINE_READY_MARKER,)
     if skipped:
+        if arrived or not arrival_skipped:
+            return (AP_TRAMPOLINE_ARRIVED_MARKER,)
         return () if (
             AP_INIT_SKIPPED_MARKER in output and
             AP_RESOURCE_SKIPPED_MARKER in output
         ) else (AP_TRAMPOLINE_READY_MARKER,)
+    if not arrived or arrival_skipped:
+        return (AP_TRAMPOLINE_ARRIVED_MARKER,)
     mailbox_id = ap_trampoline_target_id(output)
+    arrived_id = ap_trampoline_arrived_target_id(output)
     resource_id = ap_startup_resource_target_id(output)
     init_id = ap_init_target_id(output)
-    if mailbox_id is None or resource_id is None or init_id is None:
-        return (AP_TRAMPOLINE_READY_MARKER,)
-    if mailbox_id != resource_id or mailbox_id != init_id:
-        return (AP_TRAMPOLINE_READY_MARKER,)
+    if None in (mailbox_id, arrived_id, resource_id, init_id):
+        return (AP_TRAMPOLINE_ARRIVED_MARKER,)
+    if mailbox_id != arrived_id or mailbox_id != resource_id or mailbox_id != init_id:
+        return (AP_TRAMPOLINE_ARRIVED_MARKER,)
     return ()
 
 
@@ -252,6 +274,7 @@ def missing_boot_progress(output: str) -> tuple[str, ...]:
 # M175 requires boot-continuity mappings before READY; an unavailable plan is fatal.
 EXCEPTION_BOOT_PROGRESS_ALTERNATES = {
     AP_TRAMPOLINE_READY_MARKER: (AP_TRAMPOLINE_SKIPPED_MARKER,),
+    AP_TRAMPOLINE_ARRIVED_MARKER: (AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER,),
 }
 
 def missing_exception_boot_progress(output: str) -> tuple[str, ...]:

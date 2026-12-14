@@ -499,20 +499,26 @@ class SourceContractTests(unittest.TestCase):
         # The helper may stage the SIPI command template but may not send it.
         self.assertIn("APIC_ICR_STARTUP_BASE", PREPARE)
 
-    def test_startup_binds_and_prepares_a_ready_mailbox_without_sending_sipi(self):
+    def test_startup_sends_sipi_only_after_ready_and_waits_for_ap_arrival(self):
         init = ENTRY.index("call apic_send_init_sequence")
         bind = ENTRY.index("call ap_trampoline_resources_bind")
         prepare = ENTRY.index("call ap_trampoline_prepare")
         ready = ENTRY.index("lea rdi, [rel serial_ap_trampoline_ready]")
+        sipi = ENTRY.index("call apic_send_startup_sequence")
+        arrived = ENTRY.index("lea rdi, [rel serial_ap_trampoline_arrived]")
         tlb = ENTRY.index("call apic_send_fixed_ipi")
         self.assertLess(init, bind)
         self.assertLess(bind, prepare)
         self.assertLess(prepare, ready)
-        self.assertLess(ready, tlb)
+        self.assertLess(ready, sipi)
+        self.assertLess(sipi, arrived)
+        self.assertLess(arrived, tlb)
         self.assertIn("extern ap_trampoline_prepare", ENTRY)
-        self.assertNotIn("call apic_send_startup_sequence", ENTRY)
+        self.assertIn("extern apic_send_startup_sequence", ENTRY)
         self.assertIn("AP_TRAMPOLINE_STATE_READY", ENTRY[ready - 3000:ready])
-        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED", ENTRY)
+        self.assertIn("AP_TRAMPOLINE_STATE_LONG_MODE", ENTRY[sipi:arrived])
+        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED", ENTRY[sipi:arrived])
+        self.assertIn("PAGING_SMP_INFO.online_count], 1", ENTRY[sipi:arrived])
 
     def test_build_packages_binary_separately_from_kernel_objects(self):
         self.assertIn('nasm -f bin', BUILD)

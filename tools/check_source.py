@@ -2442,17 +2442,22 @@ if ("call ap_trampoline_resources_bind" not in KERNEL or
         "serial_ap_trampoline_ready" not in KERNEL or
         "serial_ap_trampoline_skipped" not in KERNEL):
     raise AssertionError("M193 AP resource binding and READY mailbox preparation are not connected to startup")
-if ("call apic_send_startup_sequence" in KERNEL or
-        "call apic_send_sipi_sequence" in KERNEL or
-        "APIC_ICR_STARTUP_BASE" in KERNEL):
-    raise AssertionError("M193 must prepare a READY mailbox without sending SIPI")
+if ("call apic_send_startup_sequence" not in KERNEL or
+        "serial_ap_trampoline_arrived" not in KERNEL or
+        "serial_ap_trampoline_arrived_skipped" not in KERNEL or
+        "AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED" not in KERNEL):
+    raise AssertionError("M194 SIPI launch and AP-side ARRIVED validation are not connected to startup")
+if "call apic_send_sipi_sequence" in KERNEL or KERNEL.count("call apic_send_startup_sequence") != 1:
+    raise AssertionError("M194 must use exactly one validated bounded SIPI sender call")
 for earlier, later in (
     ("call apic_send_init_sequence", "call ap_trampoline_resources_bind"),
     ("call ap_trampoline_resources_bind", "call ap_trampoline_prepare"),
     ("call ap_trampoline_prepare", "serial_ap_trampoline_ready"),
+    ("serial_ap_trampoline_ready", "call apic_send_startup_sequence"),
+    ("call apic_send_startup_sequence", "serial_ap_trampoline_arrived"),
 ):
     if earlier not in KERNEL or later not in KERNEL or KERNEL.index(earlier) >= KERNEL.index(later):
-        raise AssertionError(f"M193 AP launch preparation ordering is invalid: {earlier} must precede {later}")
+        raise AssertionError(f"M194 AP launch ordering is invalid: {earlier} must precede {later}")
 if ("call ap_trampoline_resources_allocate" not in KERNEL or
         "serial_ap_startup_resources_ready" not in KERNEL or
         "PAGE_OWNER_AP_STACK" not in KERNEL or

@@ -626,8 +626,8 @@ class ApicSourceContractTests(unittest.TestCase):
         self.assertEqual(ENTRY.count("call acpi_discover"), 1)
         self.assertEqual(ENTRY.count("call madt_parse"), 1)
 
-    def test_startup_keeps_ap_startup_after_kernel_root_and_before_sipi(self) -> None:
-        # APIC timer programming is still forbidden before the BSP root switch.
+    def test_startup_launches_ap_after_kernel_root_and_validated_mailbox(self) -> None:
+        # APIC transport remains forbidden before the BSP root switch.
         import re
         activation = ENTRY.index("call paging_root_set_activate_kernel_root")
         before = ENTRY[:activation]
@@ -638,16 +638,21 @@ class ApicSourceContractTests(unittest.TestCase):
         init = ENTRY.index("call apic_send_init_sequence")
         bind = ENTRY.index("call ap_trampoline_resources_bind")
         trampoline = ENTRY.index("call ap_trampoline_prepare")
+        ready = ENTRY.index("lea rdi, [rel serial_ap_trampoline_ready]")
+        sipi = ENTRY.index("call apic_send_startup_sequence")
+        arrived = ENTRY.index("lea rdi, [rel serial_ap_trampoline_arrived]")
         callback = ENTRY.index("call paging_smp_set_ipi_sender")
         self.assertLess(activation, prepare)
         self.assertLess(prepare, init)
         self.assertLess(init, bind)
         self.assertLess(bind, trampoline)
-        self.assertLess(trampoline, callback)
-        self.assertIn("serial_ap_trampoline_ready", ENTRY)
-        self.assertNotIn("call apic_send_startup_sequence", ENTRY)
-        self.assertIn("AP remains offline pending", ENTRY)
-        self.assertIn("SIPI/trampoline admission", ENTRY)
+        self.assertLess(trampoline, ready)
+        self.assertLess(ready, sipi)
+        self.assertLess(sipi, arrived)
+        self.assertLess(arrived, callback)
+        self.assertIn("AP_TRAMPOLINE_STATE_LONG_MODE", ENTRY[sipi:arrived])
+        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED", ENTRY[sipi:arrived])
+        self.assertIn("PAGING_SMP_INFO.online_count], 1", ENTRY[sipi:arrived])
 
     def test_startup_apic_probe_is_nonfatal_and_after_smp_initialization(self) -> None:
         self.assertIn("call apic_probe_bsp", ENTRY)

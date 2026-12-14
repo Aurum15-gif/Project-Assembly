@@ -30,11 +30,14 @@ zero-initializes both extents through independently verified active-root
 aliases. The QEMU gate ties the mapped APIC ID to the reservation and later
 INIT target. M193 binds those resources to a kernel-owned AP entry, validates
 the complete code/stack/CPU-local/image mapping contract, and publishes a
-READY trampoline mailbox for the same APIC ID without sending SIPI. Remaining
-Stage 3 work is to deliver SIPI, execute and validate the AP entry, install
-per-CPU GDT/TSS/IST and scheduler state, admit APs, and implement remote TLB
-shootdown. Stage 3 remains incomplete until every QEMU vCPU is online and
-runs threads.
+READY trampoline mailbox for the same APIC ID without sending SIPI. M194
+sends the bounded SIPI pair through the validated xAPIC/x2APIC transport, then
+requires the AP to reach long mode and publish a CPU-local ARRIVED tuple whose
+APIC ID and launch/root generations match the READY mailbox. The AP remains
+offline and parked with IF clear. Remaining Stage 3 work is permanent per-CPU
+GDT/TSS/IST/IDT installation, AP-local cache qualification, scheduler state,
+online admission, and remote TLB shootdown. Stage 3 remains incomplete until
+every QEMU vCPU is online and runs threads.
 
 ## Rules for every stage
 

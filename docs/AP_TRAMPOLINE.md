@@ -23,9 +23,15 @@ stack guard, verifies each translation, and zero-initializes both resources
 through active-root writable-WB aliases. M193 binds the resources to the real
 `ap_entry` landing point, validates its complete executable extent alongside
 the trampoline image, stack, CPU-local object, and target-root translations,
-and calls `ap_trampoline_prepare` to publish a READY mailbox. The AP remains
-in wait-for-SIPI state; no SIPI is sent and no AP code executes. Host
-source-contract tests do not establish physical-hardware behavior.
+and calls `ap_trampoline_prepare` to publish a READY mailbox. M194 then
+calls the bounded `apic_send_startup_sequence` transport under the BSP mutation
+lock with IF clear. The trampoline validates its APIC identity, enters the
+requested kernel root and long mode, and jumps to `ap_entry`. The AP entry
+publishes the APIC ID, launch generation, and root generation in the CPU-local
+record, then publishes `ARRIVED` last. BSP startup requires the mailbox's
+`LONG_MODE` state and the complete matching CPU-local tuple before reporting
+arrival. The AP remains offline and parked with interrupts disabled; it has not
+installed permanent per-CPU descriptors or joined the scheduler.
 
 ## UEFI low-memory image handoff (Milestone 76)
 
@@ -343,25 +349,23 @@ routines; those routines are still disconnected from the BSP startup path.
 
 ## Deliberate limits
 
-- The bootloader loads the image into a reserved below-1-MiB page and publishes
-  its physical range in BootInfo v2. Milestones 78–80 add complete stack,
-  CPU-local, and executable-code extent ownership checks, an AP-local cache
-  qualification gate, and an opt-in physical resource allocator/binder. Startup
-  does not invoke any of these routines or prepare an AP launch.
-- The BSP has a guarded Local APIC mapping, fixed TLB IPI transport, INIT
-  transport, and a bounded SIPI sender for a prepared READY mailbox. Startup
-  currently invokes INIT only; it does not call ap_trampoline_prepare or
-  apic_send_startup_sequence.
-- ICR delivery polling and INIT/SIPI delays are bounded. A full AP startup
-  acknowledgement/retry/reuse recovery policy is not yet integrated.
-- IDT vector 0xF1 handles TLB IPIs and is BSP-self-tested. Per-AP descriptor/TSS
-  installation, AP online admission, and scheduler participation remain
-  disconnected.
-- The AP transition establishes the minimal mode needed to reach the kernel
-  entry; that entry must reconcile CR0.WP, CR4.PGE/PCIDE and other optional
-  feature bits with the BSP's active paging contract before joining SMP state.
-- The current startup path sends INIT but does not prepare or launch an AP.
-  The machine remains BSP-only.
+- Startup currently launches only the first enabled non-BSP MADT processor.
+  The low SIPI image, AP stack, CPU-local record, entry extent, and target-root
+  mappings are independently validated before the mailbox can become READY.
+- The SIPI sender revalidates the exact READY mailbox and command template,
+  sends the bounded two-SIPI sequence, and returns only after bounded ICR
+  delivery completion. BSP then waits for the AP's explicit ARRIVED record;
+  timeout or a FAILED mailbox halts startup without releasing or reusing the
+  launch resources.
+- The AP's first entry only publishes the launch tuple and parks with IF clear.
+  The temporary trampoline GDT remains active on that AP; it has not loaded a
+  permanent per-CPU GDT/TSS/IST/IDT or enabled interrupts.
+- AP-local PAT/MTRR/cache qualification, per-CPU descriptor installation,
+  online admission, scheduler participation, and remote TLB shootdown remain
+  outstanding. The AP is not included in `PAGING_SMP_INFO.online_count`.
+- There is no SIPI retry, mailbox reuse, or recovery after an uncertain launch.
+  A timeout is treated as a fatal, non-reusable state because the BSP cannot
+  safely prove that the AP never consumed the target root.
 
 ## Validation boundary
 
@@ -378,11 +382,12 @@ fixtures. `make check-audit` checks the build manifest, ABI, linker layout,
 position-independence, and UEFI handoff; `make check-boot` exercises the host
 boot suites. These checks do not execute the NASM implementation.
 
-NASM is unavailable in the current build environment, and QEMU plus
-`OVMF_CODE`/`OVMF_VARS` are unavailable. Native assembly/link, emitted flat
-image inspection, UEFI low-page allocation/read behavior, QEMU/OVMF boot, AP
-startup, IPI delivery, and hardware validation are not claimed. No USB device or target SSD is accessed or
-modified.
+The required native validation workflow assembles and links the kernel,
+validates the flat trampoline artifact, boots under OVMF/QEMU, and checks the
+AP INIT, READY mailbox, SIPI launch, and AP-side ARRIVED markers. The M194
+progress note records the exact workflow run and each gate result. This QEMU
+evidence does not claim validation on the physical target PC. No USB device or
+target SSD is accessed or modified.
 
 
 ### Milestone 81 pagewise adapter refinement
@@ -437,4 +442,28 @@ The BSP now supplies the kernel-owned `ap_entry` as the long-mode destination in
 
 After the bounded INIT assert/deassert delivery, startup fills the trampoline request with the reserved low image page, active kernel-root CR3, mapped stack top, mapped CPU-local address, APIC identity, launch generation, and root generation. Under the BSP mutation lock it binds the resource record and calls `ap_trampoline_prepare`. The preparation helper independently validates the boot-owned trampoline page and target root, then publishes `READY` last in the single-flight mailbox. Startup re-reads the mailbox state, APIC ID, and entry pointer before reporting success. The QEMU gate requires that marker to name the same APIC ID as the physical resource reservation and INIT target.
 
-The initial `ap_entry` landing point records the trampoline-supplied APIC ID, launch generation, and root generation into the zeroed 128-byte `AP_TRAMPOLINE_CPU_LOCAL` record, publishes `ARRIVED` last, and parks with interrupts disabled. It is not reached yet: no SIPI is sent. Per-CPU GDT/TSS/IST installation, local-cache revalidation, scheduler state, and online admission remain future work.
+The initial `ap_entry` landing point records the trampoline-supplied APIC ID, launch generation, and root generation into the zeroed 128-byte `AP_TRAMPOLINE_CPU_LOCAL` record, publishes `ARRIVED` last, and parks with interrupts disabled. At M193 it was not yet reached because no SIPI was sent; M194 exercises this entry and verifies its ARRIVED tuple. Per-CPU GDT/TSS/IST installation, local-cache revalidation, scheduler state, and online admission remain future work.
+
+
+## Milestone 194 — SIPI launch and AP-side ARRIVED confirmation
+
+After M193 publishes and rechecks the READY mailbox, BSP startup reacquires
+`paging_global_mutation_lock` with IF clear and calls
+`apic_send_startup_sequence` with the exact APIC record, command sequence, and
+request used by the preparer. The sender independently verifies the READY
+mailbox, APIC destination, low SIPI vector, stack, entry, CPU-local address,
+root, and generations before sending its bounded SIPI pair. BSP releases the
+lock only after the transport returns and verifies that the lock was released.
+
+The BSP then polls the mapped CPU-local record with a finite budget. A successful
+launch requires `AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED`, the expected APIC ID,
+matching launch/root generations, mailbox state `LONG_MODE`, no trampoline
+error, and an unchanged online count of one. A timeout or FAILED mailbox is
+fatal; resources are retained and never reused because launch completion is
+uncertain. The QEMU boot gate parses the ARRIVED APIC ID and requires it to
+match the reservation, INIT target, and READY mailbox.
+
+The AP entry does not yet install permanent descriptors, enable interrupts,
+qualify AP-local cache policy, join the online CPU inventory, or run scheduler
+threads. It parks with IF clear after publishing ARRIVED. Those remain Stage 3
+work.
