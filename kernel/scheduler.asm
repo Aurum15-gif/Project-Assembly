@@ -42,11 +42,12 @@ kernel_scheduler_ap_init:
     mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_BUSY
     mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_OFFLINE
 
-    ; Build the first per-CPU thread's normalized IRET frame at the top of
-    ; the ordinary RSP0 stack slice, above the three lower IST stack slices.
+    ; Build the first per-CPU thread's normalized IRET frame at the bottom
+    ; of the ordinary RSP0 stack slice. This avoids overwriting the AP startup
+    ; call frames, which are still active near stack_top.
     mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
     mov rsi, rax
-    sub rsi, IRQ_FRAME_size
+    sub rsi, AP_TRAMPOLINE_STACK_SLICE_SIZE
     mov rdi, rsi
     xor eax, eax
     mov ecx, IRQ_FRAME_size / 8
