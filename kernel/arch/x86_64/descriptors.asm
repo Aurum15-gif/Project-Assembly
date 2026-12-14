@@ -47,6 +47,7 @@ extern paging_smp_ipi_last_error
 extern paging_smp_current_apic_id
 extern paging_smp_find_cpu
 extern paging_smp_handle_tlb_ipi
+extern apic_tlb_ipi_eoi
 
 
 %define TSS_SIZE                    BSP_TSS_SIZE
@@ -548,16 +549,10 @@ kernel_exception_dispatch:
     mov dword [rel paging_smp_ipi_last_error], PAGING_SMP_STATUS_NOT_FOUND
     pop r12
 .exception_tlb_ipi_eoi:
-    cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_X2APIC
-    jne .exception_tlb_ipi_eoi_xapic
-    mov ecx, APIC_MSR_X2APIC_EOI
-    xor eax, eax
-    xor edx, edx
-    wrmsr
-    ret
-.exception_tlb_ipi_eoi_xapic:
-    mov rax, [rel apic_info_record + APIC_INFO.local_apic_base]
-    mov dword [rax + APIC_XAPIC_EOI_OFFSET], 0
+    sub rsp, 8
+    lea rdi, [rel apic_info_record]
+    call apic_tlb_ipi_eoi
+    add rsp, 8
     ret
 .exception_check_breakpoint:
     ; #BP is a resumable kernel exception: the CPU saved the address after
