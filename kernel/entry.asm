@@ -1926,9 +1926,17 @@ kernel_entry:
 .ap_startup_map_refresh_failed:
     mov dword [rel ap_startup_map_status], AP_TRAMPOLINE_RESOURCE_STATUS_GENERATION
 .ap_startup_map_failed:
-    lea rdi, [rel serial_ap_startup_resource_mapping_failed]
+    lea rdi, [rel serial_ap_startup_resource_map_failed]
     call arch_serial_write
     mov edi, [rel ap_startup_map_status]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_startup_map_transaction_state]
+    call arch_serial_write
+    mov edi, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.state]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count]
     call arch_serial_write_hex64
     jmp kernel_halt
 
@@ -1936,9 +1944,17 @@ kernel_entry:
     mov dword [rel ap_startup_init_status], AP_TRAMPOLINE_RESOURCE_STATUS_LOCK
     jmp .ap_startup_init_failed
 .ap_startup_init_failed:
-    lea rdi, [rel serial_ap_startup_resource_mapping_failed]
+    lea rdi, [rel serial_ap_startup_resource_init_failed]
     call arch_serial_write
     mov edi, [rel ap_startup_init_status]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_startup_map_transaction_state]
+    call arch_serial_write
+    mov edi, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.state]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count]
     call arch_serial_write_hex64
     jmp kernel_halt
 .ap_startup_map_gate:
@@ -3664,6 +3680,12 @@ serial_ap_startup_resources_map_gate_ready:
     db 'Project Assembly: AP startup resource mapping and initialization gate complete', 13, 10, 0
 serial_ap_startup_resource_mapping_failed:
     db 'Project Assembly: AP startup resource mapping or initialization failed; stage (hex): ', 0
+serial_ap_startup_resource_map_failed:
+    db 'Project Assembly: AP resource mapping failed; status (hex): ', 0
+serial_ap_startup_resource_init_failed:
+    db 'Project Assembly: AP resource initialization failed; status (hex): ', 0
+serial_ap_startup_map_transaction_state:
+    db 'Project Assembly: AP map transaction state/stack/local progress (hex): ', 0
 serial_ap_startup_resources_failed:
     db 'Project Assembly: AP startup resource reservation failed; stage (hex): ', 0
 serial_page_allocator_unavailable:
