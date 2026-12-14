@@ -14,6 +14,7 @@ BUILD = (ROOT / "build.sh").read_text()
 MAKE = (ROOT / "Makefile").read_text()
 
 OK, INVALID, UNSUPPORTED, STATE, ID_MISMATCH, BASE_MISMATCH, DUPLICATE, CAPACITY = range(8)
+LOCK, TIMEOUT = 8, 9
 APIC_FEATURE = 1 << 4
 MSR_FEATURE = 1 << 2
 X2APIC_FEATURE = 1 << 7
@@ -149,6 +150,28 @@ def prepare_sequence(probe: Probe, destination: int) -> tuple[int, dict[str, int
         "init_deassert_low": ICR_INIT_DEASSERT,
         "startup_low_base": ICR_STARTUP_BASE,
     }
+
+
+def send_init_sequence(probe: Probe, sequence: dict[str, int] | None, *,
+                       lock_owned: bool = True, interrupts_disabled: bool = True,
+                       delivery_complete: bool = True, delay_ok: bool = True) -> int:
+    if probe.status != OK or sequence is None:
+        return STATE
+    if not lock_owned or not interrupts_disabled:
+        return LOCK
+    if sequence.get("mode") != probe.mode:
+        return INVALID
+    if sequence.get("destination_id") == probe.bsp_id:
+        return INVALID
+    if sequence.get("init_assert_low") != ICR_INIT_ASSERT:
+        return INVALID
+    if sequence.get("init_deassert_low") != ICR_INIT_DEASSERT:
+        return INVALID
+    if sequence.get("startup_low_base") != ICR_STARTUP_BASE:
+        return INVALID
+    if not delivery_complete or not delay_ok:
+        return TIMEOUT
+    return OK
 
 
 class ApicDiscoveryModelTests(unittest.TestCase):
@@ -313,6 +336,36 @@ class ApicDiscoveryModelTests(unittest.TestCase):
         assert seq is not None
         self.assertEqual(seq["startup_low_base"] & 0xFF, 0)
 
+    def test_bounded_xapic_init_transport_requires_lock_and_delays(self) -> None:
+        p = probe_bsp()
+        status, seq = prepare_sequence(p, 1)
+        self.assertEqual(status, OK)
+        self.assertEqual(send_init_sequence(p, seq), OK)
+        self.assertEqual(send_init_sequence(p, seq, lock_owned=False), LOCK)
+        self.assertEqual(send_init_sequence(p, seq, interrupts_disabled=False), LOCK)
+        self.assertEqual(send_init_sequence(p, seq, delivery_complete=False), TIMEOUT)
+        self.assertEqual(send_init_sequence(p, seq, delay_ok=False), TIMEOUT)
+
+    def test_bounded_x2apic_init_transport_preserves_full_destination(self) -> None:
+        p = probe_bsp(features=APIC_FEATURE | MSR_FEATURE | X2APIC_FEATURE,
+                      apic_base_msr=APIC_ENABLED | APIC_BSP | APIC_X2 | 0xFEE00000,
+                      processors=(Processor(0, 0x123, 1, 9), Processor(1, 0x124, 1, 9)),
+                      x2apic_id=0x123)
+        status, seq = prepare_sequence(p, 0x124)
+        self.assertEqual(status, OK)
+        assert seq is not None
+        self.assertEqual(send_init_sequence(p, seq), OK)
+        self.assertEqual(seq["destination_high"], 0x124)
+
+    def test_init_transport_rejects_malformed_or_sipi_modified_template(self) -> None:
+        p = probe_bsp()
+        status, seq = prepare_sequence(p, 1)
+        self.assertEqual(status, OK)
+        assert seq is not None
+        self.assertEqual(send_init_sequence(p, {**seq, "init_assert_low": 0}), INVALID)
+        self.assertEqual(send_init_sequence(p, {**seq, "startup_low_base": 0x601}), INVALID)
+        self.assertEqual(send_init_sequence(p, {**seq, "destination_id": p.bsp_id}), INVALID)
+
 
 class ApicSourceContractTests(unittest.TestCase):
     def test_probe_is_exported_and_uses_expected_msr_reads(self) -> None:
@@ -331,6 +384,23 @@ class ApicSourceContractTests(unittest.TestCase):
             self.assertNotRegex(function.lower(), r"(?m)^\s*mov\s+cr[034]\s*,")
         self.assertIn("%define APIC_MSR_X2APIC_ICR              0x830", ABI)
         self.assertIn("%define APIC_MSR_X2APIC_EOI              0x80B", ABI)
+
+    def test_init_sender_is_bounded_and_sends_only_init_assert_deassert(self) -> None:
+        sender = ASM.split("apic_send_init_sequence:", 1)[1].split(
+            "apic_tlb_ipi_eoi:", 1
+        )[0]
+        for token in (
+            "paging_global_lock_is_owned", "test rax, 0x200",
+            "APIC_ICR_INIT_ASSERT", "APIC_ICR_INIT_DEASSERT",
+            "APIC_MSR_X2APIC_ICR", "APIC_XAPIC_ICR_LOW_OFFSET",
+            "APIC_XAPIC_ICR_HIGH_OFFSET", "APIC_ICR_DELIVERY_STATUS",
+            "APIC_ICR_POLL_BUDGET", "APIC_INIT_DELAY_PIT_TICKS",
+            "APIC_INIT_DELAY_POLL_BUDGET", "pause", "wrmsr",
+        ):
+            self.assertIn(token, sender)
+        self.assertIn("call .delay_10ms", sender)
+        self.assertNotIn("mov eax, [r13 + APIC_IPI_SEQUENCE.startup_low_base]", sender)
+        self.assertIn("APIC_STATUS_TIMEOUT", sender)
 
     def test_fixed_ipi_sender_is_bounded_and_lock_owned(self) -> None:
         sender = ASM.split("apic_send_fixed_ipi:", 1)[1].split("apic_send_tlb_ipi:", 1)[0]
