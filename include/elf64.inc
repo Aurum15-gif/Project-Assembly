@@ -43,6 +43,12 @@
 %define ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX 2
 %define ELF64_BOOTSTRAP_STACK_GUARD_BASE    (ELF64_BOOTSTRAP_STACK_BASE - ELF64_PAGE_SIZE)
 %define ELF64_BOOTSTRAP_STACK_TOP           (ELF64_BOOTSTRAP_STACK_BASE + (ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE))
+%define ELF64_BOOTSTRAP_STACK_FRAME_BYTES    80
+%define ELF64_BOOTSTRAP_STACK_FRAME_OFFSET   ((ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE) - 96)
+%define ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET   ((ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE) - 16)
+%define ELF64_AT_NULL                        0
+%define ELF64_AT_PAGESZ                      6
+%define ELF64_AT_ENTRY                       9
 
 %if (ELF64_BOOTSTRAP_STACK_BASE & ELF64_PAGE_MASK) != 0
     %error "bootstrap user-stack base must be page-aligned"
@@ -55,6 +61,12 @@
 %endif
 %if (ELF64_BOOTSTRAP_STACK_TOP & 15) != 0
     %error "bootstrap user-stack top must be 16-byte aligned"
+%endif
+%if (ELF64_BOOTSTRAP_STACK_FRAME_OFFSET & 15) != 0
+    %error "initial process RSP must be 16-byte aligned"
+%endif
+%if (ELF64_BOOTSTRAP_STACK_FRAME_OFFSET + ELF64_BOOTSTRAP_STACK_FRAME_BYTES) != ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET
+    %error "initial stack frame and argv[0] string must be adjacent"
 %endif
 
 %define ELF64_STATUS_OK                 0
@@ -155,6 +167,13 @@ endstruc
 %define ELF64_BACKING_STATUS_ACCESS      5
 %define ELF64_BACKING_STATUS_ZERO        6
 %define ELF64_BACKING_STATUS_POPULATE    7
+
+%define ELF64_STACK_STATUS_OK             0
+%define ELF64_STACK_STATUS_INVALID        1
+%define ELF64_STACK_STATUS_PLAN           2
+%define ELF64_STACK_STATUS_BACKING        3
+%define ELF64_STACK_STATUS_ALIAS          4
+%define ELF64_STACK_STATUS_VERIFY         5
 
 struc ELF64_BACKING_SEGMENT
     .physical_base:     resq 1

@@ -18,11 +18,15 @@ verifies those entries and the loaded TSS RSP0 stack; AP descriptor setup
 checks its matching private GDT before ARRIVED. This prepares the privilege
 boundary but does not enter CPL3.
 
-The stack remains a zero-fill PT_LOAD in the test fixture and still uses the
-user-image owner tag. A reusable process-stack allocator and ABI frame,
-retained process root, validated user interrupt/exception return path, and
-controlled CPL3 entry/exit remain outstanding. Stage 4 still requires a static
-ELF to print `hello` and exit.
+The kernel now constructs and verifies the initial SysV AMD64 process stack
+inside the zero-filled extent: argc=1, argv[0]="hello", an empty envp, and
+AT_PAGESZ/AT_ENTRY/AT_NULL auxiliary entries. The published initial RSP is
+16-byte aligned. The QEMU READY gate requires this frame-construction marker.
+
+The stack still uses the user-image owner tag and remains a boot-fixture
+PT_LOAD. A reusable process-stack allocator, retained process root, validated
+user interrupt/exception return path, and controlled CPL3 entry/exit remain
+outstanding. Stage 4 still requires a static ELF to print `hello` and exit.
 
 ## Latest completed milestone — M209: map populated ELF64 backing in a private inactive process root (Stage 4)
 

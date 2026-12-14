@@ -136,13 +136,15 @@ walker verifies every stack leaf and requires the guard translation to be
 non-present. The boot gate also requires the computed stack top to be
 16-byte aligned.
 
-This is a test-fixture reservation carried as a zero-fill PT_LOAD, not yet a
-general process-stack builder. It currently uses PAGE_OWNER_USER_IMAGE and
-does not build argc/argv/envp/auxv, a dedicated stack ownership record, or a
-runtime process object. The BSP and AP GDTs now contain accessed DPL3 code/data
+This is a test-fixture reservation carried as a zero-fill PT_LOAD and still
+uses PAGE_OWNER_USER_IMAGE; it is not yet a reusable process-stack allocator
+or runtime process object. The M210 frame builder writes argc=1, argv[0]="hello",
+an empty envp, and AT_PAGESZ/AT_ENTRY/AT_NULL auxv entries through the verified
+active-root writable alias, then reads back every word and the NUL-terminated
+argument string. Its initial RSP is 16-byte aligned. The BSP and AP GDTs now contain accessed DPL3 code/data
 entries, and BSP startup checks the descriptor contents and TSS RSP0 pointer.
 No user instruction has executed at CPL3: the process root is still retired
-after the smoke and the controlled user entry/return path is not implemented.
+after the mapping smoke, and the controlled user entry/return path is not implemented.
 Syscall/exit handling and the static-ELF hello/exit test remain outstanding.
 M210 is not complete.
 

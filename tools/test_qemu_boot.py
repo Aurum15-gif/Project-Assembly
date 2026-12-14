@@ -47,6 +47,7 @@ from qemu_boot_test import (
     USER_MAPPING_MARKER,
     USER_DESCRIPTORS_READY_MARKER,
     ELF64_BACKING_READY_MARKER,
+    ELF64_INITIAL_STACK_READY_MARKER,
     ELF64_PROCESS_MAP_READY_MARKER,
     ELF64_USER_STACK_READY_MARKER,
     ELF64_PROCESS_MAP_FAILED_MARKER,
@@ -345,6 +346,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_kernel_elf64_plan_ready",
             "serial_kernel_elf64_page_plan_ready",
             "serial_kernel_elf64_backing_ready",
+            "serial_kernel_elf64_initial_stack_ready",
             "serial_kernel_elf64_process_map_ready",
             "serial_kernel_elf64_user_stack_ready",
             "serial_breakpoint_exception_ready",
@@ -634,6 +636,15 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertIn(ELF64_BACKING_READY_MARKER, output)
         self.assertEqual(
             classify_serial_output(output.replace(ELF64_BACKING_READY_MARKER, "")),
+            "INCOMPLETE",
+        )
+
+    def test_elf64_initial_sysv_stack_frame_is_required_for_ready(self):
+        output = ready_progress_output()
+        self.assertEqual(classify_serial_output(output), "READY")
+        self.assertIn(ELF64_INITIAL_STACK_READY_MARKER, output)
+        self.assertEqual(
+            classify_serial_output(output.replace(ELF64_INITIAL_STACK_READY_MARKER, "")),
             "INCOMPLETE",
         )
 

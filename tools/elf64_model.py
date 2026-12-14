@@ -23,6 +23,17 @@ ELF64_USER_MIN_ADDRESS = 0x0000000000010000
 ELF64_USER_ADDRESS_LIMIT = 0x0000800000000000
 ELF64_PAGE_SIZE = 4096
 ELF64_MAX_USER_PAGES = 65536
+ELF64_BOOTSTRAP_STACK_BASE = 0x70000000
+ELF64_BOOTSTRAP_STACK_PAGE_COUNT = 4
+ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX = 2
+ELF64_BOOTSTRAP_STACK_TOP = ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE
+ELF64_BOOTSTRAP_STACK_FRAME_BYTES = 80
+ELF64_BOOTSTRAP_STACK_FRAME_OFFSET = ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE - 96
+ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET = ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE - 16
+ELF64_AT_NULL = 0
+ELF64_AT_PAGESZ = 6
+ELF64_AT_ENTRY = 9
+ELF64_BOOTSTRAP_ARGV0 = b"hello\x00"
 ELF64_PAGE_PLAN_FLAG_VALID = 1
 ELF64_PAGE_MAP_USER = 1 << 0
 ELF64_PAGE_MAP_WRITE = 1 << 1
@@ -77,6 +88,15 @@ class PagePlan:
     entry_point: int
     total_page_count: int
     segments: tuple[PageSegment, ...]
+
+
+@dataclass(frozen=True)
+class InitialStack:
+    rsp: int
+    argv0: int
+    argc: int
+    entry_point: int
+    auxv: tuple[tuple[int, int], ...]
 
 
 @dataclass(frozen=True)
@@ -259,6 +279,65 @@ def build_page_plan(plan: LoadPlan) -> PagePlan:
     if not entry_is_executable:
         raise ElfPlanError(ELF64_STATUS_INVALID, "entry point is not in an executable PT_LOAD segment")
     return PagePlan(plan.image_size, plan.entry_point, total_pages, tuple(page_segments))
+
+def build_initial_stack(
+    plan: PagePlan,
+    backing: tuple[bytes, ...] | list[bytes],
+) -> tuple[tuple[bytes, ...], InitialStack]:
+    """Build the bootstrap SysV AMD64 argc/argv/envp/auxv frame in stack backing."""
+    if not isinstance(plan, PagePlan) or len(plan.segments) != 3:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "bootstrap stack requires the three-segment fixture")
+    if not (ELF64_USER_MIN_ADDRESS <= plan.entry_point < ELF64_USER_ADDRESS_LIMIT):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "entry point is outside user address space")
+    if not isinstance(backing, (tuple, list)) or len(backing) != len(plan.segments):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "backing segment count disagrees with page plan")
+
+    segment = plan.segments[ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX]
+    expected_flags = ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX
+    if (
+        segment.virtual_page_base != ELF64_BOOTSTRAP_STACK_BASE
+        or segment.page_count != ELF64_BOOTSTRAP_STACK_PAGE_COUNT
+        or segment.file_size != 0
+        or segment.memory_size != ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE
+        or segment.first_page_offset != 0
+        or segment.map_flags != expected_flags
+    ):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "stack segment does not match the bootstrap RW+NX extent")
+
+    stack_bytes = bytearray(backing[ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX])
+    if len(stack_bytes) != ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "stack backing has the wrong byte extent")
+    if any(stack_bytes):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "bootstrap stack backing must be zero-filled")
+
+    rsp = ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_FRAME_OFFSET
+    argv0 = ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET
+    if rsp & 0xF:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "initial process RSP is not 16-byte aligned")
+
+    auxv = (
+        (ELF64_AT_PAGESZ, ELF64_PAGE_SIZE),
+        (ELF64_AT_ENTRY, plan.entry_point),
+        (ELF64_AT_NULL, 0),
+    )
+    struct.pack_into(
+        "<10Q",
+        stack_bytes,
+        ELF64_BOOTSTRAP_STACK_FRAME_OFFSET,
+        1, argv0, 0, 0,
+        ELF64_AT_PAGESZ, ELF64_PAGE_SIZE,
+        ELF64_AT_ENTRY, plan.entry_point,
+        ELF64_AT_NULL, 0,
+    )
+    string_end = ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET + len(ELF64_BOOTSTRAP_ARGV0)
+    if string_end > len(stack_bytes):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "argv[0] string exceeds stack backing")
+    stack_bytes[ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET:string_end] = ELF64_BOOTSTRAP_ARGV0
+
+    prepared = list(backing)
+    prepared[ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX] = bytes(stack_bytes)
+    return tuple(prepared), InitialStack(rsp, argv0, 1, plan.entry_point, auxv)
+
 
 def map_page_backing(plan: PagePlan, physical_bases: tuple[int, ...] | list[int]) -> tuple[MappedPage, ...]:
     """Map materialized physical extents with the exact ELF user-page policy.

@@ -12,6 +12,16 @@ from elf64_model import (
     ELF64_EV_CURRENT,
     ELF64_MAX_PHDRS,
     ELF64_MAX_USER_PAGES,
+    ELF64_BOOTSTRAP_STACK_BASE,
+    ELF64_BOOTSTRAP_STACK_PAGE_COUNT,
+    ELF64_BOOTSTRAP_STACK_TOP,
+    ELF64_BOOTSTRAP_STACK_FRAME_BYTES,
+    ELF64_BOOTSTRAP_STACK_FRAME_OFFSET,
+    ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET,
+    ELF64_BOOTSTRAP_ARGV0,
+    ELF64_AT_NULL,
+    ELF64_AT_PAGESZ,
+    ELF64_AT_ENTRY,
     ELF64_PAGE_SIZE,
     ELF64_PAGE_MAP_NX,
     ELF64_PAGE_MAP_USER,
@@ -34,6 +44,7 @@ from elf64_model import (
     build_load_plan,
     build_page_plan,
     materialize_page_backing,
+    build_initial_stack,
     map_page_backing,
 )
 
@@ -278,6 +289,79 @@ class Elf64LoadPlanTests(unittest.TestCase):
             {ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX},
         )
         self.assertNotIn(guard, {page.virtual_address for page in mapped})
+
+    def test_m210_builds_a_sysv_initial_stack_with_argv_envp_and_auxv(self) -> None:
+        bss = dict(
+            DEFAULT_LOAD,
+            p_vaddr=0x401000,
+            p_filesz=0,
+            p_memsz=16,
+            p_flags=ELF64_PF_R | ELF64_PF_W,
+        )
+        stack = dict(
+            DEFAULT_LOAD,
+            p_vaddr=ELF64_BOOTSTRAP_STACK_BASE,
+            p_filesz=0,
+            p_memsz=ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE,
+            p_flags=ELF64_PF_R | ELF64_PF_W,
+        )
+        image = make_elf(loads=[DEFAULT_LOAD, bss, stack])
+        plan = build_page_plan(build_load_plan(image))
+        backing = materialize_page_backing(image, plan)
+
+        prepared, initial = build_initial_stack(plan, backing)
+        stack_bytes = prepared[2]
+        frame = struct.unpack_from("<10Q", stack_bytes, ELF64_BOOTSTRAP_STACK_FRAME_OFFSET)
+
+        self.assertEqual(initial.rsp, ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_FRAME_OFFSET)
+        self.assertEqual(initial.rsp & 15, 0)
+        self.assertEqual(initial.argv0, ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET)
+        self.assertEqual(initial.argc, 1)
+        self.assertEqual(frame, (
+            1, initial.argv0, 0, 0,
+            ELF64_AT_PAGESZ, ELF64_PAGE_SIZE,
+            ELF64_AT_ENTRY, plan.entry_point,
+            ELF64_AT_NULL, 0,
+        ))
+        self.assertEqual(
+            stack_bytes[ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET:
+                        ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET + len(ELF64_BOOTSTRAP_ARGV0)],
+            ELF64_BOOTSTRAP_ARGV0,
+        )
+        self.assertEqual(initial.auxv, (
+            (ELF64_AT_PAGESZ, ELF64_PAGE_SIZE),
+            (ELF64_AT_ENTRY, plan.entry_point),
+            (ELF64_AT_NULL, 0),
+        ))
+        self.assertEqual(stack_bytes[:ELF64_BOOTSTRAP_STACK_FRAME_OFFSET],
+                         bytes(ELF64_BOOTSTRAP_STACK_FRAME_OFFSET))
+        self.assertEqual(len(stack_bytes), ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE)
+        self.assertEqual(prepared[0], backing[0])
+        self.assertEqual(prepared[1], backing[1])
+        self.assertEqual(ELF64_BOOTSTRAP_STACK_TOP, 0x70004000)
+        self.assertEqual(ELF64_BOOTSTRAP_STACK_FRAME_OFFSET + ELF64_BOOTSTRAP_STACK_FRAME_BYTES,
+                         ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET)
+
+    def test_m210_initial_stack_rejects_nonzero_or_mismatched_backing(self) -> None:
+        stack = dict(
+            DEFAULT_LOAD,
+            p_vaddr=ELF64_BOOTSTRAP_STACK_BASE,
+            p_filesz=0,
+            p_memsz=ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE,
+            p_flags=ELF64_PF_R | ELF64_PF_W,
+        )
+        bss = dict(DEFAULT_LOAD, p_vaddr=0x401000, p_filesz=0,
+                   p_memsz=16, p_flags=ELF64_PF_R | ELF64_PF_W)
+        image = make_elf(loads=[DEFAULT_LOAD, bss, stack])
+        plan = build_page_plan(build_load_plan(image))
+        backing = list(materialize_page_backing(image, plan))
+        dirty = bytearray(backing[2])
+        dirty[0] = 1
+        backing[2] = bytes(dirty)
+        with self.assertRaises(ElfPlanError):
+            build_initial_stack(plan, backing)
+        with self.assertRaises(ElfPlanError):
+            build_initial_stack(plan, backing[:2])
 
     def test_m209_rejects_overlapping_physical_backing_extents(self) -> None:
         second = dict(

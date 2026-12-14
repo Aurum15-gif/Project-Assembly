@@ -222,4 +222,4 @@ Notes:
 | M207 | Verify user RX and RW+NX mappings in a private inactive root | docs/PAGING_SPACE.md + QEMU user-permission boot gate |
 | M208 | Allocate and populate physical backing for validated ELF64 page plans | docs/ELF_LOADER.md + QEMU backing-population boot gate and ELF64 backing reference tests |
 | M209 | Map populated ELF64 backing in a private inactive process root and reclaim it | docs/ELF_LOADER.md + QEMU mapping/teardown gate and ELF64 mapping reference tests |
-| M210 | In progress: verify guarded user-stack mappings plus accessed DPL3 GDT entries and BSP TSS RSP0 setup | README.md + ELF64 stack reference, QEMU guard-page and descriptor boot gates |
+| M210 | In progress: prepare guarded stack, SysV initial stack frame, DPL3 descriptors and BSP TSS RSP0 | README.md + ELF64 stack reference and QEMU stack/descriptor gates |

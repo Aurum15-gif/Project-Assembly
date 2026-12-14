@@ -39,6 +39,9 @@ global kernel_entry
 EXTERN kernel_elf64_build_plan
 EXTERN kernel_elf64_build_page_plan
 EXTERN kernel_elf64_materialize_backing
+EXTERN kernel_elf64_prepare_initial_stack
+EXTERN kernel_elf64_initial_stack_rsp
+EXTERN kernel_elf64_initial_stack_argv0
 EXTERN kernel_elf64_map_backing_smoke
 EXTERN kernel_elf64_process_map_context
 EXTERN kernel_elf64_process_map_diag_stage
@@ -3236,6 +3239,22 @@ kernel_idle:
     lea rdi, [rel serial_kernel_elf64_backing_ready]
     call arch_serial_write
 
+    ; M210 builds the System V AMD64 initial process stack in the verified
+    ; four-page backing extent, then checks the published user virtual frame
+    ; and argv string before allowing the later mapping smoke to proceed.
+    lea rdi, [rel kernel_elf64_test_page_plan]
+    lea rsi, [rel kernel_elf64_test_backing_plan]
+    lea rdx, [rel kernel_elf64_backing_context]
+    call kernel_elf64_prepare_initial_stack
+    test eax, eax
+    jnz .elf64_backing_failed
+    cmp qword [rel kernel_elf64_initial_stack_rsp], (ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_FRAME_OFFSET)
+    jne .elf64_backing_failed
+    cmp qword [rel kernel_elf64_initial_stack_argv0], (ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET)
+    jne .elf64_backing_failed
+    lea rdi, [rel serial_kernel_elf64_initial_stack_ready]
+    call arch_serial_write
+
     ; M209/M210: map the ELF image and guarded stack in a distinct inactive
     ; process root. Verify exact RX/RW+NX leaves and the mapping ledger, unmap
     ; reclaim all process page tables and the empty root, then rebase
@@ -5084,6 +5103,8 @@ serial_kernel_elf64_page_plan_failed:
     db 'Project Assembly: ELF64 page-plan preparation failed; status (hex): ', 0
 serial_kernel_elf64_backing_ready:
     db 'Project Assembly: ELF64 image pages allocated, verified, zeroed and populated; still supervisor-only', 13, 10, 0
+serial_kernel_elf64_initial_stack_ready:
+    db 'Project Assembly: ELF64 initial user stack frame verified: argc=1 argv[0]=hello envp=empty auxv=AT_PAGESZ,AT_ENTRY,AT_NULL RSP aligned', 13, 10, 0
 serial_kernel_elf64_backing_failed:
     db 'Project Assembly: ELF64 physical backing population failed; status (hex): ', 0
 serial_kernel_elf64_process_map_ready:

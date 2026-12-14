@@ -18,18 +18,23 @@ Implementation
 - Before root retirement, the M209 smoke checks that 0x6ffff000 (the page
   immediately below the stack) is non-present and that the exclusive top
   0x70004000 is 16-byte aligned.
-- QEMU boot readiness now requires a separate serial marker for the stack,
-  guard-page, and alignment checks. The ELF64 Python reference suite also
-  covers the four-page layout, RW+NX policy, zero-fill contents, and guard gap.
+- The kernel builds a minimal System V AMD64 process-entry frame in the
+  verified writable direct-map alias of the stack extent: argc=1,
+  argv[0]="hello", NULL argv terminator, empty envp, and auxv entries
+  AT_PAGESZ, AT_ENTRY, and AT_NULL. It reads back all ten qwords and the
+  NUL-terminated argument string before publishing the initial RSP.
+- QEMU boot readiness requires a separate serial marker for the frame and
+  16-byte-aligned RSP. The Python reference model checks the exact qword layout,
+  argument string, auxv, and rejection of dirty/mismatched backing.
 
 Explicit limits
 ---------------
 The stack is currently represented as a zero-fill PT_LOAD in the test image
 and remains tagged PAGE_OWNER_USER_IMAGE. This is only a boot-fixture
-qualification; it is not yet a reusable process-stack allocator or a normal
-process ABI frame. No argc/argv/envp/auxv is built, the process root is still
-destroyed after the smoke, and no CPL3 IRETQ path, controlled syscall/exit mechanism, or user-mode
-hello/exit test exists. The BSP and AP now prepare the matching DPL3 GDT
+qualification, not a reusable process-stack allocator or runtime process.
+The initial argc/argv/envp/auxv frame is now materialized and verified, but
+the process root is still destroyed after the smoke and no CPL3 IRETQ path,
+controlled syscall/exit mechanism, or user-mode hello/exit test exists. The BSP and AP now prepare the matching DPL3 GDT
 descriptors; BSP startup checks the descriptor slots and TSS RSP0 stack.
 
 Validation
