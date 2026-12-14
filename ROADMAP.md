@@ -56,7 +56,13 @@ starts the BSP scheduler. The AP remains in its idle thread; M201 starts a dedic
 timer on vector 33 and requires a real nonzero AP tick before BSP scheduler
 startup. The AP timer ISR is isolated from the BSP scheduler switch-frame
 state. Per-CPU preemptive dispatch and admission of every QEMU vCPU remain.
-Stage 3 remains incomplete until every QEMU vCPU is online and runs threads.
+M202 gives the first admitted AP two private worker stacks and CPU-local
+thread-frame slots. Its vector-33 callback saves the interrupted AP frame and
+publishes the other AP thread's frame; the AP ISR restores only through the
+per-CPU pending-frame field. BSP waits for both AP worker counters and multiple
+switches, and QEMU checks that the scheduler marker's APIC ID matches online
+admission. The Stage 3 done-when test requires every QEMU vCPU online and
+running threads.
 
 ## Rules for every stage
 
