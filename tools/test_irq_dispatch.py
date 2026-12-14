@@ -337,7 +337,7 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertLess(idle.index("mov dword [rbx + 0x320], 0x20020"), idle.index("mov qword [rel kernel_apic_timer_ticks], 0"))
         self.assertLess(idle.index("mov ecx, 0x832\n    mov eax, 0x10020"), idle.index("mov ecx, 0x832\n    mov eax, 0x20020"))
         self.assertLess(idle.index("mov ecx, 0x832\n    mov eax, 0x20020"), idle.index("mov qword [rel kernel_apic_timer_ticks], 0"))
-        self.assertLess(idle.index("mov qword [rel kernel_apic_timer_ticks], 0"), idle.index("sti"))
+        self.assertLess(idle.index("mov qword [rel kernel_apic_timer_ticks], 0"), sti_instruction)
         self.assertLess(idle.index("mov ecx, 100"), idle.index(".apic_timer_second_loop:"))
         self.assertLess(idle.index(".apic_timer_pit_complete:"), idle.index("loop .apic_timer_second_loop"))
         self.assertLess(
