@@ -1,0 +1,18 @@
+Milestone 202 — AP-local preemptive thread dispatch
+
+Goal
+- Give the first admitted AP a private round-robin dispatch context.
+- Use the AP's vector-33 timer to preempt between two AP-local kernel threads.
+- Keep every AP switch frame and thread stack CPU-local; never consume the BSP's global switch-frame slot.
+- Require QEMU to prove the BSP and AP are both online and that both AP threads execute.
+
+Implementation plan
+- Expand the first AP stack allocation by two pages for its two private thread stacks while preserving the existing RSP0 and three IST stack pages at the top of the extent.
+- Extend the CPU-local scheduler record with two frame pointers, a per-CPU pending switch frame, current-thread state, and per-thread execution counters.
+- Build two normalized IRET frames before AP launch.
+- On vector 33, save the interrupted AP thread frame and publish the other AP thread's frame; the AP ISR restores only from the AP-local pending frame.
+- BSP waits with a finite budget for both AP thread counters and the AP switch count before reporting readiness.
+
+Validation
+- Native build, host tests, QEMU/OVMF boot, and exception-delivery tests are required in CI.
+- Local make check and make native-build have not yet been run.
