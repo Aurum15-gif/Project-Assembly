@@ -394,7 +394,7 @@ class ApicSourceContractTests(unittest.TestCase):
             self.assertIn(token, sender)
         self.assertIn("call .delay_10ms", sender)
         self.assertNotIn("mov eax, [r13 + APIC_IPI_SEQUENCE.startup_low_base]", sender)
-        self.assertIn("APIC_STATUS_TIMEOUT", sender)
+        self.assertIn("APIC_STATUS_TIMEOUT", "PAGING_SMP_INFO.online_count", sender)
 
     def test_fixed_ipi_sender_is_bounded_and_lock_owned(self) -> None:
         sender = ASM.split("apic_send_fixed_ipi:", 1)[1].split("apic_send_init_sequence:", 1)[0]
