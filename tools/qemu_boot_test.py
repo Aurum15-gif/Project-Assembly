@@ -27,6 +27,9 @@ AP_INIT_COMPLETE_MARKER = "Project Assembly: AP INIT startup gate complete"
 AP_RESOURCE_RESERVED_MARKER = "Project Assembly: AP startup resources reserved for APIC ID:"
 AP_RESOURCE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP startup resources skipped"
 AP_RESOURCE_GATE_MARKER = "Project Assembly: AP startup resource reservation gate complete"
+AP_RESOURCE_MAPPED_MARKER = "Project Assembly: AP startup resources mapped and initialized for APIC ID:"
+AP_RESOURCE_MAP_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP resource mapping and initialization skipped"
+AP_RESOURCE_MAP_GATE_MARKER = "Project Assembly: AP startup resource mapping and initialization gate complete"
 SCHEDULER_MARKER = "Project Assembly: two kernel threads alternated output A-B-A-B"
 SCHEDULER_OUTPUT_SEQUENCE = "A\nB\nA\nB"
 # These ordered milestones define the startup work that must complete before
@@ -54,6 +57,7 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: inactive-root two-range mapping smoke completed with verified allocator ownership; not activation-ready",
     "Project Assembly: four allocator-owned pages mapped as two disjoint 2-page inactive-root ledger ranges with a one-page hole; not activation-ready",
     "Project Assembly: first disjoint mapping range fully unmapped while second survived; both ranges then removed; shared tables reclaimed; data pages and inactive root retained",
+    AP_RESOURCE_MAP_GATE_MARKER,
     "Project Assembly: allocator-RAM direct map and boot-continuity mappings installed, ledger-registered, and sealed in private inactive root; page-access registry verified; root not activated",
     "Project Assembly: software activation-readiness preconditions passed; paging-space metadata sealed; PCID 0 flush required; candidate root remains inactive",
     "Project Assembly: kernel-active root inventory handoff preflight passed; firmware root remains active",
@@ -75,6 +79,7 @@ FATAL_MARKERS = (
     "Project Assembly: BSP TLB IPI transport or self-delivery failed",
     "Project Assembly: BSP AP INIT transport failed",
     "Project Assembly: AP startup resource reservation failed",
+    "Project Assembly: AP startup resource mapping or initialization failed",
 )
 
 
@@ -143,6 +148,37 @@ def missing_ap_startup_resource_progress(output: str) -> tuple[str, ...]:
     return ()
 
 
+def ap_startup_resource_mapped_target_id(output: str) -> int | None:
+    """Parse the APIC ID whose target-root mappings and zeroing were verified."""
+    marker_at = output.find(AP_RESOURCE_MAPPED_MARKER)
+    if marker_at < 0:
+        return None
+    value_start = marker_at + len(AP_RESOURCE_MAPPED_MARKER)
+    match = re.match(r" ([0-9A-Fa-f]{16})\r?\n", output[value_start:])
+    return int(match.group(1), 16) if match else None
+
+
+def missing_ap_startup_resource_mapping_progress(output: str) -> tuple[str, ...]:
+    """Require mapped/initialized AP resources to match reservation and INIT."""
+    mapped = AP_RESOURCE_MAPPED_MARKER in output
+    skipped = AP_RESOURCE_MAP_SKIPPED_MARKER in output
+    if mapped == skipped:
+        return (AP_RESOURCE_MAPPED_MARKER,)
+    if skipped:
+        return () if (
+            AP_RESOURCE_SKIPPED_MARKER in output and
+            AP_INIT_SKIPPED_MARKER in output
+        ) else (AP_RESOURCE_MAPPED_MARKER,)
+    mapped_id = ap_startup_resource_mapped_target_id(output)
+    reserved_id = ap_startup_resource_target_id(output)
+    init_id = ap_init_target_id(output)
+    if mapped_id is None or reserved_id is None or init_id is None:
+        return (AP_RESOURCE_MAPPED_MARKER,)
+    if mapped_id != reserved_id or mapped_id != init_id:
+        return (AP_RESOURCE_MAPPED_MARKER,)
+    return ()
+
+
 def missing_boot_progress(output: str) -> tuple[str, ...]:
     """Return required startup markers that are missing, out of order, or invalid."""
     cursor = 0
@@ -159,6 +195,7 @@ def missing_boot_progress(output: str) -> tuple[str, ...]:
         missing.append(APIC_TIMER_MARKER)
     missing.extend(missing_ap_init_progress(pre_ready_output))
     missing.extend(missing_ap_startup_resource_progress(pre_ready_output))
+    missing.extend(missing_ap_startup_resource_mapping_progress(pre_ready_output))
     normalized_pre_ready = pre_ready_output.replace("\r\n", "\n").replace("\r", "\n")
     scheduler_position = normalized_pre_ready.find(SCHEDULER_MARKER)
     sequence_position = normalized_pre_ready.find(SCHEDULER_OUTPUT_SEQUENCE)
@@ -194,6 +231,7 @@ def missing_exception_boot_progress(output: str) -> tuple[str, ...]:
         missing.append(APIC_TIMER_MARKER)
     missing.extend(missing_ap_init_progress(pre_ready_output))
     missing.extend(missing_ap_startup_resource_progress(pre_ready_output))
+    missing.extend(missing_ap_startup_resource_mapping_progress(pre_ready_output))
     normalized_pre_ready = pre_ready_output.replace("\r\n", "\n").replace("\r", "\n")
     scheduler_position = normalized_pre_ready.find(SCHEDULER_MARKER)
     sequence_position = normalized_pre_ready.find(SCHEDULER_OUTPUT_SEQUENCE)
