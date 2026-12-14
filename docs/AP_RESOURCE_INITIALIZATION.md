@@ -109,8 +109,8 @@ local-label scope checker over direct branch targets in 40 kernel/boot assembly
 sources (macro bodies are excluded); this caught
 and corrected two pre-existing cross-function local-label branches. The extent
 walker source contract explicitly checks that its loop bound loads the stored
-page count rather than treating the frame offset as an immediate bound. The API is not integrated into startup
-and does not enable AP execution.
+page count rather than treating the frame offset as an immediate bound. Before M192, the API was not integrated into startup. M192 now invokes it
+for the first AP's resources but still does not enable AP execution.
 
 
 ## Milestone 192 — initialization after startup page-table allocation
