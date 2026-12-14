@@ -492,7 +492,7 @@ def missing_ap_trampoline_progress(output: str) -> tuple[str, ...]:
     )
     last_idle = -1
     for apic_id in resource_ids:
-        value = f" {apic_id:016X}\\r?\\n"
+        value = f" {apic_id:016X}\r?\n"
         positions = []
         for marker in per_cpu_markers:
             match = re.search(re.escape(marker) + value, output)
