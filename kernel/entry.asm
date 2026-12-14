@@ -3843,9 +3843,6 @@ ap_entry:
     mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.cache_state], AP_TRAMPOLINE_CPU_LOCAL_CACHE_FAILED
     mfence
     jmp .ap_entry_halt
-    cli
-    hlt
-    jmp .ap_entry_halt
 ap_entry_end:
 
 ; draw_text input:
