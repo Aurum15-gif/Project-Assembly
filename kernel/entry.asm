@@ -117,6 +117,7 @@ extern kernel_breakpoint_count
 extern kernel_breakpoint_test_rsp
 extern kernel_breakpoint_test_rflags
 extern kernel_scheduler_init
+extern kernel_scheduler_ap_init
 extern kernel_scheduler_enabled
 extern kernel_scheduler_tick
 extern cpu_detect
@@ -3348,6 +3349,8 @@ kernel_idle:
     mfence
     cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.cache_state], AP_TRAMPOLINE_CPU_LOCAL_CACHE_FAILED
     je .ap_trampoline_cache_failed
+    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FAILED
+    je .ap_trampoline_scheduler_failed
     cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.state], AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED
     je .ap_trampoline_arrival_observed
     mov rax, [rel kernel_boot_info_pointer]
@@ -3367,6 +3370,21 @@ kernel_idle:
     cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.cache_error], 0
     jne .ap_trampoline_arrival_bad_record
     cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.descriptor_state], AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_READY
+    jne .ap_trampoline_arrival_bad_record
+    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_READY
+    jne .ap_trampoline_arrival_bad_record
+    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_OFFLINE
+    jne .ap_trampoline_arrival_bad_record
+    cmp qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_thread], 0
+    jne .ap_trampoline_arrival_bad_record
+    cmp qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_idle_entry], 0
+    je .ap_trampoline_arrival_bad_record
+    mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_idle_stack_top]
+    cmp rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
+    jne .ap_trampoline_arrival_bad_record
+    cmp qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count], 0
+    jne .ap_trampoline_arrival_bad_record
+    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error], 0
     jne .ap_trampoline_arrival_bad_record
     mov eax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
     cmp eax, [rel apic_init_target_id]
@@ -3395,6 +3413,10 @@ kernel_idle:
     call arch_serial_write
     mov edi, [rel apic_init_target_id]
     call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_scheduler_ready]
+    call arch_serial_write
+    mov edi, [rel apic_init_target_id]
+    call arch_serial_write_hex64
     jmp .apic_init_complete
 
 .ap_trampoline_sipi_send_failed_locked:
@@ -3405,6 +3427,10 @@ kernel_idle:
 
 .ap_trampoline_cache_snapshot_failed:
     mov dword [rel ap_startup_arrival_failure_stage], 4
+    jmp .ap_trampoline_arrival_failed
+
+.ap_trampoline_scheduler_failed:
+    mov dword [rel ap_startup_arrival_failure_stage], 5
     jmp .ap_trampoline_arrival_failed
 
 .ap_trampoline_cache_failed:
@@ -3469,6 +3495,8 @@ kernel_idle:
     lea rdi, [rel serial_ap_trampoline_skipped]
     call arch_serial_write
     lea rdi, [rel serial_ap_trampoline_arrived_skipped]
+    call arch_serial_write
+    lea rdi, [rel serial_ap_scheduler_skipped]
     call arch_serial_write
 .apic_init_online_count_check:
     cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
@@ -3884,10 +3912,20 @@ ap_entry:
     mfence
     mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.descriptor_state], AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_READY
     mfence
+    mov rdi, r12
+    sub rsp, 8
+    call kernel_scheduler_ap_init
+    add rsp, 8
+    test eax, eax
+    jnz .ap_entry_scheduler_failed
+    mfence
     mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.state], AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED
 .ap_entry_halt:
     cli
     hlt
+    jmp .ap_entry_halt
+.ap_entry_scheduler_failed:
+    mfence
     jmp .ap_entry_halt
 .ap_entry_cache_failed:
     mov eax, [rel ap_startup_local_cache_stage]
@@ -4313,6 +4351,10 @@ serial_ap_trampoline_ready:
     db 'Project Assembly: AP trampoline mailbox READY for APIC ID: ', 0
 serial_ap_trampoline_arrived:
     db 'Project Assembly: AP passed local cache qualification and published ARRIVED for APIC ID: ', 0
+serial_ap_scheduler_ready:
+    db 'Project Assembly: AP-local scheduler context initialized offline for APIC ID: ', 0
+serial_ap_scheduler_skipped:
+    db 'Project Assembly: no enabled AP candidate; AP scheduler initialization skipped', 13, 10, 0
 serial_ap_trampoline_arrived_skipped:
     db 'Project Assembly: no enabled AP candidate; AP entry launch skipped', 13, 10, 0
 serial_ap_trampoline_sipi_failed:
