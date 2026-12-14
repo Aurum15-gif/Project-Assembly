@@ -61,6 +61,7 @@ class Descriptor:
     length: int = PAGE_SIZE
     attributes: int = EFI_MEMORY_WB
     valid: bool = True
+    map_eligible: bool = True
 
 
 @dataclass(frozen=True)
@@ -291,6 +292,7 @@ def validate_page(request: Request, context: Context) -> None:
         _fail(end < (1 << 64), "descriptor-overflow")
         if descriptor.base < page_end and request.image_physical < end:
             _fail(descriptor.base <= request.image_physical and end >= page_end, "descriptor-partial-overlap")
+            _fail(descriptor.map_eligible, "descriptor-map-ineligible")
             _fail(descriptor.kind == EFI_LOADER_DATA, "descriptor-type")
             _fail((descriptor.attributes & 0x1F) == EFI_MEMORY_WB, "descriptor-cache")
             _fail((descriptor.attributes & disallowed_attrs) == 0, "descriptor-attributes")
@@ -424,6 +426,23 @@ class ReferenceTests(unittest.TestCase):
         ctx = replace(Context(), descriptor_count=2, valid_count=2, stored_count=2, ranges_capacity=2, descriptors=descriptors)
         with self.assertRaisesRegex(Reject, "descriptor-owner-count"):
             validate_page(Request(), ctx)
+
+    def test_ignores_unrelated_map_ineligible_descriptors(self):
+        descriptors = (
+            Descriptor(),
+            Descriptor(kind=11, base=0x2000000, length=PAGE_SIZE,
+                       attributes=0, map_eligible=False),
+        )
+        ctx = replace(
+            Context(), descriptor_count=2, valid_count=2, stored_count=2,
+            ranges_capacity=2, descriptors=descriptors,
+        )
+        validate_page(Request(), ctx)
+
+    def test_rejects_map_ineligible_trampoline_owner(self):
+        descriptor = replace(Descriptor(), map_eligible=False)
+        with self.assertRaisesRegex(Reject, "descriptor-map-ineligible"):
+            validate_page(Request(), replace(Context(), descriptors=(descriptor,)))
 
     def test_rejects_non_wb_or_special_memory_attributes(self):
         for attributes, reason in ((0, "descriptor-cache"), (EFI_MEMORY_WB | EFI_MEMORY_RP, "descriptor-attributes"), (EFI_MEMORY_WB | EFI_MEMORY_NV, "descriptor-attributes"), (EFI_MEMORY_WB | EFI_MEMORY_XP, "descriptor-attributes")):
