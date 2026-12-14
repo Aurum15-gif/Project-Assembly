@@ -7,8 +7,9 @@ Project Assembly is a custom x86-64 desktop operating-system project. Its curren
 M202 builds two private normalized IRET frames and stack pages for the first
 admitted AP. Its vector-33 timer preempts between two AP-local worker threads;
 the AP ISR saves and restores frames only through that CPU's scheduler record,
-never the BSP's shared switch-frame slot. BSP requires both AP thread counters
-and at least two AP-local switches before continuing. Native validation is
+never the BSP's shared switch-frame slot. BSP opens the AP dispatch gate only
+after the remote GLOBAL TLB barrier is acknowledged, then requires both AP
+thread counters and at least two AP-local switches before continuing. Native validation is
 pending for M202.
 
 ## Latest completed milestone — Stage 3 AP-local periodic timer delivery (Milestone 201)
