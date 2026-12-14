@@ -301,6 +301,7 @@ apic_prepare_startup_sequence:
     push r13
     push r14
     push r15
+    sub rsp, 32                    ; aligned scratch APIC_IPI_SEQUENCE
     mov r12, rdi
     mov r13d, esi
     mov r14, rdx
@@ -695,6 +696,34 @@ apic_send_init_sequence:
     mov r14d, [r13 + APIC_IPI_SEQUENCE.destination_id]
     cmp r14d, [r12 + APIC_INFO.bsp_apic_id]
     je .init_invalid
+
+    ; Do not trust a caller-constructed sequence: independently rebuild it
+    ; from the sealed MADT inventory and compare every command field.
+    mov rdi, r12
+    mov esi, r14d
+    mov rdx, rsp
+    call apic_prepare_startup_sequence
+    test eax, eax
+    jnz .init_invalid
+    mov eax, [rsp + APIC_IPI_SEQUENCE.mode]
+    cmp eax, [r13 + APIC_IPI_SEQUENCE.mode]
+    jne .init_invalid
+    mov eax, [rsp + APIC_IPI_SEQUENCE.destination_id]
+    cmp eax, [r13 + APIC_IPI_SEQUENCE.destination_id]
+    jne .init_invalid
+    mov eax, [rsp + APIC_IPI_SEQUENCE.destination_high]
+    cmp eax, [r13 + APIC_IPI_SEQUENCE.destination_high]
+    jne .init_invalid
+    mov eax, [rsp + APIC_IPI_SEQUENCE.init_assert_low]
+    cmp eax, [r13 + APIC_IPI_SEQUENCE.init_assert_low]
+    jne .init_invalid
+    mov eax, [rsp + APIC_IPI_SEQUENCE.init_deassert_low]
+    cmp eax, [r13 + APIC_IPI_SEQUENCE.init_deassert_low]
+    jne .init_invalid
+    mov eax, [rsp + APIC_IPI_SEQUENCE.startup_low_base]
+    cmp eax, [r13 + APIC_IPI_SEQUENCE.startup_low_base]
+    jne .init_invalid
+
     mov eax, [r12 + APIC_INFO.mode]
     cmp [r13 + APIC_IPI_SEQUENCE.mode], eax
     jne .init_state
@@ -882,6 +911,7 @@ apic_send_init_sequence:
 .init_unsupported:
     mov eax, APIC_STATUS_UNSUPPORTED
 .init_done:
+    add rsp, 32
     pop r15
     pop r14
     pop r13
