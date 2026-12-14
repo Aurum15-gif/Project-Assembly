@@ -2602,6 +2602,12 @@ if "kernel_scheduler_switch_frame" in ap_timer_isr:
     raise AssertionError("M201 AP timer ISR must not touch the BSP scheduler switch frame")
 if "kernel_scheduler_ap_timer_tick:" not in SCHEDULER:
     raise AssertionError("M201 AP-local timer tick callback is missing")
+ap_timer_callback = KERNEL.split("kernel_irq_smoke_handler:", 1)[1].split(
+    ".apic_timer_interrupt:", 1
+)[0]
+if ("IRQ_FRAME_VECTOR_OFFSET], 33" not in ap_timer_callback or
+        "IRQ_FRAME_RFLAGS_OFFSET], 0x200" not in ap_timer_callback):
+    raise AssertionError("M201 registered timer callback must accept vector 33 with IF set")
 for token in ("paging_smp_current_apic_id", "IRQ_FRAME_R12_OFFSET",
               "AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count", "apic_tlb_ipi_eoi"):
     if token not in SCHEDULER:
