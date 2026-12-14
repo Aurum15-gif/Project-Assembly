@@ -358,7 +358,8 @@ kernel_elf64_build_page_plan:
     mov rdx, [rbx + ELF64_LOAD_PLAN.entry_point]
     cmp rdx, ELF64_USER_MIN_ADDRESS
     jb .pg_invalid
-    cmp rdx, ELF64_USER_ADDRESS_LIMIT
+    mov rax, ELF64_USER_ADDRESS_LIMIT
+    cmp rdx, rax
     jae .pg_invalid
 
     mov qword [rsp], 0             ; executable entry containment proof
@@ -404,12 +405,14 @@ kernel_elf64_build_page_plan:
     mov r8, [r14 + ELF64_LOAD_SEGMENT.virtual_address]
     cmp r8, ELF64_USER_MIN_ADDRESS
     jb .pg_invalid
-    cmp r8, ELF64_USER_ADDRESS_LIMIT
+    mov rax, ELF64_USER_ADDRESS_LIMIT
+    cmp r8, rax
     jae .pg_invalid
     mov r9, r8
     add r9, rcx
     jc .pg_invalid
-    cmp r9, ELF64_USER_ADDRESS_LIMIT
+    mov rax, ELF64_USER_ADDRESS_LIMIT
+    cmp r9, rax
     ja .pg_invalid
 
     ; Recheck p_align and p_offset/p_vaddr congruence from the source plan.
@@ -446,7 +449,8 @@ kernel_elf64_build_page_plan:
     shl rsi, 12                  ; bounded because page count <= 65536
     add rsi, rdx                 ; exclusive page-aligned end
     jc .pg_invalid
-    cmp rsi, ELF64_USER_ADDRESS_LIMIT
+    mov rax, ELF64_USER_ADDRESS_LIMIT
+    cmp rsi, rax
     ja .pg_invalid
     mov [r12 + ELF64_PAGE_SEGMENT.virtual_page_base], rdx
     mov [r12 + ELF64_PAGE_SEGMENT.page_count], rax
