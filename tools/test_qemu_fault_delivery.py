@@ -30,7 +30,7 @@ def _ready_markers(markers=BOOT_PROGRESS_MARKERS):
     if AP_RESOURCE_MAP_GATE_MARKER in progress:
         progress.insert(
             progress.index(AP_RESOURCE_MAP_GATE_MARKER),
-            AP_RESOURCE_MAPPED_MARKER + " 0000000000000001",
+            AP_RESOURCE_MAPPED_MARKER + f" {1:016X}",
         )
     if AP_TRAMPOLINE_READY_MARKER in progress:
         index = progress.index(AP_TRAMPOLINE_READY_MARKER)
@@ -38,7 +38,7 @@ def _ready_markers(markers=BOOT_PROGRESS_MARKERS):
         progress[index + 1] = AP_TRAMPOLINE_READY_MARKER + " 0000000000000001"
     if AP_TRAMPOLINE_ARRIVED_MARKER in progress:
         index = progress.index(AP_TRAMPOLINE_ARRIVED_MARKER)
-        progress[index] = AP_TRAMPOLINE_ARRIVED_MARKER + " 0000000000000001"
+        progress[index] = AP_TRAMPOLINE_ARRIVED_MARKER + f" {1:016X}"
     if AP_SCHEDULER_READY_MARKER in progress:
         index = progress.index(AP_SCHEDULER_READY_MARKER)
         progress[index] = AP_SCHEDULER_READY_MARKER + " 0000000000000001"
