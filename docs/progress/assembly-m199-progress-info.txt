@@ -18,4 +18,4 @@ Boundary
 
 Validation
 - Local make check and make native-build could not be run: no local repository checkout or NASM/QEMU/OVMF toolchain is available in this environment.
-- Native assembly/link and QEMU UEFI boot with the AP online-admission serial gate are pending the PR workflow. Do not claim M199 complete until the full native validation workflow passes.
+- Native validation run #2925 passed source/ABI/build-manifest audits, boot/artifact regression tests, transactional build tests, firmware/ACPI tests, memory/paging tests, native assembly/link, QEMU UEFI boot with AP online admission, NMI, machine-check, double-fault/IST1, and final enforcement.
