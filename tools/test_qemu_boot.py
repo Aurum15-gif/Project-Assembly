@@ -17,6 +17,8 @@ from qemu_boot_test import (
     AP_INIT_MARKER,
     AP_INIT_SKIPPED_MARKER,
     AP_INIT_COMPLETE_MARKER,
+    AP_TRAMPOLINE_READY_MARKER,
+    AP_TRAMPOLINE_SKIPPED_MARKER,
     AP_RESOURCE_RESERVED_MARKER,
     AP_RESOURCE_SKIPPED_MARKER,
     AP_RESOURCE_GATE_MARKER,
@@ -30,6 +32,8 @@ from qemu_boot_test import (
     READY_MARKER,
     apic_timer_tick_count,
     ap_init_target_id,
+    ap_trampoline_target_id,
+    missing_ap_trampoline_progress,
     ap_startup_resource_target_id,
     ap_startup_resource_mapped_target_id,
     missing_ap_startup_resource_progress,
@@ -75,6 +79,15 @@ def ready_progress_output(markers=BOOT_PROGRESS_MARKERS, *, ap_init="delivered",
             progress.insert(index, AP_INIT_SKIPPED_MARKER)
         else:
             raise ValueError("unknown AP INIT fixture mode")
+
+    if AP_TRAMPOLINE_READY_MARKER in progress:
+        index = progress.index(AP_TRAMPOLINE_READY_MARKER)
+        if ap_init == "delivered":
+            progress.insert(index, AP_TRAMPOLINE_READY_MARKER + " 0000000000000001")
+        elif ap_init == "skipped":
+            progress.insert(index, AP_TRAMPOLINE_SKIPPED_MARKER)
+        else:
+            raise ValueError("unknown AP trampoline fixture mode")
     if SCHEDULER_MARKER in progress:
         progress.insert(progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE)
     return "\n".join((*progress, READY_MARKER))
@@ -243,6 +256,37 @@ class QemuBootHarnessTests(unittest.TestCase):
         )
         self.assertEqual(classify_serial_output(conflicting), "INCOMPLETE")
 
+
+    def test_ap_trampoline_mailbox_is_bound_to_the_reserved_init_target(self):
+        output = ready_progress_output()
+        self.assertEqual(ap_trampoline_target_id(output), 1)
+        self.assertEqual(missing_ap_trampoline_progress(output), ())
+        mismatch = output.replace(
+            AP_TRAMPOLINE_READY_MARKER + " 0000000000000001",
+            AP_TRAMPOLINE_READY_MARKER + " 0000000000000002",
+        )
+        self.assertEqual(classify_serial_output(mismatch), "INCOMPLETE")
+        skipped = ready_progress_output(ap_init="skipped")
+        self.assertEqual(missing_ap_trampoline_progress(skipped), ())
+        self.assertEqual(classify_serial_output(skipped), "READY")
+        self.assertEqual(classify_serial_output(
+            skipped.replace(AP_TRAMPOLINE_SKIPPED_MARKER, "")
+        ), "INCOMPLETE")
+
+    def test_ap_resource_binding_and_mailbox_publication_follow_init_and_precede_tlb_ipi(self):
+        entry = (Path(__file__).resolve().parents[1] / "kernel" / "entry.asm").read_text(encoding="utf-8")
+        init_send = entry.index("call apic_send_init_sequence")
+        bind = entry.index("call ap_trampoline_resources_bind")
+        prepare = entry.index("call ap_trampoline_prepare")
+        marker = entry.index("lea rdi, [rel serial_ap_trampoline_ready]")
+        tlb = entry.index("call apic_send_fixed_ipi")
+        self.assertLess(init_send, bind)
+        self.assertLess(bind, prepare)
+        self.assertLess(prepare, marker)
+        self.assertLess(marker, tlb)
+        self.assertIn("AP_TRAMPOLINE_STATE_READY", entry[marker - 3000:marker])
+        self.assertNotIn("call apic_send_sipi", entry[marker:tlb])
+
     def test_tlb_ipi_marker_requires_hardware_self_delivery_before_scheduler(self):
         entry = (Path(__file__).resolve().parents[1] / "kernel" / "entry.asm").read_text(encoding="utf-8")
         sender = entry.index("call apic_send_fixed_ipi")
@@ -373,6 +417,10 @@ class QemuBootHarnessTests(unittest.TestCase):
         fixture_progress.insert(
             fixture_progress.index(AP_INIT_COMPLETE_MARKER),
             AP_INIT_MARKER + " 0000000000000001",
+        )
+        fixture_progress.insert(
+            fixture_progress.index(AP_TRAMPOLINE_READY_MARKER),
+            AP_TRAMPOLINE_READY_MARKER + " 0000000000000001",
         )
         fixture_progress.insert(
             fixture_progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE
