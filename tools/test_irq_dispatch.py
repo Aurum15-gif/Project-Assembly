@@ -77,7 +77,8 @@ class TimerVectorDispatchTests(unittest.TestCase):
         )[0]
         for token in ("scheduler_thread_a_frame", "scheduler_thread_b_frame",
                       "scheduler_current_index", "scheduler_switch_count",
-                      "scheduler_thread_a_runs", "scheduler_thread_b_runs"):
+                      "scheduler_dispatch_enabled", "scheduler_thread_a_runs",
+                      "scheduler_thread_b_runs"):
             self.assertIn(token, callback)
         self.assertIn("kernel_scheduler_ap_thread_a:", SCHEDULER)
         self.assertIn("kernel_scheduler_ap_thread_b:", SCHEDULER)
