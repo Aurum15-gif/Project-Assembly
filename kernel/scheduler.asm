@@ -11,6 +11,7 @@ global kernel_scheduler_ap_init
 global kernel_scheduler_ap_idle
 global kernel_scheduler_ap_timer_tick
 extern arch_serial_write
+extern arch_serial_write_hex64
 extern kernel_scheduler_report_ready
 extern paging_smp_info_record
 extern paging_smp_cpu_online
@@ -152,6 +153,27 @@ kernel_scheduler_ap_idle:
     add rsp, 8
     test eax, eax
     jnz .ap_scheduler_admission_failed
+    ; Temporary AP-side readback while diagnosing timer delivery on QEMU.
+    push rbx
+    mov rbx, [rel apic_info_record + APIC_INFO.local_apic_base]
+    lea rdi, [rel ap_timer_debug_lvt]
+    call arch_serial_write
+    mov edi, [rbx + 0x320]
+    call arch_serial_write_hex64
+    lea rdi, [rel ap_timer_debug_divide]
+    call arch_serial_write
+    mov edi, [rbx + 0x3E0]
+    call arch_serial_write_hex64
+    mov ecx, 10000
+.ap_timer_debug_delay:
+    pause
+    dec ecx
+    jnz .ap_timer_debug_delay
+    lea rdi, [rel ap_timer_debug_current]
+    call arch_serial_write
+    mov edi, [rbx + 0x390]
+    call arch_serial_write_hex64
+    pop rbx
 .ap_scheduler_idle_loop:
     sti
     or dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_INTERRUPTS_ENABLED
@@ -315,6 +337,9 @@ kernel_scheduler_thread_b:
 section .rdata progbits alloc noexec nowrite align=8
 scheduler_thread_a_output: db 'A', 13, 10, 0
 scheduler_thread_b_output: db 'B', 13, 10, 0
+ap_timer_debug_lvt: db 'AP timer LVT: ', 0
+ap_timer_debug_divide: db 'AP timer divide: ', 0
+ap_timer_debug_current: db 'AP timer current count after delay: ', 0
 
 section .bss nobits alloc noexec write align=16
 alignb 8
