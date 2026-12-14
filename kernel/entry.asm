@@ -63,6 +63,12 @@ global ap_trampoline_resources_init_debug_stage
 global ap_trampoline_resources_init_debug_effective_flags
 global ap_trampoline_resources_init_debug_page_size
 global ap_trampoline_resources_init_debug_leaf_entry
+global ap_trampoline_resources_init_debug_row_index
+global ap_trampoline_resources_init_debug_row_virtual
+global ap_trampoline_resources_init_debug_row_physical
+global ap_trampoline_resources_init_debug_row_pages
+global ap_trampoline_resources_init_debug_row_owner
+global ap_trampoline_resources_init_debug_row_flags
 extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
@@ -2012,6 +2018,20 @@ kernel_entry:
     call arch_serial_write_hex64
     mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
     call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_startup_init_row]
+    call arch_serial_write
+    mov edi, [rel ap_trampoline_resources_init_debug_row_index]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_trampoline_resources_init_debug_row_virtual]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_trampoline_resources_init_debug_row_physical]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_trampoline_resources_init_debug_row_pages]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_trampoline_resources_init_debug_row_owner]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_trampoline_resources_init_debug_row_flags]
+    call arch_serial_write_hex64
     mov rax, [rel inactive_root_smoke_space_context + PAGING_SPACE_CONTEXT.active_paging_info]
     mov edi, [rax + PAGING_INFO.flags]
     call arch_serial_write_hex64
@@ -3750,6 +3770,8 @@ serial_ap_startup_init_pte:
     db 'Project Assembly: AP init alias effective-flags/page-size/leaf-entry/active-flags/efer (hex): ', 0
 serial_ap_startup_init_registry:
     db 'Project Assembly: AP init registry count/capacity/generation/row VA/PA/pages/owner/flags/aliases/physical bases (hex): ', 0
+serial_ap_startup_init_row:
+    db 'Project Assembly: AP init current row index/VA/PA/pages/owner/flags (hex): ', 0
 serial_ap_startup_resources_failed:
     db 'Project Assembly: AP startup resource reservation failed; stage (hex): ', 0
 serial_page_allocator_unavailable:
@@ -4094,6 +4116,18 @@ ap_trampoline_resources_init_debug_page_size:
     resq 1
 ap_trampoline_resources_init_debug_leaf_entry:
     resq 1
+ap_trampoline_resources_init_debug_row_index:
+    resd 1
+ap_trampoline_resources_init_debug_row_virtual:
+    resq 1
+ap_trampoline_resources_init_debug_row_physical:
+    resq 1
+ap_trampoline_resources_init_debug_row_pages:
+    resq 1
+ap_trampoline_resources_init_debug_row_owner:
+    resd 1
+ap_trampoline_resources_init_debug_row_flags:
+    resd 1
 alignb 16
 page_access_info_record:
     resb PAGE_ACCESS_INFO_size
