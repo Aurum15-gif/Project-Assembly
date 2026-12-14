@@ -101,6 +101,7 @@ global ap_startup_kernel_reservation_count
 global ap_startup_kernel_reservation_base
 global ap_startup_kernel_reservation_length
 global ap_startup_kernel_reservation_match_count
+global ap_startup_local_cache_stage
 extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
@@ -3284,6 +3285,7 @@ kernel_idle:
     mov dword [rel ap_startup_sipi_status], APIC_STATUS_LOCK
     jmp .ap_trampoline_sipi_failed
 .ap_trampoline_sipi_lock_ready:
+    mov dword [rel ap_startup_local_cache_stage], 0
     lea rax, [rel ap_startup_resource_request]
     mov [rel ap_startup_local_cache_context + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.request], rax
     lea rax, [rel ap_startup_local_cache_cpu_info]
@@ -3844,7 +3846,8 @@ ap_entry:
     hlt
     jmp .ap_entry_halt
 .ap_entry_cache_failed:
-    mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.cache_error], 1
+    mov eax, [rel ap_startup_local_cache_stage]
+    mov [r12 + AP_TRAMPOLINE_CPU_LOCAL.cache_error], eax
     mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.cache_state], AP_TRAMPOLINE_CPU_LOCAL_CACHE_FAILED
     mfence
     jmp .ap_entry_halt
@@ -4627,6 +4630,9 @@ kernel_boot_info_pointer:
 alignb 16
 ap_startup_validate_context:
     resb AP_TRAMPOLINE_VALIDATE_CONTEXT_size
+alignb 16
+ap_startup_local_cache_stage:
+    resd 1
 alignb 16
 ap_startup_local_cache_context:
     resb AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT_size
