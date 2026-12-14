@@ -483,9 +483,9 @@ class ApicSourceContractTests(unittest.TestCase):
         import re
         activation = ENTRY.index("call paging_root_set_activate_kernel_root")
         before = ENTRY[:activation]
-        for forbidden in (r"(?m)^\\s*wrmsr\\b", r"(?m)^\\s*sti\\b"):
+        for forbidden in (r"(?m)^\s*wrmsr\b", r"(?m)^\s*sti\b"):
             self.assertIsNone(re.search(forbidden, before, flags=re.IGNORECASE))
-        self.assertIsNone(re.search(r"(?m)^\\s*invlpg\\b", ENTRY, flags=re.IGNORECASE))
+        self.assertIsNone(re.search(r"(?m)^\s*invlpg\b", ENTRY, flags=re.IGNORECASE))
         prepare = ENTRY.index("call apic_prepare_startup_sequence")
         init = ENTRY.index("call apic_send_init_sequence")
         callback = ENTRY.index("call paging_smp_set_ipi_sender")
