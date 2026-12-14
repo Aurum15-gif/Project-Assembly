@@ -30,8 +30,10 @@ requested kernel root and long mode, and jumps to `ap_entry`. The AP entry
 publishes the APIC ID, launch generation, and root generation in the CPU-local
 record, then publishes `ARRIVED` last. BSP startup requires the mailbox's
 `LONG_MODE` state and the complete matching CPU-local tuple before reporting
-arrival. The AP remains offline and parked with interrupts disabled; it has not
-installed permanent per-CPU descriptors or joined the scheduler.
+arrival. The AP remains offline and parked with interrupts disabled; M195 installs its
+private GDT/TSS and stack-backed ISTs, loads the shared immutable IDT locally,
+and verifies GDTR, TR, and IDTR before publishing ARRIVED. It has not joined
+the scheduler.
 
 ## UEFI low-memory image handoff (Milestone 76)
 
@@ -467,4 +469,8 @@ The AP entry does not yet install permanent descriptors, enable interrupts,
 qualify AP-local cache policy, join the online CPU inventory, or run scheduler
 threads. It parks with IF clear after publishing ARRIVED. Those remain Stage 3
 work.
-\n\n## Milestone 195 — install permanent AP-local descriptors\n\nThe first SIPI-launched AP now installs a private five-slot GDT and 104-byte TSS in its 256-byte CPU-local allocation. RSP0 uses the top of its retained 16-KiB stack; IST1, IST2, and IST3 use three separate 4-KiB slices below it. The AP reloads its code/data selectors, loads TR, and locally loads the shared immutable 256-entry IDT. It then reads back GDTR, TR, the TSS busy bit, and IDTR before publishing descriptor-ready and ARRIVED. BSP requires descriptor-ready as well as the matching APIC/launch/root tuple. IF remains clear and the AP remains offline; cache qualification, scheduler initialization, admission, and remote TLB shootdown are not implemented by this milestone.\n
+
+
+## Milestone 195 — install permanent AP-local descriptors
+
+The first SIPI-launched AP now installs a private five-slot GDT and 104-byte TSS in its 256-byte CPU-local allocation. RSP0 uses the top of its retained 16-KiB stack; IST1, IST2, and IST3 use three separate 4-KiB slices below it. The AP reloads its code/data selectors, loads TR, and locally loads the shared immutable 256-entry IDT. It then reads back GDTR, TR, the TSS busy bit, and IDTR before publishing descriptor-ready and ARRIVED. BSP requires descriptor-ready as well as the matching APIC/launch/root tuple. IF remains clear and the AP remains offline; cache qualification, scheduler initialization, admission, and remote TLB shootdown are not implemented by this milestone.
