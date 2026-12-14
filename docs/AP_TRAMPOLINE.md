@@ -367,12 +367,12 @@ routines; those routines are still disconnected from the BSP startup path.
   delivery completion. BSP then waits for the AP's explicit ARRIVED record;
   timeout or a FAILED mailbox halts startup without releasing or reusing the
   launch resources.
-- The AP's first entry only publishes the launch tuple and parks with IF clear.
-  The temporary trampoline GDT remains active on that AP; it has not loaded a
-  permanent per-CPU GDT/TSS/IST/IDT or enabled interrupts.
-- AP-local PAT/MTRR/cache qualification, per-CPU descriptor installation,
-  online admission, scheduler participation, and remote TLB shootdown remain
-  outstanding. The AP is not included in `PAGING_SMP_INFO.online_count`.
+- M195 installs the AP's private GDT/TSS/IST state and loads the shared IDT.
+  M196 runs AP-local PAT/MTRR and complete root/resource qualification before
+  ARRIVED. The AP still parks with IF clear and is not admitted to
+  `PAGING_SMP_INFO.online_count`.
+- Scheduler participation, online admission, and remote TLB shootdown remain
+  outstanding.
 - There is no SIPI retry, mailbox reuse, or recovery after an uncertain launch.
   A timeout is treated as a fatal, non-reusable state because the BSP cannot
   safely prove that the AP never consumed the target root.
@@ -386,9 +386,10 @@ query. `tools/test_ap_trampoline_resources.py` contains 20 resource-allocation,
 rollback, owner-binding, and source-contract tests. `tools/test_ap_trampoline_resource_map.py`
 contains 46 reference-model tests for the AP mapping transaction contract; it
 does not execute a NASM mapping implementation, because that module is not yet present. `tools/test_ap_trampoline.py`
-also covers preparation and mailbox behavior. These host tests do not execute the NASM implementation.
-`tools/test_artifact_verifier.py` validates synthetic trampoline header/mailbox
-fixtures. `make check-audit` checks the build manifest, ABI, linker layout,
+also covers preparation and mailbox behavior. These host tests do not execute the NASM implementation. The native QEMU/OVMF
+workflow additionally executes the SIPI-launched AP and requires the cache-qualified
+ARRIVED serial marker. `tools/test_artifact_verifier.py` validates synthetic
+trampoline header/mailbox fixtures. `make check-audit` checks the build manifest, ABI, linker layout,
 position-independence, and UEFI handoff; `make check-boot` exercises the host
 boot suites. These checks do not execute the NASM implementation.
 
