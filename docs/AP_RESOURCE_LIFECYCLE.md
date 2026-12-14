@@ -286,10 +286,11 @@ SIPI delivery, AP entry execution, and online admission remain disabled.
 
 BSP startup now invokes ap_trampoline_resources_map after the private kernel
 root has been built but before it is sealed. The first enabled non-BSP MADT
-processor's four-page stack is mapped at 0xFFFFC00000001000; the single
-CPU-local backing page is mapped at 0xFFFFC00000010000, with the 128-byte
-object retaining its 0x123 offset. The immediately preceding stack page is
-reserved as the AP stack guard.
+processor's four-page stack is mapped at 0xFFFFC00000001000. Startup selects
+the CPU-local backing page from a bounded 1-MiB high-half window by checking
+the target PTE, guard registry, and lifecycle ledger; the 128-byte object
+retains its 0x123 offset. The immediately preceding stack page is reserved as
+the AP stack guard.
 
 The startup adapter classifies each callback page against the exact physical
 resource record and virtual request. It uses paging_plan_map_4k and
