@@ -124,6 +124,10 @@ class QemuBootHarnessTests(unittest.TestCase):
     def test_scheduler_marker_requires_actual_alternating_thread_output(self):
         output = ready_progress_output()
         self.assertEqual(classify_serial_output(output), "READY")
+        crlf_output = output.replace(
+            SCHEDULER_OUTPUT_SEQUENCE, SCHEDULER_OUTPUT_SEQUENCE.replace("\n", "\r\n")
+        )
+        self.assertEqual(classify_serial_output(crlf_output), "READY")
         self.assertEqual(
             classify_serial_output(output.replace(SCHEDULER_OUTPUT_SEQUENCE, "")),
             "INCOMPLETE",
