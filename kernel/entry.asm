@@ -1798,10 +1798,9 @@ kernel_entry:
     cmp rax, [rel boot_map_install_info_record + BOOT_MAP_INSTALL_INFO.allocator_generation]
     jb .address_space_access_refresh_failed
 
-    ; M192 maps the retained AP stack and CPU-local extent into the private
-    ; inactive kernel root, publishes one verified ledger row per page, and
-    ; zero-initializes both extents through separately verified UEFI identity
-    ; aliases. No AP entry is installed and no SIPI is sent in this milestone.
+    ; M204 maps and zero-initializes every retained AP stack/CPU-local extent
+    ; in the private inactive kernel root. Each slot receives a disjoint stack
+    ; interval and a separately selected CPU-local virtual page.
     cmp dword [rel apic_info_record + APIC_INFO.ap_candidate_count], 0
     jne .ap_startup_map_candidate
     lea rdi, [rel serial_ap_startup_resources_map_skipped]
