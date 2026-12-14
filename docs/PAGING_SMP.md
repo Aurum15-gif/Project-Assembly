@@ -163,14 +163,11 @@ skipped and allocator claims/releases remain disabled by the SMP gate.
 
 ## Validation boundary
 
-`tools/test_paging_smp.py` exercises a Python reference model and source
-contracts for owner checks (including the cross-CPU owner query), CPU inventory,
-shootdown generations, timeout and late acknowledgements, poison handling,
-invalidation selection, and startup wiring. The suite contains 69 passing
-cases at this checkpoint. It does not execute the NASM routines or deliver a
-hardware IPI.
-NASM is unavailable in the current build environment, so no native assembly
-or link is claimed. QEMU and OVMF are also unavailable, so no virtual firmware
-boot, AP startup, SMP execution, TLB shootdown, or physical-hardware validation
-is claimed. CR3 activation, ECAM/device MMIO, USB writes, and target-SSD writes
-remain disabled.
+`tools/test_paging_smp.py`, `tools/test_apic_discovery.py`,
+`tools/test_irq_dispatch.py`, and `tools/test_qemu_boot.py` cover the
+reference model, sender/callback contracts, vector installation, EOI behavior,
+and the required self-IPI serial marker. These source/host tests do not execute
+the NASM routines or deliver a hardware IPI. Native assembly/link and
+QEMU/OVMF validation for M188 are pending; no AP startup or remote
+multi-CPU shootdown is claimed. CR3 activation, ECAM/device MMIO, USB writes,
+and target-SSD writes remain disabled.
