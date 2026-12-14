@@ -19,6 +19,7 @@ DEFAULT REL
 SECTION .text
 GLOBAL apic_probe_bsp
 GLOBAL apic_enable_local
+GLOBAL apic_start_local_timer
 GLOBAL apic_prepare_startup_sequence
 GLOBAL apic_send_fixed_ipi
 GLOBAL apic_send_init_sequence
@@ -32,7 +33,7 @@ EXTERN lapic_mapping_status
 
 ; Enable the executing AP's local APIC software interface before it is
 ; admitted ONLINE. INIT may leave SVR software-enable clear even though the
-; BSP's local APIC is already enabled. No timer is programmed here.
+; BSP's local APIC is already enabled. Timer programming is a separate call.
 ; Returns APIC_STATUS_*.
 apic_enable_local:
     push rbx
@@ -124,6 +125,69 @@ apic_enable_local:
     pop rbx
     ret
 .local_apic_state:
+    mov eax, APIC_STATUS_STATE
+    pop rbx
+    ret
+
+; Program the executing AP's periodic local timer on vector 33. The BSP's
+; vector-32 timer and scheduler remain isolated from this per-CPU tick source.
+; The caller must have enabled the local APIC and installed the shared IDT.
+; EAX=APIC_STATUS_*.
+apic_start_local_timer:
+    push rbx
+    cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_XAPIC
+    je .local_timer_xapic
+    cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_X2APIC
+    jne .local_timer_state
+    mov ecx, 0x832
+    mov eax, 0x10021
+    xor edx, edx
+    wrmsr
+    mov ecx, 0x83E
+    mov eax, 0x3
+    xor edx, edx
+    wrmsr
+    mov ecx, 0x838
+    mov eax, 100
+    xor edx, edx
+    wrmsr
+    mov ecx, 0x832
+    mov eax, 0x20021
+    xor edx, edx
+    wrmsr
+    mov ecx, 0x832
+    rdmsr
+    cmp eax, 0x20021
+    jne .local_timer_state
+    test edx, edx
+    jnz .local_timer_state
+    mov ecx, 0x83E
+    rdmsr
+    cmp eax, 0x3
+    jne .local_timer_state
+    test edx, edx
+    jnz .local_timer_state
+    xor eax, eax
+    pop rbx
+    ret
+.local_timer_xapic:
+    cmp dword [rel lapic_mapping_status], 1
+    jne .local_timer_state
+    mov rbx, [rel apic_info_record + APIC_INFO.local_apic_base]
+    test rbx, rbx
+    jz .local_timer_state
+    mov dword [rbx + 0x320], 0x10021
+    mov dword [rbx + 0x3E0], 0x3
+    mov dword [rbx + 0x380], 100
+    mov dword [rbx + 0x320], 0x20021
+    cmp dword [rbx + 0x320], 0x20021
+    jne .local_timer_state
+    cmp dword [rbx + 0x3E0], 0x3
+    jne .local_timer_state
+    xor eax, eax
+    pop rbx
+    ret
+.local_timer_state:
     mov eax, APIC_STATUS_STATE
     pop rbx
     ret

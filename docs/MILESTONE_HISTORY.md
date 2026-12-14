@@ -1,3 +1,28 @@
+## AP-local periodic timer delivery (Milestone 201)
+
+After M199 admits the first AP and M200 completes the remote global TLB
+invalidation barrier, M201 programs that AP's local-APIC timer in periodic
+mode on dedicated vector 33. xAPIC uses the guarded local-APIC mapping;
+x2APIC uses the timer LVT/divide/initial-count MSRs. The AP timer ISR has an
+isolated register/IRET path and never reads or clears the BSP's shared scheduler
+switch-frame slot. Its callback validates the current APIC ID against the
+retained CPU-local record, increments that AP's scheduler tick counter, and
+issues the mode-specific local EOI. BSP waits with a finite budget for a
+nonzero AP tick before starting its own scheduler. QEMU requires the tick
+marker's APIC ID to match the AP online and remote-TLB acknowledgement IDs.
+This milestone proves AP-local timer delivery only; the AP remains in its idle
+thread and does not yet context-switch. Native validation is pending.
+
+## Remote global TLB invalidation (Milestone 200)
+
+After M199 admits the first AP and enables its interrupt path, BSP acquires the
+owner-aware mutation lock and issues a bounded GLOBAL TLB invalidation through
+the real vector 0xF1. The AP validates the request and root-set generation,
+invalidates its local translations, and publishes the exact acknowledgement.
+BSP verifies matching request/acknowledgement generations, zero error state,
+and an empty pending barrier before releasing the lock and starting the BSP
+scheduler. Native validation run #2926 passed all 17 required validation steps.
+
 ## Bounded AP INIT transport (Milestone 189)
 
 M189 uses the validated MADT inventory to select the first enabled non-BSP

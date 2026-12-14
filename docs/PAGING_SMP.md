@@ -194,7 +194,7 @@ invalidation (including global translations), publishes the matching
 acknowledgement generation, and BSP verifies the AP's request/ack pair and
 cleared pending barrier before scheduler startup. This proves remote delivery
 and acknowledgement; the same protocol will be used after future PTE changes.
-No AP timer or preemptive dispatch is enabled yet. Stage 3 remains incomplete
+M201 enables AP-local timer delivery on vector 33, but AP preemptive dispatch remains disabled. Stage 3 remains incomplete
 until all QEMU vCPUs are online and run threads. See `docs/AP_TRAMPOLINE.md`.
 
 Startup calls `paging_smp_init` only after the inherited page-table root has
@@ -213,8 +213,10 @@ Native assembly/link and QEMU/OVMF validation remain required. M194–M199 now
 execute the first AP through SIPI, install its per-CPU descriptors, qualify its
 cache state, enter its idle thread, and admit it ONLINE with interrupts enabled.
 M200 exercises a real remote GLOBAL TLB invalidation and verifies the AP's
-acknowledgement before the BSP scheduler starts. Per-CPU scheduler dispatch,
-PTE-mutation-triggered reclamation, and multi-AP admission remain future work.
+acknowledgement before the BSP scheduler starts. M201 then starts a periodic
+AP-local timer on vector 33 and requires a nonzero CPU-local tick before BSP
+scheduler startup. Per-CPU preemptive dispatch, PTE-mutation-triggered
+reclamation, and multi-AP admission remain future work.
 CR3 activation for user address spaces, ECAM/device MMIO, USB writes, and
 target-SSD writes remain disabled.
 

@@ -9,11 +9,17 @@ global kernel_scheduler_switch_frame
 global kernel_scheduler_enabled
 global kernel_scheduler_ap_init
 global kernel_scheduler_ap_idle
+global kernel_scheduler_ap_timer_tick
 extern arch_serial_write
 extern kernel_scheduler_report_ready
 extern paging_smp_info_record
 extern paging_smp_cpu_online
 extern apic_enable_local
+extern apic_start_local_timer
+extern apic_tlb_ipi_eoi
+extern apic_info_record
+extern paging_smp_current_apic_id
+extern ap_startup_resource_request
 section .text progbits alloc exec nowrite align=16
 
 ; Initialize the AP's scheduler-local context without admitting it online.
@@ -140,6 +146,13 @@ kernel_scheduler_ap_idle:
     jnz .ap_scheduler_admission_failed
     mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ONLINE
     mfence
+    ; Start this processor's periodic vector-33 timer while IF is still clear.
+    ; Its dedicated ISR never touches the BSP's scheduler switch-frame slot.
+    sub rsp, 8
+    call apic_start_local_timer
+    add rsp, 8
+    test eax, eax
+    jnz .ap_scheduler_admission_failed
 .ap_scheduler_idle_loop:
     sti
     or dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_INTERRUPTS_ENABLED
@@ -155,6 +168,38 @@ kernel_scheduler_ap_idle:
     cli
     hlt
     jmp .ap_scheduler_idle_fault
+
+; Dedicated AP timer callback for vector 33. Validate that the interrupt came
+; from the AP associated with the retained CPU-local record, count its tick,
+; and EOI locally. The BSP vector-32 scheduler state is never touched.
+kernel_scheduler_ap_timer_tick:
+    push rbx
+    mov rbx, rdi
+    call paging_smp_current_apic_id
+    ; AP idle keeps its CPU-local pointer in the interrupted R12 register.
+    mov rbx, [rbx + IRQ_FRAME_R12_OFFSET]
+    test rbx, rbx
+    jnz .ap_timer_tick_validate
+    ; Preserve a diagnostic if the interrupted context did not retain R12.
+    mov rbx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
+    test rbx, rbx
+    jz .ap_timer_tick_eoi
+    mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error], 9
+    mfence
+    jmp .ap_timer_tick_eoi
+.ap_timer_tick_validate:
+    cmp eax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
+    jne .ap_timer_tick_bad_cpu
+    inc qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count]
+    jmp .ap_timer_tick_eoi
+.ap_timer_tick_bad_cpu:
+    mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error], 8
+    mfence
+.ap_timer_tick_eoi:
+    lea rdi, [rel apic_info_record]
+    call apic_tlb_ipi_eoi
+    pop rbx
+    ret
 
 ; Synthetic IRQ frames enter each thread with SysV RSP mod 16 = 8.
 kernel_scheduler_init:

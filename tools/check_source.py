@@ -2585,6 +2585,45 @@ if "Project Assembly: two kernel threads alternated output A-B-A-B" not in KERNE
     raise AssertionError("Stage 2 scheduler completion marker is missing")
 print("BSP APIC: Stage 1 timer gate remains active as the Stage 2 preemptive scheduler clock; two kernel threads run on private stacks.")
 
+# M201 gives the admitted AP an independent periodic timer vector. Its ISR
+# must not consume the BSP's global scheduler switch-frame publication.
+if "apic_start_local_timer:" not in APIC:
+    raise AssertionError("M201 AP-local periodic timer setup is missing")
+for token in ("mov eax, 0x20021", "mov eax, 100", "mov ecx, 0x838",
+              "mov dword [rbx + 0x320], 0x20021"):
+    if token not in APIC:
+        raise AssertionError(f"M201 AP-local timer programming is missing {token}")
+if ("lea rdi, [rel idt_table + (33 * BSP_IDT_GATE_BYTES)]" not in ARCH or
+        "lea rsi, [rel isr_ap_timer_irq33]" not in ARCH or
+        "isr_ap_timer_irq33:" not in ARCH):
+    raise AssertionError("M201 vector-33 AP timer IDT gate and ISR are not installed")
+ap_timer_isr = ARCH.split("isr_ap_timer_irq33:", 1)[1].split("; Common stack at entry", 1)[0]
+if "kernel_scheduler_switch_frame" in ap_timer_isr:
+    raise AssertionError("M201 AP timer ISR must not touch the BSP scheduler switch frame")
+if "kernel_scheduler_ap_timer_tick:" not in SCHEDULER:
+    raise AssertionError("M201 AP-local timer tick callback is missing")
+ap_timer_callback = KERNEL.split("kernel_irq_smoke_handler:", 1)[1].split(
+    ".apic_timer_interrupt:", 1
+)[0]
+if ("IRQ_FRAME_VECTOR_OFFSET], 33" not in ap_timer_callback or
+        "IRQ_FRAME_RFLAGS_OFFSET], 0x200" not in ap_timer_callback):
+    raise AssertionError("M201 registered timer callback must accept vector 33 with IF set")
+for token in ("paging_smp_current_apic_id", "IRQ_FRAME_R12_OFFSET",
+              "AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count", "apic_tlb_ipi_eoi"):
+    if token not in SCHEDULER:
+        raise AssertionError(f"M201 AP timer callback is missing {token}")
+ap_idle_timer = SCHEDULER.split(".ap_scheduler_admission_requested:", 1)[1].split(".ap_scheduler_idle_loop:", 1)[0]
+if not (ap_idle_timer.index("call paging_smp_cpu_online") <
+        ap_idle_timer.index("call apic_start_local_timer")):
+    raise AssertionError("M201 AP timer must start only after online admission")
+ap_timer_wait = KERNEL.split(".ap_timer_wait_for_tick:", 1)[1].split(
+    ".ap_timer_delivery_complete:", 1
+)[0]
+if ("AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count]" not in ap_timer_wait or
+        KERNEL.index(".ap_timer_delivery_complete:") > KERNEL.index("call kernel_scheduler_init")):
+    raise AssertionError("M201 BSP must observe a real AP timer tick before scheduler startup")
+print("AP-local APIC timer: vector 33 is isolated from BSP scheduling; the admitted AP's real periodic tick is required before READY.")
+
 
 def _exported_code_outside_text() -> list[str]:
     """Exported labels whose first statement is an instruction must be in .text."""
