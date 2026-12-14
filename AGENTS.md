@@ -15,9 +15,9 @@ Status column is empty. **Stages, not milestone numbers, decide what is next.**
 A stage is done only when its automated test passes; never claim a stage or
 1.0 is reached without that test.
 
-- **Current stage: Stage 3 (multicore: AP startup, per-CPU state, TLB
-  shootdown).** Stage 0 is done (M181), Stage 1 is done (M184), and Stage 2
-  is done (M187).
+- **Current stage: Stage 4 (user mode, processes, and ELF loading).**
+  Stage 0 is done (M181), Stage 1 is done (M184), Stage 2 is done (M187),
+  and Stage 3 is done (M204).
 - **M182 (firmware-table aperture) is closed and is not required by any stage.**
   Do not continue it, and do not treat it as blocking anything. M183-M185
   completed Stage 1; M187 completed Stage 2.
