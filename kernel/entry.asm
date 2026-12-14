@@ -1956,6 +1956,12 @@ kernel_entry:
     call arch_serial_write
     mov rdi, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address]
     call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_startup_map_journal_ptrs]
+    call arch_serial_write
+    mov rdi, [rel ap_startup_map_transaction_entry_ptr]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_map_transaction_loop_ptr]
+    call arch_serial_write_hex64
 .ap_startup_map_guard_detail:
     cmp dword [rel ap_startup_map_status], AP_TRAMPOLINE_RESOURCE_STATUS_GUARD
     jne .ap_startup_map_halt
@@ -3724,6 +3730,8 @@ serial_ap_startup_map_transaction_local_va:
     db 'Project Assembly: AP map transaction CPU-local VA (hex): ', 0
 serial_ap_startup_map_pending_va:
     db 'Project Assembly: AP map transaction pending VA (hex): ', 0
+serial_ap_startup_map_journal_ptrs:
+    db 'Project Assembly: AP map journal entry/loop pointers (hex): ', 0
 serial_ap_startup_resources_failed:
     db 'Project Assembly: AP startup resource reservation failed; stage (hex): ', 0
 serial_page_allocator_unavailable:
@@ -4067,6 +4075,10 @@ ap_startup_map_callback_observed_va:
 ap_startup_map_callback_expected_base:
     resq 1
 ap_startup_map_callback_expected_end:
+    resq 1
+ap_startup_map_transaction_entry_ptr:
+    resq 1
+ap_startup_map_transaction_loop_ptr:
     resq 1
 ap_startup_init_status:
     resd 1
