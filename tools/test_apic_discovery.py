@@ -134,7 +134,7 @@ def prepare_sequence(probe: Probe, destination: int) -> tuple[int, dict[str, int
         return STATE, None
     if not 0 <= destination <= 0xFFFFFFFF or destination == probe.bsp_id:
         return INVALID, None
-    if probe.mode == 1 and destination > 0xFF:
+    if probe.mode == 1 and destination >= 0xFF:
         return UNSUPPORTED, None
     # INIT/SIPI is only planned for MADT-enabled CPUs. Online-capable-only
     # entries need the distinct ACPI processor-hotplug enable procedure first.
@@ -159,20 +159,13 @@ def send_init_sequence(probe: Probe, sequence: dict[str, int] | None, *,
         return STATE
     if not lock_owned or not interrupts_disabled:
         return LOCK
-    if sequence.get("mode") != probe.mode:
-        return INVALID
-    if sequence.get("destination_id") == probe.bsp_id:
-        return INVALID
-    if sequence.get("init_assert_low") != ICR_INIT_ASSERT:
-        return INVALID
-    if sequence.get("init_deassert_low") != ICR_INIT_DEASSERT:
-        return INVALID
-    if sequence.get("startup_low_base") != ICR_STARTUP_BASE:
-        return INVALID
+    destination = sequence.get("destination_id", -1)
+    status, expected = prepare_sequence(probe, destination)
+    if status != OK or expected is None or sequence != expected:
+        return INVALID if status == OK else status
     if not delivery_complete or not delay_ok:
         return TIMEOUT
     return OK
-
 
 class ApicDiscoveryModelTests(unittest.TestCase):
     def test_valid_xapic_probe(self) -> None:
