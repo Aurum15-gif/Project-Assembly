@@ -2408,6 +2408,30 @@ kernel_idle:
     cli
     lea rdi, [rel serial_tlb_ipi_failed]
     call arch_serial_write
+    lea rdi, [rel serial_tlb_ipi_diag_setup]
+    call arch_serial_write
+    mov edi, [rel paging_smp_ipi_setup_status]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_tlb_ipi_diag_send]
+    call arch_serial_write
+    mov edi, [rel paging_smp_ipi_send_status]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_tlb_ipi_diag_error]
+    call arch_serial_write
+    mov edi, [rel paging_smp_ipi_last_error]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_tlb_ipi_diag_count]
+    call arch_serial_write
+    mov rdi, [rel paging_smp_ipi_smoke_count]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_tlb_ipi_diag_armed]
+    call arch_serial_write
+    movzx edi, byte [rel paging_smp_ipi_smoke_armed]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_tlb_ipi_diag_lock]
+    call arch_serial_write
+    mov rdi, [rel paging_global_mutation_lock]
+    call arch_serial_write_hex64
     jmp kernel_halt
 .scheduler_failed:
     lea rdi, [rel serial_scheduler_failed]
@@ -2665,6 +2689,18 @@ serial_tlb_ipi_ready:
     db 'Project Assembly: BSP TLB IPI vector delivered, validated, and EOI completed', 13, 10, 0
 serial_tlb_ipi_failed:
     db 'Project Assembly: BSP TLB IPI transport or self-delivery failed', 13, 10, 0
+serial_tlb_ipi_diag_setup:
+    db 'IPI setup status: ', 0
+serial_tlb_ipi_diag_send:
+    db 'IPI send status: ', 0
+serial_tlb_ipi_diag_error:
+    db 'IPI handler error: ', 0
+serial_tlb_ipi_diag_count:
+    db 'IPI smoke count: ', 0
+serial_tlb_ipi_diag_armed:
+    db 'IPI smoke armed: ', 0
+serial_tlb_ipi_diag_lock:
+    db 'Mutation lock state: ', 0
 serial_scheduler_ready:
     db 'Project Assembly: two kernel threads alternated output A-B-A-B', 13, 10, 0
 serial_scheduler_failed:
