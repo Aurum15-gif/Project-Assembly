@@ -3922,6 +3922,30 @@ ap_entry:
     jnz .ap_entry_scheduler_failed
     mfence
     mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.state], AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED
+
+    ; Start the AP-local idle thread from the frame prepared by
+    ; kernel_scheduler_ap_init. IRETQ restores its private stack and keeps IF
+    ; clear; the AP is still OFFLINE and cannot receive scheduler ticks.
+    mov rsp, [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_thread]
+    test rsp, rsp
+    jz .ap_entry_scheduler_failed
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdi
+    pop rsi
+    pop rbp
+    pop rdx
+    pop rcx
+    pop rbx
+    pop rax
+    add rsp, 16
+    iretq
 .ap_entry_halt:
     cli
     hlt
