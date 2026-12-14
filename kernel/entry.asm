@@ -1829,6 +1829,11 @@ kernel_entry:
     lea rdi, [rel ap_startup_resource_request]
     mov ecx, AP_TRAMPOLINE_REQUEST_size / 8
     rep movsq
+    ; The validation target is per-slot, not the first AP selected by M203.
+    ; Keep the shared diagnostic/transport target synchronized with the
+    ; resource record just restored before validating this AP's mapping.
+    mov eax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
+    mov [rel apic_init_target_id], eax
     ; A fresh transaction is required for each independent AP mapping.
     lea rdi, [rel ap_startup_map_transaction]
     xor eax, eax
