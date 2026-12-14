@@ -169,8 +169,9 @@ smoke proves the ICR path, vector dispatch, APIC-ID check, and EOI before READY.
 The TLB sender is bounded and restricted to the TLB vector. M189 adds a
 separate bounded INIT sender using the same probed APIC mode and the guarded
 xAPIC mapping or x2APIC MSR interface. It sends INIT assert/deassert only;
-SIPI remains disabled. Only the BSP is online, so this is startup transport
-validation rather than a multi-CPU shootdown. Mapping/unmapping operations still target inactive roots
+SIPI remains disabled. If MADT contains no enabled non-BSP processor, the
+startup gate records a successful no-candidate skip. Only the BSP is online,
+so this is startup transport validation rather than a multi-CPU shootdown. Mapping/unmapping operations still target inactive roots
 and do not call `paging_smp_tlb_shootdown` in normal startup. The BSP can
 prepare a validated AP trampoline mailbox, and the UEFI loader reserves its
 low-memory image, but AP resources, per-CPU descriptors, AP admission, and AP
