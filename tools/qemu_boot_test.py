@@ -330,7 +330,7 @@ def ap_local_scheduler_target_id(output: str) -> int | None:
     if marker_at < 0:
         return None
     value_start = marker_at + len(AP_LOCAL_SCHEDULER_MARKER)
-    match = re.match(r" ([0-9A-Fa-f]{16})\\r?\\n", output[value_start:])
+    match = re.match(r" ([0-9A-Fa-f]{16})\r?\n", output[value_start:])
     return int(match.group(1), 16) if match else None
 
 
@@ -339,7 +339,7 @@ def _ap_local_scheduler_count(output: str, marker: str) -> int | None:
     if marker_at < 0:
         return None
     value_start = marker_at + len(marker)
-    match = re.match(r" ([0-9A-Fa-f]{16})\\r?\\n", output[value_start:])
+    match = re.match(r" ([0-9A-Fa-f]{16})\r?\n", output[value_start:])
     return int(match.group(1), 16) if match else None
 
 
