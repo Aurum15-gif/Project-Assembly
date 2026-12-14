@@ -2528,6 +2528,25 @@ if ("PAGING_SMP_INFO.online_count], 2" not in KERNEL or
         "serial_ap_online_skipped" not in KERNEL or
         "serial_ap_online_failed" not in KERNEL):
     raise AssertionError("M199 online-count verification and fail-closed reporting are incomplete")
+remote_tlb = KERNEL.split(".ap_remote_tlb_shootdown:", 1)[1].split(
+    ".ap_online_admission_complete:", 1
+)[0]
+for token in (
+    "call paging_smp_tlb_shootdown",
+    "PAGING_SMP_SCOPE_GLOBAL",
+    "PAGING_SMP_INFO.next_shootdown_generation",
+    "PAGING_SMP_CPU.acknowledge_generation",
+    "PAGING_SMP_FLAG_SHOOTDOWN_PENDING",
+):
+    if token not in remote_tlb:
+        raise AssertionError(f"M200 remote TLB acknowledgement check is missing: {token}")
+if not (KERNEL.index("serial_ap_online") <
+        KERNEL.index("call paging_smp_tlb_shootdown") <
+        KERNEL.index("serial_remote_tlb_ready") <
+        KERNEL.index("call kernel_scheduler_init")):
+    raise AssertionError("M200 remote TLB flush must complete before BSP scheduler startup")
+if "serial_remote_tlb_skipped" not in KERNEL or "serial_remote_tlb_failed" not in KERNEL:
+    raise AssertionError("M200 no-AP and failure paths must be explicit")
 apic_timer_startup = KERNEL.split("kernel_idle:", 1)[1].split(".idle_loop:", 1)[0]
 for token in (
     "call arch_register_timer_irq_handler",
