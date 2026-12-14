@@ -1,0 +1,25 @@
+Milestone 202 — AP-local preemptive dispatch
+
+Objective
+- Make the first admitted AP execute two independently preempted kernel threads using its periodic vector-33 timer.
+- Preserve the existing BSP scheduler and the AP's exception-stack isolation.
+
+Behavior added
+- The AP's retained stack grows from four to six 4-KiB pages (24 KiB).
+- The RSP0 page and three dedicated IST pages retain their existing positions.
+- Two additional pages below the IST region hold private thread A and thread B stacks.
+- After online admission, the AP constructs normalized IRQ_FRAMEs for both threads.
+- The AP timer callback validates the interrupted CPU-local identity, acknowledges the local APIC interrupt, saves the outgoing frame in a per-AP slot, and returns the next frame.
+- The isolated vector-33 ISR restores the selected frame with IRETQ and does not access the BSP scheduler switch-frame.
+- The two AP threads emit the real serial sequence a-b-a-b. BSP requires the matching APIC ID and sequence before proceeding to its own scheduler.
+- QEMU boot and exception-delivery gates require the AP-local preemptive scheduler marker and actual a-b-a-b output.
+- A no-AP configuration reports an explicit scheduler skip.
+
+Boundary
+- This milestone enables preemptive dispatch for the first admitted AP only.
+- Admission and scheduling for every QEMU vCPU remain outstanding; Stage 3 is not complete.
+
+Validation
+- The implementation and tests are committed on branch m202/ap-preemptive-dispatch.
+- Local make check and make native-build have not been run in this environment.
+- Native validation, QEMU/OVMF boot, and exception-delivery gates are pending CI.
