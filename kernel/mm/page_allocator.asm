@@ -72,6 +72,9 @@ GLOBAL page_allocator_mapping_resolve_writable_alias
 GLOBAL page_allocator_mapping_resolve_direct_alias
 GLOBAL page_allocator_direct_alias_diag_stage
 GLOBAL page_allocator_direct_alias_diag_error
+GLOBAL page_allocator_direct_alias_diag_phys
+GLOBAL page_allocator_direct_alias_diag_pages
+GLOBAL page_allocator_direct_alias_diag_context
 GLOBAL page_allocator_mapping_table_allocate
 GLOBAL page_allocator_mapping_table_release
 GLOBAL page_allocator_mapping_refresh_access
@@ -2814,6 +2817,9 @@ page_allocator_mapping_resolve_writable_alias:
 page_allocator_mapping_resolve_direct_alias:
     mov dword [rel page_allocator_direct_alias_diag_stage], 1
     mov dword [rel page_allocator_direct_alias_diag_error], 0
+    mov [rel page_allocator_direct_alias_diag_phys], rdi
+    mov [rel page_allocator_direct_alias_diag_pages], rsi
+    mov [rel page_allocator_direct_alias_diag_context], rdx
     test rdi, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
     jnz .direct_alias_bad_nostack
     test rsi, rsi
@@ -4184,6 +4190,13 @@ page_allocator_direct_alias_diag_stage:
     resd 1
 page_allocator_direct_alias_diag_error:
     resd 1
+alignb 8
+page_allocator_direct_alias_diag_phys:
+    resq 1
+page_allocator_direct_alias_diag_pages:
+    resq 1
+page_allocator_direct_alias_diag_context:
+    resq 1
 alignb 8
 page_allocator_inactive_mapping_data_base:
     resq 1

@@ -44,6 +44,9 @@ EXTERN kernel_elf64_test_image_end
 EXTERN page_access_owner_contains
 EXTERN page_allocator_direct_alias_diag_stage
 EXTERN page_allocator_direct_alias_diag_error
+EXTERN page_allocator_direct_alias_diag_phys
+EXTERN page_allocator_direct_alias_diag_pages
+EXTERN page_allocator_direct_alias_diag_context
 global kernel_scheduler_report_ready
 global ap_entry
 global ap_startup_resource_request
@@ -4318,6 +4321,18 @@ kernel_idle:
     call arch_serial_write
     mov edi, [rel page_allocator_direct_alias_diag_error]
     call arch_serial_write_hex64
+    lea rdi, [rel serial_kernel_elf64_direct_alias_diag_phys]
+    call arch_serial_write
+    mov rdi, [rel page_allocator_direct_alias_diag_phys]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_kernel_elf64_direct_alias_diag_pages]
+    call arch_serial_write
+    mov rdi, [rel page_allocator_direct_alias_diag_pages]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_kernel_elf64_direct_alias_diag_context]
+    call arch_serial_write
+    mov rdi, [rel page_allocator_direct_alias_diag_context]
+    call arch_serial_write_hex64
     jmp kernel_halt
 
 .breakpoint_exception_smoke_failed:
@@ -4946,6 +4961,12 @@ serial_kernel_elf64_direct_alias_diag_stage:
     db 'Project Assembly: direct-alias resolver stage (hex): ', 0
 serial_kernel_elf64_direct_alias_diag_error:
     db 'Project Assembly: direct-alias inner error (hex): ', 0
+serial_kernel_elf64_direct_alias_diag_phys:
+    db 'Project Assembly: direct-alias physical base (hex): ', 0
+serial_kernel_elf64_direct_alias_diag_pages:
+    db 'Project Assembly: direct-alias page count (hex): ', 0
+serial_kernel_elf64_direct_alias_diag_context:
+    db 'Project Assembly: direct-alias context pointer (hex): ', 0
 serial_breakpoint_exception_ready:
     db 'Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ', 13, 10, 0
 serial_breakpoint_exception_failed:
