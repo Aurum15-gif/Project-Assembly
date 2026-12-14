@@ -2385,7 +2385,8 @@ ap_trampoline_resources_map_entry:
 %%no_overlap:
 %endmacro
 
-%macro RI_VERIFY_EXTENT 3
+%macro RI_VERIFY_EXTENT 4
+    mov dword [rel ap_trampoline_resources_init_debug_stage], %4
     mov qword [rsp + RI_LOCAL_INDEX], 0
 %%page_loop:
     mov rax, [rsp + RI_LOCAL_INDEX]
@@ -2409,9 +2410,11 @@ ap_trampoline_resources_map_entry:
     call paging_walk_virtual
     test eax, eax
     jnz .init_alias
+    mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 1)
     mov rax, [rsp + RI_LOCAL_PHYSICAL]
     cmp [rsp + RI_LOCAL_RESULT + PAGING_RESULT.physical_address], rax
     jne .init_alias
+    mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 2)
     mov eax, [rsp + RI_LOCAL_RESULT + PAGING_RESULT.effective_flags]
     and eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE)
     cmp eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE)
@@ -2420,6 +2423,7 @@ ap_trampoline_resources_map_entry:
     jnz .init_alias
     test dword [rsp + RI_LOCAL_RESULT + PAGING_RESULT.effective_flags], PAGING_RESULT_NO_EXECUTE
     jz .init_alias
+    mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 3)
 
     ; Require PAT index zero: PWT=PCD=PAT=0. For a large leaf, PAT is bit 12.
     mov rax, [rsp + RI_LOCAL_RESULT + PAGING_RESULT.leaf_entry]
@@ -2434,12 +2438,14 @@ ap_trampoline_resources_map_entry:
     test rax, (1 << 7)
     jnz .init_alias
 %%cache_check:
+    mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 4)
     mov rdi, [rsp + RI_LOCAL_CACHE_INFO]
     mov rsi, [rsp + RI_LOCAL_PHYSICAL]
     mov edx, PAGE_ALLOCATOR_PAGE_SIZE
     call cache_policy_range_is_wb
     test eax, eax
     jnz .init_alias
+    mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 5)
     inc qword [rsp + RI_LOCAL_INDEX]
     jmp %%page_loop
 %%done:
@@ -3131,10 +3137,10 @@ ap_trampoline_resources_initialize:
     ; Prove every page through the currently active root before publishing any
     ; zeroing permission or changing resource contents. Both extents complete
     ; this independent walk/cache-policy pass before either registration.
-    RI_VERIFY_EXTENT RI_LOCAL_STACK_COUNT, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base], [rsp + RI_LOCAL_STACK_ALIAS]
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 74
-    RI_VERIFY_EXTENT RI_LOCAL_LOCAL_COUNT, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base], [rsp + RI_LOCAL_LOCAL_ALIAS]
-    mov dword [rel ap_trampoline_resources_init_debug_stage], 75
+    RI_VERIFY_EXTENT RI_LOCAL_STACK_COUNT, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base], [rsp + RI_LOCAL_STACK_ALIAS], 100
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 180
+    RI_VERIFY_EXTENT RI_LOCAL_LOCAL_COUNT, [rbx + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base], [rsp + RI_LOCAL_LOCAL_ALIAS], 200
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 280
     mov dword [rel ap_trampoline_resources_init_debug_stage], 80
 
     ; Compute how many registry rows are missing. An old allocator epoch is
