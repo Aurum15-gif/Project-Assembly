@@ -39,6 +39,10 @@ global kernel_scheduler_report_ready
 global ap_entry
 global ap_startup_resource_request
 global ap_startup_resource_failure_stage
+global ap_startup_resource_debug_record
+global ap_startup_resource_debug_free_start
+global ap_startup_resource_debug_record_end
+global ap_startup_resource_debug_free_end
 global apic_info_record
 global lapic_mapping_status
 global paging_smp_info_record
@@ -1213,6 +1217,16 @@ kernel_entry:
     lea rdi, [rel serial_ap_resource_failure_stage]
     call arch_serial_write
     mov edi, [rel ap_startup_resource_failure_stage]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_resource_disjoint_debug]
+    call arch_serial_write
+    mov rdi, [rel ap_startup_resource_debug_record]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_debug_free_start]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_debug_record_end]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_debug_free_end]
     call arch_serial_write_hex64
     lea rdi, [rel serial_ap_resource_diag]
     call arch_serial_write
@@ -4843,6 +4857,8 @@ serial_ap_resource_diag:
     db 'AP resource state/error/stack-bytes/local-bytes/stack-pages/local-pages/allocator-error/free-pages/free-ranges: ', 0
 serial_ap_resource_failure_stage:
     db 'Project Assembly: AP resource allocation preflight stage: ', 0
+serial_ap_resource_disjoint_debug:
+    db 'Project Assembly: AP resource disjointness record/free-start/record-end/free-end: ', 0
 serial_page_allocator_unavailable:
     db 'Project Assembly: physical page allocator metadata unavailable', 13, 10, 0
 serial_page_access_ready:
@@ -5147,6 +5163,15 @@ ap_startup_resource_status:
     resd 1
 ap_startup_resource_failure_stage:
     resd 1
+alignb 8
+ap_startup_resource_debug_record:
+    resq 1
+ap_startup_resource_debug_free_start:
+    resq 1
+ap_startup_resource_debug_record_end:
+    resq 1
+ap_startup_resource_debug_free_end:
+    resq 1
 ap_startup_resource_owner_start:
     resd 1
 alignb 16
