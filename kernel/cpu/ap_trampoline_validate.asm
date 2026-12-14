@@ -56,6 +56,7 @@ EXTERN page_access_owner_contains
 EXTERN paging_global_lock_is_held_by
 EXTERN cpu_detect
 EXTERN ap_startup_local_cache_stage
+EXTERN ap_startup_mtrr_raw
 
 SECTION .text
 GLOBAL ap_trampoline_validate_page
@@ -1027,7 +1028,7 @@ ap_trampoline_validate_local_cache:
     push r13
     push r14
     push r15
-    sub rsp, 568                    ; 18 region pairs + 128-byte request/context copies; aligned
+    sub rsp, 568                    ; 19 region pairs + 128-byte request/context copies; aligned
     mov dword [rel ap_startup_local_cache_stage], 1
     mov r12, rdi                    ; local cache context
     mov r13, [r12 + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.request]
@@ -1175,10 +1176,14 @@ ap_trampoline_validate_local_cache:
     test r10, 7
     jnz .local_bad
     AP_LOCAL_ADD_REGION 17, r10, APIC_INFO_size
+    lea r10, [rel ap_startup_mtrr_raw]
+    test r10, 7
+    jnz .local_bad
+    AP_LOCAL_ADD_REGION 18, r10, CACHE_POLICY_MAX_VARIABLE_MTRRS * 16
 
     xor r8d, r8d
 .local_disjoint_outer:
-    cmp r8d, 18
+    cmp r8d, 19
     jae .local_regions_disjoint
     mov eax, r8d
     shl rax, 4
@@ -1187,7 +1192,7 @@ ap_trampoline_validate_local_cache:
     mov r11, [r9 + 8]
     lea ecx, [r8d + 1]
 .local_disjoint_inner:
-    cmp ecx, 18
+    cmp ecx, 19
     jae .local_disjoint_next
     mov eax, ecx
     shl rax, 4
@@ -1228,6 +1233,103 @@ ap_trampoline_validate_local_cache:
     cmp rax, rdx
     jne .local_bad
     mov dword [rel ap_startup_local_cache_stage], 4
+
+    ; INIT resets the AP's MTRR enable state. While its caches remain disabled,
+    ; copy the already validated BSP PAT/fixed/variable MTRR configuration.
+    ; The following local capture independently reads back and verifies it.
+    mov r10, [r14 + AP_TRAMPOLINE_VALIDATE_CONTEXT.cache_policy_info]
+    test dword [r10 + CACHE_POLICY_INFO.flags], CACHE_POLICY_FLAG_VALID
+    jz .local_bad
+    test dword [r10 + CACHE_POLICY_INFO.flags], CACHE_POLICY_FLAG_MTRR_ENABLED
+    jz .local_bad
+    mov ecx, 0xFE
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    cmp rax, [r10 + CACHE_POLICY_INFO.mtrr_cap]
+    jne .local_bad
+    mov dword [rel ap_startup_local_cache_stage], 0x60
+
+    ; Disable caching before changing MTRRs. INIT already set CD; force NW
+    ; clear, flush, disable MTRRs, then program all fixed/variable slots.
+    mov rax, cr0
+    or rax, (1 << 30)
+    and rax, ~(1 << 29)
+    mov cr0, rax
+    wbinvd
+    mov ecx, 0x2FF
+    rdmsr
+    and eax, ~(1 << 11)
+    xor edx, edx
+    wrmsr
+
+    xor r11d, r11d
+.local_fixed_mtrr_loop:
+    cmp r11d, 11
+    jae .local_fixed_mtrr_done
+    mov ecx, r11d
+    test ecx, ecx
+    jnz .local_fixed_mtrr_not_first
+    mov ecx, 0x250
+    jmp .local_fixed_mtrr_write
+.local_fixed_mtrr_not_first:
+    cmp ecx, 2
+    ja .local_fixed_mtrr_variable
+    add ecx, 0x257
+    jmp .local_fixed_mtrr_write
+.local_fixed_mtrr_variable:
+    sub ecx, 3
+    add ecx, 0x268
+.local_fixed_mtrr_write:
+    mov rax, [r10 + CACHE_POLICY_INFO.fixed_mtrrs + r11 * 8]
+    mov rdx, rax
+    shr rdx, 32
+    wrmsr
+    inc r11d
+    jmp .local_fixed_mtrr_loop
+.local_fixed_mtrr_done:
+
+    mov r8d, [r10 + CACHE_POLICY_INFO.variable_count]
+    xor r9d, r9d
+.local_variable_mtrr_loop:
+    cmp r9d, r8d
+    jae .local_variable_mtrr_done
+    mov r11, r9
+    shl r11, 4
+    lea rdi, [rel ap_startup_mtrr_raw]
+    add rdi, r11
+    mov ecx, r9d
+    shl ecx, 1
+    add ecx, 0x200
+    mov rax, [rdi]
+    mov rdx, rax
+    shr rdx, 32
+    wrmsr
+    inc ecx
+    mov rax, [rdi + 8]
+    mov rdx, rax
+    shr rdx, 32
+    wrmsr
+    inc r9d
+    jmp .local_variable_mtrr_loop
+.local_variable_mtrr_done:
+
+    mov rax, [r10 + CACHE_POLICY_INFO.pat_msr]
+    mov rdx, rax
+    shr rdx, 32
+    mov ecx, 0x277
+    wrmsr
+    mov rax, [r10 + CACHE_POLICY_INFO.mtrr_def_type]
+    mov rdx, rax
+    shr rdx, 32
+    mov ecx, 0x2FF
+    wrmsr
+    wbinvd
+    mov rax, cr0
+    and rax, ~((1 << 30) | (1 << 29))
+    mov cr0, rax
+    mfence
+    mov dword [rel ap_startup_local_cache_stage], 0x61
 
     ; Capture this AP's current root and require exact agreement with the
     ; requested transition root and BSP-planned physical/virtual address widths.
@@ -1273,7 +1375,40 @@ ap_trampoline_validate_local_cache:
     call cache_policy_capture
     test eax, eax
     jnz .local_bad
-    mov dword [rel ap_startup_local_cache_stage], 6
+    mov dword [rel ap_startup_local_cache_stage], 0x62
+
+    ; Require the AP's captured PAT, MTRR capability/default type, fixed
+    ; registers, and normalized variable ranges to match the BSP snapshot.
+    mov r10, [r14 + AP_TRAMPOLINE_VALIDATE_CONTEXT.cache_policy_info]
+    mov eax, [rbp + CACHE_POLICY_INFO.flags]
+    cmp eax, [r10 + CACHE_POLICY_INFO.flags]
+    jne .local_bad
+    mov rax, [rbp + CACHE_POLICY_INFO.pat_msr]
+    cmp rax, [r10 + CACHE_POLICY_INFO.pat_msr]
+    jne .local_bad
+    mov rax, [rbp + CACHE_POLICY_INFO.mtrr_cap]
+    cmp rax, [r10 + CACHE_POLICY_INFO.mtrr_cap]
+    jne .local_bad
+    mov rax, [rbp + CACHE_POLICY_INFO.mtrr_def_type]
+    cmp rax, [r10 + CACHE_POLICY_INFO.mtrr_def_type]
+    jne .local_bad
+    mov eax, [rbp + CACHE_POLICY_INFO.variable_count]
+    cmp eax, [r10 + CACHE_POLICY_INFO.variable_count]
+    jne .local_bad
+    lea rdi, [rbp + CACHE_POLICY_INFO.fixed_mtrrs]
+    lea rsi, [r10 + CACHE_POLICY_INFO.fixed_mtrrs]
+    mov ecx, 11
+    cld
+    repe cmpsq
+    jne .local_bad
+    mov ecx, [rbp + CACHE_POLICY_INFO.variable_count]
+    imul rcx, CACHE_MTRR_RANGE_size
+    mov rdi, [rbp + CACHE_POLICY_INFO.ranges_pointer]
+    mov rsi, [r10 + CACHE_POLICY_INFO.ranges_pointer]
+    cld
+    repe cmpsb
+    jne .local_bad
+    mov dword [rel ap_startup_local_cache_stage], 0x63
 
     ; Rebind private stack copies of the request/context to the local AP
     ; snapshots, leaving all BSP-owned request and context records unchanged.
