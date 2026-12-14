@@ -11,6 +11,10 @@ from elf64_model import (
     ELF64_ET_EXEC,
     ELF64_EV_CURRENT,
     ELF64_MAX_PHDRS,
+    ELF64_MAX_USER_PAGES,
+    ELF64_PAGE_MAP_NX,
+    ELF64_PAGE_MAP_USER,
+    ELF64_PAGE_MAP_WRITE,
     ELF64_PF_R,
     ELF64_PF_W,
     ELF64_PF_X,
@@ -26,6 +30,7 @@ from elf64_model import (
     ELF64_USER_ADDRESS_LIMIT,
     ElfPlanError,
     build_load_plan,
+    build_page_plan,
 )
 
 DEFAULT_LOAD = {
@@ -97,6 +102,67 @@ class Elf64LoadPlanTests(unittest.TestCase):
         self.assertEqual(plan.segments[1].file_size, 0)
         self.assertEqual(plan.segments[1].memory_size, 16)
         self.assertEqual(plan.segments[1].flags, ELF64_PF_R | ELF64_PF_W)
+
+    def test_page_plan_preserves_segment_extents_and_permissions(self) -> None:
+        bss = dict(
+            DEFAULT_LOAD,
+            p_vaddr=0x401000,
+            p_filesz=0,
+            p_memsz=16,
+            p_flags=ELF64_PF_R | ELF64_PF_W,
+        )
+        load = build_load_plan(make_elf(loads=[DEFAULT_LOAD, bss]))
+        plan = build_page_plan(load)
+        self.assertEqual(plan.entry_point, 0x400000)
+        self.assertEqual(plan.total_page_count, 2)
+        self.assertEqual(len(plan.segments), 2)
+        text, data = plan.segments
+        self.assertEqual((text.virtual_page_base, text.page_count), (0x400000, 1))
+        self.assertEqual((text.virtual_address, text.first_page_offset), (0x400000, 0))
+        self.assertEqual((text.file_offset, text.file_size, text.memory_size), (0x1000, 1, 16))
+        self.assertEqual(text.map_flags, ELF64_PAGE_MAP_USER)
+        self.assertEqual((data.virtual_page_base, data.page_count), (0x401000, 1))
+        self.assertEqual((data.file_offset, data.file_size, data.memory_size), (0x1000, 0, 16))
+        self.assertEqual(
+            data.map_flags,
+            ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX,
+        )
+
+    def test_unaligned_segment_keeps_its_offset_inside_the_first_page(self) -> None:
+        bss = dict(
+            DEFAULT_LOAD,
+            p_offset=0x1001,
+            p_vaddr=0x401001,
+            p_filesz=0,
+            p_memsz=16,
+            p_flags=ELF64_PF_R | ELF64_PF_W,
+        )
+        plan = build_page_plan(build_load_plan(make_elf(loads=[DEFAULT_LOAD, bss])))
+        segment = plan.segments[1]
+        self.assertEqual(segment.virtual_page_base, 0x401000)
+        self.assertEqual(segment.page_count, 1)
+        self.assertEqual(segment.first_page_offset, 1)
+
+    def test_byte_disjoint_segments_that_share_a_page_are_rejected(self) -> None:
+        second = dict(
+            DEFAULT_LOAD,
+            p_vaddr=0x400018,
+            p_filesz=0,
+            p_memsz=16,
+            p_align=1,
+        )
+        load = build_load_plan(make_elf(loads=[DEFAULT_LOAD, second]))
+        self.assert_status_page_plan(load, ELF64_STATUS_INVALID)
+
+    def assert_status_page_plan(self, load, status: int) -> None:
+        with self.assertRaises(ElfPlanError) as caught:
+            build_page_plan(load)
+        self.assertEqual(caught.exception.status, status)
+
+    def test_total_page_capacity_is_bounded(self) -> None:
+        oversized = dict(DEFAULT_LOAD, p_memsz=(ELF64_MAX_USER_PAGES + 1) * 4096)
+        load = build_load_plan(make_elf(loads=[oversized]))
+        self.assert_status_page_plan(load, ELF64_STATUS_CAPACITY)
 
     def test_truncated_header_is_bounds_error(self) -> None:
         self.assert_status(b"\x7fELF", ELF64_STATUS_BOUNDS)

@@ -11,6 +11,7 @@ DEFAULT REL
 %include "include/elf64.inc"
 
 global kernel_elf64_build_plan
+global kernel_elf64_build_page_plan
 global kernel_elf64_test_image
 global kernel_elf64_test_image_end
 
@@ -287,6 +288,273 @@ kernel_elf64_build_plan:
 .preflight_invalid:
     mov eax, ELF64_STATUS_INVALID
 .return:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+
+; System V AMD64 ABI:
+;   RDI = kernel-owned, previously validated ELF64_LOAD_PLAN
+;   RSI = writable, 16-byte-aligned ELF64_PAGE_PLAN
+; Returns EAX = ELF64_STATUS_*.
+;
+; Convert byte extents to independent 4-KiB user mappings. Segments whose
+; byte ranges are disjoint but whose rounded page extents overlap are rejected:
+; the first mapper never guesses how to merge page-level permissions.
+kernel_elf64_build_page_plan:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 16
+    mov rbx, rdi                    ; input load plan
+    mov rbp, rsi                    ; output page plan
+
+    ; Validate both complete objects and their non-overlap before clearing
+    ; output. A malformed pointer pair must not destroy the input plan.
+    test rbx, rbx
+    jz .pg_preflight_invalid
+    test rbp, rbp
+    jz .pg_preflight_invalid
+    test rbp, 15
+    jnz .pg_preflight_invalid
+    mov rax, rbx
+    add rax, ELF64_LOAD_PLAN_size
+    jc .pg_preflight_invalid
+    mov rdx, rbp
+    add rdx, ELF64_PAGE_PLAN_size
+    jc .pg_preflight_invalid
+    cmp rbx, rdx
+    jae .pg_ranges_disjoint
+    cmp rbp, rax
+    jb .pg_preflight_invalid
+.pg_ranges_disjoint:
+    mov rdi, rbp
+    xor eax, eax
+    mov ecx, ELF64_PAGE_PLAN_size / 8
+    cld
+    rep stosq
+
+    ; The source is kernel-owned but still revalidate its bounded ABI before
+    ; trusting any segment count, extent, or permission.
+    cmp dword [rbx + ELF64_LOAD_PLAN.flags], ELF64_PLAN_FLAG_VALID
+    jne .pg_invalid
+    cmp qword [rbx + ELF64_LOAD_PLAN.reserved], 0
+    jne .pg_invalid
+    mov r15d, [rbx + ELF64_LOAD_PLAN.segment_count]
+    test r15d, r15d
+    jz .pg_invalid
+    cmp r15d, ELF64_MAX_LOAD_SEGMENTS
+    ja .pg_capacity
+    mov rax, [rbx + ELF64_LOAD_PLAN.image_size]
+    cmp rax, ELF64_EHDR_SIZE
+    jb .pg_bounds
+    mov rdx, [rbx + ELF64_LOAD_PLAN.entry_point]
+    cmp rdx, ELF64_USER_MIN_ADDRESS
+    jb .pg_invalid
+    mov rax, ELF64_USER_ADDRESS_LIMIT
+    cmp rdx, rax
+    jae .pg_invalid
+
+    mov qword [rsp], 0             ; executable entry containment proof
+    mov qword [rsp + 8], 0         ; saved terminal status for full clear
+    lea r14, [rbx + ELF64_LOAD_PLAN.segments]
+    lea r12, [rbp + ELF64_PAGE_PLAN.segments]
+    xor r13d, r13d                 ; accepted segment count
+    xor r10d, r10d                 ; total 4-KiB user pages
+
+.pg_segment_loop:
+    cmp r13d, r15d
+    jae .pg_complete
+
+    mov eax, [r14 + ELF64_LOAD_SEGMENT.flags]
+    test eax, 0xFFFFFFF8
+    jnz .pg_invalid
+    test eax, ELF64_PF_R
+    jz .pg_invalid
+    mov r11d, eax                  ; preserve source ELF permissions
+    mov ecx, eax
+    and ecx, (ELF64_PF_W | ELF64_PF_X)
+    cmp ecx, (ELF64_PF_W | ELF64_PF_X)
+    je .pg_invalid
+    cmp dword [r14 + ELF64_LOAD_SEGMENT.reserved], 0
+    jne .pg_invalid
+
+    ; Revalidate file and memory byte ranges.
+    mov rcx, [r14 + ELF64_LOAD_SEGMENT.memory_size]
+    test rcx, rcx
+    jz .pg_invalid
+    mov rax, [r14 + ELF64_LOAD_SEGMENT.file_size]
+    cmp rax, rcx
+    ja .pg_invalid
+    mov rdx, [r14 + ELF64_LOAD_SEGMENT.file_offset]
+    cmp rdx, [rbx + ELF64_LOAD_PLAN.image_size]
+    ja .pg_bounds
+    mov rdi, rdx
+    add rdi, rax
+    jc .pg_bounds
+    cmp rdi, [rbx + ELF64_LOAD_PLAN.image_size]
+    ja .pg_bounds
+
+    mov r8, [r14 + ELF64_LOAD_SEGMENT.virtual_address]
+    cmp r8, ELF64_USER_MIN_ADDRESS
+    jb .pg_invalid
+    mov rax, ELF64_USER_ADDRESS_LIMIT
+    cmp r8, rax
+    jae .pg_invalid
+    mov r9, r8
+    add r9, rcx
+    jc .pg_invalid
+    mov rax, ELF64_USER_ADDRESS_LIMIT
+    cmp r9, rax
+    ja .pg_invalid
+
+    ; Recheck p_align and p_offset/p_vaddr congruence from the source plan.
+    mov rax, [r14 + ELF64_LOAD_SEGMENT.alignment]
+    cmp rax, 1
+    jbe .pg_alignment_valid
+    mov rdi, rax
+    dec rdi                         ; alignment mask
+    test rax, rdi
+    jnz .pg_invalid
+    mov rax, [r14 + ELF64_LOAD_SEGMENT.file_offset]
+    xor rax, r8
+    and rax, rdi
+    jnz .pg_invalid
+.pg_alignment_valid:
+
+    ; Compute [align_down(VA), align_up(VA+memsz)) with explicit carry checks.
+    mov rdx, r8
+    and rdx, -ELF64_PAGE_SIZE    ; page-aligned virtual base
+    mov rdi, r8
+    and edi, ELF64_PAGE_MASK     ; byte offset in first page
+    mov rcx, [r14 + ELF64_LOAD_SEGMENT.memory_size]
+    mov rax, rdi
+    add rax, rcx
+    jc .pg_invalid
+    add rax, ELF64_PAGE_MASK
+    jc .pg_invalid
+    shr rax, 12                  ; page count
+    test rax, rax
+    jz .pg_invalid
+    cmp rax, ELF64_MAX_USER_PAGES
+    ja .pg_capacity
+    mov [r12 + ELF64_PAGE_SEGMENT.page_count], rax
+    mov rsi, rax
+    shl rsi, 12                  ; bounded because page count <= 65536
+    add rsi, rdx                 ; exclusive page-aligned end
+    jc .pg_invalid
+    mov rax, ELF64_USER_ADDRESS_LIMIT
+    cmp rsi, rax
+    ja .pg_invalid
+    mov [r12 + ELF64_PAGE_SEGMENT.virtual_page_base], rdx
+    mov [r12 + ELF64_PAGE_SEGMENT.first_page_offset], edi
+
+    ; Reject any page sharing, even when the original byte ranges did not
+    ; overlap. Distinct records must produce independently enforceable flags.
+    xor ecx, ecx
+.pg_overlap_loop:
+    cmp ecx, r13d
+    jae .pg_overlap_done
+    mov rax, rcx
+    imul rax, ELF64_PAGE_SEGMENT_size
+    lea rdi, [rbp + ELF64_PAGE_PLAN.segments + rax]
+    mov rax, [rdi + ELF64_PAGE_SEGMENT.virtual_page_base]
+    mov rdi, [rdi + ELF64_PAGE_SEGMENT.page_count]
+    shl rdi, 12
+    add rdi, rax
+    jc .pg_invalid
+    cmp rdx, rdi
+    jae .pg_overlap_next
+    cmp rax, rsi
+    jb .pg_invalid
+.pg_overlap_next:
+    inc ecx
+    jmp .pg_overlap_loop
+.pg_overlap_done:
+
+    ; The entry point must still be covered by an executable byte interval.
+    test r11d, ELF64_PF_X
+    jz .pg_entry_checked
+    mov rax, [rbx + ELF64_LOAD_PLAN.entry_point]
+    cmp rax, r8
+    jb .pg_entry_checked
+    cmp rax, r9
+    jae .pg_entry_checked
+    mov qword [rsp], 1
+.pg_entry_checked:
+
+    ; Publish one descriptor in the private output buffer. The plan valid bit
+    ; remains clear until every segment and global bound has been checked.
+    mov rax, [r14 + ELF64_LOAD_SEGMENT.file_offset]
+    mov [r12 + ELF64_PAGE_SEGMENT.file_offset], rax
+    mov rax, [r14 + ELF64_LOAD_SEGMENT.file_size]
+    mov [r12 + ELF64_PAGE_SEGMENT.file_size], rax
+    mov rax, [r14 + ELF64_LOAD_SEGMENT.virtual_address]
+    mov [r12 + ELF64_PAGE_SEGMENT.virtual_address], rax
+    mov rax, [r14 + ELF64_LOAD_SEGMENT.memory_size]
+    mov [r12 + ELF64_PAGE_SEGMENT.memory_size], rax
+    mov eax, ELF64_PAGE_MAP_USER
+    test r11d, ELF64_PF_W
+    jz .pg_read_only
+    or eax, ELF64_PAGE_MAP_WRITE
+.pg_read_only:
+    test r11d, ELF64_PF_X
+    jnz .pg_store_flags
+    or eax, ELF64_PAGE_MAP_NX
+.pg_store_flags:
+    mov [r12 + ELF64_PAGE_SEGMENT.map_flags], eax
+
+    mov rax, [r12 + ELF64_PAGE_SEGMENT.page_count]
+    add r10, rax
+    jc .pg_capacity
+    cmp r10, ELF64_MAX_USER_PAGES
+    ja .pg_capacity
+    inc r13d
+    add r14, ELF64_LOAD_SEGMENT_size
+    add r12, ELF64_PAGE_SEGMENT_size
+    jmp .pg_segment_loop
+
+.pg_complete:
+    cmp qword [rsp], 1
+    jne .pg_invalid
+    mov rax, [rbx + ELF64_LOAD_PLAN.image_size]
+    mov [rbp + ELF64_PAGE_PLAN.image_size], rax
+    mov rax, [rbx + ELF64_LOAD_PLAN.entry_point]
+    mov [rbp + ELF64_PAGE_PLAN.entry_point], rax
+    mov [rbp + ELF64_PAGE_PLAN.total_page_count], r10
+    mov [rbp + ELF64_PAGE_PLAN.segment_count], r13d
+    mov dword [rbp + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
+    xor eax, eax
+    jmp .pg_return
+
+.pg_invalid:
+    mov eax, ELF64_STATUS_INVALID
+    jmp .pg_failed
+.pg_bounds:
+    mov eax, ELF64_STATUS_BOUNDS
+    jmp .pg_failed
+.pg_capacity:
+    mov eax, ELF64_STATUS_CAPACITY
+.pg_failed:
+    mov [rsp + 8], rax
+    mov rdi, rbp
+    xor eax, eax
+    mov ecx, ELF64_PAGE_PLAN_size / 8
+    cld
+    rep stosq
+    mov eax, [rsp + 8]
+    jmp .pg_return
+.pg_preflight_invalid:
+    mov eax, ELF64_STATUS_INVALID
+.pg_return:
+    add rsp, 16
     pop r15
     pop r14
     pop r13

@@ -2,30 +2,35 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — M205: validate a static ELF64 load plan (Stage 4)
+## Current milestone — M206: prepare page-granular ELF64 mappings (Stage 4)
+
+M206 converts each M205-validated PT_LOAD byte range into a bounded 4-KiB
+user-page extent. It preserves the original file and memory byte ranges,
+computes the first-page offset and page count, and derives user/write/NX
+mapping flags. Segments that share a page are rejected even when their byte
+ranges do not overlap, so the initial loader never has to merge conflicting
+page permissions. The plan is capped at 65,536 user pages. Startup validates
+both an RX file-backed segment and an RW BSS-only segment, then verifies that
+a byte-disjoint shared-page case is rejected. Native validation run #2992
+passed all 17 required gates on four-vCPU QEMU/OVMF, including native
+assembly/linking, the page-plan boot smoke, all three AP scheduler workers,
+and NMI, machine-check, and double-fault/IST1 delivery. This remains planning
+only: no physical pages or PTEs are allocated, copied, zeroed, or activated.
+
+## Latest completed milestone — M205: validate static ELF64 load plans (Stage 4)
 
 M205 adds a bounded x86-64 ELF64 ET_EXEC parser and produces a kernel-owned
-PT_LOAD load plan. It validates the program-header table and file extents,
-lower-half user virtual ranges, permissions, alignment, non-overlapping
-segments, and an executable entry point. Dynamic linking, interpreters, TLS,
-and writable-executable segments are rejected. A boot-time fixture tests one
-valid static image and a truncated-image rejection. Native validation run
-#2988 passed all 17 required gates on four-vCPU QEMU/OVMF, including the ELF64
-parser smoke, native linking, and NMI, machine-check, and double-fault/IST1
-delivery. This milestone does not yet map user pages or transition to CPL3;
-those remain subsequent Stage 4 steps.
+PT_LOAD load plan. It validates program-header and file extents, lower-half
+user virtual ranges, permissions, alignment, non-overlapping segments, and
+an executable entry point. Dynamic linking, interpreters, TLS, and
+writable-executable segments are rejected. A real QEMU boot fixture rejects a
+truncated image and accepts a valid two-segment static image. Native
+validation run #2988 passed all 17 required gates on four-vCPU QEMU/OVMF,
+including native linking and NMI, machine-check, and double-fault/IST1
+delivery. M205 does not allocate user pages or enter CPL3.
 
-## Latest completed milestone — Stage 3 all-AP mapping, launch, and admission (Milestone 204)
-
-M204 maps and initializes every enabled AP's retained six-page stack and
-CPU-local extent, preserving a guard page for each stack. The BSP launches
-APs serially through the single-flight trampoline mailbox, then admits them
-individually after TLB-IPI transport is ready. Each AP acknowledges the
-bounded global TLB shootdown before its private vector-33 dispatcher starts.
-The four-vCPU QEMU gate verifies a nonzero local timer count, both worker
-threads, and multiple context switches on every AP. Native validation run
-#2982 passed all 17 required gates, including native linking, QEMU UEFI boot,
-NMI, machine-check, double-fault/IST1, and final enforcement.
+Stage 3 all-AP mapping, launch, and admission (M204) is recorded in
+[docs/MILESTONE_HISTORY.md](docs/MILESTONE_HISTORY.md).
 
 ## Previous completed milestone — Stage 3 per-AP startup resource reservation (Milestone 203)
 

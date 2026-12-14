@@ -42,7 +42,9 @@ AP_LOCAL_TIMER_COUNT_MARKER = "Project Assembly: AP-local APIC timer tick count:
 AP_LOCAL_TIMER_SKIPPED_MARKER = "Project Assembly: no admitted AP; AP-local timer delivery skipped"
 AP_LOCAL_SCHEDULER_MARKER = "Project Assembly: AP-local scheduler ran both threads for APIC ID:"
 ELF64_PLAN_READY_MARKER = "Project Assembly: ELF64 static executable load-plan validation passed; no user transition yet"
+ELF64_PAGE_PLAN_READY_MARKER = "Project Assembly: ELF64 page-granular mapping plan passed; no pages mapped yet"
 ELF64_PLAN_FAILED_MARKER = "Project Assembly: ELF64 load-plan validation failed; status (hex):"
+ELF64_PAGE_PLAN_FAILED_MARKER = "Project Assembly: ELF64 page-plan preparation failed; status (hex):"
 AP_LOCAL_SCHEDULER_A_RUNS_MARKER = "Project Assembly: AP-local scheduler thread A run count:"
 AP_LOCAL_SCHEDULER_B_RUNS_MARKER = "Project Assembly: AP-local scheduler thread B run count:"
 AP_LOCAL_SCHEDULER_SWITCHES_MARKER = "Project Assembly: AP-local scheduler switch count:"
@@ -92,6 +94,7 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: kernel root self-walk via high direct map verified code RX, stack RW+NX, and root-table alias",
     "Project Assembly: firmware root page and null page are not present in the live kernel root",
     ELF64_PLAN_READY_MARKER,
+    ELF64_PAGE_PLAN_READY_MARKER,
     "Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ",
     "Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed",
     "Project Assembly: APIC timer ticks counted on serial for 1 s:",
@@ -122,6 +125,7 @@ FATAL_MARKERS = (
     "Project Assembly: AP startup resource reservation failed",
     "Project Assembly: AP startup resource mapping or initialization failed",
     ELF64_PLAN_FAILED_MARKER,
+    ELF64_PAGE_PLAN_FAILED_MARKER,
 )
 
 

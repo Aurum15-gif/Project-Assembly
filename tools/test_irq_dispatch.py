@@ -323,9 +323,13 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("serial_apic_timer_ready", idle)
         self.assertIn("cmp dword [rel lapic_mapping_status], 1", idle)
         self.assertLess(idle.index("call paging_root_set_activate_kernel_root"), idle.index("mov dword [rbx + 0x080], 0"))
-        self.assertLess(idle.index("out 0x21, al"), idle.index("sti"))
-        self.assertLess(idle.index("sti"), idle.index("cli"))
-        self.assertLess(idle.index("cli"), idle.index("serial_apic_timer_ready"))
+        # Match standalone instructions, not incidental substrings in comments
+        # (for example, "distinct" contains the letters "sti").
+        sti_instruction = idle.index("\n    sti\n")
+        cli_instruction = idle.index("\n    cli\n")
+        self.assertLess(idle.index("out 0x21, al"), sti_instruction)
+        self.assertLess(sti_instruction, cli_instruction)
+        self.assertLess(cli_instruction, idle.index("serial_apic_timer_ready"))
 
         # Arm the periodic source while masked, clear accounting before IF
         # opens, and only then begin the PIT-referenced measurement window.
@@ -333,7 +337,7 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertLess(idle.index("mov dword [rbx + 0x320], 0x20020"), idle.index("mov qword [rel kernel_apic_timer_ticks], 0"))
         self.assertLess(idle.index("mov ecx, 0x832\n    mov eax, 0x10020"), idle.index("mov ecx, 0x832\n    mov eax, 0x20020"))
         self.assertLess(idle.index("mov ecx, 0x832\n    mov eax, 0x20020"), idle.index("mov qword [rel kernel_apic_timer_ticks], 0"))
-        self.assertLess(idle.index("mov qword [rel kernel_apic_timer_ticks], 0"), idle.index("sti"))
+        self.assertLess(idle.index("mov qword [rel kernel_apic_timer_ticks], 0"), sti_instruction)
         self.assertLess(idle.index("mov ecx, 100"), idle.index(".apic_timer_second_loop:"))
         self.assertLess(idle.index(".apic_timer_pit_complete:"), idle.index("loop .apic_timer_second_loop"))
         self.assertLess(
