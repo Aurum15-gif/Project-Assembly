@@ -100,10 +100,10 @@ class TimerVectorDispatchTests(unittest.TestCase):
         )[0]
         self.assertIn("kernel_scheduler_ap_thread_a", prepare)
         self.assertIn("kernel_scheduler_ap_thread_b", prepare)
-        self.assertIn("5 * AP_TRAMPOLINE_STACK_SLICE_SIZE", prepare)
-        self.assertIn("6 * AP_TRAMPOLINE_STACK_SLICE_SIZE", prepare)
-        self.assertIn("4 * AP_TRAMPOLINE_STACK_SLICE_SIZE", prepare)
-        self.assertIn("5 * AP_TRAMPOLINE_STACK_SLICE_SIZE", prepare)
+        self.assertIn("sub rsi, (5 * AP_TRAMPOLINE_STACK_SLICE_SIZE)", prepare)
+        self.assertIn("sub rsi, (6 * AP_TRAMPOLINE_STACK_SLICE_SIZE)", prepare)
+        self.assertIn("sub rax, (4 * AP_TRAMPOLINE_STACK_SLICE_SIZE)", prepare)
+        self.assertIn("sub rax, (5 * AP_TRAMPOLINE_STACK_SLICE_SIZE)", prepare)
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL.cache_error", prepare)
 
     def test_registration_requires_if_clear_and_an_empty_slot(self):
