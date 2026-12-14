@@ -243,7 +243,7 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("lapic_mapping_policy_status", entry)
         self.assertIn("AP startup remains offline", entry)
 
-    def test_startup_sends_init_but_keeps_sipi_and_ap_admission_offline(self) -> None:
+    def test_startup_sends_init_and_sipi_but_keeps_ap_admission_offline(self) -> None:
         code = "\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
         for pattern in (r"\bmov\s+cr3\s*,", r"\binvlpg\b", r"\binvpcid\b"):
             with self.subTest(pattern=pattern):
