@@ -322,7 +322,9 @@ ap_trampoline_validate_page:
     mov rax, rbp
     mov edx, [r13 + MEMORY_MAP_INFO.reservations_capacity]
     imul rdx, MEMORY_RESERVATION_size
-.page_map_header_valid:
+    add rax, rdx
+    jc .page_bad
+    mov dword [rel ap_startup_page_validate_stage], 4
     mov dword [rel ap_startup_page_validate_stage], 4
 
     ; Validate every stored descriptor as a proper non-wrapping interval.
@@ -439,9 +441,6 @@ ap_trampoline_validate_page:
 .page_reservation_done:
     cmp r11d, 0x3E                  ; kinds 1 through 5, each exactly once
     jne .page_bad
-.page_reservation_done:
-    cmp r11d, 0x3E                  ; kinds 1 through 5, each exactly once
-    jne .page_bad
     cmp r10d, 1
     jne .page_bad
     mov dword [rel ap_startup_page_validate_stage], 6
@@ -465,7 +464,7 @@ ap_trampoline_validate_page:
     and eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_USER | PAGING_RESULT_NO_EXECUTE)
     cmp eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE)
     jne .page_bad
-.    AP_REQUIRE_WB_LEAF .page_bad
+    AP_REQUIRE_WB_LEAF .page_bad
     mov dword [rel ap_startup_page_validate_stage], 7
 
     mov eax, 1
