@@ -251,6 +251,26 @@ class ApicDiscoveryModelTests(unittest.TestCase):
             mailbox={**mailbox, "apic_id": 0}
         ), STATE)
 
+    def test_sipi_sender_preserves_full_x2apic_destination(self) -> None:
+        p = probe_bsp(
+            features=APIC_FEATURE | MSR_FEATURE | X2APIC_FEATURE,
+            apic_base_msr=APIC_ENABLED | APIC_BSP | APIC_X2 | 0xFEE00000,
+            processors=(Processor(0, 0x123, 1, 9), Processor(1, 0xFEDCBA98, 1, 9)),
+            x2apic_id=0x123,
+        )
+        status, seq = prepare_sequence(p, 0xFEDCBA98)
+        self.assertEqual(status, OK)
+        assert seq is not None
+        mailbox = {
+            "state": 1, "error": 0, "apic_id": 0xFEDCBA98, "mode": 2,
+            "cr3_low": 0x200000, "launch_generation": 7,
+            "root_generation": 9, "local_apic_base": p.base,
+        }
+        prepared = {**seq, "startup_low_base": ICR_STARTUP | 0x80}
+        self.assertEqual(send_startup_sequence(
+            p, prepared, image_physical=0x80000, mailbox=mailbox
+        ), OK)
+
     def test_sipi_sender_requires_bsp_only_lock_and_bounded_delivery(self) -> None:
         p = probe_bsp()
         status, seq = prepare_sequence(p, 1)
