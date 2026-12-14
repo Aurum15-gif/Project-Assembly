@@ -61,6 +61,8 @@ extern arch_serial_init
 extern arch_serial_write
 extern arch_serial_write_hex64
 extern kernel_breakpoint_count
+extern kernel_breakpoint_test_rsp
+extern kernel_breakpoint_test_rflags
 extern cpu_detect
 extern acpi_discover
 extern fadt_parse
@@ -2088,11 +2090,100 @@ kernel_idle:
     lea rdi, [rel serial_kernel_root_isolation_ready]
     call arch_serial_write
 
-    ; INT3 is a resumable #BP exception. The common exception entry must
-    ; return through IRETQ and increment the diagnostic exactly once.
+    ; Verify IRETQ restores every interrupted GPR, the exact stack pointer,
+    ; and selected RFLAGS bits. Preserve startup's register state around the
+    ; sentinel test; no function calls occur until the original state is back.
+    push rax
+    push rbx
+    push rcx
+    push rdx
+    push rbp
+    push rsi
+    push rdi
+    push r8
+    push r9
+    push r10
+    push r11
+    push r12
+    push r13
+    push r14
+    push r15
+    mov rax, 0x01010101
+    mov rbx, 0x02020202
+    mov rcx, 0x03030303
+    mov rdx, 0x04040404
+    mov rbp, 0x05050505
+    mov rsi, 0x06060606
+    mov rdi, 0x07070707
+    mov r8,  0x08080808
+    mov r9,  0x09090909
+    mov r10, 0x10101010
+    mov r11, 0x11111111
+    mov r12, 0x12121212
+    mov r13, 0x13131313
+    mov r14, 0x14141414
+    mov r15, 0x15151515
+    mov [rel kernel_breakpoint_test_rsp], rsp
+    std
     int3
+    pushfq
+    pop qword [rel kernel_breakpoint_test_rflags]
+    cld
+    cmp rsp, [rel kernel_breakpoint_test_rsp]
+    jne .breakpoint_exception_smoke_failed
+    cmp rax, 0x01010101
+    jne .breakpoint_exception_smoke_failed
+    cmp rbx, 0x02020202
+    jne .breakpoint_exception_smoke_failed
+    cmp rcx, 0x03030303
+    jne .breakpoint_exception_smoke_failed
+    cmp rdx, 0x04040404
+    jne .breakpoint_exception_smoke_failed
+    cmp rbp, 0x05050505
+    jne .breakpoint_exception_smoke_failed
+    cmp rsi, 0x06060606
+    jne .breakpoint_exception_smoke_failed
+    cmp rdi, 0x07070707
+    jne .breakpoint_exception_smoke_failed
+    cmp r8, 0x08080808
+    jne .breakpoint_exception_smoke_failed
+    cmp r9, 0x09090909
+    jne .breakpoint_exception_smoke_failed
+    cmp r10, 0x10101010
+    jne .breakpoint_exception_smoke_failed
+    cmp r11, 0x11111111
+    jne .breakpoint_exception_smoke_failed
+    cmp r12, 0x12121212
+    jne .breakpoint_exception_smoke_failed
+    cmp r13, 0x13131313
+    jne .breakpoint_exception_smoke_failed
+    cmp r14, 0x14141414
+    jne .breakpoint_exception_smoke_failed
+    cmp r15, 0x15151515
+    jne .breakpoint_exception_smoke_failed
+    test qword [rel kernel_breakpoint_test_rflags], 0x400
+    jz .breakpoint_exception_smoke_failed
+    test qword [rel kernel_breakpoint_test_rflags], 0x200
+    jnz .breakpoint_exception_smoke_failed
+    test qword [rel kernel_breakpoint_test_rflags], 0x2
+    jz .breakpoint_exception_smoke_failed
     cmp qword [rel kernel_breakpoint_count], 1
     jne .breakpoint_exception_smoke_failed
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdi
+    pop rsi
+    pop rbp
+    pop rdx
+    pop rcx
+    pop rbx
+    pop rax
     lea rdi, [rel serial_breakpoint_exception_ready]
     call arch_serial_write
 
@@ -2459,7 +2550,7 @@ serial_kernel_root_walk_ready:
 serial_kernel_root_isolation_ready:
     db 'Project Assembly: firmware root page and null page are not present in the live kernel root', 13, 10, 0
 serial_breakpoint_exception_ready:
-    db 'Project Assembly: recoverable breakpoint exception vector 3 returned through IRETQ', 13, 10, 0
+    db 'Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ', 13, 10, 0
 serial_breakpoint_exception_failed:
     db 'Project Assembly: recoverable breakpoint exception smoke failed', 13, 10, 0
 serial_kernel_root_walk_failed:
