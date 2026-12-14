@@ -189,9 +189,9 @@ kernel_scheduler_ap_prepare_threads:
     jz .ap_prepare_bad_stack
     test rax, 15
     jnz .ap_prepare_bad_stack
-    ; Thread A frame at the bottom of the second stack slice.
+    ; Thread A frame at the bottom of the fifth stack slice, below RSP0 and IST1-3.
     mov rsi, rax
-    sub rsi, (2 * AP_TRAMPOLINE_STACK_SLICE_SIZE)
+    sub rsi, (5 * AP_TRAMPOLINE_STACK_SLICE_SIZE)
     mov rdi, rsi
     xor eax, eax
     mov ecx, IRQ_FRAME_size / 8
@@ -205,16 +205,16 @@ kernel_scheduler_ap_prepare_threads:
     mov qword [rdi + IRQ_FRAME_CS_OFFSET], BSP_KERNEL_CS_SELECTOR
     mov qword [rdi + IRQ_FRAME_RFLAGS_OFFSET], 0x2
     mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
-    sub rax, AP_TRAMPOLINE_STACK_SLICE_SIZE
+    sub rax, (4 * AP_TRAMPOLINE_STACK_SLICE_SIZE)
     sub rax, 8
     mov [rdi + IRQ_FRAME_RSP_OFFSET], rax
     mov qword [rdi + IRQ_FRAME_SS_OFFSET], BSP_KERNEL_DS_SELECTOR
     mov [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_idle_entry], rdi
 
-    ; Thread B frame at the bottom of the third stack slice.
+    ; Thread B frame at the bottom of the sixth stack slice, below thread A.
     mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
     mov rsi, rax
-    sub rsi, (3 * AP_TRAMPOLINE_STACK_SLICE_SIZE)
+    sub rsi, (6 * AP_TRAMPOLINE_STACK_SLICE_SIZE)
     mov rdi, rsi
     xor eax, eax
     mov ecx, IRQ_FRAME_size / 8
@@ -228,7 +228,7 @@ kernel_scheduler_ap_prepare_threads:
     mov qword [rdi + IRQ_FRAME_CS_OFFSET], BSP_KERNEL_CS_SELECTOR
     mov qword [rdi + IRQ_FRAME_RFLAGS_OFFSET], 0x2
     mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
-    sub rax, (2 * AP_TRAMPOLINE_STACK_SLICE_SIZE)
+    sub rax, (5 * AP_TRAMPOLINE_STACK_SLICE_SIZE)
     sub rax, 8
     mov [rdi + IRQ_FRAME_RSP_OFFSET], rax
     mov qword [rdi + IRQ_FRAME_SS_OFFSET], BSP_KERNEL_DS_SELECTOR
