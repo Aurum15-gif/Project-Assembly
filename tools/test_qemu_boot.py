@@ -295,7 +295,7 @@ class QemuBootHarnessTests(unittest.TestCase):
         arrived = AP_TRAMPOLINE_ARRIVED_MARKER + " 0000000000000001"
         self.assertLess(output.index(ready), output.index(arrived))
         self.assertLess(output.index(arrived), output.index(AP_INIT_COMPLETE_MARKER))
-        reordered = output.replace(ready + "\\n" + arrived, arrived + "\\n" + ready)
+        reordered = output.replace(ready + "\n" + arrived, arrived + "\n" + ready)
         self.assertIn(AP_TRAMPOLINE_ARRIVED_MARKER, missing_boot_progress(reordered))
 
     def test_ap_resource_binding_mailbox_sipi_and_arrival_precede_tlb_ipi(self):
