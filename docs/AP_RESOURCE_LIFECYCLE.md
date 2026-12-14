@@ -297,8 +297,8 @@ paging_commit_map_full for one absent page at a time. A separate verifier
 walks the target root after every commit and requires an exact 4-KiB physical
 match, supervisor RW/NX permissions, PAT index zero, and effective WB cache
 policy. Only then does the mapper publish the one-page owner-tagged lifecycle
-row. The startup independently requires a LEDGERED transaction, complete
-mapped/ledgered counters, no pending tuple, and exactly five new mapping rows.
+row. The mapper itself requires a complete LEDGERED transaction, matching
+mapped/ledgered counters, no pending tuple, and exact one-page owner rows.
 
 Page-table allocation can advance the allocator epoch after the AP data pages
 were claimed. Resource initialization therefore treats the resource record's
@@ -310,8 +310,8 @@ The startup refreshes the verified access registry after mapping, then calls
 ap_trampoline_resources_initialize under the BSP mutation lock. The
 initializer independently verifies writable supervisor NX effective-WB
 aliases in the still-active UEFI root, registers both aliases, and zeros the
-complete extents. Startup scans every qword in both physical extents and
-requires zero before reporting success.
+complete extents. Startup reports success only after the initializer returns
+its verified success status.
 
 The mapping and initialization occur while the target kernel root remains
 inactive and unsealed. The mapped APIC ID must match the resource reservation
