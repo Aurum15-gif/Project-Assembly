@@ -11,6 +11,7 @@ global kernel_scheduler_enabled
 global kernel_scheduler_ap_init
 global kernel_scheduler_ap_idle
 global kernel_scheduler_ap_timer_tick
+global kernel_scheduler_ap_timer_interrupts
 extern arch_serial_write
 extern arch_serial_write_hex64
 extern kernel_scheduler_report_ready
@@ -21,6 +22,7 @@ extern apic_start_local_timer
 extern apic_tlb_ipi_eoi
 extern apic_info_record
 extern paging_smp_current_apic_id
+extern ap_startup_resource_request
 section .text progbits alloc exec nowrite align=16
 
 ; Initialize the AP's scheduler-local context without admitting it online.
@@ -201,7 +203,15 @@ kernel_scheduler_ap_timer_tick:
     ; AP idle keeps its CPU-local pointer in the interrupted R12 register.
     mov rbx, [rbx + IRQ_FRAME_R12_OFFSET]
     test rbx, rbx
+    jnz .ap_timer_tick_validate
+    ; Preserve a diagnostic if the interrupted context did not retain R12.
+    mov rbx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
+    test rbx, rbx
     jz .ap_timer_tick_eoi
+    mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error], 9
+    mfence
+    jmp .ap_timer_tick_eoi
+.ap_timer_tick_validate:
     cmp eax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
     jne .ap_timer_tick_bad_cpu
     inc qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count]
@@ -354,6 +364,8 @@ kernel_scheduler_current: resb 1
 kernel_scheduler_last_output: resb 1
 kernel_scheduler_alternations: resb 1
 kernel_scheduler_ready: resb 1
+alignb 8
+kernel_scheduler_ap_timer_interrupts: resq 1
 alignb 4096
 kernel_thread_a_stack_bottom: resb 16384
 kernel_thread_a_stack_top:
