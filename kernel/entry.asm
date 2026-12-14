@@ -3404,6 +3404,10 @@ kernel_idle:
     mov rbx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
     mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.state]
     call arch_serial_write_hex64
+    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.cache_state]
+    call arch_serial_write_hex64
+    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.cache_error]
+    call arch_serial_write_hex64
     mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
     call arch_serial_write_hex64
     mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.launch_generation]
