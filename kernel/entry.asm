@@ -1117,6 +1117,26 @@ kernel_entry:
     call arch_serial_write
     mov edi, [rel ap_startup_resource_status]
     call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_resource_diag]
+    call arch_serial_write
+    mov edi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.state]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.last_error]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_bytes]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
+    call arch_serial_write_hex64
+    mov edi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.last_error]
+    call arch_serial_write_hex64
+    mov rdi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.free_pages]
+    call arch_serial_write_hex64
+    mov edi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.free_range_count]
+    call arch_serial_write_hex64
     jmp kernel_halt
 .ap_startup_resource_gate:
     lea rdi, [rel serial_ap_startup_resources_ready]
@@ -4718,6 +4738,8 @@ serial_ap_startup_init_row:
     db 'Project Assembly: AP init current row index/VA/PA/pages/owner/flags (hex): ', 0
 serial_ap_startup_resources_failed:
     db 'Project Assembly: AP startup resource reservation failed; stage (hex): ', 0
+serial_ap_resource_diag:
+    db 'AP resource state/error/stack-bytes/local-bytes/stack-pages/local-pages/allocator-error/free-pages/free-ranges: ', 0
 serial_page_allocator_unavailable:
     db 'Project Assembly: physical page allocator metadata unavailable', 13, 10, 0
 serial_page_access_ready:
