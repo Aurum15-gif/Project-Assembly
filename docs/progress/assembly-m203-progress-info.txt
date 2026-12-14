@@ -17,4 +17,7 @@ Boundary
 
 Validation
 - make check and make native-build were not run locally in this session.
-- Native validation, four-vCPU QEMU/OVMF boot, and exception-delivery gates are pending CI.
+- Native validation run #2975 passed all 17 required gates: source/ABI/build
+  audits, boot/artifact regressions, transactional build, firmware/ACPI,
+  memory/paging, native assembly/linking, four-vCPU QEMU/OVMF boot, NMI,
+  machine-check, double-fault/IST1, and final enforcement.
