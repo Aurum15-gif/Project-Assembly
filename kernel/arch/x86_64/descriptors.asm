@@ -236,6 +236,13 @@ arch_verify_user_descriptors:
     lea rbx, [rel gdt64]
     cmp qword [rsp + 2], rbx
     jne .user_descriptor_invalid
+    ; The selectors must name their exact GDT slots with RPL=3.
+    mov ax, BSP_USER_DS_SELECTOR
+    cmp ax, (BSP_GDT_USER_DATA_DESCRIPTOR_OFFSET | 3)
+    jne .user_descriptor_invalid
+    mov ax, BSP_USER_CS_SELECTOR
+    cmp ax, (BSP_GDT_USER_CODE_DESCRIPTOR_OFFSET | 3)
+    jne .user_descriptor_invalid
     mov rax, BSP_GDT_USER_DATA_DESCRIPTOR
     cmp [rbx + BSP_GDT_USER_DATA_DESCRIPTOR_OFFSET], rax
     jne .user_descriptor_invalid
