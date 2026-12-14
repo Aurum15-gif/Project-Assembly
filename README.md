@@ -12,15 +12,15 @@ resource reservation and INIT target. QEMU requires the READY mailbox marker
 for that same APIC ID. No SIPI is sent; AP execution, per-CPU descriptor setup,
 and online admission remain outstanding.
 
-## Latest completed milestone — Stage 3 BSP TLB IPI transport (Milestone 188)
+## Latest completed milestone — Stage 3 AP resource mapping and initialization (Milestone 192)
 
-M188 installs the bounded fixed TLB-vector IPI callback and IDT vector 0xF1.
-The QEMU boot gate requires a real BSP self-IPI to be acknowledged and EOI'd.
-The milestone also corrected the BSP root metadata handoff, CPU inventory
-alignment, and active kernel-covered root validation. Native validation run
-[#49219993115](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/49219993115)
-passed all required checks, including normal boot, NMI, machine-check, and
-double-fault delivery. M191 now retains the first enabled AP's stack and CPU-local physical extents at startup; APs remain PRESENT/OFFLINE until mapping, mailbox preparation, and SIPI launch are integrated.
+M192 maps the first enabled non-BSP processor's four-page stack and CPU-local
+extent into the private inactive kernel root, reserves the unmapped stack
+guard, verifies supervisor RW/NX and effective-WB translations, and publishes
+per-page lifecycle rows. Both extents are zero-initialized through independently
+verified writable-WB aliases. QEMU requires the mapped APIC ID to match the
+reservation and later INIT target. Native validation passed before M193 began;
+AP entry binding and mailbox preparation are the current unfinished step.
 
 ## Previous completed milestone — Stage 2 scheduler and kernel threads (Milestone 187)
 
@@ -65,7 +65,7 @@ The 1.0 goal and the ordered stages to reach it are in [ROADMAP.md](ROADMAP.md).
 
 Full list of every milestone (M0 onward): [`docs/MILESTONES.md`](docs/MILESTONES.md).
 
-See [docs/MILESTONE_HISTORY.md](docs/MILESTONE_HISTORY.md) for milestones 63–189, and
+See [docs/MILESTONE_HISTORY.md](docs/MILESTONE_HISTORY.md) for milestones 63–192, and
 [docs/progress/](docs/progress/) for per-milestone progress notes.
 
 ## Kernel and platform foundation
