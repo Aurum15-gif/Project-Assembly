@@ -1,3 +1,15 @@
+## AP-local timer delivery (Milestone 201)
+
+M201 uses a dedicated local-APIC timer vector 33 on the first admitted AP.
+The AP programs its own timer after publishing ONLINE and before STI. The
+vector-33 ISR uses a separate restore path so it cannot consume the BSP's
+shared scheduler switch-frame slot. Its callback validates the current APIC
+ID against the retained CPU-local record, increments the AP CPU-local
+scheduler tick counter, and sends a mode-specific EOI. BSP waits with a finite
+budget for a nonzero tick and requires QEMU to report the same APIC ID as the
+online and remote-TLB markers. This proves AP-local timer delivery, not AP
+preemptive scheduling.
+
 # BSP preemptive scheduler (Milestone 187)
 
 The Stage 2 scheduler is a small, preemptive round-robin scheduler for the
@@ -55,7 +67,7 @@ preemptive dispatch.
 
 ## AP online admission (Milestone 199)
 
-The AP idle thread publishes RUNNING after IRETQ, then waits with IF clear for the BSP's admission request. The AP first enables and verifies its local APIC software interface (TPR=0, SVR=0x1FF), without enabling a timer. The BSP sends the admission request only after installing the immutable TLB-IPI callback and passing its real self-delivery smoke. The AP calls `paging_smp_cpu_online` on itself with its current CR3 and the startup root generation; that routine verifies the active root descriptor, current APIC ID, global mutation lock, IPI transport, and empty shootdown mailbox before publishing its CPU record ONLINE. Only after the API succeeds does the AP set its local ONLINE flag and execute STI. It then records interrupt readiness and parks in an STI/HLT loop. BSP requires both local flags and `PAGING_SMP_INFO.online_count == 2`. The AP has no local timer and does not yet context-switch; timer-driven per-CPU dispatch and a real remote shootdown test remain subsequent work.
+The AP idle thread publishes RUNNING after IRETQ, then waits with IF clear for the BSP's admission request. The AP first enables and verifies its local APIC software interface (TPR=0, SVR=0x1FF), without enabling a timer. The BSP sends the admission request only after installing the immutable TLB-IPI callback and passing its real self-delivery smoke. The AP calls `paging_smp_cpu_online` on itself with its current CR3 and the startup root generation; that routine verifies the active root descriptor, current APIC ID, global mutation lock, IPI transport, and empty shootdown mailbox before publishing its CPU record ONLINE. Only after the API succeeds does the AP set its local ONLINE flag, program its periodic local-APIC timer on vector 33, and execute STI. It then records interrupt readiness and parks in an STI/HLT loop. BSP requires both local flags and `PAGING_SMP_INFO.online_count == 2`. M201 requires the AP-local tick counter to become nonzero before BSP scheduler startup; the AP still does not context-switch.
 
 
 ## Remote TLB invalidation before scheduler startup (Milestone 200)
