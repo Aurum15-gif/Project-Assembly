@@ -14,6 +14,7 @@ import native_validation_report as report_module
 from qemu_boot_test import (
     APIC_TIMER_MARKER,
     AP_INIT_MARKER,
+    AP_INIT_COMPLETE_MARKER,
     BOOT_PROGRESS_MARKERS,
     FATAL_MARKERS,
     READY_MARKER,
@@ -27,8 +28,8 @@ def _boot_log_lines() -> tuple[str, ...]:
     for marker in BOOT_PROGRESS_MARKERS:
         if marker == APIC_TIMER_MARKER:
             lines.append(f"{marker} 00000000000003E8")
-        elif marker == AP_INIT_MARKER:
-            lines.append(f"{marker} 0000000000000001")
+        elif marker == AP_INIT_COMPLETE_MARKER:
+            lines.extend((f"{AP_INIT_MARKER} 0000000000000001", marker))
         elif marker == SCHEDULER_MARKER:
             lines.extend((SCHEDULER_OUTPUT_SEQUENCE, marker))
         else:
