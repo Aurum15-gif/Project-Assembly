@@ -13,6 +13,7 @@ extern arch_serial_write
 extern kernel_scheduler_report_ready
 extern paging_smp_info_record
 extern paging_smp_cpu_online
+extern apic_enable_local
 section .text progbits alloc exec nowrite align=16
 
 ; Initialize the AP's scheduler-local context without admitting it online.
@@ -109,6 +110,11 @@ kernel_scheduler_ap_idle:
     ; Entered through the synthetic IRQ_FRAME with IF clear. Publish that the
     ; per-CPU idle thread is executing before the BSP accepts AP startup.
     mov r12, rdi
+    sub rsp, 8
+    call apic_enable_local
+    add rsp, 8
+    test eax, eax
+    jnz .ap_scheduler_admission_failed
     cmp dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_READY
     jne .ap_scheduler_idle_fault
     mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING
