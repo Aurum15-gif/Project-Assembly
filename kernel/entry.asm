@@ -38,11 +38,6 @@ global kernel_entry
 global kernel_scheduler_report_ready
 global ap_entry
 global ap_startup_resource_request
-global ap_startup_resource_failure_stage
-global ap_startup_resource_debug_record
-global ap_startup_resource_debug_free_start
-global ap_startup_resource_debug_record_end
-global ap_startup_resource_debug_free_end
 global apic_info_record
 global lapic_mapping_status
 global paging_smp_info_record
@@ -1050,44 +1045,6 @@ kernel_entry:
     mov qword [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.reserved], 0
     mov qword [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.reserved2], 0
 
-    lea rdi, [rel serial_ap_resource_debug]
-    call arch_serial_write
-    mov edi, [rel apic_init_target_id]
-    call arch_serial_write_hex64
-    mov edi, r15d
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.launch_generation]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.launch_generation]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
-    call arch_serial_write_hex64
-    mov edi, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.virtual_address_bits]
-    call arch_serial_write_hex64
-    mov edi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.state]
-    call arch_serial_write_hex64
-    mov edi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.flags]
-    call arch_serial_write_hex64
-    mov edi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.last_error]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]
-    call arch_serial_write_hex64
-    mov edi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.flags]
-    call arch_serial_write_hex64
-    mov rdi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.owners_pointer]
-    call arch_serial_write_hex64
-    mov rdi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.free_ranges_pointer]
-    call arch_serial_write_hex64
-    mov edi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.owner_count]
-    call arch_serial_write_hex64
-    mov edi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.owner_capacity]
-    call arch_serial_write_hex64
-    mov edi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.free_range_count]
-    call arch_serial_write_hex64
-    mov edi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.free_range_capacity]
-    call arch_serial_write_hex64
-    mov rdi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.generation]
-    call arch_serial_write_hex64
     mov eax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.owner_count]
     mov [rel ap_startup_resource_owner_start], eax
     call paging_global_lock_try_acquire
@@ -1213,20 +1170,6 @@ kernel_entry:
     lea rdi, [rel serial_ap_startup_resources_failed]
     call arch_serial_write
     mov edi, [rel ap_startup_resource_status]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_ap_resource_failure_stage]
-    call arch_serial_write
-    mov edi, [rel ap_startup_resource_failure_stage]
-    call arch_serial_write_hex64
-    lea rdi, [rel serial_ap_resource_disjoint_debug]
-    call arch_serial_write
-    mov rdi, [rel ap_startup_resource_debug_record]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_resource_debug_free_start]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_resource_debug_record_end]
-    call arch_serial_write_hex64
-    mov rdi, [rel ap_startup_resource_debug_free_end]
     call arch_serial_write_hex64
     lea rdi, [rel serial_ap_resource_diag]
     call arch_serial_write
@@ -4757,8 +4700,6 @@ serial_ap_startup_resources_reserved:
     db 'Project Assembly: AP startup resources reserved for APIC ID: ', 0
 serial_ap_resource_batch_ready:
     db 'Project Assembly: AP startup resource reservations completed for enabled AP count: ', 0
-serial_ap_resource_debug:
-    db 'Project Assembly: AP resource debug APIC/slot/record-generation/request-generation: ', 0
 serial_ap_startup_resource_pages:
     db 'Project Assembly: AP startup resource pages (stack, CPU-local): ', 13, 10, 0
 serial_ap_startup_resources_skipped:
@@ -4855,10 +4796,6 @@ serial_ap_startup_resources_failed:
     db 'Project Assembly: AP startup resource reservation failed; stage (hex): ', 0
 serial_ap_resource_diag:
     db 'AP resource state/error/stack-bytes/local-bytes/stack-pages/local-pages/allocator-error/free-pages/free-ranges: ', 0
-serial_ap_resource_failure_stage:
-    db 'Project Assembly: AP resource allocation preflight stage: ', 0
-serial_ap_resource_disjoint_debug:
-    db 'Project Assembly: AP resource disjointness record/free-start/record-end/free-end: ', 0
 serial_page_allocator_unavailable:
     db 'Project Assembly: physical page allocator metadata unavailable', 13, 10, 0
 serial_page_access_ready:
@@ -5161,17 +5098,6 @@ ap_resource_runtime_smoke_request:
 alignb 16
 ap_startup_resource_status:
     resd 1
-ap_startup_resource_failure_stage:
-    resd 1
-alignb 8
-ap_startup_resource_debug_record:
-    resq 1
-ap_startup_resource_debug_free_start:
-    resq 1
-ap_startup_resource_debug_record_end:
-    resq 1
-ap_startup_resource_debug_free_end:
-    resq 1
 ap_startup_resource_owner_start:
     resd 1
 alignb 16
