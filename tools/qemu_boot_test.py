@@ -29,7 +29,7 @@ AP_TRAMPOLINE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP tr
 AP_TRAMPOLINE_ARRIVED_MARKER = "Project Assembly: AP passed local cache qualification and published ARRIVED for APIC ID:"
 AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP entry launch skipped"
 AP_SCHEDULER_READY_MARKER = "Project Assembly: AP-local scheduler context initialized offline for APIC ID:"
-AP_SCHEDULER_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP scheduler initialization skipped"
+AP_PREEMPTIVE_SCHEDULER_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP scheduler initialization skipped"
 AP_SCHEDULER_IDLE_MARKER = "Project Assembly: AP entered its local idle thread for APIC ID:"
 AP_SCHEDULER_IDLE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP idle thread startup skipped"
 AP_ONLINE_MARKER = "Project Assembly: AP admitted online with interrupts enabled for APIC ID:"
@@ -39,9 +39,9 @@ AP_REMOTE_TLB_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; remot
 AP_LOCAL_TIMER_MARKER = "Project Assembly: AP-local APIC timer ticks observed for APIC ID:"
 AP_LOCAL_TIMER_COUNT_MARKER = "Project Assembly: AP-local APIC timer tick count:"
 AP_LOCAL_TIMER_SKIPPED_MARKER = "Project Assembly: no admitted AP; AP-local timer delivery skipped"
-AP_SCHEDULER_MARKER = "Project Assembly: AP-local scheduler threads alternated output a-b-a-b for APIC ID:"
-AP_SCHEDULER_SKIPPED_MARKER = "Project Assembly: no admitted AP; AP-local scheduler skipped"
-AP_SCHEDULER_OUTPUT_SEQUENCE = "a\nb\na\nb"
+AP_PREEMPTIVE_SCHEDULER_MARKER = "Project Assembly: AP-local scheduler threads alternated output a-b-a-b for APIC ID:"
+AP_PREEMPTIVE_SCHEDULER_SKIPPED_MARKER = "Project Assembly: no admitted AP; AP-local scheduler skipped"
+AP_PREEMPTIVE_SCHEDULER_OUTPUT_SEQUENCE = "a\nb\na\nb"
 AP_RESOURCE_RESERVED_MARKER = "Project Assembly: AP startup resources reserved for APIC ID:"
 AP_RESOURCE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP startup resources skipped"
 AP_RESOURCE_GATE_MARKER = "Project Assembly: AP startup resource reservation gate complete"
@@ -96,7 +96,7 @@ BOOT_PROGRESS_MARKERS = (
     AP_ONLINE_MARKER,
     AP_REMOTE_TLB_MARKER,
     AP_LOCAL_TIMER_MARKER,
-    AP_SCHEDULER_MARKER,
+    AP_PREEMPTIVE_SCHEDULER_MARKER,
     SCHEDULER_MARKER,
 )
 FATAL_MARKERS = (
@@ -326,10 +326,10 @@ def missing_ap_local_timer_progress(output: str) -> tuple[str, ...]:
 
 def ap_preemptive_scheduler_target_id(output: str) -> int | None:
     """Parse the APIC ID that ran both AP-local preemptive threads."""
-    marker_at = output.find(AP_SCHEDULER_MARKER)
+    marker_at = output.find(AP_PREEMPTIVE_SCHEDULER_MARKER)
     if marker_at < 0:
         return None
-    value_start = marker_at + len(AP_SCHEDULER_MARKER)
+    value_start = marker_at + len(AP_PREEMPTIVE_SCHEDULER_MARKER)
     match = re.match(r" ([0-9A-Fa-f]{16})\r?\n", output[value_start:])
     return int(match.group(1), 16) if match else None
 
@@ -342,17 +342,17 @@ def missing_ap_scheduler_progress(output: str) -> tuple[str, ...]:
             AP_ONLINE_SKIPPED_MARKER in output and
             AP_REMOTE_TLB_SKIPPED_MARKER in output and
             AP_LOCAL_TIMER_SKIPPED_MARKER in output and
-            AP_SCHEDULER_SKIPPED_MARKER in output
-        ) else (AP_SCHEDULER_MARKER,)
+            AP_PREEMPTIVE_SCHEDULER_SKIPPED_MARKER in output
+        ) else (AP_PREEMPTIVE_SCHEDULER_MARKER,)
     timer_id = ap_local_timer_target_id(output)
     scheduler_id = ap_preemptive_scheduler_target_id(output)
     normalized = output.replace("\r\n", "\n").replace("\r", "\n")
-    marker_at = normalized.find(AP_SCHEDULER_MARKER)
-    sequence_at = normalized.find(AP_SCHEDULER_OUTPUT_SEQUENCE)
+    marker_at = normalized.find(AP_PREEMPTIVE_SCHEDULER_MARKER)
+    sequence_at = normalized.find(AP_PREEMPTIVE_SCHEDULER_OUTPUT_SEQUENCE)
     if (timer_id != online_id or scheduler_id != online_id or
             sequence_at < 0 or marker_at < 0 or sequence_at > marker_at or
-            AP_SCHEDULER_SKIPPED_MARKER in output):
-        return (AP_SCHEDULER_MARKER,)
+            AP_PREEMPTIVE_SCHEDULER_SKIPPED_MARKER in output):
+        return (AP_PREEMPTIVE_SCHEDULER_MARKER,)
     return ()
 
 
@@ -448,12 +448,12 @@ def missing_boot_progress(output: str) -> tuple[str, ...]:
 EXCEPTION_BOOT_PROGRESS_ALTERNATES = {
     AP_TRAMPOLINE_READY_MARKER: (AP_TRAMPOLINE_SKIPPED_MARKER,),
     AP_TRAMPOLINE_ARRIVED_MARKER: (AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER,),
-    AP_SCHEDULER_READY_MARKER: (AP_SCHEDULER_SKIPPED_MARKER,),
+    AP_SCHEDULER_READY_MARKER: (AP_PREEMPTIVE_SCHEDULER_SKIPPED_MARKER,),
     AP_SCHEDULER_IDLE_MARKER: (AP_SCHEDULER_IDLE_SKIPPED_MARKER,),
     AP_ONLINE_MARKER: (AP_ONLINE_SKIPPED_MARKER,),
     AP_REMOTE_TLB_MARKER: (AP_REMOTE_TLB_SKIPPED_MARKER,),
     AP_LOCAL_TIMER_MARKER: (AP_LOCAL_TIMER_SKIPPED_MARKER,),
-    AP_SCHEDULER_MARKER: (AP_SCHEDULER_SKIPPED_MARKER,),
+    AP_PREEMPTIVE_SCHEDULER_MARKER: (AP_PREEMPTIVE_SCHEDULER_SKIPPED_MARKER,),
 }
 
 def missing_exception_boot_progress(output: str) -> tuple[str, ...]:
