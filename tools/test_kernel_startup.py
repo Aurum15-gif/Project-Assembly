@@ -243,19 +243,27 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("lapic_mapping_policy_status", entry)
         self.assertIn("AP startup remains offline", entry)
 
-    def test_startup_does_not_send_ipis_or_start_application_processors(self) -> None:
-        code = "\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
-        for pattern in (r"\bmov\s+cr3\s*,", r"\binvlpg\b", r"\binvpcid\b"):
+    def test_startup_sends_init_but_keeps_sipi_and_ap_admission_offline(self) -> None:
+        code = "\\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
+        for pattern in (r"\\bmov\\s+cr3\\s*,", r"\\binvlpg\\b", r"\\binvpcid\\b"):
             with self.subTest(pattern=pattern):
                 self.assertIsNone(re.search(pattern, code, flags=re.IGNORECASE))
-        # x2APIC MSR writes are limited to TPR, SVR, timer LVT/divide/count,
-        # and EOI. The ICR MSR and xAPIC ICR MMIO registers remain untouched.
+        # Entry calls the dedicated APIC transport; ICR writes remain isolated
+        # in the APIC module and SIPI/trampoline execution stays disabled.
         self.assertNotIn("mov ecx, 0x830", code)
         self.assertNotIn("[rbx + 0x300]", code)
         self.assertNotIn("[rbx + 0x310]", code)
         self.assertIn("mov ecx, 0x80B", code)
-        self.assertNotIn("call paging_smp_install_ipi_sender", code)
-        self.assertNotIn("call apic_prepare_startup_sequence", code)
+        activation = code.index("call paging_root_set_activate_kernel_root")
+        prepare = code.index("call apic_prepare_startup_sequence")
+        init = code.index("call apic_send_init_sequence")
+        sender = code.index("call paging_smp_set_ipi_sender")
+        self.assertLess(activation, prepare)
+        self.assertLess(prepare, init)
+        self.assertLess(init, sender)
+        self.assertNotIn("call ap_trampoline_prepare", code)
+        self.assertIn("PAGING_SMP_INFO.online_count], 1", code)
+        self.assertNotIn("APIC_ICR_STARTUP_BASE", code)
 
     def test_replacement_address_space_readiness_gate_runs_without_root_switch(self) -> None:
         code = "\\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
