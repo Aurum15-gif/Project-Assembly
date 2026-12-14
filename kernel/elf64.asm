@@ -1705,7 +1705,7 @@ kernel_elf64_map_backing_smoke:
     inc dword [rsp + 28]
     jmp .pmap_ledger_find
 .pmap_ledger_found:
-    mov rax, [rsp + 28]
+    mov eax, [rsp + 28]           ; zero-extend the 32-bit ledger index
     imul rax, PAGING_SPACE_MAPPING_size
     lea rdx, [rel elf64_process_map_mappings]
     add rax, rdx
