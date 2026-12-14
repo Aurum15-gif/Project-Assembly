@@ -2339,8 +2339,8 @@ kernel_idle:
     call paging_smp_set_ipi_sender
     mov [rel paging_smp_ipi_setup_status], eax
     call paging_global_lock_release
-    test eax, eax
-    jz .tlb_ipi_failed
+    cmp qword [rel paging_global_mutation_lock], 0
+    jne .tlb_ipi_failed
     cmp dword [rel paging_smp_ipi_setup_status], PAGING_SMP_STATUS_OK
     jne .tlb_ipi_failed
 
@@ -2359,8 +2359,8 @@ kernel_idle:
     call apic_send_fixed_ipi
     mov [rel paging_smp_ipi_send_status], eax
     call paging_global_lock_release
-    test eax, eax
-    jz .tlb_ipi_failed
+    cmp qword [rel paging_global_mutation_lock], 0
+    jne .tlb_ipi_failed
     cmp dword [rel paging_smp_ipi_send_status], APIC_STATUS_OK
     jne .tlb_ipi_failed
     sti
