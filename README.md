@@ -2,29 +2,34 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — Stage 3 AP online admission (Milestone 199)
+## Current milestone — Stage 3 per-CPU scheduler dispatch (Milestone 201)
 
-M199 connects the AP idle-thread admission handshake to the guarded
-paging_smp_cpu_online API. Admission requires the BSP-installed immutable
-TLB-IPI sender, the active kernel root, the matching APIC ID, and IF clear.
-The AP publishes ONLINE before enabling interrupts; BSP waits for the AP's
-interrupt-ready flag and verifies online_count == 2. Native validation is
-pending for this milestone.
+M199 admits the first AP after the BSP installs the immutable TLB-IPI sender.
+M200 adds a real remote GLOBAL TLB invalidation through the AP's IDT vector,
+checks the AP's request/acknowledgement generation, and clears the pending
+shootdown barrier before scheduler startup. Native validation is pending for
+M200.
 
-## Latest completed milestone — Stage 3 AP-local initial idle thread (Milestone 198)
+## Latest completed milestone — Stage 3 remote TLB invalidation (Milestone 200)
+
+M200 executes the existing bounded SMP shootdown protocol with the BSP and AP
+online. The AP receives vector 0xF1, invalidates its local TLB, publishes the
+matching acknowledgement, and BSP verifies the barrier is clear before
+starting the scheduler. Native validation is pending for this milestone.
+
+## Previous completed milestone — Stage 3 AP online admission (Milestone 199)
+
+M199 connects the AP idle-thread admission handshake to paging_smp_cpu_online.
+The AP validates/enables its local APIC, publishes its active root under the
+SMP mutation lock, and enables interrupts only after ONLINE publication.
+Native validation run #2925 passed every required gate.
+
+## Previous completed milestone — Stage 3 AP-local initial idle thread (Milestone 198)
 
 M198 builds a normalized 176-byte IRET frame for the AP's first idle thread
 inside its private RSP0 stack slice. The AP enters it with IRETQ and IF clear,
 publishes scheduler state RUNNING, and waits for an explicit admission request.
-The AP remains OFFLINE until M199. Native validation run #2913 passed all
-audits, host tests, native build, QEMU UEFI boot, NMI, machine-check,
-and double-fault/IST1 delivery.
-
-## Previous completed milestone — Stage 3 AP-local scheduler context preparation (Milestone 197)
-
-M197 initializes the AP-local scheduler metadata after descriptor and cache
-qualification, recording the idle entry and retained stack with READY/OFFLINE
-state, no current thread, and zero ticks.
+Native validation run #2913 passed all required gates.
 
 ## Roadmap
 
