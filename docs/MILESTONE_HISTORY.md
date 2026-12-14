@@ -630,8 +630,11 @@ After M191 reserves the first enabled non-BSP processor's physical resources,
 BSP startup now maps its four-page stack and CPU-local page into the private
 inactive kernel root. The mapping adapter commits one absent 4-KiB leaf at a
 time, independently walks each committed translation, enforces supervisor
-RW/NX and effective WB policy, and publishes one verified lifecycle row per page. The page immediately below
-the stack is retained as an unmapped guard.
+RW/NX and effective WB policy, and publishes one verified lifecycle row per
+page. Startup selects the CPU-local VA from a bounded 1-MiB high-half window
+after checking the target PTE, guard registry, and lifecycle ledger; the
+object's 0x123 offset is preserved. The page immediately below the stack is
+retained as an unmapped guard.
 
 The startup refreshes the page-access registry after page-table allocations,
 then initializes both extents through independently verified writable-WB
