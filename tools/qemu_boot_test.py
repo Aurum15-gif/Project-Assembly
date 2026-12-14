@@ -32,6 +32,8 @@ AP_SCHEDULER_READY_MARKER = "Project Assembly: AP-local scheduler context initia
 AP_SCHEDULER_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP scheduler initialization skipped"
 AP_SCHEDULER_IDLE_MARKER = "Project Assembly: AP entered its local idle thread for APIC ID:"
 AP_SCHEDULER_IDLE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP idle thread startup skipped"
+AP_ONLINE_MARKER = "Project Assembly: AP admitted online with interrupts enabled for APIC ID:"
+AP_ONLINE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; online admission skipped"
 AP_RESOURCE_RESERVED_MARKER = "Project Assembly: AP startup resources reserved for APIC ID:"
 AP_RESOURCE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP startup resources skipped"
 AP_RESOURCE_GATE_MARKER = "Project Assembly: AP startup resource reservation gate complete"
@@ -83,12 +85,14 @@ BOOT_PROGRESS_MARKERS = (
     AP_SCHEDULER_IDLE_MARKER,
     AP_INIT_COMPLETE_MARKER,
     "Project Assembly: BSP TLB IPI vector delivered, validated, and EOI completed",
+    AP_ONLINE_MARKER,
     SCHEDULER_MARKER,
 )
 FATAL_MARKERS = (
     "Project Assembly: fatal CPU exception; system halted",
     "Project Assembly: kernel halted during startup",
     "Project Assembly: BSP TLB IPI transport or self-delivery failed",
+    "Project Assembly: AP online admission failed; stage (hex):",
     "Project Assembly: BSP AP INIT transport failed",
     "Project Assembly: AP resource binding or trampoline preparation failed",
     "Project Assembly: AP SIPI transport failed",
@@ -236,6 +240,28 @@ def ap_scheduler_idle_target_id(output: str) -> int | None:
     return int(match.group(1), 16) if match else None
 
 
+def ap_online_target_id(output: str) -> int | None:
+    """Parse the APIC ID admitted to the SMP online inventory."""
+    marker_at = output.find(AP_ONLINE_MARKER)
+    if marker_at < 0:
+        return None
+    value_start = marker_at + len(AP_ONLINE_MARKER)
+    match = re.match(r" ([0-9A-Fa-f]{16})\r?\n", output[value_start:])
+    return int(match.group(1), 16) if match else None
+
+
+def missing_ap_online_progress(output: str) -> tuple[str, ...]:
+    """Require online admission to match the AP whose idle thread started."""
+    idle_id = ap_scheduler_idle_target_id(output)
+    if idle_id is None:
+        return () if AP_ONLINE_SKIPPED_MARKER in output else (AP_ONLINE_MARKER,)
+    online_id = ap_online_target_id(output)
+    if online_id != idle_id or AP_ONLINE_SKIPPED_MARKER in output:
+        return (AP_ONLINE_MARKER,)
+    return ()
+
+
+
 def missing_ap_trampoline_progress(output: str) -> tuple[str, ...]:
     """Require matching AP-side ARRIVED and idle-thread records after READY."""
     ready = AP_TRAMPOLINE_READY_MARKER in output
@@ -296,6 +322,7 @@ def missing_boot_progress(output: str) -> tuple[str, ...]:
     missing.extend(missing_ap_startup_resource_progress(pre_ready_output))
     missing.extend(missing_ap_startup_resource_mapping_progress(pre_ready_output))
     missing.extend(missing_ap_trampoline_progress(pre_ready_output))
+    missing.extend(missing_ap_online_progress(pre_ready_output))
     normalized_pre_ready = pre_ready_output.replace("\r\n", "\n").replace("\r", "\n")
     scheduler_position = normalized_pre_ready.find(SCHEDULER_MARKER)
     sequence_position = normalized_pre_ready.find(SCHEDULER_OUTPUT_SEQUENCE)
@@ -312,6 +339,7 @@ EXCEPTION_BOOT_PROGRESS_ALTERNATES = {
     AP_TRAMPOLINE_ARRIVED_MARKER: (AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER,),
     AP_SCHEDULER_READY_MARKER: (AP_SCHEDULER_SKIPPED_MARKER,),
     AP_SCHEDULER_IDLE_MARKER: (AP_SCHEDULER_IDLE_SKIPPED_MARKER,),
+    AP_ONLINE_MARKER: (AP_ONLINE_SKIPPED_MARKER,),
 }
 
 def missing_exception_boot_progress(output: str) -> tuple[str, ...]:
@@ -338,6 +366,7 @@ def missing_exception_boot_progress(output: str) -> tuple[str, ...]:
     missing.extend(missing_ap_startup_resource_progress(pre_ready_output))
     missing.extend(missing_ap_startup_resource_mapping_progress(pre_ready_output))
     missing.extend(missing_ap_trampoline_progress(pre_ready_output))
+    missing.extend(missing_ap_online_progress(pre_ready_output))
     normalized_pre_ready = pre_ready_output.replace("\r\n", "\n").replace("\r", "\n")
     scheduler_position = normalized_pre_ready.find(SCHEDULER_MARKER)
     sequence_position = normalized_pre_ready.find(SCHEDULER_OUTPUT_SEQUENCE)

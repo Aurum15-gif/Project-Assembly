@@ -38,7 +38,7 @@ BSP snapshot, and revalidates the complete startup-resource root while BSP
 retains the mutation lock. Only after cache qualification succeeds
 does the AP publish CACHE_READY, descriptor-ready, and ARRIVED. BSP requires
 the mailbox's `LONG_MODE` state, the complete matching CPU-local tuple, and
-CACHE_READY before reporting arrival and releasing the lock. M197 initializes the AP-local scheduler context after cache qualification. M198 builds a normalized IRET frame at the bottom of the AP's ordinary RSP0 stack page, away from the active startup call stack, then AP entry restores it with IRETQ after publishing ARRIVED. The initial idle thread receives the CPU-local pointer in RDI, verifies READY, publishes RUNNING, and parks with IF clear. BSP waits for RUNNING and verifies the frame contents, stack, selectors, and APIC identity before accepting startup. The AP remains OFFLINE and is not admitted to the SMP online inventory; no AP timer or preemptive dispatch is enabled.
+CACHE_READY before reporting arrival and releasing the lock. M197 initializes the AP-local scheduler context after cache qualification. M198 builds a normalized IRET frame at the bottom of the AP's ordinary RSP0 stack page, away from the active startup call stack, then AP entry restores it with IRETQ after publishing ARRIVED. The initial idle thread receives the CPU-local pointer in RDI, verifies READY, publishes RUNNING, and parks with IF clear. BSP waits for RUNNING and verifies the frame contents, stack, selectors, and APIC identity before accepting startup. M199 then installs the immutable TLB-IPI transport before requesting admission. The AP first calls apic_enable_local to verify its APIC_BASE mode/base and enable TPR/SVR. It then calls paging_smp_cpu_online with IF clear and its active root, publishes ONLINE, then enables interrupts and reports readiness. The AP remains in its idle thread without a local timer or preemptive dispatch.
 
 ## UEFI low-memory image handoff (Milestone 76)
 
@@ -501,3 +501,8 @@ code/trampoline/stack/CPU-local mapping and ownership proof. BSP retains the
 owner-verified mutation lock throughout. CACHE_READY and ARRIVED are published
 only after the complete local proof succeeds. The AP remains offline with IF
 clear.
+
+
+## Milestone 199 — AP online admission
+
+After the BSP has installed the write-once TLB-IPI sender and passed its real self-delivery smoke, it publishes an admission request in the AP's CPU-local scheduler record. The AP idle thread is still running with IF clear. It calls `paging_smp_cpu_online` locally, passing its own APIC ID, live CR3 physical root, and startup root-set generation. The SMP layer requires the installed IPI callback, a registered ACTIVE and firmware-covered/kernel-covered root, a valid PRESENT/OFFLINE CPU record, no pending shootdown, and the owner-aware mutation lock. It initializes the AP's active-root metadata, publishes the CPU ONLINE flag, increments `PAGING_SMP_INFO.online_count`, and releases the lock. The AP then publishes its local ONLINE state, executes STI, records interrupt readiness, and waits in HLT. BSP accepts admission only after the AP's ONLINE and INTERRUPTS_ENABLED flags are visible and online_count is exactly two. The AP remains an idle CPU: no local timer, preemptive scheduler dispatch, or remote shootdown exercise is added by M199.

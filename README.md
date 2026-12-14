@@ -2,42 +2,29 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — Stage 3 AP-local idle-thread entry (Milestone 198)
+## Current milestone — Stage 3 AP online admission (Milestone 199)
+
+M199 connects the AP idle-thread admission handshake to the guarded
+paging_smp_cpu_online API. Admission requires the BSP-installed immutable
+TLB-IPI sender, the active kernel root, the matching APIC ID, and IF clear.
+The AP publishes ONLINE before enabling interrupts; BSP waits for the AP's
+interrupt-ready flag and verifies online_count == 2. Native validation is
+pending for this milestone.
+
+## Latest completed milestone — Stage 3 AP-local initial idle thread (Milestone 198)
 
 M198 builds a normalized 176-byte IRET frame for the AP's first idle thread
-inside its private RSP0 stack slice. The AP enters that frame with IRETQ and
-IF clear, publishes scheduler state RUNNING from the idle-thread entry, and
-parks with HLT. BSP validates the frame and matching APIC ID before accepting
-startup. The AP remains OFFLINE and outside the online CPU inventory; no AP
-timer or preemptive dispatch is enabled.
+inside its private RSP0 stack slice. The AP enters it with IRETQ and IF clear,
+publishes scheduler state RUNNING, and waits for an explicit admission request.
+The AP remains OFFLINE until M199. Native validation run #2913 passed all
+audits, host tests, native build, QEMU UEFI boot, NMI, machine-check,
+and double-fault/IST1 delivery.
 
-## Latest completed milestone — Stage 3 AP-local scheduler context preparation (Milestone 197)
+## Previous completed milestone — Stage 3 AP-local scheduler context preparation (Milestone 197)
 
 M197 initializes the AP-local scheduler metadata after descriptor and cache
 qualification, recording the idle entry and retained stack with READY/OFFLINE
 state, no current thread, and zero ticks.
-
-## Previous completed milestone — Stage 3 AP-local cache qualification (Milestone 196)
-
-M196 installs the BSP's validated PAT and fixed/variable MTRRs on the AP with
-caching disabled, enables normal caching, captures the AP's own CPU/paging/
-PAT/MTRR state, and revalidates its startup-resource root before ARRIVED. BSP
-retains the mutation lock through the AP-side proof. The AP remains offline.
-
-## Previous completed milestone — Stage 3 per-CPU AP descriptor installation (Milestone 195)
-
-M195 installs a private GDT/TSS and three stack-backed ISTs on the first
-SIPI-launched AP, loads the shared immutable IDT locally, and verifies GDTR,
-TR, the TSS busy bit, and IDTR before descriptor-ready publication. Native
-validation run #2890 passed all audits, host tests, native build, QEMU UEFI
-boot, NMI, machine-check, and double-fault/IST1 gates.
-
-## Previous completed milestone — Stage 3 AP launch and ARRIVED confirmation (Milestone 194)
-
-M194 sends the validated READY mailbox through bounded SIPI transport and
-requires the first AP to reach long-mode `ap_entry` and publish a matching
-ARRIVED tuple. The AP remained offline and parked with IF clear. Native
-validation run #2888 passed all required gates.
 
 ## Roadmap
 

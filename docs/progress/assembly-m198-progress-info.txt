@@ -17,4 +17,4 @@ The AP remains OFFLINE, with IF clear, no local timer, and no preemptive dispatc
 
 - `make check` — not run locally; this environment has no checked-out repository/toolchain.
 - `make native-build` — not run locally for the same reason.
-- CI must pass native assembly/link and QEMU UEFI boot. The QEMU serial gate now requires proof that the AP actually entered its initial idle thread.
+- Native validation run #2913 passed source/ABI/build-manifest audits, boot/artifact regression tests, transactional build tests, firmware/ACPI tests, memory/paging tests, native assembly/link, QEMU UEFI boot with the AP idle-thread marker, NMI, machine-check, double-fault/IST1, and final enforcement.

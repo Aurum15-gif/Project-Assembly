@@ -37,10 +37,12 @@ The allocator's claim/release operations also consult the SMP gate, so they
 fail closed until the SMP coordinator is READY and while any shootdown is
 pending or poisoned.
 
-The lock is non-reentrant. M198 enters the first AP's local idle thread
-through a verified IRET frame, but the AP remains OFFLINE: per-CPU dispatch,
-scheduler timer delivery, and online admission are not enabled. Interrupt/NMI
-reentrancy is not supported. All current protected callers must
+The lock is non-reentrant. M199 admits the first AP only after the
+write-once TLB-IPI sender is installed. The AP calls the online API itself
+with IF clear, and enables interrupts only after its CPU record and active
+root are published ONLINE. The AP can now receive TLB IPIs, but per-CPU timer
+delivery, scheduler dispatch, and a real remote shootdown remain future work.
+Interrupt/NMI reentrancy is not supported. All current protected callers must
 enter with interrupts disabled and must not call back into a lock-taking path.
 
 ## CPU inventory and root membership
@@ -48,14 +50,16 @@ enter with interrupts disabled and must not call back into a lock-taking path.
 `paging_smp_init` consumes the already validated MADT processor inventory and
 requires the executing APIC ID to appear exactly once. It rejects duplicate
 APIC IDs, truncated or malformed processor records, capacity overflow, and
-caller-storage overlap before publishing the SMP record. Only the BSP starts
-ONLINE and names the inherited firmware root. Other included MADT processors
-remain PRESENT/OFFLINE with zero active-root and mailbox fields.
+caller-storage overlap before publishing the SMP record. Initialization starts with only the BSP ONLINE and naming the active kernel
+root. Other included MADT processors remain PRESENT/OFFLINE with zero active-
+root and mailbox fields. M199 admits the first SIPI-launched AP only after the
+IPI callback is immutable and the AP proves its own current CR3/root generation
+under the mutation lock.
 
-The coordinator currently permits online membership only for the validated
-`ACTIVE | FIRMWARE_COVERED` firmware-root descriptor. Inactive address-space
-roots are still registered and protected by the alias guard, but the kernel
-has no CR3 activation/context-switch path yet. `paging_smp_cpu_set_root` is a
+The online API accepts only a registered `ACTIVE | FIRMWARE_COVERED` or
+`ACTIVE | KERNEL_COVERED` root descriptor. Inactive address-space roots are
+still registered and protected by the alias guard, but the kernel has no CR3
+activation/context-switch path yet. `paging_smp_cpu_set_root` is a
 serialized membership primitive for a future CR3-switch transaction; it does
 not itself write CR3. CPU-offline requires the caller to have stopped
 scheduling work on the AP and requires that AP already to be running the
@@ -177,10 +181,17 @@ the AP publishes ARRIVED. BSP retains the owner-verified global mutation lock
 through the AP-side proof and releases it only after checking the cache-ready
 state and matching APIC/launch/root tuple.
 
-The AP is still parked offline with IF clear. No scheduler state is initialized
-on the AP, it is not admitted to the online CPU inventory, and the BSP-only
-self-IPI smoke is not a remote TLB shootdown test. Stage 3 remains incomplete
-until all QEMU vCPUs are online and run threads. See `docs/AP_TRAMPOLINE.md`.
+M197–M198 prepare and enter the AP-local idle thread while keeping the AP
+OFFLINE. M199 installs the write-once TLB-IPI sender before the BSP requests
+admission. The AP calls `paging_smp_cpu_online` itself with IF clear, a matching
+APIC ID, its live CR3, and the startup root generation. The SMP layer verifies
+the active root and empty shootdown mailbox under the owner-aware mutation
+lock, publishes the CPU record ONLINE, and increments online_count. The AP
+then enables interrupts and reports interrupt readiness; BSP requires
+online_count == 2. The AP can now service a remote TLB IPI, but no real remote
+shootdown is yet exercised and no AP timer or preemptive dispatch is enabled.
+Stage 3 remains incomplete until all QEMU vCPUs are online and run threads.
+See `docs/AP_TRAMPOLINE.md`.
 
 Startup calls `paging_smp_init` only after the inherited page-table root has
 passed the complete alias/ownership scan and before the empty MMIO registry is

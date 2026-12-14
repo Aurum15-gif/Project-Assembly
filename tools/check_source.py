@@ -2490,6 +2490,33 @@ if ("call paging_smp_set_ipi_sender" not in KERNEL or
         "call apic_send_fixed_ipi" not in KERNEL or
         "serial_tlb_ipi_ready" not in KERNEL):
     raise AssertionError("BSP fixed TLB IPI transport and self-delivery smoke are not connected")
+ap_idle = SCHEDULER.split("kernel_scheduler_ap_idle:", 1)[1].split(
+    ".ap_scheduler_idle_fault:", 1
+)[0]
+for token in (
+    "AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ADMIT_REQUEST",
+    "call paging_smp_cpu_online",
+    "AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ONLINE",
+    "sti",
+    "AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_INTERRUPTS_ENABLED",
+):
+    if token not in ap_idle:
+        raise AssertionError(f"M199 AP online admission is missing: {token}")
+if not (ap_idle.index("call apic_enable_local") <
+        ap_idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING") <
+        ap_idle.index("call paging_smp_cpu_online") <
+        ap_idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ONLINE") <
+        ap_idle.index("\n    sti\n") <
+        ap_idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_INTERRUPTS_ENABLED")):
+    raise AssertionError("M199 AP must publish online state before enabling interrupt delivery")
+if not (KERNEL.index("call paging_smp_set_ipi_sender") <
+        KERNEL.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ADMIT_REQUEST") <
+        KERNEL.index("serial_ap_online")):
+    raise AssertionError("M199 BSP must install TLB-IPI transport before requesting AP admission")
+if ("PAGING_SMP_INFO.online_count], 2" not in KERNEL or
+        "serial_ap_online_skipped" not in KERNEL or
+        "serial_ap_online_failed" not in KERNEL):
+    raise AssertionError("M199 online-count verification and fail-closed reporting are incomplete")
 apic_timer_startup = KERNEL.split("kernel_idle:", 1)[1].split(".idle_loop:", 1)[0]
 for token in (
     "call arch_register_timer_irq_handler",

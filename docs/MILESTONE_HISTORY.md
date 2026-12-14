@@ -702,5 +702,7 @@ CPU inventory. BSP waits with a bounded budget for RUNNING and validates the
 frame address, entry RIP, argument, selectors, RFLAGS, and stack pointer before
 accepting AP startup. The QEMU serial gate requires the idle-thread marker and
 checks its APIC ID against the matching resource, INIT, mailbox, ARRIVED, and
-scheduler-context IDs. AP online admission, local timer delivery, preemptive
+scheduler-context IDs. Native validation run #2913 passed all audits, host
+tests, native build, QEMU UEFI boot, NMI, machine-check, double-fault/IST1,
+and final enforcement. AP online admission, local timer delivery, preemptive
 per-CPU dispatch, and remote TLB shootdown remain outstanding.

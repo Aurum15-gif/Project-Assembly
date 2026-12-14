@@ -573,6 +573,36 @@ class ApicSourceContractTests(unittest.TestCase):
         ):
             self.assertIn(token, callback)
 
+    def test_ap_local_apic_software_enable_is_verified_before_admission(self) -> None:
+        self.assertIn("GLOBAL apic_enable_local", ASM)
+        helper = ASM.split("apic_enable_local:", 1)[1].split(
+            "apic_probe_bsp:", 1
+        )[0]
+        for token in (
+            "APIC_MSR_BASE",
+            "APIC_INFO.mode",
+            "APIC_MODE_XAPIC",
+            "APIC_MODE_X2APIC",
+            "APIC_BASE_PHYSICAL_MASK",
+            "cpuid",
+            "21",
+            "(1 << 10)",
+            "APIC_STATUS_UNSUPPORTED",
+            "0x080",
+            "0x0F0",
+            "0x808",
+            "0x80F",
+            "0x1FF",
+            ".local_apic_state",
+        ):
+            self.assertIn(token, helper)
+        scheduler = (ROOT / "kernel" / "scheduler.asm").read_text()
+        idle = scheduler.split("kernel_scheduler_ap_idle:", 1)[1].split(
+            ".ap_scheduler_admission_wait:", 1
+        )[0]
+        self.assertLess(idle.index("call apic_enable_local"),
+                        idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING"))
+
     def test_probe_requires_apic_msr_x2apic_and_madt_state(self) -> None:
         for token in ("CPU_FEAT_APIC", "CPU_FEAT_MSR", "CPU_FEAT_X2APIC",
                       "MADT_FLAG_VALID", "MADT_FLAG_TRUNCATED", "APIC_BASE_PHYSICAL_MASK",

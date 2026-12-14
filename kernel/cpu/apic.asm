@@ -1,8 +1,10 @@
 ; Project Assembly - Local APIC discovery, fixed-IPI, INIT, and SIPI transport.
 ;
-; Discovery and startup planning are read-only. The fixed TLB-IPI sender writes
-; only the enabled BSP's xAPIC/x2APIC ICR. INIT and SIPI senders require the
-; owner-verified global paging lock, IF clear, and a BSP-only online inventory.
+; Discovery and startup planning are read-only. AP-local setup explicitly
+; enables and verifies the executing AP's TPR/SVR before online admission. The
+; fixed TLB-IPI sender writes only the enabled BSP's xAPIC/x2APIC ICR. INIT and
+; SIPI senders require the owner-verified global paging lock, IF clear, and a
+; BSP-only online inventory.
 ; SIPI additionally requires a READY mailbox published by trampoline prepare.
 
 BITS 64
@@ -16,6 +18,7 @@ DEFAULT REL
 
 SECTION .text
 GLOBAL apic_probe_bsp
+GLOBAL apic_enable_local
 GLOBAL apic_prepare_startup_sequence
 GLOBAL apic_send_fixed_ipi
 GLOBAL apic_send_init_sequence
@@ -26,6 +29,104 @@ EXTERN paging_global_lock_is_owned
 EXTERN paging_smp_info_record
 EXTERN apic_info_record
 EXTERN lapic_mapping_status
+
+; Enable the executing AP's local APIC software interface before it is
+; admitted ONLINE. INIT may leave SVR software-enable clear even though the
+; BSP's local APIC is already enabled. No timer is programmed here.
+; Returns APIC_STATUS_*.
+apic_enable_local:
+    push rbx
+    mov ecx, APIC_MSR_BASE
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    mov rbx, rax
+    bt rbx, 11
+    jnc .local_apic_state
+    cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_X2APIC
+    je .local_apic_x2
+    cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_XAPIC
+    jne .local_apic_state
+    bt rbx, 10
+    jc .local_apic_state
+    mov rax, rbx
+    mov rdx, APIC_BASE_PHYSICAL_MASK
+    and rax, rdx
+    cmp rax, [rel apic_info_record + APIC_INFO.local_apic_base]
+    jne .local_apic_base
+    mov rbx, [rel apic_info_record + APIC_INFO.local_apic_base]
+    test rbx, rbx
+    jz .local_apic_state
+    mov dword [rbx + 0x080], 0
+    mov dword [rbx + 0x0F0], 0x1FF
+    cmp dword [rbx + 0x080], 0
+    jne .local_apic_state
+    cmp dword [rbx + 0x0F0], 0x1FF
+    jne .local_apic_state
+    xor eax, eax
+    pop rbx
+    ret
+.local_apic_x2:
+    mov rax, rbx
+    mov rdx, APIC_BASE_PHYSICAL_MASK
+    and rax, rdx
+    cmp rax, [rel apic_info_record + APIC_INFO.local_apic_base]
+    jne .local_apic_base
+    bt rbx, 10
+    jc .local_apic_x2_ready
+    ; IA32_APIC_BASE is per logical processor. INIT may leave this AP in
+    ; xAPIC mode even when the BSP uses x2APIC, so enable x2APIC locally.
+    mov eax, 1
+    xor ecx, ecx
+    cpuid
+    bt ecx, 21
+    jnc .local_apic_unsupported
+    mov ecx, APIC_MSR_BASE
+    rdmsr
+    or eax, (1 << 10)
+    wrmsr
+    mov ecx, APIC_MSR_BASE
+    rdmsr
+    test eax, (1 << 11)
+    jz .local_apic_state
+    test eax, (1 << 10)
+    jz .local_apic_state
+.local_apic_x2_ready:
+    mov ecx, 0x808
+    xor eax, eax
+    xor edx, edx
+    wrmsr
+    mov ecx, 0x80F
+    mov eax, 0x1FF
+    xor edx, edx
+    wrmsr
+    mov ecx, 0x808
+    rdmsr
+    test eax, eax
+    jnz .local_apic_state
+    test edx, edx
+    jnz .local_apic_state
+    mov ecx, 0x80F
+    rdmsr
+    cmp eax, 0x1FF
+    jne .local_apic_state
+    test edx, edx
+    jnz .local_apic_state
+    xor eax, eax
+    pop rbx
+    ret
+.local_apic_unsupported:
+    mov eax, APIC_STATUS_UNSUPPORTED
+    pop rbx
+    ret
+.local_apic_base:
+    mov eax, APIC_STATUS_BASE_MISMATCH
+    pop rbx
+    ret
+.local_apic_state:
+    mov eax, APIC_STATUS_STATE
+    pop rbx
+    ret
 
 ; RDI=CPU_INFO*, RSI=MADT_INFO*, RDX=APIC_INFO*.
 ; EAX=APIC_STATUS_*.
