@@ -1986,23 +1986,23 @@ kernel_entry:
     call arch_serial_write_hex64
     lea rdi, [rel serial_ap_startup_init_registry]
     call arch_serial_write
-    mov rax, [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.page_access_info]
-    mov edi, [rax + PAGE_ACCESS_INFO.mapping_count]
+    mov r13, [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.page_access_info]
+    mov edi, [r13 + PAGE_ACCESS_INFO.mapping_count]
     call arch_serial_write_hex64
-    mov edi, [rax + PAGE_ACCESS_INFO.mapping_capacity]
+    mov edi, [r13 + PAGE_ACCESS_INFO.mapping_capacity]
     call arch_serial_write_hex64
-    mov rdi, [rax + PAGE_ACCESS_INFO.allocator_generation]
+    mov rdi, [r13 + PAGE_ACCESS_INFO.allocator_generation]
     call arch_serial_write_hex64
-    mov rax, [rax + PAGE_ACCESS_INFO.mappings_pointer]
-    mov rdi, [rax + PAGE_ACCESS_RANGE.virtual_base]
+    mov r12, [r13 + PAGE_ACCESS_INFO.mappings_pointer]
+    mov rdi, [r12 + PAGE_ACCESS_RANGE.virtual_base]
     call arch_serial_write_hex64
-    mov rdi, [rax + PAGE_ACCESS_RANGE.physical_base]
+    mov rdi, [r12 + PAGE_ACCESS_RANGE.physical_base]
     call arch_serial_write_hex64
-    mov rdi, [rax + PAGE_ACCESS_RANGE.page_count]
+    mov rdi, [r12 + PAGE_ACCESS_RANGE.page_count]
     call arch_serial_write_hex64
-    mov edi, [rax + PAGE_ACCESS_RANGE.owner_id]
+    mov edi, [r12 + PAGE_ACCESS_RANGE.owner_id]
     call arch_serial_write_hex64
-    mov edi, [rax + PAGE_ACCESS_RANGE.flags]
+    mov edi, [r12 + PAGE_ACCESS_RANGE.flags]
     call arch_serial_write_hex64
     mov rdi, [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.stack_alias]
     call arch_serial_write_hex64
