@@ -3135,6 +3135,10 @@ kernel_idle:
     mov [rel ap_startup_bind_status], eax
     cmp eax, 1
     jne .ap_trampoline_prepare_release_failed
+    mov rax, [rel kernel_boot_info_pointer]
+    mov rax, [rax + BI_AP_TRAMPOLINE_BASE]
+    mov eax, [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.state]
+    mov [rel ap_startup_mailbox_state_before], eax
     lea rdi, [rel ap_startup_resource_request]
     call ap_trampoline_prepare
     mov [rel ap_startup_prepare_status], eax
@@ -3169,6 +3173,14 @@ kernel_idle:
     mov edi, [rel ap_startup_bind_status]
     call arch_serial_write_hex64
     mov edi, [rel ap_startup_prepare_status]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_trampoline_mailbox_state]
+    call arch_serial_write
+    mov edi, [rel ap_startup_mailbox_state_before]
+    call arch_serial_write_hex64
+    mov rax, [rel kernel_boot_info_pointer]
+    mov rax, [rax + BI_AP_TRAMPOLINE_BASE]
+    mov edi, [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.state]
     call arch_serial_write_hex64
     jmp kernel_halt
 
@@ -3999,6 +4011,8 @@ serial_ap_trampoline_skipped:
     db 'Project Assembly: no enabled AP candidate; AP trampoline preparation skipped', 13, 10, 0
 serial_ap_trampoline_failed:
     db 'Project Assembly: AP resource binding or trampoline preparation failed; bind/preparation status (hex): ', 0
+serial_ap_trampoline_mailbox_state:
+    db 'Project Assembly: AP trampoline mailbox state before/after prepare (hex): ', 0
 serial_ap_startup_map_transaction_state:
     db 'Project Assembly: AP map transaction state/stack/local progress (hex): ', 0
 serial_ap_startup_init_stage:
@@ -4352,6 +4366,8 @@ alignb 16
 ap_startup_bind_status:
     resd 1
 ap_startup_prepare_status:
+    resd 1
+ap_startup_mailbox_state_before:
     resd 1
 alignb 16
 ap_startup_active_paging_info:
