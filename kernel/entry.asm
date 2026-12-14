@@ -106,6 +106,7 @@ extern __bss_end
 extern __kernel_memory_size
 extern arch_init_descriptors
 extern arch_init_ap_descriptors
+extern ap_trampoline_validate_local_cache
 extern arch_register_timer_irq_handler
 extern arch_serial_init
 extern arch_serial_write
@@ -3104,6 +3105,8 @@ kernel_idle:
     mov rdx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top]
     mov [rax + AP_TRAMPOLINE_CPU_LOCAL.stack_top], rdx
     mov dword [rax + AP_TRAMPOLINE_CPU_LOCAL.descriptor_state], AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_EMPTY
+    mov dword [rax + AP_TRAMPOLINE_CPU_LOCAL.cache_state], AP_TRAMPOLINE_CPU_LOCAL_CACHE_EMPTY
+    mov dword [rax + AP_TRAMPOLINE_CPU_LOCAL.cache_error], 0
     mov rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.launch_generation]
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.launch_generation], rax
     mov rax, [rel paging_root_set_info_record + PAGING_ROOT_SET_INFO.generation]
@@ -3281,24 +3284,37 @@ kernel_idle:
     mov dword [rel ap_startup_sipi_status], APIC_STATUS_LOCK
     jmp .ap_trampoline_sipi_failed
 .ap_trampoline_sipi_lock_ready:
+    lea rax, [rel ap_startup_resource_request]
+    mov [rel ap_startup_local_cache_context + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.request], rax
+    lea rax, [rel ap_startup_local_cache_cpu_info]
+    mov [rel ap_startup_local_cache_context + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.cpu_info], rax
+    lea rax, [rel ap_startup_local_cache_paging_info]
+    mov [rel ap_startup_local_cache_context + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.paging_info], rax
+    lea rax, [rel ap_startup_local_cache_policy_info]
+    mov [rel ap_startup_local_cache_context + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.cache_policy_info], rax
+    lea rax, [rel ap_startup_local_cache_mtrr_ranges]
+    mov [rel ap_startup_local_cache_context + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.mtrr_ranges], rax
+    mov dword [rel ap_startup_local_cache_context + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.mtrr_capacity], CACHE_POLICY_MAX_VARIABLE_MTRRS
+    mov dword [rel ap_startup_local_cache_context + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.flags], AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT_VALID
+    mov qword [rel ap_startup_local_cache_context + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.reserved], 0
     lea rdi, [rel apic_info_record]
     lea rsi, [rel apic_startup_sequence_record]
     lea rdx, [rel ap_startup_resource_request]
     call apic_send_startup_sequence
     mov [rel ap_startup_sipi_status], eax
-    call paging_global_lock_release
-    cmp qword [rel paging_global_mutation_lock], 0
-    jne .ap_trampoline_sipi_lock_release_failed
     cmp dword [rel ap_startup_sipi_status], APIC_STATUS_OK
-    jne .ap_trampoline_sipi_failed
+    jne .ap_trampoline_sipi_send_failed_locked
 
-    ; The AP remains offline. Wait for its real long-mode entry to publish the
-    ; CPU-local tuple and ARRIVED state; a mailbox transition alone is not
-    ; sufficient evidence that the target entry executed.
+    ; Keep the BSP mutation lock owned while the AP captures its own CPU,
+    ; paging, PAT, and MTRR state and revalidates the complete resource root.
+    ; The AP's read-only gate checks this exact BSP owner before and after.
+    ; Release only after the AP publishes cache-qualified ARRIVED.
     mov rbx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
     mov ecx, 0x04000000
 .ap_trampoline_arrival_wait:
     mfence
+    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.cache_state], AP_TRAMPOLINE_CPU_LOCAL_CACHE_FAILED
+    je .ap_trampoline_cache_failed
     cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.state], AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED
     je .ap_trampoline_arrival_observed
     mov rax, [rel kernel_boot_info_pointer]
@@ -3313,6 +3329,10 @@ kernel_idle:
 
 .ap_trampoline_arrival_observed:
     mfence
+    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.cache_state], AP_TRAMPOLINE_CPU_LOCAL_CACHE_READY
+    jne .ap_trampoline_arrival_bad_record
+    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.cache_error], 0
+    jne .ap_trampoline_arrival_bad_record
     cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.descriptor_state], AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_READY
     jne .ap_trampoline_arrival_bad_record
     mov eax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
@@ -3335,11 +3355,24 @@ kernel_idle:
     jne .ap_trampoline_arrival_bad_record
     cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
     jne .ap_trampoline_arrival_bad_record
+    call paging_global_lock_release
+    cmp qword [rel paging_global_mutation_lock], 0
+    jne .ap_trampoline_sipi_lock_release_failed
     lea rdi, [rel serial_ap_trampoline_arrived]
     call arch_serial_write
     mov edi, [rel apic_init_target_id]
     call arch_serial_write_hex64
     jmp .apic_init_complete
+
+.ap_trampoline_sipi_send_failed_locked:
+    call paging_global_lock_release
+    cmp qword [rel paging_global_mutation_lock], 0
+    jne .ap_trampoline_sipi_lock_release_failed
+    jmp .ap_trampoline_sipi_failed
+
+.ap_trampoline_cache_failed:
+    mov dword [rel ap_startup_arrival_failure_stage], 3
+    jmp .ap_trampoline_arrival_failed
 
 .ap_trampoline_sipi_lock_release_failed:
     mov dword [rel ap_startup_sipi_status], APIC_STATUS_LOCK
@@ -3353,6 +3386,9 @@ kernel_idle:
 .ap_trampoline_arrival_bad_record:
     mov dword [rel ap_startup_arrival_failure_stage], 2
 .ap_trampoline_arrival_failed:
+    call paging_global_lock_release
+    cmp qword [rel paging_global_mutation_lock], 0
+    jne .ap_trampoline_sipi_lock_release_failed
     lea rdi, [rel serial_ap_trampoline_arrival_failed]
     call arch_serial_write
     mov edi, [rel ap_startup_arrival_failure_stage]
@@ -3785,10 +3821,28 @@ ap_entry:
     add rsp, 8
     test eax, eax
     jnz .ap_entry_halt
+    mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.cache_state], AP_TRAMPOLINE_CPU_LOCAL_CACHE_BUSY
+    lea rdi, [rel ap_startup_local_cache_context]
+    sub rsp, 8
+    call ap_trampoline_validate_local_cache
+    add rsp, 8
+    test eax, eax
+    jz .ap_entry_cache_failed
+    mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.cache_state], AP_TRAMPOLINE_CPU_LOCAL_CACHE_READY
+    mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.cache_error], 0
+    mfence
     mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.descriptor_state], AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_READY
     mfence
     mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.state], AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED
 .ap_entry_halt:
+    cli
+    hlt
+    jmp .ap_entry_halt
+.ap_entry_cache_failed:
+    mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.cache_error], 1
+    mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.cache_state], AP_TRAMPOLINE_CPU_LOCAL_CACHE_FAILED
+    mfence
+    jmp .ap_entry_halt
     cli
     hlt
     jmp .ap_entry_halt
@@ -4209,7 +4263,7 @@ serial_ap_startup_resource_mapping_failed:
 serial_ap_trampoline_ready:
     db 'Project Assembly: AP trampoline mailbox READY for APIC ID: ', 0
 serial_ap_trampoline_arrived:
-    db 'Project Assembly: AP reached long-mode entry and published ARRIVED for APIC ID: ', 0
+    db 'Project Assembly: AP passed local cache qualification and published ARRIVED for APIC ID: ', 0
 serial_ap_trampoline_arrived_skipped:
     db 'Project Assembly: no enabled AP candidate; AP entry launch skipped', 13, 10, 0
 serial_ap_trampoline_sipi_failed:
@@ -4571,6 +4625,21 @@ kernel_boot_info_pointer:
 alignb 16
 ap_startup_validate_context:
     resb AP_TRAMPOLINE_VALIDATE_CONTEXT_size
+alignb 16
+ap_startup_local_cache_context:
+    resb AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT_size
+alignb 16
+ap_startup_local_cache_cpu_info:
+    resb CPU_INFO_size
+alignb 16
+ap_startup_local_cache_paging_info:
+    resb PAGING_INFO_size
+alignb 16
+ap_startup_local_cache_policy_info:
+    resb CACHE_POLICY_INFO_size
+alignb 16
+ap_startup_local_cache_mtrr_ranges:
+    resb CACHE_POLICY_MAX_VARIABLE_MTRRS * CACHE_MTRR_RANGE_size
 alignb 16
 ap_startup_bind_status:
     resd 1
