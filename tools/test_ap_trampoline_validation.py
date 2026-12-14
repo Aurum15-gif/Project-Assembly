@@ -161,7 +161,6 @@ class Context:
     entry_code_size: int = 512
     owner_ledger_valid: bool = True
     owner_ranges: tuple[OwnerRange, ...] = (
-        OwnerRange(0x400000, 1, PAGE_OWNER_KERNEL),
         OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
         OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL),
     )
@@ -230,15 +229,27 @@ def _validate_owned_extent(
         _fail(walk.physical > 0 and walk.physical % PAGE_SIZE == 0, "physical-page-alignment")
         physical_end = walk.physical + PAGE_SIZE
         _fail(physical_end < (1 << 64), "physical-page-overflow")
-        owners = []
-        for owner in context.owner_ranges:
-            _fail(owner.valid and owner.base > 0 and owner.base % PAGE_SIZE == 0 and owner.page_count > 0, "owner-ledger")
-            owner_end = owner.base + owner.page_count * PAGE_SIZE
-            _fail(owner_end < (1 << 64), "owner-ledger")
-            if owner.base < physical_end and walk.physical < owner_end:
-                _fail(owner.base <= walk.physical and owner_end >= physical_end, "owner-partial")
-                owners.append(owner)
-        _fail(len(owners) == 1 and owners[0].owner_id == expected_owner, "owner-mismatch")
+        if expected_owner == PAGE_OWNER_KERNEL:
+            kernel_reservations = [r for r in context.reservations if r.kind == RES_KERNEL]
+            _fail(len(kernel_reservations) == 1, "kernel-reservation")
+            reservation = kernel_reservations[0]
+            _fail(reservation.valid and reservation.base > 0 and
+                  reservation.base % PAGE_SIZE == 0 and reservation.length > 0 and
+                  reservation.length % PAGE_SIZE == 0, "kernel-reservation")
+            reservation_end = reservation.base + reservation.length
+            _fail(reservation_end < (1 << 64), "kernel-reservation")
+            _fail(reservation.base <= walk.physical and
+                  reservation_end >= physical_end, "kernel-reservation")
+        else:
+            owners = []
+            for owner in context.owner_ranges:
+                _fail(owner.valid and owner.base > 0 and owner.base % PAGE_SIZE == 0 and owner.page_count > 0, "owner-ledger")
+                owner_end = owner.base + owner.page_count * PAGE_SIZE
+                _fail(owner_end < (1 << 64), "owner-ledger")
+                if owner.base < physical_end and walk.physical < owner_end:
+                    _fail(owner.base <= walk.physical and owner_end >= physical_end, "owner-partial")
+                    owners.append(owner)
+            _fail(len(owners) == 1 and owners[0].owner_id == expected_owner, "owner-mismatch")
 
 
 def validate_local_cache(request: Request, context: Context, ap: APState) -> None:
@@ -597,7 +608,6 @@ class ReferenceTests(unittest.TestCase):
 
     def test_each_stack_page_requires_the_dedicated_allocator_owner(self):
         owners = (
-            OwnerRange(0x400000, 1, PAGE_OWNER_KERNEL),
             OwnerRange(0x500000, 1, PAGE_OWNER_AP_STACK),
             OwnerRange(0x501000, 1, PAGE_OWNER_GENERIC),
             OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL),
@@ -642,7 +652,6 @@ class ReferenceTests(unittest.TestCase):
         request = replace(Request(), entry=0xFFFF800000020100)
         context = replace(Context(), entry_code_base=0xFFFF800000020000, entry_code_size=0x1800,
                           owner_ranges=(
-                              OwnerRange(0x400000, 2, PAGE_OWNER_KERNEL),
                               OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
                               OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL),
                           ),
@@ -654,7 +663,6 @@ class ReferenceTests(unittest.TestCase):
         rows = dict(Context().walks)
         rows[0xFFFF800000021000] = Walk(0x401000, PAGE_SIZE, PRESENT | NX)
         context = replace(Context(), entry_code_size=0x1800,
-                          owner_ranges=(OwnerRange(0x400000, 2, PAGE_OWNER_KERNEL),
                                         OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
                                         OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL)),
                           walks=tuple(rows.items()))
@@ -710,14 +718,16 @@ class ReferenceTests(unittest.TestCase):
         with self.assertRaisesRegex(Reject, "entry-code-cache"):
             validate_local_cache(request, context, ap)
 
-    def test_entry_code_extent_requires_kernel_owner_for_each_page(self):
-        context = replace(Context(), owner_ranges=(
-            OwnerRange(0x400000, 1, PAGE_OWNER_GENERIC),
-            OwnerRange(0x500000, 2, PAGE_OWNER_AP_STACK),
-            OwnerRange(0x600000, 1, PAGE_OWNER_AP_CPU_LOCAL),
-        ))
-        with self.assertRaisesRegex(Reject, "owner-mismatch"):
-            validate_root(Request(), context)
+    def test_entry_code_extent_requires_full_kernel_reservation_coverage(self):
+        for reservations in (
+            tuple(r for r in Context().reservations if r.kind != RES_KERNEL),
+            (Reservation(RES_KERNEL, 0x400000, PAGE_SIZE - 1),) +
+            tuple(r for r in Context().reservations if r.kind != RES_KERNEL),
+            (Reservation(RES_KERNEL, 0x401000, PAGE_SIZE),) +
+            tuple(r for r in Context().reservations if r.kind != RES_KERNEL),
+        ):
+            with self.subTest(reservations=reservations), self.assertRaisesRegex(Reject, "kernel-reservation"):
+                validate_root(Request(), replace(Context(), reservations=reservations))
 
     def test_entry_must_be_inside_declared_code_extent(self):
         request = replace(Request(), entry=Request().entry + 128)
