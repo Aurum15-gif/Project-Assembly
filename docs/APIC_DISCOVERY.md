@@ -64,7 +64,9 @@ interrupts for a one-second reference window: PIT channel 2 is reprogrammed
 for 100 intervals of 11,932 input-clock cycles (approximately 10 ms each).
 Each OUT2 poll has the finite retry budget described in Milestone 184. Startup
 then executes CLI, requires a nonzero tick count, and prints the count on
-serial. The periodic timer remains enabled as the Stage 2 scheduler clock. The QEMU boot gate requires the serial marker `Project Assembly: APIC timer ticks counted on serial for
+serial. The periodic timer remains enabled as the Stage 2 scheduler clock.
+After the IPI callback is installed, startup briefly re-enables interrupts to
+receive the BSP self-IPI. The QEMU boot gate requires the serial marker `Project Assembly: APIC timer ticks counted on serial for
 1 s:` followed by a nonzero 16-digit hexadecimal count before READY. The host
 standard and exception-delivery boot gates parse that count rather than accepting the marker alone.
 
