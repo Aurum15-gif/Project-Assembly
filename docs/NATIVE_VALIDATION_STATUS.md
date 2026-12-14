@@ -1,5 +1,26 @@
 # Native validation status
 
+## Milestone 189 — bounded AP INIT transport
+
+Startup now selects the first enabled non-BSP MADT processor, prepares the
+validated INIT/SIPI command template, and sends INIT assert/deassert through
+the bounded xAPIC or x2APIC ICR transport. ICR delivery polling is finite;
+the required 10-ms INIT delays use bounded PIT channel-2 polling. The QEMU boot
+gate requires the target APIC ID serial marker and verifies that the online
+CPU count remains one. The AP is left waiting for SIPI; no SIPI, trampoline
+execution, AP admission, or remote TLB shootdown is included.
+
+Native self-hosted validation is pending. Physical-hardware qualification has
+not been performed.
+
+## Milestone 188 — bounded BSP TLB IPI transport
+
+The BSP's fixed TLB-vector transport and real self-IPI smoke passed native
+validation run #49219993115. All required source/ABI/build-manifest audits,
+host regression groups, native assembly/link, normal QEMU/OVMF boot, NMI,
+machine-check, double-fault/IST1 delivery, artifact collection, and final
+outcome enforcement passed. APs remain offline.
+
 ## Milestone 176 — startup activation-readiness gate
 
 Startup now calls `address_space_build_prepare_activation` after the M175
