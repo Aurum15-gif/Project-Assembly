@@ -37,9 +37,10 @@ The allocator's claim/release operations also consult the SMP gate, so they
 fail closed until the SMP coordinator is READY and while any shootdown is
 pending or poisoned.
 
-The lock is non-reentrant. M197 initializes an AP-local scheduler context,
-but APs still have no runnable thread, per-CPU dispatch, scheduler timer, or
-online admission. Interrupt/NMI reentrancy is not supported. All current protected callers must
+The lock is non-reentrant. M198 enters the first AP's local idle thread
+through a verified IRET frame, but the AP remains OFFLINE: per-CPU dispatch,
+scheduler timer delivery, and online admission are not enabled. Interrupt/NMI
+reentrancy is not supported. All current protected callers must
 enter with interrupts disabled and must not call back into a lock-taking path.
 
 ## CPU inventory and root membership
