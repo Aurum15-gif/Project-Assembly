@@ -1263,6 +1263,8 @@ ap_trampoline_validate_local_cache:
     xor edx, edx
     wrmsr
 
+    test dword [r10 + CACHE_POLICY_INFO.flags], CACHE_POLICY_FLAG_FIXED_ENABLED
+    jz .local_fixed_mtrr_done
     xor r11d, r11d
 .local_fixed_mtrr_loop:
     cmp r11d, 11
@@ -1301,6 +1303,9 @@ ap_trampoline_validate_local_cache:
     mov ecx, r9d
     shl ecx, 1
     add ecx, 0x200
+    mov rax, [rdi + 8]
+    bt rax, 11
+    jnc .local_variable_mtrr_invalid
     mov rax, [rdi]
     mov rdx, rax
     shr rdx, 32
@@ -1310,6 +1315,16 @@ ap_trampoline_validate_local_cache:
     mov rdx, rax
     shr rdx, 32
     wrmsr
+    jmp .local_variable_mtrr_next
+.local_variable_mtrr_invalid:
+    xor eax, eax
+    xor edx, edx
+    wrmsr
+    inc ecx
+    xor eax, eax
+    xor edx, edx
+    wrmsr
+.local_variable_mtrr_next:
     inc r9d
     jmp .local_variable_mtrr_loop
 .local_variable_mtrr_done:
@@ -1328,6 +1343,8 @@ ap_trampoline_validate_local_cache:
     mov rax, cr0
     and rax, ~((1 << 30) | (1 << 29))
     mov cr0, rax
+    mov rax, cr3
+    mov cr3, rax
     mfence
     mov dword [rel ap_startup_local_cache_stage], 0x61
 
