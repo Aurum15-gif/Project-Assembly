@@ -15,5 +15,5 @@ Implementation plan
 - BSP then waits with a finite budget for both AP thread counters and the AP switch count before reporting readiness.
 
 Validation
-- Native build, host tests, QEMU/OVMF boot, and exception-delivery tests are required in CI.
-- Local make check and make native-build have not yet been run.
+- Native validation run #2951 passed all 17 required gates, including source/ABI/build audits, host regressions, native assembly/linking, QEMU/OVMF boot, NMI, machine-check, double-fault/IST1, and final enforcement.
+- Local make check and make native-build were not run in this session.

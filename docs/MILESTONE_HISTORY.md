@@ -1,3 +1,32 @@
+## Per-AP startup resource reservation (Milestone 203)
+
+M203 enumerates every enabled non-BSP processor in the validated MADT
+inventory and reserves a distinct six-page scheduler stack plus CPU-local
+extent for each AP. Each allocation is checked against the allocator
+generation and exact owner-ledger rows, then retained in a MADT-indexed
+resource/launch slot before page-access initialization seals the allocator
+generation. The four-vCPU QEMU gate requires three unique APIC-ID reservations.
+This milestone reserves resources for all APs; mapping, launch, online
+admission, and preemptive dispatch for every AP remain M204 work. Native
+validation run #2975 passed all 17 required gates, including source and ABI
+audits, boot regressions, transactional build tests, firmware and memory
+checks, native assembly/linking, QEMU UEFI boot, NMI, machine-check,
+double-fault/IST1, and final enforcement.
+
+## AP-local preemptive thread dispatch (Milestone 202)
+
+M202 extends the first admitted AP's six-page retained stack with two private
+worker stacks and CPU-local frame slots. The AP's dedicated vector-33 timer
+saves the interrupted worker frame and publishes the other worker's frame;
+the AP ISR restores through the CPU-local pending-frame pointer without
+reading or clearing the BSP scheduler's switch-frame state. BSP opens AP
+dispatch only after the remote GLOBAL TLB acknowledgement barrier, then
+requires both worker counters and multiple context switches. QEMU verifies the
+AP scheduler identity matches the online-admission identity. Native
+validation run #2951 passed all 17 required gates, including host audits,
+native assembly/linking, QEMU UEFI boot, NMI, machine-check, double-fault/IST1,
+and final enforcement.
+
 ## AP-local periodic timer delivery (Milestone 201)
 
 After M199 admits the first AP and M200 completes the remote global TLB
