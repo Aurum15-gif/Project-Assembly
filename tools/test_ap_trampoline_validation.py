@@ -650,6 +650,13 @@ class ReferenceTests(unittest.TestCase):
                           walks=Context().walks + ((0xFFFF800000021000, Walk(0x401000, PAGE_SIZE, PRESENT)),))
         validate_root(request, context)
 
+    def test_accepts_non_page_rounded_kernel_reservation_length(self):
+        reservations = (
+            Reservation(RES_KERNEL, 0x200000, 0x201810),
+            *Context().reservations[1:],
+        )
+        validate_root(Request(), replace(Context(), reservations=reservations))
+
     def test_entry_code_extent_checks_every_interior_page(self):
         request = replace(Request(), entry=0xFFFF800000020100)
         rows = dict(Context().walks)
