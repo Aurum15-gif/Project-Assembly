@@ -3726,6 +3726,8 @@ kernel_idle:
     jne .ap_timer_delivery_failed
     lea rdi, [rel serial_ap_timer_skipped]
     call arch_serial_write
+    lea rdi, [rel serial_ap_scheduler_skipped]
+    call arch_serial_write
     jmp .ap_timer_delivery_complete
 .ap_timer_wait_for_tick:
     mov rbx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
@@ -3754,6 +3756,33 @@ kernel_idle:
     call arch_serial_write
     mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count]
     call arch_serial_write_hex64
+.ap_scheduler_wait_for_threads:
+    mov r8d, 1000
+.ap_scheduler_thread_poll:
+    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error], 0
+    jne .ap_scheduler_delivery_failed
+    test dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_THREADS_READY
+    jnz .ap_scheduler_threads_observed
+    ; Let the BSP timer yield this vCPU so the AP can run both private threads.
+    sti
+    hlt
+    cli
+    dec r8d
+    jnz .ap_scheduler_thread_poll
+    jmp .ap_scheduler_delivery_failed
+.ap_scheduler_threads_observed:
+    jmp .ap_timer_delivery_complete
+.ap_scheduler_delivery_failed:
+    cli
+    lea rdi, [rel serial_ap_scheduler_failed]
+    call arch_serial_write
+    mov rbx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
+    test rbx, rbx
+    jz .ap_scheduler_delivery_halt
+    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error]
+    call arch_serial_write_hex64
+.ap_scheduler_delivery_halt:
+    jmp kernel_halt
 .ap_timer_delivery_complete:
     ; Keep the BSP scheduler's global dispatch state quiescent during init.
     cli
@@ -4637,6 +4666,10 @@ serial_ap_timer_count:
     db 'Project Assembly: AP-local APIC timer tick count: ', 0
 serial_ap_timer_skipped:
     db 'Project Assembly: no admitted AP; AP-local timer delivery skipped', 13, 10, 0
+serial_ap_scheduler_skipped:
+    db 'Project Assembly: no admitted AP; AP-local scheduler skipped', 13, 10, 0
+serial_ap_scheduler_failed:
+    db 'Project Assembly: AP-local preemptive scheduler failed: ', 0
 serial_ap_timer_failed:
     db 'Project Assembly: AP-local APIC timer delivery failed', 13, 10, 0
 serial_ap_timer_error:
