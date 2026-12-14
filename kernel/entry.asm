@@ -976,29 +976,38 @@ kernel_entry:
     ; read, zeroed, or launched in this milestone.
     cmp dword [rel apic_info_record + APIC_INFO.ap_candidate_count], 0
     jne .ap_startup_resource_find
+    mov dword [rel ap_startup_resource_slot_count], 0
     lea rdi, [rel serial_ap_startup_resources_skipped]
     call arch_serial_write
+    lea rdi, [rel serial_ap_resource_batch_ready]
+    call arch_serial_write
+    xor edi, edi
+    call arch_serial_write_hex64
     jmp .ap_startup_resource_gate
 
 .ap_startup_resource_find:
     mov rbx, [rel apic_info_record + APIC_INFO.madt_info]
     test rbx, rbx
     jz .ap_startup_resource_invalid
-    mov ecx, [rbx + MADT_INFO.processor_count]
-    xor r8d, r8d
+    mov r13d, [rbx + MADT_INFO.processor_count]
+    xor r14d, r14d                 ; MADT processor index
+    xor r15d, r15d                 ; retained AP resource slot count
 .ap_startup_resource_find_loop:
-    cmp r8d, ecx
-    jae .ap_startup_resource_invalid
-    mov rax, r8
+    cmp r14d, r13d
+    jae .ap_startup_resource_all_reserved
+    mov rax, r14
     shl rax, 4
     lea rdx, [rbx + MADT_INFO_PROCESSORS_OFFSET + rax]
     test dword [rdx + 8], 1
     jz .ap_startup_resource_find_next
     mov eax, [rdx + 4]
     cmp eax, [rel apic_info_record + APIC_INFO.bsp_apic_id]
-    jne .ap_startup_resource_found
+    je .ap_startup_resource_find_next
+    cmp r15d, (PAGING_SMP_MAX_CPUS - 1)
+    jae .ap_startup_resource_invalid
+    jmp .ap_startup_resource_found
 .ap_startup_resource_find_next:
-    inc r8d
+    inc r14d
     jmp .ap_startup_resource_find_loop
 
 .ap_startup_resource_found:
@@ -1009,7 +1018,9 @@ kernel_entry:
     mov dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.flags], AP_TRAMPOLINE_RESOURCE_FLAG_VALID
     mov [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id], eax
     mov dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.last_error], AP_TRAMPOLINE_RESOURCE_STATUS_OK
-    mov qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.launch_generation], 1
+    mov eax, r15d
+    inc eax
+    mov [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.launch_generation], rax
     lea rax, [rel page_allocator_info_record]
     mov [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info], rax
     mov qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_generation], 0
@@ -1026,7 +1037,9 @@ kernel_entry:
 
     mov rax, 0xFFFFC00000010123
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local], rax
-    mov qword [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.launch_generation], 1
+    mov eax, r15d
+    inc eax
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.launch_generation], rax
     mov eax, [rel paging_info_record + PAGING_INFO.virtual_address_bits]
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.virtual_address_bits], eax
     mov dword [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.flags], 0
@@ -1104,6 +1117,48 @@ kernel_entry:
     mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count]
     call arch_serial_write_hex64
     mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
+    call arch_serial_write_hex64
+
+    ; Preserve each AP's distinct allocation record and launch request. The
+    ; singleton work records are reused only while the BSP owns startup.
+    mov rax, r15
+    imul rax, AP_TRAMPOLINE_RESOURCE_RECORD_size
+    lea rdi, [rel ap_startup_resource_records]
+    add rdi, rax
+    lea rsi, [rel ap_startup_resource_record]
+    mov ecx, AP_TRAMPOLINE_RESOURCE_RECORD_size / 8
+    rep movsq
+    mov rax, r15
+    imul rax, AP_TRAMPOLINE_REQUEST_size
+    lea rdi, [rel ap_startup_resource_requests]
+    add rdi, rax
+    lea rsi, [rel ap_startup_resource_request]
+    mov ecx, AP_TRAMPOLINE_REQUEST_size / 8
+    rep movsq
+    inc r15d
+    inc r14d
+    jmp .ap_startup_resource_find_loop
+
+.ap_startup_resource_all_reserved:
+    cmp r15d, [rel apic_info_record + APIC_INFO.ap_candidate_count]
+    jne .ap_startup_resource_invalid
+    mov [rel ap_startup_resource_slot_count], r15d
+    test r15d, r15d
+    jz .ap_startup_resource_gate
+    ; Restore slot zero for the existing single-AP mapping and launch stages.
+    lea rsi, [rel ap_startup_resource_records]
+    lea rdi, [rel ap_startup_resource_record]
+    mov ecx, AP_TRAMPOLINE_RESOURCE_RECORD_size / 8
+    rep movsq
+    lea rsi, [rel ap_startup_resource_requests]
+    lea rdi, [rel ap_startup_resource_request]
+    mov ecx, AP_TRAMPOLINE_REQUEST_size / 8
+    rep movsq
+    mov eax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
+    mov [rel apic_init_target_id], eax
+    lea rdi, [rel serial_ap_resource_batch_ready]
+    call arch_serial_write
+    mov edi, [rel ap_startup_resource_slot_count]
     call arch_serial_write_hex64
     jmp .ap_startup_resource_gate
 
@@ -4644,6 +4699,8 @@ serial_ap_resource_runtime_smoke_failed:
     db 'Project Assembly: AP physical resource reservation runtime smoke failed; stage (hex): ', 0
 serial_ap_startup_resources_reserved:
     db 'Project Assembly: AP startup resources reserved for APIC ID: ', 0
+serial_ap_resource_batch_ready:
+    db 'Project Assembly: AP startup resource reservations completed for enabled AP count: ', 0
 serial_ap_startup_resource_pages:
     db 'Project Assembly: AP startup resource pages (stack, CPU-local): ', 13, 10, 0
 serial_ap_startup_resources_skipped:
@@ -5050,6 +5107,15 @@ ap_startup_resource_record:
 alignb 16
 ap_startup_resource_request:
     resb AP_TRAMPOLINE_REQUEST_size
+alignb 16
+ap_startup_resource_slot_count:
+    resd 1
+alignb 16
+ap_startup_resource_records:
+    resb PAGING_SMP_MAX_CPUS * AP_TRAMPOLINE_RESOURCE_RECORD_size
+alignb 16
+ap_startup_resource_requests:
+    resb PAGING_SMP_MAX_CPUS * AP_TRAMPOLINE_REQUEST_size
 alignb 16
 ap_startup_map_transaction:
     resb AP_TRAMPOLINE_MAP_TRANSACTION_size
