@@ -29,9 +29,11 @@ lock with IF clear. The trampoline validates its APIC identity, enters the
 requested kernel root and long mode, and jumps to `ap_entry`. The AP entry
 records the APIC ID and launch/root generations in the CPU-local record. M195
 installs the private GDT/TSS and stack-backed ISTs, loads the shared immutable
-IDT locally, and verifies GDTR, TR, and IDTR. M196 captures the AP's own CPU,
-paging, PAT, and MTRR state and revalidates the complete startup-resource root
-while BSP retains the mutation lock. Only after cache qualification succeeds
+IDT locally, and verifies GDTR, TR, and IDTR. The AP transition executes WBINVD and clears the INIT-default CR0.CD/CR0.NW
+bits before enabling paging, so the AP enters the kernel with normal caching
+enabled. M196 then captures the AP's own CPU, paging, PAT, and MTRR state and
+revalidates the complete startup-resource root while BSP retains the mutation
+lock. Only after cache qualification succeeds
 does the AP publish CACHE_READY, descriptor-ready, and ARRIVED. BSP requires
 the mailbox's `LONG_MODE` state, the complete matching CPU-local tuple, and
 CACHE_READY before reporting arrival and releasing the lock. The AP remains
@@ -487,4 +489,4 @@ The first SIPI-launched AP now installs a private five-slot GDT and 104-byte TSS
 
 ## Milestone 196 — AP-local cache qualification before ARRIVED
 
-The AP entry now invokes `ap_trampoline_validate_local_cache` after installing its private descriptors and before publishing ARRIVED. BSP provides separate AP scratch records for CPU_INFO, PAGING_INFO, CACHE_POLICY_INFO, and variable MTRR ranges. The AP captures those records on itself, verifies the active root matches the requested root, and re-runs the full page/code/stack/CPU-local mapping and ownership proof against its own PAT/MTRR state. BSP retains the owner-verified global mutation lock across SIPI and the AP's complete proof; the AP checks that the lock is still owned by BSP before and after validation. A failed AP publishes CACHE_FAILED and parks; BSP rejects the launch. ARRIVED is accepted only with CACHE_READY and descriptor-ready. The AP remains offline with IF clear.
+The AP transition flushes and enables normal cache mode by clearing the INIT-default CR0.CD/CR0.NW bits. The AP entry then invokes `ap_trampoline_validate_local_cache` after installing its private descriptors and before publishing ARRIVED. BSP provides separate AP scratch records for CPU_INFO, PAGING_INFO, CACHE_POLICY_INFO, and variable MTRR ranges. The AP captures those records on itself, verifies the active root matches the requested root, and re-runs the full page/code/stack/CPU-local mapping and ownership proof against its own PAT/MTRR state. BSP retains the owner-verified global mutation lock across SIPI and the AP's complete proof; the AP checks that the lock is still owned by BSP before and after validation. A failed AP publishes CACHE_FAILED and parks; BSP rejects the launch. ARRIVED is accepted only with CACHE_READY and descriptor-ready. The AP remains offline with IF clear.
