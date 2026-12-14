@@ -2399,9 +2399,17 @@ for earlier, later in (
 if KERNEL.count("call acpi_discover") != 1 or KERNEL.count("call madt_parse") != 1:
     raise AssertionError("ACPI root and MADT discovery must each execute exactly once")
 if ("call ap_trampoline_prepare" in KERNEL or
-        "call apic_send_sipi" in KERNEL or
+        "call apic_send_startup_sequence" in KERNEL or
         "APIC_ICR_STARTUP_BASE" in KERNEL):
-    raise AssertionError("SIPI/trampoline AP startup must remain disconnected from startup")
+    raise AssertionError("SIPI delivery and trampoline preparation must remain disconnected during resource-only startup")
+if ("call ap_trampoline_resources_allocate" not in KERNEL or
+        "serial_ap_startup_resources_ready" not in KERNEL or
+        "PAGE_OWNER_AP_STACK" not in KERNEL or
+        "PAGE_OWNER_AP_CPU_LOCAL" not in KERNEL or
+        "AP_TRAMPOLINE_RESOURCE_STATE_READY" not in KERNEL):
+    raise AssertionError("M191 AP startup resource reservation is not connected to the live allocator")
+if KERNEL.index("call ap_trampoline_resources_allocate") > KERNEL.index("call page_access_init"):
+    raise AssertionError("AP resource reservation must precede the allocator-generation access-registry snapshot")
 if ("call apic_prepare_startup_sequence" not in KERNEL or
         "call apic_send_init_sequence" not in KERNEL or
         "serial_ap_init_ready" not in KERNEL or
