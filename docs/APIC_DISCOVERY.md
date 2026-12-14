@@ -60,12 +60,11 @@ set to `0xFF` before STI.
 The callback distinguishes the software smoke (saved IF=0) from hardware
 timer deliveries (saved IF=1). Hardware deliveries increment the BSP tick
 counter and issue EOI through xAPIC MMIO or the x2APIC EOI MSR. Startup enables
-interrupts only for a one-second reference window: PIT channel 2 is
-reprogrammed for 100 intervals of 11,932 input-clock cycles (approximately
-10 ms each). Each OUT2 poll has the finite retry budget described in Milestone
-184. Startup then executes CLI, requires a nonzero tick count, and prints the count
-on serial. The periodic timer remains enabled as the Stage 2 scheduler clock. The periodic timer remains enabled as
-the Stage 2 scheduler clock. The QEMU boot gate requires the serial marker `Project Assembly: APIC timer ticks counted on serial for
+interrupts for a one-second reference window: PIT channel 2 is reprogrammed
+for 100 intervals of 11,932 input-clock cycles (approximately 10 ms each).
+Each OUT2 poll has the finite retry budget described in Milestone 184. Startup
+then executes CLI, requires a nonzero tick count, and prints the count on
+serial. The periodic timer remains enabled as the Stage 2 scheduler clock. The QEMU boot gate requires the serial marker `Project Assembly: APIC timer ticks counted on serial for
 1 s:` followed by a nonzero 16-digit hexadecimal count before READY. The host
 standard and exception-delivery boot gates parse that count rather than accepting the marker alone.
 
@@ -203,10 +202,11 @@ claiming timer readiness. The APs remain PRESENT/OFFLINE in the SMP inventory.
 This milestone does not provide:
 
 - I/O APIC configuration, external-device interrupt routing, or device-specific
-  interrupt handlers. The BSP local timer is enabled only after the kernel-root
-  handoff; xAPIC register access uses the verified UC mapping and x2APIC uses
-  the architectural MSR interface. If the xAPIC mapping cannot be published,
-  the Stage 1 timer gate halts instead of continuing without timer delivery;
+  interrupt handlers. The BSP local timer and fixed TLB IPI are enabled only
+  after the kernel-root handoff; xAPIC register access uses the verified UC
+  mapping and x2APIC uses the architectural MSR interface. If the xAPIC mapping
+  cannot be published, the Stage 1 timer gate halts instead of continuing
+  without timer delivery;
 - an AP startup stack allocator and root-specific identity-map proof for the
   already-loaded low SIPI page. Milestone 76 loads the 4 KiB image into a
   reserved `EfiLoaderData` page and publishes it in BootInfo v2; it is not
