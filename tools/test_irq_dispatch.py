@@ -118,8 +118,19 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("jmp kernel_exception_dispatch", dispatch)
         self.assertIn("call rax", dispatch)
         self.assertLess(dispatch.index("push rbx"), dispatch.index("mov rbx, rdi"))
+        self.assertLess(
+            dispatch.index("cmp qword [rbx + IRQ_FRAME_VECTOR_OFFSET], 32"),
+            dispatch.index("mov rax, [rel timer_irq_handler_slot]"),
+        )
+        self.assertLess(
+            dispatch.index("test rax, rax"),
+            dispatch.index("mov rdi, rbx"),
+        )
         self.assertLess(dispatch.index("mov rdi, rbx"), dispatch.index("call rax"))
         self.assertLess(dispatch.index("call rax"), dispatch.index("pop rbx"))
+        self.assertNotIn("sti", dispatch)
+        self.assertNotIn("wrmsr", dispatch)
+        self.assertNotIn("0x0B0", dispatch)
         fatal = dispatch.split(".timer_dispatch_fatal:", 1)[1]
         self.assertIn("mov rdi, rbx", fatal)
         self.assertIn("pop rbx", fatal)
