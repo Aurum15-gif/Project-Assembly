@@ -263,6 +263,14 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertLess(init, sender)
         self.assertNotIn("call ap_trampoline_prepare", code)
         self.assertIn("PAGING_SMP_INFO.online_count], 1", code)
+        self.assertIn("serial_ap_init_skipped", code)
+        self.assertIn("serial_ap_init_complete", code)
+        no_ap = code.split(".apic_init_have_madt:", 1)[1].split(
+            ".apic_init_have_candidate:", 1
+        )[0]
+        self.assertIn("APIC_INFO.ap_candidate_count", no_ap)
+        self.assertIn("jmp .apic_init_complete", no_ap)
+        self.assertNotIn("jmp .apic_init_failed", no_ap)
         self.assertNotIn("APIC_ICR_STARTUP_BASE", code)
 
     def test_replacement_address_space_readiness_gate_runs_without_root_switch(self) -> None:
