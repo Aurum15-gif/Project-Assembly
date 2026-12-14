@@ -16,6 +16,7 @@ DEFAULT REL
 
 SECTION .text
 GLOBAL apic_probe_bsp
+GLOBAL apic_enable_local
 GLOBAL apic_prepare_startup_sequence
 GLOBAL apic_send_fixed_ipi
 GLOBAL apic_send_init_sequence
@@ -26,6 +27,78 @@ EXTERN paging_global_lock_is_owned
 EXTERN paging_smp_info_record
 EXTERN apic_info_record
 EXTERN lapic_mapping_status
+
+; Enable the executing AP's local APIC software interface before it is
+; admitted ONLINE. INIT may leave SVR software-enable clear even though the
+; BSP's local APIC is already enabled. No timer is programmed here.
+; Returns APIC_STATUS_*.
+apic_enable_local:
+    push rbx
+    mov ecx, APIC_MSR_BASE
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    mov rbx, rax
+    bt rbx, 11
+    jnc .local_apic_state
+    cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_X2APIC
+    je .local_apic_x2
+    bt rbx, 10
+    jc .local_apic_state
+    mov rax, rbx
+    and rax, APIC_BASE_PHYSICAL_MASK
+    cmp rax, [rel apic_info_record + APIC_INFO.local_apic_base]
+    jne .local_apic_base
+    mov rbx, [rel apic_info_record + APIC_INFO.local_apic_base]
+    test rbx, rbx
+    jz .local_apic_state
+    mov dword [rbx + 0x080], 0
+    mov dword [rbx + 0x0F0], 0x1FF
+    cmp dword [rbx + 0x080], 0
+    jne .local_apic_state
+    cmp dword [rbx + 0x0F0], 0x1FF
+    jne .local_apic_state
+    xor eax, eax
+    pop rbx
+    ret
+.local_apic_x2:
+    bt rbx, 10
+    jnc .local_apic_state
+    mov rax, rbx
+    and rax, APIC_BASE_PHYSICAL_MASK
+    cmp rax, [rel apic_info_record + APIC_INFO.local_apic_base]
+    jne .local_apic_base
+    mov ecx, 0x808
+    xor eax, eax
+    xor edx, edx
+    wrmsr
+    mov ecx, 0x80F
+    mov eax, 0x1FF
+    xor edx, edx
+    wrmsr
+    mov ecx, 0x808
+    rdmsr
+    test eax, eax
+    jnz .local_apic_state
+    test edx, edx
+    jnz .local_apic_state
+    mov ecx, 0x80F
+    rdmsr
+    cmp eax, 0x1FF
+    jne .local_apic_state
+    test edx, edx
+    jnz .local_apic_state
+    xor eax, eax
+    pop rbx
+    ret
+.local_apic_base:
+    mov eax, APIC_STATUS_BASE_MISMATCH
+    pop rbx
+    ret
+.local_apic_state:
+    mov eax, APIC_STATUS_STATE
+    pop rbx
+    ret
 
 ; RDI=CPU_INFO*, RSI=MADT_INFO*, RDX=APIC_INFO*.
 ; EAX=APIC_STATUS_*.
