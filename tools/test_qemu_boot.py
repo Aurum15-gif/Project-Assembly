@@ -14,12 +14,14 @@ import ovmf_firmware
 
 from qemu_boot_test import (
     APIC_TIMER_MARKER,
+    AP_INIT_MARKER,
     SCHEDULER_MARKER,
     SCHEDULER_OUTPUT_SEQUENCE,
     BOOT_PROGRESS_MARKERS,
     FATAL_MARKERS,
     READY_MARKER,
     apic_timer_tick_count,
+    ap_init_target_id,
     build_qemu_command,
     classify_serial_output,
     missing_exception_boot_progress,
@@ -33,6 +35,8 @@ def ready_progress_output(markers=BOOT_PROGRESS_MARKERS) -> str:
     progress = list(markers)
     if APIC_TIMER_MARKER in progress:
         progress[progress.index(APIC_TIMER_MARKER)] += " 0000000000000001"
+    if AP_INIT_MARKER in progress:
+        progress[progress.index(AP_INIT_MARKER)] += " 0000000000000001"
     if SCHEDULER_MARKER in progress:
         progress.insert(progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE)
     return "\n".join((*progress, READY_MARKER))
@@ -71,6 +75,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_breakpoint_exception_ready",
             "serial_irq_dispatch_smoke_ready",
             "serial_apic_timer_ready",
+            "serial_ap_init_ready",
             "serial_tlb_ipi_ready",
             "serial_scheduler_ready",
         )
@@ -121,6 +126,26 @@ class QemuBootHarnessTests(unittest.TestCase):
 
     def test_idle_marker_without_startup_progress_is_incomplete(self):
         self.assertEqual(classify_serial_output(READY_MARKER), "INCOMPLETE")
+
+    def test_ap_init_marker_requires_a_real_non_bsp_apic_id(self):
+        marker = AP_INIT_MARKER
+        self.assertEqual(ap_init_target_id(marker + " 0000000000000001\r\n"), 1)
+        self.assertEqual(ap_init_target_id(marker + " 0000000000000000\n"), 0)
+        self.assertIsNone(ap_init_target_id(marker + " 000000000000000G\n"))
+        self.assertIsNone(ap_init_target_id(marker + " 0000000000000001"))
+
+    def test_ap_init_transport_runs_after_timer_and_before_tlb_ipi(self):
+        entry = (Path(__file__).resolve().parents[1] / "kernel" / "entry.asm").read_text(encoding="utf-8")
+        prepare = entry.index("call apic_prepare_startup_sequence")
+        send = entry.index("call apic_send_init_sequence")
+        marker = entry.index("lea rdi, [rel serial_ap_init_ready]")
+        tlb = entry.index("call apic_send_fixed_ipi")
+        scheduler = entry.index("call kernel_scheduler_init")
+        self.assertLess(prepare, send)
+        self.assertLess(send, marker)
+        self.assertLess(marker, tlb)
+        self.assertLess(tlb, scheduler)
+        self.assertIn("PAGING_SMP_INFO.online_count], 1", entry[send:marker])
 
     def test_tlb_ipi_marker_requires_hardware_self_delivery_before_scheduler(self):
         entry = (Path(__file__).resolve().parents[1] / "kernel" / "entry.asm").read_text(encoding="utf-8")
