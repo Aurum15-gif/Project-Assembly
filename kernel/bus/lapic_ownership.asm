@@ -2,7 +2,7 @@
 ;
 ; ABI: lapic_validate_resource_ownership(RDI=MADT_INFO*, RSI=MEMORY_MAP_INFO*)
 ;      EAX=1 only when the complete MADT LAPIC page is exclusively owned by
-;      one UC EFI_MEMORY_MAPPED_IO descriptor and no boot reservation aliases it.
+;      at most one UC EFI_MEMORY_MAPPED_IO descriptor (or none) and no boot reservation aliases it.
 ;
 ; This routine validates metadata only. It does not claim the registry resource,
 ; map the page, read/write APIC registers, or change APIC mode.
@@ -167,8 +167,10 @@ lapic_validate_resource_ownership:
     jmp .invalid
 .inventory_storage_disjoint:
 
-    ; Exactly one descriptor may intersect the LAPIC page. It must be a
-    ; containing, UC EFI_MEMORY_MAPPED_IO descriptor, not RAM or an alias.
+    ; At most one descriptor may intersect the LAPIC page. If present it must
+    ; be a containing, UC EFI_MEMORY_MAPPED_IO descriptor, not RAM or an alias.
+    ; Firmware commonly omits the LAPIC page from the UEFI memory map (OVMF
+    ; does); an unlisted page is architecturally the APIC and is accepted.
     xor ecx, ecx                    ; owner descriptor count
     xor r11d, r11d                  ; range index
 .range_loop:
@@ -235,7 +237,7 @@ lapic_validate_resource_ownership:
 
 .ranges_done:
     cmp ecx, 1
-    jne .invalid
+    ja .invalid
 
     ; Validate the fixed reservation sequence and reject every overlap.
     xor r11d, r11d

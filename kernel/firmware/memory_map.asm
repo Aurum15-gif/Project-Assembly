@@ -421,7 +421,10 @@ memory_map_inventory:
     ; Entries are overlays: consumers must subtract page-rounded reservations
     ; from candidate conventional ranges, not assume these lists are disjoint.
     ADD_MEMORY_RESERVATION MEMORY_RESERVATION_KERNEL, [r12 + BI_KERNEL_BASE], [r12 + BI_KERNEL_SIZE]
-    ADD_MEMORY_RESERVATION MEMORY_RESERVATION_BOOTINFO, r12, [r12 + BI_SIZE]
+    ; BI_SIZE is a u32: zero-extend it. A qword load would pull the next
+    ; boot-info field into the high half and inflate the reservation length.
+    mov r11d, [r12 + BI_SIZE]
+    ADD_MEMORY_RESERVATION MEMORY_RESERVATION_BOOTINFO, r12, r11
     ADD_MEMORY_RESERVATION MEMORY_RESERVATION_MEMORY_MAP, [r12 + BI_MEMORY_MAP], MEMORY_MAP_BUFFER_CAPACITY
     ADD_MEMORY_RESERVATION MEMORY_RESERVATION_FRAMEBUFFER, [r12 + BI_FRAMEBUFFER_BASE], [r12 + BI_FRAMEBUFFER_SIZE]
     ADD_MEMORY_RESERVATION MEMORY_RESERVATION_AP_TRAMPOLINE, [r12 + BI_AP_TRAMPOLINE_BASE], [r12 + BI_AP_TRAMPOLINE_SIZE]
