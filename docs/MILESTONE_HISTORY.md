@@ -11,7 +11,8 @@ issues the mode-specific local EOI. BSP waits with a finite budget for a
 nonzero AP tick before starting its own scheduler. QEMU requires the tick
 marker's APIC ID to match the AP online and remote-TLB acknowledgement IDs.
 This milestone proves AP-local timer delivery only; the AP remains in its idle
-thread and does not yet context-switch. Native validation is pending.
+thread and does not yet context-switch. Native validation run #2943 passed all
+17 required validation steps.
 
 ## Remote global TLB invalidation (Milestone 200)
 
@@ -736,3 +737,22 @@ per-CPU dispatch, and remote TLB shootdown remain outstanding.
 ## M199 — admit the first AP online after TLB transport readiness
 
 M199 enables and verifies the AP-local APIC software interface (including per-CPU x2APIC mode when required), installs the immutable BSP TLB-IPI sender before admission, and has the AP call `paging_smp_cpu_online` with IF clear and its active kernel root. The SMP layer publishes the AP CPU record ONLINE under the owner-aware mutation lock; the AP then enables interrupts and reports readiness. BSP verifies the matching APIC ID and online_count == 2. Native validation run #2925 passed all audits, host tests, native build, QEMU UEFI boot, NMI, machine-check, double-fault/IST1, and final enforcement. The AP still has no timer or preemptive dispatch.
+
+
+## AP-local preemptive dispatch (Milestone 202)
+
+M202 extends the first AP's retained stack from four to six 4-KiB pages. The
+RSP0 stack and the three exception IST stacks keep their existing four-page
+layout; two additional pages below the IST region provide private stacks for
+AP-local threads A and B. Each thread receives a normalized 176-byte
+interrupt-return frame. The vector-33 callback saves the outgoing frame in
+that AP's CPU-local scheduler slots and returns the next frame to the isolated
+AP timer ISR, which restores it with IRETQ. It does not access the BSP's
+scheduler switch-frame state.
+
+The two AP threads emit the actual serial sequence a-b-a-b. BSP waits for the
+AP-local readiness flag and confirms the matching APIC ID before proceeding
+to its own scheduler. The QEMU boot gate requires this sequence and checks
+that the timer, online-admission, and preemptive-scheduler markers all identify
+the same AP. This advances the first AP only; admission and dispatch for every
+QEMU vCPU remain the next Stage 3 work. Native validation is pending.
