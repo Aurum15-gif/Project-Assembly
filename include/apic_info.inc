@@ -80,3 +80,11 @@ endstruc
 ;                               RDX=APIC_IPI_SEQUENCE*) -> APIC_STATUS_*.
 ; Produces command fields only. The SIPI vector remains zero until a future
 ; validated low-memory trampoline is reserved. No hardware register is written.
+;
+; apic_send_fixed_ipi(RDI=APIC_INFO*, RSI=destination APIC ID, EDX=vector)
+; -> APIC_STATUS_*. Only PAGING_SMP_VECTOR_TLB is accepted. Caller must have
+; IF=0 and own the global paging mutation lock. Delivery polling is bounded.
+;
+; apic_send_tlb_ipi is the PAGING_SMP_INFO.send_ipi callback. It validates the
+; destination descriptor/request generation, then delegates to the fixed-IPI
+; sender. It never takes the mutation lock or edits the mailbox.
