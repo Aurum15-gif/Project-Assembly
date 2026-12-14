@@ -77,11 +77,18 @@ class TimerVectorDispatchTests(unittest.TestCase):
         )[0]
         for token in ("scheduler_thread_a_frame", "scheduler_thread_b_frame",
                       "scheduler_current_index", "scheduler_switch_count",
-                      "scheduler_dispatch_enabled", "scheduler_thread_a_runs",
-                      "scheduler_thread_b_runs"):
+                      "scheduler_dispatch_enabled"):
             self.assertIn(token, callback)
-        self.assertIn("kernel_scheduler_ap_thread_a:", SCHEDULER)
-        self.assertIn("kernel_scheduler_ap_thread_b:", SCHEDULER)
+        thread_a = SCHEDULER.split("kernel_scheduler_ap_thread_a:", 1)[1].split(
+            "kernel_scheduler_ap_thread_b:", 1
+        )[0]
+        thread_b = SCHEDULER.split("kernel_scheduler_ap_thread_b:", 1)[1].split(
+            "; Synthetic IRQ frames", 1
+        )[0]
+        self.assertIn("inc qword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_a_runs]",
+                      thread_a)
+        self.assertIn("inc qword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_b_runs]",
+                      thread_b)
 
     def test_registered_timer_callback_accepts_ap_vector_33(self):
         callback = ENTRY.split("kernel_irq_smoke_handler:", 1)[1].split(
