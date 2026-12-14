@@ -2343,14 +2343,17 @@ if "call paging_smp_tlb_shootdown" in KERNEL:
 print("SMP paging: owner-aware mutation lock, MADT CPU inventory, and generation/ACK barriers are present; AP startup, IPI delivery, and CR3 switching remain opt-in.")
 
 
-# BSP APIC discovery and AP-start command planning are deliberately read-only.
+# APIC discovery and INIT/SIPI planning stay read-only; M188 adds a narrowly
+# scoped, lock-owned fixed TLB-vector transport after the kernel-root handoff.
 if "kernel/cpu/apic.asm" not in BUILD or "kernel-apic.o" not in BUILD:
-    raise AssertionError("BSP APIC discovery module is not assembled and linked")
+    raise AssertionError("BSP APIC discovery/transport module is not assembled and linked")
 if BUILD.count('"$BUILD/obj/kernel-apic.o"') != 3:
-    raise AssertionError("BSP APIC discovery module must be linked into both kernel outputs")
+    raise AssertionError("BSP APIC module must be linked into both kernel outputs")
 for token in (
     "GLOBAL apic_probe_bsp",
     "GLOBAL apic_prepare_startup_sequence",
+    "GLOBAL apic_send_fixed_ipi",
+    "GLOBAL apic_send_tlb_ipi",
     "mov ecx, APIC_MSR_BASE",
     "rdmsr",
     "APIC_BASE_ALLOWED_MASK",
@@ -2360,11 +2363,21 @@ for token in (
     "APIC_ICR_INIT_ASSERT",
     "APIC_ICR_INIT_DEASSERT",
     "APIC_ICR_STARTUP_BASE",
+    "APIC_MSR_X2APIC_ICR",
+    "APIC_ICR_POLL_BUDGET",
 ):
     if token not in APIC:
-        raise AssertionError(f"BSP APIC discovery is missing {token}")
-if re.search(r"(?im)^\s*wrmsr\b|^\s*invlpg\b|^\s*mov\s+cr[034]\b|^\s*out\b", APIC):
-    raise AssertionError("BSP APIC discovery must not program hardware or change paging")
+        raise AssertionError(f"BSP APIC discovery/transport is missing {token}")
+apic_read_only = APIC.split("apic_probe_bsp:", 1)[1].split("apic_send_fixed_ipi:", 1)[0]
+if re.search(r"(?im)^\s*wrmsr\b|^\s*invlpg\b|^\s*mov\s+cr[034]\b|^\s*out\b", apic_read_only):
+    raise AssertionError("BSP APIC discovery and startup planning must remain read-only")
+fixed_sender = APIC.split("apic_send_fixed_ipi:", 1)[1].split("apic_send_tlb_ipi:", 1)[0]
+for token in ("paging_global_lock_is_owned", "PAGING_SMP_VECTOR_TLB",
+              "APIC_ICR_DELIVERY_STATUS", "pause", "wrmsr"):
+    if token not in fixed_sender:
+        raise AssertionError(f"Fixed TLB IPI sender is missing {token}")
+if any(token in fixed_sender for token in ("APIC_ICR_INIT_ASSERT", "APIC_ICR_INIT_DEASSERT", "APIC_ICR_STARTUP_BASE")):
+    raise AssertionError("Fixed TLB IPI sender must not emit INIT/SIPI commands")
 if "APIC_INFO_size != 48" not in APIC_INFO or "APIC_IPI_SEQUENCE_size != 24" not in APIC_INFO:
     raise AssertionError("BSP APIC discovery ABI sizes changed without review")
 if "tools/test_apic_discovery.py" not in MAKEFILE:
@@ -2382,8 +2395,15 @@ for earlier, later in (
         raise AssertionError(f"BSP APIC startup ordering is invalid: {earlier} must precede {later}")
 if KERNEL.count("call acpi_discover") != 1 or KERNEL.count("call madt_parse") != 1:
     raise AssertionError("ACPI root and MADT discovery must each execute exactly once")
-if "call apic_prepare_startup_sequence" in KERNEL or "call paging_smp_install_ipi_sender" in KERNEL:
-    raise AssertionError("AP startup planning/transport must remain disconnected from startup")
+if ("call apic_prepare_startup_sequence" in KERNEL or
+        "call ap_trampoline_prepare" in KERNEL or
+        "APIC_ICR_INIT_ASSERT" in KERNEL or
+        "APIC_ICR_STARTUP_BASE" in KERNEL):
+    raise AssertionError("INIT/SIPI AP startup must remain disconnected from startup")
+if ("call paging_smp_set_ipi_sender" not in KERNEL or
+        "call apic_send_fixed_ipi" not in KERNEL or
+        "serial_tlb_ipi_ready" not in KERNEL):
+    raise AssertionError("BSP fixed TLB IPI transport and self-delivery smoke are not connected")
 apic_timer_startup = KERNEL.split("kernel_idle:", 1)[1].split(".idle_loop:", 1)[0]
 for token in (
     "call arch_register_timer_irq_handler",
