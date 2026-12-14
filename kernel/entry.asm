@@ -5895,6 +5895,8 @@ kernel_elf64_test_status:
     resd 1
 kernel_elf64_page_plan_status:
     resd 1
+kernel_elf64_backing_status:
+    resd 1
 alignb 16
 kernel_stack_bottom:
     resb 16384
