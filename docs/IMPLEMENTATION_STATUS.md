@@ -2221,9 +2221,11 @@ remain outstanding.
 The startup path now connects ap_trampoline_resources_map and
 ap_trampoline_resources_initialize to inactive kernel-root construction.
 It maps four AP stack pages and one CPU-local page at dedicated high virtual
-addresses, reserves the immediately preceding stack guard, verifies each
-target-root translation through a separate page-table walk, and publishes
-one verified owner-tagged lifecycle row per page. The callback uses the
+addresses. Startup selects the CPU-local VA from a bounded 1-MiB high-half
+window after checking the target PTE, guard registry, and lifecycle ledger.
+It reserves the immediately preceding stack guard, verifies each target-root
+translation through a separate page-table walk, and publishes one verified
+owner-tagged lifecycle row per page. The callback uses the
 controlled paging planner/full commit backend and rejects pre-existing
 mappings.
 
