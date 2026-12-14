@@ -367,6 +367,10 @@ class QemuBootHarnessTests(unittest.TestCase):
             AP_RESOURCE_RESERVED_MARKER + " 0000000000000001",
         )
         fixture_progress.insert(
+            fixture_progress.index(AP_RESOURCE_MAP_GATE_MARKER),
+            AP_RESOURCE_MAPPED_MARKER + " 0000000000000001",
+        )
+        fixture_progress.insert(
             fixture_progress.index(AP_INIT_COMPLETE_MARKER),
             AP_INIT_MARKER + " 0000000000000001",
         )
