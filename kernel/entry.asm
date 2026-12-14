@@ -3178,9 +3178,9 @@ kernel_idle:
     call arch_serial_write
     mov edi, [rel ap_startup_mailbox_state_before]
     call arch_serial_write_hex64
-    mov rax, [rel kernel_boot_info_pointer]
-    mov rax, [rax + BI_AP_TRAMPOLINE_BASE]
-    mov edi, [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.state]
+    mov edi, [rel ap_startup_mailbox_state_first]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_mailbox_state_second]
     call arch_serial_write_hex64
     jmp kernel_halt
 
@@ -4368,6 +4368,10 @@ ap_startup_bind_status:
 ap_startup_prepare_status:
     resd 1
 ap_startup_mailbox_state_before:
+    resd 1
+ap_startup_mailbox_state_first:
+    resd 1
+ap_startup_mailbox_state_second:
     resd 1
 alignb 16
 ap_startup_active_paging_info:
