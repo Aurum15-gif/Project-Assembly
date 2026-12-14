@@ -410,5 +410,24 @@ class TimerVectorDispatchTests(unittest.TestCase):
         )
 
 
+    def test_breakpoint_exception_is_counted_and_returns(self):
+        dispatch = ARCH.split("kernel_exception_dispatch:", 1)[1].split(
+            "kernel_exception_dispatch_end:", 1
+        )[0]
+        breakpoint = dispatch.split(".exception_check_test_nmi:", 1)[0]
+        self.assertIn("cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 3", breakpoint)
+        self.assertIn("inc qword [rel kernel_breakpoint_count]", breakpoint)
+        self.assertIn("ret", breakpoint)
+        self.assertIn("int3", ENTRY)
+        self.assertIn("cmp qword [rel kernel_breakpoint_count], 1", ENTRY)
+        self.assertIn("mov [rel kernel_breakpoint_test_rsp], rsp", ENTRY)
+        self.assertIn("std\n    int3\n    pushfq", ENTRY)
+        self.assertIn("pop qword [rel kernel_breakpoint_test_rflags]", ENTRY)
+        self.assertIn("cmp rsp, [rel kernel_breakpoint_test_rsp]", ENTRY)
+        self.assertIn("test qword [rel kernel_breakpoint_test_rflags], 0x400", ENTRY)
+        self.assertIn("test qword [rel kernel_breakpoint_test_rflags], 0x200", ENTRY)
+        self.assertIn("recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ", BOOT)
+
+
 if __name__ == "__main__":
     unittest.main(verbosity=2)

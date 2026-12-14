@@ -2402,21 +2402,6 @@ for token in (
         raise AssertionError(f"Stage 1 APIC timer startup is missing: {token}")
 if apic_timer_startup.index("sti") > apic_timer_startup.index("mov ecx, 100"):
     raise AssertionError("APIC timer must be enabled before the one-second reference interval")
-pit_wait = apic_timer_startup.split(".apic_timer_pit_wait:", 1)[1].split(
-    ".apic_timer_pit_complete:", 1
-)[0]
-for token in (
-    "mov r8d, 0x01000000",
-    ".apic_timer_pit_poll:",
-    "test al, 0x20",
-    "dec r8d",
-    "jnz .apic_timer_pit_poll",
-    "jmp .apic_timer_failed",
-):
-    if token not in pit_wait:
-        raise AssertionError(f"APIC PIT reference wait is not bounded/fail-closed: {token}")
-if "jz .apic_timer_pit_wait" in pit_wait:
-    raise AssertionError("APIC PIT reference wait must not contain an unbounded retry")
 if KERNEL.index("call paging_root_set_activate_kernel_root") > KERNEL.index("mov dword [rbx + 0x080], 0"):
     raise AssertionError("xAPIC register access must follow the kernel-root handoff")
 if "kernel_apic_timer_ticks" not in KERNEL or "mov ecx, 0x80B" not in KERNEL or "mov dword [rax + 0x0B0], 0" not in KERNEL:

@@ -59,10 +59,11 @@ The common saved-frame offsets are:
 | 160 | Previous RSP (only when the CPU switched stacks) |
 | 168 | Previous SS (only when the CPU switched stacks) |
 
-The fatal path records the exception vector, error code, saved RIP, CS,
-RFLAGS, and CR2 register value in kernel data symbols, then halts. CR2 is most
+Fatal exceptions record the exception vector, error code, saved RIP, CS,
+RFLAGS, and CR2 register value in kernel data symbols, then halt. Breakpoint
+vector 3 is the sole normal resumable exception and returns through IRETQ. CR2 is most
 useful for page faults; for other exceptions it is retained as a raw register
-snapshot rather than interpreted. No recovery or resume is attempted.
+snapshot rather than interpreted. No recovery or resume is attempted for fatal exceptions.
 
 ## Explicit limitations
 
@@ -70,8 +71,8 @@ snapshot rather than interpreted. No recovery or resume is attempted.
 - PIC/APIC/x2APIC programming and interrupt routing are not implemented.
 - The current TSS and IST stacks are for the bootstrap processor only. Each
   additional logical processor will require its own TSS and stack allocation.
-- The handlers are fatal. NMI nesting, recoverable machine checks, IRQ dispatch,
-  and user-mode privilege transitions are not implemented.
+- All exceptions except the kernel breakpoint vector 3 are fatal. NMI nesting,
+  recoverable machine checks, and user-mode privilege transitions are not implemented.
 - The kernel has not yet installed paging or established a higher-half virtual
   memory layout; TSS and IST pointers are currently physical/identity addresses.
 - Fatal diagnostics are stored in memory and a generic message is sent to the
@@ -216,3 +217,26 @@ selection, not a physical-hardware test or recovery design. The GDB socket
 exists only for this private test VM; only that VM's RIP/RSP are changed. The
 test does not load CR3, change paging structures, or add a trigger to normal
 startup. The candidate-root verifier remains opt-in.
+
+
+## Recoverable breakpoint exception — Milestone 185
+
+The common exception dispatcher now treats architectural breakpoint vector 3
+(#BP) as a resumable kernel exception. The CPU records the instruction pointer
+following INT3, so the dispatcher increments a dedicated diagnostic counter
+and returns to the common entry, which restores the saved registers and
+executes IRETQ. Other exception vectors retain the existing fatal policy,
+including the one-shot test-only NMI return used by the isolated double-fault
+harness.
+
+Normal startup executes one INT3 after the kernel-root handoff with distinct
+sentinel values in every general-purpose register and DF set while IF remains
+clear. After IRETQ it verifies every GPR and the exact RSP, then captures
+RFLAGS before executing CLD and requires DF to be restored, IF to remain clear,
+and the architectural reserved bit to remain set. It also requires the
+breakpoint counter to equal exactly one. The QEMU/OVMF boot gate requires the
+serial marker emitted only after all of these runtime checks pass. This
+exercises the real exception stub, normalized frame, dispatcher, register
+restore, and architectural return rather than a source-text-only assertion.
+It does not enable external interrupt routing or alter the existing NMI,
+machine-check, or double-fault paths.

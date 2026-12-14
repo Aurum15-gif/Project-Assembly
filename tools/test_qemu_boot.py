@@ -64,6 +64,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_kernel_root_activated",
             "serial_kernel_root_walk_ready",
             "serial_kernel_root_isolation_ready",
+            "serial_breakpoint_exception_ready",
             "serial_irq_dispatch_smoke_ready",
             "serial_apic_timer_ready",
         )

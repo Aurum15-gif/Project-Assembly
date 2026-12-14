@@ -194,5 +194,7 @@ Notes:
 | M180 | Post-activation kernel-root self-walk | docs/MILESTONE_HISTORY.md |
 | M181 | Firmware isolation after activation | README.md |
 | M182 | Firmware-table aperture (hash-slot model, resolver, verification) — CLOSED, not required by the roadmap; #61/#63/#64/#71 reverted for failing checks | main commits |
+
 | M183 | BSP APIC timer-vector dispatch and one-second serial tick gate | docs/APIC_DISCOVERY.md + main commits |
 | M184 | Bound PIT channel-2 polling in the APIC timer reference window | docs/progress + main commits |
+| M185 | Recoverable kernel breakpoint exception and QEMU IRETQ smoke | docs/X86_64_EXCEPTION_HANDLING.md + docs/progress |

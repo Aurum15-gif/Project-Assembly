@@ -2,7 +2,7 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — Stage 1 APIC timer (Milestone 184)
+## Current milestone — Stage 1 exception handling (Milestone 185)
 
 The BSP local APIC timer is configured in periodic mode after the sealed
 kernel-root handoff. IDT vector 32 dispatches a registered callback, counts
@@ -12,6 +12,11 @@ x2APIC mode. A PIT channel-2 reference interval measures one second; each
 hanging startup if the PIT does not complete. Startup requires a nonzero tick
 count and reports it on serial before READY.
 
+M185 also verifies resumable kernel breakpoint delivery: the startup INT3
+smoke requires IRETQ to preserve all 15 general-purpose registers, RSP, and
+the tested DF/IF RFLAGS state. The serial marker is emitted only after these
+guest runtime checks pass.
+
 The xAPIC register page is admitted only through the exact guarded UC mapping
 transaction, including complete page-access registry reconstruction,
 all-root alias-manifest refresh, and lifecycle-ledger publication. x2APIC
@@ -19,10 +24,10 @@ uses architectural MSRs and skips the legacy MMIO mapping. Both legacy PICs
 remain masked. This milestone does not route external-device interrupts,
 send IPIs, or start APs.
 
-The source-level and QEMU boot-gate requirements are in place, but Stage 1 is
-not complete until the OVMF/QEMU done-when test passes with the one-second
-serial tick-count marker. Native assembly/link and `make check` validation
-also remain outstanding in the current execution environment.
+The Stage 1 done-when test passed on the merged M184 head in
+[native validation run #49205951441](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/49205951441).
+The additional M185 breakpoint context-preservation smoke is part of the
+current PR and remains unvalidated on its updated head.
 ## Roadmap
 
 The 1.0 goal and the ordered stages to reach it are in [ROADMAP.md](ROADMAP.md).
