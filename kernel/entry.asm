@@ -3637,6 +3637,8 @@ kernel_idle:
     call arch_serial_write_hex64
     jmp .ap_online_admission_complete
 .ap_online_admission_skipped:
+    cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
+    jne .ap_online_admission_failed
     lea rdi, [rel serial_ap_online_skipped]
     call arch_serial_write
     jmp .ap_online_admission_complete
