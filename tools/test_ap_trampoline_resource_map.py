@@ -689,6 +689,13 @@ class RuntimeMappingAdapterSourceTests(unittest.TestCase):
         self.assertIn("PAGING_INFO.root_physical", self.mapper)
         self.assertIn("PAGING_SPACE_INFO.mappings_pointer", self.mapper)
 
+    def test_fresh_journal_bypasses_pending_page_recovery(self):
+        fresh = self.mapper.split(
+            "mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.reserved], 0",
+            1,
+        )[1].split(".map_recover_mapping_pending:", 1)[0]
+        self.assertIn("jmp .map_begin", fresh)
+
     def test_mapping_recovery_verifies_before_retry_and_reverifies_commit(self):
         recover = self.mapper.split(".map_recover_mapping_pending:", 1)[1].split(
             ".map_recover_ledger_pending:", 1
