@@ -135,6 +135,7 @@ extern paging_validate_uefi_table_owner
 extern paging_resolve_uefi_identity
 extern paging_capture_context
 extern paging_walk_virtual
+extern paging_guard_check_range
 extern paging_resolve_uefi_identity
 extern paging_uefi_resolver_diag_stage
 extern paging_uefi_resolver_diag_descriptor_type
