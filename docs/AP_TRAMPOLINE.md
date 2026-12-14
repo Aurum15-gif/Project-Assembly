@@ -38,7 +38,7 @@ BSP snapshot, and revalidates the complete startup-resource root while BSP
 retains the mutation lock. Only after cache qualification succeeds
 does the AP publish CACHE_READY, descriptor-ready, and ARRIVED. BSP requires
 the mailbox's `LONG_MODE` state, the complete matching CPU-local tuple, and
-CACHE_READY before reporting arrival and releasing the lock. M197 initializes the AP-local scheduler context after cache qualification. M198 builds a normalized IRET frame at the top of the AP's ordinary RSP0 stack slice, then AP entry restores it with IRETQ after publishing ARRIVED. The initial idle thread receives the CPU-local pointer in RDI, verifies READY, publishes RUNNING, and parks with IF clear. BSP waits for RUNNING and verifies the frame contents, stack, selectors, and APIC identity before accepting startup. The AP remains OFFLINE and is not admitted to the SMP online inventory; no AP timer or preemptive dispatch is enabled.
+CACHE_READY before reporting arrival and releasing the lock. M197 initializes the AP-local scheduler context after cache qualification. M198 builds a normalized IRET frame at the bottom of the AP's ordinary RSP0 stack page, away from the active startup call stack, then AP entry restores it with IRETQ after publishing ARRIVED. The initial idle thread receives the CPU-local pointer in RDI, verifies READY, publishes RUNNING, and parks with IF clear. BSP waits for RUNNING and verifies the frame contents, stack, selectors, and APIC identity before accepting startup. The AP remains OFFLINE and is not admitted to the SMP online inventory; no AP timer or preemptive dispatch is enabled.
 
 ## UEFI low-memory image handoff (Milestone 76)
 
