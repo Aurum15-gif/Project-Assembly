@@ -200,3 +200,41 @@ ledger and all root entries are empty and the SMP quiescence proof succeeds.
 The root is already permanently RETIRING and non-mappable at that point.
 Detailed policy, ABI, and validation coverage are in
 `docs/AP_STACK_GUARD.md`.
+
+
+## Milestone 192 — startup maps the first AP's resources
+
+BSP startup now invokes ap_trampoline_resources_map after the private kernel
+root has been built but before it is sealed. The first enabled non-BSP MADT
+processor's four-page stack is mapped at 0xFFFFC00000001000; the single
+CPU-local backing page is mapped at 0xFFFFC00000010000, with the 128-byte
+object retaining its 0x123 offset. The immediately preceding stack page is
+reserved as the AP stack guard.
+
+The startup adapter classifies each callback page against the exact physical
+resource record and virtual request. It uses paging_plan_map_4k and
+paging_commit_map_full for one absent page at a time. A separate verifier
+walks the target root after every commit and requires an exact 4-KiB physical
+match, supervisor RW/NX permissions, PAT index zero, and effective WB cache
+policy. Only then does the mapper publish the one-page owner-tagged lifecycle
+row. The startup independently requires a LEDGERED transaction, complete
+mapped/ledgered counters, no pending tuple, and exactly five new mapping rows.
+
+Page-table allocation can advance the allocator epoch after the AP data pages
+were claimed. Resource initialization therefore treats the resource record's
+allocator generation as a lower bound, then revalidates both exact owner
+extents and requires the page-access registry to match the current allocator
+generation. This is not permission to adopt stale ownership.
+
+The startup refreshes the verified access registry after mapping, then calls
+ap_trampoline_resources_initialize under the BSP mutation lock. The
+initializer independently verifies writable supervisor NX effective-WB
+aliases in the still-active UEFI root, registers both aliases, and zeros the
+complete extents. Startup scans every qword in both physical extents and
+requires zero before reporting success.
+
+The mapping and initialization occur while the target kernel root remains
+inactive and unsealed. The mapped APIC ID must match the resource reservation
+and the later bounded INIT target. No trampoline mailbox is prepared, no SIPI
+is sent, and the AP remains offline. The concrete AP entry and resource bind
+are deferred until the next milestone supplies the AP entry contract.
