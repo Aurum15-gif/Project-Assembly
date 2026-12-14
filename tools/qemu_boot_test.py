@@ -21,6 +21,8 @@ from ovmf_firmware import are_distinct_files, resolve_ovmf_pair
 ROOT = Path(__file__).resolve().parents[1]
 READY_MARKER = "Project Assembly: kernel reached idle loop"
 APIC_TIMER_MARKER = "Project Assembly: APIC timer ticks counted on serial for 1 s:"
+SCHEDULER_MARKER = "Project Assembly: two kernel threads alternated output A-B-A-B"
+SCHEDULER_OUTPUT_SEQUENCE = "A\r\nB\r\nA\r\nB"
 # These ordered milestones define the startup work that must complete before
 # the kernel may claim READY. M176 runs the software activation-readiness
 # gate and M178 the kernel-root inventory handoff preflight. After the BSP CR3
@@ -56,6 +58,7 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ",
     "Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed",
     "Project Assembly: APIC timer ticks counted on serial for 1 s:",
+    SCHEDULER_MARKER,
 )
 FATAL_MARKERS = (
     "Project Assembly: fatal CPU exception; system halted",
@@ -96,6 +99,10 @@ def missing_boot_progress(output: str) -> tuple[str, ...]:
     pre_ready_output = output if ready_position < 0 else output[:ready_position]
     if APIC_TIMER_MARKER not in missing and apic_timer_tick_count(pre_ready_output) in (None, 0):
         missing.append(APIC_TIMER_MARKER)
+    scheduler_position = pre_ready_output.find(SCHEDULER_MARKER)
+    sequence_position = pre_ready_output.find(SCHEDULER_OUTPUT_SEQUENCE)
+    if scheduler_position >= 0 and (sequence_position < 0 or sequence_position > scheduler_position):
+        missing.append(SCHEDULER_MARKER)
     return tuple(missing)
 
 
@@ -124,6 +131,10 @@ def missing_exception_boot_progress(output: str) -> tuple[str, ...]:
     pre_ready_output = output if ready_position < 0 else output[:ready_position]
     if APIC_TIMER_MARKER not in missing and apic_timer_tick_count(pre_ready_output) in (None, 0):
         missing.append(APIC_TIMER_MARKER)
+    scheduler_position = pre_ready_output.find(SCHEDULER_MARKER)
+    sequence_position = pre_ready_output.find(SCHEDULER_OUTPUT_SEQUENCE)
+    if scheduler_position >= 0 and (sequence_position < 0 or sequence_position > scheduler_position):
+        missing.append(SCHEDULER_MARKER)
     return tuple(missing)
 
 
