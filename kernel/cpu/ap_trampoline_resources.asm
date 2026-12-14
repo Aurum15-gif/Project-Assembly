@@ -2432,9 +2432,10 @@ ap_trampoline_resources_map_entry:
     test dword [rsp + RI_LOCAL_RESULT + PAGING_RESULT.effective_flags], PAGING_RESULT_USER
     jnz .init_alias
     mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 4)
-    test dword [rsp + RI_LOCAL_RESULT + PAGING_RESULT.effective_flags], PAGING_RESULT_NO_EXECUTE
-    jz .init_alias
-    mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 5)
+    ; This is an inherited active-UEFI-root alias. Its firmware PTE may be
+    ; executable; startup does not rewrite that root. The AP extents themselves
+    ; were independently mapped RW/NX in the inactive target root.
+    mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 4)
 
     ; Require PAT index zero: PWT=PCD=PAT=0. For a large leaf, PAT is bit 12.
     mov rax, [rsp + RI_LOCAL_RESULT + PAGING_RESULT.leaf_entry]
@@ -2449,14 +2450,14 @@ ap_trampoline_resources_map_entry:
     test rax, (1 << 7)
     jnz .init_alias
 %%cache_check:
-    mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 6)
+    mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 5)
     mov rdi, [rsp + RI_LOCAL_CACHE_INFO]
     mov rsi, [rsp + RI_LOCAL_PHYSICAL]
     mov edx, PAGE_ALLOCATOR_PAGE_SIZE
     call cache_policy_range_is_wb
     test eax, eax
     jnz .init_alias
-    mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 7)
+    mov dword [rel ap_trampoline_resources_init_debug_stage], (%4 + 6)
     inc qword [rsp + RI_LOCAL_INDEX]
     jmp %%page_loop
 %%done:
