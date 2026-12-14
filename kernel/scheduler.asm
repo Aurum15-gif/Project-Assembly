@@ -41,7 +41,28 @@ kernel_scheduler_ap_init:
 
     mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_BUSY
     mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_OFFLINE
-    mov qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_thread], 0
+
+    ; Build the first per-CPU thread's normalized IRET frame at the top of
+    ; the ordinary RSP0 stack slice, above the three lower IST stack slices.
+    mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
+    mov rsi, rax
+    sub rsi, IRQ_FRAME_size
+    mov rdi, rsi
+    xor eax, eax
+    mov ecx, IRQ_FRAME_size / 8
+    cld
+    rep stosq
+    mov rdi, rsi
+    mov [rdi + IRQ_FRAME_RDI_OFFSET], rbx
+    lea rax, [rel kernel_scheduler_ap_idle]
+    mov [rdi + IRQ_FRAME_RIP_OFFSET], rax
+    mov qword [rdi + IRQ_FRAME_CS_OFFSET], BSP_KERNEL_CS_SELECTOR
+    mov qword [rdi + IRQ_FRAME_RFLAGS_OFFSET], 0x2
+    mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
+    sub rax, 8
+    mov [rdi + IRQ_FRAME_RSP_OFFSET], rax
+    mov qword [rdi + IRQ_FRAME_SS_OFFSET], BSP_KERNEL_DS_SELECTOR
+    mov [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_thread], rdi
     lea rax, [rel kernel_scheduler_ap_idle]
     mov [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_idle_entry], rax
     mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
@@ -81,9 +102,21 @@ kernel_scheduler_ap_init:
 ; Future per-CPU idle-thread entry. It is recorded in each AP's scheduler
 ; context now; admission and timer-driven dispatch remain a later milestone.
 kernel_scheduler_ap_idle:
-    sti
+    ; Entered through the synthetic IRQ_FRAME with IF clear. Publish that the
+    ; per-CPU idle thread is executing before the BSP accepts AP startup.
+    mov r12, rdi
+    cmp dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_READY
+    jne .ap_scheduler_idle_fault
+    mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING
+    mfence
 .ap_scheduler_idle_loop:
+    cli
     hlt
+    jmp .ap_scheduler_idle_loop
+.ap_scheduler_idle_fault:
+    mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error], 7
+    mfence
+    mov dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FAILED
     jmp .ap_scheduler_idle_loop
 
 ; Synthetic IRQ frames enter each thread with SysV RSP mod 16 = 8.
