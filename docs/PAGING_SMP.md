@@ -37,10 +37,12 @@ The allocator's claim/release operations also consult the SMP gate, so they
 fail closed until the SMP coordinator is READY and while any shootdown is
 pending or poisoned.
 
-The lock is non-reentrant. M198 enters the first AP's local idle thread
-through a verified IRET frame, but the AP remains OFFLINE: per-CPU dispatch,
-scheduler timer delivery, and online admission are not enabled. Interrupt/NMI
-reentrancy is not supported. All current protected callers must
+The lock is non-reentrant. M199 admits the first AP only after the
+write-once TLB-IPI sender is installed. The AP calls the online API itself
+with IF clear, and enables interrupts only after its CPU record and active
+root are published ONLINE. The AP can now receive TLB IPIs, but per-CPU timer
+delivery, scheduler dispatch, and a real remote shootdown remain future work.
+Interrupt/NMI reentrancy is not supported. All current protected callers must
 enter with interrupts disabled and must not call back into a lock-taking path.
 
 ## CPU inventory and root membership
@@ -48,9 +50,11 @@ enter with interrupts disabled and must not call back into a lock-taking path.
 `paging_smp_init` consumes the already validated MADT processor inventory and
 requires the executing APIC ID to appear exactly once. It rejects duplicate
 APIC IDs, truncated or malformed processor records, capacity overflow, and
-caller-storage overlap before publishing the SMP record. Only the BSP starts
-ONLINE and names the inherited firmware root. Other included MADT processors
-remain PRESENT/OFFLINE with zero active-root and mailbox fields.
+caller-storage overlap before publishing the SMP record. Initialization starts with only the BSP ONLINE and naming the active kernel
+root. Other included MADT processors remain PRESENT/OFFLINE with zero active-
+root and mailbox fields. M199 admits the first SIPI-launched AP only after the
+IPI callback is immutable and the AP proves its own current CR3/root generation
+under the mutation lock.
 
 The coordinator currently permits online membership only for the validated
 `ACTIVE | FIRMWARE_COVERED` firmware-root descriptor. Inactive address-space
