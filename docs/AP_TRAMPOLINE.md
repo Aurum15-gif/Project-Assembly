@@ -15,9 +15,10 @@ allocate one `EfiLoaderData` page with `AllocateMaxAddress`, and copy exactly
 reads and probes one additional byte to reject oversized files. The loader
 validates the immutable image header and canonical EMPTY mailbox, then publishes
 the physical base/size in BootInfo v2 and records an explicit reservation in
-the memory inventory. The page is loaded but is not executed. M189 adds a bounded INIT
-assert/deassert transport smoke to the first enabled non-BSP processor; the AP
-is left waiting for SIPI. Kernel startup still does not call
+the memory inventory. The page is loaded but is not executed. M189 adds bounded INIT assert/deassert
+transport to the first enabled non-BSP processor; the AP is left waiting for
+SIPI. M191 reserves that AP's physical stack and CPU-local extents, but does not
+map or initialize them. Kernel startup still does not call
 `ap_trampoline_prepare`, send SIPI, or execute an AP entry. Host
 source-contract tests do not establish UEFI firmware behavior or actual
 assembly correctness.
@@ -33,9 +34,10 @@ block. Memory inventory reserves the interval as a fifth explicit boot-owned
 overlay, in addition to the UEFI `EfiLoaderData` descriptor classification.
 
 The handoff is storage preparation. M189 proves bounded INIT delivery to an
-enabled AP, but the kernel has not yet proved the low page is identity-mapped
-in the AP transition root, prepared a launch mailbox, created per-AP stacks,
-or sent a SIPI.
+enabled AP and M191 reserves its physical stack and CPU-local extents. The
+kernel has not yet proved the low page is identity-mapped in the AP transition
+root, mapped or initialized those extents, prepared a launch mailbox, or sent
+a SIPI.
 
 ## Image layout
 
@@ -378,3 +380,31 @@ modified.
 ### Milestone 81 pagewise adapter refinement
 
 The concrete adapter must call `paging_plan_map_4k` and `paging_commit_map_full` for each 4-KiB page, in virtual-address order, because the commit backend consumes one immutable `PAGING_EDIT_PLAN` per leaf. It must persist which leaves were newly committed versus independently verified exact-existing mappings. Rollback may remove only leaves newly committed by the same transaction; exact-existing leaves are never transaction-owned. A commit whose post-store proof is uncertain stops the extent immediately and requires a fresh target-root walk before continuing. The current unmap API requires a ledger entry, so the adapter must register each newly committed page before advancing. AP-owned destination VAs must be empty; exact-existing mappings cannot be adopted because the ledger has no borrowed-mapping ownership bit. Per-page records consume the ledger capacity (hard maximum 256; configured capacity may be lower). This is a reference-contract refinement only; the NASM adapter is not yet implemented.
+
+
+## Milestone 191 — retain the first AP's physical execution resources
+
+BSP startup now selects the first enabled non-BSP processor from the validated
+MADT and calls the ap_trampoline_resources_allocate routine under the
+owner-verified paging mutation lock with IF clear. The persistent resource
+record reserves a 16-KiB stack (four contiguous pages) and a 128-byte
+CPU-local object. Its canonical placeholder VA has a 0x123 offset, so the
+allocator's page-rounding logic is exercised while preserving the future
+mapping offset. The allocator tags the extents PAGE_OWNER_AP_STACK and
+PAGE_OWNER_AP_CPU_LOCAL and publishes READY only after both claims and the
+allocator-generation checks succeed.
+
+Startup independently checks the READY record, the expected four-/one-page
+counts, the final allocator generation, and the two exact appended owner-ledger
+rows before emitting the reservation marker. This happens before
+page_access_init snapshots the allocator generation, so the registry is
+not made stale by the new claims. If the MADT has no enabled AP candidate,
+startup reports an explicit skip. A malformed candidate inventory, lock
+failure, allocation error, or inconsistent owner ledger halts startup.
+
+This milestone reserves physical ownership only. It does not map either extent
+into the kernel root, register writable aliases, zero resource contents,
+prepare the trampoline mailbox, send SIPI, or change PAGING_SMP_INFO.online_count.
+The AP remains PRESENT/OFFLINE. The QEMU gate requires the resource reservation
+APIC ID to match the subsequent INIT target and checks the live serial marker;
+it does not claim AP execution.

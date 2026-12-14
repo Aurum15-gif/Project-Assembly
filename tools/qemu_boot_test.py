@@ -24,6 +24,9 @@ APIC_TIMER_MARKER = "Project Assembly: APIC timer ticks counted on serial for 1 
 AP_INIT_MARKER = "Project Assembly: BSP INIT delivered to APIC ID:"
 AP_INIT_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; INIT transport skipped"
 AP_INIT_COMPLETE_MARKER = "Project Assembly: AP INIT startup gate complete"
+AP_RESOURCE_RESERVED_MARKER = "Project Assembly: AP startup resources reserved for APIC ID:"
+AP_RESOURCE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP startup resources skipped"
+AP_RESOURCE_GATE_MARKER = "Project Assembly: AP startup resource reservation gate complete"
 SCHEDULER_MARKER = "Project Assembly: two kernel threads alternated output A-B-A-B"
 SCHEDULER_OUTPUT_SEQUENCE = "A\nB\nA\nB"
 # These ordered milestones define the startup work that must complete before
@@ -44,6 +47,7 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: physical page allocator allocate/release runtime smoke passed",
     "Project Assembly: AP stack/CPU-local physical resource reservation runtime smoke passed",
     "Project Assembly: AP resource zeroing rejected without a verified writable-WB access alias",
+    AP_RESOURCE_GATE_MARKER,
     "Project Assembly: verified page-access registry initialized; no mappings yet",
     "Project Assembly: inactive address-space initialization rejected the active CR3 root without touching mapping storage",
     "Project Assembly: allocator-owned empty inactive root registered with an empty mapping ledger; not activation-ready",
@@ -70,6 +74,7 @@ FATAL_MARKERS = (
     "Project Assembly: kernel halted during startup",
     "Project Assembly: BSP TLB IPI transport or self-delivery failed",
     "Project Assembly: BSP AP INIT transport failed",
+    "Project Assembly: AP startup resource reservation failed",
 )
 
 
@@ -113,6 +118,31 @@ def missing_ap_init_progress(output: str) -> tuple[str, ...]:
     return ()
 
 
+def ap_startup_resource_target_id(output: str) -> int | None:
+    """Parse the APIC ID whose stack and CPU-local extents were retained."""
+    marker_at = output.find(AP_RESOURCE_RESERVED_MARKER)
+    if marker_at < 0:
+        return None
+    value_start = marker_at + len(AP_RESOURCE_RESERVED_MARKER)
+    match = re.match(r" ([0-9A-Fa-f]{16})\r?\n", output[value_start:])
+    return int(match.group(1), 16) if match else None
+
+
+def missing_ap_startup_resource_progress(output: str) -> tuple[str, ...]:
+    """Require a retained resource reservation for the same AP as INIT."""
+    reserved = AP_RESOURCE_RESERVED_MARKER in output
+    skipped = AP_RESOURCE_SKIPPED_MARKER in output
+    if reserved == skipped:
+        return (AP_RESOURCE_RESERVED_MARKER,)
+    if skipped:
+        return () if AP_INIT_SKIPPED_MARKER in output else (AP_RESOURCE_RESERVED_MARKER,)
+    resource_id = ap_startup_resource_target_id(output)
+    init_id = ap_init_target_id(output)
+    if resource_id is None or init_id is None or resource_id != init_id:
+        return (AP_RESOURCE_RESERVED_MARKER,)
+    return ()
+
+
 def missing_boot_progress(output: str) -> tuple[str, ...]:
     """Return required startup markers that are missing, out of order, or invalid."""
     cursor = 0
@@ -128,6 +158,7 @@ def missing_boot_progress(output: str) -> tuple[str, ...]:
     if APIC_TIMER_MARKER not in missing and apic_timer_tick_count(pre_ready_output) in (None, 0):
         missing.append(APIC_TIMER_MARKER)
     missing.extend(missing_ap_init_progress(pre_ready_output))
+    missing.extend(missing_ap_startup_resource_progress(pre_ready_output))
     normalized_pre_ready = pre_ready_output.replace("\r\n", "\n").replace("\r", "\n")
     scheduler_position = normalized_pre_ready.find(SCHEDULER_MARKER)
     sequence_position = normalized_pre_ready.find(SCHEDULER_OUTPUT_SEQUENCE)
@@ -162,6 +193,7 @@ def missing_exception_boot_progress(output: str) -> tuple[str, ...]:
     if APIC_TIMER_MARKER not in missing and apic_timer_tick_count(pre_ready_output) in (None, 0):
         missing.append(APIC_TIMER_MARKER)
     missing.extend(missing_ap_init_progress(pre_ready_output))
+    missing.extend(missing_ap_startup_resource_progress(pre_ready_output))
     normalized_pre_ready = pre_ready_output.replace("\r\n", "\n").replace("\r", "\n")
     scheduler_position = normalized_pre_ready.find(SCHEDULER_MARKER)
     sequence_position = normalized_pre_ready.find(SCHEDULER_OUTPUT_SEQUENCE)

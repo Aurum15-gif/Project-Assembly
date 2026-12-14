@@ -20,11 +20,15 @@ M188 establishes bounded BSP TLB-IPI delivery and verifies real self-delivery.
 M189 establishes bounded INIT assert/deassert delivery to an enabled AP while
 leaving that AP waiting for SIPI. M190 adds bounded xAPIC/x2APIC SIPI delivery
 for a READY mailbox published by the existing trampoline preparation helper.
-The sender is not yet connected to BSP startup. Remaining Stage 3 work is to
-wire AP resource preparation and SIPI launch into startup, execute and validate
-the AP entry, install per-CPU GDT/TSS/IST and scheduler state, admit APs, and
-implement remote TLB shootdown. Stage 3 remains incomplete until every QEMU
-vCPU is online and runs threads.
+M191 connects the allocator's AP resource reservation to startup and retains a
+four-page stack plus the page-rounded CPU-local extent for the first enabled
+non-BSP processor. The QEMU gate verifies both dedicated owner-ledger rows and
+the matching APIC target. The extents are not yet mapped or initialized, and
+startup still does not prepare a mailbox or send SIPI. Remaining Stage 3 work
+is to map and initialize those resources, prepare and launch the trampoline,
+execute and validate the AP entry, install per-CPU GDT/TSS/IST and scheduler
+state, admit APs, and implement remote TLB shootdown. Stage 3 remains incomplete
+until every QEMU vCPU is online and runs threads.
 
 ## Rules for every stage
 

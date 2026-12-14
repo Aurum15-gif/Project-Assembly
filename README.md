@@ -2,15 +2,16 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — Stage 3 bounded AP SIPI transport (Milestone 190)
+## Current milestone — Stage 3 AP startup resource reservation (Milestone 191)
 
-M190 adds a bounded xAPIC/x2APIC SIPI sender that accepts only a READY mailbox
-published by the validated trampoline preparation helper. It checks the
-low-memory page/vector, destination APIC ID, mode, CR3, stack, entry, CPU-local
-pointer, and launch/root generations before sending two SIPIs with bounded ICR
-polling and a PIT-referenced 200-us interval. The sender is not yet connected
-to BSP startup; APs remain offline and the QEMU boot gate still validates INIT
-delivery only.
+M191 connects the real AP resource allocator to BSP startup. When the MADT
+contains an enabled non-BSP processor, startup retains a four-page AP stack and
+a page-rounded CPU-local extent under their dedicated allocator owner IDs.
+The QEMU boot gate checks the reported APIC ID against the later INIT target
+and requires the allocator generation and both owner-ledger entries to match.
+The reservation happens before the verified page-access registry snapshots the
+allocator generation. Pages are not yet mapped, initialized, or launched;
+APs remain offline while the next milestone connects mapping and mailbox prep.
 
 ## Latest completed milestone — Stage 3 BSP TLB IPI transport (Milestone 188)
 
@@ -20,7 +21,7 @@ The milestone also corrected the BSP root metadata handoff, CPU inventory
 alignment, and active kernel-covered root validation. Native validation run
 [#49219993115](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/49219993115)
 passed all required checks, including normal boot, NMI, machine-check, and
-double-fault delivery. APs remain PRESENT/OFFLINE after bounded INIT delivery; M190 now supplies the SIPI transport, while startup integration and AP entry execution remain outstanding.
+double-fault delivery. M191 now retains the first enabled AP's stack and CPU-local physical extents at startup; APs remain PRESENT/OFFLINE until mapping, mailbox preparation, and SIPI launch are integrated.
 
 ## Previous completed milestone — Stage 2 scheduler and kernel threads (Milestone 187)
 

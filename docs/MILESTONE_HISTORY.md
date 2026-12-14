@@ -609,3 +609,16 @@ Added `paging_root_set_finalize_retired` for empty, retired, inactive roots. It 
 - Added 32 reference/source-contract tests for single-owner containment, alias conflicts, partial/split ownership, cache attributes, reservation overlaps, and malformed metadata.
 
 ## PCIe ECAM UC aperture-policy preflight (Milestone 63)
+
+
+## M191 — retain first AP execution resources at startup
+
+The BSP now reserves a persistent 16-KiB AP stack and a 128-byte CPU-local
+extent for the first enabled non-BSP MADT processor. The real allocator runs
+under the owner-verified mutation lock before the verified page-access registry
+captures the allocator generation. Startup independently validates the READY
+resource record, page counts, allocator epoch, and exact PAGE_OWNER_AP_STACK
+and PAGE_OWNER_AP_CPU_LOCAL owner-ledger rows. QEMU requires the resource APIC
+ID to match the subsequent INIT target. No page is mapped, zeroed, or launched;
+the AP remains offline. Native validation and QEMU results are recorded in the
+M191 progress note after CI completes.
