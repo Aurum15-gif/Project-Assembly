@@ -2079,8 +2079,8 @@ ap_trampoline_resources_map_entry:
     mov [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address], rcx
     mfence
     mov rdi, [rsp + 56]
-    mov rsi, [rsp + 104]
-    mov rdx, [rsp + 112]
+    mov rsi, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address]
+    mov rdx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address]
     mov ecx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
     mov r8, [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.cookie]
     call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.map_page]
@@ -2095,8 +2095,8 @@ ap_trampoline_resources_map_entry:
     ; As above, do not create a ledger record until independent verification
     ; observes this exact CPU-local leaf in the inactive target root.
     mov rdi, [rsp + 56]
-    mov rsi, [rsp + 104]
-    mov rdx, [rsp + 112]
+    mov rsi, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address]
+    mov rdx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address]
     mov ecx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
     mov r8, [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.cookie]
     call qword [rbx + AP_TRAMPOLINE_MAP_ADAPTER_CONTEXT.verify_page]
@@ -2105,8 +2105,8 @@ ap_trampoline_resources_map_entry:
     inc qword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count]
     mov rdi, r15
     mov rsi, rbp
-    mov rdx, [rsp + 104]
-    mov rcx, [rsp + 112]
+    mov rdx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address]
+    mov rcx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address]
     mov r8d, PAGE_OWNER_AP_CPU_LOCAL
     call ap_trampoline_resources_register_map_page
     test eax, eax
