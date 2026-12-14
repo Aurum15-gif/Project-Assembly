@@ -42,6 +42,10 @@
 %define ELF64_EHDR_PHENTSIZE            54
 %define ELF64_EHDR_PHNUM                56
 
+%if ELF64_EHDR_SIZE != 64 || ELF64_EHDR_EHSIZE != 52
+    %error "ELF64 header size/field-offset ABI changed"
+%endif
+
 %define ELF64_PHDR_TYPE                 0
 %define ELF64_PHDR_FLAGS                4
 %define ELF64_PHDR_OFFSET               8
