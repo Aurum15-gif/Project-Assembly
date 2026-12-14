@@ -50,7 +50,8 @@ apic_enable_local:
     bt rbx, 10
     jc .local_apic_state
     mov rax, rbx
-    and rax, APIC_BASE_PHYSICAL_MASK
+    mov rdx, APIC_BASE_PHYSICAL_MASK
+    and rax, rdx
     cmp rax, [rel apic_info_record + APIC_INFO.local_apic_base]
     jne .local_apic_base
     mov rbx, [rel apic_info_record + APIC_INFO.local_apic_base]
@@ -67,7 +68,8 @@ apic_enable_local:
     ret
 .local_apic_x2:
     mov rax, rbx
-    and rax, APIC_BASE_PHYSICAL_MASK
+    mov rdx, APIC_BASE_PHYSICAL_MASK
+    and rax, rdx
     cmp rax, [rel apic_info_record + APIC_INFO.local_apic_base]
     jne .local_apic_base
     bt rbx, 10
