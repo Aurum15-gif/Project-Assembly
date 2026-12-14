@@ -1833,6 +1833,15 @@ kernel_entry:
     call arch_serial_write
     mov edi, [rel ap_startup_map_status]
     call arch_serial_write_hex64
+    cmp dword [rel ap_startup_map_status], AP_TRAMPOLINE_RESOURCE_STATUS_MAP_FAILED
+    jne .ap_startup_map_guard_detail
+    lea rdi, [rel serial_ap_startup_map_callback_detail]
+    call arch_serial_write
+    mov edi, [rel ap_startup_map_callback_stage]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_map_callback_status]
+    call arch_serial_write_hex64
+.ap_startup_map_guard_detail:
     cmp dword [rel ap_startup_map_status], AP_TRAMPOLINE_RESOURCE_STATUS_GUARD
     jne .ap_startup_map_halt
     lea rdi, [rel serial_ap_startup_guard_detail]
@@ -3011,12 +3020,14 @@ ap_startup_map_page:
     mov dword [rax + PAGING_EDIT_CONTEXT.flags], PAGING_EDIT_CONTEXT_VALID
     mov qword [rax + PAGING_EDIT_CONTEXT.reserved], 0
 
+    mov dword [rel ap_startup_map_callback_stage], 1
     mov rdi, rax
     mov rsi, rbp
     mov rdx, r12
     mov ecx, r13d
     mov r8, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.plan_scratch]
     call paging_plan_map_4k
+    mov [rel ap_startup_map_callback_status], eax
     test eax, eax
     jnz .map_callback_plan_error
     mov rax, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.plan_scratch]
@@ -3030,9 +3041,11 @@ ap_startup_map_page:
     lea rdx, [rel direct_map_commit_context]
     cmp rdi, rdx
     jne .map_callback_invalid
+    mov dword [rel ap_startup_map_callback_stage], 2
     mov rsi, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.plan_scratch]
     mov rdx, [r14 + AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.table_alloc_context]
     call paging_commit_map_full
+    mov [rel ap_startup_map_callback_status], eax
     test eax, eax
     jnz .map_callback_failed
     mov eax, AP_TRAMPOLINE_MAP_ADAPTER_RESULT_COMMITTED
@@ -3044,6 +3057,8 @@ ap_startup_map_page:
     mov eax, AP_TRAMPOLINE_MAP_ADAPTER_RESULT_EXISTING
     jmp .map_callback_return
 .map_callback_invalid:
+    mov dword [rel ap_startup_map_callback_stage], 3
+    mov dword [rel ap_startup_map_callback_status], 1
 .map_callback_failed:
     mov eax, AP_TRAMPOLINE_MAP_ADAPTER_RESULT_FAILED
 .map_callback_return:
@@ -3570,6 +3585,8 @@ serial_ap_startup_resource_mapping_failed:
     db 'Project Assembly: AP startup resource mapping or initialization failed; stage (hex): ', 0
 serial_ap_startup_guard_detail:
     db 'Project Assembly: AP stack guard reservation status (hex): ', 0
+serial_ap_startup_map_callback_detail:
+    db 'Project Assembly: AP map callback stage/status (hex): ', 0
 serial_ap_startup_resources_failed:
     db 'Project Assembly: AP startup resource reservation failed; stage (hex): ', 0
 serial_page_allocator_unavailable:
@@ -3903,6 +3920,10 @@ ap_startup_map_result:
     resb PAGING_RESULT_size
 alignb 16
 ap_startup_map_status:
+    resd 1
+ap_startup_map_callback_stage:
+    resd 1
+ap_startup_map_callback_status:
     resd 1
 ap_startup_init_status:
     resd 1
