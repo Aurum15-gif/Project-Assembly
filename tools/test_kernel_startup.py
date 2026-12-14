@@ -299,7 +299,7 @@ class KernelStartupContractTests(unittest.TestCase):
         )[0]
         online_call = ap_idle.index("call paging_smp_cpu_online")
         online_flag = ap_idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ONLINE")
-        sti = ap_idle.index("\\n    sti\\n")
+        sti = ap_idle.index("\n    sti\n")
         interrupt_ready = ap_idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_INTERRUPTS_ENABLED")
         self.assertLess(online_call, online_flag)
         self.assertLess(online_flag, sti)
