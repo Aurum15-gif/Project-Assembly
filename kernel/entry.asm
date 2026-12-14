@@ -2447,6 +2447,13 @@ kernel_idle:
     test eax, eax
     jnz .kernel_root_activation_failed
 
+    ; The verified access rows above were identity aliases in the UEFI root.
+    ; CR3 handoff invalidates that alias evidence; the AP resources themselves
+    ; remain mapped at their dedicated VAs in the now-active kernel root.
+    mov dword [rel page_access_info_record + PAGE_ACCESS_INFO.flags], 0
+    mov dword [rel page_access_info_record + PAGE_ACCESS_INFO.mapping_count], 0
+    mov qword [rel page_access_info_record + PAGE_ACCESS_INFO.allocator_generation], 0
+
     lea rdi, [rel serial_kernel_root_activated]
     call arch_serial_write
     lea rdi, [rel serial_kernel_root_cr3]
