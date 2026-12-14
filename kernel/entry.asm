@@ -3377,8 +3377,9 @@ kernel_idle:
     jne .ap_trampoline_arrival_bad_record
     cmp qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_thread], 0
     jne .ap_trampoline_arrival_bad_record
-    cmp qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_idle_entry], 0
-    je .ap_trampoline_arrival_bad_record
+    lea rax, [rel kernel_scheduler_ap_idle]
+    cmp [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_idle_entry], rax
+    jne .ap_trampoline_arrival_bad_record
     mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_idle_stack_top]
     cmp rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
     jne .ap_trampoline_arrival_bad_record
