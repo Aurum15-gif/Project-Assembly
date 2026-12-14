@@ -220,14 +220,20 @@ arch_init_ap_descriptors:
     jz .ap_descriptor_invalid
     test rsi, rsi
     jz .ap_descriptor_invalid
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .ap_descriptor_invalid
     push rbx
     mov rbx, rdi
 
     ; Build a private GDT: null, kernel code, kernel data, and this CPU's TSS.
     lea r8, [rbx + AP_TRAMPOLINE_CPU_LOCAL.gdt]
     mov qword [r8], 0
-    mov qword [r8 + 8], BSP_GDT_CODE_DESCRIPTOR
-    mov qword [r8 + 16], BSP_GDT_DATA_DESCRIPTOR
+    mov rax, BSP_GDT_CODE_DESCRIPTOR
+    mov [r8 + 8], rax
+    mov rax, BSP_GDT_DATA_DESCRIPTOR
+    mov [r8 + 16], rax
     lea r9, [rbx + AP_TRAMPOLINE_CPU_LOCAL.tss]
     mov word [r8 + 24], BSP_TSS_LIMIT
     mov rax, r9
@@ -276,11 +282,33 @@ arch_init_ap_descriptors:
     mov gs, ax
     mov ax, BSP_TSS_SELECTOR
     ltr ax
-    lidt [rel idtr]
+    str ax
+    cmp ax, BSP_TSS_SELECTOR
+    jne .ap_descriptor_bad_state
+    cmp byte [r8 + 29], BSP_GDT_TSS_ACCESS_BUSY
+    jne .ap_descriptor_bad_state
+    sgdt [rbx + AP_TRAMPOLINE_CPU_LOCAL.gdtr]
+    cmp word [rbx + AP_TRAMPOLINE_CPU_LOCAL.gdtr], BSP_GDT_BYTE_SIZE - 1
+    jne .ap_descriptor_bad_state
+    cmp [rbx + AP_TRAMPOLINE_CPU_LOCAL.gdtr + 2], r8
+    jne .ap_descriptor_bad_state
+    mov word [rbx + AP_TRAMPOLINE_CPU_LOCAL.idtr], BSP_IDT_BYTE_SIZE - 1
+    lea rdx, [rel idt_table]
+    mov [rbx + AP_TRAMPOLINE_CPU_LOCAL.idtr + 2], rdx
+    lidt [rbx + AP_TRAMPOLINE_CPU_LOCAL.idtr]
+    sidt [rbx + AP_TRAMPOLINE_CPU_LOCAL.idtr]
+    cmp word [rbx + AP_TRAMPOLINE_CPU_LOCAL.idtr], BSP_IDT_BYTE_SIZE - 1
+    jne .ap_descriptor_bad_state
+    cmp [rbx + AP_TRAMPOLINE_CPU_LOCAL.idtr + 2], rdx
+    jne .ap_descriptor_bad_state
     xor eax, eax
     pop rbx
     ret
 
+ .ap_descriptor_bad_state:
+    mov eax, 1
+    pop rbx
+    ret
 .ap_descriptor_bad_stack:
     mov eax, 1
     pop rbx
