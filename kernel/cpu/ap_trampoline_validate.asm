@@ -392,10 +392,8 @@ ap_trampoline_validate_page:
     cmp dword [rdx + MEMORY_RANGE.type], EFI_LOADER_DATA
     jne .page_bad
     mov rsi, [rdx + MEMORY_RANGE.attributes]
-    mov eax, esi
-    and eax, 0x1F
-    cmp eax, EFI_MEMORY_WB
-    jne .page_bad
+    test rsi, EFI_MEMORY_WB
+    jz .page_bad
     test rsi, (EFI_MEMORY_RP | EFI_MEMORY_WP | EFI_MEMORY_RO | EFI_MEMORY_NV | EFI_MEMORY_SP | EFI_MEMORY_CPU_CRYPTO | EFI_MEMORY_HOT_PLUGGABLE | EFI_MEMORY_XP)
     jnz .page_bad
     bt qword [rdx + MEMORY_RANGE.attributes], 62
