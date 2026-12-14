@@ -34,6 +34,9 @@ GLOBAL page_access_init
 GLOBAL page_access_register_verified
 GLOBAL page_access_zero_owned
 GLOBAL page_access_owner_contains
+EXTERN ap_trampoline_resources_init_debug_zero_expected
+EXTERN ap_trampoline_resources_init_debug_zero_actual
+EXTERN ap_trampoline_resources_init_debug_zero_index
 
 SECTION .text
 
@@ -1155,6 +1158,11 @@ page_access_zero_owned:
     mov r8d, PAGE_ACCESS_ERROR_NOT_MAPPED
     jmp .zero_fail_set
 .zero_fail_owner_mismatch:
+    mov [rel ap_trampoline_resources_init_debug_zero_expected], r14d
+    mov eax, [rsp + 44]
+    mov [rel ap_trampoline_resources_init_debug_zero_actual], eax
+    mov eax, [rsp + 48]
+    mov [rel ap_trampoline_resources_init_debug_zero_index], eax
     mov r8d, PAGE_ACCESS_ERROR_OWNER_MISMATCH
     jmp .zero_fail_set
 .zero_fail_ledger:
