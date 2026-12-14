@@ -232,12 +232,13 @@ required before READY.
 ## Validation boundary
 
 `tools/test_apic_discovery.py` provides a Python reference model and source
-contracts for read-only mode discovery. `tools/test_irq_dispatch.py` and
-`tools/test_kernel_startup.py` cover vector-32 software/hardware dispatch,
-mode-specific EOI, guarded xAPIC access, and the one-second timer marker.
-`tools/qemu_boot_test.py` requires the nonzero serial tick-count marker before
-READY. These source tests do not execute NASM or hardware registers; the
-OVMF/QEMU done-when test and native assembly/link remain required.
+contracts for read-only discovery plus bounded fixed-IPI transport.
+`tools/test_irq_dispatch.py` covers vector-32 and vector-0xF1 dispatch,
+mode-specific EOI, and normalized frame behavior. `tools/test_kernel_startup.py`
+covers the post-handoff timer path. `tools/qemu_boot_test.py` requires both
+the nonzero serial tick-count marker and the BSP self-IPI delivery marker
+before READY. These source tests do not execute NASM or hardware registers;
+native assembly/link and OVMF/QEMU validation remain required.
 
 
 ### Allocator generation and final address-space seal
