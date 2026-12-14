@@ -11,7 +11,7 @@ global kernel_scheduler_ap_init
 global kernel_scheduler_ap_idle
 extern arch_serial_write
 extern kernel_scheduler_report_ready
-extern paging_smp_global_info_pointer
+extern paging_smp_info_record
 extern paging_smp_cpu_online
 section .text progbits alloc exec nowrite align=16
 
@@ -122,7 +122,7 @@ kernel_scheduler_ap_idle:
     ; The BSP installs the immutable TLB-IPI sender before requesting admission.
     ; This CPU publishes its own active root while IF is clear, then enables
     ; interrupts only after the SMP inventory marks it ONLINE.
-    mov rdi, [rel paging_smp_global_info_pointer]
+    lea rdi, [rel paging_smp_info_record]
     mov esi, [r12 + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
     mov rdx, cr3
     and rdx, -4096
