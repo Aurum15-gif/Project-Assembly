@@ -217,6 +217,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_ap_scheduler_idle_running",
             "serial_ap_init_complete",
             "serial_tlb_ipi_ready",
+            "serial_ap_online",
             "serial_scheduler_ready",
         )
         self.assertEqual(len(serial_labels), len(BOOT_PROGRESS_MARKERS))
