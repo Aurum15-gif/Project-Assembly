@@ -143,6 +143,30 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertLess(idle.index("sti"), idle.index("cli"))
         self.assertLess(idle.index("cli"), idle.index("serial_apic_timer_ready"))
 
+    def test_pit_reference_poll_is_bounded_and_fails_closed(self):
+        idle = ENTRY.split("kernel_idle:", 1)[1]
+        wait = idle.split(".apic_timer_pit_wait:", 1)[1].split(
+            ".apic_timer_pit_complete:", 1
+        )[0]
+        for token in (
+            "mov r8d, 0x01000000",
+            ".apic_timer_pit_poll:",
+            "in al, dx",
+            "test al, 0x20",
+            "dec r8d",
+            "jnz .apic_timer_pit_poll",
+            "jmp .apic_timer_failed",
+        ):
+            self.assertIn(token, wait)
+        self.assertNotIn("jz .apic_timer_pit_wait", wait)
+        self.assertLess(wait.index("mov r8d, 0x01000000"), wait.index(".apic_timer_pit_poll:"))
+        self.assertLess(wait.index("dec r8d"), wait.index("jmp .apic_timer_failed"))
+        # The normalized IRQ stub must preserve the timeout register while
+        # hardware timer deliveries interrupt the PIT polling loop.
+        stub = ARCH.split("isr_timer_irq32:", 1)[1].split("isr_common_end:", 1)[0]
+        self.assertIn("push r8", stub)
+        self.assertIn("pop r8", stub)
+
     def test_qemu_gate_requires_the_dispatch_marker(self):
         self.assertIn(
             "Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed",
