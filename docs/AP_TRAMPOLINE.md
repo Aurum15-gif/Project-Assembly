@@ -327,9 +327,9 @@ not create a stack guard page.
 
 The host reference suite models these transitions, including committed-but-
 unledgered outcomes, ledger-only recovery, and the writable-WB initialization
-gate. It does not constitute an implementation of the NASM adapter. The
-current source still has no AP mapping module or mapping/recovery ABI; those
-remain the next implementation step. AP startup remains disconnected.
+gate. It does not constitute an implementation of the NASM adapter. Milestones
+81–87 add NASM resource allocation, mapping/recovery, binding, and zeroing
+routines; those routines are still disconnected from the BSP startup path.
 
 ## Deliberate limits
 
@@ -338,16 +338,20 @@ remain the next implementation step. AP startup remains disconnected.
   CPU-local, and executable-code extent ownership checks, an AP-local cache
   qualification gate, and an opt-in physical resource allocator/binder. Startup
   does not invoke any of these routines or prepare an AP launch.
-- No Local APIC MMIO mapping or xAPIC ICR / x2APIC ICR writer exists.
-- No INIT/SIPI transport, delays, startup timeout/retry sequence, or mailbox
-  reuse/recovery policy exists.
-- No APIC IPI vector handler, per-AP descriptor/TSS setup, or AP online
-  admission is connected.
+- The BSP has a guarded Local APIC mapping, fixed TLB IPI transport, INIT
+  transport, and a bounded SIPI sender for a prepared READY mailbox. Startup
+  currently invokes INIT only; it does not call ap_trampoline_prepare or
+  apic_send_startup_sequence.
+- ICR delivery polling and INIT/SIPI delays are bounded. A full AP startup
+  acknowledgement/retry/reuse recovery policy is not yet integrated.
+- IDT vector 0xF1 handles TLB IPIs and is BSP-self-tested. Per-AP descriptor/TSS
+  installation, AP online admission, and scheduler participation remain
+  disconnected.
 - The AP transition establishes the minimal mode needed to reach the kernel
   entry; that entry must reconcile CR0.WP, CR4.PGE/PCIDE and other optional
   feature bits with the BSP's active paging contract before joining SMP state.
-- AP startup remains disconnected from the current startup path. The machine
-  remains BSP-only.
+- The current startup path sends INIT but does not prepare or launch an AP.
+  The machine remains BSP-only.
 
 ## Validation boundary
 
