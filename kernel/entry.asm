@@ -69,6 +69,7 @@ global ap_trampoline_resources_init_debug_row_physical
 global ap_trampoline_resources_init_debug_row_pages
 global ap_trampoline_resources_init_debug_row_owner
 global ap_trampoline_resources_init_debug_row_flags
+global ap_trampoline_resources_init_debug_owner_check
 global ap_trampoline_resources_init_debug_row_address
 global ap_trampoline_resources_init_debug_ranges_pointer
 extern __bss_start
@@ -2024,6 +2025,8 @@ kernel_entry:
     call arch_serial_write
     mov r13, [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.page_access_info]
     mov edi, [r13 + PAGE_ACCESS_INFO.last_error]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_trampoline_resources_init_debug_owner_check]
     call arch_serial_write_hex64
     mov r12, [r13 + PAGE_ACCESS_INFO.mappings_pointer]
     lea rdi, [rel serial_ap_startup_init_row1]
@@ -4194,6 +4197,8 @@ ap_trampoline_resources_init_debug_row_pages:
 ap_trampoline_resources_init_debug_row_owner:
     resd 1
 ap_trampoline_resources_init_debug_row_flags:
+    resd 1
+ap_trampoline_resources_init_debug_owner_check:
     resd 1
 ap_trampoline_resources_init_debug_row_address:
     resq 1
