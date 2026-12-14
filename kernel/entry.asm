@@ -1057,7 +1057,7 @@ kernel_entry:
     mov eax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
     cmp eax, [rel apic_init_target_id]
     jne .ap_startup_resource_invalid
-    cmp qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count], 4
+    cmp qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count], 6
     jne .ap_startup_resource_invalid
     cmp qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count], 1
     jne .ap_startup_resource_invalid
@@ -3106,7 +3106,7 @@ kernel_idle:
     mov rax, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.root_physical], rax
     mov rax, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.stack_virtual_base]
-    add rax, 16384
+    add rax, AP_TRAMPOLINE_SCHEDULER_STACK_BYTES
     jc .ap_trampoline_prepare_failed
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top], rax
     lea rax, [rel ap_entry]
