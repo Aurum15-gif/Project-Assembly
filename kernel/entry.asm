@@ -72,7 +72,6 @@ global ap_trampoline_resources_init_debug_row_flags
 global ap_trampoline_resources_init_debug_owner_check
 global ap_trampoline_resources_init_debug_row_address
 global ap_trampoline_resources_init_debug_ranges_pointer
-global ap_trampoline_resources_init_debug_owner_check
 extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
@@ -4205,8 +4204,6 @@ ap_trampoline_resources_init_debug_row_address:
     resq 1
 ap_trampoline_resources_init_debug_ranges_pointer:
     resq 1
-ap_trampoline_resources_init_debug_owner_check:
-    resd 1
 alignb 16
 page_access_info_record:
     resb PAGE_ACCESS_INFO_size
