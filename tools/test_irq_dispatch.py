@@ -248,7 +248,10 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertLess(idle.index("mov qword [rel kernel_apic_timer_ticks], 0"), idle.index("sti"))
         self.assertLess(idle.index("mov ecx, 100"), idle.index(".apic_timer_second_loop:"))
         self.assertLess(idle.index(".apic_timer_pit_complete:"), idle.index("loop .apic_timer_second_loop"))
-        self.assertLess(idle.index("loop .apic_timer_second_loop"), idle.index("    cli\n    ; Stop periodic delivery"))
+        self.assertLess(
+            idle.index("loop .apic_timer_second_loop"),
+            idle.index(".apic_timer_measurement_complete:"),
+        )
 
     def test_pit_reference_uses_100_ten_millisecond_channel_two_intervals(self):
         idle = ENTRY.split("kernel_idle:", 1)[1]
