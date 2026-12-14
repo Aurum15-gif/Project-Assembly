@@ -321,3 +321,15 @@ is sent, and the AP remains offline. The concrete AP entry and resource bind
 are deferred until the next milestone supplies the AP entry contract.
 
 The temporary UEFI identity-alias access registry used by M192 is invalidated at the subsequent CR3 handoff. The target-root mapping ledger and the AP physical owner claims remain intact; later cleanup must establish aliases in the then-active root before touching the extents.
+
+## AP-local worker stack extension — Milestone 202
+
+M202 expands the first AP's retained stack extent from four to six pages. The
+top four pages keep the existing RSP0 and three IST stack slices unchanged;
+the two lower pages are dedicated to the AP's worker-thread stacks. The
+CPU-local scheduler record grows from 256 to 320 bytes and remains within its
+single mapped/owned page. Resource allocation, inactive-root mapping,
+independent page verification, lifecycle-ledger publication, and active-root
+zeroing continue to use the complete recorded extents rather than fixed page
+counts. The AP timer dispatcher keeps both thread frames and the pending
+switch-frame pointer in that CPU-local record.

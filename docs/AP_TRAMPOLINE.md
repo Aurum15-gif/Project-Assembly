@@ -511,3 +511,25 @@ After the BSP has installed the write-once TLB-IPI sender and passed its real se
 ## Milestone 200 — service a remote TLB IPI on the admitted AP
 
 After the AP is ONLINE with IF enabled, BSP invokes the existing bounded GLOBAL TLB invalidation API while holding the mutation lock. The request is published to every online CPU; BSP services its own mailbox synchronously and sends vector 0xF1 to the AP. The AP-local IDT dispatches the handler, which verifies APIC identity, root-set epoch, request generation, root metadata, scope, and target bit, performs the global local-TLB invalidation, and publishes acknowledge_generation. BSP waits for the target mask, then verifies the AP's request_generation equals acknowledge_generation and last_error is zero before clearing the pending barrier and starting the scheduler. No PTE is changed by this startup barrier; future mapping mutations will call the same shootdown protocol after changing PTEs and before reclamation.
+
+## Milestone 202 — AP-local preemptive thread dispatch
+
+The first admitted AP now uses two pages below its existing RSP0/IST stack
+pages for private worker stacks. The complete AP stack extent is six pages:
+the top page remains RSP0 and the next three pages remain IST1/IST2/IST3;
+the two lower pages hold thread A and thread B. The 320-byte CPU-local record
+stores the two normalized thread-frame pointers, current-thread index,
+pending switch frame, and run counters. The CPU-local extent still occupies
+one mapped page.
+
+The AP constructs both worker IRET frames before ARRIVED. After online
+admission and local timer programming, the idle context clears its consumed
+initial-frame pointer and enables interrupts. Timer interrupts may count while
+BSP completes the remote GLOBAL TLB barrier, but the CPU-local dispatch gate
+remains clear until BSP verifies the acknowledgement and empty pending barrier.
+The first vector-33 interrupt
+dispatches thread A; subsequent vector-33 interrupts save the interrupted
+frame in the current thread's CPU-local slot and select the other frame. The
+AP ISR consumes the pending frame from the saved CPU-local pointer in R12 and
+does not touch the BSP scheduler's global switch-frame slot. BSP requires both
+AP thread run counters and multiple AP-local switches before startup proceeds.

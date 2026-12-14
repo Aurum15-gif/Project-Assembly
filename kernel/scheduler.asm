@@ -43,8 +43,8 @@ kernel_scheduler_ap_init:
     cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_EMPTY
     jne .ap_scheduler_bad_state
     mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
-    test rax, rax
-    jz .ap_scheduler_bad_stack
+    cmp rax, AP_TRAMPOLINE_SCHEDULER_STACK_BYTES
+    jb .ap_scheduler_bad_stack
     test rax, 15
     jnz .ap_scheduler_bad_stack
 
@@ -78,6 +78,59 @@ kernel_scheduler_ap_init:
     mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
     mov [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_idle_stack_top], rax
     mov qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count], 0
+    mov qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_a_runs], 0
+    mov qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_b_runs], 0
+    mov qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_switch_count], 0
+    mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_index], 0xFFFFFFFF
+    mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_dispatch_started], 0
+    mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_dispatch_enabled], 0
+    mov qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_a_frame], 0
+    mov qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_b_frame], 0
+
+    ; Two AP-only worker stacks occupy the two pages below the existing
+    ; RSP0/IST stack pages. Their normalized frames are private to this CPU.
+    mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
+    sub rax, AP_TRAMPOLINE_AP_THREAD_A_STACK_OFFSET
+    sub rax, AP_TRAMPOLINE_STACK_SLICE_SIZE
+    mov rsi, rax
+    mov rdi, rax
+    xor eax, eax
+    mov ecx, IRQ_FRAME_size / 8
+    cld
+    rep stosq
+    mov rdi, rsi
+    mov [rdi + IRQ_FRAME_RDI_OFFSET], rbx
+    lea rax, [rel kernel_scheduler_ap_thread_a]
+    mov [rdi + IRQ_FRAME_RIP_OFFSET], rax
+    mov qword [rdi + IRQ_FRAME_CS_OFFSET], BSP_KERNEL_CS_SELECTOR
+    mov qword [rdi + IRQ_FRAME_RFLAGS_OFFSET], 0x2
+    mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
+    sub rax, AP_TRAMPOLINE_AP_THREAD_A_STACK_OFFSET
+    sub rax, 8
+    mov [rdi + IRQ_FRAME_RSP_OFFSET], rax
+    mov qword [rdi + IRQ_FRAME_SS_OFFSET], BSP_KERNEL_DS_SELECTOR
+    mov [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_a_frame], rdi
+
+    mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
+    sub rax, AP_TRAMPOLINE_AP_THREAD_B_STACK_OFFSET
+    sub rax, AP_TRAMPOLINE_STACK_SLICE_SIZE
+    mov rsi, rax
+    mov rdi, rax
+    xor eax, eax
+    mov ecx, IRQ_FRAME_size / 8
+    rep stosq
+    mov rdi, rsi
+    mov [rdi + IRQ_FRAME_RDI_OFFSET], rbx
+    lea rax, [rel kernel_scheduler_ap_thread_b]
+    mov [rdi + IRQ_FRAME_RIP_OFFSET], rax
+    mov qword [rdi + IRQ_FRAME_CS_OFFSET], BSP_KERNEL_CS_SELECTOR
+    mov qword [rdi + IRQ_FRAME_RFLAGS_OFFSET], 0x2
+    mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
+    sub rax, AP_TRAMPOLINE_AP_THREAD_B_STACK_OFFSET
+    sub rax, 8
+    mov [rdi + IRQ_FRAME_RSP_OFFSET], rax
+    mov qword [rdi + IRQ_FRAME_SS_OFFSET], BSP_KERNEL_DS_SELECTOR
+    mov [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_b_frame], rdi
     mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error], 0
     mfence
     mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_READY
@@ -153,6 +206,10 @@ kernel_scheduler_ap_idle:
     add rsp, 8
     test eax, eax
     jnz .ap_scheduler_admission_failed
+    ; The BSP has already validated the initial idle IRET frame. Reuse this
+    ; field as the per-CPU pending dispatch-frame publication from now on.
+    mov qword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_thread], 0
+    mfence
 .ap_scheduler_idle_loop:
     sti
     or dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_INTERRUPTS_ENABLED
@@ -174,13 +231,13 @@ kernel_scheduler_ap_idle:
 ; and EOI locally. The BSP vector-32 scheduler state is never touched.
 kernel_scheduler_ap_timer_tick:
     push rbx
-    mov rbx, rdi
+    push r12
+    sub rsp, 8
+    mov r12, rdi                    ; normalized AP interrupt frame
     call paging_smp_current_apic_id
-    ; AP idle keeps its CPU-local pointer in the interrupted R12 register.
-    mov rbx, [rbx + IRQ_FRAME_R12_OFFSET]
+    mov rbx, [r12 + IRQ_FRAME_R12_OFFSET]
     test rbx, rbx
     jnz .ap_timer_tick_validate
-    ; Preserve a diagnostic if the interrupted context did not retain R12.
     mov rbx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
     test rbx, rbx
     jz .ap_timer_tick_eoi
@@ -191,15 +248,75 @@ kernel_scheduler_ap_timer_tick:
     cmp eax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
     jne .ap_timer_tick_bad_cpu
     inc qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count]
+    ; The AP timer may tick while BSP completes the remote TLB barrier, but
+    ; worker dispatch remains parked until BSP explicitly opens this gate.
+    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_dispatch_enabled], 0
+    je .ap_timer_tick_eoi
+    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_dispatch_started], 0
+    jne .ap_timer_tick_running
+    ; First AP timer interrupt dispatches from the parked idle context to A.
+    mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_dispatch_started], 1
+    mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_index], 0
+    mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_a_frame]
+    test rax, rax
+    jz .ap_timer_tick_bad_state
+    mov [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_thread], rax
+    inc qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_switch_count]
+    jmp .ap_timer_tick_eoi
+.ap_timer_tick_running:
+    mov eax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_index]
+    cmp eax, 0
+    je .ap_timer_tick_save_a
+    cmp eax, 1
+    jne .ap_timer_tick_bad_state
+    mov [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_b_frame], r12
+    mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_index], 0
+    mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_a_frame]
+    jmp .ap_timer_tick_publish
+.ap_timer_tick_save_a:
+    mov [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_a_frame], r12
+    mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_index], 1
+    mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_b_frame]
+.ap_timer_tick_publish:
+    test rax, rax
+    jz .ap_timer_tick_bad_state
+    mov [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_thread], rax
+    inc qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_switch_count]
     jmp .ap_timer_tick_eoi
 .ap_timer_tick_bad_cpu:
     mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error], 8
     mfence
+    jmp .ap_timer_tick_eoi
+.ap_timer_tick_bad_state:
+    mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error], 10
+    mfence
 .ap_timer_tick_eoi:
     lea rdi, [rel apic_info_record]
     call apic_tlb_ipi_eoi
+    add rsp, 8
+    pop r12
     pop rbx
     ret
+
+; These two AP-only threads run on stack pages retained by this CPU's AP
+; resource extent. Vector 33 saves their complete frames and alternates them.
+kernel_scheduler_ap_thread_a:
+    mov r12, rdi
+.ap_thread_a_loop:
+    cli
+    inc qword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_a_runs]
+    sti
+    hlt
+    jmp .ap_thread_a_loop
+
+kernel_scheduler_ap_thread_b:
+    mov r12, rdi
+.ap_thread_b_loop:
+    cli
+    inc qword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_b_runs]
+    sti
+    hlt
+    jmp .ap_thread_b_loop
 
 ; Synthetic IRQ frames enter each thread with SysV RSP mod 16 = 8.
 kernel_scheduler_init:

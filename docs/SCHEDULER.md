@@ -1,3 +1,31 @@
+## AP-local preemptive dispatch (Milestone 202)
+
+M202 gives the first admitted AP two private kernel threads. The AP resource
+stack grows to six 4-KiB pages: the existing top four pages retain RSP0 and
+the three IST stacks, while the two pages below them are private worker stacks.
+The 320-byte CPU-local record holds both normalized thread-frame pointers,
+the current-thread index, a pending switch-frame pointer, and per-thread run
+counters.
+
+kernel_scheduler_ap_init constructs both frames before AP launch. After
+online admission and timer programming, the AP clears the already-validated
+initial idle-frame pointer and enables interrupts. Timer interrupts count while
+BSP completes the remote GLOBAL TLB barrier, but the CPU-local dispatch-enabled
+flag remains clear. BSP opens that flag only after the shootdown acknowledgement
+and empty pending barrier are verified. The first vector-33 tick
+switches from the idle context to thread A. Later ticks save the interrupted
+frame into the current thread's CPU-local slot and publish the other thread's
+frame. The vector-33 ISR reads the CPU-local pointer from the saved R12 slot,
+consumes only that CPU's pending frame, and never reads or clears the BSP's
+global kernel_scheduler_switch_frame.
+
+Each AP worker increments its own CPU-local run counter and waits for the next
+local timer tick. BSP waits with a finite budget for both counters to become
+nonzero and for at least two AP-local switches. QEMU requires the reported APIC
+ID to match online admission and verifies both counters and the switch count.
+This proves actual preemptive execution on the first AP; the BSP retains its
+independent vector-32 scheduler and switch-frame state.
+
 ## AP-local timer delivery (Milestone 201)
 
 M201 uses a dedicated local-APIC timer vector 33 on the first admitted AP.
@@ -7,8 +35,8 @@ shared scheduler switch-frame slot. Its callback validates the current APIC
 ID against the retained CPU-local record, increments the AP CPU-local
 scheduler tick counter, and sends a mode-specific EOI. BSP waits with a finite
 budget for a nonzero tick and requires QEMU to report the same APIC ID as the
-online and remote-TLB markers. This proves AP-local timer delivery, not AP
-preemptive scheduling.
+online and remote-TLB markers. M202 uses this timer for per-CPU preemptive dispatch between two AP-local
+worker threads.
 
 # BSP preemptive scheduler (Milestone 187)
 

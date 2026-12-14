@@ -2624,6 +2624,55 @@ if ("AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count]" not in ap_timer_wait or
     raise AssertionError("M201 BSP must observe a real AP timer tick before scheduler startup")
 print("AP-local APIC timer: vector 33 is isolated from BSP scheduling; the admitted AP's real periodic tick is required before READY.")
 
+# M202 adds AP-local preemptive dispatch using two private worker stacks.
+AP_TRAMPOLINE_ABI = (ROOT / "include/ap_trampoline.inc").read_text()
+if ("AP_TRAMPOLINE_CPU_LOCAL_size != 320" not in AP_TRAMPOLINE_ABI or
+        "AP_TRAMPOLINE_SCHEDULER_STACK_BYTES                0x6000" not in AP_TRAMPOLINE_ABI):
+    raise AssertionError("M202 AP-local scheduler ABI and six-page stack extent are missing")
+if ("AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes], AP_TRAMPOLINE_SCHEDULER_STACK_BYTES" not in KERNEL or
+        "AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_bytes], 320" not in KERNEL):
+    raise AssertionError("M202 AP startup must reserve the expanded per-CPU scheduler state and stacks")
+if ("AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count], 6" not in KERNEL or
+        "PAGE_OWNER_RANGE.page_count], 6" not in KERNEL or
+        "add rax, AP_TRAMPOLINE_SCHEDULER_STACK_BYTES" not in KERNEL):
+    raise AssertionError("M202 AP stack reservation and mapped stack-top calculation must agree")
+for token in ("scheduler_thread_a_frame", "scheduler_thread_b_frame",
+              "scheduler_thread_a_runs", "scheduler_thread_b_runs",
+              "scheduler_switch_count", "scheduler_dispatch_started"):
+    if token not in SCHEDULER:
+        raise AssertionError(f"M202 AP-local scheduler state is missing {token}")
+ap_timer_isr = ARCH.split("isr_ap_timer_irq33:", 1)[1].split("; Common stack at entry", 1)[0]
+for token in ("IRQ_FRAME_R12_OFFSET",
+              "AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_thread", "mov rsp, rbx"):
+    if token not in ap_timer_isr:
+        raise AssertionError(f"M202 AP timer ISR does not restore from its CPU-local frame: {token}")
+if "kernel_scheduler_switch_frame" in ap_timer_isr:
+    raise AssertionError("M202 AP timer dispatch must never touch the BSP switch-frame slot")
+ap_dispatch = SCHEDULER.split("kernel_scheduler_ap_timer_tick:", 1)[1].split(
+    "; These two AP-only threads", 1
+)[0]
+for token in ("scheduler_thread_a_frame", "scheduler_thread_b_frame",
+              "scheduler_current_index", "scheduler_switch_count",
+              "scheduler_dispatch_enabled", "paging_smp_current_apic_id",
+              "apic_tlb_ipi_eoi"):
+    if token not in ap_dispatch:
+        raise AssertionError(f"M202 AP timer callback is missing per-CPU dispatch operation {token}")
+for token in ("kernel_scheduler_ap_thread_a:", "kernel_scheduler_ap_thread_b:",
+              "scheduler_thread_a_runs", "scheduler_thread_b_runs"):
+    if token not in SCHEDULER:
+        raise AssertionError(f"M202 AP worker thread behavior is missing {token}")
+ap_scheduler_wait = KERNEL.split(".ap_timer_tick_poll:", 1)[1].split(
+    ".ap_timer_delivery_complete:", 1
+)[0]
+for token in ("scheduler_thread_a_runs", "scheduler_thread_b_runs", "scheduler_switch_count"):
+    if token not in ap_scheduler_wait:
+        raise AssertionError(f"M202 BSP readiness gate does not require {token}")
+if not (KERNEL.rindex("call paging_smp_tlb_shootdown") <
+        KERNEL.index("scheduler_dispatch_enabled], 1") <
+        KERNEL.index(".ap_timer_tick_poll:")):
+    raise AssertionError("M202 AP thread dispatch must remain gated until remote TLB acknowledgement")
+print("AP-local preemptive scheduler: vector 33 saves and restores per-CPU thread frames; both AP worker threads must run before READY.")
+
 
 def _exported_code_outside_text() -> list[str]:
     """Exported labels whose first statement is an instruction must be in .text."""

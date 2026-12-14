@@ -40,8 +40,12 @@ pending or poisoned.
 The lock is non-reentrant. M199 admits the first AP only after the
 write-once TLB-IPI sender is installed. The AP calls the online API itself
 with IF clear, and enables interrupts only after its CPU record and active
-root are published ONLINE. The AP can now receive TLB IPIs, but per-CPU timer
-delivery, scheduler dispatch, and a real remote shootdown remain future work.
+root are published ONLINE. M201 adds periodic AP-local timer delivery on
+vector 33; M202 uses that timer for preemptive dispatch between two AP-local
+threads without touching the BSP scheduler state. BSP opens the AP's
+CPU-local dispatch gate only after the remote GLOBAL TLB acknowledgement and
+pending-barrier checks complete. Further MADT processors beyond the current
+two-vCPU QEMU topology remain future work.
 Interrupt/NMI reentrancy is not supported. All current protected callers must
 enter with interrupts disabled and must not call back into a lock-taking path.
 
@@ -194,8 +198,11 @@ invalidation (including global translations), publishes the matching
 acknowledgement generation, and BSP verifies the AP's request/ack pair and
 cleared pending barrier before scheduler startup. This proves remote delivery
 and acknowledgement; the same protocol will be used after future PTE changes.
-M201 enables AP-local timer delivery on vector 33, but AP preemptive dispatch remains disabled. Stage 3 remains incomplete
-until all QEMU vCPUs are online and run threads. See `docs/AP_TRAMPOLINE.md`.
+M201 enables AP-local timer delivery on vector 33. M202 adds AP-local
+preemptive dispatch with two private thread frames and worker stacks; BSP
+requires both AP threads to execute and the local switch count to advance.
+The Stage 3 automated gate remains the authoritative check that all QEMU
+vCPUs are online and running threads. See `docs/AP_TRAMPOLINE.md`.
 
 Startup calls `paging_smp_init` only after the inherited page-table root has
 passed the complete alias/ownership scan and before the empty MMIO registry is
@@ -215,8 +222,9 @@ cache state, enter its idle thread, and admit it ONLINE with interrupts enabled.
 M200 exercises a real remote GLOBAL TLB invalidation and verifies the AP's
 acknowledgement before the BSP scheduler starts. M201 then starts a periodic
 AP-local timer on vector 33 and requires a nonzero CPU-local tick before BSP
-scheduler startup. Per-CPU preemptive dispatch, PTE-mutation-triggered
-reclamation, and multi-AP admission remain future work.
+scheduler startup. M202 now exercises per-CPU preemptive dispatch on the first AP. PTE-mutation-
+triggered reclamation and admission of processors beyond the two-vCPU QEMU
+test remain future work.
 CR3 activation for user address spaces, ECAM/device MMIO, USB writes, and
 target-SSD writes remain disabled.
 

@@ -63,6 +63,33 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("je .timer_dispatch_valid", dispatch)
         self.assertIn("kernel_scheduler_ap_timer_tick", ENTRY)
 
+    def test_vector_33_restores_only_the_ap_cpu_local_pending_frame(self):
+        stub = ARCH.split("isr_ap_timer_irq33:", 1)[1].split(
+            "; Common stack at entry to kernel_exception_dispatch", 1
+        )[0]
+        for token in ("IRQ_FRAME_R12_OFFSET",
+                      "AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_thread",
+                      "mov rsp, rbx"):
+            self.assertIn(token, stub)
+        self.assertNotIn("kernel_scheduler_switch_frame", stub)
+        callback = SCHEDULER.split("kernel_scheduler_ap_timer_tick:", 1)[1].split(
+            "; These two AP-only threads", 1
+        )[0]
+        for token in ("scheduler_thread_a_frame", "scheduler_thread_b_frame",
+                      "scheduler_current_index", "scheduler_switch_count",
+                      "scheduler_dispatch_enabled"):
+            self.assertIn(token, callback)
+        thread_a = SCHEDULER.split("kernel_scheduler_ap_thread_a:", 1)[1].split(
+            "kernel_scheduler_ap_thread_b:", 1
+        )[0]
+        thread_b = SCHEDULER.split("kernel_scheduler_ap_thread_b:", 1)[1].split(
+            "; Synthetic IRQ frames", 1
+        )[0]
+        self.assertIn("inc qword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_a_runs]",
+                      thread_a)
+        self.assertIn("inc qword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_b_runs]",
+                      thread_b)
+
     def test_registered_timer_callback_accepts_ap_vector_33(self):
         callback = ENTRY.split("kernel_irq_smoke_handler:", 1)[1].split(
             ".apic_timer_interrupt:", 1

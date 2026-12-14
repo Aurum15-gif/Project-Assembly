@@ -96,6 +96,9 @@ endstruc
 %define AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FAILED            3
 %define AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING           4
 %define AP_TRAMPOLINE_STACK_SLICE_SIZE                  0x1000
+%define AP_TRAMPOLINE_AP_THREAD_A_STACK_OFFSET             0x4000
+%define AP_TRAMPOLINE_AP_THREAD_B_STACK_OFFSET             0x5000
+%define AP_TRAMPOLINE_SCHEDULER_STACK_BYTES                0x6000
 %define AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_OFFLINE      (1 << 0)
 %define AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ADMIT_REQUEST (1 << 1)
 %define AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ONLINE       (1 << 2)
@@ -122,10 +125,19 @@ struc AP_TRAMPOLINE_CPU_LOCAL
     .scheduler_idle_entry:     resq 1
     .scheduler_idle_stack_top: resq 1
     .scheduler_tick_count:     resq 1
+    .scheduler_thread_a_frame: resq 1
+    .scheduler_thread_b_frame: resq 1
+    .scheduler_current_index:  resd 1
+    .scheduler_dispatch_started: resd 1
+    .scheduler_thread_a_runs:  resq 1
+    .scheduler_thread_b_runs:  resq 1
+    .scheduler_switch_count:   resq 1
+    .scheduler_dispatch_enabled: resd 1
+    .scheduler_reserved:       resd 3
 endstruc
 
-%if AP_TRAMPOLINE_CPU_LOCAL_size != 256
-    %error "AP_TRAMPOLINE_CPU_LOCAL must remain exactly 256 bytes"
+%if AP_TRAMPOLINE_CPU_LOCAL_size != 320
+    %error "AP_TRAMPOLINE_CPU_LOCAL must remain exactly 320 bytes"
 %endif
 
 

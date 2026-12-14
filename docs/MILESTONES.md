@@ -214,3 +214,4 @@ Notes:
 | M199 | Admit the first AP online after TLB-IPI readiness and enable interrupts | docs/PAGING_SMP.md + QEMU serial gate |
 | M200 | Deliver a real remote global TLB invalidation and verify AP acknowledgement | docs/PAGING_SMP.md + QEMU serial gate |
 | M201 | Deliver and count a real AP-local periodic timer interrupt on vector 33 | docs/SCHEDULER.md + QEMU serial gate |
+| M202 | Run two AP-local kernel threads with preemptive vector-33 dispatch | docs/SCHEDULER.md + QEMU serial gate |

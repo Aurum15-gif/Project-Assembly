@@ -10,8 +10,9 @@ retained CPU-local record, increments that AP's scheduler tick counter, and
 issues the mode-specific local EOI. BSP waits with a finite budget for a
 nonzero AP tick before starting its own scheduler. QEMU requires the tick
 marker's APIC ID to match the AP online and remote-TLB acknowledgement IDs.
-This milestone proves AP-local timer delivery only; the AP remains in its idle
-thread and does not yet context-switch. Native validation is pending.
+This milestone proves AP-local periodic timer delivery. Native validation
+run #2943 passed all 17 required gates, including native linking, QEMU UEFI
+boot, NMI, machine-check, double-fault/IST1, and final enforcement.
 
 ## Remote global TLB invalidation (Milestone 200)
 

@@ -1017,8 +1017,10 @@ kernel_entry:
     mov qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count], 0
     mov qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base], 0
     mov qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count], 0
-    mov qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes], 16384
-    mov qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_bytes], 256
+    ; Four existing RSP0/IST pages remain at the top; two private AP
+    ; thread stacks occupy the two pages immediately below them.
+    mov qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes], AP_TRAMPOLINE_SCHEDULER_STACK_BYTES
+    mov qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_bytes], 320
     mov dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.rollback_error], 0
     mov dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.reserved], 0
 
@@ -1055,7 +1057,7 @@ kernel_entry:
     mov eax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
     cmp eax, [rel apic_init_target_id]
     jne .ap_startup_resource_invalid
-    cmp qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count], 4
+    cmp qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count], 6
     jne .ap_startup_resource_invalid
     cmp qword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count], 1
     jne .ap_startup_resource_invalid
@@ -1075,7 +1077,7 @@ kernel_entry:
     mov rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
     cmp [rdi + PAGE_OWNER_RANGE.base], rax
     jne .ap_startup_resource_invalid
-    cmp qword [rdi + PAGE_OWNER_RANGE.page_count], 4
+    cmp qword [rdi + PAGE_OWNER_RANGE.page_count], 6
     jne .ap_startup_resource_invalid
     cmp dword [rdi + PAGE_OWNER_RANGE.owner_id], PAGE_OWNER_AP_STACK
     jne .ap_startup_resource_invalid
@@ -1114,6 +1116,26 @@ kernel_entry:
     lea rdi, [rel serial_ap_startup_resources_failed]
     call arch_serial_write
     mov edi, [rel ap_startup_resource_status]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_resource_diag]
+    call arch_serial_write
+    mov edi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.state]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.last_error]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_bytes]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
+    call arch_serial_write_hex64
+    mov edi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.last_error]
+    call arch_serial_write_hex64
+    mov rdi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.free_pages]
+    call arch_serial_write_hex64
+    mov edi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.free_range_count]
     call arch_serial_write_hex64
     jmp kernel_halt
 .ap_startup_resource_gate:
@@ -3104,7 +3126,7 @@ kernel_idle:
     mov rax, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.root_physical], rax
     mov rax, [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.stack_virtual_base]
-    add rax, 16384
+    add rax, AP_TRAMPOLINE_SCHEDULER_STACK_BYTES
     jc .ap_trampoline_prepare_failed
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.stack_top], rax
     lea rax, [rel ap_entry]
@@ -3726,11 +3748,17 @@ kernel_idle:
     jne .ap_timer_delivery_failed
     lea rdi, [rel serial_ap_timer_skipped]
     call arch_serial_write
+    lea rdi, [rel serial_ap_dispatch_skipped]
+    call arch_serial_write
     jmp .ap_timer_delivery_complete
 .ap_timer_wait_for_tick:
     mov rbx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
     test rbx, rbx
     jz .ap_timer_delivery_failed
+    ; The remote GLOBAL TLB acknowledgement barrier is complete. Only now may
+    ; vector 33 begin preemptive dispatch between the AP's worker threads.
+    mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_dispatch_enabled], 1
+    mfence
     ; Yield the BSP vCPU while waiting. This is important for TCG builds
     ; that schedule the halted AP only after the BSP executes HLT.
     mov r8d, 1000
@@ -3738,7 +3766,14 @@ kernel_idle:
     cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error], 0
     jne .ap_timer_delivery_failed
     cmp qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count], 0
-    jne .ap_timer_tick_observed
+    je .ap_timer_tick_wait
+    cmp qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_a_runs], 0
+    je .ap_timer_tick_wait
+    cmp qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_b_runs], 0
+    je .ap_timer_tick_wait
+    cmp qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_switch_count], 2
+    jae .ap_timer_tick_observed
+.ap_timer_tick_wait:
     sti
     hlt
     cli
@@ -3753,6 +3788,22 @@ kernel_idle:
     lea rdi, [rel serial_ap_timer_count]
     call arch_serial_write
     mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_dispatch_ready]
+    call arch_serial_write
+    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_scheduler_a_runs]
+    call arch_serial_write
+    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_a_runs]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_scheduler_b_runs]
+    call arch_serial_write
+    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_thread_b_runs]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_scheduler_switches]
+    call arch_serial_write
+    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_switch_count]
     call arch_serial_write_hex64
 .ap_timer_delivery_complete:
     ; Keep the BSP scheduler's global dispatch state quiescent during init.
@@ -4645,6 +4696,16 @@ serial_ap_timer_ticks:
     db 'AP-local timer ticks: ', 0
 serial_ap_timer_mode:
     db 'APIC mode: ', 0
+serial_ap_dispatch_ready:
+    db 'Project Assembly: AP-local scheduler ran both threads for APIC ID: ', 0
+serial_ap_scheduler_a_runs:
+    db 'Project Assembly: AP-local scheduler thread A run count: ', 0
+serial_ap_scheduler_b_runs:
+    db 'Project Assembly: AP-local scheduler thread B run count: ', 0
+serial_ap_scheduler_switches:
+    db 'Project Assembly: AP-local scheduler switch count: ', 0
+serial_ap_dispatch_skipped:
+    db 'Project Assembly: no admitted AP; AP-local thread dispatch skipped', 13, 10, 0
 serial_ap_trampoline_arrived_skipped:
     db 'Project Assembly: no enabled AP candidate; AP entry launch skipped', 13, 10, 0
 serial_ap_trampoline_sipi_failed:
@@ -4677,6 +4738,8 @@ serial_ap_startup_init_row:
     db 'Project Assembly: AP init current row index/VA/PA/pages/owner/flags (hex): ', 0
 serial_ap_startup_resources_failed:
     db 'Project Assembly: AP startup resource reservation failed; stage (hex): ', 0
+serial_ap_resource_diag:
+    db 'AP resource state/error/stack-bytes/local-bytes/stack-pages/local-pages/allocator-error/free-pages/free-ranges: ', 0
 serial_page_allocator_unavailable:
     db 'Project Assembly: physical page allocator metadata unavailable', 13, 10, 0
 serial_page_access_ready:
