@@ -99,8 +99,9 @@ kernel_scheduler_ap_init:
     mov eax, 1
     ret
 
-; Future per-CPU idle-thread entry. It is recorded in each AP's scheduler
-; context now; admission and timer-driven dispatch remain a later milestone.
+; First per-CPU kernel thread. AP entry reaches it through the synthetic
+; IRQ_FRAME with IF clear; it publishes RUNNING and parks until a later
+; milestone installs per-CPU dispatch and admits the CPU online.
 kernel_scheduler_ap_idle:
     ; Entered through the synthetic IRQ_FRAME with IF clear. Publish that the
     ; per-CPU idle thread is executing before the BSP accepts AP startup.
