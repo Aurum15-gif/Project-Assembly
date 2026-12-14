@@ -25,3 +25,16 @@ The scheduler is BSP-only. It does not start APs, add user mode, use
 floating-point/SIMD state, or allocate memory dynamically. The periodic timer
 adds interrupt overhead; later stages must measure and tune its period before
 latency-sensitive work is scheduled on dedicated cores.
+
+## AP-local scheduler preparation (Milestone 197)
+
+After the first AP installs its private descriptors and passes AP-local cache
+qualification, `kernel_scheduler_ap_init` initializes scheduler metadata in
+the AP's CPU-local record. It requires IF clear, cache-ready and
+descriptor-ready state, an EMPTY scheduler context, and a nonzero 16-byte-
+aligned retained AP stack. It publishes the idle-entry address and stack top,
+clears the current-thread and tick fields, and marks the context READY with the
+OFFLINE flag. BSP checks the complete context and matching APIC ID before
+accepting ARRIVED. This is preparation only: the AP still has no runnable
+thread, receives no scheduler timer, remains absent from the SMP online count,
+and stays parked with IF clear. No per-CPU dispatch is enabled yet.
