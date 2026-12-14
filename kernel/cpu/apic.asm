@@ -12,12 +12,14 @@ DEFAULT REL
 %include "include/madt_info.inc"
 %include "include/apic_info.inc"
 %include "include/paging_smp.inc"
+%include "include/ap_trampoline.inc"
 
 SECTION .text
 GLOBAL apic_probe_bsp
 GLOBAL apic_prepare_startup_sequence
 GLOBAL apic_send_fixed_ipi
 GLOBAL apic_send_init_sequence
+GLOBAL apic_send_startup_sequence
 GLOBAL apic_tlb_ipi_eoi
 GLOBAL apic_send_tlb_ipi
 EXTERN paging_global_lock_is_owned
@@ -929,6 +931,351 @@ apic_send_init_sequence:
     pop rbx
     ret
 .init_invalid_nostack:
+    mov eax, APIC_STATUS_INVALID
+    ret
+
+; Send two bounded SIPIs for one already-prepared trampoline mailbox.
+; RDI=APIC_INFO*, RSI=APIC_IPI_SEQUENCE*, RDX=AP_TRAMPOLINE_REQUEST*.
+; Returns APIC_STATUS_*. The request must be the same one accepted by
+; ap_trampoline_prepare: mailbox READY, SIPI vector derived from its reserved
+; physical page, and target AP identity/generations unchanged. Requires IF=0,
+; the owner-verified global paging mutation lock, and exactly one online CPU.
+; This routine never prepares or mutates the mailbox.
+apic_send_startup_sequence:
+    test rdi, rdi
+    jz .sipi_invalid_nostack
+    test rsi, rsi
+    jz .sipi_invalid_nostack
+    test rdx, rdx
+    jz .sipi_invalid_nostack
+    test rdi, 7
+    jnz .sipi_invalid_nostack
+    test rsi, 7
+    jnz .sipi_invalid_nostack
+    test rdx, 15
+    jnz .sipi_invalid_nostack
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 40                    ; aligned scratch sequence + local state
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    lea rax, [rel apic_info_record]
+    cmp r12, rax
+    jne .sipi_invalid
+    mov rax, r12
+    add rax, APIC_INFO_size
+    jc .sipi_invalid
+    mov rbp, rax
+    mov rax, r13
+    add rax, APIC_IPI_SEQUENCE_size
+    jc .sipi_invalid
+    cmp r12, rax
+    jae .sipi_info_sequence_disjoint
+    cmp r13, rbp
+    jb .sipi_invalid
+.sipi_info_sequence_disjoint:
+    mov rax, r14
+    add rax, AP_TRAMPOLINE_REQUEST_size
+    jc .sipi_invalid
+    cmp r12, rax
+    jae .sipi_request_info_disjoint
+    cmp r14, rbp
+    jb .sipi_invalid
+.sipi_request_info_disjoint:
+    mov rdx, r13
+    add rdx, APIC_IPI_SEQUENCE_size
+    jc .sipi_invalid
+    cmp r13, rax
+    jae .sipi_request_sequence_disjoint
+    cmp rdx, r14
+    ja .sipi_invalid
+.sipi_request_sequence_disjoint:
+    lea rdx, [rsp + 88]
+    cmp r13, rdx
+    jae .sipi_sequence_stack_disjoint
+    cmp rdx, rsp
+    ja .sipi_invalid
+.sipi_sequence_stack_disjoint:
+    cmp r14, rdx
+    jae .sipi_stack_disjoint
+    cmp rax, rsp
+    ja .sipi_invalid
+.sipi_stack_disjoint:
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .sipi_lock
+    cmp qword [r12 + APIC_INFO.reserved1], 0
+    jne .sipi_invalid
+    mov eax, [r12 + APIC_INFO.flags]
+    test eax, ~APIC_INFO_FLAG_MASK
+    jnz .sipi_state
+    mov eax, [r12 + APIC_INFO.flags]
+    and eax, (APIC_INFO_FLAG_VALID | APIC_INFO_FLAG_ENABLED | APIC_INFO_FLAG_BSP | APIC_INFO_FLAG_TOPOLOGY_COMPLETE)
+    cmp eax, (APIC_INFO_FLAG_VALID | APIC_INFO_FLAG_ENABLED | APIC_INFO_FLAG_BSP | APIC_INFO_FLAG_TOPOLOGY_COMPLETE)
+    jne .sipi_state
+    mov eax, [r12 + APIC_INFO.mode]
+    cmp eax, APIC_MODE_XAPIC
+    je .sipi_mode_valid
+    cmp eax, APIC_MODE_X2APIC
+    jne .sipi_unsupported
+    test dword [r12 + APIC_INFO.flags], APIC_INFO_FLAG_X2APIC
+    jz .sipi_state
+.sipi_mode_valid:
+    cmp [r14 + AP_TRAMPOLINE_REQUEST.apic_info], r12
+    jne .sipi_invalid
+    cmp [r14 + AP_TRAMPOLINE_REQUEST.sequence], r13
+    jne .sipi_invalid
+    cmp dword [r14 + AP_TRAMPOLINE_REQUEST.flags], 0
+    jne .sipi_invalid
+    cmp qword [r14 + AP_TRAMPOLINE_REQUEST.reserved], 0
+    jne .sipi_invalid
+    cmp qword [r14 + AP_TRAMPOLINE_REQUEST.reserved2], 0
+    jne .sipi_invalid
+    mov rax, [r14 + AP_TRAMPOLINE_REQUEST.launch_generation]
+    test rax, rax
+    jz .sipi_invalid
+    mov rax, [r14 + AP_TRAMPOLINE_REQUEST.root_generation]
+    test rax, rax
+    jz .sipi_invalid
+    mov rax, [r14 + AP_TRAMPOLINE_REQUEST.root_physical]
+    test rax, 0xFFF
+    jnz .sipi_invalid
+    test rax, rax
+    jz .sipi_invalid
+    mov rdx, 0xFFFFF000
+    cmp rax, rdx
+    ja .sipi_unsupported
+    mov rax, [r14 + AP_TRAMPOLINE_REQUEST.image_physical]
+    cmp rax, 0x1000
+    jb .sipi_range
+    cmp rax, 0xFF000
+    ja .sipi_range
+    test rax, (AP_TRAMPOLINE_IMAGE_SIZE - 1)
+    jnz .sipi_invalid
+    mov r15d, eax
+    shr r15d, 12
+    test r15d, r15d
+    jz .sipi_range
+    or r15d, APIC_ICR_STARTUP_BASE
+    cmp [r13 + APIC_IPI_SEQUENCE.startup_low_base], r15d
+    jne .sipi_invalid
+    mov rax, [r14 + AP_TRAMPOLINE_REQUEST.image_virtual]
+    cmp rax, [r14 + AP_TRAMPOLINE_REQUEST.image_physical]
+    jne .sipi_invalid
+    test rax, (AP_TRAMPOLINE_IMAGE_SIZE - 1)
+    jnz .sipi_invalid
+    add rax, AP_TRAMPOLINE_MAILBOX_OFFSET
+    jc .sipi_invalid
+    mov rbp, rax
+    cmp dword [rbp + AP_TRAMPOLINE_MAILBOX.state], AP_TRAMPOLINE_STATE_READY
+    jne .sipi_state
+    cmp dword [rbp + AP_TRAMPOLINE_MAILBOX.error], AP_TRAMPOLINE_ERROR_NONE
+    jne .sipi_state
+    mov eax, [r13 + APIC_IPI_SEQUENCE.destination_id]
+    cmp eax, [rbp + AP_TRAMPOLINE_MAILBOX.apic_id]
+    jne .sipi_invalid
+    mov r15d, eax
+    mov eax, [r12 + APIC_INFO.mode]
+    cmp eax, [rbp + AP_TRAMPOLINE_MAILBOX.mode]
+    jne .sipi_invalid
+    mov eax, [r14 + AP_TRAMPOLINE_REQUEST.root_physical]
+    cmp eax, [rbp + AP_TRAMPOLINE_MAILBOX.cr3_low]
+    jne .sipi_invalid
+    mov rax, [r14 + AP_TRAMPOLINE_REQUEST.launch_generation]
+    cmp rax, [rbp + AP_TRAMPOLINE_MAILBOX.launch_generation]
+    jne .sipi_invalid
+    mov rax, [r14 + AP_TRAMPOLINE_REQUEST.root_generation]
+    cmp rax, [rbp + AP_TRAMPOLINE_MAILBOX.root_generation]
+    jne .sipi_invalid
+    mov rax, [r12 + APIC_INFO.local_apic_base]
+    cmp rax, [rbp + AP_TRAMPOLINE_MAILBOX.local_apic_base]
+    jne .sipi_invalid
+
+    ; Rebuild INIT fields from the validated MADT and compare them to the
+    ; caller's prepared sequence. The mailbox and SIPI vector are checked
+    ; separately above because the pure planner intentionally leaves vector 0.
+    mov rdi, r12
+    mov esi, r15d
+    mov rdx, rsp
+    call apic_prepare_startup_sequence
+    test eax, eax
+    jnz .sipi_invalid
+    mov eax, [rsp + APIC_IPI_SEQUENCE.mode]
+    cmp eax, [r13 + APIC_IPI_SEQUENCE.mode]
+    jne .sipi_invalid
+    mov eax, [rsp + APIC_IPI_SEQUENCE.destination_id]
+    cmp eax, [r13 + APIC_IPI_SEQUENCE.destination_id]
+    jne .sipi_invalid
+    mov eax, [rsp + APIC_IPI_SEQUENCE.destination_high]
+    cmp eax, [r13 + APIC_IPI_SEQUENCE.destination_high]
+    jne .sipi_invalid
+    mov eax, [rsp + APIC_IPI_SEQUENCE.init_assert_low]
+    cmp eax, [r13 + APIC_IPI_SEQUENCE.init_assert_low]
+    jne .sipi_invalid
+    mov eax, [rsp + APIC_IPI_SEQUENCE.init_deassert_low]
+    cmp eax, [r13 + APIC_IPI_SEQUENCE.init_deassert_low]
+    jne .sipi_invalid
+
+    call paging_global_lock_is_owned
+    test eax, eax
+    jz .sipi_lock
+    cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
+    jne .sipi_state
+    cmp dword [r12 + APIC_INFO.mode], APIC_MODE_XAPIC
+    jne .sipi_send_first
+    cmp dword [rel lapic_mapping_status], 1
+    jne .sipi_state
+    mov rbx, [r12 + APIC_INFO.local_apic_base]
+    test rbx, rbx
+    jz .sipi_state
+    test rbx, 0xFFF
+    jnz .sipi_state
+    mov r15d, [r13 + APIC_IPI_SEQUENCE.destination_high]
+.sipi_send_first:
+    mov eax, [r13 + APIC_IPI_SEQUENCE.startup_low_base]
+    call .sipi_send_command
+    test eax, eax
+    jnz .sipi_done
+    call .sipi_delay_200us
+    test eax, eax
+    jnz .sipi_done
+    mov eax, [r13 + APIC_IPI_SEQUENCE.startup_low_base]
+    call .sipi_send_command
+.sipi_done:
+    add rsp, 40
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+; EAX=SIPI low command; R15D=destination; RBX=xAPIC mapping.
+.sipi_send_command:
+    mov r8d, eax
+    cmp dword [r12 + APIC_INFO.mode], APIC_MODE_X2APIC
+    jne .sipi_send_xapic
+    mov r9d, APIC_ICR_POLL_BUDGET
+.sipi_x2_wait:
+    mov ecx, APIC_MSR_X2APIC_ICR
+    rdmsr
+    test eax, APIC_ICR_DELIVERY_STATUS
+    jz .sipi_x2_write
+    pause
+    dec r9d
+    jnz .sipi_x2_wait
+    jmp .sipi_timeout
+.sipi_x2_write:
+    mov ecx, APIC_MSR_X2APIC_ICR
+    mov eax, r8d
+    mov edx, r15d
+    wrmsr
+    mov r9d, APIC_ICR_POLL_BUDGET
+.sipi_x2_poll:
+    mov ecx, APIC_MSR_X2APIC_ICR
+    rdmsr
+    test eax, APIC_ICR_DELIVERY_STATUS
+    jnz .sipi_x2_busy
+    xor eax, eax
+    ret
+.sipi_x2_busy:
+    pause
+    dec r9d
+    jnz .sipi_x2_poll
+    jmp .sipi_timeout
+.sipi_send_xapic:
+    mov r9d, APIC_ICR_POLL_BUDGET
+.sipi_xapic_wait:
+    mov eax, [rbx + APIC_XAPIC_ICR_LOW_OFFSET]
+    test eax, APIC_ICR_DELIVERY_STATUS
+    jz .sipi_xapic_write
+    pause
+    dec r9d
+    jnz .sipi_xapic_wait
+    jmp .sipi_timeout
+.sipi_xapic_write:
+    mov [rbx + APIC_XAPIC_ICR_HIGH_OFFSET], r15d
+    mfence
+    mov [rbx + APIC_XAPIC_ICR_LOW_OFFSET], r8d
+    mov r9d, APIC_ICR_POLL_BUDGET
+.sipi_xapic_poll:
+    mov eax, [rbx + APIC_XAPIC_ICR_LOW_OFFSET]
+    test eax, APIC_ICR_DELIVERY_STATUS
+    jnz .sipi_xapic_busy
+    xor eax, eax
+    ret
+.sipi_xapic_busy:
+    pause
+    dec r9d
+    jnz .sipi_xapic_poll
+.sipi_timeout:
+    mov eax, APIC_STATUS_TIMEOUT
+    ret
+
+; One bounded PIT channel-2 interval (~200 us); preserve speaker/gate bits.
+.sipi_delay_200us:
+    mov dx, 0x61
+    in al, dx
+    mov r10b, al
+    and al, 0xFC
+    out dx, al
+    mov dx, 0x43
+    mov al, 0xB0
+    out dx, al
+    mov dx, 0x42
+    mov ax, APIC_SIPI_DELAY_PIT_TICKS
+    out dx, al
+    mov al, ah
+    out dx, al
+    mov dx, 0x61
+    in al, dx
+    or al, 0x01
+    out dx, al
+    mov ecx, APIC_SIPI_DELAY_POLL_BUDGET
+.sipi_delay_poll:
+    in al, dx
+    test al, 0x20
+    jnz .sipi_delay_done
+    dec ecx
+    jnz .sipi_delay_poll
+    mov eax, APIC_STATUS_TIMEOUT
+    jmp .sipi_delay_restore
+.sipi_delay_done:
+    xor eax, eax
+.sipi_delay_restore:
+    mov r11d, eax
+    mov dx, 0x61
+    in al, dx
+    and al, 0xFC
+    and r10b, 0x03
+    or al, r10b
+    out dx, al
+    mov eax, r11d
+    ret
+
+.sipi_invalid:
+    mov eax, APIC_STATUS_INVALID
+    jmp .sipi_done
+.sipi_state:
+    mov eax, APIC_STATUS_STATE
+    jmp .sipi_done
+.sipi_lock:
+    mov eax, APIC_STATUS_LOCK
+    jmp .sipi_done
+.sipi_unsupported:
+    mov eax, APIC_STATUS_UNSUPPORTED
+    jmp .sipi_done
+.sipi_range:
+    mov eax, APIC_STATUS_INVALID
+    jmp .sipi_done
+.sipi_invalid_nostack:
     mov eax, APIC_STATUS_INVALID
     ret
 
