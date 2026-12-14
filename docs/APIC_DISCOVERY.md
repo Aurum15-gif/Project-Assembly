@@ -110,11 +110,15 @@ or route external devices. M189 separately sends bounded INIT assert/deassert
 commands to the first enabled AP, leaving it in wait-for-SIPI state. On a
 single-processor topology with no AP candidate, this stage records a clean
 skip and continues without failing boot. M188 sends
-one fixed TLB-vector IPI to the BSP as a transport smoke. The BSP remains the only online processor. M194 sends SIPI to the first enabled
-AP; M195 installs its private GDT/TSS/IST state and loads the shared IDT; M196
-requires AP-local PAT/MTRR and root/resource qualification before ARRIVED.
-The AP remains offline and does not participate in scheduling or remote TLB
-shootdown.
+one fixed TLB-vector IPI to the BSP as a transport smoke. M194 sends SIPI to
+the first enabled AP; M195 installs its private GDT/TSS/IST state and loads
+the shared IDT; M196 requires AP-local PAT/MTRR and root/resource qualification
+before ARRIVED; M198 enters the AP's initial idle thread. M199 installs the
+write-once TLB-IPI sender, then has the AP call the guarded online-admission API
+with IF clear and its active kernel root. The AP enables interrupts only after
+its CPU record is ONLINE. The BSP verifies online_count == 2. The AP still has
+no local timer or preemptive scheduling, and remote TLB shootdown has not yet
+been exercised.
 
 Milestone 75 adds a separate, packaged AP trampoline image and a mailbox
 preparation helper. See `docs/AP_TRAMPOLINE.md` for its image/ABI, transition,
