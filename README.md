@@ -2,7 +2,7 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — Stage 2 scheduler and kernel threads (Milestone 187)
+## Latest completed milestone — Stage 2 scheduler and kernel threads (Milestone 187)
 
 The BSP local APIC timer is configured in periodic mode after the sealed
 kernel-root handoff. IDT vector 32 dispatches a registered callback, counts
@@ -20,7 +20,10 @@ M187 adds a preemptive BSP scheduler with two kernel threads on private stacks.
 The periodic local-APIC timer saves the interrupted IRQ frame and alternates
 the restore frame between threads A and B. The QEMU gate requires the actual
 A-B-A-B serial output sequence before the scheduler-ready marker. This
-milestone remains in progress until native QEMU validation passes.
+Stage 2's done-when test passed: QEMU observed A-B-A-B before the
+scheduler-ready and kernel READY markers in
+[native validation run #49215744385](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/49215744385).
+Stage 3 multicore bring-up is next in the roadmap.
 
 The xAPIC register page is admitted only through the exact guarded UC mapping
 transaction, including complete page-access registry reconstruction,
