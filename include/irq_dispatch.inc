@@ -1,7 +1,7 @@
 ; Project Assembly normalized x86-64 interrupt-frame ABI.
-; Vector 32 uses an interrupt gate with IST=0, so the CPU pushes RIP, CS and
-; RFLAGS after the software stub's vector/error pair. The common entry then
-; pushes all 15 general-purpose registers in the order below.
+; In 64-bit mode, every interrupt pushes RIP, CS, RFLAGS, RSP and SS,
+; even without a privilege or IST stack switch. The software stub adds the
+; vector/error pair, then the common entry pushes all 15 GPRs below.
 ;
 ; arch_register_timer_irq_handler(RDI=trusted kernel-text callback) returns
 ; EAX=0 on first registration, EAX=1 for invalid input, IF set, or occupied slot.
@@ -11,7 +11,8 @@
 ; register convention. Until an interrupt FPU-state policy exists, callbacks
 ; must not use x87, MMX, SSE, AVX, or other extended register state. Device-
 ; specific callbacks own their EOI operation.
-; IST entries may have old RSP/SS at offsets 160/168; vector 32 does not use IST.
+; The saved RSP/SS slots at offsets 160/168 are present on every long-mode
+; interrupt frame; IST only changes which stack receives the frame.
 
 struc IRQ_FRAME
     .r15:       resq 1
@@ -34,6 +35,8 @@ struc IRQ_FRAME
     .rip:       resq 1
     .cs:        resq 1
     .rflags:    resq 1
+    .rsp:       resq 1
+    .ss:        resq 1
 endstruc
 
 %define IRQ_FRAME_R15_OFFSET          IRQ_FRAME.r15
@@ -56,8 +59,11 @@ endstruc
 %define IRQ_FRAME_RIP_OFFSET          IRQ_FRAME.rip
 %define IRQ_FRAME_CS_OFFSET           IRQ_FRAME.cs
 %define IRQ_FRAME_RFLAGS_OFFSET       IRQ_FRAME.rflags
-%define IRQ_FRAME_IST_RSP_OFFSET      IRQ_FRAME_size
-%define IRQ_FRAME_IST_SS_OFFSET       (IRQ_FRAME_size + 8)
+%define IRQ_FRAME_RSP_OFFSET          IRQ_FRAME.rsp
+%define IRQ_FRAME_SS_OFFSET           IRQ_FRAME.ss
+; Compatibility aliases: these slots are present regardless of IST selection.
+%define IRQ_FRAME_IST_RSP_OFFSET      IRQ_FRAME_RSP_OFFSET
+%define IRQ_FRAME_IST_SS_OFFSET       IRQ_FRAME_SS_OFFSET
 
 %if IRQ_FRAME_R15_OFFSET != 0 || IRQ_FRAME_R14_OFFSET != 8 || IRQ_FRAME_R13_OFFSET != 16
     %error "IRQ frame high-register offsets changed"
@@ -80,9 +86,9 @@ endstruc
 %if IRQ_FRAME_RIP_OFFSET != 136 || IRQ_FRAME_CS_OFFSET != 144
     %error "IRQ frame return-state offsets changed"
 %endif
-%if IRQ_FRAME_RFLAGS_OFFSET != 152 || IRQ_FRAME_size != 160
-    %error "IRQ frame size/flags offset changed"
+%if IRQ_FRAME_RFLAGS_OFFSET != 152 || IRQ_FRAME_RSP_OFFSET != 160 || IRQ_FRAME_SS_OFFSET != 168
+    %error "IRQ frame return-state offsets changed"
 %endif
-%if IRQ_FRAME_IST_RSP_OFFSET != 160 || IRQ_FRAME_IST_SS_OFFSET != 168
-    %error "IRQ frame IST return-state offsets changed"
+%if IRQ_FRAME_size != 176
+    %error "Long-mode IRQ frame must include saved RSP and SS"
 %endif

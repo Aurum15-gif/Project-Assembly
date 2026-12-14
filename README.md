@@ -2,7 +2,7 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — Stage 1 exception handling (Milestone 185)
+## Latest completed milestone — Stage 2 scheduler and kernel threads (Milestone 187)
 
 The BSP local APIC timer is configured in periodic mode after the sealed
 kernel-root handoff. IDT vector 32 dispatches a registered callback, counts
@@ -12,10 +12,18 @@ x2APIC mode. A PIT channel-2 reference interval measures one second; each
 hanging startup if the PIT does not complete. Startup requires a nonzero tick
 count and reports it on serial before READY.
 
-M185 also verifies resumable kernel breakpoint delivery: the startup INT3
-smoke requires IRETQ to preserve all 15 general-purpose registers, RSP, and
-the tested DF/IF RFLAGS state. The serial marker is emitted only after these
-guest runtime checks pass.
+M185 verified resumable kernel breakpoint delivery: the startup INT3 smoke
+requires IRETQ to preserve all 15 general-purpose registers, RSP, and the
+tested DF/IF RFLAGS state.
+
+M187 adds a preemptive BSP scheduler with two kernel threads on private stacks.
+The periodic local-APIC timer saves the interrupted IRQ frame and alternates
+the restore frame between threads A and B. The QEMU gate requires the actual
+A-B-A-B serial output sequence before the scheduler-ready marker. This
+Stage 2's done-when test passed: QEMU observed A-B-A-B before the
+scheduler-ready and kernel READY markers in
+[native validation run #49215744385](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/49215744385).
+Stage 3 multicore bring-up is next in the roadmap.
 
 The xAPIC register page is admitted only through the exact guarded UC mapping
 transaction, including complete page-access registry reconstruction,
@@ -26,8 +34,9 @@ send IPIs, or start APs.
 
 The Stage 1 done-when test passed on the merged M184 head in
 [native validation run #49205951441](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/49205951441).
-The additional M185 breakpoint context-preservation smoke is part of the
-current PR and remains unvalidated on its updated head.
+The Stage 1 timer and M185 breakpoint context-preservation tests passed in
+native validation before this scheduler change. M187 requires a new native
+assembly/link and QEMU/OVMF validation run.
 ## Roadmap
 
 The 1.0 goal and the ordered stages to reach it are in [ROADMAP.md](ROADMAP.md).

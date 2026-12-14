@@ -35,6 +35,7 @@ global double_fault_test_trigger_end
 global double_fault_test_armed
 extern arch_serial_write
 extern arch_serial_write_hex64
+extern kernel_scheduler_switch_frame
 extern address_space_build_stage
 
 
@@ -412,6 +413,12 @@ isr_timer_irq_common:
     and rsp, -16
     call kernel_timer_irq_dispatch
     mov rsp, r12
+    mov rax, [rel kernel_scheduler_switch_frame]
+    test rax, rax
+    jz .timer_irq_restore_current
+    mov rsp, rax
+    mov qword [rel kernel_scheduler_switch_frame], 0
+.timer_irq_restore_current:
     pop r15
     pop r14
     pop r13
@@ -432,9 +439,9 @@ isr_timer_irq_common:
 
 ; Common stack at entry to kernel_exception_dispatch (RDI points here):
 ; +0..+112: R15,R14,R13,R12,R11,R10,R9,R8,RDI,RSI,RBP,RDX,RCX,RBX,RAX
-; +120: vector, +128: error code, +136: RIP, +144: CS, +152: RFLAGS.
-; IST stack switches additionally save old RSP and SS at +160 and +168.
-; Only the three designated catastrophic vectors use IST in this milestone.
+; +120: vector, +128: error code, +136: RIP, +144: CS, +152: RFLAGS,
+; +160: saved RSP, +168: saved SS. Long mode always pushes RSP/SS; IST only
+; changes the stack receiving this same 176-byte hardware/software frame.
 isr_common:
     cld
     push rax
@@ -585,7 +592,6 @@ kernel_exception_dispatch:
     mov edi, [rel address_space_build_stage]
     call arch_serial_write_hex64
     add rsp, 8
-
     hlt
     jmp .exception_halt
 kernel_exception_dispatch_end:

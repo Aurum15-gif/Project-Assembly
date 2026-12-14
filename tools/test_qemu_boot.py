@@ -14,6 +14,8 @@ import ovmf_firmware
 
 from qemu_boot_test import (
     APIC_TIMER_MARKER,
+    SCHEDULER_MARKER,
+    SCHEDULER_OUTPUT_SEQUENCE,
     BOOT_PROGRESS_MARKERS,
     FATAL_MARKERS,
     READY_MARKER,
@@ -29,8 +31,10 @@ from qemu_boot_test import (
 
 def ready_progress_output(markers=BOOT_PROGRESS_MARKERS) -> str:
     progress = list(markers)
-    if progress and progress[-1] == APIC_TIMER_MARKER:
-        progress[-1] += " 0000000000000001"
+    if APIC_TIMER_MARKER in progress:
+        progress[progress.index(APIC_TIMER_MARKER)] += " 0000000000000001"
+    if SCHEDULER_MARKER in progress:
+        progress.insert(progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE)
     return "\n".join((*progress, READY_MARKER))
 
 
@@ -67,6 +71,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_breakpoint_exception_ready",
             "serial_irq_dispatch_smoke_ready",
             "serial_apic_timer_ready",
+            "serial_scheduler_ready",
         )
         self.assertEqual(len(serial_labels), len(BOOT_PROGRESS_MARKERS))
         call_positions = []
@@ -116,6 +121,18 @@ class QemuBootHarnessTests(unittest.TestCase):
     def test_idle_marker_without_startup_progress_is_incomplete(self):
         self.assertEqual(classify_serial_output(READY_MARKER), "INCOMPLETE")
 
+    def test_scheduler_marker_requires_actual_alternating_thread_output(self):
+        output = ready_progress_output()
+        self.assertEqual(classify_serial_output(output), "READY")
+        crlf_output = output.replace(
+            SCHEDULER_OUTPUT_SEQUENCE, SCHEDULER_OUTPUT_SEQUENCE.replace("\n", "\r\n")
+        )
+        self.assertEqual(classify_serial_output(crlf_output), "READY")
+        self.assertEqual(
+            classify_serial_output(output.replace(SCHEDULER_OUTPUT_SEQUENCE, "")),
+            "INCOMPLETE",
+        )
+
     def test_kernel_prints_tick_count_immediately_after_timer_marker_before_ready(self):
         root = Path(__file__).resolve().parents[1]
         entry = (root / "kernel" / "entry.asm").read_text(encoding="utf-8")
@@ -149,13 +166,15 @@ class QemuBootHarnessTests(unittest.TestCase):
                 self.assertIsNone(apic_timer_tick_count(APIC_TIMER_MARKER + suffix))
 
     def test_timer_marker_requires_a_printed_nonzero_hex_tick_count(self):
-        missing_count = (*BOOT_PROGRESS_MARKERS, READY_MARKER)
-        zero_count = (*BOOT_PROGRESS_MARKERS[:-1], APIC_TIMER_MARKER + " 0000000000000000", READY_MARKER)
-        self.assertEqual(classify_serial_output("\n".join(missing_count)), "INCOMPLETE")
-        self.assertEqual(classify_serial_output("\n".join(zero_count)), "INCOMPLETE")
-        late_count = "\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER, " 0000000000000001"))
+        valid = ready_progress_output()
+        tick = APIC_TIMER_MARKER + " 0000000000000001"
+        missing_count = valid.replace(tick, APIC_TIMER_MARKER)
+        zero_count = valid.replace(tick, APIC_TIMER_MARKER + " 0000000000000000")
+        late_count = missing_count.replace(READY_MARKER, READY_MARKER + "\n 0000000000000001")
+        self.assertEqual(classify_serial_output(missing_count), "INCOMPLETE")
+        self.assertEqual(classify_serial_output(zero_count), "INCOMPLETE")
         self.assertEqual(classify_serial_output(late_count), "INCOMPLETE")
-        self.assertEqual(classify_serial_output(ready_progress_output()), "READY")
+        self.assertEqual(classify_serial_output(valid), "READY")
 
     def test_out_of_order_startup_progress_is_incomplete(self):
         markers = list(BOOT_PROGRESS_MARKERS)
@@ -163,31 +182,26 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertEqual(classify_serial_output("\n".join((*markers, READY_MARKER))), "INCOMPLETE")
 
     def test_fault_delivery_progress_requires_boot_continuity_plan(self):
-        markers = list(BOOT_PROGRESS_MARKERS)
-        markers[7] = "Project Assembly: boot-continuity identity-map plan unavailable"
-        markers[-1] += " 0000000000000001"
-        output = "\n".join((*markers, READY_MARKER))
+        output = ready_progress_output().replace(
+            BOOT_PROGRESS_MARKERS[7],
+            "Project Assembly: boot-continuity identity-map plan unavailable",
+        )
         self.assertEqual(missing_exception_boot_progress(output), (BOOT_PROGRESS_MARKERS[7],))
 
     def test_fault_delivery_progress_still_requires_all_other_markers(self):
-        markers = list(BOOT_PROGRESS_MARKERS)
-        markers[3] = "missing required progress"
-        markers[-1] += " 0000000000000001"
-        output = "\n".join((*markers, READY_MARKER))
+        output = ready_progress_output().replace(BOOT_PROGRESS_MARKERS[3], "missing required progress")
         self.assertEqual(missing_exception_boot_progress(output), (BOOT_PROGRESS_MARKERS[3],))
 
     def test_fault_delivery_progress_requires_nonzero_timer_count(self):
-        missing_count = "\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER))
-        zero_count = "\n".join((
-            *BOOT_PROGRESS_MARKERS[:-1],
-            APIC_TIMER_MARKER + " 0000000000000000",
-            READY_MARKER,
-        ))
-        late_count = "\n".join((*BOOT_PROGRESS_MARKERS, READY_MARKER, "0000000000000001"))
+        valid = ready_progress_output()
+        tick = APIC_TIMER_MARKER + " 0000000000000001"
+        missing_count = valid.replace(tick, APIC_TIMER_MARKER)
+        zero_count = valid.replace(tick, APIC_TIMER_MARKER + " 0000000000000000")
+        late_count = missing_count.replace(READY_MARKER, READY_MARKER + "\n 0000000000000001")
         self.assertEqual(missing_exception_boot_progress(missing_count), (APIC_TIMER_MARKER,))
         self.assertEqual(missing_exception_boot_progress(zero_count), (APIC_TIMER_MARKER,))
         self.assertEqual(missing_exception_boot_progress(late_count), (APIC_TIMER_MARKER,))
-        self.assertEqual(missing_exception_boot_progress(ready_progress_output()), ())
+        self.assertEqual(missing_exception_boot_progress(valid), ())
 
     def test_fatal_markers_take_precedence(self):
         for marker in FATAL_MARKERS:
@@ -207,13 +221,14 @@ class QemuBootHarnessTests(unittest.TestCase):
 
     def _fixture(self, root: Path) -> tuple[Path, Path, Path, Path]:
         qemu = root / "fake-qemu"
+        fixture_progress = list(BOOT_PROGRESS_MARKERS)
+        fixture_progress[fixture_progress.index(APIC_TIMER_MARKER)] += " 0000000000000001"
+        fixture_progress.insert(
+            fixture_progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE
+        )
         ready_printf = (
             "printf '%s\\n' "
-            + " ".join("'" + marker + "'" for marker in (
-                *BOOT_PROGRESS_MARKERS[:-1],
-                APIC_TIMER_MARKER + " 0000000000000001",
-                READY_MARKER,
-            ))
+            + " ".join("'" + marker + "'" for marker in (*fixture_progress, READY_MARKER))
             + ' > "$SERIAL"'
         )
         qemu.write_text(textwrap.dedent("""\

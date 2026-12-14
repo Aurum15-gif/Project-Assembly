@@ -8,7 +8,7 @@ import threading
 import unittest
 from pathlib import Path
 
-from qemu_boot_test import APIC_TIMER_MARKER, BOOT_PROGRESS_MARKERS, FATAL_MARKERS, READY_MARKER
+from qemu_boot_test import (APIC_TIMER_MARKER, BOOT_PROGRESS_MARKERS, FATAL_MARKERS, READY_MARKER, SCHEDULER_MARKER, SCHEDULER_OUTPUT_SEQUENCE)
 from qemu_double_fault_delivery_test import (
     DOUBLE_FAULT_BAD_RSP,
     DOUBLE_FAULT_DELIVERY_MARKER,
@@ -28,8 +28,10 @@ from qemu_double_fault_delivery_test import (
 
 def _ready_markers(markers=BOOT_PROGRESS_MARKERS):
     progress = list(markers)
-    if progress and progress[-1] == APIC_TIMER_MARKER:
-        progress[-1] += " 0000000000000001"
+    if APIC_TIMER_MARKER in progress:
+        progress[progress.index(APIC_TIMER_MARKER)] += " 0000000000000001"
+    if SCHEDULER_MARKER in progress:
+        progress.insert(progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE)
     return tuple(progress)
 
 
@@ -69,9 +71,8 @@ class QemuDoubleFaultDeliveryTests(unittest.TestCase):
         self.assertIn("after READY", detail)
 
     def test_identity_plan_unavailable_cannot_claim_ready(self) -> None:
-        markers = list(BOOT_PROGRESS_MARKERS)
+        markers = list(_ready_markers())
         markers[7] = "Project Assembly: boot-continuity identity-map plan unavailable"
-        markers[-1] += " 0000000000000001"
         output = "\n".join((*markers, READY_MARKER, DOUBLE_FAULT_DELIVERY_MARKER, FATAL_MARKERS[0]))
         passed, detail = validate_double_fault_serial_output(output)
         self.assertFalse(passed)
