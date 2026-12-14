@@ -24,6 +24,7 @@ DEFAULT REL
 %include "include/paging_teardown.inc"
 
 EXTERN arch_serial_write
+EXTERN arch_serial_write_hex64
 EXTERN ap_trampoline_resources_init_debug_stage
 EXTERN ap_trampoline_resources_init_debug_effective_flags
 EXTERN ap_trampoline_resources_init_debug_page_size
