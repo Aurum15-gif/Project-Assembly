@@ -79,6 +79,7 @@ global ap_trampoline_resources_init_debug_ranges_pointer
 global ap_startup_mailbox_state_first
 global ap_startup_mailbox_state_second
 global ap_startup_root_validate_stage
+global ap_startup_page_validate_stage
 extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
