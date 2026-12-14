@@ -2,61 +2,35 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — Stage 3 AP entry binding and mailbox preparation (Milestone 193)
+## Current milestone — Stage 3 AP trampoline launch and entry validation (Milestone 194)
+
+M194 will send a SIPI to the validated READY mailbox and verify that the first
+AP reaches the long-mode `ap_entry` landing point and publishes its ARRIVED
+record. The AP will remain offline until its per-CPU GDT/TSS/IST state, local
+cache policy, scheduler state, and admission checks are implemented.
+
+## Latest completed milestone — Stage 3 AP entry binding and READY mailbox (Milestone 193)
 
 M193 binds the retained first-AP stack and CPU-local extent to a real
-kernel-owned long-mode entry. The BSP independently validates the trampoline
-image reservation, executable entry extent, resource ownership, and target-root
-translations, then publishes a READY mailbox whose APIC ID and entry match the
-resource reservation and INIT target. QEMU requires the READY mailbox marker
-for that same APIC ID. No SIPI is sent; AP execution, per-CPU descriptor setup,
-and online admission remain outstanding.
+kernel-owned long-mode entry. Executable pages are verified against the
+firmware `MEMORY_RESERVATION_KERNEL` reservation; stack and CPU-local pages
+retain exact allocator-owner checks. The BSP validates the trampoline image
+reservation and target-root translations, then publishes a READY mailbox whose
+APIC ID and entry match the resource reservation and INIT target. Native
+validation run [#2870](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/49251967928)
+passed all required audits, host tests, native build, QEMU UEFI boot, NMI,
+machine-check, and double-fault/IST1 delivery gates. No SIPI was sent; the AP
+entry was not executed or admitted.
 
-## Latest completed milestone — Stage 3 AP resource mapping and initialization (Milestone 192)
+## Previous completed milestone — Stage 3 AP resource mapping and initialization (Milestone 192)
 
 M192 maps the first enabled non-BSP processor's four-page stack and CPU-local
 extent into the private inactive kernel root, reserves the unmapped stack
 guard, verifies supervisor RW/NX and effective-WB translations, and publishes
 per-page lifecycle rows. Both extents are zero-initialized through independently
 verified writable-WB aliases. QEMU requires the mapped APIC ID to match the
-reservation and later INIT target. Native validation passed before M193 began;
-AP entry binding and mailbox preparation are the current unfinished step.
+reservation and later INIT target.
 
-## Previous completed milestone — Stage 2 scheduler and kernel threads (Milestone 187)
-
-The BSP local APIC timer is configured in periodic mode after the sealed
-kernel-root handoff. IDT vector 32 dispatches a registered callback, counts
-hardware timer deliveries, and sends the mode-specific EOI in xAPIC or
-x2APIC mode. A PIT channel-2 reference interval measures one second; each
-10-ms OUT2 poll has a finite retry budget and fails closed rather than
-hanging startup if the PIT does not complete. Startup requires a nonzero tick
-count and reports it on serial before READY.
-
-M185 verified resumable kernel breakpoint delivery: the startup INT3 smoke
-requires IRETQ to preserve all 15 general-purpose registers, RSP, and the
-tested DF/IF RFLAGS state.
-
-M187 adds a preemptive BSP scheduler with two kernel threads on private stacks.
-The periodic local-APIC timer saves the interrupted IRQ frame and alternates
-the restore frame between threads A and B. The QEMU gate requires the actual
-A-B-A-B serial output sequence before the scheduler-ready marker. This
-Stage 2's done-when test passed: QEMU observed A-B-A-B before the
-scheduler-ready and kernel READY markers in
-[native validation run #49215744385](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/49215744385).
-Stage 3 multicore bring-up continues with AP startup, per-CPU state, and remote TLB shootdown.
-
-The xAPIC register page is admitted only through the exact guarded UC mapping
-transaction, including complete page-access registry reconstruction,
-all-root alias-manifest refresh, and lifecycle-ledger publication. x2APIC
-uses architectural MSRs and skips the legacy MMIO mapping. Both legacy PICs
-remain masked. This milestone does not route external-device interrupts or admit APs. M189 sends INIT assert/deassert to one enabled AP but leaves it waiting for SIPI; M188 provides the separate fixed TLB-vector IPI path and BSP self-delivery smoke.
-
-The Stage 1 done-when test passed on the merged M184 head in
-[native validation run #49205951441](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/49205951441).
-The Stage 1 timer, M185 breakpoint context-preservation, and M187 scheduler
-tests passed in native validation. M188's real BSP self-IPI test passed in native validation run
-[#49219993115](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/49219993115).
-M189's bounded AP INIT delivery is under native validation.
 ## Roadmap
 
 The 1.0 goal and the ordered stages to reach it are in [ROADMAP.md](ROADMAP.md).
@@ -65,7 +39,7 @@ The 1.0 goal and the ordered stages to reach it are in [ROADMAP.md](ROADMAP.md).
 
 Full list of every milestone (M0 onward): [`docs/MILESTONES.md`](docs/MILESTONES.md).
 
-See [docs/MILESTONE_HISTORY.md](docs/MILESTONE_HISTORY.md) for milestones 63–192, and
+See [docs/MILESTONE_HISTORY.md](docs/MILESTONE_HISTORY.md) for milestones 63–191, and
 [docs/progress/](docs/progress/) for per-milestone progress notes.
 
 ## Kernel and platform foundation
