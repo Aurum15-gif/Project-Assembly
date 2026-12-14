@@ -895,6 +895,11 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("ap_startup_local_cache_context", ENTRY)
         self.assertIn("CACHE_POLICY_MAX_VARIABLE_MTRRS", ENTRY)
         self.assertIn("AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT_VALID", ENTRY)
+        self.assertIn("ap_startup_mtrr_raw", ENTRY)
+        startup = ENTRY[ENTRY.index(".ap_trampoline_sipi_lock_ready:"):
+                        ENTRY.index(".ap_trampoline_sipi_lock_release_failed:")]
+        self.assertLess(startup.index("ap_trampoline_capture_mtrr_pair"),
+                        startup.index("call apic_send_startup_sequence"))
 
     def test_ap_installs_bsp_pat_and_mtrrs_before_local_capture(self):
         local = VALIDATOR[VALIDATOR.index("ap_trampoline_validate_local_cache:"):]
