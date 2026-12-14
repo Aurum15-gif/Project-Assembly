@@ -148,7 +148,7 @@ class TimerVectorDispatchTests(unittest.TestCase):
             "kernel_exception_dispatch_end:", 1
         )[0]
         breakpoint = dispatch.split(".exception_check_test_nmi:", 1)[0]
-        self.assertIn("cmp qword [rdi + 120], 3", breakpoint)
+        self.assertIn("cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 3", breakpoint)
         self.assertIn("inc qword [rel kernel_breakpoint_count]", breakpoint)
         self.assertIn("ret", breakpoint)
         self.assertIn("int3", ENTRY)
