@@ -544,6 +544,11 @@ class SourceContractTests(unittest.TestCase):
                         entry.index("AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED"))
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_READY", ENTRY[ENTRY.index(".ap_trampoline_arrival_observed:"):ENTRY.index(".ap_trampoline_sipi_lock_release_failed:")])
         self.assertIn("cpu_local_bytes], 320", ENTRY)
+        self.assertIn("AP_TRAMPOLINE_SCHEDULER_STACK_BYTES                0x6000", ABI)
+        self.assertIn("stack_bytes], AP_TRAMPOLINE_SCHEDULER_STACK_BYTES", ENTRY)
+        for token in ("scheduler_thread_a_frame", "scheduler_thread_b_frame",
+                      "scheduler_switch_count"):
+            self.assertIn(token, ABI)
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL.stack_top", ENTRY)
 
     def test_build_packages_binary_separately_from_kernel_objects(self):
