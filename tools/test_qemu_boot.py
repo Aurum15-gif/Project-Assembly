@@ -334,6 +334,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_ap_online",
             "serial_remote_tlb_ready",
             "serial_ap_timer_ready",
+            "serial_ap_scheduler_ready",
             "serial_scheduler_ready",
         )
         self.assertEqual(len(serial_labels), len(BOOT_PROGRESS_MARKERS))
