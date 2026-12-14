@@ -289,6 +289,15 @@ class QemuBootHarnessTests(unittest.TestCase):
             skipped.replace(AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER, "")
         ), "INCOMPLETE")
 
+    def test_ap_arrival_marker_must_follow_ready_and_precede_init_complete(self):
+        output = ready_progress_output()
+        ready = AP_TRAMPOLINE_READY_MARKER + " 0000000000000001"
+        arrived = AP_TRAMPOLINE_ARRIVED_MARKER + " 0000000000000001"
+        self.assertLess(output.index(ready), output.index(arrived))
+        self.assertLess(output.index(arrived), output.index(AP_INIT_COMPLETE_MARKER))
+        reordered = output.replace(ready + "\\n" + arrived, arrived + "\\n" + ready)
+        self.assertIn(AP_TRAMPOLINE_ARRIVED_MARKER, missing_boot_progress(reordered))
+
     def test_ap_resource_binding_mailbox_sipi_and_arrival_precede_tlb_ipi(self):
         entry = (Path(__file__).resolve().parents[1] / "kernel" / "entry.asm").read_text(encoding="utf-8")
         init_send = entry.index("call apic_send_init_sequence")
