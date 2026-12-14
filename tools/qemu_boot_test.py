@@ -445,7 +445,7 @@ def missing_ap_online_progress(output: str) -> tuple[str, ...]:
 
 
 def missing_ap_trampoline_progress(output: str) -> tuple[str, ...]:
-    """Require matching AP-side ARRIVED and idle-thread records after READY."""
+    """Require per-AP READY, ARRIVED, scheduler-ready, and idle events in order."""
     ready = AP_TRAMPOLINE_READY_MARKER in output
     skipped = AP_TRAMPOLINE_SKIPPED_MARKER in output
     arrived = AP_TRAMPOLINE_ARRIVED_MARKER in output
@@ -463,6 +463,7 @@ def missing_ap_trampoline_progress(output: str) -> tuple[str, ...]:
         ) else (AP_TRAMPOLINE_READY_MARKER,)
     if not arrived or arrival_skipped:
         return (AP_TRAMPOLINE_ARRIVED_MARKER,)
+
     resource_ids = ap_startup_resource_target_ids(output)
     init_ids = ap_init_target_ids(output)
     ready_ids = _marker_target_ids(output, AP_TRAMPOLINE_READY_MARKER)
@@ -479,7 +480,35 @@ def missing_ap_trampoline_progress(output: str) -> tuple[str, ...]:
         return (AP_SCHEDULER_READY_MARKER,)
     if set(idle_ids) != expected or len(idle_ids) != len(resource_ids):
         return (AP_SCHEDULER_IDLE_MARKER,)
+
+    # Every AP is launched independently. Matching sets alone are insufficient:
+    # a later ARRIVED record must not be allowed to satisfy an earlier READY.
+    per_cpu_markers = (
+        AP_INIT_MARKER,
+        AP_TRAMPOLINE_READY_MARKER,
+        AP_TRAMPOLINE_ARRIVED_MARKER,
+        AP_SCHEDULER_READY_MARKER,
+        AP_SCHEDULER_IDLE_MARKER,
+    )
+    last_idle = -1
+    for apic_id in resource_ids:
+        value = f" {apic_id:016X}\\r?\\n"
+        positions = []
+        for marker in per_cpu_markers:
+            match = re.search(re.escape(marker) + value, output)
+            if match is None:
+                return (marker,)
+            positions.append(match.start())
+        for index in range(1, len(positions)):
+            if positions[index] <= positions[index - 1]:
+                return (per_cpu_markers[index],)
+        last_idle = max(last_idle, positions[-1])
+
+    init_complete = output.find(AP_INIT_COMPLETE_MARKER)
+    if init_complete < 0 or init_complete <= last_idle:
+        return (AP_INIT_COMPLETE_MARKER,)
     return ()
+
 
 
 def missing_boot_progress(output: str) -> tuple[str, ...]:
