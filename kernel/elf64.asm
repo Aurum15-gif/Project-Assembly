@@ -80,7 +80,7 @@ kernel_elf64_build_plan:
     jne .invalid
     cmp dword [rbx + ELF64_EHDR_FLAGS], 0
     jne .unsupported
-    cmp word [rbx + ELF64_EHDR_SIZE], ELF64_EHDR_SIZE
+    cmp word [rbx + ELF64_EHDR_EHSIZE], ELF64_EHDR_SIZE
     jne .invalid
     cmp word [rbx + ELF64_EHDR_PHENTSIZE], ELF64_PHDR_SIZE
     jne .invalid
