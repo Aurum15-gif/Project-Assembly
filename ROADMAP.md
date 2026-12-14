@@ -36,10 +36,11 @@ requires the AP to reach long mode and publish a CPU-local ARRIVED tuple whose
 APIC ID and launch/root generations match the READY mailbox. M195 installs a
 private per-CPU GDT/TSS with three stack-backed ISTs and loads the shared
 immutable IDT locally, verifying GDTR, TR, the TSS busy bit, and IDTR before
-descriptor-ready publication. M196 runs the existing AP-local qualification
-gate on the AP itself before ARRIVED: it captures local CPU features, active
-paging, PAT, and MTRRs, then revalidates the complete code/stack/CPU-local
-mapping and ownership proof against the AP's actual cache state. BSP retains
+descriptor-ready publication. M196 installs the BSP's validated PAT and fixed/variable MTRR state on the AP
+while caching is disabled, then enables normal caching and flushes local
+translations. The AP-local qualification gate captures CPU features, active
+paging, PAT, and MTRRs on the AP itself, compares them to the BSP snapshot, and
+revalidates the complete code/stack/CPU-local mapping and ownership proof. BSP retains
 the mutation lock through this proof and releases it only after matching
 cache-qualified arrival. The AP remains offline with IF clear. Remaining Stage
 3 work is scheduler initialization, online CPU admission, and remote TLB
