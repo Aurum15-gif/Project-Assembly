@@ -970,10 +970,9 @@ kernel_entry:
     mov edi, [rel ap_resource_runtime_smoke_status]
     call arch_serial_write_hex64
 .ap_resource_runtime_smoke_done:
-    ; Reserve the first enabled non-BSP processor's long-lived physical stack
-    ; and CPU-local extent before page_access_init snapshots the allocator
-    ; generation. This is ownership preparation only: the pages are not mapped,
-    ; read, zeroed, or launched in this milestone.
+    ; Reserve distinct long-lived stack and CPU-local extents for every
+    ; enabled non-BSP MADT processor before page_access_init snapshots the
+    ; allocator generation. These pages are not mapped or launched here.
     cmp dword [rel apic_info_record + APIC_INFO.ap_candidate_count], 0
     jne .ap_startup_resource_find
     mov dword [rel ap_startup_resource_slot_count], 0
