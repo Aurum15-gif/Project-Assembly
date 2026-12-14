@@ -27,13 +27,19 @@ and calls `ap_trampoline_prepare` to publish a READY mailbox. M194 then
 calls the bounded `apic_send_startup_sequence` transport under the BSP mutation
 lock with IF clear. The trampoline validates its APIC identity, enters the
 requested kernel root and long mode, and jumps to `ap_entry`. The AP entry
-publishes the APIC ID, launch generation, and root generation in the CPU-local
-record, then publishes `ARRIVED` last. BSP startup requires the mailbox's
-`LONG_MODE` state and the complete matching CPU-local tuple before reporting
-arrival. The AP remains offline and parked with interrupts disabled; M195 installs its
-private GDT/TSS and stack-backed ISTs, loads the shared immutable IDT locally,
-and verifies GDTR, TR, and IDTR before publishing ARRIVED. It has not joined
-the scheduler.
+records the APIC ID and launch/root generations in the CPU-local record. M195
+installs the private GDT/TSS and stack-backed ISTs, loads the shared immutable
+IDT locally, and verifies GDTR, TR, and IDTR. The AP enters long mode with the INIT-default CR0.CD/CR0.NW bits set.
+M196 copies the BSP's validated PAT, fixed MTRRs, variable MTRR base/mask
+pairs, and MTRR default type to the AP with caching disabled, flushes caches,
+then enables normal caching and flushes local translations. The AP captures
+its own CPU, paging, PAT, and MTRR state, compares the captured policy to the
+BSP snapshot, and revalidates the complete startup-resource root while BSP
+retains the mutation lock. Only after cache qualification succeeds
+does the AP publish CACHE_READY, descriptor-ready, and ARRIVED. BSP requires
+the mailbox's `LONG_MODE` state, the complete matching CPU-local tuple, and
+CACHE_READY before reporting arrival and releasing the lock. The AP remains
+offline and parked with interrupts disabled; it has not joined the scheduler.
 
 ## UEFI low-memory image handoff (Milestone 76)
 
@@ -201,16 +207,22 @@ and BSP cache/paging snapshots. Each array pointer is eight-byte aligned and
 its nonzero capacity is bounded before its interval is added to the disjointness
 check.
 
-The BSP must keep the shared page-table/allocator mutation lock held until the
-AP-local proof completes. Before and after the proof, the AP calls the
-read-only `paging_global_lock_is_held_by` query with the BSP APIC ID from the
-launch request; it requires IF=0 and confirms that the lock word and APIC-ID+1
-owner sidecar still identify the BSP. The AP gate does not acquire or release
-the lock. The gate is intended to run before AP admission and before the final AP
-entry routine. It is not yet wired into startup or the trampoline mailbox. The
-callbacks do not allocate resources, add mappings, activate CR3, change cache
-configuration, write APIC registers, send INIT/SIPI, or admit a CPU online.
-Function-code and resolver provenance remain trusted kernel inputs.
+M196 wires this AP-side gate into the real `ap_entry` path after private
+GDT/TSS/IST installation and local IDT load, but before descriptor-ready and
+ARRIVED publication. BSP initializes the disjoint AP scratch context before
+SIPI and deliberately retains the shared page-table/allocator mutation lock
+through the AP's complete local proof. Before and after the proof, the AP calls
+the read-only `paging_global_lock_is_held_by` query with the BSP APIC ID from
+the launch request; it requires IF=0 and confirms that the lock word and
+APIC-ID+1 owner sidecar still identify the BSP. The AP gate does not acquire or
+release the lock. The AP publishes cache-qualified state only after its own
+CPU, paging, PAT, MTRR, and complete root/resource validation succeed; failure
+publishes a distinct failed state and leaves the AP parked. BSP releases the
+mutation lock only after observing the matching ARRIVED tuple and cache-ready
+state. The AP remains offline and interrupts stay disabled. The callbacks do
+not allocate resources, add mappings, activate CR3, change cache configuration,
+write APIC registers, send INIT/SIPI, or admit a CPU online. Function-code and
+resolver provenance remain trusted kernel inputs.
 
 
 ## Transactional AP stack and CPU-local resource allocation (Milestone 80)
@@ -359,34 +371,35 @@ routines; those routines are still disconnected from the BSP startup path.
   delivery completion. BSP then waits for the AP's explicit ARRIVED record;
   timeout or a FAILED mailbox halts startup without releasing or reusing the
   launch resources.
-- The AP's first entry only publishes the launch tuple and parks with IF clear.
-  The temporary trampoline GDT remains active on that AP; it has not loaded a
-  permanent per-CPU GDT/TSS/IST/IDT or enabled interrupts.
-- AP-local PAT/MTRR/cache qualification, per-CPU descriptor installation,
-  online admission, scheduler participation, and remote TLB shootdown remain
-  outstanding. The AP is not included in `PAGING_SMP_INFO.online_count`.
+- M195 installs the AP's private GDT/TSS/IST state and loads the shared IDT.
+  M196 runs AP-local PAT/MTRR and complete root/resource qualification before
+  ARRIVED. The AP still parks with IF clear and is not admitted to
+  `PAGING_SMP_INFO.online_count`.
+- Scheduler participation, online admission, and remote TLB shootdown remain
+  outstanding.
 - There is no SIPI retry, mailbox reuse, or recovery after an uncertain launch.
   A timeout is treated as a fatal, non-reusable state because the BSP cannot
   safely prove that the AP never consumed the target root.
 
 ## Validation boundary
 
-`tools/test_ap_trampoline_validation.py` contains 58 reference-model and
+`tools/test_ap_trampoline_validation.py` contains 61 reference-model and
 source-contract tests for the concrete page/root, complete resource-extent, and
 AP-local cache gates. The SMP suite additionally tests the cross-CPU lock-owner
 query. `tools/test_ap_trampoline_resources.py` contains 20 resource-allocation,
 rollback, owner-binding, and source-contract tests. `tools/test_ap_trampoline_resource_map.py`
 contains 46 reference-model tests for the AP mapping transaction contract; it
 does not execute a NASM mapping implementation, because that module is not yet present. `tools/test_ap_trampoline.py`
-also covers preparation and mailbox behavior. These host tests do not execute the NASM implementation.
-`tools/test_artifact_verifier.py` validates synthetic trampoline header/mailbox
-fixtures. `make check-audit` checks the build manifest, ABI, linker layout,
+also covers preparation and mailbox behavior. These host tests do not execute the NASM implementation. The native QEMU/OVMF
+workflow additionally executes the SIPI-launched AP and requires the cache-qualified
+ARRIVED serial marker. `tools/test_artifact_verifier.py` validates synthetic
+trampoline header/mailbox fixtures. `make check-audit` checks the build manifest, ABI, linker layout,
 position-independence, and UEFI handoff; `make check-boot` exercises the host
 boot suites. These checks do not execute the NASM implementation.
 
 The required native validation workflow assembles and links the kernel,
 validates the flat trampoline artifact, boots under OVMF/QEMU, and checks the
-AP INIT, READY mailbox, SIPI launch, and AP-side ARRIVED markers. The M194
+AP INIT, READY mailbox, SIPI launch, and AP-side ARRIVED markers. The M196
 progress note records the exact workflow run and each gate result. This QEMU
 evidence does not claim validation on the physical target PC. No USB device or
 target SSD is accessed or modified.
@@ -474,3 +487,18 @@ threads. It parks with IF clear; those remain Stage 3 work.
 ## Milestone 195 — install permanent AP-local descriptors
 
 The first SIPI-launched AP now installs a private five-slot GDT and 104-byte TSS in its 256-byte CPU-local allocation. RSP0 uses the top of its retained 16-KiB stack; IST1, IST2, and IST3 use three separate 4-KiB slices below it. The AP reloads its code/data selectors, loads TR, and locally loads the shared immutable 256-entry IDT. It then reads back GDTR, TR, the TSS busy bit, and IDTR before publishing descriptor-ready and ARRIVED. BSP requires descriptor-ready as well as the matching APIC/launch/root tuple. IF remains clear and the AP remains offline; cache qualification, scheduler initialization, admission, and remote TLB shootdown are not implemented by this milestone.
+
+
+## Milestone 196 — AP-local cache qualification before ARRIVED
+
+The AP enters long mode with the INIT-default CR0.CD/CR0.NW bits set. BSP
+snapshots the exact variable-MTRR base/mask MSRs before SIPI. After M195
+descriptor installation, the AP synchronizes the BSP's validated PAT, fixed
+MTRRs, variable MTRRs, and MTRR default type while caching is disabled; it
+flushes caches, enables normal caching, and flushes local translations. The AP
+then captures its own CPU features, paging, PAT, and MTRR state, compares the
+captured policy against the BSP snapshot, and revalidates the complete
+code/trampoline/stack/CPU-local mapping and ownership proof. BSP retains the
+owner-verified mutation lock throughout. CACHE_READY and ARRIVED are published
+only after the complete local proof succeeds. The AP remains offline with IF
+clear.

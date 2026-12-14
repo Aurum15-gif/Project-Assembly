@@ -2,30 +2,30 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — Stage 3 per-CPU AP descriptor installation (Milestone 195)
+## Current milestone — Stage 3 AP-local cache qualification (Milestone 196)
+
+M196 connects the AP-local cache validator to the real SIPI entry path. With
+caching disabled, the AP installs the BSP's validated PAT and fixed/variable
+MTRR state, enables normal caching, then captures its own CPU features, paging,
+PAT, and MTRR state and revalidates the complete startup-resource root before
+publishing ARRIVED. BSP retains the
+global mutation lock through this proof. The AP remains offline with IF clear.
+Native validation is pending for this milestone.
+
+## Latest completed milestone — Stage 3 per-CPU AP descriptor installation (Milestone 195)
 
 M195 installs a private GDT/TSS and three stack-backed ISTs on the first
 SIPI-launched AP, loads the shared immutable IDT locally, and verifies GDTR,
-TR, the TSS busy bit, and IDTR before publishing ARRIVED. The AP remains
-offline with IF clear; local cache qualification, scheduler initialization,
-online admission, and remote TLB shootdown remain outstanding. Native
-validation is pending for this milestone.
+TR, the TSS busy bit, and IDTR before descriptor-ready publication. Native
+validation run #2890 passed all audits, host tests, native build, QEMU UEFI
+boot, NMI, machine-check, and double-fault/IST1 gates.
 
-## Latest completed milestone — Stage 3 AP launch and ARRIVED confirmation (Milestone 194)
+## Previous completed milestone — Stage 3 AP launch and ARRIVED confirmation (Milestone 194)
 
 M194 sends the validated READY mailbox through bounded SIPI transport and
 requires the first AP to reach long-mode `ap_entry` and publish a matching
-ARRIVED tuple. The AP remains offline and parked with IF clear. Its native
-validation passed all required gates in workflow run #2888.
-
-## Previous completed milestone — Stage 3 AP resource mapping and initialization (Milestone 192)
-
-M192 maps the first enabled non-BSP processor's four-page stack and CPU-local
-extent into the private inactive kernel root, reserves the unmapped stack
-guard, verifies supervisor RW/NX and effective-WB translations, and publishes
-per-page lifecycle rows. Both extents are zero-initialized through independently
-verified writable-WB aliases. QEMU requires the mapped APIC ID to match the
-reservation and later INIT target.
+ARRIVED tuple. The AP remained offline and parked with IF clear. Native
+validation run #2888 passed all required gates.
 
 ## Roadmap
 
@@ -70,7 +70,7 @@ See [docs/MILESTONE_HISTORY.md](docs/MILESTONE_HISTORY.md) for milestones 63–1
 
 M161 adds `page_allocator_allocate`, a bounded first-fit allocator for contiguous physical page runs with power-of-two page alignment. It scans the canonical free-range table while the caller holds the global paging mutation lock with IF clear and the SMP reclamation barrier satisfied, then commits ownership through the existing transactional claim path. The caller's output slot is written only after claim succeeds and is checked not to overlap allocator metadata.
 
-The new API is metadata-only: it does not zero or map physical pages, create page tables, or modify CR3/TLB state. It is assembled, linked, and covered by reference/source-contract tests, but normal startup does not call it and no QEMU runtime allocation or candidate-root construction is claimed. M194 now starts the first AP through the validated trampoline and verifies its long-mode ARRIVED record, but the AP remains outside the online CPU inventory. The page-access registry is initialized and verified during boot. The separate QEMU fault tests validate emulated exception delivery, not physical hardware, machine-check recovery, nested NMI policy, or AP-local exception state. Do not deploy to target hardware on CI evidence alone.
+The AP resource initialization API remains a separate, metadata-checked operation; it does not activate CR3 or admit processors. M194 starts the first AP through the validated trampoline, M195 installs its private GDT/TSS/IST state and loads the shared IDT, and M196 requires AP-local CPU/paging/PAT/MTRR qualification before the AP publishes ARRIVED. The AP remains outside the online CPU inventory with interrupts disabled. The page-access registry is initialized and verified during boot. The separate QEMU fault tests validate emulated exception delivery, not physical hardware, machine-check recovery, nested NMI policy, or AP-local exception state. Do not deploy to target hardware on CI evidence alone.
 
 This is an early kernel milestone, not a usable desktop operating system. It has a preemptive BSP scheduler, an APIC timer, exception handling, and a first-AP trampoline that currently parks the AP before per-CPU descriptor installation and online admission. External-device interrupt routing, device drivers, filesystem implementation, graphics driver, networking, audio, installer, and application support remain outstanding. Both legacy PICs remain masked. The permanent GDT/TSS/IST setup is still limited to the bootstrap processor; the AP has not enabled interrupts or joined the scheduler. Serial diagnostics use legacy COM1 I/O ports and are optional; a missing UART is not treated as a boot failure.
 

@@ -110,17 +110,21 @@ or route external devices. M189 separately sends bounded INIT assert/deassert
 commands to the first enabled AP, leaving it in wait-for-SIPI state. On a
 single-processor topology with no AP candidate, this stage records a clean
 skip and continues without failing boot. M188 sends
-one fixed TLB-vector IPI to the BSP as a transport smoke. The BSP remains the
-only online processor; AP per-CPU initialization, SIPI/trampoline execution,
-admission, and scheduling remain future work.
+one fixed TLB-vector IPI to the BSP as a transport smoke. The BSP remains the only online processor. M194 sends SIPI to the first enabled
+AP; M195 installs its private GDT/TSS/IST state and loads the shared IDT; M196
+requires AP-local PAT/MTRR and root/resource qualification before ARRIVED.
+The AP remains offline and does not participate in scheduling or remote TLB
+shootdown.
 
 Milestone 75 adds a separate, packaged AP trampoline image and a mailbox
 preparation helper. See `docs/AP_TRAMPOLINE.md` for its image/ABI, transition,
 and activation boundary. The BSP probe and INIT/SIPI command-template format
 below remain read-only; the v75 helper only fills the SIPI vector after its
-below-1-MiB page/root provenance callbacks succeed. M190 adds a bounded SIPI sender for a fully prepared mailbox. Startup does not
-yet call the preparation helper or sender; the trampoline's resource setup,
-AP entry execution, and per-CPU admission remain disconnected.
+below-1-MiB page/root provenance callbacks succeed. M190 adds a bounded SIPI sender for a fully prepared mailbox. M191–M194 connect
+resource allocation, mapping, READY publication, SIPI delivery, and actual AP
+entry execution. M195 installs AP-local descriptors; M196 performs AP-local
+cache/root qualification before ARRIVED. The AP remains outside the online
+inventory and scheduler.
 
 ## Scope
 
@@ -128,9 +132,10 @@ Milestone 74 established a read-only BSP Local APIC preflight and a pure
 INIT/SIPI command-template builder. Those discovery and planning routines
 remain read-only. Stage 1's Milestone 183 timer path is a separate, explicit
 post-handoff operation: it uses the already-probed APIC mode and, in xAPIC
-mode, the guarded UC LAPIC mapping. It does not configure the I/O APIC or route external devices. M189 adds a
-separate post-handoff INIT-only AP transport; SIPI and AP admission remain
-disabled. M188's fixed TLB IPI is a separate post-handoff transport path.
+mode, the guarded UC LAPIC mapping. It does not configure the I/O APIC or route external devices. M189 adds a separate post-handoff INIT transport; M190 adds bounded SIPI
+delivery. M194–M196 execute the first AP through its entry and descriptor/cache
+qualification, but do not admit it online. M188's fixed TLB IPI is a separate
+post-handoff transport path.
 
 The ACPI/MADT startup order was corrected in this milestone. The validated
 usable-memory plan and direct-map cache-policy checks now complete before
@@ -251,25 +256,25 @@ This milestone does not provide:
   without timer delivery;
 - retry/recovery and safe mailbox reuse after an uncertain AP launch. M194
   treats a timeout or FAILED mailbox as fatal and retains all resources;
-- per-AP permanent GDT/TSS/IST/IDT setup, AP-local cache qualification, and
-  AP-side online admission;
+- AP-side online admission after descriptor and AP-local cache qualification;
 - AP admission to the online CPU inventory, scheduler execution, remote TLB
   shootdown, or CR3 switching.
 
 M191–M193 now allocate, map, initialize, and bind the first AP's stack,
 CPU-local record, executable entry, and low trampoline image into the sealed
 kernel root. M194 uses the validated xAPIC/x2APIC transport to send SIPI and
-requires the AP's matching ARRIVED tuple. The remaining work is per-CPU
-initialization and admission, with recovery/reuse policy kept fail-closed.
+requires the AP's matching ARRIVED tuple. M195 completes per-CPU descriptor setup and M196 completes AP-local cache
+qualification. Remaining work is scheduler initialization, online admission,
+remote TLB shootdown, and recovery/reuse policy, which remains fail-closed.
 See `docs/AP_TRAMPOLINE.md` for the current trampoline-specific constraints,
 including its 32-bit CR3 bridge.
-M194 now sends the validated SIPI pair after the READY mailbox is
-published, then waits for the target AP's long-mode entry to publish its
-CPU-local ARRIVED tuple. The BSP verifies the APIC ID and launch/root generation
-against the request and requires the trampoline mailbox to remain in LONG_MODE
-with no error. The AP then parks with IF clear; `PAGING_SMP_INFO.online_count`
-remains one. The kernel is no longer BSP-only at the instruction level, but no
-remote AP is yet admitted to receive TLB shootdowns or run scheduler threads.
+M194 sends the validated SIPI pair after READY publication. M195 installs the
+AP's private descriptors; M196 captures and verifies the AP's own CPU, paging,
+PAT, and MTRR state and revalidates the complete resource root while BSP retains
+the mutation lock. BSP accepts ARRIVED only with CACHE_READY and the matching
+APIC/launch/root tuple, then releases the lock. The AP parks with IF clear;
+`PAGING_SMP_INFO.online_count` remains one. No remote AP is yet admitted to
+receive TLB shootdowns or run scheduler threads.
 Timer readiness is still reported only after the one-second QEMU gate observes
 a nonzero BSP tick count on serial; the separate IPI marker is also required
 before READY.
@@ -351,3 +356,8 @@ LONG_MODE with no error, and the online CPU count remains exactly one. This
 proves AP instruction execution but deliberately does not admit the AP. The
 per-CPU descriptor/IST, local-cache qualification, scheduler, and remote TLB
 shootdown paths remain separate future milestones.
+
+
+## Milestones 195–196 — AP descriptors and local cache qualification
+
+M195 installs the AP's private GDT/TSS/IST state and loads the shared immutable IDT locally. M196 synchronizes the BSP's validated PAT and fixed/variable MTRRs to the AP with caching disabled, enables normal caching, captures AP-local CPU/paging/PAT/MTRR state, and rechecks the complete resource root before ARRIVED. BSP retains the global mutation lock until it accepts the cache-qualified ARRIVED tuple. The AP remains offline and IF remains clear.

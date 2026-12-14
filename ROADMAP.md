@@ -33,11 +33,19 @@ the complete code/stack/CPU-local/image mapping contract, and publishes a
 READY trampoline mailbox for the same APIC ID without sending SIPI. M194
 sends the bounded SIPI pair through the validated xAPIC/x2APIC transport, then
 requires the AP to reach long mode and publish a CPU-local ARRIVED tuple whose
-APIC ID and launch/root generations match the READY mailbox. The AP remains
-offline and parked with IF clear. Remaining Stage 3 work is permanent per-CPU
-GDT/TSS/IST/IDT installation, AP-local cache qualification, scheduler state,
-online admission, and remote TLB shootdown. Stage 3 remains incomplete until
-every QEMU vCPU is online and runs threads.
+APIC ID and launch/root generations match the READY mailbox. M195 installs a
+private per-CPU GDT/TSS with three stack-backed ISTs and loads the shared
+immutable IDT locally, verifying GDTR, TR, the TSS busy bit, and IDTR before
+descriptor-ready publication. M196 installs the BSP's validated PAT and fixed/variable MTRR state on the AP
+while caching is disabled, then enables normal caching and flushes local
+translations. The AP-local qualification gate captures CPU features, active
+paging, PAT, and MTRRs on the AP itself, compares them to the BSP snapshot, and
+revalidates the complete code/stack/CPU-local mapping and ownership proof. BSP retains
+the mutation lock through this proof and releases it only after matching
+cache-qualified arrival. The AP remains offline with IF clear. Remaining Stage
+3 work is scheduler initialization, online CPU admission, and remote TLB
+shootdown. Stage 3 remains incomplete until every QEMU vCPU is online and runs
+threads.
 
 ## Rules for every stage
 

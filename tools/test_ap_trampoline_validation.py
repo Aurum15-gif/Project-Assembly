@@ -12,6 +12,8 @@ VALIDATOR = (ROOT / "kernel/cpu/ap_trampoline_validate.asm").read_text()
 PREPARE = (ROOT / "kernel/cpu/ap_trampoline_prepare.asm").read_text()
 BUILD = (ROOT / "build.sh").read_text()
 MAKE = (ROOT / "Makefile").read_text()
+ENTRY = (ROOT / "kernel/entry.asm").read_text()
+VALIDATOR = (ROOT / "kernel/cpu/ap_trampoline_validate.asm").read_text()
 
 PAGE_SIZE = 4096
 PAGE_BASE = 0x8000
@@ -810,7 +812,7 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("call paging_capture_context", VALIDATOR)
         self.assertIn("call cache_policy_capture", VALIDATOR)
         self.assertIn("AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT", VALIDATOR)
-        self.assertIn("cmp ecx, 18", VALIDATOR)
+        self.assertIn("cmp ecx, 19", VALIDATOR)
         self.assertIn("PAGING_INFO.root_physical", VALIDATOR)
         self.assertIn("PAGE_OWNER_KERNEL", VALIDATOR)
         self.assertIn("call paging_walk_virtual", VALIDATOR)
@@ -880,6 +882,51 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn('"$ROOT/kernel/cpu/ap_trampoline_validate.asm"', BUILD)
         self.assertIn('"$BUILD/obj/kernel-ap-trampoline-validate.o"', BUILD)
         self.assertEqual(BUILD.count('"$BUILD/obj/kernel-ap-trampoline-validate.o"'), 3)  # output plus two kernel links
+
+    def test_ap_entry_requires_local_cache_qualification_before_arrival(self):
+        entry = ENTRY[ENTRY.index("ap_entry:"):ENTRY.index("ap_entry_end:")]
+        self.assertIn("call ap_trampoline_validate_local_cache", entry)
+        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_CACHE_READY", entry)
+        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_CACHE_FAILED", entry)
+        self.assertLess(entry.index("call arch_init_ap_descriptors"),
+                        entry.index("call ap_trampoline_validate_local_cache"))
+        self.assertLess(entry.index("call ap_trampoline_validate_local_cache"),
+                        entry.index("AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED"))
+        self.assertIn("ap_startup_local_cache_context", ENTRY)
+        self.assertIn("CACHE_POLICY_MAX_VARIABLE_MTRRS", ENTRY)
+        self.assertIn("AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT_VALID", ENTRY)
+        self.assertIn("ap_startup_mtrr_raw", ENTRY)
+        startup = ENTRY[ENTRY.index(".ap_trampoline_sipi_lock_ready:"):
+                        ENTRY.index(".ap_trampoline_sipi_lock_release_failed:")]
+        self.assertLess(startup.index("ap_trampoline_capture_mtrr_pair"),
+                        startup.index("call apic_send_startup_sequence"))
+
+    def test_ap_installs_bsp_pat_and_mtrrs_before_local_capture(self):
+        local = VALIDATOR[VALIDATOR.index("ap_trampoline_validate_local_cache:"):]
+        for token in ("CACHE_POLICY_INFO.mtrr_cap", "CACHE_POLICY_INFO.fixed_mtrrs",
+                      "ap_startup_mtrr_raw", "wrmsr", "wbinvd",
+                      "CACHE_POLICY_INFO.pat_msr", "CACHE_POLICY_INFO.mtrr_def_type",
+                      "and rax, ~((1 << 30) | (1 << 29))",
+                      "call cache_policy_capture"):
+            self.assertIn(token, local)
+        self.assertLess(local.index("wrmsr"), local.index("call cache_policy_capture"))
+        self.assertLess(local.index("and rax, ~((1 << 30) | (1 << 29))"),
+                        local.index("call cache_policy_capture"))
+        self.assertIn("repe cmpsq", local)
+        self.assertIn("repe cmpsb", local)
+        self.assertIn("CACHE_POLICY_MAX_VARIABLE_MTRRS * 16", local)
+
+    def test_bsp_holds_mutation_lock_until_ap_local_cache_gate_completes(self):
+        sipi = ENTRY[ENTRY.index(".ap_trampoline_sipi_lock_ready:"):
+                     ENTRY.index(".ap_trampoline_sipi_lock_release_failed:")]
+        self.assertIn("call apic_send_startup_sequence", sipi)
+        self.assertIn("call paging_global_lock_release", sipi)
+        self.assertLess(sipi.index("call apic_send_startup_sequence"),
+                        sipi.index("AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED"))
+        self.assertLess(sipi.index("AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED"),
+                        sipi.index("call paging_global_lock_release"))
+        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_CACHE_FAILED", sipi)
+        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_CACHE_READY", sipi)
 
     def test_test_suite_is_integrated_in_memory_group(self):
         self.assertIn("python3 tools/test_ap_trampoline_validation.py", MAKE)

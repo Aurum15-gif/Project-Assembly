@@ -297,6 +297,9 @@ ap_trampoline_pm32:
     rdmsr
     or eax, (1 << 8) | (1 << 11)     ; LME | NXE
     wrmsr
+    ; INIT leaves the AP with CR0.CD=1 and CR0.NW=1. Keep caches disabled
+    ; through the long-mode entry; the AP-local qualification path first
+    ; installs the BSP's validated PAT/MTRR state, then enables normal caching.
     mov eax, cr0
     or eax, (1 << 31) | 1            ; PG | PE
     mov cr0, eax
