@@ -2020,6 +2020,38 @@ kernel_entry:
     call arch_serial_write_hex64
     mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
     call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_startup_init_last_error]
+    call arch_serial_write
+    mov r13, [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.page_access_info]
+    mov edi, [r13 + PAGE_ACCESS_INFO.last_error]
+    call arch_serial_write_hex64
+    mov r12, [r13 + PAGE_ACCESS_INFO.mappings_pointer]
+    lea rdi, [rel serial_ap_startup_init_row33]
+    call arch_serial_write
+    lea r14, [r12 + (33 * PAGE_ACCESS_RANGE_size)]
+    mov rdi, [r14 + PAGE_ACCESS_RANGE.virtual_base]
+    call arch_serial_write_hex64
+    mov rdi, [r14 + PAGE_ACCESS_RANGE.physical_base]
+    call arch_serial_write_hex64
+    mov rdi, [r14 + PAGE_ACCESS_RANGE.page_count]
+    call arch_serial_write_hex64
+    mov edi, [r14 + PAGE_ACCESS_RANGE.owner_id]
+    call arch_serial_write_hex64
+    mov edi, [r14 + PAGE_ACCESS_RANGE.flags]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_startup_init_row34]
+    call arch_serial_write
+    lea r14, [r12 + (34 * PAGE_ACCESS_RANGE_size)]
+    mov rdi, [r14 + PAGE_ACCESS_RANGE.virtual_base]
+    call arch_serial_write_hex64
+    mov rdi, [r14 + PAGE_ACCESS_RANGE.physical_base]
+    call arch_serial_write_hex64
+    mov rdi, [r14 + PAGE_ACCESS_RANGE.page_count]
+    call arch_serial_write_hex64
+    mov edi, [r14 + PAGE_ACCESS_RANGE.owner_id]
+    call arch_serial_write_hex64
+    mov edi, [r14 + PAGE_ACCESS_RANGE.flags]
+    call arch_serial_write_hex64
     lea rdi, [rel serial_ap_startup_init_row]
     call arch_serial_write
     mov edi, [rel ap_trampoline_resources_init_debug_row_index]
@@ -3776,6 +3808,12 @@ serial_ap_startup_init_pte:
     db 'Project Assembly: AP init alias effective-flags/page-size/leaf-entry/active-flags/efer (hex): ', 0
 serial_ap_startup_init_registry:
     db 'Project Assembly: AP init registry count/capacity/generation/row VA/PA/pages/owner/flags/aliases/physical bases (hex): ', 0
+serial_ap_startup_init_last_error:
+    db 'Project Assembly: AP access registry last_error (hex): ', 0
+serial_ap_startup_init_row33:
+    db 'Project Assembly: AP registry row 33 VA/PA/pages/owner/flags (hex): ', 0
+serial_ap_startup_init_row34:
+    db 'Project Assembly: AP registry row 34 VA/PA/pages/owner/flags (hex): ', 0
 serial_ap_startup_init_row:
     db 'Project Assembly: AP init current row index/VA/PA/pages/owner/flags (hex): ', 0
 serial_ap_startup_resources_failed:
