@@ -255,7 +255,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             delivered.replace(marker, AP_INIT_MARKER)
         ))
         self.assertEqual(classify_serial_output(
-            delivered.replace(marker, AP_INIT_MARKER + " 000000000000000G\n")
+            delivered.replace(marker, AP_INIT_MARKER + " 000000000000000G\\n")
         ), "INCOMPLETE")
         skipped = ready_progress_output(ap_init="skipped")
         self.assertEqual(classify_serial_output(skipped), "READY")
