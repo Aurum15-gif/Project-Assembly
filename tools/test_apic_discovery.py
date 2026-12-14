@@ -456,7 +456,8 @@ class ApicSourceContractTests(unittest.TestCase):
             "pushfq", "test rax, 0x200", "call paging_global_lock_is_owned",
             "APIC_ICR_INIT_ASSERT", "APIC_ICR_INIT_DEASSERT",
             "APIC_ICR_POLL_BUDGET", "APIC_INIT_DELAY_POLL_BUDGET",
-            "APIC_INIT_DELAY_PIT_TICKS", "APIC_XAPIC_ICR_HIGH_OFFSET",
+            "APIC_INIT_DELAY_PIT_TICKS", "mov r11d, eax", "mov eax, r11d",
+            "APIC_XAPIC_ICR_HIGH_OFFSET",
             "APIC_XAPIC_ICR_LOW_OFFSET", "APIC_MSR_X2APIC_ICR",
             "APIC_STATUS_TIMEOUT",
         ):
