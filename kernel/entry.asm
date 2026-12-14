@@ -91,6 +91,10 @@ global ap_startup_page_walk_physical
 global ap_startup_page_walk_size
 global ap_startup_page_walk_flags
 global ap_startup_code_range_stage
+global ap_startup_code_physical
+global ap_startup_kernel_reservation_count
+global ap_startup_kernel_reservation_base
+global ap_startup_kernel_reservation_length
 extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
@@ -3225,6 +3229,14 @@ kernel_idle:
     call arch_serial_write_hex64
     mov edi, [rel ap_startup_code_range_stage]
     call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_code_physical]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_kernel_reservation_count]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_kernel_reservation_base]
+    call arch_serial_write_hex64
+    mov rdi, [rel ap_startup_kernel_reservation_length]
+    call arch_serial_write_hex64
     lea rdi, [rel serial_ap_trampoline_mailbox_state]
     call arch_serial_write
     mov edi, [rel ap_startup_mailbox_state_before]
@@ -4452,6 +4464,14 @@ ap_startup_page_walk_flags:
     resq 1
 ap_startup_code_range_stage:
     resd 1
+ap_startup_code_physical:
+    resq 1
+ap_startup_kernel_reservation_count:
+    resd 1
+ap_startup_kernel_reservation_base:
+    resq 1
+ap_startup_kernel_reservation_length:
+    resq 1
 alignb 16
 ap_startup_active_paging_info:
     resb PAGING_INFO_size
