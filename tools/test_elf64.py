@@ -159,7 +159,9 @@ class Elf64LoadPlanTests(unittest.TestCase):
     def test_alignment_must_be_power_of_two_and_offset_congruent(self) -> None:
         row = dict(DEFAULT_LOAD, p_align=24)
         self.assert_status(make_elf(loads=[row]), ELF64_STATUS_INVALID)
-        row = dict(DEFAULT_LOAD, p_offset=0x1001)
+        # Keep the file extent in bounds so this case isolates only the
+        # ELF p_offset/p_vaddr alignment-congruence violation.
+        row = dict(DEFAULT_LOAD, p_vaddr=0x400001)
         self.assert_status(make_elf(loads=[row]), ELF64_STATUS_INVALID)
 
     def test_load_segments_may_not_overlap(self) -> None:
