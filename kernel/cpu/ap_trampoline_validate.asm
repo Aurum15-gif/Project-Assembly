@@ -742,8 +742,6 @@ ap_trampoline_validate_owned_range:
     mov [rel ap_startup_kernel_reservation_length], rdx
     test rdx, rdx
     jz .owned_bad
-    test rdx, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
-    jnz .owned_bad
     add rax, rdx
     jc .owned_bad
     mov rdx, rsi
