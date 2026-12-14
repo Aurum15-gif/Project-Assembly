@@ -90,6 +90,7 @@ global ap_startup_page_walk_status
 global ap_startup_page_walk_physical
 global ap_startup_page_walk_size
 global ap_startup_page_walk_flags
+global ap_startup_code_range_stage
 extern __bss_start
 extern __bss_end
 extern __kernel_memory_size
@@ -3143,6 +3144,7 @@ kernel_idle:
     test eax, eax
     jz .ap_trampoline_prepare_lock_failed
     mov dword [rel ap_startup_root_validate_stage], 0
+    mov dword [rel ap_startup_code_range_stage], 0
     mov dword [rel ap_startup_page_validate_stage], 0
     lea rdi, [rel ap_startup_resource_request]
     call ap_trampoline_validate_root
@@ -3220,6 +3222,8 @@ kernel_idle:
     mov rdi, [rel ap_startup_page_walk_size]
     call arch_serial_write_hex64
     mov rdi, [rel ap_startup_page_walk_flags]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_code_range_stage]
     call arch_serial_write_hex64
     lea rdi, [rel serial_ap_trampoline_mailbox_state]
     call arch_serial_write
@@ -4446,6 +4450,8 @@ ap_startup_page_walk_size:
     resq 1
 ap_startup_page_walk_flags:
     resq 1
+ap_startup_code_range_stage:
+    resd 1
 alignb 16
 ap_startup_active_paging_info:
     resb PAGING_INFO_size
