@@ -336,6 +336,7 @@ class ApicSourceContractTests(unittest.TestCase):
         sender = ASM.split("apic_send_fixed_ipi:", 1)[1].split("apic_send_tlb_ipi:", 1)[0]
         for token in (
             "paging_global_lock_is_owned", "test rax, 0x200",
+            "apic_info_record", "cmp r12, rax", "lapic_mapping_status",
             "PAGING_SMP_VECTOR_TLB", "APIC_MSR_X2APIC_ICR",
             "APIC_XAPIC_ICR_LOW_OFFSET", "APIC_XAPIC_ICR_HIGH_OFFSET",
             "APIC_ICR_DELIVERY_STATUS", "APIC_ICR_POLL_BUDGET", "pause", "wrmsr",
@@ -348,8 +349,8 @@ class ApicSourceContractTests(unittest.TestCase):
     def test_smp_callback_binds_destination_generation_and_online_cpu(self) -> None:
         callback = ASM.split("apic_send_tlb_ipi:", 1)[1]
         for token in (
-            "PAGING_SMP_VECTOR_TLB", "PAGING_SMP_CPU.apic_id",
-            "PAGING_SMP_CPU.request_generation",
+            "PAGING_SMP_VECTOR_TLB", "apic_info_record", "cmp rbx, rax",
+            "PAGING_SMP_CPU.apic_id", "PAGING_SMP_CPU.request_generation",
             "PAGING_SMP_CPU_FLAG_VALID | PAGING_SMP_CPU_FLAG_PRESENT | PAGING_SMP_CPU_FLAG_ONLINE",
             "call apic_send_fixed_ipi", "mov eax, 1",
         ):
