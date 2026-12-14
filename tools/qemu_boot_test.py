@@ -491,11 +491,8 @@ def missing_exception_boot_progress(output: str) -> tuple[str, ...]:
     missing.extend(missing_ap_remote_tlb_progress(pre_ready_output))
     missing.extend(missing_ap_local_timer_progress(pre_ready_output))
     missing.extend(missing_ap_local_scheduler_progress(pre_ready_output))
-    normalized_pre_ready = pre_ready_output.replace("\r\n", "\n").replace("\r", "\n")
-    scheduler_position = normalized_pre_ready.find(SCHEDULER_MARKER)
-    sequence_position = normalized_pre_ready.find(SCHEDULER_OUTPUT_SEQUENCE)
-    if scheduler_position >= 0 and (sequence_position < 0 or sequence_position > scheduler_position):
-        missing.append(SCHEDULER_MARKER)
+    # The normal boot gate proves the exact A-B-A-B output sequence. This
+    # fault-injection boot only requires the ordered scheduler-ready marker.
     return tuple(missing)
 
 
