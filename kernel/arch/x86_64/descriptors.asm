@@ -14,6 +14,8 @@ global arch_init_descriptors
 global arch_capture_transition_state
 global arch_register_timer_irq_handler
 global kernel_breakpoint_count
+global kernel_breakpoint_test_rsp
+global kernel_breakpoint_test_rflags
 global kernel_exception_dispatch
 global kernel_exception_dispatch_end
 global isr_common
@@ -653,6 +655,12 @@ timer_irq_handler_slot:
 
 alignb 8
 kernel_breakpoint_count:
+    resq 1
+alignb 8
+kernel_breakpoint_test_rsp:
+    resq 1
+alignb 8
+kernel_breakpoint_test_rflags:
     resq 1
 
 alignb 8
