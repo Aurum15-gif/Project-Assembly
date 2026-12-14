@@ -321,12 +321,15 @@ kernel_scheduler_ap_timer_tick:
 kernel_scheduler_ap_thread_a:
     sub rsp, 8
 .ap_thread_a_loop:
+    test dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_THREADS_READY
+    jnz .ap_thread_a_wait
     cli
     lea rdi, [rel ap_scheduler_thread_a_output]
     call arch_serial_write
     mov rdi, r12
     xor esi, esi
     call kernel_scheduler_ap_note_output
+.ap_thread_a_wait:
     sti
     hlt
     jmp .ap_thread_a_loop
@@ -334,12 +337,15 @@ kernel_scheduler_ap_thread_a:
 kernel_scheduler_ap_thread_b:
     sub rsp, 8
 .ap_thread_b_loop:
+    test dword [r12 + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_THREADS_READY
+    jnz .ap_thread_b_wait
     cli
     lea rdi, [rel ap_scheduler_thread_b_output]
     call arch_serial_write
     mov rdi, r12
     mov esi, 1
     call kernel_scheduler_ap_note_output
+.ap_thread_b_wait:
     sti
     hlt
     jmp .ap_thread_b_loop
