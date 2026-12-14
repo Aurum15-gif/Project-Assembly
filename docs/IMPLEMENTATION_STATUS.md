@@ -2214,3 +2214,25 @@ continuing, and performs the allocation before page_access_init snapshots
 the allocator epoch. This is physical ownership only; mapping, zeroing,
 mailbox preparation, SIPI delivery, AP entry execution, and online admission
 remain outstanding.
+
+
+## M192 AP startup resource mapping and initialization
+
+The startup path now connects ap_trampoline_resources_map and
+ap_trampoline_resources_initialize to inactive kernel-root construction.
+It maps four AP stack pages and one CPU-local page at dedicated high virtual
+addresses, reserves the immediately preceding stack guard, verifies each
+target-root translation through a separate page-table walk, and publishes
+five exact owner-tagged lifecycle rows. The callback uses the controlled
+paging planner/full commit backend and rejects pre-existing mappings.
+
+After page-table allocation, startup rebuilds the verified page-access registry
+at the current allocator epoch. Initialization verifies writable supervisor
+NX effective-WB aliases in the active UEFI root, registers them, and zeroes
+both complete extents. Startup verifies two new access rows and scans every
+qword for zero. The initializer's allocator-generation check now permits
+monotonic generation advancement while retaining exact owner-ledger checks.
+
+The target root remains inactive during this work. AP entry binding, mailbox
+preparation, SIPI launch, AP entry execution, and online admission remain
+outstanding. M192 native/QEMU validation is pending the PR workflow.
