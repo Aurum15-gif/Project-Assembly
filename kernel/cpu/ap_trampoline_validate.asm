@@ -26,6 +26,7 @@ DEFAULT REL
 %include "include/page_access.inc"
 
 EXTERN paging_walk_virtual
+EXTERN ap_startup_root_validate_stage
 EXTERN paging_capture_context
 EXTERN cache_policy_capture
 EXTERN cache_policy_range_is_wb
@@ -702,6 +703,7 @@ ap_trampoline_validate_root:
     call ap_trampoline_validate_page
     cmp eax, 1
     jne .root_bad
+    mov dword [rel ap_startup_root_validate_stage], 1
     mov r12, [rbx + AP_TRAMPOLINE_REQUEST.cookie]
     mov r13, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.target_paging_info]
     mov r14, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.table_resolver]
@@ -741,6 +743,7 @@ ap_trampoline_validate_root:
     jae .root_ranges_disjoint
     jmp .root_bad
 .root_ranges_disjoint:
+    mov dword [rel ap_startup_root_validate_stage], 2
 
     ; Validate the complete executable kernel-entry code extent. The entry
     ; address must lie inside the caller-supplied, bounded byte interval; all
@@ -795,6 +798,7 @@ ap_trampoline_validate_root:
     cmp rcx, rdx
     jb .root_bad
 .root_code_cpu_disjoint:
+    mov dword [rel ap_startup_root_validate_stage], 3
 
     mov rdi, rbx
     mov rsi, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.entry_code_base]
@@ -804,6 +808,7 @@ ap_trampoline_validate_root:
     call ap_trampoline_validate_owned_range
     cmp eax, 1
     jne .root_bad
+    mov dword [rel ap_startup_root_validate_stage], 4
 
     ; The full virtual stack extent must map to pages exclusively tagged for
     ; AP-stack ownership in the allocator ledger.
@@ -815,6 +820,7 @@ ap_trampoline_validate_root:
     call ap_trampoline_validate_owned_range
     cmp eax, 1
     jne .root_bad
+    mov dword [rel ap_startup_root_validate_stage], 5
 
     ; The CPU-local object may span multiple pages; validate every page touched
     ; and require the dedicated CPU-local owner tag for all backing pages.
@@ -826,6 +832,7 @@ ap_trampoline_validate_root:
     call ap_trampoline_validate_owned_range
     cmp eax, 1
     jne .root_bad
+    mov dword [rel ap_startup_root_validate_stage], 6
 
     ; AP entry must be present, supervisor, executable, and WB.
     mov rdi, r13
@@ -841,6 +848,7 @@ ap_trampoline_validate_root:
     cmp eax, PAGING_RESULT_PRESENT
     jne .root_bad
     AP_REQUIRE_WB_LEAF .root_bad
+    mov dword [rel ap_startup_root_validate_stage], 7
 
     mov eax, 1
     jmp .root_done
