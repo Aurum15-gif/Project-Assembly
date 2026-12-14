@@ -2180,6 +2180,9 @@ ap_trampoline_resources_map_entry:
     mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_GENERATION
     jmp .map_return
 .map_guard_error:
+    ; Preserve the paging guard subsystem's exact failure for startup
+    ; diagnostics; the public resource status remains the stable GUARD code.
+    mov [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.last_error], eax
     mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_GUARD
     jmp .map_return
 .map_state:
