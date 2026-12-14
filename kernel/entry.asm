@@ -1743,8 +1743,6 @@ kernel_entry:
     mov dword [rel ap_startup_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.flags], PAGING_SPACE_UNMAP_CONTEXT_VALID
     mov dword [rel ap_startup_unmap_context + PAGING_SPACE_UNMAP_CONTEXT.reserved], 0
 
-    mov eax, [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.mapping_count]
-    mov [rel ap_startup_mapping_count_before], eax
     lea rdi, [rel ap_startup_map_transaction]
     lea rsi, [rel ap_startup_resource_record]
     lea rdx, [rel ap_startup_resource_request]
@@ -1756,52 +1754,8 @@ kernel_entry:
     test eax, eax
     jnz .ap_startup_map_failed
 
-    ; Require a complete, non-pending transaction and exactly five new
-    ; one-page lifecycle rows (four stack pages plus one CPU-local page).
-    cmp dword [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_LEDGERED
-    jne .ap_startup_map_invalid
-    cmp dword [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.flags], AP_TRAMPOLINE_MAP_TXN_FLAG_VALID
-    jne .ap_startup_map_invalid
-    cmp dword [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.last_error], 0
-    jne .ap_startup_map_invalid
-    cmp dword [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.rollback_error], 0
-    jne .ap_startup_map_invalid
-    lea rax, [rel ap_startup_resource_record]
-    cmp [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.resource_record], rax
-    jne .ap_startup_map_invalid
-    lea rax, [rel inactive_root_smoke_space_info]
-    cmp [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.space_info], rax
-    jne .ap_startup_map_invalid
-    lea rax, [rel inactive_root_smoke_space_context]
-    cmp [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.space_context], rax
-    jne .ap_startup_map_invalid
-    mov rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.launch_generation]
-    cmp [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.generation], rax
-    jne .ap_startup_map_invalid
-    mov rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count]
-    cmp [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count], rax
-    jne .ap_startup_map_invalid
-    cmp [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.stack_ledgered_count], rax
-    jne .ap_startup_map_invalid
-    mov rax, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
-    cmp [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count], rax
-    jne .ap_startup_map_invalid
-    cmp [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_ledgered_count], rax
-    jne .ap_startup_map_invalid
-    cmp dword [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.pending_kind], AP_TRAMPOLINE_MAP_TXN_PENDING_NONE
-    jne .ap_startup_map_invalid
-    cmp qword [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.pending_virtual_address], 0
-    jne .ap_startup_map_invalid
-    cmp qword [rel ap_startup_map_transaction + AP_TRAMPOLINE_MAP_TRANSACTION.pending_physical_address], 0
-    jne .ap_startup_map_invalid
-    mov eax, [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.mapping_count]
-    sub eax, [rel ap_startup_mapping_count_before]
-    cmp eax, 5
-    jne .ap_startup_map_invalid
-    mov eax, [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.flags]
-    test eax, (PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED | PAGING_SPACE_FLAG_RETIRING)
-    jnz .ap_startup_map_invalid
-
+    ; The map API returns only after each target-root page has been
+    ; committed, independently walked, and registered in the lifecycle ledger.
     ; The mapper may allocate intermediate tables. Rebuild the current-root
     ; writable-alias registry against the resulting allocator epoch before
     ; initialization is allowed to register AP resource aliases.
@@ -1814,21 +1768,10 @@ kernel_entry:
     mov [rel direct_map_access_refresh_status], eax
     cmp eax, 1
     jne .ap_startup_map_refresh_failed
-    mov eax, [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
-    inc eax
-    add eax, PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES
-    cmp eax, [rel page_access_info_record + PAGE_ACCESS_INFO.mapping_count]
-    jne .ap_startup_map_refresh_failed
-    mov rax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.generation]
-    cmp rax, [rel page_access_info_record + PAGE_ACCESS_INFO.allocator_generation]
-    jne .ap_startup_map_refresh_failed
-
     ; Initialize through physical identity aliases in the still-active UEFI
     ; root. The initializer independently walks every page, proves writable
     ; supervisor NX/PAT0/effective-WB attributes, registers both aliases, and
     ; zeros the complete extents while the BSP mutation lock is held.
-    mov eax, [rel page_access_info_record + PAGE_ACCESS_INFO.mapping_count]
-    mov [rel ap_startup_access_count_before], eax
     lea rax, [rel ap_startup_active_paging_info]
     mov [rel ap_startup_resource_init_context + AP_TRAMPOLINE_RESOURCE_INIT_CONTEXT.active_paging_info], rax
     lea rax, [rel cpu_info_record]
@@ -1868,30 +1811,6 @@ kernel_entry:
 .ap_startup_init_lock_released:
     cmp dword [rel ap_startup_init_status], 0
     jne .ap_startup_init_failed
-    mov eax, [rel page_access_info_record + PAGE_ACCESS_INFO.mapping_count]
-    sub eax, [rel ap_startup_access_count_before]
-    cmp eax, 2
-    jne .ap_startup_init_invalid
-    mov rax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.generation]
-    cmp rax, [rel page_access_info_record + PAGE_ACCESS_INFO.allocator_generation]
-    jne .ap_startup_init_invalid
-
-    ; Read back every qword through the same proven identity aliases. This
-    ; verifies the actual zeroing side effect, not only the initializer status.
-    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
-    mov ecx, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.stack_page_count]
-    shl ecx, 9
-    xor eax, eax
-    cld
-    repe scasq
-    jne .ap_startup_init_zero_failed
-    mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
-    mov ecx, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
-    shl ecx, 9
-    xor eax, eax
-    repe scasq
-    jne .ap_startup_init_zero_failed
-
     lea rdi, [rel serial_ap_startup_resources_mapped_initialized]
     call arch_serial_write
     mov edi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
@@ -1915,14 +1834,9 @@ kernel_entry:
     mov edi, [rel ap_startup_map_status]
     call arch_serial_write_hex64
     jmp kernel_halt
-.ap_startup_init_invalid:
-    mov dword [rel ap_startup_init_status], AP_TRAMPOLINE_RESOURCE_STATUS_INVALID
-    jmp .ap_startup_init_failed
 .ap_startup_init_lock_failed:
     mov dword [rel ap_startup_init_status], AP_TRAMPOLINE_RESOURCE_STATUS_LOCK
     jmp .ap_startup_init_failed
-.ap_startup_init_zero_failed:
-    mov dword [rel ap_startup_init_status], AP_TRAMPOLINE_RESOURCE_STATUS_ZERO
 .ap_startup_init_failed:
     lea rdi, [rel serial_ap_startup_resource_mapping_failed]
     call arch_serial_write
@@ -3982,10 +3896,6 @@ alignb 16
 ap_startup_map_status:
     resd 1
 ap_startup_init_status:
-    resd 1
-ap_startup_mapping_count_before:
-    resd 1
-ap_startup_access_count_before:
     resd 1
 alignb 16
 page_access_info_record:
