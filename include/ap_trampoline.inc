@@ -132,7 +132,8 @@ struc AP_TRAMPOLINE_CPU_LOCAL
     .scheduler_thread_a_runs:  resq 1
     .scheduler_thread_b_runs:  resq 1
     .scheduler_switch_count:   resq 1
-    .scheduler_reserved:       resq 2
+    .scheduler_dispatch_enabled: resd 1
+    .scheduler_reserved:       resd 3
 endstruc
 
 %if AP_TRAMPOLINE_CPU_LOCAL_size != 320
