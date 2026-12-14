@@ -37,11 +37,6 @@ EXTERN ap_trampoline_validate_canonical
 EXTERN paging_space_validate_pair
 EXTERN paging_guard_reserve
 EXTERN paging_guard_release
-EXTERN ap_startup_map_transaction_entry_ptr
-EXTERN ap_startup_map_transaction_loop_ptr
-EXTERN ap_startup_map_stack_loop_ptr
-EXTERN ap_startup_map_stack_loop_base
-EXTERN ap_startup_map_stack_loop_va
 EXTERN paging_space_validate_ledger
 EXTERN paging_space_ranges_disjoint
 EXTERN paging_space_register_verified
@@ -1146,7 +1141,6 @@ ap_trampoline_resources_map_entry:
     mov [rsp + 192], r10d          ; explicit recovery entry mode
     mov r12, rdi                   ; transaction journal
     mov [rsp + 264], r12           ; retain journal pointer across adapter callbacks
-    mov [rel ap_startup_map_transaction_entry_ptr], r12
     mov r13, rsi                   ; allocated resources
     mov r14, rdx                   ; launch request
     mov r15, rcx                   ; address-space information
@@ -2005,9 +1999,7 @@ ap_trampoline_resources_map_entry:
     mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_STACK
     mov qword [rsp + 128], 0
 .map_stack_loop:
-    mov [rel ap_startup_map_stack_loop_ptr], r12
     mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_virtual_base]
-    mov [rel ap_startup_map_stack_loop_base], rax
     mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count]
     cmp rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_page_count]
     jae .map_local_begin
@@ -2017,7 +2009,6 @@ ap_trampoline_resources_map_entry:
     add rcx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_virtual_base]
     jc .map_invalid_after_journal
     mov [rsp + 104], rcx
-    mov [rel ap_startup_map_stack_loop_va], rcx
     mov rcx, rax
     shl rcx, PAGE_ALLOCATOR_PAGE_SHIFT
     add rcx, [r13 + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
@@ -2076,7 +2067,6 @@ ap_trampoline_resources_map_entry:
     ; Reacquire the journal after the stack-page adapter/verification/ledger
     ; callbacks before constructing the CPU-local pending mapping tuple.
     mov r12, [rsp + 264]
-    mov [rel ap_startup_map_transaction_loop_ptr], r12
     mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_CPU_LOCAL
     mov qword [rsp + 128], 0
 .map_local_loop:
@@ -2207,9 +2197,6 @@ ap_trampoline_resources_map_entry:
     mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_GENERATION
     jmp .map_return
 .map_guard_error:
-    ; Preserve the paging guard subsystem's exact failure for startup
-    ; diagnostics; the public resource status remains the stable GUARD code.
-    mov [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.last_error], eax
     mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_GUARD
     jmp .map_return
 .map_state:
