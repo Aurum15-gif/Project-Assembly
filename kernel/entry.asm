@@ -41,6 +41,12 @@ EXTERN kernel_elf64_build_page_plan
 EXTERN kernel_elf64_materialize_backing
 EXTERN kernel_elf64_map_backing_smoke
 EXTERN kernel_elf64_process_map_context
+EXTERN kernel_elf64_process_map_diag_stage
+EXTERN kernel_elf64_process_map_diag_segment
+EXTERN kernel_elf64_process_map_diag_page
+EXTERN kernel_elf64_process_map_diag_error
+EXTERN kernel_elf64_process_map_diag_va
+EXTERN kernel_elf64_process_map_diag_pa
 EXTERN kernel_elf64_test_image
 EXTERN kernel_elf64_test_image_end
 EXTERN page_access_owner_contains
@@ -4351,6 +4357,30 @@ kernel_idle:
     call arch_serial_write
     mov edi, [rel kernel_elf64_process_map_status]
     call arch_serial_write_hex64
+    lea rdi, [rel serial_kernel_elf64_process_map_diag_stage]
+    call arch_serial_write
+    mov edi, [rel kernel_elf64_process_map_diag_stage]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_kernel_elf64_process_map_diag_segment]
+    call arch_serial_write
+    mov edi, [rel kernel_elf64_process_map_diag_segment]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_kernel_elf64_process_map_diag_page]
+    call arch_serial_write
+    mov edi, [rel kernel_elf64_process_map_diag_page]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_kernel_elf64_process_map_diag_error]
+    call arch_serial_write
+    mov edi, [rel kernel_elf64_process_map_diag_error]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_kernel_elf64_process_map_diag_va]
+    call arch_serial_write
+    mov rdi, [rel kernel_elf64_process_map_diag_va]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_kernel_elf64_process_map_diag_pa]
+    call arch_serial_write
+    mov rdi, [rel kernel_elf64_process_map_diag_pa]
+    call arch_serial_write_hex64
     jmp kernel_halt
 
 .breakpoint_exception_smoke_failed:
@@ -4979,6 +5009,18 @@ serial_kernel_elf64_process_map_ready:
     db 'Project Assembly: ELF64 image pages mapped as user RX and RW+NX in a private inactive root, verified, unmapped and reclaimed; kernel root unchanged', 13, 10, 0
 serial_kernel_elf64_process_map_failed:
     db 'Project Assembly: ELF64 private process-root mapping/teardown smoke failed; status (hex): ', 0
+serial_kernel_elf64_process_map_diag_stage:
+    db 'Project Assembly: M209 diagnostic stage: ', 0
+serial_kernel_elf64_process_map_diag_segment:
+    db 'Project Assembly: M209 diagnostic segment: ', 0
+serial_kernel_elf64_process_map_diag_page:
+    db 'Project Assembly: M209 diagnostic page: ', 0
+serial_kernel_elf64_process_map_diag_error:
+    db 'Project Assembly: M209 paging error: ', 0
+serial_kernel_elf64_process_map_diag_va:
+    db 'Project Assembly: M209 virtual address: ', 0
+serial_kernel_elf64_process_map_diag_pa:
+    db 'Project Assembly: M209 physical address: ', 0
 serial_breakpoint_exception_ready:
     db 'Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ', 13, 10, 0
 serial_breakpoint_exception_failed:

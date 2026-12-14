@@ -47,6 +47,12 @@ global kernel_elf64_build_page_plan
 global kernel_elf64_materialize_backing
 global kernel_elf64_map_backing_smoke
 global kernel_elf64_process_map_context
+global kernel_elf64_process_map_diag_stage
+global kernel_elf64_process_map_diag_segment
+global kernel_elf64_process_map_diag_page
+global kernel_elf64_process_map_diag_error
+global kernel_elf64_process_map_diag_va
+global kernel_elf64_process_map_diag_pa
 global kernel_elf64_test_image
 global kernel_elf64_test_image_end
 
@@ -1252,6 +1258,12 @@ kernel_elf64_map_backing_smoke:
     mov rbx, rdi                    ; immutable page plan
     mov rbp, rsi                    ; immutable backing plan
     mov r12, rdx                    ; caller context
+    mov dword [rel kernel_elf64_process_map_diag_stage], 1
+    mov dword [rel kernel_elf64_process_map_diag_segment], 0
+    mov dword [rel kernel_elf64_process_map_diag_page], 0
+    mov dword [rel kernel_elf64_process_map_diag_error], 0
+    mov qword [rel kernel_elf64_process_map_diag_va], 0
+    mov qword [rel kernel_elf64_process_map_diag_pa], 0
 
     ; Validate both published plans and their exact one-to-one segment ABI.
     cmp dword [rbx + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
@@ -1433,6 +1445,7 @@ kernel_elf64_map_backing_smoke:
     call paging_space_init
     test eax, eax
     jnz .pmap_space
+    mov dword [rel kernel_elf64_process_map_diag_stage], 3
 
     ; Initialize the map planner, transaction/allocator backends, and LIFO
     ; child-table journal. Mapping-owner validation reads the allocator ledger
@@ -1500,6 +1513,7 @@ kernel_elf64_map_backing_smoke:
 
     ; Map every page of each segment with policy translated from the ELF page
     ; plan into PAGING_MAP_FLAG_* (WRITE is bit 0 here, USER is bit 1).
+    mov dword [rel kernel_elf64_process_map_diag_stage], 4
     mov dword [rsp + 24], 0
 .pmap_segment_commit:
     mov eax, [rsp + 24]
@@ -1508,6 +1522,8 @@ kernel_elf64_map_backing_smoke:
     imul rdx, rax, ELF64_PAGE_SEGMENT_size
     lea rdx, [rbx + ELF64_PAGE_PLAN.segments + rdx]
     mov [rsp + 40], rdx
+    mov [rel kernel_elf64_process_map_diag_segment], eax
+    mov dword [rel kernel_elf64_process_map_diag_stage], 5
     imul rdx, rax, ELF64_BACKING_SEGMENT_size
     lea rdx, [rbp + ELF64_BACKING_PLAN.segments + rdx]
     mov [rsp + 48], rdx
@@ -1569,20 +1585,27 @@ kernel_elf64_map_backing_smoke:
     jae .pmap_segment_pages_done
     mov rdx, [rsp + 64]
     mov r8, [rsp + 72]
+    mov r10, rax
     mov r9, rax
     shl r9, 12
     add rdx, r9
     jc .pmap_plan
     add r8, r9
     jc .pmap_plan
+    mov [rel kernel_elf64_process_map_diag_va], rdx
+    mov [rel kernel_elf64_process_map_diag_pa], r8
+    mov [rel kernel_elf64_process_map_diag_page], r10d
+    mov dword [rel kernel_elf64_process_map_diag_stage], 6
     lea rdi, [rel elf64_process_map_edit_context]
     mov rsi, rdx
     mov rdx, r8
     mov ecx, [rsp + 80]
     lea r8, [rel elf64_process_map_plan]
     call paging_plan_map_4k
+    mov [rel kernel_elf64_process_map_diag_error], eax
     test eax, eax
     jnz .pmap_plan
+    mov dword [rel kernel_elf64_process_map_diag_stage], 7
     lea rdi, [rel elf64_process_map_commit_context]
     lea rsi, [rel elf64_process_map_plan]
     lea rdx, [rel elf64_process_map_table_alloc_context]
@@ -2056,6 +2079,8 @@ kernel_elf64_map_backing_smoke:
     mov eax, ELF64_PROCESS_MAP_STATUS_INPUT
     jmp .pmap_return
 .pmap_plan:
+    mov eax, [rel elf64_process_map_paging_info + PAGING_INFO.last_error]
+    mov [rel kernel_elf64_process_map_diag_error], eax
     mov eax, ELF64_PROCESS_MAP_STATUS_PLAN
     jmp .pmap_return
 .pmap_alloc_lock:
@@ -2202,6 +2227,20 @@ elf64_process_map_finalize_context:
 alignb 16
 kernel_elf64_process_map_context:
     resb ELF64_PROCESS_MAP_CONTEXT_size
+alignb 16
+kernel_elf64_process_map_diag_stage:
+    resd 1
+kernel_elf64_process_map_diag_segment:
+    resd 1
+kernel_elf64_process_map_diag_page:
+    resd 1
+kernel_elf64_process_map_diag_error:
+    resd 1
+alignb 8
+kernel_elf64_process_map_diag_va:
+    resq 1
+kernel_elf64_process_map_diag_pa:
+    resq 1
 alignb 16
 elf64_process_map_walk_result:
     resb PAGING_RESULT_size
