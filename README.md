@@ -2,15 +2,25 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — Stage 3 AP-local timer delivery (Milestone 201)
+## Current milestone — Stage 3 AP-local preemptive dispatch (Milestone 202)
+
+M202 adds two AP-local kernel thread contexts and switches between them from
+the isolated vector-33 timer path. The first AP's stack extent grows to 24 KiB:
+the ordinary RSP0 page and three dedicated IST pages remain untouched, while
+two additional 4-KiB pages hold the preempted thread stacks. BSP waits for real
+AP serial output in the sequence a-b-a-b before starting its own scheduler.
+Native validation is pending for M202.
+
+## Latest completed milestone — Stage 3 AP-local periodic timer delivery (Milestone 201)
 
 M201 programs a periodic local-APIC timer on the admitted AP using dedicated
 vector 33. Its interrupt path validates the current APIC ID, increments the
 AP's CPU-local tick counter, and sends a local EOI without touching the BSP
-scheduler switch-frame state. BSP requires a nonzero AP tick before starting
-its own scheduler. Native validation is pending for M201.
+scheduler switch-frame state. Native validation run #2943 passed all 17
+native-validation steps, including native linking, QEMU UEFI boot, NMI,
+machine-check, double-fault/IST1, and final enforcement.
 
-## Latest completed milestone — Stage 3 remote TLB invalidation (Milestone 200)
+## Previous completed milestone — Stage 3 remote TLB invalidation (Milestone 200)
 
 M200 executes the bounded SMP GLOBAL TLB invalidation protocol with the BSP
 and first AP online. The AP receives vector 0xF1, invalidates its local TLB,
