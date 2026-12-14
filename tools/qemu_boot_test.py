@@ -161,14 +161,16 @@ def missing_ap_init_progress(output: str) -> tuple[str, ...]:
     return ()
 
 
+def ap_startup_resource_target_ids(output: str) -> tuple[int, ...]:
+    """Parse all APIC IDs whose stack and CPU-local extents were retained."""
+    pattern = re.escape(AP_RESOURCE_RESERVED_MARKER) + r" ([0-9A-Fa-f]{16})\r?\n"
+    return tuple(int(match.group(1), 16) for match in re.finditer(pattern, output))
+
+
 def ap_startup_resource_target_id(output: str) -> int | None:
-    """Parse the APIC ID whose stack and CPU-local extents were retained."""
-    marker_at = output.find(AP_RESOURCE_RESERVED_MARKER)
-    if marker_at < 0:
-        return None
-    value_start = marker_at + len(AP_RESOURCE_RESERVED_MARKER)
-    match = re.match(r" ([0-9A-Fa-f]{16})\r?\n", output[value_start:])
-    return int(match.group(1), 16) if match else None
+    """Parse the first APIC ID whose stack and CPU-local extents were retained."""
+    ids = ap_startup_resource_target_ids(output)
+    return ids[0] if ids else None
 
 
 def ap_startup_resource_batch_count(output: str) -> int | None:
@@ -183,19 +185,20 @@ def ap_startup_resource_batch_count(output: str) -> int | None:
 
 def missing_ap_startup_resource_progress(output: str) -> tuple[str, ...]:
     """Require a resource set for every enabled non-BSP QEMU processor."""
-    reserved = AP_RESOURCE_RESERVED_MARKER in output
+    resource_ids = ap_startup_resource_target_ids(output)
     skipped = AP_RESOURCE_SKIPPED_MARKER in output
     count = ap_startup_resource_batch_count(output)
-    if reserved == skipped or count is None:
+    if bool(resource_ids) == skipped or count is None:
         return (AP_RESOURCE_BATCH_MARKER,)
     if skipped:
         return () if (
             AP_INIT_SKIPPED_MARKER in output and count == 0
         ) else (AP_RESOURCE_RESERVED_MARKER,)
-    resource_id = ap_startup_resource_target_id(output)
     init_id = ap_init_target_id(output)
-    if (resource_id is None or init_id is None or resource_id != init_id or
-            count != QEMU_VCPU_COUNT - 1):
+    if (len(resource_ids) != QEMU_VCPU_COUNT - 1 or
+            len(set(resource_ids)) != len(resource_ids) or
+            init_id is None or init_id not in resource_ids or
+            count != len(resource_ids)):
         return (AP_RESOURCE_BATCH_MARKER,)
     return ()
 
