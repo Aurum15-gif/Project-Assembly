@@ -3168,7 +3168,7 @@ ap_trampoline_resources_initialize:
     cmp rcx, [rax + PAGE_ACCESS_INFO.allocator_generation]
     jne .init_registry_stale
     mov eax, [rax + PAGE_ACCESS_INFO.mapping_count]
-    mov [rsp + RI_LOCAL_REGISTRY_COUNT], eax
+    mov [rsp + RI_LOCAL_REGISTRY_COUNT], rax
     mov dword [rel ap_trampoline_resources_init_debug_stage], 81
     mov dword [rsp + RI_LOCAL_STACK_EXISTING], 0
     mov dword [rsp + RI_LOCAL_LOCAL_EXISTING], 0
