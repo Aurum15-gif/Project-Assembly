@@ -389,10 +389,9 @@ class GuardSourceContractTests(unittest.TestCase):
             PAGING_SPACE.index("paging_guard_reserve:") :
             PAGING_SPACE.index("paging_guard_release:")
         ]
-        release = PAGING_SPACE[
-            PAGING_SPACE.index("paging_guard_release:") :
-            PAGING_SPACE.index("paging_guard_check_range:")
-        ]
+        release_start = PAGING_SPACE.index("paging_guard_release:")
+        release_end = PAGING_SPACE.index("paging_guard_check_range:", release_start)
+        release = PAGING_SPACE[release_start:release_end]
         reserve_state_masks = [line for line in reserve.splitlines() if "test eax, (" in line]
         release_state_masks = [line for line in release.splitlines() if "test eax, (" in line]
         self.assertTrue(reserve_state_masks)
