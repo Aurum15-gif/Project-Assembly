@@ -24,6 +24,7 @@ DEFAULT REL
 %include "include/paging_teardown.inc"
 
 EXTERN arch_serial_write
+EXTERN ap_trampoline_resources_init_debug_stage
 EXTERN paging_global_lock_is_owned
 EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_release
@@ -59,7 +60,6 @@ GLOBAL ap_trampoline_resources_map_recover
 GLOBAL ap_trampoline_resources_ledger_recover
 GLOBAL ap_trampoline_resources_map_rollback_recover
 GLOBAL ap_trampoline_resources_initialize
-GLOBAL ap_trampoline_resources_init_debug_stage
 GLOBAL ap_trampoline_resources_lifecycle_begin
 GLOBAL ap_trampoline_resources_lifecycle_begin_teardown
 GLOBAL ap_trampoline_resources_lifecycle_step
@@ -2746,12 +2746,14 @@ ap_trampoline_resources_initialize:
     test rax, 7
     jnz .init_invalid
     mov [rsp + RI_LOCAL_SPACE_INFO], rax
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 31
     mov rdx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.space_context]
     test rdx, rdx
     jz .init_invalid
     test rdx, 7
     jnz .init_invalid
     mov [rsp + RI_LOCAL_SPACE_CONTEXT], rdx
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 32
     mov rcx, [rdx + PAGING_SPACE_CONTEXT.target_paging_info]
     test rcx, rcx
     jz .init_invalid
@@ -2761,6 +2763,7 @@ ap_trampoline_resources_initialize:
     mov rax, rcx
     add rax, PAGING_INFO_size
     jc .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 33
     RI_BUFFER_DISJOINT_MAIN RI_LOCAL_TARGET_INFO, PAGING_INFO_size
     RI_REQUIRE_DISJOINT rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, .init_invalid
     RI_REQUIRE_DISJOINT rbp, AP_TRAMPOLINE_REQUEST_size, [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, .init_invalid
@@ -2784,6 +2787,7 @@ ap_trampoline_resources_initialize:
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACCESS_INFO], PAGE_ACCESS_INFO_size, [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, .init_invalid
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_INFO], PAGING_SPACE_INFO_size, [rsp + RI_LOCAL_TARGET_INFO], PAGING_INFO_size, .init_invalid
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_SPACE_CONTEXT], PAGING_SPACE_CONTEXT_size, [rsp + RI_LOCAL_TARGET_INFO], PAGING_INFO_size, .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 34
 
     mov rdi, [rsp + RI_LOCAL_SPACE_INFO]
     mov rsi, [rsp + RI_LOCAL_SPACE_CONTEXT]
@@ -2795,6 +2799,7 @@ ap_trampoline_resources_initialize:
     call paging_space_validate_ledger
     test eax, eax
     jnz .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 35
     mov rax, [rsp + RI_LOCAL_SPACE_INFO]
     mov edx, [rax + PAGING_SPACE_INFO.mapping_capacity]
     imul rdx, PAGING_SPACE_MAPPING_size
@@ -2824,6 +2829,7 @@ ap_trampoline_resources_initialize:
     mov rcx, [rsp + RI_LOCAL_TARGET_INFO]
     cmp rax, [rcx + PAGING_INFO.root_physical]
     jne .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 36
     mov rcx, [rdx + PAGING_SPACE_CONTEXT.active_paging_info]
     test rcx, rcx
     jz .init_invalid
@@ -2833,6 +2839,7 @@ ap_trampoline_resources_initialize:
     mov rax, rcx
     add rax, PAGING_INFO_size
     jc .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 37
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, rsp, (RI_LOCAL_FRAME_SIZE + 56), .init_invalid
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, [rsp + RI_LOCAL_CALL_STACK_BASE], [rsp + RI_LOCAL_CALL_STACK_BYTES], .init_invalid
     ; The declared call-stack endpoints must be canonical and remain in one
@@ -2862,6 +2869,7 @@ ap_trampoline_resources_initialize:
     and edx, 1
     cmp eax, edx
     jne .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 38
     mov rdx, [rsp + RI_LOCAL_SPACE_CONTEXT]
     mov rax, [rdx + PAGING_SPACE_CONTEXT.table_resolver]
     cmp rax, [rsp + RI_LOCAL_RESOLVER]
@@ -2869,6 +2877,7 @@ ap_trampoline_resources_initialize:
     mov rax, [rdx + PAGING_SPACE_CONTEXT.resolver_cookie]
     cmp rax, [rsp + RI_LOCAL_RESOLVER_COOKIE]
     jne .init_invalid
+    mov dword [rel ap_trampoline_resources_init_debug_stage], 39
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ACTIVE_INFO], PAGING_INFO_size, [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, .init_invalid
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, rbx, AP_TRAMPOLINE_RESOURCE_RECORD_size, .init_invalid
     RI_REQUIRE_DISJOINT [rsp + RI_LOCAL_ORIGINAL_ACTIVE], PAGING_INFO_size, rbp, AP_TRAMPOLINE_REQUEST_size, .init_invalid
@@ -6447,6 +6456,3 @@ ap_res_smoke_diag_stack_rejected:
 ap_res_smoke_diag_local_rejected:
     db 'Project Assembly: M166 CPU-local zero request rejected as unmapped', 13, 10, 0
 
-SECTION .bss
-ALIGN 4
-ap_trampoline_resources_init_debug_stage: resd 1
