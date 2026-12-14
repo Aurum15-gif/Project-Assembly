@@ -44,10 +44,13 @@ revalidates the complete code/stack/CPU-local mapping and ownership proof. BSP r
 the mutation lock through this proof and releases it only after matching
 cache-qualified arrival. M197 initializes an AP-local scheduler context after
 cache and descriptor qualification, records its idle entry and retained stack,
-and leaves it explicitly OFFLINE with no current thread or timer ticks. The
-AP remains offline with IF clear. Remaining Stage 3 work is scheduler
-dispatch/initial thread setup, online CPU admission, and remote TLB shootdown. Stage 3 remains incomplete until every QEMU vCPU is online and runs
-threads.
+and leaves it explicitly OFFLINE with no current thread or timer ticks. M198 builds a real normalized IRET frame for the AP's initial idle thread
+on its private RSP0 stack slice, enters it with IRETQ and IF clear, and waits
+for the AP to publish RUNNING before BSP accepts startup. The AP remains
+OFFLINE and outside the SMP online count; no AP timer or preemptive dispatch
+is enabled. Remaining Stage 3 work is AP online admission, per-CPU timer and
+scheduler dispatch, and remote TLB shootdown. Stage 3 remains incomplete until
+every QEMU vCPU is online and runs threads.
 
 ## Rules for every stage
 
