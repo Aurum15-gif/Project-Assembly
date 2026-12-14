@@ -88,13 +88,13 @@ def ready_progress_output(markers=BOOT_PROGRESS_MARKERS, *, ap_init="delivered",
     if ap_resource is None:
         ap_resource = "reserved" if ap_init == "delivered" else "skipped"
     if AP_RESOURCE_GATE_MARKER in progress:
-        index = progress.index(AP_RESOURCE_GATE_MARKER)
+        batch_index = progress.index(AP_RESOURCE_BATCH_MARKER)
         if ap_resource == "reserved":
-            progress.insert(index, AP_RESOURCE_RESERVED_MARKER + " 0000000000000001")
-            progress.insert(index + 1, AP_RESOURCE_BATCH_MARKER + f" {QEMU_VCPU_COUNT - 1:016X}")
+            progress.insert(batch_index, AP_RESOURCE_RESERVED_MARKER + " 0000000000000001")
+            progress[batch_index + 1] = AP_RESOURCE_BATCH_MARKER + f" {QEMU_VCPU_COUNT - 1:016X}"
         elif ap_resource == "skipped":
-            progress.insert(index, AP_RESOURCE_SKIPPED_MARKER)
-            progress.insert(index + 1, AP_RESOURCE_BATCH_MARKER + " 0000000000000000")
+            progress.insert(batch_index, AP_RESOURCE_SKIPPED_MARKER)
+            progress[batch_index + 1] = AP_RESOURCE_BATCH_MARKER + " 0000000000000000"
         else:
             raise ValueError("unknown AP resource fixture mode")
     if ap_resource_map is None:
@@ -646,13 +646,13 @@ class QemuBootHarnessTests(unittest.TestCase):
         qemu = root / "fake-qemu"
         fixture_progress = list(BOOT_PROGRESS_MARKERS)
         fixture_progress[fixture_progress.index(APIC_TIMER_MARKER)] += " 0000000000000001"
+        batch_index = fixture_progress.index(AP_RESOURCE_BATCH_MARKER)
         fixture_progress.insert(
-            fixture_progress.index(AP_RESOURCE_GATE_MARKER),
+            batch_index,
             AP_RESOURCE_RESERVED_MARKER + " 0000000000000001",
         )
-        fixture_progress.insert(
-            fixture_progress.index(AP_RESOURCE_GATE_MARKER),
-            AP_RESOURCE_BATCH_MARKER + f" {QEMU_VCPU_COUNT - 1:016X}",
+        fixture_progress[batch_index + 1] = (
+            AP_RESOURCE_BATCH_MARKER + f" {QEMU_VCPU_COUNT - 1:016X}"
         )
         fixture_progress.insert(
             fixture_progress.index(AP_RESOURCE_MAP_GATE_MARKER),
