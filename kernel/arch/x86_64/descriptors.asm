@@ -482,7 +482,7 @@ kernel_exception_dispatch:
     cli
     ; #BP is a resumable kernel exception: the CPU saved the address after
     ; INT3, so count it and return through the common IRETQ frame.
-    cmp qword [rdi + 120], 3
+    cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 3
     jne .exception_check_test_nmi
     inc qword [rel kernel_breakpoint_count]
     ret
