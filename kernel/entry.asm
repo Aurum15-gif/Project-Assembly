@@ -36,6 +36,7 @@ default rel
 global kernel_entry
 global kernel_scheduler_report_ready
 global apic_info_record
+global lapic_mapping_status
 global paging_smp_info_record
 global paging_smp_ipi_smoke_armed
 global paging_smp_ipi_smoke_count
