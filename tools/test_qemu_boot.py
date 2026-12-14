@@ -31,6 +31,9 @@ from qemu_boot_test import (
     AP_LOCAL_TIMER_MARKER,
     AP_LOCAL_TIMER_COUNT_MARKER,
     AP_LOCAL_TIMER_SKIPPED_MARKER,
+    AP_PREEMPTIVE_SCHEDULER_MARKER,
+    AP_PREEMPTIVE_SCHEDULER_SKIPPED_MARKER,
+    AP_PREEMPTIVE_SCHEDULER_OUTPUT_SEQUENCE,
     AP_ONLINE_SKIPPED_MARKER,
     AP_RESOURCE_RESERVED_MARKER,
     AP_RESOURCE_SKIPPED_MARKER,
@@ -53,7 +56,9 @@ from qemu_boot_test import (
     ap_remote_tlb_target_id,
     ap_local_timer_target_id,
     ap_local_timer_tick_count,
+    ap_preemptive_scheduler_target_id,
     missing_ap_local_timer_progress,
+    missing_ap_scheduler_progress,
     missing_ap_online_progress,
     missing_ap_remote_tlb_progress,
     missing_ap_trampoline_progress,
@@ -161,6 +166,15 @@ def ready_progress_output(markers=BOOT_PROGRESS_MARKERS, *, ap_init="delivered",
             progress[index] = AP_LOCAL_TIMER_SKIPPED_MARKER
         else:
             raise ValueError("unknown AP timer fixture mode")
+    if AP_PREEMPTIVE_SCHEDULER_MARKER in progress:
+        index = progress.index(AP_PREEMPTIVE_SCHEDULER_MARKER)
+        if ap_init == "delivered":
+            progress[index] = AP_PREEMPTIVE_SCHEDULER_MARKER + " 0000000000000001"
+            progress.insert(index, AP_PREEMPTIVE_SCHEDULER_OUTPUT_SEQUENCE)
+        elif ap_init == "skipped":
+            progress[index] = AP_PREEMPTIVE_SCHEDULER_SKIPPED_MARKER
+        else:
+            raise ValueError("unknown AP preemptive scheduler fixture mode")
     if SCHEDULER_MARKER in progress:
         progress.insert(progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE)
     return "\n".join((*progress, READY_MARKER))
@@ -205,6 +219,25 @@ class QemuBootHarnessTests(unittest.TestCase):
         output = ready_progress_output(ap_init="skipped")
         self.assertIn(AP_LOCAL_TIMER_SKIPPED_MARKER, output)
         self.assertEqual(missing_ap_local_timer_progress(output), ())
+
+    def test_ap_preemptive_scheduler_requires_matching_ap_and_a_b_a_b(self):
+        output = ready_progress_output()
+        self.assertEqual(ap_preemptive_scheduler_target_id(output), 1)
+        self.assertEqual(missing_ap_scheduler_progress(output), ())
+        wrong_cpu = output.replace(
+            AP_PREEMPTIVE_SCHEDULER_MARKER + " 0000000000000001",
+            AP_PREEMPTIVE_SCHEDULER_MARKER + " 0000000000000002",
+        )
+        self.assertEqual(missing_ap_scheduler_progress(wrong_cpu),
+                         (AP_PREEMPTIVE_SCHEDULER_MARKER,))
+        missing_sequence = output.replace(AP_PREEMPTIVE_SCHEDULER_OUTPUT_SEQUENCE, "")
+        self.assertEqual(missing_ap_scheduler_progress(missing_sequence),
+                         (AP_PREEMPTIVE_SCHEDULER_MARKER,))
+
+    def test_no_ap_fixture_requires_explicit_ap_scheduler_skip(self):
+        output = ready_progress_output(ap_init="skipped")
+        self.assertIn(AP_PREEMPTIVE_SCHEDULER_SKIPPED_MARKER, output)
+        self.assertEqual(missing_ap_scheduler_progress(output), ())
 
     def test_ap_online_marker_must_match_the_started_idle_thread(self):
         output = ready_progress_output()
