@@ -324,7 +324,7 @@ def missing_ap_local_timer_progress(output: str) -> tuple[str, ...]:
 
 
 
-def ap_scheduler_target_id(output: str) -> int | None:
+def ap_preemptive_scheduler_target_id(output: str) -> int | None:
     """Parse the APIC ID that ran both AP-local preemptive threads."""
     marker_at = output.find(AP_SCHEDULER_MARKER)
     if marker_at < 0:
@@ -345,7 +345,7 @@ def missing_ap_scheduler_progress(output: str) -> tuple[str, ...]:
             AP_SCHEDULER_SKIPPED_MARKER in output
         ) else (AP_SCHEDULER_MARKER,)
     timer_id = ap_local_timer_target_id(output)
-    scheduler_id = ap_scheduler_target_id(output)
+    scheduler_id = ap_preemptive_scheduler_target_id(output)
     normalized = output.replace("\r\n", "\n").replace("\r", "\n")
     marker_at = normalized.find(AP_SCHEDULER_MARKER)
     sequence_at = normalized.find(AP_SCHEDULER_OUTPUT_SEQUENCE)
