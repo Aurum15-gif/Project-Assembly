@@ -2987,7 +2987,7 @@ ap_startup_map_page:
     jmp .map_callback_owner_ready
 
 .map_callback_cpu_local:
-    mov dword [rel ap_startup_map_callback_stage], 13
+    mov dword [rel ap_startup_map_callback_stage], 130
     mov rax, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
     and rax, -PAGE_ALLOCATOR_PAGE_SIZE
     mov rdx, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
@@ -2998,10 +2998,12 @@ ap_startup_map_page:
     jb .map_callback_invalid
     cmp rbp, rdx
     jae .map_callback_invalid
+    mov dword [rel ap_startup_map_callback_stage], 131
     mov rcx, rbp
     sub rcx, rax
     add rcx, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_base]
     jc .map_callback_invalid
+    mov dword [rel ap_startup_map_callback_stage], 132
     cmp rcx, r12
     jne .map_callback_invalid
     mov r15d, PAGE_OWNER_AP_CPU_LOCAL
