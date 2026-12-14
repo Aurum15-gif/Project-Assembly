@@ -841,7 +841,7 @@ apic_send_init_sequence:
     mov al, 0xB0
     out dx, al
     mov dx, 0x42
-    mov ax, 11932
+    mov ax, APIC_INIT_DELAY_PIT_TICKS
     out dx, al
     mov al, ah
     out dx, al
@@ -849,7 +849,7 @@ apic_send_init_sequence:
     in al, dx
     or al, 0x01
     out dx, al
-    mov ecx, 0x01000000
+    mov ecx, APIC_INIT_DELAY_POLL_BUDGET
 .delay_10ms_poll:
     in al, dx
     test al, 0x20
