@@ -315,6 +315,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_page_allocator_runtime_smoke_ready",
             "serial_ap_resource_runtime_smoke_ready",
             "serial_ap_resource_zero_gate_ready",
+            "serial_ap_resource_batch_ready",
             "serial_ap_startup_resources_ready",
             "serial_page_access_ready",
             "serial_paging_space_active_root_rejected",
