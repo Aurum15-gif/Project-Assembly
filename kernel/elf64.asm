@@ -417,14 +417,12 @@ kernel_elf64_build_page_plan:
     cmp rax, 1
     jbe .pg_alignment_valid
     mov rdi, rax
-    dec rdi
+    dec rdi                         ; alignment mask
     test rax, rdi
     jnz .pg_invalid
-    mov rdi, [r14 + ELF64_LOAD_SEGMENT.file_offset]
-    xor rdi, r8
-    and rdi, rax
-    dec rax
-    and rdi, rax
+    mov rax, [r14 + ELF64_LOAD_SEGMENT.file_offset]
+    xor rax, r8
+    and rax, rdi
     jnz .pg_invalid
 .pg_alignment_valid:
 
@@ -450,6 +448,9 @@ kernel_elf64_build_page_plan:
     jc .pg_invalid
     cmp rsi, ELF64_USER_ADDRESS_LIMIT
     ja .pg_invalid
+    mov [r12 + ELF64_PAGE_SEGMENT.virtual_page_base], rdx
+    mov [r12 + ELF64_PAGE_SEGMENT.page_count], rax
+    mov [r12 + ELF64_PAGE_SEGMENT.first_page_offset], edi
 
     ; Reject any page sharing, even when the original byte ranges did not
     ; overlap. Distinct records must produce independently enforceable flags.
@@ -487,8 +488,6 @@ kernel_elf64_build_page_plan:
 
     ; Publish one descriptor in the private output buffer. The plan valid bit
     ; remains clear until every segment and global bound has been checked.
-    mov [r12 + ELF64_PAGE_SEGMENT.virtual_page_base], rdx
-    mov [r12 + ELF64_PAGE_SEGMENT.page_count], rax
     mov rax, [r14 + ELF64_LOAD_SEGMENT.file_offset]
     mov [r12 + ELF64_PAGE_SEGMENT.file_offset], rax
     mov rax, [r14 + ELF64_LOAD_SEGMENT.file_size]
@@ -497,8 +496,6 @@ kernel_elf64_build_page_plan:
     mov [r12 + ELF64_PAGE_SEGMENT.virtual_address], rax
     mov rax, [r14 + ELF64_LOAD_SEGMENT.memory_size]
     mov [r12 + ELF64_PAGE_SEGMENT.memory_size], rax
-    mov eax, edi
-    mov [r12 + ELF64_PAGE_SEGMENT.first_page_offset], eax
     mov eax, ELF64_PAGE_MAP_USER
     test r11d, ELF64_PF_W
     jz .pg_read_only
