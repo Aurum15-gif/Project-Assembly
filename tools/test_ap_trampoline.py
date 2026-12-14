@@ -534,7 +534,7 @@ class SourceContractTests(unittest.TestCase):
             self.assertIn(token, helper)
         self.assertLess(helper.index("lgdt"), helper.index("ltr ax"))
         self.assertLess(helper.index("ltr ax"), helper.index("lidt"))
-        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_size != 256", ABI)
+        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_size != 320", ABI)
 
     def test_ap_entry_publishes_arrival_only_after_descriptor_installation(self):
         entry = ENTRY[ENTRY.index("ap_entry:"):ENTRY.index("ap_entry_end:")]
@@ -543,7 +543,7 @@ class SourceContractTests(unittest.TestCase):
         self.assertLess(entry.index("call arch_init_ap_descriptors"),
                         entry.index("AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED"))
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_READY", ENTRY[ENTRY.index(".ap_trampoline_arrival_observed:"):ENTRY.index(".ap_trampoline_sipi_lock_release_failed:")])
-        self.assertIn("cpu_local_bytes], 256", ENTRY)
+        self.assertIn("cpu_local_bytes], 320", ENTRY)
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL.stack_top", ENTRY)
 
     def test_build_packages_binary_separately_from_kernel_objects(self):
