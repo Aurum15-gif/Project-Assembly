@@ -34,6 +34,10 @@ EXTERN ap_startup_page_descriptor_type
 EXTERN ap_startup_page_descriptor_base
 EXTERN ap_startup_page_descriptor_length
 EXTERN ap_startup_page_descriptor_attributes
+EXTERN ap_startup_page_walk_status
+EXTERN ap_startup_page_walk_physical
+EXTERN ap_startup_page_walk_size
+EXTERN ap_startup_page_walk_flags
 EXTERN paging_capture_context
 EXTERN cache_policy_capture
 EXTERN cache_policy_range_is_wb
@@ -464,23 +468,35 @@ ap_trampoline_validate_page:
 
     ; Verify a true 4-KiB identity leaf in the AP target root. It must be
     ; present, writable, supervisor-only, executable, and PAT index zero/WB.
+    mov dword [rel ap_startup_page_validate_stage], 61
     mov rdi, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.target_paging_info]
     mov rsi, [rbx + AP_TRAMPOLINE_REQUEST.image_physical]
     mov rdx, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.table_resolver]
     mov rcx, [r12 + AP_TRAMPOLINE_VALIDATE_CONTEXT.resolver_cookie]
     mov r8, rsp
     call ap_trampoline_walk_one
+    mov [rel ap_startup_page_walk_status], eax
+    mov rax, [rsp + PAGING_RESULT.physical_address]
+    mov [rel ap_startup_page_walk_physical], rax
+    mov rax, [rsp + PAGING_RESULT.page_size]
+    mov [rel ap_startup_page_walk_size], rax
+    mov rax, [rsp + PAGING_RESULT.effective_flags]
+    mov [rel ap_startup_page_walk_flags], rax
     test eax, eax
     jnz .page_bad
+    mov dword [rel ap_startup_page_validate_stage], 62
     mov rax, [rbx + AP_TRAMPOLINE_REQUEST.image_physical]
     cmp [rsp + PAGING_RESULT.physical_address], rax
     jne .page_bad
+    mov dword [rel ap_startup_page_validate_stage], 63
     cmp qword [rsp + PAGING_RESULT.page_size], 4096
     jne .page_bad
+    mov dword [rel ap_startup_page_validate_stage], 64
     mov eax, [rsp + PAGING_RESULT.effective_flags]
     and eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE | PAGING_RESULT_USER | PAGING_RESULT_NO_EXECUTE)
     cmp eax, (PAGING_RESULT_PRESENT | PAGING_RESULT_WRITABLE)
     jne .page_bad
+    mov dword [rel ap_startup_page_validate_stage], 65
     AP_REQUIRE_WB_LEAF .page_bad
     mov dword [rel ap_startup_page_validate_stage], 7
 
