@@ -15,10 +15,12 @@ allocate one `EfiLoaderData` page with `AllocateMaxAddress`, and copy exactly
 reads and probes one additional byte to reject oversized files. The loader
 validates the immutable image header and canonical EMPTY mailbox, then publishes
 the physical base/size in BootInfo v2 and records an explicit reservation in
-the memory inventory. The page is loaded but is not executed. Kernel startup
-does not call `ap_trampoline_prepare`; no INIT or SIPI is sent and no AP is
-started. Host source-contract tests do not establish UEFI firmware behavior or
-actual assembly correctness.
+the memory inventory. The page is loaded but is not executed. M189 adds a bounded INIT
+assert/deassert transport smoke to the first enabled non-BSP processor; the AP
+is left waiting for SIPI. Kernel startup still does not call
+`ap_trampoline_prepare`, send SIPI, or execute an AP entry. Host
+source-contract tests do not establish UEFI firmware behavior or actual
+assembly correctness.
 
 ## UEFI low-memory image handoff (Milestone 76)
 
@@ -30,9 +32,10 @@ BootInfo. The kernel validates the interval bounds before accepting the boot
 block. Memory inventory reserves the interval as a fifth explicit boot-owned
 overlay, in addition to the UEFI `EfiLoaderData` descriptor classification.
 
-The handoff is only storage preparation. The kernel has not yet proved the
-low page is identity-mapped in the AP transition root, prepared a launch
-mailbox, created per-AP stacks, or invoked any APIC ICR transport.
+The handoff is storage preparation. M189 proves bounded INIT delivery to an
+enabled AP, but the kernel has not yet proved the low page is identity-mapped
+in the AP transition root, prepared a launch mailbox, created per-AP stacks,
+or sent a SIPI.
 
 ## Image layout
 
