@@ -21,7 +21,7 @@ This keeps the first loader step independent of process address-space state.
 - Header sizes must match the ELF64 ABI. The program-header table must be
   present in the supplied image, use the 56-byte ELF64 entry layout, and
   contain no more than 32 entries.
-- At most 16 `PT_LOAD` segments are retained in the fixed-size plan.
+- At most 16 `PT_LOAD` segments are retained in the fixed-size plan. Zero-file-size BSS-only load segments are valid when their nonzero memory extent is in range.
 - Every load segment must be readable, have a nonzero memory extent, and
   satisfy `p_filesz <= p_memsz`. File bytes and the entire virtual-memory
   extent must be in bounds and must not wrap.
