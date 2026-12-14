@@ -244,8 +244,8 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("AP startup remains offline", entry)
 
     def test_startup_sends_init_but_keeps_sipi_and_ap_admission_offline(self) -> None:
-        code = "\\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
-        for pattern in (r"\\bmov\\s+cr3\\s*,", r"\\binvlpg\\b", r"\\binvpcid\\b"):
+        code = "\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
+        for pattern in (r"\bmov\s+cr3\s*,", r"\binvlpg\b", r"\binvpcid\b"):
             with self.subTest(pattern=pattern):
                 self.assertIsNone(re.search(pattern, code, flags=re.IGNORECASE))
         # Entry calls the dedicated APIC transport; ICR writes remain isolated
@@ -266,7 +266,7 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertNotIn("APIC_ICR_STARTUP_BASE", code)
 
     def test_replacement_address_space_readiness_gate_runs_without_root_switch(self) -> None:
-        code = "\\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
+        code = "\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
         self.assertEqual(code.lower().count("call address_space_build_prepare_activation"), 1)
         for instruction in (
             "call paging_space_seal_for_activation",
@@ -278,8 +278,8 @@ class KernelStartupContractTests(unittest.TestCase):
             code.lower().index("call address_space_build_seal"),
             code.lower().index("call address_space_build_prepare_activation"),
         )
-        self.assertIsNone(re.search(r"(?im)^\\s*mov\\s+cr3\\s*,", code))
-        self.assertIsNone(re.search(r"(?i)\\binvlpg\\b|\\binvpcid\\b", code))
+        self.assertIsNone(re.search(r"(?im)^\s*mov\s+cr3\s*,", code))
+        self.assertIsNone(re.search(r"(?i)\binvlpg\b|\binvpcid\b", code))
         self.assertIn("serial_address_space_activation_ready", SOURCE)
         self.assertIn("ADDRESS_SPACE_ACTIVATION_REPORT_READY", SOURCE)
         self.assertIn(
