@@ -3619,9 +3619,7 @@ kernel_idle:
 .ap_online_admission_wait:
     cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FAILED
     je .ap_online_admission_failed
-    mov eax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags]
-    and eax, (AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ONLINE | AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_INTERRUPTS_ENABLED)
-    cmp eax, (AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ONLINE | AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_INTERRUPTS_ENABLED)
+    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags], (AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ONLINE | AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_INTERRUPTS_ENABLED)
     je .ap_online_admission_observed
     pause
     dec ecx
