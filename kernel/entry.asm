@@ -3735,6 +3735,10 @@ kernel_idle:
     mov rbx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
     test rbx, rbx
     jz .ap_timer_delivery_failed
+    ; The remote GLOBAL TLB acknowledgement barrier is complete. Only now may
+    ; vector 33 begin preemptive dispatch between the AP's worker threads.
+    mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_dispatch_enabled], 1
+    mfence
     ; Yield the BSP vCPU while waiting. This is important for TCG builds
     ; that schedule the halted AP only after the BSP executes HLT.
     mov r8d, 1000
