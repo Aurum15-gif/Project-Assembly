@@ -309,7 +309,7 @@ kernel_elf64_test_image:
     dd 0
     dw ELF64_EHDR_SIZE
     dw ELF64_PHDR_SIZE
-    dw 1
+    dw 2
     dw ELF64_EHDR_SIZE
     dw 0
     dw 0
@@ -320,6 +320,17 @@ kernel_elf64_test_image:
     dq 0x0000000000400000
     dq 0
     dq 1
+    dq 16
+    dq 0x1000
+
+    ; Second PT_LOAD is writable BSS-only memory: no file bytes, 16 runtime
+    ; bytes, and a disjoint lower-half VA after the executable fixture.
+    dd ELF64_PT_LOAD
+    dd (ELF64_PF_R | ELF64_PF_W)
+    dq 0x1000
+    dq 0x0000000000401000
+    dq 0
+    dq 0
     dq 16
     dq 0x1000
     times (0x1000 - ($ - kernel_elf64_test_image)) db 0
