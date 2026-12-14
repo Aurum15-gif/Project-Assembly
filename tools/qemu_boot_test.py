@@ -305,7 +305,11 @@ def missing_ap_local_timer_progress(output: str) -> tuple[str, ...]:
     """Require a nonzero timer tick from the same AP admitted and shot down."""
     online_id = ap_online_target_id(output)
     if online_id is None:
-        return () if AP_LOCAL_TIMER_SKIPPED_MARKER in output else (AP_LOCAL_TIMER_MARKER,)
+        return () if (
+            AP_ONLINE_SKIPPED_MARKER in output and
+            AP_REMOTE_TLB_SKIPPED_MARKER in output and
+            AP_LOCAL_TIMER_SKIPPED_MARKER in output
+        ) else (AP_LOCAL_TIMER_MARKER,)
     timer_id = ap_local_timer_target_id(output)
     ticks = ap_local_timer_tick_count(output)
     if (timer_id != online_id or ticks in (None, 0) or
