@@ -61,8 +61,12 @@ thread-frame slots. Its vector-33 callback saves the interrupted AP frame and
 publishes the other AP thread's frame; the AP ISR restores only through the
 per-CPU pending-frame field. BSP waits for both AP worker counters and multiple
 switches, and QEMU checks that the scheduler marker's APIC ID matches online
-admission. The Stage 3 done-when test requires every QEMU vCPU online and
-running threads.
+admission. M203 reserves separate six-page stacks and CPU-local extents for
+every enabled non-BSP MADT processor, retaining one owner-ledger pair per AP
+before page-access initialization seals the allocator generation. QEMU uses
+four vCPUs and requires three distinct AP reservations. M204 maps, launches,
+admits, and enables preemptive dispatch on every AP; the Stage 3 done-when
+test requires every QEMU vCPU online and running threads.
 
 ## Rules for every stage
 
