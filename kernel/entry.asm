@@ -37,6 +37,7 @@ default rel
 global kernel_entry
 global kernel_scheduler_report_ready
 global ap_entry
+global ap_startup_resource_request
 global apic_info_record
 global lapic_mapping_status
 global paging_smp_info_record
@@ -3777,6 +3778,10 @@ kernel_idle:
     call arch_serial_write
     mov edi, [rel apic_info_record + APIC_INFO.mode]
     call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_timer_isr_count]
+    call arch_serial_write
+    mov rdi, [rel kernel_scheduler_ap_timer_interrupts]
+    call arch_serial_write_hex64
 .ap_timer_delivery_halt:
     jmp kernel_halt
 
@@ -4630,6 +4635,8 @@ serial_ap_timer_ticks:
     db 'AP-local timer ticks: ', 0
 serial_ap_timer_mode:
     db 'APIC mode: ', 0
+serial_ap_timer_isr_count:
+    db 'AP timer ISR entries: ', 0
 serial_ap_trampoline_arrived_skipped:
     db 'Project Assembly: no enabled AP candidate; AP entry launch skipped', 13, 10, 0
 serial_ap_trampoline_sipi_failed:
