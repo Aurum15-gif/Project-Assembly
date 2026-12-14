@@ -38,6 +38,7 @@ EXTERN ap_trampoline_resources_init_debug_owner_check
 EXTERN ap_trampoline_resources_init_debug_row_address
 EXTERN ap_trampoline_resources_init_debug_ranges_pointer
 EXTERN paging_global_lock_is_owned
+EXTERN ap_startup_resource_failure_stage
 EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_release
 EXTERN paging_smp_reclamation_allowed
@@ -130,6 +131,7 @@ ap_trampoline_resources_allocate:
     push r15
     sub rsp, 56                    ; aligned; includes request end
     cld
+    mov dword [rel ap_startup_resource_failure_stage], 1
 
     mov r12, rdi                    ; resource record
     mov rbp, rsi                    ; AP request for exact CPU-local page offset
@@ -158,6 +160,7 @@ ap_trampoline_resources_allocate:
     call ap_trampoline_validate_canonical
     test eax, eax
     jz .invalid
+    mov dword [rel ap_startup_resource_failure_stage], 2
     cmp dword [r12 + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_EMPTY
     jne .state
     cmp dword [r12 + AP_TRAMPOLINE_RESOURCE_RECORD.flags], AP_TRAMPOLINE_RESOURCE_FLAG_VALID
@@ -178,6 +181,7 @@ ap_trampoline_resources_allocate:
     or rax, [r12 + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_page_count]
     test rax, rax
     jnz .invalid
+    mov dword [rel ap_startup_resource_failure_stage], 3
 
     mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_RECORD.stack_bytes]
     cmp rax, AP_TRAMPOLINE_MIN_STACK_BYTES
@@ -206,6 +210,7 @@ ap_trampoline_resources_allocate:
     call ap_trampoline_validate_canonical
     test eax, eax
     jz .invalid
+    mov dword [rel ap_startup_resource_failure_stage], 4
     mov rax, [r12 + AP_TRAMPOLINE_RESOURCE_RECORD.cpu_local_bytes]
     mov rcx, [rbp + AP_TRAMPOLINE_REQUEST.cpu_local]
     test rcx, rcx
@@ -229,6 +234,7 @@ ap_trampoline_resources_allocate:
     mov [rsp + RES_LOCAL_ALLOC_END], rax
     cmp dword [r13 + PAGE_ALLOCATOR_INFO.flags], PAGE_ALLOCATOR_FLAG_VALID
     jne .invalid
+    mov dword [rel ap_startup_resource_failure_stage], 5
 
     ; Check the complete record, allocator header, and full-capacity arrays for
     ; wrap and pairwise overlap before any allocation can mutate the ledger.
@@ -250,6 +256,7 @@ ap_trampoline_resources_allocate:
     add rax, r8
     jc .invalid
     mov [rsp + RES_LOCAL_FREE_END], rax
+    mov dword [rel ap_startup_resource_failure_stage], 6
 
     mov eax, [r13 + PAGE_ALLOCATOR_INFO.owner_capacity]
     test eax, eax
@@ -273,6 +280,7 @@ ap_trampoline_resources_allocate:
     add rax, r9
     jc .invalid
     mov [rsp + RES_LOCAL_OWNER_END], rax
+    mov dword [rel ap_startup_resource_failure_stage], 7
 
     RES_REQUIRE_DISJOINT r12, [rsp + RES_LOCAL_RECORD_END], r13, [rsp + RES_LOCAL_ALLOC_END], .invalid
     RES_REQUIRE_DISJOINT r12, [rsp + RES_LOCAL_RECORD_END], r8, [rsp + RES_LOCAL_FREE_END], .invalid
@@ -284,6 +292,7 @@ ap_trampoline_resources_allocate:
     RES_REQUIRE_DISJOINT r13, [rsp + RES_LOCAL_ALLOC_END], rbp, [rsp + RES_LOCAL_REQUEST_END], .invalid
     RES_REQUIRE_DISJOINT r8, [rsp + RES_LOCAL_FREE_END], rbp, [rsp + RES_LOCAL_REQUEST_END], .invalid
     RES_REQUIRE_DISJOINT r9, [rsp + RES_LOCAL_OWNER_END], rbp, [rsp + RES_LOCAL_REQUEST_END], .invalid
+    mov dword [rel ap_startup_resource_failure_stage], 8
 
     mov rax, [r13 + PAGE_ALLOCATOR_INFO.generation]
     test rax, rax
@@ -291,6 +300,7 @@ ap_trampoline_resources_allocate:
     cmp rax, -3                    ; reserve room below the terminal generation
     jae .generation
     mov [rsp + RES_LOCAL_INITIAL_GEN], rax
+    mov dword [rel ap_startup_resource_failure_stage], 9
 
     ; The allocator is BSP-only at this stage. Keep IF clear and prove this
     ; CPU owns the shared mutation lock before scanning the free list.
@@ -304,6 +314,7 @@ ap_trampoline_resources_allocate:
     call paging_smp_reclamation_allowed
     test eax, eax
     jz .lock
+    mov dword [rel ap_startup_resource_failure_stage], 10
 
     mov dword [r12 + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_CLAIMING
     mfence
@@ -368,6 +379,7 @@ ap_trampoline_resources_allocate:
     mfence
     mov dword [r12 + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_READY
     mov eax, AP_TRAMPOLINE_RESOURCE_STATUS_OK
+    mov dword [rel ap_startup_resource_failure_stage], 0
     jmp .return
 
 .rollback_no_space:
