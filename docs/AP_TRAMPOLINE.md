@@ -524,7 +524,10 @@ one mapped page.
 
 The AP constructs both worker IRET frames before ARRIVED. After online
 admission and local timer programming, the idle context clears its consumed
-initial-frame pointer and enables interrupts. The first vector-33 interrupt
+initial-frame pointer and enables interrupts. Timer interrupts may count while
+BSP completes the remote GLOBAL TLB barrier, but the CPU-local dispatch gate
+remains clear until BSP verifies the acknowledgement and empty pending barrier.
+The first vector-33 interrupt
 dispatches thread A; subsequent vector-33 interrupts save the interrupted
 frame in the current thread's CPU-local slot and select the other frame. The
 AP ISR consumes the pending frame from the saved CPU-local pointer in R12 and
