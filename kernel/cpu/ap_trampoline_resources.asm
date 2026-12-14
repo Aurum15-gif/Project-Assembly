@@ -39,6 +39,9 @@ EXTERN paging_guard_reserve
 EXTERN paging_guard_release
 EXTERN ap_startup_map_transaction_entry_ptr
 EXTERN ap_startup_map_transaction_loop_ptr
+EXTERN ap_startup_map_stack_loop_ptr
+EXTERN ap_startup_map_stack_loop_base
+EXTERN ap_startup_map_stack_loop_va
 EXTERN paging_space_validate_ledger
 EXTERN paging_space_ranges_disjoint
 EXTERN paging_space_register_verified
@@ -1994,6 +1997,9 @@ ap_trampoline_resources_map_entry:
     mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_STACK
     mov qword [rsp + 128], 0
 .map_stack_loop:
+    mov [rel ap_startup_map_stack_loop_ptr], r12
+    mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_virtual_base]
+    mov [rel ap_startup_map_stack_loop_base], rax
     mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_mapped_count]
     cmp rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_page_count]
     jae .map_local_begin
@@ -2003,6 +2009,7 @@ ap_trampoline_resources_map_entry:
     add rcx, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.stack_virtual_base]
     jc .map_invalid_after_journal
     mov [rsp + 104], rcx
+    mov [rel ap_startup_map_stack_loop_va], rcx
     mov rcx, rax
     shl rcx, PAGE_ALLOCATOR_PAGE_SHIFT
     add rcx, [r13 + AP_TRAMPOLINE_RESOURCE_RECORD.stack_base]
