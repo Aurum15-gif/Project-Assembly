@@ -2610,9 +2610,11 @@ ap_idle_timer = SCHEDULER.split(".ap_scheduler_admission_requested:", 1)[1].spli
 if not (ap_idle_timer.index("call paging_smp_cpu_online") <
         ap_idle_timer.index("call apic_start_local_timer")):
     raise AssertionError("M201 AP timer must start only after online admission")
-if not (KERNEL.index(".ap_timer_wait_for_tick:") <
-        KERNEL.index("AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count]") <
-        KERNEL.index("call kernel_scheduler_init")):
+ap_timer_wait = KERNEL.split(".ap_timer_wait_for_tick:", 1)[1].split(
+    ".ap_timer_delivery_complete:", 1
+)[0]
+if ("AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count]" not in ap_timer_wait or
+        KERNEL.index(".ap_timer_delivery_complete:") > KERNEL.index("call kernel_scheduler_init")):
     raise AssertionError("M201 BSP must observe a real AP timer tick before scheduler startup")
 print("AP-local APIC timer: vector 33 is isolated from BSP scheduling; the admitted AP's real periodic tick is required before READY.")
 
