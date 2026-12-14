@@ -249,7 +249,7 @@ class KernelStartupContractTests(unittest.TestCase):
             with self.subTest(pattern=pattern):
                 self.assertIsNone(re.search(pattern, code, flags=re.IGNORECASE))
         # Entry calls the dedicated APIC transport; ICR writes remain isolated
-        # in the APIC module and SIPI/trampoline execution stays disabled.
+        # in the APIC module. M193 prepares a READY mailbox but does not send SIPI.
         self.assertNotIn("mov ecx, 0x830", code)
         self.assertNotIn("[rbx + 0x300]", code)
         self.assertNotIn("[rbx + 0x310]", code)
@@ -260,8 +260,13 @@ class KernelStartupContractTests(unittest.TestCase):
         sender = code.index("call paging_smp_set_ipi_sender")
         self.assertLess(activation, prepare)
         self.assertLess(prepare, init)
-        self.assertLess(init, sender)
-        self.assertNotIn("call ap_trampoline_prepare", code)
+        bind = code.index("call ap_trampoline_resources_bind")
+        trampoline = code.index("call ap_trampoline_prepare")
+        self.assertLess(init, bind)
+        self.assertLess(bind, trampoline)
+        self.assertLess(trampoline, sender)
+        self.assertIn("serial_ap_trampoline_ready", code)
+        self.assertNotIn("call apic_send_startup_sequence", code)
         self.assertIn("PAGING_SMP_INFO.online_count], 1", code)
         self.assertIn("serial_ap_init_skipped", code)
         self.assertIn("serial_ap_init_complete", code)
