@@ -43,6 +43,17 @@ The builder runs once during image preparation. Its bounded, at-most-16
 segment scan adds process-startup work only; it does not affect steady-state
 input-to-display or audio latency.
 
+## M207 user-permission mapping foundation
+
+M207 qualifies the page-table backend with actual user-accessible leaves in a
+private inactive root. It verifies a read-only executable user range and a
+separate writable NX user range, including effective permissions propagated
+through their common ancestor entries, lifecycle-ledger registration, unmap,
+and table reclamation. This smoke is deliberately independent of the M206 ELF
+page plan. The next loader step will consume each validated page descriptor
+to allocate and map its corresponding physical extent; file-byte population,
+BSS zeroing, process creation, and CPL3 entry remain separate work.
+
 ## Accepted image ABI
 
 - ELF class: ELF64, little-endian, current version, System V ABI.

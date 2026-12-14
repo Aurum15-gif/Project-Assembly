@@ -1,3 +1,16 @@
+## User-accessible inactive-root mapping permissions (Milestone 207)
+
+M207 extends the allocator-backed mapping smoke to verify user-mode permissions
+in an address space that remains private and inactive. Two pages are committed
+as read-only executable user mappings and a second disjoint two-page range is
+committed as writable, non-executable user data. The kernel walks all four
+translations and checks exact physical addresses, 4-KiB leaves, U/S and R/W
+bits, NX state, effective permissions, and the sorted lifecycle ledger.
+Unmapping all four leaves reclaims the shared child-table chain while retaining
+the caller-owned data pages and inactive root. The QEMU boot gate requires an
+explicit success marker. No ELF bytes are copied, BSS is not zeroed, the M206
+page plan is not consumed, and no process or CPL3 transition is performed.
+
 ## Per-AP startup resource reservation (Milestone 203)
 
 M203 enumerates every enabled non-BSP processor in the validated MADT
