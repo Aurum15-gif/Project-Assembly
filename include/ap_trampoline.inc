@@ -86,6 +86,10 @@ endstruc
 %define AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED            1
 %define AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_EMPTY         0
 %define AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_READY         1
+%define AP_TRAMPOLINE_CPU_LOCAL_CACHE_EMPTY               0
+%define AP_TRAMPOLINE_CPU_LOCAL_CACHE_BUSY                1
+%define AP_TRAMPOLINE_CPU_LOCAL_CACHE_READY               2
+%define AP_TRAMPOLINE_CPU_LOCAL_CACHE_FAILED              3
 struc AP_TRAMPOLINE_CPU_LOCAL
     .state:             resd 1
     .apic_id:           resd 1
@@ -98,7 +102,9 @@ struc AP_TRAMPOLINE_CPU_LOCAL
     .tss:               resb 104
     .gdtr:              resb 10
     .idtr:              resb 10
-    .reserved:          resb 52
+    .cache_state:       resd 1
+    .cache_error:       resd 1
+    .reserved:          resb 44
 endstruc
 
 %if AP_TRAMPOLINE_CPU_LOCAL_size != 256
