@@ -9,6 +9,7 @@ default rel
 %include "include/irq_dispatch.inc"
 %include "include/apic_info.inc"
 %include "include/paging_smp.inc"
+%include "include/ap_trampoline.inc"
 
 %include "include/transition_state.inc"
 %include "include/ap_trampoline.inc"
@@ -609,6 +610,17 @@ isr_ap_timer_irq33:
     and rsp, -16
     call kernel_timer_irq_dispatch
     mov rsp, r12
+    ; Vector 33 switches only through the interrupted AP's CPU-local pending
+    ; frame. The BSP's shared scheduler_switch_frame is never consulted here.
+    mov rax, [r12 + IRQ_FRAME_R12_OFFSET]
+    test rax, rax
+    jz .ap_timer_irq_restore_current
+    mov rbx, [rax + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_thread]
+    test rbx, rbx
+    jz .ap_timer_irq_restore_current
+    mov qword [rax + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_thread], 0
+    mov rsp, rbx
+.ap_timer_irq_restore_current:
     pop r15
     pop r14
     pop r13
