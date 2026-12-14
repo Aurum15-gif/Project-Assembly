@@ -1691,6 +1691,102 @@ kernel_entry:
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.root_generation], rax
     mov eax, [rel inactive_root_smoke_target_info + PAGING_INFO.virtual_address_bits]
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.virtual_address_bits], eax
+
+    ; The allocation-time CPU-local pointer supplied only its 0x123 object
+    ; offset. Select a genuinely unused target-root page for the mapping: the
+    ; UEFI root may already occupy individual high-half pages for runtime data.
+    ; Check the target PTE, guard registry, and lifecycle ledger before choosing.
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, 0xFFFFD00000000000
+    mov r13d, 256
+    lea r14, [rel inactive_root_smoke_target_info]
+    mov r15, [rel inactive_root_smoke_target_info + PAGING_INFO.root_physical]
+.ap_startup_cpu_local_scan:
+    mov rdi, r14
+    mov rsi, r12
+    lea rdx, [rel paging_resolve_uefi_identity]
+    lea rcx, [rel paging_uefi_resolver_context]
+    lea r8, [rel ap_startup_map_result]
+    call paging_walk_virtual
+    cmp eax, PAGING_ERROR_NOT_PRESENT
+    je .ap_startup_cpu_local_pte_absent
+    test eax, eax
+    jz .ap_startup_cpu_local_next
+    jmp .ap_startup_cpu_local_scan_failed
+
+.ap_startup_cpu_local_pte_absent:
+    mov rdi, r15
+    mov rsi, r12
+    mov edx, PAGE_ALLOCATOR_PAGE_SIZE
+    call paging_guard_check_range
+    cmp eax, PAGING_ERROR_GUARD_RESERVED
+    je .ap_startup_cpu_local_next
+    test eax, eax
+    jnz .ap_startup_cpu_local_scan_failed
+
+    ; A PTE may be absent while a lifecycle row still owns the VA interval.
+    ; Reject any ledger overlap before the mapper attempts publication.
+    mov ecx, [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.mapping_count]
+    mov rbx, [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.mappings_pointer]
+    xor edx, edx
+.ap_startup_cpu_local_ledger_loop:
+    cmp edx, ecx
+    jae .ap_startup_cpu_local_found
+    mov rax, rdx
+    imul rax, PAGING_SPACE_MAPPING_size
+    add rax, rbx
+    mov r8, [rax + PAGING_SPACE_MAPPING.virtual_base]
+    mov r9, [rax + PAGING_SPACE_MAPPING.page_count]
+    shl r9, PAGE_ALLOCATOR_PAGE_SHIFT
+    add r9, r8
+    jc .ap_startup_cpu_local_scan_failed
+    mov r10, r12
+    add r10, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .ap_startup_cpu_local_scan_failed
+    cmp r8, r10
+    jae .ap_startup_cpu_local_ledger_next
+    cmp r12, r9
+    jae .ap_startup_cpu_local_ledger_next
+    jmp .ap_startup_cpu_local_next
+.ap_startup_cpu_local_ledger_next:
+    inc edx
+    jmp .ap_startup_cpu_local_ledger_loop
+
+.ap_startup_cpu_local_found:
+    mov rax, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
+    and eax, (PAGE_ALLOCATOR_PAGE_SIZE - 1)
+    add rax, r12
+    jc .ap_startup_cpu_local_scan_failed
+    mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local], rax
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    jmp .ap_startup_cpu_local_selected
+
+.ap_startup_cpu_local_next:
+    add r12, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .ap_startup_cpu_local_scan_failed
+    dec r13d
+    jnz .ap_startup_cpu_local_scan
+.ap_startup_cpu_local_scan_failed:
+    mov dword [rel ap_startup_map_status], AP_TRAMPOLINE_RESOURCE_STATUS_MAP
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    jmp .ap_startup_map_failed
+
+.ap_startup_cpu_local_selected:
     lea rax, [rel apic_info_record]
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.apic_info], rax
 
