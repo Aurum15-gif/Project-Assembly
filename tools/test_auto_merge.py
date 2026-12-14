@@ -101,7 +101,7 @@ class AutoMergeTests(unittest.TestCase):
         self.assertEqual(len(opener.requests), 1)
 
     def test_github_merge_rejection_fails_closed(self):
-        opener = QueueOpener([pull_request(), {"merged": False, "message": "blocked"}])
+        opener = QueueOpener([pull_request()], {"merged": False, "message": "blocked"})
         with self.assertRaisesRegex(RuntimeError, "did not merge"):
             merge_passing_pull_request("owner/repo", "abc123", "token", opener=opener)
 
