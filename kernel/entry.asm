@@ -3670,7 +3670,7 @@ kernel_idle:
     mov rdx, [rax + PAGING_ROOT_SET_INFO.generation]
     xor ecx, ecx
     mov r8d, PAGING_SMP_SCOPE_GLOBAL
-    mov r9d, 0x00100000
+    mov r9d, 10000000
     call paging_smp_tlb_shootdown
     mov [rel remote_tlb_failure_status], eax
     test eax, eax
