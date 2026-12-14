@@ -39,6 +39,7 @@ from qemu_boot_test import (
     AP_ONLINE_SKIPPED_MARKER,
     AP_RESOURCE_RESERVED_MARKER,
     AP_RESOURCE_SKIPPED_MARKER,
+    AP_RESOURCE_BATCH_MARKER,
     AP_RESOURCE_GATE_MARKER,
     AP_RESOURCE_MAPPED_MARKER,
     AP_RESOURCE_MAP_SKIPPED_MARKER,
@@ -66,10 +67,12 @@ from qemu_boot_test import (
     missing_ap_trampoline_progress,
     missing_boot_progress,
     ap_startup_resource_target_id,
+    ap_startup_resource_batch_count,
     ap_startup_resource_mapped_target_id,
     missing_ap_startup_resource_progress,
     missing_ap_startup_resource_mapping_progress,
     build_qemu_command,
+    QEMU_VCPU_COUNT,
     classify_serial_output,
     missing_exception_boot_progress,
     discover_firmware_pair,
@@ -88,8 +91,10 @@ def ready_progress_output(markers=BOOT_PROGRESS_MARKERS, *, ap_init="delivered",
         index = progress.index(AP_RESOURCE_GATE_MARKER)
         if ap_resource == "reserved":
             progress.insert(index, AP_RESOURCE_RESERVED_MARKER + " 0000000000000001")
+            progress.insert(index + 1, AP_RESOURCE_BATCH_MARKER + f" {QEMU_VCPU_COUNT - 1:016X}")
         elif ap_resource == "skipped":
             progress.insert(index, AP_RESOURCE_SKIPPED_MARKER)
+            progress.insert(index + 1, AP_RESOURCE_BATCH_MARKER + " 0000000000000000")
         else:
             raise ValueError("unknown AP resource fixture mode")
     if ap_resource_map is None:
@@ -392,10 +397,16 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertIsNone(ap_init_target_id(marker + " 000000000000000G\n"))
         self.assertIsNone(ap_init_target_id(marker + " 0000000000000001"))
 
-    def test_ap_startup_resource_reservation_matches_the_init_target(self):
+    def test_ap_startup_resource_reservation_matches_every_qemu_ap(self):
         output = ready_progress_output()
         self.assertEqual(ap_startup_resource_target_id(output), 1)
+        self.assertEqual(ap_startup_resource_batch_count(output), QEMU_VCPU_COUNT - 1)
         self.assertEqual(missing_ap_startup_resource_progress(output), ())
+        missing = output.replace(AP_RESOURCE_BATCH_MARKER + f" {QEMU_VCPU_COUNT - 1:016X}", "")
+        self.assertEqual(missing_ap_startup_resource_progress(missing), (AP_RESOURCE_BATCH_MARKER,))
+        short = output.replace(AP_RESOURCE_BATCH_MARKER + f" {QEMU_VCPU_COUNT - 1:016X}",
+                               AP_RESOURCE_BATCH_MARKER + " 0000000000000001")
+        self.assertEqual(missing_ap_startup_resource_progress(short), (AP_RESOURCE_BATCH_MARKER,))
         mismatch = output.replace(
             AP_RESOURCE_RESERVED_MARKER + " 0000000000000001",
             AP_RESOURCE_RESERVED_MARKER + " 0000000000000002",
@@ -637,6 +648,10 @@ class QemuBootHarnessTests(unittest.TestCase):
         fixture_progress.insert(
             fixture_progress.index(AP_RESOURCE_GATE_MARKER),
             AP_RESOURCE_RESERVED_MARKER + " 0000000000000001",
+        )
+        fixture_progress.insert(
+            fixture_progress.index(AP_RESOURCE_GATE_MARKER),
+            AP_RESOURCE_BATCH_MARKER + f" {QEMU_VCPU_COUNT - 1:016X}",
         )
         fixture_progress.insert(
             fixture_progress.index(AP_RESOURCE_MAP_GATE_MARKER),
