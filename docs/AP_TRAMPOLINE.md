@@ -30,8 +30,10 @@ requested kernel root and long mode, and jumps to `ap_entry`. The AP entry
 publishes the APIC ID, launch generation, and root generation in the CPU-local
 record, then publishes `ARRIVED` last. BSP startup requires the mailbox's
 `LONG_MODE` state and the complete matching CPU-local tuple before reporting
-arrival. The AP remains offline and parked with interrupts disabled; it has not
-installed permanent per-CPU descriptors or joined the scheduler.
+arrival. The AP remains offline and parked with interrupts disabled; M195 installs its
+private GDT/TSS and stack-backed ISTs, loads the shared immutable IDT locally,
+and verifies GDTR, TR, and IDTR before publishing ARRIVED. It has not joined
+the scheduler.
 
 ## UEFI low-memory image handoff (Milestone 76)
 
@@ -442,7 +444,7 @@ The BSP now supplies the kernel-owned `ap_entry` as the long-mode destination in
 
 After the bounded INIT assert/deassert delivery, startup fills the trampoline request with the reserved low image page, active kernel-root CR3, mapped stack top, mapped CPU-local address, APIC identity, launch generation, and root generation. Under the BSP mutation lock it binds the resource record and calls `ap_trampoline_prepare`. The preparation helper independently validates the boot-owned trampoline page and target root, then publishes `READY` last in the single-flight mailbox. Startup re-reads the mailbox state, APIC ID, and entry pointer before reporting success. The QEMU gate requires that marker to name the same APIC ID as the physical resource reservation and INIT target.
 
-The initial `ap_entry` landing point records the trampoline-supplied APIC ID, launch generation, and root generation into the zeroed 128-byte `AP_TRAMPOLINE_CPU_LOCAL` record, publishes `ARRIVED` last, and parks with interrupts disabled. At M193 it was not yet reached because no SIPI was sent; M194 exercises this entry and verifies its ARRIVED tuple. Per-CPU GDT/TSS/IST installation, local-cache revalidation, scheduler state, and online admission remain future work.
+The `AP_TRAMPOLINE_CPU_LOCAL` record is now 256 bytes. BSP startup stores the validated stack top there before SIPI. `ap_entry` constructs a private GDT and TSS in that CPU-local extent, assigns RSP0 and three distinct 4-KiB IST slices from the AP's 16-KiB stack, loads the shared immutable IDT on the AP, and verifies GDTR, TR (including the hardware-set busy bit), and IDTR. It publishes the descriptor-ready state before ARRIVED; BSP accepts arrival only when both states and the original launch tuple match. The IDT gate table is shared because its entries are immutable and handlers are common; each CPU executes LIDT locally, while its TSS supplies CPU-local IST targets. The AP remains offline with IF clear. AP-local cache revalidation, scheduler state, online admission, and remote TLB shootdown remain future work.
 
 
 ## Milestone 194 — SIPI launch and AP-side ARRIVED confirmation
@@ -463,7 +465,12 @@ fatal; resources are retained and never reused because launch completion is
 uncertain. The QEMU boot gate parses the ARRIVED APIC ID and requires it to
 match the reservation, INIT target, and READY mailbox.
 
-The AP entry does not yet install permanent descriptors, enable interrupts,
-qualify AP-local cache policy, join the online CPU inventory, or run scheduler
-threads. It parks with IF clear after publishing ARRIVED. Those remain Stage 3
-work.
+The AP entry installs its private GDT/TSS/IST state and loads the shared IDT
+before publishing ARRIVED. It still does not enable interrupts, qualify
+AP-local cache policy, join the online CPU inventory, or run scheduler
+threads. It parks with IF clear; those remain Stage 3 work.
+
+
+## Milestone 195 — install permanent AP-local descriptors
+
+The first SIPI-launched AP now installs a private five-slot GDT and 104-byte TSS in its 256-byte CPU-local allocation. RSP0 uses the top of its retained 16-KiB stack; IST1, IST2, and IST3 use three separate 4-KiB slices below it. The AP reloads its code/data selectors, loads TR, and locally loads the shared immutable 256-entry IDT. It then reads back GDTR, TR, the TSS busy bit, and IDTR before publishing descriptor-ready and ARRIVED. BSP requires descriptor-ready as well as the matching APIC/launch/root tuple. IF remains clear and the AP remains offline; cache qualification, scheduler initialization, admission, and remote TLB shootdown are not implemented by this milestone.

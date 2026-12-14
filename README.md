@@ -2,26 +2,21 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — Stage 3 AP trampoline launch and entry validation (Milestone 194)
+## Current milestone — Stage 3 per-CPU AP descriptor installation (Milestone 195)
 
-M194 sends the validated READY mailbox through the bounded SIPI transport and
-requires the first AP to reach the long-mode `ap_entry` landing point and
-publish a matching ARRIVED record. The AP remains offline until its per-CPU
-GDT/TSS/IST state, local cache policy, scheduler state, and admission checks
-are implemented. Native validation is pending for this milestone.
+M195 installs a private GDT/TSS and three stack-backed ISTs on the first
+SIPI-launched AP, loads the shared immutable IDT locally, and verifies GDTR,
+TR, the TSS busy bit, and IDTR before publishing ARRIVED. The AP remains
+offline with IF clear; local cache qualification, scheduler initialization,
+online admission, and remote TLB shootdown remain outstanding. Native
+validation is pending for this milestone.
 
-## Latest completed milestone — Stage 3 AP entry binding and READY mailbox (Milestone 193)
+## Latest completed milestone — Stage 3 AP launch and ARRIVED confirmation (Milestone 194)
 
-M193 binds the retained first-AP stack and CPU-local extent to a real
-kernel-owned long-mode entry. Executable pages are verified against the
-firmware `MEMORY_RESERVATION_KERNEL` reservation; stack and CPU-local pages
-retain exact allocator-owner checks. The BSP validates the trampoline image
-reservation and target-root translations, then publishes a READY mailbox whose
-APIC ID and entry match the resource reservation and INIT target. Native
-validation run [#2870](https://github.com/Aurum15-gif/Project-Assembly/actions/runs/49251967928)
-passed all required audits, host tests, native build, QEMU UEFI boot, NMI,
-machine-check, and double-fault/IST1 delivery gates. No SIPI was sent; the AP
-entry was not executed or admitted.
+M194 sends the validated READY mailbox through bounded SIPI transport and
+requires the first AP to reach long-mode `ap_entry` and publish a matching
+ARRIVED tuple. The AP remains offline and parked with IF clear. Its native
+validation passed all required gates in workflow run #2888.
 
 ## Previous completed milestone — Stage 3 AP resource mapping and initialization (Milestone 192)
 
