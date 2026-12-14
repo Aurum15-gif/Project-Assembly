@@ -2119,12 +2119,28 @@ paging_smp_reclamation_allowed:
     ; CPU's actual CR3 membership, so only require a nonzero snapshot here.
     cmp qword [rax + PAGING_SMP_CPU.active_root_generation], 0
     je .reclaim_denied
-    mov r12, [rax + PAGING_SMP_CPU.active_root_physical]
-    mov rcx, [r13 + PAGING_ROOT_DESCRIPTOR.paging_info]
-    test rcx, rcx
+    ; The executing root may be any active descriptor in the sealed set.
+    ; Do not assume the active kernel root is descriptor zero: inactive roots
+    ; can precede it after registration. Reuse the locked exact-membership scan.
+    push rdi
+    push rdx
+    push r8
+    push r9
+    push r10
+    push r11
+    mov rdi, [rel paging_smp_global_info_pointer]
+    mov rsi, [rax + PAGING_SMP_CPU.active_root_physical]
+    mov rdx, [rbp + PAGING_ROOT_SET_INFO.generation]
+    call paging_smp_find_root_info_locked
+    mov r12, rax
+    pop r11
+    pop r10
+    pop r9
+    pop r8
+    pop rdx
+    pop rdi
+    test r12, r12
     jz .reclaim_denied
-    cmp [rcx + PAGING_INFO.root_physical], r12
-    jne .reclaim_denied
     jmp .reclaim_cpu_next
 .reclaim_cpu_offline:
     cmp qword [rax + PAGING_SMP_CPU.active_root_physical], 0
