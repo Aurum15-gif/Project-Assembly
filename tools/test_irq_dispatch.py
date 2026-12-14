@@ -228,6 +228,33 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertLess(idle.index(".apic_timer_pit_complete:"), idle.index("loop .apic_timer_second_loop"))
         self.assertLess(idle.index("loop .apic_timer_second_loop"), idle.index("    cli\n    ; Stop periodic delivery"))
 
+    def test_pit_reference_uses_100_ten_millisecond_channel_two_intervals(self):
+        idle = ENTRY.split("kernel_idle:", 1)[1]
+        interval = idle.split(".apic_timer_second_loop:", 1)[1].split(
+            ".apic_timer_pit_wait:", 1
+        )[0]
+        wait = idle.split(".apic_timer_pit_wait:", 1)[1].split(
+            ".apic_timer_pit_complete:", 1
+        )[0]
+
+        self.assertIn("mov ecx, 100", idle)
+        self.assertIn("mov dx, 0x43\n    mov al, 0xB0\n    out dx, al", interval)
+        self.assertIn("mov dx, 0x42\n    mov ax, 11932", interval)
+        self.assertIn("out dx, al\n    mov al, ah\n    out dx, al", interval)
+        self.assertIn("mov dx, 0x61\n    in al, dx\n    or al, 0x01\n    out dx, al", interval)
+        self.assertIn("test al, 0x20", wait)
+        self.assertEqual(interval.count("out dx, al"), 4)
+        self.assertEqual(interval.count("in al, dx"), 2)
+        self.assertIn("loop .apic_timer_second_loop", idle)
+        self.assertLess(
+            idle.index("mov ecx, 100"),
+            idle.index(".apic_timer_second_loop:"),
+        )
+        self.assertLess(
+            idle.index("out dx, al", idle.index("mov ax, 11932")),
+            idle.index(".apic_timer_pit_wait:"),
+        )
+
     def test_timer_is_masked_before_final_tick_count_is_read(self):
         idle = ENTRY.split("kernel_idle:", 1)[1]
         stop_xapic = idle.split(".apic_timer_stop_x2:", 1)[0]
