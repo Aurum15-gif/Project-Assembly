@@ -139,9 +139,9 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("serial_apic_timer_ready", idle)
         self.assertIn("cmp dword [rel lapic_mapping_status], 1", idle)
         self.assertLess(idle.index("call paging_root_set_activate_kernel_root"), idle.index("mov dword [rbx + 0x080], 0"))
-        self.assertLess(idle.index("out 0x21, al"), idle.index("sti"))
-        self.assertLess(idle.index("sti"), idle.index("cli"))
-        self.assertLess(idle.index("cli"), idle.index("serial_apic_timer_ready"))
+        self.assertLess(idle.index("out 0x21, al"), idle.index("\n    sti\n"))
+        self.assertLess(idle.index("\n    sti\n"), idle.index("\n    cli\n"))
+        self.assertLess(idle.index("\n    cli\n"), idle.index("serial_apic_timer_ready"))
 
     def test_breakpoint_exception_is_counted_and_returns(self):
         dispatch = ARCH.split("kernel_exception_dispatch:", 1)[1].split(
@@ -153,7 +153,7 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("ret", breakpoint)
         self.assertIn("int3", ENTRY)
         self.assertIn("cmp qword [rel kernel_breakpoint_count], 1", ENTRY)
-        self.assertIn("serial_breakpoint_exception_ready", BOOT)
+        self.assertIn("recoverable breakpoint exception vector 3 returned through IRETQ", BOOT)
 
     def test_qemu_gate_requires_the_dispatch_marker(self):
         self.assertIn(
