@@ -25,6 +25,8 @@ from qemu_boot_test import (
     AP_SCHEDULER_SKIPPED_MARKER,
     AP_SCHEDULER_IDLE_MARKER,
     AP_SCHEDULER_IDLE_SKIPPED_MARKER,
+    AP_ONLINE_MARKER,
+    AP_ONLINE_SKIPPED_MARKER,
     AP_RESOURCE_RESERVED_MARKER,
     AP_RESOURCE_SKIPPED_MARKER,
     AP_RESOURCE_GATE_MARKER,
@@ -42,6 +44,8 @@ from qemu_boot_test import (
     ap_trampoline_arrived_target_id,
     ap_scheduler_target_id,
     ap_scheduler_idle_target_id,
+    ap_online_target_id,
+    missing_ap_online_progress,
     missing_ap_trampoline_progress,
     missing_boot_progress,
     ap_startup_resource_target_id,
@@ -122,12 +126,35 @@ def ready_progress_output(markers=BOOT_PROGRESS_MARKERS, *, ap_init="delivered",
             progress[index] = AP_SCHEDULER_IDLE_SKIPPED_MARKER
         else:
             raise ValueError("unknown AP idle fixture mode")
+    if AP_ONLINE_MARKER in progress:
+        index = progress.index(AP_ONLINE_MARKER)
+        if ap_init == "delivered":
+            progress[index] = AP_ONLINE_MARKER + " 0000000000000001"
+        elif ap_init == "skipped":
+            progress[index] = AP_ONLINE_SKIPPED_MARKER
+        else:
+            raise ValueError("unknown AP admission fixture mode")
     if SCHEDULER_MARKER in progress:
         progress.insert(progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE)
     return "\n".join((*progress, READY_MARKER))
 
 
 class QemuBootHarnessTests(unittest.TestCase):
+    def test_ap_online_marker_must_match_the_started_idle_thread(self):
+        output = ready_progress_output()
+        self.assertEqual(ap_online_target_id(output), 1)
+        self.assertEqual(missing_ap_online_progress(output), ())
+        mismatch = output.replace(AP_ONLINE_MARKER + " 0000000000000001",
+                                 AP_ONLINE_MARKER + " 0000000000000002")
+        self.assertEqual(missing_ap_online_progress(mismatch), (AP_ONLINE_MARKER,))
+        missing = output.replace(AP_ONLINE_MARKER + " 0000000000000001", "")
+        self.assertEqual(missing_ap_online_progress(missing), (AP_ONLINE_MARKER,))
+
+    def test_no_ap_fixture_requires_explicit_online_admission_skip(self):
+        output = ready_progress_output(ap_init="skipped")
+        self.assertIn(AP_ONLINE_SKIPPED_MARKER, output)
+        self.assertEqual(missing_ap_online_progress(output), ())
+
     def test_ap_scheduler_context_marker_is_required_and_matches_arrival_id(self):
         output = ready_progress_output()
         self.assertEqual(ap_scheduler_target_id(output), 1)
