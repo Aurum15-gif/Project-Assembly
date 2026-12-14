@@ -3393,7 +3393,7 @@ kernel_idle:
     cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_OFFLINE
     jne .ap_trampoline_arrival_bad_record
     mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
-    sub rax, IRQ_FRAME_size
+    sub rax, AP_TRAMPOLINE_STACK_SLICE_SIZE
     cmp [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_thread], rax
     jne .ap_trampoline_arrival_bad_record
     mov rdx, rax
