@@ -819,7 +819,7 @@ memory_map_plan_usable:
 .plan_subtract_reservations:
     mov eax, [rsp + PLAN_LOCAL_BLOCKER]
     cmp eax, r11d
-    jae .plan_next_candidate
+    jae .plan_subtract_page_zero
     mov rdi, rax
     imul rdi, MEMORY_RESERVATION_size
     add rdi, r10
@@ -835,6 +835,12 @@ memory_map_plan_usable:
     inc dword [rsp + PLAN_LOCAL_BLOCKER]
     jmp .plan_subtract_reservations
 
+.plan_subtract_page_zero:
+    ; Physical address 0 means "no allocation" to every consumer, and some
+    ; firmware reports page 0 as conventional RAM. Never offer that page.
+    xor r8d, r8d
+    mov r9d, 0x1000
+    APPLY_USABLE_BLOCK
 .plan_next_candidate:
     inc dword [rsp + PLAN_LOCAL_CANDIDATE]
     jmp .plan_generate_candidate
