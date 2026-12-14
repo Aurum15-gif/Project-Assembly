@@ -15,7 +15,6 @@ MAKE = (ROOT / "Makefile").read_text()
 
 OK, INVALID, UNSUPPORTED, STATE, ID_MISMATCH, BASE_MISMATCH, DUPLICATE, CAPACITY = range(8)
 LOCK, TIMEOUT = 8, 9
-SIPI_DELAY_TICKS = 239
 APIC_FEATURE = 1 << 4
 MSR_FEATURE = 1 << 2
 X2APIC_FEATURE = 1 << 7
@@ -199,7 +198,7 @@ def send_startup_sequence(
         return INVALID
     if not 0x1000 <= image_physical <= 0xFF000 or image_physical % 4096:
         return INVALID
-    vector_command = ICR_STARTUP | (image_physical >> 12)
+    vector_command = ICR_STARTUP_BASE | (image_physical >> 12)
     if not 1 <= (vector_command & 0xFF) <= 0xFF:
         return INVALID
     if sequence.get("startup_low_base") != vector_command:
@@ -231,7 +230,7 @@ class ApicDiscoveryModelTests(unittest.TestCase):
             "cr3_low": 0x200000, "launch_generation": 7,
             "root_generation": 9, "local_apic_base": 0xFEE00000,
         }
-        prepared = {**seq, "startup_low_base": ICR_STARTUP | 0x80}
+        prepared = {**seq, "startup_low_base": ICR_STARTUP_BASE | 0x80}
         self.assertEqual(send_startup_sequence(
             p, prepared, image_physical=0x80000, mailbox=mailbox
         ), OK)
@@ -266,7 +265,7 @@ class ApicDiscoveryModelTests(unittest.TestCase):
             "cr3_low": 0x200000, "launch_generation": 7,
             "root_generation": 9, "local_apic_base": p.base,
         }
-        prepared = {**seq, "startup_low_base": ICR_STARTUP | 0x80}
+        prepared = {**seq, "startup_low_base": ICR_STARTUP_BASE | 0x80}
         self.assertEqual(send_startup_sequence(
             p, prepared, image_physical=0x80000, mailbox=mailbox
         ), OK)
@@ -281,7 +280,7 @@ class ApicDiscoveryModelTests(unittest.TestCase):
             "cr3_low": 0x200000, "launch_generation": 7,
             "root_generation": 9, "local_apic_base": p.base,
         }
-        prepared = {**seq, "startup_low_base": ICR_STARTUP | 0x80}
+        prepared = {**seq, "startup_low_base": ICR_STARTUP_BASE | 0x80}
         self.assertEqual(send_startup_sequence(
             p, prepared, image_physical=0x80000, mailbox=mailbox,
             lock_owned=False
