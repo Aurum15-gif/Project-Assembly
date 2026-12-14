@@ -106,9 +106,11 @@ and ledgered. Milestone 87 adds the separate, opt-in
 supervisor-only, NX, effectively-WB alias for every page through the current
 active root, registers the exact aliases, and zeroes both complete resource
 extents. Its ABI, preconditions, verification order, and activation boundary
-are documented in `docs/AP_RESOURCE_INITIALIZATION.md`. The initializer is
-not connected to startup. Milestone 88 adds a root-scoped, unmapped guard page
-below each AP stack; see `docs/AP_STACK_GUARD.md`.
+are documented in `docs/AP_RESOURCE_INITIALIZATION.md`. M192 connects the
+mapper and initializer to BSP startup for the first enabled non-BSP processor;
+the target root remains inactive and no AP entry is launched. Milestone 88
+adds a root-scoped, unmapped guard page below each AP stack; see
+`docs/AP_STACK_GUARD.md`.
 
 ## Mapping adapter callback ABI (Milestone 84 foundation)
 
