@@ -21,6 +21,12 @@ ELF64_PF_W = 2
 ELF64_PF_R = 4
 ELF64_USER_MIN_ADDRESS = 0x0000000000010000
 ELF64_USER_ADDRESS_LIMIT = 0x0000800000000000
+ELF64_PAGE_SIZE = 4096
+ELF64_MAX_USER_PAGES = 65536
+ELF64_PAGE_PLAN_FLAG_VALID = 1
+ELF64_PAGE_MAP_USER = 1 << 0
+ELF64_PAGE_MAP_WRITE = 1 << 1
+ELF64_PAGE_MAP_NX = 1 << 2
 
 ELF64_STATUS_INVALID = 1
 ELF64_STATUS_BOUNDS = 2
@@ -51,6 +57,26 @@ class LoadPlan:
     image_size: int
     entry_point: int
     segments: tuple[LoadSegment, ...]
+
+
+@dataclass(frozen=True)
+class PageSegment:
+    virtual_page_base: int
+    page_count: int
+    file_offset: int
+    file_size: int
+    virtual_address: int
+    memory_size: int
+    first_page_offset: int
+    map_flags: int
+
+
+@dataclass(frozen=True)
+class PagePlan:
+    image_size: int
+    entry_point: int
+    total_page_count: int
+    segments: tuple[PageSegment, ...]
 
 
 def build_load_plan(image: bytes | bytearray | memoryview) -> LoadPlan:
@@ -129,3 +155,101 @@ def build_load_plan(image: bytes | bytearray | memoryview) -> LoadPlan:
     if not entry_is_executable:
         raise ElfPlanError(ELF64_STATUS_INVALID, "entry point is not in an executable PT_LOAD segment")
     return LoadPlan(len(data), e_entry, tuple(segments))
+
+def build_page_plan(plan: LoadPlan) -> PagePlan:
+    """Convert a validated byte plan into disjoint 4-KiB user mapping extents.
+
+    Segments that do not overlap in bytes can still need different permissions
+    on one physical page. The first page mapper rejects any such page sharing.
+    """
+    if not isinstance(plan, LoadPlan):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "missing ELF64 load plan")
+    if not (ELF64_EHDR_SIZE <= plan.image_size < (1 << 64)):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "invalid ELF64 image size")
+    if not (ELF64_USER_MIN_ADDRESS <= plan.entry_point < ELF64_USER_ADDRESS_LIMIT):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "entry point is outside user address space")
+    if not plan.segments:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "load plan has no segments")
+    if len(plan.segments) > ELF64_MAX_LOAD_SEGMENTS:
+        raise ElfPlanError(ELF64_STATUS_CAPACITY, "load plan exceeds segment capacity")
+
+    page_segments: list[PageSegment] = []
+    total_pages = 0
+    entry_is_executable = False
+
+    for segment in plan.segments:
+        if not isinstance(segment, LoadSegment):
+            raise ElfPlanError(ELF64_STATUS_INVALID, "invalid load segment record")
+        if segment.flags & ~0x7 or not (segment.flags & ELF64_PF_R):
+            raise ElfPlanError(ELF64_STATUS_INVALID, "invalid PT_LOAD permissions")
+        if (segment.flags & (ELF64_PF_W | ELF64_PF_X)) == (ELF64_PF_W | ELF64_PF_X):
+            raise ElfPlanError(ELF64_STATUS_INVALID, "writable-executable segment is forbidden")
+        if segment.memory_size <= 0 or segment.file_size < 0 or segment.file_size > segment.memory_size:
+            raise ElfPlanError(ELF64_STATUS_INVALID, "invalid PT_LOAD file/memory size")
+        if segment.file_offset < 0 or segment.file_offset > plan.image_size:
+            raise ElfPlanError(ELF64_STATUS_BOUNDS, "PT_LOAD file offset exceeds image")
+        file_end = segment.file_offset + segment.file_size
+        if file_end >= (1 << 64) or file_end > plan.image_size:
+            raise ElfPlanError(ELF64_STATUS_BOUNDS, "PT_LOAD file extent exceeds image")
+        if (
+            segment.virtual_address < ELF64_USER_MIN_ADDRESS
+            or segment.virtual_address >= ELF64_USER_ADDRESS_LIMIT
+        ):
+            raise ElfPlanError(ELF64_STATUS_INVALID, "PT_LOAD address is outside user space")
+        memory_end = segment.virtual_address + segment.memory_size
+        if memory_end >= (1 << 64) or memory_end <= segment.virtual_address or memory_end > ELF64_USER_ADDRESS_LIMIT:
+            raise ElfPlanError(ELF64_STATUS_INVALID, "PT_LOAD memory extent is invalid")
+        if segment.alignment < 0 or segment.alignment >= (1 << 64):
+            raise ElfPlanError(ELF64_STATUS_INVALID, "PT_LOAD alignment is invalid")
+        if segment.alignment > 1:
+            if segment.alignment & (segment.alignment - 1):
+                raise ElfPlanError(ELF64_STATUS_INVALID, "PT_LOAD alignment is not a power of two")
+            if (segment.file_offset & (segment.alignment - 1)) != (segment.virtual_address & (segment.alignment - 1)):
+                raise ElfPlanError(ELF64_STATUS_INVALID, "PT_LOAD offset and VA are incongruent")
+
+        page_base = segment.virtual_address & ~(ELF64_PAGE_SIZE - 1)
+        first_offset = segment.virtual_address - page_base
+        span = first_offset + segment.memory_size
+        if span >= (1 << 64):
+            raise ElfPlanError(ELF64_STATUS_INVALID, "PT_LOAD page span overflows")
+        page_count = (span + ELF64_PAGE_SIZE - 1) // ELF64_PAGE_SIZE
+        if page_count <= 0:
+            raise ElfPlanError(ELF64_STATUS_INVALID, "empty PT_LOAD page extent")
+        if page_count > ELF64_MAX_USER_PAGES:
+            raise ElfPlanError(ELF64_STATUS_CAPACITY, "PT_LOAD exceeds per-image page capacity")
+        page_end = page_base + page_count * ELF64_PAGE_SIZE
+        if page_end >= (1 << 64) or page_end > ELF64_USER_ADDRESS_LIMIT:
+            raise ElfPlanError(ELF64_STATUS_INVALID, "page-aligned PT_LOAD extent exceeds user space")
+
+        for previous in page_segments:
+            previous_end = previous.virtual_page_base + previous.page_count * ELF64_PAGE_SIZE
+            if page_base < previous_end and previous.virtual_page_base < page_end:
+                raise ElfPlanError(ELF64_STATUS_INVALID, "PT_LOAD segments share a 4-KiB page")
+
+        map_flags = ELF64_PAGE_MAP_USER
+        if segment.flags & ELF64_PF_W:
+            map_flags |= ELF64_PAGE_MAP_WRITE
+        if not (segment.flags & ELF64_PF_X):
+            map_flags |= ELF64_PAGE_MAP_NX
+
+        if (segment.flags & ELF64_PF_X) and segment.virtual_address <= plan.entry_point < memory_end:
+            entry_is_executable = True
+
+        page_segments.append(PageSegment(
+            virtual_page_base=page_base,
+            page_count=page_count,
+            file_offset=segment.file_offset,
+            file_size=segment.file_size,
+            virtual_address=segment.virtual_address,
+            memory_size=segment.memory_size,
+            first_page_offset=first_offset,
+            map_flags=map_flags,
+        ))
+        total_pages += page_count
+        if total_pages > ELF64_MAX_USER_PAGES:
+            raise ElfPlanError(ELF64_STATUS_CAPACITY, "ELF64 image exceeds total user-page capacity")
+
+    if not entry_is_executable:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "entry point is not in an executable PT_LOAD segment")
+    return PagePlan(plan.image_size, plan.entry_point, total_pages, tuple(page_segments))
+
