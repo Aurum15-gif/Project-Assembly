@@ -3758,6 +3758,22 @@ kernel_idle:
     cli
     lea rdi, [rel serial_ap_timer_failed]
     call arch_serial_write
+    mov rbx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
+    test rbx, rbx
+    jz .ap_timer_delivery_halt
+    lea rdi, [rel serial_ap_timer_error]
+    call arch_serial_write
+    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_timer_ticks]
+    call arch_serial_write
+    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_timer_mode]
+    call arch_serial_write
+    mov edi, [rel apic_info_record + APIC_INFO.mode]
+    call arch_serial_write_hex64
+.ap_timer_delivery_halt:
     jmp kernel_halt
 
 .breakpoint_exception_smoke_failed:
@@ -4604,6 +4620,12 @@ serial_ap_timer_skipped:
     db 'Project Assembly: no admitted AP; AP-local timer delivery skipped', 13, 10, 0
 serial_ap_timer_failed:
     db 'Project Assembly: AP-local APIC timer delivery failed', 13, 10, 0
+serial_ap_timer_error:
+    db 'AP-local timer scheduler error: ', 0
+serial_ap_timer_ticks:
+    db 'AP-local timer ticks: ', 0
+serial_ap_timer_mode:
+    db 'APIC mode: ', 0
 serial_ap_trampoline_arrived_skipped:
     db 'Project Assembly: no enabled AP candidate; AP entry launch skipped', 13, 10, 0
 serial_ap_trampoline_sipi_failed:
