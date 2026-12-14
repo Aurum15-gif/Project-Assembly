@@ -3,13 +3,15 @@
 ; These callbacks can be installed directly in AP_TRAMPOLINE_REQUEST. The
 ; request.cookie field points to an AP_TRAMPOLINE_VALIDATE_CONTEXT. They prove
 ; that the low SIPI page is the exact boot-owned UEFI loader allocation and
-; that the supplied inactive/transition root maps the page, complete AP stack,
-; and complete CPU-local object with the required supervisor permissions and
-; allocator ownership.
+; that the supplied transition root maps the page, complete AP stack, and
+; complete CPU-local object with the required permissions and ownership.
 ;
-; All page-table walks use a local copy of PAGING_INFO because the walker
-; writes its last_error field. The caller's captured root snapshot is kept
-; read-only. No mapping, control register, APIC register, or TLB state changes.
+; Page/root walks use local PAGING_INFO copies and keep BSP snapshots read-only.
+; The AP-local cache gate additionally installs the BSP's validated PAT/MTRR
+; state on the AP with caches disabled, then captures and compares the AP's
+; actual state before rerunning the root proof. It changes only AP-local cache
+; MSRs and the AP's CR0/CR3 cache/TLB state; it does not mutate page tables,
+; BSP cache state, APIC registers, allocator state, or CPU admission.
 
 BITS 64
 DEFAULT REL
