@@ -37,6 +37,7 @@ default rel
 global kernel_entry
 global kernel_scheduler_report_ready
 global ap_entry
+global ap_startup_resource_request
 global apic_info_record
 global lapic_mapping_status
 global paging_smp_info_record
@@ -122,6 +123,7 @@ extern kernel_scheduler_ap_init
 extern kernel_scheduler_ap_idle
 extern kernel_scheduler_enabled
 extern kernel_scheduler_tick
+extern kernel_scheduler_ap_timer_tick
 extern cpu_detect
 extern acpi_discover
 extern fadt_parse
@@ -3715,10 +3717,49 @@ kernel_idle:
     call arch_serial_write_hex64
     jmp kernel_halt
 .ap_online_admission_complete:
+    ; M201: require a real AP-local periodic timer interrupt before starting
+    ; the BSP scheduler. A one-CPU firmware configuration reports an explicit
+    ; skip; a two-CPU configuration must observe a tick on the admitted AP.
+    cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 2
+    je .ap_timer_wait_for_tick
+    cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
+    jne .ap_timer_delivery_failed
+    lea rdi, [rel serial_ap_timer_skipped]
+    call arch_serial_write
+    jmp .ap_timer_delivery_complete
+.ap_timer_wait_for_tick:
+    mov rbx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
+    test rbx, rbx
+    jz .ap_timer_delivery_failed
+    mov r8d, 0x01000000
+.ap_timer_tick_poll:
+    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error], 0
+    jne .ap_timer_delivery_failed
+    cmp qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count], 0
+    jne .ap_timer_tick_observed
+    pause
+    dec r8d
+    jnz .ap_timer_tick_poll
+    jmp .ap_timer_delivery_failed
+.ap_timer_tick_observed:
+    lea rdi, [rel serial_ap_timer_ready]
+    call arch_serial_write
+    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_ap_timer_count]
+    call arch_serial_write
+    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count]
+    call arch_serial_write_hex64
+.ap_timer_delivery_complete:
     call kernel_scheduler_init
     test eax, eax
     jnz .scheduler_failed
     jmp .idle_loop
+.ap_timer_delivery_failed:
+    cli
+    lea rdi, [rel serial_ap_timer_failed]
+    call arch_serial_write
+    jmp kernel_halt
 
 .breakpoint_exception_smoke_failed:
     lea rdi, [rel serial_breakpoint_exception_failed]
@@ -4264,8 +4305,12 @@ kernel_irq_smoke_handler:
     ret
 
 .apic_timer_interrupt:
-    ; A hardware interrupt arrives with saved IF=1. Count it and issue the
-    ; mode-appropriate local APIC EOI before returning through IRETQ.
+    ; Vector 33 belongs to the admitted AP. Keep it separate from the BSP's
+    ; vector-32 scheduler callback and its shared switch-frame publication.
+    cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 33
+    je .apic_timer_ap_interrupt
+    ; A hardware vector-32 interrupt arrives with saved IF=1. Count it and
+    ; issue the mode-appropriate local APIC EOI before returning through IRETQ.
     inc qword [rel kernel_apic_timer_ticks]
     cmp dword [rel apic_info_record + APIC_INFO.mode], APIC_MODE_X2APIC
     jne .apic_timer_eoi_xapic
@@ -4284,6 +4329,11 @@ kernel_irq_smoke_handler:
     call kernel_scheduler_tick
     add rsp, 8
 .apic_timer_callback_done:
+    ret
+.apic_timer_ap_interrupt:
+    sub rsp, 8
+    call kernel_scheduler_ap_timer_tick
+    add rsp, 8
     ret
 
 .smoke_frame_bad_vector:
@@ -4547,6 +4597,14 @@ serial_remote_tlb_skipped:
     db 'Project Assembly: no enabled AP candidate; remote TLB invalidation skipped', 13, 10, 0
 serial_remote_tlb_failed:
     db 'Project Assembly: remote TLB invalidation failed; status (hex): ', 0
+serial_ap_timer_ready:
+    db 'Project Assembly: AP-local APIC timer ticks observed for APIC ID: ', 0
+serial_ap_timer_count:
+    db 'Project Assembly: AP-local APIC timer tick count: ', 0
+serial_ap_timer_skipped:
+    db 'Project Assembly: no admitted AP; AP-local timer delivery skipped', 13, 10, 0
+serial_ap_timer_failed:
+    db 'Project Assembly: AP-local APIC timer delivery failed', 13, 10, 0
 serial_ap_trampoline_arrived_skipped:
     db 'Project Assembly: no enabled AP candidate; AP entry launch skipped', 13, 10, 0
 serial_ap_trampoline_sipi_failed:
