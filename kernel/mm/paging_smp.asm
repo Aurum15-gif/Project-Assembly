@@ -46,6 +46,7 @@ GLOBAL paging_smp_init_failure_stage
 GLOBAL paging_smp_init_failure_status
 GLOBAL paging_smp_find_cpu
 GLOBAL paging_smp_set_ipi_sender
+GLOBAL paging_smp_bsp_root_handoff
 GLOBAL paging_smp_cpu_online
 GLOBAL paging_smp_cpu_set_root
 GLOBAL paging_smp_cpu_offline
@@ -1085,6 +1086,125 @@ paging_smp_cpu_online:
 ; Change one online CPU's root membership as part of a future serialized CR3
 ; switch. This routine does not execute MOV CR3. RDI=info, RSI=APIC ID,
 ; RDX=new root PA, RCX=root-set generation.
+; One-time BSP handoff immediately after the kernel root becomes live.
+; Unlike ordinary root changes, the CPU record still names the now-inactive
+; firmware root, so the general reclamation gate cannot be used recursively.
+; This narrow path requires a single online BSP, no installed transport, an
+; empty mailbox, the owned mutation lock, and a live CR3 matching a registered
+; active kernel-covered root.
+; RDI=PAGING_SMP_INFO*, ESI=BSP APIC ID, RDX=live root physical, RCX=root generation.
+paging_smp_bsp_root_handoff:
+    test rdi, rdi
+    jz .bsp_handoff_invalid_nostack
+    test rdi, 7
+    jnz .bsp_handoff_invalid_nostack
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    mov rbx, rdi
+    mov ebp, esi
+    mov r12, rdx
+    mov r13, rcx
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .bsp_handoff_busy
+    call paging_smp_current_apic_id
+    cmp eax, ebp
+    jne .bsp_handoff_owner
+    mov rax, cr3
+    and rax, -4096
+    cmp rax, r12
+    jne .bsp_handoff_root
+    call paging_global_lock_is_owned
+    test eax, eax
+    jz .bsp_handoff_busy
+    cmp [rel paging_smp_global_info_pointer], rbx
+    jne .bsp_handoff_state
+    cmp dword [rbx + PAGING_SMP_INFO.flags], (PAGING_SMP_FLAG_VALID | PAGING_SMP_FLAG_READY)
+    jne .bsp_handoff_state
+    cmp dword [rbx + PAGING_SMP_INFO.online_count], 1
+    jne .bsp_handoff_state
+    cmp qword [rbx + PAGING_SMP_INFO.send_ipi], 0
+    jne .bsp_handoff_state
+    cmp qword [rbx + PAGING_SMP_INFO.send_cookie], 0
+    jne .bsp_handoff_state
+    cmp qword [rbx + PAGING_SMP_INFO.pending_generation], 0
+    jne .bsp_handoff_state
+    cmp qword [rbx + PAGING_SMP_INFO.pending_root_physical], 0
+    jne .bsp_handoff_state
+    cmp qword [rbx + PAGING_SMP_INFO.pending_root_generation], 0
+    jne .bsp_handoff_state
+    cmp qword [rbx + PAGING_SMP_INFO.pending_virtual_address], 0
+    jne .bsp_handoff_state
+    cmp qword [rbx + PAGING_SMP_INFO.pending_target_mask], 0
+    jne .bsp_handoff_state
+    cmp qword [rbx + PAGING_SMP_INFO.pending_ack_mask], 0
+    jne .bsp_handoff_state
+    cmp dword [rbx + PAGING_SMP_INFO.pending_scope], 0
+    jne .bsp_handoff_state
+    cmp dword [rbx + PAGING_SMP_INFO.pending_count], 0
+    jne .bsp_handoff_state
+    cmp qword [rbx + PAGING_SMP_INFO.generation], -1
+    je .bsp_handoff_generation
+
+    mov rdi, rbx
+    mov rsi, r12
+    mov rdx, r13
+    call paging_smp_find_root_info_locked
+    test rax, rax
+    jz .bsp_handoff_root
+    mov r14, rax
+    mov rdi, rbx
+    mov esi, ebp
+    call paging_smp_find_cpu
+    test rax, rax
+    jz .bsp_handoff_missing
+    cmp dword [rax + PAGING_SMP_CPU.flags], (PAGING_SMP_CPU_FLAG_VALID | PAGING_SMP_CPU_FLAG_PRESENT | PAGING_SMP_CPU_FLAG_BSP | PAGING_SMP_CPU_FLAG_ONLINE)
+    jne .bsp_handoff_state
+    cmp dword [rax + PAGING_SMP_CPU.reserved], 0
+    jne .bsp_handoff_state
+    mov [rax + PAGING_SMP_CPU.active_root_physical], r12
+    mov [rax + PAGING_SMP_CPU.active_root_generation], r13
+    mov edx, [r14 + PAGING_INFO.virtual_address_bits]
+    mov [rax + PAGING_SMP_CPU.virtual_address_bits], edx
+    mov edx, [r14 + PAGING_INFO.level_count]
+    mov [rax + PAGING_SMP_CPU.level_count], edx
+    mov edx, [r14 + PAGING_INFO.flags]
+    mov [rax + PAGING_SMP_CPU.paging_flags], edx
+    inc qword [rbx + PAGING_SMP_INFO.generation]
+    xor eax, eax
+    jmp .bsp_handoff_done
+.bsp_handoff_root:
+    mov eax, PAGING_SMP_STATUS_ROOT
+    jmp .bsp_handoff_done
+.bsp_handoff_missing:
+    mov eax, PAGING_SMP_STATUS_NOT_FOUND
+    jmp .bsp_handoff_done
+.bsp_handoff_state:
+    mov eax, PAGING_SMP_STATUS_STATE
+    jmp .bsp_handoff_done
+.bsp_handoff_generation:
+    mov eax, PAGING_SMP_STATUS_GENERATION
+    jmp .bsp_handoff_done
+.bsp_handoff_busy:
+    mov eax, PAGING_SMP_STATUS_BUSY
+    jmp .bsp_handoff_done
+.bsp_handoff_owner:
+    mov eax, PAGING_SMP_STATUS_OWNER
+.bsp_handoff_done:
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.bsp_handoff_invalid_nostack:
+    mov eax, PAGING_SMP_STATUS_INVALID
+    ret
+
 paging_smp_cpu_set_root:
     push rbx
     push rbp
