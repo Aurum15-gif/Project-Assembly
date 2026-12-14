@@ -3324,7 +3324,8 @@ kernel_idle:
     jne .ap_trampoline_arrival_bad_record
     cmp dword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.error], AP_TRAMPOLINE_ERROR_NONE
     jne .ap_trampoline_arrival_bad_record
-    cmp dword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.apic_id], [rel apic_init_target_id]
+    mov edx, [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.apic_id]
+    cmp edx, [rel apic_init_target_id]
     jne .ap_trampoline_arrival_bad_record
     cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
     jne .ap_trampoline_arrival_bad_record
@@ -3352,11 +3353,11 @@ kernel_idle:
     call arch_serial_write_hex64
     mov edi, [rel ap_startup_sipi_status]
     call arch_serial_write_hex64
-    mov rax, [rel kernel_boot_info_pointer]
-    mov rax, [rax + BI_AP_TRAMPOLINE_BASE]
-    mov edi, [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.state]
+    mov r12, [rel kernel_boot_info_pointer]
+    mov r12, [r12 + BI_AP_TRAMPOLINE_BASE]
+    mov edi, [r12 + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.state]
     call arch_serial_write_hex64
-    mov edi, [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.error]
+    mov edi, [r12 + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.error]
     call arch_serial_write_hex64
     mov rbx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
     mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.state]
