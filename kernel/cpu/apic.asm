@@ -1,9 +1,9 @@
-; Project Assembly - Local APIC discovery, fixed-IPI transport, and AP startup planning.
+; Project Assembly - Local APIC discovery, fixed-IPI and INIT transport.
 ;
-; Discovery and INIT/SIPI planning are read-only. The fixed TLB-IPI transport
-; writes only the already-enabled BSP's xAPIC/x2APIC ICR and requires the
-; owner-verified global paging lock with IF clear. INIT/SIPI delivery remains
-; outside this module.
+; Discovery and INIT/SIPI planning are read-only. The fixed TLB-IPI sender
+; writes only the already-enabled BSP's xAPIC/x2APIC ICR. The separate bounded
+; INIT sender requires the owner-verified global paging lock, IF clear, and a
+; BSP-only online inventory. Neither transport enables APIC mode or sends SIPI.
 
 BITS 64
 DEFAULT REL
@@ -21,6 +21,7 @@ GLOBAL apic_send_init_sequence
 GLOBAL apic_tlb_ipi_eoi
 GLOBAL apic_send_tlb_ipi
 EXTERN paging_global_lock_is_owned
+EXTERN paging_smp_info_record
 EXTERN apic_info_record
 EXTERN lapic_mapping_status
 
@@ -769,6 +770,8 @@ apic_send_init_sequence:
     call paging_global_lock_is_owned
     test eax, eax
     jz .init_lock
+    cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
+    jne .init_state
 
     cmp dword [r12 + APIC_INFO.mode], APIC_MODE_XAPIC
     jne .init_send_assert
