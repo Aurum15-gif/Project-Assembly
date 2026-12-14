@@ -1900,8 +1900,8 @@ kernel_elf64_map_backing_smoke:
     mov [rel kernel_elf64_process_map_diag_leaked], eax
     mov eax, [rel elf64_process_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
     mov [rel kernel_elf64_process_map_diag_tables], eax
-    test eax, 0
-    jnz .pmap_unmap_error
+    cmp dword [rel kernel_elf64_process_map_diag_error], 0
+    jne .pmap_unmap_error
     test dword [rel kernel_elf64_process_map_diag_error], 0
     jnz .pmap_unmap_error
     inc qword [rsp + 32]
