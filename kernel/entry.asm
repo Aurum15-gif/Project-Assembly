@@ -2029,8 +2029,6 @@ kernel_entry:
     call arch_serial_write_hex64
     mov edi, [rel ap_trampoline_resources_init_debug_owner_check]
     call arch_serial_write_hex64
-    mov edi, [rel ap_trampoline_resources_init_debug_owner_check]
-    call arch_serial_write_hex64
     mov r12, [r13 + PAGE_ACCESS_INFO.mappings_pointer]
     lea rdi, [rel serial_ap_startup_init_row1]
     call arch_serial_write
