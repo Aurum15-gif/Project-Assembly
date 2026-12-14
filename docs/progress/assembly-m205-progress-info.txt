@@ -17,3 +17,7 @@ Validation
 - Added the ELF smoke success/failure markers to the ordered QEMU boot classifier, with parser failure classified as fatal.
 - Local checks could not be run because this environment cannot resolve github.com to obtain a working tree. The draft PR's native-validation workflow must pass before this milestone can be considered complete.
 - This milestone does not complete Stage 4. The roadmap acceptance test still requires mapping a static ELF into user pages, entering CPL3 safely, printing "hello", and exiting.
+
+
+Fail-closed refinement
+- The truncated-image smoke now seeds a previously VALID plan before parsing the shorter image. The parser validates the entire output-plan extent and input/output non-overlap before clearing; if the safely bounded image is too short for an ELF header, it clears the stale plan and returns BOUNDS. Cases where output memory cannot safely be written (null, misaligned, overflowing, or aliasing pointers) fail without modifying untrusted memory.
