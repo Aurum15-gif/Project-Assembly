@@ -2342,16 +2342,6 @@ kernel_idle:
     call arch_serial_write
     jmp kernel_halt
 
-; Emitted only after a thread observes the real A-B-A-B serial sequence.
-kernel_scheduler_report_ready:
-    sub rsp, 8
-    lea rdi, [rel serial_scheduler_ready]
-    call arch_serial_write
-    lea rdi, [rel serial_kernel_idle]
-    call arch_serial_write
-    add rsp, 8
-    ret
-
 .kernel_root_walk_failed:
     lea rdi, [rel serial_kernel_root_walk_failed]
     call arch_serial_write
@@ -2376,6 +2366,16 @@ kernel_halt:
 .halt:
     hlt
     jmp .halt
+
+; Emitted only after a thread observes the real A-B-A-B serial sequence.
+kernel_scheduler_report_ready:
+    sub rsp, 8
+    lea rdi, [rel serial_scheduler_ready]
+    call arch_serial_write
+    lea rdi, [rel serial_kernel_idle]
+    call arch_serial_write
+    add rsp, 8
+    ret
 
 ; draw_text input:
 ;   RDI = framebuffer base, RSI = pixels per scan line,
