@@ -459,9 +459,15 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_READY", idle)
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING", idle)
         self.assertLess(idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING"),
-                        idle.index("hlt"))
-        self.assertIn("cli", idle)
-        self.assertNotIn("sti", idle)
+                        idle.index("call paging_smp_cpu_online"))
+        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ADMIT_REQUEST", idle)
+        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ONLINE", idle)
+        self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_INTERRUPTS_ENABLED", idle)
+        normal = idle.split(".ap_scheduler_admission_failed:", 1)[0]
+        self.assertIn("sti", normal)
+        self.assertNotIn("cli", normal)
+        self.assertLess(normal.index("call paging_smp_cpu_online"),
+                        normal.index("sti"))
 
     def test_scheduler_builds_two_private_thread_frames_and_stacks(self):
         for token in (
