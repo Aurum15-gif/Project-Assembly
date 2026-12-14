@@ -23,6 +23,7 @@ SECTION .text
 GLOBAL cache_policy_capture
 GLOBAL cache_policy_verify_live_snapshot
 GLOBAL cache_policy_range_is_wb
+GLOBAL cache_policy_range_is_mtrr_uc
 
 %macro CACHE_CHECK_DISJOINT 4
     mov rax, [rsp + %1]
@@ -1088,9 +1089,25 @@ cache_policy_verify_live_snapshot:
     mov eax, CACHE_POLICY_ERROR_INPUT
     ret
 
+; ---------------------------------------------------------------------------
+; cache_policy_range_is_mtrr_uc(RDI=CACHE_POLICY_INFO *, RSI=physical base,
+;                               RDX=byte length) -> EAX=0 only when every
+; byte of the interval has effective MTRR type UC, after the same snapshot
+; validation as cache_policy_range_is_wb. MTRR UC makes the memory type UC
+; for every PAT type, so any existing mapping of the interval is uncached.
+; Read-only: it neither installs PTEs nor accesses the range.
+; ---------------------------------------------------------------------------
+cache_policy_range_is_mtrr_uc:
+    push rbx
+    push rbp
+    mov ebp, CACHE_TYPE_UC        ; required MTRR type for every segment
+    jmp cache_policy_range_type_common
+
 cache_policy_range_is_wb:
     push rbx
     push rbp
+    mov ebp, CACHE_TYPE_WB        ; required MTRR type for every segment
+cache_policy_range_type_common:
     push r12
     push r13
     push r14
@@ -1356,7 +1373,7 @@ cache_policy_range_is_wb:
     lea rdx, [rsp + WB_LOCAL_NEXT]
     mov rdi, rbx
     call cache_policy_type_at_segment
-    cmp eax, CACHE_TYPE_WB
+    cmp eax, ebp
     jne .wb_not_wb
     mov rax, [rsp + WB_LOCAL_NEXT]
     cmp rax, [rsp + WB_LOCAL_CURSOR]

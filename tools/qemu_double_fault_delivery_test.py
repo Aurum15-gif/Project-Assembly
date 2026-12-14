@@ -238,6 +238,13 @@ def parse_stopped_thread_id(stop_reply: str) -> str:
     return match.group(1)
 
 
+def parse_current_thread_reply(reply: str) -> str:
+    """Extract the thread id from a GDB qC reply such as 'QCp01.01' or 'QC01'."""
+    if not reply.startswith("QC") or len(reply) == 2 or ";" in reply:
+        raise ValueError(f"GDB qC reply omitted its thread id: {reply!r}")
+    return reply[2:]
+
+
 def parse_map_symbol(map_text: str, symbol: str) -> int:
     """Return the unique VMA for an exact lld map symbol."""
     matches: list[int] = []
@@ -459,7 +466,13 @@ def run_double_fault_delivery_test(
                 try:
                     thread_id = parse_stopped_thread_id(stop_reply)
                 except ValueError as exc:
-                    raise RuntimeError(str(exc)) from exc
+                    # QEMU 11 omits thread: from the stop reply; ask for the
+                    # current thread instead.
+                    stage = "querying current GDB thread"
+                    try:
+                        thread_id = parse_current_thread_reply(debugger.request("qC"))
+                    except ValueError as fallback_exc:
+                        raise RuntimeError(f"{exc}; {fallback_exc}") from fallback_exc
                 stage = f"selecting BSP GDB thread {thread_id}"
                 if debugger.request(f"Hg{thread_id}") != "OK":
                     raise RuntimeError(f"QEMU GDB stub could not select BSP thread {thread_id!r}")

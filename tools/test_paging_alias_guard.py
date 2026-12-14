@@ -60,8 +60,15 @@ class Root:
         return ROOT_VALID | ROOT_INACTIVE
 
 
-def _scan_root(root: Root, target_base: int, target_end: int, budget: int) -> int:
-    """Scan every present branch and leaf; return visited table-page count."""
+def _scan_root(
+    root: Root, target_base: int, target_end: int, budget: int, *, tolerate_alias: bool = False,
+) -> int:
+    """Scan every present branch and leaf; return visited table-page count.
+
+    tolerate_alias skips overlaps with the target (still walking the whole
+    tree); BEGIN sets it only for the firmware root when MTRRs make the whole
+    target UC, because every PAT type then resolves to UC.
+    """
     if not root.resolver_ok or not root.owner_ok:
         raise ScanError("root resolver/owner validation failed")
     if root.level_count not in (4, 5) or not (32 <= root.physical_bits <= 52):
@@ -128,7 +135,8 @@ def _scan_root(root: Root, target_base: int, target_end: int, budget: int) -> in
                     if physical_end > (1 << root.physical_bits):
                         raise ScanError("leaf exceeds MAXPHYADDR")
                     if physical_base < target_end and physical_end > target_base:
-                        raise ScanError("physical alias found")
+                        if not tolerate_alias:
+                            raise ScanError("physical alias found")
                 else:
                     if level == 1:
                         raise ScanError("invalid non-leaf")
@@ -169,6 +177,7 @@ class AliasGuard:
         current_root: int,
         interrupts_enabled: bool = False,
         visit_limit: int = 262144,
+        target_mtrr_uc: bool = False,
     ) -> bool:
         if interrupts_enabled or self.busy or self.held:
             self.last_error = "lock or interrupt state"
@@ -206,7 +215,11 @@ class AliasGuard:
                 roots_seen.add(root.root_pa)
                 if root.physical_bits != active[0].physical_bits:
                     raise ScanError("inconsistent MAXPHYADDR")
-                total += _scan_root(root, base, end, visit_limit)
+                firmware_root = root.active and root.firmware_covered
+                total += _scan_root(
+                    root, base, end, visit_limit,
+                    tolerate_alias=firmware_root and target_mtrr_uc,
+                )
             self.total_tables = total
             self.held = True
             self.transaction = (base, end, cache_token, context_token, root_set.generation)
@@ -430,6 +443,42 @@ class AliasGuardReferenceTests(unittest.TestCase):
         self.root.tables[0x4000][7] = 0xE0000000 | PRESENT
         self.assertFalse(self.guard.begin(self.roots, 0xE0000000, PAGE, current_root=0x1000))
         self.assertIn("alias", self.guard.last_error)
+
+    def test_firmware_root_alias_of_mtrr_uc_target_is_tolerated(self) -> None:
+        # OVMF identity-maps all low memory, including the xAPIC page.
+        self.root.tables[0x4000][7] = 0xE0000000 | PRESENT
+        self.assertTrue(self.guard.begin(
+            self.roots, 0xE0000000, PAGE, current_root=0x1000, target_mtrr_uc=True,
+        ))
+        self.assertEqual(self.guard.total_tables, 4)
+        self.assertTrue(self.guard.end(self.roots, 0xE0000000, PAGE))
+
+    def test_inactive_root_alias_is_rejected_even_for_mtrr_uc_target(self) -> None:
+        inactive = minimal_root(active=False, root_pa=0x5000)
+        inactive.tables[0x8000] = table({3: 0xE0000000 | PRESENT})
+        inactive.tables[0x7000] = table({0: 0x8000 | PRESENT})
+        inactive.tables[0x6000] = table({0: 0x7000 | PRESENT})
+        inactive.tables[0x5000] = table({0: 0x6000 | PRESENT})
+        self.roots.roots.append(inactive)
+        self.assertFalse(self.guard.begin(
+            self.roots, 0xE0000000, PAGE, current_root=0x1000, target_mtrr_uc=True,
+        ))
+        self.assertIn("alias", self.guard.last_error)
+
+    def test_source_tolerates_only_firmware_root_mtrr_uc_aliases(self) -> None:
+        self.assertIn("call cache_policy_range_is_mtrr_uc", SOURCE)
+        setup = SOURCE.split("mov dword [rsp + AG_LOCAL_STATE + AG_STATE_TOLERATE], 0", 1)[1]
+        setup = setup.split(".scan_tolerance_ready:", 1)[0]
+        self.assertIn(
+            "(PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_FIRMWARE_COVERED)", setup,
+        )
+        self.assertIn("cmp dword [r12 + AG_STATE_TOLERATE], 1", SOURCE)
+
+    def test_source_reads_root_count_as_dword(self) -> None:
+        # AG_LOCAL_INDEX is the next dword; a qword load made every root after
+        # index 0 appear to overlap the descriptor array.
+        self.assertNotIn("mov rsi, [rsp + AG_LOCAL_COUNT]", SOURCE)
+        self.assertIn("mov esi, [rsp + AG_LOCAL_COUNT]", SOURCE)
 
     def test_alias_in_any_inactive_root_is_rejected(self) -> None:
         inactive = minimal_root(active=False, root_pa=0x5000)

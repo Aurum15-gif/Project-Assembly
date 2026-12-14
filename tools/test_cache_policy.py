@@ -173,6 +173,19 @@ def validate_policy(policy: CachePolicy) -> None:
 
 
 def range_is_wb(policy: CachePolicy, base: int, length: int) -> None:
+    _range_has_mtrr_type(policy, base, length, TYPE_WB)
+
+
+def range_is_mtrr_uc(policy: CachePolicy, base: int, length: int) -> None:
+    """Every byte must have effective MTRR type UC, which forces UC for any PAT type.
+
+    Mirrors cache_policy_range_is_mtrr_uc, which shares the WB checker's
+    validation and reports a mismatch with the same NOT_WB error code.
+    """
+    _range_has_mtrr_type(policy, base, length, TYPE_UC)
+
+
+def _range_has_mtrr_type(policy: CachePolicy, base: int, length: int, wanted: int) -> None:
     validate_policy(policy)
     if base < 0 or length <= 0 or base % PAGE or length % PAGE:
         raise CachePolicyError(ERR_INPUT)
@@ -184,7 +197,7 @@ def range_is_wb(policy: CachePolicy, base: int, length: int) -> None:
     cursor = base
     while cursor < end:
         memory_type, boundary = _type_at_segment(policy, cursor)
-        if memory_type != TYPE_WB:
+        if memory_type != wanted:
             raise CachePolicyError(ERR_NOT_WB)
         if boundary <= cursor:
             boundary = end
@@ -228,6 +241,18 @@ def main() -> None:
     policy = base_policy(default_type=TYPE_UC,
                          variable=(VariableMtrr(0x200000, 0x300000, TYPE_WB),))
     expect_error(ERR_NOT_WB, range_is_wb, policy, 0x200000, 0x200000)
+    # MTRR-UC proof: a UC variable range over WB default is UC (xAPIC page),
+    # a WB range is not, and a request crossing UC -> WB is rejected.
+    policy = base_policy(variable=(VariableMtrr(0xFEE00000, 0xFEE01000, TYPE_UC),))
+    range_is_mtrr_uc(policy, 0xFEE00000, PAGE)
+    expect_error(ERR_NOT_WB, range_is_mtrr_uc, policy, 0x100000, PAGE)
+    expect_error(ERR_NOT_WB, range_is_mtrr_uc, policy, 0xFEE00000, 2 * PAGE)
+    range_is_mtrr_uc(base_policy(default_type=TYPE_UC), 0xE0000000, 0x200000)
+    source = (Path(__file__).resolve().parents[1] / "kernel/mm/cache_policy.asm").read_text(encoding="utf-8")
+    assert "GLOBAL cache_policy_range_is_mtrr_uc" in source
+    assert "mov ebp, CACHE_TYPE_UC" in source and "mov ebp, CACHE_TYPE_WB" in source
+    assert "cmp eax, ebp" in source
+
     # Non-WB variable type and default types are not eligible.
     expect_error(ERR_NOT_WB, range_is_wb,
                  base_policy(variable=(VariableMtrr(0x200000, 0x300000, TYPE_WT),)),
