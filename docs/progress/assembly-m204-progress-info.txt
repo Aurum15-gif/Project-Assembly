@@ -2,7 +2,7 @@ Milestone 204 — map, launch, admit, and schedule every enabled AP
 
 Goal
 - Complete the remaining Stage 3 multicore path for all enabled non-BSP processors.
-- Require every QEMU vCPU to join the online inventory and execute both private AP worker threads under AP-local preemptive preemptive dispatch.
+- Require every QEMU vCPU to join the online inventory and execute both private AP worker threads under AP-local preemptive dispatch.
 
 Behavior
 - Restore each AP's retained M203 allocation record and request in MADT order.
