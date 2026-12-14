@@ -38,8 +38,7 @@ BSP snapshot, and revalidates the complete startup-resource root while BSP
 retains the mutation lock. Only after cache qualification succeeds
 does the AP publish CACHE_READY, descriptor-ready, and ARRIVED. BSP requires
 the mailbox's `LONG_MODE` state, the complete matching CPU-local tuple, and
-CACHE_READY before reporting arrival and releasing the lock. The AP remains
-offline and parked with interrupts disabled; it has not joined the scheduler.
+CACHE_READY before reporting arrival and releasing the lock. M197 initializes the AP-local scheduler context after cache qualification. It records the scheduler idle entry and retained stack, leaves the current-thread pointer null and tick count zero, and publishes READY with the OFFLINE flag. BSP verifies those fields before accepting ARRIVED. The AP remains offline and parked with interrupts disabled; it has not joined the scheduler.
 
 ## UEFI low-memory image handoff (Milestone 76)
 
