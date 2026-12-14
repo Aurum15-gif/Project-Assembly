@@ -14,6 +14,8 @@ import ovmf_firmware
 
 from qemu_boot_test import (
     APIC_TIMER_MARKER,
+    SCHEDULER_MARKER,
+    SCHEDULER_OUTPUT_SEQUENCE,
     BOOT_PROGRESS_MARKERS,
     FATAL_MARKERS,
     READY_MARKER,
@@ -29,8 +31,10 @@ from qemu_boot_test import (
 
 def ready_progress_output(markers=BOOT_PROGRESS_MARKERS) -> str:
     progress = list(markers)
-    if progress and progress[-1] == APIC_TIMER_MARKER:
-        progress[-1] += " 0000000000000001"
+    if APIC_TIMER_MARKER in progress:
+        progress[progress.index(APIC_TIMER_MARKER)] += " 0000000000000001"
+    if SCHEDULER_MARKER in progress:
+        progress.insert(progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE)
     return "\n".join((*progress, READY_MARKER))
 
 
@@ -67,6 +71,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_breakpoint_exception_ready",
             "serial_irq_dispatch_smoke_ready",
             "serial_apic_timer_ready",
+            "serial_scheduler_ready",
         )
         self.assertEqual(len(serial_labels), len(BOOT_PROGRESS_MARKERS))
         call_positions = []
@@ -115,6 +120,14 @@ class QemuBootHarnessTests(unittest.TestCase):
 
     def test_idle_marker_without_startup_progress_is_incomplete(self):
         self.assertEqual(classify_serial_output(READY_MARKER), "INCOMPLETE")
+
+    def test_scheduler_marker_requires_actual_alternating_thread_output(self):
+        output = ready_progress_output()
+        self.assertEqual(classify_serial_output(output), "READY")
+        self.assertEqual(
+            classify_serial_output(output.replace(SCHEDULER_OUTPUT_SEQUENCE, "")),
+            "INCOMPLETE",
+        )
 
     def test_kernel_prints_tick_count_immediately_after_timer_marker_before_ready(self):
         root = Path(__file__).resolve().parents[1]
@@ -207,13 +220,14 @@ class QemuBootHarnessTests(unittest.TestCase):
 
     def _fixture(self, root: Path) -> tuple[Path, Path, Path, Path]:
         qemu = root / "fake-qemu"
+        fixture_progress = list(BOOT_PROGRESS_MARKERS)
+        fixture_progress[fixture_progress.index(APIC_TIMER_MARKER)] += " 0000000000000001"
+        fixture_progress.insert(
+            fixture_progress.index(SCHEDULER_MARKER), SCHEDULER_OUTPUT_SEQUENCE
+        )
         ready_printf = (
             "printf '%s\\n' "
-            + " ".join("'" + marker + "'" for marker in (
-                *BOOT_PROGRESS_MARKERS[:-1],
-                APIC_TIMER_MARKER + " 0000000000000001",
-                READY_MARKER,
-            ))
+            + " ".join("'" + marker + "'" for marker in (*fixture_progress, READY_MARKER))
             + ' > "$SERIAL"'
         )
         qemu.write_text(textwrap.dedent("""\
