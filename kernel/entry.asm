@@ -215,6 +215,8 @@ extern paging_smp_find_cpu
 extern paging_smp_bsp_root_handoff
 extern paging_global_lock_try_acquire
 extern paging_global_lock_release
+extern paging_smp_tlb_shootdown
+extern paging_smp_find_cpu
 extern apic_send_fixed_ipi
 extern apic_send_tlb_ipi
 extern paging_smp_init_failure_stage
@@ -3715,6 +3717,9 @@ kernel_idle:
     call arch_serial_write_hex64
     jmp kernel_halt
 .ap_online_admission_complete:
+    call kernel_smp_remote_tlb_shootdown_smoke
+    test eax, eax
+    jnz .remote_tlb_shootdown_failed
     call kernel_scheduler_init
     test eax, eax
     jnz .scheduler_failed
@@ -3759,6 +3764,11 @@ kernel_idle:
     lea rdi, [rel serial_scheduler_failed]
     call arch_serial_write
     jmp kernel_halt
+.remote_tlb_shootdown_failed:
+    cli
+    lea rdi, [rel serial_remote_tlb_shootdown_failed]
+    call arch_serial_write
+    jmp kernel_halt
 
 .kernel_root_walk_failed:
     lea rdi, [rel serial_kernel_root_walk_failed]
@@ -3776,6 +3786,97 @@ kernel_idle:
     mov edi, [rel kernel_root_activation_status]
     call arch_serial_write_hex64
     jmp kernel_halt
+
+; Exercise a real remote PAGE-scope TLB shootdown after AP online admission.
+; The target is a stable, supervisor text mapping shared by the BSP and AP.
+; Success requires the AP's mailbox request and acknowledgement generations to
+; match the coordinator generation before the BSP releases the mutation lock.
+kernel_smp_remote_tlb_shootdown_smoke:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
+    je .remote_tlb_shootdown_skip
+    cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 2
+    jne .remote_tlb_shootdown_fail
+    cli
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .remote_tlb_shootdown_fail
+    mov rbx, [rel paging_smp_info_record + PAGING_SMP_INFO.root_set]
+    test rbx, rbx
+    jz .remote_tlb_shootdown_locked_fail
+    mov r13, cr3
+    and r13, -4096
+    mov rdx, [rbx + PAGING_ROOT_SET_INFO.generation]
+    test rdx, rdx
+    jz .remote_tlb_shootdown_locked_fail
+    lea rdi, [rel paging_smp_info_record]
+    mov rsi, r13
+    lea rcx, [rel serial_ap_online]
+    mov r8d, PAGING_SMP_SCOPE_PAGE
+    mov r9d, 1000000
+    call paging_smp_tlb_shootdown
+    test eax, eax
+    jnz .remote_tlb_shootdown_locked_fail
+    cmp qword [rel paging_smp_info_record + PAGING_SMP_INFO.pending_generation], 0
+    jne .remote_tlb_shootdown_locked_fail
+    cmp qword [rel paging_smp_info_record + PAGING_SMP_INFO.pending_target_mask], 0
+    jne .remote_tlb_shootdown_locked_fail
+    cmp qword [rel paging_smp_info_record + PAGING_SMP_INFO.pending_ack_mask], 0
+    jne .remote_tlb_shootdown_locked_fail
+
+    ; Verify the exact admitted AP, not merely a cleared coordinator pending bit.
+    lea rdi, [rel paging_smp_info_record]
+    mov esi, [rel apic_init_target_id]
+    call paging_smp_find_cpu
+    test rax, rax
+    jz .remote_tlb_shootdown_locked_fail
+    mov rbx, rax
+    mov r12, [rel paging_smp_info_record + PAGING_SMP_INFO.next_shootdown_generation]
+    test r12, r12
+    jz .remote_tlb_shootdown_locked_fail
+    cmp [rbx + PAGING_SMP_CPU.request_generation], r12
+    jne .remote_tlb_shootdown_locked_fail
+    cmp [rbx + PAGING_SMP_CPU.acknowledge_generation], r12
+    jne .remote_tlb_shootdown_locked_fail
+    cmp [rbx + PAGING_SMP_CPU.active_root_physical], r13
+    jne .remote_tlb_shootdown_locked_fail
+    cmp dword [rbx + PAGING_SMP_CPU.last_error], 0
+    jne .remote_tlb_shootdown_locked_fail
+    mov eax, [rbx + PAGING_SMP_CPU.flags]
+    and eax, (PAGING_SMP_CPU_FLAG_VALID | PAGING_SMP_CPU_FLAG_PRESENT | PAGING_SMP_CPU_FLAG_ONLINE)
+    cmp eax, (PAGING_SMP_CPU_FLAG_VALID | PAGING_SMP_CPU_FLAG_PRESENT | PAGING_SMP_CPU_FLAG_ONLINE)
+    jne .remote_tlb_shootdown_locked_fail
+    call paging_global_lock_release
+    cmp qword [rel paging_global_mutation_lock], 0
+    jne .remote_tlb_shootdown_fail
+    lea rdi, [rel serial_remote_tlb_shootdown]
+    call arch_serial_write
+    mov edi, [rel apic_init_target_id]
+    call arch_serial_write_hex64
+    xor eax, eax
+    jmp .remote_tlb_shootdown_done
+.remote_tlb_shootdown_locked_fail:
+    call paging_global_lock_release
+    cmp qword [rel paging_global_mutation_lock], 0
+    jne .remote_tlb_shootdown_fail
+.remote_tlb_shootdown_fail:
+    mov eax, 1
+    jmp .remote_tlb_shootdown_done
+.remote_tlb_shootdown_skip:
+    lea rdi, [rel serial_remote_tlb_shootdown_skipped]
+    call arch_serial_write
+    xor eax, eax
+.remote_tlb_shootdown_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
 
 ; One-page AP stack/CPU-local mapper callback.
 ; RDI=target PAGING_INFO *, RSI=VA, RDX=PA, ECX=map flags, R8=startup context.
@@ -4541,6 +4642,12 @@ serial_ap_online_skipped:
     db 'Project Assembly: no enabled AP candidate; online admission skipped', 13, 10, 0
 serial_ap_online_failed:
     db 'Project Assembly: AP online admission failed; stage (hex): ', 0
+serial_remote_tlb_shootdown:
+    db 'Project Assembly: remote TLB shootdown acknowledged by APIC ID: ', 0
+serial_remote_tlb_shootdown_skipped:
+    db 'Project Assembly: no admitted AP; remote TLB shootdown skipped', 13, 10, 0
+serial_remote_tlb_shootdown_failed:
+    db 'Project Assembly: remote TLB shootdown or AP acknowledgement failed', 13, 10, 0
 serial_remote_tlb_ready:
     db 'Project Assembly: remote global TLB invalidation completed and AP acknowledged generation for APIC ID: ', 0
 serial_remote_tlb_skipped:
