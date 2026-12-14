@@ -31,6 +31,7 @@ default rel
 %include "include/paging_smp.inc"
 %include "include/apic_info.inc"
 %include "include/irq_dispatch.inc"
+%include "include/x86_64_descriptor.inc"
 %include "include/ap_trampoline.inc"
 
 global kernel_entry
