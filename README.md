@@ -2,7 +2,20 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — M206: prepare page-granular ELF64 mappings (Stage 4)
+## Current milestone — M207: verify user RX and RW+NX mappings in a private inactive root (Stage 4)
+
+M207 extends the real inactive-root mapping smoke with user-accessible 4-KiB
+leaves. The first two pages are read-only and executable (U/S=1, R/W=0,
+NX=0); the second disjoint range is writable and non-executable (U/S=1,
+R/W=1, NX=1). Startup re-walks every leaf, verifies exact physical
+translations and effective permissions through all page-table levels,
+registers both policy ranges in the mapping ledger, then unmaps them and
+reclaims the shared child-table chain. Data pages and the root remain owned;
+the candidate root is never activated. The QEMU READY gate now requires an
+explicit user-permission success marker. M207 does not yet consume the ELF64
+page plan, copy file bytes, zero BSS, create a process, or enter CPL3.
+
+## Latest completed milestone — M206: prepare page-granular ELF64 mappings (Stage 4)
 
 M206 converts each M205-validated PT_LOAD byte range into a bounded 4-KiB
 user-page extent. It preserves the original file and memory byte ranges,
@@ -14,8 +27,9 @@ both an RX file-backed segment and an RW BSS-only segment, then verifies that
 a byte-disjoint shared-page case is rejected. Native validation run #2992
 passed all 17 required gates on four-vCPU QEMU/OVMF, including native
 assembly/linking, the page-plan boot smoke, all three AP scheduler workers,
-and NMI, machine-check, and double-fault/IST1 delivery. This remains planning
-only: no physical pages or PTEs are allocated, copied, zeroed, or activated.
+and NMI, machine-check, and double-fault/IST1 delivery. The ELF plan remains
+unmapped; M207 separately verifies user permission handling in an inactive
+root, but does not yet bind ELF page descriptors to allocated pages.
 
 ## Latest completed milestone — M205: validate static ELF64 load plans (Stage 4)
 

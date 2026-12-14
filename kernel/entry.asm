@@ -1363,6 +1363,8 @@ kernel_entry:
     call arch_serial_write
     lea rdi, [rel serial_allocator_inactive_unmap_ready]
     call arch_serial_write
+    lea rdi, [rel serial_allocator_inactive_user_permissions_ready]
+    call arch_serial_write
     jmp .allocator_inactive_mapping_done
 .allocator_inactive_mapping_failed:
     lea rdi, [rel serial_allocator_inactive_mapping_failed]
@@ -4807,7 +4809,7 @@ serial_kernel_elf64_plan_ready:
 serial_kernel_elf64_plan_failed:
     db 'Project Assembly: ELF64 load-plan validation failed; status (hex): ', 0
 serial_kernel_elf64_page_plan_ready:
-    db 'Project Assembly: ELF64 page-granular mapping plan passed; no pages mapped yet', 13, 10, 0
+    db 'Project Assembly: ELF64 page-granular mapping plan passed; ELF segment pages not mapped yet', 13, 10, 0
 serial_kernel_elf64_page_plan_failed:
     db 'Project Assembly: ELF64 page-plan preparation failed; status (hex): ', 0
 serial_breakpoint_exception_ready:
@@ -5128,6 +5130,8 @@ serial_allocator_inactive_multi_mapping_ready:
     db 'Project Assembly: four allocator-owned pages mapped as two disjoint 2-page inactive-root ledger ranges with a one-page hole; not activation-ready', 13, 10, 0
 serial_allocator_inactive_unmap_ready:
     db 'Project Assembly: first disjoint mapping range fully unmapped while second survived; both ranges then removed; shared tables reclaimed; data pages and inactive root retained', 13, 10, 0
+serial_allocator_inactive_user_permissions_ready:
+    db 'Project Assembly: private inactive root verified user RX and RW+NX page permissions; root remains inactive', 13, 10, 0
 serial_address_space_build_ready:
     db 'Project Assembly: allocator-RAM direct map and boot-continuity mappings installed, ledger-registered, and sealed in private inactive root; page-access registry verified; root not activated', 13, 10, 0
 serial_address_space_activation_ready:
@@ -5141,7 +5145,7 @@ serial_address_space_activation_failed:
 serial_address_space_build_failed:
     db 'Project Assembly: inactive address-space build, ledger, access-registry, or seal failed; build status, build error, boot error, plan stage, plan error, install error, inner paging error, range, failed PA, committed, expected, range base, range length, owner, map flags, context install-info ptr, install-info address, context plan ptr, plan-info address, context ranges ptr, ranges address, plan range count, plan total pages, install flags, install root, build stage, ledger range/error, space error/count, owner validator detail/PA/owner/flags (hex): ', 0
 serial_allocator_inactive_mapping_failed:
-    db 'Project Assembly: inactive-root first mapping smoke failed; stage (hex): ', 0
+    db 'Project Assembly: inactive-root user mapping smoke failed; stage (hex): ', 0
 serial_paging_context_ready:
     db 'Project Assembly: active x86-64 paging context captured; walking is resolver-gated', 13, 10, 0
 serial_paging_context_unavailable:

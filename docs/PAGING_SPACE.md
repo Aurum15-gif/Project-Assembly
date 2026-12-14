@@ -50,6 +50,20 @@ contiguous virtual range, physical range, page count, owner ID, and policy
 flags.
 
 
+## User-accessible mapping policy smoke — Milestone 207
+
+The allocator-backed inactive-root startup smoke now exercises two distinct
+user mapping policies. The lower two-page range is user-readable and
+executable, with R/W clear and NX clear. A separate higher range is user
+read/write and NX, with a one-page virtual hole between the ranges. The planner
+and full commit backend set permissive user-capable ancestor entries while
+preserving the requested leaf policy; paging_space_register_verified
+independently verifies the exact U/S, R/W, and NX state through the walker.
+The smoke unmaps all four leaves, verifies the gap and removed translations,
+and reclaims the shared child-table chain. It retains the four caller-owned
+data pages and the inactive root. No CR3 switch, TLB invalidation, ELF
+population, or activation is performed.
+
 ## AP stack guard reservations
 
 Milestone 88 adds the root-scoped guard registry described in

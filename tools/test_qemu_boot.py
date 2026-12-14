@@ -44,6 +44,7 @@ from qemu_boot_test import (
     AP_RESOURCE_MAPPED_MARKER,
     AP_RESOURCE_MAP_SKIPPED_MARKER,
     AP_RESOURCE_MAP_GATE_MARKER,
+    USER_MAPPING_MARKER,
     SCHEDULER_MARKER,
     SCHEDULER_OUTPUT_SEQUENCE,
     BOOT_PROGRESS_MARKERS,
@@ -325,6 +326,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_allocator_inactive_mapping_ready",
             "serial_allocator_inactive_multi_mapping_ready",
             "serial_allocator_inactive_unmap_ready",
+            "serial_allocator_inactive_user_permissions_ready",
             "serial_ap_startup_resources_map_gate_ready",
             "serial_address_space_build_ready",
             "serial_address_space_activation_ready",
@@ -607,6 +609,15 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertEqual(classify_serial_output(zero_count), "INCOMPLETE")
         self.assertEqual(classify_serial_output(late_count), "INCOMPLETE")
         self.assertEqual(classify_serial_output(valid), "READY")
+
+    def test_private_root_user_permission_smoke_is_required(self):
+        output = ready_progress_output()
+        self.assertEqual(classify_serial_output(output), "READY")
+        self.assertIn(USER_MAPPING_MARKER, output)
+        self.assertEqual(
+            classify_serial_output(output.replace(USER_MAPPING_MARKER, "")),
+            "INCOMPLETE",
+        )
 
     def test_out_of_order_startup_progress_is_incomplete(self):
         markers = list(BOOT_PROGRESS_MARKERS)

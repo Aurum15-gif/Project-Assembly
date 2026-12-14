@@ -83,12 +83,26 @@ offset, and page count, derives user/write/NX policy, and rejects segments
 whose rounded page ranges overlap (even when the byte ranges do not). The
 plan is limited to 65,536 pages. QEMU verifies an RX file-backed segment, an
 RW BSS-only segment, and fail-closed rejection of byte-disjoint segments that
-share one page. This remains a planning operation; it does not allocate or
-map pages, copy file data, zero BSS, create a process, or enter CPL3.
+share one page. M206 does not allocate or map the ELF page plan; it performs
+no file copying, BSS zeroing, process creation, user-stack setup, or CPL3
+transition.
 
-Subsequent milestones will allocate and map the page extents into a private
-process address space, populate file bytes and zero BSS, add a user stack and
-controlled ring-3 IRET entry, and prove a static ELF prints "hello" and exits.
+M207 exercises actual user-accessible page-table leaves in the private
+inactive root. Two pages form an RX user range (U/S=1, R/W=0, NX=0), and two
+pages form a disjoint RW+NX user range (U/S=1, R/W=1, NX=1). The kernel
+verifies each physical translation, leaf bit, and effective permission after
+the walk through all ancestors. Both exact policy ranges are registered in
+the address-space ledger, then fully unmapped; the shared child tables are
+reclaimed while the data pages and inactive root remain owned. The QEMU READY
+gate requires the explicit permission-verification marker. This is a mapping
+backend qualification step: it still does not map the M206 ELF descriptors,
+copy ELF bytes, zero BSS, create a process, or enter CPL3.
+
+Next, M208 will allocate and map the disjoint page extents directly from the
+validated M206 ELF page plan into a private process address space. Later steps
+will populate file bytes and zero BSS, create a user stack, and add a
+controlled ring-3 entry/exit path. Stage 4 remains incomplete until a static
+ELF prints "hello" and exits.
 
 ## Rules for every stage
 

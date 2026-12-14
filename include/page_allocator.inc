@@ -136,9 +136,10 @@ endstruc
     %error "PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE must remain 32 bytes"
 %endif
 
-; Startup-only request to exercise a two-page 4-KiB map/unmap lifecycle in
-; an inactive root. Child tables are reclaimed after both leaves are removed;
-; caller-owned data pages and the root remain owned. No activation is authorized.
+; Startup-only request to exercise four 4-KiB user mappings in an inactive
+; root: two read-only executable pages and two writable NX pages, registered
+; as disjoint ledger ranges. The smoke unmaps all four pages and reclaims child
+; tables; caller-owned data pages and the root remain owned. No activation is authorized.
 %define PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT_VALID (1 << 0)
 struc PAGE_ALLOCATOR_MAPPING_SMOKE_CONTEXT
     .root_context:         resq 1

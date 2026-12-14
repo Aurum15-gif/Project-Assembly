@@ -462,6 +462,11 @@ def test_inactive_mapping_smoke_contract() -> None:
         "PAGING_SPACE_MAPPING.physical_base",
         "PAGING_RESULT.page_size",
         "PAGING_RESULT.effective_flags",
+        "PAGING_MAP_FLAG_USER",
+        "PAGING_RESULT_USER",
+        ".map_segment_rw_flags:",
+        ".map_leaf_rw_flags:",
+        ".map_effective_rw_flags:",
         "PAGE_OWNER_GENERIC",
         "PAGE_OWNER_PAGE_TABLE",
     ):
@@ -509,8 +514,10 @@ def test_inactive_mapping_smoke_contract() -> None:
     assert "mov cr3" not in smoke.lower()
     assert not re.search(r"\binvlpg\b|\binvpcid\b", smoke, re.IGNORECASE)
     assert "serial_allocator_inactive_mapping_ready" in entry
+    assert "serial_allocator_inactive_user_permissions_ready" in entry
     assert "call page_allocator_inactive_mapping_smoke" in entry
     assert entry.index("serial_allocator_inactive_root_ready") < entry.index("call page_allocator_inactive_mapping_smoke")
+    assert entry.index("serial_allocator_inactive_unmap_ready") < entry.index("serial_allocator_inactive_user_permissions_ready")
 
 
 

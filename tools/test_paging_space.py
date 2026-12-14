@@ -430,6 +430,20 @@ class PagingSpaceLifecycleTests(unittest.TestCase):
         self.ctx.translations[0x4000] = Walk(0x40000, page_size=2 * 1024 * 1024, writable=True, nx=True)
         self.expect_error(ERR_MAPPING, lambda: self.space.register_verified(self.ctx, self.request()))
 
+    def test_user_rx_and_user_rw_nx_ranges_register_with_exact_permissions(self) -> None:
+        self.ctx.translations[0x4000] = Walk(0x40000, user=True, writable=False, nx=False)
+        self.ctx.translations[0x6000] = Walk(0x42000, user=True, writable=True, nx=True)
+        self.space.register_verified(self.ctx, self.request(flags=MAP_USER))
+        self.space.register_verified(
+            self.ctx,
+            self.request(va=0x6000, pa=0x42000, owner=11, flags=MAP_USER | MAP_WRITE | MAP_NX),
+        )
+        self.assertEqual(
+            [row.map_flags for row in self.space.mappings],
+            [MAP_USER, MAP_USER | MAP_WRITE | MAP_NX],
+        )
+        self.assertEqual(self.space.generation, 3)
+
     def test_permissions_must_match_exactly(self) -> None:
         self.ctx.translations[0x4000] = Walk(0x40000, writable=False, nx=True)
         self.expect_error(ERR_MAPPING, lambda: self.space.register_verified(self.ctx, self.request(flags=MAP_WRITE | MAP_NX)))

@@ -42,7 +42,9 @@ AP_LOCAL_TIMER_COUNT_MARKER = "Project Assembly: AP-local APIC timer tick count:
 AP_LOCAL_TIMER_SKIPPED_MARKER = "Project Assembly: no admitted AP; AP-local timer delivery skipped"
 AP_LOCAL_SCHEDULER_MARKER = "Project Assembly: AP-local scheduler ran both threads for APIC ID:"
 ELF64_PLAN_READY_MARKER = "Project Assembly: ELF64 static executable load-plan validation passed; no user transition yet"
-ELF64_PAGE_PLAN_READY_MARKER = "Project Assembly: ELF64 page-granular mapping plan passed; no pages mapped yet"
+ELF64_PAGE_PLAN_READY_MARKER = "Project Assembly: ELF64 page-granular mapping plan passed; ELF segment pages not mapped yet"
+USER_MAPPING_MARKER = "Project Assembly: private inactive root verified user RX and RW+NX page permissions; root remains inactive"
+USER_MAPPING_FAILED_MARKER = "Project Assembly: inactive-root user mapping smoke failed; stage (hex):"
 ELF64_PLAN_FAILED_MARKER = "Project Assembly: ELF64 load-plan validation failed; status (hex):"
 ELF64_PAGE_PLAN_FAILED_MARKER = "Project Assembly: ELF64 page-plan preparation failed; status (hex):"
 AP_LOCAL_SCHEDULER_A_RUNS_MARKER = "Project Assembly: AP-local scheduler thread A run count:"
@@ -84,6 +86,7 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: inactive-root two-range mapping smoke completed with verified allocator ownership; not activation-ready",
     "Project Assembly: four allocator-owned pages mapped as two disjoint 2-page inactive-root ledger ranges with a one-page hole; not activation-ready",
     "Project Assembly: first disjoint mapping range fully unmapped while second survived; both ranges then removed; shared tables reclaimed; data pages and inactive root retained",
+    USER_MAPPING_MARKER,
     AP_RESOURCE_MAP_GATE_MARKER,
     "Project Assembly: allocator-RAM direct map and boot-continuity mappings installed, ledger-registered, and sealed in private inactive root; page-access registry verified; root not activated",
     "Project Assembly: software activation-readiness preconditions passed; paging-space metadata sealed; PCID 0 flush required; candidate root remains inactive",
@@ -126,6 +129,7 @@ FATAL_MARKERS = (
     "Project Assembly: AP startup resource mapping or initialization failed",
     ELF64_PLAN_FAILED_MARKER,
     ELF64_PAGE_PLAN_FAILED_MARKER,
+    USER_MAPPING_FAILED_MARKER,
 )
 
 

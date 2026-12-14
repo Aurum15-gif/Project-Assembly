@@ -3327,7 +3327,15 @@ page_allocator_inactive_mapping_smoke:
     lea rdi, [rsp + MAP_SMOKE_EDIT]
     mov rsi, [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.virtual_base]
     mov rdx, [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.physical_base]
-    mov ecx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+    ; The first two pages model a read-only executable PT_LOAD segment.
+    ; The second range models writable, non-executable user data.
+    cmp dword [rsp + MAP_SMOKE_TABLE_INDEX], 2
+    jae .map_segment_rw_flags
+    mov ecx, PAGING_MAP_FLAG_USER
+    jmp .map_segment_flags_ready
+.map_segment_rw_flags:
+    mov ecx, (PAGING_MAP_FLAG_USER | PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+.map_segment_flags_ready:
     lea r8, [rsp + MAP_SMOKE_PLAN]
     call paging_plan_map_4k
     test eax, eax
@@ -3399,7 +3407,7 @@ page_allocator_inactive_mapping_smoke:
     mov [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.physical_base], rax
     mov qword [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.page_count], 2
     mov dword [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.owner_id], PAGE_OWNER_GENERIC
-    mov dword [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.map_flags], (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+    mov dword [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.map_flags], PAGING_MAP_FLAG_USER
     mov rdi, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
     mov rsi, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_context]
     lea rdx, [rsp + MAP_SMOKE_REQUEST]
@@ -3417,6 +3425,7 @@ page_allocator_inactive_mapping_smoke:
     jc .map_fail
     mov [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.physical_base], rax
     mov qword [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.page_count], 2
+    mov dword [rsp + MAP_SMOKE_REQUEST + PAGING_SPACE_MAP_REQUEST.map_flags], (PAGING_MAP_FLAG_USER | PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
     mov rdi, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_info]
     mov rsi, [r13 + PAGE_ALLOCATOR_ROOT_SMOKE_CONTEXT.space_context]
     lea rdx, [rsp + MAP_SMOKE_REQUEST]
@@ -3440,7 +3449,7 @@ page_allocator_inactive_mapping_smoke:
     jne .map_fail
     cmp dword [rdx + PAGING_SPACE_MAPPING.owner_id], PAGE_OWNER_GENERIC
     jne .map_fail
-    cmp dword [rdx + PAGING_SPACE_MAPPING.map_flags], (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+    cmp dword [rdx + PAGING_SPACE_MAPPING.map_flags], PAGING_MAP_FLAG_USER
     jne .map_fail
     cmp dword [rdx + PAGING_SPACE_MAPPING.flags], PAGING_SPACE_MAP_FLAG_VALID
     jne .map_fail
@@ -3461,7 +3470,7 @@ page_allocator_inactive_mapping_smoke:
     jne .map_fail
     cmp dword [rdx + PAGING_SPACE_MAPPING.owner_id], PAGE_OWNER_GENERIC
     jne .map_fail
-    cmp dword [rdx + PAGING_SPACE_MAPPING.map_flags], (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+    cmp dword [rdx + PAGING_SPACE_MAPPING.map_flags], (PAGING_MAP_FLAG_USER | PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
     jne .map_fail
     cmp dword [rdx + PAGING_SPACE_MAPPING.flags], PAGING_SPACE_MAP_FLAG_VALID
     jne .map_fail
@@ -3506,14 +3515,27 @@ page_allocator_inactive_mapping_smoke:
     mov rax, [rsp + MAP_SMOKE_WALK + PAGING_RESULT.leaf_entry]
     test rax, 1
     jz .map_fail
+    cmp dword [rsp + MAP_SMOKE_TABLE_INDEX], 2
+    jae .map_leaf_rw_flags
+    ; RX user leaf: present, U/S=1, R/W=0, NX=0.
+    test rax, 2
+    jnz .map_fail
+    test rax, 4
+    jz .map_fail
+    bt rax, 63
+    jc .map_fail
+    jmp .map_leaf_flags_verified
+.map_leaf_rw_flags:
+    ; RW+NX user leaf: present, U/S=1, R/W=1, NX=1.
     test rax, 2
     jz .map_fail
     test rax, 4
-    jnz .map_fail
-    test rax, ((1 << 3) | (1 << 4) | (1 << 7) | (1 << 8))
-    jnz .map_fail
+    jz .map_fail
     bt rax, 63
     jnc .map_fail
+.map_leaf_flags_verified:
+    test rax, ((1 << 3) | (1 << 4) | (1 << 7) | (1 << 8))
+    jnz .map_fail
     mov rcx, rax
     mov rdx, 0x000FFFFFFFFFF000
     and rcx, rdx
@@ -3522,12 +3544,25 @@ page_allocator_inactive_mapping_smoke:
     mov eax, [rsp + MAP_SMOKE_WALK + PAGING_RESULT.effective_flags]
     test eax, PAGING_RESULT_PRESENT
     jz .map_fail
+    cmp dword [rsp + MAP_SMOKE_TABLE_INDEX], 2
+    jae .map_effective_rw_flags
+    ; Effective RX user permissions must survive every ancestor entry.
+    test eax, PAGING_RESULT_WRITABLE
+    jnz .map_fail
+    test eax, PAGING_RESULT_USER
+    jz .map_fail
+    test eax, PAGING_RESULT_NO_EXECUTE
+    jnz .map_fail
+    jmp .map_effective_flags_verified
+.map_effective_rw_flags:
+    ; Effective RW+NX user permissions must also survive every ancestor.
     test eax, PAGING_RESULT_WRITABLE
     jz .map_fail
     test eax, PAGING_RESULT_USER
-    jnz .map_fail
-    test dword [rsp + MAP_SMOKE_WALK + PAGING_RESULT.effective_flags], PAGING_RESULT_NO_EXECUTE
     jz .map_fail
+    test eax, PAGING_RESULT_NO_EXECUTE
+    jz .map_fail
+.map_effective_flags_verified:
     inc dword [rsp + MAP_SMOKE_TABLE_INDEX]
     jmp .map_leaf_verify_loop
 .map_leaves_verified:
