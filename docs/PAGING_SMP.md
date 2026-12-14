@@ -56,10 +56,10 @@ root and mailbox fields. M199 admits the first SIPI-launched AP only after the
 IPI callback is immutable and the AP proves its own current CR3/root generation
 under the mutation lock.
 
-The coordinator currently permits online membership only for the validated
-`ACTIVE | FIRMWARE_COVERED` firmware-root descriptor. Inactive address-space
-roots are still registered and protected by the alias guard, but the kernel
-has no CR3 activation/context-switch path yet. `paging_smp_cpu_set_root` is a
+The online API accepts only a registered `ACTIVE | FIRMWARE_COVERED` or
+`ACTIVE | KERNEL_COVERED` root descriptor. Inactive address-space roots are
+still registered and protected by the alias guard, but the kernel has no CR3
+activation/context-switch path yet. `paging_smp_cpu_set_root` is a
 serialized membership primitive for a future CR3-switch transaction; it does
 not itself write CR3. CPU-offline requires the caller to have stopped
 scheduling work on the AP and requires that AP already to be running the
