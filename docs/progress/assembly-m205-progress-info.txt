@@ -12,10 +12,12 @@ Implementation
 - Execute an actual parser smoke during QEMU startup using both a valid static image fixture and a deliberately truncated copy. The boot gate requires the serial success marker before READY.
 
 Validation
-- Added a Python reference model and focused tests for valid input and malformed/unsupported cases.
+- Added a Python reference model and focused tests for valid input and malformed/unsupported cases, including malformed ELF header size, alignment congruence, overflow, and capacity boundaries.
 - Added the new parser object to both the flat kernel and relocation-preserving ELF link inputs.
 - Added the ELF smoke success/failure markers to the ordered QEMU boot classifier, with parser failure classified as fatal.
-- Local checks could not be run because this environment cannot resolve github.com to obtain a working tree. The draft PR's native-validation workflow must pass before this milestone can be considered complete.
+- Corrected the ELF64 ABI's duplicate header-size constant: the 64-byte header size is now distinct from the e_ehsize field offset (52), and a compile-time assertion guards both values.
+- Native validation workflow #2988 passed all 17 required steps on the current PR head. The four-vCPU QEMU/OVMF serial log confirms that the truncated image was rejected, the valid two-segment fixture produced the expected load plan, and the kernel reached READY. NMI, machine-check, and double-fault/IST1 delivery also passed.
+- Local `make check` and `make native-build` were not run because this environment could not resolve github.com to obtain a working tree.
 - This milestone does not complete Stage 4. The roadmap acceptance test still requires mapping a static ELF into user pages, entering CPL3 safely, printing "hello", and exiting.
 
 
