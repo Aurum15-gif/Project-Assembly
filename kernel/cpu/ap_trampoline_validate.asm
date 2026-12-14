@@ -55,6 +55,7 @@ EXTERN cache_policy_range_is_wb
 EXTERN page_access_owner_contains
 EXTERN paging_global_lock_is_held_by
 EXTERN cpu_detect
+EXTERN ap_startup_local_cache_stage
 
 SECTION .text
 GLOBAL ap_trampoline_validate_page
@@ -1027,6 +1028,7 @@ ap_trampoline_validate_local_cache:
     push r14
     push r15
     sub rsp, 568                    ; 18 region pairs + 128-byte request/context copies; aligned
+    mov dword [rel ap_startup_local_cache_stage], 1
     mov r12, rdi                    ; local cache context
     mov r13, [r12 + AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT.request]
     mov r14, 0                      ; base AP_TRAMPOLINE_VALIDATE_CONTEXT
@@ -1202,6 +1204,7 @@ ap_trampoline_validate_local_cache:
     inc r8d
     jmp .local_disjoint_outer
 .local_regions_disjoint:
+    mov dword [rel ap_startup_local_cache_stage], 2
 
     ; The BSP, not this AP, must retain ownership of the global mutation lock
     ; while the AP proves its local cache policy and resource mappings. Verify
@@ -1211,6 +1214,7 @@ ap_trampoline_validate_local_cache:
     call paging_global_lock_is_held_by
     test eax, eax
     jz .local_bad
+    mov dword [rel ap_startup_local_cache_stage], 3
 
     ; Detect the executing AP's own features. WB validation requires MSR,
     ; MTRR, PAT, PAE, long mode, and NX support on this exact processor.
@@ -1223,6 +1227,7 @@ ap_trampoline_validate_local_cache:
     and rax, rdx
     cmp rax, rdx
     jne .local_bad
+    mov dword [rel ap_startup_local_cache_stage], 4
 
     ; Capture this AP's current root and require exact agreement with the
     ; requested transition root and BSP-planned physical/virtual address widths.
@@ -1250,6 +1255,7 @@ ap_trampoline_validate_local_cache:
     jz .local_bad
     test ecx, PAGING_FLAG_NXE
     jz .local_bad
+    mov dword [rel ap_startup_local_cache_stage], 5
 
     ; Capture the executing AP's actual PAT and MTRRs. Subsequent WB checks
     ; therefore use local AP state, not the BSP's earlier cache-policy record.
@@ -1261,6 +1267,7 @@ ap_trampoline_validate_local_cache:
     call cache_policy_capture
     test eax, eax
     jnz .local_bad
+    mov dword [rel ap_startup_local_cache_stage], 6
 
     ; Rebind private stack copies of the request/context to the local AP
     ; snapshots, leaving all BSP-owned request and context records unchanged.
@@ -1282,6 +1289,7 @@ ap_trampoline_validate_local_cache:
     call ap_trampoline_validate_root
     cmp eax, 1
     jne .local_bad
+    mov dword [rel ap_startup_local_cache_stage], 7
 
     ; Recheck BSP ownership after all root/resource validation. This is a
     ; cross-CPU query: the AP must not try to become the lock owner itself.
@@ -1290,7 +1298,9 @@ ap_trampoline_validate_local_cache:
     call paging_global_lock_is_held_by
     test eax, eax
     jz .local_bad
+    mov dword [rel ap_startup_local_cache_stage], 8
 
+    mov dword [rel ap_startup_local_cache_stage], 9
     mov eax, 1
     jmp .local_done
 .local_bad:
