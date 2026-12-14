@@ -194,7 +194,7 @@ invalidation (including global translations), publishes the matching
 acknowledgement generation, and BSP verifies the AP's request/ack pair and
 cleared pending barrier before scheduler startup. This proves remote delivery
 and acknowledgement; the same protocol will be used after future PTE changes.
-No AP timer or preemptive dispatch is enabled yet. Stage 3 remains incomplete
+M201 enables AP-local timer delivery on vector 33, but AP preemptive dispatch remains disabled. Stage 3 remains incomplete
 until all QEMU vCPUs are online and run threads. See `docs/AP_TRAMPOLINE.md`.
 
 Startup calls `paging_smp_init` only after the inherited page-table root has
