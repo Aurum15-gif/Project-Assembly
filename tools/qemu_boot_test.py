@@ -29,7 +29,7 @@ AP_TRAMPOLINE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP tr
 AP_TRAMPOLINE_ARRIVED_MARKER = "Project Assembly: AP passed local cache qualification and published ARRIVED for APIC ID:"
 AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP entry launch skipped"
 AP_SCHEDULER_READY_MARKER = "Project Assembly: AP-local scheduler context initialized offline for APIC ID:"
-AP_PREEMPTIVE_SCHEDULER_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP scheduler initialization skipped"
+AP_SCHEDULER_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP scheduler initialization skipped"
 AP_SCHEDULER_IDLE_MARKER = "Project Assembly: AP entered its local idle thread for APIC ID:"
 AP_SCHEDULER_IDLE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP idle thread startup skipped"
 AP_ONLINE_MARKER = "Project Assembly: AP admitted online with interrupts enabled for APIC ID:"
@@ -448,7 +448,7 @@ def missing_boot_progress(output: str) -> tuple[str, ...]:
 EXCEPTION_BOOT_PROGRESS_ALTERNATES = {
     AP_TRAMPOLINE_READY_MARKER: (AP_TRAMPOLINE_SKIPPED_MARKER,),
     AP_TRAMPOLINE_ARRIVED_MARKER: (AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER,),
-    AP_SCHEDULER_READY_MARKER: (AP_PREEMPTIVE_SCHEDULER_SKIPPED_MARKER,),
+    AP_SCHEDULER_READY_MARKER: (AP_SCHEDULER_SKIPPED_MARKER,),
     AP_SCHEDULER_IDLE_MARKER: (AP_SCHEDULER_IDLE_SKIPPED_MARKER,),
     AP_ONLINE_MARKER: (AP_ONLINE_SKIPPED_MARKER,),
     AP_REMOTE_TLB_MARKER: (AP_REMOTE_TLB_SKIPPED_MARKER,),
