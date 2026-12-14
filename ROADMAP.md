@@ -71,14 +71,24 @@ test requires every QEMU vCPU online and running threads.
 ## Stage 4 implementation sequence
 
 M205 validates bounded static x86-64 ELF64 ET_EXEC images and builds a
-kernel-owned PT_LOAD load plan. Reject malformed or out-of-image headers,
+kernel-owned PT_LOAD load plan. It rejects malformed or out-of-image headers,
 unsupported interpreter/dynamic/TLS segments, non-user virtual ranges,
 writable-executable segments, overlapping PT_LOAD ranges, and entry points
-outside executable segments. The first milestone's automated QEMU smoke
-accepts a valid static fixture and rejects a truncated image; it does not
-allocate user pages or enter CPL3. Subsequent milestones map the plan into a
-private process address space, add a user stack and controlled ring-3 IRET
-entry, and prove a static ELF prints "hello" and exits.
+outside executable segments. The QEMU smoke accepts a valid static fixture and
+rejects a truncated image.
+
+M206 converts the validated byte plan into bounded, disjoint 4-KiB user-page
+extents. It retains each segment's file and memory byte ranges, first-page
+offset, and page count, derives user/write/NX policy, and rejects segments
+whose rounded page ranges overlap (even when the byte ranges do not). The
+plan is limited to 65,536 pages. QEMU verifies an RX file-backed segment, an
+RW BSS-only segment, and fail-closed rejection of byte-disjoint segments that
+share one page. This remains a planning operation; it does not allocate or
+map pages, copy file data, zero BSS, create a process, or enter CPL3.
+
+Subsequent milestones will allocate and map the page extents into a private
+process address space, populate file bytes and zero BSS, add a user stack and
+controlled ring-3 IRET entry, and prove a static ELF prints "hello" and exits.
 
 ## Rules for every stage
 
