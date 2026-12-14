@@ -244,7 +244,9 @@ arch_init_ap_descriptors:
     mov byte [r8 + 28], al
     mov byte [r8 + 29], BSP_GDT_TSS_ACCESS_AVAILABLE
     mov byte [r8 + 30], 0
-    mov byte [r8 + 31], ah
+    mov rdx, rax
+    shr rdx, 8
+    mov byte [r8 + 31], dl
     shr rax, 16
     mov dword [r8 + 32], eax
     mov dword [r8 + 36], 0
