@@ -28,6 +28,12 @@ DEFAULT REL
 EXTERN paging_walk_virtual
 EXTERN ap_startup_root_validate_stage
 EXTERN ap_startup_page_validate_stage
+EXTERN ap_startup_page_descriptor_index
+EXTERN ap_startup_page_descriptor_flags
+EXTERN ap_startup_page_descriptor_type
+EXTERN ap_startup_page_descriptor_base
+EXTERN ap_startup_page_descriptor_length
+EXTERN ap_startup_page_descriptor_attributes
 EXTERN paging_capture_context
 EXTERN cache_policy_capture
 EXTERN cache_policy_range_is_wb
@@ -338,6 +344,17 @@ ap_trampoline_validate_page:
     mov eax, r10d
     shl rax, 5
     lea rdx, [r14 + rax]
+    mov [rel ap_startup_page_descriptor_index], r10d
+    mov eax, [rdx + MEMORY_RANGE.flags]
+    mov [rel ap_startup_page_descriptor_flags], eax
+    mov eax, [rdx + MEMORY_RANGE.type]
+    mov [rel ap_startup_page_descriptor_type], eax
+    mov rax, [rdx + MEMORY_RANGE.base]
+    mov [rel ap_startup_page_descriptor_base], rax
+    mov rax, [rdx + MEMORY_RANGE.length]
+    mov [rel ap_startup_page_descriptor_length], rax
+    mov rax, [rdx + MEMORY_RANGE.attributes]
+    mov [rel ap_startup_page_descriptor_attributes], rax
     mov eax, [rdx + MEMORY_RANGE.flags]
     test eax, MEMORY_RANGE_FLAG_VALID
     jz .page_bad
