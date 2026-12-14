@@ -265,3 +265,20 @@ that smoke; physical-hardware validation is still outstanding. SIPI delivery, CR
 execution, and multicore operation remain disabled. M189's INIT-only transport
 leaves the target AP waiting for SIPI. M189's INIT-only reset
 transport does not change this lifecycle boundary.
+
+
+## Startup-retained AP extents — Milestone 191
+
+M191 extends the earlier allocation/release smoke with one persistent startup
+reservation. When MADT reports an enabled non-BSP processor, the BSP selects the
+first such AP and calls ap_trampoline_resources_allocate under the global
+mutation lock. It retains a four-page stack and one page backing a 128-byte
+CPU-local object, tagged with the dedicated AP owner IDs. The resource record
+remains READY; the two physical extents are not released after the startup
+check.
+
+The reservation runs before page_access_init, so the verified access
+registry captures the post-allocation generation. Startup independently checks
+the allocator generation and exact owner rows, then reports the selected APIC
+ID. No resource page is mapped, read, written, or zeroed. Mailbox preparation,
+SIPI delivery, AP entry execution, and online admission remain disabled.
