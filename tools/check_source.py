@@ -2405,6 +2405,8 @@ if ("call ap_trampoline_prepare" in KERNEL or
 if ("call apic_prepare_startup_sequence" not in KERNEL or
         "call apic_send_init_sequence" not in KERNEL or
         "serial_ap_init_ready" not in KERNEL or
+        "serial_ap_init_skipped" not in KERNEL or
+        "serial_ap_init_complete" not in KERNEL or
         "PAGING_SMP_INFO.online_count], 1" not in KERNEL):
     raise AssertionError("bounded AP INIT transport and offline-state gate are not connected")
 if ("call paging_smp_set_ipi_sender" not in KERNEL or
