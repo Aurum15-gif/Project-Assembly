@@ -213,6 +213,7 @@ extern paging_smp_init_failure_status
 extern apic_probe_bsp
 extern apic_prepare_startup_sequence
 extern apic_send_init_sequence
+extern apic_send_startup_sequence
 extern lapic_validate_resource_ownership
 extern lapic_mapping_target_validate
 
@@ -3079,7 +3080,8 @@ kernel_idle:
     call arch_serial_write_hex64
 
     ; M193 binds the retained stack/local extents to a real, kernel-owned AP
-    ; entry and publishes a READY mailbox. This still does not send SIPI.
+    ; entry and publishes a READY mailbox. M194 launches it with the bounded
+    ; SIPI transport and requires a matching AP-side ARRIVED publication.
     mov rax, [rel kernel_boot_info_pointer]
     mov rax, [rax + BI_AP_TRAMPOLINE_BASE]
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.image_virtual], rax
@@ -3266,12 +3268,113 @@ kernel_idle:
     jmp kernel_halt
 
 .ap_trampoline_prepare_complete:
+    ; The READY mailbox and its exact request are now immutable. Send the
+    ; bounded pair of SIPIs only while the BSP owns the global mutation lock
+    ; with IF clear; the sender independently revalidates the full request.
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jnz .ap_trampoline_sipi_lock_ready
+    mov dword [rel ap_startup_sipi_status], APIC_STATUS_LOCK
+    jmp .ap_trampoline_sipi_failed
+.ap_trampoline_sipi_lock_ready:
+    lea rdi, [rel apic_info_record]
+    lea rsi, [rel apic_startup_sequence_record]
+    lea rdx, [rel ap_startup_resource_request]
+    call apic_send_startup_sequence
+    mov [rel ap_startup_sipi_status], eax
+    call paging_global_lock_release
+    cmp qword [rel paging_global_mutation_lock], 0
+    jne .ap_trampoline_sipi_lock_release_failed
+    cmp dword [rel ap_startup_sipi_status], APIC_STATUS_OK
+    jne .ap_trampoline_sipi_failed
+
+    ; The AP remains offline. Wait for its real long-mode entry to publish the
+    ; CPU-local tuple and ARRIVED state; a mailbox transition alone is not
+    ; sufficient evidence that the target entry executed.
+    mov rbx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
+    mov ecx, 0x04000000
+.ap_trampoline_arrival_wait:
+    mfence
+    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.state], AP_TRAMPOLINE_CPU_LOCAL_STATE_ARRIVED
+    je .ap_trampoline_arrival_observed
+    mov rax, [rel kernel_boot_info_pointer]
+    mov rax, [rax + BI_AP_TRAMPOLINE_BASE]
+    cmp dword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.state], AP_TRAMPOLINE_STATE_FAILED
+    je .ap_trampoline_arrival_failed
+    pause
+    dec ecx
+    jnz .ap_trampoline_arrival_wait
+    mov dword [rel ap_startup_arrival_failure_stage], 1
+    jmp .ap_trampoline_arrival_failed
+
+.ap_trampoline_arrival_observed:
+    mfence
+    mov eax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
+    cmp eax, [rel apic_init_target_id]
+    jne .ap_trampoline_arrival_bad_record
+    mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.launch_generation]
+    cmp rax, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.launch_generation]
+    jne .ap_trampoline_arrival_bad_record
+    mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.root_generation]
+    cmp rax, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.root_generation]
+    jne .ap_trampoline_arrival_bad_record
+    mov rax, [rel kernel_boot_info_pointer]
+    mov rax, [rax + BI_AP_TRAMPOLINE_BASE]
+    cmp dword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.state], AP_TRAMPOLINE_STATE_LONG_MODE
+    jne .ap_trampoline_arrival_bad_record
+    cmp dword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.error], AP_TRAMPOLINE_ERROR_NONE
+    jne .ap_trampoline_arrival_bad_record
+    cmp dword [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.apic_id], [rel apic_init_target_id]
+    jne .ap_trampoline_arrival_bad_record
+    cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
+    jne .ap_trampoline_arrival_bad_record
+    lea rdi, [rel serial_ap_trampoline_arrived]
+    call arch_serial_write
+    mov edi, [rel apic_init_target_id]
+    call arch_serial_write_hex64
     jmp .apic_init_complete
+
+.ap_trampoline_sipi_lock_release_failed:
+    mov dword [rel ap_startup_sipi_status], APIC_STATUS_LOCK
+.ap_trampoline_sipi_failed:
+    lea rdi, [rel serial_ap_trampoline_sipi_failed]
+    call arch_serial_write
+    mov edi, [rel ap_startup_sipi_status]
+    call arch_serial_write_hex64
+    jmp kernel_halt
+
+.ap_trampoline_arrival_bad_record:
+    mov dword [rel ap_startup_arrival_failure_stage], 2
+.ap_trampoline_arrival_failed:
+    lea rdi, [rel serial_ap_trampoline_arrival_failed]
+    call arch_serial_write
+    mov edi, [rel ap_startup_arrival_failure_stage]
+    call arch_serial_write_hex64
+    mov edi, [rel ap_startup_sipi_status]
+    call arch_serial_write_hex64
+    mov rax, [rel kernel_boot_info_pointer]
+    mov rax, [rax + BI_AP_TRAMPOLINE_BASE]
+    mov edi, [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.state]
+    call arch_serial_write_hex64
+    mov edi, [rax + AP_TRAMPOLINE_MAILBOX_OFFSET + AP_TRAMPOLINE_MAILBOX.error]
+    call arch_serial_write_hex64
+    mov rbx, [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local]
+    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.state]
+    call arch_serial_write_hex64
+    mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
+    call arch_serial_write_hex64
+    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.launch_generation]
+    call arch_serial_write_hex64
+    mov rdi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.root_generation]
+    call arch_serial_write_hex64
+    jmp kernel_halt
 
 .apic_init_complete:
     cmp dword [rel apic_info_record + APIC_INFO.ap_candidate_count], 0
     jne .apic_init_online_count_check
     lea rdi, [rel serial_ap_trampoline_skipped]
+    call arch_serial_write
+    lea rdi, [rel serial_ap_trampoline_arrived_skipped]
     call arch_serial_write
 .apic_init_online_count_check:
     cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
@@ -4088,6 +4191,14 @@ serial_ap_startup_resource_mapping_failed:
     db 'Project Assembly: AP startup resource mapping or initialization failed; stage (hex): ', 0
 serial_ap_trampoline_ready:
     db 'Project Assembly: AP trampoline mailbox READY for APIC ID: ', 0
+serial_ap_trampoline_arrived:
+    db 'Project Assembly: AP reached long-mode entry and published ARRIVED for APIC ID: ', 0
+serial_ap_trampoline_arrived_skipped:
+    db 'Project Assembly: no enabled AP candidate; AP entry launch skipped', 13, 10, 0
+serial_ap_trampoline_sipi_failed:
+    db 'Project Assembly: AP SIPI transport failed; status (hex): ', 0
+serial_ap_trampoline_arrival_failed:
+    db 'Project Assembly: AP failed to publish a valid ARRIVED record; stage and state diagnostics (hex): ', 0
 serial_ap_trampoline_skipped:
     db 'Project Assembly: no enabled AP candidate; AP trampoline preparation skipped', 13, 10, 0
 serial_ap_trampoline_failed:
@@ -4447,6 +4558,10 @@ alignb 16
 ap_startup_bind_status:
     resd 1
 ap_startup_prepare_status:
+    resd 1
+ap_startup_sipi_status:
+    resd 1
+ap_startup_arrival_failure_stage:
     resd 1
 ap_startup_mailbox_state_before:
     resd 1
