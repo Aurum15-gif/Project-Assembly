@@ -30,6 +30,8 @@ AP_TRAMPOLINE_ARRIVED_MARKER = "Project Assembly: AP passed local cache qualific
 AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP entry launch skipped"
 AP_SCHEDULER_READY_MARKER = "Project Assembly: AP-local scheduler context initialized offline for APIC ID:"
 AP_SCHEDULER_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP scheduler initialization skipped"
+AP_SCHEDULER_IDLE_MARKER = "Project Assembly: AP entered its local idle thread for APIC ID:"
+AP_SCHEDULER_IDLE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP idle thread startup skipped"
 AP_RESOURCE_RESERVED_MARKER = "Project Assembly: AP startup resources reserved for APIC ID:"
 AP_RESOURCE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP startup resources skipped"
 AP_RESOURCE_GATE_MARKER = "Project Assembly: AP startup resource reservation gate complete"
@@ -78,6 +80,7 @@ BOOT_PROGRESS_MARKERS = (
     AP_TRAMPOLINE_READY_MARKER,
     AP_TRAMPOLINE_ARRIVED_MARKER,
     AP_SCHEDULER_READY_MARKER,
+    AP_SCHEDULER_IDLE_MARKER,
     AP_INIT_COMPLETE_MARKER,
     "Project Assembly: BSP TLB IPI vector delivered, validated, and EOI completed",
     SCHEDULER_MARKER,
@@ -222,6 +225,16 @@ def ap_scheduler_target_id(output: str) -> int | None:
     return int(match.group(1), 16) if match else None
 
 
+
+def ap_scheduler_idle_target_id(output: str) -> int | None:
+    """Parse the APIC ID whose AP-local idle thread actually started."""
+    marker_at = output.find(AP_SCHEDULER_IDLE_MARKER)
+    if marker_at < 0:
+        return None
+    value_start = marker_at + len(AP_SCHEDULER_IDLE_MARKER)
+    match = re.match(r" ([0-9A-Fa-f]{16})\\r?\\n", output[value_start:])
+    return int(match.group(1), 16) if match else None
+
 def missing_ap_trampoline_progress(output: str) -> tuple[str, ...]:
     """Require a matching AP-side ARRIVED record after the READY mailbox."""
     ready = AP_TRAMPOLINE_READY_MARKER in output
@@ -233,6 +246,8 @@ def missing_ap_trampoline_progress(output: str) -> tuple[str, ...]:
     if skipped:
         if arrived or not arrival_skipped:
             return (AP_TRAMPOLINE_ARRIVED_MARKER,)
+        if AP_SCHEDULER_IDLE_SKIPPED_MARKER not in output:
+            return (AP_SCHEDULER_IDLE_MARKER,)
         return () if (
             AP_INIT_SKIPPED_MARKER in output and
             AP_RESOURCE_SKIPPED_MARKER in output
@@ -246,10 +261,13 @@ def missing_ap_trampoline_progress(output: str) -> tuple[str, ...]:
     if None in (mailbox_id, arrived_id, resource_id, init_id):
         return (AP_TRAMPOLINE_ARRIVED_MARKER,)
     scheduler_id = ap_scheduler_target_id(output)
+    idle_id = ap_scheduler_idle_target_id(output)
     if mailbox_id != arrived_id or mailbox_id != resource_id or mailbox_id != init_id:
         return (AP_TRAMPOLINE_ARRIVED_MARKER,)
     if scheduler_id != arrived_id:
         return (AP_SCHEDULER_READY_MARKER,)
+    if idle_id != arrived_id:
+        return (AP_SCHEDULER_IDLE_MARKER,)
     return ()
 
 
@@ -292,6 +310,7 @@ EXCEPTION_BOOT_PROGRESS_ALTERNATES = {
     AP_TRAMPOLINE_READY_MARKER: (AP_TRAMPOLINE_SKIPPED_MARKER,),
     AP_TRAMPOLINE_ARRIVED_MARKER: (AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER,),
     AP_SCHEDULER_READY_MARKER: (AP_SCHEDULER_SKIPPED_MARKER,),
+    AP_SCHEDULER_IDLE_MARKER: (AP_SCHEDULER_IDLE_SKIPPED_MARKER,),
 }
 
 def missing_exception_boot_progress(output: str) -> tuple[str, ...]:
