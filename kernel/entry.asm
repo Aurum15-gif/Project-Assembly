@@ -3802,6 +3802,13 @@ kernel_idle:
     add eax, 2                       ; BSP plus every AP admitted so far
     cmp [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], eax
     jne .ap_online_admission_failed
+    mov eax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
+    mov edx, [rel ap_startup_slot_index]
+    imul rdx, AP_TRAMPOLINE_RESOURCE_RECORD_size
+    lea rsi, [rel ap_startup_resource_records]
+    add rsi, rdx
+    cmp eax, [rsi + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id]
+    jne .ap_online_admission_failed
     lea rdi, [rel serial_ap_online]
     call arch_serial_write
     mov edi, [rbx + AP_TRAMPOLINE_CPU_LOCAL.apic_id]
@@ -3861,6 +3868,8 @@ kernel_idle:
     test rax, rax
     jz .remote_tlb_ack_failed
     mov rbx, rax
+    test dword [rbx + PAGING_SMP_CPU.flags], PAGING_SMP_CPU_FLAG_ONLINE
+    jz .remote_tlb_ack_failed
     mov rdx, [rel paging_smp_info_record + PAGING_SMP_INFO.next_shootdown_generation]
     test rdx, rdx
     jz .remote_tlb_ack_failed
