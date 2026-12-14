@@ -710,6 +710,9 @@ ap_trampoline_validate_owned_range:
     ; AP stack and CPU-local pages must be represented by one exact allocator
     ; owner row. Kernel text is firmware-reserved, not allocator-owned, so it
     ; is checked against the immutable kernel reservation below instead.
+    mov rdx, rsi
+    add rdx, PAGE_ALLOCATOR_PAGE_SIZE
+    jc .owned_bad
     mov rdi, r15
     mov ecx, ebp
     call page_access_owner_contains
