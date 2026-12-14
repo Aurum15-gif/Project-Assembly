@@ -2,13 +2,89 @@ bits 64
 default rel
 %include "include/irq_dispatch.inc"
 %include "include/x86_64_descriptor.inc"
+%include "include/ap_trampoline.inc"
 global kernel_scheduler_init
 global kernel_scheduler_tick
 global kernel_scheduler_switch_frame
 global kernel_scheduler_enabled
+global kernel_scheduler_ap_init
+global kernel_scheduler_ap_idle
 extern arch_serial_write
 extern kernel_scheduler_report_ready
 section .text progbits alloc exec nowrite align=16
+
+; Initialize the AP's scheduler-local context without admitting it online.
+; RDI points to the AP_TRAMPOLINE_CPU_LOCAL record. IF must remain clear.
+; The BSP will verify this READY/OFFLINE context before releasing startup lock.
+kernel_scheduler_ap_init:
+    test rdi, rdi
+    jz .ap_scheduler_invalid
+    test rdi, 15
+    jnz .ap_scheduler_invalid
+    push rbx
+    mov rbx, rdi
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .ap_scheduler_if_enabled
+    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.cache_state], AP_TRAMPOLINE_CPU_LOCAL_CACHE_READY
+    jne .ap_scheduler_cache_not_ready
+    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.descriptor_state], AP_TRAMPOLINE_CPU_LOCAL_DESCRIPTOR_READY
+    jne .ap_scheduler_descriptors_not_ready
+    cmp dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_EMPTY
+    jne .ap_scheduler_bad_state
+    mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
+    test rax, rax
+    jz .ap_scheduler_bad_stack
+    test rax, 15
+    jnz .ap_scheduler_bad_stack
+
+    mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_BUSY
+    mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_flags], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_OFFLINE
+    mov qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_current_thread], 0
+    lea rax, [rel kernel_scheduler_ap_idle]
+    mov [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_idle_entry], rax
+    mov rax, [rbx + AP_TRAMPOLINE_CPU_LOCAL.stack_top]
+    mov [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_idle_stack_top], rax
+    mov qword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_tick_count], 0
+    mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error], 0
+    mfence
+    mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_READY
+    xor eax, eax
+    pop rbx
+    ret
+
+.ap_scheduler_if_enabled:
+    mov eax, 2
+    jmp .ap_scheduler_fail
+.ap_scheduler_cache_not_ready:
+    mov eax, 3
+    jmp .ap_scheduler_fail
+.ap_scheduler_descriptors_not_ready:
+    mov eax, 4
+    jmp .ap_scheduler_fail
+.ap_scheduler_bad_state:
+    mov eax, 5
+    jmp .ap_scheduler_fail
+.ap_scheduler_bad_stack:
+    mov eax, 6
+.ap_scheduler_fail:
+    mov [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_error], eax
+    mfence
+    mov dword [rbx + AP_TRAMPOLINE_CPU_LOCAL.scheduler_state], AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FAILED
+    pop rbx
+    ret
+.ap_scheduler_invalid:
+    mov eax, 1
+    ret
+
+; Future per-CPU idle-thread entry. It is recorded in each AP's scheduler
+; context now; admission and timer-driven dispatch remain a later milestone.
+kernel_scheduler_ap_idle:
+    sti
+.ap_scheduler_idle_loop:
+    hlt
+    jmp .ap_scheduler_idle_loop
 
 ; Synthetic IRQ frames enter each thread with SysV RSP mod 16 = 8.
 kernel_scheduler_init:
