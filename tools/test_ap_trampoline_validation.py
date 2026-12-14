@@ -706,14 +706,18 @@ class ReferenceTests(unittest.TestCase):
             validate_local_cache(request, context, ap)
 
     def test_entry_code_extent_requires_full_kernel_reservation_coverage(self):
-        for reservations in (
-            tuple(r for r in Context().reservations if r.kind != RES_KERNEL),
-            (Reservation(RES_KERNEL, 0x400000, PAGE_SIZE - 1),) +
-            tuple(r for r in Context().reservations if r.kind != RES_KERNEL),
-            (Reservation(RES_KERNEL, 0x401000, PAGE_SIZE),) +
-            tuple(r for r in Context().reservations if r.kind != RES_KERNEL),
+        without_kernel = tuple(r for r in Context().reservations if r.kind != RES_KERNEL)
+        with self.assertRaisesRegex(Reject, "reservation-set"):
+            validate_root(Request(), replace(Context(), reservations=without_kernel))
+
+        for reservation in (
+            Reservation(RES_KERNEL, 0x400000, PAGE_SIZE - 1),
+            Reservation(RES_KERNEL, 0x401000, PAGE_SIZE),
         ):
-            with self.subTest(reservations=reservations), self.assertRaisesRegex(Reject, "kernel-reservation"):
+            reservations = (reservation,) + tuple(
+                r for r in Context().reservations if r.kind != RES_KERNEL
+            )
+            with self.subTest(reservation=reservation), self.assertRaisesRegex(Reject, "kernel-reservation"):
                 validate_root(Request(), replace(Context(), reservations=reservations))
 
     def test_entry_must_be_inside_declared_code_extent(self):
