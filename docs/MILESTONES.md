@@ -198,3 +198,5 @@ Notes:
 | M183 | BSP APIC timer-vector dispatch and one-second serial tick gate | docs/APIC_DISCOVERY.md + main commits |
 | M184 | Bound PIT channel-2 polling in the APIC timer reference window | docs/progress + main commits |
 | M185 | Recoverable kernel breakpoint exception and QEMU IRETQ smoke | docs/X86_64_EXCEPTION_HANDLING.md + docs/progress |
+| M186 | Remove GitHub CLI dependency from hourly auto-merge workflow | .github/scripts/auto_merge.py + tools/test_auto_merge.py |
+| M187 | Preemptive BSP scheduler with two alternating kernel threads | docs/SCHEDULER.md + QEMU serial gate |
