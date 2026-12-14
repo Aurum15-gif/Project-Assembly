@@ -72,7 +72,7 @@ def ready_progress_output(markers=BOOT_PROGRESS_MARKERS, *, ap_init="delivered",
         else:
             raise ValueError("unknown AP resource mapping fixture mode")
     if AP_INIT_COMPLETE_MARKER in progress:
-        index = progress.index(AP_INIT_COMPLETE_MARKER)
+        index = progress.index(AP_TRAMPOLINE_READY_MARKER)
         if ap_init == "delivered":
             progress.insert(index, AP_INIT_MARKER + " 0000000000000001")
         elif ap_init == "skipped":
@@ -416,7 +416,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             AP_RESOURCE_MAPPED_MARKER + " 0000000000000001",
         )
         fixture_progress.insert(
-            fixture_progress.index(AP_INIT_COMPLETE_MARKER),
+            fixture_progress.index(AP_TRAMPOLINE_READY_MARKER),
             AP_INIT_MARKER + " 0000000000000001",
         )
         fixture_progress.insert(
