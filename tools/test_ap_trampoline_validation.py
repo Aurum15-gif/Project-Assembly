@@ -13,6 +13,7 @@ PREPARE = (ROOT / "kernel/cpu/ap_trampoline_prepare.asm").read_text()
 BUILD = (ROOT / "build.sh").read_text()
 MAKE = (ROOT / "Makefile").read_text()
 ENTRY = (ROOT / "kernel/entry.asm").read_text()
+VALIDATOR = (ROOT / "kernel/cpu/ap_trampoline_validate.asm").read_text()
 
 PAGE_SIZE = 4096
 PAGE_BASE = 0x8000
@@ -894,6 +895,21 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("ap_startup_local_cache_context", ENTRY)
         self.assertIn("CACHE_POLICY_MAX_VARIABLE_MTRRS", ENTRY)
         self.assertIn("AP_TRAMPOLINE_LOCAL_CACHE_CONTEXT_VALID", ENTRY)
+
+    def test_ap_installs_bsp_pat_and_mtrrs_before_local_capture(self):
+        local = VALIDATOR[VALIDATOR.index("ap_trampoline_validate_local_cache:"):]
+        for token in ("CACHE_POLICY_INFO.mtrr_cap", "CACHE_POLICY_INFO.fixed_mtrrs",
+                      "ap_startup_mtrr_raw", "wrmsr", "wbinvd",
+                      "CACHE_POLICY_INFO.pat_msr", "CACHE_POLICY_INFO.mtrr_def_type",
+                      "and rax, ~((1 << 30) | (1 << 29))",
+                      "call cache_policy_capture"):
+            self.assertIn(token, local)
+        self.assertLess(local.index("wrmsr"), local.index("call cache_policy_capture"))
+        self.assertLess(local.index("and rax, ~((1 << 30) | (1 << 29))"),
+                        local.index("call cache_policy_capture"))
+        self.assertIn("repe cmpsq", local)
+        self.assertIn("repe cmpsb", local)
+        self.assertIn("CACHE_POLICY_MAX_VARIABLE_MTRRS * 16", local)
 
     def test_bsp_holds_mutation_lock_until_ap_local_cache_gate_completes(self):
         sipi = ENTRY[ENTRY.index(".ap_trampoline_sipi_lock_ready:"):
