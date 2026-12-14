@@ -458,6 +458,8 @@ class TimerVectorDispatchTests(unittest.TestCase):
         )[0]
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_READY", idle)
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING", idle)
+        self.assertLess(idle.index("call apic_enable_local"),
+                        idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING"))
         self.assertLess(idle.index("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_RUNNING"),
                         idle.index("call paging_smp_cpu_online"))
         self.assertIn("AP_TRAMPOLINE_CPU_LOCAL_SCHEDULER_FLAG_ADMIT_REQUEST", idle)
