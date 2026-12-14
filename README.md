@@ -10,7 +10,7 @@ publish a matching ARRIVED record. The AP remains offline until its per-CPU
 GDT/TSS/IST state, local cache policy, scheduler state, and admission checks
 are implemented. Native validation is pending for this milestone.
 
-## Latest completed milestone — Stage 3 AP entry binding and READY mailbox (Milestone 193)
+## Latest completed milestone — Stage 3 AP launch and ARRIVED confirmation (Milestone 194)
 
 M193 binds the retained first-AP stack and CPU-local extent to a real
 kernel-owned long-mode entry. Executable pages are verified against the
