@@ -210,3 +210,4 @@ Notes:
 | M195 | Install AP-local GDT/TSS/IST state and load the shared IDT | docs/AP_TRAMPOLINE.md + QEMU serial gate |
 | M196 | Require AP-local PAT/MTRR and root/resource qualification before ARRIVED | docs/AP_TRAMPOLINE.md + QEMU serial gate |
 | M197 | Initialize AP-local scheduler context before CPU admission | docs/SCHEDULER.md + QEMU serial gate |
+| M198 | Build and enter the AP-local initial idle-thread IRET frame | docs/SCHEDULER.md + QEMU serial gate |
