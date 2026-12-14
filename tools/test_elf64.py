@@ -335,6 +335,8 @@ class Elf64LoadPlanTests(unittest.TestCase):
         ))
         self.assertEqual(stack_bytes[:ELF64_BOOTSTRAP_STACK_FRAME_OFFSET],
                          bytes(ELF64_BOOTSTRAP_STACK_FRAME_OFFSET))
+        suffix_start = ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET + len(ELF64_BOOTSTRAP_ARGV0)
+        self.assertEqual(stack_bytes[suffix_start:], bytes(len(stack_bytes) - suffix_start))
         self.assertEqual(len(stack_bytes), ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE)
         self.assertEqual(prepared[0], backing[0])
         self.assertEqual(prepared[1], backing[1])

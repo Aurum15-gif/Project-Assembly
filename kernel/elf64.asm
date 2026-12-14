@@ -1334,8 +1334,10 @@ kernel_elf64_prepare_initial_stack:
     cmp dword [r14 + ELF64_BACKING_SEGMENT.reserved], 0
     jne .stack_backing
 
-    ; Resolve the complete backing extent. The existing direct-alias resolver
-    ; rechecks all pages, their owner rows, writable permissions, and WB policy.
+    ; Resolve the complete backing extent. The resolver proves range coverage by
+    ; the installed direct-map plan, checks its live base translation and
+    ; supervisor RW+NX permissions, and verifies effective WB policy. The
+    ; separate owner-ledger check above covers the entire physical interval.
     cmp dword [r12 + ELF64_BACKING_CONTEXT.flags], ELF64_BACKING_CONTEXT_VALID
     jne .stack_backing
     cmp qword [r12 + ELF64_BACKING_CONTEXT.reserved], 0
@@ -1427,6 +1429,8 @@ kernel_elf64_prepare_initial_stack:
     jmp .stack_return
 
 .stack_invalid_nostack:
+    mov qword [rel kernel_elf64_initial_stack_rsp], 0
+    mov qword [rel kernel_elf64_initial_stack_argv0], 0
     mov eax, ELF64_STACK_STATUS_INVALID
     ret
 .stack_plan:
