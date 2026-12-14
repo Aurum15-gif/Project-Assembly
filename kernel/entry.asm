@@ -1011,8 +1011,9 @@ kernel_entry:
 
 .ap_startup_resource_found:
     mov [rel apic_init_target_id], eax
-    ; The canonical placeholder contributes only the intended 0x123 object
-    ; offset. A later mapping milestone will bind it to the allocated extent.
+    ; The canonical placeholder contributes a nonzero 16-byte-aligned
+    ; object offset. The AP CPU-local ABI contains qword state and its
+    ; scheduler initializer requires a 16-byte-aligned object base.
     mov dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.state], AP_TRAMPOLINE_RESOURCE_STATE_EMPTY
     mov dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.flags], AP_TRAMPOLINE_RESOURCE_FLAG_VALID
     mov [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.apic_id], eax
@@ -1034,7 +1035,7 @@ kernel_entry:
     mov dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.rollback_error], 0
     mov dword [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.reserved], 0
 
-    mov rax, 0xFFFFC00000010123
+    mov rax, 0xFFFFC00000010120
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.cpu_local], rax
     mov eax, r15d
     inc eax
@@ -1865,7 +1866,7 @@ kernel_entry:
     mov eax, [rel inactive_root_smoke_target_info + PAGING_INFO.virtual_address_bits]
     mov [rel ap_startup_resource_request + AP_TRAMPOLINE_REQUEST.virtual_address_bits], eax
 
-    ; The allocation-time CPU-local pointer supplied only its 0x123 object
+    ; The allocation-time CPU-local pointer supplied only its 0x120 object
     ; offset. Select a genuinely unused target-root page for the mapping: the
     ; UEFI root may already occupy individual high-half pages for runtime data.
     ; Check the target PTE, guard registry, and lifecycle ledger before choosing.
