@@ -547,6 +547,7 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("AP_TRAMPOLINE_SCHEDULER_STACK_BYTES                0x6000", ABI)
         self.assertIn("stack_bytes], AP_TRAMPOLINE_SCHEDULER_STACK_BYTES", ENTRY)
         self.assertIn("stack_page_count], 6", ENTRY)
+        self.assertIn("PAGE_OWNER_RANGE.page_count], 6", ENTRY)
         self.assertIn("add rax, AP_TRAMPOLINE_SCHEDULER_STACK_BYTES", ENTRY)
         for token in ("scheduler_thread_a_frame", "scheduler_thread_b_frame",
                       "scheduler_switch_count", "scheduler_dispatch_enabled"):
