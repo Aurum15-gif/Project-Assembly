@@ -39,6 +39,18 @@ global kernel_entry
 EXTERN kernel_elf64_build_plan
 EXTERN kernel_elf64_build_page_plan
 EXTERN kernel_elf64_materialize_backing
+EXTERN kernel_elf64_map_backing_smoke
+EXTERN kernel_elf64_process_map_context
+EXTERN kernel_elf64_process_map_diag_stage
+EXTERN kernel_elf64_process_map_diag_segment
+EXTERN kernel_elf64_process_map_diag_page
+EXTERN kernel_elf64_process_map_diag_error
+EXTERN kernel_elf64_process_map_diag_va
+EXTERN kernel_elf64_process_map_diag_pa
+EXTERN kernel_elf64_process_map_diag_space_error
+EXTERN kernel_elf64_process_map_diag_reclaimed
+EXTERN kernel_elf64_process_map_diag_leaked
+EXTERN kernel_elf64_process_map_diag_tables
 EXTERN kernel_elf64_test_image
 EXTERN kernel_elf64_test_image_end
 EXTERN page_access_owner_contains
@@ -3167,6 +3179,40 @@ kernel_idle:
     lea rdi, [rel serial_kernel_elf64_backing_ready]
     call arch_serial_write
 
+    ; M209: map populated ELF pages in a distinct inactive process root.
+    ; Verify exact RX/RW+NX leaves and the mapping ledger, unmap every page,
+    ; reclaim all process page tables and the empty root, then rebase
+    ; PAGE_ACCESS_INFO to the allocator's new generation.
+    lea rax, [rel page_allocator_info_record]
+    mov [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.allocator_info], rax
+    lea rax, [rel paging_root_set_info_record]
+    mov [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.root_set], rax
+    lea rax, [rel inactive_root_smoke_target_info]
+    mov [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.active_paging_info], rax
+    lea rax, [rel kernel_root_resolver_context]
+    mov [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.direct_map_context], rax
+    lea rax, [rel kernel_elf64_direct_alias_context]
+    mov [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.direct_alias_context], rax
+    lea rax, [rel mmio_registry_info_record]
+    mov [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.mmio_registry], rax
+    lea rax, [rel cache_policy_info_record]
+    mov [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.cache_policy], rax
+    lea rax, [rel page_access_info_record]
+    mov [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.page_access_info], rax
+    lea rax, [rel page_access_ranges]
+    mov [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.page_access_ranges], rax
+    mov dword [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.flags], ELF64_PROCESS_MAP_CONTEXT_VALID
+    mov dword [rel kernel_elf64_process_map_context + ELF64_PROCESS_MAP_CONTEXT.reserved], 0
+    lea rdi, [rel kernel_elf64_test_page_plan]
+    lea rsi, [rel kernel_elf64_test_backing_plan]
+    lea rdx, [rel kernel_elf64_process_map_context]
+    call kernel_elf64_map_backing_smoke
+    mov [rel kernel_elf64_process_map_status], eax
+    test eax, eax
+    jnz .elf64_process_map_failed
+    lea rdi, [rel serial_kernel_elf64_process_map_ready]
+    call arch_serial_write
+
     ; Verify IRETQ restores every interrupted GPR, the exact stack pointer,
     ; and selected RFLAGS bits. Preserve startup's register state around the
     ; sentinel test; no function calls occur until the original state is back.
@@ -4310,6 +4356,53 @@ kernel_idle:
     call arch_serial_write_hex64
     jmp kernel_halt
 
+.elf64_process_map_failed:
+    lea rdi, [rel serial_kernel_elf64_process_map_failed]
+    call arch_serial_write
+    mov edi, [rel kernel_elf64_process_map_status]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_kernel_elf64_process_map_diag_stage]
+    call arch_serial_write
+    mov edi, [rel kernel_elf64_process_map_diag_stage]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_kernel_elf64_process_map_diag_segment]
+    call arch_serial_write
+    mov edi, [rel kernel_elf64_process_map_diag_segment]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_kernel_elf64_process_map_diag_page]
+    call arch_serial_write
+    mov edi, [rel kernel_elf64_process_map_diag_page]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_kernel_elf64_process_map_diag_error]
+    call arch_serial_write
+    mov edi, [rel kernel_elf64_process_map_diag_error]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_kernel_elf64_process_map_diag_va]
+    call arch_serial_write
+    mov rdi, [rel kernel_elf64_process_map_diag_va]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_kernel_elf64_process_map_diag_space_error]
+    call arch_serial_write
+    mov edi, [rel kernel_elf64_process_map_diag_space_error]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_kernel_elf64_process_map_diag_reclaimed]
+    call arch_serial_write
+    mov edi, [rel kernel_elf64_process_map_diag_reclaimed]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_kernel_elf64_process_map_diag_leaked]
+    call arch_serial_write
+    mov edi, [rel kernel_elf64_process_map_diag_leaked]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_kernel_elf64_process_map_diag_tables]
+    call arch_serial_write
+    mov edi, [rel kernel_elf64_process_map_diag_tables]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_kernel_elf64_process_map_diag_pa]
+    call arch_serial_write
+    mov rdi, [rel kernel_elf64_process_map_diag_pa]
+    call arch_serial_write_hex64
+    jmp kernel_halt
+
 .breakpoint_exception_smoke_failed:
     lea rdi, [rel serial_breakpoint_exception_failed]
     call arch_serial_write
@@ -4932,6 +5025,30 @@ serial_kernel_elf64_backing_ready:
     db 'Project Assembly: ELF64 image pages allocated, verified, zeroed and populated; still supervisor-only', 13, 10, 0
 serial_kernel_elf64_backing_failed:
     db 'Project Assembly: ELF64 physical backing population failed; status (hex): ', 0
+serial_kernel_elf64_process_map_ready:
+    db 'Project Assembly: ELF64 image pages mapped as user RX and RW+NX in a private inactive root, verified, unmapped and reclaimed; kernel root unchanged', 13, 10, 0
+serial_kernel_elf64_process_map_failed:
+    db 'Project Assembly: ELF64 private process-root mapping/teardown smoke failed; status (hex): ', 0
+serial_kernel_elf64_process_map_diag_stage:
+    db 'Project Assembly: M209 diagnostic stage: ', 0
+serial_kernel_elf64_process_map_diag_segment:
+    db 'Project Assembly: M209 diagnostic segment: ', 0
+serial_kernel_elf64_process_map_diag_page:
+    db 'Project Assembly: M209 diagnostic page: ', 0
+serial_kernel_elf64_process_map_diag_error:
+    db 'Project Assembly: M209 paging error: ', 0
+serial_kernel_elf64_process_map_diag_va:
+    db 'Project Assembly: M209 virtual address: ', 0
+serial_kernel_elf64_process_map_diag_pa:
+    db 'Project Assembly: M209 physical address: ', 0
+serial_kernel_elf64_process_map_diag_space_error:
+    db 'Project Assembly: M209 space last_error: ', 0
+serial_kernel_elf64_process_map_diag_reclaimed:
+    db 'Project Assembly: M209 reclaimed tables: ', 0
+serial_kernel_elf64_process_map_diag_leaked:
+    db 'Project Assembly: M209 leaked tables: ', 0
+serial_kernel_elf64_process_map_diag_tables:
+    db 'Project Assembly: M209 table journal count: ', 0
 serial_breakpoint_exception_ready:
     db 'Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ', 13, 10, 0
 serial_breakpoint_exception_failed:
@@ -5911,6 +6028,8 @@ kernel_elf64_test_status:
 kernel_elf64_page_plan_status:
     resd 1
 kernel_elf64_backing_status:
+    resd 1
+kernel_elf64_process_map_status:
     resd 1
 alignb 16
 kernel_stack_bottom:

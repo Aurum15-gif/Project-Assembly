@@ -46,6 +46,8 @@ from qemu_boot_test import (
     AP_RESOURCE_MAP_GATE_MARKER,
     USER_MAPPING_MARKER,
     ELF64_BACKING_READY_MARKER,
+    ELF64_PROCESS_MAP_READY_MARKER,
+    ELF64_PROCESS_MAP_FAILED_MARKER,
     SCHEDULER_MARKER,
     SCHEDULER_OUTPUT_SEQUENCE,
     BOOT_PROGRESS_MARKERS,
@@ -340,6 +342,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_kernel_elf64_plan_ready",
             "serial_kernel_elf64_page_plan_ready",
             "serial_kernel_elf64_backing_ready",
+            "serial_kernel_elf64_process_map_ready",
             "serial_breakpoint_exception_ready",
             "serial_irq_dispatch_smoke_ready",
             "serial_apic_timer_ready",
@@ -629,6 +632,16 @@ class QemuBootHarnessTests(unittest.TestCase):
             classify_serial_output(output.replace(ELF64_BACKING_READY_MARKER, "")),
             "INCOMPLETE",
         )
+
+    def test_elf64_private_process_mapping_and_teardown_smoke_is_required(self):
+        output = ready_progress_output()
+        self.assertEqual(classify_serial_output(output), "READY")
+        self.assertIn(ELF64_PROCESS_MAP_READY_MARKER, output)
+        self.assertEqual(
+            classify_serial_output(output.replace(ELF64_PROCESS_MAP_READY_MARKER, "")),
+            "INCOMPLETE",
+        )
+        self.assertEqual(classify_serial_output(ELF64_PROCESS_MAP_FAILED_MARKER), "FATAL")
 
     def test_out_of_order_startup_progress_is_incomplete(self):
         markers = list(BOOT_PROGRESS_MARKERS)

@@ -110,12 +110,19 @@ executes this real assembly path against a two-segment static ELF fixture and
 requires its success marker. The backing remains supervisor-only: M208 does
 not publish user PTEs, create a process, or enter CPL3.
 
-M209 will map each materialized physical extent at its ELF virtual-page base
-in a private inactive process root using the exact RX or RW+NX user policy
-from the page plan. It will verify the live page-table translations and
-ledger, then tear down the test mappings without activating the root. M210
-will add a user stack and controlled ring-3 entry/exit path. Stage 4 remains
-incomplete until a static ELF prints "hello" and exits.
+M209 maps each materialized physical extent at its ELF virtual-page base
+in a separate, registered but inactive process root using the exact RX or
+RW+NX user policy from the page plan. Startup verifies every physical
+translation, leaf bit, effective permission through all ancestors, and exact
+address-space ledger row. It then retires the process root, unmaps all image
+pages, reclaims every child table and the empty root page, verifies the ELF
+virtual pages are absent from the active kernel root, and rebuilds
+PAGE_ACCESS_INFO for the retained image frames at the current allocator
+generation. QEMU requires the full mapping/teardown success marker. The kernel
+CR3 is never changed and M209 does not enter CPL3.
+
+M210 will add a user stack and controlled ring-3 entry/exit path. Stage 4
+remains incomplete until a static ELF prints "hello" and exits.
 
 ## Rules for every stage
 

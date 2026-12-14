@@ -2,7 +2,19 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — M208: allocate and populate ELF64 physical backing (Stage 4)
+## Current milestone — M209: map populated ELF64 backing in a private inactive process root (Stage 4)
+
+M209 maps each M208-populated physical segment at its ELF virtual-page base
+inside a separate, registered but inactive root. The kernel commits every
+4-KiB leaf using the page plan's exact user RX or user RW+NX policy, verifies
+physical translations and effective permissions through the complete walk,
+and validates the address-space ledger. It then retires the root, unmaps every
+page, reclaims all child tables and the root itself, and verifies the user VAs
+are absent from the active kernel root. Finally, it rebuilds PAGE_ACCESS_INFO
+for the retained image frames at the allocator's current generation. The
+kernel CR3 never changes and no CPL3 transition occurs in M209.
+
+## Latest completed milestone — M208: allocate and populate ELF64 physical backing (Stage 4)
 
 M208 consumes the validated M206 page plan and allocates one contiguous,
 allocator-owned physical extent for each disjoint load segment. A checked
@@ -10,9 +22,8 @@ active-root direct-map resolver proves complete range coverage, live
 supervisor RW+NX translation, and effective write-back cache policy. The
 kernel registers generation-bound access records, zeroes every page, copies
 exactly the file-backed bytes at the segment's first-page offset, and verifies
-the copied bytes, BSS suffix, prefix, and trailing page padding. Physical
-frames remain supervisor-only; no user PTE, process address space, or CPL3
-transition is created in M208.
+the copied bytes, BSS suffix, prefix, and trailing page padding. M208 leaves
+the image physical frames supervisor-only and does not install user PTEs.
 
 ## Latest completed milestone — M207: verify user RX and RW+NX mappings in a private inactive root (Stage 4)
 
@@ -22,10 +33,7 @@ pages form a disjoint RW+NX user range (U/S=1, R/W=1, NX=1). Startup verifies
 each physical translation, leaf bit, and effective permission through all
 ancestors, records both exact policies in the mapping ledger, then unmaps all
 four leaves and reclaims the shared child tables while retaining the data
-pages and root. The QEMU READY gate requires the user-permission marker.
-Native validation run #2995 passed all 17 required gates, including the
-four-vCPU UEFI boot and NMI, machine-check, and double-fault/IST1 delivery.
-
+pages and inactive root. The QEMU READY gate requires the user-permission marker.
 ## Latest completed milestone — M206: prepare page-granular ELF64 mappings (Stage 4)
 
 M206 converts each M205-validated PT_LOAD byte range into a bounded 4-KiB
