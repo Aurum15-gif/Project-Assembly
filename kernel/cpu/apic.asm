@@ -301,7 +301,6 @@ apic_prepare_startup_sequence:
     push r13
     push r14
     push r15
-    sub rsp, 32                    ; aligned scratch APIC_IPI_SEQUENCE
     mov r12, rdi
     mov r13d, esi
     mov r14, rdx
@@ -518,7 +517,6 @@ apic_send_fixed_ipi:
     push r13
     push r14
     push r15
-    sub rsp, 32                    ; aligned scratch APIC_IPI_SEQUENCE
     mov r12, rdi
     mov r13d, esi
     mov r14d, edx
@@ -668,6 +666,7 @@ apic_send_init_sequence:
     push r13
     push r14
     push r15
+    sub rsp, 32                    ; aligned scratch APIC_IPI_SEQUENCE
     mov r12, rdi
     mov r13, rsi
     lea rax, [rel apic_info_record]
