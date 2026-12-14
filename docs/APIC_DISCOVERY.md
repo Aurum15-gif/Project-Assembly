@@ -89,16 +89,19 @@ receive the BSP self-IPI. The QEMU boot gate requires the serial marker `Project
 standard and exception-delivery boot gates parse that count rather than accepting the marker alone.
 
 The timer test does not configure the I/O APIC, unmask legacy PIC interrupts,
-or route external devices. M189 separately sends INIT assert/deassert to the
-first enabled AP but deliberately sends no SIPI. M188 sends one fixed
-TLB-vector IPI to the BSP as a transport smoke. The BSP remains the only
-online processor; AP startup and admission remain future work.
+or route external devices. M189 separately sends bounded INIT assert/deassert
+commands to the first enabled AP, leaving it in wait-for-SIPI state. M188 sends
+one fixed TLB-vector IPI to the BSP as a transport smoke. The BSP remains the
+only online processor; AP per-CPU initialization, SIPI/trampoline execution,
+admission, and scheduling remain future work.
 
 Milestone 75 adds a separate, packaged AP trampoline image and a mailbox
 preparation helper. See `docs/AP_TRAMPOLINE.md` for its image/ABI, transition,
 and activation boundary. The BSP probe and INIT/SIPI command-template format
 below remain read-only; the v75 helper only fills the SIPI vector after its
-below-1-MiB page/root provenance callbacks succeed. No code sends the command.
+below-1-MiB page/root provenance callbacks succeed. M189 sends INIT only; SIPI
+delivery remains disabled until the trampoline's execution environment and
+per-CPU resources are ready.
 
 ## Scope
 
