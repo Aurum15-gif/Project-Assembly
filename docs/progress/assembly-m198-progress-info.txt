@@ -2,7 +2,7 @@
 
 ## Behaviour added
 
-- `kernel_scheduler_ap_init` constructs a complete 176-byte `IRQ_FRAME` at the top of the AP's ordinary RSP0 stack slice, above the three dedicated IST slices.
+- `kernel_scheduler_ap_init` constructs a complete 176-byte `IRQ_FRAME` at the bottom of the AP's ordinary RSP0 stack page, above the three dedicated IST slices and clear of the startup call stack.
 - The synthetic frame targets `kernel_scheduler_ap_idle`, passes the AP CPU-local record in RDI, restores the kernel CS/SS selectors, keeps IF clear, and sets the initial RSP to `stack_top - 8`.
 - After publishing ARRIVED, the AP restores all GPRs from the frame, skips the synthetic vector/error slots, and enters the idle thread through IRETQ.
 - The idle-thread entry verifies READY, publishes RUNNING, and remains in CLI/HLT. It does not enable interrupts or join the SMP online inventory.
