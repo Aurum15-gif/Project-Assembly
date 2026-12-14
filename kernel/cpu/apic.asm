@@ -17,6 +17,7 @@ SECTION .text
 GLOBAL apic_probe_bsp
 GLOBAL apic_prepare_startup_sequence
 GLOBAL apic_send_fixed_ipi
+GLOBAL apic_tlb_ipi_eoi
 GLOBAL apic_send_tlb_ipi
 EXTERN paging_global_lock_is_owned
 EXTERN apic_info_record
@@ -643,6 +644,32 @@ apic_send_fixed_ipi:
     ret
 .fixed_ipi_invalid_nostack:
     mov eax, APIC_STATUS_INVALID
+    ret
+
+; Complete a received TLB fixed IPI with the mode-specific local APIC EOI.
+; RDI=the published APIC_INFO record. This is kept in the APIC module so the
+; generic exception dispatcher contains no APIC MSR or MMIO instructions.
+apic_tlb_ipi_eoi:
+    test rdi, rdi
+    jz .tlb_ipi_eoi_done
+    lea rax, [rel apic_info_record]
+    cmp rdi, rax
+    jne .tlb_ipi_eoi_done
+    cmp dword [rdi + APIC_INFO.mode], APIC_MODE_X2APIC
+    jne .tlb_ipi_eoi_xapic
+    mov ecx, APIC_MSR_X2APIC_EOI
+    xor eax, eax
+    xor edx, edx
+    wrmsr
+    ret
+.tlb_ipi_eoi_xapic:
+    cmp dword [rdi + APIC_INFO.mode], APIC_MODE_XAPIC
+    jne .tlb_ipi_eoi_done
+    mov rax, [rdi + APIC_INFO.local_apic_base]
+    test rax, rax
+    jz .tlb_ipi_eoi_done
+    mov dword [rax + APIC_XAPIC_EOI_OFFSET], 0
+.tlb_ipi_eoi_done:
     ret
 
 ; paging_smp send_ipi callback:
