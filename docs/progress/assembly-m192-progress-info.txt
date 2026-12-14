@@ -1,0 +1,26 @@
+Milestone M192 — map and initialize AP startup resources
+
+Objective
+- Connect the existing AP resource mapper and initializer to BSP startup before the private kernel root is sealed.
+- Map the first enabled non-BSP processor's stack and CPU-local extent into the inactive kernel root, then initialize both extents while the UEFI root remains active.
+
+Implementation
+- Use a dedicated high-half stack range at 0xFFFFC00000001000 with a four-page extent and reserve the immediately preceding 4-KiB virtual guard.
+- Map the CPU-local page at 0xFFFFC00000010000 while preserving the object's 0x123 offset.
+- The map adapter classifies each page against the resource record, uses paging_plan_map_4k plus paging_commit_map_full, and rejects pre-existing mappings.
+- The independent verifier walks every committed target-root translation and requires exact PA, 4-KiB page size, supervisor RW/NX, PAT index zero, and effective WB.
+- The mapper publishes five one-page lifecycle rows. Startup independently checks the LEDGERED transaction, all mapped/ledgered counters, no pending tuple, and exact mapping-count delta.
+- Refresh the page-access registry after page-table allocation changes the allocator generation.
+- Initialize through physical identity aliases in the active UEFI root under the global mutation lock. Verify the access registry gains exactly two rows, then scan every qword in both extents for zero.
+- The initializer now permits the allocator epoch to advance monotonically after resource allocation, while rechecking exact owner-ledger extents and requiring the access registry to match the current epoch.
+- The QEMU gate requires the mapped APIC ID to match both the reservation and later INIT target.
+
+Boundary
+- The target kernel root remains inactive until the existing activation milestone.
+- No AP entry binding, trampoline mailbox preparation, SIPI delivery, AP entry execution, online admission, or online-count increment is performed.
+- Physical hardware validation has not been performed.
+
+Validation
+- M191's merged PR #96 run #49229247300 passed all required native workflow steps.
+- M192's native build, QEMU/OVMF boot, NMI, machine-check, double-fault, and final-outcome results are pending the M192 PR workflow.
+- Local make check and native-build were not run in this environment.
