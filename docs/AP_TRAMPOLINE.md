@@ -442,7 +442,7 @@ The BSP now supplies the kernel-owned `ap_entry` as the long-mode destination in
 
 After the bounded INIT assert/deassert delivery, startup fills the trampoline request with the reserved low image page, active kernel-root CR3, mapped stack top, mapped CPU-local address, APIC identity, launch generation, and root generation. Under the BSP mutation lock it binds the resource record and calls `ap_trampoline_prepare`. The preparation helper independently validates the boot-owned trampoline page and target root, then publishes `READY` last in the single-flight mailbox. Startup re-reads the mailbox state, APIC ID, and entry pointer before reporting success. The QEMU gate requires that marker to name the same APIC ID as the physical resource reservation and INIT target.
 
-The initial `ap_entry` landing point records the trampoline-supplied APIC ID, launch generation, and root generation into the zeroed 128-byte `AP_TRAMPOLINE_CPU_LOCAL` record, publishes `ARRIVED` last, and parks with interrupts disabled. It is not reached yet: no SIPI is sent. Per-CPU GDT/TSS/IST installation, local-cache revalidation, scheduler state, and online admission remain future work.
+The initial `ap_entry` landing point records the trampoline-supplied APIC ID, launch generation, and root generation into the zeroed 128-byte `AP_TRAMPOLINE_CPU_LOCAL` record, publishes `ARRIVED` last, and parks with interrupts disabled. At M193 it was not yet reached because no SIPI was sent; M194 exercises this entry and verifies its ARRIVED tuple. Per-CPU GDT/TSS/IST installation, local-cache revalidation, scheduler state, and online admission remain future work.
 
 
 ## Milestone 194 — SIPI launch and AP-side ARRIVED confirmation
