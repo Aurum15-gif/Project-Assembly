@@ -1068,6 +1068,12 @@ kernel_entry:
     call arch_serial_write_hex64
     mov rdi, [rel ap_startup_resource_record + AP_TRAMPOLINE_RESOURCE_RECORD.allocator_info]
     call arch_serial_write_hex64
+    mov edi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.flags]
+    call arch_serial_write_hex64
+    mov rdi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.owners_pointer]
+    call arch_serial_write_hex64
+    mov rdi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.free_ranges_pointer]
+    call arch_serial_write_hex64
     mov edi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.owner_count]
     call arch_serial_write_hex64
     mov edi, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.owner_capacity]
