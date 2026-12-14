@@ -2,15 +2,7 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — Stage 3 AP per-CPU scheduler dispatch (Milestone 200)
-
-M199 admits the first SIPI-launched AP only after the TLB-IPI transport is
-installed. The AP publishes its active root under the SMP mutation lock, then
-enables interrupts; BSP verifies the online count reaches two. The AP remains
-in its idle thread without a local timer or preemptive scheduler dispatch.
-Native validation is pending for this milestone.
-
-## Latest completed milestone — Stage 3 AP online admission (Milestone 199)
+## Current milestone — Stage 3 AP online admission (Milestone 199)
 
 M199 connects the AP idle-thread admission handshake to the guarded
 paging_smp_cpu_online API. Admission requires the BSP-installed immutable
@@ -19,12 +11,13 @@ The AP publishes ONLINE before enabling interrupts; BSP waits for the AP's
 interrupt-ready flag and verifies online_count == 2. Native validation is
 pending for this milestone.
 
-## Previous completed milestone — Stage 3 AP-local initial idle thread (Milestone 198)
+## Latest completed milestone — Stage 3 AP-local initial idle thread (Milestone 198)
 
 M198 builds a normalized 176-byte IRET frame for the AP's first idle thread
 inside its private RSP0 stack slice. The AP enters it with IRETQ and IF clear,
 publishes scheduler state RUNNING, and waits for an explicit admission request.
-The AP remains OFFLINE until M199.
+The AP remains OFFLINE until M199. Native validation run #2909 passed all
+required gates.
 
 ## Previous completed milestone — Stage 3 AP-local scheduler context preparation (Milestone 197)
 
