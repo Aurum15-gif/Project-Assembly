@@ -134,9 +134,11 @@ scheduler_thread_b_output: db 'B', 13, 10, 0
 
 section .bss nobits alloc noexec write align=16
 alignb 8
-kernel_scheduler_switch_frame: resq 1
+kernel_scheduler_switch_frame:
+    resq 1
 kernel_scheduler_thread_frames: resq 2
-kernel_scheduler_enabled: resb 1
+kernel_scheduler_enabled:
+    resb 1
 kernel_scheduler_started: resb 1
 kernel_scheduler_current: resb 1
 kernel_scheduler_last_output: resb 1
