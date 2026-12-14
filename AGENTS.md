@@ -15,11 +15,12 @@ Status column is empty. **Stages, not milestone numbers, decide what is next.**
 A stage is done only when its automated test passes; never claim a stage or
 1.0 is reached without that test.
 
-- **Current stage: Stage 2 (scheduler and kernel threads).** Stage 0 is
-  done (M181); Stage 1 is done (M184).
+- **Current stage: Stage 3 (multicore: AP startup, per-CPU state, TLB
+  shootdown).** Stage 0 is done (M181), Stage 1 is done (M184), and Stage 2
+  is done (M187).
 - **M182 (firmware-table aperture) is closed and is not required by any stage.**
-  Do not continue it, and do not treat it as blocking anything. M183 and later
-  milestones are Stage 1 work.
+  Do not continue it, and do not treat it as blocking anything. M183-M185
+  completed Stage 1; M187 completed Stage 2.
 - If a stage needs something earlier code lacks, add it as part of that stage's
   work; do not go back and open a new side project.
 
