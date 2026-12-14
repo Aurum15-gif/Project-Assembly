@@ -3155,7 +3155,6 @@ ap_startup_map_page:
     mov eax, AP_TRAMPOLINE_MAP_ADAPTER_RESULT_EXISTING
     jmp .map_callback_return
 .map_callback_invalid:
-    mov dword [rel ap_startup_map_callback_status], 1
 .map_callback_failed:
     mov eax, AP_TRAMPOLINE_MAP_ADAPTER_RESULT_FAILED
 .map_callback_return:
