@@ -1170,8 +1170,24 @@ if "kernel/mm/paging_commit_full.asm" not in BUILD or "kernel-paging-commit-full
     raise AssertionError("Full paging commit module is not included in the kernel build")
 if "kernel-paging-commit-full.o" not in (ROOT / "build.sh").read_text():
     raise AssertionError("Full paging commit object is not linked into the kernel")
-if "call paging_commit_map_4k_full" in KERNEL or "call paging_commit_map_full" in KERNEL:
-    raise AssertionError("Full inactive-root page-table commit must remain opt-in, not run at startup")
+# Startup may use the full commit backend only through the bounded AP
+# one-page mapping adapter. It must not expose the backend to other startup
+# paths or bypass the resource mapper's page-by-page verifier/ledger.
+commit_call = "call paging_commit_map_full"
+if KERNEL.count(commit_call) != 1:
+    raise AssertionError("Exactly one guarded AP startup mapping commit is required")
+map_adapter = KERNEL.split("ap_startup_map_page:", 1)[1].split(
+    ".map_callback_plan_error:", 1
+)[0]
+if commit_call not in map_adapter:
+    raise AssertionError("Full page-table commit must remain inside the AP page mapper")
+for token in (
+    "call paging_plan_map_4k", "PAGING_PLAN_FLAG_MISSING",
+    "AP_TRAMPOLINE_STARTUP_MAP_CONTEXT.commit_context",
+    "PAGING_MAP_FLAG_WRITE", "PAGING_MAP_FLAG_NO_EXECUTE",
+):
+    if token not in map_adapter:
+        raise AssertionError(f"AP mapping adapter lost required guard: {token}")
 if "PAGING_SPACE_MAP_MASK           0x7" not in PAGING_INFO:
     raise AssertionError("The 4-KiB address-space ledger must not accept 2-MiB map flags")
 if "tools/test_paging_full_commit.py" not in makefile or "tools/test_paging_full_commit.py" not in makefile.split("py_compile", 1)[1]:
