@@ -11,13 +11,29 @@ import unittest
 from unittest import mock
 
 import native_validation_report as report_module
-from qemu_boot_test import APIC_TIMER_MARKER, BOOT_PROGRESS_MARKERS, READY_MARKER, FATAL_MARKERS
-
-# A complete boot log: the timer marker carries its 16-hex-digit tick count.
-BOOT_LOG_LINES = tuple(
-    f"{marker} 00000000000003E8" if marker == APIC_TIMER_MARKER else marker
-    for marker in BOOT_PROGRESS_MARKERS
+from qemu_boot_test import (
+    APIC_TIMER_MARKER,
+    BOOT_PROGRESS_MARKERS,
+    FATAL_MARKERS,
+    READY_MARKER,
+    SCHEDULER_MARKER,
+    SCHEDULER_OUTPUT_SEQUENCE,
 )
+
+# A complete boot log includes the timer count and real thread-output gate.
+def _boot_log_lines() -> tuple[str, ...]:
+    lines = []
+    for marker in BOOT_PROGRESS_MARKERS:
+        if marker == APIC_TIMER_MARKER:
+            lines.append(f"{marker} 00000000000003E8")
+        elif marker == SCHEDULER_MARKER:
+            lines.extend((SCHEDULER_OUTPUT_SEQUENCE, marker))
+        else:
+            lines.append(marker)
+    return tuple(lines)
+
+
+BOOT_LOG_LINES = _boot_log_lines()
 from qemu_fault_delivery_test import NMI_DELIVERY_MARKER
 from qemu_mce_delivery_test import MCE_DELIVERY_MARKER
 from qemu_double_fault_delivery_test import DOUBLE_FAULT_DELIVERY_MARKER
