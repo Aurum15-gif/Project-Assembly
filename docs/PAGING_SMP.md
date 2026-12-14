@@ -64,6 +64,24 @@ agreement, request/acknowledgement equality while idle, root membership, and
 zeroed unused CPU slots. It also checks callback/flag consistency and refuses
 all changes while a shootdown is pending or poisoned.
 
+## BSP kernel-root metadata handoff
+
+Kernel-root activation changes the active root-set descriptor from the
+firmware-covered root to a kernel-covered root. The BSP CPU record is created
+earlier by `paging_smp_init`, while the firmware root is still active, so its
+`active_root_physical` field must be rebased after CR3 changes. M188 calls
+`paging_smp_bsp_root_handoff` immediately after successful kernel-root
+activation, under the owner-verified mutation lock with IF clear.
+
+This narrow handoff requires exactly one online CPU (the BSP), no installed
+IPI callback, an empty shootdown mailbox, a current CR3 matching the registered
+active kernel-covered root, and a valid BSP CPU descriptor. It updates the
+BSP's active-root physical address, root generation, paging mode, and virtual
+address width. It intentionally does not call the general reclamation gate:
+that gate correctly rejects the stale firmware-root record until this
+one-time transition completes. The ordinary root-change API retains its
+stronger post-handoff checks.
+
 ## IPI transport callback
 
 `paging_smp_set_ipi_sender` installs one write-once callback while exactly one
