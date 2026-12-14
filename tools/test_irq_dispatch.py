@@ -243,7 +243,7 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("out dx, al\n    mov al, ah\n    out dx, al", interval)
         self.assertIn("mov dx, 0x61\n    in al, dx\n    or al, 0x01\n    out dx, al", interval)
         self.assertIn("test al, 0x20", wait)
-        self.assertEqual(interval.count("out dx, al"), 4)
+        self.assertEqual(interval.count("out dx, al"), 5)
         self.assertEqual(interval.count("in al, dx"), 2)
         self.assertIn("loop .apic_timer_second_loop", idle)
         self.assertLess(
