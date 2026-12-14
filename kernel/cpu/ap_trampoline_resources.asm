@@ -37,6 +37,8 @@ EXTERN ap_trampoline_validate_canonical
 EXTERN paging_space_validate_pair
 EXTERN paging_guard_reserve
 EXTERN paging_guard_release
+EXTERN ap_startup_map_transaction_entry_ptr
+EXTERN ap_startup_map_transaction_loop_ptr
 EXTERN paging_space_validate_ledger
 EXTERN paging_space_ranges_disjoint
 EXTERN paging_space_register_verified
@@ -1140,6 +1142,7 @@ ap_trampoline_resources_map_entry:
     cld
     mov [rsp + 192], r10d          ; explicit recovery entry mode
     mov r12, rdi                   ; transaction journal
+    mov [rel ap_startup_map_transaction_entry_ptr], r12
     mov r13, rsi                   ; allocated resources
     mov r14, rdx                   ; launch request
     mov r15, rcx                   ; address-space information
@@ -2057,6 +2060,7 @@ ap_trampoline_resources_map_entry:
     mov dword [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.state], AP_TRAMPOLINE_MAP_TXN_STATE_MAPPING_CPU_LOCAL
     mov qword [rsp + 128], 0
 .map_local_loop:
+    mov [rel ap_startup_map_transaction_loop_ptr], r12
     mov rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_mapped_count]
     cmp rax, [r12 + AP_TRAMPOLINE_MAP_TRANSACTION.cpu_local_page_count]
     jae .map_success
