@@ -2437,10 +2437,22 @@ for earlier, later in (
         raise AssertionError(f"BSP APIC startup ordering is invalid: {earlier} must precede {later}")
 if KERNEL.count("call acpi_discover") != 1 or KERNEL.count("call madt_parse") != 1:
     raise AssertionError("ACPI root and MADT discovery must each execute exactly once")
-if ("call ap_trampoline_prepare" in KERNEL or
-        "call apic_send_startup_sequence" in KERNEL or
+if ("call ap_trampoline_resources_bind" not in KERNEL or
+        "call ap_trampoline_prepare" not in KERNEL or
+        "serial_ap_trampoline_ready" not in KERNEL or
+        "serial_ap_trampoline_skipped" not in KERNEL):
+    raise AssertionError("M193 AP resource binding and READY mailbox preparation are not connected to startup")
+if ("call apic_send_startup_sequence" in KERNEL or
+        "call apic_send_sipi_sequence" in KERNEL or
         "APIC_ICR_STARTUP_BASE" in KERNEL):
-    raise AssertionError("SIPI delivery and trampoline preparation must remain disconnected during resource-only startup")
+    raise AssertionError("M193 must prepare a READY mailbox without sending SIPI")
+for earlier, later in (
+    ("call apic_send_init_sequence", "call ap_trampoline_resources_bind"),
+    ("call ap_trampoline_resources_bind", "call ap_trampoline_prepare"),
+    ("call ap_trampoline_prepare", "serial_ap_trampoline_ready"),
+):
+    if earlier not in KERNEL or later not in KERNEL or KERNEL.index(earlier) >= KERNEL.index(later):
+        raise AssertionError(f"M193 AP launch preparation ordering is invalid: {earlier} must precede {later}")
 if ("call ap_trampoline_resources_allocate" not in KERNEL or
         "serial_ap_startup_resources_ready" not in KERNEL or
         "PAGE_OWNER_AP_STACK" not in KERNEL or
