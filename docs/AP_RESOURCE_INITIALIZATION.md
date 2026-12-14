@@ -133,4 +133,6 @@ The startup supplies the physical identity aliases in the still-active UEFI
 root, checks the initializer's result and the two new access-registry rows,
 and reads back every qword in both extents to verify the zeroing side effect.
 The target kernel root is still inactive; no AP entry binding, mailbox
-preparation, SIPI delivery, or online admission occurs in M192.
+preparation, SIPI delivery, or online admission occurs in M192. Immediately
+after the later CR3 handoff, startup invalidates this UEFI-root identity-alias
+registry so no caller can reuse stale alias evidence under the kernel root.
