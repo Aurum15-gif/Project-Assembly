@@ -73,3 +73,24 @@ The AP idle thread publishes RUNNING after IRETQ, then waits with IF clear for t
 ## Remote TLB invalidation before scheduler startup (Milestone 200)
 
 Once M199 has admitted the AP and enabled its local APIC/IF, BSP acquires the owner-aware mutation lock and issues a bounded GLOBAL invalidation through `paging_smp_tlb_shootdown`. The BSP's local mailbox is serviced synchronously; the AP receives the real 0xF1 fixed IPI, validates the request and root-set generation, invalidates its local TLB (including global translations), and publishes the matching acknowledgement generation. BSP verifies the AP's request/ack generation and zero last_error, confirms the pending barrier is clear, then releases the lock and starts the BSP scheduler. This is a global TLB synchronization barrier after AP startup; future PTE mutations will use the same protocol before reclaiming pages. At M200 the AP had no timer or preemptive dispatch; M201 adds AP-local timer delivery but still does not enable AP preemption.
+
+## AP-local preemptive dispatch (Milestone 202)
+
+M202 gives the first admitted AP two independently preempted kernel threads.
+Its retained stack grows to six 4-KiB pages. The RSP0 stack occupies the page
+ending at stack_top; IST1, IST2, and IST3 retain the next three pages below it.
+Thread A and thread B use the fifth and sixth pages, respectively, so neither
+thread stack aliases an exception stack. Their normalized IRQ_FRAMEs are
+prepared only after online admission, leaving the M198 arrival frame and
+M199 admission checks unchanged.
+
+The AP's vector-33 callback validates the APIC ID using the interrupted
+frame's R12 CPU-local pointer, increments the local tick count, sends EOI,
+saves the interrupted frame into the outgoing thread's slot, and returns the
+next CPU-local frame. The vector-33 ISR restores that frame and returns with
+IRETQ; it never reads or clears the BSP scheduler switch-frame. Threads A and
+B each write one lowercase character and halt until preempted. The QEMU gate
+requires their real serial output to contain a-b-a-b and requires the BSP
+readiness marker to name the same APIC ID as online admission and timer
+delivery. This milestone covers the first AP only; all-QEMU-vCPU admission
+and scheduling remain outstanding.
