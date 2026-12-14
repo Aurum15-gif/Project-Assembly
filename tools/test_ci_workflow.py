@@ -7,12 +7,14 @@ from pathlib import Path
 
 ROOT = Path(__file__).resolve().parents[1]
 WORKFLOW = ROOT / ".github" / "workflows" / "native-validation.yml"
+AUTO_MERGE_WORKFLOW = ROOT / ".github" / "workflows" / "auto-merge.yml"
 
 
 class NativeValidationWorkflowTests(unittest.TestCase):
     @classmethod
     def setUpClass(cls) -> None:
         cls.source = WORKFLOW.read_text(encoding="utf-8")
+        cls.auto_merge_source = AUTO_MERGE_WORKFLOW.read_text(encoding="utf-8")
         cls.bootstrap = (ROOT / "tools" / "bootstrap_toolchain.sh").read_text(encoding="utf-8")
 
     def test_workflow_has_automatic_and_manual_triggers(self) -> None:
@@ -152,6 +154,12 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         for token in forbidden:
             with self.subTest(token=token):
                 self.assertNotIn(token, self.source)
+
+    def test_auto_merge_uses_python_rest_api_without_gh_cli(self) -> None:
+        self.assertIn("python3 .github/scripts/auto_merge.py", self.auto_merge_source)
+        self.assertIn("GITHUB_TOKEN: ${{ github.token }}", self.auto_merge_source)
+        self.assertNotIn("gh api", self.auto_merge_source)
+        self.assertNotIn("gh pr merge", self.auto_merge_source)
 
 
 if __name__ == "__main__":
