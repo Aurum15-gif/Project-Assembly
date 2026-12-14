@@ -2,15 +2,22 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — Stage 3 AP-local scheduler initialization (Milestone 197)
+## Current milestone — Stage 3 AP-local idle-thread entry (Milestone 198)
 
-M197 initializes a scheduler context in the first AP's CPU-local record after
-its private descriptors and local cache policy have passed qualification. It
-publishes a known idle entry and retained AP stack, zeroes the current-thread
-and tick fields, and marks the context READY but explicitly OFFLINE. The AP
-still has IF clear and is not admitted to the online CPU inventory.
+M198 builds a normalized 176-byte IRET frame for the AP's first idle thread
+inside its private RSP0 stack slice. The AP enters that frame with IRETQ and
+IF clear, publishes scheduler state RUNNING from the idle-thread entry, and
+parks with HLT. BSP validates the frame and matching APIC ID before accepting
+startup. The AP remains OFFLINE and outside the online CPU inventory; no AP
+timer or preemptive dispatch is enabled.
 
-## Latest completed milestone — Stage 3 AP-local cache qualification (Milestone 196)
+## Latest completed milestone — Stage 3 AP-local scheduler context preparation (Milestone 197)
+
+M197 initializes the AP-local scheduler metadata after descriptor and cache
+qualification, recording the idle entry and retained stack with READY/OFFLINE
+state, no current thread, and zero ticks.
+
+## Previous completed milestone — Stage 3 AP-local cache qualification (Milestone 196)
 
 M196 installs the BSP's validated PAT and fixed/variable MTRRs on the AP with
 caching disabled, enables normal caching, captures the AP's own CPU/paging/
