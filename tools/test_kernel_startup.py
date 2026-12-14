@@ -519,10 +519,16 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertGreaterEqual(post_handoff.count("call paging_walk_virtual"), 3)
         self.assertIn("call direct_map_resolve_table", post_handoff)
 
-    def test_kernel_idle_marker_is_emitted_from_idle_path(self) -> None:
+    def test_kernel_idle_marker_follows_scheduler_ready_marker(self) -> None:
         idle = SOURCE.split("kernel_idle:", 1)[1].split("kernel_halt:", 1)[0]
-        self.assertIn("serial_kernel_idle", idle)
-        self.assertLess(idle.index("arch_serial_write"), idle.index("hlt"))
+        self.assertNotIn("serial_kernel_idle", idle)
+        report = SOURCE.split("kernel_scheduler_report_ready:", 1)[1].split(
+            "; draw_text input:", 1
+        )[0]
+        self.assertIn("lea rdi, [rel serial_scheduler_ready]", report)
+        self.assertIn("lea rdi, [rel serial_kernel_idle]", report)
+        self.assertLess(report.index("serial_scheduler_ready"), report.index("serial_kernel_idle"))
+        self.assertEqual(report.count("call arch_serial_write"), 2)
 
 
 if __name__ == "__main__":
