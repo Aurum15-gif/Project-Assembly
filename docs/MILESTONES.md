@@ -281,3 +281,4 @@ Notes:
 | M266 | prctl PR_SET_NAME / PR_GET_NAME: a 16-byte task name (at most 15 characters, NUL-padded, default "init"); unreadable or unwritable name buffers return -EFAULT, other options -EINVAL | main commits |
 | M267 | getresuid, getresgid, getgroups: real, effective and saved IDs are all 0 (root), with every pointer checked before any write (-EFAULT); root has no supplementary groups, so getgroups returns 0 (negative size -EINVAL) | main commits |
 | M268 | getrlimit, setrlimit: the old rlimit calls share the fixed prlimit64 limits from M243 (stack size, NOFILE 1024, the rest RLIM_INFINITY); setrlimit returns -EPERM as limits cannot change yet; bad resource -EINVAL, unwritable rlim -EFAULT | main commits |
+| M269 | wait4, waitid: the one process has no children, so valid calls return -ECHILD; unknown option bits, an idtype above P_PIDFD, or waitid without WEXITED/WSTOPPED/WCONTINUED return -EINVAL | main commits |
