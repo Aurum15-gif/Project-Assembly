@@ -20,6 +20,10 @@ ext4/NVMe cache.
   layouts, inline data, encryption/casefolding, and unknown incompat bits are
   rejected before cached metadata is parsed. The reference model tests every
   subset of the accepted mask plus known unsupported and unknown bits.
+- The superblock creator OS must be Linux before inode `osd2` high words are
+  interpreted as UID/GID. Other ext4 creator layouts assign different meanings
+  to those fields; the reference-model regression rejects non-Linux and
+  out-of-range creator identifiers.
 - The cached root-directory and regular-file metadata now combine the low and
   high 16-bit Linux ext4 UID/GID inode fields, preserving full 32-bit ownership
   values through `fstat` and `statx` rather than truncating IDs above 65535.
