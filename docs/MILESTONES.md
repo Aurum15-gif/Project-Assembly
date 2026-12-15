@@ -335,3 +335,4 @@ Notes:
 | M320 | fadvise64 returns ESPIPE on pipes and EINVAL on the console/eventfds; readahead returns EBADF for closed or write-only fds and otherwise EINVAL (no regular files) | main commits |
 | M321 | sync_file_range (EBADF, EINVAL for bad flags/range, else ESPIPE) and fallocate (EBADF, EINVAL, EOPNOTSUPP, pipe EBADF/ESPIPE, else ENODEV) with no regular files | main commits |
 | M322 | unshare accepts the no-op VM/FS/FILES/SIGHAND/THREAD/SYSVSEM flags and rejects namespace or unknown bits with EINVAL; setns returns EBADF or EINVAL (no namespace fds) | main commits |
+| M323 | init_module/finit_module/delete_module need CAP_SYS_MODULE; with no loader they return ENOEXEC (after length/EFAULT checks), EINVAL/EBADF, and EFAULT/ENOENT | main commits |

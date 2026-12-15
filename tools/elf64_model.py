@@ -785,6 +785,11 @@ LINUX_SYS_FADVISE64 = 221
 LINUX_SYS_SYNC_FILE_RANGE = 277
 LINUX_SYS_FALLOCATE = 285
 LINUX_SYS_UNSHARE = 272
+LINUX_SYS_INIT_MODULE = 175
+LINUX_SYS_DELETE_MODULE = 176
+LINUX_SYS_FINIT_MODULE = 313
+LINUX_CAP_SYS_MODULE = 16
+LINUX_ENOEXEC = 8
 LINUX_SYS_SETNS = 308
 LINUX_UNSHARE_NOOP_FLAGS = 0x00050F00
 LINUX_ENODEV = 19
@@ -1273,6 +1278,24 @@ class BootstrapSyscallState:
             self.exit_status = arg0 & 0xFF
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
 
+        if syscall_number in (LINUX_SYS_INIT_MODULE, LINUX_SYS_FINIT_MODULE, LINUX_SYS_DELETE_MODULE):
+            # M323: no module loader and no loaded modules.
+            if not self.cap_effective >> LINUX_CAP_SYS_MODULE & 1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+            readable = lambda a, n: any(low <= a and a + n <= high for low, high in readable_ranges)
+            if syscall_number == LINUX_SYS_INIT_MODULE:
+                if arg1 >= 64 and not readable(arg0, arg1):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOEXEC)
+            if syscall_number == LINUX_SYS_FINIT_MODULE:
+                if arg2 & 0xFFFFFFFF & ~7:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                if arg0 not in self.fds:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if not readable(arg0, 1):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
         if syscall_number == LINUX_SYS_UNSHARE:
             # M322: sharing-related flags are no-ops; no namespaces exist.
             if arg0 & ~LINUX_UNSHARE_NOOP_FLAGS:

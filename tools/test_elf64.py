@@ -6,6 +6,10 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_ENOEXEC,
+    LINUX_SYS_DELETE_MODULE,
+    LINUX_SYS_FINIT_MODULE,
+    LINUX_SYS_INIT_MODULE,
     LINUX_SYS_SETNS,
     LINUX_SYS_UNSHARE,
     LINUX_ENODEV,
@@ -1618,6 +1622,20 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_UNSHARE, arg0=0x20000).return_value, -LINUX_EINVAL)
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_SETNS, arg0=9).return_value, -LINUX_EBADF)
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_SETNS, arg0=0).return_value, -LINUX_EINVAL)
+
+    def test_module_calls_without_a_loader(self) -> None:
+        state = BootstrapSyscallState()
+        d = lambda n, **kw: self._dispatch(state, syscall_number=n, **kw).return_value
+        self.assertEqual(d(LINUX_SYS_INIT_MODULE, arg0=self.TEXT_START, arg1=8), -LINUX_ENOEXEC)
+        self.assertEqual(d(LINUX_SYS_INIT_MODULE, arg0=8, arg1=64), -LINUX_EFAULT)
+        self.assertEqual(d(LINUX_SYS_INIT_MODULE, arg0=self.TEXT_START, arg1=64), -LINUX_ENOEXEC)
+        self.assertEqual(d(LINUX_SYS_FINIT_MODULE, arg0=0, arg1=0, arg2=8), -LINUX_EINVAL)
+        self.assertEqual(d(LINUX_SYS_FINIT_MODULE, arg0=9, arg1=0, arg2=0), -LINUX_EBADF)
+        self.assertEqual(d(LINUX_SYS_FINIT_MODULE, arg0=0, arg1=0, arg2=0), -LINUX_EINVAL)
+        self.assertEqual(d(LINUX_SYS_DELETE_MODULE, arg0=8, arg1=0), -LINUX_EFAULT)
+        self.assertEqual(d(LINUX_SYS_DELETE_MODULE, arg0=self.TEXT_START, arg1=0), -LINUX_ENOENT)
+        state.cap_effective = 0
+        self.assertEqual(d(LINUX_SYS_DELETE_MODULE, arg0=self.TEXT_START, arg1=0), -LINUX_EPERM)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
