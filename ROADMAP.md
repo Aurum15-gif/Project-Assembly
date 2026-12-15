@@ -190,7 +190,7 @@ block, rejecting malformed record chains. M389 maps logical blocks through
 multiple initialized extents in an inline depth-zero extent leaf, including
 sparse holes. M390 adds path-based `stat`, `lstat`, and nonempty-path
 `newfstatat` for `/hello.txt` (or root-relative `hello.txt`); `AT_EMPTY_PATH`
-works for open descriptors, but its `AT_FDCWD` form remains unsupported.
+works for open descriptors, but its `AT_FDCWD` and null-path forms remain unsupported.
 These are bounded bootstrap slices, not general filesystem path resolution. The BusyBox test still reports `BUSYBOX_NOT_RUN`:
 indexed extents, multi-block directory walking, general path traversal and
 `execve` are not implemented, so Stage 6 remains incomplete.
@@ -221,7 +221,7 @@ done-when test. Work on the real gaps, in this order:
    depth-zero extent leaf; indexed extent trees remain unsupported. M390
    resolves `stat`/`lstat` and nonempty-path `newfstatat` for cached
    `/hello.txt`, preserving `AT_EMPTY_PATH` for open descriptors (the
-   `AT_FDCWD` empty-path form remains unsupported). Next implement
+   `AT_FDCWD` and null-path forms remain unsupported). Next implement
    indexed extent-tree walking and multi-block directory iteration, then
    general path-component resolution, directory descriptors, `openat`
    relative to directory fds and `getdents64`. Add the remaining
