@@ -26,6 +26,10 @@ ext4/NVMe cache.
   interpreted as UID/GID. Other ext4 creator layouts assign different meanings
   to those fields; the reference-model regression rejects non-Linux and
   out-of-range creator identifiers.
+- A standalone Python reproduction of the 48-bit ext4 `i_blocks` decoder passed
+  8 cases, covering high-word preservation, ordinary 512-byte units, `HUGE_FILE`
+  conversion at 1 KiB/4 KiB block sizes, and invalid flag/geometry combinations.
+  This is supplemental and is not a run of the repository test suite.
 - Cached `st_blocks` now combines the Linux ext4 32-bit low and 16-bit high
   `i_blocks` words. For `EXT4_HUGE_FILE_FL`, it validates the superblock's
   `HUGE_FILE` feature and converts filesystem-block units to 512-byte stat
