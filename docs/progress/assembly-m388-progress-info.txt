@@ -113,7 +113,7 @@ malformed-hit, and malformed-miss cases. This probe is supplemental and is not
 a run of the repository reference-model test suite.
 
 A standalone Python reproduction of the bounded inode-location helper passed
-23 assertions covering inode offsets, inode-table block transitions, group
+24 assertions covering inode offsets, inode-table block transitions, group
 descriptor size limits and cache boundaries, inodes-per-group minimum/maximum,
 a former 32-bit multiplication-wrap candidate, invalid record geometry,
 filesystem bounds, and physical-address addition overflow. This probe is
