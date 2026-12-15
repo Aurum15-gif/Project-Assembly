@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_SYSFS,
     LINUX_SYS_USELIB,
     LINUX_SYS_USTAT,
     LINUX_SYS_QUOTACTL,
@@ -1846,6 +1847,15 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(LINUX_SYS_USELIB, arg0=0x7000_0000), -LINUX_ENOENT)
         self.assertEqual(call(LINUX_SYS_USELIB, arg0=0x6000_0000), -LINUX_EFAULT)
         self.assertEqual(call(LINUX_SYS_USTAT, arg0=0x803, arg1=0x7000_0000), -LINUX_EINVAL)
+
+    def test_sysfs_without_filesystem_types(self) -> None:
+        state = BootstrapSyscallState()
+        call = lambda **kw: self._dispatch(state, syscall_number=LINUX_SYS_SYSFS, readable_ranges=((0x7000_0000, 0x7000_1000),), **kw).return_value
+        self.assertEqual(call(arg0=3), 0)
+        self.assertEqual(call(arg0=2, arg1=0, arg2=0x7000_0000), -LINUX_EINVAL)
+        self.assertEqual(call(arg0=1, arg1=0x7000_0000), -LINUX_EINVAL)
+        self.assertEqual(call(arg0=1, arg1=0x6000_0000), -LINUX_EFAULT)
+        self.assertEqual(call(arg0=4), -LINUX_EINVAL)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

@@ -7268,6 +7268,8 @@ kernel_user_exit_handler:
     je .sys_mseal
     cmp rax, LINUX_SYS_QUOTACTL
     je .sys_quotactl
+    cmp rax, LINUX_SYS_SYSFS
+    je .sys_sysfs
     cmp rax, LINUX_SYS_USELIB
     je .sys_path_rdi_enoent
     cmp rax, LINUX_SYS_USTAT
@@ -8377,6 +8379,22 @@ kernel_user_exit_handler:
     ; M339: uselib(path) looks its library up (-ENOENT, -EFAULT or
     ; -ENAMETOOLONG: there are no files); ustat(dev, ubuf) finds no
     ; mounted block device for any dev (-EINVAL).
+.sys_sysfs:
+    ; M340: sysfs(option, arg1, arg2) with no filesystem types registered.
+    ; Option 3 counts them (0); option 2 indexes past the end (-EINVAL);
+    ; option 1 reads a type name (-EFAULT if unreadable) and finds no
+    ; match (-EINVAL); other options are -EINVAL.
+    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp eax, 3
+    je .sys_ret_zero
+    cmp eax, 1
+    jne .sys_dup_einval
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 1
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    jmp .sys_dup_einval
 .sys_quotactl:
     ; M338: quotactl(cmd, special, id, addr). A quota type past PRJQUOTA
     ; is -EINVAL; Q_SYNC with no device syncs every filesystem (none has
