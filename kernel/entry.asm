@@ -9367,13 +9367,10 @@ kernel_user_exit_handler:
 .sys_open_path_ready:
     test r14d, r14d
     jz .sys_ret_enoent
-    ; An absolute pathname is rooted at inode 2 and ignores dirfd.
+    ; Absolute paths start at inode 2 and ignore dirfd. The bounded walker
+    ; also folds repeated separators and root-relative "."/".." components.
     cmp byte [r13], '/'
     jne .sys_open_relative
-    cmp r14d, 1
-    je .sys_open_root
-    inc r13
-    dec r14d
     jmp .sys_open_component
 .sys_open_relative:
     cmp r12, LINUX_AT_FDCWD
@@ -9398,45 +9395,59 @@ kernel_user_exit_handler:
     cmp qword [rcx + LINUX_EXT4_FD_OFFSET], EXT4_ROOT_INODE
     jne .sys_ret_enotdir
 .sys_open_component:
-    ; This slice resolves one name directly beneath the root directory.
-    test r14d, r14d
-    jz .sys_ret_enoent
-    cmp byte [r13], '/'
-    je .sys_ret_enoent
-    xor ecx, ecx
+    xor r8d, r8d
+.sys_open_skip_slashes:
+    cmp r8d, r14d
+    jae .sys_open_root
+    cmp byte [r13 + r8], '/'
+    jne .sys_open_component_scan_start
+    inc r8d
+    jmp .sys_open_skip_slashes
+.sys_open_component_scan_start:
+    mov r9d, r8d
 .sys_open_component_scan:
-    cmp ecx, r14d
+    cmp r8d, r14d
     jae .sys_open_component_ready
-    cmp byte [r13 + rcx], '/'
-    je .sys_ret_enoent
-    inc ecx
+    cmp byte [r13 + r8], '/'
+    je .sys_open_component_ready
+    inc r8d
     jmp .sys_open_component_scan
 .sys_open_component_ready:
-    ; At the cached root, both dot components resolve to inode 2.
-    cmp r14d, 1
-    je .sys_open_dot
-    cmp r14d, 2
+    mov ecx, r8d
+    sub ecx, r9d
+    ; A "." or ".." component stays at the cached root; consume separators
+    ; and continue so "./hello.txt" and "../hello.txt" resolve there too.
+    cmp ecx, 1
+    jne .sys_open_check_dotdot
+    cmp byte [r13 + r9], '.'
+    je .sys_open_root_component
+.sys_open_check_dotdot:
+    cmp ecx, 2
     jne .sys_open_file
-    cmp byte [r13], '.'
-    jne .sys_open_file
-    cmp byte [r13 + 1], '.'
-    je .sys_open_root
-    jmp .sys_open_file
-.sys_open_dot:
-    cmp byte [r13], '.'
-    je .sys_open_root
+    cmp word [r13 + r9], 0x2E2E
+    je .sys_open_root_component
 .sys_open_file:
-    cmp r14d, ext4_hello_name_len
+    cmp ecx, ext4_hello_name_len
     jne .sys_ret_enoent
-    lea rdi, [r13]
+    ; The only cached non-directory object cannot be a path prefix.
+    cmp r8d, r14d
+    jne .sys_ret_enotdir
+    lea rdi, [r13 + r9]
     lea rsi, [rel ext4_hello_name]
     mov ecx, ext4_hello_name_len
     cld
     repe cmpsb
     jne .sys_ret_enoent
-    mov rdi, r13
-    mov esi, r14d
+    lea rdi, [r13 + r9]
+    mov esi, ext4_hello_name_len
     call ext4_root_lookup
+    jmp .sys_open_lookup_done
+.sys_open_root_component:
+    cmp r8d, r14d
+    je .sys_open_root
+    inc r8d
+    jmp .sys_open_skip_slashes
+.sys_open_lookup_done:
     test eax, eax
     jz .sys_ret_enoent
     cmp eax, [rel ext4_file_inode_num]
