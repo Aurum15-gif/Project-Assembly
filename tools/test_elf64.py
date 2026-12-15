@@ -1281,6 +1281,18 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(self._dispatch(state, syscall_number=274, arg0=2, arg1=0x9000, arg2=0x9008, writable_ranges=w).return_value, -3)
         self.assertEqual(self._dispatch(state, syscall_number=274, arg0=1, arg1=0x9000, arg2=0x9010, writable_ranges=w).return_value, -14)
 
+    def test_setuid_setgid_change_credentials_and_drop_capabilities(self) -> None:
+        state = BootstrapSyscallState()
+        d = lambda n, a0=0: self._dispatch(state, syscall_number=n, arg0=a0).return_value
+        self.assertEqual((d(106, 100), d(104), d(108)), (0, 100, 100))
+        self.assertEqual((d(105, 2**32 - 1), d(105, 1000)), (-22, 0))
+        self.assertEqual((d(102), d(107)), (1000, 1000))
+        self.assertEqual((state.cap_effective, state.cap_permitted), (0, 0))
+        self.assertEqual((d(105, 0), d(105, 1000), d(106, 5)), (-1, 0, -1))
+        w = ((0x9000, 0x900C),)
+        r = self._dispatch(state, syscall_number=118, arg0=0x9000, arg1=0x9004, arg2=0x9008, writable_ranges=w)
+        self.assertEqual(r.output, (1000).to_bytes(4, "little") * 3)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

@@ -750,6 +750,10 @@ LINUX_SYS_SCHED_RR_GET_INTERVAL = 148
 LINUX_SYS_IOPRIO_SET = 251
 LINUX_SYS_IOPRIO_GET = 252
 LINUX_SYS_GET_ROBUST_LIST = 274
+LINUX_SYS_SETUID = 105
+LINUX_SYS_SETGID = 106
+LINUX_CAP_SETGID = 6
+LINUX_CAP_SETUID = 7
 LINUX_ENOTDIR = 20
 LINUX_SYS_CLOSE = 3
 LINUX_SYS_READ = 0
@@ -1043,6 +1047,8 @@ class BootstrapSyscallState:
     membarrier_registered: bool = False
     sched_policy: int = 0
     ioprio: int = 0
+    uids: list = field(default_factory=lambda: [0, 0, 0])
+    gids: list = field(default_factory=lambda: [0, 0, 0])
     personality: int = 0
     cap_effective: int = (0x1FF << 32) | 0xFFFFFFFF
     cap_permitted: int = (0x1FF << 32) | 0xFFFFFFFF
@@ -1797,6 +1803,31 @@ class BootstrapSyscallState:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+        if syscall_number in (LINUX_SYS_SETUID, LINUX_SYS_SETGID):
+            # M295: with CAP_SETUID/CAP_SETGID the real, effective and saved
+            # IDs all change; without it only the effective ID may move, and
+            # only to the real or saved ID. Leaving uid 0 drops capabilities
+            # as Linux does (no keep-caps yet).
+            ident = arg0 & 0xFFFFFFFF
+            if ident == 0xFFFFFFFF:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            is_uid = syscall_number == LINUX_SYS_SETUID
+            ids = self.uids if is_uid else self.gids
+            old = list(ids)
+            if self.cap_effective >> (LINUX_CAP_SETUID if is_uid else LINUX_CAP_SETGID) & 1:
+                ids[:] = [ident] * 3
+            elif ident in (ids[0], ids[2]):
+                ids[1] = ident
+            else:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+            if is_uid:
+                if 0 in old and 0 not in ids:
+                    self.cap_permitted = self.cap_effective = 0
+                elif old[1] == 0 and ids[1] != 0:
+                    self.cap_effective = 0
+                elif old[1] != 0 and ids[1] == 0:
+                    self.cap_effective = self.cap_permitted
+            return BootstrapSyscallResult(True, return_value=0)
         if syscall_number == LINUX_SYS_GET_ROBUST_LIST:
             # M294: report the head set_robust_list recorded and its 24-byte
             # size; output is the head then the size, 8 bytes each.
@@ -2036,11 +2067,12 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             return BootstrapSyscallResult(True, return_value=0)
         if syscall_number in (LINUX_SYS_GETRESUID, LINUX_SYS_GETRESGID):
-            # M267: real, effective and saved IDs are all 0 (root).
+            # M267: real, effective and saved IDs (M295: as setuid/setgid left them).
             for pointer in (arg0, arg1, arg2):
                 if not any(low <= pointer and pointer + 4 <= high for low, high in writable_ranges):
                     return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
-            return BootstrapSyscallResult(True, return_value=0, output=bytes(12))
+            ids = self.uids if syscall_number == LINUX_SYS_GETRESUID else self.gids
+            return BootstrapSyscallResult(True, return_value=0, output=b"".join(i.to_bytes(4, "little") for i in ids))
         if syscall_number == LINUX_SYS_PRCTL and arg0 in (1, 2, 3, 4, 23, 38, 39):
             # M282: the prctl options browser sandboxes use.
             if arg0 == 1:
@@ -2213,10 +2245,11 @@ class BootstrapSyscallState:
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number in (LINUX_SYS_GETPID, LINUX_SYS_GETTID):
             return BootstrapSyscallResult(True, return_value=LINUX_INIT_PID)
-        if syscall_number in (
-            LINUX_SYS_GETPPID, LINUX_SYS_GETUID, LINUX_SYS_GETGID,
-            LINUX_SYS_GETEUID, LINUX_SYS_GETEGID,
-        ):
+        if syscall_number == LINUX_SYS_GETPPID:
             return BootstrapSyscallResult(True, return_value=0)
+        if syscall_number in (LINUX_SYS_GETUID, LINUX_SYS_GETEUID):
+            return BootstrapSyscallResult(True, return_value=self.uids[syscall_number == LINUX_SYS_GETEUID])
+        if syscall_number in (LINUX_SYS_GETGID, LINUX_SYS_GETEGID):
+            return BootstrapSyscallResult(True, return_value=self.gids[syscall_number == LINUX_SYS_GETEGID])
 
         return BootstrapSyscallResult(True, return_value=-LINUX_ENOSYS)

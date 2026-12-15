@@ -7210,14 +7210,18 @@ kernel_user_exit_handler:
     je .sys_ret_one
     cmp rax, LINUX_SYS_GETPPID
     je .sys_ret_zero
-    cmp rax, LINUX_SYS_GETUID
-    je .sys_ret_zero
+    cmp rax, LINUX_SYS_GETUID           ; M295: IDs as setuid/setgid left them
+    je .sys_getid
     cmp rax, LINUX_SYS_GETGID
-    je .sys_ret_zero
+    je .sys_getid
     cmp rax, LINUX_SYS_GETEUID
-    je .sys_ret_zero
+    je .sys_getid
     cmp rax, LINUX_SYS_GETEGID
-    je .sys_ret_zero
+    je .sys_getid
+    cmp rax, LINUX_SYS_SETUID
+    je .sys_setid
+    cmp rax, LINUX_SYS_SETGID
+    je .sys_setid
     cmp rax, LINUX_SYS_PRLIMIT64
     je .sys_prlimit64
     cmp rax, LINUX_SYS_GETCWD
@@ -9250,12 +9254,128 @@ kernel_user_exit_handler:
     call kernel_user_range_writable
     test eax, eax
     jz .sys_misc_efault
+    lea rcx, [rel kernel_user_ids]      ; M295: real, effective, saved
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_GETRESUID
+    je .sys_getresid_ids
+    add rcx, 12
+.sys_getresid_ids:
+    mov eax, [rcx]
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov dword [rdi], 0
+    mov [rdi], eax
+    mov eax, [rcx + 4]
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov dword [rdi], 0
+    mov [rdi], eax
+    mov eax, [rcx + 8]
     mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov dword [rdi], 0
+    mov [rdi], eax
+    jmp .sys_ret_zero
+
+.sys_getid:
+    ; M295: getuid/geteuid/getgid/getegid read kernel_user_ids
+    ; (uid real, effective, saved, then gid real, effective, saved).
+    lea rcx, [rel kernel_user_ids]
+    mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
+    cmp rax, LINUX_SYS_GETUID
+    je .sys_getid_load
+    add rcx, 4
+    cmp rax, LINUX_SYS_GETEUID
+    je .sys_getid_load
+    add rcx, 8
+    cmp rax, LINUX_SYS_GETGID
+    je .sys_getid_load
+    add rcx, 4
+.sys_getid_load:
+    mov eax, [rcx]
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_setid:
+    ; M295: setuid/setgid(id). With CAP_SETUID/CAP_SETGID the real,
+    ; effective and saved IDs all become id; without it only the effective
+    ; ID may change, to the real or saved one (else -EPERM). -1 is -EINVAL.
+    ; For uids, capabilities follow Linux (no keep-caps): losing every 0 uid
+    ; clears permitted and effective; effective 0 -> non-0 clears effective;
+    ; non-0 -> 0 restores effective from permitted.
+    mov r13d, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp r13d, -1
+    je .sys_dup_einval
+    call kernel_user_caps_load
+    mov r15, rax                        ; effective
+    mov r11, rdx                        ; permitted
+    lea r12, [rel kernel_user_ids]
+    mov ecx, LINUX_CAP_SETUID
+    xor r14d, r14d                      ; 0 = uid, 1 = gid
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_SETUID
+    je .sys_setid_kind
+    add r12, 12
+    mov ecx, LINUX_CAP_SETGID
+    mov r14d, 1
+.sys_setid_kind:
+    mov r8d, [r12]
+    mov r9d, [r12 + 4]
+    mov r10d, [r12 + 8]
+    bt r15, rcx
+    jnc .sys_setid_unprivileged
+    mov [r12], r13d
+    mov [r12 + 4], r13d
+    mov [r12 + 8], r13d
+    jmp .sys_setid_stored
+.sys_setid_unprivileged:
+    cmp r13d, r8d
+    je .sys_setid_effective
+    cmp r13d, r10d
+    jne .sys_getrlimit_eperm
+.sys_setid_effective:
+    mov [r12 + 4], r13d
+.sys_setid_stored:
+    test r14d, r14d
+    jnz .sys_ret_zero
+    ; old had a 0 uid?
+    xor eax, eax
+    test r8d, r8d
+    setz al
+    test r9d, r9d
+    setz cl
+    or al, cl
+    test r10d, r10d
+    setz cl
+    or al, cl
+    ; new has a 0 uid?
+    xor edx, edx
+    cmp dword [r12], 0
+    setz dl
+    cmp dword [r12 + 4], 0
+    setz cl
+    or dl, cl
+    cmp dword [r12 + 8], 0
+    setz cl
+    or dl, cl
+    test al, al
+    jz .sys_setid_effective_rule
+    test dl, dl
+    jnz .sys_setid_effective_rule
+    xor r15d, r15d
+    xor r11d, r11d
+    jmp .sys_setid_caps
+.sys_setid_effective_rule:
+    mov eax, [r12 + 4]
+    test r9d, r9d
+    jnz .sys_setid_was_nonroot
+    test eax, eax
+    jz .sys_ret_zero
+    xor r15d, r15d
+    jmp .sys_setid_caps
+.sys_setid_was_nonroot:
+    test eax, eax
+    jnz .sys_ret_zero
+    mov r15, r11
+.sys_setid_caps:
+    mov rcx, (LINUX_CAP_HIGH_ALL << 32) | LINUX_CAP_LOW_ALL
+    xor r15, rcx
+    xor r11, rcx
+    mov [rel kernel_user_cap_effective_dropped], r15
+    mov [rel kernel_user_cap_permitted_dropped], r11
     jmp .sys_ret_zero
 
 .sys_prctl:
@@ -11104,6 +11224,7 @@ alignb 16
 kernel_user_pipes: resb LINUX_PIPE_COUNT * LINUX_PIPE_SIZE
 kernel_user_eventfds: resb LINUX_EVENTFD_COUNT * LINUX_EVENTFD_SIZE
 kernel_user_ioprio: resd 1
+kernel_user_ids: resd 6
 kernel_user_cap_effective_dropped: resq 1
 kernel_user_cap_permitted_dropped: resq 1
 kernel_user_cap_inheritable: resq 1
