@@ -3358,8 +3358,8 @@ kernel_idle:
     je .elf64_cpl3_transition_failed
 
     ; Execute the fixed ET_EXEC smoke at CPL3: one bounded hello write
-    ; followed by exit status 42 through vector 0x80. The exit handler rewrites
-    ; continuation, which reloads the kernel root outside interrupt context.
+    ; followed by exit status 42 through vector 0x80. Its exit handler rewrites
+    ; IRETQ to a CPL0 continuation, which restores the kernel root.
     call kernel_enter_user_smoke
     cmp eax, ELF64_BOOTSTRAP_TEST_EXIT_CODE
     jne .elf64_cpl3_transition_failed
