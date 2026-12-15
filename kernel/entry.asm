@@ -7038,6 +7038,10 @@ kernel_user_exit_handler:
     ; M229: identity calls. The only process is PID/TID 1, parent 0, root.
     cmp rax, LINUX_SYS_BRK
     je .sys_brk
+    cmp rax, LINUX_SYS_RT_SIGACTION
+    je .sys_rt_sigaction
+    cmp rax, LINUX_SYS_RT_SIGPROCMASK
+    je .sys_rt_sigprocmask
     cmp rax, LINUX_SYS_WRITEV
     je .sys_writev
     cmp rax, LINUX_SYS_IOCTL
@@ -7506,6 +7510,121 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 .sys_writev_efault:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_rt_sigaction:
+    ; M241: record per-signal actions (delivery is a later milestone).
+    ; The old action is copied out before the new one is installed.
+    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], LINUX_SIGSET_SIZE
+    jne .sys_signal_einval
+    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
+    lea rax, [r13 - 1]
+    cmp rax, LINUX_NSIG
+    jae .sys_signal_einval
+    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test r14, r14
+    jz .sys_sigaction_no_act
+    cmp r13, LINUX_SIGKILL
+    je .sys_signal_einval
+    cmp r13, LINUX_SIGSTOP
+    je .sys_signal_einval
+    mov rdi, r14
+    mov esi, LINUX_SIGACTION_SIZE
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_signal_efault
+.sys_sigaction_no_act:
+    mov r15, [rbx + IRQ_FRAME_RDX_OFFSET]
+    test r15, r15
+    jz .sys_sigaction_no_oact
+    mov rdi, r15
+    mov esi, LINUX_SIGACTION_SIZE
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_signal_efault
+.sys_sigaction_no_oact:
+    lea r12, [rel kernel_user_sigactions]
+    lea rax, [r13 - 1]
+    shl rax, 5
+    add r12, rax
+    test r15, r15
+    jz .sys_sigaction_install
+    mov rax, [r12]
+    mov [r15], rax
+    mov rax, [r12 + 8]
+    mov [r15 + 8], rax
+    mov rax, [r12 + 16]
+    mov [r15 + 16], rax
+    mov rax, [r12 + 24]
+    mov [r15 + 24], rax
+.sys_sigaction_install:
+    test r14, r14
+    jz .sys_ret_zero
+    mov rax, [r14]
+    mov [r12], rax
+    mov rax, [r14 + 8]
+    mov [r12 + 8], rax
+    mov rax, [r14 + 16]
+    mov [r12 + 16], rax
+    mov rax, [r14 + 24]
+    mov [r12 + 24], rax
+    jmp .sys_ret_zero
+
+.sys_rt_sigprocmask:
+    ; M241: track the blocked-signal mask. SIGKILL/SIGSTOP stay unblockable.
+    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], LINUX_SIGSET_SIZE
+    jne .sys_signal_einval
+    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov r15, [rbx + IRQ_FRAME_RDX_OFFSET]
+    test r14, r14
+    jz .sys_sigprocmask_how_ok
+    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], LINUX_SIG_SETMASK
+    ja .sys_signal_einval
+    mov rdi, r14
+    mov esi, LINUX_SIGSET_SIZE
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_signal_efault
+.sys_sigprocmask_how_ok:
+    test r15, r15
+    jz .sys_sigprocmask_apply
+    mov rdi, r15
+    mov esi, LINUX_SIGSET_SIZE
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_signal_efault
+    mov rax, [rel kernel_user_sigmask]
+    mov [r15], rax
+.sys_sigprocmask_apply:
+    test r14, r14
+    jz .sys_ret_zero
+    mov rax, [r14]
+    mov rcx, ~LINUX_UNBLOCKABLE_MASK
+    and rax, rcx
+    mov rdx, [rel kernel_user_sigmask]
+    mov rcx, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp rcx, LINUX_SIG_BLOCK
+    jne .sys_sigprocmask_not_block
+    or rdx, rax
+    jmp .sys_sigprocmask_store
+.sys_sigprocmask_not_block:
+    cmp rcx, LINUX_SIG_UNBLOCK
+    jne .sys_sigprocmask_set
+    not rax
+    and rdx, rax
+    jmp .sys_sigprocmask_store
+.sys_sigprocmask_set:
+    mov rdx, rax
+.sys_sigprocmask_store:
+    mov [rel kernel_user_sigmask], rdx
+    jmp .sys_ret_zero
+.sys_signal_einval:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
+    xor eax, eax
+    jmp .user_exit_return
+.sys_signal_efault:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
     xor eax, eax
     jmp .user_exit_return
@@ -8144,6 +8263,10 @@ kernel_boot_epoch_seconds: resq 1
 kernel_user_clear_child_tid: resq 1
 kernel_user_current_break: resq 1
 kernel_user_mmap_next: resq 1
+kernel_user_sigmask: resq 1
+alignb 8
+kernel_user_sigactions: resb (LINUX_NSIG * LINUX_SIGACTION_SIZE)
+alignb 16
 kernel_user_robust_list_head: resq 1
 alignb 16
 

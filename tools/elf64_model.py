@@ -2,7 +2,7 @@
 
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, field
 import struct
 
 ELF64_EHDR_SIZE = 64
@@ -43,7 +43,7 @@ ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT = b"hello\r\n"
 ELF64_BOOTSTRAP_TEST_HELLO_BUFFER = ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT + b"\x00"
 ELF64_BOOTSTRAP_TEST_HELLO_LENGTH = len(ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
 ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL = 60
-ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x17A
+ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x19C
 ELF64_BOOTSTRAP_TEST_EXIT_CODE = 42
 ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES = 8
 ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x1C0 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES
@@ -673,6 +673,9 @@ ELF64_BOOTSTRAP_HEAP_LIMIT = ELF64_BOOTSTRAP_HEAP_BASE + 16 * 0x1000
 ELF64_BOOTSTRAP_MMAP_BASE = 0x10000000
 ELF64_BOOTSTRAP_MMAP_LIMIT = ELF64_BOOTSTRAP_MMAP_BASE + 64 * 0x1000
 LINUX_SYS_MMAP = 9
+LINUX_SYS_RT_SIGACTION = 13
+LINUX_SYS_RT_SIGPROCMASK = 14
+LINUX_UNBLOCKABLE_MASK = (1 << 8) | (1 << 18)
 LINUX_SYS_IOCTL = 16
 LINUX_SYS_WRITEV = 20
 LINUX_ENOTTY = 25
@@ -752,6 +755,8 @@ class BootstrapSyscallState:
     initial_break: int = 0
     current_break: int = 0
     mmap_next: int = ELF64_BOOTSTRAP_MMAP_BASE
+    sigmask: int = 0
+    sigactions: dict = field(default_factory=dict)
     fs_base: int = 0
     monotonic_ns: int | None = None
     boot_epoch_seconds: int = 0
@@ -857,6 +862,34 @@ class BootstrapSyscallState:
                 if start <= arg0 and arg0 + count <= limit:
                     return BootstrapSyscallResult(True, return_value=count)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+        if syscall_number in (LINUX_SYS_RT_SIGACTION, LINUX_SYS_RT_SIGPROCMASK):
+            if arg3 != 8:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            def inside(ranges, start, length):
+                return any(low <= start and start + length <= high for low, high in ranges)
+            if syscall_number == LINUX_SYS_RT_SIGACTION:
+                # arg1 carries the new action tuple directly in this model.
+                if not 1 <= arg0 <= 64:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                if arg1 and arg0 in (9, 19):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                if arg2 and not inside(writable_ranges, arg2, 32):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                old = self.sigactions.get(arg0, (0, 0, 0, 0))
+                if arg1:
+                    self.sigactions[arg0] = arg1
+                output = b"".join(v.to_bytes(8, "little") for v in old) if arg2 else b""
+                return BootstrapSyscallResult(True, return_value=0, output=output)
+            # rt_sigprocmask: arg1 is the new set value (None for NULL).
+            if arg1 is not None and arg0 > 2:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg2 and not inside(writable_ranges, arg2, 8):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            old = self.sigmask
+            if arg1 is not None:
+                new = arg1 & ~LINUX_UNBLOCKABLE_MASK
+                self.sigmask = (old | new) if arg0 == 0 else (old & ~new) if arg0 == 1 else new
+            return BootstrapSyscallResult(True, return_value=0, output=old.to_bytes(8, "little") if arg2 else b"")
         if syscall_number == LINUX_SYS_IOCTL:
             return BootstrapSyscallResult(True, return_value=-LINUX_ENOTTY if arg0 <= 2 else -LINUX_EBADF)
         if syscall_number == LINUX_SYS_WRITEV:

@@ -253,3 +253,4 @@ Notes:
 | M238 | brk grows and shrinks inside a 64 KiB zero-fill heap PT_LOAD mapped at load time (growth zero-fills; out-of-range requests keep the break); the fixture grows the break one page and writes to it | main commits |
 | M239 | Anonymous mmap (MAP_PRIVATE|MAP_ANONYMOUS, RW) bump-allocates zeroed pages from a 256 KiB reserve PT_LOAD (-EINVAL/-ENOMEM otherwise); munmap validates ranges without reuse yet; the fixture maps a page and writes to it | main commits |
 | M240 | writev to the console (fd 1/2; every iovec and buffer validated before output; -EBADF/-EINVAL/-EFAULT) and ioctl -ENOTTY for fds 0-2; the fixture calls writev with an empty iovec | main commits |
+| M241 | Signal bookkeeping: rt_sigaction stores 64 per-signal k_sigaction records (old copied out first; SIGKILL/SIGSTOP refused) and rt_sigprocmask tracks BLOCK/UNBLOCK/SETMASK with KILL/STOP unblockable; delivery is still to come; the fixture queries the mask | main commits |
