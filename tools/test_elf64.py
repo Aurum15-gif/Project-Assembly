@@ -986,6 +986,24 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(0), 0x0040000)
         self.assertEqual(call(0xFFFFFFFF), 0)
 
+    def test_mlock_family_is_a_checked_no_op(self) -> None:
+        mapped = ((0x70000000, 0x70004000),)
+        def call(number, a0=0, a1=0, a2=0):
+            return self._dispatch(BootstrapSyscallState(), syscall_number=number, arg0=a0, arg1=a1, arg2=a2, readable_ranges=mapped).return_value
+        self.assertEqual(call(149, 0x70001234, 0x100), 0)
+        self.assertEqual(call(150, 0x70000000, 0x4000), 0)
+        self.assertEqual(call(325, 0x70003000, 1, 1), 0)
+        self.assertEqual(call(325, 0x70003000, 1, 2), -22)
+        self.assertEqual(call(149, 0x70003FFF, 2), -12)
+        self.assertEqual(call(149, 0x10, 0), 0)
+        self.assertEqual(call(149, (1 << 64) - 0x10, 0x100), -22)
+        self.assertEqual(call(151, 1), 0)
+        self.assertEqual(call(151, 2 | 4), 0)
+        self.assertEqual(call(151, 4), -22)
+        self.assertEqual(call(151, 0), -22)
+        self.assertEqual(call(151, 8 | 1), -22)
+        self.assertEqual(call(152), 0)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

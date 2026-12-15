@@ -419,6 +419,15 @@ endstruc
 %define LINUX_SYS_SETSID       112
 %define LINUX_SYS_PERSONALITY  135
 %define LINUX_PERSONALITY_QUERY 0xFFFFFFFF
+%define LINUX_SYS_MLOCK        149
+%define LINUX_SYS_MUNLOCK      150
+%define LINUX_SYS_MLOCKALL     151
+%define LINUX_SYS_MUNLOCKALL   152
+%define LINUX_SYS_MLOCK2       325
+%define LINUX_MCL_CURRENT      1
+%define LINUX_MCL_FUTURE       2
+%define LINUX_MCL_ONFAULT      4
+%define LINUX_MLOCK_ONFAULT    1
 %define LINUX_O_CLOEXEC        0x80000
 %define LINUX_NSIG             64
 %define LINUX_SIG_IGN          1
