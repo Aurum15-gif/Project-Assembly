@@ -7231,6 +7231,8 @@ kernel_user_exit_handler:
     je .sys_ret_enoent
     cmp rax, LINUX_SYS_FCHDIR
     je .sys_fchdir
+    cmp rax, LINUX_SYS_SCHED_RR_GET_INTERVAL
+    je .sys_rr_interval
     cmp rax, LINUX_SYS_READLINK
     je .sys_ret_enoent
     cmp rax, LINUX_SYS_OPENAT
@@ -7844,6 +7846,25 @@ kernel_user_exit_handler:
     mov rcx, r15
     mov al, 1
     rep stosb
+    jmp .sys_ret_zero
+
+.sys_rr_interval:
+    ; M292: sched_rr_get_interval(pid, tp). No round-robin class exists,
+    ; so the quantum is zero. Negative pid -EINVAL, other pids -ESRCH.
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test rax, rax
+    js .sys_dup_einval
+    cmp rax, 1
+    ja .sys_priority_esrch
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 16
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    xor eax, eax
+    mov [rdi], rax
+    mov [rdi + 8], rax
     jmp .sys_ret_zero
 
 .sys_fchdir:

@@ -746,6 +746,7 @@ LINUX_SYS_GETCWD = 79
 LINUX_ENOENT = 2
 LINUX_NO_FS_PATH_SYSCALLS = (2, 21, 80, 89, 257, 267, 269)  # open access chdir readlink openat readlinkat faccessat
 LINUX_SYS_FCHDIR = 81
+LINUX_SYS_SCHED_RR_GET_INTERVAL = 148
 LINUX_ENOTDIR = 20
 LINUX_SYS_CLOSE = 3
 LINUX_SYS_READ = 0
@@ -1792,6 +1793,16 @@ class BootstrapSyscallState:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+        if syscall_number == LINUX_SYS_SCHED_RR_GET_INTERVAL:
+            # M292: there is no round-robin class and no preemption tick
+            # between tasks of one process, so the quantum reads as zero.
+            if arg0 >= 1 << 63:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg0 not in (0, LINUX_INIT_PID):
+                return BootstrapSyscallResult(True, return_value=-LINUX_ESRCH)
+            if not any(low <= arg1 and arg1 + 16 <= high for low, high in writable_ranges):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            return BootstrapSyscallResult(True, return_value=0, output=bytes(16))
         if syscall_number == LINUX_SYS_FCHDIR:
             # M291: no descriptor names a directory.
             if arg0 not in self.fds:

@@ -1253,6 +1253,15 @@ class BootstrapSyscallTests(unittest.TestCase):
         d = lambda n, a0=0: self._dispatch(state, syscall_number=n, arg0=a0).return_value
         self.assertEqual((d(80, 0x1000), d(81, 0), d(81, 9)), (-2, -20, -9))
 
+    def test_sched_rr_get_interval_reports_zero_quantum(self) -> None:
+        state = BootstrapSyscallState()
+        ts = ((0x9000, 0x9010),)
+        d = lambda a0, a1: self._dispatch(state, syscall_number=148, arg0=a0, arg1=a1, writable_ranges=ts)
+        r = d(0, 0x9000)
+        self.assertEqual((r.return_value, r.output), (0, bytes(16)))
+        self.assertEqual((d(1, 0x9000).return_value, d(2, 0x9000).return_value), (0, -3))
+        self.assertEqual((d(2**64 - 1, 0x9000).return_value, d(0, 0x9008).return_value), (-22, -14))
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):
