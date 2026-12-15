@@ -27,7 +27,7 @@ AP_INIT_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; INIT transp
 AP_INIT_COMPLETE_MARKER = "Project Assembly: AP INIT startup gate complete"
 AP_TRAMPOLINE_READY_MARKER = "Project Assembly: AP trampoline mailbox READY for APIC ID:"
 AP_TRAMPOLINE_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP trampoline preparation skipped"
-USER_DESCRIPTORS_READY_MARKER = "Project Assembly: ring-3 GDT descriptors and BSP TSS RSP0 stack verified; CPL3 entry not yet enabled"
+USER_DESCRIPTORS_READY_MARKER = "Project Assembly: ring-3 GDT descriptors, DPL3 exit gate and BSP TSS RSP0 stack verified"
 AP_TRAMPOLINE_ARRIVED_MARKER = "Project Assembly: AP passed local cache qualification and published ARRIVED for APIC ID:"
 AP_TRAMPOLINE_ARRIVED_SKIPPED_MARKER = "Project Assembly: no enabled AP candidate; AP entry launch skipped"
 AP_SCHEDULER_READY_MARKER = "Project Assembly: AP-local scheduler context initialized offline for APIC ID:"
@@ -48,6 +48,8 @@ ELF64_BACKING_READY_MARKER = "Project Assembly: ELF64 image pages allocated, ver
 ELF64_BACKING_FAILED_MARKER = "Project Assembly: ELF64 physical backing population failed; status (hex):"
 ELF64_PROCESS_MAP_READY_MARKER = "Project Assembly: ELF64 process root has verified supervisor direct-map and boot-continuity mappings plus user image and guarded stack; CR3 unchanged; CPL3 remains disabled"
 ELF64_USER_STACK_READY_MARKER = "Project Assembly: ELF64 user stack verified as 16 KiB RW+NX with a non-present lower guard page and 16-byte-aligned top"
+ELF64_CPL3_READY_MARKER = "Project Assembly: ELF64 CPL3 entry and vector-0x80 exit returned to the kernel root; status 42 verified"
+ELF64_CPL3_FAILED_MARKER = "Project Assembly: ELF64 CPL3 entry/exit transition failed; status (hex):"
 ELF64_INITIAL_STACK_READY_MARKER = "Project Assembly: ELF64 initial user stack frame verified: argc=1 argv[0]=hello envp=empty auxv=AT_PAGESZ,AT_ENTRY,AT_NULL RSP aligned"
 ELF64_INITIAL_STACK_FAILED_MARKER = "Project Assembly: ELF64 initial user stack frame preparation failed; status (hex): "
 ELF64_PROCESS_MAP_FAILED_MARKER = "Project Assembly: ELF64 private process-root mapping/teardown smoke failed; status (hex):"
@@ -111,6 +113,7 @@ BOOT_PROGRESS_MARKERS = (
     ELF64_INITIAL_STACK_READY_MARKER,
     ELF64_PROCESS_MAP_READY_MARKER,
     ELF64_USER_STACK_READY_MARKER,
+    ELF64_CPL3_READY_MARKER,
     "Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ",
     "Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed",
     "Project Assembly: APIC timer ticks counted on serial for 1 s:",
@@ -145,6 +148,7 @@ FATAL_MARKERS = (
     ELF64_BACKING_FAILED_MARKER,
     ELF64_INITIAL_STACK_FAILED_MARKER,
     ELF64_PROCESS_MAP_FAILED_MARKER,
+    ELF64_CPL3_FAILED_MARKER,
     USER_MAPPING_FAILED_MARKER,
 )
 
