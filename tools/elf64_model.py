@@ -765,6 +765,7 @@ LINUX_SYS_KEXEC_LOAD = 246
 LINUX_SYS_KEXEC_FILE_LOAD = 320
 LINUX_SYS_PROCESS_VM_READV = 310
 LINUX_SYS_PROCESS_VM_WRITEV = 311
+LINUX_SYS_USERFAULTFD = 323
 LINUX_SYS_LANDLOCK_CREATE_RULESET = 444
 LINUX_SYS_LANDLOCK_RESTRICT_SELF = 446
 LINUX_SYS_LISTMOUNT = 458
@@ -835,6 +836,7 @@ LINUX_SYS_REBOOT = 169
 LINUX_SYS_MKNOD = 133
 LINUX_SYS_MKNODAT = 259
 LINUX_CAP_SYS_BOOT = 22
+LINUX_CAP_SYS_PTRACE = 19
 LINUX_REBOOT_MAGIC1 = 0xFEE1DEAD
 LINUX_REBOOT_MAGIC2 = (672274793, 85072278, 369367448, 537993216)
 LINUX_SYS_DELETE_MODULE = 176
@@ -2858,6 +2860,13 @@ class BootstrapSyscallState:
         if LINUX_SYS_LANDLOCK_CREATE_RULESET <= syscall_number <= LINUX_SYS_LANDLOCK_RESTRICT_SELF or syscall_number == LINUX_SYS_MAP_SHADOW_STACK:
             # M351: Landlock is not built in. M352: no user shadow stacks.
             return BootstrapSyscallResult(True, return_value=-LINUX_EOPNOTSUPP)
+        if syscall_number == LINUX_SYS_USERFAULTFD:
+            # M357: no fault-handling descriptor yet.
+            if arg0 & ~0x80801:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if not arg0 & 1 and not self.cap_effective >> LINUX_CAP_SYS_PTRACE & 1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+            return BootstrapSyscallResult(True, return_value=-LINUX_ENOSYS)
         if syscall_number in (LINUX_SYS_PROCESS_VM_READV, LINUX_SYS_PROCESS_VM_WRITEV):
             # M356: one process; no cross-address-space copy yet.
             if arg5 or arg2 > 1024 or arg4 > 1024:
