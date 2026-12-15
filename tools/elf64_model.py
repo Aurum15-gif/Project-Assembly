@@ -760,6 +760,7 @@ LINUX_SYS_PROCESS_MADVISE = 440
 LINUX_SYS_CACHESTAT = 451
 LINUX_SYS_MAP_SHADOW_STACK = 453
 LINUX_SYS_COPY_FILE_RANGE = 326
+LINUX_SYS_PERF_EVENT_OPEN = 298
 LINUX_SYS_LANDLOCK_CREATE_RULESET = 444
 LINUX_SYS_LANDLOCK_RESTRICT_SELF = 446
 LINUX_SYS_LISTMOUNT = 458
@@ -2853,6 +2854,13 @@ class BootstrapSyscallState:
         if LINUX_SYS_LANDLOCK_CREATE_RULESET <= syscall_number <= LINUX_SYS_LANDLOCK_RESTRICT_SELF or syscall_number == LINUX_SYS_MAP_SHADOW_STACK:
             # M351: Landlock is not built in. M352: no user shadow stacks.
             return BootstrapSyscallResult(True, return_value=-LINUX_EOPNOTSUPP)
+        if syscall_number == LINUX_SYS_PERF_EVENT_OPEN:
+            # M354: no perf event sources.
+            if arg4 & ~0xF:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if not any(low <= arg0 and arg0 + 8 <= high for low, high in readable_ranges):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
         if syscall_number == LINUX_SYS_COPY_FILE_RANGE:
             # M353: no copy offload; callers fall back to read/write.
             if arg5 & 0xFFFFFFFF:
