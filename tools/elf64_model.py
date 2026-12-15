@@ -1335,6 +1335,17 @@ def linux_ext4_first_extent_block(
     return physical_start
 
 
+def linux_ext4_inode_owner_ids(inode: bytes) -> tuple[int, int] | int:
+    """Decode Linux ext4's 32-bit UID/GID from the base inode record."""
+    if len(inode) < 128:
+        return -LINUX_EIO
+    uid = int.from_bytes(inode[0x02:0x04], "little")
+    uid |= int.from_bytes(inode[0x78:0x7A], "little") << 16
+    gid = int.from_bytes(inode[0x18:0x1A], "little")
+    gid |= int.from_bytes(inode[0x7A:0x7C], "little") << 16
+    return uid, gid
+
+
 def linux_ext4_inode_location(
     inode_number: int,
     inode_count: int,
