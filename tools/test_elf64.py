@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_CLOCK_ADJTIME,
     LINUX_SYS_ADJTIMEX,
     LINUX_SYS_SETTIMEOFDAY,
     LINUX_SYS_CLOCK_SETTIME,
@@ -1704,6 +1705,15 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_ADJTIMEX, arg0=8, writable_ranges=stack).return_value, -LINUX_EFAULT)
         mem = {0x7000_0000: (1).to_bytes(4, "little") + bytes(0xFFC)}
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_ADJTIMEX, arg0=0x7000_0000, writable_ranges=stack, user_memory=mem).return_value, -LINUX_EINVAL)
+
+    def test_clock_adjtime_only_adjusts_realtime(self) -> None:
+        state = BootstrapSyscallState(monotonic_ns=0, boot_epoch_seconds=1_700_000_000)
+        stack = ((0x7000_0000, 0x7000_1000),)
+        d = lambda **kw: self._dispatch(state, syscall_number=LINUX_SYS_CLOCK_ADJTIME, writable_ranges=stack, **kw).return_value
+        self.assertEqual(d(arg0=0, arg1=0x7000_0000), 5)
+        self.assertEqual(d(arg0=1, arg1=0x7000_0000), -LINUX_EOPNOTSUPP)
+        self.assertEqual(d(arg0=10, arg1=0x7000_0000), -LINUX_EINVAL)
+        self.assertEqual(d(arg0=0, arg1=8), -LINUX_EFAULT)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

@@ -7240,6 +7240,8 @@ kernel_user_exit_handler:
     je .sys_setdomainname
     cmp rax, LINUX_SYS_ARCH_PRCTL
     je .sys_arch_prctl
+    cmp rax, LINUX_SYS_CLOCK_ADJTIME
+    je .sys_clock_adjtime
     cmp rax, LINUX_SYS_ADJTIMEX
     je .sys_adjtimex
     cmp rax, LINUX_SYS_SETTIMEOFDAY
@@ -8871,12 +8873,29 @@ kernel_user_exit_handler:
     mov [r13 + 8], rdx
     jmp .sys_ret_zero
 
+.sys_clock_adjtime:
+    ; M329: clock_adjtime(clockid, buf): CLOCK_REALTIME is adjtimex; the
+    ; other clocks (1-9, 11) cannot be adjusted (-EOPNOTSUPP); anything
+    ; else is not a clock (-EINVAL).
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test rax, rax
+    jz .sys_adjtimex_buf
+    cmp rax, 11
+    ja .sys_dup_einval
+    cmp rax, 10
+    je .sys_dup_einval
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EOPNOTSUPP
+    xor eax, eax
+    jmp .user_exit_return
+
 .sys_adjtimex:
     ; M328: adjtimex(buf) reads the kernel clock state. The clock is not
     ; NTP-disciplined: status STA_UNSYNC, maximum errors, a 10 ms tick and
     ; the current wall time, returning TIME_ERROR. Changing anything
     ; (modes != 0) needs CAP_SYS_TIME and is not supported yet (-EINVAL).
     mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
+.sys_adjtimex_buf:
     mov rdi, r13
     mov esi, LINUX_TIMEX_SIZE
     call kernel_user_range_writable
