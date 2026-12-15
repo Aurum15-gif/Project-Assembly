@@ -7461,6 +7461,11 @@ kernel_user_exit_handler:
     je .sys_futex2_wait
     cmp rax, LINUX_SYS_FUTEX_WAITV
     je .sys_futex_waitv
+    ; M380: attribute changes on fds.
+    cmp rax, LINUX_SYS_FCHMOD
+    je .sys_fchmod
+    cmp rax, LINUX_SYS_FCHOWN
+    je .sys_fchown
     ; M379: timestamp setters.
     cmp rax, LINUX_SYS_UTIME
     je .sys_path_rdi_enoent
@@ -10850,6 +10855,24 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     jmp .sys_ret_zero
 
+.sys_fchown:
+    ; M380: fchown(fd, -1, -1) changes nothing and succeeds.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    mov eax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    and eax, [rbx + IRQ_FRAME_RDX_OFFSET]
+    cmp eax, -1
+    je .sys_ret_zero
+    jmp .sys_getrlimit_eperm
+.sys_fchmod:
+    ; M380: console and pipe inodes have fixed attributes: EPERM.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    jmp .sys_getrlimit_eperm
 .sys_utimensat:
     ; M379: utimensat(dfd, path, times, flags): AT_SYMLINK_NOFOLLOW|AT_EMPTY_PATH.
     ; A NULL path updates dfd itself: closed -> EBADF, else accepted.
