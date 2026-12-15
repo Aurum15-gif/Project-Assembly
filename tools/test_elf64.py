@@ -1320,6 +1320,19 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(self._dispatch(state, syscall_number=119, arg0=7, arg1=0xFFFFFFFF, arg2=0xFFFFFFFF).return_value, -1)
         self.assertEqual(self._dispatch(state, syscall_number=119, arg0=0, arg1=5, arg2=6).return_value, 0)
 
+    def test_setreuid_and_setregid(self) -> None:
+        state = BootstrapSyscallState()
+        self.assertEqual(self._dispatch(state, syscall_number=114, arg0=0xFFFFFFFF, arg1=7).return_value, 0)
+        self.assertEqual(state.gids, [0, 7, 7])
+        self.assertEqual(self._dispatch(state, syscall_number=113, arg0=0xFFFFFFFF, arg1=0).return_value, 0)
+        self.assertEqual(state.uids, [0, 0, 0])
+        self.assertEqual(self._dispatch(state, syscall_number=113, arg0=1000, arg1=1001).return_value, 0)
+        self.assertEqual((state.uids, state.cap_permitted), ([1000, 1001, 1001], 0))
+        self.assertEqual(self._dispatch(state, syscall_number=113, arg0=1001, arg1=1000).return_value, 0)
+        self.assertEqual(state.uids, [1001, 1000, 1000])
+        self.assertEqual(self._dispatch(state, syscall_number=113, arg0=0xFFFFFFFF, arg1=5).return_value, -1)
+        self.assertEqual(self._dispatch(state, syscall_number=114, arg0=3, arg1=0xFFFFFFFF).return_value, -1)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

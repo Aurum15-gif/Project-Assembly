@@ -310,3 +310,4 @@ Notes:
 | M295 | Credentials: setuid/setgid with real/effective/saved IDs, getuid/geteuid/getgid/getegid/getresuid/getresgid read them, Linux capability drop on leaving uid 0 | main commits |
 | M296 | setgroups 116 stores up to 32 supplementary groups (CAP_SETGID, EINVAL/ENOMEM/EFAULT); getgroups returns them | main commits |
 | M297 | setresuid 117 / setresgid 119 set real/effective/saved IDs (-1 keeps; unprivileged only to current IDs, else EPERM) with setuid capability rules | main commits |
+| M298 | setreuid 113 / setregid 114 with Linux permission and saved-ID rules plus setuid capability drops | main commits |
