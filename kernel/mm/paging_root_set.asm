@@ -17,6 +17,7 @@ DEFAULT REL
 %include "include/paging.inc"
 %include "include/paging_alias_guard.inc"
 %include "include/paging_root_set.inc"
+%include "include/paging_smp.inc"
 %include "include/memory_info.inc"
 %include "include/mmio_registry.inc"
 %include "include/page_allocator.inc"
@@ -35,6 +36,9 @@ EXTERN paging_global_lock_release
 EXTERN paging_aperture_root_has_reservation
 EXTERN paging_smp_root_quiescent
 EXTERN paging_smp_mutations_allowed
+EXTERN paging_smp_info_record
+EXTERN paging_smp_current_apic_id
+EXTERN paging_smp_bsp_root_handoff
 
 GLOBAL paging_root_set_init_active
 GLOBAL paging_root_set_register_inactive
@@ -43,6 +47,7 @@ GLOBAL paging_root_set_retire_inactive
 GLOBAL paging_root_set_validate_locked
 GLOBAL paging_root_set_prepare_kernel_activation
 GLOBAL paging_root_set_activate_kernel_root
+GLOBAL paging_root_set_switch_active_root
 GLOBAL paging_root_set_finalize_retired
 GLOBAL paging_validate_uefi_table_owner
 
@@ -1046,6 +1051,229 @@ paging_root_set_activate_kernel_root:
     pop rbx
     ret
 .act_invalid_nostack:
+    mov eax, PAGING_ROOT_SET_STATUS_INVALID
+    ret
+
+; Switch the sole online BSP between two registered kernel-covered roots.
+; RDI=root set, RSI=target root PA, RDX=expected root-set generation,
+; RCX=target PAGING_SPACE_INFO, R8=current PAGING_SPACE_INFO.
+; Both spaces are PCID-0 and sealed. IF must be clear. Multi-CPU switches are
+; rejected; a later scheduler must use a shootdown-aware per-CPU activation API.
+; Every switch reloads CR3 with bit 63 clear, flushes global translations through
+; CR4.PGE when enabled, updates both space flush states, and republishes the BSP
+; root under the root-set lock. A post-CR3 error is fatal to the caller.
+paging_root_set_switch_active_root:
+    test rdi, rdi
+    jz .switch_invalid_nostack
+    test rsi, rsi
+    jz .switch_invalid_nostack
+    test rsi, 0xFFF
+    jnz .switch_invalid_nostack
+    test rdx, rdx
+    jz .switch_invalid_nostack
+    test rcx, rcx
+    jz .switch_invalid_nostack
+    test r8, r8
+    jz .switch_invalid_nostack
+    test rdi, 7
+    jnz .switch_invalid_nostack
+    test rcx, 7
+    jnz .switch_invalid_nostack
+    test r8, 7
+    jnz .switch_invalid_nostack
+    cmp rcx, r8
+    je .switch_invalid_nostack
+
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 40
+    mov rbx, rdi
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    mov r15, r8
+    mov qword [rsp], PAGING_ROOT_SET_STATUS_STATE
+    mov qword [rsp + 8], 0           ; current active descriptor
+    mov qword [rsp + 16], 0          ; target inactive descriptor
+    mov qword [rsp + 24], 0          ; current active PAGING_INFO
+    mov qword [rsp + 32], 0          ; target PAGING_INFO
+
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .switch_locked
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .switch_locked
+
+    mov rdi, rbx
+    call paging_root_set_validate_locked
+    test eax, eax
+    jz .switch_release
+    call paging_smp_mutations_allowed
+    test eax, eax
+    jz .switch_release
+    cmp [rbx + PAGING_ROOT_SET_INFO.generation], r13
+    jne .switch_generation
+    cmp qword [rbx + PAGING_ROOT_SET_INFO.generation], -1
+    je .switch_generation
+
+    ; This early transition is deliberately BSP-only. The SMP mutation gate
+    ; proves the whole CPU inventory is coherent; this exact count prevents
+    ; changing the address space underneath any other online processor.
+    cmp dword [rel paging_smp_info_record + PAGING_SMP_INFO.online_count], 1
+    jne .switch_state
+
+    mov r10, [rbx + PAGING_ROOT_SET_INFO.roots_pointer]
+    mov r11d, [rbx + PAGING_ROOT_SET_INFO.count]
+    xor ebp, ebp
+.switch_find_roots:
+    cmp ebp, r11d
+    jae .switch_roots_found
+    mov eax, ebp
+    imul rax, PAGING_ROOT_DESCRIPTOR_size
+    lea rdi, [r10 + rax]
+    mov eax, [rdi + PAGING_ROOT_DESCRIPTOR.flags]
+    cmp eax, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_KERNEL_COVERED)
+    jne .switch_check_target
+    cmp qword [rsp + 8], 0
+    jne .switch_state
+    mov [rsp + 8], rdi
+    mov rax, [rdi + PAGING_ROOT_DESCRIPTOR.paging_info]
+    mov [rsp + 24], rax
+    jmp .switch_find_next
+.switch_check_target:
+    cmp eax, (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
+    jne .switch_find_next
+    mov rax, [rdi + PAGING_ROOT_DESCRIPTOR.paging_info]
+    cmp [rax + PAGING_INFO.root_physical], r12
+    jne .switch_find_next
+    cmp qword [rsp + 16], 0
+    jne .switch_state
+    mov [rsp + 16], rdi
+    mov [rsp + 32], rax
+.switch_find_next:
+    inc ebp
+    jmp .switch_find_roots
+.switch_roots_found:
+    cmp qword [rsp + 8], 0
+    je .switch_state
+    cmp qword [rsp + 16], 0
+    je .switch_state
+    mov rax, [rsp + 24]
+    cmp [rax + PAGING_INFO.root_physical], r12
+    je .switch_state
+    cmp [rax + PAGING_INFO.root_physical], [r15 + PAGING_SPACE_INFO.root_physical]
+    jne .switch_space
+    mov rax, [rsp + 32]
+    cmp [rax + PAGING_INFO.root_physical], [r14 + PAGING_SPACE_INFO.root_physical]
+    jne .switch_space
+    test dword [rax + PAGING_INFO.flags], PAGING_FLAG_UEFI_IDENTITY_VALIDATED
+    jnz .switch_space
+
+    ; The source must be the currently active, sealed space. The destination
+    ; must be sealed and explicitly require a PCID-0 flush on every re-entry.
+    cmp dword [r15 + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
+    jne .switch_space
+    cmp dword [r15 + PAGING_SPACE_INFO.pcid], 0
+    jne .switch_space
+    cmp qword [r15 + PAGING_SPACE_INFO.activation_generation], 0
+    je .switch_space
+    cmp dword [r14 + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
+    jne .switch_space
+    cmp dword [r14 + PAGING_SPACE_INFO.pcid], 0
+    jne .switch_space
+    cmp qword [r14 + PAGING_SPACE_INFO.activation_generation], 0
+    je .switch_space
+    cmp qword [r14 + PAGING_SPACE_INFO.activation_generation], -1
+    je .switch_generation
+
+    ; Confirm the live CR3 still belongs to the source descriptor before the
+    ; point of no return. The BSP/SMP registry was independently checked above.
+    mov rax, cr3
+    and rax, -4096
+    cmp rax, [r15 + PAGING_SPACE_INFO.root_physical]
+    jne .switch_state
+
+    ; ---- Point of no return: enter the validated destination root. ----
+    mfence
+    mov rax, r12
+    mov cr3, rax
+    mov rax, cr4
+    test rax, (1 << 7)
+    jz .switch_pge_flushed
+    mov rcx, rax
+    xor rcx, (1 << 7)
+    mov cr4, rcx
+    mov cr4, rax
+.switch_pge_flushed:
+    mov rax, cr3
+    and rax, -4096
+    cmp rax, r12
+    jne .switch_post_state
+
+    ; Publish exactly one ACTIVE descriptor and retain explicit flush
+    ; requirements on the root being left.
+    mov rdi, [rsp + 8]
+    mov dword [rdi + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
+    mov rdi, [rsp + 16]
+    mov dword [rdi + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_KERNEL_COVERED)
+    mov dword [r15 + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
+    mov dword [r14 + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
+    inc qword [r14 + PAGING_SPACE_INFO.activation_generation]
+    inc qword [rbx + PAGING_ROOT_SET_INFO.generation]
+
+    ; Root inventory and hardware CR3 now agree. Publish the same root and
+    ; generation in the BSP's online-CPU descriptor before releasing the lock.
+    call paging_smp_current_apic_id
+    mov esi, eax
+    lea rdi, [rel paging_smp_info_record]
+    mov rdx, r12
+    mov rcx, [rbx + PAGING_ROOT_SET_INFO.generation]
+    call paging_smp_bsp_root_handoff
+    test eax, eax
+    jnz .switch_post_state
+    mov rdi, rbx
+    call paging_root_set_validate_locked
+    test eax, eax
+    jz .switch_post_state
+    mov dword [rsp], PAGING_ROOT_SET_STATUS_OK
+    jmp .switch_release
+
+.switch_generation:
+    mov dword [rsp], PAGING_ROOT_SET_STATUS_GENERATION
+    jmp .switch_release
+.switch_space:
+    mov dword [rsp], PAGING_ROOT_SET_STATUS_SPACE
+    jmp .switch_release
+.switch_state:
+    mov dword [rsp], PAGING_ROOT_SET_STATUS_STATE
+    jmp .switch_release
+.switch_post_state:
+    ; CR3 has already changed. The caller must halt rather than resume on
+    ; metadata that failed to publish or validate.
+    mov dword [rsp], PAGING_ROOT_SET_STATUS_STATE
+.switch_release:
+    call paging_global_lock_release
+    mov eax, [rsp]
+    jmp .switch_return
+.switch_locked:
+    mov eax, PAGING_ROOT_SET_STATUS_LOCKED
+    jmp .switch_return
+.switch_return:
+    add rsp, 40
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.switch_invalid_nostack:
     mov eax, PAGING_ROOT_SET_STATUS_INVALID
     ret
 
