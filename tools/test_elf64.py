@@ -6,6 +6,11 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_SETXATTR,
+    LINUX_SYS_FSETXATTR,
+    LINUX_SYS_FGETXATTR,
+    LINUX_SYS_FLISTXATTR,
+    LINUX_SYS_FREMOVEXATTR,
     LINUX_SYS_CLONE,
     LINUX_SYS_FORK,
     LINUX_SYS_VFORK,
@@ -2150,6 +2155,18 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(d(LINUX_SYS_CLONE, arg0=0x20200), -LINUX_EINVAL)
         self.assertEqual(d(LINUX_SYS_CLONE, arg0=0x10F00), -LINUX_EAGAIN)
         self.assertEqual(d(LINUX_SYS_CLONE, arg0=17), -LINUX_EAGAIN)
+
+    def test_xattr_calls(self) -> None:
+        state = BootstrapSyscallState()
+        d = lambda n, **kw: self._dispatch(state, syscall_number=n, **kw).return_value
+        for n in (LINUX_SYS_FSETXATTR, LINUX_SYS_FGETXATTR, LINUX_SYS_FLISTXATTR, LINUX_SYS_FREMOVEXATTR):
+            self.assertEqual(d(n, arg0=99), -LINUX_EBADF)
+        self.assertEqual(d(LINUX_SYS_FLISTXATTR, arg0=1), 0)
+        for n in (LINUX_SYS_FSETXATTR, LINUX_SYS_FGETXATTR, LINUX_SYS_FREMOVEXATTR):
+            self.assertEqual(d(n, arg0=1), -LINUX_EOPNOTSUPP)
+        for n in range(LINUX_SYS_SETXATTR, LINUX_SYS_FREMOVEXATTR + 1):
+            if (n - LINUX_SYS_SETXATTR) % 3 != 2:
+                self.assertEqual(d(n, arg0=self.TEXT_START), -LINUX_ENOENT)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

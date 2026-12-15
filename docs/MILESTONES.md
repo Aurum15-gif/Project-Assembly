@@ -378,3 +378,4 @@ Notes:
 | M363 | pidfd_open (flags and pid -EINVAL, other pids -ESRCH; pidfds not yet, -ENOSYS) | main commits |
 | M364 | clone3 (size -EINVAL/-E2BIG, struct -EFAULT; new tasks not yet, -ENOSYS) | main commits |
 | M365 | clone / fork / vfork (bad clone flag combinations -EINVAL; no second task yet, -EAGAIN) | main commits |
+| M366 | xattr calls (path forms look up the path, fd forms -EBADF; no xattrs: flistxattr 0, others -EOPNOTSUPP) | main commits |

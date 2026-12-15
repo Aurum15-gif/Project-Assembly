@@ -786,6 +786,11 @@ LINUX_SYS_CLONE3 = 435
 LINUX_SYS_CLONE = 56
 LINUX_SYS_FORK = 57
 LINUX_SYS_VFORK = 58
+LINUX_SYS_SETXATTR = 188
+LINUX_SYS_FSETXATTR = 190
+LINUX_SYS_FGETXATTR = 193
+LINUX_SYS_FLISTXATTR = 196
+LINUX_SYS_FREMOVEXATTR = 199
 LINUX_SYS_LANDLOCK_CREATE_RULESET = 444
 LINUX_SYS_LANDLOCK_RESTRICT_SELF = 446
 LINUX_SYS_LISTMOUNT = 458
@@ -1627,6 +1632,13 @@ class BootstrapSyscallState:
             self.exited = True
             self.exit_status = 128 + signal
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
+        if LINUX_SYS_SETXATTR <= syscall_number <= LINUX_SYS_FREMOVEXATTR:
+            # M366: path forms look the path up; fds carry no xattrs.
+            if (syscall_number - LINUX_SYS_SETXATTR) % 3 != 2:
+                return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))
+            if arg0 not in self.fds:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            return BootstrapSyscallResult(True, return_value=0 if syscall_number == LINUX_SYS_FLISTXATTR else -LINUX_EOPNOTSUPP)
         if syscall_number in (LINUX_SYS_CLONE, LINUX_SYS_FORK, LINUX_SYS_VFORK):
             # M365: flag rules, then the task limit (no second task yet).
             if syscall_number == LINUX_SYS_CLONE:

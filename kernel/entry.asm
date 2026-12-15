@@ -7451,6 +7451,11 @@ kernel_user_exit_handler:
     je .sys_clone3
     cmp rax, LINUX_SYS_CLONE
     je .sys_clone
+    cmp rax, LINUX_SYS_SETXATTR
+    jb .sys_not_xattr
+    cmp rax, LINUX_SYS_FREMOVEXATTR
+    jbe .sys_xattr
+.sys_not_xattr:
     cmp rax, LINUX_SYS_FORK
     je .sys_pipe_eagain
     cmp rax, LINUX_SYS_VFORK
@@ -10699,6 +10704,25 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     jmp .sys_ret_zero
 
+.sys_xattr:
+    ; M366: the twelve xattr calls (188-199) come in threes: path, lpath,
+    ; fd. The path forms look their path up first (no files: -ENOENT,
+    ; -EFAULT or -ENAMETOOLONG). The fd forms need an open fd (-EBADF);
+    ; consoles, pipes and eventfds carry no extended attributes, so
+    ; flistxattr lists none (0) and the rest are -EOPNOTSUPP.
+    sub eax, LINUX_SYS_SETXATTR
+    xor edx, edx
+    mov ecx, 3
+    div ecx
+    cmp edx, 2
+    jne .sys_path_rdi_enoent
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_FLISTXATTR
+    je .sys_ret_zero
+    jmp .sys_landlock
 .sys_clone:
     ; M365: clone(flags, stack, ptid, ctid, tls). The flag combinations
     ; Linux rejects are -EINVAL: CLONE_THREAD needs CLONE_SIGHAND,
