@@ -1170,6 +1170,50 @@ class BootstrapSyscallTests(unittest.TestCase):
         ended = call(1, 4, 0x70003000, 1)
         self.assertEqual(ended.exit_status, 141)
 
+    def test_pipe_stat_poll_vectors_and_flags(self) -> None:
+        low, high = 0x70000000, 0x70004000
+        memory = bytearray(high - low)
+        memory[0x3100:0x3106] = b"abcdef"
+        def iov(base, length):
+            return base.to_bytes(8, "little") + length.to_bytes(8, "little")
+        memory[0x3200:0x3220] = iov(0x70003100, 2) + iov(0x70003102, 4)
+        memory[0x3300:0x3330] = iov(0x70002000, 1) + iov(0x70002010, 0) + iov(0x70002020, 8)
+        memory[0x3400:0x3410] = iov(0x10, 4)
+        def pollfd(fd, events):
+            return fd.to_bytes(4, "little") + events.to_bytes(2, "little") + bytes(2)
+        memory[0x3500:0x3510] = pollfd(3, 1 | 4) + pollfd(4, 1 | 4)
+        stack = ((low, high),)
+        state = BootstrapSyscallState()
+        def call(number, a0=0, a1=0, a2=0, a4=0, a3=0):
+            return self._dispatch(state, syscall_number=number, arg0=a0, arg1=a1, arg2=a2, arg3=a3, arg4=a4, readable_ranges=stack, writable_ranges=stack, user_memory={low: bytes(memory)})
+        self.assertEqual(call(22, 0x70003000).return_value, 0)
+        stat = call(5, 3, 0x70002000).output
+        self.assertEqual(int.from_bytes(stat[24:28], "little"), 0o010600)
+        self.assertEqual(int.from_bytes(stat[56:64], "little"), 4096)
+        statx = call(332, 4, 0x70003F00, 0x1000, a4=0x70002000).output
+        self.assertEqual(int.from_bytes(statx[28:30], "little"), 0o010600)
+        polled = call(7, 0x70003500, 2, 0)
+        self.assertEqual(polled.return_value, 1)
+        self.assertEqual(int.from_bytes(polled.output[6:8], "little"), 0)
+        self.assertEqual(int.from_bytes(polled.output[14:16], "little"), 4)
+        self.assertEqual(call(20, 4, 0x70003200, 2).return_value, 6)
+        self.assertEqual(call(20, 3, 0x70003200, 2).return_value, -9)
+        self.assertEqual(call(16, 3, 0x541B, 0x70002000).output, (6).to_bytes(4, "little"))
+        self.assertEqual(int.from_bytes(call(7, 0x70003500, 2, 0).output[6:8], "little"), 1)
+        self.assertEqual(call(19, 3, 0x70003400, 1).return_value, -LINUX_EFAULT)
+        got = call(19, 3, 0x70003300, 3)
+        self.assertEqual((got.return_value, got.output), (6, b"abcdef"))
+        self.assertEqual(call(19, 4, 0x70003300, 3).return_value, -9)
+        self.assertEqual(call(72, 3, 4, 0x800).return_value, 0)
+        self.assertEqual(call(72, 3, 3).return_value, 0x800)
+        self.assertEqual(call(72, 4, 3).return_value, 1)
+        self.assertEqual(call(72, 3, 4, 0).return_value, 0)
+        self.assertEqual(call(72, 3, 3).return_value, 0)
+        self.assertEqual(call(3, 4).return_value, 0)
+        hup = call(7, 0x70003500, 1, 0)
+        self.assertEqual(int.from_bytes(hup.output[6:8], "little"), 0x10)
+        self.assertEqual(call(19, 3, 0x70003300, 3).return_value, 0)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):
