@@ -15,10 +15,10 @@ from qemu_user_write_return_test import (
 # mov eax,60; mov edi,42; int 0x80; ud2
 # The private negative image changes the exit argument from 42 to 43.
 USER_EXIT_STATUS_SYSCALL = bytes.fromhex(
-    "b8 3c 00 00 00 bf 2a 00 00 00 cd 80 0f 0b"
+    "b8 3c 00 00 00 bf 2a 00 00 00 0f 05 0f 0b"
 )
 BAD_USER_EXIT_STATUS_SYSCALL = bytes.fromhex(
-    "b8 3c 00 00 00 bf 2b 00 00 00 cd 80 0f 0b"
+    "b8 3c 00 00 00 bf 2b 00 00 00 0f 05 0f 0b"
 )
 EXPECTED_EXIT_REJECTION_UD_RIP = 0x400024
 

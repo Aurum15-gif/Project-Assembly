@@ -27,6 +27,8 @@ global kernel_breakpoint_test_rflags
 global kernel_exception_dispatch
 global kernel_exception_dispatch_end
 global isr_common
+global arch_init_syscall
+global isr_syscall_entry
 global isr_common_end
 global fault_diagnostics_start
 global fault_diagnostics_end
@@ -628,6 +630,49 @@ isr_default:
     push qword 255
     jmp isr_common
 
+; M227: Linux x86-64 SYSCALL entry. The CPU saved the user RIP in RCX and
+; RFLAGS in R11, loaded CS/SS from STAR, and cleared IF/DF/TF/AC through
+; SFMASK; RSP is still the user stack. Switch to TSS.RSP0 and build the same
+; normalized frame as the INT 0x80 gate (user SS/RSP/RFLAGS/CS/RIP, error 0,
+; syscall vector), so one validated dispatcher serves both entry paths. The
+; return uses the common IRETQ, which restores the user RFLAGS from R11.
+; Only the BSP runs CPL3 code today, so one scratch slot holds the user RSP.
+isr_syscall_entry:
+    mov [rel syscall_user_rsp_scratch], rsp
+    mov rsp, [rel tss64 + TSS_RSP0]
+    push qword BSP_USER_DS_SELECTOR
+    push qword [rel syscall_user_rsp_scratch]
+    push r11
+    push qword BSP_USER_CS_SELECTOR
+    push rcx
+    push qword 0
+    push qword BSP_USER_SYSCALL_VECTOR
+    jmp isr_common
+
+; arch_init_syscall: enable EFER.SCE and program STAR/LSTAR/SFMASK.
+; STAR[47:32] = kernel CS (SS = CS + 8); STAR[63:48] = 0x10 so SYSRET would
+; load user SS = 0x1B and user CS = 0x23, matching the GDT. Returns EAX=1.
+arch_init_syscall:
+    mov ecx, MSR_EFER
+    rdmsr
+    or eax, EFER_SCE
+    wrmsr
+    mov ecx, MSR_STAR
+    xor eax, eax
+    mov edx, (SYSCALL_STAR_USER_BASE << 16) | BSP_KERNEL_CS_SELECTOR
+    wrmsr
+    mov ecx, MSR_LSTAR
+    lea rax, [rel isr_syscall_entry]
+    mov rdx, rax
+    shr rdx, 32
+    wrmsr
+    mov ecx, MSR_SFMASK
+    mov eax, SYSCALL_SFMASK_VALUE
+    xor edx, edx
+    wrmsr
+    mov eax, 1
+    ret
+
 ; Vector 32 uses the same normalized frame shape as CPU exceptions. The
 ; interrupt gate clears IF on entry; the callback returns through IRETQ.
 isr_timer_irq32:
@@ -1079,6 +1124,8 @@ timer_irq_handler_slot:
     resq 1
 
 alignb 8
+syscall_user_rsp_scratch:
+    resq 1
 kernel_breakpoint_count:
     resq 1
 alignb 8

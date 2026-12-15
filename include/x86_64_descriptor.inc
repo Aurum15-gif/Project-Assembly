@@ -70,3 +70,16 @@
 %if BSP_TSS_IO_MAP_BASE != 102 || BSP_TSS_STACK_BYTES != 16384
     %error "BSP TSS I/O map or stack allocation layout changed"
 %endif
+
+; M227: SYSCALL/SYSRET model-specific registers.
+%define MSR_EFER                0xC0000080
+%define MSR_STAR                0xC0000081
+%define MSR_LSTAR               0xC0000082
+%define MSR_SFMASK              0xC0000084
+%define EFER_SCE                (1 << 0)
+%define SYSCALL_STAR_USER_BASE  0x10        ; SYSRET: SS = 0x10+8|3, CS = 0x10+16|3
+; Clear TF, IF, DF, AC, and NT on entry.
+%define SYSCALL_SFMASK_VALUE    ((1 << 8) | (1 << 9) | (1 << 10) | (1 << 14) | (1 << 18))
+%if (SYSCALL_STAR_USER_BASE + 8) | 3 != BSP_USER_DS_SELECTOR || (SYSCALL_STAR_USER_BASE + 16) | 3 != BSP_USER_CS_SELECTOR
+    %error "STAR user base does not match the user GDT selectors"
+%endif
