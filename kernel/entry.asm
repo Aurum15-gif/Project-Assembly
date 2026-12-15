@@ -5965,9 +5965,17 @@ ext4_read_hello:
     and edx, 0xF000
     cmp edx, 0x4000
     jne .hello_fail_4
+    ; The Linux ext4 osd2 fields carry the upper 16 owner bits.
     movzx edx, word [rax + EXT4_INODE_UID_LO]
+    movzx ecx, word [rax + EXT4_INODE_UID_HI]
+    shl ecx, 16
+    or edx, ecx
     mov [rel ext4_root_uid], edx
+    ; The Linux ext4 osd2 fields carry the upper 16 owner bits.
     movzx edx, word [rax + EXT4_INODE_GID_LO]
+    movzx ecx, word [rax + EXT4_INODE_GID_HI]
+    shl ecx, 16
+    or edx, ecx
     mov [rel ext4_root_gid], edx
     movzx edx, word [rax + EXT4_INODE_LINKS]
     mov [rel ext4_root_nlink], edx
@@ -6013,9 +6021,17 @@ ext4_read_hello:
     and edx, 0xF000
     cmp edx, 0x8000
     jne .hello_fail_8
+    ; The Linux ext4 osd2 fields carry the upper 16 owner bits.
     movzx edx, word [rax + EXT4_INODE_UID_LO]
+    movzx ecx, word [rax + EXT4_INODE_UID_HI]
+    shl ecx, 16
+    or edx, ecx
     mov [rel ext4_file_uid], edx
+    ; The Linux ext4 osd2 fields carry the upper 16 owner bits.
     movzx edx, word [rax + EXT4_INODE_GID_LO]
+    movzx ecx, word [rax + EXT4_INODE_GID_HI]
+    shl ecx, 16
+    or edx, ecx
     mov [rel ext4_file_gid], edx
     movzx edx, word [rax + EXT4_INODE_LINKS]
     mov [rel ext4_file_nlink], edx
