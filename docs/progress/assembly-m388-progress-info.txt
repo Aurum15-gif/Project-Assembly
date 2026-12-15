@@ -89,10 +89,12 @@ A standalone Python reproduction of the dirent scan passed valid-hit, valid-miss
 malformed-hit, and malformed-miss cases. This probe is supplemental and is not
 a run of the repository reference-model test suite.
 
-A supplemental standalone Python probe passed eight focused assertions
-covering modern-layout hits/misses, active NUL/slash rejection, deleted entries
-containing those bytes, empty active-name rejection, inode-count boundary and
-out-of-range behavior. This did not run the repository reference-model suite.
+A supplemental standalone Python probe passed 12 focused extent-header cases:
+valid one- and four-entry inline roots, maximum initialized length, and rejection
+of zero entries, over-capacity headers, excessive depth, nonzero first logical
+block, zero/unwritten lengths, physical block zero, and truncated input. Earlier
+dirent probes covered active-name byte/length and inode-range validation. These
+probes did not run the repository reference-model test suite.
 
 Validation note: this environment has no local repository checkout, NASM,
 QEMU or OVMF. The new host tests, `make check`, native build and QEMU boot
