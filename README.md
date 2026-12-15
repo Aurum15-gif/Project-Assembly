@@ -2,18 +2,27 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current status — Stage 6 (Linux syscall ABI core), latest milestone M386
+## Current status — Stage 6 (Linux syscall ABI core), latest milestone M387
 
 Stages 0-5 are done: boot and memory, interrupts, scheduler, multicore, user
 mode with a static ELF, and ext4 read/write. Stage 6 is in progress: the
-Linux SYSCALL entry and a large syscall dispatcher exist (M227-M386). M384
+Linux SYSCALL entry and a large syscall dispatcher exist (M227-M387). M384
 adds a pinned static BusyBox build, an ext4 NVMe image containing a shell script,
 and an opt-in QEMU test that requires the script's output. The current baseline
-reaches kernel READY but does not run the script: M385 adds a CPL3 regression that
-opens and reads the known ext4 `/hello.txt` file, but general path traversal,
-`execve`, process creation/reaping and signal delivery are still missing. The plan and order of work are in
+reaches kernel READY but does not run the script: M385 adds CPL3 open/read of
+ext4 `/hello.txt`, M386 verifies seek-and-reread, and M387 verifies fstat inode
+metadata. General path traversal, `execve`, process creation/reaping and signal
+delivery are still missing. The plan and order of work are in
 [ROADMAP.md](ROADMAP.md) under "Stage 6 status and next steps". The full
 milestone list is in [docs/MILESTONES.md](docs/MILESTONES.md).
+
+## M387 — fstat the first ext4 file
+
+M387 caches the `/hello.txt` inode number, mode, owner, link count, size, block
+size and allocated 512-byte sectors when Stage 5 reads the file. `fstat` on its
+CPL3 descriptor now reports those cached inode values rather than FIFO metadata.
+The CPL3 regression checks inode presence, regular-file mode, root ownership,
+link count, size, block size and allocated sectors.
 
 ## M386 — seek the first ext4 file
 

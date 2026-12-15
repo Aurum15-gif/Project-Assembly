@@ -211,6 +211,7 @@ from elf64_model import (
     ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA,
     LINUX_SYS_OPEN,
     LINUX_SYS_OPENAT,
+    LINUX_SYS_FSTAT,
     LINUX_SYS_LSEEK,
     LINUX_AT_FDCWD,
     LINUX_EROFS,
@@ -912,7 +913,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x37F)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x255)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x2FE)
         exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
         self.assertEqual(exited.exit_status, 42)
         self.assertTrue(state.exited)
@@ -2824,6 +2825,36 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=5, arg0=1, arg1=0x70003FA0, writable_ranges=stack).return_value, -LINUX_EFAULT)
         self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=8, arg0=1).return_value, -29)
         self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=8, arg0=5).return_value, -9)
+
+    def test_fstat_reports_cached_ext4_inode_metadata(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        state = BootstrapSyscallState()
+        opened = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=0,
+            readable_ranges=stack, user_memory={0x70000000: b"/hello.txt\\0"},
+        )
+        self.assertEqual(opened.return_value, 3)
+        stat = self._dispatch(
+            state, syscall_number=LINUX_SYS_FSTAT, arg0=3,
+            arg1=0x70003000, writable_ranges=stack,
+        )
+        self.assertEqual(stat.return_value, 0)
+        self.assertEqual(len(stat.output), 144)
+        self.assertNotEqual(int.from_bytes(stat.output[8:16], "little"), 0)
+        self.assertEqual(int.from_bytes(stat.output[16:24], "little"), 1)
+        self.assertEqual(int.from_bytes(stat.output[24:28], "little"), 0o100644)
+        self.assertEqual(int.from_bytes(stat.output[28:32], "little"), 0)
+        self.assertEqual(int.from_bytes(stat.output[32:36], "little"), 0)
+        self.assertEqual(int.from_bytes(stat.output[48:56], "little"), len(ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA))
+        self.assertEqual(int.from_bytes(stat.output[56:60], "little"), 4096)
+        self.assertEqual(int.from_bytes(stat.output[64:72], "little"), 8)
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FSTAT, arg0=3, arg1=0x70003FA0, writable_ranges=stack).return_value,
+            -LINUX_EFAULT,
+        )
+        self.assertEqual(self._dispatch(state, syscall_number=3, arg0=3).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_FSTAT, arg0=3, arg1=0x70003000, writable_ranges=stack).return_value, -LINUX_EBADF)
 
     def test_ext4_hello_open_read_shared_offset_and_close(self) -> None:
         stack = ((0x70000000, 0x70004000),)

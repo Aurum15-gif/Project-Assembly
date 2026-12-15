@@ -5811,9 +5811,21 @@ ext4_read_hello:
     jmp .hello_dirent
 .hello_found:
     mov edi, [r8]
+    mov [rel ext4_file_inode_num], edi
     call ext4_load_inode
     test rax, rax
     jz .hello_fail_7
+    ; M387: retain the inode metadata for the ext4 file exposed to CPL3.
+    movzx edx, word [rax + EXT4_INODE_MODE]
+    mov [rel ext4_file_mode], edx
+    movzx edx, word [rax + EXT4_INODE_UID_LO]
+    mov [rel ext4_file_uid], edx
+    movzx edx, word [rax + EXT4_INODE_GID_LO]
+    mov [rel ext4_file_gid], edx
+    movzx edx, word [rax + EXT4_INODE_LINKS]
+    mov [rel ext4_file_nlink], edx
+    mov edx, [rax + EXT4_INODE_BLOCKS_LO]
+    mov [rel ext4_file_blocks], edx
     mov ecx, [rax + EXT4_INODE_SIZE_LO]
     cmp dword [rax + EXT4_INODE_SIZE_HI], 0
     jne .hello_fail_8
@@ -9933,6 +9945,8 @@ kernel_user_exit_handler:
     mov ecx, LINUX_STAT_SIZE
     cld
     rep stosb
+    test r15d, LINUX_FD_EXT4_READ
+    jnz .sys_fstat_ext4
     mov qword [r13 + LINUX_STAT_NLINK_OFFSET], 1
     mov dword [r13 + LINUX_STAT_MODE_OFFSET], LINUX_TTY_MODE
     mov qword [r13 + LINUX_STAT_RDEV_OFFSET], LINUX_TTY_RDEV
@@ -9945,6 +9959,24 @@ kernel_user_exit_handler:
     test r15d, LINUX_FD_EVENTFD         ; M288: eventfd is an anonymous inode
     jz .sys_ret_zero
     mov dword [r13 + LINUX_STAT_MODE_OFFSET], LINUX_ANON_INODE_MODE
+    jmp .sys_ret_zero
+.sys_fstat_ext4:
+    mov eax, [rel ext4_file_inode_num]
+    mov [r13 + LINUX_STAT_INO_OFFSET], rax
+    mov eax, [rel ext4_file_nlink]
+    mov [r13 + LINUX_STAT_NLINK_OFFSET], rax
+    mov eax, [rel ext4_file_mode]
+    mov [r13 + LINUX_STAT_MODE_OFFSET], eax
+    mov eax, [rel ext4_file_uid]
+    mov [r13 + LINUX_STAT_UID_OFFSET], eax
+    mov eax, [rel ext4_file_gid]
+    mov [r13 + LINUX_STAT_GID_OFFSET], eax
+    mov eax, [rel ext4_file_size]
+    mov [r13 + LINUX_STAT_SIZE_OFFSET], rax
+    mov eax, [rel ext4_block_size]
+    mov [r13 + LINUX_STAT_BLKSIZE_OFFSET], eax
+    mov eax, [rel ext4_file_blocks]
+    mov [r13 + LINUX_STAT_BLOCKS_OFFSET], rax
     jmp .sys_ret_zero
 
 .sys_clock_getres:
@@ -14138,6 +14170,18 @@ ext4_inode_offset:
 ext4_dir_size:
     resd 1
 ext4_file_size:
+    resd 1
+ext4_file_inode_num:
+    resd 1
+ext4_file_mode:
+    resd 1
+ext4_file_uid:
+    resd 1
+ext4_file_gid:
+    resd 1
+ext4_file_nlink:
+    resd 1
+ext4_file_blocks:
     resd 1
 nvme_io_sq_tail:
     resd 1

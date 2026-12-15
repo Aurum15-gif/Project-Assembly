@@ -43,7 +43,7 @@ ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT = b"hello\r\n"
 ELF64_BOOTSTRAP_TEST_HELLO_BUFFER = ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT + b"\x00"
 ELF64_BOOTSTRAP_TEST_HELLO_LENGTH = len(ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
 ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL = 60
-ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x255
+ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x2FE
 ELF64_BOOTSTRAP_TEST_EXIT_CODE = 42
 ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES = 8
 ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA = b"Overwritten in place by the Project Assembly OS.\n"
@@ -1155,6 +1155,27 @@ class BootstrapRegularFile:
     data: bytes
     offset: int = 0
     refs: int = 0
+    inode: int = 12
+    mode: int = 0o100644
+    uid: int = 0
+    gid: int = 0
+    nlink: int = 1
+    blocks: int = 8
+    block_size: int = 4096
+
+
+def linux_ext4_stat_bytes(opened: BootstrapRegularFile) -> bytes:
+    """Linux x86-64 stat layout for the pinned /hello.txt fixture."""
+    buf = bytearray(LINUX_STAT_SIZE)
+    buf[8:16] = opened.inode.to_bytes(8, "little")
+    buf[16:24] = opened.nlink.to_bytes(8, "little")
+    buf[24:28] = opened.mode.to_bytes(4, "little")
+    buf[28:32] = opened.uid.to_bytes(4, "little")
+    buf[32:36] = opened.gid.to_bytes(4, "little")
+    buf[48:56] = len(opened.data).to_bytes(8, "little")
+    buf[56:60] = opened.block_size.to_bytes(4, "little")
+    buf[64:72] = opened.blocks.to_bytes(8, "little")
+    return bytes(buf)
 
 
 @dataclass
@@ -3002,7 +3023,12 @@ class BootstrapSyscallState:
             for start, limit in writable_ranges:
                 if start <= arg1 and arg1 + LINUX_STAT_SIZE <= limit:
                     kind = self.fd_kind[arg0]
-                    stat = linux_tty_stat_bytes() if kind == "console" else linux_anon_stat_bytes() if kind[0] == "e" else linux_fifo_stat_bytes()
+                    stat = (
+                        linux_tty_stat_bytes() if kind == "console"
+                        else linux_anon_stat_bytes() if kind[0] == "e"
+                        else linux_ext4_stat_bytes(self.regular_files[kind[1]]) if kind[0] == "f"
+                        else linux_fifo_stat_bytes()
+                    )
                     return BootstrapSyscallResult(True, return_value=0, output=stat)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_LSEEK:
