@@ -9,9 +9,10 @@ M389 — map logical blocks through ext4 extent leaves
 - Validate every physical extent range, including entries after a requested
   match. Block zero is rejected and the final physical block must fit ext4's
   48-bit extent address field.
-- Multiple extents and sparse holes are represented correctly. The existing
-  bootstrap first-block reader now calls the generic resolver for logical
-  block zero.
+- Multiple extents and sparse holes are represented correctly. The generic
+  assembly resolver returns zero only for a valid sparse hole and -1 for
+  corrupt or unsupported metadata; its bootstrap first-block wrapper rejects
+  both holes and errors because the fixture requires a mapped block zero.
 - Added a Python reference mapper and tests for multiple extents, holes,
   invalid headers, zero/unwritten lengths, overlaps, ordering, logical and
   physical overflow, malformed trailing extents and input bounds.
