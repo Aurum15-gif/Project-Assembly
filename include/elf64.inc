@@ -428,6 +428,10 @@ endstruc
 %define LINUX_MCL_FUTURE       2
 %define LINUX_MCL_ONFAULT      4
 %define LINUX_MLOCK_ONFAULT    1
+%define LINUX_SYS_MSYNC        26
+%define LINUX_MS_ASYNC         1
+%define LINUX_MS_SYNC          4
+%define LINUX_MS_VALID_FLAGS   7
 %define LINUX_O_CLOEXEC        0x80000
 %define LINUX_NSIG             64
 %define LINUX_SIG_IGN          1

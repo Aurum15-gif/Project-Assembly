@@ -823,6 +823,7 @@ LINUX_SYS_MUNLOCK = 150
 LINUX_SYS_MLOCKALL = 151
 LINUX_SYS_MUNLOCKALL = 152
 LINUX_SYS_MLOCK2 = 325
+LINUX_SYS_MSYNC = 26
 LINUX_O_CLOEXEC = 0x80000
 LINUX_EMFILE = 24
 LINUX_NSIG = 64
@@ -1339,6 +1340,21 @@ class BootstrapSyscallState:
         if syscall_number in (LINUX_SYS_MPROTECT, LINUX_SYS_MADVISE):
             if arg0 & 0xFFF:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            return BootstrapSyscallResult(True, return_value=0)
+        if syscall_number == LINUX_SYS_MSYNC:
+            # M279: all user memory is anonymous, so there is nothing to
+            # write back once the arguments are valid.
+            flags = arg2 & 0xFFFFFFFF
+            if arg0 & 0xFFF or flags & ~7 or flags & 5 == 5:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg1 == 0:
+                return BootstrapSyscallResult(True, return_value=0)
+            end = arg0 + arg1 + 0xFFF
+            if end >= 1 << 64:
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOMEM)
+            end &= ~0xFFF
+            if not any(low <= arg0 and end <= high for low, high in readable_ranges):
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOMEM)
             return BootstrapSyscallResult(True, return_value=0)
         if syscall_number == LINUX_SYS_MUNLOCKALL:
             # M278: nothing is ever paged out, so locking is a checked no-op.
