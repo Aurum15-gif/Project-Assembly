@@ -7278,6 +7278,10 @@ kernel_user_exit_handler:
     je .sys_mount_setattr
     cmp rax, LINUX_SYS_OPENAT2
     je .sys_openat2
+    cmp rax, LINUX_SYS_LSM_GET_SELF_ATTR
+    je .sys_lsm_get_self_attr
+    cmp rax, LINUX_SYS_LSM_LIST_MODULES
+    je .sys_lsm_list_modules
     cmp rax, LINUX_SYS_NAME_TO_HANDLE_AT
     je .sys_name_to_handle_at
     cmp rax, LINUX_SYS_OPEN_BY_HANDLE_AT
@@ -8427,6 +8431,28 @@ kernel_user_exit_handler:
     test dword [rbx + IRQ_FRAME_R10_OFFSET], ~0x1300
     jnz .sys_dup_einval
     jmp .sys_path_rsi_enoent
+.sys_lsm_get_self_attr:
+    ; M345: lsm_get_self_attr(attr, ctx, size, flags) and
+    ; lsm_list_modules(ids, size, flags) with no security modules. Bad
+    ; flags are -EINVAL (only LSM_FLAG_SINGLE for get); the u32 size must
+    ; be readable and writable (-EFAULT); it is set to 0 and 0 entries
+    ; are reported.
+    test dword [rbx + IRQ_FRAME_R10_OFFSET], ~1
+    jnz .sys_dup_einval
+    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    jmp .sys_lsm_zero_size
+.sys_lsm_list_modules:
+    cmp dword [rbx + IRQ_FRAME_RDX_OFFSET], 0
+    jne .sys_dup_einval
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+.sys_lsm_zero_size:
+    mov r12, rdi
+    mov esi, 4
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov dword [r12], 0
+    jmp .sys_ret_zero
 .sys_openat2:
     ; M344: openat2(dirfd, path, how, size). A size below OPEN_HOW_SIZE_VER0
     ; (24) is -EINVAL, past a page -E2BIG; how must be readable (-EFAULT).
