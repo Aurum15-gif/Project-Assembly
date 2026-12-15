@@ -454,6 +454,10 @@ endstruc
 %define LINUX_CAP_SYS_TTY_CONFIG 26
 %define LINUX_SYS_VHANGUP      153
 %define LINUX_SYS_ACCT         163
+%define LINUX_SYS_UMOUNT2      166
+%define LINUX_SYS_SWAPON       167
+%define LINUX_SYS_SWAPOFF      168
+%define LINUX_UMOUNT_FLAGS     15
 %define LINUX_CAP_SYS_PACCT    20
 %define LINUX_SYS_SYSLOG       103
 %define LINUX_SYSLOG_BUFFER    4096

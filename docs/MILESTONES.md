@@ -330,3 +330,4 @@ Notes:
 | M315 | syslog over an empty kernel log: SIZE_BUFFER returns 4096, READ_ALL is unprivileged and validates buf/len, other actions need CAP_SYSLOG, unknown actions EINVAL | main commits |
 | M316 | vhangup needs CAP_SYS_TTY_CONFIG (else EPERM) and otherwise succeeds on the single-session console | main commits |
 | M317 | acct needs CAP_SYS_PACCT; acct(NULL) returns 0; a path is scanned (EFAULT/ENAMETOOLONG) and otherwise ENOENT | main commits |
+| M318 | swapon/swapoff/umount2 need CAP_SYS_ADMIN (umount2 rejects unknown flags first) and scan their path to ENOENT | main commits |

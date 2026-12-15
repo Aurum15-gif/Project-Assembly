@@ -6,6 +6,8 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_SWAPON,
+    LINUX_SYS_UMOUNT2,
     LINUX_SYS_ACCT,
     LINUX_SYS_VHANGUP,
     LINUX_SYS_SYSLOG,
@@ -1551,6 +1553,14 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_ACCT, arg0=self.TEXT_START).return_value, -LINUX_ENOENT)
         state.cap_effective = 0
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_ACCT, arg0=0).return_value, -LINUX_EPERM)
+
+    def test_swapon_and_umount2_find_nothing(self) -> None:
+        state = BootstrapSyscallState()
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_UMOUNT2, arg0=self.TEXT_START, arg1=16).return_value, -LINUX_EINVAL)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_UMOUNT2, arg0=self.TEXT_START, arg1=2).return_value, -LINUX_ENOENT)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_SWAPON, arg0=8, arg1=0).return_value, -LINUX_EFAULT)
+        state.cap_effective = 0
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_SWAPON, arg0=self.TEXT_START, arg1=0).return_value, -LINUX_EPERM)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
