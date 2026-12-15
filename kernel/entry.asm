@@ -5782,6 +5782,9 @@ ext4_load_inode:
     shl rax, 32
     or rsi, rax
 .inode_table_ready:
+    ; Filesystem block zero is reserved and cannot contain an inode table.
+    test rsi, rsi
+    jz .inode_fail
     mov eax, r8d
     mov ecx, [rel ext4_inode_size]
     imul rax, rcx
