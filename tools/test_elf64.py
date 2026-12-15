@@ -1429,6 +1429,19 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(self._dispatch(state, syscall_number=19, arg0=0, arg1=0x9000, arg2=1, readable_ranges=r).return_value, 0)
         self.assertEqual(self._dispatch(state, syscall_number=19, arg0=0, arg1=0xA000, arg2=0, readable_ranges=r).return_value, 0)
 
+    def test_stat_paths_are_read_to_their_nul(self) -> None:
+        state = BootstrapSyscallState()
+        r = ((0x9000, 0x9004),)
+        for number, flags in ((262, {"arg3": 0}), (332, {"arg2": 0, "arg3": 0})):
+            with self.subTest(number=number):
+                cut = self._dispatch(state, syscall_number=number, arg0=0, arg1=0x9000, readable_ranges=r, user_memory={0x9000: b"abcd"}, **({"arg2": 0} | flags))
+                self.assertEqual(cut.return_value, -14)
+                ok = self._dispatch(state, syscall_number=number, arg0=0, arg1=0x9000, readable_ranges=r, user_memory={0x9000: b"ab\0d"}, **({"arg2": 0} | flags))
+                self.assertEqual(ok.return_value, -2)
+        big = ((0x9000, 0xB000),)
+        long_path = self._dispatch(state, syscall_number=262, arg0=0, arg1=0x9000, arg2=0, arg3=0, readable_ranges=big, user_memory={0x9000: b"a" * 0x2000})
+        self.assertEqual(long_path.return_value, -36)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):
