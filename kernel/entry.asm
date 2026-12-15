@@ -6166,16 +6166,22 @@ ext4_read_hello:
 ext4_root_lookup:
     push r12
     push r13
+    push r14
     test esi, esi
     jz .root_lookup_missing
     cmp esi, 255
     ja .root_lookup_missing
     mov r12, rdi
     mov r13d, esi
+    xor r14d, r14d                           ; first hit, published after full-chain validation
     xor r11d, r11d
 .root_lookup_entry:
     cmp r11d, [rel ext4_dir_size]
     jae .root_lookup_missing
+    mov eax, [rel ext4_dir_size]
+    sub eax, r11d
+    cmp eax, 8                               ; complete dirent header must remain
+    jb .root_lookup_bad
     lea r8, [rel ext4_root_dir_block]
     add r8, r11
     movzx r9d, word [r8 + 4]                    ; rec_len
@@ -6239,14 +6245,17 @@ ext4_root_lookup:
     add r11d, r9d
     jmp .root_lookup_entry
 .root_lookup_found:
-    mov eax, [r8]
-    jmp .root_lookup_done
+    test r14d, r14d
+    jnz .root_lookup_next
+    mov r14d, [r8]
+    jmp .root_lookup_next
 .root_lookup_bad:
     mov eax, -LINUX_EIO
     jmp .root_lookup_done
 .root_lookup_missing:
-    xor eax, eax
+    mov eax, r14d
 .root_lookup_done:
+    pop r14
     pop r13
     pop r12
     ret
