@@ -7155,6 +7155,8 @@ kernel_user_exit_handler:
     je .sys_getrlimit
     cmp rax, LINUX_SYS_WAIT4
     je .sys_wait4
+    cmp rax, LINUX_SYS_NEWFSTATAT
+    je .sys_newfstatat
     cmp rax, LINUX_SYS_WAITID
     je .sys_waitid
     cmp rax, LINUX_SYS_SETRLIMIT
@@ -7430,6 +7432,35 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
+.sys_newfstatat:
+    ; M270: newfstatat(dirfd, path, statbuf, flags). An empty path with
+    ; AT_EMPTY_PATH is fstat(dirfd) (glibc's fstat); any other path is
+    ; -ENOENT, as there is no filesystem yet. Unknown flags: -EINVAL.
+    mov eax, [rbx + IRQ_FRAME_R10_OFFSET]
+    test eax, ~LINUX_NEWFSTATAT_VALID_FLAGS
+    jnz .sys_dup_einval
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 1
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    cmp byte [rdi], 0
+    jne .sys_ret_enoent
+    test dword [rbx + IRQ_FRAME_R10_OFFSET], LINUX_AT_EMPTY_PATH
+    jz .sys_ret_enoent
+    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp eax, 2
+    ja .sys_ret_ebadf
+    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov r13, rdi
+    mov esi, LINUX_STAT_SIZE
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, r13
+    jmp .sys_fstat_store_rdi
+
 .sys_fstat:
     ; M246: fstat on fds 0-2 describes the serial console as a terminal
     ; (S_IFCHR, /dev/pts/0) so libc picks line buffering for stdout.
@@ -7445,6 +7476,7 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 .sys_fstat_store:
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+.sys_fstat_store_rdi:
     mov r13, rdi
     xor eax, eax
     mov ecx, LINUX_STAT_SIZE
