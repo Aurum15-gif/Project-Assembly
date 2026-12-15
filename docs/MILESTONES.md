@@ -331,3 +331,4 @@ Notes:
 | M316 | vhangup needs CAP_SYS_TTY_CONFIG (else EPERM) and otherwise succeeds on the single-session console | main commits |
 | M317 | acct needs CAP_SYS_PACCT; acct(NULL) returns 0; a path is scanned (EFAULT/ENAMETOOLONG) and otherwise ENOENT | main commits |
 | M318 | swapon/swapoff/umount2 need CAP_SYS_ADMIN (umount2 rejects unknown flags first) and scan their path to ENOENT | main commits |
+| M319 | chroot scans its path to ENOENT; pivot_root needs CAP_SYS_ADMIN then scans new_root to ENOENT | main commits |

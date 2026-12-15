@@ -778,6 +778,8 @@ LINUX_CAP_SYS_TTY_CONFIG = 26
 LINUX_SYS_VHANGUP = 153
 LINUX_SYS_ACCT = 163
 LINUX_SYS_UMOUNT2 = 166
+LINUX_SYS_PIVOT_ROOT = 155
+LINUX_SYS_CHROOT = 161
 LINUX_SYS_SWAPON = 167
 LINUX_SYS_SWAPOFF = 168
 LINUX_UMOUNT_FLAGS = 15
@@ -1262,6 +1264,12 @@ class BootstrapSyscallState:
             self.exit_status = arg0 & 0xFF
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
 
+        if syscall_number in (LINUX_SYS_CHROOT, LINUX_SYS_PIVOT_ROOT):
+            # M319: chroot looks its path up first; pivot_root needs
+            # CAP_SYS_ADMIN. No directory can be found.
+            if syscall_number == LINUX_SYS_PIVOT_ROOT and not self.cap_effective >> LINUX_CAP_SYS_ADMIN & 1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+            return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))
         if syscall_number in (LINUX_SYS_UMOUNT2, LINUX_SYS_SWAPON, LINUX_SYS_SWAPOFF):
             # M318: umount2 flags are checked first; all need CAP_SYS_ADMIN;
             # no file or mount can be found.

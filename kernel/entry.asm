@@ -7194,6 +7194,10 @@ kernel_user_exit_handler:
     je .sys_munmap
     cmp rax, LINUX_SYS_UNAME
     je .sys_uname
+    cmp rax, LINUX_SYS_CHROOT
+    je .sys_path_rdi_enoent
+    cmp rax, LINUX_SYS_PIVOT_ROOT
+    je .sys_pivot_root
     cmp rax, LINUX_SYS_UMOUNT2
     je .sys_umount2
     cmp rax, LINUX_SYS_SWAPON
@@ -7616,6 +7620,15 @@ kernel_user_exit_handler:
     mov rcx, r13
     rep movsb
     jmp .sys_ret_zero
+
+.sys_pivot_root:
+    ; M319: pivot_root(new_root, put_old) needs CAP_SYS_ADMIN; both paths
+    ; are read and new_root is not found. chroot (path lookup first, as
+    ; Linux) is -ENOENT through .sys_path_rdi_enoent.
+    call kernel_user_caps_load
+    bt rax, LINUX_CAP_SYS_ADMIN
+    jnc .sys_getrlimit_eperm
+    jmp .sys_path_rdi_enoent
 
 .sys_umount2:
     ; M318: umount2(target, flags): flags beyond FORCE|DETACH|EXPIRE|
