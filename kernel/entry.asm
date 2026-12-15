@@ -7125,6 +7125,12 @@ kernel_user_exit_handler:
     je .sys_gettimeofday
     cmp rax, LINUX_SYS_CLOCK_NANOSLEEP
     je .sys_clock_nanosleep
+    cmp rax, LINUX_SYS_PREAD64
+    je .sys_lseek                    ; M258: positional I/O cannot seek a terminal
+    cmp rax, LINUX_SYS_PWRITE64
+    je .sys_lseek
+    cmp rax, LINUX_SYS_READV
+    je .sys_readv
     cmp rax, LINUX_SYS_GETPGRP
     je .sys_ret_init_pid
     cmp rax, LINUX_SYS_GETPGID
@@ -7891,6 +7897,16 @@ kernel_user_exit_handler:
     ; changing anything (protections are not enforced yet, see M239).
     test qword [rbx + IRQ_FRAME_RDI_OFFSET], ELF64_PAGE_SIZE - 1
     jz .sys_ret_zero
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_readv:
+    ; M258: readv on fds 0-2 reports end of input, like read (M247).
+    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 2
+    ja .sys_ret_ebadf
+    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], LINUX_IOV_MAX
+    jbe .sys_ret_zero
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
     xor eax, eax
     jmp .user_exit_return
