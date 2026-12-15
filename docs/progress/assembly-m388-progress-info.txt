@@ -106,7 +106,7 @@ ext4/NVMe cache.
   `linux_dirent64` records. It validates the complete ext4 dirent chain before
   exposing records, maps ext4 file types to Linux `DT_*` values (legacy
   dirents report `DT_UNKNOWN`), NUL-terminates names, and returns aligned
-  64-bit dirent records with byte-position cookies. A directory cursor is
+  64-bit dirent records with next-visible-entry cookies that skip deleted entries. A directory cursor is
   stored in the shared open-description row, so dup'd descriptors continue
   from the same position. Too-small first-entry buffers return `EINVAL`,
   invalid output buffers return `EFAULT`, malformed dirents/cursors return
@@ -199,5 +199,11 @@ have been run in a suitable local environment.
 The M388 `getdents64` reference-model regressions cover root enumeration,
 record layout and d_type mapping, shared dup cursors, partial reads, EOF,
 small-buffer `EINVAL`, invalid-buffer `EFAULT`, invalid fd/type handling,
-corrupt dirents/cursors, and legacy FILETYPE-disabled records. They have been
+corrupt dirents/cursors, legacy FILETYPE-disabled records, and deleted entries between live records. They have been
 added but were not run here because no repository checkout is available.
+
+Two standalone Python probes for the new record encoding passed 14 assertions:
+nine covered Linux dirent64 layout, type mapping, NUL termination, malformed
+records, inode bounds and legacy FILETYPE-disabled records; five covered
+next-visible-entry cookies across deleted records. These are supplemental
+algorithm reproductions, not runs of the repository test suite.
