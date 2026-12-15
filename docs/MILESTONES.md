@@ -309,3 +309,4 @@ Notes:
 | M294 | get_robust_list (recorded head and 24-byte size for this process; ESRCH/EFAULT) | main commits |
 | M295 | Credentials: setuid/setgid with real/effective/saved IDs, getuid/geteuid/getgid/getegid/getresuid/getresgid read them, Linux capability drop on leaving uid 0 | main commits |
 | M296 | setgroups 116 stores up to 32 supplementary groups (CAP_SETGID, EINVAL/ENOMEM/EFAULT); getgroups returns them | main commits |
+| M297 | setresuid 117 / setresgid 119 set real/effective/saved IDs (-1 keeps; unprivileged only to current IDs, else EPERM) with setuid capability rules | main commits |

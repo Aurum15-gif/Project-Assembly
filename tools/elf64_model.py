@@ -753,6 +753,8 @@ LINUX_SYS_GET_ROBUST_LIST = 274
 LINUX_SYS_SETUID = 105
 LINUX_SYS_SETGID = 106
 LINUX_SYS_SETGROUPS = 116
+LINUX_SYS_SETRESUID = 117
+LINUX_SYS_SETRESGID = 119
 LINUX_GROUPS_CAPACITY = 32
 LINUX_CAP_SETGID = 6
 LINUX_CAP_SETUID = 7
@@ -1806,6 +1808,29 @@ class BootstrapSyscallState:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+        if syscall_number in (LINUX_SYS_SETRESUID, LINUX_SYS_SETRESGID):
+            # M297: setresuid/setresgid(r, e, s); -1 keeps an ID. Without
+            # CAP_SETUID/CAP_SETGID each new ID must be one of the current
+            # three. Capabilities follow the setuid rules.
+            new = [a & 0xFFFFFFFF for a in (arg0, arg1, arg2)]
+            is_uid = syscall_number == LINUX_SYS_SETRESUID
+            ids = self.uids if is_uid else self.gids
+            old = list(ids)
+            privileged = self.cap_effective >> (LINUX_CAP_SETUID if is_uid else LINUX_CAP_SETGID) & 1
+            for v in new:
+                if v != 0xFFFFFFFF and not privileged and v not in old:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+            for i, v in enumerate(new):
+                if v != 0xFFFFFFFF:
+                    ids[i] = v
+            if is_uid:
+                if 0 in old and 0 not in ids:
+                    self.cap_permitted = self.cap_effective = 0
+                elif old[1] == 0 and ids[1] != 0:
+                    self.cap_effective = 0
+                elif old[1] != 0 and ids[1] == 0:
+                    self.cap_effective = self.cap_permitted
+            return BootstrapSyscallResult(True, return_value=0)
         if syscall_number in (LINUX_SYS_SETUID, LINUX_SYS_SETGID):
             # M295: with CAP_SETUID/CAP_SETGID the real, effective and saved
             # IDs all change; without it only the effective ID may move, and
