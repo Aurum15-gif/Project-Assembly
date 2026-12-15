@@ -740,6 +740,7 @@ LINUX_SYS_KCMP = 312
 LINUX_SYS_GET_MEMPOLICY = 239
 LINUX_SYS_SET_MEMPOLICY = 238
 LINUX_SYS_MBIND = 237
+LINUX_SYS_MIGRATE_PAGES = 256
 LINUX_SYS_GETUID = 102
 LINUX_SYS_GETGID = 104
 LINUX_SYS_GETEUID = 107
@@ -2780,6 +2781,15 @@ class BootstrapSyscallState:
                     value = linux_rlimit(arg1).to_bytes(8, "little")
                     return BootstrapSyscallResult(True, return_value=0, output=value * 2)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+        if syscall_number == LINUX_SYS_MIGRATE_PAGES:
+            # M333: one NUMA node, so nothing ever moves.
+            if arg0 & 0xFFFFFFFF not in (0, 1):
+                return BootstrapSyscallResult(True, return_value=-LINUX_ESRCH)
+            if arg1 > 1:
+                for mask in (arg2, arg3):
+                    if mask and not any(low <= mask and mask + 8 <= high for low, high in readable_ranges):
+                        return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            return BootstrapSyscallResult(True, return_value=0)
         if syscall_number == LINUX_SYS_MBIND:
             # M332: mbind with one NUMA node; the task policy is unchanged.
             if arg0 & 0xFFF:
