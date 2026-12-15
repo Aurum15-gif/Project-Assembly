@@ -7292,6 +7292,8 @@ kernel_user_exit_handler:
     je .sys_landlock
     cmp rax, LINUX_SYS_COPY_FILE_RANGE
     je .sys_copy_file_range
+    cmp rax, LINUX_SYS_PERF_EVENT_OPEN
+    je .sys_perf_event_open
     cmp rax, LINUX_SYS_LANDLOCK_CREATE_RULESET
     jb .sys_not_landlock
     cmp rax, LINUX_SYS_LANDLOCK_RESTRICT_SELF
@@ -8481,6 +8483,22 @@ kernel_user_exit_handler:
     ; M352: map_shadow_stack shares this: user shadow stacks (CET) are
     ; not enabled, so it is -EOPNOTSUPP first as well.
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EOPNOTSUPP
+    xor eax, eax
+    jmp .user_exit_return
+.sys_perf_event_open:
+    ; M354: perf_event_open(attr, pid, cpu, group_fd, flags). Flags past
+    ; PERF_FLAG_FD_CLOEXEC (bits 0-3) are -EINVAL; the attr header (type,
+    ; size) must be readable (-EFAULT). No PMU or software event source
+    ; is exposed, so every event type is -ENOENT, as on a kernel without
+    ; perf events for that type; profilers then run without counters.
+    test qword [rbx + IRQ_FRAME_R8_OFFSET], ~0xF
+    jnz .sys_dup_einval
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov esi, 8
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOENT
     xor eax, eax
     jmp .user_exit_return
 .sys_copy_file_range:

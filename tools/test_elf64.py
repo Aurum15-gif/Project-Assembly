@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_PERF_EVENT_OPEN,
     LINUX_SYS_COPY_FILE_RANGE,
     LINUX_EXDEV,
     LINUX_SYS_MAP_SHADOW_STACK,
@@ -2009,6 +2010,13 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_COPY_FILE_RANGE, arg0=99, arg2=1, arg5=0).return_value, -LINUX_EBADF)
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_COPY_FILE_RANGE, arg0=1, arg2=99, arg5=0).return_value, -LINUX_EBADF)
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_COPY_FILE_RANGE, arg0=1, arg2=1, arg5=0).return_value, -LINUX_EXDEV)
+
+    def test_perf_event_open_has_no_sources(self) -> None:
+        state = BootstrapSyscallState()
+        ok = [(0x1000, 0x2000)]
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_PERF_EVENT_OPEN, arg0=0x1000, arg4=0x10, readable_ranges=ok).return_value, -LINUX_EINVAL)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_PERF_EVENT_OPEN, arg0=0x5000, arg4=0, readable_ranges=ok).return_value, -LINUX_EFAULT)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_PERF_EVENT_OPEN, arg0=0x1000, arg4=8, readable_ranges=ok).return_value, -LINUX_ENOENT)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
