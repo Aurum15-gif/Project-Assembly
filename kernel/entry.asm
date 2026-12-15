@@ -7496,11 +7496,11 @@ kernel_user_exit_handler:
     je .sys_futex_waitv
     cmp rax, LINUX_SYS_GETITIMER
     je .sys_getitimer
-    ; M382: stat/lstat(path, buf): no path resolves yet.
+    ; M390: stat/lstat resolve the first cached ext4 path.
     cmp rax, LINUX_SYS_STAT
-    je .sys_path_rdi_enoent
+    je .sys_stat
     cmp rax, LINUX_SYS_LSTAT
-    je .sys_path_rdi_enoent
+    je .sys_lstat
     ; M381: creat(path, mode) = open(path, O_CREAT|O_WRONLY|O_TRUNC).
     cmp rax, LINUX_SYS_CREAT
     je .sys_path_rdi_enoent
@@ -9887,20 +9887,52 @@ kernel_user_exit_handler:
     jmp .sys_ret_zero
 
 .sys_newfstatat:
-    ; M270: newfstatat(dirfd, path, statbuf, flags). An empty path with
-    ; AT_EMPTY_PATH is fstat(dirfd) (glibc's fstat); any other path is
-    ; -ENOENT, as there is no filesystem yet. Unknown flags: -EINVAL.
+    ; M390: resolve nonempty /hello.txt (or root-relative hello.txt) and
+    ; report its cached inode metadata. Preserve M270 AT_EMPTY_PATH behavior.
     mov eax, [rbx + IRQ_FRAME_R10_OFFSET]
     test eax, ~LINUX_NEWFSTATAT_VALID_FLAGS
     jnz .sys_dup_einval
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov r12, [rbx + IRQ_FRAME_RDX_OFFSET]
+    jmp .sys_stat_path_scan
+
+.sys_stat:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r12, [rbx + IRQ_FRAME_RSI_OFFSET]
+    jmp .sys_stat_path_scan
+
+.sys_lstat:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r12, [rbx + IRQ_FRAME_RSI_OFFSET]
+    jmp .sys_stat_path_scan
+
+.sys_stat_path_scan:
+    ; Read the complete NUL-terminated path before resolution: EFAULT for
+    ; unreadable bytes and ENAMETOOLONG without a terminator in PATH_MAX.
+    mov r13, rdi
+    xor r14d, r14d
+.sys_stat_path_scan_byte:
+    cmp r14d, LINUX_PATH_MAX
+    jae .sys_path_scan_toolong
+    lea rdi, [r13 + r14]
+    cmp rdi, r13
+    jb .sys_misc_efault
     mov esi, 1
     call kernel_user_range_readable
     test eax, eax
     jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    cmp byte [rdi], 0
-    jne .sys_path_scan_enoent
+    cmp byte [r13 + r14], 0
+    je .sys_stat_path_ready
+    inc r14d
+    jmp .sys_stat_path_scan_byte
+
+.sys_stat_path_ready:
+    test r14d, r14d
+    jnz .sys_stat_nonempty
+
+    ; Only newfstatat accepts an empty pathname with AT_EMPTY_PATH.
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_NEWFSTATAT
+    jne .sys_ret_enoent
     test dword [rbx + IRQ_FRAME_R10_OFFSET], LINUX_AT_EMPTY_PATH
     jz .sys_ret_enoent
     mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
@@ -9909,13 +9941,55 @@ kernel_user_exit_handler:
     jz .sys_ret_ebadf
     and eax, LINUX_FD_TYPE_MASK
     mov r15d, eax
-    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov r13, rdi
+    jmp .sys_stat_store
+
+.sys_stat_nonempty:
+    ; Absolute paths ignore dirfd. Relative names are rooted at the current
+    ; root cwd; newfstatat with another dfd requires a directory (none exist).
+    cmp byte [r13], '/'
+    je .sys_stat_absolute
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_NEWFSTATAT
+    jne .sys_stat_relative_cwd
+    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], LINUX_AT_FDCWD
+    je .sys_stat_relative_cwd
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOTDIR
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_stat_relative_cwd:
+    cmp r14d, ext4_user_path_len - 1
+    jne .sys_ret_enoent
+    lea rsi, [rel ext4_user_path + 1]
+    mov ecx, ext4_user_path_len - 1
+    jmp .sys_stat_compare_path
+
+.sys_stat_absolute:
+    cmp r14d, ext4_user_path_len
+    jne .sys_ret_enoent
+    lea rsi, [rel ext4_user_path]
+    mov ecx, ext4_user_path_len
+
+.sys_stat_compare_path:
+    mov rdi, r13
+    cld
+    repe cmpsb
+    jne .sys_ret_enoent
+    ; The Stage 5 bootstrap lookup populated this inode cache before CPL3.
+    cmp dword [rel ext4_file_inode_num], 0
+    je .sys_ret_enoent
+    mov r15d, LINUX_FD_EXT4_READ
+
+.sys_stat_store:
+    mov rdi, r12
     mov esi, LINUX_STAT_SIZE
     call kernel_user_range_writable
     test eax, eax
     jz .sys_misc_efault
-    mov rdi, r13
+    mov rdi, r12
     jmp .sys_fstat_store_rdi
 
 .sys_fstat:

@@ -1,0 +1,31 @@
+M390 — stat the first ext4 path
+===============================
+
+- Implemented path-based stat and lstat for the cached ext4 /hello.txt inode.
+  The root-relative "hello.txt" spelling is accepted as well as "/hello.txt".
+- Implemented nonempty-path newfstatat for the same inode. Absolute paths
+  ignore dirfd; relative paths currently require AT_FDCWD because there are
+  no directory descriptors yet.
+- Preserved newfstatat's AT_EMPTY_PATH descriptor behavior, including the
+  existing fstat path for console, pipe, eventfd and regular-file descriptors.
+- Pathnames are read through their NUL terminator before resolution. Missing
+  names return ENOENT, unreadable path bytes and stat buffers return EFAULT,
+  and invalid newfstatat flags return EINVAL.
+- Added a matching reference-model pathname reader and tests for stat/lstat,
+  absolute and root-relative newfstatat, dirfd handling, cached inode metadata,
+  missing paths, unreadable pointers, bad output buffers, invalid flags and
+  AT_EMPTY_PATH regression behavior.
+- Corrected an older M387 open-path fixture to use a real NUL
+  terminator, and updated README, roadmap and milestone index. M387's merge
+  to main is now reflected accurately.
+
+Scope: only the cached /hello.txt inode is path-resolvable. No general
+component traversal, directory descriptors, indexed extent walking,
+getdents64, file creation/modification or execve is implemented. The BusyBox
+test must continue to report BUSYBOX_NOT_RUN.
+
+Validation: five isolated Python pathname/stat behavior checks passed:
+metadata reporting, absolute/relative dirfd handling, missing/fault cases,
+flag/AT_EMPTY_PATH behavior, and an unterminated PATH_MAX pathname. The full
+repository test suite, make check, make native-build, NASM assembly, and
+QEMU/OVMF runtime validation were not run in this environment.

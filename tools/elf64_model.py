@@ -1399,6 +1399,32 @@ class BootstrapSyscallState:
                 return -LINUX_ENOENT
         return -LINUX_ENAMETOOLONG
 
+    @staticmethod
+    def _read_user_path(address, readable_ranges, user_memory):
+        """Read a complete user pathname or return its negative Linux errno."""
+        path = bytearray()
+        for offset in range(LINUX_PATH_MAX):
+            pointer = address + offset
+            if pointer > 0xFFFFFFFFFFFFFFFF:
+                return -LINUX_EFAULT
+            for low, high in readable_ranges:
+                if low <= pointer < high:
+                    segment = (user_memory or {}).get(low, bytes(high - low))
+                    byte = segment[pointer - low] if pointer - low < len(segment) else 0
+                    break
+            else:
+                return -LINUX_EFAULT
+            if byte == 0:
+                return bytes(path)
+            path.append(byte)
+        return -LINUX_ENAMETOOLONG
+
+    def _cached_ext4_stat_bytes(self) -> bytes:
+        opened = next(iter(self.regular_files.values()), None)
+        if opened is None:
+            opened = BootstrapRegularFile(ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA)
+        return linux_ext4_stat_bytes(opened)
+
     def dispatch(
         self,
         *,
@@ -1828,8 +1854,18 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             return BootstrapSyscallResult(True, return_value=0)
         if syscall_number in (LINUX_SYS_STAT, LINUX_SYS_LSTAT):
-            # M382: the path does not resolve.
-            return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))
+            # M390: lstat is identical because the cached entry is not a symlink.
+            path = self._read_user_path(arg0, readable_ranges, user_memory)
+            if isinstance(path, int):
+                return BootstrapSyscallResult(True, return_value=path)
+            if path not in (b"/hello.txt", b"hello.txt"):
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+            for start, limit in writable_ranges:
+                if start <= arg1 and arg1 + LINUX_STAT_SIZE <= limit:
+                    return BootstrapSyscallResult(
+                        True, return_value=0, output=self._cached_ext4_stat_bytes()
+                    )
+            return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_CREAT:
             # M381: like open with O_CREAT: there is nowhere to create files.
             return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))
@@ -3000,23 +3036,34 @@ class BootstrapSyscallState:
                     return BootstrapSyscallResult(True, return_value=0, output=statx)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_NEWFSTATAT:
-            # M270: an empty path with AT_EMPTY_PATH is fstat(dirfd); any
-            # other path is -ENOENT (no filesystem yet).
+            # M390 resolves the first cached path; the empty-path descriptor
+            # operation from M270 remains unchanged.
             if arg3 & 0xFFFFFFFF & ~LINUX_NEWFSTATAT_VALID_FLAGS:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
-            first = None
-            for low, high in readable_ranges:
-                if low <= arg1 < high:
-                    first = (user_memory or {}).get(low, bytes(high - low))[arg1 - low:arg1 - low + 1].ljust(1, b"\0")[0]
-                    break
-            if first is None:
+            path = self._read_user_path(arg1, readable_ranges, user_memory)
+            if isinstance(path, int):
+                return BootstrapSyscallResult(True, return_value=path)
+            if not path:
+                if not arg3 & LINUX_AT_EMPTY_PATH:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+                arg0, arg1 = arg0 & 0xFFFFFFFF, arg2
+                syscall_number = LINUX_SYS_FSTAT
+            else:
+                if path not in (b"/hello.txt", b"hello.txt"):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+                if path == b"hello.txt":
+                    at_fdcwd = LINUX_AT_FDCWD & ((1 << 64) - 1)
+                    if (arg0 & ((1 << 64) - 1)) != at_fdcwd:
+                        return BootstrapSyscallResult(
+                            True,
+                            return_value=-LINUX_EBADF if arg0 not in self.fds else -LINUX_ENOTDIR,
+                        )
+                for start, limit in writable_ranges:
+                    if start <= arg2 and arg2 + LINUX_STAT_SIZE <= limit:
+                        return BootstrapSyscallResult(
+                            True, return_value=0, output=self._cached_ext4_stat_bytes()
+                        )
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
-            if first != 0:
-                return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg1, readable_ranges, user_memory))
-            if not arg3 & LINUX_AT_EMPTY_PATH:
-                return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
-            arg0, arg1 = arg0 & 0xFFFFFFFF, arg2
-            syscall_number = LINUX_SYS_FSTAT
         if syscall_number == LINUX_SYS_FSTAT:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)

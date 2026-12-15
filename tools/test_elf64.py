@@ -216,6 +216,7 @@ from elf64_model import (
     LINUX_AT_FDCWD,
     LINUX_EROFS,
     LINUX_EOVERFLOW,
+    LINUX_ENAMETOOLONG,
     ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT,
     ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL,
     ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP,
@@ -2832,7 +2833,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         opened = self._dispatch(
             state, syscall_number=LINUX_SYS_OPEN,
             arg0=0x70000000, arg1=0,
-            readable_ranges=stack, user_memory={0x70000000: b"/hello.txt\\0"},
+            readable_ranges=stack, user_memory={0x70000000: b"/hello.txt\0"},
         )
         self.assertEqual(opened.return_value, 3)
         stat = self._dispatch(
@@ -3051,6 +3052,150 @@ class BootstrapSyscallTests(unittest.TestCase):
         state = BootstrapSyscallState()
         self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=0)
         self.assertFalse(self._dispatch(state).accepted)
+
+
+class Ext4PathStatTests(unittest.TestCase):
+    PROCESS_ROOT_PA = 0x900000
+
+    def _dispatch(self, state, **overrides):
+        args = {
+            "syscall_number": LINUX_SYS_STAT,
+            "process_root_pa": self.PROCESS_ROOT_PA,
+            "live_cr3": self.PROCESS_ROOT_PA,
+        }
+        args.update(overrides)
+        return state.dispatch(**args)
+
+    def setUp(self) -> None:
+        self.low = 0x70000000
+        self.high = self.low + 0x4000
+        memory = bytearray(self.high - self.low)
+        memory[0:11] = b"/hello.txt\0"
+        memory[0x100:0x10A] = b"hello.txt\0"
+        memory[0x200:0x209] = b"/missing\0"
+        self.stack = ((self.low, self.high),)
+        self.memory = {self.low: bytes(memory)}
+
+    def test_stat_lstat_and_newfstatat_report_cached_inode_metadata(self) -> None:
+        state = BootstrapSyscallState()
+        calls = (
+            self._dispatch(
+                state, syscall_number=LINUX_SYS_STAT,
+                arg0=self.low, arg1=0x70002000,
+                readable_ranges=self.stack, writable_ranges=self.stack, user_memory=self.memory,
+            ),
+            self._dispatch(
+                state, syscall_number=LINUX_SYS_LSTAT,
+                arg0=self.low, arg1=0x70002000,
+                readable_ranges=self.stack, writable_ranges=self.stack, user_memory=self.memory,
+            ),
+            self._dispatch(
+                state, syscall_number=262,
+                arg0=LINUX_AT_FDCWD & ((1 << 64) - 1),
+                arg1=self.low, arg2=0x70002000, arg3=0,
+                readable_ranges=self.stack, writable_ranges=self.stack, user_memory=self.memory,
+            ),
+            self._dispatch(
+                state, syscall_number=262,
+                arg0=LINUX_AT_FDCWD & ((1 << 64) - 1),
+                arg1=self.low + 0x100, arg2=0x70002000, arg3=0x100,
+                readable_ranges=self.stack, writable_ranges=self.stack, user_memory=self.memory,
+            ),
+        )
+        self.assertTrue(all(call.return_value == 0 for call in calls))
+        self.assertTrue(all(call.output == calls[0].output for call in calls))
+        stat = calls[0].output
+        self.assertEqual(len(stat), 144)
+        self.assertEqual(int.from_bytes(stat[8:16], "little"), 12)
+        self.assertEqual(int.from_bytes(stat[24:28], "little"), 0o100644)
+        self.assertEqual(int.from_bytes(stat[48:56], "little"), len(ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA))
+        self.assertEqual(int.from_bytes(stat[56:60], "little"), 4096)
+
+    def test_newfstatat_absolute_path_ignores_dirfd_but_relative_checks_it(self) -> None:
+        absolute = self._dispatch(
+            BootstrapSyscallState(), syscall_number=262,
+            arg0=99, arg1=self.low, arg2=0x70002000,
+            readable_ranges=self.stack, writable_ranges=self.stack, user_memory=self.memory,
+        )
+        self.assertEqual(absolute.return_value, 0)
+        closed_relative = self._dispatch(
+            BootstrapSyscallState(), syscall_number=262,
+            arg0=99, arg1=self.low + 0x100, arg2=0x70002000,
+            readable_ranges=self.stack, writable_ranges=self.stack, user_memory=self.memory,
+        )
+        self.assertEqual(closed_relative.return_value, -LINUX_EBADF)
+        non_directory_relative = self._dispatch(
+            BootstrapSyscallState(), syscall_number=262,
+            arg0=1, arg1=self.low + 0x100, arg2=0x70002000,
+            readable_ranges=self.stack, writable_ranges=self.stack, user_memory=self.memory,
+        )
+        self.assertEqual(non_directory_relative.return_value, -20)
+
+    def test_path_stat_missing_bad_pointer_and_bad_stat_buffer(self) -> None:
+        missing = self._dispatch(
+            BootstrapSyscallState(), syscall_number=LINUX_SYS_STAT,
+            arg0=self.low + 0x200, arg1=0x70002000,
+            readable_ranges=self.stack, writable_ranges=self.stack, user_memory=self.memory,
+        )
+        self.assertEqual(missing.return_value, -LINUX_ENOENT)
+        unreadable = self._dispatch(
+            BootstrapSyscallState(), syscall_number=LINUX_SYS_STAT,
+            arg0=self.high, arg1=0x70002000,
+            readable_ranges=self.stack, writable_ranges=self.stack,
+        )
+        self.assertEqual(unreadable.return_value, -LINUX_EFAULT)
+        bad_output = self._dispatch(
+            BootstrapSyscallState(), syscall_number=LINUX_SYS_STAT,
+            arg0=self.low, arg1=0x70003FA0,
+            readable_ranges=self.stack, writable_ranges=self.stack, user_memory=self.memory,
+        )
+        self.assertEqual(bad_output.return_value, -LINUX_EFAULT)
+
+    def test_path_without_nul_within_path_max_returns_enametoolong(self) -> None:
+        long_path = {self.low: b"x" * 4096}
+        result = self._dispatch(
+            BootstrapSyscallState(), syscall_number=LINUX_SYS_STAT,
+            arg0=self.low, arg1=0x70002000,
+            readable_ranges=((self.low, self.low + 4096),),
+            writable_ranges=self.stack, user_memory=long_path,
+        )
+        self.assertEqual(result.return_value, -LINUX_ENAMETOOLONG)
+
+    def test_newfstatat_flags_and_empty_path_behavior(self) -> None:
+        bad_flags = self._dispatch(
+            BootstrapSyscallState(), syscall_number=262,
+            arg0=LINUX_AT_FDCWD & ((1 << 64) - 1), arg1=self.low,
+            arg2=0x70002000, arg3=0x2,
+            readable_ranges=self.stack, writable_ranges=self.stack, user_memory=self.memory,
+        )
+        self.assertEqual(bad_flags.return_value, -22)
+        empty = self._dispatch(
+            BootstrapSyscallState(), syscall_number=262,
+            arg0=1, arg1=self.low + 0x300, arg2=0x70002000, arg3=0x1000,
+            readable_ranges=self.stack, writable_ranges=self.stack,
+            user_memory={self.low: bytes(self.high - self.low)},
+        )
+        self.assertEqual(empty.return_value, 0)
+        self.assertEqual(empty.output[24:28], (0o020620).to_bytes(4, "little"))
+
+        state = BootstrapSyscallState()
+        opened = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=self.low, arg1=0,
+            readable_ranges=self.stack, user_memory=self.memory,
+        )
+        self.assertEqual(opened.return_value, 3)
+        ext4_empty = self._dispatch(
+            state, syscall_number=262,
+            arg0=3, arg1=self.low + 0x300, arg2=0x70002000, arg3=0x1000,
+            readable_ranges=self.stack, writable_ranges=self.stack,
+            user_memory=self.memory,
+        )
+        fstat = self._dispatch(
+            state, syscall_number=LINUX_SYS_FSTAT, arg0=3, arg1=0x70002000,
+            writable_ranges=self.stack,
+        )
+        self.assertEqual((ext4_empty.return_value, ext4_empty.output), (0, fstat.output))
 
 
 if __name__ == "__main__":

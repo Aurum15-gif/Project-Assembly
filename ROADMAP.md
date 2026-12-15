@@ -178,15 +178,18 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (updated after M387)
+## Stage 6 status and next steps (updated after M390)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
 runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
 `open`/`openat(AT_FDCWD)` and a byte-for-byte CPL3 read of ext4 `/hello.txt`.
 M386 adds `lseek` for that regular-file descriptor and verifies a seek-to-start
-reread from CPL3. M387 adds `fstat` using the cached ext4 inode metadata. The
-BusyBox test still reports `BUSYBOX_NOT_RUN`: general path traversal and `execve`
-are not implemented, so Stage 6 remains incomplete.
+reread from CPL3. M387 adds `fstat` using the cached ext4 inode metadata. M390
+adds path-based `stat`, `lstat`, and nonempty-path `newfstatat` for `/hello.txt`
+(or root-relative `hello.txt`); `AT_EMPTY_PATH` remains descriptor based. This
+is a fixed-path slice, not general directory traversal. The BusyBox test still
+reports `BUSYBOX_NOT_RUN`: general path traversal and `execve` are not
+implemented, so Stage 6 remains incomplete.
 
 What exists: the SYSCALL entry (M227) and a dispatcher in
 `kernel/entry.asm` (`.sys_*` handlers) mirrored by
@@ -209,10 +212,12 @@ done-when test. Work on the real gaps, in this order:
 2. **Files from ext4.** M385 opens and reads only `/hello.txt` through a cached
    one-file path, with shared open-file offsets and descriptor lifetime. M386
    adds `SEEK_SET`/`SEEK_CUR`/`SEEK_END` and M387 adds `fstat` metadata for that
-   file. Generalize this to ext4 inode/directory traversal and `openat` relative
-   to directory fds; then add path-based `stat`/`newfstatat`, `getdents64`, and
-   the remaining `write`/`creat`/`unlink`/`mkdir` behavior BusyBox needs. Keep a
-   per-process cwd.
+   file. M390 resolves `stat`/`lstat` and nonempty-path `newfstatat` for the
+   cached `/hello.txt` inode, while preserving `AT_EMPTY_PATH` on descriptors.
+   Next generalize path resolution across ext4 directories and extents, add
+   `openat` relative to directory fds and `getdents64`, then implement the
+   remaining `write`/`creat`/`unlink`/`mkdir` behavior BusyBox needs.
+   Keep a per-process cwd.
 3. **Processes.** `fork`/`vfork`/`clone` (copy or COW address space, fd table),
    `execve` of a static ELF from ext4 (reuse the Stage 4 loader), `wait4`/
    `waitid`, `exit_group` reaping, real pids, `getppid`.
