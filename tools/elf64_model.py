@@ -769,6 +769,12 @@ LINUX_SYS_USERFAULTFD = 323
 LINUX_SYS_REMAP_FILE_PAGES = 216
 LINUX_SYS_PREADV2 = 327
 LINUX_SYS_PWRITEV2 = 328
+LINUX_SYS_EPOLL_CREATE = 213
+LINUX_SYS_EPOLL_CREATE1 = 291
+LINUX_SYS_EPOLL_CTL = 233
+LINUX_SYS_EPOLL_WAIT = 232
+LINUX_SYS_EPOLL_PWAIT = 281
+LINUX_SYS_EPOLL_PWAIT2 = 441
 LINUX_SYS_LANDLOCK_CREATE_RULESET = 444
 LINUX_SYS_LANDLOCK_RESTRICT_SELF = 446
 LINUX_SYS_LISTMOUNT = 458
@@ -1610,6 +1616,21 @@ class BootstrapSyscallState:
             self.exited = True
             self.exit_status = 128 + signal
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
+        if syscall_number in (LINUX_SYS_EPOLL_CREATE, LINUX_SYS_EPOLL_CREATE1):
+            # M360: argument checks; instances not implemented yet.
+            bad = (arg0 & 0xFFFFFFFF) - (1 << 32 if arg0 & 0x80000000 else 0) <= 0 if syscall_number == LINUX_SYS_EPOLL_CREATE else arg0 & 0xFFFFFFFF & ~LINUX_O_CLOEXEC
+            return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL if bad else -LINUX_ENOSYS)
+        if syscall_number == LINUX_SYS_EPOLL_CTL:
+            if arg0 not in self.fds or arg2 not in self.fds:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+        if syscall_number in (LINUX_SYS_EPOLL_WAIT, LINUX_SYS_EPOLL_PWAIT, LINUX_SYS_EPOLL_PWAIT2):
+            maxevents = (arg2 & 0xFFFFFFFF) - (1 << 32 if arg2 & 0x80000000 else 0)
+            if not 0 < maxevents <= 0x7FFFFFFF // 12:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg0 not in self.fds:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
         if syscall_number in (LINUX_SYS_PREADV2, LINUX_SYS_PWRITEV2):
             # M359: RWF flags, then pos -1 is readv/writev, else preadv/pwritev.
             if arg5 & ~0x7F:

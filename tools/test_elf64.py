@@ -6,6 +6,12 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_EPOLL_CREATE,
+    LINUX_SYS_EPOLL_CREATE1,
+    LINUX_SYS_EPOLL_CTL,
+    LINUX_SYS_EPOLL_WAIT,
+    LINUX_SYS_EPOLL_PWAIT,
+    LINUX_SYS_EPOLL_PWAIT2,
     LINUX_SYS_PREADV2,
     LINUX_SYS_PWRITEV2,
     LINUX_SYS_REMAP_FILE_PAGES,
@@ -2067,6 +2073,21 @@ class BootstrapSyscallTests(unittest.TestCase):
             self.assertEqual(self._dispatch(state, syscall_number=number, arg0=99, arg3=0, arg5=0).return_value, -LINUX_EBADF)
             self.assertEqual(self._dispatch(state, syscall_number=number, arg0=1, arg3=(1 << 64) - 2, arg5=0).return_value, -LINUX_EINVAL)
             self.assertEqual(self._dispatch(state, syscall_number=number, arg0=99, arg3=(1 << 64) - 1, arg5=0).return_value, -LINUX_EBADF)
+
+    def test_epoll_argument_checks(self) -> None:
+        state = BootstrapSyscallState()
+        d = lambda n, **kw: self._dispatch(state, syscall_number=n, **kw).return_value
+        self.assertEqual(d(LINUX_SYS_EPOLL_CREATE, arg0=0), -LINUX_EINVAL)
+        self.assertEqual(d(LINUX_SYS_EPOLL_CREATE, arg0=1), -LINUX_ENOSYS)
+        self.assertEqual(d(LINUX_SYS_EPOLL_CREATE1, arg0=1), -LINUX_EINVAL)
+        self.assertEqual(d(LINUX_SYS_EPOLL_CREATE1, arg0=0), -LINUX_ENOSYS)
+        self.assertEqual(d(LINUX_SYS_EPOLL_CTL, arg0=99, arg2=1), -LINUX_EBADF)
+        self.assertEqual(d(LINUX_SYS_EPOLL_CTL, arg0=1, arg2=99), -LINUX_EBADF)
+        self.assertEqual(d(LINUX_SYS_EPOLL_CTL, arg0=1, arg2=1), -LINUX_EINVAL)
+        for n in (LINUX_SYS_EPOLL_WAIT, LINUX_SYS_EPOLL_PWAIT, LINUX_SYS_EPOLL_PWAIT2):
+            self.assertEqual(d(n, arg0=1, arg2=0), -LINUX_EINVAL)
+            self.assertEqual(d(n, arg0=99, arg2=1), -LINUX_EBADF)
+            self.assertEqual(d(n, arg0=1, arg2=1), -LINUX_EINVAL)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
