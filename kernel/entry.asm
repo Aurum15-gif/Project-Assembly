@@ -7040,6 +7040,10 @@ kernel_user_exit_handler:
     je .sys_arch_prctl
     cmp rax, LINUX_SYS_CLOCK_GETTIME
     je .sys_clock_gettime
+    cmp rax, LINUX_SYS_SET_TID_ADDRESS
+    je .sys_set_tid_address
+    cmp rax, LINUX_SYS_SET_ROBUST_LIST
+    je .sys_set_robust_list
     cmp rax, LINUX_SYS_GETPID
     je .sys_ret_one
     cmp rax, LINUX_SYS_GETTID
@@ -7192,6 +7196,23 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 0
     xor eax, eax
     jmp .user_exit_return
+
+.sys_set_tid_address:
+    ; M236: remember clear_child_tid (used once threads exist); return the TID.
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov [rel kernel_user_clear_child_tid], rax
+    jmp .sys_ret_one
+.sys_set_robust_list:
+    ; M236: record the robust-futex list head; the size must match the ABI.
+    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], LINUX_ROBUST_LIST_HEAD_SIZE
+    je .sys_set_robust_list_ok
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
+    xor eax, eax
+    jmp .user_exit_return
+.sys_set_robust_list_ok:
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov [rel kernel_user_robust_list_head], rax
+    jmp .sys_ret_zero
 
 .sys_ret_one:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_INIT_PID
@@ -7857,6 +7878,8 @@ alignb 8
 kernel_tsc_hz: resq 1
 kernel_tsc_base: resq 1
 kernel_boot_epoch_seconds: resq 1
+kernel_user_clear_child_tid: resq 1
+kernel_user_robust_list_head: resq 1
 alignb 16
 
 alignb 8

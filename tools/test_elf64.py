@@ -713,7 +713,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x108)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0xCB)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0xDC)
         exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
         self.assertEqual(exited.exit_status, 42)
         self.assertTrue(state.exited)
@@ -826,6 +826,15 @@ class BootstrapSyscallTests(unittest.TestCase):
                 hour_byte = bcd(h12) | (0x80 if h >= 12 else 0)
                 self.assertEqual(rtc_to_epoch(second=bcd(se), minute=bcd(mi), hour=hour_byte, day=bcd(d), month=bcd(mo), year2=bcd(y - 2000), status_b=0x00), epoch(y, mo, d, h, mi, se))
         self.assertEqual(rtc_to_epoch(second=0, minute=0, hour=0, day=0, month=1, year2=0, status_b=0x06), 0)
+
+    def test_thread_startup_calls_record_their_pointers(self) -> None:
+        state = BootstrapSyscallState()
+        self.assertEqual(self._dispatch(state, syscall_number=218, arg0=0x70003F00).return_value, 1)
+        self.assertEqual(state.clear_child_tid, 0x70003F00)
+        self.assertEqual(self._dispatch(state, syscall_number=273, arg0=0x70003E00, arg1=24).return_value, 0)
+        self.assertEqual(state.robust_list_head, 0x70003E00)
+        self.assertEqual(self._dispatch(state, syscall_number=273, arg0=0x70003D00, arg1=16).return_value, -22)
+        self.assertEqual(state.robust_list_head, 0x70003E00)
 
     def test_exit_and_exit_group_keep_the_low_eight_bits(self) -> None:
         for number in (LINUX_SYS_EXIT, LINUX_SYS_EXIT_GROUP):
