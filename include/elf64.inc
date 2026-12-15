@@ -359,6 +359,10 @@ endstruc
 %define LINUX_SYS_IOCTL        16
 %define LINUX_SYS_WRITEV       20
 %define LINUX_IOV_MAX          1024
+%define LINUX_SYS_KILL         62
+%define LINUX_SYS_TKILL        200
+%define LINUX_SYS_TGKILL       234
+%define LINUX_NSIG             64
 %define LINUX_IOVEC_SIZE       16
 %define LINUX_ENOTTY           25
 %define LINUX_SYS_RT_SIGACTION  13
