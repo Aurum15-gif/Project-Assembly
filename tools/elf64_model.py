@@ -742,6 +742,8 @@ LINUX_EFAULT = 14
 LINUX_ENOSYS = 38
 LINUX_WRITE_MAX_BYTES = 4096
 LINUX_SYS_PRLIMIT64 = 302
+LINUX_SYS_GETCWD = 79
+LINUX_ERANGE = 34
 LINUX_ESRCH = 3
 LINUX_RLIM_NLIMITS = 16
 LINUX_RLIMIT_STACK = 3
@@ -968,6 +970,13 @@ class BootstrapSyscallState:
             if ELF64_BOOTSTRAP_HEAP_BASE <= arg0 <= ELF64_BOOTSTRAP_HEAP_LIMIT:
                 self.current_break = arg0
             return BootstrapSyscallResult(True, return_value=self.current_break)
+        if syscall_number == LINUX_SYS_GETCWD:
+            if arg1 < 2:
+                return BootstrapSyscallResult(True, return_value=-LINUX_ERANGE)
+            for start, limit in writable_ranges:
+                if start <= arg0 and arg0 + 2 <= limit:
+                    return BootstrapSyscallResult(True, return_value=2, output=b"/\0")
+            return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_PRLIMIT64:
             if arg0 not in (0, LINUX_INIT_PID):
                 return BootstrapSyscallResult(True, return_value=-LINUX_ESRCH)
