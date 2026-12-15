@@ -551,13 +551,14 @@ class KernelStartupContractTests(unittest.TestCase):
             "IRQ_FRAME_SS_OFFSET",
             "IRQ_FRAME_RDI_OFFSET",
             "IRQ_FRAME_RSI_OFFSET",
-            "ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP",
-            "ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP",
-            "ELF64_BOOTSTRAP_TEST_WRITE_SYSCALL",
-            "ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL",
-            "ELF64_BOOTSTRAP_TEST_HELLO_VA",
-            "ELF64_BOOTSTRAP_TEST_HELLO_LENGTH",
-            "ELF64_BOOTSTRAP_STACK_FRAME_OFFSET",
+            "IRQ_FRAME_RDX_OFFSET",
+            "LINUX_SYS_WRITE",
+            "LINUX_SYS_EXIT",
+            "LINUX_SYS_EXIT_GROUP",
+            "LINUX_ENOSYS",
+            "LINUX_EBADF",
+            "LINUX_EFAULT",
+            "call kernel_user_range_readable",
             "IRQ_FRAME_RAX_OFFSET",
             "ELF64_PROCESS_STATE_RETAINED_FLAGS",
             "kernel_user_write_count",
@@ -576,14 +577,8 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("ELF64_PROCESS_STATE_FLAG_USER_ROUNDTRIP_VALID", continuation)
         self.assertIn("ELF64_BOOTSTRAP_TEST_EXIT_CODE", SOURCE)
         self.assertIn("ELF64_PROCESS_STATE_ROUNDTRIP_FLAGS", ELF64_ABI)
-        self.assertIn("cmp dword [rdi], 0x6C6C6568", handler)
-        self.assertIn("cmp byte [rdi + 4], 0x6F", handler)
-        self.assertIn("cmp byte [rdi + 5], 13", handler)
-        self.assertIn("cmp byte [rdi + 6], 10", handler)
-        self.assertIn("cmp byte [rdi + 7], 0", handler)
-        self.assertIn("mov qword [rbx + IRQ_FRAME_RAX_OFFSET], ELF64_BOOTSTRAP_TEST_HELLO_LENGTH", handler)
-        self.assertIn("cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], ELF64_BOOTSTRAP_TEST_EXIT_CODE", handler)
-        self.assertIn("cmp qword [rel kernel_user_write_count], 1", handler)
+        self.assertIn("movzx eax, byte [rbx + IRQ_FRAME_RDI_OFFSET]", handler)
+        self.assertIn("call arch_serial_write_bytes", handler)
 
     def test_initial_user_fixture_prints_hello_then_requests_exit(self) -> None:
         fixture = ELF64_ASM.split("kernel_elf64_test_image:", 1)[1].split(
@@ -605,7 +600,7 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE", ELF64_ABI)
         self.assertIn("ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP", ELF64_ABI)
         self.assertIn("ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP", ELF64_ABI)
-        self.assertRegex(ELF64_ABI, r"ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP\s+\(ELF64_BOOTSTRAP_TEST_ENTRY_VA \+ 0x24\)")
+        self.assertRegex(ELF64_ABI, r"ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP\s+\(ELF64_BOOTSTRAP_TEST_ENTRY_VA \+ 0x29\)")
         self.assertIn("cmp qword [rel kernel_user_write_count], 1", SOURCE)
         self.assertIn("serial_kernel_elf64_user_hello_ready", SOURCE)
 

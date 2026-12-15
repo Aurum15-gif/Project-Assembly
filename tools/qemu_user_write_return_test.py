@@ -38,7 +38,7 @@ EXCEPTION_VECTOR_MARKER = "Project Assembly: exception vector (hex): "
 EXCEPTION_RIP_MARKER = "Project Assembly: exception RIP (hex): "
 EXCEPTION_CS_MARKER = "Project Assembly: exception CS (hex): "
 EXPECTED_USER_UD_VECTOR = 6
-EXPECTED_USER_UD_RIP = 0x400016
+EXPECTED_USER_UD_RIP = 0x40001B
 EXPECTED_USER_CS_SELECTOR = 0x23
 
 
@@ -236,6 +236,7 @@ def run_user_fixture_negative_boot(
     vm_name: str,
     temp_prefix: str,
     patch_description: str,
+    require_exception_diagnostics: bool = True,
 ) -> tuple[bool, str]:
     """Boot a private, patched ESP and require one specific CPL3 rejection path."""
     if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
@@ -323,7 +324,7 @@ def run_user_fixture_negative_boot(
                                 re.escape(EXCEPTION_CS_MARKER) + r"[0-9A-F]{16}\r\n",
                                 output,
                             )
-                            if not cs_diagnostic_complete:
+                            if require_exception_diagnostics and not cs_diagnostic_complete:
                                 if process.poll() is not None:
                                     return False, "QEMU exited before completing exception diagnostics"
                                 time.sleep(0.05)
@@ -348,7 +349,7 @@ def run_user_fixture_negative_boot(
                         time.sleep(0.05)
 
                     return False, (
-                        f"no expected CPL3 #UD appeared within {timeout_seconds:g} seconds; "
+                        f"no expected CPL3 rejection appeared within {timeout_seconds:g} seconds; "
                         f"patched {patch_description} at KERNEL.BIN+0x{patch_offset:X}"
                     )
                 finally:

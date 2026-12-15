@@ -7,6 +7,7 @@ default rel
 
 global arch_serial_init
 global arch_serial_write
+global arch_serial_write_bytes
 global arch_serial_write_hex64
 global arch_serial_write_end
 global serial_ready
@@ -120,6 +121,39 @@ arch_serial_write:
 .done:
     ret
 arch_serial_write_end:
+
+; M228: arch_serial_write_bytes(RDI=buffer, RSI=byte count) writes exactly
+; RSI bytes, including NULs, with the same bounded per-byte THR wait.
+arch_serial_write_bytes:
+    cmp byte [rel serial_ready], 1
+    jne .bytes_done
+    push rbx
+    mov r8, rdi
+    mov r9, rsi
+.bytes_next:
+    test r9, r9
+    jz .bytes_finished
+    mov bl, [r8]
+    mov ecx, UART_POLL_LIMIT
+.bytes_wait:
+    mov dx, UART_LSR
+    in al, dx
+    test al, UART_LSR_THRE
+    jnz .bytes_send
+    loop .bytes_wait
+    jmp .bytes_advance
+.bytes_send:
+    mov dx, UART_RBR_THR
+    mov al, bl
+    out dx, al
+.bytes_advance:
+    inc r8
+    dec r9
+    jmp .bytes_next
+.bytes_finished:
+    pop rbx
+.bytes_done:
+    ret
 
 section .rdata progbits alloc noexec nowrite align=1
 serial_hex_digits:

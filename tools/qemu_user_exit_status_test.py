@@ -1,18 +1,30 @@
 #!/usr/bin/env python3
-"""Boot the static ELF with an invalid exit status and require CPL3 rejection."""
+"""Boot the static ELF with exit status 43 and require the kernel to report it exactly."""
 from __future__ import annotations
 
 import argparse
 from pathlib import Path
 
+from qemu_boot_test import (
+    ELF64_CPL3_READY_MARKER,
+    ELF64_USER_HELLO_OUTPUT,
+    ELF64_USER_HELLO_READY_MARKER,
+    ELF64_USER_STACK_READY_MARKER,
+)
 from qemu_user_write_return_test import (
     DEFAULT_BUILD_DIR,
     patch_unique_kernel_image,
     run_user_fixture_negative_boot,
-    validate_user_fixture_ud_failure_output,
 )
 
-# mov eax,60; mov edi,42; int 0x80; ud2
+# M228: exit(status) follows Linux semantics, so any status is legal. The
+# kernel must report the program's exact status and must not publish the
+# fixture's success markers when the status is not the expected 42.
+USER_EXIT_STATUS_MARKER = "Project Assembly: user process exited with status (hex): "
+USER_EXIT_FAILED_MARKER = "Project Assembly: ELF64 CPL3 entry/exit transition failed; status (hex): "
+PATCHED_EXIT_STATUS = 43
+
+# mov eax,60; mov edi,42; syscall; ud2
 # The private negative image changes the exit argument from 42 to 43.
 USER_EXIT_STATUS_SYSCALL = bytes.fromhex(
     "b8 3c 00 00 00 bf 2a 00 00 00 0f 05 0f 0b"
@@ -20,7 +32,6 @@ USER_EXIT_STATUS_SYSCALL = bytes.fromhex(
 BAD_USER_EXIT_STATUS_SYSCALL = bytes.fromhex(
     "b8 3c 00 00 00 bf 2b 00 00 00 0f 05 0f 0b"
 )
-EXPECTED_EXIT_REJECTION_UD_RIP = 0x400024
 
 
 def patch_user_exit_status_argument(kernel_binary: Path) -> int:
@@ -34,12 +45,25 @@ def patch_user_exit_status_argument(kernel_binary: Path) -> int:
 
 
 def validate_user_exit_status_failure_output(output: str) -> tuple[bool, str]:
-    """Require the kernel to reject status 43 and return to the CPL3 UD2."""
-    return validate_user_fixture_ud_failure_output(
-        output,
-        expected_user_ud_rip=EXPECTED_EXIT_REJECTION_UD_RIP,
-        rejected_action="exit status 43",
-    )
+    """Require hello, then the exact reported status 43, and no success markers."""
+    stack_position = output.find(ELF64_USER_STACK_READY_MARKER)
+    if stack_position < 0:
+        return False, "the user stack marker is missing"
+    hello_position = output.find(ELF64_USER_HELLO_OUTPUT, stack_position)
+    if hello_position < 0:
+        return False, "the user fixture did not write hello"
+    expected = USER_EXIT_STATUS_MARKER + f"{PATCHED_EXIT_STATUS:016X}"
+    status_position = output.find(expected, hello_position)
+    if status_position < 0:
+        if USER_EXIT_STATUS_MARKER in output:
+            return False, "the kernel reported a different exit status than 43"
+        return False, "the kernel did not report the user exit status"
+    if USER_EXIT_FAILED_MARKER not in output[status_position:]:
+        return False, "the kernel did not treat exit status 43 as an unexpected result"
+    for marker in (ELF64_CPL3_READY_MARKER, ELF64_USER_HELLO_READY_MARKER):
+        if marker in output:
+            return False, "the kernel published hello/exit success for exit status 43"
+    return True, "CPL3 emitted hello, exited with status 43, and the kernel reported it exactly without publishing success"
 
 
 def run_user_exit_status_failure_test(
@@ -64,6 +88,7 @@ def run_user_exit_status_failure_test(
         patch_fixture=patch_user_exit_status_argument,
         validate_output=validate_user_exit_status_failure_output,
         vm_name="project-assembly-user-exit-status-negative-test",
+        require_exception_diagnostics=False,
         temp_prefix="project-assembly-user-exit-status-",
         patch_description="user exit-status syscall",
     )

@@ -36,13 +36,14 @@ ELF64_AT_ENTRY = 9
 ELF64_BOOTSTRAP_ARGV0 = b"hello\x00"
 ELF64_BOOTSTRAP_TEST_ENTRY_VA = 0x400000
 ELF64_BOOTSTRAP_TEST_WRITE_SYSCALL = 1
-ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x11
+ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16
+ELF64_BOOTSTRAP_TEST_STDOUT_FD = 1
 ELF64_BOOTSTRAP_TEST_HELLO_VA = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x40
 ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT = b"hello\r\n"
 ELF64_BOOTSTRAP_TEST_HELLO_BUFFER = ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT + b"\x00"
 ELF64_BOOTSTRAP_TEST_HELLO_LENGTH = len(ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
 ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL = 60
-ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x24
+ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x29
 ELF64_BOOTSTRAP_TEST_EXIT_CODE = 42
 ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES = 8
 ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x40 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES
@@ -663,9 +664,22 @@ class BootstrapSyscallResult:
     exit_status: int | None = None
 
 
+LINUX_SYS_WRITE = 1
+LINUX_SYS_EXIT = 60
+LINUX_SYS_EXIT_GROUP = 231
+LINUX_EBADF = 9
+LINUX_EFAULT = 14
+LINUX_ENOSYS = 38
+LINUX_WRITE_MAX_BYTES = 4096
+
+
 @dataclass
 class BootstrapSyscallState:
-    """Reference model for the fixed M212 write-then-exit bootstrap ABI."""
+    """Reference model for the M228 Linux x86-64 system-call table.
+
+    readable_ranges lists the [start, end) extents of the process's readable
+    PT_LOAD segments; user_memory maps a segment start to its bytes.
+    """
 
     write_count: int = 0
     exited: bool = False
@@ -675,50 +689,40 @@ class BootstrapSyscallState:
         self,
         *,
         syscall_number: int,
-        arg0: int,
-        arg1: int,
-        return_rip: int,
-        user_rsp: int,
-        expected_rsp: int,
+        arg0: int = 0,
+        arg1: int = 0,
+        arg2: int = 0,
         process_root_pa: int,
         live_cr3: int,
-        user_buffer: bytes = b"",
+        readable_ranges: tuple[tuple[int, int], ...] = (),
+        user_memory: dict[int, bytes] | None = None,
     ) -> BootstrapSyscallResult:
         if (
             self.exited
-            or expected_rsp <= 0
-            or user_rsp != expected_rsp
             or process_root_pa <= 0
             or (live_cr3 & ~0xFFF) != process_root_pa
             or (live_cr3 & 0xFFF) != 0
         ):
             return BootstrapSyscallResult(False)
 
-        if syscall_number == ELF64_BOOTSTRAP_TEST_WRITE_SYSCALL:
-            if (
-                return_rip != ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP
-                or self.write_count != 0
-                or arg0 != ELF64_BOOTSTRAP_TEST_HELLO_VA
-                or arg1 != ELF64_BOOTSTRAP_TEST_HELLO_LENGTH
-                or user_buffer != ELF64_BOOTSTRAP_TEST_HELLO_BUFFER
-            ):
-                return BootstrapSyscallResult(False)
-            self.write_count = 1
-            return BootstrapSyscallResult(
-                True,
-                return_value=ELF64_BOOTSTRAP_TEST_HELLO_LENGTH,
-                output=ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT,
-            )
+        if syscall_number == LINUX_SYS_WRITE:
+            if arg0 not in (1, 2):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            count = min(arg2, LINUX_WRITE_MAX_BYTES)
+            if count == 0:
+                return BootstrapSyscallResult(True, return_value=0)
+            end = arg1 + count
+            for start, limit in readable_ranges:
+                if start <= arg1 and end <= limit:
+                    data = (user_memory or {}).get(start, b"")
+                    output = data[arg1 - start:end - start]
+                    self.write_count += 1
+                    return BootstrapSyscallResult(True, return_value=count, output=output)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
 
-        if syscall_number == ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL:
-            if (
-                return_rip != ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP
-                or arg0 != ELF64_BOOTSTRAP_TEST_EXIT_CODE
-                or self.write_count != 1
-            ):
-                return BootstrapSyscallResult(False)
+        if syscall_number in (LINUX_SYS_EXIT, LINUX_SYS_EXIT_GROUP):
             self.exited = True
-            self.exit_status = arg0
-            return BootstrapSyscallResult(True, return_value=0, exit_status=arg0)
+            self.exit_status = arg0 & 0xFF
+            return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
 
-        return BootstrapSyscallResult(False)
+        return BootstrapSyscallResult(True, return_value=-LINUX_ENOSYS)

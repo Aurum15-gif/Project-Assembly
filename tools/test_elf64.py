@@ -32,6 +32,13 @@ from elf64_model import (
     ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES,
     ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE,
     BootstrapSyscallState,
+    ELF64_BOOTSTRAP_TEST_STDOUT_FD,
+    LINUX_EBADF,
+    LINUX_EFAULT,
+    LINUX_ENOSYS,
+    LINUX_SYS_EXIT,
+    LINUX_SYS_EXIT_GROUP,
+    LINUX_SYS_WRITE,
     ELF64_AT_NULL,
     ELF64_AT_PAGESZ,
     ELF64_AT_ENTRY,
@@ -676,111 +683,89 @@ class Elf64LoadPlanTests(unittest.TestCase):
 
 
 class BootstrapSyscallTests(unittest.TestCase):
+    """M228 Linux x86-64 system-call table reference behaviour."""
+
     PROCESS_ROOT_PA = 0x900000
-    USER_RSP = ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_FRAME_OFFSET
+    TEXT_START = ELF64_BOOTSTRAP_TEST_ENTRY_VA
+    TEXT_END = ELF64_BOOTSTRAP_TEST_ENTRY_VA + ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE
+    TEXT = bytes(0x40) + ELF64_BOOTSTRAP_TEST_HELLO_BUFFER
 
     def _dispatch(self, state, **overrides):
         args = {
-            "syscall_number": ELF64_BOOTSTRAP_TEST_WRITE_SYSCALL,
-            "arg0": ELF64_BOOTSTRAP_TEST_HELLO_VA,
-            "arg1": ELF64_BOOTSTRAP_TEST_HELLO_LENGTH,
-            "return_rip": ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP,
-            "user_rsp": self.USER_RSP,
-            "expected_rsp": self.USER_RSP,
+            "syscall_number": LINUX_SYS_WRITE,
+            "arg0": ELF64_BOOTSTRAP_TEST_STDOUT_FD,
+            "arg1": ELF64_BOOTSTRAP_TEST_HELLO_VA,
+            "arg2": ELF64_BOOTSTRAP_TEST_HELLO_LENGTH,
             "process_root_pa": self.PROCESS_ROOT_PA,
             "live_cr3": self.PROCESS_ROOT_PA,
-            "user_buffer": ELF64_BOOTSTRAP_TEST_HELLO_BUFFER,
+            "readable_ranges": ((self.TEXT_START, self.TEXT_END),),
+            "user_memory": {self.TEXT_START: self.TEXT},
         }
         args.update(overrides)
         return state.dispatch(**args)
 
-    def test_m212_user_write_prints_hello_then_exit_returns_status_42(self) -> None:
+    def test_fixture_writes_hello_then_exits_with_42(self) -> None:
         state = BootstrapSyscallState()
         written = self._dispatch(state)
         self.assertTrue(written.accepted)
         self.assertEqual(written.return_value, ELF64_BOOTSTRAP_TEST_HELLO_LENGTH)
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES, 8)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x48)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 17)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 36)
-        self.assertEqual(state.write_count, 1)
-        self.assertFalse(state.exited)
-
-        exited = self._dispatch(
-            state,
-            syscall_number=ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL,
-            arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE,
-            arg1=0,
-            return_rip=ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP,
-            user_buffer=b"",
-        )
-        self.assertTrue(exited.accepted)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x29)
+        exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
         self.assertEqual(exited.exit_status, 42)
         self.assertTrue(state.exited)
-        self.assertEqual(state.exit_status, 42)
 
-    def test_m212_write_rejects_wrong_pointer_length_rip_stack_root_and_bytes(self) -> None:
+    def test_write_to_stderr_is_accepted(self) -> None:
+        result = self._dispatch(BootstrapSyscallState(), arg0=2)
+        self.assertEqual(result.return_value, ELF64_BOOTSTRAP_TEST_HELLO_LENGTH)
+
+    def test_write_to_other_fd_is_ebadf(self) -> None:
+        for fd in (0, 3, 2**64 - 1):
+            with self.subTest(fd=fd):
+                result = self._dispatch(BootstrapSyscallState(), arg0=fd)
+                self.assertEqual(result.return_value, -LINUX_EBADF)
+                self.assertEqual(result.output, b"")
+
+    def test_write_outside_readable_segments_is_efault(self) -> None:
         cases = (
-            {"arg0": ELF64_BOOTSTRAP_TEST_HELLO_VA + 1},
-            {"arg1": ELF64_BOOTSTRAP_TEST_HELLO_LENGTH + 1},
-            {"return_rip": ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP + 1},
-            {"user_rsp": self.USER_RSP + 8},
-            {"process_root_pa": self.PROCESS_ROOT_PA + 0x1000},
-            {"live_cr3": self.PROCESS_ROOT_PA | 1},
-            {"user_buffer": b"HELLO\r\n\x00"},
+            {"arg1": self.TEXT_END - 1, "arg2": 2},
+            {"arg1": self.TEXT_START - 1},
+            {"arg1": 2**64 - 4, "arg2": 8},
+            {"readable_ranges": ()},
         )
         for override in cases:
             with self.subTest(override=override):
                 state = BootstrapSyscallState()
                 result = self._dispatch(state, **override)
-                self.assertFalse(result.accepted)
-                self.assertEqual(result.output, b"")
+                self.assertEqual(result.return_value, -LINUX_EFAULT)
                 self.assertEqual(state.write_count, 0)
-                self.assertFalse(state.exited)
 
-    def test_m212_exit_is_ordered_after_exactly_one_successful_write(self) -> None:
+    def test_zero_length_write_returns_zero(self) -> None:
+        result = self._dispatch(BootstrapSyscallState(), arg2=0)
+        self.assertEqual(result.return_value, 0)
+        self.assertEqual(result.output, b"")
+
+    def test_unknown_syscall_is_enosys(self) -> None:
+        for number in (0, 39, 9999):
+            with self.subTest(number=number):
+                result = self._dispatch(BootstrapSyscallState(), syscall_number=number)
+                self.assertEqual(result.return_value, -LINUX_ENOSYS)
+
+    def test_exit_and_exit_group_keep_the_low_eight_bits(self) -> None:
+        for number in (LINUX_SYS_EXIT, LINUX_SYS_EXIT_GROUP):
+            with self.subTest(number=number):
+                state = BootstrapSyscallState()
+                result = self._dispatch(state, syscall_number=number, arg0=0x12B)
+                self.assertEqual(result.exit_status, 0x2B)
+
+    def test_wrong_root_or_exited_process_is_rejected(self) -> None:
+        self.assertFalse(self._dispatch(BootstrapSyscallState(), live_cr3=self.PROCESS_ROOT_PA | 1).accepted)
+        self.assertFalse(self._dispatch(BootstrapSyscallState(), process_root_pa=0).accepted)
         state = BootstrapSyscallState()
-        premature = self._dispatch(
-            state,
-            syscall_number=ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL,
-            arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE,
-            return_rip=ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP,
-            user_buffer=b"",
-        )
-        self.assertFalse(premature.accepted)
-        self.assertFalse(state.exited)
-
-        self.assertTrue(self._dispatch(state).accepted)
-        duplicate_write = self._dispatch(state)
-        self.assertFalse(duplicate_write.accepted)
-        self.assertEqual(state.write_count, 1)
-        invalid_exit = self._dispatch(
-            state,
-            syscall_number=ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL,
-            arg0=41,
-            return_rip=ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP,
-            user_buffer=b"",
-        )
-        self.assertFalse(invalid_exit.accepted)
-        self.assertFalse(state.exited)
-
-        valid_exit = self._dispatch(
-            state,
-            syscall_number=ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL,
-            arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE,
-            return_rip=ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP,
-            user_buffer=b"",
-        )
-        self.assertTrue(valid_exit.accepted)
-        duplicate_exit = self._dispatch(
-            state,
-            syscall_number=ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL,
-            arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE,
-            return_rip=ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP,
-            user_buffer=b"",
-        )
-        self.assertFalse(duplicate_exit.accepted)
+        self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=0)
+        self.assertFalse(self._dispatch(state).accepted)
 
 
 if __name__ == "__main__":
