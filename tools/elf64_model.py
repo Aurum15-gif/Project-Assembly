@@ -1905,7 +1905,7 @@ class BootstrapSyscallState:
         if syscall_number in (
             LINUX_SYS_READ, LINUX_SYS_WRITE, LINUX_SYS_CLOSE, LINUX_SYS_DUP,
             LINUX_SYS_DUP2, LINUX_SYS_DUP3, LINUX_SYS_FCNTL, LINUX_SYS_FSTAT,
-            LINUX_SYS_IOCTL, LINUX_SYS_FCHDIR,
+            LINUX_SYS_IOCTL, LINUX_SYS_FCHDIR, LINUX_SYS_FCHMOD, LINUX_SYS_FCHOWN,
         ):
             arg0 &= 0xFFFFFFFF
         if syscall_number in (LINUX_SYS_DUP2, LINUX_SYS_DUP3):
@@ -2472,9 +2472,11 @@ class BootstrapSyscallState:
             # M381: like open with O_CREAT: there is nowhere to create files.
             return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))
         if syscall_number in (LINUX_SYS_FCHMOD, LINUX_SYS_FCHOWN):
-            # M380: console/pipe inodes have fixed attributes.
+            # M388: ext4 descriptors refer to the read-only mounted filesystem.
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            if self.fd_kind[arg0] != "console" and self.fd_kind[arg0][0] in ("f", "d"):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EROFS)
             if syscall_number == LINUX_SYS_FCHOWN and (arg1 & arg2 & 0xFFFFFFFF) == 0xFFFFFFFF:
                 return BootstrapSyscallResult(True, return_value=0)
             return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)

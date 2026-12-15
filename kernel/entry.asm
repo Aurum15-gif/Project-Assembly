@@ -12032,23 +12032,34 @@ kernel_user_exit_handler:
     mov [rdi + 24], rax
     jmp .sys_ret_zero
 .sys_fchown:
-    ; M380: fchown(fd, -1, -1) changes nothing and succeeds.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    ; fchown's fd is unsigned int. The ext4 mount is read-only, so VFS
+    ; rejects even a no-op ownership change with EROFS before attribute checks.
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    test eax, LINUX_FD_EXT4_READ | LINUX_FD_EXT4_DIR
+    jnz .sys_fchown_rofs
     mov eax, [rbx + IRQ_FRAME_RSI_OFFSET]
     and eax, [rbx + IRQ_FRAME_RDX_OFFSET]
     cmp eax, -1
     je .sys_ret_zero
     jmp .sys_getrlimit_eperm
 .sys_fchmod:
-    ; M380: console and pipe inodes have fixed attributes: EPERM.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    ; fchmod's fd is unsigned int. A valid ext4 inode is on the read-only mount.
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    test eax, LINUX_FD_EXT4_READ | LINUX_FD_EXT4_DIR
+    jnz .sys_fchown_rofs
     jmp .sys_getrlimit_eperm
+.sys_fchown_rofs:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EROFS
+    xor eax, eax
+    jmp .user_exit_return
 .sys_utimensat:
     ; M379: utimensat(dfd, path, times, flags): AT_SYMLINK_NOFOLLOW|AT_EMPTY_PATH.
     ; A NULL path updates dfd itself: closed -> EBADF, else accepted.

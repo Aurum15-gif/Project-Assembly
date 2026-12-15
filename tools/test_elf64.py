@@ -3503,6 +3503,14 @@ class BootstrapSyscallTests(unittest.TestCase):
             self._dispatch(state, syscall_number=LINUX_SYS_FCHDIR, arg0=5).return_value,
             -LINUX_EBADF,
         )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FCHMOD, arg0=(1 << 32) | 3, arg1=0o755).return_value,
+            -LINUX_EROFS,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FCHOWN, arg0=(1 << 32) | 3, arg1=0xFFFFFFFF, arg2=0xFFFFFFFF).return_value,
+            -LINUX_EROFS,
+        )
         root_stat = self._dispatch(
             state, syscall_number=LINUX_SYS_FSTAT, arg0=3,
             arg1=0x70003000, writable_ranges=stack,
@@ -3598,6 +3606,14 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(
             self._dispatch(state, syscall_number=LINUX_SYS_FCHDIR, arg0=4).return_value,
             -LINUX_ENOTDIR,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FCHMOD, arg0=4, arg1=0o644).return_value,
+            -LINUX_EROFS,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FCHOWN, arg0=4, arg1=1000, arg2=1000).return_value,
+            -LINUX_EROFS,
         )
         file_statx = self._dispatch(
             state, syscall_number=332, arg0=4, arg1=0x70000020,
