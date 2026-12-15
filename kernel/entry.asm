@@ -5631,11 +5631,39 @@ kernel_enter_user_smoke:
     push qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.entry_point]
     iretq
 
-; The syscall dispatcher rewrites the interrupt frame to CPL0 and returns here.
-; IRETQ's same-privilege path leaves RSP on the TSS stack; restore the exact
-; saved kernel call frame before returning to the startup continuation.
+; This DPL0 continuation is reached only after IRETQ has left vector-0x80
+; interrupt context. It runs with IF clear on TSS.RSP0, so it may safely take
+; the shared root-set mutation lock and switch back to the kernel root.
 kernel_user_exit_return:
-    mov [rel kernel_user_exit_status], rax
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    test rdi, rdi
+    jz kernel_halt
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
+    test rsi, rsi
+    jz kernel_halt
+    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
+    lea rcx, [rel inactive_root_smoke_space_info]
+    mov r8, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    test r8, r8
+    jz kernel_halt
+    call paging_root_set_switch_active_root
+    test eax, eax
+    jnz kernel_halt
+
+    mov rax, cr3
+    and rax, -4096
+    cmp rax, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
+    jne kernel_halt
+    mov r12, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    cmp dword [r12 + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
+    jne kernel_halt
+    cmp dword [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
+    jne kernel_halt
+
+    ; Publish the completed one-shot proof only after the kernel root is live.
+    mov qword [rel kernel_user_exit_count], 1
+    or dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.flags], ELF64_PROCESS_STATE_FLAG_USER_ROUNDTRIP_VALID
+    mov eax, [rel kernel_user_exit_status]
     mov rsp, [rel kernel_user_return_rsp]
     add rsp, 8
     pop r15
@@ -5687,38 +5715,23 @@ kernel_user_exit_handler:
     cmp dword [r12 + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
     jne .user_exit_invalid
 
-    ; The current process root remains registered but inactive afterwards;
-    ; re-entering it later requires another explicit PCID-0 flush.
-    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
-    test rdi, rdi
-    jz .user_exit_invalid
-    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
-    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
-    lea rcx, [rel inactive_root_smoke_space_info]
-    mov r8, r12
-    call paging_root_set_switch_active_root
-    test eax, eax
-    jnz .user_exit_invalid
+    ; Require the retained kernel-root destination before returning from the
+    ; interrupt. The serialized CR3 switch itself runs in the DPL0 continuation
+    ; after IRETQ has left interrupt context.
+    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set], 0
+    je .user_exit_invalid
+    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical], 0
+    je .user_exit_invalid
 
-    mov rax, cr3
-    and rax, -4096
-    cmp rax, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
-    jne .user_exit_invalid
-    cmp dword [r12 + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
-    jne .user_exit_invalid
-    cmp dword [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
-    jne .user_exit_invalid
-
-    ; Save the user exit status from the immutable interrupt frame, publish the
-    ; one-shot proof, and convert the hardware return to a kernel continuation.
+    ; Save the user status and rewrite IRETQ to a DPL0 continuation. The latter
+    ; performs the BSP-only root switch, updates the SMP inventory, and returns
+    ; to the saved startup stack only after the kernel root is live again.
     mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
     mov [rel kernel_user_exit_status], rax
     mov qword [rbx + IRQ_FRAME_CS_OFFSET], BSP_KERNEL_CS_SELECTOR
     lea rax, [rel kernel_user_exit_return]
     mov [rbx + IRQ_FRAME_RIP_OFFSET], rax
     mov qword [rbx + IRQ_FRAME_RFLAGS_OFFSET], 2
-    mov qword [rel kernel_user_exit_count], 1
-    or dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.flags], ELF64_PROCESS_STATE_FLAG_USER_ROUNDTRIP_VALID
     xor eax, eax
     jmp .user_exit_return
 .user_exit_invalid:
