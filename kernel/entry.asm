@@ -8556,6 +8556,20 @@ kernel_user_exit_handler:
     mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
     cmp rax, LINUX_PR_SET_NAME
     je .sys_prctl_set_name
+    cmp rax, LINUX_PR_SET_PDEATHSIG
+    je .sys_prctl_set_pdeathsig
+    cmp rax, LINUX_PR_GET_PDEATHSIG
+    je .sys_prctl_get_pdeathsig
+    cmp rax, LINUX_PR_GET_DUMPABLE
+    je .sys_prctl_get_dumpable
+    cmp rax, LINUX_PR_SET_DUMPABLE
+    je .sys_prctl_set_dumpable
+    cmp rax, LINUX_PR_CAPBSET_READ
+    je .sys_prctl_capbset_read
+    cmp rax, LINUX_PR_SET_NO_NEW_PRIVS
+    je .sys_prctl_set_no_new_privs
+    cmp rax, LINUX_PR_GET_NO_NEW_PRIVS
+    je .sys_prctl_get_no_new_privs
     cmp rax, LINUX_PR_GET_NAME
     jne .sys_dup_einval
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
@@ -8573,6 +8587,68 @@ kernel_user_exit_handler:
     mov rax, [rsi + 8]
     mov [rdi + 8], rax
     jmp .sys_ret_zero
+.sys_prctl_set_pdeathsig:
+    ; M282: the prctl options browser sandboxes use. PDEATHSIG is stored
+    ; (the parent never dies first: the process is init), DUMPABLE starts
+    ; at 1 (kept as its complement so zeroed BSS is the default),
+    ; NO_NEW_PRIVS is sticky once set, and the bounding set holds 0..40.
+    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    cmp rax, LINUX_SIGNAL_MAX
+    ja .sys_dup_einval
+    mov [rel kernel_user_pdeathsig], al
+    jmp .sys_ret_zero
+.sys_prctl_get_pdeathsig:
+    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rdi, r13
+    mov esi, 4
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    movzx eax, byte [rel kernel_user_pdeathsig]
+    mov [r13], eax
+    jmp .sys_ret_zero
+.sys_prctl_get_dumpable:
+    movzx eax, byte [rel kernel_user_not_dumpable]
+    xor eax, 1
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+.sys_prctl_set_dumpable:
+    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    cmp rax, 1
+    ja .sys_dup_einval
+    xor eax, 1
+    mov [rel kernel_user_not_dumpable], al
+    jmp .sys_ret_zero
+.sys_prctl_capbset_read:
+    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], LINUX_CAP_LAST_CAP
+    ja .sys_dup_einval
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 1
+    xor eax, eax
+    jmp .user_exit_return
+.sys_prctl_set_no_new_privs:
+    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], 1
+    jne .sys_dup_einval
+    call .sys_prctl_rest_zero
+    jnz .sys_dup_einval
+    mov byte [rel kernel_user_no_new_privs], 1
+    jmp .sys_ret_zero
+.sys_prctl_get_no_new_privs:
+    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], 0
+    jne .sys_dup_einval
+    call .sys_prctl_rest_zero
+    jnz .sys_dup_einval
+    movzx eax, byte [rel kernel_user_no_new_privs]
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+.sys_prctl_rest_zero:
+    ; ZF=1 when prctl arguments 3..5 (RDX, R10, R8) are all zero.
+    mov rax, [rbx + IRQ_FRAME_RDX_OFFSET]
+    or rax, [rbx + IRQ_FRAME_R10_OFFSET]
+    or rax, [rbx + IRQ_FRAME_R8_OFFSET]
+    ret
+
 .sys_prctl_set_name:
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
     mov esi, LINUX_TASK_COMM_LEN
@@ -9891,6 +9967,9 @@ kernel_user_personality: resd 1
 kernel_user_comm_set: resb 1
 kernel_user_membarrier_registered: resb 1
 kernel_user_sched_policy: resb 1
+kernel_user_pdeathsig: resb 1
+kernel_user_not_dumpable: resb 1
+kernel_user_no_new_privs: resb 1
 alignb 8
 kernel_user_comm: resb LINUX_TASK_COMM_LEN
 kernel_user_cap_effective_dropped: resq 1

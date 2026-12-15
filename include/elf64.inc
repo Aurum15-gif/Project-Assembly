@@ -438,6 +438,15 @@ endstruc
 %define LINUX_CAP_HIGH_ALL     0x000001FF
 %define LINUX_SYS_CAPSET       126
 %define LINUX_CAP_SETPCAP      8
+%define LINUX_PR_SET_PDEATHSIG 1
+%define LINUX_PR_GET_PDEATHSIG 2
+%define LINUX_PR_GET_DUMPABLE  3
+%define LINUX_PR_SET_DUMPABLE  4
+%define LINUX_PR_CAPBSET_READ  23
+%define LINUX_PR_SET_NO_NEW_PRIVS 38
+%define LINUX_PR_GET_NO_NEW_PRIVS 39
+%define LINUX_CAP_LAST_CAP     40
+%define LINUX_SIGNAL_MAX       64
 %define LINUX_O_CLOEXEC        0x80000
 %define LINUX_NSIG             64
 %define LINUX_SIG_IGN          1

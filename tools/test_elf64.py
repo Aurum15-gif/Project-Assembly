@@ -1062,6 +1062,29 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(126, 0x70003000, 0x70003200).return_value, -1)
         self.assertEqual(call(126, 0x70003000, 0x70003400).return_value, -1)
 
+    def test_prctl_sandbox_options(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        state = BootstrapSyscallState()
+        def call(a0, a1=0, a2=0, a3=0, a4=0):
+            return self._dispatch(state, syscall_number=157, arg0=a0, arg1=a1, arg2=a2, arg3=a3, arg4=a4, writable_ranges=stack)
+        self.assertEqual(call(39).return_value, 0)
+        self.assertEqual(call(38, 1).return_value, 0)
+        self.assertEqual(call(39).return_value, 1)
+        self.assertEqual(call(38, 0).return_value, -22)
+        self.assertEqual(call(38, 1, 1).return_value, -22)
+        self.assertEqual(call(39, 1).return_value, -22)
+        self.assertEqual(call(3).return_value, 1)
+        self.assertEqual(call(4, 0).return_value, 0)
+        self.assertEqual(call(3).return_value, 0)
+        self.assertEqual(call(4, 2).return_value, -22)
+        self.assertEqual(call(1, 9).return_value, 0)
+        got = call(2, 0x70003000)
+        self.assertEqual((got.return_value, got.output), (0, (9).to_bytes(4, "little")))
+        self.assertEqual(call(2, 0x10).return_value, -LINUX_EFAULT)
+        self.assertEqual(call(1, 65).return_value, -22)
+        self.assertEqual(call(23, 40).return_value, 1)
+        self.assertEqual(call(23, 41).return_value, -22)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):
