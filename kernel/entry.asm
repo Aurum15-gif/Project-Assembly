@@ -9637,6 +9637,8 @@ kernel_user_exit_handler:
     test dl, dl
     jnz .sys_setid_effective_rule
     xor r15d, r15d
+    cmp byte [rel kernel_user_keepcaps], 0
+    jne .sys_setid_caps
     xor r11d, r11d
     jmp .sys_setid_caps
 .sys_setid_effective_rule:
@@ -9675,6 +9677,10 @@ kernel_user_exit_handler:
     je .sys_prctl_set_dumpable
     cmp rax, LINUX_PR_CAPBSET_READ
     je .sys_prctl_capbset_read
+    cmp rax, LINUX_PR_GET_KEEPCAPS
+    je .sys_prctl_get_keepcaps
+    cmp rax, LINUX_PR_SET_KEEPCAPS
+    je .sys_prctl_set_keepcaps
     cmp rax, LINUX_PR_SET_NO_NEW_PRIVS
     je .sys_prctl_set_no_new_privs
     cmp rax, LINUX_PR_GET_NO_NEW_PRIVS
@@ -9751,6 +9757,18 @@ kernel_user_exit_handler:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
+.sys_prctl_get_keepcaps:
+    ; M301: PR_GET_KEEPCAPS / PR_SET_KEEPCAPS (0 or 1, else -EINVAL).
+    movzx eax, byte [rel kernel_user_keepcaps]
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+.sys_prctl_set_keepcaps:
+    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    cmp rax, 1
+    ja .sys_dup_einval
+    mov [rel kernel_user_keepcaps], al
+    jmp .sys_ret_zero
 .sys_prctl_rest_zero:
     ; ZF=1 when prctl arguments 3..5 (RDX, R10, R8) are all zero.
     mov rax, [rbx + IRQ_FRAME_RDX_OFFSET]
@@ -11493,6 +11511,7 @@ kernel_user_sched_policy: resb 1
 kernel_user_pdeathsig: resb 1
 kernel_user_not_dumpable: resb 1
 kernel_user_no_new_privs: resb 1
+kernel_user_keepcaps: resb 1
 kernel_user_termios_set: resb 1
 kernel_user_winsize_set: resb 1
 alignb 8
