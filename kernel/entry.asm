@@ -7147,6 +7147,14 @@ kernel_user_exit_handler:
     je .sys_rt_sigpending
     cmp rax, LINUX_SYS_GETPRIORITY
     je .sys_priority
+    cmp rax, LINUX_SYS_SCHED_GET_PRIORITY_MAX
+    je .sys_sched_prio_range
+    cmp rax, LINUX_SYS_SCHED_GET_PRIORITY_MIN
+    je .sys_sched_prio_range
+    cmp rax, LINUX_SYS_SCHED_GETSCHEDULER
+    je .sys_sched_query
+    cmp rax, LINUX_SYS_SCHED_GETPARAM
+    je .sys_sched_query
     cmp rax, LINUX_SYS_SETPRIORITY
     je .sys_priority
     cmp rax, LINUX_SYS_GETPGRP
@@ -7998,6 +8006,53 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EBADF
     xor eax, eax
     jmp .user_exit_return
+
+.sys_sched_prio_range:
+    ; M265: sched_get_priority_max/min(policy). SCHED_OTHER, BATCH and IDLE
+    ; have static priority 0; FIFO and RR use 1..99.
+    mov rdx, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp rdx, 1
+    je .sys_sched_prio_rt
+    cmp rdx, LINUX_SCHED_RR
+    je .sys_sched_prio_rt
+    test rdx, rdx
+    jz .sys_ret_zero
+    cmp rdx, 3
+    je .sys_ret_zero
+    cmp rdx, LINUX_SCHED_IDLE
+    je .sys_ret_zero
+    jmp .sys_dup_einval
+.sys_sched_prio_rt:
+    mov ecx, 1
+    mov edx, LINUX_RT_PRIORITY_MAX
+    cmp rax, LINUX_SYS_SCHED_GET_PRIORITY_MAX
+    cmove ecx, edx
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rcx
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_sched_query:
+    ; M265: sched_getscheduler(pid) / sched_getparam(pid, param). The one
+    ; process runs under SCHED_OTHER with static priority 0.
+    mov rdx, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test rdx, rdx
+    js .sys_dup_einval
+    jz .sys_sched_query_ok
+    cmp rdx, LINUX_INIT_PID
+    jne .sys_priority_esrch
+.sys_sched_query_ok:
+    cmp rax, LINUX_SYS_SCHED_GETSCHEDULER
+    je .sys_ret_zero
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test rdi, rdi
+    jz .sys_dup_einval
+    mov esi, 4
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov dword [rdi], 0
+    jmp .sys_ret_zero
 
 .sys_priority:
     ; M264: get/setpriority(which, who[, prio]). One process: pid and pgrp

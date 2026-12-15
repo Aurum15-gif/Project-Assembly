@@ -372,6 +372,13 @@ endstruc
 %define LINUX_PRIO_USER        2
 %define LINUX_NICE_MIN         -20
 %define LINUX_NICE_MAX         19
+%define LINUX_SYS_SCHED_GETPARAM 143
+%define LINUX_SYS_SCHED_GETSCHEDULER 145
+%define LINUX_SYS_SCHED_GET_PRIORITY_MAX 146
+%define LINUX_SYS_SCHED_GET_PRIORITY_MIN 147
+%define LINUX_SCHED_RR         2
+%define LINUX_SCHED_IDLE       5
+%define LINUX_RT_PRIORITY_MAX  99
 %define LINUX_O_CLOEXEC        0x80000
 %define LINUX_NSIG             64
 %define LINUX_SIG_IGN          1
