@@ -6,6 +6,10 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_INOTIFY_INIT,
+    LINUX_SYS_INOTIFY_INIT1,
+    LINUX_SYS_INOTIFY_ADD_WATCH,
+    LINUX_SYS_INOTIFY_RM_WATCH,
     LINUX_SYS_EPOLL_CREATE,
     LINUX_SYS_EPOLL_CREATE1,
     LINUX_SYS_EPOLL_CTL,
@@ -2088,6 +2092,18 @@ class BootstrapSyscallTests(unittest.TestCase):
             self.assertEqual(d(n, arg0=1, arg2=0), -LINUX_EINVAL)
             self.assertEqual(d(n, arg0=99, arg2=1), -LINUX_EBADF)
             self.assertEqual(d(n, arg0=1, arg2=1), -LINUX_EINVAL)
+
+    def test_inotify_argument_checks(self) -> None:
+        state = BootstrapSyscallState()
+        d = lambda n, **kw: self._dispatch(state, syscall_number=n, **kw).return_value
+        self.assertEqual(d(LINUX_SYS_INOTIFY_INIT), -LINUX_ENOSYS)
+        self.assertEqual(d(LINUX_SYS_INOTIFY_INIT1, arg0=1), -LINUX_EINVAL)
+        self.assertEqual(d(LINUX_SYS_INOTIFY_INIT1, arg0=0), -LINUX_ENOSYS)
+        self.assertEqual(d(LINUX_SYS_INOTIFY_ADD_WATCH, arg0=1, arg2=0x1000), -LINUX_EINVAL)
+        self.assertEqual(d(LINUX_SYS_INOTIFY_ADD_WATCH, arg0=99, arg2=2), -LINUX_EBADF)
+        self.assertEqual(d(LINUX_SYS_INOTIFY_ADD_WATCH, arg0=1, arg2=2), -LINUX_EINVAL)
+        self.assertEqual(d(LINUX_SYS_INOTIFY_RM_WATCH, arg0=99), -LINUX_EBADF)
+        self.assertEqual(d(LINUX_SYS_INOTIFY_RM_WATCH, arg0=1), -LINUX_EINVAL)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

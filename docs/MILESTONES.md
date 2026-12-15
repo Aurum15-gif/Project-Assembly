@@ -373,3 +373,4 @@ Notes:
 | M358 | remap_file_pages (no shared file mappings, so -EINVAL) | main commits |
 | M359 | preadv2 / pwritev2 (unknown RWF flags -EOPNOTSUPP, pos -1 is readv/writev, else preadv/pwritev rules) | main commits |
 | M360 | epoll argument checks (create size/flags -EINVAL, fds -EBADF, non-epoll fd -EINVAL; instances not yet, -ENOSYS) | main commits |
+| M361 | inotify argument checks (init1 flags and empty masks -EINVAL, fds -EBADF, non-inotify fd -EINVAL; instances not yet, -ENOSYS) | main commits |
