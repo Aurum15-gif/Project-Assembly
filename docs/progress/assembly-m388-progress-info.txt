@@ -26,9 +26,10 @@ ext4/NVMe cache.
   non-directory dirfd returns `ENOTDIR`, and `O_DIRECTORY` on the regular
   file returns `ENOTDIR`.
 - The CPL3 regression opens the root directory, verifies both `fstat` and
-  `statx(AT_EMPTY_PATH)` report inode 2 and `S_IFDIR`, opens `hello.txt`
-  relative to that fd, closes the directory fd, then continues the existing
-  fstat/read/lseek checks through the independently opened file descriptor.
+  `statx(AT_EMPTY_PATH)` report inode 2 and `S_IFDIR`, opens and closes
+  `.` relative to that root fd, opens `hello.txt` relative to it, closes
+  the directory fd, then continues the existing fstat/read/lseek checks
+  through the independently opened file descriptor.
 - The pinned BusyBox ext4 fixture asserts that the root directory is one
   4096-byte block with link count 5 (the root's `lost+found`, `bin`, and
   `tests` subdirectories). The reference model uses the same inode metadata;
