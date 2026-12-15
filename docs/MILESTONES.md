@@ -360,3 +360,4 @@ Notes:
 | M345 | lsm_get_self_attr and lsm_list_modules with no security modules | main commits |
 | M346 | statmount and listmount with nothing mounted | main commits |
 | M347 | futex_wake (futex2 flag, alignment and mask checks; no waiters) | main commits |
+| M348 | futex_requeue (futex_waitv validation; no waiters) | main commits |
