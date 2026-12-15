@@ -357,3 +357,4 @@ Notes:
 | M342 | faccessat2 and fchmodat2 (mode/flag -EINVAL, then path -ENOENT) | main commits |
 | M343 | mount_setattr (flag/size checks, E2BIG, then path -ENOENT) | main commits |
 | M344 | openat2 (open_how size, flags, mode and resolve checks, then path -ENOENT) | main commits |
+| M345 | lsm_get_self_attr and lsm_list_modules with no security modules | main commits |

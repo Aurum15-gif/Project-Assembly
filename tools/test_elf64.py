@@ -6,6 +6,8 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_LSM_GET_SELF_ATTR,
+    LINUX_SYS_LSM_LIST_MODULES,
     LINUX_SYS_OPENAT2,
     LINUX_SYS_MOUNT_SETATTR,
     LINUX_SYS_FACCESSAT2,
@@ -1912,6 +1914,19 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(flags=1 << 32), -LINUX_EINVAL)
         self.assertEqual(call(resolve=0x40), -LINUX_EINVAL)
         self.assertEqual(call(mode=0o644), -LINUX_EINVAL)
+
+    def test_lsm_calls_without_modules(self) -> None:
+        state = BootstrapSyscallState()
+        stack = ((0x7000_0000, 0x7000_1000),)
+        call = lambda number, **kw: self._dispatch(state, syscall_number=number, readable_ranges=stack, writable_ranges=stack, **{"arg2": 0, **kw})
+        result = call(LINUX_SYS_LSM_LIST_MODULES, arg0=0x7000_0100, arg1=0x7000_0000)
+        self.assertEqual((result.return_value, result.output), (0, bytes(4)))
+        self.assertEqual(call(LINUX_SYS_LSM_LIST_MODULES, arg1=0x7000_0000, arg2=1).return_value, -LINUX_EINVAL)
+        self.assertEqual(call(LINUX_SYS_LSM_LIST_MODULES, arg1=0x6000_0000).return_value, -LINUX_EFAULT)
+        result = call(LINUX_SYS_LSM_GET_SELF_ATTR, arg0=100, arg1=0x7000_0100, arg2=0x7000_0000, arg3=1)
+        self.assertEqual((result.return_value, result.output), (0, bytes(4)))
+        self.assertEqual(call(LINUX_SYS_LSM_GET_SELF_ATTR, arg2=0x7000_0000, arg3=2).return_value, -LINUX_EINVAL)
+        self.assertEqual(call(LINUX_SYS_LSM_GET_SELF_ATTR, arg2=0x6000_0000).return_value, -LINUX_EFAULT)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

@@ -752,6 +752,8 @@ LINUX_SYS_FACCESSAT2 = 439
 LINUX_SYS_FCHMODAT2 = 452
 LINUX_SYS_MOUNT_SETATTR = 442
 LINUX_SYS_OPENAT2 = 437
+LINUX_SYS_LSM_GET_SELF_ATTR = 459
+LINUX_SYS_LSM_LIST_MODULES = 461
 LINUX_SYS_NAME_TO_HANDLE_AT = 303
 LINUX_SYS_OPEN_BY_HANDLE_AT = 304
 LINUX_CAP_DAC_READ_SEARCH = 2
@@ -2828,6 +2830,15 @@ class BootstrapSyscallState:
             if not any(low <= arg1 and arg1 + 8 <= high for low, high in readable_ranges):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             return BootstrapSyscallResult(True, return_value=-LINUX_ESTALE)
+        if syscall_number in (LINUX_SYS_LSM_GET_SELF_ATTR, LINUX_SYS_LSM_LIST_MODULES):
+            # M345: no security modules; *size becomes 0.
+            get = syscall_number == LINUX_SYS_LSM_GET_SELF_ATTR
+            flags, size = (arg3, arg2) if get else (arg2, arg1)
+            if flags & 0xFFFFFFFF & ~(1 if get else 0):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if not any(low <= size and size + 4 <= high for low, high in writable_ranges):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            return BootstrapSyscallResult(True, return_value=0, output=bytes(4))
         if syscall_number == LINUX_SYS_OPENAT2:
             # M344: open_how checks, then the path finds no file.
             if arg3 < 24:
