@@ -1038,6 +1038,30 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(0x10, 0x70002000).return_value, -LINUX_EFAULT)
         self.assertEqual(call(0x70003000, 0x70003FF0).return_value, -LINUX_EFAULT)
 
+    def test_capset_only_drops_capabilities(self) -> None:
+        low, high = 0x70000000, 0x70004000
+        memory = bytearray(high - low)
+        memory[0x3000:0x3008] = (0x20080522).to_bytes(4, "little") + bytes(4)
+        memory[0x3008:0x3010] = (0x20080522).to_bytes(4, "little") + (9).to_bytes(4, "little")
+        def caps(eff, perm, inh):
+            return b"".join(v.to_bytes(4, "little") for v in (eff & 0xFFFFFFFF, perm & 0xFFFFFFFF, inh & 0xFFFFFFFF, eff >> 32, perm >> 32, inh >> 32))
+        memory[0x3100:0x3118] = caps(0x0F, 0xFF, 0x1)          # drop to a small set
+        memory[0x3200:0x3218] = caps(0x1FF, 0x1FF, 0)          # regain: refused
+        memory[0x3300:0x3318] = caps(0x10, 0x0F, 0)           # effective not in permitted
+        memory[0x3400:0x3418] = caps(0x0F, 0x0F, 1 << 20)      # inheritable beyond P|I without SETPCAP
+        stack = ((low, high),)
+        state = BootstrapSyscallState()
+        def call(number, header, data):
+            return self._dispatch(state, syscall_number=number, arg0=header, arg1=data, readable_ranges=stack, writable_ranges=stack, user_memory={low: bytes(memory)})
+        self.assertEqual(call(126, 0x70003008, 0x70003100).return_value, -1)
+        self.assertEqual(call(126, 0x70003000, 0x10).return_value, -LINUX_EFAULT)
+        self.assertEqual(call(126, 0x70003000, 0x70003300).return_value, -1)
+        self.assertEqual(call(126, 0x70003000, 0x70003100).return_value, 0)
+        got = call(125, 0x70003000, 0x70002000)
+        self.assertEqual((got.return_value, got.output), (0, caps(0x0F, 0xFF, 0x1)))
+        self.assertEqual(call(126, 0x70003000, 0x70003200).return_value, -1)
+        self.assertEqual(call(126, 0x70003000, 0x70003400).return_value, -1)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

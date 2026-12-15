@@ -6919,6 +6919,17 @@ kernel_user_initial_break:
 .break_done:
     ret
 
+; M281: kernel_user_caps_load() -> RAX=effective, RDX=permitted,
+; RCX=inheritable capability sets of the user process. Clobbers nothing else.
+kernel_user_caps_load:
+    mov rcx, (LINUX_CAP_HIGH_ALL << 32) | LINUX_CAP_LOW_ALL
+    mov rax, rcx
+    xor rax, [rel kernel_user_cap_effective_dropped]
+    mov rdx, rcx
+    xor rdx, [rel kernel_user_cap_permitted_dropped]
+    mov rcx, [rel kernel_user_cap_inheritable]
+    ret
+
 kernel_user_range_readable:
     mov rax, rdi
     add rax, rsi
@@ -7176,6 +7187,8 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_MSYNC
     je .sys_msync
     cmp rax, LINUX_SYS_CAPGET
+    je .sys_capget
+    cmp rax, LINUX_SYS_CAPSET
     je .sys_capget
     cmp rax, LINUX_SYS_MLOCKALL
     je .sys_mlockall
@@ -7480,6 +7493,8 @@ kernel_user_exit_handler:
     mov dword [r13], LINUX_CAPABILITY_VERSION_3
     jmp .sys_dup_einval
 .sys_capget_version_ok:
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_CAPSET
+    je .sys_capset
     mov eax, [r13 + 4]
     test eax, eax
     js .sys_dup_einval
@@ -7495,13 +7510,81 @@ kernel_user_exit_handler:
     call kernel_user_range_writable
     test eax, eax
     jz .sys_misc_efault
-    mov dword [r14], LINUX_CAP_LOW_ALL
-    mov dword [r14 + 4], LINUX_CAP_LOW_ALL
-    mov dword [r14 + 8], 0
-    mov dword [r14 + 12], LINUX_CAP_HIGH_ALL
-    mov dword [r14 + 16], LINUX_CAP_HIGH_ALL
-    mov dword [r14 + 20], 0
+    call kernel_user_caps_load          ; rax=effective rdx=permitted rcx=inheritable
+    mov [r14], eax
+    mov [r14 + 4], edx
+    mov [r14 + 8], ecx
+    shr rax, 32
+    shr rdx, 32
+    shr rcx, 32
+    mov [r14 + 12], eax
+    mov [r14 + 16], edx
+    mov [r14 + 20], ecx
     jmp .sys_ret_zero
+
+.sys_capset:
+    ; M281: capset(header, data) may only drop capabilities, as Linux allows
+    ; root: permitted must shrink, effective must stay within the new
+    ; permitted set, and without CAP_SETPCAP inheritable stays within the
+    ; old inheritable | permitted. Other pids: -EPERM. Bits above
+    ; capability 40 are ignored. The state is stored as the capabilities
+    ; dropped from the root set so zeroed BSS means full root.
+    mov eax, [r13 + 4]
+    test eax, eax
+    jz .sys_capset_pid_ok
+    cmp eax, LINUX_INIT_PID
+    jne .sys_getrlimit_eperm
+.sys_capset_pid_ok:
+    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rdi, r14
+    mov esi, 24
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    call kernel_user_caps_load
+    mov r8, rax                         ; old effective
+    mov r9, rdx                         ; old permitted
+    mov r10, rcx                        ; old inheritable
+    mov r11, (LINUX_CAP_HIGH_ALL << 32) | LINUX_CAP_LOW_ALL
+    mov eax, [r14 + 12]                 ; new effective
+    shl rax, 32
+    mov ecx, [r14]
+    or rax, rcx
+    and rax, r11
+    mov r15d, [r14 + 16]                ; new permitted
+    shl r15, 32
+    mov ecx, [r14 + 4]
+    or r15, rcx
+    and r15, r11
+    mov edx, [r14 + 20]                 ; new inheritable
+    shl rdx, 32
+    mov ecx, [r14 + 8]
+    or rdx, rcx
+    and rdx, r11
+    bt r8, LINUX_CAP_SETPCAP
+    jc .sys_capset_inheritable_ok
+    mov rcx, r10
+    or rcx, r9
+    not rcx
+    test rdx, rcx
+    jnz .sys_capset_eperm
+.sys_capset_inheritable_ok:
+    mov rcx, r9
+    not rcx
+    test r15, rcx
+    jnz .sys_capset_eperm
+    mov rcx, r15
+    not rcx
+    test rax, rcx
+    jnz .sys_capset_eperm
+    xor rax, r11                        ; store dropped effective/permitted
+    xor r15, r11
+    mov [rel kernel_user_cap_effective_dropped], rax
+    mov [rel kernel_user_cap_permitted_dropped], r15
+    mov [rel kernel_user_cap_inheritable], rdx
+    jmp .sys_ret_zero
+.sys_capset_eperm:
+    jmp .sys_getrlimit_eperm
 
 .sys_msync:
     ; M279: msync(addr, len, flags). All user memory is anonymous, so a
@@ -9810,6 +9893,9 @@ kernel_user_membarrier_registered: resb 1
 kernel_user_sched_policy: resb 1
 alignb 8
 kernel_user_comm: resb LINUX_TASK_COMM_LEN
+kernel_user_cap_effective_dropped: resq 1
+kernel_user_cap_permitted_dropped: resq 1
+kernel_user_cap_inheritable: resq 1
 alignb 16
 
 alignb 8

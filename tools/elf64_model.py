@@ -828,6 +828,9 @@ LINUX_SYS_CAPGET = 125
 LINUX_CAPABILITY_VERSION_3 = 0x20080522
 LINUX_CAP_LOW_ALL = 0xFFFFFFFF
 LINUX_CAP_HIGH_ALL = 0x000001FF
+LINUX_SYS_CAPSET = 126
+LINUX_CAP_ALL = (LINUX_CAP_HIGH_ALL << 32) | LINUX_CAP_LOW_ALL
+LINUX_CAP_SETPCAP = 8
 LINUX_O_CLOEXEC = 0x80000
 LINUX_EMFILE = 24
 LINUX_NSIG = 64
@@ -943,6 +946,9 @@ class BootstrapSyscallState:
     membarrier_registered: bool = False
     sched_policy: int = 0
     personality: int = 0
+    cap_effective: int = (0x1FF << 32) | 0xFFFFFFFF
+    cap_permitted: int = (0x1FF << 32) | 0xFFFFFFFF
+    cap_inheritable: int = 0
     comm: bytes = b"init"
     total_pages: int = 0
     free_pages: int = 0
@@ -1345,9 +1351,10 @@ class BootstrapSyscallState:
             if arg0 & 0xFFF:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             return BootstrapSyscallResult(True, return_value=0)
-        if syscall_number == LINUX_SYS_CAPGET:
+        if syscall_number in (LINUX_SYS_CAPGET, LINUX_SYS_CAPSET):
             # M280: root holds every capability (0..40) effective and
             # permitted, none inheritable. Header: {u32 version, s32 pid}.
+            # M281: capset may only drop capabilities, as Linux allows.
             header = None
             for low, high in writable_ranges:
                 if low <= arg0 and arg0 + 8 <= high:
@@ -1359,6 +1366,26 @@ class BootstrapSyscallState:
             pid = int.from_bytes(header[4:8], "little", signed=True)
             if version != LINUX_CAPABILITY_VERSION_3:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL, output=LINUX_CAPABILITY_VERSION_3.to_bytes(4, "little"))
+            if syscall_number == LINUX_SYS_CAPSET:
+                if pid not in (0, LINUX_INIT_PID):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+                raw = None
+                for low, high in readable_ranges:
+                    if low <= arg1 and arg1 + 24 <= high:
+                        raw = (user_memory or {}).get(low, bytes(high - low))[arg1 - low:arg1 - low + 24].ljust(24, b"\0")
+                        break
+                if raw is None:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                w = [int.from_bytes(raw[i:i + 4], "little") for i in range(0, 24, 4)]
+                effective = ((w[3] << 32) | w[0]) & LINUX_CAP_ALL
+                permitted = ((w[4] << 32) | w[1]) & LINUX_CAP_ALL
+                inheritable = ((w[5] << 32) | w[2]) & LINUX_CAP_ALL
+                if not self.cap_effective >> LINUX_CAP_SETPCAP & 1 and inheritable & ~(self.cap_inheritable | self.cap_permitted):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+                if permitted & ~self.cap_permitted or effective & ~permitted:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+                self.cap_effective, self.cap_permitted, self.cap_inheritable = effective, permitted, inheritable
+                return BootstrapSyscallResult(True, return_value=0)
             if pid < 0:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             if pid not in (0, LINUX_INIT_PID):
@@ -1367,8 +1394,10 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=0)
             if not any(low <= arg1 and arg1 + 24 <= high for low, high in writable_ranges):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            mask = 0xFFFFFFFF
             data = b"".join(value.to_bytes(4, "little") for value in (
-                LINUX_CAP_LOW_ALL, LINUX_CAP_LOW_ALL, 0, LINUX_CAP_HIGH_ALL, LINUX_CAP_HIGH_ALL, 0))
+                self.cap_effective & mask, self.cap_permitted & mask, self.cap_inheritable & mask,
+                self.cap_effective >> 32, self.cap_permitted >> 32, self.cap_inheritable >> 32))
             return BootstrapSyscallResult(True, return_value=0, output=data)
         if syscall_number == LINUX_SYS_MSYNC:
             # M279: all user memory is anonymous, so there is nothing to
