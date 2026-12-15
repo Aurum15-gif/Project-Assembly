@@ -212,6 +212,7 @@ from elf64_model import (
     LINUX_SYS_OPEN,
     LINUX_SYS_OPENAT,
     LINUX_SYS_FSTAT,
+    LINUX_SYS_READV,
     LINUX_EISDIR,
     LINUX_ENOTDIR,
     LINUX_O_DIRECTORY,
@@ -2949,6 +2950,10 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(self._dispatch(
             state, syscall_number=0, arg0=3, arg1=0x70001000,
             arg2=1, writable_ranges=stack,
+        ).return_value, -LINUX_EISDIR)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_READV, arg0=3,
+            arg1=0x70002000, arg2=1, writable_ranges=stack,
         ).return_value, -LINUX_EISDIR)
         self.assertEqual(self._dispatch(
             state, syscall_number=LINUX_SYS_OPENAT,
