@@ -7233,6 +7233,10 @@ kernel_user_exit_handler:
     je .sys_fchdir
     cmp rax, LINUX_SYS_SCHED_RR_GET_INTERVAL
     je .sys_rr_interval
+    cmp rax, LINUX_SYS_IOPRIO_GET
+    je .sys_ioprio
+    cmp rax, LINUX_SYS_IOPRIO_SET
+    je .sys_ioprio
     cmp rax, LINUX_SYS_READLINK
     je .sys_ret_enoent
     cmp rax, LINUX_SYS_OPENAT
@@ -7846,6 +7850,51 @@ kernel_user_exit_handler:
     mov rcx, r15
     mov al, 1
     rep stosb
+    jmp .sys_ret_zero
+
+.sys_ioprio:
+    ; M293: ioprio_get/ioprio_set(which, who[, ioprio]). One priority for
+    ; the one process. which: PROCESS 1, PGRP 2, USER 3 (else -EINVAL); who:
+    ; 0 or the process (pid/pgid 1, uid 0), else -ESRCH. Classes: NONE 0 and
+    ; IDLE 3 take no data, BE 2 data 0-7; RT 1 needs privilege (-EPERM).
+    mov ecx, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov edx, [rbx + IRQ_FRAME_RSI_OFFSET]
+    lea r8d, [rcx - 1]
+    cmp r8d, 2
+    ja .sys_dup_einval
+    test edx, edx
+    jz .sys_ioprio_who_ok
+    cmp ecx, 3
+    je .sys_priority_esrch
+    cmp edx, 1
+    jne .sys_priority_esrch
+.sys_ioprio_who_ok:
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_IOPRIO_GET
+    jne .sys_ioprio_set
+    mov eax, [rel kernel_user_ioprio]
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+.sys_ioprio_set:
+    mov eax, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov ecx, eax
+    shr ecx, 13
+    mov edx, eax
+    and edx, 0x1FFF
+    cmp ecx, 1
+    je .sys_getrlimit_eperm
+    cmp ecx, 3
+    ja .sys_dup_einval
+    cmp ecx, 2
+    jne .sys_ioprio_nodata
+    cmp edx, 7
+    ja .sys_dup_einval
+    jmp .sys_ioprio_store
+.sys_ioprio_nodata:
+    test edx, edx
+    jnz .sys_dup_einval
+.sys_ioprio_store:
+    mov [rel kernel_user_ioprio], eax
     jmp .sys_ret_zero
 
 .sys_rr_interval:
@@ -11029,6 +11078,7 @@ kernel_user_fd_xor: resb LINUX_NOFILE_LIMIT
 alignb 16
 kernel_user_pipes: resb LINUX_PIPE_COUNT * LINUX_PIPE_SIZE
 kernel_user_eventfds: resb LINUX_EVENTFD_COUNT * LINUX_EVENTFD_SIZE
+kernel_user_ioprio: resd 1
 kernel_user_cap_effective_dropped: resq 1
 kernel_user_cap_permitted_dropped: resq 1
 kernel_user_cap_inheritable: resq 1

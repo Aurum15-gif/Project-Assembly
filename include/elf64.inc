@@ -422,6 +422,8 @@ endstruc
 %define LINUX_SYS_CHDIR        80
 %define LINUX_SYS_FCHDIR       81
 %define LINUX_SYS_SCHED_RR_GET_INTERVAL 148
+%define LINUX_SYS_IOPRIO_SET    251
+%define LINUX_SYS_IOPRIO_GET    252
 %define LINUX_ENOTDIR          20
 %define LINUX_SYS_FTRUNCATE    77
 %define LINUX_SYS_MINCORE      27
