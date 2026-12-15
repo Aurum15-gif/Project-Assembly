@@ -689,7 +689,7 @@ class BootstrapSyscallTests(unittest.TestCase):
     PROCESS_ROOT_PA = 0x900000
     TEXT_START = ELF64_BOOTSTRAP_TEST_ENTRY_VA
     TEXT_END = ELF64_BOOTSTRAP_TEST_ENTRY_VA + ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE
-    TEXT = bytes(0x100) + ELF64_BOOTSTRAP_TEST_HELLO_BUFFER
+    TEXT = bytes(0x140) + ELF64_BOOTSTRAP_TEST_HELLO_BUFFER
 
     def _dispatch(self, state, **overrides):
         args = {
@@ -711,9 +711,9 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertTrue(written.accepted)
         self.assertEqual(written.return_value, ELF64_BOOTSTRAP_TEST_HELLO_LENGTH)
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x108)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x148)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0xFC)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x121)
         exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
         self.assertEqual(exited.exit_status, 42)
         self.assertTrue(state.exited)
@@ -763,12 +763,16 @@ class BootstrapSyscallTests(unittest.TestCase):
                 self.assertEqual(result.return_value, value)
                 self.assertFalse(state.exited)
 
-    def test_brk_always_returns_the_unchanged_break(self) -> None:
-        for request in (0, 0x402000, 0x500000, 2**64 - 1):
-            with self.subTest(request=request):
-                state = BootstrapSyscallState(initial_break=0x401000)
-                result = self._dispatch(state, syscall_number=12, arg0=request)
-                self.assertEqual(result.return_value, 0x401000)
+    def test_brk_moves_only_inside_the_heap_reserve(self) -> None:
+        state = BootstrapSyscallState(initial_break=0x402000)
+        brk = lambda address: self._dispatch(state, syscall_number=12, arg0=address).return_value
+        self.assertEqual(brk(0), 0x402000)
+        self.assertEqual(brk(0x403000), 0x403000)
+        self.assertEqual(brk(0x412000), 0x412000)
+        self.assertEqual(brk(0x412001), 0x412000)
+        self.assertEqual(brk(0x401000), 0x412000)
+        self.assertEqual(brk(0x402800), 0x402800)
+        self.assertEqual(brk(2**64 - 1), 0x402800)
 
     def test_uname_fills_a_writable_buffer_or_faults(self) -> None:
         stack = (0x70000000, 0x70004000)

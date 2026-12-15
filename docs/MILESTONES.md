@@ -250,3 +250,4 @@ Notes:
 | M235 | CLOCK_REALTIME: the CMOS RTC (BCD or binary, 12- or 24-hour, assumed UTC, years 2000-2099) is read at boot and added to the monotonic clock; the fixture checks the wall clock is past 2023 | main commits |
 | M236 | Thread-startup bookkeeping: set_tid_address records clear_child_tid and returns TID 1; set_robust_list records the head (size must be 24, else -EINVAL); the fixture calls set_tid_address | main commits |
 | M237 | getrandom from RDRAND (10 retries per word; short reads at 4096 bytes; -EINVAL bad flags, -EFAULT, -ENOSYS without RDRAND, -EAGAIN if RDRAND stays empty); the fixture requests 16 bytes | main commits |
+| M238 | brk grows and shrinks inside a 64 KiB zero-fill heap PT_LOAD mapped at load time (growth zero-fills; out-of-range requests keep the break); the fixture grows the break one page and writes to it | main commits |

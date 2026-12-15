@@ -3685,7 +3685,7 @@ kernel_idle:
     jne .elf64_plan_failed
     cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.entry_point], 0x400000
     jne .elf64_plan_failed
-    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count], 3
+    cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segment_count], ELF64_BOOTSTRAP_SEGMENT_COUNT
     jne .elf64_plan_failed
     cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.file_offset], 0x1000
     jne .elf64_plan_failed
@@ -3737,9 +3737,9 @@ kernel_idle:
     jnz .elf64_page_plan_failed
     cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
     jne .elf64_page_plan_failed
-    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segment_count], 3
+    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segment_count], ELF64_BOOTSTRAP_SEGMENT_COUNT
     jne .elf64_page_plan_failed
-    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.total_page_count], 6
+    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.total_page_count], ELF64_BOOTSTRAP_TOTAL_PAGES
     jne .elf64_page_plan_failed
     cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + ELF64_PAGE_SEGMENT.virtual_page_base], 0x400000
     jne .elf64_page_plan_failed
@@ -3809,9 +3809,9 @@ kernel_idle:
     jnz .elf64_page_plan_failed
     cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
     jne .elf64_page_plan_failed
-    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segment_count], 3
+    cmp dword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segment_count], ELF64_BOOTSTRAP_SEGMENT_COUNT
     jne .elf64_page_plan_failed
-    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.total_page_count], 6
+    cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.total_page_count], ELF64_BOOTSTRAP_TOTAL_PAGES
     jne .elf64_page_plan_failed
     cmp qword [rel kernel_elf64_test_page_plan + ELF64_PAGE_PLAN.segments + (2 * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.virtual_page_base], ELF64_BOOTSTRAP_STACK_BASE
     jne .elf64_page_plan_failed
@@ -3859,13 +3859,13 @@ kernel_idle:
     jnz .elf64_backing_failed
     cmp dword [rel kernel_elf64_test_backing_plan + ELF64_BACKING_PLAN.flags], ELF64_BACKING_PLAN_FLAG_VALID
     jne .elf64_backing_failed
-    cmp dword [rel kernel_elf64_test_backing_plan + ELF64_BACKING_PLAN.segment_count], 3
+    cmp dword [rel kernel_elf64_test_backing_plan + ELF64_BACKING_PLAN.segment_count], ELF64_BOOTSTRAP_SEGMENT_COUNT
     jne .elf64_backing_failed
-    cmp qword [rel kernel_elf64_test_backing_plan + ELF64_BACKING_PLAN.total_page_count], 6
+    cmp qword [rel kernel_elf64_test_backing_plan + ELF64_BACKING_PLAN.total_page_count], ELF64_BOOTSTRAP_TOTAL_PAGES
     jne .elf64_backing_failed
     cmp dword [rel page_access_info_record + PAGE_ACCESS_INFO.flags], PAGE_ACCESS_FLAG_VALID
     jne .elf64_backing_failed
-    cmp dword [rel page_access_info_record + PAGE_ACCESS_INFO.mapping_count], 3
+    cmp dword [rel page_access_info_record + PAGE_ACCESS_INFO.mapping_count], ELF64_BOOTSTRAP_SEGMENT_COUNT
     jne .elf64_backing_failed
     mov rax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.generation]
     cmp rax, [rel page_access_info_record + PAGE_ACCESS_INFO.allocator_generation]
@@ -6901,6 +6901,8 @@ kernel_user_initial_break:
     jae .break_done
     cmp r10d, ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX
     je .break_next
+    cmp r10d, ELF64_BOOTSTRAP_HEAP_SEGMENT_INDEX
+    je .break_next
     mov rdx, [r9 + ELF64_LOAD_SEGMENT.virtual_address]
     add rdx, [r9 + ELF64_LOAD_SEGMENT.memory_size]
     add rdx, ELF64_PAGE_MASK
@@ -7065,10 +7067,35 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_brk:
-    ; M230: the heap cannot grow yet. Linux reports a failed brk by returning
-    ; the unchanged break, so every request returns the initial break.
+    ; M238: brk moves the break inside the pre-mapped heap reserve. Requests
+    ; outside [initial break, heap limit] leave it unchanged (Linux's failure
+    ; convention). Growth zero-fills, as fresh Linux heap pages are zero.
+    mov r13, [rel kernel_user_current_break]
+    test r13, r13
+    jnz .sys_brk_have_break
     call kernel_user_initial_break
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    mov r13, rax
+    mov [rel kernel_user_current_break], r13
+.sys_brk_have_break:
+    mov r14, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp r14, ELF64_BOOTSTRAP_HEAP_BASE
+    jb .sys_brk_return
+    mov rax, ELF64_BOOTSTRAP_HEAP_LIMIT
+    cmp r14, rax
+    ja .sys_brk_return
+    cmp r14, r13
+    jbe .sys_brk_set
+    mov rdi, r13
+    mov rcx, r14
+    sub rcx, r13
+    xor eax, eax
+    cld
+    rep stosb
+.sys_brk_set:
+    mov r13, r14
+    mov [rel kernel_user_current_break], r13
+.sys_brk_return:
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
     xor eax, eax
     jmp .user_exit_return
 
@@ -7949,6 +7976,7 @@ kernel_tsc_hz: resq 1
 kernel_tsc_base: resq 1
 kernel_boot_epoch_seconds: resq 1
 kernel_user_clear_child_tid: resq 1
+kernel_user_current_break: resq 1
 kernel_user_robust_list_head: resq 1
 alignb 16
 
