@@ -6,6 +6,8 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_STAT,
+    LINUX_SYS_LSTAT,
     LINUX_SYS_CREAT,
     LINUX_SYS_FCHMOD,
     LINUX_SYS_FCHOWN,
@@ -2430,6 +2432,13 @@ class BootstrapSyscallTests(unittest.TestCase):
         mem = dict(readable_ranges=((0x1000, 0x2000),), user_memory={0x1000: b"/f\0"})
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_CREAT, arg0=0x1000, arg1=0o644, **mem).return_value, -LINUX_ENOENT)
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_CREAT, arg0=0x9000, arg1=0o644, **mem).return_value, -LINUX_EFAULT)
+
+    def test_stat_lstat_find_nothing(self) -> None:
+        state = BootstrapSyscallState()
+        mem = dict(readable_ranges=((0x1000, 0x2000),), user_memory={0x1000: b"/etc/passwd\0"})
+        for n in (LINUX_SYS_STAT, LINUX_SYS_LSTAT):
+            self.assertEqual(self._dispatch(state, syscall_number=n, arg0=0x1000, arg1=0x1800, **mem).return_value, -LINUX_ENOENT)
+            self.assertEqual(self._dispatch(state, syscall_number=n, arg0=0x9000, arg1=0x1800, **mem).return_value, -LINUX_EFAULT)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
