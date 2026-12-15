@@ -109,7 +109,7 @@ ext4/NVMe cache.
   64-bit dirent records with next-visible-entry cookies that skip deleted entries. A directory cursor is
   stored in the shared open-description row, so dup'd descriptors continue
   from the same position. Too-small first-entry buffers return `EINVAL`,
-  invalid output buffers return `EFAULT`, malformed dirents/cursors return
+  invalid output buffers return `EFAULT` (a later-record range fault returns already copied complete records), malformed dirents/cursors return
   `EIO`, and EOF returns zero. Deleted entries are skipped.
 - The pinned BusyBox ext4 fixture asserts that the root directory is one
   4096-byte block with link count 5 (the root's `lost+found`, `bin`, and
@@ -197,7 +197,7 @@ regression have not been run here. Do not merge this change until those checks
 have been run in a suitable local environment.
 
 The M388 `getdents64` reference-model dispatch regressions cover root enumeration,
-record layout and d_type mapping, shared dup cursors, partial reads, EOF,
+record layout and d_type mapping, shared dup cursors, partial reads including user-segment boundary faults, EOF,
 small-buffer `EINVAL`, invalid-buffer `EFAULT`, invalid fd/type handling,
 corrupt dirents/cursors, legacy FILETYPE-disabled records, and deleted entries between live records. They have been
 added but were not run here because no repository checkout is available.
@@ -207,3 +207,9 @@ nine covered Linux dirent64 layout, type mapping, NUL termination, malformed
 records, inode bounds and legacy FILETYPE-disabled records; five covered
 next-visible-entry cookies across deleted records. These are supplemental
 algorithm reproductions, not runs of the repository test suite.
+
+A standalone partial-output probe passed 8 assertions for a first-record
+writable range followed by an inaccessible record, retry from the preserved
+cursor, invalid first-record output (`EFAULT`), and count-limited partial
+success. This is a supplemental algorithm reproduction, not the repository
+reference-model test suite.
