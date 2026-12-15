@@ -3577,6 +3577,13 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(linux_ext4_root_lookup(valid_block, len(valid_block), b"missing"), -LINUX_ENOENT)
         self.assertEqual(linux_ext4_root_lookup(valid_block, 0, b"hello.txt"), -LINUX_ENOENT)
 
+        # A hit is not returned until later records have also been validated.
+        malformed_tail = valid_block + bytes(4)
+        self.assertEqual(
+            linux_ext4_root_lookup(malformed_tail, len(malformed_tail), b"hello.txt"),
+            -LINUX_EIO,
+        )
+
         malformed_records = (
             struct.pack("<IHB", 12, 4, 0) + bytes(1),       # record shorter than header
             struct.pack("<IHB", 12, 10, 0) + bytes(5),    # unaligned record length
@@ -3716,6 +3723,35 @@ class BootstrapSyscallTests(unittest.TestCase):
         # even when its name is not the component being requested.
         inode_range_state = BootstrapSyscallState(root_inode_count=11)
         self.assertEqual(open_missing(inode_range_state), -LINUX_EIO)
+
+        # A valid target followed by a truncated dirent header must still fail
+        # closed when reached through the real openat dispatch path.
+        matching = bytearray(20)
+        struct.pack_into("<IHB", matching, 0, 12, 20, len(b"hello.txt"))
+        matching[8:17] = b"hello.txt"
+        malformed_directory = (bytes(matching) + bytes(4)).ljust(
+            LINUX_EXT4_ROOT_DIRECTORY_SIZE, b"\\0"
+        )
+        malformed_tail_state = BootstrapSyscallState(
+            root_directory_block=malformed_directory,
+            root_directory_size=24,
+        )
+        path_buffer = bytearray(0x4000)
+        path_buffer[:2] = b"/\\0"
+        path_buffer[0x10:0x1A] = b"hello.txt\\0"
+        path_memory = {0x70000000: bytes(path_buffer)}
+        root = self._dispatch(
+            malformed_tail_state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=0,
+            readable_ranges=stack, user_memory=path_memory,
+        )
+        self.assertEqual(root.return_value, 3)
+        opened = self._dispatch(
+            malformed_tail_state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=root.return_value, arg1=0x70000010, arg2=0,
+            readable_ranges=stack, user_memory=path_memory,
+        )
+        self.assertEqual(opened.return_value, -LINUX_EIO)
 
     def test_ext4_open_description_status_flags_and_fcntl(self) -> None:
         stack = ((0x70000000, 0x70004000),)
