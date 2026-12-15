@@ -157,6 +157,7 @@ extern cpu_detect
 extern acpi_discover
 extern fadt_parse
 extern pci_enumerate
+extern pci_find_nvme
 extern madt_parse
 extern mcfg_parse
 extern aml_inventory_system_tables
@@ -2694,6 +2695,25 @@ kernel_entry:
     call pci_enumerate
     lea rdi, [rel serial_pci_discovery]
     call arch_serial_write
+
+    ; Stage 5 (M218): locate the NVMe controller and report its BAR0. This
+    ; is read-only discovery; the controller is not mapped or enabled yet.
+    lea rdi, [rel pci_info_record]
+    lea rsi, [rel nvme_info_record]
+    call pci_find_nvme
+    test eax, eax
+    jz .nvme_discovery_absent
+    lea rdi, [rel serial_nvme_found]
+    call arch_serial_write
+    lea rdi, [rel serial_nvme_bar0]
+    call arch_serial_write
+    mov rdi, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    call arch_serial_write_hex64
+    jmp .nvme_discovery_done
+.nvme_discovery_absent:
+    lea rdi, [rel serial_nvme_absent]
+    call arch_serial_write
+.nvme_discovery_done:
 
     ; Capture basic processor identity and feature information directly from
     ; CPUID. These fields are diagnostic hints; feature use remains gated by
@@ -5939,6 +5959,12 @@ serial_mcfg_unavailable:
     db 'Project Assembly: ACPI MCFG table not present', 13, 10, 0
 serial_pci_discovery:
     db 'Project Assembly: PCI configuration scan complete', 13, 10, 0
+serial_nvme_found:
+    db 'Project Assembly: NVMe controller found with a 64-bit memory BAR0', 13, 10, 0
+serial_nvme_bar0:
+    db 'Project Assembly: NVMe BAR0 physical address (hex): ', 0
+serial_nvme_absent:
+    db 'Project Assembly: no NVMe controller with a 64-bit memory BAR0 was found', 13, 10, 0
 serial_madt_discovery:
     db 'Project Assembly: MADT topology parsed', 13, 10, 0
 serial_madt_invalid:
@@ -6317,6 +6343,9 @@ fadt_info_record:
 alignb 16
 pci_info_record:
     resb PCI_INFO_size
+alignb 16
+nvme_info_record:
+    resb PCI_NVME_INFO_size
 alignb 16
 madt_info_record:
     resb MADT_INFO_size

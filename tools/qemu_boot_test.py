@@ -106,6 +106,7 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: kernel-active root inventory handoff preflight passed; firmware root remains active",
     "Project Assembly: PCIe ECAM allocation inventory complete; windows not mapped",
     "Project Assembly: PCI configuration scan complete",
+    "Project Assembly: NVMe controller found with a 64-bit memory BAR0",
     "Project Assembly: CR3 handed off to sealed kernel root (PCID 0, full TLB flush); firmware root inactive",
     "Project Assembly: kernel root self-walk via high direct map verified code RX, stack RW+NX, and root-table alias",
     "Project Assembly: firmware root page and null page are not present in the live kernel root",
@@ -671,6 +672,10 @@ def build_qemu_command(
         "-drive", f"if=pflash,format=raw,readonly=on,file={ovmf_code}",
         "-drive", f"if=pflash,format=raw,file={ovmf_vars_copy}",
         "-drive", f"format=raw,file=fat:rw:{esp}",
+        # Stage 5: an emulated NVMe controller (the target PC boots from NVMe).
+        # The null-co backend needs no image file and discards writes.
+        "-drive", "if=none,id=pa-nvme0,driver=null-co,size=64M",
+        "-device", "nvme,serial=PA000001,drive=pa-nvme0",
         "-display", "none",
         "-monitor", "none",
         "-serial", f"file:{serial_log}",

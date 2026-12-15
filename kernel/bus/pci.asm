@@ -15,6 +15,7 @@ DEFAULT REL
 %include "include/pci_info.inc"
 
 GLOBAL pci_enumerate
+GLOBAL pci_find_nvme
 
 SECTION .text
 
@@ -178,4 +179,80 @@ pci_config_read32:
     ret
 .invalid_request:
     mov eax, 0xFFFFFFFF           ; vendor ID 0xFFFF denotes no function
+    ret
+
+; pci_find_nvme(RDI=PCI_INFO*, RSI=PCI_NVME_INFO*)
+; Finds the first inventoried NVMe controller and reads its BAR0. EAX=1 only
+; when BAR0 is a nonzero 64-bit memory BAR; otherwise EAX=0 and the output is
+; zeroed. Read-only: it does not size BARs, enable decoding, or touch MMIO.
+pci_find_nvme:
+    push rbx
+    push r12
+    push r13
+    mov rbx, rdi
+    mov r12, rsi
+    test r12, r12
+    jz .nvme_none_no_output
+    xor eax, eax
+    mov [r12], rax
+    mov [r12 + 8], rax
+    test rbx, rbx
+    jz .nvme_none
+    mov r13d, [rbx + PCI_INFO.device_count]
+    cmp r13d, PCI_MAX_FUNCTIONS
+    ja .nvme_none
+    lea r8, [rbx + PCI_INFO.records]
+    xor r9d, r9d
+.nvme_scan:
+    cmp r9d, r13d
+    jae .nvme_none
+    mov eax, [r8 + PCI_DEVICE_RECORD.class_revision]
+    shr eax, 8
+    cmp eax, PCI_CLASS_NVME
+    je .nvme_found
+    add r8, PCI_DEVICE_RECORD_SIZE
+    inc r9d
+    jmp .nvme_scan
+.nvme_found:
+    mov rbx, r8                     ; matching inventory record
+    movzx edi, byte [rbx + PCI_DEVICE_RECORD.bus]
+    movzx esi, byte [rbx + PCI_DEVICE_RECORD.device]
+    movzx edx, byte [rbx + PCI_DEVICE_RECORD.function]
+    mov ecx, 0x10                   ; BAR0
+    call pci_config_read32
+    mov r13d, eax
+    and eax, 0x7
+    cmp eax, 0x4                    ; memory space, 64-bit type
+    jne .nvme_none
+    movzx edi, byte [rbx + PCI_DEVICE_RECORD.bus]
+    movzx esi, byte [rbx + PCI_DEVICE_RECORD.device]
+    movzx edx, byte [rbx + PCI_DEVICE_RECORD.function]
+    mov ecx, 0x14                   ; BAR1 = BAR0 upper half
+    call pci_config_read32
+    shl rax, 32
+    and r13d, 0xFFFFFFF0
+    or rax, r13
+    test rax, rax
+    jz .nvme_none
+    mov [r12 + PCI_NVME_INFO.bar0_physical], rax
+    mov eax, [rbx + PCI_DEVICE_RECORD.vendor_device]
+    mov [r12 + PCI_NVME_INFO.vendor_device], eax
+    mov al, [rbx + PCI_DEVICE_RECORD.bus]
+    mov [r12 + PCI_NVME_INFO.bus], al
+    mov al, [rbx + PCI_DEVICE_RECORD.device]
+    mov [r12 + PCI_NVME_INFO.device], al
+    mov al, [rbx + PCI_DEVICE_RECORD.function]
+    mov [r12 + PCI_NVME_INFO.function], al
+    mov eax, 1
+    jmp .nvme_return
+.nvme_none:
+    xor eax, eax
+    mov [r12], rax
+    mov [r12 + 8], rax
+.nvme_none_no_output:
+    xor eax, eax
+.nvme_return:
+    pop r13
+    pop r12
+    pop rbx
     ret
