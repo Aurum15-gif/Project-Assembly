@@ -1342,6 +1342,21 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(self._dispatch(state, syscall_number=122, arg0=0).return_value, 1000)
         self.assertEqual(self._dispatch(state, syscall_number=122, arg0=0xFFFFFFFF).return_value, 1000)
 
+    def test_rseq_register_and_unregister(self) -> None:
+        state = BootstrapSyscallState()
+        w = ((0x9000, 0x9100),)
+        self.assertEqual(self._dispatch(state, syscall_number=334, arg0=0x9010, arg1=32, arg2=0, arg3=5, writable_ranges=w).return_value, -22)
+        self.assertEqual(self._dispatch(state, syscall_number=334, arg0=0x9000, arg1=16, arg2=0, arg3=5, writable_ranges=w).return_value, -22)
+        self.assertEqual(self._dispatch(state, syscall_number=334, arg0=0xA000, arg1=32, arg2=0, arg3=5, writable_ranges=w).return_value, -14)
+        r = self._dispatch(state, syscall_number=334, arg0=0x9000, arg1=32, arg2=0, arg3=5, writable_ranges=w)
+        self.assertEqual((r.return_value, r.output), (0, bytes(8)))
+        self.assertEqual(self._dispatch(state, syscall_number=334, arg0=0x9000, arg1=32, arg2=0, arg3=5, writable_ranges=w).return_value, -16)
+        self.assertEqual(self._dispatch(state, syscall_number=334, arg0=0x9000, arg1=32, arg2=0, arg3=6, writable_ranges=w).return_value, -1)
+        self.assertEqual(self._dispatch(state, syscall_number=334, arg0=0x9000, arg1=32, arg2=2, arg3=5).return_value, -22)
+        self.assertEqual(self._dispatch(state, syscall_number=334, arg0=0x9000, arg1=32, arg2=1, arg3=6).return_value, -1)
+        self.assertEqual(self._dispatch(state, syscall_number=334, arg0=0x9000, arg1=32, arg2=1, arg3=5).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=334, arg0=0x9000, arg1=32, arg2=1, arg3=5).return_value, -22)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

@@ -329,6 +329,7 @@ endstruc
 %define LINUX_ARCH_GET_FS      0x1003
 %define LINUX_EPERM            1
 %define LINUX_EINVAL           22
+%define LINUX_EBUSY            16
 %define LINUX_MSR_FS_BASE      0xC0000100
 %define LINUX_SYS_CLOCK_GETTIME 228
 %define LINUX_CLOCK_REALTIME   0
@@ -434,6 +435,7 @@ endstruc
 %define LINUX_SYS_SETRESGID   119
 %define LINUX_SYS_SETFSUID    122
 %define LINUX_SYS_SETFSGID    123
+%define LINUX_SYS_RSEQ        334
 %define LINUX_GROUPS_CAPACITY  32
 %define LINUX_CAP_SETGID       6
 %define LINUX_CAP_SETUID       7
