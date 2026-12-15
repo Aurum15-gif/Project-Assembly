@@ -1972,18 +1972,23 @@ class BootstrapSyscallState:
                         return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
                     stopped_early = True
                     break
+                destination = arg1 + len(output)
+                if (
+                    destination < 0
+                    or destination > 0xFFFFFFFFFFFFFFFF - len(record)
+                    or not any(
+                        start <= destination and destination + len(record) <= limit
+                        for start, limit in writable_ranges
+                    )
+                ):
+                    if not output:
+                        return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                    stopped_early = True
+                    break
                 output.extend(record)
                 next_offset = entry_next
             if not stopped_early:
                 next_offset = self.root_directory_size
-            if output:
-                if arg1 > 0xFFFFFFFFFFFFFFFF - len(output):
-                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
-                if not any(
-                    start <= arg1 and arg1 + len(output) <= limit
-                    for start, limit in writable_ranges
-                ):
-                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             opened.offset = next_offset
             return BootstrapSyscallResult(True, return_value=len(output), output=bytes(output))
         if syscall_number in (LINUX_SYS_OPEN, LINUX_SYS_OPENAT):
