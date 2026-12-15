@@ -5862,8 +5862,8 @@ ext4_read_hello:
     mov dword [rel ext4_dirent_has_filetype], 0
     lea rsi, [rel nvme_read_buffer]
     ; Refuse layouts/features this bounded ext4 reader does not implement.
-    ; Extents are mandatory for the cached root and regular file; FILETYPE,
-    ; 64BIT, and FLEX_BG are the only optional incompat features understood.
+    ; Extents are mandatory; FILETYPE, 64BIT, FLEX_BG, and CSUM_SEED are
+    ; layout-tolerated. Metadata checksums are not verified by this reader.
     mov eax, [rsi + EXT4_SB_FEATURE_INCOMPAT]
     test eax, EXT4_FEATURE_INCOMPAT_EXTENTS
     jz .hello_fail_1
