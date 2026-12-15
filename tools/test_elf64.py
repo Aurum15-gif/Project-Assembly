@@ -3011,6 +3011,38 @@ class BootstrapSyscallTests(unittest.TestCase):
         )
         self.assertEqual(eof.return_value, 0)
 
+        # Partial reads leave the next entry pending when it does not fit.
+        partial_state = BootstrapSyscallState()
+        partial_root = self._dispatch(
+            partial_state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(partial_root.return_value, 3)
+        for expected_name, expected_cookie in ((b".", 12), (b"..", 24)):
+            partial = self._dispatch(
+                partial_state, syscall_number=LINUX_SYS_GETDENTS64,
+                arg0=3, arg1=0x70001000, arg2=24, writable_ranges=stack,
+            )
+            self.assertEqual(partial.return_value, 24)
+            self.assertEqual(partial.output[19:21], expected_name + b"\\0")
+            self.assertEqual(
+                struct.unpack_from("<q", partial.output, 8)[0],
+                expected_cookie,
+            )
+        no_room = self._dispatch(
+            partial_state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=31, writable_ranges=stack,
+        )
+        self.assertEqual(no_room.return_value, -LINUX_EINVAL)
+        self.assertEqual(partial_state.directories[0].offset, 24)
+        last = self._dispatch(
+            partial_state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=32, writable_ranges=stack,
+        )
+        self.assertEqual(last.return_value, 32)
+        self.assertEqual(last.output[19:29], b"hello.txt\\0")
+
         # Other descriptors are rejected according to their object type.
         file = self._dispatch(
             state, syscall_number=LINUX_SYS_OPEN,
@@ -3042,6 +3074,16 @@ class BootstrapSyscallTests(unittest.TestCase):
         )
         self.assertEqual(corrupt.return_value, -LINUX_EIO)
         self.assertEqual(state.directories[0].offset, 0)
+
+        # An internally corrupted cursor must not be rounded into a valid entry.
+        state.root_directory_block = linux_ext4_fixture_root_directory()
+        state.directories[0].offset = 13
+        bad_cursor = self._dispatch(
+            state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=128, writable_ranges=stack,
+        )
+        self.assertEqual(bad_cursor.return_value, -LINUX_EIO)
+        self.assertEqual(state.directories[0].offset, 13)
 
         legacy = bytearray(4096)
         struct.pack_into("<IHH", legacy, 0, 2, 4096, 1)
