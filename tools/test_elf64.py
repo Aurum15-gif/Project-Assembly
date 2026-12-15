@@ -3154,6 +3154,28 @@ class BootstrapSyscallTests(unittest.TestCase):
                 )
         self.assertEqual(linux_ext4_root_lookup(valid_block, len(valid_block) + 1, b"hello.txt"), -LINUX_EIO)
 
+        # With FILETYPE enabled, values above DT_SOCK are corrupt, including
+        # when the requested name would otherwise be a valid directory miss.
+        invalid_type = bytearray(valid_block)
+        invalid_type[12 + 7] = 8
+        self.assertEqual(
+            linux_ext4_root_lookup(bytes(invalid_type), len(invalid_type), b"missing"),
+            -LINUX_EIO,
+        )
+        # The legacy layout stores name_len as a 16-bit field at bytes 6-7.
+        legacy = bytearray(16)
+        struct.pack_into("<IHH", legacy, 0, 12, 16, 4)
+        legacy[8:12] = b"test"
+        self.assertEqual(
+            linux_ext4_root_lookup(bytes(legacy), len(legacy), b"test", has_filetype=False),
+            12,
+        )
+        struct.pack_into("<H", legacy, 6, 0x100)
+        self.assertEqual(
+            linux_ext4_root_lookup(bytes(legacy), len(legacy), b"test", has_filetype=False),
+            -LINUX_EIO,
+        )
+
     def test_openat_validates_root_dirents_before_reporting_name_miss(self) -> None:
         stack = ((0x70000000, 0x70004000),)
         memory_buffer = bytearray(0x4000)
@@ -3184,6 +3206,12 @@ class BootstrapSyscallTests(unittest.TestCase):
         struct.pack_into("<H", corrupt, 4, 10)
         corrupt_state = BootstrapSyscallState(root_directory_block=bytes(corrupt))
         self.assertEqual(open_missing(corrupt_state), -LINUX_EIO)
+
+        # A malformed file_type on a later entry must not be hidden by a miss.
+        corrupt_type = bytearray(linux_ext4_fixture_root_directory())
+        corrupt_type[24 + 7] = 8
+        corrupt_type_state = BootstrapSyscallState(root_directory_block=bytes(corrupt_type))
+        self.assertEqual(open_missing(corrupt_type_state), -LINUX_EIO)
 
     def test_ext4_open_description_status_flags_and_fcntl(self) -> None:
         stack = ((0x70000000, 0x70004000),)

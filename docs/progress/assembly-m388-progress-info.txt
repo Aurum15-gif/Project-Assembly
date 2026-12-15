@@ -8,8 +8,11 @@ ext4/NVMe cache.
   its mode, uid/gid, link count, block count and size, and caches its first
   directory block. Root directory size must fit that one cached block.
 - A bounded ext4 dirent scanner validates record lengths, alignment, bounds and
-  name lengths before comparing a single component. Malformed records return
-  `EIO`, distinct from a valid directory with no matching name (`ENOENT`).
+  name lengths before comparing a single component. It decodes the 8-bit
+  name-length/8-bit file-type layout when the ext4 `FILETYPE` incompat feature
+  is present, and the legacy 16-bit name-length layout otherwise. Invalid
+  file-type values and overlong legacy names return `EIO`. Malformed records
+  return `EIO`, distinct from a valid directory miss (`ENOENT`).
   The existing `/hello.txt` boot lookup uses this scanner rather than its own
   inline dirent loop. Every non-dot component in syscall `open`/`openat` is
   also scanned before the one-file cache is consulted, so a malformed root
@@ -59,7 +62,8 @@ ext4/NVMe cache.
   separators, trailing-slash `ENOTDIR`, empty paths, missing prefixes, and a
   syscall-level `EIO` check proving that a malformed root dirent is detected
   even when the requested component is absent from the one-file cache; the
-  255-byte component-name limit (`ENAMETOOLONG` at 256 bytes), directory
+  255-byte component-name limit (`ENAMETOOLONG` at 256 bytes), legacy
+  16-bit name-length decoding, invalid file-type rejection, directory
   read/readv errors, `O_DIRECTORY`, non-directory dirfds, fcntl status-flag
   reporting and shared updates across dup, poll, ioctl, and descriptor
   duplicate/close lifetime.

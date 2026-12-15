@@ -12,6 +12,7 @@
 %define EXT4_SB_FEATURE_INCOMPAT 0x60
 %define EXT4_SB_DESC_SIZE        0xFE
 %define EXT4_FEATURE_INCOMPAT_64BIT 0x80
+%define EXT4_FEATURE_INCOMPAT_FILETYPE 0x02
 ; Block group descriptor fields.
 %define EXT4_BG_INODE_TABLE_LO   0x08
 %define EXT4_BG_INODE_TABLE_HI   0x28

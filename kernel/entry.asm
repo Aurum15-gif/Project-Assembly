@@ -5739,7 +5739,10 @@ ext4_read_hello:
     sub rsp, 8                                  ; keep calls 16-byte aligned
     mov dword [rel ext4_root_mode], 0           ; publish root only after its block is cached
     mov dword [rel ext4_file_inode_num], 0      ; publish file only after its data is cached
+    mov dword [rel ext4_dirent_has_filetype], 0
     lea rsi, [rel nvme_read_buffer]
+    test dword [rsi + EXT4_SB_FEATURE_INCOMPAT], EXT4_FEATURE_INCOMPAT_FILETYPE
+    setnz byte [rel ext4_dirent_has_filetype]
     mov eax, [rsi + EXT4_SB_INODES_PER_GROUP]
     test eax, eax
     jz .hello_fail_1
@@ -5939,13 +5942,28 @@ ext4_root_lookup:
     jc .root_lookup_bad
     cmp eax, [rel ext4_dir_size]
     ja .root_lookup_bad
-    movzx edx, byte [r8 + 6]                    ; name_len
+    ; ext4_dir_entry_2 has an 8-bit name_len plus file_type;
+    ; the legacy ext2/ext4 layout has a 16-bit name_len and no file_type.
+    cmp byte [rel ext4_dirent_has_filetype], 0
+    je .root_lookup_legacy_name
+    movzx edx, byte [r8 + 6]
+    jmp .root_lookup_name_ready
+.root_lookup_legacy_name:
+    movzx edx, word [r8 + 6]
+.root_lookup_name_ready:
+    cmp edx, 255
+    ja .root_lookup_bad
     mov eax, r9d
     sub eax, 8
     cmp edx, eax
     ja .root_lookup_bad
     cmp dword [r8], 0
     je .root_lookup_next
+    cmp byte [rel ext4_dirent_has_filetype], 0
+    je .root_lookup_compare_name
+    cmp byte [r8 + 7], 7
+    ja .root_lookup_bad
+.root_lookup_compare_name:
     cmp edx, r13d
     jne .root_lookup_next
     lea rsi, [r8 + 8]
@@ -14552,6 +14570,8 @@ ext4_lbas_per_block:
 ext4_inode_offset:
     resd 1
 ext4_dir_size:
+    resd 1
+ext4_dirent_has_filetype:
     resd 1
 ext4_file_size:
     resd 1

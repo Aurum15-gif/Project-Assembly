@@ -1245,7 +1245,13 @@ def linux_ext4_dir_stat_bytes(opened: BootstrapDirectory) -> bytes:
     return bytes(buf)
 
 
-def linux_ext4_root_lookup(directory_block: bytes, directory_size: int, name: bytes) -> int:
+def linux_ext4_root_lookup(
+    directory_block: bytes,
+    directory_size: int,
+    name: bytes,
+    *,
+    has_filetype: bool = True,
+) -> int:
     """Return a root dirent inode, -ENOENT for a miss, or -EIO for bad records."""
     if not name or len(name) > LINUX_NAME_MAX:
         return -LINUX_ENOENT
@@ -1257,13 +1263,20 @@ def linux_ext4_root_lookup(directory_block: bytes, directory_size: int, name: by
             return -LINUX_EIO
         inode = int.from_bytes(directory_block[offset:offset + 4], "little")
         record_length = int.from_bytes(directory_block[offset + 4:offset + 6], "little")
-        name_length = directory_block[offset + 6]
+        name_length = (
+            directory_block[offset + 6]
+            if has_filetype
+            else int.from_bytes(directory_block[offset + 6:offset + 8], "little")
+        )
         if (
             record_length < 8
             or record_length & 3
             or offset + record_length > directory_size
+            or name_length > LINUX_NAME_MAX
             or name_length > record_length - 8
         ):
+            return -LINUX_EIO
+        if inode and has_filetype and directory_block[offset + 7] > 7:
             return -LINUX_EIO
         if inode and name_length == len(name):
             entry_name = directory_block[offset + 8:offset + 8 + name_length]
@@ -1460,6 +1473,7 @@ class BootstrapSyscallState:
     # directory block, just like the assembly ext4 dirent scanner.
     root_directory_block: bytes = field(default_factory=linux_ext4_fixture_root_directory)
     root_directory_size: int = LINUX_EXT4_ROOT_DIRECTORY_SIZE
+    root_dirent_has_filetype: bool = True
 
     def _fd_open(self, fd: int, kind, cloexec: bool) -> None:
         self.fds[fd] = cloexec
@@ -1639,7 +1653,10 @@ class BootstrapSyscallState:
                 # Scan the directory even for names outside the one-inode
                 # cache, so malformed dirents take precedence over ENOENT.
                 inode = linux_ext4_root_lookup(
-                    self.root_directory_block, self.root_directory_size, part
+                    self.root_directory_block,
+                    self.root_directory_size,
+                    part,
+                    has_filetype=self.root_dirent_has_filetype,
                 )
                 if inode < 0:
                     return BootstrapSyscallResult(True, return_value=inode)
