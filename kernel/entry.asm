@@ -11228,7 +11228,13 @@ kernel_user_exit_handler:
     test eax, LINUX_FD_EVENTFD          ; M288: no vectored eventfd I/O
     jnz .sys_dup_einval
     test eax, LINUX_FD_PIPE_READ
-    jz .sys_ret_ebadf
+    jnz .sys_readv_pipe
+    test eax, LINUX_FD_PIPE_WRITE
+    jnz .sys_ret_ebadf
+    test eax, LINUX_FD_EXT4_DIR
+    jnz .sys_read_isdir
+    jmp .sys_ret_ebadf
+.sys_readv_pipe:
     mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
     cmp r14, LINUX_IOV_MAX
     ja .sys_dup_einval
