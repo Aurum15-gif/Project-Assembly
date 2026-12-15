@@ -194,7 +194,7 @@ static ELF prints "hello" and exits.
 | 2 | Scheduler and kernel threads | Two threads alternate output on serial | done (M187) |
 | 3 | Multicore (AP startup, per-CPU state, TLB shootdown) | All QEMU vCPUs report online and run threads | done (M204) |
 | 4 | User mode, processes, ELF loader | A static ELF prints "hello" and exits | done (M217) |
-| 5 | Storage: virtio-blk/NVMe, ext4 read/write | Reads and writes a file on an ext4 image | |
+| 5 | Storage: virtio-blk/NVMe, ext4 read/write | Reads and writes a file on an ext4 image | done (M226; in-place overwrite, size-changing writes deferred) |
 | 6 | Linux syscall ABI, core (files, memory, signals, `fork`/`execve`, futex, threads) | Static BusyBox shell runs scripted commands | |
 | 7 | Dynamic linking: glibc/musl, `/proc`, `/sys`, `/dev` | Unmodified Debian userland boots to a login shell | |
 | 8 | Input and framebuffer: xHCI + USB HID (SK-8165 keyboard, AW720M mouse), `/dev/input`, DRM dumb buffers | Wayland compositor (cage/weston) shows a window | |

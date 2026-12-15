@@ -3583,6 +3583,45 @@ kernel_idle:
     call arch_serial_write
     lea rdi, [rel serial_crlf]
     call arch_serial_write
+
+    ; M226: overwrite /hello.txt in place with same-length text. The size,
+    ; extent, and inode (and so its metadata checksum) are unchanged; only the
+    ; data block is rewritten. Then re-walk the filesystem from the superblock
+    ; and require the new contents.
+    mov eax, [rel ext4_file_size]
+    cmp eax, ext4_new_text_len
+    jne .ext4_write_failed
+    lea rsi, [rel ext4_new_text]
+    lea rdi, [rel ext4_data_block]
+    mov ecx, ext4_new_text_len
+    rep movsb
+    lea rdi, [rel ext4_data_block]
+    mov rsi, [rel ext4_file_block]
+    call ext4_write_block
+    test eax, eax
+    jnz .ext4_write_failed
+    lea rdi, [rel ext4_data_block]
+    xor eax, eax
+    mov ecx, 4096 / 8
+    rep stosq
+    call ext4_read_hello
+    test eax, eax
+    jnz .ext4_write_failed
+    lea rsi, [rel ext4_new_text]
+    lea rdi, [rel ext4_file_text]
+    mov ecx, ext4_new_text_len - 1              ; newline is stripped on read
+    repe cmpsb
+    jne .ext4_write_failed
+    lea rdi, [rel serial_ext4_file_written]
+    call arch_serial_write
+    lea rdi, [rel ext4_file_text]
+    call arch_serial_write
+    lea rdi, [rel serial_crlf]
+    call arch_serial_write
+    jmp .nvme_registers_done
+.ext4_write_failed:
+    lea rdi, [rel serial_ext4_write_failed]
+    call arch_serial_write
     jmp .nvme_registers_done
 .ext4_read_failed:
     lea rdi, [rel serial_ext4_file_failed]
@@ -5518,6 +5557,15 @@ ap_startup_verify_page:
 ; RBX=NVMe BAR0) issues one NVM Read on I/O queue 1, polls the completion with
 ; phase tracking across ring wrap, and returns EAX=0 on success.
 nvme_io_read_lba:
+    mov r9d, NVME_IO_READ
+    jmp nvme_io_transfer_lba
+
+; M226: nvme_io_write_lba has the same ABI and issues an NVM Write.
+nvme_io_write_lba:
+    mov r9d, NVME_IO_WRITE
+
+; nvme_io_transfer_lba: shared body; R9D = NVM opcode.
+nvme_io_transfer_lba:
     mov eax, [rel nvme_io_sq_tail]
     shl eax, 6
     lea r10, [rel nvme_io_sq]
@@ -5532,7 +5580,7 @@ nvme_io_read_lba:
     and eax, 0xFFFF
     mov r11d, eax
     shl eax, 16
-    or eax, NVME_IO_READ
+    or eax, r9d
     mov [r10 + 0], eax
     mov dword [r10 + 4], 1                      ; NSID 1
     mov [r10 + 24], rdi                         ; PRP1 (4-KiB aligned buffer)
@@ -5588,6 +5636,14 @@ ext4_read_block:
     mov edx, [rel ext4_lbas_per_block]
     dec edx
     jmp nvme_io_read_lba
+
+; ext4_write_block(RDI=buffer, RSI=filesystem block) -> EAX=0 on success.
+ext4_write_block:
+    mov ecx, [rel ext4_lba_shift]
+    shl rsi, cl
+    mov edx, [rel ext4_lbas_per_block]
+    dec edx
+    jmp nvme_io_write_lba
 
 ; ext4_load_inode(EDI=inode number) -> RAX=pointer to the inode inside
 ; ext4_inode_block, or zero. Only inodes described by the cached group
@@ -5747,6 +5803,7 @@ ext4_read_hello:
     call ext4_inode_first_block
     test rax, rax
     jz .hello_fail_8
+    mov [rel ext4_file_block], rax
     lea rdi, [rel ext4_data_block]
     mov rsi, rax
     call ext4_read_block
@@ -6933,6 +6990,13 @@ serial_ext4_file_failed:
 ext4_hello_name:
     db 'hello.txt'
 ext4_hello_name_len equ $ - ext4_hello_name
+serial_ext4_file_written:
+    db 'Project Assembly: ext4 rewrote /hello.txt and read back: ', 0
+serial_ext4_write_failed:
+    db 'Project Assembly: ext4 /hello.txt write/readback failed', 13, 10, 0
+ext4_new_text:
+    db 'Overwritten in place by the Project Assembly OS.', 10
+ext4_new_text_len equ $ - ext4_new_text
 serial_madt_discovery:
     db 'Project Assembly: MADT topology parsed', 13, 10, 0
 serial_madt_invalid:
@@ -7368,6 +7432,9 @@ nvme_io_next_cid:
     resd 1
 ext4_file_text:
     resb 64
+alignb 8
+ext4_file_block:
+    resq 1
 nvme_model_text:
     resb 48
 alignb 4096
