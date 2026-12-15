@@ -741,6 +741,8 @@ LINUX_SYS_GET_MEMPOLICY = 239
 LINUX_SYS_SET_MEMPOLICY = 238
 LINUX_SYS_MBIND = 237
 LINUX_SYS_MIGRATE_PAGES = 256
+LINUX_SYS_MOVE_PAGES = 279
+LINUX_CAP_SYS_NICE = 23
 LINUX_SYS_GETUID = 102
 LINUX_SYS_GETGID = 104
 LINUX_SYS_GETEUID = 107
@@ -2781,6 +2783,34 @@ class BootstrapSyscallState:
                     value = linux_rlimit(arg1).to_bytes(8, "little")
                     return BootstrapSyscallResult(True, return_value=0, output=value * 2)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+        if syscall_number == LINUX_SYS_MOVE_PAGES:
+            # M334: one NUMA node; reports where pages are, moves nothing.
+            flags = arg5 & 0xFFFFFFFF
+            if flags & ~6:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if flags & 4 and not self.cap_effective >> LINUX_CAP_SYS_NICE & 1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+            if arg0 & 0xFFFFFFFF not in (0, 1):
+                return BootstrapSyscallResult(True, return_value=-LINUX_ESRCH)
+            if arg1 == 0:
+                return BootstrapSyscallResult(True, return_value=0)
+            inside = lambda ranges, a, n: any(low <= a and a + n <= high for low, high in ranges)
+            if arg1 >> 28 or not inside(readable_ranges, arg2, arg1 * 8) or (arg3 and not inside(readable_ranges, arg3, arg1 * 4)) or not inside(writable_ranges, arg4, arg1 * 4):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            memory = user_memory or {}
+            def load(address: int, size: int) -> int:
+                for base, data in memory.items():
+                    if base <= address and address + size <= base + len(data):
+                        return int.from_bytes(data[address - base:address - base + size], "little")
+                return 0
+            output = b""
+            for index in range(arg1):
+                if arg3 and load(arg3 + index * 4, 4):
+                    status = -LINUX_ENODEV
+                else:
+                    status = 0 if inside(readable_ranges, load(arg2 + index * 8, 8), 1) else -LINUX_EFAULT
+                output += (status & 0xFFFFFFFF).to_bytes(4, "little")
+            return BootstrapSyscallResult(True, return_value=0, output=output)
         if syscall_number == LINUX_SYS_MIGRATE_PAGES:
             # M333: one NUMA node, so nothing ever moves.
             if arg0 & 0xFFFFFFFF not in (0, 1):

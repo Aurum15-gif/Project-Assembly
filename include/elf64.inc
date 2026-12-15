@@ -605,6 +605,8 @@ endstruc
 %define LINUX_SYS_SET_MEMPOLICY 238
 %define LINUX_SYS_MBIND         237
 %define LINUX_SYS_MIGRATE_PAGES 256
+%define LINUX_SYS_MOVE_PAGES    279
+%define LINUX_CAP_SYS_NICE     23
 %define LINUX_MPOL_MODE_FLAGS  0xE000
 %define LINUX_MPOL_MAX         6
 %define LINUX_KCMP_TYPES       8

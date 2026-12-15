@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_MOVE_PAGES,
     LINUX_SYS_MIGRATE_PAGES,
     LINUX_SYS_MBIND,
     LINUX_SYS_GET_MEMPOLICY,
@@ -1773,6 +1774,22 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(mig(arg0=1, arg1=64, arg2=0x7000_0000, arg3=0x6000_0000), -LINUX_EFAULT)
         self.assertEqual(mig(arg0=0, arg1=64, arg2=0x7000_0000, arg3=0x7000_0008), 0)
         self.assertEqual(mig(arg0=0, arg1=1, arg2=0x6000_0000), 0)
+
+    def test_move_pages_reports_node_zero(self) -> None:
+        state = BootstrapSyscallState()
+        stack = ((0x7000_0000, 0x7000_1000),)
+        memory = {0x7000_0000: (0x7000_0000).to_bytes(8, "little") + (0x6000_0000).to_bytes(8, "little") + (0).to_bytes(4, "little") + (1).to_bytes(4, "little") + bytes(0xFE8)}
+        move = lambda **kw: self._dispatch(state, syscall_number=LINUX_SYS_MOVE_PAGES, readable_ranges=stack, writable_ranges=stack, user_memory=memory, **kw)
+        self.assertEqual(move(arg1=1, arg5=1).return_value, -LINUX_EINVAL)
+        self.assertEqual(move(arg0=5, arg1=1).return_value, -LINUX_ESRCH)
+        self.assertEqual(move(arg1=2, arg2=0x6000_0000, arg4=0x7000_0800).return_value, -LINUX_EFAULT)
+        result = move(arg1=2, arg2=0x7000_0000, arg4=0x7000_0800)
+        self.assertEqual(result.return_value, 0)
+        self.assertEqual(result.output, (0).to_bytes(4, "little") + (-LINUX_EFAULT & 0xFFFFFFFF).to_bytes(4, "little"))
+        result = move(arg1=2, arg2=0x7000_0000, arg3=0x7000_0010, arg4=0x7000_0800, arg5=2)
+        self.assertEqual(result.output, (0).to_bytes(4, "little") + (-LINUX_ENODEV & 0xFFFFFFFF).to_bytes(4, "little"))
+        state.cap_effective = 0
+        self.assertEqual(move(arg1=1, arg5=4).return_value, -LINUX_EPERM)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
