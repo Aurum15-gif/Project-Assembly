@@ -1361,10 +1361,12 @@ def linux_ext4_inode_location(
         or block_size not in (1024, 2048, 4096)
         or not 128 <= inode_size <= block_size
         or block_size % inode_size
+        or inodes_per_group < block_size // inode_size
+        or inodes_per_group > block_size * 8
         or descriptor_size < 32
-        or descriptor_size > block_size
+        or descriptor_size > 1024
         or (descriptor_size != 32 and (descriptor_size < 64 or descriptor_size % 8))
-        or block_size % descriptor_size
+        or descriptor_size & (descriptor_size - 1)
         or not 1 <= inode_table_start <= u64_max
         or not 1 <= filesystem_block_count <= u64_max
     ):
