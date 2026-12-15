@@ -305,3 +305,4 @@ Notes:
 | M290 | ftruncate (EINVAL on non-files) and mincore (every mapped page resident; EINVAL/EFAULT/ENOMEM checks) | main commits |
 | M291 | chdir (ENOENT, no filesystem yet) and fchdir (ENOTDIR on every descriptor) | main commits |
 | M292 | sched_rr_get_interval (zero quantum; EINVAL/ESRCH/EFAULT checks) | main commits |
+| M293 | ioprio_get/ioprio_set (one I/O priority; NONE/BE/IDLE classes, RT is EPERM; EINVAL/ESRCH checks) | main commits |

@@ -747,6 +747,8 @@ LINUX_ENOENT = 2
 LINUX_NO_FS_PATH_SYSCALLS = (2, 21, 80, 89, 257, 267, 269)  # open access chdir readlink openat readlinkat faccessat
 LINUX_SYS_FCHDIR = 81
 LINUX_SYS_SCHED_RR_GET_INTERVAL = 148
+LINUX_SYS_IOPRIO_SET = 251
+LINUX_SYS_IOPRIO_GET = 252
 LINUX_ENOTDIR = 20
 LINUX_SYS_CLOSE = 3
 LINUX_SYS_READ = 0
@@ -1039,6 +1041,7 @@ class BootstrapSyscallState:
     nice: int = 0
     membarrier_registered: bool = False
     sched_policy: int = 0
+    ioprio: int = 0
     personality: int = 0
     cap_effective: int = (0x1FF << 32) | 0xFFFFFFFF
     cap_permitted: int = (0x1FF << 32) | 0xFFFFFFFF
@@ -1793,6 +1796,24 @@ class BootstrapSyscallState:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+        if syscall_number in (LINUX_SYS_IOPRIO_GET, LINUX_SYS_IOPRIO_SET):
+            # M293: one I/O priority for the one process. which is PROCESS 1,
+            # PGRP 2 or USER 3; who 0 or the process (pid/pgid 1, uid 0).
+            which, who = arg0 & 0xFFFFFFFF, arg1 & 0xFFFFFFFF
+            if which not in (1, 2, 3):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if who not in ((0, 1) if which != 3 else (0,)):
+                return BootstrapSyscallResult(True, return_value=-LINUX_ESRCH)
+            if syscall_number == LINUX_SYS_IOPRIO_GET:
+                return BootstrapSyscallResult(True, return_value=self.ioprio)
+            value = arg2 & 0xFFFFFFFF
+            klass, data = value >> 13, value & 0x1FFF
+            if klass == 1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+            if klass > 3 or (klass == 2 and data > 7) or (klass in (0, 3) and data):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            self.ioprio = value
+            return BootstrapSyscallResult(True, return_value=0)
         if syscall_number == LINUX_SYS_SCHED_RR_GET_INTERVAL:
             # M292: there is no round-robin class and no preemption tick
             # between tasks of one process, so the quantum reads as zero.

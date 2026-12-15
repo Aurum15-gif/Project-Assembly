@@ -1262,6 +1262,16 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual((d(1, 0x9000).return_value, d(2, 0x9000).return_value), (0, -3))
         self.assertEqual((d(2**64 - 1, 0x9000).return_value, d(0, 0x9008).return_value), (-22, -14))
 
+    def test_ioprio_get_and_set(self) -> None:
+        state = BootstrapSyscallState()
+        d = lambda n, *a: self._dispatch(state, syscall_number=n, **dict(zip(("arg0", "arg1", "arg2"), a))).return_value
+        self.assertEqual(d(252, 1, 0), 0)
+        self.assertEqual(d(251, 1, 0, (2 << 13) | 5), 0)
+        self.assertEqual(d(252, 2, 1), (2 << 13) | 5)
+        self.assertEqual((d(251, 1, 0, 1 << 13), d(251, 1, 0, (2 << 13) | 8), d(251, 1, 0, 4 << 13)), (-1, -22, -22))
+        self.assertEqual((d(252, 4, 0), d(252, 1, 2), d(252, 3, 1)), (-22, -3, -3))
+        self.assertEqual((d(251, 3, 0, 3 << 13), d(252, 1, 0)), (0, 3 << 13))
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):
