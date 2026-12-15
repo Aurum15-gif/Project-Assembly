@@ -6,6 +6,18 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_SHMGET,
+    LINUX_SYS_SHMAT,
+    LINUX_SYS_SHMCTL,
+    LINUX_SYS_SEMGET,
+    LINUX_SYS_SEMOP,
+    LINUX_SYS_SEMCTL,
+    LINUX_SYS_SHMDT,
+    LINUX_SYS_MSGGET,
+    LINUX_SYS_MSGSND,
+    LINUX_SYS_MSGRCV,
+    LINUX_SYS_MSGCTL,
+    LINUX_SYS_SEMTIMEDOP,
     LINUX_SYS_FUTEX_WAITV,
     LINUX_SYS_FUTEX2_WAIT,
     LINUX_SYS_ADD_KEY,
@@ -2263,6 +2275,18 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(run(entry_flags=3), -LINUX_EINVAL)
         self.assertEqual(run(word=8), -LINUX_EAGAIN)
         self.assertEqual(run(), -LINUX_ETIMEDOUT)
+
+    def test_sysv_ipc_has_no_objects(self) -> None:
+        state = BootstrapSyscallState()
+        d = lambda n, **kw: self._dispatch(state, syscall_number=n, **kw).return_value
+        self.assertEqual(d(LINUX_SYS_MSGGET, arg0=5, arg1=0x200, arg2=0), -LINUX_ENOSPC)
+        for n in (LINUX_SYS_SHMGET, LINUX_SYS_SEMGET):
+            self.assertEqual(d(n, arg0=0, arg1=1, arg2=0), -LINUX_ENOSPC)
+            self.assertEqual(d(n, arg0=5, arg1=1, arg2=0x200), -LINUX_ENOSPC)
+            self.assertEqual(d(n, arg0=5, arg1=1, arg2=0), -LINUX_ENOENT)
+        self.assertEqual(d(LINUX_SYS_SEMGET, arg0=5, arg1=32001, arg2=0), -LINUX_EINVAL)
+        for n in (LINUX_SYS_SHMAT, LINUX_SYS_SHMDT, LINUX_SYS_SEMOP, LINUX_SYS_MSGCTL, LINUX_SYS_SEMTIMEDOP):
+            self.assertEqual(d(n, arg0=1, arg1=0, arg2=0), -LINUX_EINVAL)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

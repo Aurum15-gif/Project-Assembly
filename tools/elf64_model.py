@@ -804,6 +804,18 @@ LINUX_SYS_REQUEST_KEY = 249
 LINUX_SYS_KEYCTL = 250
 LINUX_SYS_FUTEX2_WAIT = 455
 LINUX_SYS_FUTEX_WAITV = 449
+LINUX_SYS_SHMGET = 29
+LINUX_SYS_SHMAT = 30
+LINUX_SYS_SHMCTL = 31
+LINUX_SYS_SEMGET = 64
+LINUX_SYS_SEMOP = 65
+LINUX_SYS_SEMCTL = 66
+LINUX_SYS_SHMDT = 67
+LINUX_SYS_MSGGET = 68
+LINUX_SYS_MSGSND = 69
+LINUX_SYS_MSGRCV = 70
+LINUX_SYS_MSGCTL = 71
+LINUX_SYS_SEMTIMEDOP = 220
 LINUX_CAP_BPF = 39
 LINUX_SYS_LANDLOCK_CREATE_RULESET = 444
 LINUX_SYS_LANDLOCK_RESTRICT_SELF = 446
@@ -1646,6 +1658,16 @@ class BootstrapSyscallState:
             self.exited = True
             self.exit_status = 128 + signal
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
+        if syscall_number in (LINUX_SYS_SHMGET, LINUX_SYS_SEMGET, LINUX_SYS_MSGGET):
+            # M373: no SysV IPC objects; creation has no storage.
+            if syscall_number == LINUX_SYS_SEMGET and (arg1 & 0xFFFFFFFF) > 32000:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            flags = arg1 if syscall_number == LINUX_SYS_MSGGET else arg2
+            if (arg0 & 0xFFFFFFFF) == 0 or flags & 0x200:
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOSPC)
+            return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+        if syscall_number in (LINUX_SYS_SHMAT, LINUX_SYS_SHMCTL, LINUX_SYS_SEMOP, LINUX_SYS_SEMCTL, LINUX_SYS_SHMDT, LINUX_SYS_MSGSND, LINUX_SYS_MSGRCV, LINUX_SYS_MSGCTL, LINUX_SYS_SEMTIMEDOP):
+            return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
         if syscall_number == LINUX_SYS_FUTEX_WAITV:
             # M372: validate every waiter, then compare; one thread times out.
             nr = arg1 & 0xFFFFFFFF
