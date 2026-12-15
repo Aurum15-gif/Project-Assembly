@@ -1336,18 +1336,22 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             if arg2 > 1024:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
-            if kind == "console" or arg2 == 0:
+            if arg2 == 0:
                 return BootstrapSyscallResult(True, return_value=0)
-            # M287: scatter pipe bytes over the iovecs in order.
-            pipe = self.pipes[kind[1]]
-            if not pipe.data:
-                return BootstrapSyscallResult(True, return_value=0 if pipe.writers == 0 else -LINUX_EAGAIN)
+            # M307: the iovec array is read before any data moves, so an
+            # unreadable one is -EFAULT even at end of input.
             table = None
             for low, high in readable_ranges:
                 if low <= arg1 and arg1 + arg2 * 16 <= high:
                     table = (user_memory or {}).get(low, bytes(high - low))[arg1 - low:arg1 - low + arg2 * 16].ljust(arg2 * 16, b"\0")
             if table is None:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            if kind == "console":
+                return BootstrapSyscallResult(True, return_value=0)
+            # M287: scatter pipe bytes over the iovecs in order.
+            pipe = self.pipes[kind[1]]
+            if not pipe.data:
+                return BootstrapSyscallResult(True, return_value=0 if pipe.writers == 0 else -LINUX_EAGAIN)
             copied = 0
             for index in range(arg2):
                 base = int.from_bytes(table[index * 16:index * 16 + 8], "little")

@@ -1422,6 +1422,13 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(self._dispatch(state, syscall_number=202, arg0=0xA000, arg1=129, arg2=1, readable_ranges=r).return_value, 0)
         self.assertEqual(self._dispatch(state, syscall_number=202, arg0=0x9004, arg1=1, arg2=1, readable_ranges=r).return_value, 0)
 
+    def test_readv_checks_iovec_array_before_eof(self) -> None:
+        state = BootstrapSyscallState()
+        r = ((0x9000, 0x9100),)
+        self.assertEqual(self._dispatch(state, syscall_number=19, arg0=0, arg1=0xA000, arg2=1, readable_ranges=r).return_value, -14)
+        self.assertEqual(self._dispatch(state, syscall_number=19, arg0=0, arg1=0x9000, arg2=1, readable_ranges=r).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=19, arg0=0, arg1=0xA000, arg2=0, readable_ranges=r).return_value, 0)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):
@@ -1623,7 +1630,8 @@ class BootstrapSyscallTests(unittest.TestCase):
             with self.subTest(number=number):
                 self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=number, arg0=1, arg1=0, arg2=0).return_value, -29)
                 self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=number, arg0=5, arg1=0, arg2=0).return_value, -9)
-        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=19, arg0=0, arg1=0, arg2=2).return_value, 0)
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=19, arg0=0, arg1=0, arg2=2).return_value, -14)
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=19, arg0=0, arg1=self.TEXT_START, arg2=2).return_value, 0)
         self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=19, arg0=0, arg1=0, arg2=1025).return_value, -22)
         self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=19, arg0=4, arg1=0, arg2=1).return_value, -9)
 

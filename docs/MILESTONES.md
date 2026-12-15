@@ -319,3 +319,4 @@ Notes:
 | M304 | ID validation from review: setfsuid/setfsgid(-1) is a no-op, setgroups rejects -1 gids, setres*id/setre*id with all -1 keep the fs ID | main commits |
 | M305 | Pipe write fixes from review: zero-byte write succeeds without readers; writes up to PIPE_BUF are atomic (all or EAGAIN) | main commits |
 | M306 | futex FUTEX_WAKE validates the address: unaligned EINVAL, unreadable shared futex EFAULT (private skips the check, as Linux) | main commits |
+| M307 | readv reads the iovec array before reporting end of input or EAGAIN; an unreadable array is EFAULT | main commits |

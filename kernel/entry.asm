@@ -9144,6 +9144,15 @@ kernel_user_exit_handler:
     ja .sys_dup_einval
     test r14, r14
     jz .sys_ret_zero
+    ; M307: the iovec array must be readable before anything else.
+    mov r12d, eax
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rsi, r14
+    shl rsi, 4
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov eax, r12d
     and eax, LINUX_FD_PIPE_INDEX_MASK
     imul eax, eax, LINUX_PIPE_SIZE
     lea r13, [rel kernel_user_pipes]
@@ -9154,12 +9163,6 @@ kernel_user_exit_handler:
     je .sys_ret_zero
     jmp .sys_pipe_eagain
 .sys_readv_pipe_table:
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rsi, r14
-    shl rsi, 4
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 0   ; bytes copied so far
     mov r12, [rbx + IRQ_FRAME_RSI_OFFSET]
     xor r15d, r15d
@@ -9207,11 +9210,18 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 .sys_readv_console:
-    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], LINUX_IOV_MAX
-    jbe .sys_ret_zero
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
-    xor eax, eax
-    jmp .user_exit_return
+    mov rsi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    cmp rsi, LINUX_IOV_MAX
+    ja .sys_dup_einval
+    test rsi, rsi
+    jz .sys_ret_zero
+    ; M307: end of input only after the iovec array proves readable.
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    shl rsi, 4
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    jmp .sys_ret_zero
 
 .sys_lseek:
     ; M246: the standard fds are a terminal, which cannot seek.
