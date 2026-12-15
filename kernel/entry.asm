@@ -7121,6 +7121,8 @@ kernel_user_exit_handler:
     je .sys_clock_getres
     cmp rax, LINUX_SYS_TIME
     je .sys_time
+    cmp rax, LINUX_SYS_GETTIMEOFDAY
+    je .sys_gettimeofday
     cmp rax, LINUX_SYS_GETPGRP
     je .sys_ret_init_pid
     cmp rax, LINUX_SYS_GETPGID
@@ -7430,6 +7432,57 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     mov qword [r13], 0
     mov qword [r13 + 8], 1
+    jmp .sys_ret_zero
+
+.sys_gettimeofday:
+    ; M256: gettimeofday(tv, tz): RTC boot epoch plus TSC uptime as seconds
+    ; and microseconds; a non-null tz is zeroed (UTC, no DST).
+    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test r13, r13
+    jz .sys_gtod_check_tz
+    mov rdi, r13
+    mov esi, 16
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+.sys_gtod_check_tz:
+    test r14, r14
+    jz .sys_gtod_fill
+    mov rdi, r14
+    mov esi, 8
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov qword [r14], 0
+.sys_gtod_fill:
+    test r13, r13
+    jz .sys_ret_zero
+    xor eax, eax
+    xor edx, edx
+    mov rcx, [rel kernel_tsc_hz]
+    test rcx, rcx
+    jz .sys_gtod_store
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    sub rax, [rel kernel_tsc_base]
+    mov r8d, LINUX_NSEC_PER_SEC
+    mul r8
+    div rcx                          ; RAX = nanoseconds since calibration
+    xor edx, edx
+    div r8                           ; RAX = seconds, RDX = nanoseconds
+    mov r9, rax
+    mov rax, rdx
+    xor edx, edx
+    mov r8d, LINUX_NSEC_PER_USEC
+    div r8
+    mov rdx, rax                     ; RDX = microseconds
+    mov rax, r9
+.sys_gtod_store:
+    add rax, [rel kernel_boot_epoch_seconds]
+    mov [r13], rax
+    mov [r13 + 8], rdx
     jmp .sys_ret_zero
 
 .sys_time:

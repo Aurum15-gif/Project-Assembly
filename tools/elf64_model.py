@@ -756,6 +756,7 @@ LINUX_SYS_SYSINFO = 99
 LINUX_SYS_TIMES = 100
 LINUX_SYS_CLOCK_GETRES = 229
 LINUX_SYS_TIME = 201
+LINUX_SYS_GETTIMEOFDAY = 96
 LINUX_USER_HZ = 100
 LINUX_TMS_SIZE = 32
 LINUX_SYS_GETPGRP = 111
@@ -1051,6 +1052,19 @@ class BootstrapSyscallState:
                 if start <= arg1 and arg1 + 16 <= limit:
                     return BootstrapSyscallResult(True, return_value=0, output=bytes(8) + (1).to_bytes(8, "little"))
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+        if syscall_number == LINUX_SYS_GETTIMEOFDAY:
+            def writable(address: int, size: int) -> bool:
+                return any(start <= address and address + size <= limit for start, limit in writable_ranges)
+            if (arg0 and not writable(arg0, 16)) or (arg1 and not writable(arg1, 8)):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            output = b""
+            if arg0:
+                seconds, nanoseconds = divmod(self.monotonic_ns or 0, 1_000_000_000)
+                seconds += self.boot_epoch_seconds
+                output = seconds.to_bytes(8, "little") + (nanoseconds // 1000).to_bytes(8, "little")
+            if arg1:
+                output += bytes(8)
+            return BootstrapSyscallResult(True, return_value=0, output=output)
         if syscall_number == LINUX_SYS_TIME:
             seconds = self.boot_epoch_seconds + (self.monotonic_ns or 0) // 1_000_000_000
             if arg0 == 0:
