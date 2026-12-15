@@ -6919,6 +6919,58 @@ kernel_user_initial_break:
 .break_done:
     ret
 
+; M285: the user descriptor table. kernel_user_fd_xor holds each
+; descriptor's state XOR its initial state, so zeroed BSS means fds 0-2
+; open on the console and the rest closed. States: 0 closed,
+; LINUX_FD_CONSOLE open, plus LINUX_FD_CLOEXEC_STATE for close-on-exec.
+; kernel_user_fd_state(RDI=fd) -> EAX=state (0 for fd >= 1024). Clobbers RCX.
+kernel_user_fd_state:
+    xor eax, eax
+    cmp rdi, LINUX_NOFILE_LIMIT
+    jae .fd_state_done
+    lea rcx, [rel kernel_user_fd_xor]
+    movzx eax, byte [rcx + rdi]
+    cmp rdi, 3
+    jae .fd_state_done
+    xor eax, LINUX_FD_CONSOLE
+.fd_state_done:
+    ret
+
+; kernel_user_fd_store(RDI=fd < 1024, ESI=state). Clobbers RAX, RCX.
+kernel_user_fd_store:
+    mov eax, esi
+    cmp rdi, 3
+    jae .fd_store_write
+    xor eax, LINUX_FD_CONSOLE
+.fd_store_write:
+    lea rcx, [rel kernel_user_fd_xor]
+    mov [rcx + rdi], al
+    ret
+
+; kernel_user_fd_lowest_free(RDI=first) -> RAX=lowest closed fd >= RDI,
+; or -1 when none is left below 1024. Clobbers RCX, RDX, RDI.
+kernel_user_fd_lowest_free:
+    mov rdx, rdi
+    lea rcx, [rel kernel_user_fd_xor]
+.fd_lowest_next:
+    cmp rdx, LINUX_NOFILE_LIMIT
+    jae .fd_lowest_none
+    movzx eax, byte [rcx + rdx]
+    cmp rdx, 3
+    jae .fd_lowest_test
+    xor eax, LINUX_FD_CONSOLE
+.fd_lowest_test:
+    test eax, eax
+    jz .fd_lowest_found
+    inc rdx
+    jmp .fd_lowest_next
+.fd_lowest_none:
+    mov rax, -1
+    ret
+.fd_lowest_found:
+    mov rax, rdx
+    ret
+
 ; M281: kernel_user_caps_load() -> RAX=effective, RDX=permitted,
 ; RCX=inheritable capability sets of the user process. Clobbers nothing else.
 kernel_user_caps_load:
@@ -7834,9 +7886,10 @@ kernel_user_exit_handler:
     jne .sys_ret_enoent
     test dword [rbx + IRQ_FRAME_RDX_OFFSET], LINUX_AT_EMPTY_PATH
     jz .sys_ret_enoent
-    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp eax, 2
-    ja .sys_ret_ebadf
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
     mov r13, [rbx + IRQ_FRAME_R8_OFFSET]
     mov rdi, r13
     mov esi, LINUX_STATX_SIZE
@@ -7872,9 +7925,10 @@ kernel_user_exit_handler:
     jne .sys_ret_enoent
     test dword [rbx + IRQ_FRAME_R10_OFFSET], LINUX_AT_EMPTY_PATH
     jz .sys_ret_enoent
-    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp eax, 2
-    ja .sys_ret_ebadf
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
     mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
     mov r13, rdi
     mov esi, LINUX_STAT_SIZE
@@ -7887,8 +7941,11 @@ kernel_user_exit_handler:
 .sys_fstat:
     ; M246: fstat on fds 0-2 describes the serial console as a terminal
     ; (S_IFCHR, /dev/pts/0) so libc picks line buffering for stdout.
-    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 2
-    ja .sys_ret_ebadf
+    ; M285: any open descriptor (all of them are the console).
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
     mov esi, LINUX_STAT_SIZE
     call kernel_user_range_writable
@@ -8115,19 +8172,49 @@ kernel_user_exit_handler:
 
 .sys_fcntl:
     ; M252: fcntl on fds 0-2: F_GETFL reports O_RDWR (the console),
-    ; F_GETFD/F_SETFD succeed (close-on-exec is moot without exec).
-    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 2
-    ja .sys_ret_ebadf
+    ; M285: F_GETFD/F_SETFD keep the descriptor's close-on-exec flag, and
+    ; F_DUPFD/F_DUPFD_CLOEXEC take the lowest free descriptor >= arg.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    mov r13d, eax                       ; descriptor state
     mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
     cmp rax, LINUX_F_GETFL
     je .sys_fcntl_getfl
     cmp rax, LINUX_F_GETFD
-    je .sys_ret_zero
+    je .sys_fcntl_getfd
     cmp rax, LINUX_F_SETFD
-    je .sys_ret_zero
+    je .sys_fcntl_setfd
+    cmp rax, LINUX_F_DUPFD
+    je .sys_fcntl_dupfd
+    cmp rax, LINUX_F_DUPFD_CLOEXEC
+    je .sys_fcntl_dupfd
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
     xor eax, eax
     jmp .user_exit_return
+.sys_fcntl_getfd:
+    shr r13d, 7                         ; LINUX_FD_CLOEXEC_STATE -> FD_CLOEXEC
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
+    xor eax, eax
+    jmp .user_exit_return
+.sys_fcntl_setfd:
+    mov esi, LINUX_FD_CONSOLE
+    mov eax, LINUX_FD_CONSOLE | LINUX_FD_CLOEXEC_STATE
+    test qword [rbx + IRQ_FRAME_RDX_OFFSET], LINUX_FD_CLOEXEC
+    cmovnz esi, eax
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_store
+    jmp .sys_ret_zero
+.sys_fcntl_dupfd:
+    mov r14d, LINUX_FD_CONSOLE
+    mov ecx, LINUX_FD_CONSOLE | LINUX_FD_CLOEXEC_STATE
+    cmp rax, LINUX_F_DUPFD_CLOEXEC
+    cmove r14d, ecx
+    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    cmp rdi, LINUX_NOFILE_LIMIT
+    jae .sys_dup_einval
+    jmp .sys_dup_lowest
 .sys_fcntl_getfl:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_O_RDWR
     xor eax, eax
@@ -8238,13 +8325,16 @@ kernel_user_exit_handler:
     xor ecx, ecx
     test rax, rax
     js .sys_poll_store
-    cmp rax, 2
-    jbe .sys_poll_std
+    ; M285: every open descriptor is the console: always writable, never
+    ; readable (no input device); a closed one is POLLNVAL.
+    mov rdi, rax
+    call kernel_user_fd_state
+    xor ecx, ecx
+    test eax, eax
+    jnz .sys_poll_std
     mov ecx, LINUX_POLLNVAL
     jmp .sys_poll_store
 .sys_poll_std:
-    test rax, rax
-    jz .sys_poll_store
     movzx ecx, word [r13 + 4]
     and ecx, LINUX_POLLOUT
 .sys_poll_store:
@@ -8376,8 +8466,10 @@ kernel_user_exit_handler:
 .sys_read:
     ; M247: there is no input device yet, so reading fds 0-2 reports end of
     ; input (0) after checking the buffer start lies in a writable segment.
-    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 2
-    ja .sys_ret_ebadf
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
     cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 0
     je .sys_ret_zero
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
@@ -8457,8 +8549,10 @@ kernel_user_exit_handler:
 
 .sys_readv:
     ; M258: readv on fds 0-2 reports end of input, like read (M247).
-    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 2
-    ja .sys_ret_ebadf
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
     cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], LINUX_IOV_MAX
     jbe .sys_ret_zero
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
@@ -8467,8 +8561,10 @@ kernel_user_exit_handler:
 
 .sys_lseek:
     ; M246: the standard fds are a terminal, which cannot seek.
-    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 2
-    ja .sys_ret_ebadf
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESPIPE
     xor eax, eax
     jmp .user_exit_return
@@ -8795,20 +8891,52 @@ kernel_user_exit_handler:
     mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
     cmp rax, [rbx + IRQ_FRAME_RSI_OFFSET]
     je .sys_dup_einval
+    mov r14d, LINUX_FD_CONSOLE
+    mov ecx, LINUX_FD_CONSOLE | LINUX_FD_CLOEXEC_STATE
+    test qword [rbx + IRQ_FRAME_RDX_OFFSET], LINUX_O_CLOEXEC
+    cmovnz r14d, ecx
+    jmp .sys_dup2_common
 .sys_dup2:
-    ; fds 0-2 are one console, so redirecting among them is exact.
-    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 2
-    ja .sys_ret_ebadf
-    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
-    cmp rax, 2
-    ja .sys_dup_emfile
-    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    ; M285: descriptors are real numbers over the one console (0-1023, as
+    ; RLIMIT_NOFILE reports). dup2 replaces newfd, keeps it when equal.
+    mov r14d, LINUX_FD_CONSOLE
+.sys_dup2_common:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    cmp rdi, LINUX_NOFILE_LIMIT
+    jae .sys_ret_ebadf
+    cmp rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    je .sys_dup_return_rdi
+    mov esi, r14d
+    call kernel_user_fd_store
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+.sys_dup_return_rdi:
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rdi
     xor eax, eax
     jmp .user_exit_return
 .sys_dup:
-    ; No descriptor table yet: no free number for a new descriptor.
-    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 2
-    ja .sys_ret_ebadf
+    ; dup takes the lowest free descriptor (close-on-exec clear).
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    mov r14d, LINUX_FD_CONSOLE
+    xor edi, edi
+.sys_dup_lowest:
+    ; RDI = first candidate, R14D = state for the new descriptor.
+    call kernel_user_fd_lowest_free
+    test rax, rax
+    js .sys_dup_emfile
+    mov r13, rax
+    mov rdi, rax
+    mov esi, r14d
+    call kernel_user_fd_store
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
+    xor eax, eax
+    jmp .user_exit_return
 .sys_dup_emfile:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EMFILE
     xor eax, eax
@@ -8819,13 +8947,15 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_close:
-    ; M245: only the standard descriptors exist; closing one is accepted
-    ; (it stays usable, as nothing can reuse the number yet).
-    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 2
-    jbe .sys_ret_zero
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EBADF
-    xor eax, eax
-    jmp .user_exit_return
+    ; M245/M285: closing frees the descriptor number for reuse.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    xor esi, esi
+    call kernel_user_fd_store
+    jmp .sys_ret_zero
 
 .sys_getcwd:
     ; M244: getcwd(buf, size). There is no filesystem yet, so the working
@@ -8995,14 +9125,11 @@ kernel_user_exit_handler:
 .sys_write:
     ; write(fd, buf, count): stdout/stderr go to the serial console. The
     ; buffer must lie entirely inside one readable PT_LOAD of the process.
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp rax, 1
-    je .sys_write_fd_ok
-    cmp rax, 2
-    je .sys_write_fd_ok
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EBADF
-    xor eax, eax
-    jmp .user_exit_return
+    ; M285: any open descriptor (the console terminal, opened O_RDWR).
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
 .sys_write_fd_ok:
     mov r13, [rbx + IRQ_FRAME_RDX_OFFSET]
     test r13, r13
@@ -9032,14 +9159,10 @@ kernel_user_exit_handler:
 .sys_writev:
     ; M240: writev(fd, iov, iovcnt) to the serial console. Every iovec and
     ; every non-empty buffer must be readable before any byte is written.
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp rax, 1
-    je .sys_writev_fd_ok
-    cmp rax, 2
-    je .sys_writev_fd_ok
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EBADF
-    xor eax, eax
-    jmp .user_exit_return
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
 .sys_writev_fd_ok:
     mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
     test r14, r14
@@ -9319,8 +9442,10 @@ kernel_user_exit_handler:
     ; TCGETS/TCSETS* read and replace a stored termios (sane defaults),
     ; TIOCGWINSZ reports 24x80 and TIOCGPGRP group 1. Other requests are
     ; -ENOTTY, any other fd -EBADF.
-    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 2
-    ja .sys_ret_ebadf
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
     mov eax, [rbx + IRQ_FRAME_RSI_OFFSET]
     mov r13, [rbx + IRQ_FRAME_RDX_OFFSET]
     cmp eax, LINUX_TCGETS
@@ -10086,6 +10211,7 @@ kernel_user_winsize: resq 1
 kernel_user_termios: resb LINUX_TERMIOS_SIZE
 alignb 8
 kernel_user_comm: resb LINUX_TASK_COMM_LEN
+kernel_user_fd_xor: resb LINUX_NOFILE_LIMIT
 kernel_user_cap_effective_dropped: resq 1
 kernel_user_cap_permitted_dropped: resq 1
 kernel_user_cap_inheritable: resq 1

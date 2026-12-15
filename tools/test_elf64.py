@@ -723,7 +723,10 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(result.return_value, ELF64_BOOTSTRAP_TEST_HELLO_LENGTH)
 
     def test_write_to_other_fd_is_ebadf(self) -> None:
-        for fd in (0, 3, 2**64 - 1):
+        # M285: fd 0 is the console terminal too (opened O_RDWR), so only
+        # closed descriptors are refused.
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), arg0=0).return_value, ELF64_BOOTSTRAP_TEST_HELLO_LENGTH)
+        for fd in (3, 2**64 - 1):
             with self.subTest(fd=fd):
                 result = self._dispatch(BootstrapSyscallState(), arg0=fd)
                 self.assertEqual(result.return_value, -LINUX_EBADF)
@@ -752,16 +755,45 @@ class BootstrapSyscallTests(unittest.TestCase):
         state = BootstrapSyscallState()
         def call(number, a0, a1=0, a2=0):
             return self._dispatch(state, syscall_number=number, arg0=a0, arg1=a1, arg2=a2).return_value
-        self.assertEqual(call(32, 1), -24)
+        # M285: real descriptor numbers over the one console.
+        self.assertEqual(call(32, 1), 3)
         self.assertEqual(call(32, 5), -9)
         self.assertEqual(call(33, 1, 2), 2)
         self.assertEqual(call(33, 2, 2), 2)
-        self.assertEqual(call(33, 1, 7), -24)
+        self.assertEqual(call(33, 1, 7), 7)
+        self.assertEqual(call(33, 1, 1024), -9)
         self.assertEqual(call(33, 9, 1), -9)
         self.assertEqual(call(292, 1, 2, 0x80000), 2)
+        self.assertEqual(call(72, 2, 1), 1)
         self.assertEqual(call(292, 1, 1), -22)
         self.assertEqual(call(292, 1, 2, 1), -22)
         self.assertEqual(call(292, 9, 1), -9)
+
+    def test_descriptor_table_close_reuse_and_cloexec(self) -> None:
+        state = BootstrapSyscallState()
+        def call(number, a0, a1=0, a2=0):
+            return self._dispatch(state, syscall_number=number, arg0=a0, arg1=a1, arg2=a2).return_value
+        self.assertEqual(call(3, 0), 0)
+        self.assertEqual(call(3, 0), -9)
+        self.assertEqual(call(0, 0, 0, 0), -9)
+        self.assertEqual(call(32, 2), 0)
+        self.assertEqual(call(72, 1, 0, 10), 10)
+        self.assertEqual(call(72, 1, 1030, 10), 11)
+        self.assertEqual(call(72, 11, 1), 1)
+        self.assertEqual(call(72, 10, 1), 0)
+        self.assertEqual(call(72, 10, 2, 1), 0)
+        self.assertEqual(call(72, 10, 1), 1)
+        self.assertEqual(call(72, 1, 0, 1024), -22)
+        self.assertEqual(call(3, 10), 0)
+        self.assertEqual(call(72, 1, 0, 10), 10)
+        for fd in range(12, 1024):
+            self.assertEqual(call(33, 1, fd), fd)
+        self.assertEqual(call(32, 1), 3)
+        self.assertEqual(call(32, 1), 4)
+        for _ in range(5, 10):
+            call(32, 1)
+        self.assertEqual(call(32, 1), -24)
+        self.assertEqual(call(72, 1, 0, 0), -24)
 
     def test_rt_sigpending_reports_empty_set(self) -> None:
         stack = ((0x70000000, 0x70004000),)
@@ -1149,7 +1181,8 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(both.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
         self.assertEqual(call(iovecs((hello, 0)), 1).return_value, 0)
         self.assertEqual(call(b"", 0).return_value, 0)
-        self.assertEqual(call(iovecs((hello, 7)), 1, fd=0).return_value, -9)
+        self.assertEqual(call(iovecs((hello, 7)), 1, fd=0).return_value, 7)
+        self.assertEqual(call(iovecs((hello, 7)), 1, fd=3).return_value, -9)
         self.assertEqual(call(iovecs((hello, 7)), 1025).return_value, -22)
         bad = call(iovecs((hello, 3), (0x900000, 4)), 2)
         self.assertEqual((bad.return_value, bad.output), (-14, b""))
@@ -1360,7 +1393,8 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(fcntl(1, 3), 2)
         self.assertEqual(fcntl(0, 1), 0)
         self.assertEqual(fcntl(2, 2), 0)
-        self.assertEqual(fcntl(1, 1030), -22)
+        self.assertEqual(fcntl(1, 1030), 3)
+        self.assertEqual(fcntl(1, 1031), -22)
         self.assertEqual(fcntl(3, 3), -9)
         state = BootstrapSyscallState()
         self.assertEqual(self._dispatch(state, syscall_number=95, arg0=0o7077).return_value, 0o022)
