@@ -8188,6 +8188,8 @@ kernel_user_exit_handler:
     je .sys_memory_hint
     cmp rax, LINUX_SYS_LSEEK
     je .sys_lseek
+    cmp rax, LINUX_SYS_GETDENTS64
+    je .sys_getdents64
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
     xor eax, eax
     jmp .user_exit_return
@@ -9791,6 +9793,7 @@ kernel_user_exit_handler:
 .sys_open_dir_slot_found:
     mov r12d, eax
     mov qword [rcx + LINUX_EXT4_FD_OFFSET], EXT4_ROOT_INODE
+    mov qword [rcx + LINUX_EXT4_FD_DIR_POS], 0
     mov dword [rcx + LINUX_EXT4_FD_REFS], 0
     mov dword [rcx + LINUX_EXT4_FD_IN_USE], 1
     mov eax, r15d
@@ -11349,6 +11352,241 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 .sys_futex_timeout:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ETIMEDOUT
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_getdents64:
+    ; M388: enumerate the cached root directory block into Linux dirent64
+    ; records. A directory cursor lives in the shared open-description row.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    test eax, LINUX_FD_EXT4_DIR
+    jz .sys_ret_enotdir
+    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea r13, [rel kernel_user_ext4_files]
+    add r13, rax
+    cmp dword [r13 + LINUX_EXT4_FD_IN_USE], 1
+    jne .sys_ret_ebadf
+    cmp qword [r13 + LINUX_EXT4_FD_OFFSET], EXT4_ROOT_INODE
+    jne .sys_ret_ebadf
+    mov r12, [r13 + LINUX_EXT4_FD_DIR_POS]
+    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov r15, [rbx + IRQ_FRAME_RDX_OFFSET]
+    xor r10d, r10d                            ; output byte count
+    mov r11d, [rel ext4_dir_size]
+    cmp r12, r11
+    ja .sys_getdents64_eio
+
+    ; Validate the entire cached directory chain before exposing any entries.
+    ; This keeps a malformed tail from being hidden behind a successful read.
+    xor r9d, r9d
+.sys_getdents64_validate:
+    cmp r9d, r11d
+    jae .sys_getdents64_cursor_check
+    mov eax, r11d
+    sub eax, r9d
+    cmp eax, 8
+    jb .sys_getdents64_eio
+    lea r8, [rel ext4_root_dir_block]
+    add r8, r9
+    movzx ecx, word [r8 + 4]                 ; ext4 rec_len
+    cmp ecx, 8
+    jb .sys_getdents64_eio
+    test ecx, 3
+    jnz .sys_getdents64_eio
+    cmp ecx, eax
+    ja .sys_getdents64_eio
+    cmp byte [rel ext4_dirent_has_filetype], 0
+    je .sys_getdents64_legacy_len
+    movzx edx, byte [r8 + 6]
+    jmp .sys_getdents64_len_ready
+.sys_getdents64_legacy_len:
+    movzx edx, word [r8 + 6]
+.sys_getdents64_len_ready:
+    cmp edx, LINUX_NAME_MAX
+    ja .sys_getdents64_eio
+    mov eax, ecx
+    sub eax, 8
+    cmp edx, eax
+    ja .sys_getdents64_eio
+    mov eax, [r8]
+    test eax, eax
+    jz .sys_getdents64_validate_next
+    test edx, edx
+    jz .sys_getdents64_eio
+    cmp eax, [rel ext4_inode_count]
+    ja .sys_getdents64_eio
+    cmp byte [rel ext4_dirent_has_filetype], 0
+    je .sys_getdents64_validate_name
+    cmp byte [r8 + 7], 7
+    ja .sys_getdents64_eio
+.sys_getdents64_validate_name:
+    xor eax, eax
+.sys_getdents64_name_loop:
+    cmp eax, edx
+    jae .sys_getdents64_validate_next
+    cmp byte [r8 + rax + 8], 0
+    je .sys_getdents64_eio
+    cmp byte [r8 + rax + 8], '/'
+    je .sys_getdents64_eio
+    inc eax
+    jmp .sys_getdents64_name_loop
+.sys_getdents64_validate_next:
+    add r9d, ecx
+    jmp .sys_getdents64_validate
+
+    ; The shared cursor must be on a record boundary, not in the middle of a
+    ; dirent even if a stale/corrupt open-description row is observed.
+.sys_getdents64_cursor_check:
+    xor r9d, r9d
+.sys_getdents64_cursor_scan:
+    cmp r9, r12
+    je .sys_getdents64_emit
+    ja .sys_getdents64_eio
+    lea r8, [rel ext4_root_dir_block]
+    add r8, r9
+    movzx eax, word [r8 + 4]
+    add r9, rax
+    jmp .sys_getdents64_cursor_scan
+
+.sys_getdents64_emit:
+    cmp r12, r11
+    jae .sys_getdents64_done
+    lea r8, [rel ext4_root_dir_block]
+    add r8, r12
+    mov eax, [r8]                            ; inode number
+    movzx ecx, word [r8 + 4]                 ; source ext4 rec_len
+    test eax, eax
+    jz .sys_getdents64_skip_deleted
+    cmp byte [rel ext4_dirent_has_filetype], 0
+    je .sys_getdents64_emit_legacy_len
+    movzx edx, byte [r8 + 6]
+    jmp .sys_getdents64_emit_len_ready
+.sys_getdents64_emit_legacy_len:
+    movzx edx, word [r8 + 6]
+.sys_getdents64_emit_len_ready:
+    ; Convert ext4's file_type to Linux DT_* (legacy dirents use DT_UNKNOWN).
+    xor ebp, ebp
+    cmp byte [rel ext4_dirent_has_filetype], 0
+    je .sys_getdents64_type_ready
+    movzx eax, byte [r8 + 7]
+    cmp eax, 1
+    jne .sys_getdents64_type_dir
+    mov ebp, LINUX_DT_REG
+    jmp .sys_getdents64_type_ready
+.sys_getdents64_type_dir:
+    cmp eax, 2
+    jne .sys_getdents64_type_chr
+    mov ebp, LINUX_DT_DIR
+    jmp .sys_getdents64_type_ready
+.sys_getdents64_type_chr:
+    cmp eax, 3
+    jne .sys_getdents64_type_blk
+    mov ebp, LINUX_DT_CHR
+    jmp .sys_getdents64_type_ready
+.sys_getdents64_type_blk:
+    cmp eax, 4
+    jne .sys_getdents64_type_fifo
+    mov ebp, LINUX_DT_BLK
+    jmp .sys_getdents64_type_ready
+.sys_getdents64_type_fifo:
+    cmp eax, 5
+    jne .sys_getdents64_type_sock
+    mov ebp, LINUX_DT_FIFO
+    jmp .sys_getdents64_type_ready
+.sys_getdents64_type_sock:
+    cmp eax, 6
+    jne .sys_getdents64_type_lnk
+    mov ebp, LINUX_DT_SOCK
+    jmp .sys_getdents64_type_ready
+.sys_getdents64_type_lnk:
+    cmp eax, 7
+    jne .sys_getdents64_type_ready
+    mov ebp, LINUX_DT_LNK
+.sys_getdents64_type_ready:
+    ; sizeof(linux_dirent64) = align8(20 + name_len), including NUL.
+    lea eax, [rdx + 27]
+    and eax, -8
+    cmp r15, rax
+    jb .sys_getdents64_no_room
+    mov rdi, r14
+    mov esi, eax
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_getdents64_fault
+    lea r8, [rel ext4_root_dir_block]
+    add r8, r12
+    mov eax, [r8]
+    mov [r14], rax                          ; d_ino, zero-extended
+    movzx ecx, word [r8 + 4]
+    lea rax, [r12 + rcx]
+    mov [r14 + 8], rax                      ; d_off: next source position
+    movzx edx, byte [r8 + 6]
+    cmp byte [rel ext4_dirent_has_filetype], 0
+    jne .sys_getdents64_store_header
+    movzx edx, word [r8 + 6]
+.sys_getdents64_store_header:
+    lea eax, [rdx + 27]
+    and eax, -8
+    mov [r14 + 16], ax                      ; d_reclen
+    mov byte [r14 + 18], bpl               ; d_type
+    lea rsi, [r8 + 8]
+    lea rdi, [r14 + 19]
+    mov ecx, edx
+    cld
+    rep movsb
+    mov byte [rdi], 0
+    inc rdi
+    mov eax, edx
+    add eax, 27
+    and eax, -8
+    sub eax, edx
+    sub eax, 20
+    mov ecx, eax
+    xor eax, eax
+    rep stosb                               ; zero alignment padding
+    movzx eax, word [r8 + 4]
+    add r12, rax
+    mov eax, edx
+    add eax, 27
+    and eax, -8
+    mov ecx, eax
+    add r14, rcx
+    sub r15, rcx
+    add r10, rcx
+    jmp .sys_getdents64_emit
+
+.sys_getdents64_skip_deleted:
+    movzx eax, word [r8 + 4]
+    add r12, rax
+    jmp .sys_getdents64_emit
+.sys_getdents64_no_room:
+    test r10, r10
+    jnz .sys_getdents64_done
+    jmp .sys_getdents64_einval
+.sys_getdents64_fault:
+    test r10, r10
+    jnz .sys_getdents64_done
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
+    xor eax, eax
+    jmp .user_exit_return
+.sys_getdents64_eio:
+    test r10, r10
+    jnz .sys_getdents64_done
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EIO
+    xor eax, eax
+    jmp .user_exit_return
+.sys_getdents64_einval:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
+    xor eax, eax
+    jmp .user_exit_return
+.sys_getdents64_done:
+    mov [r13 + LINUX_EXT4_FD_DIR_POS], r12
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r10
     xor eax, eax
     jmp .user_exit_return
 
