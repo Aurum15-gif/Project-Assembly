@@ -384,6 +384,12 @@ endstruc
 %define LINUX_SYS_GETPPID      110
 %define LINUX_SYS_GETTID       186
 %define LINUX_INIT_PID         1
+%define LINUX_SYS_PRLIMIT64    302
+%define LINUX_ESRCH            3
+%define LINUX_RLIM_NLIMITS     16
+%define LINUX_RLIMIT_STACK     3
+%define LINUX_RLIMIT_NOFILE    7
+%define LINUX_NOFILE_LIMIT     1024
 %define LINUX_EBADF            9
 %define LINUX_EFAULT           14
 %define LINUX_ENOSYS           38

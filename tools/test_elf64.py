@@ -870,6 +870,26 @@ class BootstrapSyscallTests(unittest.TestCase):
                 bad = self._dispatch(BootstrapSyscallState(), syscall_number=63, arg0=address, writable_ranges=(stack,))
                 self.assertEqual(bad.return_value, -LINUX_EFAULT)
 
+    def test_prlimit64_reports_fixed_limits(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+
+        def _prlimit(**kw):
+            args = {"arg0": 0, "arg1": 0, "arg2": 0, "arg3": 0}
+            args.update(kw)
+            return self._dispatch(BootstrapSyscallState(), syscall_number=302, **args)
+        self._prlimit = _prlimit
+        got = self._prlimit(arg1=3, arg3=0x70003000, writable_ranges=stack)
+        self.assertEqual(got.return_value, 0)
+        self.assertEqual(got.output, (0x4000).to_bytes(8, "little") * 2)
+        nofile = self._prlimit(arg0=1, arg1=7, arg3=0x70003000, writable_ranges=stack)
+        self.assertEqual(nofile.output[:8], (1024).to_bytes(8, "little"))
+        cpu = self._prlimit(arg1=0, arg3=0x70003000, writable_ranges=stack)
+        self.assertEqual(cpu.output, b"\xff" * 16)
+        self.assertEqual(self._prlimit(arg0=2).return_value, -3)
+        self.assertEqual(self._prlimit(arg1=16).return_value, -22)
+        self.assertEqual(self._prlimit(arg2=0x70003000).return_value, -1)
+        self.assertEqual(self._prlimit(arg3=0x70003FF8, writable_ranges=stack).return_value, -LINUX_EFAULT)
+
     def test_arch_prctl_sets_and_reports_the_fs_base(self) -> None:
         stack = ((0x70000000, 0x70004000),)
         state = BootstrapSyscallState()
