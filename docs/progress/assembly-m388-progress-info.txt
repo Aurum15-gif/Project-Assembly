@@ -102,6 +102,9 @@ ext4/NVMe cache.
   relative to the root fd with `O_NONBLOCK`, verifies and clears that flag
   through `fcntl`, then checks root and file metadata, opens and closes
   `./`, closes the directory fd, and continues the file read/lseek checks.
+  The same CPL3 fixture calls `getdents64` on the root fd with a one-record
+  buffer and checks the returned byte count, root inode, next-entry cookie,
+  `DT_DIR`, and the NUL-terminated `.` name.
 - `getdents64` now enumerates the cached root block as Linux
   `linux_dirent64` records. It validates the complete ext4 dirent chain before
   exposing records, maps ext4 file types to Linux `DT_*` values (legacy
@@ -215,3 +218,9 @@ success. This is a supplemental algorithm reproduction, not the repository
 reference-model test suite.
 
 A standalone d_type/name-boundary probe passed 11 assertions covering all eight ext4 file types, rejection of type 8, and the 255-byte component-name encoding boundary. This is supplemental and is not the repository suite.
+
+The CPL3 fixture now invokes the assembly `getdents64` handler on the live
+root directory descriptor and traps unless the first Linux dirent64 record
+describes inode 2, the next-entry offset, `DT_DIR`, and the name `.`. This
+path is present but remains unexecuted here because QEMU/OVMF and the local
+repository checkout are unavailable.
