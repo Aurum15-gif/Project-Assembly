@@ -7280,6 +7280,8 @@ kernel_user_exit_handler:
     je .sys_openat2
     cmp rax, LINUX_SYS_STATMOUNT
     je .sys_statmount
+    cmp rax, LINUX_SYS_FUTEX_WAKE
+    je .sys_futex2_wake
     cmp rax, LINUX_SYS_LISTMOUNT
     je .sys_listmount
     cmp rax, LINUX_SYS_LSM_GET_SELF_ATTR
@@ -8456,6 +8458,23 @@ kernel_user_exit_handler:
     test eax, eax
     jz .sys_misc_efault
     mov dword [r12], 0
+    jmp .sys_ret_zero
+.sys_futex2_wake:
+    ; M347: futex_wake(uaddr, mask, nr, flags). Flags must be FUTEX2_SIZE_U32
+    ; with at most FUTEX2_PRIVATE; uaddr must be 4-byte aligned and the
+    ; mask nonzero (-EINVAL). The only thread is the caller, so no waiter
+    ; is ever woken (0).
+    mov eax, [rbx + IRQ_FRAME_R10_OFFSET]
+    and eax, ~128
+    cmp eax, 2
+    jne .sys_dup_einval
+    cmp dword [rbx + IRQ_FRAME_R10_OFFSET + 4], 0
+    jne .sys_dup_einval
+    test byte [rbx + IRQ_FRAME_RDI_OFFSET], 3
+    jnz .sys_dup_einval
+    mov eax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test eax, eax
+    jz .sys_dup_einval
     jmp .sys_ret_zero
 .sys_statmount:
     ; M346: statmount(req, buf, bufsize, flags) and listmount(req, ids,

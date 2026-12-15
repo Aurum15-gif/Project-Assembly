@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_FUTEX_WAKE,
     LINUX_SYS_LISTMOUNT,
     LINUX_SYS_STATMOUNT,
     LINUX_SYS_LSM_GET_SELF_ATTR,
@@ -1940,6 +1941,16 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(LINUX_SYS_LISTMOUNT, arg0=0x7000_0000, arg3=2), -LINUX_EINVAL)
         self.assertEqual(call(LINUX_SYS_STATMOUNT, arg0=0x7000_0100), -LINUX_EINVAL)
         self.assertEqual(call(LINUX_SYS_LISTMOUNT, arg0=0x6000_0000), -LINUX_EFAULT)
+
+    def test_futex_wake_has_no_waiters(self) -> None:
+        state = BootstrapSyscallState()
+        wake = lambda **kw: self._dispatch(state, syscall_number=LINUX_SYS_FUTEX_WAKE, **{"arg0": 0x7000_0000, "arg1": 0xFFFFFFFF, "arg2": 1, "arg3": 0x82, **kw}).return_value
+        self.assertEqual(wake(), 0)
+        self.assertEqual(wake(arg3=2), 0)
+        self.assertEqual(wake(arg3=3), -LINUX_EINVAL)
+        self.assertEqual(wake(arg3=0x86), -LINUX_EINVAL)
+        self.assertEqual(wake(arg0=0x7000_0002), -LINUX_EINVAL)
+        self.assertEqual(wake(arg1=0), -LINUX_EINVAL)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
