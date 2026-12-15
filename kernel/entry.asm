@@ -159,6 +159,7 @@ extern fadt_parse
 extern pci_enumerate
 extern pci_find_nvme
 extern nvme_mapping_target_validate
+extern pci_nvme_enable_dma
 extern madt_parse
 extern mcfg_parse
 extern aml_inventory_system_tables
@@ -1942,6 +1943,14 @@ kernel_entry:
     jne ._nvme_map_done
     cmp dword [rel nvme_claim_status], 1
     jne ._nvme_map_done
+    ; M221: map both claimed pages (registers, then admin doorbells), each in
+    ; its own exact one-page guarded transaction.
+    mov dword [rel nvme_map_page_index], 0
+._nvme_map_page:
+    mov eax, [rel nvme_map_page_index]
+    shl rax, 12
+    add rax, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    mov [rel nvme_map_page_physical], rax
     lea rax, [rel inactive_root_smoke_target_info]
     mov [rel nvme_mapping_edit_context + PAGING_EDIT_CONTEXT.paging_info], rax
     lea rax, [rel paging_resolve_uefi_identity]
@@ -1984,7 +1993,7 @@ kernel_entry:
     ; Begin a fresh exact-page no-alias transaction. Failure here leaves the
     ; claimed resource unmapped and does not acquire the mutation lock.
     mov edi, 1
-    mov rsi, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    mov rsi, [rel nvme_map_page_physical]
     mov edx, 4096
     lea rcx, [rel cache_policy_info_record]
     lea r8, [rel paging_alias_guard_context_record]
@@ -1995,7 +2004,7 @@ kernel_entry:
 
     ; Plan the exact identity mapping with the xAPIC UC PAT selector.
     lea rdi, [rel nvme_mapping_edit_context]
-    mov rsi, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    mov rsi, [rel nvme_map_page_physical]
     mov rdx, rsi
     mov ecx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD)
     lea r8, [rel nvme_mapping_plan]
@@ -2070,7 +2079,7 @@ kernel_entry:
     ; Publication invalidates the old sealed manifest. Operation 5 rebuilds
     ; it under the borrowed lock and retains the original exact range guard.
     mov edi, 5
-    mov rsi, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    mov rsi, [rel nvme_map_page_physical]
     mov edx, 4096
     lea rcx, [rel cache_policy_info_record]
     lea r8, [rel paging_alias_guard_context_record]
@@ -2082,7 +2091,7 @@ kernel_entry:
     ; The verified lifecycle ledger borrows the still-held exact guard lock.
     ; It intentionally stores RW/NX only; the commit policy independently
     ; checked the live MMIO handle and effective UC PAT/MTRR policy.
-    mov rax, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    mov rax, [rel nvme_map_page_physical]
     mov [rel nvme_mapping_request + PAGING_SPACE_MAP_REQUEST.virtual_base], rax
     mov [rel nvme_mapping_request + PAGING_SPACE_MAP_REQUEST.physical_base], rax
     mov qword [rel nvme_mapping_request + PAGING_SPACE_MAP_REQUEST.page_count], 1
@@ -2098,7 +2107,7 @@ kernel_entry:
 
     ; Release the original guard only after both manifest and ledger publication.
     mov edi, 2
-    mov rsi, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    mov rsi, [rel nvme_map_page_physical]
     mov edx, 4096
     lea rcx, [rel cache_policy_info_record]
     lea r8, [rel paging_alias_guard_context_record]
@@ -2106,6 +2115,9 @@ kernel_entry:
     mov [rel nvme_mapping_end_status], eax
     cmp eax, 1
     jne ._nvme_map_fatal_locked
+    inc dword [rel nvme_map_page_index]
+    cmp dword [rel nvme_map_page_index], NVME_CLAIM_BYTES / 4096
+    jb ._nvme_map_page
     mov dword [rel nvme_mapping_status], 1
     lea rdi, [rel serial_nvme_mapping_installed]
     call arch_serial_write
@@ -2115,7 +2127,7 @@ kernel_entry:
     ; Planning or pre-publication commit failure is safe to unwind: no leaf was
     ; stored. END must match the exact BEGIN tuple or startup halts with lock held.
     mov edi, 2
-    mov rsi, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    mov rsi, [rel nvme_map_page_physical]
     mov edx, 4096
     lea rcx, [rel cache_policy_info_record]
     lea r8, [rel paging_alias_guard_context_record]
@@ -3315,6 +3327,91 @@ kernel_idle:
     test word [rel nvme_cap_value], 0xFFFF
     jz .nvme_registers_done
     lea rdi, [rel serial_nvme_registers_ready]
+    call arch_serial_write
+
+    ; M221: reset the controller, publish a 16-entry admin queue pair that
+    ; lives in identity-mapped kernel BSS, enable it, and issue Identify
+    ; Controller by polling the completion phase bit (no interrupts yet).
+    lea rdi, [rel nvme_info_record]
+    call pci_nvme_enable_dma
+    test eax, 0x4
+    jz .nvme_admin_failed
+    mov rbx, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    mov dword [rbx + NVME_REG_CC], 0
+    mov ecx, NVME_POLL_LIMIT
+.nvme_wait_disabled:
+    test dword [rbx + NVME_REG_CSTS], NVME_CSTS_RDY
+    jz .nvme_disabled
+    pause
+    dec ecx
+    jnz .nvme_wait_disabled
+    jmp .nvme_admin_failed
+.nvme_disabled:
+    lea rdi, [rel nvme_admin_sq]
+    xor eax, eax
+    mov ecx, (4096 * 3) / 8
+    rep stosq
+    mov dword [rbx + NVME_REG_AQA], ((NVME_ADMIN_ENTRIES - 1) << 16) | (NVME_ADMIN_ENTRIES - 1)
+    lea rax, [rel nvme_admin_sq]
+    mov [rbx + NVME_REG_ASQ], rax
+    lea rax, [rel nvme_admin_cq]
+    mov [rbx + NVME_REG_ACQ], rax
+    mov dword [rbx + NVME_REG_CC], NVME_CC_ENABLE_VALUE
+    mov ecx, NVME_POLL_LIMIT
+.nvme_wait_ready:
+    mov eax, [rbx + NVME_REG_CSTS]
+    test eax, NVME_CSTS_CFS
+    jnz .nvme_admin_failed
+    test eax, NVME_CSTS_RDY
+    jnz .nvme_ready
+    pause
+    dec ecx
+    jnz .nvme_wait_ready
+    jmp .nvme_admin_failed
+.nvme_ready:
+    lea rdi, [rel serial_nvme_enabled]
+    call arch_serial_write
+
+    ; Identify Controller: opcode 06h, CID 1, NSID 0, PRP1 = 4-KiB buffer, CNS 1.
+    lea rdi, [rel nvme_admin_sq]
+    mov dword [rdi + 0], (1 << 16) | NVME_ADMIN_IDENTIFY
+    lea rax, [rel nvme_identify_buffer]
+    mov [rdi + 24], rax
+    mov dword [rdi + 40], 1
+    mfence
+    mov dword [rbx + 0x1000], 1                 ; SQ0 tail doorbell (CAP.DSTRD = 0)
+    lea rsi, [rel nvme_admin_cq]
+    mov ecx, NVME_POLL_LIMIT
+.nvme_wait_completion:
+    test dword [rsi + 12], (1 << 16)            ; phase tag of CQ entry 0
+    jnz .nvme_completed
+    pause
+    dec ecx
+    jnz .nvme_wait_completion
+    jmp .nvme_admin_failed
+.nvme_completed:
+    mov eax, [rsi + 12]
+    mov dword [rbx + 0x1004], 1                 ; CQ0 head doorbell
+    shr eax, 17
+    test eax, 0x7FFF
+    jnz .nvme_admin_failed
+    cmp word [rsi + 12], 1                      ; completed CID
+    jne .nvme_admin_failed
+    ; Report the 40-byte model number (Identify bytes 24..63).
+    lea rsi, [rel nvme_identify_buffer + 24]
+    lea rdi, [rel nvme_model_text]
+    mov ecx, 40
+    rep movsb
+    mov byte [rdi], 0
+    lea rdi, [rel serial_nvme_identify_ready]
+    call arch_serial_write
+    lea rdi, [rel nvme_model_text]
+    call arch_serial_write
+    lea rdi, [rel serial_crlf]
+    call arch_serial_write
+    jmp .nvme_registers_done
+.nvme_admin_failed:
+    lea rdi, [rel serial_nvme_admin_failed]
     call arch_serial_write
 .nvme_registers_done:
 
@@ -6292,7 +6389,7 @@ serial_nvme_claim_unavailable:
 serial_nvme_claim_skipped:
     db 'Project Assembly: NVMe BAR0 claim skipped (no controller or no MMIO registry)', 13, 10, 0
 serial_nvme_mapping_installed:
-    db 'Project Assembly: NVMe BAR0 register page mapped UC in the private kernel root', 13, 10, 0
+    db 'Project Assembly: NVMe BAR0 register and doorbell pages mapped UC in the private kernel root', 13, 10, 0
 serial_nvme_mapping_unavailable:
     db 'Project Assembly: NVMe BAR0 register page mapping unavailable', 13, 10, 0
 serial_nvme_cap:
@@ -6301,6 +6398,14 @@ serial_nvme_vs:
     db 'Project Assembly: NVMe VS (hex): ', 0
 serial_nvme_registers_ready:
     db 'Project Assembly: NVMe controller registers readable; version 1.0 or newer', 13, 10, 0
+serial_nvme_enabled:
+    db 'Project Assembly: NVMe controller enabled with a 16-entry admin queue pair', 13, 10, 0
+serial_nvme_identify_ready:
+    db 'Project Assembly: NVMe Identify Controller completed; model: ', 0
+serial_nvme_admin_failed:
+    db 'Project Assembly: NVMe admin bring-up failed', 13, 10, 0
+serial_crlf:
+    db 13, 10, 0
 serial_madt_discovery:
     db 'Project Assembly: MADT topology parsed', 13, 10, 0
 serial_madt_invalid:
@@ -6704,6 +6809,19 @@ nvme_mapping_end_status:
 alignb 8
 nvme_cap_value:
     resq 1
+nvme_map_page_physical:
+    resq 1
+nvme_map_page_index:
+    resd 1
+nvme_model_text:
+    resb 48
+alignb 4096
+nvme_admin_sq:
+    resb 4096
+nvme_admin_cq:
+    resb 4096
+nvme_identify_buffer:
+    resb 4096
 alignb 16
 nvme_mapping_edit_context:
     resb PAGING_EDIT_CONTEXT_size

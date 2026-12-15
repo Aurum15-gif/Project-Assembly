@@ -19,6 +19,7 @@ DEFAULT REL
 GLOBAL pci_enumerate
 GLOBAL pci_find_nvme
 GLOBAL nvme_mapping_target_validate
+GLOBAL pci_nvme_enable_dma
 
 SECTION .text
 
@@ -281,9 +282,51 @@ nvme_mapping_target_validate:
     test rax, rax
     jz .nvme_target_no
     cmp rdi, rax
-    jne .nvme_target_no
+    jb .nvme_target_no
+    add rax, NVME_CLAIM_BYTES
+    cmp rdi, rax
+    jae .nvme_target_no
     mov eax, 1
     ret
 .nvme_target_no:
     xor eax, eax
+    ret
+
+; M221: pci_nvme_enable_dma(RDI=PCI_NVME_INFO *) sets Memory Space and Bus
+; Master in the controller's PCI command register so it can DMA its admin
+; queues. The status half is written as zero so no RW1C status bit is
+; cleared. Returns the new command/status dword in EAX.
+pci_nvme_enable_dma:
+    push rbx
+    mov rbx, rdi
+    movzx edi, byte [rbx + PCI_NVME_INFO.bus]
+    movzx esi, byte [rbx + PCI_NVME_INFO.device]
+    movzx edx, byte [rbx + PCI_NVME_INFO.function]
+    mov ecx, 0x04
+    call pci_config_read32
+    and eax, 0x0000FFFF
+    or eax, 0x00000006
+    mov r9d, eax
+    movzx edi, byte [rbx + PCI_NVME_INFO.bus]
+    movzx esi, byte [rbx + PCI_NVME_INFO.device]
+    movzx edx, byte [rbx + PCI_NVME_INFO.function]
+    mov eax, edi
+    shl eax, 16
+    or eax, 0x80000000
+    shl esi, 11
+    or eax, esi
+    shl edx, 8
+    or eax, edx
+    or eax, 0x04
+    mov dx, 0x0CF8
+    out dx, eax
+    mov eax, r9d
+    mov dx, 0x0CFC
+    out dx, eax
+    movzx edi, byte [rbx + PCI_NVME_INFO.bus]
+    movzx esi, byte [rbx + PCI_NVME_INFO.device]
+    movzx edx, byte [rbx + PCI_NVME_INFO.function]
+    mov ecx, 0x04
+    call pci_config_read32
+    pop rbx
     ret
