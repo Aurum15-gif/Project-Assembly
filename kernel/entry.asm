@@ -7270,6 +7270,10 @@ kernel_user_exit_handler:
     je .sys_quotactl
     cmp rax, LINUX_SYS_SYSFS
     je .sys_sysfs
+    cmp rax, LINUX_SYS_FACCESSAT2
+    je .sys_faccessat2
+    cmp rax, LINUX_SYS_FCHMODAT2
+    je .sys_fchmodat2
     cmp rax, LINUX_SYS_NAME_TO_HANDLE_AT
     je .sys_name_to_handle_at
     cmp rax, LINUX_SYS_OPEN_BY_HANDLE_AT
@@ -8410,6 +8414,21 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESTALE
     xor eax, eax
     jmp .user_exit_return
+.sys_faccessat2:
+    ; M342: faccessat2(dirfd, path, mode, flags): a mode beyond R|W|X or
+    ; flags beyond AT_EACCESS|AT_SYMLINK_NOFOLLOW|AT_EMPTY_PATH are
+    ; -EINVAL; the path then ends in -ENOENT (there are no files).
+    test dword [rbx + IRQ_FRAME_RDX_OFFSET], ~7
+    jnz .sys_dup_einval
+    test dword [rbx + IRQ_FRAME_R10_OFFSET], ~0x1300
+    jnz .sys_dup_einval
+    jmp .sys_path_rsi_enoent
+.sys_fchmodat2:
+    ; M342: fchmodat2(dirfd, path, mode, flags): flags beyond
+    ; AT_SYMLINK_NOFOLLOW|AT_EMPTY_PATH are -EINVAL, then -ENOENT.
+    test dword [rbx + IRQ_FRAME_R10_OFFSET], ~0x1100
+    jnz .sys_dup_einval
+    jmp .sys_path_rsi_enoent
 .sys_sysfs:
     ; M340: sysfs(option, arg1, arg2) with no filesystem types registered.
     ; Option 3 counts them (0); option 2 indexes past the end (-EINVAL);
