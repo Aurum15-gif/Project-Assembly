@@ -7137,6 +7137,12 @@ kernel_user_exit_handler:
     je .sys_tkill
     cmp rax, LINUX_SYS_TGKILL
     je .sys_tgkill
+    cmp rax, LINUX_SYS_DUP
+    je .sys_dup
+    cmp rax, LINUX_SYS_DUP2
+    je .sys_dup2
+    cmp rax, LINUX_SYS_DUP3
+    je .sys_dup3
     cmp rax, LINUX_SYS_GETPGRP
     je .sys_ret_init_pid
     cmp rax, LINUX_SYS_GETPGID
@@ -7984,6 +7990,37 @@ kernel_user_exit_handler:
 
 .sys_ret_ebadf:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EBADF
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_dup3:
+    ; M262: dup3 rejects flags other than O_CLOEXEC and oldfd == newfd.
+    mov rax, [rbx + IRQ_FRAME_RDX_OFFSET]
+    test rax, ~LINUX_O_CLOEXEC
+    jnz .sys_dup_einval
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp rax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    je .sys_dup_einval
+.sys_dup2:
+    ; fds 0-2 are one console, so redirecting among them is exact.
+    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 2
+    ja .sys_ret_ebadf
+    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    cmp rax, 2
+    ja .sys_dup_emfile
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+.sys_dup:
+    ; No descriptor table yet: no free number for a new descriptor.
+    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 2
+    ja .sys_ret_ebadf
+.sys_dup_emfile:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EMFILE
+    xor eax, eax
+    jmp .user_exit_return
+.sys_dup_einval:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
     xor eax, eax
     jmp .user_exit_return
 

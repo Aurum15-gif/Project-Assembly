@@ -362,6 +362,10 @@ endstruc
 %define LINUX_SYS_KILL         62
 %define LINUX_SYS_TKILL        200
 %define LINUX_SYS_TGKILL       234
+%define LINUX_SYS_DUP          32
+%define LINUX_SYS_DUP2         33
+%define LINUX_SYS_DUP3         292
+%define LINUX_O_CLOEXEC        0x80000
 %define LINUX_NSIG             64
 %define LINUX_SIG_IGN          1
 %define LINUX_SIGNAL_EXIT_BASE 128
@@ -470,6 +474,7 @@ endstruc
 %define LINUX_RLIMIT_NOFILE    7
 %define LINUX_NOFILE_LIMIT     1024
 %define LINUX_EBADF            9
+%define LINUX_EMFILE           24
 %define LINUX_EFAULT           14
 %define LINUX_ENOSYS           38
 %define LINUX_WRITE_MAX_BYTES  4096

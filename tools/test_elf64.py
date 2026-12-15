@@ -748,6 +748,21 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(result.return_value, 0)
         self.assertEqual(result.output, b"")
 
+    def test_dup_family_on_console_descriptors(self) -> None:
+        state = BootstrapSyscallState()
+        def call(number, a0, a1=0, a2=0):
+            return self._dispatch(state, syscall_number=number, arg0=a0, arg1=a1, arg2=a2).return_value
+        self.assertEqual(call(32, 1), -24)
+        self.assertEqual(call(32, 5), -9)
+        self.assertEqual(call(33, 1, 2), 2)
+        self.assertEqual(call(33, 2, 2), 2)
+        self.assertEqual(call(33, 1, 7), -24)
+        self.assertEqual(call(33, 9, 1), -9)
+        self.assertEqual(call(292, 1, 2, 0x80000), 2)
+        self.assertEqual(call(292, 1, 1), -22)
+        self.assertEqual(call(292, 1, 2, 1), -22)
+        self.assertEqual(call(292, 9, 1), -9)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

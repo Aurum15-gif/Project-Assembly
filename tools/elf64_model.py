@@ -764,6 +764,11 @@ LINUX_SYS_READV = 19
 LINUX_SYS_KILL = 62
 LINUX_SYS_TKILL = 200
 LINUX_SYS_TGKILL = 234
+LINUX_SYS_DUP = 32
+LINUX_SYS_DUP2 = 33
+LINUX_SYS_DUP3 = 292
+LINUX_O_CLOEXEC = 0x80000
+LINUX_EMFILE = 24
 LINUX_NSIG = 64
 LINUX_SIG_IGN = 1
 # Signals whose default action is to ignore (SIGCHLD, SIGCONT, SIGURG, SIGWINCH)
@@ -1274,6 +1279,17 @@ class BootstrapSyscallState:
             if arg0 not in (0, 1, 2):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
+        if syscall_number in (LINUX_SYS_DUP, LINUX_SYS_DUP2, LINUX_SYS_DUP3):
+            # M262: fds 0-2 are one console, so redirecting among them is
+            # exact; there is no slot for a new descriptor number.
+            if syscall_number == LINUX_SYS_DUP3:
+                if arg2 & ~LINUX_O_CLOEXEC & 0xFFFFFFFFFFFFFFFF or arg0 == arg1:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg0 > 2:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            if syscall_number != LINUX_SYS_DUP and arg1 <= 2:
+                return BootstrapSyscallResult(True, return_value=arg1)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
         if syscall_number == LINUX_SYS_CLOSE:
             if arg0 in (0, 1, 2):
                 return BootstrapSyscallResult(True, return_value=0)
