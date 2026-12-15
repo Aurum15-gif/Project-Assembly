@@ -2623,7 +2623,7 @@ kernel_elf64_test_image:
     dq 0x1000
     dq 0x0000000000400000
     dq 0
-    dq 1
+    dq 9
     dq 16
     dq 0x1000
 
@@ -2650,7 +2650,9 @@ kernel_elf64_test_image:
     dq ELF64_PAGE_SIZE
 
     times (0x1000 - ($ - kernel_elf64_test_image)) db 0
-    db 0xC3                           ; single-byte RET fixture
+    ; mov eax,42; int 0x80; ud2. The syscall handler validates the saved
+    ; user frame and returns to a kernel continuation after restoring CR3.
+    db 0xB8, ELF64_BOOTSTRAP_TEST_EXIT_CODE, 0, 0, 0, 0xCD, 0x80, 0x0F, 0x0B
 kernel_elf64_test_image_end:
 
 section .bss nobits alloc noexec write align=16
