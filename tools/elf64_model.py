@@ -753,6 +753,12 @@ LINUX_SYS_POLL = 7
 LINUX_SYS_GETRUSAGE = 98
 LINUX_SYS_FCNTL = 72
 LINUX_SYS_SYSINFO = 99
+LINUX_SYS_TIMES = 100
+LINUX_USER_HZ = 100
+LINUX_TMS_SIZE = 32
+LINUX_SYS_GETPGRP = 111
+LINUX_SYS_GETPGID = 121
+LINUX_SYS_GETSID = 124
 LINUX_SYSINFO_SIZE = 112
 
 
@@ -1034,6 +1040,20 @@ class BootstrapSyscallState:
             return BootstrapSyscallResult(True, return_value=self.current_break)
         if syscall_number in LINUX_NO_FS_PATH_SYSCALLS:
             return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+        if syscall_number == LINUX_SYS_TIMES:
+            output = b""
+            if arg0:
+                if not any(start <= arg0 and arg0 + LINUX_TMS_SIZE <= limit for start, limit in writable_ranges):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                output = bytes(LINUX_TMS_SIZE)
+            ticks = (self.monotonic_ns or 0) // (1_000_000_000 // LINUX_USER_HZ)
+            return BootstrapSyscallResult(True, return_value=ticks, output=output)
+        if syscall_number == LINUX_SYS_GETPGRP:
+            return BootstrapSyscallResult(True, return_value=LINUX_INIT_PID)
+        if syscall_number in (LINUX_SYS_GETPGID, LINUX_SYS_GETSID):
+            if arg0 not in (0, LINUX_INIT_PID):
+                return BootstrapSyscallResult(True, return_value=-LINUX_ESRCH)
+            return BootstrapSyscallResult(True, return_value=LINUX_INIT_PID)
         if syscall_number == LINUX_SYS_SYSINFO:
             for start, limit in writable_ranges:
                 if start <= arg0 and arg0 + LINUX_SYSINFO_SIZE <= limit:
