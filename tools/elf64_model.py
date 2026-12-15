@@ -818,6 +818,11 @@ LINUX_SYS_SETPGID = 109
 LINUX_SYS_SETSID = 112
 LINUX_SYS_PERSONALITY = 135
 LINUX_PERSONALITY_QUERY = 0xFFFFFFFF
+LINUX_SYS_MLOCK = 149
+LINUX_SYS_MUNLOCK = 150
+LINUX_SYS_MLOCKALL = 151
+LINUX_SYS_MUNLOCKALL = 152
+LINUX_SYS_MLOCK2 = 325
 LINUX_O_CLOEXEC = 0x80000
 LINUX_EMFILE = 24
 LINUX_NSIG = 64
@@ -1334,6 +1339,27 @@ class BootstrapSyscallState:
         if syscall_number in (LINUX_SYS_MPROTECT, LINUX_SYS_MADVISE):
             if arg0 & 0xFFF:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            return BootstrapSyscallResult(True, return_value=0)
+        if syscall_number == LINUX_SYS_MUNLOCKALL:
+            # M278: nothing is ever paged out, so locking is a checked no-op.
+            return BootstrapSyscallResult(True, return_value=0)
+        if syscall_number == LINUX_SYS_MLOCKALL:
+            flags = arg0 & 0xFFFFFFFF
+            if flags & ~7 or not flags & 3:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            return BootstrapSyscallResult(True, return_value=0)
+        if syscall_number in (LINUX_SYS_MLOCK, LINUX_SYS_MUNLOCK, LINUX_SYS_MLOCK2):
+            if syscall_number == LINUX_SYS_MLOCK2 and arg2 & 0xFFFFFFFF & ~1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg1 == 0:
+                return BootstrapSyscallResult(True, return_value=0)
+            start = arg0 & ~0xFFF
+            end = arg0 + arg1 + 0xFFF
+            if end >= 1 << 64:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            end &= ~0xFFF
+            if not any(low <= start and end <= high for low, high in readable_ranges):
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOMEM)
             return BootstrapSyscallResult(True, return_value=0)
         if syscall_number == LINUX_SYS_PERSONALITY:
             # M277: store any 32-bit persona and return the previous one;

@@ -7171,6 +7171,16 @@ kernel_user_exit_handler:
     je .sys_ret_eperm_leader
     cmp rax, LINUX_SYS_PERSONALITY
     je .sys_personality
+    cmp rax, LINUX_SYS_MUNLOCKALL
+    je .sys_ret_zero
+    cmp rax, LINUX_SYS_MLOCKALL
+    je .sys_mlockall
+    cmp rax, LINUX_SYS_MLOCK
+    je .sys_mlock
+    cmp rax, LINUX_SYS_MUNLOCK
+    je .sys_mlock
+    cmp rax, LINUX_SYS_MLOCK2
+    je .sys_mlock2
     cmp rax, LINUX_SYS_SETPGID
     je .sys_setpgid
     cmp rax, LINUX_SYS_SCHED_SETPARAM
@@ -7447,6 +7457,41 @@ kernel_user_exit_handler:
     jmp .sys_ret_one
 .sys_ret_enoent:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOENT
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_mlockall:
+    ; M278: nothing is ever paged out, so every user page is already
+    ; resident and the mlock family is a validated no-op. mlockall needs
+    ; MCL_CURRENT or MCL_FUTURE (MCL_ONFAULT only with one of them).
+    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test eax, ~(LINUX_MCL_CURRENT | LINUX_MCL_FUTURE | LINUX_MCL_ONFAULT)
+    jnz .sys_dup_einval
+    test eax, LINUX_MCL_CURRENT | LINUX_MCL_FUTURE
+    jz .sys_dup_einval
+    jmp .sys_ret_zero
+
+.sys_mlock2:
+    test dword [rbx + IRQ_FRAME_RDX_OFFSET], ~LINUX_MLOCK_ONFAULT
+    jnz .sys_dup_einval
+.sys_mlock:
+    ; mlock/munlock/mlock2(addr, len): the page-rounded range must be
+    ; mapped (-ENOMEM otherwise); len 0 succeeds; wrap-around is -EINVAL.
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test rsi, rsi
+    jz .sys_ret_zero
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    add rsi, rdi
+    jc .sys_dup_einval
+    add rsi, ELF64_PAGE_MASK
+    jc .sys_dup_einval
+    and rsi, ~ELF64_PAGE_MASK
+    and rdi, ~ELF64_PAGE_MASK
+    sub rsi, rdi
+    call kernel_user_range_readable
+    test eax, eax
+    jnz .sys_ret_zero
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOMEM
     xor eax, eax
     jmp .user_exit_return
 
