@@ -7107,6 +7107,8 @@ kernel_user_exit_handler:
     je .sys_futex
     cmp rax, LINUX_SYS_SIGALTSTACK
     je .sys_sigaltstack
+    cmp rax, LINUX_SYS_POLL
+    je .sys_poll
     cmp rax, LINUX_SYS_MPROTECT
     je .sys_memory_hint
     cmp rax, LINUX_SYS_MADVISE
@@ -7379,6 +7381,58 @@ kernel_user_exit_handler:
     mov qword [r13 + LINUX_STAT_RDEV_OFFSET], LINUX_TTY_RDEV
     mov qword [r13 + LINUX_STAT_BLKSIZE_OFFSET], LINUX_TTY_BLKSIZE
     jmp .sys_ret_zero
+
+.sys_poll:
+    ; M250: poll(fds, nfds, timeout). stdout/stderr are always writable;
+    ; stdin never has input (no input device yet), so it is never ready and
+    ; the timeout is not waited out: nothing could arrive. fd > 2 gets
+    ; POLLNVAL, a negative fd is ignored. Returns the number of ready fds.
+    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
+    cmp r14, LINUX_POLL_MAX_FDS
+    jbe .sys_poll_count_ok
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
+    xor eax, eax
+    jmp .user_exit_return
+.sys_poll_count_ok:
+    test r14, r14
+    jz .sys_ret_zero
+    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rdi, r13
+    lea rsi, [r14 * 8]
+    call kernel_user_range_writable
+    test eax, eax
+    jnz .sys_poll_scan
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
+    xor eax, eax
+    jmp .user_exit_return
+.sys_poll_scan:
+    xor r15d, r15d
+.sys_poll_next:
+    movsxd rax, dword [r13]
+    xor ecx, ecx
+    test rax, rax
+    js .sys_poll_store
+    cmp rax, 2
+    jbe .sys_poll_std
+    mov ecx, LINUX_POLLNVAL
+    jmp .sys_poll_store
+.sys_poll_std:
+    test rax, rax
+    jz .sys_poll_store
+    movzx ecx, word [r13 + 4]
+    and ecx, LINUX_POLLOUT
+.sys_poll_store:
+    mov [r13 + 6], cx
+    test ecx, ecx
+    jz .sys_poll_advance
+    inc r15
+.sys_poll_advance:
+    add r13, 8
+    dec r14
+    jnz .sys_poll_next
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r15
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_sigaltstack:
     ; M249: sigaltstack(ss, old_ss) records the alternate signal stack

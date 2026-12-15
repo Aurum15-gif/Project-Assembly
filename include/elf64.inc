@@ -392,6 +392,10 @@ endstruc
 %define LINUX_SYS_READ         0
 %define LINUX_SYS_FUTEX        202
 %define LINUX_SYS_SIGALTSTACK  131
+%define LINUX_SYS_POLL         7
+%define LINUX_POLLOUT          0x4
+%define LINUX_POLLNVAL         0x20
+%define LINUX_POLL_MAX_FDS     1024
 %define LINUX_SS_DISABLE       2
 %define LINUX_MINSIGSTKSZ      2048
 %define LINUX_STACK_T_SIZE     24
