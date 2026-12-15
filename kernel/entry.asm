@@ -10366,6 +10366,134 @@ kernel_user_exit_handler:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
     xor eax, eax
     jmp .user_exit_return
+.sys_read_eventfd:
+    ; M288: read takes the whole counter (1 with EFD_SEMAPHORE) as 8
+    ; bytes; a zero counter would block forever (one thread): -EAGAIN.
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    shl eax, 4                          ; LINUX_EVENTFD_SIZE
+    lea r13, [rel kernel_user_eventfds]
+    add r13, rax
+    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 8
+    jb .sys_dup_einval
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 8
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rax, [r13 + LINUX_EVENTFD_COUNTER_OFFSET]
+    test rax, rax
+    jz .sys_pipe_eagain
+    test byte [r13 + LINUX_EVENTFD_FLAGS_OFFSET], LINUX_EVENTFD_SEMAPHORE_FLAG
+    jz .sys_read_eventfd_take
+    mov eax, 1
+.sys_read_eventfd_take:
+    sub [r13 + LINUX_EVENTFD_COUNTER_OFFSET], rax
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov [rdi], rax
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 8
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_write_eventfd:
+    ; M288: write adds an 8-byte value (all ones is -EINVAL); a sum above
+    ; 0xFFFFFFFFFFFFFFFE would block forever: -EAGAIN.
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    shl eax, 4                          ; LINUX_EVENTFD_SIZE
+    lea r13, [rel kernel_user_eventfds]
+    add r13, rax
+    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 8
+    jb .sys_dup_einval
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 8
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rax, [rdi]
+    cmp rax, -1
+    je .sys_dup_einval
+    mov rdx, -2
+    sub rdx, [r13 + LINUX_EVENTFD_COUNTER_OFFSET]
+    cmp rax, rdx
+    ja .sys_pipe_eagain
+    add [r13 + LINUX_EVENTFD_COUNTER_OFFSET], rax
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 8
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_pipe:
+    ; M286: pipe(fds) / pipe2(fds, flags). Up to 8 pipes of 4096 bytes;
+    ; pipe2 takes O_CLOEXEC and O_NONBLOCK (other flags -EINVAL). The two
+    ; lowest free descriptors become the read and write ends.
+    xor r14d, r14d
+    jmp .sys_pipe_common
+.sys_pipe2:
+    mov r14d, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test r14d, ~(LINUX_O_CLOEXEC | LINUX_O_NONBLOCK)
+    jnz .sys_dup_einval
+.sys_pipe_common:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov esi, 8
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    xor edi, edi
+    call kernel_user_fd_lowest_free
+    test rax, rax
+    js .sys_dup_emfile
+    mov r13, rax
+    lea rdi, [rax + 1]
+    call kernel_user_fd_lowest_free
+    test rax, rax
+    js .sys_dup_emfile
+    mov r15, rax
+    lea rcx, [rel kernel_user_pipes]
+    xor eax, eax
+.sys_pipe_find:
+    cmp eax, LINUX_PIPE_COUNT
+    jae .sys_pipe_enfile
+    cmp byte [rcx + LINUX_PIPE_IN_USE_OFFSET], 0
+    je .sys_pipe_found
+    add rcx, LINUX_PIPE_SIZE
+    inc eax
+    jmp .sys_pipe_find
+.sys_pipe_enfile:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENFILE
+    xor eax, eax
+    jmp .user_exit_return
+.sys_pipe_found:
+    mov byte [rcx + LINUX_PIPE_IN_USE_OFFSET], 1
+    mov dword [rcx + LINUX_PIPE_HEAD_OFFSET], 0
+    mov dword [rcx + LINUX_PIPE_COUNT_OFFSET], 0
+    mov byte [rcx + LINUX_PIPE_READERS_OFFSET], 0
+    mov byte [rcx + LINUX_PIPE_WRITERS_OFFSET], 0
+    xor edx, edx
+    test r14d, LINUX_O_NONBLOCK
+    jz .sys_pipe_flags
+    mov edx, LINUX_PIPE_NONBLOCK_READ | LINUX_PIPE_NONBLOCK_WRITE
+.sys_pipe_flags:
+    mov [rcx + LINUX_PIPE_FLAGS_OFFSET], dl
+    xor edx, edx
+    test r14d, LINUX_O_CLOEXEC
+    jz .sys_pipe_cloexec
+    mov edx, LINUX_FD_CLOEXEC_STATE
+.sys_pipe_cloexec:
+    or eax, edx                         ; index | close-on-exec
+    mov r14d, eax
+    mov esi, r14d
+    or esi, LINUX_FD_PIPE_READ
+    call kernel_user_fd_acquire
+    mov rdi, r13
+    call kernel_user_fd_store
+    mov esi, r14d
+    or esi, LINUX_FD_PIPE_WRITE
+    call kernel_user_fd_acquire
+    mov rdi, r15
+    call kernel_user_fd_store
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov [rdi], r13d
+    mov [rdi + 4], r15d
+    jmp .sys_ret_zero
 
 .sys_read_eventfd:
     ; M288: read takes the whole counter (1 with EFD_SEMAPHORE) as 8
