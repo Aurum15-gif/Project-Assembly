@@ -5884,6 +5884,8 @@ ext4_read_hello:
     cmp eax, EXT4_ROOT_INODE
     jb .hello_fail_1
     mov [rel ext4_inode_count], eax
+    mov eax, [rsi + EXT4_SB_FEATURE_RO_COMPAT]
+    mov [rel ext4_feature_ro_compat], eax
     ; Cache the filesystem block count so extents cannot address beyond it.
     mov eax, [rsi + EXT4_SB_BLOCKS_COUNT_LO]
     mov [rel ext4_block_count], eax
@@ -5997,8 +5999,21 @@ ext4_read_hello:
     mov [rel ext4_root_gid], edx
     movzx edx, word [rax + EXT4_INODE_LINKS]
     mov [rel ext4_root_nlink], edx
+    ; Linux i_blocks is 48-bit. Normally it is measured in 512-byte
+    ; sectors; HUGE_FILE_FL switches this inode to filesystem-block units.
+    mov r8d, [rax + EXT4_INODE_FLAGS]
     mov edx, [rax + EXT4_INODE_BLOCKS_LO]
-    mov [rel ext4_root_blocks], edx
+    movzx ecx, word [rax + EXT4_INODE_BLOCKS_HI]
+    shl rcx, 32
+    or rdx, rcx
+    test r8d, EXT4_INODE_HUGE_FILE_FL
+    jz .root_blocks_ready
+    test dword [rel ext4_feature_ro_compat], EXT4_FEATURE_RO_COMPAT_HUGE_FILE
+    jz .hello_fail_4
+    mov ecx, [rel ext4_lba_shift]
+    shl rdx, cl
+.root_blocks_ready:
+    mov [rel ext4_root_blocks], rdx
     cmp dword [rax + EXT4_INODE_SIZE_HI], 0
     jne .hello_fail_4
     mov ecx, [rax + EXT4_INODE_SIZE_LO]
@@ -6053,8 +6068,21 @@ ext4_read_hello:
     mov [rel ext4_file_gid], edx
     movzx edx, word [rax + EXT4_INODE_LINKS]
     mov [rel ext4_file_nlink], edx
+    ; Linux i_blocks is 48-bit. Normally it is measured in 512-byte
+    ; sectors; HUGE_FILE_FL switches this inode to filesystem-block units.
+    mov r8d, [rax + EXT4_INODE_FLAGS]
     mov edx, [rax + EXT4_INODE_BLOCKS_LO]
-    mov [rel ext4_file_blocks], edx
+    movzx ecx, word [rax + EXT4_INODE_BLOCKS_HI]
+    shl rcx, 32
+    or rdx, rcx
+    test r8d, EXT4_INODE_HUGE_FILE_FL
+    jz .file_blocks_ready
+    test dword [rel ext4_feature_ro_compat], EXT4_FEATURE_RO_COMPAT_HUGE_FILE
+    jz .hello_fail_8
+    mov ecx, [rel ext4_lba_shift]
+    shl rdx, cl
+.file_blocks_ready:
+    mov [rel ext4_file_blocks], rdx
     mov ecx, [rax + EXT4_INODE_SIZE_LO]
     cmp dword [rax + EXT4_INODE_SIZE_HI], 0
     jne .hello_fail_8
@@ -10393,7 +10421,7 @@ kernel_user_exit_handler:
     mov [r13 + 32], rax
     mov eax, [rel ext4_dir_size]
     mov [r13 + 40], rax
-    mov eax, [rel ext4_root_blocks]
+    mov rax, [rel ext4_root_blocks]
     mov [r13 + 48], rax
     mov eax, [rel ext4_block_size]
     mov [r13 + 4], eax
@@ -10412,7 +10440,7 @@ kernel_user_exit_handler:
     mov [r13 + 32], rax
     mov eax, [rel ext4_file_size]
     mov [r13 + 40], rax
-    mov eax, [rel ext4_file_blocks]
+    mov rax, [rel ext4_file_blocks]
     mov [r13 + 48], rax
     mov eax, [rel ext4_block_size]
     mov [r13 + 4], eax
@@ -10514,7 +10542,7 @@ kernel_user_exit_handler:
     mov [r13 + LINUX_STAT_SIZE_OFFSET], rax
     mov eax, [rel ext4_block_size]
     mov [r13 + LINUX_STAT_BLKSIZE_OFFSET], eax
-    mov eax, [rel ext4_file_blocks]
+    mov rax, [rel ext4_file_blocks]
     mov [r13 + LINUX_STAT_BLOCKS_OFFSET], rax
     jmp .sys_ret_zero
 .sys_fstat_ext4_dir:
@@ -10532,7 +10560,7 @@ kernel_user_exit_handler:
     mov [r13 + LINUX_STAT_SIZE_OFFSET], rax
     mov eax, [rel ext4_block_size]
     mov [r13 + LINUX_STAT_BLKSIZE_OFFSET], eax
-    mov eax, [rel ext4_root_blocks]
+    mov rax, [rel ext4_root_blocks]
     mov [r13 + LINUX_STAT_BLOCKS_OFFSET], rax
     jmp .sys_ret_zero
 
@@ -14811,6 +14839,8 @@ ext4_block_count:
     resq 1
 ext4_dirent_has_filetype:
     resd 1
+ext4_feature_ro_compat:
+    resd 1
 ext4_file_size:
     resd 1
 ext4_file_inode_num:
@@ -14825,8 +14855,9 @@ ext4_file_gid:
     resd 1
 ext4_file_nlink:
     resd 1
+alignb 8
 ext4_file_blocks:
-    resd 1
+    resq 1
 ext4_root_mode:
     resd 1
 ext4_root_mode_pending:
@@ -14837,8 +14868,9 @@ ext4_root_gid:
     resd 1
 ext4_root_nlink:
     resd 1
+alignb 8
 ext4_root_blocks:
-    resd 1
+    resq 1
 nvme_io_sq_tail:
     resd 1
 nvme_io_cq_head:
