@@ -12,6 +12,12 @@ ext4/NVMe cache.
   ranges are bounded by NSZE; NCAP is treated as an allocation ceiling, not an
   address-space limit, so valid thin-provisioned namespaces are not rejected
   solely because NCAP is smaller than NSZE.
+- The ext4 reader now requires `EXTENTS` and allows only the explicitly
+  supported incompat features (`FILETYPE`, `EXTENTS`, `64BIT`, and `FLEX_BG`).
+  It rejects journal-recovery, alternate group-descriptor layouts, inline
+  data, encryption/casefolding, and unknown incompat bits before using cached
+  inode or directory layouts. The reference model tests every subset of the
+  supported mask plus known unsupported and unknown bits.
 - The cached root-directory and regular-file metadata now combine the low and
   high 16-bit Linux ext4 UID/GID inode fields, preserving full 32-bit ownership
   values through `fstat` and `statx` rather than truncating IDs above 65535.
