@@ -5791,6 +5791,8 @@ ext4_read_hello:
     cmp dword [rax + EXT4_INODE_SIZE_HI], 0
     jne .hello_fail_4
     mov ecx, [rax + EXT4_INODE_SIZE_LO]
+    test ecx, ecx
+    jz .hello_fail_4
     cmp ecx, [rel ext4_block_size]
     ja .hello_fail_4
     mov [rel ext4_dir_size], ecx
