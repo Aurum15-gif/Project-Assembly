@@ -7451,6 +7451,8 @@ kernel_user_exit_handler:
     je .sys_clone3
     cmp rax, LINUX_SYS_CLONE
     je .sys_clone
+    cmp rax, LINUX_SYS_BPF
+    je .sys_bpf
     cmp rax, LINUX_SYS_SETXATTRAT
     jb .sys_not_xattrat
     cmp rax, LINUX_SYS_REMOVEXATTRAT
@@ -10709,6 +10711,25 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     jmp .sys_ret_zero
 
+.sys_bpf:
+    ; M368: bpf(cmd, attr, size). As with kernel.unprivileged_bpf_disabled
+    ; set, it needs CAP_BPF or CAP_SYS_ADMIN (-EPERM); attr past a page is
+    ; -E2BIG and must be readable (-EFAULT). There is no BPF verifier or
+    ; JIT, so every command is -ENOSYS (as on a kernel without BPF).
+    call kernel_user_caps_load
+    bt rax, LINUX_CAP_BPF
+    jc .sys_bpf_size
+    bt rax, LINUX_CAP_SYS_ADMIN
+    jnc .sys_getrlimit_eperm
+.sys_bpf_size:
+    mov esi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    cmp esi, 4096
+    ja .sys_clone3_e2big
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    jmp .sys_epoll_enosys
 .sys_xattrat:
     ; M367: setxattrat/getxattrat/listxattrat/removexattrat(dfd, path,
     ; at_flags, ...). at_flags past AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH are
