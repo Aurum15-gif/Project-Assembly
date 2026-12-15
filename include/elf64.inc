@@ -562,6 +562,11 @@ endstruc
 %define LINUX_CPUMASK_BYTES    8
 %define LINUX_POLLOUT          0x4
 %define LINUX_POLLNVAL         0x20
+%define LINUX_POLLIN           0x1
+%define LINUX_POLLERR          0x8
+%define LINUX_POLLHUP          0x10
+%define LINUX_F_SETFL          4
+%define LINUX_FIFO_MODE        0o010600
 %define LINUX_POLL_MAX_FDS     1024
 %define LINUX_SS_DISABLE       2
 %define LINUX_MINSIGSTKSZ      2048

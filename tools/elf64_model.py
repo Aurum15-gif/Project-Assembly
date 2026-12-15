@@ -853,6 +853,26 @@ LINUX_ENFILE = 23
 LINUX_SIGPIPE = 13
 LINUX_PIPE_COUNT = 8
 LINUX_PIPE_CAPACITY = 4096
+LINUX_POLLIN = 1
+LINUX_POLLERR = 8
+LINUX_POLLHUP = 0x10
+LINUX_F_SETFL = 4
+
+
+def linux_fifo_stat_bytes() -> bytes:
+    buf = bytearray(linux_tty_stat_bytes())
+    buf[24:28] = (0o010600).to_bytes(4, "little")  # S_IFIFO | 0600
+    buf[40:48] = bytes(8)                          # st_rdev
+    buf[56:64] = (4096).to_bytes(8, "little")      # st_blksize
+    return bytes(buf)
+
+
+def linux_fifo_statx_bytes() -> bytes:
+    buf = bytearray(linux_tty_statx_bytes())
+    buf[4:8] = (4096).to_bytes(4, "little")
+    buf[28:30] = (0o010600).to_bytes(2, "little")
+    buf[128:132] = bytes(4)
+    return bytes(buf)
 
 
 @dataclass
@@ -1207,9 +1227,40 @@ class BootstrapSyscallState:
         if syscall_number == LINUX_SYS_READV:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            kind = self.fd_kind[arg0]
+            if kind != "console" and kind[0] != "r":
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             if arg2 > 1024:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
-            return BootstrapSyscallResult(True, return_value=0)
+            if kind == "console" or arg2 == 0:
+                return BootstrapSyscallResult(True, return_value=0)
+            # M287: scatter pipe bytes over the iovecs in order.
+            pipe = self.pipes[kind[1]]
+            if not pipe.data:
+                return BootstrapSyscallResult(True, return_value=0 if pipe.writers == 0 else -LINUX_EAGAIN)
+            table = None
+            for low, high in readable_ranges:
+                if low <= arg1 and arg1 + arg2 * 16 <= high:
+                    table = (user_memory or {}).get(low, bytes(high - low))[arg1 - low:arg1 - low + arg2 * 16].ljust(arg2 * 16, b"\0")
+            if table is None:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            copied = 0
+            for index in range(arg2):
+                base = int.from_bytes(table[index * 16:index * 16 + 8], "little")
+                length = int.from_bytes(table[index * 16 + 8:index * 16 + 16], "little")
+                count = min(length, len(pipe.data) - copied)
+                if count == 0:
+                    continue
+                if not any(low <= base and base + count <= high for low, high in writable_ranges):
+                    if copied == 0:
+                        return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                    break
+                copied += count
+                if copied == len(pipe.data):
+                    break
+            output = bytes(pipe.data[:copied])
+            del pipe.data[:copied]
+            return BootstrapSyscallResult(True, return_value=copied, output=output)
         if syscall_number == LINUX_SYS_CLOCK_NANOSLEEP:
             # arg2 is (tv_sec, tv_nsec) as signed values, as for nanosleep.
             if arg0 != LINUX_CLOCK_REALTIME and arg0 not in LINUX_MONOTONIC_CLOCKS:
@@ -1246,6 +1297,12 @@ class BootstrapSyscallState:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             if self.fd_kind[arg0] != "console":
+                # M287: FIONREAD counts the bytes buffered in the pipe.
+                if arg1 & 0xFFFFFFFF == LINUX_FIONREAD:
+                    if not any(low <= arg2 and arg2 + 4 <= high for low, high in writable_ranges):
+                        return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                    count = len(self.pipes[self.fd_kind[arg0][1]].data)
+                    return BootstrapSyscallResult(True, return_value=0, output=count.to_bytes(4, "little"))
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOTTY)
             request = arg1 & 0xFFFFFFFF
             def writable(size):
@@ -1297,6 +1354,9 @@ class BootstrapSyscallState:
         if syscall_number == LINUX_SYS_WRITEV:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            kind = self.fd_kind[arg0]
+            if kind != "console" and kind[0] != "w":
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             if arg2 == 0:
                 return BootstrapSyscallResult(True, return_value=0)
             if arg2 > 1024:
@@ -1318,6 +1378,22 @@ class BootstrapSyscallState:
                     if chunk is None:
                         return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
                     output += chunk
+            if kind != "console":
+                # M287: gather into the pipe, as write does (M286).
+                pipe = self.pipes[kind[1]]
+                if not output:
+                    return BootstrapSyscallResult(True, return_value=0)
+                if pipe.readers == 0:
+                    if self.sigactions.get(LINUX_SIGPIPE, (0, 0, 0, 0))[0] == 0:
+                        self.exited = True
+                        self.exit_status = 128 + LINUX_SIGPIPE
+                        return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EPIPE)
+                count = min(len(output), LINUX_PIPE_CAPACITY - len(pipe.data))
+                if count == 0:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EAGAIN)
+                pipe.data += output[:count]
+                return BootstrapSyscallResult(True, return_value=count)
             if output:
                 self.write_count += 1
             return BootstrapSyscallResult(True, return_value=len(output), output=output)
@@ -1405,6 +1481,16 @@ class BootstrapSyscallState:
                 if kind[0] == "r":
                     return BootstrapSyscallResult(True, return_value=LINUX_O_NONBLOCK if pipe.nonblock_read else 0)
                 return BootstrapSyscallResult(True, return_value=1 | (LINUX_O_NONBLOCK if pipe.nonblock_write else 0))
+            if arg1 == LINUX_F_SETFL:
+                # M287: only O_NONBLOCK changes anything (on a pipe end).
+                kind = self.fd_kind[arg0]
+                if kind != "console":
+                    pipe = self.pipes[kind[1]]
+                    if kind[0] == "r":
+                        pipe.nonblock_read = bool(arg2 & LINUX_O_NONBLOCK)
+                    else:
+                        pipe.nonblock_write = bool(arg2 & LINUX_O_NONBLOCK)
+                return BootstrapSyscallResult(True, return_value=0)
             if arg1 == LINUX_F_GETFD:
                 return BootstrapSyscallResult(True, return_value=LINUX_FD_CLOEXEC if self.fds[arg0] else 0)
             if arg1 == LINUX_F_SETFD:
@@ -1456,8 +1542,15 @@ class BootstrapSyscallState:
                         revents = 0
                         if fd >= 0 and fd not in self.fds:
                             revents = LINUX_POLLNVAL
-                        elif fd >= 0:
+                        elif fd >= 0 and self.fd_kind[fd] == "console":
                             revents = events & LINUX_POLLOUT
+                        elif fd >= 0 and self.fd_kind[fd][0] == "r":
+                            pipe = self.pipes[self.fd_kind[fd][1]]
+                            revents = (events & LINUX_POLLIN if pipe.data else 0) | (LINUX_POLLHUP if pipe.writers == 0 else 0)
+                        elif fd >= 0:
+                            pipe = self.pipes[self.fd_kind[fd][1]]
+                            space = len(pipe.data) < LINUX_PIPE_CAPACITY
+                            revents = (events & LINUX_POLLOUT if space else 0) | (LINUX_POLLERR if pipe.readers == 0 else 0)
                         out[index * 8 + 6:index * 8 + 8] = revents.to_bytes(2, "little")
                         ready += 1 if revents else 0
                     return BootstrapSyscallResult(True, return_value=ready, output=bytes(out))
@@ -1717,7 +1810,8 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             for start, limit in writable_ranges:
                 if start <= arg4 and arg4 + LINUX_STATX_SIZE <= limit:
-                    return BootstrapSyscallResult(True, return_value=0, output=linux_tty_statx_bytes())
+                    statx = linux_tty_statx_bytes() if self.fd_kind[arg0 & 0xFFFFFFFF] == "console" else linux_fifo_statx_bytes()
+                    return BootstrapSyscallResult(True, return_value=0, output=statx)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_NEWFSTATAT:
             # M270: an empty path with AT_EMPTY_PATH is fstat(dirfd); any
@@ -1740,7 +1834,8 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             for start, limit in writable_ranges:
                 if start <= arg1 and arg1 + LINUX_STAT_SIZE <= limit:
-                    return BootstrapSyscallResult(True, return_value=0, output=linux_tty_stat_bytes())
+                    stat = linux_tty_stat_bytes() if self.fd_kind[arg0] == "console" else linux_fifo_stat_bytes()
+                    return BootstrapSyscallResult(True, return_value=0, output=stat)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_LSEEK:
             if arg0 not in self.fds:

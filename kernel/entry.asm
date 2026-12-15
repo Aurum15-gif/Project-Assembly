@@ -7948,6 +7948,8 @@ kernel_user_exit_handler:
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    mov r15d, eax
     mov r13, [rbx + IRQ_FRAME_R8_OFFSET]
     mov rdi, r13
     mov esi, LINUX_STATX_SIZE
@@ -7964,6 +7966,11 @@ kernel_user_exit_handler:
     mov dword [r13 + 16], 1
     mov word [r13 + 28], LINUX_TTY_MODE
     mov dword [r13 + 128], LINUX_TTY_RDEV_MAJOR
+    cmp r15d, LINUX_FD_CONSOLE
+    je .sys_ret_zero
+    mov dword [r13 + 4], LINUX_PIPE_CAPACITY
+    mov word [r13 + 28], LINUX_FIFO_MODE
+    mov dword [r13 + 128], 0
     jmp .sys_ret_zero
 
 .sys_newfstatat:
@@ -7987,6 +7994,8 @@ kernel_user_exit_handler:
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    mov r15d, eax
     mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
     mov r13, rdi
     mov esi, LINUX_STAT_SIZE
@@ -8000,10 +8009,13 @@ kernel_user_exit_handler:
     ; M246: fstat on fds 0-2 describes the serial console as a terminal
     ; (S_IFCHR, /dev/pts/0) so libc picks line buffering for stdout.
     ; M285: any open descriptor (all of them are the console).
+    ; M287: a pipe end is a FIFO (R15D holds the descriptor type).
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    mov r15d, eax
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
     mov esi, LINUX_STAT_SIZE
     call kernel_user_range_writable
@@ -8024,6 +8036,11 @@ kernel_user_exit_handler:
     mov dword [r13 + LINUX_STAT_MODE_OFFSET], LINUX_TTY_MODE
     mov qword [r13 + LINUX_STAT_RDEV_OFFSET], LINUX_TTY_RDEV
     mov qword [r13 + LINUX_STAT_BLKSIZE_OFFSET], LINUX_TTY_BLKSIZE
+    cmp r15d, LINUX_FD_CONSOLE
+    je .sys_ret_zero
+    mov dword [r13 + LINUX_STAT_MODE_OFFSET], LINUX_FIFO_MODE
+    mov qword [r13 + LINUX_STAT_RDEV_OFFSET], 0
+    mov qword [r13 + LINUX_STAT_BLKSIZE_OFFSET], LINUX_PIPE_CAPACITY
     jmp .sys_ret_zero
 
 .sys_clock_getres:
@@ -8246,6 +8263,8 @@ kernel_user_exit_handler:
     je .sys_fcntl_getfd
     cmp rax, LINUX_F_SETFD
     je .sys_fcntl_setfd
+    cmp rax, LINUX_F_SETFL
+    je .sys_fcntl_setfl
     cmp rax, LINUX_F_DUPFD
     je .sys_fcntl_dupfd
     cmp rax, LINUX_F_DUPFD_CLOEXEC
@@ -8266,6 +8285,29 @@ kernel_user_exit_handler:
     cmovnz esi, eax
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_store
+    jmp .sys_ret_zero
+.sys_fcntl_setfl:
+    ; M287: F_SETFL changes only O_NONBLOCK, and only on a pipe end (the
+    ; flag belongs to that end, shared by every descriptor for it).
+    cmp r15d, LINUX_FD_CONSOLE
+    je .sys_ret_zero
+    mov eax, r15d
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_PIPE_SIZE
+    lea rcx, [rel kernel_user_pipes]
+    add rcx, rax
+    mov edx, LINUX_PIPE_NONBLOCK_READ
+    test r15d, LINUX_FD_PIPE_READ
+    jnz .sys_fcntl_setfl_bit
+    mov edx, LINUX_PIPE_NONBLOCK_WRITE
+.sys_fcntl_setfl_bit:
+    test qword [rbx + IRQ_FRAME_RDX_OFFSET], LINUX_O_NONBLOCK
+    jz .sys_fcntl_setfl_clear
+    or [rcx + LINUX_PIPE_FLAGS_OFFSET], dl
+    jmp .sys_ret_zero
+.sys_fcntl_setfl_clear:
+    not edx
+    and [rcx + LINUX_PIPE_FLAGS_OFFSET], dl
     jmp .sys_ret_zero
 .sys_fcntl_dupfd:
     xor r14d, r14d
@@ -8412,8 +8454,42 @@ kernel_user_exit_handler:
     call kernel_user_fd_state
     xor ecx, ecx
     test eax, eax
-    jnz .sys_poll_std
+    jnz .sys_poll_open
     mov ecx, LINUX_POLLNVAL
+    jmp .sys_poll_store
+.sys_poll_open:
+    and eax, LINUX_FD_TYPE_MASK
+    cmp eax, LINUX_FD_CONSOLE
+    je .sys_poll_std
+    ; M287: a pipe read end is readable with buffered bytes and reports
+    ; POLLHUP once no writer is left; a write end is writable with free
+    ; space and reports POLLERR once no reader is left.
+    mov edx, eax
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_PIPE_SIZE
+    lea r12, [rel kernel_user_pipes]
+    add r12, rax
+    movzx ecx, word [r13 + 4]
+    test edx, LINUX_FD_PIPE_READ
+    jz .sys_poll_pipe_write
+    and ecx, LINUX_POLLIN
+    cmp dword [r12 + LINUX_PIPE_COUNT_OFFSET], 0
+    jne .sys_poll_pipe_read_hup
+    xor ecx, ecx
+.sys_poll_pipe_read_hup:
+    cmp byte [r12 + LINUX_PIPE_WRITERS_OFFSET], 0
+    jne .sys_poll_store
+    or ecx, LINUX_POLLHUP
+    jmp .sys_poll_store
+.sys_poll_pipe_write:
+    and ecx, LINUX_POLLOUT
+    cmp dword [r12 + LINUX_PIPE_COUNT_OFFSET], LINUX_PIPE_CAPACITY
+    jb .sys_poll_pipe_write_err
+    xor ecx, ecx
+.sys_poll_pipe_write_err:
+    cmp byte [r12 + LINUX_PIPE_READERS_OFFSET], 0
+    jne .sys_poll_store
+    or ecx, LINUX_POLLERR
     jmp .sys_poll_store
 .sys_poll_std:
     movzx ecx, word [r13 + 4]
@@ -8626,6 +8702,7 @@ kernel_user_exit_handler:
     add r13, rax
     cmp byte [r13 + LINUX_PIPE_READERS_OFFSET], 0
     jne .sys_write_pipe_reader
+.sys_write_pipe_noreader:
     lea rcx, [rel kernel_user_sigactions]
     cmp qword [rcx + (LINUX_SIGPIPE - 1) * 32], 0
     jne .sys_write_pipe_epipe
@@ -8735,10 +8812,84 @@ kernel_user_exit_handler:
 
 .sys_readv:
     ; M258: readv on fds 0-2 reports end of input, like read (M247).
+    ; M287: readv on a pipe read end scatters its bytes over the iovecs.
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    cmp eax, LINUX_FD_CONSOLE
+    je .sys_readv_console
+    test eax, LINUX_FD_PIPE_READ
+    jz .sys_ret_ebadf
+    mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
+    cmp r14, LINUX_IOV_MAX
+    ja .sys_dup_einval
+    test r14, r14
+    jz .sys_ret_zero
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_PIPE_SIZE
+    lea r13, [rel kernel_user_pipes]
+    add r13, rax
+    cmp dword [r13 + LINUX_PIPE_COUNT_OFFSET], 0
+    jne .sys_readv_pipe_table
+    cmp byte [r13 + LINUX_PIPE_WRITERS_OFFSET], 0
+    je .sys_ret_zero
+    jmp .sys_pipe_eagain
+.sys_readv_pipe_table:
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rsi, r14
+    shl rsi, 4
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 0   ; bytes copied so far
+    mov r12, [rbx + IRQ_FRAME_RSI_OFFSET]
+    xor r15d, r15d
+.sys_readv_pipe_iov:
+    cmp r15, r14
+    jae .sys_readv_pipe_done
+    cmp dword [r13 + LINUX_PIPE_COUNT_OFFSET], 0
+    je .sys_readv_pipe_done
+    mov rsi, [r12 + 8]
+    mov eax, [r13 + LINUX_PIPE_COUNT_OFFSET]
+    cmp rsi, rax
+    cmova rsi, rax
+    test rsi, rsi
+    jz .sys_readv_pipe_next
+    mov rdi, [r12]
+    call kernel_user_range_writable
+    test eax, eax
+    jnz .sys_readv_pipe_copy
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], 0
+    je .sys_misc_efault
+    jmp .sys_readv_pipe_done
+.sys_readv_pipe_copy:
+    mov rsi, [r12 + 8]                  ; recompute the chunk after the call
+    mov eax, [r13 + LINUX_PIPE_COUNT_OFFSET]
+    cmp rsi, rax
+    cmova rsi, rax
+    add [rbx + IRQ_FRAME_RAX_OFFSET], rsi
+    sub [r13 + LINUX_PIPE_COUNT_OFFSET], esi
+    mov rdi, [r12]
+    mov edx, [r13 + LINUX_PIPE_HEAD_OFFSET]
+.sys_readv_pipe_byte:
+    movzx eax, byte [r13 + rdx]
+    mov [rdi], al
+    inc rdi
+    inc edx
+    and edx, LINUX_PIPE_CAPACITY - 1
+    dec rsi
+    jnz .sys_readv_pipe_byte
+    mov [r13 + LINUX_PIPE_HEAD_OFFSET], edx
+.sys_readv_pipe_next:
+    add r12, LINUX_IOVEC_SIZE
+    inc r15
+    jmp .sys_readv_pipe_iov
+.sys_readv_pipe_done:
+    xor eax, eax
+    jmp .user_exit_return
+.sys_readv_console:
     cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], LINUX_IOV_MAX
     jbe .sys_ret_zero
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
@@ -9438,6 +9589,11 @@ kernel_user_exit_handler:
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    cmp eax, LINUX_FD_CONSOLE
+    je .sys_writev_fd_ok
+    test eax, LINUX_FD_PIPE_WRITE       ; M287: a pipe write end gathers too
+    jz .sys_ret_ebadf
 .sys_writev_fd_ok:
     mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
     test r14, r14
@@ -9475,6 +9631,11 @@ kernel_user_exit_handler:
 .sys_writev_emit:
     test r13, r13
     jz .sys_writev_zero
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    and eax, LINUX_FD_TYPE_MASK
+    cmp eax, LINUX_FD_CONSOLE
+    jne .sys_writev_pipe
     mov r12, [rbx + IRQ_FRAME_RSI_OFFSET]
     xor r15d, r15d
 .sys_writev_write:
@@ -9492,6 +9653,51 @@ kernel_user_exit_handler:
 .sys_writev_written:
     inc qword [rel kernel_user_write_count]
     mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
+    xor eax, eax
+    jmp .user_exit_return
+.sys_writev_pipe:
+    ; M287: gather the validated iovecs into the pipe, as write does (M286):
+    ; SIGPIPE with no reader, -EAGAIN when full, short when nearly full.
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_PIPE_SIZE
+    lea r13, [rel kernel_user_pipes]
+    add r13, rax
+    cmp byte [r13 + LINUX_PIPE_READERS_OFFSET], 0
+    je .sys_write_pipe_noreader
+    mov eax, [r13 + LINUX_PIPE_COUNT_OFFSET]
+    cmp eax, LINUX_PIPE_CAPACITY
+    jae .sys_pipe_eagain
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax  ; count before, for the result
+    mov r12, [rbx + IRQ_FRAME_RSI_OFFSET]
+    xor r15d, r15d
+.sys_writev_pipe_iov:
+    cmp r15, r14
+    jae .sys_writev_pipe_done
+    mov rsi, [r12]
+    mov rcx, [r12 + 8]
+.sys_writev_pipe_byte:
+    test rcx, rcx
+    jz .sys_writev_pipe_next
+    mov eax, [r13 + LINUX_PIPE_COUNT_OFFSET]
+    cmp eax, LINUX_PIPE_CAPACITY
+    jae .sys_writev_pipe_done
+    mov edx, [r13 + LINUX_PIPE_HEAD_OFFSET]
+    add edx, eax
+    and edx, LINUX_PIPE_CAPACITY - 1
+    movzx eax, byte [rsi]
+    mov [r13 + rdx], al
+    inc dword [r13 + LINUX_PIPE_COUNT_OFFSET]
+    inc rsi
+    dec rcx
+    jmp .sys_writev_pipe_byte
+.sys_writev_pipe_next:
+    add r12, LINUX_IOVEC_SIZE
+    inc r15
+    jmp .sys_writev_pipe_iov
+.sys_writev_pipe_done:
+    mov eax, [r13 + LINUX_PIPE_COUNT_OFFSET]
+    sub rax, [rbx + IRQ_FRAME_RAX_OFFSET]
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
 .sys_writev_zero:
@@ -9723,7 +9929,7 @@ kernel_user_exit_handler:
     jz .sys_ret_ebadf
     and eax, LINUX_FD_TYPE_MASK
     cmp eax, LINUX_FD_CONSOLE
-    jne .sys_ioctl_notty
+    jne .sys_ioctl_pipe
     mov eax, [rbx + IRQ_FRAME_RSI_OFFSET]
     mov r13, [rbx + IRQ_FRAME_RDX_OFFSET]
     cmp eax, LINUX_TCGETS
@@ -9827,6 +10033,23 @@ kernel_user_exit_handler:
     test eax, eax
     jz .sys_misc_efault
     mov dword [r13], LINUX_INIT_PID
+    jmp .sys_ret_zero
+.sys_ioctl_pipe:
+    ; M287: FIONREAD on a pipe end counts its buffered bytes.
+    cmp dword [rbx + IRQ_FRAME_RSI_OFFSET], LINUX_FIONREAD
+    jne .sys_ioctl_notty
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_PIPE_SIZE
+    lea r14, [rel kernel_user_pipes]
+    add r14, rax
+    mov r13, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov rdi, r13
+    mov esi, 4
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov eax, [r14 + LINUX_PIPE_COUNT_OFFSET]
+    mov [r13], eax
     jmp .sys_ret_zero
 .sys_ioctl_notty:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOTTY
