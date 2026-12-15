@@ -78,6 +78,11 @@ A standalone Python reproduction of the dirent scan passed valid-hit, valid-miss
 malformed-hit, and malformed-miss cases. This probe is supplemental and is not
 a run of the repository reference-model test suite.
 
+A supplemental standalone Python probe passed modern-layout hits and misses,
+invalid active file-type rejection, ignored deleted-entry type bytes, legacy
+16-bit name-length decoding, and rejection of overlong legacy names. This probe
+did not run the repository reference-model test suite.
+
 Validation note: this environment has no local repository checkout, NASM,
 QEMU or OVMF. The new host tests, `make check`, native build and QEMU boot
 regression have not been run here. Do not merge this change until those checks
