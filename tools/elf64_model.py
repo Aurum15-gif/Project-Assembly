@@ -754,6 +754,8 @@ LINUX_SYS_GETRUSAGE = 98
 LINUX_SYS_FCNTL = 72
 LINUX_SYS_SYSINFO = 99
 LINUX_SYS_TIMES = 100
+LINUX_SYS_CLOCK_GETRES = 229
+LINUX_SYS_TIME = 201
 LINUX_USER_HZ = 100
 LINUX_TMS_SIZE = 32
 LINUX_SYS_GETPGRP = 111
@@ -1040,6 +1042,23 @@ class BootstrapSyscallState:
             return BootstrapSyscallResult(True, return_value=self.current_break)
         if syscall_number in LINUX_NO_FS_PATH_SYSCALLS:
             return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+        if syscall_number == LINUX_SYS_CLOCK_GETRES:
+            if arg0 != LINUX_CLOCK_REALTIME and arg0 not in LINUX_MONOTONIC_CLOCKS:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg1 == 0:
+                return BootstrapSyscallResult(True, return_value=0)
+            for start, limit in writable_ranges:
+                if start <= arg1 and arg1 + 16 <= limit:
+                    return BootstrapSyscallResult(True, return_value=0, output=bytes(8) + (1).to_bytes(8, "little"))
+            return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+        if syscall_number == LINUX_SYS_TIME:
+            seconds = self.boot_epoch_seconds + (self.monotonic_ns or 0) // 1_000_000_000
+            if arg0 == 0:
+                return BootstrapSyscallResult(True, return_value=seconds)
+            for start, limit in writable_ranges:
+                if start <= arg0 and arg0 + 8 <= limit:
+                    return BootstrapSyscallResult(True, return_value=seconds, output=seconds.to_bytes(8, "little"))
+            return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_TIMES:
             output = b""
             if arg0:

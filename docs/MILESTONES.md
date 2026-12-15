@@ -267,3 +267,4 @@ Notes:
 | M252 | fcntl on fds 0-2: F_GETFL reports O_RDWR, F_GETFD/F_SETFD succeed, other commands -EINVAL, other fds -EBADF; umask swaps the file-creation mask (default 022) and returns the previous one | main commits |
 | M253 | sysinfo reports uptime from the calibrated TSC, total/free RAM from the page allocator (mem_unit = one 4 KiB page) and one process; load averages, swap and shared/buffer RAM are zero; a bad buffer gets -EFAULT | main commits |
 | M254 | times zeroes struct tms (no CPU accounting) and returns USER_HZ ticks since TSC calibration; getpgrp, getpgid and getsid report pid 1 (the process leads its own group and session), -ESRCH for other pids | main commits |
+| M255 | clock_getres reports 1 ns for REALTIME, MONOTONIC, MONOTONIC_RAW and BOOTTIME (-EINVAL otherwise); time returns RTC boot epoch plus TSC uptime in seconds and stores it at a non-null tloc; bad buffers get -EFAULT | main commits |

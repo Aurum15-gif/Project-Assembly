@@ -397,6 +397,8 @@ endstruc
 %define LINUX_SYS_FCNTL        72
 %define LINUX_SYS_SYSINFO      99
 %define LINUX_SYS_TIMES        100
+%define LINUX_SYS_CLOCK_GETRES 229
+%define LINUX_SYS_TIME         201
 %define LINUX_USER_HZ          100
 %define LINUX_TMS_SIZE         32
 %define LINUX_SYS_GETPGRP      111
