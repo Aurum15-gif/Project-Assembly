@@ -10,8 +10,9 @@ ext4/NVMe cache.
   superblock's 64-bit-aware `s_blocks_count` is cached; the inline extent root
   must have bounded entry count/capacity, a leaf header, and an initialized
   non-empty first extent beginning at logical block zero. Its complete physical
-  range must fit inside the filesystem block count; unwritten extents are not
-  read as data.
+  range must fit inside the filesystem block count. Shared ext4 block read/write
+  wrappers also reject out-of-range filesystem blocks and LBA-shift overflow;
+  unwritten extents are not read as data.
 - A bounded ext4 dirent scanner validates record lengths, alignment, bounds and
   name lengths before comparing a single component. It decodes the 8-bit
   name-length/8-bit file-type layout when the ext4 `FILETYPE` incompat feature
@@ -66,9 +67,10 @@ ext4/NVMe cache.
   regular-file slots in both opening orders, check that further opens return
   `EMFILE` without leaking an fd, and verify both a directory slot and the
   high-index regular-file slot are released and reused after close.
-- Host reference tests also validate inline extent entry counts, maximum capacity,
-  depth, first logical block, initialized extent length, and nonzero physical
-  start blocks. They also cover relative openat, dot-prefixes, repeated
+- Host reference tests cover ext4 block-to-LBA bounds for 512/1024/2048/4096-byte
+  block shifts, filesystem-end boundaries and arithmetic overflow, alongside
+  inline extent entry counts/capacity, depth, logical start, initialized length,
+  and nonzero physical start. They also cover relative openat, dot-prefixes, repeated
   separators, trailing-slash `ENOTDIR`, empty paths, missing prefixes, and a
   syscall-level `EIO` check proving that a malformed root dirent is detected
   even when the requested component is absent from the one-file cache; the
@@ -91,11 +93,11 @@ A standalone Python reproduction of the dirent scan passed valid-hit, valid-miss
 malformed-hit, and malformed-miss cases. This probe is supplemental and is not
 a run of the repository reference-model test suite.
 
-A supplemental standalone Python probe passed 18 assertions for inline extent
-header validation and physical range bounds, including an extent ending exactly
-at `s_blocks_count`, and rejection of a first block or extent end beyond the
-filesystem. Dirent probes separately covered active-name byte/length and inode-
-range validation. These probes did not run the repository reference-model suite.
+A supplemental standalone Python probes passed 18 inline-extent assertions and
+13 block-to-LBA assertions, including the exact filesystem-end boundary, 512/
+1024/2048/4096-byte block shifts, filesystem block overflow, and 64-bit LBA
+conversion overflow. Dirent probes separately covered active-name byte/length
+and inode-range validation. These probes did not run the repository suite.
 
 Validation note: this environment has no local repository checkout, NASM,
 QEMU or OVMF. The new host tests, `make check`, native build and QEMU boot

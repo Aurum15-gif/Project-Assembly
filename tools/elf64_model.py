@@ -1245,6 +1245,23 @@ def linux_ext4_dir_stat_bytes(opened: BootstrapDirectory) -> bytes:
     return bytes(buf)
 
 
+def linux_ext4_block_to_lba(
+    block: int,
+    block_count: int,
+    lba_shift: int,
+) -> int:
+    """Convert one in-range ext4 block to an NVMe LBA without overflow."""
+    if not 0 <= block <= 0xFFFFFFFFFFFFFFFF:
+        return -LINUX_EIO
+    if not 0 < block_count <= 0xFFFFFFFFFFFFFFFF or block >= block_count:
+        return -LINUX_EIO
+    if not 0 <= lba_shift <= 3:
+        return -LINUX_EIO
+    if block > (0xFFFFFFFFFFFFFFFF >> lba_shift):
+        return -LINUX_EIO
+    return block << lba_shift
+
+
 def linux_ext4_first_extent_block(
     inode_block_area: bytes,
     *,

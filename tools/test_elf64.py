@@ -249,6 +249,7 @@ from elf64_model import (
     LINUX_ENOENT,
     LINUX_EIO,
     linux_ext4_first_extent_block,
+    linux_ext4_block_to_lba,
     linux_ext4_root_lookup,
     linux_ext4_fixture_root_directory,
     LINUX_EPERM,
@@ -3125,6 +3126,32 @@ class BootstrapSyscallTests(unittest.TestCase):
             arg2=5, writable_ranges=stack,
         )
         self.assertEqual((first.return_value, first.output), (5, ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA[:5]))
+
+    def test_ext4_block_to_lba_checks_filesystem_and_integer_bounds(self) -> None:
+        self.assertEqual(linux_ext4_block_to_lba(0, 1, 3), 0)
+        self.assertEqual(linux_ext4_block_to_lba(15, 16, 3), 120)
+        self.assertEqual(linux_ext4_block_to_lba(15, 16, 0), 15)
+        self.assertEqual(linux_ext4_block_to_lba(15, 16, 1), 30)
+        self.assertEqual(linux_ext4_block_to_lba(15, 16, 2), 60)
+        self.assertEqual(
+            linux_ext4_block_to_lba(16, 16, 3),
+            -LINUX_EIO,
+        )
+        self.assertEqual(linux_ext4_block_to_lba(-1, 16, 3), -LINUX_EIO)
+        self.assertEqual(linux_ext4_block_to_lba(1 << 64, 1 << 64, 3), -LINUX_EIO)
+        self.assertEqual(linux_ext4_block_to_lba(0, 0, 3), -LINUX_EIO)
+        self.assertEqual(linux_ext4_block_to_lba(0, 1, -1), -LINUX_EIO)
+        self.assertEqual(linux_ext4_block_to_lba(0, 1, 4), -LINUX_EIO)
+
+        maximum_block = 0xFFFFFFFFFFFFFFFF >> 3
+        self.assertEqual(
+            linux_ext4_block_to_lba(maximum_block, maximum_block + 1, 3),
+            maximum_block << 3,
+        )
+        self.assertEqual(
+            linux_ext4_block_to_lba(maximum_block + 1, maximum_block + 2, 3),
+            -LINUX_EIO,
+        )
 
     def test_ext4_inline_first_extent_validation(self) -> None:
         def extent_tree(*, entries: int = 1, maximum: int = 4, depth: int = 0,

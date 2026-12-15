@@ -5651,19 +5651,39 @@ nvme_io_transfer_lba:
 
 ; ext4_read_block(RDI=buffer, RSI=filesystem block) -> EAX=0 on success.
 ext4_read_block:
+    ; Every filesystem block read must lie within s_blocks_count and convert
+    ; to an NVMe LBA without 64-bit overflow.
+    cmp rsi, [rel ext4_block_count]
+    jae .read_block_bad
     mov ecx, [rel ext4_lba_shift]
+    mov rax, -1
+    shr rax, cl
+    cmp rsi, rax
+    ja .read_block_bad
     shl rsi, cl
     mov edx, [rel ext4_lbas_per_block]
     dec edx
     jmp nvme_io_read_lba
+.read_block_bad:
+    mov eax, 1
+    ret
 
 ; ext4_write_block(RDI=buffer, RSI=filesystem block) -> EAX=0 on success.
 ext4_write_block:
+    cmp rsi, [rel ext4_block_count]
+    jae .write_block_bad
     mov ecx, [rel ext4_lba_shift]
+    mov rax, -1
+    shr rax, cl
+    cmp rsi, rax
+    ja .write_block_bad
     shl rsi, cl
     mov edx, [rel ext4_lbas_per_block]
     dec edx
     jmp nvme_io_write_lba
+.write_block_bad:
+    mov eax, 1
+    ret
 
 ; ext4_load_inode(EDI=inode number) -> RAX=pointer to the inode inside
 ; ext4_inode_block, or zero. Only inodes described by the cached group
