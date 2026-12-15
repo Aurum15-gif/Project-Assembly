@@ -251,6 +251,7 @@ from elf64_model import (
     linux_ext4_first_extent_block,
     linux_ext4_inode_location,
     linux_ext4_inode_owner_ids,
+    linux_ext4_inode_blocks_512,
     linux_ext4_validate_incompat_features,
     linux_ext4_validate_creator_os,
     linux_ext4_block_to_lba,
@@ -3377,6 +3378,27 @@ class BootstrapSyscallTests(unittest.TestCase):
             )
         self.assertEqual(linux_ext4_validate_incompat_features(-1), -LINUX_EIO)
         self.assertEqual(linux_ext4_validate_incompat_features(1 << 32), -LINUX_EIO)
+
+    def test_ext4_i_blocks_uses_full_48_bits_and_huge_file_units(self) -> None:
+        raw_inode = bytearray(128)
+        struct.pack_into("<I", raw_inode, 0x1C, 0x12345678)
+        struct.pack_into("<H", raw_inode, 0x74, 0xABCD)
+        expected_sectors = 0xABCD12345678
+        self.assertEqual(linux_ext4_inode_blocks_512(bytes(raw_inode), 4096, 0), expected_sectors)
+
+        # The huge-file inode flag changes i_blocks units from sectors to
+        # filesystem blocks, which stat reports as 512-byte sectors.
+        struct.pack_into("<I", raw_inode, 0x20, 0x00040000)
+        self.assertEqual(linux_ext4_inode_blocks_512(bytes(raw_inode), 4096, 0x8), expected_sectors * 8)
+        self.assertEqual(linux_ext4_inode_blocks_512(bytes(raw_inode), 1024, 0x8), expected_sectors * 2)
+        self.assertEqual(linux_ext4_inode_blocks_512(bytes(raw_inode), 4096, 0), -LINUX_EIO)
+        self.assertEqual(linux_ext4_inode_blocks_512(bytes(127), 4096, 0), -LINUX_EIO)
+        self.assertEqual(linux_ext4_inode_blocks_512(bytes(128), 512, 0), -LINUX_EIO)
+        self.assertEqual(linux_ext4_inode_blocks_512(bytes(128), 4096, -1), -LINUX_EIO)
+
+        normal = bytearray(128)
+        struct.pack_into("<I", normal, 0x1C, 8)
+        self.assertEqual(linux_ext4_inode_blocks_512(bytes(normal), 4096, 0x8), 8)
 
     def test_ext4_inode_owner_ids_preserve_high_halves_in_stat(self) -> None:
         raw_inode = bytearray(128)
