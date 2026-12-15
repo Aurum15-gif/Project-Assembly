@@ -352,6 +352,8 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_kernel_root_walk_ready",
             "serial_kernel_root_isolation_ready",
             "serial_nvme_registers_ready",
+            "serial_nvme_enabled",
+            "serial_nvme_identify_ready",
             "serial_kernel_elf64_plan_ready",
             "serial_kernel_elf64_page_plan_ready",
             "serial_kernel_elf64_backing_ready",

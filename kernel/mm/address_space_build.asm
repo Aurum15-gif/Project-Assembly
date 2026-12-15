@@ -146,7 +146,10 @@ address_space_build_validate_mapping_owner:
     test rax, rax
     jz .mapping_owner_done_no
     cmp r12, rax
-    jne .mapping_owner_done_no
+    jb .mapping_owner_done_no
+    add rax, 0x2000                 ; NVME_CLAIM_BYTES: register + doorbell pages
+    cmp r12, rax
+    jae .mapping_owner_done_no
     cmp r14d, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
     jne .mapping_owner_done_no
     mov dword [rel address_space_build_owner_detail], 0x454D564E

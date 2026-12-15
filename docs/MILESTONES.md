@@ -233,3 +233,4 @@ Notes:
 | M218 | Discover the NVMe controller and report its 64-bit BAR0; QEMU gets an emulated NVMe drive | main commits |
 | M219 | Run NVMe discovery before the MMIO registry and claim BAR0 register/doorbell pages as exclusive UC MMIO (alias-guarded, mapping pre-authorized) | main commits |
 | M220 | Map the claimed NVMe BAR0 register page UC in the kernel root (guarded ledger transaction) and read CAP/VS after CR3 handoff | main commits |
+| M221 | Map the NVMe doorbell page, enable bus mastering, reset/enable the controller with a 16-entry admin queue pair, and complete Identify Controller by polling | main commits |

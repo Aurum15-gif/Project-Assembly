@@ -112,6 +112,8 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: kernel root self-walk via high direct map verified code RX, stack RW+NX, and root-table alias",
     "Project Assembly: firmware root page and null page are not present in the live kernel root",
     "Project Assembly: NVMe controller registers readable; version 1.0 or newer",
+    "Project Assembly: NVMe controller enabled with a 16-entry admin queue pair",
+    "Project Assembly: NVMe Identify Controller completed; model: ",
     ELF64_PLAN_READY_MARKER,
     ELF64_PAGE_PLAN_READY_MARKER,
     ELF64_BACKING_READY_MARKER,
