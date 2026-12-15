@@ -744,6 +744,8 @@ LINUX_SYS_MIGRATE_PAGES = 256
 LINUX_SYS_MOVE_PAGES = 279
 LINUX_SYS_MSEAL = 462
 LINUX_SYS_QUOTACTL = 179
+LINUX_SYS_USELIB = 134
+LINUX_SYS_USTAT = 136
 LINUX_SYS_PIDFD_SEND_SIGNAL = 424
 LINUX_SYS_PIDFD_GETFD = 438
 LINUX_SYS_PROCESS_MRELEASE = 448
@@ -2800,6 +2802,12 @@ class BootstrapSyscallState:
             if pidfd_flags[syscall_number] & 0xFFFFFFFF:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+        if syscall_number == LINUX_SYS_USELIB:
+            # M339: there are no library files.
+            return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))
+        if syscall_number == LINUX_SYS_USTAT:
+            # M339: no mounted block device matches any dev.
+            return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
         if syscall_number == LINUX_SYS_QUOTACTL:
             # M338: no block devices, so no filesystem has quotas.
             command = arg0 & 0xFFFFFFFF

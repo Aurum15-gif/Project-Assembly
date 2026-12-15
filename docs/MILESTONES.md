@@ -351,3 +351,4 @@ Notes:
 | M336 | pidfd_send_signal, pidfd_getfd and process_mrelease (flags -EINVAL, no pidfds so -EBADF) | main commits |
 | M337 | mseal (flags and alignment -EINVAL, unmapped range -ENOMEM) | main commits |
 | M338 | quotactl (bad quota type -EINVAL, Q_SYNC all is 0, device path -ENOENT) | main commits |
+| M339 | uselib (path lookup to -ENOENT) and ustat (-EINVAL, no block devices) | main commits |
