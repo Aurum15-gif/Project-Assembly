@@ -1497,7 +1497,9 @@ class BootstrapSyscallState:
                 dirfd = LINUX_AT_FDCWD
             else:
                 path_address, flags = arg1, arg2 & 0xFFFFFFFF
-                dirfd = arg0
+                dirfd = arg0 & 0xFFFFFFFF
+                if dirfd & 0x80000000:
+                    dirfd -= 0x100000000
             path = bytearray()
             terminated = False
             for offset in range(LINUX_PATH_MAX):
