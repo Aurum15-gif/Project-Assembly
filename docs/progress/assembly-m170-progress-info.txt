@@ -1,0 +1,40 @@
+Milestone 170 — two-page mapping in an inactive root
+====================================================
+
+Backfilled from the legacy milestone archive during documentation consolidation. The original summary is preserved below; this migration does not add new implementation or validation claims.
+
+M170 extends the M169 single-page construction smoke by allocating one
+contiguous two-page extent owned as `PAGE_OWNER_GENERIC` and mapping it at two
+consecutive 4-KiB virtual addresses in the new inactive root. The smoke
+preflights and commits each leaf separately. The first plan must identify the
+missing intermediate path; the first full commit allocates, validates, and
+zeros those page-table pages before publishing links. The adjacent second-page
+plan must observe the existing parent chain, report a valid zero-table plan,
+and commit through the existing 4-KiB path without allocating more tables.
+
+Only after both PTE commits succeed does
+`paging_space_register_verified` validate the physical owner and translation
+of both pages and insert one sorted ledger record with a two-page extent.
+Startup then independently walks both virtual pages, checks exact physical
+translations and supervisor-RW/NX 4-KiB leaf attributes, and refreshes the
+page-access registry to the final allocator generation. The root, each of the
+two data pages, and every child table are registered only after a fresh active
+identity-alias and WB-policy check.
+
+The failure path releases the entire two-page data extent only when no leaf
+has been committed. Once either leaf is published, the data extent and every
+reachable table remain owned; the smoke does not attempt a partial free that
+could leave a live PTE referring to released memory. The target root remains
+inactive in every case.
+
+This is still a narrowly scoped construction smoke, not a complete or
+activation-ready address space. It does not populate kernel/boot mappings or a
+direct map, perform the full post-registration alias-guard scan, run the full
+address-space build/seal pipeline, or activate the root. No CR3 switch, TLB
+invalidation, AP startup, or AP resource mapping occurs.
+
+GitHub Actions run #674 (run ID `48912240051`) passed on implementation
+commit `19321e219884a49f338a16aad416d2b7bcc932d9`. The run passed source and
+ABI audits, host reference tests, native NASM assembly/link, OVMF/QEMU startup
+with the two-page marker, NMI and machine-check delivery, double-fault/IST1
+delivery, and final outcome enforcement.

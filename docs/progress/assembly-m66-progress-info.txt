@@ -1,0 +1,9 @@
+Milestone 66 — PCIe ECAM resource authorization
+===============================================
+
+Backfilled from the legacy milestone archive during documentation consolidation. The original summary is preserved below; this migration does not add new implementation or validation claims.
+
+- Added `pcie_ecam_authorize_resource`, which orders the full-aperture CPU physical-address/PAT[3]=UC preflight, strict single-descriptor UEFI MMIO ownership proof, alias-guard callback, and exclusive `MMIO_RESOURCE_KIND_ECAM` registry claim.
+- The authorization transaction validates fixed-record and dynamic inventory extents, enforces non-overlapping input/output storage, holds the alias guard while installing the registry claim, and releases the guard after both successful and failed claims.
+- A successful call returns a generation-protected MMIO registry handle. It does not install a page-table mapping, dereference ECAM, or access PCI configuration space; the handle is ownership bookkeeping, not mapping permission.
+- Added `docs/PCIE_ECAM_AUTHORIZATION.md` and 24 Python transaction/source-contract tests. Native NASM assembly/link and QEMU/OVMF boot remain separate required validation gates.

@@ -1,13 +1,12 @@
 # Milestone index
 
-This is the canonical chronological index of milestones merged to `main`. It records each milestone number and title once; the **Record** column links to the best surviving detail for that milestone.
+This is the canonical chronological index of milestones merged to `main`. It records each milestone number and title once; the **Record** column links to the primary milestone detail.
 
 - A **progress note** is the milestone's contemporaneous implementation and validation record.
-- A **historical summary** is used only when no individual progress note was preserved.
 - The implementation and native-validation archives are older technical snapshots, not current status.
 - **main commits** means the Git history is the only surviving record.
 
-Use [`../ROADMAP.md`](../ROADMAP.md) for the current stage, done-when test, and next implementation order. This index is not a status tracker for open pull requests. New milestones add one row and one `progress/assembly-m<N>-progress-info.txt` note; do not copy the same milestone summary into this archive.
+Use [`../ROADMAP.md`](../ROADMAP.md) for the current stage, done-when test, and next implementation order. This index is not a status tracker for open pull requests. New milestones add one row and one `progress/assembly-m<N>-progress-info.txt` note. That note is the primary implementation and validation record.
 
 Notes:
 - M0, M52, M77 and M78 had no milestone write-up; their titles are reconstructed from commit history.
@@ -80,33 +79,33 @@ Notes:
 | M61 | PCIe ECAM address calculation | [native validation archive](NATIVE_VALIDATION_STATUS.md) |
 | M62 | CPU physical-address-width validation for PCIe ECAM | main commits |
 | M63 | PCIe ECAM UC aperture-policy preflight | [implementation archive](IMPLEMENTATION_STATUS.md) |
-| M64 | PCIe ECAM UEFI MMIO ownership preflight | [historical summary](MILESTONE_HISTORY.md) |
-| M65 | Ownership claims, release, and generation validation | docs/MMIO_RESOURCE_REGISTRY.md |
-| M66 | Ordered preflight and exclusive claim transaction | docs/PCIE_ECAM_AUTHORIZATION.md |
+| M64 | PCIe ECAM UEFI MMIO ownership preflight | [progress note](progress/assembly-m64-progress-info.txt) |
+| M65 | Ownership claims, release, and generation validation | [progress note](progress/assembly-m65-progress-info.txt) |
+| M66 | Ordered preflight and exclusive claim transaction | [progress note](progress/assembly-m66-progress-info.txt) |
 | M67 | Exhaustive alias scan under one mutation lock | docs/PAGING_ALIAS_GUARD.md |
 | M68 | Gate mapping publication on MMIO registry and cache policy | main commits |
-| M69 | Initialize boot-time page-table root inventory | main commits |
+| M69 | Initialize boot-time page-table root inventory | [progress note](progress/assembly-m69-progress-info.txt) |
 | M70 | Quarantine inactive address-space roots | main commits |
-| M71 | Finalize empty retired address spaces | main commits |
+| M71 | Finalize empty retired address spaces | [progress note](progress/assembly-m71-progress-info.txt) |
 | M72 | Bounded retired address-space teardown orchestration | main commits |
 | M73 | SMP paging coordination and TLB shootdown | main commits |
 | M74 | BSP APIC discovery and AP-start planning | main commits |
 | M75 | AP trampoline image and launch mailbox | main commits |
-| M76 | Load AP trampoline into reserved low memory | main commits |
+| M76 | Load AP trampoline into reserved low memory | [progress note](progress/assembly-m76-progress-info.txt) |
 | M77 | AP trampoline ownership and target-mapping validation | main commits |
 | M78 | Complete AP stack and CPU-local ownership validation | main commits |
 | M79 | AP code extents and per-AP cache policy validation | main commits |
-| M80 | Transactional AP resource allocation | [historical summary](MILESTONE_HISTORY.md) |
+| M80 | Transactional AP resource allocation | [progress note](progress/assembly-m80-progress-info.txt) |
 | M81 | Transactional AP resource mapping recovery specification | [progress note](progress/assembly-m81-progress-info.txt) |
 | M82 | Pagewise AP mapping ownership and rollback model | [progress note](progress/assembly-m82-progress-info.txt) |
 | M83 | AP mapping transaction orchestration model | [progress note](progress/assembly-m83-progress-info.txt) |
 | M84 | AP mapping adapter callback ABI | [progress note](progress/assembly-m84-progress-info.txt) |
 | M85 | NASM mapping transaction adapter | docs/AP_RESOURCE_MAPPING.md |
-| M86 | Runtime AP mapping recovery entry points | docs/AP_RESOURCE_MAPPING.md |
+| M86 | Runtime AP mapping recovery entry points | [progress note](progress/assembly-m86-progress-info.txt) |
 | M87 | AP resource alias verification and initialization (source-contract validation) | [native validation archive](NATIVE_VALIDATION_STATUS.md) |
-| M88 | AP stack guard-page reservation | docs/AP_RESOURCE_MAPPING.md |
-| M89 | AP resource lifecycle coordinator | [historical summary](MILESTONE_HISTORY.md) |
-| M90 | Concrete AP resource lifecycle dispatcher (source-contract validation) | [native validation archive](NATIVE_VALIDATION_STATUS.md) |
+| M88 | AP stack guard-page reservation | [progress note](progress/assembly-m88-progress-info.txt) |
+| M89 | AP resource lifecycle coordinator | [progress note](progress/assembly-m89-progress-info.txt) |
+| M90 | Concrete AP resource lifecycle dispatcher (source-contract validation) | [progress note](progress/assembly-m90-progress-info.txt) |
 | M91 | Native prerequisite preflight regression | [native validation archive](NATIVE_VALIDATION_STATUS.md) |
 | M92 | Paired OVMF firmware preflight | [progress note](progress/assembly-m92-progress-info.txt) |
 | M93 | Isolated QEMU firmware-variable overlays | [progress note](progress/assembly-m93-progress-info.txt) |
@@ -180,19 +179,19 @@ Notes:
 | M161 | Add aligned contiguous physical page allocation | [progress note](progress/assembly-m161-progress-info.txt) |
 | M162 | Qemu page allocation runtime smoke | branch work/m162-qemu-page-allocation-runtime-smoke |
 | M163 | Zero-extend boot-map range capacity | main commits |
-| M164 | Exercise live allocator allocation and release | main commits |
-| M165 | Add live AP resource reservation smoke | main commits |
-| M166 | Preflight access registry storage for AP zero gate | main commits |
-| M167 | Runtime-check inactive-space active-root rejection | main commits |
-| M168 | Define inactive-root runtime smoke context | main commits |
-| M169 | Commit first verified mapping in inactive root | main commits |
-| M170 | Verify contiguous two-page inactive mappings | main commits |
-| M171 | Unmap two-page inactive root and reclaim tables | main commits |
-| M172 | Verify three-page interior unmap split and table reclamation | main commits |
-| M173 | Map disjoint ranges and unmap them independently | main commits |
-| M174 | Strengthen direct-map installer assembly contract tests | main commits |
-| M175 | Add composite mapping-owner context for boot ledger | main commits |
-| M176 | Gate startup on software activation readiness | main commits |
+| M164 | Exercise live allocator allocation and release | [progress note](progress/assembly-m164-progress-info.txt) |
+| M165 | Add live AP resource reservation smoke | [progress note](progress/assembly-m165-progress-info.txt) |
+| M166 | Preflight access registry storage for AP zero gate | [progress note](progress/assembly-m166-progress-info.txt) |
+| M167 | Runtime-check inactive-space active-root rejection | [progress note](progress/assembly-m167-progress-info.txt) |
+| M168 | Define inactive-root runtime smoke context | [progress note](progress/assembly-m168-progress-info.txt) |
+| M169 | Commit first verified mapping in inactive root | [progress note](progress/assembly-m169-progress-info.txt) |
+| M170 | Verify contiguous two-page inactive mappings | [progress note](progress/assembly-m170-progress-info.txt) |
+| M171 | Unmap two-page inactive root and reclaim tables | [progress note](progress/assembly-m171-progress-info.txt) |
+| M172 | Verify three-page interior unmap split and table reclamation | [progress note](progress/assembly-m172-progress-info.txt) |
+| M173 | Map disjoint ranges and unmap them independently | [progress note](progress/assembly-m173-progress-info.txt) |
+| M174 | Strengthen direct-map installer assembly contract tests | [progress note](progress/assembly-m174-progress-info.txt) |
+| M175 | Add composite mapping-owner context for boot ledger | [progress note](progress/assembly-m175-progress-info.txt) |
+| M176 | Gate startup on software activation readiness | [progress note](progress/assembly-m176-progress-info.txt) |
 | M177 | Correct direct-map range record validation | [progress note](progress/assembly-m177-progress-info.txt) |
 | M178 | Kernel-root inventory handoff preflight | [progress note](progress/assembly-m178-progress-info.txt) |
 | M179 | BSP kernel-root CR3 activation | [progress note](progress/assembly-m179-progress-info.txt) |
@@ -203,7 +202,7 @@ Notes:
 | M183 | BSP APIC timer-vector dispatch and one-second serial tick gate | [progress note](progress/assembly-m183-progress-info.txt) |
 | M184 | Bound PIT channel-2 polling in the APIC timer reference window | docs/progress + main commits |
 | M185 | Recoverable kernel breakpoint exception and QEMU IRETQ smoke | [progress note](progress/assembly-m185-progress-info.txt) |
-| M186 | Remove GitHub CLI dependency from hourly auto-merge workflow | .github/scripts/auto_merge.py + tools/test_auto_merge.py |
+| M186 | Remove GitHub CLI dependency from hourly auto-merge workflow | [progress note](progress/assembly-m186-progress-info.txt) |
 | M187 | Preemptive BSP scheduler with two alternating kernel threads | [progress note](progress/assembly-m187-progress-info.txt) |
 | M188 | Bounded BSP TLB IPI transport and real self-delivery smoke | [progress note](progress/assembly-m188-progress-info.txt) |
 | M189 | Bounded AP INIT assert/deassert transport and QEMU delivery smoke | [progress note](progress/assembly-m189-progress-info.txt) |

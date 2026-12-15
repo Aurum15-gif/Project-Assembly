@@ -59,9 +59,8 @@ Read this file at the start of every task. Follow the owner's decisions in
 - `include/` — shared assembly structures and constants.
 - `tools/` — source audits, Python reference models/tests, and QEMU tests.
 - `docs/` — subsystem contracts and design records.
-- `docs/progress/` — per-milestone notes.
-- `docs/MILESTONES.md` — milestone index.
-- `docs/MILESTONE_HISTORY.md` — consolidated historical milestone summaries.
+- `docs/progress/` — per-milestone implementation and validation notes, including backfilled older records.
+- `docs/MILESTONES.md` — the canonical milestone index.
 
 ## When changing one area, update its contract and tests
 
@@ -77,7 +76,7 @@ Read this file at the start of every task. Follow the owner's decisions in
   PR. Put its progress note in
   `docs/progress/assembly-m<N>-progress-info.txt`.
 - The current project snapshot → update the current-status section at the top
-  of `README.md`; move completed milestone detail to historical documentation.
+  of `README.md`; put completed milestone detail in its `docs/progress/` note.
 
 ## Known implementation pitfalls
 
