@@ -142,12 +142,12 @@ A standalone Python reproduction of the dirent scan passed valid-hit, valid-miss
 malformed-hit, and malformed-miss cases. This probe is supplemental and is not
 a run of the repository reference-model test suite.
 
-A standalone Python reproduction of the ext4 incompat-feature gate passed
-50 checks covering all 32 subsets of the accepted feature mask (with and
-without the required EXTENTS bit), the `CSUM_SEED`/`METADATA_CSUM` dependency,
-12 unsupported feature bits, and four out-of-range/dependency cases. This
-probe is supplemental and is not a run of the repository test suite or an
-assembly build.
+A standalone Python reproduction of the ext4 feature gate passed 53 checks
+covering all 32 subsets of the accepted incompat mask (with and without the
+required EXTENTS bit), the `CSUM_SEED`/`METADATA_CSUM` dependency, 12 unsupported
+incompat bits, invalid-width inputs, and `BIGALLOC` rejection alone and in
+combination with otherwise accepted features. This probe is supplemental and
+is not a run of the repository test suite or an assembly build.
 
 A standalone Python reproduction of the `s_creator_os` guard passed 8
 cases: Linux was accepted, while Hurd, Masix, FreeBSD, Lites, unknown, and
