@@ -1146,6 +1146,21 @@ def linux_anon_statx_bytes() -> bytes:
     return bytes(buf)
 
 
+def linux_ext4_dir_statx_bytes(opened: "BootstrapDirectory") -> bytes:
+    """Linux x86-64 statx layout for the cached ext4 root directory."""
+    buf = bytearray(linux_fifo_statx_bytes())
+    buf[4:8] = opened.block_size.to_bytes(4, "little")
+    buf[16:20] = opened.nlink.to_bytes(4, "little")
+    buf[20:24] = opened.uid.to_bytes(4, "little")
+    buf[24:28] = opened.gid.to_bytes(4, "little")
+    buf[28:30] = opened.mode.to_bytes(2, "little")
+    buf[32:40] = opened.inode.to_bytes(8, "little")
+    buf[40:48] = opened.size.to_bytes(8, "little")
+    buf[48:56] = opened.blocks.to_bytes(8, "little")
+    buf[128:132] = bytes(4)
+    return bytes(buf)
+
+
 def linux_fifo_statx_bytes() -> bytes:
     buf = bytearray(linux_tty_statx_bytes())
     buf[4:8] = (4096).to_bytes(4, "little")
@@ -3074,7 +3089,12 @@ class BootstrapSyscallState:
             for start, limit in writable_ranges:
                 if start <= arg4 and arg4 + LINUX_STATX_SIZE <= limit:
                     kind = self.fd_kind[arg0 & 0xFFFFFFFF]
-                    statx = linux_tty_statx_bytes() if kind == "console" else linux_anon_statx_bytes() if kind[0] == "e" else linux_fifo_statx_bytes()
+                    statx = (
+                        linux_tty_statx_bytes() if kind == "console"
+                        else linux_anon_statx_bytes() if kind[0] == "e"
+                        else linux_ext4_dir_statx_bytes(self.directories[kind[1]]) if kind[0] == "d"
+                        else linux_fifo_statx_bytes()
+                    )
                     return BootstrapSyscallResult(True, return_value=0, output=statx)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_NEWFSTATAT:
