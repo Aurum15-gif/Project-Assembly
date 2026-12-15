@@ -38,15 +38,15 @@ ELF64_BOOTSTRAP_TEST_ENTRY_VA = 0x400000
 ELF64_BOOTSTRAP_TEST_WRITE_SYSCALL = 1
 ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16
 ELF64_BOOTSTRAP_TEST_STDOUT_FD = 1
-ELF64_BOOTSTRAP_TEST_HELLO_VA = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x180
+ELF64_BOOTSTRAP_TEST_HELLO_VA = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x1C0
 ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT = b"hello\r\n"
 ELF64_BOOTSTRAP_TEST_HELLO_BUFFER = ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT + b"\x00"
 ELF64_BOOTSTRAP_TEST_HELLO_LENGTH = len(ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
 ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL = 60
-ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x147
+ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x17A
 ELF64_BOOTSTRAP_TEST_EXIT_CODE = 42
 ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES = 8
-ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x180 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES
+ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x1C0 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES
 
 ELF64_PAGE_PLAN_FLAG_VALID = 1
 ELF64_PAGE_MAP_USER = 1 << 0
@@ -673,6 +673,9 @@ ELF64_BOOTSTRAP_HEAP_LIMIT = ELF64_BOOTSTRAP_HEAP_BASE + 16 * 0x1000
 ELF64_BOOTSTRAP_MMAP_BASE = 0x10000000
 ELF64_BOOTSTRAP_MMAP_LIMIT = ELF64_BOOTSTRAP_MMAP_BASE + 64 * 0x1000
 LINUX_SYS_MMAP = 9
+LINUX_SYS_IOCTL = 16
+LINUX_SYS_WRITEV = 20
+LINUX_ENOTTY = 25
 LINUX_SYS_MUNMAP = 11
 LINUX_ENOMEM = 12
 LINUX_SYS_UNAME = 63
@@ -854,6 +857,35 @@ class BootstrapSyscallState:
                 if start <= arg0 and arg0 + count <= limit:
                     return BootstrapSyscallResult(True, return_value=count)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+        if syscall_number == LINUX_SYS_IOCTL:
+            return BootstrapSyscallResult(True, return_value=-LINUX_ENOTTY if arg0 <= 2 else -LINUX_EBADF)
+        if syscall_number == LINUX_SYS_WRITEV:
+            if arg0 not in (1, 2):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            if arg2 == 0:
+                return BootstrapSyscallResult(True, return_value=0)
+            if arg2 > 1024:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            def readable(start: int, length: int) -> bytes | None:
+                for low, high in readable_ranges:
+                    if low <= start and start + length <= high:
+                        return (user_memory or {}).get(low, bytes(high - low))[start - low:start - low + length]
+                return None
+            table = readable(arg1, arg2 * 16)
+            if table is None:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            output = b""
+            for index in range(arg2):
+                base = int.from_bytes(table[index * 16:index * 16 + 8], "little")
+                length = int.from_bytes(table[index * 16 + 8:index * 16 + 16], "little")
+                if length:
+                    chunk = readable(base, length)
+                    if chunk is None:
+                        return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                    output += chunk
+            if output:
+                self.write_count += 1
+            return BootstrapSyscallResult(True, return_value=len(output), output=output)
         if syscall_number == LINUX_SYS_MMAP:
             if arg2 & ~3 or arg3 != 0x22 or arg5 != 0 or arg1 == 0:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
