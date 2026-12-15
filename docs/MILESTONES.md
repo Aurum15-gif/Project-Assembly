@@ -231,3 +231,4 @@ Notes:
 | M216 | In progress: QEMU-test rejection of an invalid CPL3 exit status using an isolated patched ESP; require #UD at user RIP 0x400024 with saved CS 0x23 | README.md + ELF/exception contracts + exit-status negative QEMU harness and native-validation gate |
 | M217 | Repair main after red merges: CPL0 user-exit return frame, exit-status rejection to CPL3, CRLF-safe report reads, stale tests; Stage 4 done | main commits |
 | M218 | Discover the NVMe controller and report its 64-bit BAR0; QEMU gets an emulated NVMe drive | main commits |
+| M219 | Run NVMe discovery before the MMIO registry and claim BAR0 register/doorbell pages as exclusive UC MMIO (alias-guarded, mapping pre-authorized) | main commits |

@@ -2253,10 +2253,18 @@ if "call paging_alias_guard_callback" not in KERNEL or "mov edi, 3" not in KERNE
     raise AssertionError("Startup must use only the validate-and-seal root-inventory alias-guard operation")
 if KERNEL.index("call paging_alias_guard_callback") > KERNEL.index("call mmio_registry_init"):
     raise AssertionError("The MMIO registry must be initialized only after the complete root scan")
-if KERNEL.count("mov edi, 1") != 2 or KERNEL.count("mov edi, 2") != 3:
-    raise AssertionError("Startup must have one LAPIC claim BEGIN/END and one mapping BEGIN with success/abort END sites")
-if KERNEL.count("call mmio_registry_claim") != 1:
-    raise AssertionError("Startup must make exactly one conditional BSP LAPIC registry claim")
+# M219 adds exactly one NVMe BAR0 claim BEGIN/END pair after the LAPIC claim.
+if KERNEL.count("mov edi, 1") != 3 or KERNEL.count("mov edi, 2") != 4:
+    raise AssertionError("Startup must have one LAPIC claim BEGIN/END, one NVMe claim BEGIN/END, and one LAPIC mapping BEGIN with success/abort END sites")
+if KERNEL.count("call mmio_registry_claim") != 2:
+    raise AssertionError("Startup must make exactly one LAPIC and one NVMe registry claim")
+_nvme_claim = KERNEL.split("; M219: claim the first two NVMe BAR0 pages", 1)[1].split(".nvme_claim_done:", 1)[0]
+for _token in ("MMIO_REGISTRY_FLAG_READY", "mov edi, 1", "call mmio_registry_claim", "MMIO_RESOURCE_KIND_OTHER",
+               "call mmio_registry_authorize_mapping", "PAGING_MAP_FLAG_PCD", "mov edi, 2", "jne .lapic_claim_transaction_fatal"):
+    if _token not in _nvme_claim:
+        raise AssertionError(f"NVMe BAR0 claim transaction is missing {_token}")
+if "mov rdi, [rel nvme_mmio" in _nvme_claim or "call paging_commit" in _nvme_claim:
+    raise AssertionError("M219 NVMe claim must not map or access controller registers")
 lapic_begin = KERNEL.index("mov edi, 1", KERNEL.index("call mmio_registry_init"))
 lapic_claim = KERNEL.index("call mmio_registry_claim")
 lapic_end = KERNEL.index("mov edi, 2", lapic_claim)
@@ -2264,8 +2272,10 @@ if not (KERNEL.index("call mmio_registry_init") < lapic_begin < lapic_claim < la
     raise AssertionError("BSP LAPIC claim must be nested inside its exact alias-guard transaction")
 if "MMIO_RESOURCE_KIND_LAPIC" not in KERNEL or "lapic_mmio_handle" not in KERNEL:
     raise AssertionError("BSP LAPIC claim must retain a typed resource handle")
-if KERNEL.count("call mmio_registry_authorize_mapping") != 1 or KERNEL.count("call cache_policy_range_is_uc") != 1:
-    raise AssertionError("BSP LAPIC must pre-authorize one exact UC mapping policy")
+if KERNEL.count("call mmio_registry_authorize_mapping") != 2 or KERNEL.count("call cache_policy_range_is_uc") != 2:
+    raise AssertionError("BSP LAPIC and NVMe BAR0 must each pre-authorize one exact UC mapping policy")
+if "call cache_policy_range_is_uc" not in _nvme_claim:
+    raise AssertionError("NVMe BAR0 claim must prove the effective UC policy")
 if not (lapic_claim < KERNEL.index("call mmio_registry_authorize_mapping") < KERNEL.index("call cache_policy_range_is_uc") < lapic_end):
     raise AssertionError("BSP LAPIC mapping authorization and PAT/MTRR proof must run inside the alias-guard transaction")
 for token in ("PAGING_MAP_FLAG_WRITE", "PAGING_MAP_FLAG_NX", "PAGING_MAP_FLAG_PWT", "PAGING_MAP_FLAG_PCD"):

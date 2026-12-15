@@ -59,3 +59,7 @@ endstruc
 %if PCI_NVME_INFO_size != 16
     %error "PCI_NVME_INFO layout changed; update pci_find_nvme"
 %endif
+
+; M219: NVMe BAR0 bytes claimed for the controller registers (page 0) and the
+; admin submission/completion doorbells (page 1, CAP.DSTRD = 0).
+%define NVME_CLAIM_BYTES 0x2000
