@@ -199,7 +199,7 @@ have been run in a suitable local environment.
 The M388 `getdents64` reference-model dispatch regressions cover root enumeration,
 record layout and d_type mapping, shared dup cursors, partial reads including user-segment boundary faults, EOF,
 small-buffer `EINVAL`, invalid-buffer `EFAULT`, invalid fd/type handling,
-corrupt dirents/cursors, legacy FILETYPE-disabled records, and deleted entries between live records. They have been
+corrupt dirents/cursors, all eight ext4-to-Linux d_type mappings and invalid type rejection, legacy FILETYPE-disabled records, and deleted entries between live records. They have been
 added but were not run here because no repository checkout is available.
 
 Two standalone Python probes for the new record encoding passed 14 assertions:
@@ -213,3 +213,5 @@ writable range followed by an inaccessible record, retry from the preserved
 cursor, invalid first-record output (`EFAULT`), and count-limited partial
 success. This is a supplemental algorithm reproduction, not the repository
 reference-model test suite.
+
+A standalone d_type/name-boundary probe passed 11 assertions covering all eight ext4 file types, rejection of type 8, and the 255-byte component-name encoding boundary. This is supplemental and is not the repository suite.
