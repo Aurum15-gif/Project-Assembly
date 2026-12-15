@@ -1,8 +1,8 @@
 > **Historical archive:** This document contains an older implementation-status snapshot and is not the current project status. For the authoritative current stage, baseline, remaining work, and done-when test, read [ROADMAP.md](../ROADMAP.md). Use [README.md](../README.md) for the current project summary. The technical notes below are retained for historical reference.
 
-# Implementation Status
+# Historical implementation status archive
 
-## Current validation snapshot — M189 bounded AP INIT transport (December 13, 2026)
+## Snapshot at M189 — bounded AP INIT transport (December 13, 2026)
 
 M189 adds a bounded INIT assert/deassert transport to the first enabled
 non-BSP processor in the validated MADT inventory. The APIC sequence builder
