@@ -7149,6 +7149,12 @@ kernel_user_exit_handler:
     je .sys_priority
     cmp rax, LINUX_SYS_PRCTL
     je .sys_prctl
+    cmp rax, LINUX_SYS_GETGROUPS
+    je .sys_getgroups
+    cmp rax, LINUX_SYS_GETRESUID
+    je .sys_getresid
+    cmp rax, LINUX_SYS_GETRESGID
+    je .sys_getresid
     cmp rax, LINUX_SYS_SCHED_GET_PRIORITY_MAX
     je .sys_sched_prio_range
     cmp rax, LINUX_SYS_SCHED_GET_PRIORITY_MIN
@@ -8008,6 +8014,39 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EBADF
     xor eax, eax
     jmp .user_exit_return
+
+.sys_getgroups:
+    ; M267: getgroups(size, list). Root has no supplementary groups, so the
+    ; count is 0 and nothing is written; a negative size is -EINVAL.
+    test dword [rbx + IRQ_FRAME_RDI_OFFSET], 0x80000000
+    jnz .sys_dup_einval
+    jmp .sys_ret_zero
+
+.sys_getresid:
+    ; M267: getresuid/getresgid(r, e, s). All IDs are 0 (root). Every
+    ; pointer is checked before any is written.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov esi, 4
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 4
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov esi, 4
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov dword [rdi], 0
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov dword [rdi], 0
+    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov dword [rdi], 0
+    jmp .sys_ret_zero
 
 .sys_prctl:
     ; M266: prctl(PR_SET_NAME / PR_GET_NAME, name). The task name is 16

@@ -785,6 +785,9 @@ LINUX_SYS_PRCTL = 157
 LINUX_PR_SET_NAME = 15
 LINUX_PR_GET_NAME = 16
 LINUX_TASK_COMM_LEN = 16
+LINUX_SYS_GETGROUPS = 115
+LINUX_SYS_GETRESUID = 118
+LINUX_SYS_GETRESGID = 120
 LINUX_O_CLOEXEC = 0x80000
 LINUX_EMFILE = 24
 LINUX_NSIG = 64
@@ -1299,6 +1302,17 @@ class BootstrapSyscallState:
             if arg0 not in (0, 1, 2):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
+        if syscall_number == LINUX_SYS_GETGROUPS:
+            # M267: root has no supplementary groups.
+            if arg0 >= 1 << 31:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            return BootstrapSyscallResult(True, return_value=0)
+        if syscall_number in (LINUX_SYS_GETRESUID, LINUX_SYS_GETRESGID):
+            # M267: real, effective and saved IDs are all 0 (root).
+            for pointer in (arg0, arg1, arg2):
+                if not any(low <= pointer and pointer + 4 <= high for low, high in writable_ranges):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            return BootstrapSyscallResult(True, return_value=0, output=bytes(12))
         if syscall_number == LINUX_SYS_PRCTL:
             # M266: PR_SET_NAME / PR_GET_NAME on a 16-byte task name.
             if arg0 == LINUX_PR_SET_NAME:
