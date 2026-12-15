@@ -137,7 +137,7 @@ process state remains not activation-ready for general scheduling, and no
 general syscall ABI is exposed.
 
 M212 changes the fixed static fixture to issue a bounded write request for
-the exact `hello\\r\\n` buffer embedded in its user RX segment, then an exit
+the exact `hello\r\n` buffer embedded in its user RX segment, then an exit
 request with status 42. The vector-0x80 handler rejects all other pointers,
 lengths, return sites, duplicate writes, and out-of-order exit calls. QEMU
 READY now requires the literal output before the CPL3 round-trip and hello/exit
