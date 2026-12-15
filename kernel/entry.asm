@@ -5711,7 +5711,8 @@ ext4_load_inode:
     ret
 
 ; ext4_inode_map_leaf_block(RDI=inode pointer, RSI=logical block)
-; -> RAX=physical block, or zero for a hole, unsupported tree, or corrupt leaf.
+; -> RAX=physical block, zero for a valid sparse hole, -1 for corrupt or
+; unsupported metadata. Callers must not treat a negative result as a hole.
 ; Only the inline depth-zero extent root is supported (at most four extents).
 ; Every extent is validated and ordered before the requested mapping is used.
 ext4_inode_map_leaf_block:
@@ -5800,22 +5801,26 @@ ext4_inode_map_leaf_block:
     pop r12
     ret
 .map_corrupt:
-    xor eax, eax
+    mov rax, -1
     pop r12
     ret
 .map_bad:
-    xor eax, eax
+    mov rax, -1
     ret
 
 ; ext4_inode_first_block(RAX=inode) -> RAX=physical block of logical block 0.
-; Retained for the bootstrap file reader; the generic leaf mapper handles the
-; extent search and validation.
+; This bootstrap helper requires a mapped block, so holes and mapper errors
+; both fail closed as zero. General callers use ext4_inode_map_leaf_block
+; directly and distinguish zero (hole) from -1 (corrupt/unsupported).
 ext4_inode_first_block:
     test rax, rax
     jz .first_fail
     mov rdi, rax
     xor esi, esi
-    jmp ext4_inode_map_leaf_block
+    call ext4_inode_map_leaf_block
+    test rax, rax
+    jle .first_fail
+    ret
 .first_fail:
     xor eax, eax
     ret
