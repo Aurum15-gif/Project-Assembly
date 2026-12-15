@@ -7109,6 +7109,10 @@ kernel_user_exit_handler:
     je .sys_sigaltstack
     cmp rax, LINUX_SYS_POLL
     je .sys_poll
+    cmp rax, LINUX_SYS_GETRUSAGE
+    je .sys_getrusage
+    cmp rax, LINUX_SYS_SCHED_GETAFFINITY
+    je .sys_sched_getaffinity
     cmp rax, LINUX_SYS_MPROTECT
     je .sys_memory_hint
     cmp rax, LINUX_SYS_MADVISE
@@ -7381,6 +7385,68 @@ kernel_user_exit_handler:
     mov qword [r13 + LINUX_STAT_RDEV_OFFSET], LINUX_TTY_RDEV
     mov qword [r13 + LINUX_STAT_BLKSIZE_OFFSET], LINUX_TTY_BLKSIZE
     jmp .sys_ret_zero
+
+.sys_getrusage:
+    ; M251: getrusage(who, usage) for SELF, CHILDREN (-1) or THREAD reports
+    ; zeroed usage: CPU time and fault accounting do not exist yet.
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp rax, 1
+    jbe .sys_getrusage_who_ok
+    cmp rax, -1
+    je .sys_getrusage_who_ok
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
+    xor eax, eax
+    jmp .user_exit_return
+.sys_getrusage_who_ok:
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, LINUX_RUSAGE_SIZE
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    xor eax, eax
+    mov ecx, LINUX_RUSAGE_SIZE
+    cld
+    rep stosb
+    jmp .sys_ret_zero
+
+.sys_sched_getaffinity:
+    ; M251: sched_getaffinity(pid, len, mask): the user process runs on one
+    ; CPU, so the mask is CPU 0 only; returns the 8 bytes written.
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test rax, rax
+    jz .sys_affinity_pid_ok
+    cmp rax, LINUX_INIT_PID
+    je .sys_affinity_pid_ok
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESRCH
+    xor eax, eax
+    jmp .user_exit_return
+.sys_affinity_pid_ok:
+    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    cmp rax, LINUX_CPUMASK_BYTES
+    jb .sys_affinity_einval
+    test rax, 7
+    jz .sys_affinity_len_ok
+.sys_affinity_einval:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
+    xor eax, eax
+    jmp .user_exit_return
+.sys_affinity_len_ok:
+    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov esi, LINUX_CPUMASK_BYTES
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov qword [rdi], 1
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_CPUMASK_BYTES
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_misc_efault:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_poll:
     ; M250: poll(fds, nfds, timeout). stdout/stderr are always writable;

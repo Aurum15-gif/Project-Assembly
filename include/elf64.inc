@@ -393,6 +393,10 @@ endstruc
 %define LINUX_SYS_FUTEX        202
 %define LINUX_SYS_SIGALTSTACK  131
 %define LINUX_SYS_POLL         7
+%define LINUX_SYS_GETRUSAGE    98
+%define LINUX_RUSAGE_SIZE      144
+%define LINUX_SYS_SCHED_GETAFFINITY 204
+%define LINUX_CPUMASK_BYTES    8
 %define LINUX_POLLOUT          0x4
 %define LINUX_POLLNVAL         0x20
 %define LINUX_POLL_MAX_FDS     1024
