@@ -389,6 +389,9 @@ endstruc
 %define LINUX_ENOENT           2
 %define LINUX_SYS_OPEN         2
 %define LINUX_SYS_CLOSE        3
+%define LINUX_SYS_READ         0
+%define LINUX_SYS_MPROTECT     10
+%define LINUX_SYS_MADVISE      28
 %define LINUX_SYS_FSTAT        5
 %define LINUX_SYS_LSEEK        8
 %define LINUX_ESPIPE           29

@@ -746,6 +746,9 @@ LINUX_SYS_GETCWD = 79
 LINUX_ENOENT = 2
 LINUX_NO_FS_PATH_SYSCALLS = (2, 21, 89, 257, 267, 269)  # open access readlink openat readlinkat faccessat
 LINUX_SYS_CLOSE = 3
+LINUX_SYS_READ = 0
+LINUX_SYS_MPROTECT = 10
+LINUX_SYS_MADVISE = 28
 LINUX_SYS_FSTAT = 5
 LINUX_SYS_LSEEK = 8
 LINUX_ESPIPE = 29
@@ -991,6 +994,19 @@ class BootstrapSyscallState:
             return BootstrapSyscallResult(True, return_value=self.current_break)
         if syscall_number in LINUX_NO_FS_PATH_SYSCALLS:
             return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+        if syscall_number == LINUX_SYS_READ:
+            if arg0 not in (0, 1, 2):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            if arg2 == 0:
+                return BootstrapSyscallResult(True, return_value=0)
+            for start, limit in writable_ranges:
+                if start <= arg1 and arg1 + 1 <= limit:
+                    return BootstrapSyscallResult(True, return_value=0)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+        if syscall_number in (LINUX_SYS_MPROTECT, LINUX_SYS_MADVISE):
+            if arg0 & 0xFFF:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            return BootstrapSyscallResult(True, return_value=0)
         if syscall_number == LINUX_SYS_FSTAT:
             if arg0 not in (0, 1, 2):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)

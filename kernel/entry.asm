@@ -7101,6 +7101,12 @@ kernel_user_exit_handler:
     je .sys_close
     cmp rax, LINUX_SYS_FSTAT
     je .sys_fstat
+    cmp rax, LINUX_SYS_READ
+    je .sys_read
+    cmp rax, LINUX_SYS_MPROTECT
+    je .sys_memory_hint
+    cmp rax, LINUX_SYS_MADVISE
+    je .sys_memory_hint
     cmp rax, LINUX_SYS_LSEEK
     je .sys_lseek
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
@@ -7369,6 +7375,31 @@ kernel_user_exit_handler:
     mov qword [r13 + LINUX_STAT_RDEV_OFFSET], LINUX_TTY_RDEV
     mov qword [r13 + LINUX_STAT_BLKSIZE_OFFSET], LINUX_TTY_BLKSIZE
     jmp .sys_ret_zero
+
+.sys_read:
+    ; M247: there is no input device yet, so reading fds 0-2 reports end of
+    ; input (0) after checking the buffer start lies in a writable segment.
+    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 2
+    ja .sys_ret_ebadf
+    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 0
+    je .sys_ret_zero
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 1
+    call kernel_user_range_writable
+    test eax, eax
+    jnz .sys_ret_zero
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_memory_hint:
+    ; M247: mprotect and madvise accept page-aligned requests without
+    ; changing anything (protections are not enforced yet, see M239).
+    test qword [rbx + IRQ_FRAME_RDI_OFFSET], ELF64_PAGE_SIZE - 1
+    jz .sys_ret_zero
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_lseek:
     ; M246: the standard fds are a terminal, which cannot seek.

@@ -259,3 +259,4 @@ Notes:
 | M244 | getcwd reports "/" (no filesystem yet) with length 2 including the NUL; a size below 2 gets -ERANGE and a buffer outside writable segments -EFAULT | main commits |
 | M245 | With no filesystem yet, open, openat, access, faccessat, readlink and readlinkat report -ENOENT; close accepts fds 0-2 (they stay usable) and returns -EBADF for anything else | main commits |
 | M246 | fstat on fds 0-2 reports a terminal (S_IFCHR, /dev/pts/0 rdev, 1024-byte blksize) so libc line-buffers stdout; lseek on them returns -ESPIPE; other fds get -EBADF and a bad stat buffer -EFAULT | main commits |
+| M247 | read on fds 0-2 reports end of input (no input device yet; the buffer must start in a writable segment); mprotect and madvise accept page-aligned requests as no-ops (-EINVAL if unaligned) | main commits |
