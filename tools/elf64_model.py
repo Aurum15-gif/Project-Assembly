@@ -3670,18 +3670,62 @@ class BootstrapSyscallState:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             kind = self.fd_kind[arg0]
-            if kind == "console" or kind[0] != "f":
+            if kind == "console":
+                return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
+            if arg2 not in (LINUX_SEEK_SET, LINUX_SEEK_CUR, LINUX_SEEK_END):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            offset = arg1 - (1 << 64) if arg1 >= (1 << 63) else arg1
+
+            if kind[0] == "d":
+                opened = self.directories[kind[1]]
+                try:
+                    linux_ext4_dirent64_entries(
+                        self.root_directory_block,
+                        self.root_directory_size,
+                        has_filetype=self.root_dirent_has_filetype,
+                        inode_count=self.root_inode_count,
+                    )
+                except ValueError:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EIO)
+                if arg2 == LINUX_SEEK_SET:
+                    base = 0
+                elif arg2 == LINUX_SEEK_CUR:
+                    base = opened.offset
+                else:
+                    base = self.root_directory_size
+                position = base + offset
+                if position < 0:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                if position >= (1 << 63):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EOVERFLOW)
+                if position > self.root_directory_size:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+
+                # Directory cookies are record-boundary positions. Include
+                # deleted inode-zero records because they occupy source bytes.
+                boundaries = {0}
+                boundary = 0
+                while boundary < self.root_directory_size:
+                    record_length = int.from_bytes(
+                        self.root_directory_block[boundary + 4:boundary + 6],
+                        "little",
+                    )
+                    boundary += record_length
+                    boundaries.add(boundary)
+                if position not in boundaries:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                opened.offset = position
+                return BootstrapSyscallResult(True, return_value=position)
+
+            if kind[0] != "f":
                 return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
             opened = self.regular_files[kind[1]]
             if arg2 == LINUX_SEEK_SET:
                 base = 0
             elif arg2 == LINUX_SEEK_CUR:
                 base = opened.offset
-            elif arg2 == LINUX_SEEK_END:
-                base = len(opened.data)
             else:
-                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
-            offset = arg1 - (1 << 64) if arg1 >= (1 << 63) else arg1
+                base = len(opened.data)
             position = base + offset
             if position < 0:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
