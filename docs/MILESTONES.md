@@ -403,4 +403,4 @@ Notes:
 | M384 | Pin/build static x86-64 BusyBox 1.37.0; generate ext4 NVMe image with `/bin/busybox` and a scripted shell test; add opt-in QEMU runner that records BUSYBOX_NOT_RUN until ext4 path lookup and execve are implemented | [progress note](progress/assembly-m384-progress-info.txt) |
 | M385 | Read-only `open`/`openat(AT_FDCWD)` and `read` for ext4 `/hello.txt`; shared open-file offset/refcounts; CPL3 byte-for-byte read regression | [progress note](progress/assembly-m385-progress-info.txt) |
 | M386 | `lseek` with SEEK_SET/CUR/END for ext4 `/hello.txt`; negative/overflow handling; CPL3 seek-and-reread regression | [progress note](progress/assembly-m386-progress-info.txt) |
-| M387 | `fstat` for opened ext4 `/hello.txt` reports cached inode number, mode, owner, links, size, block size and sector count; CPL3 metadata regression | main commits |
+| M387 | `fstat` for opened ext4 `/hello.txt` reports cached inode number, mode, owner, links, size, block size and sector count; CPL3 metadata regression | [progress note](progress/assembly-m387-progress-info.txt) |
