@@ -816,6 +816,12 @@ LINUX_SYS_MSGSND = 69
 LINUX_SYS_MSGRCV = 70
 LINUX_SYS_MSGCTL = 71
 LINUX_SYS_SEMTIMEDOP = 220
+LINUX_SYS_MQ_OPEN = 240
+LINUX_SYS_MQ_UNLINK = 241
+LINUX_SYS_MQ_TIMEDSEND = 242
+LINUX_SYS_MQ_TIMEDRECEIVE = 243
+LINUX_SYS_MQ_NOTIFY = 244
+LINUX_SYS_MQ_GETSETATTR = 245
 LINUX_CAP_BPF = 39
 LINUX_SYS_LANDLOCK_CREATE_RULESET = 444
 LINUX_SYS_LANDLOCK_RESTRICT_SELF = 446
@@ -1658,6 +1664,13 @@ class BootstrapSyscallState:
             self.exited = True
             self.exit_status = 128 + signal
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
+        if syscall_number == LINUX_SYS_MQ_OPEN and arg1 & 0x40:
+            # M374: no message queue storage.
+            return BootstrapSyscallResult(True, return_value=-LINUX_ENOSPC)
+        if syscall_number in (LINUX_SYS_MQ_OPEN, LINUX_SYS_MQ_UNLINK):
+            return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))
+        if syscall_number in (LINUX_SYS_MQ_TIMEDSEND, LINUX_SYS_MQ_TIMEDRECEIVE, LINUX_SYS_MQ_NOTIFY, LINUX_SYS_MQ_GETSETATTR):
+            return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
         if syscall_number in (LINUX_SYS_SHMGET, LINUX_SYS_SEMGET, LINUX_SYS_MSGGET):
             # M373: no SysV IPC objects; creation has no storage.
             if syscall_number == LINUX_SYS_SEMGET and (arg1 & 0xFFFFFFFF) > 32000:

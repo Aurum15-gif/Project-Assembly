@@ -6,6 +6,12 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_MQ_OPEN,
+    LINUX_SYS_MQ_UNLINK,
+    LINUX_SYS_MQ_TIMEDSEND,
+    LINUX_SYS_MQ_TIMEDRECEIVE,
+    LINUX_SYS_MQ_NOTIFY,
+    LINUX_SYS_MQ_GETSETATTR,
     LINUX_SYS_SHMGET,
     LINUX_SYS_SHMAT,
     LINUX_SYS_SHMCTL,
@@ -2287,6 +2293,17 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(d(LINUX_SYS_SEMGET, arg0=5, arg1=32001, arg2=0), -LINUX_EINVAL)
         for n in (LINUX_SYS_SHMAT, LINUX_SYS_SHMDT, LINUX_SYS_SEMOP, LINUX_SYS_MSGCTL, LINUX_SYS_SEMTIMEDOP):
             self.assertEqual(d(n, arg0=1, arg1=0, arg2=0), -LINUX_EINVAL)
+
+    def test_mqueue_has_no_queues(self) -> None:
+        state = BootstrapSyscallState()
+        d = lambda n, **kw: self._dispatch(state, syscall_number=n, **kw).return_value
+        mem = dict(readable_ranges=((0x1000, 0x2000),), user_memory={0x1000: b"/q\0"})
+        self.assertEqual(d(LINUX_SYS_MQ_OPEN, arg0=0x1000, arg1=0x40, **mem), -LINUX_ENOSPC)
+        self.assertEqual(d(LINUX_SYS_MQ_OPEN, arg0=0x1000, arg1=0, **mem), -LINUX_ENOENT)
+        self.assertEqual(d(LINUX_SYS_MQ_UNLINK, arg0=0x1000, arg1=0, **mem), -LINUX_ENOENT)
+        self.assertEqual(d(LINUX_SYS_MQ_UNLINK, arg0=0x9000, arg1=0, **mem), -LINUX_EFAULT)
+        for n in (LINUX_SYS_MQ_TIMEDSEND, LINUX_SYS_MQ_TIMEDRECEIVE, LINUX_SYS_MQ_NOTIFY, LINUX_SYS_MQ_GETSETATTR):
+            self.assertEqual(d(n, arg0=1, arg1=0), -LINUX_EBADF)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
