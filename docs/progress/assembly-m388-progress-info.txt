@@ -20,7 +20,10 @@ ext4/NVMe cache.
   non-empty first extent beginning at logical block zero. Its complete physical
   range must fit inside the filesystem block count. Shared ext4 block read/write
   wrappers also reject out-of-range filesystem blocks and LBA-shift overflow;
-  unwritten extents are not read as data.
+  unwritten extents are not read as data. Inode-table lookup validates that
+  inode records and group descriptors fit their cached blocks, uses full-width
+  multiplication for group and inode offsets, and rejects physical block-add
+  overflow rather than allowing a wrapped offset to alias an earlier inode.
 - A bounded ext4 dirent scanner validates record lengths, alignment, bounds and
   name lengths before comparing a single component. It decodes the 8-bit
   name-length/8-bit file-type layout when the ext4 `FILETYPE` incompat feature
@@ -81,7 +84,9 @@ ext4/NVMe cache.
   512-byte LBA size, namespace activation, and ext4-volume boundaries. They also cover ext4 block-to-LBA bounds, filesystem-end
   boundaries and arithmetic overflow, alongside
   inline extent entry counts/capacity, depth, logical start, initialized length,
-  and nonzero physical start. They also cover relative openat, dot-prefixes, repeated
+  nonzero physical start, and bounded inode-table descriptor/byte-offset
+  calculations including 32-bit wrap candidates and physical-address overflow.
+  They also cover relative openat, dot-prefixes, repeated
   separators, trailing-slash `ENOTDIR`, empty paths, missing prefixes, and a
   syscall-level `EIO` check proving that a malformed root dirent is detected
   even when the requested component is absent from the one-file cache; the
