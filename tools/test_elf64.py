@@ -870,6 +870,20 @@ class BootstrapSyscallTests(unittest.TestCase):
                 bad = self._dispatch(BootstrapSyscallState(), syscall_number=63, arg0=address, writable_ranges=(stack,))
                 self.assertEqual(bad.return_value, -LINUX_EFAULT)
 
+    def test_poll_reports_output_ready_and_no_input(self) -> None:
+        stack = (0x70000000, 0x70004000)
+        def pollfd(fd, events):
+            return (fd & 0xFFFFFFFF).to_bytes(4, "little") + events.to_bytes(2, "little") + b"\xff\xff"
+        fds = pollfd(0, 1) + pollfd(1, 4) + pollfd(-1, 4) + pollfd(9, 1) + pollfd(2, 1)
+        memory = {0x70000000: bytes(0x3000) + fds + bytes(0x1000 - len(fds))}
+        got = self._dispatch(BootstrapSyscallState(), syscall_number=7, arg0=0x70003000, arg1=5, arg2=-1 & 0xFFFFFFFFFFFFFFFF, writable_ranges=(stack,), user_memory=memory)
+        self.assertEqual(got.return_value, 2)
+        revents = [int.from_bytes(got.output[i * 8 + 6:i * 8 + 8], "little") for i in range(5)]
+        self.assertEqual(revents, [0, 4, 0, 0x20, 0])
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=7, arg0=0, arg1=0, arg2=10).return_value, 0)
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=7, arg0=0x70003000, arg1=1025).return_value, -22)
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=7, arg0=0x70003FFC, arg1=1, writable_ranges=(stack,)).return_value, -LINUX_EFAULT)
+
     def test_sigaltstack_records_and_reports_the_alternate_stack(self) -> None:
         stack = (0x70000000, 0x70004000)
         def stack_t(sp, flags, size):

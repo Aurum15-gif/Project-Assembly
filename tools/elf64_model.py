@@ -749,6 +749,10 @@ LINUX_SYS_CLOSE = 3
 LINUX_SYS_READ = 0
 LINUX_SYS_FUTEX = 202
 LINUX_SYS_SIGALTSTACK = 131
+LINUX_SYS_POLL = 7
+LINUX_POLLOUT = 0x4
+LINUX_POLLNVAL = 0x20
+LINUX_POLL_MAX_FDS = 1024
 LINUX_SS_DISABLE = 2
 LINUX_MINSIGSTKSZ = 2048
 LINUX_STACK_T_SIZE = 24
@@ -1004,6 +1008,29 @@ class BootstrapSyscallState:
             return BootstrapSyscallResult(True, return_value=self.current_break)
         if syscall_number in LINUX_NO_FS_PATH_SYSCALLS:
             return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+        if syscall_number == LINUX_SYS_POLL:
+            if arg1 > LINUX_POLL_MAX_FDS:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg1 == 0:
+                return BootstrapSyscallResult(True, return_value=0)
+            size = arg1 * 8
+            for start, limit in writable_ranges:
+                if start <= arg0 and arg0 + size <= limit:
+                    data = (user_memory or {}).get(start, bytes(limit - start))[arg0 - start:arg0 - start + size].ljust(size, b"\0")
+                    out = bytearray(data)
+                    ready = 0
+                    for index in range(arg1):
+                        fd = int.from_bytes(data[index * 8:index * 8 + 4], "little", signed=True)
+                        events = int.from_bytes(data[index * 8 + 4:index * 8 + 6], "little")
+                        revents = 0
+                        if fd > 2:
+                            revents = LINUX_POLLNVAL
+                        elif fd in (1, 2):
+                            revents = events & LINUX_POLLOUT
+                        out[index * 8 + 6:index * 8 + 8] = revents.to_bytes(2, "little")
+                        ready += 1 if revents else 0
+                    return BootstrapSyscallResult(True, return_value=ready, output=bytes(out))
+            return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_SIGALTSTACK:
             new = None
             if arg0:
