@@ -501,6 +501,7 @@ endstruc
 %define LINUX_UTS_NAME_MAX      64
 %define LINUX_CAP_SETUID       7
 %define LINUX_ENOTDIR          20
+%define LINUX_EISDIR            21
 %define LINUX_SYS_FTRUNCATE    77
 %define LINUX_SYS_MINCORE      27
 %define LINUX_SYS_FSYNC        74
@@ -566,6 +567,7 @@ endstruc
 %define LINUX_FD_CLOEXEC_STATE 0x80
 %define LINUX_FD_TYPE_MASK     0x7F
 %define LINUX_FD_EXT4_READ     0x08
+%define LINUX_FD_EXT4_DIR      0x40
 %define LINUX_EXT4_FD_COUNT    8
 %define LINUX_EXT4_FD_SIZE     16
 %define LINUX_EXT4_FD_OFFSET   0
@@ -594,6 +596,7 @@ endstruc
 %define LINUX_O_CLOEXEC        0x80000
 %define LINUX_O_LARGEFILE      0x8000
 %define LINUX_O_NOCTTY         0x100
+%define LINUX_O_DIRECTORY      0x10000
 %define LINUX_AT_FDCWD          -100
 %define LINUX_NSIG             64
 %define LINUX_SIG_IGN          1
