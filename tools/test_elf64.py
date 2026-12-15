@@ -3157,6 +3157,20 @@ class BootstrapSyscallTests(unittest.TestCase):
             self._dispatch(state, syscall_number=72, arg0=4, arg1=LINUX_F_GETFL).return_value,
             LINUX_O_LARGEFILE | LINUX_O_NONBLOCK,
         )
+        # Closing the final references frees the row; a later open must not
+        # inherit the previous description's O_NONBLOCK state.
+        self.assertEqual(self._dispatch(state, syscall_number=3, arg0=3).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=3, arg0=4).return_value, 0)
+        reopened_file = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=0,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(reopened_file.return_value, 3)
+        self.assertEqual(
+            self._dispatch(state, syscall_number=72, arg0=3, arg1=LINUX_F_GETFL).return_value,
+            LINUX_O_LARGEFILE,
+        )
 
         # O_DIRECTORY is retained only when requested; F_SETFL changes only
         # O_NONBLOCK and does not clear O_DIRECTORY or O_LARGEFILE.
@@ -3180,6 +3194,18 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(
             self._dispatch(directory_state, syscall_number=72, arg0=3, arg1=LINUX_F_GETFL).return_value,
             LINUX_O_LARGEFILE | LINUX_O_DIRECTORY,
+        )
+        self.assertEqual(self._dispatch(directory_state, syscall_number=3, arg0=3).return_value, 0)
+        self.assertEqual(self._dispatch(directory_state, syscall_number=3, arg0=4).return_value, 0)
+        reopened_directory = self._dispatch(
+            directory_state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000020, arg1=0,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(reopened_directory.return_value, 3)
+        self.assertEqual(
+            self._dispatch(directory_state, syscall_number=72, arg0=3, arg1=LINUX_F_GETFL).return_value,
+            LINUX_O_LARGEFILE,
         )
 
         plain_root = BootstrapSyscallState()

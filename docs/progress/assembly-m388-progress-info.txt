@@ -23,7 +23,8 @@ ext4/NVMe cache.
   `read`/`readv` report `EISDIR`. The open-description rows retain
   `O_LARGEFILE`, requested `O_DIRECTORY`, and `O_NONBLOCK` status flags;
   `fcntl(F_GETFL/F_SETFL)` reports and updates the shared `O_NONBLOCK` bit
-  across duplicates for both files and directories; directory descriptors
+  across duplicates for both files and directories; row reuse resets
+  stale status flags for both descriptor classes. Directory descriptors
   remain `O_RDONLY`. `poll` reports requested read/write readiness and
   `FIONREAD` reports `ENOTTY`.
 - `openat(rootfd, "./hello.txt", O_RDONLY)` resolves the existing root
