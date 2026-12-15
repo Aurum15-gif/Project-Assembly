@@ -8551,15 +8551,29 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_fadvise64:
-    ; M320: fadvise64(fd, offset, len, advice): a pipe is -ESPIPE; the
-    ; console and eventfds have no page cache, so -EINVAL.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    ; fadvise64 uses a signed 32-bit fd and advice plus signed 64-bit range.
+    ; The cached ext4 image is already resident, so supported hints are no-ops.
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    test eax, LINUX_FD_EXT4_READ | LINUX_FD_EXT4_DIR
+    jnz .sys_fadvise64_ext4
     test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
     jz .sys_dup_einval
     jmp .sys_lseek
+.sys_fadvise64_ext4:
+    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test rax, rax
+    js .sys_dup_einval
+    mov rax, [rbx + IRQ_FRAME_RDX_OFFSET]
+    test rax, rax
+    js .sys_dup_einval
+    mov eax, [rbx + IRQ_FRAME_R10_OFFSET]
+    cmp eax, 5                         ; POSIX_FADV_NORMAL through DONTNEED
+    ja .sys_dup_einval
+    jmp .sys_ret_zero
 .sys_readahead:
     ; M320: readahead(fd, offset, count): needs a readable fd (a pipe's
     ; write end is -EBADF); nothing open is a regular file, so -EINVAL.

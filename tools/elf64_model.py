@@ -1907,6 +1907,7 @@ class BootstrapSyscallState:
             LINUX_SYS_DUP2, LINUX_SYS_DUP3, LINUX_SYS_FCNTL, LINUX_SYS_FSTAT,
             LINUX_SYS_IOCTL, LINUX_SYS_FCHDIR, LINUX_SYS_FCHMOD, LINUX_SYS_FCHOWN,
             LINUX_SYS_FSYNC, LINUX_SYS_FDATASYNC, LINUX_SYS_SYNCFS, LINUX_SYS_FLOCK,
+            LINUX_SYS_FADVISE64,
         ):
             arg0 &= 0xFFFFFFFF
         if syscall_number in (LINUX_SYS_DUP2, LINUX_SYS_DUP3):
@@ -2260,14 +2261,23 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
             return BootstrapSyscallResult(True, return_value=-LINUX_ENODEV)
         if syscall_number in (LINUX_SYS_FADVISE64, LINUX_SYS_READAHEAD):
-            # M320: no open fd is a regular file. fadvise64 on a pipe is
-            # -ESPIPE; readahead needs a readable fd.
+            # M388: the single-block ext4 cache accepts the standard fadvise
+            # hints as no-ops; pipe and non-file descriptor behavior is kept.
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             kind = self.fd_kind[arg0]
-            if syscall_number == LINUX_SYS_FADVISE64 and kind != "console" and kind[0] in "rw":
-                return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
-            if syscall_number == LINUX_SYS_READAHEAD and kind != "console" and kind[0] == "w":
+            if syscall_number == LINUX_SYS_FADVISE64:
+                if kind != "console" and kind[0] in "rw":
+                    return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
+                offset = arg1 - (1 << 64) if arg1 >= (1 << 63) else arg1
+                length = arg2 - (1 << 64) if arg2 >= (1 << 63) else arg2
+                advice = arg3 & 0xFFFFFFFF
+                if offset < 0 or length < 0 or advice > 5:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                if kind != "console" and kind[0] in ("f", "d"):
+                    return BootstrapSyscallResult(True, return_value=0)
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if kind != "console" and kind[0] == "w":
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
         if syscall_number in (LINUX_SYS_CHROOT, LINUX_SYS_PIVOT_ROOT):
