@@ -1367,6 +1367,19 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(self._dispatch(state, syscall_number=105, arg0=1000).return_value, 0)
         self.assertEqual((state.cap_effective, state.cap_permitted), (0, permitted))
 
+    def test_prctl_timerslack_and_child_subreaper(self) -> None:
+        state = BootstrapSyscallState()
+        self.assertEqual(self._dispatch(state, syscall_number=157, arg0=30, arg1=0, arg2=0).return_value, 50000)
+        self.assertEqual(self._dispatch(state, syscall_number=157, arg0=29, arg1=1, arg2=0).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=157, arg0=30, arg1=0, arg2=0).return_value, 1)
+        self._dispatch(state, syscall_number=157, arg0=29, arg1=0, arg2=0)
+        self.assertEqual(self._dispatch(state, syscall_number=157, arg0=30, arg1=0, arg2=0).return_value, 50000)
+        w = ((0x9000, 0x9004),)
+        self.assertEqual(self._dispatch(state, syscall_number=157, arg0=37, arg1=0x9002, arg2=0, writable_ranges=w).return_value, -14)
+        self.assertEqual(self._dispatch(state, syscall_number=157, arg0=36, arg1=5, arg2=0).return_value, 0)
+        r = self._dispatch(state, syscall_number=157, arg0=37, arg1=0x9000, arg2=0, writable_ranges=w)
+        self.assertEqual((r.return_value, r.output), (0, (1).to_bytes(4, "little")))
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):
