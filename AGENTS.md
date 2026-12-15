@@ -94,6 +94,18 @@ A stage is done only when its automated test passes; never claim a stage or
   commits to the same branch. Never open `-v2`/`-v3` copies of a branch or PR.
 - If you abandon a change, close its PR and say why in the PR.
 
+## Automated reverts — fix these before anything else
+
+- If a merged PR turns `main` red, the `Revert red main` workflow reverts that
+  commit and comments on the PR: `Automated revert (head <sha>): ...` with a
+  link to the failing run.
+- **At the start of every session, check your recently merged PRs for an
+  `Automated revert` comment.** If there is one, that work is no longer on
+  `main`: read the failing step in the linked run, make a new branch from
+  current `main`, re-apply the change with the fix, and open a new ready PR.
+  Do this before starting new work.
+- A revert is not a punishment and needs no discussion; just fix and re-open.
+
 ## Automated check comments — read these first, every time
 
 - An hourly bot (Claude) is the CI for this repo. It runs `make check` and `make native-build` on every open PR, **merges PRs that pass**, and posts a comment starting `Automated check (head <sha>): FAILED` on PRs that don't.
