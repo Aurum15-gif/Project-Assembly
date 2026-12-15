@@ -184,11 +184,14 @@ Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
 runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
 `open`/`openat(AT_FDCWD)` and a byte-for-byte CPL3 read of ext4 `/hello.txt`.
 M386 adds `lseek` for that regular-file descriptor and verifies a seek-to-start
-reread from CPL3. M387 adds `fstat` using the cached ext4 inode metadata. M389
-adds validated logical-block lookup through inline depth-zero extent leaves,
-including multiple extents and holes; indexed extent trees remain unsupported.
-The BusyBox test still reports `BUSYBOX_NOT_RUN`: general path traversal and
-`execve` are not implemented, so Stage 6 remains incomplete.
+reread from CPL3. M387 adds `fstat` using the cached ext4 inode metadata. M388
+validates inode 2 as a directory and parses every dirent in the first root
+block, rejecting malformed record chains. M389 adds validated logical-block
+lookup through multiple initialized extents in an inline depth-zero extent
+leaf, including sparse holes; indexed extent trees remain unsupported. The
+BusyBox test still reports `BUSYBOX_NOT_RUN`: multi-block directory walking,
+general path traversal and `execve` are not implemented, so Stage 6 remains
+incomplete.
 
 What exists: the SYSCALL entry (M227) and a dispatcher in
 `kernel/entry.asm` (`.sys_*` handlers) mirrored by
@@ -211,13 +214,14 @@ done-when test. Work on the real gaps, in this order:
 2. **Files from ext4.** M385 opens and reads only `/hello.txt` through a cached
    one-file path, with shared open-file offsets and descriptor lifetime. M386
    adds `SEEK_SET`/`SEEK_CUR`/`SEEK_END` and M387 adds `fstat` metadata for that
-   file. M389 maps logical blocks across multiple initialized extents in an inline
-   depth-zero extent leaf. Next support indexed extent trees and use the mapper
-   to walk every block of directories and files during path-component lookup;
-   then implement `openat` relative to directory fds and path-based
-   `stat`/`newfstatat`, `getdents64`, and
-   the remaining `write`/`creat`/`unlink`/`mkdir` behavior BusyBox needs. Keep a
-   per-process cwd.
+   file. M388 validates the root inode and first-block dirent chain. M389 maps
+   logical blocks across multiple initialized extents in an inline depth-zero
+   extent leaf. Next support indexed extent trees and use the mapper to walk
+   every block of directories and files during path-component lookup; then
+   implement `openat` relative to directory fds, path-based
+   `stat`/`newfstatat`, `getdents64`, and the remaining
+   `write`/`creat`/`unlink`/`mkdir` behavior BusyBox needs. Keep a per-process
+   cwd.
 3. **Processes.** `fork`/`vfork`/`clone` (copy or COW address space, fd table),
    `execve` of a static ELF from ext4 (reuse the Stage 4 loader), `wait4`/
    `waitid`, `exit_group` reaping, real pids, `getppid`.
@@ -226,8 +230,8 @@ done-when test. Work on the real gaps, in this order:
 5. **Threads and futex** as BusyBox or the test needs them (`clone` with
    CLONE_VM/CLONE_THREAD, `set_tid_address`, real futex wait/wake).
 
-Mark Stage 6 done in this file only in the PR whose CI run passes the BusyBox
-test.
+Mark Stage 6 done only in the PR where the automated QEMU `make busybox-test`
+passes locally. GitHub Actions is not a validation mechanism for this repository.
 
 ## Rules for every stage
 
