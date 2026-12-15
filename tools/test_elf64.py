@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_MSEAL,
     LINUX_SYS_PIDFD_GETFD,
     LINUX_SYS_PIDFD_SEND_SIGNAL,
     LINUX_SYS_PROCESS_MRELEASE,
@@ -81,6 +82,7 @@ from elf64_model import (
     ELF64_BOOTSTRAP_TEST_STDOUT_FD,
     LINUX_EBADF,
     LINUX_EFAULT,
+    LINUX_ENOMEM,
     LINUX_ESRCH,
     LINUX_ESPIPE,
     LINUX_ENOENT,
@@ -1813,6 +1815,17 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(LINUX_SYS_PIDFD_GETFD, arg2=1), -LINUX_EINVAL)
         self.assertEqual(call(LINUX_SYS_PROCESS_MRELEASE), -LINUX_EBADF)
         self.assertEqual(call(LINUX_SYS_PROCESS_MRELEASE, arg1=1), -LINUX_EINVAL)
+
+    def test_mseal_checks_range(self) -> None:
+        state = BootstrapSyscallState()
+        stack = ((0x7000_0000, 0x7000_2000),)
+        seal = lambda **kw: self._dispatch(state, syscall_number=LINUX_SYS_MSEAL, readable_ranges=stack, **{"arg2": 0, **kw}).return_value
+        self.assertEqual(seal(arg0=0x7000_0000, arg1=0x1800), 0)
+        self.assertEqual(seal(arg0=0x7000_1000, arg1=0x1001), -LINUX_ENOMEM)
+        self.assertEqual(seal(arg0=0x6000_0000, arg1=0), 0)
+        self.assertEqual(seal(arg0=0x7000_0001, arg1=1), -LINUX_EINVAL)
+        self.assertEqual(seal(arg0=0x7000_0000, arg1=1, arg2=1), -LINUX_EINVAL)
+        self.assertEqual(seal(arg0=0xFFFF_FFFF_FFFF_F000, arg1=0x2000), -LINUX_EINVAL)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

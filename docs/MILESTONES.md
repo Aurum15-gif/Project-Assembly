@@ -349,3 +349,4 @@ Notes:
 | M334 | move_pages for one NUMA node (per-page status, MOVE_ALL needs CAP_SYS_NICE) | main commits |
 | M335 | set_mempolicy_home_node for one NUMA node | main commits |
 | M336 | pidfd_send_signal, pidfd_getfd and process_mrelease (flags -EINVAL, no pidfds so -EBADF) | main commits |
+| M337 | mseal (flags and alignment -EINVAL, unmapped range -ENOMEM) | main commits |
