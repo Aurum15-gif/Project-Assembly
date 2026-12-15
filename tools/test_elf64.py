@@ -19,6 +19,7 @@ from elf64_model import (
     ELF64_BOOTSTRAP_STACK_FRAME_OFFSET,
     ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET,
     ELF64_BOOTSTRAP_ARGV0,
+    ELF64_BOOTSTRAP_TEST_ENTRY_VA,
     ELF64_BOOTSTRAP_TEST_WRITE_SYSCALL,
     ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP,
     ELF64_BOOTSTRAP_TEST_HELLO_VA,
@@ -28,6 +29,8 @@ from elf64_model import (
     ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL,
     ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP,
     ELF64_BOOTSTRAP_TEST_EXIT_CODE,
+    ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES,
+    ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE,
     BootstrapSyscallState,
     ELF64_AT_NULL,
     ELF64_AT_PAGESZ,
@@ -697,6 +700,10 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertTrue(written.accepted)
         self.assertEqual(written.return_value, ELF64_BOOTSTRAP_TEST_HELLO_LENGTH)
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES, 8)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x48)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 17)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 29)
         self.assertEqual(state.write_count, 1)
         self.assertFalse(state.exited)
 
@@ -745,6 +752,9 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertFalse(state.exited)
 
         self.assertTrue(self._dispatch(state).accepted)
+        duplicate_write = self._dispatch(state)
+        self.assertFalse(duplicate_write.accepted)
+        self.assertEqual(state.write_count, 1)
         invalid_exit = self._dispatch(
             state,
             syscall_number=ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL,
