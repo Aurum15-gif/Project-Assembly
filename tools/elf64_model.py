@@ -1161,12 +1161,15 @@ EXT4_BLOCK_NUMBER_MAX = 0x0000FFFFFFFFFFFF
 def ext4_map_extent_leaf_block(
     inode_i_block: bytes | bytearray | memoryview,
     logical_block: int,
+    *,
+    filesystem_block_count: int | None = None,
 ) -> int | None:
     """Map a logical block through an inline ext4 depth-zero extent leaf.
 
     Every extent entry is validated, ordered, initialized, and physically
-    bounded before a matching mapping is returned. Indexed extent trees and
-    unwritten extents are intentionally unsupported.
+    bounded before a matching mapping is returned. When supplied,
+    filesystem_block_count bounds all physical ranges to the filesystem.
+    Indexed extent trees and unwritten extents are intentionally unsupported.
     """
     if not isinstance(inode_i_block, (bytes, bytearray, memoryview)):
         raise ValueError("inode extent root must be bytes-like")
@@ -1179,6 +1182,12 @@ def ext4_map_extent_leaf_block(
         or not 0 <= logical_block <= 0xFFFFFFFF
     ):
         raise ValueError("logical block must be an unsigned 32-bit integer")
+    if filesystem_block_count is not None and (
+        isinstance(filesystem_block_count, bool)
+        or not isinstance(filesystem_block_count, int)
+        or not 0 < filesystem_block_count <= 0xFFFFFFFFFFFFFFFF
+    ):
+        raise ValueError("filesystem block count must be a nonzero unsigned 64-bit integer")
 
     magic, entries, maximum, depth, _generation = struct.unpack_from("<HHHHI", data, 0)
     if magic != EXT4_EXT_MAGIC or depth != 0:
@@ -1206,8 +1215,11 @@ def ext4_map_extent_leaf_block(
         physical_start = (physical_hi << 32) | physical_lo
         if physical_start == 0:
             raise ValueError("ext4 extent points at reserved physical block zero")
-        if physical_start + length - 1 > EXT4_BLOCK_NUMBER_MAX:
+        physical_end = physical_start + length
+        if physical_end - 1 > EXT4_BLOCK_NUMBER_MAX:
             raise ValueError("physical extent exceeds the 48-bit block space")
+        if filesystem_block_count is not None and physical_end > filesystem_block_count:
+            raise ValueError("physical extent exceeds the filesystem block count")
         if logical_start <= logical_block < logical_end:
             mapped_block = physical_start + logical_block - logical_start
     return mapped_block
