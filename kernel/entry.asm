@@ -7117,6 +7117,10 @@ kernel_user_exit_handler:
     je .sys_sysinfo
     cmp rax, LINUX_SYS_TIMES
     je .sys_times
+    cmp rax, LINUX_SYS_CLOCK_GETRES
+    je .sys_clock_getres
+    cmp rax, LINUX_SYS_TIME
+    je .sys_time
     cmp rax, LINUX_SYS_GETPGRP
     je .sys_ret_init_pid
     cmp rax, LINUX_SYS_GETPGID
@@ -7399,6 +7403,66 @@ kernel_user_exit_handler:
     mov qword [r13 + LINUX_STAT_RDEV_OFFSET], LINUX_TTY_RDEV
     mov qword [r13 + LINUX_STAT_BLKSIZE_OFFSET], LINUX_TTY_BLKSIZE
     jmp .sys_ret_zero
+
+.sys_clock_getres:
+    ; M255: clock_getres reports 1 ns for every clock clock_gettime serves
+    ; (the TSC-derived clocks are nanosecond-granular).
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp rax, LINUX_CLOCK_REALTIME
+    je .sys_getres_ok
+    cmp rax, LINUX_CLOCK_MONOTONIC
+    je .sys_getres_ok
+    cmp rax, LINUX_CLOCK_MONOTONIC_RAW
+    je .sys_getres_ok
+    cmp rax, LINUX_CLOCK_BOOTTIME
+    je .sys_getres_ok
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
+    xor eax, eax
+    jmp .user_exit_return
+.sys_getres_ok:
+    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test r13, r13
+    jz .sys_ret_zero
+    mov rdi, r13
+    mov esi, 16
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov qword [r13], 0
+    mov qword [r13 + 8], 1
+    jmp .sys_ret_zero
+
+.sys_time:
+    ; M255: time(tloc) returns epoch seconds: the RTC boot epoch plus the
+    ; TSC-measured uptime, also stored at tloc when it is non-null.
+    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test r13, r13
+    jz .sys_time_compute
+    mov rdi, r13
+    mov esi, 8
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+.sys_time_compute:
+    xor eax, eax
+    mov rcx, [rel kernel_tsc_hz]
+    test rcx, rcx
+    jz .sys_time_add_epoch
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    sub rax, [rel kernel_tsc_base]
+    xor edx, edx
+    div rcx
+.sys_time_add_epoch:
+    add rax, [rel kernel_boot_epoch_seconds]
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    test r13, r13
+    jz .sys_time_done
+    mov [r13], rax
+.sys_time_done:
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_times:
     ; M254: times(buf) zeroes struct tms (no CPU accounting yet) and

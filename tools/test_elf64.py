@@ -870,6 +870,19 @@ class BootstrapSyscallTests(unittest.TestCase):
                 bad = self._dispatch(BootstrapSyscallState(), syscall_number=63, arg0=address, writable_ranges=(stack,))
                 self.assertEqual(bad.return_value, -LINUX_EFAULT)
 
+    def test_clock_getres_and_time(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        state = BootstrapSyscallState(monotonic_ns=3_700_000_000, boot_epoch_seconds=1_800_000_000)
+        res = self._dispatch(state, syscall_number=229, arg0=1, arg1=0x70003000, writable_ranges=stack)
+        self.assertEqual((res.return_value, res.output), (0, bytes(8) + (1).to_bytes(8, "little")))
+        self.assertEqual(self._dispatch(state, syscall_number=229, arg0=0, arg1=0).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=229, arg0=2, arg1=0).return_value, -22)
+        self.assertEqual(self._dispatch(state, syscall_number=229, arg0=1, arg1=0x10, writable_ranges=stack).return_value, -LINUX_EFAULT)
+        now = self._dispatch(state, syscall_number=201, arg0=0x70003000, writable_ranges=stack)
+        self.assertEqual((now.return_value, now.output), (1_800_000_003, (1_800_000_003).to_bytes(8, "little")))
+        self.assertEqual(self._dispatch(state, syscall_number=201, arg0=0).return_value, 1_800_000_003)
+        self.assertEqual(self._dispatch(state, syscall_number=201, arg0=0x10, writable_ranges=stack).return_value, -LINUX_EFAULT)
+
     def test_times_and_process_group_ids(self) -> None:
         stack = ((0x70000000, 0x70004000),)
         state = BootstrapSyscallState(monotonic_ns=2_345_000_000)
