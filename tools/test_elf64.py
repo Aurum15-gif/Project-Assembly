@@ -3132,10 +3132,14 @@ class BootstrapSyscallTests(unittest.TestCase):
                         physical_start: int = 100) -> bytes:
             data = bytearray(60)
             struct.pack_into("<HHHHI", data, 0, 0xF30A, entries, maximum, depth, 0)
-            struct.pack_into(
-                "<IHHI", data, 12, logical_start, extent_length,
-                (physical_start >> 32) & 0xFFFF, physical_start & 0xFFFFFFFF,
-            )
+            for index in range(entries):
+                logical = logical_start if index == 0 else index * 10
+                length = extent_length if index == 0 else 1
+                physical = physical_start if index == 0 else 100 + index
+                struct.pack_into(
+                    "<IHHI", data, 12 + index * 12, logical, length,
+                    (physical >> 32) & 0xFFFF, physical & 0xFFFFFFFF,
+                )
             return bytes(data)
 
         valid = extent_tree()
