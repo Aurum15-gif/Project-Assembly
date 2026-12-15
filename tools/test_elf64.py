@@ -3351,6 +3351,8 @@ class BootstrapSyscallTests(unittest.TestCase):
                     features |= flag
             expected = 0 if features & 0x40 else -LINUX_EIO
             self.assertEqual(linux_ext4_validate_incompat_features(features), expected)
+        # e2fsprogs may enable metadata_csum_seed by default.
+        self.assertEqual(linux_ext4_validate_incompat_features(0x40 | 0x2000), 0)
         for unsupported in (0x01, 0x04, 0x08, 0x10, 0x100, 0x400, 0x1000,
                             0x4000, 0x8000, 0x10000, 0x20000,
                             0x80000000):
