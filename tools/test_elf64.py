@@ -2922,6 +2922,11 @@ class BootstrapSyscallTests(unittest.TestCase):
         memory_buffer = bytearray(0x4000)
         memory_buffer[:2] = b"/\0"
         memory_buffer[0x10:0x1A] = b"hello.txt\0"
+        memory_buffer[0x200:0x208] = (
+            (3).to_bytes(4, "little", signed=True)
+            + (0x0005).to_bytes(2, "little")
+            + bytes(2)
+        )
         memory = {0x70000000: bytes(memory_buffer)}
         state = BootstrapSyscallState()
 
@@ -2948,6 +2953,22 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(int.from_bytes(directory_statx.output[32:40], "little"), 2)
         self.assertEqual(int.from_bytes(directory_statx.output[28:30], "little") & 0o170000, 0o040000)
         self.assertEqual(int.from_bytes(directory_statx.output[16:20], "little"), 2)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=72, arg0=3, arg1=3,
+        ).return_value, 0)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=72, arg0=3, arg1=4, arg2=0x800,
+        ).return_value, 0)
+        polled = self._dispatch(
+            state, syscall_number=7, arg0=0x70000200, arg1=1, arg2=0,
+            writable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(polled.return_value, 1)
+        self.assertEqual(int.from_bytes(polled.output[6:8], "little"), 5)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=16, arg0=3, arg1=0x541B,
+            arg2=0x70003000, writable_ranges=stack,
+        ).return_value, -25)
 
         opened = self._dispatch(
             state, syscall_number=LINUX_SYS_OPENAT,
@@ -2969,6 +2990,17 @@ class BootstrapSyscallTests(unittest.TestCase):
             arg0=4, arg1=0x70000010, arg2=0,
             readable_ranges=stack, user_memory=memory,
         ).return_value, -LINUX_ENOTDIR)
+        duplicate_root = self._dispatch(state, syscall_number=32, arg0=3)
+        self.assertEqual(duplicate_root.return_value, 5)
+        self.assertEqual(self._dispatch(state, syscall_number=3, arg0=3).return_value, 0)
+        reopened = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=5, arg1=0x70000010, arg2=0,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(reopened.return_value, 3)
+        self.assertEqual(self._dispatch(state, syscall_number=3, arg0=3).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=3, arg0=5).return_value, 0)
         self.assertEqual(self._dispatch(
             state, syscall_number=LINUX_SYS_OPEN,
             arg0=0x70000000, arg1=1,
