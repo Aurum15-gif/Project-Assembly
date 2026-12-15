@@ -1213,6 +1213,7 @@ class BootstrapDirectory:
     size: int = 4096
     blocks: int = 8
     block_size: int = 4096
+    offset: int = 0
     refs: int = 0
     status_flags: int = 0
 
@@ -1469,6 +1470,77 @@ def linux_ext4_inode_location(
     return physical_block, within_block
 
 
+def linux_ext4_dirent64_entries(
+    directory_block: bytes,
+    directory_size: int,
+    *,
+    has_filetype: bool = True,
+    inode_count: int | None = None,
+) -> list[tuple[int, int, bytes]]:
+    """Validate one root directory block and encode Linux getdents64 records.
+
+    Each tuple contains the ext4 record start, its next-position cookie, and
+    an aligned linux_dirent64 byte record. The entire ext4 chain is validated
+    before any record is returned to a caller.
+    """
+    if not isinstance(directory_block, bytes) or not 0 <= directory_size <= len(directory_block) or len(directory_block) > 4096:
+        raise ValueError("ext4 directory block bounds are invalid")
+    if inode_count is not None and (
+        isinstance(inode_count, bool)
+        or not isinstance(inode_count, int)
+        or not 0 <= inode_count <= 0xFFFFFFFF
+    ):
+        raise ValueError("ext4 inode count is invalid")
+    if not isinstance(has_filetype, bool):
+        raise ValueError("FILETYPE feature state must be boolean")
+
+    ext4_to_linux_type = (0, 8, 4, 2, 6, 1, 12, 10)
+    offset = 0
+    records: list[tuple[int, int, bytes]] = []
+    while offset < directory_size:
+        remaining = directory_size - offset
+        if remaining < 8:
+            raise ValueError("truncated ext4 directory header")
+        inode = int.from_bytes(directory_block[offset:offset + 4], "little")
+        record_length = int.from_bytes(directory_block[offset + 4:offset + 6], "little")
+        name_length = (
+            directory_block[offset + 6]
+            if has_filetype
+            else int.from_bytes(directory_block[offset + 6:offset + 8], "little")
+        )
+        file_type = directory_block[offset + 7] if has_filetype else 0
+        if (
+            record_length < 8
+            or record_length & 3
+            or record_length > remaining
+            or name_length > LINUX_NAME_MAX
+            or name_length > record_length - 8
+        ):
+            raise ValueError("malformed ext4 directory record")
+        next_offset = offset + record_length
+        if inode:
+            name = directory_block[offset + 8:offset + 8 + name_length]
+            if (
+                name_length == 0
+                or b"\\0" in name
+                or b"/" in name
+                or (inode_count is not None and inode > inode_count)
+                or (has_filetype and file_type > 7)
+            ):
+                raise ValueError("malformed active ext4 directory entry")
+            dtype = ext4_to_linux_type[file_type]
+            reclen = (20 + name_length + 7) & ~7
+            record = (
+                struct.pack("<QqHB", inode, next_offset, reclen, dtype)
+                + name
+                + b"\\0"
+            )
+            record += bytes(reclen - len(record))
+            records.append((offset, next_offset, record))
+        offset = next_offset
+    return records
+
+
 def linux_ext4_root_lookup(
     directory_block: bytes,
     directory_size: int,
@@ -1603,6 +1675,15 @@ LINUX_SYS_MPROTECT = 10
 LINUX_SYS_MADVISE = 28
 LINUX_SYS_FSTAT = 5
 LINUX_SYS_LSEEK = 8
+LINUX_SYS_GETDENTS64 = 217
+LINUX_DT_UNKNOWN = 0
+LINUX_DT_FIFO = 1
+LINUX_DT_CHR = 2
+LINUX_DT_DIR = 4
+LINUX_DT_BLK = 6
+LINUX_DT_REG = 8
+LINUX_DT_LNK = 10
+LINUX_DT_SOCK = 12
 LINUX_SEEK_SET = 0
 LINUX_SEEK_CUR = 1
 LINUX_SEEK_END = 2
