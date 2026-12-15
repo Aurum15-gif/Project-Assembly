@@ -1,0 +1,30 @@
+M389 — map logical blocks through ext4 extent leaves
+===================================================
+
+- Replaced the first-extent-only inode block lookup with a reusable logical
+  block resolver for an inline ext4 depth-zero extent root.
+- Validate the extent magic, depth, entry count and inline capacity before
+  following entries. Each extent must be initialized, nonempty, sorted and
+  non-overlapping; logical ranges must fit the 32-bit logical block space.
+- Validate every physical extent range, including entries after a requested
+  match. Block zero is rejected and the final physical block must fit ext4's
+  48-bit extent address field.
+- Multiple extents and sparse holes are represented correctly. The existing
+  bootstrap first-block reader now calls the generic resolver for logical
+  block zero.
+- Added a Python reference mapper and tests for multiple extents, holes,
+  invalid headers, zero/unwritten lengths, overlaps, ordering, logical and
+  physical overflow, malformed trailing extents and input bounds.
+- Updated README, roadmap and milestone index. Corrected the stale M387
+  milestone status to show its merge to main.
+
+Scope: only inline depth-zero extent roots with initialized extents are
+supported. Indexed extent trees, unwritten extents and multi-block directory
+iteration are still outstanding. Path-component lookup, directory-relative
+openat, path-based stat, getdents64 and execve remain unimplemented. The
+BusyBox test must continue to report BUSYBOX_NOT_RUN.
+
+Validation: isolated Python checks for the five extent-mapping test groups
+passed (multiple extents/holes, invalid headers, corrupt entries, corrupt
+trailing extents, and input bounds). The full repository suite, NASM assembly,
+native build and QEMU/OVMF runtime validation were not run in this environment.

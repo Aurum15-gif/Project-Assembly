@@ -28,3 +28,7 @@
 %define EXT4_INODE_SIZE_HI       0x6C
 %define EXT4_EXTENTS_FL          0x00080000
 %define EXT4_EXT_MAGIC           0xF30A
+%define EXT4_EXT_HEADER_SIZE     12
+%define EXT4_EXTENT_SIZE         12
+%define EXT4_EXTENT_ROOT_MAX     4
+%define EXT4_EXTENT_INITIALIZED_MAX 0x8000

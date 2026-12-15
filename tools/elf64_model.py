@@ -1150,6 +1150,67 @@ def linux_fifo_statx_bytes() -> bytes:
     return bytes(buf)
 
 
+EXT4_EXT_MAGIC = 0xF30A
+EXT4_EXT_HEADER_SIZE = 12
+EXT4_EXTENT_SIZE = 12
+EXT4_EXTENT_ROOT_MAX = 4
+EXT4_EXTENT_INITIALIZED_MAX = 0x8000
+EXT4_BLOCK_NUMBER_MAX = 0x0000FFFFFFFFFFFF
+
+
+def ext4_map_extent_leaf_block(
+    inode_i_block: bytes | bytearray | memoryview,
+    logical_block: int,
+) -> int | None:
+    """Map a logical block through an inline ext4 depth-zero extent leaf.
+
+    Every extent entry is validated, ordered, initialized, and physically
+    bounded before a matching mapping is returned. Indexed extent trees and
+    unwritten extents are intentionally unsupported.
+    """
+    if not isinstance(inode_i_block, (bytes, bytearray, memoryview)):
+        raise ValueError("inode extent root must be bytes-like")
+    data = bytes(inode_i_block)
+    if len(data) != 60:
+        raise ValueError("inode i_block extent root must be exactly 60 bytes")
+    if (
+        isinstance(logical_block, bool)
+        or not isinstance(logical_block, int)
+        or not 0 <= logical_block <= 0xFFFFFFFF
+    ):
+        raise ValueError("logical block must be an unsigned 32-bit integer")
+
+    magic, entries, maximum, depth, _generation = struct.unpack_from("<HHHHI", data, 0)
+    if magic != EXT4_EXT_MAGIC or depth != 0:
+        raise ValueError("unsupported or invalid ext4 extent header")
+    if not 1 <= entries <= maximum <= EXT4_EXTENT_ROOT_MAX:
+        raise ValueError("invalid inline ext4 extent count")
+
+    previous_end = 0
+    mapped_block = None
+    for index in range(entries):
+        logical_start, length, physical_hi, physical_lo = struct.unpack_from(
+            "<IHHI", data, EXT4_EXT_HEADER_SIZE + index * EXT4_EXTENT_SIZE
+        )
+        if not 1 <= length <= EXT4_EXTENT_INITIALIZED_MAX:
+            raise ValueError("zero-length or unwritten ext4 extent")
+        logical_end = logical_start + length
+        if logical_end > 0x100000000:
+            raise ValueError("logical extent exceeds the 32-bit block space")
+        if index and logical_start < previous_end:
+            raise ValueError("ext4 extents overlap or are out of order")
+        previous_end = logical_end
+
+        physical_start = (physical_hi << 32) | physical_lo
+        if physical_start == 0:
+            raise ValueError("ext4 extent points at reserved physical block zero")
+        if physical_start + length - 1 > EXT4_BLOCK_NUMBER_MAX:
+            raise ValueError("physical extent exceeds the 48-bit block space")
+        if logical_start <= logical_block < logical_end:
+            mapped_block = physical_start + logical_block - logical_start
+    return mapped_block
+
+
 @dataclass
 class BootstrapRegularFile:
     data: bytes

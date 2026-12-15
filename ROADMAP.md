@@ -178,15 +178,17 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (updated after M387)
+## Stage 6 status and next steps (updated after M389)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
 runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
 `open`/`openat(AT_FDCWD)` and a byte-for-byte CPL3 read of ext4 `/hello.txt`.
 M386 adds `lseek` for that regular-file descriptor and verifies a seek-to-start
-reread from CPL3. M387 adds `fstat` using the cached ext4 inode metadata. The
-BusyBox test still reports `BUSYBOX_NOT_RUN`: general path traversal and `execve`
-are not implemented, so Stage 6 remains incomplete.
+reread from CPL3. M387 adds `fstat` using the cached ext4 inode metadata. M389
+adds validated logical-block lookup through inline depth-zero extent leaves,
+including multiple extents and holes; indexed extent trees remain unsupported.
+The BusyBox test still reports `BUSYBOX_NOT_RUN`: general path traversal and
+`execve` are not implemented, so Stage 6 remains incomplete.
 
 What exists: the SYSCALL entry (M227) and a dispatcher in
 `kernel/entry.asm` (`.sys_*` handlers) mirrored by
@@ -209,8 +211,11 @@ done-when test. Work on the real gaps, in this order:
 2. **Files from ext4.** M385 opens and reads only `/hello.txt` through a cached
    one-file path, with shared open-file offsets and descriptor lifetime. M386
    adds `SEEK_SET`/`SEEK_CUR`/`SEEK_END` and M387 adds `fstat` metadata for that
-   file. Generalize this to ext4 inode/directory traversal and `openat` relative
-   to directory fds; then add path-based `stat`/`newfstatat`, `getdents64`, and
+   file. M389 maps logical blocks across multiple initialized extents in an inline
+   depth-zero extent leaf. Next support indexed extent trees and use the mapper
+   to walk every block of directories and files during path-component lookup;
+   then implement `openat` relative to directory fds and path-based
+   `stat`/`newfstatat`, `getdents64`, and
    the remaining `write`/`creat`/`unlink`/`mkdir` behavior BusyBox needs. Keep a
    per-process cwd.
 3. **Processes.** `fork`/`vfork`/`clone` (copy or COW address space, fd table),
