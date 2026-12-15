@@ -7224,6 +7224,10 @@ kernel_user_exit_handler:
     je .sys_setid
     cmp rax, LINUX_SYS_SETGROUPS
     je .sys_setgroups
+    cmp rax, LINUX_SYS_SETRESUID
+    je .sys_setresid
+    cmp rax, LINUX_SYS_SETRESGID
+    je .sys_setresid
     cmp rax, LINUX_SYS_PRLIMIT64
     je .sys_prlimit64
     cmp rax, LINUX_SYS_GETCWD
@@ -9342,6 +9346,65 @@ kernel_user_exit_handler:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
+
+.sys_setresid:
+    ; M297: setresuid/setresgid(r, e, s); -1 keeps an ID. Without
+    ; CAP_SETUID/CAP_SETGID each new ID must be one of the current three
+    ; (else -EPERM). Capabilities then follow the setuid rules below.
+    call kernel_user_caps_load
+    mov r15, rax                        ; effective
+    mov r11, rdx                        ; permitted
+    lea r12, [rel kernel_user_ids]
+    mov ecx, LINUX_CAP_SETUID
+    xor r14d, r14d
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_SETRESUID
+    je .sys_setresid_kind
+    add r12, 12
+    mov ecx, LINUX_CAP_SETGID
+    mov r14d, 1
+.sys_setresid_kind:
+    mov r8d, [r12]
+    mov r9d, [r12 + 4]
+    mov r10d, [r12 + 8]
+    bt r15, rcx
+    jc .sys_setresid_write
+    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call .sys_setresid_allowed
+    mov eax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    call .sys_setresid_allowed
+    mov eax, [rbx + IRQ_FRAME_RDX_OFFSET]
+    call .sys_setresid_allowed
+.sys_setresid_write:
+    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp eax, -1
+    je .sys_setresid_e
+    mov [r12], eax
+.sys_setresid_e:
+    mov eax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    cmp eax, -1
+    je .sys_setresid_s
+    mov [r12 + 4], eax
+.sys_setresid_s:
+    mov eax, [rbx + IRQ_FRAME_RDX_OFFSET]
+    cmp eax, -1
+    je .sys_setid_stored
+    mov [r12 + 8], eax
+    jmp .sys_setid_stored
+.sys_setresid_allowed:
+    ; EAX is allowed if -1 or one of the old IDs; else drop the return
+    ; address and fail with -EPERM.
+    cmp eax, -1
+    je .sys_setresid_ok
+    cmp eax, r8d
+    je .sys_setresid_ok
+    cmp eax, r9d
+    je .sys_setresid_ok
+    cmp eax, r10d
+    je .sys_setresid_ok
+    add rsp, 8
+    jmp .sys_getrlimit_eperm
+.sys_setresid_ok:
+    ret
 
 .sys_setid:
     ; M295: setuid/setgid(id). With CAP_SETUID/CAP_SETGID the real,

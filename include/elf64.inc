@@ -428,6 +428,8 @@ endstruc
 %define LINUX_SYS_SETUID       105
 %define LINUX_SYS_SETGID       106
 %define LINUX_SYS_SETGROUPS    116
+%define LINUX_SYS_SETRESUID   117
+%define LINUX_SYS_SETRESGID   119
 %define LINUX_GROUPS_CAPACITY  32
 %define LINUX_CAP_SETGID       6
 %define LINUX_CAP_SETUID       7
