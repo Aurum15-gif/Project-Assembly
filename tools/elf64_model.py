@@ -774,6 +774,13 @@ LINUX_SYS_SETPRIORITY = 141
 LINUX_PRIO_USER = 2
 LINUX_NICE_MIN = -20
 LINUX_NICE_MAX = 19
+LINUX_SYS_SCHED_GETPARAM = 143
+LINUX_SYS_SCHED_GETSCHEDULER = 145
+LINUX_SYS_SCHED_GET_PRIORITY_MAX = 146
+LINUX_SYS_SCHED_GET_PRIORITY_MIN = 147
+LINUX_SCHED_RR = 2
+LINUX_SCHED_IDLE = 5
+LINUX_RT_PRIORITY_MAX = 99
 LINUX_O_CLOEXEC = 0x80000
 LINUX_EMFILE = 24
 LINUX_NSIG = 64
@@ -1287,6 +1294,25 @@ class BootstrapSyscallState:
             if arg0 not in (0, 1, 2):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
+        if syscall_number in (LINUX_SYS_SCHED_GET_PRIORITY_MAX, LINUX_SYS_SCHED_GET_PRIORITY_MIN):
+            # M265: SCHED_OTHER/BATCH/IDLE have static priority 0; FIFO/RR 1-99.
+            if arg0 in (1, LINUX_SCHED_RR):
+                return BootstrapSyscallResult(True, return_value=LINUX_RT_PRIORITY_MAX if syscall_number == LINUX_SYS_SCHED_GET_PRIORITY_MAX else 1)
+            if arg0 in (0, 3, LINUX_SCHED_IDLE):
+                return BootstrapSyscallResult(True, return_value=0)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+        if syscall_number in (LINUX_SYS_SCHED_GETSCHEDULER, LINUX_SYS_SCHED_GETPARAM):
+            # M265: the one process runs under SCHED_OTHER, static priority 0.
+            if arg0 >= 1 << 63:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg0 not in (0, LINUX_INIT_PID):
+                return BootstrapSyscallResult(True, return_value=-LINUX_ESRCH)
+            if syscall_number == LINUX_SYS_SCHED_GETSCHEDULER:
+                return BootstrapSyscallResult(True, return_value=0)
+            for start, limit in writable_ranges:
+                if start <= arg1 and arg1 + 4 <= limit:
+                    return BootstrapSyscallResult(True, return_value=0, output=bytes(4))
+            return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL if arg1 == 0 else -LINUX_EFAULT)
         if syscall_number in (LINUX_SYS_GETPRIORITY, LINUX_SYS_SETPRIORITY):
             # M264: one process (pid/pgrp 1, uid 0) with one nice value.
             if arg0 > LINUX_PRIO_USER:

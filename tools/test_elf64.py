@@ -789,6 +789,25 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(140, 0, 7), -3)
         self.assertEqual(call(141, 2, 1, 0), -3)
 
+    def test_sched_policy_queries(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        def call(number, a0, a1=0):
+            return self._dispatch(BootstrapSyscallState(), syscall_number=number, arg0=a0, arg1=a1, writable_ranges=stack)
+        self.assertEqual(call(146, 1).return_value, 99)
+        self.assertEqual(call(147, 2).return_value, 1)
+        self.assertEqual(call(146, 0).return_value, 0)
+        self.assertEqual(call(147, 5).return_value, 0)
+        self.assertEqual(call(146, 4).return_value, -22)
+        self.assertEqual(call(145, 0).return_value, 0)
+        self.assertEqual(call(145, 1).return_value, 0)
+        self.assertEqual(call(145, 7).return_value, -3)
+        self.assertEqual(call(145, (1 << 64) - 1).return_value, -22)
+        param = call(143, 0, 0x70003000)
+        self.assertEqual((param.return_value, param.output), (0, bytes(4)))
+        self.assertEqual(call(143, 0, 0).return_value, -22)
+        self.assertEqual(call(143, 0, 0x70003FFE).return_value, -LINUX_EFAULT)
+        self.assertEqual(call(143, 9, 0x70003000).return_value, -3)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):
