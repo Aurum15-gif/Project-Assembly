@@ -6,6 +6,8 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_PROCESS_VM_READV,
+    LINUX_SYS_PROCESS_VM_WRITEV,
     LINUX_SYS_KEXEC_LOAD,
     LINUX_SYS_KEXEC_FILE_LOAD,
     LINUX_SYS_PERF_EVENT_OPEN,
@@ -109,6 +111,7 @@ from elf64_model import (
     ELF64_BOOTSTRAP_TEST_STDOUT_FD,
     LINUX_EBADF,
     LINUX_EFAULT,
+    LINUX_INIT_PID,
     LINUX_E2BIG,
     LINUX_ENOMEM,
     LINUX_ESRCH,
@@ -2029,6 +2032,16 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_KEXEC_FILE_LOAD, arg0=1, arg4=0).return_value, -LINUX_EOPNOTSUPP)
         state.cap_effective = 0
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_KEXEC_LOAD, arg1=1).return_value, -LINUX_EPERM)
+
+    def test_process_vm_checks(self) -> None:
+        state = BootstrapSyscallState()
+        for number in (LINUX_SYS_PROCESS_VM_READV, LINUX_SYS_PROCESS_VM_WRITEV):
+            d = lambda **kw: self._dispatch(state, syscall_number=number, **{"arg0": LINUX_INIT_PID, "arg2": 1, "arg4": 1, "arg5": 0, **kw}).return_value
+            self.assertEqual(d(arg5=1), -LINUX_EINVAL)
+            self.assertEqual(d(arg2=1025), -LINUX_EINVAL)
+            self.assertEqual(d(arg0=0), -LINUX_ESRCH)
+            self.assertEqual(d(arg2=0), 0)
+            self.assertEqual(d(), -LINUX_ENOSYS)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

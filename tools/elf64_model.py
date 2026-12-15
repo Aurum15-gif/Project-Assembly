@@ -763,6 +763,8 @@ LINUX_SYS_COPY_FILE_RANGE = 326
 LINUX_SYS_PERF_EVENT_OPEN = 298
 LINUX_SYS_KEXEC_LOAD = 246
 LINUX_SYS_KEXEC_FILE_LOAD = 320
+LINUX_SYS_PROCESS_VM_READV = 310
+LINUX_SYS_PROCESS_VM_WRITEV = 311
 LINUX_SYS_LANDLOCK_CREATE_RULESET = 444
 LINUX_SYS_LANDLOCK_RESTRICT_SELF = 446
 LINUX_SYS_LISTMOUNT = 458
@@ -2856,6 +2858,15 @@ class BootstrapSyscallState:
         if LINUX_SYS_LANDLOCK_CREATE_RULESET <= syscall_number <= LINUX_SYS_LANDLOCK_RESTRICT_SELF or syscall_number == LINUX_SYS_MAP_SHADOW_STACK:
             # M351: Landlock is not built in. M352: no user shadow stacks.
             return BootstrapSyscallResult(True, return_value=-LINUX_EOPNOTSUPP)
+        if syscall_number in (LINUX_SYS_PROCESS_VM_READV, LINUX_SYS_PROCESS_VM_WRITEV):
+            # M356: one process; no cross-address-space copy yet.
+            if arg5 or arg2 > 1024 or arg4 > 1024:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg0 & 0xFFFFFFFF != LINUX_INIT_PID:
+                return BootstrapSyscallResult(True, return_value=-LINUX_ESRCH)
+            if not arg2 or not arg4:
+                return BootstrapSyscallResult(True, return_value=0)
+            return BootstrapSyscallResult(True, return_value=-LINUX_ENOSYS)
         if syscall_number in (LINUX_SYS_KEXEC_LOAD, LINUX_SYS_KEXEC_FILE_LOAD):
             # M355: no kexec image loader.
             if not self.cap_effective >> LINUX_CAP_SYS_BOOT & 1:

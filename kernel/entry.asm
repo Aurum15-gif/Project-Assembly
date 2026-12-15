@@ -7296,6 +7296,10 @@ kernel_user_exit_handler:
     je .sys_perf_event_open
     cmp rax, LINUX_SYS_KEXEC_LOAD
     je .sys_kexec_load
+    cmp rax, LINUX_SYS_PROCESS_VM_READV
+    je .sys_process_vm
+    cmp rax, LINUX_SYS_PROCESS_VM_WRITEV
+    je .sys_process_vm
     cmp rax, LINUX_SYS_KEXEC_FILE_LOAD
     je .sys_kexec_file_load
     cmp rax, LINUX_SYS_LANDLOCK_CREATE_RULESET
@@ -8487,6 +8491,27 @@ kernel_user_exit_handler:
     ; M352: map_shadow_stack shares this: user shadow stacks (CET) are
     ; not enabled, so it is -EOPNOTSUPP first as well.
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EOPNOTSUPP
+    xor eax, eax
+    jmp .user_exit_return
+.sys_process_vm:
+    ; M356: process_vm_readv/writev(pid, lvec, liovcnt, rvec, riovcnt,
+    ; flags). Nonzero flags or an iovec count past UIO_MAXIOV (1024) is
+    ; -EINVAL; only the one process exists, so any other pid (0 included)
+    ; is -ESRCH. With either count 0 nothing moves (0); a real
+    ; cross-address-space copy is not implemented yet (-ENOSYS).
+    cmp qword [rbx + IRQ_FRAME_R9_OFFSET], 0
+    jne .sys_dup_einval
+    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 1024
+    ja .sys_dup_einval
+    cmp qword [rbx + IRQ_FRAME_R8_OFFSET], 1024
+    ja .sys_dup_einval
+    cmp dword [rbx + IRQ_FRAME_RDI_OFFSET], LINUX_INIT_PID
+    jne .sys_kcmp_esrch
+    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 0
+    je .sys_ret_zero
+    cmp qword [rbx + IRQ_FRAME_R8_OFFSET], 0
+    je .sys_ret_zero
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
     xor eax, eax
     jmp .user_exit_return
 .sys_kexec_load:
