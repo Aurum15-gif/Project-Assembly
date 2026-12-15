@@ -1146,6 +1146,21 @@ def linux_anon_statx_bytes() -> bytes:
     return bytes(buf)
 
 
+def linux_ext4_file_statx_bytes(opened: "BootstrapRegularFile") -> bytes:
+    """Linux x86-64 statx layout for the cached ext4 regular file."""
+    buf = bytearray(linux_fifo_statx_bytes())
+    buf[4:8] = opened.block_size.to_bytes(4, "little")
+    buf[16:20] = opened.nlink.to_bytes(4, "little")
+    buf[20:24] = opened.uid.to_bytes(4, "little")
+    buf[24:28] = opened.gid.to_bytes(4, "little")
+    buf[28:30] = opened.mode.to_bytes(2, "little")
+    buf[32:40] = opened.inode.to_bytes(8, "little")
+    buf[40:48] = len(opened.data).to_bytes(8, "little")
+    buf[48:56] = opened.blocks.to_bytes(8, "little")
+    buf[128:132] = bytes(4)
+    return bytes(buf)
+
+
 def linux_ext4_dir_statx_bytes(opened: "BootstrapDirectory") -> bytes:
     """Linux x86-64 statx layout for the cached ext4 root directory."""
     buf = bytearray(linux_fifo_statx_bytes())
@@ -3094,6 +3109,7 @@ class BootstrapSyscallState:
                     statx = (
                         linux_tty_statx_bytes() if kind == "console"
                         else linux_anon_statx_bytes() if kind[0] == "e"
+                        else linux_ext4_file_statx_bytes(self.regular_files[kind[1]]) if kind[0] == "f"
                         else linux_ext4_dir_statx_bytes(self.directories[kind[1]]) if kind[0] == "d"
                         else linux_fifo_statx_bytes()
                     )
