@@ -2887,6 +2887,17 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertNotIn(LINUX_EXT4_FILE_FD_BASE, state.regular_files)
         self.assertEqual(self._dispatch(state, syscall_number=0, arg0=4, arg1=0x70001000, arg2=1, writable_ranges=stack).return_value, -LINUX_EBADF)
 
+        # The high-index regular-file slot (row 4) is released and reused.
+        reopened = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN, arg0=0x70000000, arg1=0,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(reopened.return_value, 3)
+        self.assertEqual(state.fd_kind[3], ("f", LINUX_EXT4_FILE_FD_BASE))
+        self.assertIn(LINUX_EXT4_FILE_FD_BASE, state.regular_files)
+        self.assertEqual(self._dispatch(state, syscall_number=3, arg0=3).return_value, 0)
+        self.assertNotIn(LINUX_EXT4_FILE_FD_BASE, state.regular_files)
+
     def test_ext4_lseek_set_current_end_negative_and_overflow(self) -> None:
         stack = ((0x70000000, 0x70004000),)
         state = BootstrapSyscallState()

@@ -43,8 +43,8 @@ ext4/NVMe cache.
   through both `fstat` and `statx`.
 - Descriptor-pool regressions fill all four directory slots and all four
   regular-file slots in both opening orders, check that further opens return
-  `EMFILE` without leaking an fd, and verify a closed directory slot is
-  reusable.
+  `EMFILE` without leaking an fd, and verify both a directory slot and the
+  high-index regular-file slot are released and reused after close.
 - Host reference tests also cover relative openat, dot-prefixes, repeated
   separators, trailing-slash `ENOTDIR`, empty paths, missing prefixes,
   directory read/readv errors, `O_DIRECTORY`, non-directory dirfds, fcntl,
