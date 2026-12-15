@@ -924,6 +924,21 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(2), -22)
         self.assertEqual(call(0, 1), -22)
 
+    def test_sched_setaffinity_needs_cpu_zero(self) -> None:
+        low, high = 0x70000000, 0x70004000
+        memory = bytearray(high - low)
+        memory[0x3000] = 0x03
+        memory[0x3008] = 0x02
+        stack = ((low, high),)
+        def call(a0, a1, a2):
+            return self._dispatch(BootstrapSyscallState(), syscall_number=203, arg0=a0, arg1=a1, arg2=a2, readable_ranges=stack, user_memory={low: bytes(memory)}).return_value
+        self.assertEqual(call(0, 128, 0x70003000), 0)
+        self.assertEqual(call(1, 1, 0x70003000), 0)
+        self.assertEqual(call(0, 8, 0x70003008), -22)
+        self.assertEqual(call(0, 0, 0x70003000), -22)
+        self.assertEqual(call(5, 8, 0x70003000), -3)
+        self.assertEqual(call(0, 8, 0x70003FFC), -LINUX_EFAULT)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

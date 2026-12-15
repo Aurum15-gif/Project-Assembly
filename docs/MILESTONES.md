@@ -286,3 +286,4 @@ Notes:
 | M271 | statx: same path rules as newfstatat (empty path with AT_EMPTY_PATH on fds 0-2, else -ENOENT/-EBADF); fills the 256-byte statx with the basic stats of the terminal (mode 020620, rdev 136:0, blksize 1024, nlink 1); bad flags, AT_STATX_SYNC_TYPE 0x6000 or the reserved mask bit -EINVAL | main commits |
 | M272 | getcpu: the process runs on CPU 0, NUMA node 0; each non-NULL pointer receives 0 and an unwritable one returns -EFAULT | main commits |
 | M273 | membarrier: one CPU, so a valid barrier is already satisfied; QUERY returns GLOBAL and PRIVATE_EXPEDITED (25), PRIVATE_EXPEDITED needs REGISTER_PRIVATE_EXPEDITED first (-EPERM before), other commands or non-zero flags -EINVAL | main commits |
+| M274 | sched_setaffinity: only CPU 0 exists, so a mask that includes it is accepted and one without it (or len 0) is -EINVAL; other pids -ESRCH; at most 8 bytes of the mask are read (-EFAULT if unreadable) | main commits |

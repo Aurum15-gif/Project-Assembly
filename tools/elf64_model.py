@@ -810,6 +810,7 @@ LINUX_TTY_RDEV_MAJOR = 136
 LINUX_SYS_GETCPU = 309
 LINUX_SYS_MEMBARRIER = 324
 LINUX_MEMBARRIER_SUPPORTED = 25
+LINUX_SYS_SCHED_SETAFFINITY = 203
 LINUX_O_CLOEXEC = 0x80000
 LINUX_EMFILE = 24
 LINUX_NSIG = 64
@@ -1325,6 +1326,18 @@ class BootstrapSyscallState:
             if arg0 & 0xFFF:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             return BootstrapSyscallResult(True, return_value=0)
+        if syscall_number == LINUX_SYS_SCHED_SETAFFINITY:
+            # M274: only CPU 0 exists; a mask that includes it is accepted.
+            if arg0 not in (0, LINUX_INIT_PID):
+                return BootstrapSyscallResult(True, return_value=-LINUX_ESRCH)
+            if arg1 == 0:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            size = min(arg1, LINUX_CPUMASK_BYTES)
+            for low, high in readable_ranges:
+                if low <= arg2 and arg2 + size <= high:
+                    first = (user_memory or {}).get(low, bytes(high - low))[arg2 - low:arg2 - low + 1].ljust(1, b"\0")[0]
+                    return BootstrapSyscallResult(True, return_value=0 if first & 1 else -LINUX_EINVAL)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_MEMBARRIER:
             # M273: one CPU, so every barrier is already satisfied once the
             # command is valid. QUERY lists GLOBAL and PRIVATE_EXPEDITED.
