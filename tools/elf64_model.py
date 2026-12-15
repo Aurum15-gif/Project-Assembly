@@ -2267,7 +2267,7 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             if self.fd_kind[arg0] != "console":
                 # M287: FIONREAD counts the bytes buffered in the pipe.
-                if arg1 & 0xFFFFFFFF == LINUX_FIONREAD and self.fd_kind[arg0][0] != "e":
+                if arg1 & 0xFFFFFFFF == LINUX_FIONREAD and self.fd_kind[arg0][0] in ("r", "w"):
                     if not any(low <= arg2 and arg2 + 4 <= high for low, high in writable_ranges):
                         return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
                     count = len(self.pipes[self.fd_kind[arg0][1]].data)
@@ -2574,6 +2574,8 @@ class BootstrapSyscallState:
                             revents = LINUX_POLLNVAL
                         elif fd >= 0 and self.fd_kind[fd] == "console":
                             revents = events & LINUX_POLLOUT
+                        elif fd >= 0 and self.fd_kind[fd][0] in ("f", "d"):
+                            revents = events & (LINUX_POLLIN | LINUX_POLLOUT)
                         elif fd >= 0 and self.fd_kind[fd][0] == "e":
                             event = self.eventfds[self.fd_kind[fd][1]]
                             revents = (events & LINUX_POLLIN if event.counter else 0) | (events & LINUX_POLLOUT if event.counter < LINUX_EVENTFD_MAX else 0)
