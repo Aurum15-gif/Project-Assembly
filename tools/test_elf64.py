@@ -6,6 +6,8 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_PREADV2,
+    LINUX_SYS_PWRITEV2,
     LINUX_SYS_REMAP_FILE_PAGES,
     LINUX_SYS_USERFAULTFD,
     LINUX_SYS_PROCESS_VM_READV,
@@ -2056,6 +2058,15 @@ class BootstrapSyscallTests(unittest.TestCase):
     def test_remap_file_pages_is_einval(self) -> None:
         state = BootstrapSyscallState()
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_REMAP_FILE_PAGES, arg0=0x400000, arg1=0x1000).return_value, -LINUX_EINVAL)
+
+    def test_preadv2_pwritev2(self) -> None:
+        state = BootstrapSyscallState()
+        for number in (LINUX_SYS_PREADV2, LINUX_SYS_PWRITEV2):
+            self.assertEqual(self._dispatch(state, syscall_number=number, arg0=1, arg3=0, arg5=0x80).return_value, -LINUX_EOPNOTSUPP)
+            self.assertEqual(self._dispatch(state, syscall_number=number, arg0=1, arg3=0, arg5=0).return_value, -LINUX_ESPIPE)
+            self.assertEqual(self._dispatch(state, syscall_number=number, arg0=99, arg3=0, arg5=0).return_value, -LINUX_EBADF)
+            self.assertEqual(self._dispatch(state, syscall_number=number, arg0=1, arg3=(1 << 64) - 2, arg5=0).return_value, -LINUX_EINVAL)
+            self.assertEqual(self._dispatch(state, syscall_number=number, arg0=99, arg3=(1 << 64) - 1, arg5=0).return_value, -LINUX_EBADF)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

@@ -7437,6 +7437,10 @@ kernel_user_exit_handler:
     je .sys_lseek                    ; M258: positional I/O cannot seek a terminal
     cmp rax, LINUX_SYS_PWRITE64
     je .sys_lseek
+    cmp rax, LINUX_SYS_PREADV2
+    je .sys_preadv2
+    cmp rax, LINUX_SYS_PWRITEV2
+    je .sys_preadv2
     cmp rax, LINUX_SYS_PREADV
     je .sys_preadv
     cmp rax, LINUX_SYS_PWRITEV
@@ -10661,6 +10665,18 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     jmp .sys_ret_zero
 
+.sys_preadv2:
+    ; M359: preadv2/pwritev2(fd, iov, count, pos_l, pos_h, flags). RWF
+    ; flags past RWF_ATOMIC (0x7F) are -EOPNOTSUPP. A position of -1 means
+    ; the current file position, so the call is readv/writev (the same
+    ; fd, iov and count registers); otherwise it follows preadv/pwritev.
+    test qword [rbx + IRQ_FRAME_R9_OFFSET], ~0x7F
+    jnz .sys_landlock
+    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], -1
+    jne .sys_preadv
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_PREADV2
+    je .sys_readv
+    jmp .sys_writev
 .sys_preadv:
     ; M312: preadv/pwritev(fd, iov, count, pos): a negative position is
     ; -EINVAL; then the fd rules of lseek (-EBADF, else -ESPIPE).
