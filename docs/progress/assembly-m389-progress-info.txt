@@ -13,6 +13,7 @@ M389 — map logical blocks through ext4 extent leaves
   assembly resolver returns zero only for a valid sparse hole and -1 for
   corrupt or unsupported metadata; its bootstrap first-block wrapper rejects
   both holes and errors because the fixture requires a mapped block zero.
+- Reject logical-block requests outside the ext4 32-bit logical-block range.
 - Added a Python reference mapper and tests for multiple extents, holes,
   invalid headers, zero/unwritten lengths, overlaps, ordering, logical and
   physical overflow, malformed trailing extents and input bounds.
