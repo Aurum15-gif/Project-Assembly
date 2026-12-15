@@ -3359,9 +3359,15 @@ class BootstrapSyscallTests(unittest.TestCase):
                 if mask & (1 << bit):
                     features |= flag
             expected = 0 if features & 0x40 else -LINUX_EIO
-            self.assertEqual(linux_ext4_validate_incompat_features(features), expected)
+            ro_compat = 0x400 if features & 0x2000 else 0
+            self.assertEqual(
+                linux_ext4_validate_incompat_features(features, ro_compat), expected,
+            )
         # e2fsprogs may enable metadata_csum_seed by default.
-        self.assertEqual(linux_ext4_validate_incompat_features(0x40 | 0x2000), 0)
+        self.assertEqual(linux_ext4_validate_incompat_features(0x40 | 0x2000, 0x400), 0)
+        self.assertEqual(linux_ext4_validate_incompat_features(0x40 | 0x2000), -LINUX_EIO)
+        self.assertEqual(linux_ext4_validate_incompat_features(0x40, -1), -LINUX_EIO)
+        self.assertEqual(linux_ext4_validate_incompat_features(0x40, 1 << 32), -LINUX_EIO)
         for unsupported in (0x01, 0x04, 0x08, 0x10, 0x100, 0x400, 0x1000,
                             0x4000, 0x8000, 0x10000, 0x20000,
                             0x80000000):
