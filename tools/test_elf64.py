@@ -870,6 +870,18 @@ class BootstrapSyscallTests(unittest.TestCase):
                 bad = self._dispatch(BootstrapSyscallState(), syscall_number=63, arg0=address, writable_ranges=(stack,))
                 self.assertEqual(bad.return_value, -LINUX_EFAULT)
 
+    def test_sysinfo_reports_uptime_and_page_counts(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        state = BootstrapSyscallState(monotonic_ns=5_500_000_000, total_pages=4000, free_pages=3000)
+        got = self._dispatch(state, syscall_number=99, arg0=0x70003000, writable_ranges=stack)
+        self.assertEqual(got.return_value, 0)
+        self.assertEqual(int.from_bytes(got.output[0:8], "little"), 5)
+        self.assertEqual(int.from_bytes(got.output[32:40], "little"), 4000)
+        self.assertEqual(int.from_bytes(got.output[40:48], "little"), 3000)
+        self.assertEqual(int.from_bytes(got.output[80:82], "little"), 1)
+        self.assertEqual(int.from_bytes(got.output[104:108], "little"), 4096)
+        self.assertEqual(self._dispatch(state, syscall_number=99, arg0=0x70003FA0, writable_ranges=stack).return_value, -LINUX_EFAULT)
+
     def test_fcntl_on_standard_fds_and_umask(self) -> None:
         def fcntl(fd, cmd):
             return self._dispatch(BootstrapSyscallState(), syscall_number=72, arg0=fd, arg1=cmd, arg2=0).return_value
