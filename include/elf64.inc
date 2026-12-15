@@ -329,6 +329,8 @@ endstruc
 %define LINUX_ARCH_GET_FS      0x1003
 %define LINUX_EPERM            1
 %define LINUX_EINVAL           22
+%define LINUX_ENAMETOOLONG     36
+%define LINUX_PATH_MAX         4096
 %define LINUX_EBUSY            16
 %define LINUX_MSR_FS_BASE      0xC0000100
 %define LINUX_SYS_CLOCK_GETTIME 228

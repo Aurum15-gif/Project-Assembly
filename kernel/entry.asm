@@ -7653,6 +7653,27 @@ kernel_user_exit_handler:
     mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov [rel kernel_user_clear_child_tid], rax
     jmp .sys_ret_one
+.sys_path_scan_enoent:
+    ; M308: a nonempty path (RDI) is read to its NUL before -ENOENT: an
+    ; unreadable byte is -EFAULT; no NUL within PATH_MAX is -ENAMETOOLONG.
+    mov r13, rdi
+    xor r14d, r14d
+.sys_path_scan_byte:
+    cmp r14d, LINUX_PATH_MAX
+    jae .sys_path_scan_toolong
+    lea rdi, [r13 + r14]
+    mov esi, 1
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    cmp byte [r13 + r14], 0
+    je .sys_ret_enoent
+    inc r14d
+    jmp .sys_path_scan_byte
+.sys_path_scan_toolong:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENAMETOOLONG
+    xor eax, eax
+    jmp .user_exit_return
 .sys_ret_enoent:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOENT
     xor eax, eax
@@ -8176,7 +8197,7 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
     cmp byte [rdi], 0
-    jne .sys_ret_enoent
+    jne .sys_path_scan_enoent
     test dword [rbx + IRQ_FRAME_RDX_OFFSET], LINUX_AT_EMPTY_PATH
     jz .sys_ret_enoent
     mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
@@ -8225,7 +8246,7 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
     cmp byte [rdi], 0
-    jne .sys_ret_enoent
+    jne .sys_path_scan_enoent
     test dword [rbx + IRQ_FRAME_R10_OFFSET], LINUX_AT_EMPTY_PATH
     jz .sys_ret_enoent
     mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]

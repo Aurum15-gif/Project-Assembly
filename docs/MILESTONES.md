@@ -320,3 +320,4 @@ Notes:
 | M305 | Pipe write fixes from review: zero-byte write succeeds without readers; writes up to PIPE_BUF are atomic (all or EAGAIN) | main commits |
 | M306 | futex FUTEX_WAKE validates the address: unaligned EINVAL, unreadable shared futex EFAULT (private skips the check, as Linux) | main commits |
 | M307 | readv reads the iovec array before reporting end of input or EAGAIN; an unreadable array is EFAULT | main commits |
+| M308 | newfstatat/statx read a nonempty path to its NUL before ENOENT: unreadable byte EFAULT, no NUL in PATH_MAX ENAMETOOLONG | main commits |

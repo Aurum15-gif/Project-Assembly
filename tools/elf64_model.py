@@ -697,6 +697,8 @@ LINUX_ARCH_SET_FS = 0x1002
 LINUX_ARCH_GET_FS = 0x1003
 LINUX_EPERM = 1
 LINUX_EINVAL = 22
+LINUX_ENAMETOOLONG = 36
+LINUX_PATH_MAX = 4096
 LINUX_EBUSY = 16
 LINUX_SYS_CLOCK_GETTIME = 228
 LINUX_MONOTONIC_CLOCKS = (1, 4, 7)
@@ -1115,6 +1117,24 @@ class BootstrapSyscallState:
     free_pages: int = 0
     altstack: tuple[int, int, int] = (0, 2, 0)  # (ss_sp, ss_flags, ss_size); SS_DISABLE
     rdrand_available: bool = True
+
+    @staticmethod
+    def _nonempty_path_error(address, readable_ranges, user_memory):
+        # M308: a nonempty path is read to its NUL (at most PATH_MAX bytes)
+        # before -ENOENT: an unreadable byte is -EFAULT, no NUL within
+        # PATH_MAX is -ENAMETOOLONG.
+        for offset in range(LINUX_PATH_MAX):
+            pointer = address + offset
+            for low, high in readable_ranges:
+                if low <= pointer < high:
+                    segment = (user_memory or {}).get(low, bytes(high - low))
+                    byte = segment[pointer - low] if pointer - low < len(segment) else 0
+                    break
+            else:
+                return -LINUX_EFAULT
+            if byte == 0:
+                return -LINUX_ENOENT
+        return -LINUX_ENAMETOOLONG
 
     def dispatch(
         self,
@@ -2136,7 +2156,9 @@ class BootstrapSyscallState:
                     break
             if first is None:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
-            if first != 0 or not flags & LINUX_AT_EMPTY_PATH:
+            if first != 0:
+                return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg1, readable_ranges, user_memory))
+            if not flags & LINUX_AT_EMPTY_PATH:
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
             if arg0 & 0xFFFFFFFF not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
@@ -2158,7 +2180,9 @@ class BootstrapSyscallState:
                     break
             if first is None:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
-            if first != 0 or not arg3 & LINUX_AT_EMPTY_PATH:
+            if first != 0:
+                return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg1, readable_ranges, user_memory))
+            if not arg3 & LINUX_AT_EMPTY_PATH:
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
             arg0, arg1 = arg0 & 0xFFFFFFFF, arg2
             syscall_number = LINUX_SYS_FSTAT
