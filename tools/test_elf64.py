@@ -2945,7 +2945,7 @@ class BootstrapSyscallTests(unittest.TestCase):
             readable_ranges=stack, user_memory=memory,
         )
         self.assertEqual(opened.return_value, 4)
-        self.assertEqual(state.fd_kind[4], ("f", 0))
+        self.assertEqual(state.fd_kind[4], ("f", 1))
         self.assertEqual(self._dispatch(
             state, syscall_number=0, arg0=3, arg1=0x70001000,
             arg2=1, writable_ranges=stack,
