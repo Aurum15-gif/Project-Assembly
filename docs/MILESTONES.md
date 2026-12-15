@@ -352,3 +352,4 @@ Notes:
 | M337 | mseal (flags and alignment -EINVAL, unmapped range -ENOMEM) | main commits |
 | M338 | quotactl (bad quota type -EINVAL, Q_SYNC all is 0, device path -ENOENT) | main commits |
 | M339 | uselib (path lookup to -ENOENT) and ustat (-EINVAL, no block devices) | main commits |
+| M340 | sysfs with no registered filesystem types | main commits |
