@@ -282,6 +282,7 @@ class NativeValidationReportTests(unittest.TestCase):
                 + FATAL_MARKERS[0] + "\r\n"
                 + EXCEPTION_VECTOR_MARKER + "0000000000000006\r\n"
                 + EXCEPTION_RIP_MARKER + "0000000000400016\r\n"
+                + "Project Assembly: exception CS (hex): 0000000000000023\r\n"
             )
             (build / "user-write-return-test.serial.log").write_bytes(output.encode("ascii"))
             passed = report_module.collect_report(

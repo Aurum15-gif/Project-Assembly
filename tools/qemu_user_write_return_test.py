@@ -34,8 +34,10 @@ WRITE_RETURN_COMPARATOR = bytes.fromhex("83 f8 07 74 02 0f 0b")
 BAD_WRITE_RETURN_COMPARATOR = bytes.fromhex("83 f8 06 74 02 0f 0b")
 EXCEPTION_VECTOR_MARKER = "Project Assembly: exception vector (hex): "
 EXCEPTION_RIP_MARKER = "Project Assembly: exception RIP (hex): "
+EXCEPTION_CS_MARKER = "Project Assembly: exception CS (hex): "
 EXPECTED_USER_UD_VECTOR = 6
 EXPECTED_USER_UD_RIP = 0x400016
+EXPECTED_USER_CS_SELECTOR = 0x23
 
 
 class UserWriteReturnTestError(ValueError):
@@ -150,7 +152,21 @@ def validate_user_write_return_failure_output(output: str) -> tuple[bool, str]:
     if rip != EXPECTED_USER_UD_RIP:
         return False, f"expected CPL3 UD2 at 0x{EXPECTED_USER_UD_RIP:08X}, observed RIP 0x{rip:016X}"
 
-    return True, "CPL3 emitted hello, rejected the wrong write count with UD2, and never reached exit"
+    cs_position = output.find(EXCEPTION_CS_MARKER, rip_value_start + rip_match.end())
+    if cs_position < 0:
+        return False, "fatal exception output omitted its saved CS selector diagnostic"
+    cs_value_start = cs_position + len(EXCEPTION_CS_MARKER)
+    cs_match = re.match(r"([0-9A-F]{16})\r\n", output[cs_value_start:])
+    if cs_match is None:
+        return False, "fatal exception CS selector diagnostic was incomplete"
+    cs_selector = int(cs_match.group(1), 16)
+    if cs_selector != EXPECTED_USER_CS_SELECTOR:
+        return False, (
+            f"expected CPL3 code selector 0x{EXPECTED_USER_CS_SELECTOR:04X}, "
+            f"observed CS 0x{cs_selector:016X}"
+        )
+
+    return True, "CPL3 emitted hello, rejected the wrong write count with UD2 at CS 0x23, and never reached exit"
 
 
 def build_user_write_return_qemu_command(

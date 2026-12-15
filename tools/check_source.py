@@ -206,6 +206,10 @@ for vector in range(32):
         raise AssertionError(f"Exception {vector} has an unexpected error-code stub type")
 if "mov [rel last_exception_vector], rax" not in ARCH or "mov [rel last_exception_error], rax" not in ARCH:
     raise AssertionError("Fatal exception path does not preserve exception diagnostics")
+if "mov [rel last_exception_cs], rax" not in ARCH or "mov rdi, [rel last_exception_cs]" not in ARCH:
+    raise AssertionError("Fatal exception path does not print the saved code selector")
+if "Project Assembly: exception CS (hex): " not in ARCH:
+    raise AssertionError("Fatal exception path is missing the saved-CS diagnostic label")
 if "iretq" not in ARCH or "and rsp, -16" not in ARCH:
     raise AssertionError("Exception common entry lacks aligned dispatch and iretq")
 

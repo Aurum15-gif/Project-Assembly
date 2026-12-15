@@ -109,6 +109,14 @@ signature, changes only the comparison immediate, and never modifies the
 normal `build/esp` tree. This exercises the existing fatal user-exception
 policy; it does not add a recovery path.
 
+M215 extends the negative gate with the saved code-segment selector. The
+common dispatcher emits the selector from the same normalized frame as the
+saved vector and RIP. The test requires exactly `0x23`, the BSP user-code
+selector with RPL 3; a kernel selector such as `0x08` is rejected. The
+diagnostic string is verified as supervisor read-only/NX in the candidate
+process root, so the fatal path remains mapped while the process root is
+active. The normal CPL3 syscall/exit flow is unchanged.
+
 
 
 ## Explicit limitations

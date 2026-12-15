@@ -159,6 +159,13 @@ output, then exception vector 6 at user RIP 0x400016, and rejects any successful
 exit marker. The original build ESP remains untouched. This test is run only
 after the normal successful QEMU boot.
 
+M215 proves that this #UD was delivered from user mode: the fatal
+exception path prints the saved CS selector and the negative boot requires
+selector 0x23 (RPL 3), as well as vector 6 and user RIP 0x400016. A ring-0
+selector, missing CS diagnostic, or wrong selector fails the test. The new
+message is covered by the candidate-process-root supervisor RO/NX fault-path
+audit; the normal syscall/exit fixture is unchanged.
+
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 

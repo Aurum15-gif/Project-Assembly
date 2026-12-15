@@ -1,3 +1,15 @@
+## CPL3 bad write-return negative-boot harness (Milestone 214)
+
+M214 adds a second OVMF/QEMU run for the static CPL3 fixture. The harness
+copies the generated ESP to a private temporary tree and changes only the
+fixture's expected write-count comparison from seven to six. Because the
+kernel still returns seven, the user instruction stream must execute UD2
+instead of reaching exit. The validator requires the prior user-stack proof,
+literal `hello\r\n` output, vector 6 at RIP `0x400016`, absence of successful
+exit markers, and a still-running fatal HLT loop. The normal `build/esp` image
+is left unchanged. The native workflow and report include the additional
+negative-boot gate. The QEMU execution result remains pending.
+
 ## CPL3 user write return-value validation (Milestone 213)
 
 M213 makes the static CPL3 fixture verify the result returned by its bounded
