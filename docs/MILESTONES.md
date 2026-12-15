@@ -369,3 +369,4 @@ Notes:
 | M354 | perf_event_open (flags -EINVAL, attr -EFAULT, no event sources so -ENOENT) | main commits |
 | M355 | kexec_load / kexec_file_load (CAP_SYS_BOOT -EPERM, argument checks, no image loader so -EOPNOTSUPP) | main commits |
 | M356 | process_vm_readv / process_vm_writev (flags and counts -EINVAL, other pids -ESRCH, empty vectors 0; copy not yet, -ENOSYS) | main commits |
+| M357 | userfaultfd (flags -EINVAL, kernel faults need CAP_SYS_PTRACE -EPERM; descriptor not yet, -ENOSYS) | main commits |

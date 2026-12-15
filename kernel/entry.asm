@@ -7296,6 +7296,8 @@ kernel_user_exit_handler:
     je .sys_perf_event_open
     cmp rax, LINUX_SYS_KEXEC_LOAD
     je .sys_kexec_load
+    cmp rax, LINUX_SYS_USERFAULTFD
+    je .sys_userfaultfd
     cmp rax, LINUX_SYS_PROCESS_VM_READV
     je .sys_process_vm
     cmp rax, LINUX_SYS_PROCESS_VM_WRITEV
@@ -8491,6 +8493,23 @@ kernel_user_exit_handler:
     ; M352: map_shadow_stack shares this: user shadow stacks (CET) are
     ; not enabled, so it is -EOPNOTSUPP first as well.
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EOPNOTSUPP
+    xor eax, eax
+    jmp .user_exit_return
+.sys_userfaultfd:
+    ; M357: userfaultfd(flags). Flags past O_CLOEXEC, O_NONBLOCK and
+    ; UFFD_USER_MODE_ONLY are -EINVAL. As with vm.unprivileged_userfaultfd
+    ; at 0, handling kernel faults (no UFFD_USER_MODE_ONLY) needs
+    ; CAP_SYS_PTRACE (-EPERM). The fault-handling descriptor itself is not
+    ; implemented yet (-ENOSYS).
+    test qword [rbx + IRQ_FRAME_RDI_OFFSET], ~0x80801
+    jnz .sys_dup_einval
+    test byte [rbx + IRQ_FRAME_RDI_OFFSET], 1
+    jnz .sys_userfaultfd_enosys
+    call kernel_user_caps_load
+    bt rax, LINUX_CAP_SYS_PTRACE
+    jnc .sys_getrlimit_eperm
+.sys_userfaultfd_enosys:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
     xor eax, eax
     jmp .user_exit_return
 .sys_process_vm:

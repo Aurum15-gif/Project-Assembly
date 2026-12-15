@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_USERFAULTFD,
     LINUX_SYS_PROCESS_VM_READV,
     LINUX_SYS_PROCESS_VM_WRITEV,
     LINUX_SYS_KEXEC_LOAD,
@@ -2042,6 +2043,14 @@ class BootstrapSyscallTests(unittest.TestCase):
             self.assertEqual(d(arg0=0), -LINUX_ESRCH)
             self.assertEqual(d(arg2=0), 0)
             self.assertEqual(d(), -LINUX_ENOSYS)
+
+    def test_userfaultfd_checks(self) -> None:
+        state = BootstrapSyscallState()
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_USERFAULTFD, arg0=2).return_value, -LINUX_EINVAL)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_USERFAULTFD, arg0=0x80800).return_value, -LINUX_ENOSYS)
+        state.cap_effective = 0
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_USERFAULTFD, arg0=0).return_value, -LINUX_EPERM)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_USERFAULTFD, arg0=1).return_value, -LINUX_ENOSYS)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
