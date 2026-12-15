@@ -749,7 +749,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(result.output, b"")
 
     def test_unknown_syscall_is_enosys(self) -> None:
-        for number in (0, 2, 9999):
+        for number in (0, 400, 9999):
             with self.subTest(number=number):
                 result = self._dispatch(BootstrapSyscallState(), syscall_number=number)
                 self.assertEqual(result.return_value, -LINUX_ENOSYS)
@@ -869,6 +869,14 @@ class BootstrapSyscallTests(unittest.TestCase):
             with self.subTest(address=address):
                 bad = self._dispatch(BootstrapSyscallState(), syscall_number=63, arg0=address, writable_ranges=(stack,))
                 self.assertEqual(bad.return_value, -LINUX_EFAULT)
+
+    def test_path_lookups_fail_without_a_filesystem(self) -> None:
+        for number in (2, 21, 89, 257, 267, 269):
+            with self.subTest(number=number):
+                self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=number).return_value, -2)
+        for fd, expected in ((0, 0), (1, 0), (2, 0), (3, -9), (-1 & 0xFFFFFFFFFFFFFFFF, -9)):
+            with self.subTest(fd=fd):
+                self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=3, arg0=fd).return_value, expected)
 
     def test_getcwd_reports_the_root_directory(self) -> None:
         stack = ((0x70000000, 0x70004000),)

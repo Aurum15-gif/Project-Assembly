@@ -743,6 +743,9 @@ LINUX_ENOSYS = 38
 LINUX_WRITE_MAX_BYTES = 4096
 LINUX_SYS_PRLIMIT64 = 302
 LINUX_SYS_GETCWD = 79
+LINUX_ENOENT = 2
+LINUX_NO_FS_PATH_SYSCALLS = (2, 21, 89, 257, 267, 269)  # open access readlink openat readlinkat faccessat
+LINUX_SYS_CLOSE = 3
 LINUX_ERANGE = 34
 LINUX_ESRCH = 3
 LINUX_RLIM_NLIMITS = 16
@@ -970,6 +973,12 @@ class BootstrapSyscallState:
             if ELF64_BOOTSTRAP_HEAP_BASE <= arg0 <= ELF64_BOOTSTRAP_HEAP_LIMIT:
                 self.current_break = arg0
             return BootstrapSyscallResult(True, return_value=self.current_break)
+        if syscall_number in LINUX_NO_FS_PATH_SYSCALLS:
+            return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+        if syscall_number == LINUX_SYS_CLOSE:
+            if arg0 in (0, 1, 2):
+                return BootstrapSyscallResult(True, return_value=0)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
         if syscall_number == LINUX_SYS_GETCWD:
             if arg1 < 2:
                 return BootstrapSyscallResult(True, return_value=-LINUX_ERANGE)
