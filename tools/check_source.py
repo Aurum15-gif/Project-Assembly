@@ -1373,11 +1373,19 @@ for token in (
         raise AssertionError(f"Active-root rejection probe is missing: {token}")
 for name in (
     "paging_space_unregister_unmapped",
-    "paging_space_seal_for_activation",
     "paging_space_unmap_page",
 ):
     if f"call {name}" in KERNEL:
         raise AssertionError(f"Unrelated address-space lifecycle mutation must remain disconnected from startup: {name}")
+# Stage 4 (M211): the only startup seal is the retained ELF process root,
+# immediately before the BSP CPL3 transition, after its mappings were rewalked.
+if KERNEL.count("call paging_space_seal_for_activation") != 1:
+    raise AssertionError("Startup must seal exactly one address space: the M211 ELF process root")
+_seal = KERNEL.index("call paging_space_seal_for_activation")
+if "; M211: seal the retained process ledger" not in KERNEL[max(0, _seal - 800):_seal]:
+    raise AssertionError("The startup seal must be the M211 ELF process-root seal")
+if KERNEL.index("serial_kernel_elf64_process_map_ready") > _seal:
+    raise AssertionError("The ELF process root must be mapped and rewalked before it is sealed")
 
 ap_startup_resource_mapping = KERNEL.split("; M204 maps and zero-initializes every retained AP", 1)[1].split(".ap_startup_map_gate:", 1)[0]
 for token in (
@@ -2754,3 +2762,13 @@ if not (_isolation.count("cmp eax, PAGING_ERROR_NOT_PRESENT") == 2
         and "xor esi, esi" in _isolation):
     raise AssertionError("M181 must prove the firmware root page and null page are absent from the kernel root")
 
+
+# M217: a CPL0 IRETQ target must not reuse the user SS (RPL3): #GP(0x18).
+_exit = KERNEL.split("kernel_user_exit_handler:", 1)[1].split(".user_exit_invalid:", 1)[0]
+for _token in (
+    "mov qword [rbx + IRQ_FRAME_CS_OFFSET], BSP_KERNEL_CS_SELECTOR",
+    "mov qword [rbx + IRQ_FRAME_SS_OFFSET], BSP_KERNEL_DS_SELECTOR",
+    "mov [rbx + IRQ_FRAME_RSP_OFFSET], rax",
+):
+    if _token not in _exit:
+        raise AssertionError(f"User exit must return to a CPL0 code and stack frame: {_token}")

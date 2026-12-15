@@ -959,7 +959,8 @@ for forbidden in (
     r"(?im)^\s*mov\s+cr3\s*,",
 ):
     assert re.search(forbidden, dispatch_code) is None, forbidden
-assert len(re.findall(r"(?im)^\s*ret\b", dispatch_code)) == 3  # #BP, one-shot NMI, and completed TLB IPI dispatch
+assert len(re.findall(r"(?im)^\s*ret\b", dispatch_code)) == 4  # #BP, one-shot NMI, TLB IPI, and validated M211 user exit
+assert "call kernel_user_exit_handler" in dispatch_code
 assert "rdmsr" not in dispatch.lower()  # MCE bank/status registers are not decoded.
 assert "0x17a" not in dispatch.lower() and "0x179" not in dispatch.lower()
 

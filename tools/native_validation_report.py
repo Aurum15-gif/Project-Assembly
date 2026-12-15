@@ -154,7 +154,7 @@ def collect_report(
 
     serial_path = build_dir / "boot-test.serial.log"
     try:
-        serial_output = serial_path.read_text(encoding="utf-8", errors="replace")
+        serial_output = serial_path.read_bytes().decode("utf-8", errors="replace")
         serial_classification = classify_serial_output(serial_output)
     except OSError:
         serial_classification = "NO_LOG"
@@ -169,7 +169,7 @@ def collect_report(
 
     nmi_serial_path = build_dir / "nmi-test.serial.log"
     try:
-        nmi_serial_output = nmi_serial_path.read_text(encoding="utf-8", errors="replace")
+        nmi_serial_output = nmi_serial_path.read_bytes().decode("utf-8", errors="replace")
     except OSError:
         nmi_serial_output = ""
     nmi_output_valid, nmi_detail = validate_nmi_serial_output(nmi_serial_output)
@@ -177,7 +177,7 @@ def collect_report(
 
     mce_serial_path = build_dir / "mce-test.serial.log"
     try:
-        mce_serial_output = mce_serial_path.read_text(encoding="utf-8", errors="replace")
+        mce_serial_output = mce_serial_path.read_bytes().decode("utf-8", errors="replace")
     except OSError:
         mce_serial_output = ""
     mce_output_valid, mce_detail = validate_mce_serial_output(mce_serial_output)
@@ -185,7 +185,7 @@ def collect_report(
 
     double_fault_serial_path = build_dir / "double-fault-test.serial.log"
     try:
-        double_fault_serial_output = double_fault_serial_path.read_text(encoding="utf-8", errors="replace")
+        double_fault_serial_output = double_fault_serial_path.read_bytes().decode("utf-8", errors="replace")
     except OSError:
         double_fault_serial_output = ""
     double_fault_output_valid, double_fault_detail = validate_double_fault_serial_output(double_fault_serial_output)
