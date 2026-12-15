@@ -386,3 +386,4 @@ Notes:
 | M371 | futex_wait (futex2 flag/mask/clock -EINVAL, -EFAULT, changed value -EAGAIN, else -ETIMEDOUT on the only thread) | main commits |
 | M372 | futex_waitv (flags/nr/clock and per-waiter checks -EINVAL, -EFAULT, changed value -EAGAIN, else -ETIMEDOUT) | main commits |
 | M373 | SysV IPC (shm/sem/msg get/ctl/op, semtimedop): no objects, create → ENOSPC, lookup → ENOENT, id ops → EINVAL | main commits |
+| M374 | POSIX mqueue (mq_open/unlink/timedsend/timedreceive/notify/getsetattr): no queues, O_CREAT → ENOSPC, lookup → ENOENT, fd ops → EBADF | main commits |

@@ -7461,6 +7461,18 @@ kernel_user_exit_handler:
     je .sys_futex2_wait
     cmp rax, LINUX_SYS_FUTEX_WAITV
     je .sys_futex_waitv
+    cmp rax, LINUX_SYS_MQ_OPEN
+    je .sys_mq_open
+    cmp rax, LINUX_SYS_MQ_UNLINK
+    je .sys_path_rdi_enoent
+    cmp rax, LINUX_SYS_MQ_TIMEDSEND
+    je .sys_ret_ebadf
+    cmp rax, LINUX_SYS_MQ_TIMEDRECEIVE
+    je .sys_ret_ebadf
+    cmp rax, LINUX_SYS_MQ_NOTIFY
+    je .sys_ret_ebadf
+    cmp rax, LINUX_SYS_MQ_GETSETATTR
+    je .sys_ret_ebadf
     cmp rax, LINUX_SYS_SHMGET
     je .sys_ipcget
     cmp rax, LINUX_SYS_SEMGET
@@ -10751,6 +10763,12 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     jmp .sys_ret_zero
 
+.sys_mq_open:
+    ; M374: no message queues; O_CREAT needs storage we lack.
+    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test eax, 0x40
+    jnz .sys_ipcget_enospc
+    jmp .sys_path_rdi_enoent
 .sys_semget:
     ; M373: SysV IPC. semget nsems must be 0..32000.
     mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
