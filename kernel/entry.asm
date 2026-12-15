@@ -9444,40 +9444,6 @@ kernel_user_exit_handler:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
     xor eax, eax
     jmp .user_exit_return
-.sys_pipe_found:
-    mov byte [rcx + LINUX_PIPE_IN_USE_OFFSET], 1
-    mov dword [rcx + LINUX_PIPE_HEAD_OFFSET], 0
-    mov dword [rcx + LINUX_PIPE_COUNT_OFFSET], 0
-    mov byte [rcx + LINUX_PIPE_READERS_OFFSET], 0
-    mov byte [rcx + LINUX_PIPE_WRITERS_OFFSET], 0
-    xor edx, edx
-    test r14d, LINUX_O_NONBLOCK
-    jz .sys_pipe_flags
-    mov edx, LINUX_PIPE_NONBLOCK_READ | LINUX_PIPE_NONBLOCK_WRITE
-.sys_pipe_flags:
-    mov [rcx + LINUX_PIPE_FLAGS_OFFSET], dl
-    xor edx, edx
-    test r14d, LINUX_O_CLOEXEC
-    jz .sys_pipe_cloexec
-    mov edx, LINUX_FD_CLOEXEC_STATE
-.sys_pipe_cloexec:
-    or eax, edx                         ; index | close-on-exec
-    mov r14d, eax
-    mov esi, r14d
-    or esi, LINUX_FD_PIPE_READ
-    call kernel_user_fd_acquire
-    mov rdi, r13
-    call kernel_user_fd_store
-    mov esi, r14d
-    or esi, LINUX_FD_PIPE_WRITE
-    call kernel_user_fd_acquire
-    mov rdi, r15
-    call kernel_user_fd_store
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov [rdi], r13d
-    mov [rdi + 4], r15d
-    jmp .sys_ret_zero
-
 .sys_read_eventfd:
     ; M288: read takes the whole counter (1 with EFD_SEMAPHORE) as 8
     ; bytes; a zero counter would block forever (one thread): -EAGAIN.
