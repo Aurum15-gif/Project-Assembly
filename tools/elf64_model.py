@@ -747,6 +747,11 @@ LINUX_ENOENT = 2
 LINUX_NO_FS_PATH_SYSCALLS = (2, 21, 89, 257, 267, 269)  # open access readlink openat readlinkat faccessat
 LINUX_SYS_CLOSE = 3
 LINUX_SYS_READ = 0
+LINUX_SYS_FUTEX = 202
+LINUX_FUTEX_WAIT = 0
+LINUX_FUTEX_WAKE = 1
+LINUX_FUTEX_CMD_MASK = 0x7F  # strips FUTEX_PRIVATE_FLAG and FUTEX_CLOCK_REALTIME
+LINUX_ETIMEDOUT = 110
 LINUX_SYS_MPROTECT = 10
 LINUX_SYS_MADVISE = 28
 LINUX_SYS_FSTAT = 5
@@ -994,6 +999,22 @@ class BootstrapSyscallState:
             return BootstrapSyscallResult(True, return_value=self.current_break)
         if syscall_number in LINUX_NO_FS_PATH_SYSCALLS:
             return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+        if syscall_number == LINUX_SYS_FUTEX:
+            command = arg1 & LINUX_FUTEX_CMD_MASK
+            if command == LINUX_FUTEX_WAKE:
+                return BootstrapSyscallResult(True, return_value=0)
+            if command != LINUX_FUTEX_WAIT:
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOSYS)
+            if arg0 & 3:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            for start, limit in readable_ranges:
+                if start <= arg0 and arg0 + 4 <= limit:
+                    data = (user_memory or {}).get(start, b"")
+                    word = int.from_bytes(data[arg0 - start:arg0 - start + 4].ljust(4, b"\0"), "little")
+                    if word != (arg2 & 0xFFFFFFFF):
+                        return BootstrapSyscallResult(True, return_value=-LINUX_EAGAIN)
+                    return BootstrapSyscallResult(True, return_value=-LINUX_ETIMEDOUT)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_READ:
             if arg0 not in (0, 1, 2):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
