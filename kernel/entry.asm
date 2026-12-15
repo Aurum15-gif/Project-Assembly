@@ -10522,16 +10522,20 @@ kernel_user_exit_handler:
     call kernel_user_fd_store
     jmp .sys_ret_zero
 .sys_fcntl_setfl:
-    ; M287: F_SETFL changes only O_NONBLOCK, and only on a pipe end (the
-    ; flag belongs to that end, shared by every descriptor for it).
+    ; M287: F_SETFL changes only O_NONBLOCK on pipe/eventfd descriptions.
     cmp r15d, LINUX_FD_CONSOLE
     je .sys_ret_zero
-    ; M388: ext4 directories are read-only open descriptions too.
-    test r15d, LINUX_FD_EXT4_READ | LINUX_FD_EXT4_DIR
+    test r15d, LINUX_FD_EXT4_READ
     jnz .sys_ret_zero
-    mov eax, r15d
     test r15d, LINUX_FD_EVENTFD
-    jz .sys_fcntl_setfl_pipe
+    jnz .sys_fcntl_setfl_eventfd
+    test r15d, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jnz .sys_fcntl_setfl_pipe
+    test r15d, LINUX_FD_EXT4_DIR
+    jnz .sys_ret_zero
+    jmp .sys_ret_zero
+.sys_fcntl_setfl_eventfd:
+    mov eax, r15d
     and eax, LINUX_FD_PIPE_INDEX_MASK
     shl eax, 4                          ; LINUX_EVENTFD_SIZE
     lea rcx, [rel kernel_user_eventfds]
@@ -10545,6 +10549,7 @@ kernel_user_exit_handler:
     and byte [rcx + LINUX_EVENTFD_FLAGS_OFFSET], ~LINUX_EVENTFD_NONBLOCK_FLAG
     jmp .sys_ret_zero
 .sys_fcntl_setfl_pipe:
+    mov eax, r15d
     and eax, LINUX_FD_PIPE_INDEX_MASK
     imul eax, eax, LINUX_PIPE_SIZE
     lea rcx, [rel kernel_user_pipes]
@@ -10577,10 +10582,16 @@ kernel_user_exit_handler:
     mov eax, LINUX_O_RDWR
     cmp r15d, LINUX_FD_CONSOLE
     je .sys_fcntl_getfl_store
-    test r15d, LINUX_FD_EXT4_READ | LINUX_FD_EXT4_DIR
+    test r15d, LINUX_FD_EXT4_READ
     jnz .sys_fcntl_getfl_file
     test r15d, LINUX_FD_EVENTFD
-    jz .sys_fcntl_getfl_pipe
+    jnz .sys_fcntl_getfl_eventfd
+    test r15d, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jnz .sys_fcntl_getfl_pipe
+    test r15d, LINUX_FD_EXT4_DIR
+    jnz .sys_fcntl_getfl_file
+    jmp .sys_fcntl_getfl_store
+.sys_fcntl_getfl_eventfd:
     mov eax, r15d
     and eax, LINUX_FD_PIPE_INDEX_MASK
     shl eax, 4                          ; LINUX_EVENTFD_SIZE
