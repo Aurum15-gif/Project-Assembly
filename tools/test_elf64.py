@@ -2990,6 +2990,11 @@ class BootstrapSyscallTests(unittest.TestCase):
             arg0=4, arg1=0x70000010, arg2=0,
             readable_ranges=stack, user_memory=memory,
         ).return_value, -LINUX_ENOTDIR)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=3, arg1=0x70000010, arg2=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_ENOTDIR)
         duplicate_root = self._dispatch(state, syscall_number=32, arg0=3)
         self.assertEqual(duplicate_root.return_value, 5)
         self.assertEqual(self._dispatch(state, syscall_number=3, arg0=3).return_value, 0)
@@ -3006,13 +3011,6 @@ class BootstrapSyscallTests(unittest.TestCase):
             arg0=0x70000000, arg1=1,
             readable_ranges=stack, user_memory=memory,
         ).return_value, -LINUX_EISDIR)
-        self.assertEqual(self._dispatch(
-            state, syscall_number=LINUX_SYS_OPENAT,
-            arg0=3, arg1=0x70000010, arg2=LINUX_O_DIRECTORY,
-            readable_ranges=stack, user_memory=memory,
-        ).return_value, -LINUX_ENOTDIR)
-
-        self.assertEqual(self._dispatch(state, syscall_number=3, arg0=3).return_value, 0)
         self.assertEqual(self._dispatch(
             state, syscall_number=LINUX_SYS_FSTAT, arg0=3,
             arg1=0x70003000, writable_ranges=stack,
