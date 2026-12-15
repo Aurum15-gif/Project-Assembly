@@ -1,8 +1,8 @@
 > **Historical archive:** This document contains older native-build and validation records and is not the current validation status. For current implementation order and stage completion criteria, read [ROADMAP.md](../ROADMAP.md). Validation for a specific change must be reported from checks actually run for that change. The historical records below are retained for reference.
 
-# Native validation status
+# Historical native validation archive
 
-## Milestone 189 — bounded AP INIT transport
+## Last recorded validation — M189 bounded AP INIT transport
 
 Startup now selects the first enabled non-BSP MADT processor, prepares the
 validated INIT/SIPI command template, and sends INIT assert/deassert through
