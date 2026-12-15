@@ -6,6 +6,8 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_FANOTIFY_INIT,
+    LINUX_SYS_FANOTIFY_MARK,
     LINUX_SYS_INOTIFY_INIT,
     LINUX_SYS_INOTIFY_INIT1,
     LINUX_SYS_INOTIFY_ADD_WATCH,
@@ -2104,6 +2106,16 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(d(LINUX_SYS_INOTIFY_ADD_WATCH, arg0=1, arg2=2), -LINUX_EINVAL)
         self.assertEqual(d(LINUX_SYS_INOTIFY_RM_WATCH, arg0=99), -LINUX_EBADF)
         self.assertEqual(d(LINUX_SYS_INOTIFY_RM_WATCH, arg0=1), -LINUX_EINVAL)
+
+    def test_fanotify_argument_checks(self) -> None:
+        state = BootstrapSyscallState()
+        d = lambda n, **kw: self._dispatch(state, syscall_number=n, **kw).return_value
+        self.assertEqual(d(LINUX_SYS_FANOTIFY_INIT, arg0=0x4000), -LINUX_EINVAL)
+        self.assertEqual(d(LINUX_SYS_FANOTIFY_INIT, arg0=1), -LINUX_ENOSYS)
+        self.assertEqual(d(LINUX_SYS_FANOTIFY_MARK, arg0=99), -LINUX_EBADF)
+        self.assertEqual(d(LINUX_SYS_FANOTIFY_MARK, arg0=1), -LINUX_EINVAL)
+        state.cap_effective = 0
+        self.assertEqual(d(LINUX_SYS_FANOTIFY_INIT, arg0=0), -LINUX_EPERM)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

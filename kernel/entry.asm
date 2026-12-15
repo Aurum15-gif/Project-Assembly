@@ -7443,6 +7443,10 @@ kernel_user_exit_handler:
     je .sys_epoll_create
     cmp rax, LINUX_SYS_INOTIFY_INIT
     je .sys_epoll_enosys
+    cmp rax, LINUX_SYS_FANOTIFY_INIT
+    je .sys_fanotify_init
+    cmp rax, LINUX_SYS_FANOTIFY_MARK
+    je .sys_inotify_rm_watch
     cmp rax, LINUX_SYS_INOTIFY_INIT1
     je .sys_inotify_init1
     cmp rax, LINUX_SYS_INOTIFY_ADD_WATCH
@@ -10685,6 +10689,17 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     jmp .sys_ret_zero
 
+.sys_fanotify_init:
+    ; M362: fanotify_init(flags, event_f_flags) needs CAP_SYS_ADMIN
+    ; (-EPERM) and known FAN_* init flags (-EINVAL); groups are not
+    ; implemented yet (-ENOSYS). fanotify_mark shares inotify_rm_watch:
+    ; a closed fd is -EBADF, any open one is not a group (-EINVAL).
+    call kernel_user_caps_load
+    bt rax, LINUX_CAP_SYS_ADMIN
+    jnc .sys_getrlimit_eperm
+    test dword [rbx + IRQ_FRAME_RDI_OFFSET], ~0x3FFF
+    jnz .sys_dup_einval
+    jmp .sys_epoll_enosys
 .sys_inotify_init1:
     ; M361: inotify argument checks, ahead of inotify instances (the init
     ; calls are -ENOSYS for now, sharing the epoll exit). inotify_init1
