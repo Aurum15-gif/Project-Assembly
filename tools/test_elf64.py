@@ -3176,6 +3176,21 @@ class BootstrapSyscallTests(unittest.TestCase):
             -LINUX_EIO,
         )
 
+        # Live directory entries must have a non-empty name. Deleted entries
+        # (inode zero) may retain an empty name and are ignored.
+        empty_name = bytearray(12)
+        struct.pack_into("<IHB", empty_name, 0, 12, 12, 0)
+        self.assertEqual(
+            linux_ext4_root_lookup(bytes(empty_name), len(empty_name), b"missing"),
+            -LINUX_EIO,
+        )
+        deleted_empty_name = bytearray(empty_name)
+        struct.pack_into("<I", deleted_empty_name, 0, 0)
+        self.assertEqual(
+            linux_ext4_root_lookup(bytes(deleted_empty_name), len(deleted_empty_name), b"missing"),
+            -LINUX_ENOENT,
+        )
+
         # A live entry cannot reference an inode beyond s_inodes_count.
         self.assertEqual(
             linux_ext4_root_lookup(valid_block, len(valid_block), b"hello.txt", inode_count=11),
@@ -3226,6 +3241,13 @@ class BootstrapSyscallTests(unittest.TestCase):
         corrupt_type[24 + 7] = 8
         corrupt_type_state = BootstrapSyscallState(root_directory_block=bytes(corrupt_type))
         self.assertEqual(open_missing(corrupt_type_state), -LINUX_EIO)
+
+        # A live entry with an empty name is corrupt even when the requested
+        # path component is unrelated.
+        empty_name = bytearray(linux_ext4_fixture_root_directory())
+        empty_name[6] = 0
+        empty_name_state = BootstrapSyscallState(root_directory_block=bytes(empty_name))
+        self.assertEqual(open_missing(empty_name_state), -LINUX_EIO)
 
         # A live dirent that exceeds the superblock inode count is corruption,
         # even when its name is not the component being requested.

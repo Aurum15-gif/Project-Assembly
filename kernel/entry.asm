@@ -5965,6 +5965,8 @@ ext4_root_lookup:
     mov eax, [r8]
     test eax, eax
     jz .root_lookup_next
+    test edx, edx
+    jz .root_lookup_bad
     cmp eax, [rel ext4_inode_count]
     ja .root_lookup_bad
     cmp byte [rel ext4_dirent_has_filetype], 0

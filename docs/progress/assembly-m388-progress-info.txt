@@ -11,8 +11,9 @@ ext4/NVMe cache.
   name lengths before comparing a single component. It decodes the 8-bit
   name-length/8-bit file-type layout when the ext4 `FILETYPE` incompat feature
   is present, and the legacy 16-bit name-length layout otherwise. Invalid
-  file-type values, live inode numbers above the superblock's
-  `s_inodes_count`, and overlong legacy names return `EIO`. Malformed records
+  file-type values, empty names on active entries, live inode numbers above
+  the superblock's `s_inodes_count`, and overlong legacy names return `EIO`.
+  Deleted entries (inode zero) may retain an empty name. Malformed records
   return `EIO`, distinct from a valid directory miss (`ENOENT`).
   The existing `/hello.txt` boot lookup uses this scanner rather than its own
   inline dirent loop. Every non-dot component in syscall `open`/`openat` is
@@ -64,7 +65,8 @@ ext4/NVMe cache.
   syscall-level `EIO` check proving that a malformed root dirent is detected
   even when the requested component is absent from the one-file cache; the
   255-byte component-name limit (`ENAMETOOLONG` at 256 bytes), legacy
-  16-bit name-length decoding, invalid file-type rejection, inode-range checks,
+  16-bit name-length decoding, invalid file-type rejection, empty active-name
+  rejection with deleted-empty-name acceptance, inode-range checks,
   directory
   read/readv errors, `O_DIRECTORY`, non-directory dirfds, fcntl status-flag
   reporting and shared updates across dup, poll, ioctl, and descriptor
