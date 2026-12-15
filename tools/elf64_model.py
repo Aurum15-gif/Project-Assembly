@@ -1969,6 +1969,9 @@ class BootstrapSyscallState:
                     continue
                 if len(output) + len(record) > arg2:
                     if not output:
+                        # ext4 has consumed any deleted records before this
+                        # first live entry; keep the cursor at that entry.
+                        opened.offset = entry_start
                         return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
                     stopped_early = True
                     break
@@ -1982,6 +1985,9 @@ class BootstrapSyscallState:
                     )
                 ):
                     if not output:
+                        # As with -EINVAL, a first-record fault leaves the
+                        # current live entry pending after skipped tombstones.
+                        opened.offset = entry_start
                         return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
                     stopped_early = True
                     break

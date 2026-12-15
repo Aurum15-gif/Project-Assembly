@@ -11601,10 +11601,17 @@ kernel_user_exit_handler:
 .sys_getdents64_no_room:
     test r10, r10
     jnz .sys_getdents64_done
+    ; ext4 advances ctx->pos across deleted inode-zero records before trying
+    ; to emit the first live entry. Preserve that position on a first-record
+    ; EINVAL so a retry resumes at the pending visible entry.
+    mov [r13 + LINUX_EXT4_FD_DIR_POS], r12
     jmp .sys_getdents64_einval
 .sys_getdents64_fault:
     test r10, r10
     jnz .sys_getdents64_done
+    ; A first-record EFAULT has the same iterator-position semantics: skipped
+    ; deleted records remain consumed, but the live record stays pending.
+    mov [r13 + LINUX_EXT4_FD_DIR_POS], r12
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
     xor eax, eax
     jmp .user_exit_return

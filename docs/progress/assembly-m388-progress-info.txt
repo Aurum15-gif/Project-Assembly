@@ -114,7 +114,7 @@ ext4/NVMe cache.
   64-bit dirent records with next-visible-entry cookies that skip deleted entries. The shared
   open-description cursor advances to the same next-visible-entry cookie written to `d_off`,
   including across deleted records, so duplicated descriptors resume at the reported position. Too-small first-entry buffers return `EINVAL`,
-  invalid output buffers return `EFAULT` (a later-record range fault returns already copied complete records), malformed dirents/cursors return
+  invalid output buffers return `EFAULT` (a later-record range fault returns already copied complete records). A first-record `EINVAL` or `EFAULT` after leading deleted records advances the shared cursor past those tombstones while leaving the first live entry pending; malformed dirents/cursors return
   `EIO`, and EOF returns zero. Deleted entries are skipped.
 - Directory `lseek` now supports `SEEK_SET`, `SEEK_CUR`, and `SEEK_END`
   against the cached root directory size. It accepts only record-boundary
@@ -246,3 +246,5 @@ supplemental algorithm validation, not a run of the repository reference-model
 tests or an assembly build.
 
 A standalone Python reproduction of the deleted-entry `getdents64` cookie and duplicated-open-description cursor behavior passed 12 assertions. It verified that the first live dirent reports the next live raw offset after an intervening deleted record, `SEEK_CUR` sees that cookie, the duplicate reads the next live entry, and the original descriptor observes the shared EOF cursor. This is supplemental algorithm validation, not a run of the repository reference-model tests or an assembly build.
+
+A reference-model regression covers Linux iterator-position behavior when deleted entries precede the first visible entry: first-record `EINVAL` and `EFAULT` advance past deleted records but leave the live entry pending, and a successful retry returns that same entry. The matching assembly paths store the iterator cursor on those first-record errors.

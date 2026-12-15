@@ -3288,6 +3288,64 @@ class BootstrapSyscallTests(unittest.TestCase):
         )
         self.assertEqual(eof.return_value, 0)
 
+        # When deleted entries precede the first visible entry, a first-record
+        # EINVAL consumes the deleted records but leaves the live record pending.
+        leading_deleted = bytearray(4096)
+        struct.pack_into("<IHB", leading_deleted, 0, 0, 12, 0)
+        struct.pack_into("<IHB", leading_deleted, 12, 3, 4084, 1)
+        leading_deleted[19] = 1
+        leading_deleted[20] = ord("x")
+        small_state = BootstrapSyscallState(
+            root_directory_block=bytes(leading_deleted),
+            root_inode_count=3,
+        )
+        small_root = self._dispatch(
+            small_state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory={0x70000000: b"/\0"},
+        )
+        self.assertEqual(small_root.return_value, 3)
+        too_small = self._dispatch(
+            small_state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=23, writable_ranges=stack,
+        )
+        self.assertEqual(too_small.return_value, -LINUX_EINVAL)
+        self.assertEqual(small_state.directories[0].offset, 12)
+        retry = self._dispatch(
+            small_state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=24, writable_ranges=stack,
+        )
+        self.assertEqual(retry.return_value, 24)
+        self.assertEqual(struct.unpack_from("<QqHB", retry.output), (3, 4096, 24, 8))
+        self.assertEqual(retry.output[19:21], b"x\0")
+        self.assertEqual(small_state.directories[0].offset, 4096)
+
+        # A first-record EFAULT has identical position handling; retrying with
+        # a valid destination must return the same pending live entry.
+        fault_state = BootstrapSyscallState(
+            root_directory_block=bytes(leading_deleted),
+            root_inode_count=3,
+        )
+        fault_root = self._dispatch(
+            fault_state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory={0x70000000: b"/\0"},
+        )
+        self.assertEqual(fault_root.return_value, 3)
+        bad_buffer = self._dispatch(
+            fault_state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x71000000, arg2=24, writable_ranges=stack,
+        )
+        self.assertEqual(bad_buffer.return_value, -LINUX_EFAULT)
+        self.assertEqual(fault_state.directories[0].offset, 12)
+        retry = self._dispatch(
+            fault_state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=24, writable_ranges=stack,
+        )
+        self.assertEqual(retry.return_value, 24)
+        self.assertEqual(retry.output[19:21], b"x\0")
+        self.assertEqual(fault_state.directories[0].offset, 4096)
+
     def test_ext4_root_directory_openat_relative_and_fstat(self) -> None:
         stack = ((0x70000000, 0x70004000),)
         memory_buffer = bytearray(0x4000)
