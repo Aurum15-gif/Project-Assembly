@@ -707,6 +707,7 @@ LINUX_EXDEV = 18
 LINUX_EINVAL = 22
 LINUX_ENAMETOOLONG = 36
 LINUX_PATH_MAX = 4096
+LINUX_NAME_MAX = 255
 LINUX_EBUSY = 16
 LINUX_ENOSPC = 28
 LINUX_SYS_CLOCK_GETTIME = 228
@@ -1576,6 +1577,8 @@ class BootstrapSyscallState:
                 while cursor < len(path_bytes) and path_bytes[cursor] != ord("/"):
                     cursor += 1
                 part = path_bytes[start:cursor]
+                if len(part) > LINUX_NAME_MAX:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_ENAMETOOLONG)
                 if part in (b".", b".."):
                     continue
                 if part != b"hello.txt":

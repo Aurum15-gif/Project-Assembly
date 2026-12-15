@@ -340,6 +340,7 @@ endstruc
 %define LINUX_EOVERFLOW        75
 %define LINUX_ENAMETOOLONG     36
 %define LINUX_PATH_MAX         4096
+%define LINUX_NAME_MAX         255
 %define LINUX_EBUSY            16
 %define LINUX_ENOSPC           28
 %define LINUX_MSR_FS_BASE      0xC0000100

@@ -9415,6 +9415,10 @@ kernel_user_exit_handler:
 .sys_open_component_ready:
     mov ecx, r8d
     sub ecx, r9d
+    ; ext4 names are limited to 255 bytes; report the VFS name-length error
+    ; before attempting the bounded root-directory lookup.
+    cmp ecx, LINUX_NAME_MAX
+    ja .sys_path_scan_toolong
     ; A "." or ".." component stays at the cached root; consume separators
     ; and continue so "./hello.txt" and "../hello.txt" resolve there too.
     cmp ecx, 1

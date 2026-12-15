@@ -215,6 +215,8 @@ from elf64_model import (
     LINUX_SYS_READV,
     LINUX_EISDIR,
     LINUX_ENOTDIR,
+    LINUX_ENAMETOOLONG,
+    LINUX_NAME_MAX,
     LINUX_O_DIRECTORY,
     LINUX_EXT4_FILE_FD_BASE,
     LINUX_SYS_LSEEK,
@@ -2948,6 +2950,10 @@ class BootstrapSyscallTests(unittest.TestCase):
             (0x110, b"\0"),
         ):
             memory_buffer[address:address + len(path)] = path
+        name_at_limit = b"x" * LINUX_NAME_MAX + b"\0"
+        name_over_limit = b"x" * (LINUX_NAME_MAX + 1) + b"\0"
+        memory_buffer[0x500:0x500 + len(name_at_limit)] = name_at_limit
+        memory_buffer[0x610:0x610 + len(name_over_limit)] = name_over_limit
         memory_buffer[0x200:0x208] = (
             (3).to_bytes(4, "little", signed=True)
             + (0x0005).to_bytes(2, "little")
@@ -3021,6 +3027,16 @@ class BootstrapSyscallTests(unittest.TestCase):
             arg0=5, arg1=0x70000110, arg2=0,
             readable_ranges=stack, user_memory=memory,
         ).return_value, -LINUX_ENOENT)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=3, arg1=0x70000500, arg2=0,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_ENOENT)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=3, arg1=0x70000610, arg2=0,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_ENAMETOOLONG)
         self.assertEqual(self._dispatch(
             state, syscall_number=72, arg0=3, arg1=3,
         ).return_value, 0)

@@ -46,9 +46,10 @@ ext4/NVMe cache.
   `EMFILE` without leaking an fd, and verify both a directory slot and the
   high-index regular-file slot are released and reused after close.
 - Host reference tests also cover relative openat, dot-prefixes, repeated
-  separators, trailing-slash `ENOTDIR`, empty paths, missing prefixes,
-  directory read/readv errors, `O_DIRECTORY`, non-directory dirfds, fcntl,
-  poll, ioctl, and duplicate/close lifetime of directory descriptors.
+  separators, trailing-slash `ENOTDIR`, empty paths, missing prefixes, the
+  255-byte component-name limit (`ENAMETOOLONG` at 256 bytes), directory
+  read/readv errors, `O_DIRECTORY`, non-directory dirfds, fcntl, poll, ioctl,
+  and duplicate/close lifetime of directory descriptors.
 
 Scope is deliberately bounded: the lookup cache contains only the first root
 directory block and only the already-supported `hello.txt` regular file can
