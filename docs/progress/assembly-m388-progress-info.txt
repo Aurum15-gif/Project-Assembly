@@ -14,7 +14,8 @@ ext4/NVMe cache.
 - `open("/")` returns a reference-counted ext4 directory descriptor. The
   compact fd encoding supports up to four directory slots in the existing
   eight-slot ext4 open-description table, shared with regular-file slots.
-  `fstat` and `statx(AT_EMPTY_PATH)` report cached root inode metadata;
+  `fstat` reports cached root metadata, and `statx(AT_EMPTY_PATH)` reports
+  cached metadata for both the root directory and the regular file;
   `read`/`readv` report `EISDIR`. `poll` reports requested read/write
   readiness, `FIONREAD` reports `ENOTTY`, and
   `fcntl(F_GETFL/F_SETFL)` treats directory descriptors as read-only.
