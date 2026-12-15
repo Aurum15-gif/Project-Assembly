@@ -7453,6 +7453,12 @@ kernel_user_exit_handler:
     je .sys_clone
     cmp rax, LINUX_SYS_BPF
     je .sys_bpf
+    cmp rax, LINUX_SYS_IO_URING_SETUP
+    je .sys_io_uring_setup
+    cmp rax, LINUX_SYS_IO_URING_ENTER
+    je .sys_io_uring_fd
+    cmp rax, LINUX_SYS_IO_URING_REGISTER
+    je .sys_io_uring_fd
     cmp rax, LINUX_SYS_SETXATTRAT
     jb .sys_not_xattrat
     cmp rax, LINUX_SYS_REMOVEXATTRAT
@@ -10711,6 +10717,39 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     jmp .sys_ret_zero
 
+.sys_io_uring_setup:
+    ; M369: io_uring_setup(entries, params). 0 entries, or more than
+    ; IORING_MAX_ENTRIES (32768) without IORING_SETUP_CLAMP, is -EINVAL;
+    ; the 120-byte params must be readable and writable (-EFAULT). Rings
+    ; are not implemented yet (-ENOSYS), so liburing callers fall back to
+    ; plain syscalls. enter/register need an open fd (-EBADF); no fd is a
+    ; ring (-EOPNOTSUPP).
+    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test eax, eax
+    jz .sys_dup_einval
+    cmp eax, 32768
+    jbe .sys_io_uring_params
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 120
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test dword [rdi + 8], 0x10
+    jz .sys_dup_einval
+.sys_io_uring_params:
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 120
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    jmp .sys_epoll_enosys
+.sys_io_uring_fd:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    jmp .sys_landlock
 .sys_bpf:
     ; M368: bpf(cmd, attr, size). As with kernel.unprivileged_bpf_disabled
     ; set, it needs CAP_BPF or CAP_SYS_ADMIN (-EPERM); attr past a page is

@@ -381,3 +381,4 @@ Notes:
 | M366 | xattr calls (path forms look up the path, fd forms -EBADF; no xattrs: flistxattr 0, others -EOPNOTSUPP) | main commits |
 | M367 | setxattrat/getxattrat/listxattrat/removexattrat (at_flags -EINVAL, AT_EMPTY_PATH acts on dfd, else path lookup) | main commits |
 | M368 | bpf (CAP_BPF or CAP_SYS_ADMIN -EPERM, attr size -E2BIG, attr -EFAULT; no BPF, -ENOSYS) | main commits |
+| M369 | io_uring_setup/enter/register (entries and params checks; rings not yet, -ENOSYS; non-ring fds -EOPNOTSUPP) | main commits |

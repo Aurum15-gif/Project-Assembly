@@ -796,6 +796,9 @@ LINUX_SYS_GETXATTRAT = 464
 LINUX_SYS_LISTXATTRAT = 465
 LINUX_SYS_REMOVEXATTRAT = 466
 LINUX_SYS_BPF = 321
+LINUX_SYS_IO_URING_SETUP = 425
+LINUX_SYS_IO_URING_ENTER = 426
+LINUX_SYS_IO_URING_REGISTER = 427
 LINUX_CAP_BPF = 39
 LINUX_SYS_LANDLOCK_CREATE_RULESET = 444
 LINUX_SYS_LANDLOCK_RESTRICT_SELF = 446
@@ -1638,6 +1641,26 @@ class BootstrapSyscallState:
             self.exited = True
             self.exit_status = 128 + signal
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
+        if syscall_number == LINUX_SYS_IO_URING_SETUP:
+            # M369: entries and params checks; rings not implemented yet.
+            entries = arg0 & 0xFFFFFFFF
+            if not entries:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if entries > 32768:
+                if not any(low <= arg1 and arg1 + 120 <= high for low, high in readable_ranges):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                low = next(low for low, high in readable_ranges if low <= arg1 and arg1 + 120 <= high)
+                segment = (user_memory or {}).get(low, b"")
+                flags = int.from_bytes(segment[arg1 - low + 8:arg1 - low + 12].ljust(4, b"\0"), "little")
+                if not flags & 0x10:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if not any(low <= arg1 and arg1 + 120 <= high for low, high in writable_ranges):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            return BootstrapSyscallResult(True, return_value=-LINUX_ENOSYS)
+        if syscall_number in (LINUX_SYS_IO_URING_ENTER, LINUX_SYS_IO_URING_REGISTER):
+            if arg0 not in self.fds:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EOPNOTSUPP)
         if syscall_number == LINUX_SYS_BPF:
             # M368: capability, attr size and access; no BPF support.
             if not (self.cap_effective >> LINUX_CAP_BPF & 1 or self.cap_effective >> LINUX_CAP_SYS_ADMIN & 1):
