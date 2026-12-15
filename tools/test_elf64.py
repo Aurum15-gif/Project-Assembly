@@ -249,6 +249,7 @@ from elf64_model import (
     LINUX_ENOENT,
     LINUX_EIO,
     linux_ext4_first_extent_block,
+    linux_ext4_inode_location,
     linux_ext4_block_to_lba,
     linux_ext4_validate_nvme_namespace,
     linux_ext4_root_lookup,
@@ -3337,6 +3338,34 @@ class BootstrapSyscallTests(unittest.TestCase):
         for tree in invalid_trees:
             with self.subTest(tree=tree):
                 self.assertEqual(linux_ext4_first_extent_block(tree), -LINUX_EIO)
+
+    def test_ext4_inode_table_location_uses_bounded_wide_offsets(self) -> None:
+        locate = linux_ext4_inode_location
+        # Group zero: exact inode offsets and the next inode-table block.
+        self.assertEqual(locate(1, 4096, 128, 256, 4096, 64, 100, 1000), (100, 0))
+        self.assertEqual(locate(16, 4096, 128, 256, 4096, 64, 100, 1000), (100, 3840))
+        self.assertEqual(locate(17, 4096, 128, 256, 4096, 64, 100, 1000), (101, 0))
+        # A later group uses its own descriptor slot and inode-table base.
+        self.assertEqual(locate(129, 4096, 128, 256, 4096, 64, 200, 1000), (200, 0))
+        # The final descriptor fits; the next would require a second GDT block.
+        self.assertEqual(locate(64, 4096, 1, 256, 4096, 64, 100, 1000), (100, 0))
+        self.assertEqual(locate(65, 4096, 1, 256, 4096, 64, 100, 1000), -LINUX_EIO)
+        # A 32-bit group*descriptor_size multiplication would wrap this group
+        # to descriptor zero. The wide calculation must reject it instead.
+        self.assertEqual(
+            locate((1 << 26) + 1, 0xFFFFFFFF, 1, 256, 4096, 64, 100, 1000),
+            -LINUX_EIO,
+        )
+        # Reject arithmetic wrap and invalid inode/record geometry.
+        self.assertEqual(
+            locate(64, 100, 128, 256, 4096, 64, 0xFFFFFFFFFFFFFFFE, 0xFFFFFFFFFFFFFFFF),
+            -LINUX_EIO,
+        )
+        self.assertEqual(locate(4097, 4096, 128, 256, 4096, 64, 100, 1000), -LINUX_EIO)
+        self.assertEqual(locate(2, 4096, 128, 192, 4096, 64, 100, 1000), -LINUX_EIO)
+        self.assertEqual(locate(2, 4096, 128, 256, 4096, 96, 100, 1000), -LINUX_EIO)
+        self.assertEqual(locate(2, 4096, 128, 256, 4096, 64, 100, 101), (100, 256))
+        self.assertEqual(locate(17, 4096, 128, 256, 4096, 64, 100, 101), -LINUX_EIO)
 
     def test_ext4_root_dirent_lookup_reports_corruption_separately(self) -> None:
         def dirent(inode: int, record_length: int, name: bytes) -> bytes:
