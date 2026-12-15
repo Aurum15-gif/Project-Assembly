@@ -600,6 +600,8 @@ class KernelStartupContractTests(unittest.TestCase):
             "ELF64_BOOTSTRAP_TEST_EXIT_CODE",
             "db 'hello', 13, 10, 0",
         ):
+        self.assertIn("0x83, 0xF8, ELF64_BOOTSTRAP_TEST_HELLO_LENGTH, 0x74, 0x02, 0x0F, 0x0B", fixture)
+        self.assertIn("ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP", ELF64_ABI)
             self.assertIn(token, fixture)
         self.assertIn("ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE", ELF64_ABI)
         self.assertIn("ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP", ELF64_ABI)
