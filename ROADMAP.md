@@ -199,7 +199,7 @@ opened regular file. A duplicated directory fd also verifies that `F_SETFL` upda
 This remains a one-block, one-entry bootstrap, not general
 path resolution. The BusyBox test still reports
 `BUSYBOX_NOT_RUN`: nested traversal, arbitrary inode-backed reads,
-`getdents64`, path-based stat, and `execve` are not implemented, so Stage 6
+path-based stat and `execve` are not implemented; `getdents64` now enumerates only the cached root block, so Stage 6
 remains incomplete.
 
 What exists: the SYSCALL entry (M227) and a dispatcher in
@@ -226,8 +226,9 @@ done-when test. Work on the real gaps, in this order:
    file. M388 adds a cached root-directory descriptor, relative
    `openat(rootfd, "hello.txt")`, and cached ext4 object metadata through `fstat`/`statx`;
    it still only resolves that one root entry from a single cached directory
-   block. Next generalize inode-backed reads and nested directory traversal,
-   then add path-based `stat`/`newfstatat`, `getdents64`, and the remaining
+   block. `getdents64` enumerates that one cached block. Next generalize
+   inode-backed reads and nested directory traversal, then add path-based
+   `stat`/`newfstatat` and the remaining
    `write`/`creat`/`unlink`/`mkdir` behavior BusyBox needs. Keep a
    per-process cwd.
 3. **Processes.** `fork`/`vfork`/`clone` (copy or COW address space, fd table),
