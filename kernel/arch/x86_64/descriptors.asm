@@ -273,11 +273,11 @@ arch_verify_user_descriptors:
     cmp word [rel tss64 + BSP_TSS_IO_MAP_BASE], BSP_TSS_SIZE
     jne .user_descriptor_invalid
     ; The only user-callable IDT entry is the exact DPL3 vector-0x80 gate.
-    sidt [rsp + 8]
-    cmp word [rsp + 8], BSP_IDT_BYTE_SIZE - 1
+    sidt [rsp]
+    cmp word [rsp], BSP_IDT_BYTE_SIZE - 1
     jne .user_descriptor_invalid
     lea rdx, [rel idt_table]
-    cmp qword [rsp + 10], rdx
+    cmp qword [rsp + 2], rdx
     jne .user_descriptor_invalid
     cmp word [rel idt_table + (BSP_USER_SYSCALL_VECTOR * BSP_IDT_GATE_BYTES) + 2], BSP_KERNEL_CS_SELECTOR
     jne .user_descriptor_invalid
