@@ -826,6 +826,19 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(16, 0x10).return_value, -LINUX_EFAULT)
         self.assertEqual(call(99, 0x70003000).return_value, -22)
 
+    def test_resuid_resgid_and_groups(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        def call(number, a0, a1=0, a2=0):
+            return self._dispatch(BootstrapSyscallState(), syscall_number=number, arg0=a0, arg1=a1, arg2=a2, writable_ranges=stack)
+        for number in (118, 120):
+            result = call(number, 0x70003000, 0x70003004, 0x70003008)
+            self.assertEqual((result.return_value, result.output), (0, bytes(12)))
+            self.assertEqual(call(number, 0x70003000, 0x10, 0x70003008).return_value, -LINUX_EFAULT)
+            self.assertEqual(call(number, 0x70003000, 0x70003004, 0x70003FFE).return_value, -LINUX_EFAULT)
+        self.assertEqual(call(115, 0, 0).return_value, 0)
+        self.assertEqual(call(115, 32, 0x70003000).return_value, 0)
+        self.assertEqual(call(115, 0xFFFFFFFF, 0x70003000).return_value, -22)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):
