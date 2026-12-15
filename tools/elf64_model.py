@@ -814,6 +814,8 @@ LINUX_SYS_SCHED_SETAFFINITY = 203
 LINUX_SYS_SCHED_SETPARAM = 142
 LINUX_SYS_SCHED_SETSCHEDULER = 144
 LINUX_SCHED_RESET_ON_FORK = 0x40000000
+LINUX_SYS_SETPGID = 109
+LINUX_SYS_SETSID = 112
 LINUX_O_CLOEXEC = 0x80000
 LINUX_EMFILE = 24
 LINUX_NSIG = 64
@@ -1330,6 +1332,16 @@ class BootstrapSyscallState:
             if arg0 & 0xFFF:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             return BootstrapSyscallResult(True, return_value=0)
+        if syscall_number == LINUX_SYS_SETSID:
+            # M276: the process already leads session and group 1.
+            return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+        if syscall_number == LINUX_SYS_SETPGID:
+            pid, pgid = arg0 & 0xFFFFFFFF, arg1 & 0xFFFFFFFF
+            if pgid >= 1 << 31:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if pid not in (0, LINUX_INIT_PID):
+                return BootstrapSyscallResult(True, return_value=-LINUX_ESRCH)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
         if syscall_number in (LINUX_SYS_SCHED_SETSCHEDULER, LINUX_SYS_SCHED_SETPARAM):
             # M275: OTHER, BATCH and IDLE (priority 0) are recorded; there is
             # no real-time class yet, so a valid FIFO/RR request is -EPERM.

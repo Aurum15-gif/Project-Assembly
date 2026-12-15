@@ -7167,6 +7167,10 @@ kernel_user_exit_handler:
     je .sys_sched_setaffinity
     cmp rax, LINUX_SYS_SCHED_SETSCHEDULER
     je .sys_sched_setscheduler
+    cmp rax, LINUX_SYS_SETSID
+    je .sys_ret_eperm_leader
+    cmp rax, LINUX_SYS_SETPGID
+    je .sys_setpgid
     cmp rax, LINUX_SYS_SCHED_SETPARAM
     je .sys_sched_setscheduler
     cmp rax, LINUX_SYS_WAITID
@@ -7441,6 +7445,23 @@ kernel_user_exit_handler:
     jmp .sys_ret_one
 .sys_ret_enoent:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOENT
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_setpgid:
+    ; M276: setpgid(pid, pgid). The one process (pid 1) already leads its
+    ; session, and a session leader cannot change group: -EPERM. A negative
+    ; pgid is -EINVAL; other pids -ESRCH.
+    test dword [rbx + IRQ_FRAME_RSI_OFFSET], 0x80000000
+    jnz .sys_dup_einval
+    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test eax, eax
+    jz .sys_ret_eperm_leader
+    cmp eax, LINUX_INIT_PID
+    jne .sys_priority_esrch
+.sys_ret_eperm_leader:
+    ; setsid: the process already leads session and group 1 (-EPERM).
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EPERM
     xor eax, eax
     jmp .user_exit_return
 
