@@ -190,9 +190,10 @@ opens the cached ext4 root directory as a reference-counted fd, resolves
 root-relative `.`/`..` components), and reports cached ext4 file/directory
 metadata—including full 32-bit Linux UID/GID after validating `s_creator_os`, plus 48-bit `i_blocks` with `HUGE_FILE` filesystem-block-to-512-byte-sector conversion—through `fstat`/`statx(AT_EMPTY_PATH)`
 and shared ext4 open-description status flags through `fcntl(F_GETFL/F_SETFL)`. It
-requires `EXTENTS`, rejects unsupported incompat features, and permits
-`CSUM_SEED` only when `METADATA_CSUM` is also set; metadata-checksum
-verification remains unimplemented. The CPL3 check verifies the
+requires `EXTENTS`, rejects unsupported incompat features and `BIGALLOC`
+(cluster-addressed extent layouts), and permits `CSUM_SEED` only when
+`METADATA_CSUM` is also set; metadata-checksum verification remains
+unimplemented. The CPL3 check verifies the
 returned flags and `O_NONBLOCK` updates on both the root directory and the
 opened regular file. A duplicated directory fd also verifies that `F_SETFL` updates the shared open description. The fixture then closes the directory fd while retaining the file fd.
 This remains a one-block, one-entry bootstrap, not general
