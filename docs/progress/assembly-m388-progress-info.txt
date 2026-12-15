@@ -20,15 +20,17 @@ ext4/NVMe cache.
   readiness, `FIONREAD` reports `ENOTTY`, and
   `fcntl(F_GETFL/F_SETFL)` treats directory descriptors as read-only.
 - `openat(rootfd, "hello.txt", O_RDONLY)` resolves the existing root entry.
-  Absolute paths ignore dirfd as Linux specifies; `AT_FDCWD` continues to mean
-  the root for relative paths. A non-directory dirfd returns `ENOTDIR`, and
-  `O_DIRECTORY` on the regular file returns `ENOTDIR`.
+  Root-relative `.` and `..` components open the root directory; nested
+  components remain unsupported. Absolute paths ignore dirfd as Linux
+  specifies; `AT_FDCWD` continues to mean the root for relative paths. A
+  non-directory dirfd returns `ENOTDIR`, and `O_DIRECTORY` on the regular
+  file returns `ENOTDIR`.
 - The CPL3 regression opens the root directory, verifies `fstat` returns inode
   2 and `S_IFDIR`, opens `hello.txt` relative to that fd, closes the directory
   fd, then continues the existing fstat/read/lseek checks through the
   independently opened file descriptor.
 - Host reference tests cover root open/fstat/statx, relative openat, directory
-  read/readv errors, `O_DIRECTORY`, non-directory dirfds, fcntl, poll, ioctl,
+  read/readv errors, root dot components, `O_DIRECTORY`, non-directory dirfds, fcntl, poll, ioctl,
   and duplicate/close lifetime of directory descriptors.
 
 Scope is deliberately bounded: the lookup cache contains only the first root
