@@ -10078,12 +10078,38 @@ kernel_user_exit_handler:
     mov dword [r13 + 128], LINUX_TTY_RDEV_MAJOR
     cmp r15d, LINUX_FD_CONSOLE
     je .sys_ret_zero
+    test r15d, LINUX_FD_EXT4_READ
+    jnz .sys_statx_non_ext4
+    test r15d, LINUX_FD_EVENTFD | LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jnz .sys_statx_non_ext4
+    test r15d, LINUX_FD_EXT4_DIR
+    jnz .sys_statx_ext4_dir
+.sys_statx_non_ext4:
     mov dword [r13 + 4], LINUX_PIPE_CAPACITY
     mov word [r13 + 28], LINUX_FIFO_MODE
     mov dword [r13 + 128], 0
     test r15d, LINUX_FD_EVENTFD
     jz .sys_ret_zero
     mov word [r13 + 28], LINUX_ANON_INODE_MODE
+    jmp .sys_ret_zero
+.sys_statx_ext4_dir:
+    mov eax, [rel ext4_root_nlink]
+    mov [r13 + 16], eax
+    mov eax, [rel ext4_root_uid]
+    mov [r13 + 20], eax
+    mov eax, [rel ext4_root_gid]
+    mov [r13 + 24], eax
+    mov eax, [rel ext4_root_mode]
+    mov [r13 + 28], ax
+    mov dword [r13 + 128], 0
+    mov eax, EXT4_ROOT_INODE
+    mov [r13 + 32], rax
+    mov eax, [rel ext4_dir_size]
+    mov [r13 + 40], rax
+    mov eax, [rel ext4_root_blocks]
+    mov [r13 + 48], rax
+    mov eax, [rel ext4_block_size]
+    mov [r13 + 4], eax
     jmp .sys_ret_zero
 
 .sys_newfstatat:
