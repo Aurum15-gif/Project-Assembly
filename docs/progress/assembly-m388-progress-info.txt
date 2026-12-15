@@ -102,6 +102,15 @@ ext4/NVMe cache.
   relative to the root fd with `O_NONBLOCK`, verifies and clears that flag
   through `fcntl`, then checks root and file metadata, opens and closes
   `./`, closes the directory fd, and continues the file read/lseek checks.
+- `getdents64` now enumerates the cached root block as Linux
+  `linux_dirent64` records. It validates the complete ext4 dirent chain before
+  exposing records, maps ext4 file types to Linux `DT_*` values (legacy
+  dirents report `DT_UNKNOWN`), NUL-terminates names, and returns aligned
+  64-bit dirent records with byte-position cookies. A directory cursor is
+  stored in the shared open-description row, so dup'd descriptors continue
+  from the same position. Too-small first-entry buffers return `EINVAL`,
+  invalid output buffers return `EFAULT`, malformed dirents/cursors return
+  `EIO`, and EOF returns zero. Deleted entries are skipped.
 - The pinned BusyBox ext4 fixture asserts that the root directory is one
   4096-byte block with link count 5 (the root's `lost+found`, `bin`, and
   `tests` subdirectories). The reference model uses the same inode metadata;
@@ -134,9 +143,11 @@ ext4/NVMe cache.
 
 Scope is deliberately bounded: the lookup cache contains only the first root
 directory block and only the already-supported `hello.txt` regular file can
-be opened. Nested directories, arbitrary inode data reads, `getdents64`,
-path-based stat/newfstatat, a per-process cwd, and BusyBox execution are not
-implemented. The BusyBox test must continue to report `BUSYBOX_NOT_RUN`.
+be opened. Nested directories, arbitrary inode data reads, path-based
+stat/newfstatat, a per-process cwd, and BusyBox execution are not implemented.
+The new `getdents64` implementation enumerates only that cached root block;
+it is not general directory traversal. The BusyBox test must continue to report
+`BUSYBOX_NOT_RUN`.
 
 A standalone Python reproduction of the dirent scan passed valid-hit, valid-miss,
 malformed-hit, and malformed-miss cases. This probe is supplemental and is not
@@ -184,3 +195,9 @@ Validation note: this environment has no local repository checkout, NASM,
 QEMU or OVMF. The new host tests, `make check`, native build and QEMU boot
 regression have not been run here. Do not merge this change until those checks
 have been run in a suitable local environment.
+
+The M388 `getdents64` reference-model regressions cover root enumeration,
+record layout and d_type mapping, shared dup cursors, partial reads, EOF,
+small-buffer `EINVAL`, invalid-buffer `EFAULT`, invalid fd/type handling,
+corrupt dirents/cursors, and legacy FILETYPE-disabled records. They have been
+added but were not run here because no repository checkout is available.
