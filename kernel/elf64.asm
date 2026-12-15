@@ -2723,6 +2723,12 @@ kernel_elf64_test_image:
     dd FIXTURE_MIN_EPOCH_SECONDS
     db 0x77, 0x02, 0x0F, 0x0B
     db 0x48, 0x83, 0xC4, 0x10
+    ; M236: mov rdi,rsp; mov eax,set_tid_address; syscall; cmp eax,1; je +2; ud2
+    db 0x48, 0x89, 0xE7
+    db 0xB8
+    dd LINUX_SYS_SET_TID_ADDRESS
+    db 0x0F, 0x05
+    db 0x83, 0xF8, LINUX_INIT_PID, 0x74, 0x02, 0x0F, 0x0B
     db 0xB8
     dd ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL
     db 0xBF
