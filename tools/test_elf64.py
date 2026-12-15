@@ -6,6 +6,9 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_CLONE,
+    LINUX_SYS_FORK,
+    LINUX_SYS_VFORK,
     LINUX_SYS_CLONE3,
     LINUX_SYS_PIDFD_OPEN,
     LINUX_SYS_FANOTIFY_INIT,
@@ -129,6 +132,7 @@ from elf64_model import (
     ELF64_BOOTSTRAP_TEST_STDOUT_FD,
     LINUX_EBADF,
     LINUX_EFAULT,
+    LINUX_EAGAIN,
     LINUX_INIT_PID,
     LINUX_E2BIG,
     LINUX_ENOMEM,
@@ -2135,6 +2139,17 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(d(arg0=0x1000, arg1=4097), -LINUX_E2BIG)
         self.assertEqual(d(arg0=0x5000, arg1=88), -LINUX_EFAULT)
         self.assertEqual(d(arg0=0x1000, arg1=88), -LINUX_ENOSYS)
+
+    def test_fork_reports_task_limit(self) -> None:
+        state = BootstrapSyscallState()
+        d = lambda n, **kw: self._dispatch(state, syscall_number=n, **kw).return_value
+        self.assertEqual(d(LINUX_SYS_FORK), -LINUX_EAGAIN)
+        self.assertEqual(d(LINUX_SYS_VFORK), -LINUX_EAGAIN)
+        self.assertEqual(d(LINUX_SYS_CLONE, arg0=0x10000), -LINUX_EINVAL)
+        self.assertEqual(d(LINUX_SYS_CLONE, arg0=0x10800), -LINUX_EINVAL)
+        self.assertEqual(d(LINUX_SYS_CLONE, arg0=0x20200), -LINUX_EINVAL)
+        self.assertEqual(d(LINUX_SYS_CLONE, arg0=0x10F00), -LINUX_EAGAIN)
+        self.assertEqual(d(LINUX_SYS_CLONE, arg0=17), -LINUX_EAGAIN)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
