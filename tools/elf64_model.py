@@ -870,6 +870,7 @@ LINUX_SYS_FCHOWN = 93
 LINUX_SYS_CREAT = 85
 LINUX_SYS_STAT = 4
 LINUX_SYS_LSTAT = 6
+LINUX_SYS_GETITIMER = 36
 LINUX_ENOTSOCK = 88
 LINUX_EAFNOSUPPORT = 97
 LINUX_CAP_BPF = 39
@@ -1717,6 +1718,13 @@ class BootstrapSyscallState:
         if syscall_number in (LINUX_SYS_TRUNCATE, LINUX_SYS_RENAME, LINUX_SYS_MKDIR, LINUX_SYS_RMDIR, LINUX_SYS_LINK, LINUX_SYS_UNLINK, LINUX_SYS_CHMOD, LINUX_SYS_CHOWN, LINUX_SYS_LCHOWN):
             # M377: legacy path-mutating calls; their path (first) does not resolve.
             return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))
+        if syscall_number == LINUX_SYS_GETITIMER:
+            # M383: no interval timer is ever armed; the itimerval reads zero.
+            if arg0 > 2:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if not any(low <= arg1 and arg1 + 32 <= high for low, high in writable_ranges):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            return BootstrapSyscallResult(True, return_value=0)
         if syscall_number in (LINUX_SYS_STAT, LINUX_SYS_LSTAT):
             # M382: the path does not resolve.
             return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))

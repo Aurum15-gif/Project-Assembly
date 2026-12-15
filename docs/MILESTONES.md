@@ -395,3 +395,4 @@ Notes:
 | M380 | fchmod/fchown: closed fd EBADF, fchown(-1,-1) no-op, otherwise EPERM (console/pipe attributes are fixed) | main commits |
 | M381 | creat: path read then ENOENT/EFAULT, like open (no writable filesystem yet) | main commits |
 | M382 | stat/lstat: path read then ENOENT/EFAULT (no filesystem yet) | main commits |
+| M383 | getitimer: which ≤ 2, writable 32-byte itimerval (EFAULT), reads all-zero since no interval timer is armed | main commits |

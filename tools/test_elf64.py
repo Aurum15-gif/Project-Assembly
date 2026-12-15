@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_GETITIMER,
     LINUX_SYS_STAT,
     LINUX_SYS_LSTAT,
     LINUX_SYS_CREAT,
@@ -2439,6 +2440,14 @@ class BootstrapSyscallTests(unittest.TestCase):
         for n in (LINUX_SYS_STAT, LINUX_SYS_LSTAT):
             self.assertEqual(self._dispatch(state, syscall_number=n, arg0=0x1000, arg1=0x1800, **mem).return_value, -LINUX_ENOENT)
             self.assertEqual(self._dispatch(state, syscall_number=n, arg0=0x9000, arg1=0x1800, **mem).return_value, -LINUX_EFAULT)
+
+    def test_getitimer_reads_disarmed(self) -> None:
+        state = BootstrapSyscallState()
+        d = lambda **kw: self._dispatch(state, syscall_number=LINUX_SYS_GETITIMER, writable_ranges=((0x1000, 0x2000),), **kw).return_value
+        self.assertEqual(d(arg0=0, arg1=0x1000), 0)
+        self.assertEqual(d(arg0=2, arg1=0x1FE0), 0)
+        self.assertEqual(d(arg0=3, arg1=0x1000), -LINUX_EINVAL)
+        self.assertEqual(d(arg0=0, arg1=0x1FE8), -LINUX_EFAULT)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
