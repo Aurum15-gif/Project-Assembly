@@ -6,6 +6,16 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_TRUNCATE,
+    LINUX_SYS_RENAME,
+    LINUX_SYS_MKDIR,
+    LINUX_SYS_RMDIR,
+    LINUX_SYS_LINK,
+    LINUX_SYS_UNLINK,
+    LINUX_SYS_CHMOD,
+    LINUX_SYS_CHOWN,
+    LINUX_SYS_LCHOWN,
+    LINUX_SYS_SYMLINK,
     LINUX_SYS_IOPL,
     LINUX_SYS_IOPERM,
     LINUX_CAP_SYS_RAWIO,
@@ -2353,6 +2363,16 @@ class BootstrapSyscallTests(unittest.TestCase):
         state.cap_effective &= ~(1 << LINUX_CAP_SYS_RAWIO)
         self.assertEqual(d(LINUX_SYS_IOPL, arg0=3, arg1=0), -LINUX_EPERM)
         self.assertEqual(d(LINUX_SYS_IOPERM, arg0=0x3F8, arg1=8, arg2=1), -LINUX_EPERM)
+
+    def test_legacy_path_mutation_finds_nothing(self) -> None:
+        state = BootstrapSyscallState()
+        d = lambda n, **kw: self._dispatch(state, syscall_number=n, **kw).return_value
+        mem = dict(readable_ranges=((0x1000, 0x2000),), user_memory={0x1000: b"/tmp/x\0"})
+        for n in (LINUX_SYS_TRUNCATE, LINUX_SYS_RENAME, LINUX_SYS_MKDIR, LINUX_SYS_RMDIR, LINUX_SYS_LINK, LINUX_SYS_UNLINK, LINUX_SYS_CHMOD, LINUX_SYS_CHOWN, LINUX_SYS_LCHOWN):
+            self.assertEqual(d(n, arg0=0x1000, arg1=0x1000, **mem), -LINUX_ENOENT)
+            self.assertEqual(d(n, arg0=0x9000, arg1=0x1000, **mem), -LINUX_EFAULT)
+        self.assertEqual(d(LINUX_SYS_SYMLINK, arg0=0x9000, arg1=0x1000, **mem), -LINUX_ENOENT)
+        self.assertEqual(d(LINUX_SYS_SYMLINK, arg0=0x1000, arg1=0x9000, **mem), -LINUX_EFAULT)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

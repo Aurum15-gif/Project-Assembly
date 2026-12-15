@@ -7461,6 +7461,27 @@ kernel_user_exit_handler:
     je .sys_futex2_wait
     cmp rax, LINUX_SYS_FUTEX_WAITV
     je .sys_futex_waitv
+    ; M377: legacy path-mutating calls: no path resolves yet.
+    cmp rax, LINUX_SYS_TRUNCATE
+    je .sys_path_rdi_enoent
+    cmp rax, LINUX_SYS_RENAME
+    je .sys_path_rdi_enoent
+    cmp rax, LINUX_SYS_MKDIR
+    je .sys_path_rdi_enoent
+    cmp rax, LINUX_SYS_RMDIR
+    je .sys_path_rdi_enoent
+    cmp rax, LINUX_SYS_LINK
+    je .sys_path_rdi_enoent
+    cmp rax, LINUX_SYS_UNLINK
+    je .sys_path_rdi_enoent
+    cmp rax, LINUX_SYS_CHMOD
+    je .sys_path_rdi_enoent
+    cmp rax, LINUX_SYS_CHOWN
+    je .sys_path_rdi_enoent
+    cmp rax, LINUX_SYS_LCHOWN
+    je .sys_path_rdi_enoent
+    cmp rax, LINUX_SYS_SYMLINK
+    je .sys_path_rsi_enoent
     cmp rax, LINUX_SYS_IOPL
     je .sys_iopl
     cmp rax, LINUX_SYS_IOPERM
