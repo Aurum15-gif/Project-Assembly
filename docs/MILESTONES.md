@@ -339,3 +339,4 @@ Notes:
 | M324 | reboot needs CAP_SYS_BOOT and the Linux magic numbers; CAD_ON/CAD_OFF set the Ctrl-Alt-Del flag; KEXEC is EINVAL; restart/halt/power-off/suspend return ENOSYS for now | main commits |
 | M325 | mknod/mknodat check the file type first (directory EPERM, unknown EINVAL), then scan the path to ENOENT | main commits |
 | M326 | clock_settime(CLOCK_REALTIME) with CAP_SYS_TIME moves the boot epoch so the realtime clock reads the new time (whole seconds); other clocks, bad timespecs EINVAL; unreadable EFAULT | main commits |
+| M327 | settimeofday checks EFAULT, tv EINVAL, CAP_SYS_TIME, then tz_minuteswest within +-15h; tv sets CLOCK_REALTIME, tz is stored and returned by gettimeofday | main commits |
