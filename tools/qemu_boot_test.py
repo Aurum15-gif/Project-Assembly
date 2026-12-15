@@ -119,6 +119,7 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: NVMe Identify Controller completed; model: ",
     "Project Assembly: NVMe I/O queue pair 1 created",
     NVME_LBA0_MARKER,
+    "Project Assembly: NVMe wrote LBA 1 and read it back identical",
     ELF64_PLAN_READY_MARKER,
     ELF64_PAGE_PLAN_READY_MARKER,
     ELF64_BACKING_READY_MARKER,
