@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_KCMP,
     LINUX_SYS_CLOCK_ADJTIME,
     LINUX_SYS_ADJTIMEX,
     LINUX_SYS_SETTIMEOFDAY,
@@ -71,6 +72,7 @@ from elf64_model import (
     ELF64_BOOTSTRAP_TEST_STDOUT_FD,
     LINUX_EBADF,
     LINUX_EFAULT,
+    LINUX_ESRCH,
     LINUX_ESPIPE,
     LINUX_ENOENT,
     LINUX_EPERM,
@@ -1714,6 +1716,20 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(d(arg0=1, arg1=0x7000_0000), -LINUX_EOPNOTSUPP)
         self.assertEqual(d(arg0=10, arg1=0x7000_0000), -LINUX_EINVAL)
         self.assertEqual(d(arg0=0, arg1=8), -LINUX_EFAULT)
+
+    def test_kcmp_compares_descriptors(self) -> None:
+        state = BootstrapSyscallState()
+        d = lambda **kw: self._dispatch(state, syscall_number=LINUX_SYS_KCMP, **kw).return_value
+        self.assertEqual(d(arg0=1, arg1=2, arg2=0, arg3=0, arg4=1), -LINUX_ESRCH)
+        self.assertEqual(d(arg0=0, arg1=1, arg2=7, arg3=0, arg4=1), -LINUX_EINVAL)
+        self.assertEqual(d(arg0=0, arg1=1, arg2=1, arg3=0, arg4=1), 0)
+        self.assertEqual(d(arg0=1, arg1=1, arg2=0, arg3=0, arg4=2), 0)
+        self.assertEqual(d(arg0=1, arg1=1, arg2=0, arg3=0, arg4=9), -LINUX_EBADF)
+        state.pipes[0] = BootstrapPipe(readers=0, writers=0, nonblock_read=False, nonblock_write=False)
+        state._fd_open(5, ("r", 0), False)
+        state._fd_open(6, ("w", 0), True)
+        self.assertEqual(d(arg0=1, arg1=1, arg2=0, arg3=0, arg4=5), 1)
+        self.assertEqual(d(arg0=1, arg1=1, arg2=0, arg3=6, arg4=5), 2)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

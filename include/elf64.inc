@@ -600,6 +600,8 @@ endstruc
 %define LINUX_SLEEP_MAX_SECONDS 1000000000
 %define FIXTURE_SLEEP_NSEC     1000000 ; 1 ms
 %define LINUX_SYS_GETPID       39
+%define LINUX_SYS_KCMP         312
+%define LINUX_KCMP_TYPES       8
 %define LINUX_SYS_GETUID       102
 %define LINUX_SYS_GETGID       104
 %define LINUX_SYS_GETEUID      107
