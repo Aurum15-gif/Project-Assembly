@@ -7445,6 +7445,8 @@ kernel_user_exit_handler:
     je .sys_epoll_enosys
     cmp rax, LINUX_SYS_FANOTIFY_INIT
     je .sys_fanotify_init
+    cmp rax, LINUX_SYS_PIDFD_OPEN
+    je .sys_pidfd_open
     cmp rax, LINUX_SYS_FANOTIFY_MARK
     je .sys_inotify_rm_watch
     cmp rax, LINUX_SYS_INOTIFY_INIT1
@@ -10689,6 +10691,18 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     jmp .sys_ret_zero
 
+.sys_pidfd_open:
+    ; M363: pidfd_open(pid, flags). Flags past PIDFD_NONBLOCK (O_NONBLOCK)
+    ; and PIDFD_THREAD (O_EXCL, 0x80) or a pid below 1 are -EINVAL; only
+    ; the one process exists (-ESRCH). pidfds are not implemented yet, so
+    ; the caller's own pid is -ENOSYS.
+    test dword [rbx + IRQ_FRAME_RSI_OFFSET], ~(LINUX_O_NONBLOCK | 0x80)
+    jnz .sys_dup_einval
+    cmp dword [rbx + IRQ_FRAME_RDI_OFFSET], 0
+    jle .sys_dup_einval
+    cmp dword [rbx + IRQ_FRAME_RDI_OFFSET], LINUX_INIT_PID
+    jne .sys_kcmp_esrch
+    jmp .sys_epoll_enosys
 .sys_fanotify_init:
     ; M362: fanotify_init(flags, event_f_flags) needs CAP_SYS_ADMIN
     ; (-EPERM) and known FAN_* init flags (-EINVAL); groups are not

@@ -781,6 +781,7 @@ LINUX_SYS_INOTIFY_ADD_WATCH = 254
 LINUX_SYS_INOTIFY_RM_WATCH = 255
 LINUX_SYS_FANOTIFY_INIT = 300
 LINUX_SYS_FANOTIFY_MARK = 301
+LINUX_SYS_PIDFD_OPEN = 434
 LINUX_SYS_LANDLOCK_CREATE_RULESET = 444
 LINUX_SYS_LANDLOCK_RESTRICT_SELF = 446
 LINUX_SYS_LISTMOUNT = 458
@@ -1622,6 +1623,14 @@ class BootstrapSyscallState:
             self.exited = True
             self.exit_status = 128 + signal
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
+        if syscall_number == LINUX_SYS_PIDFD_OPEN:
+            # M363: one process; pidfds not implemented yet.
+            pid = (arg0 & 0xFFFFFFFF) - (1 << 32 if arg0 & 0x80000000 else 0)
+            if arg1 & 0xFFFFFFFF & ~(LINUX_O_NONBLOCK | 0x80) or pid <= 0:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if pid != LINUX_INIT_PID:
+                return BootstrapSyscallResult(True, return_value=-LINUX_ESRCH)
+            return BootstrapSyscallResult(True, return_value=-LINUX_ENOSYS)
         if syscall_number == LINUX_SYS_FANOTIFY_INIT:
             # M362: CAP_SYS_ADMIN, flags; groups not implemented yet.
             if not self.cap_effective >> LINUX_CAP_SYS_ADMIN & 1:
