@@ -3678,15 +3678,35 @@ class BootstrapSyscallState:
 
             if kind[0] == "d":
                 opened = self.directories[kind[1]]
-                try:
-                    linux_ext4_dirent64_entries(
-                        self.root_directory_block,
-                        self.root_directory_size,
-                        has_filetype=self.root_dirent_has_filetype,
-                        inode_count=self.root_inode_count,
-                    )
-                except ValueError:
+                if (
+                    not isinstance(self.root_directory_block, bytes)
+                    or isinstance(self.root_directory_size, bool)
+                    or not isinstance(self.root_directory_size, int)
+                    or not 0 <= self.root_directory_size <= len(self.root_directory_block)
+                    or len(self.root_directory_block) > 4096
+                    or self.root_directory_size > 4096
+                ):
                     return BootstrapSyscallResult(True, return_value=-LINUX_EIO)
+                # Validate every record length and collect all source cookies,
+                # including deleted entries that still occupy directory bytes.
+                boundaries = {0}
+                boundary = 0
+                while boundary < self.root_directory_size:
+                    remaining = self.root_directory_size - boundary
+                    if remaining < 8:
+                        return BootstrapSyscallResult(True, return_value=-LINUX_EIO)
+                    record_length = int.from_bytes(
+                        self.root_directory_block[boundary + 4:boundary + 6],
+                        "little",
+                    )
+                    if (
+                        record_length < 8
+                        or record_length & 3
+                        or record_length > remaining
+                    ):
+                        return BootstrapSyscallResult(True, return_value=-LINUX_EIO)
+                    boundary += record_length
+                    boundaries.add(boundary)
                 if arg2 == LINUX_SEEK_SET:
                     base = 0
                 elif arg2 == LINUX_SEEK_CUR:
@@ -3703,15 +3723,6 @@ class BootstrapSyscallState:
 
                 # Directory cookies are record-boundary positions. Include
                 # deleted inode-zero records because they occupy source bytes.
-                boundaries = {0}
-                boundary = 0
-                while boundary < self.root_directory_size:
-                    record_length = int.from_bytes(
-                        self.root_directory_block[boundary + 4:boundary + 6],
-                        "little",
-                    )
-                    boundary += record_length
-                    boundaries.add(boundary)
                 if position not in boundaries:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
                 opened.offset = position
