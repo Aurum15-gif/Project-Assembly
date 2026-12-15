@@ -1167,6 +1167,19 @@ class BootstrapRegularFile:
     block_size: int = 4096
 
 
+@dataclass
+class BootstrapDirectory:
+    inode: int = 2
+    mode: int = 0o040755
+    uid: int = 0
+    gid: int = 0
+    nlink: int = 2
+    size: int = 4096
+    blocks: int = 8
+    block_size: int = 4096
+    refs: int = 0
+
+
 def linux_ext4_stat_bytes(opened: BootstrapRegularFile) -> bytes:
     """Linux x86-64 stat layout for the pinned /hello.txt fixture."""
     buf = bytearray(LINUX_STAT_SIZE)
@@ -1176,6 +1189,20 @@ def linux_ext4_stat_bytes(opened: BootstrapRegularFile) -> bytes:
     buf[28:32] = opened.uid.to_bytes(4, "little")
     buf[32:36] = opened.gid.to_bytes(4, "little")
     buf[48:56] = len(opened.data).to_bytes(8, "little")
+    buf[56:60] = opened.block_size.to_bytes(4, "little")
+    buf[64:72] = opened.blocks.to_bytes(8, "little")
+    return bytes(buf)
+
+
+def linux_ext4_dir_stat_bytes(opened: BootstrapDirectory) -> bytes:
+    """Linux x86-64 stat layout for the cached ext4 root directory."""
+    buf = bytearray(LINUX_STAT_SIZE)
+    buf[8:16] = opened.inode.to_bytes(8, "little")
+    buf[16:24] = opened.nlink.to_bytes(8, "little")
+    buf[24:28] = opened.mode.to_bytes(4, "little")
+    buf[28:32] = opened.uid.to_bytes(4, "little")
+    buf[32:36] = opened.gid.to_bytes(4, "little")
+    buf[48:56] = opened.size.to_bytes(8, "little")
     buf[56:60] = opened.block_size.to_bytes(4, "little")
     buf[64:72] = opened.blocks.to_bytes(8, "little")
     return bytes(buf)
@@ -1343,12 +1370,15 @@ class BootstrapSyscallState:
     pipes: dict = field(default_factory=dict)
     eventfds: dict = field(default_factory=dict)
     regular_files: dict[int, BootstrapRegularFile] = field(default_factory=dict)
+    directories: dict[int, BootstrapDirectory] = field(default_factory=dict)
 
     def _fd_open(self, fd: int, kind, cloexec: bool) -> None:
         self.fds[fd] = cloexec
         self.fd_kind[fd] = kind
         if kind != "console" and kind[0] == "f":
             self.regular_files[kind[1]].refs += 1
+        elif kind != "console" and kind[0] == "d":
+            self.directories[kind[1]].refs += 1
         elif kind != "console" and kind[0] == "e":
             self.eventfds[kind[1]].refs += 1
         elif kind != "console":
@@ -1365,6 +1395,10 @@ class BootstrapSyscallState:
             self.regular_files[kind[1]].refs -= 1
             if self.regular_files[kind[1]].refs == 0:
                 del self.regular_files[kind[1]]
+        elif kind != "console" and kind[0] == "d":
+            self.directories[kind[1]].refs -= 1
+            if self.directories[kind[1]].refs == 0:
+                del self.directories[kind[1]]
         elif kind != "console" and kind[0] == "e":
             self.eventfds[kind[1]].refs -= 1
             if self.eventfds[kind[1]].refs == 0:
@@ -1456,17 +1490,14 @@ class BootstrapSyscallState:
         if syscall_number in (LINUX_SYS_READV, LINUX_SYS_WRITEV) and self.fd_kind.get(arg0, "console") != "console" and self.fd_kind[arg0][0] == "e":
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
         if syscall_number in (LINUX_SYS_OPEN, LINUX_SYS_OPENAT):
-            # M385: a bounded read-only lookup of the Stage 5 ext4 /hello.txt.
+            # M388: the cached ext4 root can be opened, then used as openat's
+            # directory base for its existing /hello.txt regular-file entry.
             if syscall_number == LINUX_SYS_OPEN:
                 path_address, flags = arg0, arg1 & 0xFFFFFFFF
+                dirfd = LINUX_AT_FDCWD
             else:
-                at_fdcwd = LINUX_AT_FDCWD & ((1 << 64) - 1)
-                if (arg0 & ((1 << 64) - 1)) != at_fdcwd:
-                    return BootstrapSyscallResult(
-                        True,
-                        return_value=-LINUX_EBADF if arg0 not in self.fds else -LINUX_ENOTDIR,
-                    )
                 path_address, flags = arg1, arg2 & 0xFFFFFFFF
+                dirfd = arg0
             path = bytearray()
             terminated = False
             for offset in range(LINUX_PATH_MAX):
@@ -1484,20 +1515,57 @@ class BootstrapSyscallState:
                 path.append(byte)
             if not terminated:
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENAMETOOLONG)
-            if bytes(path) != b"/hello.txt":
+            path_bytes = bytes(path)
+            absolute = path_bytes.startswith(b"/")
+            if syscall_number == LINUX_SYS_OPENAT and not absolute:
+                if dirfd != LINUX_AT_FDCWD:
+                    if dirfd < 0 or dirfd >= LINUX_NOFILE_LIMIT or dirfd not in self.fds:
+                        return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+                    base_kind = self.fd_kind[dirfd]
+                    if base_kind == "console" or base_kind[0] != "d":
+                        return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
+                    if self.directories[base_kind[1]].inode != 2:
+                        return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
+            component = path_bytes[1:] if absolute else path_bytes
+            is_root = path_bytes == b"/"
+            if not is_root and (not component or b"/" in component):
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+            if is_root:
+                access = flags & 3
+                if access == 3:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                if access:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EISDIR)
+                allowed = LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY
+                if flags & ~allowed:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                fd = next((candidate for candidate in range(3, LINUX_NOFILE_LIMIT) if candidate not in self.fds), None)
+                if fd is None:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
+                used_handles = set(self.regular_files) | set(self.directories)
+                handle = next((candidate for candidate in range(LINUX_EXT4_FD_COUNT) if candidate not in used_handles), None)
+                if handle is None:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
+                self.directories[handle] = BootstrapDirectory()
+                self._fd_open(fd, ("d", handle), bool(flags & LINUX_O_CLOEXEC))
+                return BootstrapSyscallResult(True, return_value=fd)
+            if component != b"hello.txt":
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+            if flags & LINUX_O_DIRECTORY:
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
             access = flags & 3
             if access == 3:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             if access:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EROFS)
-            allowed = LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK
+            allowed = LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY
             if flags & ~allowed:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             fd = next((candidate for candidate in range(3, LINUX_NOFILE_LIMIT) if candidate not in self.fds), None)
             if fd is None:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
-            handle = next((candidate for candidate in range(LINUX_EXT4_FD_COUNT) if candidate not in self.regular_files), None)
+            used_handles = set(self.regular_files) | set(self.directories)
+            handle = next((candidate for candidate in range(LINUX_EXT4_FD_COUNT) if candidate not in used_handles), None)
             if handle is None:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
             self.regular_files[handle] = BootstrapRegularFile(ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA)
@@ -2411,7 +2479,7 @@ class BootstrapSyscallState:
                 kind = self.fd_kind[arg0]
                 if kind == "console":
                     return BootstrapSyscallResult(True, return_value=LINUX_O_RDWR)
-                if kind[0] == "f":
+                if kind[0] in ("f", "d"):
                     return BootstrapSyscallResult(True, return_value=0)
                 if kind[0] == "e":
                     return BootstrapSyscallResult(True, return_value=LINUX_O_RDWR | (LINUX_O_NONBLOCK if self.eventfds[kind[1]].nonblock else 0))
@@ -2422,7 +2490,7 @@ class BootstrapSyscallState:
             if arg1 == LINUX_F_SETFL:
                 # M287: only O_NONBLOCK changes anything (on a pipe end).
                 kind = self.fd_kind[arg0]
-                if kind != "console" and kind[0] == "f":
+                if kind != "console" and kind[0] in ("f", "d"):
                     pass
                 elif kind != "console" and kind[0] == "e":
                     self.eventfds[kind[1]].nonblock = bool(arg2 & LINUX_O_NONBLOCK)
@@ -2563,6 +2631,8 @@ class BootstrapSyscallState:
                     output = opened.data[opened.offset:opened.offset + count]
                     opened.offset += count
                     return BootstrapSyscallResult(True, return_value=count, output=output)
+                if kind[0] == "d":
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EISDIR)
                 # M286: read from a pipe; an empty pipe with writers left
                 # would block forever (one thread), so it reports -EAGAIN.
                 if kind[0] != "r":
@@ -3030,6 +3100,7 @@ class BootstrapSyscallState:
                         linux_tty_stat_bytes() if kind == "console"
                         else linux_anon_stat_bytes() if kind[0] == "e"
                         else linux_ext4_stat_bytes(self.regular_files[kind[1]]) if kind[0] == "f"
+                        else linux_ext4_dir_stat_bytes(self.directories[kind[1]]) if kind[0] == "d"
                         else linux_fifo_stat_bytes()
                     )
                     return BootstrapSyscallResult(True, return_value=0, output=stat)
