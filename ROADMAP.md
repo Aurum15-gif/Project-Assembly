@@ -185,9 +185,10 @@ runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build a
 `open`/`openat(AT_FDCWD)` and a byte-for-byte CPL3 read of ext4 `/hello.txt`.
 M386 adds `lseek` for that regular-file descriptor and verifies a seek-to-start
 reread from CPL3. M387 adds `fstat` using the cached ext4 inode metadata. M388
-opens the cached ext4 root directory as a reference-counted fd and resolves
-`hello.txt` relative to it with `openat`; the CPL3 check closes the directory
-fd while retaining the opened file fd. This remains a one-block, one-component
+opens the cached ext4 root directory as a reference-counted fd, resolves
+`hello.txt` relative to it with `openat`, and reports root metadata through
+`fstat`/`statx(AT_EMPTY_PATH)`. The CPL3 check closes the directory fd while
+retaining the opened file fd. This remains a one-block, one-component
 bootstrap, not general path resolution. The BusyBox test still reports
 `BUSYBOX_NOT_RUN`: nested traversal, arbitrary inode-backed reads,
 `getdents64`, path-based stat, and `execve` are not implemented, so Stage 6
@@ -214,11 +215,11 @@ done-when test. Work on the real gaps, in this order:
 2. **Files from ext4.** M385 opens and reads only `/hello.txt` through a cached
    one-file path, with shared open-file offsets and descriptor lifetime. M386
    adds `SEEK_SET`/`SEEK_CUR`/`SEEK_END` and M387 adds `fstat` metadata for that
-   file. M388 adds a cached root-directory descriptor and relative
-   `openat(rootfd, "hello.txt")`; it still only resolves that one root entry
-   from a single cached directory block. Next generalize inode-backed reads
-   and nested directory traversal, then add path-based
-   `stat`/`newfstatat`, `getdents64`, and the remaining
+   file. M388 adds a cached root-directory descriptor, relative
+   `openat(rootfd, "hello.txt")`, and root metadata through `fstat`/`statx`;
+   it still only resolves that one root entry from a single cached directory
+   block. Next generalize inode-backed reads and nested directory traversal,
+   then add path-based `stat`/`newfstatat`, `getdents64`, and the remaining
    `write`/`creat`/`unlink`/`mkdir` behavior BusyBox needs. Keep a
    per-process cwd.
 3. **Processes.** `fork`/`vfork`/`clone` (copy or COW address space, fd table),
