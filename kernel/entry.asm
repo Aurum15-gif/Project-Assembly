@@ -7099,6 +7099,10 @@ kernel_user_exit_handler:
     je .sys_ret_enoent
     cmp rax, LINUX_SYS_CLOSE
     je .sys_close
+    cmp rax, LINUX_SYS_FSTAT
+    je .sys_fstat
+    cmp rax, LINUX_SYS_LSEEK
+    je .sys_lseek
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
     xor eax, eax
     jmp .user_exit_return
@@ -7337,6 +7341,45 @@ kernel_user_exit_handler:
     jmp .sys_ret_one
 .sys_ret_enoent:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOENT
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_fstat:
+    ; M246: fstat on fds 0-2 describes the serial console as a terminal
+    ; (S_IFCHR, /dev/pts/0) so libc picks line buffering for stdout.
+    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 2
+    ja .sys_ret_ebadf
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, LINUX_STAT_SIZE
+    call kernel_user_range_writable
+    test eax, eax
+    jnz .sys_fstat_store
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
+    xor eax, eax
+    jmp .user_exit_return
+.sys_fstat_store:
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov r13, rdi
+    xor eax, eax
+    mov ecx, LINUX_STAT_SIZE
+    cld
+    rep stosb
+    mov qword [r13 + LINUX_STAT_NLINK_OFFSET], 1
+    mov dword [r13 + LINUX_STAT_MODE_OFFSET], LINUX_TTY_MODE
+    mov qword [r13 + LINUX_STAT_RDEV_OFFSET], LINUX_TTY_RDEV
+    mov qword [r13 + LINUX_STAT_BLKSIZE_OFFSET], LINUX_TTY_BLKSIZE
+    jmp .sys_ret_zero
+
+.sys_lseek:
+    ; M246: the standard fds are a terminal, which cannot seek.
+    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 2
+    ja .sys_ret_ebadf
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESPIPE
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_ret_ebadf:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EBADF
     xor eax, eax
     jmp .user_exit_return
 
