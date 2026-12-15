@@ -2945,6 +2945,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         )
         self.assertEqual(root_stat.return_value, 0)
         self.assertEqual(int.from_bytes(root_stat.output[8:16], "little"), 2)
+        self.assertEqual(int.from_bytes(root_stat.output[16:24], "little"), 5)
         self.assertEqual(int.from_bytes(root_stat.output[24:28], "little") & 0o170000, 0o040000)
         directory_statx = self._dispatch(
             state, syscall_number=332, arg0=3, arg1=0x70000020,
@@ -2954,7 +2955,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(directory_statx.return_value, 0)
         self.assertEqual(int.from_bytes(directory_statx.output[32:40], "little"), 2)
         self.assertEqual(int.from_bytes(directory_statx.output[28:30], "little") & 0o170000, 0o040000)
-        self.assertEqual(int.from_bytes(directory_statx.output[16:20], "little"), 2)
+        self.assertEqual(int.from_bytes(directory_statx.output[16:20], "little"), 5)
         for dot_path in (0x70000030, 0x70000040):
             dot = self._dispatch(
                 state, syscall_number=LINUX_SYS_OPENAT,
