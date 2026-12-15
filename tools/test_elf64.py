@@ -3342,7 +3342,8 @@ class BootstrapSyscallTests(unittest.TestCase):
                 self.assertEqual(linux_ext4_first_extent_block(tree), -LINUX_EIO)
 
     def test_ext4_rejects_unimplemented_incompat_features(self) -> None:
-        supported = (0x02, 0x40, 0x80, 0x200)
+        # CSUM_SEED changes metadata checksum seeding, not data layout.
+        supported = (0x02, 0x40, 0x80, 0x200, 0x2000)
         for mask in range(1 << len(supported)):
             features = 0
             for bit, flag in enumerate(supported):
@@ -3351,7 +3352,7 @@ class BootstrapSyscallTests(unittest.TestCase):
             expected = 0 if features & 0x40 else -LINUX_EIO
             self.assertEqual(linux_ext4_validate_incompat_features(features), expected)
         for unsupported in (0x01, 0x04, 0x08, 0x10, 0x100, 0x400, 0x1000,
-                            0x2000, 0x4000, 0x8000, 0x10000, 0x20000,
+                            0x4000, 0x8000, 0x10000, 0x20000,
                             0x80000000):
             self.assertEqual(
                 linux_ext4_validate_incompat_features(0x40 | unsupported),
