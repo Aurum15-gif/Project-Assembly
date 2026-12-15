@@ -5651,19 +5651,39 @@ nvme_io_transfer_lba:
 
 ; ext4_read_block(RDI=buffer, RSI=filesystem block) -> EAX=0 on success.
 ext4_read_block:
+    ; Reject filesystem blocks outside s_blocks_count and prevent the
+    ; filesystem-block to 512-byte NVMe LBA shift from wrapping.
+    cmp rsi, [rel ext4_block_count]
+    jae .read_block_bad
     mov ecx, [rel ext4_lba_shift]
+    mov rax, -1
+    shr rax, cl
+    cmp rsi, rax
+    ja .read_block_bad
     shl rsi, cl
     mov edx, [rel ext4_lbas_per_block]
     dec edx
     jmp nvme_io_read_lba
+.read_block_bad:
+    mov eax, 1
+    ret
 
 ; ext4_write_block(RDI=buffer, RSI=filesystem block) -> EAX=0 on success.
 ext4_write_block:
+    cmp rsi, [rel ext4_block_count]
+    jae .write_block_bad
     mov ecx, [rel ext4_lba_shift]
+    mov rax, -1
+    shr rax, cl
+    cmp rsi, rax
+    ja .write_block_bad
     shl rsi, cl
     mov edx, [rel ext4_lbas_per_block]
     dec edx
     jmp nvme_io_write_lba
+.write_block_bad:
+    mov eax, 1
+    ret
 
 ; ext4_load_inode(EDI=inode number) -> RAX=pointer to the inode inside
 ; ext4_inode_block, or zero. Only inodes described by the cached group
@@ -5770,15 +5790,18 @@ ext4_inode_map_leaf_block:
     mov r10, rdx
 
     ; Validate the whole physical range, even when this isn't the requested
-    ; extent. ext4 physical block addresses are 48-bit and block zero is invalid.
+    ; extent. The range must fit both the 48-bit extent field and s_blocks_count.
     movzx edx, word [r8 + 6]                 ; ee_start_hi
     shl rdx, 32
     mov eax, [r8 + 8]                        ; ee_start_lo
     or rdx, rax
     test rdx, rdx
-    jz .map_corrupt
+    jz .map_corrupt                          ; filesystem block zero is reserved
     mov rax, rdx
-    add rax, rcx
+    add rax, rcx                             ; exclusive physical end
+    jc .map_corrupt
+    cmp rax, [rel ext4_block_count]
+    ja .map_corrupt
     dec rax                                  ; inclusive final physical block
     mov rdx, 0xFFFFFFFFFFFF
     cmp rax, rdx
@@ -5861,6 +5884,18 @@ ext4_read_hello:
     mov edx, 1
     shl edx, cl
     mov [rel ext4_lbas_per_block], edx
+    ; Cache s_blocks_count before any filesystem metadata reads. The high
+    ; word is meaningful only when the 64BIT incompat feature is enabled.
+    mov eax, [rsi + EXT4_SB_BLOCKS_COUNT_LO]
+    mov [rel ext4_block_count], eax
+    mov dword [rel ext4_block_count + 4], 0
+    test dword [rsi + EXT4_SB_FEATURE_INCOMPAT], EXT4_FEATURE_INCOMPAT_64BIT
+    jz .hello_block_count_ready
+    mov eax, [rsi + EXT4_SB_BLOCKS_COUNT_HI]
+    mov [rel ext4_block_count + 4], eax
+.hello_block_count_ready:
+    cmp qword [rel ext4_block_count], 0
+    je .hello_fail_1
     ; The group descriptor table follows the superblock's block.
     mov esi, [rsi + EXT4_SB_FIRST_DATA_BLOCK]
     inc esi
@@ -14265,6 +14300,9 @@ ext4_lbas_per_block:
     resd 1
 ext4_inode_offset:
     resd 1
+alignb 8
+ext4_block_count:
+    resq 1
 ext4_dir_size:
     resd 1
 ext4_file_size:
