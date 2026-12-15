@@ -7290,6 +7290,8 @@ kernel_user_exit_handler:
     je .sys_cachestat
     cmp rax, LINUX_SYS_MAP_SHADOW_STACK
     je .sys_landlock
+    cmp rax, LINUX_SYS_COPY_FILE_RANGE
+    je .sys_copy_file_range
     cmp rax, LINUX_SYS_LANDLOCK_CREATE_RULESET
     jb .sys_not_landlock
     cmp rax, LINUX_SYS_LANDLOCK_RESTRICT_SELF
@@ -8479,6 +8481,24 @@ kernel_user_exit_handler:
     ; M352: map_shadow_stack shares this: user shadow stacks (CET) are
     ; not enabled, so it is -EOPNOTSUPP first as well.
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EOPNOTSUPP
+    xor eax, eax
+    jmp .user_exit_return
+.sys_copy_file_range:
+    ; M353: copy_file_range(fd_in, off_in, fd_out, off_out, len, flags).
+    ; Nonzero flags are -EINVAL and both descriptors must be open
+    ; (-EBADF). There is no in-kernel copy offload, so the call ends in
+    ; -EXDEV and libc/coreutils fall back to read and write.
+    cmp dword [rbx + IRQ_FRAME_R9_OFFSET], 0
+    jne .sys_dup_einval
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EXDEV
     xor eax, eax
     jmp .user_exit_return
 .sys_cachestat:

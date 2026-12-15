@@ -365,3 +365,4 @@ Notes:
 | M350 | cachestat (range/flags/fd checks, all counters 0) | main commits |
 | M351 | Landlock syscalls report -EOPNOTSUPP (not built in) | main commits |
 | M352 | map_shadow_stack reports -EOPNOTSUPP (no user shadow stacks) | main commits |
+| M353 | copy_file_range (flags -EINVAL, closed fds -EBADF, else -EXDEV so callers fall back to read/write) | main commits |

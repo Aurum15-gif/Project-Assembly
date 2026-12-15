@@ -6,6 +6,8 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_COPY_FILE_RANGE,
+    LINUX_EXDEV,
     LINUX_SYS_MAP_SHADOW_STACK,
     LINUX_SYS_LANDLOCK_CREATE_RULESET,
     LINUX_SYS_LANDLOCK_RESTRICT_SELF,
@@ -2000,6 +2002,13 @@ class BootstrapSyscallTests(unittest.TestCase):
     def test_map_shadow_stack_is_not_supported(self) -> None:
         state = BootstrapSyscallState()
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_MAP_SHADOW_STACK, arg0=0, arg1=0x1000, arg2=1).return_value, -LINUX_EOPNOTSUPP)
+
+    def test_copy_file_range_falls_back(self) -> None:
+        state = BootstrapSyscallState()
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_COPY_FILE_RANGE, arg0=1, arg2=1, arg5=1).return_value, -LINUX_EINVAL)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_COPY_FILE_RANGE, arg0=99, arg2=1, arg5=0).return_value, -LINUX_EBADF)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_COPY_FILE_RANGE, arg0=1, arg2=99, arg5=0).return_value, -LINUX_EBADF)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_COPY_FILE_RANGE, arg0=1, arg2=1, arg5=0).return_value, -LINUX_EXDEV)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
