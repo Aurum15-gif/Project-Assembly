@@ -1522,7 +1522,7 @@ def linux_ext4_dirent64_entries(
             name = directory_block[offset + 8:offset + 8 + name_length]
             if (
                 name_length == 0
-                or b"\\0" in name
+                or b"\0" in name
                 or b"/" in name
                 or (inode_count is not None and inode > inode_count)
                 or (has_filetype and file_type > 7)
@@ -1533,7 +1533,7 @@ def linux_ext4_dirent64_entries(
             record = (
                 struct.pack("<QqHB", inode, next_offset, reclen, dtype)
                 + name
-                + b"\\0"
+                + b"\0"
             )
             record += bytes(reclen - len(record))
             records.append((offset, next_offset, record))
@@ -1929,6 +1929,10 @@ class BootstrapSyscallState:
                     inode_count=self.root_inode_count,
                 )
             except ValueError:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EIO)
+            valid_positions = {0, self.root_directory_size}
+            valid_positions.update(start for start, _end, _record in entries)
+            if opened.offset not in valid_positions:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EIO)
 
             output = bytearray()
