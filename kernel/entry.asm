@@ -5767,9 +5767,12 @@ ext4_load_inode:
     ; distant group back into the cached descriptor block.
     mov ecx, [rel ext4_desc_size]
     imul rax, rcx
+    mov rdx, rax
+    add rdx, rcx
+    jc .inode_fail
     mov ecx, [rel ext4_block_size]
-    cmp rax, rcx
-    jae .inode_fail
+    cmp rdx, rcx
+    ja .inode_fail
     lea r9, [rel ext4_gdt_block]
     add r9, rax
     mov esi, [r9 + EXT4_BG_INODE_TABLE_LO]
@@ -5891,16 +5894,31 @@ ext4_read_hello:
     div ecx
     test edx, edx
     jnz .hello_fail_1
+    ; ext4 requires at least one inode block per group and caps the inode
+    ; bitmap at one bit per filesystem block-size byte.
+    mov eax, [rel ext4_block_size]
+    xor edx, edx
+    div dword [rel ext4_inode_size]
+    cmp [rel ext4_inodes_per_group], eax
+    jb .hello_fail_1
+    mov eax, [rel ext4_block_size]
+    shl eax, 3
+    cmp [rel ext4_inodes_per_group], eax
+    ja .hello_fail_1
     mov dword [rel ext4_desc_size], 32
     test dword [rsi + EXT4_SB_FEATURE_INCOMPAT], EXT4_FEATURE_INCOMPAT_64BIT
     jz .hello_desc_ready
     movzx eax, word [rsi + EXT4_SB_DESC_SIZE]
     cmp eax, 64
     jb .hello_fail_1
+    cmp eax, 1024
+    ja .hello_fail_1
     cmp eax, [rel ext4_block_size]
     ja .hello_fail_1
     test eax, 7
     jnz .hello_fail_1
+    ; ext4 group descriptors are powers of two; block_size is also a
+    ; power of two, so divisibility validates both size and alignment.
     mov ecx, eax
     mov eax, [rel ext4_block_size]
     xor edx, edx
