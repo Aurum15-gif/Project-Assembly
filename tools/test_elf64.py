@@ -870,6 +870,18 @@ class BootstrapSyscallTests(unittest.TestCase):
                 bad = self._dispatch(BootstrapSyscallState(), syscall_number=63, arg0=address, writable_ranges=(stack,))
                 self.assertEqual(bad.return_value, -LINUX_EFAULT)
 
+    def test_fcntl_on_standard_fds_and_umask(self) -> None:
+        def fcntl(fd, cmd):
+            return self._dispatch(BootstrapSyscallState(), syscall_number=72, arg0=fd, arg1=cmd, arg2=0).return_value
+        self.assertEqual(fcntl(1, 3), 2)
+        self.assertEqual(fcntl(0, 1), 0)
+        self.assertEqual(fcntl(2, 2), 0)
+        self.assertEqual(fcntl(1, 1030), -22)
+        self.assertEqual(fcntl(3, 3), -9)
+        state = BootstrapSyscallState()
+        self.assertEqual(self._dispatch(state, syscall_number=95, arg0=0o7077).return_value, 0o022)
+        self.assertEqual(self._dispatch(state, syscall_number=95, arg0=0o022).return_value, 0o077)
+
     def test_getrusage_and_sched_getaffinity(self) -> None:
         stack = ((0x70000000, 0x70004000),)
         usage = self._dispatch(BootstrapSyscallState(), syscall_number=98, arg0=0, arg1=0x70003000, writable_ranges=stack)

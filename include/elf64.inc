@@ -394,6 +394,13 @@ endstruc
 %define LINUX_SYS_SIGALTSTACK  131
 %define LINUX_SYS_POLL         7
 %define LINUX_SYS_GETRUSAGE    98
+%define LINUX_SYS_FCNTL        72
+%define LINUX_F_GETFD          1
+%define LINUX_F_SETFD          2
+%define LINUX_F_GETFL          3
+%define LINUX_O_RDWR           2
+%define LINUX_SYS_UMASK        95
+%define LINUX_DEFAULT_UMASK    0o022
 %define LINUX_RUSAGE_SIZE      144
 %define LINUX_SYS_SCHED_GETAFFINITY 204
 %define LINUX_CPUMASK_BYTES    8

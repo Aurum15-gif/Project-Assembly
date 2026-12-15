@@ -7111,6 +7111,10 @@ kernel_user_exit_handler:
     je .sys_poll
     cmp rax, LINUX_SYS_GETRUSAGE
     je .sys_getrusage
+    cmp rax, LINUX_SYS_FCNTL
+    je .sys_fcntl
+    cmp rax, LINUX_SYS_UMASK
+    je .sys_umask
     cmp rax, LINUX_SYS_SCHED_GETAFFINITY
     je .sys_sched_getaffinity
     cmp rax, LINUX_SYS_MPROTECT
@@ -7385,6 +7389,39 @@ kernel_user_exit_handler:
     mov qword [r13 + LINUX_STAT_RDEV_OFFSET], LINUX_TTY_RDEV
     mov qword [r13 + LINUX_STAT_BLKSIZE_OFFSET], LINUX_TTY_BLKSIZE
     jmp .sys_ret_zero
+
+.sys_fcntl:
+    ; M252: fcntl on fds 0-2: F_GETFL reports O_RDWR (the console),
+    ; F_GETFD/F_SETFD succeed (close-on-exec is moot without exec).
+    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 2
+    ja .sys_ret_ebadf
+    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    cmp rax, LINUX_F_GETFL
+    je .sys_fcntl_getfl
+    cmp rax, LINUX_F_GETFD
+    je .sys_ret_zero
+    cmp rax, LINUX_F_SETFD
+    je .sys_ret_zero
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
+    xor eax, eax
+    jmp .user_exit_return
+.sys_fcntl_getfl:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_O_RDWR
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_umask:
+    ; M252: umask(mask) swaps the file-creation mask (default 022; stored
+    ; XORed with the default so zero-filled BSS means 022).
+    mov eax, [rel kernel_user_umask_xor]
+    xor eax, LINUX_DEFAULT_UMASK
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    and eax, 0o777
+    xor eax, LINUX_DEFAULT_UMASK
+    mov [rel kernel_user_umask_xor], eax
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_getrusage:
     ; M251: getrusage(who, usage) for SELF, CHILDREN (-1) or THREAD reports
@@ -8737,6 +8774,7 @@ alignb 8
 kernel_user_altstack_new_sp: resq 1
 kernel_user_altstack_new_size: resq 1
 kernel_user_altstack_new_flags: resd 1
+kernel_user_umask_xor: resd 1
 alignb 16
 
 alignb 8
