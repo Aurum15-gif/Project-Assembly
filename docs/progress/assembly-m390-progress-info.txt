@@ -25,8 +25,10 @@ M390 — stat the first ext4 path
 
 Scope: only the cached /hello.txt inode is path-resolvable. No general
 component traversal, directory descriptors, indexed extent walking,
-getdents64, file creation/modification or execve is implemented. The BusyBox
-test must continue to report BUSYBOX_NOT_RUN.
+getdents64, file creation/modification or execve is implemented. Empty-path
+AT_EMPTY_PATH works for open descriptors, but the AT_FDCWD/current-directory
+case is not yet implemented. The BusyBox test must continue to report
+BUSYBOX_NOT_RUN.
 
 Validation: five isolated Python pathname/stat behavior checks passed:
 metadata reporting, absolute/relative dirfd handling, missing/fault cases,
