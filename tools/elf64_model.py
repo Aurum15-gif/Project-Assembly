@@ -1930,8 +1930,15 @@ class BootstrapSyscallState:
                 )
             except ValueError:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EIO)
-            valid_positions = {0, self.root_directory_size}
-            valid_positions.update(start for start, _end, _record in entries)
+            valid_positions = {0}
+            boundary = 0
+            while boundary < self.root_directory_size:
+                record_length = int.from_bytes(
+                    self.root_directory_block[boundary + 4:boundary + 6],
+                    "little",
+                )
+                boundary += record_length
+                valid_positions.add(boundary)
             if opened.offset not in valid_positions:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EIO)
 
