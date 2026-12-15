@@ -451,6 +451,8 @@ endstruc
 %define LINUX_CAP_SETGID       6
 %define LINUX_CAP_SYS_ADMIN    21
 %define LINUX_CAP_SYSLOG       34
+%define LINUX_CAP_SYS_TTY_CONFIG 26
+%define LINUX_SYS_VHANGUP      153
 %define LINUX_SYS_SYSLOG       103
 %define LINUX_SYSLOG_BUFFER    4096
 %define LINUX_SYS_SETHOSTNAME   170

@@ -7194,6 +7194,8 @@ kernel_user_exit_handler:
     je .sys_munmap
     cmp rax, LINUX_SYS_UNAME
     je .sys_uname
+    cmp rax, LINUX_SYS_VHANGUP
+    je .sys_vhangup
     cmp rax, LINUX_SYS_SYSLOG
     je .sys_syslog
     cmp rax, LINUX_SYS_SETHOSTNAME
@@ -7605,6 +7607,14 @@ kernel_user_exit_handler:
     mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov rcx, r13
     rep movsb
+    jmp .sys_ret_zero
+
+.sys_vhangup:
+    ; M316: vhangup() needs CAP_SYS_TTY_CONFIG; the console has no other
+    ; sessions to hang up, so it then succeeds.
+    call kernel_user_caps_load
+    bt rax, LINUX_CAP_SYS_TTY_CONFIG
+    jnc .sys_getrlimit_eperm
     jmp .sys_ret_zero
 
 .sys_syslog:

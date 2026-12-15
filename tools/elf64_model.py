@@ -774,6 +774,8 @@ LINUX_GROUPS_CAPACITY = 32
 LINUX_CAP_SETGID = 6
 LINUX_CAP_SYS_ADMIN = 21
 LINUX_CAP_SYSLOG = 34
+LINUX_CAP_SYS_TTY_CONFIG = 26
+LINUX_SYS_VHANGUP = 153
 LINUX_SYS_SYSLOG = 103
 LINUX_SYSLOG_BUFFER = 4096
 LINUX_SYS_SETHOSTNAME = 170
@@ -1254,6 +1256,11 @@ class BootstrapSyscallState:
             self.exit_status = arg0 & 0xFF
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
 
+        if syscall_number == LINUX_SYS_VHANGUP:
+            # M316: needs CAP_SYS_TTY_CONFIG; nothing else holds the console.
+            if not self.cap_effective >> LINUX_CAP_SYS_TTY_CONFIG & 1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+            return BootstrapSyscallResult(True, return_value=0)
         if syscall_number == LINUX_SYS_SYSLOG:
             # M315: the kernel log is empty; READ_ALL and SIZE_BUFFER are
             # unprivileged, other actions need CAP_SYSLOG.
