@@ -10,6 +10,8 @@ ROOT = Path(__file__).resolve().parents[1]
 SOURCE = (ROOT / "kernel" / "entry.asm").read_text(encoding="utf-8")
 DESCRIPTORS = (ROOT / "kernel" / "arch" / "x86_64" / "descriptors.asm").read_text(encoding="utf-8")
 TRANSITION_ABI = (ROOT / "include" / "transition_state.inc").read_text(encoding="utf-8")
+ELF64_ABI = (ROOT / "include" / "elf64.inc").read_text(encoding="utf-8")
+ELF64_ASM = (ROOT / "kernel" / "elf64.asm").read_text(encoding="utf-8")
 SERIAL = (ROOT / "kernel" / "arch" / "x86_64" / "serial.asm").read_text(encoding="utf-8")
 DIRECT_MAP = (ROOT / "kernel" / "mm" / "direct_map.asm").read_text(encoding="utf-8")
 ALLOCATOR = (ROOT / "kernel" / "mm" / "page_allocator.asm").read_text(encoding="utf-8")
@@ -23,6 +25,36 @@ class KernelStartupContractTests(unittest.TestCase):
         entry = SOURCE.split("kernel_entry:", 1)[1]
         instructions = [line.strip().lower() for line in entry.splitlines() if line.strip() and not line.lstrip().startswith(";")]
         self.assertEqual(instructions[:2], ["cli", "cld"])
+
+    def test_retained_process_root_builds_supervisor_maps_without_activation(self) -> None:
+        helper = SOURCE.split("kernel_elf64_build_process_kernel_mappings:", 1)[1].split(
+            "section .rdata", 1
+        )[0]
+        for symbol in (
+            "call address_space_build_inactive",
+            "call address_space_build_verify_boot_mappings",
+            "call address_space_build_verify_direct_mappings",
+            "DIRECT_MAP_INSTALL_FLAG_BUILT_INACTIVE",
+            "BOOT_MAP_INSTALL_FLAG_BUILT_INACTIVE",
+        ):
+            with self.subTest(symbol=symbol):
+                self.assertIn(symbol, helper)
+        self.assertIn("ELF64_PROCESS_STATE_FLAG_NOT_ACTIVATION_READY", ELF64_ABI)
+        self.assertIn("ELF64_PROCESS_STATE_FLAG_KERNEL_MAPPINGS_VALID", ELF64_ABI)
+        self.assertIn("global kernel_elf64_build_process_kernel_mappings", SOURCE)
+        self.assertNotIn("call address_space_build_seal", helper)
+        self.assertNotRegex(helper, r"\bmov\s+cr3\s*,")
+        self.assertIn("PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED", helper)
+
+    def test_elf64_backing_verification_zero_extends_32_bit_segment_index(self) -> None:
+        verify = ELF64_ASM.split(".pmap_verify_segment:", 1)[1].split(
+            ".pmap_verify_no_user:", 1
+        )[0]
+        self.assertRegex(
+            verify,
+            r"mov eax, \[rsp \+ 24\]\s+imul rdx, rax, ELF64_BACKING_SEGMENT_size",
+        )
+        self.assertNotIn("imul rdx, qword [rsp + 24]", verify)
 
     def test_private_stack_is_aligned_before_first_call(self) -> None:
         entry = SOURCE.split("kernel_entry:", 1)[1]
@@ -483,6 +515,30 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("cmp esi, 0x4C415049", body)
         self.assertIn("PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD", body)
         self.assertIn("ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base", body)
+
+    def test_ring3_descriptor_slots_and_bsp_rsp0_are_verified_before_cpu_discovery(self) -> None:
+        descriptors = DESCRIPTORS.split("arch_verify_user_descriptors:", 1)[1].split(
+            "arch_init_ap_descriptors:", 1
+        )[0]
+        for token in (
+            "BSP_GDT_BYTE_SIZE - 1",
+            "BSP_GDT_USER_DATA_DESCRIPTOR",
+            "BSP_GDT_USER_CODE_DESCRIPTOR",
+            "BSP_USER_DS_SELECTOR",
+            "BSP_USER_CS_SELECTOR",
+            "BSP_GDT_USER_DATA_DESCRIPTOR_OFFSET",
+            "BSP_GDT_USER_CODE_DESCRIPTOR_OFFSET",
+            "BSP_GDT_TSS_DESCRIPTOR_OFFSET",
+            "BSP_GDT_TSS_ACCESS_BUSY",
+            "BSP_TSS_SELECTOR",
+            "BSP_TSS_RSP0",
+            "privilege_stack_top",
+            "BSP_TSS_IO_MAP_BASE",
+        ):
+            self.assertIn(token, descriptors)
+        self.assertIn("call arch_verify_user_descriptors", SOURCE)
+        self.assertLess(SOURCE.index("call arch_verify_user_descriptors"), SOURCE.index("call cpu_detect"))
+        self.assertIn("serial_user_descriptors_ready", SOURCE)
 
     def test_private_gdt_clears_inherited_fs_gs_selectors(self) -> None:
         init = DESCRIPTORS.split("arch_init_descriptors:", 1)[1].split(

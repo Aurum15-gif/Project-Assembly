@@ -23,10 +23,23 @@ ELF64_USER_MIN_ADDRESS = 0x0000000000010000
 ELF64_USER_ADDRESS_LIMIT = 0x0000800000000000
 ELF64_PAGE_SIZE = 4096
 ELF64_MAX_USER_PAGES = 65536
+ELF64_BOOTSTRAP_STACK_BASE = 0x70000000
+ELF64_BOOTSTRAP_STACK_PAGE_COUNT = 4
+ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX = 2
+ELF64_BOOTSTRAP_STACK_TOP = ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE
+ELF64_BOOTSTRAP_STACK_FRAME_BYTES = 80
+ELF64_BOOTSTRAP_STACK_FRAME_OFFSET = ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE - 96
+ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET = ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE - 16
+ELF64_AT_NULL = 0
+ELF64_AT_PAGESZ = 6
+ELF64_AT_ENTRY = 9
+ELF64_BOOTSTRAP_ARGV0 = b"hello\x00"
 ELF64_PAGE_PLAN_FLAG_VALID = 1
 ELF64_PAGE_MAP_USER = 1 << 0
 ELF64_PAGE_MAP_WRITE = 1 << 1
 ELF64_PAGE_MAP_NX = 1 << 2
+ELF64_PAGE_MAP_PWT = 1 << 3
+ELF64_PAGE_MAP_PCD = 1 << 4
 
 ELF64_STATUS_INVALID = 1
 ELF64_STATUS_BOUNDS = 2
@@ -77,6 +90,33 @@ class PagePlan:
     entry_point: int
     total_page_count: int
     segments: tuple[PageSegment, ...]
+
+
+@dataclass(frozen=True)
+class InitialStack:
+    rsp: int
+    argv0: int
+    argc: int
+    entry_point: int
+    auxv: tuple[tuple[int, int], ...]
+
+
+@dataclass(frozen=True)
+class RetainedProcessRoot:
+    """Registered inactive process image; it is deliberately not switch-ready."""
+    root_physical: int
+    root_set_generation: int
+    entry_point: int
+    initial_rsp: int
+    stack_base: int
+    stack_top: int
+    mapped_pages: tuple["MappedPage", ...]
+    kernel_root_physical: int | None = None
+    kernel_mappings: tuple["MappedPage", ...] = ()
+    direct_map_verified: bool = False
+    boot_map_verified: bool = False
+    cr3_switched: bool = False
+    activation_ready: bool = False
 
 
 @dataclass(frozen=True)
@@ -259,6 +299,219 @@ def build_page_plan(plan: LoadPlan) -> PagePlan:
     if not entry_is_executable:
         raise ElfPlanError(ELF64_STATUS_INVALID, "entry point is not in an executable PT_LOAD segment")
     return PagePlan(plan.image_size, plan.entry_point, total_pages, tuple(page_segments))
+
+def build_initial_stack(
+    plan: PagePlan,
+    backing: tuple[bytes, ...] | list[bytes],
+) -> tuple[tuple[bytes, ...], InitialStack]:
+    """Build the bootstrap SysV AMD64 argc/argv/envp/auxv frame in stack backing."""
+    if not isinstance(plan, PagePlan) or len(plan.segments) != 3:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "bootstrap stack requires the three-segment fixture")
+    if not (ELF64_USER_MIN_ADDRESS <= plan.entry_point < ELF64_USER_ADDRESS_LIMIT):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "entry point is outside user address space")
+    if not isinstance(backing, (tuple, list)) or len(backing) != len(plan.segments):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "backing segment count disagrees with page plan")
+
+    segment = plan.segments[ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX]
+    expected_flags = ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX
+    if (
+        segment.virtual_page_base != ELF64_BOOTSTRAP_STACK_BASE
+        or segment.page_count != ELF64_BOOTSTRAP_STACK_PAGE_COUNT
+        or segment.file_size != 0
+        or segment.memory_size != ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE
+        or segment.first_page_offset != 0
+        or segment.map_flags != expected_flags
+    ):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "stack segment does not match the bootstrap RW+NX extent")
+
+    stack_bytes = bytearray(backing[ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX])
+    if len(stack_bytes) != ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "stack backing has the wrong byte extent")
+    if any(stack_bytes):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "bootstrap stack backing must be zero-filled")
+
+    rsp = ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_FRAME_OFFSET
+    argv0 = ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET
+    if rsp & 0xF:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "initial process RSP is not 16-byte aligned")
+
+    auxv = (
+        (ELF64_AT_PAGESZ, ELF64_PAGE_SIZE),
+        (ELF64_AT_ENTRY, plan.entry_point),
+        (ELF64_AT_NULL, 0),
+    )
+    struct.pack_into(
+        "<10Q",
+        stack_bytes,
+        ELF64_BOOTSTRAP_STACK_FRAME_OFFSET,
+        1, argv0, 0, 0,
+        ELF64_AT_PAGESZ, ELF64_PAGE_SIZE,
+        ELF64_AT_ENTRY, plan.entry_point,
+        ELF64_AT_NULL, 0,
+    )
+    string_end = ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET + len(ELF64_BOOTSTRAP_ARGV0)
+    if string_end > len(stack_bytes):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "argv[0] string exceeds stack backing")
+    stack_bytes[ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET:string_end] = ELF64_BOOTSTRAP_ARGV0
+
+    prepared = list(backing)
+    prepared[ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX] = bytes(stack_bytes)
+    return tuple(prepared), InitialStack(rsp, argv0, 1, plan.entry_point, auxv)
+
+
+def retain_process_root(
+    plan: PagePlan,
+    initial: InitialStack,
+    mapped_pages: tuple[MappedPage, ...] | list[MappedPage],
+    *,
+    root_physical: int,
+    root_set_generation: int,
+    active_root_physical: int,
+    kernel_root_physical: int | None = None,
+    kernel_mappings: tuple[MappedPage, ...] | list[MappedPage] = (),
+    direct_map_verified: bool = False,
+    boot_map_verified: bool = False,
+) -> RetainedProcessRoot:
+    """Validate metadata for an inactive process root without activating CR3."""
+    if (
+        not isinstance(plan, PagePlan)
+        or len(plan.segments) != 3
+        or not isinstance(initial, InitialStack)
+    ):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "missing validated three-segment process image or initial stack")
+    if (
+        root_physical <= 0
+        or root_physical >= (1 << 52)
+        or root_physical % ELF64_PAGE_SIZE
+        or root_physical == active_root_physical
+        or root_set_generation <= 0
+    ):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "process root must be a distinct registered inactive root")
+    if initial.entry_point != plan.entry_point or initial.rsp & 0xF:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "initial process ABI does not match the image plan")
+    if not isinstance(mapped_pages, (tuple, list)) or len(mapped_pages) != plan.total_page_count:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "retained root mapping count disagrees with the page plan")
+
+    by_va: dict[int, MappedPage] = {}
+    physical_pages: set[int] = set()
+    for page in mapped_pages:
+        if (
+            not isinstance(page, MappedPage)
+            or page.virtual_address % ELF64_PAGE_SIZE
+            or page.physical_address <= 0
+            or page.physical_address % ELF64_PAGE_SIZE
+            or page.virtual_address in by_va
+            or page.physical_address in physical_pages
+        ):
+            raise ElfPlanError(ELF64_STATUS_INVALID, "retained root contains an invalid or aliased page")
+        by_va[page.virtual_address] = page
+        physical_pages.add(page.physical_address)
+
+    expected_vas: set[int] = set()
+    for segment in plan.segments:
+        for page_index in range(segment.page_count):
+            virtual = segment.virtual_page_base + page_index * ELF64_PAGE_SIZE
+            page = by_va.get(virtual)
+            if page is None or page.map_flags != segment.map_flags:
+                raise ElfPlanError(ELF64_STATUS_INVALID, "retained root mapping or permission mismatch")
+            expected_vas.add(virtual)
+    if set(by_va) != expected_vas:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "retained root contains unexpected user mappings")
+
+    # Kernel mappings are independent aliases of the same physical frames.
+    # They may alias user backing physically, but may not expose user virtual
+    # addresses or carry U/S=1. A direct-map and an identity-map witness are
+    # required so the two supervisor mapping classes cannot be omitted.
+    if (
+        kernel_root_physical != active_root_physical
+        or kernel_root_physical is None
+        or kernel_root_physical <= 0
+        or kernel_root_physical >= (1 << 52)
+        or kernel_root_physical % ELF64_PAGE_SIZE
+        or kernel_root_physical == root_physical
+        or kernel_root_physical in physical_pages
+        or direct_map_verified is not True
+        or boot_map_verified is not True
+        or not isinstance(kernel_mappings, (tuple, list))
+        or not kernel_mappings
+    ):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "retained root lacks verified supervisor kernel-map proof")
+
+    kernel_by_va: dict[int, MappedPage] = {}
+    saw_direct_map = False
+    saw_boot_identity = False
+    kernel_allowed_flags = (
+        ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX |
+        ELF64_PAGE_MAP_PWT | ELF64_PAGE_MAP_PCD
+    )
+    for page in kernel_mappings:
+        if (
+            not isinstance(page, MappedPage)
+            or type(page.virtual_address) is not int
+            or type(page.physical_address) is not int
+            or type(page.map_flags) is not int
+            or page.virtual_address < 0
+            or page.virtual_address >= (1 << 64)
+            or page.virtual_address % ELF64_PAGE_SIZE
+            or page.physical_address <= 0
+            or page.physical_address >= (1 << 52)
+            or page.physical_address % ELF64_PAGE_SIZE
+            or page.virtual_address in kernel_by_va
+            or page.virtual_address in expected_vas
+            or page.map_flags < 0
+            or page.map_flags & ~kernel_allowed_flags
+            or (
+                page.map_flags & ELF64_PAGE_MAP_WRITE
+                and not page.map_flags & ELF64_PAGE_MAP_NX
+            )
+            or bool(page.map_flags & ELF64_PAGE_MAP_PWT)
+            != bool(page.map_flags & ELF64_PAGE_MAP_PCD)
+        ):
+            raise ElfPlanError(ELF64_STATUS_INVALID, "retained root has an invalid or user-accessible kernel mapping")
+        kernel_by_va[page.virtual_address] = page
+        if page.virtual_address == page.physical_address:
+            saw_boot_identity = True
+        elif (
+            page.map_flags & (ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
+            == (ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
+            and not page.map_flags & (ELF64_PAGE_MAP_PWT | ELF64_PAGE_MAP_PCD)
+        ):
+            saw_direct_map = True
+
+    if not saw_direct_map or not saw_boot_identity:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "kernel mapping proof lacks direct-map or boot-identity coverage")
+
+    if root_physical in physical_pages:
+        raise ElfPlanError(ELF64_STATUS_INVALID, "process root page aliases user image backing")
+
+    stack = plan.segments[ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX]
+    stack_top = stack.virtual_page_base + stack.page_count * ELF64_PAGE_SIZE
+    guard = stack.virtual_page_base - ELF64_PAGE_SIZE
+    if (
+        stack.virtual_page_base != ELF64_BOOTSTRAP_STACK_BASE
+        or stack.page_count != ELF64_BOOTSTRAP_STACK_PAGE_COUNT
+        or stack.map_flags != (ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
+        or not (stack.virtual_page_base <= initial.rsp < stack_top)
+        or initial.rsp != ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_FRAME_OFFSET
+        or initial.argv0 != ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET
+        or guard in by_va
+    ):
+        raise ElfPlanError(ELF64_STATUS_INVALID, "retained process stack or guard-page invariant failed")
+
+    return RetainedProcessRoot(
+        root_physical=root_physical,
+        root_set_generation=root_set_generation,
+        entry_point=plan.entry_point,
+        initial_rsp=initial.rsp,
+        stack_base=stack.virtual_page_base,
+        stack_top=stack_top,
+        mapped_pages=tuple(mapped_pages),
+        kernel_root_physical=kernel_root_physical,
+        kernel_mappings=tuple(kernel_mappings),
+        direct_map_verified=True,
+        boot_map_verified=True,
+    )
+
 
 def map_page_backing(plan: PagePlan, physical_bases: tuple[int, ...] | list[int]) -> tuple[MappedPage, ...]:
     """Map materialized physical extents with the exact ELF user-page policy.

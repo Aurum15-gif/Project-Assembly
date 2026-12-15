@@ -2,17 +2,48 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — M209: map populated ELF64 backing in a private inactive process root (Stage 4)
+## Current milestone — M210: retained inactive bootstrap process root (in progress, Stage 4)
 
-M209 maps each M208-populated physical segment at its ELF virtual-page base
-inside a separate, registered but inactive root. The kernel commits every
-4-KiB leaf using the page plan's exact user RX or user RW+NX policy, verifies
-physical translations and effective permissions through the complete walk,
-and validates the address-space ledger. It then retires the root, unmaps every
-page, reclaims all child tables and the root itself, and verifies the user VAs
-are absent from the active kernel root. Finally, it rebuilds PAGE_ACCESS_INFO
-for the retained image frames at the allocator's current generation. The
-kernel CR3 never changes and no CPL3 transition occurs in M209.
+The first M210 substep provisions a four-page (16-KiB) stack reservation at
+`0x70000000` in the static ELF boot fixture. M208 allocates and zeroes its
+physical backing; the M209 private-root smoke maps it user RW+NX and verifies
+all four translations and effective permissions. The kernel verifies that
+the page immediately below the stack is non-present and that the exclusive
+stack top (`0x70004000`) is 16-byte aligned. The process root is now retained
+as a registered inactive image, and the QEMU READY gate requires a dedicated
+stack/guard marker.
+
+The descriptor tables now include accessed DPL3 code/data entries for the BSP
+and each AP, with the TSS descriptor moved to the final GDT slots. BSP startup
+verifies those entries and the loaded TSS RSP0 stack; AP descriptor setup
+checks its matching private GDT before ARRIVED. This prepares the privilege
+boundary but does not enter CPL3.
+
+The kernel now constructs and verifies the initial SysV AMD64 process stack
+inside the zero-filled extent: argc=1, argv[0]="hello", an empty envp, and
+AT_PAGESZ/AT_ENTRY/AT_NULL auxiliary entries. The published initial RSP is
+16-byte aligned. The QEMU READY gate requires this frame-construction marker.
+
+The retained process root now also receives the allocator-RAM supervisor
+direct map and boot-continuity supervisor identity ranges. The existing
+inactive address-space builder appends those mappings after the user leaves,
+preserves the user-image ledger, shares the table-page LIFO journal, and
+independently verifies both supervisor mapping classes. The stack remains a
+boot-fixture PT_LOAD tagged PAGE_OWNER_USER_IMAGE, not a reusable process-stack
+allocator. The root is deliberately not activated because a controlled CPL3
+entry and interrupt/exception return path are still absent. Controlled
+exit/syscall handling remains outstanding. Stage 4 still requires a static ELF
+to print `hello` and exit.
+
+## Latest completed milestone — M209: map populated ELF64 backing in a private inactive process root (Stage 4)
+
+M209 consumes the M208 backing plan and maps every populated load segment at
+its ELF virtual-page base in a separate registered but inactive root. It
+commits exact user RX or user RW+NX permissions, verifies translations and
+effective permissions through the complete walk, validates the mapping ledger,
+then retires and reclaims the process root and all child tables without changing
+CR3. The page-access registry is rebuilt for retained image frames at the
+allocator's current generation.
 
 ## Latest completed milestone — M208: allocate and populate ELF64 physical backing (Stage 4)
 

@@ -35,6 +35,40 @@
 %define ELF64_PAGE_MASK                  (ELF64_PAGE_SIZE - 1)
 %define ELF64_MAX_USER_PAGES             65536
 
+; M210 bootstrap fixture: a 16-KiB user stack with one absent lower guard page.
+; The stack is a dedicated zero-fill PT_LOAD in the static smoke image so the
+; existing allocator/populator and private-root mapper exercise real backing.
+%define ELF64_BOOTSTRAP_STACK_BASE          0x0000000070000000
+%define ELF64_BOOTSTRAP_STACK_PAGE_COUNT    4
+%define ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX 2
+%define ELF64_BOOTSTRAP_STACK_GUARD_BASE    (ELF64_BOOTSTRAP_STACK_BASE - ELF64_PAGE_SIZE)
+%define ELF64_BOOTSTRAP_STACK_TOP           (ELF64_BOOTSTRAP_STACK_BASE + (ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE))
+%define ELF64_BOOTSTRAP_STACK_FRAME_BYTES    80
+%define ELF64_BOOTSTRAP_STACK_FRAME_OFFSET   ((ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE) - 96)
+%define ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET   ((ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE) - 16)
+%define ELF64_AT_NULL                        0
+%define ELF64_AT_PAGESZ                      6
+%define ELF64_AT_ENTRY                       9
+
+%if (ELF64_BOOTSTRAP_STACK_BASE & ELF64_PAGE_MASK) != 0
+    %error "bootstrap user-stack base must be page-aligned"
+%endif
+%if ELF64_BOOTSTRAP_STACK_GUARD_BASE < ELF64_USER_MIN_ADDRESS
+    %error "bootstrap user-stack guard is below the supported user range"
+%endif
+%if ELF64_BOOTSTRAP_STACK_TOP >= ELF64_USER_ADDRESS_LIMIT
+    %error "bootstrap user-stack top exceeds the canonical lower-half range"
+%endif
+%if (ELF64_BOOTSTRAP_STACK_TOP & 15) != 0
+    %error "bootstrap user-stack top must be 16-byte aligned"
+%endif
+%if (ELF64_BOOTSTRAP_STACK_FRAME_OFFSET & 15) != 0
+    %error "initial process RSP must be 16-byte aligned"
+%endif
+%if (ELF64_BOOTSTRAP_STACK_FRAME_OFFSET + ELF64_BOOTSTRAP_STACK_FRAME_BYTES) != ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET
+    %error "initial stack frame and argv[0] string must be adjacent"
+%endif
+
 %define ELF64_STATUS_OK                 0
 %define ELF64_STATUS_INVALID            1
 %define ELF64_STATUS_BOUNDS             2
@@ -134,6 +168,15 @@ endstruc
 %define ELF64_BACKING_STATUS_ZERO        6
 %define ELF64_BACKING_STATUS_POPULATE    7
 
+%define ELF64_STACK_STATUS_OK             0
+%define ELF64_STACK_STATUS_INVALID        1
+%define ELF64_STACK_STATUS_PLAN           2
+%define ELF64_STACK_STATUS_BACKING        3
+%define ELF64_STACK_STATUS_ALIAS          4
+%define ELF64_STACK_STATUS_VERIFY         5
+%define ELF64_STACK_STATUS_STATE          6
+%define ELF64_STACK_STATUS_LOCK           7
+
 struc ELF64_BACKING_SEGMENT
     .physical_base:     resq 1
     .page_count:        resq 1
@@ -176,7 +219,40 @@ endstruc
 
 ; M209 process-root mapping smoke inputs. All pointers refer to kernel-owned
 ; metadata; the process root is created and destroyed by the kernel routine.
-%define ELF64_PROCESS_MAP_CONTEXT_VALID 1
+%define ELF64_PROCESS_MAP_CONTEXT_VALID       (1 << 0)
+%define ELF64_PROCESS_MAP_CONTEXT_KEEP_ROOT   (1 << 1)
+
+%define ELF64_PROCESS_STATE_FLAG_VALID          (1 << 0)
+%define ELF64_PROCESS_STATE_FLAG_ROOT_RETAINED   (1 << 1)
+%define ELF64_PROCESS_STATE_FLAG_IMAGE_MAPPED    (1 << 2)
+%define ELF64_PROCESS_STATE_FLAG_STACK_VALID     (1 << 3)
+; A retained process root is inventory-owned and has verified supervisor
+; mappings, but is not safe to load until a validated CPL3 return path exists.
+%define ELF64_PROCESS_STATE_FLAG_NOT_ACTIVATION_READY (1 << 4)
+%define ELF64_PROCESS_STATE_FLAG_KERNEL_MAPPINGS_VALID (1 << 5)
+%define ELF64_PROCESS_STATE_RETAINED_FLAGS       (ELF64_PROCESS_STATE_FLAG_VALID | ELF64_PROCESS_STATE_FLAG_ROOT_RETAINED | ELF64_PROCESS_STATE_FLAG_IMAGE_MAPPED | ELF64_PROCESS_STATE_FLAG_STACK_VALID | ELF64_PROCESS_STATE_FLAG_NOT_ACTIVATION_READY | ELF64_PROCESS_STATE_FLAG_KERNEL_MAPPINGS_VALID)
+
+struc ELF64_PROCESS_STATE
+    .flags:               resd 1
+    .reserved:            resd 1
+    .root_physical:       resq 1
+    .root_set_generation: resq 1
+    .entry_point:         resq 1
+    .initial_rsp:         resq 1
+    .stack_base:          resq 1
+    .stack_top:           resq 1
+    .paging_info:         resq 1
+    .root_set:            resq 1
+    .space_info:          resq 1
+    .space_context:       resq 1
+    .kernel_root_physical: resq 1
+    .kernel_build_context: resq 1
+endstruc
+
+%if ELF64_PROCESS_STATE_size != 104
+    %error "ELF64 retained-process state ABI changed"
+%endif
+
 %define ELF64_PROCESS_MAP_STATUS_OK       0
 %define ELF64_PROCESS_MAP_STATUS_INPUT    1
 %define ELF64_PROCESS_MAP_STATUS_ALLOC    2
@@ -191,6 +267,7 @@ endstruc
 %define ELF64_PROCESS_MAP_STATUS_FINALIZE 11
 %define ELF64_PROCESS_MAP_STATUS_OWNER    12
 %define ELF64_PROCESS_MAP_STATUS_ACCESS   13
+%define ELF64_PROCESS_MAP_STATUS_KERNEL_MAP 14
 
 struc ELF64_PROCESS_MAP_CONTEXT
     .allocator_info:        resq 1

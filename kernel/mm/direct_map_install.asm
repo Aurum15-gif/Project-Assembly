@@ -962,6 +962,7 @@ direct_map_install_preflight_impl:
     mov rax, [rax + PAGING_INFO.root_physical]
     mov rdi, [rsp + PF_INFO]
     mov [rdi + DIRECT_MAP_INSTALL_INFO.root_physical], rax
+    mov dword [rdi + DIRECT_MAP_INSTALL_INFO.current_range], 0x100
 
     ; Firmware cache policy must have been captured and prove WB for the full
     ; direct-map extents. The verifier rechecks CR0 normal-cache state.
@@ -978,6 +979,8 @@ direct_map_install_preflight_impl:
     jne .pre_cache
 
     ; Check target mode and edit/commit context cross-references.
+    mov rax, [rsp + PF_INFO]
+    mov dword [rax + DIRECT_MAP_INSTALL_INFO.current_range], 0x101
     mov r12, [rsp + PF_TARGET]
     test dword [r12 + PAGING_INFO.flags], PAGING_FLAG_VALID
     jz .pre_paging
@@ -999,9 +1002,13 @@ direct_map_install_preflight_impl:
     test dword [r12 + PAGING_INFO.flags], PAGING_FLAG_LA57
     jnz .pre_paging
 .pre_mode_ok:
+    mov rax, [rsp + PF_INFO]
+    mov dword [rax + DIRECT_MAP_INSTALL_INFO.current_range], 0x102
     mov rax, [r12 + PAGING_INFO.root_physical]
     test rax, 0xFFF
     jnz .pre_paging
+    mov rax, [rsp + PF_INFO]
+    mov dword [rax + DIRECT_MAP_INSTALL_INFO.current_range], 0x103
     mov rax, [rsp + PF_COMMIT]
     mov rdx, [rax + PAGING_COMMIT_CONTEXT.active_paging_info]
     test rdx, rdx
@@ -1011,6 +1018,8 @@ direct_map_install_preflight_impl:
     mov rdx, [rdx + PAGING_INFO.root_physical]
     cmp rdx, [r12 + PAGING_INFO.root_physical]
     je .pre_paging
+    mov rax, [rsp + PF_INFO]
+    mov dword [rax + DIRECT_MAP_INSTALL_INFO.current_range], 0x104
     mov rax, [rsp + PF_EDIT]
     cmp qword [rax + PAGING_EDIT_CONTEXT.paging_info], r12
     jne .pre_context
@@ -1028,6 +1037,8 @@ direct_map_install_preflight_impl:
     jne .pre_context
     cmp dword [rax + PAGING_EDIT_CONTEXT.target_owner_id], DIRECT_MAP_OWNER_RAM
     jne .pre_context
+    mov rax, [rsp + PF_INFO]
+    mov dword [rax + DIRECT_MAP_INSTALL_INFO.current_range], 0x105
     mov rax, [rsp + PF_COMMIT]
     mov rdx, [rsp + PF_EDIT]
     cmp [rax + PAGING_COMMIT_CONTEXT.edit_context], rdx
@@ -1058,6 +1069,8 @@ direct_map_install_preflight_impl:
     mov rdx, [rsp + PF_CACHE]
     cmp [rax + PAGING_COMMIT_CONTEXT.cache_policy], rdx
     jne .pre_context
+    mov rdx, [rsp + PF_INFO]
+    mov dword [rdx + DIRECT_MAP_INSTALL_INFO.current_range], 0x106
     mov rax, [rsp + PF_ALLOC]
     cmp dword [rax + PAGING_TABLE_ALLOC_CONTEXT.flags], PAGING_TABLE_ALLOC_CONTEXT_VALID
     jne .pre_context
@@ -1069,6 +1082,8 @@ direct_map_install_preflight_impl:
     je .pre_context
 
     ; Active and target modes, PA width, and VA width must agree with plan/cache.
+    mov rax, [rsp + PF_INFO]
+    mov dword [rax + DIRECT_MAP_INSTALL_INFO.current_range], 0x107
     mov rax, [rsp + PF_DM]
     mov rdx, [rsp + PF_TARGET]
     mov ecx, [rax + DIRECT_MAP_INFO.level_count]
@@ -1083,6 +1098,8 @@ direct_map_install_preflight_impl:
     mov rdx, [rsp + PF_CACHE]
     cmp ecx, [rdx + CACHE_POLICY_INFO.physical_address_bits]
     jne .pre_cache
+    mov rax, [rsp + PF_INFO]
+    mov dword [rax + DIRECT_MAP_INSTALL_INFO.current_range], 0x108
     mov rax, [rsp + PF_COMMIT]
     mov rdx, [rax + PAGING_COMMIT_CONTEXT.active_paging_info]
     cmp dword [rdx + PAGING_INFO.level_count], 4
@@ -1096,6 +1113,8 @@ direct_map_install_preflight_impl:
     cmp dword [rdx + PAGING_INFO.virtual_address_bits], 48
     jne .pre_paging
 .pre_active_mode_ok:
+    mov rax, [rsp + PF_INFO]
+    mov dword [rax + DIRECT_MAP_INSTALL_INFO.current_range], 0x109
     mov rax, [rsp + PF_TARGET]
     mov ecx, [rax + PAGING_INFO.level_count]
     cmp ecx, [rdx + PAGING_INFO.level_count]
@@ -1124,6 +1143,8 @@ direct_map_install_preflight_impl:
     and r8d, 0xFFF
     cmp ecx, r8d
     jne .pre_paging
+    mov rax, [rsp + PF_INFO]
+    mov dword [rax + DIRECT_MAP_INSTALL_INFO.current_range], 0x10A
     pushfq
     pop rcx
     test ecx, 0x200
@@ -1198,16 +1219,25 @@ direct_map_install_preflight_impl:
     mov rdx, [rsp + PF_ALLOCATOR]
     cmp [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.allocator_info], rdx
     jne .pre_context
-    cmp dword [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count], 0
-    jne .pre_context
+    ; A composite inactive-root build may already have user-image page tables
+    ; in this journal. Preserve that prefix and budget only the remaining
+    ; append capacity; the caller's LIFO log is shared by later installers.
+    mov r9d, [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
     mov ecx, [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity]
+    cmp r9d, ecx
+    ja .pre_context
     test ecx, ecx
     jz .pre_capacity
     cmp ecx, PAGE_ALLOCATOR_MAPPING_MAX_TABLES
     ja .pre_context
     mov rdx, [rsp + PF_INFO]
     mov rdx, [rdx + DIRECT_MAP_INSTALL_INFO.estimated_table_pages]
-    cmp rdx, rcx
+    mov r8, rdx
+    add r8, r9
+    jc .pre_capacity
+    cmp r8, rcx
+    ja .pre_capacity
+    cmp r8, PAGE_ACCESS_MAX_MAPPINGS - (1 + PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES)
     ja .pre_capacity
     mov rdx, [rax + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_pages_pointer]
     test rdx, rdx
@@ -1220,6 +1250,7 @@ direct_map_install_preflight_impl:
     mov rax, [rsp + PF_INFO]
     mov rdx, [rsp + PF_TEMP]
     mov [rax + DIRECT_MAP_INSTALL_INFO.allocator_generation], rdx
+    mov dword [rax + DIRECT_MAP_INSTALL_INFO.current_range], 0
     mov dword [rax + DIRECT_MAP_INSTALL_INFO.flags], (DIRECT_MAP_INSTALL_FLAG_VALID | DIRECT_MAP_INSTALL_FLAG_PREFLIGHT)
     mov dword [rax + DIRECT_MAP_INSTALL_INFO.last_error], DIRECT_MAP_INSTALL_ERROR_NONE
     xor eax, eax

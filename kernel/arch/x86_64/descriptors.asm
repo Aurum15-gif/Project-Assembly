@@ -16,6 +16,7 @@ default rel
 
 global arch_init_descriptors
 global arch_init_ap_descriptors
+global arch_verify_user_descriptors
 global arch_capture_transition_state
 global arch_register_timer_irq_handler
 global isr_ap_timer_irq33
@@ -220,6 +221,56 @@ arch_init_descriptors:
     add rsp, 8
     ret
 
+; Verify the live BSP GDT, loaded task register, and TSS privilege stack before
+; any user-mode transition is permitted. This is a read-only runtime check.
+arch_verify_user_descriptors:
+    push rbx
+    sub rsp, 16
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .user_descriptor_invalid
+    sgdt [rsp]
+    cmp word [rsp], BSP_GDT_BYTE_SIZE - 1
+    jne .user_descriptor_invalid
+    lea rbx, [rel gdt64]
+    cmp qword [rsp + 2], rbx
+    jne .user_descriptor_invalid
+    ; The selectors must name their exact GDT slots with RPL=3.
+    mov ax, BSP_USER_DS_SELECTOR
+    cmp ax, (BSP_GDT_USER_DATA_DESCRIPTOR_OFFSET | 3)
+    jne .user_descriptor_invalid
+    mov ax, BSP_USER_CS_SELECTOR
+    cmp ax, (BSP_GDT_USER_CODE_DESCRIPTOR_OFFSET | 3)
+    jne .user_descriptor_invalid
+    mov rax, BSP_GDT_USER_DATA_DESCRIPTOR
+    cmp [rbx + BSP_GDT_USER_DATA_DESCRIPTOR_OFFSET], rax
+    jne .user_descriptor_invalid
+    mov rax, BSP_GDT_USER_CODE_DESCRIPTOR
+    cmp [rbx + BSP_GDT_USER_CODE_DESCRIPTOR_OFFSET], rax
+    jne .user_descriptor_invalid
+    str ax
+    cmp ax, BSP_TSS_SELECTOR
+    jne .user_descriptor_invalid
+    cmp byte [rbx + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 5], BSP_GDT_TSS_ACCESS_BUSY
+    jne .user_descriptor_invalid
+    mov rax, [rel tss64 + BSP_TSS_RSP0]
+    lea rdx, [rel privilege_stack_top]
+    cmp rax, rdx
+    jne .user_descriptor_invalid
+    test rax, 15
+    jnz .user_descriptor_invalid
+    cmp word [rel tss64 + BSP_TSS_IO_MAP_BASE], BSP_TSS_SIZE
+    jne .user_descriptor_invalid
+    xor eax, eax
+    jmp .user_descriptor_return
+.user_descriptor_invalid:
+    mov eax, 1
+.user_descriptor_return:
+    add rsp, 16
+    pop rbx
+    ret
+
 ; Install the AP's permanent descriptor state using its private CPU-local
 ; storage and four disjoint 4-KiB slices of its 16-KiB bootstrap stack.
 ; RDI = AP_TRAMPOLINE_CPU_LOCAL *, RSI = stack top. IF must remain clear.
@@ -238,27 +289,33 @@ arch_init_ap_descriptors:
     push rbx
     mov rbx, rdi
 
-    ; Build a private GDT: null, kernel code, kernel data, and this CPU's TSS.
+    ; Build a private seven-slot GDT: ring-0 and ring-3 code/data plus this CPU's TSS.
     lea r8, [rbx + AP_TRAMPOLINE_CPU_LOCAL.gdt]
     mov qword [r8], 0
     mov rax, BSP_GDT_CODE_DESCRIPTOR
     mov [r8 + 8], rax
     mov rax, BSP_GDT_DATA_DESCRIPTOR
     mov [r8 + 16], rax
+    mov rax, BSP_GDT_USER_DATA_DESCRIPTOR
+    mov [r8 + BSP_GDT_USER_DATA_DESCRIPTOR_OFFSET], rax
+    mov rax, BSP_GDT_USER_CODE_DESCRIPTOR
+    mov [r8 + BSP_GDT_USER_CODE_DESCRIPTOR_OFFSET], rax
     lea r9, [rbx + AP_TRAMPOLINE_CPU_LOCAL.tss]
-    mov word [r8 + 24], BSP_TSS_LIMIT
+    mov word [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET], BSP_TSS_LIMIT
     mov rax, r9
-    mov word [r8 + 26], ax
-    shr rax, 16
-    mov byte [r8 + 28], al
-    mov byte [r8 + 29], BSP_GDT_TSS_ACCESS_AVAILABLE
-    mov byte [r8 + 30], 0
+    mov word [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 2], ax
+    ; Save the upper base dword before using EAX to split the low 32 bits.
+    ; AH cannot be encoded with the REX prefix required by the R8-based store.
     mov rdx, rax
-    shr rdx, 8
-    mov byte [r8 + 31], dl
-    shr rax, 16
-    mov dword [r8 + 32], eax
-    mov dword [r8 + 36], 0
+    shr rdx, 32
+    mov dword [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 8], edx
+    shr eax, 16
+    mov byte [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 4], al
+    mov byte [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 5], BSP_GDT_TSS_ACCESS_AVAILABLE
+    mov byte [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 6], 0
+    shr eax, 8
+    mov byte [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 7], al
+    mov dword [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 12], 0
 
     ; Zero all reserved TSS fields before publishing the stack pointers.
     mov rdi, r9
@@ -298,7 +355,13 @@ arch_init_ap_descriptors:
     str ax
     cmp ax, BSP_TSS_SELECTOR
     jne .ap_descriptor_bad_state
-    cmp byte [r8 + 29], BSP_GDT_TSS_ACCESS_BUSY
+    cmp byte [r8 + BSP_GDT_TSS_DESCRIPTOR_OFFSET + 5], BSP_GDT_TSS_ACCESS_BUSY
+    jne .ap_descriptor_bad_state
+    mov rdx, BSP_GDT_USER_DATA_DESCRIPTOR
+    cmp [r8 + BSP_GDT_USER_DATA_DESCRIPTOR_OFFSET], rdx
+    jne .ap_descriptor_bad_state
+    mov rdx, BSP_GDT_USER_CODE_DESCRIPTOR
+    cmp [r8 + BSP_GDT_USER_CODE_DESCRIPTOR_OFFSET], rdx
     jne .ap_descriptor_bad_state
     sgdt [rbx + AP_TRAMPOLINE_CPU_LOCAL.gdtr]
     cmp word [rbx + AP_TRAMPOLINE_CPU_LOCAL.gdtr], BSP_GDT_BYTE_SIZE - 1
@@ -761,6 +824,14 @@ kernel_exception_dispatch:
     mov [rel last_exception_cs], rax
     mov rax, [rdi + 152]
     mov [rel last_exception_rflags], rax
+    mov rax, [rdi + 80]
+    mov [rel last_exception_rbp], rax
+    mov rax, [rdi + 160]
+    mov [rel last_exception_saved_rsp], rax
+    mov rax, [rdi + 72]
+    mov [rel last_exception_rsi], rax
+    mov rax, [rdi + 112]
+    mov [rel last_exception_rax], rax
     ; CR2 is meaningful for a page fault; record it for every exception as a
     ; raw diagnostic register value, without assuming it is otherwise valid.
     mov rax, cr2
@@ -830,6 +901,38 @@ kernel_exception_dispatch:
     call arch_serial_write_hex64
     add rsp, 8
     sub rsp, 8
+    lea rdi, [rel exception_rbp_diagnostic]
+    call arch_serial_write
+    add rsp, 8
+    sub rsp, 8
+    mov rdi, [rel last_exception_rbp]
+    call arch_serial_write_hex64
+    add rsp, 8
+    sub rsp, 8
+    lea rdi, [rel exception_saved_rsp_diagnostic]
+    call arch_serial_write
+    add rsp, 8
+    sub rsp, 8
+    mov rdi, [rel last_exception_saved_rsp]
+    call arch_serial_write_hex64
+    add rsp, 8
+    sub rsp, 8
+    lea rdi, [rel exception_rsi_diagnostic]
+    call arch_serial_write
+    add rsp, 8
+    sub rsp, 8
+    mov rdi, [rel last_exception_rsi]
+    call arch_serial_write_hex64
+    add rsp, 8
+    sub rsp, 8
+    lea rdi, [rel exception_rax_diagnostic]
+    call arch_serial_write
+    add rsp, 8
+    sub rsp, 8
+    mov rdi, [rel last_exception_rax]
+    call arch_serial_write_hex64
+    add rsp, 8
+    sub rsp, 8
     lea rdi, [rel exception_build_stage_diagnostic]
     call arch_serial_write
     add rsp, 8
@@ -864,6 +967,14 @@ exception_cr2_diagnostic:
     db 'Project Assembly: exception CR2 (hex): ', 0
 exception_build_stage_diagnostic:
     db 'Project Assembly: address-space build stage (hex): ', 0
+exception_rbp_diagnostic:
+    db 'Project Assembly: fault-frame RBP (hex): ', 0
+exception_saved_rsp_diagnostic:
+    db 'Project Assembly: fault-frame saved RSP (hex): ', 0
+exception_rsi_diagnostic:
+    db 'Project Assembly: fault-frame RSI (hex): ', 0
+exception_rax_diagnostic:
+    db 'Project Assembly: fault-frame RAX (hex): ', 0
 nmi_exception_message:
     db 'Project Assembly: NMI vector 2 dispatched', 13, 10, 0
 nmi_exception_message_end:
@@ -880,6 +991,8 @@ gdt64:
     dq 0x0000000000000000          ; Null descriptor
     dq BSP_GDT_CODE_DESCRIPTOR     ; Ring 0, 64-bit code
     dq BSP_GDT_DATA_DESCRIPTOR     ; Ring 0, data
+    dq BSP_GDT_USER_DATA_DESCRIPTOR ; Ring 3, data (selector RPL=3)
+    dq BSP_GDT_USER_CODE_DESCRIPTOR ; Ring 3, 64-bit code (selector RPL=3)
 gdt_tss_descriptor:
     dq 0                            ; TSS descriptor low qword (filled at runtime)
     dq 0                            ; TSS descriptor high qword
@@ -930,6 +1043,14 @@ last_exception_cs:
 last_exception_rflags:
     resq 1
 last_exception_cr2:
+    resq 1
+last_exception_rbp:
+    resq 1
+last_exception_saved_rsp:
+    resq 1
+last_exception_rsi:
+    resq 1
+last_exception_rax:
     resq 1
 fault_diagnostics_end:
 

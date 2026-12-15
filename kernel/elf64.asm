@@ -25,9 +25,11 @@ extern page_allocator_release
 extern page_access_init
 extern page_access_register_verified
 extern page_access_zero_owned
+extern page_access_owner_contains
 extern page_allocator_mapping_resolve_direct_alias
 extern page_allocator_mapping_resolve_direct_alias_one
 extern page_allocator_mapping_table_allocate
+extern kernel_elf64_build_process_kernel_mappings
 extern page_allocator_mapping_table_release
 extern page_allocator_validate_table_owner_claim
 extern page_allocator_validate_mapping_owner_claim
@@ -46,7 +48,12 @@ global kernel_elf64_build_plan
 global kernel_elf64_build_page_plan
 global kernel_elf64_materialize_backing
 global kernel_elf64_map_backing_smoke
+global kernel_elf64_prepare_initial_stack
+global kernel_elf64_initial_stack_rsp
+global kernel_elf64_initial_stack_argv0
+global kernel_elf64_initial_stack_diag_stage
 global kernel_elf64_process_map_context
+global kernel_elf64_process_state
 global kernel_elf64_process_map_diag_stage
 global kernel_elf64_process_map_diag_segment
 global kernel_elf64_process_map_diag_page
@@ -1232,8 +1239,274 @@ kernel_elf64_materialize_backing:
     pop rbx
     ret
 
-; M209: map the M208-populated image extents in a private inactive root,
-; verify exact page permissions and ledger rows, then unmap and finalize it.
+; M210: build the bootstrap process-entry stack in the already materialized
+; user stack extent. The full range must still be owned by PAGE_OWNER_USER_IMAGE,
+; its page-access registry generation must match the allocator, and the whole
+; extent is resolved through the verified writable active-root alias. User
+; virtual addresses in the frame are never dereferenced by the kernel.
+;
+; RDI=valid ELF64_PAGE_PLAN, RSI=valid ELF64_BACKING_PLAN,
+; RDX=valid ELF64_BACKING_CONTEXT.
+; Returns ELF64_STACK_STATUS_*.
+kernel_elf64_prepare_initial_stack:
+    test rdi, rdi
+    jz .stack_invalid_nostack
+    test rsi, rsi
+    jz .stack_invalid_nostack
+    test rdx, rdx
+    jz .stack_invalid_nostack
+    test rdi, 15
+    jnz .stack_invalid_nostack
+    test rsi, 15
+    jnz .stack_invalid_nostack
+    test rdx, 7
+    jnz .stack_invalid_nostack
+
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 24
+    mov dword [rsp], 0              ; shared mutation lock held flag
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 0
+    cld
+    mov rbx, rdi
+    mov rbp, rsi
+    mov r12, rdx
+
+    ; Revalidate the exact third PT_LOAD: four zero-fill pages with user
+    ; RW+NX policy. The first two records remain the executable and BSS image.
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 1
+    cmp dword [rbx + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
+    jne .stack_plan
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 2
+    cmp dword [rbx + ELF64_PAGE_PLAN.segment_count], (ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX + 1)
+    jne .stack_plan
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 3
+    cmp qword [rbx + ELF64_PAGE_PLAN.total_page_count], 6
+    jne .stack_plan
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 4
+    cmp qword [rbx + ELF64_PAGE_PLAN.reserved], 0
+    jne .stack_plan
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 5
+    cmp qword [rbx + ELF64_PAGE_PLAN.reserved2], 0
+    jne .stack_plan
+    mov r15, [rbx + ELF64_PAGE_PLAN.entry_point]
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 6
+    cmp r15, ELF64_USER_MIN_ADDRESS
+    jb .stack_plan
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 7
+    mov rax, ELF64_USER_ADDRESS_LIMIT
+    cmp r15, rax
+    jae .stack_plan
+
+    lea r13, [rbx + ELF64_PAGE_PLAN.segments + (ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX * ELF64_PAGE_SEGMENT_size)]
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 8
+    cmp qword [r13 + ELF64_PAGE_SEGMENT.virtual_page_base], ELF64_BOOTSTRAP_STACK_BASE
+    jne .stack_plan
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 9
+    cmp qword [r13 + ELF64_PAGE_SEGMENT.page_count], ELF64_BOOTSTRAP_STACK_PAGE_COUNT
+    jne .stack_plan
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 10
+    cmp qword [r13 + ELF64_PAGE_SEGMENT.file_size], 0
+    jne .stack_plan
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 11
+    cmp qword [r13 + ELF64_PAGE_SEGMENT.memory_size], (ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE)
+    jne .stack_plan
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 12
+    cmp dword [r13 + ELF64_PAGE_SEGMENT.first_page_offset], 0
+    jne .stack_plan
+    mov dword [rel kernel_elf64_initial_stack_diag_stage], 13
+    cmp dword [r13 + ELF64_PAGE_SEGMENT.map_flags], (ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
+    jne .stack_plan
+
+    ; The backing record must refer to the same exact contiguous stack pages.
+    cmp dword [rbp + ELF64_BACKING_PLAN.flags], ELF64_BACKING_PLAN_FLAG_VALID
+    jne .stack_backing
+    cmp dword [rbp + ELF64_BACKING_PLAN.segment_count], (ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX + 1)
+    jne .stack_backing
+    cmp qword [rbp + ELF64_BACKING_PLAN.total_page_count], 6
+    jne .stack_backing
+    cmp [rbp + ELF64_BACKING_PLAN.entry_point], r15
+    jne .stack_backing
+    mov rax, [rbx + ELF64_PAGE_PLAN.image_size]
+    cmp rax, [rbp + ELF64_BACKING_PLAN.image_size]
+    jne .stack_backing
+    cmp qword [rbp + ELF64_BACKING_PLAN.reserved], 0
+    jne .stack_backing
+    cmp qword [rbp + ELF64_BACKING_PLAN.reserved2], 0
+    jne .stack_backing
+    lea r14, [rbp + ELF64_BACKING_PLAN.segments + (ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX * ELF64_BACKING_SEGMENT_size)]
+    mov rax, [r14 + ELF64_BACKING_SEGMENT.physical_base]
+    test rax, rax
+    jz .stack_backing
+    test rax, (ELF64_PAGE_SIZE - 1)
+    jnz .stack_backing
+    cmp qword [r14 + ELF64_BACKING_SEGMENT.virtual_page_base], ELF64_BOOTSTRAP_STACK_BASE
+    jne .stack_backing
+    cmp qword [r14 + ELF64_BACKING_SEGMENT.page_count], ELF64_BOOTSTRAP_STACK_PAGE_COUNT
+    jne .stack_backing
+    cmp dword [r14 + ELF64_BACKING_SEGMENT.flags], ELF64_BACKING_SEGMENT_FLAG_VALID
+    jne .stack_backing
+    cmp dword [r14 + ELF64_BACKING_SEGMENT.reserved], 0
+    jne .stack_backing
+
+    ; Resolve the complete backing extent. The resolver proves range coverage by
+    ; the installed direct-map plan, checks its live base translation and
+    ; supervisor RW+NX permissions, and verifies effective WB policy. The
+    ; separate owner-ledger check above covers the entire physical interval.
+    cmp dword [r12 + ELF64_BACKING_CONTEXT.flags], ELF64_BACKING_CONTEXT_VALID
+    jne .stack_backing
+    cmp qword [r12 + ELF64_BACKING_CONTEXT.reserved], 0
+    jne .stack_backing
+    cmp qword [r12 + ELF64_BACKING_CONTEXT.allocator_info], 0
+    je .stack_backing
+    cmp qword [r12 + ELF64_BACKING_CONTEXT.page_access_info], 0
+    je .stack_backing
+    cmp qword [r12 + ELF64_BACKING_CONTEXT.page_access_ranges], 0
+    je .stack_backing
+
+    ; This operation reads allocator ownership and writes the active direct
+    ; alias. Require IF=0 and serialize the complete check/write transaction.
+    pushfq
+    pop rax
+    test rax, 0x200
+    jnz .stack_state
+    call paging_global_lock_try_acquire
+    test eax, eax
+    jz .stack_lock
+    mov dword [rsp], 1
+
+    mov rax, [r12 + ELF64_BACKING_CONTEXT.allocator_info]
+    mov rdx, [rax + PAGE_ALLOCATOR_INFO.generation]
+    mov rax, [r12 + ELF64_BACKING_CONTEXT.page_access_info]
+    cmp rdx, [rax + PAGE_ACCESS_INFO.allocator_generation]
+    jne .stack_backing
+    mov rsi, [r14 + ELF64_BACKING_SEGMENT.physical_base]
+    mov rdx, rsi
+    add rdx, (ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE)
+    jc .stack_backing
+    mov rdi, [r12 + ELF64_BACKING_CONTEXT.allocator_info]
+    mov ecx, PAGE_OWNER_USER_IMAGE
+    call page_access_owner_contains
+    test eax, eax
+    jnz .stack_backing
+    mov rdx, [r12 + ELF64_BACKING_CONTEXT.direct_alias_context]
+    test rdx, rdx
+    jz .stack_backing
+    test rdx, 7
+    jnz .stack_backing
+    mov rdi, [r14 + ELF64_BACKING_SEGMENT.physical_base]
+    mov esi, ELF64_BOOTSTRAP_STACK_PAGE_COUNT
+    call page_allocator_mapping_resolve_direct_alias
+    test rax, rax
+    jz .stack_alias
+
+    ; R13/R14 become kernel aliases of the frame and argv string. The user
+    ; addresses written into the frame are calculated from the PT_LOAD VA.
+    mov r13, rax
+    add r13, ELF64_BOOTSTRAP_STACK_FRAME_OFFSET
+    jc .stack_alias
+    mov r14, rax
+    add r14, ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET
+    jc .stack_alias
+
+    ; argc=1; argv[0]="hello"; argv and envp are NULL-terminated; auxv contains
+    ; AT_PAGESZ, AT_ENTRY and AT_NULL. Initial RSP is 16-byte aligned.
+    mov qword [r13], 1
+    mov qword [r13 + 8], (ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET)
+    mov qword [r13 + 16], 0
+    mov qword [r13 + 24], 0
+    mov qword [r13 + 32], ELF64_AT_PAGESZ
+    mov qword [r13 + 40], ELF64_PAGE_SIZE
+    mov qword [r13 + 48], ELF64_AT_ENTRY
+    mov [r13 + 56], r15
+    mov qword [r13 + 64], ELF64_AT_NULL
+    mov qword [r13 + 72], 0
+    mov dword [r14], 0x6C6C6568       ; "hell"
+    mov word [r14 + 4], 0x006F        ; "o", NUL
+
+    ; Read back every ABI word and the argv string before publishing the
+    ; user-visible initial stack pointer.
+    cmp qword [r13], 1
+    jne .stack_verify
+    cmp qword [r13 + 8], (ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET)
+    jne .stack_verify
+    cmp qword [r13 + 16], 0
+    jne .stack_verify
+    cmp qword [r13 + 24], 0
+    jne .stack_verify
+    cmp qword [r13 + 32], ELF64_AT_PAGESZ
+    jne .stack_verify
+    cmp qword [r13 + 40], ELF64_PAGE_SIZE
+    jne .stack_verify
+    cmp qword [r13 + 48], ELF64_AT_ENTRY
+    jne .stack_verify
+    cmp [r13 + 56], r15
+    jne .stack_verify
+    cmp qword [r13 + 64], ELF64_AT_NULL
+    jne .stack_verify
+    cmp qword [r13 + 72], 0
+    jne .stack_verify
+    cmp dword [r14], 0x6C6C6568
+    jne .stack_verify
+    cmp word [r14 + 4], 0x006F
+    jne .stack_verify
+    mov qword [rel kernel_elf64_initial_stack_rsp], (ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_FRAME_OFFSET)
+    mov qword [rel kernel_elf64_initial_stack_argv0], (ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET)
+    call paging_global_lock_release
+    mov dword [rsp], 0
+    xor eax, eax
+    jmp .stack_return
+
+.stack_invalid_nostack:
+    mov qword [rel kernel_elf64_initial_stack_rsp], 0
+    mov qword [rel kernel_elf64_initial_stack_argv0], 0
+    mov eax, ELF64_STACK_STATUS_INVALID
+    ret
+.stack_plan:
+    mov eax, ELF64_STACK_STATUS_PLAN
+    jmp .stack_clear_publish
+.stack_backing:
+    mov eax, ELF64_STACK_STATUS_BACKING
+    jmp .stack_clear_publish
+.stack_alias:
+    mov eax, ELF64_STACK_STATUS_ALIAS
+    jmp .stack_clear_publish
+.stack_verify:
+    mov eax, ELF64_STACK_STATUS_VERIFY
+    jmp .stack_clear_publish
+.stack_state:
+    mov eax, ELF64_STACK_STATUS_STATE
+    jmp .stack_clear_publish
+.stack_lock:
+    mov eax, ELF64_STACK_STATUS_LOCK
+.stack_clear_publish:
+    mov [rsp + 8], eax
+    cmp dword [rsp], 1
+    jne .stack_publish_failure
+    call paging_global_lock_release
+    mov dword [rsp], 0
+.stack_publish_failure:
+    mov qword [rel kernel_elf64_initial_stack_rsp], 0
+    mov qword [rel kernel_elf64_initial_stack_argv0], 0
+    mov eax, [rsp + 8]
+.stack_return:
+    add rsp, 24
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+
+; M209/M210: map image/stack extents in a registered inactive root, verify
+; exact page permissions and ledger rows, then either retain the bootstrap
+; process root or retire/unmap/finalize it according to the context flags.
 ; RDI=ELF64_PAGE_PLAN, RSI=ELF64_BACKING_PLAN, RDX=ELF64_PROCESS_MAP_CONTEXT.
 ; Returns ELF64_PROCESS_MAP_STATUS_*; never switches CR3 or publishes a user VA
 ; in the active kernel root.
@@ -1263,6 +1536,12 @@ kernel_elf64_map_backing_smoke:
     mov rbp, rsi                    ; immutable backing plan
     mov r12, rdx                    ; caller context
     mov dword [rel kernel_elf64_process_map_diag_stage], 1
+    mov dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.flags], 0
+    mov dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.reserved], 0
+    mov qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical], 0
+    mov qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_build_context], 0
+    mov qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical], 0
+    mov qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_build_context], 0
     mov dword [rel kernel_elf64_process_map_diag_segment], 0
     mov dword [rel kernel_elf64_process_map_diag_page], 0
     mov dword [rel kernel_elf64_process_map_diag_error], 0
@@ -1277,6 +1556,8 @@ kernel_elf64_map_backing_smoke:
     mov eax, [rbx + ELF64_PAGE_PLAN.segment_count]
     test eax, eax
     jz .pmap_plan
+    cmp eax, (ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX + 1)
+    jne .pmap_plan
     cmp eax, ELF64_MAX_LOAD_SEGMENTS
     ja .pmap_plan
     cmp eax, [rbp + ELF64_BACKING_PLAN.segment_count]
@@ -1305,8 +1586,11 @@ kernel_elf64_map_backing_smoke:
     cmp rax, [rbp + ELF64_BACKING_PLAN.entry_point]
     jne .pmap_plan
 
-    cmp dword [r12 + ELF64_PROCESS_MAP_CONTEXT.flags], ELF64_PROCESS_MAP_CONTEXT_VALID
-    jne .pmap_input
+    mov eax, [r12 + ELF64_PROCESS_MAP_CONTEXT.flags]
+    test eax, ELF64_PROCESS_MAP_CONTEXT_VALID
+    jz .pmap_input
+    test eax, ~(ELF64_PROCESS_MAP_CONTEXT_VALID | ELF64_PROCESS_MAP_CONTEXT_KEEP_ROOT)
+    jnz .pmap_input
     cmp dword [r12 + ELF64_PROCESS_MAP_CONTEXT.reserved], 0
     jne .pmap_input
     mov r13, [r12 + ELF64_PROCESS_MAP_CONTEXT.allocator_info]
@@ -1444,7 +1728,7 @@ kernel_elf64_map_backing_smoke:
     mov dword [rel elf64_process_map_space_context + PAGING_SPACE_CONTEXT.reserved], 0
     lea rdi, [rel elf64_process_map_space_info]
     lea rsi, [rel elf64_process_map_mappings]
-    mov edx, ELF64_MAX_LOAD_SEGMENTS
+    mov edx, PAGING_SPACE_MAX_MAPPINGS
     lea rcx, [rel elf64_process_map_space_context]
     call paging_space_init
     test eax, eax
@@ -1666,7 +1950,10 @@ kernel_elf64_map_backing_smoke:
     imul rdx, rax, ELF64_PAGE_SEGMENT_size
     lea rax, [rbx + ELF64_PAGE_PLAN.segments + rdx]
     mov [rsp + 40], rax
-    imul rdx, qword [rsp + 24], ELF64_BACKING_SEGMENT_size
+    ; Segment indices are 32-bit locals. Reload through EAX before the
+    ; 64-bit multiply so stale upper stack bits cannot corrupt the record VA.
+    mov eax, [rsp + 24]
+    imul rdx, rax, ELF64_BACKING_SEGMENT_size
     lea rax, [rbp + ELF64_BACKING_PLAN.segments + rdx]
     mov [rsp + 48], rax
     mov rax, [rsp + 40]
@@ -1818,6 +2105,36 @@ kernel_elf64_map_backing_smoke:
     jmp .pmap_verify_segment
 
 .pmap_verified:
+    ; M210: the third plan segment is the bootstrap user stack. Its exclusive
+    ; top is the initial RSP value and must satisfy the 16-byte entry alignment.
+    mov rax, [rbx + ELF64_PAGE_PLAN.segments + (ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.virtual_page_base]
+    cmp rax, ELF64_BOOTSTRAP_STACK_BASE
+    jne .pmap_plan
+    mov rcx, [rbx + ELF64_PAGE_PLAN.segments + (ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.page_count]
+    cmp rcx, ELF64_BOOTSTRAP_STACK_PAGE_COUNT
+    jne .pmap_plan
+    mov edx, [rbx + ELF64_PAGE_PLAN.segments + (ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX * ELF64_PAGE_SEGMENT_size) + ELF64_PAGE_SEGMENT.map_flags]
+    cmp edx, (ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
+    jne .pmap_plan
+    shl rcx, 12
+    add rax, rcx
+    jc .pmap_plan
+    cmp rax, ELF64_BOOTSTRAP_STACK_TOP
+    jne .pmap_plan
+    test rax, 15
+    jnz .pmap_plan
+
+    ; The page immediately below the stack must remain non-present in the
+    ; private root; a successful walk to any translation is a guard failure.
+    lea rdi, [rel elf64_process_map_paging_info]
+    mov rsi, ELF64_BOOTSTRAP_STACK_GUARD_BASE
+    lea rdx, [rel direct_map_resolve_table]
+    mov rcx, [r12 + ELF64_PROCESS_MAP_CONTEXT.direct_map_context]
+    lea r8, [rel elf64_process_map_walk_result]
+    call paging_walk_virtual
+    cmp eax, PAGING_ERROR_NOT_PRESENT
+    jne .pmap_walk
+
     ; Confirm that mapping the user image did not alter the live CR3 root.
     mov eax, [r15 + PAGING_INFO.physical_address_bits]
     cmp eax, 32
@@ -1833,6 +2150,13 @@ kernel_elf64_map_backing_smoke:
     and rax, rdx
     cmp rax, [r15 + PAGING_INFO.root_physical]
     jne .pmap_walk
+
+    ; Retain this verified root on the bootstrap-process path. The root is
+    ; deliberately NOT activation-ready: it currently contains the user image
+    ; and stack leaves only, without the supervisor kernel mappings needed to
+    ; execute an interrupt/exception return path after a CPL3 transition.
+    test dword [r12 + ELF64_PROCESS_MAP_CONTEXT.flags], ELF64_PROCESS_MAP_CONTEXT_KEEP_ROOT
+    jnz .pmap_keep_root
 
     ; Retire before unmapping: no new mappings or activation can race teardown.
     mov dword [rel kernel_elf64_process_map_diag_stage], 0x81
@@ -2056,10 +2380,65 @@ kernel_elf64_map_backing_smoke:
     inc dword [rsp + 24]
     jmp .pmap_active_absent_segment
 
+.pmap_keep_root:
+    ; Add the supervisor direct map and boot-continuity identity ranges after
+    ; the user leaves. All page-table allocations share the original LIFO log.
+    mov dword [rel kernel_elf64_process_map_diag_stage], 0x90
+    lea rdi, [rel elf64_process_map_paging_info]
+    lea rsi, [rel elf64_process_map_space_info]
+    lea rdx, [rel elf64_process_map_space_context]
+    lea rcx, [rel elf64_process_map_root_descriptor]
+    lea r8, [rel elf64_process_map_table_alloc_context]
+    call kernel_elf64_build_process_kernel_mappings
+    test eax, eax
+    jnz .pmap_kernel_map
+    mov eax, [rel elf64_process_map_space_info + PAGING_SPACE_INFO.mapping_count]
+    test eax, eax
+    jz .pmap_retain_error
+    mov [rsp + 88], eax
+    mov rax, [rel elf64_process_map_space_info + PAGING_SPACE_INFO.generation]
+    test rax, rax
+    jz .pmap_retain_error
+    mov [rsp + 128], rax
+
+    ; Validate the retained lifecycle tuple before rebasing the backing-access
+    ; registry. The descriptor remains VALID|INACTIVE and the space remains
+    ; unsealed, PCID 0, and TLB-flush-required.
+    mov dword [rel kernel_elf64_process_map_diag_stage], 0x91
+    cmp dword [rel elf64_process_map_root_descriptor + PAGING_ROOT_DESCRIPTOR.flags], (PAGING_ROOT_FLAG_VALID | PAGING_ROOT_FLAG_INACTIVE)
+    jne .pmap_retain_error
+    lea rax, [rel elf64_process_map_paging_info]
+    cmp [rel elf64_process_map_root_descriptor + PAGING_ROOT_DESCRIPTOR.paging_info], rax
+    jne .pmap_retain_error
+    mov rax, [rel elf64_process_map_paging_info + PAGING_INFO.root_physical]
+    cmp rax, [rsp + 8]
+    jne .pmap_retain_error
+    mov rax, [rel elf64_process_map_space_info + PAGING_SPACE_INFO.root_physical]
+    cmp rax, [rsp + 8]
+    jne .pmap_retain_error
+    cmp dword [rel elf64_process_map_space_info + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
+    jne .pmap_retain_error
+    cmp dword [rel elf64_process_map_space_info + PAGING_SPACE_INFO.pcid], 0
+    jne .pmap_retain_error
+    mov eax, [rel elf64_process_map_space_info + PAGING_SPACE_INFO.mapping_count]
+    cmp eax, [rsp + 88]
+    jne .pmap_retain_error
+    mov rax, [rel elf64_process_map_space_info + PAGING_SPACE_INFO.generation]
+    cmp rax, [rsp + 128]
+    jne .pmap_retain_error
+    lea rax, [rel elf64_process_map_paging_info]
+    cmp [rel elf64_process_map_space_context + PAGING_SPACE_CONTEXT.target_paging_info], rax
+    jne .pmap_retain_error
+    cmp [rel elf64_process_map_space_context + PAGING_SPACE_CONTEXT.active_paging_info], r15
+    jne .pmap_retain_error
+    cmp qword [r14 + PAGING_ROOT_SET_INFO.generation], 0
+    je .pmap_retain_error
+    jmp .pmap_refresh_access
+
 .pmap_refresh_access:
-    ; Process-root/page-table allocation changed allocator generation. Rebuild
-    ; PAGE_ACCESS_INFO and re-register only the retained ELF frames; no rows
-    ; may remain for the process tables which the finalizer has released.
+    ; Process-root/page-table allocation changes allocator generation. Rebuild
+    ; PAGE_ACCESS_INFO and re-register only the retained ELF backing. Page
+    ; table pages remain PAGE_OWNER_PAGE_TABLE-owned, not user-image aliases.
     mov rdi, [r12 + ELF64_PROCESS_MAP_CONTEXT.page_access_info]
     mov rsi, [r12 + ELF64_PROCESS_MAP_CONTEXT.page_access_ranges]
     mov edx, PAGE_ACCESS_MAX_MAPPINGS
@@ -2108,6 +2487,37 @@ kernel_elf64_map_backing_smoke:
     mov eax, [rdx + PAGE_ACCESS_INFO.mapping_count]
     cmp eax, [rsp + 96]
     jne .pmap_access
+
+    ; Publish retained process metadata only after image/stack mappings,
+    ; guard-page state, allocator generation, and writable kernel aliases pass.
+    test dword [r12 + ELF64_PROCESS_MAP_CONTEXT.flags], ELF64_PROCESS_MAP_CONTEXT_KEEP_ROOT
+    jz .pmap_success
+    mov rax, [rel elf64_process_map_space_info + PAGING_SPACE_INFO.root_physical]
+    mov [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical], rax
+    mov rax, [r14 + PAGING_ROOT_SET_INFO.generation]
+    mov [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set_generation], rax
+    mov rax, [rbx + ELF64_PAGE_PLAN.entry_point]
+    mov [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.entry_point], rax
+    mov rax, [rel kernel_elf64_initial_stack_rsp]
+    test rax, rax
+    jz .pmap_access
+    mov [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.initial_rsp], rax
+    mov qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.stack_base], ELF64_BOOTSTRAP_STACK_BASE
+    mov qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.stack_top], ELF64_BOOTSTRAP_STACK_TOP
+    lea rax, [rel elf64_process_map_paging_info]
+    mov [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.paging_info], rax
+    mov [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set], r14
+    lea rax, [rel elf64_process_map_space_info]
+    mov [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info], rax
+    lea rax, [rel elf64_process_map_space_context]
+    mov [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_context], rax
+    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical], 0
+    je .pmap_retain_error
+    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_build_context], 0
+    je .pmap_retain_error
+    mfence
+    mov dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.flags], ELF64_PROCESS_STATE_RETAINED_FLAGS
+.pmap_success:
     xor eax, eax
     jmp .pmap_return
 .pmap_input:
@@ -2161,11 +2571,18 @@ kernel_elf64_map_backing_smoke:
     mov [rel kernel_elf64_process_map_diag_tables], eax
     mov eax, ELF64_PROCESS_MAP_STATUS_UNMAP
     jmp .pmap_return
+.pmap_retain_error:
+    mov eax, ELF64_PROCESS_MAP_STATUS_FINALIZE
+    jmp .pmap_return
 .pmap_finalize:
     mov eax, ELF64_PROCESS_MAP_STATUS_FINALIZE
     jmp .pmap_return
 .pmap_owner:
     mov eax, ELF64_PROCESS_MAP_STATUS_OWNER
+    jmp .pmap_return
+.pmap_kernel_map:
+    mov [rel kernel_elf64_process_map_diag_error], eax
+    mov eax, ELF64_PROCESS_MAP_STATUS_KERNEL_MAP
     jmp .pmap_return
 .pmap_access:
     mov eax, ELF64_PROCESS_MAP_STATUS_ACCESS
@@ -2196,7 +2613,7 @@ kernel_elf64_test_image:
     dd 0
     dw ELF64_EHDR_SIZE
     dw ELF64_PHDR_SIZE
-    dw 2
+    dw 3
     dw ELF64_EHDR_SIZE
     dw 0
     dw 0
@@ -2220,11 +2637,34 @@ kernel_elf64_test_image:
     dq 0
     dq 16
     dq 0x1000
+
+    ; M210: reserve a distinct four-page user stack extent. It is deliberately
+    ; zero-fill, writable and non-executable; the preceding page is the guard.
+    dd ELF64_PT_LOAD
+    dd (ELF64_PF_R | ELF64_PF_W)
+    dq 0x1000
+    dq ELF64_BOOTSTRAP_STACK_BASE
+    dq 0
+    dq 0
+    dq (ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE)
+    dq ELF64_PAGE_SIZE
+
     times (0x1000 - ($ - kernel_elf64_test_image)) db 0
     db 0xC3                           ; single-byte RET fixture
 kernel_elf64_test_image_end:
 
 section .bss nobits alloc noexec write align=16
+alignb 16
+kernel_elf64_process_state:
+    resb ELF64_PROCESS_STATE_size
+alignb 8
+kernel_elf64_initial_stack_rsp:
+    resq 1
+kernel_elf64_initial_stack_argv0:
+    resq 1
+kernel_elf64_initial_stack_diag_stage:
+    resd 1
+alignb 8
 alignb 16
 elf64_process_map_paging_info:
     resb PAGING_INFO_size
@@ -2239,7 +2679,7 @@ elf64_process_map_space_context:
     resb PAGING_SPACE_CONTEXT_size
 alignb 16
 elf64_process_map_mappings:
-    resb ELF64_MAX_LOAD_SEGMENTS * PAGING_SPACE_MAPPING_size
+    resb PAGING_SPACE_MAX_MAPPINGS * PAGING_SPACE_MAPPING_size
 alignb 16
 elf64_process_map_edit_context:
     resb PAGING_EDIT_CONTEXT_size

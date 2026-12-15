@@ -12,8 +12,21 @@ from elf64_model import (
     ELF64_EV_CURRENT,
     ELF64_MAX_PHDRS,
     ELF64_MAX_USER_PAGES,
+    ELF64_BOOTSTRAP_STACK_BASE,
+    ELF64_BOOTSTRAP_STACK_PAGE_COUNT,
+    ELF64_BOOTSTRAP_STACK_TOP,
+    ELF64_BOOTSTRAP_STACK_FRAME_BYTES,
+    ELF64_BOOTSTRAP_STACK_FRAME_OFFSET,
+    ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET,
+    ELF64_BOOTSTRAP_ARGV0,
+    ELF64_AT_NULL,
+    ELF64_AT_PAGESZ,
+    ELF64_AT_ENTRY,
+    ELF64_PAGE_SIZE,
     ELF64_PAGE_MAP_NX,
     ELF64_PAGE_MAP_USER,
+    ELF64_PAGE_MAP_PWT,
+    ELF64_PAGE_MAP_PCD,
     ELF64_PAGE_MAP_WRITE,
     ELF64_PF_R,
     ELF64_PF_W,
@@ -30,9 +43,12 @@ from elf64_model import (
     ELF64_USER_ADDRESS_LIMIT,
     ElfPlanError,
     MappedPage,
+    RetainedProcessRoot,
     build_load_plan,
     build_page_plan,
     materialize_page_backing,
+    build_initial_stack,
+    retain_process_root,
     map_page_backing,
 )
 
@@ -228,6 +244,289 @@ class Elf64LoadPlanTests(unittest.TestCase):
                            ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX),
             ),
         )
+
+    def test_m210_user_stack_is_four_rw_nx_pages_with_an_unmapped_guard(self) -> None:
+        bss = dict(
+            DEFAULT_LOAD,
+            p_vaddr=0x401000,
+            p_filesz=0,
+            p_memsz=16,
+            p_flags=ELF64_PF_R | ELF64_PF_W,
+        )
+        stack_base = 0x70000000
+        stack_pages = 4
+        stack = dict(
+            DEFAULT_LOAD,
+            p_offset=0x1000,
+            p_vaddr=stack_base,
+            p_filesz=0,
+            p_memsz=stack_pages * ELF64_PAGE_SIZE,
+            p_flags=ELF64_PF_R | ELF64_PF_W,
+            p_align=ELF64_PAGE_SIZE,
+        )
+        image = make_elf(loads=[DEFAULT_LOAD, bss, stack])
+        plan = build_page_plan(build_load_plan(image))
+
+        self.assertEqual(len(plan.segments), 3)
+        self.assertEqual(plan.total_page_count, 1 + 1 + stack_pages)
+        stack_segment = plan.segments[2]
+        self.assertEqual(stack_segment.virtual_page_base, stack_base)
+        self.assertEqual(stack_segment.page_count, stack_pages)
+        self.assertEqual(stack_segment.first_page_offset, 0)
+        self.assertEqual(stack_segment.file_size, 0)
+        self.assertEqual(stack_segment.memory_size, stack_pages * ELF64_PAGE_SIZE)
+        self.assertEqual(
+            stack_segment.map_flags,
+            ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX,
+        )
+        top = stack_segment.virtual_page_base + stack_segment.page_count * ELF64_PAGE_SIZE
+        guard = stack_base - ELF64_PAGE_SIZE
+        self.assertEqual(top, 0x70004000)
+        self.assertEqual(top % 16, 0)
+        backing = materialize_page_backing(image, plan)
+        self.assertEqual(backing[2], bytes(stack_pages * ELF64_PAGE_SIZE))
+        mapped = map_page_backing(plan, (0x200000, 0x300000, 0x400000))
+        stack_pages_mapped = tuple(page for page in mapped if stack_base <= page.virtual_address < top)
+        self.assertEqual(len(stack_pages_mapped), stack_pages)
+        self.assertEqual(
+            {page.map_flags for page in stack_pages_mapped},
+            {ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX},
+        )
+        self.assertNotIn(guard, {page.virtual_address for page in mapped})
+
+    def test_m210_builds_a_sysv_initial_stack_with_argv_envp_and_auxv(self) -> None:
+        bss = dict(
+            DEFAULT_LOAD,
+            p_vaddr=0x401000,
+            p_filesz=0,
+            p_memsz=16,
+            p_flags=ELF64_PF_R | ELF64_PF_W,
+        )
+        stack = dict(
+            DEFAULT_LOAD,
+            p_vaddr=ELF64_BOOTSTRAP_STACK_BASE,
+            p_filesz=0,
+            p_memsz=ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE,
+            p_flags=ELF64_PF_R | ELF64_PF_W,
+        )
+        image = make_elf(loads=[DEFAULT_LOAD, bss, stack])
+        plan = build_page_plan(build_load_plan(image))
+        backing = materialize_page_backing(image, plan)
+
+        prepared, initial = build_initial_stack(plan, backing)
+        stack_bytes = prepared[2]
+        frame = struct.unpack_from("<10Q", stack_bytes, ELF64_BOOTSTRAP_STACK_FRAME_OFFSET)
+
+        self.assertEqual(initial.rsp, ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_FRAME_OFFSET)
+        self.assertEqual(initial.rsp & 15, 0)
+        self.assertEqual(initial.argv0, ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET)
+        self.assertEqual(initial.argc, 1)
+        self.assertEqual(frame, (
+            1, initial.argv0, 0, 0,
+            ELF64_AT_PAGESZ, ELF64_PAGE_SIZE,
+            ELF64_AT_ENTRY, plan.entry_point,
+            ELF64_AT_NULL, 0,
+        ))
+        self.assertEqual(
+            stack_bytes[ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET:
+                        ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET + len(ELF64_BOOTSTRAP_ARGV0)],
+            ELF64_BOOTSTRAP_ARGV0,
+        )
+        self.assertEqual(initial.auxv, (
+            (ELF64_AT_PAGESZ, ELF64_PAGE_SIZE),
+            (ELF64_AT_ENTRY, plan.entry_point),
+            (ELF64_AT_NULL, 0),
+        ))
+        self.assertEqual(stack_bytes[:ELF64_BOOTSTRAP_STACK_FRAME_OFFSET],
+                         bytes(ELF64_BOOTSTRAP_STACK_FRAME_OFFSET))
+        suffix_start = ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET + len(ELF64_BOOTSTRAP_ARGV0)
+        self.assertEqual(stack_bytes[suffix_start:], bytes(len(stack_bytes) - suffix_start))
+        self.assertEqual(len(stack_bytes), ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE)
+        self.assertEqual(prepared[0], backing[0])
+        self.assertEqual(prepared[1], backing[1])
+        self.assertEqual(ELF64_BOOTSTRAP_STACK_TOP, 0x70004000)
+        self.assertEqual(ELF64_BOOTSTRAP_STACK_FRAME_OFFSET + ELF64_BOOTSTRAP_STACK_FRAME_BYTES,
+                         ELF64_BOOTSTRAP_STACK_ARGV0_OFFSET)
+
+    def test_m210_initial_stack_rejects_nonzero_or_mismatched_backing(self) -> None:
+        stack = dict(
+            DEFAULT_LOAD,
+            p_vaddr=ELF64_BOOTSTRAP_STACK_BASE,
+            p_filesz=0,
+            p_memsz=ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE,
+            p_flags=ELF64_PF_R | ELF64_PF_W,
+        )
+        bss = dict(DEFAULT_LOAD, p_vaddr=0x401000, p_filesz=0,
+                   p_memsz=16, p_flags=ELF64_PF_R | ELF64_PF_W)
+        image = make_elf(loads=[DEFAULT_LOAD, bss, stack])
+        plan = build_page_plan(build_load_plan(image))
+        backing = list(materialize_page_backing(image, plan))
+        dirty = bytearray(backing[2])
+        dirty[0] = 1
+        backing[2] = bytes(dirty)
+        with self.assertRaises(ElfPlanError):
+            build_initial_stack(plan, backing)
+        with self.assertRaises(ElfPlanError):
+            build_initial_stack(plan, backing[:2])
+
+    def test_m210_retains_a_valid_process_root_without_marking_it_activatable(self) -> None:
+        bss = dict(DEFAULT_LOAD, p_vaddr=0x401000, p_filesz=0,
+                   p_memsz=16, p_flags=ELF64_PF_R | ELF64_PF_W)
+        stack = dict(DEFAULT_LOAD, p_vaddr=ELF64_BOOTSTRAP_STACK_BASE,
+                     p_filesz=0, p_memsz=ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE,
+                     p_flags=ELF64_PF_R | ELF64_PF_W)
+        image = make_elf(loads=[DEFAULT_LOAD, bss, stack])
+        plan = build_page_plan(build_load_plan(image))
+        _prepared, initial = build_initial_stack(plan, materialize_page_backing(image, plan))
+        mapped = map_page_backing(plan, (0x200000, 0x300000, 0x400000))
+
+        kernel_mappings = (
+            # Deliberate physical alias of a user backing frame through the
+            # supervisor-only writable/NX direct map.
+            MappedPage(0xFFFF800000200000, 0x200000,
+                       ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX),
+            # A supervisor identity mapping from the boot-continuity set.
+            MappedPage(0x100000, 0x100000, 0),
+            # A framebuffer-style UC identity page retains both cache bits.
+            MappedPage(0x300000, 0x300000,
+                       ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX |
+                       ELF64_PAGE_MAP_PWT | ELF64_PAGE_MAP_PCD),
+        )
+        process = retain_process_root(
+            plan, initial, mapped,
+            root_physical=0x800000, root_set_generation=9,
+            active_root_physical=0x900000,
+            kernel_root_physical=0x900000,
+            kernel_mappings=kernel_mappings,
+            direct_map_verified=True,
+            boot_map_verified=True,
+        )
+        self.assertIsInstance(process, RetainedProcessRoot)
+        self.assertEqual(process.root_physical, 0x800000)
+        self.assertEqual(process.root_set_generation, 9)
+        self.assertEqual(process.entry_point, plan.entry_point)
+        self.assertEqual(process.initial_rsp, initial.rsp)
+        self.assertEqual(process.stack_base, ELF64_BOOTSTRAP_STACK_BASE)
+        self.assertEqual(process.stack_top, ELF64_BOOTSTRAP_STACK_TOP)
+        self.assertEqual(len(process.mapped_pages), plan.total_page_count)
+        self.assertEqual(process.kernel_root_physical, 0x900000)
+        self.assertEqual(len(process.kernel_mappings), 3)
+        self.assertTrue(process.direct_map_verified)
+        self.assertTrue(process.boot_map_verified)
+        self.assertFalse(process.cr3_switched)
+        self.assertFalse(process.activation_ready)
+
+    def test_m210_retained_process_root_requires_supervisor_kernel_map_proof(self) -> None:
+        bss = dict(DEFAULT_LOAD, p_vaddr=0x401000, p_filesz=0,
+                   p_memsz=16, p_flags=ELF64_PF_R | ELF64_PF_W)
+        stack = dict(DEFAULT_LOAD, p_vaddr=ELF64_BOOTSTRAP_STACK_BASE,
+                     p_filesz=0, p_memsz=ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE,
+                     p_flags=ELF64_PF_R | ELF64_PF_W)
+        plan = build_page_plan(build_load_plan(make_elf(loads=[DEFAULT_LOAD, bss, stack])))
+        _prepared, initial = build_initial_stack(plan, materialize_page_backing(make_elf(loads=[DEFAULT_LOAD, bss, stack]), plan))
+        mapped = map_page_backing(plan, (0x200000, 0x300000, 0x400000))
+        base = dict(
+            root_physical=0x800000, root_set_generation=1,
+            active_root_physical=0x900000, kernel_root_physical=0x900000,
+            direct_map_verified=True, boot_map_verified=True,
+        )
+        direct = MappedPage(0xFFFF800000200000, 0x200000,
+                            ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX)
+        identity = MappedPage(0x100000, 0x100000, 0)
+        with self.assertRaises(ElfPlanError):
+            retain_process_root(plan, initial, mapped, **base)
+        bad_kernel_root = dict(base)
+        bad_kernel_root["kernel_root_physical"] = 0xA00000
+        with self.assertRaises(ElfPlanError):
+            retain_process_root(
+                plan, initial, mapped, **bad_kernel_root,
+                kernel_mappings=(direct, identity),
+            )
+        bad_kernel_alias = dict(base)
+        bad_kernel_alias["active_root_physical"] = mapped[0].physical_address
+        bad_kernel_alias["kernel_root_physical"] = mapped[0].physical_address
+        with self.assertRaises(ElfPlanError):
+            retain_process_root(
+                plan, initial, mapped, **bad_kernel_alias,
+                kernel_mappings=(direct, identity),
+            )
+        with self.assertRaises(ElfPlanError):
+            retain_process_root(
+                plan, initial, mapped, **base,
+                kernel_mappings=(
+                    MappedPage(direct.virtual_address, direct.physical_address,
+                               ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX),
+                    identity,
+                ),
+            )
+        with self.assertRaises(ElfPlanError):
+            retain_process_root(
+                plan, initial, mapped, **base,
+                kernel_mappings=(
+                    MappedPage(direct.virtual_address, direct.physical_address,
+                               ELF64_PAGE_MAP_WRITE),
+                    identity,
+                ),
+            )
+        with self.assertRaises(ElfPlanError):
+            retain_process_root(
+                plan, initial, mapped, **base,
+                kernel_mappings=(direct, MappedPage(0x400000, 0x400000, 0)),
+            )
+        bad_direct_proof = dict(base)
+        bad_direct_proof["direct_map_verified"] = False
+        with self.assertRaises(ElfPlanError):
+            retain_process_root(
+                plan, initial, mapped, **bad_direct_proof,
+                kernel_mappings=(direct, identity),
+            )
+        bad_boot_proof = dict(base)
+        bad_boot_proof["boot_map_verified"] = False
+        with self.assertRaises(ElfPlanError):
+            retain_process_root(
+                plan, initial, mapped, **bad_boot_proof,
+                kernel_mappings=(direct, identity),
+            )
+
+    def test_m210_retained_process_root_rejects_active_or_incomplete_roots(self) -> None:
+        bss = dict(DEFAULT_LOAD, p_vaddr=0x401000, p_filesz=0,
+                   p_memsz=16, p_flags=ELF64_PF_R | ELF64_PF_W)
+        stack = dict(DEFAULT_LOAD, p_vaddr=ELF64_BOOTSTRAP_STACK_BASE,
+                     p_filesz=0, p_memsz=ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE,
+                     p_flags=ELF64_PF_R | ELF64_PF_W)
+        image = make_elf(loads=[DEFAULT_LOAD, bss, stack])
+        plan = build_page_plan(build_load_plan(image))
+        _prepared, initial = build_initial_stack(plan, materialize_page_backing(image, plan))
+        mapped = map_page_backing(plan, (0x200000, 0x300000, 0x400000))
+        with self.assertRaises(ElfPlanError):
+            retain_process_root(
+                plan, initial, mapped,
+                root_physical=0x800000, root_set_generation=1,
+                active_root_physical=0x800000,
+            )
+        with self.assertRaises(ElfPlanError):
+            retain_process_root(
+                plan, initial, mapped[:-1],
+                root_physical=0x800000, root_set_generation=1,
+                active_root_physical=0x900000,
+            )
+        with self.assertRaises(ElfPlanError):
+            retain_process_root(
+                plan, initial, mapped,
+                root_physical=mapped[0].physical_address, root_set_generation=1,
+                active_root_physical=0x900000,
+            )
+        altered = list(mapped)
+        altered[0] = MappedPage(
+            altered[0].virtual_address, altered[0].physical_address,
+            ELF64_PAGE_MAP_USER | ELF64_PAGE_MAP_WRITE | ELF64_PAGE_MAP_NX,
+        )
+        with self.assertRaises(ElfPlanError):
+            retain_process_root(
+                plan, initial, altered,
+                root_physical=0x800000, root_set_generation=1,
+                active_root_physical=0x900000,
+            )
 
     def test_m209_rejects_overlapping_physical_backing_extents(self) -> None:
         second = dict(

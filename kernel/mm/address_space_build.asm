@@ -25,6 +25,8 @@ EXTERN paging_space_register_verified
 EXTERN paging_walk_virtual
 EXTERN paging_space_seal_for_activation
 EXTERN paging_space_validate_pair
+EXTERN paging_space_validate_ledger
+EXTERN page_allocator_validate_mapping_owner_claim
 EXTERN paging_global_lock_try_acquire
 EXTERN paging_global_lock_release
 EXTERN paging_root_set_validate_locked
@@ -73,8 +75,8 @@ GLOBAL address_space_build_inactive
 GLOBAL address_space_build_validate_mapping_owner
 
 ; RDI=physical page, ESI=owner ID, EDX=map flags, RCX=ADDRESS_SPACE_MAPPING_OWNER_CONTEXT *.
-; Allocator-owned M173 pages use the allocator ledger; boot-continuity owners
-; are validated against the exact immutable BOOT_MAP_PLAN_INFO range set.
+; User-image rows are checked against allocator ownership; boot-continuity
+; owners are checked against the immutable BOOT_MAP_PLAN_INFO range set.
 address_space_build_validate_mapping_owner:
     inc dword [rel address_space_build_owner_call_count]
     mov dword [rel address_space_build_owner_detail], 1
@@ -133,6 +135,8 @@ address_space_build_validate_mapping_owner:
     jmp .mapping_owner_done_yes
 
 .mapping_owner_classify:
+    cmp r13d, PAGE_OWNER_USER_IMAGE
+    je .mapping_owner_user_image
     cmp r13d, PAGE_OWNER_AP_CPU_LOCAL
     jbe .mapping_owner_allocator
     mov r15, [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.boot_map_context]
@@ -211,6 +215,16 @@ address_space_build_validate_mapping_owner:
     inc ebp
     jmp .mapping_owner_boot_range_loop
 
+.mapping_owner_user_image:
+    mov rdi, r12
+    mov esi, r13d
+    mov edx, r14d
+    mov rcx, [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.allocator_info]
+    call page_allocator_validate_mapping_owner_claim
+    cmp eax, 1
+    je .mapping_owner_done_yes
+    jmp .mapping_owner_done_no
+
 .mapping_owner_allocator:
     mov rdi, r12
     mov esi, r13d
@@ -250,21 +264,25 @@ address_space_build_inactive:
     push r14
     push r15
     mov rbx, rdi
-    mov dword [rel address_space_build_stage], 1
+    mov dword [rel address_space_build_stage], 0x101
     cmp dword [rbx + ADDRESS_SPACE_BUILD_CONTEXT.flags], ADDRESS_SPACE_BUILD_CONTEXT_VALID
     jne .bad_context
+    mov dword [rel address_space_build_stage], 0x102
     cmp dword [rbx + ADDRESS_SPACE_BUILD_CONTEXT.reserved], 0
     jne .bad_context
+    mov dword [rel address_space_build_stage], 0x103
     mov r12, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.direct_map_context]
     test r12, r12
     jz .bad_context
     test r12, 7
     jnz .bad_context
+    mov dword [rel address_space_build_stage], 0x104
     mov r13, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.boot_map_context]
     test r13, r13
     jz .bad_context
     test r13, 7
     jnz .bad_context
+    mov dword [rel address_space_build_stage], 0x105
     mov rax, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
     test rax, rax
     jz .bad_context
@@ -282,6 +300,7 @@ address_space_build_inactive:
     test r13, 7
     jnz .bad_context
     ; Both stages must target the exact same PAGING_INFO and hence root.
+    mov dword [rel address_space_build_stage], 0x106
     mov rax, [r12 + DIRECT_MAP_INSTALL_CONTEXT.target_paging_info]
     test rax, rax
     jz .root_error
@@ -291,23 +310,29 @@ address_space_build_inactive:
     jnz .root_error
     ; The mapping-owner validator context binds allocator-owned smoke pages
     ; and boot-map ranges for both ledger registration and later unmapping.
+    mov dword [rel address_space_build_stage], 0x107
     mov rdx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.mapping_owner_context]
     test rdx, rdx
     jz .bad_context
     test rdx, 7
     jnz .bad_context
+    mov dword [rel address_space_build_stage], 0x108
     cmp dword [rdx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.flags], ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID
     jne .bad_context
     cmp dword [rdx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.reserved], 0
     jne .bad_context
+    mov dword [rel address_space_build_stage], 0x109
     mov rcx, [r12 + DIRECT_MAP_INSTALL_CONTEXT.page_allocator_info]
     cmp rcx, [rdx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.allocator_info]
     jne .bad_context
+    mov dword [rel address_space_build_stage], 0x10A
     cmp r13, [rdx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.boot_map_context]
     jne .bad_context
     ; Require a fresh, initialized ledger for this same inactive root before
     ; either installer mutates the page tables.
+    mov dword [rel address_space_build_stage], 0x10B
     mov r14, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_info]
+    mov dword [rel address_space_build_stage], 0x10C
     mov r15, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.paging_space_context]
     test r14, r14
     jz .bad_context
@@ -317,15 +342,28 @@ address_space_build_inactive:
     jnz .bad_context
     test r15, 7
     jnz .bad_context
+    mov dword [rel address_space_build_stage], 0x10D
     cmp [r15 + PAGING_SPACE_CONTEXT.target_paging_info], rax
     jne .bad_context
     test dword [r14 + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_VALID
     jz .bad_context
-    cmp dword [r14 + PAGING_SPACE_INFO.mapping_count], 0
-    jne .bad_context
     mov rdx, [rax + PAGING_INFO.root_physical]
     cmp rdx, [r14 + PAGING_SPACE_INFO.root_physical]
     jne .bad_context
+    mov dword [rel address_space_build_stage], 0x10E
+    mov rdi, r14
+    mov rsi, r15
+    call paging_space_validate_pair
+    test eax, eax
+    jnz .bad_context
+    mov dword [rel address_space_build_stage], 0x10F
+    mov rdi, r14
+    mov rsi, r15
+    call paging_space_validate_ledger
+    test eax, eax
+    jnz .bad_context
+    mov rax, [r12 + DIRECT_MAP_INSTALL_CONTEXT.target_paging_info]
+    mov rdx, [rax + PAGING_INFO.root_physical]
     mov rcx, [rbx + ADDRESS_SPACE_BUILD_CONTEXT.build_info]
     mov [rcx + ADDRESS_SPACE_BUILD_INFO.root_physical], rdx
     mov dword [rcx + ADDRESS_SPACE_BUILD_INFO.flags], ADDRESS_SPACE_BUILD_FLAG_VALID | ADDRESS_SPACE_BUILD_FLAG_STARTED
@@ -438,8 +476,7 @@ address_space_build_inactive:
     jne .ledger_error
     test dword [r14 + PAGING_SPACE_INFO.flags], PAGING_SPACE_FLAG_VALID
     jz .ledger_error
-    cmp dword [r14 + PAGING_SPACE_INFO.mapping_count], 0
-    jne .ledger_error
+    ; Retain existing user-image ledger rows while appending boot mappings.
     ; Preserve the M173 table-owner callback/cookie already registered with
     ; the root inventory. It validates the allocator ledger without requiring
     ; the global mutation lock, so paging_space_validate_pair can run before
@@ -741,9 +778,9 @@ address_space_build_verify_transition_state:
     mov [rsp], rax              ; caller's current stack pointer
     mov dword [rel address_space_activation_stage_record], 51
 
-    ; The current descriptor image is a five-slot GDT: null, code, data, and
-    ; a 16-byte TSS descriptor occupying the final two 8-byte slots.
-    cmp word [r12 + BSP_TRANSITION_STATE.gdtr_limit], 39
+    ; The descriptor image has seven slots: null, ring-0 CS/DS, ring-3 DS/CS,
+    ; and a 16-byte TSS descriptor occupying the final two slots.
+    cmp word [r12 + BSP_TRANSITION_STATE.gdtr_limit], BSP_GDT_BYTE_SIZE - 1
     jb .transition_bad_record
     mov dword [rel address_space_activation_stage_record], 71
     cmp word [r12 + BSP_TRANSITION_STATE.idtr_limit], 4095
@@ -1536,8 +1573,8 @@ address_space_build_verify_descriptor_state:
     mov [rsp + 16], rax
     mov dword [rel address_space_activation_stage_record], 43
 
-    ; This bootstrap GDT has exactly five 8-byte slots, including a 16-byte
-    ; 64-bit TSS descriptor at selector 0x18.
+    ; This bootstrap GDT has exactly seven 8-byte slots: kernel/user code+data
+    ; descriptors followed by the 16-byte TSS descriptor at selector 0x28.
     cmp word [r12 + BSP_TRANSITION_STATE.gdtr_limit], BSP_GDT_BYTE_SIZE - 1
     jne .descriptor_invalid
     cmp word [r12 + BSP_TRANSITION_STATE.idtr_limit], BSP_IDT_BYTE_SIZE - 1
@@ -1577,6 +1614,12 @@ address_space_build_verify_descriptor_state:
     jne .descriptor_invalid
     mov rax, BSP_GDT_DATA_DESCRIPTOR
     cmp [rbp + 16], rax
+    jne .descriptor_invalid
+    mov rax, BSP_GDT_USER_DATA_DESCRIPTOR
+    cmp [rbp + BSP_GDT_USER_DATA_DESCRIPTOR_OFFSET], rax
+    jne .descriptor_invalid
+    mov rax, BSP_GDT_USER_CODE_DESCRIPTOR
+    cmp [rbp + BSP_GDT_USER_CODE_DESCRIPTOR_OFFSET], rax
     jne .descriptor_invalid
     mov dword [rel address_space_activation_stage_record], 101
 
