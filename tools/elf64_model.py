@@ -1485,6 +1485,7 @@ def linux_ext4_root_lookup(
     if directory_size < 0 or directory_size > len(directory_block):
         return -LINUX_EIO
     offset = 0
+    found_inode = 0
     while offset < directory_size:
         if directory_size - offset < 8:
             return -LINUX_EIO
@@ -1515,10 +1516,10 @@ def linux_ext4_root_lookup(
             return -LINUX_EIO
         if inode and name_length == len(name):
             entry_name = directory_block[offset + 8:offset + 8 + name_length]
-            if entry_name == name:
-                return inode
+            if entry_name == name and not found_inode:
+                found_inode = inode
         offset += record_length
-    return -LINUX_ENOENT
+    return found_inode if found_inode else -LINUX_ENOENT
 
 
 LINUX_EXT4_ROOT_DIRECTORY_SIZE = 4096
