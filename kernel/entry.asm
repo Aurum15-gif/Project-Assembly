@@ -7419,6 +7419,12 @@ kernel_user_exit_handler:
     je .sys_sched_getaffinity
     cmp rax, LINUX_SYS_MPROTECT
     je .sys_memory_hint
+    cmp rax, LINUX_SYS_PKEY_MPROTECT
+    je .sys_pkey_mprotect
+    cmp rax, LINUX_SYS_PKEY_ALLOC
+    je .sys_pkey_alloc
+    cmp rax, LINUX_SYS_PKEY_FREE
+    je .sys_dup_einval
     cmp rax, LINUX_SYS_MADVISE
     je .sys_memory_hint
     cmp rax, LINUX_SYS_LSEEK
@@ -9090,6 +9096,22 @@ kernel_user_exit_handler:
     jb .sys_write_pipe_copy
     add [r13 + LINUX_PIPE_COUNT_OFFSET], r14d
     mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_pkey_mprotect:
+    ; M313: no protection keys; only pkey -1 (plain mprotect) is accepted.
+    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], -1
+    jne .sys_dup_einval
+    jmp .sys_memory_hint
+
+.sys_pkey_alloc:
+    ; M313: flags and access rights must be valid; no keys are available.
+    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 0
+    jne .sys_dup_einval
+    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], 3
+    ja .sys_dup_einval
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSPC
     xor eax, eax
     jmp .user_exit_return
 

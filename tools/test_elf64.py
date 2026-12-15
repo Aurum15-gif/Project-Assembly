@@ -6,6 +6,11 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_EINVAL,
+    LINUX_ENOSPC,
+    LINUX_SYS_PKEY_ALLOC,
+    LINUX_SYS_PKEY_FREE,
+    LINUX_SYS_PKEY_MPROTECT,
     ELF64_EM_X86_64,
     ELF64_EHDR_SIZE,
     ELF64_ET_EXEC,
@@ -1491,6 +1496,16 @@ class BootstrapSyscallTests(unittest.TestCase):
                 self.assertEqual(d(1, 0), -29)
                 self.assertEqual(d(7, 0), -9)
                 self.assertEqual(d(7, (1 << 64) - 1), -22)
+
+    def test_pkeys_are_unavailable(self) -> None:
+        state = BootstrapSyscallState()
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_PKEY_ALLOC, arg0=0, arg1=0).return_value, -LINUX_ENOSPC)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_PKEY_ALLOC, arg0=1, arg1=0).return_value, -LINUX_EINVAL)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_PKEY_ALLOC, arg0=0, arg1=4).return_value, -LINUX_EINVAL)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_PKEY_FREE, arg0=0).return_value, -LINUX_EINVAL)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_PKEY_MPROTECT, arg0=0x1000, arg3=-1).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_PKEY_MPROTECT, arg0=0x1001, arg3=-1).return_value, -LINUX_EINVAL)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_PKEY_MPROTECT, arg0=0x1000, arg3=1).return_value, -LINUX_EINVAL)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
