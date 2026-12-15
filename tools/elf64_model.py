@@ -1560,7 +1560,7 @@ class BootstrapSyscallState:
                     if self.directories[base_kind[1]].inode != 2:
                         return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
             component = path_bytes[1:] if absolute else path_bytes
-            is_root = path_bytes == b"/"
+            is_root = path_bytes == b"/" or component in (b".", b"..")
             if not is_root and (not component or b"/" in component):
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
             if is_root:
