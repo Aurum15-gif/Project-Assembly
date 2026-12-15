@@ -347,3 +347,4 @@ Notes:
 | M332 | mbind for one NUMA node (validates range and nodemask, keeps task policy) | main commits |
 | M333 | migrate_pages for one NUMA node (pid and nodemask checks, moves nothing) | main commits |
 | M334 | move_pages for one NUMA node (per-page status, MOVE_ALL needs CAP_SYS_NICE) | main commits |
+| M335 | set_mempolicy_home_node for one NUMA node | main commits |

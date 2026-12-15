@@ -742,6 +742,7 @@ LINUX_SYS_SET_MEMPOLICY = 238
 LINUX_SYS_MBIND = 237
 LINUX_SYS_MIGRATE_PAGES = 256
 LINUX_SYS_MOVE_PAGES = 279
+LINUX_SYS_SET_MEMPOLICY_HOME_NODE = 450
 LINUX_CAP_SYS_NICE = 23
 LINUX_SYS_GETUID = 102
 LINUX_SYS_GETGID = 104
@@ -2783,6 +2784,11 @@ class BootstrapSyscallState:
                     value = linux_rlimit(arg1).to_bytes(8, "little")
                     return BootstrapSyscallResult(True, return_value=0, output=value * 2)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+        if syscall_number == LINUX_SYS_SET_MEMPOLICY_HOME_NODE:
+            # M335: node 0 only; no range has a bind policy to update.
+            if arg3 or arg2 or arg0 & 0xFFF or arg0 + arg1 >= 1 << 64:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            return BootstrapSyscallResult(True, return_value=0)
         if syscall_number == LINUX_SYS_MOVE_PAGES:
             # M334: one NUMA node; reports where pages are, moves nothing.
             flags = arg5 & 0xFFFFFFFF
