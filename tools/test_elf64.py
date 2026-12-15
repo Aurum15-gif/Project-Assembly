@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_FUTEX2_WAIT,
     LINUX_SYS_ADD_KEY,
     LINUX_SYS_REQUEST_KEY,
     LINUX_SYS_KEYCTL,
@@ -148,6 +149,7 @@ from elf64_model import (
     ELF64_BOOTSTRAP_TEST_STDOUT_FD,
     LINUX_EBADF,
     LINUX_EFAULT,
+    LINUX_ETIMEDOUT,
     LINUX_EAGAIN,
     LINUX_INIT_PID,
     LINUX_E2BIG,
@@ -2229,6 +2231,18 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(d(LINUX_SYS_REQUEST_KEY, arg0=0x1000), -LINUX_ENOSYS)
         self.assertEqual(d(LINUX_SYS_KEYCTL, arg0=33), -LINUX_EOPNOTSUPP)
         self.assertEqual(d(LINUX_SYS_KEYCTL, arg0=0), -LINUX_ENOSYS)
+
+    def test_futex2_wait(self) -> None:
+        state = BootstrapSyscallState()
+        mem = {"readable_ranges": ((0x1000, 0x2000),), "user_memory": {0x1000: (7).to_bytes(4, "little") + bytes(0xFFC)}}
+        d = lambda **kw: self._dispatch(state, syscall_number=LINUX_SYS_FUTEX2_WAIT, **{"arg2": 0xFFFFFFFF, "arg3": 0x82, "arg5": 1, **kw}, **mem).return_value
+        self.assertEqual(d(arg0=0x1000, arg1=7, arg3=3), -LINUX_EINVAL)
+        self.assertEqual(d(arg0=0x1002, arg1=7), -LINUX_EINVAL)
+        self.assertEqual(d(arg0=0x1000, arg1=7, arg2=0), -LINUX_EINVAL)
+        self.assertEqual(d(arg0=0x1000, arg1=7, arg5=2), -LINUX_EINVAL)
+        self.assertEqual(d(arg0=0x9000, arg1=7), -LINUX_EFAULT)
+        self.assertEqual(d(arg0=0x1000, arg1=8), -LINUX_EAGAIN)
+        self.assertEqual(d(arg0=0x1000, arg1=7), -LINUX_ETIMEDOUT)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

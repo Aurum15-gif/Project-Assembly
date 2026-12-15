@@ -383,3 +383,4 @@ Notes:
 | M368 | bpf (CAP_BPF or CAP_SYS_ADMIN -EPERM, attr size -E2BIG, attr -EFAULT; no BPF, -ENOSYS) | main commits |
 | M369 | io_uring_setup/enter/register (entries and params checks; rings not yet, -ENOSYS; non-ring fds -EOPNOTSUPP) | main commits |
 | M370 | add_key / request_key / keyctl (payload -E2BIG/-EFAULT, type -EFAULT, unknown keyctl op -EOPNOTSUPP; no keyrings, -ENOSYS) | main commits |
+| M371 | futex_wait (futex2 flag/mask/clock -EINVAL, -EFAULT, changed value -EAGAIN, else -ETIMEDOUT on the only thread) | main commits |

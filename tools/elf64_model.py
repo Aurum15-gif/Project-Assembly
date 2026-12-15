@@ -802,6 +802,7 @@ LINUX_SYS_IO_URING_REGISTER = 427
 LINUX_SYS_ADD_KEY = 248
 LINUX_SYS_REQUEST_KEY = 249
 LINUX_SYS_KEYCTL = 250
+LINUX_SYS_FUTEX2_WAIT = 455
 LINUX_CAP_BPF = 39
 LINUX_SYS_LANDLOCK_CREATE_RULESET = 444
 LINUX_SYS_LANDLOCK_RESTRICT_SELF = 446
@@ -1644,6 +1645,18 @@ class BootstrapSyscallState:
             self.exited = True
             self.exit_status = 128 + signal
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
+        if syscall_number == LINUX_SYS_FUTEX2_WAIT:
+            # M371: futex_wake rules plus clockid; one thread, so a match times out.
+            if arg3 & ~128 != 2 or arg0 & 3 or not arg2 & 0xFFFFFFFF or arg5 > 1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            for start, limit in readable_ranges:
+                if start <= arg0 and arg0 + 4 <= limit:
+                    data = (user_memory or {}).get(start, b"")
+                    word = int.from_bytes(data[arg0 - start:arg0 - start + 4].ljust(4, b"\0"), "little")
+                    if word != (arg1 & 0xFFFFFFFF):
+                        return BootstrapSyscallResult(True, return_value=-LINUX_EAGAIN)
+                    return BootstrapSyscallResult(True, return_value=-LINUX_ETIMEDOUT)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number in (LINUX_SYS_ADD_KEY, LINUX_SYS_REQUEST_KEY):
             # M370: payload and type checks; no keyrings yet.
             if syscall_number == LINUX_SYS_ADD_KEY:
