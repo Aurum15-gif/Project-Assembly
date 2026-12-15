@@ -769,6 +769,11 @@ LINUX_SYS_DUP2 = 33
 LINUX_SYS_DUP3 = 292
 LINUX_SYS_RT_SIGPENDING = 127
 LINUX_SIGSET_BYTES = 8
+LINUX_SYS_GETPRIORITY = 140
+LINUX_SYS_SETPRIORITY = 141
+LINUX_PRIO_USER = 2
+LINUX_NICE_MIN = -20
+LINUX_NICE_MAX = 19
 LINUX_O_CLOEXEC = 0x80000
 LINUX_EMFILE = 24
 LINUX_NSIG = 64
@@ -870,6 +875,7 @@ class BootstrapSyscallState:
     clear_child_tid: int = 0
     robust_list_head: int = 0
     umask: int = 0o022
+    nice: int = 0
     total_pages: int = 0
     free_pages: int = 0
     altstack: tuple[int, int, int] = (0, 2, 0)  # (ss_sp, ss_flags, ss_size); SS_DISABLE
@@ -1281,6 +1287,19 @@ class BootstrapSyscallState:
             if arg0 not in (0, 1, 2):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
+        if syscall_number in (LINUX_SYS_GETPRIORITY, LINUX_SYS_SETPRIORITY):
+            # M264: one process (pid/pgrp 1, uid 0) with one nice value.
+            if arg0 > LINUX_PRIO_USER:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            allowed = (0,) if arg0 == LINUX_PRIO_USER else (0, LINUX_INIT_PID)
+            if arg1 not in allowed:
+                return BootstrapSyscallResult(True, return_value=-LINUX_ESRCH)
+            if syscall_number == LINUX_SYS_GETPRIORITY:
+                return BootstrapSyscallResult(True, return_value=20 - self.nice)
+            value = arg2 & 0xFFFFFFFF
+            value = value - (1 << 32) if value & 0x80000000 else value
+            self.nice = max(LINUX_NICE_MIN, min(LINUX_NICE_MAX, value))
+            return BootstrapSyscallResult(True, return_value=0)
         if syscall_number == LINUX_SYS_RT_SIGPENDING:
             # M263: self-sent signals act at once, so nothing is ever pending.
             if arg1 > LINUX_SIGSET_BYTES:

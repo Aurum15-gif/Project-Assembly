@@ -7145,6 +7145,10 @@ kernel_user_exit_handler:
     je .sys_dup3
     cmp rax, LINUX_SYS_RT_SIGPENDING
     je .sys_rt_sigpending
+    cmp rax, LINUX_SYS_GETPRIORITY
+    je .sys_priority
+    cmp rax, LINUX_SYS_SETPRIORITY
+    je .sys_priority
     cmp rax, LINUX_SYS_GETPGRP
     je .sys_ret_init_pid
     cmp rax, LINUX_SYS_GETPGID
@@ -7994,6 +7998,43 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EBADF
     xor eax, eax
     jmp .user_exit_return
+
+.sys_priority:
+    ; M264: get/setpriority(which, who[, prio]). One process: pid and pgrp
+    ; 1 (or 0 = self), uid 0 for PRIO_USER. One nice value, clamped to
+    ; [-20, 19]; getpriority returns 20 - nice.
+    mov rdx, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp rdx, LINUX_PRIO_USER
+    ja .sys_dup_einval
+    mov rcx, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test rcx, rcx
+    jz .sys_priority_target_ok
+    cmp rdx, LINUX_PRIO_USER
+    je .sys_priority_esrch
+    cmp rcx, LINUX_INIT_PID
+    je .sys_priority_target_ok
+.sys_priority_esrch:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESRCH
+    xor eax, eax
+    jmp .user_exit_return
+.sys_priority_target_ok:
+    cmp rax, LINUX_SYS_SETPRIORITY
+    je .sys_setpriority
+    mov eax, 20
+    sub eax, [rel kernel_user_nice]
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+.sys_setpriority:
+    movsxd rax, dword [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov rcx, LINUX_NICE_MIN
+    cmp rax, rcx
+    cmovl rax, rcx
+    mov rcx, LINUX_NICE_MAX
+    cmp rax, rcx
+    cmovg rax, rcx
+    mov [rel kernel_user_nice], eax
+    jmp .sys_ret_zero
 
 .sys_rt_sigpending:
     ; M263: rt_sigpending(set, sigsetsize). Self-sent signals take effect
@@ -9189,6 +9230,7 @@ kernel_user_altstack_new_sp: resq 1
 kernel_user_altstack_new_size: resq 1
 kernel_user_altstack_new_flags: resd 1
 kernel_user_umask_xor: resd 1
+kernel_user_nice: resd 1
 alignb 16
 
 alignb 8
