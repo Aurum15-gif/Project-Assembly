@@ -808,6 +808,8 @@ LINUX_STATX_RESERVED = 0x80000000
 LINUX_STATX_BASIC_STATS = 0x7FF
 LINUX_TTY_RDEV_MAJOR = 136
 LINUX_SYS_GETCPU = 309
+LINUX_SYS_MEMBARRIER = 324
+LINUX_MEMBARRIER_SUPPORTED = 25
 LINUX_O_CLOEXEC = 0x80000
 LINUX_EMFILE = 24
 LINUX_NSIG = 64
@@ -920,6 +922,7 @@ class BootstrapSyscallState:
     robust_list_head: int = 0
     umask: int = 0o022
     nice: int = 0
+    membarrier_registered: bool = False
     comm: bytes = b"init"
     total_pages: int = 0
     free_pages: int = 0
@@ -1322,6 +1325,22 @@ class BootstrapSyscallState:
             if arg0 & 0xFFF:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             return BootstrapSyscallResult(True, return_value=0)
+        if syscall_number == LINUX_SYS_MEMBARRIER:
+            # M273: one CPU, so every barrier is already satisfied once the
+            # command is valid. QUERY lists GLOBAL and PRIVATE_EXPEDITED.
+            command, flags = arg0 & 0xFFFFFFFF, arg1 & 0xFFFFFFFF
+            if flags:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if command == 0:
+                return BootstrapSyscallResult(True, return_value=LINUX_MEMBARRIER_SUPPORTED)
+            if command == 1:
+                return BootstrapSyscallResult(True, return_value=0)
+            if command == 16:
+                self.membarrier_registered = True
+                return BootstrapSyscallResult(True, return_value=0)
+            if command == 8:
+                return BootstrapSyscallResult(True, return_value=0 if self.membarrier_registered else -LINUX_EPERM)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
         if syscall_number == LINUX_SYS_GETCPU:
             # M272: the process runs on CPU 0, NUMA node 0; NULL pointers skip.
             output = b""

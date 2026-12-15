@@ -912,6 +912,18 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(0x10, 0).return_value, -LINUX_EFAULT)
         self.assertEqual(call(0, 0x70003FFE).return_value, -LINUX_EFAULT)
 
+    def test_membarrier_on_one_cpu(self) -> None:
+        state = BootstrapSyscallState()
+        def call(a0, a1=0):
+            return self._dispatch(state, syscall_number=324, arg0=a0, arg1=a1, arg2=0).return_value
+        self.assertEqual(call(0), 25)
+        self.assertEqual(call(1), 0)
+        self.assertEqual(call(8), -1)
+        self.assertEqual(call(16), 0)
+        self.assertEqual(call(8), 0)
+        self.assertEqual(call(2), -22)
+        self.assertEqual(call(0, 1), -22)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):
