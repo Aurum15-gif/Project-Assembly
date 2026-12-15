@@ -5718,8 +5718,10 @@ ext4_load_inode:
 ext4_inode_map_leaf_block:
     test rdi, rdi
     jz .map_bad
-    cmp rsi, 0xFFFFFFFF                    ; ext4 logical block numbers are u32
-    ja .map_bad
+    mov rax, rsi
+    shr rax, 32
+    test eax, eax                            ; ext4 logical block numbers are u32
+    jnz .map_bad
     test dword [rdi + EXT4_INODE_FLAGS], EXT4_EXTENTS_FL
     jz .map_bad
     lea r8, [rdi + EXT4_INODE_BLOCK]
