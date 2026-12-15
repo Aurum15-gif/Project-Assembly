@@ -30,6 +30,7 @@ def evaluate_outcomes(outcomes: Mapping[str, str]) -> tuple[bool, list[str]]:
 
     post_boot_test_steps = (
         "qemu-user-write-return-test",
+        "qemu-user-exit-status-test",
         "qemu-nmi-test",
         "qemu-mce-test",
         "qemu-double-fault-test",
@@ -86,6 +87,7 @@ def main() -> int:
     """Read GitHub Actions step outcomes and enforce the final gate."""
     post_boot_test_steps = (
         "qemu-user-write-return-test",
+        "qemu-user-exit-status-test",
         "qemu-nmi-test",
         "qemu-mce-test",
         "qemu-double-fault-test",

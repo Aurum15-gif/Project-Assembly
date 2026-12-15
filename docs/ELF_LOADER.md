@@ -211,6 +211,16 @@ it rejects either CPL3 success marker and requires QEMU to remain halted. The
 normal build ESP is never patched. This is a runtime check of the fixture's
 failure branch, not a production syscall change.
 
+M216 adds a second companion negative boot for the fixed exit guard.
+The test copies the ESP to a private temporary tree and changes only the
+embedded user fixture's exit-status immediate from 42 to 43. The kernel must
+reject the unsupported status, return to CPL3, and execute the trailing UD2.
+The validator requires literal `hello\r\n`, vector 6, saved user RIP
+`0x400024`, and saved CS selector `0x23`; it rejects CPL3/exit success
+markers and requires QEMU to remain halted. The original build ESP is not
+modified. The boot is wired into the native-validation outcome gate and report.
+It tests the fixed exit-status guard, not a general process exit API.
+
 The QEMU READY gate requires the literal `hello\r\n` bytes before the
 CPL3 round-trip and user-hello success markers. The Python reference model
 covers successful write/exit ordering and rejects bad pointers, lengths,
@@ -223,9 +233,10 @@ open until QEMU demonstrates the actual user output and exit on boot.
 
 The M212/M213 fixture contains the fixed user-mode hello write, validates the
 returned seven-byte count in CPL3, and exits with status 42 through vector
-`0x80`. M214 adds the negative CPL3 UD2 boot. Both QEMU boots must pass on
-the native validation runner; source and reference-model checks alone do not
-complete Stage 4.
+`0x80`. M214 and M215 verify the bad-write fallback and CPL3 exception
+provenance; M216 verifies rejection of status 43. The normal boot and both
+negative QEMU boots must pass on the native validation runner; source and
+reference-model checks alone do not complete Stage 4.
 
 Beyond that acceptance test, add a general process object and lifecycle,
 reusable user-stack allocation, controlled syscall/exception policy, and an

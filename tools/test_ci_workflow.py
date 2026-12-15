@@ -65,6 +65,8 @@ class NativeValidationWorkflowTests(unittest.TestCase):
             "build/double-fault-test.qemu.stderr.log",
             "build/user-write-return-test.serial.log",
             "build/user-write-return-test.qemu.stderr.log",
+            "build/user-exit-status-test.serial.log",
+            "build/user-exit-status-test.qemu.stderr.log",
         ):
             self.assertIn(artifact, self.source)
 
@@ -73,7 +75,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertIn("if: always()", report_step)
         for step_id in (
             "bootstrap", "doctor", "audit", "boot-tests", "build-transaction",
-            "firmware", "memory", "native-build", "qemu-boot", "qemu-user-write-return-test",
+            "firmware", "memory", "native-build", "qemu-boot", "qemu-user-write-return-test", "qemu-user-exit-status-test",
             "qemu-nmi-test", "qemu-mce-test", "qemu-double-fault-test",
         ):
             with self.subTest(step_id=step_id):
@@ -126,6 +128,15 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertIn("python3 tools/qemu_user_write_return_test.py --timeout 90", step)
         self.assertIn("continue-on-error: true", step)
 
+    def test_qemu_user_exit_status_negative_test_runs_after_normal_qemu_boot(self) -> None:
+        step = self.source.split(
+            "      - name: Verify an invalid CPL3 exit status is rejected", 1
+        )[1].split("      - name:", 1)[0]
+        self.assertIn("id: qemu-user-exit-status-test", step)
+        self.assertIn("steps.qemu-boot.outcome == 'success'", step)
+        self.assertIn("python3 tools/qemu_user_exit_status_test.py --timeout 90", step)
+        self.assertIn("continue-on-error: true", step)
+
     def test_qemu_nmi_delivery_test_runs_only_after_normal_qemu_boot(self) -> None:
         nmi_step = self.source.split("      - name: Inject NMI after readiness and verify fatal vector-2 delivery", 1)[1].split("      - name:", 1)[0]
         self.assertIn("id: qemu-nmi-test", nmi_step)
@@ -156,7 +167,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
         self.assertIn("run: python3 tools/check_ci_outcomes.py", gate)
         for step_id in (
             "bootstrap", "doctor", "audit", "boot-tests", "build-transaction",
-            "firmware", "memory", "native-build", "qemu-boot", "qemu-user-write-return-test",
+            "firmware", "memory", "native-build", "qemu-boot", "qemu-user-write-return-test", "qemu-user-exit-status-test",
             "qemu-nmi-test", "qemu-mce-test",
         ):
             with self.subTest(step_id=step_id):
