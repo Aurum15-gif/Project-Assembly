@@ -58,7 +58,9 @@ ext4/NVMe cache.
   physical block-add overflow rather
   than allowing a wrapped offset to alias an earlier inode.
 - A bounded ext4 dirent scanner validates record lengths, alignment, bounds and
-  name lengths before comparing a single component. It decodes the 8-bit
+  name lengths before comparing a single component. Its assembly helper returns the
+  unsigned 32-bit inode separately from a corruption status, avoiding confusion
+  between valid inode numbers with bit 31 set and negative errno values. It decodes the 8-bit
   name-length/8-bit file-type layout when the ext4 `FILETYPE` incompat feature
   is present, and the legacy 16-bit name-length layout otherwise. Invalid
   file-type values, empty names on active entries, NUL or slash bytes in

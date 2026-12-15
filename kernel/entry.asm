@@ -6045,8 +6045,10 @@ ext4_read_hello:
     lea rdi, [rel ext4_hello_name]
     mov esi, ext4_hello_name_len
     call ext4_root_lookup
+    test edx, edx
+    jnz .hello_fail_6
     test eax, eax
-    jle .hello_fail_6
+    jz .hello_fail_6
     mov edi, eax
     mov [rel ext4_file_inode_pending], edi
     call ext4_load_inode
@@ -6161,8 +6163,9 @@ ext4_read_hello:
     ret
 
 ; M388: resolve one validated root-directory component from the boot-time
-; directory-block cache. RDI=name, ESI=name length; EAX=inode or zero.
-; Only root entries are supported in this first directory-descriptor slice.
+; directory-block cache. RDI=name, ESI=name length; EAX=unsigned inode (zero
+; for a valid miss), EDX=0 for a valid scan or 1 for directory corruption.
+; Keeping status separate preserves the full unsigned ext4 32-bit inode range.
 ext4_root_lookup:
     push r12
     push r13
@@ -6250,10 +6253,12 @@ ext4_root_lookup:
     mov r14d, [r8]
     jmp .root_lookup_next
 .root_lookup_bad:
-    mov eax, -LINUX_EIO
+    xor eax, eax
+    mov edx, 1
     jmp .root_lookup_done
 .root_lookup_missing:
     mov eax, r14d
+    xor edx, edx
 .root_lookup_done:
     pop r14
     pop r13
@@ -9743,8 +9748,9 @@ kernel_user_exit_handler:
     inc r8d
     jmp .sys_open_skip_slashes
 .sys_open_lookup_done:
+    test edx, edx
+    jnz .sys_ret_eio
     test eax, eax
-    js .sys_ret_eio
     jz .sys_ret_enoent
     cmp eax, [rel ext4_file_inode_num]
     jne .sys_ret_enoent

@@ -3994,6 +3994,18 @@ class BootstrapSyscallTests(unittest.TestCase):
             linux_ext4_root_lookup(valid_block, len(valid_block), b"hello.txt", inode_count=12),
             12,
         )
+        # ext4 dirent inode numbers are unsigned 32-bit values. The assembly
+        # lookup must not confuse a valid inode with bit 31 set for -EIO.
+        high_inode = dirent(0x80000001, 12, b"x")
+        self.assertEqual(
+            linux_ext4_root_lookup(high_inode, len(high_inode), b"x", inode_count=0x80000001),
+            0x80000001,
+        )
+        maximum_inode = dirent(0xFFFFFFFF, 12, b"x")
+        self.assertEqual(
+            linux_ext4_root_lookup(maximum_inode, len(maximum_inode), b"x", inode_count=0xFFFFFFFF),
+            0xFFFFFFFF,
+        )
         self.assertEqual(
             linux_ext4_root_lookup(valid_block, len(valid_block), b"hello.txt", inode_count=-1),
             -LINUX_EIO,
