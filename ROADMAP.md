@@ -191,7 +191,8 @@ root-relative `.`/`..` components), and reports cached ext4 file/directory
 metadata through `fstat`/`statx(AT_EMPTY_PATH)` and shared ext4 open-description
 status flags through `fcntl(F_GETFL/F_SETFL)`. The CPL3 check verifies the
 returned flags and `O_NONBLOCK` updates on both the root directory and the
-opened regular file, then closes the directory fd while retaining the file fd. This remains a one-block, one-entry bootstrap, not general
+opened regular file, then closes the directory fd while retaining the file fd.
+This remains a one-block, one-entry bootstrap, not general
 path resolution. The BusyBox test still reports
 `BUSYBOX_NOT_RUN`: nested traversal, arbitrary inode-backed reads,
 `getdents64`, path-based stat, and `execve` are not implemented, so Stage 6
