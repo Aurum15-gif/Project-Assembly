@@ -12511,14 +12511,92 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_lseek:
-    ; M386: regular-file descriptors share a signed 64-bit open offset.
+    ; M386/M388: regular-file offsets and cached-root directory cookies are
+    ; shared by duplicated descriptors in their open-description rows.
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
     and eax, LINUX_FD_TYPE_MASK
     test eax, LINUX_FD_EXT4_READ
+    jnz .sys_lseek_file
+    ; The directory marker overlaps file/pipe/eventfd index bits. Classify
+    ; those object types before treating the marker as a directory handle.
+    test eax, LINUX_FD_EVENTFD
+    jnz .sys_positional_io_espipe
+    test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jnz .sys_positional_io_espipe
+    test eax, LINUX_FD_EXT4_DIR
     jz .sys_positional_io_espipe
+    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea r13, [rel kernel_user_ext4_files]
+    add r13, rax
+    cmp dword [r13 + LINUX_EXT4_FD_IN_USE], 1
+    jne .sys_ret_ebadf
+    cmp qword [r13 + LINUX_EXT4_FD_OFFSET], EXT4_ROOT_INODE
+    jne .sys_ret_ebadf
+    mov r15, [rbx + IRQ_FRAME_RDX_OFFSET]
+    cmp r15, LINUX_SEEK_SET
+    je .sys_lseek_dir_set
+    cmp r15, LINUX_SEEK_CUR
+    je .sys_lseek_dir_cur
+    cmp r15, LINUX_SEEK_END
+    jne .sys_dup_einval
+    mov eax, [rel ext4_dir_size]
+    jmp .sys_lseek_dir_add
+.sys_lseek_dir_set:
+    xor eax, eax
+    jmp .sys_lseek_dir_add
+.sys_lseek_dir_cur:
+    mov rax, [r13 + LINUX_EXT4_FD_DIR_POS]
+.sys_lseek_dir_add:
+    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
+    add rax, r14
+    jo .sys_lseek_overflow
+    test rax, rax
+    js .sys_dup_einval
+    mov r14, rax
+    mov r11d, [rel ext4_dir_size]
+    cmp r11d, 4096
+    ja .sys_lseek_dir_eio
+    cmp r11d, [rel ext4_block_size]
+    ja .sys_lseek_dir_eio
+    cmp r14, r11
+    ja .sys_dup_einval
+    ; Only ext4 record boundaries are valid seek cookies in this bounded
+    ; implementation. Validate every rec_len before accepting the position.
+    xor r9d, r9d
+.sys_lseek_dir_boundary:
+    cmp r9, r14
+    je .sys_lseek_dir_ready
+    ja .sys_lseek_dir_eio
+    mov eax, r11d
+    sub eax, r9d
+    cmp eax, 8
+    jb .sys_lseek_dir_eio
+    lea r8, [rel ext4_root_dir_block]
+    add r8, r9
+    movzx ecx, word [r8 + 4]
+    cmp ecx, 8
+    jb .sys_lseek_dir_eio
+    test ecx, 3
+    jnz .sys_lseek_dir_eio
+    cmp ecx, eax
+    ja .sys_lseek_dir_eio
+    add r9, rcx
+    jmp .sys_lseek_dir_boundary
+.sys_lseek_dir_ready:
+    mov [r13 + LINUX_EXT4_FD_DIR_POS], r14
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
+    xor eax, eax
+    jmp .user_exit_return
+.sys_lseek_dir_eio:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EIO
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_lseek_file:
     and eax, LINUX_FD_PIPE_INDEX_MASK
     imul eax, eax, LINUX_EXT4_FD_SIZE
     lea r13, [rel kernel_user_ext4_files]
