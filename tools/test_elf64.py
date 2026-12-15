@@ -247,6 +247,8 @@ from elf64_model import (
     LINUX_ESRCH,
     LINUX_ESPIPE,
     LINUX_ENOENT,
+    LINUX_EIO,
+    linux_ext4_root_lookup,
     LINUX_EPERM,
     LINUX_ENOSYS,
     LINUX_SYS_EXIT,
@@ -3121,6 +3123,35 @@ class BootstrapSyscallTests(unittest.TestCase):
             arg2=5, writable_ranges=stack,
         )
         self.assertEqual((first.return_value, first.output), (5, ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA[:5]))
+
+    def test_ext4_root_dirent_lookup_reports_corruption_separately(self) -> None:
+        def dirent(inode: int, record_length: int, name: bytes) -> bytes:
+            record = bytearray(record_length)
+            struct.pack_into("<IHB", record, 0, inode, record_length, len(name))
+            record[8:8 + len(name)] = name
+            return bytes(record)
+
+        deleted = dirent(0, 12, b"gone")
+        hello = dirent(12, 20, b"hello.txt")
+        valid_block = deleted + hello
+        self.assertEqual(linux_ext4_root_lookup(valid_block, len(valid_block), b"hello.txt"), 12)
+        self.assertEqual(linux_ext4_root_lookup(valid_block, len(valid_block), b"missing"), -LINUX_ENOENT)
+        self.assertEqual(linux_ext4_root_lookup(valid_block, 0, b"hello.txt"), -LINUX_ENOENT)
+
+        malformed_records = (
+            struct.pack("<IHB", 12, 4, 0) + bytes(1),       # record shorter than header
+            struct.pack("<IHB", 12, 10, 0) + bytes(5),    # unaligned record length
+            struct.pack("<IHB", 12, 20, 0) + bytes(9),    # extends past directory size
+            struct.pack("<IHB", 12, 12, 5) + bytes(5),    # name exceeds record payload
+            bytes(4),                                     # trailing fragment shorter than header
+        )
+        for malformed in malformed_records:
+            with self.subTest(record=malformed):
+                self.assertEqual(
+                    linux_ext4_root_lookup(malformed, len(malformed), b"hello.txt"),
+                    -LINUX_EIO,
+                )
+        self.assertEqual(linux_ext4_root_lookup(valid_block, len(valid_block) + 1, b"hello.txt"), -LINUX_EIO)
 
     def test_ext4_open_description_status_flags_and_fcntl(self) -> None:
         stack = ((0x70000000, 0x70004000),)

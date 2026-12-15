@@ -5818,7 +5818,7 @@ ext4_read_hello:
     mov esi, ext4_hello_name_len
     call ext4_root_lookup
     test eax, eax
-    jz .hello_fail_6
+    jle .hello_fail_6
     mov edi, eax
     mov [rel ext4_file_inode_pending], edi
     call ext4_load_inode
@@ -5961,6 +5961,8 @@ ext4_root_lookup:
     mov eax, [r8]
     jmp .root_lookup_done
 .root_lookup_bad:
+    mov eax, -LINUX_EIO
+    jmp .root_lookup_done
 .root_lookup_missing:
     xor eax, eax
 .root_lookup_done:
@@ -9333,6 +9335,10 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOENT
     xor eax, eax
     jmp .user_exit_return
+.sys_ret_eio:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EIO
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_openat:
     ; M388: absolute paths ignore dirfd; relative paths may use the ext4 root
@@ -9453,6 +9459,7 @@ kernel_user_exit_handler:
     jmp .sys_open_skip_slashes
 .sys_open_lookup_done:
     test eax, eax
+    js .sys_ret_eio
     jz .sys_ret_enoent
     cmp eax, [rel ext4_file_inode_num]
     jne .sys_ret_enoent

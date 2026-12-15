@@ -8,9 +8,10 @@ ext4/NVMe cache.
   its mode, uid/gid, link count, block count and size, and caches its first
   directory block. Root directory size must fit that one cached block.
 - A bounded ext4 dirent scanner validates record lengths, alignment, bounds and
-  name lengths before comparing a single component. The existing
-  `/hello.txt` boot lookup now uses this scanner rather than its own inline
-  dirent loop.
+  name lengths before comparing a single component. Malformed records return
+  `EIO`, distinct from a valid directory with no matching name (`ENOENT`).
+  The existing `/hello.txt` boot lookup uses this scanner rather than its own
+  inline dirent loop.
 - `open("/")` returns a reference-counted ext4 directory descriptor. The
   compact fd encoding supports four directory slots and four regular-file
   slots in the same eight-row ext4 open-description table. Directory rows

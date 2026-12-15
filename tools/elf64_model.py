@@ -706,6 +706,7 @@ LINUX_E2BIG = 7
 LINUX_EXDEV = 18
 LINUX_EINVAL = 22
 LINUX_ENAMETOOLONG = 36
+LINUX_EIO = 5
 LINUX_PATH_MAX = 4096
 LINUX_NAME_MAX = 255
 LINUX_EBUSY = 16
@@ -1242,6 +1243,34 @@ def linux_ext4_dir_stat_bytes(opened: BootstrapDirectory) -> bytes:
     buf[56:60] = opened.block_size.to_bytes(4, "little")
     buf[64:72] = opened.blocks.to_bytes(8, "little")
     return bytes(buf)
+
+
+def linux_ext4_root_lookup(directory_block: bytes, directory_size: int, name: bytes) -> int:
+    """Return a root dirent inode, -ENOENT for a miss, or -EIO for bad records."""
+    if not name or len(name) > LINUX_NAME_MAX:
+        return -LINUX_ENOENT
+    if directory_size < 0 or directory_size > len(directory_block):
+        return -LINUX_EIO
+    offset = 0
+    while offset < directory_size:
+        if directory_size - offset < 8:
+            return -LINUX_EIO
+        inode = int.from_bytes(directory_block[offset:offset + 4], "little")
+        record_length = int.from_bytes(directory_block[offset + 4:offset + 6], "little")
+        name_length = directory_block[offset + 6]
+        if (
+            record_length < 8
+            or record_length & 3
+            or offset + record_length > directory_size
+            or name_length > record_length - 8
+        ):
+            return -LINUX_EIO
+        if inode and name_length == len(name):
+            entry_name = directory_block[offset + 8:offset + 8 + name_length]
+            if entry_name == name:
+                return inode
+        offset += record_length
+    return -LINUX_ENOENT
 
 
 @dataclass
