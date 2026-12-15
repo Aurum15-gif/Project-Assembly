@@ -216,6 +216,7 @@ from elf64_model import (
     LINUX_EISDIR,
     LINUX_ENOTDIR,
     LINUX_O_DIRECTORY,
+    LINUX_EXT4_FILE_FD_BASE,
     LINUX_SYS_LSEEK,
     LINUX_AT_FDCWD,
     LINUX_EROFS,
@@ -2870,7 +2871,7 @@ class BootstrapSyscallTests(unittest.TestCase):
             readable_ranges=stack, user_memory=memory,
         )
         self.assertEqual(opened.return_value, 3)
-        self.assertEqual(state.fd_kind[3], ("f", 0))
+        self.assertEqual(state.fd_kind[3], ("f", LINUX_EXT4_FILE_FD_BASE))
         self.assertEqual(self._dispatch(state, syscall_number=72, arg0=3, arg1=3).return_value, 0)
         first = self._dispatch(state, syscall_number=0, arg0=3, arg1=0x70001000, arg2=5, writable_ranges=stack)
         self.assertEqual((first.return_value, first.output), (5, ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA[:5]))
@@ -2881,9 +2882,9 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(rest.output, ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA[5:])
         self.assertEqual(self._dispatch(state, syscall_number=0, arg0=4, arg1=0x70001000, arg2=1, writable_ranges=stack).return_value, 0)
         self.assertEqual(self._dispatch(state, syscall_number=3, arg0=3).return_value, 0)
-        self.assertIn(0, state.regular_files)
+        self.assertIn(LINUX_EXT4_FILE_FD_BASE, state.regular_files)
         self.assertEqual(self._dispatch(state, syscall_number=3, arg0=4).return_value, 0)
-        self.assertNotIn(0, state.regular_files)
+        self.assertNotIn(LINUX_EXT4_FILE_FD_BASE, state.regular_files)
         self.assertEqual(self._dispatch(state, syscall_number=0, arg0=4, arg1=0x70001000, arg2=1, writable_ranges=stack).return_value, -LINUX_EBADF)
 
     def test_ext4_lseek_set_current_end_negative_and_overflow(self) -> None:
@@ -3032,7 +3033,7 @@ class BootstrapSyscallTests(unittest.TestCase):
             readable_ranges=stack, user_memory=memory,
         )
         self.assertEqual(opened.return_value, 4)
-        self.assertEqual(state.fd_kind[4], ("f", 1))
+        self.assertEqual(state.fd_kind[4], ("f", LINUX_EXT4_FILE_FD_BASE))
         file_statx = self._dispatch(
             state, syscall_number=332, arg0=4, arg1=0x70000020,
             arg2=0x1000, arg3=0x7FF, arg4=0x70003000,
