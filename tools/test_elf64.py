@@ -6,6 +6,8 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_KEXEC_LOAD,
+    LINUX_SYS_KEXEC_FILE_LOAD,
     LINUX_SYS_PERF_EVENT_OPEN,
     LINUX_SYS_COPY_FILE_RANGE,
     LINUX_EXDEV,
@@ -2017,6 +2019,16 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_PERF_EVENT_OPEN, arg0=0x1000, arg4=0x10, readable_ranges=ok).return_value, -LINUX_EINVAL)
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_PERF_EVENT_OPEN, arg0=0x5000, arg4=0, readable_ranges=ok).return_value, -LINUX_EFAULT)
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_PERF_EVENT_OPEN, arg0=0x1000, arg4=8, readable_ranges=ok).return_value, -LINUX_ENOENT)
+
+    def test_kexec_is_not_supported(self) -> None:
+        state = BootstrapSyscallState()
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_KEXEC_LOAD, arg1=17).return_value, -LINUX_EINVAL)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_KEXEC_LOAD, arg1=1).return_value, -LINUX_EOPNOTSUPP)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_KEXEC_FILE_LOAD, arg0=1, arg4=0x20).return_value, -LINUX_EINVAL)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_KEXEC_FILE_LOAD, arg0=99, arg4=0).return_value, -LINUX_EBADF)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_KEXEC_FILE_LOAD, arg0=1, arg4=0).return_value, -LINUX_EOPNOTSUPP)
+        state.cap_effective = 0
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_KEXEC_LOAD, arg1=1).return_value, -LINUX_EPERM)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
