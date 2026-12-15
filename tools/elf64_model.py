@@ -743,6 +743,7 @@ LINUX_SYS_MBIND = 237
 LINUX_SYS_MIGRATE_PAGES = 256
 LINUX_SYS_MOVE_PAGES = 279
 LINUX_SYS_MSEAL = 462
+LINUX_SYS_QUOTACTL = 179
 LINUX_SYS_PIDFD_SEND_SIGNAL = 424
 LINUX_SYS_PIDFD_GETFD = 438
 LINUX_SYS_PROCESS_MRELEASE = 448
@@ -2799,6 +2800,14 @@ class BootstrapSyscallState:
             if pidfd_flags[syscall_number] & 0xFFFFFFFF:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+        if syscall_number == LINUX_SYS_QUOTACTL:
+            # M338: no block devices, so no filesystem has quotas.
+            command = arg0 & 0xFFFFFFFF
+            if command & 0xFF >= 3:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if command >> 8 == 0x800001 and arg1 == 0:
+                return BootstrapSyscallResult(True, return_value=0)
+            return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg1, readable_ranges, user_memory))
         if syscall_number == LINUX_SYS_MSEAL:
             # M337: seal a mapped range; nothing is ever remapped.
             length = (arg1 + 0xFFF) & ~0xFFF
