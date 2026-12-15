@@ -425,6 +425,10 @@ endstruc
 %define LINUX_SYS_IOPRIO_SET    251
 %define LINUX_SYS_IOPRIO_GET    252
 %define LINUX_SYS_GET_ROBUST_LIST 274
+%define LINUX_SYS_SETUID       105
+%define LINUX_SYS_SETGID       106
+%define LINUX_CAP_SETGID       6
+%define LINUX_CAP_SETUID       7
 %define LINUX_ENOTDIR          20
 %define LINUX_SYS_FTRUNCATE    77
 %define LINUX_SYS_MINCORE      27

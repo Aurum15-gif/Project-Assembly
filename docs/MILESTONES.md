@@ -307,3 +307,4 @@ Notes:
 | M292 | sched_rr_get_interval (zero quantum; EINVAL/ESRCH/EFAULT checks) | main commits |
 | M293 | ioprio_get/ioprio_set (one I/O priority; NONE/BE/IDLE classes, RT is EPERM; EINVAL/ESRCH checks) | main commits |
 | M294 | get_robust_list (recorded head and 24-byte size for this process; ESRCH/EFAULT) | main commits |
+| M295 | Credentials: setuid/setgid with real/effective/saved IDs, getuid/geteuid/getgid/getegid/getresuid/getresgid read them, Linux capability drop on leaving uid 0 | main commits |
