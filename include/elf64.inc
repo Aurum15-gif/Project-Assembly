@@ -567,7 +567,7 @@ endstruc
 %define LINUX_FD_CLOEXEC_STATE 0x80
 %define LINUX_FD_TYPE_MASK     0x7F
 %define LINUX_FD_EXT4_READ     0x08
-%define LINUX_FD_EXT4_DIR      0x40
+%define LINUX_FD_EXT4_DIR      0x04
 %define LINUX_EXT4_FD_COUNT    8
 %define LINUX_EXT4_FD_SIZE     16
 %define LINUX_EXT4_FD_OFFSET   0
