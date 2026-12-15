@@ -59,7 +59,6 @@ ext4/NVMe cache.
   separators, trailing-slash `ENOTDIR`, empty paths, missing prefixes, and a
   syscall-level `EIO` check proving that a malformed root dirent is detected
   even when the requested component is absent from the one-file cache; the
-  255-byte component-name limit (`ENAMETOOLONG` at 256 bytes),
   255-byte component-name limit (`ENAMETOOLONG` at 256 bytes), directory
   read/readv errors, `O_DIRECTORY`, non-directory dirfds, fcntl status-flag
   reporting and shared updates across dup, poll, ioctl, and descriptor

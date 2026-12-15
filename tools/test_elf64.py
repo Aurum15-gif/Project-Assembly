@@ -249,6 +249,7 @@ from elf64_model import (
     LINUX_ENOENT,
     LINUX_EIO,
     linux_ext4_root_lookup,
+    linux_ext4_fixture_root_directory,
     LINUX_EPERM,
     LINUX_ENOSYS,
     LINUX_SYS_EXIT,
