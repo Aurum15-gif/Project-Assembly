@@ -3080,10 +3080,15 @@ class Ext4ExtentLeafMappingTests(unittest.TestCase):
         self.assertEqual(ext4_map_extent_leaf_block(leaf, 0xFFFF8000), 0xFFFFFFFF8000)
         self.assertEqual(ext4_map_extent_leaf_block(leaf, 0xFFFFFFFF), 0xFFFFFFFFFFFF)
 
+    def test_empty_inline_extent_tree_is_a_sparse_hole(self) -> None:
+        empty_leaf = self._leaf(())
+        self.assertIsNone(ext4_map_extent_leaf_block(empty_leaf, 0))
+        self.assertIsNone(ext4_map_extent_leaf_block(empty_leaf, 0xFFFFFFFF))
+
     def test_rejects_invalid_inline_extent_headers(self) -> None:
         cases = (
             ("bad magic", self._leaf(((0, 1, 0, 10),), magic=0)),
-            ("empty tree", self._leaf(())),
+            ("zero maximum capacity", self._leaf((), maximum=0)),
             ("entries exceed maximum", self._leaf(((0, 1, 0, 10), (1, 1, 0, 20)), maximum=1)),
             ("maximum exceeds inline capacity", self._leaf(((0, 1, 0, 10),), maximum=5)),
             ("indexed extent tree", self._leaf(((0, 1, 0, 10),), depth=1)),
