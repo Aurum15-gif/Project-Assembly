@@ -105,7 +105,7 @@ malformed-hit, and malformed-miss cases. This probe is supplemental and is not
 a run of the repository reference-model test suite.
 
 Supplemental standalone Python probes passed 18 inline-extent assertions,
-13 block-to-LBA assertions, and 28 namespace-format/capacity assertions. The
+13 block-to-LBA assertions, and 29 namespace-format/capacity assertions. The
 namespace cases include NUSE <= NCAP <= NSZE, THINP-dependent NSZE/NCAP
 consistency, a thin-provisioned filesystem address range larger than NCAP,
 NSZE overflow rejection, reserved-bit rejection, active LBAF selection,
