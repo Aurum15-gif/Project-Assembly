@@ -37,11 +37,12 @@ ext4/NVMe cache.
   A non-directory dirfd returns `ENOTDIR`.
 - The CPL3 regression opens the root directory with `O_DIRECTORY|O_NONBLOCK`,
   verifies `fcntl(F_GETFL)` reports `O_LARGEFILE|O_DIRECTORY|O_NONBLOCK`,
-  clears `O_NONBLOCK` through `F_SETFL`, and verifies the remaining flags.
-  It also opens `./hello.txt` relative to the root fd with `O_NONBLOCK`,
-  verifies and clears that flag through `fcntl`, then checks root and file
-  metadata, opens and closes `./`, closes the directory fd, and continues
-  the existing file read/lseek checks.
+  duplicates that descriptor, clears `O_NONBLOCK` through the duplicate,
+  verifies the original descriptor observes the shared update, and closes
+  the duplicate before reusing its fd number. It also opens `./hello.txt`
+  relative to the root fd with `O_NONBLOCK`, verifies and clears that flag
+  through `fcntl`, then checks root and file metadata, opens and closes
+  `./`, closes the directory fd, and continues the file read/lseek checks.
 - The pinned BusyBox ext4 fixture asserts that the root directory is one
   4096-byte block with link count 5 (the root's `lost+found`, `bin`, and
   `tests` subdirectories). The reference model uses the same inode metadata;

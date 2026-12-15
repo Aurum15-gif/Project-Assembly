@@ -191,7 +191,7 @@ root-relative `.`/`..` components), and reports cached ext4 file/directory
 metadata through `fstat`/`statx(AT_EMPTY_PATH)` and shared ext4 open-description
 status flags through `fcntl(F_GETFL/F_SETFL)`. The CPL3 check verifies the
 returned flags and `O_NONBLOCK` updates on both the root directory and the
-opened regular file, then closes the directory fd while retaining the file fd.
+opened regular file. A duplicated directory fd also verifies that `F_SETFL` updates the shared open description. The fixture then closes the directory fd while retaining the file fd.
 This remains a one-block, one-entry bootstrap, not general
 path resolution. The BusyBox test still reports
 `BUSYBOX_NOT_RUN`: nested traversal, arbitrary inode-backed reads,

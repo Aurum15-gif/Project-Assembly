@@ -2862,8 +2862,17 @@ kernel_elf64_test_image:
     db 0x3D
     dd (LINUX_O_LARGEFILE | LINUX_O_DIRECTORY | LINUX_O_NONBLOCK)
     db 0x74, 0x02, 0x0F, 0x0B
-    ; F_SETFL clears O_NONBLOCK without clearing O_DIRECTORY/O_LARGEFILE.
+    ; Duplicate the directory descriptor: status flags belong to the shared
+    ; open description, so changing the duplicate must affect the original.
     db 0x44, 0x89, 0xEF
+    db 0xB8
+    dd LINUX_SYS_DUP
+    db 0x0F, 0x05
+    db 0x83, 0xF8, 0x04, 0x74, 0x02, 0x0F, 0x0B ; duplicate fd must be 4
+    db 0x41, 0x89, 0xC6                   ; save duplicate fd in r14d
+    ; F_SETFL through the duplicate clears O_NONBLOCK without clearing
+    ; O_DIRECTORY/O_LARGEFILE on the shared open description.
+    db 0x44, 0x89, 0xF7
     db 0xBE
     dd LINUX_F_SETFL
     db 0x31, 0xD2
@@ -2881,6 +2890,12 @@ kernel_elf64_test_image:
     db 0x3D
     dd (LINUX_O_LARGEFILE | LINUX_O_DIRECTORY)
     db 0x74, 0x02, 0x0F, 0x0B
+    ; Close the duplicate before openat("./") reuses fd 4.
+    db 0x44, 0x89, 0xF7
+    db 0xB8
+    dd LINUX_SYS_CLOSE
+    db 0x0F, 0x05
+    db 0x85, 0xC0, 0x74, 0x02, 0x0F, 0x0B
     ; The root directory descriptor reports inode 2 and S_IFDIR through fstat.
     db 0x44, 0x89, 0xEF                   ; fd = r13d
     db 0x48, 0x89, 0xE6                   ; stat buffer = rsp
