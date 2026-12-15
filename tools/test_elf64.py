@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_VHANGUP,
     LINUX_SYS_SYSLOG,
     LINUX_SYS_SETHOSTNAME,
     LINUX_SYS_SETDOMAINNAME,
@@ -1534,6 +1535,12 @@ class BootstrapSyscallTests(unittest.TestCase):
         state.cap_effective = 0
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_SYSLOG, arg0=5).return_value, -LINUX_EPERM)
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_SYSLOG, arg0=10).return_value, 4096)
+
+    def test_vhangup_needs_tty_config(self) -> None:
+        state = BootstrapSyscallState()
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_VHANGUP).return_value, 0)
+        state.cap_effective = 0
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_VHANGUP).return_value, -LINUX_EPERM)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
