@@ -70,6 +70,10 @@ be opened. Nested directories, arbitrary inode data reads, `getdents64`,
 path-based stat/newfstatat, a per-process cwd, and BusyBox execution are not
 implemented. The BusyBox test must continue to report `BUSYBOX_NOT_RUN`.
 
+A standalone Python reproduction of the dirent scan passed valid-hit, valid-miss,
+malformed-hit, and malformed-miss cases. This probe is supplemental and is not
+a run of the repository reference-model test suite.
+
 Validation note: this environment has no local repository checkout, NASM,
 QEMU or OVMF. The new host tests, `make check`, native build and QEMU boot
 regression have not been run here. Do not merge this change until those checks
