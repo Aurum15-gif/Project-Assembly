@@ -3085,6 +3085,40 @@ class Ext4ExtentLeafMappingTests(unittest.TestCase):
         self.assertIsNone(ext4_map_extent_leaf_block(empty_leaf, 0))
         self.assertIsNone(ext4_map_extent_leaf_block(empty_leaf, 0xFFFFFFFF))
 
+    def test_filesystem_block_count_bounds_complete_extent_ranges(self) -> None:
+        # The exclusive end may equal s_blocks_count; the final included block
+        # is then the last addressable filesystem block.
+        leaf = self._leaf(((0, 2, 0, 100),))
+        self.assertEqual(
+            ext4_map_extent_leaf_block(leaf, 1, filesystem_block_count=102),
+            101,
+        )
+        with self.assertRaises(ValueError):
+            ext4_map_extent_leaf_block(leaf, 0, filesystem_block_count=101)
+
+        # A requested early mapping must not hide a later extent that exceeds
+        # the filesystem's declared block count.
+        trailing = self._leaf(((0, 1, 0, 100), (4, 2, 0, 200)))
+        with self.assertRaises(ValueError):
+            ext4_map_extent_leaf_block(
+                trailing, 0, filesystem_block_count=201,
+            )
+        self.assertEqual(
+            ext4_map_extent_leaf_block(
+                trailing, 0, filesystem_block_count=202,
+            ),
+            100,
+        )
+
+    def test_rejects_invalid_filesystem_block_counts(self) -> None:
+        leaf = self._leaf(((0, 1, 0, 100),))
+        for count in (0, -1, True, 1 << 64):
+            with self.subTest(count=count):
+                with self.assertRaises(ValueError):
+                    ext4_map_extent_leaf_block(
+                        leaf, 0, filesystem_block_count=count,
+                    )
+
     def test_rejects_invalid_inline_extent_headers(self) -> None:
         cases = (
             ("bad magic", self._leaf(((0, 1, 0, 10),), magic=0)),
