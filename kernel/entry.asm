@@ -7439,6 +7439,18 @@ kernel_user_exit_handler:
     je .sys_lseek
     cmp rax, LINUX_SYS_PREADV2
     je .sys_preadv2
+    cmp rax, LINUX_SYS_EPOLL_CREATE
+    je .sys_epoll_create
+    cmp rax, LINUX_SYS_EPOLL_CREATE1
+    je .sys_epoll_create1
+    cmp rax, LINUX_SYS_EPOLL_CTL
+    je .sys_epoll_ctl
+    cmp rax, LINUX_SYS_EPOLL_WAIT
+    je .sys_epoll_wait
+    cmp rax, LINUX_SYS_EPOLL_PWAIT
+    je .sys_epoll_wait
+    cmp rax, LINUX_SYS_EPOLL_PWAIT2
+    je .sys_epoll_wait
     cmp rax, LINUX_SYS_PWRITEV2
     je .sys_preadv2
     cmp rax, LINUX_SYS_PREADV
@@ -10665,6 +10677,44 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     jmp .sys_ret_zero
 
+.sys_epoll_create:
+    ; M360: epoll argument checks, ahead of epoll instances. epoll_create
+    ; needs a positive size and epoll_create1 only EPOLL_CLOEXEC (-EINVAL);
+    ; instances themselves are not implemented yet (-ENOSYS), so no open
+    ; descriptor is an epoll fd: epoll_ctl and the waits check their fds
+    ; (-EBADF) and then report the epoll fd as not one (-EINVAL).
+    cmp dword [rbx + IRQ_FRAME_RDI_OFFSET], 0
+    jle .sys_dup_einval
+    jmp .sys_epoll_enosys
+.sys_epoll_create1:
+    test dword [rbx + IRQ_FRAME_RDI_OFFSET], ~LINUX_O_CLOEXEC
+    jnz .sys_dup_einval
+.sys_epoll_enosys:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
+    xor eax, eax
+    jmp .user_exit_return
+.sys_epoll_ctl:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    jmp .sys_dup_einval
+.sys_epoll_wait:
+    ; maxevents must be 1..EP_MAX_EVENTS (INT_MAX / 12).
+    mov eax, [rbx + IRQ_FRAME_RDX_OFFSET]
+    cmp eax, 0
+    jle .sys_dup_einval
+    cmp eax, 0x7FFFFFFF / 12
+    ja .sys_dup_einval
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    jmp .sys_dup_einval
 .sys_preadv2:
     ; M359: preadv2/pwritev2(fd, iov, count, pos_l, pos_h, flags). RWF
     ; flags past RWF_ATOMIC (0x7F) are -EOPNOTSUPP. A position of -1 means
