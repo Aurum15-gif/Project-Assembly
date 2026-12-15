@@ -545,7 +545,7 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("DPL3 exit gate", SOURCE)
 
     def test_cpl3_exit_is_bound_to_the_saved_user_frame_and_restores_kernel_root(self) -> None:
-        entry = SOURCE.split("kernel_user_exit_handler:", 1)[1].split(
+        handler = SOURCE.split("kernel_user_exit_handler:", 1)[1].split(
             "section .rdata", 1
         )[0]
         for token in (
@@ -556,14 +556,18 @@ class KernelStartupContractTests(unittest.TestCase):
             "ELF64_BOOTSTRAP_STACK_FRAME_OFFSET",
             "IRQ_FRAME_RAX_OFFSET",
             "ELF64_PROCESS_STATE_RETAINED_FLAGS",
-            "ELF64_PROCESS_STATE_FLAG_USER_ROUNDTRIP_VALID",
-            "call paging_root_set_switch_active_root",
             "kernel_root_physical",
-            "PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED",
             "kernel_user_exit_return",
         ):
             with self.subTest(token=token):
-                self.assertIn(token, entry)
+                self.assertIn(token, handler)
+        self.assertNotIn("call paging_root_set_switch_active_root", handler)
+        continuation = SOURCE.split("kernel_user_exit_return:", 1)[1].split(
+            "kernel_user_exit_handler:", 1
+        )[0]
+        self.assertIn("call paging_root_set_switch_active_root", continuation)
+        self.assertIn("PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED", continuation)
+        self.assertIn("ELF64_PROCESS_STATE_FLAG_USER_ROUNDTRIP_VALID", continuation)
         self.assertIn("ELF64_BOOTSTRAP_TEST_EXIT_CODE", SOURCE)
         self.assertIn("ELF64_PROCESS_STATE_ROUNDTRIP_FLAGS", ELF64_ABI)
 
