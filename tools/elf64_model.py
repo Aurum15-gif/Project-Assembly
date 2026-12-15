@@ -1204,7 +1204,7 @@ class BootstrapDirectory:
     mode: int = 0o040755
     uid: int = 0
     gid: int = 0
-    nlink: int = 2
+    nlink: int = 5  # ., .. plus /bin, /tests, and mkfs.ext4's /lost+found
     size: int = 4096
     blocks: int = 8
     block_size: int = 4096
