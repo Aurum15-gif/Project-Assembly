@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_OPENAT2,
     LINUX_SYS_MOUNT_SETATTR,
     LINUX_SYS_FACCESSAT2,
     LINUX_SYS_FCHMODAT2,
@@ -1896,6 +1897,21 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(arg1=0x7000_0000, arg3=0x7000_0100, arg4=24), -LINUX_EINVAL)
         self.assertEqual(call(arg1=0x7000_0000, arg3=0x7000_0100, arg4=4097), -LINUX_E2BIG)
         self.assertEqual(call(arg1=0x7000_0000, arg3=0x6000_0000, arg4=32), -LINUX_EFAULT)
+
+    def test_openat2_checks_open_how(self) -> None:
+        state = BootstrapSyscallState()
+        how = lambda flags, mode, resolve: flags.to_bytes(8, "little") + mode.to_bytes(8, "little") + resolve.to_bytes(8, "little")
+        def call(flags=0, mode=0, resolve=0, size=24, how_va=0x7000_0100):
+            memory = {0x7000_0000: (b"/etc/hosts\0".ljust(0x100, b"\0") + how(flags, mode, resolve)).ljust(0x1000, b"\0")}
+            return self._dispatch(state, syscall_number=LINUX_SYS_OPENAT2, arg0=-100 & (2**64 - 1), arg1=0x7000_0000, arg2=how_va, arg3=size, readable_ranges=((0x7000_0000, 0x7000_1000),), user_memory=memory).return_value
+        self.assertEqual(call(), -LINUX_ENOENT)
+        self.assertEqual(call(flags=0x41, mode=0o644, resolve=0x8), -LINUX_ENOENT)
+        self.assertEqual(call(size=16), -LINUX_EINVAL)
+        self.assertEqual(call(size=8192), -LINUX_E2BIG)
+        self.assertEqual(call(how_va=0x6000_0000), -LINUX_EFAULT)
+        self.assertEqual(call(flags=1 << 32), -LINUX_EINVAL)
+        self.assertEqual(call(resolve=0x40), -LINUX_EINVAL)
+        self.assertEqual(call(mode=0o644), -LINUX_EINVAL)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
