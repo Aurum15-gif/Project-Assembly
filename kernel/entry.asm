@@ -7194,6 +7194,10 @@ kernel_user_exit_handler:
     je .sys_munmap
     cmp rax, LINUX_SYS_UNAME
     je .sys_uname
+    cmp rax, LINUX_SYS_MKNOD
+    je .sys_mknod
+    cmp rax, LINUX_SYS_MKNODAT
+    je .sys_mknodat
     cmp rax, LINUX_SYS_REBOOT
     je .sys_reboot
     cmp rax, LINUX_SYS_INIT_MODULE
@@ -7640,6 +7644,34 @@ kernel_user_exit_handler:
     mov rcx, r13
     rep movsb
     jmp .sys_ret_zero
+
+.sys_mknod:
+    ; M325: mknod(path, mode, dev) / mknodat(dirfd, path, mode, dev). The
+    ; file type is checked first: a directory is -EPERM, an unknown type
+    ; -EINVAL; then the path is read and its directory is not found.
+    mov eax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    lea rcx, [rel .sys_path_rdi_enoent]
+    jmp .sys_mknod_type
+.sys_mknodat:
+    mov eax, [rbx + IRQ_FRAME_RDX_OFFSET]
+    lea rcx, [rel .sys_path_rsi_enoent]
+.sys_mknod_type:
+    and eax, 0o170000
+    jz .sys_mknod_ok
+    cmp eax, 0o040000
+    je .sys_getrlimit_eperm
+    cmp eax, 0o100000
+    je .sys_mknod_ok
+    cmp eax, 0o020000
+    je .sys_mknod_ok
+    cmp eax, 0o060000
+    je .sys_mknod_ok
+    cmp eax, 0o010000
+    je .sys_mknod_ok
+    cmp eax, 0o140000
+    jne .sys_dup_einval
+.sys_mknod_ok:
+    jmp rcx
 
 .sys_reboot:
     ; M324: reboot(magic1, magic2, cmd, arg) needs CAP_SYS_BOOT, then the

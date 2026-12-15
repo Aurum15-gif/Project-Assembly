@@ -787,6 +787,8 @@ LINUX_SYS_FALLOCATE = 285
 LINUX_SYS_UNSHARE = 272
 LINUX_SYS_INIT_MODULE = 175
 LINUX_SYS_REBOOT = 169
+LINUX_SYS_MKNOD = 133
+LINUX_SYS_MKNODAT = 259
 LINUX_CAP_SYS_BOOT = 22
 LINUX_REBOOT_MAGIC1 = 0xFEE1DEAD
 LINUX_REBOOT_MAGIC2 = (672274793, 85072278, 369367448, 537993216)
@@ -1283,6 +1285,16 @@ class BootstrapSyscallState:
             self.exit_status = arg0 & 0xFF
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
 
+        if syscall_number in (LINUX_SYS_MKNOD, LINUX_SYS_MKNODAT):
+            # M325: file type first (directory -EPERM, unknown -EINVAL),
+            # then the path is read and not found.
+            mode, path = (arg1, arg0) if syscall_number == LINUX_SYS_MKNOD else (arg2, arg1)
+            kind = mode & 0o170000
+            if kind == 0o040000:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+            if kind not in (0, 0o100000, 0o020000, 0o060000, 0o010000, 0o140000):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(path, readable_ranges, user_memory))
         if syscall_number == LINUX_SYS_REBOOT:
             # M324: CAP_SYS_BOOT, magic numbers, then CAD_ON/CAD_OFF only.
             if not self.cap_effective >> LINUX_CAP_SYS_BOOT & 1:
