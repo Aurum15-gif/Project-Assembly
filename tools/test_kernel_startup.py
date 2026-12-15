@@ -561,6 +561,8 @@ class KernelStartupContractTests(unittest.TestCase):
             "LINUX_SYS_GETPPID",
             "LINUX_SYS_GETEUID",
             "LINUX_INIT_PID",
+            "LINUX_SYS_BRK",
+            "call kernel_user_initial_break",
             "LINUX_EBADF",
             "LINUX_EFAULT",
             "call kernel_user_range_readable",

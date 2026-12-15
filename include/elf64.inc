@@ -307,6 +307,7 @@ endstruc
 %define LINUX_SYS_WRITE        1
 %define LINUX_SYS_EXIT         60
 %define LINUX_SYS_EXIT_GROUP   231
+%define LINUX_SYS_BRK          12
 %define LINUX_SYS_GETPID       39
 %define LINUX_SYS_GETUID       102
 %define LINUX_SYS_GETGID       104

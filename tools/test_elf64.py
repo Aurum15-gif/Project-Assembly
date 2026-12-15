@@ -762,6 +762,13 @@ class BootstrapSyscallTests(unittest.TestCase):
                 self.assertEqual(result.return_value, value)
                 self.assertFalse(state.exited)
 
+    def test_brk_always_returns_the_unchanged_break(self) -> None:
+        for request in (0, 0x402000, 0x500000, 2**64 - 1):
+            with self.subTest(request=request):
+                state = BootstrapSyscallState(initial_break=0x401000)
+                result = self._dispatch(state, syscall_number=12, arg0=request)
+                self.assertEqual(result.return_value, 0x401000)
+
     def test_exit_and_exit_group_keep_the_low_eight_bits(self) -> None:
         for number in (LINUX_SYS_EXIT, LINUX_SYS_EXIT_GROUP):
             with self.subTest(number=number):

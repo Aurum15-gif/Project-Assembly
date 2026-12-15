@@ -667,6 +667,7 @@ class BootstrapSyscallResult:
 LINUX_SYS_WRITE = 1
 LINUX_SYS_EXIT = 60
 LINUX_SYS_EXIT_GROUP = 231
+LINUX_SYS_BRK = 12
 LINUX_SYS_GETPID = 39
 LINUX_SYS_GETUID = 102
 LINUX_SYS_GETGID = 104
@@ -692,6 +693,7 @@ class BootstrapSyscallState:
     write_count: int = 0
     exited: bool = False
     exit_status: int | None = None
+    initial_break: int = 0
 
     def dispatch(
         self,
@@ -733,6 +735,10 @@ class BootstrapSyscallState:
             self.exit_status = arg0 & 0xFF
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
 
+        if syscall_number == LINUX_SYS_BRK:
+            # Growth is not supported yet: Linux reports failure by returning
+            # the unchanged break.
+            return BootstrapSyscallResult(True, return_value=self.initial_break)
         if syscall_number in (LINUX_SYS_GETPID, LINUX_SYS_GETTID):
             return BootstrapSyscallResult(True, return_value=LINUX_INIT_PID)
         if syscall_number in (

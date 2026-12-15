@@ -6697,6 +6697,37 @@ kernel_user_exit_return:
 ; M228: kernel_user_range_readable(RDI=user VA, RSI=length > 0) -> EAX=1
 ; when [VA, VA+length) lies entirely inside one readable PT_LOAD of the
 ; current process's validated load plan (mapped user pages), else 0.
+; Returns RAX = page-aligned end of the highest image PT_LOAD (the stack
+; segment excluded), or 0 when the plan is not valid.
+kernel_user_initial_break:
+    xor eax, eax
+    lea r8, [rel kernel_elf64_test_plan]
+    cmp dword [r8 + ELF64_LOAD_PLAN.flags], ELF64_PLAN_FLAG_VALID
+    jne .break_done
+    mov ecx, [r8 + ELF64_LOAD_PLAN.segment_count]
+    cmp ecx, ELF64_MAX_LOAD_SEGMENTS
+    ja .break_done
+    lea r9, [r8 + ELF64_LOAD_PLAN.segments]
+    xor r10d, r10d
+.break_segment:
+    cmp r10d, ecx
+    jae .break_done
+    cmp r10d, ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX
+    je .break_next
+    mov rdx, [r9 + ELF64_LOAD_SEGMENT.virtual_address]
+    add rdx, [r9 + ELF64_LOAD_SEGMENT.memory_size]
+    add rdx, ELF64_PAGE_MASK
+    and rdx, ~ELF64_PAGE_MASK
+    cmp rdx, rax
+    jbe .break_next
+    mov rax, rdx
+.break_next:
+    add r9, ELF64_LOAD_SEGMENT_size
+    inc r10d
+    jmp .break_segment
+.break_done:
+    ret
+
 kernel_user_range_readable:
     mov rax, rdi
     add rax, rsi
@@ -6781,6 +6812,8 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_EXIT_GROUP
     je .sys_exit
     ; M229: identity calls. The only process is PID/TID 1, parent 0, root.
+    cmp rax, LINUX_SYS_BRK
+    je .sys_brk
     cmp rax, LINUX_SYS_GETPID
     je .sys_ret_one
     cmp rax, LINUX_SYS_GETTID
@@ -6796,6 +6829,14 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_GETEGID
     je .sys_ret_zero
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_brk:
+    ; M230: the heap cannot grow yet. Linux reports a failed brk by returning
+    ; the unchanged break, so every request returns the initial break.
+    call kernel_user_initial_break
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
 
