@@ -90,6 +90,7 @@ from qemu_boot_test import (
     missing_exception_boot_progress,
     discover_firmware_pair,
     run_boot_test,
+    _read_log,
 )
 
 
@@ -411,6 +412,15 @@ class QemuBootHarnessTests(unittest.TestCase):
         self.assertIn("serial_paging_space_active_root_failed", smoke)
         self.assertNotIn("call ap_trampoline_resources_map", smoke)
         self.assertNotIn("call paging_commit_map_4k_full", smoke)
+
+    def test_serial_log_reader_preserves_crlf_user_output(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            serial_log = Path(temporary) / "serial.log"
+            serial_log.write_bytes(b"hello\\r\\nProject Assembly: marker\\r\\n")
+            self.assertEqual(
+                _read_log(serial_log),
+                "hello\\r\\nProject Assembly: marker\\r\\n",
+            )
 
     def test_ready_marker_classification_requires_ordered_startup_progress(self):
         output = ready_progress_output()
