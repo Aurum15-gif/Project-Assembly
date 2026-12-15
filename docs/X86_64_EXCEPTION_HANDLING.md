@@ -66,24 +66,35 @@ vector 3 is the sole normal resumable exception and returns through IRETQ. CR2 i
 useful for page faults; for other exceptions it is retained as a raw register
 snapshot rather than interpreted. No recovery or resume is attempted for fatal exceptions.
 
-## M211 one-shot CPL3 exit
+## M211/M212 CPL3 bootstrap write and exit
 
-Vector `0x80` is the only gate callable from CPL3. The bootstrap ELF fixture
-uses it once to request exit status 42. Its handler validates the normalized
-interrupt frame against the exact expected user CS/SS, RIP, RSP and RAX value,
-and verifies that CR3 still names the retained process root.
+Vector `0x80` is the only gate callable from CPL3. M211 introduced a
+fixed user-to-kernel exit path. M212 extends that one-shot fixture protocol
+with exactly two accepted operations: write the known `hello\\r\\n` buffer
+from the user RX load segment, then exit with status 42.
 
-The handler does not acquire the global page-table mutation lock. It rewrites
-the saved return CS/RIP/RFLAGS to a CPL0 continuation and returns through the
-common IRETQ path. IRETQ leaves interrupt context and resumes the continuation
-on the TSS RSP0 stack. The continuation then uses the BSP-only root-set switch
-to return to the kernel root, with a PCID-0 CR3 reload, the CR4.PGE global
-translation flush when required, and a matching BSP root-inventory handoff.
-Any other vector remains on its existing fatal or dedicated handler path.
+The first call is accepted only at the exact expected post-INT RIP, with the
+validated user CS/SS, fixed initial RSP, process-root CR3, exact buffer VA and
+length, and exact NUL-terminated contents. It emits the buffer through the
+bounded COM1 serial writer, increments a one-write counter, and returns the
+byte count in the saved RAX slot so IRETQ resumes the user fixture. Repeated
+writes, arbitrary pointers, changed bytes, and mismatched lengths are rejected.
 
-This is a fixed smoke-test exit route, not a general syscall ABI. Other user
-exceptions are fatal; no user exception recovery, process scheduling, or
-multi-CPU address-space switching is provided by this milestone.
+The exit call is accepted only at its own expected post-INT RIP, with the
+expected exit number/status and exactly one earlier successful write. The
+handler does not acquire the global page-table mutation lock. It rewrites
+the saved CS/RIP/RFLAGS to a CPL0 continuation; IRETQ first leaves interrupt
+context and resumes that continuation on the TSS RSP0 stack. The continuation
+then uses the BSP-only root-set switch to return to the kernel root, including
+the PCID-0 CR3 reload, CR4.PGE global-translation flush when required, and BSP
+root-inventory handoff.
+
+This remains a bounded boot-fixture ABI, not Linux `write(1,...)`, a general
+syscall dispatcher, a general user-buffer copy routine, or process scheduling.
+Other user exceptions remain fatal and AP/SMP process-root switching is not
+supported. QEMU readiness requires the actual `hello\\r\\n` serial bytes
+before the successful CPL3/exit markers.
+
 
 ## Explicit limitations
 
