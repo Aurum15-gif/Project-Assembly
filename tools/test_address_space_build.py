@@ -386,6 +386,8 @@ for token in (
     "BSP_IDT_ENTRY_COUNT",
     "BSP_IDT_GATE_BYTES",
     "BSP_IDT_INTERRUPT_GATE_ATTR",
+    "BSP_IDT_USER_GATE_ATTR",
+    "BSP_USER_SYSCALL_VECTOR",
     "BSP_TSS_SIZE",
     "BSP_TSS_RSP0",
     "BSP_TSS_IST1",
@@ -461,6 +463,9 @@ assert "cmp qword [r13 + BSP_TSS_IST7], 0" in descriptor
 assert "cmp qword [r13 + BSP_TSS_RESERVED2], 0" in descriptor
 assert "cmp word [r13 + BSP_TSS_IO_MAP_BASE], BSP_TSS_SIZE" in descriptor
 assert "cmp rax, BSP_IDT_ENTRY_COUNT" in descriptor
+assert "cmp qword [rsp + 24], BSP_USER_SYSCALL_VECTOR" in descriptor
+assert "cmp byte [r11 + 5], BSP_IDT_USER_GATE_ATTR" in descriptor
+assert "cmp byte [r11 + 5], BSP_IDT_INTERRUPT_GATE_ATTR" in descriptor
 for vector, ist in ((2, 2), (8, 1), (18, 3)):
     assert f"cmp qword [rsp + 24], {vector}" in descriptor
     assert f"mov edx, {ist}" in descriptor
