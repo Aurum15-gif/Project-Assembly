@@ -3047,6 +3047,12 @@ class BootstrapSyscallTests(unittest.TestCase):
         # Absolute openat paths ignore dirfd, including an otherwise-invalid fd.
         self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=LINUX_SYS_OPENAT, arg0=5, arg1=0x70000000, readable_ranges=stack, user_memory=memory).return_value, 3)
         self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=LINUX_SYS_OPEN, arg0=0x70000000, readable_ranges=stack, user_memory={0x70000000: b"/missing\0"}).return_value, -LINUX_ENOENT)
+        relative = self._dispatch(
+            BootstrapSyscallState(), syscall_number=LINUX_SYS_OPENAT,
+            arg0=0xFFFFFF9C, arg1=0x70000000, arg2=0,
+            readable_ranges=stack, user_memory={0x70000000: b"hello.txt\0"},
+        )
+        self.assertEqual(relative.return_value, 3)
 
     def test_path_lookups_fail_without_a_filesystem(self) -> None:
         for number in (LINUX_SYS_OPEN, 21, 89, LINUX_SYS_OPENAT, 267, 269):
