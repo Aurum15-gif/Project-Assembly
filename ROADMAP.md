@@ -188,7 +188,8 @@ reread from CPL3. M387 adds `fstat` using the cached ext4 inode metadata. M388
 opens the cached ext4 root directory as a reference-counted fd, resolves
 `hello.txt` relative to it with `openat` (folding repeated slashes and
 root-relative `.`/`..` components), and reports cached ext4 file/directory
-metadata through `fstat`/`statx(AT_EMPTY_PATH)`. The CPL3 check verifies
+metadata through `fstat`/`statx(AT_EMPTY_PATH)` and shared ext4 open-description
+status flags through `fcntl(F_GETFL/F_SETFL)`. The CPL3 check verifies
 `./` and `./hello.txt`, then closes the directory fd while retaining the
 opened file fd. This remains a one-block, one-entry bootstrap, not general
 path resolution. The BusyBox test still reports
