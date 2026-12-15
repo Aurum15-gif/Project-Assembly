@@ -16,6 +16,7 @@ M389 — map logical blocks through ext4 extent leaves
   corrupt or unsupported metadata; its bootstrap first-block wrapper rejects
   both holes and errors because the fixture requires a mapped block zero.
 - Reject logical-block requests outside the ext4 32-bit logical-block range.
+- The regression suite also accepts the exact upper boundary: a maximum-length initialized extent may end at logical block 2^32 and physical block 2^48-1. It verifies both the first and final logical blocks map without off-by-one rejection.
 - Added a Python reference mapper and tests for multiple extents, holes,
   invalid headers, zero/unwritten lengths, overlaps, ordering, logical and
   physical overflow, malformed trailing extents and input bounds.
