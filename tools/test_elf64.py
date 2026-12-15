@@ -3013,6 +3013,13 @@ class BootstrapSyscallTests(unittest.TestCase):
             ).return_value,
             -LINUX_ESPIPE,
         )
+        self.assertEqual(
+            self._dispatch(
+                state, syscall_number=LINUX_SYS_LSEEK,
+                arg0=1, arg1=0, arg2=99,
+            ).return_value,
+            -LINUX_ESPIPE,
+        )
 
         corrupt_state = BootstrapSyscallState()
         corrupt_root = self._dispatch(
