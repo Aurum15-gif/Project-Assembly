@@ -5861,6 +5861,15 @@ ext4_read_hello:
     mov dword [rel ext4_file_inode_num], 0      ; publish file only after its data is cached
     mov dword [rel ext4_dirent_has_filetype], 0
     lea rsi, [rel nvme_read_buffer]
+    ; Refuse layouts/features this bounded ext4 reader does not implement.
+    ; Extents are mandatory for the cached root and regular file; FILETYPE,
+    ; 64BIT, and FLEX_BG are the only optional incompat features understood.
+    mov eax, [rsi + EXT4_SB_FEATURE_INCOMPAT]
+    test eax, EXT4_FEATURE_INCOMPAT_EXTENTS
+    jz .hello_fail_1
+    mov edx, eax
+    and edx, ~EXT4_FEATURE_INCOMPAT_SUPPORTED
+    jnz .hello_fail_1
     ; Every active root dirent inode must refer to an allocated inode number.
     mov eax, [rsi + EXT4_SB_INODES_COUNT]
     cmp eax, EXT4_ROOT_INODE
