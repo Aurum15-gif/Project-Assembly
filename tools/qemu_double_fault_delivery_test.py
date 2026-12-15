@@ -22,6 +22,7 @@ from qemu_boot_test import (
     _read_log,
     _stop_process,
     build_qemu_command,
+    prepare_nvme_image,
     missing_exception_boot_progress,
 )
 
@@ -418,6 +419,7 @@ def run_double_fault_delivery_test(
             shutil.copyfile(variables, variables_copy)
             gdb_path = temp / "gdb.sock"
             qmp_path = temp / "qmp.sock"
+            prepare_nvme_image(serial_log.parent)
             command = build_double_fault_qemu_command(
                 qemu_path, esp, code, variables_copy, serial_log, gdb_path, qmp_path
             )

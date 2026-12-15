@@ -24,6 +24,7 @@ from qemu_boot_test import (
     _read_log,
     _stop_process,
     build_qemu_command,
+    prepare_nvme_image,
 )
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -298,6 +299,7 @@ def run_user_fixture_negative_boot(
             variables_copy = temporary / "OVMF_VARS.fd"
             shutil.copyfile(variables, variables_copy)
             serial_log.write_bytes(b"")
+            prepare_nvme_image(serial_log.parent)
             command = build_user_fixture_negative_qemu_command(
                 qemu_path, test_esp, code, variables_copy, serial_log, vm_name=vm_name
             )

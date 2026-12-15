@@ -80,6 +80,8 @@ SCHEDULER_OUTPUT_SEQUENCE = "A\nB\nA\nB"
 NVME_IMAGE_SIGNATURE = b"PA-NVME-TEST-LBA0-SIGNATURE-0001"
 NVME_LBA0_PREFIX = "Project Assembly: NVMe read LBA 0 of namespace 1: "
 NVME_LBA0_MARKER = NVME_LBA0_PREFIX + NVME_IMAGE_SIGNATURE.decode()
+EXT4_SUPERBLOCK_PREFIX = "Project Assembly: ext4 superblock valid on NVMe namespace 1; volume label: "
+EXT4_SUPERBLOCK_MARKER = EXT4_SUPERBLOCK_PREFIX + "PA-STAGE5; block size (hex): 0000000000001000"
 BOOT_PROGRESS_MARKERS = (
     USER_DESCRIPTORS_READY_MARKER,
     "Project Assembly: CPU capability discovery complete",
@@ -120,6 +122,7 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: NVMe I/O queue pair 1 created",
     NVME_LBA0_MARKER,
     "Project Assembly: NVMe wrote LBA 1 and read it back identical",
+    EXT4_SUPERBLOCK_MARKER,
     ELF64_PLAN_READY_MARKER,
     ELF64_PAGE_PLAN_READY_MARKER,
     ELF64_BACKING_READY_MARKER,
@@ -666,11 +669,26 @@ def discover_firmware_pair(
 
 
 
+NVME_EXT4_FIXTURE = Path(__file__).resolve().parent / "fixtures" / "nvme-ext4.img.gz"
+NVME_EXT4_LABEL = "PA-STAGE5"
+
+
+def nvme_image_path(directory: Path) -> Path:
+    return directory / "nvme-test.img"
+
+
 def prepare_nvme_image(directory: Path) -> Path:
-    """Write the 1 MiB NVMe test image with a known LBA 0 signature."""
+    """Expand the ext4 fixture and stamp the LBA 0 signature.
+
+    The fixture uses 4-KiB ext4 blocks, so bytes 0-1023 are boot padding that
+    ext4 never reads: LBA 0 carries the read signature and LBA 1 is the
+    kernel's write/readback scratch block. The superblock starts at LBA 2.
+    """
+    import gzip
+
     directory.mkdir(parents=True, exist_ok=True)
-    image = directory / "nvme-test.img"
-    data = bytearray(1024 * 1024)
+    image = nvme_image_path(directory)
+    data = bytearray(gzip.decompress(NVME_EXT4_FIXTURE.read_bytes()))
     data[: len(NVME_IMAGE_SIGNATURE)] = NVME_IMAGE_SIGNATURE
     image.write_bytes(bytes(data))
     return image
@@ -695,8 +713,8 @@ def build_qemu_command(
         "-drive", f"if=pflash,format=raw,file={ovmf_vars_copy}",
         "-drive", f"format=raw,file=fat:rw:{esp}",
         # Stage 5: an emulated NVMe controller (the target PC boots from NVMe).
-        # M222: a small raw image whose LBA 0 carries a known signature.
-        "-drive", f"if=none,id=pa-nvme0,format=raw,file={prepare_nvme_image(serial_log.parent)}",
+        # M224: an ext4 image (prepared by the runner) with an LBA 0 signature.
+        "-drive", f"if=none,id=pa-nvme0,format=raw,file={nvme_image_path(serial_log.parent)}",
         "-device", "nvme,serial=PA000001,drive=pa-nvme0",
         "-display", "none",
         "-monitor", "none",
@@ -793,6 +811,7 @@ def run_boot_test(
             vars_copy = Path(temporary_directory) / "OVMF_VARS.fd"
             shutil.copyfile(ovmf_vars, vars_copy)
             serial_log.write_text("", encoding="utf-8")
+            prepare_nvme_image(serial_log.parent)
             command = build_qemu_command(qemu_path, esp, ovmf_code, vars_copy, serial_log)
             with stderr_log.open("wb") as stderr_stream:
                 process = subprocess.Popen(
