@@ -50,6 +50,11 @@
 %define ELF64_AT_PAGESZ                      6
 %define ELF64_AT_ENTRY                       9
 
+; M211's fixed boot fixture returns through vector 0x80 after this short
+; user-mode instruction sequence; it is a transition smoke, not an ELF ABI.
+%define ELF64_BOOTSTRAP_TEST_EXIT_CODE          42
+%define ELF64_BOOTSTRAP_TEST_SYSCALL_RETURN_RIP  (0x0000000000400000 + 7)
+
 %if (ELF64_BOOTSTRAP_STACK_BASE & ELF64_PAGE_MASK) != 0
     %error "bootstrap user-stack base must be page-aligned"
 %endif
@@ -230,7 +235,9 @@ endstruc
 ; mappings, but is not safe to load until a validated CPL3 return path exists.
 %define ELF64_PROCESS_STATE_FLAG_NOT_ACTIVATION_READY (1 << 4)
 %define ELF64_PROCESS_STATE_FLAG_KERNEL_MAPPINGS_VALID (1 << 5)
+%define ELF64_PROCESS_STATE_FLAG_USER_ROUNDTRIP_VALID (1 << 6)
 %define ELF64_PROCESS_STATE_RETAINED_FLAGS       (ELF64_PROCESS_STATE_FLAG_VALID | ELF64_PROCESS_STATE_FLAG_ROOT_RETAINED | ELF64_PROCESS_STATE_FLAG_IMAGE_MAPPED | ELF64_PROCESS_STATE_FLAG_STACK_VALID | ELF64_PROCESS_STATE_FLAG_NOT_ACTIVATION_READY | ELF64_PROCESS_STATE_FLAG_KERNEL_MAPPINGS_VALID)
+%define ELF64_PROCESS_STATE_ROUNDTRIP_FLAGS      (ELF64_PROCESS_STATE_RETAINED_FLAGS | ELF64_PROCESS_STATE_FLAG_USER_ROUNDTRIP_VALID)
 
 struc ELF64_PROCESS_STATE
     .flags:               resd 1
