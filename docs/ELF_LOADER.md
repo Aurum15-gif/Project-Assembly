@@ -178,11 +178,12 @@ Stage 4 remains incomplete until a static ELF prints `hello` and exits.
 
 ## Later loader work
 
-Implement a validated CPL3 transition and an interrupt/exception return path
-that can operate with the retained supervisor mappings. Add a controlled
-user-to-kernel exit mechanism that reports the program status and returns
-without using an unqualified address space. Then verify the roadmap acceptance
-test: a static ELF prints `hello` and exits.
+The remaining Stage 4 acceptance work is to make the fixture print `hello`
+through a defined kernel output path and then exit with a verified status.
+Beyond the M211 one-shot vector-0x80 smoke, add a general process object and
+lifecycle, reusable user-stack allocation, controlled syscall/exception policy,
+and an SMP-safe address-space activation protocol before running arbitrary
+user binaries. The retained process state is not yet scheduler-ready.
 
 The parser runs once per image load, not in the interrupt, scheduler, or input
 hot path. Its bounded header/segment scans add process-startup work only; no
