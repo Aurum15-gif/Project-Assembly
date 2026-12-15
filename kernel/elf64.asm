@@ -2659,6 +2659,16 @@ kernel_elf64_test_image:
     dq (ELF64_BOOTSTRAP_HEAP_PAGE_COUNT * ELF64_PAGE_SIZE)
     dq ELF64_PAGE_SIZE
 
+    ; M239: zero-fill reserve for anonymous mmap.
+    dd ELF64_PT_LOAD
+    dd (ELF64_PF_R | ELF64_PF_W)
+    dq 0x1000
+    dq ELF64_BOOTSTRAP_MMAP_BASE
+    dq 0
+    dq 0
+    dq (ELF64_BOOTSTRAP_MMAP_PAGE_COUNT * ELF64_PAGE_SIZE)
+    dq ELF64_PAGE_SIZE
+
     times (0x1000 - ($ - kernel_elf64_test_image)) db 0
     ; M228 Linux x86-64 ABI: write(1, hello, 7) then exit(42), both via SYSCALL.
     ; mov eax,1; mov edi,1; mov esi,hello; mov edx,7; syscall
@@ -2766,6 +2776,21 @@ kernel_elf64_test_image:
     db 0x0F, 0x05
     db 0x48, 0x39, 0xD8, 0x74, 0x02, 0x0F, 0x0B
     db 0xC6, 0x43, 0xFF, 0x5A
+    ; M239: mmap(NULL, 4096, PROT_READ|PROT_WRITE, MAP_PRIVATE|MAP_ANONYMOUS,
+    ; -1, 0), then store into the returned page (a bad result faults).
+    db 0x31, 0xFF
+    db 0xBE
+    dd ELF64_PAGE_SIZE
+    db 0xBA
+    dd LINUX_PROT_RW_MASK
+    db 0x41, 0xBA
+    dd (LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS)
+    db 0x49, 0xC7, 0xC0, 0xFF, 0xFF, 0xFF, 0xFF
+    db 0x45, 0x31, 0xC9
+    db 0xB8
+    dd LINUX_SYS_MMAP
+    db 0x0F, 0x05
+    db 0xC6, 0x00, 0x5A
     db 0xB8
     dd ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL
     db 0xBF

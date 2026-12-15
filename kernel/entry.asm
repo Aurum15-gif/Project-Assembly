@@ -6903,6 +6903,8 @@ kernel_user_initial_break:
     je .break_next
     cmp r10d, ELF64_BOOTSTRAP_HEAP_SEGMENT_INDEX
     je .break_next
+    cmp r10d, ELF64_BOOTSTRAP_MMAP_SEGMENT_INDEX
+    je .break_next
     mov rdx, [r9 + ELF64_LOAD_SEGMENT.virtual_address]
     add rdx, [r9 + ELF64_LOAD_SEGMENT.memory_size]
     add rdx, ELF64_PAGE_MASK
@@ -7036,6 +7038,10 @@ kernel_user_exit_handler:
     ; M229: identity calls. The only process is PID/TID 1, parent 0, root.
     cmp rax, LINUX_SYS_BRK
     je .sys_brk
+    cmp rax, LINUX_SYS_MMAP
+    je .sys_mmap
+    cmp rax, LINUX_SYS_MUNMAP
+    je .sys_munmap
     cmp rax, LINUX_SYS_UNAME
     je .sys_uname
     cmp rax, LINUX_SYS_ARCH_PRCTL
@@ -7098,6 +7104,73 @@ kernel_user_exit_handler:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
     xor eax, eax
     jmp .user_exit_return
+
+.sys_mmap:
+    ; M239: anonymous private RW mappings, bump-allocated from the
+    ; pre-mapped reserve. Hints are ignored; MAP_FIXED, file mappings,
+    ; PROT_EXEC and non-zero offsets give -EINVAL; exhaustion gives -ENOMEM.
+    ; PROT_NONE/read-only are not enforced yet: the reserve is RW+NX.
+    mov rax, [rbx + IRQ_FRAME_RDX_OFFSET]
+    test rax, ~LINUX_PROT_RW_MASK
+    jnz .sys_mmap_einval
+    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], (LINUX_MAP_PRIVATE | LINUX_MAP_ANONYMOUS)
+    jne .sys_mmap_einval
+    cmp qword [rbx + IRQ_FRAME_R9_OFFSET], 0
+    jne .sys_mmap_einval
+    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test r13, r13
+    jz .sys_mmap_einval
+    mov rax, (ELF64_BOOTSTRAP_MMAP_PAGE_COUNT * ELF64_PAGE_SIZE)
+    cmp r13, rax
+    ja .sys_mmap_enomem
+    add r13, ELF64_PAGE_MASK
+    and r13, ~ELF64_PAGE_MASK
+    mov r14, [rel kernel_user_mmap_next]
+    test r14, r14
+    jnz .sys_mmap_have_next
+    mov r14, ELF64_BOOTSTRAP_MMAP_BASE
+.sys_mmap_have_next:
+    mov rax, ELF64_BOOTSTRAP_MMAP_LIMIT
+    sub rax, r14
+    cmp r13, rax
+    ja .sys_mmap_enomem
+    mov rdi, r14
+    mov rcx, r13
+    xor eax, eax
+    cld
+    rep stosb
+    lea rax, [r14 + r13]
+    mov [rel kernel_user_mmap_next], rax
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
+    xor eax, eax
+    jmp .user_exit_return
+.sys_mmap_einval:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
+    xor eax, eax
+    jmp .user_exit_return
+.sys_mmap_enomem:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOMEM
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_munmap:
+    ; M239: accept page-aligned ranges inside the mmap reserve. Pages are not
+    ; reclaimed for reuse yet; the bump allocator only moves forward.
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test rax, ELF64_PAGE_MASK
+    jnz .sys_mmap_einval
+    mov rcx, ELF64_BOOTSTRAP_MMAP_BASE
+    cmp rax, rcx
+    jb .sys_mmap_einval
+    mov rdx, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test rdx, rdx
+    jz .sys_mmap_einval
+    add rdx, rax
+    jc .sys_mmap_einval
+    mov rcx, ELF64_BOOTSTRAP_MMAP_LIMIT
+    cmp rdx, rcx
+    ja .sys_mmap_einval
+    jmp .sys_ret_zero
 
 .sys_uname:
     ; M232: uname(buf) fills a struct utsname inside one writable PT_LOAD.
@@ -7977,6 +8050,7 @@ kernel_tsc_base: resq 1
 kernel_boot_epoch_seconds: resq 1
 kernel_user_clear_child_tid: resq 1
 kernel_user_current_break: resq 1
+kernel_user_mmap_next: resq 1
 kernel_user_robust_list_head: resq 1
 alignb 16
 

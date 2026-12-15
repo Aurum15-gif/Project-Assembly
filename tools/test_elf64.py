@@ -689,7 +689,7 @@ class BootstrapSyscallTests(unittest.TestCase):
     PROCESS_ROOT_PA = 0x900000
     TEXT_START = ELF64_BOOTSTRAP_TEST_ENTRY_VA
     TEXT_END = ELF64_BOOTSTRAP_TEST_ENTRY_VA + ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE
-    TEXT = bytes(0x140) + ELF64_BOOTSTRAP_TEST_HELLO_BUFFER
+    TEXT = bytes(0x180) + ELF64_BOOTSTRAP_TEST_HELLO_BUFFER
 
     def _dispatch(self, state, **overrides):
         args = {
@@ -711,9 +711,9 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertTrue(written.accepted)
         self.assertEqual(written.return_value, ELF64_BOOTSTRAP_TEST_HELLO_LENGTH)
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x148)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x188)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x121)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x147)
         exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
         self.assertEqual(exited.exit_status, 42)
         self.assertTrue(state.exited)
@@ -749,7 +749,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(result.output, b"")
 
     def test_unknown_syscall_is_enosys(self) -> None:
-        for number in (0, 9, 9999):
+        for number in (0, 2, 9999):
             with self.subTest(number=number):
                 result = self._dispatch(BootstrapSyscallState(), syscall_number=number)
                 self.assertEqual(result.return_value, -LINUX_ENOSYS)
@@ -773,6 +773,26 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(brk(0x401000), 0x412000)
         self.assertEqual(brk(0x402800), 0x402800)
         self.assertEqual(brk(2**64 - 1), 0x402800)
+
+    def test_anonymous_mmap_bump_allocates_from_the_reserve(self) -> None:
+        state = BootstrapSyscallState()
+        mmap = lambda length, prot=3, flags=0x22, offset=0: self._dispatch(
+            state, syscall_number=9, arg0=0, arg1=length, arg2=prot, arg3=flags, arg5=offset).return_value
+        self.assertEqual(mmap(1), 0x10000000)
+        self.assertEqual(mmap(0x2000), 0x10001000)
+        self.assertEqual(mmap(0x1000, prot=7), -22)
+        self.assertEqual(mmap(0x1000, flags=0x02), -22)
+        self.assertEqual(mmap(0x1000, flags=0x32), -22)
+        self.assertEqual(mmap(0x1000, offset=0x1000), -22)
+        self.assertEqual(mmap(0), -22)
+        self.assertEqual(mmap(0x40000), -12)
+        self.assertEqual(mmap(0x40000 - 0x3000), 0x10003000)
+        self.assertEqual(mmap(1), -12)
+        munmap = lambda address, length: self._dispatch(state, syscall_number=11, arg0=address, arg1=length).return_value
+        self.assertEqual(munmap(0x10001000, 0x2000), 0)
+        self.assertEqual(munmap(0x10001001, 0x1000), -22)
+        self.assertEqual(munmap(0x400000, 0x1000), -22)
+        self.assertEqual(munmap(0x1003F000, 0x2000), -22)
 
     def test_uname_fills_a_writable_buffer_or_faults(self) -> None:
         stack = (0x70000000, 0x70004000)
