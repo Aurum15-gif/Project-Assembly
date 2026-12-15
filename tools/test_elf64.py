@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_REBOOT,
     LINUX_ENOEXEC,
     LINUX_SYS_DELETE_MODULE,
     LINUX_SYS_FINIT_MODULE,
@@ -1636,6 +1637,19 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(d(LINUX_SYS_DELETE_MODULE, arg0=self.TEXT_START, arg1=0), -LINUX_ENOENT)
         state.cap_effective = 0
         self.assertEqual(d(LINUX_SYS_DELETE_MODULE, arg0=self.TEXT_START, arg1=0), -LINUX_EPERM)
+
+    def test_reboot_checks_magic_and_sets_cad(self) -> None:
+        state = BootstrapSyscallState()
+        d = lambda **kw: self._dispatch(state, syscall_number=LINUX_SYS_REBOOT, **kw).return_value
+        self.assertEqual(d(arg0=0xFEE1DEAD, arg1=1, arg2=0), -LINUX_EINVAL)
+        self.assertEqual(d(arg0=0xFEE1DEAD, arg1=672274793, arg2=0x89ABCDEF), 0)
+        self.assertTrue(state.cad_enabled)
+        self.assertEqual(d(arg0=0xFEE1DEAD, arg1=672274793, arg2=0), 0)
+        self.assertFalse(state.cad_enabled)
+        self.assertEqual(d(arg0=0xFEE1DEAD, arg1=672274793, arg2=0x4321FEDC), -LINUX_ENOSYS)
+        self.assertEqual(d(arg0=0xFEE1DEAD, arg1=672274793, arg2=0x45584543), -LINUX_EINVAL)
+        state.cap_effective = 0
+        self.assertEqual(d(arg0=0xFEE1DEAD, arg1=672274793, arg2=0), -LINUX_EPERM)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

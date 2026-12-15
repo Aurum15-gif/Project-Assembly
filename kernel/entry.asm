@@ -7194,6 +7194,8 @@ kernel_user_exit_handler:
     je .sys_munmap
     cmp rax, LINUX_SYS_UNAME
     je .sys_uname
+    cmp rax, LINUX_SYS_REBOOT
+    je .sys_reboot
     cmp rax, LINUX_SYS_INIT_MODULE
     je .sys_init_module
     cmp rax, LINUX_SYS_FINIT_MODULE
@@ -7637,6 +7639,52 @@ kernel_user_exit_handler:
     mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov rcx, r13
     rep movsb
+    jmp .sys_ret_zero
+
+.sys_reboot:
+    ; M324: reboot(magic1, magic2, cmd, arg) needs CAP_SYS_BOOT, then the
+    ; Linux magic numbers. CAD_ON/CAD_OFF set the Ctrl-Alt-Del flag;
+    ; there is no kexec image (-EINVAL) or hibernation (-ENOSYS), and
+    ; restart, halt and power-off are not supported yet (-ENOSYS).
+    call kernel_user_caps_load
+    bt rax, LINUX_CAP_SYS_BOOT
+    jnc .sys_getrlimit_eperm
+    cmp dword [rbx + IRQ_FRAME_RDI_OFFSET], LINUX_REBOOT_MAGIC1
+    jne .sys_dup_einval
+    mov eax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    cmp eax, 672274793
+    je .sys_reboot_cmd
+    cmp eax, 85072278
+    je .sys_reboot_cmd
+    cmp eax, 369367448
+    je .sys_reboot_cmd
+    cmp eax, 537993216
+    jne .sys_dup_einval
+.sys_reboot_cmd:
+    mov eax, [rbx + IRQ_FRAME_RDX_OFFSET]
+    test eax, eax
+    jz .sys_reboot_cad
+    cmp eax, LINUX_REBOOT_CMD_CAD_ON
+    je .sys_reboot_cad
+    cmp eax, LINUX_REBOOT_CMD_KEXEC
+    je .sys_dup_einval
+    cmp eax, 0x01234567
+    je .sys_reboot_enosys
+    cmp eax, 0xCDEF0123
+    je .sys_reboot_enosys
+    cmp eax, 0x4321FEDC
+    je .sys_reboot_enosys
+    cmp eax, 0xA1B2C3D4
+    je .sys_reboot_enosys
+    cmp eax, LINUX_REBOOT_CMD_SW_SUSPEND
+    jne .sys_dup_einval
+.sys_reboot_enosys:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
+    xor eax, eax
+    jmp .user_exit_return
+.sys_reboot_cad:
+    test eax, eax
+    setnz byte [rel kernel_user_cad_enabled]
     jmp .sys_ret_zero
 
 .sys_init_module:
@@ -12031,6 +12079,7 @@ kernel_user_thp_disable: resb 1
 kernel_user_termios_set: resb 1
 kernel_user_winsize_set: resb 1
 kernel_user_utsname_set: resb 1
+kernel_user_cad_enabled: resb 1
 alignb 8
 kernel_user_winsize: resq 1
 kernel_user_timer_slack_xor: resq 1

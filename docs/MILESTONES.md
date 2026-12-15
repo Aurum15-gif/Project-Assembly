@@ -336,3 +336,4 @@ Notes:
 | M321 | sync_file_range (EBADF, EINVAL for bad flags/range, else ESPIPE) and fallocate (EBADF, EINVAL, EOPNOTSUPP, pipe EBADF/ESPIPE, else ENODEV) with no regular files | main commits |
 | M322 | unshare accepts the no-op VM/FS/FILES/SIGHAND/THREAD/SYSVSEM flags and rejects namespace or unknown bits with EINVAL; setns returns EBADF or EINVAL (no namespace fds) | main commits |
 | M323 | init_module/finit_module/delete_module need CAP_SYS_MODULE; with no loader they return ENOEXEC (after length/EFAULT checks), EINVAL/EBADF, and EFAULT/ENOENT | main commits |
+| M324 | reboot needs CAP_SYS_BOOT and the Linux magic numbers; CAD_ON/CAD_OFF set the Ctrl-Alt-Del flag; KEXEC is EINVAL; restart/halt/power-off/suspend return ENOSYS for now | main commits |
