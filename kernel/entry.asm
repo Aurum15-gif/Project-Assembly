@@ -3567,6 +3567,28 @@ kernel_idle:
     call arch_serial_write
     mov edi, [rel ext4_block_size]
     call arch_serial_write_hex64
+
+    ; M225: walk the filesystem from the superblock to /hello.txt using the
+    ; reusable polled I/O-queue reader. Queue 1 has consumed four entries.
+    mov dword [rel nvme_io_sq_tail], 4
+    mov dword [rel nvme_io_cq_head], 4
+    mov dword [rel nvme_io_phase], 1
+    mov dword [rel nvme_io_next_cid], 8
+    call ext4_read_hello
+    test eax, eax
+    jnz .ext4_read_failed
+    lea rdi, [rel serial_ext4_file_read]
+    call arch_serial_write
+    lea rdi, [rel ext4_file_text]
+    call arch_serial_write
+    lea rdi, [rel serial_crlf]
+    call arch_serial_write
+    jmp .nvme_registers_done
+.ext4_read_failed:
+    lea rdi, [rel serial_ext4_file_failed]
+    call arch_serial_write
+    mov edi, eax
+    call arch_serial_write_hex64
     jmp .nvme_registers_done
 .ext4_superblock_invalid:
     lea rdi, [rel serial_ext4_superblock_invalid]
@@ -5492,6 +5514,300 @@ ap_startup_verify_page:
     mov eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_CONFLICT
     ret
 
+; M225: nvme_io_read_lba(RDI=buffer physical, RSI=first LBA, EDX=LBA count-1,
+; RBX=NVMe BAR0) issues one NVM Read on I/O queue 1, polls the completion with
+; phase tracking across ring wrap, and returns EAX=0 on success.
+nvme_io_read_lba:
+    mov eax, [rel nvme_io_sq_tail]
+    shl eax, 6
+    lea r10, [rel nvme_io_sq]
+    add r10, rax
+    xor eax, eax
+    mov [r10 + 0], rax
+    mov [r10 + 8], rax
+    mov [r10 + 16], rax
+    mov [r10 + 32], rax
+    mov [r10 + 56], rax
+    mov eax, [rel nvme_io_next_cid]
+    and eax, 0xFFFF
+    mov r11d, eax
+    shl eax, 16
+    or eax, NVME_IO_READ
+    mov [r10 + 0], eax
+    mov dword [r10 + 4], 1                      ; NSID 1
+    mov [r10 + 24], rdi                         ; PRP1 (4-KiB aligned buffer)
+    mov [r10 + 40], rsi                         ; SLBA (64-bit, CDW10-11)
+    mov [r10 + 48], edx                         ; NLB - 1
+    mov dword [r10 + 52], 0
+    inc dword [rel nvme_io_next_cid]
+    mov eax, [rel nvme_io_sq_tail]
+    inc eax
+    and eax, NVME_IO_ENTRIES - 1
+    mov [rel nvme_io_sq_tail], eax
+    mfence
+    mov [rbx + 0x1008], eax
+    mov eax, [rel nvme_io_cq_head]
+    shl eax, 4
+    lea r10, [rel nvme_io_cq]
+    add r10, rax
+    mov ecx, NVME_POLL_LIMIT
+.io_read_wait:
+    mov eax, [r10 + 12]
+    shr eax, 16
+    and eax, 1
+    cmp eax, [rel nvme_io_phase]
+    je .io_read_done
+    pause
+    dec ecx
+    jnz .io_read_wait
+    mov eax, 1
+    ret
+.io_read_done:
+    mov eax, [rel nvme_io_cq_head]
+    inc eax
+    and eax, NVME_IO_ENTRIES - 1
+    mov [rel nvme_io_cq_head], eax
+    jnz .io_read_head_ready
+    xor dword [rel nvme_io_phase], 1
+.io_read_head_ready:
+    mov [rbx + 0x100C], eax
+    mov eax, [r10 + 12]
+    cmp ax, r11w
+    jne .io_read_bad
+    shr eax, 17
+    and eax, 0x7FFF
+    ret
+.io_read_bad:
+    mov eax, 1
+    ret
+
+; ext4_read_block(RDI=buffer, RSI=filesystem block) -> EAX=0 on success.
+ext4_read_block:
+    mov ecx, [rel ext4_lba_shift]
+    shl rsi, cl
+    mov edx, [rel ext4_lbas_per_block]
+    dec edx
+    jmp nvme_io_read_lba
+
+; ext4_load_inode(EDI=inode number) -> RAX=pointer to the inode inside
+; ext4_inode_block, or zero. Only inodes described by the cached group
+; descriptor block are supported (all of group 0 on the test image).
+ext4_load_inode:
+    sub rsp, 8                                  ; keep calls 16-byte aligned
+    test edi, edi
+    jz .inode_fail
+    lea eax, [rdi - 1]
+    xor edx, edx
+    div dword [rel ext4_inodes_per_group]
+    ; EAX = group, EDX = index within group
+    mov r8d, edx
+    imul eax, [rel ext4_desc_size]
+    cmp eax, [rel ext4_block_size]
+    jae .inode_fail
+    lea r9, [rel ext4_gdt_block]
+    add r9, rax
+    mov esi, [r9 + EXT4_BG_INODE_TABLE_LO]
+    cmp dword [rel ext4_desc_size], 64
+    jb .inode_table_ready
+    mov eax, [r9 + EXT4_BG_INODE_TABLE_HI]
+    shl rax, 32
+    or rsi, rax
+.inode_table_ready:
+    mov eax, r8d
+    imul eax, [rel ext4_inode_size]
+    xor edx, edx
+    div dword [rel ext4_block_size]
+    ; EAX = block within table, EDX = byte offset within that block
+    add rsi, rax
+    mov [rel ext4_inode_offset], edx
+    lea rdi, [rel ext4_inode_block]
+    call ext4_read_block
+    test eax, eax
+    jnz .inode_fail
+    lea rax, [rel ext4_inode_block]
+    mov edx, [rel ext4_inode_offset]
+    add rax, rdx
+    add rsp, 8
+    ret
+.inode_fail:
+    xor eax, eax
+    add rsp, 8
+    ret
+
+; ext4_inode_first_block(RAX=inode) -> RAX=physical block of logical block
+; 0 for a depth-0 extent tree, or zero.
+ext4_inode_first_block:
+    test dword [rax + EXT4_INODE_FLAGS], EXT4_EXTENTS_FL
+    jz .first_fail
+    lea rcx, [rax + EXT4_INODE_BLOCK]
+    cmp word [rcx + 0], EXT4_EXT_MAGIC
+    jne .first_fail
+    cmp word [rcx + 2], 0                       ; eh_entries
+    je .first_fail
+    cmp word [rcx + 6], 0                       ; eh_depth: leaf only
+    jne .first_fail
+    cmp dword [rcx + 12], 0                     ; ee_block of extent 0
+    jne .first_fail
+    movzx eax, word [rcx + 18]                  ; ee_start_hi
+    shl rax, 32
+    mov edx, [rcx + 20]                         ; ee_start_lo
+    or rax, rdx
+    ret
+.first_fail:
+    xor eax, eax
+    ret
+
+; ext4_read_hello -> EAX=0 and ext4_file_text filled with /hello.txt (up to
+; 63 bytes, trailing newline removed), or a nonzero stage code.
+ext4_read_hello:
+    sub rsp, 8                                  ; keep calls 16-byte aligned
+    lea rsi, [rel nvme_read_buffer]
+    mov eax, [rsi + EXT4_SB_INODES_PER_GROUP]
+    test eax, eax
+    jz .hello_fail_1
+    mov [rel ext4_inodes_per_group], eax
+    movzx eax, word [rsi + EXT4_SB_INODE_SIZE]
+    cmp eax, 128
+    jb .hello_fail_1
+    mov [rel ext4_inode_size], eax
+    mov dword [rel ext4_desc_size], 32
+    test dword [rsi + EXT4_SB_FEATURE_INCOMPAT], EXT4_FEATURE_INCOMPAT_64BIT
+    jz .hello_desc_ready
+    movzx eax, word [rsi + EXT4_SB_DESC_SIZE]
+    cmp eax, 64
+    jb .hello_fail_1
+    mov [rel ext4_desc_size], eax
+.hello_desc_ready:
+    mov eax, [rel ext4_block_size]
+    cmp eax, 4096                               ; buffers are one page each
+    ja .hello_fail_1
+    bsf ecx, eax
+    sub ecx, 9
+    mov [rel ext4_lba_shift], ecx
+    mov edx, 1
+    shl edx, cl
+    mov [rel ext4_lbas_per_block], edx
+    ; The group descriptor table follows the superblock's block.
+    mov esi, [rsi + EXT4_SB_FIRST_DATA_BLOCK]
+    inc esi
+    lea rdi, [rel ext4_gdt_block]
+    call ext4_read_block
+    test eax, eax
+    jnz .hello_fail_2
+    mov edi, EXT4_ROOT_INODE
+    call ext4_load_inode
+    test rax, rax
+    jz .hello_fail_3
+    mov ecx, [rax + EXT4_INODE_SIZE_LO]
+    mov [rel ext4_dir_size], ecx
+    call ext4_inode_first_block
+    test rax, rax
+    jz .hello_fail_4
+    lea rdi, [rel ext4_data_block]
+    mov rsi, rax
+    call ext4_read_block
+    test eax, eax
+    jnz .hello_fail_5
+    ; Linear scan of the root directory's first block for "hello.txt".
+    lea r10, [rel ext4_data_block]
+    xor r11d, r11d
+.hello_dirent:
+    mov eax, [rel ext4_block_size]
+    cmp r11d, eax
+    jae .hello_fail_6
+    lea r8, [r10 + r11]
+    movzx ecx, word [r8 + 4]                    ; rec_len
+    cmp ecx, 12
+    jb .hello_fail_6
+    cmp dword [r8], 0
+    je .hello_next
+    cmp byte [r8 + 6], ext4_hello_name_len
+    jne .hello_next
+    lea rsi, [r8 + 8]
+    lea rdi, [rel ext4_hello_name]
+    push rcx
+    mov ecx, ext4_hello_name_len
+    repe cmpsb
+    pop rcx
+    je .hello_found
+.hello_next:
+    add r11d, ecx
+    jmp .hello_dirent
+.hello_found:
+    mov edi, [r8]
+    call ext4_load_inode
+    test rax, rax
+    jz .hello_fail_7
+    mov ecx, [rax + EXT4_INODE_SIZE_LO]
+    cmp dword [rax + EXT4_INODE_SIZE_HI], 0
+    jne .hello_fail_8
+    cmp ecx, [rel ext4_block_size]
+    ja .hello_fail_8
+    mov [rel ext4_file_size], ecx
+    call ext4_inode_first_block
+    test rax, rax
+    jz .hello_fail_8
+    lea rdi, [rel ext4_data_block]
+    mov rsi, rax
+    call ext4_read_block
+    test eax, eax
+    jnz .hello_fail_9
+    mov ecx, [rel ext4_file_size]
+    cmp ecx, 63
+    jbe .hello_copy
+    mov ecx, 63
+.hello_copy:
+    lea rsi, [rel ext4_data_block]
+    lea rdi, [rel ext4_file_text]
+    rep movsb
+    mov byte [rdi], 0
+    lea rax, [rel ext4_file_text]
+    cmp rdi, rax
+    je .hello_done
+    cmp byte [rdi - 1], 10
+    jne .hello_done
+    mov byte [rdi - 1], 0
+.hello_done:
+    xor eax, eax
+    add rsp, 8
+    ret
+.hello_fail_1:
+    mov eax, 0xE401
+    add rsp, 8
+    ret
+.hello_fail_2:
+    mov eax, 0xE402
+    add rsp, 8
+    ret
+.hello_fail_3:
+    mov eax, 0xE403
+    add rsp, 8
+    ret
+.hello_fail_4:
+    mov eax, 0xE404
+    add rsp, 8
+    ret
+.hello_fail_5:
+    mov eax, 0xE405
+    add rsp, 8
+    ret
+.hello_fail_6:
+    mov eax, 0xE406
+    add rsp, 8
+    ret
+.hello_fail_7:
+    mov eax, 0xE407
+    add rsp, 8
+    ret
+.hello_fail_8:
+    mov eax, 0xE408
+    add rsp, 8
+    ret
+.hello_fail_9:
+    mov eax, 0xE409
+    add rsp, 8
+    ret
+
 ; M222: nvme_submit_and_poll(R8D=new SQ tail, RSI=expected CQ entry,
 ; EDX=expected CID, ECX=SQ tail doorbell offset, RBX=NVMe BAR0).
 ; Rings the doorbell and waits, bounded by NVME_POLL_LIMIT, for the phase-1
@@ -6610,6 +6926,13 @@ serial_ext4_block_size:
     db '; block size (hex): ', 0
 serial_ext4_superblock_invalid:
     db 'Project Assembly: NVMe namespace 1 has no valid ext4 superblock', 13, 10, 0
+serial_ext4_file_read:
+    db 'Project Assembly: ext4 read /hello.txt: ', 0
+serial_ext4_file_failed:
+    db 'Project Assembly: ext4 /hello.txt read failed; stage (hex): ', 0
+ext4_hello_name:
+    db 'hello.txt'
+ext4_hello_name_len equ $ - ext4_hello_name
 serial_madt_discovery:
     db 'Project Assembly: MADT topology parsed', 13, 10, 0
 serial_madt_invalid:
@@ -7019,6 +7342,32 @@ nvme_map_page_index:
     resd 1
 ext4_block_size:
     resd 1
+ext4_inodes_per_group:
+    resd 1
+ext4_inode_size:
+    resd 1
+ext4_desc_size:
+    resd 1
+ext4_lba_shift:
+    resd 1
+ext4_lbas_per_block:
+    resd 1
+ext4_inode_offset:
+    resd 1
+ext4_dir_size:
+    resd 1
+ext4_file_size:
+    resd 1
+nvme_io_sq_tail:
+    resd 1
+nvme_io_cq_head:
+    resd 1
+nvme_io_phase:
+    resd 1
+nvme_io_next_cid:
+    resd 1
+ext4_file_text:
+    resb 64
 nvme_model_text:
     resb 48
 alignb 4096
@@ -7033,6 +7382,12 @@ nvme_io_sq:
 nvme_io_cq:
     resb 4096
 nvme_read_buffer:
+    resb 4096
+ext4_gdt_block:
+    resb 4096
+ext4_inode_block:
+    resb 4096
+ext4_data_block:
     resb 4096
 alignb 16
 nvme_mapping_edit_context:

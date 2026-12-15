@@ -6,3 +6,20 @@
 %define EXT4_SB_LOG_BLOCK_SIZE   0x18
 %define EXT4_SB_MAGIC            0x38
 %define EXT4_SB_VOLUME_NAME      0x78
+%define EXT4_SB_FIRST_DATA_BLOCK 0x14
+%define EXT4_SB_INODES_PER_GROUP 0x28
+%define EXT4_SB_INODE_SIZE       0x58
+%define EXT4_SB_FEATURE_INCOMPAT 0x60
+%define EXT4_SB_DESC_SIZE        0xFE
+%define EXT4_FEATURE_INCOMPAT_64BIT 0x80
+; Block group descriptor fields.
+%define EXT4_BG_INODE_TABLE_LO   0x08
+%define EXT4_BG_INODE_TABLE_HI   0x28
+; Inode fields.
+%define EXT4_ROOT_INODE          2
+%define EXT4_INODE_SIZE_LO       0x04
+%define EXT4_INODE_FLAGS         0x20
+%define EXT4_INODE_BLOCK         0x28
+%define EXT4_INODE_SIZE_HI       0x6C
+%define EXT4_EXTENTS_FL          0x00080000
+%define EXT4_EXT_MAGIC           0xF30A
