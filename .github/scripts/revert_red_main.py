@@ -80,6 +80,10 @@ def main() -> int:
         f"Automatic revert (main was green before this commit). Failing run: {run_url}")
     git("push", "origin", "main")
     revert_sha = git("rev-parse", "HEAD")
+    # Pushes made with the workflow token do not start workflows; validate the
+    # revert explicitly so main has a result for the next commit's parent check.
+    api(f"/repos/{repo}/actions/workflows/native-validation.yml/dispatches", token,
+        method="POST", body={"ref": "main"})
 
     pulls = api(f"/repos/{repo}/commits/{sha}/pulls", token)
     title = commit.get("commit", {}).get("message", "").splitlines()[0]
