@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_REMAP_FILE_PAGES,
     LINUX_SYS_USERFAULTFD,
     LINUX_SYS_PROCESS_VM_READV,
     LINUX_SYS_PROCESS_VM_WRITEV,
@@ -2051,6 +2052,10 @@ class BootstrapSyscallTests(unittest.TestCase):
         state.cap_effective = 0
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_USERFAULTFD, arg0=0).return_value, -LINUX_EPERM)
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_USERFAULTFD, arg0=1).return_value, -LINUX_ENOSYS)
+
+    def test_remap_file_pages_is_einval(self) -> None:
+        state = BootstrapSyscallState()
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_REMAP_FILE_PAGES, arg0=0x400000, arg1=0x1000).return_value, -LINUX_EINVAL)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

@@ -766,6 +766,7 @@ LINUX_SYS_KEXEC_FILE_LOAD = 320
 LINUX_SYS_PROCESS_VM_READV = 310
 LINUX_SYS_PROCESS_VM_WRITEV = 311
 LINUX_SYS_USERFAULTFD = 323
+LINUX_SYS_REMAP_FILE_PAGES = 216
 LINUX_SYS_LANDLOCK_CREATE_RULESET = 444
 LINUX_SYS_LANDLOCK_RESTRICT_SELF = 446
 LINUX_SYS_LISTMOUNT = 458
@@ -2860,6 +2861,9 @@ class BootstrapSyscallState:
         if LINUX_SYS_LANDLOCK_CREATE_RULESET <= syscall_number <= LINUX_SYS_LANDLOCK_RESTRICT_SELF or syscall_number == LINUX_SYS_MAP_SHADOW_STACK:
             # M351: Landlock is not built in. M352: no user shadow stacks.
             return BootstrapSyscallResult(True, return_value=-LINUX_EOPNOTSUPP)
+        if syscall_number == LINUX_SYS_REMAP_FILE_PAGES:
+            # M358: no shared file mappings to rearrange.
+            return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
         if syscall_number == LINUX_SYS_USERFAULTFD:
             # M357: no fault-handling descriptor yet.
             if arg0 & ~0x80801:
