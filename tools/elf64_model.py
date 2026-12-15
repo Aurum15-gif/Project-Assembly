@@ -1361,7 +1361,7 @@ def linux_ext4_validate_creator_os(creator_os: int) -> int:
 def linux_ext4_validate_incompat_features(
     features: int, ro_compat_features: int = 0,
 ) -> int:
-    """Validate the supported incompat set and CSUM_SEED dependency."""
+    """Validate supported incompat bits and layout-sensitive ro-compat bits."""
     if not 0 <= features <= 0xFFFFFFFF:
         return -LINUX_EIO
     if not features & EXT4_FEATURE_INCOMPAT_EXTENTS:
