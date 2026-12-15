@@ -15,9 +15,13 @@ M390 — stat the first ext4 path
   absolute and root-relative newfstatat, dirfd handling, cached inode metadata,
   missing paths, unreadable pointers, bad output buffers, invalid flags and
   AT_EMPTY_PATH regression behavior.
-- Corrected an older M387 open-path fixture to use a real NUL
-  terminator, and updated README, roadmap and milestone index. M387's merge
-  to main is now reflected accurately.
+- M388 adds a bounded parser for the first ext4 root-directory block, with
+  validation of inode type, record lengths and component-name bounds. M389
+  adds inline depth-zero extent mapping across multiple initialized extents,
+  including sparse holes, with corrupt metadata kept distinct from holes.
+- Corrected an older M387 open-path fixture to use a real NUL terminator,
+  and updated README, roadmap and milestone index. The M387 progress-note link
+  remains intact.
 
 Scope: only the cached /hello.txt inode is path-resolvable. No general
 component traversal, directory descriptors, indexed extent walking,
