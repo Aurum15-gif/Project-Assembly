@@ -575,8 +575,9 @@ endstruc
 %define LINUX_EXT4_FILE_FD_BASE 4
 %define LINUX_EXT4_FILE_FD_COUNT 4
 %define LINUX_FD_EXT4_DIR_INDEX_MASK 3
-%define LINUX_EXT4_FD_SIZE     24
+%define LINUX_EXT4_FD_SIZE     32
 %define LINUX_EXT4_FD_OFFSET   0
+%define LINUX_EXT4_FD_DIR_POS  24
 %define LINUX_EXT4_FD_REFS     8
 %define LINUX_EXT4_FD_IN_USE   12
 %define LINUX_EXT4_FD_FLAGS    16
@@ -598,6 +599,9 @@ endstruc
 %endif
 %if LINUX_EXT4_FD_SIZE < (LINUX_EXT4_FD_FLAGS + 4)
     %error "ext4 open-description rows do not contain status flags"
+%endif
+%if LINUX_EXT4_FD_SIZE < (LINUX_EXT4_FD_DIR_POS + 8)
+    %error "ext4 directory rows do not contain a shared directory cursor"
 %endif
 %define LINUX_SYS_PIPE         22
 %define LINUX_SYS_PIPE2        293
@@ -885,6 +889,15 @@ endstruc
 %define LINUX_SYS_MADVISE      28
 %define LINUX_SYS_FSTAT        5
 %define LINUX_SYS_LSEEK        8
+%define LINUX_SYS_GETDENTS64   217
+%define LINUX_DT_UNKNOWN       0
+%define LINUX_DT_FIFO          1
+%define LINUX_DT_CHR           2
+%define LINUX_DT_DIR           4
+%define LINUX_DT_BLK           6
+%define LINUX_DT_REG           8
+%define LINUX_DT_LNK           10
+%define LINUX_DT_SOCK          12
 %define LINUX_SEEK_SET         0
 %define LINUX_SEEK_CUR         1
 %define LINUX_SEEK_END         2
