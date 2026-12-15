@@ -1070,6 +1070,8 @@ class BootstrapSyscallState:
     dumpable: int = 1
     no_new_privs: int = 0
     keepcaps: int = 0
+    child_subreaper: int = 0
+    timer_slack: int = 50000
     termios: bytes = LINUX_DEFAULT_TERMIOS
     # M285: descriptor table, fd -> close-on-exec flag; every open fd is
     # the serial console terminal.
@@ -2212,8 +2214,24 @@ class BootstrapSyscallState:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             ids = self.uids if syscall_number == LINUX_SYS_GETRESUID else self.gids
             return BootstrapSyscallResult(True, return_value=0, output=b"".join(i.to_bytes(4, "little") for i in ids))
-        if syscall_number == LINUX_SYS_PRCTL and arg0 in (1, 2, 3, 4, 7, 8, 23, 38, 39):
+        if syscall_number == LINUX_SYS_PRCTL and arg0 in (1, 2, 3, 4, 7, 8, 23, 29, 30, 36, 37, 38, 39):
             # M282: the prctl options browser sandboxes use.
+            if arg0 == 29:
+                # M302: PR_SET_TIMERSLACK (0 restores the 50 us default) and
+                # PR_GET_TIMERSLACK.
+                self.timer_slack = arg1 or 50000
+                return BootstrapSyscallResult(True, return_value=0)
+            if arg0 == 30:
+                return BootstrapSyscallResult(True, return_value=self.timer_slack)
+            if arg0 == 36:
+                # M302: PR_SET_CHILD_SUBREAPER / PR_GET_CHILD_SUBREAPER (an
+                # int written to arg2).
+                self.child_subreaper = int(arg1 != 0)
+                return BootstrapSyscallResult(True, return_value=0)
+            if arg0 == 37:
+                if not any(low <= arg1 and arg1 + 4 <= high for low, high in writable_ranges):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                return BootstrapSyscallResult(True, return_value=0, output=self.child_subreaper.to_bytes(4, "little"))
             if arg0 == 7:
                 # M301: PR_GET_KEEPCAPS / PR_SET_KEEPCAPS (0 or 1). With it
                 # set, losing every 0 uid keeps the permitted capabilities.

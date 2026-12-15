@@ -9679,6 +9679,14 @@ kernel_user_exit_handler:
     je .sys_prctl_capbset_read
     cmp rax, LINUX_PR_GET_KEEPCAPS
     je .sys_prctl_get_keepcaps
+    cmp rax, LINUX_PR_SET_TIMERSLACK
+    je .sys_prctl_set_timerslack
+    cmp rax, LINUX_PR_GET_TIMERSLACK
+    je .sys_prctl_get_timerslack
+    cmp rax, LINUX_PR_SET_CHILD_SUBREAPER
+    je .sys_prctl_set_subreaper
+    cmp rax, LINUX_PR_GET_CHILD_SUBREAPER
+    je .sys_prctl_get_subreaper
     cmp rax, LINUX_PR_SET_KEEPCAPS
     je .sys_prctl_set_keepcaps
     cmp rax, LINUX_PR_SET_NO_NEW_PRIVS
@@ -9757,6 +9765,38 @@ kernel_user_exit_handler:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
+.sys_prctl_set_timerslack:
+    ; M302: timer slack in ns, stored XOR the 50 us default so zeroed BSS
+    ; means the default; setting 0 restores it.
+    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test rax, rax
+    jnz .sys_prctl_timerslack_store
+    mov eax, LINUX_TIMER_SLACK_DEFAULT
+.sys_prctl_timerslack_store:
+    xor rax, LINUX_TIMER_SLACK_DEFAULT
+    mov [rel kernel_user_timer_slack_xor], rax
+    jmp .sys_ret_zero
+.sys_prctl_get_timerslack:
+    mov rax, [rel kernel_user_timer_slack_xor]
+    xor rax, LINUX_TIMER_SLACK_DEFAULT
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+.sys_prctl_set_subreaper:
+    ; M302: PR_SET_CHILD_SUBREAPER / PR_GET_CHILD_SUBREAPER (int at arg2).
+    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], 0
+    setne byte [rel kernel_user_child_subreaper]
+    jmp .sys_ret_zero
+.sys_prctl_get_subreaper:
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 4
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    movzx eax, byte [rel kernel_user_child_subreaper]
+    mov [rdi], eax
+    jmp .sys_ret_zero
 .sys_prctl_get_keepcaps:
     ; M301: PR_GET_KEEPCAPS / PR_SET_KEEPCAPS (0 or 1, else -EINVAL).
     movzx eax, byte [rel kernel_user_keepcaps]
@@ -11512,10 +11552,12 @@ kernel_user_pdeathsig: resb 1
 kernel_user_not_dumpable: resb 1
 kernel_user_no_new_privs: resb 1
 kernel_user_keepcaps: resb 1
+kernel_user_child_subreaper: resb 1
 kernel_user_termios_set: resb 1
 kernel_user_winsize_set: resb 1
 alignb 8
 kernel_user_winsize: resq 1
+kernel_user_timer_slack_xor: resq 1
 kernel_user_termios: resb LINUX_TERMIOS_SIZE
 alignb 8
 kernel_user_comm: resb LINUX_TASK_COMM_LEN
