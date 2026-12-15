@@ -1,3 +1,5 @@
+> **Historical archive:** This document contains older native-build and validation records and is not the current validation status. For current implementation order and stage completion criteria, read [ROADMAP.md](../ROADMAP.md). Validation for a specific change must be reported from checks actually run for that change. The historical records below are retained for reference.
+
 # Native validation status
 
 ## Milestone 189 — bounded AP INIT transport
