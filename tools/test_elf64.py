@@ -1414,6 +1414,14 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(1, 4, 0x70003000, 0).return_value, 0)
         self.assertFalse(state.exited)
 
+    def test_futex_wake_checks_address(self) -> None:
+        state = BootstrapSyscallState()
+        r = ((0x9000, 0x9010),)
+        self.assertEqual(self._dispatch(state, syscall_number=202, arg0=0x9002, arg1=1, arg2=1, readable_ranges=r).return_value, -22)
+        self.assertEqual(self._dispatch(state, syscall_number=202, arg0=0xA000, arg1=1, arg2=1, readable_ranges=r).return_value, -14)
+        self.assertEqual(self._dispatch(state, syscall_number=202, arg0=0xA000, arg1=129, arg2=1, readable_ranges=r).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=202, arg0=0x9004, arg1=1, arg2=1, readable_ranges=r).return_value, 0)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

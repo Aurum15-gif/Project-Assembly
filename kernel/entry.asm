@@ -8875,12 +8875,25 @@ kernel_user_exit_handler:
     mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
     and eax, LINUX_FUTEX_CMD_MASK
     cmp eax, LINUX_FUTEX_WAKE
-    je .sys_ret_zero
+    je .sys_futex_wake
     cmp eax, LINUX_FUTEX_WAIT
     je .sys_futex_wait
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
     xor eax, eax
     jmp .user_exit_return
+.sys_futex_wake:
+    ; M306: WAKE needs a 4-aligned address (else -EINVAL); a shared
+    ; (non-private) futex must also be readable (else -EFAULT).
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test dil, 3
+    jnz .sys_dup_einval
+    test qword [rbx + IRQ_FRAME_RSI_OFFSET], LINUX_FUTEX_PRIVATE_FLAG
+    jnz .sys_ret_zero
+    mov esi, 4
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    jmp .sys_ret_zero
 .sys_futex_wait:
     mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
     test r13, 3

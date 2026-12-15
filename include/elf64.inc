@@ -625,6 +625,7 @@ endstruc
 %define LINUX_FUTEX_WAIT       0
 %define LINUX_FUTEX_WAKE       1
 %define LINUX_FUTEX_CMD_MASK   0x7F
+%define LINUX_FUTEX_PRIVATE_FLAG 128
 %define LINUX_ETIMEDOUT        110
 %define LINUX_SYS_MPROTECT     10
 %define LINUX_SYS_MADVISE      28
