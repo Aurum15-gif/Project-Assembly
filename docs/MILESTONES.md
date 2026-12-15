@@ -343,3 +343,4 @@ Notes:
 | M328 | adjtimex reads the clock state (STA_UNSYNC, max errors, 10 ms tick, current wall time) and returns TIME_ERROR; nonzero modes need CAP_SYS_TIME and are EINVAL for now | main commits |
 | M329 | clock_adjtime: CLOCK_REALTIME behaves as adjtimex; other clocks EOPNOTSUPP; invalid ids EINVAL | main commits |
 | M330 | kcmp: pids other than 0/1 ESRCH, bad type EINVAL, non-file resources equal (0), KCMP_FILE compares descriptor state (0 same file, 1/2 ordered, EBADF closed) | main commits |
+| M331 | get_mempolicy and set_mempolicy for one NUMA node | main commits |

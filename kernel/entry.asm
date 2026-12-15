@@ -7256,6 +7256,10 @@ kernel_user_exit_handler:
     je .sys_set_robust_list
     cmp rax, LINUX_SYS_GETRANDOM
     je .sys_getrandom
+    cmp rax, LINUX_SYS_SET_MEMPOLICY
+    je .sys_set_mempolicy
+    cmp rax, LINUX_SYS_GET_MEMPOLICY
+    je .sys_get_mempolicy
     cmp rax, LINUX_SYS_KCMP
     je .sys_kcmp
     cmp rax, LINUX_SYS_GETPID
@@ -8129,6 +8133,134 @@ kernel_user_exit_handler:
     mov r12d, 1                      ; 0 means "no wall clock"; keep it set
 .sys_clock_settime_store:
     mov [rel kernel_boot_epoch_seconds], r12
+    jmp .sys_ret_zero
+
+.sys_set_mempolicy:
+    ; M331: set_mempolicy(mode, nodemask, maxnode) with one NUMA node (0).
+    ; Unknown modes, STATIC_NODES with RELATIVE_NODES, DEFAULT or LOCAL
+    ; with nodes, and BIND/INTERLEAVE/PREFERRED_MANY/WEIGHTED_INTERLEAVE
+    ; without node 0 are -EINVAL; PREFERRED may name no node (local).
+    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r12d, eax
+    and r12d, ~LINUX_MPOL_MODE_FLAGS
+    cmp r12d, LINUX_MPOL_MAX
+    ja .sys_dup_einval
+    and eax, 0xC000
+    cmp eax, 0xC000
+    je .sys_dup_einval
+    xor r13d, r13d                   ; R13 = first nodemask word (bits)
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test rdi, rdi
+    jz .sys_set_mempolicy_nodes
+    mov rcx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    cmp rcx, 1
+    jbe .sys_set_mempolicy_nodes
+    mov esi, 8
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov r13, [rdi]
+    mov rcx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    dec rcx                          ; Linux reads maxnode - 1 bits
+    cmp rcx, 64
+    jae .sys_set_mempolicy_nodes
+    mov rax, 1
+    shl rax, cl
+    dec rax
+    and r13, rax
+.sys_set_mempolicy_nodes:
+    test r12d, r12d
+    jz .sys_set_mempolicy_empty
+    cmp r12d, 4
+    je .sys_set_mempolicy_empty
+    cmp r12d, 1
+    je .sys_set_mempolicy_store
+    test r13d, 1
+    jz .sys_dup_einval
+    jmp .sys_set_mempolicy_store
+.sys_set_mempolicy_empty:
+    test r13, r13
+    jnz .sys_dup_einval
+.sys_set_mempolicy_store:
+    mov [rel kernel_user_mempolicy], r12b
+    jmp .sys_ret_zero
+
+.sys_get_mempolicy:
+    ; M331: get_mempolicy(policy, nmask, maxnode, addr, flags). Flags are
+    ; NODE 1, ADDR 2, MEMS_ALLOWED 4; nmask needs maxnode >= 1. ADDR
+    ; reports the (default) policy of a mapped address, or its node 0;
+    ; NODE alone is -EINVAL (no interleave); MEMS_ALLOWED gives {0}.
+    mov r12d, [rbx + IRQ_FRAME_R8_OFFSET]
+    test r12d, ~7
+    jnz .sys_dup_einval
+    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], 0
+    je .sys_get_mempolicy_flags
+    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 0
+    je .sys_dup_einval
+    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 4096 * 8
+    ja .sys_dup_einval
+.sys_get_mempolicy_flags:
+    xor r13d, r13d                   ; R13 = policy value to report
+    xor r14d, r14d                   ; R14 = node mask to report
+    test r12d, 4
+    jz .sys_get_mempolicy_addr
+    test r12d, 3
+    jnz .sys_dup_einval
+    mov r14d, 1
+    jmp .sys_get_mempolicy_write
+.sys_get_mempolicy_addr:
+    test r12d, 2
+    jz .sys_get_mempolicy_task
+    mov rdi, [rbx + IRQ_FRAME_R10_OFFSET]
+    mov esi, 1
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    jmp .sys_get_mempolicy_write
+.sys_get_mempolicy_task:
+    test r12d, 1
+    jnz .sys_dup_einval
+    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], 0
+    jne .sys_dup_einval
+    movzx r13d, byte [rel kernel_user_mempolicy]
+    test r13d, r13d
+    jz .sys_get_mempolicy_write
+    cmp r13d, 4
+    je .sys_get_mempolicy_local
+    mov r14d, 1
+    jmp .sys_get_mempolicy_write
+.sys_get_mempolicy_local:
+    xor r13d, r13d                   ; MPOL_LOCAL reads back as DEFAULT
+.sys_get_mempolicy_write:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test rdi, rdi
+    jz .sys_get_mempolicy_mask
+    mov esi, 4
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov [rdi], r13d
+.sys_get_mempolicy_mask:
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test rdi, rdi
+    jz .sys_ret_zero
+    mov rsi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    add rsi, 63
+    shr rsi, 6
+    shl rsi, 3                       ; whole 64-bit words for maxnode bits
+    mov r12, rsi
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rcx, r12
+    xor eax, eax
+    cld
+    rep stosb
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    or [rdi], r14b
     jmp .sys_ret_zero
 
 .sys_kcmp:
@@ -12334,6 +12466,7 @@ kernel_user_termios_set: resb 1
 kernel_user_winsize_set: resb 1
 kernel_user_utsname_set: resb 1
 kernel_user_cad_enabled: resb 1
+kernel_user_mempolicy: resb 1
 alignb 8
 kernel_user_winsize: resq 1
 kernel_user_timer_slack_xor: resq 1

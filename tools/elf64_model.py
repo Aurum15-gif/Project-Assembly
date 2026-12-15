@@ -737,6 +737,8 @@ LINUX_SYS_GETRANDOM = 318
 LINUX_EAGAIN = 11
 LINUX_SYS_GETPID = 39
 LINUX_SYS_KCMP = 312
+LINUX_SYS_GET_MEMPOLICY = 239
+LINUX_SYS_SET_MEMPOLICY = 238
 LINUX_SYS_GETUID = 102
 LINUX_SYS_GETGID = 104
 LINUX_SYS_GETEUID = 107
@@ -1117,6 +1119,7 @@ class BootstrapSyscallState:
     gids: list = field(default_factory=lambda: [0, 0, 0])
     groups: list = field(default_factory=list)
     cad_enabled: bool = False
+    mempolicy: int = 0
     timezone: bytes = bytes(8)
     utsname: list = field(default_factory=lambda: list(LINUX_UTSNAME_FIELDS))
     fsids: list = field(default_factory=lambda: [0, 0])
@@ -2776,6 +2779,57 @@ class BootstrapSyscallState:
                     value = linux_rlimit(arg1).to_bytes(8, "little")
                     return BootstrapSyscallResult(True, return_value=0, output=value * 2)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+        if syscall_number == LINUX_SYS_SET_MEMPOLICY:
+            # M331: one NUMA node (0).
+            mode = arg0 & 0xFFFFFFFF
+            base = mode & ~0xE000
+            if base > 6 or mode & 0xC000 == 0xC000:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            nodes = 0
+            if arg1 and arg2 > 1:
+                if not any(low <= arg1 and arg1 + 8 <= high for low, high in readable_ranges):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                low = next(low for low, high in readable_ranges if low <= arg1 and arg1 + 8 <= high)
+                high = next(high for l, high in readable_ranges if l == low)
+                nodes = int.from_bytes((user_memory or {}).get(low, bytes(high - low))[arg1 - low:arg1 - low + 8].ljust(8, b"\0"), "little")
+                if arg2 - 1 < 64:
+                    nodes &= (1 << (arg2 - 1)) - 1
+            if base in (0, 4):
+                if nodes:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            elif base != 1 and not nodes & 1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            self.mempolicy = base
+            return BootstrapSyscallResult(True, return_value=0)
+        if syscall_number == LINUX_SYS_GET_MEMPOLICY:
+            flags = arg4 & 0xFFFFFFFF
+            if flags & ~7 or (arg1 and not 0 < arg2 <= 4096 * 8):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            policy, mask = 0, 0
+            if flags & 4:
+                if flags & 3:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                mask = 1
+            elif flags & 2:
+                if not any(low <= arg3 and arg3 + 1 <= high for low, high in readable_ranges):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            else:
+                if flags & 1 or arg3:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                if self.mempolicy not in (0, 4):
+                    policy, mask = self.mempolicy, 1
+            writable = lambda a, n: any(low <= a and a + n <= high for low, high in writable_ranges)
+            output = b""
+            if arg0:
+                if not writable(arg0, 4):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                output += policy.to_bytes(4, "little")
+            if arg1:
+                size = (arg2 + 63) // 64 * 8
+                if not writable(arg1, size):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                output += mask.to_bytes(size, "little")
+            return BootstrapSyscallResult(True, return_value=0, output=output)
         if syscall_number == LINUX_SYS_KCMP:
             # M330: one process; KCMP_FILE orders descriptors by the kernel's
             # descriptor state (console 1, pipe 0x10/0x20|i, eventfd 0x40|i).
