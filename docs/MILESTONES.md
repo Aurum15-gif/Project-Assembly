@@ -238,3 +238,4 @@ Notes:
 | M223 | Write a known pattern to NVMe LBA 1, read it back into a cleared buffer, and verify it byte-for-byte | main commits |
 | M224 | Attach a reproducible 16 MiB ext4 fixture as the NVMe namespace and validate its superblock (magic, block size, label) from the kernel | main commits |
 | M225 | Reusable polled NVMe reader; walk ext4 group descriptor, root inode extent, and directory entries to read /hello.txt; pin fixture ctime for byte-identical regeneration | main commits |
+| M226 | Overwrite /hello.txt in place through ext4 (data block only), re-walk the filesystem, and verify the new contents; Stage 5 done | main commits |
