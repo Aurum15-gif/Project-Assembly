@@ -2977,6 +2977,14 @@ class BootstrapSyscallTests(unittest.TestCase):
         )
         self.assertEqual(opened.return_value, 4)
         self.assertEqual(state.fd_kind[4], ("f", 1))
+        file_statx = self._dispatch(
+            state, syscall_number=332, arg0=4, arg1=0x70000020,
+            arg2=0x1000, arg3=0x7FF, arg4=0x70003000,
+            readable_ranges=stack, writable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(file_statx.return_value, 0)
+        self.assertEqual(int.from_bytes(file_statx.output[32:40], "little"), 12)
+        self.assertEqual(int.from_bytes(file_statx.output[28:30], "little") & 0o170000, 0o100000)
         self.assertEqual(self._dispatch(
             state, syscall_number=0, arg0=3, arg1=0x70001000,
             arg2=1, writable_ranges=stack,
