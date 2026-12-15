@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_MAP_SHADOW_STACK,
     LINUX_SYS_LANDLOCK_CREATE_RULESET,
     LINUX_SYS_LANDLOCK_RESTRICT_SELF,
     LINUX_SYS_CACHESTAT,
@@ -1995,6 +1996,10 @@ class BootstrapSyscallTests(unittest.TestCase):
         state = BootstrapSyscallState()
         for number in range(LINUX_SYS_LANDLOCK_CREATE_RULESET, LINUX_SYS_LANDLOCK_RESTRICT_SELF + 1):
             self.assertEqual(self._dispatch(state, syscall_number=number, arg0=0, arg1=0, arg2=1).return_value, -LINUX_EOPNOTSUPP)
+
+    def test_map_shadow_stack_is_not_supported(self) -> None:
+        state = BootstrapSyscallState()
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_MAP_SHADOW_STACK, arg0=0, arg1=0x1000, arg2=1).return_value, -LINUX_EOPNOTSUPP)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
