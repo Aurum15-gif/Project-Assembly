@@ -7264,6 +7264,12 @@ kernel_user_exit_handler:
     je .sys_migrate_pages
     cmp rax, LINUX_SYS_MOVE_PAGES
     je .sys_move_pages
+    cmp rax, LINUX_SYS_PIDFD_SEND_SIGNAL
+    je .sys_pidfd_send_signal
+    cmp rax, LINUX_SYS_PIDFD_GETFD
+    je .sys_pidfd_getfd
+    cmp rax, LINUX_SYS_PROCESS_MRELEASE
+    je .sys_process_mrelease
     cmp rax, LINUX_SYS_SET_MEMPOLICY_HOME_NODE
     je .sys_mempolicy_home_node
     cmp rax, LINUX_SYS_GET_MEMPOLICY
@@ -8344,6 +8350,22 @@ kernel_user_exit_handler:
     add rax, [rbx + IRQ_FRAME_RSI_OFFSET]
     jc .sys_dup_einval
     jmp .sys_ret_zero
+.sys_pidfd_send_signal:
+    ; M336: pidfd_send_signal(pidfd, sig, info, flags), pidfd_getfd(pidfd,
+    ; fd, flags) and process_mrelease(pidfd, flags). Nonzero flags are
+    ; -EINVAL first; there is no pidfd_open yet, so no descriptor is a
+    ; pidfd and every call is then -EBADF.
+    cmp dword [rbx + IRQ_FRAME_R10_OFFSET], 0
+    jne .sys_dup_einval
+    jmp .sys_ret_ebadf
+.sys_pidfd_getfd:
+    cmp dword [rbx + IRQ_FRAME_RDX_OFFSET], 0
+    jne .sys_dup_einval
+    jmp .sys_ret_ebadf
+.sys_process_mrelease:
+    cmp dword [rbx + IRQ_FRAME_RSI_OFFSET], 0
+    jne .sys_dup_einval
+    jmp .sys_ret_ebadf
 .sys_move_pages:
     ; M334: move_pages(pid, count, pages, nodes, status, flags) with one
     ; NUMA node. Flags other than MPOL_MF_MOVE/MOVE_ALL are -EINVAL and
