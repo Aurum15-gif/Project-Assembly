@@ -6,6 +6,8 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_MKNOD,
+    LINUX_SYS_MKNODAT,
     LINUX_SYS_REBOOT,
     LINUX_ENOEXEC,
     LINUX_SYS_DELETE_MODULE,
@@ -1650,6 +1652,15 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(d(arg0=0xFEE1DEAD, arg1=672274793, arg2=0x45584543), -LINUX_EINVAL)
         state.cap_effective = 0
         self.assertEqual(d(arg0=0xFEE1DEAD, arg1=672274793, arg2=0), -LINUX_EPERM)
+
+    def test_mknod_checks_type_then_path(self) -> None:
+        state = BootstrapSyscallState()
+        d = lambda n, **kw: self._dispatch(state, syscall_number=n, **kw).return_value
+        self.assertEqual(d(LINUX_SYS_MKNOD, arg0=self.TEXT_START, arg1=0o040755), -LINUX_EPERM)
+        self.assertEqual(d(LINUX_SYS_MKNOD, arg0=self.TEXT_START, arg1=0o070000), -LINUX_EINVAL)
+        self.assertEqual(d(LINUX_SYS_MKNOD, arg0=self.TEXT_START, arg1=0o010644), -LINUX_ENOENT)
+        self.assertEqual(d(LINUX_SYS_MKNODAT, arg0=0, arg1=8, arg2=0o100644), -LINUX_EFAULT)
+        self.assertEqual(d(LINUX_SYS_MKNODAT, arg0=0, arg1=self.TEXT_START, arg2=0o644), -LINUX_ENOENT)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
