@@ -790,6 +790,13 @@ LINUX_SYS_GETRESUID = 118
 LINUX_SYS_GETRESGID = 120
 LINUX_SYS_GETRLIMIT = 97
 LINUX_SYS_SETRLIMIT = 160
+LINUX_SYS_WAIT4 = 61
+LINUX_SYS_WAITID = 247
+LINUX_ECHILD = 10
+LINUX_WAIT4_VALID_OPTIONS = 0xE000000B
+LINUX_WAITID_VALID_OPTIONS = 0xE100000F
+LINUX_WAITID_EVENT_OPTIONS = 0x0000000E
+LINUX_P_PIDFD = 3
 LINUX_O_CLOEXEC = 0x80000
 LINUX_EMFILE = 24
 LINUX_NSIG = 64
@@ -1304,6 +1311,16 @@ class BootstrapSyscallState:
             if arg0 not in (0, 1, 2):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
+        if syscall_number == LINUX_SYS_WAIT4:
+            # M269: the one process has no children.
+            if arg2 & 0xFFFFFFFF & ~LINUX_WAIT4_VALID_OPTIONS:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            return BootstrapSyscallResult(True, return_value=-LINUX_ECHILD)
+        if syscall_number == LINUX_SYS_WAITID:
+            options = arg3 & 0xFFFFFFFF
+            if (arg0 & 0xFFFFFFFF) > LINUX_P_PIDFD or options & ~LINUX_WAITID_VALID_OPTIONS or not options & LINUX_WAITID_EVENT_OPTIONS:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            return BootstrapSyscallResult(True, return_value=-LINUX_ECHILD)
         if syscall_number in (LINUX_SYS_GETRLIMIT, LINUX_SYS_SETRLIMIT):
             # M268: the old rlimit calls share prlimit64's fixed limits.
             if arg0 >= LINUX_RLIM_NLIMITS:

@@ -388,6 +388,13 @@ endstruc
 %define LINUX_SYS_GETRESGID    120
 %define LINUX_SYS_GETRLIMIT    97
 %define LINUX_SYS_SETRLIMIT    160
+%define LINUX_SYS_WAIT4        61
+%define LINUX_SYS_WAITID       247
+%define LINUX_ECHILD           10
+%define LINUX_WAIT4_VALID_OPTIONS 0xE000000B
+%define LINUX_WAITID_VALID_OPTIONS 0xE100000F
+%define LINUX_WAITID_EVENT_OPTIONS 0x0000000E
+%define LINUX_P_PIDFD          3
 %define LINUX_O_CLOEXEC        0x80000
 %define LINUX_NSIG             64
 %define LINUX_SIG_IGN          1

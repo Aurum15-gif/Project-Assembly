@@ -851,6 +851,18 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(160, 7, 0x70003000).return_value, -1)
         self.assertEqual(call(160, 99, 0x70003000).return_value, -22)
 
+    def test_wait_reports_no_children(self) -> None:
+        def call(number, a0, a1=0, a2=0, a3=0):
+            return self._dispatch(BootstrapSyscallState(), syscall_number=number, arg0=a0, arg1=a1, arg2=a2, arg3=a3).return_value
+        self.assertEqual(call(61, (1 << 64) - 1, 0, 0), -10)
+        self.assertEqual(call(61, 5, 0, 1 | 2 | 8 | 0x40000000), -10)
+        self.assertEqual(call(61, 5, 0, 4), -22)
+        self.assertEqual(call(247, 0, 0, 0, 4), -10)
+        self.assertEqual(call(247, 3, 0, 0, 4 | 1 | 0x01000000), -10)
+        self.assertEqual(call(247, 0, 0, 0, 1), -22)
+        self.assertEqual(call(247, 4, 0, 0, 4), -22)
+        self.assertEqual(call(247, 0, 0, 0, 4 | 0x10), -22)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):
