@@ -1559,10 +1559,28 @@ class BootstrapSyscallState:
                         return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
                     if self.directories[base_kind[1]].inode != 2:
                         return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
-            component = path_bytes[1:] if absolute else path_bytes
-            is_root = path_bytes == b"/" or component in (b".", b"..")
-            if not is_root and (not component or b"/" in component):
-                return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+            # The bounded root walker folds repeated separators and root
+            # "."/".." components, but never traverses beneath a real entry.
+            component = None
+            cursor = 0
+            while cursor < len(path_bytes):
+                while cursor < len(path_bytes) and path_bytes[cursor] == ord("/"):
+                    cursor += 1
+                if cursor == len(path_bytes):
+                    break
+                start = cursor
+                while cursor < len(path_bytes) and path_bytes[cursor] != ord("/"):
+                    cursor += 1
+                part = path_bytes[start:cursor]
+                if part in (b".", b".."):
+                    continue
+                if part != b"hello.txt":
+                    return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+                if cursor < len(path_bytes):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
+                component = part
+                break
+            is_root = component is None
             if is_root:
                 access = flags & 3
                 if access == 3:
