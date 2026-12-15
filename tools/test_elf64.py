@@ -3656,6 +3656,22 @@ class BootstrapSyscallTests(unittest.TestCase):
             self._dispatch(state, syscall_number=LINUX_SYS_FADVISE64, arg0=4, arg1=0, arg2=0, arg3=6).return_value,
             -LINUX_EINVAL,
         )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_READAHEAD, arg0=(1 << 32) | 4, arg1=0, arg2=4096).return_value,
+            0,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_READAHEAD, arg0=4, arg1=(1 << 63), arg2=4096).return_value,
+            -LINUX_EINVAL,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_READAHEAD, arg0=4, arg1=0, arg2=1 << 63).return_value,
+            -LINUX_EINVAL,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_READAHEAD, arg0=3, arg1=0, arg2=4096).return_value,
+            -LINUX_EINVAL,
+        )
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_FSYNC, arg0=4).return_value, 0)
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_FDATASYNC, arg0=4).return_value, 0)
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_FLOCK, arg0=4, arg1=2).return_value, 0)

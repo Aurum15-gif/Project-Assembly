@@ -1907,7 +1907,7 @@ class BootstrapSyscallState:
             LINUX_SYS_DUP2, LINUX_SYS_DUP3, LINUX_SYS_FCNTL, LINUX_SYS_FSTAT,
             LINUX_SYS_IOCTL, LINUX_SYS_FCHDIR, LINUX_SYS_FCHMOD, LINUX_SYS_FCHOWN,
             LINUX_SYS_FSYNC, LINUX_SYS_FDATASYNC, LINUX_SYS_SYNCFS, LINUX_SYS_FLOCK,
-            LINUX_SYS_FADVISE64,
+            LINUX_SYS_FADVISE64, LINUX_SYS_READAHEAD,
         ):
             arg0 &= 0xFFFFFFFF
         if syscall_number in (LINUX_SYS_DUP2, LINUX_SYS_DUP3):
@@ -2279,6 +2279,11 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             if kind != "console" and kind[0] == "w":
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            if kind != "console" and kind[0] == "f":
+                offset = arg1 - (1 << 64) if arg1 >= (1 << 63) else arg1
+                if offset < 0 or arg2 >= (1 << 63):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                return BootstrapSyscallResult(True, return_value=0)
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
         if syscall_number in (LINUX_SYS_CHROOT, LINUX_SYS_PIVOT_ROOT):
             # M319: chroot looks its path up first; pivot_root needs

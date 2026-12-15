@@ -8575,15 +8575,25 @@ kernel_user_exit_handler:
     ja .sys_dup_einval
     jmp .sys_ret_zero
 .sys_readahead:
-    ; M320: readahead(fd, offset, count): needs a readable fd (a pipe's
-    ; write end is -EBADF); nothing open is a regular file, so -EINVAL.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    ; readahead requires a readable regular file; the ext4 data block is
+    ; already cached, so a valid request is a no-op. fd is signed 32-bit.
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
     test eax, LINUX_FD_PIPE_WRITE
     jnz .sys_ret_ebadf
+    test eax, LINUX_FD_EXT4_READ
+    jnz .sys_readahead_ext4
     jmp .sys_dup_einval
+.sys_readahead_ext4:
+    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test rax, rax
+    js .sys_dup_einval
+    mov rax, [rbx + IRQ_FRAME_RDX_OFFSET]
+    test rax, rax
+    js .sys_dup_einval
+    jmp .sys_ret_zero
 
 .sys_pivot_root:
     ; M319: pivot_root(new_root, put_old) needs CAP_SYS_ADMIN; both paths
