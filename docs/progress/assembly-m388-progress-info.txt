@@ -119,6 +119,12 @@ a former 32-bit multiplication-wrap candidate, invalid record geometry,
 filesystem bounds, and physical-address addition overflow. This probe is
 supplemental and is not a run of the repository test suite.
 
+A second deterministic standalone probe compared the same inode-location
+arithmetic against a direct calculation over 50,000 generated valid/invalid
+geometries; all 50,000 comparisons matched. The source was reproduced
+independently for this probe, so this remains supplemental validation and not
+a run of the repository test suite or an assembly build.
+
 Supplemental standalone Python probes passed 18 inline-extent assertions,
 13 block-to-LBA assertions, and 29 namespace-format/capacity assertions. The
 namespace cases include NUSE <= NCAP <= NSZE, THINP-dependent NSZE/NCAP
