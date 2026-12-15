@@ -12,12 +12,14 @@ and 512 zero root entries; that root is not build-sealed or activation-ready.
 A root record contains its `PAGING_INFO`, page-table resolver and cookie,
 table-owner validator and cookie, and lifecycle flags.
 
-The inventory does not activate a root, allocate page tables, publish mappings,
-or authorize device access. `paging_root_set_init_active` records the inherited
-root only. Startup then performs alias-guard operation 3, which walks every
-present page-table structure before it changes the root-set flags from READY to
+The inventory does not allocate page tables, publish mappings, or authorize
+device access. `paging_root_set_init_active` records the inherited root only.
+Startup then performs alias-guard operation 3, which walks every present
+page-table structure before it changes the root-set flags from READY to
 COMPLETE|SEALED. The empty MMIO registry is initialized only after that scan
-succeeds.
+succeeds. The separate activation APIs perform tightly constrained BSP root
+switches; they do not turn the inventory into a general scheduler or process
+activation framework.
 
 ## Initial firmware root
 
@@ -118,6 +120,34 @@ the firmware root then remains registered as inactive. The metadata-only
 handoff preflight is not a CR3 transition. AP/SMP lifecycle synchronization
 and recovery from a stuck global lock remain unsupported. The lock and callbacks are BSP-only, non-reentrant, bounded operations;
 they are not approved for interrupt-handler use.
+
+## BSP-only root activation
+
+`paging_root_set_activate_kernel_root` performs the initial firmware-to-kernel
+handoff. M211 adds `paging_root_set_switch_active_root` for a later, restricted
+switch between two registered kernel-covered roots. It requires IF clear,
+exactly one online BSP, no installed TLB-IPI sender, the live CR3 to match the
+current registered root, and both source and target `PAGING_SPACE_INFO`
+records to match their sealed PCID-0 lifecycle states. The target descriptor
+must be registered inactive and must not carry UEFI firmware-root provenance.
+
+The switch reloads CR3 with PCID 0 and bit 63 clear. When CR4.PGE is enabled it
+toggles PGE off and back on to invalidate global translations as well. Under
+the shared mutation lock it changes the active/inactive root flags, moves the
+source space to TLB-flush-required, marks the target space ever-activated,
+increments the target activation generation and root-set generation, and
+rebases the sole BSP's `PAGING_SMP_CPU.active_root_physical` record through
+`paging_smp_bsp_root_handoff`. A failed post-CR3 validation is fatal to the
+caller because hardware and metadata may already have crossed the point of no
+return.
+
+The M211 user-exit handler only validates the vector-0x80 frame and rewrites
+IRETQ to a CPL0 continuation. That continuation performs the root-set switch
+after interrupt context has ended; the shared mutation lock is not acquired
+from the interrupt handler. The process-root round trip is intentionally
+single-BSP and occurs before AP admission. It does not provide an SMP
+context-switch protocol, a general syscall ABI, or a scheduler-facing process
+activation API.
 
 ## Alias scanning and MMIO
 
