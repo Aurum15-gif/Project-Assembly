@@ -11,15 +11,19 @@ M389 — map logical blocks through ext4 extent leaves
 - Validate every physical extent range, including entries after a requested
   match. Block zero is rejected and the final physical block must fit ext4's
   48-bit extent address field.
-- Multiple extents and sparse holes are represented correctly. The generic
-  assembly resolver returns zero only for a valid sparse hole and -1 for
-  corrupt or unsupported metadata; its bootstrap first-block wrapper rejects
-  both holes and errors because the fixture requires a mapped block zero.
+- Multiple extents and sparse holes are represented correctly. An empty
+  depth-zero inline leaf is also valid: Linux ext4 creates this form for an
+  empty extent-backed file, and every logical block maps as a hole. Empty
+  index nodes and zero `eh_max` remain invalid. The generic assembly resolver
+  returns zero only for a valid sparse hole and -1 for corrupt or unsupported
+  metadata; its bootstrap first-block wrapper rejects both holes and errors
+  because the fixture requires a mapped block zero.
 - Reject logical-block requests outside the ext4 32-bit logical-block range.
 - The regression suite also accepts the exact upper boundary: a maximum-length initialized extent may end at logical block 2^32 and physical block 2^48-1. It verifies both the first and final logical blocks map without off-by-one rejection.
-- Added a Python reference mapper and tests for multiple extents, holes,
-  invalid headers, zero/unwritten lengths, overlaps, ordering, logical and
-  physical overflow, malformed trailing extents and input bounds.
+- Added a Python reference mapper and tests for multiple extents, holes
+  (including empty depth-zero roots), invalid headers, zero/unwritten lengths,
+  overlaps, ordering, logical and physical overflow, malformed trailing
+  extents and input bounds.
 - Updated README, roadmap and milestone index. Corrected the stale M387
   milestone status to show its merge to main.
 
