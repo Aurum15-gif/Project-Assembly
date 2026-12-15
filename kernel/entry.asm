@@ -7244,11 +7244,11 @@ kernel_user_exit_handler:
     je .sys_getcwd
     ; M245: no filesystem yet, so every path lookup reports -ENOENT.
     cmp rax, LINUX_SYS_OPEN
-    je .sys_ret_enoent
+    je .sys_path_rdi_enoent
     cmp rax, LINUX_SYS_ACCESS
-    je .sys_ret_enoent
+    je .sys_path_rdi_enoent
     cmp rax, LINUX_SYS_CHDIR            ; M291: no filesystem yet
-    je .sys_ret_enoent
+    je .sys_path_rdi_enoent
     cmp rax, LINUX_SYS_FCHDIR
     je .sys_fchdir
     cmp rax, LINUX_SYS_SCHED_RR_GET_INTERVAL
@@ -7260,13 +7260,13 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_IOPRIO_SET
     je .sys_ioprio
     cmp rax, LINUX_SYS_READLINK
-    je .sys_ret_enoent
+    je .sys_path_rdi_enoent
     cmp rax, LINUX_SYS_OPENAT
-    je .sys_ret_enoent
+    je .sys_path_rsi_enoent
     cmp rax, LINUX_SYS_READLINKAT
-    je .sys_ret_enoent
+    je .sys_path_rsi_enoent
     cmp rax, LINUX_SYS_FACCESSAT
-    je .sys_ret_enoent
+    je .sys_path_rsi_enoent
     cmp rax, LINUX_SYS_CLOSE
     je .sys_close
     cmp rax, LINUX_SYS_FSTAT
@@ -7653,6 +7653,13 @@ kernel_user_exit_handler:
     mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov [rel kernel_user_clear_child_tid], rax
     jmp .sys_ret_one
+.sys_path_rdi_enoent:
+    ; M309: open/access/chdir/readlink read their path (RDI) first.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    jmp .sys_path_scan_enoent
+.sys_path_rsi_enoent:
+    ; M309: openat/readlinkat/faccessat read their path (RSI) first.
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
 .sys_path_scan_enoent:
     ; M308: a nonempty path (RDI) is read to its NUL before -ENOENT: an
     ; unreadable byte is -EFAULT; no NUL within PATH_MAX is -ENAMETOOLONG.
