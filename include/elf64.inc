@@ -391,6 +391,10 @@ endstruc
 %define LINUX_SYS_CLOSE        3
 %define LINUX_SYS_READ         0
 %define LINUX_SYS_FUTEX        202
+%define LINUX_SYS_SIGALTSTACK  131
+%define LINUX_SS_DISABLE       2
+%define LINUX_MINSIGSTKSZ      2048
+%define LINUX_STACK_T_SIZE     24
 %define LINUX_FUTEX_WAIT       0
 %define LINUX_FUTEX_WAKE       1
 %define LINUX_FUTEX_CMD_MASK   0x7F

@@ -870,6 +870,27 @@ class BootstrapSyscallTests(unittest.TestCase):
                 bad = self._dispatch(BootstrapSyscallState(), syscall_number=63, arg0=address, writable_ranges=(stack,))
                 self.assertEqual(bad.return_value, -LINUX_EFAULT)
 
+    def test_sigaltstack_records_and_reports_the_alternate_stack(self) -> None:
+        stack = (0x70000000, 0x70004000)
+        def stack_t(sp, flags, size):
+            return sp.to_bytes(8, "little") + flags.to_bytes(4, "little") + bytes(4) + size.to_bytes(8, "little")
+        state = BootstrapSyscallState()
+        memory = {0x70000000: bytes(0x3000) + stack_t(0x10000000, 0, 0x2000) + bytes(0x1000 - 24)}
+        common = {"readable_ranges": (stack,), "writable_ranges": (stack,), "user_memory": memory}
+        first = self._dispatch(state, syscall_number=131, arg0=0x70003000, arg1=0x70003100, **common)
+        self.assertEqual((first.return_value, first.output), (0, stack_t(0, 2, 0)))
+        second = self._dispatch(state, syscall_number=131, arg0=0, arg1=0x70003100, **common)
+        self.assertEqual(second.output, stack_t(0x10000000, 0, 0x2000))
+        aliased = self._dispatch(state, syscall_number=131, arg0=0x70003000, arg1=0x70003000, **common)
+        self.assertEqual(aliased.output, stack_t(0x10000000, 0, 0x2000))
+        self.assertEqual(state.altstack, (0x10000000, 0, 0x2000))
+        small = {0x70000000: bytes(0x3000) + stack_t(0x10000000, 0, 1024) + bytes(0x1000 - 24)}
+        self.assertEqual(self._dispatch(state, syscall_number=131, arg0=0x70003000, arg1=0, readable_ranges=(stack,), user_memory=small).return_value, -12)
+        bad = {0x70000000: bytes(0x3000) + stack_t(0, 7, 0x2000) + bytes(0x1000 - 24)}
+        self.assertEqual(self._dispatch(state, syscall_number=131, arg0=0x70003000, arg1=0, readable_ranges=(stack,), user_memory=bad).return_value, -22)
+        self.assertEqual(self._dispatch(state, syscall_number=131, arg0=0x10, arg1=0, **common).return_value, -LINUX_EFAULT)
+        self.assertEqual(self._dispatch(state, syscall_number=131, arg0=0, arg1=0x10, **common).return_value, -LINUX_EFAULT)
+
     def test_futex_with_a_single_thread(self) -> None:
         bss = (0x401000, 0x402000)
         memory = {0x401000: (7).to_bytes(4, "little") + bytes(0xFFC)}

@@ -748,6 +748,10 @@ LINUX_NO_FS_PATH_SYSCALLS = (2, 21, 89, 257, 267, 269)  # open access readlink o
 LINUX_SYS_CLOSE = 3
 LINUX_SYS_READ = 0
 LINUX_SYS_FUTEX = 202
+LINUX_SYS_SIGALTSTACK = 131
+LINUX_SS_DISABLE = 2
+LINUX_MINSIGSTKSZ = 2048
+LINUX_STACK_T_SIZE = 24
 LINUX_FUTEX_WAIT = 0
 LINUX_FUTEX_WAKE = 1
 LINUX_FUTEX_CMD_MASK = 0x7F  # strips FUTEX_PRIVATE_FLAG and FUTEX_CLOCK_REALTIME
@@ -809,6 +813,7 @@ class BootstrapSyscallState:
     boot_epoch_seconds: int = 0
     clear_child_tid: int = 0
     robust_list_head: int = 0
+    altstack: tuple[int, int, int] = (0, 2, 0)  # (ss_sp, ss_flags, ss_size); SS_DISABLE
     rdrand_available: bool = True
 
     def dispatch(
@@ -999,6 +1004,29 @@ class BootstrapSyscallState:
             return BootstrapSyscallResult(True, return_value=self.current_break)
         if syscall_number in LINUX_NO_FS_PATH_SYSCALLS:
             return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+        if syscall_number == LINUX_SYS_SIGALTSTACK:
+            new = None
+            if arg0:
+                for start, limit in readable_ranges:
+                    if start <= arg0 and arg0 + LINUX_STACK_T_SIZE <= limit:
+                        data = (user_memory or {}).get(start, b"")[arg0 - start:arg0 - start + LINUX_STACK_T_SIZE].ljust(LINUX_STACK_T_SIZE, b"\0")
+                        new = (int.from_bytes(data[0:8], "little"), int.from_bytes(data[8:12], "little"), int.from_bytes(data[16:24], "little"))
+                        break
+                else:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                if new[1] not in (0, LINUX_SS_DISABLE):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                if new[1] == 0 and new[2] < LINUX_MINSIGSTKSZ:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_ENOMEM)
+            output = b""
+            if arg1:
+                if not any(start <= arg1 and arg1 + LINUX_STACK_T_SIZE <= limit for start, limit in writable_ranges):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                sp, flags, size = self.altstack
+                output = sp.to_bytes(8, "little") + flags.to_bytes(4, "little") + bytes(4) + size.to_bytes(8, "little")
+            if new is not None:
+                self.altstack = new if new[1] == 0 else (0, LINUX_SS_DISABLE, 0)
+            return BootstrapSyscallResult(True, return_value=0, output=output)
         if syscall_number == LINUX_SYS_FUTEX:
             command = arg1 & LINUX_FUTEX_CMD_MASK
             if command == LINUX_FUTEX_WAKE:
