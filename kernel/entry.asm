@@ -7459,6 +7459,8 @@ kernel_user_exit_handler:
     je .sys_add_key
     cmp rax, LINUX_SYS_FUTEX2_WAIT
     je .sys_futex2_wait
+    cmp rax, LINUX_SYS_FUTEX_WAITV
+    je .sys_futex_waitv
     cmp rax, LINUX_SYS_REQUEST_KEY
     je .sys_request_key
     cmp rax, LINUX_SYS_KEYCTL
@@ -10725,6 +10727,61 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     jmp .sys_ret_zero
 
+.sys_futex_waitv:
+    ; M372: futex_waitv(waiters, nr, flags, timeout, clockid). flags must
+    ; be 0, nr 1..FUTEX_WAITV_MAX (128) and, with a timeout, the clock
+    ; REALTIME or MONOTONIC (-EINVAL). The nr 24-byte entries must be
+    ; readable (-EFAULT) and each valid as in M348 (-EINVAL). Each futex
+    ; word is then read (-EFAULT); a changed value is -EAGAIN, otherwise
+    ; the only thread would wait for good, so it times out.
+    cmp dword [rbx + IRQ_FRAME_RDX_OFFSET], 0
+    jne .sys_dup_einval
+    mov r13d, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test r13d, r13d
+    jz .sys_dup_einval
+    cmp r13d, 128
+    ja .sys_dup_einval
+    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], 0
+    je .sys_futex_waitv_read
+    cmp qword [rbx + IRQ_FRAME_R8_OFFSET], 1
+    ja .sys_dup_einval
+.sys_futex_waitv_read:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    imul esi, r13d, 24
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov r12, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov ecx, r13d
+.sys_futex_waitv_check:
+    mov eax, [r12 + 16]
+    and eax, ~128
+    cmp eax, 2
+    jne .sys_dup_einval
+    cmp dword [r12 + 20], 0
+    jne .sys_dup_einval
+    test byte [r12 + 8], 3
+    jnz .sys_dup_einval
+    add r12, 24
+    dec ecx
+    jnz .sys_futex_waitv_check
+    mov r12, [rbx + IRQ_FRAME_RDI_OFFSET]
+.sys_futex_waitv_word:
+    mov rdi, [r12 + 8]
+    mov esi, 4
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [r12 + 8]
+    mov eax, [rdi]
+    cmp eax, [r12]
+    jne .sys_pipe_eagain
+    add r12, 24
+    dec r13d
+    jnz .sys_futex_waitv_word
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ETIMEDOUT
+    xor eax, eax
+    jmp .user_exit_return
 .sys_futex2_wait:
     ; M371: futex_wait(uaddr, val, mask, flags, timeout, clockid). The
     ; flag, alignment and mask rules of futex_wake apply (-EINVAL), and the
