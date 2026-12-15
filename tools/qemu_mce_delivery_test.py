@@ -21,6 +21,7 @@ from qemu_boot_test import (
     _read_log,
     _stop_process,
     build_qemu_command,
+    prepare_nvme_image,
     missing_exception_boot_progress,
 )
 
@@ -147,6 +148,7 @@ def run_mce_delivery_test(
             variables_copy = temp / "OVMF_VARS.fd"
             shutil.copyfile(variables, variables_copy)
             monitor_path = temp / "monitor.sock"
+            prepare_nvme_image(serial_log.parent)
             command = build_mce_qemu_command(
                 qemu_path, esp, code, variables_copy, serial_log, monitor_path
             )

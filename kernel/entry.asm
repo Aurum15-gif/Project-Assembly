@@ -13,6 +13,7 @@ default rel
 %include "include/acpi_info.inc"
 %include "include/fadt_info.inc"
 %include "include/pci_info.inc"
+%include "include/ext4_info.inc"
 %include "include/madt_info.inc"
 %include "include/mcfg_info.inc"
 %include "include/aml_info.inc"
@@ -3522,6 +3523,54 @@ kernel_idle:
     jne .nvme_admin_failed
     lea rdi, [rel serial_nvme_write_verified]
     call arch_serial_write
+
+    ; M224: read the ext4 superblock (byte 1024 = LBAs 2-3 with 512-byte
+    ; LBAs), check its magic and block-size field, and report the label.
+    lea rdi, [rel nvme_read_buffer]
+    xor eax, eax
+    mov ecx, 4096 / 8
+    rep stosq
+    lea rdi, [rel nvme_io_sq + 3 * 64]
+    mov dword [rdi + 0], (7 << 16) | NVME_IO_READ
+    mov dword [rdi + 4], 1
+    lea rax, [rel nvme_read_buffer]
+    mov [rdi + 24], rax
+    mov dword [rdi + 40], EXT4_SUPERBLOCK_LBA
+    mov dword [rdi + 48], 1                     ; NLB - 1: two 512-byte blocks
+    mov r8d, 4
+    lea rsi, [rel nvme_io_cq + 3 * 16]
+    mov edx, 7
+    mov ecx, 0x1008
+    call nvme_submit_and_poll
+    test eax, eax
+    jnz .nvme_admin_failed
+    mov dword [rbx + 0x100C], 4
+    lea rsi, [rel nvme_read_buffer]
+    cmp word [rsi + EXT4_SB_MAGIC], EXT4_SUPER_MAGIC
+    jne .ext4_superblock_invalid
+    mov ecx, [rsi + EXT4_SB_LOG_BLOCK_SIZE]
+    cmp ecx, 6                                  ; 1 KiB .. 64 KiB blocks
+    ja .ext4_superblock_invalid
+    mov eax, 1024
+    shl eax, cl
+    mov [rel ext4_block_size], eax
+    lea rsi, [rel nvme_read_buffer + EXT4_SB_VOLUME_NAME]
+    lea rdi, [rel nvme_model_text]
+    mov ecx, 16
+    rep movsb
+    mov byte [rdi], 0
+    lea rdi, [rel serial_ext4_superblock_ready]
+    call arch_serial_write
+    lea rdi, [rel nvme_model_text]
+    call arch_serial_write
+    lea rdi, [rel serial_ext4_block_size]
+    call arch_serial_write
+    mov edi, [rel ext4_block_size]
+    call arch_serial_write_hex64
+    jmp .nvme_registers_done
+.ext4_superblock_invalid:
+    lea rdi, [rel serial_ext4_superblock_invalid]
+    call arch_serial_write
     jmp .nvme_registers_done
 .nvme_admin_failed:
     lea rdi, [rel serial_nvme_admin_failed]
@@ -6555,6 +6604,12 @@ serial_nvme_write_verified:
 nvme_write_pattern:
     db 'PA-NVME-WRITE-LBA1-VERIFY-0001', 13, 10
 NVME_WRITE_PATTERN_BYTES equ $ - nvme_write_pattern
+serial_ext4_superblock_ready:
+    db 'Project Assembly: ext4 superblock valid on NVMe namespace 1; volume label: ', 0
+serial_ext4_block_size:
+    db '; block size (hex): ', 0
+serial_ext4_superblock_invalid:
+    db 'Project Assembly: NVMe namespace 1 has no valid ext4 superblock', 13, 10, 0
 serial_madt_discovery:
     db 'Project Assembly: MADT topology parsed', 13, 10, 0
 serial_madt_invalid:
@@ -6961,6 +7016,8 @@ nvme_cap_value:
 nvme_map_page_physical:
     resq 1
 nvme_map_page_index:
+    resd 1
+ext4_block_size:
     resd 1
 nvme_model_text:
     resb 48
