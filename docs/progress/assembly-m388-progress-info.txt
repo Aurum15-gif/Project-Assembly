@@ -11,8 +11,10 @@ ext4/NVMe cache.
   name lengths before comparing a single component. The existing
   `/hello.txt` boot lookup now uses this scanner rather than its own inline
   dirent loop.
-- `open("/")` returns a reference-counted ext4 directory descriptor. Its
-  `fstat` reports the cached root inode metadata; `read` reports `EISDIR`.
+- `open("/")` returns a reference-counted ext4 directory descriptor. Four
+  concurrent directory open descriptions are supported by the compact fd
+  encoding; its `fstat` reports the cached root inode metadata, and `read` /
+  `readv` report `EISDIR`.
   Directory descriptors share the existing ext4 open-file slot/reference
   machinery, and `fcntl(F_GETFL/F_SETFL)` treats them as read-only regular
   descriptors.
