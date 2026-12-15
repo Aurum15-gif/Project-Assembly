@@ -121,11 +121,22 @@ PAGE_ACCESS_INFO for the retained image frames at the current allocator
 generation. QEMU requires the full mapping/teardown success marker. The kernel
 CR3 is never changed and M209 does not enter CPL3.
 
-M210 adds a guarded user stack, a System V AMD64 initial process stack,
-DPL3 descriptors, and a registered retained inactive process root. The root
-is deliberately not activation-ready yet: it lacks supervisor kernel mappings
-and a validated ring-3 interrupt/exception return path. Stage 4 remains
-incomplete until a static ELF prints "hello" and exits.
+M210 prepares the guarded user stack, System V AMD64 initial process stack,
+DPL3 descriptors and TSS RSP0 state, then retains a process root containing
+the user image/stack and verified supervisor direct-map and boot-continuity
+mappings.
+
+M211 adds a one-shot CPL3 entry/exit smoke against that retained root. The
+fixed ET_EXEC fixture invokes only vector `0x80` with exit value 42. Its
+interrupt handler validates the saved privilege frame and redirects IRETQ to a
+CPL0 continuation; after interrupt context has ended, that continuation
+switches back to the kernel root through the root inventory, performs the
+required PCID-0 CR3/PGE flush, and rebases the BSP's CPU-root record. This
+transition is restricted to a sole online BSP with no TLB-IPI sender. The
+process state remains not activation-ready for general scheduling, and no
+general syscall ABI is exposed.
+
+Stage 4 remains incomplete until a static ELF prints "hello" and exits.
 
 ## Rules for every stage
 
