@@ -842,6 +842,9 @@ LINUX_TIOCSPGRP = 0x5410
 LINUX_TIOCSWINSZ = 0x5414
 LINUX_FIONREAD = 0x541B
 LINUX_TIOCGSID = 0x5429
+LINUX_F_DUPFD = 0
+LINUX_F_DUPFD_CLOEXEC = 1030
+LINUX_FD_CLOEXEC = 1
 # M283: a sane serial terminal: ICRNL|IXON, OPOST|ONLCR, B38400|CS8|CREAD|HUPCL,
 # ISIG|ICANON|ECHO|ECHOE|ECHOK|ECHOCTL|ECHOKE|IEXTEN, line 0, then c_cc[19].
 LINUX_DEFAULT_TERMIOS = (
@@ -971,6 +974,9 @@ class BootstrapSyscallState:
     dumpable: int = 1
     no_new_privs: int = 0
     termios: bytes = LINUX_DEFAULT_TERMIOS
+    # M285: descriptor table, fd -> close-on-exec flag; every open fd is
+    # the serial console terminal.
+    fds: dict[int, bool] = field(default_factory=lambda: {0: False, 1: False, 2: False})
     winsize: bytes = (24).to_bytes(2, "little") + (80).to_bytes(2, "little") + bytes(4)
     comm: bytes = b"init"
     total_pages: int = 0
@@ -1003,7 +1009,7 @@ class BootstrapSyscallState:
             return BootstrapSyscallResult(False)
 
         if syscall_number == LINUX_SYS_WRITE:
-            if arg0 not in (1, 2):
+            if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             count = min(arg2, LINUX_WRITE_MAX_BYTES)
             if count == 0:
@@ -1130,11 +1136,11 @@ class BootstrapSyscallState:
             self.exit_status = 128 + signal
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
         if syscall_number in (LINUX_SYS_PREAD64, LINUX_SYS_PWRITE64):
-            if arg0 not in (0, 1, 2):
+            if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
         if syscall_number == LINUX_SYS_READV:
-            if arg0 not in (0, 1, 2):
+            if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             if arg2 > 1024:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
@@ -1172,7 +1178,7 @@ class BootstrapSyscallState:
             return BootstrapSyscallResult(True, return_value=0)
         if syscall_number == LINUX_SYS_IOCTL:
             # M283: fds 0-2 are a serial terminal (24x80, sane termios).
-            if arg0 > 2:
+            if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             request = arg1 & 0xFFFFFFFF
             def writable(size):
@@ -1222,7 +1228,7 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=0, output=LINUX_INIT_PID.to_bytes(4, "little"))
             return BootstrapSyscallResult(True, return_value=-LINUX_ENOTTY)
         if syscall_number == LINUX_SYS_WRITEV:
-            if arg0 not in (1, 2):
+            if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             if arg2 == 0:
                 return BootstrapSyscallResult(True, return_value=0)
@@ -1322,12 +1328,24 @@ class BootstrapSyscallState:
                     return BootstrapSyscallResult(True, return_value=0, output=linux_sysinfo_bytes(uptime, self.total_pages, self.free_pages))
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_FCNTL:
-            if arg0 not in (0, 1, 2):
+            if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             if arg1 == LINUX_F_GETFL:
                 return BootstrapSyscallResult(True, return_value=LINUX_O_RDWR)
-            if arg1 in (LINUX_F_GETFD, LINUX_F_SETFD):
+            if arg1 == LINUX_F_GETFD:
+                return BootstrapSyscallResult(True, return_value=LINUX_FD_CLOEXEC if self.fds[arg0] else 0)
+            if arg1 == LINUX_F_SETFD:
+                self.fds[arg0] = bool(arg2 & LINUX_FD_CLOEXEC)
                 return BootstrapSyscallResult(True, return_value=0)
+            if arg1 in (LINUX_F_DUPFD, LINUX_F_DUPFD_CLOEXEC):
+                # M285: lowest free descriptor at or above arg.
+                if arg2 >= LINUX_NOFILE_LIMIT:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                new = next((fd for fd in range(arg2, LINUX_NOFILE_LIMIT) if fd not in self.fds), None)
+                if new is None:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
+                self.fds[new] = arg1 == LINUX_F_DUPFD_CLOEXEC
+                return BootstrapSyscallResult(True, return_value=new)
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
         if syscall_number == LINUX_SYS_UMASK:
             previous, self.umask = self.umask, arg0 & 0o777
@@ -1363,9 +1381,9 @@ class BootstrapSyscallState:
                         fd = int.from_bytes(data[index * 8:index * 8 + 4], "little", signed=True)
                         events = int.from_bytes(data[index * 8 + 4:index * 8 + 6], "little")
                         revents = 0
-                        if fd > 2:
+                        if fd >= 0 and fd not in self.fds:
                             revents = LINUX_POLLNVAL
-                        elif fd in (1, 2):
+                        elif fd >= 0:
                             revents = events & LINUX_POLLOUT
                         out[index * 8 + 6:index * 8 + 8] = revents.to_bytes(2, "little")
                         ready += 1 if revents else 0
@@ -1411,7 +1429,7 @@ class BootstrapSyscallState:
                     return BootstrapSyscallResult(True, return_value=-LINUX_ETIMEDOUT)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_READ:
-            if arg0 not in (0, 1, 2):
+            if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             if arg2 == 0:
                 return BootstrapSyscallResult(True, return_value=0)
@@ -1605,7 +1623,7 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             if first != 0 or not flags & LINUX_AT_EMPTY_PATH:
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
-            if arg0 & 0xFFFFFFFF > 2:
+            if arg0 & 0xFFFFFFFF not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             for start, limit in writable_ranges:
                 if start <= arg4 and arg4 + LINUX_STATX_SIZE <= limit:
@@ -1628,14 +1646,14 @@ class BootstrapSyscallState:
             arg0, arg1 = arg0 & 0xFFFFFFFF, arg2
             syscall_number = LINUX_SYS_FSTAT
         if syscall_number == LINUX_SYS_FSTAT:
-            if arg0 not in (0, 1, 2):
+            if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             for start, limit in writable_ranges:
                 if start <= arg1 and arg1 + LINUX_STAT_SIZE <= limit:
                     return BootstrapSyscallResult(True, return_value=0, output=linux_tty_stat_bytes())
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_LSEEK:
-            if arg0 not in (0, 1, 2):
+            if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
         if syscall_number == LINUX_SYS_WAIT4:
@@ -1755,18 +1773,26 @@ class BootstrapSyscallState:
                     return BootstrapSyscallResult(True, return_value=0, output=bytes(arg1))
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number in (LINUX_SYS_DUP, LINUX_SYS_DUP2, LINUX_SYS_DUP3):
-            # M262: fds 0-2 are one console, so redirecting among them is
-            # exact; there is no slot for a new descriptor number.
+            # M285: real descriptor numbers over the one console.
             if syscall_number == LINUX_SYS_DUP3:
                 if arg2 & ~LINUX_O_CLOEXEC & 0xFFFFFFFFFFFFFFFF or arg0 == arg1:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
-            if arg0 > 2:
+            if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
-            if syscall_number != LINUX_SYS_DUP and arg1 <= 2:
-                return BootstrapSyscallResult(True, return_value=arg1)
-            return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
+            if syscall_number == LINUX_SYS_DUP:
+                new = next((fd for fd in range(LINUX_NOFILE_LIMIT) if fd not in self.fds), None)
+                if new is None:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
+                self.fds[new] = False
+                return BootstrapSyscallResult(True, return_value=new)
+            if arg1 >= LINUX_NOFILE_LIMIT:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            if arg0 != arg1:
+                self.fds[arg1] = syscall_number == LINUX_SYS_DUP3 and bool(arg2 & LINUX_O_CLOEXEC)
+            return BootstrapSyscallResult(True, return_value=arg1)
         if syscall_number == LINUX_SYS_CLOSE:
-            if arg0 in (0, 1, 2):
+            if arg0 in self.fds:
+                del self.fds[arg0]
                 return BootstrapSyscallResult(True, return_value=0)
             return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
         if syscall_number == LINUX_SYS_GETCWD:
