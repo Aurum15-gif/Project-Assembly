@@ -224,6 +224,7 @@ from elf64_model import (
     LINUX_F_SETFL,
     LINUX_EXT4_FILE_FD_BASE,
     LINUX_SYS_LSEEK,
+    LINUX_SYS_GETDENTS64,
     LINUX_AT_FDCWD,
     LINUX_EROFS,
     LINUX_EOVERFLOW,
@@ -257,6 +258,7 @@ from elf64_model import (
     linux_ext4_block_to_lba,
     linux_ext4_validate_nvme_namespace,
     linux_ext4_root_lookup,
+    linux_ext4_dirent64_entries,
     linux_ext4_fixture_root_directory,
     LINUX_EPERM,
     LINUX_ENOSYS,
@@ -2946,6 +2948,111 @@ class BootstrapSyscallTests(unittest.TestCase):
             self._dispatch(state, syscall_number=LINUX_SYS_PREAD64, arg0=3, arg1=0, arg2=1).return_value,
             -LINUX_EOPNOTSUPP,
         )
+
+    def test_ext4_getdents64_root_directory_shared_cursor_and_errors(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        memory = {0x70000000: b"/\\0", 0x70000010: b"/hello.txt\\0"}
+        state = BootstrapSyscallState()
+        root = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN, arg0=0x70000000,
+            arg1=LINUX_O_DIRECTORY, readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(root.return_value, 3)
+
+        # A too-small buffer and an invalid destination do not advance the
+        # shared directory cursor.
+        too_small = self._dispatch(
+            state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=23, writable_ranges=stack,
+        )
+        self.assertEqual(too_small.return_value, -LINUX_EINVAL)
+        self.assertEqual(state.directories[0].offset, 0)
+        bad_buffer = self._dispatch(
+            state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x71000000, arg2=128, writable_ranges=stack,
+        )
+        self.assertEqual(bad_buffer.return_value, -LINUX_EFAULT)
+        self.assertEqual(state.directories[0].offset, 0)
+
+        first = self._dispatch(
+            state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=24, writable_ranges=stack,
+        )
+        self.assertEqual(first.return_value, 24)
+        self.assertEqual(len(first.output), 24)
+        ino, cookie, reclen, dtype = struct.unpack_from("<QqHB", first.output)
+        self.assertEqual((ino, cookie, reclen, dtype), (2, 12, 24, 4))
+        self.assertEqual(first.output[19:21], b".\\0")
+
+        # dup shares the open description and therefore its directory cursor.
+        duplicate = self._dispatch(state, syscall_number=32, arg0=3)
+        self.assertEqual(duplicate.return_value, 4)
+        second = self._dispatch(
+            state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=4, arg1=0x70001000, arg2=56, writable_ranges=stack,
+        )
+        self.assertEqual(second.return_value, 56)
+        records = []
+        offset = 0
+        while offset < len(second.output):
+            ino, cookie, reclen, dtype = struct.unpack_from(
+                "<QqHB", second.output, offset,
+            )
+            name = second.output[offset + 19:offset + reclen].split(b"\\0", 1)[0]
+            records.append((ino, cookie, reclen, dtype, name))
+            offset += reclen
+        self.assertEqual(records, [
+            (2, 24, 24, 4, b".."),
+            (12, 4096, 32, 8, b"hello.txt"),
+        ])
+        eof = self._dispatch(
+            state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=128, writable_ranges=stack,
+        )
+        self.assertEqual(eof.return_value, 0)
+
+        # Other descriptors are rejected according to their object type.
+        file = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000010, arg1=0, readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(file.return_value, 5)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=5, arg1=0x70001000, arg2=128, writable_ranges=stack,
+        ).return_value, -LINUX_ENOTDIR)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=99, arg1=0x70001000, arg2=128, writable_ranges=stack,
+        ).return_value, -LINUX_EBADF)
+
+    def test_ext4_getdents64_rejects_corrupt_directory_and_legacy_filetype(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        state = BootstrapSyscallState()
+        root = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory={0x70000000: b"/\\0"},
+        )
+        self.assertEqual(root.return_value, 3)
+        state.root_directory_block = bytes(4096)
+        corrupt = self._dispatch(
+            state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=128, writable_ranges=stack,
+        )
+        self.assertEqual(corrupt.return_value, -LINUX_EIO)
+        self.assertEqual(state.directories[0].offset, 0)
+
+        legacy = bytearray(4096)
+        struct.pack_into("<IHH", legacy, 0, 2, 4096, 1)
+        legacy[8] = ord(".")
+        records = linux_ext4_dirent64_entries(
+            bytes(legacy), 4096, has_filetype=False, inode_count=2,
+        )
+        self.assertEqual(len(records), 1)
+        record = records[0][2]
+        self.assertEqual(struct.unpack_from("<QqHB", record), (2, 4096, 24, 0))
+        self.assertEqual(record[19:21], b".\\0")
 
     def test_ext4_root_directory_openat_relative_and_fstat(self) -> None:
         stack = ((0x70000000, 0x70004000),)
