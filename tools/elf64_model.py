@@ -816,6 +816,8 @@ LINUX_SYS_SCHED_SETSCHEDULER = 144
 LINUX_SCHED_RESET_ON_FORK = 0x40000000
 LINUX_SYS_SETPGID = 109
 LINUX_SYS_SETSID = 112
+LINUX_SYS_PERSONALITY = 135
+LINUX_PERSONALITY_QUERY = 0xFFFFFFFF
 LINUX_O_CLOEXEC = 0x80000
 LINUX_EMFILE = 24
 LINUX_NSIG = 64
@@ -930,6 +932,7 @@ class BootstrapSyscallState:
     nice: int = 0
     membarrier_registered: bool = False
     sched_policy: int = 0
+    personality: int = 0
     comm: bytes = b"init"
     total_pages: int = 0
     free_pages: int = 0
@@ -1332,6 +1335,13 @@ class BootstrapSyscallState:
             if arg0 & 0xFFF:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             return BootstrapSyscallResult(True, return_value=0)
+        if syscall_number == LINUX_SYS_PERSONALITY:
+            # M277: store any 32-bit persona and return the previous one;
+            # 0xFFFFFFFF only queries. PER_LINUX (0) at start.
+            previous, persona = self.personality, arg0 & 0xFFFFFFFF
+            if persona != LINUX_PERSONALITY_QUERY:
+                self.personality = persona
+            return BootstrapSyscallResult(True, return_value=previous)
         if syscall_number == LINUX_SYS_SETSID:
             # M276: the process already leads session and group 1.
             return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)

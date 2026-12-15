@@ -7169,6 +7169,8 @@ kernel_user_exit_handler:
     je .sys_sched_setscheduler
     cmp rax, LINUX_SYS_SETSID
     je .sys_ret_eperm_leader
+    cmp rax, LINUX_SYS_PERSONALITY
+    je .sys_personality
     cmp rax, LINUX_SYS_SETPGID
     je .sys_setpgid
     cmp rax, LINUX_SYS_SCHED_SETPARAM
@@ -7445,6 +7447,19 @@ kernel_user_exit_handler:
     jmp .sys_ret_one
 .sys_ret_enoent:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOENT
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_personality:
+    ; M277: personality(persona). Any 32-bit persona is stored and the
+    ; previous one returned; 0xFFFFFFFF only queries. Starts as PER_LINUX.
+    mov eax, [rel kernel_user_personality]
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp eax, LINUX_PERSONALITY_QUERY
+    je .sys_personality_done
+    mov [rel kernel_user_personality], eax
+.sys_personality_done:
     xor eax, eax
     jmp .user_exit_return
 
@@ -9671,6 +9686,7 @@ kernel_user_altstack_new_size: resq 1
 kernel_user_altstack_new_flags: resd 1
 kernel_user_umask_xor: resd 1
 kernel_user_nice: resd 1
+kernel_user_personality: resd 1
 kernel_user_comm_set: resb 1
 kernel_user_membarrier_registered: resb 1
 kernel_user_sched_policy: resb 1
