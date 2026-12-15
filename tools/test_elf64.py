@@ -712,7 +712,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x88)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x55)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x7B)
         exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
         self.assertEqual(exited.exit_status, 42)
         self.assertTrue(state.exited)
@@ -780,6 +780,17 @@ class BootstrapSyscallTests(unittest.TestCase):
             with self.subTest(address=address):
                 bad = self._dispatch(BootstrapSyscallState(), syscall_number=63, arg0=address, writable_ranges=(stack,))
                 self.assertEqual(bad.return_value, -LINUX_EFAULT)
+
+    def test_arch_prctl_sets_and_reports_the_fs_base(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        state = BootstrapSyscallState()
+        self.assertEqual(self._dispatch(state, syscall_number=158, arg0=0x1002, arg1=0x70003F00).return_value, 0)
+        got = self._dispatch(state, syscall_number=158, arg0=0x1003, arg1=0x70003000, writable_ranges=stack)
+        self.assertEqual(got.output, (0x70003F00).to_bytes(8, "little"))
+        self.assertEqual(self._dispatch(state, syscall_number=158, arg0=0x1002, arg1=0x0000800000000000).return_value, -1)
+        self.assertEqual(state.fs_base, 0x70003F00)
+        self.assertEqual(self._dispatch(state, syscall_number=158, arg0=0x1003, arg1=self.TEXT_START, writable_ranges=stack).return_value, -14)
+        self.assertEqual(self._dispatch(state, syscall_number=158, arg0=0x1001).return_value, -22)
 
     def test_exit_and_exit_group_keep_the_low_eight_bits(self) -> None:
         for number in (LINUX_SYS_EXIT, LINUX_SYS_EXIT_GROUP):
