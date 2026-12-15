@@ -2951,7 +2951,7 @@ class BootstrapSyscallTests(unittest.TestCase):
 
     def test_ext4_getdents64_root_directory_shared_cursor_and_errors(self) -> None:
         stack = ((0x70000000, 0x70004000),)
-        memory = {0x70000000: b"/\\0", 0x70000010: b"/hello.txt\\0"}
+        memory = {0x70000000: b"/\0", 0x70000010: b"/hello.txt\0"}
         state = BootstrapSyscallState()
         root = self._dispatch(
             state, syscall_number=LINUX_SYS_OPEN, arg0=0x70000000,
@@ -2982,7 +2982,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(len(first.output), 24)
         ino, cookie, reclen, dtype = struct.unpack_from("<QqHB", first.output)
         self.assertEqual((ino, cookie, reclen, dtype), (2, 12, 24, 4))
-        self.assertEqual(first.output[19:21], b".\\0")
+        self.assertEqual(first.output[19:21], b".\0")
 
         # dup shares the open description and therefore its directory cursor.
         duplicate = self._dispatch(state, syscall_number=32, arg0=3)
@@ -2998,7 +2998,7 @@ class BootstrapSyscallTests(unittest.TestCase):
             ino, cookie, reclen, dtype = struct.unpack_from(
                 "<QqHB", second.output, offset,
             )
-            name = second.output[offset + 19:offset + reclen].split(b"\\0", 1)[0]
+            name = second.output[offset + 19:offset + reclen].split(b"\0", 1)[0]
             records.append((ino, cookie, reclen, dtype, name))
             offset += reclen
         self.assertEqual(records, [
@@ -3025,7 +3025,7 @@ class BootstrapSyscallTests(unittest.TestCase):
                 arg0=3, arg1=0x70001000, arg2=24, writable_ranges=stack,
             )
             self.assertEqual(partial.return_value, 24)
-            self.assertEqual(partial.output[19:21], expected_name + b"\\0")
+            self.assertEqual(partial.output[19:21], expected_name + b"\0")
             self.assertEqual(
                 struct.unpack_from("<q", partial.output, 8)[0],
                 expected_cookie,
@@ -3041,7 +3041,7 @@ class BootstrapSyscallTests(unittest.TestCase):
             arg0=3, arg1=0x70001000, arg2=32, writable_ranges=stack,
         )
         self.assertEqual(last.return_value, 32)
-        self.assertEqual(last.output[19:29], b"hello.txt\\0")
+        self.assertEqual(last.output[19:29], b"hello.txt\0")
 
         # Other descriptors are rejected according to their object type.
         file = self._dispatch(
@@ -3064,7 +3064,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         root = self._dispatch(
             state, syscall_number=LINUX_SYS_OPEN,
             arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
-            readable_ranges=stack, user_memory={0x70000000: b"/\\0"},
+            readable_ranges=stack, user_memory={0x70000000: b"/\0"},
         )
         self.assertEqual(root.return_value, 3)
         state.root_directory_block = bytes(4096)
@@ -3094,7 +3094,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(len(records), 1)
         record = records[0][2]
         self.assertEqual(struct.unpack_from("<QqHB", record), (2, 4096, 24, 0))
-        self.assertEqual(record[19:21], b".\\0")
+        self.assertEqual(record[19:21], b".\0")
 
     def test_ext4_root_directory_openat_relative_and_fstat(self) -> None:
         stack = ((0x70000000, 0x70004000),)
