@@ -7038,6 +7038,10 @@ kernel_user_exit_handler:
     ; M229: identity calls. The only process is PID/TID 1, parent 0, root.
     cmp rax, LINUX_SYS_BRK
     je .sys_brk
+    cmp rax, LINUX_SYS_WRITEV
+    je .sys_writev
+    cmp rax, LINUX_SYS_IOCTL
+    je .sys_ioctl
     cmp rax, LINUX_SYS_MMAP
     je .sys_mmap
     cmp rax, LINUX_SYS_MUNMAP
@@ -7427,6 +7431,95 @@ kernel_user_exit_handler:
     inc qword [rel kernel_user_write_count]
 .sys_write_done:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_writev:
+    ; M240: writev(fd, iov, iovcnt) to the serial console. Every iovec and
+    ; every non-empty buffer must be readable before any byte is written.
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp rax, 1
+    je .sys_writev_fd_ok
+    cmp rax, 2
+    je .sys_writev_fd_ok
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EBADF
+    xor eax, eax
+    jmp .user_exit_return
+.sys_writev_fd_ok:
+    mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
+    test r14, r14
+    jz .sys_writev_zero
+    cmp r14, LINUX_IOV_MAX
+    jbe .sys_writev_count_ok
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
+    xor eax, eax
+    jmp .user_exit_return
+.sys_writev_count_ok:
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rsi, r14
+    shl rsi, 4
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_writev_efault
+    mov r12, [rbx + IRQ_FRAME_RSI_OFFSET]
+    xor r15d, r15d
+    xor r13d, r13d                   ; total bytes
+.sys_writev_check:
+    cmp r15, r14
+    jae .sys_writev_emit
+    mov rsi, [r12 + 8]
+    test rsi, rsi
+    jz .sys_writev_check_next
+    mov rdi, [r12]
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_writev_efault
+    add r13, [r12 + 8]
+.sys_writev_check_next:
+    add r12, LINUX_IOVEC_SIZE
+    inc r15
+    jmp .sys_writev_check
+.sys_writev_emit:
+    test r13, r13
+    jz .sys_writev_zero
+    mov r12, [rbx + IRQ_FRAME_RSI_OFFSET]
+    xor r15d, r15d
+.sys_writev_write:
+    cmp r15, r14
+    jae .sys_writev_written
+    mov rsi, [r12 + 8]
+    test rsi, rsi
+    jz .sys_writev_write_next
+    mov rdi, [r12]
+    call arch_serial_write_bytes
+.sys_writev_write_next:
+    add r12, LINUX_IOVEC_SIZE
+    inc r15
+    jmp .sys_writev_write
+.sys_writev_written:
+    inc qword [rel kernel_user_write_count]
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
+    xor eax, eax
+    jmp .user_exit_return
+.sys_writev_zero:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 0
+    xor eax, eax
+    jmp .user_exit_return
+.sys_writev_efault:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_ioctl:
+    ; M240: the console is not a terminal yet: fds 0-2 give -ENOTTY (libc
+    ; then picks full buffering), any other fd -EBADF.
+    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 2
+    jbe .sys_ioctl_notty
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EBADF
+    xor eax, eax
+    jmp .user_exit_return
+.sys_ioctl_notty:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOTTY
     xor eax, eax
     jmp .user_exit_return
 

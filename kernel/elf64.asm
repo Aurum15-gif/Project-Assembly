@@ -2791,6 +2791,24 @@ kernel_elf64_test_image:
     dd LINUX_SYS_MMAP
     db 0x0F, 0x05
     db 0xC6, 0x00, 0x5A
+    ; M240: writev(1, {hello, 0}, 1) must return 0: sub rsp,16;
+    ; mov qword [rsp],hello; mov qword [rsp+8],0; mov edi,1; mov rsi,rsp;
+    ; mov edx,1; mov eax,writev; syscall; test eax,eax; je +2; ud2; add rsp,16
+    db 0x48, 0x83, 0xEC, 0x10
+    db 0x48, 0xC7, 0x04, 0x24
+    dd ELF64_BOOTSTRAP_TEST_HELLO_VA
+    db 0x48, 0xC7, 0x44, 0x24, 0x08
+    dd 0
+    db 0xBF
+    dd ELF64_BOOTSTRAP_TEST_STDOUT_FD
+    db 0x48, 0x89, 0xE6
+    db 0xBA
+    dd 1
+    db 0xB8
+    dd LINUX_SYS_WRITEV
+    db 0x0F, 0x05
+    db 0x85, 0xC0, 0x74, 0x02, 0x0F, 0x0B
+    db 0x48, 0x83, 0xC4, 0x10
     db 0xB8
     dd ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL
     db 0xBF

@@ -689,7 +689,7 @@ class BootstrapSyscallTests(unittest.TestCase):
     PROCESS_ROOT_PA = 0x900000
     TEXT_START = ELF64_BOOTSTRAP_TEST_ENTRY_VA
     TEXT_END = ELF64_BOOTSTRAP_TEST_ENTRY_VA + ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE
-    TEXT = bytes(0x180) + ELF64_BOOTSTRAP_TEST_HELLO_BUFFER
+    TEXT = bytes(0x1C0) + ELF64_BOOTSTRAP_TEST_HELLO_BUFFER
 
     def _dispatch(self, state, **overrides):
         args = {
@@ -711,9 +711,9 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertTrue(written.accepted)
         self.assertEqual(written.return_value, ELF64_BOOTSTRAP_TEST_HELLO_LENGTH)
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x188)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x1C8)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x147)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x17A)
         exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
         self.assertEqual(exited.exit_status, 42)
         self.assertTrue(state.exited)
@@ -793,6 +793,34 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(munmap(0x10001001, 0x1000), -22)
         self.assertEqual(munmap(0x400000, 0x1000), -22)
         self.assertEqual(munmap(0x1003F000, 0x2000), -22)
+
+    def test_writev_gathers_validated_iovecs(self) -> None:
+        import struct
+        hello = ELF64_BOOTSTRAP_TEST_HELLO_VA
+        stack_base = 0x70000000
+        def iovecs(*pairs):
+            return b"".join(struct.pack("<QQ", base, length) for base, length in pairs)
+        def call(table, count, fd=1):
+            stack = bytes(0x3000) + table.ljust(0x1000, b"\0")
+            state = BootstrapSyscallState()
+            return self._dispatch(
+                state, syscall_number=20, arg0=fd, arg1=stack_base + 0x3000, arg2=count,
+                readable_ranges=((self.TEXT_START, self.TEXT_END), (stack_base, stack_base + 0x4000)),
+                user_memory={self.TEXT_START: self.TEXT, stack_base: stack})
+        both = call(iovecs((hello, 3), (hello + 3, 4)), 2)
+        self.assertEqual(both.return_value, 7)
+        self.assertEqual(both.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
+        self.assertEqual(call(iovecs((hello, 0)), 1).return_value, 0)
+        self.assertEqual(call(b"", 0).return_value, 0)
+        self.assertEqual(call(iovecs((hello, 7)), 1, fd=0).return_value, -9)
+        self.assertEqual(call(iovecs((hello, 7)), 1025).return_value, -22)
+        bad = call(iovecs((hello, 3), (0x900000, 4)), 2)
+        self.assertEqual((bad.return_value, bad.output), (-14, b""))
+
+    def test_ioctl_reports_not_a_terminal(self) -> None:
+        for fd, expected in ((0, -25), (1, -25), (2, -25), (3, -9)):
+            with self.subTest(fd=fd):
+                self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=16, arg0=fd).return_value, expected)
 
     def test_uname_fills_a_writable_buffer_or_faults(self) -> None:
         stack = (0x70000000, 0x70004000)
