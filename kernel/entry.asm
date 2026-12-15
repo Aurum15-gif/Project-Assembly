@@ -7298,6 +7298,11 @@ kernel_user_exit_handler:
     je .sys_kexec_load
     cmp rax, LINUX_SYS_USERFAULTFD
     je .sys_userfaultfd
+    ; M358: remap_file_pages only rearranges a shared file mapping
+    ; (VM_SHARED with a file); no such mapping can exist here, so every
+    ; call is -EINVAL, as Linux returns for any other kind of range.
+    cmp rax, LINUX_SYS_REMAP_FILE_PAGES
+    je .sys_dup_einval
     cmp rax, LINUX_SYS_PROCESS_VM_READV
     je .sys_process_vm
     cmp rax, LINUX_SYS_PROCESS_VM_WRITEV
