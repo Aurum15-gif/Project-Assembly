@@ -5737,6 +5737,7 @@ ext4_inode_first_block:
 ; 63 bytes, trailing newline removed), or a nonzero stage code.
 ext4_read_hello:
     sub rsp, 8                                  ; keep calls 16-byte aligned
+    mov dword [rel ext4_root_mode], 0           ; publish root only after its block is cached
     lea rsi, [rel nvme_read_buffer]
     mov eax, [rsi + EXT4_SB_INODES_PER_GROUP]
     test eax, eax
@@ -5776,7 +5777,6 @@ ext4_read_hello:
     jz .hello_fail_3
     ; Retain the root directory's inode metadata and its bounded first block.
     movzx edx, word [rax + EXT4_INODE_MODE]
-    mov [rel ext4_root_mode], edx
     and edx, 0xF000
     cmp edx, 0x4000
     jne .hello_fail_4
@@ -5807,6 +5807,9 @@ ext4_read_hello:
     mov ecx, [rel ext4_block_size]
     cld
     rep movsb
+    ; The directory cache is now valid; publish its mode for open("/").
+    movzx edx, word [rel ext4_inode_block + EXT4_INODE_MODE]
+    mov [rel ext4_root_mode], edx
     lea rdi, [rel ext4_hello_name]
     mov esi, ext4_hello_name_len
     call ext4_root_lookup
