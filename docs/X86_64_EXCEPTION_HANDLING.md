@@ -70,7 +70,7 @@ snapshot rather than interpreted. No recovery or resume is attempted for fatal e
 
 Vector `0x80` is the only gate callable from CPL3. M211 introduced a
 fixed user-to-kernel exit path. M212 extends that one-shot fixture protocol
-with exactly two accepted operations: write the known `hello\\r\\n` buffer
+with exactly two accepted operations: write the known `hello\r\n` buffer
 from the user RX load segment, then exit with status 42.
 
 The first call is accepted only at the exact expected post-INT RIP, with the
@@ -92,7 +92,7 @@ root-inventory handoff.
 This remains a bounded boot-fixture ABI, not Linux `write(1,...)`, a general
 syscall dispatcher, a general user-buffer copy routine, or process scheduling.
 Other user exceptions remain fatal and AP/SMP process-root switching is not
-supported. QEMU readiness requires the actual `hello\\r\\n` serial bytes
+supported. QEMU readiness requires the actual `hello\r\n` serial bytes
 before the successful CPL3/exit markers.
 
 
