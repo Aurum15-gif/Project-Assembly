@@ -756,6 +756,8 @@ LINUX_SYS_SETGROUPS = 116
 LINUX_SYS_SETREUID = 113
 LINUX_SYS_SETREGID = 114
 LINUX_SYS_SETRESUID = 117
+LINUX_SYS_SETFSUID = 122
+LINUX_SYS_SETFSGID = 123
 LINUX_SYS_SETRESGID = 119
 LINUX_GROUPS_CAPACITY = 32
 LINUX_CAP_SETGID = 6
@@ -1056,6 +1058,7 @@ class BootstrapSyscallState:
     uids: list = field(default_factory=lambda: [0, 0, 0])
     gids: list = field(default_factory=lambda: [0, 0, 0])
     groups: list = field(default_factory=list)
+    fsids: list = field(default_factory=lambda: [0, 0])
     personality: int = 0
     cap_effective: int = (0x1FF << 32) | 0xFFFFFFFF
     cap_permitted: int = (0x1FF << 32) | 0xFFFFFFFF
@@ -1810,6 +1813,18 @@ class BootstrapSyscallState:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+        if syscall_number in (LINUX_SYS_SETFSUID, LINUX_SYS_SETFSGID):
+            # M299: setfsuid/setfsgid(id) always return the old filesystem
+            # ID. It changes with CAP_SETUID/CAP_SETGID or when id is the
+            # real, effective, saved or current fs ID; set*id calls reset it
+            # to the effective ID.
+            is_uid = syscall_number == LINUX_SYS_SETFSUID
+            slot = 0 if is_uid else 1
+            ident, old = arg0 & 0xFFFFFFFF, self.fsids[slot]
+            ids = self.uids if is_uid else self.gids
+            if self.cap_effective >> (LINUX_CAP_SETUID if is_uid else LINUX_CAP_SETGID) & 1 or ident in ids + [old]:
+                self.fsids[slot] = ident
+            return BootstrapSyscallResult(True, return_value=old)
         if syscall_number in (LINUX_SYS_SETREUID, LINUX_SYS_SETREGID):
             # M298: setreuid/setregid(r, e); -1 keeps an ID. Unprivileged:
             # real only to old real/effective, effective to any old ID. The
@@ -1828,6 +1843,7 @@ class BootstrapSyscallState:
                 ids[1] = e
             if r != 0xFFFFFFFF or e != 0xFFFFFFFF and e != old[0]:
                 ids[2] = ids[1]
+            self.fsids[0 if is_uid else 1] = ids[1]
             if is_uid:
                 if 0 in old and 0 not in ids:
                     self.cap_permitted = self.cap_effective = 0
@@ -1851,6 +1867,7 @@ class BootstrapSyscallState:
             for i, v in enumerate(new):
                 if v != 0xFFFFFFFF:
                     ids[i] = v
+            self.fsids[0 if is_uid else 1] = ids[1]
             if is_uid:
                 if 0 in old and 0 not in ids:
                     self.cap_permitted = self.cap_effective = 0
@@ -1876,6 +1893,7 @@ class BootstrapSyscallState:
                 ids[1] = ident
             else:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+            self.fsids[0 if is_uid else 1] = ids[1]
             if is_uid:
                 if 0 in old and 0 not in ids:
                     self.cap_permitted = self.cap_effective = 0
