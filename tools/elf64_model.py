@@ -1335,6 +1335,29 @@ def linux_ext4_first_extent_block(
     return physical_start
 
 
+EXT4_FEATURE_INCOMPAT_FILETYPE = 0x02
+EXT4_FEATURE_INCOMPAT_EXTENTS = 0x40
+EXT4_FEATURE_INCOMPAT_64BIT = 0x80
+EXT4_FEATURE_INCOMPAT_FLEX_BG = 0x200
+EXT4_FEATURE_INCOMPAT_SUPPORTED = (
+    EXT4_FEATURE_INCOMPAT_FILETYPE
+    | EXT4_FEATURE_INCOMPAT_EXTENTS
+    | EXT4_FEATURE_INCOMPAT_64BIT
+    | EXT4_FEATURE_INCOMPAT_FLEX_BG
+)
+
+
+def linux_ext4_validate_incompat_features(features: int) -> int:
+    """Return zero only for incompat features supported by this reader."""
+    if not 0 <= features <= 0xFFFFFFFF:
+        return -LINUX_EIO
+    if not features & EXT4_FEATURE_INCOMPAT_EXTENTS:
+        return -LINUX_EIO
+    if features & ~EXT4_FEATURE_INCOMPAT_SUPPORTED:
+        return -LINUX_EIO
+    return 0
+
+
 def linux_ext4_inode_owner_ids(inode: bytes) -> tuple[int, int] | int:
     """Decode Linux ext4's 32-bit UID/GID from the base inode record."""
     if len(inode) < 128:
