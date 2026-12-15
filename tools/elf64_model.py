@@ -757,6 +757,7 @@ LINUX_SYS_FUTEX_WAKE = 454
 LINUX_SYS_FUTEX_REQUEUE = 456
 LINUX_SYS_PROCESS_MADVISE = 440
 LINUX_SYS_CACHESTAT = 451
+LINUX_SYS_MAP_SHADOW_STACK = 453
 LINUX_SYS_LANDLOCK_CREATE_RULESET = 444
 LINUX_SYS_LANDLOCK_RESTRICT_SELF = 446
 LINUX_SYS_LISTMOUNT = 458
@@ -2847,8 +2848,8 @@ class BootstrapSyscallState:
             if not any(low <= size and size + 4 <= high for low, high in writable_ranges):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             return BootstrapSyscallResult(True, return_value=0, output=bytes(4))
-        if LINUX_SYS_LANDLOCK_CREATE_RULESET <= syscall_number <= LINUX_SYS_LANDLOCK_RESTRICT_SELF:
-            # M351: Landlock is not built in.
+        if LINUX_SYS_LANDLOCK_CREATE_RULESET <= syscall_number <= LINUX_SYS_LANDLOCK_RESTRICT_SELF or syscall_number == LINUX_SYS_MAP_SHADOW_STACK:
+            # M351: Landlock is not built in. M352: no user shadow stacks.
             return BootstrapSyscallResult(True, return_value=-LINUX_EOPNOTSUPP)
         if syscall_number == LINUX_SYS_CACHESTAT:
             # M350: nothing is in a page cache.
