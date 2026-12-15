@@ -363,6 +363,11 @@ endstruc
 %define LINUX_SYS_TKILL        200
 %define LINUX_SYS_TGKILL       234
 %define LINUX_NSIG             64
+%define LINUX_SIG_IGN          1
+%define LINUX_SIGNAL_EXIT_BASE 128
+; Default action ignore (SIGCHLD 17, SIGCONT 18, SIGURG 23, SIGWINCH 28) or
+; stop (SIGSTOP 19, SIGTSTP 20, SIGTTIN 21, SIGTTOU 22: no job control yet).
+%define LINUX_DEFAULT_NO_TERMINATE_MASK ((1 << 16) | (1 << 17) | (1 << 22) | (1 << 27) | (1 << 18) | (1 << 19) | (1 << 20) | (1 << 21))
 %define LINUX_IOVEC_SIZE       16
 %define LINUX_ENOTTY           25
 %define LINUX_SYS_RT_SIGACTION  13

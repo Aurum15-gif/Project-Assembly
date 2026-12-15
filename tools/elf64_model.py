@@ -765,6 +765,10 @@ LINUX_SYS_KILL = 62
 LINUX_SYS_TKILL = 200
 LINUX_SYS_TGKILL = 234
 LINUX_NSIG = 64
+LINUX_SIG_IGN = 1
+# Signals whose default action is to ignore (SIGCHLD, SIGCONT, SIGURG, SIGWINCH)
+# or to stop (SIGSTOP, SIGTSTP, SIGTTIN, SIGTTOU: no job control yet).
+LINUX_DEFAULT_NO_TERMINATE = (17, 18, 23, 28, 19, 20, 21, 22)
 LINUX_TIMER_ABSTIME = 1
 LINUX_USER_HZ = 100
 LINUX_TMS_SIZE = 32
@@ -999,12 +1003,21 @@ class BootstrapSyscallState:
                 targets, signal = (arg0,), arg1
             if signal > LINUX_NSIG:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
-            allowed = (LINUX_INIT_PID,) if syscall_number != LINUX_SYS_KILL else (0, LINUX_INIT_PID, (1 << 64) - 1)
+            allowed = (LINUX_INIT_PID,) if syscall_number != LINUX_SYS_KILL else (0, LINUX_INIT_PID)
             if any(target not in allowed for target in targets):
                 return BootstrapSyscallResult(True, return_value=-LINUX_ESRCH)
             if signal == 0:
                 return BootstrapSyscallResult(True, return_value=0)
-            return BootstrapSyscallResult(True, return_value=-LINUX_ENOSYS)
+            handler = self.sigactions.get(signal, (0, 0, 0, 0))[0]
+            if handler == LINUX_SIG_IGN:
+                return BootstrapSyscallResult(True, return_value=0)
+            if handler != 0:
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOSYS)
+            if signal in LINUX_DEFAULT_NO_TERMINATE:
+                return BootstrapSyscallResult(True, return_value=0)
+            self.exited = True
+            self.exit_status = 128 + signal
+            return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
         if syscall_number in (LINUX_SYS_PREAD64, LINUX_SYS_PWRITE64):
             if arg0 not in (0, 1, 2):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
