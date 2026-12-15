@@ -1546,7 +1546,7 @@ class BootstrapSyscallState:
                 if fd is None:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
                 used_handles = set(self.regular_files) | set(self.directories)
-                handle = next((candidate for candidate in range(LINUX_EXT4_FD_COUNT) if candidate not in used_handles), None)
+                handle = next((candidate for candidate in range(LINUX_EXT4_DIR_FD_COUNT) if candidate not in used_handles), None)
                 if handle is None:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
                 self.directories[handle] = BootstrapDirectory()
