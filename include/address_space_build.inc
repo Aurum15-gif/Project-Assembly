@@ -62,9 +62,10 @@ struc ADDRESS_SPACE_MAPPING_OWNER_CONTEXT
     .lapic_physical_base:  resq 1 ; exact exclusive 4-KiB LAPIC owner, zero when unavailable
     .flags:                resd 1
     .reserved:             resd 1
+    .nvme_physical_base:   resq 1 ; M220: exact claimed NVMe BAR0 register page, zero when unavailable
 endstruc
-%if ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 32
-    %error "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT must remain 32 bytes"
+%if ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 40
+    %error "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT must remain 40 bytes"
 %endif
 
 struc ADDRESS_SPACE_BUILD_CONTEXT

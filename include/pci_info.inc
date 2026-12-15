@@ -63,3 +63,7 @@ endstruc
 ; M219: NVMe BAR0 bytes claimed for the controller registers (page 0) and the
 ; admin submission/completion doorbells (page 1, CAP.DSTRD = 0).
 %define NVME_CLAIM_BYTES 0x2000
+
+; M220: NVMe controller register offsets (NVMe base spec, section 3.1).
+%define NVME_REG_CAP  0x00
+%define NVME_REG_VS   0x08

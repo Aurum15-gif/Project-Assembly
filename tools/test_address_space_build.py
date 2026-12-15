@@ -29,7 +29,7 @@ assert "PAGING_INFO.root_physical" in ASM
 assert "mov cr3" not in ASM.lower() and "invlpg" not in ASM.lower()
 assert "kernel/mm/address_space_build.asm" in BUILD
 assert "kernel-address-space-build.o" in BUILD
-for name, size in (("ADDRESS_SPACE_BUILD_INFO", 32), ("ADDRESS_SPACE_BUILD_CONTEXT", 80), ("ADDRESS_SPACE_MAPPING_OWNER_CONTEXT", 32), ("ADDRESS_SPACE_ACTIVATION_REPORT", 48)):
+for name, size in (("ADDRESS_SPACE_BUILD_INFO", 32), ("ADDRESS_SPACE_BUILD_CONTEXT", 80), ("ADDRESS_SPACE_MAPPING_OWNER_CONTEXT", 40), ("ADDRESS_SPACE_ACTIVATION_REPORT", 48)):
     match = re.search(rf"struc {name}\n(.*?)endstruc", ABI, re.S)
     assert match, name
     assert f"%if {name}_size != {size}" in ABI
@@ -140,7 +140,7 @@ assert "cmp dword [r14 + PAGING_SPACE_INFO.mapping_count], 0" not in ledger
 assert "push rax" in ASM and "lea rdx, [rsp + 16]" in ASM
 assert "ADDRESS_SPACE_BUILD_ERROR_LEDGER" in ABI
 assert "ADDRESS_SPACE_BUILD_CONTEXT_size != 80" in ABI
-assert "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 32" in ABI
+assert "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 40" in ABI
 assert "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base" in ENTRY
 
 assert "lea rdx, [rel address_space_build_validate_mapping_owner]" in ASM

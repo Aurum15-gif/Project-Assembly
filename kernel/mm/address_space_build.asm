@@ -124,6 +124,8 @@ address_space_build_validate_mapping_owner:
     ; owner class or a boot-map range. Its physical extent is exactly the
     ; preflighted MADT LAPIC page; the guarded commit independently revalidates
     ; the live MMIO handle and UC policy before publishing its PTE.
+    cmp r13d, 0x454D564E
+    je .mapping_owner_nvme
     cmp r13d, 0x4C415049
     jne .mapping_owner_classify
     mov rax, [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base]
@@ -134,6 +136,20 @@ address_space_build_validate_mapping_owner:
     cmp r14d, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
     jne .mapping_owner_done_no
     mov dword [rel address_space_build_owner_detail], 0x4C415049
+    jmp .mapping_owner_done_yes
+
+.mapping_owner_nvme:
+    ; M220: the NVMe ledger owner is the stable "NVME" tag for exactly the
+    ; claimed BAR0 register page; the guarded commit revalidates the live
+    ; MMIO handle and UC policy before PTE publication.
+    mov rax, [rbx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.nvme_physical_base]
+    test rax, rax
+    jz .mapping_owner_done_no
+    cmp r12, rax
+    jne .mapping_owner_done_no
+    cmp r14d, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+    jne .mapping_owner_done_no
+    mov dword [rel address_space_build_owner_detail], 0x454D564E
     jmp .mapping_owner_done_yes
 
 .mapping_owner_classify:

@@ -1415,8 +1415,10 @@ if KERNEL.index("call ap_trampoline_resources_map") > KERNEL.index("call address
 if KERNEL.index("call ap_trampoline_resources_initialize") > KERNEL.index("call address_space_build_seal"):
     raise AssertionError("AP resource initialization must complete before the kernel root is sealed")
 lapic_lifecycle_startup = KERNEL.split("; A claimed xAPIC page is mapped only after", 1)[1].split(".lapic_mapping_done:", 1)[0]
-if KERNEL.count("call paging_space_register_verified") != 1 or "call paging_space_register_verified" not in lapic_lifecycle_startup:
-    raise AssertionError("Startup may publish only the exact guarded BSP LAPIC mapping in the lifecycle ledger")
+nvme_lifecycle_startup = KERNEL.split("; M220: map the claimed NVMe BAR0 register page", 1)[1].split("._nvme_map_done:", 1)[0]
+if (KERNEL.count("call paging_space_register_verified") != 2 or "call paging_space_register_verified" not in lapic_lifecycle_startup
+        or "call paging_space_register_verified" not in nvme_lifecycle_startup):
+    raise AssertionError("Startup may publish only the exact guarded BSP LAPIC and NVMe BAR0 mappings in the lifecycle ledger")
 if "tools/test_paging_space.py" not in makefile or "tools/test_paging_space.py" not in makefile.split("py_compile", 1)[1]:
     raise AssertionError("Address-space lifecycle reference tests are missing from make check/py_compile")
 pair_block = PAGING_SPACE.split("paging_space_validate_pair:", 1)[1].split("; RDI=table PA", 1)[0]
@@ -1672,7 +1674,7 @@ for token in (
 ):
     if token not in lapic_owner:
         raise AssertionError(f"Exact LAPIC ledger-owner validation is missing: {token}")
-if "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 32" not in ADDRESS_SPACE_BUILD_ABI:
+if "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_size != 40" not in ADDRESS_SPACE_BUILD_ABI or ".nvme_physical_base:" not in ADDRESS_SPACE_BUILD_ABI:
     raise AssertionError("LAPIC owner-context ABI size changed without audit")
 if "ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base" not in KERNEL:
     raise AssertionError("Startup does not bind LAPIC owner context to the probed MADT base")
@@ -2254,8 +2256,9 @@ if "call paging_alias_guard_callback" not in KERNEL or "mov edi, 3" not in KERNE
 if KERNEL.index("call paging_alias_guard_callback") > KERNEL.index("call mmio_registry_init"):
     raise AssertionError("The MMIO registry must be initialized only after the complete root scan")
 # M219 adds exactly one NVMe BAR0 claim BEGIN/END pair after the LAPIC claim.
-if KERNEL.count("mov edi, 1") != 3 or KERNEL.count("mov edi, 2") != 4:
-    raise AssertionError("Startup must have one LAPIC claim BEGIN/END, one NVMe claim BEGIN/END, and one LAPIC mapping BEGIN with success/abort END sites")
+# M220 adds one NVMe mapping BEGIN with success/abort END sites.
+if KERNEL.count("mov edi, 1") != 4 or KERNEL.count("mov edi, 2") != 6:
+    raise AssertionError("Startup must have one LAPIC and one NVMe claim BEGIN/END, plus one LAPIC and one NVMe mapping BEGIN with success/abort END sites")
 if KERNEL.count("call mmio_registry_claim") != 2:
     raise AssertionError("Startup must make exactly one LAPIC and one NVMe registry claim")
 _nvme_claim = KERNEL.split("; M219: claim the first two NVMe BAR0 pages", 1)[1].split(".nvme_claim_done:", 1)[0]

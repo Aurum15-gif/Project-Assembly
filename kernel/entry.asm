@@ -158,6 +158,7 @@ extern acpi_discover
 extern fadt_parse
 extern pci_enumerate
 extern pci_find_nvme
+extern nvme_mapping_target_validate
 extern madt_parse
 extern mcfg_parse
 extern aml_inventory_system_tables
@@ -1685,6 +1686,13 @@ kernel_entry:
     mov [rel address_space_mapping_owner_context_record + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.lapic_physical_base], rax
     mov dword [rel address_space_mapping_owner_context_record + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.flags], ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID
     mov dword [rel address_space_mapping_owner_context_record + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.reserved], 0
+    ; M220: only a successfully claimed NVMe BAR0 page is a valid ledger owner.
+    xor eax, eax
+    cmp dword [rel nvme_claim_status], 1
+    jne .nvme_owner_base_ready
+    mov rax, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+.nvme_owner_base_ready:
+    mov [rel address_space_mapping_owner_context_record + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.nvme_physical_base], rax
 
     lea rax, [rel direct_map_install_context]
     mov [rel address_space_build_context_record + ADDRESS_SPACE_BUILD_CONTEXT.direct_map_context], rax
@@ -1925,6 +1933,212 @@ kernel_entry:
     jmp .lapic_mapping_halt_locked
 
 .lapic_mapping_done:
+
+    ; M220: map the claimed NVMe BAR0 register page into the private kernel
+    ; root with the same guarded plan/commit/refresh/ledger transaction as the
+    ; xAPIC page. A successful refresh here also satisfies the registry
+    ; rebuild below. No controller register is accessed before CR3 handoff.
+    cmp dword [rel address_space_build_status], 0
+    jne ._nvme_map_done
+    cmp dword [rel nvme_claim_status], 1
+    jne ._nvme_map_done
+    lea rax, [rel inactive_root_smoke_target_info]
+    mov [rel nvme_mapping_edit_context + PAGING_EDIT_CONTEXT.paging_info], rax
+    lea rax, [rel paging_resolve_uefi_identity]
+    mov [rel nvme_mapping_edit_context + PAGING_EDIT_CONTEXT.table_resolver], rax
+    lea rax, [rel paging_uefi_resolver_context]
+    mov [rel nvme_mapping_edit_context + PAGING_EDIT_CONTEXT.resolver_cookie], rax
+    lea rax, [rel nvme_mapping_target_validate]
+    mov [rel nvme_mapping_edit_context + PAGING_EDIT_CONTEXT.target_validator], rax
+    lea rax, [rel address_space_mapping_owner_context_record]
+    mov [rel nvme_mapping_edit_context + PAGING_EDIT_CONTEXT.target_cookie], rax
+    mov dword [rel nvme_mapping_edit_context + PAGING_EDIT_CONTEXT.target_owner_id], 0x454D564E
+    mov dword [rel nvme_mapping_edit_context + PAGING_EDIT_CONTEXT.flags], PAGING_EDIT_CONTEXT_VALID
+    mov qword [rel nvme_mapping_edit_context + PAGING_EDIT_CONTEXT.reserved], 0
+
+    lea rax, [rel nvme_mapping_edit_context]
+    mov [rel nvme_mapping_commit_context + PAGING_COMMIT_CONTEXT.edit_context], rax
+    lea rax, [rel paging_info_record]
+    mov [rel nvme_mapping_commit_context + PAGING_COMMIT_CONTEXT.active_paging_info], rax
+    lea rax, [rel page_allocator_validate_table_owner_claim]
+    mov [rel nvme_mapping_commit_context + PAGING_COMMIT_CONTEXT.table_owner_validator], rax
+    lea rax, [rel page_allocator_info_record]
+    mov [rel nvme_mapping_commit_context + PAGING_COMMIT_CONTEXT.table_owner_cookie], rax
+    lea rax, [rel page_allocator_mapping_resolve_writable_alias]
+    mov [rel nvme_mapping_commit_context + PAGING_COMMIT_CONTEXT.writable_alias_resolver], rax
+    lea rax, [rel direct_map_alias_context]
+    mov [rel nvme_mapping_commit_context + PAGING_COMMIT_CONTEXT.writable_cookie], rax
+    lea rax, [rel paging_global_mutation_lock]
+    mov [rel nvme_mapping_commit_context + PAGING_COMMIT_CONTEXT.serialization_lock], rax
+    mov dword [rel nvme_mapping_commit_context + PAGING_COMMIT_CONTEXT.flags], PAGING_COMMIT_CONTEXT_VALID
+    mov dword [rel nvme_mapping_commit_context + PAGING_COMMIT_CONTEXT.table_owner_id], PAGE_OWNER_PAGE_TABLE
+    mov qword [rel nvme_mapping_commit_context + PAGING_COMMIT_CONTEXT.reserved], 0
+    lea rax, [rel mmio_registry_info_record]
+    mov [rel nvme_mapping_commit_context + PAGING_COMMIT_CONTEXT.mmio_registry], rax
+    lea rax, [rel nvme_mmio_handle]
+    mov [rel nvme_mapping_commit_context + PAGING_COMMIT_CONTEXT.mmio_handle], rax
+    lea rax, [rel cache_policy_info_record]
+    mov [rel nvme_mapping_commit_context + PAGING_COMMIT_CONTEXT.cache_policy], rax
+    mov qword [rel nvme_mapping_commit_context + PAGING_COMMIT_CONTEXT.reserved2], 0
+
+    ; Begin a fresh exact-page no-alias transaction. Failure here leaves the
+    ; claimed resource unmapped and does not acquire the mutation lock.
+    mov edi, 1
+    mov rsi, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    mov edx, 4096
+    lea rcx, [rel cache_policy_info_record]
+    lea r8, [rel paging_alias_guard_context_record]
+    call paging_alias_guard_callback
+    mov [rel nvme_mapping_begin_status], eax
+    cmp eax, 1
+    jne ._nvme_map_begin_failed
+
+    ; Plan the exact identity mapping with the xAPIC UC PAT selector.
+    lea rdi, [rel nvme_mapping_edit_context]
+    mov rsi, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    mov rdx, rsi
+    mov ecx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD)
+    lea r8, [rel nvme_mapping_plan]
+    call paging_plan_map_4k
+    test eax, eax
+    jnz ._nvme_map_abort_guard
+    cmp dword [rel nvme_mapping_plan + PAGING_EDIT_PLAN.plan_flags], PAGING_PLAN_FLAG_VALID
+    je ._nvme_map_plan_ready
+    cmp dword [rel nvme_mapping_plan + PAGING_EDIT_PLAN.plan_flags], (PAGING_PLAN_FLAG_VALID | PAGING_PLAN_FLAG_MISSING)
+    jne ._nvme_map_abort_guard
+._nvme_map_plan_ready:
+    ; Reserve all metadata capacity before the commit point. A full ledger,
+    ; table journal, or access registry must fail before any LAPIC PTE is stored.
+    mov eax, [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.mapping_count]
+    cmp eax, [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.mapping_capacity]
+    jae ._nvme_map_abort_guard
+    cmp qword [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.generation], -1
+    je ._nvme_map_abort_guard
+    xor ecx, ecx
+    cmp dword [rel nvme_mapping_plan + PAGING_EDIT_PLAN.plan_flags], PAGING_PLAN_FLAG_VALID
+    je ._nvme_map_capacity_tables_ready
+    mov ecx, [rel nvme_mapping_plan + PAGING_EDIT_PLAN.missing_level]
+    cmp ecx, 1
+    jbe ._nvme_map_abort_guard
+    dec ecx
+._nvme_map_capacity_tables_ready:
+    mov eax, [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
+    add eax, ecx
+    jc ._nvme_map_abort_guard
+    cmp eax, [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_capacity]
+    ja ._nvme_map_abort_guard
+    add eax, 1
+    jc ._nvme_map_abort_guard
+    add eax, PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES
+    jc ._nvme_map_abort_guard
+    cmp eax, [rel page_access_info_record + PAGE_ACCESS_INFO.mapping_capacity]
+    ja ._nvme_map_abort_guard
+
+    ; Both existing-parent and missing-parent paths borrow the exact guard.
+    ; Missing tables append to the same persistent startup allocation journal.
+    lea rdi, [rel nvme_mapping_commit_context]
+    lea rsi, [rel nvme_mapping_plan]
+    lea rdx, [rel direct_map_table_alloc_context]
+    call paging_commit_map_4k_guarded
+    mov [rel nvme_mapping_commit_status], eax
+    test eax, eax
+    jnz ._nvme_map_abort_guard
+
+    ; Allocator generation changed when the missing table path was claimed.
+    ; Rebuild the entire active-root access registry from root, retained data
+    ; pages, and every page in the persistent allocation journal while the
+    ; same global guard lock still prevents allocator/page-table mutation.
+    lea rdi, [rel page_allocator_root_smoke_context]
+    lea rsi, [rel direct_map_alias_context]
+    mov rdx, [rel page_allocator_inactive_mapping_data_base]
+    lea rcx, [rel direct_map_table_cookie]
+    mov r9d, PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES
+    call page_allocator_mapping_refresh_access
+    mov [rel direct_map_access_refresh_status], eax
+    mov [rel lapic_mapping_access_refresh_status], eax
+    cmp eax, 1
+    jne ._nvme_map_fatal_locked
+    mov eax, [rel direct_map_table_cookie + PAGE_ALLOCATOR_TABLE_ALLOC_COOKIE.table_count]
+    inc eax
+    add eax, PAGE_ALLOCATOR_MAPPING_SMOKE_DATA_PAGES
+    cmp eax, [rel page_access_info_record + PAGE_ACCESS_INFO.mapping_count]
+    jne ._nvme_map_fatal_locked
+    mov rax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.generation]
+    cmp rax, [rel page_access_info_record + PAGE_ACCESS_INFO.allocator_generation]
+    jne ._nvme_map_fatal_locked
+
+    ; Publication invalidates the old sealed manifest. Operation 5 rebuilds
+    ; it under the borrowed lock and retains the original exact range guard.
+    mov edi, 5
+    mov rsi, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    mov edx, 4096
+    lea rcx, [rel cache_policy_info_record]
+    lea r8, [rel paging_alias_guard_context_record]
+    call paging_alias_guard_callback
+    mov [rel nvme_mapping_refresh_status], eax
+    cmp eax, 1
+    jne ._nvme_map_fatal_locked
+
+    ; The verified lifecycle ledger borrows the still-held exact guard lock.
+    ; It intentionally stores RW/NX only; the commit policy independently
+    ; checked the live MMIO handle and effective UC PAT/MTRR policy.
+    mov rax, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    mov [rel nvme_mapping_request + PAGING_SPACE_MAP_REQUEST.virtual_base], rax
+    mov [rel nvme_mapping_request + PAGING_SPACE_MAP_REQUEST.physical_base], rax
+    mov qword [rel nvme_mapping_request + PAGING_SPACE_MAP_REQUEST.page_count], 1
+    mov dword [rel nvme_mapping_request + PAGING_SPACE_MAP_REQUEST.owner_id], 0x454D564E
+    mov dword [rel nvme_mapping_request + PAGING_SPACE_MAP_REQUEST.map_flags], (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX)
+    lea rdi, [rel inactive_root_smoke_space_info]
+    lea rsi, [rel inactive_root_smoke_space_context]
+    lea rdx, [rel nvme_mapping_request]
+    call paging_space_register_verified
+    mov [rel nvme_mapping_ledger_status], eax
+    test eax, eax
+    jnz ._nvme_map_fatal_locked
+
+    ; Release the original guard only after both manifest and ledger publication.
+    mov edi, 2
+    mov rsi, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    mov edx, 4096
+    lea rcx, [rel cache_policy_info_record]
+    lea r8, [rel paging_alias_guard_context_record]
+    call paging_alias_guard_callback
+    mov [rel nvme_mapping_end_status], eax
+    cmp eax, 1
+    jne ._nvme_map_fatal_locked
+    mov dword [rel nvme_mapping_status], 1
+    lea rdi, [rel serial_nvme_mapping_installed]
+    call arch_serial_write
+    jmp ._nvme_map_done
+
+._nvme_map_abort_guard:
+    ; Planning or pre-publication commit failure is safe to unwind: no leaf was
+    ; stored. END must match the exact BEGIN tuple or startup halts with lock held.
+    mov edi, 2
+    mov rsi, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    mov edx, 4096
+    lea rcx, [rel cache_policy_info_record]
+    lea r8, [rel paging_alias_guard_context_record]
+    call paging_alias_guard_callback
+    mov [rel nvme_mapping_end_status], eax
+    cmp eax, 1
+    jne ._nvme_map_fatal_locked
+._nvme_map_begin_failed:
+    mov dword [rel nvme_mapping_status], 0
+    lea rdi, [rel serial_nvme_mapping_unavailable]
+    call arch_serial_write
+    jmp ._nvme_map_done
+
+._nvme_map_fatal_locked:
+    ; A committed PTE with a stale manifest, or a failed END, is unrecoverable.
+    lea rdi, [rel serial_lapic_mapping_fatal_locked]
+    call arch_serial_write
+    cli
+._nvme_map_halt_locked:
+    hlt
+    jmp ._nvme_map_halt_locked
+
+._nvme_map_done:
 
     ; If xAPIC mapping allocated tables, its guarded transaction already
     ; rebuilt the complete registry under the global lock. Otherwise refresh
@@ -3077,6 +3291,32 @@ kernel_idle:
     jne .kernel_root_walk_failed
     lea rdi, [rel serial_kernel_root_isolation_ready]
     call arch_serial_write
+
+    ; M220: with the kernel root live, read the NVMe controller's CAP and VS
+    ; registers through the UC identity mapping. Read-only: CC is not written.
+    cmp dword [rel nvme_mapping_status], 1
+    jne .nvme_registers_done
+    mov rbx, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    mov rax, [rbx + NVME_REG_CAP]
+    mov [rel nvme_cap_value], rax
+    mov eax, [rbx + NVME_REG_VS]
+    mov [rel nvme_vs_value], eax
+    lea rdi, [rel serial_nvme_cap]
+    call arch_serial_write
+    mov rdi, [rel nvme_cap_value]
+    call arch_serial_write_hex64
+    lea rdi, [rel serial_nvme_vs]
+    call arch_serial_write
+    mov edi, [rel nvme_vs_value]
+    call arch_serial_write_hex64
+    ; A real controller reports VS >= 1.0 and nonzero CAP.MQES.
+    cmp dword [rel nvme_vs_value], 0x00010000
+    jb .nvme_registers_done
+    test word [rel nvme_cap_value], 0xFFFF
+    jz .nvme_registers_done
+    lea rdi, [rel serial_nvme_registers_ready]
+    call arch_serial_write
+.nvme_registers_done:
 
     ; M205: run the real kernel ELF64 parser against a valid static ET_EXEC
     ; fixture and a truncated copy. Seed the output as a previously published
@@ -6051,6 +6291,16 @@ serial_nvme_claim_unavailable:
     db 'Project Assembly: NVMe BAR0 claim unavailable; registry/guard status (hex): ', 0
 serial_nvme_claim_skipped:
     db 'Project Assembly: NVMe BAR0 claim skipped (no controller or no MMIO registry)', 13, 10, 0
+serial_nvme_mapping_installed:
+    db 'Project Assembly: NVMe BAR0 register page mapped UC in the private kernel root', 13, 10, 0
+serial_nvme_mapping_unavailable:
+    db 'Project Assembly: NVMe BAR0 register page mapping unavailable', 13, 10, 0
+serial_nvme_cap:
+    db 'Project Assembly: NVMe CAP (hex): ', 0
+serial_nvme_vs:
+    db 'Project Assembly: NVMe VS (hex): ', 0
+serial_nvme_registers_ready:
+    db 'Project Assembly: NVMe controller registers readable; version 1.0 or newer', 13, 10, 0
 serial_madt_discovery:
     db 'Project Assembly: MADT topology parsed', 13, 10, 0
 serial_madt_invalid:
@@ -6437,6 +6687,35 @@ nvme_mmio_handle:
     resb MMIO_REGISTRY_HANDLE_size
 nvme_claim_status:
     resd 1
+nvme_vs_value:
+    resd 1
+nvme_mapping_status:
+    resd 1
+nvme_mapping_begin_status:
+    resd 1
+nvme_mapping_commit_status:
+    resd 1
+nvme_mapping_refresh_status:
+    resd 1
+nvme_mapping_ledger_status:
+    resd 1
+nvme_mapping_end_status:
+    resd 1
+alignb 8
+nvme_cap_value:
+    resq 1
+alignb 16
+nvme_mapping_edit_context:
+    resb PAGING_EDIT_CONTEXT_size
+alignb 16
+nvme_mapping_commit_context:
+    resb PAGING_COMMIT_CONTEXT_size
+alignb 16
+nvme_mapping_plan:
+    resb PAGING_EDIT_PLAN_size
+alignb 16
+nvme_mapping_request:
+    resb PAGING_SPACE_MAP_REQUEST_size
 nvme_guard_begin_status:
     resd 1
 nvme_registry_claim_status:

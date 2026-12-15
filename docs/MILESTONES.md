@@ -232,3 +232,4 @@ Notes:
 | M217 | Repair main after red merges: CPL0 user-exit return frame, exit-status rejection to CPL3, CRLF-safe report reads, stale tests; Stage 4 done | main commits |
 | M218 | Discover the NVMe controller and report its 64-bit BAR0; QEMU gets an emulated NVMe drive | main commits |
 | M219 | Run NVMe discovery before the MMIO registry and claim BAR0 register/doorbell pages as exclusive UC MMIO (alias-guarded, mapping pre-authorized) | main commits |
+| M220 | Map the claimed NVMe BAR0 register page UC in the kernel root (guarded ledger transaction) and read CAP/VS after CR3 handoff | main commits |

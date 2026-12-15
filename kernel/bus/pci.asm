@@ -13,9 +13,12 @@ BITS 64
 DEFAULT REL
 
 %include "include/pci_info.inc"
+%include "include/paging.inc"
+%include "include/address_space_build.inc"
 
 GLOBAL pci_enumerate
 GLOBAL pci_find_nvme
+GLOBAL nvme_mapping_target_validate
 
 SECTION .text
 
@@ -255,4 +258,32 @@ pci_find_nvme:
     pop r13
     pop r12
     pop rbx
+    ret
+
+; M220 planner target callback for the NVMe BAR0 register page:
+; RDI=physical page, ESI=owner ID, EDX=complete map flags,
+; RCX=ADDRESS_SPACE_MAPPING_OWNER_CONTEXT *. EAX=1 only for the exact claimed
+; page with the stable "NVME" owner and supervisor RW/NX PAT-index-3 flags.
+nvme_mapping_target_validate:
+    test rdi, 0xFFF
+    jnz .nvme_target_no
+    cmp esi, 0x454D564E
+    jne .nvme_target_no
+    cmp edx, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD)
+    jne .nvme_target_no
+    test rcx, rcx
+    jz .nvme_target_no
+    test rcx, 7
+    jnz .nvme_target_no
+    cmp dword [rcx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.flags], ADDRESS_SPACE_MAPPING_OWNER_CONTEXT_VALID
+    jne .nvme_target_no
+    mov rax, [rcx + ADDRESS_SPACE_MAPPING_OWNER_CONTEXT.nvme_physical_base]
+    test rax, rax
+    jz .nvme_target_no
+    cmp rdi, rax
+    jne .nvme_target_no
+    mov eax, 1
+    ret
+.nvme_target_no:
+    xor eax, eax
     ret
