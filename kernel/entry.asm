@@ -7123,6 +7123,8 @@ kernel_user_exit_handler:
     je .sys_time
     cmp rax, LINUX_SYS_GETTIMEOFDAY
     je .sys_gettimeofday
+    cmp rax, LINUX_SYS_CLOCK_NANOSLEEP
+    je .sys_clock_nanosleep
     cmp rax, LINUX_SYS_GETPGRP
     je .sys_ret_init_pid
     cmp rax, LINUX_SYS_GETPGID
@@ -8306,6 +8308,61 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
     xor eax, eax
     jmp .user_exit_return
+
+.sys_clock_nanosleep:
+    ; M257: clock_nanosleep(clock, flags, req, rem). A relative request
+    ; reuses the nanosleep spin; TIMER_ABSTIME spins until the clock reaches
+    ; req (REALTIME deadlines subtract the RTC boot epoch first).
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp rax, LINUX_CLOCK_REALTIME
+    je .sys_cns_clock_ok
+    cmp rax, LINUX_CLOCK_MONOTONIC
+    je .sys_cns_clock_ok
+    cmp rax, LINUX_CLOCK_MONOTONIC_RAW
+    je .sys_cns_clock_ok
+    cmp rax, LINUX_CLOCK_BOOTTIME
+    jne .sys_signal_einval
+.sys_cns_clock_ok:
+    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test rax, ~LINUX_TIMER_ABSTIME
+    jnz .sys_signal_einval
+    test rax, rax
+    jnz .sys_cns_absolute
+    mov rax, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov [rbx + IRQ_FRAME_RDI_OFFSET], rax
+    jmp .sys_nanosleep
+.sys_cns_absolute:
+    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov esi, 16
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_signal_efault
+    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov r13, [rdi]
+    mov r14, [rdi + 8]
+    test r13, r13
+    js .sys_signal_einval
+    cmp r14, LINUX_NSEC_PER_SEC
+    jae .sys_signal_einval
+    mov r15, [rel kernel_tsc_hz]
+    test r15, r15
+    jz .sys_signal_einval
+    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], LINUX_CLOCK_REALTIME
+    jne .sys_cns_bound
+    sub r13, [rel kernel_boot_epoch_seconds]
+    jb .sys_ret_zero                 ; deadline before boot: already passed
+.sys_cns_bound:
+    cmp r13, LINUX_SLEEP_MAX_SECONDS
+    ja .sys_signal_einval
+    mov rax, r13
+    mov ecx, LINUX_NSEC_PER_SEC
+    mul rcx
+    add rax, r14
+    mul r15
+    div rcx                          ; RAX = deadline in TSC ticks since base
+    add rax, [rel kernel_tsc_base]
+    mov r13, rax
+    jmp .sys_nanosleep_spin
 
 .sys_nanosleep:
     ; M242: sleep by spinning on the calibrated TSC. There is one user

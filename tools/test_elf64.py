@@ -870,6 +870,22 @@ class BootstrapSyscallTests(unittest.TestCase):
                 bad = self._dispatch(BootstrapSyscallState(), syscall_number=63, arg0=address, writable_ranges=(stack,))
                 self.assertEqual(bad.return_value, -LINUX_EFAULT)
 
+    def test_clock_nanosleep_relative_and_absolute(self) -> None:
+        state = BootstrapSyscallState(monotonic_ns=1_000_000_000, boot_epoch_seconds=1_800_000_000)
+        def sleep(clock, flags, sec, nsec):
+            return self._dispatch(state, syscall_number=230, arg0=clock, arg1=flags, arg2=(sec, nsec)).return_value
+        self.assertEqual(sleep(1, 0, 0, 500_000_000), 0)
+        self.assertEqual(state.monotonic_ns, 1_500_000_000)
+        self.assertEqual(sleep(1, 1, 3, 0), 0)
+        self.assertEqual(state.monotonic_ns, 3_000_000_000)
+        self.assertEqual(sleep(1, 1, 2, 0), 0)  # deadline already passed
+        self.assertEqual(state.monotonic_ns, 3_000_000_000)
+        self.assertEqual(sleep(0, 1, 1_800_000_004, 0), 0)
+        self.assertEqual(state.monotonic_ns, 4_000_000_000)
+        self.assertEqual(sleep(2, 0, 0, 1), -22)
+        self.assertEqual(sleep(1, 2, 0, 1), -22)
+        self.assertEqual(sleep(1, 0, 0, 1_000_000_000), -22)
+
     def test_gettimeofday_reports_epoch_microseconds(self) -> None:
         stack = ((0x70000000, 0x70004000),)
         state = BootstrapSyscallState(monotonic_ns=3_700_123_456, boot_epoch_seconds=1_800_000_000)

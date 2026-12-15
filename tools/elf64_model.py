@@ -757,6 +757,8 @@ LINUX_SYS_TIMES = 100
 LINUX_SYS_CLOCK_GETRES = 229
 LINUX_SYS_TIME = 201
 LINUX_SYS_GETTIMEOFDAY = 96
+LINUX_SYS_CLOCK_NANOSLEEP = 230
+LINUX_TIMER_ABSTIME = 1
 LINUX_USER_HZ = 100
 LINUX_TMS_SIZE = 32
 LINUX_SYS_GETPGRP = 111
@@ -982,6 +984,29 @@ class BootstrapSyscallState:
                 self.sigmask = (old | new) if arg0 == 0 else (old & ~new) if arg0 == 1 else new
             return BootstrapSyscallResult(True, return_value=0, output=old.to_bytes(8, "little") if arg2 else b"")
         if syscall_number == LINUX_SYS_SCHED_YIELD:
+            return BootstrapSyscallResult(True, return_value=0)
+        if syscall_number == LINUX_SYS_CLOCK_NANOSLEEP:
+            # arg2 is (tv_sec, tv_nsec) as signed values, as for nanosleep.
+            if arg0 != LINUX_CLOCK_REALTIME and arg0 not in LINUX_MONOTONIC_CLOCKS:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg1 & ~LINUX_TIMER_ABSTIME:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            seconds, nanoseconds = arg2
+            if seconds < 0 or not 0 <= nanoseconds < 1_000_000_000:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg1 & LINUX_TIMER_ABSTIME and arg0 == LINUX_CLOCK_REALTIME:
+                if seconds < self.boot_epoch_seconds:
+                    return BootstrapSyscallResult(True, return_value=0)
+                seconds -= self.boot_epoch_seconds
+            if seconds > 1_000_000_000:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if self.monotonic_ns is None:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            requested = seconds * 1_000_000_000 + nanoseconds
+            if arg1 & LINUX_TIMER_ABSTIME:
+                self.monotonic_ns = max(self.monotonic_ns, requested)
+            else:
+                self.monotonic_ns += requested
             return BootstrapSyscallResult(True, return_value=0)
         if syscall_number == LINUX_SYS_NANOSLEEP:
             # arg0 is (tv_sec, tv_nsec) as signed values in this model.
