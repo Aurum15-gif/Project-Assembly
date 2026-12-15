@@ -11,7 +11,7 @@ bootstrap test ABI, not a general Linux syscall implementation.
 Implementation
 --------------
 - The executable PT_LOAD now contains two INT 0x80 calls and a NUL-terminated
-  "hello\\r\\n" buffer at 0x400040. Its file and memory extents include the
+  "hello\r\n" buffer at 0x400040. Its file and memory extents include the
   complete 0x48-byte code/data range.
 - The write operation is accepted only at the expected post-INT RIP, with
   vector 0x80, the exact user CS/SS, the fixed initial stack pointer, the live
@@ -24,7 +24,7 @@ Implementation
   CPL0 continuation; root restoration remains outside interrupt context.
 - Startup requires both the write count and exit count, the original M211
   round-trip flags, and then emits a user-hello marker.
-- The QEMU READY progress list now requires the literal "hello\\r\\n" output
+- The QEMU READY progress list now requires the literal "hello\r\n" output
   between the user-stack marker and the CPL3/exit proof markers. The host tests
   assert the output ordering and fail readiness when the bytes or proof marker
   are missing.
