@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_PROCESS_MADVISE,
     LINUX_SYS_FUTEX_REQUEUE,
     LINUX_SYS_FUTEX_WAKE,
     LINUX_SYS_LISTMOUNT,
@@ -1966,6 +1967,15 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(good, waitv(0x7000_0802, 2)), -LINUX_EINVAL)
         self.assertEqual(call(waitv(0x7000_0800, 3), good), -LINUX_EINVAL)
         self.assertEqual(call(good, waitv(0x7000_0800, 2, reserved=1)), -LINUX_EINVAL)
+
+    def test_process_madvise_without_pidfds(self) -> None:
+        state = BootstrapSyscallState()
+        call = lambda **kw: self._dispatch(state, syscall_number=LINUX_SYS_PROCESS_MADVISE, readable_ranges=((0x7000_0000, 0x7000_1000),), **{"arg0": 3, "arg1": 0x7000_0000, "arg2": 2, "arg3": 4, "arg4": 0, **kw}).return_value
+        self.assertEqual(call(), -LINUX_EBADF)
+        self.assertEqual(call(arg4=1), -LINUX_EINVAL)
+        self.assertEqual(call(arg2=1025), -LINUX_EINVAL)
+        self.assertEqual(call(arg1=0x6000_0000), -LINUX_EFAULT)
+        self.assertEqual(call(arg1=0x6000_0000, arg2=0), -LINUX_EBADF)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
