@@ -459,6 +459,8 @@ endstruc
 %define LINUX_SYS_CHROOT       161
 %define LINUX_SYS_READAHEAD    187
 %define LINUX_SYS_FADVISE64    221
+%define LINUX_SYS_SYNC_FILE_RANGE 277
+%define LINUX_SYS_FALLOCATE    285
 %define LINUX_SYS_SWAPON       167
 %define LINUX_SYS_SWAPOFF      168
 %define LINUX_UMOUNT_FLAGS     15
@@ -662,6 +664,8 @@ endstruc
 %define LINUX_SYS_FSTAT        5
 %define LINUX_SYS_LSEEK        8
 %define LINUX_ESPIPE           29
+%define LINUX_ENODEV           19
+%define LINUX_EOPNOTSUPP       95
 %define LINUX_STAT_SIZE        144
 %define LINUX_STAT_NLINK_OFFSET   16
 %define LINUX_STAT_MODE_OFFSET    24

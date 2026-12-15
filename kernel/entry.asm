@@ -7194,6 +7194,10 @@ kernel_user_exit_handler:
     je .sys_munmap
     cmp rax, LINUX_SYS_UNAME
     je .sys_uname
+    cmp rax, LINUX_SYS_SYNC_FILE_RANGE
+    je .sys_sync_file_range
+    cmp rax, LINUX_SYS_FALLOCATE
+    je .sys_fallocate
     cmp rax, LINUX_SYS_FADVISE64
     je .sys_fadvise64
     cmp rax, LINUX_SYS_READAHEAD
@@ -7624,6 +7628,53 @@ kernel_user_exit_handler:
     mov rcx, r13
     rep movsb
     jmp .sys_ret_zero
+
+.sys_sync_file_range:
+    ; M321: sync_file_range(fd, offset, nbytes, flags): bad fd -EBADF;
+    ; flags beyond 7, a negative range or one that overflows -EINVAL; no
+    ; open fd is a regular file, so -ESPIPE.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    test dword [rbx + IRQ_FRAME_R10_OFFSET], ~7
+    jnz .sys_dup_einval
+    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test rax, rax
+    js .sys_dup_einval
+    add rax, [rbx + IRQ_FRAME_RDX_OFFSET]
+    js .sys_dup_einval
+    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 0
+    jl .sys_dup_einval
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESPIPE
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_fallocate:
+    ; M321: fallocate(fd, mode, offset, len): bad fd -EBADF; offset < 0
+    ; or len <= 0 -EINVAL; unknown mode bits -EOPNOTSUPP; a pipe's read
+    ; end -EBADF, its write end -ESPIPE; console/eventfd -ENODEV.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 0
+    jl .sys_dup_einval
+    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], 0
+    jle .sys_dup_einval
+    test dword [rbx + IRQ_FRAME_RSI_OFFSET], ~0x7F
+    jnz .sys_fallocate_eopnotsupp
+    test eax, LINUX_FD_PIPE_READ
+    jnz .sys_ret_ebadf
+    test eax, LINUX_FD_PIPE_WRITE
+    jnz .sys_lseek
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENODEV
+    xor eax, eax
+    jmp .user_exit_return
+.sys_fallocate_eopnotsupp:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EOPNOTSUPP
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_fadvise64:
     ; M320: fadvise64(fd, offset, len, advice): a pipe is -ESPIPE; the

@@ -782,6 +782,10 @@ LINUX_SYS_PIVOT_ROOT = 155
 LINUX_SYS_CHROOT = 161
 LINUX_SYS_READAHEAD = 187
 LINUX_SYS_FADVISE64 = 221
+LINUX_SYS_SYNC_FILE_RANGE = 277
+LINUX_SYS_FALLOCATE = 285
+LINUX_ENODEV = 19
+LINUX_EOPNOTSUPP = 95
 LINUX_SYS_SWAPON = 167
 LINUX_SYS_SWAPOFF = 168
 LINUX_UMOUNT_FLAGS = 15
@@ -1266,6 +1270,27 @@ class BootstrapSyscallState:
             self.exit_status = arg0 & 0xFF
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
 
+        if syscall_number in (LINUX_SYS_SYNC_FILE_RANGE, LINUX_SYS_FALLOCATE):
+            # M321: no open fd is a regular file.
+            if arg0 not in self.fds:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            kind = self.fd_kind[arg0]
+            pipe_end = kind[0] if kind != "console" and kind[0] in "rw" else None
+            signed = lambda v: v - (1 << 64) if v >> 63 else v
+            if syscall_number == LINUX_SYS_SYNC_FILE_RANGE:
+                offset, nbytes = signed(arg1), signed(arg2)
+                if arg3 & 0xFFFFFFFF & ~7 or offset < 0 or nbytes < 0 or offset + nbytes >= 1 << 63:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
+            if signed(arg2) < 0 or signed(arg3) <= 0:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg1 & 0xFFFFFFFF & ~0x7F:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EOPNOTSUPP)
+            if pipe_end == "r":
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            if pipe_end == "w":
+                return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
+            return BootstrapSyscallResult(True, return_value=-LINUX_ENODEV)
         if syscall_number in (LINUX_SYS_FADVISE64, LINUX_SYS_READAHEAD):
             # M320: no open fd is a regular file. fadvise64 on a pipe is
             # -ESPIPE; readahead needs a readable fd.
