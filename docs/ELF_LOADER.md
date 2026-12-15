@@ -210,14 +210,18 @@ before write. This is a fixture-only bootstrap ABI, not Linux `write`, not a
 general syscall table, and not a reusable user-output API. Stage 4 remains
 open until QEMU demonstrates the actual user output and exit on boot.
 
-## Later loader work
+## Remaining Stage 4 acceptance and later loader work
 
-The remaining Stage 4 acceptance work is to make the fixture print `hello`
-through a defined kernel output path and then exit with a verified status.
-Beyond the M211 one-shot vector-0x80 smoke, add a general process object and
-lifecycle, reusable user-stack allocation, controlled syscall/exception policy,
-and an SMP-safe address-space activation protocol before running arbitrary
-user binaries. The retained process state is not yet scheduler-ready.
+The M212/M213 fixture now contains the fixed user-mode hello write, checks the
+returned seven-byte count in CPL3, and exits with status 42 through vector
+`0x80`. The automated QEMU boot test must still demonstrate the complete
+sequence on an actual boot; source and reference-model checks alone do not
+complete Stage 4.
+
+Beyond that acceptance test, add a general process object and lifecycle,
+reusable user-stack allocation, controlled syscall/exception policy, and an
+SMP-safe address-space activation protocol before running arbitrary user
+binaries. The retained process state is not yet scheduler-ready.
 
 The parser runs once per image load, not in the interrupt, scheduler, or input
 hot path. Its bounded header/segment scans add process-startup work only; no
