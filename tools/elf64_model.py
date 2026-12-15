@@ -704,6 +704,8 @@ LINUX_ENOSPC = 28
 LINUX_SYS_CLOCK_GETTIME = 228
 LINUX_MONOTONIC_CLOCKS = (1, 4, 7)
 LINUX_CLOCK_REALTIME = 0
+LINUX_SYS_CLOCK_SETTIME = 227
+LINUX_CAP_SYS_TIME = 25
 
 
 def rtc_to_epoch(*, second: int, minute: int, hour: int, day: int, month: int, year2: int,
@@ -1444,6 +1446,26 @@ class BootstrapSyscallState:
                         return BootstrapSyscallResult(True, return_value=0, output=self.fs_base.to_bytes(8, "little"))
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+        if syscall_number == LINUX_SYS_CLOCK_SETTIME:
+            # M326: only CLOCK_REALTIME is settable, to whole seconds.
+            if arg0 != LINUX_CLOCK_REALTIME:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            for start, limit in readable_ranges:
+                if start <= arg1 and arg1 + 16 <= limit:
+                    data = (user_memory or {}).get(start, bytes(limit - start))[arg1 - start:arg1 - start + 16].ljust(16, b"\0")
+                    break
+            else:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            seconds = int.from_bytes(data[:8], "little", signed=True)
+            nanoseconds = int.from_bytes(data[8:], "little")
+            if seconds < 0 or nanoseconds >= 1_000_000_000:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if not self.cap_effective >> LINUX_CAP_SYS_TIME & 1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+            if self.monotonic_ns is None:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            self.boot_epoch_seconds = max(1, seconds - self.monotonic_ns // 1_000_000_000)
+            return BootstrapSyscallResult(True, return_value=0)
         if syscall_number == LINUX_SYS_CLOCK_GETTIME:
             offset = 0
             if arg0 == LINUX_CLOCK_REALTIME:

@@ -7240,6 +7240,8 @@ kernel_user_exit_handler:
     je .sys_setdomainname
     cmp rax, LINUX_SYS_ARCH_PRCTL
     je .sys_arch_prctl
+    cmp rax, LINUX_SYS_CLOCK_SETTIME
+    je .sys_clock_settime
     cmp rax, LINUX_SYS_CLOCK_GETTIME
     je .sys_clock_gettime
     cmp rax, LINUX_SYS_SET_TID_ADDRESS
@@ -8032,6 +8034,45 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 0
     xor eax, eax
     jmp .user_exit_return
+
+.sys_clock_settime:
+    ; M326: clock_settime(clockid, tp). Only CLOCK_REALTIME can be set
+    ; (the monotonic clocks and unknown ids are -EINVAL); tp must be
+    ; readable, a valid timespec (else -EINVAL), and the caller needs
+    ; CAP_SYS_TIME. The boot epoch moves so CLOCK_REALTIME reads tv_sec
+    ; now (whole seconds: sub-second parts follow the monotonic clock).
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp rax, LINUX_CLOCK_REALTIME
+    jne .sys_clock_einval
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 16
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov r12, [rdi]
+    test r12, r12
+    js .sys_clock_einval
+    cmp qword [rdi + 8], LINUX_NSEC_PER_SEC
+    jae .sys_clock_einval
+    call kernel_user_caps_load
+    bt rax, LINUX_CAP_SYS_TIME
+    jnc .sys_getrlimit_eperm
+    mov r13, [rel kernel_tsc_hz]
+    test r13, r13
+    jz .sys_clock_einval
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    sub rax, [rel kernel_tsc_base]
+    xor edx, edx
+    div r13                          ; RAX = whole seconds since calibration
+    sub r12, rax
+    jg .sys_clock_settime_store
+    mov r12d, 1                      ; 0 means "no wall clock"; keep it set
+.sys_clock_settime_store:
+    mov [rel kernel_boot_epoch_seconds], r12
+    jmp .sys_ret_zero
 
 .sys_set_tid_address:
     ; M236: remember clear_child_tid (used once threads exist); return the TID.
