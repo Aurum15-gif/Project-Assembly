@@ -84,12 +84,10 @@ A standalone Python reproduction of the dirent scan passed valid-hit, valid-miss
 malformed-hit, and malformed-miss cases. This probe is supplemental and is not
 a run of the repository reference-model test suite.
 
-A supplemental standalone Python probe passed focused assertions for
-modern-layout hits/misses, active empty-name rejection, deleted empty-name
-handling, active file-type validation, the inode-count boundary and
-out-of-range rejection, legacy 16-bit name-length decoding, and overlong
-legacy-name rejection. This probe did not run the repository reference-model
-test suite.
+A supplemental standalone Python probe passed eight focused assertions
+covering modern-layout hits/misses, active NUL/slash rejection, deleted entries
+containing those bytes, empty active-name rejection, inode-count boundary and
+out-of-range behavior. This did not run the repository reference-model suite.
 
 Validation note: this environment has no local repository checkout, NASM,
 QEMU or OVMF. The new host tests, `make check`, native build and QEMU boot
