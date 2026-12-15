@@ -3349,9 +3349,7 @@ kernel_idle:
     call paging_space_seal_for_activation
     test eax, eax
     jnz .elf64_cpl3_transition_failed
-    cmp dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info], 0
-    je .elf64_cpl3_transition_failed
-    cmp dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info], 0
+    cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info], 0
     je .elf64_cpl3_transition_failed
     mov rax, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
     cmp dword [rax + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
@@ -4509,8 +4507,10 @@ kernel_idle:
     jmp kernel_halt
 
 .elf64_cpl3_transition_failed:
+    mov [rel kernel_user_exit_status], rax
     lea rdi, [rel serial_kernel_elf64_cpl3_roundtrip_failed]
     call arch_serial_write
+    mov rdi, [rel kernel_user_exit_status]
     call arch_serial_write_hex64
     jmp kernel_halt
 .elf64_initial_stack_failed:
@@ -5635,7 +5635,7 @@ kernel_enter_user_smoke:
 ; IRETQ's same-privilege path leaves RSP on the TSS stack; restore the exact
 ; saved kernel call frame before returning to the startup continuation.
 kernel_user_exit_return:
-    mov [rel kernel_user_exit_status], eax
+    mov [rel kernel_user_exit_status], rax
     mov rsp, [rel kernel_user_return_rsp]
     add rsp, 8
     pop r15
