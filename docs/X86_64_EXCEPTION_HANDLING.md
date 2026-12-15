@@ -77,7 +77,9 @@ The first call is accepted only at the exact expected post-INT RIP, with the
 validated user CS/SS, fixed initial RSP, process-root CR3, exact buffer VA and
 length, and exact NUL-terminated contents. It emits the buffer through the
 bounded COM1 serial writer, increments a one-write counter, and returns the
-byte count in the saved RAX slot so IRETQ resumes the user fixture. Repeated
+byte count in the saved RAX slot so IRETQ resumes the user fixture.
+The CPL3 instruction stream compares EAX against seven and executes `UD2` on
+a mismatch; only that exact return value reaches the exit request. Repeated
 writes, arbitrary pointers, changed bytes, and mismatched lengths are rejected.
 
 The exit call is accepted only at its own expected post-INT RIP, with the
