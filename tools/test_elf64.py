@@ -250,6 +250,7 @@ from elf64_model import (
     LINUX_EIO,
     linux_ext4_first_extent_block,
     linux_ext4_inode_location,
+    linux_ext4_inode_owner_ids,
     linux_ext4_block_to_lba,
     linux_ext4_validate_nvme_namespace,
     linux_ext4_root_lookup,
@@ -3338,6 +3339,74 @@ class BootstrapSyscallTests(unittest.TestCase):
         for tree in invalid_trees:
             with self.subTest(tree=tree):
                 self.assertEqual(linux_ext4_first_extent_block(tree), -LINUX_EIO)
+
+    def test_ext4_inode_owner_ids_preserve_high_halves_in_stat(self) -> None:
+        raw_inode = bytearray(128)
+        struct.pack_into("<H", raw_inode, 0x02, 0x5678)
+        struct.pack_into("<H", raw_inode, 0x18, 0xDEF0)
+        struct.pack_into("<H", raw_inode, 0x78, 0x1234)
+        struct.pack_into("<H", raw_inode, 0x7A, 0x9ABC)
+        uid, gid = linux_ext4_inode_owner_ids(bytes(raw_inode))
+        self.assertEqual((uid, gid), (0x12345678, 0x9ABCDEF0))
+        self.assertEqual(linux_ext4_inode_owner_ids(bytes(128)), (0, 0))
+        self.assertEqual(linux_ext4_inode_owner_ids(bytes(127)), -LINUX_EIO)
+
+        stack = ((0x70000000, 0x70004000),)
+        memory_buffer = bytearray(0x4000)
+        memory_buffer[:2] = b"/\\0"
+        memory_buffer[0x10:0x1A] = b"hello.txt\\0"
+        memory = {0x70000000: bytes(memory_buffer)}
+        state = BootstrapSyscallState()
+        root = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(root.return_value, 3)
+        root_description = state.directories[0]
+        root_description.uid = uid
+        root_description.gid = gid
+
+        root_stat = self._dispatch(
+            state, syscall_number=LINUX_SYS_FSTAT, arg0=3,
+            arg1=0x70003000, writable_ranges=stack,
+        )
+        self.assertEqual(root_stat.return_value, 0)
+        self.assertEqual(int.from_bytes(root_stat.output[28:32], "little"), uid)
+        self.assertEqual(int.from_bytes(root_stat.output[32:36], "little"), gid)
+        root_statx = self._dispatch(
+            state, syscall_number=332, arg0=3, arg1=0x70000020,
+            arg2=0x1000, arg3=0x7FF, arg4=0x70003000,
+            readable_ranges=stack, writable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(root_statx.return_value, 0)
+        self.assertEqual(int.from_bytes(root_statx.output[20:24], "little"), uid)
+        self.assertEqual(int.from_bytes(root_statx.output[24:28], "little"), gid)
+
+        opened = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=3, arg1=0x70000010, arg2=0,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(opened.return_value, 4)
+        file_description = state.regular_files[LINUX_EXT4_FILE_FD_BASE]
+        file_description.uid = uid
+        file_description.gid = gid
+        file_stat = self._dispatch(
+            state, syscall_number=LINUX_SYS_FSTAT, arg0=4,
+            arg1=0x70003000, writable_ranges=stack,
+        )
+        self.assertEqual(file_stat.return_value, 0)
+        self.assertEqual(int.from_bytes(file_stat.output[28:32], "little"), uid)
+        self.assertEqual(int.from_bytes(file_stat.output[32:36], "little"), gid)
+        file_statx = self._dispatch(
+            state, syscall_number=332, arg0=4, arg1=0x70000020,
+            arg2=0x1000, arg3=0x7FF, arg4=0x70003000,
+            readable_ranges=stack, writable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(file_statx.return_value, 0)
+        self.assertEqual(int.from_bytes(file_statx.output[20:24], "little"), uid)
+        self.assertEqual(int.from_bytes(file_statx.output[24:28], "little"), gid)
 
     def test_ext4_inode_table_location_uses_bounded_wide_offsets(self) -> None:
         locate = linux_ext4_inode_location
