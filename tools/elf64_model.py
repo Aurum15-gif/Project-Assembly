@@ -803,6 +803,7 @@ LINUX_SYS_ADD_KEY = 248
 LINUX_SYS_REQUEST_KEY = 249
 LINUX_SYS_KEYCTL = 250
 LINUX_SYS_FUTEX2_WAIT = 455
+LINUX_SYS_FUTEX_WAITV = 449
 LINUX_CAP_BPF = 39
 LINUX_SYS_LANDLOCK_CREATE_RULESET = 444
 LINUX_SYS_LANDLOCK_RESTRICT_SELF = 446
@@ -1645,6 +1646,31 @@ class BootstrapSyscallState:
             self.exited = True
             self.exit_status = 128 + signal
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
+        if syscall_number == LINUX_SYS_FUTEX_WAITV:
+            # M372: validate every waiter, then compare; one thread times out.
+            nr = arg1 & 0xFFFFFFFF
+            if arg2 & 0xFFFFFFFF or not 1 <= nr <= 128 or (arg3 and arg4 > 1):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+
+            def read(address, size):
+                for start, limit in readable_ranges:
+                    if start <= address and address + size <= limit:
+                        data = (user_memory or {}).get(start, b"")
+                        return int.from_bytes(data[address - start:address - start + size].ljust(size, b"\0"), "little")
+                return None
+
+            if not any(low <= arg0 and arg0 + nr * 24 <= high for low, high in readable_ranges):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            entries = [(read(arg0 + 24 * i, 8), read(arg0 + 24 * i + 8, 8), read(arg0 + 24 * i + 16, 4), read(arg0 + 24 * i + 20, 4)) for i in range(nr)]
+            if any(flags & ~128 != 2 or reserved or uaddr & 3 for _, uaddr, flags, reserved in entries):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            for val, uaddr, _, _ in entries:
+                word = read(uaddr, 4)
+                if word is None:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                if word != val & 0xFFFFFFFF:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EAGAIN)
+            return BootstrapSyscallResult(True, return_value=-LINUX_ETIMEDOUT)
         if syscall_number == LINUX_SYS_FUTEX2_WAIT:
             # M371: futex_wake rules plus clockid; one thread, so a match times out.
             if arg3 & ~128 != 2 or arg0 & 3 or not arg2 & 0xFFFFFFFF or arg5 > 1:
