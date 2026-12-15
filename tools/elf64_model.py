@@ -3040,7 +3040,9 @@ class BootstrapSyscallState:
             # operation from M270 remains unchanged.
             if arg3 & 0xFFFFFFFF & ~LINUX_NEWFSTATAT_VALID_FLAGS:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
-            path = self._read_user_path(arg1, readable_ranges, user_memory)
+            # Linux treats a NULL pathname like an empty string for
+            # newfstatat when AT_EMPTY_PATH is supported.
+            path = b"" if arg1 == 0 else self._read_user_path(arg1, readable_ranges, user_memory)
             if isinstance(path, int):
                 return BootstrapSyscallResult(True, return_value=path)
             if not path:
