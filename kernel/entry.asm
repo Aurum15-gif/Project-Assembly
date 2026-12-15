@@ -7143,6 +7143,8 @@ kernel_user_exit_handler:
     je .sys_dup2
     cmp rax, LINUX_SYS_DUP3
     je .sys_dup3
+    cmp rax, LINUX_SYS_RT_SIGPENDING
+    je .sys_rt_sigpending
     cmp rax, LINUX_SYS_GETPGRP
     je .sys_ret_init_pid
     cmp rax, LINUX_SYS_GETPGID
@@ -7992,6 +7994,27 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EBADF
     xor eax, eax
     jmp .user_exit_return
+
+.sys_rt_sigpending:
+    ; M263: rt_sigpending(set, sigsetsize). Self-sent signals take effect
+    ; at once, so no signal is ever pending: the set is all zeros.
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    cmp rsi, LINUX_SIGSET_BYTES
+    ja .sys_dup_einval
+    test rsi, rsi
+    jz .sys_ret_zero
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rcx, [rbx + IRQ_FRAME_RSI_OFFSET]
+.sys_rt_sigpending_zero:
+    mov byte [rdi], 0
+    inc rdi
+    dec rcx
+    jnz .sys_rt_sigpending_zero
+    jmp .sys_ret_zero
 
 .sys_dup3:
     ; M262: dup3 rejects flags other than O_CLOEXEC and oldfd == newfd.

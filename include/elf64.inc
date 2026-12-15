@@ -365,6 +365,8 @@ endstruc
 %define LINUX_SYS_DUP          32
 %define LINUX_SYS_DUP2         33
 %define LINUX_SYS_DUP3         292
+%define LINUX_SYS_RT_SIGPENDING 127
+%define LINUX_SIGSET_BYTES     8
 %define LINUX_O_CLOEXEC        0x80000
 %define LINUX_NSIG             64
 %define LINUX_SIG_IGN          1

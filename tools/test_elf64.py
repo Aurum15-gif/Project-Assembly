@@ -763,6 +763,17 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(292, 1, 2, 1), -22)
         self.assertEqual(call(292, 9, 1), -9)
 
+    def test_rt_sigpending_reports_empty_set(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        def call(a0, a1):
+            return self._dispatch(BootstrapSyscallState(), syscall_number=127, arg0=a0, arg1=a1, writable_ranges=stack)
+        result = call(0x70003000, 8)
+        self.assertEqual((result.return_value, result.output), (0, bytes(8)))
+        self.assertEqual(call(0x70003000, 4).output, bytes(4))
+        self.assertEqual(call(0x10, 0).return_value, 0)
+        self.assertEqual(call(0x70003000, 9).return_value, -22)
+        self.assertEqual(call(0x70003FFC, 8).return_value, -LINUX_EFAULT)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):
