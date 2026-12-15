@@ -7461,6 +7461,15 @@ kernel_user_exit_handler:
     je .sys_futex2_wait
     cmp rax, LINUX_SYS_FUTEX_WAITV
     je .sys_futex_waitv
+    ; M379: timestamp setters.
+    cmp rax, LINUX_SYS_UTIME
+    je .sys_path_rdi_enoent
+    cmp rax, LINUX_SYS_UTIMES
+    je .sys_path_rdi_enoent
+    cmp rax, LINUX_SYS_FUTIMESAT
+    je .sys_path_rsi_enoent
+    cmp rax, LINUX_SYS_UTIMENSAT
+    je .sys_utimensat
     ; M378: *at path-mutating calls: flag checks, then the path lookup.
     cmp rax, LINUX_SYS_MKDIRAT
     je .sys_path_rsi_enoent
@@ -10841,6 +10850,18 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     jmp .sys_ret_zero
 
+.sys_utimensat:
+    ; M379: utimensat(dfd, path, times, flags): AT_SYMLINK_NOFOLLOW|AT_EMPTY_PATH.
+    ; A NULL path updates dfd itself: closed -> EBADF, else accepted.
+    test dword [rbx + IRQ_FRAME_R10_OFFSET], ~0x1100
+    jnz .sys_dup_einval
+    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], 0
+    jne .sys_path_rsi_enoent
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    jmp .sys_ret_zero
 .sys_unlinkat:
     ; M378: only AT_REMOVEDIR.
     test dword [rbx + IRQ_FRAME_RDX_OFFSET], ~0x200

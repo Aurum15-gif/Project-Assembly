@@ -391,3 +391,4 @@ Notes:
 | M376 | iopl/ioperm: range/level EINVAL, dropping is a no-op, raising needs CAP_SYS_RAWIO (EPERM) and is never granted (EOPNOTSUPP) | main commits |
 | M377 | Legacy path-mutating calls (truncate/rename/mkdir/rmdir/link/unlink/symlink/chmod/chown/lchown): path read then ENOENT/EFAULT | main commits |
 | M378 | *at path-mutating calls (mkdirat/fchmodat/fchownat/unlinkat/renameat/renameat2/linkat/symlinkat): flag EINVAL then path lookup ENOENT/EFAULT | main commits |
+| M379 | utime/utimes/futimesat/utimensat: flags EINVAL, path lookup ENOENT/EFAULT, NULL path updates dfd (EBADF if closed) | main commits |

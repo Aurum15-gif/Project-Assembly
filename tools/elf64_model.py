@@ -861,6 +861,10 @@ LINUX_SYS_LINKAT = 265
 LINUX_SYS_SYMLINKAT = 266
 LINUX_SYS_FCHMODAT = 268
 LINUX_SYS_RENAMEAT2 = 316
+LINUX_SYS_UTIME = 132
+LINUX_SYS_UTIMES = 235
+LINUX_SYS_FUTIMESAT = 261
+LINUX_SYS_UTIMENSAT = 280
 LINUX_ENOTSOCK = 88
 LINUX_EAFNOSUPPORT = 97
 LINUX_CAP_BPF = 39
@@ -1708,6 +1712,17 @@ class BootstrapSyscallState:
         if syscall_number in (LINUX_SYS_TRUNCATE, LINUX_SYS_RENAME, LINUX_SYS_MKDIR, LINUX_SYS_RMDIR, LINUX_SYS_LINK, LINUX_SYS_UNLINK, LINUX_SYS_CHMOD, LINUX_SYS_CHOWN, LINUX_SYS_LCHOWN):
             # M377: legacy path-mutating calls; their path (first) does not resolve.
             return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))
+        if syscall_number in (LINUX_SYS_UTIME, LINUX_SYS_UTIMES):
+            # M379: timestamp setters; the path does not resolve.
+            return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))
+        if syscall_number == LINUX_SYS_FUTIMESAT:
+            return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg1, readable_ranges, user_memory))
+        if syscall_number == LINUX_SYS_UTIMENSAT:
+            if (arg3 & 0xFFFFFFFF) & ~0x1100:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg1 == 0:
+                return BootstrapSyscallResult(True, return_value=0 if arg0 in self.fds else -LINUX_EBADF)
+            return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg1, readable_ranges, user_memory))
         if syscall_number in (LINUX_SYS_MKDIRAT, LINUX_SYS_FCHMODAT, LINUX_SYS_RENAMEAT, LINUX_SYS_UNLINKAT, LINUX_SYS_RENAMEAT2, LINUX_SYS_LINKAT, LINUX_SYS_FCHOWNAT, LINUX_SYS_SYMLINKAT):
             # M378: *at path-mutating calls: flags, then the path lookup.
             bad = {
