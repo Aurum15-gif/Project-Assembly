@@ -178,11 +178,13 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (updated after M383)
+## Stage 6 status and next steps (updated after M384)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
-runs scripted commands** under QEMU. That test does not exist yet and would
-fail today.
+runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build,
+the ext4 NVMe image, and an opt-in QEMU test. The current baseline reaches the
+kernel READY marker but reports `BUSYBOX_NOT_RUN`: no BusyBox script output is
+produced yet, and Stage 6 remains incomplete.
 
 What exists: the SYSCALL entry (M227) and a dispatcher in
 `kernel/entry.asm` (`.sys_*` handlers) mirrored by
@@ -195,11 +197,13 @@ There is one static process, fds 0-2 are the console, and pipes exist.
 **Do not add more error-only syscall stubs.** They do not move the
 done-when test. Work on the real gaps, in this order:
 
-1. **BusyBox boot test (failing at first).** Add a QEMU test that boots a
-   static x86-64 BusyBox (`busybox sh -c '<script>'` or a script file on the
-   ext4 image) and checks its serial output. Commit how the BusyBox binary is
-   built or fetched (pinned version + checksum), not an unexplained blob.
-   Track how far it gets; each later slice should get it further.
+1. **Advance the BusyBox boot test.** Run `make busybox-fixture` to build the
+   pinned static x86-64 BusyBox 1.37.0 and create a separate ext4 NVMe image
+   containing `/bin/busybox` and `/tests/busybox.sh`. Run
+   `make busybox-test` to boot that image and require the script's ordered
+   serial markers. Its known baseline is `BUSYBOX_NOT_RUN`; each following
+   slice should make the shell run further, and the test must not be treated
+   as passing until all script markers appear.
 2. **Files from ext4.** `open`/`openat`, `read`, `lseek`, `fstat`/`stat`/
    `newfstatat`, `getdents64`, `close` must resolve real paths on the ext4
    volume (Stage 5 driver) instead of returning ENOENT. Then `write`/`creat`/

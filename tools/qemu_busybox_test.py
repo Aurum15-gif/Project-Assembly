@@ -4,8 +4,6 @@ from __future__ import annotations
 
 import argparse
 import math
-import os
-import shutil
 from dataclasses import dataclass
 from pathlib import Path
 
@@ -73,7 +71,11 @@ def run_busybox_test(
         image = nvme_image.resolve(strict=True)
     except OSError as exc:
         return BusyBoxTestResult(False, "MISSING_FIXTURE", str(exc), serial_log, stderr_log)
-    if not image.is_file() or image.stat().st_size != NVME_IMAGE_SIZE:
+    try:
+        image_size = image.stat().st_size
+    except OSError as exc:
+        return BusyBoxTestResult(False, "MISSING_FIXTURE", str(exc), serial_log, stderr_log)
+    if not image.is_file() or image_size != NVME_IMAGE_SIZE:
         return BusyBoxTestResult(
             False, "INVALID", "BusyBox NVMe image must be a regular 16 MiB file",
             serial_log, stderr_log,

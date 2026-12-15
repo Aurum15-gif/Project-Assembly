@@ -39,7 +39,7 @@ mkfs.ext4 -q -F -b 4096 -L PA-STAGE5 \
     -d "$CONTENT" "$WORK/nvme-ext4-busybox.img"
 
 # Pin inode ctimes as mkfs.ext4 -d otherwise uses the wall clock.
-for path in /hello.txt /bin/busybox /tests/busybox.sh /bin /tests; do
+for path in /hello.txt /bin/busybox /bin/sh /tests/busybox.sh /bin /tests; do
     debugfs -w -R "set_inode_field $path ctime 20231114221320" \
         "$WORK/nvme-ext4-busybox.img" >/dev/null 2>&1
 done

@@ -704,10 +704,14 @@ def prepare_nvme_image(directory: Path, source_image: Path | None = None) -> Pat
 
     if source_image.is_symlink():
         raise ValueError("NVMe source image must not be a symbolic link")
-    source = source_image.resolve(strict=True)
+    try:
+        source = source_image.resolve(strict=True)
+        source_stat = source.stat()
+    except OSError as exc:
+        raise ValueError(f"NVMe source image is unavailable: {exc}") from exc
     if not source.is_file():
         raise ValueError("NVMe source image is not a regular file")
-    if source.stat().st_size != 16 * 1024 * 1024:
+    if source_stat.st_size != 16 * 1024 * 1024:
         raise ValueError("NVMe source image must be exactly 16 MiB")
     if source == image.resolve():
         raise ValueError("NVMe source and prepared image must be different files")
@@ -877,8 +881,10 @@ def run_boot_test(
                         time.sleep(0.05)
                 finally:
                     _stop_process(process)
-    except (OSError, ValueError) as exc:
+    except ValueError as exc:
         return BootTestResult(False, "INVALID", str(exc), serial_log, stderr_log)
+    except OSError as exc:
+        return BootTestResult(False, "LAUNCH_ERROR", str(exc), serial_log, stderr_log)
 
 
 def main() -> int:
