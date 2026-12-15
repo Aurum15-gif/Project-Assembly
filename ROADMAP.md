@@ -144,6 +144,13 @@ READY now requires the literal output before the CPL3 round-trip and hello/exit
 proof markers. This remains a fixture-only ABI; it is not the Linux syscall
 ABI, a general user-buffer writer, or a process scheduler.
 
+M213 makes the CPL3 fixture check the return value from its write
+operation before it can request exit: EAX must equal seven, otherwise the
+user code executes `UD2`. The exit interrupt's expected return RIP is moved
+to the exact post-check address and is asserted by the ELF reference tests.
+This exercises the real user-visible syscall return path, rather than only
+checking the returned count in a host model.
+
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
