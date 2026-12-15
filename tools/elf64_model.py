@@ -1357,13 +1357,22 @@ def linux_ext4_validate_creator_os(creator_os: int) -> int:
     return 0
 
 
-def linux_ext4_validate_incompat_features(features: int) -> int:
-    """Return zero only for incompat features supported by this reader."""
+def linux_ext4_validate_incompat_features(
+    features: int, ro_compat_features: int = 0,
+) -> int:
+    """Validate the supported incompat set and CSUM_SEED dependency."""
     if not 0 <= features <= 0xFFFFFFFF:
         return -LINUX_EIO
     if not features & EXT4_FEATURE_INCOMPAT_EXTENTS:
         return -LINUX_EIO
     if features & ~EXT4_FEATURE_INCOMPAT_SUPPORTED:
+        return -LINUX_EIO
+    if not 0 <= ro_compat_features <= 0xFFFFFFFF:
+        return -LINUX_EIO
+    if (
+        features & EXT4_FEATURE_INCOMPAT_CSUM_SEED
+        and not ro_compat_features & 0x0400
+    ):
         return -LINUX_EIO
     return 0
 
