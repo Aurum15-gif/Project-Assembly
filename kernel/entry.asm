@@ -324,6 +324,8 @@ kernel_entry:
     call arch_init_syscall
     lea rdi, [rel serial_syscall_ready]
     call arch_serial_write
+    ; M234: measure the TSC rate against the PIT for clock_gettime.
+    call time_calibrate_tsc
 
     ; Read the architectural CPU capability leaves into a private kernel
     ; record. This is discovery only: no control registers are changed and no
@@ -6697,6 +6699,56 @@ kernel_user_exit_return:
 ; M228: kernel_user_range_readable(RDI=user VA, RSI=length > 0) -> EAX=1
 ; when [VA, VA+length) lies entirely inside one readable PT_LOAD of the
 ; current process's validated load plan (mapped user pages), else 0.
+; M234: count TSC cycles across 50 ms of PIT channel 2 (gate-started, mode 0)
+; and store the rate. Leaves kernel_tsc_hz zero when the PIT never fires.
+time_calibrate_tsc:
+    mov dx, 0x61
+    in al, dx
+    mov r10b, al
+    and al, 0xFC
+    out dx, al
+    mov dx, 0x43
+    mov al, 0xB0
+    out dx, al
+    mov dx, 0x42
+    mov ax, TSC_CALIBRATION_PIT_TICKS
+    out dx, al
+    mov al, ah
+    out dx, al
+    mov dx, 0x61
+    in al, dx
+    or al, 0x01
+    out dx, al
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    mov r8, rax
+    mov dx, 0x61
+    mov ecx, TSC_CALIBRATION_POLL_BUDGET
+.calibrate_poll:
+    in al, dx
+    test al, 0x20
+    jnz .calibrate_done
+    dec ecx
+    jnz .calibrate_poll
+    jmp .calibrate_restore
+.calibrate_done:
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    mov [rel kernel_tsc_base], rax
+    sub rax, r8
+    imul rax, rax, TSC_CALIBRATION_PER_SECOND
+    mov [rel kernel_tsc_hz], rax
+.calibrate_restore:
+    mov dx, 0x61
+    in al, dx
+    and al, 0xFC
+    and r10b, 0x03
+    or al, r10b
+    out dx, al
+    ret
+
 ; Returns RAX = page-aligned end of the highest image PT_LOAD (the stack
 ; segment excluded), or 0 when the plan is not valid.
 kernel_user_initial_break:
@@ -6851,6 +6903,8 @@ kernel_user_exit_handler:
     je .sys_uname
     cmp rax, LINUX_SYS_ARCH_PRCTL
     je .sys_arch_prctl
+    cmp rax, LINUX_SYS_CLOCK_GETTIME
+    je .sys_clock_gettime
     cmp rax, LINUX_SYS_GETPID
     je .sys_ret_one
     cmp rax, LINUX_SYS_GETTID
@@ -6949,6 +7003,48 @@ kernel_user_exit_handler:
     or rax, rdx
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
     mov [rdi], rax
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 0
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_clock_gettime:
+    ; M234: monotonic clocks from the calibrated TSC, counted from calibration.
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp rax, LINUX_CLOCK_MONOTONIC
+    je .sys_clock_id_ok
+    cmp rax, LINUX_CLOCK_MONOTONIC_RAW
+    je .sys_clock_id_ok
+    cmp rax, LINUX_CLOCK_BOOTTIME
+    je .sys_clock_id_ok
+.sys_clock_einval:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
+    xor eax, eax
+    jmp .user_exit_return
+.sys_clock_id_ok:
+    mov r13, [rel kernel_tsc_hz]
+    test r13, r13
+    jz .sys_clock_einval
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 16
+    call kernel_user_range_writable
+    test eax, eax
+    jnz .sys_clock_buffer_ok
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
+    xor eax, eax
+    jmp .user_exit_return
+.sys_clock_buffer_ok:
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    sub rax, [rel kernel_tsc_base]
+    mov ecx, LINUX_NSEC_PER_SEC
+    mul rcx
+    div r13                          ; RAX = nanoseconds since calibration
+    xor edx, edx
+    div rcx                          ; RAX = seconds, RDX = nanoseconds
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov [rdi], rax
+    mov [rdi + 8], rdx
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 0
     xor eax, eax
     jmp .user_exit_return
@@ -7613,6 +7709,9 @@ section .bss nobits alloc noexec write align=16
 alignb 8
 kernel_user_saved_fs_base: resq 1
 kernel_user_fs_saved: resb 1
+alignb 8
+kernel_tsc_hz: resq 1
+kernel_tsc_base: resq 1
 alignb 16
 
 alignb 8

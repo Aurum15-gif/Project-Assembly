@@ -688,7 +688,7 @@ class BootstrapSyscallTests(unittest.TestCase):
     PROCESS_ROOT_PA = 0x900000
     TEXT_START = ELF64_BOOTSTRAP_TEST_ENTRY_VA
     TEXT_END = ELF64_BOOTSTRAP_TEST_ENTRY_VA + ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE
-    TEXT = bytes(0x80) + ELF64_BOOTSTRAP_TEST_HELLO_BUFFER
+    TEXT = bytes(0xC0) + ELF64_BOOTSTRAP_TEST_HELLO_BUFFER
 
     def _dispatch(self, state, **overrides):
         args = {
@@ -710,9 +710,9 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertTrue(written.accepted)
         self.assertEqual(written.return_value, ELF64_BOOTSTRAP_TEST_HELLO_LENGTH)
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x88)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0xC8)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x7B)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0xA5)
         exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
         self.assertEqual(exited.exit_status, 42)
         self.assertTrue(state.exited)
@@ -791,6 +791,18 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.fs_base, 0x70003F00)
         self.assertEqual(self._dispatch(state, syscall_number=158, arg0=0x1003, arg1=self.TEXT_START, writable_ranges=stack).return_value, -14)
         self.assertEqual(self._dispatch(state, syscall_number=158, arg0=0x1001).return_value, -22)
+
+    def test_clock_gettime_reports_monotonic_timespec(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        state = BootstrapSyscallState(monotonic_ns=3_250_000_007)
+        for clock in (1, 4, 7):
+            with self.subTest(clock=clock):
+                got = self._dispatch(state, syscall_number=228, arg0=clock, arg1=0x70003000, writable_ranges=stack)
+                self.assertEqual(got.output, (3).to_bytes(8, "little") + (250_000_007).to_bytes(8, "little"))
+        self.assertEqual(self._dispatch(state, syscall_number=228, arg0=0, arg1=0x70003000, writable_ranges=stack).return_value, -22)
+        self.assertEqual(self._dispatch(state, syscall_number=228, arg0=1, arg1=0x70004000 - 8, writable_ranges=stack).return_value, -14)
+        uncalibrated = BootstrapSyscallState()
+        self.assertEqual(self._dispatch(uncalibrated, syscall_number=228, arg0=1, arg1=0x70003000, writable_ranges=stack).return_value, -22)
 
     def test_exit_and_exit_group_keep_the_low_eight_bits(self) -> None:
         for number in (LINUX_SYS_EXIT, LINUX_SYS_EXIT_GROUP):
