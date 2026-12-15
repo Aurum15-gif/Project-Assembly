@@ -853,6 +853,14 @@ LINUX_SYS_CHMOD = 90
 LINUX_SYS_CHOWN = 92
 LINUX_SYS_LCHOWN = 94
 LINUX_SYS_SYMLINK = 88
+LINUX_SYS_MKDIRAT = 258
+LINUX_SYS_FCHOWNAT = 260
+LINUX_SYS_UNLINKAT = 263
+LINUX_SYS_RENAMEAT = 264
+LINUX_SYS_LINKAT = 265
+LINUX_SYS_SYMLINKAT = 266
+LINUX_SYS_FCHMODAT = 268
+LINUX_SYS_RENAMEAT2 = 316
 LINUX_ENOTSOCK = 88
 LINUX_EAFNOSUPPORT = 97
 LINUX_CAP_BPF = 39
@@ -1700,6 +1708,18 @@ class BootstrapSyscallState:
         if syscall_number in (LINUX_SYS_TRUNCATE, LINUX_SYS_RENAME, LINUX_SYS_MKDIR, LINUX_SYS_RMDIR, LINUX_SYS_LINK, LINUX_SYS_UNLINK, LINUX_SYS_CHMOD, LINUX_SYS_CHOWN, LINUX_SYS_LCHOWN):
             # M377: legacy path-mutating calls; their path (first) does not resolve.
             return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))
+        if syscall_number in (LINUX_SYS_MKDIRAT, LINUX_SYS_FCHMODAT, LINUX_SYS_RENAMEAT, LINUX_SYS_UNLINKAT, LINUX_SYS_RENAMEAT2, LINUX_SYS_LINKAT, LINUX_SYS_FCHOWNAT, LINUX_SYS_SYMLINKAT):
+            # M378: *at path-mutating calls: flags, then the path lookup.
+            bad = {
+                LINUX_SYS_UNLINKAT: (arg2 & 0xFFFFFFFF) & ~0x200,
+                LINUX_SYS_RENAMEAT2: (arg4 & 0xFFFFFFFF) & ~7 or (arg4 & 3) == 3,
+                LINUX_SYS_LINKAT: (arg4 & 0xFFFFFFFF) & ~0x1400,
+                LINUX_SYS_FCHOWNAT: (arg4 & 0xFFFFFFFF) & ~0x1100,
+            }.get(syscall_number, 0)
+            if bad:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            path = arg2 if syscall_number == LINUX_SYS_SYMLINKAT else arg1
+            return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(path, readable_ranges, user_memory))
         if syscall_number == LINUX_SYS_SYMLINK:
             return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg1, readable_ranges, user_memory))
         if syscall_number in (LINUX_SYS_IOPL, LINUX_SYS_IOPERM):
