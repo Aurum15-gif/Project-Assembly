@@ -373,7 +373,7 @@ class RootSetLifecycleTests(unittest.TestCase):
             self.assertEqual((self.roots.generation, [r.flags for r in self.roots.roots], self.roots.active_pa, space), before)
 
     def test_activation_backend_ordering_contract(self):
-        body = ASM.split("paging_root_set_activate_kernel_root:", 1)[1].split("paging_root_set_register_inactive:", 1)[0]
+        body = ASM.split("paging_root_set_activate_kernel_root:", 1)[1].split("paging_root_set_switch_active_root:", 1)[0]
         code = "\n".join(line.split(";", 1)[0] for line in body.splitlines())
         order = [
             "call paging_root_set_prepare_kernel_activation",
@@ -718,6 +718,32 @@ class SourceContractTests(unittest.TestCase):
         self.assertIn("PAGING_FLAG_PCID", body)
         self.assertNotRegex(body.lower(), r"\bmov\s+cr3\s*,")
         self.assertNotIn("invlpg", body.lower())
+
+    def test_bsp_only_active_root_switch_reloads_cr3_and_rebases_smp_state(self):
+        self.assertIn("GLOBAL paging_root_set_switch_active_root", ASM)
+        body = ASM.split("paging_root_set_switch_active_root:", 1)[1].split(
+            "paging_root_set_register_inactive:", 1
+        )[0]
+        for token in (
+            "call paging_global_lock_try_acquire",
+            "call paging_root_set_validate_locked",
+            "call paging_smp_mutations_allowed",
+            "PAGING_SMP_INFO.online_count], 1",
+            "PAGING_ROOT_FLAG_ACTIVE | PAGING_ROOT_FLAG_KERNEL_COVERED",
+            "PAGING_SPACE_FLAG_EVER_ACTIVATED",
+            "PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED",
+            "mfence",
+            "mov cr3, rax",
+            "mov cr4, rcx",
+            "call paging_smp_bsp_root_handoff",
+            "call paging_global_lock_release",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, body)
+        self.assertEqual(len(re.findall(r"\\bmov\\s+cr3\\s*,", body)), 1)
+        self.assertLess(body.index("mov cr3, rax"), body.index("call paging_smp_bsp_root_handoff"))
+        self.assertLess(body.index("call paging_smp_bsp_root_handoff"), body.index("call paging_root_set_validate_locked", body.index("call paging_smp_bsp_root_handoff")))
+        self.assertIn("jnz .switch_post_state", body)
 
     def test_test_suite_is_wired_to_exactly_one_group(self):
         self.assertEqual(MAKE.count("python3 tools/test_paging_root_set.py"), 1)
