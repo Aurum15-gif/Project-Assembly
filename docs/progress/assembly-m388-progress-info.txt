@@ -102,11 +102,12 @@ A standalone Python reproduction of the dirent scan passed valid-hit, valid-miss
 malformed-hit, and malformed-miss cases. This probe is supplemental and is not
 a run of the repository reference-model test suite.
 
-A supplemental standalone Python probes passed 18 inline-extent assertions,
-13 block-to-LBA assertions and 22 namespace-format/capacity cases. The namespace
-cases cover active LBAF selection, reserved/extended-metadata rejection,
-required 512-byte data sectors, inactive/invalid capacity, and exact or
-excessive filesystem end boundaries. These probes did not run the repository
+Supplemental standalone Python probes passed 18 inline-extent assertions,
+13 block-to-LBA assertions, and 26 namespace-format/capacity assertions. The
+namespace cases include thin-provisioned NCAP below NSZE, rejection when the
+filesystem exceeds NCAP, the required NSFEAT/THINP consistency, reserved-bit
+rejection, active LBAF selection, metadata settings, 512-byte sectors, and
+filesystem/namespace boundaries. These probes did not run the repository
 reference-model test suite.
 
 Validation note: this environment has no local repository checkout, NASM,
