@@ -307,6 +307,14 @@ endstruc
 %define LINUX_SYS_WRITE        1
 %define LINUX_SYS_EXIT         60
 %define LINUX_SYS_EXIT_GROUP   231
+%define LINUX_SYS_GETPID       39
+%define LINUX_SYS_GETUID       102
+%define LINUX_SYS_GETGID       104
+%define LINUX_SYS_GETEUID      107
+%define LINUX_SYS_GETEGID      108
+%define LINUX_SYS_GETPPID      110
+%define LINUX_SYS_GETTID       186
+%define LINUX_INIT_PID         1
 %define LINUX_EBADF            9
 %define LINUX_EFAULT           14
 %define LINUX_ENOSYS           38

@@ -748,10 +748,19 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(result.output, b"")
 
     def test_unknown_syscall_is_enosys(self) -> None:
-        for number in (0, 39, 9999):
+        for number in (0, 9, 9999):
             with self.subTest(number=number):
                 result = self._dispatch(BootstrapSyscallState(), syscall_number=number)
                 self.assertEqual(result.return_value, -LINUX_ENOSYS)
+
+    def test_identity_calls_describe_the_single_init_process(self) -> None:
+        expected = {39: 1, 186: 1, 110: 0, 102: 0, 104: 0, 107: 0, 108: 0}
+        for number, value in expected.items():
+            with self.subTest(number=number):
+                state = BootstrapSyscallState()
+                result = self._dispatch(state, syscall_number=number)
+                self.assertEqual(result.return_value, value)
+                self.assertFalse(state.exited)
 
     def test_exit_and_exit_group_keep_the_low_eight_bits(self) -> None:
         for number in (LINUX_SYS_EXIT, LINUX_SYS_EXIT_GROUP):
