@@ -10045,12 +10045,16 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_fsync:
-    ; M289: fsync/fdatasync. Every descriptor is a tty, pipe or eventfd,
-    ; none of which can be synced: -EINVAL (closed: -EBADF).
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    ; fsync/fdatasync accept the cached ext4 file and directory descriptors.
+    ; ext4_sync_file returns success for a read-only superblock.
+    ; fd is an unsigned-int syscall argument.
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    test eax, LINUX_FD_EXT4_READ | LINUX_FD_EXT4_DIR
+    jnz .sys_ret_zero
     jmp .sys_dup_einval
 
 .sys_mincore:
@@ -10190,7 +10194,8 @@ kernel_user_exit_handler:
 
 .sys_syncfs:
     ; M289: syncfs(fd): nothing is cached, so only the descriptor is checked.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    ; fd is truncated to its 32-bit syscall argument type.
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
@@ -10199,7 +10204,8 @@ kernel_user_exit_handler:
 .sys_flock:
     ; M289: flock(fd, op). One process holds every lock, so LOCK_SH (1),
     ; LOCK_EX (2) and LOCK_UN (8), optionally with LOCK_NB (4), succeed.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    ; fd is an unsigned-int syscall argument.
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf

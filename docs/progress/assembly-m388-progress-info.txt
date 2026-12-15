@@ -259,3 +259,5 @@ The implemented descriptor syscall entry points also zero-extend Linux unsigned 
 `fchdir` now recognizes the cached root directory descriptor and succeeds because the current one-process cwd is already `/`. It retains `EBADF` for closed descriptors and `ENOTDIR` for regular files and non-directory descriptors; its fd is truncated to Linux's unsigned 32-bit syscall type.
 
 `fchown` and `fchmod` now distinguish ext4 descriptors from the fixed console/pipe objects. Valid root-directory and regular-file descriptors return `EROFS` because the mounted ext4 filesystem is read-only (including a no-op `fchown` request); closed descriptors remain `EBADF`, and console/pipe behavior is unchanged. Both fd arguments follow the unsigned 32-bit syscall ABI.
+
+`fsync` and `fdatasync` now return success for cached ext4 file/directory descriptors, matching ext4's read-only-superblock fast path; the existing `EINVAL` behavior for terminal/pipe/eventfd descriptors remains. `syncfs` and `flock` also truncate their fd arguments to the Linux 32-bit syscall width. Reference-model tests cover root/file fsync and fdatasync, plus root syncfs/flock through a high-bit fd alias.

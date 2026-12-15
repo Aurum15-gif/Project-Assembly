@@ -1906,6 +1906,7 @@ class BootstrapSyscallState:
             LINUX_SYS_READ, LINUX_SYS_WRITE, LINUX_SYS_CLOSE, LINUX_SYS_DUP,
             LINUX_SYS_DUP2, LINUX_SYS_DUP3, LINUX_SYS_FCNTL, LINUX_SYS_FSTAT,
             LINUX_SYS_IOCTL, LINUX_SYS_FCHDIR, LINUX_SYS_FCHMOD, LINUX_SYS_FCHOWN,
+            LINUX_SYS_FSYNC, LINUX_SYS_FDATASYNC, LINUX_SYS_SYNCFS, LINUX_SYS_FLOCK,
         ):
             arg0 &= 0xFFFFFFFF
         if syscall_number in (LINUX_SYS_DUP2, LINUX_SYS_DUP3):
@@ -3333,10 +3334,11 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOMEM)
             return BootstrapSyscallResult(True, return_value=0)
         if syscall_number in (LINUX_SYS_FSYNC, LINUX_SYS_FDATASYNC):
-            # M289: every open descriptor is a tty, pipe or eventfd, none of
-            # which can be synced: -EINVAL, as on Linux.
+            # M388: the read-only ext4 superblock is already synchronized.
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            if self.fd_kind[arg0] != "console" and self.fd_kind[arg0][0] in ("f", "d"):
+                return BootstrapSyscallResult(True, return_value=0)
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
         if syscall_number == LINUX_SYS_RSEQ:
             # M300: rseq(ptr, len, flags, sig) registers one 32-byte-aligned

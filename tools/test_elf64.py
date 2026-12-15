@@ -3511,6 +3511,22 @@ class BootstrapSyscallTests(unittest.TestCase):
             self._dispatch(state, syscall_number=LINUX_SYS_FCHOWN, arg0=(1 << 32) | 3, arg1=0xFFFFFFFF, arg2=0xFFFFFFFF).return_value,
             -LINUX_EROFS,
         )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FSYNC, arg0=(1 << 32) | 3).return_value,
+            0,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FDATASYNC, arg0=(1 << 32) | 3).return_value,
+            0,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_SYNCFS, arg0=(1 << 32) | 3).return_value,
+            0,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FLOCK, arg0=(1 << 32) | 3, arg1=2).return_value,
+            0,
+        )
         root_stat = self._dispatch(
             state, syscall_number=LINUX_SYS_FSTAT, arg0=3,
             arg1=0x70003000, writable_ranges=stack,
@@ -3615,6 +3631,9 @@ class BootstrapSyscallTests(unittest.TestCase):
             self._dispatch(state, syscall_number=LINUX_SYS_FCHOWN, arg0=4, arg1=1000, arg2=1000).return_value,
             -LINUX_EROFS,
         )
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_FSYNC, arg0=4).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_FDATASYNC, arg0=4).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_FLOCK, arg0=4, arg1=2).return_value, 0)
         file_statx = self._dispatch(
             state, syscall_number=332, arg0=4, arg1=0x70000020,
             arg2=0x1000, arg3=0x7FF, arg4=0x70003000,
