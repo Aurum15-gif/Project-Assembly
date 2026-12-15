@@ -1549,6 +1549,8 @@ class BootstrapSyscallState:
             if not terminated:
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENAMETOOLONG)
             path_bytes = bytes(path)
+            if not path_bytes:
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
             absolute = path_bytes.startswith(b"/")
             if syscall_number == LINUX_SYS_OPENAT and not absolute:
                 if dirfd != LINUX_AT_FDCWD:
