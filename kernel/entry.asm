@@ -6974,6 +6974,16 @@ kernel_user_fd_lowest_free:
 ; M286: kernel_user_fd_acquire(ESI=state) takes a reference on the pipe
 ; end the state names (nothing for the console). Clobbers RAX, RCX, RDX.
 kernel_user_fd_acquire:
+    test esi, LINUX_FD_EVENTFD
+    jz .fd_acquire_pipe
+    mov eax, esi                        ; M288: an eventfd counts references
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    shl eax, 4                          ; LINUX_EVENTFD_SIZE
+    lea rcx, [rel kernel_user_eventfds]
+    add rcx, rax
+    inc dword [rcx + LINUX_EVENTFD_REFS_OFFSET]
+    ret
+.fd_acquire_pipe:
     test esi, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
     jz .fd_acquire_done
     mov eax, esi
@@ -7003,6 +7013,17 @@ kernel_user_fd_release:
     mov edx, LINUX_FD_CONSOLE           ; closed fds 0-2 are stored as 1
 .fd_release_state:
     mov [rcx + rdi], dl
+    test eax, LINUX_FD_EVENTFD
+    jz .fd_release_pipe
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    shl eax, 4                          ; LINUX_EVENTFD_SIZE
+    lea rcx, [rel kernel_user_eventfds]
+    add rcx, rax
+    dec dword [rcx + LINUX_EVENTFD_REFS_OFFSET]
+    jnz .fd_release_done
+    mov byte [rcx + LINUX_EVENTFD_IN_USE_OFFSET], 0
+    ret
+.fd_release_pipe:
     test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
     jz .fd_release_done
     mov edx, eax
@@ -7264,6 +7285,10 @@ kernel_user_exit_handler:
     je .sys_pipe
     cmp rax, LINUX_SYS_PIPE2
     je .sys_pipe2
+    cmp rax, LINUX_SYS_EVENTFD
+    je .sys_eventfd
+    cmp rax, LINUX_SYS_EVENTFD2
+    je .sys_eventfd2
     cmp rax, LINUX_SYS_RT_SIGPENDING
     je .sys_rt_sigpending
     cmp rax, LINUX_SYS_GETPRIORITY
@@ -7971,6 +7996,9 @@ kernel_user_exit_handler:
     mov dword [r13 + 4], LINUX_PIPE_CAPACITY
     mov word [r13 + 28], LINUX_FIFO_MODE
     mov dword [r13 + 128], 0
+    test r15d, LINUX_FD_EVENTFD
+    jz .sys_ret_zero
+    mov word [r13 + 28], LINUX_ANON_INODE_MODE
     jmp .sys_ret_zero
 
 .sys_newfstatat:
@@ -8041,6 +8069,9 @@ kernel_user_exit_handler:
     mov dword [r13 + LINUX_STAT_MODE_OFFSET], LINUX_FIFO_MODE
     mov qword [r13 + LINUX_STAT_RDEV_OFFSET], 0
     mov qword [r13 + LINUX_STAT_BLKSIZE_OFFSET], LINUX_PIPE_CAPACITY
+    test r15d, LINUX_FD_EVENTFD         ; M288: eventfd is an anonymous inode
+    jz .sys_ret_zero
+    mov dword [r13 + LINUX_STAT_MODE_OFFSET], LINUX_ANON_INODE_MODE
     jmp .sys_ret_zero
 
 .sys_clock_getres:
@@ -8292,6 +8323,21 @@ kernel_user_exit_handler:
     cmp r15d, LINUX_FD_CONSOLE
     je .sys_ret_zero
     mov eax, r15d
+    test r15d, LINUX_FD_EVENTFD
+    jz .sys_fcntl_setfl_pipe
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    shl eax, 4                          ; LINUX_EVENTFD_SIZE
+    lea rcx, [rel kernel_user_eventfds]
+    add rcx, rax
+    mov edx, LINUX_EVENTFD_NONBLOCK_FLAG
+    test qword [rbx + IRQ_FRAME_RDX_OFFSET], LINUX_O_NONBLOCK
+    jz .sys_fcntl_setfl_clear_eventfd
+    or [rcx + LINUX_EVENTFD_FLAGS_OFFSET], dl
+    jmp .sys_ret_zero
+.sys_fcntl_setfl_clear_eventfd:
+    and byte [rcx + LINUX_EVENTFD_FLAGS_OFFSET], ~LINUX_EVENTFD_NONBLOCK_FLAG
+    jmp .sys_ret_zero
+.sys_fcntl_setfl_pipe:
     and eax, LINUX_FD_PIPE_INDEX_MASK
     imul eax, eax, LINUX_PIPE_SIZE
     lea rcx, [rel kernel_user_pipes]
@@ -8324,6 +8370,19 @@ kernel_user_exit_handler:
     mov eax, LINUX_O_RDWR
     cmp r15d, LINUX_FD_CONSOLE
     je .sys_fcntl_getfl_store
+    test r15d, LINUX_FD_EVENTFD
+    jz .sys_fcntl_getfl_pipe
+    mov eax, r15d
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    shl eax, 4                          ; LINUX_EVENTFD_SIZE
+    lea rcx, [rel kernel_user_eventfds]
+    add rcx, rax
+    mov eax, LINUX_O_RDWR
+    test byte [rcx + LINUX_EVENTFD_FLAGS_OFFSET], LINUX_EVENTFD_NONBLOCK_FLAG
+    jz .sys_fcntl_getfl_store
+    or eax, LINUX_O_NONBLOCK
+    jmp .sys_fcntl_getfl_store
+.sys_fcntl_getfl_pipe:
     mov ecx, r15d
     and ecx, LINUX_FD_PIPE_INDEX_MASK
     imul ecx, ecx, LINUX_PIPE_SIZE
@@ -8464,6 +8523,26 @@ kernel_user_exit_handler:
     ; M287: a pipe read end is readable with buffered bytes and reports
     ; POLLHUP once no writer is left; a write end is writable with free
     ; space and reports POLLERR once no reader is left.
+    test eax, LINUX_FD_EVENTFD
+    jz .sys_poll_pipe
+    ; M288: an eventfd is readable with a non-zero counter and writable
+    ; while at least 1 can still be added.
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    shl eax, 4                          ; LINUX_EVENTFD_SIZE
+    lea r12, [rel kernel_user_eventfds]
+    add r12, rax
+    movzx ecx, word [r13 + 4]
+    and ecx, LINUX_POLLIN | LINUX_POLLOUT
+    mov rax, [r12 + LINUX_EVENTFD_COUNTER_OFFSET]
+    test rax, rax
+    jnz .sys_poll_eventfd_out
+    and ecx, ~LINUX_POLLIN
+.sys_poll_eventfd_out:
+    cmp rax, -2
+    jb .sys_poll_store
+    and ecx, ~LINUX_POLLOUT
+    jmp .sys_poll_store
+.sys_poll_pipe:
     mov edx, eax
     and eax, LINUX_FD_PIPE_INDEX_MASK
     imul eax, eax, LINUX_PIPE_SIZE
@@ -8645,6 +8724,8 @@ kernel_user_exit_handler:
     ; M286: read from a pipe read end (a write end is -EBADF). An empty pipe
     ; with no writer left is end of file; with a writer it would block
     ; forever (the process has one thread), so it reports -EAGAIN.
+    test eax, LINUX_FD_EVENTFD
+    jnz .sys_read_eventfd
     test eax, LINUX_FD_PIPE_READ
     jz .sys_ret_ebadf
     and eax, LINUX_FD_PIPE_INDEX_MASK
@@ -8694,6 +8775,8 @@ kernel_user_exit_handler:
     ; (status 128+13); an ignored or handled SIGPIPE gives -EPIPE. A full
     ; pipe would block forever, so it reports -EAGAIN; a write larger than
     ; the free space is short.
+    test eax, LINUX_FD_EVENTFD
+    jnz .sys_write_eventfd
     test eax, LINUX_FD_PIPE_WRITE
     jz .sys_ret_ebadf
     and eax, LINUX_FD_PIPE_INDEX_MASK
@@ -8820,6 +8903,8 @@ kernel_user_exit_handler:
     and eax, LINUX_FD_TYPE_MASK
     cmp eax, LINUX_FD_CONSOLE
     je .sys_readv_console
+    test eax, LINUX_FD_EVENTFD          ; M288: no vectored eventfd I/O
+    jnz .sys_dup_einval
     test eax, LINUX_FD_PIPE_READ
     jz .sys_ret_ebadf
     mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
@@ -9306,6 +9391,114 @@ kernel_user_exit_handler:
     call kernel_user_fd_release
     jmp .sys_ret_zero
 
+.sys_eventfd:
+    ; M288: eventfd(initval) / eventfd2(initval, flags): up to 8 counters
+    ; on the lowest free descriptor. Flags: EFD_CLOEXEC, EFD_NONBLOCK,
+    ; EFD_SEMAPHORE; others -EINVAL. The initial value is 32-bit.
+    xor r14d, r14d
+    jmp .sys_eventfd_common
+.sys_eventfd2:
+    mov r14d, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test r14d, ~(LINUX_O_CLOEXEC | LINUX_O_NONBLOCK | LINUX_EFD_SEMAPHORE)
+    jnz .sys_dup_einval
+.sys_eventfd_common:
+    xor edi, edi
+    call kernel_user_fd_lowest_free
+    test rax, rax
+    js .sys_dup_emfile
+    mov r13, rax
+    lea rcx, [rel kernel_user_eventfds]
+    xor eax, eax
+.sys_eventfd_find:
+    cmp eax, LINUX_EVENTFD_COUNT
+    jae .sys_pipe_enfile
+    cmp byte [rcx + LINUX_EVENTFD_IN_USE_OFFSET], 0
+    je .sys_eventfd_found
+    add rcx, LINUX_EVENTFD_SIZE
+    inc eax
+    jmp .sys_eventfd_find
+.sys_eventfd_found:
+    mov edx, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov [rcx + LINUX_EVENTFD_COUNTER_OFFSET], rdx
+    mov dword [rcx + LINUX_EVENTFD_REFS_OFFSET], 0
+    mov byte [rcx + LINUX_EVENTFD_IN_USE_OFFSET], 1
+    xor edx, edx
+    test r14d, LINUX_EFD_SEMAPHORE
+    jz .sys_eventfd_nonblock
+    or edx, LINUX_EVENTFD_SEMAPHORE_FLAG
+.sys_eventfd_nonblock:
+    test r14d, LINUX_O_NONBLOCK
+    jz .sys_eventfd_flags
+    or edx, LINUX_EVENTFD_NONBLOCK_FLAG
+.sys_eventfd_flags:
+    mov [rcx + LINUX_EVENTFD_FLAGS_OFFSET], dl
+    or eax, LINUX_FD_EVENTFD
+    test r14d, LINUX_O_CLOEXEC
+    jz .sys_eventfd_state
+    or eax, LINUX_FD_CLOEXEC_STATE
+.sys_eventfd_state:
+    mov esi, eax
+    call kernel_user_fd_acquire
+    mov rdi, r13
+    call kernel_user_fd_store
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
+    xor eax, eax
+    jmp .user_exit_return
+.sys_read_eventfd:
+    ; M288: read takes the whole counter (1 with EFD_SEMAPHORE) as 8
+    ; bytes; a zero counter would block forever (one thread): -EAGAIN.
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    shl eax, 4                          ; LINUX_EVENTFD_SIZE
+    lea r13, [rel kernel_user_eventfds]
+    add r13, rax
+    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 8
+    jb .sys_dup_einval
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 8
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rax, [r13 + LINUX_EVENTFD_COUNTER_OFFSET]
+    test rax, rax
+    jz .sys_pipe_eagain
+    test byte [r13 + LINUX_EVENTFD_FLAGS_OFFSET], LINUX_EVENTFD_SEMAPHORE_FLAG
+    jz .sys_read_eventfd_take
+    mov eax, 1
+.sys_read_eventfd_take:
+    sub [r13 + LINUX_EVENTFD_COUNTER_OFFSET], rax
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov [rdi], rax
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 8
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_write_eventfd:
+    ; M288: write adds an 8-byte value (all ones is -EINVAL); a sum above
+    ; 0xFFFFFFFFFFFFFFFE would block forever: -EAGAIN.
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    shl eax, 4                          ; LINUX_EVENTFD_SIZE
+    lea r13, [rel kernel_user_eventfds]
+    add r13, rax
+    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 8
+    jb .sys_dup_einval
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 8
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rax, [rdi]
+    cmp rax, -1
+    je .sys_dup_einval
+    mov rdx, -2
+    sub rdx, [r13 + LINUX_EVENTFD_COUNTER_OFFSET]
+    cmp rax, rdx
+    ja .sys_pipe_eagain
+    add [r13 + LINUX_EVENTFD_COUNTER_OFFSET], rax
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 8
+    xor eax, eax
+    jmp .user_exit_return
+
 .sys_pipe:
     ; M286: pipe(fds) / pipe2(fds, flags). Up to 8 pipes of 4096 bytes;
     ; pipe2 takes O_CLOEXEC and O_NONBLOCK (other flags -EINVAL). The two
@@ -9592,6 +9785,8 @@ kernel_user_exit_handler:
     and eax, LINUX_FD_TYPE_MASK
     cmp eax, LINUX_FD_CONSOLE
     je .sys_writev_fd_ok
+    test eax, LINUX_FD_EVENTFD          ; M288: no vectored eventfd I/O
+    jnz .sys_dup_einval
     test eax, LINUX_FD_PIPE_WRITE       ; M287: a pipe write end gathers too
     jz .sys_ret_ebadf
 .sys_writev_fd_ok:
@@ -10036,6 +10231,8 @@ kernel_user_exit_handler:
     jmp .sys_ret_zero
 .sys_ioctl_pipe:
     ; M287: FIONREAD on a pipe end counts its buffered bytes.
+    test eax, LINUX_FD_EVENTFD
+    jnz .sys_ioctl_notty
     cmp dword [rbx + IRQ_FRAME_RSI_OFFSET], LINUX_FIONREAD
     jne .sys_ioctl_notty
     and eax, LINUX_FD_PIPE_INDEX_MASK
@@ -10715,6 +10912,7 @@ kernel_user_comm: resb LINUX_TASK_COMM_LEN
 kernel_user_fd_xor: resb LINUX_NOFILE_LIMIT
 alignb 16
 kernel_user_pipes: resb LINUX_PIPE_COUNT * LINUX_PIPE_SIZE
+kernel_user_eventfds: resb LINUX_EVENTFD_COUNT * LINUX_EVENTFD_SIZE
 kernel_user_cap_effective_dropped: resq 1
 kernel_user_cap_permitted_dropped: resq 1
 kernel_user_cap_inheritable: resq 1
