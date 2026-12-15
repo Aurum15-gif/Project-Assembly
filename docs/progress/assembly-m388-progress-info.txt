@@ -14,9 +14,11 @@ ext4/NVMe cache.
   solely because NCAP is smaller than NSZE.
 - The ext4 reader now requires `EXTENTS` and allows only the layout-compatible
   incompat features it explicitly recognizes: `FILETYPE`, `EXTENTS`, `64BIT`,
-  `FLEX_BG`, and `CSUM_SEED`. The checksum-seed bit is tolerated because it
+  `FLEX_BG`, and `CSUM_SEED` (only when `METADATA_CSUM` is also set). The
+  checksum-seed bit is tolerated because it
   changes metadata checksum seeding, not inode/directory layout; metadata
-  checksums are not verified yet. Journal recovery, alternate group-descriptor
+  checksums are not verified yet. The `CSUM_SEED`/`METADATA_CSUM` dependency
+  is checked before inode parsing. Journal recovery, alternate group-descriptor
   layouts, inline data, encryption/casefolding, and unknown incompat bits are
   rejected before cached metadata is parsed. The reference model tests every
   subset of the accepted mask plus known unsupported and unknown bits.
