@@ -225,6 +225,7 @@ from elf64_model import (
     BootstrapSyscallState,
     rtc_to_epoch,
     ext4_map_extent_leaf_block,
+    ext4_filesystem_block_to_lba,
     ELF64_BOOTSTRAP_TEST_STDOUT_FD,
     LINUX_EBADF,
     LINUX_EFAULT,
@@ -3084,6 +3085,29 @@ class Ext4ExtentLeafMappingTests(unittest.TestCase):
         empty_leaf = self._leaf(())
         self.assertIsNone(ext4_map_extent_leaf_block(empty_leaf, 0))
         self.assertIsNone(ext4_map_extent_leaf_block(empty_leaf, 0xFFFFFFFF))
+
+    def test_filesystem_block_to_lba_checks_bounds_and_overflow(self) -> None:
+        self.assertEqual(ext4_filesystem_block_to_lba(101, 102, 3), 808)
+        self.assertEqual(ext4_filesystem_block_to_lba(0, 1, 0), 0)
+
+        for count in (0, -1, True, 1 << 64):
+            with self.subTest(count=count):
+                with self.assertRaises(ValueError):
+                    ext4_filesystem_block_to_lba(0, count, 0)
+
+        for block in (-1, 102, True):
+            with self.subTest(block=block):
+                with self.assertRaises(ValueError):
+                    ext4_filesystem_block_to_lba(block, 102, 0)
+
+        for shift in (-1, 4, True):
+            with self.subTest(shift=shift):
+                with self.assertRaises(ValueError):
+                    ext4_filesystem_block_to_lba(0, 102, shift)
+
+        overflowing_block = (0xFFFFFFFFFFFFFFFF >> 3) + 1
+        with self.assertRaises(ValueError):
+            ext4_filesystem_block_to_lba(overflowing_block, 0xFFFFFFFFFFFFFFFF, 3)
 
     def test_filesystem_block_count_bounds_complete_extent_ranges(self) -> None:
         # The exclusive end may equal s_blocks_count; the final included block
