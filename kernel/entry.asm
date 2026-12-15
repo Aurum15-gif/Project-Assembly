@@ -10980,6 +10980,8 @@ kernel_user_exit_handler:
     jnz .sys_read_eventfd
     test eax, LINUX_FD_PIPE_READ
     jnz .sys_read_pipe_read
+    test eax, LINUX_FD_PIPE_WRITE
+    jnz .sys_ret_ebadf
     test eax, LINUX_FD_EXT4_DIR
     jnz .sys_read_isdir
     jmp .sys_ret_ebadf
