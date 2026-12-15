@@ -7054,10 +7054,19 @@ kernel_user_fd_lowest_free:
 ; M286/M385: take a reference on pipe, eventfd, or cached ext4 open-file state.
 ; Clobbers RAX, RCX, RDX.
 kernel_user_fd_acquire:
-    test esi, LINUX_FD_EXT4_READ | LINUX_FD_EXT4_DIR
-    jz .fd_acquire_eventfd
+    test esi, LINUX_FD_EXT4_READ
+    jnz .fd_acquire_ext4_file
+    test esi, LINUX_FD_EXT4_DIR
+    jnz .fd_acquire_ext4_dir
+    jmp .fd_acquire_eventfd
+.fd_acquire_ext4_file:
     mov eax, esi
     and eax, LINUX_FD_PIPE_INDEX_MASK
+    jmp .fd_acquire_ext4_slot
+.fd_acquire_ext4_dir:
+    mov eax, esi
+    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
+.fd_acquire_ext4_slot:
     imul eax, eax, LINUX_EXT4_FD_SIZE
     lea rcx, [rel kernel_user_ext4_files]
     add rcx, rax
@@ -7103,8 +7112,10 @@ kernel_user_fd_release:
     mov edx, LINUX_FD_CONSOLE           ; closed fds 0-2 are stored as 1
 .fd_release_state:
     mov [rcx + rdi], dl
-    test eax, LINUX_FD_EXT4_READ | LINUX_FD_EXT4_DIR
+    test eax, LINUX_FD_EXT4_READ
     jnz .fd_release_ext4
+    test eax, LINUX_FD_EXT4_DIR
+    jnz .fd_release_ext4_dir
     test eax, LINUX_FD_EVENTFD
     jz .fd_release_pipe
     and eax, LINUX_FD_PIPE_INDEX_MASK
@@ -7117,6 +7128,10 @@ kernel_user_fd_release:
     ret
 .fd_release_ext4:
     and eax, LINUX_FD_PIPE_INDEX_MASK
+    jmp .fd_release_ext4_slot
+.fd_release_ext4_dir:
+    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
+.fd_release_ext4_slot:
     imul eax, eax, LINUX_EXT4_FD_SIZE
     lea rcx, [rel kernel_user_ext4_files]
     add rcx, rax
@@ -9356,9 +9371,11 @@ kernel_user_exit_handler:
     test eax, eax
     jz .sys_ret_ebadf
     and eax, LINUX_FD_TYPE_MASK
+    test eax, LINUX_FD_EXT4_READ
+    jnz .sys_ret_enotdir
     test eax, LINUX_FD_EXT4_DIR
     jz .sys_ret_enotdir
-    and eax, LINUX_FD_PIPE_INDEX_MASK
+    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
     imul eax, eax, LINUX_EXT4_FD_SIZE
     lea rcx, [rel kernel_user_ext4_files]
     add rcx, rax
@@ -9431,7 +9448,7 @@ kernel_user_exit_handler:
     lea rcx, [rel kernel_user_ext4_files]
     xor eax, eax
 .sys_open_dir_slot_scan:
-    cmp eax, LINUX_EXT4_FD_COUNT
+    cmp eax, LINUX_EXT4_DIR_FD_COUNT
     jae .sys_dup_emfile
     cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 0
     je .sys_open_dir_slot_found
@@ -10129,8 +10146,8 @@ kernel_user_exit_handler:
     mov dword [r13 + LINUX_STAT_MODE_OFFSET], LINUX_ANON_INODE_MODE
     jmp .sys_ret_zero
 .sys_fstat_ext4:
-    test r15d, LINUX_FD_EXT4_DIR
-    jnz .sys_fstat_ext4_dir
+    test r15d, LINUX_FD_EXT4_READ
+    jz .sys_fstat_ext4_dir
     mov eax, [rel ext4_file_inode_num]
     mov [r13 + LINUX_STAT_INO_OFFSET], rax
     mov eax, [rel ext4_file_nlink]
