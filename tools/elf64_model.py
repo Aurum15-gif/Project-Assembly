@@ -767,6 +767,8 @@ LINUX_SYS_TGKILL = 234
 LINUX_SYS_DUP = 32
 LINUX_SYS_DUP2 = 33
 LINUX_SYS_DUP3 = 292
+LINUX_SYS_RT_SIGPENDING = 127
+LINUX_SIGSET_BYTES = 8
 LINUX_O_CLOEXEC = 0x80000
 LINUX_EMFILE = 24
 LINUX_NSIG = 64
@@ -1279,6 +1281,16 @@ class BootstrapSyscallState:
             if arg0 not in (0, 1, 2):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
+        if syscall_number == LINUX_SYS_RT_SIGPENDING:
+            # M263: self-sent signals act at once, so nothing is ever pending.
+            if arg1 > LINUX_SIGSET_BYTES:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg1 == 0:
+                return BootstrapSyscallResult(True, return_value=0)
+            for start, limit in writable_ranges:
+                if start <= arg0 and arg0 + arg1 <= limit:
+                    return BootstrapSyscallResult(True, return_value=0, output=bytes(arg1))
+            return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number in (LINUX_SYS_DUP, LINUX_SYS_DUP2, LINUX_SYS_DUP3):
             # M262: fds 0-2 are one console, so redirecting among them is
             # exact; there is no slot for a new descriptor number.
