@@ -226,8 +226,8 @@ done-when test. Work on the real gaps, in this order:
 5. **Threads and futex** as BusyBox or the test needs them (`clone` with
    CLONE_VM/CLONE_THREAD, `set_tid_address`, real futex wait/wake).
 
-Mark Stage 6 done in this file only in the PR whose CI run passes the BusyBox
-test.
+Mark Stage 6 done only in the PR where the automated QEMU `make busybox-test`
+passes locally. GitHub Actions is not a validation mechanism for this repository.
 
 ## Rules for every stage
 
