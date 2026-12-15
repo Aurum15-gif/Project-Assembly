@@ -211,6 +211,7 @@ from elf64_model import (
     ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA,
     LINUX_SYS_OPEN,
     LINUX_SYS_OPENAT,
+    LINUX_SYS_LSEEK,
     LINUX_AT_FDCWD,
     LINUX_EROFS,
     LINUX_EOVERFLOW,
@@ -2855,7 +2856,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         opened = self._dispatch(
             state, syscall_number=LINUX_SYS_OPEN,
             arg0=0x70000000, arg1=0,
-            readable_ranges=stack, user_memory={0x70000000: b"/hello.txt\\0"},
+            readable_ranges=stack, user_memory={0x70000000: b"/hello.txt\0"},
         )
         self.assertEqual(opened.return_value, 3)
 
