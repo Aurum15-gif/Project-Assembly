@@ -1401,6 +1401,19 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(self._dispatch(state, syscall_number=116, arg0=2, arg1=0x8000, readable_ranges=((0x8000, 0x8008),), user_memory=mem).return_value, -22)
         self.assertEqual(state.groups, [])
 
+    def test_pipe_zero_write_and_atomic_small_writes(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        state = BootstrapSyscallState()
+        def call(number, a0=0, a1=0, a2=0):
+            return self._dispatch(state, syscall_number=number, arg0=a0, arg1=a1, arg2=a2, readable_ranges=stack, writable_ranges=stack)
+        self.assertEqual(call(22, 0x70003000).return_value, 0)
+        self.assertEqual(call(1, 4, 0x70003000, 4000).return_value, 4000)
+        self.assertEqual(call(1, 4, 0x70003000, 200).return_value, -11)
+        self.assertEqual(call(1, 4, 0x70003000, 96).return_value, 96)
+        self.assertEqual(call(3, 3).return_value, 0)
+        self.assertEqual(call(1, 4, 0x70003000, 0).return_value, 0)
+        self.assertFalse(state.exited)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

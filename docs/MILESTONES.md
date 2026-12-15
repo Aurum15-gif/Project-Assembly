@@ -317,3 +317,4 @@ Notes:
 | M302 | prctl PR_SET/GET_TIMERSLACK 29/30 (50 us default) and PR_SET/GET_CHILD_SUBREAPER 36/37 | main commits |
 | M303 | prctl PR_SET/GET_THP_DISABLE 41/42 (unused args must be 0) and PR_GET_SECCOMP 21 = 0 | main commits |
 | M304 | ID validation from review: setfsuid/setfsgid(-1) is a no-op, setgroups rejects -1 gids, setres*id/setre*id with all -1 keep the fs ID | main commits |
+| M305 | Pipe write fixes from review: zero-byte write succeeds without readers; writes up to PIPE_BUF are atomic (all or EAGAIN) | main commits |

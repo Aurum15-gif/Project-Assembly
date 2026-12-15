@@ -1178,15 +1178,20 @@ class BootstrapSyscallState:
                 if kind[0] != "w":
                     return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
                 pipe = self.pipes[kind[1]]
+                if arg2 == 0:
+                    # M305: a zero-byte write succeeds even with no reader.
+                    return BootstrapSyscallResult(True, return_value=0)
                 if pipe.readers == 0:
                     if self.sigactions.get(LINUX_SIGPIPE, (0, 0, 0, 0))[0] == 0:
                         self.exited = True
                         self.exit_status = 128 + LINUX_SIGPIPE
                         return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
                     return BootstrapSyscallResult(True, return_value=-LINUX_EPIPE)
-                if arg2 == 0:
-                    return BootstrapSyscallResult(True, return_value=0)
                 count = min(arg2, LINUX_PIPE_CAPACITY - len(pipe.data))
+                if arg2 <= LINUX_PIPE_CAPACITY and count < arg2:
+                    # M305: writes up to PIPE_BUF (the 4096-byte capacity)
+                    # are atomic: all or -EAGAIN.
+                    count = 0
                 if count == 0:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EAGAIN)
                 for start, limit in readable_ranges:
