@@ -43,7 +43,7 @@ ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT = b"hello\r\n"
 ELF64_BOOTSTRAP_TEST_HELLO_BUFFER = ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT + b"\x00"
 ELF64_BOOTSTRAP_TEST_HELLO_LENGTH = len(ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
 ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL = 60
-ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0xDC
+ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0xFC
 ELF64_BOOTSTRAP_TEST_EXIT_CODE = 42
 ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES = 8
 ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x100 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES
@@ -712,6 +712,8 @@ def rtc_to_epoch(*, second: int, minute: int, hour: int, day: int, month: int, y
     return days * 86400 + hour * 3600 + minute * 60 + second
 LINUX_SYS_SET_TID_ADDRESS = 218
 LINUX_SYS_SET_ROBUST_LIST = 273
+LINUX_SYS_GETRANDOM = 318
+LINUX_EAGAIN = 11
 LINUX_SYS_GETPID = 39
 LINUX_SYS_GETUID = 102
 LINUX_SYS_GETGID = 104
@@ -743,6 +745,7 @@ class BootstrapSyscallState:
     boot_epoch_seconds: int = 0
     clear_child_tid: int = 0
     robust_list_head: int = 0
+    rdrand_available: bool = True
 
     def dispatch(
         self,
@@ -828,6 +831,18 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             self.robust_list_head = arg0
             return BootstrapSyscallResult(True, return_value=0)
+        if syscall_number == LINUX_SYS_GETRANDOM:
+            if arg2 & ~7:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg1 == 0:
+                return BootstrapSyscallResult(True, return_value=0)
+            if not self.rdrand_available:
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOSYS)
+            count = min(arg1, LINUX_WRITE_MAX_BYTES)
+            for start, limit in writable_ranges:
+                if start <= arg0 and arg0 + count <= limit:
+                    return BootstrapSyscallResult(True, return_value=count)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_BRK:
             # Growth is not supported yet: Linux reports failure by returning
             # the unchanged break.
