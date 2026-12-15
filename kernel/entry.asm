@@ -7278,6 +7278,10 @@ kernel_user_exit_handler:
     je .sys_mount_setattr
     cmp rax, LINUX_SYS_OPENAT2
     je .sys_openat2
+    cmp rax, LINUX_SYS_STATMOUNT
+    je .sys_statmount
+    cmp rax, LINUX_SYS_LISTMOUNT
+    je .sys_listmount
     cmp rax, LINUX_SYS_LSM_GET_SELF_ATTR
     je .sys_lsm_get_self_attr
     cmp rax, LINUX_SYS_LSM_LIST_MODULES
@@ -8453,6 +8457,28 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     mov dword [r12], 0
     jmp .sys_ret_zero
+.sys_statmount:
+    ; M346: statmount(req, buf, bufsize, flags) and listmount(req, ids,
+    ; nr, flags). Unknown flags (none for statmount, LISTMOUNT_REVERSE for
+    ; listmount) are -EINVAL; the mnt_id_req must be readable (-EFAULT)
+    ; and at least MNT_ID_REQ_SIZE_VER0 (24) long (-EINVAL). Nothing is
+    ; mounted, so no mount id is found (-ENOENT).
+    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], 0
+    jne .sys_dup_einval
+    jmp .sys_mount_req
+.sys_listmount:
+    test qword [rbx + IRQ_FRAME_R10_OFFSET], ~1
+    jnz .sys_dup_einval
+.sys_mount_req:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov esi, 24
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp dword [rdi], 24
+    jb .sys_dup_einval
+    jmp .sys_ret_enoent
 .sys_openat2:
     ; M344: openat2(dirfd, path, how, size). A size below OPEN_HOW_SIZE_VER0
     ; (24) is -EINVAL, past a page -E2BIG; how must be readable (-EFAULT).

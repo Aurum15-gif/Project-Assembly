@@ -752,6 +752,8 @@ LINUX_SYS_FACCESSAT2 = 439
 LINUX_SYS_FCHMODAT2 = 452
 LINUX_SYS_MOUNT_SETATTR = 442
 LINUX_SYS_OPENAT2 = 437
+LINUX_SYS_STATMOUNT = 457
+LINUX_SYS_LISTMOUNT = 458
 LINUX_SYS_LSM_GET_SELF_ATTR = 459
 LINUX_SYS_LSM_LIST_MODULES = 461
 LINUX_SYS_NAME_TO_HANDLE_AT = 303
@@ -2839,6 +2841,19 @@ class BootstrapSyscallState:
             if not any(low <= size and size + 4 <= high for low, high in writable_ranges):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             return BootstrapSyscallResult(True, return_value=0, output=bytes(4))
+        if syscall_number in (LINUX_SYS_STATMOUNT, LINUX_SYS_LISTMOUNT):
+            # M346: nothing is mounted.
+            if arg3 & ~(1 if syscall_number == LINUX_SYS_LISTMOUNT else 0):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if not any(low <= arg0 and arg0 + 24 <= high for low, high in readable_ranges):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            size = 0
+            for base, data in (user_memory or {}).items():
+                if base <= arg0 and arg0 + 4 <= base + len(data):
+                    size = int.from_bytes(data[arg0 - base:arg0 - base + 4], "little")
+            if size < 24:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
         if syscall_number == LINUX_SYS_OPENAT2:
             # M344: open_how checks, then the path finds no file.
             if arg3 < 24:

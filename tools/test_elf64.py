@@ -6,6 +6,8 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_LISTMOUNT,
+    LINUX_SYS_STATMOUNT,
     LINUX_SYS_LSM_GET_SELF_ATTR,
     LINUX_SYS_LSM_LIST_MODULES,
     LINUX_SYS_OPENAT2,
@@ -1927,6 +1929,17 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual((result.return_value, result.output), (0, bytes(4)))
         self.assertEqual(call(LINUX_SYS_LSM_GET_SELF_ATTR, arg2=0x7000_0000, arg3=2).return_value, -LINUX_EINVAL)
         self.assertEqual(call(LINUX_SYS_LSM_GET_SELF_ATTR, arg2=0x6000_0000).return_value, -LINUX_EFAULT)
+
+    def test_statmount_and_listmount_find_no_mounts(self) -> None:
+        state = BootstrapSyscallState()
+        memory = {0x7000_0000: ((24).to_bytes(4, "little").ljust(0x100, b"\0") + (16).to_bytes(4, "little")).ljust(0x1000, b"\0")}
+        call = lambda number, **kw: self._dispatch(state, syscall_number=number, readable_ranges=((0x7000_0000, 0x7000_1000),), user_memory=memory, **{"arg2": 0, **kw}).return_value
+        self.assertEqual(call(LINUX_SYS_STATMOUNT, arg0=0x7000_0000), -LINUX_ENOENT)
+        self.assertEqual(call(LINUX_SYS_LISTMOUNT, arg0=0x7000_0000, arg3=1), -LINUX_ENOENT)
+        self.assertEqual(call(LINUX_SYS_STATMOUNT, arg0=0x7000_0000, arg3=1), -LINUX_EINVAL)
+        self.assertEqual(call(LINUX_SYS_LISTMOUNT, arg0=0x7000_0000, arg3=2), -LINUX_EINVAL)
+        self.assertEqual(call(LINUX_SYS_STATMOUNT, arg0=0x7000_0100), -LINUX_EINVAL)
+        self.assertEqual(call(LINUX_SYS_LISTMOUNT, arg0=0x6000_0000), -LINUX_EFAULT)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
