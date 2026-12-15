@@ -3,8 +3,8 @@ M388 — validate ext4 directory entries
 
 - Added a reusable kernel parser for one ext4 directory block. It bounds the
   caller-supplied scan length by the filesystem block size and validates each
-  record's minimum size, 4-byte alignment, remaining-block bounds, and
-  name-length fit before comparing a component.
+  record's minimum 12-byte size, 4-byte alignment, remaining-block bounds,
+  and name-length fit before comparing a component.
 - Deleted entries are skipped. Matching requires the exact component length
   and bytes; malformed records fail closed instead of being followed.
 - The boot-time /hello.txt lookup verifies that inode 2 is a directory,
