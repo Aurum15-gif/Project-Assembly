@@ -178,6 +178,43 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
+## Stage 6 status and next steps (updated after M383)
+
+Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
+runs scripted commands** under QEMU. That test does not exist yet and would
+fail today.
+
+What exists: the SYSCALL entry (M227) and a dispatcher in
+`kernel/entry.asm` (`.sys_*` handlers) mirrored by
+`tools/elf64_model.py` (`BootstrapSyscallState.dispatch`) with tests in
+`tools/test_elf64.py`. M228-M383 cover a few hundred Linux syscall numbers, but
+most of them only validate arguments and return the Linux error for a feature
+that does not exist (no sockets, no IPC, no xattrs, no epoll, no inotify).
+There is one static process, fds 0-2 are the console, and pipes exist.
+
+**Do not add more error-only syscall stubs.** They do not move the
+done-when test. Work on the real gaps, in this order:
+
+1. **BusyBox boot test (failing at first).** Add a QEMU test that boots a
+   static x86-64 BusyBox (`busybox sh -c '<script>'` or a script file on the
+   ext4 image) and checks its serial output. Commit how the BusyBox binary is
+   built or fetched (pinned version + checksum), not an unexplained blob.
+   Track how far it gets; each later slice should get it further.
+2. **Files from ext4.** `open`/`openat`, `read`, `lseek`, `fstat`/`stat`/
+   `newfstatat`, `getdents64`, `close` must resolve real paths on the ext4
+   volume (Stage 5 driver) instead of returning ENOENT. Then `write`/`creat`/
+   `unlink`/`mkdir` as BusyBox needs them. Keep a per-process cwd.
+3. **Processes.** `fork`/`vfork`/`clone` (copy or COW address space, fd table),
+   `execve` of a static ELF from ext4 (reuse the Stage 4 loader), `wait4`/
+   `waitid`, `exit_group` reaping, real pids, `getppid`.
+4. **Signals.** `rt_sigaction`/`rt_sigprocmask`/`kill` delivery with a signal
+   frame and `rt_sigreturn`; SIGCHLD; SIGINT from the console.
+5. **Threads and futex** as BusyBox or the test needs them (`clone` with
+   CLONE_VM/CLONE_THREAD, `set_tid_address`, real futex wait/wake).
+
+Mark Stage 6 done in this file only in the PR whose CI run passes the BusyBox
+test.
+
 ## Rules for every stage
 
 - Work on the **earliest unfinished stage** only.

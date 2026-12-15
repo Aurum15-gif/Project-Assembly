@@ -2,7 +2,18 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — M216: verify the CPL3 exit-status guard (in progress, Stage 4)
+## Current status — Stage 6 (Linux syscall ABI core), latest milestone M383
+
+Stages 0-5 are done: boot and memory, interrupts, scheduler, multicore, user
+mode with a static ELF, and ext4 read/write. Stage 6 is in progress: the
+Linux SYSCALL entry and a large syscall dispatcher exist (M227-M383), but the
+Stage 6 test (a static BusyBox shell running scripted commands) is not written
+yet and real `fork`/`execve`/`wait`, ext4-backed file syscalls and signal
+delivery are still missing. The plan and order of work are in
+[ROADMAP.md](ROADMAP.md) under "Stage 6 status and next steps". The full
+milestone list is in [docs/MILESTONES.md](docs/MILESTONES.md).
+
+## Earlier milestone — M216: verify the CPL3 exit-status guard (in progress, Stage 4)
 
 M216 adds a second negative QEMU boot for the static CPL3 ELF fixture. The
 harness copies the built ESP into a private temporary tree and changes only
