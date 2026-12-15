@@ -7194,6 +7194,10 @@ kernel_user_exit_handler:
     je .sys_munmap
     cmp rax, LINUX_SYS_UNAME
     je .sys_uname
+    cmp rax, LINUX_SYS_SETHOSTNAME
+    je .sys_sethostname
+    cmp rax, LINUX_SYS_SETDOMAINNAME
+    je .sys_setdomainname
     cmp rax, LINUX_SYS_ARCH_PRCTL
     je .sys_arch_prctl
     cmp rax, LINUX_SYS_CLOCK_GETTIME
@@ -7544,14 +7548,62 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 .sys_uname_ok:
+    call .sys_utsname_init
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    lea rsi, [rel kernel_utsname_template]
+    lea rsi, [rel kernel_user_utsname]
     mov ecx, LINUX_UTSNAME_SIZE
     cld
     rep movsb
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 0
     xor eax, eax
     jmp .user_exit_return
+
+.sys_utsname_init:
+    ; M314: the live utsname starts as a copy of the template.
+    cmp byte [rel kernel_user_utsname_set], 0
+    jne .sys_utsname_init_done
+    lea rdi, [rel kernel_user_utsname]
+    lea rsi, [rel kernel_utsname_template]
+    mov ecx, LINUX_UTSNAME_SIZE
+    cld
+    rep movsb
+    mov byte [rel kernel_user_utsname_set], 1
+.sys_utsname_init_done:
+    ret
+
+.sys_sethostname:
+    ; M314: sethostname(name, len) replaces utsname.nodename.
+    mov r12d, LINUX_UTSNAME_FIELD
+    jmp .sys_setutsfield
+.sys_setdomainname:
+    ; M314: setdomainname(name, len) replaces utsname.domainname.
+    mov r12d, 5 * LINUX_UTSNAME_FIELD
+.sys_setutsfield:
+    ; Needs CAP_SYS_ADMIN; len above 64 is -EINVAL; unreadable is -EFAULT.
+    call kernel_user_caps_load
+    bt rax, LINUX_CAP_SYS_ADMIN
+    jnc .sys_getrlimit_eperm
+    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
+    cmp r13, LINUX_UTS_NAME_MAX
+    ja .sys_dup_einval
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, r13
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    call .sys_utsname_init
+    lea rdi, [rel kernel_user_utsname]
+    add rdi, r12
+    push rdi
+    xor eax, eax
+    mov ecx, LINUX_UTSNAME_FIELD
+    cld
+    rep stosb
+    pop rdi
+    mov rsi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rcx, r13
+    rep movsb
+    jmp .sys_ret_zero
 
 .sys_arch_prctl:
     ; M233: arch_prctl(ARCH_SET_FS/ARCH_GET_FS, addr) for libc TLS. The
@@ -11738,10 +11790,12 @@ kernel_user_child_subreaper: resb 1
 kernel_user_thp_disable: resb 1
 kernel_user_termios_set: resb 1
 kernel_user_winsize_set: resb 1
+kernel_user_utsname_set: resb 1
 alignb 8
 kernel_user_winsize: resq 1
 kernel_user_timer_slack_xor: resq 1
 kernel_user_termios: resb LINUX_TERMIOS_SIZE
+kernel_user_utsname: resb LINUX_UTSNAME_SIZE
 alignb 8
 kernel_user_comm: resb LINUX_TASK_COMM_LEN
 kernel_user_fd_xor: resb LINUX_NOFILE_LIMIT

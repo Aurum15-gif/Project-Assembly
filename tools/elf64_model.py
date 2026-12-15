@@ -688,8 +688,8 @@ LINUX_UTSNAME_FIELDS = (b"Linux", b"project-assembly", b"6.1.0-project-assembly"
 LINUX_UTSNAME_SIZE = 6 * 65
 
 
-def linux_utsname_bytes() -> bytes:
-    return b"".join(field.ljust(65, b"\0") for field in LINUX_UTSNAME_FIELDS)
+def linux_utsname_bytes(fields=LINUX_UTSNAME_FIELDS) -> bytes:
+    return b"".join(field.ljust(65, b"\0") for field in fields)
 
 
 LINUX_SYS_ARCH_PRCTL = 158
@@ -772,6 +772,10 @@ LINUX_CLOSE_RANGE_CLOEXEC = 4
 LINUX_SYS_SETRESGID = 119
 LINUX_GROUPS_CAPACITY = 32
 LINUX_CAP_SETGID = 6
+LINUX_CAP_SYS_ADMIN = 21
+LINUX_SYS_SETHOSTNAME = 170
+LINUX_SYS_SETDOMAINNAME = 171
+LINUX_UTS_NAME_MAX = 64
 LINUX_CAP_SETUID = 7
 LINUX_ENOTDIR = 20
 LINUX_SYS_CLOSE = 3
@@ -1071,6 +1075,7 @@ class BootstrapSyscallState:
     uids: list = field(default_factory=lambda: [0, 0, 0])
     gids: list = field(default_factory=lambda: [0, 0, 0])
     groups: list = field(default_factory=list)
+    utsname: list = field(default_factory=lambda: list(LINUX_UTSNAME_FIELDS))
     fsids: list = field(default_factory=lambda: [0, 0])
     rseq: tuple = (0, 0, 0)
     personality: int = 0
@@ -1246,11 +1251,26 @@ class BootstrapSyscallState:
             self.exit_status = arg0 & 0xFF
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
 
+        if syscall_number in (LINUX_SYS_SETHOSTNAME, LINUX_SYS_SETDOMAINNAME):
+            # M314: needs CAP_SYS_ADMIN; at most 64 bytes; uname shows it.
+            if not self.cap_effective >> LINUX_CAP_SYS_ADMIN & 1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+            if arg1 > LINUX_UTS_NAME_MAX:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            for low, high in readable_ranges:
+                if low <= arg0 and arg0 + arg1 <= high:
+                    segment = (user_memory or {}).get(low, bytes(high - low))
+                    name = segment[arg0 - low:arg0 - low + arg1].ljust(arg1, b"\0")
+                    break
+            else:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            self.utsname[1 if syscall_number == LINUX_SYS_SETHOSTNAME else 5] = name
+            return BootstrapSyscallResult(True, return_value=0)
         if syscall_number == LINUX_SYS_UNAME:
             end = arg0 + LINUX_UTSNAME_SIZE
             for start, limit in writable_ranges:
                 if start <= arg0 and end <= limit:
-                    return BootstrapSyscallResult(True, return_value=0, output=linux_utsname_bytes())
+                    return BootstrapSyscallResult(True, return_value=0, output=linux_utsname_bytes(self.utsname))
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_ARCH_PRCTL:
             if arg0 == LINUX_ARCH_SET_FS:
