@@ -750,6 +750,11 @@ LINUX_SYS_READ = 0
 LINUX_SYS_FUTEX = 202
 LINUX_SYS_SIGALTSTACK = 131
 LINUX_SYS_POLL = 7
+LINUX_SYS_GETRUSAGE = 98
+LINUX_RUSAGE_SIZE = 144
+LINUX_RUSAGE_WHO = (0, (1 << 64) - 1, 1)  # SELF, CHILDREN (-1), THREAD
+LINUX_SYS_SCHED_GETAFFINITY = 204
+LINUX_CPUMASK_BYTES = 8
 LINUX_POLLOUT = 0x4
 LINUX_POLLNVAL = 0x20
 LINUX_POLL_MAX_FDS = 1024
@@ -1008,6 +1013,22 @@ class BootstrapSyscallState:
             return BootstrapSyscallResult(True, return_value=self.current_break)
         if syscall_number in LINUX_NO_FS_PATH_SYSCALLS:
             return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+        if syscall_number == LINUX_SYS_GETRUSAGE:
+            if arg0 not in LINUX_RUSAGE_WHO:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            for start, limit in writable_ranges:
+                if start <= arg1 and arg1 + LINUX_RUSAGE_SIZE <= limit:
+                    return BootstrapSyscallResult(True, return_value=0, output=bytes(LINUX_RUSAGE_SIZE))
+            return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+        if syscall_number == LINUX_SYS_SCHED_GETAFFINITY:
+            if arg0 not in (0, LINUX_INIT_PID):
+                return BootstrapSyscallResult(True, return_value=-LINUX_ESRCH)
+            if arg1 < LINUX_CPUMASK_BYTES or arg1 & 7:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            for start, limit in writable_ranges:
+                if start <= arg2 and arg2 + LINUX_CPUMASK_BYTES <= limit:
+                    return BootstrapSyscallResult(True, return_value=LINUX_CPUMASK_BYTES, output=(1).to_bytes(8, "little"))
+            return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_POLL:
             if arg1 > LINUX_POLL_MAX_FDS:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)

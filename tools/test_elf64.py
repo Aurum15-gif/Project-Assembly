@@ -870,6 +870,18 @@ class BootstrapSyscallTests(unittest.TestCase):
                 bad = self._dispatch(BootstrapSyscallState(), syscall_number=63, arg0=address, writable_ranges=(stack,))
                 self.assertEqual(bad.return_value, -LINUX_EFAULT)
 
+    def test_getrusage_and_sched_getaffinity(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        usage = self._dispatch(BootstrapSyscallState(), syscall_number=98, arg0=0, arg1=0x70003000, writable_ranges=stack)
+        self.assertEqual((usage.return_value, usage.output), (0, bytes(144)))
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=98, arg0=2, arg1=0x70003000, writable_ranges=stack).return_value, -22)
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=98, arg0=0, arg1=0x70003F80, writable_ranges=stack).return_value, -LINUX_EFAULT)
+        mask = self._dispatch(BootstrapSyscallState(), syscall_number=204, arg0=0, arg1=128, arg2=0x70003000, writable_ranges=stack)
+        self.assertEqual((mask.return_value, mask.output), (8, (1).to_bytes(8, "little")))
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=204, arg0=0, arg1=4, arg2=0x70003000, writable_ranges=stack).return_value, -22)
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=204, arg0=9, arg1=8, arg2=0x70003000, writable_ranges=stack).return_value, -3)
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=204, arg0=0, arg1=8, arg2=0x10, writable_ranges=stack).return_value, -LINUX_EFAULT)
+
     def test_poll_reports_output_ready_and_no_input(self) -> None:
         stack = (0x70000000, 0x70004000)
         def pollfd(fd, events):
