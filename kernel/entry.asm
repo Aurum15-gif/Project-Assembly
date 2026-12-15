@@ -5738,6 +5738,7 @@ ext4_inode_first_block:
 ext4_read_hello:
     sub rsp, 8                                  ; keep calls 16-byte aligned
     mov dword [rel ext4_root_mode], 0           ; publish root only after its block is cached
+    mov dword [rel ext4_file_inode_num], 0      ; publish file only after its data is cached
     lea rsi, [rel nvme_read_buffer]
     mov eax, [rsi + EXT4_SB_INODES_PER_GROUP]
     test eax, eax
@@ -5818,7 +5819,7 @@ ext4_read_hello:
     test eax, eax
     jz .hello_fail_6
     mov edi, eax
-    mov [rel ext4_file_inode_num], edi
+    mov [rel ext4_file_inode_pending], edi
     call ext4_load_inode
     test rax, rax
     jz .hello_fail_7
@@ -5864,6 +5865,8 @@ ext4_read_hello:
     jne .hello_done
     mov byte [rdi - 1], 0
 .hello_done:
+    mov eax, [rel ext4_file_inode_pending]
+    mov [rel ext4_file_inode_num], eax
     xor eax, eax
     add rsp, 8
     ret
@@ -14364,6 +14367,8 @@ ext4_dir_size:
 ext4_file_size:
     resd 1
 ext4_file_inode_num:
+    resd 1
+ext4_file_inode_pending:
     resd 1
 ext4_file_mode:
     resd 1
