@@ -808,6 +808,24 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(143, 0, 0x70003FFE).return_value, -LINUX_EFAULT)
         self.assertEqual(call(143, 9, 0x70003000).return_value, -3)
 
+    def test_prctl_task_name(self) -> None:
+        state = BootstrapSyscallState()
+        low, high = 0x70000000, 0x70004000
+        memory = bytearray(high - low)
+        memory[0x3000:0x3014] = b"firefox-main-thread!"
+        memory[0x3100:0x3104] = b"ab\0c"
+        stack = ((low, high),)
+        def call(a0, a1):
+            return self._dispatch(state, syscall_number=157, arg0=a0, arg1=a1, readable_ranges=stack, writable_ranges=stack, user_memory={low: bytes(memory)})
+        self.assertEqual(call(16, 0x70002000).output, b"init".ljust(16, b"\0"))
+        self.assertEqual(call(15, 0x70003000).return_value, 0)
+        self.assertEqual(call(16, 0x70002000).output, b"firefox-main-th\0")
+        self.assertEqual(call(15, 0x70003100).return_value, 0)
+        self.assertEqual(call(16, 0x70002000).output, b"ab".ljust(16, b"\0"))
+        self.assertEqual(call(15, 0x70003FF8).return_value, -LINUX_EFAULT)
+        self.assertEqual(call(16, 0x10).return_value, -LINUX_EFAULT)
+        self.assertEqual(call(99, 0x70003000).return_value, -22)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

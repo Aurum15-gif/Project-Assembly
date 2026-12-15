@@ -278,3 +278,4 @@ Notes:
 | M263 | rt_sigpending: self-sent signals take effect at once, so the pending set is always empty; writes sigsetsize zero bytes (0 to 8), -EINVAL above 8, -EFAULT for an unwritable set | main commits |
 | M264 | getpriority, setpriority: one process (pid and pgrp 1 or 0, uid 0 for PRIO_USER) with one nice value clamped to [-20, 19]; getpriority returns 20 - nice; bad which is -EINVAL, other targets -ESRCH | main commits |
 | M265 | sched_getscheduler, sched_getparam, sched_get_priority_max/min: the one process runs under SCHED_OTHER with static priority 0; FIFO/RR report 1..99, OTHER/BATCH/IDLE 0, unknown policies -EINVAL; other pids -ESRCH, negative pid or NULL param -EINVAL | main commits |
+| M266 | prctl PR_SET_NAME / PR_GET_NAME: a 16-byte task name (at most 15 characters, NUL-padded, default "init"); unreadable or unwritable name buffers return -EFAULT, other options -EINVAL | main commits |

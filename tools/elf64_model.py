@@ -781,6 +781,10 @@ LINUX_SYS_SCHED_GET_PRIORITY_MIN = 147
 LINUX_SCHED_RR = 2
 LINUX_SCHED_IDLE = 5
 LINUX_RT_PRIORITY_MAX = 99
+LINUX_SYS_PRCTL = 157
+LINUX_PR_SET_NAME = 15
+LINUX_PR_GET_NAME = 16
+LINUX_TASK_COMM_LEN = 16
 LINUX_O_CLOEXEC = 0x80000
 LINUX_EMFILE = 24
 LINUX_NSIG = 64
@@ -883,6 +887,7 @@ class BootstrapSyscallState:
     robust_list_head: int = 0
     umask: int = 0o022
     nice: int = 0
+    comm: bytes = b"init"
     total_pages: int = 0
     free_pages: int = 0
     altstack: tuple[int, int, int] = (0, 2, 0)  # (ss_sp, ss_flags, ss_size); SS_DISABLE
@@ -1294,6 +1299,21 @@ class BootstrapSyscallState:
             if arg0 not in (0, 1, 2):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
+        if syscall_number == LINUX_SYS_PRCTL:
+            # M266: PR_SET_NAME / PR_GET_NAME on a 16-byte task name.
+            if arg0 == LINUX_PR_SET_NAME:
+                for low, high in readable_ranges:
+                    if low <= arg1 and arg1 + LINUX_TASK_COMM_LEN <= high:
+                        raw = (user_memory or {}).get(low, bytes(high - low))[arg1 - low:arg1 - low + LINUX_TASK_COMM_LEN]
+                        self.comm = raw.ljust(LINUX_TASK_COMM_LEN, b"\0")[:LINUX_TASK_COMM_LEN - 1].split(b"\0")[0]
+                        return BootstrapSyscallResult(True, return_value=0)
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            if arg0 == LINUX_PR_GET_NAME:
+                for low, high in writable_ranges:
+                    if low <= arg1 and arg1 + LINUX_TASK_COMM_LEN <= high:
+                        return BootstrapSyscallResult(True, return_value=0, output=self.comm.ljust(LINUX_TASK_COMM_LEN, b"\0"))
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
         if syscall_number in (LINUX_SYS_SCHED_GET_PRIORITY_MAX, LINUX_SYS_SCHED_GET_PRIORITY_MIN):
             # M265: SCHED_OTHER/BATCH/IDLE have static priority 0; FIFO/RR 1-99.
             if arg0 in (1, LINUX_SCHED_RR):
