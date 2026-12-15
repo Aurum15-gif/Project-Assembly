@@ -7461,6 +7461,8 @@ kernel_user_exit_handler:
     je .sys_futex2_wait
     cmp rax, LINUX_SYS_FUTEX_WAITV
     je .sys_futex_waitv
+    cmp rax, LINUX_SYS_GETITIMER
+    je .sys_getitimer
     ; M382: stat/lstat(path, buf): no path resolves yet.
     cmp rax, LINUX_SYS_STAT
     je .sys_path_rdi_enoent
@@ -10863,6 +10865,23 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     jmp .sys_ret_zero
 
+.sys_getitimer:
+    ; M383: getitimer(which, curr): REAL/VIRTUAL/PROF only. No interval
+    ; timer is ever armed, so the 32-byte itimerval reads back as zero.
+    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 2
+    ja .sys_dup_einval
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 32
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    xor eax, eax
+    mov [rdi], rax
+    mov [rdi + 8], rax
+    mov [rdi + 16], rax
+    mov [rdi + 24], rax
+    jmp .sys_ret_zero
 .sys_fchown:
     ; M380: fchown(fd, -1, -1) changes nothing and succeeds.
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
