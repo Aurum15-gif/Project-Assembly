@@ -38,15 +38,15 @@ ELF64_BOOTSTRAP_TEST_ENTRY_VA = 0x400000
 ELF64_BOOTSTRAP_TEST_WRITE_SYSCALL = 1
 ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16
 ELF64_BOOTSTRAP_TEST_STDOUT_FD = 1
-ELF64_BOOTSTRAP_TEST_HELLO_VA = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x1C0
+ELF64_BOOTSTRAP_TEST_HELLO_VA = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x200
 ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT = b"hello\r\n"
 ELF64_BOOTSTRAP_TEST_HELLO_BUFFER = ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT + b"\x00"
 ELF64_BOOTSTRAP_TEST_HELLO_LENGTH = len(ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
 ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL = 60
-ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x19C
+ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x1C7
 ELF64_BOOTSTRAP_TEST_EXIT_CODE = 42
 ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES = 8
-ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x1C0 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES
+ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x200 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES
 
 ELF64_PAGE_PLAN_FLAG_VALID = 1
 ELF64_PAGE_MAP_USER = 1 << 0
@@ -673,6 +673,8 @@ ELF64_BOOTSTRAP_HEAP_LIMIT = ELF64_BOOTSTRAP_HEAP_BASE + 16 * 0x1000
 ELF64_BOOTSTRAP_MMAP_BASE = 0x10000000
 ELF64_BOOTSTRAP_MMAP_LIMIT = ELF64_BOOTSTRAP_MMAP_BASE + 64 * 0x1000
 LINUX_SYS_MMAP = 9
+LINUX_SYS_SCHED_YIELD = 24
+LINUX_SYS_NANOSLEEP = 35
 LINUX_SYS_RT_SIGACTION = 13
 LINUX_SYS_RT_SIGPROCMASK = 14
 LINUX_UNBLOCKABLE_MASK = (1 << 8) | (1 << 18)
@@ -890,6 +892,16 @@ class BootstrapSyscallState:
                 new = arg1 & ~LINUX_UNBLOCKABLE_MASK
                 self.sigmask = (old | new) if arg0 == 0 else (old & ~new) if arg0 == 1 else new
             return BootstrapSyscallResult(True, return_value=0, output=old.to_bytes(8, "little") if arg2 else b"")
+        if syscall_number == LINUX_SYS_SCHED_YIELD:
+            return BootstrapSyscallResult(True, return_value=0)
+        if syscall_number == LINUX_SYS_NANOSLEEP:
+            # arg0 is (tv_sec, tv_nsec) as signed values in this model.
+            seconds, nanoseconds = arg0
+            if not 0 <= seconds <= 1_000_000_000 or not 0 <= nanoseconds < 1_000_000_000:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if self.monotonic_ns is not None:
+                self.monotonic_ns += seconds * 1_000_000_000 + nanoseconds
+            return BootstrapSyscallResult(True, return_value=0)
         if syscall_number == LINUX_SYS_IOCTL:
             return BootstrapSyscallResult(True, return_value=-LINUX_ENOTTY if arg0 <= 2 else -LINUX_EBADF)
         if syscall_number == LINUX_SYS_WRITEV:

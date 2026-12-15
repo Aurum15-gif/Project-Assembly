@@ -7042,6 +7042,10 @@ kernel_user_exit_handler:
     je .sys_rt_sigaction
     cmp rax, LINUX_SYS_RT_SIGPROCMASK
     je .sys_rt_sigprocmask
+    cmp rax, LINUX_SYS_SCHED_YIELD
+    je .sys_ret_zero
+    cmp rax, LINUX_SYS_NANOSLEEP
+    je .sys_nanosleep
     cmp rax, LINUX_SYS_WRITEV
     je .sys_writev
     cmp rax, LINUX_SYS_IOCTL
@@ -7628,6 +7632,45 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
     xor eax, eax
     jmp .user_exit_return
+
+.sys_nanosleep:
+    ; M242: sleep by spinning on the calibrated TSC. There is one user
+    ; process and no user scheduler yet, so nothing else could run anyway;
+    ; interrupts stay masked as for every system call (SFMASK).
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov esi, 16
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_signal_efault
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r13, [rdi]                   ; tv_sec
+    mov r14, [rdi + 8]               ; tv_nsec
+    cmp r13, LINUX_SLEEP_MAX_SECONDS
+    ja .sys_signal_einval            ; also rejects negative seconds
+    cmp r14, LINUX_NSEC_PER_SEC
+    jae .sys_signal_einval           ; also rejects negative nanoseconds
+    mov r15, [rel kernel_tsc_hz]
+    test r15, r15
+    jz .sys_signal_einval
+    mov rax, r13
+    mov ecx, LINUX_NSEC_PER_SEC
+    mul rcx
+    add rax, r14                     ; RAX = requested nanoseconds (< 2^60)
+    mul r15
+    div rcx                          ; RAX = TSC ticks to wait
+    mov r13, rax
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    add r13, rax                     ; R13 = deadline
+.sys_nanosleep_spin:
+    pause
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    cmp rax, r13
+    jb .sys_nanosleep_spin
+    jmp .sys_ret_zero
 
 .sys_ioctl:
     ; M240: the console is not a terminal yet: fds 0-2 give -ENOTTY (libc
