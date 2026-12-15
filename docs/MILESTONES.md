@@ -356,3 +356,4 @@ Notes:
 | M341 | name_to_handle_at (-ENOENT) and open_by_handle_at (CAP_DAC_READ_SEARCH, -EBADF, -ESTALE) | main commits |
 | M342 | faccessat2 and fchmodat2 (mode/flag -EINVAL, then path -ENOENT) | main commits |
 | M343 | mount_setattr (flag/size checks, E2BIG, then path -ENOENT) | main commits |
+| M344 | openat2 (open_how size, flags, mode and resolve checks, then path -ENOENT) | main commits |

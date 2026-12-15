@@ -751,6 +751,7 @@ LINUX_SYS_SYSFS = 139
 LINUX_SYS_FACCESSAT2 = 439
 LINUX_SYS_FCHMODAT2 = 452
 LINUX_SYS_MOUNT_SETATTR = 442
+LINUX_SYS_OPENAT2 = 437
 LINUX_SYS_NAME_TO_HANDLE_AT = 303
 LINUX_SYS_OPEN_BY_HANDLE_AT = 304
 LINUX_CAP_DAC_READ_SEARCH = 2
@@ -2827,6 +2828,23 @@ class BootstrapSyscallState:
             if not any(low <= arg1 and arg1 + 8 <= high for low, high in readable_ranges):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             return BootstrapSyscallResult(True, return_value=-LINUX_ESTALE)
+        if syscall_number == LINUX_SYS_OPENAT2:
+            # M344: open_how checks, then the path finds no file.
+            if arg3 < 24:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg3 > 4096:
+                return BootstrapSyscallResult(True, return_value=-LINUX_E2BIG)
+            if not any(low <= arg2 and arg2 + arg3 <= high for low, high in readable_ranges):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            how = b""
+            for base, data in (user_memory or {}).items():
+                if base <= arg2 and arg2 + 24 <= base + len(data):
+                    how = data[arg2 - base:arg2 - base + 24]
+            how = how.ljust(24, b"\0")
+            flags, mode, resolve = (int.from_bytes(how[i:i + 8], "little") for i in (0, 8, 16))
+            if flags >> 32 or resolve & ~0x3F or (mode and not flags & 0x40 and flags & 0x410000 != 0x410000):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg1, readable_ranges, user_memory))
         if syscall_number == LINUX_SYS_MOUNT_SETATTR:
             # M343: nothing is mounted.
             if arg2 & 0xFFFFFFFF & ~0x9900 or arg4 < 32:
