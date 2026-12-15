@@ -1229,6 +1229,13 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(d(1, fd, 0x1000, 8, readable_ranges=buf, user_memory=mem).return_value, 8)
         self.assertEqual(d(290, 0, 0x80).return_value, -22)
 
+    def test_sync_family_and_flock(self) -> None:
+        state = BootstrapSyscallState()
+        d = lambda n, a0=0, a1=0: self._dispatch(state, syscall_number=n, arg0=a0, arg1=a1).return_value
+        self.assertEqual((d(74, 1), d(75, 2), d(74, 9)), (-22, -22, -9))
+        self.assertEqual((d(162), d(306, 0), d(306, 9)), (0, 0, -9))
+        self.assertEqual((d(73, 1, 2), d(73, 1, 6), d(73, 1, 8), d(73, 1, 3), d(73, 9, 2)), (0, 0, 0, -22, -9))
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

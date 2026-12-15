@@ -7317,6 +7317,16 @@ kernel_user_exit_handler:
     je .sys_ret_eperm_leader
     cmp rax, LINUX_SYS_PERSONALITY
     je .sys_personality
+    cmp rax, LINUX_SYS_FSYNC
+    je .sys_fsync
+    cmp rax, LINUX_SYS_FDATASYNC
+    je .sys_fsync
+    cmp rax, LINUX_SYS_SYNC
+    je .sys_ret_zero
+    cmp rax, LINUX_SYS_SYNCFS
+    je .sys_syncfs
+    cmp rax, LINUX_SYS_FLOCK
+    je .sys_flock
     cmp rax, LINUX_SYS_MUNLOCKALL
     je .sys_ret_zero
     cmp rax, LINUX_SYS_MSYNC
@@ -7785,6 +7795,40 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOMEM
     xor eax, eax
     jmp .user_exit_return
+
+.sys_fsync:
+    ; M289: fsync/fdatasync. Every descriptor is a tty, pipe or eventfd,
+    ; none of which can be synced: -EINVAL (closed: -EBADF).
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    jmp .sys_dup_einval
+
+.sys_syncfs:
+    ; M289: syncfs(fd): nothing is cached, so only the descriptor is checked.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    jmp .sys_ret_zero
+
+.sys_flock:
+    ; M289: flock(fd, op). One process holds every lock, so LOCK_SH (1),
+    ; LOCK_EX (2) and LOCK_UN (8), optionally with LOCK_NB (4), succeed.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    mov eax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    and eax, ~4
+    cmp eax, 1
+    je .sys_ret_zero
+    cmp eax, 2
+    je .sys_ret_zero
+    cmp eax, 8
+    je .sys_ret_zero
+    jmp .sys_dup_einval
 
 .sys_personality:
     ; M277: personality(persona). Any 32-bit persona is stored and the

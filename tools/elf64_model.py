@@ -817,6 +817,11 @@ LINUX_SCHED_RESET_ON_FORK = 0x40000000
 LINUX_SYS_SETPGID = 109
 LINUX_SYS_SETSID = 112
 LINUX_SYS_PERSONALITY = 135
+LINUX_SYS_FLOCK = 73
+LINUX_SYS_FSYNC = 74
+LINUX_SYS_FDATASYNC = 75
+LINUX_SYS_SYNC = 162
+LINUX_SYS_SYNCFS = 306
 LINUX_PERSONALITY_QUERY = 0xFFFFFFFF
 LINUX_SYS_MLOCK = 149
 LINUX_SYS_MUNLOCK = 150
@@ -1776,6 +1781,26 @@ class BootstrapSyscallState:
             end &= ~0xFFF
             if not any(low <= start and end <= high for low, high in readable_ranges):
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOMEM)
+            return BootstrapSyscallResult(True, return_value=0)
+        if syscall_number in (LINUX_SYS_FSYNC, LINUX_SYS_FDATASYNC):
+            # M289: every open descriptor is a tty, pipe or eventfd, none of
+            # which can be synced: -EINVAL, as on Linux.
+            if arg0 not in self.fds:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+        if syscall_number == LINUX_SYS_SYNC:
+            return BootstrapSyscallResult(True, return_value=0)
+        if syscall_number == LINUX_SYS_SYNCFS:
+            if arg0 not in self.fds:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            return BootstrapSyscallResult(True, return_value=0)
+        if syscall_number == LINUX_SYS_FLOCK:
+            # M289: one process, so every lock is granted at once. The
+            # operation is LOCK_SH 1, LOCK_EX 2 or LOCK_UN 8, plus LOCK_NB 4.
+            if arg0 not in self.fds:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            if (arg1 & 0xFFFFFFFF) & ~4 not in (1, 2, 8):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             return BootstrapSyscallResult(True, return_value=0)
         if syscall_number == LINUX_SYS_PERSONALITY:
             # M277: store any 32-bit persona and return the previous one;
