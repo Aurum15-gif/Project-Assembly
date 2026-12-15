@@ -37,6 +37,7 @@ default rel
 
 global kernel_entry
 global kernel_elf64_build_process_kernel_mappings
+global kernel_user_exit_handler
 EXTERN kernel_elf64_build_plan
 EXTERN kernel_elf64_build_page_plan
 EXTERN kernel_elf64_materialize_backing
@@ -47,6 +48,8 @@ EXTERN kernel_elf64_initial_stack_diag_stage
 EXTERN kernel_elf64_map_backing_smoke
 EXTERN kernel_elf64_process_map_context
 EXTERN kernel_elf64_process_state
+EXTERN paging_space_seal_for_activation
+EXTERN paging_root_set_switch_active_root
 EXTERN kernel_elf64_process_map_diag_stage
 EXTERN kernel_elf64_process_map_diag_segment
 EXTERN kernel_elf64_process_map_diag_page
@@ -3334,6 +3337,41 @@ kernel_idle:
     lea rdi, [rel serial_kernel_elf64_user_stack_ready]
     call arch_serial_write
 
+    ; M211: seal the retained process ledger only after both user and supervisor
+    ; mappings were rewalked. The transition API admits only the sole online BSP.
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_context]
+    test rdi, rdi
+    jz .elf64_cpl3_transition_failed
+    test rsi, rsi
+    jz .elf64_cpl3_transition_failed
+    mov rdx, [rdi + PAGING_SPACE_INFO.generation]
+    call paging_space_seal_for_activation
+    test eax, eax
+    jnz .elf64_cpl3_transition_failed
+    cmp dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info], 0
+    je .elf64_cpl3_transition_failed
+    cmp dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info], 0
+    je .elf64_cpl3_transition_failed
+    mov rax, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    cmp dword [rax + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
+    jne .elf64_cpl3_transition_failed
+    cmp qword [rax + PAGING_SPACE_INFO.activation_generation], 0
+    je .elf64_cpl3_transition_failed
+
+    ; Execute the fixed ET_EXEC smoke at CPL3. Its only allowed operation is
+    ; vector 0x80 with exit code 42; the handler reloads the kernel root before
+    ; IRETQ returns to this function's saved kernel continuation.
+    call kernel_enter_user_smoke
+    cmp eax, ELF64_BOOTSTRAP_TEST_EXIT_CODE
+    jne .elf64_cpl3_transition_failed
+    cmp qword [rel kernel_user_exit_count], 1
+    jne .elf64_cpl3_transition_failed
+    cmp dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.flags], ELF64_PROCESS_STATE_ROUNDTRIP_FLAGS
+    jne .elf64_cpl3_transition_failed
+    lea rdi, [rel serial_kernel_elf64_cpl3_roundtrip_ready]
+    call arch_serial_write
+
     ; Verify IRETQ restores every interrupted GPR, the exact stack pointer,
     ; and selected RFLAGS bits. Preserve startup's register state around the
     ; sentinel test; no function calls occur until the original state is back.
@@ -4470,6 +4508,11 @@ kernel_idle:
     call arch_serial_write_hex64
     jmp kernel_halt
 
+.elf64_cpl3_transition_failed:
+    lea rdi, [rel serial_kernel_elf64_cpl3_roundtrip_failed]
+    call arch_serial_write
+    call arch_serial_write_hex64
+    jmp kernel_halt
 .elf64_initial_stack_failed:
     sub rsp, 16
     mov [rsp], rax
@@ -5547,6 +5590,152 @@ kernel_elf64_build_process_kernel_mappings:
     mov eax, ADDRESS_SPACE_BUILD_ERROR_INPUT
     ret
 
+; Enter the retained process root only while the BSP is the sole online CPU.
+; The function's prologue is retained in kernel_user_return_rsp so a successful
+; vector-0x80 exit can discard the temporary TSS stack and resume this caller.
+kernel_enter_user_smoke:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 8
+    mov [rel kernel_user_return_rsp], rsp
+
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
+    test rdi, rdi
+    jz kernel_halt
+    test rsi, rsi
+    jz kernel_halt
+    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
+    mov rcx, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    lea r8, [rel inactive_root_smoke_space_info]
+    call paging_root_set_switch_active_root
+    test eax, eax
+    jnz kernel_halt
+
+    ; A failed post-switch identity check is fatal; never continue on the wrong root.
+    mov rax, cr3
+    and rax, -4096
+    cmp rax, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
+    jne kernel_halt
+
+    ; IRETQ consumes the five-word privilege frame and establishes the
+    ; validated user selectors, user entry, and initial System V stack.
+    push qword BSP_USER_DS_SELECTOR
+    push qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.initial_rsp]
+    push qword 2
+    push qword BSP_USER_CS_SELECTOR
+    push qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.entry_point]
+    iretq
+
+; The syscall dispatcher rewrites the interrupt frame to CPL0 and returns here.
+; IRETQ's same-privilege path leaves RSP on the TSS stack; restore the exact
+; saved kernel call frame before returning to the startup continuation.
+kernel_user_exit_return:
+    mov [rel kernel_user_exit_status], eax
+    mov rsp, [rel kernel_user_return_rsp]
+    add rsp, 8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+
+; RDI=normalized IRQ_FRAME *. Accept only the single expected user exit, verify
+; the live process CR3, and switch back to the kernel root before editing IRETQ.
+kernel_user_exit_handler:
+    test rdi, rdi
+    jz .user_exit_invalid_nostack
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 8
+    mov rbx, rdi
+
+    cmp qword [rbx + IRQ_FRAME_VECTOR_OFFSET], BSP_USER_SYSCALL_VECTOR
+    jne .user_exit_invalid
+    cmp qword [rbx + IRQ_FRAME_CS_OFFSET], BSP_USER_CS_SELECTOR
+    jne .user_exit_invalid
+    cmp qword [rbx + IRQ_FRAME_SS_OFFSET], BSP_USER_DS_SELECTOR
+    jne .user_exit_invalid
+    cmp qword [rbx + IRQ_FRAME_RIP_OFFSET], ELF64_BOOTSTRAP_TEST_SYSCALL_RETURN_RIP
+    jne .user_exit_invalid
+    cmp qword [rbx + IRQ_FRAME_RSP_OFFSET], (ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_FRAME_OFFSET)
+    jne .user_exit_invalid
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], ELF64_BOOTSTRAP_TEST_EXIT_CODE
+    jne .user_exit_invalid
+    cmp qword [rel kernel_user_exit_count], 0
+    jne .user_exit_invalid
+    cmp dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.flags], ELF64_PROCESS_STATE_RETAINED_FLAGS
+    jne .user_exit_invalid
+
+    mov rax, cr3
+    and rax, -4096
+    cmp rax, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
+    jne .user_exit_invalid
+    mov r12, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    test r12, r12
+    jz .user_exit_invalid
+    cmp dword [r12 + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
+    jne .user_exit_invalid
+
+    ; The current process root remains registered but inactive afterwards;
+    ; re-entering it later requires another explicit PCID-0 flush.
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    test rdi, rdi
+    jz .user_exit_invalid
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
+    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
+    lea rcx, [rel inactive_root_smoke_space_info]
+    mov r8, r12
+    call paging_root_set_switch_active_root
+    test eax, eax
+    jnz .user_exit_invalid
+
+    mov rax, cr3
+    and rax, -4096
+    cmp rax, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
+    jne .user_exit_invalid
+    cmp dword [r12 + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED)
+    jne .user_exit_invalid
+    cmp dword [rel inactive_root_smoke_space_info + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
+    jne .user_exit_invalid
+
+    ; Save the user exit status from the immutable interrupt frame, publish the
+    ; one-shot proof, and convert the hardware return to a kernel continuation.
+    mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
+    mov [rel kernel_user_exit_status], eax
+    mov qword [rbx + IRQ_FRAME_CS_OFFSET], BSP_KERNEL_CS_SELECTOR
+    lea rax, [rel kernel_user_exit_return]
+    mov [rbx + IRQ_FRAME_RIP_OFFSET], rax
+    mov qword [rbx + IRQ_FRAME_RFLAGS_OFFSET], 2
+    mov qword [rel kernel_user_exit_count], 1
+    or dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.flags], ELF64_PROCESS_STATE_FLAG_USER_ROUNDTRIP_VALID
+    xor eax, eax
+    jmp .user_exit_return
+.user_exit_invalid:
+    mov eax, 1
+.user_exit_return:
+    add rsp, 8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
+    ret
+.user_exit_invalid_nostack:
+    mov eax, 1
+    ret
+
 section .rdata progbits alloc noexec nowrite align=8
 
 title_text:
@@ -5589,6 +5778,10 @@ serial_kernel_elf64_process_map_ready:
     db 'Project Assembly: ELF64 process root has verified supervisor direct-map and boot-continuity mappings plus user image and guarded stack; CR3 unchanged; CPL3 remains disabled', 13, 10, 0
 serial_kernel_elf64_user_stack_ready:
     db 'Project Assembly: ELF64 user stack verified as 16 KiB RW+NX with a non-present lower guard page and 16-byte-aligned top', 13, 10, 0
+serial_kernel_elf64_cpl3_roundtrip_ready:
+    db 'Project Assembly: ELF64 CPL3 entry and vector-0x80 exit returned to the kernel root; status 42 verified', 13, 10, 0
+serial_kernel_elf64_cpl3_roundtrip_failed:
+    db 'Project Assembly: ELF64 CPL3 entry/exit transition failed; status (hex): ', 0
 serial_kernel_elf64_process_map_failed:
     db 'Project Assembly: ELF64 private process-root mapping/teardown smoke failed; status (hex): ', 0
 serial_address_space_build_substage:
@@ -6648,6 +6841,13 @@ kernel_elf64_backing_status:
     resd 1
 kernel_elf64_process_map_status:
     resd 1
+alignb 8
+kernel_user_return_rsp:
+    resq 1
+kernel_user_exit_status:
+    resq 1
+kernel_user_exit_count:
+    resq 1
 alignb 16
 kernel_stack_bottom:
     resb 16384
