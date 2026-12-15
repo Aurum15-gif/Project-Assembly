@@ -43,7 +43,7 @@ ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT = b"hello\r\n"
 ELF64_BOOTSTRAP_TEST_HELLO_BUFFER = ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT + b"\x00"
 ELF64_BOOTSTRAP_TEST_HELLO_LENGTH = len(ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
 ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL = 60
-ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x55
+ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x7B
 ELF64_BOOTSTRAP_TEST_EXIT_CODE = 42
 ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES = 8
 ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x80 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES
@@ -677,6 +677,11 @@ def linux_utsname_bytes() -> bytes:
     return b"".join(field.ljust(65, b"\0") for field in LINUX_UTSNAME_FIELDS)
 
 
+LINUX_SYS_ARCH_PRCTL = 158
+LINUX_ARCH_SET_FS = 0x1002
+LINUX_ARCH_GET_FS = 0x1003
+LINUX_EPERM = 1
+LINUX_EINVAL = 22
 LINUX_SYS_GETPID = 39
 LINUX_SYS_GETUID = 102
 LINUX_SYS_GETGID = 104
@@ -703,6 +708,7 @@ class BootstrapSyscallState:
     exited: bool = False
     exit_status: int | None = None
     initial_break: int = 0
+    fs_base: int = 0
 
     def dispatch(
         self,
@@ -751,6 +757,18 @@ class BootstrapSyscallState:
                 if start <= arg0 and end <= limit:
                     return BootstrapSyscallResult(True, return_value=0, output=linux_utsname_bytes())
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+        if syscall_number == LINUX_SYS_ARCH_PRCTL:
+            if arg0 == LINUX_ARCH_SET_FS:
+                if arg1 >= ELF64_USER_ADDRESS_LIMIT:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+                self.fs_base = arg1
+                return BootstrapSyscallResult(True, return_value=0)
+            if arg0 == LINUX_ARCH_GET_FS:
+                for start, limit in writable_ranges:
+                    if start <= arg1 and arg1 + 8 <= limit:
+                        return BootstrapSyscallResult(True, return_value=0, output=self.fs_base.to_bytes(8, "little"))
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
         if syscall_number == LINUX_SYS_BRK:
             # Growth is not supported yet: Linux reports failure by returning
             # the unchanged break.

@@ -6849,6 +6849,8 @@ kernel_user_exit_handler:
     je .sys_brk
     cmp rax, LINUX_SYS_UNAME
     je .sys_uname
+    cmp rax, LINUX_SYS_ARCH_PRCTL
+    je .sys_arch_prctl
     cmp rax, LINUX_SYS_GETPID
     je .sys_ret_one
     cmp rax, LINUX_SYS_GETTID
@@ -6891,6 +6893,62 @@ kernel_user_exit_handler:
     mov ecx, LINUX_UTSNAME_SIZE
     cld
     rep movsb
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 0
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_arch_prctl:
+    ; M233: arch_prctl(ARCH_SET_FS/ARCH_GET_FS, addr) for libc TLS. The
+    ; kernel's own FS base is saved on first use and restored at exit.
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp rax, LINUX_ARCH_SET_FS
+    je .sys_set_fs
+    cmp rax, LINUX_ARCH_GET_FS
+    je .sys_get_fs
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
+    xor eax, eax
+    jmp .user_exit_return
+.sys_set_fs:
+    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rax, ELF64_USER_ADDRESS_LIMIT
+    cmp r13, rax
+    jb .sys_set_fs_ok
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EPERM
+    xor eax, eax
+    jmp .user_exit_return
+.sys_set_fs_ok:
+    cmp byte [rel kernel_user_fs_saved], 0
+    jne .sys_set_fs_write
+    mov ecx, LINUX_MSR_FS_BASE
+    rdmsr
+    mov [rel kernel_user_saved_fs_base], eax
+    mov [rel kernel_user_saved_fs_base + 4], edx
+    mov byte [rel kernel_user_fs_saved], 1
+.sys_set_fs_write:
+    mov ecx, LINUX_MSR_FS_BASE
+    mov eax, r13d
+    mov rdx, r13
+    shr rdx, 32
+    wrmsr
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 0
+    xor eax, eax
+    jmp .user_exit_return
+.sys_get_fs:
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 8
+    call kernel_user_range_writable
+    test eax, eax
+    jnz .sys_get_fs_ok
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
+    xor eax, eax
+    jmp .user_exit_return
+.sys_get_fs_ok:
+    mov ecx, LINUX_MSR_FS_BASE
+    rdmsr
+    shl rdx, 32
+    or rax, rdx
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov [rdi], rax
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 0
     xor eax, eax
     jmp .user_exit_return
@@ -6942,6 +7000,15 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_exit:
+    ; Restore the kernel FS base if the process changed it (M233).
+    cmp byte [rel kernel_user_fs_saved], 0
+    je .sys_exit_fs_done
+    mov ecx, LINUX_MSR_FS_BASE
+    mov eax, [rel kernel_user_saved_fs_base]
+    mov edx, [rel kernel_user_saved_fs_base + 4]
+    wrmsr
+    mov byte [rel kernel_user_fs_saved], 0
+.sys_exit_fs_done:
     ; exit/exit_group(status): Linux reports only the low 8 bits.
     movzx eax, byte [rbx + IRQ_FRAME_RDI_OFFSET]
     mov [rbx + IRQ_FRAME_RDI_OFFSET], rax
@@ -7543,6 +7610,10 @@ font8x8:
     db 0x7E,0x02,0x04,0x18,0x20,0x40,0x7E,0x00 ; Z
 
 section .bss nobits alloc noexec write align=16
+alignb 8
+kernel_user_saved_fs_base: resq 1
+kernel_user_fs_saved: resb 1
+alignb 16
 
 alignb 8
 kernel_irq_smoke_count:
