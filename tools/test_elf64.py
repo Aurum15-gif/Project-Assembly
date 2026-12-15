@@ -3351,7 +3351,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(linux_ext4_validate_creator_os(-1), -LINUX_EIO)
         self.assertEqual(linux_ext4_validate_creator_os(1 << 32), -LINUX_EIO)
 
-    def test_ext4_rejects_unimplemented_incompat_features(self) -> None:
+    def test_ext4_rejects_unsupported_superblock_features(self) -> None:
         # CSUM_SEED changes metadata checksum seeding, not data layout.
         supported = (0x02, 0x40, 0x80, 0x200, 0x2000)
         for mask in range(1 << len(supported)):
