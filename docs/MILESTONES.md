@@ -362,3 +362,4 @@ Notes:
 | M347 | futex_wake (futex2 flag, alignment and mask checks; no waiters) | main commits |
 | M348 | futex_requeue (futex_waitv validation; no waiters) | main commits |
 | M349 | process_madvise (flags/vlen -EINVAL, iovec -EFAULT, no pidfds -EBADF) | main commits |
+| M350 | cachestat (range/flags/fd checks, all counters 0) | main commits |
