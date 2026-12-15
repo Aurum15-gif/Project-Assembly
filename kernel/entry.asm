@@ -590,6 +590,33 @@ kernel_entry:
     call arch_serial_write
 .madt_done:
 
+    ; Inventory PCI functions using configuration mechanism #1. The scan only
+    ; reads configuration space and never enables bus mastering or changes BARs.
+    lea rdi, [rel pci_info_record]
+    call pci_enumerate
+    lea rdi, [rel serial_pci_discovery]
+    call arch_serial_write
+
+    ; Stage 5 (M218): locate the NVMe controller and report its BAR0. This
+    ; is read-only discovery. M219 runs it before the MMIO registry exists so
+    ; the BAR0 register pages can be claimed alongside the LAPIC page.
+    lea rdi, [rel pci_info_record]
+    lea rsi, [rel nvme_info_record]
+    call pci_find_nvme
+    test eax, eax
+    jz .nvme_discovery_absent
+    lea rdi, [rel serial_nvme_found]
+    call arch_serial_write
+    lea rdi, [rel serial_nvme_bar0]
+    call arch_serial_write
+    mov rdi, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    call arch_serial_write_hex64
+    jmp .nvme_discovery_done
+.nvme_discovery_absent:
+    lea rdi, [rel serial_nvme_absent]
+    call arch_serial_write
+.nvme_discovery_done:
+
     ; Construct the initial closed-world page-table root inventory from the
     ; firmware-inherited CR3 root. The UEFI memory-map owner callback accepts
     ; only retained LoaderData/BootServicesData table pages; if firmware used
@@ -841,6 +868,84 @@ kernel_entry:
     lea rdi, [rel serial_mmio_registry_unavailable]
     call arch_serial_write
 .paging_root_set_done:
+
+    ; M219: claim the first two NVMe BAR0 pages (controller registers and the
+    ; admin doorbells) as exclusive UC MMIO. Like the LAPIC claim, the registry
+    ; entry is published inside an exact alias-guard transaction and the future
+    ; supervisor RW/NX/UC mapping is pre-authorized. Nothing is mapped and no
+    ; controller register is touched here.
+    mov dword [rel nvme_claim_status], 0
+    test dword [rel mmio_registry_info_record + MMIO_REGISTRY_INFO.flags], MMIO_REGISTRY_FLAG_READY
+    jz .nvme_claim_skipped
+    mov rax, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    test rax, rax
+    jz .nvme_claim_skipped
+    test eax, 0xFFF
+    jnz .nvme_claim_unavailable_no_guard
+    mov edi, 1
+    mov rsi, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    mov edx, NVME_CLAIM_BYTES
+    lea rcx, [rel cache_policy_info_record]
+    lea r8, [rel paging_alias_guard_context_record]
+    call paging_alias_guard_callback
+    mov [rel nvme_guard_begin_status], eax
+    cmp eax, 1
+    jne .nvme_claim_unavailable_no_guard
+
+    lea rdi, [rel mmio_registry_info_record]
+    mov rsi, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    mov edx, NVME_CLAIM_BYTES
+    mov ecx, 0x454D564E             ; stable NVMe controller owner key ("NVME")
+    mov r8d, MMIO_RESOURCE_KIND_OTHER
+    lea r9, [rel nvme_mmio_handle]
+    call mmio_registry_claim
+    mov [rel nvme_registry_claim_status], eax
+    test eax, eax
+    jnz .nvme_claim_end
+    lea rdi, [rel mmio_registry_info_record]
+    lea rsi, [rel nvme_mmio_handle]
+    mov rdx, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    mov ecx, NVME_CLAIM_BYTES
+    mov r8d, (PAGING_MAP_FLAG_WRITE | PAGING_MAP_FLAG_NX | PAGING_MAP_FLAG_PWT | PAGING_MAP_FLAG_PCD)
+    lea r9, [rel cache_policy_info_record]
+    call mmio_registry_authorize_mapping
+    mov [rel nvme_mapping_authorization_status], eax
+    test eax, eax
+    jnz .nvme_claim_end
+    lea rdi, [rel cache_policy_info_record]
+    mov rsi, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    mov edx, NVME_CLAIM_BYTES
+    call cache_policy_range_is_uc
+    mov [rel nvme_mapping_authorization_status], eax
+.nvme_claim_end:
+    mov edi, 2
+    mov rsi, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
+    mov edx, NVME_CLAIM_BYTES
+    lea rcx, [rel cache_policy_info_record]
+    lea r8, [rel paging_alias_guard_context_record]
+    call paging_alias_guard_callback
+    cmp eax, 1
+    jne .lapic_claim_transaction_fatal
+    cmp dword [rel nvme_registry_claim_status], MMIO_REGISTRY_STATUS_OK
+    jne .nvme_claim_unavailable_no_guard
+    cmp dword [rel nvme_mapping_authorization_status], MMIO_REGISTRY_STATUS_OK
+    jne .nvme_claim_unavailable_no_guard
+    mov dword [rel nvme_claim_status], 1
+    lea rdi, [rel serial_nvme_claim_ready]
+    call arch_serial_write
+    jmp .nvme_claim_done
+.nvme_claim_unavailable_no_guard:
+    lea rdi, [rel serial_nvme_claim_unavailable]
+    call arch_serial_write
+    mov edi, [rel nvme_registry_claim_status]
+    shl rdi, 32
+    or edi, [rel nvme_guard_begin_status]
+    call arch_serial_write_hex64
+    jmp .nvme_claim_done
+.nvme_claim_skipped:
+    lea rdi, [rel serial_nvme_claim_skipped]
+    call arch_serial_write
+.nvme_claim_done:
 
     ; Construct a page-granular identity plan for everything required to keep
     ; executing after a future CR3 transition: W^X kernel sections, boot-info,
@@ -2689,31 +2794,6 @@ kernel_entry:
 .aml_done:
 
 
-    ; Inventory PCI functions using configuration mechanism #1. The scan only
-    ; reads configuration space and never enables bus mastering or changes BARs.
-    lea rdi, [rel pci_info_record]
-    call pci_enumerate
-    lea rdi, [rel serial_pci_discovery]
-    call arch_serial_write
-
-    ; Stage 5 (M218): locate the NVMe controller and report its BAR0. This
-    ; is read-only discovery; the controller is not mapped or enabled yet.
-    lea rdi, [rel pci_info_record]
-    lea rsi, [rel nvme_info_record]
-    call pci_find_nvme
-    test eax, eax
-    jz .nvme_discovery_absent
-    lea rdi, [rel serial_nvme_found]
-    call arch_serial_write
-    lea rdi, [rel serial_nvme_bar0]
-    call arch_serial_write
-    mov rdi, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
-    call arch_serial_write_hex64
-    jmp .nvme_discovery_done
-.nvme_discovery_absent:
-    lea rdi, [rel serial_nvme_absent]
-    call arch_serial_write
-.nvme_discovery_done:
 
     ; Capture basic processor identity and feature information directly from
     ; CPUID. These fields are diagnostic hints; feature use remains gated by
@@ -5965,6 +6045,12 @@ serial_nvme_bar0:
     db 'Project Assembly: NVMe BAR0 physical address (hex): ', 0
 serial_nvme_absent:
     db 'Project Assembly: no NVMe controller with a 64-bit memory BAR0 was found', 13, 10, 0
+serial_nvme_claim_ready:
+    db 'Project Assembly: NVMe BAR0 register pages claimed as exclusive UC MMIO; not mapped', 13, 10, 0
+serial_nvme_claim_unavailable:
+    db 'Project Assembly: NVMe BAR0 claim unavailable; registry/guard status (hex): ', 0
+serial_nvme_claim_skipped:
+    db 'Project Assembly: NVMe BAR0 claim skipped (no controller or no MMIO registry)', 13, 10, 0
 serial_madt_discovery:
     db 'Project Assembly: MADT topology parsed', 13, 10, 0
 serial_madt_invalid:
@@ -6346,6 +6432,17 @@ pci_info_record:
 alignb 16
 nvme_info_record:
     resb PCI_NVME_INFO_size
+alignb 16
+nvme_mmio_handle:
+    resb MMIO_REGISTRY_HANDLE_size
+nvme_claim_status:
+    resd 1
+nvme_guard_begin_status:
+    resd 1
+nvme_registry_claim_status:
+    resd 1
+nvme_mapping_authorization_status:
+    resd 1
 alignb 16
 madt_info_record:
     resb MADT_INFO_size
