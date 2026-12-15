@@ -225,6 +225,9 @@ from elf64_model import (
     LINUX_EXT4_FILE_FD_BASE,
     LINUX_SYS_LSEEK,
     LINUX_SYS_GETDENTS64,
+    LINUX_SEEK_SET,
+    LINUX_SEEK_CUR,
+    LINUX_SEEK_END,
     LINUX_AT_FDCWD,
     LINUX_EROFS,
     LINUX_EOVERFLOW,
@@ -2948,6 +2951,83 @@ class BootstrapSyscallTests(unittest.TestCase):
             self._dispatch(state, syscall_number=LINUX_SYS_PREAD64, arg0=3, arg1=0, arg2=1).return_value,
             -LINUX_EOPNOTSUPP,
         )
+
+    def test_ext4_lseek_directory_cookies_rewind_and_share_across_dup(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        memory = {0x70000000: b"/\\0"}
+        state = BootstrapSyscallState()
+        root = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN, arg0=0x70000000,
+            arg1=LINUX_O_DIRECTORY, readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(root.return_value, 3)
+
+        def seek(offset, whence, fd=3):
+            return self._dispatch(
+                state, syscall_number=LINUX_SYS_LSEEK, arg0=fd,
+                arg1=offset & ((1 << 64) - 1), arg2=whence,
+            ).return_value
+
+        first = self._dispatch(
+            state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=24, writable_ranges=stack,
+        )
+        self.assertEqual(first.return_value, 24)
+        self.assertEqual(state.directories[0].offset, 12)
+
+        self.assertEqual(seek(0, LINUX_SEEK_SET), 0)
+        self.assertEqual(state.directories[0].offset, 0)
+        rewound = self._dispatch(
+            state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=24, writable_ranges=stack,
+        )
+        self.assertEqual(rewound.return_value, 24)
+        self.assertEqual(rewound.output[19:21], b".\\0")
+
+        duplicate = self._dispatch(state, syscall_number=32, arg0=3)
+        self.assertEqual(duplicate.return_value, 4)
+        self.assertEqual(seek(12, LINUX_SEEK_SET, fd=4), 12)
+        self.assertEqual(seek(0, LINUX_SEEK_CUR, fd=3), 12)
+        self.assertEqual(seek(12, LINUX_SEEK_CUR), 24)
+        self.assertEqual(state.directories[0].offset, 24)
+
+        self.assertEqual(seek(0, LINUX_SEEK_END), 4096)
+        eof = self._dispatch(
+            state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=4, arg1=0x70001000, arg2=128, writable_ranges=stack,
+        )
+        self.assertEqual(eof.return_value, 0)
+
+        for offset in (-1, 13, 4097):
+            with self.subTest(offset=offset):
+                self.assertEqual(
+                    seek(offset, LINUX_SEEK_SET),
+                    -LINUX_EINVAL,
+                )
+        self.assertEqual(seek(0, 3), -LINUX_EINVAL)
+        self.assertEqual(seek(1 << 63, LINUX_SEEK_SET), -LINUX_EOVERFLOW)
+        self.assertEqual(
+            self._dispatch(
+                state, syscall_number=LINUX_SYS_LSEEK,
+                arg0=1, arg1=0, arg2=LINUX_SEEK_SET,
+            ).return_value,
+            -LINUX_ESPIPE,
+        )
+
+        corrupt_state = BootstrapSyscallState()
+        corrupt_root = self._dispatch(
+            corrupt_state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(corrupt_root.return_value, 3)
+        corrupt_state.root_directory_block = bytes(4096)
+        corrupt_seek = self._dispatch(
+            corrupt_state, syscall_number=LINUX_SYS_LSEEK,
+            arg0=3, arg1=0, arg2=LINUX_SEEK_SET,
+        )
+        self.assertEqual(corrupt_seek.return_value, -LINUX_EIO)
+        self.assertEqual(corrupt_state.directories[0].offset, 0)
 
     def test_ext4_getdents64_root_directory_shared_cursor_and_errors(self) -> None:
         stack = ((0x70000000, 0x70004000),)
