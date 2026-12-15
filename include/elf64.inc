@@ -580,6 +580,19 @@ endstruc
 %define LINUX_FD_PIPE_READ     0x10
 %define LINUX_FD_PIPE_WRITE    0x20
 %define LINUX_FD_PIPE_INDEX_MASK 7
+
+%if LINUX_EXT4_DIR_FD_COUNT != (LINUX_FD_EXT4_DIR_INDEX_MASK + 1)
+    %error "ext4 directory descriptor index mask does not cover its reserved rows"
+%endif
+%if LINUX_EXT4_FILE_FD_BASE != LINUX_EXT4_DIR_FD_COUNT
+    %error "ext4 regular-file rows must follow the directory rows"
+%endif
+%if (LINUX_EXT4_FILE_FD_BASE + LINUX_EXT4_FILE_FD_COUNT) != LINUX_EXT4_FD_COUNT
+    %error "ext4 directory/file descriptor partitions must cover the shared table"
+%endif
+%if LINUX_EXT4_FD_COUNT > (LINUX_FD_PIPE_INDEX_MASK + 1)
+    %error "ext4 descriptor indices exceed the encoded slot width"
+%endif
 %define LINUX_SYS_PIPE         22
 %define LINUX_SYS_PIPE2        293
 %define LINUX_O_NONBLOCK       0x800

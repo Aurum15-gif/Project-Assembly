@@ -9519,7 +9519,7 @@ kernel_user_exit_handler:
     lea rcx, [rel kernel_user_ext4_files + LINUX_EXT4_FILE_FD_BASE * LINUX_EXT4_FD_SIZE]
     mov eax, LINUX_EXT4_FILE_FD_BASE
 .sys_open_slot_scan:
-    cmp eax, LINUX_EXT4_FD_COUNT
+    cmp eax, (LINUX_EXT4_FILE_FD_BASE + LINUX_EXT4_FILE_FD_COUNT)
     jae .sys_dup_emfile
     cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 0
     je .sys_open_slot_found
