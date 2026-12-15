@@ -7266,6 +7266,8 @@ kernel_user_exit_handler:
     je .sys_move_pages
     cmp rax, LINUX_SYS_MSEAL
     je .sys_mseal
+    cmp rax, LINUX_SYS_QUOTACTL
+    je .sys_quotactl
     cmp rax, LINUX_SYS_PIDFD_SEND_SIGNAL
     je .sys_pidfd_send_signal
     cmp rax, LINUX_SYS_PIDFD_GETFD
@@ -8368,6 +8370,20 @@ kernel_user_exit_handler:
     cmp dword [rbx + IRQ_FRAME_RSI_OFFSET], 0
     jne .sys_dup_einval
     jmp .sys_ret_ebadf
+.sys_quotactl:
+    ; M338: quotactl(cmd, special, id, addr). A quota type past PRJQUOTA
+    ; is -EINVAL; Q_SYNC with no device syncs every filesystem (none has
+    ; quotas, 0); otherwise the device path is looked up and, with no
+    ; block devices, ends in -ENOENT (or -EFAULT/-ENAMETOOLONG).
+    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp al, 3
+    jae .sys_dup_einval
+    shr eax, 8
+    cmp eax, 0x800001
+    jne .sys_path_rsi_enoent
+    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], 0
+    je .sys_ret_zero
+    jmp .sys_path_rsi_enoent
 .sys_mseal:
     ; M337: mseal(start, len, flags). Flags must be 0 and start page
     ; aligned (-EINVAL); len rounds up to pages and must not wrap; a zero
