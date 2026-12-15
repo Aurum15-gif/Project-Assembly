@@ -712,7 +712,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x48)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x29)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x37)
         exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
         self.assertEqual(exited.exit_status, 42)
         self.assertTrue(state.exited)
@@ -761,6 +761,13 @@ class BootstrapSyscallTests(unittest.TestCase):
                 result = self._dispatch(state, syscall_number=number)
                 self.assertEqual(result.return_value, value)
                 self.assertFalse(state.exited)
+
+    def test_brk_always_returns_the_unchanged_break(self) -> None:
+        for request in (0, 0x402000, 0x500000, 2**64 - 1):
+            with self.subTest(request=request):
+                state = BootstrapSyscallState(initial_break=0x401000)
+                result = self._dispatch(state, syscall_number=12, arg0=request)
+                self.assertEqual(result.return_value, 0x401000)
 
     def test_exit_and_exit_group_keep_the_low_eight_bits(self) -> None:
         for number in (LINUX_SYS_EXIT, LINUX_SYS_EXIT_GROUP):

@@ -2653,6 +2653,7 @@ kernel_elf64_test_image:
     ; M228 Linux x86-64 ABI: write(1, hello, 7) then exit(42), both via SYSCALL.
     ; mov eax,1; mov edi,1; mov esi,hello; mov edx,7; syscall
     ; cmp eax,7; jne ud2
+    ; mov eax,39; syscall; cmp eax,1; jne ud2
     ; mov eax,60; mov edi,42; syscall; ud2
     ; The fixture traps if the write syscall returns the wrong byte count.
     db 0xB8
@@ -2666,6 +2667,11 @@ kernel_elf64_test_image:
     db 0x0F, 0x05
     ; cmp eax,7; je short +2; ud2
     db 0x83, 0xF8, ELF64_BOOTSTRAP_TEST_HELLO_LENGTH, 0x74, 0x02, 0x0F, 0x0B
+    ; M231: mov eax,getpid; syscall; cmp eax,1; je short +2; ud2
+    db 0xB8
+    dd LINUX_SYS_GETPID
+    db 0x0F, 0x05
+    db 0x83, 0xF8, LINUX_INIT_PID, 0x74, 0x02, 0x0F, 0x0B
     db 0xB8
     dd ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL
     db 0xBF
