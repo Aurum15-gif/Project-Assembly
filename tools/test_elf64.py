@@ -870,6 +870,15 @@ class BootstrapSyscallTests(unittest.TestCase):
                 bad = self._dispatch(BootstrapSyscallState(), syscall_number=63, arg0=address, writable_ranges=(stack,))
                 self.assertEqual(bad.return_value, -LINUX_EFAULT)
 
+    def test_positional_io_and_readv_on_the_terminal(self) -> None:
+        for number in (17, 18):
+            with self.subTest(number=number):
+                self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=number, arg0=1, arg1=0, arg2=0).return_value, -29)
+                self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=number, arg0=5, arg1=0, arg2=0).return_value, -9)
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=19, arg0=0, arg1=0, arg2=2).return_value, 0)
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=19, arg0=0, arg1=0, arg2=1025).return_value, -22)
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=19, arg0=4, arg1=0, arg2=1).return_value, -9)
+
     def test_clock_nanosleep_relative_and_absolute(self) -> None:
         state = BootstrapSyscallState(monotonic_ns=1_000_000_000, boot_epoch_seconds=1_800_000_000)
         def sleep(clock, flags, sec, nsec):

@@ -758,6 +758,9 @@ LINUX_SYS_CLOCK_GETRES = 229
 LINUX_SYS_TIME = 201
 LINUX_SYS_GETTIMEOFDAY = 96
 LINUX_SYS_CLOCK_NANOSLEEP = 230
+LINUX_SYS_PREAD64 = 17
+LINUX_SYS_PWRITE64 = 18
+LINUX_SYS_READV = 19
 LINUX_TIMER_ABSTIME = 1
 LINUX_USER_HZ = 100
 LINUX_TMS_SIZE = 32
@@ -984,6 +987,16 @@ class BootstrapSyscallState:
                 self.sigmask = (old | new) if arg0 == 0 else (old & ~new) if arg0 == 1 else new
             return BootstrapSyscallResult(True, return_value=0, output=old.to_bytes(8, "little") if arg2 else b"")
         if syscall_number == LINUX_SYS_SCHED_YIELD:
+            return BootstrapSyscallResult(True, return_value=0)
+        if syscall_number in (LINUX_SYS_PREAD64, LINUX_SYS_PWRITE64):
+            if arg0 not in (0, 1, 2):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
+        if syscall_number == LINUX_SYS_READV:
+            if arg0 not in (0, 1, 2):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            if arg2 > 1024:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             return BootstrapSyscallResult(True, return_value=0)
         if syscall_number == LINUX_SYS_CLOCK_NANOSLEEP:
             # arg2 is (tv_sec, tv_nsec) as signed values, as for nanosleep.

@@ -270,3 +270,4 @@ Notes:
 | M255 | clock_getres reports 1 ns for REALTIME, MONOTONIC, MONOTONIC_RAW and BOOTTIME (-EINVAL otherwise); time returns RTC boot epoch plus TSC uptime in seconds and stores it at a non-null tloc; bad buffers get -EFAULT | main commits |
 | M256 | gettimeofday reports RTC boot epoch plus TSC uptime as seconds and microseconds; a non-null timezone is zeroed (UTC); either pointer outside writable segments gets -EFAULT | main commits |
 | M257 | clock_nanosleep on REALTIME/MONOTONIC/MONOTONIC_RAW/BOOTTIME: relative requests reuse the nanosleep TSC spin; TIMER_ABSTIME spins until the clock reaches the deadline (returns at once if it has passed); bad clocks, flags or timespecs -EINVAL | main commits |
+| M258 | pread64 and pwrite64 on fds 0-2 return -ESPIPE (a terminal cannot seek); readv on fds 0-2 reports end of input (-EINVAL above 1024 iovecs); other fds -EBADF | main commits |
