@@ -1255,7 +1255,7 @@ def linux_ext4_block_to_lba(
         return -LINUX_EIO
     if not 0 < block_count <= 0xFFFFFFFFFFFFFFFF or block >= block_count:
         return -LINUX_EIO
-    if not 0 <= lba_shift <= 3:
+    if not 1 <= lba_shift <= 3:
         return -LINUX_EIO
     if block > (0xFFFFFFFFFFFFFFFF >> lba_shift):
         return -LINUX_EIO

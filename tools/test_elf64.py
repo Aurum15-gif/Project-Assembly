@@ -3130,7 +3130,7 @@ class BootstrapSyscallTests(unittest.TestCase):
     def test_ext4_block_to_lba_checks_filesystem_and_integer_bounds(self) -> None:
         self.assertEqual(linux_ext4_block_to_lba(0, 1, 3), 0)
         self.assertEqual(linux_ext4_block_to_lba(15, 16, 3), 120)
-        self.assertEqual(linux_ext4_block_to_lba(15, 16, 0), 15)
+        self.assertEqual(linux_ext4_block_to_lba(15, 16, 0), -LINUX_EIO)
         self.assertEqual(linux_ext4_block_to_lba(15, 16, 1), 30)
         self.assertEqual(linux_ext4_block_to_lba(15, 16, 2), 60)
         self.assertEqual(

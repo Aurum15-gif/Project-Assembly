@@ -94,9 +94,9 @@ malformed-hit, and malformed-miss cases. This probe is supplemental and is not
 a run of the repository reference-model test suite.
 
 A supplemental standalone Python probes passed 18 inline-extent assertions and
-13 block-to-LBA assertions, including the exact filesystem-end boundary, 512/
-1024/2048/4096-byte block shifts, filesystem block overflow, and 64-bit LBA
-conversion overflow. Dirent probes separately covered active-name byte/length
+13 block-to-LBA assertions, including the exact filesystem-end boundary,
+the supported 1024/2048/4096-byte ext4 block shifts, rejection of shift zero,
+filesystem block overflow, and 64-bit LBA conversion overflow. Dirent probes separately covered active-name byte/length
 and inode-range validation. These probes did not run the repository suite.
 
 Validation note: this environment has no local repository checkout, NASM,
