@@ -213,8 +213,8 @@ machine state and all future references are continuous across a CR3 change.
 
 M152 adds `address_space_build_verify_fault_path`. It composes the M148
 descriptor verifier, then explicitly checks candidate mappings for the common
-exception entry, fatal dispatcher, bounded COM1 serial writer, fatal message,
-exception diagnostic storage, and UART-ready byte. Each range uses the same
+exception entry, fatal dispatcher, bounded COM1 serial writer, fatal/CS
+diagnostic messages, exception diagnostic storage, and UART-ready byte. Each range uses the same
 IF-clear, live PAT/MTRR freshness and per-page effective-WB verifier added in
 M151.
 
@@ -365,8 +365,9 @@ transition.
 M160 makes the generation-sealed transition-precondition gate call
 `address_space_build_verify_fault_path`. That routine itself composes the full
 descriptor-state audit and validates candidate-root mappings of `isr_common`,
-`kernel_exception_dispatch`, `arch_serial_write`, the fatal, NMI, MCE and
-double-fault messages, `fault_diagnostics_start/end`, and `serial_ready`. It
+`kernel_exception_dispatch`, `arch_serial_write`, the fatal and saved-CS
+diagnostic messages, the NMI, MCE and double-fault messages,
+`fault_diagnostics_start/end`, and `serial_ready`. It
 checks the required supervisor R/X, R/NX, and W/NX permissions through the
 cache-aware transition-range verifier.
 

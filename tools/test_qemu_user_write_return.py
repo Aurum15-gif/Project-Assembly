@@ -17,6 +17,7 @@ from qemu_user_write_return_test import (
     BAD_WRITE_RETURN_COMPARATOR,
     WRITE_RETURN_COMPARATOR,
     EXCEPTION_RIP_MARKER,
+    EXCEPTION_CS_MARKER,
     EXCEPTION_VECTOR_MARKER,
     build_user_write_return_qemu_command,
     patch_user_write_return_comparator,
@@ -29,6 +30,7 @@ def expected_failure_output(
     hello: str = ELF64_USER_HELLO_OUTPUT,
     vector: int = 6,
     rip: int = 0x400016,
+    cs: int = 0x23,
 ) -> str:
     return (
         ELF64_USER_STACK_READY_MARKER + "\r\n"
@@ -36,6 +38,7 @@ def expected_failure_output(
         + FATAL_MARKERS[0] + "\r\n"
         + EXCEPTION_VECTOR_MARKER + f"{vector:016X}\r\n"
         + EXCEPTION_RIP_MARKER + f"{rip:016X}\r\n"
+        + EXCEPTION_CS_MARKER + f"{cs:016X}\r\n"
     )
 
 
@@ -124,6 +127,19 @@ class UserWriteReturnSerialValidationTests(unittest.TestCase):
         )
         self.assertFalse(passed)
         self.assertIn("expected CPL3 UD2", detail)
+
+    def test_ring_zero_cs_selector_is_rejected(self) -> None:
+        passed, detail = validate_user_write_return_failure_output(
+            expected_failure_output(cs=0x08)
+        )
+        self.assertFalse(passed)
+        self.assertIn("expected CPL3 code selector", detail)
+
+    def test_missing_cs_selector_diagnostic_is_rejected(self) -> None:
+        output = expected_failure_output().split(EXCEPTION_CS_MARKER, 1)[0]
+        passed, detail = validate_user_write_return_failure_output(output)
+        self.assertFalse(passed)
+        self.assertIn("saved CS selector", detail)
 
     def test_success_markers_after_bad_return_are_rejected(self) -> None:
         output = expected_failure_output() + ELF64_CPL3_READY_MARKER + "\r\n"

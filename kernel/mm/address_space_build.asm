@@ -58,6 +58,8 @@ EXTERN fault_diagnostics_start
 EXTERN fault_diagnostics_end
 EXTERN exception_halt_message
 EXTERN exception_halt_message_end
+EXTERN exception_cs_diagnostic
+EXTERN exception_cs_diagnostic_end
 EXTERN nmi_exception_message
 EXTERN nmi_exception_message_end
 EXTERN mce_exception_message
@@ -2601,7 +2603,7 @@ address_space_build_verify_transition_preconditions:
 ; Verify the actual fatal exception dependency chain against the candidate
 ; root. M148 first validates every IDT gate, all 3 IST stack extents, GDT/TSS
 ; contents, and the live descriptor registers. This routine then verifies the
-; shared exception entry/dispatcher, bounded COM1 writer, fatal message, saved
+; shared exception entry/dispatcher, bounded COM1 writer, fatal/CS messages, saved
 ; diagnostic slots, and serial-ready byte as explicit candidate mappings.
 ;
 ; RDI=ADDRESS_SPACE_BUILD_CONTEXT *, RSI=BSP_TRANSITION_STATE *.
@@ -2686,6 +2688,7 @@ address_space_build_verify_fault_path:
     ; The fatal string is supervisor R/NX; diagnostic slots and serial-ready
     ; state are supervisor W/NX. All are kernel-owned linker-section storage.
     VERIFY_FAULT_PATH_RANGE exception_halt_message, exception_halt_message_end, ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_NX
+    VERIFY_FAULT_PATH_RANGE exception_cs_diagnostic, exception_cs_diagnostic_end, ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_NX
     VERIFY_FAULT_PATH_RANGE nmi_exception_message, nmi_exception_message_end, ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_NX
     VERIFY_FAULT_PATH_RANGE mce_exception_message, mce_exception_message_end, ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_NX
     VERIFY_FAULT_PATH_RANGE double_fault_exception_message, double_fault_exception_message_end, ADDRESS_SPACE_TRANSITION_MAP_READ_ONLY | ADDRESS_SPACE_TRANSITION_MAP_NX

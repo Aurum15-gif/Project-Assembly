@@ -32,6 +32,8 @@ global fault_diagnostics_start
 global fault_diagnostics_end
 global exception_halt_message
 global exception_halt_message_end
+global exception_cs_diagnostic
+global exception_cs_diagnostic_end
 global nmi_exception_message
 global nmi_exception_message_end
 global mce_exception_message
@@ -941,6 +943,14 @@ kernel_exception_dispatch:
     call arch_serial_write_hex64
     add rsp, 8
     sub rsp, 8
+    lea rdi, [rel exception_cs_diagnostic]
+    call arch_serial_write
+    add rsp, 8
+    sub rsp, 8
+    mov rdi, [rel last_exception_cs]
+    call arch_serial_write_hex64
+    add rsp, 8
+    sub rsp, 8
     lea rdi, [rel exception_cr2_diagnostic]
     call arch_serial_write
     add rsp, 8
@@ -1011,6 +1021,9 @@ exception_error_diagnostic:
     db 'Project Assembly: exception error (hex): ', 0
 exception_rip_diagnostic:
     db 'Project Assembly: exception RIP (hex): ', 0
+exception_cs_diagnostic:
+    db 'Project Assembly: exception CS (hex): ', 0
+exception_cs_diagnostic_end:
 exception_cr2_diagnostic:
     db 'Project Assembly: exception CR2 (hex): ', 0
 exception_build_stage_diagnostic:

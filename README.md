@@ -2,26 +2,20 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — M214: exercise the CPL3 bad write-return path (in progress, Stage 4)
+## Current milestone — M215: prove CPL3 exception provenance (in progress, Stage 4)
 
-M214 adds a real QEMU negative boot for the user-mode write-return check.
-The harness copies the built ESP to a private temporary tree and patches the
-single embedded `cmp eax,7` immediate to compare against six. The kernel
-continues to return seven, so the CPL3 fixture must execute its `UD2` branch.
-The test requires the user stack proof, literal `hello\r\n` output, #UD
-vector 6 at user RIP `0x400016`, and the absence of successful exit markers.
-It also requires QEMU to remain in the fatal halt loop.
+M215 extends the M214 negative QEMU boot so it proves the invalid-opcode
+exception came from CPL3. The common exception dispatcher now prints the
+saved CS selector from the normalized hardware frame. The M214 validator
+requires vector 6 at user RIP `0x400016` and the exact user code selector
+`0x23` (RPL 3), after the user stack proof and literal `hello\r\n` output.
+A ring-0 selector such as `0x08`, a missing selector diagnostic, or a
+mismatched selector fails the negative boot.
 
-The original `build/esp` image is never modified. The patcher refuses
-symbolic-link trees, missing or ambiguous instruction signatures, and changes
-only the comparison immediate in the temporary copy. The native validation
-workflow runs this negative boot after the normal successful QEMU boot and
-treats a failed or skipped negative test as a failed gate.
-
-This is test-only validation of the existing CPL3 failure behavior; it does
-not change normal-boot execution or expose a wider syscall ABI. Stage 4
-remains open until both the normal hello/exit boot and this negative-path QEMU
-boot are demonstrated.
+The new selector string is included in the existing candidate-process-root
+fault-path audit as supervisor read-only/NX. The normal kernel image and the
+CPL3 write/exit ABI remain unchanged. Stage 4 remains open pending real QEMU
+boots of both the normal hello/exit path and this negative CPL3 path.
 
 ## M212 base: static ELF hello and exit
 

@@ -865,6 +865,7 @@ for token in (
     "VERIFY_FAULT_PATH_RANGE kernel_exception_dispatch, kernel_exception_dispatch_end",
     "VERIFY_FAULT_PATH_RANGE arch_serial_write, arch_serial_write_end",
     "VERIFY_FAULT_PATH_RANGE exception_halt_message, exception_halt_message_end",
+    "VERIFY_FAULT_PATH_RANGE exception_cs_diagnostic, exception_cs_diagnostic_end",
     "VERIFY_FAULT_PATH_RANGE nmi_exception_message, nmi_exception_message_end",
     "VERIFY_FAULT_PATH_RANGE mce_exception_message, mce_exception_message_end",
     "VERIFY_FAULT_PATH_RANGE double_fault_exception_message, double_fault_exception_message_end",
@@ -880,7 +881,7 @@ for token in (
     "call address_space_transition_verify_range",
 ):
     assert token in fault_path, token
-assert fault_path.count("VERIFY_FAULT_PATH_RANGE ") == 11  # macro definition + 10 ranges
+assert fault_path.count("VERIFY_FAULT_PATH_RANGE ") == 12  # macro definition + 11 ranges
 assert "call address_space_build_verify_fault_path" in preconditions
 assert "call address_space_build_verify_fault_path" not in ENTRY.lower()
 
@@ -983,6 +984,7 @@ serial_init = SERIAL_ASM[SERIAL_ASM.index("arch_serial_init:"):SERIAL_ASM.index(
 assert "mov dx, UART_IER" in serial_init and "xor al, al" in serial_init
 assert "global serial_ready" in SERIAL_ASM and "serial_ready_end:" in SERIAL_ASM
 assert "exception_halt_message_end:" in DESCRIPTORS
+assert "exception_cs_diagnostic_end:" in DESCRIPTORS
 assert "nmi_exception_message_end:" in DESCRIPTORS
 assert "Project Assembly: NMI vector 2 dispatched" in DESCRIPTORS
 assert "mce_exception_message_end:" in DESCRIPTORS
