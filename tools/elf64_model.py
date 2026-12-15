@@ -1854,6 +1854,8 @@ class BootstrapSyscallState:
             is_uid = syscall_number == LINUX_SYS_SETFSUID
             slot = 0 if is_uid else 1
             ident, old = arg0 & 0xFFFFFFFF, self.fsids[slot]
+            if ident == 0xFFFFFFFF:
+                return BootstrapSyscallResult(True, return_value=old)
             ids = self.uids if is_uid else self.gids
             if self.cap_effective >> (LINUX_CAP_SETUID if is_uid else LINUX_CAP_SETGID) & 1 or ident in ids + [old]:
                 self.fsids[slot] = ident
@@ -1864,6 +1866,8 @@ class BootstrapSyscallState:
             # saved ID follows the new effective when real is set or the
             # effective ID moves away from the old real ID.
             r, e = arg0 & 0xFFFFFFFF, arg1 & 0xFFFFFFFF
+            if r == e == 0xFFFFFFFF:
+                return BootstrapSyscallResult(True, return_value=0)
             is_uid = syscall_number == LINUX_SYS_SETREUID
             ids = self.uids if is_uid else self.gids
             old = list(ids)
@@ -1892,6 +1896,8 @@ class BootstrapSyscallState:
             # CAP_SETUID/CAP_SETGID each new ID must be one of the current
             # three. Capabilities follow the setuid rules.
             new = [a & 0xFFFFFFFF for a in (arg0, arg1, arg2)]
+            if new == [0xFFFFFFFF] * 3:
+                return BootstrapSyscallResult(True, return_value=0)
             is_uid = syscall_number == LINUX_SYS_SETRESUID
             ids = self.uids if is_uid else self.gids
             old = list(ids)
@@ -2206,7 +2212,10 @@ class BootstrapSyscallState:
                         break
                 else:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
-            self.groups = [int.from_bytes(data[i:i + 4], "little") for i in range(0, len(data), 4)]
+            groups = [int.from_bytes(data[i:i + 4], "little") for i in range(0, len(data), 4)]
+            if 0xFFFFFFFF in groups:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            self.groups = groups
             return BootstrapSyscallResult(True, return_value=0)
         if syscall_number in (LINUX_SYS_GETRESUID, LINUX_SYS_GETRESGID):
             # M267: real, effective and saved IDs (M295: as setuid/setgid left them).

@@ -1389,6 +1389,18 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(self._dispatch(state, syscall_number=157, arg0=42, arg1=0, arg2=0).return_value, 1)
         self.assertEqual(self._dispatch(state, syscall_number=157, arg0=42, arg1=1, arg2=0).return_value, -22)
 
+    def test_id_calls_reject_minus_one_and_keep_fsid_on_noop(self) -> None:
+        state = BootstrapSyscallState()
+        self._dispatch(state, syscall_number=122, arg0=77)
+        self.assertEqual(self._dispatch(state, syscall_number=122, arg0=0xFFFFFFFF).return_value, 77)
+        self.assertEqual(self._dispatch(state, syscall_number=122, arg0=0xFFFFFFFF).return_value, 77)
+        self._dispatch(state, syscall_number=117, arg0=0xFFFFFFFF, arg1=0xFFFFFFFF, arg2=0xFFFFFFFF)
+        self._dispatch(state, syscall_number=113, arg0=0xFFFFFFFF, arg1=0xFFFFFFFF)
+        self.assertEqual(state.fsids[0], 77)
+        mem = {0x8000: (5).to_bytes(4, "little") + (0xFFFFFFFF).to_bytes(4, "little")}
+        self.assertEqual(self._dispatch(state, syscall_number=116, arg0=2, arg1=0x8000, readable_ranges=((0x8000, 0x8008),), user_memory=mem).return_value, -22)
+        self.assertEqual(state.groups, [])
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

@@ -9291,6 +9291,15 @@ kernel_user_exit_handler:
     call kernel_user_range_readable
     test eax, eax
     jz .sys_misc_efault
+    ; M304: a -1 gid anywhere in the list is -EINVAL, list unchanged.
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov ecx, r13d
+.sys_setgroups_scan:
+    cmp dword [rsi], -1
+    je .sys_dup_einval
+    add rsi, 4
+    dec ecx
+    jnz .sys_setgroups_scan
     mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
     lea rdi, [rel kernel_user_groups]
     mov ecx, r13d
@@ -9433,6 +9442,8 @@ kernel_user_exit_handler:
 .sys_setfsid_kind:
     mov r13d, [r11]
     mov edx, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp edx, -1
+    je .sys_setfsid_done
     bt rax, rcx
     jc .sys_setfsid_set
     cmp edx, r13d
@@ -9455,6 +9466,11 @@ kernel_user_exit_handler:
     ; only to old real/effective, effective to any old ID (else -EPERM).
     ; Saved follows the new effective when real is set or the effective
     ; moves away from the old real. Capabilities follow the setuid rules.
+    ; M304: setre*id(-1, -1) changes nothing (fs ID kept).
+    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    and eax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    cmp eax, -1
+    je .sys_ret_zero
     call kernel_user_caps_load
     mov r15, rax
     mov r11, rdx
@@ -9513,6 +9529,12 @@ kernel_user_exit_handler:
     ; M297: setresuid/setresgid(r, e, s); -1 keeps an ID. Without
     ; CAP_SETUID/CAP_SETGID each new ID must be one of the current three
     ; (else -EPERM). Capabilities then follow the setuid rules below.
+    ; M304: setres*id(-1, -1, -1) changes nothing (fs ID kept).
+    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    and eax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    and eax, [rbx + IRQ_FRAME_RDX_OFFSET]
+    cmp eax, -1
+    je .sys_ret_zero
     call kernel_user_caps_load
     mov r15, rax                        ; effective
     mov r11, rdx                        ; permitted
