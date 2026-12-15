@@ -5,11 +5,13 @@ Implemented the first real directory-descriptor slice on top of the Stage 5
 ext4/NVMe cache.
 
 - NVMe initialization now identifies namespace 1 before issuing any I/O
-  queue commands. It validates NSZE/NCAP and NSFEAT (including the thin-
-  provisioning relationship and reserved bits), then checks the active
-  formatted LBA entry (512-byte data, zero metadata, no extended metadata).
-  The ext4 mount requires its complete block range to fit both the namespace's
-  addressable size (NSZE) and allocatable capacity (NCAP).
+  queue commands. It validates NSZE/NCAP/NUSE, requiring NUSE <= NCAP <= NSZE,
+  and validates NSFEAT (including that NCAP equals NSZE when THINP is clear and
+  reserved bits are zero). It then checks the active formatted LBA entry
+  (512-byte data, zero metadata, no extended metadata). Ext4 filesystem address
+  ranges are bounded by NSZE; NCAP is treated as an allocation ceiling, not an
+  address-space limit, so valid thin-provisioned namespaces are not rejected
+  solely because NCAP is smaller than NSZE.
 - The boot-time ext4 walk now validates the root inode as a directory, retains
   its mode, uid/gid, link count, block count and size, and caches its first
   directory block. Root directory size must fit that one cached block. The
@@ -73,10 +75,10 @@ ext4/NVMe cache.
   regular-file slots in both opening orders, check that further opens return
   `EMFILE` without leaking an fd, and verify both a directory slot and the
   high-index regular-file slot are released and reused after close.
-- Host reference tests validate NVMe Identify Namespace NSZE/NCAP/NSFEAT
-  consistency, thin-provisioned allocatable-capacity bounds, LBAF selection,
-  reserved and metadata settings, 512-byte LBA size, namespace activation, and
-  ext4-volume capacity boundaries. They also cover ext4 block-to-LBA bounds, filesystem-end
+- Host reference tests validate NVMe Identify Namespace NSZE/NCAP/NUSE
+  consistency, NUSE <= NCAP, THINP-dependent NSZE/NCAP equality, thin namespace
+  address ranges larger than NCAP, LBAF selection, reserved/metadata settings,
+  512-byte LBA size, namespace activation, and ext4-volume boundaries. They also cover ext4 block-to-LBA bounds, filesystem-end
   boundaries and arithmetic overflow, alongside
   inline extent entry counts/capacity, depth, logical start, initialized length,
   and nonzero physical start. They also cover relative openat, dot-prefixes, repeated
@@ -103,12 +105,12 @@ malformed-hit, and malformed-miss cases. This probe is supplemental and is not
 a run of the repository reference-model test suite.
 
 Supplemental standalone Python probes passed 18 inline-extent assertions,
-13 block-to-LBA assertions, and 26 namespace-format/capacity assertions. The
-namespace cases include thin-provisioned NCAP below NSZE, rejection when the
-filesystem exceeds NCAP, the required NSFEAT/THINP consistency, reserved-bit
-rejection, active LBAF selection, metadata settings, 512-byte sectors, and
-filesystem/namespace boundaries. These probes did not run the repository
-reference-model test suite.
+13 block-to-LBA assertions, and 28 namespace-format/capacity assertions. The
+namespace cases include NUSE <= NCAP <= NSZE, THINP-dependent NSZE/NCAP
+consistency, a thin-provisioned filesystem address range larger than NCAP,
+NSZE overflow rejection, reserved-bit rejection, active LBAF selection,
+metadata settings, and 512-byte sectors. These probes did not run the
+repository reference-model test suite.
 
 Validation note: this environment has no local repository checkout, NASM,
 QEMU or OVMF. The new host tests, `make check`, native build and QEMU boot

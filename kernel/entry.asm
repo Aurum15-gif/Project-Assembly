@@ -3449,7 +3449,10 @@ kernel_idle:
     jz .nvme_admin_failed
     cmp rcx, rax
     ja .nvme_admin_failed
-    mov [rel nvme_namespace_capacity], rcx
+    ; Namespace utilization must never exceed its allocatable capacity.
+    mov rdx, [rel nvme_identify_buffer + NVME_NS_NUSE]
+    cmp rdx, rcx
+    ja .nvme_admin_failed
     ; NSFEAT[7:5] are reserved. A smaller NCAP is legal only with THINP.
     test byte [rel nvme_identify_buffer + NVME_NS_NSFEAT], 0xE0
     jnz .nvme_admin_failed
@@ -5889,9 +5892,8 @@ ext4_read_hello:
     jnz .hello_fail_1
     cmp rax, [rel nvme_namespace_lba_count]
     ja .hello_fail_1
-    cmp rax, [rel nvme_namespace_capacity]
-    ja .hello_fail_1
-    ; The group descriptor table follows the superblock's block.
+    ; NCAP counts allocated LBAs, not the namespace's addressable LBA range.
+    ; The ext4 filesystem's block address space is bounded by NSZE above.
     mov esi, [rsi + EXT4_SB_FIRST_DATA_BLOCK]
     inc esi
     lea rdi, [rel ext4_gdt_block]
@@ -14692,8 +14694,6 @@ alignb 8
 nvme_cap_value:
     resq 1
 nvme_namespace_lba_count:
-    resq 1
-nvme_namespace_capacity:
     resq 1
 nvme_map_page_physical:
     resq 1

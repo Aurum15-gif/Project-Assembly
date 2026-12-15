@@ -3133,6 +3133,7 @@ class BootstrapSyscallTests(unittest.TestCase):
             *,
             nsze: int = 32768,
             ncap: int = 32768,
+            nuse: int = 0,
             maximum_format: int = 0,
             format_index: int = 0,
             extended_metadata: bool = False,
@@ -3143,7 +3144,7 @@ class BootstrapSyscallTests(unittest.TestCase):
             reserved_namespace_features: int = 0,
         ) -> bytes:
             data = bytearray(4096)
-            struct.pack_into("<QQ", data, 0, nsze, ncap)
+            struct.pack_into("<QQQ", data, 0, nsze, ncap, nuse)
             data[24] = int(thin_provisioning) | (reserved_namespace_features & 0xE0)
             data[25] = maximum_format
             flbas = format_index & 0x0F
@@ -3176,11 +3177,33 @@ class BootstrapSyscallTests(unittest.TestCase):
             linux_ext4_validate_nvme_namespace(namespace(nsze=32767), 4096, 8),
             -LINUX_EIO,
         )
-        # Thin provisioning may reduce NCAP, but the complete filesystem must
-        # still fit within that allocatable limit, not merely addressable NSZE.
+        # NCAP is an allocation ceiling, not the addressable LBA range.
+        # A thin-provisioned filesystem may span more logical blocks than NCAP.
         self.assertEqual(
             linux_ext4_validate_nvme_namespace(
                 namespace(nsze=32768, ncap=16000, thin_provisioning=True), 2001, 8
+            ),
+            32768,
+        )
+        # Namespace utilization must not exceed its allocatable capacity.
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(
+                namespace(nsze=32768, ncap=16000, nuse=16001, thin_provisioning=True),
+                2001, 8,
+            ),
+            -LINUX_EIO,
+        )
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(
+                namespace(nsze=32768, ncap=16000, nuse=16000, thin_provisioning=True),
+                2001, 8,
+            ),
+            32768,
+        )
+        # The addressable NSZE still bounds the complete ext4 block range.
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(
+                namespace(nsze=32768, ncap=16000, thin_provisioning=True), 4097, 8
             ),
             -LINUX_EIO,
         )
