@@ -3021,7 +3021,7 @@ kernel_idle:
     jne .elf64_plan_failed
     cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.file_size], ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE
     jne .elf64_plan_failed
-    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.memory_size], 16
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.memory_size], ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE
     jne .elf64_plan_failed
     cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.flags], (ELF64_PF_R | ELF64_PF_X)
     jne .elf64_plan_failed
@@ -5824,7 +5824,7 @@ serial_kernel_elf64_initial_stack_diag_stage:
 serial_kernel_elf64_backing_failed:
     db 'Project Assembly: ELF64 physical backing population failed; status (hex): ', 0
 serial_kernel_elf64_process_map_ready:
-    db 'Project Assembly: ELF64 process root has verified supervisor direct-map and boot-continuity mappings plus user image and guarded stack; CR3 unchanged; CPL3 remains disabled', 13, 10, 0
+    db 'Project Assembly: ELF64 process root has verified supervisor direct-map and boot-continuity mappings plus user image and guarded stack; CPL3 smoke follows', 13, 10, 0
 serial_kernel_elf64_user_stack_ready:
     db 'Project Assembly: ELF64 user stack verified as 16 KiB RW+NX with a non-present lower guard page and 16-byte-aligned top', 13, 10, 0
 serial_kernel_elf64_cpl3_roundtrip_ready:
