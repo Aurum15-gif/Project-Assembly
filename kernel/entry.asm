@@ -5757,8 +5757,12 @@ ext4_load_inode:
     div dword [rel ext4_inodes_per_group]
     ; EAX = group, EDX = index within group
     mov r8d, edx
-    imul eax, [rel ext4_desc_size]
-    cmp eax, [rel ext4_block_size]
+    ; Group indexes are untrusted 32-bit values. A 32-bit IMUL could wrap a
+    ; distant group back into the cached descriptor block.
+    mov ecx, [rel ext4_desc_size]
+    imul rax, rcx
+    mov ecx, [rel ext4_block_size]
+    cmp rax, rcx
     jae .inode_fail
     lea r9, [rel ext4_gdt_block]
     add r9, rax
@@ -5770,11 +5774,15 @@ ext4_load_inode:
     or rsi, rax
 .inode_table_ready:
     mov eax, r8d
-    imul eax, [rel ext4_inode_size]
+    mov ecx, [rel ext4_inode_size]
+    imul rax, rcx
     xor edx, edx
-    div dword [rel ext4_block_size]
-    ; EAX = block within table, EDX = byte offset within that block
+    mov ecx, [rel ext4_block_size]
+    div rcx
+    ; RAX = block within table, RDX = byte offset within that block.
+    ; Reject a wrapped physical inode-table block before ext4_read_block.
     add rsi, rax
+    jc .inode_fail
     mov [rel ext4_inode_offset], edx
     lea rdi, [rel ext4_inode_block]
     call ext4_read_block
@@ -5866,14 +5874,34 @@ ext4_read_hello:
     movzx eax, word [rsi + EXT4_SB_INODE_SIZE]
     cmp eax, 128
     jb .hello_fail_1
+    cmp eax, [rel ext4_block_size]
+    ja .hello_fail_1
     mov [rel ext4_inode_size], eax
+    ; An inode record must fit in one block. This also keeps the computed
+    ; within-block offset from crossing into the next inode-table block.
+    mov ecx, eax
+    mov eax, [rel ext4_block_size]
+    xor edx, edx
+    div ecx
+    test edx, edx
+    jnz .hello_fail_1
     mov dword [rel ext4_desc_size], 32
     test dword [rsi + EXT4_SB_FEATURE_INCOMPAT], EXT4_FEATURE_INCOMPAT_64BIT
     jz .hello_desc_ready
     movzx eax, word [rsi + EXT4_SB_DESC_SIZE]
     cmp eax, 64
     jb .hello_fail_1
-    mov [rel ext4_desc_size], eax
+    cmp eax, [rel ext4_block_size]
+    ja .hello_fail_1
+    test eax, 7
+    jnz .hello_fail_1
+    mov ecx, eax
+    mov eax, [rel ext4_block_size]
+    xor edx, edx
+    div ecx
+    test edx, edx
+    jnz .hello_fail_1
+    mov [rel ext4_desc_size], ecx
 .hello_desc_ready:
     mov eax, [rel ext4_block_size]
     cmp eax, 4096                               ; buffers are one page each
