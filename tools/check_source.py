@@ -2821,5 +2821,5 @@ for _token in ("MSR_EFER", "EFER_SCE", "MSR_STAR", "MSR_LSTAR", "MSR_SFMASK", "l
     if _token not in _syscall_init:
         raise AssertionError(f"SYSCALL MSR setup is missing {_token}")
 _fixture = (ROOT / "kernel/elf64.asm").read_text()
-if _fixture.count("db 0x0F, 0x05") != 3 or "db 0xCD, 0x80" in _fixture:
-    raise AssertionError("The user fixture must issue its write, getpid, and exit with SYSCALL")
+if _fixture.count("db 0x0F, 0x05") != 4 or "db 0xCD, 0x80" in _fixture:
+    raise AssertionError("The user fixture must issue its write, getpid, uname, and exit with SYSCALL")

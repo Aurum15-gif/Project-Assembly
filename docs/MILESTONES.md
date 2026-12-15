@@ -244,3 +244,4 @@ Notes:
 | M229 | Identity syscalls for the single process: getpid/gettid return 1; getppid, getuid, getgid, geteuid, getegid return 0 | main commits |
 | M230 | brk query: returns the page-aligned end of the image PT_LOADs (stack excluded); growth requests get the unchanged break, the Linux failure convention | main commits |
 | M231 | The CPL3 fixture now calls getpid and traps unless it returns 1, so QEMU boot tests exercise the identity syscalls end to end | main commits |
+| M232 | uname writes a Linux struct utsname (sysname Linux, machine x86_64) into a writable user PT_LOAD, else -EFAULT; the fixture calls it on its stack | main commits |

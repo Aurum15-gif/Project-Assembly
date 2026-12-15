@@ -688,7 +688,7 @@ class BootstrapSyscallTests(unittest.TestCase):
     PROCESS_ROOT_PA = 0x900000
     TEXT_START = ELF64_BOOTSTRAP_TEST_ENTRY_VA
     TEXT_END = ELF64_BOOTSTRAP_TEST_ENTRY_VA + ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE
-    TEXT = bytes(0x40) + ELF64_BOOTSTRAP_TEST_HELLO_BUFFER
+    TEXT = bytes(0x80) + ELF64_BOOTSTRAP_TEST_HELLO_BUFFER
 
     def _dispatch(self, state, **overrides):
         args = {
@@ -710,9 +710,9 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertTrue(written.accepted)
         self.assertEqual(written.return_value, ELF64_BOOTSTRAP_TEST_HELLO_LENGTH)
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x48)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x88)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x37)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x55)
         exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
         self.assertEqual(exited.exit_status, 42)
         self.assertTrue(state.exited)
@@ -768,6 +768,18 @@ class BootstrapSyscallTests(unittest.TestCase):
                 state = BootstrapSyscallState(initial_break=0x401000)
                 result = self._dispatch(state, syscall_number=12, arg0=request)
                 self.assertEqual(result.return_value, 0x401000)
+
+    def test_uname_fills_a_writable_buffer_or_faults(self) -> None:
+        stack = (0x70000000, 0x70004000)
+        ok = self._dispatch(BootstrapSyscallState(), syscall_number=63, arg0=0x70003000, writable_ranges=(stack,))
+        self.assertEqual(ok.return_value, 0)
+        self.assertEqual(len(ok.output), 390)
+        self.assertEqual(ok.output[:6], b"Linux\0")
+        self.assertEqual(ok.output[4 * 65:4 * 65 + 7], b"x86_64\0")
+        for address in (0x70004000 - 389, self.TEXT_START, 0):
+            with self.subTest(address=address):
+                bad = self._dispatch(BootstrapSyscallState(), syscall_number=63, arg0=address, writable_ranges=(stack,))
+                self.assertEqual(bad.return_value, -LINUX_EFAULT)
 
     def test_exit_and_exit_group_keep_the_low_eight_bits(self) -> None:
         for number in (LINUX_SYS_EXIT, LINUX_SYS_EXIT_GROUP):
