@@ -1484,6 +1484,14 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.pipes, {})
         self.assertIn(0, state.fds)
 
+    def test_preadv_and_pwritev_cannot_seek(self) -> None:
+        for number in (295, 296):
+            with self.subTest(number=number):
+                d = lambda fd, pos: self._dispatch(BootstrapSyscallState(), syscall_number=number, arg0=fd, arg1=0, arg2=1, arg3=pos).return_value
+                self.assertEqual(d(1, 0), -29)
+                self.assertEqual(d(7, 0), -9)
+                self.assertEqual(d(7, (1 << 64) - 1), -22)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):
