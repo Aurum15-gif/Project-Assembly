@@ -3139,9 +3139,12 @@ class BootstrapSyscallTests(unittest.TestCase):
             metadata_size: int = 0,
             data_size_shift: int = 9,
             reserved_bits: int = 0,
+            thin_provisioning: bool = False,
+            reserved_namespace_features: int = 0,
         ) -> bytes:
             data = bytearray(4096)
             struct.pack_into("<QQ", data, 0, nsze, ncap)
+            data[24] = int(thin_provisioning) | (reserved_namespace_features & 0xE0)
             data[25] = maximum_format
             flbas = format_index & 0x0F
             if extended_metadata:
@@ -3154,7 +3157,9 @@ class BootstrapSyscallTests(unittest.TestCase):
 
         self.assertEqual(linux_ext4_validate_nvme_namespace(namespace(), 4096, 8), 32768)
         self.assertEqual(
-            linux_ext4_validate_nvme_namespace(namespace(nsze=32768, ncap=16000), 2000, 8),
+            linux_ext4_validate_nvme_namespace(
+                namespace(nsze=32768, ncap=16000, thin_provisioning=True), 2000, 8
+            ),
             32768,
         )
         self.assertEqual(
@@ -3171,6 +3176,21 @@ class BootstrapSyscallTests(unittest.TestCase):
             linux_ext4_validate_nvme_namespace(namespace(nsze=32767), 4096, 8),
             -LINUX_EIO,
         )
+        # Thin provisioning may reduce NCAP, but the complete filesystem must
+        # still fit within that allocatable limit, not merely addressable NSZE.
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(
+                namespace(nsze=32768, ncap=16000, thin_provisioning=True), 2001, 8
+            ),
+            -LINUX_EIO,
+        )
+        # A smaller NCAP is inconsistent unless the THINP feature is set.
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(
+                namespace(nsze=32768, ncap=16000), 2000, 8
+            ),
+            -LINUX_EIO,
+        )
         invalid_namespaces = (
             namespace(nsze=0),
             namespace(ncap=0),
@@ -3181,6 +3201,9 @@ class BootstrapSyscallTests(unittest.TestCase):
             namespace(reserved_bits=0x20),
             namespace(reserved_bits=0x40),
             namespace(reserved_bits=0x80),
+            namespace(reserved_namespace_features=0x20),
+            namespace(reserved_namespace_features=0x40),
+            namespace(reserved_namespace_features=0x80),
             namespace(metadata_size=8),
             namespace(data_size_shift=12),
         )

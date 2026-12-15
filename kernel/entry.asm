@@ -3449,6 +3449,15 @@ kernel_idle:
     jz .nvme_admin_failed
     cmp rcx, rax
     ja .nvme_admin_failed
+    mov [rel nvme_namespace_capacity], rcx
+    ; NSFEAT[7:5] are reserved. A smaller NCAP is legal only with THINP.
+    test byte [rel nvme_identify_buffer + NVME_NS_NSFEAT], 0xE0
+    jnz .nvme_admin_failed
+    test byte [rel nvme_identify_buffer + NVME_NS_NSFEAT], 0x01
+    jnz .nvme_namespace_thin_ok
+    cmp rcx, rax
+    jne .nvme_admin_failed
+.nvme_namespace_thin_ok:
     mov [rel nvme_namespace_lba_count], rax
 
     ; NVMe 1.4 FLBAS[7:5] is reserved, and bit 4 selects extended metadata.
@@ -5879,6 +5888,8 @@ ext4_read_hello:
     test rdx, rdx
     jnz .hello_fail_1
     cmp rax, [rel nvme_namespace_lba_count]
+    ja .hello_fail_1
+    cmp rax, [rel nvme_namespace_capacity]
     ja .hello_fail_1
     ; The group descriptor table follows the superblock's block.
     mov esi, [rsi + EXT4_SB_FIRST_DATA_BLOCK]
@@ -14681,6 +14692,8 @@ alignb 8
 nvme_cap_value:
     resq 1
 nvme_namespace_lba_count:
+    resq 1
+nvme_namespace_capacity:
     resq 1
 nvme_map_page_physical:
     resq 1

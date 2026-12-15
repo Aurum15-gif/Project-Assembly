@@ -5,10 +5,11 @@ Implemented the first real directory-descriptor slice on top of the Stage 5
 ext4/NVMe cache.
 
 - NVMe initialization now identifies namespace 1 before issuing any I/O
-  queue commands. It requires a non-empty namespace, validates the active
-  formatted LBA entry (512-byte data, zero metadata, no extended metadata), and
-  caches NSZE. The ext4 mount rejects a filesystem whose complete block range
-  exceeds the namespace's logical-block count.
+  queue commands. It validates NSZE/NCAP and NSFEAT (including the thin-
+  provisioning relationship and reserved bits), then checks the active
+  formatted LBA entry (512-byte data, zero metadata, no extended metadata).
+  The ext4 mount requires its complete block range to fit both the namespace's
+  addressable size (NSZE) and allocatable capacity (NCAP).
 - The boot-time ext4 walk now validates the root inode as a directory, retains
   its mode, uid/gid, link count, block count and size, and caches its first
   directory block. Root directory size must fit that one cached block. The
@@ -72,9 +73,10 @@ ext4/NVMe cache.
   regular-file slots in both opening orders, check that further opens return
   `EMFILE` without leaking an fd, and verify both a directory slot and the
   high-index regular-file slot are released and reused after close.
-- Host reference tests validate NVMe Identify Namespace LBAF selection, reserved
-  and metadata settings, 512-byte LBA size, namespace activation, and ext4-volume
-  capacity boundaries. They also cover ext4 block-to-LBA bounds, filesystem-end
+- Host reference tests validate NVMe Identify Namespace NSZE/NCAP/NSFEAT
+  consistency, thin-provisioned allocatable-capacity bounds, LBAF selection,
+  reserved and metadata settings, 512-byte LBA size, namespace activation, and
+  ext4-volume capacity boundaries. They also cover ext4 block-to-LBA bounds, filesystem-end
   boundaries and arithmetic overflow, alongside
   inline extent entry counts/capacity, depth, logical start, initialized length,
   and nonzero physical start. They also cover relative openat, dot-prefixes, repeated

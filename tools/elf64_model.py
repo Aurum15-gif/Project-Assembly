@@ -1261,6 +1261,11 @@ def linux_ext4_validate_nvme_namespace(
     namespace_capacity = int.from_bytes(identify_data[8:16], "little")
     if not namespace_size or not namespace_capacity or namespace_capacity > namespace_size:
         return -LINUX_EIO
+    namespace_features = identify_data[24]
+    if namespace_features & 0xE0:  # NVMe 1.4 reserved NSFEAT bits
+        return -LINUX_EIO
+    if not (namespace_features & 0x01) and namespace_capacity != namespace_size:
+        return -LINUX_EIO
     maximum_format = identify_data[25]
     if maximum_format > 15:
         return -LINUX_EIO
@@ -1276,7 +1281,11 @@ def linux_ext4_validate_nvme_namespace(
     if metadata_size != 0 or data_size_shift != 9:
         return -LINUX_EIO
     filesystem_lbas = filesystem_block_count * lbas_per_filesystem_block
-    if filesystem_lbas > 0xFFFFFFFFFFFFFFFF or filesystem_lbas > namespace_size:
+    if (
+        filesystem_lbas > 0xFFFFFFFFFFFFFFFF
+        or filesystem_lbas > namespace_size
+        or filesystem_lbas > namespace_capacity
+    ):
         return -LINUX_EIO
     return namespace_size
 

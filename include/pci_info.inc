@@ -81,6 +81,7 @@ endstruc
 %define NVME_ADMIN_IDENTIFY   0x06
 %define NVME_NS_NSZE            0x00
 %define NVME_NS_NCAP            0x08
+%define NVME_NS_NSFEAT          0x18
 %define NVME_NS_NLBAF           0x19
 %define NVME_NS_FLBAS           0x1A
 %define NVME_NS_LBAF            0x80
