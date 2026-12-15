@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_MOUNT_SETATTR,
     LINUX_SYS_FACCESSAT2,
     LINUX_SYS_FCHMODAT2,
     LINUX_ESTALE,
@@ -91,6 +92,7 @@ from elf64_model import (
     ELF64_BOOTSTRAP_TEST_STDOUT_FD,
     LINUX_EBADF,
     LINUX_EFAULT,
+    LINUX_E2BIG,
     LINUX_ENOMEM,
     LINUX_ESRCH,
     LINUX_ESPIPE,
@@ -1884,6 +1886,16 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(LINUX_SYS_FCHMODAT2, arg1=0x7000_0000, arg2=0o644, arg3=0x100), -LINUX_ENOENT)
         self.assertEqual(call(LINUX_SYS_FCHMODAT2, arg1=0x7000_0000, arg3=0x200), -LINUX_EINVAL)
         self.assertEqual(call(LINUX_SYS_FCHMODAT2, arg1=0x6000_0000), -LINUX_EFAULT)
+
+    def test_mount_setattr_with_nothing_mounted(self) -> None:
+        state = BootstrapSyscallState()
+        path = {0x7000_0000: b"/mnt\0" + bytes(0xFFB)}
+        call = lambda **kw: self._dispatch(state, syscall_number=LINUX_SYS_MOUNT_SETATTR, readable_ranges=((0x7000_0000, 0x7000_1000),), user_memory=path, **{"arg2": 0, **kw}).return_value
+        self.assertEqual(call(arg1=0x7000_0000, arg2=0x8000, arg3=0x7000_0100, arg4=32), -LINUX_ENOENT)
+        self.assertEqual(call(arg1=0x7000_0000, arg2=1, arg3=0x7000_0100, arg4=32), -LINUX_EINVAL)
+        self.assertEqual(call(arg1=0x7000_0000, arg3=0x7000_0100, arg4=24), -LINUX_EINVAL)
+        self.assertEqual(call(arg1=0x7000_0000, arg3=0x7000_0100, arg4=4097), -LINUX_E2BIG)
+        self.assertEqual(call(arg1=0x7000_0000, arg3=0x6000_0000, arg4=32), -LINUX_EFAULT)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

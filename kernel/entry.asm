@@ -7274,6 +7274,8 @@ kernel_user_exit_handler:
     je .sys_faccessat2
     cmp rax, LINUX_SYS_FCHMODAT2
     je .sys_fchmodat2
+    cmp rax, LINUX_SYS_MOUNT_SETATTR
+    je .sys_mount_setattr
     cmp rax, LINUX_SYS_NAME_TO_HANDLE_AT
     je .sys_name_to_handle_at
     cmp rax, LINUX_SYS_OPEN_BY_HANDLE_AT
@@ -8422,6 +8424,28 @@ kernel_user_exit_handler:
     jnz .sys_dup_einval
     test dword [rbx + IRQ_FRAME_R10_OFFSET], ~0x1300
     jnz .sys_dup_einval
+    jmp .sys_path_rsi_enoent
+.sys_mount_setattr:
+    ; M343: mount_setattr(dirfd, path, flags, uattr, usize). Lookup flags
+    ; beyond AT_SYMLINK_NOFOLLOW|AT_NO_AUTOMOUNT|AT_EMPTY_PATH|AT_RECURSIVE
+    ; or a size below MOUNT_ATTR_SIZE_VER0 (32) are -EINVAL; a size past a
+    ; page is -E2BIG; the attr must be readable (-EFAULT); the path then
+    ; ends in -ENOENT (nothing is mounted).
+    test dword [rbx + IRQ_FRAME_RDX_OFFSET], ~0x9900
+    jnz .sys_dup_einval
+    mov rsi, [rbx + IRQ_FRAME_R8_OFFSET]
+    cmp rsi, 32
+    jb .sys_dup_einval
+    cmp rsi, 4096
+    jbe .sys_mount_setattr_read
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_E2BIG
+    xor eax, eax
+    jmp .user_exit_return
+.sys_mount_setattr_read:
+    mov rdi, [rbx + IRQ_FRAME_R10_OFFSET]
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
     jmp .sys_path_rsi_enoent
 .sys_fchmodat2:
     ; M342: fchmodat2(dirfd, path, mode, flags): flags beyond
