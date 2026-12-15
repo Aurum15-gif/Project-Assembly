@@ -124,7 +124,9 @@ machine-check test does not decode MCA banks or implement recovery; NMI
 nesting, external-interrupt routing, and AP-local TSS/IST state remain
 unimplemented. The one-shot NMI return is armed only through the isolated
 test VM and is cleared before IRETQ; ordinary unarmed NMI delivery remains
-fatal. No CR3 transition is performed.
+fatal. These isolated NMI/MCE/double-fault injection paths do not change CR3.
+The ordinary boot path separately runs the M211 BSP-only user-root round trip
+described above.
 
 
 ## Fatal diagnostic output
