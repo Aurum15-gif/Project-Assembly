@@ -749,6 +749,7 @@ LINUX_SYS_FCHDIR = 81
 LINUX_SYS_SCHED_RR_GET_INTERVAL = 148
 LINUX_SYS_IOPRIO_SET = 251
 LINUX_SYS_IOPRIO_GET = 252
+LINUX_SYS_GET_ROBUST_LIST = 274
 LINUX_ENOTDIR = 20
 LINUX_SYS_CLOSE = 3
 LINUX_SYS_READ = 0
@@ -1796,6 +1797,17 @@ class BootstrapSyscallState:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+        if syscall_number == LINUX_SYS_GET_ROBUST_LIST:
+            # M294: report the head set_robust_list recorded and its 24-byte
+            # size; output is the head then the size, 8 bytes each.
+            if arg0 & 0xFFFFFFFF not in (0, LINUX_INIT_PID):
+                return BootstrapSyscallResult(True, return_value=-LINUX_ESRCH)
+            for pointer in (arg2, arg1):
+                if not any(low <= pointer and pointer + 8 <= high for low, high in writable_ranges):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            return BootstrapSyscallResult(
+                True, return_value=0,
+                output=self.robust_list_head.to_bytes(8, "little") + (24).to_bytes(8, "little"))
         if syscall_number in (LINUX_SYS_IOPRIO_GET, LINUX_SYS_IOPRIO_SET):
             # M293: one I/O priority for the one process. which is PROCESS 1,
             # PGRP 2 or USER 3; who 0 or the process (pid/pgid 1, uid 0).
