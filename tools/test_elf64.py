@@ -212,6 +212,9 @@ from elf64_model import (
     LINUX_SYS_OPEN,
     LINUX_SYS_OPENAT,
     LINUX_SYS_FSTAT,
+    LINUX_EISDIR,
+    LINUX_ENOTDIR,
+    LINUX_O_DIRECTORY,
     LINUX_SYS_LSEEK,
     LINUX_AT_FDCWD,
     LINUX_EROFS,
@@ -2913,6 +2916,67 @@ class BootstrapSyscallTests(unittest.TestCase):
             -LINUX_EOPNOTSUPP,
         )
 
+    def test_ext4_root_directory_openat_relative_and_fstat(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        memory_buffer = bytearray(0x4000)
+        memory_buffer[:2] = b"/\0"
+        memory_buffer[0x10:0x1A] = b"hello.txt\0"
+        memory = {0x70000000: bytes(memory_buffer)}
+        state = BootstrapSyscallState()
+
+        root = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(root.return_value, 3)
+        self.assertEqual(state.fd_kind[3], ("d", 0))
+        root_stat = self._dispatch(
+            state, syscall_number=LINUX_SYS_FSTAT, arg0=3,
+            arg1=0x70003000, writable_ranges=stack,
+        )
+        self.assertEqual(root_stat.return_value, 0)
+        self.assertEqual(int.from_bytes(root_stat.output[8:16], "little"), 2)
+        self.assertEqual(int.from_bytes(root_stat.output[24:28], "little") & 0o170000, 0o040000)
+
+        opened = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=3, arg1=0x70000010, arg2=0,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(opened.return_value, 4)
+        self.assertEqual(state.fd_kind[4], ("f", 0))
+        self.assertEqual(self._dispatch(
+            state, syscall_number=0, arg0=3, arg1=0x70001000,
+            arg2=1, writable_ranges=stack,
+        ).return_value, -LINUX_EISDIR)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=4, arg1=0x70000010, arg2=0,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_ENOTDIR)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=1,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_EISDIR)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=3, arg1=0x70000010, arg2=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_ENOTDIR)
+
+        self.assertEqual(self._dispatch(state, syscall_number=3, arg0=3).return_value, 0)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_FSTAT, arg0=3,
+            arg1=0x70003000, writable_ranges=stack,
+        ).return_value, -LINUX_EBADF)
+        first = self._dispatch(
+            state, syscall_number=0, arg0=4, arg1=0x70001000,
+            arg2=5, writable_ranges=stack,
+        )
+        self.assertEqual((first.return_value, first.output), (5, ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA[:5]))
+
     def test_openat_cwd_cloexec_and_read_only_error_paths(self) -> None:
         stack = ((0x70000000, 0x70004000),)
         memory = {0x70000000: b"/hello.txt\0"}
@@ -2928,7 +2992,8 @@ class BootstrapSyscallTests(unittest.TestCase):
         for flags in (1, 2):
             self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=LINUX_SYS_OPEN, arg0=0x70000000, arg1=flags, readable_ranges=stack, user_memory=memory).return_value, -LINUX_EROFS)
         self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=LINUX_SYS_OPEN, arg0=0x70000000, arg1=0x40, readable_ranges=stack, user_memory=memory).return_value, -LINUX_EINVAL)
-        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=LINUX_SYS_OPENAT, arg0=5, arg1=0x70000000, readable_ranges=stack, user_memory=memory).return_value, -LINUX_EBADF)
+        # Absolute openat paths ignore dirfd, including an otherwise-invalid fd.
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=LINUX_SYS_OPENAT, arg0=5, arg1=0x70000000, readable_ranges=stack, user_memory=memory).return_value, 3)
         self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=LINUX_SYS_OPEN, arg0=0x70000000, readable_ranges=stack, user_memory={0x70000000: b"/missing\0"}).return_value, -LINUX_ENOENT)
 
     def test_path_lookups_fail_without_a_filesystem(self) -> None:
