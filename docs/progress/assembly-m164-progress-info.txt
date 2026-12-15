@@ -1,0 +1,31 @@
+Milestone 164 — live physical-page allocator runtime smoke
+==========================================================
+
+Backfilled from the legacy milestone archive during documentation consolidation. The original summary is preserved below; this migration does not add new implementation or validation claims.
+
+The M164 working branch adds a bounded boot-time exercise of the assembled
+`page_allocator_allocate` and `page_allocator_release` APIs after the BSP mutation lock and root inventory
+are initialized. The smoke rejects a non-power-of-two alignment without
+publishing an output, allocates two contiguous pages at 2-MiB alignment,
+checks the owner record and accounting generation, proves a mismatched owner
+cannot release the extent, then releases and reallocates the same first-fit
+base to verify coalescing. The test runs before `page_access_init` so the
+registry captures the final allocator generation.
+
+The smoke is metadata-only: it never dereferences, zeros, maps, or inspects the
+returned physical pages; it does not change CR3 or TLB state.
+
+GitHub Actions run #586 (run ID 48902002836) passed on implementation/test
+commit `a06625a238b8d87006cee43343f9f571cbe4285c`. All five host-validation
+groups, native NASM assembly/link, ordinary OVMF/QEMU boot with the allocator
+smoke marker, and separate NMI, machine-check, and double-fault/IST1 delivery
+tests passed. Final CI outcome enforcement passed. This is emulated runtime
+validation only, not physical-hardware validation.
+
+
+- Added `tools/create_publish_plan.py` and the explicit `make publish-plan` target. It requires a clean, named `work/milestone-N-name` branch, a matching local milestone tag at HEAD, and one matching GitHub fetch/push repository.
+- The planner performs a bounded, read-only `git ls-remote --refs` query for only the intended branch and milestone tag. Missing refs are reported as exact refspecs; matching refs are marked already published.
+- Existing remote branches at a different commit and existing milestone tags with different tag objects block the plan. Proposed pushes use `--atomic` and an empty `--force-with-lease=<exact-ref>:` expectation for every ref being created. The empty lease is create-only compare-and-swap protection: it rejects a ref that appears after the read-only probe and never authorizes replacing an existing ref. Wildcard, bulk-tag, and tag-replacement operations are not proposed.
+- Local bare-remote integration tests execute the proposed command only against disposable repositories: the empty-remote publish succeeds; a branch created at an ancestor after planning is not advanced; and a conflicting tag appearing after planning prevents partial branch publication.
+- The output is a proposed command for human review only. It does not test write permission, execute `git push`, update refs, or alter Git configuration. The default publication preflight remains offline.
+- The checkout's current `origin` still points to a local repository bundle, so `make publish-plan` stops before network access. No hosted workflow or native build is claimed.

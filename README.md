@@ -19,7 +19,7 @@ M384 added a pinned static BusyBox fixture and a separate ext4 NVMe test image. 
 - [`docs/MILESTONES.md`](docs/MILESTONES.md) — the complete milestone index, with links to surviving detailed records.
 - [`docs/`](docs/) — subsystem contracts and design documents.
 
-Milestone progress notes are linked from the milestone index. The historical archive contains only older milestone summaries for which no individual progress note survives.
+Per-milestone implementation and validation notes are kept under `docs/progress/` and linked from the milestone index.
 
 ## Build and validation
 
