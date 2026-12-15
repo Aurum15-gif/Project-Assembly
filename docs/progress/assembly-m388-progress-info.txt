@@ -12,6 +12,10 @@ ext4/NVMe cache.
   ranges are bounded by NSZE; NCAP is treated as an allocation ceiling, not an
   address-space limit, so valid thin-provisioned namespaces are not rejected
   solely because NCAP is smaller than NSZE.
+- The ext4 reader rejects `RO_COMPAT_BIGALLOC` before inode parsing because
+  its cached extent walker uses filesystem-block addresses, while BIGALLOC
+  filesystems describe extent ranges in clusters. The reference-model test
+  rejects BIGALLOC both alone and alongside otherwise accepted features.
 - The ext4 reader now requires `EXTENTS` and allows only the layout-compatible
   incompat features it explicitly recognizes: `FILETYPE`, `EXTENTS`, `64BIT`,
   `FLEX_BG`, and `CSUM_SEED` (only when `METADATA_CSUM` is also set). The
