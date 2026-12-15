@@ -121,6 +121,12 @@ A standalone Python reproduction of the dirent scan passed valid-hit, valid-miss
 malformed-hit, and malformed-miss cases. This probe is supplemental and is not
 a run of the repository reference-model test suite.
 
+A standalone Python reproduction of the ext4 incompat-feature gate passed
+31 checks covering all 16 subsets of the supported feature mask (with and
+without the required EXTENTS bit), 13 unsupported features, and out-of-range
+feature words. This probe is supplemental and is not a run of the repository
+test suite or an assembly build.
+
 A standalone Python reproduction of Linux ext4's low/high UID/GID decoding
 and 32-bit `stat`/`statx` field serialization passed 8 assertions, including
 nonzero high halves, zero IDs, short-inode rejection, and all four output
