@@ -389,3 +389,4 @@ Notes:
 | M374 | POSIX mqueue (mq_open/unlink/timedsend/timedreceive/notify/getsetattr): no queues, O_CREAT → ENOSPC, lookup → ENOENT, fd ops → EBADF | main commits |
 | M375 | Socket syscalls without a network stack: socket/socketpair type checks then EAFNOSUPPORT; fd socket ops EBADF/ENOTSOCK | main commits |
 | M376 | iopl/ioperm: range/level EINVAL, dropping is a no-op, raising needs CAP_SYS_RAWIO (EPERM) and is never granted (EOPNOTSUPP) | main commits |
+| M377 | Legacy path-mutating calls (truncate/rename/mkdir/rmdir/link/unlink/symlink/chmod/chown/lchown): path read then ENOENT/EFAULT | main commits |

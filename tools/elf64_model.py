@@ -843,6 +843,16 @@ LINUX_SYS_SENDMMSG = 307
 LINUX_SYS_IOPL = 172
 LINUX_SYS_IOPERM = 173
 LINUX_CAP_SYS_RAWIO = 17
+LINUX_SYS_TRUNCATE = 76
+LINUX_SYS_RENAME = 82
+LINUX_SYS_MKDIR = 83
+LINUX_SYS_RMDIR = 84
+LINUX_SYS_LINK = 86
+LINUX_SYS_UNLINK = 87
+LINUX_SYS_CHMOD = 90
+LINUX_SYS_CHOWN = 92
+LINUX_SYS_LCHOWN = 94
+LINUX_SYS_SYMLINK = 88
 LINUX_ENOTSOCK = 88
 LINUX_EAFNOSUPPORT = 97
 LINUX_CAP_BPF = 39
@@ -1687,6 +1697,11 @@ class BootstrapSyscallState:
             self.exited = True
             self.exit_status = 128 + signal
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
+        if syscall_number in (LINUX_SYS_TRUNCATE, LINUX_SYS_RENAME, LINUX_SYS_MKDIR, LINUX_SYS_RMDIR, LINUX_SYS_LINK, LINUX_SYS_UNLINK, LINUX_SYS_CHMOD, LINUX_SYS_CHOWN, LINUX_SYS_LCHOWN):
+            # M377: legacy path-mutating calls; their path (first) does not resolve.
+            return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))
+        if syscall_number == LINUX_SYS_SYMLINK:
+            return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg1, readable_ranges, user_memory))
         if syscall_number in (LINUX_SYS_IOPL, LINUX_SYS_IOPERM):
             # M376: argument checks; port I/O is never granted to user space.
             if syscall_number == LINUX_SYS_IOPL:
