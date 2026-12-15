@@ -19,12 +19,14 @@ ext4/NVMe cache.
   `read`/`readv` report `EISDIR`. `poll` reports requested read/write
   readiness, `FIONREAD` reports `ENOTTY`, and
   `fcntl(F_GETFL/F_SETFL)` treats directory descriptors as read-only.
-- `openat(rootfd, "hello.txt", O_RDONLY)` resolves the existing root entry.
-  Root-relative `.` and `..` components open the root directory; nested
-  components remain unsupported. Absolute paths ignore dirfd as Linux
-  specifies; `AT_FDCWD` continues to mean the root for relative paths. A
-  non-directory dirfd returns `ENOTDIR`, and `O_DIRECTORY` on the regular
-  file returns `ENOTDIR`.
+- `openat(rootfd, "./hello.txt", O_RDONLY)` resolves the existing root
+  entry. The bounded path walker folds repeated slashes and root-relative
+  `.`/`..` components, so `.`, `./`, `../hello.txt`, and absolute paths
+  with repeated leading slashes resolve at the cached root. A trailing slash
+  on the regular file returns `ENOTDIR`; nonexistent names and traversal
+  beneath a real entry remain unsupported. Absolute paths ignore dirfd as
+  Linux specifies; `AT_FDCWD` continues to mean the root for relative paths.
+  A non-directory dirfd returns `ENOTDIR`.
 - The CPL3 regression opens the root directory, verifies both `fstat` and
   `statx(AT_EMPTY_PATH)` report inode 2, `S_IFDIR`, and link count 5, opens
   and closes `.` relative to that root fd, opens `hello.txt` relative to it,
