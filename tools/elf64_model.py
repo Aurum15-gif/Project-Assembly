@@ -751,6 +751,12 @@ LINUX_SYS_FUTEX = 202
 LINUX_SYS_SIGALTSTACK = 131
 LINUX_SYS_POLL = 7
 LINUX_SYS_GETRUSAGE = 98
+LINUX_SYS_FCNTL = 72
+LINUX_F_GETFD = 1
+LINUX_F_SETFD = 2
+LINUX_F_GETFL = 3
+LINUX_O_RDWR = 2
+LINUX_SYS_UMASK = 95
 LINUX_RUSAGE_SIZE = 144
 LINUX_RUSAGE_WHO = (0, (1 << 64) - 1, 1)  # SELF, CHILDREN (-1), THREAD
 LINUX_SYS_SCHED_GETAFFINITY = 204
@@ -822,6 +828,7 @@ class BootstrapSyscallState:
     boot_epoch_seconds: int = 0
     clear_child_tid: int = 0
     robust_list_head: int = 0
+    umask: int = 0o022
     altstack: tuple[int, int, int] = (0, 2, 0)  # (ss_sp, ss_flags, ss_size); SS_DISABLE
     rdrand_available: bool = True
 
@@ -1013,6 +1020,17 @@ class BootstrapSyscallState:
             return BootstrapSyscallResult(True, return_value=self.current_break)
         if syscall_number in LINUX_NO_FS_PATH_SYSCALLS:
             return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+        if syscall_number == LINUX_SYS_FCNTL:
+            if arg0 not in (0, 1, 2):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            if arg1 == LINUX_F_GETFL:
+                return BootstrapSyscallResult(True, return_value=LINUX_O_RDWR)
+            if arg1 in (LINUX_F_GETFD, LINUX_F_SETFD):
+                return BootstrapSyscallResult(True, return_value=0)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+        if syscall_number == LINUX_SYS_UMASK:
+            previous, self.umask = self.umask, arg0 & 0o777
+            return BootstrapSyscallResult(True, return_value=previous)
         if syscall_number == LINUX_SYS_GETRUSAGE:
             if arg0 not in LINUX_RUSAGE_WHO:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
