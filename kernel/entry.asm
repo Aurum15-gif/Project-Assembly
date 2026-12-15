@@ -7194,6 +7194,10 @@ kernel_user_exit_handler:
     je .sys_munmap
     cmp rax, LINUX_SYS_UNAME
     je .sys_uname
+    cmp rax, LINUX_SYS_FADVISE64
+    je .sys_fadvise64
+    cmp rax, LINUX_SYS_READAHEAD
+    je .sys_readahead
     cmp rax, LINUX_SYS_CHROOT
     je .sys_path_rdi_enoent
     cmp rax, LINUX_SYS_PIVOT_ROOT
@@ -7620,6 +7624,27 @@ kernel_user_exit_handler:
     mov rcx, r13
     rep movsb
     jmp .sys_ret_zero
+
+.sys_fadvise64:
+    ; M320: fadvise64(fd, offset, len, advice): a pipe is -ESPIPE; the
+    ; console and eventfds have no page cache, so -EINVAL.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jz .sys_dup_einval
+    jmp .sys_lseek
+.sys_readahead:
+    ; M320: readahead(fd, offset, count): needs a readable fd (a pipe's
+    ; write end is -EBADF); nothing open is a regular file, so -EINVAL.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    test eax, LINUX_FD_PIPE_WRITE
+    jnz .sys_ret_ebadf
+    jmp .sys_dup_einval
 
 .sys_pivot_root:
     ; M319: pivot_root(new_root, put_old) needs CAP_SYS_ADMIN; both paths

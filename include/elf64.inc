@@ -457,6 +457,8 @@ endstruc
 %define LINUX_SYS_UMOUNT2      166
 %define LINUX_SYS_PIVOT_ROOT   155
 %define LINUX_SYS_CHROOT       161
+%define LINUX_SYS_READAHEAD    187
+%define LINUX_SYS_FADVISE64    221
 %define LINUX_SYS_SWAPON       167
 %define LINUX_SYS_SWAPOFF      168
 %define LINUX_UMOUNT_FLAGS     15

@@ -332,3 +332,4 @@ Notes:
 | M317 | acct needs CAP_SYS_PACCT; acct(NULL) returns 0; a path is scanned (EFAULT/ENAMETOOLONG) and otherwise ENOENT | main commits |
 | M318 | swapon/swapoff/umount2 need CAP_SYS_ADMIN (umount2 rejects unknown flags first) and scan their path to ENOENT | main commits |
 | M319 | chroot scans its path to ENOENT; pivot_root needs CAP_SYS_ADMIN then scans new_root to ENOENT | main commits |
+| M320 | fadvise64 returns ESPIPE on pipes and EINVAL on the console/eventfds; readahead returns EBADF for closed or write-only fds and otherwise EINVAL (no regular files) | main commits |

@@ -6,6 +6,9 @@ import struct
 import unittest
 
 from elf64_model import (
+    BootstrapPipe,
+    LINUX_SYS_FADVISE64,
+    LINUX_SYS_READAHEAD,
     LINUX_SYS_CHROOT,
     LINUX_SYS_PIVOT_ROOT,
     LINUX_SYS_SWAPON,
@@ -51,6 +54,7 @@ from elf64_model import (
     ELF64_BOOTSTRAP_TEST_STDOUT_FD,
     LINUX_EBADF,
     LINUX_EFAULT,
+    LINUX_ESPIPE,
     LINUX_ENOENT,
     LINUX_EPERM,
     LINUX_ENOSYS,
@@ -1572,6 +1576,18 @@ class BootstrapSyscallTests(unittest.TestCase):
         state.cap_effective = 0
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_PIVOT_ROOT, arg0=self.TEXT_START).return_value, -LINUX_EPERM)
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_CHROOT, arg0=self.TEXT_START).return_value, -LINUX_ENOENT)
+
+    def test_fadvise64_and_readahead_have_no_page_cache(self) -> None:
+        state = BootstrapSyscallState()
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_FADVISE64, arg0=9).return_value, -LINUX_EBADF)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_FADVISE64, arg0=0).return_value, -LINUX_EINVAL)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_READAHEAD, arg0=0).return_value, -LINUX_EINVAL)
+        state.pipes[0] = BootstrapPipe(readers=0, writers=0, nonblock_read=False, nonblock_write=False)
+        state._fd_open(5, ("r", 0), False)
+        state._fd_open(6, ("w", 0), False)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_FADVISE64, arg0=5).return_value, -LINUX_ESPIPE)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_READAHEAD, arg0=5).return_value, -LINUX_EINVAL)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_READAHEAD, arg0=6).return_value, -LINUX_EBADF)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

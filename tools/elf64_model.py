@@ -780,6 +780,8 @@ LINUX_SYS_ACCT = 163
 LINUX_SYS_UMOUNT2 = 166
 LINUX_SYS_PIVOT_ROOT = 155
 LINUX_SYS_CHROOT = 161
+LINUX_SYS_READAHEAD = 187
+LINUX_SYS_FADVISE64 = 221
 LINUX_SYS_SWAPON = 167
 LINUX_SYS_SWAPOFF = 168
 LINUX_UMOUNT_FLAGS = 15
@@ -1264,6 +1266,17 @@ class BootstrapSyscallState:
             self.exit_status = arg0 & 0xFF
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
 
+        if syscall_number in (LINUX_SYS_FADVISE64, LINUX_SYS_READAHEAD):
+            # M320: no open fd is a regular file. fadvise64 on a pipe is
+            # -ESPIPE; readahead needs a readable fd.
+            if arg0 not in self.fds:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            kind = self.fd_kind[arg0]
+            if syscall_number == LINUX_SYS_FADVISE64 and kind != "console" and kind[0] in "rw":
+                return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
+            if syscall_number == LINUX_SYS_READAHEAD and kind != "console" and kind[0] == "w":
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
         if syscall_number in (LINUX_SYS_CHROOT, LINUX_SYS_PIVOT_ROOT):
             # M319: chroot looks its path up first; pivot_root needs
             # CAP_SYS_ADMIN. No directory can be found.
