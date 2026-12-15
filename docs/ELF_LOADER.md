@@ -125,40 +125,56 @@ reclaims that root without a CR3 switch. The mapping smoke also rebases the
 page-access registry to the new allocator generation while retaining the
 populated ELF frames.
 
-## M210 retained bootstrap process-root substep (in progress)
+## M210 retained bootstrap process-root foundation
 
-The current M210 substep adds a four-page (16-KiB) zero-fill stack reservation
-at `0x70000000` to the static boot fixture. Its lower guard page is
+M210 adds a four-page (16-KiB) zero-fill stack reservation at
+`0x70000000` to the static boot fixture. Its lower guard page is
 `0x6ffff000`; the exclusive initial stack top is `0x70004000`. Existing
-M208 allocation/population and M209 private-root mapping code now materialize
-and map the extent as user RW+NX. Before teardown, the process-root page-table
-walker verifies every stack leaf and requires the guard translation to be
-non-present. The boot gate also requires the computed stack top to be
-16-byte aligned.
+M208 allocation/population and M209 private-root mapping code materialize and
+map the extent as user RW+NX. The process-root walker verifies every stack leaf
+and requires the guard translation to be non-present. The computed stack top
+and initial RSP are 16-byte aligned.
 
-This is a test-fixture reservation carried as a zero-fill PT_LOAD and still
-uses PAGE_OWNER_USER_IMAGE; it is not yet a reusable process-stack allocator
-or runtime process object. The M210 frame builder writes argc=1, argv[0]="hello",
-an empty envp, and AT_PAGESZ/AT_ENTRY/AT_NULL auxv entries through the verified
-active-root writable alias, then reads back every word and the NUL-terminated
-argument string. Its initial RSP is 16-byte aligned. The BSP and AP GDTs contain
-accessed DPL3 code/data entries, and BSP startup checks the descriptor contents
-and TSS RSP0 pointer.
+This fixture reservation is a zero-fill PT_LOAD and still uses
+PAGE_OWNER_USER_IMAGE; it is not a reusable process-stack allocator or runtime
+process object. The frame builder writes argc=1, argv[0]="hello", an empty
+envp, and AT_PAGESZ/AT_ENTRY/AT_NULL through the verified active-root writable
+alias, then reads back every word and the NUL-terminated argument string. BSP
+and AP GDTs contain accessed DPL3 code/data descriptors, and BSP startup checks
+the descriptor contents and TSS RSP0 pointer.
 
-The retained process root now also receives the allocator-RAM supervisor
-direct map and boot-continuity supervisor identity mappings. They are installed
-after the user leaves by the existing inactive address-space builder; user
-ledger rows are preserved, both mapping installers share the same page-table
-allocation journal, and both supervisor mapping classes are independently
-rewalked. The process state records the active kernel-root identity and the
-persistent mapping-build proof. No user instruction has executed at CPL3. The
-root remains unsealed, registered, and inactive, with its TLB-flush-required
-state preserved. M210 is not complete.
+The retained process root also receives the allocator-RAM supervisor direct
+map and boot-continuity supervisor identity mappings. Both mapping classes are
+independently rewalked and their ledger rows are preserved. The state records
+the active kernel-root identity and persistent mapping-build proof. This
+completes the M210 process-root foundation; M211 adds a restricted transition
+smoke without turning the retained record into a general process object.
 
-The remaining M210 work is a controlled CPL3 entry and a validated
-interrupt/exception return path using the prepared GDT and TSS RSP0 stack.
-Controlled syscall/exit handling and the static-ELF hello/exit test remain
-outstanding. CR3 is unchanged.
+## M211 controlled CPL3 entry and exit (in progress)
+
+M211 replaces the old one-byte `RET` fixture with a nine-byte sequence:
+`mov eax,42; int 0x80; ud2`. The IDT keeps every other gate at DPL0 and marks
+only vector `0x80` as a DPL3 interrupt gate. The user-exit handler accepts
+only this fixed bootstrap request after checking the normalized frame's vector,
+user CS/SS, saved RIP, saved RSP, exit value, and live process-root CR3.
+
+The interrupt handler does not acquire the shared page-table lock. It rewrites
+the frame to a CPL0 continuation; IRETQ first leaves interrupt context and
+returns to that continuation on the TSS RSP0 stack. The continuation then
+switches back to the kernel root through
+`paging_root_set_switch_active_root`. That operation is restricted to one
+online BSP with no TLB-IPI sender, validates the registered active and inactive
+kernel-covered roots and both sealed PCID-0 lifecycle records, reloads CR3 with
+the no-flush bit clear, flushes global translations through CR4.PGE when
+enabled, advances the root-set generation, updates both space flush states,
+and rebases the BSP CPU-root descriptor. The process root is inactive again
+after the round trip and retains its TLB-flush-required state.
+
+The QEMU READY gate requires the one-shot status-42 round-trip marker. This is
+not a general syscall ABI, a multi-CPU process switch, recoverable user
+exceptions, a scheduler process object, or a hello-printing test. The retained
+process state remains marked not activation-ready for general scheduling.
+Stage 4 remains incomplete until a static ELF prints `hello` and exits.
 
 ## Later loader work
 
