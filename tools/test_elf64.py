@@ -966,6 +966,15 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(144, 0, 0, zero), 0)
         self.assertEqual(call(145, 0), 0)
 
+    def test_session_leader_cannot_move(self) -> None:
+        def call(number, a0=0, a1=0):
+            return self._dispatch(BootstrapSyscallState(), syscall_number=number, arg0=a0, arg1=a1).return_value
+        self.assertEqual(call(112), -1)
+        self.assertEqual(call(109, 0, 0), -1)
+        self.assertEqual(call(109, 1, 1), -1)
+        self.assertEqual(call(109, 7, 0), -3)
+        self.assertEqual(call(109, 0, 0xFFFFFFFF), -22)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

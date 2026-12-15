@@ -415,6 +415,8 @@ endstruc
 %define LINUX_SYS_SCHED_SETPARAM 142
 %define LINUX_SYS_SCHED_SETSCHEDULER 144
 %define LINUX_SCHED_RESET_ON_FORK 0x40000000
+%define LINUX_SYS_SETPGID      109
+%define LINUX_SYS_SETSID       112
 %define LINUX_O_CLOEXEC        0x80000
 %define LINUX_NSIG             64
 %define LINUX_SIG_IGN          1
