@@ -7461,6 +7461,23 @@ kernel_user_exit_handler:
     je .sys_futex2_wait
     cmp rax, LINUX_SYS_FUTEX_WAITV
     je .sys_futex_waitv
+    ; M378: *at path-mutating calls: flag checks, then the path lookup.
+    cmp rax, LINUX_SYS_MKDIRAT
+    je .sys_path_rsi_enoent
+    cmp rax, LINUX_SYS_FCHMODAT
+    je .sys_path_rsi_enoent
+    cmp rax, LINUX_SYS_RENAMEAT
+    je .sys_path_rsi_enoent
+    cmp rax, LINUX_SYS_UNLINKAT
+    je .sys_unlinkat
+    cmp rax, LINUX_SYS_RENAMEAT2
+    je .sys_renameat2
+    cmp rax, LINUX_SYS_LINKAT
+    je .sys_linkat
+    cmp rax, LINUX_SYS_FCHOWNAT
+    je .sys_fchownat
+    cmp rax, LINUX_SYS_SYMLINKAT
+    je .sys_symlinkat
     ; M377: legacy path-mutating calls: no path resolves yet.
     cmp rax, LINUX_SYS_TRUNCATE
     je .sys_path_rdi_enoent
@@ -10824,6 +10841,34 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     jmp .sys_ret_zero
 
+.sys_unlinkat:
+    ; M378: only AT_REMOVEDIR.
+    test dword [rbx + IRQ_FRAME_RDX_OFFSET], ~0x200
+    jnz .sys_dup_einval
+    jmp .sys_path_rsi_enoent
+.sys_renameat2:
+    ; M378: RENAME_NOREPLACE|EXCHANGE|WHITEOUT; NOREPLACE with EXCHANGE is invalid.
+    mov rcx, [rbx + IRQ_FRAME_R8_OFFSET]
+    test ecx, ~7
+    jnz .sys_dup_einval
+    and ecx, 3
+    cmp ecx, 3
+    je .sys_dup_einval
+    jmp .sys_path_rsi_enoent
+.sys_linkat:
+    ; M378: AT_SYMLINK_FOLLOW|AT_EMPTY_PATH.
+    test dword [rbx + IRQ_FRAME_R8_OFFSET], ~0x1400
+    jnz .sys_dup_einval
+    jmp .sys_path_rsi_enoent
+.sys_fchownat:
+    ; M378: AT_SYMLINK_NOFOLLOW|AT_EMPTY_PATH.
+    test dword [rbx + IRQ_FRAME_R8_OFFSET], ~0x1100
+    jnz .sys_dup_einval
+    jmp .sys_path_rsi_enoent
+.sys_symlinkat:
+    ; M378: symlinkat(target, newdirfd, linkpath): linkpath is RDX.
+    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    jmp .sys_path_scan_enoent
 .sys_iopl:
     ; M376: iopl(level). level > 3 -> EINVAL; 0 is a no-op; raising
     ; needs CAP_SYS_RAWIO, and user port I/O is never granted.

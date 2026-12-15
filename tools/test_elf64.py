@@ -6,6 +6,14 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_MKDIRAT,
+    LINUX_SYS_FCHOWNAT,
+    LINUX_SYS_UNLINKAT,
+    LINUX_SYS_RENAMEAT,
+    LINUX_SYS_LINKAT,
+    LINUX_SYS_SYMLINKAT,
+    LINUX_SYS_FCHMODAT,
+    LINUX_SYS_RENAMEAT2,
     LINUX_SYS_TRUNCATE,
     LINUX_SYS_RENAME,
     LINUX_SYS_MKDIR,
@@ -2373,6 +2381,21 @@ class BootstrapSyscallTests(unittest.TestCase):
             self.assertEqual(d(n, arg0=0x9000, arg1=0x1000, **mem), -LINUX_EFAULT)
         self.assertEqual(d(LINUX_SYS_SYMLINK, arg0=0x9000, arg1=0x1000, **mem), -LINUX_ENOENT)
         self.assertEqual(d(LINUX_SYS_SYMLINK, arg0=0x1000, arg1=0x9000, **mem), -LINUX_EFAULT)
+
+    def test_at_path_mutation_finds_nothing(self) -> None:
+        state = BootstrapSyscallState()
+        d = lambda n, **kw: self._dispatch(state, syscall_number=n, **kw).return_value
+        mem = dict(readable_ranges=((0x1000, 0x2000),), user_memory={0x1000: b"x\0"})
+        for n in (LINUX_SYS_MKDIRAT, LINUX_SYS_FCHMODAT, LINUX_SYS_RENAMEAT, LINUX_SYS_UNLINKAT, LINUX_SYS_RENAMEAT2, LINUX_SYS_LINKAT, LINUX_SYS_FCHOWNAT):
+            self.assertEqual(d(n, arg0=-100, arg1=0x1000, arg2=0, arg4=0, **mem), -LINUX_ENOENT)
+            self.assertEqual(d(n, arg0=-100, arg1=0x9000, arg2=0, arg4=0, **mem), -LINUX_EFAULT)
+        self.assertEqual(d(LINUX_SYS_SYMLINKAT, arg0=0x9000, arg1=-100, arg2=0x1000, **mem), -LINUX_ENOENT)
+        self.assertEqual(d(LINUX_SYS_UNLINKAT, arg0=-100, arg1=0x1000, arg2=1, **mem), -LINUX_EINVAL)
+        self.assertEqual(d(LINUX_SYS_UNLINKAT, arg0=-100, arg1=0x1000, arg2=0x200, **mem), -LINUX_ENOENT)
+        self.assertEqual(d(LINUX_SYS_RENAMEAT2, arg0=-100, arg1=0x1000, arg2=0, arg4=3, **mem), -LINUX_EINVAL)
+        self.assertEqual(d(LINUX_SYS_RENAMEAT2, arg0=-100, arg1=0x1000, arg2=0, arg4=8, **mem), -LINUX_EINVAL)
+        self.assertEqual(d(LINUX_SYS_LINKAT, arg0=-100, arg1=0x1000, arg2=0, arg4=0x100, **mem), -LINUX_EINVAL)
+        self.assertEqual(d(LINUX_SYS_FCHOWNAT, arg0=-100, arg1=0x1000, arg2=0, arg4=0x400, **mem), -LINUX_EINVAL)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
