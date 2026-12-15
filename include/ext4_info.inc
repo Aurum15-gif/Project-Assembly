@@ -36,6 +36,9 @@
 %define EXT4_INODE_GID_HI        0x7A
 %define EXT4_INODE_LINKS         0x1A
 %define EXT4_INODE_BLOCKS_LO     0x1C
+%define EXT4_INODE_BLOCKS_HI     0x74
+%define EXT4_INODE_HUGE_FILE_FL  0x00040000
+%define EXT4_FEATURE_RO_COMPAT_HUGE_FILE 0x0008
 %define EXT4_INODE_FLAGS         0x20
 %define EXT4_INODE_BLOCK         0x28
 %define EXT4_INODE_SIZE_HI       0x6C
