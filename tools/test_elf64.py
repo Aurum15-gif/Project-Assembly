@@ -902,6 +902,16 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(1, 0x10, 0x1000).return_value, -LINUX_EFAULT)
         self.assertEqual(call(1, 0x70003000, 0x1000, buf=0x70003F80).return_value, -LINUX_EFAULT)
 
+    def test_getcpu_reports_cpu_zero(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        def call(a0, a1):
+            return self._dispatch(BootstrapSyscallState(), syscall_number=309, arg0=a0, arg1=a1, arg2=0, writable_ranges=stack)
+        self.assertEqual((call(0x70003000, 0x70003004).return_value, call(0x70003000, 0x70003004).output), (0, bytes(8)))
+        self.assertEqual(call(0, 0).return_value, 0)
+        self.assertEqual(call(0x70003000, 0).output, bytes(4))
+        self.assertEqual(call(0x10, 0).return_value, -LINUX_EFAULT)
+        self.assertEqual(call(0, 0x70003FFE).return_value, -LINUX_EFAULT)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

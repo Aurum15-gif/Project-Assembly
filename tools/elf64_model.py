@@ -807,6 +807,7 @@ LINUX_AT_STATX_SYNC_TYPE = 0x6000
 LINUX_STATX_RESERVED = 0x80000000
 LINUX_STATX_BASIC_STATS = 0x7FF
 LINUX_TTY_RDEV_MAJOR = 136
+LINUX_SYS_GETCPU = 309
 LINUX_O_CLOEXEC = 0x80000
 LINUX_EMFILE = 24
 LINUX_NSIG = 64
@@ -1321,6 +1322,16 @@ class BootstrapSyscallState:
             if arg0 & 0xFFF:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             return BootstrapSyscallResult(True, return_value=0)
+        if syscall_number == LINUX_SYS_GETCPU:
+            # M272: the process runs on CPU 0, NUMA node 0; NULL pointers skip.
+            output = b""
+            for pointer in (arg0, arg1):
+                if pointer == 0:
+                    continue
+                if not any(low <= pointer and pointer + 4 <= high for low, high in writable_ranges):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT, output=output)
+                output += bytes(4)
+            return BootstrapSyscallResult(True, return_value=0, output=output)
         if syscall_number == LINUX_SYS_STATX:
             # M271: statx(dirfd, path, flags, mask, buf); same rules as M270.
             flags = arg2 & 0xFFFFFFFF

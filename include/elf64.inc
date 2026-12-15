@@ -405,6 +405,7 @@ endstruc
 %define LINUX_STATX_RESERVED   0x80000000
 %define LINUX_STATX_BASIC_STATS 0x7FF
 %define LINUX_TTY_RDEV_MAJOR   136
+%define LINUX_SYS_GETCPU       309
 %define LINUX_O_CLOEXEC        0x80000
 %define LINUX_NSIG             64
 %define LINUX_SIG_IGN          1
