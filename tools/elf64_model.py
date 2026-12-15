@@ -741,6 +741,22 @@ LINUX_EBADF = 9
 LINUX_EFAULT = 14
 LINUX_ENOSYS = 38
 LINUX_WRITE_MAX_BYTES = 4096
+LINUX_SYS_PRLIMIT64 = 302
+LINUX_ESRCH = 3
+LINUX_RLIM_NLIMITS = 16
+LINUX_RLIMIT_STACK = 3
+LINUX_RLIMIT_NOFILE = 7
+LINUX_RLIM_INFINITY = (1 << 64) - 1
+LINUX_NOFILE_LIMIT = 1024
+ELF64_BOOTSTRAP_STACK_BYTES = 4 * 0x1000
+
+
+def linux_rlimit(resource: int) -> int:
+    if resource == LINUX_RLIMIT_STACK:
+        return ELF64_BOOTSTRAP_STACK_BYTES
+    if resource == LINUX_RLIMIT_NOFILE:
+        return LINUX_NOFILE_LIMIT
+    return LINUX_RLIM_INFINITY
 
 
 @dataclass
@@ -952,6 +968,20 @@ class BootstrapSyscallState:
             if ELF64_BOOTSTRAP_HEAP_BASE <= arg0 <= ELF64_BOOTSTRAP_HEAP_LIMIT:
                 self.current_break = arg0
             return BootstrapSyscallResult(True, return_value=self.current_break)
+        if syscall_number == LINUX_SYS_PRLIMIT64:
+            if arg0 not in (0, LINUX_INIT_PID):
+                return BootstrapSyscallResult(True, return_value=-LINUX_ESRCH)
+            if arg1 >= LINUX_RLIM_NLIMITS:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg2 != 0:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+            if arg3 == 0:
+                return BootstrapSyscallResult(True, return_value=0)
+            for start, limit in writable_ranges:
+                if start <= arg3 and arg3 + 16 <= limit:
+                    value = linux_rlimit(arg1).to_bytes(8, "little")
+                    return BootstrapSyscallResult(True, return_value=0, output=value * 2)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number in (LINUX_SYS_GETPID, LINUX_SYS_GETTID):
             return BootstrapSyscallResult(True, return_value=LINUX_INIT_PID)
         if syscall_number in (

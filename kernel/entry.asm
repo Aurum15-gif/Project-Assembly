@@ -7080,6 +7080,8 @@ kernel_user_exit_handler:
     je .sys_ret_zero
     cmp rax, LINUX_SYS_GETEGID
     je .sys_ret_zero
+    cmp rax, LINUX_SYS_PRLIMIT64
+    je .sys_prlimit64
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
     xor eax, eax
     jmp .user_exit_return
@@ -7316,6 +7318,57 @@ kernel_user_exit_handler:
     mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov [rel kernel_user_clear_child_tid], rax
     jmp .sys_ret_one
+.sys_prlimit64:
+    ; M243: prlimit64(pid, resource, new, old) reports fixed limits for the
+    ; one process: RLIMIT_STACK is the mapped stack, RLIMIT_NOFILE is 1024,
+    ; the rest are RLIM_INFINITY. Limits cannot be changed yet (-EPERM).
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test rax, rax
+    jz .sys_prlimit64_pid_ok
+    cmp rax, LINUX_INIT_PID
+    je .sys_prlimit64_pid_ok
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESRCH
+    xor eax, eax
+    jmp .user_exit_return
+.sys_prlimit64_pid_ok:
+    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
+    cmp r13, LINUX_RLIM_NLIMITS
+    jb .sys_prlimit64_resource_ok
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
+    xor eax, eax
+    jmp .user_exit_return
+.sys_prlimit64_resource_ok:
+    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 0
+    je .sys_prlimit64_no_new
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EPERM
+    xor eax, eax
+    jmp .user_exit_return
+.sys_prlimit64_no_new:
+    mov r14, [rbx + IRQ_FRAME_R10_OFFSET]
+    test r14, r14
+    jz .sys_ret_zero
+    mov rdi, r14
+    mov esi, 16
+    call kernel_user_range_writable
+    test eax, eax
+    jnz .sys_prlimit64_store
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
+    xor eax, eax
+    jmp .user_exit_return
+.sys_prlimit64_store:
+    mov rax, -1
+    cmp r13, LINUX_RLIMIT_STACK
+    jne .sys_prlimit64_not_stack
+    mov eax, ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE
+.sys_prlimit64_not_stack:
+    cmp r13, LINUX_RLIMIT_NOFILE
+    jne .sys_prlimit64_write
+    mov eax, LINUX_NOFILE_LIMIT
+.sys_prlimit64_write:
+    mov [r14], rax
+    mov [r14 + 8], rax
+    jmp .sys_ret_zero
+
 .sys_set_robust_list:
     ; M236: record the robust-futex list head; the size must match the ABI.
     cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], LINUX_ROBUST_LIST_HEAD_SIZE
