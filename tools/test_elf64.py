@@ -6,6 +6,9 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_SETHOSTNAME,
+    LINUX_SYS_SETDOMAINNAME,
+    LINUX_SYS_UNAME,
     LINUX_EINVAL,
     LINUX_ENOSPC,
     LINUX_SYS_PKEY_ALLOC,
@@ -41,6 +44,7 @@ from elf64_model import (
     ELF64_BOOTSTRAP_TEST_STDOUT_FD,
     LINUX_EBADF,
     LINUX_EFAULT,
+    LINUX_EPERM,
     LINUX_ENOSYS,
     LINUX_SYS_EXIT,
     LINUX_SYS_EXIT_GROUP,
@@ -1506,6 +1510,17 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_PKEY_MPROTECT, arg0=0x1000, arg3=-1).return_value, 0)
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_PKEY_MPROTECT, arg0=0x1001, arg3=-1).return_value, -LINUX_EINVAL)
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_PKEY_MPROTECT, arg0=0x1000, arg3=1).return_value, -LINUX_EINVAL)
+
+    def test_sethostname_changes_uname(self) -> None:
+        state = BootstrapSyscallState()
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_SETHOSTNAME, arg0=self.TEXT_START, arg1=65).return_value, -LINUX_EINVAL)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_SETHOSTNAME, arg0=0, arg1=4).return_value, -LINUX_EFAULT)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_SETHOSTNAME, arg0=self.TEXT_START, arg1=4).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_SETDOMAINNAME, arg0=self.TEXT_START, arg1=0).return_value, 0)
+        self.assertEqual(state.utsname[1], self.TEXT[:4])
+        self.assertEqual(state.utsname[5], b"")
+        state.cap_effective = 0
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_SETHOSTNAME, arg0=self.TEXT_START, arg1=4).return_value, -LINUX_EPERM)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
