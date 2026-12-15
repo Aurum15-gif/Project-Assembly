@@ -1,6 +1,8 @@
 M389 — map logical blocks through ext4 extent leaves
 ===================================================
 
+- Builds on M388's bounded first-block root-directory parser, which validates
+  inode 2's directory type and the complete ext4 dirent chain.
 - Replaced the first-extent-only inode block lookup with a reusable logical
   block resolver for an inline ext4 depth-zero extent root.
 - Validate the extent magic, depth, entry count and inline capacity before
