@@ -1117,6 +1117,59 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(23, 40).return_value, 1)
         self.assertEqual(call(23, 41).return_value, -22)
 
+    def test_pipe_round_trip_and_end_rules(self) -> None:
+        low, high = 0x70000000, 0x70004000
+        memory = bytearray(high - low)
+        memory[0x3100:0x310B] = b"hello pipe!"
+        stack = ((low, high),)
+        state = BootstrapSyscallState()
+        def call(number, a0=0, a1=0, a2=0):
+            return self._dispatch(state, syscall_number=number, arg0=a0, arg1=a1, arg2=a2, readable_ranges=stack, writable_ranges=stack, user_memory={low: bytes(memory)})
+        made = call(22, 0x70003000)
+        self.assertEqual((made.return_value, made.output), (0, (3).to_bytes(4, "little") + (4).to_bytes(4, "little")))
+        self.assertEqual(call(0, 3, 0x70002000, 16).return_value, -11)
+        self.assertEqual(call(1, 4, 0x70003100, 11).return_value, 11)
+        self.assertEqual(call(1, 3, 0x70003100, 1).return_value, -9)
+        self.assertEqual(call(0, 4, 0x70002000, 1).return_value, -9)
+        part = call(0, 3, 0x70002000, 5)
+        self.assertEqual((part.return_value, part.output), (5, b"hello"))
+        self.assertEqual(call(16, 3, 0x5401, 0x70002000).return_value, -25)
+        self.assertEqual(call(72, 3, 3).return_value, 0)
+        self.assertEqual(call(72, 4, 3).return_value, 1)
+        self.assertEqual(call(33, 4, 9).return_value, 9)
+        self.assertEqual(call(3, 4).return_value, 0)
+        rest = call(0, 3, 0x70002000, 64)
+        self.assertEqual((rest.return_value, rest.output), (6, b" pipe!"))
+        self.assertEqual(call(0, 3, 0x70002000, 64).return_value, -11)
+        self.assertEqual(call(3, 9).return_value, 0)
+        self.assertEqual(call(0, 3, 0x70002000, 64).return_value, 0)
+        self.assertEqual(call(3, 3).return_value, 0)
+        self.assertEqual(state.pipes, {})
+
+    def test_pipe2_flags_limits_and_sigpipe(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        state = BootstrapSyscallState()
+        def call(number, a0=0, a1=0, a2=0):
+            return self._dispatch(state, syscall_number=number, arg0=a0, arg1=a1, arg2=a2, readable_ranges=stack, writable_ranges=stack)
+        self.assertEqual(call(293, 0x70003000, 0x4000).return_value, -22)
+        self.assertEqual(call(293, 0x10, 0).return_value, -LINUX_EFAULT)
+        made = call(293, 0x70003000, 0x80000 | 0x800)
+        self.assertEqual(made.return_value, 0)
+        self.assertEqual(call(72, 3, 1).return_value, 1)
+        self.assertEqual(call(72, 3, 3).return_value, 0x800)
+        self.assertEqual(call(72, 4, 3).return_value, 0x801)
+        for _ in range(7):
+            self.assertEqual(call(22, 0x70003000).return_value, 0)
+        self.assertEqual(call(22, 0x70003000).return_value, -23)
+        self.assertEqual(call(1, 4, 0x70003000, 4096).return_value, 4096)
+        self.assertEqual(call(1, 4, 0x70003000, 1).return_value, -11)
+        self.assertEqual(call(3, 3).return_value, 0)
+        state.sigactions[13] = (1, 0, 0, 0)
+        self.assertEqual(call(1, 4, 0x70003000, 1).return_value, -32)
+        del state.sigactions[13]
+        ended = call(1, 4, 0x70003000, 1)
+        self.assertEqual(ended.exit_status, 141)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

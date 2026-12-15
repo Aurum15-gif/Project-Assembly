@@ -6971,6 +6971,60 @@ kernel_user_fd_lowest_free:
     mov rax, rdx
     ret
 
+; M286: kernel_user_fd_acquire(ESI=state) takes a reference on the pipe
+; end the state names (nothing for the console). Clobbers RAX, RCX, RDX.
+kernel_user_fd_acquire:
+    test esi, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jz .fd_acquire_done
+    mov eax, esi
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_PIPE_SIZE
+    lea rcx, [rel kernel_user_pipes]
+    add rcx, rax
+    test esi, LINUX_FD_PIPE_READ
+    jz .fd_acquire_writer
+    inc byte [rcx + LINUX_PIPE_READERS_OFFSET]
+    ret
+.fd_acquire_writer:
+    inc byte [rcx + LINUX_PIPE_WRITERS_OFFSET]
+.fd_acquire_done:
+    ret
+
+; M286: kernel_user_fd_release(RDI=fd < 1024) closes the descriptor: drops
+; its pipe reference (freeing the pipe with its last end) and marks the
+; number free. A closed descriptor is left closed. Clobbers RAX, RCX, RDX.
+kernel_user_fd_release:
+    lea rcx, [rel kernel_user_fd_xor]
+    movzx eax, byte [rcx + rdi]
+    xor edx, edx
+    cmp rdi, 3
+    jae .fd_release_state
+    xor eax, LINUX_FD_CONSOLE
+    mov edx, LINUX_FD_CONSOLE           ; closed fds 0-2 are stored as 1
+.fd_release_state:
+    mov [rcx + rdi], dl
+    test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jz .fd_release_done
+    mov edx, eax
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_PIPE_SIZE
+    lea rcx, [rel kernel_user_pipes]
+    add rcx, rax
+    test edx, LINUX_FD_PIPE_READ
+    jz .fd_release_writer
+    dec byte [rcx + LINUX_PIPE_READERS_OFFSET]
+    jmp .fd_release_check
+.fd_release_writer:
+    dec byte [rcx + LINUX_PIPE_WRITERS_OFFSET]
+.fd_release_check:
+    cmp byte [rcx + LINUX_PIPE_READERS_OFFSET], 0
+    jne .fd_release_done
+    cmp byte [rcx + LINUX_PIPE_WRITERS_OFFSET], 0
+    jne .fd_release_done
+    mov byte [rcx + LINUX_PIPE_IN_USE_OFFSET], 0
+.fd_release_done:
+    ret
+
 ; M281: kernel_user_caps_load() -> RAX=effective, RDX=permitted,
 ; RCX=inheritable capability sets of the user process. Clobbers nothing else.
 kernel_user_caps_load:
@@ -7206,6 +7260,10 @@ kernel_user_exit_handler:
     je .sys_dup2
     cmp rax, LINUX_SYS_DUP3
     je .sys_dup3
+    cmp rax, LINUX_SYS_PIPE
+    je .sys_pipe
+    cmp rax, LINUX_SYS_PIPE2
+    je .sys_pipe2
     cmp rax, LINUX_SYS_RT_SIGPENDING
     je .sys_rt_sigpending
     cmp rax, LINUX_SYS_GETPRIORITY
@@ -8179,6 +8237,8 @@ kernel_user_exit_handler:
     test eax, eax
     jz .sys_ret_ebadf
     mov r13d, eax                       ; descriptor state
+    mov r15d, eax
+    and r15d, LINUX_FD_TYPE_MASK
     mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
     cmp rax, LINUX_F_GETFL
     je .sys_fcntl_getfl
@@ -8199,16 +8259,17 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 .sys_fcntl_setfd:
-    mov esi, LINUX_FD_CONSOLE
-    mov eax, LINUX_FD_CONSOLE | LINUX_FD_CLOEXEC_STATE
+    mov esi, r15d
+    mov eax, r15d
+    or eax, LINUX_FD_CLOEXEC_STATE
     test qword [rbx + IRQ_FRAME_RDX_OFFSET], LINUX_FD_CLOEXEC
     cmovnz esi, eax
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_store
     jmp .sys_ret_zero
 .sys_fcntl_dupfd:
-    mov r14d, LINUX_FD_CONSOLE
-    mov ecx, LINUX_FD_CONSOLE | LINUX_FD_CLOEXEC_STATE
+    xor r14d, r14d
+    mov ecx, LINUX_FD_CLOEXEC_STATE
     cmp rax, LINUX_F_DUPFD_CLOEXEC
     cmove r14d, ecx
     mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
@@ -8216,7 +8277,27 @@ kernel_user_exit_handler:
     jae .sys_dup_einval
     jmp .sys_dup_lowest
 .sys_fcntl_getfl:
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_O_RDWR
+    ; M286: the console is O_RDWR; a pipe read end O_RDONLY and a write end
+    ; O_WRONLY, with O_NONBLOCK when the pipe was made non-blocking.
+    mov eax, LINUX_O_RDWR
+    cmp r15d, LINUX_FD_CONSOLE
+    je .sys_fcntl_getfl_store
+    mov ecx, r15d
+    and ecx, LINUX_FD_PIPE_INDEX_MASK
+    imul ecx, ecx, LINUX_PIPE_SIZE
+    lea rdx, [rel kernel_user_pipes]
+    movzx edx, byte [rdx + rcx + LINUX_PIPE_FLAGS_OFFSET]
+    xor eax, eax                        ; O_RDONLY
+    test r15d, LINUX_FD_PIPE_READ
+    jnz .sys_fcntl_getfl_nonblock
+    mov eax, 1                          ; O_WRONLY
+    shr edx, 1
+.sys_fcntl_getfl_nonblock:
+    test edx, 1
+    jz .sys_fcntl_getfl_store
+    or eax, LINUX_O_NONBLOCK
+.sys_fcntl_getfl_store:
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
 
@@ -8470,6 +8551,9 @@ kernel_user_exit_handler:
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    cmp eax, LINUX_FD_CONSOLE
+    jne .sys_read_pipe
     cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 0
     je .sys_ret_zero
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
@@ -8478,6 +8562,108 @@ kernel_user_exit_handler:
     test eax, eax
     jnz .sys_ret_zero
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_read_pipe:
+    ; M286: read from a pipe read end (a write end is -EBADF). An empty pipe
+    ; with no writer left is end of file; with a writer it would block
+    ; forever (the process has one thread), so it reports -EAGAIN.
+    test eax, LINUX_FD_PIPE_READ
+    jz .sys_ret_ebadf
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_PIPE_SIZE
+    lea r13, [rel kernel_user_pipes]
+    add r13, rax
+    mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
+    test r14, r14
+    jz .sys_ret_zero
+    mov eax, [r13 + LINUX_PIPE_COUNT_OFFSET]
+    test eax, eax
+    jnz .sys_read_pipe_data
+    cmp byte [r13 + LINUX_PIPE_WRITERS_OFFSET], 0
+    je .sys_ret_zero
+.sys_pipe_eagain:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EAGAIN
+    xor eax, eax
+    jmp .user_exit_return
+.sys_read_pipe_data:
+    cmp r14, rax
+    cmova r14, rax
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rsi, r14
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov edx, [r13 + LINUX_PIPE_HEAD_OFFSET]
+    xor ecx, ecx
+.sys_read_pipe_copy:
+    movzx eax, byte [r13 + rdx]
+    mov [rdi + rcx], al
+    inc edx
+    and edx, LINUX_PIPE_CAPACITY - 1
+    inc rcx
+    cmp rcx, r14
+    jb .sys_read_pipe_copy
+    mov [r13 + LINUX_PIPE_HEAD_OFFSET], edx
+    sub [r13 + LINUX_PIPE_COUNT_OFFSET], r14d
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_write_pipe:
+    ; M286: write to a pipe write end (a read end is -EBADF). With no
+    ; reader left this raises SIGPIPE: the default action ends the process
+    ; (status 128+13); an ignored or handled SIGPIPE gives -EPIPE. A full
+    ; pipe would block forever, so it reports -EAGAIN; a write larger than
+    ; the free space is short.
+    test eax, LINUX_FD_PIPE_WRITE
+    jz .sys_ret_ebadf
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_PIPE_SIZE
+    lea r13, [rel kernel_user_pipes]
+    add r13, rax
+    cmp byte [r13 + LINUX_PIPE_READERS_OFFSET], 0
+    jne .sys_write_pipe_reader
+    lea rcx, [rel kernel_user_sigactions]
+    cmp qword [rcx + (LINUX_SIGPIPE - 1) * 32], 0
+    jne .sys_write_pipe_epipe
+    mov qword [rbx + IRQ_FRAME_RDI_OFFSET], LINUX_SIGNAL_EXIT_BASE + LINUX_SIGPIPE
+    jmp .sys_exit
+.sys_write_pipe_epipe:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EPIPE
+    xor eax, eax
+    jmp .user_exit_return
+.sys_write_pipe_reader:
+    mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
+    test r14, r14
+    jz .sys_ret_zero
+    mov eax, LINUX_PIPE_CAPACITY
+    sub eax, [r13 + LINUX_PIPE_COUNT_OFFSET]
+    jz .sys_pipe_eagain
+    cmp r14, rax
+    cmova r14, rax
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rsi, r14
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov edx, [r13 + LINUX_PIPE_HEAD_OFFSET]
+    add edx, [r13 + LINUX_PIPE_COUNT_OFFSET]
+    and edx, LINUX_PIPE_CAPACITY - 1
+    xor ecx, ecx
+.sys_write_pipe_copy:
+    movzx eax, byte [rsi + rcx]
+    mov [r13 + rdx], al
+    inc edx
+    and edx, LINUX_PIPE_CAPACITY - 1
+    inc rcx
+    cmp rcx, r14
+    jb .sys_write_pipe_copy
+    add [r13 + LINUX_PIPE_COUNT_OFFSET], r14d
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
     xor eax, eax
     jmp .user_exit_return
 
@@ -8891,26 +9077,34 @@ kernel_user_exit_handler:
     mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
     cmp rax, [rbx + IRQ_FRAME_RSI_OFFSET]
     je .sys_dup_einval
-    mov r14d, LINUX_FD_CONSOLE
-    mov ecx, LINUX_FD_CONSOLE | LINUX_FD_CLOEXEC_STATE
+    xor r14d, r14d
+    mov ecx, LINUX_FD_CLOEXEC_STATE
     test qword [rbx + IRQ_FRAME_RDX_OFFSET], LINUX_O_CLOEXEC
     cmovnz r14d, ecx
     jmp .sys_dup2_common
 .sys_dup2:
     ; M285: descriptors are real numbers over the one console (0-1023, as
     ; RLIMIT_NOFILE reports). dup2 replaces newfd, keeps it when equal.
-    mov r14d, LINUX_FD_CONSOLE
+    ; M286: the new descriptor shares the old one's console or pipe end;
+    ; R14D holds its close-on-exec bit, R15D the shared type.
+    xor r14d, r14d
 .sys_dup2_common:
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    mov r15d, eax
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
     cmp rdi, LINUX_NOFILE_LIMIT
     jae .sys_ret_ebadf
     cmp rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
     je .sys_dup_return_rdi
-    mov esi, r14d
+    call kernel_user_fd_release         ; close newfd first if it was open
+    mov esi, r15d
+    or esi, r14d
+    call kernel_user_fd_acquire
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
     call kernel_user_fd_store
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
 .sys_dup_return_rdi:
@@ -8923,16 +9117,20 @@ kernel_user_exit_handler:
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
-    mov r14d, LINUX_FD_CONSOLE
+    and eax, LINUX_FD_TYPE_MASK
+    mov r15d, eax
+    xor r14d, r14d
     xor edi, edi
 .sys_dup_lowest:
-    ; RDI = first candidate, R14D = state for the new descriptor.
+    ; RDI = first candidate, R15D = shared type, R14D = close-on-exec bit.
     call kernel_user_fd_lowest_free
     test rax, rax
     js .sys_dup_emfile
     mov r13, rax
-    mov rdi, rax
-    mov esi, r14d
+    mov esi, r15d
+    or esi, r14d
+    call kernel_user_fd_acquire
+    mov rdi, r13
     call kernel_user_fd_store
     mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
     xor eax, eax
@@ -8947,14 +9145,88 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_close:
-    ; M245/M285: closing frees the descriptor number for reuse.
+    ; M245/M285: closing frees the descriptor number for reuse; M286: and
+    ; drops its pipe reference (the pipe is freed with its last end).
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    xor esi, esi
+    call kernel_user_fd_release
+    jmp .sys_ret_zero
+
+.sys_pipe:
+    ; M286: pipe(fds) / pipe2(fds, flags). Up to 8 pipes of 4096 bytes;
+    ; pipe2 takes O_CLOEXEC and O_NONBLOCK (other flags -EINVAL). The two
+    ; lowest free descriptors become the read and write ends.
+    xor r14d, r14d
+    jmp .sys_pipe_common
+.sys_pipe2:
+    mov r14d, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test r14d, ~(LINUX_O_CLOEXEC | LINUX_O_NONBLOCK)
+    jnz .sys_dup_einval
+.sys_pipe_common:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov esi, 8
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    xor edi, edi
+    call kernel_user_fd_lowest_free
+    test rax, rax
+    js .sys_dup_emfile
+    mov r13, rax
+    lea rdi, [rax + 1]
+    call kernel_user_fd_lowest_free
+    test rax, rax
+    js .sys_dup_emfile
+    mov r15, rax
+    lea rcx, [rel kernel_user_pipes]
+    xor eax, eax
+.sys_pipe_find:
+    cmp eax, LINUX_PIPE_COUNT
+    jae .sys_pipe_enfile
+    cmp byte [rcx + LINUX_PIPE_IN_USE_OFFSET], 0
+    je .sys_pipe_found
+    add rcx, LINUX_PIPE_SIZE
+    inc eax
+    jmp .sys_pipe_find
+.sys_pipe_enfile:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENFILE
+    xor eax, eax
+    jmp .user_exit_return
+.sys_pipe_found:
+    mov byte [rcx + LINUX_PIPE_IN_USE_OFFSET], 1
+    mov dword [rcx + LINUX_PIPE_HEAD_OFFSET], 0
+    mov dword [rcx + LINUX_PIPE_COUNT_OFFSET], 0
+    mov byte [rcx + LINUX_PIPE_READERS_OFFSET], 0
+    mov byte [rcx + LINUX_PIPE_WRITERS_OFFSET], 0
+    xor edx, edx
+    test r14d, LINUX_O_NONBLOCK
+    jz .sys_pipe_flags
+    mov edx, LINUX_PIPE_NONBLOCK_READ | LINUX_PIPE_NONBLOCK_WRITE
+.sys_pipe_flags:
+    mov [rcx + LINUX_PIPE_FLAGS_OFFSET], dl
+    xor edx, edx
+    test r14d, LINUX_O_CLOEXEC
+    jz .sys_pipe_cloexec
+    mov edx, LINUX_FD_CLOEXEC_STATE
+.sys_pipe_cloexec:
+    or eax, edx                         ; index | close-on-exec
+    mov r14d, eax
+    mov esi, r14d
+    or esi, LINUX_FD_PIPE_READ
+    call kernel_user_fd_acquire
+    mov rdi, r13
     call kernel_user_fd_store
+    mov esi, r14d
+    or esi, LINUX_FD_PIPE_WRITE
+    call kernel_user_fd_acquire
+    mov rdi, r15
+    call kernel_user_fd_store
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov [rdi], r13d
+    mov [rdi + 4], r15d
     jmp .sys_ret_zero
 
 .sys_getcwd:
@@ -9130,6 +9402,9 @@ kernel_user_exit_handler:
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    cmp eax, LINUX_FD_CONSOLE
+    jne .sys_write_pipe
 .sys_write_fd_ok:
     mov r13, [rbx + IRQ_FRAME_RDX_OFFSET]
     test r13, r13
@@ -9441,11 +9716,14 @@ kernel_user_exit_handler:
     ; M240/M283: fds 0-2 are a serial terminal, matching fstat (M246):
     ; TCGETS/TCSETS* read and replace a stored termios (sane defaults),
     ; TIOCGWINSZ reports 24x80 and TIOCGPGRP group 1. Other requests are
-    ; -ENOTTY, any other fd -EBADF.
+    ; -ENOTTY, any other fd -EBADF. M286: pipes are not terminals.
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    cmp eax, LINUX_FD_CONSOLE
+    jne .sys_ioctl_notty
     mov eax, [rbx + IRQ_FRAME_RSI_OFFSET]
     mov r13, [rbx + IRQ_FRAME_RDX_OFFSET]
     cmp eax, LINUX_TCGETS
@@ -10212,6 +10490,8 @@ kernel_user_termios: resb LINUX_TERMIOS_SIZE
 alignb 8
 kernel_user_comm: resb LINUX_TASK_COMM_LEN
 kernel_user_fd_xor: resb LINUX_NOFILE_LIMIT
+alignb 16
+kernel_user_pipes: resb LINUX_PIPE_COUNT * LINUX_PIPE_SIZE
 kernel_user_cap_effective_dropped: resq 1
 kernel_user_cap_permitted_dropped: resq 1
 kernel_user_cap_inheritable: resq 1
