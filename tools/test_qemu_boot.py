@@ -327,6 +327,7 @@ class QemuBootHarnessTests(unittest.TestCase):
         entry = (Path(__file__).resolve().parents[1] / "kernel" / "entry.asm").read_text(encoding="utf-8")
         serial_labels = (
             "serial_user_descriptors_ready",
+            "serial_syscall_ready",
             "serial_cpu_discovery",
             "serial_memory_map_complete",
             "serial_memory_usable_complete",

@@ -140,6 +140,7 @@ extern __kernel_memory_size
 extern arch_init_descriptors
 extern arch_init_ap_descriptors
 extern arch_verify_user_descriptors
+extern arch_init_syscall
 extern ap_trampoline_validate_local_cache
 extern arch_register_timer_irq_handler
 extern arch_serial_init
@@ -315,6 +316,12 @@ kernel_entry:
     test eax, eax
     jnz kernel_halt
     lea rdi, [rel serial_user_descriptors_ready]
+    call arch_serial_write
+
+    ; M227: enable the Linux x86-64 SYSCALL entry (EFER.SCE, STAR, LSTAR,
+    ; SFMASK). CPL3 code now enters the kernel with the SYSCALL instruction.
+    call arch_init_syscall
+    lea rdi, [rel serial_syscall_ready]
     call arch_serial_write
 
     ; Read the architectural CPU capability leaves into a private kernel
@@ -6997,6 +7004,8 @@ serial_ext4_write_failed:
 ext4_new_text:
     db 'Overwritten in place by the Project Assembly OS.', 10
 ext4_new_text_len equ $ - ext4_new_text
+serial_syscall_ready:
+    db 'Project Assembly: SYSCALL entry enabled (EFER.SCE, STAR, LSTAR, SFMASK)', 13, 10, 0
 serial_madt_discovery:
     db 'Project Assembly: MADT topology parsed', 13, 10, 0
 serial_madt_invalid:

@@ -56,7 +56,7 @@ class UserExitStatusPatchTests(unittest.TestCase):
         expected = (
             bytes.fromhex("B8") + struct.pack("<I", ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL)
             + bytes.fromhex("BF") + struct.pack("<I", ELF64_BOOTSTRAP_TEST_EXIT_CODE)
-            + bytes.fromhex("CD 80 0F 0B")
+            + bytes.fromhex("0F 05 0F 0B")  # M227: SYSCALL, then UD2
         )
         self.assertEqual(USER_EXIT_STATUS_SYSCALL, expected)
         self.assertEqual(EXPECTED_EXIT_REJECTION_UD_RIP, ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP)

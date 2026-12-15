@@ -2808,3 +2808,18 @@ for _token in ("call pci_nvme_enable_dma", "NVME_CSTS_CFS", "NVME_ADMIN_IDENTIFY
         raise AssertionError(f"NVMe admin bring-up is missing {_token}")
 if _nvme_admin.count("mov ecx, NVME_POLL_LIMIT") != 3:
     raise AssertionError("Every NVMe admin wait must be bounded by NVME_POLL_LIMIT")
+
+# M227: the user fixture enters the kernel with SYSCALL, and the entry stub
+# switches to TSS.RSP0 before building the normalized syscall frame.
+_descriptors = (ROOT / "kernel/arch/x86_64/descriptors.asm").read_text()
+_syscall_entry = _descriptors.split("isr_syscall_entry:", 1)[1].split("arch_init_syscall:", 1)[0]
+for _token in ("mov rsp, [rel tss64 + TSS_RSP0]", "push r11", "push rcx", "push qword BSP_USER_SYSCALL_VECTOR", "jmp isr_common"):
+    if _token not in _syscall_entry:
+        raise AssertionError(f"SYSCALL entry stub is missing {_token}")
+_syscall_init = _descriptors.split("arch_init_syscall:", 1)[1]
+for _token in ("MSR_EFER", "EFER_SCE", "MSR_STAR", "MSR_LSTAR", "MSR_SFMASK", "lea rax, [rel isr_syscall_entry]"):
+    if _token not in _syscall_init:
+        raise AssertionError(f"SYSCALL MSR setup is missing {_token}")
+_fixture = (ROOT / "kernel/elf64.asm").read_text()
+if _fixture.count("db 0x0F, 0x05") != 2 or "db 0xCD, 0x80" in _fixture:
+    raise AssertionError("The user fixture must issue its write and exit with SYSCALL")

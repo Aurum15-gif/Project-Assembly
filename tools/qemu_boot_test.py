@@ -88,6 +88,7 @@ EXT4_WRITE_PREFIX = "Project Assembly: ext4 rewrote /hello.txt and read back: "
 EXT4_WRITE_MARKER = EXT4_WRITE_PREFIX + "Overwritten in place by the Project Assembly OS."
 BOOT_PROGRESS_MARKERS = (
     USER_DESCRIPTORS_READY_MARKER,
+    "Project Assembly: SYSCALL entry enabled (EFER.SCE, STAR, LSTAR, SFMASK)",
     "Project Assembly: CPU capability discovery complete",
     "Project Assembly: physical memory inventory complete",
     "Project Assembly: physical memory candidate plan complete",
