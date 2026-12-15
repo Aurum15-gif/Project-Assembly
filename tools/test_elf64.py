@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_SYSLOG,
     LINUX_SYS_SETHOSTNAME,
     LINUX_SYS_SETDOMAINNAME,
     LINUX_SYS_UNAME,
@@ -1521,6 +1522,18 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.utsname[5], b"")
         state.cap_effective = 0
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_SETHOSTNAME, arg0=self.TEXT_START, arg1=4).return_value, -LINUX_EPERM)
+
+    def test_syslog_reports_an_empty_log(self) -> None:
+        state = BootstrapSyscallState()
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_SYSLOG, arg0=10).return_value, 4096)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_SYSLOG, arg0=11).return_value, -LINUX_EINVAL)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_SYSLOG, arg0=3, arg1=0, arg2=16).return_value, -LINUX_EINVAL)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_SYSLOG, arg0=3, arg1=8, arg2=16).return_value, -LINUX_EFAULT)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_SYSLOG, arg0=3, arg1=8, arg2=0).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_SYSLOG, arg0=5).return_value, 0)
+        state.cap_effective = 0
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_SYSLOG, arg0=5).return_value, -LINUX_EPERM)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_SYSLOG, arg0=10).return_value, 4096)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
