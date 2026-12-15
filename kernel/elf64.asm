@@ -1282,10 +1282,10 @@ kernel_elf64_prepare_initial_stack:
     cmp dword [rbx + ELF64_PAGE_PLAN.flags], ELF64_PAGE_PLAN_FLAG_VALID
     jne .stack_plan
     mov dword [rel kernel_elf64_initial_stack_diag_stage], 2
-    cmp dword [rbx + ELF64_PAGE_PLAN.segment_count], (ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX + 1)
+    cmp dword [rbx + ELF64_PAGE_PLAN.segment_count], ELF64_BOOTSTRAP_SEGMENT_COUNT
     jne .stack_plan
     mov dword [rel kernel_elf64_initial_stack_diag_stage], 3
-    cmp qword [rbx + ELF64_PAGE_PLAN.total_page_count], 6
+    cmp qword [rbx + ELF64_PAGE_PLAN.total_page_count], ELF64_BOOTSTRAP_TOTAL_PAGES
     jne .stack_plan
     mov dword [rel kernel_elf64_initial_stack_diag_stage], 4
     cmp qword [rbx + ELF64_PAGE_PLAN.reserved], 0
@@ -1325,9 +1325,9 @@ kernel_elf64_prepare_initial_stack:
     ; The backing record must refer to the same exact contiguous stack pages.
     cmp dword [rbp + ELF64_BACKING_PLAN.flags], ELF64_BACKING_PLAN_FLAG_VALID
     jne .stack_backing
-    cmp dword [rbp + ELF64_BACKING_PLAN.segment_count], (ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX + 1)
+    cmp dword [rbp + ELF64_BACKING_PLAN.segment_count], ELF64_BOOTSTRAP_SEGMENT_COUNT
     jne .stack_backing
-    cmp qword [rbp + ELF64_BACKING_PLAN.total_page_count], 6
+    cmp qword [rbp + ELF64_BACKING_PLAN.total_page_count], ELF64_BOOTSTRAP_TOTAL_PAGES
     jne .stack_backing
     cmp [rbp + ELF64_BACKING_PLAN.entry_point], r15
     jne .stack_backing
@@ -1556,7 +1556,7 @@ kernel_elf64_map_backing_smoke:
     mov eax, [rbx + ELF64_PAGE_PLAN.segment_count]
     test eax, eax
     jz .pmap_plan
-    cmp eax, (ELF64_BOOTSTRAP_STACK_SEGMENT_INDEX + 1)
+    cmp eax, ELF64_BOOTSTRAP_SEGMENT_COUNT
     jne .pmap_plan
     cmp eax, ELF64_MAX_LOAD_SEGMENTS
     ja .pmap_plan
@@ -2613,7 +2613,7 @@ kernel_elf64_test_image:
     dd 0
     dw ELF64_EHDR_SIZE
     dw ELF64_PHDR_SIZE
-    dw 3
+    dw ELF64_BOOTSTRAP_SEGMENT_COUNT
     dw ELF64_EHDR_SIZE
     dw 0
     dw 0
@@ -2647,6 +2647,16 @@ kernel_elf64_test_image:
     dq 0
     dq 0
     dq (ELF64_BOOTSTRAP_STACK_PAGE_COUNT * ELF64_PAGE_SIZE)
+    dq ELF64_PAGE_SIZE
+
+    ; M238: zero-fill heap reserve that brk grows into.
+    dd ELF64_PT_LOAD
+    dd (ELF64_PF_R | ELF64_PF_W)
+    dq 0x1000
+    dq ELF64_BOOTSTRAP_HEAP_BASE
+    dq 0
+    dq 0
+    dq (ELF64_BOOTSTRAP_HEAP_PAGE_COUNT * ELF64_PAGE_SIZE)
     dq ELF64_PAGE_SIZE
 
     times (0x1000 - ($ - kernel_elf64_test_image)) db 0
@@ -2741,6 +2751,21 @@ kernel_elf64_test_image:
     db 0x0F, 0x05
     db 0x83, 0xF8, FIXTURE_RANDOM_BYTES, 0x74, 0x02, 0x0F, 0x0B
     db 0x48, 0x83, 0xC4, 0x10
+    ; M238: xor edi,edi; mov eax,brk; syscall; lea rdi,[rax+4096];
+    ; mov rbx,rdi; mov eax,brk; syscall; cmp rax,rbx; je +2; ud2;
+    ; mov byte [rbx-1],0x5A
+    db 0x31, 0xFF
+    db 0xB8
+    dd LINUX_SYS_BRK
+    db 0x0F, 0x05
+    db 0x48, 0x8D, 0xB8
+    dd ELF64_PAGE_SIZE
+    db 0x48, 0x89, 0xFB
+    db 0xB8
+    dd LINUX_SYS_BRK
+    db 0x0F, 0x05
+    db 0x48, 0x39, 0xD8, 0x74, 0x02, 0x0F, 0x0B
+    db 0xC6, 0x43, 0xFF, 0x5A
     db 0xB8
     dd ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL
     db 0xBF
