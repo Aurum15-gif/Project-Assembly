@@ -827,6 +827,7 @@ LINUX_SYS_TIME = 201
 LINUX_SYS_GETTIMEOFDAY = 96
 LINUX_SYS_SETTIMEOFDAY = 164
 LINUX_SYS_ADJTIMEX = 159
+LINUX_SYS_CLOCK_ADJTIME = 305
 LINUX_TIMEX_SIZE = 208
 LINUX_TIME_ERROR = 5
 LINUX_SYS_CLOCK_NANOSLEEP = 230
@@ -1785,6 +1786,13 @@ class BootstrapSyscallState:
                 if start <= arg1 and arg1 + 16 <= limit:
                     return BootstrapSyscallResult(True, return_value=0, output=bytes(8) + (1).to_bytes(8, "little"))
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+        if syscall_number == LINUX_SYS_CLOCK_ADJTIME:
+            # M329: only CLOCK_REALTIME is adjustable (as adjtimex).
+            if arg0 > 11 or arg0 == 10:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg0:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EOPNOTSUPP)
+            syscall_number, arg0 = LINUX_SYS_ADJTIMEX, arg1
         if syscall_number == LINUX_SYS_ADJTIMEX:
             # M328: read-only clock state; the clock is unsynchronized.
             for start, limit in writable_ranges:
