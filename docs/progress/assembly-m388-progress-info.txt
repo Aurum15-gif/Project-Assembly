@@ -109,6 +109,13 @@ A standalone Python reproduction of the dirent scan passed valid-hit, valid-miss
 malformed-hit, and malformed-miss cases. This probe is supplemental and is not
 a run of the repository reference-model test suite.
 
+A standalone Python reproduction of the bounded inode-location helper passed
+13 assertions covering inode offsets, inode-table block transitions, the
+single-block group-descriptor boundary, a former 32-bit multiplication-wrap
+candidate, invalid record geometry, filesystem bounds, and physical-address
+addition overflow. This probe is supplemental and is not a run of the repository
+test suite.
+
 Supplemental standalone Python probes passed 18 inline-extent assertions,
 13 block-to-LBA assertions, and 29 namespace-format/capacity assertions. The
 namespace cases include NUSE <= NCAP <= NSZE, THINP-dependent NSZE/NCAP
