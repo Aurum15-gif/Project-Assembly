@@ -7455,9 +7455,9 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_CLOCK_NANOSLEEP
     je .sys_clock_nanosleep
     cmp rax, LINUX_SYS_PREAD64
-    je .sys_lseek                    ; M258: positional I/O cannot seek a terminal
+    je .sys_positional_io
     cmp rax, LINUX_SYS_PWRITE64
-    je .sys_lseek
+    je .sys_positional_io
     cmp rax, LINUX_SYS_PREADV2
     je .sys_preadv2
     cmp rax, LINUX_SYS_EPOLL_CREATE
@@ -11523,13 +11523,66 @@ kernel_user_exit_handler:
     ; -EINVAL; then the fd rules of lseek (-EBADF, else -ESPIPE).
     cmp qword [rbx + IRQ_FRAME_R10_OFFSET], 0
     jl .sys_dup_einval
-.sys_lseek:
-    ; M246: the standard fds are a terminal, which cannot seek.
+    jmp .sys_positional_io
+.sys_positional_io:
+    ; M386: positional I/O has its own argument layout; it is not lseek.
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    test eax, LINUX_FD_EXT4_READ
+    jnz .sys_positional_io_file
+.sys_positional_io_espipe:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESPIPE
+    xor eax, eax
+    jmp .user_exit_return
+.sys_positional_io_file:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EOPNOTSUPP
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_lseek:
+    ; M386: regular-file descriptors share a signed 64-bit open offset.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    test eax, LINUX_FD_EXT4_READ
+    jz .sys_positional_io_espipe
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea r13, [rel kernel_user_ext4_files]
+    add r13, rax
+    cmp dword [r13 + LINUX_EXT4_FD_IN_USE], 1
+    jne .sys_ret_ebadf
+    mov r15, [rbx + IRQ_FRAME_RDX_OFFSET]
+    cmp r15, LINUX_SEEK_SET
+    je .sys_lseek_set
+    cmp r15, LINUX_SEEK_CUR
+    je .sys_lseek_cur
+    cmp r15, LINUX_SEEK_END
+    jne .sys_dup_einval
+    mov eax, [rel ext4_file_size]
+    jmp .sys_lseek_add
+.sys_lseek_set:
+    xor eax, eax
+    jmp .sys_lseek_add
+.sys_lseek_cur:
+    mov rax, [r13 + LINUX_EXT4_FD_OFFSET]
+.sys_lseek_add:
+    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
+    add rax, r14
+    jo .sys_lseek_overflow
+    test rax, rax
+    js .sys_dup_einval
+    mov [r13 + LINUX_EXT4_FD_OFFSET], rax
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+.sys_lseek_overflow:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EOVERFLOW
     xor eax, eax
     jmp .user_exit_return
 

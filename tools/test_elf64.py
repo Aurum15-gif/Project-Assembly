@@ -211,8 +211,10 @@ from elf64_model import (
     ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA,
     LINUX_SYS_OPEN,
     LINUX_SYS_OPENAT,
+    LINUX_SYS_LSEEK,
     LINUX_AT_FDCWD,
     LINUX_EROFS,
+    LINUX_EOVERFLOW,
     ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT,
     ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL,
     ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP,
@@ -2847,6 +2849,38 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(self._dispatch(state, syscall_number=3, arg0=4).return_value, 0)
         self.assertNotIn(0, state.regular_files)
         self.assertEqual(self._dispatch(state, syscall_number=0, arg0=4, arg1=0x70001000, arg2=1, writable_ranges=stack).return_value, -LINUX_EBADF)
+
+    def test_ext4_lseek_set_current_end_negative_and_overflow(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        state = BootstrapSyscallState()
+        opened = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=0,
+            readable_ranges=stack, user_memory={0x70000000: b"/hello.txt\0"},
+        )
+        self.assertEqual(opened.return_value, 3)
+
+        def seek(offset, whence, fd=3):
+            return self._dispatch(
+                state, syscall_number=LINUX_SYS_LSEEK, arg0=fd,
+                arg1=offset & ((1 << 64) - 1), arg2=whence,
+            ).return_value
+
+        length = len(ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA)
+        self.assertEqual(seek(5, 0), 5)
+        self.assertEqual(seek(3, 1), 8)
+        self.assertEqual(seek(-1, 2), length - 1)
+        self.assertEqual(seek(-length, 2), 0)
+        self.assertEqual(seek(-length - 1, 2), -LINUX_EINVAL)
+        self.assertEqual(seek(0, 3), -LINUX_EINVAL)
+        self.assertEqual(seek((1 << 63) - 1, 0), (1 << 63) - 1)
+        self.assertEqual(seek(1, 1), -LINUX_EOVERFLOW)
+        self.assertEqual(seek(0, 0, fd=1), -LINUX_ESPIPE)
+        self.assertEqual(seek(0, 0, fd=5), -LINUX_EBADF)
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_PREAD64, arg0=3, arg1=0, arg2=1).return_value,
+            -LINUX_EOPNOTSUPP,
+        )
 
     def test_openat_cwd_cloexec_and_read_only_error_paths(self) -> None:
         stack = ((0x70000000, 0x70004000),)

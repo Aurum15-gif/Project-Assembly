@@ -1218,6 +1218,10 @@ LINUX_SYS_MPROTECT = 10
 LINUX_SYS_MADVISE = 28
 LINUX_SYS_FSTAT = 5
 LINUX_SYS_LSEEK = 8
+LINUX_SEEK_SET = 0
+LINUX_SEEK_CUR = 1
+LINUX_SEEK_END = 2
+LINUX_EOVERFLOW = 75
 LINUX_ESPIPE = 29
 LINUX_STAT_SIZE = 144
 LINUX_TTY_MODE = 0o020620  # S_IFCHR | rw--w----
@@ -2060,17 +2064,19 @@ class BootstrapSyscallState:
                 number = LINUX_SYS_PREADV if syscall_number == LINUX_SYS_PREADV2 else LINUX_SYS_PWRITEV
             return self.dispatch(syscall_number=number, arg0=arg0, arg1=arg1, arg2=arg2, arg3=arg3, process_root_pa=process_root_pa, live_cr3=live_cr3, readable_ranges=readable_ranges, user_memory=user_memory, writable_ranges=writable_ranges)
         if syscall_number in (LINUX_SYS_PREADV, LINUX_SYS_PWRITEV):
-            # M312: preadv/pwritev(fd, iov, count, pos): a negative position
-            # is -EINVAL, then -EBADF, then -ESPIPE (nothing open can seek).
+            # M312/M386: validate the position; positional I/O remains separate
+            # from lseek and is not implemented for regular ext4 files yet.
             if arg3 >= 1 << 63:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
-            return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
+            kind = self.fd_kind[arg0]
+            return BootstrapSyscallResult(True, return_value=-LINUX_EOPNOTSUPP if kind != "console" and kind[0] == "f" else -LINUX_ESPIPE)
         if syscall_number in (LINUX_SYS_PREAD64, LINUX_SYS_PWRITE64):
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
-            return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
+            kind = self.fd_kind[arg0]
+            return BootstrapSyscallResult(True, return_value=-LINUX_EOPNOTSUPP if kind != "console" and kind[0] == "f" else -LINUX_ESPIPE)
         if syscall_number == LINUX_SYS_READV:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
@@ -3002,7 +3008,26 @@ class BootstrapSyscallState:
         if syscall_number == LINUX_SYS_LSEEK:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
-            return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
+            kind = self.fd_kind[arg0]
+            if kind == "console" or kind[0] != "f":
+                return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
+            opened = self.regular_files[kind[1]]
+            if arg2 == LINUX_SEEK_SET:
+                base = 0
+            elif arg2 == LINUX_SEEK_CUR:
+                base = opened.offset
+            elif arg2 == LINUX_SEEK_END:
+                base = len(opened.data)
+            else:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            offset = arg1 - (1 << 64) if arg1 >= (1 << 63) else arg1
+            position = base + offset
+            if position < 0:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if position >= (1 << 63):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EOVERFLOW)
+            opened.offset = position
+            return BootstrapSyscallResult(True, return_value=position)
         if syscall_number == LINUX_SYS_WAIT4:
             # M269: the one process has no children.
             if arg2 & 0xFFFFFFFF & ~LINUX_WAIT4_VALID_OPTIONS:

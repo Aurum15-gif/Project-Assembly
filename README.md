@@ -2,11 +2,11 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current status — Stage 6 (Linux syscall ABI core), latest milestone M385
+## Current status — Stage 6 (Linux syscall ABI core), latest milestone M386
 
 Stages 0-5 are done: boot and memory, interrupts, scheduler, multicore, user
 mode with a static ELF, and ext4 read/write. Stage 6 is in progress: the
-Linux SYSCALL entry and a large syscall dispatcher exist (M227-M383). M384
+Linux SYSCALL entry and a large syscall dispatcher exist (M227-M386). M384
 adds a pinned static BusyBox build, an ext4 NVMe image containing a shell script,
 and an opt-in QEMU test that requires the script's output. The current baseline
 reaches kernel READY but does not run the script: M385 adds a CPL3 regression that
@@ -14,6 +14,15 @@ opens and reads the known ext4 `/hello.txt` file, but general path traversal,
 `execve`, process creation/reaping and signal delivery are still missing. The plan and order of work are in
 [ROADMAP.md](ROADMAP.md) under "Stage 6 status and next steps". The full
 milestone list is in [docs/MILESTONES.md](docs/MILESTONES.md).
+
+## M386 — seek the first ext4 file
+
+M386 implements regular-file `lseek` for the cached ext4 `/hello.txt` descriptor:
+`SEEK_SET`, `SEEK_CUR`, and `SEEK_END`, with negative-position and signed-overflow
+checks. Positional I/O remains explicitly unsupported for the regular-file fd so
+its arguments cannot be mistaken for `lseek` arguments. The CPL3 regression resets
+the shared offset after reading the file, rereads the first five bytes, and checks
+them before exiting.
 
 ## M385 — first CPL3 ext4 file read
 

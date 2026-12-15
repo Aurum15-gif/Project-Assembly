@@ -178,12 +178,13 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (updated after M385)
+## Stage 6 status and next steps (updated after M386)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
-runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds a CPL3
-regression for read-only `open`/`openat(AT_FDCWD)` and `read` of the known ext4
-`/hello.txt` file, including a byte-for-byte content check. The BusyBox test
+runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
+`open`/`openat(AT_FDCWD)` and a byte-for-byte CPL3 read of ext4 `/hello.txt`.
+M386 adds `lseek` for that regular-file descriptor and verifies a seek-to-start
+reread from CPL3. The BusyBox test
 still reports `BUSYBOX_NOT_RUN`: general path traversal and `execve` are not
 implemented, so Stage 6 remains incomplete.
 
@@ -206,10 +207,11 @@ done-when test. Work on the real gaps, in this order:
    slice should make the shell run further, and the test must not be treated
    as passing until all script markers appear.
 2. **Files from ext4.** M385 opens and reads only `/hello.txt` through a cached
-   one-file path, with shared open-file offsets and descriptor lifetime. Generalize
-   this to ext4 inode/directory traversal and `openat` relative to directory fds;
-   then add `lseek`, `fstat`/`stat`/`newfstatat`, `getdents64`, and the remaining
-   `write`/`creat`/`unlink`/`mkdir` behavior BusyBox needs. Keep a per-process cwd.
+   one-file path, with shared open-file offsets and descriptor lifetime. M386
+   adds `SEEK_SET`/`SEEK_CUR`/`SEEK_END` for that file. Generalize this to ext4
+   inode/directory traversal and `openat` relative to directory fds; then add
+   `fstat`/`stat`/`newfstatat`, `getdents64`, and the remaining `write`/`creat`/
+   `unlink`/`mkdir` behavior BusyBox needs. Keep a per-process cwd.
 3. **Processes.** `fork`/`vfork`/`clone` (copy or COW address space, fd table),
    `execve` of a static ELF from ext4 (reuse the Stage 4 loader), `wait4`/
    `waitid`, `exit_group` reaping, real pids, `getppid`.
