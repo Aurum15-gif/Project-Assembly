@@ -5861,6 +5861,9 @@ ext4_read_hello:
     mov dword [rel ext4_file_inode_num], 0      ; publish file only after its data is cached
     mov dword [rel ext4_dirent_has_filetype], 0
     lea rsi, [rel nvme_read_buffer]
+    ; The inode osd2 UID/GID high words have Linux-specific meanings.
+    cmp dword [rsi + EXT4_SB_CREATOR_OS], EXT4_OS_LINUX
+    jne .hello_fail_1
     ; Refuse layouts/features this bounded ext4 reader does not implement.
     ; Extents are mandatory; FILETYPE, 64BIT, FLEX_BG, and CSUM_SEED are
     ; layout-tolerated. Metadata checksums are not verified by this reader.
