@@ -16,9 +16,10 @@ The stacks are page-aligned. These are single-CPU bootstrap allocations; SMP
 will require one TSS and stack set per logical processor.
 
 A 256-entry IDT is allocated in kernel BSS. Each entry is a 16-byte 64-bit
-interrupt gate with selector `0x08` and present ring-0 interrupt-gate
-attributes (`0x8E`). All vectors initially target a fatal default handler.
-Vectors 0 through 31 are then replaced with dedicated exception stubs.
+interrupt gate with selector `0x08`. All vectors initially target a fatal
+default handler. Vectors 0 through 31 are replaced with dedicated exception
+stubs; vector `0x80` is the sole DPL3 gate (attributes `0xEE`), while every
+other gate remains a present ring-0 interrupt gate (attributes `0x8E`).
 
 The IDT assigns IST1 to double fault (vector 8), IST2 to NMI (vector 2), and
 IST3 to machine check (vector 18). These faults therefore switch to a known
@@ -56,8 +57,8 @@ The common saved-frame offsets are:
 | 136 | Saved RIP |
 | 144 | Saved CS |
 | 152 | Saved RFLAGS |
-| 160 | Previous RSP (only when the CPU switched stacks) |
-| 168 | Previous SS (only when the CPU switched stacks) |
+| 160 | Previous RSP (present in the long-mode interrupt frame) |
+| 168 | Previous SS (present in the long-mode interrupt frame) |
 
 Fatal exceptions record the exception vector, error code, saved RIP, CS,
 RFLAGS, and CR2 register value in kernel data symbols, then halt. Breakpoint
@@ -65,24 +66,45 @@ vector 3 is the sole normal resumable exception and returns through IRETQ. CR2 i
 useful for page faults; for other exceptions it is retained as a raw register
 snapshot rather than interpreted. No recovery or resume is attempted for fatal exceptions.
 
+## M211 one-shot CPL3 exit
+
+Vector `0x80` is the only gate callable from CPL3. The bootstrap ELF fixture
+uses it once to request exit status 42. Its handler validates the normalized
+interrupt frame against the exact expected user CS/SS, RIP, RSP and RAX value,
+and verifies that CR3 still names the retained process root.
+
+The handler does not acquire the global page-table mutation lock. It rewrites
+the saved return CS/RIP/RFLAGS to a CPL0 continuation and returns through the
+common IRETQ path. IRETQ leaves interrupt context and resumes the continuation
+on the TSS RSP0 stack. The continuation then uses the BSP-only root-set switch
+to return to the kernel root, with a PCID-0 CR3 reload, the CR4.PGE global
+translation flush when required, and a matching BSP root-inventory handoff.
+Any other vector remains on its existing fatal or dedicated handler path.
+
+This is a fixed smoke-test exit route, not a general syscall ABI. Other user
+exceptions are fatal; no user exception recovery, process scheduling, or
+multi-CPU address-space switching is provided by this milestone.
+
 ## Explicit limitations
 
 - Hardware interrupts remain disabled; `STI` is not executed.
 - PIC/APIC/x2APIC programming and interrupt routing are not implemented.
 - The current TSS and IST stacks are for the bootstrap processor only. Each
   additional logical processor will require its own TSS and stack allocation.
-- All exceptions except the kernel breakpoint vector 3 are fatal. NMI nesting,
-  recoverable machine checks, and user-mode privilege transitions are not implemented.
+- CPU exceptions remain fatal except for the kernel breakpoint vector 3. The
+  one-shot vector-0x80 bootstrap exit is the only user-callable gate; it does
+  not establish a general user syscall or exception-recovery ABI. NMI nesting
+  and recoverable machine checks remain unsupported.
 - The kernel has not yet installed paging or established a higher-half virtual
   memory layout; TSS and IST pointers are currently physical/identity addresses.
 - Fatal diagnostics are stored in memory and a generic message is sent to the
   optional COM1 console. Structured hexadecimal register output and graphical
   panic reporting remain future work.
 
-Before enabling external interrupts or entering user mode, the kernel still
-needs interrupt-controller configuration, proper IRQ handlers, per-CPU TSS
-management, user-mode stack policy, syscall entry/exit design, and validated
-interrupt return paths.
+Before general user-mode execution, the kernel still needs a syscall ABI,
+process lifecycle and scheduler integration, recoverable user exception policy,
+and per-CPU address-space activation. The current M211 path is restricted to
+one online BSP and one test exit.
 
 ## Validation status
 
