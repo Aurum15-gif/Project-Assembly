@@ -143,7 +143,8 @@ busybox-fixture:
 	tools/build_busybox_fixture.sh
 
 # Expected to report BUSYBOX_NOT_RUN until ext4 path lookup and execve exist.
-busybox-test: native-build busybox-fixture
+busybox-test: native-build
+	$(MAKE) busybox-fixture
 	python3 tools/qemu_busybox_test.py --timeout 120
 
 test: build

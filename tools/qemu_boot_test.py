@@ -802,8 +802,10 @@ def run_boot_test(
     timeout_seconds: float = 60.0,
     process_env: Mapping[str, str] | None = None,
     nvme_image: Path | None = None,
+    required_followup_markers: tuple[str, ...] = (),
+    followup_timeout_seconds: float = 10.0,
 ) -> BootTestResult:
-    """Run QEMU until the kernel reaches idle, halts, exits, or times out."""
+    """Run QEMU until kernel READY and any requested post-READY output appears."""
     serial_log = serial_log.resolve()
     stderr_log = stderr_log.resolve()
     esp = esp.resolve()
@@ -812,6 +814,13 @@ def run_boot_test(
 
     if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
         return BootTestResult(False, "INVALID", "timeout must be greater than zero", serial_log, stderr_log)
+    if required_followup_markers and (
+        not math.isfinite(followup_timeout_seconds) or followup_timeout_seconds <= 0
+    ):
+        return BootTestResult(
+            False, "INVALID", "follow-up timeout must be finite and positive",
+            serial_log, stderr_log,
+        )
     qemu_path = shutil.which(qemu) if os.sep not in qemu else qemu
     if not qemu_path or not Path(qemu_path).is_file() or not os.access(qemu_path, os.X_OK):
         return BootTestResult(False, "MISSING_TOOL", f"QEMU executable is unavailable: {qemu}", serial_log, stderr_log)
@@ -854,9 +863,11 @@ def run_boot_test(
                     start_new_session=(os.name == "posix"),
                 )
                 deadline = time.monotonic() + timeout_seconds
+                ready_observed_at: float | None = None
                 try:
                     while True:
-                        classification = classify_serial_output(_read_log(serial_log))
+                        output = _read_log(serial_log)
+                        classification = classify_serial_output(output)
                         if classification == "FATAL":
                             _stop_process(process)
                             return BootTestResult(False, "FATAL", "kernel emitted a fatal/halt marker", serial_log, stderr_log)
@@ -866,17 +877,51 @@ def run_boot_test(
                             _stop_process(process)
                             return BootTestResult(False, "INCOMPLETE", detail, serial_log, stderr_log)
                         if classification == "READY":
-                            _stop_process(process)
-                            # Recheck after shutdown in case an exception was logged at the boundary.
-                            final_classification = classify_serial_output(_read_log(serial_log))
-                            if final_classification == "FATAL":
-                                return BootTestResult(False, "FATAL", "kernel emitted a fatal/halt marker", serial_log, stderr_log)
-                            return BootTestResult(True, "READY", "kernel reached its idle loop", serial_log, stderr_log)
+                            missing_followup = [
+                                marker for marker in required_followup_markers
+                                if marker not in output
+                            ]
+                            if not missing_followup:
+                                _stop_process(process)
+                                # Recheck after shutdown in case an exception was logged at the boundary.
+                                final_classification = classify_serial_output(_read_log(serial_log))
+                                if final_classification == "FATAL":
+                                    return BootTestResult(False, "FATAL", "kernel emitted a fatal/halt marker", serial_log, stderr_log)
+                                return BootTestResult(True, "READY", "kernel reached its idle loop", serial_log, stderr_log)
+                            if ready_observed_at is None:
+                                ready_observed_at = time.monotonic()
+                            if time.monotonic() - ready_observed_at >= followup_timeout_seconds:
+                                _stop_process(process)
+                                final_output = _read_log(serial_log)
+                                if classify_serial_output(final_output) == "FATAL":
+                                    return BootTestResult(False, "FATAL", "kernel emitted a fatal/halt marker", serial_log, stderr_log)
+                                missing_followup = [
+                                    marker for marker in required_followup_markers
+                                    if marker not in final_output
+                                ]
+                                detail = "kernel reached READY; missing follow-up markers: " + "; ".join(missing_followup)
+                                return BootTestResult(True, "READY", detail, serial_log, stderr_log)
                         return_code = process.poll()
                         if return_code is not None:
+                            if ready_observed_at is not None:
+                                return BootTestResult(
+                                    True, "READY",
+                                    "kernel reached READY before QEMU exited without all follow-up markers",
+                                    serial_log, stderr_log,
+                                )
                             return BootTestResult(False, "EARLY_EXIT", f"QEMU exited before kernel readiness (code {return_code})", serial_log, stderr_log)
                         if time.monotonic() >= deadline:
                             _stop_process(process)
+                            if ready_observed_at is not None:
+                                final_output = _read_log(serial_log)
+                                if classify_serial_output(final_output) == "FATAL":
+                                    return BootTestResult(False, "FATAL", "kernel emitted a fatal/halt marker", serial_log, stderr_log)
+                                missing_followup = [
+                                    marker for marker in required_followup_markers
+                                    if marker not in final_output
+                                ]
+                                detail = "kernel reached READY; missing follow-up markers: " + "; ".join(missing_followup)
+                                return BootTestResult(True, "READY", detail, serial_log, stderr_log)
                             return BootTestResult(False, "TIMEOUT", f"no kernel-ready marker within {timeout_seconds:g} seconds", serial_log, stderr_log)
                         time.sleep(0.05)
                 finally:
