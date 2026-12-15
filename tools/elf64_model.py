@@ -767,6 +767,8 @@ LINUX_SYS_PROCESS_VM_READV = 310
 LINUX_SYS_PROCESS_VM_WRITEV = 311
 LINUX_SYS_USERFAULTFD = 323
 LINUX_SYS_REMAP_FILE_PAGES = 216
+LINUX_SYS_PREADV2 = 327
+LINUX_SYS_PWRITEV2 = 328
 LINUX_SYS_LANDLOCK_CREATE_RULESET = 444
 LINUX_SYS_LANDLOCK_RESTRICT_SELF = 446
 LINUX_SYS_LISTMOUNT = 458
@@ -1608,6 +1610,15 @@ class BootstrapSyscallState:
             self.exited = True
             self.exit_status = 128 + signal
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
+        if syscall_number in (LINUX_SYS_PREADV2, LINUX_SYS_PWRITEV2):
+            # M359: RWF flags, then pos -1 is readv/writev, else preadv/pwritev.
+            if arg5 & ~0x7F:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EOPNOTSUPP)
+            if arg3 == (1 << 64) - 1:
+                number = LINUX_SYS_READV if syscall_number == LINUX_SYS_PREADV2 else LINUX_SYS_WRITEV
+            else:
+                number = LINUX_SYS_PREADV if syscall_number == LINUX_SYS_PREADV2 else LINUX_SYS_PWRITEV
+            return self.dispatch(syscall_number=number, arg0=arg0, arg1=arg1, arg2=arg2, arg3=arg3, process_root_pa=process_root_pa, live_cr3=live_cr3, readable_ranges=readable_ranges, user_memory=user_memory, writable_ranges=writable_ranges)
         if syscall_number in (LINUX_SYS_PREADV, LINUX_SYS_PWRITEV):
             # M312: preadv/pwritev(fd, iov, count, pos): a negative position
             # is -EINVAL, then -EBADF, then -ESPIPE (nothing open can seek).

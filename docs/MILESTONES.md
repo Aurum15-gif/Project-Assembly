@@ -371,3 +371,4 @@ Notes:
 | M356 | process_vm_readv / process_vm_writev (flags and counts -EINVAL, other pids -ESRCH, empty vectors 0; copy not yet, -ENOSYS) | main commits |
 | M357 | userfaultfd (flags -EINVAL, kernel faults need CAP_SYS_PTRACE -EPERM; descriptor not yet, -ENOSYS) | main commits |
 | M358 | remap_file_pages (no shared file mappings, so -EINVAL) | main commits |
+| M359 | preadv2 / pwritev2 (unknown RWF flags -EOPNOTSUPP, pos -1 is readv/writev, else preadv/pwritev rules) | main commits |
