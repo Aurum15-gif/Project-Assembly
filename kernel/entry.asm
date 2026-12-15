@@ -5778,6 +5778,7 @@ ext4_read_hello:
     jz .hello_fail_3
     ; Retain the root directory's inode metadata and its bounded first block.
     movzx edx, word [rax + EXT4_INODE_MODE]
+    mov [rel ext4_root_mode_pending], edx
     and edx, 0xF000
     cmp edx, 0x4000
     jne .hello_fail_4
@@ -5811,7 +5812,7 @@ ext4_read_hello:
     cld
     rep movsb
     ; The directory cache is now valid; publish its mode for open("/").
-    movzx edx, word [rel ext4_inode_block + EXT4_INODE_MODE]
+    mov edx, [rel ext4_root_mode_pending]
     mov [rel ext4_root_mode], edx
     lea rdi, [rel ext4_hello_name]
     mov esi, ext4_hello_name_len
@@ -14381,6 +14382,8 @@ ext4_file_nlink:
 ext4_file_blocks:
     resd 1
 ext4_root_mode:
+    resd 1
+ext4_root_mode_pending:
     resd 1
 ext4_root_uid:
     resd 1
