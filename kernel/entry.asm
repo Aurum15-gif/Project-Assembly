@@ -12565,12 +12565,16 @@ kernel_user_exit_handler:
     cmp r14, r11
     ja .sys_dup_einval
     ; Only ext4 record boundaries are valid seek cookies in this bounded
-    ; implementation. Validate every rec_len before accepting the position.
+    ; implementation. Validate the complete rec_len chain, even for SEEK_SET 0.
     xor r9d, r9d
+    xor r10d, r10d
 .sys_lseek_dir_boundary:
     cmp r9, r14
-    je .sys_lseek_dir_ready
-    ja .sys_lseek_dir_eio
+    jne .sys_lseek_dir_validate
+    mov r10d, 1
+.sys_lseek_dir_validate:
+    cmp r9d, r11d
+    jae .sys_lseek_dir_boundary_done
     mov eax, r11d
     sub eax, r9d
     cmp eax, 8
@@ -12586,6 +12590,9 @@ kernel_user_exit_handler:
     ja .sys_lseek_dir_eio
     add r9, rcx
     jmp .sys_lseek_dir_boundary
+.sys_lseek_dir_boundary_done:
+    test r10d, r10d
+    jz .sys_dup_einval
 .sys_lseek_dir_ready:
     mov [r13 + LINUX_EXT4_FD_DIR_POS], r14
     mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
