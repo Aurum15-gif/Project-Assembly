@@ -1004,6 +1004,19 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(151, 8 | 1), -22)
         self.assertEqual(call(152), 0)
 
+    def test_msync_on_anonymous_memory(self) -> None:
+        mapped = ((0x70000000, 0x70004000),)
+        def call(a0, a1, a2):
+            return self._dispatch(BootstrapSyscallState(), syscall_number=26, arg0=a0, arg1=a1, arg2=a2, readable_ranges=mapped).return_value
+        self.assertEqual(call(0x70001000, 0x1800, 4), 0)
+        self.assertEqual(call(0x70000000, 0x4000, 1 | 2), 0)
+        self.assertEqual(call(0x70001000, 0, 0), 0)
+        self.assertEqual(call(0x70001004, 0x10, 4), -22)
+        self.assertEqual(call(0x70001000, 0x10, 5), -22)
+        self.assertEqual(call(0x70001000, 0x10, 8), -22)
+        self.assertEqual(call(0x70003000, 0x2000, 4), -12)
+        self.assertEqual(call((1 << 64) - 0x1000, 0x2000, 4), -12)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

@@ -291,3 +291,4 @@ Notes:
 | M276 | setsid, setpgid: the one process (pid 1) already leads its session and group, and a session leader can neither start a new session nor change group, so both return -EPERM; setpgid with another pid is -ESRCH, a negative pgid -EINVAL | main commits |
 | M277 | personality: any 32-bit persona is stored and the previous one returned (PER_LINUX at start); 0xFFFFFFFF only queries | main commits |
 | M278 | mlock, munlock, mlock2, mlockall, munlockall: nothing is ever paged out, so every user page is already resident and these are validated no-ops; the page-rounded range must be mapped (-ENOMEM), wrap-around or bad flags are -EINVAL, and mlockall needs MCL_CURRENT or MCL_FUTURE | main commits |
+| M279 | msync: all user memory is anonymous, so a valid request has nothing to write back; addr must be page-aligned and MS_ASYNC excludes MS_SYNC (-EINVAL), and the page-rounded range must be mapped (-ENOMEM) | main commits |

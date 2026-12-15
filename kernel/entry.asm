@@ -7173,6 +7173,8 @@ kernel_user_exit_handler:
     je .sys_personality
     cmp rax, LINUX_SYS_MUNLOCKALL
     je .sys_ret_zero
+    cmp rax, LINUX_SYS_MSYNC
+    je .sys_msync
     cmp rax, LINUX_SYS_MLOCKALL
     je .sys_mlockall
     cmp rax, LINUX_SYS_MLOCK
@@ -7457,6 +7459,36 @@ kernel_user_exit_handler:
     jmp .sys_ret_one
 .sys_ret_enoent:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOENT
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_msync:
+    ; M279: msync(addr, len, flags). All user memory is anonymous, so a
+    ; valid request has nothing to write back. addr must be page-aligned,
+    ; MS_ASYNC and MS_SYNC exclude each other, and the range must be mapped.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test rdi, ELF64_PAGE_MASK
+    jnz .sys_dup_einval
+    mov eax, [rbx + IRQ_FRAME_RDX_OFFSET]
+    test eax, ~LINUX_MS_VALID_FLAGS
+    jnz .sys_dup_einval
+    and eax, LINUX_MS_ASYNC | LINUX_MS_SYNC
+    cmp eax, LINUX_MS_ASYNC | LINUX_MS_SYNC
+    je .sys_dup_einval
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test rsi, rsi
+    jz .sys_ret_zero
+    add rsi, rdi
+    jc .sys_msync_enomem
+    add rsi, ELF64_PAGE_MASK
+    jc .sys_msync_enomem
+    and rsi, ~ELF64_PAGE_MASK
+    sub rsi, rdi
+    call kernel_user_range_readable
+    test eax, eax
+    jnz .sys_ret_zero
+.sys_msync_enomem:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOMEM
     xor eax, eax
     jmp .user_exit_return
 
