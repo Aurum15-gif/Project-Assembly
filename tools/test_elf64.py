@@ -3120,6 +3120,26 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<QqHB", record), (2, 4096, 24, 0))
         self.assertEqual(record[19:21], b".\0")
 
+        # ext4 file types 0..7 map to Linux DT_UNKNOWN/REG/DIR/CHR/BLK/FIFO/SOCK/LNK.
+        expected_types = (0, 8, 4, 2, 6, 1, 12, 10)
+        for ext4_type, linux_type in enumerate(expected_types):
+            typed = bytearray(4096)
+            struct.pack_into("<IHB", typed, 0, 2, 4096, 1)
+            typed[7] = ext4_type
+            typed[8] = ord("x")
+            rows = linux_ext4_dirent64_entries(
+                bytes(typed), 4096, has_filetype=True, inode_count=2,
+            )
+            self.assertEqual(rows[0][2][18], linux_type)
+        invalid_type = bytearray(4096)
+        struct.pack_into("<IHB", invalid_type, 0, 2, 4096, 1)
+        invalid_type[7] = 8
+        invalid_type[8] = ord("x")
+        with self.assertRaises(ValueError):
+            linux_ext4_dirent64_entries(
+                bytes(invalid_type), 4096, has_filetype=True, inode_count=2,
+            )
+
         # d_off must skip deleted ext4 records between visible entries.
         deleted_block = bytearray(4096)
         struct.pack_into("<IHB", deleted_block, 0, 2, 12, 1)
