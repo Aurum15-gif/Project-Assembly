@@ -180,7 +180,7 @@ Stage 4 remains incomplete until a static ELF prints `hello` and exits.
 
 M212 replaces the status-only fixture with a small write-then-exit program.
 The RX PT_LOAD contains the instruction sequence and a NUL-terminated
-`hello\\r\\n` buffer at `0x400040`. The executable file/memory extent is
+`hello\r\n` buffer at `0x400040`. The executable file/memory extent is
 expanded to include those bytes. The fixture invokes vector `0x80` with the
 fixed write operation (buffer pointer plus seven output bytes), then invokes
 the fixed exit operation with status 42.
@@ -195,7 +195,7 @@ fixed exit number/status and a prior successful write. It redirects IRETQ to
 the DPL0 continuation; that continuation performs the existing BSP-only
 kernel-root restoration before publishing the exit proof.
 
-The QEMU READY gate requires the literal `hello\\r\\n` bytes before the
+The QEMU READY gate requires the literal `hello\r\n` bytes before the
 CPL3 round-trip and user-hello success markers. The Python reference model
 covers successful write/exit ordering and rejects bad pointers, lengths,
 return sites, stacks, root identities, data bytes, repeated writes, and exit
