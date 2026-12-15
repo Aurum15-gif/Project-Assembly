@@ -38,15 +38,15 @@ ELF64_BOOTSTRAP_TEST_ENTRY_VA = 0x400000
 ELF64_BOOTSTRAP_TEST_WRITE_SYSCALL = 1
 ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16
 ELF64_BOOTSTRAP_TEST_STDOUT_FD = 1
-ELF64_BOOTSTRAP_TEST_HELLO_VA = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x40
+ELF64_BOOTSTRAP_TEST_HELLO_VA = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x80
 ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT = b"hello\r\n"
 ELF64_BOOTSTRAP_TEST_HELLO_BUFFER = ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT + b"\x00"
 ELF64_BOOTSTRAP_TEST_HELLO_LENGTH = len(ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
 ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL = 60
-ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x37
+ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x55
 ELF64_BOOTSTRAP_TEST_EXIT_CODE = 42
 ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES = 8
-ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x40 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES
+ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x80 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES
 
 ELF64_PAGE_PLAN_FLAG_VALID = 1
 ELF64_PAGE_MAP_USER = 1 << 0
@@ -668,6 +668,15 @@ LINUX_SYS_WRITE = 1
 LINUX_SYS_EXIT = 60
 LINUX_SYS_EXIT_GROUP = 231
 LINUX_SYS_BRK = 12
+LINUX_SYS_UNAME = 63
+LINUX_UTSNAME_FIELDS = (b"Linux", b"project-assembly", b"6.1.0-project-assembly", b"#1 Project Assembly", b"x86_64", b"(none)")
+LINUX_UTSNAME_SIZE = 6 * 65
+
+
+def linux_utsname_bytes() -> bytes:
+    return b"".join(field.ljust(65, b"\0") for field in LINUX_UTSNAME_FIELDS)
+
+
 LINUX_SYS_GETPID = 39
 LINUX_SYS_GETUID = 102
 LINUX_SYS_GETGID = 104
@@ -706,6 +715,7 @@ class BootstrapSyscallState:
         live_cr3: int,
         readable_ranges: tuple[tuple[int, int], ...] = (),
         user_memory: dict[int, bytes] | None = None,
+        writable_ranges: tuple[tuple[int, int], ...] = (),
     ) -> BootstrapSyscallResult:
         if (
             self.exited
@@ -735,6 +745,12 @@ class BootstrapSyscallState:
             self.exit_status = arg0 & 0xFF
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
 
+        if syscall_number == LINUX_SYS_UNAME:
+            end = arg0 + LINUX_UTSNAME_SIZE
+            for start, limit in writable_ranges:
+                if start <= arg0 and end <= limit:
+                    return BootstrapSyscallResult(True, return_value=0, output=linux_utsname_bytes())
+            return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_BRK:
             # Growth is not supported yet: Linux reports failure by returning
             # the unchanged break.

@@ -6760,6 +6760,39 @@ kernel_user_range_readable:
     xor eax, eax
     ret
 
+; RDI=user VA, RSI=length. EAX=1 when [RDI, RDI+RSI) lies in one writable PT_LOAD.
+kernel_user_range_writable:
+    mov rax, rdi
+    add rax, rsi
+    jc .wrange_no
+    lea r8, [rel kernel_elf64_test_plan]
+    cmp dword [r8 + ELF64_LOAD_PLAN.flags], ELF64_PLAN_FLAG_VALID
+    jne .wrange_no
+    mov ecx, [r8 + ELF64_LOAD_PLAN.segment_count]
+    cmp ecx, ELF64_MAX_LOAD_SEGMENTS
+    ja .wrange_no
+    lea r9, [r8 + ELF64_LOAD_PLAN.segments]
+.wrange_segment:
+    test ecx, ecx
+    jz .wrange_no
+    test dword [r9 + ELF64_LOAD_SEGMENT.flags], ELF64_PF_W
+    jz .wrange_next
+    mov rdx, [r9 + ELF64_LOAD_SEGMENT.virtual_address]
+    cmp rdi, rdx
+    jb .wrange_next
+    add rdx, [r9 + ELF64_LOAD_SEGMENT.memory_size]
+    cmp rax, rdx
+    ja .wrange_next
+    mov eax, 1
+    ret
+.wrange_next:
+    add r9, ELF64_LOAD_SEGMENT_size
+    dec ecx
+    jmp .wrange_segment
+.wrange_no:
+    xor eax, eax
+    ret
+
 ; RDI=normalized IRQ_FRAME *. Accept the one fixed stdout write and exit
 ; sequence from the static fixture. The write reads only its verified RX buffer;
 ; the exit rewrites IRETQ to the DPL0 root-restoration continuation.
@@ -6814,6 +6847,8 @@ kernel_user_exit_handler:
     ; M229: identity calls. The only process is PID/TID 1, parent 0, root.
     cmp rax, LINUX_SYS_BRK
     je .sys_brk
+    cmp rax, LINUX_SYS_UNAME
+    je .sys_uname
     cmp rax, LINUX_SYS_GETPID
     je .sys_ret_one
     cmp rax, LINUX_SYS_GETTID
@@ -6837,6 +6872,26 @@ kernel_user_exit_handler:
     ; the unchanged break, so every request returns the initial break.
     call kernel_user_initial_break
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_uname:
+    ; M232: uname(buf) fills a struct utsname inside one writable PT_LOAD.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov esi, LINUX_UTSNAME_SIZE
+    call kernel_user_range_writable
+    test eax, eax
+    jnz .sys_uname_ok
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
+    xor eax, eax
+    jmp .user_exit_return
+.sys_uname_ok:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    lea rsi, [rel kernel_utsname_template]
+    mov ecx, LINUX_UTSNAME_SIZE
+    cld
+    rep movsb
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 0
     xor eax, eax
     jmp .user_exit_return
 
@@ -6924,6 +6979,23 @@ kernel_user_exit_handler:
     ret
 
 section .rdata progbits alloc noexec nowrite align=8
+%macro UTSNAME_FIELD 1
+%%start:
+    db %1
+    times (LINUX_UTSNAME_FIELD - ($ - %%start)) db 0
+%endmacro
+; M232 struct utsname: sysname, nodename, release, version, machine, domainname.
+kernel_utsname_template:
+    UTSNAME_FIELD 'Linux'
+    UTSNAME_FIELD 'project-assembly'
+    UTSNAME_FIELD '6.1.0-project-assembly'
+    UTSNAME_FIELD '#1 Project Assembly'
+    UTSNAME_FIELD 'x86_64'
+    UTSNAME_FIELD '(none)'
+kernel_utsname_template_end:
+%if (kernel_utsname_template_end - kernel_utsname_template) != LINUX_UTSNAME_SIZE
+    %error "struct utsname template size changed"
+%endif
 
 title_text:
     db 'PROJECT ASSEMBLY', 0
