@@ -1910,6 +1910,52 @@ class BootstrapSyscallState:
             return BootstrapSyscallResult(True, return_value=8)
         if syscall_number in (LINUX_SYS_READV, LINUX_SYS_WRITEV) and self.fd_kind.get(arg0, "console") != "console" and self.fd_kind[arg0][0] == "e":
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+        if syscall_number == LINUX_SYS_GETDENTS64:
+            # M388: enumerate the one cached root directory using linux_dirent64
+            # records and an open-description cursor shared by dup'd fds.
+            if arg0 not in self.fds:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            kind = self.fd_kind[arg0]
+            if kind == "console" or kind[0] != "d":
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
+            opened = self.directories[kind[1]]
+            if not 0 <= opened.offset <= self.root_directory_size:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EIO)
+            try:
+                entries = linux_ext4_dirent64_entries(
+                    self.root_directory_block,
+                    self.root_directory_size,
+                    has_filetype=self.root_dirent_has_filetype,
+                    inode_count=self.root_inode_count,
+                )
+            except ValueError:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EIO)
+
+            output = bytearray()
+            next_offset = opened.offset
+            stopped_early = False
+            for entry_start, entry_next, record in entries:
+                if entry_next <= opened.offset:
+                    continue
+                if len(output) + len(record) > arg2:
+                    if not output:
+                        return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                    stopped_early = True
+                    break
+                output.extend(record)
+                next_offset = entry_next
+            if not stopped_early:
+                next_offset = self.root_directory_size
+            if output:
+                if arg1 > 0xFFFFFFFFFFFFFFFF - len(output):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                if not any(
+                    start <= arg1 and arg1 + len(output) <= limit
+                    for start, limit in writable_ranges
+                ):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            opened.offset = next_offset
+            return BootstrapSyscallResult(True, return_value=len(output), output=bytes(output))
         if syscall_number in (LINUX_SYS_OPEN, LINUX_SYS_OPENAT):
             # M388: the cached ext4 root can be opened, then used as openat's
             # directory base for its existing /hello.txt regular-file entry.
