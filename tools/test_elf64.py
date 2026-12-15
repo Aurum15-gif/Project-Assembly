@@ -6,6 +6,10 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_ENODEV,
+    LINUX_EOPNOTSUPP,
+    LINUX_SYS_FALLOCATE,
+    LINUX_SYS_SYNC_FILE_RANGE,
     BootstrapPipe,
     LINUX_SYS_FADVISE64,
     LINUX_SYS_READAHEAD,
@@ -1588,6 +1592,22 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_FADVISE64, arg0=5).return_value, -LINUX_ESPIPE)
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_READAHEAD, arg0=5).return_value, -LINUX_EINVAL)
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_READAHEAD, arg0=6).return_value, -LINUX_EBADF)
+
+    def test_sync_file_range_and_fallocate_have_no_files(self) -> None:
+        state = BootstrapSyscallState()
+        d = lambda n, **kw: self._dispatch(state, syscall_number=n, **kw).return_value
+        self.assertEqual(d(LINUX_SYS_SYNC_FILE_RANGE, arg0=9, arg1=0, arg2=0, arg3=0), -LINUX_EBADF)
+        self.assertEqual(d(LINUX_SYS_SYNC_FILE_RANGE, arg0=0, arg1=0, arg2=0, arg3=8), -LINUX_EINVAL)
+        self.assertEqual(d(LINUX_SYS_SYNC_FILE_RANGE, arg0=0, arg1=1 << 62, arg2=1 << 62, arg3=0), -LINUX_EINVAL)
+        self.assertEqual(d(LINUX_SYS_SYNC_FILE_RANGE, arg0=0, arg1=0, arg2=0, arg3=0), -LINUX_ESPIPE)
+        self.assertEqual(d(LINUX_SYS_FALLOCATE, arg0=0, arg1=0, arg2=0, arg3=0), -LINUX_EINVAL)
+        self.assertEqual(d(LINUX_SYS_FALLOCATE, arg0=0, arg1=0x80, arg2=0, arg3=1), -LINUX_EOPNOTSUPP)
+        self.assertEqual(d(LINUX_SYS_FALLOCATE, arg0=0, arg1=0, arg2=0, arg3=1), -LINUX_ENODEV)
+        state.pipes[0] = BootstrapPipe(readers=0, writers=0, nonblock_read=False, nonblock_write=False)
+        state._fd_open(5, ("r", 0), False)
+        state._fd_open(6, ("w", 0), False)
+        self.assertEqual(d(LINUX_SYS_FALLOCATE, arg0=5, arg1=0, arg2=0, arg3=1), -LINUX_EBADF)
+        self.assertEqual(d(LINUX_SYS_FALLOCATE, arg0=6, arg1=0, arg2=0, arg3=1), -LINUX_ESPIPE)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
