@@ -11386,6 +11386,10 @@ kernel_user_exit_handler:
     mov r15, [rbx + IRQ_FRAME_RDX_OFFSET]
     xor r10d, r10d                            ; output byte count
     mov r11d, [rel ext4_dir_size]
+    cmp r11d, 4096
+    ja .sys_getdents64_eio
+    cmp r11d, [rel ext4_block_size]
+    ja .sys_getdents64_eio
     cmp r12, r11
     ja .sys_getdents64_eio
 
