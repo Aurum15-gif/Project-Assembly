@@ -22,8 +22,10 @@
 %define EXT4_ROOT_INODE          2
 %define EXT4_INODE_MODE          0x00
 %define EXT4_INODE_UID_LO        0x02
+%define EXT4_INODE_UID_HI        0x78
 %define EXT4_INODE_SIZE_LO       0x04
 %define EXT4_INODE_GID_LO        0x18
+%define EXT4_INODE_GID_HI        0x7A
 %define EXT4_INODE_LINKS         0x1A
 %define EXT4_INODE_BLOCKS_LO     0x1C
 %define EXT4_INODE_FLAGS         0x20
