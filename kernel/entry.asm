@@ -7441,6 +7441,14 @@ kernel_user_exit_handler:
     je .sys_preadv2
     cmp rax, LINUX_SYS_EPOLL_CREATE
     je .sys_epoll_create
+    cmp rax, LINUX_SYS_INOTIFY_INIT
+    je .sys_epoll_enosys
+    cmp rax, LINUX_SYS_INOTIFY_INIT1
+    je .sys_inotify_init1
+    cmp rax, LINUX_SYS_INOTIFY_ADD_WATCH
+    je .sys_inotify_add_watch
+    cmp rax, LINUX_SYS_INOTIFY_RM_WATCH
+    je .sys_inotify_rm_watch
     cmp rax, LINUX_SYS_EPOLL_CREATE1
     je .sys_epoll_create1
     cmp rax, LINUX_SYS_EPOLL_CTL
@@ -10677,6 +10685,24 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     jmp .sys_ret_zero
 
+.sys_inotify_init1:
+    ; M361: inotify argument checks, ahead of inotify instances (the init
+    ; calls are -ENOSYS for now, sharing the epoll exit). inotify_init1
+    ; takes only IN_CLOEXEC and IN_NONBLOCK (-EINVAL). add_watch needs an
+    ; event bit in the mask (-EINVAL), then an open fd (-EBADF); no fd is
+    ; an inotify instance, so both watch calls end in -EINVAL.
+    test dword [rbx + IRQ_FRAME_RDI_OFFSET], ~(LINUX_O_CLOEXEC | LINUX_O_NONBLOCK)
+    jnz .sys_dup_einval
+    jmp .sys_epoll_enosys
+.sys_inotify_add_watch:
+    test dword [rbx + IRQ_FRAME_RDX_OFFSET], 0xFFF
+    jz .sys_dup_einval
+.sys_inotify_rm_watch:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    jmp .sys_dup_einval
 .sys_epoll_create:
     ; M360: epoll argument checks, ahead of epoll instances. epoll_create
     ; needs a positive size and epoll_create1 only EPOLL_CLOEXEC (-EINVAL);
