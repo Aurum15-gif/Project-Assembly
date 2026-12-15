@@ -292,3 +292,4 @@ Notes:
 | M277 | personality: any 32-bit persona is stored and the previous one returned (PER_LINUX at start); 0xFFFFFFFF only queries | main commits |
 | M278 | mlock, munlock, mlock2, mlockall, munlockall: nothing is ever paged out, so every user page is already resident and these are validated no-ops; the page-rounded range must be mapped (-ENOMEM), wrap-around or bad flags are -EINVAL, and mlockall needs MCL_CURRENT or MCL_FUTURE | main commits |
 | M279 | msync: all user memory is anonymous, so a valid request has nothing to write back; addr must be page-aligned and MS_ASYNC excludes MS_SYNC (-EINVAL), and the page-rounded range must be mapped (-ENOMEM) | main commits |
+| M280 | capget: root holds every capability (0..40) effective and permitted, none inheritable; only version 3 headers are served (another version gets version 3 written back and -EINVAL, the libcap probe); NULL data is a valid probe; other pids -ESRCH, negative pid -EINVAL | main commits |

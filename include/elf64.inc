@@ -432,6 +432,10 @@ endstruc
 %define LINUX_MS_ASYNC         1
 %define LINUX_MS_SYNC          4
 %define LINUX_MS_VALID_FLAGS   7
+%define LINUX_SYS_CAPGET       125
+%define LINUX_CAPABILITY_VERSION_3 0x20080522
+%define LINUX_CAP_LOW_ALL      0xFFFFFFFF
+%define LINUX_CAP_HIGH_ALL     0x000001FF
 %define LINUX_O_CLOEXEC        0x80000
 %define LINUX_NSIG             64
 %define LINUX_SIG_IGN          1

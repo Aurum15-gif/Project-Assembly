@@ -824,6 +824,10 @@ LINUX_SYS_MLOCKALL = 151
 LINUX_SYS_MUNLOCKALL = 152
 LINUX_SYS_MLOCK2 = 325
 LINUX_SYS_MSYNC = 26
+LINUX_SYS_CAPGET = 125
+LINUX_CAPABILITY_VERSION_3 = 0x20080522
+LINUX_CAP_LOW_ALL = 0xFFFFFFFF
+LINUX_CAP_HIGH_ALL = 0x000001FF
 LINUX_O_CLOEXEC = 0x80000
 LINUX_EMFILE = 24
 LINUX_NSIG = 64
@@ -1341,6 +1345,31 @@ class BootstrapSyscallState:
             if arg0 & 0xFFF:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             return BootstrapSyscallResult(True, return_value=0)
+        if syscall_number == LINUX_SYS_CAPGET:
+            # M280: root holds every capability (0..40) effective and
+            # permitted, none inheritable. Header: {u32 version, s32 pid}.
+            header = None
+            for low, high in writable_ranges:
+                if low <= arg0 and arg0 + 8 <= high:
+                    header = (user_memory or {}).get(low, bytes(high - low))[arg0 - low:arg0 - low + 8].ljust(8, b"\0")
+                    break
+            if header is None:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            version = int.from_bytes(header[0:4], "little")
+            pid = int.from_bytes(header[4:8], "little", signed=True)
+            if version != LINUX_CAPABILITY_VERSION_3:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL, output=LINUX_CAPABILITY_VERSION_3.to_bytes(4, "little"))
+            if pid < 0:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if pid not in (0, LINUX_INIT_PID):
+                return BootstrapSyscallResult(True, return_value=-LINUX_ESRCH)
+            if arg1 == 0:
+                return BootstrapSyscallResult(True, return_value=0)
+            if not any(low <= arg1 and arg1 + 24 <= high for low, high in writable_ranges):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            data = b"".join(value.to_bytes(4, "little") for value in (
+                LINUX_CAP_LOW_ALL, LINUX_CAP_LOW_ALL, 0, LINUX_CAP_HIGH_ALL, LINUX_CAP_HIGH_ALL, 0))
+            return BootstrapSyscallResult(True, return_value=0, output=data)
         if syscall_number == LINUX_SYS_MSYNC:
             # M279: all user memory is anonymous, so there is nothing to
             # write back once the arguments are valid.
