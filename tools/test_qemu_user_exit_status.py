@@ -161,7 +161,7 @@ class UserExitStatusSerialValidationTests(unittest.TestCase):
                     expected_exit_failure_output() + marker + "\r\n"
                 )
                 self.assertFalse(passed)
-                self.assertIn("successful CPL3", detail)
+                self.assertRegex(detail, "successful CPL3|published hello/exit success")
 
     def test_fatal_marker_before_hello_is_rejected(self) -> None:
         output = (

@@ -193,7 +193,7 @@ static ELF prints "hello" and exits.
 | 1 | Interrupts: APIC, timer, exceptions | Timer ticks counted on serial for 1 s | done (M184) |
 | 2 | Scheduler and kernel threads | Two threads alternate output on serial | done (M187) |
 | 3 | Multicore (AP startup, per-CPU state, TLB shootdown) | All QEMU vCPUs report online and run threads | done (M204) |
-| 4 | User mode, processes, ELF loader | A static ELF prints "hello" and exits | |
+| 4 | User mode, processes, ELF loader | A static ELF prints "hello" and exits | done (M217) |
 | 5 | Storage: virtio-blk/NVMe, ext4 read/write | Reads and writes a file on an ext4 image | |
 | 6 | Linux syscall ABI, core (files, memory, signals, `fork`/`execve`, futex, threads) | Static BusyBox shell runs scripted commands | |
 | 7 | Dynamic linking: glibc/musl, `/proc`, `/sys`, `/dev` | Unmodified Debian userland boots to a login shell | |

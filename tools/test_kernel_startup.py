@@ -423,12 +423,9 @@ class KernelStartupContractTests(unittest.TestCase):
     def test_replacement_address_space_readiness_gate_runs_without_root_switch(self) -> None:
         code = "\n".join(line.split(";", 1)[0] for line in SOURCE.splitlines())
         self.assertEqual(code.lower().count("call address_space_build_prepare_activation"), 1)
-        for instruction in (
-            "call paging_space_seal_for_activation",
-            "call paging_space_activate",
-        ):
-            with self.subTest(instruction=instruction):
-                self.assertNotIn(instruction, code.lower())
+        self.assertNotIn("call paging_space_activate", code.lower())
+        # The only startup seal is the M211 ELF process root (see check_source.py).
+        self.assertEqual(code.lower().count("call paging_space_seal_for_activation"), 1)
         self.assertLess(
             code.lower().index("call address_space_build_seal"),
             code.lower().index("call address_space_build_prepare_activation"),
@@ -608,7 +605,7 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE", ELF64_ABI)
         self.assertIn("ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP", ELF64_ABI)
         self.assertIn("ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP", ELF64_ABI)
-        self.assertIn("ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x24", ELF64_ABI)
+        self.assertRegex(ELF64_ABI, r"ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP\s+\(ELF64_BOOTSTRAP_TEST_ENTRY_VA \+ 0x24\)")
         self.assertIn("cmp qword [rel kernel_user_write_count], 1", SOURCE)
         self.assertIn("serial_kernel_elf64_user_hello_ready", SOURCE)
 

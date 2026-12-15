@@ -372,9 +372,11 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_ap_dispatch_ready",
             "serial_scheduler_ready",
         )
-        self.assertEqual(len(serial_labels), len(BOOT_PROGRESS_MARKERS))
+        # The user program, not the kernel, prints ELF64_USER_HELLO_OUTPUT.
+        kernel_markers = tuple(m for m in BOOT_PROGRESS_MARKERS if m != ELF64_USER_HELLO_OUTPUT)
+        self.assertEqual(len(serial_labels), len(kernel_markers))
         call_positions = []
-        for marker, label in zip(BOOT_PROGRESS_MARKERS, serial_labels):
+        for marker, label in zip(kernel_markers, serial_labels):
             with self.subTest(marker=marker):
                 self.assertIn(marker, entry)
                 call = f"lea rdi, [rel {label}]"
@@ -779,12 +781,11 @@ class QemuBootHarnessTests(unittest.TestCase):
 
     def _fixture(self, root: Path) -> tuple[Path, Path, Path, Path]:
         qemu = root / "fake-qemu"
-        fixture_progress = ready_progress_output().splitlines()[:-1]
-        ready_printf = (
-            "printf '%s\n' "
-            + " ".join("'" + marker + "'" for marker in (*fixture_progress, READY_MARKER))
-            + ' > "$SERIAL"'
-        )
+        # Write the exact READY log (including the user program's CRLF) to a
+        # file the fake QEMU copies, instead of re-quoting it through printf.
+        ready_log = root / "ready-serial.log"
+        ready_log.write_bytes((ready_progress_output() + "\n").encode("utf-8"))
+        ready_printf = 'cat "' + str(ready_log) + '" > "$SERIAL"'
         qemu.write_text(textwrap.dedent("""\
             #!/bin/sh
             SERIAL=
@@ -795,7 +796,7 @@ class QemuBootHarnessTests(unittest.TestCase):
                         if=pflash,format=raw,file=*)
                             VARS_PATH="${1##*file=}"
                             if [ -n "${ASSEMBLY_FAKE_QEMU_CAPTURE_PATH:-}" ]; then
-                                printf '%s\n' "$VARS_PATH" > "$ASSEMBLY_FAKE_QEMU_CAPTURE_PATH"
+                                printf '%s\\n' "$VARS_PATH" > "$ASSEMBLY_FAKE_QEMU_CAPTURE_PATH"
                             fi
                             if [ -n "${ASSEMBLY_FAKE_QEMU_CAPTURE_BYTES:-}" ]; then
                                 cp "$VARS_PATH" "$ASSEMBLY_FAKE_QEMU_CAPTURE_BYTES"
@@ -814,11 +815,11 @@ class QemuBootHarnessTests(unittest.TestCase):
                     sleep 20
                     ;;
                 incomplete)
-                    printf '%s\n' 'Project Assembly: kernel reached idle loop' > "$SERIAL"
+                    printf '%s\\n' 'Project Assembly: kernel reached idle loop' > "$SERIAL"
                     sleep 20
                     ;;
                 fatal)
-                    printf '%s\n' 'Project Assembly: fatal CPU exception; system halted' > "$SERIAL"
+                    printf '%s\\n' 'Project Assembly: fatal CPU exception; system halted' > "$SERIAL"
                     sleep 20
                     ;;
                 timeout) sleep 20 ;;

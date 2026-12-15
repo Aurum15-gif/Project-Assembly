@@ -5759,16 +5759,28 @@ kernel_user_exit_handler:
     jne .user_exit_invalid
     cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL
     jne .user_exit_invalid
-    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], ELF64_BOOTSTRAP_TEST_EXIT_CODE
-    jne .user_exit_invalid
     cmp qword [rel kernel_user_write_count], 1
     jne .user_exit_invalid
+    ; A well-formed exit with the wrong status is rejected back to CPL3 with
+    ; -EINVAL (the fixture then traps on its UD2); it is not a kernel fault.
+    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], ELF64_BOOTSTRAP_TEST_EXIT_CODE
+    je .user_exit_accept
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -22
+    xor eax, eax
+    jmp .user_exit_return
+.user_exit_accept:
 
     ; IRETQ first leaves interrupt context. Root restoration and root-set
     ; mutation happen later in kernel_user_exit_return on the TSS RSP0 stack.
     mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov [rel kernel_user_exit_status], rax
     mov qword [rbx + IRQ_FRAME_CS_OFFSET], BSP_KERNEL_CS_SELECTOR
+    ; A CPL0 IRETQ target needs a CPL0 stack: keep the user SS/RSP and the
+    ; CPU raises #GP(0x18). Resume on the TSS.RSP0 stack top just above this
+    ; frame, with the kernel data selector.
+    mov qword [rbx + IRQ_FRAME_SS_OFFSET], BSP_KERNEL_DS_SELECTOR
+    lea rax, [rbx + IRQ_FRAME_SS_OFFSET + 8]
+    mov [rbx + IRQ_FRAME_RSP_OFFSET], rax
     lea rax, [rel kernel_user_exit_return]
     mov [rbx + IRQ_FRAME_RIP_OFFSET], rax
     mov qword [rbx + IRQ_FRAME_RFLAGS_OFFSET], 2

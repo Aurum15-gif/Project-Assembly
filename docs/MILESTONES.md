@@ -229,3 +229,4 @@ Notes:
 | M214 | In progress: QEMU-test the CPL3 bad write-return branch using an isolated patched ESP; require #UD at the expected user RIP before exit | README.md + ELF loader/exception contracts + negative QEMU boot harness and workflow gate |
 | M215 | In progress: prove the M214 #UD originated at CPL3 by requiring saved CS selector 0x23; include the CS diagnostic in the candidate-root fault-path audit | README.md + exception/transition audit contracts + negative QEMU boot validator |
 | M216 | In progress: QEMU-test rejection of an invalid CPL3 exit status using an isolated patched ESP; require #UD at user RIP 0x400024 with saved CS 0x23 | README.md + ELF/exception contracts + exit-status negative QEMU harness and native-validation gate |
+| M217 | Repair main after red merges: CPL0 user-exit return frame, exit-status rejection to CPL3, CRLF-safe report reads, stale tests; Stage 4 done | main commits |
