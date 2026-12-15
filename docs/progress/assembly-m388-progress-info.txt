@@ -29,9 +29,14 @@ ext4/NVMe cache.
   `statx(AT_EMPTY_PATH)` report inode 2 and `S_IFDIR`, opens `hello.txt`
   relative to that fd, closes the directory fd, then continues the existing
   fstat/read/lseek checks through the independently opened file descriptor.
-- Host reference tests cover root open/fstat/statx, relative openat, directory
-  read/readv errors, root dot components, `O_DIRECTORY`, non-directory dirfds, fcntl, poll, ioctl,
-  and duplicate/close lifetime of directory descriptors.
+- The pinned BusyBox ext4 fixture asserts that the root directory is one
+  4096-byte block with link count 5 (the root's `lost+found`, `bin`, and
+  `tests` subdirectories). The reference model uses the same inode metadata;
+  host tests check the root's inode, type, links, size, block size and blocks
+  through both `fstat` and `statx`.
+- Host reference tests also cover relative openat, directory read/readv
+  errors, root dot components, `O_DIRECTORY`, non-directory dirfds, fcntl,
+  poll, ioctl, and duplicate/close lifetime of directory descriptors.
 
 Scope is deliberately bounded: the lookup cache contains only the first root
 directory block and only the already-supported `hello.txt` regular file can
