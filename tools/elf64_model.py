@@ -857,6 +857,19 @@ LINUX_POLLIN = 1
 LINUX_POLLERR = 8
 LINUX_POLLHUP = 0x10
 LINUX_F_SETFL = 4
+LINUX_SYS_EVENTFD = 284
+LINUX_SYS_EVENTFD2 = 290
+LINUX_EFD_SEMAPHORE = 1
+LINUX_EVENTFD_COUNT = 8
+LINUX_EVENTFD_MAX = (1 << 64) - 2
+
+
+@dataclass
+class BootstrapEventfd:
+    counter: int = 0
+    semaphore: bool = False
+    nonblock: bool = False
+    refs: int = 0
 
 
 def linux_fifo_stat_bytes() -> bytes:
@@ -864,6 +877,19 @@ def linux_fifo_stat_bytes() -> bytes:
     buf[24:28] = (0o010600).to_bytes(4, "little")  # S_IFIFO | 0600
     buf[40:48] = bytes(8)                          # st_rdev
     buf[56:64] = (4096).to_bytes(8, "little")      # st_blksize
+    return bytes(buf)
+
+
+def linux_anon_stat_bytes() -> bytes:
+    # M288: an anonymous inode (eventfd): mode 0600 with no type bits.
+    buf = bytearray(linux_fifo_stat_bytes())
+    buf[24:28] = (0o600).to_bytes(4, "little")
+    return bytes(buf)
+
+
+def linux_anon_statx_bytes() -> bytes:
+    buf = bytearray(linux_fifo_statx_bytes())
+    buf[28:30] = (0o600).to_bytes(2, "little")
     return bytes(buf)
 
 
@@ -1017,11 +1043,14 @@ class BootstrapSyscallState:
     # M286: what each descriptor refers to: "console", or ("r"|"w", pipe).
     fd_kind: dict = field(default_factory=lambda: {0: "console", 1: "console", 2: "console"})
     pipes: dict = field(default_factory=dict)
+    eventfds: dict = field(default_factory=dict)
 
     def _fd_open(self, fd: int, kind, cloexec: bool) -> None:
         self.fds[fd] = cloexec
         self.fd_kind[fd] = kind
-        if kind != "console":
+        if kind != "console" and kind[0] == "e":
+            self.eventfds[kind[1]].refs += 1
+        elif kind != "console":
             pipe = self.pipes[kind[1]]
             if kind[0] == "r":
                 pipe.readers += 1
@@ -1031,7 +1060,11 @@ class BootstrapSyscallState:
     def _fd_close(self, fd: int) -> None:
         kind = self.fd_kind.pop(fd)
         del self.fds[fd]
-        if kind != "console":
+        if kind != "console" and kind[0] == "e":
+            self.eventfds[kind[1]].refs -= 1
+            if self.eventfds[kind[1]].refs == 0:
+                del self.eventfds[kind[1]]
+        elif kind != "console":
             pipe = self.pipes[kind[1]]
             if kind[0] == "r":
                 pipe.readers -= 1
@@ -1070,6 +1103,35 @@ class BootstrapSyscallState:
         ):
             return BootstrapSyscallResult(False)
 
+        if syscall_number in (LINUX_SYS_READ, LINUX_SYS_WRITE) and self.fd_kind.get(arg0, "console") != "console" and self.fd_kind[arg0][0] == "e":
+            # M288: eventfd read takes the counter (or 1 with EFD_SEMAPHORE),
+            # write adds; either would block forever (one thread): -EAGAIN.
+            event = self.eventfds[self.fd_kind[arg0][1]]
+            if arg2 < 8:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if syscall_number == LINUX_SYS_READ:
+                if not any(low <= arg1 and arg1 + 8 <= high for low, high in writable_ranges):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                if event.counter == 0:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EAGAIN)
+                value = 1 if event.semaphore else event.counter
+                event.counter -= value
+                return BootstrapSyscallResult(True, return_value=8, output=value.to_bytes(8, "little"))
+            raw = None
+            for low, high in readable_ranges:
+                if low <= arg1 and arg1 + 8 <= high:
+                    raw = (user_memory or {}).get(low, bytes(high - low))[arg1 - low:arg1 - low + 8].ljust(8, b"\0")
+            if raw is None:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            value = int.from_bytes(raw, "little")
+            if value == (1 << 64) - 1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if event.counter + value > LINUX_EVENTFD_MAX:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EAGAIN)
+            event.counter += value
+            return BootstrapSyscallResult(True, return_value=8)
+        if syscall_number in (LINUX_SYS_READV, LINUX_SYS_WRITEV) and self.fd_kind.get(arg0, "console") != "console" and self.fd_kind[arg0][0] == "e":
+            return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
         if syscall_number == LINUX_SYS_WRITE:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
@@ -1298,7 +1360,7 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             if self.fd_kind[arg0] != "console":
                 # M287: FIONREAD counts the bytes buffered in the pipe.
-                if arg1 & 0xFFFFFFFF == LINUX_FIONREAD:
+                if arg1 & 0xFFFFFFFF == LINUX_FIONREAD and self.fd_kind[arg0][0] != "e":
                     if not any(low <= arg2 and arg2 + 4 <= high for low, high in writable_ranges):
                         return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
                     count = len(self.pipes[self.fd_kind[arg0][1]].data)
@@ -1477,6 +1539,8 @@ class BootstrapSyscallState:
                 kind = self.fd_kind[arg0]
                 if kind == "console":
                     return BootstrapSyscallResult(True, return_value=LINUX_O_RDWR)
+                if kind[0] == "e":
+                    return BootstrapSyscallResult(True, return_value=LINUX_O_RDWR | (LINUX_O_NONBLOCK if self.eventfds[kind[1]].nonblock else 0))
                 pipe = self.pipes[kind[1]]
                 if kind[0] == "r":
                     return BootstrapSyscallResult(True, return_value=LINUX_O_NONBLOCK if pipe.nonblock_read else 0)
@@ -1484,7 +1548,9 @@ class BootstrapSyscallState:
             if arg1 == LINUX_F_SETFL:
                 # M287: only O_NONBLOCK changes anything (on a pipe end).
                 kind = self.fd_kind[arg0]
-                if kind != "console":
+                if kind != "console" and kind[0] == "e":
+                    self.eventfds[kind[1]].nonblock = bool(arg2 & LINUX_O_NONBLOCK)
+                elif kind != "console":
                     pipe = self.pipes[kind[1]]
                     if kind[0] == "r":
                         pipe.nonblock_read = bool(arg2 & LINUX_O_NONBLOCK)
@@ -1544,6 +1610,9 @@ class BootstrapSyscallState:
                             revents = LINUX_POLLNVAL
                         elif fd >= 0 and self.fd_kind[fd] == "console":
                             revents = events & LINUX_POLLOUT
+                        elif fd >= 0 and self.fd_kind[fd][0] == "e":
+                            event = self.eventfds[self.fd_kind[fd][1]]
+                            revents = (events & LINUX_POLLIN if event.counter else 0) | (events & LINUX_POLLOUT if event.counter < LINUX_EVENTFD_MAX else 0)
                         elif fd >= 0 and self.fd_kind[fd][0] == "r":
                             pipe = self.pipes[self.fd_kind[fd][1]]
                             revents = (events & LINUX_POLLIN if pipe.data else 0) | (LINUX_POLLHUP if pipe.writers == 0 else 0)
@@ -1810,7 +1879,8 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             for start, limit in writable_ranges:
                 if start <= arg4 and arg4 + LINUX_STATX_SIZE <= limit:
-                    statx = linux_tty_statx_bytes() if self.fd_kind[arg0 & 0xFFFFFFFF] == "console" else linux_fifo_statx_bytes()
+                    kind = self.fd_kind[arg0 & 0xFFFFFFFF]
+                    statx = linux_tty_statx_bytes() if kind == "console" else linux_anon_statx_bytes() if kind[0] == "e" else linux_fifo_statx_bytes()
                     return BootstrapSyscallResult(True, return_value=0, output=statx)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_NEWFSTATAT:
@@ -1834,7 +1904,8 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             for start, limit in writable_ranges:
                 if start <= arg1 and arg1 + LINUX_STAT_SIZE <= limit:
-                    stat = linux_tty_stat_bytes() if self.fd_kind[arg0] == "console" else linux_fifo_stat_bytes()
+                    kind = self.fd_kind[arg0]
+                    stat = linux_tty_stat_bytes() if kind == "console" else linux_anon_stat_bytes() if kind[0] == "e" else linux_fifo_stat_bytes()
                     return BootstrapSyscallResult(True, return_value=0, output=stat)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_LSEEK:
@@ -1981,6 +2052,20 @@ class BootstrapSyscallState:
                 self.fd_kind[arg1] = self.fd_kind.pop(-1)
                 del self.fds[-1]
             return BootstrapSyscallResult(True, return_value=arg1)
+        if syscall_number in (LINUX_SYS_EVENTFD, LINUX_SYS_EVENTFD2):
+            # M288: up to 8 eventfd counters (initial value is 32-bit).
+            flags = arg1 & 0xFFFFFFFF if syscall_number == LINUX_SYS_EVENTFD2 else 0
+            if flags & ~(LINUX_O_CLOEXEC | LINUX_O_NONBLOCK | LINUX_EFD_SEMAPHORE):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            new = next((fd for fd in range(LINUX_NOFILE_LIMIT) if fd not in self.fds), None)
+            if new is None:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
+            index = next((i for i in range(LINUX_EVENTFD_COUNT) if i not in self.eventfds), None)
+            if index is None:
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENFILE)
+            self.eventfds[index] = BootstrapEventfd(counter=arg0 & 0xFFFFFFFF, semaphore=bool(flags & LINUX_EFD_SEMAPHORE), nonblock=bool(flags & LINUX_O_NONBLOCK))
+            self._fd_open(new, ("e", index), bool(flags & LINUX_O_CLOEXEC))
+            return BootstrapSyscallResult(True, return_value=new)
         if syscall_number in (LINUX_SYS_PIPE, LINUX_SYS_PIPE2):
             # M286: up to 8 pipes of 4096 bytes. pipe2 takes O_CLOEXEC and
             # O_NONBLOCK; other flags are -EINVAL.

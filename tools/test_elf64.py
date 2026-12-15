@@ -1214,6 +1214,21 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(int.from_bytes(hup.output[6:8], "little"), 0x10)
         self.assertEqual(call(19, 3, 0x70003300, 3).return_value, 0)
 
+    def test_eventfd_counter_read_write_and_semaphore(self) -> None:
+        state = BootstrapSyscallState()
+        d = lambda n, *a, **k: self._dispatch(state, syscall_number=n, **dict(zip(("arg0", "arg1", "arg2"), a)), **k)
+        fd = d(290, 5, 1 | 0o4000).return_value
+        self.assertEqual(fd, 3)
+        buf = ((0x1000, 0x1008),)
+        r = d(0, fd, 0x1000, 8, writable_ranges=buf)
+        self.assertEqual((r.return_value, r.output), (8, (1).to_bytes(8, "little")))
+        self.assertEqual(d(0, fd, 0x1000, 4, writable_ranges=buf).return_value, -22)
+        mem = {0x1000: (2**64 - 1).to_bytes(8, "little")}
+        self.assertEqual(d(1, fd, 0x1000, 8, readable_ranges=buf, user_memory=mem).return_value, -22)
+        mem = {0x1000: (7).to_bytes(8, "little")}
+        self.assertEqual(d(1, fd, 0x1000, 8, readable_ranges=buf, user_memory=mem).return_value, 8)
+        self.assertEqual(d(290, 0, 0x80).return_value, -22)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):
