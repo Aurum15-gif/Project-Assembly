@@ -667,6 +667,14 @@ class BootstrapSyscallResult:
 LINUX_SYS_WRITE = 1
 LINUX_SYS_EXIT = 60
 LINUX_SYS_EXIT_GROUP = 231
+LINUX_SYS_GETPID = 39
+LINUX_SYS_GETUID = 102
+LINUX_SYS_GETGID = 104
+LINUX_SYS_GETEUID = 107
+LINUX_SYS_GETEGID = 108
+LINUX_SYS_GETPPID = 110
+LINUX_SYS_GETTID = 186
+LINUX_INIT_PID = 1
 LINUX_EBADF = 9
 LINUX_EFAULT = 14
 LINUX_ENOSYS = 38
@@ -724,5 +732,13 @@ class BootstrapSyscallState:
             self.exited = True
             self.exit_status = arg0 & 0xFF
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
+
+        if syscall_number in (LINUX_SYS_GETPID, LINUX_SYS_GETTID):
+            return BootstrapSyscallResult(True, return_value=LINUX_INIT_PID)
+        if syscall_number in (
+            LINUX_SYS_GETPPID, LINUX_SYS_GETUID, LINUX_SYS_GETGID,
+            LINUX_SYS_GETEUID, LINUX_SYS_GETEGID,
+        ):
+            return BootstrapSyscallResult(True, return_value=0)
 
         return BootstrapSyscallResult(True, return_value=-LINUX_ENOSYS)

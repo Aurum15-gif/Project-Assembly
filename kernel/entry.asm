@@ -6780,7 +6780,31 @@ kernel_user_exit_handler:
     je .sys_exit
     cmp rax, LINUX_SYS_EXIT_GROUP
     je .sys_exit
+    ; M229: identity calls. The only process is PID/TID 1, parent 0, root.
+    cmp rax, LINUX_SYS_GETPID
+    je .sys_ret_one
+    cmp rax, LINUX_SYS_GETTID
+    je .sys_ret_one
+    cmp rax, LINUX_SYS_GETPPID
+    je .sys_ret_zero
+    cmp rax, LINUX_SYS_GETUID
+    je .sys_ret_zero
+    cmp rax, LINUX_SYS_GETGID
+    je .sys_ret_zero
+    cmp rax, LINUX_SYS_GETEUID
+    je .sys_ret_zero
+    cmp rax, LINUX_SYS_GETEGID
+    je .sys_ret_zero
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_ret_one:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_INIT_PID
+    xor eax, eax
+    jmp .user_exit_return
+.sys_ret_zero:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 0
     xor eax, eax
     jmp .user_exit_return
 
