@@ -1017,6 +1017,27 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(0x70003000, 0x2000, 4), -12)
         self.assertEqual(call((1 << 64) - 0x1000, 0x2000, 4), -12)
 
+    def test_capget_reports_root_capabilities(self) -> None:
+        low, high = 0x70000000, 0x70004000
+        memory = bytearray(high - low)
+        memory[0x3000:0x3008] = (0x20080522).to_bytes(4, "little") + (0).to_bytes(4, "little")
+        memory[0x3010:0x3018] = (0x19980330).to_bytes(4, "little") + (0).to_bytes(4, "little")
+        memory[0x3020:0x3028] = (0x20080522).to_bytes(4, "little") + (9).to_bytes(4, "little")
+        memory[0x3030:0x3038] = (0x20080522).to_bytes(4, "little") + (-1 & 0xFFFFFFFF).to_bytes(4, "little")
+        stack = ((low, high),)
+        def call(a0, a1):
+            return self._dispatch(BootstrapSyscallState(), syscall_number=125, arg0=a0, arg1=a1, readable_ranges=stack, writable_ranges=stack, user_memory={low: bytes(memory)})
+        full = call(0x70003000, 0x70002000)
+        words = [int.from_bytes(full.output[i:i + 4], "little") for i in range(0, 24, 4)]
+        self.assertEqual((full.return_value, words), (0, [0xFFFFFFFF, 0xFFFFFFFF, 0, 0x1FF, 0x1FF, 0]))
+        self.assertEqual(call(0x70003000, 0).return_value, 0)
+        old = call(0x70003010, 0x70002000)
+        self.assertEqual((old.return_value, old.output), (-22, (0x20080522).to_bytes(4, "little")))
+        self.assertEqual(call(0x70003020, 0x70002000).return_value, -3)
+        self.assertEqual(call(0x70003030, 0x70002000).return_value, -22)
+        self.assertEqual(call(0x10, 0x70002000).return_value, -LINUX_EFAULT)
+        self.assertEqual(call(0x70003000, 0x70003FF0).return_value, -LINUX_EFAULT)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

@@ -7175,6 +7175,8 @@ kernel_user_exit_handler:
     je .sys_ret_zero
     cmp rax, LINUX_SYS_MSYNC
     je .sys_msync
+    cmp rax, LINUX_SYS_CAPGET
+    je .sys_capget
     cmp rax, LINUX_SYS_MLOCKALL
     je .sys_mlockall
     cmp rax, LINUX_SYS_MLOCK
@@ -7461,6 +7463,45 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOENT
     xor eax, eax
     jmp .user_exit_return
+
+.sys_capget:
+    ; M280: capget(header, data). Root holds every capability (0..40)
+    ; effective and permitted, none inheritable. Only version 3 is served:
+    ; another version gets version 3 written back and -EINVAL (the probe
+    ; libcap uses). A NULL data pointer is a valid version probe.
+    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rdi, r13
+    mov esi, 8
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    cmp dword [r13], LINUX_CAPABILITY_VERSION_3
+    je .sys_capget_version_ok
+    mov dword [r13], LINUX_CAPABILITY_VERSION_3
+    jmp .sys_dup_einval
+.sys_capget_version_ok:
+    mov eax, [r13 + 4]
+    test eax, eax
+    js .sys_dup_einval
+    jz .sys_capget_pid_ok
+    cmp eax, LINUX_INIT_PID
+    jne .sys_priority_esrch
+.sys_capget_pid_ok:
+    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test r14, r14
+    jz .sys_ret_zero
+    mov rdi, r14
+    mov esi, 24
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov dword [r14], LINUX_CAP_LOW_ALL
+    mov dword [r14 + 4], LINUX_CAP_LOW_ALL
+    mov dword [r14 + 8], 0
+    mov dword [r14 + 12], LINUX_CAP_HIGH_ALL
+    mov dword [r14 + 16], LINUX_CAP_HIGH_ALL
+    mov dword [r14 + 20], 0
+    jmp .sys_ret_zero
 
 .sys_msync:
     ; M279: msync(addr, len, flags). All user memory is anonymous, so a
