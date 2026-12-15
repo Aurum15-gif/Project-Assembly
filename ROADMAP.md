@@ -186,7 +186,7 @@ runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build a
 M386 adds `lseek` for that regular-file descriptor and verifies a seek-to-start
 reread from CPL3. M387 adds `fstat` using the cached ext4 inode metadata. M388
 opens the cached ext4 root directory as a reference-counted fd, resolves
-`hello.txt` relative to it with `openat`, and reports root metadata through
+`hello.txt` relative to it with `openat`, and reports cached ext4 file/directory metadata through
 `fstat`/`statx(AT_EMPTY_PATH)`. The CPL3 check closes the directory fd while
 retaining the opened file fd. This remains a one-block, one-component
 bootstrap, not general path resolution. The BusyBox test still reports
@@ -216,7 +216,7 @@ done-when test. Work on the real gaps, in this order:
    one-file path, with shared open-file offsets and descriptor lifetime. M386
    adds `SEEK_SET`/`SEEK_CUR`/`SEEK_END` and M387 adds `fstat` metadata for that
    file. M388 adds a cached root-directory descriptor, relative
-   `openat(rootfd, "hello.txt")`, and root metadata through `fstat`/`statx`;
+   `openat(rootfd, "hello.txt")`, and cached ext4 object metadata through `fstat`/`statx`;
    it still only resolves that one root entry from a single cached directory
    block. Next generalize inode-backed reads and nested directory traversal,
    then add path-based `stat`/`newfstatat`, `getdents64`, and the remaining
