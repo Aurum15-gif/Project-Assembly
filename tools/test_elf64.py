@@ -6,6 +6,9 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_ESTALE,
+    LINUX_SYS_NAME_TO_HANDLE_AT,
+    LINUX_SYS_OPEN_BY_HANDLE_AT,
     LINUX_SYS_SYSFS,
     LINUX_SYS_USELIB,
     LINUX_SYS_USTAT,
@@ -1856,6 +1859,18 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(arg0=1, arg1=0x7000_0000), -LINUX_EINVAL)
         self.assertEqual(call(arg0=1, arg1=0x6000_0000), -LINUX_EFAULT)
         self.assertEqual(call(arg0=4), -LINUX_EINVAL)
+
+    def test_file_handles_without_files(self) -> None:
+        state = BootstrapSyscallState()
+        path = {0x7000_0000: b"/etc/passwd\0" + bytes(0xFF4)}
+        call = lambda number, **kw: self._dispatch(state, syscall_number=number, readable_ranges=((0x7000_0000, 0x7000_1000),), user_memory=path, **kw).return_value
+        self.assertEqual(call(LINUX_SYS_NAME_TO_HANDLE_AT, arg0=-100 & (2**64 - 1), arg1=0x7000_0000, arg4=0x400), -LINUX_ENOENT)
+        self.assertEqual(call(LINUX_SYS_NAME_TO_HANDLE_AT, arg1=0x7000_0000, arg4=1), -LINUX_EINVAL)
+        self.assertEqual(call(LINUX_SYS_OPEN_BY_HANDLE_AT, arg0=1, arg1=0x7000_0000), -LINUX_ESTALE)
+        self.assertEqual(call(LINUX_SYS_OPEN_BY_HANDLE_AT, arg0=1, arg1=0x6000_0000), -LINUX_EFAULT)
+        self.assertEqual(call(LINUX_SYS_OPEN_BY_HANDLE_AT, arg0=9, arg1=0x7000_0000), -LINUX_EBADF)
+        state.cap_effective = 0
+        self.assertEqual(call(LINUX_SYS_OPEN_BY_HANDLE_AT, arg0=1, arg1=0x7000_0000), -LINUX_EPERM)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
