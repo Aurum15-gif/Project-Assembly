@@ -6,6 +6,8 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_SETNS,
+    LINUX_SYS_UNSHARE,
     LINUX_ENODEV,
     LINUX_EOPNOTSUPP,
     LINUX_SYS_FALLOCATE,
@@ -1608,6 +1610,14 @@ class BootstrapSyscallTests(unittest.TestCase):
         state._fd_open(6, ("w", 0), False)
         self.assertEqual(d(LINUX_SYS_FALLOCATE, arg0=5, arg1=0, arg2=0, arg3=1), -LINUX_EBADF)
         self.assertEqual(d(LINUX_SYS_FALLOCATE, arg0=6, arg1=0, arg2=0, arg3=1), -LINUX_ESPIPE)
+
+    def test_unshare_and_setns_without_namespaces(self) -> None:
+        state = BootstrapSyscallState()
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_UNSHARE, arg0=0).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_UNSHARE, arg0=0x400 | 0x200).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_UNSHARE, arg0=0x20000).return_value, -LINUX_EINVAL)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_SETNS, arg0=9).return_value, -LINUX_EBADF)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_SETNS, arg0=0).return_value, -LINUX_EINVAL)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

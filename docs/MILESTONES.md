@@ -334,3 +334,4 @@ Notes:
 | M319 | chroot scans its path to ENOENT; pivot_root needs CAP_SYS_ADMIN then scans new_root to ENOENT | main commits |
 | M320 | fadvise64 returns ESPIPE on pipes and EINVAL on the console/eventfds; readahead returns EBADF for closed or write-only fds and otherwise EINVAL (no regular files) | main commits |
 | M321 | sync_file_range (EBADF, EINVAL for bad flags/range, else ESPIPE) and fallocate (EBADF, EINVAL, EOPNOTSUPP, pipe EBADF/ESPIPE, else ENODEV) with no regular files | main commits |
+| M322 | unshare accepts the no-op VM/FS/FILES/SIGHAND/THREAD/SYSVSEM flags and rejects namespace or unknown bits with EINVAL; setns returns EBADF or EINVAL (no namespace fds) | main commits |

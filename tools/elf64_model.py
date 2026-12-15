@@ -784,6 +784,9 @@ LINUX_SYS_READAHEAD = 187
 LINUX_SYS_FADVISE64 = 221
 LINUX_SYS_SYNC_FILE_RANGE = 277
 LINUX_SYS_FALLOCATE = 285
+LINUX_SYS_UNSHARE = 272
+LINUX_SYS_SETNS = 308
+LINUX_UNSHARE_NOOP_FLAGS = 0x00050F00
 LINUX_ENODEV = 19
 LINUX_EOPNOTSUPP = 95
 LINUX_SYS_SWAPON = 167
@@ -1270,6 +1273,15 @@ class BootstrapSyscallState:
             self.exit_status = arg0 & 0xFF
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
 
+        if syscall_number == LINUX_SYS_UNSHARE:
+            # M322: sharing-related flags are no-ops; no namespaces exist.
+            if arg0 & ~LINUX_UNSHARE_NOOP_FLAGS:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            return BootstrapSyscallResult(True, return_value=0)
+        if syscall_number == LINUX_SYS_SETNS:
+            if arg0 not in self.fds:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
         if syscall_number in (LINUX_SYS_SYNC_FILE_RANGE, LINUX_SYS_FALLOCATE):
             # M321: no open fd is a regular file.
             if arg0 not in self.fds:
