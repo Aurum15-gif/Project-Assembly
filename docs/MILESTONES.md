@@ -246,3 +246,4 @@ Notes:
 | M231 | The CPL3 fixture now calls getpid and traps unless it returns 1, so QEMU boot tests exercise the identity syscalls end to end | main commits |
 | M232 | uname writes a Linux struct utsname (sysname Linux, machine x86_64) into a writable user PT_LOAD, else -EFAULT; the fixture calls it on its stack | main commits |
 | M233 | arch_prctl ARCH_SET_FS/ARCH_GET_FS for libc TLS (user-half check, -EPERM/-EFAULT/-EINVAL); kernel FS base restored at exit; the fixture sets FS to its stack and reads fs:[0] back | main commits |
+| M234 | TSC calibrated against 50 ms of PIT channel 2 at boot; clock_gettime(CLOCK_MONOTONIC/RAW/BOOTTIME) returns a timespec from the TSC (-EINVAL/-EFAULT otherwise); the fixture checks tv_nsec < 1e9 | main commits |
