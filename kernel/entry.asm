@@ -7084,6 +7084,21 @@ kernel_user_exit_handler:
     je .sys_prlimit64
     cmp rax, LINUX_SYS_GETCWD
     je .sys_getcwd
+    ; M245: no filesystem yet, so every path lookup reports -ENOENT.
+    cmp rax, LINUX_SYS_OPEN
+    je .sys_ret_enoent
+    cmp rax, LINUX_SYS_ACCESS
+    je .sys_ret_enoent
+    cmp rax, LINUX_SYS_READLINK
+    je .sys_ret_enoent
+    cmp rax, LINUX_SYS_OPENAT
+    je .sys_ret_enoent
+    cmp rax, LINUX_SYS_READLINKAT
+    je .sys_ret_enoent
+    cmp rax, LINUX_SYS_FACCESSAT
+    je .sys_ret_enoent
+    cmp rax, LINUX_SYS_CLOSE
+    je .sys_close
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
     xor eax, eax
     jmp .user_exit_return
@@ -7320,6 +7335,20 @@ kernel_user_exit_handler:
     mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov [rel kernel_user_clear_child_tid], rax
     jmp .sys_ret_one
+.sys_ret_enoent:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOENT
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_close:
+    ; M245: only the standard descriptors exist; closing one is accepted
+    ; (it stays usable, as nothing can reuse the number yet).
+    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 2
+    jbe .sys_ret_zero
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EBADF
+    xor eax, eax
+    jmp .user_exit_return
+
 .sys_getcwd:
     ; M244: getcwd(buf, size). There is no filesystem yet, so the working
     ; directory is always "/"; returns the length including the NUL.
