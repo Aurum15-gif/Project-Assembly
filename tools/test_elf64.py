@@ -703,7 +703,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES, 8)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x48)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 17)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 29)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 36)
         self.assertEqual(state.write_count, 1)
         self.assertFalse(state.exited)
 
