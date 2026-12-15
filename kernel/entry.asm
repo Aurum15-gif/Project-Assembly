@@ -5737,10 +5737,17 @@ ext4_inode_first_block:
     ja .first_fail                              ; unwritten extent not readable here
     movzx eax, word [rcx + 18]                  ; ee_start_hi
     shl rax, 32
-    mov edx, [rcx + 20]                         ; ee_start_lo
-    or rax, rdx
+    mov r8d, [rcx + 20]                         ; ee_start_lo
+    or rax, r8
     test rax, rax
     jz .first_fail                              ; block zero is not file data
+    ; Require the complete extent range to fit within s_blocks_count.
+    mov r8, rax
+    add rax, rdx                                ; exclusive end block
+    jc .first_fail
+    cmp rax, [rel ext4_block_count]
+    ja .first_fail
+    mov rax, r8                                 ; return first physical block
     ret
 .first_fail:
     xor eax, eax
@@ -5759,6 +5766,17 @@ ext4_read_hello:
     cmp eax, EXT4_ROOT_INODE
     jb .hello_fail_1
     mov [rel ext4_inode_count], eax
+    ; Cache the filesystem block count so extents cannot address beyond it.
+    mov eax, [rsi + EXT4_SB_BLOCKS_COUNT_LO]
+    mov [rel ext4_block_count], eax
+    mov dword [rel ext4_block_count + 4], 0
+    test dword [rsi + EXT4_SB_FEATURE_INCOMPAT], EXT4_FEATURE_INCOMPAT_64BIT
+    jz .hello_blocks_count_ready
+    mov eax, [rsi + EXT4_SB_BLOCKS_COUNT_HI]
+    mov [rel ext4_block_count + 4], eax
+.hello_blocks_count_ready:
+    cmp qword [rel ext4_block_count], 0
+    je .hello_fail_1
     test dword [rsi + EXT4_SB_FEATURE_INCOMPAT], EXT4_FEATURE_INCOMPAT_FILETYPE
     setnz byte [rel ext4_dirent_has_filetype]
     mov eax, [rsi + EXT4_SB_INODES_PER_GROUP]
@@ -14608,6 +14626,9 @@ ext4_dir_size:
     resd 1
 ext4_inode_count:
     resd 1
+alignb 8
+ext4_block_count:
+    resq 1
 ext4_dirent_has_filetype:
     resd 1
 ext4_file_size:

@@ -3147,6 +3147,27 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(linux_ext4_first_extent_block(extent_tree(entries=4)), 100)
         self.assertEqual(linux_ext4_first_extent_block(extent_tree(extent_length=0x8000)), 100)
 
+        # The exclusive extent end may equal s_blocks_count, but may not exceed it.
+        self.assertEqual(linux_ext4_first_extent_block(valid, block_count=101), 100)
+        self.assertEqual(
+            linux_ext4_first_extent_block(valid, block_count=100),
+            -LINUX_EIO,
+        )
+        self.assertEqual(
+            linux_ext4_first_extent_block(
+                extent_tree(extent_length=2), block_count=101
+            ),
+            -LINUX_EIO,
+        )
+        self.assertEqual(
+            linux_ext4_first_extent_block(valid, block_count=0),
+            -LINUX_EIO,
+        )
+        self.assertEqual(
+            linux_ext4_first_extent_block(valid, block_count=1 << 64),
+            -LINUX_EIO,
+        )
+
         invalid_trees = (
             extent_tree(entries=0),
             extent_tree(entries=2, maximum=1),

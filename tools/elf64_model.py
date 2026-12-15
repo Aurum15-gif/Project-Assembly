@@ -1245,8 +1245,14 @@ def linux_ext4_dir_stat_bytes(opened: BootstrapDirectory) -> bytes:
     return bytes(buf)
 
 
-def linux_ext4_first_extent_block(inode_block_area: bytes) -> int:
-    """Return the physical block for logical block zero, or -EIO if unsupported."""
+def linux_ext4_first_extent_block(
+    inode_block_area: bytes,
+    *,
+    block_count: int | None = None,
+) -> int:
+    """Return logical block zero's physical block, or -EIO for invalid metadata."""
+    if block_count is not None and not 0 < block_count <= 0xFFFFFFFFFFFFFFFF:
+        return -LINUX_EIO
     if len(inode_block_area) != 60:
         return -LINUX_EIO
     magic, entries, maximum, depth = struct.unpack_from("<HHHH", inode_block_area, 0)
@@ -1259,6 +1265,8 @@ def linux_ext4_first_extent_block(inode_block_area: bytes) -> int:
         return -LINUX_EIO
     physical_start = (physical_high << 32) | physical_low
     if physical_start == 0:
+        return -LINUX_EIO
+    if block_count is not None and physical_start + extent_length > block_count:
         return -LINUX_EIO
     return physical_start
 

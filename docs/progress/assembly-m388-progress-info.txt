@@ -7,9 +7,11 @@ ext4/NVMe cache.
 - The boot-time ext4 walk now validates the root inode as a directory, retains
   its mode, uid/gid, link count, block count and size, and caches its first
   directory block. Root directory size must fit that one cached block. The
-  inline extent root must have a bounded entry count/capacity, a leaf header,
-  and an initialized non-empty first extent beginning at logical block zero
-  with a nonzero physical block start; unwritten extents are not read as data.
+  superblock's 64-bit-aware `s_blocks_count` is cached; the inline extent root
+  must have bounded entry count/capacity, a leaf header, and an initialized
+  non-empty first extent beginning at logical block zero. Its complete physical
+  range must fit inside the filesystem block count; unwritten extents are not
+  read as data.
 - A bounded ext4 dirent scanner validates record lengths, alignment, bounds and
   name lengths before comparing a single component. It decodes the 8-bit
   name-length/8-bit file-type layout when the ext4 `FILETYPE` incompat feature
@@ -89,12 +91,13 @@ A standalone Python reproduction of the dirent scan passed valid-hit, valid-miss
 malformed-hit, and malformed-miss cases. This probe is supplemental and is not
 a run of the repository reference-model test suite.
 
-A supplemental standalone Python probe passed 12 focused extent-header cases:
-valid one- and four-entry inline roots, maximum initialized length, and rejection
-of zero entries, over-capacity headers, excessive depth, nonzero first logical
-block, zero/unwritten lengths, physical block zero, and truncated input. Earlier
-dirent probes covered active-name byte/length and inode-range validation. These
-probes did not run the repository reference-model test suite.
+A supplemental standalone Python probe passed inline extent-header and physical
+range cases, including a range ending exactly at `s_blocks_count`, rejection of
+a first block or extent end beyond the filesystem, and invalid block-count
+values. Earlier extent probes covered entry capacity, depth, logical start,
+initialized length, and physical block zero; dirent probes covered active-name
+byte/length and inode-range validation. These probes did not run the repository
+reference-model test suite.
 
 Validation note: this environment has no local repository checkout, NASM,
 QEMU or OVMF. The new host tests, `make check`, native build and QEMU boot
