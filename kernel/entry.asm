@@ -9337,7 +9337,8 @@ kernel_user_exit_handler:
 .sys_openat:
     ; M388: absolute paths ignore dirfd; relative paths may use the ext4 root
     ; directory descriptor (or AT_FDCWD, whose current directory is root).
-    mov r12, [rbx + IRQ_FRAME_RDI_OFFSET]
+    ; dirfd is a signed 32-bit Linux syscall argument.
+    movsxd r12, dword [rbx + IRQ_FRAME_RDI_OFFSET]
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
     mov r15, [rbx + IRQ_FRAME_RDX_OFFSET]
     jmp .sys_open_common
