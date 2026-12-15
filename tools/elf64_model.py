@@ -1335,6 +1335,7 @@ def linux_ext4_first_extent_block(
     return physical_start
 
 
+EXT4_OS_LINUX = 0
 EXT4_FEATURE_INCOMPAT_FILETYPE = 0x02
 EXT4_FEATURE_INCOMPAT_EXTENTS = 0x40
 EXT4_FEATURE_INCOMPAT_64BIT = 0x80
@@ -1347,6 +1348,13 @@ EXT4_FEATURE_INCOMPAT_SUPPORTED = (
     | EXT4_FEATURE_INCOMPAT_FLEX_BG
     | EXT4_FEATURE_INCOMPAT_CSUM_SEED
 )
+
+
+def linux_ext4_validate_creator_os(creator_os: int) -> int:
+    """Require Linux inode osd2 semantics for the cached UID/GID decoder."""
+    if not 0 <= creator_os <= 0xFFFFFFFF or creator_os != EXT4_OS_LINUX:
+        return -LINUX_EIO
+    return 0
 
 
 def linux_ext4_validate_incompat_features(features: int) -> int:
