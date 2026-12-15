@@ -7270,6 +7270,10 @@ kernel_user_exit_handler:
     je .sys_quotactl
     cmp rax, LINUX_SYS_SYSFS
     je .sys_sysfs
+    cmp rax, LINUX_SYS_NAME_TO_HANDLE_AT
+    je .sys_name_to_handle_at
+    cmp rax, LINUX_SYS_OPEN_BY_HANDLE_AT
+    je .sys_open_by_handle_at
     cmp rax, LINUX_SYS_USELIB
     je .sys_path_rdi_enoent
     cmp rax, LINUX_SYS_USTAT
@@ -8379,6 +8383,33 @@ kernel_user_exit_handler:
     ; M339: uselib(path) looks its library up (-ENOENT, -EFAULT or
     ; -ENAMETOOLONG: there are no files); ustat(dev, ubuf) finds no
     ; mounted block device for any dev (-EINVAL).
+.sys_name_to_handle_at:
+    ; M341: name_to_handle_at(dirfd, path, handle, mount_id, flags). Flags
+    ; beyond AT_SYMLINK_FOLLOW|AT_EMPTY_PATH are -EINVAL; the path is then
+    ; looked up and, with no files, ends in -ENOENT.
+    test dword [rbx + IRQ_FRAME_R8_OFFSET], ~0x1400
+    jnz .sys_dup_einval
+    jmp .sys_path_rsi_enoent
+.sys_open_by_handle_at:
+    ; M341: open_by_handle_at(mount_fd, handle, flags) needs
+    ; CAP_DAC_READ_SEARCH (-EPERM) and an open mount_fd (-EBADF). The
+    ; handle header must be readable (-EFAULT); no file has a handle, so
+    ; every handle is stale (-ESTALE).
+    call kernel_user_caps_load
+    bt rax, LINUX_CAP_DAC_READ_SEARCH
+    jnc .sys_getrlimit_eperm
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 8
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESTALE
+    xor eax, eax
+    jmp .user_exit_return
 .sys_sysfs:
     ; M340: sysfs(option, arg1, arg2) with no filesystem types registered.
     ; Option 3 counts them (0); option 2 indexes past the end (-EINVAL);

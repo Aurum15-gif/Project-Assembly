@@ -747,6 +747,10 @@ LINUX_SYS_QUOTACTL = 179
 LINUX_SYS_USELIB = 134
 LINUX_SYS_USTAT = 136
 LINUX_SYS_SYSFS = 139
+LINUX_SYS_NAME_TO_HANDLE_AT = 303
+LINUX_SYS_OPEN_BY_HANDLE_AT = 304
+LINUX_CAP_DAC_READ_SEARCH = 2
+LINUX_ESTALE = 116
 LINUX_SYS_PIDFD_SEND_SIGNAL = 424
 LINUX_SYS_PIDFD_GETFD = 438
 LINUX_SYS_PROCESS_MRELEASE = 448
@@ -2806,6 +2810,19 @@ class BootstrapSyscallState:
         if syscall_number == LINUX_SYS_USELIB:
             # M339: there are no library files.
             return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))
+        if syscall_number == LINUX_SYS_NAME_TO_HANDLE_AT:
+            # M341: there are no files to name.
+            if arg4 & 0xFFFFFFFF & ~0x1400:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg1, readable_ranges, user_memory))
+        if syscall_number == LINUX_SYS_OPEN_BY_HANDLE_AT:
+            if not self.cap_effective >> LINUX_CAP_DAC_READ_SEARCH & 1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+            if arg0 not in self.fds:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            if not any(low <= arg1 and arg1 + 8 <= high for low, high in readable_ranges):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            return BootstrapSyscallResult(True, return_value=-LINUX_ESTALE)
         if syscall_number == LINUX_SYS_SYSFS:
             # M340: no filesystem types are registered.
             option = arg0 & 0xFFFFFFFF
