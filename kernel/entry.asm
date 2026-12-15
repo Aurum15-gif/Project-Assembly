@@ -7260,6 +7260,8 @@ kernel_user_exit_handler:
     je .sys_set_mempolicy
     cmp rax, LINUX_SYS_MBIND
     je .sys_mbind
+    cmp rax, LINUX_SYS_MIGRATE_PAGES
+    je .sys_migrate_pages
     cmp rax, LINUX_SYS_GET_MEMPOLICY
     je .sys_get_mempolicy
     cmp rax, LINUX_SYS_KCMP
@@ -8323,6 +8325,34 @@ kernel_user_exit_handler:
     or [rdi], r14b
     jmp .sys_ret_zero
 
+.sys_migrate_pages:
+    ; M333: migrate_pages(pid, maxnode, old_nodes, new_nodes) with one NUMA
+    ; node: the pid must be this process (0 or init, else -ESRCH), present
+    ; nodemasks must be readable (-EFAULT), and nothing ever moves (0).
+    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test eax, eax
+    jz .sys_migrate_pages_old
+    cmp eax, LINUX_INIT_PID
+    jne .sys_kcmp_esrch
+.sys_migrate_pages_old:
+    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], 1
+    jbe .sys_ret_zero
+    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    test rdi, rdi
+    jz .sys_migrate_pages_new
+    mov esi, 8
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+.sys_migrate_pages_new:
+    mov rdi, [rbx + IRQ_FRAME_R10_OFFSET]
+    test rdi, rdi
+    jz .sys_ret_zero
+    mov esi, 8
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    jmp .sys_ret_zero
 .sys_kcmp:
     ; M330: kcmp(pid1, pid2, type, idx1, idx2). Both pids must be the one
     ; process (0 means the caller, else -ESRCH); a type past KCMP_EPOLL_TFD

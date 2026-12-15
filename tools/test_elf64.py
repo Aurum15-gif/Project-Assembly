@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_MIGRATE_PAGES,
     LINUX_SYS_MBIND,
     LINUX_SYS_GET_MEMPOLICY,
     LINUX_SYS_SET_MEMPOLICY,
@@ -1762,6 +1763,16 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(mbind(arg0=0x7000_0000, arg1=0x1000, arg2=2), -LINUX_EINVAL)
         self.assertEqual(mbind(arg0=0x7000_0000, arg1=0x1000, arg2=2, arg3=0x7000_0000, arg4=64), 0)
         self.assertEqual(state.mempolicy, 0)
+
+    def test_migrate_pages_moves_nothing(self) -> None:
+        state = BootstrapSyscallState()
+        stack = ((0x7000_0000, 0x7000_1000),)
+        mig = lambda **kw: self._dispatch(state, syscall_number=LINUX_SYS_MIGRATE_PAGES, readable_ranges=stack, **kw).return_value
+        self.assertEqual(mig(arg0=7, arg1=64), -LINUX_ESRCH)
+        self.assertEqual(mig(arg0=0, arg1=64, arg2=0x6000_0000), -LINUX_EFAULT)
+        self.assertEqual(mig(arg0=1, arg1=64, arg2=0x7000_0000, arg3=0x6000_0000), -LINUX_EFAULT)
+        self.assertEqual(mig(arg0=0, arg1=64, arg2=0x7000_0000, arg3=0x7000_0008), 0)
+        self.assertEqual(mig(arg0=0, arg1=1, arg2=0x6000_0000), 0)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
