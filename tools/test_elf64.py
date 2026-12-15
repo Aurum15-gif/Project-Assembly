@@ -1236,6 +1236,18 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual((d(162), d(306, 0), d(306, 9)), (0, 0, -9))
         self.assertEqual((d(73, 1, 2), d(73, 1, 6), d(73, 1, 8), d(73, 1, 3), d(73, 9, 2)), (0, 0, 0, -22, -9))
 
+    def test_ftruncate_and_mincore(self) -> None:
+        state = BootstrapSyscallState()
+        d = lambda n, *a, **k: self._dispatch(state, syscall_number=n, **dict(zip(("arg0", "arg1", "arg2"), a)), **k)
+        self.assertEqual((d(77, 1, 0).return_value, d(77, 9, 0).return_value), (-22, -9))
+        mapped = ((0x400000, 0x403000),)
+        vec = ((0x9000, 0x9010),)
+        r = d(27, 0x400000, 0x2001, 0x9000, readable_ranges=mapped, writable_ranges=vec)
+        self.assertEqual((r.return_value, r.output), (0, b"\x01" * 3))
+        self.assertEqual(d(27, 0x400001, 1, 0x9000, readable_ranges=mapped, writable_ranges=vec).return_value, -22)
+        self.assertEqual(d(27, 0x400000, 0x4000, 0x9000, readable_ranges=mapped, writable_ranges=vec).return_value, -12)
+        self.assertEqual(d(27, 0x400000, 0x1000, 0x8000, readable_ranges=mapped, writable_ranges=vec).return_value, -14)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

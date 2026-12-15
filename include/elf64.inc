@@ -419,6 +419,8 @@ endstruc
 %define LINUX_SYS_SETSID       112
 %define LINUX_SYS_PERSONALITY  135
 %define LINUX_SYS_FLOCK        73
+%define LINUX_SYS_FTRUNCATE    77
+%define LINUX_SYS_MINCORE      27
 %define LINUX_SYS_FSYNC        74
 %define LINUX_SYS_FDATASYNC    75
 %define LINUX_SYS_SYNC         162
