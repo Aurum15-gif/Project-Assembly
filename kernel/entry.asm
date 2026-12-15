@@ -7457,6 +7457,8 @@ kernel_user_exit_handler:
     je .sys_io_uring_setup
     cmp rax, LINUX_SYS_ADD_KEY
     je .sys_add_key
+    cmp rax, LINUX_SYS_FUTEX2_WAIT
+    je .sys_futex2_wait
     cmp rax, LINUX_SYS_REQUEST_KEY
     je .sys_request_key
     cmp rax, LINUX_SYS_KEYCTL
@@ -10723,6 +10725,36 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     jmp .sys_ret_zero
 
+.sys_futex2_wait:
+    ; M371: futex_wait(uaddr, val, mask, flags, timeout, clockid). The
+    ; flag, alignment and mask rules of futex_wake apply (-EINVAL), and the
+    ; clock must be CLOCK_REALTIME or CLOCK_MONOTONIC (-EINVAL). As with
+    ; FUTEX_WAIT (M306): an unreadable word is -EFAULT, a changed value
+    ; -EAGAIN, and a match would wait on the only thread, so it times out.
+    mov eax, [rbx + IRQ_FRAME_R10_OFFSET]
+    and eax, ~128
+    cmp eax, 2
+    jne .sys_dup_einval
+    cmp dword [rbx + IRQ_FRAME_R10_OFFSET + 4], 0
+    jne .sys_dup_einval
+    test byte [rbx + IRQ_FRAME_RDI_OFFSET], 3
+    jnz .sys_dup_einval
+    cmp dword [rbx + IRQ_FRAME_RDX_OFFSET], 0
+    je .sys_dup_einval
+    cmp qword [rbx + IRQ_FRAME_R9_OFFSET], 1
+    ja .sys_dup_einval
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov esi, 4
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov eax, [rdi]
+    cmp eax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    jne .sys_pipe_eagain
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ETIMEDOUT
+    xor eax, eax
+    jmp .user_exit_return
 .sys_add_key:
     ; M370: key management. add_key(type, desc, payload, plen, ring): a
     ; payload past 1 MiB - 1 is -E2BIG and must be readable (-EFAULT).
