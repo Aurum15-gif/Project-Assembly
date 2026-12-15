@@ -752,6 +752,8 @@ LINUX_SYS_IOPRIO_GET = 252
 LINUX_SYS_GET_ROBUST_LIST = 274
 LINUX_SYS_SETUID = 105
 LINUX_SYS_SETGID = 106
+LINUX_SYS_SETGROUPS = 116
+LINUX_GROUPS_CAPACITY = 32
 LINUX_CAP_SETGID = 6
 LINUX_CAP_SETUID = 7
 LINUX_ENOTDIR = 20
@@ -1049,6 +1051,7 @@ class BootstrapSyscallState:
     ioprio: int = 0
     uids: list = field(default_factory=lambda: [0, 0, 0])
     gids: list = field(default_factory=lambda: [0, 0, 0])
+    groups: list = field(default_factory=list)
     personality: int = 0
     cap_effective: int = (0x1FF << 32) | 0xFFFFFFFF
     cap_permitted: int = (0x1FF << 32) | 0xFFFFFFFF
@@ -2062,9 +2065,38 @@ class BootstrapSyscallState:
                     return BootstrapSyscallResult(True, return_value=0, output=linux_rlimit(arg0).to_bytes(8, "little") * 2)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_GETGROUPS:
-            # M267: root has no supplementary groups.
-            if arg0 >= 1 << 31:
+            # M267/M296: the supplementary groups setgroups stored.
+            size, count = arg0 & 0xFFFFFFFF, len(self.groups)
+            if size >= 1 << 31:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if size == 0:
+                return BootstrapSyscallResult(True, return_value=count)
+            if size < count:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if count and not any(low <= arg1 and arg1 + 4 * count <= high for low, high in writable_ranges):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            return BootstrapSyscallResult(
+                True, return_value=count, output=b"".join(g.to_bytes(4, "little") for g in self.groups))
+        if syscall_number == LINUX_SYS_SETGROUPS:
+            # M296: needs CAP_SETGID; at most 32 groups are kept (more is
+            # -ENOMEM), above NGROUPS_MAX (65536) is -EINVAL.
+            size = arg0 & 0xFFFFFFFF
+            if size > 65536:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if not self.cap_effective >> LINUX_CAP_SETGID & 1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+            if size > LINUX_GROUPS_CAPACITY:
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOMEM)
+            data = b""
+            if size:
+                for low, high in readable_ranges:
+                    if low <= arg1 and arg1 + 4 * size <= high:
+                        segment = (user_memory or {}).get(low, bytes(high - low))
+                        data = segment[arg1 - low:arg1 - low + 4 * size].ljust(4 * size, b"\0")
+                        break
+                else:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            self.groups = [int.from_bytes(data[i:i + 4], "little") for i in range(0, len(data), 4)]
             return BootstrapSyscallResult(True, return_value=0)
         if syscall_number in (LINUX_SYS_GETRESUID, LINUX_SYS_GETRESGID):
             # M267: real, effective and saved IDs (M295: as setuid/setgid left them).

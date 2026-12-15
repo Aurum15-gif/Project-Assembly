@@ -427,6 +427,8 @@ endstruc
 %define LINUX_SYS_GET_ROBUST_LIST 274
 %define LINUX_SYS_SETUID       105
 %define LINUX_SYS_SETGID       106
+%define LINUX_SYS_SETGROUPS    116
+%define LINUX_GROUPS_CAPACITY  32
 %define LINUX_CAP_SETGID       6
 %define LINUX_CAP_SETUID       7
 %define LINUX_ENOTDIR          20

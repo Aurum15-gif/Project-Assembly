@@ -1293,6 +1293,21 @@ class BootstrapSyscallTests(unittest.TestCase):
         r = self._dispatch(state, syscall_number=118, arg0=0x9000, arg1=0x9004, arg2=0x9008, writable_ranges=w)
         self.assertEqual(r.output, (1000).to_bytes(4, "little") * 3)
 
+    def test_setgroups_and_getgroups(self) -> None:
+        state = BootstrapSyscallState()
+        mem = {0x8000: b"".join(g.to_bytes(4, "little") for g in (10, 20, 30))}
+        r = ((0x8000, 0x800C),)
+        self.assertEqual(self._dispatch(state, syscall_number=116, arg0=3, arg1=0x8000, readable_ranges=r, user_memory=mem).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=115, arg0=0, arg1=0).return_value, 3)
+        self.assertEqual(self._dispatch(state, syscall_number=115, arg0=2, arg1=0x9000).return_value, -22)
+        g = self._dispatch(state, syscall_number=115, arg0=8, arg1=0x9000, writable_ranges=((0x9000, 0x9020),))
+        self.assertEqual((g.return_value, g.output), (3, mem[0x8000]))
+        self.assertEqual(self._dispatch(state, syscall_number=116, arg0=33, arg1=0x8000).return_value, -12)
+        self.assertEqual(self._dispatch(state, syscall_number=116, arg0=65537, arg1=0x8000).return_value, -22)
+        self.assertEqual(self._dispatch(state, syscall_number=116, arg0=1, arg1=0x7000).return_value, -14)
+        self._dispatch(state, syscall_number=105, arg0=1000)
+        self.assertEqual(self._dispatch(state, syscall_number=116, arg0=0, arg1=0).return_value, -1)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

@@ -7222,6 +7222,8 @@ kernel_user_exit_handler:
     je .sys_setid
     cmp rax, LINUX_SYS_SETGID
     je .sys_setid
+    cmp rax, LINUX_SYS_SETGROUPS
+    je .sys_setgroups
     cmp rax, LINUX_SYS_PRLIMIT64
     je .sys_prlimit64
     cmp rax, LINUX_SYS_GETCWD
@@ -9230,11 +9232,62 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_getgroups:
-    ; M267: getgroups(size, list). Root has no supplementary groups, so the
-    ; count is 0 and nothing is written; a negative size is -EINVAL.
-    test dword [rbx + IRQ_FRAME_RDI_OFFSET], 0x80000000
-    jnz .sys_dup_einval
+    ; M267/M296: getgroups(size, list). Size 0 returns the count; a size
+    ; below the count or negative is -EINVAL; otherwise the groups setgroups
+    ; stored are copied out.
+    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test eax, eax
+    js .sys_dup_einval
+    mov r13d, [rel kernel_user_group_count]
+    test eax, eax
+    jz .sys_getgroups_count
+    cmp eax, r13d
+    jb .sys_dup_einval
+    test r13d, r13d
+    jz .sys_getgroups_count
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    lea esi, [r13d * 4]
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    lea rsi, [rel kernel_user_groups]
+    mov ecx, r13d
+    rep movsd
+.sys_getgroups_count:
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_setgroups:
+    ; M296: setgroups(size, list). Needs CAP_SETGID; above NGROUPS_MAX
+    ; (65536) is -EINVAL; only 32 groups fit (more is -ENOMEM).
+    mov r13d, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp r13d, 65536
+    ja .sys_dup_einval
+    call kernel_user_caps_load
+    bt rax, LINUX_CAP_SETGID
+    jnc .sys_getrlimit_eperm
+    cmp r13d, LINUX_GROUPS_CAPACITY
+    ja .sys_setgroups_enomem
+    test r13d, r13d
+    jz .sys_setgroups_store
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    lea esi, [r13d * 4]
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    lea rdi, [rel kernel_user_groups]
+    mov ecx, r13d
+    rep movsd
+.sys_setgroups_store:
+    mov [rel kernel_user_group_count], r13d
     jmp .sys_ret_zero
+.sys_setgroups_enomem:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOMEM
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_getresid:
     ; M267: getresuid/getresgid(r, e, s). All IDs are 0 (root). Every
@@ -11225,6 +11278,8 @@ kernel_user_pipes: resb LINUX_PIPE_COUNT * LINUX_PIPE_SIZE
 kernel_user_eventfds: resb LINUX_EVENTFD_COUNT * LINUX_EVENTFD_SIZE
 kernel_user_ioprio: resd 1
 kernel_user_ids: resd 6
+kernel_user_group_count: resd 1
+kernel_user_groups: resd LINUX_GROUPS_CAPACITY
 kernel_user_cap_effective_dropped: resq 1
 kernel_user_cap_permitted_dropped: resq 1
 kernel_user_cap_inheritable: resq 1
