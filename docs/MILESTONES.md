@@ -304,3 +304,4 @@ Notes:
 | M289 | fsync/fdatasync (EINVAL on tty, pipe, eventfd), sync, syncfs, flock (single-process locks always granted) | main commits |
 | M290 | ftruncate (EINVAL on non-files) and mincore (every mapped page resident; EINVAL/EFAULT/ENOMEM checks) | main commits |
 | M291 | chdir (ENOENT, no filesystem yet) and fchdir (ENOTDIR on every descriptor) | main commits |
+| M292 | sched_rr_get_interval (zero quantum; EINVAL/ESRCH/EFAULT checks) | main commits |
