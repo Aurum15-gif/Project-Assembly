@@ -7461,6 +7461,11 @@ kernel_user_exit_handler:
     je .sys_futex2_wait
     cmp rax, LINUX_SYS_FUTEX_WAITV
     je .sys_futex_waitv
+    ; M382: stat/lstat(path, buf): no path resolves yet.
+    cmp rax, LINUX_SYS_STAT
+    je .sys_path_rdi_enoent
+    cmp rax, LINUX_SYS_LSTAT
+    je .sys_path_rdi_enoent
     ; M381: creat(path, mode) = open(path, O_CREAT|O_WRONLY|O_TRUNC).
     cmp rax, LINUX_SYS_CREAT
     je .sys_path_rdi_enoent
