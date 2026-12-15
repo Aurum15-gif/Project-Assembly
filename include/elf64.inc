@@ -569,6 +569,8 @@ endstruc
 %define LINUX_FD_EXT4_READ     0x08
 %define LINUX_FD_EXT4_DIR      0x04
 %define LINUX_EXT4_FD_COUNT    8
+%define LINUX_EXT4_DIR_FD_COUNT 4
+%define LINUX_FD_EXT4_DIR_INDEX_MASK 3
 %define LINUX_EXT4_FD_SIZE     16
 %define LINUX_EXT4_FD_OFFSET   0
 %define LINUX_EXT4_FD_REFS     8
