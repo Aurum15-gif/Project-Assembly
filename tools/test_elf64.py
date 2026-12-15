@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_BPF,
     LINUX_SYS_SETXATTRAT,
     LINUX_SYS_GETXATTRAT,
     LINUX_SYS_LISTXATTRAT,
@@ -2183,6 +2184,16 @@ class BootstrapSyscallTests(unittest.TestCase):
             self.assertEqual(d(n, arg0=1, arg1=0x9000, arg2=0x1000, **empty), -LINUX_EFAULT)
         self.assertEqual(d(LINUX_SYS_LISTXATTRAT, arg0=1, arg1=0x1000, arg2=0x1000, **empty), 0)
         self.assertEqual(d(LINUX_SYS_GETXATTRAT, arg0=1, arg1=0x1000, arg2=0x1000, **empty), -LINUX_EOPNOTSUPP)
+
+    def test_bpf_checks(self) -> None:
+        state = BootstrapSyscallState()
+        ok = ((0x1000, 0x2000),)
+        d = lambda **kw: self._dispatch(state, syscall_number=LINUX_SYS_BPF, readable_ranges=ok, **kw).return_value
+        self.assertEqual(d(arg1=0x1000, arg2=4097), -LINUX_E2BIG)
+        self.assertEqual(d(arg1=0x5000, arg2=16), -LINUX_EFAULT)
+        self.assertEqual(d(arg1=0x1000, arg2=16), -LINUX_ENOSYS)
+        state.cap_effective = 0
+        self.assertEqual(d(arg1=0x1000, arg2=16), -LINUX_EPERM)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

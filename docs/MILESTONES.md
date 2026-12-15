@@ -380,3 +380,4 @@ Notes:
 | M365 | clone / fork / vfork (bad clone flag combinations -EINVAL; no second task yet, -EAGAIN) | main commits |
 | M366 | xattr calls (path forms look up the path, fd forms -EBADF; no xattrs: flistxattr 0, others -EOPNOTSUPP) | main commits |
 | M367 | setxattrat/getxattrat/listxattrat/removexattrat (at_flags -EINVAL, AT_EMPTY_PATH acts on dfd, else path lookup) | main commits |
+| M368 | bpf (CAP_BPF or CAP_SYS_ADMIN -EPERM, attr size -E2BIG, attr -EFAULT; no BPF, -ENOSYS) | main commits |
