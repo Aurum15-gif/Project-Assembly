@@ -603,6 +603,7 @@ endstruc
 %define LINUX_SYS_KCMP         312
 %define LINUX_SYS_GET_MEMPOLICY 239
 %define LINUX_SYS_SET_MEMPOLICY 238
+%define LINUX_SYS_MBIND         237
 %define LINUX_MPOL_MODE_FLAGS  0xE000
 %define LINUX_MPOL_MAX         6
 %define LINUX_KCMP_TYPES       8

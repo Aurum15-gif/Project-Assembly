@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_MBIND,
     LINUX_SYS_GET_MEMPOLICY,
     LINUX_SYS_SET_MEMPOLICY,
     LINUX_SYS_KCMP,
@@ -1749,6 +1750,18 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(getp(arg0=0, arg1=0, arg2=0, arg3=0, arg4=1).return_value, -LINUX_EINVAL)
         self.assertEqual(getp(arg0=0, arg1=0x7000_0008, arg2=0, arg3=0, arg4=0).return_value, -LINUX_EINVAL)
         self.assertEqual(getp(arg0=0x7000_0000, arg1=0, arg2=0, arg3=8, arg4=2).return_value, -LINUX_EFAULT)
+
+    def test_mbind_with_one_node_keeps_task_policy(self) -> None:
+        state = BootstrapSyscallState()
+        stack = ((0x7000_0000, 0x7000_1000),)
+        one = {0x7000_0000: (1).to_bytes(8, "little") + bytes(0xFF8)}
+        mbind = lambda **kw: self._dispatch(state, syscall_number=LINUX_SYS_MBIND, readable_ranges=stack, user_memory=one, **kw).return_value
+        self.assertEqual(mbind(arg0=0x7000_0001, arg1=0, arg2=0), -LINUX_EINVAL)
+        self.assertEqual(mbind(arg0=0x6000_0000, arg1=0x1000, arg2=0), -LINUX_EFAULT)
+        self.assertEqual(mbind(arg0=0x7000_0000, arg1=0x1000, arg2=7), -LINUX_EINVAL)
+        self.assertEqual(mbind(arg0=0x7000_0000, arg1=0x1000, arg2=2), -LINUX_EINVAL)
+        self.assertEqual(mbind(arg0=0x7000_0000, arg1=0x1000, arg2=2, arg3=0x7000_0000, arg4=64), 0)
+        self.assertEqual(state.mempolicy, 0)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

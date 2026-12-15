@@ -344,3 +344,4 @@ Notes:
 | M329 | clock_adjtime: CLOCK_REALTIME behaves as adjtimex; other clocks EOPNOTSUPP; invalid ids EINVAL | main commits |
 | M330 | kcmp: pids other than 0/1 ESRCH, bad type EINVAL, non-file resources equal (0), KCMP_FILE compares descriptor state (0 same file, 1/2 ordered, EBADF closed) | main commits |
 | M331 | get_mempolicy and set_mempolicy for one NUMA node | main commits |
+| M332 | mbind for one NUMA node (validates range and nodemask, keeps task policy) | main commits |

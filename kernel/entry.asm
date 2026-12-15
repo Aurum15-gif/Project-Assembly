@@ -7258,6 +7258,8 @@ kernel_user_exit_handler:
     je .sys_getrandom
     cmp rax, LINUX_SYS_SET_MEMPOLICY
     je .sys_set_mempolicy
+    cmp rax, LINUX_SYS_MBIND
+    je .sys_mbind
     cmp rax, LINUX_SYS_GET_MEMPOLICY
     je .sys_get_mempolicy
     cmp rax, LINUX_SYS_KCMP
@@ -8135,6 +8137,64 @@ kernel_user_exit_handler:
     mov [rel kernel_boot_epoch_seconds], r12
     jmp .sys_ret_zero
 
+.sys_mbind:
+    ; M332: mbind(start, len, mode, nodemask, maxnode, flags) with one
+    ; NUMA node: start must be page aligned, the range readable, and the
+    ; mode/nodemask valid as for set_mempolicy; the task policy is kept.
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test eax, 0xFFF
+    jnz .sys_dup_einval
+    mov eax, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov r12d, eax
+    and r12d, ~LINUX_MPOL_MODE_FLAGS
+    cmp r12d, LINUX_MPOL_MAX
+    ja .sys_dup_einval
+    and eax, 0xC000
+    cmp eax, 0xC000
+    je .sys_dup_einval
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test rsi, rsi
+    jz .sys_mbind_mask
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+.sys_mbind_mask:
+    xor r13d, r13d
+    mov rdi, [rbx + IRQ_FRAME_R10_OFFSET]
+    test rdi, rdi
+    jz .sys_mbind_nodes
+    mov rcx, [rbx + IRQ_FRAME_R8_OFFSET]
+    cmp rcx, 1
+    jbe .sys_mbind_nodes
+    mov esi, 8
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_R10_OFFSET]
+    mov r13, [rdi]
+    mov rcx, [rbx + IRQ_FRAME_R8_OFFSET]
+    dec rcx
+    cmp rcx, 64
+    jae .sys_mbind_nodes
+    mov rax, 1
+    shl rax, cl
+    dec rax
+    and r13, rax
+.sys_mbind_nodes:
+    test r12d, r12d
+    jz .sys_mbind_empty
+    cmp r12d, 4
+    je .sys_mbind_empty
+    cmp r12d, 1
+    je .sys_ret_zero
+    test r13d, 1
+    jz .sys_dup_einval
+    jmp .sys_ret_zero
+.sys_mbind_empty:
+    test r13, r13
+    jnz .sys_dup_einval
+    jmp .sys_ret_zero
 .sys_set_mempolicy:
     ; M331: set_mempolicy(mode, nodemask, maxnode) with one NUMA node (0).
     ; Unknown modes, STATIC_NODES with RELATIVE_NODES, DEFAULT or LOCAL

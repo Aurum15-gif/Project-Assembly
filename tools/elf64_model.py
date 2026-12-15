@@ -739,6 +739,7 @@ LINUX_SYS_GETPID = 39
 LINUX_SYS_KCMP = 312
 LINUX_SYS_GET_MEMPOLICY = 239
 LINUX_SYS_SET_MEMPOLICY = 238
+LINUX_SYS_MBIND = 237
 LINUX_SYS_GETUID = 102
 LINUX_SYS_GETGID = 104
 LINUX_SYS_GETEUID = 107
@@ -2779,6 +2780,19 @@ class BootstrapSyscallState:
                     value = linux_rlimit(arg1).to_bytes(8, "little")
                     return BootstrapSyscallResult(True, return_value=0, output=value * 2)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+        if syscall_number == LINUX_SYS_MBIND:
+            # M332: mbind with one NUMA node; the task policy is unchanged.
+            if arg0 & 0xFFF:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            saved = self.mempolicy
+            if arg1 and not any(low <= arg0 and arg0 + arg1 <= high for low, high in readable_ranges):
+                mode = arg2 & 0xFFFFFFFF
+                if (mode & ~0xE000) > 6 or mode & 0xC000 == 0xC000:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            result = self.dispatch(syscall_number=LINUX_SYS_SET_MEMPOLICY, process_root_pa=process_root_pa, live_cr3=live_cr3, arg0=arg2, arg1=arg3, arg2=arg4, readable_ranges=readable_ranges, user_memory=user_memory)
+            self.mempolicy = saved
+            return result
         if syscall_number == LINUX_SYS_SET_MEMPOLICY:
             # M331: one NUMA node (0).
             mode = arg0 & 0xFFFFFFFF
