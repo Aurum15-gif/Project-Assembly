@@ -3347,13 +3347,21 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(locate(17, 4096, 128, 256, 4096, 64, 100, 1000), (101, 0))
         # A later group uses its own descriptor slot and inode-table base.
         self.assertEqual(locate(129, 4096, 128, 256, 4096, 64, 200, 1000), (200, 0))
-        # The final descriptor fits; the next would require a second GDT block.
-        self.assertEqual(locate(64, 4096, 1, 256, 4096, 64, 100, 1000), (100, 0))
-        self.assertEqual(locate(65, 4096, 1, 256, 4096, 64, 100, 1000), -LINUX_EIO)
+        # The final descriptor fits exactly; the next would cross the cached
+        # one-block GDT buffer.
+        self.assertEqual(locate(1009, 4096, 16, 256, 4096, 64, 100, 1000), (100, 0))
+        self.assertEqual(locate(1025, 4096, 16, 256, 4096, 64, 100, 1000), -LINUX_EIO)
+        # Linux ext4 accepts power-of-two descriptors up to 1024 bytes.
+        self.assertEqual(locate(1, 4096, 16, 256, 4096, 1024, 100, 1000), (100, 0))
+        self.assertEqual(locate(1, 4096, 16, 256, 4096, 2048, 100, 1000), -LINUX_EIO)
+        self.assertEqual(locate(1, 4096, 16, 256, 4096, 96, 100, 1000), -LINUX_EIO)
+        # Descriptor offset + full descriptor size must remain in the cache.
+        self.assertEqual(locate(497, 4096, 16, 256, 4096, 128, 100, 1000), (100, 0))
+        self.assertEqual(locate(513, 4096, 16, 256, 4096, 128, 100, 1000), -LINUX_EIO)
         # A 32-bit group*descriptor_size multiplication would wrap this group
         # to descriptor zero. The wide calculation must reject it instead.
         self.assertEqual(
-            locate((1 << 26) + 1, 0xFFFFFFFF, 1, 256, 4096, 64, 100, 1000),
+            locate((1 << 30) + 1, 0xFFFFFFFF, 16, 256, 4096, 64, 100, 1000),
             -LINUX_EIO,
         )
         # Reject arithmetic wrap and invalid inode/record geometry.
@@ -3367,6 +3375,8 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(locate(4097, 4096, 128, 256, 4096, 64, 100, 1000), -LINUX_EIO)
         self.assertEqual(locate(2, 4096, 128, 192, 4096, 64, 100, 1000), -LINUX_EIO)
         self.assertEqual(locate(2, 4096, 128, 256, 4096, 96, 100, 1000), -LINUX_EIO)
+        self.assertEqual(locate(1, 4096, 15, 256, 4096, 64, 100, 1000), -LINUX_EIO)
+        self.assertEqual(locate(1, 4096, 32769, 256, 4096, 64, 100, 1000), -LINUX_EIO)
         self.assertEqual(locate(2, 4096, 128, 256, 4096, 64, 100, 101), (100, 256))
         self.assertEqual(locate(17, 4096, 128, 256, 4096, 64, 100, 101), -LINUX_EIO)
 
