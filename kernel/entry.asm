@@ -9412,10 +9412,19 @@ kernel_user_exit_handler:
     inc ecx
     jmp .sys_open_component_scan
 .sys_open_component_ready:
+    ; At the cached root, both dot components resolve to inode 2.
     cmp r14d, 1
+    je .sys_open_dot
+    cmp r14d, 2
     jne .sys_open_file
     cmp byte [r13], '.'
-    je .sys_ret_enoent
+    jne .sys_open_file
+    cmp byte [r13 + 1], '.'
+    je .sys_open_root
+    jmp .sys_open_file
+.sys_open_dot:
+    cmp byte [r13], '.'
+    je .sys_open_root
 .sys_open_file:
     cmp r14d, ext4_hello_name_len
     jne .sys_ret_enoent
