@@ -721,7 +721,7 @@ class BootstrapSyscallTests(unittest.TestCase):
             {"user_rsp": self.USER_RSP + 8},
             {"process_root_pa": self.PROCESS_ROOT_PA + 0x1000},
             {"live_cr3": self.PROCESS_ROOT_PA | 1},
-            {"user_buffer": b"HELLO\\r\\n\\x00"},
+            {"user_buffer": b"HELLO\r\n\x00"},
         )
         for override in cases:
             with self.subTest(override=override):
