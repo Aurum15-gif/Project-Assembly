@@ -232,8 +232,9 @@ passes locally. GitHub Actions is not a validation mechanism for this repository
 ## Rules for every stage
 
 - Work on the **earliest unfinished stage** only.
-- A stage is done only when its **automated test** passes in CI (QEMU unless the
-  stage says real hardware). Never mark a stage done on reasoning alone.
+- A stage is done only when its stated **automated test** passes in the required
+  environment (QEMU unless the stage says real hardware). Record the actual
+  local result; do not infer success from an open PR, a merge, or GitHub Actions.
 - Mark a stage done here in the same PR that adds its passing test.
 
 ## Stages
