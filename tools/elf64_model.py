@@ -756,6 +756,7 @@ LINUX_SYS_STATMOUNT = 457
 LINUX_SYS_FUTEX_WAKE = 454
 LINUX_SYS_FUTEX_REQUEUE = 456
 LINUX_SYS_PROCESS_MADVISE = 440
+LINUX_SYS_CACHESTAT = 451
 LINUX_SYS_LISTMOUNT = 458
 LINUX_SYS_LSM_GET_SELF_ATTR = 459
 LINUX_SYS_LSM_LIST_MODULES = 461
@@ -2844,6 +2845,17 @@ class BootstrapSyscallState:
             if not any(low <= size and size + 4 <= high for low, high in writable_ranges):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             return BootstrapSyscallResult(True, return_value=0, output=bytes(4))
+        if syscall_number == LINUX_SYS_CACHESTAT:
+            # M350: nothing is in a page cache.
+            if not any(low <= arg1 and arg1 + 16 <= high for low, high in readable_ranges):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            if arg3 & 0xFFFFFFFF:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg0 not in self.fds:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            if not any(low <= arg2 and arg2 + 40 <= high for low, high in writable_ranges):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            return BootstrapSyscallResult(True, return_value=0, output=bytes(40))
         if syscall_number == LINUX_SYS_PROCESS_MADVISE:
             # M349: no descriptor is a pidfd.
             if arg4 & 0xFFFFFFFF or arg2 > 1024:

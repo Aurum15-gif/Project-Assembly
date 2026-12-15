@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_CACHESTAT,
     LINUX_SYS_PROCESS_MADVISE,
     LINUX_SYS_FUTEX_REQUEUE,
     LINUX_SYS_FUTEX_WAKE,
@@ -1976,6 +1977,17 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(arg2=1025), -LINUX_EINVAL)
         self.assertEqual(call(arg1=0x6000_0000), -LINUX_EFAULT)
         self.assertEqual(call(arg1=0x6000_0000, arg2=0), -LINUX_EBADF)
+
+    def test_cachestat_reports_nothing_cached(self) -> None:
+        state = BootstrapSyscallState()
+        stack = ((0x7000_0000, 0x7000_1000),)
+        call = lambda **kw: self._dispatch(state, syscall_number=LINUX_SYS_CACHESTAT, readable_ranges=stack, writable_ranges=stack, **{"arg0": 1, "arg1": 0x7000_0000, "arg2": 0x7000_0100, "arg3": 0, **kw})
+        result = call()
+        self.assertEqual((result.return_value, result.output), (0, bytes(40)))
+        self.assertEqual(call(arg1=0x6000_0000).return_value, -LINUX_EFAULT)
+        self.assertEqual(call(arg3=1).return_value, -LINUX_EINVAL)
+        self.assertEqual(call(arg0=9).return_value, -LINUX_EBADF)
+        self.assertEqual(call(arg2=0x6000_0000).return_value, -LINUX_EFAULT)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

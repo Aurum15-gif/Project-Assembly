@@ -7286,6 +7286,8 @@ kernel_user_exit_handler:
     je .sys_futex2_requeue
     cmp rax, LINUX_SYS_PROCESS_MADVISE
     je .sys_process_madvise
+    cmp rax, LINUX_SYS_CACHESTAT
+    je .sys_cachestat
     cmp rax, LINUX_SYS_LISTMOUNT
     je .sys_listmount
     cmp rax, LINUX_SYS_LSM_GET_SELF_ATTR
@@ -8462,6 +8464,32 @@ kernel_user_exit_handler:
     test eax, eax
     jz .sys_misc_efault
     mov dword [r12], 0
+    jmp .sys_ret_zero
+.sys_cachestat:
+    ; M350: cachestat(fd, range, cstat, flags). The 16-byte range must be
+    ; readable (-EFAULT), flags 0 (-EINVAL) and fd open (-EBADF). Nothing
+    ; is cached, so all five counters of the 40-byte cstat are 0 (-EFAULT
+    ; if it cannot be written).
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 16
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    cmp dword [rbx + IRQ_FRAME_R10_OFFSET], 0
+    jne .sys_dup_einval
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov esi, 40
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    xor eax, eax
+    mov ecx, 5
+    rep stosq
     jmp .sys_ret_zero
 .sys_process_madvise:
     ; M349: process_madvise(pidfd, iovec, vlen, advice, flags). Nonzero
