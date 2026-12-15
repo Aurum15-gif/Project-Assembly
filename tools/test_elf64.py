@@ -6,6 +6,9 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_IO_URING_SETUP,
+    LINUX_SYS_IO_URING_ENTER,
+    LINUX_SYS_IO_URING_REGISTER,
     LINUX_SYS_BPF,
     LINUX_SYS_SETXATTRAT,
     LINUX_SYS_GETXATTRAT,
@@ -2194,6 +2197,22 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(d(arg1=0x1000, arg2=16), -LINUX_ENOSYS)
         state.cap_effective = 0
         self.assertEqual(d(arg1=0x1000, arg2=16), -LINUX_EPERM)
+
+    def test_io_uring_checks(self) -> None:
+        state = BootstrapSyscallState()
+        mem = bytearray(0x1000)
+        rw = {"readable_ranges": ((0x1000, 0x2000),), "writable_ranges": ((0x1000, 0x2000),), "user_memory": {0x1000: bytes(mem)}}
+        d = lambda n, **kw: self._dispatch(state, syscall_number=n, **kw).return_value
+        self.assertEqual(d(LINUX_SYS_IO_URING_SETUP, arg0=0, arg1=0x1000, **rw), -LINUX_EINVAL)
+        self.assertEqual(d(LINUX_SYS_IO_URING_SETUP, arg0=40000, arg1=0x1000, **rw), -LINUX_EINVAL)
+        self.assertEqual(d(LINUX_SYS_IO_URING_SETUP, arg0=8, arg1=0x9000, **rw), -LINUX_EFAULT)
+        self.assertEqual(d(LINUX_SYS_IO_URING_SETUP, arg0=8, arg1=0x1000, **rw), -LINUX_ENOSYS)
+        mem[8] = 0x10
+        rw["user_memory"] = {0x1000: bytes(mem)}
+        self.assertEqual(d(LINUX_SYS_IO_URING_SETUP, arg0=40000, arg1=0x1000, **rw), -LINUX_ENOSYS)
+        for n in (LINUX_SYS_IO_URING_ENTER, LINUX_SYS_IO_URING_REGISTER):
+            self.assertEqual(d(n, arg0=99), -LINUX_EBADF)
+            self.assertEqual(d(n, arg0=1), -LINUX_EOPNOTSUPP)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
