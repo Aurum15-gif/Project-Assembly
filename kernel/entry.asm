@@ -9889,12 +9889,17 @@ kernel_user_exit_handler:
 .sys_newfstatat:
     ; M390: resolve nonempty /hello.txt (or root-relative hello.txt) and
     ; report its cached inode metadata. Preserve M270 AT_EMPTY_PATH behavior.
+    ; Linux also treats a NULL pathname as empty when AT_EMPTY_PATH is set.
     mov eax, [rbx + IRQ_FRAME_R10_OFFSET]
     test eax, ~LINUX_NEWFSTATAT_VALID_FLAGS
     jnz .sys_dup_einval
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
     mov r12, [rbx + IRQ_FRAME_RDX_OFFSET]
-    jmp .sys_stat_path_scan
+    test rdi, rdi
+    jnz .sys_stat_path_scan
+    xor r13d, r13d
+    xor r14d, r14d
+    jmp .sys_stat_path_ready
 
 .sys_stat:
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
