@@ -5817,7 +5817,9 @@ ext4_inode_first_block:
     jz .first_fail
     mov rdi, rax
     xor esi, esi
+    sub rsp, 8                                  ; align the nested call
     call ext4_inode_map_leaf_block
+    add rsp, 8
     test rax, rax
     jle .first_fail
     ret
