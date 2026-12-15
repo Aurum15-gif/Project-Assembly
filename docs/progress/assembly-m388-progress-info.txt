@@ -114,6 +114,12 @@ ext4/NVMe cache.
   from the same position. Too-small first-entry buffers return `EINVAL`,
   invalid output buffers return `EFAULT` (a later-record range fault returns already copied complete records), malformed dirents/cursors return
   `EIO`, and EOF returns zero. Deleted entries are skipped.
+- Directory `lseek` now supports `SEEK_SET`, `SEEK_CUR`, and `SEEK_END`
+  against the cached root directory size. It accepts only record-boundary
+  cookies (including EOF), validates the complete record-length chain before
+  changing the shared cursor, returns `EINVAL` for out-of-range or
+  non-boundary positions, and returns `EIO` for malformed record chains.
+  Duplicated directory descriptors observe the same seek position.
 - The pinned BusyBox ext4 fixture asserts that the root directory is one
   4096-byte block with link count 5 (the root's `lost+found`, `bin`, and
   `tests` subdirectories). The reference model uses the same inode metadata;
@@ -199,7 +205,7 @@ QEMU or OVMF. The new host tests, `make check`, native build and QEMU boot
 regression have not been run here. Do not merge this change until those checks
 have been run in a suitable local environment.
 
-The M388 `getdents64` reference-model dispatch regressions cover root enumeration,
+The M388 directory `lseek` regression covers rewind, current/end-relative seeks, valid cookies, invalid/non-boundary/out-of-range positions, signed overflow, corrupt directory records, and duplicate-shared cursor updates. The `getdents64` reference-model dispatch regressions cover root enumeration,
 record layout and d_type mapping, shared dup cursors, partial reads including user-segment boundary faults, EOF,
 small-buffer `EINVAL`, invalid-buffer `EFAULT`, invalid fd/type handling,
 corrupt dirents/cursors, all eight ext4-to-Linux d_type mappings and invalid type rejection, legacy FILETYPE-disabled records, and deleted entries between live records. They have been
@@ -224,3 +230,5 @@ root directory descriptor and traps unless the first Linux dirent64 record
 describes inode 2, the next-entry offset, `DT_DIR`, and the name `.`. This
 path is present but remains unexecuted here because QEMU/OVMF and the local
 repository checkout are unavailable.
+
+The directory `lseek` reference-model regression was added but not run here; the assembly path also remains unassembled and unexecuted because this environment has no local checkout, NASM, QEMU, or OVMF.
