@@ -6,6 +6,10 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_SETXATTRAT,
+    LINUX_SYS_GETXATTRAT,
+    LINUX_SYS_LISTXATTRAT,
+    LINUX_SYS_REMOVEXATTRAT,
     LINUX_SYS_SETXATTR,
     LINUX_SYS_FSETXATTR,
     LINUX_SYS_FGETXATTR,
@@ -2167,6 +2171,18 @@ class BootstrapSyscallTests(unittest.TestCase):
         for n in range(LINUX_SYS_SETXATTR, LINUX_SYS_FREMOVEXATTR + 1):
             if (n - LINUX_SYS_SETXATTR) % 3 != 2:
                 self.assertEqual(d(n, arg0=self.TEXT_START), -LINUX_ENOENT)
+
+    def test_xattrat_calls(self) -> None:
+        state = BootstrapSyscallState()
+        empty = {"readable_ranges": ((0x1000, 0x2000),), "user_memory": {0x1000: bytes(0x1000)}}
+        d = lambda n, **kw: self._dispatch(state, syscall_number=n, **kw).return_value
+        for n in range(LINUX_SYS_SETXATTRAT, LINUX_SYS_REMOVEXATTRAT + 1):
+            self.assertEqual(d(n, arg0=1, arg1=0x1000, arg2=1, **empty), -LINUX_EINVAL)
+            self.assertEqual(d(n, arg0=99, arg1=0x1000, arg2=0x1000, **empty), -LINUX_EBADF)
+            self.assertEqual(d(n, arg0=1, arg1=0x1000, arg2=0, **empty), -LINUX_ENOENT)
+            self.assertEqual(d(n, arg0=1, arg1=0x9000, arg2=0x1000, **empty), -LINUX_EFAULT)
+        self.assertEqual(d(LINUX_SYS_LISTXATTRAT, arg0=1, arg1=0x1000, arg2=0x1000, **empty), 0)
+        self.assertEqual(d(LINUX_SYS_GETXATTRAT, arg0=1, arg1=0x1000, arg2=0x1000, **empty), -LINUX_EOPNOTSUPP)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
