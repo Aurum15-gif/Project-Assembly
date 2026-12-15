@@ -313,3 +313,4 @@ Notes:
 | M298 | setreuid 113 / setregid 114 with Linux permission and saved-ID rules plus setuid capability drops | main commits |
 | M299 | setfsuid 122 / setfsgid 123 return the old fs ID; change with capability or to a current ID; set*id resets fs ID to effective | main commits |
 | M300 | rseq 334 registers one 32-byte-aligned area (EINVAL/EFAULT/EBUSY/EPERM rules, flag 1 unregisters) and writes cpu_id_start/cpu_id = 0 | main commits |
+| M301 | prctl PR_GET_KEEPCAPS 7 / PR_SET_KEEPCAPS 8; with keepcaps set, losing every 0 uid keeps permitted capabilities | main commits |

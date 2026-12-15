@@ -1069,6 +1069,7 @@ class BootstrapSyscallState:
     pdeathsig: int = 0
     dumpable: int = 1
     no_new_privs: int = 0
+    keepcaps: int = 0
     termios: bytes = LINUX_DEFAULT_TERMIOS
     # M285: descriptor table, fd -> close-on-exec flag; every open fd is
     # the serial console terminal.
@@ -1875,7 +1876,9 @@ class BootstrapSyscallState:
             self.fsids[0 if is_uid else 1] = ids[1]
             if is_uid:
                 if 0 in old and 0 not in ids:
-                    self.cap_permitted = self.cap_effective = 0
+                    if not self.keepcaps:
+                        self.cap_permitted = 0
+                    self.cap_effective = 0
                 elif old[1] == 0 and ids[1] != 0:
                     self.cap_effective = 0
                 elif old[1] != 0 and ids[1] == 0:
@@ -1899,7 +1902,9 @@ class BootstrapSyscallState:
             self.fsids[0 if is_uid else 1] = ids[1]
             if is_uid:
                 if 0 in old and 0 not in ids:
-                    self.cap_permitted = self.cap_effective = 0
+                    if not self.keepcaps:
+                        self.cap_permitted = 0
+                    self.cap_effective = 0
                 elif old[1] == 0 and ids[1] != 0:
                     self.cap_effective = 0
                 elif old[1] != 0 and ids[1] == 0:
@@ -1925,7 +1930,9 @@ class BootstrapSyscallState:
             self.fsids[0 if is_uid else 1] = ids[1]
             if is_uid:
                 if 0 in old and 0 not in ids:
-                    self.cap_permitted = self.cap_effective = 0
+                    if not self.keepcaps:
+                        self.cap_permitted = 0
+                    self.cap_effective = 0
                 elif old[1] == 0 and ids[1] != 0:
                     self.cap_effective = 0
                 elif old[1] != 0 and ids[1] == 0:
@@ -2205,8 +2212,17 @@ class BootstrapSyscallState:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             ids = self.uids if syscall_number == LINUX_SYS_GETRESUID else self.gids
             return BootstrapSyscallResult(True, return_value=0, output=b"".join(i.to_bytes(4, "little") for i in ids))
-        if syscall_number == LINUX_SYS_PRCTL and arg0 in (1, 2, 3, 4, 23, 38, 39):
+        if syscall_number == LINUX_SYS_PRCTL and arg0 in (1, 2, 3, 4, 7, 8, 23, 38, 39):
             # M282: the prctl options browser sandboxes use.
+            if arg0 == 7:
+                # M301: PR_GET_KEEPCAPS / PR_SET_KEEPCAPS (0 or 1). With it
+                # set, losing every 0 uid keeps the permitted capabilities.
+                return BootstrapSyscallResult(True, return_value=self.keepcaps)
+            if arg0 == 8:
+                if arg1 > 1:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                self.keepcaps = arg1
+                return BootstrapSyscallResult(True, return_value=0)
             if arg0 == 1:
                 if arg1 > 64:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)

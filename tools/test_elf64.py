@@ -1357,6 +1357,16 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(self._dispatch(state, syscall_number=334, arg0=0x9000, arg1=32, arg2=1, arg3=5).return_value, 0)
         self.assertEqual(self._dispatch(state, syscall_number=334, arg0=0x9000, arg1=32, arg2=1, arg3=5).return_value, -22)
 
+    def test_prctl_keepcaps_keeps_permitted_after_setuid(self) -> None:
+        state = BootstrapSyscallState()
+        permitted = state.cap_permitted
+        self.assertEqual(self._dispatch(state, syscall_number=157, arg0=7, arg1=0, arg2=0).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=157, arg0=8, arg1=2, arg2=0).return_value, -22)
+        self.assertEqual(self._dispatch(state, syscall_number=157, arg0=8, arg1=1, arg2=0).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=157, arg0=7, arg1=0, arg2=0).return_value, 1)
+        self.assertEqual(self._dispatch(state, syscall_number=105, arg0=1000).return_value, 0)
+        self.assertEqual((state.cap_effective, state.cap_permitted), (0, permitted))
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):
