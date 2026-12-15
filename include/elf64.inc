@@ -456,6 +456,10 @@ endstruc
 %define LINUX_WINSIZE_SIZE     8
 %define LINUX_CONSOLE_ROWS     24
 %define LINUX_CONSOLE_COLS     80
+%define LINUX_TIOCSPGRP        0x5410
+%define LINUX_TIOCSWINSZ       0x5414
+%define LINUX_FIONREAD         0x541B
+%define LINUX_TIOCGSID         0x5429
 %define LINUX_O_CLOEXEC        0x80000
 %define LINUX_NSIG             64
 %define LINUX_SIG_IGN          1

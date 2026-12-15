@@ -9329,6 +9329,14 @@ kernel_user_exit_handler:
     je .sys_ioctl_winsize
     cmp eax, LINUX_TIOCGPGRP
     je .sys_ioctl_pgrp
+    cmp eax, LINUX_TIOCGSID
+    je .sys_ioctl_pgrp
+    cmp eax, LINUX_FIONREAD
+    je .sys_ioctl_fionread
+    cmp eax, LINUX_TIOCSWINSZ
+    je .sys_ioctl_set_winsize
+    cmp eax, LINUX_TIOCSPGRP
+    je .sys_ioctl_set_pgrp
     cmp eax, LINUX_TCSETS
     jb .sys_ioctl_notty
     cmp eax, LINUX_TCSETSF
@@ -9366,9 +9374,48 @@ kernel_user_exit_handler:
     call kernel_user_range_writable
     test eax, eax
     jz .sys_misc_efault
+    cmp byte [rel kernel_user_winsize_set], 0
+    jne .sys_ioctl_winsize_stored
     mov word [r13], LINUX_CONSOLE_ROWS
     mov word [r13 + 2], LINUX_CONSOLE_COLS
     mov dword [r13 + 4], 0
+    jmp .sys_ret_zero
+.sys_ioctl_winsize_stored:
+    mov rax, [rel kernel_user_winsize]
+    mov [r13], rax
+    jmp .sys_ret_zero
+.sys_ioctl_set_winsize:
+    ; M284: TIOCSWINSZ stores the size as given; TIOCSPGRP accepts the one
+    ; group (1) and refuses others (-EPERM, not in the session); TIOCGSID
+    ; reports session 1; FIONREAD reports no pending input.
+    mov rdi, r13
+    mov esi, LINUX_WINSIZE_SIZE
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rax, [r13]
+    mov [rel kernel_user_winsize], rax
+    mov byte [rel kernel_user_winsize_set], 1
+    jmp .sys_ret_zero
+.sys_ioctl_set_pgrp:
+    mov rdi, r13
+    mov esi, 4
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov eax, [r13]
+    test eax, eax
+    js .sys_dup_einval
+    cmp eax, LINUX_INIT_PID
+    je .sys_ret_zero
+    jmp .sys_getrlimit_eperm
+.sys_ioctl_fionread:
+    mov rdi, r13
+    mov esi, 4
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov dword [r13], 0
     jmp .sys_ret_zero
 .sys_ioctl_pgrp:
     mov rdi, r13
@@ -10033,6 +10080,9 @@ kernel_user_pdeathsig: resb 1
 kernel_user_not_dumpable: resb 1
 kernel_user_no_new_privs: resb 1
 kernel_user_termios_set: resb 1
+kernel_user_winsize_set: resb 1
+alignb 8
+kernel_user_winsize: resq 1
 kernel_user_termios: resb LINUX_TERMIOS_SIZE
 alignb 8
 kernel_user_comm: resb LINUX_TASK_COMM_LEN

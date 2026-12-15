@@ -838,6 +838,10 @@ LINUX_TCSETSF = 0x5404
 LINUX_TIOCGPGRP = 0x540F
 LINUX_TIOCGWINSZ = 0x5413
 LINUX_TERMIOS_SIZE = 36
+LINUX_TIOCSPGRP = 0x5410
+LINUX_TIOCSWINSZ = 0x5414
+LINUX_FIONREAD = 0x541B
+LINUX_TIOCGSID = 0x5429
 # M283: a sane serial terminal: ICRNL|IXON, OPOST|ONLCR, B38400|CS8|CREAD|HUPCL,
 # ISIG|ICANON|ECHO|ECHOE|ECHOK|ECHOCTL|ECHOKE|IEXTEN, line 0, then c_cc[19].
 LINUX_DEFAULT_TERMIOS = (
@@ -967,6 +971,7 @@ class BootstrapSyscallState:
     dumpable: int = 1
     no_new_privs: int = 0
     termios: bytes = LINUX_DEFAULT_TERMIOS
+    winsize: bytes = (24).to_bytes(2, "little") + (80).to_bytes(2, "little") + bytes(4)
     comm: bytes = b"init"
     total_pages: int = 0
     free_pages: int = 0
@@ -1185,7 +1190,32 @@ class BootstrapSyscallState:
             if request == LINUX_TIOCGWINSZ:
                 if not writable(8):
                     return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
-                return BootstrapSyscallResult(True, return_value=0, output=(24).to_bytes(2, "little") + (80).to_bytes(2, "little") + bytes(4))
+                return BootstrapSyscallResult(True, return_value=0, output=self.winsize)
+            def read_user(size):
+                for low, high in readable_ranges:
+                    if low <= arg2 and arg2 + size <= high:
+                        return (user_memory or {}).get(low, bytes(high - low))[arg2 - low:arg2 - low + size].ljust(size, b"\0")
+                return None
+            if request == LINUX_TIOCSWINSZ:
+                # M284: the window size is stored as given.
+                data = read_user(8)
+                if data is None:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                self.winsize = data
+                return BootstrapSyscallResult(True, return_value=0)
+            if request == LINUX_TIOCSPGRP:
+                data = read_user(4)
+                if data is None:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                group = int.from_bytes(data, "little", signed=True)
+                if group < 0:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                return BootstrapSyscallResult(True, return_value=0 if group == LINUX_INIT_PID else -LINUX_EPERM)
+            if request in (LINUX_FIONREAD, LINUX_TIOCGSID):
+                if not writable(4):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                value = 0 if request == LINUX_FIONREAD else LINUX_INIT_PID
+                return BootstrapSyscallResult(True, return_value=0, output=value.to_bytes(4, "little"))
             if request == LINUX_TIOCGPGRP:
                 if not writable(4):
                     return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
