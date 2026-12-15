@@ -5870,6 +5870,12 @@ ext4_read_hello:
     mov eax, [rsi + EXT4_SB_FEATURE_INCOMPAT]
     test eax, EXT4_FEATURE_INCOMPAT_EXTENTS
     jz .hello_fail_1
+    ; CSUM_SEED is defined only for metadata_csum filesystems.
+    test eax, EXT4_FEATURE_INCOMPAT_CSUM_SEED
+    jz .hello_csum_seed_ready
+    test dword [rsi + EXT4_SB_FEATURE_RO_COMPAT], EXT4_FEATURE_RO_COMPAT_METADATA_CSUM
+    jz .hello_fail_1
+.hello_csum_seed_ready:
     mov edx, eax
     and edx, ~EXT4_FEATURE_INCOMPAT_SUPPORTED
     jnz .hello_fail_1
