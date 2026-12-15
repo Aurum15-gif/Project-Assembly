@@ -196,6 +196,59 @@ class RootSet:
         assert self.validate(new_cr3)
         return True, new_cr3
 
+    def switch_active_root(
+        self,
+        pa: int,
+        expected_generation: int,
+        current_cr3: int,
+        target_space: dict,
+        current_space: dict,
+        *,
+        online_count: int = 1,
+        ipi_enabled: bool = False,
+    ) -> tuple[bool, int]:
+        """Model the BSP-only sealed kernel-root switch -> (ok, live CR3)."""
+        if (
+            not self.validate(current_cr3)
+            or self.generation != expected_generation
+            or self.generation == (1 << 64) - 1
+            or online_count != 1
+            or ipi_enabled
+        ):
+            return False, current_cr3
+        active = [r for r in self.roots if r.flags == VALID_ACTIVE_KERNEL]
+        target = [r for r in self.roots if r.pa == pa and r.flags == VALID_INACTIVE]
+        if len(active) != 1 or len(target) != 1:
+            return False, current_cr3
+        source_root, target_root = active[0], target[0]
+        if (
+            source_root.firmware_identity_validated
+            or target_root.firmware_identity_validated
+            or pa == source_root.pa
+            or (current_cr3 & ~0xFFF) != source_root.pa
+            or current_space.get("flags") != {"valid", "sealed", "ever_activated"}
+            or target_space.get("flags") != {"valid", "sealed", "flush"}
+            or current_space.get("pcid") != 0
+            or target_space.get("pcid") != 0
+            or current_space.get("root") != source_root.pa
+            or target_space.get("root") != target_root.pa
+            or current_space.get("activation_generation", 0) == 0
+            or target_space.get("activation_generation", 0) == 0
+            or target_space.get("activation_generation", 0) == (1 << 64) - 1
+        ):
+            return False, current_cr3
+
+        source_root.flags = VALID_INACTIVE
+        target_root.flags = VALID_ACTIVE_KERNEL
+        current_space["flags"] = {"valid", "sealed", "flush"}
+        target_space["flags"] = {"valid", "sealed", "ever_activated"}
+        target_space["activation_generation"] += 1
+        self.active_pa = pa
+        self.generation += 1
+        new_cr3 = pa  # PCID 0; every switch performs a flushing CR3 reload.
+        assert self.validate(new_cr3)
+        return True, new_cr3
+
     def unregister(self, pa: int, current_cr3: int) -> bool:
         if self.flags != COMPLETE_SEALED or pa == self.active_pa:
             return False
@@ -371,6 +424,101 @@ class RootSetLifecycleTests(unittest.TestCase):
             self.assertFalse(ok)
             self.assertEqual(cr3, 0x1000)
             self.assertEqual((self.roots.generation, [r.flags for r in self.roots.roots], self.roots.active_pa, space), before)
+
+    def test_process_root_activation_roundtrip_flushes_both_roots(self):
+        self.assertTrue(self.roots.register(Root(pa=0x5000, info_identity=2, cr3=0x5000)))
+        kernel_space = self._sealed_space()
+        ok, cr3 = self.roots.activate_kernel_root(
+            0x5000, self.roots.generation, 0x1000, kernel_space
+        )
+        self.assertTrue(ok)
+        self.assertTrue(self.roots.register(Root(pa=0x9000, info_identity=3, cr3=0x9000)))
+        process_space = {
+            "flags": {"valid", "sealed", "flush"},
+            "pcid": 0,
+            "root": 0x9000,
+            "activation_generation": 1,
+        }
+
+        generation = self.roots.generation
+        ok, cr3 = self.roots.switch_active_root(
+            0x9000, generation, cr3, process_space, kernel_space
+        )
+        self.assertTrue(ok)
+        self.assertEqual(cr3, 0x9000)
+        self.assertEqual(self.roots.generation, generation + 1)
+        self.assertEqual(self.roots.active_pa, 0x9000)
+        self.assertEqual(kernel_space["flags"], {"valid", "sealed", "flush"})
+        self.assertEqual(process_space["flags"], {"valid", "sealed", "ever_activated"})
+        self.assertEqual(process_space["activation_generation"], 2)
+
+        generation = self.roots.generation
+        ok, cr3 = self.roots.switch_active_root(
+            0x5000, generation, cr3, kernel_space, process_space
+        )
+        self.assertTrue(ok)
+        self.assertEqual(cr3, 0x5000)
+        self.assertEqual(self.roots.active_pa, 0x5000)
+        self.assertEqual(process_space["flags"], {"valid", "sealed", "flush"})
+        self.assertEqual(kernel_space["flags"], {"valid", "sealed", "ever_activated"})
+        self.assertEqual(kernel_space["activation_generation"], 2)
+        self.assertTrue(self.roots.validate(cr3))
+
+    def test_process_root_switch_rejects_smp_pcid_and_stale_state_without_mutation(self):
+        self.assertTrue(self.roots.register(Root(pa=0x5000, info_identity=2, cr3=0x5000)))
+        kernel_space = self._sealed_space()
+        ok, cr3 = self.roots.activate_kernel_root(
+            0x5000, self.roots.generation, 0x1000, kernel_space
+        )
+        self.assertTrue(ok)
+        self.assertTrue(self.roots.register(Root(pa=0x9000, info_identity=3, cr3=0x9000)))
+        process_space = {
+            "flags": {"valid", "sealed", "flush"},
+            "pcid": 0,
+            "root": 0x9000,
+            "activation_generation": 1,
+        }
+        cases = (
+            {"online_count": 2},
+            {"ipi_enabled": True},
+        )
+        for kwargs in cases:
+            before = (
+                self.roots.generation,
+                self.roots.active_pa,
+                [r.flags for r in self.roots.roots],
+                dict(kernel_space),
+                dict(process_space),
+            )
+            ok, unchanged_cr3 = self.roots.switch_active_root(
+                0x9000, self.roots.generation, cr3, process_space, kernel_space, **kwargs
+            )
+            self.assertFalse(ok)
+            self.assertEqual(unchanged_cr3, cr3)
+            self.assertEqual(
+                (
+                    self.roots.generation,
+                    self.roots.active_pa,
+                    [r.flags for r in self.roots.roots],
+                    kernel_space,
+                    process_space,
+                ),
+                before,
+            )
+
+        bad_process_space = {**process_space, "pcid": 1}
+        before = (self.roots.generation, [r.flags for r in self.roots.roots])
+        ok, unchanged_cr3 = self.roots.switch_active_root(
+            0x9000, self.roots.generation - 1, cr3, process_space, kernel_space
+        )
+        self.assertFalse(ok)
+        self.assertEqual(unchanged_cr3, cr3)
+        ok, unchanged_cr3 = self.roots.switch_active_root(
+            0x9000, self.roots.generation, cr3, bad_process_space, kernel_space
+        )
+        self.assertFalse(ok)
+        self.assertEqual(unchanged_cr3, cr3)
+        self.assertEqual((self.roots.generation, [r.flags for r in self.roots.roots]), before)
 
     def test_activation_backend_ordering_contract(self):
         body = ASM.split("paging_root_set_activate_kernel_root:", 1)[1].split("paging_root_set_switch_active_root:", 1)[0]
