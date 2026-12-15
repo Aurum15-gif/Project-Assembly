@@ -9,8 +9,13 @@ M389 — map logical blocks through ext4 extent leaves
   following entries. Each extent must be initialized, nonempty, sorted and
   non-overlapping; logical ranges must fit the 32-bit logical block space.
 - Validate every physical extent range, including entries after a requested
-  match. Block zero is rejected and the final physical block must fit ext4's
-  48-bit extent address field.
+  match. Block zero is rejected; the final physical block must fit ext4's
+  48-bit extent address field and the exclusive end must not exceed the
+  superblock's 64-bit-aware `s_blocks_count`.
+- Cache `s_blocks_count`, including its high word only when the 64BIT
+  incompat feature is enabled. The shared block read/write wrappers reject
+  filesystem block numbers outside that range and reject block-to-NVMe-LBA
+  shifts that would overflow 64 bits.
 - Multiple extents and sparse holes are represented correctly. An empty
   depth-zero inline leaf is also valid: Linux ext4 creates this form for an
   empty extent-backed file, and every logical block maps as a hole. Empty
@@ -22,8 +27,9 @@ M389 — map logical blocks through ext4 extent leaves
 - The regression suite also accepts the exact upper boundary: a maximum-length initialized extent may end at logical block 2^32 and physical block 2^48-1. It verifies both the first and final logical blocks map without off-by-one rejection.
 - Added a Python reference mapper and tests for multiple extents, holes
   (including empty depth-zero roots), invalid headers, zero/unwritten lengths,
-  overlaps, ordering, logical and physical overflow, malformed trailing
-  extents and input bounds.
+  overlaps, ordering, logical and physical overflow, filesystem-end bounds,
+  malformed trailing extents and input bounds. A matching early extent cannot
+  hide a later physical extent that runs beyond `s_blocks_count`.
 - Updated README, roadmap and milestone index. Corrected the stale M387
   milestone status to show its merge to main.
 
