@@ -117,6 +117,18 @@ diagnostic string is verified as supervisor read-only/NX in the candidate
 process root, so the fatal path remains mapped while the process root is
 active. The normal CPL3 syscall/exit flow is unchanged.
 
+## M216 invalid CPL3 exit-status negative boot
+
+The M216 harness makes a private ESP copy and changes the static fixture's
+exit argument from 42 to 43. The write-return check still succeeds and the
+user fixture emits `hello\r\n`; the kernel's exit handler must reject the
+unsupported status without redirecting the saved frame to the kernel
+continuation. IRETQ therefore resumes CPL3 at the trailing UD2. The test
+requires vector 6 at RIP `0x400024` with saved CS `0x23`, no successful
+exit markers, and QEMU still running in the fatal HLT loop. The normal ESP
+and production exit-status constant remain unchanged. This is a controlled
+negative test of the fixed bootstrap ABI, not a general process-exit policy.
+
 
 
 ## Explicit limitations

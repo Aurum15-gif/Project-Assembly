@@ -5,13 +5,14 @@ from __future__ import annotations
 import argparse
 import math
 import os
-from pathlib import Path
 import re
 import shutil
 import stat
 import subprocess
 import tempfile
 import time
+from pathlib import Path
+from typing import Callable
 
 from ovmf_firmware import are_distinct_files, resolve_ovmf_pair
 from qemu_boot_test import (
@@ -44,13 +45,16 @@ class UserWriteReturnTestError(ValueError):
     """The built image cannot be safely converted into the negative fixture."""
 
 
-def patch_user_write_return_comparator(kernel_binary: Path) -> int:
-    """Change exactly one embedded fixture comparison from seven to six.
-
-    The kernel's normal image is never modified: callers must pass a private
-    test copy of KERNEL.BIN. Requiring one exact signature prevents ambiguous
-    or accidental patching of unrelated executable bytes.
-    """
+def patch_unique_kernel_image(
+    kernel_binary: Path,
+    signature: bytes,
+    replacement: bytes,
+    *,
+    description: str,
+) -> int:
+    """Atomically replace one unique fixture byte signature in a private image."""
+    if not signature or len(signature) != len(replacement):
+        raise UserWriteReturnTestError("fixture patch must be non-empty and size-preserving")
     if kernel_binary.is_symlink():
         raise UserWriteReturnTestError("refusing to patch a symbolic-link kernel image")
     kernel_binary = kernel_binary.resolve(strict=True)
@@ -61,7 +65,7 @@ def patch_user_write_return_comparator(kernel_binary: Path) -> int:
     positions: list[int] = []
     start = 0
     while True:
-        offset = image.find(WRITE_RETURN_COMPARATOR, start)
+        offset = image.find(signature, start)
         if offset < 0:
             break
         positions.append(offset)
@@ -69,16 +73,12 @@ def patch_user_write_return_comparator(kernel_binary: Path) -> int:
 
     if len(positions) != 1:
         raise UserWriteReturnTestError(
-            "expected exactly one CPL3 write-return comparator in KERNEL.BIN; "
+            f"expected exactly one {description} signature in KERNEL.BIN; "
             f"found {len(positions)}"
         )
 
     offset = positions[0]
-    patched = (
-        image[:offset]
-        + BAD_WRITE_RETURN_COMPARATOR
-        + image[offset + len(WRITE_RETURN_COMPARATOR):]
-    )
+    patched = image[:offset] + replacement + image[offset + len(signature):]
     descriptor, temporary_name = tempfile.mkstemp(
         prefix=f".{kernel_binary.name}.", suffix=".tmp", dir=kernel_binary.parent
     )
@@ -97,15 +97,30 @@ def patch_user_write_return_comparator(kernel_binary: Path) -> int:
             pass
 
     verified = kernel_binary.read_bytes()
-    if verified[offset:offset + len(BAD_WRITE_RETURN_COMPARATOR)] != BAD_WRITE_RETURN_COMPARATOR:
-        raise UserWriteReturnTestError("patched write-return comparator did not persist")
+    if verified[offset:offset + len(replacement)] != replacement:
+        raise UserWriteReturnTestError(f"patched {description} did not persist")
     if len(verified) != len(image):
         raise UserWriteReturnTestError("patched KERNEL.BIN size changed")
     return offset
 
 
-def validate_user_write_return_failure_output(output: str) -> tuple[bool, str]:
-    """Require user hello, then #UD at the fixture's intentional UD2 site."""
+def patch_user_write_return_comparator(kernel_binary: Path) -> int:
+    """Change only the embedded CPL3 comparison from seven to six."""
+    return patch_unique_kernel_image(
+        kernel_binary,
+        WRITE_RETURN_COMPARATOR,
+        BAD_WRITE_RETURN_COMPARATOR,
+        description="CPL3 write-return comparator",
+    )
+
+
+def validate_user_fixture_ud_failure_output(
+    output: str,
+    *,
+    expected_user_ud_rip: int,
+    rejected_action: str,
+) -> tuple[bool, str]:
+    """Require user hello, then #UD at the expected CPL3 fallback instruction."""
     stack_position = output.find(ELF64_USER_STACK_READY_MARKER)
     if stack_position < 0:
         return False, "user stack was not validated before the negative CPL3 run"
@@ -122,13 +137,13 @@ def validate_user_write_return_failure_output(output: str) -> tuple[bool, str]:
     if not fatal_positions:
         if any(marker in output for marker in FATAL_MARKERS):
             return False, "a fatal exception appeared before user-mode hello output"
-        return False, "the bad write result did not reach the kernel fatal exception path"
+        return False, f"the fixture did not reach the kernel fatal exception path after {rejected_action}"
     fatal_position = min(fatal_positions)
 
     if ELF64_CPL3_READY_MARKER in output:
-        return False, "the fixture reached the successful CPL3/exit marker after a bad write result"
+        return False, f"the fixture reached the successful CPL3/exit marker after {rejected_action}"
     if ELF64_USER_HELLO_READY_MARKER in output:
-        return False, "the fixture published hello/exit success after a bad write result"
+        return False, f"the fixture published hello/exit success after {rejected_action}"
 
     vector_position = output.find(EXCEPTION_VECTOR_MARKER, fatal_position)
     if vector_position < 0:
@@ -149,8 +164,8 @@ def validate_user_write_return_failure_output(output: str) -> tuple[bool, str]:
     if rip_match is None:
         return False, "fatal exception RIP diagnostic was incomplete"
     rip = int(rip_match.group(1), 16)
-    if rip != EXPECTED_USER_UD_RIP:
-        return False, f"expected CPL3 UD2 at 0x{EXPECTED_USER_UD_RIP:08X}, observed RIP 0x{rip:016X}"
+    if rip != expected_user_ud_rip:
+        return False, f"expected CPL3 UD2 at 0x{expected_user_ud_rip:08X}, observed RIP 0x{rip:016X}"
 
     cs_position = output.find(EXCEPTION_CS_MARKER, rip_value_start + rip_match.end())
     if cs_position < 0:
@@ -166,7 +181,31 @@ def validate_user_write_return_failure_output(output: str) -> tuple[bool, str]:
             f"observed CS 0x{cs_selector:016X}"
         )
 
-    return True, "CPL3 emitted hello, rejected the wrong write count with UD2 at CS 0x23, and never reached exit"
+    return True, f"CPL3 emitted hello, rejected {rejected_action} with UD2 at CS 0x23, and never reached exit"
+
+
+def validate_user_write_return_failure_output(output: str) -> tuple[bool, str]:
+    """Validate the CPL3 UD2 caused by a wrong write-return count."""
+    return validate_user_fixture_ud_failure_output(
+        output,
+        expected_user_ud_rip=EXPECTED_USER_UD_RIP,
+        rejected_action="the wrong write count",
+    )
+
+
+def build_user_fixture_negative_qemu_command(
+    qemu: str,
+    esp: Path,
+    ovmf_code: Path,
+    ovmf_vars_copy: Path,
+    serial_log: Path,
+    *,
+    vm_name: str,
+) -> list[str]:
+    """Use the production QEMU/OVMF topology with an isolated negative-test VM name."""
+    command = build_qemu_command(qemu, esp, ovmf_code, ovmf_vars_copy, serial_log)
+    command[command.index("-name") + 1] = vm_name
+    return command
 
 
 def build_user_write_return_qemu_command(
@@ -176,23 +215,28 @@ def build_user_write_return_qemu_command(
     ovmf_vars_copy: Path,
     serial_log: Path,
 ) -> list[str]:
-    """Use the production QEMU/OVMF topology with a distinct test VM name."""
-    command = build_qemu_command(qemu, esp, ovmf_code, ovmf_vars_copy, serial_log)
-    command[command.index("-name") + 1] = "project-assembly-user-write-return-negative-test"
-    return command
+    return build_user_fixture_negative_qemu_command(
+        qemu, esp, ovmf_code, ovmf_vars_copy, serial_log,
+        vm_name="project-assembly-user-write-return-negative-test",
+    )
 
 
-def run_user_write_return_failure_test(
+def run_user_fixture_negative_boot(
     *,
-    qemu: str = "qemu-system-x86_64",
-    esp: Path = DEFAULT_BUILD_DIR / "esp",
-    ovmf_code: Path | None = None,
-    ovmf_vars: Path | None = None,
-    serial_log: Path = DEFAULT_BUILD_DIR / "user-write-return-test.serial.log",
-    stderr_log: Path = DEFAULT_BUILD_DIR / "user-write-return-test.qemu.stderr.log",
-    timeout_seconds: float = 90.0,
+    qemu: str,
+    esp: Path,
+    ovmf_code: Path | None,
+    ovmf_vars: Path | None,
+    serial_log: Path,
+    stderr_log: Path,
+    timeout_seconds: float,
+    patch_fixture: Callable[[Path], int],
+    validate_output: Callable[[str], tuple[bool, str]],
+    vm_name: str,
+    temp_prefix: str,
+    patch_description: str,
 ) -> tuple[bool, str]:
-    """Boot a private, patched ESP and require the CPL3 bad-return trap."""
+    """Boot a private, patched ESP and require one specific CPL3 rejection path."""
     if not math.isfinite(timeout_seconds) or timeout_seconds <= 0:
         return False, "timeout must be finite and positive"
 
@@ -244,21 +288,18 @@ def run_user_write_return_failure_test(
 
     process: subprocess.Popen[bytes] | None = None
     try:
-        with tempfile.TemporaryDirectory(
-            prefix="project-assembly-user-write-return-",
-            dir=serial_log.parent,
-        ) as temporary_directory:
+        with tempfile.TemporaryDirectory(prefix=temp_prefix, dir=serial_log.parent) as temporary_directory:
             temporary = Path(temporary_directory)
             test_esp = temporary / "esp"
             shutil.copytree(esp, test_esp, symlinks=True)
             test_kernel = test_esp / "EFI" / "PROJECT" / "KERNEL.BIN"
-            patch_offset = patch_user_write_return_comparator(test_kernel)
+            patch_offset = patch_fixture(test_kernel)
 
             variables_copy = temporary / "OVMF_VARS.fd"
             shutil.copyfile(variables, variables_copy)
             serial_log.write_bytes(b"")
-            command = build_user_write_return_qemu_command(
-                qemu_path, test_esp, code, variables_copy, serial_log
+            command = build_user_fixture_negative_qemu_command(
+                qemu_path, test_esp, code, variables_copy, serial_log, vm_name=vm_name
             )
             with stderr_log.open("wb") as stderr_stream:
                 process = subprocess.Popen(
@@ -273,22 +314,40 @@ def run_user_write_return_failure_test(
                     while time.monotonic() < deadline:
                         output = _read_log(serial_log)
                         if any(marker in output for marker in FATAL_MARKERS):
-                            passed, detail = validate_user_write_return_failure_output(output)
+                            # The fatal banner is emitted before vector/RIP/CS
+                            # diagnostics. Do not race the serial writer: wait
+                            # until the complete saved-CS line has arrived.
+                            cs_diagnostic_complete = re.search(
+                                re.escape(EXCEPTION_CS_MARKER) + r"[0-9A-F]{16}\r\n",
+                                output,
+                            )
+                            if not cs_diagnostic_complete:
+                                if process.poll() is not None:
+                                    return False, "QEMU exited before completing exception diagnostics"
+                                time.sleep(0.05)
+                                continue
+
+                            passed, detail = validate_output(output)
                             if process.poll() is not None:
                                 return False, "QEMU exited after exception output instead of remaining halted"
                             if not passed:
-                                return False, f"{detail}; patched comparator at KERNEL.BIN+0x{patch_offset:X}"
+                                return False, (
+                                    f"{detail}; patched {patch_description} at "
+                                    f"KERNEL.BIN+0x{patch_offset:X}"
+                                )
                             return True, detail
 
                         if ELF64_CPL3_READY_MARKER in output or ELF64_USER_HELLO_READY_MARKER in output:
                             return False, "negative fixture unexpectedly reached its successful user exit path"
                         if process.poll() is not None:
-                            return False, f"QEMU exited before the expected CPL3 #UD (code {process.returncode})"
+                            return False, (
+                                f"QEMU exited before the expected CPL3 #UD (code {process.returncode})"
+                            )
                         time.sleep(0.05)
 
                     return False, (
                         f"no expected CPL3 #UD appeared within {timeout_seconds:g} seconds; "
-                        f"patched comparator at KERNEL.BIN+0x{patch_offset:X}"
+                        f"patched {patch_description} at KERNEL.BIN+0x{patch_offset:X}"
                     )
                 finally:
                     if process is not None:
@@ -299,6 +358,33 @@ def run_user_write_return_failure_test(
     finally:
         if process is not None:
             _stop_process(process)
+
+
+def run_user_write_return_failure_test(
+    *,
+    qemu: str = "qemu-system-x86_64",
+    esp: Path = DEFAULT_BUILD_DIR / "esp",
+    ovmf_code: Path | None = None,
+    ovmf_vars: Path | None = None,
+    serial_log: Path = DEFAULT_BUILD_DIR / "user-write-return-test.serial.log",
+    stderr_log: Path = DEFAULT_BUILD_DIR / "user-write-return-test.qemu.stderr.log",
+    timeout_seconds: float = 90.0,
+) -> tuple[bool, str]:
+    """Boot the fixture with a bad write-return comparison and require CPL3 #UD."""
+    return run_user_fixture_negative_boot(
+        qemu=qemu,
+        esp=esp,
+        ovmf_code=ovmf_code,
+        ovmf_vars=ovmf_vars,
+        serial_log=serial_log,
+        stderr_log=stderr_log,
+        timeout_seconds=timeout_seconds,
+        patch_fixture=patch_user_write_return_comparator,
+        validate_output=validate_user_write_return_failure_output,
+        vm_name="project-assembly-user-write-return-negative-test",
+        temp_prefix="project-assembly-user-write-return-",
+        patch_description="write-return comparator",
+    )
 
 
 def main() -> int:

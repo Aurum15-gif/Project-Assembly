@@ -84,6 +84,12 @@ jobs:
         continue-on-error: true
         run: python3 tools/qemu_user_write_return_test.py --timeout 90
 
+      - name: Verify an invalid CPL3 exit status is rejected
+        id: qemu-user-exit-status-test
+        if: ${{ !cancelled() && steps.qemu-boot.outcome == 'success' }}
+        continue-on-error: true
+        run: python3 tools/qemu_user_exit_status_test.py --timeout 90
+
       - name: Inject NMI after readiness and verify fatal vector-2 delivery
         id: qemu-nmi-test
         if: ${{ !cancelled() && steps.qemu-boot.outcome == 'success' }}
@@ -115,6 +121,7 @@ jobs:
           NATIVE_STEP_NATIVE_BUILD: ${{ steps.native-build.outcome }}
           NATIVE_STEP_QEMU_BOOT: ${{ steps.qemu-boot.outcome }}
           NATIVE_STEP_QEMU_USER_WRITE_RETURN_TEST: ${{ steps.qemu-user-write-return-test.outcome }}
+          NATIVE_STEP_QEMU_USER_EXIT_STATUS_TEST: ${{ steps.qemu-user-exit-status-test.outcome }}
           NATIVE_STEP_QEMU_NMI_TEST: ${{ steps.qemu-nmi-test.outcome }}
           NATIVE_STEP_QEMU_MCE_TEST: ${{ steps.qemu-mce-test.outcome }}
           NATIVE_STEP_QEMU_DOUBLE_FAULT_TEST: ${{ steps.qemu-double-fault-test.outcome }}
@@ -142,6 +149,8 @@ jobs:
             build/boot-test.qemu.stderr.log
             build/user-write-return-test.serial.log
             build/user-write-return-test.qemu.stderr.log
+            build/user-exit-status-test.serial.log
+            build/user-exit-status-test.qemu.stderr.log
             build/native-validation-report.json
             build/native-validation-report.md
           if-no-files-found: ignore
@@ -159,6 +168,7 @@ jobs:
           NATIVE_STEP_NATIVE_BUILD: ${{ steps.native-build.outcome }}
           NATIVE_STEP_QEMU_BOOT: ${{ steps.qemu-boot.outcome }}
           NATIVE_STEP_QEMU_USER_WRITE_RETURN_TEST: ${{ steps.qemu-user-write-return-test.outcome }}
+          NATIVE_STEP_QEMU_USER_EXIT_STATUS_TEST: ${{ steps.qemu-user-exit-status-test.outcome }}
           NATIVE_STEP_QEMU_NMI_TEST: ${{ steps.qemu-nmi-test.outcome }}
           NATIVE_STEP_QEMU_MCE_TEST: ${{ steps.qemu-mce-test.outcome }}
           NATIVE_STEP_QEMU_DOUBLE_FAULT_TEST: ${{ steps.qemu-double-fault-test.outcome }}

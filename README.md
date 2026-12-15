@@ -2,20 +2,24 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — M215: prove CPL3 exception provenance (in progress, Stage 4)
+## Current milestone — M216: verify the CPL3 exit-status guard (in progress, Stage 4)
 
-M215 extends the M214 negative QEMU boot so it proves the invalid-opcode
-exception came from CPL3. The common exception dispatcher now prints the
-saved CS selector from the normalized hardware frame. The M214 validator
-requires vector 6 at user RIP `0x400016` and the exact user code selector
-`0x23` (RPL 3), after the user stack proof and literal `hello\r\n` output.
-A ring-0 selector such as `0x08`, a missing selector diagnostic, or a
-mismatched selector fails the negative boot.
+M216 adds a second negative QEMU boot for the static CPL3 ELF fixture. The
+harness copies the built ESP into a private temporary tree and changes only
+the embedded exit syscall argument from status 42 to 43. The kernel must reject
+that status; IRETQ returns to the fixture's trailing UD2 at user RIP
+`0x400024`.
 
-The new selector string is included in the existing candidate-process-root
-fault-path audit as supervisor read-only/NX. The normal kernel image and the
-CPL3 write/exit ABI remain unchanged. Stage 4 remains open pending real QEMU
-boots of both the normal hello/exit path and this negative CPL3 path.
+The validator requires the user stack proof, literal `hello\r\n` output,
+exception vector 6, saved RIP `0x400024`, and saved CS selector `0x23`
+(RPL 3). It rejects either successful CPL3/exit marker and requires QEMU to
+remain in the fatal halt loop. The normal build ESP is never modified.
+The native-validation workflow requires this boot after the normal successful
+boot and records its serial/stderr logs and report result.
+
+This tests the kernel's existing status-42 exit guard without changing the
+normal syscall ABI or user fixture. Stage 4 remains open until the normal
+hello/exit boot and both negative CPL3 boots pass on QEMU/OVMF.
 
 ## M212 base: static ELF hello and exit
 

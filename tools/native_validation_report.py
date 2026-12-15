@@ -19,6 +19,7 @@ from qemu_fault_delivery_test import validate_nmi_serial_output
 from qemu_mce_delivery_test import validate_mce_serial_output
 from qemu_double_fault_delivery_test import validate_double_fault_serial_output
 from qemu_user_write_return_test import validate_user_write_return_failure_output
+from qemu_user_exit_status_test import validate_user_exit_status_failure_output
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BUILD_DIR = ROOT / "build"
@@ -34,6 +35,7 @@ STEP_ENV = {
     "native_build": "NATIVE_STEP_NATIVE_BUILD",
     "qemu_boot": "NATIVE_STEP_QEMU_BOOT",
     "qemu_user_write_return_test": "NATIVE_STEP_QEMU_USER_WRITE_RETURN_TEST",
+    "qemu_user_exit_status_test": "NATIVE_STEP_QEMU_USER_EXIT_STATUS_TEST",
     "qemu_nmi_test": "NATIVE_STEP_QEMU_NMI_TEST",
     "qemu_mce_test": "NATIVE_STEP_QEMU_MCE_TEST",
     "qemu_double_fault_test": "NATIVE_STEP_QEMU_DOUBLE_FAULT_TEST",
@@ -65,6 +67,8 @@ ARTIFACT_PATHS = (
     "double-fault-test.qemu.stderr.log",
     "user-write-return-test.serial.log",
     "user-write-return-test.qemu.stderr.log",
+    "user-exit-status-test.serial.log",
+    "user-exit-status-test.qemu.stderr.log",
 )
 
 
@@ -196,6 +200,15 @@ def collect_report(
         and user_write_return_output_valid
     )
 
+    user_exit_status_serial = _read_log(build_dir / "user-exit-status-test.serial.log")
+    user_exit_status_output_valid, user_exit_status_detail = (
+        validate_user_exit_status_failure_output(user_exit_status_serial)
+    )
+    user_exit_status_failure_verified = (
+        steps["qemu_user_exit_status_test"] == "success"
+        and user_exit_status_output_valid
+    )
+
     return {
         "schema_version": 1,
         "collected_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -228,6 +241,8 @@ def collect_report(
         "double_fault_delivery_detail": double_fault_detail,
         "user_write_return_failure_verified": user_write_return_failure_verified,
         "user_write_return_failure_detail": user_write_return_detail,
+        "user_exit_status_failure_verified": user_exit_status_failure_verified,
+        "user_exit_status_failure_detail": user_exit_status_detail,
         "serial_classification": serial_classification,
         "artifacts": artifacts,
     }
@@ -255,6 +270,8 @@ def render_markdown(report: Mapping[str, object]) -> str:
         f"- Double-fault delivery detail: `{report.get('double_fault_delivery_detail')}`",
         f"- CPL3 bad write-return trap verified: **{'yes' if report.get('user_write_return_failure_verified') else 'no'}**",
         f"- CPL3 bad write-return detail: `{report.get('user_write_return_failure_detail')}`",
+        f"- CPL3 invalid exit-status rejection verified: **{'yes' if report.get('user_exit_status_failure_verified') else 'no'}**",
+        f"- CPL3 invalid exit-status detail: `{report.get('user_exit_status_failure_detail')}`",
         f"- Serial classification: `{report.get('serial_classification')}`",
         "",
         "## Workflow step outcomes",

@@ -1,3 +1,14 @@
+## CPL3 saved exception privilege provenance (Milestone 215)
+
+M215 extends the M214 negative CPL3 write-return boot with the saved code
+selector diagnostic. The common fatal exception dispatcher prints the CS
+selector saved from the normalized interrupt frame after the saved RIP. The
+negative boot requires vector 6 at user RIP `0x400016` with selector
+`0x23` (RPL 3), rejecting missing or ring-0 selector output. The new string
+is checked by the candidate-process-root fault-path audit as supervisor
+read-only/NX. This distinguishes an exception raised at CPL3 from a kernel
+fault at the same address.
+
 ## CPL3 bad write-return negative-boot harness (Milestone 214)
 
 M214 adds a second OVMF/QEMU run for the static CPL3 fixture. The harness

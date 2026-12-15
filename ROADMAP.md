@@ -166,6 +166,15 @@ selector, missing CS diagnostic, or wrong selector fails the test. The new
 message is covered by the candidate-process-root supervisor RO/NX fault-path
 audit; the normal syscall/exit fixture is unchanged.
 
+M216 adds a second negative QEMU boot that changes only the embedded
+exit argument in a private ESP copy from 42 to 43. The kernel must reject the
+invalid status and return to the fixture's trailing UD2 at user RIP 0x400024.
+The validator requires the user stack proof, literal hello output, vector 6,
+saved RIP 0x400024, and saved CS selector 0x23 (RPL 3). It rejects the normal
+CPL3/exit success markers and requires QEMU to remain in the fatal halt loop.
+The normal build image is not patched. This runtime check covers the fixed
+status-42 exit guard independently from the M214 bad-write-count check.
+
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 

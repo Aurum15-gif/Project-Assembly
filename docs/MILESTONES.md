@@ -228,3 +228,4 @@ Notes:
 | M213 | In progress: make the CPL3 fixture validate the returned write byte count before exit; update the exit return-site contract | README.md + ELF loader/exception contracts + user fixture and ELF64 return-value tests |
 | M214 | In progress: QEMU-test the CPL3 bad write-return branch using an isolated patched ESP; require #UD at the expected user RIP before exit | README.md + ELF loader/exception contracts + negative QEMU boot harness and workflow gate |
 | M215 | In progress: prove the M214 #UD originated at CPL3 by requiring saved CS selector 0x23; include the CS diagnostic in the candidate-root fault-path audit | README.md + exception/transition audit contracts + negative QEMU boot validator |
+| M216 | In progress: QEMU-test rejection of an invalid CPL3 exit status using an isolated patched ESP; require #UD at user RIP 0x400024 with saved CS 0x23 | README.md + ELF/exception contracts + exit-status negative QEMU harness and native-validation gate |
