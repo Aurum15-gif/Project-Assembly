@@ -7054,27 +7054,34 @@ kernel_user_fd_lowest_free:
 ; M286/M385: take a reference on pipe, eventfd, or cached ext4 open-file state.
 ; Clobbers RAX, RCX, RDX.
 kernel_user_fd_acquire:
+    ; Directory marker 0x04 overlaps low index bits on pipes/eventfds.
+    ; Classify those descriptor classes before interpreting the marker.
     test esi, LINUX_FD_EXT4_READ
     jnz .fd_acquire_ext4_file
+    test esi, LINUX_FD_EVENTFD
+    jnz .fd_acquire_eventfd
+    test esi, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jnz .fd_acquire_pipe
     test esi, LINUX_FD_EXT4_DIR
     jnz .fd_acquire_ext4_dir
-    jmp .fd_acquire_eventfd
+    ret
 .fd_acquire_ext4_file:
     mov eax, esi
     and eax, LINUX_FD_PIPE_INDEX_MASK
-    jmp .fd_acquire_ext4_slot
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea rcx, [rel kernel_user_ext4_files]
+    add rcx, rax
+    inc dword [rcx + LINUX_EXT4_FD_REFS]
+    ret
 .fd_acquire_ext4_dir:
     mov eax, esi
     and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
-.fd_acquire_ext4_slot:
     imul eax, eax, LINUX_EXT4_FD_SIZE
     lea rcx, [rel kernel_user_ext4_files]
     add rcx, rax
     inc dword [rcx + LINUX_EXT4_FD_REFS]
     ret
 .fd_acquire_eventfd:
-    test esi, LINUX_FD_EVENTFD
-    jz .fd_acquire_pipe
     mov eax, esi                        ; M288: an eventfd counts references
     and eax, LINUX_FD_PIPE_INDEX_MASK
     shl eax, 4                          ; LINUX_EVENTFD_SIZE
@@ -7083,8 +7090,6 @@ kernel_user_fd_acquire:
     inc dword [rcx + LINUX_EVENTFD_REFS_OFFSET]
     ret
 .fd_acquire_pipe:
-    test esi, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
-    jz .fd_acquire_done
     mov eax, esi
     and eax, LINUX_FD_PIPE_INDEX_MASK
     imul eax, eax, LINUX_PIPE_SIZE
@@ -7096,7 +7101,6 @@ kernel_user_fd_acquire:
     ret
 .fd_acquire_writer:
     inc byte [rcx + LINUX_PIPE_WRITERS_OFFSET]
-.fd_acquire_done:
     ret
 
 ; M286: kernel_user_fd_release(RDI=fd < 1024) closes the descriptor: drops
@@ -7114,10 +7118,14 @@ kernel_user_fd_release:
     mov [rcx + rdi], dl
     test eax, LINUX_FD_EXT4_READ
     jnz .fd_release_ext4
+    test eax, LINUX_FD_EVENTFD
+    jnz .fd_release_eventfd
+    test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jnz .fd_release_pipe
     test eax, LINUX_FD_EXT4_DIR
     jnz .fd_release_ext4_dir
-    test eax, LINUX_FD_EVENTFD
-    jz .fd_release_pipe
+    jmp .fd_release_done
+.fd_release_eventfd:
     and eax, LINUX_FD_PIPE_INDEX_MASK
     shl eax, 4                          ; LINUX_EVENTFD_SIZE
     lea rcx, [rel kernel_user_eventfds]
@@ -9373,6 +9381,10 @@ kernel_user_exit_handler:
     and eax, LINUX_FD_TYPE_MASK
     test eax, LINUX_FD_EXT4_READ
     jnz .sys_ret_enotdir
+    test eax, LINUX_FD_EVENTFD
+    jnz .sys_ret_enotdir
+    test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jnz .sys_ret_enotdir
     test eax, LINUX_FD_EXT4_DIR
     jz .sys_ret_enotdir
     and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
@@ -10130,8 +10142,13 @@ kernel_user_exit_handler:
     mov ecx, LINUX_STAT_SIZE
     cld
     rep stosb
-    test r15d, LINUX_FD_EXT4_READ | LINUX_FD_EXT4_DIR
+    test r15d, LINUX_FD_EXT4_READ
     jnz .sys_fstat_ext4
+    test r15d, LINUX_FD_EVENTFD | LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jnz .sys_fstat_non_ext4
+    test r15d, LINUX_FD_EXT4_DIR
+    jnz .sys_fstat_ext4
+.sys_fstat_non_ext4:
     mov qword [r13 + LINUX_STAT_NLINK_OFFSET], 1
     mov dword [r13 + LINUX_STAT_MODE_OFFSET], LINUX_TTY_MODE
     mov qword [r13 + LINUX_STAT_RDEV_OFFSET], LINUX_TTY_RDEV
@@ -10931,15 +10948,18 @@ kernel_user_exit_handler:
 .sys_read_pipe:
     test eax, LINUX_FD_EXT4_READ
     jnz .sys_read_ext4
-    test eax, LINUX_FD_EXT4_DIR
-    jnz .sys_read_isdir
-    ; M286: read from a pipe read end (a write end is -EBADF). An empty pipe
-    ; with no writer left is end of file; with a writer it would block
-    ; forever (the process has one thread), so it reports -EAGAIN.
+    ; Pipe/eventfd slot indices use the same low bits as the directory marker.
     test eax, LINUX_FD_EVENTFD
     jnz .sys_read_eventfd
     test eax, LINUX_FD_PIPE_READ
-    jz .sys_ret_ebadf
+    jnz .sys_read_pipe_read
+    test eax, LINUX_FD_EXT4_DIR
+    jnz .sys_read_isdir
+    jmp .sys_ret_ebadf
+.sys_read_pipe_read:
+    ; M286: read from a pipe read end (a write end is -EBADF). An empty pipe
+    ; with no writer left is end of file; with a writer it would block
+    ; forever (the process has one thread), so it reports -EAGAIN.
     and eax, LINUX_FD_PIPE_INDEX_MASK
     imul eax, eax, LINUX_PIPE_SIZE
     lea r13, [rel kernel_user_pipes]
