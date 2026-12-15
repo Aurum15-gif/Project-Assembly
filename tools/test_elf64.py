@@ -774,6 +774,21 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(0x70003000, 9).return_value, -22)
         self.assertEqual(call(0x70003FFC, 8).return_value, -LINUX_EFAULT)
 
+    def test_get_and_set_priority(self) -> None:
+        state = BootstrapSyscallState()
+        def call(number, a0, a1, a2=0):
+            return self._dispatch(state, syscall_number=number, arg0=a0, arg1=a1, arg2=a2).return_value
+        self.assertEqual(call(140, 0, 0), 20)
+        self.assertEqual(call(141, 0, 1, 5), 0)
+        self.assertEqual(call(140, 1, 0), 15)
+        self.assertEqual(call(141, 2, 0, (-50) & 0xFFFFFFFF), 0)
+        self.assertEqual(call(140, 0, 1), 40)
+        self.assertEqual(call(141, 0, 0, 99), 0)
+        self.assertEqual(call(140, 0, 0), 1)
+        self.assertEqual(call(140, 3, 0), -22)
+        self.assertEqual(call(140, 0, 7), -3)
+        self.assertEqual(call(141, 2, 1, 0), -3)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

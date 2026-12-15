@@ -367,6 +367,11 @@ endstruc
 %define LINUX_SYS_DUP3         292
 %define LINUX_SYS_RT_SIGPENDING 127
 %define LINUX_SIGSET_BYTES     8
+%define LINUX_SYS_GETPRIORITY  140
+%define LINUX_SYS_SETPRIORITY  141
+%define LINUX_PRIO_USER        2
+%define LINUX_NICE_MIN         -20
+%define LINUX_NICE_MAX         19
 %define LINUX_O_CLOEXEC        0x80000
 %define LINUX_NSIG             64
 %define LINUX_SIG_IGN          1
