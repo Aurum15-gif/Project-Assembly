@@ -3073,6 +3073,13 @@ class Ext4ExtentLeafMappingTests(unittest.TestCase):
         self.assertEqual(ext4_map_extent_leaf_block(leaf, 7), (1 << 32) + 22)
         self.assertIsNone(ext4_map_extent_leaf_block(leaf, 8))
 
+    def test_maps_final_32_bit_logical_block_to_final_48_bit_physical_block(self) -> None:
+        # A maximum-sized initialized extent may end exactly at 2^32 logical
+        # blocks and at the final representable 48-bit physical block.
+        leaf = self._leaf(((0xFFFF8000, 0x8000, 0xFFFF, 0xFFFF8000),))
+        self.assertEqual(ext4_map_extent_leaf_block(leaf, 0xFFFF8000), 0xFFFFFFFF8000)
+        self.assertEqual(ext4_map_extent_leaf_block(leaf, 0xFFFFFFFF), 0xFFFFFFFFFFFF)
+
     def test_rejects_invalid_inline_extent_headers(self) -> None:
         cases = (
             ("bad magic", self._leaf(((0, 1, 0, 10),), magic=0)),
