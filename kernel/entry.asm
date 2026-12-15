@@ -4045,7 +4045,7 @@ kernel_idle:
     jne .elf64_cpl3_transition_failed
     cmp qword [rel kernel_user_exit_count], 1
     jne .elf64_cpl3_transition_failed
-    cmp qword [rel kernel_user_write_count], 1
+    cmp qword [rel kernel_user_write_count], 2
     jne .elf64_cpl3_transition_failed
     cmp dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.flags], ELF64_PROCESS_STATE_ROUNDTRIP_FLAGS
     jne .elf64_cpl3_transition_failed
@@ -6971,9 +6971,19 @@ kernel_user_fd_lowest_free:
     mov rax, rdx
     ret
 
-; M286: kernel_user_fd_acquire(ESI=state) takes a reference on the pipe
-; end the state names (nothing for the console). Clobbers RAX, RCX, RDX.
+; M286/M385: take a reference on pipe, eventfd, or cached ext4 open-file state.
+; Clobbers RAX, RCX, RDX.
 kernel_user_fd_acquire:
+    test esi, LINUX_FD_EXT4_READ
+    jz .fd_acquire_eventfd
+    mov eax, esi
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea rcx, [rel kernel_user_ext4_files]
+    add rcx, rax
+    inc dword [rcx + LINUX_EXT4_FD_REFS]
+    ret
+.fd_acquire_eventfd:
     test esi, LINUX_FD_EVENTFD
     jz .fd_acquire_pipe
     mov eax, esi                        ; M288: an eventfd counts references
@@ -7013,6 +7023,8 @@ kernel_user_fd_release:
     mov edx, LINUX_FD_CONSOLE           ; closed fds 0-2 are stored as 1
 .fd_release_state:
     mov [rcx + rdi], dl
+    test eax, LINUX_FD_EXT4_READ
+    jnz .fd_release_ext4
     test eax, LINUX_FD_EVENTFD
     jz .fd_release_pipe
     and eax, LINUX_FD_PIPE_INDEX_MASK
@@ -7022,6 +7034,15 @@ kernel_user_fd_release:
     dec dword [rcx + LINUX_EVENTFD_REFS_OFFSET]
     jnz .fd_release_done
     mov byte [rcx + LINUX_EVENTFD_IN_USE_OFFSET], 0
+    ret
+.fd_release_ext4:
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea rcx, [rel kernel_user_ext4_files]
+    add rcx, rax
+    dec dword [rcx + LINUX_EXT4_FD_REFS]
+    jnz .fd_release_done
+    mov dword [rcx + LINUX_EXT4_FD_IN_USE], 0
     ret
 .fd_release_pipe:
     test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
@@ -7380,9 +7401,9 @@ kernel_user_exit_handler:
     je .sys_prlimit64
     cmp rax, LINUX_SYS_GETCWD
     je .sys_getcwd
-    ; M245: no filesystem yet, so every path lookup reports -ENOENT.
+    ; M385: open/openat expose the Stage 5 cached ext4 /hello.txt file read-only.
     cmp rax, LINUX_SYS_OPEN
-    je .sys_path_rdi_enoent
+    je .sys_open
     cmp rax, LINUX_SYS_ACCESS
     je .sys_path_rdi_enoent
     cmp rax, LINUX_SYS_CHDIR            ; M291: no filesystem yet
@@ -7400,7 +7421,7 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_READLINK
     je .sys_path_rdi_enoent
     cmp rax, LINUX_SYS_OPENAT
-    je .sys_path_rsi_enoent
+    je .sys_openat
     cmp rax, LINUX_SYS_READLINKAT
     je .sys_path_rsi_enoent
     cmp rax, LINUX_SYS_FACCESSAT
@@ -9207,6 +9228,99 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
+.sys_openat:
+    ; M385: relative lookup is limited to AT_FDCWD until directory traversal exists.
+    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], LINUX_AT_FDCWD
+    je .sys_openat_cwd
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOTDIR
+    xor eax, eax
+    jmp .user_exit_return
+.sys_openat_cwd:
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov r15, [rbx + IRQ_FRAME_RDX_OFFSET]
+    jmp .sys_open_common
+.sys_open:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r15, [rbx + IRQ_FRAME_RSI_OFFSET]
+.sys_open_common:
+    ; Resolve the complete pathname before deciding whether it is the one
+    ; cached regular file. A bad byte is EFAULT; missing paths are ENOENT.
+    mov r13, rdi
+    xor r14d, r14d
+.sys_open_scan_byte:
+    cmp r14d, LINUX_PATH_MAX
+    jae .sys_path_scan_toolong
+    lea rdi, [r13 + r14]
+    cmp rdi, r13
+    jb .sys_misc_efault
+    mov esi, 1
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    cmp byte [r13 + r14], 0
+    je .sys_open_path_ready
+    inc r14d
+    jmp .sys_open_scan_byte
+.sys_open_path_ready:
+    cmp r14d, ext4_user_path_len
+    jne .sys_ret_enoent
+    mov rdi, r13
+    lea rsi, [rel ext4_user_path]
+    mov ecx, ext4_user_path_len
+    cld
+    repe cmpsb
+    jne .sys_ret_enoent
+    ; Only O_RDONLY is supported on this read-only file; harmless lookup flags
+    ; are ignored. O_WRONLY/O_RDWR return EROFS; unknown flags return EINVAL.
+    mov eax, r15d
+    and eax, 3
+    cmp eax, 3
+    jae .sys_dup_einval
+    test eax, eax
+    jnz .sys_open_rofs
+    test r15d, ~(LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK)
+    jnz .sys_dup_einval
+    xor edi, edi
+    call kernel_user_fd_lowest_free
+    test rax, rax
+    js .sys_dup_emfile
+    mov r14, rax
+    lea rcx, [rel kernel_user_ext4_files]
+    xor eax, eax
+.sys_open_slot_scan:
+    cmp eax, LINUX_EXT4_FD_COUNT
+    jae .sys_dup_emfile
+    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 0
+    je .sys_open_slot_found
+    add rcx, LINUX_EXT4_FD_SIZE
+    inc eax
+    jmp .sys_open_slot_scan
+.sys_open_slot_found:
+    mov r12d, eax
+    mov qword [rcx + LINUX_EXT4_FD_OFFSET], 0
+    mov dword [rcx + LINUX_EXT4_FD_REFS], 0
+    mov dword [rcx + LINUX_EXT4_FD_IN_USE], 1
+    mov esi, r12d
+    or esi, LINUX_FD_EXT4_READ
+    test r15d, LINUX_O_CLOEXEC
+    jz .sys_open_store
+    or esi, LINUX_FD_CLOEXEC_STATE
+.sys_open_store:
+    call kernel_user_fd_acquire
+    mov rdi, r14
+    call kernel_user_fd_store
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
+    xor eax, eax
+    jmp .user_exit_return
+.sys_open_rofs:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EROFS
+    xor eax, eax
+    jmp .user_exit_return
+
 .sys_capget:
     ; M280: capget(header, data). Root holds every capability (0..40)
     ; effective and permitted, none inheritable. Only version 3 is served:
@@ -10158,6 +10272,8 @@ kernel_user_exit_handler:
     ; flag belongs to that end, shared by every descriptor for it).
     cmp r15d, LINUX_FD_CONSOLE
     je .sys_ret_zero
+    test r15d, LINUX_FD_EXT4_READ
+    jnz .sys_ret_zero
     mov eax, r15d
     test r15d, LINUX_FD_EVENTFD
     jz .sys_fcntl_setfl_pipe
@@ -10206,6 +10322,8 @@ kernel_user_exit_handler:
     mov eax, LINUX_O_RDWR
     cmp r15d, LINUX_FD_CONSOLE
     je .sys_fcntl_getfl_store
+    test r15d, LINUX_FD_EXT4_READ
+    jnz .sys_fcntl_getfl_file
     test r15d, LINUX_FD_EVENTFD
     jz .sys_fcntl_getfl_pipe
     mov eax, r15d
@@ -10233,6 +10351,9 @@ kernel_user_exit_handler:
     test edx, 1
     jz .sys_fcntl_getfl_store
     or eax, LINUX_O_NONBLOCK
+    jmp .sys_fcntl_getfl_store
+.sys_fcntl_getfl_file:
+    xor eax, eax
 .sys_fcntl_getfl_store:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
@@ -10570,6 +10691,8 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_read_pipe:
+    test eax, LINUX_FD_EXT4_READ
+    jnz .sys_read_ext4
     ; M286: read from a pipe read end (a write end is -EBADF). An empty pipe
     ; with no writer left is end of file; with a writer it would block
     ; forever (the process has one thread), so it reports -EAGAIN.
@@ -10593,6 +10716,42 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EAGAIN
     xor eax, eax
     jmp .user_exit_return
+.sys_read_ext4:
+    ; M385: read from the cached ext4 file data block with a shared open-file
+    ; offset. ext4_read_hello bounds the file to one page before this CPL3 path.
+    mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
+    test r14, r14
+    jz .sys_ret_zero
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea r13, [rel kernel_user_ext4_files]
+    add r13, rax
+    cmp dword [r13 + LINUX_EXT4_FD_IN_USE], 1
+    jne .sys_ret_ebadf
+    mov rax, [r13 + LINUX_EXT4_FD_OFFSET]
+    mov edx, [rel ext4_file_size]
+    cmp rax, rdx
+    jae .sys_ret_zero
+    sub rdx, rax
+    cmp r14, rdx
+    cmova r14, rdx
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rsi, r14
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rsi, [r13 + LINUX_EXT4_FD_OFFSET]
+    lea rdx, [rel ext4_data_block]
+    add rsi, rdx
+    mov rcx, r14
+    cld
+    rep movsb
+    add [r13 + LINUX_EXT4_FD_OFFSET], r14
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
+    xor eax, eax
+    jmp .user_exit_return
+
 .sys_read_pipe_data:
     cmp r14, rax
     cmova r14, rax
@@ -13278,7 +13437,7 @@ serial_kernel_elf64_user_stack_ready:
 serial_kernel_elf64_cpl3_roundtrip_ready:
     db 'Project Assembly: ELF64 CPL3 entry and vector-0x80 exit returned to the kernel root; status 42 verified', 13, 10, 0
 serial_kernel_elf64_user_hello_ready:
-    db 'Project Assembly: ELF64 user fixture wrote hello to serial and exited with status 42', 13, 10, 0
+    db 'Project Assembly: ELF64 user fixture wrote hello, read ext4 /hello.txt, and exited with status 42', 13, 10, 0
 serial_kernel_elf64_cpl3_roundtrip_failed:
     db 'Project Assembly: ELF64 CPL3 entry/exit transition failed; status (hex): ', 0
 serial_kernel_elf64_process_map_failed:
@@ -13416,6 +13575,9 @@ serial_ext4_block_size:
     db '; block size (hex): ', 0
 serial_ext4_superblock_invalid:
     db 'Project Assembly: NVMe namespace 1 has no valid ext4 superblock', 13, 10, 0
+ext4_user_path:
+    db '/hello.txt', 0
+ext4_user_path_len equ $ - ext4_user_path - 1
 serial_ext4_file_read:
     db 'Project Assembly: ext4 read /hello.txt: ', 0
 serial_ext4_file_failed:
@@ -13832,6 +13994,8 @@ kernel_user_fd_xor: resb LINUX_NOFILE_LIMIT
 alignb 16
 kernel_user_pipes: resb LINUX_PIPE_COUNT * LINUX_PIPE_SIZE
 kernel_user_eventfds: resb LINUX_EVENTFD_COUNT * LINUX_EVENTFD_SIZE
+alignb 16
+kernel_user_ext4_files: resb LINUX_EXT4_FD_COUNT * LINUX_EXT4_FD_SIZE
 kernel_user_ioprio: resd 1
 kernel_user_ids: resd 6
 kernel_user_group_count: resd 1

@@ -49,8 +49,9 @@ ELF64_BACKING_FAILED_MARKER = "Project Assembly: ELF64 physical backing populati
 ELF64_PROCESS_MAP_READY_MARKER = "Project Assembly: ELF64 process root has verified supervisor direct-map and boot-continuity mappings plus user image and guarded stack; CPL3 smoke follows"
 ELF64_USER_STACK_READY_MARKER = "Project Assembly: ELF64 user stack verified as 16 KiB RW+NX with a non-present lower guard page and 16-byte-aligned top"
 ELF64_USER_HELLO_OUTPUT = "hello\r\n"
+ELF64_USER_EXT4_READ_MARKER = "Project Assembly: CPL3 ext4 open/read verified /hello.txt\r\n"
 ELF64_CPL3_READY_MARKER = "Project Assembly: ELF64 CPL3 entry and vector-0x80 exit returned to the kernel root; status 42 verified"
-ELF64_USER_HELLO_READY_MARKER = "Project Assembly: ELF64 user fixture wrote hello to serial and exited with status 42"
+ELF64_USER_HELLO_READY_MARKER = "Project Assembly: ELF64 user fixture wrote hello, read ext4 /hello.txt, and exited with status 42"
 ELF64_CPL3_FAILED_MARKER = "Project Assembly: ELF64 CPL3 entry/exit transition failed; status (hex):"
 ELF64_INITIAL_STACK_READY_MARKER = "Project Assembly: ELF64 initial user stack frame verified: argc=1 argv[0]=hello envp=empty auxv=AT_PAGESZ,AT_ENTRY,AT_NULL RSP aligned"
 ELF64_INITIAL_STACK_FAILED_MARKER = "Project Assembly: ELF64 initial user stack frame preparation failed; status (hex): "
@@ -137,6 +138,7 @@ BOOT_PROGRESS_MARKERS = (
     ELF64_PROCESS_MAP_READY_MARKER,
     ELF64_USER_STACK_READY_MARKER,
     ELF64_USER_HELLO_OUTPUT,
+    ELF64_USER_EXT4_READ_MARKER,
     ELF64_CPL3_READY_MARKER,
     ELF64_USER_HELLO_READY_MARKER,
     "Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ",

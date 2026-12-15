@@ -53,6 +53,7 @@ from qemu_boot_test import (
     ELF64_USER_STACK_READY_MARKER,
     ELF64_CPL3_READY_MARKER,
     ELF64_USER_HELLO_OUTPUT,
+    ELF64_USER_EXT4_READ_MARKER,
     ELF64_USER_HELLO_READY_MARKER,
     ELF64_CPL3_FAILED_MARKER,
     ELF64_PROCESS_MAP_FAILED_MARKER,
@@ -728,7 +729,10 @@ class QemuBootHarnessTests(unittest.TestCase):
         output = ready_progress_output()
         self.assertEqual(classify_serial_output(output), "READY")
         self.assertIn(ELF64_USER_HELLO_OUTPUT, output)
+        self.assertIn(ELF64_USER_EXT4_READ_MARKER, output)
         self.assertIn(ELF64_USER_HELLO_READY_MARKER, output)
+        self.assertLess(output.index(ELF64_USER_HELLO_OUTPUT), output.index(ELF64_USER_EXT4_READ_MARKER))
+        self.assertLess(output.index(ELF64_USER_EXT4_READ_MARKER), output.index(ELF64_CPL3_READY_MARKER))
         self.assertLess(
             output.index(ELF64_USER_HELLO_OUTPUT),
             output.index(ELF64_CPL3_READY_MARKER),

@@ -1,0 +1,25 @@
+M385 — first CPL3 ext4 file read
+=================================
+
+Implemented a read-only open-file path for the Stage 5 ext4 cache.
+
+- open("/hello.txt", O_RDONLY) and openat(AT_FDCWD, "/hello.txt", O_RDONLY)
+  scan the complete user path, validate read-only flags, allocate a descriptor,
+  and attach it to a bounded shared open-file slot.
+- read() copies from the cached ext4 data block, advances the shared open-file
+  offset, returns EOF at the file size, and validates the destination range.
+- Descriptor acquire/release maintains shared open-file references, including
+  dup/close lifetime. F_GETFL reports O_RDONLY and F_SETFL leaves regular-file
+  status unchanged.
+- The embedded CPL3 regression opens /hello.txt, reads all 49 bytes, compares
+  them byte-for-byte with the post-M226 ext4 payload, writes a success marker,
+  and closes the descriptor.
+
+Scope is intentionally limited to the already-verified /hello.txt file in the
+Stage 5 one-block ext4 cache. General path traversal, directories, lseek, stat,
+getdents64, write operations and execve remain future work. The BusyBox test
+must continue to report BUSYBOX_NOT_RUN until the script actually executes.
+
+Validation note: this environment has no local repository checkout, NASM,
+QEMU, or OVMF, and the network-disabled shell cannot clone GitHub. Host tests
+and native/QEMU validation therefore have not been run here.

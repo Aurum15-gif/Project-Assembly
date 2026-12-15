@@ -38,15 +38,21 @@ ELF64_BOOTSTRAP_TEST_ENTRY_VA = 0x400000
 ELF64_BOOTSTRAP_TEST_WRITE_SYSCALL = 1
 ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16
 ELF64_BOOTSTRAP_TEST_STDOUT_FD = 1
-ELF64_BOOTSTRAP_TEST_HELLO_VA = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x200
+ELF64_BOOTSTRAP_TEST_HELLO_VA = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x300
 ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT = b"hello\r\n"
 ELF64_BOOTSTRAP_TEST_HELLO_BUFFER = ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT + b"\x00"
 ELF64_BOOTSTRAP_TEST_HELLO_LENGTH = len(ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
 ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL = 60
-ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x1C7
+ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x255
 ELF64_BOOTSTRAP_TEST_EXIT_CODE = 42
 ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES = 8
-ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x200 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES
+ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA = b"Overwritten in place by the Project Assembly OS.\n"
+ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH = len(ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA)
+ELF64_BOOTSTRAP_TEST_FILE_MARKER = b"Project Assembly: CPL3 ext4 open/read verified /hello.txt\r\n"
+ELF64_BOOTSTRAP_TEST_FILE_VA = ELF64_BOOTSTRAP_TEST_HELLO_VA + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11
+ELF64_BOOTSTRAP_TEST_FILE_MARKER_VA = ELF64_BOOTSTRAP_TEST_FILE_VA + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH
+ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH = len(ELF64_BOOTSTRAP_TEST_FILE_MARKER)
+ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x300 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11 + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH + ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH
 
 ELF64_PAGE_PLAN_FLAG_VALID = 1
 ELF64_PAGE_MAP_USER = 1 << 0
@@ -967,6 +973,14 @@ LINUX_UTS_NAME_MAX = 64
 LINUX_CAP_SETUID = 7
 LINUX_ENOTDIR = 20
 LINUX_SYS_CLOSE = 3
+LINUX_SYS_OPEN = 2
+LINUX_SYS_OPENAT = 257
+LINUX_AT_FDCWD = -100
+LINUX_FD_EXT4_READ = 0x08
+LINUX_EXT4_FD_COUNT = 8
+LINUX_O_LARGEFILE = 0x8000
+LINUX_O_NOCTTY = 0x100
+LINUX_EROFS = 30
 LINUX_SYS_READ = 0
 LINUX_SYS_FUTEX = 202
 LINUX_SYS_SIGALTSTACK = 131
@@ -1137,6 +1151,13 @@ def linux_fifo_statx_bytes() -> bytes:
 
 
 @dataclass
+class BootstrapRegularFile:
+    data: bytes
+    offset: int = 0
+    refs: int = 0
+
+
+@dataclass
 class BootstrapPipe:
     data: bytearray = field(default_factory=bytearray)
     readers: int = 1
@@ -1293,11 +1314,14 @@ class BootstrapSyscallState:
     fd_kind: dict = field(default_factory=lambda: {0: "console", 1: "console", 2: "console"})
     pipes: dict = field(default_factory=dict)
     eventfds: dict = field(default_factory=dict)
+    regular_files: dict[int, BootstrapRegularFile] = field(default_factory=dict)
 
     def _fd_open(self, fd: int, kind, cloexec: bool) -> None:
         self.fds[fd] = cloexec
         self.fd_kind[fd] = kind
-        if kind != "console" and kind[0] == "e":
+        if kind != "console" and kind[0] == "f":
+            self.regular_files[kind[1]].refs += 1
+        elif kind != "console" and kind[0] == "e":
             self.eventfds[kind[1]].refs += 1
         elif kind != "console":
             pipe = self.pipes[kind[1]]
@@ -1309,7 +1333,11 @@ class BootstrapSyscallState:
     def _fd_close(self, fd: int) -> None:
         kind = self.fd_kind.pop(fd)
         del self.fds[fd]
-        if kind != "console" and kind[0] == "e":
+        if kind != "console" and kind[0] == "f":
+            self.regular_files[kind[1]].refs -= 1
+            if self.regular_files[kind[1]].refs == 0:
+                del self.regular_files[kind[1]]
+        elif kind != "console" and kind[0] == "e":
             self.eventfds[kind[1]].refs -= 1
             if self.eventfds[kind[1]].refs == 0:
                 del self.eventfds[kind[1]]
@@ -1399,6 +1427,55 @@ class BootstrapSyscallState:
             return BootstrapSyscallResult(True, return_value=8)
         if syscall_number in (LINUX_SYS_READV, LINUX_SYS_WRITEV) and self.fd_kind.get(arg0, "console") != "console" and self.fd_kind[arg0][0] == "e":
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+        if syscall_number in (LINUX_SYS_OPEN, LINUX_SYS_OPENAT):
+            # M385: a bounded read-only lookup of the Stage 5 ext4 /hello.txt.
+            if syscall_number == LINUX_SYS_OPEN:
+                path_address, flags = arg0, arg1 & 0xFFFFFFFF
+            else:
+                at_fdcwd = LINUX_AT_FDCWD & ((1 << 64) - 1)
+                if (arg0 & ((1 << 64) - 1)) != at_fdcwd:
+                    return BootstrapSyscallResult(
+                        True,
+                        return_value=-LINUX_EBADF if arg0 not in self.fds else -LINUX_ENOTDIR,
+                    )
+                path_address, flags = arg1, arg2 & 0xFFFFFFFF
+            path = bytearray()
+            terminated = False
+            for offset in range(LINUX_PATH_MAX):
+                pointer = path_address + offset
+                for low, high in readable_ranges:
+                    if low <= pointer < high:
+                        segment = (user_memory or {}).get(low, bytes(high - low))
+                        byte = segment[pointer - low] if pointer - low < len(segment) else 0
+                        break
+                else:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                if byte == 0:
+                    terminated = True
+                    break
+                path.append(byte)
+            if not terminated:
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENAMETOOLONG)
+            if bytes(path) != b"/hello.txt":
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+            access = flags & 3
+            if access == 3:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if access:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EROFS)
+            allowed = LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK
+            if flags & ~allowed:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            fd = next((candidate for candidate in range(3, LINUX_NOFILE_LIMIT) if candidate not in self.fds), None)
+            if fd is None:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
+            handle = next((candidate for candidate in range(LINUX_EXT4_FD_COUNT) if candidate not in self.regular_files), None)
+            if handle is None:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
+            self.regular_files[handle] = BootstrapRegularFile(ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA)
+            self._fd_open(fd, ("f", handle), bool(flags & LINUX_O_CLOEXEC))
+            return BootstrapSyscallResult(True, return_value=fd)
+
         if syscall_number == LINUX_SYS_WRITE:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
@@ -2304,6 +2381,8 @@ class BootstrapSyscallState:
                 kind = self.fd_kind[arg0]
                 if kind == "console":
                     return BootstrapSyscallResult(True, return_value=LINUX_O_RDWR)
+                if kind[0] == "f":
+                    return BootstrapSyscallResult(True, return_value=0)
                 if kind[0] == "e":
                     return BootstrapSyscallResult(True, return_value=LINUX_O_RDWR | (LINUX_O_NONBLOCK if self.eventfds[kind[1]].nonblock else 0))
                 pipe = self.pipes[kind[1]]
@@ -2313,7 +2392,9 @@ class BootstrapSyscallState:
             if arg1 == LINUX_F_SETFL:
                 # M287: only O_NONBLOCK changes anything (on a pipe end).
                 kind = self.fd_kind[arg0]
-                if kind != "console" and kind[0] == "e":
+                if kind != "console" and kind[0] == "f":
+                    pass
+                elif kind != "console" and kind[0] == "e":
                     self.eventfds[kind[1]].nonblock = bool(arg2 & LINUX_O_NONBLOCK)
                 elif kind != "console":
                     pipe = self.pipes[kind[1]]
@@ -2439,6 +2520,19 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             kind = self.fd_kind[arg0]
             if kind != "console":
+                if kind[0] == "f":
+                    # M385: regular-file reads advance a shared open description.
+                    opened = self.regular_files[kind[1]]
+                    if arg2 == 0:
+                        return BootstrapSyscallResult(True, return_value=0)
+                    count = min(arg2, max(0, len(opened.data) - opened.offset))
+                    if count == 0:
+                        return BootstrapSyscallResult(True, return_value=0)
+                    if not any(start <= arg1 and arg1 + count <= limit for start, limit in writable_ranges):
+                        return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                    output = opened.data[opened.offset:opened.offset + count]
+                    opened.offset += count
+                    return BootstrapSyscallResult(True, return_value=count, output=output)
                 # M286: read from a pipe; an empty pipe with writers left
                 # would block forever (one thread), so it reports -EAGAIN.
                 if kind[0] != "r":
