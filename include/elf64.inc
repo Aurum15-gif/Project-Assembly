@@ -453,6 +453,8 @@ endstruc
 %define LINUX_CAP_SYSLOG       34
 %define LINUX_CAP_SYS_TTY_CONFIG 26
 %define LINUX_SYS_VHANGUP      153
+%define LINUX_SYS_ACCT         163
+%define LINUX_CAP_SYS_PACCT    20
 %define LINUX_SYS_SYSLOG       103
 %define LINUX_SYSLOG_BUFFER    4096
 %define LINUX_SYS_SETHOSTNAME   170
