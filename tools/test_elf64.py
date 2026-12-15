@@ -3489,6 +3489,20 @@ class BootstrapSyscallTests(unittest.TestCase):
         )
         self.assertEqual(root.return_value, 3)
         self.assertEqual(state.fd_kind[3], ("d", 0))
+        # fchdir accepts the live root directory descriptor. Its cwd is already
+        # "/", and Linux's unsigned-int fd ABI ignores upper register bits.
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FCHDIR, arg0=(1 << 32) | 3).return_value,
+            0,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FCHDIR, arg0=1).return_value,
+            -LINUX_ENOTDIR,
+        )
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FCHDIR, arg0=5).return_value,
+            -LINUX_EBADF,
+        )
         root_stat = self._dispatch(
             state, syscall_number=LINUX_SYS_FSTAT, arg0=3,
             arg1=0x70003000, writable_ranges=stack,
@@ -3581,6 +3595,10 @@ class BootstrapSyscallTests(unittest.TestCase):
         )
         self.assertEqual(opened.return_value, 4)
         self.assertEqual(state.fd_kind[4], ("f", LINUX_EXT4_FILE_FD_BASE))
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FCHDIR, arg0=4).return_value,
+            -LINUX_ENOTDIR,
+        )
         file_statx = self._dispatch(
             state, syscall_number=332, arg0=4, arg1=0x70000020,
             arg2=0x1000, arg3=0x7FF, arg4=0x70003000,

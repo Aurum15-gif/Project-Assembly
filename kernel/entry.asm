@@ -10174,11 +10174,16 @@ kernel_user_exit_handler:
     jmp .sys_ret_zero
 
 .sys_fchdir:
-    ; M291: fchdir(fd). No descriptor names a directory: -ENOTDIR.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    ; The only directory currently mounted is ext4 root, already the cwd.
+    ; Accept its directory fd; regular files/console/pipes remain -ENOTDIR.
+    ; fd is an unsigned-int syscall argument.
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    test eax, LINUX_FD_EXT4_DIR
+    jnz .sys_ret_zero
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOTDIR
     xor eax, eax
     jmp .user_exit_return

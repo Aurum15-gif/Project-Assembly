@@ -1905,7 +1905,7 @@ class BootstrapSyscallState:
         if syscall_number in (
             LINUX_SYS_READ, LINUX_SYS_WRITE, LINUX_SYS_CLOSE, LINUX_SYS_DUP,
             LINUX_SYS_DUP2, LINUX_SYS_DUP3, LINUX_SYS_FCNTL, LINUX_SYS_FSTAT,
-            LINUX_SYS_IOCTL,
+            LINUX_SYS_IOCTL, LINUX_SYS_FCHDIR,
         ):
             arg0 &= 0xFFFFFFFF
         if syscall_number in (LINUX_SYS_DUP2, LINUX_SYS_DUP3):
@@ -3503,9 +3503,11 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             return BootstrapSyscallResult(True, return_value=0, output=bytes(16))
         if syscall_number == LINUX_SYS_FCHDIR:
-            # M291: no descriptor names a directory.
+            # M388: root directory fds name the process's existing cwd (/).
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            if self.fd_kind[arg0][0] == "d":
+                return BootstrapSyscallResult(True, return_value=0)
             return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
         if syscall_number == LINUX_SYS_FTRUNCATE:
             # M290: no descriptor names a regular file, so -EINVAL.
