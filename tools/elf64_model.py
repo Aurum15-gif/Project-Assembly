@@ -1692,6 +1692,12 @@ class BootstrapSyscallState:
         if syscall_number == LINUX_SYS_FUTEX:
             command = arg1 & LINUX_FUTEX_CMD_MASK
             if command == LINUX_FUTEX_WAKE:
+                # M306: the address must be 4-aligned; a shared (non-private)
+                # futex must also be readable.
+                if arg0 & 3:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                if not arg1 & 128 and not any(low <= arg0 and arg0 + 4 <= high for low, high in readable_ranges):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
                 return BootstrapSyscallResult(True, return_value=0)
             if command != LINUX_FUTEX_WAIT:
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOSYS)
