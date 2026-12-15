@@ -326,6 +326,8 @@ kernel_entry:
     call arch_serial_write
     ; M234: measure the TSC rate against the PIT for clock_gettime.
     call time_calibrate_tsc
+    ; M235: wall-clock base from the CMOS RTC (UTC, years 2000-2099).
+    call time_read_rtc
 
     ; Read the architectural CPU capability leaves into a private kernel
     ; record. This is discovery only: no control registers are changed and no
@@ -6749,6 +6751,139 @@ time_calibrate_tsc:
     out dx, al
     ret
 
+; M235: read the CMOS RTC once (assumed UTC, years 2000-2099) and store the
+; Unix time of the read in kernel_boot_epoch_seconds; it is taken to coincide
+; with kernel_tsc_base. Leaves the value zero when the RTC looks invalid.
+%macro CMOS_READ 2
+    mov al, %2
+    out 0x70, al
+    in al, 0x71
+    movzx %1, al
+%endmacro
+%macro BCD_TO_BINARY 1
+    mov eax, %1
+    shr eax, 4
+    imul eax, eax, 10
+    and %1, 0x0F
+    add %1, eax
+%endmacro
+time_read_rtc:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov ecx, RTC_UIP_POLL_BUDGET
+.rtc_wait:
+    mov al, 0x0A
+    out 0x70, al
+    in al, 0x71
+    test al, 0x80
+    jz .rtc_read
+    dec ecx
+    jnz .rtc_wait
+    jmp .rtc_done
+.rtc_read:
+    CMOS_READ r8d, 0x00              ; seconds
+    CMOS_READ r9d, 0x02              ; minutes
+    CMOS_READ r10d, 0x04             ; hours (bit 7 = PM in 12-hour mode)
+    CMOS_READ r11d, 0x07             ; day of month
+    CMOS_READ r12d, 0x08             ; month
+    CMOS_READ r13d, 0x09             ; year within century
+    CMOS_READ r14d, 0x0B             ; status B
+    mov r15d, r10d
+    and r15d, 0x80                   ; PM flag
+    and r10d, 0x7F
+    test r14d, 0x04
+    jnz .rtc_binary
+    BCD_TO_BINARY r8d
+    BCD_TO_BINARY r9d
+    BCD_TO_BINARY r10d
+    BCD_TO_BINARY r11d
+    BCD_TO_BINARY r12d
+    BCD_TO_BINARY r13d
+.rtc_binary:
+    test r14d, 0x02
+    jnz .rtc_24h
+    cmp r10d, 12
+    jne .rtc_12h_not_noon
+    xor r10d, r10d                   ; 12 AM is 0; 12 PM gets 12 back below
+.rtc_12h_not_noon:
+    test r15d, r15d
+    jz .rtc_24h
+    add r10d, 12
+.rtc_24h:
+    cmp r8d, 60
+    jae .rtc_done
+    cmp r9d, 60
+    jae .rtc_done
+    cmp r10d, 24
+    jae .rtc_done
+    cmp r11d, 1
+    jb .rtc_done
+    cmp r11d, 31
+    ja .rtc_done
+    cmp r12d, 1
+    jb .rtc_done
+    cmp r12d, 12
+    ja .rtc_done
+    cmp r13d, 99
+    ja .rtc_done
+    ; days_from_civil (proleptic Gregorian): y = 2000 + yy, March-based year.
+    lea ebx, [r13d + 2000]
+    cmp r12d, 2
+    ja .rtc_march_year
+    dec ebx
+.rtc_march_year:
+    mov eax, ebx
+    xor edx, edx
+    mov ecx, 400
+    div ecx                          ; EAX = era, EDX = year of era
+    imul r14, rax, 146097            ; R14 = era days
+    mov r15d, edx                    ; R15 = yoe
+    mov eax, r12d
+    cmp eax, 2
+    ja .rtc_month_late
+    add eax, 9
+    jmp .rtc_month_ready
+.rtc_month_late:
+    sub eax, 3
+.rtc_month_ready:
+    imul eax, eax, 153
+    add eax, 2
+    xor edx, edx
+    mov ecx, 5
+    div ecx
+    add eax, r11d
+    dec eax                          ; EAX = day of year
+    mov ebx, eax
+    imul eax, r15d, 365
+    add ebx, eax
+    mov eax, r15d
+    shr eax, 2
+    add ebx, eax
+    mov eax, r15d
+    xor edx, edx
+    mov ecx, 100
+    div ecx
+    sub ebx, eax                     ; EBX = day of era
+    add r14, rbx
+    sub r14, 719468                  ; days since 1970-01-01
+    imul r14, r14, 86400
+    imul eax, r10d, 3600
+    add r14, rax
+    imul eax, r9d, 60
+    add r14, rax
+    add r14, r8
+    mov [rel kernel_boot_epoch_seconds], r14
+.rtc_done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
 ; Returns RAX = page-aligned end of the highest image PT_LOAD (the stack
 ; segment excluded), or 0 when the plan is not valid.
 kernel_user_initial_break:
@@ -7009,7 +7144,15 @@ kernel_user_exit_handler:
 
 .sys_clock_gettime:
     ; M234: monotonic clocks from the calibrated TSC, counted from calibration.
+    xor r14d, r14d                   ; R14 = seconds added to the monotonic value
     mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp rax, LINUX_CLOCK_REALTIME
+    jne .sys_clock_not_realtime
+    mov r14, [rel kernel_boot_epoch_seconds]
+    test r14, r14
+    jnz .sys_clock_id_ok
+    jmp .sys_clock_einval
+.sys_clock_not_realtime:
     cmp rax, LINUX_CLOCK_MONOTONIC
     je .sys_clock_id_ok
     cmp rax, LINUX_CLOCK_MONOTONIC_RAW
@@ -7042,6 +7185,7 @@ kernel_user_exit_handler:
     div r13                          ; RAX = nanoseconds since calibration
     xor edx, edx
     div rcx                          ; RAX = seconds, RDX = nanoseconds
+    add rax, r14
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
     mov [rdi], rax
     mov [rdi + 8], rdx
@@ -7712,6 +7856,7 @@ kernel_user_fs_saved: resb 1
 alignb 8
 kernel_tsc_hz: resq 1
 kernel_tsc_base: resq 1
+kernel_boot_epoch_seconds: resq 1
 alignb 16
 
 alignb 8

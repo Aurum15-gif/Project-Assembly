@@ -38,15 +38,15 @@ ELF64_BOOTSTRAP_TEST_ENTRY_VA = 0x400000
 ELF64_BOOTSTRAP_TEST_WRITE_SYSCALL = 1
 ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16
 ELF64_BOOTSTRAP_TEST_STDOUT_FD = 1
-ELF64_BOOTSTRAP_TEST_HELLO_VA = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0xC0
+ELF64_BOOTSTRAP_TEST_HELLO_VA = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x100
 ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT = b"hello\r\n"
 ELF64_BOOTSTRAP_TEST_HELLO_BUFFER = ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT + b"\x00"
 ELF64_BOOTSTRAP_TEST_HELLO_LENGTH = len(ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
 ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL = 60
-ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0xA5
+ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0xCB
 ELF64_BOOTSTRAP_TEST_EXIT_CODE = 42
 ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES = 8
-ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0xC0 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES
+ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x100 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES
 
 ELF64_PAGE_PLAN_FLAG_VALID = 1
 ELF64_PAGE_MAP_USER = 1 << 0
@@ -684,6 +684,32 @@ LINUX_EPERM = 1
 LINUX_EINVAL = 22
 LINUX_SYS_CLOCK_GETTIME = 228
 LINUX_MONOTONIC_CLOCKS = (1, 4, 7)
+LINUX_CLOCK_REALTIME = 0
+
+
+def rtc_to_epoch(*, second: int, minute: int, hour: int, day: int, month: int, year2: int,
+                 status_b: int = 0x02) -> int:
+    """Mirror of time_read_rtc: decode BCD/12-hour CMOS fields, then days_from_civil."""
+    pm = hour & 0x80
+    hour &= 0x7F
+    if not status_b & 0x04:
+        second, minute, hour, day, month, year2 = (
+            (v >> 4) * 10 + (v & 0x0F) for v in (second, minute, hour, day, month, year2)
+        )
+    if not status_b & 0x02:
+        if hour == 12:
+            hour = 0
+        if pm:
+            hour += 12
+    if not (second < 60 and minute < 60 and hour < 24 and 1 <= day <= 31 and 1 <= month <= 12 and year2 <= 99):
+        return 0
+    year = 2000 + year2 - (1 if month <= 2 else 0)
+    era, yoe = divmod(year, 400)
+    mp = month + 9 if month <= 2 else month - 3
+    doy = (153 * mp + 2) // 5 + day - 1
+    doe = yoe * 365 + yoe // 4 - yoe // 100 + doy
+    days = era * 146097 + doe - 719468
+    return days * 86400 + hour * 3600 + minute * 60 + second
 LINUX_SYS_GETPID = 39
 LINUX_SYS_GETUID = 102
 LINUX_SYS_GETGID = 104
@@ -712,6 +738,7 @@ class BootstrapSyscallState:
     initial_break: int = 0
     fs_base: int = 0
     monotonic_ns: int | None = None
+    boot_epoch_seconds: int = 0
 
     def dispatch(
         self,
@@ -773,11 +800,19 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
         if syscall_number == LINUX_SYS_CLOCK_GETTIME:
-            if arg0 not in LINUX_MONOTONIC_CLOCKS or self.monotonic_ns is None:
+            offset = 0
+            if arg0 == LINUX_CLOCK_REALTIME:
+                if not self.boot_epoch_seconds:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                offset = self.boot_epoch_seconds
+            elif arg0 not in LINUX_MONOTONIC_CLOCKS:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if self.monotonic_ns is None:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             for start, limit in writable_ranges:
                 if start <= arg1 and arg1 + 16 <= limit:
                     seconds, nanoseconds = divmod(self.monotonic_ns, 1_000_000_000)
+                    seconds += offset
                     data = seconds.to_bytes(8, "little") + nanoseconds.to_bytes(8, "little")
                     return BootstrapSyscallResult(True, return_value=0, output=data)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)

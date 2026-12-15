@@ -32,6 +32,7 @@ from elf64_model import (
     ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES,
     ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE,
     BootstrapSyscallState,
+    rtc_to_epoch,
     ELF64_BOOTSTRAP_TEST_STDOUT_FD,
     LINUX_EBADF,
     LINUX_EFAULT,
@@ -688,7 +689,7 @@ class BootstrapSyscallTests(unittest.TestCase):
     PROCESS_ROOT_PA = 0x900000
     TEXT_START = ELF64_BOOTSTRAP_TEST_ENTRY_VA
     TEXT_END = ELF64_BOOTSTRAP_TEST_ENTRY_VA + ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE
-    TEXT = bytes(0xC0) + ELF64_BOOTSTRAP_TEST_HELLO_BUFFER
+    TEXT = bytes(0x100) + ELF64_BOOTSTRAP_TEST_HELLO_BUFFER
 
     def _dispatch(self, state, **overrides):
         args = {
@@ -710,9 +711,9 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertTrue(written.accepted)
         self.assertEqual(written.return_value, ELF64_BOOTSTRAP_TEST_HELLO_LENGTH)
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0xC8)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x108)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0xA5)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0xCB)
         exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
         self.assertEqual(exited.exit_status, 42)
         self.assertTrue(state.exited)
@@ -800,9 +801,31 @@ class BootstrapSyscallTests(unittest.TestCase):
                 got = self._dispatch(state, syscall_number=228, arg0=clock, arg1=0x70003000, writable_ranges=stack)
                 self.assertEqual(got.output, (3).to_bytes(8, "little") + (250_000_007).to_bytes(8, "little"))
         self.assertEqual(self._dispatch(state, syscall_number=228, arg0=0, arg1=0x70003000, writable_ranges=stack).return_value, -22)
+        self.assertEqual(self._dispatch(state, syscall_number=228, arg0=2, arg1=0x70003000, writable_ranges=stack).return_value, -22)
         self.assertEqual(self._dispatch(state, syscall_number=228, arg0=1, arg1=0x70004000 - 8, writable_ranges=stack).return_value, -14)
         uncalibrated = BootstrapSyscallState()
         self.assertEqual(self._dispatch(uncalibrated, syscall_number=228, arg0=1, arg1=0x70003000, writable_ranges=stack).return_value, -22)
+
+    def test_realtime_adds_the_rtc_epoch(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        state = BootstrapSyscallState(monotonic_ns=1_500_000_000, boot_epoch_seconds=1_765_000_000)
+        got = self._dispatch(state, syscall_number=228, arg0=0, arg1=0x70003000, writable_ranges=stack)
+        self.assertEqual(got.output, (1_765_000_001).to_bytes(8, "little") + (500_000_000).to_bytes(8, "little"))
+
+    def test_rtc_decoding_matches_python_datetime(self) -> None:
+        import datetime
+        def epoch(*args):
+            return int(datetime.datetime(*args, tzinfo=datetime.timezone.utc).timestamp())
+        bcd = lambda v: ((v // 10) << 4) | (v % 10)
+        cases = [(2026, 12, 15, 2, 51, 7), (2000, 1, 1, 0, 0, 0), (2024, 2, 29, 23, 59, 59), (2099, 12, 31, 12, 30, 0), (2001, 3, 1, 12, 0, 0)]
+        for y, mo, d, h, mi, se in cases:
+            with self.subTest(date=(y, mo, d, h, mi, se)):
+                self.assertEqual(rtc_to_epoch(second=se, minute=mi, hour=h, day=d, month=mo, year2=y - 2000, status_b=0x06), epoch(y, mo, d, h, mi, se))
+                self.assertEqual(rtc_to_epoch(second=bcd(se), minute=bcd(mi), hour=bcd(h), day=bcd(d), month=bcd(mo), year2=bcd(y - 2000), status_b=0x02), epoch(y, mo, d, h, mi, se))
+                h12 = h % 12 or 12
+                hour_byte = bcd(h12) | (0x80 if h >= 12 else 0)
+                self.assertEqual(rtc_to_epoch(second=bcd(se), minute=bcd(mi), hour=hour_byte, day=bcd(d), month=bcd(mo), year2=bcd(y - 2000), status_b=0x00), epoch(y, mo, d, h, mi, se))
+        self.assertEqual(rtc_to_epoch(second=0, minute=0, hour=0, day=0, month=1, year2=0, status_b=0x06), 0)
 
     def test_exit_and_exit_group_keep_the_low_eight_bits(self) -> None:
         for number in (LINUX_SYS_EXIT, LINUX_SYS_EXIT_GROUP):
