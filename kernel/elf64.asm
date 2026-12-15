@@ -2839,6 +2839,49 @@ kernel_elf64_test_image:
     db 0x0F, 0x05
     db 0x85, 0xC0, 0x74, 0x02, 0x0F, 0x0B
     db 0x48, 0x83, 0xC4, 0x10
+    ; M385: open the verified ext4 /hello.txt fixture, read its full 49-byte
+    ; contents, compare every byte with the known post-M226 payload, emit a
+    ; success marker only after the comparison, then close the descriptor.
+    db 0x48, 0x83, 0xEC, 0x60             ; sub rsp,96
+    db 0x48, 0xB8
+    dq 0x742E6F6C6C65682F                 ; "/hello.t"
+    db 0x48, 0x89, 0x44, 0x24, 0x40
+    db 0xC7, 0x44, 0x24, 0x48
+    dd 0x7478                             ; "xt\0\0"
+    db 0x48, 0x8D, 0x7C, 0x24, 0x40     ; pathname = rsp+64
+    db 0x31, 0xF6                          ; O_RDONLY
+    db 0xB8
+    dd LINUX_SYS_OPEN
+    db 0x0F, 0x05
+    db 0x83, 0xF8, 0x03, 0x74, 0x02, 0x0F, 0x0B ; fd must be 3
+    db 0x41, 0x89, 0xC4                   ; save fd in r12d
+    db 0x44, 0x89, 0xE7                   ; fd
+    db 0x48, 0x89, 0xE6                   ; buffer = rsp
+    db 0xBA
+    dd ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH
+    db 0x31, 0xC0, 0x0F, 0x05
+    db 0x83, 0xF8, ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH, 0x74, 0x02, 0x0F, 0x0B
+    db 0x48, 0x89, 0xE7                   ; compare source = stack buffer
+    db 0xBE
+    dd ELF64_BOOTSTRAP_TEST_FILE_VA
+    db 0xB9
+    dd ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH
+    db 0xF3, 0xA6, 0x74, 0x02, 0x0F, 0x0B ; reject any byte mismatch
+    db 0xBF
+    dd ELF64_BOOTSTRAP_TEST_STDOUT_FD
+    db 0xBE
+    dd ELF64_BOOTSTRAP_TEST_FILE_MARKER_VA
+    db 0xBA
+    dd ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH
+    db 0xB8
+    dd LINUX_SYS_WRITE
+    db 0x0F, 0x05
+    db 0x83, 0xF8, ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH, 0x74, 0x02, 0x0F, 0x0B
+    db 0x44, 0x89, 0xE7                   ; close(fd)
+    db 0xB8
+    dd LINUX_SYS_CLOSE
+    db 0x0F, 0x05, 0x85, 0xC0, 0x74, 0x02, 0x0F, 0x0B
+    db 0x48, 0x83, 0xC4, 0x60
     db 0xB8
     dd ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL
     db 0xBF
@@ -2846,6 +2889,9 @@ kernel_elf64_test_image:
     db 0x0F, 0x05, 0x0F, 0x0B
     times (ELF64_BOOTSTRAP_TEST_HELLO_VA - ELF64_BOOTSTRAP_TEST_ENTRY_VA - ($ - kernel_elf64_test_image - 0x1000)) db 0
     db 'hello', 13, 10, 0
+    db '/hello.txt', 0
+    db 'Overwritten in place by the Project Assembly OS.', 10
+    db 'Project Assembly: CPL3 ext4 open/read verified /hello.txt', 13, 10
 kernel_elf64_test_image_end:
 
 section .bss nobits alloc noexec write align=16
