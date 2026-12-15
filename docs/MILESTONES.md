@@ -247,3 +247,4 @@ Notes:
 | M232 | uname writes a Linux struct utsname (sysname Linux, machine x86_64) into a writable user PT_LOAD, else -EFAULT; the fixture calls it on its stack | main commits |
 | M233 | arch_prctl ARCH_SET_FS/ARCH_GET_FS for libc TLS (user-half check, -EPERM/-EFAULT/-EINVAL); kernel FS base restored at exit; the fixture sets FS to its stack and reads fs:[0] back | main commits |
 | M234 | TSC calibrated against 50 ms of PIT channel 2 at boot; clock_gettime(CLOCK_MONOTONIC/RAW/BOOTTIME) returns a timespec from the TSC (-EINVAL/-EFAULT otherwise); the fixture checks tv_nsec < 1e9 | main commits |
+| M235 | CLOCK_REALTIME: the CMOS RTC (BCD or binary, 12- or 24-hour, assumed UTC, years 2000-2099) is read at boot and added to the monotonic clock; the fixture checks the wall clock is past 2023 | main commits |
