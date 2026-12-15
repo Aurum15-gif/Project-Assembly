@@ -7194,6 +7194,12 @@ kernel_user_exit_handler:
     je .sys_munmap
     cmp rax, LINUX_SYS_UNAME
     je .sys_uname
+    cmp rax, LINUX_SYS_UMOUNT2
+    je .sys_umount2
+    cmp rax, LINUX_SYS_SWAPON
+    je .sys_swap_path
+    cmp rax, LINUX_SYS_SWAPOFF
+    je .sys_swap_path
     cmp rax, LINUX_SYS_ACCT
     je .sys_acct
     cmp rax, LINUX_SYS_VHANGUP
@@ -7610,6 +7616,19 @@ kernel_user_exit_handler:
     mov rcx, r13
     rep movsb
     jmp .sys_ret_zero
+
+.sys_umount2:
+    ; M318: umount2(target, flags): flags beyond FORCE|DETACH|EXPIRE|
+    ; NOFOLLOW are -EINVAL; then like swapon/swapoff.
+    test qword [rbx + IRQ_FRAME_RSI_OFFSET], ~LINUX_UMOUNT_FLAGS
+    jnz .sys_dup_einval
+.sys_swap_path:
+    ; M318: swapon/swapoff/umount2 need CAP_SYS_ADMIN; there is no file
+    ; or mount to name, so a readable path is -ENOENT.
+    call kernel_user_caps_load
+    bt rax, LINUX_CAP_SYS_ADMIN
+    jnc .sys_getrlimit_eperm
+    jmp .sys_path_rdi_enoent
 
 .sys_acct:
     ; M317: acct(path) needs CAP_SYS_PACCT. acct(NULL) turns accounting
