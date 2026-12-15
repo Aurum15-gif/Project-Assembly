@@ -358,6 +358,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_nvme_identify_ready",
             "serial_nvme_io_queues_ready",
             "serial_nvme_lba0_read",
+            "serial_nvme_write_verified",
             "serial_kernel_elf64_plan_ready",
             "serial_kernel_elf64_page_plan_ready",
             "serial_kernel_elf64_backing_ready",

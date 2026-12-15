@@ -235,3 +235,4 @@ Notes:
 | M220 | Map the claimed NVMe BAR0 register page UC in the kernel root (guarded ledger transaction) and read CAP/VS after CR3 handoff | main commits |
 | M221 | Map the NVMe doorbell page, enable bus mastering, reset/enable the controller with a 16-entry admin queue pair, and complete Identify Controller by polling | main commits |
 | M222 | Create polled NVMe I/O queue pair 1 and read LBA 0 of namespace 1; the boot test checks a known signature from a raw NVMe test image | main commits |
+| M223 | Write a known pattern to NVMe LBA 1, read it back into a cleared buffer, and verify it byte-for-byte | main commits |

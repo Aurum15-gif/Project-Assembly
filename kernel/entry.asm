@@ -3471,6 +3471,57 @@ kernel_idle:
     call arch_serial_write
     lea rdi, [rel serial_crlf]
     call arch_serial_write
+
+    ; M223: write a known pattern to LBA 1, read it back into a cleared
+    ; buffer, and compare. The identify page is reused as the write buffer.
+    lea rdi, [rel nvme_identify_buffer]
+    xor eax, eax
+    mov ecx, 4096 / 8
+    rep stosq
+    lea rsi, [rel nvme_write_pattern]
+    lea rdi, [rel nvme_identify_buffer]
+    mov ecx, NVME_WRITE_PATTERN_BYTES
+    rep movsb
+    lea rdi, [rel nvme_io_sq + 1 * 64]
+    mov dword [rdi + 0], (5 << 16) | NVME_IO_WRITE
+    mov dword [rdi + 4], 1
+    lea rax, [rel nvme_identify_buffer]
+    mov [rdi + 24], rax
+    mov dword [rdi + 40], 1                     ; SLBA 1
+    mov r8d, 2
+    lea rsi, [rel nvme_io_cq + 1 * 16]
+    mov edx, 5
+    mov ecx, 0x1008
+    call nvme_submit_and_poll
+    test eax, eax
+    jnz .nvme_admin_failed
+    mov dword [rbx + 0x100C], 2
+
+    lea rdi, [rel nvme_read_buffer]
+    xor eax, eax
+    mov ecx, 4096 / 8
+    rep stosq
+    lea rdi, [rel nvme_io_sq + 2 * 64]
+    mov dword [rdi + 0], (6 << 16) | NVME_IO_READ
+    mov dword [rdi + 4], 1
+    lea rax, [rel nvme_read_buffer]
+    mov [rdi + 24], rax
+    mov dword [rdi + 40], 1                     ; SLBA 1
+    mov r8d, 3
+    lea rsi, [rel nvme_io_cq + 2 * 16]
+    mov edx, 6
+    mov ecx, 0x1008
+    call nvme_submit_and_poll
+    test eax, eax
+    jnz .nvme_admin_failed
+    mov dword [rbx + 0x100C], 3
+    lea rsi, [rel nvme_write_pattern]
+    lea rdi, [rel nvme_read_buffer]
+    mov ecx, NVME_WRITE_PATTERN_BYTES
+    repe cmpsb
+    jne .nvme_admin_failed
+    lea rdi, [rel serial_nvme_write_verified]
+    call arch_serial_write
     jmp .nvme_registers_done
 .nvme_admin_failed:
     lea rdi, [rel serial_nvme_admin_failed]
@@ -6499,6 +6550,11 @@ serial_nvme_io_queues_ready:
     db 'Project Assembly: NVMe I/O queue pair 1 created', 13, 10, 0
 serial_nvme_lba0_read:
     db 'Project Assembly: NVMe read LBA 0 of namespace 1: ', 0
+serial_nvme_write_verified:
+    db 'Project Assembly: NVMe wrote LBA 1 and read it back identical', 13, 10, 0
+nvme_write_pattern:
+    db 'PA-NVME-WRITE-LBA1-VERIFY-0001', 13, 10
+NVME_WRITE_PATTERN_BYTES equ $ - nvme_write_pattern
 serial_madt_discovery:
     db 'Project Assembly: MADT topology parsed', 13, 10, 0
 serial_madt_invalid:
