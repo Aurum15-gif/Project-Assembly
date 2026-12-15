@@ -5759,7 +5759,7 @@ ext4_find_dirent:
     lea r8, [rel ext4_data_block]
     add r8, r9
     movzx r10d, word [r8 + 4]                ; rec_len
-    cmp r10d, 8
+    cmp r10d, 12                            ; minimum ext4 directory record size
     jb .dirent_corrupt
     test r10d, 3                             ; ext4 dirents are 4-byte aligned
     jnz .dirent_corrupt
