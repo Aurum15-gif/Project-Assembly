@@ -1333,6 +1333,15 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(self._dispatch(state, syscall_number=113, arg0=0xFFFFFFFF, arg1=5).return_value, -1)
         self.assertEqual(self._dispatch(state, syscall_number=114, arg0=3, arg1=0xFFFFFFFF).return_value, -1)
 
+    def test_setfsuid_and_setfsgid(self) -> None:
+        state = BootstrapSyscallState()
+        self.assertEqual(self._dispatch(state, syscall_number=122, arg0=500).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=122, arg0=0xFFFFFFFF).return_value, 500)
+        self.assertEqual(self._dispatch(state, syscall_number=123, arg0=9).return_value, 0)
+        self._dispatch(state, syscall_number=105, arg0=1000)
+        self.assertEqual(self._dispatch(state, syscall_number=122, arg0=0).return_value, 1000)
+        self.assertEqual(self._dispatch(state, syscall_number=122, arg0=0xFFFFFFFF).return_value, 1000)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

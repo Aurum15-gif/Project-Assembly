@@ -7228,6 +7228,10 @@ kernel_user_exit_handler:
     je .sys_setresid
     cmp rax, LINUX_SYS_SETREUID
     je .sys_setreid
+    cmp rax, LINUX_SYS_SETFSUID
+    je .sys_setfsid
+    cmp rax, LINUX_SYS_SETFSGID
+    je .sys_setfsid
     cmp rax, LINUX_SYS_SETREGID
     je .sys_setreid
     cmp rax, LINUX_SYS_SETRESGID
@@ -9351,6 +9355,39 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
+.sys_setfsid:
+    ; M299: setfsuid/setfsgid(id) return the old fs ID. It changes with
+    ; CAP_SETUID/CAP_SETGID or when id is a current real/effective/saved/fs
+    ; ID; set*id calls reset it to the effective ID.
+    call kernel_user_caps_load
+    lea r12, [rel kernel_user_ids]
+    lea r11, [rel kernel_user_fsids]
+    mov ecx, LINUX_CAP_SETUID
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_SETFSUID
+    je .sys_setfsid_kind
+    add r12, 12
+    add r11, 4
+    mov ecx, LINUX_CAP_SETGID
+.sys_setfsid_kind:
+    mov r13d, [r11]
+    mov edx, [rbx + IRQ_FRAME_RDI_OFFSET]
+    bt rax, rcx
+    jc .sys_setfsid_set
+    cmp edx, r13d
+    je .sys_setfsid_set
+    cmp edx, [r12]
+    je .sys_setfsid_set
+    cmp edx, [r12 + 4]
+    je .sys_setfsid_set
+    cmp edx, [r12 + 8]
+    jne .sys_setfsid_done
+.sys_setfsid_set:
+    mov [r11], edx
+.sys_setfsid_done:
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
+    xor eax, eax
+    jmp .user_exit_return
+
 .sys_setreid:
     ; M298: setreuid/setregid(r, e); -1 keeps an ID. Unprivileged: real
     ; only to old real/effective, effective to any old ID (else -EPERM).
@@ -9508,6 +9545,9 @@ kernel_user_exit_handler:
 .sys_setid_effective:
     mov [r12 + 4], r13d
 .sys_setid_stored:
+    lea rax, [rel kernel_user_fsids]
+    mov ecx, [r12 + 4]
+    mov [rax + r14 * 4], ecx
     test r14d, r14d
     jnz .sys_ret_zero
     ; old had a 0 uid?
@@ -11407,6 +11447,7 @@ kernel_user_ioprio: resd 1
 kernel_user_ids: resd 6
 kernel_user_group_count: resd 1
 kernel_user_groups: resd LINUX_GROUPS_CAPACITY
+kernel_user_fsids: resd 2
 kernel_user_cap_effective_dropped: resq 1
 kernel_user_cap_permitted_dropped: resq 1
 kernel_user_cap_inheritable: resq 1
