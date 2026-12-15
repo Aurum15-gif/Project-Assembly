@@ -697,6 +697,7 @@ LINUX_ARCH_SET_FS = 0x1002
 LINUX_ARCH_GET_FS = 0x1003
 LINUX_EPERM = 1
 LINUX_E2BIG = 7
+LINUX_EXDEV = 18
 LINUX_EINVAL = 22
 LINUX_ENAMETOOLONG = 36
 LINUX_PATH_MAX = 4096
@@ -758,6 +759,7 @@ LINUX_SYS_FUTEX_REQUEUE = 456
 LINUX_SYS_PROCESS_MADVISE = 440
 LINUX_SYS_CACHESTAT = 451
 LINUX_SYS_MAP_SHADOW_STACK = 453
+LINUX_SYS_COPY_FILE_RANGE = 326
 LINUX_SYS_LANDLOCK_CREATE_RULESET = 444
 LINUX_SYS_LANDLOCK_RESTRICT_SELF = 446
 LINUX_SYS_LISTMOUNT = 458
@@ -2851,6 +2853,13 @@ class BootstrapSyscallState:
         if LINUX_SYS_LANDLOCK_CREATE_RULESET <= syscall_number <= LINUX_SYS_LANDLOCK_RESTRICT_SELF or syscall_number == LINUX_SYS_MAP_SHADOW_STACK:
             # M351: Landlock is not built in. M352: no user shadow stacks.
             return BootstrapSyscallResult(True, return_value=-LINUX_EOPNOTSUPP)
+        if syscall_number == LINUX_SYS_COPY_FILE_RANGE:
+            # M353: no copy offload; callers fall back to read/write.
+            if arg5 & 0xFFFFFFFF:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg0 not in self.fds or arg2 not in self.fds:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EXDEV)
         if syscall_number == LINUX_SYS_CACHESTAT:
             # M350: nothing is in a page cache.
             if not any(low <= arg1 and arg1 + 16 <= high for low, high in readable_ranges):
