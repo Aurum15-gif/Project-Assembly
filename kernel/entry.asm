@@ -7447,6 +7447,8 @@ kernel_user_exit_handler:
     je .sys_fanotify_init
     cmp rax, LINUX_SYS_PIDFD_OPEN
     je .sys_pidfd_open
+    cmp rax, LINUX_SYS_CLONE3
+    je .sys_clone3
     cmp rax, LINUX_SYS_FANOTIFY_MARK
     je .sys_inotify_rm_watch
     cmp rax, LINUX_SYS_INOTIFY_INIT1
@@ -10691,6 +10693,25 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     jmp .sys_ret_zero
 
+.sys_clone3:
+    ; M364: clone3(args, size). size below CLONE_ARGS_SIZE_VER0 (64) is
+    ; -EINVAL and above a page -E2BIG; the struct must be readable
+    ; (-EFAULT). New tasks are not implemented yet (-ENOSYS), so libc
+    ; falls back the way it does on kernels without clone3.
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    cmp rsi, 64
+    jb .sys_dup_einval
+    cmp rsi, 4096
+    ja .sys_clone3_e2big
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    jmp .sys_epoll_enosys
+.sys_clone3_e2big:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_E2BIG
+    xor eax, eax
+    jmp .user_exit_return
 .sys_pidfd_open:
     ; M363: pidfd_open(pid, flags). Flags past PIDFD_NONBLOCK (O_NONBLOCK)
     ; and PIDFD_THREAD (O_EXCL, 0x80) or a pid below 1 are -EINVAL; only

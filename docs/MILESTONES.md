@@ -376,3 +376,4 @@ Notes:
 | M361 | inotify argument checks (init1 flags and empty masks -EINVAL, fds -EBADF, non-inotify fd -EINVAL; instances not yet, -ENOSYS) | main commits |
 | M362 | fanotify argument checks (CAP_SYS_ADMIN -EPERM, init flags -EINVAL, mark fds -EBADF/-EINVAL; groups not yet, -ENOSYS) | main commits |
 | M363 | pidfd_open (flags and pid -EINVAL, other pids -ESRCH; pidfds not yet, -ENOSYS) | main commits |
+| M364 | clone3 (size -EINVAL/-E2BIG, struct -EFAULT; new tasks not yet, -ENOSYS) | main commits |

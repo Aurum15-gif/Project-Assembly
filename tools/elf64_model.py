@@ -782,6 +782,7 @@ LINUX_SYS_INOTIFY_RM_WATCH = 255
 LINUX_SYS_FANOTIFY_INIT = 300
 LINUX_SYS_FANOTIFY_MARK = 301
 LINUX_SYS_PIDFD_OPEN = 434
+LINUX_SYS_CLONE3 = 435
 LINUX_SYS_LANDLOCK_CREATE_RULESET = 444
 LINUX_SYS_LANDLOCK_RESTRICT_SELF = 446
 LINUX_SYS_LISTMOUNT = 458
@@ -1623,6 +1624,15 @@ class BootstrapSyscallState:
             self.exited = True
             self.exit_status = 128 + signal
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
+        if syscall_number == LINUX_SYS_CLONE3:
+            # M364: size and struct checks; no new tasks yet.
+            if arg1 < 64:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg1 > 4096:
+                return BootstrapSyscallResult(True, return_value=-LINUX_E2BIG)
+            if not any(low <= arg0 and arg0 + arg1 <= high for low, high in readable_ranges):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            return BootstrapSyscallResult(True, return_value=-LINUX_ENOSYS)
         if syscall_number == LINUX_SYS_PIDFD_OPEN:
             # M363: one process; pidfds not implemented yet.
             pid = (arg0 & 0xFFFFFFFF) - (1 << 32 if arg0 & 0x80000000 else 0)

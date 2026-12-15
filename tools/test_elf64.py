@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_CLONE3,
     LINUX_SYS_PIDFD_OPEN,
     LINUX_SYS_FANOTIFY_INIT,
     LINUX_SYS_FANOTIFY_MARK,
@@ -2125,6 +2126,15 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(d(arg0=0, arg1=0), -LINUX_EINVAL)
         self.assertEqual(d(arg0=LINUX_INIT_PID + 1, arg1=0), -LINUX_ESRCH)
         self.assertEqual(d(arg0=LINUX_INIT_PID, arg1=0x80), -LINUX_ENOSYS)
+
+    def test_clone3_checks(self) -> None:
+        state = BootstrapSyscallState()
+        ok = [(0x1000, 0x2000)]
+        d = lambda **kw: self._dispatch(state, syscall_number=LINUX_SYS_CLONE3, readable_ranges=ok, **kw).return_value
+        self.assertEqual(d(arg0=0x1000, arg1=63), -LINUX_EINVAL)
+        self.assertEqual(d(arg0=0x1000, arg1=4097), -LINUX_E2BIG)
+        self.assertEqual(d(arg0=0x5000, arg1=88), -LINUX_EFAULT)
+        self.assertEqual(d(arg0=0x1000, arg1=88), -LINUX_ENOSYS)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
