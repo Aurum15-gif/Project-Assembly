@@ -7226,6 +7226,10 @@ kernel_user_exit_handler:
     je .sys_setgroups
     cmp rax, LINUX_SYS_SETRESUID
     je .sys_setresid
+    cmp rax, LINUX_SYS_SETREUID
+    je .sys_setreid
+    cmp rax, LINUX_SYS_SETREGID
+    je .sys_setreid
     cmp rax, LINUX_SYS_SETRESGID
     je .sys_setresid
     cmp rax, LINUX_SYS_PRLIMIT64
@@ -9346,6 +9350,65 @@ kernel_user_exit_handler:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
+
+.sys_setreid:
+    ; M298: setreuid/setregid(r, e); -1 keeps an ID. Unprivileged: real
+    ; only to old real/effective, effective to any old ID (else -EPERM).
+    ; Saved follows the new effective when real is set or the effective
+    ; moves away from the old real. Capabilities follow the setuid rules.
+    call kernel_user_caps_load
+    mov r15, rax
+    mov r11, rdx
+    lea r12, [rel kernel_user_ids]
+    mov ecx, LINUX_CAP_SETUID
+    xor r14d, r14d
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_SETREUID
+    je .sys_setreid_kind
+    add r12, 12
+    mov ecx, LINUX_CAP_SETGID
+    mov r14d, 1
+.sys_setreid_kind:
+    mov r8d, [r12]
+    mov r9d, [r12 + 4]
+    mov r10d, [r12 + 8]
+    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov edx, [rbx + IRQ_FRAME_RSI_OFFSET]
+    bt r15, rcx
+    jc .sys_setreid_write
+    cmp eax, -1
+    je .sys_setreid_check_e
+    cmp eax, r8d
+    je .sys_setreid_check_e
+    cmp eax, r9d
+    jne .sys_getrlimit_eperm
+.sys_setreid_check_e:
+    cmp edx, -1
+    je .sys_setreid_write
+    cmp edx, r8d
+    je .sys_setreid_write
+    cmp edx, r9d
+    je .sys_setreid_write
+    cmp edx, r10d
+    jne .sys_getrlimit_eperm
+.sys_setreid_write:
+    xor ecx, ecx                        ; 1 = saved follows effective
+    cmp eax, -1
+    je .sys_setreid_e
+    mov [r12], eax
+    mov ecx, 1
+.sys_setreid_e:
+    cmp edx, -1
+    je .sys_setreid_saved
+    mov [r12 + 4], edx
+    cmp edx, r8d
+    je .sys_setreid_saved
+    mov ecx, 1
+.sys_setreid_saved:
+    test ecx, ecx
+    jz .sys_setid_stored
+    mov eax, [r12 + 4]
+    mov [r12 + 8], eax
+    jmp .sys_setid_stored
 
 .sys_setresid:
     ; M297: setresuid/setresgid(r, e, s); -1 keeps an ID. Without

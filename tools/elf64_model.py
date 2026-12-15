@@ -753,6 +753,8 @@ LINUX_SYS_GET_ROBUST_LIST = 274
 LINUX_SYS_SETUID = 105
 LINUX_SYS_SETGID = 106
 LINUX_SYS_SETGROUPS = 116
+LINUX_SYS_SETREUID = 113
+LINUX_SYS_SETREGID = 114
 LINUX_SYS_SETRESUID = 117
 LINUX_SYS_SETRESGID = 119
 LINUX_GROUPS_CAPACITY = 32
@@ -1808,6 +1810,32 @@ class BootstrapSyscallState:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+        if syscall_number in (LINUX_SYS_SETREUID, LINUX_SYS_SETREGID):
+            # M298: setreuid/setregid(r, e); -1 keeps an ID. Unprivileged:
+            # real only to old real/effective, effective to any old ID. The
+            # saved ID follows the new effective when real is set or the
+            # effective ID moves away from the old real ID.
+            r, e = arg0 & 0xFFFFFFFF, arg1 & 0xFFFFFFFF
+            is_uid = syscall_number == LINUX_SYS_SETREUID
+            ids = self.uids if is_uid else self.gids
+            old = list(ids)
+            if not self.cap_effective >> (LINUX_CAP_SETUID if is_uid else LINUX_CAP_SETGID) & 1:
+                if r != 0xFFFFFFFF and r not in old[:2] or e != 0xFFFFFFFF and e not in old:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+            if r != 0xFFFFFFFF:
+                ids[0] = r
+            if e != 0xFFFFFFFF:
+                ids[1] = e
+            if r != 0xFFFFFFFF or e != 0xFFFFFFFF and e != old[0]:
+                ids[2] = ids[1]
+            if is_uid:
+                if 0 in old and 0 not in ids:
+                    self.cap_permitted = self.cap_effective = 0
+                elif old[1] == 0 and ids[1] != 0:
+                    self.cap_effective = 0
+                elif old[1] != 0 and ids[1] == 0:
+                    self.cap_effective = self.cap_permitted
+            return BootstrapSyscallResult(True, return_value=0)
         if syscall_number in (LINUX_SYS_SETRESUID, LINUX_SYS_SETRESGID):
             # M297: setresuid/setresgid(r, e, s); -1 keeps an ID. Without
             # CAP_SETUID/CAP_SETGID each new ID must be one of the current
