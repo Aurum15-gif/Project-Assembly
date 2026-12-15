@@ -742,6 +742,7 @@ LINUX_SYS_SET_MEMPOLICY = 238
 LINUX_SYS_MBIND = 237
 LINUX_SYS_MIGRATE_PAGES = 256
 LINUX_SYS_MOVE_PAGES = 279
+LINUX_SYS_MSEAL = 462
 LINUX_SYS_PIDFD_SEND_SIGNAL = 424
 LINUX_SYS_PIDFD_GETFD = 438
 LINUX_SYS_PROCESS_MRELEASE = 448
@@ -2798,6 +2799,14 @@ class BootstrapSyscallState:
             if pidfd_flags[syscall_number] & 0xFFFFFFFF:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+        if syscall_number == LINUX_SYS_MSEAL:
+            # M337: seal a mapped range; nothing is ever remapped.
+            length = (arg1 + 0xFFF) & ~0xFFF
+            if arg2 or arg0 & 0xFFF or arg1 + 0xFFF >= 1 << 64 or arg0 + length >= 1 << 64:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if length and not any(low <= arg0 and arg0 + length <= high for low, high in readable_ranges):
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOMEM)
+            return BootstrapSyscallResult(True, return_value=0)
         if syscall_number == LINUX_SYS_MOVE_PAGES:
             # M334: one NUMA node; reports where pages are, moves nothing.
             flags = arg5 & 0xFFFFFFFF

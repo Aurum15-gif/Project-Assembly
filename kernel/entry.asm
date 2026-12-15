@@ -7264,6 +7264,8 @@ kernel_user_exit_handler:
     je .sys_migrate_pages
     cmp rax, LINUX_SYS_MOVE_PAGES
     je .sys_move_pages
+    cmp rax, LINUX_SYS_MSEAL
+    je .sys_mseal
     cmp rax, LINUX_SYS_PIDFD_SEND_SIGNAL
     je .sys_pidfd_send_signal
     cmp rax, LINUX_SYS_PIDFD_GETFD
@@ -8366,6 +8368,30 @@ kernel_user_exit_handler:
     cmp dword [rbx + IRQ_FRAME_RSI_OFFSET], 0
     jne .sys_dup_einval
     jmp .sys_ret_ebadf
+.sys_mseal:
+    ; M337: mseal(start, len, flags). Flags must be 0 and start page
+    ; aligned (-EINVAL); len rounds up to pages and must not wrap; a zero
+    ; length is 0; the whole range must be mapped (-ENOMEM). The loaded
+    ; image is never remapped, so sealing it changes nothing.
+    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 0
+    jne .sys_dup_einval
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test edi, 0xFFF
+    jnz .sys_dup_einval
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    add rsi, 0xFFF
+    jc .sys_dup_einval
+    and rsi, ~0xFFF
+    jz .sys_ret_zero
+    mov rax, rdi
+    add rax, rsi
+    jc .sys_dup_einval
+    call kernel_user_range_readable
+    test eax, eax
+    jnz .sys_ret_zero
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOMEM
+    xor eax, eax
+    jmp .user_exit_return
 .sys_move_pages:
     ; M334: move_pages(pid, count, pages, nodes, status, flags) with one
     ; NUMA node. Flags other than MPOL_MF_MOVE/MOVE_ALL are -EINVAL and
