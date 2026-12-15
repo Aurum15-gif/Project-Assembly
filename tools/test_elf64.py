@@ -3156,8 +3156,8 @@ class BootstrapSyscallTests(unittest.TestCase):
     def test_openat_validates_root_dirents_before_reporting_name_miss(self) -> None:
         stack = ((0x70000000, 0x70004000),)
         memory_buffer = bytearray(0x4000)
-        memory_buffer[:2] = b"/\\0"
-        memory_buffer[0x10:0x18] = b"missing\\0"
+        memory_buffer[:2] = b"/\0"
+        memory_buffer[0x10:0x18] = b"missing\0"
         memory = {0x70000000: bytes(memory_buffer)}
 
         def open_missing(state: BootstrapSyscallState) -> int:
