@@ -6167,13 +6167,13 @@ ext4_root_lookup:
     push r12
     push r13
     push r14
+    xor r14d, r14d                           ; first hit, published after full-chain validation
     test esi, esi
     jz .root_lookup_missing
     cmp esi, 255
     ja .root_lookup_missing
     mov r12, rdi
     mov r13d, esi
-    xor r14d, r14d                           ; first hit, published after full-chain validation
     xor r11d, r11d
 .root_lookup_entry:
     cmp r11d, [rel ext4_dir_size]
