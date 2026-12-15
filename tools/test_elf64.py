@@ -1248,6 +1248,11 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(d(27, 0x400000, 0x4000, 0x9000, readable_ranges=mapped, writable_ranges=vec).return_value, -12)
         self.assertEqual(d(27, 0x400000, 0x1000, 0x8000, readable_ranges=mapped, writable_ranges=vec).return_value, -14)
 
+    def test_chdir_and_fchdir_without_a_filesystem(self) -> None:
+        state = BootstrapSyscallState()
+        d = lambda n, a0=0: self._dispatch(state, syscall_number=n, arg0=a0).return_value
+        self.assertEqual((d(80, 0x1000), d(81, 0), d(81, 9)), (-2, -20, -9))
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

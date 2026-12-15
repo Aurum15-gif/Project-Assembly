@@ -7227,6 +7227,10 @@ kernel_user_exit_handler:
     je .sys_ret_enoent
     cmp rax, LINUX_SYS_ACCESS
     je .sys_ret_enoent
+    cmp rax, LINUX_SYS_CHDIR            ; M291: no filesystem yet
+    je .sys_ret_enoent
+    cmp rax, LINUX_SYS_FCHDIR
+    je .sys_fchdir
     cmp rax, LINUX_SYS_READLINK
     je .sys_ret_enoent
     cmp rax, LINUX_SYS_OPENAT
@@ -7841,6 +7845,16 @@ kernel_user_exit_handler:
     mov al, 1
     rep stosb
     jmp .sys_ret_zero
+
+.sys_fchdir:
+    ; M291: fchdir(fd). No descriptor names a directory: -ENOTDIR.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOTDIR
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_syncfs:
     ; M289: syncfs(fd): nothing is cached, so only the descriptor is checked.

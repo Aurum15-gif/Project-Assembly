@@ -303,3 +303,4 @@ Notes:
 | M288 | eventfd/eventfd2: 8 counter objects as descriptors (read/write, EFD_SEMAPHORE, EFD_NONBLOCK, poll, fstat/statx anon inode, F_GETFL/F_SETFL, ENOTTY ioctl, EINVAL readv/writev) | main commits |
 | M289 | fsync/fdatasync (EINVAL on tty, pipe, eventfd), sync, syncfs, flock (single-process locks always granted) | main commits |
 | M290 | ftruncate (EINVAL on non-files) and mincore (every mapped page resident; EINVAL/EFAULT/ENOMEM checks) | main commits |
+| M291 | chdir (ENOENT, no filesystem yet) and fchdir (ENOTDIR on every descriptor) | main commits |
