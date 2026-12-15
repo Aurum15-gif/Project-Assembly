@@ -7151,6 +7151,10 @@ kernel_user_exit_handler:
     je .sys_prctl
     cmp rax, LINUX_SYS_GETGROUPS
     je .sys_getgroups
+    cmp rax, LINUX_SYS_GETRLIMIT
+    je .sys_getrlimit
+    cmp rax, LINUX_SYS_SETRLIMIT
+    je .sys_getrlimit
     cmp rax, LINUX_SYS_GETRESUID
     je .sys_getresid
     cmp rax, LINUX_SYS_GETRESGID
@@ -8015,6 +8019,21 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
+.sys_getrlimit:
+    ; M268: getrlimit/setrlimit(resource, rlim) share prlimit64's fixed
+    ; limits (M243); limits cannot be changed yet (-EPERM).
+    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp r13, LINUX_RLIM_NLIMITS
+    jae .sys_dup_einval
+    cmp rax, LINUX_SYS_SETRLIMIT
+    je .sys_getrlimit_eperm
+    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
+    jmp .sys_prlimit64_old
+.sys_getrlimit_eperm:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EPERM
+    xor eax, eax
+    jmp .user_exit_return
+
 .sys_getgroups:
     ; M267: getgroups(size, list). Root has no supplementary groups, so the
     ; count is 0 and nothing is written; a negative size is -EINVAL.
@@ -8297,6 +8316,7 @@ kernel_user_exit_handler:
     mov r14, [rbx + IRQ_FRAME_R10_OFFSET]
     test r14, r14
     jz .sys_ret_zero
+.sys_prlimit64_old:
     mov rdi, r14
     mov esi, 16
     call kernel_user_range_writable

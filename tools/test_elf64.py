@@ -839,6 +839,18 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(115, 32, 0x70003000).return_value, 0)
         self.assertEqual(call(115, 0xFFFFFFFF, 0x70003000).return_value, -22)
 
+    def test_getrlimit_and_setrlimit(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        def call(number, a0, a1):
+            return self._dispatch(BootstrapSyscallState(), syscall_number=number, arg0=a0, arg1=a1, writable_ranges=stack)
+        nofile = call(97, 7, 0x70003000)
+        self.assertEqual((nofile.return_value, nofile.output), (0, (1024).to_bytes(8, "little") * 2))
+        self.assertEqual(call(97, 0, 0x70003000).output, ((1 << 64) - 1).to_bytes(8, "little") * 2)
+        self.assertEqual(call(97, 99, 0x70003000).return_value, -22)
+        self.assertEqual(call(97, 7, 0).return_value, -LINUX_EFAULT)
+        self.assertEqual(call(160, 7, 0x70003000).return_value, -1)
+        self.assertEqual(call(160, 99, 0x70003000).return_value, -22)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):
