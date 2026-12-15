@@ -749,7 +749,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(result.output, b"")
 
     def test_unknown_syscall_is_enosys(self) -> None:
-        for number in (0, 400, 9999):
+        for number in (400, 9999):
             with self.subTest(number=number):
                 result = self._dispatch(BootstrapSyscallState(), syscall_number=number)
                 self.assertEqual(result.return_value, -LINUX_ENOSYS)
@@ -869,6 +869,17 @@ class BootstrapSyscallTests(unittest.TestCase):
             with self.subTest(address=address):
                 bad = self._dispatch(BootstrapSyscallState(), syscall_number=63, arg0=address, writable_ranges=(stack,))
                 self.assertEqual(bad.return_value, -LINUX_EFAULT)
+
+    def test_read_reports_end_of_input_and_memory_hints_succeed(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=0, arg0=0, arg1=0x70003000, arg2=64, writable_ranges=stack).return_value, 0)
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=0, arg0=0, arg1=0x10, arg2=64, writable_ranges=stack).return_value, -LINUX_EFAULT)
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=0, arg0=0, arg1=0x10, arg2=0).return_value, 0)
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=0, arg0=4, arg1=0x70003000, arg2=1).return_value, -9)
+        for number in (10, 28):
+            with self.subTest(number=number):
+                self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=number, arg0=0x10000000, arg1=0x1000).return_value, 0)
+                self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=number, arg0=0x10000001, arg1=0x1000).return_value, -22)
 
     def test_fstat_reports_standard_fds_as_a_terminal(self) -> None:
         stack = ((0x70000000, 0x70004000),)
