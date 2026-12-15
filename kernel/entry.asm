@@ -8993,6 +8993,9 @@ kernel_user_exit_handler:
     imul eax, eax, LINUX_PIPE_SIZE
     lea r13, [rel kernel_user_pipes]
     add r13, rax
+    ; M305: a zero-byte write succeeds even with no reader.
+    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 0
+    je .sys_ret_zero
     cmp byte [r13 + LINUX_PIPE_READERS_OFFSET], 0
     jne .sys_write_pipe_reader
 .sys_write_pipe_noreader:
@@ -9012,6 +9015,12 @@ kernel_user_exit_handler:
     mov eax, LINUX_PIPE_CAPACITY
     sub eax, [r13 + LINUX_PIPE_COUNT_OFFSET]
     jz .sys_pipe_eagain
+    ; M305: writes up to PIPE_BUF (the capacity) are all or -EAGAIN.
+    cmp r14, LINUX_PIPE_CAPACITY
+    ja .sys_write_pipe_clamp
+    cmp r14, rax
+    ja .sys_pipe_eagain
+.sys_write_pipe_clamp:
     cmp r14, rax
     cmova r14, rax
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
