@@ -863,6 +863,22 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(247, 4, 0, 0, 4), -22)
         self.assertEqual(call(247, 0, 0, 0, 4 | 0x10), -22)
 
+    def test_newfstatat_empty_path_and_missing_files(self) -> None:
+        low, high = 0x70000000, 0x70004000
+        memory = bytearray(high - low)
+        memory[0x3100:0x3105] = b"/etc\0"
+        stack = ((low, high),)
+        def call(a0, a1, a3):
+            return self._dispatch(BootstrapSyscallState(), syscall_number=262, arg0=a0, arg1=a1, arg2=0x70002000, arg3=a3, readable_ranges=stack, writable_ranges=stack, user_memory={low: bytes(memory)})
+        tty = call(1, 0x70003000, 0x1000)
+        fstat = self._dispatch(BootstrapSyscallState(), syscall_number=5, arg0=1, arg1=0x70002000, writable_ranges=stack)
+        self.assertEqual((tty.return_value, tty.output), (0, fstat.output))
+        self.assertEqual(call(9, 0x70003000, 0x1000).return_value, -9)
+        self.assertEqual(call(1, 0x70003000, 0).return_value, -2)
+        self.assertEqual(call((-100) & ((1 << 64) - 1), 0x70003100, 0x100).return_value, -2)
+        self.assertEqual(call(1, 0x10, 0x1000).return_value, -LINUX_EFAULT)
+        self.assertEqual(call(1, 0x70003000, 0x2).return_value, -22)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

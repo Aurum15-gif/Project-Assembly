@@ -797,6 +797,9 @@ LINUX_WAIT4_VALID_OPTIONS = 0xE000000B
 LINUX_WAITID_VALID_OPTIONS = 0xE100000F
 LINUX_WAITID_EVENT_OPTIONS = 0x0000000E
 LINUX_P_PIDFD = 3
+LINUX_SYS_NEWFSTATAT = 262
+LINUX_AT_EMPTY_PATH = 0x1000
+LINUX_NEWFSTATAT_VALID_FLAGS = 0x1900
 LINUX_O_CLOEXEC = 0x80000
 LINUX_EMFILE = 24
 LINUX_NSIG = 64
@@ -1300,6 +1303,22 @@ class BootstrapSyscallState:
             if arg0 & 0xFFF:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             return BootstrapSyscallResult(True, return_value=0)
+        if syscall_number == LINUX_SYS_NEWFSTATAT:
+            # M270: an empty path with AT_EMPTY_PATH is fstat(dirfd); any
+            # other path is -ENOENT (no filesystem yet).
+            if arg3 & 0xFFFFFFFF & ~LINUX_NEWFSTATAT_VALID_FLAGS:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            first = None
+            for low, high in readable_ranges:
+                if low <= arg1 < high:
+                    first = (user_memory or {}).get(low, bytes(high - low))[arg1 - low:arg1 - low + 1].ljust(1, b"\0")[0]
+                    break
+            if first is None:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            if first != 0 or not arg3 & LINUX_AT_EMPTY_PATH:
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+            arg0, arg1 = arg0 & 0xFFFFFFFF, arg2
+            syscall_number = LINUX_SYS_FSTAT
         if syscall_number == LINUX_SYS_FSTAT:
             if arg0 not in (0, 1, 2):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
