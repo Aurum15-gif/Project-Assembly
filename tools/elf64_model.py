@@ -746,6 +746,22 @@ LINUX_SYS_GETCWD = 79
 LINUX_ENOENT = 2
 LINUX_NO_FS_PATH_SYSCALLS = (2, 21, 89, 257, 267, 269)  # open access readlink openat readlinkat faccessat
 LINUX_SYS_CLOSE = 3
+LINUX_SYS_FSTAT = 5
+LINUX_SYS_LSEEK = 8
+LINUX_ESPIPE = 29
+LINUX_STAT_SIZE = 144
+LINUX_TTY_MODE = 0o020620  # S_IFCHR | rw--w----
+LINUX_TTY_RDEV = 0x8800  # makedev(136, 0): /dev/pts/0
+LINUX_TTY_BLKSIZE = 1024
+
+
+def linux_tty_stat_bytes() -> bytes:
+    buf = bytearray(LINUX_STAT_SIZE)
+    buf[16:24] = (1).to_bytes(8, "little")  # st_nlink
+    buf[24:28] = LINUX_TTY_MODE.to_bytes(4, "little")
+    buf[40:48] = LINUX_TTY_RDEV.to_bytes(8, "little")
+    buf[56:64] = LINUX_TTY_BLKSIZE.to_bytes(8, "little")
+    return bytes(buf)
 LINUX_ERANGE = 34
 LINUX_ESRCH = 3
 LINUX_RLIM_NLIMITS = 16
@@ -975,6 +991,17 @@ class BootstrapSyscallState:
             return BootstrapSyscallResult(True, return_value=self.current_break)
         if syscall_number in LINUX_NO_FS_PATH_SYSCALLS:
             return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+        if syscall_number == LINUX_SYS_FSTAT:
+            if arg0 not in (0, 1, 2):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            for start, limit in writable_ranges:
+                if start <= arg1 and arg1 + LINUX_STAT_SIZE <= limit:
+                    return BootstrapSyscallResult(True, return_value=0, output=linux_tty_stat_bytes())
+            return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+        if syscall_number == LINUX_SYS_LSEEK:
+            if arg0 not in (0, 1, 2):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
         if syscall_number == LINUX_SYS_CLOSE:
             if arg0 in (0, 1, 2):
                 return BootstrapSyscallResult(True, return_value=0)

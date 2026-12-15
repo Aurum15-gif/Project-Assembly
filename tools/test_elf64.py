@@ -870,6 +870,18 @@ class BootstrapSyscallTests(unittest.TestCase):
                 bad = self._dispatch(BootstrapSyscallState(), syscall_number=63, arg0=address, writable_ranges=(stack,))
                 self.assertEqual(bad.return_value, -LINUX_EFAULT)
 
+    def test_fstat_reports_standard_fds_as_a_terminal(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        ok = self._dispatch(BootstrapSyscallState(), syscall_number=5, arg0=1, arg1=0x70003000, writable_ranges=stack)
+        self.assertEqual(ok.return_value, 0)
+        self.assertEqual(len(ok.output), 144)
+        self.assertEqual(int.from_bytes(ok.output[24:28], "little"), 0o020620)
+        self.assertEqual(int.from_bytes(ok.output[56:64], "little"), 1024)
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=5, arg0=3, arg1=0x70003000, writable_ranges=stack).return_value, -9)
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=5, arg0=1, arg1=0x70003FA0, writable_ranges=stack).return_value, -LINUX_EFAULT)
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=8, arg0=1).return_value, -29)
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=8, arg0=5).return_value, -9)
+
     def test_path_lookups_fail_without_a_filesystem(self) -> None:
         for number in (2, 21, 89, 257, 267, 269):
             with self.subTest(number=number):

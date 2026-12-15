@@ -389,6 +389,17 @@ endstruc
 %define LINUX_ENOENT           2
 %define LINUX_SYS_OPEN         2
 %define LINUX_SYS_CLOSE        3
+%define LINUX_SYS_FSTAT        5
+%define LINUX_SYS_LSEEK        8
+%define LINUX_ESPIPE           29
+%define LINUX_STAT_SIZE        144
+%define LINUX_STAT_NLINK_OFFSET   16
+%define LINUX_STAT_MODE_OFFSET    24
+%define LINUX_STAT_RDEV_OFFSET    40
+%define LINUX_STAT_BLKSIZE_OFFSET 56
+%define LINUX_TTY_MODE         0o020620
+%define LINUX_TTY_RDEV         0x8800
+%define LINUX_TTY_BLKSIZE      1024
 %define LINUX_SYS_ACCESS       21
 %define LINUX_SYS_READLINK     89
 %define LINUX_SYS_OPENAT       257
