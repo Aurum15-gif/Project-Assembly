@@ -786,6 +786,10 @@ LINUX_SYS_SYNC_FILE_RANGE = 277
 LINUX_SYS_FALLOCATE = 285
 LINUX_SYS_UNSHARE = 272
 LINUX_SYS_INIT_MODULE = 175
+LINUX_SYS_REBOOT = 169
+LINUX_CAP_SYS_BOOT = 22
+LINUX_REBOOT_MAGIC1 = 0xFEE1DEAD
+LINUX_REBOOT_MAGIC2 = (672274793, 85072278, 369367448, 537993216)
 LINUX_SYS_DELETE_MODULE = 176
 LINUX_SYS_FINIT_MODULE = 313
 LINUX_CAP_SYS_MODULE = 16
@@ -1102,6 +1106,7 @@ class BootstrapSyscallState:
     uids: list = field(default_factory=lambda: [0, 0, 0])
     gids: list = field(default_factory=lambda: [0, 0, 0])
     groups: list = field(default_factory=list)
+    cad_enabled: bool = False
     utsname: list = field(default_factory=lambda: list(LINUX_UTSNAME_FIELDS))
     fsids: list = field(default_factory=lambda: [0, 0])
     rseq: tuple = (0, 0, 0)
@@ -1278,6 +1283,19 @@ class BootstrapSyscallState:
             self.exit_status = arg0 & 0xFF
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
 
+        if syscall_number == LINUX_SYS_REBOOT:
+            # M324: CAP_SYS_BOOT, magic numbers, then CAD_ON/CAD_OFF only.
+            if not self.cap_effective >> LINUX_CAP_SYS_BOOT & 1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+            if arg0 & 0xFFFFFFFF != LINUX_REBOOT_MAGIC1 or arg1 & 0xFFFFFFFF not in LINUX_REBOOT_MAGIC2:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            cmd = arg2 & 0xFFFFFFFF
+            if cmd in (0, 0x89ABCDEF):
+                self.cad_enabled = cmd != 0
+                return BootstrapSyscallResult(True, return_value=0)
+            if cmd in (0x01234567, 0xCDEF0123, 0x4321FEDC, 0xA1B2C3D4, 0xD000FCE2):
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOSYS)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
         if syscall_number in (LINUX_SYS_INIT_MODULE, LINUX_SYS_FINIT_MODULE, LINUX_SYS_DELETE_MODULE):
             # M323: no module loader and no loaded modules.
             if not self.cap_effective >> LINUX_CAP_SYS_MODULE & 1:
