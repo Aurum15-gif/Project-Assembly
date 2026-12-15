@@ -230,6 +230,7 @@ from elf64_model import (
     rtc_to_epoch,
     ELF64_BOOTSTRAP_TEST_STDOUT_FD,
     LINUX_EBADF,
+    LINUX_EMFILE,
     LINUX_EFAULT,
     LINUX_ETIMEDOUT,
     LINUX_EAGAIN,
@@ -3051,6 +3052,59 @@ class BootstrapSyscallTests(unittest.TestCase):
             arg2=5, writable_ranges=stack,
         )
         self.assertEqual((first.return_value, first.output), (5, ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA[:5]))
+
+    def test_ext4_directory_and_file_descriptors_share_eight_open_slots(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        memory_buffer = bytearray(0x4000)
+        memory_buffer[:2] = b"/\\0"
+        memory_buffer[0x10:0x1A] = b"hello.txt\\0"
+        memory = {0x70000000: bytes(memory_buffer)}
+        state = BootstrapSyscallState()
+
+        directories = []
+        for _ in range(4):
+            opened = self._dispatch(
+                state, syscall_number=LINUX_SYS_OPEN,
+                arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+                readable_ranges=stack, user_memory=memory,
+            )
+            self.assertGreaterEqual(opened.return_value, 3)
+            directories.append(opened.return_value)
+
+        files = []
+        for _ in range(4):
+            opened = self._dispatch(
+                state, syscall_number=LINUX_SYS_OPENAT,
+                arg0=directories[0], arg1=0x70000010, arg2=0,
+                readable_ranges=stack, user_memory=memory,
+            )
+            self.assertGreaterEqual(opened.return_value, 3)
+            files.append(opened.return_value)
+
+        self.assertEqual(directories, [3, 4, 5, 6])
+        self.assertEqual(files, [7, 8, 9, 10])
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_EMFILE)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=directories[0], arg1=0x70000010, arg2=0,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_EMFILE)
+        self.assertEqual(len(state.fds), 11)
+
+        self.assertEqual(self._dispatch(
+            state, syscall_number=3, arg0=directories[0],
+        ).return_value, 0)
+        reopened = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(reopened.return_value, directories[0])
+        self.assertEqual(state.fd_kind[reopened.return_value][0], "d")
 
     def test_openat_cwd_cloexec_and_read_only_error_paths(self) -> None:
         stack = ((0x70000000, 0x70004000),)
