@@ -25,6 +25,8 @@
 %define BSP_IDT_GATE_BYTES            16
 %define BSP_IDT_BYTE_SIZE             (BSP_IDT_ENTRY_COUNT * BSP_IDT_GATE_BYTES)
 %define BSP_IDT_INTERRUPT_GATE_ATTR   0x8E
+%define BSP_IDT_USER_GATE_ATTR         0xEE ; DPL3 64-bit interrupt gate
+%define BSP_USER_SYSCALL_VECTOR        0x80
 
 %define BSP_TSS_SIZE                  104
 %define BSP_TSS_LIMIT                 (BSP_TSS_SIZE - 1)
@@ -52,6 +54,9 @@
 %endif
 %if BSP_USER_DS_SELECTOR != 0x1B || BSP_USER_CS_SELECTOR != 0x23 || BSP_TSS_SELECTOR != 0x28
     %error "BSP selector indices/RPL values changed"
+%endif
+%if BSP_USER_SYSCALL_VECTOR != 128 || BSP_IDT_USER_GATE_ATTR != 0xEE
+    %error "BSP user syscall gate ABI changed"
 %endif
 %if BSP_IDT_BYTE_SIZE != 4096
     %error "BSP IDT must contain 256 16-byte gates"
