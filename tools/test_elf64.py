@@ -713,7 +713,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x108)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0xDC)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0xFC)
         exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
         self.assertEqual(exited.exit_status, 42)
         self.assertTrue(state.exited)
@@ -835,6 +835,18 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.robust_list_head, 0x70003E00)
         self.assertEqual(self._dispatch(state, syscall_number=273, arg0=0x70003D00, arg1=16).return_value, -22)
         self.assertEqual(state.robust_list_head, 0x70003E00)
+
+    def test_getrandom_counts_flags_and_buffers(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        state = BootstrapSyscallState()
+        call = lambda **kw: self._dispatch(state, syscall_number=318, writable_ranges=stack, **kw).return_value
+        self.assertEqual(call(arg0=0x70003000, arg1=16, arg2=0), 16)
+        self.assertEqual(call(arg0=0x70000000, arg1=10000, arg2=1), 4096)
+        self.assertEqual(call(arg0=0x70003000, arg1=0, arg2=0), 0)
+        self.assertEqual(call(arg0=0x70003000, arg1=16, arg2=8), -22)
+        self.assertEqual(call(arg0=0x70003FF8, arg1=16, arg2=0), -14)
+        state.rdrand_available = False
+        self.assertEqual(call(arg0=0x70003000, arg1=16, arg2=0), -38)
 
     def test_exit_and_exit_group_keep_the_low_eight_bits(self) -> None:
         for number in (LINUX_SYS_EXIT, LINUX_SYS_EXIT_GROUP):

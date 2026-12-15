@@ -7044,6 +7044,8 @@ kernel_user_exit_handler:
     je .sys_set_tid_address
     cmp rax, LINUX_SYS_SET_ROBUST_LIST
     je .sys_set_robust_list
+    cmp rax, LINUX_SYS_GETRANDOM
+    je .sys_getrandom
     cmp rax, LINUX_SYS_GETPID
     je .sys_ret_one
     cmp rax, LINUX_SYS_GETTID
@@ -7213,6 +7215,74 @@ kernel_user_exit_handler:
     mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov [rel kernel_user_robust_list_head], rax
     jmp .sys_ret_zero
+
+.sys_getrandom:
+    ; M237: getrandom(buf, count, flags) from RDRAND, at most 4096 bytes per
+    ; call (a short read, as Linux allows). -ENOSYS without RDRAND.
+    test qword [rbx + IRQ_FRAME_RDX_OFFSET], ~LINUX_GRND_VALID_FLAGS
+    jz .sys_getrandom_flags_ok
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
+    xor eax, eax
+    jmp .user_exit_return
+.sys_getrandom_flags_ok:
+    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test r13, r13
+    jz .sys_getrandom_store_count
+    test dword [rel cpu_info_record + CPU_INFO.leaf1_ecx], CPUID1_ECX_RDRAND
+    jnz .sys_getrandom_supported
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
+    xor eax, eax
+    jmp .user_exit_return
+.sys_getrandom_supported:
+    cmp r13, LINUX_WRITE_MAX_BYTES
+    jbe .sys_getrandom_count_ok
+    mov r13, LINUX_WRITE_MAX_BYTES
+.sys_getrandom_count_ok:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, r13
+    call kernel_user_range_writable
+    test eax, eax
+    jnz .sys_getrandom_fill
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
+    xor eax, eax
+    jmp .user_exit_return
+.sys_getrandom_fill:
+    mov r12, [rbx + IRQ_FRAME_RDI_OFFSET]
+    xor r14d, r14d                   ; bytes written
+.sys_getrandom_word:
+    cmp r14, r13
+    jae .sys_getrandom_done
+    mov ecx, RDRAND_RETRY_LIMIT
+.sys_getrandom_retry:
+    rdrand rax
+    jc .sys_getrandom_got
+    dec ecx
+    jnz .sys_getrandom_retry
+    test r14, r14
+    jnz .sys_getrandom_done          ; return the bytes already produced
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EAGAIN
+    xor eax, eax
+    jmp .user_exit_return
+.sys_getrandom_got:
+    mov rdx, r13
+    sub rdx, r14
+    cmp rdx, 8
+    jb .sys_getrandom_tail
+    mov [r12 + r14], rax
+    add r14, 8
+    jmp .sys_getrandom_word
+.sys_getrandom_tail:
+    mov [r12 + r14], al
+    shr rax, 8
+    inc r14
+    dec rdx
+    jnz .sys_getrandom_tail
+.sys_getrandom_done:
+    mov r13, r14
+.sys_getrandom_store_count:
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_ret_one:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_INIT_PID
