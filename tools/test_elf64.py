@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_ACCT,
     LINUX_SYS_VHANGUP,
     LINUX_SYS_SYSLOG,
     LINUX_SYS_SETHOSTNAME,
@@ -46,6 +47,7 @@ from elf64_model import (
     ELF64_BOOTSTRAP_TEST_STDOUT_FD,
     LINUX_EBADF,
     LINUX_EFAULT,
+    LINUX_ENOENT,
     LINUX_EPERM,
     LINUX_ENOSYS,
     LINUX_SYS_EXIT,
@@ -1541,6 +1543,14 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_VHANGUP).return_value, 0)
         state.cap_effective = 0
         self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_VHANGUP).return_value, -LINUX_EPERM)
+
+    def test_acct_has_no_accounting_file(self) -> None:
+        state = BootstrapSyscallState()
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_ACCT, arg0=0).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_ACCT, arg0=8).return_value, -LINUX_EFAULT)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_ACCT, arg0=self.TEXT_START).return_value, -LINUX_ENOENT)
+        state.cap_effective = 0
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_ACCT, arg0=0).return_value, -LINUX_EPERM)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

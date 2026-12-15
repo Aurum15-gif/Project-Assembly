@@ -7194,6 +7194,8 @@ kernel_user_exit_handler:
     je .sys_munmap
     cmp rax, LINUX_SYS_UNAME
     je .sys_uname
+    cmp rax, LINUX_SYS_ACCT
+    je .sys_acct
     cmp rax, LINUX_SYS_VHANGUP
     je .sys_vhangup
     cmp rax, LINUX_SYS_SYSLOG
@@ -7608,6 +7610,16 @@ kernel_user_exit_handler:
     mov rcx, r13
     rep movsb
     jmp .sys_ret_zero
+
+.sys_acct:
+    ; M317: acct(path) needs CAP_SYS_PACCT. acct(NULL) turns accounting
+    ; off (it is never on); any file path is read and is not found.
+    call kernel_user_caps_load
+    bt rax, LINUX_CAP_SYS_PACCT
+    jnc .sys_getrlimit_eperm
+    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 0
+    je .sys_ret_zero
+    jmp .sys_path_rdi_enoent
 
 .sys_vhangup:
     ; M316: vhangup() needs CAP_SYS_TTY_CONFIG; the console has no other

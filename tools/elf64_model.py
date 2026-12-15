@@ -776,6 +776,8 @@ LINUX_CAP_SYS_ADMIN = 21
 LINUX_CAP_SYSLOG = 34
 LINUX_CAP_SYS_TTY_CONFIG = 26
 LINUX_SYS_VHANGUP = 153
+LINUX_SYS_ACCT = 163
+LINUX_CAP_SYS_PACCT = 20
 LINUX_SYS_SYSLOG = 103
 LINUX_SYSLOG_BUFFER = 4096
 LINUX_SYS_SETHOSTNAME = 170
@@ -1256,6 +1258,14 @@ class BootstrapSyscallState:
             self.exit_status = arg0 & 0xFF
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
 
+        if syscall_number == LINUX_SYS_ACCT:
+            # M317: needs CAP_SYS_PACCT; NULL turns accounting off; no
+            # accounting file can be found.
+            if not self.cap_effective >> LINUX_CAP_SYS_PACCT & 1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+            if arg0 == 0:
+                return BootstrapSyscallResult(True, return_value=0)
+            return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))
         if syscall_number == LINUX_SYS_VHANGUP:
             # M316: needs CAP_SYS_TTY_CONFIG; nothing else holds the console.
             if not self.cap_effective >> LINUX_CAP_SYS_TTY_CONFIG & 1:

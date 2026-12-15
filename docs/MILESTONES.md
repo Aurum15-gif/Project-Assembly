@@ -329,3 +329,4 @@ Notes:
 | M314 | sethostname/setdomainname (CAP_SYS_ADMIN, at most 64 bytes, EFAULT on unreadable name) update a live utsname that uname returns | main commits |
 | M315 | syslog over an empty kernel log: SIZE_BUFFER returns 4096, READ_ALL is unprivileged and validates buf/len, other actions need CAP_SYSLOG, unknown actions EINVAL | main commits |
 | M316 | vhangup needs CAP_SYS_TTY_CONFIG (else EPERM) and otherwise succeeds on the single-session console | main commits |
+| M317 | acct needs CAP_SYS_PACCT; acct(NULL) returns 0; a path is scanned (EFAULT/ENAMETOOLONG) and otherwise ENOENT | main commits |
