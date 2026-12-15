@@ -3176,6 +3176,20 @@ class BootstrapSyscallTests(unittest.TestCase):
             -LINUX_EIO,
         )
 
+        # A live entry cannot reference an inode beyond s_inodes_count.
+        self.assertEqual(
+            linux_ext4_root_lookup(valid_block, len(valid_block), b"hello.txt", inode_count=11),
+            -LINUX_EIO,
+        )
+        self.assertEqual(
+            linux_ext4_root_lookup(valid_block, len(valid_block), b"hello.txt", inode_count=12),
+            12,
+        )
+        self.assertEqual(
+            linux_ext4_root_lookup(valid_block, len(valid_block), b"hello.txt", inode_count=-1),
+            -LINUX_EIO,
+        )
+
     def test_openat_validates_root_dirents_before_reporting_name_miss(self) -> None:
         stack = ((0x70000000, 0x70004000),)
         memory_buffer = bytearray(0x4000)
@@ -3212,6 +3226,11 @@ class BootstrapSyscallTests(unittest.TestCase):
         corrupt_type[24 + 7] = 8
         corrupt_type_state = BootstrapSyscallState(root_directory_block=bytes(corrupt_type))
         self.assertEqual(open_missing(corrupt_type_state), -LINUX_EIO)
+
+        # A live dirent that exceeds the superblock inode count is corruption,
+        # even when its name is not the component being requested.
+        inode_range_state = BootstrapSyscallState(root_inode_count=11)
+        self.assertEqual(open_missing(inode_range_state), -LINUX_EIO)
 
     def test_ext4_open_description_status_flags_and_fcntl(self) -> None:
         stack = ((0x70000000, 0x70004000),)

@@ -1251,8 +1251,11 @@ def linux_ext4_root_lookup(
     name: bytes,
     *,
     has_filetype: bool = True,
+    inode_count: int | None = None,
 ) -> int:
     """Return a root dirent inode, -ENOENT for a miss, or -EIO for bad records."""
+    if inode_count is not None and not 0 <= inode_count <= 0xFFFFFFFF:
+        return -LINUX_EIO
     if not name or len(name) > LINUX_NAME_MAX:
         return -LINUX_ENOENT
     if directory_size < 0 or directory_size > len(directory_block):
@@ -1275,6 +1278,8 @@ def linux_ext4_root_lookup(
             or name_length > LINUX_NAME_MAX
             or name_length > record_length - 8
         ):
+            return -LINUX_EIO
+        if inode and inode_count is not None and inode > inode_count:
             return -LINUX_EIO
         if inode and has_filetype and directory_block[offset + 7] > 7:
             return -LINUX_EIO
@@ -1474,6 +1479,7 @@ class BootstrapSyscallState:
     root_directory_block: bytes = field(default_factory=linux_ext4_fixture_root_directory)
     root_directory_size: int = LINUX_EXT4_ROOT_DIRECTORY_SIZE
     root_dirent_has_filetype: bool = True
+    root_inode_count: int = 0xFFFFFFFF
 
     def _fd_open(self, fd: int, kind, cloexec: bool) -> None:
         self.fds[fd] = cloexec
@@ -1657,6 +1663,7 @@ class BootstrapSyscallState:
                     self.root_directory_size,
                     part,
                     has_filetype=self.root_dirent_has_filetype,
+                    inode_count=self.root_inode_count,
                 )
                 if inode < 0:
                     return BootstrapSyscallResult(True, return_value=inode)

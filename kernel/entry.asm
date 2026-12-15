@@ -5741,6 +5741,11 @@ ext4_read_hello:
     mov dword [rel ext4_file_inode_num], 0      ; publish file only after its data is cached
     mov dword [rel ext4_dirent_has_filetype], 0
     lea rsi, [rel nvme_read_buffer]
+    ; Every active root dirent inode must refer to an allocated inode number.
+    mov eax, [rsi + EXT4_SB_INODES_COUNT]
+    cmp eax, EXT4_ROOT_INODE
+    jb .hello_fail_1
+    mov [rel ext4_inode_count], eax
     test dword [rsi + EXT4_SB_FEATURE_INCOMPAT], EXT4_FEATURE_INCOMPAT_FILETYPE
     setnz byte [rel ext4_dirent_has_filetype]
     mov eax, [rsi + EXT4_SB_INODES_PER_GROUP]
@@ -5957,8 +5962,11 @@ ext4_root_lookup:
     sub eax, 8
     cmp edx, eax
     ja .root_lookup_bad
-    cmp dword [r8], 0
-    je .root_lookup_next
+    mov eax, [r8]
+    test eax, eax
+    jz .root_lookup_next
+    cmp eax, [rel ext4_inode_count]
+    ja .root_lookup_bad
     cmp byte [rel ext4_dirent_has_filetype], 0
     je .root_lookup_compare_name
     cmp byte [r8 + 7], 7
@@ -14570,6 +14578,8 @@ ext4_lbas_per_block:
 ext4_inode_offset:
     resd 1
 ext4_dir_size:
+    resd 1
+ext4_inode_count:
     resd 1
 ext4_dirent_has_filetype:
     resd 1
