@@ -1154,7 +1154,30 @@ class BootstrapSyscallTests(unittest.TestCase):
         bad = call(iovecs((hello, 3), (0x900000, 4)), 2)
         self.assertEqual((bad.return_value, bad.output), (-14, b""))
 
-    def test_ioctl_reports_not_a_terminal(self) -> None:
+    def test_console_is_a_terminal(self) -> None:
+        low, high = 0x70000000, 0x70004000
+        memory = bytearray(high - low)
+        raw = bytes(range(36))
+        memory[0x3100:0x3124] = raw
+        stack = ((low, high),)
+        state = BootstrapSyscallState()
+        def call(fd, request, pointer):
+            return self._dispatch(state, syscall_number=16, arg0=fd, arg1=request, arg2=pointer, readable_ranges=stack, writable_ranges=stack, user_memory={low: bytes(memory)})
+        got = call(1, 0x5401, 0x70003000)
+        self.assertEqual(got.return_value, 0)
+        self.assertEqual(int.from_bytes(got.output[12:16], "little") & 2, 2)  # ICANON
+        self.assertEqual(len(got.output), 36)
+        self.assertEqual(call(0, 0x5401, 0x10).return_value, -LINUX_EFAULT)
+        win = call(2, 0x5413, 0x70003000)
+        self.assertEqual((win.return_value, win.output[:4]), (0, (24).to_bytes(2, "little") + (80).to_bytes(2, "little")))
+        self.assertEqual(call(1, 0x540F, 0x70003000).output, (1).to_bytes(4, "little"))
+        self.assertEqual(call(1, 0x5403, 0x70003100).return_value, 0)
+        self.assertEqual(call(1, 0x5401, 0x70003000).output, raw)
+        self.assertEqual(call(1, 0x5402, 0x10).return_value, -LINUX_EFAULT)
+        self.assertEqual(call(1, 0x1234, 0x70003000).return_value, -25)
+        self.assertEqual(call(5, 0x5401, 0x70003000).return_value, -9)
+
+    def test_ioctl_unknown_request_is_not_a_tty_ioctl(self) -> None:
         for fd, expected in ((0, -25), (1, -25), (2, -25), (3, -9)):
             with self.subTest(fd=fd):
                 self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=16, arg0=fd).return_value, expected)

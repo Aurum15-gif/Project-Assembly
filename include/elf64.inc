@@ -447,6 +447,15 @@ endstruc
 %define LINUX_PR_GET_NO_NEW_PRIVS 39
 %define LINUX_CAP_LAST_CAP     40
 %define LINUX_SIGNAL_MAX       64
+%define LINUX_TCGETS           0x5401
+%define LINUX_TCSETS           0x5402
+%define LINUX_TCSETSF          0x5404
+%define LINUX_TIOCGPGRP        0x540F
+%define LINUX_TIOCGWINSZ       0x5413
+%define LINUX_TERMIOS_SIZE     36
+%define LINUX_WINSIZE_SIZE     8
+%define LINUX_CONSOLE_ROWS     24
+%define LINUX_CONSOLE_COLS     80
 %define LINUX_O_CLOEXEC        0x80000
 %define LINUX_NSIG             64
 %define LINUX_SIG_IGN          1
