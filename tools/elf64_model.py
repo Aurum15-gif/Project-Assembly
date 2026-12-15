@@ -1071,6 +1071,7 @@ class BootstrapSyscallState:
     no_new_privs: int = 0
     keepcaps: int = 0
     child_subreaper: int = 0
+    thp_disable: int = 0
     timer_slack: int = 50000
     termios: bytes = LINUX_DEFAULT_TERMIOS
     # M285: descriptor table, fd -> close-on-exec flag; every open fd is
@@ -2214,8 +2215,22 @@ class BootstrapSyscallState:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             ids = self.uids if syscall_number == LINUX_SYS_GETRESUID else self.gids
             return BootstrapSyscallResult(True, return_value=0, output=b"".join(i.to_bytes(4, "little") for i in ids))
-        if syscall_number == LINUX_SYS_PRCTL and arg0 in (1, 2, 3, 4, 7, 8, 23, 29, 30, 36, 37, 38, 39):
+        if syscall_number == LINUX_SYS_PRCTL and arg0 in (1, 2, 3, 4, 7, 8, 21, 23, 29, 30, 36, 37, 38, 39, 41, 42):
             # M282: the prctl options browser sandboxes use.
+            if arg0 == 21:
+                # M303: PR_GET_SECCOMP: no seccomp filter mode yet.
+                return BootstrapSyscallResult(True, return_value=0)
+            if arg0 == 41:
+                # M303: PR_SET_THP_DISABLE / PR_GET_THP_DISABLE; unused
+                # arguments must be zero.
+                if arg2 or arg3 or arg4:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                self.thp_disable = int(arg1 != 0)
+                return BootstrapSyscallResult(True, return_value=0)
+            if arg0 == 42:
+                if arg1 or arg2 or arg3 or arg4:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                return BootstrapSyscallResult(True, return_value=self.thp_disable)
             if arg0 == 29:
                 # M302: PR_SET_TIMERSLACK (0 restores the 50 us default) and
                 # PR_GET_TIMERSLACK.
