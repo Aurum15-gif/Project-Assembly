@@ -697,6 +697,7 @@ LINUX_ARCH_SET_FS = 0x1002
 LINUX_ARCH_GET_FS = 0x1003
 LINUX_EPERM = 1
 LINUX_EINVAL = 22
+LINUX_EBUSY = 16
 LINUX_SYS_CLOCK_GETTIME = 228
 LINUX_MONOTONIC_CLOCKS = (1, 4, 7)
 LINUX_CLOCK_REALTIME = 0
@@ -758,6 +759,7 @@ LINUX_SYS_SETREGID = 114
 LINUX_SYS_SETRESUID = 117
 LINUX_SYS_SETFSUID = 122
 LINUX_SYS_SETFSGID = 123
+LINUX_SYS_RSEQ = 334
 LINUX_SYS_SETRESGID = 119
 LINUX_GROUPS_CAPACITY = 32
 LINUX_CAP_SETGID = 6
@@ -1059,6 +1061,7 @@ class BootstrapSyscallState:
     gids: list = field(default_factory=lambda: [0, 0, 0])
     groups: list = field(default_factory=list)
     fsids: list = field(default_factory=lambda: [0, 0])
+    rseq: tuple = (0, 0, 0)
     personality: int = 0
     cap_effective: int = (0x1FF << 32) | 0xFFFFFFFF
     cap_permitted: int = (0x1FF << 32) | 0xFFFFFFFF
@@ -1813,6 +1816,32 @@ class BootstrapSyscallState:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+        if syscall_number == LINUX_SYS_RSEQ:
+            # M300: rseq(ptr, len, flags, sig) registers one 32-byte-aligned
+            # area of at least 32 bytes; flag 1 unregisters it. On register
+            # cpu_id_start and cpu_id (CPU 0) are written: output is 8 zeros.
+            ptr, length, flags, sig = arg0, arg1 & 0xFFFFFFFF, arg2 & 0xFFFFFFFF, arg3 & 0xFFFFFFFF
+            if flags & ~1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if flags:
+                if self.rseq[0] == 0 or self.rseq[0] != ptr or self.rseq[1] != length:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                if self.rseq[2] != sig:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+                self.rseq = (0, 0, 0)
+                return BootstrapSyscallResult(True, return_value=0)
+            if self.rseq[0]:
+                if self.rseq[0] != ptr or self.rseq[1] != length:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                if self.rseq[2] != sig:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBUSY)
+            if length < 32 or ptr & 31 or ptr == 0:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if not any(low <= ptr and ptr + length <= high for low, high in writable_ranges):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            self.rseq = (ptr, length, sig)
+            return BootstrapSyscallResult(True, return_value=0, output=bytes(8))
         if syscall_number in (LINUX_SYS_SETFSUID, LINUX_SYS_SETFSGID):
             # M299: setfsuid/setfsgid(id) always return the old filesystem
             # ID. It changes with CAP_SETUID/CAP_SETGID or when id is the
