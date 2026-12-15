@@ -7301,6 +7301,10 @@ kernel_user_exit_handler:
     je .sys_lseek                    ; M258: positional I/O cannot seek a terminal
     cmp rax, LINUX_SYS_PWRITE64
     je .sys_lseek
+    cmp rax, LINUX_SYS_PREADV
+    je .sys_preadv
+    cmp rax, LINUX_SYS_PWRITEV
+    je .sys_preadv
     cmp rax, LINUX_SYS_READV
     je .sys_readv
     cmp rax, LINUX_SYS_KILL
@@ -9253,6 +9257,11 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     jmp .sys_ret_zero
 
+.sys_preadv:
+    ; M312: preadv/pwritev(fd, iov, count, pos): a negative position is
+    ; -EINVAL; then the fd rules of lseek (-EBADF, else -ESPIPE).
+    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], 0
+    jl .sys_dup_einval
 .sys_lseek:
     ; M246: the standard fds are a terminal, which cannot seek.
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]

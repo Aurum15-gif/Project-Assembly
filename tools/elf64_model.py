@@ -785,6 +785,8 @@ LINUX_SYS_GETTIMEOFDAY = 96
 LINUX_SYS_CLOCK_NANOSLEEP = 230
 LINUX_SYS_PREAD64 = 17
 LINUX_SYS_PWRITE64 = 18
+LINUX_SYS_PREADV = 295
+LINUX_SYS_PWRITEV = 296
 LINUX_SYS_READV = 19
 LINUX_SYS_KILL = 62
 LINUX_SYS_TKILL = 200
@@ -1347,6 +1349,14 @@ class BootstrapSyscallState:
             self.exited = True
             self.exit_status = 128 + signal
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
+        if syscall_number in (LINUX_SYS_PREADV, LINUX_SYS_PWRITEV):
+            # M312: preadv/pwritev(fd, iov, count, pos): a negative position
+            # is -EINVAL, then -EBADF, then -ESPIPE (nothing open can seek).
+            if arg3 >= 1 << 63:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg0 not in self.fds:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
         if syscall_number in (LINUX_SYS_PREAD64, LINUX_SYS_PWRITE64):
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
