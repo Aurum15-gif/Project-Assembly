@@ -839,6 +839,12 @@ class QemuBootHarnessTests(unittest.TestCase):
                     READY_PRINTF_PLACEHOLDER
                     sleep 20
                     ;;
+                ready-followup)
+                    READY_PRINTF_PLACEHOLDER
+                    sleep 0.1
+                    printf '%s\\n' 'PA_FAKE_FOLLOWUP_OK' >> "$SERIAL"
+                    sleep 20
+                    ;;
                 incomplete)
                     printf '%s\\n' 'Project Assembly: kernel reached idle loop' > "$SERIAL"
                     sleep 20
@@ -903,6 +909,52 @@ class QemuBootHarnessTests(unittest.TestCase):
         result = self._run_fake("ready")
         self.assertTrue(result.success, result.detail)
         self.assertEqual(result.status, "READY")
+
+    def test_fake_qemu_waits_for_requested_post_ready_markers(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            qemu, code, vars_template, esp = self._fixture(root)
+            result = run_boot_test(
+                qemu=str(qemu),
+                ovmf_code=code,
+                ovmf_vars=vars_template,
+                esp=esp,
+                serial_log=root / "serial.log",
+                stderr_log=root / "stderr.log",
+                timeout_seconds=1.0,
+                process_env={
+                    **os.environ,
+                    "ASSEMBLY_FAKE_QEMU_BEHAVIOR": "ready-followup",
+                },
+                required_followup_markers=("PA_FAKE_FOLLOWUP_OK",),
+                followup_timeout_seconds=0.5,
+            )
+        self.assertTrue(result.success, result.detail)
+        self.assertEqual(result.status, "READY")
+        self.assertIn("PA_FAKE_FOLLOWUP_OK", result.serial_log.read_text(encoding="utf-8"))
+
+    def test_fake_qemu_reports_ready_when_followup_marker_never_arrives(self):
+        with tempfile.TemporaryDirectory() as temporary:
+            root = Path(temporary)
+            qemu, code, vars_template, esp = self._fixture(root)
+            result = run_boot_test(
+                qemu=str(qemu),
+                ovmf_code=code,
+                ovmf_vars=vars_template,
+                esp=esp,
+                serial_log=root / "serial.log",
+                stderr_log=root / "stderr.log",
+                timeout_seconds=1.0,
+                process_env={
+                    **os.environ,
+                    "ASSEMBLY_FAKE_QEMU_BEHAVIOR": "ready",
+                },
+                required_followup_markers=("PA_FAKE_MISSING_OK",),
+                followup_timeout_seconds=0.1,
+            )
+        self.assertTrue(result.success, result.detail)
+        self.assertEqual(result.status, "READY")
+        self.assertIn("PA_FAKE_MISSING_OK", result.detail)
 
     def test_fake_qemu_idle_marker_without_progress_is_failure(self):
         result = self._run_fake("incomplete")

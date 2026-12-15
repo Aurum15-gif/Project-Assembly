@@ -14,8 +14,10 @@ Scope
   copying it into the private run directory and stamping only the LBA 0
   signature. Never mutate the fixture source.
 - Add an opt-in BusyBox QEMU runner which requires the ordered markers emitted
-  by the ext4 shell script. The host regression suite tests marker ordering,
-  image validation, pass/fail classification, and the baseline diagnostic.
+  by the ext4 shell script, including a bounded 10-second window after kernel
+  READY so output emitted just after readiness is not missed. The host
+  regression suite tests follow-up output, marker ordering, image validation,
+  pass/fail classification, and the baseline diagnostic.
 
 Current baseline
 - The kernel reaches its normal READY path and runs only the embedded static

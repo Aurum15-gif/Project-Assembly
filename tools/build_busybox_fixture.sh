@@ -30,7 +30,12 @@ tar -xjf "$ARCHIVE" --strip-components=1 -C "$SOURCE"
     sed -i 's/^# CONFIG_STATIC is not set$/CONFIG_STATIC=y/' .config
     make oldconfig </dev/null
     grep -qx 'CONFIG_STATIC=y' .config
-    make -j"$(getconf _NPROCESSORS_ONLN)" busybox
+    jobs="${JOBS:-4}"
+    if [[ ! "$jobs" =~ ^[1-9][0-9]*$ ]]; then
+        printf 'JOBS must be a positive integer.\n' >&2
+        exit 1
+    fi
+    make -j"$jobs" busybox
 )
 
 "$SOURCE/busybox" --list | grep -qx 'sh'

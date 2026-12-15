@@ -98,6 +98,8 @@ def run_busybox_test(
         stderr_log=stderr_log,
         timeout_seconds=timeout_seconds,
         nvme_image=image,
+        required_followup_markers=BUSYBOX_SCRIPT_MARKERS,
+        followup_timeout_seconds=10.0,
     )
     if not boot.success:
         return BusyBoxTestResult(
