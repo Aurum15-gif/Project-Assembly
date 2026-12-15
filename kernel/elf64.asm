@@ -2866,6 +2866,7 @@ kernel_elf64_test_image:
     dd ELF64_BOOTSTRAP_TEST_FILE_VA
     db 0xB9
     dd ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH
+    db 0xFC                               ; cld
     db 0xF3, 0xA6, 0x74, 0x02, 0x0F, 0x0B ; reject any byte mismatch
     db 0xBF
     dd ELF64_BOOTSTRAP_TEST_STDOUT_FD

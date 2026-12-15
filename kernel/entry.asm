@@ -10351,6 +10351,7 @@ kernel_user_exit_handler:
     test edx, 1
     jz .sys_fcntl_getfl_store
     or eax, LINUX_O_NONBLOCK
+    jmp .sys_fcntl_getfl_store
 .sys_fcntl_getfl_file:
     xor eax, eax
 .sys_fcntl_getfl_store:

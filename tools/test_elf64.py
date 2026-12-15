@@ -886,7 +886,7 @@ class BootstrapSyscallTests(unittest.TestCase):
     PROCESS_ROOT_PA = 0x900000
     TEXT_START = ELF64_BOOTSTRAP_TEST_ENTRY_VA
     TEXT_END = ELF64_BOOTSTRAP_TEST_ENTRY_VA + ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE
-    TEXT = (bytes(0x300) + ELF64_BOOTSTRAP_TEST_HELLO_BUFFER + b"/hello.txt\\0" + ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA + b"Project Assembly: CPL3 ext4 open/read verified /hello.txt\\r\\n")
+    TEXT = (bytes(0x300) + ELF64_BOOTSTRAP_TEST_HELLO_BUFFER + b"/hello.txt\0" + ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA + b"Project Assembly: CPL3 ext4 open/read verified /hello.txt\r\n")
 
     def _dispatch(self, state, **overrides):
         args = {
@@ -910,7 +910,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x37F)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x254)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x255)
         exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
         self.assertEqual(exited.exit_status, 42)
         self.assertTrue(state.exited)
@@ -2825,7 +2825,7 @@ class BootstrapSyscallTests(unittest.TestCase):
 
     def test_ext4_hello_open_read_shared_offset_and_close(self) -> None:
         stack = ((0x70000000, 0x70004000),)
-        memory = {0x70000000: b"/hello.txt\\0"}
+        memory = {0x70000000: b"/hello.txt\0"}
         state = BootstrapSyscallState()
         opened = self._dispatch(
             state, syscall_number=LINUX_SYS_OPEN, arg0=0x70000000, arg1=0,
@@ -2850,7 +2850,7 @@ class BootstrapSyscallTests(unittest.TestCase):
 
     def test_openat_cwd_cloexec_and_read_only_error_paths(self) -> None:
         stack = ((0x70000000, 0x70004000),)
-        memory = {0x70000000: b"/hello.txt\\0"}
+        memory = {0x70000000: b"/hello.txt\0"}
         state = BootstrapSyscallState()
         opened = self._dispatch(
             state, syscall_number=LINUX_SYS_OPENAT,
@@ -2864,7 +2864,7 @@ class BootstrapSyscallTests(unittest.TestCase):
             self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=LINUX_SYS_OPEN, arg0=0x70000000, arg1=flags, readable_ranges=stack, user_memory=memory).return_value, -LINUX_EROFS)
         self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=LINUX_SYS_OPEN, arg0=0x70000000, arg1=0x40, readable_ranges=stack, user_memory=memory).return_value, -LINUX_EINVAL)
         self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=LINUX_SYS_OPENAT, arg0=5, arg1=0x70000000, readable_ranges=stack, user_memory=memory).return_value, -LINUX_EBADF)
-        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=LINUX_SYS_OPEN, arg0=0x70000000, readable_ranges=stack, user_memory={0x70000000: b"/missing\\0"}).return_value, -LINUX_ENOENT)
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=LINUX_SYS_OPEN, arg0=0x70000000, readable_ranges=stack, user_memory={0x70000000: b"/missing\0"}).return_value, -LINUX_ENOENT)
 
     def test_path_lookups_fail_without_a_filesystem(self) -> None:
         for number in (LINUX_SYS_OPEN, 21, 89, LINUX_SYS_OPENAT, 267, 269):
@@ -2875,7 +2875,7 @@ class BootstrapSyscallTests(unittest.TestCase):
                     path = {"arg0": LINUX_AT_FDCWD & ((1 << 64) - 1), "arg1": 0x9000, "arg2": 0}
                 else:
                     path = {"arg0": 0x9000, "arg1": 0x9000}
-                self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=number, readable_ranges=((0x9000, 0x9004),), user_memory={0x9000: b"/x\\0\\0"}, **path).return_value, -2)
+                self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=number, readable_ranges=((0x9000, 0x9004),), user_memory={0x9000: b"/x\0\0"}, **path).return_value, -2)
         for fd, expected in ((0, 0), (1, 0), (2, 0), (3, -9), (-1 & 0xFFFFFFFFFFFFFFFF, -9)):
             with self.subTest(fd=fd):
                 self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=3, arg0=fd).return_value, expected)
