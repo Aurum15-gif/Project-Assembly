@@ -744,7 +744,9 @@ LINUX_WRITE_MAX_BYTES = 4096
 LINUX_SYS_PRLIMIT64 = 302
 LINUX_SYS_GETCWD = 79
 LINUX_ENOENT = 2
-LINUX_NO_FS_PATH_SYSCALLS = (2, 21, 89, 257, 267, 269)  # open access readlink openat readlinkat faccessat
+LINUX_NO_FS_PATH_SYSCALLS = (2, 21, 80, 89, 257, 267, 269)  # open access chdir readlink openat readlinkat faccessat
+LINUX_SYS_FCHDIR = 81
+LINUX_ENOTDIR = 20
 LINUX_SYS_CLOSE = 3
 LINUX_SYS_READ = 0
 LINUX_SYS_FUTEX = 202
@@ -1790,6 +1792,11 @@ class BootstrapSyscallState:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+        if syscall_number == LINUX_SYS_FCHDIR:
+            # M291: no descriptor names a directory.
+            if arg0 not in self.fds:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
         if syscall_number == LINUX_SYS_FTRUNCATE:
             # M290: no descriptor names a regular file, so -EINVAL.
             if arg0 not in self.fds:
