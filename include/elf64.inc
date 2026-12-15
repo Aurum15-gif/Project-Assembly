@@ -395,6 +395,12 @@ endstruc
 %define LINUX_SYS_POLL         7
 %define LINUX_SYS_GETRUSAGE    98
 %define LINUX_SYS_FCNTL        72
+%define LINUX_SYS_SYSINFO      99
+%define LINUX_SYSINFO_SIZE     112
+%define LINUX_SYSINFO_TOTALRAM_OFFSET 32
+%define LINUX_SYSINFO_FREERAM_OFFSET  40
+%define LINUX_SYSINFO_PROCS_OFFSET    80
+%define LINUX_SYSINFO_MEM_UNIT_OFFSET 104
 %define LINUX_F_GETFD          1
 %define LINUX_F_SETFD          2
 %define LINUX_F_GETFL          3

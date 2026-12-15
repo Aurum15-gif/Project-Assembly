@@ -7113,6 +7113,8 @@ kernel_user_exit_handler:
     je .sys_getrusage
     cmp rax, LINUX_SYS_FCNTL
     je .sys_fcntl
+    cmp rax, LINUX_SYS_SYSINFO
+    je .sys_sysinfo
     cmp rax, LINUX_SYS_UMASK
     je .sys_umask
     cmp rax, LINUX_SYS_SCHED_GETAFFINITY
@@ -7388,6 +7390,39 @@ kernel_user_exit_handler:
     mov dword [r13 + LINUX_STAT_MODE_OFFSET], LINUX_TTY_MODE
     mov qword [r13 + LINUX_STAT_RDEV_OFFSET], LINUX_TTY_RDEV
     mov qword [r13 + LINUX_STAT_BLKSIZE_OFFSET], LINUX_TTY_BLKSIZE
+    jmp .sys_ret_zero
+
+.sys_sysinfo:
+    ; M253: sysinfo(info): uptime from the calibrated TSC (0 if uncalibrated),
+    ; RAM totals from the page allocator in page units, one process.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov esi, LINUX_SYSINFO_SIZE
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rdi, r13
+    xor eax, eax
+    mov ecx, LINUX_SYSINFO_SIZE
+    cld
+    rep stosb
+    mov rcx, [rel kernel_tsc_hz]
+    test rcx, rcx
+    jz .sys_sysinfo_memory
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    sub rax, [rel kernel_tsc_base]
+    xor edx, edx
+    div rcx
+    mov [r13], rax
+.sys_sysinfo_memory:
+    mov rax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.total_pages]
+    mov [r13 + LINUX_SYSINFO_TOTALRAM_OFFSET], rax
+    mov rax, [rel page_allocator_info_record + PAGE_ALLOCATOR_INFO.free_pages]
+    mov [r13 + LINUX_SYSINFO_FREERAM_OFFSET], rax
+    mov word [r13 + LINUX_SYSINFO_PROCS_OFFSET], 1
+    mov dword [r13 + LINUX_SYSINFO_MEM_UNIT_OFFSET], ELF64_PAGE_SIZE
     jmp .sys_ret_zero
 
 .sys_fcntl:

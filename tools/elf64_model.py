@@ -752,6 +752,18 @@ LINUX_SYS_SIGALTSTACK = 131
 LINUX_SYS_POLL = 7
 LINUX_SYS_GETRUSAGE = 98
 LINUX_SYS_FCNTL = 72
+LINUX_SYS_SYSINFO = 99
+LINUX_SYSINFO_SIZE = 112
+
+
+def linux_sysinfo_bytes(uptime: int, total_pages: int, free_pages: int) -> bytes:
+    buf = bytearray(LINUX_SYSINFO_SIZE)
+    buf[0:8] = uptime.to_bytes(8, "little")
+    buf[32:40] = total_pages.to_bytes(8, "little")
+    buf[40:48] = free_pages.to_bytes(8, "little")
+    buf[80:82] = (1).to_bytes(2, "little")  # procs
+    buf[104:108] = (4096).to_bytes(4, "little")  # mem_unit: one page
+    return bytes(buf)
 LINUX_F_GETFD = 1
 LINUX_F_SETFD = 2
 LINUX_F_GETFL = 3
@@ -829,6 +841,8 @@ class BootstrapSyscallState:
     clear_child_tid: int = 0
     robust_list_head: int = 0
     umask: int = 0o022
+    total_pages: int = 0
+    free_pages: int = 0
     altstack: tuple[int, int, int] = (0, 2, 0)  # (ss_sp, ss_flags, ss_size); SS_DISABLE
     rdrand_available: bool = True
 
@@ -1020,6 +1034,12 @@ class BootstrapSyscallState:
             return BootstrapSyscallResult(True, return_value=self.current_break)
         if syscall_number in LINUX_NO_FS_PATH_SYSCALLS:
             return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+        if syscall_number == LINUX_SYS_SYSINFO:
+            for start, limit in writable_ranges:
+                if start <= arg0 and arg0 + LINUX_SYSINFO_SIZE <= limit:
+                    uptime = (self.monotonic_ns or 0) // 1_000_000_000
+                    return BootstrapSyscallResult(True, return_value=0, output=linux_sysinfo_bytes(uptime, self.total_pages, self.free_pages))
+            return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_FCNTL:
             if arg0 not in (0, 1, 2):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
