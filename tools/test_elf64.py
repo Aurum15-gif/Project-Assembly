@@ -6,6 +6,8 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_FACCESSAT2,
+    LINUX_SYS_FCHMODAT2,
     LINUX_ESTALE,
     LINUX_SYS_NAME_TO_HANDLE_AT,
     LINUX_SYS_OPEN_BY_HANDLE_AT,
@@ -1871,6 +1873,17 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(LINUX_SYS_OPEN_BY_HANDLE_AT, arg0=9, arg1=0x7000_0000), -LINUX_EBADF)
         state.cap_effective = 0
         self.assertEqual(call(LINUX_SYS_OPEN_BY_HANDLE_AT, arg0=1, arg1=0x7000_0000), -LINUX_EPERM)
+
+    def test_faccessat2_and_fchmodat2(self) -> None:
+        state = BootstrapSyscallState()
+        path = {0x7000_0000: b"/bin/sh\0" + bytes(0xFF8)}
+        call = lambda number, **kw: self._dispatch(state, syscall_number=number, readable_ranges=((0x7000_0000, 0x7000_1000),), user_memory=path, **{"arg2": 0, **kw}).return_value
+        self.assertEqual(call(LINUX_SYS_FACCESSAT2, arg1=0x7000_0000, arg2=4, arg3=0x200), -LINUX_ENOENT)
+        self.assertEqual(call(LINUX_SYS_FACCESSAT2, arg1=0x7000_0000, arg2=8), -LINUX_EINVAL)
+        self.assertEqual(call(LINUX_SYS_FACCESSAT2, arg1=0x7000_0000, arg3=0x400), -LINUX_EINVAL)
+        self.assertEqual(call(LINUX_SYS_FCHMODAT2, arg1=0x7000_0000, arg2=0o644, arg3=0x100), -LINUX_ENOENT)
+        self.assertEqual(call(LINUX_SYS_FCHMODAT2, arg1=0x7000_0000, arg3=0x200), -LINUX_EINVAL)
+        self.assertEqual(call(LINUX_SYS_FCHMODAT2, arg1=0x6000_0000), -LINUX_EFAULT)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

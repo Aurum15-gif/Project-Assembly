@@ -747,6 +747,8 @@ LINUX_SYS_QUOTACTL = 179
 LINUX_SYS_USELIB = 134
 LINUX_SYS_USTAT = 136
 LINUX_SYS_SYSFS = 139
+LINUX_SYS_FACCESSAT2 = 439
+LINUX_SYS_FCHMODAT2 = 452
 LINUX_SYS_NAME_TO_HANDLE_AT = 303
 LINUX_SYS_OPEN_BY_HANDLE_AT = 304
 LINUX_CAP_DAC_READ_SEARCH = 2
@@ -2823,6 +2825,12 @@ class BootstrapSyscallState:
             if not any(low <= arg1 and arg1 + 8 <= high for low, high in readable_ranges):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             return BootstrapSyscallResult(True, return_value=-LINUX_ESTALE)
+        if syscall_number in (LINUX_SYS_FACCESSAT2, LINUX_SYS_FCHMODAT2):
+            # M342: flag checks, then the path finds no file.
+            access = syscall_number == LINUX_SYS_FACCESSAT2
+            if (access and arg2 & 0xFFFFFFFF & ~7) or arg3 & 0xFFFFFFFF & ~(0x1300 if access else 0x1100):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg1, readable_ranges, user_memory))
         if syscall_number == LINUX_SYS_SYSFS:
             # M340: no filesystem types are registered.
             option = arg0 & 0xFFFFFFFF

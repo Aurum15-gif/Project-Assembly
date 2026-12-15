@@ -354,3 +354,4 @@ Notes:
 | M339 | uselib (path lookup to -ENOENT) and ustat (-EINVAL, no block devices) | main commits |
 | M340 | sysfs with no registered filesystem types | main commits |
 | M341 | name_to_handle_at (-ENOENT) and open_by_handle_at (CAP_DAC_READ_SEARCH, -EBADF, -ESTALE) | main commits |
+| M342 | faccessat2 and fchmodat2 (mode/flag -EINVAL, then path -ENOENT) | main commits |
