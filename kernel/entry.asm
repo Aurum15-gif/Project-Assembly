@@ -7161,6 +7161,8 @@ kernel_user_exit_handler:
     je .sys_statx
     cmp rax, LINUX_SYS_GETCPU
     je .sys_getcpu
+    cmp rax, LINUX_SYS_MEMBARRIER
+    je .sys_membarrier
     cmp rax, LINUX_SYS_WAITID
     je .sys_waitid
     cmp rax, LINUX_SYS_SETRLIMIT
@@ -7433,6 +7435,34 @@ kernel_user_exit_handler:
     jmp .sys_ret_one
 .sys_ret_enoent:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOENT
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_membarrier:
+    ; M273: membarrier(cmd, flags, cpu_id). One CPU, so a valid barrier is
+    ; already satisfied. QUERY lists GLOBAL and PRIVATE_EXPEDITED (which
+    ; needs registration first, else -EPERM); other commands -EINVAL.
+    cmp dword [rbx + IRQ_FRAME_RSI_OFFSET], 0
+    jne .sys_dup_einval
+    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test eax, eax
+    jnz .sys_membarrier_not_query
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_MEMBARRIER_SUPPORTED
+    xor eax, eax
+    jmp .user_exit_return
+.sys_membarrier_not_query:
+    cmp eax, LINUX_MEMBARRIER_CMD_GLOBAL
+    je .sys_ret_zero
+    cmp eax, LINUX_MEMBARRIER_CMD_REGISTER_PRIVATE_EXPEDITED
+    jne .sys_membarrier_not_register
+    mov byte [rel kernel_user_membarrier_registered], 1
+    jmp .sys_ret_zero
+.sys_membarrier_not_register:
+    cmp eax, LINUX_MEMBARRIER_CMD_PRIVATE_EXPEDITED
+    jne .sys_dup_einval
+    cmp byte [rel kernel_user_membarrier_registered], 0
+    jne .sys_ret_zero
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EPERM
     xor eax, eax
     jmp .user_exit_return
 
@@ -9530,6 +9560,7 @@ kernel_user_altstack_new_flags: resd 1
 kernel_user_umask_xor: resd 1
 kernel_user_nice: resd 1
 kernel_user_comm_set: resb 1
+kernel_user_membarrier_registered: resb 1
 alignb 8
 kernel_user_comm: resb LINUX_TASK_COMM_LEN
 alignb 16
