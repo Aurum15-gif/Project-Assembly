@@ -232,3 +232,5 @@ path is present but remains unexecuted here because QEMU/OVMF and the local
 repository checkout are unavailable.
 
 The directory `lseek` reference-model regression was added but not run here; the assembly path also remains unassembled and unexecuted because this environment has no local checkout, NASM, QEMU, or OVMF.
+
+A standalone directory-cookie probe passed 17 assertions for valid record boundaries, rejected unaligned/out-of-range offsets, signed overflow, `SEEK_SET`/`CUR`/`END` arithmetic, and malformed trailing record rejection before accepting `SEEK_SET 0`. It is supplemental and is not the repository reference-model test suite.
