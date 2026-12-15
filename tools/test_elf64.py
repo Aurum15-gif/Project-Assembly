@@ -713,7 +713,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x1C8)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x17A)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x19C)
         exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
         self.assertEqual(exited.exit_status, 42)
         self.assertTrue(state.exited)
@@ -821,6 +821,33 @@ class BootstrapSyscallTests(unittest.TestCase):
         for fd, expected in ((0, -25), (1, -25), (2, -25), (3, -9)):
             with self.subTest(fd=fd):
                 self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=16, arg0=fd).return_value, expected)
+
+    def test_signal_state_is_recorded_without_delivery(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        state = BootstrapSyscallState()
+        act = lambda sig, new, old=0, size=8: self._dispatch(
+            state, syscall_number=13, arg0=sig, arg1=new, arg2=old, arg3=size, writable_ranges=stack)
+        self.assertEqual(act(2, (0x401000, 0x04000000, 0x401010, 0)).return_value, 0)
+        old = act(2, None, old=0x70003000)
+        self.assertEqual(old.output[:8], (0x401000).to_bytes(8, "little"))
+        self.assertEqual(act(9, (1, 0, 0, 0)).return_value, -22)
+        self.assertEqual(act(19, (1, 0, 0, 0)).return_value, -22)
+        self.assertEqual(act(9, None, old=0x70003000).return_value, 0)
+        self.assertEqual(act(0, None).return_value, -22)
+        self.assertEqual(act(65, None).return_value, -22)
+        self.assertEqual(act(2, None, size=4).return_value, -22)
+        self.assertEqual(act(2, None, old=0x400000).return_value, -14)
+        mask = lambda how, new, old=0: self._dispatch(
+            state, syscall_number=14, arg0=how, arg1=new, arg2=old, arg3=8, writable_ranges=stack)
+        self.assertEqual(mask(0, (1 << 1) | (1 << 8) | (1 << 18)).return_value, 0)
+        self.assertEqual(state.sigmask, 1 << 1)
+        self.assertEqual(mask(0, 1 << 14).return_value, 0)
+        self.assertEqual(mask(1, 1 << 1).return_value, 0)
+        self.assertEqual(state.sigmask, 1 << 14)
+        self.assertEqual(mask(2, 1 << 3, old=0x70003000).output, (1 << 14).to_bytes(8, "little"))
+        self.assertEqual(state.sigmask, 1 << 3)
+        self.assertEqual(mask(7, 0).return_value, -22)
+        self.assertEqual(mask(7, None, old=0x70003000).return_value, 0)
 
     def test_uname_fills_a_writable_buffer_or_faults(self) -> None:
         stack = (0x70000000, 0x70004000)
