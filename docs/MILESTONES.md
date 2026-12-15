@@ -374,3 +374,4 @@ Notes:
 | M359 | preadv2 / pwritev2 (unknown RWF flags -EOPNOTSUPP, pos -1 is readv/writev, else preadv/pwritev rules) | main commits |
 | M360 | epoll argument checks (create size/flags -EINVAL, fds -EBADF, non-epoll fd -EINVAL; instances not yet, -ENOSYS) | main commits |
 | M361 | inotify argument checks (init1 flags and empty masks -EINVAL, fds -EBADF, non-inotify fd -EINVAL; instances not yet, -ENOSYS) | main commits |
+| M362 | fanotify argument checks (CAP_SYS_ADMIN -EPERM, init flags -EINVAL, mark fds -EBADF/-EINVAL; groups not yet, -ENOSYS) | main commits |

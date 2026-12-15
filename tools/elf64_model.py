@@ -779,6 +779,8 @@ LINUX_SYS_INOTIFY_INIT = 253
 LINUX_SYS_INOTIFY_INIT1 = 294
 LINUX_SYS_INOTIFY_ADD_WATCH = 254
 LINUX_SYS_INOTIFY_RM_WATCH = 255
+LINUX_SYS_FANOTIFY_INIT = 300
+LINUX_SYS_FANOTIFY_MARK = 301
 LINUX_SYS_LANDLOCK_CREATE_RULESET = 444
 LINUX_SYS_LANDLOCK_RESTRICT_SELF = 446
 LINUX_SYS_LISTMOUNT = 458
@@ -1620,6 +1622,17 @@ class BootstrapSyscallState:
             self.exited = True
             self.exit_status = 128 + signal
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
+        if syscall_number == LINUX_SYS_FANOTIFY_INIT:
+            # M362: CAP_SYS_ADMIN, flags; groups not implemented yet.
+            if not self.cap_effective >> LINUX_CAP_SYS_ADMIN & 1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+            if arg0 & 0xFFFFFFFF & ~0x3FFF:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            return BootstrapSyscallResult(True, return_value=-LINUX_ENOSYS)
+        if syscall_number == LINUX_SYS_FANOTIFY_MARK:
+            if arg0 not in self.fds:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
         if syscall_number in (LINUX_SYS_INOTIFY_INIT, LINUX_SYS_INOTIFY_INIT1):
             # M361: argument checks; instances not implemented yet.
             if syscall_number == LINUX_SYS_INOTIFY_INIT1 and arg0 & 0xFFFFFFFF & ~(LINUX_O_CLOEXEC | LINUX_O_NONBLOCK):
