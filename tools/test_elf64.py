@@ -870,6 +870,23 @@ class BootstrapSyscallTests(unittest.TestCase):
                 bad = self._dispatch(BootstrapSyscallState(), syscall_number=63, arg0=address, writable_ranges=(stack,))
                 self.assertEqual(bad.return_value, -LINUX_EFAULT)
 
+    def test_kill_family_probes_the_single_process(self) -> None:
+        def call(number, *args):
+            names = ("arg0", "arg1", "arg2")
+            return self._dispatch(BootstrapSyscallState(), syscall_number=number, **dict(zip(names, args))).return_value
+        minus_one = (1 << 64) - 1
+        for pid in (0, 1, minus_one):
+            with self.subTest(pid=pid):
+                self.assertEqual(call(62, pid, 0, 0), 0)
+        self.assertEqual(call(62, 2, 0, 0), -3)
+        self.assertEqual(call(62, 1, 65, 0), -22)
+        self.assertEqual(call(62, 1, 15, 0), -38)
+        self.assertEqual(call(200, 1, 0, 0), 0)
+        self.assertEqual(call(200, 0, 0, 0), -3)
+        self.assertEqual(call(234, 1, 1, 0), 0)
+        self.assertEqual(call(234, 1, 2, 0), -3)
+        self.assertEqual(call(234, 1, 1, 6), -38)
+
     def test_positional_io_and_readv_on_the_terminal(self) -> None:
         for number in (17, 18):
             with self.subTest(number=number):

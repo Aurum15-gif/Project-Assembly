@@ -761,6 +761,10 @@ LINUX_SYS_CLOCK_NANOSLEEP = 230
 LINUX_SYS_PREAD64 = 17
 LINUX_SYS_PWRITE64 = 18
 LINUX_SYS_READV = 19
+LINUX_SYS_KILL = 62
+LINUX_SYS_TKILL = 200
+LINUX_SYS_TGKILL = 234
+LINUX_NSIG = 64
 LINUX_TIMER_ABSTIME = 1
 LINUX_USER_HZ = 100
 LINUX_TMS_SIZE = 32
@@ -988,6 +992,19 @@ class BootstrapSyscallState:
             return BootstrapSyscallResult(True, return_value=0, output=old.to_bytes(8, "little") if arg2 else b"")
         if syscall_number == LINUX_SYS_SCHED_YIELD:
             return BootstrapSyscallResult(True, return_value=0)
+        if syscall_number in (LINUX_SYS_KILL, LINUX_SYS_TKILL, LINUX_SYS_TGKILL):
+            if syscall_number == LINUX_SYS_TGKILL:
+                targets, signal = (arg0, arg1), arg2
+            else:
+                targets, signal = (arg0,), arg1
+            if signal > LINUX_NSIG:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            allowed = (LINUX_INIT_PID,) if syscall_number != LINUX_SYS_KILL else (0, LINUX_INIT_PID, (1 << 64) - 1)
+            if any(target not in allowed for target in targets):
+                return BootstrapSyscallResult(True, return_value=-LINUX_ESRCH)
+            if signal == 0:
+                return BootstrapSyscallResult(True, return_value=0)
+            return BootstrapSyscallResult(True, return_value=-LINUX_ENOSYS)
         if syscall_number in (LINUX_SYS_PREAD64, LINUX_SYS_PWRITE64):
             if arg0 not in (0, 1, 2):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)

@@ -7131,6 +7131,12 @@ kernel_user_exit_handler:
     je .sys_lseek
     cmp rax, LINUX_SYS_READV
     je .sys_readv
+    cmp rax, LINUX_SYS_KILL
+    je .sys_kill
+    cmp rax, LINUX_SYS_TKILL
+    je .sys_tkill
+    cmp rax, LINUX_SYS_TGKILL
+    je .sys_tgkill
     cmp rax, LINUX_SYS_GETPGRP
     je .sys_ret_init_pid
     cmp rax, LINUX_SYS_GETPGID
@@ -7898,6 +7904,46 @@ kernel_user_exit_handler:
     test qword [rbx + IRQ_FRAME_RDI_OFFSET], ELF64_PAGE_SIZE - 1
     jz .sys_ret_zero
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_kill:
+    ; M259: kill/tkill/tgkill can only name the single process (pid/tid 1;
+    ; kill also takes 0 and -1). Signal 0 probes existence; real signals
+    ; return -ENOSYS until delivery exists (M230 records handlers only).
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test rax, rax
+    jz .sys_kill_signal
+    cmp rax, -1
+    je .sys_kill_signal
+    jmp .sys_kill_pid_one
+.sys_tkill:
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
+    jmp .sys_kill_pid_one
+.sys_tgkill:
+    mov r13, [rbx + IRQ_FRAME_RDX_OFFSET]
+    cmp r13, LINUX_NSIG
+    ja .sys_signal_einval
+    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], LINUX_INIT_PID
+    jne .sys_kill_esrch
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+.sys_kill_pid_one:
+    cmp r13, LINUX_NSIG
+    ja .sys_signal_einval
+    cmp rax, LINUX_INIT_PID
+    jne .sys_kill_esrch
+.sys_kill_signal:
+    cmp r13, LINUX_NSIG
+    ja .sys_signal_einval
+    test r13, r13
+    jz .sys_ret_zero
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
+    xor eax, eax
+    jmp .user_exit_return
+.sys_kill_esrch:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESRCH
     xor eax, eax
     jmp .user_exit_return
 
