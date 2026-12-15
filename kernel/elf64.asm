@@ -2651,8 +2651,9 @@ kernel_elf64_test_image:
 
     times (0x1000 - ($ - kernel_elf64_test_image)) db 0
     ; mov eax,1; mov edi,hello; mov esi,7; int 0x80
+    ; cmp eax,7; jne ud2
     ; mov eax,60; mov edi,42; int 0x80; ud2
-    ; The first gate writes the exact user RX buffer; the second exits.
+    ; The fixture traps if the write syscall returns the wrong byte count.
     db 0xB8
     dd ELF64_BOOTSTRAP_TEST_WRITE_SYSCALL
     db 0xBF
@@ -2660,6 +2661,8 @@ kernel_elf64_test_image:
     db 0xBE
     dd ELF64_BOOTSTRAP_TEST_HELLO_LENGTH
     db 0xCD, 0x80
+    ; cmp eax,7; je short +2; ud2
+    db 0x83, 0xF8, ELF64_BOOTSTRAP_TEST_HELLO_LENGTH, 0x74, 0x02, 0x0F, 0x0B
     db 0xB8
     dd ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL
     db 0xBF

@@ -225,3 +225,4 @@ Notes:
 | M210 | Prepare guarded stack and SysV process ABI; retain a process root with verified supervisor direct/identity mappings; prepare DPL3 descriptors/TSS | README.md + ELF64 reference and QEMU process-root gates |
 | M211 | In progress: execute a BSP-only CPL3 entry/exit round trip through vector 0x80, return to the kernel root, and prove root-set/SMP ownership remains coherent | README.md + ELF64 loader, root-set and exception-handling contracts + QEMU boot gate |
 | M212 | In progress: print the fixed hello buffer from CPL3, then exit with status 42; require literal output and restored kernel-root proof for QEMU READY | README.md + ELF64 loader, exception-handling and QEMU boot contracts + ELF64 syscall reference model |
+| M213 | In progress: make the CPL3 fixture validate the returned write byte count before exit; update the exit return-site contract | README.md + ELF loader/exception contracts + user fixture and ELF64 return-value tests |

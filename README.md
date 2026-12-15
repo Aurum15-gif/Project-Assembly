@@ -2,7 +2,23 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — M212: static ELF hello and exit (in progress, Stage 4)
+## Current milestone — M213: verify the user write return value (in progress, Stage 4)
+
+M213 closes a gap in the M212 user-mode fixture: after the write interrupt
+returns, the actual CPL3 instruction stream compares EAX with the expected
+seven-byte count. A mismatch executes `UD2` and cannot fall through to exit
+status 42. The successful comparison skips the trap and reaches the exit
+interrupt at its updated, exact return RIP. The executable PT_LOAD still
+contains the entire instruction/data extent, with the `hello` buffer fixed at
+`0x400040`.
+
+This checks the kernel-to-user return contract in the executing program, not
+only in the Python model. The QEMU READY gate continues to require literal
+`hello\r\n` output, the successful CPL3 return to the kernel root, and the
+hello/exit proof markers. Stage 4 remains open until the QEMU boot test
+demonstrates this complete path.
+
+## M212 base: static ELF hello and exit
 
 M212 extends the M211 BSP-only CPL3 round trip into a real user-output smoke.
 The static ET_EXEC fixture now invokes vector `0x80` twice: first to write the
