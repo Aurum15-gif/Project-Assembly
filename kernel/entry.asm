@@ -7264,6 +7264,8 @@ kernel_user_exit_handler:
     je .sys_migrate_pages
     cmp rax, LINUX_SYS_MOVE_PAGES
     je .sys_move_pages
+    cmp rax, LINUX_SYS_SET_MEMPOLICY_HOME_NODE
+    je .sys_mempolicy_home_node
     cmp rax, LINUX_SYS_GET_MEMPOLICY
     je .sys_get_mempolicy
     cmp rax, LINUX_SYS_KCMP
@@ -8327,6 +8329,21 @@ kernel_user_exit_handler:
     or [rdi], r14b
     jmp .sys_ret_zero
 
+.sys_mempolicy_home_node:
+    ; M335: set_mempolicy_home_node(start, len, home_node, flags). Flags
+    ; must be 0, start page aligned, start + len must not wrap, and node 0
+    ; is the only node (-EINVAL otherwise). No range carries a bind or
+    ; preferred-many policy, so there is nothing to update (0).
+    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], 0
+    jne .sys_dup_einval
+    cmp qword [rbx + IRQ_FRAME_RDX_OFFSET], 0
+    jne .sys_dup_einval
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test eax, 0xFFF
+    jnz .sys_dup_einval
+    add rax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    jc .sys_dup_einval
+    jmp .sys_ret_zero
 .sys_move_pages:
     ; M334: move_pages(pid, count, pages, nodes, status, flags) with one
     ; NUMA node. Flags other than MPOL_MF_MOVE/MOVE_ALL are -EINVAL and
