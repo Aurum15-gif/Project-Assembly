@@ -237,3 +237,4 @@ Notes:
 | M222 | Create polled NVMe I/O queue pair 1 and read LBA 0 of namespace 1; the boot test checks a known signature from a raw NVMe test image | main commits |
 | M223 | Write a known pattern to NVMe LBA 1, read it back into a cleared buffer, and verify it byte-for-byte | main commits |
 | M224 | Attach a reproducible 16 MiB ext4 fixture as the NVMe namespace and validate its superblock (magic, block size, label) from the kernel | main commits |
+| M225 | Reusable polled NVMe reader; walk ext4 group descriptor, root inode extent, and directory entries to read /hello.txt; pin fixture ctime for byte-identical regeneration | main commits |

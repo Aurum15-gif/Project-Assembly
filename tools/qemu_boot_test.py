@@ -82,6 +82,8 @@ NVME_LBA0_PREFIX = "Project Assembly: NVMe read LBA 0 of namespace 1: "
 NVME_LBA0_MARKER = NVME_LBA0_PREFIX + NVME_IMAGE_SIGNATURE.decode()
 EXT4_SUPERBLOCK_PREFIX = "Project Assembly: ext4 superblock valid on NVMe namespace 1; volume label: "
 EXT4_SUPERBLOCK_MARKER = EXT4_SUPERBLOCK_PREFIX + "PA-STAGE5; block size (hex): 0000000000001000"
+EXT4_FILE_PREFIX = "Project Assembly: ext4 read /hello.txt: "
+EXT4_FILE_MARKER = EXT4_FILE_PREFIX + "Hello from the Project Assembly ext4 test image."
 BOOT_PROGRESS_MARKERS = (
     USER_DESCRIPTORS_READY_MARKER,
     "Project Assembly: CPU capability discovery complete",
@@ -123,6 +125,7 @@ BOOT_PROGRESS_MARKERS = (
     NVME_LBA0_MARKER,
     "Project Assembly: NVMe wrote LBA 1 and read it back identical",
     EXT4_SUPERBLOCK_MARKER,
+    EXT4_FILE_MARKER,
     ELF64_PLAN_READY_MARKER,
     ELF64_PAGE_PLAN_READY_MARKER,
     ELF64_BACKING_READY_MARKER,

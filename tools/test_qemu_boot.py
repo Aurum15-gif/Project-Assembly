@@ -63,6 +63,8 @@ from qemu_boot_test import (
     NVME_LBA0_PREFIX,
     EXT4_SUPERBLOCK_MARKER,
     EXT4_SUPERBLOCK_PREFIX,
+    EXT4_FILE_MARKER,
+    EXT4_FILE_PREFIX,
     FATAL_MARKERS,
     READY_MARKER,
     apic_timer_tick_count,
@@ -362,6 +364,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_nvme_lba0_read",
             "serial_nvme_write_verified",
             "serial_ext4_superblock_ready",
+            "serial_ext4_file_read",
             "serial_kernel_elf64_plan_ready",
             "serial_kernel_elf64_page_plan_ready",
             "serial_kernel_elf64_backing_ready",
@@ -389,7 +392,7 @@ class QemuBootHarnessTests(unittest.TestCase):
         # The NVMe LBA 0 marker ends with the image signature the disk returns;
         # the kernel itself prints only the prefix.
         kernel_markers = tuple(
-            {NVME_LBA0_MARKER: NVME_LBA0_PREFIX, EXT4_SUPERBLOCK_MARKER: EXT4_SUPERBLOCK_PREFIX}.get(m, m)
+            {NVME_LBA0_MARKER: NVME_LBA0_PREFIX, EXT4_SUPERBLOCK_MARKER: EXT4_SUPERBLOCK_PREFIX, EXT4_FILE_MARKER: EXT4_FILE_PREFIX}.get(m, m)
             for m in BOOT_PROGRESS_MARKERS if m != ELF64_USER_HELLO_OUTPUT
         )
         self.assertEqual(len(serial_labels), len(kernel_markers))
