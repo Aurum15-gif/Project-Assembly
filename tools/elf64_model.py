@@ -791,6 +791,10 @@ LINUX_SYS_FSETXATTR = 190
 LINUX_SYS_FGETXATTR = 193
 LINUX_SYS_FLISTXATTR = 196
 LINUX_SYS_FREMOVEXATTR = 199
+LINUX_SYS_SETXATTRAT = 463
+LINUX_SYS_GETXATTRAT = 464
+LINUX_SYS_LISTXATTRAT = 465
+LINUX_SYS_REMOVEXATTRAT = 466
 LINUX_SYS_LANDLOCK_CREATE_RULESET = 444
 LINUX_SYS_LANDLOCK_RESTRICT_SELF = 446
 LINUX_SYS_LISTMOUNT = 458
@@ -1632,6 +1636,23 @@ class BootstrapSyscallState:
             self.exited = True
             self.exit_status = 128 + signal
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
+        if LINUX_SYS_SETXATTRAT <= syscall_number <= LINUX_SYS_REMOVEXATTRAT:
+            # M367: at_flags, then AT_EMPTY_PATH on dfd or a path lookup.
+            if arg2 & 0xFFFFFFFF & ~0x1100:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg2 & 0x1000:
+                for low, high in readable_ranges:
+                    if low <= arg1 < high:
+                        segment = (user_memory or {}).get(low, bytes(high - low))
+                        empty = (segment[arg1 - low] if arg1 - low < len(segment) else 0) == 0
+                        break
+                else:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                if empty:
+                    if arg0 not in self.fds:
+                        return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+                    return BootstrapSyscallResult(True, return_value=0 if syscall_number == LINUX_SYS_LISTXATTRAT else -LINUX_EOPNOTSUPP)
+            return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg1, readable_ranges, user_memory))
         if LINUX_SYS_SETXATTR <= syscall_number <= LINUX_SYS_FREMOVEXATTR:
             # M366: path forms look the path up; fds carry no xattrs.
             if (syscall_number - LINUX_SYS_SETXATTR) % 3 != 2:

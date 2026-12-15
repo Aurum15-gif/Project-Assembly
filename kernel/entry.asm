@@ -7451,6 +7451,11 @@ kernel_user_exit_handler:
     je .sys_clone3
     cmp rax, LINUX_SYS_CLONE
     je .sys_clone
+    cmp rax, LINUX_SYS_SETXATTRAT
+    jb .sys_not_xattrat
+    cmp rax, LINUX_SYS_REMOVEXATTRAT
+    jbe .sys_xattrat
+.sys_not_xattrat:
     cmp rax, LINUX_SYS_SETXATTR
     jb .sys_not_xattr
     cmp rax, LINUX_SYS_FREMOVEXATTR
@@ -10704,6 +10709,30 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     jmp .sys_ret_zero
 
+.sys_xattrat:
+    ; M367: setxattrat/getxattrat/listxattrat/removexattrat(dfd, path,
+    ; at_flags, ...). at_flags past AT_SYMLINK_NOFOLLOW | AT_EMPTY_PATH are
+    ; -EINVAL. An empty path with AT_EMPTY_PATH acts on dfd like the fd
+    ; forms of M366; any other path is looked up (-ENOENT and friends).
+    test dword [rbx + IRQ_FRAME_RDX_OFFSET], ~0x1100
+    jnz .sys_dup_einval
+    test dword [rbx + IRQ_FRAME_RDX_OFFSET], 0x1000
+    jz .sys_path_rsi_enoent
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 1
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    cmp byte [rdi], 0
+    jne .sys_path_rsi_enoent
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_LISTXATTRAT
+    je .sys_ret_zero
+    jmp .sys_landlock
 .sys_xattr:
     ; M366: the twelve xattr calls (188-199) come in threes: path, lpath,
     ; fd. The path forms look their path up first (no files: -ENOENT,

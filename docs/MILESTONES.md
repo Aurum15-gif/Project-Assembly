@@ -379,3 +379,4 @@ Notes:
 | M364 | clone3 (size -EINVAL/-E2BIG, struct -EFAULT; new tasks not yet, -ENOSYS) | main commits |
 | M365 | clone / fork / vfork (bad clone flag combinations -EINVAL; no second task yet, -EAGAIN) | main commits |
 | M366 | xattr calls (path forms look up the path, fd forms -EBADF; no xattrs: flistxattr 0, others -EOPNOTSUPP) | main commits |
+| M367 | setxattrat/getxattrat/listxattrat/removexattrat (at_flags -EINVAL, AT_EMPTY_PATH acts on dfd, else path lookup) | main commits |
