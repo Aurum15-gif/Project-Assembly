@@ -2650,15 +2650,18 @@ kernel_elf64_test_image:
     dq ELF64_PAGE_SIZE
 
     times (0x1000 - ($ - kernel_elf64_test_image)) db 0
-    ; mov eax,1; mov edi,hello; mov esi,7; syscall (M227: was int 0x80)
+    ; M228 Linux x86-64 ABI: write(1, hello, 7) then exit(42), both via SYSCALL.
+    ; mov eax,1; mov edi,1; mov esi,hello; mov edx,7; syscall
     ; cmp eax,7; jne ud2
     ; mov eax,60; mov edi,42; syscall; ud2
     ; The fixture traps if the write syscall returns the wrong byte count.
     db 0xB8
     dd ELF64_BOOTSTRAP_TEST_WRITE_SYSCALL
     db 0xBF
-    dd ELF64_BOOTSTRAP_TEST_HELLO_VA
+    dd ELF64_BOOTSTRAP_TEST_STDOUT_FD
     db 0xBE
+    dd ELF64_BOOTSTRAP_TEST_HELLO_VA
+    db 0xBA
     dd ELF64_BOOTSTRAP_TEST_HELLO_LENGTH
     db 0x0F, 0x05
     ; cmp eax,7; je short +2; ud2

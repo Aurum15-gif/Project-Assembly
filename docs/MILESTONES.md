@@ -240,3 +240,4 @@ Notes:
 | M225 | Reusable polled NVMe reader; walk ext4 group descriptor, root inode extent, and directory entries to read /hello.txt; pin fixture ctime for byte-identical regeneration | main commits |
 | M226 | Overwrite /hello.txt in place through ext4 (data block only), re-walk the filesystem, and verify the new contents; Stage 5 done | main commits |
 | M227 | Enable the Linux x86-64 SYSCALL entry (EFER.SCE/STAR/LSTAR/SFMASK) on the TSS.RSP0 stack; the user fixture now calls write/exit with SYSCALL (Stage 6 start) | main commits |
+| M228 | Generic Linux x86-64 syscall table: write(1/2) with PT_LOAD range check (-EBADF/-EFAULT), exit/exit_group with 8-bit status reporting, -ENOSYS for the rest; fixture now uses the real Linux ABI | main commits |

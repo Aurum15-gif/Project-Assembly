@@ -281,7 +281,7 @@ class NativeValidationReportTests(unittest.TestCase):
                 + ELF64_USER_HELLO_OUTPUT
                 + FATAL_MARKERS[0] + "\r\n"
                 + EXCEPTION_VECTOR_MARKER + "0000000000000006\r\n"
-                + EXCEPTION_RIP_MARKER + "0000000000400016\r\n"
+                + EXCEPTION_RIP_MARKER + "000000000040001B\r\n"
                 + "Project Assembly: exception CS (hex): 0000000000000023\r\n"
             )
             (build / "user-write-return-test.serial.log").write_bytes(output.encode("ascii"))
@@ -304,10 +304,8 @@ class NativeValidationReportTests(unittest.TestCase):
             output = (
                 ELF64_USER_STACK_READY_MARKER + "\r\n"
                 + ELF64_USER_HELLO_OUTPUT
-                + FATAL_MARKERS[0] + "\r\n"
-                + "Project Assembly: exception vector (hex): 0000000000000006\r\n"
-                + "Project Assembly: exception RIP (hex): 0000000000400024\r\n"
-                + "Project Assembly: exception CS (hex): 0000000000000023\r\n"
+                + "Project Assembly: user process exited with status (hex): 000000000000002B\r\n"
+                + "Project Assembly: ELF64 CPL3 entry/exit transition failed; status (hex): 000000000000002B\r\n"
             )
             (build / "user-exit-status-test.serial.log").write_bytes(output.encode("ascii"))
             passed = report_module.collect_report(
@@ -320,7 +318,7 @@ class NativeValidationReportTests(unittest.TestCase):
             )
         self.assertTrue(passed["user_exit_status_failure_verified"])
         self.assertFalse(failed["user_exit_status_failure_verified"])
-        self.assertIn("exit status 43", passed["user_exit_status_failure_detail"])
+        self.assertIn("status 43", passed["user_exit_status_failure_detail"])
 
     def test_idle_marker_without_startup_milestones_is_not_verified(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

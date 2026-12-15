@@ -145,6 +145,7 @@ extern ap_trampoline_validate_local_cache
 extern arch_register_timer_irq_handler
 extern arch_serial_init
 extern arch_serial_write
+extern arch_serial_write_bytes
 extern arch_serial_write_hex64
 extern kernel_breakpoint_count
 extern kernel_breakpoint_test_rsp
@@ -4028,6 +4029,14 @@ kernel_idle:
     ; followed by exit status 42 through vector 0x80. Its exit handler rewrites
     ; IRETQ to a CPL0 continuation, which restores the kernel root.
     call kernel_enter_user_smoke
+    push rax
+    push rax
+    lea rdi, [rel serial_user_exit_status]
+    call arch_serial_write
+    mov rdi, [rsp]
+    call arch_serial_write_hex64
+    pop rax
+    pop rax
     cmp eax, ELF64_BOOTSTRAP_TEST_EXIT_CODE
     jne .elf64_cpl3_transition_failed
     cmp qword [rel kernel_user_exit_count], 1
@@ -6685,6 +6694,41 @@ kernel_user_exit_return:
     pop rbx
     ret
 
+; M228: kernel_user_range_readable(RDI=user VA, RSI=length > 0) -> EAX=1
+; when [VA, VA+length) lies entirely inside one readable PT_LOAD of the
+; current process's validated load plan (mapped user pages), else 0.
+kernel_user_range_readable:
+    mov rax, rdi
+    add rax, rsi
+    jc .range_no
+    lea r8, [rel kernel_elf64_test_plan]
+    cmp dword [r8 + ELF64_LOAD_PLAN.flags], ELF64_PLAN_FLAG_VALID
+    jne .range_no
+    mov ecx, [r8 + ELF64_LOAD_PLAN.segment_count]
+    cmp ecx, ELF64_MAX_LOAD_SEGMENTS
+    ja .range_no
+    lea r9, [r8 + ELF64_LOAD_PLAN.segments]
+.range_segment:
+    test ecx, ecx
+    jz .range_no
+    test dword [r9 + ELF64_LOAD_SEGMENT.flags], ELF64_PF_R
+    jz .range_next
+    mov rdx, [r9 + ELF64_LOAD_SEGMENT.virtual_address]
+    cmp rdi, rdx
+    jb .range_next
+    add rdx, [r9 + ELF64_LOAD_SEGMENT.memory_size]
+    cmp rax, rdx
+    ja .range_next
+    mov eax, 1
+    ret
+.range_next:
+    add r9, ELF64_LOAD_SEGMENT_size
+    dec ecx
+    jmp .range_segment
+.range_no:
+    xor eax, eax
+    ret
+
 ; RDI=normalized IRQ_FRAME *. Accept the one fixed stdout write and exit
 ; sequence from the static fixture. The write reads only its verified RX buffer;
 ; the exit rewrites IRETQ to the DPL0 root-restoration continuation.
@@ -6705,8 +6749,6 @@ kernel_user_exit_handler:
     cmp qword [rbx + IRQ_FRAME_CS_OFFSET], BSP_USER_CS_SELECTOR
     jne .user_exit_invalid
     cmp qword [rbx + IRQ_FRAME_SS_OFFSET], BSP_USER_DS_SELECTOR
-    jne .user_exit_invalid
-    cmp qword [rbx + IRQ_FRAME_RSP_OFFSET], (ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_FRAME_OFFSET)
     jne .user_exit_invalid
     cmp qword [rel kernel_user_exit_count], 0
     jne .user_exit_invalid
@@ -6729,51 +6771,60 @@ kernel_user_exit_handler:
     cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical], 0
     je .user_exit_invalid
 
-    ; The first and only call writes this exact NUL-terminated buffer. The
-    ; buffer lives in the user RX PT_LOAD; verify its bytes before reading it
-    ; in CPL0, then return the exact count in the saved RAX register.
-    cmp qword [rbx + IRQ_FRAME_RIP_OFFSET], ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP
-    jne .user_exit_check_exit
-    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], ELF64_BOOTSTRAP_TEST_WRITE_SYSCALL
-    jne .user_exit_invalid
-    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], ELF64_BOOTSTRAP_TEST_HELLO_VA
-    jne .user_exit_invalid
-    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], ELF64_BOOTSTRAP_TEST_HELLO_LENGTH
-    jne .user_exit_invalid
-    cmp qword [rel kernel_user_write_count], 0
-    jne .user_exit_invalid
-    mov rdi, ELF64_BOOTSTRAP_TEST_HELLO_VA
-    cmp dword [rdi], 0x6C6C6568       ; "hell"
-    jne .user_exit_invalid
-    cmp byte [rdi + 4], 0x6F       ; "o"
-    jne .user_exit_invalid
-    cmp byte [rdi + 5], 13             ; CR
-    jne .user_exit_invalid
-    cmp byte [rdi + 6], 10             ; LF
-    jne .user_exit_invalid
-    cmp byte [rdi + 7], 0              ; NUL
-    jne .user_exit_invalid
-    call arch_serial_write
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], ELF64_BOOTSTRAP_TEST_HELLO_LENGTH
-    inc qword [rel kernel_user_write_count]
+    ; M228: Linux x86-64 system-call table. RAX = number; arguments in RDI,
+    ; RSI, RDX, R10, R8, R9; the result (or -errno) returns in RAX.
+    mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
+    cmp rax, LINUX_SYS_WRITE
+    je .sys_write
+    cmp rax, LINUX_SYS_EXIT
+    je .sys_exit
+    cmp rax, LINUX_SYS_EXIT_GROUP
+    je .sys_exit
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
     xor eax, eax
     jmp .user_exit_return
 
-.user_exit_check_exit:
-    ; Exit is accepted only after the exact hello write has completed.
-    cmp qword [rbx + IRQ_FRAME_RIP_OFFSET], ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP
-    jne .user_exit_invalid
-    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL
-    jne .user_exit_invalid
-    cmp qword [rel kernel_user_write_count], 1
-    jne .user_exit_invalid
-    ; A well-formed exit with the wrong status is rejected back to CPL3 with
-    ; -EINVAL (the fixture then traps on its UD2); it is not a kernel fault.
-    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], ELF64_BOOTSTRAP_TEST_EXIT_CODE
-    je .user_exit_accept
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -22
+.sys_write:
+    ; write(fd, buf, count): stdout/stderr go to the serial console. The
+    ; buffer must lie entirely inside one readable PT_LOAD of the process.
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp rax, 1
+    je .sys_write_fd_ok
+    cmp rax, 2
+    je .sys_write_fd_ok
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EBADF
     xor eax, eax
     jmp .user_exit_return
+.sys_write_fd_ok:
+    mov r13, [rbx + IRQ_FRAME_RDX_OFFSET]
+    test r13, r13
+    jz .sys_write_done
+    cmp r13, LINUX_WRITE_MAX_BYTES
+    jbe .sys_write_count_ok
+    mov r13, LINUX_WRITE_MAX_BYTES              ; short write, as Linux allows
+.sys_write_count_ok:
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rsi, r13
+    call kernel_user_range_readable
+    test eax, eax
+    jnz .sys_write_range_ok
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
+    xor eax, eax
+    jmp .user_exit_return
+.sys_write_range_ok:
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rsi, r13
+    call arch_serial_write_bytes
+    inc qword [rel kernel_user_write_count]
+.sys_write_done:
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r13
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_exit:
+    ; exit/exit_group(status): Linux reports only the low 8 bits.
+    movzx eax, byte [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov [rbx + IRQ_FRAME_RDI_OFFSET], rax
 .user_exit_accept:
 
     ; IRETQ first leaves interrupt context. Root restoration and root-set
@@ -7006,6 +7057,8 @@ ext4_new_text:
 ext4_new_text_len equ $ - ext4_new_text
 serial_syscall_ready:
     db 'Project Assembly: SYSCALL entry enabled (EFER.SCE, STAR, LSTAR, SFMASK)', 13, 10, 0
+serial_user_exit_status:
+    db 'Project Assembly: user process exited with status (hex): ', 0
 serial_madt_discovery:
     db 'Project Assembly: MADT topology parsed', 13, 10, 0
 serial_madt_invalid:
