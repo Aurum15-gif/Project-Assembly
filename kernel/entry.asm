@@ -5712,7 +5712,7 @@ kernel_user_exit_handler:
     ; Save the user exit status from the immutable interrupt frame, publish the
     ; one-shot proof, and convert the hardware return to a kernel continuation.
     mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
-    mov [rel kernel_user_exit_status], eax
+    mov [rel kernel_user_exit_status], rax
     mov qword [rbx + IRQ_FRAME_CS_OFFSET], BSP_KERNEL_CS_SELECTOR
     lea rax, [rel kernel_user_exit_return]
     mov [rbx + IRQ_FRAME_RIP_OFFSET], rax
@@ -5747,7 +5747,7 @@ serial_kernel_start:
 kernel_load_base_diagnostic:
     db 'Project Assembly: kernel load base (hex): ', 0
 serial_user_descriptors_ready:
-    db 'Project Assembly: ring-3 GDT descriptors and BSP TSS RSP0 stack verified; CPL3 entry not yet enabled', 13, 10, 0
+    db 'Project Assembly: ring-3 GDT descriptors, DPL3 exit gate and BSP TSS RSP0 stack verified', 13, 10, 0
 serial_kernel_root_activated:
     db 'Project Assembly: CR3 handed off to sealed kernel root (PCID 0, full TLB flush); firmware root inactive', 13, 10, 0
 serial_kernel_root_cr3:
