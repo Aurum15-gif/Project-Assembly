@@ -822,6 +822,26 @@ LINUX_SYS_MQ_TIMEDSEND = 242
 LINUX_SYS_MQ_TIMEDRECEIVE = 243
 LINUX_SYS_MQ_NOTIFY = 244
 LINUX_SYS_MQ_GETSETATTR = 245
+LINUX_SYS_SOCKET = 41
+LINUX_SYS_SOCKETPAIR = 53
+LINUX_SYS_CONNECT = 42
+LINUX_SYS_ACCEPT = 43
+LINUX_SYS_SENDTO = 44
+LINUX_SYS_RECVFROM = 45
+LINUX_SYS_SENDMSG = 46
+LINUX_SYS_RECVMSG = 47
+LINUX_SYS_SHUTDOWN = 48
+LINUX_SYS_BIND = 49
+LINUX_SYS_LISTEN = 50
+LINUX_SYS_GETSOCKNAME = 51
+LINUX_SYS_GETPEERNAME = 52
+LINUX_SYS_SETSOCKOPT = 54
+LINUX_SYS_GETSOCKOPT = 55
+LINUX_SYS_ACCEPT4 = 288
+LINUX_SYS_RECVMMSG = 299
+LINUX_SYS_SENDMMSG = 307
+LINUX_ENOTSOCK = 88
+LINUX_EAFNOSUPPORT = 97
 LINUX_CAP_BPF = 39
 LINUX_SYS_LANDLOCK_CREATE_RULESET = 444
 LINUX_SYS_LANDLOCK_RESTRICT_SELF = 446
@@ -1664,6 +1684,16 @@ class BootstrapSyscallState:
             self.exited = True
             self.exit_status = 128 + signal
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
+        if syscall_number in (LINUX_SYS_SOCKET, LINUX_SYS_SOCKETPAIR):
+            # M375: no network stack; type must be 1,2,3,5,6 plus NONBLOCK/CLOEXEC.
+            base = arg1 & 0xFFFFFFFF
+            if base & ~0x8080F or (base & 0xF) in (0, 4) or (base & 0xF) >= 7:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EAFNOSUPPORT)
+        if syscall_number in (LINUX_SYS_CONNECT, LINUX_SYS_ACCEPT, LINUX_SYS_SENDTO, LINUX_SYS_RECVFROM, LINUX_SYS_SENDMSG, LINUX_SYS_RECVMSG, LINUX_SYS_SHUTDOWN, LINUX_SYS_BIND, LINUX_SYS_LISTEN, LINUX_SYS_GETSOCKNAME, LINUX_SYS_GETPEERNAME, LINUX_SYS_SETSOCKOPT, LINUX_SYS_GETSOCKOPT, LINUX_SYS_ACCEPT4, LINUX_SYS_RECVMMSG, LINUX_SYS_SENDMMSG):
+            if arg0 not in self.fds:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            return BootstrapSyscallResult(True, return_value=-LINUX_ENOTSOCK)
         if syscall_number == LINUX_SYS_MQ_OPEN and arg1 & 0x40:
             # M374: no message queue storage.
             return BootstrapSyscallResult(True, return_value=-LINUX_ENOSPC)

@@ -387,3 +387,4 @@ Notes:
 | M372 | futex_waitv (flags/nr/clock and per-waiter checks -EINVAL, -EFAULT, changed value -EAGAIN, else -ETIMEDOUT) | main commits |
 | M373 | SysV IPC (shm/sem/msg get/ctl/op, semtimedop): no objects, create → ENOSPC, lookup → ENOENT, id ops → EINVAL | main commits |
 | M374 | POSIX mqueue (mq_open/unlink/timedsend/timedreceive/notify/getsetattr): no queues, O_CREAT → ENOSPC, lookup → ENOENT, fd ops → EBADF | main commits |
+| M375 | Socket syscalls without a network stack: socket/socketpair type checks then EAFNOSUPPORT; fd socket ops EBADF/ENOTSOCK | main commits |

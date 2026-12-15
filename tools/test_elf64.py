@@ -6,6 +6,26 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_SOCKET,
+    LINUX_SYS_SOCKETPAIR,
+    LINUX_SYS_CONNECT,
+    LINUX_SYS_ACCEPT,
+    LINUX_SYS_SENDTO,
+    LINUX_SYS_RECVFROM,
+    LINUX_SYS_SENDMSG,
+    LINUX_SYS_RECVMSG,
+    LINUX_SYS_SHUTDOWN,
+    LINUX_SYS_BIND,
+    LINUX_SYS_LISTEN,
+    LINUX_SYS_GETSOCKNAME,
+    LINUX_SYS_GETPEERNAME,
+    LINUX_SYS_SETSOCKOPT,
+    LINUX_SYS_GETSOCKOPT,
+    LINUX_SYS_ACCEPT4,
+    LINUX_SYS_RECVMMSG,
+    LINUX_SYS_SENDMMSG,
+    LINUX_ENOTSOCK,
+    LINUX_EAFNOSUPPORT,
     LINUX_SYS_MQ_OPEN,
     LINUX_SYS_MQ_UNLINK,
     LINUX_SYS_MQ_TIMEDSEND,
@@ -2304,6 +2324,18 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(d(LINUX_SYS_MQ_UNLINK, arg0=0x9000, arg1=0, **mem), -LINUX_EFAULT)
         for n in (LINUX_SYS_MQ_TIMEDSEND, LINUX_SYS_MQ_TIMEDRECEIVE, LINUX_SYS_MQ_NOTIFY, LINUX_SYS_MQ_GETSETATTR):
             self.assertEqual(d(n, arg0=1, arg1=0), -LINUX_EBADF)
+
+    def test_socket_calls_without_network_stack(self) -> None:
+        state = BootstrapSyscallState()
+        d = lambda n, **kw: self._dispatch(state, syscall_number=n, **kw).return_value
+        for n in (LINUX_SYS_SOCKET, LINUX_SYS_SOCKETPAIR):
+            self.assertEqual(d(n, arg0=2, arg1=1 | 0x80800, arg2=0), -LINUX_EAFNOSUPPORT)
+            self.assertEqual(d(n, arg0=2, arg1=0, arg2=0), -LINUX_EINVAL)
+            self.assertEqual(d(n, arg0=2, arg1=4, arg2=0), -LINUX_EINVAL)
+            self.assertEqual(d(n, arg0=2, arg1=0x1001, arg2=0), -LINUX_EINVAL)
+        for n in (LINUX_SYS_CONNECT, LINUX_SYS_ACCEPT, LINUX_SYS_SENDTO, LINUX_SYS_RECVFROM, LINUX_SYS_SENDMSG, LINUX_SYS_RECVMSG, LINUX_SYS_SHUTDOWN, LINUX_SYS_BIND, LINUX_SYS_LISTEN, LINUX_SYS_GETSOCKNAME, LINUX_SYS_GETPEERNAME, LINUX_SYS_SETSOCKOPT, LINUX_SYS_GETSOCKOPT, LINUX_SYS_ACCEPT4, LINUX_SYS_RECVMMSG, LINUX_SYS_SENDMMSG):
+            self.assertEqual(d(n, arg0=1, arg1=0), -LINUX_ENOTSOCK)
+            self.assertEqual(d(n, arg0=99, arg1=0), -LINUX_EBADF)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
