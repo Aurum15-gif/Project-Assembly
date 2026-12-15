@@ -705,8 +705,13 @@ def _stop_process(process: subprocess.Popen[bytes]) -> None:
 
 
 def _read_log(path: Path) -> str:
+    """Read serial bytes without universal-newline conversion.
+
+    User-mode output assertions include CRLF bytes, so preserve the exact
+    serial stream while still replacing invalid UTF-8 for diagnostics.
+    """
     try:
-        return path.read_text(encoding="utf-8", errors="replace")
+        return path.read_bytes().decode("utf-8", errors="replace")
     except FileNotFoundError:
         return ""
 
