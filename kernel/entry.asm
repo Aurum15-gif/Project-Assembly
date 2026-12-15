@@ -3019,7 +3019,7 @@ kernel_idle:
     jne .elf64_plan_failed
     cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.virtual_address], 0x400000
     jne .elf64_plan_failed
-    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.file_size], 1
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.file_size], 9
     jne .elf64_plan_failed
     cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.memory_size], 16
     jne .elf64_plan_failed
