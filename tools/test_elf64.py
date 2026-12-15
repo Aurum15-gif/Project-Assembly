@@ -6,6 +6,8 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_LANDLOCK_CREATE_RULESET,
+    LINUX_SYS_LANDLOCK_RESTRICT_SELF,
     LINUX_SYS_CACHESTAT,
     LINUX_SYS_PROCESS_MADVISE,
     LINUX_SYS_FUTEX_REQUEUE,
@@ -1988,6 +1990,11 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(arg3=1).return_value, -LINUX_EINVAL)
         self.assertEqual(call(arg0=9).return_value, -LINUX_EBADF)
         self.assertEqual(call(arg2=0x6000_0000).return_value, -LINUX_EFAULT)
+
+    def test_landlock_is_not_supported(self) -> None:
+        state = BootstrapSyscallState()
+        for number in range(LINUX_SYS_LANDLOCK_CREATE_RULESET, LINUX_SYS_LANDLOCK_RESTRICT_SELF + 1):
+            self.assertEqual(self._dispatch(state, syscall_number=number, arg0=0, arg1=0, arg2=1).return_value, -LINUX_EOPNOTSUPP)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
