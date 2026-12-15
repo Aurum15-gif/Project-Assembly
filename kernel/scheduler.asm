@@ -385,13 +385,19 @@ kernel_scheduler_tick:
     mov [rel kernel_scheduler_switch_frame], rax
     ret
 
-; RDI = thread ID (0=A, 1=B). Return the number of observed output changes.
+; RDI = thread ID (0=A, 1=B). Return the length of the current run of
+; output changes. M261: a repeated line (one thread woken twice by a
+; non-timer interrupt) restarts the run, so a count of 4 means the last five
+; lines strictly alternated and the serial log really holds A-B-A-B.
 kernel_scheduler_note_output:
     cmp edi, 1
     ja .scheduler_output_return
     movzx eax, byte [rel kernel_scheduler_last_output]
     cmp eax, edi
-    je .scheduler_output_return
+    jne .scheduler_output_changed
+    mov byte [rel kernel_scheduler_alternations], 0
+    jmp .scheduler_output_return
+.scheduler_output_changed:
     mov [rel kernel_scheduler_last_output], dil
     inc byte [rel kernel_scheduler_alternations]
 .scheduler_output_return:
