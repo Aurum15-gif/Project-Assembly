@@ -236,3 +236,9 @@ repository checkout are unavailable.
 The directory `lseek` reference-model regression was added but not run here; the assembly path also remains unassembled and unexecuted because this environment has no local checkout, NASM, QEMU, or OVMF.
 
 A standalone directory-cookie probe passed 17 assertions for valid record boundaries, rejected unaligned/out-of-range offsets, signed overflow, `SEEK_SET`/`CUR`/`END` arithmetic, and malformed trailing record rejection before accepting `SEEK_SET 0`. It is supplemental and is not the repository reference-model test suite.
+
+A standalone Python reproduction of the unsigned ext4 dirent inode lookup passed
+10 boundary assertions across 0x7fffffff, 0x80000000, 0x80000001, 0xfffffffe,
+and 0xffffffff, including the matching s_inodes_count boundary. This is
+supplemental algorithm validation, not a run of the repository reference-model
+tests or an assembly build.
