@@ -338,3 +338,4 @@ Notes:
 | M323 | init_module/finit_module/delete_module need CAP_SYS_MODULE; with no loader they return ENOEXEC (after length/EFAULT checks), EINVAL/EBADF, and EFAULT/ENOENT | main commits |
 | M324 | reboot needs CAP_SYS_BOOT and the Linux magic numbers; CAD_ON/CAD_OFF set the Ctrl-Alt-Del flag; KEXEC is EINVAL; restart/halt/power-off/suspend return ENOSYS for now | main commits |
 | M325 | mknod/mknodat check the file type first (directory EPERM, unknown EINVAL), then scan the path to ENOENT | main commits |
+| M326 | clock_settime(CLOCK_REALTIME) with CAP_SYS_TIME moves the boot epoch so the realtime clock reads the new time (whole seconds); other clocks, bad timespecs EINVAL; unreadable EFAULT | main commits |
