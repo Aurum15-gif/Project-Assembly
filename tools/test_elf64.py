@@ -3005,7 +3005,7 @@ class BootstrapSyscallTests(unittest.TestCase):
                     -LINUX_EINVAL,
                 )
         self.assertEqual(seek(0, 3), -LINUX_EINVAL)
-        self.assertEqual(seek(1 << 63, LINUX_SEEK_SET), -LINUX_EOVERFLOW)
+        self.assertEqual(seek((1 << 63) - 1, LINUX_SEEK_END), -LINUX_EOVERFLOW)
         self.assertEqual(
             self._dispatch(
                 state, syscall_number=LINUX_SYS_LSEEK,
