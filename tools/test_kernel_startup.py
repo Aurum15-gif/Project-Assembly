@@ -534,11 +534,49 @@ class KernelStartupContractTests(unittest.TestCase):
             "BSP_TSS_RSP0",
             "privilege_stack_top",
             "BSP_TSS_IO_MAP_BASE",
+            "sidt [rsp]",
+            "BSP_USER_SYSCALL_VECTOR",
+            "BSP_IDT_USER_GATE_ATTR",
         ):
             self.assertIn(token, descriptors)
         self.assertIn("call arch_verify_user_descriptors", SOURCE)
         self.assertLess(SOURCE.index("call arch_verify_user_descriptors"), SOURCE.index("call cpu_detect"))
         self.assertIn("serial_user_descriptors_ready", SOURCE)
+        self.assertIn("DPL3 exit gate", SOURCE)
+
+    def test_cpl3_exit_is_bound_to_the_saved_user_frame_and_restores_kernel_root(self) -> None:
+        handler = SOURCE.split("kernel_user_exit_handler:", 1)[1].split(
+            "section .rdata", 1
+        )[0]
+        for token in (
+            "BSP_USER_SYSCALL_VECTOR",
+            "IRQ_FRAME_CS_OFFSET",
+            "IRQ_FRAME_SS_OFFSET",
+            "ELF64_BOOTSTRAP_TEST_SYSCALL_RETURN_RIP",
+            "ELF64_BOOTSTRAP_STACK_FRAME_OFFSET",
+            "IRQ_FRAME_RAX_OFFSET",
+            "ELF64_PROCESS_STATE_RETAINED_FLAGS",
+            "kernel_root_physical",
+            "kernel_user_exit_return",
+        ):
+            with self.subTest(token=token):
+                self.assertIn(token, handler)
+        self.assertNotIn("call paging_root_set_switch_active_root", handler)
+        continuation = SOURCE.split("kernel_user_exit_return:", 1)[1].split(
+            "kernel_user_exit_handler:", 1
+        )[0]
+        self.assertIn("call paging_root_set_switch_active_root", continuation)
+        self.assertIn("PAGING_SPACE_FLAG_TLB_FLUSH_REQUIRED", continuation)
+        self.assertIn("ELF64_PROCESS_STATE_FLAG_USER_ROUNDTRIP_VALID", continuation)
+        self.assertIn("ELF64_BOOTSTRAP_TEST_EXIT_CODE", SOURCE)
+        self.assertIn("ELF64_PROCESS_STATE_ROUNDTRIP_FLAGS", ELF64_ABI)
+
+    def test_initial_user_fixture_requests_only_the_validated_exit_vector(self) -> None:
+        fixture = ELF64_ASM.split("kernel_elf64_test_image:", 1)[1].split(
+            "kernel_elf64_test_image_end:", 1
+        )[0]
+        self.assertIn("db 0xB8, ELF64_BOOTSTRAP_TEST_EXIT_CODE, 0, 0, 0, 0xCD, 0x80, 0x0F, 0x0B", fixture)
+        self.assertIn("ELF64_BOOTSTRAP_TEST_SYSCALL_RETURN_RIP", ELF64_ABI)
 
     def test_private_gdt_clears_inherited_fs_gs_selectors(self) -> None:
         init = DESCRIPTORS.split("arch_init_descriptors:", 1)[1].split(

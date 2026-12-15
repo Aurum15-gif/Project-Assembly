@@ -157,6 +157,25 @@ class TimerVectorDispatchTests(unittest.TestCase):
         self.assertIn("wrmsr", eoi)
         self.assertIn("APIC_XAPIC_EOI_OFFSET", eoi)
 
+    def test_user_syscall_vector_is_the_only_dpl3_interrupt_gate(self):
+        self.assertIn("%define BSP_USER_SYSCALL_VECTOR        0x80", DESC_ABI)
+        self.assertIn("%define BSP_IDT_USER_GATE_ATTR         0xEE", DESC_ABI)
+        install = ARCH.split(
+            "lea rdi, [rel idt_table + (BSP_USER_SYSCALL_VECTOR * BSP_IDT_GATE_BYTES)]", 1
+        )[1].split("mov byte [rel idt_table", 1)[0]
+        self.assertIn("lea rsi, [rel isr_user_syscall]", install)
+        self.assertIn("call idt_set_gate", install)
+        self.assertIn("isr_user_syscall:", ARCH)
+        stub = ARCH.split("isr_user_syscall:", 1)[1].split("isr_default:", 1)[0]
+        self.assertIn("push qword 0", stub)
+        self.assertIn("push qword BSP_USER_SYSCALL_VECTOR", stub)
+        self.assertIn("jmp isr_common", stub)
+        dispatch = ARCH.split("kernel_exception_dispatch:", 1)[1].split(
+            "kernel_exception_dispatch_end:", 1
+        )[0]
+        self.assertIn("cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], BSP_USER_SYSCALL_VECTOR", dispatch)
+        self.assertIn("call kernel_user_exit_handler", dispatch)
+
     def test_stub_normalizes_frame_and_returns_with_iretq(self):
         stub = ARCH.split("isr_timer_irq32:", 1)[1].split("isr_common_end:", 1)[0]
         for token in ("push qword 0", "push qword 32", "jmp isr_timer_irq_common",

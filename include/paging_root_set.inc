@@ -40,6 +40,16 @@ endstruc
     %error "PAGING_ROOT_SET_INIT_CONTEXT must remain 64 bytes"
 %endif
 
+; BSP-only switch between two registered kernel-covered roots.
+; paging_root_set_switch_active_root(RDI=root set, RSI=target root PA,
+;   RDX=expected root-set generation, RCX=target PAGING_SPACE_INFO *,
+;   R8=current PAGING_SPACE_INFO *) -> PAGING_ROOT_SET_STATUS_*.
+; Both spaces must be sealed PCID-0 roots; the target must carry the explicit
+; flush-required state. IF must be clear and exactly one BSP must be online;
+; no TLB-IPI transport may be installed. The operation reloads CR3 with the
+; no-flush bit clear, flushes global translations through CR4.PGE if needed,
+; updates both space states and root descriptors, and rebases the BSP CPU-root
+; record. It is not a multi-CPU context-switch or scheduler API.
 ; Begin irreversible retirement of an inactive, never-activated PCID-0 root.
 ; RDI=root set, RSI=root physical, RDX=PAGING_SPACE_INFO *, RCX=PAGING_SPACE_CONTEXT *.
 ; The root remains in the sealed inventory and is still scanned by the alias

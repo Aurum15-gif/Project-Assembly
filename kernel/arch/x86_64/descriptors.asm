@@ -20,6 +20,7 @@ global arch_verify_user_descriptors
 global arch_capture_transition_state
 global arch_register_timer_irq_handler
 global isr_ap_timer_irq33
+global isr_user_syscall
 global kernel_breakpoint_count
 global kernel_breakpoint_test_rsp
 global kernel_breakpoint_test_rflags
@@ -43,6 +44,7 @@ global double_fault_test_armed
 extern arch_serial_write
 extern arch_serial_write_hex64
 extern kernel_scheduler_switch_frame
+extern kernel_user_exit_handler
 extern address_space_build_stage
 extern apic_info_record
 extern paging_smp_info_record
@@ -185,6 +187,14 @@ arch_init_descriptors:
     xor edx, edx
     call idt_set_gate
 
+    ; Vector 0x80 is the one DPL3 entry gate. Every other IDT gate remains
+    ; ring-0-only; the handler accepts only the bounded bootstrap exit request.
+    lea rdi, [rel idt_table + (BSP_USER_SYSCALL_VECTOR * BSP_IDT_GATE_BYTES)]
+    lea rsi, [rel isr_user_syscall]
+    xor edx, edx
+    call idt_set_gate
+    mov byte [rel idt_table + (BSP_USER_SYSCALL_VECTOR * BSP_IDT_GATE_BYTES) + 5], BSP_IDT_USER_GATE_ATTR
+
     ; Install the owner-validated TLB shootdown IPI vector. The handler is
     ; present before the BSP publishes the sender callback or enables IF.
     lea rdi, [rel idt_table + (PAGING_SMP_VECTOR_TLB * BSP_IDT_GATE_BYTES)]
@@ -261,6 +271,21 @@ arch_verify_user_descriptors:
     test rax, 15
     jnz .user_descriptor_invalid
     cmp word [rel tss64 + BSP_TSS_IO_MAP_BASE], BSP_TSS_SIZE
+    jne .user_descriptor_invalid
+    ; The only user-callable IDT entry is the exact DPL3 vector-0x80 gate.
+    sidt [rsp]
+    cmp word [rsp], BSP_IDT_BYTE_SIZE - 1
+    jne .user_descriptor_invalid
+    lea rdx, [rel idt_table]
+    cmp qword [rsp + 2], rdx
+    jne .user_descriptor_invalid
+    cmp word [rel idt_table + (BSP_USER_SYSCALL_VECTOR * BSP_IDT_GATE_BYTES) + 2], BSP_KERNEL_CS_SELECTOR
+    jne .user_descriptor_invalid
+    cmp byte [rel idt_table + (BSP_USER_SYSCALL_VECTOR * BSP_IDT_GATE_BYTES) + 4], 0
+    jne .user_descriptor_invalid
+    cmp byte [rel idt_table + (BSP_USER_SYSCALL_VECTOR * BSP_IDT_GATE_BYTES) + 5], BSP_IDT_USER_GATE_ATTR
+    jne .user_descriptor_invalid
+    cmp dword [rel idt_table + (BSP_USER_SYSCALL_VECTOR * BSP_IDT_GATE_BYTES) + 12], 0
     jne .user_descriptor_invalid
     xor eax, eax
     jmp .user_descriptor_return
@@ -589,6 +614,13 @@ isr_tlb_ipi:
     push qword PAGING_SMP_VECTOR_TLB
     jmp isr_common
 
+; CPL3 exit requests enter the same normalized 176-byte long-mode frame. The
+; CPU supplies saved user RSP/SS because this gate crosses to CPL0 via TSS.RSP0.
+isr_user_syscall:
+    push qword 0
+    push qword BSP_USER_SYSCALL_VECTOR
+    jmp isr_common
+
 isr_default:
     push qword 0
     push qword 255
@@ -797,6 +829,22 @@ kernel_exception_dispatch:
     add rsp, 8
     ret
 .exception_check_breakpoint:
+    ; The bootstrap exit vector is accepted only through the kernel's exact
+    ; process-state/CR3 validator. Success rewrites the return frame to CPL0.
+    cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], BSP_USER_SYSCALL_VECTOR
+    jne .exception_check_breakpoint_body
+    push r12
+    mov r12, rdi
+    call kernel_user_exit_handler
+    test eax, eax
+    jnz .exception_user_exit_invalid
+    pop r12
+    ret
+.exception_user_exit_invalid:
+    mov rdi, r12
+    pop r12
+    jmp .exception_record_state
+.exception_check_breakpoint_body:
     ; #BP is a resumable kernel exception: the CPU saved the address after
     ; INT3, so count it and return through the common IRETQ frame.
     cmp qword [rdi + IRQ_FRAME_VECTOR_OFFSET], 3

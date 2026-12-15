@@ -51,6 +51,8 @@ from qemu_boot_test import (
     ELF64_INITIAL_STACK_FAILED_MARKER,
     ELF64_PROCESS_MAP_READY_MARKER,
     ELF64_USER_STACK_READY_MARKER,
+    ELF64_CPL3_READY_MARKER,
+    ELF64_CPL3_FAILED_MARKER,
     ELF64_PROCESS_MAP_FAILED_MARKER,
     SCHEDULER_MARKER,
     SCHEDULER_OUTPUT_SEQUENCE,
@@ -350,6 +352,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_kernel_elf64_initial_stack_ready",
             "serial_kernel_elf64_process_map_ready",
             "serial_kernel_elf64_user_stack_ready",
+            "serial_kernel_elf64_cpl3_roundtrip_ready",
             "serial_breakpoint_exception_ready",
             "serial_irq_dispatch_smoke_ready",
             "serial_apic_timer_ready",
@@ -670,6 +673,16 @@ class QemuBootHarnessTests(unittest.TestCase):
             classify_serial_output(output.replace(ELF64_USER_STACK_READY_MARKER, "")),
             "INCOMPLETE",
         )
+
+    def test_elf64_cpl3_entry_and_exit_roundtrip_is_required_for_ready(self):
+        output = ready_progress_output()
+        self.assertEqual(classify_serial_output(output), "READY")
+        self.assertIn(ELF64_CPL3_READY_MARKER, output)
+        self.assertEqual(
+            classify_serial_output(output.replace(ELF64_CPL3_READY_MARKER, "")),
+            "INCOMPLETE",
+        )
+        self.assertEqual(classify_serial_output(ELF64_CPL3_FAILED_MARKER), "FATAL")
 
     def test_ring3_descriptor_verification_is_required_for_ready(self):
         output = ready_progress_output()

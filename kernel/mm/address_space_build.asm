@@ -1759,8 +1759,8 @@ address_space_build_verify_descriptor_state:
 %undef VERIFY_TSS_STACK
     mov dword [rel address_space_activation_stage_record], 108
 
-    ; Walk all 256 IDT gates. Each entry must be a present ring-0 interrupt
-    ; gate targeting the kernel code selector, with the exact IST policy used
+    ; Walk all 256 IDT gates. Only the fixed syscall gate has DPL3; all other
+    ; entries are present ring-0 interrupt gates with the exact IST policy used
     ; by the bootstrap exception stubs and a mapped supervisor X/RO handler.
     mov qword [rsp + 24], 0
 .descriptor_idt_loop:
@@ -1772,8 +1772,16 @@ address_space_build_verify_descriptor_state:
     lea r11, [r15 + rdx]
     cmp word [r11 + 2], BSP_KERNEL_CS_SELECTOR
     jne .descriptor_invalid
+    ; Exactly vector 0x80 is callable from CPL3; every other gate remains DPL0.
+    cmp qword [rsp + 24], BSP_USER_SYSCALL_VECTOR
+    jne .descriptor_idt_kernel_gate
+    cmp byte [r11 + 5], BSP_IDT_USER_GATE_ATTR
+    jne .descriptor_invalid
+    jmp .descriptor_idt_gate_attr_done
+.descriptor_idt_kernel_gate:
     cmp byte [r11 + 5], BSP_IDT_INTERRUPT_GATE_ATTR
     jne .descriptor_invalid
+.descriptor_idt_gate_attr_done:
     cmp dword [r11 + 12], 0
     jne .descriptor_invalid
 

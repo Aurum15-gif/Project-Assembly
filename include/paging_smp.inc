@@ -126,11 +126,12 @@ endstruc
 
 ; paging_smp_bsp_root_handoff(RDI=info, RSI=BSP APIC ID,
 ;   RDX=active kernel root PA, RCX=root-set generation).
-; One-time transition after paging_root_set_activate_kernel_root changes CR3.
+; BSP root inventory handoff after a validated root-set operation changes CR3.
 ; Requires IF=0, the owned mutation lock, exactly one online BSP, no installed
 ; IPI callback, an empty mailbox, and the registered active kernel-covered root
 ; matching live CR3. Rebases the BSP descriptor without recursively requiring
-; the general reclamation gate.
+; the general reclamation gate. Used for initial kernel-root activation and the
+; bounded M211 process-root round trip; not a multi-CPU switch protocol.
 ; paging_smp_cpu_online(RDI=info, RSI=APIC ID, RDX=root PA, RCX=root-set generation).
 ; May only be called by the CPU whose APIC ID is RSI, with IF=0. The root must
 ; already have an ACTIVE|FIRMWARE_COVERED or ACTIVE|KERNEL_COVERED descriptor

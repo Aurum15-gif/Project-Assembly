@@ -1,3 +1,17 @@
+## Retained bootstrap process-root foundation (Milestone 210)
+
+M210 completes the four-page guarded user stack reservation at
+`0x70000000`, its non-present lower guard page, and a 16-byte-aligned
+exclusive top at `0x70004000`. It builds and verifies the initial SysV AMD64
+stack (argc=1, argv[0]="hello", empty envp, AT_PAGESZ/AT_ENTRY/AT_NULL), adds
+accessed DPL3 code/data descriptors to BSP and AP GDTs, verifies the BSP TSS
+RSP0 stack, and retains a private process root with user image/stack mappings
+plus independently verified supervisor direct-map and boot-continuity ranges.
+
+The stack remains a fixture PT_LOAD backed by PAGE_OWNER_USER_IMAGE, not a
+reusable stack allocator. M210 prepares the privilege boundary but does not
+enter CPL3; the one-shot transition smoke is a separate M211 slice.
+
 ## Map populated ELF64 backing in an inactive process root (Milestone 209)
 
 M209 consumes the M206 page plan and the M208 physical backing plan. It

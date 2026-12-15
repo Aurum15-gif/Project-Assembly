@@ -2,38 +2,42 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — M210: retained inactive bootstrap process root (in progress, Stage 4)
+## Current milestone — M211: controlled CPL3 entry and exit (in progress, Stage 4)
 
-The first M210 substep provisions a four-page (16-KiB) stack reservation at
-`0x70000000` in the static ELF boot fixture. M208 allocates and zeroes its
-physical backing; the M209 private-root smoke maps it user RW+NX and verifies
-all four translations and effective permissions. The kernel verifies that
-the page immediately below the stack is non-present and that the exclusive
-stack top (`0x70004000`) is 16-byte aligned. The process root is now retained
-as a registered inactive image, and the QEMU READY gate requires a dedicated
-stack/guard marker.
+M211 performs a bounded privilege-transition smoke using the retained M210
+process root. The IDT has exactly one DPL3 interrupt gate: vector `0x80`.
+The fixture executes `mov eax,42; int 0x80`; its handler validates the saved
+user CS/SS, RIP, RSP and exit value, then rewrites IRETQ to a CPL0 continuation.
+Only after IRETQ has left interrupt context does that continuation acquire the
+root-set mutation lock and switch back to the kernel root. The BSP-only root
+switch reloads CR3 with PCID 0, flushes global translations through CR4.PGE
+when enabled, and updates both root descriptors, lifecycle flags, and the BSP
+CPU-root record.
 
-The descriptor tables now include accessed DPL3 code/data entries for the BSP
-and each AP, with the TSS descriptor moved to the final GDT slots. BSP startup
-verifies those entries and the loaded TSS RSP0 stack; AP descriptor setup
-checks its matching private GDT before ARRIVED. This prepares the privilege
-boundary but does not enter CPL3.
+The process root is entered only while the BSP is the sole online CPU and no
+TLB-IPI transport is installed. It is inactive again after the smoke, with its
+flush-required state preserved. The one-shot exit marker is required by the
+QEMU READY gate. This is not a general syscall ABI, multi-CPU address-space
+switch, scheduler process object, or hello-world output path. The process state
+remains marked not activation-ready for general execution.
 
-The kernel now constructs and verifies the initial SysV AMD64 process stack
-inside the zero-filled extent: argc=1, argv[0]="hello", an empty envp, and
-AT_PAGESZ/AT_ENTRY/AT_NULL auxiliary entries. The published initial RSP is
-16-byte aligned. The QEMU READY gate requires this frame-construction marker.
+M210 supplies the foundation: a four-page (16-KiB) zero-fill user stack at
+`0x70000000`, a non-present lower guard page, and a 16-byte-aligned top at
+`0x70004000`. The initial SysV AMD64 stack contains argc=1, argv[0]="hello",
+an empty envp, and AT_PAGESZ/AT_ENTRY/AT_NULL. The retained process root has
+user RX and RW+NX image/stack mappings plus verified supervisor direct-map and
+boot-continuity mappings. Its stack remains a boot-fixture PT_LOAD owned as
+PAGE_OWNER_USER_IMAGE, not a reusable stack allocator.
 
-The retained process root now also receives the allocator-RAM supervisor
-direct map and boot-continuity supervisor identity ranges. The existing
-inactive address-space builder appends those mappings after the user leaves,
-preserves the user-image ledger, shares the table-page LIFO journal, and
-independently verifies both supervisor mapping classes. The stack remains a
-boot-fixture PT_LOAD tagged PAGE_OWNER_USER_IMAGE, not a reusable process-stack
-allocator. The root is deliberately not activated because a controlled CPL3
-entry and interrupt/exception return path are still absent. Controlled
-exit/syscall handling remains outstanding. Stage 4 still requires a static ELF
-to print `hello` and exit.
+Stage 4 remains incomplete until a static ELF prints `hello` and exits.
+
+## Latest completed milestone — M210: prepare retained bootstrap process root (Stage 4)
+
+M210 completes the guarded stack reservation, initial SysV process frame,
+BSP/AP DPL3 GDT descriptors and BSP TSS RSP0 validation, and retained process
+root with verified supervisor direct-map and boot-continuity mappings. It
+deliberately did not enter CPL3; M211 provides the first bounded entry/exit
+smoke described above.
 
 ## Latest completed milestone — M209: map populated ELF64 backing in a private inactive process root (Stage 4)
 
