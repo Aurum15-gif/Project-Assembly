@@ -359,3 +359,4 @@ Notes:
 | M344 | openat2 (open_how size, flags, mode and resolve checks, then path -ENOENT) | main commits |
 | M345 | lsm_get_self_attr and lsm_list_modules with no security modules | main commits |
 | M346 | statmount and listmount with nothing mounted | main commits |
+| M347 | futex_wake (futex2 flag, alignment and mask checks; no waiters) | main commits |
