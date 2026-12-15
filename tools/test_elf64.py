@@ -1454,6 +1454,21 @@ class BootstrapSyscallTests(unittest.TestCase):
                 ok = self._dispatch(BootstrapSyscallState(), syscall_number=number, readable_ranges=r, user_memory={0x9000: b"ab\0d"}, **args)
                 self.assertEqual(ok.return_value, -2)
 
+    def test_writev_small_pipe_writes_are_atomic(self) -> None:
+        low, high = 0x70000000, 0x70004000
+        memory = bytearray(high - low)
+        iov = lambda base, length: base.to_bytes(8, "little") + length.to_bytes(8, "little")
+        memory[0x3200:0x3210] = iov(0x70000000, 200)
+        memory[0x3300:0x3310] = iov(0x70000000, 96)
+        stack = ((low, high),)
+        state = BootstrapSyscallState()
+        def call(number, a0=0, a1=0, a2=0):
+            return self._dispatch(state, syscall_number=number, arg0=a0, arg1=a1, arg2=a2, readable_ranges=stack, writable_ranges=stack, user_memory={low: bytes(memory)})
+        self.assertEqual(call(22, 0x70003000).return_value, 0)
+        self.assertEqual(call(1, 4, 0x70000000, 4000).return_value, 4000)
+        self.assertEqual(call(20, 4, 0x70003200, 1).return_value, -11)
+        self.assertEqual(call(20, 4, 0x70003300, 1).return_value, 96)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

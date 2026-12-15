@@ -322,3 +322,4 @@ Notes:
 | M307 | readv reads the iovec array before reporting end of input or EAGAIN; an unreadable array is EFAULT | main commits |
 | M308 | newfstatat/statx read a nonempty path to its NUL before ENOENT: unreadable byte EFAULT, no NUL in PATH_MAX ENAMETOOLONG | main commits |
 | M309 | open/access/chdir/readlink/openat/readlinkat/faccessat read their path to its NUL before ENOENT (EFAULT/ENAMETOOLONG) | main commits |
+| M310 | writev to a pipe: a total up to PIPE_BUF is all or EAGAIN, like write (M305) | main commits |
