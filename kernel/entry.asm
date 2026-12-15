@@ -7194,6 +7194,8 @@ kernel_user_exit_handler:
     je .sys_munmap
     cmp rax, LINUX_SYS_UNAME
     je .sys_uname
+    cmp rax, LINUX_SYS_SYSLOG
+    je .sys_syslog
     cmp rax, LINUX_SYS_SETHOSTNAME
     je .sys_sethostname
     cmp rax, LINUX_SYS_SETDOMAINNAME
@@ -7604,6 +7606,43 @@ kernel_user_exit_handler:
     mov rcx, r13
     rep movsb
     jmp .sys_ret_zero
+
+.sys_syslog:
+    ; M315: syslog(type, buf, len) over an empty kernel log. READ_ALL (3)
+    ; and SIZE_BUFFER (10) are unprivileged; actions 0-9 need CAP_SYSLOG.
+    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp eax, 10
+    ja .sys_dup_einval
+    je .sys_syslog_size
+    cmp eax, 3
+    je .sys_syslog_read
+    push rax
+    call kernel_user_caps_load
+    bt rax, LINUX_CAP_SYSLOG
+    pop rax
+    jnc .sys_getrlimit_eperm
+    cmp eax, 2
+    je .sys_syslog_read
+    cmp eax, 4
+    je .sys_syslog_read
+    jmp .sys_ret_zero
+.sys_syslog_read:
+    ; NULL buf or negative len is -EINVAL; len 0 reads nothing.
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test rdi, rdi
+    jz .sys_dup_einval
+    movsxd rsi, dword [rbx + IRQ_FRAME_RDX_OFFSET]
+    test rsi, rsi
+    js .sys_dup_einval
+    jz .sys_ret_zero
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    jmp .sys_ret_zero
+.sys_syslog_size:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYSLOG_BUFFER
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_arch_prctl:
     ; M233: arch_prctl(ARCH_SET_FS/ARCH_GET_FS, addr) for libc TLS. The

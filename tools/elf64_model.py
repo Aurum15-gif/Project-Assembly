@@ -773,6 +773,9 @@ LINUX_SYS_SETRESGID = 119
 LINUX_GROUPS_CAPACITY = 32
 LINUX_CAP_SETGID = 6
 LINUX_CAP_SYS_ADMIN = 21
+LINUX_CAP_SYSLOG = 34
+LINUX_SYS_SYSLOG = 103
+LINUX_SYSLOG_BUFFER = 4096
 LINUX_SYS_SETHOSTNAME = 170
 LINUX_SYS_SETDOMAINNAME = 171
 LINUX_UTS_NAME_MAX = 64
@@ -1251,6 +1254,23 @@ class BootstrapSyscallState:
             self.exit_status = arg0 & 0xFF
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
 
+        if syscall_number == LINUX_SYS_SYSLOG:
+            # M315: the kernel log is empty; READ_ALL and SIZE_BUFFER are
+            # unprivileged, other actions need CAP_SYSLOG.
+            action = arg0 & 0xFFFFFFFF
+            if action > 10:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if action == 10:
+                return BootstrapSyscallResult(True, return_value=LINUX_SYSLOG_BUFFER)
+            if action != 3 and not self.cap_effective >> LINUX_CAP_SYSLOG & 1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+            if action in (2, 3, 4):
+                length = int.from_bytes((arg2 & 0xFFFFFFFF).to_bytes(4, "little"), "little", signed=True)
+                if arg1 == 0 or length < 0:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                if length and not any(low <= arg1 and arg1 + length <= high for low, high in writable_ranges):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            return BootstrapSyscallResult(True, return_value=0)
         if syscall_number in (LINUX_SYS_SETHOSTNAME, LINUX_SYS_SETDOMAINNAME):
             # M314: needs CAP_SYS_ADMIN; at most 64 bytes; uname shows it.
             if not self.cap_effective >> LINUX_CAP_SYS_ADMIN & 1:
