@@ -3357,8 +3357,8 @@ kernel_idle:
     cmp qword [rax + PAGING_SPACE_INFO.activation_generation], 0
     je .elf64_cpl3_transition_failed
 
-    ; Execute the fixed ET_EXEC smoke at CPL3. Its only allowed operation is
-    ; vector 0x80 with exit code 42; its handler rewrites IRETQ to a CPL0
+    ; Execute the fixed ET_EXEC smoke at CPL3: one bounded hello write
+    ; followed by exit status 42 through vector 0x80. The exit handler rewrites
     ; continuation, which reloads the kernel root outside interrupt context.
     call kernel_enter_user_smoke
     cmp eax, ELF64_BOOTSTRAP_TEST_EXIT_CODE
@@ -5739,9 +5739,13 @@ kernel_user_exit_handler:
     mov rdi, ELF64_BOOTSTRAP_TEST_HELLO_VA
     cmp dword [rdi], 0x6C6C6568       ; "hell"
     jne .user_exit_invalid
-    cmp word [rdi + 4], 0x0A6F        ; "o", CR, LF
+    cmp byte [rdi + 4], 0x6F       ; "o"
     jne .user_exit_invalid
-    cmp byte [rdi + 7], 0
+    cmp byte [rdi + 5], 13             ; CR
+    jne .user_exit_invalid
+    cmp byte [rdi + 6], 10             ; LF
+    jne .user_exit_invalid
+    cmp byte [rdi + 7], 0              ; NUL
     jne .user_exit_invalid
     call arch_serial_write
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], ELF64_BOOTSTRAP_TEST_HELLO_LENGTH
