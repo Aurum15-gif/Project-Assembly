@@ -762,6 +762,9 @@ LINUX_SYS_SETRESUID = 117
 LINUX_SYS_SETFSUID = 122
 LINUX_SYS_SETFSGID = 123
 LINUX_SYS_RSEQ = 334
+LINUX_SYS_CLOSE_RANGE = 436
+LINUX_CLOSE_RANGE_UNSHARE = 2
+LINUX_CLOSE_RANGE_CLOEXEC = 4
 LINUX_SYS_SETRESGID = 119
 LINUX_GROUPS_CAPACITY = 32
 LINUX_CAP_SETGID = 6
@@ -2450,6 +2453,20 @@ class BootstrapSyscallState:
             self._fd_open(free[1], ("w", index), cloexec)
             output = free[0].to_bytes(4, "little") + free[1].to_bytes(4, "little")
             return BootstrapSyscallResult(True, return_value=0, output=output)
+        if syscall_number == LINUX_SYS_CLOSE_RANGE:
+            # M311: close_range(first, last, flags): close (or with
+            # CLOSE_RANGE_CLOEXEC mark close-on-exec) every open fd in
+            # [first, last]. UNSHARE is a no-op with one process.
+            first, last, flags = arg0 & 0xFFFFFFFF, arg1 & 0xFFFFFFFF, arg2 & 0xFFFFFFFF
+            if flags & ~(LINUX_CLOSE_RANGE_UNSHARE | LINUX_CLOSE_RANGE_CLOEXEC) or first > last:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            for fd in sorted(self.fds):
+                if first <= fd <= last:
+                    if flags & LINUX_CLOSE_RANGE_CLOEXEC:
+                        self.fds[fd] = True
+                    else:
+                        self._fd_close(fd)
+            return BootstrapSyscallResult(True, return_value=0)
         if syscall_number == LINUX_SYS_CLOSE:
             if arg0 in self.fds:
                 self._fd_close(arg0)

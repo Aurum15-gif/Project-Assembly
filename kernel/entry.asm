@@ -7232,6 +7232,8 @@ kernel_user_exit_handler:
     je .sys_setfsid
     cmp rax, LINUX_SYS_RSEQ
     je .sys_rseq
+    cmp rax, LINUX_SYS_CLOSE_RANGE
+    je .sys_close_range
     cmp rax, LINUX_SYS_SETFSGID
     je .sys_setfsid
     cmp rax, LINUX_SYS_SETREGID
@@ -10143,6 +10145,41 @@ kernel_user_exit_handler:
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_release
     jmp .sys_ret_zero
+
+.sys_close_range:
+    ; M311: close_range(first, last, flags): close, or with
+    ; CLOSE_RANGE_CLOEXEC mark close-on-exec, every open fd in [first,
+    ; last]. UNSHARE is a no-op with one process; other flags -EINVAL.
+    mov eax, [rbx + IRQ_FRAME_RDX_OFFSET]
+    test eax, ~(LINUX_CLOSE_RANGE_UNSHARE | LINUX_CLOSE_RANGE_CLOEXEC)
+    jnz .sys_dup_einval
+    mov r12d, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r13d, [rbx + IRQ_FRAME_RSI_OFFSET]
+    cmp r12d, r13d
+    ja .sys_dup_einval
+    cmp r13d, LINUX_NOFILE_LIMIT - 1
+    jbe .sys_close_range_fd
+    mov r13d, LINUX_NOFILE_LIMIT - 1
+.sys_close_range_fd:
+    cmp r12d, r13d
+    ja .sys_ret_zero
+    mov edi, r12d
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_close_range_next
+    test dword [rbx + IRQ_FRAME_RDX_OFFSET], LINUX_CLOSE_RANGE_CLOEXEC
+    jnz .sys_close_range_cloexec
+    mov edi, r12d
+    call kernel_user_fd_release
+    jmp .sys_close_range_next
+.sys_close_range_cloexec:
+    or eax, LINUX_FD_CLOEXEC_STATE
+    mov esi, eax
+    mov edi, r12d
+    call kernel_user_fd_store
+.sys_close_range_next:
+    inc r12d
+    jmp .sys_close_range_fd
 
 .sys_eventfd:
     ; M288: eventfd(initval) / eventfd2(initval, flags): up to 8 counters
