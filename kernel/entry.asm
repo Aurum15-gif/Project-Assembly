@@ -10605,7 +10605,7 @@ kernel_user_exit_handler:
     call kernel_user_fd_store
     jmp .sys_ret_zero
 .sys_fcntl_setfl:
-    ; M287: F_SETFL changes only O_NONBLOCK on pipe/eventfd descriptions.
+    ; M287/M388: F_SETFL changes only O_NONBLOCK on pipe, eventfd, and ext4 descriptions.
     cmp r15d, LINUX_FD_CONSOLE
     je .sys_ret_zero
     test r15d, LINUX_FD_EXT4_READ

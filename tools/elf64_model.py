@@ -2560,7 +2560,7 @@ class BootstrapSyscallState:
                     return BootstrapSyscallResult(True, return_value=LINUX_O_NONBLOCK if pipe.nonblock_read else 0)
                 return BootstrapSyscallResult(True, return_value=1 | (LINUX_O_NONBLOCK if pipe.nonblock_write else 0))
             if arg1 == LINUX_F_SETFL:
-                # M287: only O_NONBLOCK changes anything (on a pipe end).
+                # M287/M388: only O_NONBLOCK changes; ext4 flags live on the shared description.
                 kind = self.fd_kind[arg0]
                 if kind != "console" and kind[0] == "f":
                     opened = self.regular_files[kind[1]]
