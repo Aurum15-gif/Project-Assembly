@@ -3056,8 +3056,8 @@ class BootstrapSyscallTests(unittest.TestCase):
     def test_ext4_directory_and_file_descriptors_share_eight_open_slots(self) -> None:
         stack = ((0x70000000, 0x70004000),)
         memory_buffer = bytearray(0x4000)
-        memory_buffer[:2] = b"/\\0"
-        memory_buffer[0x10:0x1A] = b"hello.txt\\0"
+        memory_buffer[:2] = b"/\0"
+        memory_buffer[0x10:0x1A] = b"hello.txt\0"
         memory = {0x70000000: bytes(memory_buffer)}
         state = BootstrapSyscallState()
 
