@@ -367,3 +367,4 @@ Notes:
 | M352 | map_shadow_stack reports -EOPNOTSUPP (no user shadow stacks) | main commits |
 | M353 | copy_file_range (flags -EINVAL, closed fds -EBADF, else -EXDEV so callers fall back to read/write) | main commits |
 | M354 | perf_event_open (flags -EINVAL, attr -EFAULT, no event sources so -ENOENT) | main commits |
+| M355 | kexec_load / kexec_file_load (CAP_SYS_BOOT -EPERM, argument checks, no image loader so -EOPNOTSUPP) | main commits |

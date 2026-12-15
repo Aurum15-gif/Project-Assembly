@@ -761,6 +761,8 @@ LINUX_SYS_CACHESTAT = 451
 LINUX_SYS_MAP_SHADOW_STACK = 453
 LINUX_SYS_COPY_FILE_RANGE = 326
 LINUX_SYS_PERF_EVENT_OPEN = 298
+LINUX_SYS_KEXEC_LOAD = 246
+LINUX_SYS_KEXEC_FILE_LOAD = 320
 LINUX_SYS_LANDLOCK_CREATE_RULESET = 444
 LINUX_SYS_LANDLOCK_RESTRICT_SELF = 446
 LINUX_SYS_LISTMOUNT = 458
@@ -2853,6 +2855,19 @@ class BootstrapSyscallState:
             return BootstrapSyscallResult(True, return_value=0, output=bytes(4))
         if LINUX_SYS_LANDLOCK_CREATE_RULESET <= syscall_number <= LINUX_SYS_LANDLOCK_RESTRICT_SELF or syscall_number == LINUX_SYS_MAP_SHADOW_STACK:
             # M351: Landlock is not built in. M352: no user shadow stacks.
+            return BootstrapSyscallResult(True, return_value=-LINUX_EOPNOTSUPP)
+        if syscall_number in (LINUX_SYS_KEXEC_LOAD, LINUX_SYS_KEXEC_FILE_LOAD):
+            # M355: no kexec image loader.
+            if not self.cap_effective >> LINUX_CAP_SYS_BOOT & 1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+            if syscall_number == LINUX_SYS_KEXEC_LOAD:
+                if arg1 > 16:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            else:
+                if arg4 & ~0x1F:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                if arg0 not in self.fds:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             return BootstrapSyscallResult(True, return_value=-LINUX_EOPNOTSUPP)
         if syscall_number == LINUX_SYS_PERF_EVENT_OPEN:
             # M354: no perf event sources.

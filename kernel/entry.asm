@@ -7294,6 +7294,10 @@ kernel_user_exit_handler:
     je .sys_copy_file_range
     cmp rax, LINUX_SYS_PERF_EVENT_OPEN
     je .sys_perf_event_open
+    cmp rax, LINUX_SYS_KEXEC_LOAD
+    je .sys_kexec_load
+    cmp rax, LINUX_SYS_KEXEC_FILE_LOAD
+    je .sys_kexec_file_load
     cmp rax, LINUX_SYS_LANDLOCK_CREATE_RULESET
     jb .sys_not_landlock
     cmp rax, LINUX_SYS_LANDLOCK_RESTRICT_SELF
@@ -8485,6 +8489,30 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EOPNOTSUPP
     xor eax, eax
     jmp .user_exit_return
+.sys_kexec_load:
+    ; M355: kexec_load(entry, nr_segments, segments, flags). CAP_SYS_BOOT
+    ; first (-EPERM), more than KEXEC_SEGMENT_MAX (16) segments is
+    ; -EINVAL; there is no kexec image loader, so it ends in -EOPNOTSUPP.
+    call kernel_user_caps_load
+    bt rax, LINUX_CAP_SYS_BOOT
+    jnc .sys_getrlimit_eperm
+    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], 16
+    ja .sys_dup_einval
+    jmp .sys_landlock
+.sys_kexec_file_load:
+    ; M355: kexec_file_load(kernel_fd, initrd_fd, cmdline_len, cmdline,
+    ; flags). CAP_SYS_BOOT (-EPERM), flags past bit 4 (-EINVAL), the
+    ; kernel fd must be open (-EBADF), then -EOPNOTSUPP like kexec_load.
+    call kernel_user_caps_load
+    bt rax, LINUX_CAP_SYS_BOOT
+    jnc .sys_getrlimit_eperm
+    test qword [rbx + IRQ_FRAME_R8_OFFSET], ~0x1F
+    jnz .sys_dup_einval
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    jmp .sys_landlock
 .sys_perf_event_open:
     ; M354: perf_event_open(attr, pid, cpu, group_fd, flags). Flags past
     ; PERF_FLAG_FD_CLOEXEC (bits 0-3) are -EINVAL; the attr header (type,
