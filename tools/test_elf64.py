@@ -3125,8 +3125,8 @@ class BootstrapSyscallTests(unittest.TestCase):
     def test_ext4_open_description_status_flags_and_fcntl(self) -> None:
         stack = ((0x70000000, 0x70004000),)
         memory_buffer = bytearray(0x4000)
-        memory_buffer[:11] = b"/hello.txt\\0"
-        memory_buffer[0x20:0x22] = b"/\\0"
+        memory_buffer[:11] = b"/hello.txt\0"
+        memory_buffer[0x20:0x22] = b"/\0"
         memory = {0x70000000: bytes(memory_buffer)}
 
         # x86-64 forces O_LARGEFILE; O_NONBLOCK is retained and shared by dup.
