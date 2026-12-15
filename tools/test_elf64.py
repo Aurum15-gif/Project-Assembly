@@ -2922,6 +2922,8 @@ class BootstrapSyscallTests(unittest.TestCase):
         memory_buffer = bytearray(0x4000)
         memory_buffer[:2] = b"/\0"
         memory_buffer[0x10:0x1A] = b"hello.txt\0"
+        memory_buffer[0x30:0x32] = b".\0"
+        memory_buffer[0x40:0x43] = b"..\0"
         memory_buffer[0x200:0x208] = (
             (3).to_bytes(4, "little", signed=True)
             + (0x0005).to_bytes(2, "little")
@@ -2953,6 +2955,15 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(int.from_bytes(directory_statx.output[32:40], "little"), 2)
         self.assertEqual(int.from_bytes(directory_statx.output[28:30], "little") & 0o170000, 0o040000)
         self.assertEqual(int.from_bytes(directory_statx.output[16:20], "little"), 2)
+        for dot_path in (0x70000030, 0x70000040):
+            dot = self._dispatch(
+                state, syscall_number=LINUX_SYS_OPENAT,
+                arg0=3, arg1=dot_path, arg2=LINUX_O_DIRECTORY,
+                readable_ranges=stack, user_memory=memory,
+            )
+            self.assertEqual(dot.return_value, 4)
+            self.assertEqual(state.fd_kind[4][0], "d")
+            self.assertEqual(self._dispatch(state, syscall_number=3, arg0=4).return_value, 0)
         self.assertEqual(self._dispatch(
             state, syscall_number=72, arg0=3, arg1=3,
         ).return_value, 0)
