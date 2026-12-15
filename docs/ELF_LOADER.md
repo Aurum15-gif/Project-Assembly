@@ -195,6 +195,13 @@ fixed exit number/status and a prior successful write. It redirects IRETQ to
 the DPL0 continuation; that continuation performs the existing BSP-only
 kernel-root restoration before publishing the exit proof.
 
+After the write interrupt returns to CPL3, the fixture compares EAX
+against the required seven-byte count. A failed comparison executes `UD2`;
+only an exact count reaches the exit request. The exit return RIP therefore
+includes this user-mode check and is kept in sync with the encoded fixture.
+This verifies the returned byte count in actual user instructions, not just
+in the host reference model.
+
 The QEMU READY gate requires the literal `hello\r\n` bytes before the
 CPL3 round-trip and user-hello success markers. The Python reference model
 covers successful write/exit ordering and rejects bad pointers, lengths,
