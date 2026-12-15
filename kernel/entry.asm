@@ -5824,9 +5824,12 @@ ext4_read_hello:
     call ext4_load_inode
     test rax, rax
     jz .hello_fail_7
-    ; M387: retain the inode metadata for the ext4 file exposed to CPL3.
+    ; M387: retain metadata only after verifying the root entry is regular.
     movzx edx, word [rax + EXT4_INODE_MODE]
     mov [rel ext4_file_mode], edx
+    and edx, 0xF000
+    cmp edx, 0x8000
+    jne .hello_fail_8
     movzx edx, word [rax + EXT4_INODE_UID_LO]
     mov [rel ext4_file_uid], edx
     movzx edx, word [rax + EXT4_INODE_GID_LO]
