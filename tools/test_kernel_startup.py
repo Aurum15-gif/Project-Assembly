@@ -588,7 +588,7 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], ELF64_BOOTSTRAP_TEST_EXIT_CODE", handler)
         self.assertIn("cmp qword [rel kernel_user_write_count], 1", handler)
 
-    def test_initial_user_fixture_requests_only_the_validated_exit_vector(self) -> None:
+    def test_initial_user_fixture_prints_hello_then_requests_exit(self) -> None:
         fixture = ELF64_ASM.split("kernel_elf64_test_image:", 1)[1].split(
             "kernel_elf64_test_image_end:", 1
         )[0]
