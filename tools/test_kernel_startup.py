@@ -564,6 +564,8 @@ class KernelStartupContractTests(unittest.TestCase):
             "LINUX_SYS_BRK",
             "LINUX_SYS_MMAP",
             "LINUX_SYS_WRITEV",
+            "LINUX_SYS_NANOSLEEP",
+            "LINUX_SYS_SCHED_YIELD",
             "LINUX_SYS_RT_SIGACTION",
             "LINUX_UNBLOCKABLE_MASK",
             "kernel_user_sigactions",
@@ -630,7 +632,7 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE", ELF64_ABI)
         self.assertIn("ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP", ELF64_ABI)
         self.assertIn("ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP", ELF64_ABI)
-        self.assertRegex(ELF64_ABI, r"ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP\s+\(ELF64_BOOTSTRAP_TEST_ENTRY_VA \+ 0x19C\)")
+        self.assertRegex(ELF64_ABI, r"ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP\s+\(ELF64_BOOTSTRAP_TEST_ENTRY_VA \+ 0x1C7\)")
         self.assertIn("cmp qword [rel kernel_user_write_count], 1", SOURCE)
         self.assertIn("serial_kernel_elf64_user_hello_ready", SOURCE)
 

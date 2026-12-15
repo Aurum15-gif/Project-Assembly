@@ -689,7 +689,7 @@ class BootstrapSyscallTests(unittest.TestCase):
     PROCESS_ROOT_PA = 0x900000
     TEXT_START = ELF64_BOOTSTRAP_TEST_ENTRY_VA
     TEXT_END = ELF64_BOOTSTRAP_TEST_ENTRY_VA + ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE
-    TEXT = bytes(0x1C0) + ELF64_BOOTSTRAP_TEST_HELLO_BUFFER
+    TEXT = bytes(0x200) + ELF64_BOOTSTRAP_TEST_HELLO_BUFFER
 
     def _dispatch(self, state, **overrides):
         args = {
@@ -711,9 +711,9 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertTrue(written.accepted)
         self.assertEqual(written.return_value, ELF64_BOOTSTRAP_TEST_HELLO_LENGTH)
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x1C8)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x208)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x19C)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x1C7)
         exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
         self.assertEqual(exited.exit_status, 42)
         self.assertTrue(state.exited)
@@ -848,6 +848,15 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.sigmask, 1 << 3)
         self.assertEqual(mask(7, 0).return_value, -22)
         self.assertEqual(mask(7, None, old=0x70003000).return_value, 0)
+
+    def test_sched_yield_and_nanosleep(self) -> None:
+        state = BootstrapSyscallState(monotonic_ns=0)
+        self.assertEqual(self._dispatch(state, syscall_number=24).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=35, arg0=(1, 500)).return_value, 0)
+        self.assertEqual(state.monotonic_ns, 1_000_000_500)
+        for bad in ((-1, 0), (0, -1), (0, 1_000_000_000), (1_000_000_001, 0)):
+            with self.subTest(timespec=bad):
+                self.assertEqual(self._dispatch(state, syscall_number=35, arg0=bad).return_value, -22)
 
     def test_uname_fills_a_writable_buffer_or_faults(self) -> None:
         stack = (0x70000000, 0x70004000)
