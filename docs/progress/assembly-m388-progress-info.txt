@@ -11,13 +11,13 @@ ext4/NVMe cache.
   name lengths before comparing a single component. The existing
   `/hello.txt` boot lookup now uses this scanner rather than its own inline
   dirent loop.
-- `open("/")` returns a reference-counted ext4 directory descriptor. Four
-  concurrent directory open descriptions are supported by the compact fd
-  encoding; its `fstat` reports the cached root inode metadata, and `read` /
-  `readv` report `EISDIR`.
-  Directory descriptors share the existing ext4 open-file slot/reference
-  machinery, and `fcntl(F_GETFL/F_SETFL)` treats them as read-only regular
-  descriptors.
+- `open("/")` returns a reference-counted ext4 directory descriptor. The
+  compact fd encoding supports up to four directory slots in the existing
+  eight-slot ext4 open-description table, shared with regular-file slots.
+  `fstat` and `statx(AT_EMPTY_PATH)` report cached root inode metadata;
+  `read`/`readv` report `EISDIR`. `poll` reports requested read/write
+  readiness, `FIONREAD` reports `ENOTTY`, and
+  `fcntl(F_GETFL/F_SETFL)` treats directory descriptors as read-only.
 - `openat(rootfd, "hello.txt", O_RDONLY)` resolves the existing root entry.
   Absolute paths ignore dirfd as Linux specifies; `AT_FDCWD` continues to mean
   the root for relative paths. A non-directory dirfd returns `ENOTDIR`, and
@@ -26,9 +26,9 @@ ext4/NVMe cache.
   2 and `S_IFDIR`, opens `hello.txt` relative to that fd, closes the directory
   fd, then continues the existing fstat/read/lseek checks through the
   independently opened file descriptor.
-- Host reference tests cover root open/fstat, relative openat, directory
-  read/write errors, `O_DIRECTORY`, non-directory dirfds, and descriptor
-  lifetime after closing the base directory.
+- Host reference tests cover root open/fstat/statx, relative openat, directory
+  read/readv errors, `O_DIRECTORY`, non-directory dirfds, fcntl, poll, ioctl,
+  and duplicate/close lifetime of directory descriptors.
 
 Scope is deliberately bounded: the lookup cache contains only the first root
 directory block and only the already-supported `hello.txt` regular file can
