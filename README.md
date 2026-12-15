@@ -2,17 +2,28 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current status — Stage 6 (Linux syscall ABI core), latest milestone M384
+## Current status — Stage 6 (Linux syscall ABI core), latest milestone M385
 
 Stages 0-5 are done: boot and memory, interrupts, scheduler, multicore, user
 mode with a static ELF, and ext4 read/write. Stage 6 is in progress: the
 Linux SYSCALL entry and a large syscall dispatcher exist (M227-M383). M384
 adds a pinned static BusyBox build, an ext4 NVMe image containing a shell script,
 and an opt-in QEMU test that requires the script's output. The current baseline
-reaches kernel READY but does not run the script: ext4 path-based file syscalls,
+reaches kernel READY but does not run the script: M385 adds a CPL3 regression that
+opens and reads the known ext4 `/hello.txt` file, but general path traversal,
 `execve`, process creation/reaping and signal delivery are still missing. The plan and order of work are in
 [ROADMAP.md](ROADMAP.md) under "Stage 6 status and next steps". The full
 milestone list is in [docs/MILESTONES.md](docs/MILESTONES.md).
+
+## M385 — first CPL3 ext4 file read
+
+M385 exposes a read-only file descriptor for the Stage 5 ext4 `/hello.txt` path
+through `open` and `openat(AT_FDCWD, ...)`. `read` copies from the verified ext4
+data block using a shared open-file offset, and `close` releases the descriptor.
+The embedded CPL3 regression opens the file, reads all 49 bytes, compares them
+byte-for-byte with the known post-write contents, emits a serial success marker,
+and closes the fd. This is a first fixed-path slice, not general ext4 directory
+traversal; BusyBox still cannot execute `/bin/busybox`.
 
 ## M384 — pinned BusyBox fixture and QEMU baseline
 
