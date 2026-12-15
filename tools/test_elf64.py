@@ -2933,6 +2933,7 @@ class BootstrapSyscallTests(unittest.TestCase):
             (0xC0, b"missing/../hello.txt\0"),
             (0xE0, b"./\0"),
             (0xF0, b"////\0"),
+            (0x110, b"\0"),
         ):
             memory_buffer[address:address + len(path)] = path
         memory_buffer[0x200:0x208] = (
@@ -3000,6 +3001,12 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(self._dispatch(
             state, syscall_number=LINUX_SYS_OPENAT,
             arg0=3, arg1=0x700000C0, arg2=0,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_ENOENT)
+        # openat scans an empty path before validating a relative dirfd.
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=5, arg1=0x70000110, arg2=0,
             readable_ranges=stack, user_memory=memory,
         ).return_value, -LINUX_ENOENT)
         self.assertEqual(self._dispatch(
