@@ -188,7 +188,7 @@ reread from CPL3. M387 adds `fstat` using the cached ext4 inode metadata. M388
 opens the cached ext4 root directory as a reference-counted fd, resolves
 `hello.txt` relative to it with `openat` (folding repeated slashes and
 root-relative `.`/`..` components), and reports cached ext4 file/directory
-metadata—including full 32-bit Linux UID/GID after validating `s_creator_os`—through `fstat`/`statx(AT_EMPTY_PATH)`
+metadata—including full 32-bit Linux UID/GID after validating `s_creator_os`, plus full-width `i_blocks` converted to 512-byte stat units—through `fstat`/`statx(AT_EMPTY_PATH)`
 and shared ext4 open-description status flags through `fcntl(F_GETFL/F_SETFL)`. It
 requires `EXTENTS`, rejects unsupported incompat features, and permits
 `CSUM_SEED` only when `METADATA_CSUM` is also set; metadata-checksum
