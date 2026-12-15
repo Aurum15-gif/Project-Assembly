@@ -11530,9 +11530,24 @@ kernel_user_exit_handler:
     add r8, r12
     mov eax, [r8]
     mov [r14], rax                          ; d_ino, zero-extended
-    movzx ecx, word [r8 + 4]
-    lea rax, [r12 + rcx]
-    mov [r14 + 8], rax                      ; d_off: next source position
+    ; d_off is the next visible dirent position, after any deleted records.
+    mov r9, r12
+    movzx eax, word [r8 + 4]
+    add r9, rax
+.sys_getdents64_cookie_scan:
+    cmp r9, r11
+    jae .sys_getdents64_cookie_ready
+    lea r8, [rel ext4_root_dir_block]
+    add r8, r9
+    cmp dword [r8], 0
+    jne .sys_getdents64_cookie_ready
+    movzx eax, word [r8 + 4]
+    add r9, rax
+    jmp .sys_getdents64_cookie_scan
+.sys_getdents64_cookie_ready:
+    mov [r14 + 8], r9                      ; d_off: next live entry or EOF
+    lea r8, [rel ext4_root_dir_block]
+    add r8, r12
     movzx edx, byte [r8 + 6]
     cmp byte [rel ext4_dirent_has_filetype], 0
     jne .sys_getdents64_store_header
