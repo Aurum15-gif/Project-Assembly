@@ -16,7 +16,7 @@ SCRIPT = ROOT / "tools" / "check_ci_outcomes.py"
 
 
 def all_success() -> dict[str, str]:
-    return {step: "success" for step in (*REQUIRED_STEPS, "qemu-boot", "qemu-nmi-test", "qemu-mce-test", "qemu-double-fault-test")}
+    return {step: "success" for step in (*REQUIRED_STEPS, "qemu-boot", "qemu-user-write-return-test", "qemu-nmi-test", "qemu-mce-test", "qemu-double-fault-test")}
 
 
 class CiOutcomeTests(unittest.TestCase):
@@ -38,6 +38,7 @@ class CiOutcomeTests(unittest.TestCase):
         outcomes = all_success()
         outcomes["native-build"] = "failure"
         outcomes["qemu-boot"] = "skipped"
+        outcomes["qemu-user-write-return-test"] = "skipped"
         outcomes["qemu-nmi-test"] = "skipped"
         outcomes["qemu-mce-test"] = "skipped"
         outcomes["qemu-double-fault-test"] = "skipped"
@@ -51,12 +52,25 @@ class CiOutcomeTests(unittest.TestCase):
             with self.subTest(outcome=outcome):
                 outcomes = all_success()
                 outcomes["qemu-boot"] = outcome
+                outcomes["qemu-user-write-return-test"] = "skipped"
                 outcomes["qemu-nmi-test"] = "skipped"
                 outcomes["qemu-mce-test"] = "skipped"
                 outcomes["qemu-double-fault-test"] = "skipped"
                 passed, problems = evaluate_outcomes(outcomes)
                 self.assertFalse(passed)
                 self.assertTrue(any("qemu-boot: expected success" in item for item in problems))
+
+    def test_user_write_return_failure_boot_must_pass_after_normal_qemu_boot(self) -> None:
+        for outcome in ("skipped", "failure", "cancelled"):
+            with self.subTest(outcome=outcome):
+                outcomes = all_success()
+                outcomes["qemu-user-write-return-test"] = outcome
+                passed, problems = evaluate_outcomes(outcomes)
+                self.assertFalse(passed)
+                self.assertTrue(any(
+                    "qemu-user-write-return-test: expected success" in item
+                    for item in problems
+                ))
 
     def test_exception_delivery_tests_must_pass_after_successful_qemu_boot(self) -> None:
         for step in ("qemu-nmi-test", "qemu-mce-test", "qemu-double-fault-test"):
@@ -71,6 +85,7 @@ class CiOutcomeTests(unittest.TestCase):
     def test_exception_delivery_tests_may_be_skipped_when_normal_boot_did_not_pass(self) -> None:
         outcomes = all_success()
         outcomes["qemu-boot"] = "failure"
+        outcomes["qemu-user-write-return-test"] = "skipped"
         outcomes["qemu-nmi-test"] = "skipped"
         outcomes["qemu-mce-test"] = "skipped"
         outcomes["qemu-double-fault-test"] = "skipped"
@@ -99,7 +114,7 @@ class CiOutcomeTests(unittest.TestCase):
     def test_cli_reads_github_step_outcomes(self) -> None:
         env = {
             f"NATIVE_STEP_{step.upper().replace('-', '_')}": "success"
-            for step in (*REQUIRED_STEPS, "qemu-boot", "qemu-nmi-test", "qemu-mce-test", "qemu-double-fault-test")
+            for step in (*REQUIRED_STEPS, "qemu-boot", "qemu-user-write-return-test", "qemu-nmi-test", "qemu-mce-test", "qemu-double-fault-test")
         }
         result = subprocess.run(
             [sys.executable, str(SCRIPT)],
@@ -119,6 +134,7 @@ class CiOutcomeTests(unittest.TestCase):
         }
         env["NATIVE_STEP_NATIVE_BUILD"] = "failure"
         env["NATIVE_STEP_QEMU_BOOT"] = "skipped"
+        env["NATIVE_STEP_QEMU_USER_WRITE_RETURN_TEST"] = "skipped"
         env["NATIVE_STEP_QEMU_NMI_TEST"] = "skipped"
         env["NATIVE_STEP_QEMU_MCE_TEST"] = "skipped"
         env["NATIVE_STEP_QEMU_DOUBLE_FAULT_TEST"] = "skipped"

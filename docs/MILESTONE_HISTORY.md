@@ -1,3 +1,13 @@
+## CPL3 user write return-value validation (Milestone 213)
+
+M213 makes the static CPL3 fixture verify the result returned by its bounded
+write operation. After vector 0x80 returns, user code compares EAX with the
+expected seven-byte count and executes UD2 on a mismatch; only a matching
+result reaches the status-42 exit call. The exit post-INT RIP moves to
+0x400024, and the assembly ABI, Python reference model, startup fixture tests,
+and ELF-loader/exception contracts use that exact return site. The user image
+remains the fixed hello buffer and single-BSP bootstrap fixture.
+
 ## Retained bootstrap process-root foundation (Milestone 210)
 
 M210 completes the four-page guarded user stack reservation at

@@ -14,10 +14,11 @@ from datetime import datetime, timezone
 from typing import Mapping
 
 from ovmf_firmware import resolve_ovmf_pair
-from qemu_boot_test import classify_serial_output
+from qemu_boot_test import _read_log, classify_serial_output
 from qemu_fault_delivery_test import validate_nmi_serial_output
 from qemu_mce_delivery_test import validate_mce_serial_output
 from qemu_double_fault_delivery_test import validate_double_fault_serial_output
+from qemu_user_write_return_test import validate_user_write_return_failure_output
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BUILD_DIR = ROOT / "build"
@@ -32,6 +33,7 @@ STEP_ENV = {
     "memory_tests": "NATIVE_STEP_MEMORY",
     "native_build": "NATIVE_STEP_NATIVE_BUILD",
     "qemu_boot": "NATIVE_STEP_QEMU_BOOT",
+    "qemu_user_write_return_test": "NATIVE_STEP_QEMU_USER_WRITE_RETURN_TEST",
     "qemu_nmi_test": "NATIVE_STEP_QEMU_NMI_TEST",
     "qemu_mce_test": "NATIVE_STEP_QEMU_MCE_TEST",
     "qemu_double_fault_test": "NATIVE_STEP_QEMU_DOUBLE_FAULT_TEST",
@@ -61,6 +63,8 @@ ARTIFACT_PATHS = (
     "mce-test.qemu.stderr.log",
     "double-fault-test.serial.log",
     "double-fault-test.qemu.stderr.log",
+    "user-write-return-test.serial.log",
+    "user-write-return-test.qemu.stderr.log",
 )
 
 
@@ -183,6 +187,15 @@ def collect_report(
     double_fault_output_valid, double_fault_detail = validate_double_fault_serial_output(double_fault_serial_output)
     double_fault_delivery_verified = steps["qemu_double_fault_test"] == "success" and double_fault_output_valid
 
+    user_write_return_serial = _read_log(build_dir / "user-write-return-test.serial.log")
+    user_write_return_output_valid, user_write_return_detail = (
+        validate_user_write_return_failure_output(user_write_return_serial)
+    )
+    user_write_return_failure_verified = (
+        steps["qemu_user_write_return_test"] == "success"
+        and user_write_return_output_valid
+    )
+
     return {
         "schema_version": 1,
         "collected_at_utc": datetime.now(timezone.utc).isoformat(),
@@ -213,6 +226,8 @@ def collect_report(
         "mce_delivery_detail": mce_detail,
         "double_fault_delivery_verified": double_fault_delivery_verified,
         "double_fault_delivery_detail": double_fault_detail,
+        "user_write_return_failure_verified": user_write_return_failure_verified,
+        "user_write_return_failure_detail": user_write_return_detail,
         "serial_classification": serial_classification,
         "artifacts": artifacts,
     }
@@ -238,6 +253,8 @@ def render_markdown(report: Mapping[str, object]) -> str:
         f"- Machine-check delivery detail: `{report.get('mce_delivery_detail')}`",
         f"- QEMU double-fault delivery verified: **{'yes' if report.get('double_fault_delivery_verified') else 'no'}**",
         f"- Double-fault delivery detail: `{report.get('double_fault_delivery_detail')}`",
+        f"- CPL3 bad write-return trap verified: **{'yes' if report.get('user_write_return_failure_verified') else 'no'}**",
+        f"- CPL3 bad write-return detail: `{report.get('user_write_return_failure_detail')}`",
         f"- Serial classification: `{report.get('serial_classification')}`",
         "",
         "## Workflow step outcomes",

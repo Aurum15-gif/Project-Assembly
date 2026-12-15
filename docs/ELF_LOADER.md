@@ -202,6 +202,15 @@ includes this user-mode check and is kept in sync with the encoded fixture.
 This verifies the returned byte count in actual user instructions, not just
 in the host reference model.
 
+M214 adds a companion negative boot. Its QEMU harness makes a
+private copy of the generated ESP and changes only the embedded fixture's
+write-result comparison from seven to six. The kernel continues returning
+seven, so user mode must take the UD2 branch. The test requires `hello\r\n`
+before the fatal exception marker, vector 6, and saved user RIP `0x400016`;
+it rejects either CPL3 success marker and requires QEMU to remain halted. The
+normal build ESP is never patched. This is a runtime check of the fixture's
+failure branch, not a production syscall change.
+
 The QEMU READY gate requires the literal `hello\r\n` bytes before the
 CPL3 round-trip and user-hello success markers. The Python reference model
 covers successful write/exit ordering and rejects bad pointers, lengths,
@@ -212,10 +221,10 @@ open until QEMU demonstrates the actual user output and exit on boot.
 
 ## Remaining Stage 4 acceptance and later loader work
 
-The M212/M213 fixture now contains the fixed user-mode hello write, checks the
+The M212/M213 fixture contains the fixed user-mode hello write, validates the
 returned seven-byte count in CPL3, and exits with status 42 through vector
-`0x80`. The automated QEMU boot test must still demonstrate the complete
-sequence on an actual boot; source and reference-model checks alone do not
+`0x80`. M214 adds the negative CPL3 UD2 boot. Both QEMU boots must pass on
+the native validation runner; source and reference-model checks alone do not
 complete Stage 4.
 
 Beyond that acceptance test, add a general process object and lifecycle,
