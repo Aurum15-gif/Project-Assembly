@@ -818,6 +818,8 @@ LINUX_SYS_SETPGID = 109
 LINUX_SYS_SETSID = 112
 LINUX_SYS_PERSONALITY = 135
 LINUX_SYS_FLOCK = 73
+LINUX_SYS_FTRUNCATE = 77
+LINUX_SYS_MINCORE = 27
 LINUX_SYS_FSYNC = 74
 LINUX_SYS_FDATASYNC = 75
 LINUX_SYS_SYNC = 162
@@ -1788,6 +1790,26 @@ class BootstrapSyscallState:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+        if syscall_number == LINUX_SYS_FTRUNCATE:
+            # M290: no descriptor names a regular file, so -EINVAL.
+            if arg0 not in self.fds:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+        if syscall_number == LINUX_SYS_MINCORE:
+            # M290: nothing is paged out, so every mapped page is resident.
+            if arg0 & 0xFFF:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            end = arg0 + arg1 + 0xFFF
+            if end >= 1 << 64:
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOMEM)
+            pages = (end & ~0xFFF) - arg0 >> 12
+            if pages == 0:
+                return BootstrapSyscallResult(True, return_value=0)
+            if not any(low <= arg2 and arg2 + pages <= high for low, high in writable_ranges):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            if not any(low <= arg0 and arg0 + (pages << 12) <= high for low, high in readable_ranges):
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOMEM)
+            return BootstrapSyscallResult(True, return_value=0, output=b"\x01" * pages)
         if syscall_number == LINUX_SYS_SYNC:
             return BootstrapSyscallResult(True, return_value=0)
         if syscall_number == LINUX_SYS_SYNCFS:

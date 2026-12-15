@@ -7327,6 +7327,10 @@ kernel_user_exit_handler:
     je .sys_syncfs
     cmp rax, LINUX_SYS_FLOCK
     je .sys_flock
+    cmp rax, LINUX_SYS_FTRUNCATE
+    je .sys_fsync                       ; M290: same checks, same -EINVAL
+    cmp rax, LINUX_SYS_MINCORE
+    je .sys_mincore
     cmp rax, LINUX_SYS_MUNLOCKALL
     je .sys_ret_zero
     cmp rax, LINUX_SYS_MSYNC
@@ -7804,6 +7808,39 @@ kernel_user_exit_handler:
     test eax, eax
     jz .sys_ret_ebadf
     jmp .sys_dup_einval
+
+.sys_mincore:
+    ; M290: mincore(addr, len, vec). Nothing is ever paged out, so each
+    ; page of a mapped range is reported resident (vec byte = 1). addr must
+    ; be page-aligned; an unwritable vec is -EFAULT, an unmapped page -ENOMEM.
+    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test r13, ELF64_PAGE_MASK
+    jnz .sys_dup_einval
+    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
+    add r14, r13
+    jc .sys_msync_enomem
+    add r14, ELF64_PAGE_MASK
+    jc .sys_msync_enomem
+    and r14, ~ELF64_PAGE_MASK
+    sub r14, r13                        ; bytes covered by whole pages
+    jz .sys_ret_zero
+    mov r15, r14
+    shr r15, 12                         ; vec bytes
+    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov rsi, r15
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, r13
+    mov rsi, r14
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_msync_enomem
+    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov rcx, r15
+    mov al, 1
+    rep stosb
+    jmp .sys_ret_zero
 
 .sys_syncfs:
     ; M289: syncfs(fd): nothing is cached, so only the descriptor is checked.

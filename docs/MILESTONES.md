@@ -302,3 +302,4 @@ Notes:
 | M287 | Pipes complete: fstat, newfstatat and statx report a pipe end as a FIFO (S_IFIFO 0600, blksize 4096); poll reports a read end readable with buffered bytes and POLLHUP once no writer is left, a write end writable with free space and POLLERR once no reader is left; readv scatters pipe bytes over the iovecs and writev gathers into the pipe (with SIGPIPE, -EAGAIN and short counts as write); FIONREAD counts buffered bytes; F_SETFL sets or clears O_NONBLOCK on a pipe end | main commits |
 | M288 | eventfd/eventfd2: 8 counter objects as descriptors (read/write, EFD_SEMAPHORE, EFD_NONBLOCK, poll, fstat/statx anon inode, F_GETFL/F_SETFL, ENOTTY ioctl, EINVAL readv/writev) | main commits |
 | M289 | fsync/fdatasync (EINVAL on tty, pipe, eventfd), sync, syncfs, flock (single-process locks always granted) | main commits |
+| M290 | ftruncate (EINVAL on non-files) and mincore (every mapped page resident; EINVAL/EFAULT/ENOMEM checks) | main commits |
