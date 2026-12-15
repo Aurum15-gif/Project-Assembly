@@ -783,6 +783,9 @@ LINUX_SYS_FANOTIFY_INIT = 300
 LINUX_SYS_FANOTIFY_MARK = 301
 LINUX_SYS_PIDFD_OPEN = 434
 LINUX_SYS_CLONE3 = 435
+LINUX_SYS_CLONE = 56
+LINUX_SYS_FORK = 57
+LINUX_SYS_VFORK = 58
 LINUX_SYS_LANDLOCK_CREATE_RULESET = 444
 LINUX_SYS_LANDLOCK_RESTRICT_SELF = 446
 LINUX_SYS_LISTMOUNT = 458
@@ -1624,6 +1627,13 @@ class BootstrapSyscallState:
             self.exited = True
             self.exit_status = 128 + signal
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
+        if syscall_number in (LINUX_SYS_CLONE, LINUX_SYS_FORK, LINUX_SYS_VFORK):
+            # M365: flag rules, then the task limit (no second task yet).
+            if syscall_number == LINUX_SYS_CLONE:
+                flags = arg0 & 0xFFFFFFFF
+                if (flags & 0x10000 and not flags & 0x800) or (flags & 0x800 and not flags & 0x100) or (flags & 0x200 and flags & 0x10020000):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EAGAIN)
         if syscall_number == LINUX_SYS_CLONE3:
             # M364: size and struct checks; no new tasks yet.
             if arg1 < 64:
