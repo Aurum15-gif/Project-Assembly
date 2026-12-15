@@ -15,7 +15,9 @@ ext4/NVMe cache.
   compact fd encoding supports four directory slots and four regular-file
   slots in the same eight-row ext4 open-description table. Directory rows
   0-3 and regular-file rows 4-7 are reserved by type, so allocation order
-  cannot let one descriptor class consume the other's capacity.
+  cannot let one descriptor class consume the other's capacity. NASM-time
+  assertions check the partition sizes, base, and encoded index widths; the
+  regular-file allocator scans only its reserved partition.
   `fstat` reports cached root metadata, and `statx(AT_EMPTY_PATH)` reports
   cached metadata for both the root directory and the regular file;
   `read`/`readv` report `EISDIR`. `poll` reports requested read/write
