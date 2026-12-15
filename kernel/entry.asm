@@ -5756,6 +5756,8 @@ ext4_load_inode:
     ; inode-backed path traversal that does not originate in a dirent scan.
     cmp edi, [rel ext4_inode_count]
     ja .inode_fail
+    cmp dword [rel ext4_inodes_per_group], 0
+    je .inode_fail
     lea eax, [rdi - 1]
     xor edx, edx
     div dword [rel ext4_inodes_per_group]
