@@ -390,6 +390,11 @@ endstruc
 %define LINUX_SYS_OPEN         2
 %define LINUX_SYS_CLOSE        3
 %define LINUX_SYS_READ         0
+%define LINUX_SYS_FUTEX        202
+%define LINUX_FUTEX_WAIT       0
+%define LINUX_FUTEX_WAKE       1
+%define LINUX_FUTEX_CMD_MASK   0x7F
+%define LINUX_ETIMEDOUT        110
 %define LINUX_SYS_MPROTECT     10
 %define LINUX_SYS_MADVISE      28
 %define LINUX_SYS_FSTAT        5

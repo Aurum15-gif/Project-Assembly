@@ -870,6 +870,21 @@ class BootstrapSyscallTests(unittest.TestCase):
                 bad = self._dispatch(BootstrapSyscallState(), syscall_number=63, arg0=address, writable_ranges=(stack,))
                 self.assertEqual(bad.return_value, -LINUX_EFAULT)
 
+    def test_futex_with_a_single_thread(self) -> None:
+        bss = (0x401000, 0x402000)
+        memory = {0x401000: (7).to_bytes(4, "little") + bytes(0xFFC)}
+
+        def futex(**kw):
+            args = {"arg0": 0x401000, "arg1": 0, "arg2": 0, "readable_ranges": (bss,), "user_memory": memory}
+            args.update(kw)
+            return self._dispatch(BootstrapSyscallState(), syscall_number=202, **args).return_value
+        self.assertEqual(futex(arg1=1 | 128, arg2=1), 0)
+        self.assertEqual(futex(arg2=6), -11)
+        self.assertEqual(futex(arg1=128, arg2=7), -110)
+        self.assertEqual(futex(arg0=0x401002, arg2=7), -22)
+        self.assertEqual(futex(arg0=0x10, arg2=7), -LINUX_EFAULT)
+        self.assertEqual(futex(arg1=5), -LINUX_ENOSYS)
+
     def test_read_reports_end_of_input_and_memory_hints_succeed(self) -> None:
         stack = ((0x70000000, 0x70004000),)
         self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=0, arg0=0, arg1=0x70003000, arg2=64, writable_ranges=stack).return_value, 0)

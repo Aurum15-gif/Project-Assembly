@@ -7103,6 +7103,8 @@ kernel_user_exit_handler:
     je .sys_fstat
     cmp rax, LINUX_SYS_READ
     je .sys_read
+    cmp rax, LINUX_SYS_FUTEX
+    je .sys_futex
     cmp rax, LINUX_SYS_MPROTECT
     je .sys_memory_hint
     cmp rax, LINUX_SYS_MADVISE
@@ -7375,6 +7377,47 @@ kernel_user_exit_handler:
     mov qword [r13 + LINUX_STAT_RDEV_OFFSET], LINUX_TTY_RDEV
     mov qword [r13 + LINUX_STAT_BLKSIZE_OFFSET], LINUX_TTY_BLKSIZE
     jmp .sys_ret_zero
+
+.sys_futex:
+    ; M248: futex for the single user thread. WAKE has no waiters (0).
+    ; WAIT returns -EAGAIN if *uaddr != val; otherwise nothing else could
+    ; ever wake the caller, so it returns -ETIMEDOUT instead of hanging.
+    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    and eax, LINUX_FUTEX_CMD_MASK
+    cmp eax, LINUX_FUTEX_WAKE
+    je .sys_ret_zero
+    cmp eax, LINUX_FUTEX_WAIT
+    je .sys_futex_wait
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
+    xor eax, eax
+    jmp .user_exit_return
+.sys_futex_wait:
+    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test r13, 3
+    jz .sys_futex_aligned
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EINVAL
+    xor eax, eax
+    jmp .user_exit_return
+.sys_futex_aligned:
+    mov rdi, r13
+    mov esi, 4
+    call kernel_user_range_readable
+    test eax, eax
+    jnz .sys_futex_compare
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
+    xor eax, eax
+    jmp .user_exit_return
+.sys_futex_compare:
+    mov eax, [r13]
+    cmp eax, [rbx + IRQ_FRAME_RDX_OFFSET]
+    je .sys_futex_timeout
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EAGAIN
+    xor eax, eax
+    jmp .user_exit_return
+.sys_futex_timeout:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ETIMEDOUT
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_read:
     ; M247: there is no input device yet, so reading fds 0-2 reports end of

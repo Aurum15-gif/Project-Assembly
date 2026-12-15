@@ -260,3 +260,4 @@ Notes:
 | M245 | With no filesystem yet, open, openat, access, faccessat, readlink and readlinkat report -ENOENT; close accepts fds 0-2 (they stay usable) and returns -EBADF for anything else | main commits |
 | M246 | fstat on fds 0-2 reports a terminal (S_IFCHR, /dev/pts/0 rdev, 1024-byte blksize) so libc line-buffers stdout; lseek on them returns -ESPIPE; other fds get -EBADF and a bad stat buffer -EFAULT | main commits |
 | M247 | read on fds 0-2 reports end of input (no input device yet; the buffer must start in a writable segment); mprotect and madvise accept page-aligned requests as no-ops (-EINVAL if unaligned) | main commits |
+| M248 | futex for the single user thread: FUTEX_WAKE wakes nobody (0); FUTEX_WAIT returns -EAGAIN when the word differs and -ETIMEDOUT when it matches (no other thread could wake it), with -EINVAL/-EFAULT for unaligned or unreadable words; other ops -ENOSYS | main commits |
