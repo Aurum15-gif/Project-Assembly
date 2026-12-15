@@ -5752,6 +5752,10 @@ ext4_load_inode:
     sub rsp, 8                                  ; keep calls 16-byte aligned
     test edi, edi
     jz .inode_fail
+    ; All callers share the superblock inode-count bound, including future
+    ; inode-backed path traversal that does not originate in a dirent scan.
+    cmp edi, [rel ext4_inode_count]
+    ja .inode_fail
     lea eax, [rdi - 1]
     xor edx, edx
     div dword [rel ext4_inodes_per_group]
