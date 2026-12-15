@@ -3370,6 +3370,7 @@ class BootstrapSyscallTests(unittest.TestCase):
             -LINUX_EIO,
         )
         self.assertEqual(locate(0, 4096, 128, 256, 4096, 64, 100, 1000), -LINUX_EIO)
+        self.assertEqual(locate(1, 4096, 128, 256, 4096, 64, 0, 1000), -LINUX_EIO)
         self.assertEqual(locate(1, 0, 128, 256, 4096, 64, 100, 1000), -LINUX_EIO)
         self.assertEqual(locate(1, 4096, 0, 256, 4096, 64, 100, 1000), -LINUX_EIO)
         self.assertEqual(locate(4097, 4096, 128, 256, 4096, 64, 100, 1000), -LINUX_EIO)
