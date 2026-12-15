@@ -2,16 +2,29 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current status — Stage 6 (Linux syscall ABI core), latest milestone M383
+## Current status — Stage 6 (Linux syscall ABI core), latest milestone M384
 
 Stages 0-5 are done: boot and memory, interrupts, scheduler, multicore, user
 mode with a static ELF, and ext4 read/write. Stage 6 is in progress: the
-Linux SYSCALL entry and a large syscall dispatcher exist (M227-M383), but the
-Stage 6 test (a static BusyBox shell running scripted commands) is not written
-yet and real `fork`/`execve`/`wait`, ext4-backed file syscalls and signal
-delivery are still missing. The plan and order of work are in
+Linux SYSCALL entry and a large syscall dispatcher exist (M227-M383). M384
+adds a pinned static BusyBox build, an ext4 NVMe image containing a shell script,
+and an opt-in QEMU test that requires the script's output. The current baseline
+reaches kernel READY but does not run the script: ext4 path-based file syscalls,
+`execve`, process creation/reaping and signal delivery are still missing. The plan and order of work are in
 [ROADMAP.md](ROADMAP.md) under "Stage 6 status and next steps". The full
 milestone list is in [docs/MILESTONES.md](docs/MILESTONES.md).
+
+## M384 — pinned BusyBox fixture and QEMU baseline
+
+M384 pins BusyBox 1.37.0 by the upstream source-tarball SHA-256, builds it as a
+static x86-64 binary, and creates a separate deterministic ext4 NVMe image
+containing `/bin/busybox` and `/tests/busybox.sh`. Run
+`make busybox-fixture` to build the binary and image. Run
+`make busybox-test` to boot the kernel with that image and require the ordered
+script markers. Until the kernel can resolve ext4 paths and execute a program
+from the filesystem, this test deliberately reports `BUSYBOX_NOT_RUN` after
+the normal kernel READY marker rather than treating the boot as a BusyBox pass.
+The checked-in Stage 5 fixture remains unchanged.
 
 ## Earlier milestone — M216: verify the CPL3 exit-status guard (in progress, Stage 4)
 
