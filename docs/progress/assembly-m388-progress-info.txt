@@ -26,6 +26,11 @@ ext4/NVMe cache.
   interpreted as UID/GID. Other ext4 creator layouts assign different meanings
   to those fields; the reference-model regression rejects non-Linux and
   out-of-range creator identifiers.
+- Cached `st_blocks` now combines the Linux ext4 32-bit low and 16-bit high
+  `i_blocks` words. For `EXT4_HUGE_FILE_FL`, it validates the superblock's
+  `HUGE_FILE` feature and converts filesystem-block units to 512-byte stat
+  units; ordinary inodes remain in 512-byte units. The model regression covers
+  48-bit counts, both unit modes, and invalid feature/geometry combinations.
 - The cached root-directory and regular-file metadata now combine the low and
   high 16-bit Linux ext4 UID/GID inode fields, preserving full 32-bit ownership
   values through `fstat` and `statx` rather than truncating IDs above 65535.
