@@ -981,6 +981,8 @@ LINUX_FD_EXT4_READ = 0x08
 LINUX_FD_EXT4_DIR = 0x04
 LINUX_EXT4_FD_COUNT = 8
 LINUX_EXT4_DIR_FD_COUNT = 4
+LINUX_EXT4_FILE_FD_BASE = LINUX_EXT4_DIR_FD_COUNT
+LINUX_EXT4_FILE_FD_COUNT = LINUX_EXT4_FD_COUNT - LINUX_EXT4_FILE_FD_BASE
 LINUX_O_LARGEFILE = 0x8000
 LINUX_O_NOCTTY = 0x100
 LINUX_O_DIRECTORY = 0x10000
@@ -1618,7 +1620,10 @@ class BootstrapSyscallState:
             if fd is None:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
             used_handles = set(self.regular_files) | set(self.directories)
-            handle = next((candidate for candidate in range(LINUX_EXT4_FD_COUNT) if candidate not in used_handles), None)
+            handle = next((candidate for candidate in range(
+                LINUX_EXT4_FILE_FD_BASE,
+                LINUX_EXT4_FILE_FD_BASE + LINUX_EXT4_FILE_FD_COUNT,
+            ) if candidate not in used_handles), None)
             if handle is None:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
             self.regular_files[handle] = BootstrapRegularFile(ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA)

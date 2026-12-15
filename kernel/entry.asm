@@ -9514,8 +9514,10 @@ kernel_user_exit_handler:
     test rax, rax
     js .sys_dup_emfile
     mov r14, rax
-    lea rcx, [rel kernel_user_ext4_files]
-    xor eax, eax
+    ; Rows 0-3 are reserved for directory descriptors. File descriptions
+    ; use rows 4-7 so opening files first cannot starve the root directory.
+    lea rcx, [rel kernel_user_ext4_files + LINUX_EXT4_FILE_FD_BASE * LINUX_EXT4_FD_SIZE]
+    mov eax, LINUX_EXT4_FILE_FD_BASE
 .sys_open_slot_scan:
     cmp eax, LINUX_EXT4_FD_COUNT
     jae .sys_dup_emfile

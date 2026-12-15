@@ -3143,6 +3143,45 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(reopened.return_value, directories[0])
         self.assertEqual(state.fd_kind[reopened.return_value][0], "d")
 
+        # The reverse allocation order must preserve the same 4+4 capacity:
+        # regular files occupy rows 4-7, leaving directory rows 0-3 available.
+        state = BootstrapSyscallState()
+        files = []
+        for _ in range(4):
+            opened = self._dispatch(
+                state, syscall_number=LINUX_SYS_OPENAT,
+                arg0=LINUX_AT_FDCWD & ((1 << 64) - 1),
+                arg1=0x70000010, arg2=0,
+                readable_ranges=stack, user_memory=memory,
+            )
+            self.assertGreaterEqual(opened.return_value, 3)
+            files.append(opened.return_value)
+        directories = []
+        for _ in range(4):
+            opened = self._dispatch(
+                state, syscall_number=LINUX_SYS_OPEN,
+                arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+                readable_ranges=stack, user_memory=memory,
+            )
+            self.assertGreaterEqual(opened.return_value, 3)
+            directories.append(opened.return_value)
+        self.assertEqual(files, [3, 4, 5, 6])
+        self.assertEqual(directories, [7, 8, 9, 10])
+        self.assertEqual([state.fd_kind[fd][0] for fd in files], ["f"] * 4)
+        self.assertEqual([state.fd_kind[fd][0] for fd in directories], ["d"] * 4)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=LINUX_AT_FDCWD & ((1 << 64) - 1),
+            arg1=0x70000010, arg2=0,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_EMFILE)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_EMFILE)
+        self.assertEqual(len(state.fds), 11)
+
     def test_openat_cwd_cloexec_and_read_only_error_paths(self) -> None:
         stack = ((0x70000000, 0x70004000),)
         memory = {0x70000000: b"/hello.txt\0"}
