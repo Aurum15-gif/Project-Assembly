@@ -109,9 +109,9 @@ ext4/NVMe cache.
   `linux_dirent64` records. It validates the complete ext4 dirent chain before
   exposing records, maps ext4 file types to Linux `DT_*` values (legacy
   dirents report `DT_UNKNOWN`), NUL-terminates names, and returns aligned
-  64-bit dirent records with next-visible-entry cookies that skip deleted entries. A directory cursor is
-  stored in the shared open-description row, so dup'd descriptors continue
-  from the same position. Too-small first-entry buffers return `EINVAL`,
+  64-bit dirent records with next-visible-entry cookies that skip deleted entries. The shared
+  open-description cursor advances to the same next-visible-entry cookie written to `d_off`,
+  including across deleted records, so duplicated descriptors resume at the reported position. Too-small first-entry buffers return `EINVAL`,
   invalid output buffers return `EFAULT` (a later-record range fault returns already copied complete records), malformed dirents/cursors return
   `EIO`, and EOF returns zero. Deleted entries are skipped.
 - Directory `lseek` now supports `SEEK_SET`, `SEEK_CUR`, and `SEEK_END`

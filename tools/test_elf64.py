@@ -3254,13 +3254,30 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(deleted_root.return_value, 3)
         visible = self._dispatch(
             deleted_state, syscall_number=LINUX_SYS_GETDENTS64,
-            arg0=3, arg1=0x70001000, arg2=48, writable_ranges=stack,
+            arg0=3, arg1=0x70001000, arg2=24, writable_ranges=stack,
         )
-        self.assertEqual(visible.return_value, 48)
+        self.assertEqual(visible.return_value, 24)
         self.assertEqual(struct.unpack_from("<q", visible.output, 8)[0], 24)
         self.assertEqual(visible.output[19:21], b".\0")
-        self.assertEqual(struct.unpack_from("<q", visible.output, 32)[0], 4096)
-        self.assertEqual(visible.output[43:45], b"x\0")
+        self.assertEqual(deleted_state.directories[0].offset, 24)
+        # SEEK_CUR must observe the same next-visible-entry cookie returned
+        # in d_off, rather than the earlier raw end before deleted records.
+        position = self._dispatch(
+            deleted_state, syscall_number=LINUX_SYS_LSEEK,
+            arg0=3, arg1=0, arg2=LINUX_SEEK_CUR,
+        )
+        self.assertEqual(position.return_value, 24)
+        next_visible = self._dispatch(
+            deleted_state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=24, writable_ranges=stack,
+        )
+        self.assertEqual(next_visible.return_value, 24)
+        self.assertEqual(
+            struct.unpack_from("<QqHB", next_visible.output),
+            (3, 4096, 24, 8),
+        )
+        self.assertEqual(next_visible.output[19:21], b"x\0")
+        self.assertEqual(deleted_state.directories[0].offset, 4096)
 
     def test_ext4_root_directory_openat_relative_and_fstat(self) -> None:
         stack = ((0x70000000, 0x70004000),)

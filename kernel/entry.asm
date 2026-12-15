@@ -11576,8 +11576,9 @@ kernel_user_exit_handler:
     mov ecx, eax
     xor eax, eax
     rep stosb                               ; zero alignment padding
-    movzx eax, word [r8 + 4]
-    add r12, rax
+    ; Keep the shared cursor equal to the next-visible-entry d_off cookie,
+    ; including when deleted ext4 records were skipped by cookie_scan.
+    mov r12, r9
     mov eax, edx
     add eax, 27
     and eax, -8
