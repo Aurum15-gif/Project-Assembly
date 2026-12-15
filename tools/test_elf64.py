@@ -248,6 +248,7 @@ from elf64_model import (
     LINUX_ESPIPE,
     LINUX_ENOENT,
     LINUX_EIO,
+    linux_ext4_first_extent_block,
     linux_ext4_root_lookup,
     linux_ext4_fixture_root_directory,
     LINUX_EPERM,
@@ -3124,6 +3125,38 @@ class BootstrapSyscallTests(unittest.TestCase):
             arg2=5, writable_ranges=stack,
         )
         self.assertEqual((first.return_value, first.output), (5, ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA[:5]))
+
+    def test_ext4_inline_first_extent_validation(self) -> None:
+        def extent_tree(*, entries: int = 1, maximum: int = 4, depth: int = 0,
+                        logical_start: int = 0, extent_length: int = 1,
+                        physical_start: int = 100) -> bytes:
+            data = bytearray(60)
+            struct.pack_into("<HHHHI", data, 0, 0xF30A, entries, maximum, depth, 0)
+            struct.pack_into(
+                "<IHHI", data, 12, logical_start, extent_length,
+                (physical_start >> 32) & 0xFFFF, physical_start & 0xFFFFFFFF,
+            )
+            return bytes(data)
+
+        valid = extent_tree()
+        self.assertEqual(linux_ext4_first_extent_block(valid), 100)
+        self.assertEqual(linux_ext4_first_extent_block(extent_tree(entries=4)), 100)
+        self.assertEqual(linux_ext4_first_extent_block(extent_tree(extent_length=0x8000)), 100)
+
+        invalid_trees = (
+            extent_tree(entries=0),
+            extent_tree(entries=2, maximum=1),
+            extent_tree(entries=1, maximum=5),
+            extent_tree(depth=1),
+            extent_tree(logical_start=1),
+            extent_tree(extent_length=0),
+            extent_tree(extent_length=0x8001),  # unwritten extent
+            extent_tree(physical_start=0),
+            b"short",
+        )
+        for tree in invalid_trees:
+            with self.subTest(tree=tree):
+                self.assertEqual(linux_ext4_first_extent_block(tree), -LINUX_EIO)
 
     def test_ext4_root_dirent_lookup_reports_corruption_separately(self) -> None:
         def dirent(inode: int, record_length: int, name: bytes) -> bytes:

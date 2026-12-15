@@ -1245,6 +1245,24 @@ def linux_ext4_dir_stat_bytes(opened: BootstrapDirectory) -> bytes:
     return bytes(buf)
 
 
+def linux_ext4_first_extent_block(inode_block_area: bytes) -> int:
+    """Return the physical block for logical block zero, or -EIO if unsupported."""
+    if len(inode_block_area) != 60:
+        return -LINUX_EIO
+    magic, entries, maximum, depth = struct.unpack_from("<HHHH", inode_block_area, 0)
+    if magic != 0xF30A or not 1 <= entries <= maximum <= 4 or depth != 0:
+        return -LINUX_EIO
+    logical_start, extent_length, physical_high, physical_low = struct.unpack_from(
+        "<IHHI", inode_block_area, 12
+    )
+    if logical_start != 0 or not 1 <= extent_length <= 0x8000:
+        return -LINUX_EIO
+    physical_start = (physical_high << 32) | physical_low
+    if physical_start == 0:
+        return -LINUX_EIO
+    return physical_start
+
+
 def linux_ext4_root_lookup(
     directory_block: bytes,
     directory_size: int,

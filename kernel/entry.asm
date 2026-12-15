@@ -5718,16 +5718,29 @@ ext4_inode_first_block:
     lea rcx, [rax + EXT4_INODE_BLOCK]
     cmp word [rcx + 0], EXT4_EXT_MAGIC
     jne .first_fail
-    cmp word [rcx + 2], 0                       ; eh_entries
-    je .first_fail
-    cmp word [rcx + 6], 0                       ; eh_depth: leaf only
+    movzx edx, word [rcx + 2]                   ; eh_entries
+    test edx, edx
+    jz .first_fail
+    movzx eax, word [rcx + 4]                   ; eh_max
+    cmp eax, 4                                  ; inode i_block holds at most four
+    ja .first_fail
+    cmp edx, eax
+    ja .first_fail
+    cmp word [rcx + 6], 0                       ; eh_depth: inline leaf only
     jne .first_fail
-    cmp dword [rcx + 12], 0                     ; ee_block of extent 0
+    cmp dword [rcx + 12], 0                     ; ee_block of first extent
     jne .first_fail
+    movzx edx, word [rcx + 16]                  ; ee_len
+    test edx, edx
+    jz .first_fail                              ; no block zero coverage
+    cmp edx, 0x8000
+    ja .first_fail                              ; unwritten extent not readable here
     movzx eax, word [rcx + 18]                  ; ee_start_hi
     shl rax, 32
     mov edx, [rcx + 20]                         ; ee_start_lo
     or rax, rdx
+    test rax, rax
+    jz .first_fail                              ; block zero is not file data
     ret
 .first_fail:
     xor eax, eax

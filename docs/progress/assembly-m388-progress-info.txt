@@ -6,7 +6,10 @@ ext4/NVMe cache.
 
 - The boot-time ext4 walk now validates the root inode as a directory, retains
   its mode, uid/gid, link count, block count and size, and caches its first
-  directory block. Root directory size must fit that one cached block.
+  directory block. Root directory size must fit that one cached block. The
+  inline extent root must have a bounded entry count/capacity, a leaf header,
+  and an initialized non-empty first extent beginning at logical block zero
+  with a nonzero physical block start; unwritten extents are not read as data.
 - A bounded ext4 dirent scanner validates record lengths, alignment, bounds and
   name lengths before comparing a single component. It decodes the 8-bit
   name-length/8-bit file-type layout when the ext4 `FILETYPE` incompat feature
@@ -61,7 +64,9 @@ ext4/NVMe cache.
   regular-file slots in both opening orders, check that further opens return
   `EMFILE` without leaking an fd, and verify both a directory slot and the
   high-index regular-file slot are released and reused after close.
-- Host reference tests also cover relative openat, dot-prefixes, repeated
+- Host reference tests also validate inline extent entry counts, maximum capacity,
+  depth, first logical block, initialized extent length, and nonzero physical
+  start blocks. They also cover relative openat, dot-prefixes, repeated
   separators, trailing-slash `ENOTDIR`, empty paths, missing prefixes, and a
   syscall-level `EIO` check proving that a malformed root dirent is detected
   even when the requested component is absent from the one-file cache; the
