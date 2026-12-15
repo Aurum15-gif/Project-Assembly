@@ -3670,7 +3670,7 @@ class BootstrapSyscallState:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             kind = self.fd_kind[arg0]
-            if kind == "console":
+            if kind == "console" or kind[0] not in ("d", "f"):
                 return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
             if arg2 not in (LINUX_SEEK_SET, LINUX_SEEK_CUR, LINUX_SEEK_END):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
