@@ -3388,6 +3388,13 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(opened.return_value, 3)
         high_fd = (1 << 32) | 3
 
+        stdout_write = self._dispatch(
+            state, syscall_number=LINUX_SYS_WRITE,
+            arg0=(1 << 32) | 1, arg1=0x70003000, arg2=1,
+            readable_ranges=stack, user_memory={0x70003000: b"w"},
+        )
+        self.assertEqual((stdout_write.return_value, stdout_write.output), (1, b"w"))
+
         stat = self._dispatch(
             state, syscall_number=LINUX_SYS_FSTAT,
             arg0=high_fd, arg1=0x70001000, writable_ranges=stack,
