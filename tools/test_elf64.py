@@ -3000,6 +3000,11 @@ class BootstrapSyscallTests(unittest.TestCase):
         ).return_value, -LINUX_ENOTDIR)
         self.assertEqual(self._dispatch(
             state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=5, arg1=0x70000010, arg2=0,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_EBADF)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
             arg0=3, arg1=0x70000010, arg2=LINUX_O_DIRECTORY,
             readable_ranges=stack, user_memory=memory,
         ).return_value, -LINUX_ENOTDIR)
