@@ -7461,6 +7461,30 @@ kernel_user_exit_handler:
     je .sys_futex2_wait
     cmp rax, LINUX_SYS_FUTEX_WAITV
     je .sys_futex_waitv
+    cmp rax, LINUX_SYS_SHMGET
+    je .sys_ipcget
+    cmp rax, LINUX_SYS_SEMGET
+    je .sys_semget
+    cmp rax, LINUX_SYS_MSGGET
+    je .sys_msgget
+    cmp rax, LINUX_SYS_SHMAT
+    je .sys_dup_einval
+    cmp rax, LINUX_SYS_SHMCTL
+    je .sys_dup_einval
+    cmp rax, LINUX_SYS_SEMOP
+    je .sys_dup_einval
+    cmp rax, LINUX_SYS_SEMCTL
+    je .sys_dup_einval
+    cmp rax, LINUX_SYS_SHMDT
+    je .sys_dup_einval
+    cmp rax, LINUX_SYS_MSGSND
+    je .sys_dup_einval
+    cmp rax, LINUX_SYS_MSGRCV
+    je .sys_dup_einval
+    cmp rax, LINUX_SYS_MSGCTL
+    je .sys_dup_einval
+    cmp rax, LINUX_SYS_SEMTIMEDOP
+    je .sys_dup_einval
     cmp rax, LINUX_SYS_REQUEST_KEY
     je .sys_request_key
     cmp rax, LINUX_SYS_KEYCTL
@@ -10727,6 +10751,30 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     jmp .sys_ret_zero
 
+.sys_semget:
+    ; M373: SysV IPC. semget nsems must be 0..32000.
+    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    cmp eax, 32000
+    ja .sys_dup_einval
+.sys_ipcget:
+    ; M373: no IPC objects exist; creating one needs storage we lack.
+    mov rcx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    jmp .sys_ipcget_key
+.sys_msgget:
+    mov rcx, [rbx + IRQ_FRAME_RSI_OFFSET]
+.sys_ipcget_key:
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test eax, eax
+    jz .sys_ipcget_enospc
+    test ecx, 0x200
+    jnz .sys_ipcget_enospc
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOENT
+    xor eax, eax
+    jmp .user_exit_return
+.sys_ipcget_enospc:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSPC
+    xor eax, eax
+    jmp .user_exit_return
 .sys_futex_waitv:
     ; M372: futex_waitv(waiters, nr, flags, timeout, clockid). flags must
     ; be 0, nr 1..FUTEX_WAITV_MAX (128) and, with a timeout, the clock

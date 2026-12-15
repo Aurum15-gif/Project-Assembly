@@ -385,3 +385,4 @@ Notes:
 | M370 | add_key / request_key / keyctl (payload -E2BIG/-EFAULT, type -EFAULT, unknown keyctl op -EOPNOTSUPP; no keyrings, -ENOSYS) | main commits |
 | M371 | futex_wait (futex2 flag/mask/clock -EINVAL, -EFAULT, changed value -EAGAIN, else -ETIMEDOUT on the only thread) | main commits |
 | M372 | futex_waitv (flags/nr/clock and per-waiter checks -EINVAL, -EFAULT, changed value -EAGAIN, else -ETIMEDOUT) | main commits |
+| M373 | SysV IPC (shm/sem/msg get/ctl/op, semtimedop): no objects, create → ENOSPC, lookup → ENOENT, id ops → EINVAL | main commits |
