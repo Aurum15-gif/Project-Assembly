@@ -3028,7 +3028,13 @@ class BootstrapSyscallTests(unittest.TestCase):
             readable_ranges=stack, user_memory=memory,
         )
         self.assertEqual(corrupt_root.return_value, 3)
-        corrupt_state.root_directory_block = bytes(4096)
+        malformed_tail = bytearray(4096)
+        struct.pack_into("<IHB", malformed_tail, 0, 2, 12, 1)
+        malformed_tail[7] = 2
+        malformed_tail[8] = ord(".")
+        struct.pack_into("<IHB", malformed_tail, 12, 2, 0, 1)
+        malformed_tail[19] = ord("x")
+        corrupt_state.root_directory_block = bytes(malformed_tail)
         corrupt_seek = self._dispatch(
             corrupt_state, syscall_number=LINUX_SYS_LSEEK,
             arg0=3, arg1=0, arg2=LINUX_SEEK_SET,
