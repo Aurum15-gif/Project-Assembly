@@ -2176,6 +2176,8 @@ class BootstrapSyscallState:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             kind = self.fd_kind[arg0]
+            if kind != "console" and kind[0] == "d":
+                return BootstrapSyscallResult(True, return_value=-LINUX_EISDIR)
             if kind != "console" and kind[0] != "r":
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             if arg2 > 1024:
