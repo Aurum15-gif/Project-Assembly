@@ -939,6 +939,33 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(5, 8, 0x70003000), -3)
         self.assertEqual(call(0, 8, 0x70003FFC), -LINUX_EFAULT)
 
+    def test_sched_setscheduler_records_normal_policies(self) -> None:
+        low, high = 0x70000000, 0x70004000
+        memory = bytearray(high - low)
+        memory[0x3004] = 10
+        memory[0x3008:0x300C] = (200).to_bytes(4, "little")
+        stack = ((low, high),)
+        state = BootstrapSyscallState()
+        def call(number, a0, a1=0, a2=0):
+            return self._dispatch(state, syscall_number=number, arg0=a0, arg1=a1, arg2=a2, readable_ranges=stack, writable_ranges=stack, user_memory={low: bytes(memory)}).return_value
+        zero, ten, big = 0x70003000, 0x70003004, 0x70003008
+        self.assertEqual(call(144, 0, 3, zero), 0)
+        self.assertEqual(call(145, 0), 3)
+        self.assertEqual(call(144, 1, 5 | 0x40000000, zero), 0)
+        self.assertEqual(call(145, 1), 5)
+        self.assertEqual(call(142, 0, zero), 0)
+        self.assertEqual(call(142, 0, ten), -22)
+        self.assertEqual(call(144, 0, 1, ten), -1)
+        self.assertEqual(call(144, 0, 2, big), -22)
+        self.assertEqual(call(144, 0, 2, zero), -22)
+        self.assertEqual(call(144, 0, 0, ten), -22)
+        self.assertEqual(call(144, 0, 4, zero), -22)
+        self.assertEqual(call(144, 0, 0, 0), -22)
+        self.assertEqual(call(144, 9, 0, zero), -3)
+        self.assertEqual(call(144, 0, 0, 0x10), -LINUX_EFAULT)
+        self.assertEqual(call(144, 0, 0, zero), 0)
+        self.assertEqual(call(145, 0), 0)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

@@ -811,6 +811,9 @@ LINUX_SYS_GETCPU = 309
 LINUX_SYS_MEMBARRIER = 324
 LINUX_MEMBARRIER_SUPPORTED = 25
 LINUX_SYS_SCHED_SETAFFINITY = 203
+LINUX_SYS_SCHED_SETPARAM = 142
+LINUX_SYS_SCHED_SETSCHEDULER = 144
+LINUX_SCHED_RESET_ON_FORK = 0x40000000
 LINUX_O_CLOEXEC = 0x80000
 LINUX_EMFILE = 24
 LINUX_NSIG = 64
@@ -924,6 +927,7 @@ class BootstrapSyscallState:
     umask: int = 0o022
     nice: int = 0
     membarrier_registered: bool = False
+    sched_policy: int = 0
     comm: bytes = b"init"
     total_pages: int = 0
     free_pages: int = 0
@@ -1326,6 +1330,35 @@ class BootstrapSyscallState:
             if arg0 & 0xFFF:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             return BootstrapSyscallResult(True, return_value=0)
+        if syscall_number in (LINUX_SYS_SCHED_SETSCHEDULER, LINUX_SYS_SCHED_SETPARAM):
+            # M275: OTHER, BATCH and IDLE (priority 0) are recorded; there is
+            # no real-time class yet, so a valid FIFO/RR request is -EPERM.
+            if arg0 >= 1 << 63:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if syscall_number == LINUX_SYS_SCHED_SETSCHEDULER:
+                policy, param = arg1 & 0xFFFFFFFF & ~LINUX_SCHED_RESET_ON_FORK, arg2
+                if policy >= 1 << 31:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            else:
+                policy, param = self.sched_policy, arg1
+            if param == 0:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg0 not in (0, LINUX_INIT_PID):
+                return BootstrapSyscallResult(True, return_value=-LINUX_ESRCH)
+            priority = None
+            for low, high in readable_ranges:
+                if low <= param and param + 4 <= high:
+                    raw = (user_memory or {}).get(low, bytes(high - low))[param - low:param - low + 4].ljust(4, b"\0")
+                    priority = int.from_bytes(raw, "little", signed=True)
+                    break
+            if priority is None:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            if policy in (1, LINUX_SCHED_RR):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL if not 1 <= priority <= LINUX_RT_PRIORITY_MAX else -LINUX_EPERM)
+            if policy not in (0, 3, LINUX_SCHED_IDLE) or priority != 0:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            self.sched_policy = policy
+            return BootstrapSyscallResult(True, return_value=0)
         if syscall_number == LINUX_SYS_SCHED_SETAFFINITY:
             # M274: only CPU 0 exists; a mask that includes it is accepted.
             if arg0 not in (0, LINUX_INIT_PID):
@@ -1471,7 +1504,7 @@ class BootstrapSyscallState:
             if arg0 not in (0, LINUX_INIT_PID):
                 return BootstrapSyscallResult(True, return_value=-LINUX_ESRCH)
             if syscall_number == LINUX_SYS_SCHED_GETSCHEDULER:
-                return BootstrapSyscallResult(True, return_value=0)
+                return BootstrapSyscallResult(True, return_value=self.sched_policy)
             for start, limit in writable_ranges:
                 if start <= arg1 and arg1 + 4 <= limit:
                     return BootstrapSyscallResult(True, return_value=0, output=bytes(4))

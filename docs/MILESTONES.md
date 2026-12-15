@@ -287,3 +287,4 @@ Notes:
 | M272 | getcpu: the process runs on CPU 0, NUMA node 0; each non-NULL pointer receives 0 and an unwritable one returns -EFAULT | main commits |
 | M273 | membarrier: one CPU, so a valid barrier is already satisfied; QUERY returns GLOBAL and PRIVATE_EXPEDITED (25), PRIVATE_EXPEDITED needs REGISTER_PRIVATE_EXPEDITED first (-EPERM before), other commands or non-zero flags -EINVAL | main commits |
 | M274 | sched_setaffinity: only CPU 0 exists, so a mask that includes it is accepted and one without it (or len 0) is -EINVAL; other pids -ESRCH; at most 8 bytes of the mask are read (-EFAULT if unreadable) | main commits |
+| M275 | sched_setscheduler, sched_setparam: SCHED_OTHER, BATCH and IDLE with priority 0 are recorded and reported by sched_getscheduler (SCHED_RESET_ON_FORK accepted); there is no real-time class yet, so a valid FIFO/RR request (priority 1..99) is -EPERM; bad policy, priority or NULL param -EINVAL, other pids -ESRCH | main commits |
