@@ -892,7 +892,7 @@ class BootstrapSyscallTests(unittest.TestCase):
     PROCESS_ROOT_PA = 0x900000
     TEXT_START = ELF64_BOOTSTRAP_TEST_ENTRY_VA
     TEXT_END = ELF64_BOOTSTRAP_TEST_ENTRY_VA + ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE
-    TEXT = (bytes(0x300) + ELF64_BOOTSTRAP_TEST_HELLO_BUFFER + b"/hello.txt\0" + ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA + b"Project Assembly: CPL3 ext4 open/read verified /hello.txt\r\n")
+    TEXT = (bytes(0x400) + ELF64_BOOTSTRAP_TEST_HELLO_BUFFER + b"/hello.txt\0" + ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA + b"Project Assembly: CPL3 ext4 open/read verified /hello.txt\r\n")
 
     def _dispatch(self, state, **overrides):
         args = {
@@ -914,9 +914,9 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertTrue(written.accepted)
         self.assertEqual(written.return_value, ELF64_BOOTSTRAP_TEST_HELLO_LENGTH)
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x37F)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x47F)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x2FE)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x360)
         exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
         self.assertEqual(exited.exit_status, 42)
         self.assertTrue(state.exited)
