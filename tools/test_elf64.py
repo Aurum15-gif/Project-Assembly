@@ -2984,6 +2984,30 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual((ino, cookie, reclen, dtype), (2, 12, 24, 4))
         self.assertEqual(first.output[19:21], b".\0")
 
+        # If a later record crosses the writable-segment boundary, Linux
+        # returns the earlier complete record rather than discarding it.
+        partial_range_state = BootstrapSyscallState()
+        partial_range_root = self._dispatch(
+            partial_range_state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(partial_range_root.return_value, 3)
+        first_only = self._dispatch(
+            partial_range_state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=56,
+            writable_ranges=((0x70001000, 0x70001018),),
+        )
+        self.assertEqual(first_only.return_value, 24)
+        self.assertEqual(first_only.output[19:21], b".\0")
+        self.assertEqual(partial_range_state.directories[0].offset, 12)
+        remaining = self._dispatch(
+            partial_range_state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=128, writable_ranges=stack,
+        )
+        self.assertEqual(remaining.return_value, 56)
+        self.assertEqual(remaining.output[19:22], b"..\0")
+
         # dup shares the open description and therefore its directory cursor.
         duplicate = self._dispatch(state, syscall_number=32, arg0=3)
         self.assertEqual(duplicate.return_value, 4)
