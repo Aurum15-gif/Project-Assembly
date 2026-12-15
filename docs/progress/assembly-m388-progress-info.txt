@@ -20,9 +20,10 @@ ext4/NVMe cache.
   Absolute paths ignore dirfd as Linux specifies; `AT_FDCWD` continues to mean
   the root for relative paths. A non-directory dirfd returns `ENOTDIR`, and
   `O_DIRECTORY` on the regular file returns `ENOTDIR`.
-- The CPL3 regression opens the root directory, opens `hello.txt` relative to
-  that fd, closes the directory fd, then continues the existing fstat/read/
-  lseek checks through the independently opened file descriptor.
+- The CPL3 regression opens the root directory, verifies `fstat` returns inode
+  2 and `S_IFDIR`, opens `hello.txt` relative to that fd, closes the directory
+  fd, then continues the existing fstat/read/lseek checks through the
+  independently opened file descriptor.
 - Host reference tests cover root open/fstat, relative openat, directory
   read/write errors, `O_DIRECTORY`, non-directory dirfds, and descriptor
   lifetime after closing the base directory.
