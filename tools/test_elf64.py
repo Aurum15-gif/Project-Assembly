@@ -1469,6 +1469,21 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(20, 4, 0x70003200, 1).return_value, -11)
         self.assertEqual(call(20, 4, 0x70003300, 1).return_value, 96)
 
+    def test_close_range(self) -> None:
+        state = BootstrapSyscallState()
+        stack = ((0x70000000, 0x70004000),)
+        call = lambda n, a0=0, a1=0, a2=0: self._dispatch(state, syscall_number=n, arg0=a0, arg1=a1, arg2=a2, readable_ranges=stack, writable_ranges=stack).return_value
+        self.assertEqual(call(22, 0x70003000), 0)
+        self.assertEqual(call(436, 5, 4, 0), -22)
+        self.assertEqual(call(436, 0, 9, 1), -22)
+        self.assertEqual(call(436, 3, 0xFFFFFFFF, 4), 0)
+        self.assertEqual((state.fds[3], state.fds[4]), (True, True))
+        self.assertEqual(call(436, 3, 0xFFFFFFFF, 0), 0)
+        self.assertNotIn(3, state.fds)
+        self.assertNotIn(4, state.fds)
+        self.assertEqual(state.pipes, {})
+        self.assertIn(0, state.fds)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):
