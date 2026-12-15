@@ -7159,6 +7159,8 @@ kernel_user_exit_handler:
     je .sys_newfstatat
     cmp rax, LINUX_SYS_STATX
     je .sys_statx
+    cmp rax, LINUX_SYS_GETCPU
+    je .sys_getcpu
     cmp rax, LINUX_SYS_WAITID
     je .sys_waitid
     cmp rax, LINUX_SYS_SETRLIMIT
@@ -7433,6 +7435,30 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOENT
     xor eax, eax
     jmp .user_exit_return
+
+.sys_getcpu:
+    ; M272: getcpu(cpu, node, tcache). The process runs on CPU 0, NUMA
+    ; node 0; a NULL pointer is skipped, an unwritable one is -EFAULT.
+    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test r13, r13
+    jz .sys_getcpu_node
+    mov rdi, r13
+    mov esi, 4
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov dword [r13], 0
+.sys_getcpu_node:
+    mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test r13, r13
+    jz .sys_ret_zero
+    mov rdi, r13
+    mov esi, 4
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov dword [r13], 0
+    jmp .sys_ret_zero
 
 .sys_statx:
     ; M271: statx(dirfd, path, flags, mask, buf). Same path rules as

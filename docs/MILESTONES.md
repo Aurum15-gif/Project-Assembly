@@ -284,3 +284,4 @@ Notes:
 | M269 | wait4, waitid: the one process has no children, so valid calls return -ECHILD; unknown option bits, an idtype above P_PIDFD, or waitid without WEXITED/WSTOPPED/WCONTINUED return -EINVAL | main commits |
 | M270 | newfstatat: an empty path with AT_EMPTY_PATH is fstat(dirfd) (the terminal stat for fds 0-2, -EBADF otherwise), which is how current glibc implements fstat; any other path is -ENOENT (no filesystem yet); unknown flags -EINVAL, unreadable path -EFAULT | main commits |
 | M271 | statx: same path rules as newfstatat (empty path with AT_EMPTY_PATH on fds 0-2, else -ENOENT/-EBADF); fills the 256-byte statx with the basic stats of the terminal (mode 020620, rdev 136:0, blksize 1024, nlink 1); bad flags, AT_STATX_SYNC_TYPE 0x6000 or the reserved mask bit -EINVAL | main commits |
+| M272 | getcpu: the process runs on CPU 0, NUMA node 0; each non-NULL pointer receives 0 and an unwritable one returns -EFAULT | main commits |
