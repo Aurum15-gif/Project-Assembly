@@ -1930,11 +1930,12 @@ class BootstrapSyscallState:
         if syscall_number in (LINUX_SYS_READV, LINUX_SYS_WRITEV) and self.fd_kind.get(arg0, "console") != "console" and self.fd_kind[arg0][0] == "e":
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
         if syscall_number == LINUX_SYS_GETDENTS64:
-            # M388: enumerate the one cached root directory using linux_dirent64
-            # records and an open-description cursor shared by dup'd fds.
-            if arg0 not in self.fds:
+            # M388: fd and count are Linux unsigned-int syscall arguments.
+            fd = arg0 & 0xFFFFFFFF
+            count = arg2 & 0xFFFFFFFF
+            if fd not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
-            kind = self.fd_kind[arg0]
+            kind = self.fd_kind[fd]
             if kind == "console" or kind[0] != "d":
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
             opened = self.directories[kind[1]]
@@ -1967,7 +1968,7 @@ class BootstrapSyscallState:
             for entry_start, entry_next, record in entries:
                 if entry_start < opened.offset:
                     continue
-                if len(output) + len(record) > arg2:
+                if len(output) + len(record) > count:
                     if not output:
                         # ext4 has consumed any deleted records before this
                         # first live entry; keep the cursor at that entry.
@@ -3673,12 +3674,15 @@ class BootstrapSyscallState:
                     return BootstrapSyscallResult(True, return_value=0, output=stat)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_LSEEK:
-            if arg0 not in self.fds:
+            # Linux declares fd and whence as unsigned int; offset stays 64-bit.
+            fd = arg0 & 0xFFFFFFFF
+            whence = arg2 & 0xFFFFFFFF
+            if fd not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
-            kind = self.fd_kind[arg0]
+            kind = self.fd_kind[fd]
             if kind == "console" or kind[0] not in ("d", "f"):
                 return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
-            if arg2 not in (LINUX_SEEK_SET, LINUX_SEEK_CUR, LINUX_SEEK_END):
+            if whence not in (LINUX_SEEK_SET, LINUX_SEEK_CUR, LINUX_SEEK_END):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             offset = arg1 - (1 << 64) if arg1 >= (1 << 63) else arg1
 
@@ -3713,9 +3717,9 @@ class BootstrapSyscallState:
                         return BootstrapSyscallResult(True, return_value=-LINUX_EIO)
                     boundary += record_length
                     boundaries.add(boundary)
-                if arg2 == LINUX_SEEK_SET:
+                if whence == LINUX_SEEK_SET:
                     base = 0
-                elif arg2 == LINUX_SEEK_CUR:
+                elif whence == LINUX_SEEK_CUR:
                     base = opened.offset
                 else:
                     base = self.root_directory_size
@@ -3737,9 +3741,9 @@ class BootstrapSyscallState:
             if kind[0] != "f":
                 return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
             opened = self.regular_files[kind[1]]
-            if arg2 == LINUX_SEEK_SET:
+            if whence == LINUX_SEEK_SET:
                 base = 0
-            elif arg2 == LINUX_SEEK_CUR:
+            elif whence == LINUX_SEEK_CUR:
                 base = opened.offset
             else:
                 base = len(opened.data)

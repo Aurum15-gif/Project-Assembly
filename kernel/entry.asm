@@ -11363,8 +11363,8 @@ kernel_user_exit_handler:
 
 .sys_getdents64:
     ; M388: enumerate the cached root directory block into Linux dirent64
-    ; records. A directory cursor lives in the shared open-description row.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    ; records. fd and count are Linux unsigned-int syscall arguments.
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
@@ -11389,7 +11389,7 @@ kernel_user_exit_handler:
     jne .sys_ret_ebadf
     mov r12, [r13 + LINUX_EXT4_FD_DIR_POS]
     mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov r15, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov r15d, [rbx + IRQ_FRAME_RDX_OFFSET]  ; unsigned-int count
     xor r10d, r10d                            ; output byte count
     mov r11d, [rel ext4_dir_size]
     cmp r11d, 4096
@@ -12527,7 +12527,8 @@ kernel_user_exit_handler:
 .sys_lseek:
     ; M386/M388: regular-file offsets and cached-root directory cookies are
     ; shared by duplicated descriptors in their open-description rows.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    ; fd and whence are Linux unsigned-int syscall arguments; offset is 64-bit.
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
@@ -12550,7 +12551,7 @@ kernel_user_exit_handler:
     jne .sys_ret_ebadf
     cmp qword [r13 + LINUX_EXT4_FD_OFFSET], EXT4_ROOT_INODE
     jne .sys_ret_ebadf
-    mov r15, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov r15d, [rbx + IRQ_FRAME_RDX_OFFSET]
     cmp r15, LINUX_SEEK_SET
     je .sys_lseek_dir_set
     cmp r15, LINUX_SEEK_CUR
@@ -12624,7 +12625,7 @@ kernel_user_exit_handler:
     add r13, rax
     cmp dword [r13 + LINUX_EXT4_FD_IN_USE], 1
     jne .sys_ret_ebadf
-    mov r15, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov r15d, [rbx + IRQ_FRAME_RDX_OFFSET]
     cmp r15, LINUX_SEEK_SET
     je .sys_lseek_set
     cmp r15, LINUX_SEEK_CUR

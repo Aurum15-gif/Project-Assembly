@@ -3042,6 +3042,21 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(corrupt_seek.return_value, -LINUX_EIO)
         self.assertEqual(corrupt_state.directories[0].offset, 0)
 
+        # Linux's fd and whence parameters are unsigned int even on x86-64;
+        # upper register bits are discarded before descriptor/whence checks.
+        abi_state = BootstrapSyscallState()
+        abi_root = self._dispatch(
+            abi_state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(abi_root.return_value, 3)
+        abi_seek = self._dispatch(
+            abi_state, syscall_number=LINUX_SYS_LSEEK,
+            arg0=(1 << 32) | 3, arg1=0, arg2=(1 << 32) | LINUX_SEEK_SET,
+        )
+        self.assertEqual(abi_seek.return_value, 0)
+
     def test_ext4_getdents64_root_directory_shared_cursor_and_errors(self) -> None:
         stack = ((0x70000000, 0x70004000),)
         memory = {0x70000000: b"/\0", 0x70000010: b"/hello.txt\0"}
@@ -3051,6 +3066,22 @@ class BootstrapSyscallTests(unittest.TestCase):
             arg1=LINUX_O_DIRECTORY, readable_ranges=stack, user_memory=memory,
         )
         self.assertEqual(root.return_value, 3)
+
+        # fd and count are unsigned-int syscall parameters: upper 32 bits
+        # are ignored, while the low 32 bits still name fd 3 and count 24.
+        abi_state = BootstrapSyscallState()
+        abi_root = self._dispatch(
+            abi_state, syscall_number=LINUX_SYS_OPEN, arg0=0x70000000,
+            arg1=LINUX_O_DIRECTORY, readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(abi_root.return_value, 3)
+        abi_result = self._dispatch(
+            abi_state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=(1 << 32) | 3, arg1=0x70001000,
+            arg2=(1 << 32) | 24, writable_ranges=stack,
+        )
+        self.assertEqual(abi_result.return_value, 24)
+        self.assertEqual(abi_state.directories[0].offset, 12)
 
         # A too-small buffer and an invalid destination do not advance the
         # shared directory cursor.
