@@ -1,81 +1,86 @@
 # Milestone index
 
-Every milestone from M0 to the current one, one line each. Detailed write-ups live in
-[`MILESTONE_HISTORY.md`](MILESTONE_HISTORY.md), [`IMPLEMENTATION_STATUS.md`](IMPLEMENTATION_STATUS.md),
-[`NATIVE_VALIDATION_STATUS.md`](NATIVE_VALIDATION_STATUS.md) and [`progress/`](progress/).
+This is the canonical chronological index of milestones merged to `main`. It records each milestone number and title once; the **Record** column links to the best surviving detail for that milestone.
+
+- A **progress note** is the milestone's contemporaneous implementation and validation record.
+- A **historical summary** is used only when no individual progress note was preserved.
+- The implementation and native-validation archives are older technical snapshots, not current status.
+- **main commits** means the Git history is the only surviving record.
+
+Use [`../ROADMAP.md`](../ROADMAP.md) for the current stage, done-when test, and next implementation order. This index is not a status tracker for open pull requests. New milestones add one row and one `progress/assembly-m<N>-progress-info.txt` note; do not copy the same milestone summary into this archive.
 
 Notes:
 - M0, M52, M77 and M78 had no milestone write-up; their titles are reconstructed from commit history.
 - M104–M139 and M162 were boot/build repair milestones whose only surviving record is their (now deleted) branch name, kept below in the `work/mNNN-...` form.
 - **Rule:** every new milestone adds its row here in the same PR.
 
-| # | Title | Recorded in |
+| # | Title | Record |
 |---|---|---|
 | M0 | Project start: repository and UEFI/kernel skeleton (first commit "Start UEFI bootloader and kernel foundation") | main commits |
-| M1 | UEFI bootloader and kernel handoff source | docs/IMPLEMENTATION_STATUS.md |
-| M2 | GDT and 256-entry IDT foundation | docs/IMPLEMENTATION_STATUS.md |
-| M3 | TSS and dedicated IST stacks | docs/IMPLEMENTATION_STATUS.md |
-| M4 | Bounded COM1 diagnostics | docs/IMPLEMENTATION_STATUS.md |
-| M5 | Guarded CPUID capability discovery | docs/IMPLEMENTATION_STATUS.md |
-| M6 | ACPI table discovery and read-only PCI inventory | docs/IMPLEMENTATION_STATUS.md |
-| M7 | MADT processor and interrupt-controller topology inventory | docs/IMPLEMENTATION_STATUS.md |
-| M8 | MADT NMI-source and processor-local NMI inventory | docs/IMPLEMENTATION_STATUS.md |
-| M9 | FADT metadata discovery and DSDT SDT-envelope validation | docs/IMPLEMENTATION_STATUS.md |
-| M10 | Bounded SSDT inventory and DSDT AML payload range discovery | docs/IMPLEMENTATION_STATUS.md |
-| M11 | Bounded AML PkgLength decoder foundation | docs/IMPLEMENTATION_STATUS.md |
-| M12 | Bounded AML package-term inventory and NameString parser | docs/IMPLEMENTATION_STATUS.md |
-| M13 | Bounded AML namespace inventory with nested containers | docs/IMPLEMENTATION_STATUS.md |
-| M14 | Startup DSDT/SSDT namespace inventory with per-table failure | docs/IMPLEMENTATION_STATUS.md |
-| M15 | UEFI memory-map validation for firmware tables | docs/IMPLEMENTATION_STATUS.md |
-| M16 | Typed physical-memory inventory and boot reservations | docs/IMPLEMENTATION_STATUS.md |
-| M17 | Physical usable-range planning | docs/IMPLEMENTATION_STATUS.md |
-| M18 | Bounded physical allocator metadata and range-granular ownership | docs/IMPLEMENTATION_STATUS.md |
-| M19 | Owner-checked page release, partial-release splitting and coalescing | docs/IMPLEMENTATION_STATUS.md |
-| M20 | Verified physical access contract and guarded zeroing | docs/IMPLEMENTATION_STATUS.md |
-| M21 | Read-only x86-64 paging inspection | docs/IMPLEMENTATION_STATUS.md |
-| M22 | UEFI identity resolver for x86-64 paging | docs/IMPLEMENTATION_STATUS.md |
-| M23 | Read-only 4-KiB mapping preflight and edit-plan ABI | docs/IMPLEMENTATION_STATUS.md |
-| M24 | Inactive-root 4-KiB page-table commit | docs/IMPLEMENTATION_STATUS.md |
-| M25 | Transactional missing-table page-map commit | docs/IMPLEMENTATION_STATUS.md |
-| M26 | Verified address-space mapping lifecycle ledger | docs/IMPLEMENTATION_STATUS.md |
-| M27 | One-page inactive address-space unmap and table reclamation | docs/IMPLEMENTATION_STATUS.md |
-| M28 | Allocator-RAM direct-map layout planning | docs/IMPLEMENTATION_STATUS.md |
-| M29 | Effective PAT/MTRR cache policy verification | docs / main commits |
-| M30 | 2-MiB PDE leaf mapping support | docs / main commits |
-| M31 | Permanent RAM direct-map installer | docs / main commits |
-| M32 | Boot-continuity mapping plan | docs / main commits |
-| M33 | Boot-map installer callback-state preservation | docs / main commits |
-| M34 | Original ordered inactive address-space construction (startup integration completed by M175) | docs/IMPLEMENTATION_STATUS.md |
-| M35 | Inactive address-space accounting seal (native/startup integration completed by M175) | docs/IMPLEMENTATION_STATUS.md |
-| M36 | Verified mapping-ledger integration | docs/IMPLEMENTATION_STATUS.md |
-| M37 | Mapping permission and cache-selector re-verification | docs/IMPLEMENTATION_STATUS.md |
-| M38 | Activation-readiness assessment | docs/IMPLEMENTATION_STATUS.md |
-| M39 | Native-build manifest and environment preflight | docs/IMPLEMENTATION_STATUS.md |
-| M40 | Toolchain and OVMF preflight hardening | docs/IMPLEMENTATION_STATUS.md |
-| M41 | Automated UEFI/QEMU boot-test harness | docs / main commits |
-| M42 | Kernel startup safety contract regression tests | docs / main commits |
-| M43 | Native validation blocker audit | docs / main commits |
-| M44 | Safe native toolchain bootstrap | docs / main commits |
-| M45 | Native assembly verification attempt | docs/NATIVE_VALIDATION_STATUS.md |
-| M46 | Pre-assembly dependency audit | docs/NATIVE_VALIDATION_STATUS.md |
-| M47 | Hosted native-build and VM-boot workflow | docs/NATIVE_VALIDATION_STATUS.md |
-| M48 | Assembly ABI and linkage audit | docs/IMPLEMENTATION_STATUS.md |
-| M49 | Linker and binary-layout audit | docs/NATIVE_VALIDATION_STATUS.md |
-| M50 | Kernel position-independence audit | docs/NATIVE_VALIDATION_STATUS.md |
-| M51 | Finalized ELF relocation verification | docs / main commits |
+| M1 | UEFI bootloader and kernel handoff source | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M2 | GDT and 256-entry IDT foundation | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M3 | TSS and dedicated IST stacks | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M4 | Bounded COM1 diagnostics | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M5 | Guarded CPUID capability discovery | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M6 | ACPI table discovery and read-only PCI inventory | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M7 | MADT processor and interrupt-controller topology inventory | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M8 | MADT NMI-source and processor-local NMI inventory | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M9 | FADT metadata discovery and DSDT SDT-envelope validation | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M10 | Bounded SSDT inventory and DSDT AML payload range discovery | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M11 | Bounded AML PkgLength decoder foundation | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M12 | Bounded AML package-term inventory and NameString parser | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M13 | Bounded AML namespace inventory with nested containers | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M14 | Startup DSDT/SSDT namespace inventory with per-table failure | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M15 | UEFI memory-map validation for firmware tables | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M16 | Typed physical-memory inventory and boot reservations | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M17 | Physical usable-range planning | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M18 | Bounded physical allocator metadata and range-granular ownership | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M19 | Owner-checked page release, partial-release splitting and coalescing | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M20 | Verified physical access contract and guarded zeroing | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M21 | Read-only x86-64 paging inspection | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M22 | UEFI identity resolver for x86-64 paging | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M23 | Read-only 4-KiB mapping preflight and edit-plan ABI | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M24 | Inactive-root 4-KiB page-table commit | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M25 | Transactional missing-table page-map commit | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M26 | Verified address-space mapping lifecycle ledger | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M27 | One-page inactive address-space unmap and table reclamation | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M28 | Allocator-RAM direct-map layout planning | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M29 | Effective PAT/MTRR cache policy verification | main commits |
+| M30 | 2-MiB PDE leaf mapping support | main commits |
+| M31 | Permanent RAM direct-map installer | main commits |
+| M32 | Boot-continuity mapping plan | main commits |
+| M33 | Boot-map installer callback-state preservation | main commits |
+| M34 | Original ordered inactive address-space construction (startup integration completed by M175) | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M35 | Inactive address-space accounting seal (native/startup integration completed by M175) | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M36 | Verified mapping-ledger integration | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M37 | Mapping permission and cache-selector re-verification | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M38 | Activation-readiness assessment | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M39 | Native-build manifest and environment preflight | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M40 | Toolchain and OVMF preflight hardening | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M41 | Automated UEFI/QEMU boot-test harness | main commits |
+| M42 | Kernel startup safety contract regression tests | main commits |
+| M43 | Native validation blocker audit | main commits |
+| M44 | Safe native toolchain bootstrap | main commits |
+| M45 | Native assembly verification attempt | [native validation archive](NATIVE_VALIDATION_STATUS.md) |
+| M46 | Pre-assembly dependency audit | [native validation archive](NATIVE_VALIDATION_STATUS.md) |
+| M47 | Hosted native-build and VM-boot workflow | [native validation archive](NATIVE_VALIDATION_STATUS.md) |
+| M48 | Assembly ABI and linkage audit | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M49 | Linker and binary-layout audit | [native validation archive](NATIVE_VALIDATION_STATUS.md) |
+| M50 | Kernel position-independence audit | [native validation archive](NATIVE_VALIDATION_STATUS.md) |
+| M51 | Finalized ELF relocation verification | main commits |
 | M52 | ELF relocation auditor metadata hardening (no milestone doc; from commit "Harden ELF relocation auditor metadata validation") | main commits |
 | M53 | ELF metadata and table-boundary hardening | docs/ELF_RELOCATION_AUDIT.md |
 | M54 | ELF symbol binding boundary validation | docs/ELF_RELOCATION_AUDIT.md |
-| M55 | Bounded UEFI kernel-file reads | docs/NATIVE_VALIDATION_STATUS.md |
-| M56 | Bounded host-validation groups | docs/NATIVE_VALIDATION_STATUS.md |
-| M57 | Non-duplicating native CI build gate | docs/NATIVE_VALIDATION_STATUS.md |
-| M58 | Transactional native build output | docs/IMPLEMENTATION_STATUS.md |
-| M59 | UEFI handoff contract | docs/IMPLEMENTATION_STATUS.md |
-| M60 | PCIe ECAM allocation metadata | docs/IMPLEMENTATION_STATUS.md |
-| M61 | PCIe ECAM address calculation | docs/NATIVE_VALIDATION_STATUS.md |
-| M62 | CPU physical-address-width validation for PCIe ECAM | docs / main commits |
-| M63 | PCIe ECAM UC aperture-policy preflight | docs/IMPLEMENTATION_STATUS.md |
-| M64 | PCIe ECAM UEFI MMIO ownership preflight | docs/MILESTONE_HISTORY.md |
+| M55 | Bounded UEFI kernel-file reads | [native validation archive](NATIVE_VALIDATION_STATUS.md) |
+| M56 | Bounded host-validation groups | [native validation archive](NATIVE_VALIDATION_STATUS.md) |
+| M57 | Non-duplicating native CI build gate | [native validation archive](NATIVE_VALIDATION_STATUS.md) |
+| M58 | Transactional native build output | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M59 | UEFI handoff contract | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M60 | PCIe ECAM allocation metadata | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M61 | PCIe ECAM address calculation | [native validation archive](NATIVE_VALIDATION_STATUS.md) |
+| M62 | CPU physical-address-width validation for PCIe ECAM | main commits |
+| M63 | PCIe ECAM UC aperture-policy preflight | [implementation archive](IMPLEMENTATION_STATUS.md) |
+| M64 | PCIe ECAM UEFI MMIO ownership preflight | [historical summary](MILESTONE_HISTORY.md) |
 | M65 | Ownership claims, release, and generation validation | docs/MMIO_RESOURCE_REGISTRY.md |
 | M66 | Ordered preflight and exclusive claim transaction | docs/PCIE_ECAM_AUTHORIZATION.md |
 | M67 | Exhaustive alias scan under one mutation lock | docs/PAGING_ALIAS_GUARD.md |
@@ -83,38 +88,38 @@ Notes:
 | M69 | Initialize boot-time page-table root inventory | main commits |
 | M70 | Quarantine inactive address-space roots | main commits |
 | M71 | Finalize empty retired address spaces | main commits |
-| M72 | Bounded retired address-space teardown orchestration | docs / main commits |
-| M73 | SMP paging coordination and TLB shootdown | docs / main commits |
+| M72 | Bounded retired address-space teardown orchestration | main commits |
+| M73 | SMP paging coordination and TLB shootdown | main commits |
 | M74 | BSP APIC discovery and AP-start planning | main commits |
 | M75 | AP trampoline image and launch mailbox | main commits |
 | M76 | Load AP trampoline into reserved low memory | main commits |
-| M77 | AP trampoline ownership and target-mapping validation | docs / main commits |
-| M78 | Complete AP stack and CPU-local ownership validation | docs / main commits |
-| M79 | AP code extents and per-AP cache policy validation | docs / main commits |
-| M80 | Transactional AP resource allocation | docs/MILESTONE_HISTORY.md |
-| M81 | Transactional AP resource mapping recovery specification | docs/progress + main commits |
-| M82 | Pagewise AP mapping ownership and rollback model | docs/progress + main commits |
-| M83 | AP mapping transaction orchestration model | docs/IMPLEMENTATION_STATUS.md |
-| M84 | AP mapping adapter callback ABI | docs/IMPLEMENTATION_STATUS.md |
+| M77 | AP trampoline ownership and target-mapping validation | main commits |
+| M78 | Complete AP stack and CPU-local ownership validation | main commits |
+| M79 | AP code extents and per-AP cache policy validation | main commits |
+| M80 | Transactional AP resource allocation | [historical summary](MILESTONE_HISTORY.md) |
+| M81 | Transactional AP resource mapping recovery specification | [progress note](progress/assembly-m81-progress-info.txt) |
+| M82 | Pagewise AP mapping ownership and rollback model | [progress note](progress/assembly-m82-progress-info.txt) |
+| M83 | AP mapping transaction orchestration model | [progress note](progress/assembly-m83-progress-info.txt) |
+| M84 | AP mapping adapter callback ABI | [progress note](progress/assembly-m84-progress-info.txt) |
 | M85 | NASM mapping transaction adapter | docs/AP_RESOURCE_MAPPING.md |
 | M86 | Runtime AP mapping recovery entry points | docs/AP_RESOURCE_MAPPING.md |
-| M87 | AP resource alias verification and initialization (source-contract validation) | docs/NATIVE_VALIDATION_STATUS.md |
+| M87 | AP resource alias verification and initialization (source-contract validation) | [native validation archive](NATIVE_VALIDATION_STATUS.md) |
 | M88 | AP stack guard-page reservation | docs/AP_RESOURCE_MAPPING.md |
-| M89 | AP resource lifecycle coordinator | docs/MILESTONE_HISTORY.md |
-| M90 | Concrete AP resource lifecycle dispatcher (source-contract validation) | docs/NATIVE_VALIDATION_STATUS.md |
-| M91 | Native prerequisite preflight regression | docs/NATIVE_VALIDATION_STATUS.md |
-| M92 | Paired OVMF firmware preflight | docs/NATIVE_VALIDATION_STATUS.md |
-| M93 | Isolated QEMU firmware-variable overlays | docs/NATIVE_VALIDATION_STATUS.md |
-| M94 | OVMF firmware file-identity preflight | docs/NATIVE_VALIDATION_STATUS.md |
-| M95 | Interactive QEMU firmware safety | docs/NATIVE_VALIDATION_STATUS.md |
-| M96 | Fail-closed native toolchain bootstrap preflight | docs/NATIVE_VALIDATION_STATUS.md |
-| M97 | CI uses the guarded native toolchain bootstrap | docs/NATIVE_VALIDATION_STATUS.md |
-| M98 | Always-run native validation report and artifact provenance | docs/NATIVE_VALIDATION_STATUS.md |
-| M99 | Independent native build attempt and final CI gate | docs/NATIVE_VALIDATION_STATUS.md |
-| M100 | Read-only GitHub publication readiness | docs/NATIVE_VALIDATION_STATUS.md |
-| M101 | Optional read-only GitHub remote access probe | docs/NATIVE_VALIDATION_STATUS.md |
-| M102 | Conservative exact-ref publication plan | docs/NATIVE_VALIDATION_STATUS.md |
-| M103 | Atomic create-only publication plan | docs/NATIVE_VALIDATION_STATUS.md |
+| M89 | AP resource lifecycle coordinator | [historical summary](MILESTONE_HISTORY.md) |
+| M90 | Concrete AP resource lifecycle dispatcher (source-contract validation) | [native validation archive](NATIVE_VALIDATION_STATUS.md) |
+| M91 | Native prerequisite preflight regression | [native validation archive](NATIVE_VALIDATION_STATUS.md) |
+| M92 | Paired OVMF firmware preflight | [progress note](progress/assembly-m92-progress-info.txt) |
+| M93 | Isolated QEMU firmware-variable overlays | [progress note](progress/assembly-m93-progress-info.txt) |
+| M94 | OVMF firmware file-identity preflight | [progress note](progress/assembly-m94-progress-info.txt) |
+| M95 | Interactive QEMU firmware safety | [progress note](progress/assembly-m95-progress-info.txt) |
+| M96 | Fail-closed native toolchain bootstrap preflight | [progress note](progress/assembly-m96-progress-info.txt) |
+| M97 | CI uses the guarded native toolchain bootstrap | [progress note](progress/assembly-m97-progress-info.txt) |
+| M98 | Always-run native validation report and artifact provenance | [progress note](progress/assembly-m98-progress-info.txt) |
+| M99 | Independent native build attempt and final CI gate | [progress note](progress/assembly-m99-progress-info.txt) |
+| M100 | Read-only GitHub publication readiness | [progress note](progress/assembly-m100-progress-info.txt) |
+| M101 | Optional read-only GitHub remote access probe | [progress note](progress/assembly-m101-progress-info.txt) |
+| M102 | Conservative exact-ref publication plan | [progress note](progress/assembly-m102-progress-info.txt) |
+| M103 | Atomic create-only publication plan | [progress note](progress/assembly-m103-progress-info.txt) |
 | M104 | Hosted validation repair | branch work/m104-hosted-validation-repair |
 | M105 | Cpuid and bootstrap test repair | branch work/m105-cpuid-and-bootstrap-test-repair |
 | M106 | Ap trampoline cpu abi and cr3 bound | branch work/m106-ap-trampoline-cpu-abi-and-cr3-bound |
@@ -151,28 +156,28 @@ Notes:
 | M137 | Gop framebuffer unlisted map exception | branch work/m137-gop-framebuffer-unlisted-map-exception |
 | M138 | Isolate boot map normalize or estimate failure | branch work/m138-isolate-boot-map-normalize-or-estimate-failure |
 | M139 | Fix boot map empty plan test | branch work/m139-fix-boot-map-empty-plan-test |
-| M140 | Boot-map regression scope and native validation | docs/progress + main commits |
-| M141 | Ordered startup milestones required before QEMU boot readiness | docs/progress + main commits |
-| M142 | QEMU readiness milestones bound to kernel serial call order | docs/progress + main commits |
-| M143 | Activation readiness commit ordering tests | docs/progress + main commits |
-| M144 | Startup call-graph guard against premature address-space activation | docs/progress + main commits |
-| M145 | Add transition continuity source audit | main commits |
-| M146 | Define BSP transition state snapshot ABI | main commits |
-| M147 | Define live transition mapping policies | main commits |
-| M148 | Define shared BSP descriptor ABI constants | main commits |
-| M149 | Extend live BSP transition snapshot with paging and segment base state | main commits |
-| M150 | Add incompatible CPU mode error code | main commits |
-| M151 | Revalidate live PAT and MTRR registers against captured cache policy | main commits |
-| M152 | Expose exact emergency exception path code and data extents | main commits |
-| M153 | Emit explicit serial marker when hardware NMI vector 2 is dispatched | main commits |
-| M154 | Identify vector-18 machine-check fatal dispatch | main commits |
-| M155 | Integrate sealed transition precondition generation snapshot | main commits |
-| M156 | Identify vector-8 double-fault fatal dispatch | main commits |
-| M157 | Add isolated double-fault trigger instruction sequence | main commits |
-| M158 | Reconcile README with current native and QEMU validation | main commits |
-| M159 | Gate activation readiness on sealed transition preconditions | main commits |
-| M160 | Compose fatal exception-path audit into activation preconditions | main commits |
-| M161 | Add aligned contiguous physical page allocation | main commits |
+| M140 | Boot-map regression scope and native validation | [progress note](progress/assembly-m140-progress-info.txt) |
+| M141 | Ordered startup milestones required before QEMU boot readiness | [progress note](progress/assembly-m141-progress-info.txt) |
+| M142 | QEMU readiness milestones bound to kernel serial call order | [progress note](progress/assembly-m142-progress-info.txt) |
+| M143 | Activation readiness commit ordering tests | [progress note](progress/assembly-m143-progress-info.txt) |
+| M144 | Startup call-graph guard against premature address-space activation | [progress note](progress/assembly-m144-progress-info.txt) |
+| M145 | Add transition continuity source audit | [progress note](progress/assembly-m145-progress-info.txt) |
+| M146 | Define BSP transition state snapshot ABI | [progress note](progress/assembly-m146-progress-info.txt) |
+| M147 | Define live transition mapping policies | [progress note](progress/assembly-m147-progress-info.txt) |
+| M148 | Define shared BSP descriptor ABI constants | [progress note](progress/assembly-m148-progress-info.txt) |
+| M149 | Extend live BSP transition snapshot with paging and segment base state | [progress note](progress/assembly-m149-progress-info.txt) |
+| M150 | Add incompatible CPU mode error code | [progress note](progress/assembly-m150-progress-info.txt) |
+| M151 | Revalidate live PAT and MTRR registers against captured cache policy | [progress note](progress/assembly-m151-progress-info.txt) |
+| M152 | Expose exact emergency exception path code and data extents | [progress note](progress/assembly-m152-progress-info.txt) |
+| M153 | Emit explicit serial marker when hardware NMI vector 2 is dispatched | [progress note](progress/assembly-m153-progress-info.txt) |
+| M154 | Identify vector-18 machine-check fatal dispatch | [progress note](progress/assembly-m154-progress-info.txt) |
+| M155 | Integrate sealed transition precondition generation snapshot | [progress note](progress/assembly-m155-progress-info.txt) |
+| M156 | Identify vector-8 double-fault fatal dispatch | [progress note](progress/assembly-m156-progress-info.txt) |
+| M157 | Add isolated double-fault trigger instruction sequence | [progress note](progress/assembly-m157-progress-info.txt) |
+| M158 | Reconcile README with current native and QEMU validation | [progress note](progress/assembly-m158-progress-info.txt) |
+| M159 | Gate activation readiness on sealed transition preconditions | [progress note](progress/assembly-m159-progress-info.txt) |
+| M160 | Compose fatal exception-path audit into activation preconditions | [progress note](progress/assembly-m160-progress-info.txt) |
+| M161 | Add aligned contiguous physical page allocation | [progress note](progress/assembly-m161-progress-info.txt) |
 | M162 | Qemu page allocation runtime smoke | branch work/m162-qemu-page-allocation-runtime-smoke |
 | M163 | Zero-extend boot-map range capacity | main commits |
 | M164 | Exercise live allocator allocation and release | main commits |
@@ -188,47 +193,47 @@ Notes:
 | M174 | Strengthen direct-map installer assembly contract tests | main commits |
 | M175 | Add composite mapping-owner context for boot ledger | main commits |
 | M176 | Gate startup on software activation readiness | main commits |
-| M177 | Correct direct-map range record validation | main commits |
-| M178 | Kernel-root inventory handoff preflight | docs/MILESTONE_HISTORY.md |
-| M179 | BSP kernel-root CR3 activation | docs/MILESTONE_HISTORY.md |
-| M180 | Post-activation kernel-root self-walk | docs/MILESTONE_HISTORY.md |
-| M181 | Firmware isolation after activation | README.md |
+| M177 | Correct direct-map range record validation | [progress note](progress/assembly-m177-progress-info.txt) |
+| M178 | Kernel-root inventory handoff preflight | [progress note](progress/assembly-m178-progress-info.txt) |
+| M179 | BSP kernel-root CR3 activation | [progress note](progress/assembly-m179-progress-info.txt) |
+| M180 | Post-activation kernel-root self-walk | [progress note](progress/assembly-m180-progress-info.txt) |
+| M181 | Firmware isolation after activation | [progress note](progress/assembly-m181-progress-info.txt) |
 | M182 | Firmware-table aperture (hash-slot model, resolver, verification) — CLOSED, not required by the roadmap; #61/#63/#64/#71 reverted for failing checks | main commits |
 
-| M183 | BSP APIC timer-vector dispatch and one-second serial tick gate | docs/APIC_DISCOVERY.md + main commits |
+| M183 | BSP APIC timer-vector dispatch and one-second serial tick gate | [progress note](progress/assembly-m183-progress-info.txt) |
 | M184 | Bound PIT channel-2 polling in the APIC timer reference window | docs/progress + main commits |
-| M185 | Recoverable kernel breakpoint exception and QEMU IRETQ smoke | docs/X86_64_EXCEPTION_HANDLING.md + docs/progress |
+| M185 | Recoverable kernel breakpoint exception and QEMU IRETQ smoke | [progress note](progress/assembly-m185-progress-info.txt) |
 | M186 | Remove GitHub CLI dependency from hourly auto-merge workflow | .github/scripts/auto_merge.py + tools/test_auto_merge.py |
-| M187 | Preemptive BSP scheduler with two alternating kernel threads | docs/SCHEDULER.md + QEMU serial gate |
-| M188 | Bounded BSP TLB IPI transport and real self-delivery smoke | docs/APIC_DISCOVERY.md + docs/PAGING_SMP.md |
-| M189 | Bounded AP INIT assert/deassert transport and QEMU delivery smoke | docs/APIC_DISCOVERY.md + docs/AP_TRAMPOLINE.md |
-| M190 | Bounded xAPIC/x2APIC SIPI delivery for a prepared trampoline mailbox | docs/APIC_DISCOVERY.md + docs/AP_TRAMPOLINE.md |
-| M191 | Retain first AP stack and CPU-local extents during BSP startup | docs/AP_RESOURCE_LIFECYCLE.md + QEMU serial gate |
-| M192 | Map and initialize first AP startup resources in inactive kernel root | docs/AP_RESOURCE_MAPPING.md + QEMU serial gate |
-| M193 | Bind AP resources to a real entry and publish a validated READY trampoline mailbox | docs/AP_TRAMPOLINE.md + QEMU serial gate |
-| M194 | Launch the first AP with SIPI and verify its long-mode ARRIVED record | docs/AP_TRAMPOLINE.md + QEMU serial gate |
-| M195 | Install AP-local GDT/TSS/IST state and load the shared IDT | docs/AP_TRAMPOLINE.md + QEMU serial gate |
-| M196 | Require AP-local PAT/MTRR and root/resource qualification before ARRIVED | docs/AP_TRAMPOLINE.md + QEMU serial gate |
-| M197 | Initialize AP-local scheduler context before CPU admission | docs/SCHEDULER.md + QEMU serial gate |
-| M198 | Build and enter the AP-local initial idle-thread IRET frame | docs/SCHEDULER.md + QEMU serial gate |
-| M199 | Admit the first AP online after TLB-IPI readiness and enable interrupts | docs/PAGING_SMP.md + QEMU serial gate |
-| M200 | Deliver a real remote global TLB invalidation and verify AP acknowledgement | docs/PAGING_SMP.md + QEMU serial gate |
-| M201 | Deliver and count a real AP-local periodic timer interrupt on vector 33 | docs/SCHEDULER.md + QEMU serial gate |
-| M202 | Run two AP-local kernel threads with preemptive vector-33 dispatch | docs/SCHEDULER.md + QEMU serial gate |
-| M203 | Reserve distinct startup stacks and CPU-local extents for every enabled AP | docs/AP_RESOURCE_LIFECYCLE.md + four-vCPU QEMU gate |
-| M204 | Map, launch, admit, and schedule every enabled AP | docs/SCHEDULER.md + four-vCPU QEMU gate |
-| M205 | Validate bounded static ELF64 ET_EXEC load plans | docs/ELF_LOADER.md + QEMU boot smoke and malformed/valid ELF64 reference tests |
-| M206 | Build disjoint 4-KiB user mapping extents from validated ELF64 segments | docs/ELF_LOADER.md + QEMU page-plan smoke and ELF64 page-plan reference tests |
-| M207 | Verify user RX and RW+NX mappings in a private inactive root | docs/PAGING_SPACE.md + QEMU user-permission boot gate |
-| M208 | Allocate and populate physical backing for validated ELF64 page plans | docs/ELF_LOADER.md + QEMU backing-population boot gate and ELF64 backing reference tests |
-| M209 | Map populated ELF64 backing in a private inactive process root and reclaim it | docs/ELF_LOADER.md + QEMU mapping/teardown gate and ELF64 mapping reference tests |
-| M210 | Prepare guarded stack and SysV process ABI; retain a process root with verified supervisor direct/identity mappings; prepare DPL3 descriptors/TSS | README.md + ELF64 reference and QEMU process-root gates |
-| M211 | In progress: execute a BSP-only CPL3 entry/exit round trip through vector 0x80, return to the kernel root, and prove root-set/SMP ownership remains coherent | README.md + ELF64 loader, root-set and exception-handling contracts + QEMU boot gate |
-| M212 | In progress: print the fixed hello buffer from CPL3, then exit with status 42; require literal output and restored kernel-root proof for QEMU READY | README.md + ELF64 loader, exception-handling and QEMU boot contracts + ELF64 syscall reference model |
-| M213 | In progress: make the CPL3 fixture validate the returned write byte count before exit; update the exit return-site contract | README.md + ELF loader/exception contracts + user fixture and ELF64 return-value tests |
-| M214 | In progress: QEMU-test the CPL3 bad write-return branch using an isolated patched ESP; require #UD at the expected user RIP before exit | README.md + ELF loader/exception contracts + negative QEMU boot harness and workflow gate |
-| M215 | In progress: prove the M214 #UD originated at CPL3 by requiring saved CS selector 0x23; include the CS diagnostic in the candidate-root fault-path audit | README.md + exception/transition audit contracts + negative QEMU boot validator |
-| M216 | In progress: QEMU-test rejection of an invalid CPL3 exit status using an isolated patched ESP; require #UD at user RIP 0x400024 with saved CS 0x23 | README.md + ELF/exception contracts + exit-status negative QEMU harness and native-validation gate |
+| M187 | Preemptive BSP scheduler with two alternating kernel threads | [progress note](progress/assembly-m187-progress-info.txt) |
+| M188 | Bounded BSP TLB IPI transport and real self-delivery smoke | [progress note](progress/assembly-m188-progress-info.txt) |
+| M189 | Bounded AP INIT assert/deassert transport and QEMU delivery smoke | [progress note](progress/assembly-m189-progress-info.txt) |
+| M190 | Bounded xAPIC/x2APIC SIPI delivery for a prepared trampoline mailbox | [progress note](progress/assembly-m190-progress-info.txt) |
+| M191 | Retain first AP stack and CPU-local extents during BSP startup | [progress note](progress/assembly-m191-progress-info.txt) |
+| M192 | Map and initialize first AP startup resources in inactive kernel root | [progress note](progress/assembly-m192-progress-info.txt) |
+| M193 | Bind AP resources to a real entry and publish a validated READY trampoline mailbox | [progress note](progress/assembly-m193-progress-info.txt) |
+| M194 | Launch the first AP with SIPI and verify its long-mode ARRIVED record | [progress note](progress/assembly-m194-progress-info.txt) |
+| M195 | Install AP-local GDT/TSS/IST state and load the shared IDT | [progress note](progress/assembly-m195-progress-info.txt) |
+| M196 | Require AP-local PAT/MTRR and root/resource qualification before ARRIVED | [progress note](progress/assembly-m196-progress-info.txt) |
+| M197 | Initialize AP-local scheduler context before CPU admission | [progress note](progress/assembly-m197-progress-info.txt) |
+| M198 | Build and enter the AP-local initial idle-thread IRET frame | [progress note](progress/assembly-m198-progress-info.txt) |
+| M199 | Admit the first AP online after TLB-IPI readiness and enable interrupts | [progress note](progress/assembly-m199-progress-info.txt) |
+| M200 | Deliver a real remote global TLB invalidation and verify AP acknowledgement | [progress note](progress/assembly-m200-progress-info.txt) |
+| M201 | Deliver and count a real AP-local periodic timer interrupt on vector 33 | [progress note](progress/assembly-m201-progress-info.txt) |
+| M202 | Run two AP-local kernel threads with preemptive vector-33 dispatch | [progress note](progress/assembly-m202-progress-info.txt) |
+| M203 | Reserve distinct startup stacks and CPU-local extents for every enabled AP | [progress note](progress/assembly-m203-progress-info.txt) |
+| M204 | Map, launch, admit, and schedule every enabled AP | [progress note](progress/assembly-m204-progress-info.txt) |
+| M205 | Validate bounded static ELF64 ET_EXEC load plans | [progress note](progress/assembly-m205-progress-info.txt) |
+| M206 | Build disjoint 4-KiB user mapping extents from validated ELF64 segments | [progress note](progress/assembly-m206-progress-info.txt) |
+| M207 | Verify user RX and RW+NX mappings in a private inactive root | [progress note](progress/assembly-m207-progress-info.txt) |
+| M208 | Allocate and populate physical backing for validated ELF64 page plans | [progress note](progress/assembly-m208-progress-info.txt) |
+| M209 | Map populated ELF64 backing in a private inactive process root and reclaim it | [progress note](progress/assembly-m209-progress-info.txt) |
+| M210 | Prepare guarded stack and SysV process ABI; retain a process root with verified supervisor direct/identity mappings; prepare DPL3 descriptors/TSS | [progress note](progress/assembly-m210-progress-info.txt) |
+| M211 | In progress: execute a BSP-only CPL3 entry/exit round trip through vector 0x80, return to the kernel root, and prove root-set/SMP ownership remains coherent | [progress note](progress/assembly-m211-progress-info.txt) |
+| M212 | In progress: print the fixed hello buffer from CPL3, then exit with status 42; require literal output and restored kernel-root proof for QEMU READY | [progress note](progress/assembly-m212-progress-info.txt) |
+| M213 | In progress: make the CPL3 fixture validate the returned write byte count before exit; update the exit return-site contract | [progress note](progress/assembly-m213-progress-info.txt) |
+| M214 | In progress: QEMU-test the CPL3 bad write-return branch using an isolated patched ESP; require #UD at the expected user RIP before exit | [progress note](progress/assembly-m214-progress-info.txt) |
+| M215 | In progress: prove the M214 #UD originated at CPL3 by requiring saved CS selector 0x23; include the CS diagnostic in the candidate-root fault-path audit | [progress note](progress/assembly-m215-progress-info.txt) |
+| M216 | In progress: QEMU-test rejection of an invalid CPL3 exit status using an isolated patched ESP; require #UD at user RIP 0x400024 with saved CS 0x23 | [progress note](progress/assembly-m216-progress-info.txt) |
 | M217 | Repair main after red merges: CPL0 user-exit return frame, exit-status rejection to CPL3, CRLF-safe report reads, stale tests; Stage 4 done | main commits |
 | M218 | Discover the NVMe controller and report its 64-bit BAR0; QEMU gets an emulated NVMe drive | main commits |
 | M219 | Run NVMe discovery before the MMIO registry and claim BAR0 register/doorbell pages as exclusive UC MMIO (alias-guarded, mapping pre-authorized) | main commits |
@@ -396,7 +401,7 @@ Notes:
 | M381 | creat: path read then ENOENT/EFAULT, like open (no writable filesystem yet) | main commits |
 | M382 | stat/lstat: path read then ENOENT/EFAULT (no filesystem yet) | main commits |
 | M383 | getitimer: which ≤ 2, writable 32-byte itimerval (EFAULT), reads all-zero since no interval timer is armed | main commits |
-| M384 | Pin/build static x86-64 BusyBox 1.37.0; generate ext4 NVMe image with `/bin/busybox` and a scripted shell test; add opt-in QEMU runner that records BUSYBOX_NOT_RUN until ext4 path lookup and execve are implemented | main commits |
-| M385 | Read-only `open`/`openat(AT_FDCWD)` and `read` for ext4 `/hello.txt`; shared open-file offset/refcounts; CPL3 byte-for-byte read regression | main commits |
-| M386 | `lseek` with SEEK_SET/CUR/END for ext4 `/hello.txt`; negative/overflow handling; CPL3 seek-and-reread regression | main commits |
-| M387 | `fstat` for opened ext4 `/hello.txt` reports cached inode number, mode, owner, links, size, block size and sector count; CPL3 metadata regression | open PR |
+| M384 | Pin/build static x86-64 BusyBox 1.37.0; generate ext4 NVMe image with `/bin/busybox` and a scripted shell test; add opt-in QEMU runner that records BUSYBOX_NOT_RUN until ext4 path lookup and execve are implemented | [progress note](progress/assembly-m384-progress-info.txt) |
+| M385 | Read-only `open`/`openat(AT_FDCWD)` and `read` for ext4 `/hello.txt`; shared open-file offset/refcounts; CPL3 byte-for-byte read regression | [progress note](progress/assembly-m385-progress-info.txt) |
+| M386 | `lseek` with SEEK_SET/CUR/END for ext4 `/hello.txt`; negative/overflow handling; CPL3 seek-and-reread regression | [progress note](progress/assembly-m386-progress-info.txt) |
+| M387 | `fstat` for opened ext4 `/hello.txt` reports cached inode number, mode, owner, links, size, block size and sector count; CPL3 metadata regression | main commits |
