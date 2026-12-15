@@ -12,6 +12,9 @@ ext4/NVMe cache.
   ranges are bounded by NSZE; NCAP is treated as an allocation ceiling, not an
   address-space limit, so valid thin-provisioned namespaces are not rejected
   solely because NCAP is smaller than NSZE.
+- The cached root-directory and regular-file metadata now combine the low and
+  high 16-bit Linux ext4 UID/GID inode fields, preserving full 32-bit ownership
+  values through `fstat` and `statx` rather than truncating IDs above 65535.
 - The boot-time ext4 walk now validates the root inode as a directory, retains
   its mode, uid/gid, link count, block count and size, and caches its first
   directory block. Root directory size must fit that one cached block. The
