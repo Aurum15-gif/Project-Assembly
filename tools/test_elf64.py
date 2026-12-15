@@ -1251,7 +1251,8 @@ class BootstrapSyscallTests(unittest.TestCase):
     def test_chdir_and_fchdir_without_a_filesystem(self) -> None:
         state = BootstrapSyscallState()
         d = lambda n, a0=0: self._dispatch(state, syscall_number=n, arg0=a0).return_value
-        self.assertEqual((d(80, 0x1000), d(81, 0), d(81, 9)), (-2, -20, -9))
+        self.assertEqual((d(80, 0x1000), d(81, 0), d(81, 9)), (-14, -20, -9))
+        self.assertEqual(self._dispatch(state, syscall_number=80, arg0=0x9000, readable_ranges=((0x9000, 0x9004),), user_memory={0x9000: b"/x\0\0"}).return_value, -2)
 
     def test_sched_rr_get_interval_reports_zero_quantum(self) -> None:
         state = BootstrapSyscallState()
@@ -1441,6 +1442,17 @@ class BootstrapSyscallTests(unittest.TestCase):
         big = ((0x9000, 0xB000),)
         long_path = self._dispatch(state, syscall_number=262, arg0=0, arg1=0x9000, arg2=0, arg3=0, readable_ranges=big, user_memory={0x9000: b"a" * 0x2000})
         self.assertEqual(long_path.return_value, -36)
+
+    def test_path_syscalls_read_the_path_first(self) -> None:
+        r = ((0x9000, 0x9004),)
+        for number in (2, 21, 80, 89, 257, 267, 269):
+            at = number in (257, 267, 269)
+            with self.subTest(number=number):
+                args = {"arg0": 0xFFFFFF9C if at else 0x9000, "arg1": 0x9000 if at else 0, "arg2": 0}
+                bad = self._dispatch(BootstrapSyscallState(), syscall_number=number, readable_ranges=r, user_memory={0x9000: b"abcd"}, **args)
+                self.assertEqual(bad.return_value, -14)
+                ok = self._dispatch(BootstrapSyscallState(), syscall_number=number, readable_ranges=r, user_memory={0x9000: b"ab\0d"}, **args)
+                self.assertEqual(ok.return_value, -2)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
@@ -1814,7 +1826,8 @@ class BootstrapSyscallTests(unittest.TestCase):
     def test_path_lookups_fail_without_a_filesystem(self) -> None:
         for number in (2, 21, 89, 257, 267, 269):
             with self.subTest(number=number):
-                self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=number).return_value, -2)
+                path = {"arg0": 0x9000, "arg1": 0x9000}
+                self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=number, readable_ranges=((0x9000, 0x9004),), user_memory={0x9000: b"/x\0\0"}, **path).return_value, -2)
         for fd, expected in ((0, 0), (1, 0), (2, 0), (3, -9), (-1 & 0xFFFFFFFFFFFFFFFF, -9)):
             with self.subTest(fd=fd):
                 self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=3, arg0=fd).return_value, expected)

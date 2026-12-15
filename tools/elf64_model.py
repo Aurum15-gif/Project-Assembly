@@ -1547,7 +1547,9 @@ class BootstrapSyscallState:
                 self.current_break = arg0
             return BootstrapSyscallResult(True, return_value=self.current_break)
         if syscall_number in LINUX_NO_FS_PATH_SYSCALLS:
-            return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+            # M309: the path is read to its NUL first (EFAULT/ENAMETOOLONG).
+            path = arg1 if syscall_number in (257, 267, 269) else arg0
+            return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(path, readable_ranges, user_memory))
         if syscall_number == LINUX_SYS_CLOCK_GETRES:
             if arg0 != LINUX_CLOCK_REALTIME and arg0 not in LINUX_MONOTONIC_CLOCKS:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
