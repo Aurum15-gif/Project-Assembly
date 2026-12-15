@@ -80,3 +80,8 @@ endstruc
 %define NVME_ADMIN_ENTRIES    16
 %define NVME_ADMIN_IDENTIFY   0x06
 %define NVME_POLL_LIMIT       0x04000000
+; M222: I/O queue creation and the NVM Read command.
+%define NVME_ADMIN_CREATE_IO_SQ 0x01
+%define NVME_ADMIN_CREATE_IO_CQ 0x05
+%define NVME_IO_READ            0x02
+%define NVME_IO_ENTRIES         16

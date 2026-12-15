@@ -59,6 +59,8 @@ from qemu_boot_test import (
     SCHEDULER_MARKER,
     SCHEDULER_OUTPUT_SEQUENCE,
     BOOT_PROGRESS_MARKERS,
+    NVME_LBA0_MARKER,
+    NVME_LBA0_PREFIX,
     FATAL_MARKERS,
     READY_MARKER,
     apic_timer_tick_count,
@@ -354,6 +356,8 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_nvme_registers_ready",
             "serial_nvme_enabled",
             "serial_nvme_identify_ready",
+            "serial_nvme_io_queues_ready",
+            "serial_nvme_lba0_read",
             "serial_kernel_elf64_plan_ready",
             "serial_kernel_elf64_page_plan_ready",
             "serial_kernel_elf64_backing_ready",
@@ -378,7 +382,12 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_scheduler_ready",
         )
         # The user program, not the kernel, prints ELF64_USER_HELLO_OUTPUT.
-        kernel_markers = tuple(m for m in BOOT_PROGRESS_MARKERS if m != ELF64_USER_HELLO_OUTPUT)
+        # The NVMe LBA 0 marker ends with the image signature the disk returns;
+        # the kernel itself prints only the prefix.
+        kernel_markers = tuple(
+            NVME_LBA0_PREFIX if m == NVME_LBA0_MARKER else m
+            for m in BOOT_PROGRESS_MARKERS if m != ELF64_USER_HELLO_OUTPUT
+        )
         self.assertEqual(len(serial_labels), len(kernel_markers))
         call_positions = []
         for marker, label in zip(kernel_markers, serial_labels):
