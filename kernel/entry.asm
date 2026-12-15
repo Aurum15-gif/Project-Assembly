@@ -7235,6 +7235,8 @@ kernel_user_exit_handler:
     je .sys_rr_interval
     cmp rax, LINUX_SYS_IOPRIO_GET
     je .sys_ioprio
+    cmp rax, LINUX_SYS_GET_ROBUST_LIST
+    je .sys_get_robust_list
     cmp rax, LINUX_SYS_IOPRIO_SET
     je .sys_ioprio
     cmp rax, LINUX_SYS_READLINK
@@ -7850,6 +7852,29 @@ kernel_user_exit_handler:
     mov rcx, r15
     mov al, 1
     rep stosb
+    jmp .sys_ret_zero
+
+.sys_get_robust_list:
+    ; M294: get_robust_list(pid, head_ptr, len_ptr) for this process only:
+    ; the head set_robust_list recorded and the 24-byte ABI size.
+    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp eax, 1
+    ja .sys_priority_esrch
+    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov esi, 8
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 8
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov qword [rdi], 24
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rax, [rel kernel_user_robust_list_head]
+    mov [rdi], rax
     jmp .sys_ret_zero
 
 .sys_ioprio:

@@ -1272,6 +1272,15 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual((d(252, 4, 0), d(252, 1, 2), d(252, 3, 1)), (-22, -3, -3))
         self.assertEqual((d(251, 3, 0, 3 << 13), d(252, 1, 0)), (0, 3 << 13))
 
+    def test_get_robust_list_reports_the_recorded_head(self) -> None:
+        state = BootstrapSyscallState()
+        self._dispatch(state, syscall_number=273, arg0=0x7000, arg1=24)
+        w = ((0x9000, 0x9010),)
+        r = self._dispatch(state, syscall_number=274, arg0=0, arg1=0x9000, arg2=0x9008, writable_ranges=w)
+        self.assertEqual((r.return_value, r.output), (0, (0x7000).to_bytes(8, "little") + (24).to_bytes(8, "little")))
+        self.assertEqual(self._dispatch(state, syscall_number=274, arg0=2, arg1=0x9000, arg2=0x9008, writable_ranges=w).return_value, -3)
+        self.assertEqual(self._dispatch(state, syscall_number=274, arg0=1, arg1=0x9000, arg2=0x9010, writable_ranges=w).return_value, -14)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):
