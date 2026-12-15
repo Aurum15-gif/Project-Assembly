@@ -7157,6 +7157,8 @@ kernel_user_exit_handler:
     je .sys_wait4
     cmp rax, LINUX_SYS_NEWFSTATAT
     je .sys_newfstatat
+    cmp rax, LINUX_SYS_STATX
+    je .sys_statx
     cmp rax, LINUX_SYS_WAITID
     je .sys_waitid
     cmp rax, LINUX_SYS_SETRLIMIT
@@ -7431,6 +7433,48 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOENT
     xor eax, eax
     jmp .user_exit_return
+
+.sys_statx:
+    ; M271: statx(dirfd, path, flags, mask, buf). Same path rules as
+    ; newfstatat (M270); fds 0-2 report the terminal with the basic stats.
+    mov eax, [rbx + IRQ_FRAME_RDX_OFFSET]
+    test eax, ~LINUX_STATX_VALID_FLAGS
+    jnz .sys_dup_einval
+    and eax, LINUX_AT_STATX_SYNC_TYPE
+    cmp eax, LINUX_AT_STATX_SYNC_TYPE
+    je .sys_dup_einval
+    test dword [rbx + IRQ_FRAME_R10_OFFSET], LINUX_STATX_RESERVED
+    jnz .sys_dup_einval
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, 1
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    cmp byte [rdi], 0
+    jne .sys_ret_enoent
+    test dword [rbx + IRQ_FRAME_RDX_OFFSET], LINUX_AT_EMPTY_PATH
+    jz .sys_ret_enoent
+    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp eax, 2
+    ja .sys_ret_ebadf
+    mov r13, [rbx + IRQ_FRAME_R8_OFFSET]
+    mov rdi, r13
+    mov esi, LINUX_STATX_SIZE
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, r13
+    xor eax, eax
+    mov ecx, LINUX_STATX_SIZE
+    cld
+    rep stosb
+    mov dword [r13], LINUX_STATX_BASIC_STATS
+    mov dword [r13 + 4], LINUX_TTY_BLKSIZE
+    mov dword [r13 + 16], 1
+    mov word [r13 + 28], LINUX_TTY_MODE
+    mov dword [r13 + 128], LINUX_TTY_RDEV_MAJOR
+    jmp .sys_ret_zero
 
 .sys_newfstatat:
     ; M270: newfstatat(dirfd, path, statbuf, flags). An empty path with

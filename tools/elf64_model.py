@@ -800,6 +800,13 @@ LINUX_P_PIDFD = 3
 LINUX_SYS_NEWFSTATAT = 262
 LINUX_AT_EMPTY_PATH = 0x1000
 LINUX_NEWFSTATAT_VALID_FLAGS = 0x1900
+LINUX_SYS_STATX = 332
+LINUX_STATX_SIZE = 256
+LINUX_STATX_VALID_FLAGS = 0x7900
+LINUX_AT_STATX_SYNC_TYPE = 0x6000
+LINUX_STATX_RESERVED = 0x80000000
+LINUX_STATX_BASIC_STATS = 0x7FF
+LINUX_TTY_RDEV_MAJOR = 136
 LINUX_O_CLOEXEC = 0x80000
 LINUX_EMFILE = 24
 LINUX_NSIG = 64
@@ -852,6 +859,16 @@ LINUX_STAT_SIZE = 144
 LINUX_TTY_MODE = 0o020620  # S_IFCHR | rw--w----
 LINUX_TTY_RDEV = 0x8800  # makedev(136, 0): /dev/pts/0
 LINUX_TTY_BLKSIZE = 1024
+
+
+def linux_tty_statx_bytes() -> bytes:
+    buf = bytearray(256)
+    buf[0:4] = (0x7FF).to_bytes(4, "little")      # stx_mask: basic stats
+    buf[4:8] = (1024).to_bytes(4, "little")       # stx_blksize
+    buf[16:20] = (1).to_bytes(4, "little")        # stx_nlink
+    buf[28:30] = (0o020620).to_bytes(2, "little") # stx_mode
+    buf[128:132] = (136).to_bytes(4, "little")    # stx_rdev_major
+    return bytes(buf)
 
 
 def linux_tty_stat_bytes() -> bytes:
@@ -920,6 +937,7 @@ class BootstrapSyscallState:
         readable_ranges: tuple[tuple[int, int], ...] = (),
         user_memory: dict[int, bytes] | None = None,
         arg3: int = 0,
+        arg4: int = 0,
         arg5: int = 0,
         writable_ranges: tuple[tuple[int, int], ...] = (),
     ) -> BootstrapSyscallResult:
@@ -1303,6 +1321,26 @@ class BootstrapSyscallState:
             if arg0 & 0xFFF:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             return BootstrapSyscallResult(True, return_value=0)
+        if syscall_number == LINUX_SYS_STATX:
+            # M271: statx(dirfd, path, flags, mask, buf); same rules as M270.
+            flags = arg2 & 0xFFFFFFFF
+            if flags & ~LINUX_STATX_VALID_FLAGS or flags & LINUX_AT_STATX_SYNC_TYPE == LINUX_AT_STATX_SYNC_TYPE or arg3 & LINUX_STATX_RESERVED:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            first = None
+            for low, high in readable_ranges:
+                if low <= arg1 < high:
+                    first = (user_memory or {}).get(low, bytes(high - low))[arg1 - low:arg1 - low + 1].ljust(1, b"\0")[0]
+                    break
+            if first is None:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            if first != 0 or not flags & LINUX_AT_EMPTY_PATH:
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+            if arg0 & 0xFFFFFFFF > 2:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            for start, limit in writable_ranges:
+                if start <= arg4 and arg4 + LINUX_STATX_SIZE <= limit:
+                    return BootstrapSyscallResult(True, return_value=0, output=linux_tty_statx_bytes())
+            return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_NEWFSTATAT:
             # M270: an empty path with AT_EMPTY_PATH is fstat(dirfd); any
             # other path is -ENOENT (no filesystem yet).
