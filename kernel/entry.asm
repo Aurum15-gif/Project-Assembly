@@ -10606,6 +10606,7 @@ kernel_user_exit_handler:
 .sys_writev_pipe:
     ; M287: gather the validated iovecs into the pipe, as write does (M286):
     ; SIGPIPE with no reader, -EAGAIN when full, short when nearly full.
+    mov r10, r13                        ; total bytes requested
     and eax, LINUX_FD_PIPE_INDEX_MASK
     imul eax, eax, LINUX_PIPE_SIZE
     lea r13, [rel kernel_user_pipes]
@@ -10615,6 +10616,14 @@ kernel_user_exit_handler:
     mov eax, [r13 + LINUX_PIPE_COUNT_OFFSET]
     cmp eax, LINUX_PIPE_CAPACITY
     jae .sys_pipe_eagain
+    ; M310: a total up to PIPE_BUF (the capacity) is all or -EAGAIN.
+    cmp r10, LINUX_PIPE_CAPACITY
+    ja .sys_writev_pipe_fits
+    mov edx, LINUX_PIPE_CAPACITY
+    sub edx, eax
+    cmp r10, rdx
+    ja .sys_pipe_eagain
+.sys_writev_pipe_fits:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax  ; count before, for the result
     mov r12, [rbx + IRQ_FRAME_RSI_OFFSET]
     xor r15d, r15d

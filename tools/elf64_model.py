@@ -1518,6 +1518,8 @@ class BootstrapSyscallState:
                         return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
                     return BootstrapSyscallResult(True, return_value=-LINUX_EPIPE)
                 count = min(len(output), LINUX_PIPE_CAPACITY - len(pipe.data))
+                if len(output) <= LINUX_PIPE_CAPACITY and count < len(output):
+                    count = 0  # M310: up to PIPE_BUF is all or -EAGAIN
                 if count == 0:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EAGAIN)
                 pipe.data += output[:count]
