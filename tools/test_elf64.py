@@ -3096,6 +3096,35 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(struct.unpack_from("<QqHB", record), (2, 4096, 24, 0))
         self.assertEqual(record[19:21], b".\0")
 
+        # d_off must skip deleted ext4 records between visible entries.
+        deleted_block = bytearray(4096)
+        struct.pack_into("<IHB", deleted_block, 0, 2, 12, 1)
+        deleted_block[7] = 2
+        deleted_block[8] = ord(".")
+        struct.pack_into("<IHB", deleted_block, 12, 0, 12, 0)
+        struct.pack_into("<IHB", deleted_block, 24, 3, 4072, 1)
+        deleted_block[31] = 1
+        deleted_block[32] = ord("x")
+        deleted_state = BootstrapSyscallState(
+            root_directory_block=bytes(deleted_block),
+            root_inode_count=3,
+        )
+        deleted_root = self._dispatch(
+            deleted_state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_DIRECTORY,
+            readable_ranges=stack, user_memory={0x70000000: b"/\0"},
+        )
+        self.assertEqual(deleted_root.return_value, 3)
+        visible = self._dispatch(
+            deleted_state, syscall_number=LINUX_SYS_GETDENTS64,
+            arg0=3, arg1=0x70001000, arg2=48, writable_ranges=stack,
+        )
+        self.assertEqual(visible.return_value, 48)
+        self.assertEqual(struct.unpack_from("<q", visible.output, 8)[0], 24)
+        self.assertEqual(visible.output[19:21], b".\0")
+        self.assertEqual(struct.unpack_from("<q", visible.output, 32)[0], 4096)
+        self.assertEqual(visible.output[43:45], b"x\0")
+
     def test_ext4_root_directory_openat_relative_and_fstat(self) -> None:
         stack = ((0x70000000, 0x70004000),)
         memory_buffer = bytearray(0x4000)
