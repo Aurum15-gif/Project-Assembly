@@ -10746,8 +10746,21 @@ kernel_user_exit_handler:
     ; M287: a pipe read end is readable with buffered bytes and reports
     ; POLLHUP once no writer is left; a write end is writable with free
     ; space and reports POLLERR once no reader is left.
+    test eax, LINUX_FD_EXT4_READ
+    jnz .sys_poll_ext4
     test eax, LINUX_FD_EVENTFD
-    jz .sys_poll_pipe
+    jnz .sys_poll_eventfd
+    test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jnz .sys_poll_pipe
+    test eax, LINUX_FD_EXT4_DIR
+    jnz .sys_poll_ext4
+    jmp .sys_poll_store
+.sys_poll_ext4:
+    ; Cached ext4 files/directories are immediately readable/writable to poll.
+    movzx ecx, word [r13 + 4]
+    and ecx, LINUX_POLLIN | LINUX_POLLOUT
+    jmp .sys_poll_store
+.sys_poll_eventfd:
     ; M288: an eventfd is readable with a non-zero counter and writable
     ; while at least 1 can still be added.
     and eax, LINUX_FD_PIPE_INDEX_MASK
@@ -13628,9 +13641,12 @@ kernel_user_exit_handler:
     mov dword [r13], LINUX_INIT_PID
     jmp .sys_ret_zero
 .sys_ioctl_pipe:
-    ; M287: FIONREAD on a pipe end counts its buffered bytes.
+    ; M287: FIONREAD on a pipe end counts its buffered bytes. A directory
+    ; descriptor is not a pipe and receives the ordinary non-terminal error.
     test eax, LINUX_FD_EVENTFD
     jnz .sys_ioctl_notty
+    test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jz .sys_ioctl_notty
     cmp dword [rbx + IRQ_FRAME_RSI_OFFSET], LINUX_FIONREAD
     jne .sys_ioctl_notty
     and eax, LINUX_FD_PIPE_INDEX_MASK
