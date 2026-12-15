@@ -7909,14 +7909,14 @@ kernel_user_exit_handler:
 
 .sys_kill:
     ; M259: kill/tkill/tgkill can only name the single process (pid/tid 1;
-    ; kill also takes 0 and -1). Signal 0 probes existence; real signals
-    ; return -ENOSYS until delivery exists (M230 records handlers only).
+    ; kill also takes 0; -1 excludes the caller so finds nobody). Signal 0
+    ; probes existence. M260: SIG_IGN and default-ignore/stop signals are
+    ; discarded, default-terminate signals end the process with exit status
+    ; 128+sig, and installed handlers return -ENOSYS until delivery exists.
     mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov r13, [rbx + IRQ_FRAME_RSI_OFFSET]
     test rax, rax
     jz .sys_kill_signal
-    cmp rax, -1
-    je .sys_kill_signal
     jmp .sys_kill_pid_one
 .sys_tkill:
     mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
@@ -7939,9 +7939,26 @@ kernel_user_exit_handler:
     ja .sys_signal_einval
     test r13, r13
     jz .sys_ret_zero
+    lea rax, [r13 - 1]
+    shl rax, 5
+    lea rcx, [rel kernel_user_sigactions]
+    mov rax, [rcx + rax]             ; sa_handler
+    cmp rax, LINUX_SIG_IGN
+    je .sys_ret_zero
+    test rax, rax
+    jz .sys_kill_default
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
     xor eax, eax
     jmp .user_exit_return
+.sys_kill_default:
+    lea ecx, [r13d - 1]
+    mov eax, 1
+    shl rax, cl
+    test rax, LINUX_DEFAULT_NO_TERMINATE_MASK
+    jnz .sys_ret_zero
+    lea rax, [r13 + LINUX_SIGNAL_EXIT_BASE]
+    mov [rbx + IRQ_FRAME_RDI_OFFSET], rax
+    jmp .sys_exit
 .sys_kill_esrch:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESRCH
     xor eax, eax

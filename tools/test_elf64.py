@@ -875,17 +875,29 @@ class BootstrapSyscallTests(unittest.TestCase):
             names = ("arg0", "arg1", "arg2")
             return self._dispatch(BootstrapSyscallState(), syscall_number=number, **dict(zip(names, args))).return_value
         minus_one = (1 << 64) - 1
-        for pid in (0, 1, minus_one):
+        for pid in (0, 1):
             with self.subTest(pid=pid):
                 self.assertEqual(call(62, pid, 0, 0), 0)
+        self.assertEqual(call(62, minus_one, 0, 0), -3)  # -1 excludes the caller
         self.assertEqual(call(62, 2, 0, 0), -3)
         self.assertEqual(call(62, 1, 65, 0), -22)
-        self.assertEqual(call(62, 1, 15, 0), -38)
         self.assertEqual(call(200, 1, 0, 0), 0)
         self.assertEqual(call(200, 0, 0, 0), -3)
         self.assertEqual(call(234, 1, 1, 0), 0)
         self.assertEqual(call(234, 1, 2, 0), -3)
-        self.assertEqual(call(234, 1, 1, 6), -38)
+
+    def test_self_signals_take_their_default_action(self) -> None:
+        state = BootstrapSyscallState()
+        self.assertEqual(self._dispatch(state, syscall_number=62, arg0=1, arg1=17).return_value, 0)  # SIGCHLD ignored
+        self.assertEqual(self._dispatch(state, syscall_number=62, arg0=1, arg1=20).return_value, 0)  # SIGTSTP: no job control
+        state.sigactions[15] = (1, 0, 0, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=62, arg0=1, arg1=15).return_value, 0)  # SIG_IGN
+        state.sigactions[10] = (0x401000, 0, 0, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=62, arg0=1, arg1=10).return_value, -38)  # handler: no delivery yet
+        self.assertFalse(state.exited)
+        killed = self._dispatch(state, syscall_number=234, arg0=1, arg1=1, arg2=6)  # SIGABRT
+        self.assertEqual(killed.exit_status, 134)
+        self.assertTrue(state.exited)
 
     def test_positional_io_and_readv_on_the_terminal(self) -> None:
         for number in (17, 18):
