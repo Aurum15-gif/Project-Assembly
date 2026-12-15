@@ -3084,6 +3084,7 @@ class Ext4DirectoryEntryTests(unittest.TestCase):
         malformed = (
             ("zero record length", struct.pack("<IHBB", 4, 0, 1, 1) + b"x" + bytes(8), 16),
             ("short record length", struct.pack("<IHBB", 4, 4, 0, 1) + bytes(8), 12),
+            ("record shorter than ext4 minimum", struct.pack("<IHBB", 4, 8, 0, 1), 8),
             ("unaligned record length", struct.pack("<IHBB", 4, 10, 1, 1) + b"x" + bytes(1), 10),
             ("record beyond directory size", self._entry(4, b"x", rec_len=16), 12),
             ("name beyond record", struct.pack("<IHBB", 4, 12, 5, 1) + b"abcde" + bytes(3), 12),
