@@ -840,6 +840,9 @@ LINUX_SYS_GETSOCKOPT = 55
 LINUX_SYS_ACCEPT4 = 288
 LINUX_SYS_RECVMMSG = 299
 LINUX_SYS_SENDMMSG = 307
+LINUX_SYS_IOPL = 172
+LINUX_SYS_IOPERM = 173
+LINUX_CAP_SYS_RAWIO = 17
 LINUX_ENOTSOCK = 88
 LINUX_EAFNOSUPPORT = 97
 LINUX_CAP_BPF = 39
@@ -1684,6 +1687,23 @@ class BootstrapSyscallState:
             self.exited = True
             self.exit_status = 128 + signal
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
+        if syscall_number in (LINUX_SYS_IOPL, LINUX_SYS_IOPERM):
+            # M376: argument checks; port I/O is never granted to user space.
+            if syscall_number == LINUX_SYS_IOPL:
+                level = arg0 & 0xFFFFFFFF
+                if level > 3:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                turn_on = level
+            else:
+                end = arg0 + arg1
+                if end >= 1 << 64 or end <= arg0 or end > 65536:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                turn_on = arg2 & 0xFFFFFFFF
+            if not turn_on:
+                return BootstrapSyscallResult(True, return_value=0)
+            if not self.cap_effective >> LINUX_CAP_SYS_RAWIO & 1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EOPNOTSUPP)
         if syscall_number in (LINUX_SYS_SOCKET, LINUX_SYS_SOCKETPAIR):
             # M375: no network stack; type must be 1,2,3,5,6 plus NONBLOCK/CLOEXEC.
             base = arg1 & 0xFFFFFFFF

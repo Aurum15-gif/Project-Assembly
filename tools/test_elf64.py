@@ -6,6 +6,9 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_IOPL,
+    LINUX_SYS_IOPERM,
+    LINUX_CAP_SYS_RAWIO,
     LINUX_SYS_SOCKET,
     LINUX_SYS_SOCKETPAIR,
     LINUX_SYS_CONNECT,
@@ -2336,6 +2339,20 @@ class BootstrapSyscallTests(unittest.TestCase):
         for n in (LINUX_SYS_CONNECT, LINUX_SYS_ACCEPT, LINUX_SYS_SENDTO, LINUX_SYS_RECVFROM, LINUX_SYS_SENDMSG, LINUX_SYS_RECVMSG, LINUX_SYS_SHUTDOWN, LINUX_SYS_BIND, LINUX_SYS_LISTEN, LINUX_SYS_GETSOCKNAME, LINUX_SYS_GETPEERNAME, LINUX_SYS_SETSOCKOPT, LINUX_SYS_GETSOCKOPT, LINUX_SYS_ACCEPT4, LINUX_SYS_RECVMMSG, LINUX_SYS_SENDMMSG):
             self.assertEqual(d(n, arg0=1, arg1=0), -LINUX_ENOTSOCK)
             self.assertEqual(d(n, arg0=99, arg1=0), -LINUX_EBADF)
+
+    def test_iopl_and_ioperm(self) -> None:
+        state = BootstrapSyscallState()
+        d = lambda n, **kw: self._dispatch(state, syscall_number=n, **kw).return_value
+        self.assertEqual(d(LINUX_SYS_IOPL, arg0=4, arg1=0), -LINUX_EINVAL)
+        self.assertEqual(d(LINUX_SYS_IOPL, arg0=0, arg1=0), 0)
+        self.assertEqual(d(LINUX_SYS_IOPL, arg0=3, arg1=0), -LINUX_EOPNOTSUPP)
+        self.assertEqual(d(LINUX_SYS_IOPERM, arg0=0x3F8, arg1=0, arg2=1), -LINUX_EINVAL)
+        self.assertEqual(d(LINUX_SYS_IOPERM, arg0=65535, arg1=2, arg2=1), -LINUX_EINVAL)
+        self.assertEqual(d(LINUX_SYS_IOPERM, arg0=0x3F8, arg1=8, arg2=0), 0)
+        self.assertEqual(d(LINUX_SYS_IOPERM, arg0=0x3F8, arg1=8, arg2=1), -LINUX_EOPNOTSUPP)
+        state.cap_effective &= ~(1 << LINUX_CAP_SYS_RAWIO)
+        self.assertEqual(d(LINUX_SYS_IOPL, arg0=3, arg1=0), -LINUX_EPERM)
+        self.assertEqual(d(LINUX_SYS_IOPERM, arg0=0x3F8, arg1=8, arg2=1), -LINUX_EPERM)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
