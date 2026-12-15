@@ -826,6 +826,9 @@ LINUX_SYS_CLOCK_GETRES = 229
 LINUX_SYS_TIME = 201
 LINUX_SYS_GETTIMEOFDAY = 96
 LINUX_SYS_SETTIMEOFDAY = 164
+LINUX_SYS_ADJTIMEX = 159
+LINUX_TIMEX_SIZE = 208
+LINUX_TIME_ERROR = 5
 LINUX_SYS_CLOCK_NANOSLEEP = 230
 LINUX_SYS_PREAD64 = 17
 LINUX_SYS_PWRITE64 = 18
@@ -1782,6 +1785,24 @@ class BootstrapSyscallState:
                 if start <= arg1 and arg1 + 16 <= limit:
                     return BootstrapSyscallResult(True, return_value=0, output=bytes(8) + (1).to_bytes(8, "little"))
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+        if syscall_number == LINUX_SYS_ADJTIMEX:
+            # M328: read-only clock state; the clock is unsynchronized.
+            for start, limit in writable_ranges:
+                if start <= arg0 and arg0 + LINUX_TIMEX_SIZE <= limit:
+                    modes = int.from_bytes((user_memory or {}).get(start, bytes(limit - start))[arg0 - start:arg0 - start + 4].ljust(4, b"\0"), "little")
+                    break
+            else:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            if modes:
+                if not self.cap_effective >> LINUX_CAP_SYS_TIME & 1:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            seconds, nanoseconds = divmod(self.monotonic_ns or 0, 1_000_000_000)
+            timex = bytearray(LINUX_TIMEX_SIZE)
+            for offset, value in ((24, 16000000), (32, 16000000), (40, 0x40), (48, 2), (56, 1), (64, 500 << 16),
+                                  (72, seconds + self.boot_epoch_seconds), (80, nanoseconds // 1000), (88, 10000)):
+                timex[offset:offset + 8] = value.to_bytes(8, "little")
+            return BootstrapSyscallResult(True, return_value=LINUX_TIME_ERROR, output=bytes(timex))
         if syscall_number == LINUX_SYS_SETTIMEOFDAY:
             # M327: Linux's order: EFAULT, EINVAL (tv), EPERM, EINVAL (tz).
             def read(address, size):

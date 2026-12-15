@@ -7240,6 +7240,8 @@ kernel_user_exit_handler:
     je .sys_setdomainname
     cmp rax, LINUX_SYS_ARCH_PRCTL
     je .sys_arch_prctl
+    cmp rax, LINUX_SYS_ADJTIMEX
+    je .sys_adjtimex
     cmp rax, LINUX_SYS_SETTIMEOFDAY
     je .sys_settimeofday
     cmp rax, LINUX_SYS_CLOCK_SETTIME
@@ -8868,6 +8870,65 @@ kernel_user_exit_handler:
     mov [r13], rax
     mov [r13 + 8], rdx
     jmp .sys_ret_zero
+
+.sys_adjtimex:
+    ; M328: adjtimex(buf) reads the kernel clock state. The clock is not
+    ; NTP-disciplined: status STA_UNSYNC, maximum errors, a 10 ms tick and
+    ; the current wall time, returning TIME_ERROR. Changing anything
+    ; (modes != 0) needs CAP_SYS_TIME and is not supported yet (-EINVAL).
+    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rdi, r13
+    mov esi, LINUX_TIMEX_SIZE
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    cmp dword [r13], 0
+    je .sys_adjtimex_read
+    call kernel_user_caps_load
+    bt rax, LINUX_CAP_SYS_TIME
+    jnc .sys_getrlimit_eperm
+    jmp .sys_dup_einval
+.sys_adjtimex_read:
+    mov rdi, r13
+    xor eax, eax
+    mov ecx, LINUX_TIMEX_SIZE
+    cld
+    rep stosb
+    mov qword [r13 + 24], 16000000   ; maxerror (NTP_PHASE_LIMIT, us)
+    mov qword [r13 + 32], 16000000   ; esterror
+    mov dword [r13 + 40], 0x40       ; status = STA_UNSYNC
+    mov qword [r13 + 48], 2          ; constant
+    mov qword [r13 + 56], 1          ; precision (us)
+    mov qword [r13 + 64], 500 << 16  ; tolerance (500 ppm, scaled)
+    mov qword [r13 + 88], 10000      ; tick (us)
+    xor eax, eax
+    xor edx, edx
+    mov rcx, [rel kernel_tsc_hz]
+    test rcx, rcx
+    jz .sys_adjtimex_time
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    sub rax, [rel kernel_tsc_base]
+    mov r8d, LINUX_NSEC_PER_SEC
+    mul r8
+    div rcx
+    xor edx, edx
+    div r8
+    mov r9, rax
+    mov rax, rdx
+    xor edx, edx
+    mov r8d, LINUX_NSEC_PER_USEC
+    div r8
+    mov rdx, rax
+    mov rax, r9
+.sys_adjtimex_time:
+    add rax, [rel kernel_boot_epoch_seconds]
+    mov [r13 + 72], rax
+    mov [r13 + 80], rdx
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_TIME_ERROR
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_time:
     ; M255: time(tloc) returns epoch seconds: the RTC boot epoch plus the

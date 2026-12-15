@@ -340,3 +340,4 @@ Notes:
 | M325 | mknod/mknodat check the file type first (directory EPERM, unknown EINVAL), then scan the path to ENOENT | main commits |
 | M326 | clock_settime(CLOCK_REALTIME) with CAP_SYS_TIME moves the boot epoch so the realtime clock reads the new time (whole seconds); other clocks, bad timespecs EINVAL; unreadable EFAULT | main commits |
 | M327 | settimeofday checks EFAULT, tv EINVAL, CAP_SYS_TIME, then tz_minuteswest within +-15h; tv sets CLOCK_REALTIME, tz is stored and returned by gettimeofday | main commits |
+| M328 | adjtimex reads the clock state (STA_UNSYNC, max errors, 10 ms tick, current wall time) and returns TIME_ERROR; nonzero modes need CAP_SYS_TIME and are EINVAL for now | main commits |
