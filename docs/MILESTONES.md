@@ -269,3 +269,4 @@ Notes:
 | M254 | times zeroes struct tms (no CPU accounting) and returns USER_HZ ticks since TSC calibration; getpgrp, getpgid and getsid report pid 1 (the process leads its own group and session), -ESRCH for other pids | main commits |
 | M255 | clock_getres reports 1 ns for REALTIME, MONOTONIC, MONOTONIC_RAW and BOOTTIME (-EINVAL otherwise); time returns RTC boot epoch plus TSC uptime in seconds and stores it at a non-null tloc; bad buffers get -EFAULT | main commits |
 | M256 | gettimeofday reports RTC boot epoch plus TSC uptime as seconds and microseconds; a non-null timezone is zeroed (UTC); either pointer outside writable segments gets -EFAULT | main commits |
+| M257 | clock_nanosleep on REALTIME/MONOTONIC/MONOTONIC_RAW/BOOTTIME: relative requests reuse the nanosleep TSC spin; TIMER_ABSTIME spins until the clock reaches the deadline (returns at once if it has passed); bad clocks, flags or timespecs -EINVAL | main commits |

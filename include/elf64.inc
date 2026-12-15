@@ -400,6 +400,8 @@ endstruc
 %define LINUX_SYS_CLOCK_GETRES 229
 %define LINUX_SYS_TIME         201
 %define LINUX_SYS_GETTIMEOFDAY 96
+%define LINUX_SYS_CLOCK_NANOSLEEP 230
+%define LINUX_TIMER_ABSTIME    1
 %define LINUX_NSEC_PER_USEC    1000
 %define LINUX_USER_HZ          100
 %define LINUX_TMS_SIZE         32
