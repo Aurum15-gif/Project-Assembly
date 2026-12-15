@@ -1167,10 +1167,12 @@ paging_root_set_switch_active_root:
     mov rax, [rsp + 24]
     cmp [rax + PAGING_INFO.root_physical], r12
     je .switch_state
-    cmp [rax + PAGING_INFO.root_physical], [r15 + PAGING_SPACE_INFO.root_physical]
+    mov rdx, [rax + PAGING_INFO.root_physical]
+    cmp rdx, [r15 + PAGING_SPACE_INFO.root_physical]
     jne .switch_space
     mov rax, [rsp + 32]
-    cmp [rax + PAGING_INFO.root_physical], [r14 + PAGING_SPACE_INFO.root_physical]
+    mov rdx, [rax + PAGING_INFO.root_physical]
+    cmp rdx, [r14 + PAGING_SPACE_INFO.root_physical]
     jne .switch_space
     test dword [rax + PAGING_INFO.flags], PAGING_FLAG_UEFI_IDENTITY_VALIDATED
     jnz .switch_space
