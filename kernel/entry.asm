@@ -5733,6 +5733,74 @@ ext4_inode_first_block:
     xor eax, eax
     ret
 
+; ext4_find_dirent(RDI=name, ESI=name length, EDX=valid bytes in ext4_data_block)
+; -> EAX=inode number, zero when absent, -1 for a malformed record chain.
+; The caller supplies at most one block, so every record remains in the
+; bounded 4-KiB scratch buffer used by the NVMe reader.
+ext4_find_dirent:
+    test rdi, rdi
+    jz .dirent_bad
+    test esi, esi
+    jz .dirent_bad
+    test edx, edx
+    jz .dirent_bad
+    cmp edx, [rel ext4_block_size]
+    ja .dirent_bad
+    push r12
+    xor r12d, r12d                           ; first matching inode, retained until validation ends
+    xor r9d, r9d
+.dirent_loop:
+    cmp r9d, edx
+    jae .dirent_done
+    mov eax, edx
+    sub eax, r9d
+    cmp eax, 8
+    jb .dirent_corrupt
+    lea r8, [rel ext4_data_block]
+    add r8, r9
+    movzx r10d, word [r8 + 4]                ; rec_len
+    cmp r10d, 8
+    jb .dirent_corrupt
+    test r10d, 3                             ; ext4 dirents are 4-byte aligned
+    jnz .dirent_corrupt
+    cmp r10d, eax                            ; record must fit the valid bytes
+    ja .dirent_corrupt
+    movzx r11d, byte [r8 + 6]                ; name_len (FILETYPE format)
+    mov eax, r11d
+    add eax, 8
+    cmp eax, r10d                            ; header and name must fit rec_len
+    ja .dirent_corrupt
+    cmp dword [r8], 0                        ; deleted entries are skipped
+    je .dirent_next
+    cmp r11d, esi
+    jne .dirent_next
+    push rdi
+    push rsi
+    mov ecx, esi
+    lea rsi, [r8 + 8]
+    mov rdi, [rsp + 8]
+    repe cmpsb
+    pop rsi
+    pop rdi
+    jne .dirent_next
+    test r12d, r12d
+    jnz .dirent_next
+    mov r12d, [r8]                           ; remember, but validate trailing records too
+.dirent_next:
+    add r9d, r10d
+    jmp .dirent_loop
+.dirent_done:
+    mov eax, r12d
+    pop r12
+    ret
+.dirent_corrupt:
+    mov eax, -1
+    pop r12
+    ret
+.dirent_bad:
+    mov eax, -1
+    ret
+
 ; ext4_read_hello -> EAX=0 and ext4_file_text filled with /hello.txt (up to
 ; 63 bytes, trailing newline removed), or a nonzero stage code.
 ext4_read_hello:
@@ -5774,7 +5842,13 @@ ext4_read_hello:
     call ext4_load_inode
     test rax, rax
     jz .hello_fail_3
+    movzx ecx, word [rax + EXT4_INODE_MODE]
+    and ecx, EXT4_S_IFMT
+    cmp ecx, EXT4_S_IFDIR
+    jne .hello_fail_3
     mov ecx, [rax + EXT4_INODE_SIZE_LO]
+    test ecx, ecx
+    jz .hello_fail_3
     mov [rel ext4_dir_size], ecx
     call ext4_inode_first_block
     test rax, rax
@@ -5784,34 +5858,22 @@ ext4_read_hello:
     call ext4_read_block
     test eax, eax
     jnz .hello_fail_5
-    ; Linear scan of the root directory's first block for "hello.txt".
-    lea r10, [rel ext4_data_block]
-    xor r11d, r11d
-.hello_dirent:
-    mov eax, [rel ext4_block_size]
-    cmp r11d, eax
-    jae .hello_fail_6
-    lea r8, [r10 + r11]
-    movzx ecx, word [r8 + 4]                    ; rec_len
-    cmp ecx, 12
-    jb .hello_fail_6
-    cmp dword [r8], 0
-    je .hello_next
-    cmp byte [r8 + 6], ext4_hello_name_len
-    jne .hello_next
-    lea rsi, [r8 + 8]
+    ; M388: scan only the first directory block, but validate every record's
+    ; length, alignment, and name bounds before accepting the matching inode.
     lea rdi, [rel ext4_hello_name]
-    push rcx
-    mov ecx, ext4_hello_name_len
-    repe cmpsb
-    pop rcx
-    je .hello_found
-.hello_next:
-    add r11d, ecx
-    jmp .hello_dirent
-.hello_found:
-    mov edi, [r8]
-    mov [rel ext4_file_inode_num], edi
+    mov esi, ext4_hello_name_len
+    mov edx, [rel ext4_dir_size]
+    cmp edx, [rel ext4_block_size]
+    jbe .hello_dir_len_ready
+    mov edx, [rel ext4_block_size]
+.hello_dir_len_ready:
+    call ext4_find_dirent
+    cmp eax, -1
+    je .hello_fail_6
+    test eax, eax
+    jz .hello_fail_6
+    mov [rel ext4_file_inode_num], eax
+    mov edi, eax
     call ext4_load_inode
     test rax, rax
     jz .hello_fail_7
