@@ -251,6 +251,7 @@ from elf64_model import (
     linux_ext4_first_extent_block,
     linux_ext4_inode_location,
     linux_ext4_inode_owner_ids,
+    linux_ext4_validate_incompat_features,
     linux_ext4_block_to_lba,
     linux_ext4_validate_nvme_namespace,
     linux_ext4_root_lookup,
@@ -3339,6 +3340,25 @@ class BootstrapSyscallTests(unittest.TestCase):
         for tree in invalid_trees:
             with self.subTest(tree=tree):
                 self.assertEqual(linux_ext4_first_extent_block(tree), -LINUX_EIO)
+
+    def test_ext4_rejects_unimplemented_incompat_features(self) -> None:
+        supported = (0x02, 0x40, 0x80, 0x200)
+        for mask in range(1 << len(supported)):
+            features = 0
+            for bit, flag in enumerate(supported):
+                if mask & (1 << bit):
+                    features |= flag
+            expected = 0 if features & 0x40 else -LINUX_EIO
+            self.assertEqual(linux_ext4_validate_incompat_features(features), expected)
+        for unsupported in (0x01, 0x04, 0x08, 0x10, 0x100, 0x400, 0x1000,
+                            0x2000, 0x4000, 0x8000, 0x10000, 0x20000,
+                            0x80000000):
+            self.assertEqual(
+                linux_ext4_validate_incompat_features(0x40 | unsupported),
+                -LINUX_EIO,
+            )
+        self.assertEqual(linux_ext4_validate_incompat_features(-1), -LINUX_EIO)
+        self.assertEqual(linux_ext4_validate_incompat_features(1 << 32), -LINUX_EIO)
 
     def test_ext4_inode_owner_ids_preserve_high_halves_in_stat(self) -> None:
         raw_inode = bytearray(128)
