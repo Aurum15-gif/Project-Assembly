@@ -91,13 +91,11 @@ A standalone Python reproduction of the dirent scan passed valid-hit, valid-miss
 malformed-hit, and malformed-miss cases. This probe is supplemental and is not
 a run of the repository reference-model test suite.
 
-A supplemental standalone Python probe passed inline extent-header and physical
-range cases, including a range ending exactly at `s_blocks_count`, rejection of
-a first block or extent end beyond the filesystem, and invalid block-count
-values. Earlier extent probes covered entry capacity, depth, logical start,
-initialized length, and physical block zero; dirent probes covered active-name
-byte/length and inode-range validation. These probes did not run the repository
-reference-model test suite.
+A supplemental standalone Python probe passed 18 assertions for inline extent
+header validation and physical range bounds, including an extent ending exactly
+at `s_blocks_count`, and rejection of a first block or extent end beyond the
+filesystem. Dirent probes separately covered active-name byte/length and inode-
+range validation. These probes did not run the repository reference-model suite.
 
 Validation note: this environment has no local repository checkout, NASM,
 QEMU or OVMF. The new host tests, `make check`, native build and QEMU boot
