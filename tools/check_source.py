@@ -2772,3 +2772,15 @@ for _token in (
 ):
     if _token not in _exit:
         raise AssertionError(f"User exit must return to a CPL0 code and stack frame: {_token}")
+
+# M218: NVMe discovery is read-only and requires a 64-bit memory BAR0.
+_pci = (ROOT / "kernel" / "bus" / "pci.asm").read_text(encoding="utf-8") if "ROOT" in globals() else open("kernel/bus/pci.asm", encoding="utf-8").read()
+_nvme = _pci.split("pci_find_nvme:", 1)[1]
+for _token in ("cmp eax, PCI_CLASS_NVME", "cmp eax, 0x4", "mov ecx, 0x10", "mov ecx, 0x14"):
+    if _token not in _nvme:
+        raise AssertionError(f"NVMe discovery contract is missing: {_token}")
+for _forbidden in ("out dx, eax\n    mov dx, 0x0CFC\n    out", "mov dword [rax", "mov qword [rax"):
+    if _forbidden in _nvme:
+        raise AssertionError(f"NVMe discovery must not write configuration space or MMIO: {_forbidden}")
+if KERNEL.index("lea rdi, [rel serial_pci_discovery]") > KERNEL.index("call pci_find_nvme"):
+    raise AssertionError("NVMe discovery must follow the PCI inventory")

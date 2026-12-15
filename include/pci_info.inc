@@ -43,3 +43,19 @@ endstruc
 %if PCI_INFO_size != (16 + PCI_MAX_FUNCTIONS * PCI_DEVICE_RECORD_SIZE)
     %error "PCI_INFO size changed; update the enumeration code"
 %endif
+
+; Stage 5: first NVMe controller (class 01h, subclass 08h, prog-if 02h).
+%define PCI_CLASS_NVME            0x010802
+
+struc PCI_NVME_INFO
+    .bar0_physical:         resq 1      ; 64-bit memory BAR0, flag bits cleared
+    .vendor_device:         resd 1
+    .bus:                   resb 1
+    .device:                resb 1
+    .function:              resb 1
+    .reserved:              resb 1
+endstruc
+
+%if PCI_NVME_INFO_size != 16
+    %error "PCI_NVME_INFO layout changed; update pci_find_nvme"
+%endif
