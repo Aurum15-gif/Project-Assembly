@@ -7461,6 +7461,9 @@ kernel_user_exit_handler:
     je .sys_futex2_wait
     cmp rax, LINUX_SYS_FUTEX_WAITV
     je .sys_futex_waitv
+    ; M381: creat(path, mode) = open(path, O_CREAT|O_WRONLY|O_TRUNC).
+    cmp rax, LINUX_SYS_CREAT
+    je .sys_path_rdi_enoent
     ; M380: attribute changes on fds.
     cmp rax, LINUX_SYS_FCHMOD
     je .sys_fchmod

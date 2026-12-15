@@ -867,6 +867,7 @@ LINUX_SYS_FUTIMESAT = 261
 LINUX_SYS_UTIMENSAT = 280
 LINUX_SYS_FCHMOD = 91
 LINUX_SYS_FCHOWN = 93
+LINUX_SYS_CREAT = 85
 LINUX_ENOTSOCK = 88
 LINUX_EAFNOSUPPORT = 97
 LINUX_CAP_BPF = 39
@@ -1713,6 +1714,9 @@ class BootstrapSyscallState:
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
         if syscall_number in (LINUX_SYS_TRUNCATE, LINUX_SYS_RENAME, LINUX_SYS_MKDIR, LINUX_SYS_RMDIR, LINUX_SYS_LINK, LINUX_SYS_UNLINK, LINUX_SYS_CHMOD, LINUX_SYS_CHOWN, LINUX_SYS_LCHOWN):
             # M377: legacy path-mutating calls; their path (first) does not resolve.
+            return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))
+        if syscall_number == LINUX_SYS_CREAT:
+            # M381: like open with O_CREAT: there is nowhere to create files.
             return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))
         if syscall_number in (LINUX_SYS_FCHMOD, LINUX_SYS_FCHOWN):
             # M380: console/pipe inodes have fixed attributes.
