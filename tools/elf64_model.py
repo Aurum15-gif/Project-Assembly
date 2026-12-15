@@ -832,6 +832,19 @@ LINUX_SYS_CAPSET = 126
 LINUX_CAP_ALL = (LINUX_CAP_HIGH_ALL << 32) | LINUX_CAP_LOW_ALL
 LINUX_CAP_SETPCAP = 8
 LINUX_CAP_LAST_CAP = 40
+LINUX_TCGETS = 0x5401
+LINUX_TCSETS = 0x5402
+LINUX_TCSETSF = 0x5404
+LINUX_TIOCGPGRP = 0x540F
+LINUX_TIOCGWINSZ = 0x5413
+LINUX_TERMIOS_SIZE = 36
+# M283: a sane serial terminal: ICRNL|IXON, OPOST|ONLCR, B38400|CS8|CREAD|HUPCL,
+# ISIG|ICANON|ECHO|ECHOE|ECHOK|ECHOCTL|ECHOKE|IEXTEN, line 0, then c_cc[19].
+LINUX_DEFAULT_TERMIOS = (
+    (0x500).to_bytes(4, "little") + (0x5).to_bytes(4, "little")
+    + (0xBF).to_bytes(4, "little") + (0x8A3B).to_bytes(4, "little")
+    + b"\0" + bytes([3, 28, 127, 21, 4, 0, 1, 0, 17, 19, 26, 0, 18, 15, 23, 22, 0, 0, 0])
+)
 LINUX_O_CLOEXEC = 0x80000
 LINUX_EMFILE = 24
 LINUX_NSIG = 64
@@ -953,6 +966,7 @@ class BootstrapSyscallState:
     pdeathsig: int = 0
     dumpable: int = 1
     no_new_privs: int = 0
+    termios: bytes = LINUX_DEFAULT_TERMIOS
     comm: bytes = b"init"
     total_pages: int = 0
     free_pages: int = 0
@@ -1152,7 +1166,31 @@ class BootstrapSyscallState:
                 self.monotonic_ns += seconds * 1_000_000_000 + nanoseconds
             return BootstrapSyscallResult(True, return_value=0)
         if syscall_number == LINUX_SYS_IOCTL:
-            return BootstrapSyscallResult(True, return_value=-LINUX_ENOTTY if arg0 <= 2 else -LINUX_EBADF)
+            # M283: fds 0-2 are a serial terminal (24x80, sane termios).
+            if arg0 > 2:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            request = arg1 & 0xFFFFFFFF
+            def writable(size):
+                return any(low <= arg2 and arg2 + size <= high for low, high in writable_ranges)
+            if request == LINUX_TCGETS:
+                if not writable(LINUX_TERMIOS_SIZE):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                return BootstrapSyscallResult(True, return_value=0, output=self.termios)
+            if LINUX_TCSETS <= request <= LINUX_TCSETSF:
+                for low, high in readable_ranges:
+                    if low <= arg2 and arg2 + LINUX_TERMIOS_SIZE <= high:
+                        self.termios = (user_memory or {}).get(low, bytes(high - low))[arg2 - low:arg2 - low + LINUX_TERMIOS_SIZE].ljust(LINUX_TERMIOS_SIZE, b"\0")
+                        return BootstrapSyscallResult(True, return_value=0)
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            if request == LINUX_TIOCGWINSZ:
+                if not writable(8):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                return BootstrapSyscallResult(True, return_value=0, output=(24).to_bytes(2, "little") + (80).to_bytes(2, "little") + bytes(4))
+            if request == LINUX_TIOCGPGRP:
+                if not writable(4):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                return BootstrapSyscallResult(True, return_value=0, output=LINUX_INIT_PID.to_bytes(4, "little"))
+            return BootstrapSyscallResult(True, return_value=-LINUX_ENOTTY)
         if syscall_number == LINUX_SYS_WRITEV:
             if arg0 not in (1, 2):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)

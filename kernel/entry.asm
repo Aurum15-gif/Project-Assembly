@@ -9315,13 +9315,69 @@ kernel_user_exit_handler:
     jmp .sys_ret_zero
 
 .sys_ioctl:
-    ; M240: the console is not a terminal yet: fds 0-2 give -ENOTTY (libc
-    ; then picks full buffering), any other fd -EBADF.
+    ; M240/M283: fds 0-2 are a serial terminal, matching fstat (M246):
+    ; TCGETS/TCSETS* read and replace a stored termios (sane defaults),
+    ; TIOCGWINSZ reports 24x80 and TIOCGPGRP group 1. Other requests are
+    ; -ENOTTY, any other fd -EBADF.
     cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], 2
-    jbe .sys_ioctl_notty
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EBADF
-    xor eax, eax
-    jmp .user_exit_return
+    ja .sys_ret_ebadf
+    mov eax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov r13, [rbx + IRQ_FRAME_RDX_OFFSET]
+    cmp eax, LINUX_TCGETS
+    je .sys_ioctl_tcgets
+    cmp eax, LINUX_TIOCGWINSZ
+    je .sys_ioctl_winsize
+    cmp eax, LINUX_TIOCGPGRP
+    je .sys_ioctl_pgrp
+    cmp eax, LINUX_TCSETS
+    jb .sys_ioctl_notty
+    cmp eax, LINUX_TCSETSF
+    ja .sys_ioctl_notty
+    mov rdi, r13
+    mov esi, LINUX_TERMIOS_SIZE
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rsi, r13
+    lea rdi, [rel kernel_user_termios]
+    mov ecx, LINUX_TERMIOS_SIZE
+    cld
+    rep movsb
+    mov byte [rel kernel_user_termios_set], 1
+    jmp .sys_ret_zero
+.sys_ioctl_tcgets:
+    mov rdi, r13
+    mov esi, LINUX_TERMIOS_SIZE
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    lea rsi, [rel kernel_user_termios]
+    lea rax, [rel kernel_user_termios_default]
+    cmp byte [rel kernel_user_termios_set], 0
+    cmove rsi, rax
+    mov rdi, r13
+    mov ecx, LINUX_TERMIOS_SIZE
+    cld
+    rep movsb
+    jmp .sys_ret_zero
+.sys_ioctl_winsize:
+    mov rdi, r13
+    mov esi, LINUX_WINSIZE_SIZE
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov word [r13], LINUX_CONSOLE_ROWS
+    mov word [r13 + 2], LINUX_CONSOLE_COLS
+    mov dword [r13 + 4], 0
+    jmp .sys_ret_zero
+.sys_ioctl_pgrp:
+    mov rdi, r13
+    mov esi, 4
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov dword [r13], LINUX_INIT_PID
+    jmp .sys_ret_zero
 .sys_ioctl_notty:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOTTY
     xor eax, eax
@@ -9374,6 +9430,12 @@ kernel_user_exit_handler:
     ret
 
 section .rdata progbits alloc noexec nowrite align=8
+kernel_user_termios_default:
+    ; M283: sane serial-terminal termios (iflag, oflag, cflag, lflag, line, c_cc[19]).
+    dd 0x500, 0x5, 0xBF, 0x8A3B
+    db 0
+    db 0x3, 0x1c, 0x7f, 0x15, 0x4, 0x0, 0x1, 0x0, 0x11, 0x13, 0x1a, 0x0, 0x12, 0xf, 0x17, 0x16, 0x0, 0x0, 0x0
+    align 8, db 0
 kernel_user_comm_default: db "init", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 %macro UTSNAME_FIELD 1
 %%start:
@@ -9970,6 +10032,8 @@ kernel_user_sched_policy: resb 1
 kernel_user_pdeathsig: resb 1
 kernel_user_not_dumpable: resb 1
 kernel_user_no_new_privs: resb 1
+kernel_user_termios_set: resb 1
+kernel_user_termios: resb LINUX_TERMIOS_SIZE
 alignb 8
 kernel_user_comm: resb LINUX_TASK_COMM_LEN
 kernel_user_cap_effective_dropped: resq 1
