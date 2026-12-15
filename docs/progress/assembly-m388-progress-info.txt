@@ -29,9 +29,9 @@ ext4/NVMe cache.
   A non-directory dirfd returns `ENOTDIR`.
 - The CPL3 regression opens the root directory, verifies both `fstat` and
   `statx(AT_EMPTY_PATH)` report inode 2, `S_IFDIR`, and link count 5, opens
-  and closes `.` relative to that root fd, opens `hello.txt` relative to it,
-  closes the directory fd, then continues the existing fstat/read/lseek checks
-  through the independently opened file descriptor.
+  and closes `./` relative to that root fd, opens `./hello.txt` relative to
+  it, closes the directory fd, then continues the existing fstat/read/lseek
+  checks through the independently opened file descriptor.
 - The pinned BusyBox ext4 fixture asserts that the root directory is one
   4096-byte block with link count 5 (the root's `lost+found`, `bin`, and
   `tests` subdirectories). The reference model uses the same inode metadata;
@@ -40,8 +40,9 @@ ext4/NVMe cache.
 - A descriptor-pool regression fills all four directory slots and all four
   remaining regular-file slots, checks that further opens return `EMFILE`
   without leaking an fd, and verifies a closed directory slot is reusable.
-- Host reference tests also cover relative openat, directory read/readv
-  errors, root dot components, `O_DIRECTORY`, non-directory dirfds, fcntl,
+- Host reference tests also cover relative openat, dot-prefixes, repeated
+  separators, trailing-slash `ENOTDIR`, empty paths, missing prefixes,
+  directory read/readv errors, `O_DIRECTORY`, non-directory dirfds, fcntl,
   poll, ioctl, and duplicate/close lifetime of directory descriptors.
 
 Scope is deliberately bounded: the lookup cache contains only the first root
