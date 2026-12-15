@@ -7082,6 +7082,8 @@ kernel_user_exit_handler:
     je .sys_ret_zero
     cmp rax, LINUX_SYS_PRLIMIT64
     je .sys_prlimit64
+    cmp rax, LINUX_SYS_GETCWD
+    je .sys_getcwd
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSYS
     xor eax, eax
     jmp .user_exit_return
@@ -7318,6 +7320,30 @@ kernel_user_exit_handler:
     mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov [rel kernel_user_clear_child_tid], rax
     jmp .sys_ret_one
+.sys_getcwd:
+    ; M244: getcwd(buf, size). There is no filesystem yet, so the working
+    ; directory is always "/"; returns the length including the NUL.
+    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], 2
+    jae .sys_getcwd_size_ok
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ERANGE
+    xor eax, eax
+    jmp .user_exit_return
+.sys_getcwd_size_ok:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov esi, 2
+    call kernel_user_range_writable
+    test eax, eax
+    jnz .sys_getcwd_store
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
+    xor eax, eax
+    jmp .user_exit_return
+.sys_getcwd_store:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov word [rdi], '/'
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 2
+    xor eax, eax
+    jmp .user_exit_return
+
 .sys_prlimit64:
     ; M243: prlimit64(pid, resource, new, old) reports fixed limits for the
     ; one process: RLIMIT_STACK is the mapped stack, RLIMIT_NOFILE is 1024,

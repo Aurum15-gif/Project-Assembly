@@ -256,3 +256,4 @@ Notes:
 | M241 | Signal bookkeeping: rt_sigaction stores 64 per-signal k_sigaction records (old copied out first; SIGKILL/SIGSTOP refused) and rt_sigprocmask tracks BLOCK/UNBLOCK/SETMASK with KILL/STOP unblockable; delivery is still to come; the fixture queries the mask | main commits |
 | M242 | sched_yield returns 0; nanosleep validates the timespec (-EFAULT/-EINVAL) and spins on the calibrated TSC until the deadline (single user process, no user scheduler yet); the fixture sleeps 1 ms | main commits |
 | M243 | prlimit64 reports fixed resource limits for the single process (RLIMIT_STACK = the mapped stack, RLIMIT_NOFILE = 1024, others RLIM_INFINITY); other pids get -ESRCH, bad resources -EINVAL, setting limits -EPERM, a bad old-limit buffer -EFAULT | main commits |
+| M244 | getcwd reports "/" (no filesystem yet) with length 2 including the NUL; a size below 2 gets -ERANGE and a buffer outside writable segments -EFAULT | main commits |

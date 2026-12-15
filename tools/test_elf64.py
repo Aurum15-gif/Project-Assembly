@@ -870,6 +870,13 @@ class BootstrapSyscallTests(unittest.TestCase):
                 bad = self._dispatch(BootstrapSyscallState(), syscall_number=63, arg0=address, writable_ranges=(stack,))
                 self.assertEqual(bad.return_value, -LINUX_EFAULT)
 
+    def test_getcwd_reports_the_root_directory(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        ok = self._dispatch(BootstrapSyscallState(), syscall_number=79, arg0=0x70003000, arg1=256, writable_ranges=stack)
+        self.assertEqual((ok.return_value, ok.output), (2, b"/\0"))
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=79, arg0=0x70003000, arg1=1, writable_ranges=stack).return_value, -34)
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=79, arg0=0x70003FFF, arg1=256, writable_ranges=stack).return_value, -LINUX_EFAULT)
+
     def test_prlimit64_reports_fixed_limits(self) -> None:
         stack = ((0x70000000, 0x70004000),)
 
