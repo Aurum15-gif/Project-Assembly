@@ -1335,6 +1335,58 @@ def linux_ext4_first_extent_block(
     return physical_start
 
 
+def linux_ext4_inode_location(
+    inode_number: int,
+    inode_count: int,
+    inodes_per_group: int,
+    inode_size: int,
+    block_size: int,
+    descriptor_size: int,
+    inode_table_start: int,
+    filesystem_block_count: int,
+) -> tuple[int, int] | int:
+    """Return an inode-table (physical block, byte offset), or -EIO.
+
+    This models the bounded single-block group-descriptor cache and prevents
+    32-bit multiplication from aliasing a distant group or inode onto an
+    earlier inode-table location.
+    """
+    u32_max = 0xFFFFFFFF
+    u64_max = 0xFFFFFFFFFFFFFFFF
+    if (
+        not 1 <= inode_number <= u32_max
+        or not 1 <= inode_count <= u32_max
+        or inode_number > inode_count
+        or not 1 <= inodes_per_group <= u32_max
+        or block_size not in (1024, 2048, 4096)
+        or not 128 <= inode_size <= block_size
+        or block_size % inode_size
+        or descriptor_size < 32
+        or descriptor_size > block_size
+        or (descriptor_size != 32 and (descriptor_size < 64 or descriptor_size % 8))
+        or block_size % descriptor_size
+        or not 1 <= inode_table_start <= u64_max
+        or not 1 <= filesystem_block_count <= u64_max
+    ):
+        return -LINUX_EIO
+
+    group, index = divmod(inode_number - 1, inodes_per_group)
+    descriptor_offset = group * descriptor_size
+    if descriptor_offset + descriptor_size > block_size:
+        return -LINUX_EIO
+
+    inode_byte_offset = index * inode_size
+    table_block_offset, within_block = divmod(inode_byte_offset, block_size)
+    if within_block + inode_size > block_size:
+        return -LINUX_EIO
+    if table_block_offset > u64_max - inode_table_start:
+        return -LINUX_EIO
+    physical_block = inode_table_start + table_block_offset
+    if physical_block >= filesystem_block_count:
+        return -LINUX_EIO
+    return physical_block, within_block
+
+
 def linux_ext4_root_lookup(
     directory_block: bytes,
     directory_size: int,
