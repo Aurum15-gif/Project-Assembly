@@ -7461,6 +7461,42 @@ kernel_user_exit_handler:
     je .sys_futex2_wait
     cmp rax, LINUX_SYS_FUTEX_WAITV
     je .sys_futex_waitv
+    cmp rax, LINUX_SYS_SOCKET
+    je .sys_socket
+    cmp rax, LINUX_SYS_SOCKETPAIR
+    je .sys_socket
+    cmp rax, LINUX_SYS_CONNECT
+    je .sys_sock_fd
+    cmp rax, LINUX_SYS_ACCEPT
+    je .sys_sock_fd
+    cmp rax, LINUX_SYS_SENDTO
+    je .sys_sock_fd
+    cmp rax, LINUX_SYS_RECVFROM
+    je .sys_sock_fd
+    cmp rax, LINUX_SYS_SENDMSG
+    je .sys_sock_fd
+    cmp rax, LINUX_SYS_RECVMSG
+    je .sys_sock_fd
+    cmp rax, LINUX_SYS_SHUTDOWN
+    je .sys_sock_fd
+    cmp rax, LINUX_SYS_BIND
+    je .sys_sock_fd
+    cmp rax, LINUX_SYS_LISTEN
+    je .sys_sock_fd
+    cmp rax, LINUX_SYS_GETSOCKNAME
+    je .sys_sock_fd
+    cmp rax, LINUX_SYS_GETPEERNAME
+    je .sys_sock_fd
+    cmp rax, LINUX_SYS_SETSOCKOPT
+    je .sys_sock_fd
+    cmp rax, LINUX_SYS_GETSOCKOPT
+    je .sys_sock_fd
+    cmp rax, LINUX_SYS_ACCEPT4
+    je .sys_sock_fd
+    cmp rax, LINUX_SYS_RECVMMSG
+    je .sys_sock_fd
+    cmp rax, LINUX_SYS_SENDMMSG
+    je .sys_sock_fd
     cmp rax, LINUX_SYS_MQ_OPEN
     je .sys_mq_open
     cmp rax, LINUX_SYS_MQ_UNLINK
@@ -10763,6 +10799,29 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     jmp .sys_ret_zero
 
+.sys_socket:
+    ; M375: no network stack. Validate domain/type, then no family is supported.
+    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test eax, ~0x8080F
+    jnz .sys_dup_einval
+    and eax, 0xF
+    jz .sys_dup_einval
+    cmp eax, 7
+    jae .sys_dup_einval
+    cmp eax, 4
+    je .sys_dup_einval
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EAFNOSUPPORT
+    xor eax, eax
+    jmp .user_exit_return
+.sys_sock_fd:
+    ; M375: socket calls on fds: closed -> EBADF, otherwise not a socket.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOTSOCK
+    xor eax, eax
+    jmp .user_exit_return
 .sys_mq_open:
     ; M374: no message queues; O_CREAT needs storage we lack.
     mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
