@@ -134,6 +134,11 @@ case, 12 unsupported feature bits, and two out-of-range feature words. This
 probe is supplemental and is not a run of the repository test suite or an
 assembly build.
 
+A standalone Python reproduction of the `s_creator_os` guard passed 8
+cases: Linux was accepted, while Hurd, Masix, FreeBSD, Lites, unknown, and
+out-of-range identifiers were rejected. This is supplemental and is not a run
+of the repository test suite or an assembly build.
+
 A standalone Python reproduction of Linux ext4's low/high UID/GID decoding
 and 32-bit `stat`/`statx` field serialization passed 8 assertions, including
 nonzero high halves, zero IDs, short-inode rejection, and all four output
