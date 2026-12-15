@@ -3377,6 +3377,74 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(retry.output[19:21], b"x\0")
         self.assertEqual(fault_state.directories[0].offset, 4096)
 
+    def test_ext4_fd_syscalls_use_linux_unsigned_int_argument_widths(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        state = BootstrapSyscallState()
+        opened = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=0,
+            readable_ranges=stack, user_memory={0x70000000: b"/hello.txt\0"},
+        )
+        self.assertEqual(opened.return_value, 3)
+        high_fd = (1 << 32) | 3
+
+        stat = self._dispatch(
+            state, syscall_number=LINUX_SYS_FSTAT,
+            arg0=high_fd, arg1=0x70001000, writable_ranges=stack,
+        )
+        self.assertEqual(stat.return_value, 0)
+        self.assertEqual(int.from_bytes(stat.output[8:16], "little"), 12)
+
+        flags = self._dispatch(
+            state, syscall_number=LINUX_SYS_FCNTL,
+            arg0=high_fd, arg1=(1 << 32) | LINUX_F_GETFL,
+        )
+        self.assertEqual(flags.return_value, LINUX_O_LARGEFILE)
+        read = self._dispatch(
+            state, syscall_number=LINUX_SYS_READ,
+            arg0=high_fd, arg1=0x70002000, arg2=1, writable_ranges=stack,
+        )
+        self.assertEqual((read.return_value, read.output), (1, ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA[:1]))
+
+        duplicate = self._dispatch(
+            state, syscall_number=LINUX_SYS_DUP, arg0=high_fd,
+        )
+        self.assertEqual(duplicate.return_value, 4)
+        duplicate2 = self._dispatch(
+            state, syscall_number=LINUX_SYS_DUP2,
+            arg0=(1 << 32) | 4, arg1=(1 << 32) | 5,
+        )
+        self.assertEqual(duplicate2.return_value, 5)
+        duplicate3 = self._dispatch(
+            state, syscall_number=LINUX_SYS_DUP3,
+            arg0=(1 << 32) | 5, arg1=(1 << 32) | 6,
+            arg2=(1 << 32) | LINUX_O_CLOEXEC,
+        )
+        self.assertEqual(duplicate3.return_value, 6)
+        close_on_exec = self._dispatch(
+            state, syscall_number=LINUX_SYS_FCNTL,
+            arg0=(1 << 32) | 6, arg1=(1 << 32) | LINUX_F_GETFD,
+        )
+        self.assertEqual(close_on_exec.return_value, LINUX_FD_CLOEXEC)
+
+        ioctl = self._dispatch(
+            state, syscall_number=LINUX_SYS_IOCTL,
+            arg0=(1 << 32) | 3, arg1=LINUX_FIONREAD, arg2=0x70003000,
+            writable_ranges=stack,
+        )
+        self.assertEqual(ioctl.return_value, -LINUX_ENOTTY)
+
+        closed = self._dispatch(state, syscall_number=LINUX_SYS_CLOSE, arg0=high_fd)
+        self.assertEqual(closed.return_value, 0)
+        closed_again = self._dispatch(
+            state, syscall_number=LINUX_SYS_CLOSE, arg0=high_fd,
+        )
+        self.assertEqual(closed_again.return_value, -LINUX_EBADF)
+        self.assertEqual(
+            self._dispatch(state, syscall_number=LINUX_SYS_FSTAT, arg0=high_fd, arg1=0x70001000, writable_ranges=stack).return_value,
+            -LINUX_EBADF,
+        )
+
     def test_ext4_root_directory_openat_relative_and_fstat(self) -> None:
         stack = ((0x70000000, 0x70004000),)
         memory_buffer = bytearray(0x4000)

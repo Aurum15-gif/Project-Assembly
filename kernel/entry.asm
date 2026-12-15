@@ -10501,11 +10501,12 @@ kernel_user_exit_handler:
     jmp .sys_fstat_store_rdi
 
 .sys_fstat:
+    ; Linux declares fd as unsigned int; discard the unused upper register bits.
     ; M246: fstat on fds 0-2 describes the serial console as a terminal
     ; (S_IFCHR, /dev/pts/0) so libc picks line buffering for stdout.
     ; M285: any open descriptor (all of them are the console).
     ; M287: a pipe end is a FIFO (R15D holds the descriptor type).
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
@@ -10866,18 +10867,19 @@ kernel_user_exit_handler:
     jmp .sys_ret_zero
 
 .sys_fcntl:
+    ; fd and cmd are Linux unsigned-int syscall arguments.
     ; M252: fcntl on fds 0-2: F_GETFL reports O_RDWR (the console),
     ; M285: F_GETFD/F_SETFD keep the descriptor's close-on-exec flag, and
     ; F_DUPFD/F_DUPFD_CLOEXEC take the lowest free descriptor >= arg.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
     mov r13d, eax                       ; descriptor state
     mov r15d, eax
     and r15d, LINUX_FD_TYPE_MASK
-    mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
-    cmp rax, LINUX_F_GETFL
+    mov eax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    cmp eax, LINUX_F_GETFL
     je .sys_fcntl_getfl
     cmp rax, LINUX_F_GETFD
     je .sys_fcntl_getfd
@@ -10903,7 +10905,7 @@ kernel_user_exit_handler:
     or eax, LINUX_FD_CLOEXEC_STATE
     test qword [rbx + IRQ_FRAME_RDX_OFFSET], LINUX_FD_CLOEXEC
     cmovnz esi, eax
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_store
     jmp .sys_ret_zero
 .sys_fcntl_setfl:
@@ -11632,9 +11634,10 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_read:
+    ; Linux declares fd as unsigned int; discard the unused upper register bits.
     ; M247: there is no input device yet, so reading fds 0-2 reports end of
     ; input (0) after checking the buffer start lies in a writable segment.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
@@ -13452,16 +13455,17 @@ kernel_user_exit_handler:
     jmp .sys_ret_zero
 
 .sys_dup3:
+    ; dup3 oldfd, newfd and flags are Linux 32-bit syscall arguments.
     ; M262: dup3 rejects flags other than O_CLOEXEC and oldfd == newfd.
-    mov rax, [rbx + IRQ_FRAME_RDX_OFFSET]
-    test rax, ~LINUX_O_CLOEXEC
+    mov eax, [rbx + IRQ_FRAME_RDX_OFFSET]
+    test eax, ~LINUX_O_CLOEXEC
     jnz .sys_dup_einval
-    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
-    cmp rax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp eax, [rbx + IRQ_FRAME_RSI_OFFSET]
     je .sys_dup_einval
     xor r14d, r14d
     mov ecx, LINUX_FD_CLOEXEC_STATE
-    test qword [rbx + IRQ_FRAME_RDX_OFFSET], LINUX_O_CLOEXEC
+    test dword [rbx + IRQ_FRAME_RDX_OFFSET], LINUX_O_CLOEXEC
     cmovnz r14d, ecx
     jmp .sys_dup2_common
 .sys_dup2:
@@ -13471,31 +13475,34 @@ kernel_user_exit_handler:
     ; R14D holds its close-on-exec bit, R15D the shared type.
     xor r14d, r14d
 .sys_dup2_common:
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    ; Keep the descriptor number zero-extended across the reference updates.
+    mov r12d, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rdi, r12
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
     and eax, LINUX_FD_TYPE_MASK
     mov r15d, eax
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov edi, [rbx + IRQ_FRAME_RSI_OFFSET]
     cmp rdi, LINUX_NOFILE_LIMIT
     jae .sys_ret_ebadf
-    cmp rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp edi, r12d
     je .sys_dup_return_rdi
     call kernel_user_fd_release         ; close newfd first if it was open
     mov esi, r15d
     or esi, r14d
     call kernel_user_fd_acquire
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov edi, [rbx + IRQ_FRAME_RSI_OFFSET]
     call kernel_user_fd_store
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov edi, [rbx + IRQ_FRAME_RSI_OFFSET]
 .sys_dup_return_rdi:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rdi
     xor eax, eax
     jmp .user_exit_return
 .sys_dup:
+    ; dup's fd argument is Linux unsigned int.
     ; dup takes the lowest free descriptor (close-on-exec clear).
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
@@ -13527,13 +13534,14 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_close:
+    ; close's fd argument is Linux unsigned int.
     ; M245/M285: closing frees the descriptor number for reuse; M286: and
     ; drops its pipe reference (the pipe is freed with its last end).
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_release
     jmp .sys_ret_zero
 
@@ -13920,10 +13928,11 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_write:
+    ; fd is a Linux unsigned-int syscall argument.
     ; write(fd, buf, count): stdout/stderr go to the serial console. The
     ; buffer must lie entirely inside one readable PT_LOAD of the process.
     ; M285: any open descriptor (the console terminal, opened O_RDWR).
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
@@ -14304,11 +14313,12 @@ kernel_user_exit_handler:
     jmp .sys_ret_zero
 
 .sys_ioctl:
+    ; fd and cmd are Linux unsigned-int syscall arguments.
     ; M240/M283: fds 0-2 are a serial terminal, matching fstat (M246):
     ; TCGETS/TCSETS* read and replace a stored termios (sane defaults),
     ; TIOCGWINSZ reports 24x80 and TIOCGPGRP group 1. Other requests are
     ; -ENOTTY, any other fd -EBADF. M286: pipes are not terminals.
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf

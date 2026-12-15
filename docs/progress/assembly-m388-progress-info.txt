@@ -253,3 +253,5 @@ A standalone Python reproduction of the deleted-entry `getdents64` cookie and du
 A reference-model regression covers Linux iterator-position behavior when deleted entries precede the first visible entry: first-record `EINVAL` and `EFAULT` advance past deleted records but leave the live entry pending, and a successful retry returns that same entry. The matching assembly paths store the iterator cursor on those first-record errors.
 
 Reference-model regressions verify that `lseek` truncates fd/whence and `getdents64` truncates fd/count to their Linux unsigned 32-bit syscall widths when the caller supplies nonzero upper register bits. The assembly handlers perform the same zero-extending loads.
+
+The implemented descriptor syscall entry points also zero-extend Linux unsigned 32-bit fd arguments for read, write, close, dup/dup2/dup3, fcntl, fstat, and ioctl. The fcntl command and dup3 flags are truncated to their unsigned 32-bit ABI types. The reference model and a regression cover high-register-bit aliases, duplicated ext4 file descriptions, close-on-exec, and stale-fd rejection.

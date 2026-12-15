@@ -1900,6 +1900,21 @@ class BootstrapSyscallState:
         ):
             return BootstrapSyscallResult(False)
 
+        # Linux types these fd/cmd fields as unsigned int, so only the low 32
+        # register bits participate in descriptor and command lookup.
+        if syscall_number in (
+            LINUX_SYS_READ, LINUX_SYS_WRITE, LINUX_SYS_CLOSE, LINUX_SYS_DUP,
+            LINUX_SYS_DUP2, LINUX_SYS_DUP3, LINUX_SYS_FCNTL, LINUX_SYS_FSTAT,
+            LINUX_SYS_IOCTL,
+        ):
+            arg0 &= 0xFFFFFFFF
+        if syscall_number in (LINUX_SYS_DUP2, LINUX_SYS_DUP3):
+            arg1 &= 0xFFFFFFFF
+        if syscall_number == LINUX_SYS_DUP3:
+            arg2 &= 0xFFFFFFFF
+        if syscall_number == LINUX_SYS_FCNTL:
+            arg1 &= 0xFFFFFFFF
+
         if syscall_number in (LINUX_SYS_READ, LINUX_SYS_WRITE) and self.fd_kind.get(arg0, "console") != "console" and self.fd_kind[arg0][0] == "e":
             # M288: eventfd read takes the counter (or 1 with EFD_SEMAPHORE),
             # write adds; either would block forever (one thread): -EAGAIN.
