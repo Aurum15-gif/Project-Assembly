@@ -4,13 +4,13 @@ An x86-64 operating-system project targeting the HP Pavilion Gaming Desktop TG01
 
 ## Current status
 
-**Stage 6 — Linux syscall ABI core.** The latest merged milestone on `main` is **M387**; this branch contains the proposed M389 ext4 extent-mapping change.
+**Stage 6 — Linux syscall ABI core.** The filesystem progress recorded here reaches M389; the static BusyBox shell completion test remains outstanding.
 
 Stages 0–5 are complete. Stage 6 is not: the kernel has a SYSCALL entry and dispatcher, but much of the syscall surface is still argument validation and error returns. The completion test is a static BusyBox shell running its scripted commands under QEMU.
 
-M384 added a pinned static BusyBox fixture and a separate ext4 NVMe test image. M385–M387 added bounded CPL3 open/read, regular-file seeking, and inode metadata through `fstat` for ext4 `/hello.txt`. M389 adds validated logical-block lookup across multiple initialized extents in an inline depth-zero ext4 extent leaf, including sparse holes. Indexed extent trees and unwritten extents remain unsupported; this does not yet add directory traversal.
+M384 added a pinned static BusyBox fixture and a separate ext4 NVMe test image. M385–M387 added bounded CPL3 open/read, regular-file seeking, and inode metadata through `fstat` for ext4 `/hello.txt`. M388 validates the root inode type and every record in the first directory block before accepting a dirent. M389 adds validated logical-block lookup across multiple initialized extents in an inline depth-zero ext4 extent leaf, including sparse holes. Indexed extent trees and unwritten extents remain unsupported; this does not yet add directory traversal.
 
-**The BusyBox test is not passing yet.** `make busybox-test` must continue to report `BUSYBOX_NOT_RUN` until the kernel can resolve the BusyBox executable and script paths and execute the program. General filesystem path traversal, directory descriptors, `execve`, process creation/reaping, and signal delivery remain outstanding.
+**The BusyBox test is not passing yet.** `make busybox-test` must continue to report `BUSYBOX_NOT_RUN` until the kernel can resolve the BusyBox executable and script paths and execute the program. Multi-block directory walking, indexed extent trees, general path-component traversal, directory descriptors, `getdents64`, `execve`, process creation/reaping, and signal delivery remain outstanding.
 
 ## Where to look
 
