@@ -1377,6 +1377,30 @@ def linux_ext4_validate_incompat_features(
     return 0
 
 
+EXT4_INODE_HUGE_FILE_FL = 0x00040000
+EXT4_FEATURE_RO_COMPAT_HUGE_FILE = 0x0008
+
+
+def linux_ext4_inode_blocks_512(
+    inode: bytes, block_size: int, ro_compat_features: int,
+) -> int:
+    """Decode Linux ext4 i_blocks into the 512-byte units used by stat."""
+    if (
+        len(inode) < 128
+        or block_size not in (1024, 2048, 4096)
+        or not 0 <= ro_compat_features <= 0xFFFFFFFF
+    ):
+        return -LINUX_EIO
+    blocks = int.from_bytes(inode[0x1C:0x20], "little")
+    blocks |= int.from_bytes(inode[0x74:0x76], "little") << 32
+    flags = int.from_bytes(inode[0x20:0x24], "little")
+    if flags & EXT4_INODE_HUGE_FILE_FL:
+        if not ro_compat_features & EXT4_FEATURE_RO_COMPAT_HUGE_FILE:
+            return -LINUX_EIO
+        blocks *= block_size // 512
+    return blocks
+
+
 def linux_ext4_inode_owner_ids(inode: bytes) -> tuple[int, int] | int:
     """Decode Linux ext4's 32-bit UID/GID from the base inode record."""
     if len(inode) < 128:
