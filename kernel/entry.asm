@@ -7282,6 +7282,8 @@ kernel_user_exit_handler:
     je .sys_statmount
     cmp rax, LINUX_SYS_FUTEX_WAKE
     je .sys_futex2_wake
+    cmp rax, LINUX_SYS_FUTEX_REQUEUE
+    je .sys_futex2_requeue
     cmp rax, LINUX_SYS_LISTMOUNT
     je .sys_listmount
     cmp rax, LINUX_SYS_LSM_GET_SELF_ATTR
@@ -8458,6 +8460,35 @@ kernel_user_exit_handler:
     test eax, eax
     jz .sys_misc_efault
     mov dword [r12], 0
+    jmp .sys_ret_zero
+.sys_futex2_requeue:
+    ; M348: futex_requeue(waiters, flags, nr_wake, nr_requeue). Flags must
+    ; be 0; both struct futex_waitv entries must be readable (-EFAULT) and
+    ; each needs FUTEX2_SIZE_U32 (optionally PRIVATE), a zero reserved
+    ; word and a 4-byte aligned uaddr (-EINVAL). With one thread there is
+    ; no waiter to wake or requeue (0).
+    cmp dword [rbx + IRQ_FRAME_RSI_OFFSET], 0
+    jne .sys_dup_einval
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov esi, 48
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    xor ecx, ecx
+.sys_futex2_requeue_entry:
+    mov eax, [rdi + 16]
+    and eax, ~128
+    cmp eax, 2
+    jne .sys_dup_einval
+    cmp dword [rdi + 20], 0
+    jne .sys_dup_einval
+    test byte [rdi + 8], 3
+    jnz .sys_dup_einval
+    add rdi, 24
+    inc ecx
+    cmp ecx, 2
+    jb .sys_futex2_requeue_entry
     jmp .sys_ret_zero
 .sys_futex2_wake:
     ; M347: futex_wake(uaddr, mask, nr, flags). Flags must be FUTEX2_SIZE_U32

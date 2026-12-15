@@ -754,6 +754,7 @@ LINUX_SYS_MOUNT_SETATTR = 442
 LINUX_SYS_OPENAT2 = 437
 LINUX_SYS_STATMOUNT = 457
 LINUX_SYS_FUTEX_WAKE = 454
+LINUX_SYS_FUTEX_REQUEUE = 456
 LINUX_SYS_LISTMOUNT = 458
 LINUX_SYS_LSM_GET_SELF_ATTR = 459
 LINUX_SYS_LSM_LIST_MODULES = 461
@@ -2842,6 +2843,22 @@ class BootstrapSyscallState:
             if not any(low <= size and size + 4 <= high for low, high in writable_ranges):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             return BootstrapSyscallResult(True, return_value=0, output=bytes(4))
+        if syscall_number == LINUX_SYS_FUTEX_REQUEUE:
+            # M348: validate both futex_waitv entries; nobody waits.
+            if arg1 & 0xFFFFFFFF:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if not any(low <= arg0 and arg0 + 48 <= high for low, high in readable_ranges):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            data = bytes(48)
+            for base, chunk in (user_memory or {}).items():
+                if base <= arg0 and arg0 + 48 <= base + len(chunk):
+                    data = chunk[arg0 - base:arg0 - base + 48]
+            for entry in (data[:24], data[24:]):
+                uaddr = int.from_bytes(entry[8:16], "little")
+                flags = int.from_bytes(entry[16:20], "little")
+                if flags & ~128 != 2 or entry[20:24] != bytes(4) or uaddr & 3:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            return BootstrapSyscallResult(True, return_value=0)
         if syscall_number == LINUX_SYS_FUTEX_WAKE:
             # M347: one thread, so there is never a waiter to wake.
             if arg3 & ~128 != 2 or arg0 & 3 or not arg1 & 0xFFFFFFFF:
