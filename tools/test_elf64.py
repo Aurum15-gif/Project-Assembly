@@ -6,6 +6,9 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_PIDFD_GETFD,
+    LINUX_SYS_PIDFD_SEND_SIGNAL,
+    LINUX_SYS_PROCESS_MRELEASE,
     LINUX_SYS_SET_MEMPOLICY_HOME_NODE,
     LINUX_SYS_MOVE_PAGES,
     LINUX_SYS_MIGRATE_PAGES,
@@ -1800,6 +1803,16 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(home(arg0=0x7000_0000, arg1=0x1000, arg3=1), -LINUX_EINVAL)
         self.assertEqual(home(arg0=0x7000_0010, arg1=0x1000), -LINUX_EINVAL)
         self.assertEqual(home(arg0=0xFFFF_FFFF_FFFF_F000, arg1=0x2000), -LINUX_EINVAL)
+
+    def test_pidfd_calls_without_pidfds(self) -> None:
+        state = BootstrapSyscallState()
+        call = lambda number, **kw: self._dispatch(state, syscall_number=number, **{"arg0": 1, "arg1": 0, "arg2": 0, "arg3": 0, **kw}).return_value
+        self.assertEqual(call(LINUX_SYS_PIDFD_SEND_SIGNAL, arg1=9), -LINUX_EBADF)
+        self.assertEqual(call(LINUX_SYS_PIDFD_SEND_SIGNAL, arg3=1), -LINUX_EINVAL)
+        self.assertEqual(call(LINUX_SYS_PIDFD_GETFD, arg1=1), -LINUX_EBADF)
+        self.assertEqual(call(LINUX_SYS_PIDFD_GETFD, arg2=1), -LINUX_EINVAL)
+        self.assertEqual(call(LINUX_SYS_PROCESS_MRELEASE), -LINUX_EBADF)
+        self.assertEqual(call(LINUX_SYS_PROCESS_MRELEASE, arg1=1), -LINUX_EINVAL)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

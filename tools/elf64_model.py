@@ -742,6 +742,9 @@ LINUX_SYS_SET_MEMPOLICY = 238
 LINUX_SYS_MBIND = 237
 LINUX_SYS_MIGRATE_PAGES = 256
 LINUX_SYS_MOVE_PAGES = 279
+LINUX_SYS_PIDFD_SEND_SIGNAL = 424
+LINUX_SYS_PIDFD_GETFD = 438
+LINUX_SYS_PROCESS_MRELEASE = 448
 LINUX_SYS_SET_MEMPOLICY_HOME_NODE = 450
 LINUX_CAP_SYS_NICE = 23
 LINUX_SYS_GETUID = 102
@@ -2789,6 +2792,12 @@ class BootstrapSyscallState:
             if arg3 or arg2 or arg0 & 0xFFF or arg0 + arg1 >= 1 << 64:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             return BootstrapSyscallResult(True, return_value=0)
+        pidfd_flags = {LINUX_SYS_PIDFD_SEND_SIGNAL: arg3, LINUX_SYS_PIDFD_GETFD: arg2, LINUX_SYS_PROCESS_MRELEASE: arg1}
+        if syscall_number in pidfd_flags:
+            # M336: no descriptor is a pidfd yet.
+            if pidfd_flags[syscall_number] & 0xFFFFFFFF:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
         if syscall_number == LINUX_SYS_MOVE_PAGES:
             # M334: one NUMA node; reports where pages are, moves nothing.
             flags = arg5 & 0xFFFFFFFF
