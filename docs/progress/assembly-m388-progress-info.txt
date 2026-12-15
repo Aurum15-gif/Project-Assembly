@@ -196,7 +196,7 @@ QEMU or OVMF. The new host tests, `make check`, native build and QEMU boot
 regression have not been run here. Do not merge this change until those checks
 have been run in a suitable local environment.
 
-The M388 `getdents64` reference-model regressions cover root enumeration,
+The M388 `getdents64` reference-model dispatch regressions cover root enumeration,
 record layout and d_type mapping, shared dup cursors, partial reads, EOF,
 small-buffer `EINVAL`, invalid-buffer `EFAULT`, invalid fd/type handling,
 corrupt dirents/cursors, legacy FILETYPE-disabled records, and deleted entries between live records. They have been
