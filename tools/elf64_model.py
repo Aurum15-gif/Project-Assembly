@@ -1496,7 +1496,7 @@ def linux_ext4_dirent64_entries(
 
     ext4_to_linux_type = (0, 8, 4, 2, 6, 1, 12, 10)
     offset = 0
-    records: list[tuple[int, int, bytes]] = []
+    raw_records: list[tuple[int, int, bytes]] = []
     while offset < directory_size:
         remaining = directory_size - offset
         if remaining < 8:
@@ -1530,14 +1530,27 @@ def linux_ext4_dirent64_entries(
                 raise ValueError("malformed active ext4 directory entry")
             dtype = ext4_to_linux_type[file_type]
             reclen = (20 + name_length + 7) & ~7
-            record = (
+            record = bytearray(
                 struct.pack("<QqHB", inode, next_offset, reclen, dtype)
                 + name
                 + b"\0"
             )
             record += bytes(reclen - len(record))
-            records.append((offset, next_offset, record))
+            raw_records.append((offset, next_offset, bytes(record)))
         offset = next_offset
+
+    # Linux updates each returned d_off to the position of the next visible
+    # entry (or EOF), passing over deleted inode-zero records in between.
+    records: list[tuple[int, int, bytes]] = []
+    for index, (start, _raw_end, record) in enumerate(raw_records):
+        cookie = (
+            raw_records[index + 1][0]
+            if index + 1 < len(raw_records)
+            else directory_size
+        )
+        mutable = bytearray(record)
+        struct.pack_into("<q", mutable, 8, cookie)
+        records.append((start, cookie, bytes(mutable)))
     return records
 
 
@@ -1946,7 +1959,7 @@ class BootstrapSyscallState:
             next_offset = opened.offset
             stopped_early = False
             for entry_start, entry_next, record in entries:
-                if entry_next <= opened.offset:
+                if entry_start < opened.offset:
                     continue
                 if len(output) + len(record) > arg2:
                     if not output:
