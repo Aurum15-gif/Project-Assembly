@@ -5774,7 +5774,25 @@ ext4_read_hello:
     call ext4_load_inode
     test rax, rax
     jz .hello_fail_3
+    ; Retain the root directory's inode metadata and its bounded first block.
+    movzx edx, word [rax + EXT4_INODE_MODE]
+    mov [rel ext4_root_mode], edx
+    and edx, 0xF000
+    cmp edx, 0x4000
+    jne .hello_fail_4
+    movzx edx, word [rax + EXT4_INODE_UID_LO]
+    mov [rel ext4_root_uid], edx
+    movzx edx, word [rax + EXT4_INODE_GID_LO]
+    mov [rel ext4_root_gid], edx
+    movzx edx, word [rax + EXT4_INODE_LINKS]
+    mov [rel ext4_root_nlink], edx
+    mov edx, [rax + EXT4_INODE_BLOCKS_LO]
+    mov [rel ext4_root_blocks], edx
+    cmp dword [rax + EXT4_INODE_SIZE_HI], 0
+    jne .hello_fail_4
     mov ecx, [rax + EXT4_INODE_SIZE_LO]
+    cmp ecx, [rel ext4_block_size]
+    ja .hello_fail_4
     mov [rel ext4_dir_size], ecx
     call ext4_inode_first_block
     test rax, rax
@@ -5784,33 +5802,17 @@ ext4_read_hello:
     call ext4_read_block
     test eax, eax
     jnz .hello_fail_5
-    ; Linear scan of the root directory's first block for "hello.txt".
-    lea r10, [rel ext4_data_block]
-    xor r11d, r11d
-.hello_dirent:
-    mov eax, [rel ext4_block_size]
-    cmp r11d, eax
-    jae .hello_fail_6
-    lea r8, [r10 + r11]
-    movzx ecx, word [r8 + 4]                    ; rec_len
-    cmp ecx, 12
-    jb .hello_fail_6
-    cmp dword [r8], 0
-    je .hello_next
-    cmp byte [r8 + 6], ext4_hello_name_len
-    jne .hello_next
-    lea rsi, [r8 + 8]
+    lea rsi, [rel ext4_data_block]
+    lea rdi, [rel ext4_root_dir_block]
+    mov ecx, [rel ext4_block_size]
+    cld
+    rep movsb
     lea rdi, [rel ext4_hello_name]
-    push rcx
-    mov ecx, ext4_hello_name_len
-    repe cmpsb
-    pop rcx
-    je .hello_found
-.hello_next:
-    add r11d, ecx
-    jmp .hello_dirent
-.hello_found:
-    mov edi, [r8]
+    mov esi, ext4_hello_name_len
+    call ext4_root_lookup
+    test eax, eax
+    jz .hello_fail_6
+    mov edi, eax
     mov [rel ext4_file_inode_num], edi
     call ext4_load_inode
     test rax, rax
@@ -5895,6 +5897,63 @@ ext4_read_hello:
 .hello_fail_9:
     mov eax, 0xE409
     add rsp, 8
+    ret
+
+; M388: resolve one validated root-directory component from the boot-time
+; directory-block cache. RDI=name, ESI=name length; EAX=inode or zero.
+; Only root entries are supported in this first directory-descriptor slice.
+ext4_root_lookup:
+    push r12
+    push r13
+    test esi, esi
+    jz .root_lookup_missing
+    cmp esi, 255
+    ja .root_lookup_missing
+    mov r12, rdi
+    mov r13d, esi
+    xor r11d, r11d
+.root_lookup_entry:
+    cmp r11d, [rel ext4_dir_size]
+    jae .root_lookup_missing
+    lea r8, [rel ext4_root_dir_block]
+    add r8, r11
+    movzx r9d, word [r8 + 4]                    ; rec_len
+    cmp r9d, 8
+    jb .root_lookup_bad
+    test r9d, 3
+    jnz .root_lookup_bad
+    mov eax, r11d
+    add eax, r9d
+    jc .root_lookup_bad
+    cmp eax, [rel ext4_dir_size]
+    ja .root_lookup_bad
+    movzx edx, byte [r8 + 6]                    ; name_len
+    mov eax, r9d
+    sub eax, 8
+    cmp edx, eax
+    ja .root_lookup_bad
+    cmp dword [r8], 0
+    je .root_lookup_next
+    cmp edx, r13d
+    jne .root_lookup_next
+    lea rsi, [r8 + 8]
+    mov rdi, r12
+    mov ecx, r13d
+    cld
+    repe cmpsb
+    je .root_lookup_found
+.root_lookup_next:
+    add r11d, r9d
+    jmp .root_lookup_entry
+.root_lookup_found:
+    mov eax, [r8]
+    jmp .root_lookup_done
+.root_lookup_bad:
+.root_lookup_missing:
+    xor eax, eax
+.root_lookup_done:
+    pop r13
+    pop r12
     ret
 
 ; M222: nvme_submit_and_poll(R8D=new SQ tail, RSI=expected CQ entry,
@@ -6986,7 +7045,7 @@ kernel_user_fd_lowest_free:
 ; M286/M385: take a reference on pipe, eventfd, or cached ext4 open-file state.
 ; Clobbers RAX, RCX, RDX.
 kernel_user_fd_acquire:
-    test esi, LINUX_FD_EXT4_READ
+    test esi, LINUX_FD_EXT4_READ | LINUX_FD_EXT4_DIR
     jz .fd_acquire_eventfd
     mov eax, esi
     and eax, LINUX_FD_PIPE_INDEX_MASK
@@ -7035,7 +7094,7 @@ kernel_user_fd_release:
     mov edx, LINUX_FD_CONSOLE           ; closed fds 0-2 are stored as 1
 .fd_release_state:
     mov [rcx + rdi], dl
-    test eax, LINUX_FD_EXT4_READ
+    test eax, LINUX_FD_EXT4_READ | LINUX_FD_EXT4_DIR
     jnz .fd_release_ext4
     test eax, LINUX_FD_EVENTFD
     jz .fd_release_pipe
@@ -9241,26 +9300,18 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_openat:
-    ; M385: relative lookup is limited to AT_FDCWD until directory traversal exists.
-    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], LINUX_AT_FDCWD
-    je .sys_openat_cwd
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOTDIR
-    xor eax, eax
-    jmp .user_exit_return
-.sys_openat_cwd:
+    ; M388: absolute paths ignore dirfd; relative paths may use the ext4 root
+    ; directory descriptor (or AT_FDCWD, whose current directory is root).
+    mov r12, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
     mov r15, [rbx + IRQ_FRAME_RDX_OFFSET]
     jmp .sys_open_common
 .sys_open:
+    mov r12, LINUX_AT_FDCWD
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov r15, [rbx + IRQ_FRAME_RSI_OFFSET]
 .sys_open_common:
-    ; Resolve the complete pathname before deciding whether it is the one
-    ; cached regular file. A bad byte is EFAULT; missing paths are ENOENT.
+    ; Read the complete path before interpreting it; bad bytes are EFAULT.
     mov r13, rdi
     xor r14d, r14d
 .sys_open_scan_byte:
@@ -9278,24 +9329,122 @@ kernel_user_exit_handler:
     inc r14d
     jmp .sys_open_scan_byte
 .sys_open_path_ready:
-    cmp r14d, ext4_user_path_len
+    test r14d, r14d
+    jz .sys_ret_enoent
+    ; An absolute pathname is rooted at inode 2 and ignores dirfd.
+    cmp byte [r13], '/'
+    jne .sys_open_relative
+    cmp r14d, 1
+    je .sys_open_root
+    inc r13
+    dec r14d
+    jmp .sys_open_component
+.sys_open_relative:
+    cmp r12, LINUX_AT_FDCWD
+    je .sys_open_component
+    mov rdi, r12
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    test eax, LINUX_FD_EXT4_DIR
+    jz .sys_ret_enotdir
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea rcx, [rel kernel_user_ext4_files]
+    add rcx, rax
+    cmp qword [rcx + LINUX_EXT4_FD_OFFSET], EXT4_ROOT_INODE
+    jne .sys_ret_enotdir
+.sys_open_component:
+    ; This slice resolves one name directly beneath the root directory.
+    test r14d, r14d
+    jz .sys_ret_enoent
+    cmp byte [r13], '/'
+    je .sys_ret_enoent
+    xor ecx, ecx
+.sys_open_component_scan:
+    cmp ecx, r14d
+    jae .sys_open_component_ready
+    cmp byte [r13 + rcx], '/'
+    je .sys_ret_enoent
+    inc ecx
+    jmp .sys_open_component_scan
+.sys_open_component_ready:
+    cmp r14d, 1
+    jne .sys_open_file
+    cmp byte [r13], '.'
+    je .sys_ret_enoent
+.sys_open_file:
+    cmp r14d, ext4_hello_name_len
     jne .sys_ret_enoent
-    mov rdi, r13
-    lea rsi, [rel ext4_user_path]
-    mov ecx, ext4_user_path_len
+    lea rdi, [r13]
+    lea rsi, [rel ext4_hello_name]
+    mov ecx, ext4_hello_name_len
     cld
     repe cmpsb
     jne .sys_ret_enoent
-    ; Only O_RDONLY is supported on this read-only file; harmless lookup flags
-    ; are ignored. O_WRONLY/O_RDWR return EROFS; unknown flags return EINVAL.
+    mov rdi, r13
+    mov esi, r14d
+    call ext4_root_lookup
+    test eax, eax
+    jz .sys_ret_enoent
+    cmp eax, [rel ext4_file_inode_num]
+    jne .sys_ret_enoent
+    ; O_DIRECTORY on a regular file is -ENOTDIR.
+    test r15d, LINUX_O_DIRECTORY
+    jnz .sys_ret_enotdir
     mov eax, r15d
     and eax, 3
     cmp eax, 3
     jae .sys_dup_einval
     test eax, eax
     jnz .sys_open_rofs
-    test r15d, ~(LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK)
+    test r15d, ~(LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY)
     jnz .sys_dup_einval
+    jmp .sys_open_allocate_file
+.sys_open_root:
+    ; Opening "/" creates a reference-counted directory descriptor for inode 2.
+    mov eax, r15d
+    and eax, 3
+    cmp eax, 3
+    jae .sys_dup_einval
+    test eax, eax
+    jnz .sys_open_dir_access
+    test r15d, ~(LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY)
+    jnz .sys_dup_einval
+    xor edi, edi
+    call kernel_user_fd_lowest_free
+    test rax, rax
+    js .sys_dup_emfile
+    mov r14, rax
+    lea rcx, [rel kernel_user_ext4_files]
+    xor eax, eax
+.sys_open_dir_slot_scan:
+    cmp eax, LINUX_EXT4_FD_COUNT
+    jae .sys_dup_emfile
+    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 0
+    je .sys_open_dir_slot_found
+    add rcx, LINUX_EXT4_FD_SIZE
+    inc eax
+    jmp .sys_open_dir_slot_scan
+.sys_open_dir_slot_found:
+    mov r12d, eax
+    mov qword [rcx + LINUX_EXT4_FD_OFFSET], EXT4_ROOT_INODE
+    mov dword [rcx + LINUX_EXT4_FD_REFS], 0
+    mov dword [rcx + LINUX_EXT4_FD_IN_USE], 1
+    mov esi, r12d
+    or esi, LINUX_FD_EXT4_DIR
+    test r15d, LINUX_O_CLOEXEC
+    jz .sys_open_dir_store
+    or esi, LINUX_FD_CLOEXEC_STATE
+.sys_open_dir_store:
+    call kernel_user_fd_acquire
+    mov rdi, r14
+    call kernel_user_fd_store
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
+    xor eax, eax
+    jmp .user_exit_return
+.sys_open_allocate_file:
     xor edi, edi
     call kernel_user_fd_lowest_free
     test rax, rax
@@ -9328,8 +9477,16 @@ kernel_user_exit_handler:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
     xor eax, eax
     jmp .user_exit_return
+.sys_open_dir_access:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EISDIR
+    xor eax, eax
+    jmp .user_exit_return
 .sys_open_rofs:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EROFS
+    xor eax, eax
+    jmp .user_exit_return
+.sys_ret_enotdir:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOTDIR
     xor eax, eax
     jmp .user_exit_return
 
@@ -9945,7 +10102,7 @@ kernel_user_exit_handler:
     mov ecx, LINUX_STAT_SIZE
     cld
     rep stosb
-    test r15d, LINUX_FD_EXT4_READ
+    test r15d, LINUX_FD_EXT4_READ | LINUX_FD_EXT4_DIR
     jnz .sys_fstat_ext4
     mov qword [r13 + LINUX_STAT_NLINK_OFFSET], 1
     mov dword [r13 + LINUX_STAT_MODE_OFFSET], LINUX_TTY_MODE
@@ -9961,6 +10118,8 @@ kernel_user_exit_handler:
     mov dword [r13 + LINUX_STAT_MODE_OFFSET], LINUX_ANON_INODE_MODE
     jmp .sys_ret_zero
 .sys_fstat_ext4:
+    test r15d, LINUX_FD_EXT4_DIR
+    jnz .sys_fstat_ext4_dir
     mov eax, [rel ext4_file_inode_num]
     mov [r13 + LINUX_STAT_INO_OFFSET], rax
     mov eax, [rel ext4_file_nlink]
@@ -9976,6 +10135,24 @@ kernel_user_exit_handler:
     mov eax, [rel ext4_block_size]
     mov [r13 + LINUX_STAT_BLKSIZE_OFFSET], eax
     mov eax, [rel ext4_file_blocks]
+    mov [r13 + LINUX_STAT_BLOCKS_OFFSET], rax
+    jmp .sys_ret_zero
+.sys_fstat_ext4_dir:
+    mov eax, EXT4_ROOT_INODE
+    mov [r13 + LINUX_STAT_INO_OFFSET], rax
+    mov eax, [rel ext4_root_nlink]
+    mov [r13 + LINUX_STAT_NLINK_OFFSET], rax
+    mov eax, [rel ext4_root_mode]
+    mov [r13 + LINUX_STAT_MODE_OFFSET], eax
+    mov eax, [rel ext4_root_uid]
+    mov [r13 + LINUX_STAT_UID_OFFSET], eax
+    mov eax, [rel ext4_root_gid]
+    mov [r13 + LINUX_STAT_GID_OFFSET], eax
+    mov eax, [rel ext4_dir_size]
+    mov [r13 + LINUX_STAT_SIZE_OFFSET], rax
+    mov eax, [rel ext4_block_size]
+    mov [r13 + LINUX_STAT_BLKSIZE_OFFSET], eax
+    mov eax, [rel ext4_root_blocks]
     mov [r13 + LINUX_STAT_BLOCKS_OFFSET], rax
     jmp .sys_ret_zero
 
@@ -10725,6 +10902,8 @@ kernel_user_exit_handler:
 .sys_read_pipe:
     test eax, LINUX_FD_EXT4_READ
     jnz .sys_read_ext4
+    test eax, LINUX_FD_EXT4_DIR
+    jnz .sys_read_isdir
     ; M286: read from a pipe read end (a write end is -EBADF). An empty pipe
     ; with no writer left is end of file; with a writer it would block
     ; forever (the process has one thread), so it reports -EAGAIN.
@@ -10748,6 +10927,11 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EAGAIN
     xor eax, eax
     jmp .user_exit_return
+.sys_read_isdir:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EISDIR
+    xor eax, eax
+    jmp .user_exit_return
+
 .sys_read_ext4:
     ; M385: read from the cached ext4 file data block with a shared open-file
     ; offset. ext4_read_hello bounds the file to one page before this CPL3 path.
@@ -14183,6 +14367,16 @@ ext4_file_nlink:
     resd 1
 ext4_file_blocks:
     resd 1
+ext4_root_mode:
+    resd 1
+ext4_root_uid:
+    resd 1
+ext4_root_gid:
+    resd 1
+ext4_root_nlink:
+    resd 1
+ext4_root_blocks:
+    resd 1
 nvme_io_sq_tail:
     resd 1
 nvme_io_cq_head:
@@ -14216,6 +14410,9 @@ ext4_gdt_block:
 ext4_inode_block:
     resb 4096
 ext4_data_block:
+    resb 4096
+alignb 4096
+ext4_root_dir_block:
     resb 4096
 alignb 16
 nvme_mapping_edit_context:
