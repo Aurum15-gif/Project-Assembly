@@ -7455,6 +7455,12 @@ kernel_user_exit_handler:
     je .sys_bpf
     cmp rax, LINUX_SYS_IO_URING_SETUP
     je .sys_io_uring_setup
+    cmp rax, LINUX_SYS_ADD_KEY
+    je .sys_add_key
+    cmp rax, LINUX_SYS_REQUEST_KEY
+    je .sys_request_key
+    cmp rax, LINUX_SYS_KEYCTL
+    je .sys_keyctl
     cmp rax, LINUX_SYS_IO_URING_ENTER
     je .sys_io_uring_fd
     cmp rax, LINUX_SYS_IO_URING_REGISTER
@@ -10717,6 +10723,32 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     jmp .sys_ret_zero
 
+.sys_add_key:
+    ; M370: key management. add_key(type, desc, payload, plen, ring): a
+    ; payload past 1 MiB - 1 is -E2BIG and must be readable (-EFAULT).
+    ; add_key and request_key read their type string (-EFAULT). keyctl
+    ; operations past KEYCTL_WATCH_KEY (32) are -EOPNOTSUPP. There are no
+    ; keyrings yet, so the rest is -ENOSYS, as without CONFIG_KEYS.
+    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], 0xFFFFF
+    ja .sys_clone3_e2big
+    mov rsi, [rbx + IRQ_FRAME_R10_OFFSET]
+    test rsi, rsi
+    jz .sys_request_key
+    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+.sys_request_key:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov esi, 1
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    jmp .sys_epoll_enosys
+.sys_keyctl:
+    cmp dword [rbx + IRQ_FRAME_RDI_OFFSET], 32
+    ja .sys_landlock
+    jmp .sys_epoll_enosys
 .sys_io_uring_setup:
     ; M369: io_uring_setup(entries, params). 0 entries, or more than
     ; IORING_MAX_ENTRIES (32768) without IORING_SETUP_CLAMP, is -EINVAL;
