@@ -1199,6 +1199,7 @@ class BootstrapRegularFile:
     nlink: int = 1
     blocks: int = 8
     block_size: int = 4096
+    status_flags: int = 0
 
 
 @dataclass
@@ -1212,6 +1213,7 @@ class BootstrapDirectory:
     blocks: int = 8
     block_size: int = 4096
     refs: int = 0
+    status_flags: int = 0
 
 
 def linux_ext4_stat_bytes(opened: BootstrapRegularFile) -> bytes:
@@ -1604,7 +1606,8 @@ class BootstrapSyscallState:
                 handle = next((candidate for candidate in range(LINUX_EXT4_DIR_FD_COUNT) if candidate not in used_handles), None)
                 if handle is None:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
-                self.directories[handle] = BootstrapDirectory()
+                status_flags = LINUX_O_LARGEFILE | (flags & (LINUX_O_NONBLOCK | LINUX_O_DIRECTORY))
+                self.directories[handle] = BootstrapDirectory(status_flags=status_flags)
                 self._fd_open(fd, ("d", handle), bool(flags & LINUX_O_CLOEXEC))
                 return BootstrapSyscallResult(True, return_value=fd)
             if component != b"hello.txt":
@@ -1629,7 +1632,11 @@ class BootstrapSyscallState:
             ) if candidate not in used_handles), None)
             if handle is None:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
-            self.regular_files[handle] = BootstrapRegularFile(ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA)
+            status_flags = LINUX_O_LARGEFILE | (flags & LINUX_O_NONBLOCK)
+            self.regular_files[handle] = BootstrapRegularFile(
+                ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA,
+                status_flags=status_flags,
+            )
             self._fd_open(fd, ("f", handle), bool(flags & LINUX_O_CLOEXEC))
             return BootstrapSyscallResult(True, return_value=fd)
 
@@ -2542,8 +2549,10 @@ class BootstrapSyscallState:
                 kind = self.fd_kind[arg0]
                 if kind == "console":
                     return BootstrapSyscallResult(True, return_value=LINUX_O_RDWR)
-                if kind[0] in ("f", "d"):
-                    return BootstrapSyscallResult(True, return_value=0)
+                if kind[0] == "f":
+                    return BootstrapSyscallResult(True, return_value=self.regular_files[kind[1]].status_flags)
+                if kind[0] == "d":
+                    return BootstrapSyscallResult(True, return_value=self.directories[kind[1]].status_flags)
                 if kind[0] == "e":
                     return BootstrapSyscallResult(True, return_value=LINUX_O_RDWR | (LINUX_O_NONBLOCK if self.eventfds[kind[1]].nonblock else 0))
                 pipe = self.pipes[kind[1]]
@@ -2553,8 +2562,12 @@ class BootstrapSyscallState:
             if arg1 == LINUX_F_SETFL:
                 # M287: only O_NONBLOCK changes anything (on a pipe end).
                 kind = self.fd_kind[arg0]
-                if kind != "console" and kind[0] in ("f", "d"):
-                    pass
+                if kind != "console" and kind[0] == "f":
+                    opened = self.regular_files[kind[1]]
+                    opened.status_flags = (opened.status_flags & ~LINUX_O_NONBLOCK) | (arg2 & LINUX_O_NONBLOCK)
+                elif kind != "console" and kind[0] == "d":
+                    opened = self.directories[kind[1]]
+                    opened.status_flags = (opened.status_flags & ~LINUX_O_NONBLOCK) | (arg2 & LINUX_O_NONBLOCK)
                 elif kind != "console" and kind[0] == "e":
                     self.eventfds[kind[1]].nonblock = bool(arg2 & LINUX_O_NONBLOCK)
                 elif kind != "console":

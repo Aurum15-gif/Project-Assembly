@@ -9500,6 +9500,10 @@ kernel_user_exit_handler:
     mov qword [rcx + LINUX_EXT4_FD_OFFSET], EXT4_ROOT_INODE
     mov dword [rcx + LINUX_EXT4_FD_REFS], 0
     mov dword [rcx + LINUX_EXT4_FD_IN_USE], 1
+    mov eax, r15d
+    and eax, LINUX_O_NONBLOCK | LINUX_O_DIRECTORY
+    or eax, LINUX_O_LARGEFILE
+    mov [rcx + LINUX_EXT4_FD_FLAGS], eax
     mov esi, r12d
     or esi, LINUX_FD_EXT4_DIR
     test r15d, LINUX_O_CLOEXEC
@@ -9535,6 +9539,10 @@ kernel_user_exit_handler:
     mov qword [rcx + LINUX_EXT4_FD_OFFSET], 0
     mov dword [rcx + LINUX_EXT4_FD_REFS], 0
     mov dword [rcx + LINUX_EXT4_FD_IN_USE], 1
+    mov eax, r15d
+    and eax, LINUX_O_NONBLOCK
+    or eax, LINUX_O_LARGEFILE
+    mov [rcx + LINUX_EXT4_FD_FLAGS], eax
     mov esi, r12d
     or esi, LINUX_FD_EXT4_READ
     test r15d, LINUX_O_CLOEXEC
@@ -10601,13 +10609,31 @@ kernel_user_exit_handler:
     cmp r15d, LINUX_FD_CONSOLE
     je .sys_ret_zero
     test r15d, LINUX_FD_EXT4_READ
-    jnz .sys_ret_zero
+    jnz .sys_fcntl_setfl_ext4_file
     test r15d, LINUX_FD_EVENTFD
     jnz .sys_fcntl_setfl_eventfd
     test r15d, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
     jnz .sys_fcntl_setfl_pipe
     test r15d, LINUX_FD_EXT4_DIR
-    jnz .sys_ret_zero
+    jnz .sys_fcntl_setfl_ext4_dir
+    jmp .sys_ret_zero
+.sys_fcntl_setfl_ext4_file:
+    mov eax, r15d
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    jmp .sys_fcntl_setfl_ext4_common
+.sys_fcntl_setfl_ext4_dir:
+    mov eax, r15d
+    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
+.sys_fcntl_setfl_ext4_common:
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea rcx, [rel kernel_user_ext4_files]
+    add rcx, rax
+    mov eax, [rcx + LINUX_EXT4_FD_FLAGS]
+    and eax, ~LINUX_O_NONBLOCK
+    mov edx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    and edx, LINUX_O_NONBLOCK
+    or eax, edx
+    mov [rcx + LINUX_EXT4_FD_FLAGS], eax
     jmp .sys_ret_zero
 .sys_fcntl_setfl_eventfd:
     mov eax, r15d
@@ -10664,7 +10690,7 @@ kernel_user_exit_handler:
     test r15d, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
     jnz .sys_fcntl_getfl_pipe
     test r15d, LINUX_FD_EXT4_DIR
-    jnz .sys_fcntl_getfl_file
+    jnz .sys_fcntl_getfl_dir
     jmp .sys_fcntl_getfl_store
 .sys_fcntl_getfl_eventfd:
     mov eax, r15d
@@ -10694,7 +10720,17 @@ kernel_user_exit_handler:
     or eax, LINUX_O_NONBLOCK
     jmp .sys_fcntl_getfl_store
 .sys_fcntl_getfl_file:
-    xor eax, eax
+    mov eax, r15d
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    jmp .sys_fcntl_getfl_ext4_common
+.sys_fcntl_getfl_dir:
+    mov eax, r15d
+    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
+.sys_fcntl_getfl_ext4_common:
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea rcx, [rel kernel_user_ext4_files]
+    add rcx, rax
+    mov eax, [rcx + LINUX_EXT4_FD_FLAGS]
 .sys_fcntl_getfl_store:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax

@@ -574,10 +574,11 @@ endstruc
 %define LINUX_EXT4_FILE_FD_BASE 4
 %define LINUX_EXT4_FILE_FD_COUNT 4
 %define LINUX_FD_EXT4_DIR_INDEX_MASK 3
-%define LINUX_EXT4_FD_SIZE     16
+%define LINUX_EXT4_FD_SIZE     24
 %define LINUX_EXT4_FD_OFFSET   0
 %define LINUX_EXT4_FD_REFS     8
 %define LINUX_EXT4_FD_IN_USE   12
+%define LINUX_EXT4_FD_FLAGS    16
 %define LINUX_FD_PIPE_READ     0x10
 %define LINUX_FD_PIPE_WRITE    0x20
 %define LINUX_FD_PIPE_INDEX_MASK 7
@@ -593,6 +594,9 @@ endstruc
 %endif
 %if LINUX_EXT4_FD_COUNT > (LINUX_FD_PIPE_INDEX_MASK + 1)
     %error "ext4 descriptor indices exceed the encoded slot width"
+%endif
+%if LINUX_EXT4_FD_SIZE < (LINUX_EXT4_FD_FLAGS + 4)
+    %error "ext4 open-description rows do not contain status flags"
 %endif
 %define LINUX_SYS_PIPE         22
 %define LINUX_SYS_PIPE2        293

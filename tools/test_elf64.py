@@ -218,6 +218,10 @@ from elf64_model import (
     LINUX_ENAMETOOLONG,
     LINUX_NAME_MAX,
     LINUX_O_DIRECTORY,
+    LINUX_O_NONBLOCK,
+    LINUX_O_LARGEFILE,
+    LINUX_F_GETFL,
+    LINUX_F_SETFL,
     LINUX_EXT4_FILE_FD_BASE,
     LINUX_SYS_LSEEK,
     LINUX_AT_FDCWD,
@@ -3117,6 +3121,78 @@ class BootstrapSyscallTests(unittest.TestCase):
             arg2=5, writable_ranges=stack,
         )
         self.assertEqual((first.return_value, first.output), (5, ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA[:5]))
+
+    def test_ext4_open_description_status_flags_and_fcntl(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        memory_buffer = bytearray(0x4000)
+        memory_buffer[:11] = b"/hello.txt\\0"
+        memory_buffer[0x20:0x22] = b"/\\0"
+        memory = {0x70000000: bytes(memory_buffer)}
+
+        # x86-64 forces O_LARGEFILE; O_NONBLOCK is retained and shared by dup.
+        state = BootstrapSyscallState()
+        opened = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000000, arg1=LINUX_O_NONBLOCK,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(opened.return_value, 3)
+        duplicate = self._dispatch(state, syscall_number=32, arg0=3)
+        self.assertEqual(duplicate.return_value, 4)
+        self.assertEqual(
+            self._dispatch(state, syscall_number=72, arg0=4, arg1=LINUX_F_GETFL).return_value,
+            LINUX_O_LARGEFILE | LINUX_O_NONBLOCK,
+        )
+        self.assertEqual(self._dispatch(
+            state, syscall_number=72, arg0=4, arg1=LINUX_F_SETFL, arg2=0,
+        ).return_value, 0)
+        self.assertEqual(
+            self._dispatch(state, syscall_number=72, arg0=3, arg1=LINUX_F_GETFL).return_value,
+            LINUX_O_LARGEFILE,
+        )
+        self.assertEqual(self._dispatch(
+            state, syscall_number=72, arg0=3, arg1=LINUX_F_SETFL, arg2=LINUX_O_NONBLOCK,
+        ).return_value, 0)
+        self.assertEqual(
+            self._dispatch(state, syscall_number=72, arg0=4, arg1=LINUX_F_GETFL).return_value,
+            LINUX_O_LARGEFILE | LINUX_O_NONBLOCK,
+        )
+
+        # O_DIRECTORY is retained only when requested; F_SETFL changes only
+        # O_NONBLOCK and does not clear O_DIRECTORY or O_LARGEFILE.
+        directory_state = BootstrapSyscallState()
+        directory = self._dispatch(
+            directory_state, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000020, arg1=LINUX_O_DIRECTORY | LINUX_O_NONBLOCK,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(directory.return_value, 3)
+        directory_dup = self._dispatch(directory_state, syscall_number=32, arg0=3)
+        self.assertEqual(directory_dup.return_value, 4)
+        expected = LINUX_O_LARGEFILE | LINUX_O_DIRECTORY | LINUX_O_NONBLOCK
+        self.assertEqual(
+            self._dispatch(directory_state, syscall_number=72, arg0=3, arg1=LINUX_F_GETFL).return_value,
+            expected,
+        )
+        self.assertEqual(self._dispatch(
+            directory_state, syscall_number=72, arg0=4, arg1=LINUX_F_SETFL, arg2=0,
+        ).return_value, 0)
+        self.assertEqual(
+            self._dispatch(directory_state, syscall_number=72, arg0=3, arg1=LINUX_F_GETFL).return_value,
+            LINUX_O_LARGEFILE | LINUX_O_DIRECTORY,
+        )
+
+        plain_root = BootstrapSyscallState()
+        root = self._dispatch(
+            plain_root, syscall_number=LINUX_SYS_OPEN,
+            arg0=0x70000020, arg1=0,
+            readable_ranges=stack, user_memory=memory,
+        )
+        self.assertEqual(root.return_value, 3)
+        self.assertEqual(
+            self._dispatch(plain_root, syscall_number=72, arg0=3, arg1=LINUX_F_GETFL).return_value,
+            LINUX_O_LARGEFILE,
+        )
 
     def test_ext4_directory_and_file_descriptors_share_eight_open_slots(self) -> None:
         stack = ((0x70000000, 0x70004000),)
