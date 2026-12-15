@@ -1183,7 +1183,7 @@ def ext4_lookup_dirent_inode(
         if remaining < 8:
             raise ValueError("truncated ext4 directory entry header")
         inode, rec_len, name_len, _file_type = struct.unpack_from("<IHBB", data, offset)
-        if rec_len < 8 or rec_len & 3 or rec_len > remaining:
+        if rec_len < 12 or rec_len & 3 or rec_len > remaining:
             raise ValueError("invalid ext4 directory record length")
         if 8 + name_len > rec_len:
             raise ValueError("ext4 directory name exceeds its record")
