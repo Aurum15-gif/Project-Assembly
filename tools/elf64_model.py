@@ -788,6 +788,8 @@ LINUX_TASK_COMM_LEN = 16
 LINUX_SYS_GETGROUPS = 115
 LINUX_SYS_GETRESUID = 118
 LINUX_SYS_GETRESGID = 120
+LINUX_SYS_GETRLIMIT = 97
+LINUX_SYS_SETRLIMIT = 160
 LINUX_O_CLOEXEC = 0x80000
 LINUX_EMFILE = 24
 LINUX_NSIG = 64
@@ -1302,6 +1304,16 @@ class BootstrapSyscallState:
             if arg0 not in (0, 1, 2):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
+        if syscall_number in (LINUX_SYS_GETRLIMIT, LINUX_SYS_SETRLIMIT):
+            # M268: the old rlimit calls share prlimit64's fixed limits.
+            if arg0 >= LINUX_RLIM_NLIMITS:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if syscall_number == LINUX_SYS_SETRLIMIT:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+            for start, limit in writable_ranges:
+                if start <= arg1 and arg1 + 16 <= limit:
+                    return BootstrapSyscallResult(True, return_value=0, output=linux_rlimit(arg0).to_bytes(8, "little") * 2)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
         if syscall_number == LINUX_SYS_GETGROUPS:
             # M267: root has no supplementary groups.
             if arg0 >= 1 << 31:

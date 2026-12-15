@@ -386,6 +386,8 @@ endstruc
 %define LINUX_SYS_GETGROUPS    115
 %define LINUX_SYS_GETRESUID    118
 %define LINUX_SYS_GETRESGID    120
+%define LINUX_SYS_GETRLIMIT    97
+%define LINUX_SYS_SETRLIMIT    160
 %define LINUX_O_CLOEXEC        0x80000
 %define LINUX_NSIG             64
 %define LINUX_SIG_IGN          1
