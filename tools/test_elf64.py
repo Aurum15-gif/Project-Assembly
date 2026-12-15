@@ -6,6 +6,10 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_UTIME,
+    LINUX_SYS_UTIMES,
+    LINUX_SYS_FUTIMESAT,
+    LINUX_SYS_UTIMENSAT,
     LINUX_SYS_MKDIRAT,
     LINUX_SYS_FCHOWNAT,
     LINUX_SYS_UNLINKAT,
@@ -2396,6 +2400,18 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(d(LINUX_SYS_RENAMEAT2, arg0=-100, arg1=0x1000, arg2=0, arg4=8, **mem), -LINUX_EINVAL)
         self.assertEqual(d(LINUX_SYS_LINKAT, arg0=-100, arg1=0x1000, arg2=0, arg4=0x100, **mem), -LINUX_EINVAL)
         self.assertEqual(d(LINUX_SYS_FCHOWNAT, arg0=-100, arg1=0x1000, arg2=0, arg4=0x400, **mem), -LINUX_EINVAL)
+
+    def test_utime_family(self) -> None:
+        state = BootstrapSyscallState()
+        d = lambda n, **kw: self._dispatch(state, syscall_number=n, **kw).return_value
+        mem = dict(readable_ranges=((0x1000, 0x2000),), user_memory={0x1000: b"x\0"})
+        self.assertEqual(d(LINUX_SYS_UTIME, arg0=0x1000, arg1=0, **mem), -LINUX_ENOENT)
+        self.assertEqual(d(LINUX_SYS_UTIMES, arg0=0x9000, arg1=0, **mem), -LINUX_EFAULT)
+        self.assertEqual(d(LINUX_SYS_FUTIMESAT, arg0=-100, arg1=0x1000, arg2=0, **mem), -LINUX_ENOENT)
+        self.assertEqual(d(LINUX_SYS_UTIMENSAT, arg0=-100, arg1=0x1000, arg2=0, arg3=0, **mem), -LINUX_ENOENT)
+        self.assertEqual(d(LINUX_SYS_UTIMENSAT, arg0=-100, arg1=0x1000, arg2=0, arg3=1, **mem), -LINUX_EINVAL)
+        self.assertEqual(d(LINUX_SYS_UTIMENSAT, arg0=1, arg1=0, arg2=0, arg3=0, **mem), 0)
+        self.assertEqual(d(LINUX_SYS_UTIMENSAT, arg0=99, arg1=0, arg2=0, arg3=0, **mem), -LINUX_EBADF)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
