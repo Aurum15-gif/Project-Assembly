@@ -10079,7 +10079,7 @@ kernel_user_exit_handler:
     cmp r15d, LINUX_FD_CONSOLE
     je .sys_ret_zero
     test r15d, LINUX_FD_EXT4_READ
-    jnz .sys_statx_non_ext4
+    jnz .sys_statx_ext4_file
     test r15d, LINUX_FD_EVENTFD | LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
     jnz .sys_statx_non_ext4
     test r15d, LINUX_FD_EXT4_DIR
@@ -10107,6 +10107,25 @@ kernel_user_exit_handler:
     mov eax, [rel ext4_dir_size]
     mov [r13 + 40], rax
     mov eax, [rel ext4_root_blocks]
+    mov [r13 + 48], rax
+    mov eax, [rel ext4_block_size]
+    mov [r13 + 4], eax
+    jmp .sys_ret_zero
+.sys_statx_ext4_file:
+    mov eax, [rel ext4_file_nlink]
+    mov [r13 + 16], eax
+    mov eax, [rel ext4_file_uid]
+    mov [r13 + 20], eax
+    mov eax, [rel ext4_file_gid]
+    mov [r13 + 24], eax
+    mov eax, [rel ext4_file_mode]
+    mov [r13 + 28], ax
+    mov dword [r13 + 128], 0
+    mov eax, [rel ext4_file_inode_num]
+    mov [r13 + 32], rax
+    mov eax, [rel ext4_file_size]
+    mov [r13 + 40], rax
+    mov eax, [rel ext4_file_blocks]
     mov [r13 + 48], rax
     mov eax, [rel ext4_block_size]
     mov [r13 + 4], eax
