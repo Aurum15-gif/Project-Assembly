@@ -77,6 +77,9 @@ SCHEDULER_OUTPUT_SEQUENCE = "A\nB\nA\nB"
 # gate and M178 the kernel-root inventory handoff preflight. After the BSP CR3
 # handoff, Stage 1 must also deliver vector-32 APIC timer ticks for a PIT-
 # referenced second and report the nonzero count before READY.
+NVME_IMAGE_SIGNATURE = b"PA-NVME-TEST-LBA0-SIGNATURE-0001"
+NVME_LBA0_PREFIX = "Project Assembly: NVMe read LBA 0 of namespace 1: "
+NVME_LBA0_MARKER = NVME_LBA0_PREFIX + NVME_IMAGE_SIGNATURE.decode()
 BOOT_PROGRESS_MARKERS = (
     USER_DESCRIPTORS_READY_MARKER,
     "Project Assembly: CPU capability discovery complete",
@@ -114,6 +117,8 @@ BOOT_PROGRESS_MARKERS = (
     "Project Assembly: NVMe controller registers readable; version 1.0 or newer",
     "Project Assembly: NVMe controller enabled with a 16-entry admin queue pair",
     "Project Assembly: NVMe Identify Controller completed; model: ",
+    "Project Assembly: NVMe I/O queue pair 1 created",
+    NVME_LBA0_MARKER,
     ELF64_PLAN_READY_MARKER,
     ELF64_PAGE_PLAN_READY_MARKER,
     ELF64_BACKING_READY_MARKER,
@@ -658,6 +663,18 @@ def discover_firmware_pair(
     return code, variables
 
 
+
+
+def prepare_nvme_image(directory: Path) -> Path:
+    """Write the 1 MiB NVMe test image with a known LBA 0 signature."""
+    directory.mkdir(parents=True, exist_ok=True)
+    image = directory / "nvme-test.img"
+    data = bytearray(1024 * 1024)
+    data[: len(NVME_IMAGE_SIGNATURE)] = NVME_IMAGE_SIGNATURE
+    image.write_bytes(bytes(data))
+    return image
+
+
 def build_qemu_command(
     qemu: str,
     esp: Path,
@@ -677,8 +694,8 @@ def build_qemu_command(
         "-drive", f"if=pflash,format=raw,file={ovmf_vars_copy}",
         "-drive", f"format=raw,file=fat:rw:{esp}",
         # Stage 5: an emulated NVMe controller (the target PC boots from NVMe).
-        # The null-co backend needs no image file and discards writes.
-        "-drive", "if=none,id=pa-nvme0,driver=null-co,size=64M",
+        # M222: a small raw image whose LBA 0 carries a known signature.
+        "-drive", f"if=none,id=pa-nvme0,format=raw,file={prepare_nvme_image(serial_log.parent)}",
         "-device", "nvme,serial=PA000001,drive=pa-nvme0",
         "-display", "none",
         "-monitor", "none",

@@ -3349,7 +3349,7 @@ kernel_idle:
 .nvme_disabled:
     lea rdi, [rel nvme_admin_sq]
     xor eax, eax
-    mov ecx, (4096 * 3) / 8
+    mov ecx, (4096 * 6) / 8
     rep stosq
     mov dword [rbx + NVME_REG_AQA], ((NVME_ADMIN_ENTRIES - 1) << 16) | (NVME_ADMIN_ENTRIES - 1)
     lea rax, [rel nvme_admin_sq]
@@ -3404,6 +3404,68 @@ kernel_idle:
     rep movsb
     mov byte [rdi], 0
     lea rdi, [rel serial_nvme_identify_ready]
+    call arch_serial_write
+    lea rdi, [rel nvme_model_text]
+    call arch_serial_write
+    lea rdi, [rel serial_crlf]
+    call arch_serial_write
+
+    ; M222: create I/O completion queue 1 and I/O submission queue 1 (physically
+    ; contiguous, polled, no interrupts), then read LBA 0 of namespace 1.
+    lea rdi, [rel nvme_admin_sq + 1 * 64]
+    mov dword [rdi + 0], (2 << 16) | NVME_ADMIN_CREATE_IO_CQ
+    lea rax, [rel nvme_io_cq]
+    mov [rdi + 24], rax
+    mov dword [rdi + 40], ((NVME_IO_ENTRIES - 1) << 16) | 1
+    mov dword [rdi + 44], 1                     ; physically contiguous, IEN=0
+    mov r8d, 2
+    lea rsi, [rel nvme_admin_cq + 1 * 16]
+    mov edx, 2
+    mov ecx, 0x1000                             ; SQ0 tail doorbell
+    call nvme_submit_and_poll
+    test eax, eax
+    jnz .nvme_admin_failed
+    mov dword [rbx + 0x1004], 2
+
+    lea rdi, [rel nvme_admin_sq + 2 * 64]
+    mov dword [rdi + 0], (3 << 16) | NVME_ADMIN_CREATE_IO_SQ
+    lea rax, [rel nvme_io_sq]
+    mov [rdi + 24], rax
+    mov dword [rdi + 40], ((NVME_IO_ENTRIES - 1) << 16) | 1
+    mov dword [rdi + 44], (1 << 16) | 1         ; CQID 1, physically contiguous
+    mov r8d, 3
+    lea rsi, [rel nvme_admin_cq + 2 * 16]
+    mov edx, 3
+    mov ecx, 0x1000
+    call nvme_submit_and_poll
+    test eax, eax
+    jnz .nvme_admin_failed
+    mov dword [rbx + 0x1004], 3
+    lea rdi, [rel serial_nvme_io_queues_ready]
+    call arch_serial_write
+
+    lea rdi, [rel nvme_io_sq]
+    mov dword [rdi + 0], (4 << 16) | NVME_IO_READ
+    mov dword [rdi + 4], 1                      ; NSID 1
+    lea rax, [rel nvme_read_buffer]
+    mov [rdi + 24], rax
+    mov dword [rdi + 40], 0                     ; SLBA low
+    mov dword [rdi + 44], 0                     ; SLBA high
+    mov dword [rdi + 48], 0                     ; NLB - 1 = one block
+    mov r8d, 1
+    lea rsi, [rel nvme_io_cq]
+    mov edx, 4
+    mov ecx, 0x1008                             ; SQ1 tail doorbell
+    call nvme_submit_and_poll
+    test eax, eax
+    jnz .nvme_admin_failed
+    mov dword [rbx + 0x100C], 1                 ; CQ1 head doorbell
+    lea rsi, [rel nvme_read_buffer]
+    lea rdi, [rel nvme_model_text]
+    mov ecx, 32
+    rep movsb
+    mov byte [rdi], 0
+    lea rdi, [rel serial_nvme_lba0_read]
     call arch_serial_write
     lea rdi, [rel nvme_model_text]
     call arch_serial_write
@@ -5330,6 +5392,33 @@ ap_startup_verify_page:
     mov eax, AP_TRAMPOLINE_MAP_ADAPTER_VERIFY_CONFLICT
     ret
 
+; M222: nvme_submit_and_poll(R8D=new SQ tail, RSI=expected CQ entry,
+; EDX=expected CID, ECX=SQ tail doorbell offset, RBX=NVMe BAR0).
+; Rings the doorbell and waits, bounded by NVME_POLL_LIMIT, for the phase-1
+; completion. EAX=0 on success with status 0 and the expected CID.
+nvme_submit_and_poll:
+    mfence
+    mov [rbx + rcx], r8d
+    mov ecx, NVME_POLL_LIMIT
+.nvme_submit_wait:
+    test dword [rsi + 12], (1 << 16)
+    jnz .nvme_submit_done
+    pause
+    dec ecx
+    jnz .nvme_submit_wait
+    mov eax, 1
+    ret
+.nvme_submit_done:
+    mov eax, [rsi + 12]
+    cmp ax, dx
+    jne .nvme_submit_bad
+    shr eax, 17
+    and eax, 0x7FFF
+    ret
+.nvme_submit_bad:
+    mov eax, 1
+    ret
+
 kernel_halt:
     cli
     lea rdi, [rel serial_kernel_halt]
@@ -6406,6 +6495,10 @@ serial_nvme_admin_failed:
     db 'Project Assembly: NVMe admin bring-up failed', 13, 10, 0
 serial_crlf:
     db 13, 10, 0
+serial_nvme_io_queues_ready:
+    db 'Project Assembly: NVMe I/O queue pair 1 created', 13, 10, 0
+serial_nvme_lba0_read:
+    db 'Project Assembly: NVMe read LBA 0 of namespace 1: ', 0
 serial_madt_discovery:
     db 'Project Assembly: MADT topology parsed', 13, 10, 0
 serial_madt_invalid:
@@ -6821,6 +6914,12 @@ nvme_admin_sq:
 nvme_admin_cq:
     resb 4096
 nvme_identify_buffer:
+    resb 4096
+nvme_io_sq:
+    resb 4096
+nvme_io_cq:
+    resb 4096
+nvme_read_buffer:
     resb 4096
 alignb 16
 nvme_mapping_edit_context:
