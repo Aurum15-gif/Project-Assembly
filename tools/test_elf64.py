@@ -1380,6 +1380,15 @@ class BootstrapSyscallTests(unittest.TestCase):
         r = self._dispatch(state, syscall_number=157, arg0=37, arg1=0x9000, arg2=0, writable_ranges=w)
         self.assertEqual((r.return_value, r.output), (0, (1).to_bytes(4, "little")))
 
+    def test_prctl_thp_disable_and_get_seccomp(self) -> None:
+        state = BootstrapSyscallState()
+        self.assertEqual(self._dispatch(state, syscall_number=157, arg0=21, arg1=0, arg2=0).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=157, arg0=42, arg1=0, arg2=0).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=157, arg0=41, arg1=1, arg2=1).return_value, -22)
+        self.assertEqual(self._dispatch(state, syscall_number=157, arg0=41, arg1=7, arg2=0).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=157, arg0=42, arg1=0, arg2=0).return_value, 1)
+        self.assertEqual(self._dispatch(state, syscall_number=157, arg0=42, arg1=1, arg2=0).return_value, -22)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):
