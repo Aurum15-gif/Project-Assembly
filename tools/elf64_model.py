@@ -825,6 +825,7 @@ LINUX_SYS_TIMES = 100
 LINUX_SYS_CLOCK_GETRES = 229
 LINUX_SYS_TIME = 201
 LINUX_SYS_GETTIMEOFDAY = 96
+LINUX_SYS_SETTIMEOFDAY = 164
 LINUX_SYS_CLOCK_NANOSLEEP = 230
 LINUX_SYS_PREAD64 = 17
 LINUX_SYS_PWRITE64 = 18
@@ -1111,6 +1112,7 @@ class BootstrapSyscallState:
     gids: list = field(default_factory=lambda: [0, 0, 0])
     groups: list = field(default_factory=list)
     cad_enabled: bool = False
+    timezone: bytes = bytes(8)
     utsname: list = field(default_factory=lambda: list(LINUX_UTSNAME_FIELDS))
     fsids: list = field(default_factory=lambda: [0, 0])
     rseq: tuple = (0, 0, 0)
@@ -1780,6 +1782,30 @@ class BootstrapSyscallState:
                 if start <= arg1 and arg1 + 16 <= limit:
                     return BootstrapSyscallResult(True, return_value=0, output=bytes(8) + (1).to_bytes(8, "little"))
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+        if syscall_number == LINUX_SYS_SETTIMEOFDAY:
+            # M327: Linux's order: EFAULT, EINVAL (tv), EPERM, EINVAL (tz).
+            def read(address, size):
+                for start, limit in readable_ranges:
+                    if start <= address and address + size <= limit:
+                        return (user_memory or {}).get(start, bytes(limit - start))[address - start:address - start + size].ljust(size, b"\0")
+                return None
+            tv = read(arg0, 16) if arg0 else b""
+            tz = read(arg1, 8) if arg1 else b""
+            if tv is None or tz is None:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            if tv and (int.from_bytes(tv[8:], "little") >= 1_000_000 or int.from_bytes(tv[:8], "little", signed=True) < 0):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if not self.cap_effective >> LINUX_CAP_SYS_TIME & 1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
+            if tz:
+                if not -900 <= int.from_bytes(tz[:4], "little", signed=True) <= 900:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                self.timezone = tz
+            if tv:
+                if self.monotonic_ns is None:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                self.boot_epoch_seconds = max(1, int.from_bytes(tv[:8], "little") - self.monotonic_ns // 1_000_000_000)
+            return BootstrapSyscallResult(True, return_value=0)
         if syscall_number == LINUX_SYS_GETTIMEOFDAY:
             def writable(address: int, size: int) -> bool:
                 return any(start <= address and address + size <= limit for start, limit in writable_ranges)
@@ -1791,7 +1817,7 @@ class BootstrapSyscallState:
                 seconds += self.boot_epoch_seconds
                 output = seconds.to_bytes(8, "little") + (nanoseconds // 1000).to_bytes(8, "little")
             if arg1:
-                output += bytes(8)
+                output += self.timezone
             return BootstrapSyscallResult(True, return_value=0, output=output)
         if syscall_number == LINUX_SYS_TIME:
             seconds = self.boot_epoch_seconds + (self.monotonic_ns or 0) // 1_000_000_000

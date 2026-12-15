@@ -6,6 +6,7 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_SETTIMEOFDAY,
     LINUX_SYS_CLOCK_SETTIME,
     LINUX_SYS_MKNOD,
     LINUX_SYS_MKNODAT,
@@ -1675,6 +1676,21 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.boot_epoch_seconds, 1_800_000_000 - 5)
         state.cap_effective = 0
         self.assertEqual(d(arg0=0, arg1=self.TEXT_START, user_memory={self.TEXT_START: ts}), -LINUX_EPERM)
+
+    def test_settimeofday_sets_clock_and_timezone(self) -> None:
+        state = BootstrapSyscallState(monotonic_ns=3_000_000_000)
+        tv = (1_800_000_000).to_bytes(8, "little") + (5).to_bytes(8, "little")
+        tz = (-60).to_bytes(4, "little", signed=True) + (0).to_bytes(4, "little")
+        badtz = (901).to_bytes(4, "little") + bytes(4)
+        d = lambda mem, **kw: self._dispatch(state, syscall_number=LINUX_SYS_SETTIMEOFDAY, user_memory={self.TEXT_START: mem}, **kw).return_value
+        self.assertEqual(d(tv, arg0=8, arg1=0), -LINUX_EFAULT)
+        self.assertEqual(d(badtz, arg0=0, arg1=self.TEXT_START), -LINUX_EINVAL)
+        self.assertEqual(d(tv, arg0=self.TEXT_START, arg1=0), 0)
+        self.assertEqual(state.boot_epoch_seconds, 1_800_000_000 - 3)
+        self.assertEqual(d(tz, arg0=0, arg1=self.TEXT_START), 0)
+        self.assertEqual(state.timezone, tz)
+        state.cap_effective = 0
+        self.assertEqual(d(tz, arg0=0, arg1=0), -LINUX_EPERM)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

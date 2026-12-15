@@ -7240,6 +7240,8 @@ kernel_user_exit_handler:
     je .sys_setdomainname
     cmp rax, LINUX_SYS_ARCH_PRCTL
     je .sys_arch_prctl
+    cmp rax, LINUX_SYS_SETTIMEOFDAY
+    je .sys_settimeofday
     cmp rax, LINUX_SYS_CLOCK_SETTIME
     je .sys_clock_settime
     cmp rax, LINUX_SYS_CLOCK_GETTIME
@@ -8035,6 +8037,53 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
+.sys_settimeofday:
+    ; M327: settimeofday(tv, tz), checked in Linux's order: both structs
+    ; readable (-EFAULT), tv_usec below 1e6 and tv_sec not negative
+    ; (-EINVAL), CAP_SYS_TIME (-EPERM), then tz_minuteswest within +-15h
+    ; (-EINVAL). tz is stored for gettimeofday; tv sets CLOCK_REALTIME.
+    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test r13, r13
+    jz .sys_stod_tz_read
+    mov rdi, r13
+    mov esi, 16
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    cmp qword [r13 + 8], LINUX_USEC_PER_SEC
+    jae .sys_clock_einval
+.sys_stod_tz_read:
+    test r14, r14
+    jz .sys_stod_valid
+    mov rdi, r14
+    mov esi, 8
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+.sys_stod_valid:
+    test r13, r13
+    jz .sys_stod_cap
+    cmp qword [r13], 0
+    jl .sys_clock_einval
+.sys_stod_cap:
+    call kernel_user_caps_load
+    bt rax, LINUX_CAP_SYS_TIME
+    jnc .sys_getrlimit_eperm
+    test r14, r14
+    jz .sys_stod_tv
+    mov eax, [r14]
+    add eax, 15 * 60
+    cmp eax, 30 * 60
+    ja .sys_clock_einval
+    mov rax, [r14]
+    mov [rel kernel_user_timezone], rax
+.sys_stod_tv:
+    test r13, r13
+    jz .sys_ret_zero
+    mov r12, [r13]
+    jmp .sys_clock_settime_set
+
 .sys_clock_settime:
     ; M326: clock_settime(clockid, tp). Only CLOCK_REALTIME can be set
     ; (the monotonic clocks and unknown ids are -EINVAL); tp must be
@@ -8058,6 +8107,8 @@ kernel_user_exit_handler:
     call kernel_user_caps_load
     bt rax, LINUX_CAP_SYS_TIME
     jnc .sys_getrlimit_eperm
+.sys_clock_settime_set:
+    ; R12 = the new CLOCK_REALTIME whole seconds.
     mov r13, [rel kernel_tsc_hz]
     test r13, r13
     jz .sys_clock_einval
@@ -8786,7 +8837,8 @@ kernel_user_exit_handler:
     call kernel_user_range_writable
     test eax, eax
     jz .sys_misc_efault
-    mov qword [r14], 0
+    mov rax, [rel kernel_user_timezone]
+    mov [r14], rax                   ; M327: as settimeofday stored it
 .sys_gtod_fill:
     test r13, r13
     jz .sys_ret_zero
@@ -12156,6 +12208,7 @@ kernel_user_cad_enabled: resb 1
 alignb 8
 kernel_user_winsize: resq 1
 kernel_user_timer_slack_xor: resq 1
+kernel_user_timezone: resq 1
 kernel_user_termios: resb LINUX_TERMIOS_SIZE
 kernel_user_utsname: resb LINUX_UTSNAME_SIZE
 alignb 8
