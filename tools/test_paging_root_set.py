@@ -740,7 +740,7 @@ class SourceContractTests(unittest.TestCase):
         ):
             with self.subTest(token=token):
                 self.assertIn(token, body)
-        self.assertEqual(len(re.findall(r"\\bmov\\s+cr3\\s*,", body)), 1)
+        self.assertEqual(len(re.findall(r"\bmov\s+cr3\s*,", body)), 1)
         self.assertLess(body.index("mov cr3, rax"), body.index("call paging_smp_bsp_root_handoff"))
         self.assertLess(body.index("call paging_smp_bsp_root_handoff"), body.index("call paging_root_set_validate_locked", body.index("call paging_smp_bsp_root_handoff")))
         self.assertIn("jnz .switch_post_state", body)
