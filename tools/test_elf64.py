@@ -3178,6 +3178,21 @@ class Ext4PathStatTests(unittest.TestCase):
         self.assertEqual(empty.return_value, 0)
         self.assertEqual(empty.output[24:28], (0o020620).to_bytes(4, "little"))
 
+        null_empty = self._dispatch(
+            BootstrapSyscallState(), syscall_number=262,
+            arg0=1, arg1=0, arg2=0x70002000, arg3=0x1000,
+            readable_ranges=self.stack, writable_ranges=self.stack,
+            user_memory=self.memory,
+        )
+        self.assertEqual((null_empty.return_value, null_empty.output), (0, empty.output))
+        null_without_flag = self._dispatch(
+            BootstrapSyscallState(), syscall_number=262,
+            arg0=1, arg1=0, arg2=0x70002000, arg3=0,
+            readable_ranges=self.stack, writable_ranges=self.stack,
+            user_memory=self.memory,
+        )
+        self.assertEqual(null_without_flag.return_value, -LINUX_ENOENT)
+
         state = BootstrapSyscallState()
         opened = self._dispatch(
             state, syscall_number=LINUX_SYS_OPEN,
