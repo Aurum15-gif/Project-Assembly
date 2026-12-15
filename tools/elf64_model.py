@@ -1183,8 +1183,10 @@ def ext4_map_extent_leaf_block(
     magic, entries, maximum, depth, _generation = struct.unpack_from("<HHHHI", data, 0)
     if magic != EXT4_EXT_MAGIC or depth != 0:
         raise ValueError("unsupported or invalid ext4 extent header")
-    if not 1 <= entries <= maximum <= EXT4_EXTENT_ROOT_MAX:
+    if not 1 <= maximum <= EXT4_EXTENT_ROOT_MAX or entries > maximum:
         raise ValueError("invalid inline ext4 extent count")
+    # Linux ext4 permits an empty depth-zero inline leaf for an empty file.
+    # With no extents, every logical block is a valid sparse hole.
 
     previous_end = 0
     mapped_block = None
