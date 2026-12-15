@@ -7288,6 +7288,11 @@ kernel_user_exit_handler:
     je .sys_process_madvise
     cmp rax, LINUX_SYS_CACHESTAT
     je .sys_cachestat
+    cmp rax, LINUX_SYS_LANDLOCK_CREATE_RULESET
+    jb .sys_not_landlock
+    cmp rax, LINUX_SYS_LANDLOCK_RESTRICT_SELF
+    jbe .sys_landlock
+.sys_not_landlock:
     cmp rax, LINUX_SYS_LISTMOUNT
     je .sys_listmount
     cmp rax, LINUX_SYS_LSM_GET_SELF_ATTR
@@ -8465,6 +8470,13 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     mov dword [r12], 0
     jmp .sys_ret_zero
+.sys_landlock:
+    ; M351: landlock_create_ruleset, landlock_add_rule and
+    ; landlock_restrict_self: Landlock is not built in, so every call is
+    ; -EOPNOTSUPP before its arguments are looked at, as on Linux.
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EOPNOTSUPP
+    xor eax, eax
+    jmp .user_exit_return
 .sys_cachestat:
     ; M350: cachestat(fd, range, cstat, flags). The 16-byte range must be
     ; readable (-EFAULT), flags 0 (-EINVAL) and fd open (-EBADF). Nothing
