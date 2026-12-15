@@ -3369,6 +3369,10 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(linux_ext4_validate_incompat_features(0x40 | 0x2000), -LINUX_EIO)
         self.assertEqual(linux_ext4_validate_incompat_features(0x40, -1), -LINUX_EIO)
         self.assertEqual(linux_ext4_validate_incompat_features(0x40, 1 << 32), -LINUX_EIO)
+        # BIGALLOC makes extents cluster-addressed, not block-addressed.
+        self.assertEqual(linux_ext4_validate_incompat_features(0x40, 0x200), -LINUX_EIO)
+        self.assertEqual(linux_ext4_validate_incompat_features(0x40 | 0x2000, 0x600), -LINUX_EIO)
+        self.assertEqual(linux_ext4_validate_incompat_features(0x40, 0x408), 0)
         for unsupported in (0x01, 0x04, 0x08, 0x10, 0x100, 0x400, 0x1000,
                             0x4000, 0x8000, 0x10000, 0x20000,
                             0x80000000):
