@@ -3730,15 +3730,15 @@ class BootstrapSyscallTests(unittest.TestCase):
         struct.pack_into("<IHB", matching, 0, 12, 20, len(b"hello.txt"))
         matching[8:17] = b"hello.txt"
         malformed_directory = (bytes(matching) + bytes(4)).ljust(
-            LINUX_EXT4_ROOT_DIRECTORY_SIZE, b"\\0"
+            LINUX_EXT4_ROOT_DIRECTORY_SIZE, bytes([0])
         )
         malformed_tail_state = BootstrapSyscallState(
             root_directory_block=malformed_directory,
             root_directory_size=24,
         )
         path_buffer = bytearray(0x4000)
-        path_buffer[:2] = b"/\\0"
-        path_buffer[0x10:0x1A] = b"hello.txt\\0"
+        path_buffer[:2] = b"/" + bytes([0])
+        path_buffer[0x10:0x1A] = b"hello.txt" + bytes([0])
         path_memory = {0x70000000: bytes(path_buffer)}
         root = self._dispatch(
             malformed_tail_state, syscall_number=LINUX_SYS_OPEN,
