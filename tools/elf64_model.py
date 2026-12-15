@@ -700,6 +700,7 @@ LINUX_EINVAL = 22
 LINUX_ENAMETOOLONG = 36
 LINUX_PATH_MAX = 4096
 LINUX_EBUSY = 16
+LINUX_ENOSPC = 28
 LINUX_SYS_CLOCK_GETTIME = 228
 LINUX_MONOTONIC_CLOCKS = (1, 4, 7)
 LINUX_CLOCK_REALTIME = 0
@@ -763,6 +764,9 @@ LINUX_SYS_SETFSUID = 122
 LINUX_SYS_SETFSGID = 123
 LINUX_SYS_RSEQ = 334
 LINUX_SYS_CLOSE_RANGE = 436
+LINUX_SYS_PKEY_MPROTECT = 329
+LINUX_SYS_PKEY_ALLOC = 330
+LINUX_SYS_PKEY_FREE = 331
 LINUX_CLOSE_RANGE_UNSHARE = 2
 LINUX_CLOSE_RANGE_CLOEXEC = 4
 LINUX_SYS_SETRESGID = 119
@@ -1778,6 +1782,17 @@ class BootstrapSyscallState:
                 if start <= arg1 and arg1 + 1 <= limit:
                     return BootstrapSyscallResult(True, return_value=0)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+        if syscall_number == LINUX_SYS_PKEY_ALLOC:
+            # M313: no protection keys are available.
+            if arg0 != 0 or not 0 <= arg1 <= 3:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            return BootstrapSyscallResult(True, return_value=-LINUX_ENOSPC)
+        if syscall_number == LINUX_SYS_PKEY_FREE:
+            return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+        if syscall_number == LINUX_SYS_PKEY_MPROTECT:
+            if arg3 != 0xFFFFFFFFFFFFFFFF and arg3 != -1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            syscall_number = LINUX_SYS_MPROTECT
         if syscall_number in (LINUX_SYS_MPROTECT, LINUX_SYS_MADVISE):
             if arg0 & 0xFFF:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)

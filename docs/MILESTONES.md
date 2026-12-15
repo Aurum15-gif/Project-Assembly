@@ -325,3 +325,4 @@ Notes:
 | M310 | writev to a pipe: a total up to PIPE_BUF is all or EAGAIN, like write (M305) | main commits |
 | M311 | close_range 436: close (or CLOSE_RANGE_CLOEXEC mark) every open fd in [first, last]; UNSHARE no-op; bad flags or first > last EINVAL | main commits |
 | M312 | preadv 295 / pwritev 296: negative position EINVAL, closed fd EBADF, else ESPIPE (no seekable files yet) | main commits |
+| M313 | pkey_alloc returns ENOSPC (EINVAL for bad flags/rights), pkey_free returns EINVAL, pkey_mprotect with pkey -1 behaves as mprotect and otherwise EINVAL | main commits |
