@@ -7147,6 +7147,8 @@ kernel_user_exit_handler:
     je .sys_rt_sigpending
     cmp rax, LINUX_SYS_GETPRIORITY
     je .sys_priority
+    cmp rax, LINUX_SYS_PRCTL
+    je .sys_prctl
     cmp rax, LINUX_SYS_SCHED_GET_PRIORITY_MAX
     je .sys_sched_prio_range
     cmp rax, LINUX_SYS_SCHED_GET_PRIORITY_MIN
@@ -8007,6 +8009,57 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 
+.sys_prctl:
+    ; M266: prctl(PR_SET_NAME / PR_GET_NAME, name). The task name is 16
+    ; bytes: at most 15 characters, NUL-padded. Other options: -EINVAL.
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp rax, LINUX_PR_SET_NAME
+    je .sys_prctl_set_name
+    cmp rax, LINUX_PR_GET_NAME
+    jne .sys_dup_einval
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, LINUX_TASK_COMM_LEN
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    lea rsi, [rel kernel_user_comm]
+    lea rax, [rel kernel_user_comm_default]
+    cmp byte [rel kernel_user_comm_set], 0
+    cmove rsi, rax                      ; BSS starts zeroed: default "init"
+    mov rax, [rsi]
+    mov [rdi], rax
+    mov rax, [rsi + 8]
+    mov [rdi + 8], rax
+    jmp .sys_ret_zero
+.sys_prctl_set_name:
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, LINUX_TASK_COMM_LEN
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    lea rdi, [rel kernel_user_comm]
+    xor ecx, ecx
+    xor edx, edx                        ; becomes 0xFF once a NUL is seen
+.sys_prctl_copy:
+    movzx eax, byte [rsi + rcx]
+    test eax, eax
+    jnz .sys_prctl_char
+    mov edx, 0xFF
+.sys_prctl_char:
+    test edx, edx
+    jz .sys_prctl_store
+    xor eax, eax
+.sys_prctl_store:
+    mov [rdi + rcx], al
+    inc ecx
+    cmp ecx, LINUX_TASK_COMM_LEN - 1
+    jb .sys_prctl_copy
+    mov byte [rdi + LINUX_TASK_COMM_LEN - 1], 0
+    mov byte [rel kernel_user_comm_set], 1
+    jmp .sys_ret_zero
+
 .sys_sched_prio_range:
     ; M265: sched_get_priority_max/min(policy). SCHED_OTHER, BATCH and IDLE
     ; have static priority 0; FIFO and RR use 1..99.
@@ -8698,6 +8751,7 @@ kernel_user_exit_handler:
     ret
 
 section .rdata progbits alloc noexec nowrite align=8
+kernel_user_comm_default: db "init", 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0, 0
 %macro UTSNAME_FIELD 1
 %%start:
     db %1
@@ -9286,6 +9340,9 @@ kernel_user_altstack_new_size: resq 1
 kernel_user_altstack_new_flags: resd 1
 kernel_user_umask_xor: resd 1
 kernel_user_nice: resd 1
+kernel_user_comm_set: resb 1
+alignb 8
+kernel_user_comm: resb LINUX_TASK_COMM_LEN
 alignb 16
 
 alignb 8

@@ -379,6 +379,10 @@ endstruc
 %define LINUX_SCHED_RR         2
 %define LINUX_SCHED_IDLE       5
 %define LINUX_RT_PRIORITY_MAX  99
+%define LINUX_SYS_PRCTL        157
+%define LINUX_PR_SET_NAME      15
+%define LINUX_PR_GET_NAME      16
+%define LINUX_TASK_COMM_LEN    16
 %define LINUX_O_CLOEXEC        0x80000
 %define LINUX_NSIG             64
 %define LINUX_SIG_IGN          1
