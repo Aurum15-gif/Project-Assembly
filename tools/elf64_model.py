@@ -865,6 +865,8 @@ LINUX_SYS_UTIME = 132
 LINUX_SYS_UTIMES = 235
 LINUX_SYS_FUTIMESAT = 261
 LINUX_SYS_UTIMENSAT = 280
+LINUX_SYS_FCHMOD = 91
+LINUX_SYS_FCHOWN = 93
 LINUX_ENOTSOCK = 88
 LINUX_EAFNOSUPPORT = 97
 LINUX_CAP_BPF = 39
@@ -1712,6 +1714,13 @@ class BootstrapSyscallState:
         if syscall_number in (LINUX_SYS_TRUNCATE, LINUX_SYS_RENAME, LINUX_SYS_MKDIR, LINUX_SYS_RMDIR, LINUX_SYS_LINK, LINUX_SYS_UNLINK, LINUX_SYS_CHMOD, LINUX_SYS_CHOWN, LINUX_SYS_LCHOWN):
             # M377: legacy path-mutating calls; their path (first) does not resolve.
             return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))
+        if syscall_number in (LINUX_SYS_FCHMOD, LINUX_SYS_FCHOWN):
+            # M380: console/pipe inodes have fixed attributes.
+            if arg0 not in self.fds:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            if syscall_number == LINUX_SYS_FCHOWN and (arg1 & arg2 & 0xFFFFFFFF) == 0xFFFFFFFF:
+                return BootstrapSyscallResult(True, return_value=0)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EPERM)
         if syscall_number in (LINUX_SYS_UTIME, LINUX_SYS_UTIMES):
             # M379: timestamp setters; the path does not resolve.
             return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))

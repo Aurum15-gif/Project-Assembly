@@ -6,6 +6,8 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_FCHMOD,
+    LINUX_SYS_FCHOWN,
     LINUX_SYS_UTIME,
     LINUX_SYS_UTIMES,
     LINUX_SYS_FUTIMESAT,
@@ -2412,6 +2414,15 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(d(LINUX_SYS_UTIMENSAT, arg0=-100, arg1=0x1000, arg2=0, arg3=1, **mem), -LINUX_EINVAL)
         self.assertEqual(d(LINUX_SYS_UTIMENSAT, arg0=1, arg1=0, arg2=0, arg3=0, **mem), 0)
         self.assertEqual(d(LINUX_SYS_UTIMENSAT, arg0=99, arg1=0, arg2=0, arg3=0, **mem), -LINUX_EBADF)
+
+    def test_fchmod_fchown(self) -> None:
+        state = BootstrapSyscallState()
+        d = lambda n, **kw: self._dispatch(state, syscall_number=n, **kw).return_value
+        self.assertEqual(d(LINUX_SYS_FCHMOD, arg0=99, arg1=0o644), -LINUX_EBADF)
+        self.assertEqual(d(LINUX_SYS_FCHMOD, arg0=1, arg1=0o644), -LINUX_EPERM)
+        self.assertEqual(d(LINUX_SYS_FCHOWN, arg0=99, arg1=0, arg2=0), -LINUX_EBADF)
+        self.assertEqual(d(LINUX_SYS_FCHOWN, arg0=1, arg1=0xFFFFFFFF, arg2=0xFFFFFFFF), 0)
+        self.assertEqual(d(LINUX_SYS_FCHOWN, arg0=1, arg1=0, arg2=0xFFFFFFFF), -LINUX_EPERM)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
