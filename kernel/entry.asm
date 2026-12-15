@@ -11363,6 +11363,14 @@ kernel_user_exit_handler:
     test eax, eax
     jz .sys_ret_ebadf
     and eax, LINUX_FD_TYPE_MASK
+    ; The ext4 directory marker overlaps low slot-index bits on files,
+    ; pipes and eventfds. Classify those descriptor types before the marker.
+    test eax, LINUX_FD_EXT4_READ
+    jnz .sys_ret_enotdir
+    test eax, LINUX_FD_EVENTFD
+    jnz .sys_ret_enotdir
+    test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jnz .sys_ret_enotdir
     test eax, LINUX_FD_EXT4_DIR
     jz .sys_ret_enotdir
     and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
