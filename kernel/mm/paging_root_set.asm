@@ -9,7 +9,9 @@
 ; The initial set contains exactly the live CR3 root and is sealed only after
 ; paging_alias_guard_callback's validate-only operation has walked every table.
 ; Later inactive roots are added/removed under the same mutation lock used by
-; all page-table writers and alias scans. No function changes CR3 or maps pages.
+; all page-table writers and alias scans. The BSP-only activation APIs reload
+; CR3 only between registered, sealed kernel-covered roots; they reject an
+; online-CPU count above one and keep the BSP root inventory synchronized.
 
 BITS 64
 DEFAULT REL
