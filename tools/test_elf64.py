@@ -250,6 +250,7 @@ from elf64_model import (
     LINUX_EIO,
     linux_ext4_first_extent_block,
     linux_ext4_block_to_lba,
+    linux_ext4_validate_nvme_namespace,
     linux_ext4_root_lookup,
     linux_ext4_fixture_root_directory,
     LINUX_EPERM,
@@ -3126,6 +3127,87 @@ class BootstrapSyscallTests(unittest.TestCase):
             arg2=5, writable_ranges=stack,
         )
         self.assertEqual((first.return_value, first.output), (5, ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA[:5]))
+
+    def test_ext4_nvme_namespace_format_and_capacity(self) -> None:
+        def namespace(
+            *,
+            nsze: int = 32768,
+            ncap: int = 32768,
+            maximum_format: int = 0,
+            format_index: int = 0,
+            extended_metadata: bool = False,
+            metadata_size: int = 0,
+            data_size_shift: int = 9,
+            reserved_bits: int = 0,
+        ) -> bytes:
+            data = bytearray(4096)
+            struct.pack_into("<QQ", data, 0, nsze, ncap)
+            data[25] = maximum_format
+            flbas = format_index & 0x0F
+            if extended_metadata:
+                flbas |= 0x10
+            flbas |= reserved_bits & 0xE0
+            data[26] = flbas
+            offset = 128 + format_index * 4
+            struct.pack_into("<HBB", data, offset, metadata_size, data_size_shift, 0)
+            return bytes(data)
+
+        self.assertEqual(linux_ext4_validate_nvme_namespace(namespace(), 4096, 8), 32768)
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(namespace(nsze=32768, ncap=16000), 2000, 8),
+            32768,
+        )
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(
+                namespace(maximum_format=7, format_index=7), 4096, 8
+            ),
+            32768,
+        )
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(namespace(nsze=32768), 4096, 8),
+            32768,
+        )
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(namespace(nsze=32767), 4096, 8),
+            -LINUX_EIO,
+        )
+        invalid_namespaces = (
+            namespace(nsze=0),
+            namespace(ncap=0),
+            namespace(nsze=100, ncap=101),
+            namespace(maximum_format=16),
+            namespace(maximum_format=0, format_index=1),
+            namespace(extended_metadata=True),
+            namespace(reserved_bits=0x20),
+            namespace(reserved_bits=0x40),
+            namespace(reserved_bits=0x80),
+            namespace(metadata_size=8),
+            namespace(data_size_shift=12),
+        )
+        for identify in invalid_namespaces:
+            with self.subTest(identify=identify[:32]):
+                self.assertEqual(
+                    linux_ext4_validate_nvme_namespace(identify, 4096, 8),
+                    -LINUX_EIO,
+                )
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(namespace(), 4096, 4), 32768
+        )
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(namespace(), 4096, 2), 32768
+        )
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(namespace(), 4096, 1), -LINUX_EIO
+        )
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(namespace(), 0, 8), -LINUX_EIO
+        )
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(namespace(), 1 << 63, 8), -LINUX_EIO
+        )
+        self.assertEqual(
+            linux_ext4_validate_nvme_namespace(namespace()[:-1], 4096, 8), -LINUX_EIO
+        )
 
     def test_ext4_block_to_lba_checks_filesystem_and_integer_bounds(self) -> None:
         self.assertEqual(linux_ext4_block_to_lba(0, 1, 3), 0)

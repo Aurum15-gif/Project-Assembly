@@ -4,6 +4,11 @@ M388 — open the ext4 root directory
 Implemented the first real directory-descriptor slice on top of the Stage 5
 ext4/NVMe cache.
 
+- NVMe initialization now identifies namespace 1 before issuing any I/O
+  queue commands. It requires a non-empty namespace, validates the active
+  formatted LBA entry (512-byte data, zero metadata, no extended metadata), and
+  caches NSZE. The ext4 mount rejects a filesystem whose complete block range
+  exceeds the namespace's logical-block count.
 - The boot-time ext4 walk now validates the root inode as a directory, retains
   its mode, uid/gid, link count, block count and size, and caches its first
   directory block. Root directory size must fit that one cached block. The
@@ -67,8 +72,10 @@ ext4/NVMe cache.
   regular-file slots in both opening orders, check that further opens return
   `EMFILE` without leaking an fd, and verify both a directory slot and the
   high-index regular-file slot are released and reused after close.
-- Host reference tests cover ext4 block-to-LBA bounds for 512/1024/2048/4096-byte
-  block shifts, filesystem-end boundaries and arithmetic overflow, alongside
+- Host reference tests validate NVMe Identify Namespace LBAF selection, reserved
+  and metadata settings, 512-byte LBA size, namespace activation, and ext4-volume
+  capacity boundaries. They also cover ext4 block-to-LBA bounds, filesystem-end
+  boundaries and arithmetic overflow, alongside
   inline extent entry counts/capacity, depth, logical start, initialized length,
   and nonzero physical start. They also cover relative openat, dot-prefixes, repeated
   separators, trailing-slash `ENOTDIR`, empty paths, missing prefixes, and a
@@ -93,11 +100,12 @@ A standalone Python reproduction of the dirent scan passed valid-hit, valid-miss
 malformed-hit, and malformed-miss cases. This probe is supplemental and is not
 a run of the repository reference-model test suite.
 
-A supplemental standalone Python probes passed 18 inline-extent assertions and
-13 block-to-LBA assertions, including the exact filesystem-end boundary,
-the supported 1024/2048/4096-byte ext4 block shifts, rejection of shift zero,
-filesystem block overflow, and 64-bit LBA conversion overflow. Dirent probes separately covered active-name byte/length
-and inode-range validation. These probes did not run the repository suite.
+A supplemental standalone Python probes passed 18 inline-extent assertions,
+13 block-to-LBA assertions and 22 namespace-format/capacity cases. The namespace
+cases cover active LBAF selection, reserved/extended-metadata rejection,
+required 512-byte data sectors, inactive/invalid capacity, and exact or
+excessive filesystem end boundaries. These probes did not run the repository
+reference-model test suite.
 
 Validation note: this environment has no local repository checkout, NASM,
 QEMU or OVMF. The new host tests, `make check`, native build and QEMU boot

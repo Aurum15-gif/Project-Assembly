@@ -3423,37 +3423,85 @@ kernel_idle:
     lea rdi, [rel serial_crlf]
     call arch_serial_write
 
-    ; M222: create I/O completion queue 1 and I/O submission queue 1 (physically
-    ; contiguous, polled, no interrupts), then read LBA 0 of namespace 1.
+    ; Identify Namespace 1 (CNS=0) before issuing I/O commands. This driver
+    ; uses 512-byte logical blocks and does not transfer per-LBA metadata.
     lea rdi, [rel nvme_admin_sq + 1 * 64]
-    mov dword [rdi + 0], (2 << 16) | NVME_ADMIN_CREATE_IO_CQ
+    mov dword [rdi + 0], (2 << 16) | NVME_ADMIN_IDENTIFY
+    mov dword [rdi + 4], 1                      ; NSID 1
+    lea rax, [rel nvme_identify_buffer]
+    mov [rdi + 24], rax
+    mov dword [rdi + 40], 0                     ; CNS=0: Identify Namespace
+    mov r8d, 2
+    lea rsi, [rel nvme_admin_cq + 1 * 16]
+    mov edx, 2
+    mov ecx, 0x1000                             ; admin SQ0 tail doorbell
+    call nvme_submit_and_poll
+    test eax, eax
+    jnz .nvme_admin_failed
+    mov dword [rbx + 0x1004], 2                 ; consume CQ entries 0-1
+
+    ; NSZE/NCAP must describe an active, non-empty namespace.
+    mov rax, [rel nvme_identify_buffer + NVME_NS_NSZE]
+    test rax, rax
+    jz .nvme_admin_failed
+    mov rcx, [rel nvme_identify_buffer + NVME_NS_NCAP]
+    test rcx, rcx
+    jz .nvme_admin_failed
+    cmp rcx, rax
+    ja .nvme_admin_failed
+    mov [rel nvme_namespace_lba_count], rax
+
+    ; NVMe 1.4 FLBAS[7:5] is reserved, and bit 4 selects extended metadata.
+    ; Require an active supported format with no metadata and 512-byte data.
+    movzx eax, byte [rel nvme_identify_buffer + NVME_NS_NLBAF]
+    cmp eax, NVME_NS_LBAF_COUNT_MAX - 1
+    ja .nvme_admin_failed
+    movzx ecx, byte [rel nvme_identify_buffer + NVME_NS_FLBAS]
+    test ecx, 0xF0
+    jnz .nvme_admin_failed
+    mov edx, ecx
+    and edx, 0x0F
+    cmp edx, eax                               ; active index <= NLBAF
+    ja .nvme_admin_failed
+    shl edx, 2
+    lea rsi, [rel nvme_identify_buffer + NVME_NS_LBAF]
+    add rsi, rdx
+    cmp word [rsi + NVME_NS_LBAF_METADATA], 0
+    jne .nvme_admin_failed
+    cmp byte [rsi + NVME_NS_LBAF_DATA_SIZE], 9
+    jne .nvme_admin_failed
+
+    ; M222: create I/O completion queue 1 and I/O submission queue 1.
+    ; The Identify Namespace command consumed admin SQ/CQ entry 1.
+    lea rdi, [rel nvme_admin_sq + 2 * 64]
+    mov dword [rdi + 0], (3 << 16) | NVME_ADMIN_CREATE_IO_CQ
     lea rax, [rel nvme_io_cq]
     mov [rdi + 24], rax
     mov dword [rdi + 40], ((NVME_IO_ENTRIES - 1) << 16) | 1
     mov dword [rdi + 44], 1                     ; physically contiguous, IEN=0
-    mov r8d, 2
-    lea rsi, [rel nvme_admin_cq + 1 * 16]
-    mov edx, 2
+    mov r8d, 3
+    lea rsi, [rel nvme_admin_cq + 2 * 16]
+    mov edx, 3
     mov ecx, 0x1000                             ; SQ0 tail doorbell
     call nvme_submit_and_poll
     test eax, eax
     jnz .nvme_admin_failed
-    mov dword [rbx + 0x1004], 2
+    mov dword [rbx + 0x1004], 3
 
-    lea rdi, [rel nvme_admin_sq + 2 * 64]
-    mov dword [rdi + 0], (3 << 16) | NVME_ADMIN_CREATE_IO_SQ
+    lea rdi, [rel nvme_admin_sq + 3 * 64]
+    mov dword [rdi + 0], (4 << 16) | NVME_ADMIN_CREATE_IO_SQ
     lea rax, [rel nvme_io_sq]
     mov [rdi + 24], rax
     mov dword [rdi + 40], ((NVME_IO_ENTRIES - 1) << 16) | 1
     mov dword [rdi + 44], (1 << 16) | 1         ; CQID 1, physically contiguous
-    mov r8d, 3
-    lea rsi, [rel nvme_admin_cq + 2 * 16]
-    mov edx, 3
+    mov r8d, 4
+    lea rsi, [rel nvme_admin_cq + 3 * 16]
+    mov edx, 4
     mov ecx, 0x1000
     call nvme_submit_and_poll
     test eax, eax
     jnz .nvme_admin_failed
-    mov dword [rbx + 0x1004], 3
+    mov dword [rbx + 0x1004], 4
     lea rdi, [rel serial_nvme_io_queues_ready]
     call arch_serial_write
 
@@ -5824,6 +5872,14 @@ ext4_read_hello:
     mov edx, 1
     shl edx, cl
     mov [rel ext4_lbas_per_block], edx
+    ; The complete ext4 volume must fit in namespace 1's 512-byte LBA range.
+    mov rax, [rel ext4_block_count]
+    mov ecx, [rel ext4_lbas_per_block]
+    mul rcx
+    test rdx, rdx
+    jnz .hello_fail_1
+    cmp rax, [rel nvme_namespace_lba_count]
+    ja .hello_fail_1
     ; The group descriptor table follows the superblock's block.
     mov esi, [rsi + EXT4_SB_FIRST_DATA_BLOCK]
     inc esi
@@ -14623,6 +14679,8 @@ nvme_mapping_end_status:
     resd 1
 alignb 8
 nvme_cap_value:
+    resq 1
+nvme_namespace_lba_count:
     resq 1
 nvme_map_page_physical:
     resq 1

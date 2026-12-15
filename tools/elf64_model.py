@@ -1245,6 +1245,42 @@ def linux_ext4_dir_stat_bytes(opened: BootstrapDirectory) -> bytes:
     return bytes(buf)
 
 
+def linux_ext4_validate_nvme_namespace(
+    identify_data: bytes,
+    filesystem_block_count: int,
+    lbas_per_filesystem_block: int,
+) -> int:
+    """Return NSZE when namespace format/capacity can host the ext4 volume."""
+    if len(identify_data) != 4096:
+        return -LINUX_EIO
+    if not 0 < filesystem_block_count <= 0xFFFFFFFFFFFFFFFF:
+        return -LINUX_EIO
+    if lbas_per_filesystem_block not in (2, 4, 8):
+        return -LINUX_EIO
+    namespace_size = int.from_bytes(identify_data[0:8], "little")
+    namespace_capacity = int.from_bytes(identify_data[8:16], "little")
+    if not namespace_size or not namespace_capacity or namespace_capacity > namespace_size:
+        return -LINUX_EIO
+    maximum_format = identify_data[25]
+    if maximum_format > 15:
+        return -LINUX_EIO
+    formatted_lba = identify_data[26]
+    if formatted_lba & 0xF0:  # reserved bits or extended metadata
+        return -LINUX_EIO
+    format_index = formatted_lba & 0x0F
+    if format_index > maximum_format:
+        return -LINUX_EIO
+    format_offset = 128 + format_index * 4
+    metadata_size = int.from_bytes(identify_data[format_offset:format_offset + 2], "little")
+    data_size_shift = identify_data[format_offset + 2]
+    if metadata_size != 0 or data_size_shift != 9:
+        return -LINUX_EIO
+    filesystem_lbas = filesystem_block_count * lbas_per_filesystem_block
+    if filesystem_lbas > 0xFFFFFFFFFFFFFFFF or filesystem_lbas > namespace_size:
+        return -LINUX_EIO
+    return namespace_size
+
+
 def linux_ext4_block_to_lba(
     block: int,
     block_count: int,
