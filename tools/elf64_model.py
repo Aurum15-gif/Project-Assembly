@@ -1158,6 +1158,32 @@ EXT4_EXTENT_INITIALIZED_MAX = 0x8000
 EXT4_BLOCK_NUMBER_MAX = 0x0000FFFFFFFFFFFF
 
 
+def ext4_filesystem_block_to_lba(
+    filesystem_block: int,
+    filesystem_block_count: int,
+    lba_shift: int,
+) -> int:
+    """Convert a bounded ext4 filesystem block to its first 512-byte NVMe LBA."""
+    if (
+        isinstance(filesystem_block_count, bool)
+        or not isinstance(filesystem_block_count, int)
+        or not 0 < filesystem_block_count <= 0xFFFFFFFFFFFFFFFF
+    ):
+        raise ValueError("filesystem block count must be a nonzero unsigned 64-bit integer")
+    if (
+        isinstance(filesystem_block, bool)
+        or not isinstance(filesystem_block, int)
+        or not 0 <= filesystem_block <= 0xFFFFFFFFFFFFFFFF
+        or filesystem_block >= filesystem_block_count
+    ):
+        raise ValueError("filesystem block is outside s_blocks_count")
+    if isinstance(lba_shift, bool) or not isinstance(lba_shift, int) or not 0 <= lba_shift <= 3:
+        raise ValueError("ext4 block-to-LBA shift must be between zero and three")
+    if filesystem_block > (0xFFFFFFFFFFFFFFFF >> lba_shift):
+        raise ValueError("filesystem block to NVMe LBA conversion overflows")
+    return filesystem_block << lba_shift
+
+
 def ext4_map_extent_leaf_block(
     inode_i_block: bytes | bytearray | memoryview,
     logical_block: int,
