@@ -252,6 +252,7 @@ from elf64_model import (
     linux_ext4_inode_location,
     linux_ext4_inode_owner_ids,
     linux_ext4_validate_incompat_features,
+    linux_ext4_validate_creator_os,
     linux_ext4_block_to_lba,
     linux_ext4_validate_nvme_namespace,
     linux_ext4_root_lookup,
@@ -3340,6 +3341,14 @@ class BootstrapSyscallTests(unittest.TestCase):
         for tree in invalid_trees:
             with self.subTest(tree=tree):
                 self.assertEqual(linux_ext4_first_extent_block(tree), -LINUX_EIO)
+
+    def test_ext4_requires_linux_creator_for_uid_gid_osd2(self) -> None:
+        self.assertEqual(linux_ext4_validate_creator_os(0), 0)
+        for creator_os in (1, 2, 3, 4, 0xFFFFFFFF):
+            with self.subTest(creator_os=creator_os):
+                self.assertEqual(linux_ext4_validate_creator_os(creator_os), -LINUX_EIO)
+        self.assertEqual(linux_ext4_validate_creator_os(-1), -LINUX_EIO)
+        self.assertEqual(linux_ext4_validate_creator_os(1 << 32), -LINUX_EIO)
 
     def test_ext4_rejects_unimplemented_incompat_features(self) -> None:
         # CSUM_SEED changes metadata checksum seeding, not data layout.
