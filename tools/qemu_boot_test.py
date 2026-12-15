@@ -684,20 +684,39 @@ def nvme_image_path(directory: Path) -> Path:
     return directory / "nvme-test.img"
 
 
-def prepare_nvme_image(directory: Path) -> Path:
-    """Expand the ext4 fixture and stamp the LBA 0 signature.
+def prepare_nvme_image(directory: Path, source_image: Path | None = None) -> Path:
+    """Prepare the NVMe image, optionally copying a caller-built ext4 image.
 
     The fixture uses 4-KiB ext4 blocks, so bytes 0-1023 are boot padding that
     ext4 never reads: LBA 0 carries the read signature and LBA 1 is the
     kernel's write/readback scratch block. The superblock starts at LBA 2.
+    Caller images are copied before stamping, so their source remains intact.
     """
-    import gzip
-
     directory.mkdir(parents=True, exist_ok=True)
     image = nvme_image_path(directory)
-    data = bytearray(gzip.decompress(NVME_EXT4_FIXTURE.read_bytes()))
-    data[: len(NVME_IMAGE_SIGNATURE)] = NVME_IMAGE_SIGNATURE
-    image.write_bytes(bytes(data))
+    if source_image is None:
+        import gzip
+
+        data = bytearray(gzip.decompress(NVME_EXT4_FIXTURE.read_bytes()))
+        data[: len(NVME_IMAGE_SIGNATURE)] = NVME_IMAGE_SIGNATURE
+        image.write_bytes(bytes(data))
+        return image
+
+    if source_image.is_symlink():
+        raise ValueError("NVMe source image must not be a symbolic link")
+    source = source_image.resolve(strict=True)
+    if not source.is_file():
+        raise ValueError("NVMe source image is not a regular file")
+    if source.stat().st_size != 16 * 1024 * 1024:
+        raise ValueError("NVMe source image must be exactly 16 MiB")
+    if source == image.resolve():
+        raise ValueError("NVMe source and prepared image must be different files")
+    if image.exists() and os.path.samefile(source, image):
+        raise ValueError("NVMe source and prepared image must be different files")
+
+    shutil.copyfile(source, image)
+    with image.open("r+b") as stream:
+        stream.write(NVME_IMAGE_SIGNATURE)
     return image
 
 
@@ -778,6 +797,7 @@ def run_boot_test(
     stderr_log: Path,
     timeout_seconds: float = 60.0,
     process_env: Mapping[str, str] | None = None,
+    nvme_image: Path | None = None,
 ) -> BootTestResult:
     """Run QEMU until the kernel reaches idle, halts, exits, or times out."""
     serial_log = serial_log.resolve()
@@ -818,7 +838,7 @@ def run_boot_test(
             vars_copy = Path(temporary_directory) / "OVMF_VARS.fd"
             shutil.copyfile(ovmf_vars, vars_copy)
             serial_log.write_text("", encoding="utf-8")
-            prepare_nvme_image(serial_log.parent)
+            prepare_nvme_image(serial_log.parent, nvme_image)
             command = build_qemu_command(qemu_path, esp, ovmf_code, vars_copy, serial_log)
             with stderr_log.open("wb") as stderr_stream:
                 process = subprocess.Popen(
@@ -857,8 +877,8 @@ def run_boot_test(
                         time.sleep(0.05)
                 finally:
                     _stop_process(process)
-    except OSError as exc:
-        return BootTestResult(False, "LAUNCH_ERROR", str(exc), serial_log, stderr_log)
+    except (OSError, ValueError) as exc:
+        return BootTestResult(False, "INVALID", str(exc), serial_log, stderr_log)
 
 
 def main() -> int:

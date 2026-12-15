@@ -396,3 +396,4 @@ Notes:
 | M381 | creat: path read then ENOENT/EFAULT, like open (no writable filesystem yet) | main commits |
 | M382 | stat/lstat: path read then ENOENT/EFAULT (no filesystem yet) | main commits |
 | M383 | getitimer: which ≤ 2, writable 32-byte itimerval (EFAULT), reads all-zero since no interval timer is armed | main commits |
+| M384 | Pin/build static x86-64 BusyBox 1.37.0; generate ext4 NVMe image with `/bin/busybox` and a scripted shell test; add opt-in QEMU runner that records BUSYBOX_NOT_RUN until ext4 path lookup and execve are implemented | in progress |
