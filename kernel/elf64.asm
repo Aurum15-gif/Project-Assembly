@@ -2623,8 +2623,8 @@ kernel_elf64_test_image:
     dq 0x1000
     dq 0x0000000000400000
     dq 0
-    dq 9
-    dq 16
+    dq ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE
+    dq ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE
     dq 0x1000
 
     ; Second PT_LOAD is writable BSS-only memory: no file bytes, 16 runtime
@@ -2650,9 +2650,23 @@ kernel_elf64_test_image:
     dq ELF64_PAGE_SIZE
 
     times (0x1000 - ($ - kernel_elf64_test_image)) db 0
-    ; mov eax,42; int 0x80; ud2. The syscall handler validates the saved
-    ; user frame and returns to a kernel continuation after restoring CR3.
-    db 0xB8, ELF64_BOOTSTRAP_TEST_EXIT_CODE, 0, 0, 0, 0xCD, 0x80, 0x0F, 0x0B
+    ; mov eax,1; mov edi,hello; mov esi,7; int 0x80
+    ; mov eax,60; mov edi,42; int 0x80; ud2
+    ; The first gate writes the exact user RX buffer; the second exits.
+    db 0xB8
+    dd ELF64_BOOTSTRAP_TEST_WRITE_SYSCALL
+    db 0xBF
+    dd ELF64_BOOTSTRAP_TEST_HELLO_VA
+    db 0xBE
+    dd ELF64_BOOTSTRAP_TEST_HELLO_LENGTH
+    db 0xCD, 0x80
+    db 0xB8
+    dd ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL
+    db 0xBF
+    dd ELF64_BOOTSTRAP_TEST_EXIT_CODE
+    db 0xCD, 0x80, 0x0F, 0x0B
+    times (ELF64_BOOTSTRAP_TEST_HELLO_VA - ELF64_BOOTSTRAP_TEST_ENTRY_VA - ($ - kernel_elf64_test_image - 0x1000)) db 0
+    db 'hello', 13, 10, 0
 kernel_elf64_test_image_end:
 
 section .bss nobits alloc noexec write align=16

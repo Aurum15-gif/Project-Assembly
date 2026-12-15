@@ -552,10 +552,19 @@ class KernelStartupContractTests(unittest.TestCase):
             "BSP_USER_SYSCALL_VECTOR",
             "IRQ_FRAME_CS_OFFSET",
             "IRQ_FRAME_SS_OFFSET",
-            "ELF64_BOOTSTRAP_TEST_SYSCALL_RETURN_RIP",
+            "IRQ_FRAME_RDI_OFFSET",
+            "IRQ_FRAME_RSI_OFFSET",
+            "ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP",
+            "ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP",
+            "ELF64_BOOTSTRAP_TEST_WRITE_SYSCALL",
+            "ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL",
+            "ELF64_BOOTSTRAP_TEST_HELLO_VA",
+            "ELF64_BOOTSTRAP_TEST_HELLO_LENGTH",
             "ELF64_BOOTSTRAP_STACK_FRAME_OFFSET",
             "IRQ_FRAME_RAX_OFFSET",
             "ELF64_PROCESS_STATE_RETAINED_FLAGS",
+            "kernel_user_write_count",
+            "call arch_serial_write",
             "kernel_root_physical",
             "kernel_user_exit_return",
         ):
@@ -570,13 +579,33 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("ELF64_PROCESS_STATE_FLAG_USER_ROUNDTRIP_VALID", continuation)
         self.assertIn("ELF64_BOOTSTRAP_TEST_EXIT_CODE", SOURCE)
         self.assertIn("ELF64_PROCESS_STATE_ROUNDTRIP_FLAGS", ELF64_ABI)
+        self.assertIn("cmp dword [rdi], 0x6C6C6568", handler)
+        self.assertIn("cmp byte [rdi + 4], 0x6F", handler)
+        self.assertIn("cmp byte [rdi + 5], 13", handler)
+        self.assertIn("cmp byte [rdi + 6], 10", handler)
+        self.assertIn("cmp byte [rdi + 7], 0", handler)
+        self.assertIn("mov qword [rbx + IRQ_FRAME_RAX_OFFSET], ELF64_BOOTSTRAP_TEST_HELLO_LENGTH", handler)
+        self.assertIn("cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], ELF64_BOOTSTRAP_TEST_EXIT_CODE", handler)
+        self.assertIn("cmp qword [rel kernel_user_write_count], 1", handler)
 
-    def test_initial_user_fixture_requests_only_the_validated_exit_vector(self) -> None:
+    def test_initial_user_fixture_prints_hello_then_requests_exit(self) -> None:
         fixture = ELF64_ASM.split("kernel_elf64_test_image:", 1)[1].split(
             "kernel_elf64_test_image_end:", 1
         )[0]
-        self.assertIn("db 0xB8, ELF64_BOOTSTRAP_TEST_EXIT_CODE, 0, 0, 0, 0xCD, 0x80, 0x0F, 0x0B", fixture)
-        self.assertIn("ELF64_BOOTSTRAP_TEST_SYSCALL_RETURN_RIP", ELF64_ABI)
+        for token in (
+            "ELF64_BOOTSTRAP_TEST_WRITE_SYSCALL",
+            "ELF64_BOOTSTRAP_TEST_HELLO_VA",
+            "ELF64_BOOTSTRAP_TEST_HELLO_LENGTH",
+            "ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL",
+            "ELF64_BOOTSTRAP_TEST_EXIT_CODE",
+            "db 'hello', 13, 10, 0",
+        ):
+            self.assertIn(token, fixture)
+        self.assertIn("ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE", ELF64_ABI)
+        self.assertIn("ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP", ELF64_ABI)
+        self.assertIn("ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP", ELF64_ABI)
+        self.assertIn("cmp qword [rel kernel_user_write_count], 1", SOURCE)
+        self.assertIn("serial_kernel_elf64_user_hello_ready", SOURCE)
 
     def test_private_gdt_clears_inherited_fs_gs_selectors(self) -> None:
         init = DESCRIPTORS.split("arch_init_descriptors:", 1)[1].split(

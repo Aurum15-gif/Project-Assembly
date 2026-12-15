@@ -50,10 +50,18 @@
 %define ELF64_AT_PAGESZ                      6
 %define ELF64_AT_ENTRY                       9
 
-; M211's fixed boot fixture returns through vector 0x80 after this short
-; user-mode instruction sequence; it is a transition smoke, not an ELF ABI.
-%define ELF64_BOOTSTRAP_TEST_EXIT_CODE          42
-%define ELF64_BOOTSTRAP_TEST_SYSCALL_RETURN_RIP  (0x0000000000400000 + 7)
+; M212's fixed ET_EXEC fixture uses a deliberately narrow vector-0x80 ABI:
+; write the known read-only hello buffer once, then exit with status 42.
+%define ELF64_BOOTSTRAP_TEST_ENTRY_VA            0x0000000000400000
+%define ELF64_BOOTSTRAP_TEST_WRITE_SYSCALL       1
+%define ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP    (ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x11)
+%define ELF64_BOOTSTRAP_TEST_HELLO_VA            (ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x40)
+%define ELF64_BOOTSTRAP_TEST_HELLO_LENGTH        7
+%define ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES    8 ; "hello CR LF NUL"
+%define ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL        60
+%define ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP     (ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x1D)
+%define ELF64_BOOTSTRAP_TEST_EXIT_CODE           42
+%define ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE      (0x40 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES)
 
 %if (ELF64_BOOTSTRAP_STACK_BASE & ELF64_PAGE_MASK) != 0
     %error "bootstrap user-stack base must be page-aligned"

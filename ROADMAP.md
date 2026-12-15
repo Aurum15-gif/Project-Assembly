@@ -136,7 +136,16 @@ transition is restricted to a sole online BSP with no TLB-IPI sender. The
 process state remains not activation-ready for general scheduling, and no
 general syscall ABI is exposed.
 
-Stage 4 remains incomplete until a static ELF prints "hello" and exits.
+M212 changes the fixed static fixture to issue a bounded write request for
+the exact `hello\r\n` buffer embedded in its user RX segment, then an exit
+request with status 42. The vector-0x80 handler rejects all other pointers,
+lengths, return sites, duplicate writes, and out-of-order exit calls. QEMU
+READY now requires the literal output before the CPL3 round-trip and hello/exit
+proof markers. This remains a fixture-only ABI; it is not the Linux syscall
+ABI, a general user-buffer writer, or a process scheduler.
+
+Stage 4 remains incomplete until the automated QEMU boot test confirms that a
+static ELF prints "hello" and exits.
 
 ## Rules for every stage
 

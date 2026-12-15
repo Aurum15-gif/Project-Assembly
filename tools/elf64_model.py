@@ -34,6 +34,19 @@ ELF64_AT_NULL = 0
 ELF64_AT_PAGESZ = 6
 ELF64_AT_ENTRY = 9
 ELF64_BOOTSTRAP_ARGV0 = b"hello\x00"
+ELF64_BOOTSTRAP_TEST_ENTRY_VA = 0x400000
+ELF64_BOOTSTRAP_TEST_WRITE_SYSCALL = 1
+ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x11
+ELF64_BOOTSTRAP_TEST_HELLO_VA = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x40
+ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT = b"hello\r\n"
+ELF64_BOOTSTRAP_TEST_HELLO_BUFFER = ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT + b"\x00"
+ELF64_BOOTSTRAP_TEST_HELLO_LENGTH = len(ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
+ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL = 60
+ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x1D
+ELF64_BOOTSTRAP_TEST_EXIT_CODE = 42
+ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES = 8
+ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x40 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES
+
 ELF64_PAGE_PLAN_FLAG_VALID = 1
 ELF64_PAGE_MAP_USER = 1 << 0
 ELF64_PAGE_MAP_WRITE = 1 << 1
@@ -641,3 +654,71 @@ def materialize_page_backing(image: bytes | bytearray | memoryview, plan: PagePl
         raise ElfPlanError(ELF64_STATUS_INVALID, "ELF64 total page count disagrees with segments")
     return tuple(extents)
 
+
+@dataclass(frozen=True)
+class BootstrapSyscallResult:
+    accepted: bool
+    return_value: int | None = None
+    output: bytes = b""
+    exit_status: int | None = None
+
+
+@dataclass
+class BootstrapSyscallState:
+    """Reference model for the fixed M212 write-then-exit bootstrap ABI."""
+
+    write_count: int = 0
+    exited: bool = False
+    exit_status: int | None = None
+
+    def dispatch(
+        self,
+        *,
+        syscall_number: int,
+        arg0: int,
+        arg1: int,
+        return_rip: int,
+        user_rsp: int,
+        expected_rsp: int,
+        process_root_pa: int,
+        live_cr3: int,
+        user_buffer: bytes = b"",
+    ) -> BootstrapSyscallResult:
+        if (
+            self.exited
+            or expected_rsp <= 0
+            or user_rsp != expected_rsp
+            or process_root_pa <= 0
+            or (live_cr3 & ~0xFFF) != process_root_pa
+            or (live_cr3 & 0xFFF) != 0
+        ):
+            return BootstrapSyscallResult(False)
+
+        if syscall_number == ELF64_BOOTSTRAP_TEST_WRITE_SYSCALL:
+            if (
+                return_rip != ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP
+                or self.write_count != 0
+                or arg0 != ELF64_BOOTSTRAP_TEST_HELLO_VA
+                or arg1 != ELF64_BOOTSTRAP_TEST_HELLO_LENGTH
+                or user_buffer != ELF64_BOOTSTRAP_TEST_HELLO_BUFFER
+            ):
+                return BootstrapSyscallResult(False)
+            self.write_count = 1
+            return BootstrapSyscallResult(
+                True,
+                return_value=ELF64_BOOTSTRAP_TEST_HELLO_LENGTH,
+                output=ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT,
+            )
+
+        if syscall_number == ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL:
+            if (
+                return_rip != ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP
+                or arg0 != ELF64_BOOTSTRAP_TEST_EXIT_CODE
+                or self.write_count != 1
+            ):
+                return BootstrapSyscallResult(False)
+            self.exited = True
+            self.exit_status = arg0
+            return BootstrapSyscallResult(True, return_value=0, exit_status=arg0)
+
+        return BootstrapSyscallResult(False)

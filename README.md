@@ -2,34 +2,29 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — M211: controlled CPL3 entry and exit (in progress, Stage 4)
+## Current milestone — M212: static ELF hello and exit (in progress, Stage 4)
 
-M211 performs a bounded privilege-transition smoke using the retained M210
-process root. The IDT has exactly one DPL3 interrupt gate: vector `0x80`.
-The fixture executes `mov eax,42; int 0x80`; its handler validates the saved
-user CS/SS, RIP, RSP and exit value, then rewrites IRETQ to a CPL0 continuation.
-Only after IRETQ has left interrupt context does that continuation acquire the
-root-set mutation lock and switch back to the kernel root. The BSP-only root
-switch reloads CR3 with PCID 0, flushes global translations through CR4.PGE
-when enabled, and updates both root descriptors, lifecycle flags, and the BSP
-CPU-root record.
+M212 extends the M211 BSP-only CPL3 round trip into a real user-output smoke.
+The static ET_EXEC fixture now invokes vector `0x80` twice: first to write the
+fixed `hello\r\n` buffer from its user RX segment, then to exit with status
+42. The kernel validates the user CS/SS, exact syscall return RIPs, initial
+RSP, syscall numbers and arguments, live process-root CR3, and every byte of
+the fixed NUL-terminated output buffer. The write is limited to one call and
+returns the exact byte count in RAX. Exit is rejected until that write
+succeeds.
 
-The process root is entered only while the BSP is the sole online CPU and no
-TLB-IPI transport is installed. It is inactive again after the smoke, with its
-flush-required state preserved. The one-shot exit marker is required by the
-QEMU READY gate. This is not a general syscall ABI, multi-CPU address-space
-switch, scheduler process object, or hello-world output path. The process state
-remains marked not activation-ready for general execution.
+The vector handler remains outside the shared root-set mutation lock. The
+write emits the verified user buffer through the bounded COM1 writer; the exit
+rewrites IRETQ to the CPL0 continuation, which switches back to the kernel
+root and only then publishes success. The QEMU READY contract requires the
+literal `hello\r\n` output before the CPL3/exit proof markers. Missing output
+or either success marker keeps boot incomplete.
 
-M210 supplies the foundation: a four-page (16-KiB) zero-fill user stack at
-`0x70000000`, a non-present lower guard page, and a 16-byte-aligned top at
-`0x70004000`. The initial SysV AMD64 stack contains argc=1, argv[0]="hello",
-an empty envp, and AT_PAGESZ/AT_ENTRY/AT_NULL. The retained process root has
-user RX and RW+NX image/stack mappings plus verified supervisor direct-map and
-boot-continuity mappings. Its stack remains a boot-fixture PT_LOAD owned as
-PAGE_OWNER_USER_IMAGE, not a reusable stack allocator.
-
-Stage 4 remains incomplete until a static ELF prints `hello` and exits.
+This is still a fixed bootstrap ABI, not Linux `write(1,...)`, a general
+syscall interface, or an arbitrary-user-buffer implementation. The process
+state is not scheduler-ready and the root switch remains restricted to one
+online BSP before AP admission. Stage 4 is not marked complete until the
+automated QEMU boot test has demonstrated the user output and exit.
 
 ## Latest completed milestone — M210: prepare retained bootstrap process root (Stage 4)
 

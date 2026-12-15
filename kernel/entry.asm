@@ -3019,9 +3019,9 @@ kernel_idle:
     jne .elf64_plan_failed
     cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.virtual_address], 0x400000
     jne .elf64_plan_failed
-    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.file_size], 9
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.file_size], ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE
     jne .elf64_plan_failed
-    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.memory_size], 16
+    cmp qword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.memory_size], ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE
     jne .elf64_plan_failed
     cmp dword [rel kernel_elf64_test_plan + ELF64_LOAD_PLAN.segments + ELF64_LOAD_SEGMENT.flags], (ELF64_PF_R | ELF64_PF_X)
     jne .elf64_plan_failed
@@ -3357,17 +3357,22 @@ kernel_idle:
     cmp qword [rax + PAGING_SPACE_INFO.activation_generation], 0
     je .elf64_cpl3_transition_failed
 
-    ; Execute the fixed ET_EXEC smoke at CPL3. Its only allowed operation is
-    ; vector 0x80 with exit code 42; its handler rewrites IRETQ to a CPL0
-    ; continuation, which reloads the kernel root outside interrupt context.
+    ; Execute the fixed ET_EXEC smoke at CPL3: one bounded hello write
+    ; followed by exit status 42 through vector 0x80. Its exit handler rewrites
+    ; IRETQ to a CPL0 continuation, which restores the kernel root.
     call kernel_enter_user_smoke
     cmp eax, ELF64_BOOTSTRAP_TEST_EXIT_CODE
     jne .elf64_cpl3_transition_failed
     cmp qword [rel kernel_user_exit_count], 1
     jne .elf64_cpl3_transition_failed
+    cmp qword [rel kernel_user_write_count], 1
+    jne .elf64_cpl3_transition_failed
     cmp dword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.flags], ELF64_PROCESS_STATE_ROUNDTRIP_FLAGS
     jne .elf64_cpl3_transition_failed
     lea rdi, [rel serial_kernel_elf64_cpl3_roundtrip_ready]
+    call arch_serial_write
+
+    lea rdi, [rel serial_kernel_elf64_user_hello_ready]
     call arch_serial_write
 
     ; Verify IRETQ restores every interrupted GPR, the exact stack pointer,
@@ -5674,8 +5679,9 @@ kernel_user_exit_return:
     pop rbx
     ret
 
-; RDI=normalized IRQ_FRAME *. Accept only the single expected user exit, verify
-; the live process CR3, and switch back to the kernel root before editing IRETQ.
+; RDI=normalized IRQ_FRAME *. Accept the one fixed stdout write and exit
+; sequence from the static fixture. The write reads only its verified RX buffer;
+; the exit rewrites IRETQ to the DPL0 root-restoration continuation.
 kernel_user_exit_handler:
     test rdi, rdi
     jz .user_exit_invalid_nostack
@@ -5694,11 +5700,7 @@ kernel_user_exit_handler:
     jne .user_exit_invalid
     cmp qword [rbx + IRQ_FRAME_SS_OFFSET], BSP_USER_DS_SELECTOR
     jne .user_exit_invalid
-    cmp qword [rbx + IRQ_FRAME_RIP_OFFSET], ELF64_BOOTSTRAP_TEST_SYSCALL_RETURN_RIP
-    jne .user_exit_invalid
     cmp qword [rbx + IRQ_FRAME_RSP_OFFSET], (ELF64_BOOTSTRAP_STACK_BASE + ELF64_BOOTSTRAP_STACK_FRAME_OFFSET)
-    jne .user_exit_invalid
-    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], ELF64_BOOTSTRAP_TEST_EXIT_CODE
     jne .user_exit_invalid
     cmp qword [rel kernel_user_exit_count], 0
     jne .user_exit_invalid
@@ -5715,18 +5717,56 @@ kernel_user_exit_handler:
     cmp dword [r12 + PAGING_SPACE_INFO.flags], (PAGING_SPACE_FLAG_VALID | PAGING_SPACE_FLAG_SEALED | PAGING_SPACE_FLAG_EVER_ACTIVATED)
     jne .user_exit_invalid
 
-    ; Require the retained kernel-root destination before returning from the
-    ; interrupt. The serialized CR3 switch itself runs in the DPL0 continuation
-    ; after IRETQ has left interrupt context.
+    ; Require the retained kernel-root destination before accepting either ABI call.
     cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set], 0
     je .user_exit_invalid
     cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical], 0
     je .user_exit_invalid
 
-    ; Save the user status and rewrite IRETQ to a DPL0 continuation. The latter
-    ; performs the BSP-only root switch, updates the SMP inventory, and returns
-    ; to the saved startup stack only after the kernel root is live again.
-    mov rax, [rbx + IRQ_FRAME_RAX_OFFSET]
+    ; The first and only call writes this exact NUL-terminated buffer. The
+    ; buffer lives in the user RX PT_LOAD; verify its bytes before reading it
+    ; in CPL0, then return the exact count in the saved RAX register.
+    cmp qword [rbx + IRQ_FRAME_RIP_OFFSET], ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP
+    jne .user_exit_check_exit
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], ELF64_BOOTSTRAP_TEST_WRITE_SYSCALL
+    jne .user_exit_invalid
+    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], ELF64_BOOTSTRAP_TEST_HELLO_VA
+    jne .user_exit_invalid
+    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], ELF64_BOOTSTRAP_TEST_HELLO_LENGTH
+    jne .user_exit_invalid
+    cmp qword [rel kernel_user_write_count], 0
+    jne .user_exit_invalid
+    mov rdi, ELF64_BOOTSTRAP_TEST_HELLO_VA
+    cmp dword [rdi], 0x6C6C6568       ; "hell"
+    jne .user_exit_invalid
+    cmp byte [rdi + 4], 0x6F       ; "o"
+    jne .user_exit_invalid
+    cmp byte [rdi + 5], 13             ; CR
+    jne .user_exit_invalid
+    cmp byte [rdi + 6], 10             ; LF
+    jne .user_exit_invalid
+    cmp byte [rdi + 7], 0              ; NUL
+    jne .user_exit_invalid
+    call arch_serial_write
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], ELF64_BOOTSTRAP_TEST_HELLO_LENGTH
+    inc qword [rel kernel_user_write_count]
+    xor eax, eax
+    jmp .user_exit_return
+
+.user_exit_check_exit:
+    ; Exit is accepted only after the exact hello write has completed.
+    cmp qword [rbx + IRQ_FRAME_RIP_OFFSET], ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP
+    jne .user_exit_invalid
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL
+    jne .user_exit_invalid
+    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], ELF64_BOOTSTRAP_TEST_EXIT_CODE
+    jne .user_exit_invalid
+    cmp qword [rel kernel_user_write_count], 1
+    jne .user_exit_invalid
+
+    ; IRETQ first leaves interrupt context. Root restoration and root-set
+    ; mutation happen later in kernel_user_exit_return on the TSS RSP0 stack.
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov [rel kernel_user_exit_status], rax
     mov qword [rbx + IRQ_FRAME_CS_OFFSET], BSP_KERNEL_CS_SELECTOR
     lea rax, [rel kernel_user_exit_return]
@@ -5788,11 +5828,13 @@ serial_kernel_elf64_initial_stack_diag_stage:
 serial_kernel_elf64_backing_failed:
     db 'Project Assembly: ELF64 physical backing population failed; status (hex): ', 0
 serial_kernel_elf64_process_map_ready:
-    db 'Project Assembly: ELF64 process root has verified supervisor direct-map and boot-continuity mappings plus user image and guarded stack; CR3 unchanged; CPL3 remains disabled', 13, 10, 0
+    db 'Project Assembly: ELF64 process root has verified supervisor direct-map and boot-continuity mappings plus user image and guarded stack; CPL3 smoke follows', 13, 10, 0
 serial_kernel_elf64_user_stack_ready:
     db 'Project Assembly: ELF64 user stack verified as 16 KiB RW+NX with a non-present lower guard page and 16-byte-aligned top', 13, 10, 0
 serial_kernel_elf64_cpl3_roundtrip_ready:
     db 'Project Assembly: ELF64 CPL3 entry and vector-0x80 exit returned to the kernel root; status 42 verified', 13, 10, 0
+serial_kernel_elf64_user_hello_ready:
+    db 'Project Assembly: ELF64 user fixture wrote hello to serial and exited with status 42', 13, 10, 0
 serial_kernel_elf64_cpl3_roundtrip_failed:
     db 'Project Assembly: ELF64 CPL3 entry/exit transition failed; status (hex): ', 0
 serial_kernel_elf64_process_map_failed:
@@ -6860,6 +6902,8 @@ kernel_user_return_rsp:
 kernel_user_exit_status:
     resq 1
 kernel_user_exit_count:
+    resq 1
+kernel_user_write_count:
     resq 1
 alignb 16
 kernel_stack_bottom:

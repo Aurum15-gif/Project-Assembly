@@ -46,9 +46,11 @@ ELF64_PLAN_READY_MARKER = "Project Assembly: ELF64 static executable load-plan v
 ELF64_PAGE_PLAN_READY_MARKER = "Project Assembly: ELF64 page-granular mapping plan passed; ELF segment pages not mapped yet"
 ELF64_BACKING_READY_MARKER = "Project Assembly: ELF64 image pages allocated, verified, zeroed and populated; still supervisor-only"
 ELF64_BACKING_FAILED_MARKER = "Project Assembly: ELF64 physical backing population failed; status (hex):"
-ELF64_PROCESS_MAP_READY_MARKER = "Project Assembly: ELF64 process root has verified supervisor direct-map and boot-continuity mappings plus user image and guarded stack; CR3 unchanged; CPL3 remains disabled"
+ELF64_PROCESS_MAP_READY_MARKER = "Project Assembly: ELF64 process root has verified supervisor direct-map and boot-continuity mappings plus user image and guarded stack; CPL3 smoke follows"
 ELF64_USER_STACK_READY_MARKER = "Project Assembly: ELF64 user stack verified as 16 KiB RW+NX with a non-present lower guard page and 16-byte-aligned top"
+ELF64_USER_HELLO_OUTPUT = "hello\r\n"
 ELF64_CPL3_READY_MARKER = "Project Assembly: ELF64 CPL3 entry and vector-0x80 exit returned to the kernel root; status 42 verified"
+ELF64_USER_HELLO_READY_MARKER = "Project Assembly: ELF64 user fixture wrote hello to serial and exited with status 42"
 ELF64_CPL3_FAILED_MARKER = "Project Assembly: ELF64 CPL3 entry/exit transition failed; status (hex):"
 ELF64_INITIAL_STACK_READY_MARKER = "Project Assembly: ELF64 initial user stack frame verified: argc=1 argv[0]=hello envp=empty auxv=AT_PAGESZ,AT_ENTRY,AT_NULL RSP aligned"
 ELF64_INITIAL_STACK_FAILED_MARKER = "Project Assembly: ELF64 initial user stack frame preparation failed; status (hex): "
@@ -113,7 +115,9 @@ BOOT_PROGRESS_MARKERS = (
     ELF64_INITIAL_STACK_READY_MARKER,
     ELF64_PROCESS_MAP_READY_MARKER,
     ELF64_USER_STACK_READY_MARKER,
+    ELF64_USER_HELLO_OUTPUT,
     ELF64_CPL3_READY_MARKER,
+    ELF64_USER_HELLO_READY_MARKER,
     "Project Assembly: recoverable breakpoint exception preserved all GPRs, RSP, and DF/IF RFLAGS through IRETQ",
     "Project Assembly: software interrupt vector 32 frame, error-code, IF-clear, dispatch, duplicate-registration, and IRET smoke passed",
     "Project Assembly: APIC timer ticks counted on serial for 1 s:",
@@ -701,8 +705,13 @@ def _stop_process(process: subprocess.Popen[bytes]) -> None:
 
 
 def _read_log(path: Path) -> str:
+    """Read serial bytes without universal-newline conversion.
+
+    User-mode output assertions include CRLF bytes, so preserve the exact
+    serial stream while still replacing invalid UTF-8 for diagnostics.
+    """
     try:
-        return path.read_text(encoding="utf-8", errors="replace")
+        return path.read_bytes().decode("utf-8", errors="replace")
     except FileNotFoundError:
         return ""
 

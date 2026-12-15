@@ -176,6 +176,33 @@ exceptions, a scheduler process object, or a hello-printing test. The retained
 process state remains marked not activation-ready for general scheduling.
 Stage 4 remains incomplete until a static ELF prints `hello` and exits.
 
+## M212 user ELF hello output and exit (in progress)
+
+M212 replaces the status-only fixture with a small write-then-exit program.
+The RX PT_LOAD contains the instruction sequence and a NUL-terminated
+`hello\r\n` buffer at `0x400040`. The executable file/memory extent is
+expanded to include those bytes. The fixture invokes vector `0x80` with the
+fixed write operation (buffer pointer plus seven output bytes), then invokes
+the fixed exit operation with status 42.
+
+The kernel handler accepts the write only at its exact post-INT RIP, with the
+expected user selectors, initial stack pointer, active process-root CR3, fixed
+user-buffer address, exact output length, and byte-for-byte buffer contents.
+It calls the bounded serial writer while executing on the process root and
+returns the byte count in the saved RAX slot. Only one write is accepted.
+The subsequent exit is accepted only at its own exact return RIP, with the
+fixed exit number/status and a prior successful write. It redirects IRETQ to
+the DPL0 continuation; that continuation performs the existing BSP-only
+kernel-root restoration before publishing the exit proof.
+
+The QEMU READY gate requires the literal `hello\r\n` bytes before the
+CPL3 round-trip and user-hello success markers. The Python reference model
+covers successful write/exit ordering and rejects bad pointers, lengths,
+return sites, stacks, root identities, data bytes, repeated writes, and exit
+before write. This is a fixture-only bootstrap ABI, not Linux `write`, not a
+general syscall table, and not a reusable user-output API. Stage 4 remains
+open until QEMU demonstrates the actual user output and exit on boot.
+
 ## Later loader work
 
 The remaining Stage 4 acceptance work is to make the fixture print `hello`
