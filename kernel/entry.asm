@@ -11225,6 +11225,8 @@ kernel_user_exit_handler:
     and eax, LINUX_FD_TYPE_MASK
     cmp eax, LINUX_FD_CONSOLE
     je .sys_readv_console
+    test eax, LINUX_FD_EXT4_READ
+    jnz .sys_ret_ebadf                   ; regular-file readv is not implemented
     test eax, LINUX_FD_EVENTFD          ; M288: no vectored eventfd I/O
     jnz .sys_dup_einval
     test eax, LINUX_FD_PIPE_READ
