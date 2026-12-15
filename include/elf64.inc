@@ -418,6 +418,11 @@ endstruc
 %define LINUX_SYS_SETPGID      109
 %define LINUX_SYS_SETSID       112
 %define LINUX_SYS_PERSONALITY  135
+%define LINUX_SYS_FLOCK        73
+%define LINUX_SYS_FSYNC        74
+%define LINUX_SYS_FDATASYNC    75
+%define LINUX_SYS_SYNC         162
+%define LINUX_SYS_SYNCFS       306
 %define LINUX_PERSONALITY_QUERY 0xFFFFFFFF
 %define LINUX_SYS_MLOCK        149
 %define LINUX_SYS_MUNLOCK      150
