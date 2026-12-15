@@ -328,6 +328,7 @@ endstruc
 %define LINUX_ARCH_SET_FS      0x1002
 %define LINUX_ARCH_GET_FS      0x1003
 %define LINUX_EPERM            1
+%define LINUX_E2BIG            7
 %define LINUX_EINVAL           22
 %define LINUX_ENAMETOOLONG     36
 %define LINUX_PATH_MAX         4096
@@ -613,6 +614,7 @@ endstruc
 %define LINUX_SYS_SYSFS         139
 %define LINUX_SYS_FACCESSAT2    439
 %define LINUX_SYS_FCHMODAT2     452
+%define LINUX_SYS_MOUNT_SETATTR 442
 %define LINUX_SYS_NAME_TO_HANDLE_AT 303
 %define LINUX_SYS_OPEN_BY_HANDLE_AT 304
 %define LINUX_CAP_DAC_READ_SEARCH 2

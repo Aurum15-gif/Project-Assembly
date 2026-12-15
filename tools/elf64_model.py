@@ -696,6 +696,7 @@ LINUX_SYS_ARCH_PRCTL = 158
 LINUX_ARCH_SET_FS = 0x1002
 LINUX_ARCH_GET_FS = 0x1003
 LINUX_EPERM = 1
+LINUX_E2BIG = 7
 LINUX_EINVAL = 22
 LINUX_ENAMETOOLONG = 36
 LINUX_PATH_MAX = 4096
@@ -749,6 +750,7 @@ LINUX_SYS_USTAT = 136
 LINUX_SYS_SYSFS = 139
 LINUX_SYS_FACCESSAT2 = 439
 LINUX_SYS_FCHMODAT2 = 452
+LINUX_SYS_MOUNT_SETATTR = 442
 LINUX_SYS_NAME_TO_HANDLE_AT = 303
 LINUX_SYS_OPEN_BY_HANDLE_AT = 304
 LINUX_CAP_DAC_READ_SEARCH = 2
@@ -2825,6 +2827,15 @@ class BootstrapSyscallState:
             if not any(low <= arg1 and arg1 + 8 <= high for low, high in readable_ranges):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             return BootstrapSyscallResult(True, return_value=-LINUX_ESTALE)
+        if syscall_number == LINUX_SYS_MOUNT_SETATTR:
+            # M343: nothing is mounted.
+            if arg2 & 0xFFFFFFFF & ~0x9900 or arg4 < 32:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if arg4 > 4096:
+                return BootstrapSyscallResult(True, return_value=-LINUX_E2BIG)
+            if not any(low <= arg3 and arg3 + arg4 <= high for low, high in readable_ranges):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg1, readable_ranges, user_memory))
         if syscall_number in (LINUX_SYS_FACCESSAT2, LINUX_SYS_FCHMODAT2):
             # M342: flag checks, then the path finds no file.
             access = syscall_number == LINUX_SYS_FACCESSAT2
