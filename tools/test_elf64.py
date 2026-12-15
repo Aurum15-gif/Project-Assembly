@@ -2925,6 +2925,16 @@ class BootstrapSyscallTests(unittest.TestCase):
         memory_buffer[0x10:0x1A] = b"hello.txt\0"
         memory_buffer[0x30:0x32] = b".\0"
         memory_buffer[0x40:0x43] = b"..\0"
+        for address, path in (
+            (0x50, b"./hello.txt\0"),
+            (0x70, b"../hello.txt\0"),
+            (0x90, b"///hello.txt\0"),
+            (0xB0, b"hello.txt/\0"),
+            (0xC0, b"missing/../hello.txt\0"),
+            (0xE0, b"./\0"),
+            (0xF0, b"////\0"),
+        ):
+            memory_buffer[address:address + len(path)] = path
         memory_buffer[0x200:0x208] = (
             (3).to_bytes(4, "little", signed=True)
             + (0x0005).to_bytes(2, "little")
@@ -2963,7 +2973,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(int.from_bytes(directory_statx.output[4:8], "little"), 4096)
         self.assertEqual(int.from_bytes(directory_statx.output[40:48], "little"), 4096)
         self.assertEqual(int.from_bytes(directory_statx.output[48:56], "little"), 8)
-        for dot_path in (0x70000030, 0x70000040):
+        for dot_path in (0x70000030, 0x70000040, 0x700000E0, 0x700000F0):
             dot = self._dispatch(
                 state, syscall_number=LINUX_SYS_OPENAT,
                 arg0=3, arg1=dot_path, arg2=LINUX_O_DIRECTORY,
@@ -2972,6 +2982,26 @@ class BootstrapSyscallTests(unittest.TestCase):
             self.assertEqual(dot.return_value, 4)
             self.assertEqual(state.fd_kind[4][0], "d")
             self.assertEqual(self._dispatch(state, syscall_number=3, arg0=4).return_value, 0)
+
+        # Dot components and repeated leading slashes stay rooted at inode 2.
+        for normalized_path in (0x70000050, 0x70000070, 0x70000090):
+            normalized = self._dispatch(
+                state, syscall_number=LINUX_SYS_OPENAT,
+                arg0=3, arg1=normalized_path, arg2=0,
+                readable_ranges=stack, user_memory=memory,
+            )
+            self.assertEqual(normalized.return_value, 4)
+            self.assertEqual(self._dispatch(state, syscall_number=3, arg0=4).return_value, 0)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=3, arg1=0x700000B0, arg2=0,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_ENOTDIR)
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_OPENAT,
+            arg0=3, arg1=0x700000C0, arg2=0,
+            readable_ranges=stack, user_memory=memory,
+        ).return_value, -LINUX_ENOENT)
         self.assertEqual(self._dispatch(
             state, syscall_number=72, arg0=3, arg1=3,
         ).return_value, 0)
