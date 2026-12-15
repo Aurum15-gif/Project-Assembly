@@ -112,12 +112,15 @@ ext4/NVMe cache.
   exposing records, maps ext4 file types to Linux `DT_*` values (legacy
   dirents report `DT_UNKNOWN`), NUL-terminates names, and returns aligned
   64-bit dirent records with next-visible-entry cookies that skip deleted entries. The shared
-  open-description cursor advances to the same next-visible-entry cookie written to `d_off`; the assembly and reference model also truncate its fd/count arguments to Linux's unsigned 32-bit syscall types,
-  including across deleted records, so duplicated descriptors resume at the reported position. Too-small first-entry buffers return `EINVAL`,
-  invalid output buffers return `EFAULT` (a later-record range fault returns already copied complete records). A first-record `EINVAL` or `EFAULT` after leading deleted records advances the shared cursor past those tombstones while leaving the first live entry pending; malformed dirents/cursors return
+  open-description cursor advances to the same next-visible-entry cookie written to `d_off`,
+  including across deleted records, so duplicated descriptors resume at the reported position.
+  The assembly and reference model truncate fd/count to Linux's unsigned 32-bit syscall types.
+  Too-small first-entry buffers return `EINVAL`; invalid output buffers return `EFAULT`
+  (a later-record range fault returns already copied complete records). A first-record
+  `EINVAL` or `EFAULT` after leading deleted records advances the shared cursor past those
+  tombstones while leaving the first live entry pending; malformed dirents/cursors return
   `EIO`, and EOF returns zero. Deleted entries are skipped.
-- Directory `lseek` now supports `SEEK_SET` and truncates fd/whence to Linux's unsigned 32-bit syscall argument types before validation, `SEEK_CUR`, and `SEEK_END`
-  against the cached root directory size. It accepts only record-boundary
+- Directory `lseek` truncates fd and whence to Linux's unsigned 32-bit syscall argument types before validation, and supports `SEEK_SET`, `SEEK_CUR`, and `SEEK_END` against the cached root directory size. It accepts only record-boundary
   cookies (including EOF), validates the complete record-length chain before
   changing the shared cursor, returns `EINVAL` for out-of-range or
   non-boundary positions, and returns `EIO` for malformed record chains.
