@@ -6,6 +6,9 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_ADD_KEY,
+    LINUX_SYS_REQUEST_KEY,
+    LINUX_SYS_KEYCTL,
     LINUX_SYS_IO_URING_SETUP,
     LINUX_SYS_IO_URING_ENTER,
     LINUX_SYS_IO_URING_REGISTER,
@@ -2213,6 +2216,19 @@ class BootstrapSyscallTests(unittest.TestCase):
         for n in (LINUX_SYS_IO_URING_ENTER, LINUX_SYS_IO_URING_REGISTER):
             self.assertEqual(d(n, arg0=99), -LINUX_EBADF)
             self.assertEqual(d(n, arg0=1), -LINUX_EOPNOTSUPP)
+
+    def test_key_syscalls(self) -> None:
+        state = BootstrapSyscallState()
+        ok = ((0x1000, 0x2000),)
+        d = lambda n, **kw: self._dispatch(state, syscall_number=n, readable_ranges=ok, **kw).return_value
+        self.assertEqual(d(LINUX_SYS_ADD_KEY, arg0=0x1000, arg2=0x1000, arg3=0x100000), -LINUX_E2BIG)
+        self.assertEqual(d(LINUX_SYS_ADD_KEY, arg0=0x1000, arg2=0x9000, arg3=4), -LINUX_EFAULT)
+        self.assertEqual(d(LINUX_SYS_ADD_KEY, arg0=0x9000, arg2=0x1000, arg3=4), -LINUX_EFAULT)
+        self.assertEqual(d(LINUX_SYS_ADD_KEY, arg0=0x1000, arg2=0, arg3=0), -LINUX_ENOSYS)
+        self.assertEqual(d(LINUX_SYS_REQUEST_KEY, arg0=0x9000), -LINUX_EFAULT)
+        self.assertEqual(d(LINUX_SYS_REQUEST_KEY, arg0=0x1000), -LINUX_ENOSYS)
+        self.assertEqual(d(LINUX_SYS_KEYCTL, arg0=33), -LINUX_EOPNOTSUPP)
+        self.assertEqual(d(LINUX_SYS_KEYCTL, arg0=0), -LINUX_ENOSYS)
 
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):

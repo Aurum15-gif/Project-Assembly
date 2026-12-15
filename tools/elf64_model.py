@@ -799,6 +799,9 @@ LINUX_SYS_BPF = 321
 LINUX_SYS_IO_URING_SETUP = 425
 LINUX_SYS_IO_URING_ENTER = 426
 LINUX_SYS_IO_URING_REGISTER = 427
+LINUX_SYS_ADD_KEY = 248
+LINUX_SYS_REQUEST_KEY = 249
+LINUX_SYS_KEYCTL = 250
 LINUX_CAP_BPF = 39
 LINUX_SYS_LANDLOCK_CREATE_RULESET = 444
 LINUX_SYS_LANDLOCK_RESTRICT_SELF = 446
@@ -1641,6 +1644,20 @@ class BootstrapSyscallState:
             self.exited = True
             self.exit_status = 128 + signal
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
+        if syscall_number in (LINUX_SYS_ADD_KEY, LINUX_SYS_REQUEST_KEY):
+            # M370: payload and type checks; no keyrings yet.
+            if syscall_number == LINUX_SYS_ADD_KEY:
+                if arg3 > 0xFFFFF:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_E2BIG)
+                if arg3 and not any(low <= arg2 and arg2 + arg3 <= high for low, high in readable_ranges):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            if not any(low <= arg0 < high for low, high in readable_ranges):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            return BootstrapSyscallResult(True, return_value=-LINUX_ENOSYS)
+        if syscall_number == LINUX_SYS_KEYCTL:
+            if arg0 & 0xFFFFFFFF > 32:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EOPNOTSUPP)
+            return BootstrapSyscallResult(True, return_value=-LINUX_ENOSYS)
         if syscall_number == LINUX_SYS_IO_URING_SETUP:
             # M369: entries and params checks; rings not implemented yet.
             entries = arg0 & 0xFFFFFFFF
