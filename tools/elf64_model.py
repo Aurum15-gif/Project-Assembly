@@ -1273,6 +1273,26 @@ def linux_ext4_root_lookup(directory_block: bytes, directory_size: int, name: by
     return -LINUX_ENOENT
 
 
+LINUX_EXT4_ROOT_DIRECTORY_SIZE = 4096
+
+
+def linux_ext4_fixture_root_directory() -> bytes:
+    """Build a minimal valid root block containing the cached hello.txt inode."""
+    block = bytearray(LINUX_EXT4_ROOT_DIRECTORY_SIZE)
+    entries = (
+        (2, b".", 12, 2),
+        (2, b"..", 12, 2),
+        (12, b"hello.txt", LINUX_EXT4_ROOT_DIRECTORY_SIZE - 24, 1),
+    )
+    offset = 0
+    for inode, name, record_length, file_type in entries:
+        struct.pack_into("<IHB", block, offset, inode, record_length, len(name))
+        block[offset + 7] = file_type
+        block[offset + 8:offset + 8 + len(name)] = name
+        offset += record_length
+    return bytes(block)
+
+
 @dataclass
 class BootstrapPipe:
     data: bytearray = field(default_factory=bytearray)
@@ -1436,6 +1456,10 @@ class BootstrapSyscallState:
     eventfds: dict = field(default_factory=dict)
     regular_files: dict[int, BootstrapRegularFile] = field(default_factory=dict)
     directories: dict[int, BootstrapDirectory] = field(default_factory=dict)
+    # M388: the syscall model validates every path component against a root
+    # directory block, just like the assembly ext4 dirent scanner.
+    root_directory_block: bytes = field(default_factory=linux_ext4_fixture_root_directory)
+    root_directory_size: int = LINUX_EXT4_ROOT_DIRECTORY_SIZE
 
     def _fd_open(self, fd: int, kind, cloexec: bool) -> None:
         self.fds[fd] = cloexec
@@ -1612,7 +1636,14 @@ class BootstrapSyscallState:
                     return BootstrapSyscallResult(True, return_value=-LINUX_ENAMETOOLONG)
                 if part in (b".", b".."):
                     continue
-                if part != b"hello.txt":
+                # Scan the directory even for names outside the one-inode
+                # cache, so malformed dirents take precedence over ENOENT.
+                inode = linux_ext4_root_lookup(
+                    self.root_directory_block, self.root_directory_size, part
+                )
+                if inode < 0:
+                    return BootstrapSyscallResult(True, return_value=inode)
+                if inode != 12:
                     return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
                 if cursor < len(path_bytes):
                     return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)

@@ -11,7 +11,9 @@ ext4/NVMe cache.
   name lengths before comparing a single component. Malformed records return
   `EIO`, distinct from a valid directory with no matching name (`ENOENT`).
   The existing `/hello.txt` boot lookup uses this scanner rather than its own
-  inline dirent loop.
+  inline dirent loop. Every non-dot component in syscall `open`/`openat` is
+  also scanned before the one-file cache is consulted, so a malformed root
+  directory cannot be hidden by a lookup for an unrelated missing name.
 - `open("/")` returns a reference-counted ext4 directory descriptor. The
   compact fd encoding supports four directory slots and four regular-file
   slots in the same eight-row ext4 open-description table. Directory rows
@@ -54,7 +56,10 @@ ext4/NVMe cache.
   `EMFILE` without leaking an fd, and verify both a directory slot and the
   high-index regular-file slot are released and reused after close.
 - Host reference tests also cover relative openat, dot-prefixes, repeated
-  separators, trailing-slash `ENOTDIR`, empty paths, missing prefixes, the
+  separators, trailing-slash `ENOTDIR`, empty paths, missing prefixes, and a
+  syscall-level `EIO` check proving that a malformed root dirent is detected
+  even when the requested component is absent from the one-file cache; the
+  255-byte component-name limit (`ENAMETOOLONG` at 256 bytes),
   255-byte component-name limit (`ENAMETOOLONG` at 256 bytes), directory
   read/readv errors, `O_DIRECTORY`, non-directory dirfds, fcntl status-flag
   reporting and shared updates across dup, poll, ioctl, and descriptor

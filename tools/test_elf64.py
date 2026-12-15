@@ -3153,6 +3153,37 @@ class BootstrapSyscallTests(unittest.TestCase):
                 )
         self.assertEqual(linux_ext4_root_lookup(valid_block, len(valid_block) + 1, b"hello.txt"), -LINUX_EIO)
 
+    def test_openat_validates_root_dirents_before_reporting_name_miss(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        memory_buffer = bytearray(0x4000)
+        memory_buffer[:2] = b"/\\0"
+        memory_buffer[0x10:0x18] = b"missing\\0"
+        memory = {0x70000000: bytes(memory_buffer)}
+
+        def open_missing(state: BootstrapSyscallState) -> int:
+            root = self._dispatch(
+                state, syscall_number=LINUX_SYS_OPEN,
+                arg0=0x70000000, arg1=0,
+                readable_ranges=stack, user_memory=memory,
+            )
+            self.assertEqual(root.return_value, 3)
+            missing = self._dispatch(
+                state, syscall_number=LINUX_SYS_OPENAT,
+                arg0=root.return_value, arg1=0x70000010, arg2=0,
+                readable_ranges=stack, user_memory=memory,
+            )
+            return missing.return_value
+
+        # A well-formed root directory with no such entry remains ENOENT.
+        self.assertEqual(open_missing(BootstrapSyscallState()), -LINUX_ENOENT)
+
+        # Corrupt the first record length. Even a lookup for an unrelated
+        # missing name must report EIO rather than bypassing the dirent scan.
+        corrupt = bytearray(linux_ext4_fixture_root_directory())
+        struct.pack_into("<H", corrupt, 4, 10)
+        corrupt_state = BootstrapSyscallState(root_directory_block=bytes(corrupt))
+        self.assertEqual(open_missing(corrupt_state), -LINUX_EIO)
+
     def test_ext4_open_description_status_flags_and_fcntl(self) -> None:
         stack = ((0x70000000, 0x70004000),)
         memory_buffer = bytearray(0x4000)

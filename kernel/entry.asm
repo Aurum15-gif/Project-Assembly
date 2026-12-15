@@ -9437,19 +9437,12 @@ kernel_user_exit_handler:
     cmp word [r13 + r9], 0x2E2E
     je .sys_open_root_component
 .sys_open_file:
-    cmp ecx, ext4_hello_name_len
-    jne .sys_ret_enoent
-    ; The only cached non-directory object cannot be a path prefix.
-    cmp r8d, r14d
-    jne .sys_ret_enotdir
+    ; Validate every root component before deciding whether its inode is
+    ; available in the one-file cache. Otherwise a corrupt directory could
+    ; be misreported as ENOENT for every name except hello.txt.
+    mov r10d, r8d
     lea rdi, [r13 + r9]
-    lea rsi, [rel ext4_hello_name]
-    mov ecx, ext4_hello_name_len
-    cld
-    repe cmpsb
-    jne .sys_ret_enoent
-    lea rdi, [r13 + r9]
-    mov esi, ext4_hello_name_len
+    mov esi, ecx
     call ext4_root_lookup
     jmp .sys_open_lookup_done
 .sys_open_root_component:
@@ -9463,6 +9456,9 @@ kernel_user_exit_handler:
     jz .sys_ret_enoent
     cmp eax, [rel ext4_file_inode_num]
     jne .sys_ret_enoent
+    ; The cached regular file cannot be used as a path prefix.
+    cmp r10d, r14d
+    jne .sys_ret_enotdir
     ; O_DIRECTORY on a regular file is -ENOTDIR.
     test r15d, LINUX_O_DIRECTORY
     jnz .sys_ret_enotdir
