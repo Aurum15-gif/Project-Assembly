@@ -396,6 +396,12 @@ endstruc
 %define LINUX_SYS_GETRUSAGE    98
 %define LINUX_SYS_FCNTL        72
 %define LINUX_SYS_SYSINFO      99
+%define LINUX_SYS_TIMES        100
+%define LINUX_USER_HZ          100
+%define LINUX_TMS_SIZE         32
+%define LINUX_SYS_GETPGRP      111
+%define LINUX_SYS_GETPGID      121
+%define LINUX_SYS_GETSID       124
 %define LINUX_SYSINFO_SIZE     112
 %define LINUX_SYSINFO_TOTALRAM_OFFSET 32
 %define LINUX_SYSINFO_FREERAM_OFFSET  40

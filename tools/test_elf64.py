@@ -870,6 +870,20 @@ class BootstrapSyscallTests(unittest.TestCase):
                 bad = self._dispatch(BootstrapSyscallState(), syscall_number=63, arg0=address, writable_ranges=(stack,))
                 self.assertEqual(bad.return_value, -LINUX_EFAULT)
 
+    def test_times_and_process_group_ids(self) -> None:
+        stack = ((0x70000000, 0x70004000),)
+        state = BootstrapSyscallState(monotonic_ns=2_345_000_000)
+        got = self._dispatch(state, syscall_number=100, arg0=0x70003000, writable_ranges=stack)
+        self.assertEqual((got.return_value, got.output), (234, bytes(32)))
+        self.assertEqual(self._dispatch(state, syscall_number=100, arg0=0).return_value, 234)
+        self.assertEqual(self._dispatch(state, syscall_number=100, arg0=0x10, writable_ranges=stack).return_value, -LINUX_EFAULT)
+        self.assertEqual(self._dispatch(state, syscall_number=111).return_value, 1)
+        for number in (121, 124):
+            with self.subTest(number=number):
+                self.assertEqual(self._dispatch(state, syscall_number=number, arg0=0).return_value, 1)
+                self.assertEqual(self._dispatch(state, syscall_number=number, arg0=1).return_value, 1)
+                self.assertEqual(self._dispatch(state, syscall_number=number, arg0=7).return_value, -3)
+
     def test_sysinfo_reports_uptime_and_page_counts(self) -> None:
         stack = ((0x70000000, 0x70004000),)
         state = BootstrapSyscallState(monotonic_ns=5_500_000_000, total_pages=4000, free_pages=3000)

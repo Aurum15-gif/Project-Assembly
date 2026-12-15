@@ -7115,6 +7115,14 @@ kernel_user_exit_handler:
     je .sys_fcntl
     cmp rax, LINUX_SYS_SYSINFO
     je .sys_sysinfo
+    cmp rax, LINUX_SYS_TIMES
+    je .sys_times
+    cmp rax, LINUX_SYS_GETPGRP
+    je .sys_ret_init_pid
+    cmp rax, LINUX_SYS_GETPGID
+    je .sys_pid_query
+    cmp rax, LINUX_SYS_GETSID
+    je .sys_pid_query
     cmp rax, LINUX_SYS_UMASK
     je .sys_umask
     cmp rax, LINUX_SYS_SCHED_GETAFFINITY
@@ -7391,6 +7399,64 @@ kernel_user_exit_handler:
     mov qword [r13 + LINUX_STAT_RDEV_OFFSET], LINUX_TTY_RDEV
     mov qword [r13 + LINUX_STAT_BLKSIZE_OFFSET], LINUX_TTY_BLKSIZE
     jmp .sys_ret_zero
+
+.sys_times:
+    ; M254: times(buf) zeroes struct tms (no CPU accounting yet) and
+    ; returns clock ticks (USER_HZ) since TSC calibration.
+    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test r13, r13
+    jz .sys_times_ticks
+    mov rdi, r13
+    mov esi, LINUX_TMS_SIZE
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    xor eax, eax
+    mov [r13], rax
+    mov [r13 + 8], rax
+    mov [r13 + 16], rax
+    mov [r13 + 24], rax
+.sys_times_ticks:
+    xor eax, eax
+    mov rcx, [rel kernel_tsc_hz]
+    test rcx, rcx
+    jz .sys_times_store
+    mov r8d, LINUX_USER_HZ
+    xor edx, edx
+    mov rax, rcx
+    div r8                          ; RCX/100 = TSC ticks per clock tick
+    mov rcx, rax
+    test rcx, rcx
+    jz .sys_times_zero
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    sub rax, [rel kernel_tsc_base]
+    xor edx, edx
+    div rcx
+    jmp .sys_times_store
+.sys_times_zero:
+    xor eax, eax
+.sys_times_store:
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_pid_query:
+    ; M254: getpgid/getsid for the single process: it leads its own group
+    ; and session (pid 1).
+    mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test rax, rax
+    jz .sys_ret_init_pid
+    cmp rax, LINUX_INIT_PID
+    je .sys_ret_init_pid
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESRCH
+    xor eax, eax
+    jmp .user_exit_return
+.sys_ret_init_pid:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_INIT_PID
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_sysinfo:
     ; M253: sysinfo(info): uptime from the calibrated TSC (0 if uncalibrated),
