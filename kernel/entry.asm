@@ -7284,6 +7284,8 @@ kernel_user_exit_handler:
     je .sys_futex2_wake
     cmp rax, LINUX_SYS_FUTEX_REQUEUE
     je .sys_futex2_requeue
+    cmp rax, LINUX_SYS_PROCESS_MADVISE
+    je .sys_process_madvise
     cmp rax, LINUX_SYS_LISTMOUNT
     je .sys_listmount
     cmp rax, LINUX_SYS_LSM_GET_SELF_ATTR
@@ -8461,6 +8463,23 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     mov dword [r12], 0
     jmp .sys_ret_zero
+.sys_process_madvise:
+    ; M349: process_madvise(pidfd, iovec, vlen, advice, flags). Nonzero
+    ; flags or vlen past UIO_MAXIOV are -EINVAL; the iovec array must be
+    ; readable (-EFAULT); no descriptor is a pidfd, so it ends in -EBADF.
+    cmp dword [rbx + IRQ_FRAME_R8_OFFSET], 0
+    jne .sys_dup_einval
+    mov rsi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    cmp rsi, 1024
+    ja .sys_dup_einval
+    test rsi, rsi
+    jz .sys_ret_ebadf
+    shl rsi, 4
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    jmp .sys_ret_ebadf
 .sys_futex2_requeue:
     ; M348: futex_requeue(waiters, flags, nr_wake, nr_requeue). Flags must
     ; be 0; both struct futex_waitv entries must be readable (-EFAULT) and
