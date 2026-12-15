@@ -975,6 +975,17 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(109, 7, 0), -3)
         self.assertEqual(call(109, 0, 0xFFFFFFFF), -22)
 
+    def test_personality_round_trip(self) -> None:
+        state = BootstrapSyscallState()
+        def call(a0):
+            return self._dispatch(state, syscall_number=135, arg0=a0).return_value
+        self.assertEqual(call(0xFFFFFFFF), 0)
+        self.assertEqual(call(0x0040000), 0)
+        self.assertEqual(call(0xFFFFFFFF), 0x0040000)
+        self.assertEqual(call((1 << 64) - 1), 0x0040000)
+        self.assertEqual(call(0), 0x0040000)
+        self.assertEqual(call(0xFFFFFFFF), 0)
+
     def test_unknown_syscall_is_enosys(self) -> None:
         for number in (400, 9999):
             with self.subTest(number=number):

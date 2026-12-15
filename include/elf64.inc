@@ -417,6 +417,8 @@ endstruc
 %define LINUX_SCHED_RESET_ON_FORK 0x40000000
 %define LINUX_SYS_SETPGID      109
 %define LINUX_SYS_SETSID       112
+%define LINUX_SYS_PERSONALITY  135
+%define LINUX_PERSONALITY_QUERY 0xFFFFFFFF
 %define LINUX_O_CLOEXEC        0x80000
 %define LINUX_NSIG             64
 %define LINUX_SIG_IGN          1
