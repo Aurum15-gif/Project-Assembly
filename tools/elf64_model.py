@@ -831,6 +831,7 @@ LINUX_CAP_HIGH_ALL = 0x000001FF
 LINUX_SYS_CAPSET = 126
 LINUX_CAP_ALL = (LINUX_CAP_HIGH_ALL << 32) | LINUX_CAP_LOW_ALL
 LINUX_CAP_SETPCAP = 8
+LINUX_CAP_LAST_CAP = 40
 LINUX_O_CLOEXEC = 0x80000
 LINUX_EMFILE = 24
 LINUX_NSIG = 64
@@ -949,6 +950,9 @@ class BootstrapSyscallState:
     cap_effective: int = (0x1FF << 32) | 0xFFFFFFFF
     cap_permitted: int = (0x1FF << 32) | 0xFFFFFFFF
     cap_inheritable: int = 0
+    pdeathsig: int = 0
+    dumpable: int = 1
+    no_new_privs: int = 0
     comm: bytes = b"init"
     total_pages: int = 0
     free_pages: int = 0
@@ -1597,6 +1601,34 @@ class BootstrapSyscallState:
                 if not any(low <= pointer and pointer + 4 <= high for low, high in writable_ranges):
                     return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             return BootstrapSyscallResult(True, return_value=0, output=bytes(12))
+        if syscall_number == LINUX_SYS_PRCTL and arg0 in (1, 2, 3, 4, 23, 38, 39):
+            # M282: the prctl options browser sandboxes use.
+            if arg0 == 1:
+                if arg1 > 64:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                self.pdeathsig = arg1
+                return BootstrapSyscallResult(True, return_value=0)
+            if arg0 == 2:
+                if not any(low <= arg1 and arg1 + 4 <= high for low, high in writable_ranges):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+                return BootstrapSyscallResult(True, return_value=0, output=self.pdeathsig.to_bytes(4, "little"))
+            if arg0 == 3:
+                return BootstrapSyscallResult(True, return_value=self.dumpable)
+            if arg0 == 4:
+                if arg1 > 1:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                self.dumpable = arg1
+                return BootstrapSyscallResult(True, return_value=0)
+            if arg0 == 23:
+                return BootstrapSyscallResult(True, return_value=1 if arg1 <= LINUX_CAP_LAST_CAP else -LINUX_EINVAL)
+            if arg0 == 38:
+                if arg1 != 1 or arg2 or arg3 or arg4:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                self.no_new_privs = 1
+                return BootstrapSyscallResult(True, return_value=0)
+            if arg1 or arg2 or arg3 or arg4:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            return BootstrapSyscallResult(True, return_value=self.no_new_privs)
         if syscall_number == LINUX_SYS_PRCTL:
             # M266: PR_SET_NAME / PR_GET_NAME on a 16-byte task name.
             if arg0 == LINUX_PR_SET_NAME:
