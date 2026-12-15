@@ -16,6 +16,9 @@ M389 — map logical blocks through ext4 extent leaves
   incompat feature is enabled. The shared block read/write wrappers reject
   filesystem block numbers outside that range and reject block-to-NVMe-LBA
   shifts that would overflow 64 bits.
+- Added a matching reference helper and tests for block-to-LBA conversion:
+  reject blocks at or beyond the filesystem end, invalid 64-bit block counts,
+  invalid shifts, and shift overflow while allowing the final in-range block.
 - Multiple extents and sparse holes are represented correctly. An empty
   depth-zero inline leaf is also valid: Linux ext4 creates this form for an
   empty extent-backed file, and every logical block maps as a hole. Empty
@@ -39,7 +42,7 @@ iteration are still outstanding. Path-component lookup, directory-relative
 openat, path-based stat, getdents64 and execve remain unimplemented. The
 BusyBox test must continue to report BUSYBOX_NOT_RUN.
 
-Validation: isolated Python checks for the five extent-mapping test groups
-passed (multiple extents/holes, invalid headers, corrupt entries, corrupt
-trailing extents, and input bounds). The full repository suite, NASM assembly,
-native build and QEMU/OVMF runtime validation were not run in this environment.
+Validation: isolated Python checks for extent mapping, including maximum
+logical/physical boundaries, empty leaves, filesystem-end bounds, and block-to-LBA
+conversion passed. The full repository suite, NASM assembly, native build and
+QEMU/OVMF runtime validation were not run in this environment.
