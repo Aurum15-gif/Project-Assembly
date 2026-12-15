@@ -1479,11 +1479,17 @@ def linux_ext4_dirent64_entries(
 ) -> list[tuple[int, int, bytes]]:
     """Validate one root directory block and encode Linux getdents64 records.
 
-    Each tuple contains the ext4 record start, its next-position cookie, and
+    Each tuple contains the ext4 record start, its next-visible-entry cookie, and
     an aligned linux_dirent64 byte record. The entire ext4 chain is validated
     before any record is returned to a caller.
     """
-    if not isinstance(directory_block, bytes) or not 0 <= directory_size <= len(directory_block) or len(directory_block) > 4096:
+    if (
+        not isinstance(directory_block, bytes)
+        or isinstance(directory_size, bool)
+        or not isinstance(directory_size, int)
+        or not 0 <= directory_size <= len(directory_block)
+        or len(directory_block) > 4096
+    ):
         raise ValueError("ext4 directory block bounds are invalid")
     if inode_count is not None and (
         isinstance(inode_count, bool)
