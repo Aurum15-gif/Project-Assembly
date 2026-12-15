@@ -1281,6 +1281,10 @@ def linux_ext4_root_lookup(
             return -LINUX_EIO
         if inode and name_length == 0:
             return -LINUX_EIO
+        if inode:
+            entry_name = directory_block[offset + 8:offset + 8 + name_length]
+            if b"\0" in entry_name or b"/" in entry_name:
+                return -LINUX_EIO
         if inode and inode_count is not None and inode > inode_count:
             return -LINUX_EIO
         if inode and has_filetype and directory_block[offset + 7] > 7:

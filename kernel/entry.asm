@@ -5967,6 +5967,18 @@ ext4_root_lookup:
     jz .root_lookup_next
     test edx, edx
     jz .root_lookup_bad
+    ; Active ext4 names cannot contain NUL or '/'.
+    xor ecx, ecx
+.root_lookup_validate_name:
+    cmp ecx, edx
+    jae .root_lookup_name_valid
+    cmp byte [r8 + rcx + 8], 0
+    je .root_lookup_bad
+    cmp byte [r8 + rcx + 8], '/'
+    je .root_lookup_bad
+    inc ecx
+    jmp .root_lookup_validate_name
+.root_lookup_name_valid:
     cmp eax, [rel ext4_inode_count]
     ja .root_lookup_bad
     cmp byte [rel ext4_dirent_has_filetype], 0

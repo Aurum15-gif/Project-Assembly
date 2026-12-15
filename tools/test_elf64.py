@@ -3191,6 +3191,23 @@ class BootstrapSyscallTests(unittest.TestCase):
             -LINUX_ENOENT,
         )
 
+        # Active ext4 names cannot contain path separators or NUL bytes.
+        for invalid_name in (b"bad/name", b"bad\0name"):
+            with self.subTest(invalid_name=invalid_name):
+                invalid_entry = bytearray(16)
+                struct.pack_into("<IHB", invalid_entry, 0, 12, 16, len(invalid_name))
+                invalid_entry[8:8 + len(invalid_name)] = invalid_name
+                self.assertEqual(
+                    linux_ext4_root_lookup(bytes(invalid_entry), len(invalid_entry), b"missing"),
+                    -LINUX_EIO,
+                )
+                # The same name bytes in a deleted entry are ignored.
+                struct.pack_into("<I", invalid_entry, 0, 0)
+                self.assertEqual(
+                    linux_ext4_root_lookup(bytes(invalid_entry), len(invalid_entry), b"missing"),
+                    -LINUX_ENOENT,
+                )
+
         # A live entry cannot reference an inode beyond s_inodes_count.
         self.assertEqual(
             linux_ext4_root_lookup(valid_block, len(valid_block), b"hello.txt", inode_count=11),
@@ -3241,6 +3258,14 @@ class BootstrapSyscallTests(unittest.TestCase):
         corrupt_type[24 + 7] = 8
         corrupt_type_state = BootstrapSyscallState(root_directory_block=bytes(corrupt_type))
         self.assertEqual(open_missing(corrupt_type_state), -LINUX_EIO)
+
+        # Active entries containing path separators or NUL are also corrupt,
+        # even when the requested component is unrelated.
+        for invalid_byte in (ord("/"), 0):
+            invalid_name = bytearray(linux_ext4_fixture_root_directory())
+            invalid_name[24 + 8] = invalid_byte
+            invalid_name_state = BootstrapSyscallState(root_directory_block=bytes(invalid_name))
+            self.assertEqual(open_missing(invalid_name_state), -LINUX_EIO)
 
         # A live entry with an empty name is corrupt even when the requested
         # path component is unrelated.
