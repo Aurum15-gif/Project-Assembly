@@ -1,0 +1,39 @@
+M388 — open the ext4 root directory
+==================================
+
+Implemented the first real directory-descriptor slice on top of the Stage 5
+ext4/NVMe cache.
+
+- The boot-time ext4 walk now validates the root inode as a directory, retains
+  its mode, uid/gid, link count, block count and size, and caches its first
+  directory block. Root directory size must fit that one cached block.
+- A bounded ext4 dirent scanner validates record lengths, alignment, bounds and
+  name lengths before comparing a single component. The existing
+  `/hello.txt` boot lookup now uses this scanner rather than its own inline
+  dirent loop.
+- `open("/")` returns a reference-counted ext4 directory descriptor. Its
+  `fstat` reports the cached root inode metadata; `read` reports `EISDIR`.
+  Directory descriptors share the existing ext4 open-file slot/reference
+  machinery, and `fcntl(F_GETFL/F_SETFL)` treats them as read-only regular
+  descriptors.
+- `openat(rootfd, "hello.txt", O_RDONLY)` resolves the existing root entry.
+  Absolute paths ignore dirfd as Linux specifies; `AT_FDCWD` continues to mean
+  the root for relative paths. A non-directory dirfd returns `ENOTDIR`, and
+  `O_DIRECTORY` on the regular file returns `ENOTDIR`.
+- The CPL3 regression opens the root directory, opens `hello.txt` relative to
+  that fd, closes the directory fd, then continues the existing fstat/read/
+  lseek checks through the independently opened file descriptor.
+- Host reference tests cover root open/fstat, relative openat, directory
+  read/write errors, `O_DIRECTORY`, non-directory dirfds, and descriptor
+  lifetime after closing the base directory.
+
+Scope is deliberately bounded: the lookup cache contains only the first root
+directory block and only the already-supported `hello.txt` regular file can
+be opened. Nested directories, arbitrary inode data reads, `getdents64`,
+path-based stat/newfstatat, a per-process cwd, and BusyBox execution are not
+implemented. The BusyBox test must continue to report `BUSYBOX_NOT_RUN`.
+
+Validation note: this environment has no local repository checkout, NASM,
+QEMU or OVMF. The new host tests, `make check`, native build and QEMU boot
+regression have not been run here. Do not merge this change until those checks
+have been run in a suitable local environment.
