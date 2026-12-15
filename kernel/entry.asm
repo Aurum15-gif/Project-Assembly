@@ -5728,8 +5728,8 @@ ext4_inode_map_leaf_block:
     cmp word [r8], EXT4_EXT_MAGIC
     jne .map_bad
     movzx r11d, word [r8 + 2]                 ; eh_entries
-    test r11d, r11d
-    jz .map_bad
+    ; An empty depth-zero inline leaf is valid for an empty file and maps
+    ; every logical block as a sparse hole. eh_max is still checked below.
     cmp r11d, EXT4_EXTENT_ROOT_MAX
     ja .map_bad
     movzx eax, word [r8 + 4]                  ; eh_max
