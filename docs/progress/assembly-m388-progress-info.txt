@@ -81,9 +81,10 @@ malformed-hit, and malformed-miss cases. This probe is supplemental and is not
 a run of the repository reference-model test suite.
 
 A supplemental standalone Python probe passed modern-layout hits and misses,
-invalid active file-type rejection, ignored deleted-entry type bytes, legacy
-16-bit name-length decoding, and rejection of overlong legacy names. This probe
-did not run the repository reference-model test suite.
+deleted-entry handling, active file-type validation, the inclusive inode-count
+boundary and out-of-range rejection, corruption on an unrelated missing-name
+lookup, legacy 16-bit name-length decoding, and overlong legacy-name rejection.
+This probe did not run the repository reference-model test suite.
 
 Validation note: this environment has no local repository checkout, NASM,
 QEMU or OVMF. The new host tests, `make check`, native build and QEMU boot
