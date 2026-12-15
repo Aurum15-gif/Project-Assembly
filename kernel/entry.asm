@@ -9404,6 +9404,8 @@ kernel_user_exit_handler:
     jmp .sys_open_allocate_file
 .sys_open_root:
     ; Opening "/" creates a reference-counted directory descriptor for inode 2.
+    cmp dword [rel ext4_root_mode], 0
+    je .sys_ret_enoent
     mov eax, r15d
     and eax, 3
     cmp eax, 3
@@ -10481,7 +10483,8 @@ kernel_user_exit_handler:
     ; flag belongs to that end, shared by every descriptor for it).
     cmp r15d, LINUX_FD_CONSOLE
     je .sys_ret_zero
-    test r15d, LINUX_FD_EXT4_READ
+    ; M388: ext4 directories are read-only open descriptions too.
+    test r15d, LINUX_FD_EXT4_READ | LINUX_FD_EXT4_DIR
     jnz .sys_ret_zero
     mov eax, r15d
     test r15d, LINUX_FD_EVENTFD
@@ -10531,7 +10534,7 @@ kernel_user_exit_handler:
     mov eax, LINUX_O_RDWR
     cmp r15d, LINUX_FD_CONSOLE
     je .sys_fcntl_getfl_store
-    test r15d, LINUX_FD_EXT4_READ
+    test r15d, LINUX_FD_EXT4_READ | LINUX_FD_EXT4_DIR
     jnz .sys_fcntl_getfl_file
     test r15d, LINUX_FD_EVENTFD
     jz .sys_fcntl_getfl_pipe
