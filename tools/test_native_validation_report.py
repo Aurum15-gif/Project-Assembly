@@ -35,6 +35,8 @@ from qemu_boot_test import (
     BOOT_PROGRESS_MARKERS,
     FATAL_MARKERS,
     READY_MARKER,
+    ELF64_USER_STACK_READY_MARKER,
+    ELF64_USER_HELLO_OUTPUT,
     SCHEDULER_MARKER,
     SCHEDULER_OUTPUT_SEQUENCE,
     QEMU_VCPU_COUNT,
@@ -106,6 +108,7 @@ BOOT_LOG_LINES = _boot_log_lines()
 from qemu_fault_delivery_test import NMI_DELIVERY_MARKER
 from qemu_mce_delivery_test import MCE_DELIVERY_MARKER
 from qemu_double_fault_delivery_test import DOUBLE_FAULT_DELIVERY_MARKER
+from qemu_user_write_return_test import EXCEPTION_VECTOR_MARKER, EXCEPTION_RIP_MARKER
 
 
 class NativeValidationReportTests(unittest.TestCase):
@@ -129,9 +132,11 @@ class NativeValidationReportTests(unittest.TestCase):
         self.assertEqual(report["step_outcomes"]["qemu_nmi_test"], "not_reported")
         self.assertEqual(report["step_outcomes"]["qemu_mce_test"], "not_reported")
         self.assertEqual(report["step_outcomes"]["qemu_double_fault_test"], "not_reported")
+        self.assertEqual(report["step_outcomes"]["qemu_user_write_return_test"], "not_reported")
         self.assertFalse(report["nmi_delivery_verified"])
         self.assertFalse(report["mce_delivery_verified"])
         self.assertFalse(report["double_fault_delivery_verified"])
+        self.assertFalse(report["user_write_return_failure_verified"])
         self.assertFalse(report["native_build_verified"])
         self.assertFalse(report["virtual_boot_verified"])
 
@@ -266,6 +271,30 @@ class NativeValidationReportTests(unittest.TestCase):
         self.assertTrue(passed["double_fault_delivery_verified"])
         self.assertFalse(failed["double_fault_delivery_verified"])
         self.assertIn("vector 8", passed["double_fault_delivery_detail"])
+
+    def test_user_write_return_failure_report_requires_step_success_and_exact_cpl3_fault(self) -> None:
+        with tempfile.TemporaryDirectory() as temporary:
+            build = Path(temporary) / "build"
+            build.mkdir()
+            output = (
+                ELF64_USER_STACK_READY_MARKER + "\r\n"
+                + ELF64_USER_HELLO_OUTPUT
+                + FATAL_MARKERS[0] + "\r\n"
+                + EXCEPTION_VECTOR_MARKER + "0000000000000006\r\n"
+                + EXCEPTION_RIP_MARKER + "0000000000400016\r\n"
+            )
+            (build / "user-write-return-test.serial.log").write_bytes(output.encode("ascii"))
+            passed = report_module.collect_report(
+                build_dir=build, root=Path(temporary),
+                environ=self._empty_env(NATIVE_STEP_QEMU_USER_WRITE_RETURN_TEST="success"),
+            )
+            failed = report_module.collect_report(
+                build_dir=build, root=Path(temporary),
+                environ=self._empty_env(NATIVE_STEP_QEMU_USER_WRITE_RETURN_TEST="failure"),
+            )
+        self.assertTrue(passed["user_write_return_failure_verified"])
+        self.assertFalse(failed["user_write_return_failure_verified"])
+        self.assertIn("CPL3", passed["user_write_return_failure_detail"])
 
     def test_idle_marker_without_startup_milestones_is_not_verified(self) -> None:
         with tempfile.TemporaryDirectory() as temporary:

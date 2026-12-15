@@ -2,21 +2,26 @@
 
 Project Assembly is a custom x86-64 desktop operating-system project. Its current source contains an early UEFI bootloader, a minimal kernel, and progressively developed firmware, memory-management, and hardware-inventory foundations.
 
-## Current milestone — M213: verify the user write return value (in progress, Stage 4)
+## Current milestone — M214: exercise the CPL3 bad write-return path (in progress, Stage 4)
 
-M213 closes a gap in the M212 user-mode fixture: after the write interrupt
-returns, the actual CPL3 instruction stream compares EAX with the expected
-seven-byte count. A mismatch executes `UD2` and cannot fall through to exit
-status 42. The successful comparison skips the trap and reaches the exit
-interrupt at its updated, exact return RIP. The executable PT_LOAD still
-contains the entire instruction/data extent, with the `hello` buffer fixed at
-`0x400040`.
+M214 adds a real QEMU negative boot for the user-mode write-return check.
+The harness copies the built ESP to a private temporary tree and patches the
+single embedded `cmp eax,7` immediate to compare against six. The kernel
+continues to return seven, so the CPL3 fixture must execute its `UD2` branch.
+The test requires the user stack proof, literal `hello\r\n` output, #UD
+vector 6 at user RIP `0x400016`, and the absence of successful exit markers.
+It also requires QEMU to remain in the fatal halt loop.
 
-This checks the kernel-to-user return contract in the executing program, not
-only in the Python model. The QEMU READY gate continues to require literal
-`hello\r\n` output, the successful CPL3 return to the kernel root, and the
-hello/exit proof markers. Stage 4 remains open until the QEMU boot test
-demonstrates this complete path.
+The original `build/esp` image is never modified. The patcher refuses
+symbolic-link trees, missing or ambiguous instruction signatures, and changes
+only the comparison immediate in the temporary copy. The native validation
+workflow runs this negative boot after the normal successful QEMU boot and
+treats a failed or skipped negative test as a failed gate.
+
+This is test-only validation of the existing CPL3 failure behavior; it does
+not change normal-boot execution or expose a wider syscall ABI. Stage 4
+remains open until both the normal hello/exit boot and this negative-path QEMU
+boot are demonstrated.
 
 ## M212 base: static ELF hello and exit
 

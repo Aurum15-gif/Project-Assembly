@@ -97,6 +97,19 @@ Other user exceptions remain fatal and AP/SMP process-root switching is not
 supported. QEMU readiness requires the actual `hello\r\n` serial bytes
 before the successful CPL3/exit markers.
 
+## M214 QEMU negative test for the CPL3 write-return check
+
+The negative test boots a temporary copy of the normal ESP after changing the
+fixture's `cmp eax,7` immediate to six. The kernel still returns seven, so
+the CPL3 branch must execute UD2. The harness requires the hello output before
+the common fatal marker, exception vector 6, and saved user RIP `0x400016`.
+It rejects the CPL3/exit success markers and verifies that QEMU remains active
+in the fatal halt loop. The patcher accepts exactly one known instruction
+signature, changes only the comparison immediate, and never modifies the
+normal `build/esp` tree. This exercises the existing fatal user-exception
+policy; it does not add a recovery path.
+
+
 
 ## Explicit limitations
 

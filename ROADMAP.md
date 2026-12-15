@@ -151,6 +151,14 @@ to the exact post-check address and is asserted by the ELF reference tests.
 This exercises the real user-visible syscall return path, rather than only
 checking the returned count in a host model.
 
+M214 adds a separate QEMU negative boot for that check. It copies the
+built ESP into a temporary tree and changes only the fixture's comparison
+immediate from seven to six. The normal kernel still returns seven, so CPL3
+must execute UD2. The harness requires the earlier stack proof and hello
+output, then exception vector 6 at user RIP 0x400016, and rejects any successful
+exit marker. The original build ESP remains untouched. This test is run only
+after the normal successful QEMU boot.
+
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 

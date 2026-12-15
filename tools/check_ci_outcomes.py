@@ -28,7 +28,13 @@ def evaluate_outcomes(outcomes: Mapping[str, str]) -> tuple[bool, list[str]]:
     problems: list[str] = []
     normalized: dict[str, str] = {}
 
-    for step in (*REQUIRED_STEPS, "qemu-boot", "qemu-nmi-test", "qemu-mce-test", "qemu-double-fault-test"):
+    post_boot_test_steps = (
+        "qemu-user-write-return-test",
+        "qemu-nmi-test",
+        "qemu-mce-test",
+        "qemu-double-fault-test",
+    )
+    for step in (*REQUIRED_STEPS, "qemu-boot", *post_boot_test_steps):
         outcome = outcomes.get(step)
         if not isinstance(outcome, str) or not outcome.strip():
             problems.append(f"{step}: outcome was not reported")
@@ -46,11 +52,10 @@ def evaluate_outcomes(outcomes: Mapping[str, str]) -> tuple[bool, list[str]]:
 
     build_outcome = normalized.get("native-build")
     qemu_outcome = normalized.get("qemu-boot")
-    fault_test_steps = ("qemu-nmi-test", "qemu-mce-test", "qemu-double-fault-test")
     if build_outcome == "success":
         if qemu_outcome is not None and qemu_outcome != "success":
             problems.append(f"qemu-boot: expected success after a successful native build, got {qemu_outcome}")
-        for step in fault_test_steps:
+        for step in post_boot_test_steps:
             outcome = normalized.get(step)
             if qemu_outcome == "success":
                 if outcome is not None and outcome != "success":
@@ -66,7 +71,7 @@ def evaluate_outcomes(outcomes: Mapping[str, str]) -> tuple[bool, list[str]]:
                 "qemu-boot: expected skipped because the native build did not succeed, "
                 f"got {qemu_outcome}"
             )
-        for step in fault_test_steps:
+        for step in post_boot_test_steps:
             outcome = normalized.get(step)
             if outcome not in (None, "skipped"):
                 problems.append(
@@ -79,7 +84,13 @@ def evaluate_outcomes(outcomes: Mapping[str, str]) -> tuple[bool, list[str]]:
 
 def main() -> int:
     """Read GitHub Actions step outcomes and enforce the final gate."""
-    names = (*REQUIRED_STEPS, "qemu-boot", "qemu-nmi-test", "qemu-mce-test", "qemu-double-fault-test")
+    post_boot_test_steps = (
+        "qemu-user-write-return-test",
+        "qemu-nmi-test",
+        "qemu-mce-test",
+        "qemu-double-fault-test",
+    )
+    names = (*REQUIRED_STEPS, "qemu-boot", *post_boot_test_steps)
     outcomes = {
         name: os.environ.get(f"NATIVE_STEP_{name.upper().replace('-', '_')}", "")
         for name in names
