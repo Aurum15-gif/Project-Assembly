@@ -35,11 +35,13 @@ ext4/NVMe cache.
   beneath a real entry remain unsupported. Absolute paths ignore dirfd as
   Linux specifies; `AT_FDCWD` continues to mean the root for relative paths.
   A non-directory dirfd returns `ENOTDIR`.
-- The CPL3 regression opens the root directory, verifies both `fstat` and
-  `statx(AT_EMPTY_PATH)` report inode 2, `S_IFDIR`, and link count 5, opens
-  and closes `./` relative to that root fd, opens `./hello.txt` relative to
-  it, closes the directory fd, then continues the existing fstat/read/lseek
-  checks through the independently opened file descriptor.
+- The CPL3 regression opens the root directory with `O_DIRECTORY|O_NONBLOCK`,
+  verifies `fcntl(F_GETFL)` reports `O_LARGEFILE|O_DIRECTORY|O_NONBLOCK`,
+  clears `O_NONBLOCK` through `F_SETFL`, and verifies the remaining flags.
+  It also opens `./hello.txt` relative to the root fd with `O_NONBLOCK`,
+  verifies and clears that flag through `fcntl`, then checks root and file
+  metadata, opens and closes `./`, closes the directory fd, and continues
+  the existing file read/lseek checks.
 - The pinned BusyBox ext4 fixture asserts that the root directory is one
   4096-byte block with link count 5 (the root's `lost+found`, `bin`, and
   `tests` subdirectories). The reference model uses the same inode metadata;
