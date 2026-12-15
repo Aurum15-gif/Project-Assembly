@@ -736,6 +736,7 @@ LINUX_SYS_SET_ROBUST_LIST = 273
 LINUX_SYS_GETRANDOM = 318
 LINUX_EAGAIN = 11
 LINUX_SYS_GETPID = 39
+LINUX_SYS_KCMP = 312
 LINUX_SYS_GETUID = 102
 LINUX_SYS_GETGID = 104
 LINUX_SYS_GETEUID = 107
@@ -2775,6 +2776,26 @@ class BootstrapSyscallState:
                     value = linux_rlimit(arg1).to_bytes(8, "little")
                     return BootstrapSyscallResult(True, return_value=0, output=value * 2)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+        if syscall_number == LINUX_SYS_KCMP:
+            # M330: one process; KCMP_FILE orders descriptors by the kernel's
+            # descriptor state (console 1, pipe 0x10/0x20|i, eventfd 0x40|i).
+            for pid in (arg0 & 0xFFFFFFFF, arg1 & 0xFFFFFFFF):
+                if pid not in (0, LINUX_INIT_PID):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_ESRCH)
+            kind = arg2 & 0xFFFFFFFF
+            if kind >= 7:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if kind:
+                return BootstrapSyscallResult(True, return_value=0)
+            def state(fd):
+                if fd not in self.fds:
+                    return None
+                k = self.fd_kind[fd]
+                return 1 if k == "console" else {"r": 0x10, "w": 0x20, "e": 0x40}[k[0]] | k[1]
+            a, b = state(arg3), state(arg4)
+            if a is None or b is None:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            return BootstrapSyscallResult(True, return_value=0 if a == b else (1 if a < b else 2))
         if syscall_number in (LINUX_SYS_GETPID, LINUX_SYS_GETTID):
             return BootstrapSyscallResult(True, return_value=LINUX_INIT_PID)
         if syscall_number == LINUX_SYS_GETPPID:

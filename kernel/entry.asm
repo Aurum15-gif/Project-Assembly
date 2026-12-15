@@ -7256,6 +7256,8 @@ kernel_user_exit_handler:
     je .sys_set_robust_list
     cmp rax, LINUX_SYS_GETRANDOM
     je .sys_getrandom
+    cmp rax, LINUX_SYS_KCMP
+    je .sys_kcmp
     cmp rax, LINUX_SYS_GETPID
     je .sys_ret_one
     cmp rax, LINUX_SYS_GETTID
@@ -8128,6 +8130,53 @@ kernel_user_exit_handler:
 .sys_clock_settime_store:
     mov [rel kernel_boot_epoch_seconds], r12
     jmp .sys_ret_zero
+
+.sys_kcmp:
+    ; M330: kcmp(pid1, pid2, type, idx1, idx2). Both pids must be the one
+    ; process (0 means the caller, else -ESRCH); a type past KCMP_EPOLL_TFD
+    ; is -EINVAL. Every resource but a file is shared with itself (0).
+    ; KCMP_FILE compares descriptors: the same open file (same state, close-
+    ; on-exec aside) is 0, otherwise 1 or 2 by a fixed order; a closed fd
+    ; is -EBADF. KCMP_EPOLL_TFD is -EINVAL: there is no epoll.
+    mov eax, [rbx + IRQ_FRAME_RDI_OFFSET]
+    test eax, eax
+    jz .sys_kcmp_pid2
+    cmp eax, LINUX_INIT_PID
+    jne .sys_kcmp_esrch
+.sys_kcmp_pid2:
+    mov eax, [rbx + IRQ_FRAME_RSI_OFFSET]
+    test eax, eax
+    jz .sys_kcmp_type
+    cmp eax, LINUX_INIT_PID
+    jne .sys_kcmp_esrch
+.sys_kcmp_type:
+    mov eax, [rbx + IRQ_FRAME_RDX_OFFSET]
+    cmp eax, LINUX_KCMP_TYPES - 1
+    jae .sys_dup_einval
+    test eax, eax
+    jnz .sys_ret_zero
+    mov rdi, [rbx + IRQ_FRAME_R10_OFFSET]
+    call kernel_user_fd_state
+    and eax, LINUX_FD_TYPE_MASK
+    jz .sys_ret_ebadf
+    mov r12d, eax
+    mov rdi, [rbx + IRQ_FRAME_R8_OFFSET]
+    call kernel_user_fd_state
+    and eax, LINUX_FD_TYPE_MASK
+    jz .sys_ret_ebadf
+    cmp r12d, eax
+    je .sys_ret_zero
+    mov eax, 1
+    jb .sys_kcmp_store
+    mov eax, 2
+.sys_kcmp_store:
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+.sys_kcmp_esrch:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESRCH
+    xor eax, eax
+    jmp .user_exit_return
 
 .sys_set_tid_address:
     ; M236: remember clear_child_tid (used once threads exist); return the TID.
