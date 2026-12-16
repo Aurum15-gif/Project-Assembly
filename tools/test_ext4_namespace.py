@@ -19,7 +19,8 @@ from ext4_model import (Ext4MountError, ext4_build_namespace, ext4_read_file_ran
                         ext4_materialize_directory, ext4_canonical_entry, ext4_original_canonical_entry,
                         ext4_materialize_snapshot_row, ext4_directory_uses_disk,
                         ext4_original_directory_lookup, ext4_discover_directory_row,
-                        ext4_original_symlink_target, ext4_discover_symlink_row)
+                        ext4_original_symlink_target, ext4_discover_symlink_row,
+                        ext4_symlink_metadata_target_valid)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -1366,6 +1367,38 @@ class NamespaceTests(unittest.TestCase):
         alias = directory(2, 2, (9, b"sub", 0), (9, b"alias", 0))
         self.mount(records, {(2, 0): alias}, 5)
         self.mount(records, {(2, 0): directory(2, 2, (9, b"child", 2)), (9, 0): bytes(4096)}, 5)
+
+    def test_symlink_metadata_preflight_accepts_unbacked_original(self):
+        for size in (4, 65, 4095):
+            target = b"x" * size
+            records = {2: inode(0o040755, 4096), 11: inode(0o120777, size,
+                       link=target if size <= 60 else None,
+                       blocks=0 if size <= 60 else 8, flags=0 if size <= 60 else 0x80000)}
+            blocks = {(2, 0): directory(2, 2, (11, b"link", 7)),
+                      (11, 0): target.ljust(4096, b"\x00")}
+            node = self.mount(records, blocks, capacity=0, deferred_symlinks=True)[11]
+            for backed in (False, True):
+                row = replace(node, data=target, logical_size=None) if backed else node
+                buf = c.create_string_buffer(target)
+                native_row = c.create_string_buffer(ROW.size)
+                ROW.pack_into(native_row, 0, 11, 0o120777, 0, 0, 1, size, 0,
+                              c.addressof(buf) if backed else 0, 0, 25, 7, 1)
+                if self.native is not None:
+                    valid = self.library.ext4_symlink_metadata_target_valid
+                    valid.argtypes = [c.c_void_p, c.c_void_p]
+                    valid.restype = c.c_int
+                for original, expected in ((target, True), (b"y" + target[1:], not backed),
+                                           (target[:-1] + b"\x00", False)):
+                    self.assertEqual(ext4_symlink_metadata_target_valid(row, original), expected)
+                    if self.native is not None:
+                        raw = c.create_string_buffer(original)
+                        self.assertEqual(valid(native_row, raw), int(expected))
+                if self.native is not None:
+                    self.assertEqual(valid(native_row, None), 0)
+                    c.c_uint32.from_address(c.addressof(native_row) + 20).value = 0
+                    self.assertEqual(valid(native_row, buf), 0)
+                    c.c_uint32.from_address(c.addressof(native_row) + 20).value = 4096
+                    self.assertEqual(valid(native_row, buf), 0)
 
     def test_metadata_only_symlink_mount_and_discovery(self):
         for size in (1024, 2048, 4096):

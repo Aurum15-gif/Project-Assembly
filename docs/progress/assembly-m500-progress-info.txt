@@ -1,0 +1,5 @@
+M500: enable metadata-only kernel mount
+
+Stage 7 storage: select complete metadata-only mount and sparse-regular fallback, requiring zero arena use and null original data pointers before the bootstrap file is materialized. Required boot marker confirms deferred directory and symlink backing. Symlink metadata writeback accepts unbacked targets after original geometry/size and non-NUL target validation, while backed targets must still compare exactly; all existing checksum, mode and dirty-mask restrictions remain. Model/native tests cover target validation for backed/unbacked rows and malformed input. Existing QEMU nested symlink fixture uses the new mount.
+
+Native build and UEFI boot validation passed, including QEMU/OVMF boot, CPL3 write/exit guards, NMI, machine-check and double-fault delivery. Debian login-shell baseline remains unmeasured. Next global inode-reference accounting and bounded metadata reclamation.
