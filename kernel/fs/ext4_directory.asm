@@ -37,6 +37,21 @@ GLOBAL ext4_directory_stream_lookup
 %%done:
 %endmacro
 
+; M506: record-length guards are modelled in
+; formal/ProjectAssembly/Ext4AssemblyRecordLength.lean.
+%macro EXT4_VALIDATE_DIRENT_LENGTH 1
+    movzx r12d, word [r11 + 4]
+    cmp r12d, 8
+    jb %1
+    test r12d, 3
+    jnz %1
+    cmp r12d, ebx
+    ja %1
+    lea ebx, [rax + 8]
+    cmp ebx, r12d
+    ja %1
+%endmacro
+
 ; RDI=cache, RSI=valid bytes, EDX=block size, ECX=inode count,
 ; R8D=FILETYPE flag, R9=requested byte cookie (including EOF).
 ; EAX=0 valid, 1 malformed, 2 valid directory but invalid cookie.
@@ -81,18 +96,9 @@ ext4_validate_directory_impl:
     cmp ebx, 8
     jb .bad
     lea r11, [rdi + r10]
-    movzx r12d, word [r11 + 4]
-    cmp r12d, 8
-    jb .bad
-    test r12d, 3
-    jnz .bad
-    cmp r12d, ebx
-    ja .bad
     EXT4_DECODE_NAME_LENGTH .bad
+    EXT4_VALIDATE_DIRENT_LENGTH .bad
 .name:
-    lea ebx, [rax + 8]
-    cmp ebx, r12d
-    ja .bad
     cmp dword [r11], 0
     je .next
     cmp [r11], ecx
@@ -155,6 +161,27 @@ ext4_test_decode_name_length:
     ret
 .bad:
     mov eax, 1
+    pop rbx
+    ret
+GLOBAL ext4_test_validate_dirent_length
+; SysV test ABI: RDI=8-byte header, ESI=decoded name length, EDX=remaining
+; bytes, RCX=pointer to output rec_len. EAX=0 accepted, 1 rejected.
+ext4_test_validate_dirent_length:
+    push rbx
+    push r12
+    mov r11, rdi
+    mov eax, esi
+    mov ebx, edx
+    mov r9, rcx
+    EXT4_VALIDATE_DIRENT_LENGTH .bad
+    mov [r9], r12d
+    xor eax, eax
+    pop r12
+    pop rbx
+    ret
+.bad:
+    mov eax, 1
+    pop r12
     pop rbx
     ret
 %endif
