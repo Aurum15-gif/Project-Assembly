@@ -4,7 +4,7 @@ import ctypes as c
 import unittest
 
 from ext4_model import ext4_build_namespace, ext4_namespace_lookup
-from test_ext4_namespace import COPY_BLOCK, HEADER, READ_INODE, ROW, directory, inode
+from test_ext4_namespace import COPY_BLOCK, CONTEXT_SIZE, HEADER, READ_INODE, ROW, directory, inode
 
 
 
@@ -61,10 +61,10 @@ class LookupTests(unittest.TestCase):
             return 0
         self.copy = COPY_BLOCK(copy)
         self.arena = c.create_string_buffer(65536)
-        self.context = c.create_string_buffer(HEADER.size + 128 * ROW.size)
+        self.context = c.create_string_buffer(CONTEXT_SIZE)
         HEADER.pack_into(self.context, 0, c.addressof(self.arena), 65536, 0, 4096, 0xFFFFFFFF,
                          1, 0, c.cast(self.read, c.c_void_p).value,
-                         c.cast(self.copy, c.c_void_p).value, 0, 0)
+                         c.cast(self.copy, c.c_void_p).value, 0, 128)
         self.assertEqual(self.loader.native(self.context), 0)
         base = c.addressof(self.context) + HEADER.size
         self.rows = {ROW.unpack_from(self.context, HEADER.size + ROW.size * k)[0]: base + ROW.size * k

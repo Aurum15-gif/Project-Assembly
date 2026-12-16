@@ -2670,6 +2670,68 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(reopened, binary)
         self.assertEqual(read(reopened, 5), (5, b"ELF!!"))
 
+    def test_snapshot_stat_timestamps(self) -> None:
+        from ext4_model import ext4_build_namespace
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        def stamp(ino, atime, mtime, ctime):
+            raw = bytearray(records[ino])
+            raw.extend(bytes(128))
+            struct.pack_into("<iii", raw, 8, atime, ctime, mtime)
+            struct.pack_into("<HIII", raw, 130, 0, 7 << 2, 8 << 2, 9 << 2)
+            struct.pack_into("<H", raw, 128, 16)
+            records[ino] = bytes(raw)
+        stamp(13, -5, 200, 300)
+        stamp(14, 11, 22, 33)
+        stamp(2, 44, 55, 66)
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+
+        def call(number, **kwargs):
+            return self._dispatch(state, syscall_number=number, **kwargs)
+
+        def mem(path):
+            return dict(readable_ranges=((0x1000, 0x2000),),
+                        user_memory={0x1000: path + b"\0"})
+        writable = ((0x3000, 0x4000),)
+        def times(result):
+            self.assertEqual(result.return_value, 0)
+            return struct.unpack_from("<qQqQqQ", result.output, 72)
+
+        expected = (-5, 9, 200, 8, 300, 7)
+        self.assertEqual(times(call(LINUX_SYS_STAT, arg0=0x1000, arg1=0x3000,
+                                    writable_ranges=writable, **mem(b"/bin/sh"))), expected)
+        self.assertEqual(times(call(LINUX_SYS_LSTAT, arg0=0x1000, arg1=0x3000,
+                                    writable_ranges=writable, **mem(b"/bin/sh"))),
+                         (11, 9, 22, 8, 33, 7))
+        fd = call(LINUX_SYS_OPENAT, arg0=LINUX_AT_FDCWD, arg1=0x1000,
+                  arg2=0, **mem(b"/bin/busybox")).return_value
+        self.assertGreaterEqual(fd, 0)
+        self.assertEqual(times(call(LINUX_SYS_FSTAT, arg0=fd, arg1=0x3000,
+                                    writable_ranges=writable)), expected)
+        self.assertEqual(times(call(LINUX_SYS_NEWFSTATAT, arg0=fd, arg1=0, arg2=0x3000,
+                                    arg3=LINUX_AT_EMPTY_PATH, writable_ranges=writable)), expected)
+        self.assertEqual(times(call(LINUX_SYS_NEWFSTATAT, arg0=LINUX_AT_FDCWD, arg1=0,
+                                    arg2=0x3000, arg3=LINUX_AT_EMPTY_PATH, writable_ranges=writable)),
+                         (44, 9, 55, 8, 66, 7))
+        for dfd, path, flags in ((fd, b"", LINUX_AT_EMPTY_PATH),
+                                 (LINUX_AT_FDCWD, b"/bin/sh", 0)):
+            result = call(LINUX_SYS_STATX, arg0=dfd, arg1=0x1000, arg2=flags,
+                          arg3=0x7FF, arg4=0x3000, writable_ranges=writable, **mem(path))
+            self.assertEqual(result.return_value, 0)
+            self.assertEqual(tuple(struct.unpack_from("<qII", result.output, off)
+                                   for off in (64, 112, 96)),
+                             ((-5, 9, 0), (200, 8, 0), (300, 7, 0)))
+        # Reused rows start with zero timestamps, not those of the removed inode.
+        self.assertEqual(call(LINUX_SYS_CLOSE, arg0=fd).return_value, 0)
+        self.assertEqual(call(LINUX_SYS_UNLINK, arg0=0x1000, **mem(b"/bin/sh")).return_value, 0)
+        fd = call(LINUX_SYS_OPENAT, arg0=LINUX_AT_FDCWD, arg1=0x1000,
+                  arg2=0xC2, arg3=0o600, **mem(b"/bin/reused")).return_value
+        self.assertGreaterEqual(fd, 0)
+        self.assertEqual(times(call(LINUX_SYS_FSTAT, arg0=fd, arg1=0x3000,
+                                    writable_ranges=writable)), (0, 0, 0, 0, 0, 0))
+
     def test_snapshot_bounded_writes(self) -> None:
         from ext4_model import ext4_build_namespace
         from test_ext4_lookup import tree

@@ -57,6 +57,13 @@
 %define EXT4_INODE_UID_LO        0x02
 %define EXT4_INODE_UID_HI        0x78
 %define EXT4_INODE_SIZE_LO       0x04
+%define EXT4_INODE_ATIME         0x08
+%define EXT4_INODE_CTIME         0x0C
+%define EXT4_INODE_MTIME         0x10
+%define EXT4_INODE_CTIME_EXTRA   0x84
+%define EXT4_INODE_MTIME_EXTRA   0x88
+%define EXT4_INODE_ATIME_EXTRA   0x8C
+%define EXT4_NODE_TIMES_SIZE     48     ; atime, mtime, ctime: sec/ns qwords
 %define EXT4_INODE_GID_LO        0x18
 %define EXT4_INODE_GID_HI        0x7A
 %define EXT4_INODE_LINKS         0x1A
@@ -120,9 +127,10 @@ struc EXT4_NAMESPACE
     .read_inode:     resq 1
     .copy_block:     resq 1
     .count:          resd 1
-    .reserved:       resd 1
+    .inode_size:     resd 1    ; on-disk record size, at least 128 bytes
     .nodes:          resb EXT4_CACHE_MAX_NODES * EXT4_NODE_size
+    .times:          resb EXT4_CACHE_MAX_NODES * EXT4_NODE_TIMES_SIZE
 endstruc
-%if EXT4_NAMESPACE_size != 56 + EXT4_CACHE_MAX_NODES * EXT4_NODE_size
+%if EXT4_NAMESPACE_size != 56 + EXT4_CACHE_MAX_NODES * (EXT4_NODE_size + EXT4_NODE_TIMES_SIZE)
     %error "EXT4_NAMESPACE layout changed"
 %endif

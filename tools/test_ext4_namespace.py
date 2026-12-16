@@ -17,6 +17,8 @@ READ_INODE = c.CFUNCTYPE(c.c_void_p, c.c_uint32)
 COPY_BLOCK = c.CFUNCTYPE(c.c_int, c.c_void_p, c.c_uint32, c.c_void_p)
 HEADER = struct.Struct("<QIIIIIIQQII")
 ROW = struct.Struct("<IIIIIIQQQQII")
+TIMES = struct.Struct("<qQqQqQ")
+CONTEXT_SIZE = HEADER.size + 128 * (ROW.size + TIMES.size)
 
 
 def inode(mode, size, *, link=None, blocks=8, flags=0x80000):
@@ -110,10 +112,11 @@ class NamespaceTests(unittest.TestCase):
 
         # Poison the destination so skipped hole writes cannot pass.
         arena = c.create_string_buffer(b"\xA5" * capacity)
-        context = c.create_string_buffer(HEADER.size + 128 * ROW.size)
+        context = c.create_string_buffer(CONTEXT_SIZE)
         HEADER.pack_into(context, 0, c.addressof(arena), capacity, 0, size, 0xFFFFFFFF,
                          filetype, ro_compat, c.cast(get_inode, c.c_void_p).value,
-                         c.cast(transfer, c.c_void_p).value, 0, 0)
+                         c.cast(transfer, c.c_void_p).value, 0,
+                         min((len(raw) for raw in records.values()), default=128))
         self.assertEqual(self.native(context), expected)
         self.assertEqual(history, trace)
         header = HEADER.unpack_from(context)
@@ -125,6 +128,8 @@ class NamespaceTests(unittest.TestCase):
             self.assertEqual(row[:7], (node.inode, node.mode, node.uid, node.gid,
                                        node.nlink, len(node.data), node.blocks))
             self.assertEqual(row[10], node.kind)
+            self.assertEqual(TIMES.unpack_from(context, HEADER.size + 128 * ROW.size + TIMES.size * index),
+                             (*node.atime, *node.mtime, *node.ctime))
             self.assertEqual(c.c_uint32.from_address(row[8]).value, node.parent)
             self.assertEqual(c.string_at(row[7], len(node.data)), node.data)
             if node.name:
@@ -156,6 +161,29 @@ class NamespaceTests(unittest.TestCase):
                 self.mount(records, blocks, 3, size=size, capacity=size * 6 - 1,
                            filetype=flag, ro_compat=8)
                 self.mount(records, blocks, 2, size=size, filetype=flag)
+
+    def test_inode_timestamp_decoding(self):
+        root = bytearray(inode(0o040755, 4096))
+        struct.pack_into("<iii", root, 8, -2, 123, -2147483648)
+        blocks = {(2, 0): directory(2, 2)}
+        node = self.mount({2: bytes(root)}, blocks)[2]
+        self.assertEqual((node.atime, node.mtime, node.ctime),
+                         ((-2, 0), (-2147483648, 0), (123, 0)))
+        root.extend(bytes(128))
+        struct.pack_into("<H", root, 128, 16)
+        struct.pack_into("<III", root, 132, (999999999 << 2) | 3,
+                         (42 << 2) | 1, (1 << 2) | 2)
+        node = self.mount({2: bytes(root)}, blocks)[2]
+        self.assertEqual((node.atime, node.mtime, node.ctime),
+                         (((2 << 32) - 2, 1), (2147483648, 42),
+                          ((3 << 32) + 123, 999999999)))
+        # Only ctime_extra fits when extra_isize is eight.
+        struct.pack_into("<H", root, 128, 8)
+        node = self.mount({2: bytes(root)}, blocks)[2]
+        self.assertEqual((node.atime, node.mtime, node.ctime),
+                         ((-2, 0), (-2147483648, 0), ((3 << 32) + 123, 999999999)))
+        struct.pack_into("<I", root, 132, 1000000000 << 2)
+        self.mount({2: bytes(root)}, blocks, 2)
 
     def test_unpublished_on_missing_inode_or_failed_read(self):
         records = {2: inode(0o040755, 4096), 7: inode(0o100644, 4097)}

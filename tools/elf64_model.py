@@ -1454,6 +1454,8 @@ def linux_ext4_node_stat_bytes(node: Ext4Node, block_size: int) -> bytes:
     buf[48:56] = len(node.data).to_bytes(8, "little")
     buf[56:60] = block_size.to_bytes(4, "little")
     buf[64:72] = node.blocks.to_bytes(8, "little")
+    for offset, stamp in zip((72, 88, 104), (node.atime, node.mtime, node.ctime)):
+        struct.pack_into("<qQ", buf, offset, *stamp)
     return bytes(buf)
 
 
@@ -1469,6 +1471,8 @@ def linux_ext4_node_statx_bytes(node: Ext4Node, block_size: int) -> bytes:
     buf[32:40] = node.inode.to_bytes(8, "little")
     buf[40:48] = len(node.data).to_bytes(8, "little")
     buf[48:56] = node.blocks.to_bytes(8, "little")
+    for offset, stamp in zip((64, 112, 96), (node.atime, node.mtime, node.ctime)):
+        struct.pack_into("<qII", buf, offset, *stamp, 0)
     return bytes(buf)
 
 
@@ -5507,12 +5511,18 @@ class BootstrapSyscallState:
             for start, limit in writable_ranges:
                 if start <= arg4 and arg4 + LINUX_STATX_SIZE <= limit:
                     if dirfd == LINUX_AT_FDCWD:
-                        statx = linux_ext4_dir_statx_bytes(self._root_directory(inode=self.cwd_inode))
+                        statx = (linux_ext4_node_statx_bytes(self.namespace[self.cwd_inode], self.root_block_size)
+                                 if self.namespace is not None else
+                                 linux_ext4_dir_statx_bytes(self._root_directory(inode=self.cwd_inode)))
                     else:
                         kind = self.fd_kind[raw_dirfd]
                         statx = (
                             linux_tty_statx_bytes() if kind == "console"
                             else linux_anon_statx_bytes() if kind[0] == "e"
+                            else linux_ext4_node_statx_bytes(self.namespace[self.regular_files[kind[1]].inode], self.root_block_size)
+                            if kind[0] == "f" and self.namespace is not None
+                            else linux_ext4_node_statx_bytes(self.namespace[self.directories[kind[1]].inode], self.root_block_size)
+                            if kind[0] == "d" and self.namespace is not None
                             else linux_ext4_file_statx_bytes(self.regular_files[kind[1]]) if kind[0] == "f"
                             else linux_ext4_dir_statx_bytes(self.directories[kind[1]]) if kind[0] == "d"
                             else linux_fifo_statx_bytes()
@@ -5550,7 +5560,9 @@ class BootstrapSyscallState:
             raw_dirfd = arg0 & 0xFFFFFFFF
             dirfd = raw_dirfd - 0x100000000 if raw_dirfd & 0x80000000 else raw_dirfd
             if dirfd == LINUX_AT_FDCWD:
-                stat = linux_ext4_dir_stat_bytes(self._root_directory(inode=self.cwd_inode))
+                stat = (linux_ext4_node_stat_bytes(self.namespace[self.cwd_inode], self.root_block_size)
+                        if self.namespace is not None else
+                        linux_ext4_dir_stat_bytes(self._root_directory(inode=self.cwd_inode)))
                 for start, limit in writable_ranges:
                     if start <= arg2 and arg2 + LINUX_STAT_SIZE <= limit:
                         return BootstrapSyscallResult(True, return_value=0, output=stat)
@@ -5566,6 +5578,10 @@ class BootstrapSyscallState:
                     stat = (
                         linux_tty_stat_bytes() if kind == "console"
                         else linux_anon_stat_bytes() if kind[0] == "e"
+                        else linux_ext4_node_stat_bytes(self.namespace[self.regular_files[kind[1]].inode], self.root_block_size)
+                        if kind[0] == "f" and self.namespace is not None
+                        else linux_ext4_node_stat_bytes(self.namespace[self.directories[kind[1]].inode], self.root_block_size)
+                        if kind[0] == "d" and self.namespace is not None
                         else linux_ext4_stat_bytes(self.regular_files[kind[1]]) if kind[0] == "f"
                         else linux_ext4_dir_stat_bytes(self.directories[kind[1]]) if kind[0] == "d"
                         else linux_fifo_stat_bytes()

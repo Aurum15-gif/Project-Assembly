@@ -312,6 +312,10 @@ ext4_namespace_build:
     jb .geometry
     cmp dword [r12 + EXT4_NAMESPACE.has_filetype], 1
     ja .geometry
+    cmp dword [r12 + EXT4_NAMESPACE.inode_size], 128
+    jb .geometry
+    cmp dword [r12 + EXT4_NAMESPACE.inode_size], r15d
+    ja .geometry
     cmp qword [r12 + EXT4_NAMESPACE.read_inode], 0
     je .geometry
     cmp qword [r12 + EXT4_NAMESPACE.copy_block], 0
@@ -319,7 +323,7 @@ ext4_namespace_build:
     lea r13, [r12 + EXT4_NAMESPACE.nodes]
     mov rdi, r13
     xor eax, eax
-    mov ecx, EXT4_CACHE_MAX_NODES * EXT4_NODE_size / 8
+    mov ecx, EXT4_CACHE_MAX_NODES * (EXT4_NODE_size + EXT4_NODE_TIMES_SIZE) / 8
     cld
     rep stosq
     mov dword [r13 + EXT4_NODE.inode], EXT4_ROOT_INODE
@@ -367,6 +371,61 @@ ext4_namespace_build:
     shl eax, 16
     mov ax, [r14 + EXT4_INODE_GID_LO]
     mov [r13 + EXT4_NODE.gid], eax
+    ; Keep timestamps in a parallel table so stable 64-byte rows do not move.
+    ; Low seconds are signed; the low two extra bits extend the epoch.
+    imul r8d, ebx, EXT4_NODE_TIMES_SIZE
+    lea r8, [r12 + EXT4_NAMESPACE.times + r8]
+    movsxd rax, dword [r14 + EXT4_INODE_ATIME]
+    xor r9d, r9d
+    cmp dword [r12 + EXT4_NAMESPACE.inode_size], EXT4_INODE_ATIME_EXTRA + 4
+    jb .atime_ready
+    cmp word [r14 + EXT4_INODE_EXTRA_ISIZE], EXT4_INODE_ATIME_EXTRA + 4 - 128
+    jb .atime_ready
+    mov r9d, [r14 + EXT4_INODE_ATIME_EXTRA]
+    mov r10d, r9d
+    and r10d, 3
+    shl r10, 32
+    add rax, r10
+    shr r9d, 2
+    cmp r9d, 999999999
+    ja .inode
+.atime_ready:
+    mov [r8 + 0], rax
+    mov [r8 + 8], r9
+    movsxd rax, dword [r14 + EXT4_INODE_MTIME]
+    xor r9d, r9d
+    cmp dword [r12 + EXT4_NAMESPACE.inode_size], EXT4_INODE_MTIME_EXTRA + 4
+    jb .mtime_ready
+    cmp word [r14 + EXT4_INODE_EXTRA_ISIZE], EXT4_INODE_MTIME_EXTRA + 4 - 128
+    jb .mtime_ready
+    mov r9d, [r14 + EXT4_INODE_MTIME_EXTRA]
+    mov r10d, r9d
+    and r10d, 3
+    shl r10, 32
+    add rax, r10
+    shr r9d, 2
+    cmp r9d, 999999999
+    ja .inode
+.mtime_ready:
+    mov [r8 + 16], rax
+    mov [r8 + 24], r9
+    movsxd rax, dword [r14 + EXT4_INODE_CTIME]
+    xor r9d, r9d
+    cmp dword [r12 + EXT4_NAMESPACE.inode_size], EXT4_INODE_CTIME_EXTRA + 4
+    jb .ctime_ready
+    cmp word [r14 + EXT4_INODE_EXTRA_ISIZE], EXT4_INODE_CTIME_EXTRA + 4 - 128
+    jb .ctime_ready
+    mov r9d, [r14 + EXT4_INODE_CTIME_EXTRA]
+    mov r10d, r9d
+    and r10d, 3
+    shl r10, 32
+    add rax, r10
+    shr r9d, 2
+    cmp r9d, 999999999
+    ja .inode
+.ctime_ready:
+    mov [r8 + 32], rax
+    mov [r8 + 40], r9
     movzx eax, word [r14 + EXT4_INODE_BLOCKS_HI]
     shl rax, 32
     mov ecx, [r14 + EXT4_INODE_BLOCKS_LO]

@@ -1075,3 +1075,16 @@ xattrs and directory data or size changes. Publish only the checked inode
 metadata; directory entries and allocation remain unchanged. Regular-file
 and symlink special-mode policies remain unchanged. Creation and other
 namespace changes remain volatile.
+
+## M459 snapshot inode timestamps
+
+Retain the original ext4 atime, mtime and ctime in a parallel 48-byte
+timestamp record per stable namespace row. Decode signed 32-bit seconds
+and, when both inode size and extra-isize cover the respective extra word,
+add its two epoch bits and extract its 30-bit nanosecond value. Reject
+nanoseconds outside the valid range. Stat, lstat, fstat, newfstatat and
+statx expose the shared row's seconds and nanoseconds; symlink following
+and descriptor identity are unchanged. New/reused rows start at zero,
+without leaking old inode times. Birth time, timestamp mutation,
+automatic time updates and durable timestamp changes are not implemented
+in this slice.
