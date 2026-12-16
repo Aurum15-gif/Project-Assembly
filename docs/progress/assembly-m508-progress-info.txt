@@ -1,0 +1,28 @@
+M508: ext4 active-entry inode and file-type refinement
+
+This milestone extends the ext4 implementation-refinement sequence to the
+active-entry metadata guards in ext4_validate_directory.
+
+The production parser checks that a nonzero inode number does not exceed the
+filesystem inode count and that the decoded file-type byte is at most 7.
+These two unsigned-CMP/JA guards will be factored into a shared NASM macro
+and exercised by a test-only native entry point. The zero-inode deleted-entry
+skip and nonempty-name/name-byte scan remain separate control-flow checks.
+
+The Lean proof will model unsigned 32-bit inode comparison and unsigned
+8-bit file-type comparison, proving that the production macro accepts
+exactly inode <= inode_count and file_type <= 7 under explicit operand-width
+assumptions. The native fixture will exhaust all file-type byte values and
+exercise inode-count boundary cases.
+
+Proof boundary: this slice covers only the two active-entry upper-bound
+guards. The correspondence between NASM macro expansion and the Lean
+condition-code model is manually reviewed; NASM and x86-64 ISA semantics
+remain trusted. It does not prove the zero-inode branch, pointer/buffer
+safety, complete active-entry predicate, parser cursor/scan control flow,
+machine-code encoding, reference accounting, reclamation or the rest of the
+kernel. No whole-kernel formal-verification claim is made.
+
+Validation on this branch is pending. Required exact-head evidence is the
+pinned Lean 4.37.0 build with warnings as errors and axiom audit, native
+active-metadata macro fixture, source/ABI audits, and full UEFI/QEMU validation.
