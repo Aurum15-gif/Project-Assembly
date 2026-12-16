@@ -943,7 +943,7 @@ class BootstrapSyscallTests(unittest.TestCase):
     PROCESS_ROOT_PA = 0x900000
     TEXT_START = ELF64_BOOTSTRAP_TEST_ENTRY_VA
     TEXT_END = ELF64_BOOTSTRAP_TEST_ENTRY_VA + ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE
-    TEXT = (bytes(0x400) + ELF64_BOOTSTRAP_TEST_HELLO_BUFFER + b"/hello.txt\0" + ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA + b"Project Assembly: CPL3 ext4 open/read verified /hello.txt\r\n")
+    TEXT = (bytes(ELF64_BOOTSTRAP_TEST_HELLO_VA - ELF64_BOOTSTRAP_TEST_ENTRY_VA) + ELF64_BOOTSTRAP_TEST_HELLO_BUFFER + b"/hello.txt\0" + ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA + b"Project Assembly: CPL3 ext4 open/read verified /hello.txt\r\n")
 
     def _dispatch(self, state, **overrides):
         args = {
@@ -1689,9 +1689,9 @@ class BootstrapSyscallTests(unittest.TestCase):
         r = ((0x9000, 0x9004),)
         for number, flags in ((262, {"arg3": 0}), (332, {"arg2": 0, "arg3": 0})):
             with self.subTest(number=number):
-                cut = self._dispatch(state, syscall_number=number, arg0=0, arg1=0x9000, readable_ranges=r, user_memory={0x9000: b"abcd"}, **({"arg2": 0} | flags))
+                cut = self._dispatch(state, syscall_number=number, arg0=LINUX_AT_FDCWD & 0xFFFFFFFF, arg1=0x9000, readable_ranges=r, user_memory={0x9000: b"abcd"}, **({"arg2": 0} | flags))
                 self.assertEqual(cut.return_value, -14)
-                ok = self._dispatch(state, syscall_number=number, arg0=0, arg1=0x9000, readable_ranges=r, user_memory={0x9000: b"ab\0d"}, **({"arg2": 0} | flags))
+                ok = self._dispatch(state, syscall_number=number, arg0=LINUX_AT_FDCWD & 0xFFFFFFFF, arg1=0x9000, readable_ranges=r, user_memory={0x9000: b"ab\0d"}, **({"arg2": 0} | flags))
                 self.assertEqual(ok.return_value, -2)
         big = ((0x9000, 0xB000),)
         long_path = self._dispatch(state, syscall_number=262, arg0=0, arg1=0x9000, arg2=0, arg3=0, readable_ranges=big, user_memory={0x9000: b"a" * 0x2000})
@@ -2886,7 +2886,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         opened = self._dispatch(
             state, syscall_number=LINUX_SYS_OPEN,
             arg0=0x70000000, arg1=0,
-            readable_ranges=stack, user_memory={0x70000000: b"/hello.txt\\0"},
+            readable_ranges=stack, user_memory={0x70000000: b"/hello.txt\0"},
         )
         self.assertEqual(opened.return_value, 3)
         stat = self._dispatch(
@@ -2920,7 +2920,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         )
         self.assertEqual(opened.return_value, 3)
         self.assertEqual(state.fd_kind[3], ("f", LINUX_EXT4_FILE_FD_BASE))
-        self.assertEqual(self._dispatch(state, syscall_number=72, arg0=3, arg1=3).return_value, 0)
+        self.assertEqual(self._dispatch(state, syscall_number=72, arg0=3, arg1=3).return_value, LINUX_O_LARGEFILE)
         first = self._dispatch(state, syscall_number=0, arg0=3, arg1=0x70001000, arg2=5, writable_ranges=stack)
         self.assertEqual((first.return_value, first.output), (5, ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA[:5]))
         duplicate = self._dispatch(state, syscall_number=32, arg0=3)
@@ -2980,7 +2980,7 @@ class BootstrapSyscallTests(unittest.TestCase):
 
     def test_ext4_lseek_directory_cookies_rewind_and_share_across_dup(self) -> None:
         stack = ((0x70000000, 0x70004000),)
-        memory = {0x70000000: b"/\\0"}
+        memory = {0x70000000: b"/\0"}
         state = BootstrapSyscallState()
         root = self._dispatch(
             state, syscall_number=LINUX_SYS_OPEN, arg0=0x70000000,
@@ -3008,7 +3008,7 @@ class BootstrapSyscallTests(unittest.TestCase):
             arg0=3, arg1=0x70001000, arg2=24, writable_ranges=stack,
         )
         self.assertEqual(rewound.return_value, 24)
-        self.assertEqual(rewound.output[19:21], b".\\0")
+        self.assertEqual(rewound.output[19:21], b".\0")
 
         duplicate = self._dispatch(state, syscall_number=32, arg0=3)
         self.assertEqual(duplicate.return_value, 4)
@@ -3085,7 +3085,7 @@ class BootstrapSyscallTests(unittest.TestCase):
 
     def test_ext4_getdents64_root_directory_shared_cursor_and_errors(self) -> None:
         stack = ((0x70000000, 0x70004000),)
-        memory = {0x70000000: b"/\0", 0x70000010: b"/hello.txt\0"}
+        memory = {0x70000000: b"/\0".ljust(0x10, b"\0") + b"/hello.txt\0"}
         state = BootstrapSyscallState()
         root = self._dispatch(
             state, syscall_number=LINUX_SYS_OPEN, arg0=0x70000000,
@@ -3199,7 +3199,7 @@ class BootstrapSyscallTests(unittest.TestCase):
                 arg0=3, arg1=0x70001000, arg2=24, writable_ranges=stack,
             )
             self.assertEqual(partial.return_value, 24)
-            self.assertEqual(partial.output[19:21], expected_name + b"\0")
+            self.assertEqual(partial.output[19:20 + len(expected_name)], expected_name + b"\0")
             self.assertEqual(
                 struct.unpack_from("<q", partial.output, 8)[0],
                 expected_cookie,
@@ -3417,7 +3417,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         stdout_write = self._dispatch(
             state, syscall_number=LINUX_SYS_WRITE,
             arg0=(1 << 32) | 1, arg1=0x70003000, arg2=1,
-            readable_ranges=stack, user_memory={0x70003000: b"w"},
+            readable_ranges=((0x70003000, 0x70004000),), user_memory={0x70003000: b"w"},
         )
         self.assertEqual((stdout_write.return_value, stdout_write.output), (1, b"w"))
 
@@ -3526,7 +3526,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(file_stat.return_value, 0)
         self.assertEqual(int.from_bytes(file_stat.output[8:16], "little"), 12)
         self.assertEqual(int.from_bytes(file_stat.output[24:28], "little") & 0o170000, 0o100000)
-        self.assertEqual(int.from_bytes(file_stat.output[48:56], "little"), 12)
+        self.assertEqual(int.from_bytes(file_stat.output[48:56], "little"), len(ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA))
 
         relative = self._dispatch(
             state, syscall_number=LINUX_SYS_NEWFSTATAT,
@@ -3655,7 +3655,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         # Eventfd index 4 sets bit 0x04, which is also the ext4-directory tag.
         event_state = BootstrapSyscallState()
         event_fds = [
-            self._dispatch(event_state, syscall_number=290, arg0=0).return_value
+            self._dispatch(event_state, syscall_number=290, arg0=0, arg1=0).return_value
             for _ in range(5)
         ]
         self.assertEqual(event_fds, [3, 4, 5, 6, 7])
@@ -3863,7 +3863,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         ).return_value, -LINUX_ENAMETOOLONG)
         self.assertEqual(self._dispatch(
             state, syscall_number=72, arg0=3, arg1=3,
-        ).return_value, 0)
+        ).return_value, LINUX_O_LARGEFILE | LINUX_O_DIRECTORY)
         self.assertEqual(self._dispatch(
             state, syscall_number=72, arg0=3, arg1=4, arg2=0x800,
         ).return_value, 0)
@@ -4823,7 +4823,7 @@ class BootstrapSyscallTests(unittest.TestCase):
             self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=LINUX_SYS_OPEN, arg0=0x70000000, arg1=flags, readable_ranges=stack, user_memory=memory).return_value, -LINUX_EROFS)
         self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=LINUX_SYS_OPEN, arg0=0x70000000, arg1=0x40, readable_ranges=stack, user_memory=memory).return_value, -LINUX_EINVAL)
         # Absolute openat paths ignore dirfd, including an otherwise-invalid fd.
-        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=LINUX_SYS_OPENAT, arg0=5, arg1=0x70000000, readable_ranges=stack, user_memory=memory).return_value, 3)
+        self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=LINUX_SYS_OPENAT, arg0=5, arg1=0x70000000, arg2=0, readable_ranges=stack, user_memory=memory).return_value, 3)
         self.assertEqual(self._dispatch(BootstrapSyscallState(), syscall_number=LINUX_SYS_OPEN, arg0=0x70000000, readable_ranges=stack, user_memory={0x70000000: b"/missing\0"}).return_value, -LINUX_ENOENT)
         relative = self._dispatch(
             BootstrapSyscallState(), syscall_number=LINUX_SYS_OPENAT,
