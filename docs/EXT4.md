@@ -893,3 +893,16 @@ growth, release, multiple parents and crash atomicity remain unsupported.
 Model coverage includes corrupt parent/child reservations and aliases;
 QEMU reuses the promoted tree and verifies data, unchanged indexes,
 checksums, allocation counts and e2fsck.
+
+## M442 depth-two leaf growth
+
+A single depth-two external index may have up to 340 initialized leaf
+children. When the rightmost leaf fills, stage one new sibling and append
+its index to the existing authenticated parent. Preserve the original
+inode root and earlier children; retain the staged previous leaf. Check
+all child and parent reservations against allocation and writeback plans.
+Publish both leaves before the checksummed changed parent and inode.
+A full external index cannot grow further in this transaction. Model tests
+cover sixth-child growth and ENOSPC without publication; the QEMU fixture
+checks the six-child topology, checksum, counts, contents and e2fsck.
+Multiple parents, depth-two tail release and crash atomicity remain open.

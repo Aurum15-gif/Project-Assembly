@@ -3288,6 +3288,40 @@ class BootstrapSyscallTests(unittest.TestCase):
             self.assertEqual(state.snapshot_disk_blocks[82][:2], b"12")
             self.assertEqual(state.snapshot_disk_blocks[parent], before[parent])
             self.assertEqual(state.snapshot_disk_blocks[60], before[60])
+        # M442: the fifth child is nearly full; one append fills it,
+        # the next adds a sixth child to the existing external parent.
+        for free, expected in (({1000, 1002, 1004}, 0),
+                               ({1000, 1002}, -LINUX_ENOSPC)):
+            state = mounted()
+            mapped = tuple(100 + 2 * i for i in range(343))
+            payload = b"A" * (4096 * len(mapped))
+            state.namespace[13] = replace(state.namespace[13], data=payload, blocks=8 * 349)
+            state.snapshot_disk_files[13] = (len(payload), mapped)
+            children = tuple((i, 60 + i) for i in range(5))
+            state.snapshot_disk_index_leaves = {13: children}
+            state.snapshot_disk_index_parents = {13: 66}
+            state.snapshot_disk_blocks = {b: b"A" * 4096 for b in mapped}
+            state.snapshot_disk_blocks.update({b: bytes(4096) for _, b in children})
+            state.snapshot_disk_blocks.update({66: bytes(4096), 70: bytes(4096)})
+            state.snapshot_disk_free_blocks = free.copy()
+            fd = op(b"/bin/busybox")
+            self.assertEqual(write(fd, b"XY12", len(payload) + 4094), 4)
+            before = state.snapshot_disk_blocks.copy()
+            self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), expected)
+            self.assertEqual(state.snapshot_disk_index_parents, {13: 66})
+            if expected:
+                self.assertEqual(state.snapshot_disk_blocks, before)
+                self.assertEqual(state.snapshot_disk_free_blocks, free)
+                self.assertEqual(state.snapshot_disk_index_leaves, {13: children})
+                continue
+            self.assertEqual(state.snapshot_disk_files[13],
+                             (len(payload) + 4098, mapped + (1000, 1002)))
+            self.assertEqual(state.snapshot_disk_index_leaves, {13: children + ((344, 1004),)})
+            self.assertEqual(state.namespace[13].blocks, 8 * 352)
+            self.assertEqual(state.snapshot_disk_free_blocks, set())
+            self.assertEqual(state.snapshot_disk_blocks[1000][-2:], b"XY")
+            self.assertEqual(state.snapshot_disk_blocks[1002][:2], b"12")
+            self.assertTrue(all(state.snapshot_disk_blocks[b] == before[b] for _, b in children))
         # A separate run is valid when the original inode has spare slots.
         state = mounted()
         state.snapshot_disk_files[13] = (8195, (20, 21, 22))

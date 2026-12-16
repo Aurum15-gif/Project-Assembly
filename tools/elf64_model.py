@@ -2373,7 +2373,7 @@ class BootstrapSyscallState:
                     rightmost_key = 0
                     parent = self.snapshot_disk_index_parents.get(ino)
                     if parent is not None:
-                        if not isinstance(leaf, tuple) or not 1 <= len(leaf) <= 5:
+                        if not isinstance(leaf, tuple) or not 1 <= len(leaf) <= 340:
                             return unsupported()
                         if (parent <= 1 or parent in original or parent in leaf_addresses
                                 or parent not in self.snapshot_disk_blocks
@@ -2382,7 +2382,7 @@ class BootstrapSyscallState:
                             return bad()
                     if isinstance(leaf, tuple):
                         if not (1 if parent is not None else 2) <= len(leaf) <= (
-                                5 if ino in new_parents or parent is not None else 4):
+                                340 if parent is not None else 5 if ino in new_parents else 4):
                             return unsupported()
                         keys = [key for key, _ in leaf]
                         staged = resize_plan[ino][1]
@@ -2413,7 +2413,7 @@ class BootstrapSyscallState:
                     if runs > (340 if leaf is not None else 4):
                         # At most one new leaf and, when promoting a
                         # full depth-one root, one external parent.
-                        if ino in new_leaves or parent is not None:
+                        if ino in new_leaves or (parent is not None and len(children) == 340):
                             return unsupported()
                         candidates = available - {block}
                         if not candidates:
@@ -2422,7 +2422,7 @@ class BootstrapSyscallState:
                         if (metadata <= 1 or metadata in leaf_blocks or
                                 metadata in self.snapshot_disk_blocks):
                             return bad()
-                        if len(children) == 4:
+                        if parent is None and len(children) == 4:
                             remaining = candidates - {metadata}
                             if not remaining:
                                 return -LINUX_ENOSPC

@@ -501,3 +501,5 @@ Notes:
 | M440 | Promote a full depth-one extent root to depth two on fifth-child append | [progress note](progress/assembly-m440-progress-info.txt) |
 
 | M441 | Append within the rightmost leaf of an existing depth-two extent tree | [progress note](progress/assembly-m441-progress-info.txt) |
+
+| M442 | Grow an existing depth-two external index with a new rightmost leaf | [progress note](progress/assembly-m442-progress-info.txt) |
