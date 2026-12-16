@@ -50,8 +50,11 @@ EXTERN ext4_validate_directory
 EXTERN ext4_directory_stream_lookup
 EXTERN ext4_namespace_build_metadata
 EXTERN ext4_namespace_build_sparse_metadata
+EXTERN ext4_namespace_build_demand_metadata
 EXTERN ext4_discover_regular_row
-EXTERN ext4_reclaim_regular_rows
+EXTERN ext4_discover_directory_row
+EXTERN ext4_discover_symlink_row
+EXTERN ext4_reclaim_metadata_rows
 EXTERN ext4_original_directory_block
 EXTERN ext4_original_symlink_target
 EXTERN ext4_symlink_metadata_target_valid
@@ -8187,13 +8190,10 @@ ext4_namespace_mount:
     mov [r12 + EXT4_NAMESPACE.copy_block], rax
     mov rdi, r12
     mov byte [rel ext4_namespace_sparse], 0
-    call ext4_namespace_build_metadata
-    cmp eax, 3
-    jne .mount_result
-    mov rdi, r12
-    call ext4_namespace_build_sparse_metadata
+    call ext4_namespace_build_demand_metadata
     test eax, eax
     jnz .mount_result
+    ; Child metadata is resolved from its containing directory on demand.
     mov byte [rel ext4_namespace_sparse], 1
 .mount_result:
     mov ebx, eax
@@ -9074,10 +9074,10 @@ ext4_root_path_lookup:
     mov r15d, 64                    ; mixed I/O, complete metadata table
     cmp byte [rel ext4_namespace_sparse], 0
     je .ext4_path_switch
-    mov r15d, 32                    ; mixed I/O and sparse discovery
+    mov r15d, 160                   ; mixed I/O plus regular/directory/symlink discovery
     jmp .ext4_path_switch
 .ext4_path_clean:
-    mov r15d, 16
+    mov r15d, 176                   ; clean disk lookup plus all metadata discovery
 .ext4_path_switch:
     mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
     mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
@@ -9530,7 +9530,14 @@ ext4_user_find_row:
     lea rdi, [rel ext4_namespace]
     call ext4_namespace_find
     test rax, rax
-    jnz .done
+    jz .discover
+    cmp dword [rax + EXT4_NODE.kind], 2
+    jne .done
+    cmp [rax + EXT4_NODE.parent], r12
+    je .done
+    xor eax, eax
+    jmp .done
+.discover:
     cmp byte [rel ext4_namespace_sparse], 0
     je .done
     mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
@@ -9545,6 +9552,19 @@ ext4_user_find_row:
     mov rsi, r12
     mov edx, r13d
     call ext4_discover_regular_row
+    test rax, rax
+    jnz .discovered
+    lea rdi, [rel ext4_namespace]
+    mov rsi, r12
+    mov edx, r13d
+    call ext4_discover_directory_row
+    test rax, rax
+    jnz .discovered
+    lea rdi, [rel ext4_namespace]
+    mov rsi, r12
+    mov edx, r13d
+    call ext4_discover_symlink_row
+.discovered:
     mov r14, rax
     mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
     mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
@@ -9623,7 +9643,7 @@ ext4_user_private_lookup:
     lea rdi, [rel ext4_namespace]
     mov rsi, r12
     mov rdx, r13
-    mov ecx, 32
+    mov ecx, 160                   ; mixed I/O plus all metadata discovery
     mov r8, r14
     mov r9, r15
     call ext4_namespace_lookup
@@ -12128,7 +12148,7 @@ kernel_run_init:
     lea rdi, [rel ext4_namespace]
     lea rsi, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
     lea rdx, [rel ext4_path_buffer]
-    mov ecx, 37                     ; follow, check search, allow mixed discovery
+    mov ecx, 165                    ; follow, search, mixed and demand symlink/directory discovery
     lea r8, [rel ext4_path_scratch]
     lea r9, [rsp + 8]
     call ext4_namespace_lookup
@@ -12188,7 +12208,7 @@ kernel_run_init:
     lea rdi, [rel ext4_namespace]
     lea rsi, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
     lea rdx, [rel ext4_path_buffer]
-    mov ecx, 37                     ; follow, check search, allow mixed discovery
+    mov ecx, 165                    ; follow, search, mixed and demand symlink/directory discovery
     lea r8, [rel ext4_path_scratch]
     lea r9, [rsp + 8]
     call ext4_namespace_lookup
@@ -13140,44 +13160,72 @@ ext4_reclaim_at_syscall_boundary:
     jb .done
     push r12
     lea r12, [rel ext4_reclaim_protected]
-    lea r8, [rel ext4_snapshot_dirty_rows]
-    lea r9, [rel ext4_snapshot_capacities]
+    lea r8, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    lea r9, [rel ext4_snapshot_dirty_rows]
+    lea r10, [rel ext4_snapshot_capacities]
     xor ecx, ecx
 .protect:
     xor eax, eax
-    cmp byte [r8 + rcx], 0
+    cmp byte [r9 + rcx], 0
     setne al
-    cmp dword [r9 + rcx * 4], 0
+    cmp dword [r10 + rcx * 4], 0
     setne dl
     or al, dl
     mov [r12 + rcx], al
     inc ecx
     cmp ecx, EXT4_CACHE_MAX_NODES
     jb .protect
-    lea r8, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    ; The current working directory and both descriptor partitions hold
+    ; stable row pointers and therefore pin their complete parent ancestry.
+    mov rax, [rel kernel_user_cwd_node]
+    test rax, rax
+    jz .directory_fds
+    sub rax, r8
+    cmp rax, EXT4_CACHE_MAX_NODES * EXT4_NODE_size
+    jae .directory_fds
+    test eax, EXT4_NODE_size - 1
+    jnz .directory_fds
+    shr rax, 6
+    mov byte [r12 + rax], 1
+.directory_fds:
     lea r9, [rel kernel_user_ext4_files]
     mov ecx, LINUX_EXT4_DIR_FD_COUNT
-    ; Directories cannot be evicted. Skip their descriptor partition.
-    imul ecx, LINUX_EXT4_FD_SIZE
-    add r9, rcx
-    mov ecx, LINUX_EXT4_FILE_FD_COUNT
-.fd:
+.dir_fd:
     cmp dword [r9 + LINUX_EXT4_FD_IN_USE], 0
-    je .next_fd
-    mov rax, [r9 + LINUX_EXT4_FD_NODE]
+    je .dir_next_fd
+    mov rax, [r9 + LINUX_EXT4_FD_DIR_NODE]
     sub rax, r8
+    cmp rax, EXT4_CACHE_MAX_NODES * EXT4_NODE_size
+    jae .dir_next_fd
+    test eax, EXT4_NODE_size - 1
+    jnz .dir_next_fd
     shr rax, 6
-    cmp rax, EXT4_CACHE_MAX_NODES
-    jae .next_fd
     mov byte [r12 + rax], 1
-.next_fd:
+.dir_next_fd:
     add r9, LINUX_EXT4_FD_SIZE
     dec ecx
-    jnz .fd
+    jnz .dir_fd
+    lea r9, [rel kernel_user_ext4_files + LINUX_EXT4_DIR_FD_COUNT * LINUX_EXT4_FD_SIZE]
+    mov ecx, LINUX_EXT4_FILE_FD_COUNT
+.file_fd:
+    cmp dword [r9 + LINUX_EXT4_FD_IN_USE], 0
+    je .file_next_fd
+    mov rax, [r9 + LINUX_EXT4_FD_NODE]
+    sub rax, r8
+    cmp rax, EXT4_CACHE_MAX_NODES * EXT4_NODE_size
+    jae .file_next_fd
+    test eax, EXT4_NODE_size - 1
+    jnz .file_next_fd
+    shr rax, 6
+    mov byte [r12 + rax], 1
+.file_next_fd:
+    add r9, LINUX_EXT4_FD_SIZE
+    dec ecx
+    jnz .file_fd
     lea rdi, [rel ext4_namespace]
     mov rsi, r12
     mov edx, 2
-    call ext4_reclaim_regular_rows
+    call ext4_reclaim_metadata_rows
     pop r12
 .done:
     ret

@@ -3023,7 +3023,9 @@ class BootstrapSyscallState:
                 struct.pack_into("<H", directory, offset + 6, 0)
                 self._publish_snapshot_file(replace(parent, data=bytes(directory),
                                                     nlink=parent.nlink - int(is_dir)))
-                self._publish_snapshot_file(replace(node, nlink=0 if is_dir else node.nlink - 1))
+                self._publish_snapshot_file(replace(
+                    node, nlink=0 if is_dir else node.nlink - 1,
+                    references=0 if is_dir else node.references - 1))
                 self._touch_snapshot_ctime(parent, data_change=True)
                 self._touch_snapshot_ctime(node)
                 return 0
@@ -3411,7 +3413,8 @@ class BootstrapSyscallState:
                          node.kind if self.root_dirent_has_filetype else 0)
         directory[position + 8:position + 8 + len(name)] = name
         self._publish_snapshot_file(replace(parent, data=bytes(directory)))
-        self._publish_snapshot_file(replace(node, nlink=node.nlink + 1))
+        self._publish_snapshot_file(replace(
+            node, nlink=node.nlink + 1, references=node.references + 1))
         self._touch_snapshot_ctime(parent, data_change=True)
         self._touch_snapshot_ctime(node)
         return 0
@@ -3581,7 +3584,9 @@ class BootstrapSyscallState:
         if old_parent != new_parent:
             self._publish_snapshot_file(replace(self.namespace[old_parent], data=bytes(old_directory)))
         if replaced is not None:
-            self._publish_snapshot_file(replace(replaced, nlink=0 if is_dir else replaced.nlink - 1))
+            self._publish_snapshot_file(replace(
+                replaced, nlink=0 if is_dir else replaced.nlink - 1,
+                references=0 if is_dir else replaced.references - 1))
             if is_dir:
                 current = self.namespace[new_parent]
                 self._publish_snapshot_file(replace(current, nlink=current.nlink - 1))
@@ -3759,7 +3764,8 @@ class BootstrapSyscallState:
         if is_dir and inherited_group:
             node_mode |= 0o2000
         node = Ext4Node(inode, parent_inode, name, node_mode,
-                        self.fsids[0], gid, 2 if is_dir else 1, child_capacity // 512, data)
+                        self.fsids[0], gid, 2 if is_dir else 1, child_capacity // 512, data,
+                        references=1)
         self._publish_snapshot_file(node)
         self._touch_snapshot_ctime(parent, data_change=True)
         self._touch_snapshot_ctime(node, created=True)

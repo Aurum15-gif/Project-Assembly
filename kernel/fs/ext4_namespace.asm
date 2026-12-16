@@ -16,10 +16,12 @@ global ext4_namespace_build_sparse
 global ext4_namespace_build_deferred_directories
 global ext4_namespace_build_metadata
 global ext4_namespace_build_sparse_metadata
+global ext4_namespace_build_demand_metadata
 global ext4_discover_regular_row
 global ext4_discover_directory_row
 global ext4_discover_symlink_row
 global ext4_reclaim_regular_rows
+global ext4_reclaim_metadata_rows
 global ext4_namespace_inode_referenced
 global ext4_materialize_original
 global ext4_materialize_directory
@@ -456,6 +458,12 @@ ext4_namespace_build_metadata:
     jmp ext4_namespace_build_impl
 ext4_namespace_build_sparse_metadata:
     mov esi, 23
+    jmp ext4_namespace_build_impl
+; M501: root-only metadata mount. Child rows are validated on demand.
+; Bits: lazy regular (1), deferred directories (4), demand queue (8),
+; deferred symlinks (16). The mount no longer fills the fixed row table.
+ext4_namespace_build_demand_metadata:
+    mov esi, 29
 ext4_namespace_build_impl:
     push rbx
     push r12
@@ -602,8 +610,35 @@ ext4_namespace_build_impl:
     test eax, eax
     jnz .failed
 .complete:
+    ; Eager builders observe every queued parent. Keep global i_links_count
+    ; for non-directories even when the bounded row set saw fewer aliases.
+    mov ebx, [r12 + EXT4_NAMESPACE.count]
+    lea r13, [r12 + EXT4_NAMESPACE.nodes]
+.reconcile_links:
+    test ebx, ebx
+    jz .built
+    mov eax, [r13 + EXT4_NODE.kind]
+    cmp eax, 1
+    je .reconcile_non_directory
+    cmp eax, 7
+    jne .reconcile_next
+.reconcile_non_directory:
+    mov eax, [r13 + EXT4_NODE.nlink]
+    cmp [r13 + EXT4_NODE.references], eax
+    ja .bad_links
+    test eax, eax
+    jz .bad_links
+    mov [r13 + EXT4_NODE.references], eax
+.reconcile_next:
+    add r13, EXT4_NODE_size
+    dec ebx
+    jmp .reconcile_links
+.built:
     xor eax, eax
     jmp .return
+.bad_links:
+    mov eax, 5
+    jmp .failed
 .geometry:
     mov eax, 1
     jmp .failed
@@ -900,10 +935,19 @@ ext4_discover_row_impl:
     call ext4_decode_row_metadata
     test eax, eax
     jnz .unpublish
+    cmp dword [rsp + 32], 2
+    je .validate_directory
+    ; The requested parent and every pinned parent must not expose more
+    ; aliases than i_links_count. Store the global count, not this bounded
+    ; cache's observed subset, so evicted parents remain accounted.
+    mov eax, [r15 + EXT4_NODE.nlink]
+    cmp [rsp + 24], eax
+    ja .unpublish
+    mov [r15 + EXT4_NODE.references], eax
     cmp dword [rsp + 32], 7
     je .validate_symlink
-    cmp dword [rsp + 32], 2
-    jne .valid_metadata
+    jmp .valid_metadata
+.validate_directory:
     mov rdi, r12
     mov rsi, r15
     mov edx, 8                      ; validate only, never enqueue children
@@ -951,6 +995,15 @@ ext4_discover_row_impl:
 ; Return free-slot count. Keep all live row addresses stable; count is a
 ; high-water mark and inode zero represents an unpublished hole.
 ext4_reclaim_regular_rows:
+    jmp ext4_reclaim_metadata_rows
+
+; RDI=namespace, RSI=128-byte protection map (nonzero pins), EDX=desired
+; free slots. Caller guarantees a clean namespace and a syscall boundary.
+; Reclaim unbacked files/symlinks first, then leaf directories. A parent row
+; stays while any live row points to it, preserving cwd/fd/descendant ancestry.
+; Stable row addresses and the high-water count are never moved.
+ext4_reclaim_metadata_rows:
+    push rbp
     push rbx
     push r12
     push r13
@@ -959,6 +1012,7 @@ ext4_reclaim_regular_rows:
     mov r12, rdi
     mov r13, rsi
     mov r14d, edx
+    cld
     mov r15d, [r12 + EXT4_NAMESPACE.count]
     cmp r15d, EXT4_CACHE_MAX_NODES
     ja .invalid
@@ -968,7 +1022,7 @@ ext4_reclaim_regular_rows:
     lea r9, [r12 + EXT4_NAMESPACE.nodes]
 .count:
     cmp r8d, r15d
-    jae .reclaim
+    jae .files
     cmp dword [r9 + EXT4_NODE.inode], 0
     jne .count_next
     inc ebx
@@ -976,40 +1030,121 @@ ext4_reclaim_regular_rows:
     add r9, EXT4_NODE_size
     inc r8d
     jmp .count
-.reclaim:
+
+; Linked or detached regular/symlink metadata can be dropped when its global
+; reference count agrees with i_links_count and no backing is held.
+.files:
     xor r8d, r8d
     lea r9, [r12 + EXT4_NAMESPACE.nodes]
-.next:
+.file_next:
     cmp ebx, r14d
-    jae .done
+    jae .directories
     cmp r8d, r15d
-    jae .done
+    jae .directories
     cmp byte [r13 + r8], 0
-    jne .advance
+    jne .file_advance
     cmp dword [r9 + EXT4_NODE.inode], 11
-    jb .advance
-    cmp dword [r9 + EXT4_NODE.kind], 1
-    jne .advance
-    cmp dword [r9 + EXT4_NODE.nlink], 0
-    je .advance
-    cmp dword [r9 + EXT4_NODE.references], 0
-    je .advance
+    jb .file_advance
+    mov eax, [r9 + EXT4_NODE.kind]
+    cmp eax, 1
+    je .file_eligible
+    cmp eax, 7
+    jne .file_advance
+.file_eligible:
     cmp qword [r9 + EXT4_NODE.data], 0
-    jne .advance
+    jne .file_advance
+    mov eax, [r9 + EXT4_NODE.nlink]
+    cmp eax, [r9 + EXT4_NODE.references]
+    jne .file_advance
     mov rdi, r9
     xor eax, eax
     mov ecx, EXT4_NODE_size / 8
     cld
     rep stosq
-    imul edi, r8d, EXT4_NODE_TIMES_SIZE
-    lea rdi, [r12 + EXT4_NAMESPACE.times + rdi]
+    mov eax, r8d
+    imul eax, EXT4_NODE_TIMES_SIZE
+    lea rdi, [r12 + EXT4_NAMESPACE.times + rax]
     mov ecx, EXT4_NODE_TIMES_SIZE / 8
     rep stosq
     inc ebx
-.advance:
+.file_advance:
     add r9, EXT4_NODE_size
     inc r8d
-    jmp .next
+    jmp .file_next
+
+; Directories are evicted only after every child row (of any kind) is gone.
+; Repeat if slot reuse made parent/child indices non-topological.
+.directories:
+    xor ebp, ebp
+    mov r8d, r15d
+    test r8d, r8d
+    jz .done
+    dec r8d
+.dir_next:
+    cmp ebx, r14d
+    jae .done
+    mov rax, r8
+    shl rax, 6
+    lea r9, [r12 + EXT4_NAMESPACE.nodes + rax]
+    cmp byte [r13 + r8], 0
+    jne .dir_advance
+    cmp dword [r9 + EXT4_NODE.inode], 11
+    jb .dir_advance
+    cmp dword [r9 + EXT4_NODE.kind], 2
+    jne .dir_advance
+    cmp qword [r9 + EXT4_NODE.data], 0
+    jne .dir_advance
+    mov eax, [r9 + EXT4_NODE.nlink]
+    test eax, eax
+    jz .detached_directory
+    cmp dword [r9 + EXT4_NODE.references], 1
+    jne .dir_advance
+    jmp .parent_ready
+.detached_directory:
+    cmp dword [r9 + EXT4_NODE.references], 0
+    jne .dir_advance
+.parent_ready:
+    mov rax, [r9 + EXT4_NODE.parent]
+    test rax, rax
+    jz .dir_advance
+    cmp rax, r9
+    je .dir_advance
+    lea r10, [r12 + EXT4_NAMESPACE.nodes]
+    mov r11d, r15d
+.child_scan:
+    test r11d, r11d
+    jz .dir_eligible
+    cmp r10, r9
+    je .child_next
+    cmp dword [r10 + EXT4_NODE.inode], 0
+    je .child_next
+    cmp [r10 + EXT4_NODE.parent], r9
+    je .dir_advance
+.child_next:
+    add r10, EXT4_NODE_size
+    dec r11d
+    jmp .child_scan
+.dir_eligible:
+    mov rdi, r9
+    xor eax, eax
+    mov ecx, EXT4_NODE_size / 8
+    rep stosq
+    mov eax, r8d
+    imul eax, EXT4_NODE_TIMES_SIZE
+    lea rdi, [r12 + EXT4_NAMESPACE.times + rax]
+    mov ecx, EXT4_NODE_TIMES_SIZE / 8
+    rep stosq
+    inc ebx
+    mov ebp, 1
+.dir_advance:
+    test r8d, r8d
+    jz .pass_complete
+    dec r8d
+    jmp .dir_next
+.pass_complete:
+    test ebp, ebp
+    jnz .directories
+    jmp .done
 .invalid:
     xor ebx, ebx
 .done:
@@ -1019,6 +1154,7 @@ ext4_reclaim_regular_rows:
     pop r13
     pop r12
     pop rbx
+    pop rbp
     ret
 
 ; RDI=namespace, RSI=row, RDX=source inode.
@@ -1450,7 +1586,9 @@ ext4_directory_reference_scan:
     pop rbx
     ret
 
-; RDI=namespace, ESI=inode. EAX=1 if referenced or uncertain, 0 if absent.
+; RDI=namespace, ESI=inode. EAX=1 if referenced or uncertain, 0 if free.
+; Scan pinned RAM/original directories first, then use global i_links_count
+; so references in evicted directory rows remain visible.
 ; Caller must permit original-directory I/O under the kernel root.
 ext4_namespace_inode_referenced:
     push rbx
@@ -1460,13 +1598,17 @@ ext4_namespace_inode_referenced:
     push r15
     mov r12, rdi
     mov r13d, esi
+    test r13d, r13d
+    jz .occupied
+    cmp r13d, [r12 + EXT4_NAMESPACE.inode_count]
+    ja .occupied
     mov ebx, [r12 + EXT4_NAMESPACE.count]
     cmp ebx, EXT4_CACHE_MAX_NODES
     ja .occupied
     lea r14, [r12 + EXT4_NAMESPACE.nodes]
 .row:
     test ebx, ebx
-    jz .absent
+    jz .inode_links
     cmp dword [r14 + EXT4_NODE.kind], 2
     jne .next_row
     mov rdi, r12
@@ -1480,11 +1622,19 @@ ext4_namespace_inode_referenced:
     add r14, EXT4_NODE_size
     dec ebx
     jmp .row
+.inode_links:
+    cmp qword [r12 + EXT4_NAMESPACE.read_inode], 0
+    je .occupied
+    mov edi, r13d
+    call [r12 + EXT4_NAMESPACE.read_inode]
+    test rax, rax
+    jz .occupied
+    cmp word [rax + EXT4_INODE_LINKS], 0
+    jne .occupied
+    xor eax, eax
+    jmp .done
 .occupied:
     mov eax, 1
-    jmp .done
-.absent:
-    xor eax, eax
 .done:
     pop r15
     pop r14

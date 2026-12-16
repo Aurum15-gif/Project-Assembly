@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 import struct
 
 
@@ -85,6 +85,7 @@ class Ext4Node:
     ctime: tuple[int, int] = (0, 0)
     logical_size: int | None = None
     entry_cookie: int = 0  # parent-relative byte offset + 1, or no canonical name
+    references: int = 0  # global i_links_count for files/symlinks; one parent link for directories
 
     @property
     def kind(self) -> int:
@@ -156,11 +157,16 @@ def ext4_build_namespace(
     deferred_directories: bool = False,
     deferred_lazy: bool = False,
     deferred_symlinks: bool = False,
+    demand_metadata: bool = False,
 ) -> dict[int, Ext4Node]:
     """Build a complete snapshot. A missing data block denotes a sparse hole."""
     if (block_size not in (1024, 2048, 4096) or not 2 <= inode_count <= 0xFFFFFFFF
             or not 0 <= capacity <= EXT4_CACHE_BYTES or not isinstance(has_filetype, bool)):
         raise Ext4MountError(1)
+    if demand_metadata:
+        lazy_regular = True
+        deferred_directories = True
+        deferred_symlinks = True
     deferred_lazy |= deferred_symlinks and not deferred_directories
     sparse_regular |= deferred_directories
     deferred_directories |= deferred_lazy
@@ -259,6 +265,12 @@ def ext4_build_namespace(
                 or dot[1::2] != (ino, b".") or dotdot[1::2] != (parent, b"..")
                 or dot[2] not in (0, 2) or dotdot[2] not in (0, 2)):
             raise Ext4MountError(5)
+        if demand_metadata:
+            # Validate every original block now; descendants are decoded and
+            # verified on their own path walks without filling the row table.
+            for _ in rows:
+                pass
+            continue
         for offset, number, dtype, child in rows:
             if number == 0:
                 continue
@@ -281,7 +293,7 @@ def ext4_build_namespace(
             queue.append((number, ino, child, offset + 1))
             expected_kind[number] = dtype
             links[number] = 1
-    if sparse_regular:
+    if sparse_regular and not demand_metadata:
         for node in result.values():
             if node.kind != 2:
                 continue
@@ -295,6 +307,18 @@ def ext4_build_namespace(
                         raise Ext4MountError(5)
                 elif dtype and dtype != result[number].kind:
                     raise Ext4MountError(5)
+    # i_links_count is the global reference count for non-directories. The
+    # bounded namespace may only have observed a subset of their parent dirs.
+    for number, node in result.items():
+        observed = links.get(number, 0)
+        if node.kind == 2:
+            if observed != 1:
+                raise Ext4MountError(5)
+            result[number] = replace(node, references=1)
+        else:
+            if not observed or observed > node.nlink:
+                raise Ext4MountError(5)
+            result[number] = replace(node, references=node.nlink)
     return result
 
 
@@ -348,13 +372,21 @@ def ext4_namespace_inode_referenced(nodes, number, **kwargs):
     try:
         for node in nodes.values():
             if node.kind == 2:
-                # Complete each directory scan before deciding it is absent.
-                found = False
+                # RAM-backed directories include uncommitted edits; unbacked
+                # directories are streamed from disk. Errors are conservative.
                 for _, ino, _, _ in ext4_reference_records(node, **kwargs):
-                    found |= ino == number
-                if found:
-                    return True
+                    if ino == number:
+                        return True
+    except (ValueError, OSError):
+        return True
+    read_inode = kwargs.get("read_inode")
+    if read_inode is None:
         return False
+    try:
+        raw = read_inode(number)
+        if raw is None or len(raw) < 128:
+            return True
+        return struct.unpack_from("<H", raw, 26)[0] != 0
     except (ValueError, OSError):
         return True
 
@@ -769,9 +801,14 @@ def _ext4_discover_row(nodes, parent, number, kind, *, read_inode,
         atime = ext4_inode_time(raw, 8, 0x8C)
         mtime = ext4_inode_time(raw, 16, 0x88)
         ctime = ext4_inode_time(raw, 12, 0x84)
+        if kind == 2 and references != 1:
+            return None
+        if kind != 2 and references > nlink:
+            return None
         result = Ext4Node(number, canonical[0], canonical[1], mode,
                           uid | high_uid << 16, gid | high_gid << 16, nlink,
-                          blocks, None, atime, mtime, ctime, size, canonical[2])
+                          blocks, None, atime, mtime, ctime, size, canonical[2],
+                          references=1 if kind == 2 else nlink)
         if kind == 2:
             rows = iter(ext4_reference_records(result, block_size=block_size,
                         inode_count=inode_count, has_filetype=has_filetype,
@@ -794,15 +831,44 @@ def _ext4_discover_row(nodes, parent, number, kind, *, read_inode,
         return None
 
 
-def ext4_reclaim_regular_rows(nodes, protected, desired=2, *, capacity=EXT4_CACHE_MAX_NODES):
-    """Evict clean linked unmaterialized regular rows only at a safe boundary."""
+def ext4_reclaim_metadata_rows(nodes, protected, desired=2, *, capacity=EXT4_CACHE_MAX_NODES):
+    """Reclaim clean unbacked rows while retaining every live parent pointer."""
+    protected = set(protected)
+    free = capacity - len(nodes)
+    if free < 0:
+        return 0
     for number, node in list(nodes.items()):
-        if capacity - len(nodes) >= desired:
+        if free >= desired:
             break
-        if (number >= 11 and number not in protected and node.kind == 1
-                and node.nlink and node.data is None):
+        if (number >= 11 and number not in protected and node.kind in (1, 7)
+                and node.data is None and node.references == node.nlink):
             del nodes[number]
+            free += 1
+    changed = True
+    while free < desired and changed:
+        changed = False
+        for number, node in reversed(list(nodes.items())):
+            if free >= desired:
+                break
+            if (number < 11 or number in protected or node.kind != 2
+                    or node.data is not None or node.parent == number
+                    or node.parent not in nodes):
+                continue
+            expected = 1 if node.nlink else 0
+            if node.references != expected:
+                continue
+            if any(child.inode != number and child.parent == number
+                   for child in nodes.values()):
+                continue
+            del nodes[number]
+            free += 1
+            changed = True
     return capacity - len(nodes)
+
+
+def ext4_reclaim_regular_rows(nodes, protected, desired=2, *, capacity=EXT4_CACHE_MAX_NODES):
+    """Compatibility alias for the expanded metadata-row reclaimer."""
+    return ext4_reclaim_metadata_rows(nodes, protected, desired, capacity=capacity)
 
 
 def ext4_symlink_metadata_target_valid(node, original):

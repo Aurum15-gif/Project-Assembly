@@ -14,13 +14,13 @@ import unittest
 from ext4_model import (Ext4MountError, ext4_build_namespace, ext4_read_file_range,
                         ext4_read_original_range, ext4_read_uses_disk,
                         ext4_materialize_original, ext4_namespace_inode_referenced,
-                        ext4_discover_regular_row, ext4_namespace_lookup, ext4_reclaim_regular_rows,
+                        ext4_discover_regular_row, ext4_namespace_lookup, ext4_reclaim_metadata_rows,
                         ext4_original_directory_block, ext4_original_directory_validate,
                         ext4_materialize_directory, ext4_canonical_entry, ext4_original_canonical_entry,
                         ext4_materialize_snapshot_row, ext4_directory_uses_disk,
                         ext4_original_directory_lookup, ext4_discover_directory_row,
                         ext4_original_symlink_target, ext4_discover_symlink_row,
-                        ext4_symlink_metadata_target_valid)
+                        ext4_symlink_metadata_target_valid, Ext4Node)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -32,10 +32,10 @@ TIMES = struct.Struct("<qQqQqQ")
 CONTEXT_SIZE = HEADER.size + 128 * (ROW.size + TIMES.size)
 
 
-def inode(mode, size, *, link=None, blocks=8, flags=0x80000):
+def inode(mode, size, *, link=None, blocks=8, flags=0x80000, nlink=2):
     record = bytearray(128)
     struct.pack_into("<HHI", record, 0, mode, 0x1234, size)
-    struct.pack_into("<HHII", record, 24, 0xABCD, 2, blocks & 0xFFFFFFFF, flags)
+    struct.pack_into("<HHII", record, 24, 0xABCD, nlink, blocks & 0xFFFFFFFF, flags)
     struct.pack_into("<HHHH", record, 116, blocks >> 32, 0, 0x5678, 0x4321)
     if link is not None:
         record[40:40 + len(link)] = link
@@ -361,7 +361,7 @@ class NamespaceTests(unittest.TestCase):
     def test_sparse_mount_more_regular_inodes_than_rows(self):
         size = 4096
         children = [(i, f"f{i}".encode(), 1) for i in range(11, 211)]
-        records = {2: inode(0o040755, size), 11: inode(0o100644, 5)}
+        records = {2: inode(0o040755, size), 11: inode(0o100644, 5), 211: bytes(128)}
         blocks = {(2, 0): directory(2, 2, *children, size=size)}
         nodes = self.mount(records, blocks, expected=3, lazy=True)
         self.assertFalse(nodes)
@@ -642,7 +642,8 @@ class NamespaceTests(unittest.TestCase):
     def test_streamed_regular_reference_accounting(self):
         for size in (1024, 2048, 4096):
             records = {2: inode(0o040755, 2 * size),
-                       11: inode(0o040755, size), 12: inode(0o100644, 5)}
+                       11: inode(0o040755, size), 12: inode(0o100644, 5),
+                       13: bytes(128)}
             second = bytearray(size)
             struct.pack_into("<IHBB", second, 0, 12, size, 5, 1)
             second[8:13] = b"alias"
@@ -719,6 +720,111 @@ class NamespaceTests(unittest.TestCase):
                 row = ROW.unpack(c.string_at(pointer, ROW.size))
                 self.assertEqual((row[8], row[9], row[11]), (root, size + 1, 2))
 
+    def test_demand_metadata_mount_uses_global_inode_link_counts(self):
+        size = 4096
+        target = b"target"
+        records = {
+            2: inode(0o040755, size, nlink=4),
+            11: inode(0o040755, size, nlink=2),
+            12: inode(0o040755, size, nlink=2),
+            13: inode(0o100644, 5, nlink=2),
+            14: inode(0o120777, len(target), link=target, blocks=0, flags=0, nlink=2),
+            15: bytes(128),
+        }
+        blocks = {
+            (2, 0): directory(2, 2, (11, b"one", 2), (12, b"two", 2), size=size),
+            (11, 0): directory(11, 2, (13, b"file", 1), (14, b"link", 7), size=size),
+            (12, 0): directory(12, 2, (13, b"alias", 1), (14, b"alias-link", 7), size=size),
+        }
+        kwargs = dict(block_size=size, inode_count=100, read_inode=records.get,
+                      read_block=lambda number, logical: blocks.get((number, logical)))
+        nodes = ext4_build_namespace(records.get, kwargs["read_block"], block_size=size,
+                                      inode_count=100, capacity=0, demand_metadata=True)
+        self.assertEqual(list(nodes), [2])
+        self.assertTrue(ext4_namespace_inode_referenced(nodes, 13, **kwargs))
+        self.assertFalse(ext4_namespace_inode_referenced(nodes, 15, **kwargs))
+        one = ext4_discover_directory_row(nodes, 2, 11, **kwargs)
+        self.assertIsNotNone(one)
+        nodes[11] = one
+        file_row = ext4_discover_regular_row(nodes, 11, 13, **kwargs)
+        link_row = ext4_discover_symlink_row(nodes, 11, 14, **kwargs)
+        self.assertEqual((file_row.references, link_row.references), (2, 2))
+        self.assertEqual(one.references, 1)
+        self.assertEqual(ext4_reclaim_metadata_rows(nodes, set(), 128), 127)
+        self.assertEqual(list(nodes), [2])
+        self.assertTrue(ext4_namespace_inode_referenced(nodes, 13, **kwargs))
+        one = ext4_discover_directory_row(nodes, 2, 11, **kwargs)
+        self.assertIsNotNone(one)
+        nodes[11] = one
+        self.assertEqual(ext4_discover_regular_row(nodes, 11, 13, **kwargs).references, 2)
+        self.assertEqual(ext4_discover_symlink_row(nodes, 11, 14, **kwargs).references, 2)
+        if self.native is None:
+            return
+
+        buffers = {number: c.create_string_buffer(raw) for number, raw in records.items()}
+        by_address = {c.addressof(buf): number for number, buf in buffers.items()}
+        @READ_INODE
+        def load(number):
+            return c.addressof(buffers[number]) if number in buffers else None
+        @COPY_BLOCK
+        def transfer(pointer, logical, dest):
+            number = by_address.get(pointer)
+            block = blocks.get((number, logical))
+            if block is None:
+                return -1
+            c.memmove(dest, block, size)
+            return 0
+
+        arena = c.create_string_buffer(1)
+        context = c.create_string_buffer(CONTEXT_SIZE)
+        HEADER.pack_into(context, 0, c.addressof(arena), 0, 0, size, 100, 1, 0,
+                         c.cast(load, c.c_void_p).value,
+                         c.cast(transfer, c.c_void_p).value, 0, 128)
+        build = self.library.ext4_namespace_build_demand_metadata
+        build.argtypes = [c.c_void_p]
+        build.restype = c.c_int
+        self.assertEqual(build(context), 0)
+        self.assertEqual(HEADER.unpack_from(context)[-2], 1)
+        root = c.addressof(context) + HEADER.size
+        referenced = self.library.ext4_namespace_inode_referenced
+        referenced.argtypes = [c.c_void_p, c.c_uint32]
+        referenced.restype = c.c_int
+        self.assertEqual(referenced(context, 13), 1)
+        self.assertEqual(referenced(context, 15), 0)
+        discover_dir = self.library.ext4_discover_directory_row
+        discover_dir.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32]
+        discover_dir.restype = c.c_void_p
+        one_ptr = discover_dir(context, root, 11)
+        self.assertTrue(one_ptr)
+        self.assertEqual(ROW.unpack(c.string_at(one_ptr, ROW.size))[11], 1)
+        discover_file = self.library.ext4_discover_regular_row
+        discover_file.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32]
+        discover_file.restype = c.c_void_p
+        file_ptr = discover_file(context, one_ptr, 13)
+        self.assertTrue(file_ptr)
+        self.assertEqual(ROW.unpack(c.string_at(file_ptr, ROW.size))[11], 2)
+        discover_link = self.library.ext4_discover_symlink_row
+        discover_link.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32]
+        discover_link.restype = c.c_void_p
+        link_ptr = discover_link(context, one_ptr, 14)
+        self.assertTrue(link_ptr)
+        self.assertEqual(ROW.unpack(c.string_at(link_ptr, ROW.size))[11], 2)
+        pins = (c.c_uint8 * 128)()
+        reclaim = self.library.ext4_reclaim_metadata_rows
+        reclaim.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32]
+        reclaim.restype = c.c_uint32
+        self.assertEqual(reclaim(context, pins, 128), 127)
+        self.assertEqual(c.c_uint32.from_address(one_ptr).value, 0)
+        self.assertEqual(referenced(context, 13), 1)
+        one_ptr = discover_dir(context, root, 11)
+        self.assertTrue(one_ptr)
+        file_ptr = discover_file(context, one_ptr, 13)
+        link_ptr = discover_link(context, one_ptr, 14)
+        self.assertTrue(file_ptr)
+        self.assertTrue(link_ptr)
+        self.assertEqual(ROW.unpack(c.string_at(file_ptr, ROW.size))[11], 2)
+        self.assertEqual(ROW.unpack(c.string_at(link_ptr, ROW.size))[11], 2)
+
     def test_reclaim_unbacked_rows_preserves_live_slots(self):
         size = 4096
         children = [(i, f"f{i}".encode(), 1) for i in range(11, 141)]
@@ -733,7 +839,7 @@ class NamespaceTests(unittest.TestCase):
         for number in range(11, 138):
             nodes[number] = discover(2, number)
         self.assertEqual(len(nodes), 128)
-        self.assertEqual(ext4_reclaim_regular_rows(nodes, {11}), 2)
+        self.assertEqual(ext4_reclaim_metadata_rows(nodes, {11}), 2)
         self.assertIn(11, nodes)
         self.assertNotIn(12, nodes)
         self.assertNotIn(13, nodes)
@@ -768,7 +874,7 @@ class NamespaceTests(unittest.TestCase):
         self.assertFalse(resolve(context, root, 140))
         pins = (c.c_uint8 * 128)()
         pins[1] = 1
-        reclaim = self.library.ext4_reclaim_regular_rows
+        reclaim = self.library.ext4_reclaim_metadata_rows
         reclaim.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32]
         reclaim.restype = c.c_uint32
         self.assertEqual(reclaim(context, pins, 2), 2)
@@ -788,6 +894,79 @@ class NamespaceTests(unittest.TestCase):
         c.memmove(buffers[139], saved, len(saved))
         self.assertEqual(resolve(context, root, 139), pointers[13])
         self.assertEqual(resolve(context, root, 14), pointers[14])
+
+    def test_reclaim_metadata_rows_preserves_directory_ancestry(self):
+        def node(number, parent, mode, nlink, references, data=None):
+            return Ext4Node(number, parent, b"x", mode, 0, 0, nlink, 0, data,
+                            logical_size=1 if data is None else None,
+                            references=references)
+
+        nodes = {
+            2: node(2, 2, 0o040755, 3, 1),
+            11: node(11, 2, 0o040755, 3, 1),
+            12: node(12, 11, 0o040755, 2, 1),
+            13: node(13, 12, 0o100644, 1, 1),
+            14: node(14, 12, 0o120777, 1, 1),
+            15: node(15, 11, 0o100644, 1, 1),
+        }
+        for index in range(122):
+            number = 1000 + index
+            nodes[number] = node(number, 2, 0o100644, 1, 1, b"backed")
+        self.assertEqual(len(nodes), 128)
+        self.assertEqual(ext4_reclaim_metadata_rows(nodes, {12, 15}, 2), 2)
+        self.assertNotIn(13, nodes)
+        self.assertNotIn(14, nodes)
+        self.assertIn(12, nodes)
+        self.assertIn(11, nodes)
+        self.assertIn(15, nodes)
+        self.assertEqual(ext4_reclaim_metadata_rows(nodes, set(), 5), 5)
+        self.assertNotIn(15, nodes)
+        self.assertNotIn(12, nodes)
+        self.assertNotIn(11, nodes)
+        self.assertIn(2, nodes)
+        self.assertIn(1000, nodes)
+
+        if self.native is None:
+            return
+        arena = c.create_string_buffer(1)
+        context = c.create_string_buffer(CONTEXT_SIZE)
+        root = c.addressof(context) + HEADER.size
+        HEADER.pack_into(context, 0, c.addressof(arena), 0, 0, 4096, 10000, 1, 0,
+                         0, 0, 128, 128)
+        def pack_row(index, number, parent, kind, nlink, references, data=0):
+            pointer = root + index * ROW.size
+            ROW.pack_into(context, HEADER.size + index * ROW.size,
+                          number, 0o040755 if kind == 2 else (0o120777 if kind == 7 else 0o100644),
+                          0, 0, nlink, 4096 if kind == 2 else 1, 0, data,
+                          parent, 1, kind, references)
+            return pointer
+        root_ptr = pack_row(0, 2, root, 2, 3, 1)
+        dir_one = pack_row(1, 11, root_ptr, 2, 3, 1)
+        dir_two = pack_row(2, 12, dir_one, 2, 2, 1)
+        pack_row(3, 13, dir_two, 1, 1, 1)
+        pack_row(4, 14, dir_two, 7, 1, 1)
+        pack_row(5, 15, dir_one, 1, 1, 1)
+        for index in range(122):
+            pack_row(6 + index, 1000 + index, root_ptr, 1, 1, 1, 0x1000)
+        pins = (c.c_uint8 * 128)()
+        pins[2] = 1
+        pins[5] = 1
+        reclaim = self.library.ext4_reclaim_metadata_rows
+        reclaim.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32]
+        reclaim.restype = c.c_uint32
+        self.assertEqual(reclaim(context, pins, 2), 2)
+        self.assertEqual(c.c_uint32.from_address(root + 3 * ROW.size).value, 0)
+        self.assertEqual(c.c_uint32.from_address(root + 4 * ROW.size).value, 0)
+        self.assertNotEqual(c.c_uint32.from_address(root + 1 * ROW.size).value, 0)
+        self.assertNotEqual(c.c_uint32.from_address(root + 2 * ROW.size).value, 0)
+        pins[2] = 0
+        pins[5] = 0
+        self.assertEqual(reclaim(context, pins, 5), 5)
+        self.assertEqual(c.c_uint32.from_address(root + 1 * ROW.size).value, 0)
+        self.assertEqual(c.c_uint32.from_address(root + 2 * ROW.size).value, 0)
+        self.assertEqual(c.c_uint32.from_address(root + 5 * ROW.size).value, 0)
+        self.assertEqual(c.c_uint32.from_address(root).value, 2)
+        self.assertEqual(c.c_uint32.from_address(root + 6 * ROW.size).value, 1000)
 
     def test_original_directory_block_and_cookie_validation(self):
         for size in (1024, 2048, 4096):

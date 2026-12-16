@@ -140,7 +140,7 @@ struc EXT4_NODE
     .parent:         resq 1    ; root points to itself
     .entry_cookie:   resq 1    ; canonical parent-relative byte offset + 1; 0 absent
     .kind:           resd 1    ; ext4 type, verified against i_mode
-    .references:     resd 1    ; directory entries, excluding dot and dot-dot
+    .references:     resd 1    ; global i_links_count for non-directories; one parent link for directories
 endstruc
 %if EXT4_NODE_size != 64
     %error "EXT4_NODE layout changed"
