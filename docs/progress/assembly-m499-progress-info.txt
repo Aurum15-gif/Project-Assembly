@@ -1,0 +1,5 @@
+M499: expand bounded directory verification
+
+Stage 7 storage verification: share the M497 executable oracle between four- and five-inode domains. Count distinct parent-closed states and legal next-inode transitions per tree as well as complete execution orders. Five-inode domain: 125 trees, 576 traces, 2,304 steps, 976 states, 1,248 edges per geometry; 1,728 traces, 6,912 steps, 2,928 states, 3,744 edges across three geometries. Four-inode domain preserved with 83 states and 87 edges per geometry. Independent Prüfer-sequence enumeration verified the five-inode counts. No production path or latency change. This is bounded sequential model/native differential testing, not an unbounded proof.
+
+Native validation pending on the self-hosted runner; no local native toolchain or checkout available. Next integrate unbacked symlink metadata writeback. Debian login baseline unmeasured.
