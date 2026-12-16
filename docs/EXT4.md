@@ -853,3 +853,15 @@ the same sync, collapse and insufficient space. The QEMU fragmented-pool
 fixture checks promotion through subsequent shrink and collapse, including
 last durable leaf checksum, data initialization, counters and e2fsck.
 External leaf splitting, deeper changes and crash atomicity remain open.
+
+## M439 external extent leaf growth
+
+A full depth-one rightmost leaf can receive a new rightmost sibling when
+its inode root has a spare index. Reserve one metadata block alongside the
+new data block and preserve the preceding leaf, including staged appends.
+Publish allocation metadata and both checksummed leaves before the new
+root index. The original child addresses and the new reservation remain
+in alias checks. At most one metadata block is allocated per transaction;
+full indexed roots and deeper changes remain unsupported. Tests cover
+full and nearly full leaves, insufficient space, further append and release,
+plus a QEMU fragmented external-leaf growth fixture.

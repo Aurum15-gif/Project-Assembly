@@ -439,6 +439,70 @@ def main() -> None:
             raise RuntimeError("inline promotion, checksum or release mismatch")
         subprocess.run(["e2fsck", "-fn", str(promoted_disk)], check=True, timeout=30, capture_output=True)
         print("M438 inline promotion, initialized data, leaf checksum, collapse and e2fsck passed")
+        # M439: a 339-entry leaf becomes full during the first appended
+        # block; the second must allocate a sibling. Use fragmented physical
+        # mappings so adjacent logical blocks cannot coalesce.
+        grow = image.with_name("full-external-payload.img")
+        data = bytearray(indexed.read_bytes())
+        available = [b for b in range(2, total)
+                     if not data[bitmap_start + b // 8] & (1 << (b % 8))]
+        # Reserve the second free block for file data, leaving a gap between
+        # the first and second subsequent allocations. Keep the original
+        # three allocations but reorder them so no run coalesces.
+        mapped = [old_blocks[2], old_blocks[1], old_blocks[0], available[1]] + available[8:8 + 2 * 335:2]
+        if len(mapped) != 339 or len(set(mapped)) != 339 or any(b == a + 1 for a, b in zip(mapped, mapped[1:])):
+            raise RuntimeError("cannot build fragmented external leaf")
+        for block in mapped:
+            data[bitmap_start + block // 8] |= 1 << (block % 8)
+            data[block * BLOCK_SIZE:(block + 1) * BLOCK_SIZE] = b"A" * BLOCK_SIZE
+        make_leaf(leaf, list(enumerate(mapped)))
+        struct.pack_into("<I", data, pos + 4, 339 * BLOCK_SIZE)
+        struct.pack_into("<I", data, pos + 0x1c, 340 * 8)
+        struct.pack_into("<H", data, pos + 0x7c, 0)
+        struct.pack_into("<H", data, pos + 0x82, 0)
+        checksum = crc32c(inode_seed, data[pos:pos + inode_size])
+        struct.pack_into("<H", data, pos + 0x7c, checksum & 0xffff)
+        struct.pack_into("<H", data, pos + 0x82, checksum >> 16)
+        checksum = crc32c(seed, data[bitmap_start:bitmap_start + group_blocks // 8])
+        struct.pack_into("<H", data, gd + 0x18, checksum & 0xffff)
+        struct.pack_into("<H", data, gd + 0x38, checksum >> 16)
+        struct.pack_into("<H", data, gd + 0x0c, struct.unpack_from("<H", data, gd + 0x0c)[0] - 336)
+        struct.pack_into("<H", data, gd + 0x1e, 0)
+        checksum = crc32c(crc32c(seed, bytes(4)), data[gd:gd + 64])
+        struct.pack_into("<H", data, gd + 0x1e, checksum & 0xffff)
+        struct.pack_into("<I", data, sb + 0x0c, free_blocks(indexed) - 336)
+        struct.pack_into("<I", data, sb + 0x3fc, crc32c(0xFFFFFFFF, data[sb:sb + 0x3fc]))
+        grow.write_bytes(data)
+        subprocess.run(["e2fsck", "-fn", str(grow)], check=True, timeout=30, capture_output=True)
+        boot(grow, "full-external-payload", inodes=6)
+        grown = nvme_image_path(BUILD / "ext4-test" / "full-external-payload")
+        final = grown.read_bytes()
+        allocated_now = [b for b in range(2, total)
+                         if not data[bitmap_start + b // 8] & (1 << (b % 8))][:3]
+        first_data, second_data, sibling = allocated_now
+        root = final[pos + 0x28:pos + 0x28 + 60]
+        first_leaf = final[leaf * BLOCK_SIZE:(leaf + 1) * BLOCK_SIZE]
+        second_leaf = final[sibling * BLOCK_SIZE:(sibling + 1) * BLOCK_SIZE]
+        if (struct.unpack_from("<HHHH", root) != (0xF30A, 2, 4, 1)
+                or struct.unpack_from("<IIHH", root, 12) != (0, leaf, 0, 0)
+                or struct.unpack_from("<IIHH", root, 24) != (340, sibling, 0, 0)
+                or struct.unpack_from("<HHHH", first_leaf) != (0xF30A, 340, 340, 0)
+                or struct.unpack_from("<IHHI", first_leaf, 12 + 339 * 12) != (339, 1, 0, first_data)
+                or first_leaf[12:12 + 339 * 12] != data[leaf * BLOCK_SIZE + 12:leaf * BLOCK_SIZE + 12 + 339 * 12]
+                or struct.unpack_from("<HHHH", second_leaf) != (0xF30A, 1, 340, 0)
+                or struct.unpack_from("<IHHI", second_leaf, 12) != (340, 1, 0, second_data)
+                or any(struct.unpack_from("<I", block, 4092)[0] != crc32c(inode_seed, block[:4092])
+                       for block in (first_leaf, second_leaf))
+                or struct.unpack_from("<I", final, pos + 0x1c)[0] != 343 * 8
+                or free_blocks(grown) != free_blocks(grow) - 3
+                or not all(allocated(grown, b) for b in allocated_now + mapped + [leaf])):
+            raise RuntimeError("external leaf growth topology, checksum or allocation mismatch")
+        result = subprocess.run(["debugfs", "-R", f"cat {path}", str(grown)],
+                                check=True, capture_output=True, timeout=15)
+        if result.stdout != b"A" * (339 * BLOCK_SIZE) + bytes(4094) + b"XY12":
+            raise RuntimeError("external leaf growth data mismatch")
+        subprocess.run(["e2fsck", "-fn", str(grown)], check=True, timeout=30, capture_output=True)
+        print("M439 external leaf growth, retained mappings, checksums, counts and e2fsck passed")
         if args.writeback_only:
             return
         with image.open("r+b") as stream:
