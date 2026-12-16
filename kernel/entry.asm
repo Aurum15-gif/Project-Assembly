@@ -54,7 +54,7 @@ EXTERN ext4_reclaim_regular_rows
 EXTERN ext4_original_directory_block
 EXTERN ext4_original_directory_validate
 EXTERN ext4_namespace_inode_referenced
-EXTERN ext4_materialize_original
+EXTERN ext4_materialize_snapshot_row
 EXTERN ext4_namespace_find
 EXTERN ext4_canonical_entry
 EXTERN ext4_original_canonical_entry
@@ -8278,14 +8278,17 @@ ext4_namespace_read_inode:
     pop rbx
     ret
 
-; RDI=stable regular-file row. Kernel root active. Allocate and fill only
+; RDI=stable regular-file or directory row. Kernel root active. Allocate and fill only
 ; if no RAM backing exists. Failed fills release their reservation without
 ; publishing a pointer; the free map can reuse that range.
 ext4_materialize_row:
     cmp qword [rdi + EXT4_NODE.data], 0
     jne .ready
     cmp dword [rdi + EXT4_NODE.kind], 1
+    je .allocate
+    cmp dword [rdi + EXT4_NODE.kind], 2
     jne .invalid
+.allocate:
     push rbx
     push r12
     push r13
@@ -8313,7 +8316,7 @@ ext4_materialize_row:
     mov rsi, r12
     mov rdx, r14
     mov ecx, r13d
-    call ext4_materialize_original
+    call ext4_materialize_snapshot_row
     mov rbx, rax
     test rax, rax
     jz .return
@@ -9355,6 +9358,16 @@ ext4_snapshot_unlink:
     add rsp, 8
     test rax, rax
     jnz .denied
+    ; Preserve the target while obtaining the parent's mutable backing.
+    push rdi
+    push rsi
+    sub rsp, 8
+    call ext4_user_materialize_row
+    add rsp, 8
+    pop rsi
+    pop rdi
+    test rax, rax
+    jnz .denied
     mov r9, [rdi + EXT4_NODE.data]
     mov r8d, [rdi + EXT4_NODE.size]
     add r8, r9
@@ -9559,6 +9572,10 @@ ext4_snapshot_rename_find:
     jne .notdir
     cmp dword [r12 + EXT4_NODE.nlink], 0
     je .detached
+    mov rdi, r12
+    call ext4_user_materialize_row
+    test rax, rax
+    jnz .done
     mov rsi, r12
     xor edi, edi
     call ext4_validate_fd_directory
@@ -9852,6 +9869,10 @@ ext4_snapshot_rename:
     je .busy
     cmp [r13 + EXT4_NODE.parent], r12
     jne .corrupt
+    mov rdi, r13
+    call ext4_user_materialize_row
+    test rax, rax
+    jnz .done
     xor edi, edi
     mov rsi, r13
     call ext4_validate_fd_directory
@@ -9947,8 +9968,12 @@ ext4_snapshot_rename:
     cmp dword [rax + EXT4_NODE.kind], 2
     jne .notdir
     mov [rsp + 16], rax
+    mov rdi, rax
+    call ext4_user_materialize_row
+    test rax, rax
+    jnz .done
     xor edi, edi
-    mov rsi, rax
+    mov rsi, [rsp + 16]
     call ext4_validate_fd_directory
     test eax, eax
     jnz .corrupt
@@ -10233,6 +10258,10 @@ ext4_snapshot_rmdir:
     cmp byte [rdx + 2], 0
     je .notempty
 .lookup:
+    mov rdi, r12
+    call ext4_user_materialize_row
+    test rax, rax
+    jnz .done
     lea rdi, [rel ext4_namespace]
     mov rsi, r12
     xor ecx, ecx
@@ -10251,6 +10280,10 @@ ext4_snapshot_rmdir:
     mov rdi, r12
     mov rsi, r13
     call ext4_mutation_permission
+    test rax, rax
+    jnz .done
+    mov rdi, r13
+    call ext4_user_materialize_row
     test rax, rax
     jnz .done
     mov r8, [r13 + EXT4_NODE.data]
@@ -10414,6 +10447,10 @@ ext4_snapshot_create:
     jne .notdir
     cmp dword [r13 + EXT4_NODE.nlink], 0
     je .detached
+    mov rdi, r13
+    call ext4_user_materialize_row
+    test rax, rax
+    jnz .done
     ; Do not duplicate a final dangling symlink (target creation is deferred).
     mov rdi, r12
     mov rsi, r13

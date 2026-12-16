@@ -628,6 +628,30 @@ def ext4_materialize_directory(inode, row_size, capacity, *, block_size,
     return bytes(body) + bytes(capacity - row_size)
 
 
+def ext4_materialize_snapshot_row(inode, kind, row_size, capacity, *,
+                                  block_size, inode_count, has_filetype,
+                                  read_inode, read_block):
+    """Unified mutation fill; return (Linux result, private reservation bytes)."""
+    try:
+        if kind == 1:
+            data = ext4_materialize_original(
+                inode, kind, row_size, capacity, block_size=block_size,
+                inode_count=inode_count, read_inode=read_inode,
+                read_block=lambda logical: read_block(inode, logical))
+        elif kind == 2:
+            data = ext4_materialize_directory(
+                inode, row_size, capacity, block_size=block_size,
+                inode_count=inode_count, has_filetype=has_filetype,
+                read_inode=read_inode, read_block=read_block)
+        else:
+            return -5, None
+        return 0, data
+    except Ext4MountError as exc:
+        return (-28 if exc.status == 3 else -5), None
+    except OSError:
+        return -5, None
+
+
 def ext4_original_directory_lookup(node, name, *, block_size, inode_count,
                                    has_filetype, read_inode, read_block):
     """Resolve an original directory row through streamed disk records."""

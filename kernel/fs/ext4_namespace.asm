@@ -18,6 +18,7 @@ global ext4_reclaim_regular_rows
 global ext4_namespace_inode_referenced
 global ext4_materialize_original
 global ext4_materialize_directory
+global ext4_materialize_snapshot_row
 global ext4_namespace_lookup
 global ext4_read_file_range
 global ext4_read_original_range
@@ -2014,6 +2015,31 @@ ext4_original_canonical_entry:
     pop r13
     pop r12
     pop rbx
+    ret
+
+; RDI=namespace, RSI=unbacked row, RDX=private reservation, RCX=size.
+; Unified mutation fill: keep regular-file Linux errno semantics and map
+; directory mount statuses into syscall errors. Publication is transactional.
+ext4_materialize_snapshot_row:
+    test rsi, rsi
+    jz .invalid
+    cmp dword [rsi + EXT4_NODE.kind], 1
+    je ext4_materialize_original
+    cmp dword [rsi + EXT4_NODE.kind], 2
+    jne .invalid
+    sub rsp, 8
+    call ext4_materialize_directory
+    add rsp, 8
+    test eax, eax
+    jz .done
+    cmp eax, 3
+    je .full
+.invalid:
+    mov rax, -5
+    ret
+.full:
+    mov rax, -28
+.done:
     ret
 
 ; RDI=namespace, RSI=directory row, RDX=absolute byte cookie.

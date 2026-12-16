@@ -223,8 +223,21 @@ one block at a time; malformed or unreadable records fail the private build
 with status 5 and clear its publication counters. The explicit
 `ext4_namespace_build_deferred_directories` variant combines sparse regular
 rows with unbacked directory metadata, without reserving directory bytes.
-The kernel continues to select the backed variants until mutations and
-mixed-view syscall paths can materialize or stream the required directories.
+The kernel continues to select the backed variants until mixed-view syscall
+paths can stream the required directories.
+
+## On-demand directory mutation backing (M492)
+
+The kernel's existing arena allocator and rollback path also materialize
+original directory rows. The unified fill maps directory capacity failure
+to ENOSPC and inode, block or record errors to EIO; no partial fill is
+published. Failed reservations are returned to the free-block map. Create,
+unlink, link, rename and rmdir ensure RAM backing before scanning or editing
+mutable directory records, including moved/replaced directories. Allocation
+alone changes no directory entry, link count or dirty namespace state; a
+successful materialization may remain cached after a later mutation error.
+Existing backed rows take the fast path. Mixed-view reads remain the next
+prerequisite before selecting metadata-only directory mount in the kernel.
 
 ## Path lookup
 
