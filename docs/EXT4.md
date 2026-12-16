@@ -132,7 +132,8 @@ The reader zero-fills sparse regular-file holes, accepts inline
 symlinks up to 60 bytes and reads longer targets from mapped blocks.
 Targets must have 1 through 4,095 bytes and contain no NUL.
 
-Each directory must hold between one and 16 mapped blocks, start with
+Each directory must hold at least one mapped block and fit in the shared
+arena, start with
 dot and dot-dot, and have a unique parent. The reader checks dirent types
 against inode modes when a type is present. Unsupported special files,
 cycles, bad references and capacity exhaustion fail the complete mount.
@@ -188,8 +189,10 @@ order through one aligned scratch page, with no 16-block cache limit. It
 requires a positive whole-block 32-bit directory size, validates every record
 (including after a match), and retains only the first matching inode number.
 Invalid mapping or holes fail at E404, transfer failure at E405, malformed
-records or a missing name at E406. The eager snapshot still has its separate
-16-block directory limit. The syscall path
+records or a missing name at E406. Since M481, the mounted namespace also
+accepts directories beyond 16 blocks, bounded by the shared arena. The
+validator checks the whole record chain and cookie, with no publication of
+partial directory results. The syscall path
 resolves the root and any regular file in the published snapshot, including
 nested paths and symbolic links, with relative `openat` through a root fd.
 M398 stores a stable snapshot row pointer in each regular-file open
@@ -336,8 +339,8 @@ permission enforcement is introduced.
 ## M404 bounded directory expansion
 
 When no existing directory record has enough room, regular-file creation
-appends one filesystem block, subject to the 16-block per-directory limit
-and the shared 4 MiB arena. The resize path reserves the entire enlarged
+appends one filesystem block. M481 removes the original 16-block limit;
+growth is bounded by the shared 4 MiB arena. The resize path reserves the entire enlarged
 backing before modifying state, copies old blocks unchanged and initializes
 the new block as a single valid dirent. If allocation fails, no inode or
 directory changes. The directory node remains stable, and all canonical
@@ -375,8 +378,8 @@ The parent link count increases; existing directory descriptors observe
 updated metadata. The child supports lookup, enumeration, chdir/fchdir,
 and creation of further children. Before any mutation, capacity is checked
 for both the child's block and any required parent relocation. Exhaustion
-returns ENOSPC without a partial creation. The 128-node, 16-block-directory,
-and 4 MiB shared arena limits remain. Special mode bits, permission
+returns ENOSPC without a partial creation. The 128-node and 4 MiB shared
+arena limits remain (M481 removes the separate 16-block directory limit). Special mode bits, permission
 checks, directory removal, reclamation and disk writeback remain deferred.
 
 ## M407 volatile directory removal

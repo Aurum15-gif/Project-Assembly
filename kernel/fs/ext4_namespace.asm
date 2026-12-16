@@ -473,9 +473,6 @@ ext4_namespace_build_impl:
     lea ecx, [r15 - 1]
     test eax, ecx
     jnz .directory
-    imul ecx, r15d, EXT4_DIRECTORY_MAX_BLOCKS
-    cmp eax, ecx
-    ja .directory
 .reserve:
     ; Reserve whole filesystem blocks even for a short final read.
     lea ecx, [rax + r15 - 1]

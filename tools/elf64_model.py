@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 import struct
 
-from ext4_model import EXT4_CACHE_BYTES, EXT4_CACHE_MAX_NODES, EXT4_DIRECTORY_MAX_BLOCKS, Ext4Node, ext4_directory_records, ext4_namespace_lookup
+from ext4_model import EXT4_CACHE_BYTES, EXT4_CACHE_MAX_NODES, Ext4Node, ext4_directory_records, ext4_namespace_lookup
 
 ELF64_EHDR_SIZE = 64
 ELF64_PHDR_SIZE = 56
@@ -3400,7 +3400,7 @@ class BootstrapSyscallState:
             position = len(directory)
             length = self.root_block_size
             size = position + length
-            if size > EXT4_DIRECTORY_MAX_BLOCKS * length:
+            if size > EXT4_CACHE_BYTES:
                 return -LINUX_ENOSPC
             error = self._resize_snapshot_file(parent_inode, size)
             if error:
@@ -3562,7 +3562,7 @@ class BootstrapSyscallState:
                     entry = len(directory)
                     length = self.root_block_size
                     size = entry + length
-                    if size > EXT4_DIRECTORY_MAX_BLOCKS * length:
+                    if size > EXT4_CACHE_BYTES:
                         return -LINUX_ENOSPC
                     error = self._resize_snapshot_file(new_parent, size)
                     if error:
@@ -3704,7 +3704,7 @@ class BootstrapSyscallState:
             entry = len(directory)
             length = self.root_block_size
             size = entry + length
-            if size > EXT4_DIRECTORY_MAX_BLOCKS * length:
+            if size > EXT4_CACHE_BYTES:
                 return -LINUX_ENOSPC
             if child_cost and not self._snapshot_plan_directory(parent_inode, size, child_cost, used):
                 return -LINUX_ENOSPC

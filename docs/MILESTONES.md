@@ -567,3 +567,4 @@ Notes:
 | M478 | Read regular-file byte ranges from inode-backed blocks | [progress note](progress/assembly-m478-progress-info.txt) |
 | M479 | Route clean regular-file read and pread64 through inode-backed I/O | [progress note](progress/assembly-m479-progress-info.txt) |
 | M480 | Defer regular-file backing allocation and materialization until needed | [progress note](progress/assembly-m480-progress-info.txt) |
+| M481 | Remove the fixed 16-block directory ceiling from the mounted namespace | [progress note](progress/assembly-m481-progress-info.txt) |

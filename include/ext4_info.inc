@@ -82,8 +82,6 @@ endstruc
     %error "EXT4_DIRECTORY_STREAM layout changed"
 %endif
 ; Inode fields.
-%define EXT4_DIRECTORY_MAX_BLOCKS 16
-%define EXT4_DIRECTORY_CACHE_BYTES (EXT4_DIRECTORY_MAX_BLOCKS * 4096)
 %define EXT4_ROOT_INODE          2
 %define EXT4_INODE_MODE          0x00
 %define EXT4_INODE_UID_LO        0x02

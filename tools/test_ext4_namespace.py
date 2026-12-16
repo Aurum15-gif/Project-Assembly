@@ -473,6 +473,29 @@ class NamespaceTests(unittest.TestCase):
         for length in (0, 61, 4096):
             self.mount({**records, 3: inode(0o120777, length, blocks=0)}, blocks, 6)
 
+    def test_large_directory_mount_with_late_child(self):
+        for size in (1024, 2048, 4096):
+            for flag in (False, True):
+                records = {2: inode(0o040755, size * 20),
+                           7: inode(0o100644, 0)}
+                deleted = bytearray(size)
+                struct.pack_into("<H", deleted, 4, size)
+                tail = bytearray(size)
+                struct.pack_into("<IHBB", tail, 0, 7, size, 4, int(flag))
+                tail[8:12] = b"late"
+                blocks = {(2, 0): directory(2, 2, size=size, filetype=flag)}
+                blocks.update({(2, i): bytes(deleted) for i in range(1, 19)})
+                blocks[2, 19] = bytes(tail)
+                for lazy in (False, True):
+                    nodes = self.mount(records, blocks, size=size, capacity=size * 20,
+                                       filetype=flag, lazy=lazy)
+                    self.assertEqual(nodes[7].name, b"late")
+                    self.mount(records, blocks, 3, size=size, capacity=size * 19,
+                               filetype=flag, lazy=lazy)
+                    corrupt = {**blocks, (2, 19): bytes(size)}
+                    self.mount(records, corrupt, 5, size=size, capacity=size * 20,
+                               filetype=flag, lazy=lazy)
+
     def test_exact_node_limit_and_empty_files(self):
         records = {index: inode(0o100644, 0) for index in range(3, 131)}
         records[2] = inode(0o040755, 4096)
