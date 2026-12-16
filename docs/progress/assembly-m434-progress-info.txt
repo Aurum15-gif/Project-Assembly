@@ -1,0 +1,11 @@
+M434 — Multi-child indexed append
+=================================
+
+Extend staged indexed allocation to an existing depth-one root with up to
+four children. Authenticate each leaf, validate old EOF and reservation/alias
+bounds, and append only to the rightmost leaf. Preserve all earlier leaves
+and root entries. The model covers successful append and malformed child
+reservations/keys; QEMU uses a checksummed two-child fixture and verifies
+unchanged root/sibling, data, mappings, counts, bitmap and e2fsck.
+Multi-child release, deeper mutation, tree splits, crash atomicity and
+BusyBox execution remain open.

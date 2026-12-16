@@ -230,6 +230,96 @@ def main() -> None:
                     raise RuntimeError("indexed append initialization or retained tail mismatch")
         subprocess.run(["e2fsck", "-fn", str(indexed_disk)], check=True, timeout=30, capture_output=True)
         print("M433 indexed append, tail release and empty-leaf collapse, bitmap, counters and filesystem check passed")
+        # M434: split the original data runs between two authenticated depth-one
+        # leaves. Build the small fixture directly to force the topology rather
+        # than relying on an allocator or debugfs split heuristic.
+        multi = image.with_name("multi-child-payload.img")
+        data = bytearray(indexed.read_bytes())
+        sb, gd = 1024, BLOCK_SIZE
+        stat = subprocess.run(["debugfs", "-R", f"stat {path}", str(indexed)],
+                              text=True, check=True, capture_output=True, timeout=15)
+        ino = int(stat.stdout.split()[1])
+        inode_size, = struct.unpack_from("<H", data, sb + 0x58)
+        table, = struct.unpack_from("<I", data, gd + 8)
+        pos = table * BLOCK_SIZE + (ino - 1) * inode_size
+        generation, = struct.unpack_from("<I", data, pos + 0x64)
+
+        def crc32c(seed, payload):
+            for byte in payload:
+                seed ^= byte
+                for _ in range(8):
+                    seed = (seed >> 1) ^ (0x82F63B78 if seed & 1 else 0)
+            return seed
+
+        incompat, = struct.unpack_from("<I", data, sb + 0x60)
+        seed = (struct.unpack_from("<I", data, sb + 0x270)[0]
+                if incompat & 0x2000 else crc32c(0xFFFFFFFF, data[sb + 0x68:sb + 0x78]))
+        inode_seed = crc32c(seed, struct.pack("<II", ino, generation))
+        second = new_blocks[0]
+        if allocated(indexed, second):
+            raise RuntimeError("second fixture leaf must start free")
+        def make_leaf(block, logical_blocks):
+            payload = bytearray(BLOCK_SIZE)
+            runs = []
+            for logical, physical in logical_blocks:
+                if (runs and runs[-1][0] + runs[-1][1] == logical
+                        and runs[-1][2] + runs[-1][1] == physical):
+                    start, length, physical_start = runs[-1]
+                    runs[-1] = (start, length + 1, physical_start)
+                else:
+                    runs.append((logical, 1, physical))
+            struct.pack_into("<HHHHI", payload, 0, 0xF30A, len(runs), 340, 0, 0)
+            for i, (logical, length, physical) in enumerate(runs):
+                struct.pack_into("<IHHI", payload, 12 + i * 12, logical, length, 0, physical)
+            struct.pack_into("<I", payload, 4092, crc32c(inode_seed, payload[:4092]))
+            data[block * BLOCK_SIZE:(block + 1) * BLOCK_SIZE] = payload
+
+        make_leaf(leaf, [(0, old_blocks[0])])
+        make_leaf(second, list(enumerate(old_blocks[1:], 1)))
+        struct.pack_into("<H", data, pos + 0x28 + 2, 2)
+        struct.pack_into("<IIHH", data, pos + 0x28 + 24, 1, second, 0, 0)
+        struct.pack_into("<I", data, pos + 0x1c, 40)
+        struct.pack_into("<H", data, pos + 0x7c, 0)
+        struct.pack_into("<H", data, pos + 0x82, 0)
+        checksum = crc32c(inode_seed, data[pos:pos + inode_size])
+        struct.pack_into("<H", data, pos + 0x7c, checksum & 0xffff)
+        struct.pack_into("<H", data, pos + 0x82, checksum >> 16)
+        bitmap_start = bitmap_indexed * BLOCK_SIZE
+        data[bitmap_start + second // 8] |= 1 << (second % 8)
+        group_blocks, = struct.unpack_from("<I", data, sb + 0x20)
+        checksum = crc32c(seed, data[bitmap_start:bitmap_start + group_blocks // 8])
+        struct.pack_into("<H", data, gd + 0x18, checksum & 0xffff)
+        struct.pack_into("<H", data, gd + 0x38, checksum >> 16)
+        struct.pack_into("<H", data, gd + 0x0c, struct.unpack_from("<H", data, gd + 0x0c)[0] - 1)
+        struct.pack_into("<H", data, gd + 0x1e, 0)
+        checksum = crc32c(crc32c(seed, bytes(4)), data[gd:gd + 64])
+        struct.pack_into("<H", data, gd + 0x1e, checksum & 0xffff)
+        struct.pack_into("<I", data, sb + 0x0c, free_blocks(indexed) - 1)
+        struct.pack_into("<I", data, sb + 0x3fc, crc32c(0xFFFFFFFF, data[sb:sb + 0x3fc]))
+        multi.write_bytes(data)
+        subprocess.run(["e2fsck", "-fn", str(multi)], check=True, timeout=30, capture_output=True)
+        boot(multi, "multi-child-payload", inodes=6)
+        multi_disk = nvme_image_path(BUILD / "ext4-test" / "multi-child-payload")
+        final = multi_disk.read_bytes()
+        if (final[pos + 0x28:pos + 0x28 + 60] != data[pos + 0x28:pos + 0x28 + 60]
+                or final[leaf * BLOCK_SIZE:(leaf + 1) * BLOCK_SIZE] != data[leaf * BLOCK_SIZE:(leaf + 1) * BLOCK_SIZE]
+                or struct.unpack_from("<I", final, pos + 0x1c)[0] != 56):
+            raise RuntimeError("multi-child append changed the root, earlier leaf or sector accounting")
+        result = subprocess.run(["debugfs", "-R", f"cat {path}", str(multi_disk)],
+                                check=True, capture_output=True, timeout=15)
+        expected = (b"A" * BLOCK_SIZE + b"B" * BLOCK_SIZE + b"end").ljust(20478, b"\0") + b"XY12"
+        if result.stdout != expected:
+            raise RuntimeError("multi-child append data mismatch")
+        added = [mapping(multi_disk, i) for i in (4, 5)]
+        if ([mapping(multi_disk, i) for i in range(3)] != old_blocks
+                or mapping(multi_disk, 3) or not all(added)
+                or len(set(added + old_blocks + [leaf, second])) != 7
+                or any(allocated(multi, b) or not allocated(multi_disk, b) for b in added)
+                or not all(allocated(multi_disk, b) for b in [leaf, second])
+                or free_blocks(multi_disk) != free_blocks(multi) - 2):
+            raise RuntimeError("multi-child append mapping or allocation metadata mismatch")
+        subprocess.run(["e2fsck", "-fn", str(multi_disk)], check=True, timeout=30, capture_output=True)
+        print("M434 multi-child rightmost append, preserved sibling, bitmap, counters and filesystem check passed")
         if args.writeback_only:
             return
         with image.open("r+b") as stream:
