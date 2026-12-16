@@ -1032,3 +1032,11 @@ extent at logical block zero, exactly one allocated block, unchanged size,
 ordinary modes and no xattrs. Compare target bytes read from the mapped
 block against the snapshot before any write. Publish only the checksummed
 inode ownership, never the target block. Other link layouts remain unsupported.
+
+## M455 durable sticky directory permissions
+
+Permit setting and clearing the sticky bit on original directories, and
+ownership updates on sticky directories, via the existing metadata-only
+inode plan. Retain rejection of set-ID modes, unsupported flags and xattrs;
+regular-file and symlink special-mode restrictions are unchanged. Directory
+contents and allocations are not written. Namespace changes remain volatile.

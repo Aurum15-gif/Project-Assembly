@@ -7201,10 +7201,15 @@ ext4_snapshot_sync:
     lea rdx, [rel ext4_snapshot_dirty_rows]
     test byte [rdx + r12], 6
     jz .size_compare
-    ; Only ordinary permissions and ownership may change in this slice.
-    test word [r14 + EXT4_INODE_MODE], 0o7000
+    ; Sticky directories are supported; set-ID and other special modes are not.
+    mov ecx, 0o7000
+    cmp dword [rbp + EXT4_NODE.kind], 2
+    jne .metadata_mode_mask_ready
+    mov ecx, 0o6000
+.metadata_mode_mask_ready:
+    test word [r14 + EXT4_INODE_MODE], cx
     jnz .unsupported_saved
-    test dword [rbp + EXT4_NODE.mode], 0o7000
+    test dword [rbp + EXT4_NODE.mode], ecx
     jnz .unsupported_saved
     cmp eax, [rbp + EXT4_NODE.size]
     je .resize_checksum
@@ -13765,7 +13770,12 @@ kernel_user_exit_handler:
 .sys_chmod_kind_ready:
     mov edx, [r14 + EXT4_NODE.mode]
     or edx, eax
-    test edx, 0o7000
+    mov ecx, 0o7000
+    cmp dword [r14 + EXT4_NODE.kind], 2
+    jne .sys_chmod_mask_ready
+    mov ecx, 0o6000
+.sys_chmod_mask_ready:
+    test edx, ecx
     jnz .sys_chmod_volatile
     mov [r14 + EXT4_NODE.mode], eax
     lea rax, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
@@ -16985,7 +16995,12 @@ kernel_user_exit_handler:
 .sys_chown_kind_ready:
     mov edx, [r14 + EXT4_NODE.mode]
     or edx, eax
-    test edx, 0o7000
+    mov ecx, 0o7000
+    cmp dword [r14 + EXT4_NODE.kind], 2
+    jne .sys_chown_mask_ready
+    mov ecx, 0o6000
+.sys_chown_mask_ready:
+    test edx, ecx
     jnz .sys_chown_volatile
     mov [r14 + EXT4_NODE.uid], r12d
     mov [r14 + EXT4_NODE.gid], r13d
