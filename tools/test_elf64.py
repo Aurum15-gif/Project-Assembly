@@ -3328,6 +3328,8 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(stat(dfd)[1], 0o040750)
         self.assertEqual(chmod(b"", 0o755, LINUX_AT_FDCWD, 0x1000), 0)
         self.assertEqual(mode(2), 0o040755)
+        # Keep search available while testing ownership of the final inode.
+        self.assertEqual(chmod(b"/bin", 0o751), 0)
         state.fsids = [1001, 3000]
         state.cap_effective = 0
         state.snapshot_dirty = False
