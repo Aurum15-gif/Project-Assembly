@@ -1188,3 +1188,15 @@ rename and failed operations do not stamp. Existing atime is unchanged.
 No usable clock retains old times (zero on fresh rows). Each row samples
 realtime independently. Namespace mutations remain volatile and reject
 synchronization; no new durable transaction is introduced.
+
+## M468 automatic access timestamps
+
+Positive-length regular-file read/pread64, getdents64 and readlink/readlinkat
+stamp atime on the shared inode row after successful data delivery. Partial
+successful directory enumeration stamps once. Preserve mtime, ctime, read
+positions and previous times without a clock. Zero-byte, EOF and failed
+operations do not stamp. Path lookup alone does not stamp symlinks.
+Automatic atime is RAM-only and does not mark dirty rows or prevent existing
+data synchronization; explicit pending timestamp transactions may still
+publish the current atime. Durable automatic atime, relatime and O_NOATIME
+are deferred.

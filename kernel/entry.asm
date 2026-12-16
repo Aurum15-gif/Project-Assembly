@@ -11805,6 +11805,10 @@ ext4_snapshot_touch_data_times:
 ; M467: newly created inodes start with all three times.
 ext4_snapshot_touch_new_times:
     mov r10d, 2
+    jmp ext4_snapshot_touch_times
+; M468: access-only timestamps are volatile and never mark data dirty.
+ext4_snapshot_touch_atime:
+    mov r10d, 3
 ext4_snapshot_touch_times:
     mov r8, [rel kernel_boot_epoch_seconds]
     test r8, r8
@@ -11830,6 +11834,8 @@ ext4_snapshot_touch_times:
     shr rdi, 6
     imul ecx, edi, EXT4_NODE_TIMES_SIZE
     lea rdx, [rel ext4_namespace + EXT4_NAMESPACE.times]
+    cmp r10d, 3
+    je .access_only
     mov [rdx + rcx + 32], r8
     mov [rdx + rcx + 40], rax
     test r10d, r10d
@@ -11848,6 +11854,10 @@ ext4_snapshot_touch_times:
     test r10d, r10d
     jz .done
     or byte [rdx + rdi], 32
+    jmp .done
+.access_only:
+    mov [rdx + rcx], r8
+    mov [rdx + rcx + 8], rax
 .done:
     ret
 
@@ -16563,6 +16573,11 @@ kernel_user_exit_handler:
 .sys_getdents64_done:
     mov [r13 + LINUX_EXT4_FD_DIR_POS], r12
     mov [rbx + IRQ_FRAME_RAX_OFFSET], r10
+    test r10, r10
+    jz .sys_getdents64_return
+    mov rdi, [r13 + LINUX_EXT4_FD_DIR_NODE]
+    call ext4_snapshot_touch_atime
+.sys_getdents64_return:
     xor eax, eax
     jmp .user_exit_return
 
@@ -16663,6 +16678,8 @@ kernel_user_exit_handler:
     cld
     rep movsb
     add [r13 + LINUX_EXT4_FD_OFFSET], r14
+    mov rdi, [r13 + LINUX_EXT4_FD_NODE]
+    call ext4_snapshot_touch_atime
     mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
     xor eax, eax
     jmp .user_exit_return
@@ -17682,6 +17699,11 @@ kernel_user_exit_handler:
     mov ecx, r13d
     cld
     rep movsb                       ; readlink never appends a NUL
+    test r13, r13
+    jz .sys_readlink_return
+    mov rdi, r14
+    call ext4_snapshot_touch_atime
+.sys_readlink_return:
     mov rax, r13
     jmp .sys_open_error
 .sys_iopl:
@@ -18244,6 +18266,8 @@ kernel_user_exit_handler:
     mov rcx, r14
     cld
     rep movsb
+    mov rdi, r13
+    call ext4_snapshot_touch_atime
     mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
     xor eax, eax
     jmp .user_exit_return

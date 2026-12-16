@@ -3356,6 +3356,97 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(times(lookup(b"/tests/reused")), ((0, 0),) * 3)
         self.assertEqual(times(12), (old[0], stamp8, stamp8))
 
+    def test_snapshot_automatic_access_times(self) -> None:
+        from dataclasses import replace
+        from elf64_model import LINUX_SYS_PREAD64, LINUX_SYS_SYNC
+        from ext4_model import ext4_build_namespace
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState(boot_epoch_seconds=1700000000, monotonic_ns=1)
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+        state.snapshot_disk_files = {13: (5, (20,))}
+        state.snapshot_disk_blocks = {20: blocks[13, 0]}
+        old = ((-1, 7), (42, 8), (9, 10))
+        for ino, node in list(state.namespace.items()):
+            state.namespace[ino] = replace(node, atime=old[0], mtime=old[1], ctime=old[2])
+
+        def call(number, **kw):
+            return self._dispatch(state, syscall_number=number, **kw)
+
+        def mem(path):
+            return dict(readable_ranges=((0x1000, 0x1100),),
+                        user_memory={0x1000: path + b"\0"})
+
+        def op(path, flags=0):
+            return call(LINUX_SYS_OPENAT, arg0=LINUX_AT_FDCWD, arg1=0x1000,
+                        arg2=flags, **mem(path)).return_value
+
+        def times(ino):
+            n = state.namespace[ino]
+            return n.atime, n.mtime, n.ctime
+
+        def advance(n):
+            state.monotonic_ns = n * 1_000_000_000 + n
+            return (1700000000 + n, n)
+
+        writable = ((0x3000, 0x4000),)
+        fd = op(b"/bin/busybox", 2)
+        alias = call(LINUX_SYS_DUP, arg0=fd).return_value
+        dfd = op(b"/bin", 0x10000)
+        self.assertGreaterEqual(min(fd, alias, dfd), 0)
+        self.assertEqual(call(LINUX_SYS_READ, arg0=fd, arg1=0x3000, arg2=0).return_value, 0)
+        self.assertLess(call(LINUX_SYS_READ, arg0=fd, arg1=0x3000, arg2=1).return_value, 0)
+        self.assertEqual(times(13), old)
+        stamp = advance(1)
+        self.assertEqual(call(LINUX_SYS_READ, arg0=fd, arg1=0x3000, arg2=1,
+                              writable_ranges=writable).output, b"E")
+        stat = call(LINUX_SYS_FSTAT, arg0=alias, arg1=0x3000, writable_ranges=writable)
+        self.assertEqual(stat.return_value, 0)
+        self.assertEqual(struct.unpack_from("<qQqQqQ", stat.output, 72), (*stamp, *old[1], *old[2]))
+        stamp2 = advance(2)
+        self.assertEqual(call(LINUX_SYS_PREAD64, arg0=alias, arg1=0x3000, arg2=1,
+                              arg3=2, writable_ranges=writable).output, b"F")
+        self.assertEqual(times(13), (stamp2, old[1], old[2]))
+        advance(3)
+        self.assertEqual(call(LINUX_SYS_PREAD64, arg0=fd, arg1=0x3000, arg2=1,
+                              arg3=99, writable_ranges=writable).return_value, 0)
+        self.assertEqual(times(13), (stamp2, old[1], old[2]))
+        self.assertLess(call(LINUX_SYS_GETDENTS64, arg0=dfd, arg1=0x3000, arg2=1,
+                             writable_ranges=writable).return_value, 0)
+        self.assertEqual(times(11), old)
+        stamp4 = advance(4)
+        self.assertGreater(call(LINUX_SYS_GETDENTS64, arg0=dfd, arg1=0x3000, arg2=4096,
+                                writable_ranges=writable).return_value, 0)
+        self.assertEqual(times(11), (stamp4, old[1], old[2]))
+        advance(5)
+        self.assertEqual(call(LINUX_SYS_GETDENTS64, arg0=dfd, arg1=0x3000, arg2=4096,
+                              writable_ranges=writable).return_value, 0)
+        self.assertEqual(times(11), (stamp4, old[1], old[2]))
+        self.assertLess(call(89, arg0=0x1000, arg1=0x3000, arg2=2,
+                             **mem(b"/bin/sh")).return_value, 0)
+        self.assertEqual(times(14), old)
+        stamp6 = advance(6)
+        self.assertEqual(call(89, arg0=0x1000, arg1=0x3000, arg2=2,
+                              writable_ranges=writable, **mem(b"/bin/sh")).output, b"bu")
+        self.assertEqual(times(14), (stamp6, old[1], old[2]))
+        self.assertEqual(times(13), (stamp2, old[1], old[2]))
+        self.assertFalse(state.snapshot_dirty)
+        self.assertEqual(call(LINUX_SYS_SYNC).return_value, 0)
+        self.assertEqual(state.snapshot_disk_times[13], old)
+        # Later durable writes must not silently publish RAM-only atime.
+        stamp7 = advance(7)
+        self.assertEqual(call(LINUX_SYS_WRITE, arg0=fd, arg1=0x1000, arg2=1,
+                              readable_ranges=((0x1000, 0x1001),),
+                              user_memory={0x1000: b"X"}).return_value, 1)
+        self.assertEqual(call(LINUX_SYS_SYNC).return_value, 0)
+        self.assertEqual(state.snapshot_disk_times[13], (old[0], stamp7, stamp7))
+        self.assertEqual(times(13), (stamp2, stamp7, stamp7))
+        state.monotonic_ns = None
+        self.assertEqual(call(LINUX_SYS_PREAD64, arg0=fd, arg1=0x3000, arg2=1,
+                              arg3=0, writable_ranges=writable).output, b"E")
+        self.assertEqual(times(13), (stamp2, stamp7, stamp7))
+
     def test_snapshot_bounded_writes(self) -> None:
         from ext4_model import ext4_build_namespace
         from test_ext4_lookup import tree

@@ -2898,6 +2898,19 @@ class BootstrapSyscallState:
             if data_change:
                 self.snapshot_mtime_dirty_inodes.add(ino)
 
+    def _touch_snapshot_atime(self, inode):
+        """Stamp a successful positive-length read without dirtying writeback."""
+        if (self.namespace is None or inode not in self.namespace
+                or not self.boot_epoch_seconds or self.monotonic_ns is None
+                or self.monotonic_ns < 0):
+            return
+        node = self.namespace[inode]
+        seconds, nanos = divmod(self.monotonic_ns, 1_000_000_000)
+        # Preserve the disk baseline before changing the RAM-only timestamp.
+        if inode in self.snapshot_disk_files or inode in self.snapshot_disk_inline_symlinks:
+            self.snapshot_disk_times.setdefault(inode, (node.atime, node.mtime, node.ctime))
+        self.namespace[inode] = replace(node, atime=(self.boot_epoch_seconds + seconds, nanos))
+
     def _access_snapshot_file(self, address, dirfd, mode, flags, readable_ranges, user_memory):
         """Check final snapshot inode permissions under selected credentials."""
         if flags & 0x1000:
@@ -3690,6 +3703,8 @@ class BootstrapSyscallState:
             if not stopped_early:
                 next_offset = size
             opened.offset = next_offset
+            if output:
+                self._touch_snapshot_atime(opened.inode)
             return BootstrapSyscallResult(True, return_value=len(output), output=bytes(output))
         if syscall_number in (LINUX_SYS_OPEN, LINUX_SYS_OPENAT, LINUX_SYS_CREAT):
             # M398: regular files resolve through the snapshot when mounted;
@@ -4702,6 +4717,7 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=0)
             if not any(start <= arg1 and arg1 + count <= limit for start, limit in writable_ranges):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            self._touch_snapshot_atime(opened.inode)
             return BootstrapSyscallResult(True, return_value=count, output=opened.data[arg3:arg3 + count])
         if syscall_number == LINUX_SYS_PWRITE64:
             if not 0 <= arg3 < (1 << 63):
@@ -4945,6 +4961,8 @@ class BootstrapSyscallState:
             data = node.data[:count]
             if not any(low <= buffer and buffer + len(data) <= high for low, high in writable_ranges):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
+            if data:
+                self._touch_snapshot_atime(inode)
             return BootstrapSyscallResult(True, return_value=len(data), output=data)
         if syscall_number in (21, 269, LINUX_SYS_FACCESSAT2) and self.namespace is not None:
             if syscall_number == 21:
@@ -5231,6 +5249,7 @@ class BootstrapSyscallState:
                         return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
                     output = opened.data[opened.offset:opened.offset + count]
                     opened.offset += count
+                    self._touch_snapshot_atime(opened.inode)
                     return BootstrapSyscallResult(True, return_value=count, output=output)
                 if kind[0] == "d":
                     return BootstrapSyscallResult(True, return_value=-LINUX_EISDIR)
