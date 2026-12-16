@@ -9628,7 +9628,7 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_OPEN
     je .sys_open
     cmp rax, LINUX_SYS_ACCESS
-    je .sys_path_rdi_enoent
+    je .sys_access
     cmp rax, LINUX_SYS_CHDIR            ; M388: root-only cwd resolution
     je .sys_chdir
     cmp rax, LINUX_SYS_FCHDIR
@@ -9648,7 +9648,7 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_READLINKAT
     je .sys_readlinkat
     cmp rax, LINUX_SYS_FACCESSAT
-    je .sys_path_rsi_enoent
+    je .sys_faccessat
     cmp rax, LINUX_SYS_CLOSE
     je .sys_close
     cmp rax, LINUX_SYS_FSTAT
@@ -10937,15 +10937,161 @@ kernel_user_exit_handler:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ESTALE
     xor eax, eax
     jmp .user_exit_return
+.sys_access:
+    mov r14, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r15d, LINUX_AT_FDCWD
+    mov r12d, [rbx + IRQ_FRAME_RSI_OFFSET]
+    xor r13d, r13d
+    jmp .sys_access_common
+.sys_faccessat:
+    xor r13d, r13d
+    jmp .sys_access_at_args
 .sys_faccessat2:
-    ; M342: faccessat2(dirfd, path, mode, flags): a mode beyond R|W|X or
-    ; flags beyond AT_EACCESS|AT_SYMLINK_NOFOLLOW|AT_EMPTY_PATH are
-    ; -EINVAL; the path then ends in -ENOENT (there are no files).
-    test dword [rbx + IRQ_FRAME_RDX_OFFSET], ~7
+    mov r13d, [rbx + IRQ_FRAME_R10_OFFSET]
+    test r13d, ~0x1300
     jnz .sys_dup_einval
-    test dword [rbx + IRQ_FRAME_R10_OFFSET], ~0x1300
+.sys_access_at_args:
+    mov r15d, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov r12d, [rbx + IRQ_FRAME_RDX_OFFSET]
+.sys_access_common:
+    ; M416: resolve an ext4 inode, then test the requested mode against
+    ; owner/group/other bits and the selected credentials. Never mutate.
+    test r12d, ~7
     jnz .sys_dup_einval
-    jmp .sys_path_rsi_enoent
+    test r13d, LINUX_AT_EMPTY_PATH
+    jz .sys_access_path
+    mov rdi, r14
+    mov esi, 1
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    cmp byte [r14], 0
+    jne .sys_access_path
+    cmp r15d, LINUX_AT_FDCWD
+    je .sys_access_cwd
+    movsxd rdi, r15d
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    test eax, LINUX_FD_EXT4_READ
+    jnz .sys_access_file
+    test eax, LINUX_FD_EVENTFD | LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jnz .sys_landlock
+    test eax, LINUX_FD_EXT4_DIR
+    jz .sys_landlock
+    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea rcx, [rel kernel_user_ext4_files]
+    add rcx, rax
+    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
+    jne .sys_ret_ebadf
+    mov r14, [rcx + LINUX_EXT4_FD_DIR_NODE]
+    jmp .sys_access_node
+.sys_access_file:
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea rcx, [rel kernel_user_ext4_files]
+    add rcx, rax
+    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
+    jne .sys_ret_ebadf
+    mov r14, [rcx + LINUX_EXT4_FD_NODE]
+    jmp .sys_access_node
+.sys_access_cwd:
+    cmp dword [rel ext4_namespace + EXT4_NAMESPACE.count], 0
+    je .sys_ret_enoent
+    lea r14, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    mov rax, [rel kernel_user_cwd_node]
+    test rax, rax
+    cmovnz r14, rax
+    jmp .sys_access_node
+.sys_access_path:
+    mov rdi, r14
+    mov esi, r15d
+    xor edx, edx
+    test r13d, LINUX_AT_SYMLINK_NOFOLLOW
+    setz dl
+    call ext4_root_path_lookup
+    test edx, edx
+    jnz .sys_access_path_error
+    mov r14, rax
+.sys_access_node:
+    test r14, r14
+    jz .sys_ret_eio
+    test r12d, r12d
+    jz .sys_ret_zero
+    ; Without AT_EACCESS, Linux uses real IDs and drops DAC capabilities
+    ; for a nonzero real UID; UID 0 uses the permitted capability set.
+    ; With AT_EACCESS, keep the current filesystem IDs and effective caps.
+    call kernel_user_caps_load
+    test r13d, 0x200
+    jnz .sys_access_effective
+    mov r8d, [rel kernel_user_ids]
+    mov r9d, [rel kernel_user_ids + 12]
+    xor eax, eax
+    test r8d, r8d
+    cmovz rax, rdx
+    jmp .sys_access_identity
+.sys_access_effective:
+    mov r8d, [rel kernel_user_fsids]
+    mov r9d, [rel kernel_user_fsids + 4]
+.sys_access_identity:
+    mov r15, rax
+    mov edx, [r14 + EXT4_NODE.mode]
+    cmp r8d, [r14 + EXT4_NODE.uid]
+    je .sys_access_owner
+    mov r10d, [r14 + EXT4_NODE.gid]
+    cmp r9d, r10d
+    je .sys_access_group
+    lea r11, [rel kernel_user_groups]
+    mov ecx, [rel kernel_user_group_count]
+    cmp ecx, LINUX_GROUPS_CAPACITY
+    ja .sys_ret_eio
+.sys_access_group_scan:
+    test ecx, ecx
+    jz .sys_access_mode
+    cmp [r11], r10d
+    je .sys_access_group
+    add r11, 4
+    dec ecx
+    jmp .sys_access_group_scan
+.sys_access_owner:
+    shr edx, 6
+    jmp .sys_access_mode
+.sys_access_group:
+    shr edx, 3
+.sys_access_mode:
+    not edx
+    test edx, r12d
+    jz .sys_ret_zero
+    ; DAC override cannot execute a non-directory with no execute bit.
+    bt r15, LINUX_CAP_DAC_OVERRIDE
+    jnc .sys_access_read_search
+    cmp dword [r14 + EXT4_NODE.kind], 2
+    je .sys_ret_zero
+    test r12d, 1
+    jz .sys_ret_zero
+    test dword [r14 + EXT4_NODE.mode], 0o111
+    jnz .sys_ret_zero
+.sys_access_read_search:
+    bt r15, LINUX_CAP_DAC_READ_SEARCH
+    jnc .sys_access_denied
+    cmp dword [r14 + EXT4_NODE.kind], 2
+    jne .sys_access_file_read
+    test r12d, 2
+    jz .sys_ret_zero
+    jmp .sys_access_denied
+.sys_access_file_read:
+    cmp r12d, 4
+    je .sys_ret_zero
+.sys_access_denied:
+    mov rax, -LINUX_EACCES
+    jmp .sys_open_error
+.sys_access_path_error:
+    cmp edx, 1
+    je .sys_ret_eio
+    jmp .sys_open_error
 .sys_lsm_get_self_attr:
     ; M345: lsm_get_self_attr(attr, ctx, size, flags) and
     ; lsm_list_modules(ids, size, flags) with no security modules. Bad

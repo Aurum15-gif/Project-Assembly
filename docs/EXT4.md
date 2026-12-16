@@ -445,3 +445,23 @@ published without changing other inode identities or directory cookies.
 bytes without a NUL terminator and do not follow the final symlink. These
 calls validate the output range and reject nonsymlink nodes. Empty-path
 readlinkat on O_PATH descriptors is deferred. Storage remains volatile.
+
+## M416 access checks
+
+`access`, `faccessat` and `faccessat2` resolve snapshot inodes and check the
+requested R/W/X permission bits against owner, group (including supplementary
+groups), or other permissions. F_OK checks existence only. By default the
+query uses real UID/GID and permitted capabilities for real UID zero (no DAC
+capabilities for nonzero real UID). AT_EACCESS keeps the current filesystem
+IDs and effective capability set. CAP_DAC_OVERRIDE bypasses ordinary mode
+checks except executing a nondirectory with no execute bits;
+CAP_DAC_READ_SEARCH bypasses file-read and non-writing directory checks.
+The query does not change credentials or inode metadata.
+
+AT_SYMLINK_NOFOLLOW checks the final symlink itself; normal lookup follows
+it. AT_EMPTY_PATH accepts an empty string with an ext4 descriptor (including
+a detached pinned row) or AT_FDCWD. Other descriptor types are not supported
+for empty-path queries yet. Unknown flags or mode bits return EINVAL;
+insufficient final-inode permissions return EACCES. These checks do not yet
+enforce directory search permission at every path component, ACLs, or access
+policy in other filesystem operations. All metadata remains volatile.
