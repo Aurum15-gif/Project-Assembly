@@ -421,3 +421,5 @@ Notes:
 | M400 | Track bootstrap process cwd; chdir, fchdir, getcwd and cwd-relative open/stat | [progress note](progress/assembly-m400-progress-info.txt) |
 
 | M401 | Bounded volatile regular-file write/pwrite64, access modes and shared snapshot contents | [progress note](progress/assembly-m401-progress-info.txt) |
+
+| M402 | Grow and truncate volatile snapshot files with bounded arena backing, zero-filled gaps and O_TRUNC | [progress note](progress/assembly-m402-progress-info.txt) |

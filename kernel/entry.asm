@@ -6529,6 +6529,84 @@ ext4_validate_fd_directory:
     movzx r8d, byte [rel ext4_dirent_has_filetype]
     jmp ext4_validate_directory
 
+; M402: RDI=pinned regular-file node, RSI=new logical size (unsigned).
+; Return RAX=0 or -ENOSPC. Leaf routine, preserves all callee-saved registers.
+; Initial reservations are block-rounded. Track their capacity separately
+; from logical size; relocations consume the bounded arena monotonically.
+ext4_snapshot_resize:
+    cmp rsi, EXT4_CACHE_BYTES
+    ja .full
+    mov r8, rdi
+    mov r9, rsi
+    mov eax, [r8 + EXT4_NODE.size]
+    cmp r9, rax
+    je .unchanged
+    lea r11, [rel ext4_namespace]
+    mov rax, r8
+    lea rdx, [r11 + EXT4_NAMESPACE.nodes]
+    sub rax, rdx
+    shr rax, 6                         ; EXT4_NODE_size is asserted as 64
+    lea r10, [rel ext4_snapshot_capacities]
+    lea r10, [r10 + rax * 4]
+    mov ecx, [r10]
+    test ecx, ecx
+    jnz .capacity_known
+    mov eax, [r8 + EXT4_NODE.size]
+    mov edx, [r11 + EXT4_NAMESPACE.block_size]
+    lea ecx, [rax + rdx - 1]
+    neg edx
+    and ecx, edx
+.capacity_known:
+    cmp r9, rcx
+    jbe .reuse
+    mov edx, [r11 + EXT4_NAMESPACE.block_size]
+    lea eax, [r9 + rdx - 1]
+    neg edx
+    and eax, edx                       ; required new reservation
+    mov edx, [r11 + EXT4_NAMESPACE.used]
+    lea ecx, [rax + rdx]
+    cmp ecx, [r11 + EXT4_NAMESPACE.capacity]
+    ja .full
+    ; No error is possible beyond this point. Copy exactly the old size.
+    mov [r11 + EXT4_NAMESPACE.used], ecx
+    mov [r10], eax
+    mov rdi, [r11 + EXT4_NAMESPACE.arena]
+    add rdi, rdx
+    mov rsi, [r8 + EXT4_NODE.data]
+    mov [r8 + EXT4_NODE.data], rdi
+    mov ecx, [r8 + EXT4_NODE.size]
+    cld
+    rep movsb
+    jmp .zero_growth
+.reuse:
+    mov [r10], ecx
+.zero_growth:
+    mov eax, [r8 + EXT4_NODE.size]
+    cmp r9, rax
+    jbe .publish
+    mov rdi, [r8 + EXT4_NODE.data]
+    add rdi, rax
+    mov rcx, r9
+    sub rcx, rax
+    xor eax, eax
+    cld
+    rep stosb
+.publish:
+    mov [r8 + EXT4_NODE.size], r9d
+    mov ecx, [r11 + EXT4_NAMESPACE.block_size]
+    lea eax, [r9 + rcx - 1]
+    neg ecx
+    and eax, ecx
+    shr eax, 9                         ; synthetic RAM allocation in 512B units
+    mov [r8 + EXT4_NODE.blocks], rax
+    mov byte [rel kernel_user_snapshot_dirty], 1
+.unchanged:
+    xor eax, eax
+    ret
+.full:
+    mov rax, -LINUX_ENOSPC
+    ret
+
 ; RDI=name, ESI=length. EAX=unsigned inode or zero for a miss.
 ; Return corruption separately in EDX, preserving the full inode range.
 ext4_root_lookup:
@@ -8238,7 +8316,7 @@ kernel_user_exit_handler:
     je .sys_symlinkat
     ; M377: legacy path-mutating calls: no path resolves yet.
     cmp rax, LINUX_SYS_TRUNCATE
-    je .sys_path_rdi_enoent
+    je .sys_truncate
     cmp rax, LINUX_SYS_RENAME
     je .sys_path_rdi_enoent
     cmp rax, LINUX_SYS_MKDIR
@@ -8440,7 +8518,7 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_FLOCK
     je .sys_flock
     cmp rax, LINUX_SYS_FTRUNCATE
-    je .sys_fsync                       ; M290: same checks, same -EINVAL
+    je .sys_ftruncate
     cmp rax, LINUX_SYS_MINCORE
     je .sys_mincore
     cmp rax, LINUX_SYS_MUNLOCKALL
@@ -10044,8 +10122,12 @@ kernel_user_exit_handler:
     and eax, 3
     cmp eax, 3
     jae .sys_dup_einval
-    test r15d, ~(3 | LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW)
+    test r15d, ~(3 | LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW | LINUX_O_TRUNC)
     jnz .sys_dup_einval
+    test r15d, LINUX_O_TRUNC
+    jz .sys_open_allocate_file
+    test r15d, 3
+    jz .sys_dup_einval
     jmp .sys_open_allocate_file
 .sys_open_directory:
     ; M399: directory rows pin the selected snapshot node and a shared cookie.
@@ -10116,6 +10198,17 @@ kernel_user_exit_handler:
     jmp .sys_open_slot_scan
 .sys_open_slot_found:
     mov r12d, eax
+    ; Only truncate after both fd and description slot are available.
+    test r15d, LINUX_O_TRUNC
+    jz .sys_open_file_init
+    mov rdi, r13
+    xor esi, esi
+    call ext4_snapshot_resize
+    mov eax, r12d
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea rcx, [rel kernel_user_ext4_files]
+    add rcx, rax
+.sys_open_file_init:
     mov [rcx + LINUX_EXT4_FD_NODE], r13
     mov qword [rcx + LINUX_EXT4_FD_OFFSET], 0
     mov dword [rcx + LINUX_EXT4_FD_REFS], 0
@@ -10320,6 +10413,54 @@ kernel_user_exit_handler:
     test eax, eax
     jnz .sys_ret_zero
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOMEM
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_truncate:
+    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], 0
+    jl .sys_dup_einval
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov esi, LINUX_AT_FDCWD
+    mov edx, 1
+    call ext4_root_path_lookup
+    test edx, edx
+    jz .sys_truncate_node
+    cmp edx, 1
+    je .sys_ret_eio
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+.sys_truncate_node:
+    cmp dword [rax + EXT4_NODE.kind], 2
+    je .sys_read_isdir
+    cmp dword [rax + EXT4_NODE.kind], 1
+    jne .sys_dup_einval
+    mov rdi, rax
+    jmp .sys_resize_file
+
+.sys_ftruncate:
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    test qword [rbx + IRQ_FRAME_RSI_OFFSET], -1
+    js .sys_dup_einval
+    and eax, LINUX_FD_TYPE_MASK
+    test eax, LINUX_FD_EXT4_READ
+    jz .sys_dup_einval
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea rcx, [rel kernel_user_ext4_files]
+    add rcx, rax
+    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
+    jne .sys_ret_ebadf
+    test dword [rcx + LINUX_EXT4_FD_FLAGS], 3
+    jz .sys_dup_einval
+    mov rdi, [rcx + LINUX_EXT4_FD_NODE]
+.sys_resize_file:
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    call ext4_snapshot_resize
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
 
@@ -12935,7 +13076,7 @@ kernel_user_exit_handler:
     jmp .sys_positional_io_espipe
 
 .sys_write_ext4:
-    ; M401: mutate only bytes within a pinned regular file's logical size.
+    ; M402: grow the pinned volatile file when the complete write fits.
     ; Snapshot writes are volatile. Never modify ext4 metadata or issue DMA.
     and eax, LINUX_FD_PIPE_INDEX_MASK
     imul eax, eax, LINUX_EXT4_FD_SIZE
@@ -12952,17 +13093,24 @@ kernel_user_exit_handler:
     cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_PWRITE64
     cmove r15, [rbx + IRQ_FRAME_R10_OFFSET]
     mov r12, [r13 + LINUX_EXT4_FD_NODE]
-    mov edx, [r12 + EXT4_NODE.size]
-    cmp r15, rdx
-    jae .sys_write_ext4_full
-    sub rdx, r15
-    cmp r14, rdx
-    cmova r14, rdx
+    mov rax, r15
+    add rax, r14
+    jc .sys_write_ext4_full
+    cmp rax, EXT4_CACHE_BYTES
+    ja .sys_write_ext4_full
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
     mov rsi, r14
     call kernel_user_range_readable
     test eax, eax
     jz .sys_misc_efault
+    lea rsi, [r15 + r14]
+    cmp esi, [r12 + EXT4_NODE.size]
+    jbe .sys_write_ext4_copy
+    mov rdi, r12
+    call ext4_snapshot_resize
+    test rax, rax
+    jnz .sys_write_ext4_full
+.sys_write_ext4_copy:
     mov rdi, [r12 + EXT4_NODE.data]
     add rdi, r15
     mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
@@ -15774,6 +15922,10 @@ ext4_path_buffer:
     resb LINUX_PATH_MAX
 ext4_path_scratch:
     resb 2 * LINUX_PATH_MAX
+alignb 4
+ext4_snapshot_capacities:
+    resd EXT4_CACHE_MAX_NODES
+alignb 8
 ext4_namespace_physical:
     resq 1
 ext4_hello_cached:

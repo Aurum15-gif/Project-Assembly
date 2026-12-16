@@ -1,0 +1,15 @@
+M402 — Snapshot file growth and truncation
+===========================================
+
+Reuse block-rounded mount reservations or relocate regular-file backing
+inside the existing bounded arena. Zero new logical bytes, preserve node
+identity and open-description offsets, reject out-of-capacity mutations
+without partially changing file contents, and update metadata. Add
+truncate/ftruncate and writable O_TRUNC (after reserving descriptor slots).
+No disk writeback or arena reclamation yet. Tests exercise relocation,
+shrink/regrow, aliases, offsets, buffer and capacity errors, and O_TRUNC
+slot exhaustion. Extend the standard CPL3 probe by 256 bytes to grow
+hello.txt across a block, check zeros and fstat, then shrink back.
+
+Validation: local NASM/QEMU unavailable; authoritative self-hosted PR
+workflow required. BusyBox completion remains outstanding.

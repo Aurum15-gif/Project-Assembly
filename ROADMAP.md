@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (M401 bounded snapshot writes)
+## Stage 6 status and next steps (M402 snapshot file resize)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
 runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
@@ -242,9 +242,9 @@ done-when test. Work on the real gaps, in this order:
    nested directories with independent open descriptions, shared dup cookies,
    relative lookup, enumeration and stat. M400 tracks the current directory
    of the bootstrap process and implements chdir/fchdir/getcwd. M401 implements
-   write/pwrite64 within existing logical file lengths in RAM. Next implement
-   size-changing writes, persistence and the remaining creat/unlink/mkdir
-   behavior BusyBox needs.
+   write/pwrite64 within existing logical file lengths in RAM. M402 adds
+   bounded growth and truncation, including O_TRUNC. Next implement
+   persistence and the remaining creat/unlink/mkdir behavior BusyBox needs.
 3. **Processes.** `fork`/`vfork`/`clone` (copy or COW address space, fd table),
    `execve` of a static ELF from ext4 (reuse the Stage 4 loader), `wait4`/
    `waitid`, `exit_group` reaping, real pids, `getppid`.

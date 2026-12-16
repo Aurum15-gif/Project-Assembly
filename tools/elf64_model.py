@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 import struct
 
-from ext4_model import Ext4Node, ext4_directory_records, ext4_namespace_lookup
+from ext4_model import EXT4_CACHE_BYTES, Ext4Node, ext4_directory_records, ext4_namespace_lookup
 
 ELF64_EHDR_SIZE = 64
 ELF64_PHDR_SIZE = 56
@@ -55,7 +55,7 @@ ELF64_BOOTSTRAP_TEST_FILE_MARKER = b"Project Assembly: CPL3 ext4 open/read verif
 ELF64_BOOTSTRAP_TEST_FILE_VA = ELF64_BOOTSTRAP_TEST_HELLO_VA + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11
 ELF64_BOOTSTRAP_TEST_FILE_MARKER_VA = ELF64_BOOTSTRAP_TEST_FILE_VA + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH
 ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH = len(ELF64_BOOTSTRAP_TEST_FILE_MARKER)
-ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x800 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11 + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH + ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH + 0x300
+ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x800 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11 + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH + ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH + 0x400
 
 ELF64_PAGE_PLAN_FLAG_VALID = 1
 ELF64_PAGE_MAP_USER = 1 << 0
@@ -1811,6 +1811,7 @@ LINUX_F_GETFD = 1
 LINUX_F_SETFD = 2
 LINUX_F_GETFL = 3
 LINUX_O_RDWR = 2
+LINUX_O_TRUNC = 0x200
 LINUX_SYS_UMASK = 95
 LINUX_RUSAGE_SIZE = 144
 LINUX_RUSAGE_WHO = (0, (1 << 64) - 1, 1)  # SELF, CHILDREN (-1), THREAD
@@ -2016,6 +2017,8 @@ class BootstrapSyscallState:
     namespace: dict[int, Ext4Node] | None = None
     cwd_inode: int = 2
     snapshot_dirty: bool = False
+    snapshot_used: int | None = None
+    snapshot_capacities: dict[int, int] = field(default_factory=dict)
 
     @staticmethod
     def _nonempty_path_error(address, readable_ranges, user_memory):
@@ -2160,15 +2163,44 @@ class BootstrapSyscallState:
         self.cwd_inode = inode
         return 0
 
+    def _publish_snapshot_file(self, node):
+        self.namespace[node.inode] = node
+        for description in self.regular_files.values():
+            if description.inode == node.inode:
+                description.data = node.data
+                description.blocks = node.blocks
+        self.snapshot_dirty = True
+
+    def _resize_snapshot_file(self, inode, size):
+        if not 0 <= size <= EXT4_CACHE_BYTES:
+            return -LINUX_ENOSPC
+        node = self.namespace[inode]
+        if size == len(node.data):
+            return 0
+        block = self.root_block_size
+        rounded = lambda n: (n + block - 1) // block * block
+        used = self.snapshot_used
+        if used is None:
+            used = sum(rounded(len(row.data)) for row in self.namespace.values())
+        capacity = self.snapshot_capacities.get(inode, rounded(len(node.data)))
+        if size > capacity:
+            capacity = rounded(size)
+            if used + capacity > EXT4_CACHE_BYTES:
+                return -LINUX_ENOSPC
+            used += capacity
+        self.snapshot_used = used
+        self.snapshot_capacities[inode] = capacity
+        self._publish_snapshot_file(replace(node, data=node.data[:size].ljust(size, b"\0"),
+                                            blocks=rounded(size) // 512))
+        return 0
+
     def _write_snapshot_file(self, opened, address, count, offset, readable_ranges, user_memory):
-        # The legacy synthetic fixture remains read-only. Mounted nodes share
-        # contents across all descriptions, including hard-link aliases.
         if not opened.status_flags & 3:
             return -LINUX_EBADF
         if count == 0:
             return 0
-        count = min(count, max(0, len(opened.data) - offset))
-        if count == 0:
+        end = offset + count
+        if end > EXT4_CACHE_BYTES:
             return -LINUX_ENOSPC
         for low, high in readable_ranges:
             if low <= address and address + count <= high:
@@ -2177,13 +2209,13 @@ class BootstrapSyscallState:
                 break
         else:
             return -LINUX_EFAULT
+        if end > len(opened.data):
+            error = self._resize_snapshot_file(opened.inode, end)
+            if error:
+                return error
         node = self.namespace[opened.inode]
-        updated = node.data[:offset] + data + node.data[offset+count:]
-        self.namespace[opened.inode] = replace(node, data=updated)
-        for description in self.regular_files.values():
-            if description.inode == opened.inode:
-                description.data = updated
-        self.snapshot_dirty = True
+        updated = node.data[:offset] + data + node.data[end:]
+        self._publish_snapshot_file(replace(node, data=updated))
         return count
 
     def _cwd_path(self):
@@ -2445,7 +2477,9 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             if access and node is None:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EROFS)
-            allowed = 3 | LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW
+            if flags & LINUX_O_TRUNC and (not access or node is None):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            allowed = LINUX_O_TRUNC | 3 | LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW
             if flags & ~allowed:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             fd = next((candidate for candidate in range(LINUX_NOFILE_LIMIT) if candidate not in self.fds), None)
@@ -2464,6 +2498,9 @@ class BootstrapSyscallState:
                     ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA, status_flags=status_flags,
                 )
             else:
+                if flags & LINUX_O_TRUNC:
+                    self._resize_snapshot_file(node.inode, 0)
+                    node = self.namespace[node.inode]
                 opened = BootstrapRegularFile(
                     node.data, inode=node.inode, mode=node.mode, uid=node.uid,
                     gid=node.gid, nlink=node.nlink, blocks=node.blocks,
@@ -2810,7 +2847,20 @@ class BootstrapSyscallState:
             self.exited = True
             self.exit_status = 128 + signal
             return BootstrapSyscallResult(True, return_value=0, exit_status=self.exit_status)
-        if syscall_number in (LINUX_SYS_TRUNCATE, LINUX_SYS_RENAME, LINUX_SYS_MKDIR, LINUX_SYS_RMDIR, LINUX_SYS_LINK, LINUX_SYS_UNLINK, LINUX_SYS_CHMOD, LINUX_SYS_CHOWN, LINUX_SYS_LCHOWN):
+        if syscall_number == LINUX_SYS_TRUNCATE:
+            if not 0 <= arg1 < (1 << 63):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if self.namespace is None:
+                return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))
+            inode = self._snapshot_path_inode(arg0, LINUX_AT_FDCWD, True, readable_ranges, user_memory)
+            if inode < 0:
+                return BootstrapSyscallResult(True, return_value=inode)
+            if self.namespace[inode].kind == 2:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EISDIR)
+            if self.namespace[inode].kind != 1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            return BootstrapSyscallResult(True, return_value=self._resize_snapshot_file(inode, arg1))
+        if syscall_number in (LINUX_SYS_RENAME, LINUX_SYS_MKDIR, LINUX_SYS_RMDIR, LINUX_SYS_LINK, LINUX_SYS_UNLINK, LINUX_SYS_CHMOD, LINUX_SYS_CHOWN, LINUX_SYS_LCHOWN):
             # M377: legacy path-mutating calls; their path (first) does not resolve.
             return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))
         if syscall_number == LINUX_SYS_GETITIMER:
@@ -3915,10 +3965,16 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=0)
             return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
         if syscall_number == LINUX_SYS_FTRUNCATE:
-            # M290: no descriptor names a regular file, so -EINVAL.
-            if arg0 not in self.fds:
+            fd = arg0 & 0xFFFFFFFF
+            if fd not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
-            return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            kind = self.fd_kind[fd]
+            if not 0 <= arg1 < (1 << 63) or kind == "console" or kind[0] != "f":
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            opened = self.regular_files[kind[1]]
+            if not opened.status_flags & 3:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            return BootstrapSyscallResult(True, return_value=self._resize_snapshot_file(opened.inode, arg1))
         if syscall_number == LINUX_SYS_MINCORE:
             # M290: nothing is paged out, so every mapped page is resident.
             if arg0 & 0xFFF:

@@ -212,3 +212,21 @@ no writeback exists. These are volatile changes, not durable ext4 writes.
 Size changes, creation, truncation, append, vectored writes, permission
 checks and disk persistence remain unsupported. The synthetic model fixture
 without a mounted namespace remains read-only.
+
+## M402 file size changes
+
+This supersedes M401's fixed-length limit. `write` and `pwrite64` grow files
+through a bounded resize routine; holes between the old end and the write
+position are zero-filled. An oversized or out-of-arena write fails ENOSPC
+without changing size, data or offset (no partial capacity-bound write).
+`truncate`, writable `ftruncate`, and writable `O_TRUNC` change logical
+length without moving open-description offsets. O_TRUNC is applied only
+after an fd and description slot are found; read-only O_TRUNC is rejected.
+The initial capacity is the block-rounded mount allocation; a separate
+per-node table remembers capacity after shrinking. A larger reservation
+comes from the unused portion of the existing 4 MiB arena. Old ranges are
+not reclaimed yet, so repeated relocations can exhaust the arena. Zero-fill
+on regrowth prevents exposure of truncated bytes. Resized nodes report
+block-rounded logical RAM allocation in st_blocks, not on-disk allocation.
+Dirty state still rejects durability operations; no on-disk writes, inode
+creation, append, permission enforcement or deletion are added here.
