@@ -59,7 +59,7 @@ theorem legacyChecksumTail_eq_iff (bytes : Ext4Bytes)
       remaining = 12 := by
   simp only [legacyChecksumTail, Bool.and_eq_true_iff, beq_iff_eq]
   constructor
-  · rintro ⟨⟨⟨⟨hInode, hRecLen⟩, hLow, hHigh⟩, hRemaining⟩
+  · rintro ⟨⟨⟨⟨hInode, hRecLen⟩, hLow⟩, hHigh⟩, hRemaining⟩
     exact ⟨hInode,
       (legacyChecksumWord_eq_iff bytes offset).2 ⟨hRecLen, hLow, hHigh⟩,
       hRemaining⟩
@@ -115,10 +115,9 @@ theorem ext4DecodeNameLengthInstructions_refines
             rcases hTailSpec with
               ⟨⟨⟨⟨hInode, hRecLen⟩, hLowZero⟩, hHighDE⟩, hRemaining⟩
             exact ⟨hInode, hRecLen, hLowZero, hHighDE, hRemaining⟩
-          rcases hTailParts with ⟨hInode, hRecLen, hLowZero, hHighDE, hRemaining⟩
+          rcases hTailParts with ⟨_, _, hLowZero, hHighDE, _⟩
           simp [ext4DecodeNameLengthInstructions, recordNameLength,
-            low, high, hHigh, hTailSpec, hTailAsm, hLowZero, hHighDE,
-            hInode, hRecLen, hRemaining]
+            low, high, hTailSpec, hTailAsm, hLowZero, hHighDE]
         · have hTailAsmFalse : ¬ tailAsm := by
             intro h
             exact hTailSpec (hTail.mpr h)
