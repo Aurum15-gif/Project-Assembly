@@ -14,9 +14,11 @@ certified kernel interval under that premise rather than to an unrelated
 opcode copy.
 
 The semantics intentionally tracks only RDI, RSI, RAX, CF and ZF and only
-implements the five guard instructions. Inputs are mathematical naturals
-restricted to unsigned 64-bit register values for the end-address theorem.
-This is not a complete x86-64 interpreter and does not prove the other entry
+implements the five guard instructions. Initial register values are reduced
+modulo 2^64. The null-guard refinement to M509's `base = 0` condition assumes
+the supplied base is below 2^64; the overflow refinement uses the same
+modulo-aware `addCarry64` predicate as M509. This is not a complete x86-64
+interpreter and does not prove the other entry
 checks, the scan loop's value-level execution, all memory-read bounds, stack
 or ABI preservation, caller physical mappings, reference updates, pinning,
 reclamation, or the remaining kernel and bootloader.
