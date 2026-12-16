@@ -3246,9 +3246,82 @@ kernel_elf64_test_image:
     pop r14
     pop r12
     pop rbx
-    jmp .verified_directory
+    jmp .verify_nested
 .bad_directory:
     ud2
+
+    ; M398: the QEMU ext4 test adds a subdirectory to lost+found. Use its
+    ; link count (not the result of looking up the tested path) to decide
+    ; whether the nested payload must exist. Normal images have two links.
+    ; This helper lies after the exit instruction so its fixed RIP is intact.
+.verify_nested:
+    lea rdi, [rel .nested_dir_path]
+    mov rsi, rsp
+    mov eax, LINUX_SYS_STAT
+    syscall
+    test eax, eax
+    jnz .bad_nested_file
+    cmp qword [rsp + 0x10], 2
+    je .verified_directory
+    mov edi, r13d
+    lea rsi, [rel .nested_link_path]
+    xor edx, edx
+    mov eax, LINUX_SYS_OPENAT
+    syscall
+    test eax, eax
+    js .bad_nested_file
+    mov r14d, eax
+    mov edi, r14d
+    mov rsi, rsp
+    mov eax, LINUX_SYS_FSTAT
+    syscall
+    test eax, eax
+    jnz .bad_nested_file
+    cmp qword [rsp + 0x30], 8195
+    jne .bad_nested_file
+    ; NULL pathname + AT_EMPTY_PATH must write the descriptor's actual stat.
+    mov edi, r14d
+    xor esi, esi
+    mov rdx, rsp
+    mov qword [rsp + 0x30], 0
+    mov r10d, LINUX_AT_EMPTY_PATH
+    mov eax, LINUX_SYS_NEWFSTATAT
+    syscall
+    test eax, eax
+    jnz .bad_nested_file
+    cmp qword [rsp + 0x30], 8195
+    jne .bad_nested_file
+    ; Read across the final block boundary, clipping the request at EOF.
+    mov edi, r14d
+    mov rsi, -5
+    mov edx, LINUX_SEEK_END
+    mov eax, LINUX_SYS_LSEEK
+    syscall
+    cmp rax, 8190
+    jne .bad_nested_file
+    mov edi, r14d
+    mov rsi, rsp
+    mov edx, 8
+    xor eax, eax
+    syscall
+    cmp eax, 5
+    jne .bad_nested_file
+    cmp dword [rsp], 'BBen'
+    jne .bad_nested_file
+    cmp byte [rsp + 4], 'd'
+    jne .bad_nested_file
+    mov edi, r14d
+    mov eax, LINUX_SYS_CLOSE
+    syscall
+    test eax, eax
+    jnz .bad_nested_file
+    jmp .verified_directory
+.bad_nested_file:
+    ud2
+.nested_dir_path:
+    db 'lost+found', 0
+.nested_link_path:
+    db 'lost+found/nested/link', 0
     times (ELF64_BOOTSTRAP_TEST_HELLO_VA - ELF64_BOOTSTRAP_TEST_ENTRY_VA - ($ - kernel_elf64_test_image - 0x1000)) db 0
     db 'hello', 13, 10, 0
     db '/hello.txt', 0

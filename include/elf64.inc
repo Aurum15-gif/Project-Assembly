@@ -504,6 +504,7 @@ endstruc
 %define LINUX_UTS_NAME_MAX      64
 %define LINUX_CAP_SETUID       7
 %define LINUX_ENOTDIR          20
+%define LINUX_ELOOP            40
 %define LINUX_EISDIR            21
 %define LINUX_SYS_FTRUNCATE    77
 %define LINUX_SYS_MINCORE      27
@@ -579,6 +580,7 @@ endstruc
 %define LINUX_EXT4_FD_SIZE     32
 %define LINUX_EXT4_FD_OFFSET   0
 %define LINUX_EXT4_FD_DIR_POS  24
+%define LINUX_EXT4_FD_NODE     24 ; regular file only; overlaps directory cookie
 %define LINUX_EXT4_FD_REFS     8
 %define LINUX_EXT4_FD_IN_USE   12
 %define LINUX_EXT4_FD_FLAGS    16
@@ -625,6 +627,7 @@ endstruc
 %define LINUX_O_LARGEFILE      0x8000
 %define LINUX_O_NOCTTY         0x100
 %define LINUX_O_DIRECTORY      0x10000
+%define LINUX_O_NOFOLLOW       0x20000
 %define LINUX_AT_FDCWD          -100
 %define LINUX_NSIG             64
 %define LINUX_SIG_IGN          1

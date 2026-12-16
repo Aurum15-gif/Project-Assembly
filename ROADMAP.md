@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (updated after M397)
+## Stage 6 status and next steps (M398 regular-file descriptors)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
 runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
@@ -236,7 +236,9 @@ done-when test. Work on the real gaps, in this order:
    descriptors, `openat` relative to them, root-path stat and single-block
    `getdents64`. M393 adds indexed extent lookup. M394 implements multi-block
    directory iteration. M395 builds the bounded ext4 namespace. M396 resolves paths against it
-   and M397 uses it for stat-family syscalls. Next open regular files and
+   and M397 uses it for stat-family syscalls. M398 opens regular files at any
+   snapshot path with per-description row pointers, including positional reads.
+   The native build and boot workflow passed for a191830. Next open
    directories at any snapshot path, with descriptors for nested directories.
    Add the remaining
    `write`/`creat`/`unlink`/`mkdir` behavior BusyBox needs. Keep a per-process
@@ -250,14 +252,17 @@ done-when test. Work on the real gaps, in this order:
    CLONE_VM/CLONE_THREAD, `set_tid_address`, real futex wait/wake).
 
 Mark Stage 6 done only in the PR where the automated QEMU `make busybox-test`
-passes locally. GitHub Actions is not a validation mechanism for this repository.
+passes under QEMU on the self-hosted runner or in a local run. The required PR
+check is Native build and UEFI boot validation; a passing baseline boot is
+not a passing BusyBox shell test.
 
 ## Rules for every stage
 
 - Work on the **earliest unfinished stage** only.
 - A stage is done only when its stated **automated test** passes in the required
   environment (QEMU unless the stage says real hardware). Record the actual
-  local result; do not infer success from an open PR, a merge, or GitHub Actions.
+  test result from the self-hosted runner or local run; do not infer success
+  from an open PR, a merge, or an unrelated passing check.
 - Mark a stage done here in the same PR that adds its passing test.
 
 ## Stages

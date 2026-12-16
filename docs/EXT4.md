@@ -97,16 +97,24 @@ Since M397, `stat`, `lstat`, nonempty-path `newfstatat` and `statx`
 resolve through it and report the row's inode, mode, owner, links, size
 and blocks. `stat` follows a final link; `lstat` and `AT_SYMLINK_NOFOLLOW`
 do not. The user path is copied into a kernel buffer first. Directory
-descriptors still name only the root; `open`, `chdir` and execution still
-use the root-only view.
+descriptors still name only the root; `chdir` and execution still use the
+root-only view.
 
 ## File access
 
 The initial root probe caches up to 16 filesystem blocks in logical order.
 The reader requires a positive whole-block inode size, rejects holes, and
 uses a page-aligned scratch buffer for each transfer. The syscall path
-resolves the root and the cached regular file, including relative `openat`
-through a root fd. File reads use the snapshot and perform no device I/O.
+resolves the root and any regular file in the published snapshot, including
+nested paths and symbolic links, with relative `openat` through a root fd.
+M398 stores a stable snapshot row pointer in each regular-file open
+description (sharing the field used for directory cookies by directory
+descriptions). `read`, `lseek(SEEK_END)`, `fstat` and empty-path fd stat
+operations use that row rather than global hello.txt metadata. Duplicates
+share a row and offset; independent opens have independent offsets. The
+snapshot stays pinned and file reads perform no device I/O. Nested directory
+descriptors and write access remain unsupported. This adds no allocation or
+device access to the read hot path.
 
 Each block contains its own aligned record chain. Lookup, `getdents64` and
 directory `lseek` validate the whole cache, even after an early hit.
@@ -124,3 +132,39 @@ through EOF in 512-byte batches. It requires `hello.txt`, increasing cookies,
 and matching final positions from `lseek` and `statx`. The multi-block QEMU
 fixture moves the file name to a noncontiguous second block. Extending a
 deleted record across the boundary must reject the directory at E406.
+
+The M398 embedded CPL3 regression checks the link count of lost+found; the
+nested QEMU fixture adds a subdirectory there and requires a successful
+relative openat of its symlink to the 8,195-byte payload, matching fstat and
+NULL-path newfstatat sizes, SEEK_END -5, and an eight-byte read clipped to
+five bytes across the final block boundary. Missing or wrong data traps
+before READY. Ordinary fixtures have no child directory and skip that
+additional probe. The existing exit RIP and hello marker stay unchanged.
+
+Read-only open/openat accepts O_NOFOLLOW: intermediate links still resolve;
+a final link returns ELOOP (ENOTDIR if O_DIRECTORY is also requested).
+Trailing slashes require a directory and retain the lookup helper's link
+expansion rule. Successful opens keep O_NOFOLLOW in F_GETFL; F_SETFL may
+change only O_NONBLOCK. O_PATH and nested directory descriptors remain
+unsupported.
+
+Open allocates the lowest unused descriptor number, including 0–2 after
+closing a console descriptor. Independent opens through different names of
+the same inode retain independent offsets, while dup shares the original
+open description. A read rejected for an unwritable buffer leaves its offset
+unchanged.
+
+With a mounted namespace, the host reference model uses the snapshot's root
+inode metadata and logical directory bytes for root open descriptions,
+getdents64 and directory seek cookies; its synthetic hello.txt root remains
+only the fallback for older tests without a mounted snapshot. This mirrors
+the kernel's verified root directory cache. Nested directory descriptors
+are still deferred.
+
+Read-only `pread64` copies from the descriptor's pinned snapshot row at a
+signed 64-bit explicit offset. It clips the transfer to EOF, verifies the
+writable user buffer for nonempty transfers, and never changes the shared
+open-description offset. Negative positions return EINVAL; bad descriptors
+return EBADF, directory reads EISDIR, and nonseekable descriptors ESPIPE.
+Positional writes and vectored positional I/O remain unsupported. The
+sequential read hot path is unchanged.

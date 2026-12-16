@@ -120,6 +120,9 @@ def main() -> None:
     with tempfile.TemporaryDirectory(prefix="assembly-ext4-") as work:
         image = prepare_nvme_image(Path(work))
         parent_field = nested_files(image)
+        # The new subdirectory increases lost+found's link count, activating
+        # the embedded CPL3 probe of its link, fd stat, SEEK_END and tail bytes.
+        # READY requires that probe to return normally as well as mount success.
         boot(image, "nested", inodes=6)
         with image.open("r+b") as stream:
             stream.seek(parent_field)

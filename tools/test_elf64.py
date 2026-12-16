@@ -245,6 +245,8 @@ from elf64_model import (
     LINUX_ENAMETOOLONG,
     LINUX_NAME_MAX,
     LINUX_O_DIRECTORY,
+    LINUX_O_NOFOLLOW,
+    LINUX_ELOOP,
     LINUX_O_NONBLOCK,
     LINUX_O_LARGEFILE,
     LINUX_F_GETFL,
@@ -2508,6 +2510,288 @@ class BootstrapSyscallTests(unittest.TestCase):
             self.assertEqual(self._dispatch(state, syscall_number=n, arg0=0x1000, arg1=0x1800, **mem).return_value, -LINUX_ENOENT)
             self.assertEqual(self._dispatch(state, syscall_number=n, arg0=0x9000, arg1=0x1800, **mem).return_value, -LINUX_EFAULT)
 
+    def test_open_nofollow_snapshot(self) -> None:
+        from ext4_model import ext4_build_namespace
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+
+        def op(path, flags, dirfd=LINUX_AT_FDCWD):
+            return self._dispatch(
+                state, syscall_number=LINUX_SYS_OPENAT, arg0=dirfd,
+                arg1=0x1000, arg2=flags, readable_ranges=((0x1000, 0x2000),),
+                user_memory={0x1000: path + b"\0"},
+            ).return_value
+
+        root = op(b"/", LINUX_O_NOFOLLOW | LINUX_O_DIRECTORY)
+        self.assertEqual(root, 3)
+        for path in (b"bin/sh", b"bin/dangling", b"loop", b"usr"):
+            self.assertEqual(op(path, LINUX_O_NOFOLLOW, root), -LINUX_ELOOP)
+            self.assertEqual(op(path, LINUX_O_NOFOLLOW | LINUX_O_DIRECTORY, root),
+                             -LINUX_ENOTDIR)
+        self.assertEqual(op(b"bin/sh/", LINUX_O_NOFOLLOW, root), -LINUX_ENOTDIR)
+        self.assertEqual(op(b"missing", LINUX_O_NOFOLLOW, root), -LINUX_ENOENT)
+        self.assertEqual(set(state.fds), {0, 1, 2, root})
+
+        # An intermediate symlink is still followed. Each successful open
+        # records the immutable nofollow flag in its open description.
+        fd = op(b"usr/busybox", LINUX_O_NOFOLLOW | LINUX_O_NONBLOCK, root)
+        self.assertEqual(fd, 4)
+        flags = lambda fd: self._dispatch(
+            state, syscall_number=LINUX_SYS_FCNTL, arg0=fd, arg1=LINUX_F_GETFL,
+        ).return_value
+        self.assertEqual(flags(fd), LINUX_O_LARGEFILE | LINUX_O_NOFOLLOW | LINUX_O_NONBLOCK)
+        self.assertEqual(flags(root), LINUX_O_LARGEFILE | LINUX_O_NOFOLLOW | LINUX_O_DIRECTORY)
+        duplicate = self._dispatch(state, syscall_number=LINUX_SYS_DUP, arg0=fd).return_value
+        self.assertEqual(self._dispatch(
+            state, syscall_number=LINUX_SYS_FCNTL, arg0=duplicate, arg1=LINUX_F_SETFL,
+            arg2=0,
+        ).return_value, 0)
+        self.assertEqual(flags(fd), LINUX_O_LARGEFILE | LINUX_O_NOFOLLOW)
+        self.assertEqual(flags(duplicate), flags(fd))
+        result = self._dispatch(state, syscall_number=LINUX_SYS_READ, arg0=fd,
+                                arg1=0x3000, arg2=8, writable_ranges=((0x3000, 0x3010),))
+        self.assertEqual((result.return_value, result.output), (5, b"ELF!!"))
+
+    def test_snapshot_open_reuses_lowest_fd_and_independent_offsets(self) -> None:
+        from ext4_model import ext4_build_namespace
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+
+        def call(number, **kwargs):
+            return self._dispatch(state, syscall_number=number, **kwargs)
+
+        def op(path, flags=0, dirfd=LINUX_AT_FDCWD):
+            return call(LINUX_SYS_OPENAT, arg0=dirfd, arg1=0x1000, arg2=flags,
+                        readable_ranges=((0x1000, 0x2000),),
+                        user_memory={0x1000: path + b"\0"}).return_value
+
+        def read(fd, count, writable=True):
+            result = call(LINUX_SYS_READ, arg0=fd, arg1=0x3000, arg2=count,
+                          writable_ranges=((0x3000, 0x3010),) if writable else ())
+            return result.return_value, result.output
+
+        self.assertEqual(call(LINUX_SYS_CLOSE, arg0=0).return_value, 0)
+        self.assertEqual(op(b"/missing"), -LINUX_ENOENT)
+        first = op(b"/bin/busybox")
+        self.assertEqual(first, 0)
+        self.assertEqual(call(LINUX_SYS_CLOSE, arg0=1).return_value, 0)
+        root = op(b"/", LINUX_O_DIRECTORY)
+        self.assertEqual(root, 1)
+        second = op(b"bin/sh", dirfd=root)
+        self.assertEqual(second, 3)
+        self.assertNotEqual(state.fd_kind[first], state.fd_kind[second])
+
+        for fd in (first, second):
+            result = call(LINUX_SYS_FSTAT, arg0=fd, arg1=0x3000,
+                          writable_ranges=((0x3000, 0x3200),))
+            self.assertEqual(result.return_value, 0)
+            self.assertEqual(struct.unpack_from("<Q", result.output, 8)[0], 13)
+
+        self.assertEqual(read(first, 2), (2, b"EL"))
+        self.assertEqual(read(second, 5), (5, b"ELF!!"))
+        duplicate = call(LINUX_SYS_DUP, arg0=first).return_value
+        self.assertEqual(duplicate, 4)
+        self.assertEqual(read(duplicate, 8, writable=False)[0], -LINUX_EFAULT)
+        self.assertEqual(read(duplicate, 8), (3, b"F!!"))
+        self.assertEqual(call(LINUX_SYS_CLOSE, arg0=first).return_value, 0)
+        reopened = op(b"bin/sh", dirfd=root)
+        self.assertEqual(reopened, 0)
+        self.assertEqual(read(reopened, 5), (5, b"ELF!!"))
+        self.assertEqual(read(duplicate, 1), (0, b""))
+        self.assertEqual(read(second, 1), (0, b""))
+
+    def test_open_regular_files_from_snapshot(self) -> None:
+        from ext4_model import ext4_build_namespace
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+        buf = 0x3000
+        writable = ((buf, buf + 0x200),)
+
+        def call(number, **kwargs):
+            return self._dispatch(state, syscall_number=number, **kwargs)
+
+        def op(path, flags=0, dirfd=-100):
+            return call(LINUX_SYS_OPENAT, arg0=dirfd, arg1=0x1000, arg2=flags,
+                        readable_ranges=((0x1000, 0x2000),),
+                        user_memory={0x1000: path + b"\0"}).return_value
+
+        def read(fd, size):
+            result = call(LINUX_SYS_READ, arg0=fd, arg1=buf, arg2=size,
+                          writable_ranges=writable)
+            return result.return_value, result.output
+
+        root = op(b"/")
+        binary = op(b"bin/sh", dirfd=root)
+        script = op(b"/tests/run.sh", dirfd=9999)
+        self.assertEqual((root, binary, script), (3, 4, 5))
+        self.assertEqual(read(binary, 2), (2, b"EL"))
+        dup = call(LINUX_SYS_DUP, arg0=binary).return_value
+        self.assertEqual(read(dup, 8), (3, b"F!!"))
+        self.assertEqual(read(script, 8), (3, b"ok\n"))
+        self.assertEqual(call(LINUX_SYS_LSEEK, arg0=dup, arg1=0, arg2=2).return_value, 5)
+        self.assertEqual(call(LINUX_SYS_LSEEK, arg0=script, arg1=0, arg2=2).return_value, 3)
+        self.assertEqual(call(LINUX_SYS_LSEEK, arg0=binary, arg1=0, arg2=0).return_value, 0)
+        self.assertEqual(read(dup, 5), (5, b"ELF!!"))
+
+        for fd, inode, size in ((binary, 13, 5), (script, 15, 3)):
+            stat = call(LINUX_SYS_FSTAT, arg0=fd, arg1=buf, writable_ranges=writable)
+            self.assertEqual(stat.return_value, 0)
+            self.assertEqual(struct.unpack_from("<Q", stat.output, 8)[0], inode)
+            self.assertEqual(struct.unpack_from("<Q", stat.output, 48)[0], size)
+            empty = call(LINUX_SYS_NEWFSTATAT, arg0=fd, arg1=0, arg2=buf,
+                         arg3=LINUX_AT_EMPTY_PATH, writable_ranges=writable)
+            self.assertEqual((empty.return_value, empty.output), (0, stat.output))
+            statx = call(LINUX_SYS_STATX, arg0=fd, arg1=0x1000, arg2=LINUX_AT_EMPTY_PATH,
+                         arg3=0x7FF, arg4=buf, readable_ranges=((0x1000, 0x1001),),
+                         user_memory={0x1000: b"\0"}, writable_ranges=writable)
+            self.assertEqual(statx.return_value, 0)
+            self.assertEqual(struct.unpack_from("<QQ", statx.output, 32), (inode, size))
+
+        self.assertEqual(op(b"/bin/busybox/"), -LINUX_ENOTDIR)
+        self.assertEqual(op(b"/bin/dangling"), -LINUX_ENOENT)
+        self.assertEqual(op(b"/loop"), -40)
+        self.assertEqual(op(b"bin/sh", dirfd=binary), -LINUX_ENOTDIR)
+        self.assertEqual(op(b"/bin/busybox", flags=1), -LINUX_EROFS)
+        self.assertEqual(call(LINUX_SYS_CLOSE, arg0=binary).return_value, 0)
+        self.assertEqual(call(LINUX_SYS_CLOSE, arg0=dup).return_value, 0)
+        reopened = op(b"/usr/sh")
+        self.assertEqual(reopened, binary)
+        self.assertEqual(read(reopened, 5), (5, b"ELF!!"))
+
+    def test_snapshot_pread64_preserves_shared_offset(self) -> None:
+        from ext4_model import ext4_build_namespace
+        from test_ext4_lookup import tree
+        from test_ext4_namespace import directory, inode
+
+        records, blocks = tree()
+        records[20] = inode(0o100644, 8195, blocks=16)
+        blocks[12, 0] = directory(12, 2, (15, b"run.sh", 1), (20, b"sparse", 1))
+        blocks[20, 0] = b"A" * 4096
+        # Logical block one is a sparse hole; block two is only three bytes.
+        blocks[20, 2] = b"end".ljust(4096, b"\0")
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+
+        def call(number, **kwargs):
+            return self._dispatch(state, syscall_number=number, **kwargs)
+
+        def op(path, flags=0):
+            return call(LINUX_SYS_OPEN, arg0=0x1000, arg1=flags,
+                        readable_ranges=((0x1000, 0x2000),),
+                        user_memory={0x1000: path + b"\0"}).return_value
+
+        fd = op(b"/bin/sh")
+        self.assertEqual(fd, 3)
+        dup = call(LINUX_SYS_DUP, arg0=fd).return_value
+        root = op(b"/", LINUX_O_DIRECTORY)
+        script = op(b"/tests/run.sh")
+        sparse = op(b"/tests/sparse")
+        self.assertGreaterEqual(sparse, 3)
+
+        def pread(fd, offset, count, writable=True):
+            result = call(LINUX_SYS_PREAD64, arg0=fd, arg1=0x3000,
+                          arg2=count, arg3=offset,
+                          writable_ranges=((0x3000, 0x3010),) if writable else ())
+            return result.return_value, result.output
+
+        def tell(fd):
+            return call(LINUX_SYS_LSEEK, arg0=fd, arg1=0, arg2=1).return_value
+
+        read = call(LINUX_SYS_READ, arg0=fd, arg1=0x3000, arg2=2,
+                    writable_ranges=((0x3000, 0x3010),))
+        self.assertEqual((read.return_value, read.output), (2, b"EL"))
+        self.assertEqual(pread(dup, 1, 3), (3, b"LF!"))
+        self.assertEqual(pread(fd, 3, 8), (2, b"!!"))
+        self.assertEqual(pread(script, 0, 8), (3, b"ok\n"))
+        self.assertEqual(pread(fd, 5, 8, writable=False), (0, b""))
+        self.assertEqual(pread(fd, (1 << 63) - 1, 1), (0, b""))
+        self.assertEqual(pread(fd, 0, 0, writable=False), (0, b""))
+        self.assertEqual(pread(fd, 0, 1, writable=False)[0], -LINUX_EFAULT)
+        self.assertEqual(pread(fd, 1 << 63, 1)[0], -LINUX_EINVAL)
+        self.assertEqual(pread(9999, (1 << 64) - 1, 1)[0], -LINUX_EINVAL)
+        self.assertEqual(pread(9999, 0, 1)[0], -LINUX_EBADF)
+        self.assertEqual(pread(1, 0, 1)[0], -LINUX_ESPIPE)
+        self.assertEqual(pread(root, 0, 1)[0], -LINUX_EISDIR)
+        self.assertEqual(pread(fd | (1 << 32), 0, 1), (1, b"E"))
+        self.assertEqual(pread(sparse, 4094, 6), (6, b"AA" + bytes(4)))
+        self.assertEqual(pread(sparse, 8190, 8), (5, bytes(2) + b"end"))
+        self.assertEqual(pread(sparse, 8195, 1), (0, b""))
+        self.assertEqual((tell(fd), tell(dup), tell(script), tell(sparse)), (2, 2, 0, 0))
+        read = call(LINUX_SYS_READ, arg0=dup, arg1=0x3000, arg2=8,
+                    writable_ranges=((0x3000, 0x3010),))
+        self.assertEqual((read.return_value, read.output), (3, b"F!!"))
+
+    def test_snapshot_root_fd_uses_mounted_directory(self) -> None:
+        from ext4_model import ext4_build_namespace
+        from test_ext4_lookup import tree
+        from test_ext4_namespace import directory, inode
+
+        records, blocks = tree()
+        # Keep the default legacy fixture deliberately different from the
+        # mounted root: real ownership, mode, and two directory blocks.
+        records[2] = inode(0o040750, 8192, blocks=16)
+        blocks[2, 0] = directory(2, 2, (11, b"bin", 2), (16, b"usr", 7),
+                                  (17, b"loop", 7))
+        blocks[2, 1] = (struct.pack("<IHBB", 12, 4096, 5, 2) + b"tests").ljust(4096, b"\0")
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+        path = dict(readable_ranges=((0x1000, 0x2000),), user_memory={0x1000: b"/\0"})
+        writable = ((0x3000, 0x3400),)
+
+        def call(number, **kwargs):
+            return self._dispatch(state, syscall_number=number, **kwargs)
+
+        root = call(LINUX_SYS_OPEN, arg0=0x1000, arg1=LINUX_O_DIRECTORY, **path).return_value
+        self.assertEqual(root, 3)
+        fdstat = call(LINUX_SYS_FSTAT, arg0=root, arg1=0x3000, writable_ranges=writable)
+        pathstat = call(LINUX_SYS_STAT, arg0=0x1000, arg1=0x3000,
+                        writable_ranges=writable, **path)
+        self.assertEqual((fdstat.return_value, fdstat.output), (0, pathstat.output))
+        self.assertEqual(struct.unpack_from("<Q", fdstat.output, 48)[0], 8192)
+        self.assertEqual(struct.unpack_from("<Q", fdstat.output, 64)[0], 16)
+        for dirfd in (root, LINUX_AT_FDCWD):
+            empty = call(LINUX_SYS_NEWFSTATAT, arg0=dirfd, arg1=0, arg2=0x3000,
+                         arg3=LINUX_AT_EMPTY_PATH, writable_ranges=writable)
+            self.assertEqual((empty.return_value, empty.output), (0, pathstat.output))
+
+        def seek(fd, offset, whence):
+            return call(LINUX_SYS_LSEEK, arg0=fd, arg1=offset, arg2=whence).return_value
+
+        def dents(fd, count=512):
+            return call(LINUX_SYS_GETDENTS64, arg0=fd, arg1=0x3000, arg2=count,
+                        writable_ranges=writable)
+
+        self.assertEqual(seek(root, 0, 2), 8192)
+        self.assertEqual(seek(root, 0, 0), 0)
+        self.assertEqual(dents(root, 24).return_value, 24)
+        duplicate = call(LINUX_SYS_DUP, arg0=root).return_value
+        self.assertEqual(seek(duplicate, 0, 1), 12)
+        result = dents(duplicate)
+        names = []
+        at = 0
+        while at < len(result.output):
+            _, cookie, reclen, dtype = struct.unpack_from("<QqHB", result.output, at)
+            name = result.output[at + 19:at + reclen].split(b"\0", 1)[0]
+            names.append((name, dtype))
+            at += reclen
+        self.assertGreater(result.return_value, 0)
+        self.assertEqual(names, [(b"..", 4), (b"bin", 4), (b"usr", 10),
+                                 (b"loop", 10), (b"tests", 4)])
+        self.assertEqual(cookie, 8192)
+        self.assertEqual(seek(root, 0, 1), 8192)
+        self.assertEqual(dents(root).return_value, 0)
+        self.assertEqual(seek(root, 4096, 0), 4096)
+        self.assertEqual(dents(root).output[19:25], b"tests\0")
+
     def test_path_stat_resolves_snapshot(self) -> None:
         # M397: stat-family paths walk the mounted ext4 snapshot.
         from ext4_model import ext4_build_namespace
@@ -3023,7 +3307,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(seek(0, 0, fd=5), -LINUX_EBADF)
         self.assertEqual(
             self._dispatch(state, syscall_number=LINUX_SYS_PREAD64, arg0=3, arg1=0, arg2=1).return_value,
-            -LINUX_EOPNOTSUPP,
+            -LINUX_EFAULT,
         )
 
     def test_ext4_lseek_directory_cookies_rewind_and_share_across_dup(self) -> None:
