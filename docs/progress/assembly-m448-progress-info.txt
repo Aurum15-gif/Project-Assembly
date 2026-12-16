@@ -7,3 +7,8 @@ reservations, including the newly allocated blocks. Model tests cover one
 and multiple original parents, a subsequent staged append, insufficient
 space and a full root. Native self-hosted validation required. Depth-three
 growth, crash atomicity and BusyBox execution remain open.
+
+Validation #3578 failed the reference-model append with ENOSPC because
+cache relocation would need two copies of the large file. The revised fixture
+mounts a sparse tail, truncates and syncs it, and grows inside retained cache
+capacity. A new native validation run is required.

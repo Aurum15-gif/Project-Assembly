@@ -3501,9 +3501,12 @@ class BootstrapSyscallTests(unittest.TestCase):
             payload = b"A" * (4096 * count)
             children = tuple((i, 100 + i) for i in range(340 + nparents - 1))
             parents = tuple((i, 500 + i) for i in range(nparents))
-            state.namespace[13] = replace(state.namespace[13], data=payload,
+            # A mounted large sparse file can retain cache capacity after
+            # truncating its trailing holes. Avoid requiring a second
+            # multi-megabyte contiguous cache allocation for this test.
+            state.namespace[13] = replace(state.namespace[13], data=payload + bytes(8192),
                                           blocks=8 * (count + len(children) + nparents))
-            state.snapshot_disk_files[13] = (len(payload), mapped)
+            state.snapshot_disk_files[13] = (len(payload) + 8192, mapped + (None, None))
             state.snapshot_disk_index_leaves = {13: children}
             original_parent = parents[0][1] if nparents == 1 else parents
             state.snapshot_disk_index_parents = {13: original_parent}
@@ -3512,6 +3515,10 @@ class BootstrapSyscallTests(unittest.TestCase):
             state.snapshot_disk_blocks[70] = bytes(4096)
             state.snapshot_disk_free_blocks = free.copy()
             fd = op(b"/bin/busybox")
+            self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=len(payload)), 0)
+            self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+            self.assertEqual(state.snapshot_disk_files[13], (len(payload), mapped))
+            self.assertEqual(state.snapshot_disk_free_blocks, free)
             self.assertEqual(write(fd, b"X", len(payload)), 1)
             if not expected:
                 self.assertEqual(write(fd, b"Y", len(payload) + 4096), 1)
