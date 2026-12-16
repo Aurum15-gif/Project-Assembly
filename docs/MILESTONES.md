@@ -455,3 +455,5 @@ Notes:
 | M417 | Modify shared snapshot inode modes with owner and capability checks | [progress note](progress/assembly-m417-progress-info.txt) |
 
 | M418 | Modify shared snapshot ownership with credential checks and special-bit handling | [progress note](progress/assembly-m418-progress-info.txt) |
+
+| M419 | Enforce snapshot permissions for open, create, truncate and cwd changes | [progress note](progress/assembly-m419-progress-info.txt) |

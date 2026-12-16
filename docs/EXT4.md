@@ -502,3 +502,20 @@ are visible through aliases, existing open descriptions and stat/access
 queries; denied requests do not alter metadata or dirty state. Ownership
 and mode changes remain volatile. ACLs, file capabilities and full path
 authorization are not implemented.
+
+## M419 open and cwd permission enforcement
+
+The final-inode mode check is shared by access queries and the open,
+truncate and cwd-change operations. Operations use filesystem UID/GID,
+supplementary groups and effective DAC capabilities, unlike plain access
+queries which use real IDs. Existing regular-file opens check R, W or R|W
+according to the requested access mode before allocating a descriptor or
+truncating data. Directory opens require read permission. A new file opened
+with O_CREAT requires write and search on the parent, but the new file's
+mode does not restrict that initial open. Path truncate requires write;
+chdir/fchdir require search on the target directory. Denial does not mutate
+data, cwd, descriptors or dirty state. Existing opened regular descriptors
+retain their granted read/write access, including ftruncate on writable
+fds, after a credential or mode change. Intermediate-component search,
+other namespace mutations, sticky directories, ACLs and persistence remain
+outside this slice; it is not a complete filesystem authorization boundary.

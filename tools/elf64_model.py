@@ -2189,6 +2189,9 @@ class BootstrapSyscallState:
             return inode
         if self.namespace[inode].kind != 2:
             return -LINUX_ENOTDIR
+        denied = self._snapshot_permission(self.namespace[inode], 1)
+        if denied:
+            return denied
         self.cwd_inode = inode
         return 0
 
@@ -2387,9 +2390,13 @@ class BootstrapSyscallState:
         node = self.namespace.get(inode)
         if node is None:
             return -LINUX_EIO
+        return self._snapshot_permission(node, mode, real=not flags & 0x200)
+
+    def _snapshot_permission(self, node, mode, *, real=False):
+        """Shared inode mode check; opened descriptions retain granted access."""
         if not mode:
             return 0
-        if flags & 0x200:
+        if not real:
             uid, gid = self.fsids
             caps = self.cap_effective
         else:
@@ -3137,6 +3144,10 @@ class BootstrapSyscallState:
                 allowed = LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW
                 if flags & ~allowed:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+                if node is not None:
+                    denied = self._snapshot_permission(node, 4)
+                    if denied:
+                        return BootstrapSyscallResult(True, return_value=denied)
                 fd = next((candidate for candidate in range(LINUX_NOFILE_LIMIT) if candidate not in self.fds), None)
                 if fd is None:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
@@ -3164,6 +3175,14 @@ class BootstrapSyscallState:
                 allowed |= LINUX_O_CREAT | LINUX_O_EXCL
             if flags & ~allowed:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if create_parent is not None:
+                denied = self._snapshot_permission(self.namespace[create_parent], 3)
+            elif node is not None:
+                denied = self._snapshot_permission(node, (4, 2, 6)[access])
+            else:
+                denied = 0
+            if denied:
+                return BootstrapSyscallResult(True, return_value=denied)
             fd = next((candidate for candidate in range(LINUX_NOFILE_LIMIT) if candidate not in self.fds), None)
             if fd is None:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
@@ -3550,6 +3569,9 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EISDIR)
             if self.namespace[inode].kind != 1:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            denied = self._snapshot_permission(self.namespace[inode], 2)
+            if denied:
+                return BootstrapSyscallResult(True, return_value=denied)
             return BootstrapSyscallResult(True, return_value=self._resize_snapshot_file(inode, arg1))
         if syscall_number in (LINUX_SYS_SYMLINK, LINUX_SYS_SYMLINKAT) and self.namespace is not None:
             target = bytearray()
@@ -4820,6 +4842,10 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             if self.fd_kind[arg0][0] == "d":
                 opened = self.directories[self.fd_kind[arg0][1]]
+                if self.namespace is not None:
+                    denied = self._snapshot_permission(self.namespace[opened.inode], 1)
+                    if denied:
+                        return BootstrapSyscallResult(True, return_value=denied)
                 self.cwd_inode = opened.inode
                 return BootstrapSyscallResult(True, return_value=0)
             return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)

@@ -1,0 +1,12 @@
+M419 — Open and cwd permission enforcement
+==========================================
+
+Extract the M416 DAC mode check into a shared kernel helper and reference
+model method. Use filesystem IDs and effective capabilities for opens,
+path truncation and cwd changes; require write/search on the open-create
+parent. Retain already-granted fd access after credential changes. Add
+behavioral regressions for denied and permitted operations, group and
+capability overrides, mode-zero creation and failure atomicity.
+Intermediate directory search and other mutations still require permission
+checks. Timestamp metadata, ACLs, persistence and BusyBox remain open.
+Local native validation unavailable; self-hosted validation is authoritative.

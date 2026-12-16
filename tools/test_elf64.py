@@ -3006,6 +3006,85 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(cwd().output, b"/bin/back/child\0")
         self.assertEqual(lookup(b"..", moving), 11)
 
+    def test_snapshot_open_and_truncate_enforce_permissions(self) -> None:
+        from dataclasses import replace
+        from elf64_model import LINUX_EACCES, LINUX_CAP_DAC_OVERRIDE, LINUX_CAP_DAC_READ_SEARCH
+        from ext4_model import ext4_build_namespace, ext4_namespace_lookup
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+        state.namespace[13] = replace(state.namespace[13], uid=1000, gid=2000, mode=0o100640)
+        state.namespace[11] = replace(state.namespace[11], uid=1000, gid=2000, mode=0o040740)
+        state.namespace[12] = replace(state.namespace[12], uid=1000, gid=2000, mode=0o040750)
+
+        def call(n, **kw):
+            return self._dispatch(state, syscall_number=n, **kw)
+        def mem(path):
+            return dict(readable_ranges=((0x1000, 0x2000),), user_memory={0x1000: path + b"\0"})
+        def op(path, flags=0, mode=0, dirfd=LINUX_AT_FDCWD):
+            return call(LINUX_SYS_OPENAT, arg0=dirfd, arg1=0x1000, arg2=flags,
+                        arg3=mode, **mem(path)).return_value
+        def close(fd):
+            self.assertGreaterEqual(fd, 0)
+            self.assertEqual(call(LINUX_SYS_CLOSE, arg0=fd).return_value, 0)
+        def chdir(path):
+            return call(LINUX_SYS_CHDIR, arg0=0x1000, **mem(path)).return_value
+
+        fd = op(b"/bin/busybox", 2)
+        dfd = op(b"/bin", 0x10000)
+        self.assertGreaterEqual(min(fd, dfd), 0)
+        state.fsids = [1001, 2000]
+        state.cap_effective = 0
+        before = dict(state.namespace)
+        fds_before = set(state.fds)
+        self.assertEqual(op(b"/bin/sh", 1), -LINUX_EACCES)
+        self.assertEqual(op(b"/bin/busybox", 2 | 0x200), -LINUX_EACCES)
+        self.assertEqual(call(LINUX_SYS_TRUNCATE, arg0=0x1000, arg1=0,
+                              **mem(b"/bin/busybox")).return_value, -LINUX_EACCES)
+        self.assertEqual(op(b"/tests/new", 0x40 | 2, 0o600), -LINUX_EACCES)
+        self.assertEqual(chdir(b"/bin"), -LINUX_EACCES)
+        self.assertEqual(call(LINUX_SYS_FCHDIR, arg0=dfd).return_value, -LINUX_EACCES)
+        self.assertEqual(state.cwd_inode, 2)
+        self.assertEqual(state.namespace, before)
+        self.assertEqual(state.fds, fds_before)
+        self.assertFalse(state.snapshot_dirty)
+        close(op(b"/bin/busybox"))
+        close(op(b"/bin", 0x10000))
+        # A prior open grants ongoing I/O even after credentials change.
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=2).return_value, 0)
+        self.assertEqual(state.namespace[13].data, before[13].data[:2])
+        state.fsids = [1001, 3000]
+        self.assertEqual(op(b"/bin/busybox"), -LINUX_EACCES)
+        self.assertEqual(op(b"/bin", 0x10000), -LINUX_EACCES)
+        state.groups = [2000]
+        close(op(b"/bin/busybox"))
+        state.groups = []
+        state.cap_effective = 1 << LINUX_CAP_DAC_READ_SEARCH
+        close(op(b"/bin/busybox"))
+        self.assertEqual(op(b"/bin/busybox", 1), -LINUX_EACCES)
+        self.assertEqual(chdir(b"/bin"), 0)
+        self.assertEqual(state.cwd_inode, 11)
+        self.assertEqual(op(b"/tests/new", 0x40 | 2, 0), -LINUX_EACCES)
+        state.cap_effective = 1 << LINUX_CAP_DAC_OVERRIDE
+        close(op(b"/bin/busybox", 2))
+        state.cap_effective = 0
+        state.fsids = [1000, 2000]
+        self.assertEqual(call(LINUX_SYS_FCHDIR, arg0=dfd).return_value, 0)
+        close(op(b"busybox", 2, dirfd=dfd))
+        self.assertEqual(call(LINUX_SYS_TRUNCATE, arg0=0x1000, arg1=1,
+                              **mem(b"/bin/busybox")).return_value, 0)
+        created = op(b"/tests/new", 0x40 | 2, 0)
+        self.assertGreaterEqual(created, 0)
+        new_inode = ext4_namespace_lookup(state.namespace, 2, b"/tests/new")
+        self.assertEqual(state.namespace[new_inode].mode, 0o100000)
+        self.assertEqual(op(b"/tests/new"), -LINUX_EACCES)
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=created, arg1=1).return_value, 0)
+        close(created)
+        close(fd)
+        close(dfd)
+
     def test_snapshot_chown_credentials_and_shared_metadata(self) -> None:
         from dataclasses import replace
         from elf64_model import LINUX_CAP_CHOWN

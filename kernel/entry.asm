@@ -9292,6 +9292,85 @@ kernel_user_fd_release:
 
 ; M281: kernel_user_caps_load() -> RAX=effective, RDX=permitted,
 ; RCX=inheritable capability sets of the user process. Clobbers nothing else.
+; M419: RDI=row, ESI=R/W/X mask, EDX=1 real IDs, 0 filesystem IDs.
+; Return RAX=0 or negative errno, preserve all callee-saved registers.
+ext4_node_permission:
+    test rdi, rdi
+    jz .corrupt
+    test esi, esi
+    jz .allowed
+    mov r10d, edx
+    sub rsp, 8
+    call kernel_user_caps_load
+    add rsp, 8
+    test r10d, r10d
+    jz .effective
+    mov r8d, [rel kernel_user_ids]
+    mov r9d, [rel kernel_user_ids + 12]
+    xor eax, eax
+    test r8d, r8d
+    cmovz rax, rdx
+    jmp .identity
+.effective:
+    mov r8d, [rel kernel_user_fsids]
+    mov r9d, [rel kernel_user_fsids + 4]
+.identity:
+    mov edx, [rdi + EXT4_NODE.mode]
+    cmp r8d, [rdi + EXT4_NODE.uid]
+    je .owner
+    mov r10d, [rdi + EXT4_NODE.gid]
+    cmp r9d, r10d
+    je .group
+    lea r11, [rel kernel_user_groups]
+    mov ecx, [rel kernel_user_group_count]
+    cmp ecx, LINUX_GROUPS_CAPACITY
+    ja .corrupt
+.group_scan:
+    test ecx, ecx
+    jz .mode
+    cmp [r11], r10d
+    je .group
+    add r11, 4
+    dec ecx
+    jmp .group_scan
+.owner:
+    shr edx, 6
+    jmp .mode
+.group:
+    shr edx, 3
+.mode:
+    not edx
+    test edx, esi
+    jz .allowed
+    bt rax, LINUX_CAP_DAC_OVERRIDE
+    jnc .read_search
+    cmp dword [rdi + EXT4_NODE.kind], 2
+    je .allowed
+    test esi, 1
+    jz .allowed
+    test dword [rdi + EXT4_NODE.mode], 0o111
+    jnz .allowed
+.read_search:
+    bt rax, LINUX_CAP_DAC_READ_SEARCH
+    jnc .denied
+    cmp dword [rdi + EXT4_NODE.kind], 2
+    jne .file_read
+    test esi, 2
+    jz .allowed
+    jmp .denied
+.file_read:
+    cmp esi, 4
+    je .allowed
+.denied:
+    mov rax, -LINUX_EACCES
+    ret
+.corrupt:
+    mov rax, -LINUX_EIO
+    ret
+.allowed:
+    xor eax, eax
+    ret
+
 kernel_user_caps_load:
     mov rcx, (LINUX_CAP_HIGH_ALL << 32) | LINUX_CAP_LOW_ALL
     mov rax, rcx
@@ -11017,76 +11096,12 @@ kernel_user_exit_handler:
     jnz .sys_access_path_error
     mov r14, rax
 .sys_access_node:
-    test r14, r14
-    jz .sys_ret_eio
-    test r12d, r12d
-    jz .sys_ret_zero
-    ; Without AT_EACCESS, Linux uses real IDs and drops DAC capabilities
-    ; for a nonzero real UID; UID 0 uses the permitted capability set.
-    ; With AT_EACCESS, keep the current filesystem IDs and effective caps.
-    call kernel_user_caps_load
-    test r13d, 0x200
-    jnz .sys_access_effective
-    mov r8d, [rel kernel_user_ids]
-    mov r9d, [rel kernel_user_ids + 12]
-    xor eax, eax
-    test r8d, r8d
-    cmovz rax, rdx
-    jmp .sys_access_identity
-.sys_access_effective:
-    mov r8d, [rel kernel_user_fsids]
-    mov r9d, [rel kernel_user_fsids + 4]
-.sys_access_identity:
-    mov r15, rax
-    mov edx, [r14 + EXT4_NODE.mode]
-    cmp r8d, [r14 + EXT4_NODE.uid]
-    je .sys_access_owner
-    mov r10d, [r14 + EXT4_NODE.gid]
-    cmp r9d, r10d
-    je .sys_access_group
-    lea r11, [rel kernel_user_groups]
-    mov ecx, [rel kernel_user_group_count]
-    cmp ecx, LINUX_GROUPS_CAPACITY
-    ja .sys_ret_eio
-.sys_access_group_scan:
-    test ecx, ecx
-    jz .sys_access_mode
-    cmp [r11], r10d
-    je .sys_access_group
-    add r11, 4
-    dec ecx
-    jmp .sys_access_group_scan
-.sys_access_owner:
-    shr edx, 6
-    jmp .sys_access_mode
-.sys_access_group:
-    shr edx, 3
-.sys_access_mode:
-    not edx
-    test edx, r12d
-    jz .sys_ret_zero
-    ; DAC override cannot execute a non-directory with no execute bit.
-    bt r15, LINUX_CAP_DAC_OVERRIDE
-    jnc .sys_access_read_search
-    cmp dword [r14 + EXT4_NODE.kind], 2
-    je .sys_ret_zero
-    test r12d, 1
-    jz .sys_ret_zero
-    test dword [r14 + EXT4_NODE.mode], 0o111
-    jnz .sys_ret_zero
-.sys_access_read_search:
-    bt r15, LINUX_CAP_DAC_READ_SEARCH
-    jnc .sys_access_denied
-    cmp dword [r14 + EXT4_NODE.kind], 2
-    jne .sys_access_file_read
-    test r12d, 2
-    jz .sys_ret_zero
-    jmp .sys_access_denied
-.sys_access_file_read:
-    cmp r12d, 4
-    je .sys_ret_zero
-.sys_access_denied:
-    mov rax, -LINUX_EACCES
+    mov rdi, r14
+    mov esi, r12d
+    xor edx, edx
+    test r13d, 0x200                 ; AT_EACCESS: filesystem credentials
+    setz dl
+    call ext4_node_permission
     jmp .sys_open_error
 .sys_access_path_error:
     cmp edx, 1
@@ -11727,7 +11742,15 @@ kernel_user_exit_handler:
 .sys_chdir_node:
     cmp dword [rax + EXT4_NODE.kind], 2
     jne .sys_ret_enotdir
-    mov [rel kernel_user_cwd_node], rax
+    mov r13, rax
+.sys_chdir_permission:
+    mov rdi, r13
+    mov esi, 1
+    xor edx, edx
+    call ext4_node_permission
+    test rax, rax
+    js .sys_open_error
+    mov [rel kernel_user_cwd_node], r13
     jmp .sys_ret_zero
 
 .sys_path_rdi_enoent:
@@ -11862,9 +11885,30 @@ kernel_user_exit_handler:
     test r15d, ~(3 | LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW | LINUX_O_TRUNC | LINUX_O_CREAT | LINUX_O_EXCL)
     jnz .sys_dup_einval
     test r15d, LINUX_O_TRUNC
-    jz .sys_open_allocate_file
+    jz .sys_open_check_permissions
     test r15d, 3
     jz .sys_dup_einval
+.sys_open_check_permissions:
+    ; Existing regular file: enforce the access mode. Creation checks the
+    ; parent, not the new mode (O_CREAT may create a mode-000 file).
+    mov esi, 3                     ; parent write + search
+    bt r15, 63
+    jc .sys_open_permission_ready
+    mov eax, r15d
+    and eax, 3
+    mov esi, 4
+    test eax, eax
+    jz .sys_open_permission_ready
+    mov esi, 2
+    cmp eax, 1
+    je .sys_open_permission_ready
+    mov esi, 6
+.sys_open_permission_ready:
+    mov rdi, r13
+    xor edx, edx
+    call ext4_node_permission
+    test rax, rax
+    js .sys_open_error
     jmp .sys_open_allocate_file
 .sys_open_directory:
     test r15d, LINUX_O_CREAT
@@ -11880,6 +11924,12 @@ kernel_user_exit_handler:
     jnz .sys_open_dir_access
     test r15d, ~(LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW)
     jnz .sys_dup_einval
+    mov rdi, r13
+    mov esi, 4                     ; opening a directory requires read
+    xor edx, edx
+    call ext4_node_permission
+    test rax, rax
+    js .sys_open_error
     xor edi, edi
     call kernel_user_fd_lowest_free
     test rax, rax
@@ -12198,7 +12248,14 @@ kernel_user_exit_handler:
     je .sys_read_isdir
     cmp dword [rax + EXT4_NODE.kind], 1
     jne .sys_dup_einval
-    mov rdi, rax
+    mov r13, rax
+    mov rdi, r13
+    mov esi, 2
+    xor edx, edx
+    call ext4_node_permission
+    test rax, rax
+    js .sys_open_error
+    mov rdi, r13
     jmp .sys_resize_file
 
 .sys_ftruncate:
@@ -12388,9 +12445,8 @@ kernel_user_exit_handler:
     add rcx, rax
     cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
     jne .sys_ret_ebadf
-    mov rcx, [rcx + LINUX_EXT4_FD_DIR_NODE]
-    mov [rel kernel_user_cwd_node], rcx
-    jmp .sys_ret_zero
+    mov r13, [rcx + LINUX_EXT4_FD_DIR_NODE]
+    jmp .sys_chdir_permission
 .sys_fchdir_notdir:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOTDIR
     xor eax, eax
