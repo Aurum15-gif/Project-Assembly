@@ -711,3 +711,18 @@ the nested CPL3 fixture allocates two blocks, releases both in one sync, and
 checks the resulting size, sectors, retained bytes, free bits and e2fsck.
 Zero-length transitions, sparse-tail release, indexed mutation and crash
 atomicity remain unsupported.
+
+## M430 zero-length and sparse-tail release
+
+Supersedes M429's nonzero and fully mapped suffix restrictions on supported
+4 KiB inline extent files. A shrink walks the removed logical blocks backwards,
+validating the original leaf and skipping holes without changing allocation
+counts. Mapped blocks use the existing staged release transaction and the
+shortened checksummed inode is durable before their bitmap bits are freed.
+Truncation to zero can remove the final extent slot; subsequent growth from a
+validated empty inline root uses the existing allocation and sparse growth
+paths. Preallocation beyond old EOF, indexed mutation, unwritten extents,
+multiple allocating/releasing inodes and crash atomicity remain unsupported.
+The nested CPL3 test writes beyond a hole then truncates to zero, checking
+EOF, size, sectors, disk allocation bits, counters and e2fsck. Model tests
+also cover hole-only shrink, empty-file allocation and wholly sparse files.

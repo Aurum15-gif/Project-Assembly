@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (M429 multi-block release)
+## Stage 6 status and next steps (M430 zero-length and sparse-tail release)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
 runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
@@ -285,8 +285,9 @@ done-when test. Work on the real gaps, in this order:
    within the inline extent leaf. M428 releases one mapped final block on a
    nonzero shrink, updating the extent, inode sector count and checksummed
    allocation metadata in reference-before-free order. M429 extends that
-   transaction to multiple mapped tail blocks of one inode. Next advance
-   zero-length and sparse-tail release.
+   transaction to multiple mapped tail blocks of one inode. M430 skips sparse
+   holes during release, persists truncation to zero, and permits growth from
+   an empty inline extent root. Next advance indexed extent updates.
 3. **Processes.** `fork`/`vfork`/`clone` (copy or COW address space, fd table),
    `execve` of a static ELF from ext4 (reuse the Stage 4 loader), `wait4`/
    `waitid`, `exit_group` reaping, real pids, `getppid`.

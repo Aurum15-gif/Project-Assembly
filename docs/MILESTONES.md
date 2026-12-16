@@ -477,3 +477,5 @@ Notes:
 | M428 | Persist a one-block tail release with checked allocation metadata and inode-before-free ordering | [progress note](progress/assembly-m428-progress-info.txt) |
 
 | M429 | Persist multiple mapped tail-block releases in one staged transaction | [progress note](progress/assembly-m429-progress-info.txt) |
+
+| M430 | Persist zero-length and sparse-tail release and grow from an empty inline extent root | [progress note](progress/assembly-m430-progress-info.txt) |

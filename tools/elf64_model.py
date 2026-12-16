@@ -2268,20 +2268,20 @@ class BootstrapSyscallState:
             if mapping is None or node.mode & 0o6000:
                 return unsupported()
             size, physical = mapping
-            if (not 0 < size <= EXT4_CACHE_BYTES
+            if (not 0 <= size <= EXT4_CACHE_BYTES
                     or len(physical) != (size + block_size - 1) // block_size):
                 return bad()
             new_size = len(node.data)
             if new_size != size:
-                if not new_size:
+                if not size and block_size != 4096:
                     return unsupported()
                 blocks = (new_size + block_size - 1) // block_size
                 if blocks < len(physical):
-                    # Release a contiguous logical suffix of mapped blocks
-                    # in one inode, using a private plan before any disk I/O.
-                    tail = physical[blocks:]
-                    if (block_size != 4096 or self.snapshot_disk_free_blocks is None
-                            or allocation_inode is not None or None in tail):
+                    # Skip holes; only mapped blocks consume a release slot.
+                    tail = tuple(p for p in physical[blocks:] if p is not None)
+                    if (block_size != 4096 or
+                            (tail and (self.snapshot_disk_free_blocks is None
+                                       or allocation_inode is not None))):
                         return unsupported()
                     runs = sum(p is not None and
                                (i == 0 or physical[i - 1] is None or physical[i - 1] + 1 != p)
@@ -2297,7 +2297,8 @@ class BootstrapSyscallState:
                                 or block in released):
                             return bad()
                         released.add(block)
-                    allocation_inode = ino
+                    if tail:
+                        allocation_inode = ino
                     physical = physical[:blocks]
                 else:
                     physical = physical + (None,) * (blocks - len(physical))
@@ -3043,8 +3044,7 @@ class BootstrapSyscallState:
             capacity = new_capacity
         self.snapshot_used = used
         self.snapshot_capacities[inode] = capacity
-        eligible = (inode in self.snapshot_disk_files and node.kind == 1
-                    and size > 0 and len(node.data) > 0)
+        eligible = inode in self.snapshot_disk_files and node.kind == 1
         self._publish_snapshot_file(replace(node, data=node.data[:size].ljust(size, b"\0"),
                                             blocks=node.blocks if eligible and (not self.snapshot_dirty or self.snapshot_data_only)
                                             else rounded(size) // 512),
