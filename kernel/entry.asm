@@ -6747,6 +6747,74 @@ ext4_snapshot_rmdir:
     pop r12
     ret
 
+; M408: locate the first detached inode that no descriptor, cwd, or
+; directory's parent pointer can still reach. Return its stable row or zero.
+; The caller overwrites it only after all creation checks pass. No movement
+; of other rows or early mutation; the original backing remains reserved.
+ext4_snapshot_reusable_row:
+    lea rdi, [rel ext4_namespace]
+    mov r9d, [rdi + EXT4_NAMESPACE.count]
+    lea r8, [rdi + EXT4_NAMESPACE.nodes]
+.row:
+    test r9d, r9d
+    jz .none
+    cmp dword [r8 + EXT4_NODE.inode], 11
+    jb .next
+    cmp dword [r8 + EXT4_NODE.nlink], 0
+    jne .next
+    cmp [rel kernel_user_cwd_node], r8
+    je .next
+    ; Fixed directory and regular-file description partitions have
+    ; different node pointer offsets.
+    lea r10, [rel kernel_user_ext4_files]
+    mov ecx, LINUX_EXT4_DIR_FD_COUNT
+.dir_fd:
+    cmp dword [r10 + LINUX_EXT4_FD_IN_USE], 0
+    je .dir_next
+    cmp [r10 + LINUX_EXT4_FD_DIR_NODE], r8
+    je .next
+.dir_next:
+    add r10, LINUX_EXT4_FD_SIZE
+    dec ecx
+    jnz .dir_fd
+    mov ecx, LINUX_EXT4_FILE_FD_COUNT
+.file_fd:
+    cmp dword [r10 + LINUX_EXT4_FD_IN_USE], 0
+    je .file_next
+    cmp [r10 + LINUX_EXT4_FD_NODE], r8
+    je .next
+.file_next:
+    add r10, LINUX_EXT4_FD_SIZE
+    dec ecx
+    jnz .file_fd
+    ; A detached descendant can still walk "..". Keep its ancestors
+    ; until the descendant itself has been reused.
+    cmp dword [r8 + EXT4_NODE.kind], 2
+    jne .found
+    mov ecx, [rdi + EXT4_NAMESPACE.count]
+    lea r10, [rdi + EXT4_NAMESPACE.nodes]
+.child:
+    cmp r10, r8
+    je .child_next
+    cmp dword [r10 + EXT4_NODE.kind], 2
+    jne .child_next
+    cmp [r10 + EXT4_NODE.parent], r8
+    je .next
+.child_next:
+    add r10, EXT4_NODE_size
+    dec ecx
+    jnz .child
+.found:
+    mov rax, r8
+    ret
+.next:
+    add r8, EXT4_NODE_size
+    dec r9d
+    jmp .row
+.none:
+    xor eax, eax
+    ret
+
 ; M403/M406: RDI=parent directory, ESI=creation mode, EDX=kind (1/2).
 ; Basename in private buffer. Return a pinned new row or negative errno.
 ; Reuse record slack first; expansion preserves rows and byte cookies.
@@ -6756,7 +6824,7 @@ ext4_snapshot_create:
     push r13
     push r14
     push r15
-    sub rsp, 16
+    sub rsp, 32
     lea r12, [rel ext4_namespace]
     mov r13, rdi
     mov r14d, esi
@@ -6789,8 +6857,15 @@ ext4_snapshot_create:
     neg rax
     jmp .done
 .find_inode:
+    ; Select a reclaimable row but do not change it until all creation
+    ; checks (including parent relocation) have succeeded.
+    call ext4_snapshot_reusable_row
+    mov [rsp + 16], rax
+    test rax, rax
+    jnz .slot_ready
     cmp dword [r12 + EXT4_NAMESPACE.count], EXT4_CACHE_MAX_NODES
     jae .full
+.slot_ready:
     mov dword [rsp], 1
     bt r14d, 31
     jnc .scan_inode_start
@@ -6802,6 +6877,12 @@ ext4_snapshot_create:
     cmp eax, [r12 + EXT4_NAMESPACE.capacity]
     ja .full
 .scan_inode_start:
+    mov rax, [rsp + 16]
+    test rax, rax
+    jz .fresh_inode
+    mov r15d, [rax + EXT4_NODE.inode]
+    jmp .find_record
+.fresh_inode:
     mov r15d, 11
 .inode_scan:
     cmp r15d, [r12 + EXT4_NAMESPACE.inode_count]
@@ -6891,9 +6972,24 @@ ext4_snapshot_create:
     mov ecx, ebx
     cld
     rep movsb
+    mov rax, [rsp + 16]
+    test rax, rax
+    jz .append_row
+    ; The old backing remains reserved, but its capacity must not carry
+    ; into the replacement inode. Inactive descriptions are not consulted.
+    mov rdx, rax
+    lea rcx, [r12 + EXT4_NAMESPACE.nodes]
+    sub rdx, rcx
+    shr rdx, 6
+    lea rcx, [rel ext4_snapshot_capacities]
+    mov dword [rcx + rdx * 4], 0
+    jmp .initialize_row
+.append_row:
     mov eax, [r12 + EXT4_NAMESPACE.count]
     shl rax, 6
     lea rax, [r12 + EXT4_NAMESPACE.nodes + rax]
+    inc dword [r12 + EXT4_NAMESPACE.count]
+.initialize_row:
     mov [rax + EXT4_NODE.inode], r15d
     mov edx, [rel kernel_user_umask_xor]
     xor edx, LINUX_DEFAULT_UMASK
@@ -6957,7 +7053,6 @@ ext4_snapshot_create:
     mov word [r9 + 20], '..'
     mov rax, r8
 .publish_created:
-    inc dword [r12 + EXT4_NAMESPACE.count]
     mov byte [rel kernel_user_snapshot_dirty], 1
     jmp .done
 .detached:
@@ -6969,7 +7064,7 @@ ext4_snapshot_create:
 .full:
     mov rax, -LINUX_ENOSPC
 .done:
-    add rsp, 16
+    add rsp, 32
     pop r15
     pop r14
     pop r13

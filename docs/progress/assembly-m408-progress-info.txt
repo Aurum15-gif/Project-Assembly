@@ -1,0 +1,16 @@
+M408 — Detached snapshot inode reuse
+====================================
+
+Select unlinked inode slots during creation only if no active description,
+cwd or directory parent pointer can reach them. Reinitialize selected slots
+without moving other rows, after all insertion capacity checks succeed.
+Reset per-row file capacity; old backing reservations remain charged.
+
+The model tests repeated create/close/unlink beyond the node limit,
+duplicate-descriptor pins, cwd and detached ancestor pins, stale capacity
+reset and stable live inode identity. The CPL3 probe performs 140 cycles
+of empty file create/close/unlink. Backing-memory reclamation and durable
+storage remain separate milestones.
+
+Validation: local NASM and QEMU unavailable; authoritative self-hosted
+validation required. BusyBox shell completion remains outstanding.
