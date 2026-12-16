@@ -3518,7 +3518,7 @@ kernel_elf64_test_image:
     syscall
     test eax, eax
     jnz .bad_snapshot_write
-    jmp .verify_nested
+    jmp .verify_create
 .bad_snapshot_write:
     ud2
 .write_path:
@@ -3570,6 +3570,57 @@ kernel_elf64_test_image:
     cmp eax, ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH
     jne .bad_snapshot_write
     jmp .close_snapshot_write
+    ; M403: create, write, close, reopen, check exclusive creation and read-back.
+.verify_create:
+    lea rdi, [rel .create_path]
+    mov esi, 0o666
+    mov eax, LINUX_SYS_CREAT
+    syscall
+    test eax, eax
+    js .bad_snapshot_write
+    mov r14d, eax
+    mov edi, eax
+    lea rsi, [rel .write_byte]
+    mov edx, 1
+    mov eax, LINUX_SYS_WRITE
+    syscall
+    cmp eax, 1
+    jne .bad_snapshot_write
+    mov edi, r14d
+    mov eax, LINUX_SYS_CLOSE
+    syscall
+    test eax, eax
+    jnz .bad_snapshot_write
+    lea rdi, [rel .create_path]
+    mov esi, LINUX_O_CREAT | LINUX_O_EXCL
+    mov eax, LINUX_SYS_OPEN
+    syscall
+    cmp rax, -LINUX_EEXIST
+    jne .bad_snapshot_write
+    lea rdi, [rel .create_path]
+    xor esi, esi
+    mov eax, LINUX_SYS_OPEN
+    syscall
+    test eax, eax
+    js .bad_snapshot_write
+    mov r14d, eax
+    mov edi, eax
+    mov rsi, rsp
+    mov edx, 1
+    mov eax, LINUX_SYS_READ
+    syscall
+    cmp eax, 1
+    jne .bad_snapshot_write
+    cmp byte [rsp], 'X'
+    jne .bad_snapshot_write
+    mov edi, r14d
+    mov eax, LINUX_SYS_CLOSE
+    syscall
+    test eax, eax
+    jnz .bad_snapshot_write
+    jmp .verify_nested
+.create_path:
+    db '/lost+found/m403', 0
     times (ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE - ($ - kernel_elf64_test_image - 0x1000)) db 0
 kernel_elf64_test_image_end:
 
