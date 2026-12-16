@@ -1,0 +1,13 @@
+M427 — Multi-block extent allocation
+=====================================
+
+Stage multiple new blocks of one growing original inode in the verified
+single-group allocation buffers and a private inline extent leaf. Merge
+adjacent logical/physical blocks, or use a spare extent slot. Preflight the
+whole plan before data writes; publish allocation metadata once and update
+inode sector count, extent leaf, size and checksum after data readback.
+Model tests cover consecutive and fragmented runs, capacity and ENOSPC after
+one staged reservation, and second-inode rejection. The nested QEMU probe
+writes across two new blocks; host verifies mappings, exact bytes, zero tails,
+free counts and e2fsck. No block release, indexed extent mutation, journal or
+BusyBox execution yet.

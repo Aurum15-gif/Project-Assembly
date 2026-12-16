@@ -471,3 +471,5 @@ Notes:
 | M425 | Persist sparse zero-filled growth without allocating disk blocks | [progress note](progress/assembly-m425-progress-info.txt) |
 
 | M426 | Allocate one initialized appended extent block and publish checksummed allocation metadata | [progress note](progress/assembly-m426-progress-info.txt) |
+
+| M427 | Stage multiple appended initialized blocks and coalesce adjacent inline extents | [progress note](progress/assembly-m427-progress-info.txt) |

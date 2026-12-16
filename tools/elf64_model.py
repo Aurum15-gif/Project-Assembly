@@ -2246,7 +2246,8 @@ class BootstrapSyscallState:
             return -LINUX_EOPNOTSUPP
         plan = []
         resize_plan = {}
-        allocation = None
+        allocation_inode = None
+        allocations = set()
         seen = set()
         block_size = self.root_block_size
 
@@ -2283,24 +2284,29 @@ class BootstrapSyscallState:
                 if block is None:
                     if not any(data):
                         continue
-                    # Single appended initialized extent per sync, with a
-                    # free slot in the inline extent root.
+                    # Stage distinct appended blocks in one growing inode.
+                    # Count initialized extent runs in the staged inline leaf,
+                    # coalescing only consecutive logical and physical blocks.
                     original = mapping[1]
-                    runs = sum(p is not None and
-                               (i == 0 or original[i - 1] is None or original[i - 1] + 1 != p)
-                               for i, p in enumerate(original))
                     if (self.snapshot_disk_free_blocks is None or block_size != 4096
-                            or allocation is not None or logical < len(original)
-                            or new_size <= size or runs >= 4):
+                            or (allocation_inode is not None and allocation_inode != ino)
+                            or logical < len(original) or new_size <= size):
                         return unsupported()
-                    if not self.snapshot_disk_free_blocks:
+                    available = self.snapshot_disk_free_blocks - allocations
+                    if not available:
                         return -LINUX_ENOSPC
-                    block = min(self.snapshot_disk_free_blocks)
+                    block = min(available)
                     if block <= 1 or block in self.snapshot_disk_blocks:
                         return bad()
-                    allocation = (ino, block)
                     updated = list(resize_plan[ino][1])
                     updated[logical] = block
+                    runs = sum(p is not None and
+                               (i == 0 or updated[i - 1] is None or updated[i - 1] + 1 != p)
+                               for i, p in enumerate(updated))
+                    if runs > 4:
+                        return unsupported()
+                    allocation_inode = ino
+                    allocations.add(block)
                     resize_plan[ino] = (new_size, tuple(updated))
                     data = data.ljust(block_size, b"\0")
                 if block <= 0 or block in seen:
@@ -2315,17 +2321,18 @@ class BootstrapSyscallState:
         # A transfer error can follow earlier successful writes. Retain all
         # dirty state and latch EIO; this is not a crash-atomic transaction.
         for block, data in plan:
-            if allocation is not None and block == allocation[1]:
+            if block in allocations:
                 self.snapshot_disk_blocks[block] = data
                 continue
             original = self.snapshot_disk_blocks.get(block)
             if original is None or len(original) != block_size:
                 return bad()
             self.snapshot_disk_blocks[block] = data + original[len(data):]
-        if allocation is not None:
-            ino, block = allocation
-            self.snapshot_disk_free_blocks.remove(block)
-            self._publish_snapshot_file(replace(self.namespace[ino], blocks=self.namespace[ino].blocks + 8),
+        if allocations:
+            self.snapshot_disk_free_blocks.difference_update(allocations)
+            ino = allocation_inode
+            self._publish_snapshot_file(replace(self.namespace[ino],
+                                                blocks=self.namespace[ino].blocks + 8 * len(allocations)),
                                         data_only=True)
         self.snapshot_disk_files.update(resize_plan)
         self.snapshot_dirty = False

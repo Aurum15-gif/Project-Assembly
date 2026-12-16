@@ -2836,8 +2836,25 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.snapshot_disk_blocks[80], b"\0\0X" + b"\0" * 4093)
         self.assertEqual(state.namespace[13].blocks, count + 8)
         self.assertFalse(state.snapshot_dirty)
+        # M427: two adjacent logical/physical blocks share the fourth
+        # inline extent slot, and both reservations publish together.
+        state = mounted()
+        state.snapshot_disk_free_blocks = {80, 81, 90}
+        fd = op(b"/bin/busybox")
+        count = state.namespace[13].blocks
+        self.assertEqual(write(fd, b"XY12", 16382), 4)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_files[13], (16386, (20, 42, 31, 80, 81)))
+        self.assertEqual(state.snapshot_disk_free_blocks, {90})
+        self.assertEqual(state.snapshot_disk_blocks[80], b"\0" * 4094 + b"XY")
+        self.assertEqual(state.snapshot_disk_blocks[81], b"12" + b"\0" * 4094)
+        self.assertEqual(state.namespace[13].blocks, count + 16)
+        self.assertFalse(state.snapshot_dirty)
+        # The second reservation may fail: neither data nor free bits are
+        # published on ENOSPC or when the fragmented run needs a fifth slot.
         for free, second_hole, error in ((set(), False, -LINUX_ENOSPC),
-                                         ({80, 81}, True, -LINUX_EOPNOTSUPP)):
+                                         ({80}, True, -LINUX_ENOSPC),
+                                         ({80, 82}, True, -LINUX_EOPNOTSUPP)):
             state = mounted()
             state.snapshot_disk_free_blocks = free
             fd = op(b"/bin/busybox")
@@ -2849,6 +2866,28 @@ class BootstrapSyscallTests(unittest.TestCase):
             self.assertEqual(state.snapshot_disk_blocks, original)
             self.assertEqual(state.snapshot_disk_free_blocks, free)
             self.assertTrue(state.snapshot_dirty)
+
+        # A separate run is valid when the original inode has spare slots.
+        state = mounted()
+        state.snapshot_disk_files[13] = (8195, (20, 21, 22))
+        state.snapshot_disk_blocks[21] = state.snapshot_disk_blocks.pop(42)
+        state.snapshot_disk_blocks[22] = state.snapshot_disk_blocks.pop(31)
+        state.snapshot_disk_free_blocks = {80, 82}
+        fd = op(b"/bin/busybox")
+        self.assertEqual(write(fd, b"XY12", 16382), 4)
+        self.assertEqual(call(LINUX_SYS_SYNCFS, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_files[13], (16386, (20, 21, 22, 80, 82)))
+        self.assertFalse(state.snapshot_disk_free_blocks)
+        # A second growing inode in the same sync remains unsupported.
+        state = mounted()
+        state.snapshot_disk_free_blocks = {80, 81}
+        fd, other = op(b"/bin/busybox"), op(b"/tests/run.sh")
+        self.assertEqual(write(fd, b"X", 12290), 1)
+        self.assertEqual(write(other, b"Y", 4096), 1)
+        original = state.snapshot_disk_blocks.copy()
+        self.assertEqual(call(LINUX_SYS_SYNCFS, arg0=fd), -LINUX_EOPNOTSUPP)
+        self.assertEqual(state.snapshot_disk_blocks, original)
+        self.assertEqual(state.snapshot_disk_free_blocks, {80, 81})
 
         for mapping, expected in (
             ((20, 42, None), -LINUX_EOPNOTSUPP),

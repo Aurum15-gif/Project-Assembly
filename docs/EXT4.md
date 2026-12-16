@@ -651,3 +651,26 @@ errors latch EIO, and exhausted eligible free space returns ENOSPC. General
 allocation, extent merging, indexed tree mutation and block release are not
 implemented. The nested QEMU fixture verifies persisted bytes, original
 mappings, new physical block, free-block count, zero tail and e2fsck.
+
+## M427 multi-block extent allocation
+
+Supersedes M426's one-block limit. A single growing original regular inode
+may receive multiple appended initialized blocks per global sync, bounded by
+the 4 MiB snapshot arena, the free-block bitmap and inline depth-zero extent
+capacity. The first allocation verifies the supported single-group 4 KiB
+layout and metadata checksums. Subsequent reservations reuse the staged
+bitmap, counters and private 60-byte extent leaf. A new reservation either
+extends the last extent when both logical and physical blocks are consecutive
+and its length permits, or appends a new extent if an inline slot is free.
+Zero-only holes are still left unmapped. Cumulative sector accounting is
+checked for overflow. No data or allocation metadata is published until the
+whole preflight succeeds; ENOSPC or extent-capacity rejection leaves disk
+unchanged. Each new block is fully initialized and verified, then the staged
+bitmap, group descriptor and superblock are published once before the final
+inode leaf, size, sector count and checksum. A second allocation inode,
+interior holes, indexed-tree updates and block release remain unsupported.
+This is not a crash-atomic transaction; interrupted metadata writes may leak
+blocks. The nested CPL3 fixture writes across two newly allocated blocks and
+host disk inspection checks their distinct mappings, exact contents, zero
+tails, free count and e2fsck. The model also exercises fragmented runs,
+inline capacity and insufficient space after a staged reservation.
