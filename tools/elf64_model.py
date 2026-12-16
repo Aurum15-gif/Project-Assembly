@@ -2045,6 +2045,7 @@ class BootstrapSyscallState:
     snapshot_owner_dirty_inodes: set[int] = field(default_factory=set)
     snapshot_disk_owners: dict[int, tuple[int, int]] = field(default_factory=dict)
     snapshot_disk_xattr_inodes: set[int] = field(default_factory=set)
+    snapshot_disk_inline_symlinks: dict[int, bytes] = field(default_factory=dict)
     snapshot_writeback_failed: bool = False
     snapshot_used: int | None = None
     snapshot_capacities: dict[int, int] = field(default_factory=dict)
@@ -2296,8 +2297,21 @@ class BootstrapSyscallState:
 
         for ino in sorted(self.snapshot_dirty_inodes):
             node = self.namespace.get(ino) if self.namespace else None
-            if node is None or node.kind not in (1, 2):
+            if node is None or node.kind not in (1, 2, 7):
                 return bad()
+            if node.kind == 7:
+                if (ino not in self.snapshot_owner_dirty_inodes
+                        or ino in self.snapshot_mode_dirty_inodes
+                        or ino in self.snapshot_data_dirty_inodes):
+                    return unsupported()
+                target = self.snapshot_disk_inline_symlinks.get(ino)
+                if (target is None or not 1 <= len(target) <= 60
+                        or (self.snapshot_disk_modes[ino] | node.mode) & 0o7000
+                        or ino in self.snapshot_disk_xattr_inodes):
+                    return unsupported()
+                if target != node.data:
+                    return bad()
+                continue
             if node.kind == 2 and (ino in self.snapshot_data_dirty_inodes
                                    or (ino not in self.snapshot_mode_dirty_inodes
                                        and ino not in self.snapshot_owner_dirty_inodes)):
@@ -2720,7 +2734,8 @@ class BootstrapSyscallState:
             if mode & 0o010:
                 mode &= ~0o2000
         if (uid, gid, mode) != (node.uid, node.gid, node.mode):
-            eligible = (inode in self.snapshot_disk_files and node.kind in (1, 2)
+            eligible = (((inode in self.snapshot_disk_files and node.kind in (1, 2))
+                         or (inode in self.snapshot_disk_inline_symlinks and node.kind == 7))
                         and not (node.mode | mode) & 0o7000
                         and (not self.snapshot_dirty or self.snapshot_data_only))
             if eligible:

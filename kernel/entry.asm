@@ -7141,7 +7141,14 @@ ext4_snapshot_sync:
     cmp dword [rbp + EXT4_NODE.kind], 1
     je .preflight_kind_ready
     cmp dword [rbp + EXT4_NODE.kind], 2
+    je .preflight_directory_kind
+    cmp dword [rbp + EXT4_NODE.kind], 7
     jne .bad
+    lea rax, [rel ext4_snapshot_dirty_rows]
+    cmp byte [rax + r12], 4             ; symlinks accept only ownership
+    jne .unsupported_saved
+    jmp .preflight_kind_ready
+.preflight_directory_kind:
     lea rax, [rel ext4_snapshot_dirty_rows]
     test byte [rax + r12], 0xf9
     jnz .unsupported_saved             ; directories accept only mode/owner bits
@@ -7172,6 +7179,9 @@ ext4_snapshot_sync:
     cmp dword [rbp + EXT4_NODE.kind], 1
     je .preflight_disk_kind
     mov edx, 0o040000
+    cmp dword [rbp + EXT4_NODE.kind], 2
+    je .preflight_disk_kind
+    mov edx, 0o120000
 .preflight_disk_kind:
     cmp eax, edx
     jne .bad
@@ -7179,6 +7189,8 @@ ext4_snapshot_sync:
     ; encrypted or verity files) and set-ID files in this bounded slice.
     test word [r14 + EXT4_INODE_MODE], 0o6000
     jnz .unsupported_saved
+    cmp dword [rbp + EXT4_NODE.kind], 7
+    je .preflight_inline_link
     cmp dword [r14 + EXT4_INODE_FLAGS], EXT4_EXTENTS_FL
     jne .unsupported_saved
     cmp dword [r14 + EXT4_INODE_SIZE_HI], 0
@@ -7218,6 +7230,34 @@ ext4_snapshot_sync:
     call ext4_inode_map_block
     test rax, rax
     jnz .bad
+    jmp .resize_checksum
+.preflight_inline_link:
+    ; Only an ordinary fast symlink, with its original target intact.
+    cmp dword [r14 + EXT4_INODE_FLAGS], 0
+    jne .unsupported_saved
+    cmp dword [r14 + EXT4_INODE_BLOCKS_LO], 0
+    jne .unsupported_saved
+    cmp word [r14 + EXT4_INODE_BLOCKS_HI], 0
+    jne .unsupported_saved
+    cmp dword [r14 + EXT4_INODE_SIZE_HI], 0
+    jne .bad
+    mov eax, [r14 + EXT4_INODE_SIZE_LO]
+    test eax, eax
+    jz .bad
+    cmp eax, 60
+    ja .unsupported_saved
+    cmp eax, [rbp + EXT4_NODE.size]
+    jne .bad
+    test dword [rbp + EXT4_NODE.mode], 0o7000
+    jnz .unsupported_saved
+    test word [r14 + EXT4_INODE_MODE], 0o7000
+    jnz .unsupported_saved
+    lea rsi, [r14 + EXT4_INODE_BLOCK]
+    mov rdi, [rbp + EXT4_NODE.data]
+    mov ecx, eax
+    cld
+    repe cmpsb
+    jne .bad
 .resize_checksum:
     ; Restrict inode writes to the verified 256-byte CRC32C layout.
     test dword [rel ext4_feature_ro_compat], EXT4_FEATURE_RO_COMPAT_METADATA_CSUM
@@ -16891,6 +16931,8 @@ kernel_user_exit_handler:
     cmp dword [r14 + EXT4_NODE.kind], 1
     je .sys_chown_kind_ready
     cmp dword [r14 + EXT4_NODE.kind], 2
+    je .sys_chown_kind_ready
+    cmp dword [r14 + EXT4_NODE.kind], 7
     jne .sys_chown_volatile
 .sys_chown_kind_ready:
     mov edx, [r14 + EXT4_NODE.mode]

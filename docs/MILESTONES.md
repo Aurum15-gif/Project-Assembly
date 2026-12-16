@@ -523,3 +523,5 @@ Notes:
 | M451 | Persist ordinary directory permissions | [progress note](progress/assembly-m451-progress-info.txt) |
 
 | M452 | Persist ordinary directory ownership | [progress note](progress/assembly-m452-progress-info.txt) |
+
+| M453 | Persist inline symlink ownership | [progress note](progress/assembly-m453-progress-info.txt) |
