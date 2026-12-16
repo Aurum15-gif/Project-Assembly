@@ -217,6 +217,7 @@ from elf64_model import (
     LINUX_AT_FDCWD,
     LINUX_EROFS,
     LINUX_EOVERFLOW,
+    LINUX_ENAMETOOLONG,
     ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT,
     ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL,
     ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP,
@@ -227,6 +228,7 @@ from elf64_model import (
     rtc_to_epoch,
     ext4_map_extent_leaf_block,
     ext4_filesystem_block_to_lba,
+    ext4_lookup_dirent_inode,
     ELF64_BOOTSTRAP_TEST_STDOUT_FD,
     LINUX_EBADF,
     LINUX_EFAULT,
@@ -3186,6 +3188,218 @@ class Ext4ExtentLeafMappingTests(unittest.TestCase):
             ext4_map_extent_leaf_block(bytes(59), 0)
         with self.assertRaises(ValueError):
             ext4_map_extent_leaf_block(bytes(61), 0)
+class Ext4PathStatTests(unittest.TestCase):
+    PROCESS_ROOT_PA = 0x900000
+
+    def _dispatch(self, state, **overrides):
+        args = {
+            "syscall_number": LINUX_SYS_STAT,
+            "process_root_pa": self.PROCESS_ROOT_PA,
+            "live_cr3": self.PROCESS_ROOT_PA,
+        }
+        args.update(overrides)
+        return state.dispatch(**args)
+
+    def setUp(self) -> None:
+        self.low = 0x70000000
+        self.high = self.low + 0x4000
+        memory = bytearray(self.high - self.low)
+        memory[0:11] = b"/hello.txt\0"
+        memory[0x100:0x10A] = b"hello.txt\0"
+        memory[0x200:0x209] = b"/missing\0"
+        self.stack = ((self.low, self.high),)
+        self.memory = {self.low: bytes(memory)}
+
+    def test_stat_lstat_and_newfstatat_report_cached_inode_metadata(self) -> None:
+        state = BootstrapSyscallState()
+        calls = (
+            self._dispatch(
+                state, syscall_number=LINUX_SYS_STAT,
+                arg0=self.low, arg1=0x70002000,
+                readable_ranges=self.stack, writable_ranges=self.stack, user_memory=self.memory,
+            ),
+            self._dispatch(
+                state, syscall_number=LINUX_SYS_LSTAT,
+                arg0=self.low, arg1=0x70002000,
+                readable_ranges=self.stack, writable_ranges=self.stack, user_memory=self.memory,
+            ),
+            self._dispatch(
+                state, syscall_number=262,
+                arg0=LINUX_AT_FDCWD & ((1 << 64) - 1),
+                arg1=self.low, arg2=0x70002000, arg3=0,
+                readable_ranges=self.stack, writable_ranges=self.stack, user_memory=self.memory,
+            ),
+            self._dispatch(
+                state, syscall_number=262,
+                arg0=LINUX_AT_FDCWD & ((1 << 64) - 1),
+                arg1=self.low + 0x100, arg2=0x70002000, arg3=0x100,
+                readable_ranges=self.stack, writable_ranges=self.stack, user_memory=self.memory,
+            ),
+        )
+        self.assertTrue(all(call.return_value == 0 for call in calls))
+        self.assertTrue(all(call.output == calls[0].output for call in calls))
+        stat = calls[0].output
+        self.assertEqual(len(stat), 144)
+        self.assertEqual(int.from_bytes(stat[8:16], "little"), 12)
+        self.assertEqual(int.from_bytes(stat[24:28], "little"), 0o100644)
+        self.assertEqual(int.from_bytes(stat[48:56], "little"), len(ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA))
+        self.assertEqual(int.from_bytes(stat[56:60], "little"), 4096)
+
+    def test_newfstatat_absolute_path_ignores_dirfd_but_relative_checks_it(self) -> None:
+        absolute = self._dispatch(
+            BootstrapSyscallState(), syscall_number=262,
+            arg0=99, arg1=self.low, arg2=0x70002000,
+            readable_ranges=self.stack, writable_ranges=self.stack, user_memory=self.memory,
+        )
+        self.assertEqual(absolute.return_value, 0)
+        closed_relative = self._dispatch(
+            BootstrapSyscallState(), syscall_number=262,
+            arg0=99, arg1=self.low + 0x100, arg2=0x70002000,
+            readable_ranges=self.stack, writable_ranges=self.stack, user_memory=self.memory,
+        )
+        self.assertEqual(closed_relative.return_value, -LINUX_EBADF)
+        non_directory_relative = self._dispatch(
+            BootstrapSyscallState(), syscall_number=262,
+            arg0=1, arg1=self.low + 0x100, arg2=0x70002000,
+            readable_ranges=self.stack, writable_ranges=self.stack, user_memory=self.memory,
+        )
+        self.assertEqual(non_directory_relative.return_value, -20)
+
+    def test_path_stat_missing_bad_pointer_and_bad_stat_buffer(self) -> None:
+        missing = self._dispatch(
+            BootstrapSyscallState(), syscall_number=LINUX_SYS_STAT,
+            arg0=self.low + 0x200, arg1=0x70002000,
+            readable_ranges=self.stack, writable_ranges=self.stack, user_memory=self.memory,
+        )
+        self.assertEqual(missing.return_value, -LINUX_ENOENT)
+        unreadable = self._dispatch(
+            BootstrapSyscallState(), syscall_number=LINUX_SYS_STAT,
+            arg0=self.high, arg1=0x70002000,
+            readable_ranges=self.stack, writable_ranges=self.stack,
+        )
+        self.assertEqual(unreadable.return_value, -LINUX_EFAULT)
+        bad_output = self._dispatch(
+            BootstrapSyscallState(), syscall_number=LINUX_SYS_STAT,
+            arg0=self.low, arg1=0x70003FA0,
+            readable_ranges=self.stack, writable_ranges=self.stack, user_memory=self.memory,
+        )
+        self.assertEqual(bad_output.return_value, -LINUX_EFAULT)
+
+    def test_path_without_nul_within_path_max_returns_enametoolong(self) -> None:
+        long_path = {self.low: b"x" * 4096}
+        result = self._dispatch(
+            BootstrapSyscallState(), syscall_number=LINUX_SYS_STAT,
+            arg0=self.low, arg1=0x70002000,
+            readable_ranges=((self.low, self.low + 4096),),
+            writable_ranges=self.stack, user_memory=long_path,
+        )
+        self.assertEqual(result.return_value, -LINUX_ENAMETOOLONG)
+
+    def test_newfstatat_flags_and_empty_path_behavior(self) -> None:
+        bad_flags = self._dispatch(
+            BootstrapSyscallState(), syscall_number=262,
+            arg0=LINUX_AT_FDCWD & ((1 << 64) - 1), arg1=self.low,
+            arg2=0x70002000, arg3=0x2,
+            readable_ranges=self.stack, writable_ranges=self.stack, user_memory=self.memory,
+        )
+        self.assertEqual(bad_flags.return_value, -22)
+        empty = self._dispatch(
+            BootstrapSyscallState(), syscall_number=262,
+            arg0=1, arg1=self.low + 0x300, arg2=0x70002000, arg3=0x1000,
+            readable_ranges=self.stack, writable_ranges=self.stack,
+            user_memory={self.low: bytes(self.high - self.low)},
+        )
+        self.assertEqual(empty.return_value, 0)
+        self.assertEqual(empty.output[24:28], (0o020620).to_bytes(4, "little"))
+
+        null_empty = self._dispatch(
+            BootstrapSyscallState(), syscall_number=262,
+            arg0=1, arg1=0, arg2=0x70002000, arg3=0x1000,
+            readable_ranges=self.stack, writable_ranges=self.stack,
+            user_memory=self.memory,
+        )
+        self.assertEqual((null_empty.return_value, null_empty.output), (0, empty.output))
+        null_without_flag = self._dispatch(
+            BootstrapSyscallState(), syscall_number=262,
+            arg0=1, arg1=0, arg2=0x70002000, arg3=0,
+            readable_ranges=self.stack, writable_ranges=self.stack,
+            user_memory=self.memory,
+        )
+        self.assertEqual(null_without_flag.return_value, -LINUX_ENOENT)
+
+        state = BootstrapSyscallState()
+        opened = self._dispatch(
+            state, syscall_number=LINUX_SYS_OPEN,
+            arg0=self.low, arg1=0,
+            readable_ranges=self.stack, user_memory=self.memory,
+        )
+        self.assertEqual(opened.return_value, 3)
+        ext4_empty = self._dispatch(
+            state, syscall_number=262,
+            arg0=3, arg1=self.low + 0x300, arg2=0x70002000, arg3=0x1000,
+            readable_ranges=self.stack, writable_ranges=self.stack,
+            user_memory=self.memory,
+        )
+        fstat = self._dispatch(
+            state, syscall_number=LINUX_SYS_FSTAT, arg0=3, arg1=0x70002000,
+            writable_ranges=self.stack,
+        )
+        self.assertEqual((ext4_empty.return_value, ext4_empty.output), (0, fstat.output))
+
+class Ext4DirectoryEntryTests(unittest.TestCase):
+    @staticmethod
+    def _entry(inode: int, name: bytes, rec_len: int | None = None) -> bytes:
+        minimum = (8 + len(name) + 3) & ~3
+        length = minimum if rec_len is None else rec_len
+        return struct.pack("<IHBB", inode, length, len(name), 1) + name + bytes(length - 8 - len(name))
+
+    def test_finds_exact_name_after_unrelated_and_deleted_entries(self) -> None:
+        block = b"".join((
+            self._entry(2, b"."),
+            self._entry(2, b".."),
+            self._entry(0, b"stale.txt"),
+            self._entry(17, b"hello.txt.bak"),
+            self._entry(23, b"hello.txt"),
+        ))
+        self.assertEqual(ext4_lookup_dirent_inode(block, b"hello.txt"), 23)
+        self.assertIsNone(ext4_lookup_dirent_inode(block, b"missing"))
+        self.assertIsNone(ext4_lookup_dirent_inode(self._entry(0, b"hello.txt"), b"hello.txt"))
+
+    def test_valid_size_limits_the_visible_directory_bytes(self) -> None:
+        first = self._entry(2, b".")
+        second = self._entry(9, b"target")
+        block = first + second
+        self.assertIsNone(ext4_lookup_dirent_inode(block, b"target", valid_size=len(first)))
+        self.assertEqual(ext4_lookup_dirent_inode(block, b"target"), 9)
+
+    def test_rejects_malformed_record_chains(self) -> None:
+        malformed = (
+            ("zero record length", struct.pack("<IHBB", 4, 0, 1, 1) + b"x" + bytes(8), 16),
+            ("short record length", struct.pack("<IHBB", 4, 4, 0, 1) + bytes(8), 12),
+            ("record shorter than ext4 minimum", struct.pack("<IHBB", 4, 8, 0, 1), 8),
+            ("unaligned record length", struct.pack("<IHBB", 4, 10, 1, 1) + b"x" + bytes(1), 10),
+            ("record beyond directory size", self._entry(4, b"x", rec_len=16), 12),
+            ("name beyond record", struct.pack("<IHBB", 4, 12, 5, 1) + b"abcde" + bytes(3), 12),
+            ("truncated header", bytes(7), 7),
+            ("trailing fragment", self._entry(4, b"x") + bytes(3), 15),
+        )
+        for label, block, valid_size in malformed:
+            with self.subTest(label=label):
+                with self.assertRaises(ValueError):
+                    ext4_lookup_dirent_inode(block, b"x", valid_size=valid_size)
+
+    def test_rejects_invalid_component_names_and_sizes(self) -> None:
+        block = self._entry(3, b"file")
+        for name in (b"", b"with/slash", b"nul\0byte", b"x" * 256):
+            with self.subTest(name=name):
+                with self.assertRaises(ValueError):
+                    ext4_lookup_dirent_inode(block, name)
+        for size in (0, -1, len(block) + 1):
+            with self.subTest(size=size):
+                with self.assertRaises(ValueError):
+                    ext4_lookup_dirent_inode(block, b"file", valid_size=size)
+        with self.assertRaises(ValueError):
+            ext4_lookup_dirent_inode(bytes(4097), b"file")
 
 
 if __name__ == "__main__":

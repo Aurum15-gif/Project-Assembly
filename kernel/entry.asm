@@ -5854,6 +5854,74 @@ ext4_inode_first_block:
     xor eax, eax
     ret
 
+; ext4_find_dirent(RDI=name, ESI=name length, EDX=valid bytes in ext4_data_block)
+; -> EAX=inode number, zero when absent, -1 for a malformed record chain.
+; The caller supplies at most one block, so every record remains in the
+; bounded 4-KiB scratch buffer used by the NVMe reader.
+ext4_find_dirent:
+    test rdi, rdi
+    jz .dirent_bad
+    test esi, esi
+    jz .dirent_bad
+    test edx, edx
+    jz .dirent_bad
+    cmp edx, [rel ext4_block_size]
+    ja .dirent_bad
+    push r12
+    xor r12d, r12d                           ; first matching inode, retained until validation ends
+    xor r9d, r9d
+.dirent_loop:
+    cmp r9d, edx
+    jae .dirent_done
+    mov eax, edx
+    sub eax, r9d
+    cmp eax, 8
+    jb .dirent_corrupt
+    lea r8, [rel ext4_data_block]
+    add r8, r9
+    movzx r10d, word [r8 + 4]                ; rec_len
+    cmp r10d, 12                            ; minimum ext4 directory record size
+    jb .dirent_corrupt
+    test r10d, 3                             ; ext4 dirents are 4-byte aligned
+    jnz .dirent_corrupt
+    cmp r10d, eax                            ; record must fit the valid bytes
+    ja .dirent_corrupt
+    movzx r11d, byte [r8 + 6]                ; name_len (FILETYPE format)
+    mov eax, r11d
+    add eax, 8
+    cmp eax, r10d                            ; header and name must fit rec_len
+    ja .dirent_corrupt
+    cmp dword [r8], 0                        ; deleted entries are skipped
+    je .dirent_next
+    cmp r11d, esi
+    jne .dirent_next
+    push rdi
+    push rsi
+    mov ecx, esi
+    lea rsi, [r8 + 8]
+    mov rdi, [rsp + 8]
+    repe cmpsb
+    pop rsi
+    pop rdi
+    jne .dirent_next
+    test r12d, r12d
+    jnz .dirent_next
+    mov r12d, [r8]                           ; remember, but validate trailing records too
+.dirent_next:
+    add r9d, r10d
+    jmp .dirent_loop
+.dirent_done:
+    mov eax, r12d
+    pop r12
+    ret
+.dirent_corrupt:
+    mov eax, -1
+    pop r12
+    ret
+.dirent_bad:
+    mov eax, -1
+    ret
+
 ; ext4_read_hello -> EAX=0 and ext4_file_text filled with /hello.txt (up to
 ; 63 bytes, trailing newline removed), or a nonzero stage code.
 ext4_read_hello:
@@ -5907,7 +5975,13 @@ ext4_read_hello:
     call ext4_load_inode
     test rax, rax
     jz .hello_fail_3
+    movzx ecx, word [rax + EXT4_INODE_MODE]
+    and ecx, EXT4_S_IFMT
+    cmp ecx, EXT4_S_IFDIR
+    jne .hello_fail_3
     mov ecx, [rax + EXT4_INODE_SIZE_LO]
+    test ecx, ecx
+    jz .hello_fail_3
     mov [rel ext4_dir_size], ecx
     call ext4_inode_first_block
     test rax, rax
@@ -5917,34 +5991,22 @@ ext4_read_hello:
     call ext4_read_block
     test eax, eax
     jnz .hello_fail_5
-    ; Linear scan of the root directory's first block for "hello.txt".
-    lea r10, [rel ext4_data_block]
-    xor r11d, r11d
-.hello_dirent:
-    mov eax, [rel ext4_block_size]
-    cmp r11d, eax
-    jae .hello_fail_6
-    lea r8, [r10 + r11]
-    movzx ecx, word [r8 + 4]                    ; rec_len
-    cmp ecx, 12
-    jb .hello_fail_6
-    cmp dword [r8], 0
-    je .hello_next
-    cmp byte [r8 + 6], ext4_hello_name_len
-    jne .hello_next
-    lea rsi, [r8 + 8]
+    ; M388: scan only the first directory block, but validate every record's
+    ; length, alignment, and name bounds before accepting the matching inode.
     lea rdi, [rel ext4_hello_name]
-    push rcx
-    mov ecx, ext4_hello_name_len
-    repe cmpsb
-    pop rcx
-    je .hello_found
-.hello_next:
-    add r11d, ecx
-    jmp .hello_dirent
-.hello_found:
-    mov edi, [r8]
-    mov [rel ext4_file_inode_num], edi
+    mov esi, ext4_hello_name_len
+    mov edx, [rel ext4_dir_size]
+    cmp edx, [rel ext4_block_size]
+    jbe .hello_dir_len_ready
+    mov edx, [rel ext4_block_size]
+.hello_dir_len_ready:
+    call ext4_find_dirent
+    cmp eax, -1
+    je .hello_fail_6
+    test eax, eax
+    jz .hello_fail_6
+    mov [rel ext4_file_inode_num], eax
+    mov edi, eax
     call ext4_load_inode
     test rax, rax
     jz .hello_fail_7
@@ -7629,11 +7691,11 @@ kernel_user_exit_handler:
     je .sys_futex_waitv
     cmp rax, LINUX_SYS_GETITIMER
     je .sys_getitimer
-    ; M382: stat/lstat(path, buf): no path resolves yet.
+    ; M390: stat/lstat resolve the first cached ext4 path.
     cmp rax, LINUX_SYS_STAT
-    je .sys_path_rdi_enoent
+    je .sys_stat
     cmp rax, LINUX_SYS_LSTAT
-    je .sys_path_rdi_enoent
+    je .sys_lstat
     ; M381: creat(path, mode) = open(path, O_CREAT|O_WRONLY|O_TRUNC).
     cmp rax, LINUX_SYS_CREAT
     je .sys_path_rdi_enoent
@@ -10020,20 +10082,57 @@ kernel_user_exit_handler:
     jmp .sys_ret_zero
 
 .sys_newfstatat:
-    ; M270: newfstatat(dirfd, path, statbuf, flags). An empty path with
-    ; AT_EMPTY_PATH is fstat(dirfd) (glibc's fstat); any other path is
-    ; -ENOENT, as there is no filesystem yet. Unknown flags: -EINVAL.
+    ; M390: resolve nonempty /hello.txt (or root-relative hello.txt) and
+    ; report its cached inode metadata. Preserve M270 AT_EMPTY_PATH behavior.
+    ; Linux also treats a NULL pathname as empty when AT_EMPTY_PATH is set.
     mov eax, [rbx + IRQ_FRAME_R10_OFFSET]
     test eax, ~LINUX_NEWFSTATAT_VALID_FLAGS
     jnz .sys_dup_einval
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov r12, [rbx + IRQ_FRAME_RDX_OFFSET]
+    test rdi, rdi
+    jnz .sys_stat_path_scan
+    xor r13d, r13d
+    xor r14d, r14d
+    jmp .sys_stat_path_ready
+
+.sys_stat:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r12, [rbx + IRQ_FRAME_RSI_OFFSET]
+    jmp .sys_stat_path_scan
+
+.sys_lstat:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r12, [rbx + IRQ_FRAME_RSI_OFFSET]
+    jmp .sys_stat_path_scan
+
+.sys_stat_path_scan:
+    ; Read the complete NUL-terminated path before resolution: EFAULT for
+    ; unreadable bytes and ENAMETOOLONG without a terminator in PATH_MAX.
+    mov r13, rdi
+    xor r14d, r14d
+.sys_stat_path_scan_byte:
+    cmp r14d, LINUX_PATH_MAX
+    jae .sys_path_scan_toolong
+    lea rdi, [r13 + r14]
+    cmp rdi, r13
+    jb .sys_misc_efault
     mov esi, 1
     call kernel_user_range_readable
     test eax, eax
     jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    cmp byte [rdi], 0
-    jne .sys_path_scan_enoent
+    cmp byte [r13 + r14], 0
+    je .sys_stat_path_ready
+    inc r14d
+    jmp .sys_stat_path_scan_byte
+
+.sys_stat_path_ready:
+    test r14d, r14d
+    jnz .sys_stat_nonempty
+
+    ; Only newfstatat accepts an empty pathname with AT_EMPTY_PATH.
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_NEWFSTATAT
+    jne .sys_ret_enoent
     test dword [rbx + IRQ_FRAME_R10_OFFSET], LINUX_AT_EMPTY_PATH
     jz .sys_ret_enoent
     mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
@@ -10042,13 +10141,55 @@ kernel_user_exit_handler:
     jz .sys_ret_ebadf
     and eax, LINUX_FD_TYPE_MASK
     mov r15d, eax
-    mov rdi, [rbx + IRQ_FRAME_RDX_OFFSET]
-    mov r13, rdi
+    jmp .sys_stat_store
+
+.sys_stat_nonempty:
+    ; Absolute paths ignore dirfd. Relative names are rooted at the current
+    ; root cwd; newfstatat with another dfd requires a directory (none exist).
+    cmp byte [r13], '/'
+    je .sys_stat_absolute
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_NEWFSTATAT
+    jne .sys_stat_relative_cwd
+    cmp qword [rbx + IRQ_FRAME_RDI_OFFSET], LINUX_AT_FDCWD
+    je .sys_stat_relative_cwd
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOTDIR
+    xor eax, eax
+    jmp .user_exit_return
+
+.sys_stat_relative_cwd:
+    cmp r14d, ext4_user_path_len - 1
+    jne .sys_ret_enoent
+    lea rsi, [rel ext4_user_path + 1]
+    mov ecx, ext4_user_path_len - 1
+    jmp .sys_stat_compare_path
+
+.sys_stat_absolute:
+    cmp r14d, ext4_user_path_len
+    jne .sys_ret_enoent
+    lea rsi, [rel ext4_user_path]
+    mov ecx, ext4_user_path_len
+
+.sys_stat_compare_path:
+    mov rdi, r13
+    cld
+    repe cmpsb
+    jne .sys_ret_enoent
+    ; The Stage 5 bootstrap lookup populated this inode cache before CPL3.
+    cmp dword [rel ext4_file_inode_num], 0
+    je .sys_ret_enoent
+    mov r15d, LINUX_FD_EXT4_READ
+
+.sys_stat_store:
+    mov rdi, r12
     mov esi, LINUX_STAT_SIZE
     call kernel_user_range_writable
     test eax, eax
     jz .sys_misc_efault
-    mov rdi, r13
+    mov rdi, r12
     jmp .sys_fstat_store_rdi
 
 .sys_fstat:
