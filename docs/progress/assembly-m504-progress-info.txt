@@ -1,0 +1,32 @@
+M504: 32-bit NASM directory block-bound arithmetic refinement
+
+This milestone starts the implementation-refinement track for
+ext4_validate_directory. It models the exact arithmetic sequence used to
+compute bytes remaining in both the directory and its current filesystem
+block.
+
+ProjectAssembly.Ext4Assembly defines 32-bit register truncation, unsigned
+AND, wrapping SUB, and unsigned CMP/CMOVA semantics. Under the parser's
+supported block sizes (1,024/2,048/4,096), 4 MiB directory bound, and
+reachable-offset precondition, Lean proves that the sequence computes
+min(directorySize - offset, blockSize - offset % blockSize). The proof
+establishes that all intermediate values fit and neither subtraction borrows.
+
+The production NASM validator and a test-only native entry point share the
+EXT4_REMAINING_IN_BLOCK macro. The native test compiles and executes that
+macro over every reachable offset in a three-block directory for each
+supported block size, plus boundary offsets at the maximum directory size.
+
+Proof boundary: the Lean theorem proves the declared x86 arithmetic
+semantics. The correspondence between the NASM macro expansion and the Lean
+instruction model is manually reviewed; NASM assembly and x86-64 ISA
+semantics remain trusted. This does not yet prove the emitted machine-code
+encoding, header decoding, pointer/buffer safety, the parser loop, cursor
+handling, M502's reference updates, complete-scan semantics, pin-map
+completeness, reclamation loop, or the rest of Project Assembly. No
+whole-kernel formal-verification claim is made.
+
+Validation on this exact branch is pending. Required evidence is the pinned
+Lean 4.37.0 build with warnings as errors and axiom audit, the native source
+and ABI audits, the ext4 native differential/assembly fixture, and full
+UEFI/QEMU validation on the exact PR head.
