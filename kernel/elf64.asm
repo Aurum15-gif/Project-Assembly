@@ -3730,6 +3730,32 @@ kernel_elf64_test_image:
     test eax, eax
     jnz .bad_growth
 .growth_done:
+    ; M406: reuse the unlinked file's name as a directory, then inspect
+    ; the new inode through stat. The original directory remains pinned.
+    lea rdi, [rel .create_path]
+    mov esi, 0o755
+    mov eax, LINUX_SYS_MKDIR
+    syscall
+    test eax, eax
+    jnz .bad_growth
+    lea rdi, [rel .create_path]
+    mov esi, 0o755
+    mov eax, LINUX_SYS_MKDIR
+    syscall
+    cmp rax, -LINUX_EEXIST
+    jne .bad_growth
+    lea rdi, [rel .create_path]
+    mov rsi, rsp
+    mov eax, LINUX_SYS_STAT
+    syscall
+    test eax, eax
+    jnz .bad_growth
+    cmp qword [rsp + 16], 2
+    jne .bad_growth
+    mov eax, [rsp + 24]
+    and eax, 0o170000
+    cmp eax, 0o040000
+    jne .bad_growth
     add rsp, 288
     jmp .verify_nested
 .bad_growth:

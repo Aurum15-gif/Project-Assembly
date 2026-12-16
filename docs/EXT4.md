@@ -277,3 +277,19 @@ file still pins its node and can read, write, truncate or report zero links
 via fstat. Recreating the name allocates a distinct node. Unlinked nodes and
 backing reservations are retained even after the last descriptor closes;
 there is no reclamation or disk writeback yet. AT_REMOVEDIR remains deferred.
+
+## M406 volatile directory creation
+
+`mkdir` and `mkdirat` create a pinned directory node through the same
+parent/name resolution and record insertion path as regular-file creation.
+Trailing separators are accepted. Existing final names (including symbolic
+links, dot and dot-dot) return EEXIST. The new node has mode S_IFDIR with
+ordinary permission bits masked by umask, filesystem ownership, two links,
+and a full initial directory block containing dot and dot-dot records.
+The parent link count increases; existing directory descriptors observe
+updated metadata. The child supports lookup, enumeration, chdir/fchdir,
+and creation of further children. Before any mutation, capacity is checked
+for both the child's block and any required parent relocation. Exhaustion
+returns ENOSPC without a partial creation. The 128-node, 16-block-directory,
+and 4 MiB shared arena limits remain. Special mode bits, permission
+checks, directory removal, reclamation and disk writeback remain deferred.

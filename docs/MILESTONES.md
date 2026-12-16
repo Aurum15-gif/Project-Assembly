@@ -429,3 +429,5 @@ Notes:
 | M404 | Grow full snapshot directories by a block, preserving directory cookies and rebasing child entries | [progress note](progress/assembly-m404-progress-info.txt) |
 
 | M405 | Unlink individual volatile file/symlink names while preserving hard links, directory cookies and open inode lifetime | [progress note](progress/assembly-m405-progress-info.txt) |
+
+| M406 | Create volatile directories with mkdir/mkdirat, dot records, parent link counts and atomic capacity checks | [progress note](progress/assembly-m406-progress-info.txt) |

@@ -55,7 +55,7 @@ ELF64_BOOTSTRAP_TEST_FILE_MARKER = b"Project Assembly: CPL3 ext4 open/read verif
 ELF64_BOOTSTRAP_TEST_FILE_VA = ELF64_BOOTSTRAP_TEST_HELLO_VA + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11
 ELF64_BOOTSTRAP_TEST_FILE_MARKER_VA = ELF64_BOOTSTRAP_TEST_FILE_VA + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH
 ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH = len(ELF64_BOOTSTRAP_TEST_FILE_MARKER)
-ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x800 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11 + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH + ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH + 0x700
+ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x800 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11 + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH + ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH + 0x780
 
 ELF64_PAGE_PLAN_FLAG_VALID = 1
 ELF64_PAGE_MAP_USER = 1 << 0
@@ -2123,7 +2123,7 @@ class BootstrapSyscallState:
             return linux_ext4_node_statx_bytes(node, self.root_block_size)
         return linux_ext4_node_stat_bytes(node, self.root_block_size)
 
-    def _snapshot_path_inode(self, address, dirfd, follow, readable_ranges, user_memory, *, parent=False):
+    def _snapshot_path_inode(self, address, dirfd, follow, readable_ranges, user_memory, *, parent=False, trim=False):
         path = bytearray()
         for offset in range(LINUX_PATH_MAX):
             pointer = address + offset
@@ -2150,9 +2150,15 @@ class BootstrapSyscallState:
                 return -LINUX_ENOTDIR
             start_inode = self.directories[base_kind[1]].inode
         if parent:
+            if trim:
+                path = path.rstrip(b"/")
+                if not path:
+                    return -LINUX_EEXIST
             prefix, _, name = bytes(path).rpartition(b"/")
             if not name:
                 return -LINUX_ENOENT
+            if len(name) > 255:
+                return -LINUX_ENAMETOOLONG
             parent_path = prefix or (b"/" if path.startswith(b"/") else b".")
             inode = ext4_namespace_lookup(self.namespace, start_inode, parent_path, follow=True,
                                           block_size=self.root_block_size)
@@ -2185,6 +2191,7 @@ class BootstrapSyscallState:
             if description.inode == node.inode:
                 description.size = len(node.data)
                 description.blocks = node.blocks
+                description.nlink = node.nlink
         self.snapshot_dirty = True
 
     def _unlink_snapshot_file(self, address, dirfd, readable_ranges, user_memory):
@@ -2216,7 +2223,7 @@ class BootstrapSyscallState:
                 return 0
         return -LINUX_ENOENT
 
-    def _create_snapshot_file(self, parent_inode, name, mode):
+    def _create_snapshot_file(self, parent_inode, name, mode, *, is_dir=False):
         parent = self.namespace[parent_inode]
         if parent.kind != 2:
             return -LINUX_ENOTDIR
@@ -2225,6 +2232,13 @@ class BootstrapSyscallState:
         inode = next((i for i in range(11, min(self.root_inode_count + 1, 11 + EXT4_CACHE_MAX_NODES))
                       if i not in self.namespace), None)
         if inode is None:
+            return -LINUX_ENOSPC
+        block = self.root_block_size
+        used = self.snapshot_used
+        if used is None:
+            used = sum((len(row.data) + block - 1) // block * block
+                       for row in self.namespace.values())
+        if is_dir and (used + block > EXT4_CACHE_BYTES or parent.nlink == 0xFFFFFFFF):
             return -LINUX_ENOSPC
         directory = bytearray(parent.data)
         needed = (len(name) + 11) & ~3
@@ -2248,17 +2262,30 @@ class BootstrapSyscallState:
             size = entry + length
             if size > EXT4_DIRECTORY_MAX_BLOCKS * length:
                 return -LINUX_ENOSPC
+            if is_dir and used + size + block > EXT4_CACHE_BYTES:
+                return -LINUX_ENOSPC
             error = self._resize_snapshot_file(parent_inode, size)
             if error:
                 return error
             parent = self.namespace[parent_inode]
             directory = bytearray(parent.data)
-        struct.pack_into("<IHBB", directory, entry, inode, length, len(name),
-                         int(self.root_dirent_has_filetype))
+        kind = 2 if is_dir else 1
+        filetype = kind if self.root_dirent_has_filetype else 0
+        struct.pack_into("<IHBB", directory, entry, inode, length, len(name), filetype)
         directory[entry + 8:entry + 8 + len(name)] = name
-        self.namespace[parent_inode] = replace(parent, data=bytes(directory))
-        node = Ext4Node(inode, parent_inode, name, 0o100000 | (mode & ~self.umask & 0o777),
-                        self.fsids[0], self.fsids[1], 1, 0, b"")
+        self._publish_snapshot_file(replace(parent, data=bytes(directory),
+                                            nlink=parent.nlink + int(is_dir)))
+        data = b""
+        if is_dir:
+            child = bytearray(block)
+            struct.pack_into("<IHBB", child, 0, inode, 12, 1, filetype)
+            child[8:9] = b"."
+            struct.pack_into("<IHBB", child, 12, parent_inode, block - 12, 2, filetype)
+            child[20:22] = b".."
+            data = bytes(child)
+            self.snapshot_used = (self.snapshot_used if self.snapshot_used is not None else used) + block
+        node = Ext4Node(inode, parent_inode, name, (0o040000 if is_dir else 0o100000) | (mode & ~self.umask & 0o777),
+                        self.fsids[0], self.fsids[1], 2 if is_dir else 1, len(data) // 512, data)
         self._publish_snapshot_file(node)
         return inode
 
@@ -2989,6 +3016,27 @@ class BootstrapSyscallState:
             if self.namespace[inode].kind != 1:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             return BootstrapSyscallResult(True, return_value=self._resize_snapshot_file(inode, arg1))
+        if syscall_number in (LINUX_SYS_MKDIR, LINUX_SYS_MKDIRAT) and self.namespace is not None:
+            if syscall_number == LINUX_SYS_MKDIRAT:
+                address, mode = arg1, arg2
+                dirfd = arg0 & 0xFFFFFFFF
+                if dirfd & 0x80000000:
+                    dirfd -= 0x100000000
+            else:
+                address, mode, dirfd = arg0, arg1, LINUX_AT_FDCWD
+            result = self._snapshot_path_inode(address, dirfd, True, readable_ranges, user_memory,
+                                               parent=True, trim=True)
+            if isinstance(result, int):
+                return BootstrapSyscallResult(True, return_value=result)
+            parent_inode, name = result
+            if self.namespace[parent_inode].kind != 2:
+                return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
+            existing = ext4_namespace_lookup(self.namespace, parent_inode, name, follow=False,
+                                             block_size=self.root_block_size)
+            if existing != -LINUX_ENOENT:
+                return BootstrapSyscallResult(True, return_value=existing if existing < 0 else -LINUX_EEXIST)
+            result = self._create_snapshot_file(parent_inode, name, mode, is_dir=True)
+            return BootstrapSyscallResult(True, return_value=min(result, 0))
         if syscall_number in (LINUX_SYS_UNLINK, LINUX_SYS_UNLINKAT) and self.namespace is not None:
             if syscall_number == LINUX_SYS_UNLINKAT:
                 flags = arg2 & 0xFFFFFFFF
