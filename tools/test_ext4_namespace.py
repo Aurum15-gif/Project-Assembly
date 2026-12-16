@@ -750,6 +750,14 @@ class NamespaceTests(unittest.TestCase):
         link_row = ext4_discover_symlink_row(nodes, 11, 14, **kwargs)
         self.assertEqual((file_row.references, link_row.references), (2, 2))
         self.assertEqual(one.references, 1)
+        self.assertEqual(ext4_reclaim_metadata_rows(nodes, set(), 128), 127)
+        self.assertEqual(list(nodes), [2])
+        self.assertTrue(ext4_namespace_inode_referenced(nodes, 13, **kwargs))
+        one = ext4_discover_directory_row(nodes, 2, 11, **kwargs)
+        self.assertIsNotNone(one)
+        nodes[11] = one
+        self.assertEqual(ext4_discover_regular_row(nodes, 11, 13, **kwargs).references, 2)
+        self.assertEqual(ext4_discover_symlink_row(nodes, 11, 14, **kwargs).references, 2)
         if self.native is None:
             return
 
@@ -800,6 +808,21 @@ class NamespaceTests(unittest.TestCase):
         discover_link.restype = c.c_void_p
         link_ptr = discover_link(context, one_ptr, 14)
         self.assertTrue(link_ptr)
+        self.assertEqual(ROW.unpack(c.string_at(link_ptr, ROW.size))[11], 2)
+        pins = (c.c_uint8 * 128)()
+        reclaim = self.library.ext4_reclaim_metadata_rows
+        reclaim.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32]
+        reclaim.restype = c.c_uint32
+        self.assertEqual(reclaim(context, pins, 128), 127)
+        self.assertEqual(c.c_uint32.from_address(one_ptr).value, 0)
+        self.assertEqual(referenced(context, 13), 1)
+        one_ptr = discover_dir(context, root, 11)
+        self.assertTrue(one_ptr)
+        file_ptr = discover_file(context, one_ptr, 13)
+        link_ptr = discover_link(context, one_ptr, 14)
+        self.assertTrue(file_ptr)
+        self.assertTrue(link_ptr)
+        self.assertEqual(ROW.unpack(c.string_at(file_ptr, ROW.size))[11], 2)
         self.assertEqual(ROW.unpack(c.string_at(link_ptr, ROW.size))[11], 2)
 
     def test_reclaim_unbacked_rows_preserves_live_slots(self):
