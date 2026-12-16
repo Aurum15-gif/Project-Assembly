@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (M462 durable regular-file timestamps)
+## Stage 6 status and next steps (M463 durable directory timestamps)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
 runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
@@ -338,8 +338,10 @@ done-when test. Work on the real gaps, in this order:
    timestamp writeback and crash consistency. M461 adds legacy utime, utimes
    and futimesat through the same volatile timestamp update path. M462
    persists atime, mtime and ctime for ordinary original regular files
-   through checked metadata-only publication. Next extend timestamp
-   writeback to other inode types and automatic timestamp changes.
+   through checked metadata-only publication. M463 extends this to original
+   directories with unchanged directory data, including sticky/setgid modes
+   and compatible ownership changes. Next extend timestamp writeback to
+   symlinks and automatic timestamp changes.
 3. **Processes.** `fork`/`vfork`/`clone` (copy or COW address space, fd table),
    `execve` of a static ELF from ext4 (reuse the Stage 4 loader), `wait4`/
    `waitid`, `exit_group` reaping, real pids, `getppid`.

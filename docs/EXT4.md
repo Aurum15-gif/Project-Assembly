@@ -1129,3 +1129,13 @@ may share the transaction. Reject unsupported layouts before any writes.
 Directory, symlink, newly created inode and mixed same-inode data/timestamp
 changes remain volatile. Automatic timestamps and crash atomicity remain
 unfinished.
+
+## M463 durable directory timestamps
+
+Extend the timestamp dirty bit and checksummed metadata-only transaction
+to original extent-backed directories. Permit sticky/setgid modes and
+compatible mode/owner changes, but exclude setuid directories, xattrs,
+short timestamp extensions and unrepresentable times. Preserve directory
+size, contents, links and allocation. Namespace changes remain volatile
+and prevent writeback, even when a timestamp change is also dirty.
+Symlink timestamps, automatic updates and crash atomicity remain deferred.

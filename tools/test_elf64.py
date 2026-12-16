@@ -2934,6 +2934,80 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.snapshot_disk_blocks, original)
         self.assertEqual(state.snapshot_disk_times[13], ((0, 0), (0, 0), (0, 0)))
 
+    def test_snapshot_durable_directory_timestamps(self) -> None:
+        from elf64_model import LINUX_SYS_SYNC
+        from ext4_model import ext4_build_namespace
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+
+        def mounted():
+            state = BootstrapSyscallState(monotonic_ns=123456789, boot_epoch_seconds=1700000000)
+            state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+            state.snapshot_disk_files = {11: (4096, (90,)), 13: (5, (20,))}
+            state.snapshot_disk_blocks = {90: blocks[11, 0], 20: blocks[13, 0]}
+            return state
+
+        def call(number, **kw):
+            return self._dispatch(state, syscall_number=number, **kw).return_value
+
+        def update(path, values, fd=LINUX_AT_FDCWD, flags=0):
+            return call(LINUX_SYS_UTIMENSAT, arg0=fd, arg1=0x1000, arg2=0x2000, arg3=flags,
+                        readable_ranges=((0x1000, 0x2000), (0x2000, 0x2020)),
+                        user_memory={0x1000: path + b"\0", 0x2000: struct.pack("<qqqq", *values)})
+
+        def directory_fd():
+            return call(LINUX_SYS_OPENAT, arg0=LINUX_AT_FDCWD, arg1=0x1000, arg2=0,
+                        readable_ranges=((0x1000, 0x2000),), user_memory={0x1000: b"/bin\0"})
+
+        state = mounted()
+        original = state.snapshot_disk_blocks.copy()
+        mappings = state.snapshot_disk_files.copy()
+        original_node = state.namespace[11]
+        dfd = directory_fd()
+        self.assertGreaterEqual(dfd, 0)
+        values = (-1, 999999999, 4294967296, 42)
+        expected = ((-1, 999999999), (4294967296, 42), (1700000000, 123456789))
+        self.assertEqual(update(b"/bin", values), 0)
+        self.assertEqual(state.snapshot_disk_times[11], (original_node.atime, original_node.mtime, original_node.ctime))
+        self.assertEqual(state.snapshot_time_dirty_inodes, {11})
+        self.assertEqual(state.snapshot_data_dirty_inodes, set())
+        self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=dfd, arg1=0o3775), 0)
+        self.assertEqual(call(LINUX_SYS_FCHOWN, arg0=dfd, arg1=1000, arg2=2000), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=dfd), 0)
+        self.assertEqual(state.snapshot_disk_times[11], expected)
+        self.assertEqual(state.snapshot_disk_modes[11], 0o043775)
+        self.assertEqual(state.snapshot_disk_owners[11], (1000, 2000))
+        self.assertEqual(state.snapshot_disk_files, mappings)
+        self.assertEqual(state.snapshot_disk_blocks, original)
+        self.assertEqual(state.namespace[11].nlink, original_node.nlink)
+        self.assertEqual(state.namespace[11].blocks, original_node.blocks)
+        self.assertFalse(state.snapshot_dirty)
+        self.assertEqual(update(b"", (0, 0x3ffffffe, 0, 0x3fffffff), fd=dfd, flags=0x1000), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=dfd), 0)
+        self.assertEqual(state.snapshot_disk_times[11], (expected[0], expected[2], expected[2]))
+        self.assertEqual(state.snapshot_disk_blocks, original)
+        # Reject unsupported layouts before publishing any dirty inode.
+        for extra, xattr in ((12, False), (32, True)):
+            state = mounted()
+            state.snapshot_disk_time_extra_isize[11] = extra
+            if xattr:
+                state.snapshot_disk_xattr_inodes.add(11)
+            self.assertEqual(update(b"/bin/busybox", values), 0)
+            self.assertEqual(update(b"/bin", values), 0)
+            self.assertEqual(call(LINUX_SYS_SYNC), -LINUX_EOPNOTSUPP)
+            self.assertEqual(state.snapshot_disk_times[13], ((0, 0), (0, 0), (0, 0)))
+            self.assertEqual(state.snapshot_disk_times[11], ((0, 0), (0, 0), (0, 0)))
+            self.assertEqual(state.snapshot_disk_blocks, original)
+        state = mounted()
+        self.assertEqual(update(b"/bin", values), 0)
+        self.assertEqual(call(LINUX_SYS_MKDIR, arg0=0x1000, arg1=0o755,
+                              readable_ranges=((0x1000, 0x2000),),
+                              user_memory={0x1000: b"/bin/newdir\0"}), 0)
+        self.assertEqual(call(LINUX_SYS_SYNC), -LINUX_EOPNOTSUPP)
+        self.assertEqual(state.snapshot_disk_times[11], ((0, 0), (0, 0), (0, 0)))
+        self.assertEqual(state.snapshot_disk_blocks, original)
+
     def test_snapshot_bounded_writes(self) -> None:
         from ext4_model import ext4_build_namespace
         from test_ext4_lookup import tree
