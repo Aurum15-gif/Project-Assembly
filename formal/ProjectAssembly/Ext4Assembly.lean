@@ -3,7 +3,7 @@ import ProjectAssembly.Ext4Dirent
 namespace ProjectAssembly.Ext4
 
 /-- The modulus used by 32-bit general-purpose register writes. -/
-def word32Modulus : Nat := 2 ^ 32
+def word32Modulus : Nat := 4294967296
 
 /-- x86-64 writes to a 32-bit register keep the low 32 bits and clear the high half. -/
 def truncate32 (value : Nat) : Nat :=
@@ -62,18 +62,20 @@ theorem sub32_of_no_borrow {left right : Nat}
     (hRight : right ≤ left) :
     sub32 left right = left - right := by
   unfold sub32 truncate32 word32Modulus
+  change left < 4294967296 at hLeft
   have hArithmetic :
-      left + 2 ^ 32 - right = (left - right) + 2 ^ 32 := by omega
+      left + 4294967296 - right = (left - right) + 4294967296 := by omega
+  have hDifference : left - right < 4294967296 := by omega
   rw [hArithmetic]
-  simp [Nat.add_mod, Nat.mod_eq_of_lt (by omega : left - right < 2 ^ 32)]
+  simp [Nat.mod_eq_of_lt hDifference]
 
 theorem cmovaAfterUnsignedCompare_eq_min (destination source : Nat) :
     cmovaAfterUnsignedCompare destination source = min destination source := by
   unfold cmovaAfterUnsignedCompare
-  by_cases h : destination ≤ source
-  · simp [Nat.min_def, h]
-  · have h' : source < destination := by omega
-    simp [Nat.min_def, h, h']
+  by_cases h : destination > source
+  · rw [if_pos h, Nat.min_eq_right (by omega)]
+  · have hLe : destination ≤ source := by omega
+    rw [if_neg h, Nat.min_eq_left hLe]
 
 theorem supportedDirectoryMask_eq_mod (offset blockSize : Nat)
     (hBlock : blockSize = 1024 ∨ blockSize = 2048 ∨ blockSize = 4096) :
@@ -104,12 +106,8 @@ theorem ext4RemainingInBlockInstructions_refines
   have hBlockLt : blockSize < word32Modulus := by
     rcases hBlock with h | h | h <;> omega
   have hMaskLt : blockSize - 1 < word32Modulus := by omega
-  have hDirectoryLt : directorySize < word32Modulus := by
-    unfold word32Modulus
-    omega
-  have hOffsetLt : offset < word32Modulus := by
-    unfold word32Modulus
-    omega
+  have hDirectoryLt : directorySize < word32Modulus := by omega
+  have hOffsetLt : offset < word32Modulus := by omega
   have hMask := supportedDirectoryMask_eq_mod offset blockSize hBlock
   have hAnd : and32 (blockSize - 1) offset = offset % blockSize := by
     rw [and32_of_mask_lt (blockSize - 1) offset hOffsetLt]
@@ -119,7 +117,7 @@ theorem ext4RemainingInBlockInstructions_refines
     Nat.mod_lt offset hBlockPositive
   have hBlockSub := sub32_of_no_borrow hBlockLt (Nat.le_of_lt hWithinBlock)
   have hDirectorySub := sub32_of_no_borrow hDirectoryLt hOffset
-  unfold ext4RemainingInBlockInstructions
+  dsimp only [ext4RemainingInBlockInstructions]
   rw [truncate32_of_lt hMaskLt, hAnd, hBlockSub, hDirectorySub,
     cmovaAfterUnsignedCompare_eq_min]
   exact Nat.min_comm _ _
