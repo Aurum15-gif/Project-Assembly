@@ -130,17 +130,17 @@ def main() -> None:
         # READY requires that probe to return normally as well as mount success.
         boot(image, "nested", inodes=6)
         # Inspect the QEMU-owned disk copy, not the original fixture. The
-        # CPL3 probe leaves a cross-block change durable and preserves the tail.
+        # CPL3 extends the file by one byte in its allocated final block.
         disk = nvme_image_path(BUILD / "ext4-test" / "nested")
         result = subprocess.run(
             ["debugfs", "-R", "cat /lost+found/nested/payload", str(disk)],
             check=True, capture_output=True, timeout=15,
         )
-        expected = b"A" * (BLOCK_SIZE - 2) + b"XY123" + b"B" * (BLOCK_SIZE - 3) + b"end"
+        expected = b"A" * BLOCK_SIZE + b"B" * (BLOCK_SIZE - 2) + b"XY1234"
         if result.stdout != expected:
             raise RuntimeError("nested mapped-file disk readback differs from expected bytes")
         subprocess.run(["e2fsck", "-fn", str(disk)], check=True, timeout=30, capture_output=True)
-        print("M423 nested mapped-file persistence and filesystem check passed")
+        print("M424 nested tail-resize persistence and filesystem check passed")
         if args.writeback_only:
             return
         with image.open("r+b") as stream:
