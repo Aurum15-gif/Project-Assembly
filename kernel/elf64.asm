@@ -3277,9 +3277,9 @@ kernel_elf64_test_image:
     syscall
     test eax, eax
     jnz .bad_nested_file
-    cmp qword [rsp + 0x30], 16383
+    cmp qword [rsp + 0x30], 8194
     jne .bad_nested_file
-    cmp qword [rsp + 0x40], 32
+    cmp qword [rsp + 0x40], 24
     jne .bad_nested_file
     ; NULL pathname + AT_EMPTY_PATH must write the descriptor's actual stat.
     mov edi, r14d
@@ -3291,7 +3291,7 @@ kernel_elf64_test_image:
     syscall
     test eax, eax
     jnz .bad_nested_file
-    cmp qword [rsp + 0x30], 16383
+    cmp qword [rsp + 0x30], 8194
     jne .bad_nested_file
     ; Read the shortened extent tail, clipping at EOF.
     mov edi, r14d
@@ -3299,7 +3299,7 @@ kernel_elf64_test_image:
     mov edx, LINUX_SEEK_END
     mov eax, LINUX_SYS_LSEEK
     syscall
-    cmp rax, 16378
+    cmp rax, 8189
     jne .bad_nested_file
     mov edi, r14d
     mov rsi, rsp
@@ -3308,9 +3308,9 @@ kernel_elf64_test_image:
     syscall
     cmp eax, 5
     jne .bad_nested_file
-    cmp dword [rsp], 0
+    cmp dword [rsp], 0x65424242
     jne .bad_nested_file
-    cmp byte [rsp + 4], 'X'
+    cmp byte [rsp + 4], 'n'
     jne .bad_nested_file
     mov edi, r14d
     mov eax, LINUX_SYS_CLOSE
@@ -3536,7 +3536,7 @@ kernel_elf64_test_image:
     db 'X'
 .write_original:
     db 'O'
-    ; M428: append across two new logical blocks, sync and release the tail.
+    ; M429: append across two new blocks, sync and release both.
 .verify_mapped_writeback:
     lea rdi, [rel .nested_link_path]
     mov esi, LINUX_O_RDWR
@@ -3562,7 +3562,7 @@ kernel_elf64_test_image:
     test eax, eax
     jnz .bad_snapshot_write
     mov edi, r12d
-    mov esi, 16383
+    mov esi, 8194
     mov eax, LINUX_SYS_FTRUNCATE
     syscall
     test eax, eax

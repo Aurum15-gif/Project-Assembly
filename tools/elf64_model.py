@@ -2277,24 +2277,27 @@ class BootstrapSyscallState:
                     return unsupported()
                 blocks = (new_size + block_size - 1) // block_size
                 if blocks < len(physical):
-                    # Release exactly one mapped final block in one inode.
+                    # Release a contiguous logical suffix of mapped blocks
+                    # in one inode, using a private plan before any disk I/O.
+                    tail = physical[blocks:]
                     if (block_size != 4096 or self.snapshot_disk_free_blocks is None
-                            or allocation_inode is not None or len(physical) - blocks != 1
-                            or physical[-1] is None):
+                            or allocation_inode is not None or None in tail):
                         return unsupported()
                     runs = sum(p is not None and
                                (i == 0 or physical[i - 1] is None or physical[i - 1] + 1 != p)
                                for i, p in enumerate(physical))
                     if runs > 4:
                         return unsupported()
-                    block = physical[-1]
-                    if (block <= 1 or block in self.snapshot_disk_free_blocks
-                            or block not in self.snapshot_disk_blocks
-                            or block in physical[:-1] or block in seen
-                            or node.blocks < 8):
+                    if node.blocks < 8 * len(tail):
                         return bad()
+                    for block in reversed(tail):
+                        if (block <= 1 or block in self.snapshot_disk_free_blocks
+                                or block not in self.snapshot_disk_blocks
+                                or block in physical[:blocks] or block in seen
+                                or block in released):
+                            return bad()
+                        released.add(block)
                     allocation_inode = ino
-                    released.add(block)
                     physical = physical[:blocks]
                 else:
                     physical = physical + (None,) * (blocks - len(physical))

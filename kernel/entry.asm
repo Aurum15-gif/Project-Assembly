@@ -5867,9 +5867,9 @@ ext4_group0_checksum:
 
 ; Stage a block change in the private single-group allocation transaction.
 ; RDI=validated inode, ESI=logical block, EDX=0 append or 1 release final block.
-; RAX=physical block/-errno. Release is exclusive to one block per sync.
+; RAX=physical block/-errno. Only one inode and direction per transaction.
 ; On the first request, copy its inline extent leaf and verify disk metadata.
-; Later allocation requests use the staged bitmap, counters and leaf.
+; Later requests use the staged bitmap, counters and leaf.
 ext4_alloc_prepare:
     push rbp
     push r12
@@ -5898,6 +5898,8 @@ ext4_alloc_prepare:
     cmp dword [rsp], 0
     jne .release_bounds
     mov eax, [rel ext4_alloc_count]
+    test eax, eax
+    js .unsupported
     cmp eax, EXT4_CACHE_BYTES / 4096
     jae .unsupported
     inc eax
@@ -5908,10 +5910,18 @@ ext4_alloc_prepare:
     jne .reuse_metadata
     jmp .load_metadata
 .release_bounds:
-    cmp dword [rel ext4_alloc_count], 0
-    jne .unsupported
-    cmp dword [r12 + EXT4_INODE_BLOCKS_LO], 8
+    mov eax, [rel ext4_alloc_count]
+    test eax, eax
+    jg .unsupported
+    neg eax
+    cmp eax, EXT4_CACHE_BYTES / 4096
+    jae .unsupported
+    inc eax
+    shl eax, 3
+    cmp [r12 + EXT4_INODE_BLOCKS_LO], eax
     jb .bad
+    cmp dword [rel ext4_alloc_count], 0
+    jne .reuse_metadata
 .load_metadata:
     ; The mapper validated the complete depth-zero leaf before this call.
     mov rsi, rdi
@@ -6155,8 +6165,11 @@ ext4_alloc_prepare:
 .released:
     inc word [r12 + EXT4_BG_FREE_BLOCKS_LO]
     inc dword [rbp + EXT4_SB_FREE_BLOCKS_LO]
-    mov dword [rel ext4_alloc_count], -1
-    mov [rel ext4_release_block], r15
+    mov eax, [rel ext4_alloc_count]
+    neg eax
+    lea rdx, [rel ext4_release_blocks]
+    mov [rdx + rax * 8], r15
+    dec dword [rel ext4_alloc_count]
 .checksum_metadata:
     ; Recompute checksums over all staged allocation metadata.
     mov eax, [rel ext4_checksum_seed]
@@ -6288,7 +6301,6 @@ ext4_snapshot_sync:
     ja .bad
     mov dword [rel ext4_alloc_count], 0
     mov dword [rel ext4_alloc_row], -1
-    mov qword [rel ext4_release_block], 0
     lea rdi, [rel ext4_resize_plan]
     xor eax, eax
     mov ecx, EXT4_CACHE_MAX_NODES * 2
@@ -6384,7 +6396,7 @@ ext4_snapshot_sync:
     mov eax, [rdx + 8]
     cmp eax, [rdx + 12]
     jbe .size_ready
-    ; A nonzero shrink may remove exactly one logical block.
+    ; Stage removed initialized logical blocks from EOF backwards.
     mov ecx, [rel ext4_block_size]
     lea eax, [rax + rcx - 1]
     mov esi, [rdx + 12]
@@ -6396,22 +6408,21 @@ ext4_snapshot_sync:
     je .size_ready
     cmp dword [rel ext4_block_size], 4096
     jne .unsupported_saved
-    sub eax, esi
-    cmp eax, 4096
-    jne .unsupported_saved
     cmp dword [rel ext4_alloc_count], 0
     jne .unsupported_saved
-    ; Validate the removed mapping through the ordinary extent mapper.
+    mov r15d, eax
+    shr r15d, 12
+.release_next:
+    dec r15d
+    ; Validate the original mapping; the private leaf shrinks separately.
     mov rdi, r14
-    shr esi, 12
+    mov esi, r15d
     call ext4_inode_map_block
     test rax, rax
     js .bad
     jz .unsupported_saved
     mov rdi, r14
-    mov esi, [rbp + EXT4_NODE.size]
-    add esi, 4095
-    shr esi, 12
+    mov esi, r15d
     mov edx, 1
     call ext4_alloc_prepare
     cmp rax, -LINUX_EOPNOTSUPP
@@ -6419,6 +6430,11 @@ ext4_snapshot_sync:
     test rax, rax
     jle .bad
     mov [rel ext4_alloc_row], r12d
+    mov eax, [rbp + EXT4_NODE.size]
+    add eax, 4095
+    shr eax, 12
+    cmp r15d, eax
+    ja .release_next
 .size_ready:
     xor r15d, r15d                     ; byte offset within the file
 .preflight_block:
@@ -6535,7 +6551,7 @@ ext4_snapshot_sync:
     jmp .preflight_row
 .preflight_done:
     test r13d, r13d
-    jz .metadata_start                 ; a wholly sparse file needs no data I/O
+    jz .check_resize_blocks            ; still validate inode destinations
     ; Check allocation metadata against all data destinations.
     cmp dword [rel ext4_alloc_count], 0
     je .check_resize_blocks
@@ -6547,9 +6563,19 @@ ext4_snapshot_sync:
     jbe .bad
     cmp [rdi], rax
     je .bad
-    mov rdx, [rel ext4_release_block]
-    cmp [rdi], rdx
+    mov edx, [rel ext4_alloc_count]
+    test edx, edx
+    jns .next_alloc_alias
+    neg edx
+    lea r8, [rel ext4_release_blocks]
+.check_released_data:
+    mov r9, [r8]
+    cmp [rdi], r9
     je .bad
+    add r8, 8
+    dec edx
+    jnz .check_released_data
+.next_alloc_alias:
     add rdi, 24
     dec ecx
     jnz .check_alloc_alias
@@ -6567,9 +6593,20 @@ ext4_snapshot_sync:
     jbe .bad
     cmp rax, [rel ext4_alloc_bitmap_block]
     je .bad
-    cmp rax, [rel ext4_release_block]
+    mov ecx, [rel ext4_alloc_count]
+    test ecx, ecx
+    jns .check_inode_data
+    neg ecx
+    lea r8, [rel ext4_release_blocks]
+.check_released_inode:
+    cmp rax, [r8]
     je .bad
+    add r8, 8
+    dec ecx
+    jnz .check_released_inode
 .check_inode_data:
+    test r13d, r13d
+    jz .next_inode_block
     lea rdi, [rel ext4_writeback_plan]
     mov ecx, r13d
 .check_inode_alias:
@@ -6582,6 +6619,8 @@ ext4_snapshot_sync:
     add rdx, 16
     dec r15d
     jnz .check_inode_block
+    test r13d, r13d
+    jz .metadata_start
     lea r12, [rel ext4_writeback_plan]
 .write_block:
     mov r14, [r12]
@@ -19295,11 +19334,11 @@ ext4_resize_plan:
 ext4_alloc_bitmap_block:
     resq 1
 ext4_alloc_count:
-    resd 1                             ; signed block delta: -1 releases one
+    resd 1                             ; signed cumulative block delta
 ext4_alloc_row:
     resd 1
-ext4_release_block:
-    resq 1
+ext4_release_blocks:
+    resq EXT4_CACHE_BYTES / 4096
 ext4_alloc_leaf:
     resb EXT4_EXT_HEADER_SIZE + EXT4_EXTENT_ROOT_MAX * EXT4_EXTENT_SIZE
 ext4_snapshot_free_blocks:

@@ -130,13 +130,13 @@ def main() -> None:
         # READY requires that probe to return normally as well as mount success.
         boot(image, "nested", inodes=6)
         # Inspect the QEMU-owned disk copy, not the original fixture. The
-        # CPL3 appends two initialized blocks, then releases the final one.
+        # CPL3 appends two initialized blocks, then releases both.
         disk = nvme_image_path(BUILD / "ext4-test" / "nested")
         result = subprocess.run(
             ["debugfs", "-R", "cat /lost+found/nested/payload", str(disk)],
             check=True, capture_output=True, timeout=15,
         )
-        expected = b"A" * BLOCK_SIZE + b"B" * BLOCK_SIZE + b"end" + b"\0" * (2 * BLOCK_SIZE - 5) + b"X"
+        expected = b"A" * BLOCK_SIZE + b"B" * BLOCK_SIZE + b"en"
         if result.stdout != expected:
             raise RuntimeError("nested mapped-file disk readback differs from expected bytes")
         path = "/lost+found/nested/payload"
@@ -148,33 +148,37 @@ def main() -> None:
             return int(result.stdout)
         if [mapping(disk, i) for i in range(3)] != [mapping(image, i) for i in range(3)]:
             raise RuntimeError("sparse growth changed the original physical mapping")
-        retained = mapping(disk, 3)
-        released = retained + 1  # M427 chose consecutive first free blocks.
-        if retained <= 0 or mapping(disk, 4) or any(mapping(image, i) for i in (3, 4)):
-            raise RuntimeError("expected a retained allocation and an unmapped released tail")
+        if any(mapping(volume, i) for volume in (image, disk) for i in (3, 4)):
+            raise RuntimeError("both appended logical blocks must be unmapped")
         def free_blocks(volume):
             with volume.open("rb") as stream:
                 stream.seek(1024 + 12)
                 return struct.unpack("<I", stream.read(4))[0]
-        if free_blocks(disk) != free_blocks(image) - 1:
-            raise RuntimeError("allocation/release did not consume exactly one net free block")
+        if free_blocks(disk) != free_blocks(image):
+            raise RuntimeError("both appended blocks must return to the free count")
         def allocated(volume, block):
             data = volume.read_bytes()
             bitmap, = struct.unpack_from("<I", data, BLOCK_SIZE)
             return bool(data[bitmap * BLOCK_SIZE + block // 8] & (1 << (block % 8)))
-        if (allocated(image, retained) or allocated(image, released)
-                or not allocated(disk, retained) or allocated(disk, released)):
-            raise RuntimeError("incorrect retained/released allocation bitmap bits")
+        original = image.read_bytes()
+        total, = struct.unpack_from("<I", original, 1024 + 4)
+        bitmap, = struct.unpack_from("<I", original, BLOCK_SIZE)
+        free = [b for b in range(2, total)
+                if not original[bitmap * BLOCK_SIZE + b // 8] & (1 << (b % 8))]
+        released = free[:2]
+        if len(released) != 2 or any(allocated(disk, b) for b in released):
+            raise RuntimeError("incorrect released allocation bitmap bits")
         with disk.open("rb") as stream:
-            # Released data is not wiped; these bytes demonstrate that the
-            # earlier two-block allocation really initialized both blocks.
-            for block, contents in ((retained, b"\0" * (BLOCK_SIZE - 2) + b"X\0"),
-                                    (released, b"12" + b"\0" * (BLOCK_SIZE - 2))):
+            # Freed data is not wiped: verify both blocks were initialized
+            # before the two-block release, and the retained tail is zeroed.
+            for block, contents in ((released[0], b"\0" * (BLOCK_SIZE - 2) + b"XY"),
+                                    (released[1], b"12" + b"\0" * (BLOCK_SIZE - 2)),
+                                    (mapping(disk, 2), b"en" + b"\0" * (BLOCK_SIZE - 2))):
                 stream.seek(block * BLOCK_SIZE)
                 if stream.read(BLOCK_SIZE) != contents:
                     raise RuntimeError("allocated block initialization or shrink tail mismatch")
         subprocess.run(["e2fsck", "-fn", str(disk)], check=True, timeout=30, capture_output=True)
-        print("M428 allocation, tail release, bitmap, counters and filesystem check passed")
+        print("M429 multi-block release, bitmap, counters and filesystem check passed")
         if args.writeback_only:
             return
         with image.open("r+b") as stream:
