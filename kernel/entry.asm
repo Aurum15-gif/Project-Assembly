@@ -6486,11 +6486,11 @@ ext4_alloc_prepare:
     ; needs one new external index. Never grow the tree twice per sync.
     cmp byte [rel ext4_alloc_new_leaf], 0
     jne .unsupported
-    ; A single existing external parent can grow until its index is full.
+    ; The authenticated rightmost external parent can grow until full.
+    ; Its child slots and physical address are reserved separately from
+    ; earlier parents in the metadata address array.
     cmp word [rel ext4_alloc_leaf + 6], 2
     jne .new_leaf_space
-    cmp word [rel ext4_alloc_leaf + 2], 1
-    jne .unsupported
     cmp word [rel ext4_alloc_parent + 2], 340
     jae .unsupported
 .new_leaf_space:

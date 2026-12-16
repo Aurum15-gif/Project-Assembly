@@ -2397,6 +2397,7 @@ class BootstrapSyscallState:
                     rightmost_key = 0
                     parent = self.snapshot_disk_index_parents.get(ino)
                     multi_parent = isinstance(parent, tuple)
+                    rightmost_children = 0
                     if parent is not None:
                         if not isinstance(leaf, tuple):
                             return unsupported()
@@ -2409,14 +2410,18 @@ class BootstrapSyscallState:
                                     or parent_keys[0] != leaf_keys[0]
                                     or any(key not in leaf_keys for key in parent_keys)):
                                 return bad()
+                            # The last parent can contain a newly staged child
+                            # beyond the original EOF on a subsequent append.
                             if any(sum(lo <= key < hi for key in leaf_keys) > 340
-                                   for lo, hi in zip(parent_keys, parent_keys[1:] + [len(original)])):
+                                   for lo, hi in zip(parent_keys, parent_keys[1:] + [len(resize_plan[ino][1])])):
                                 return unsupported()
+                            rightmost_children = sum(key >= parent_keys[-1] for key in leaf_keys)
                             parents = tuple(b for _, b in parent)
                         else:
                             parents = (parent,)
                             if not 1 <= len(leaf) <= 340:
                                 return unsupported()
+                            rightmost_children = len(leaf)
                         if any(b <= 1 or b in original or b in leaf_addresses
                                or b not in self.snapshot_disk_blocks
                                or b in self.snapshot_disk_free_blocks
@@ -2455,7 +2460,7 @@ class BootstrapSyscallState:
                     if runs > (340 if leaf is not None else 4):
                         # At most one new leaf and, when promoting a
                         # full depth-one root, one external parent.
-                        if ino in new_leaves or multi_parent or (parent is not None and len(children) == 340):
+                        if ino in new_leaves or (parent is not None and rightmost_children == 340):
                             return unsupported()
                         candidates = available - {block}
                         if not candidates:

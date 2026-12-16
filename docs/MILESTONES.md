@@ -507,3 +507,5 @@ Notes:
 | M443 | Release tails across a single-parent depth-two extent tree, including full collapse | [progress note](progress/assembly-m443-progress-info.txt) |
 
 | M444 | Append within the rightmost leaf of a multiple-parent depth-two extent tree | [progress note](progress/assembly-m444-progress-info.txt) |
+
+| M445 | Grow the last existing parent in a multiple-parent depth-two extent tree | [progress note](progress/assembly-m445-progress-info.txt) |
