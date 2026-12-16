@@ -33,3 +33,12 @@ Validation on the M502 PR head is pending. The preceding M501 implementation
 baseline passed Native build and full UEFI/QEMU validation in run 49903410554;
 the M502 proof build and axiom audit must pass on the new exact head before
 this milestone can be considered validated.
+
+First M502 CI run 49906219482: Lean 4.37.0 build and the 220-declaration
+axiom audit passed. Native assembly/link, UEFI/QEMU boot, ext4, init-script,
+CPL3, NMI, machine-check, and double-fault checks also passed. The final
+required-outcome gate failed because the new Auto-merge tests passed the
+entire sequence of mocked API responses as one queue item rather than separate
+responses. The script correctly made the additional check-runs request; the
+test fixtures now enqueue pull-request, proof-check, and merge responses
+separately. Fresh full validation is required.
