@@ -3541,9 +3541,21 @@ kernel_elf64_test_image:
     js .bad_snapshot_write
     mov r12d, eax
     mov edi, eax
+    mov rsi, rsp
+    push byte LINUX_SYS_FSTAT
+    pop rax
+    syscall
+    test eax, eax
+    jnz .bad_snapshot_write
+    mov r10d, 20478
+    cmp dword [rsp + 48], 339 * 4096
+    jb .mapped_append
+    mov r10d, [rsp + 48]
+    add r10d, 4094
+.mapped_append:
+    mov edi, r12d
     lea rsi, [rel .allocated_bytes]
     mov edx, 4
-    mov r10d, 20478
     mov eax, LINUX_SYS_PWRITE64
     syscall
     cmp eax, 4
@@ -3564,6 +3576,8 @@ kernel_elf64_test_image:
     syscall
     test eax, eax
     jnz .bad_snapshot_write
+    cmp dword [rsp + 48], 339 * 4096
+    jae .close_mapped_writeback
     xor esi, esi
     cmp byte [rsp + 0x40], 40
     je .truncate_mapped

@@ -3179,6 +3179,41 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.snapshot_disk_index_leaves, {})
         self.assertEqual(state.namespace[13].blocks, 0)
         self.assertEqual(state.snapshot_disk_free_blocks, {20, 42, 31, 80, 82, 84, 86})
+        # M439: a full 340-run external leaf receives a new rightmost
+        # sibling. Additional appends use that staged leaf.
+        for count, free, expected in ((340, {1000, 1002, 1004}, 0),
+                                      (340, {1000}, -LINUX_ENOSPC),
+                                      (339, {1000, 1002, 1004}, 0)):
+            state = mounted()
+            mapped = tuple(100 + 2 * i for i in range(count))
+            payload = b"A" * (4096 * count)
+            state.namespace[13] = replace(state.namespace[13], data=payload, blocks=8 * (count + 1))
+            state.snapshot_disk_files[13] = (len(payload), mapped)
+            state.snapshot_disk_index_leaves = {13: 60}
+            state.snapshot_disk_blocks = {b: b"A" * 4096 for b in mapped}
+            state.snapshot_disk_blocks.update({60: b"L" * 4096, 70: b"ok\n" + bytes(4093)})
+            state.snapshot_disk_free_blocks = free.copy()
+            fd = op(b"/bin/busybox")
+            self.assertEqual(write(fd, b"XY12", len(payload) + 4094), 4)
+            before = state.snapshot_disk_blocks.copy()
+            self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), expected)
+            if expected:
+                self.assertEqual(state.snapshot_disk_blocks, before)
+                self.assertEqual(state.snapshot_disk_free_blocks, free)
+                self.assertEqual(state.snapshot_disk_index_leaves, {13: 60})
+                continue
+            new_leaf = 1002 if count == 340 else 1004
+            second_data = 1004 if count == 340 else 1002
+            self.assertEqual(state.snapshot_disk_files[13], (len(payload) + 4098, mapped + (1000, second_data)))
+            self.assertEqual(state.snapshot_disk_index_leaves, {13: ((0, 60), (340, new_leaf))})
+            self.assertEqual(state.snapshot_disk_blocks[60], before[60])
+            self.assertEqual(state.namespace[13].blocks, 8 * (count + 4))
+            self.assertEqual(state.snapshot_disk_free_blocks, set())
+            self.assertEqual(state.snapshot_disk_blocks[second_data][:2], b"12")
+            self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=340 * 4096), 0)
+            self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+            self.assertEqual(state.snapshot_disk_index_leaves, {13: 60})
+            self.assertEqual(state.namespace[13].blocks, 8 * 341)
         # A separate run is valid when the original inode has spare slots.
         state = mounted()
         state.snapshot_disk_files[13] = (8195, (20, 21, 22))

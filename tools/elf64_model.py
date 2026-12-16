@@ -2252,6 +2252,7 @@ class BootstrapSyscallState:
         allocation_inode = None
         allocations = set()
         new_leaves = {}
+        staged_roots = {}
         released = set()
         changed_roots = {}
         seen = set()
@@ -2364,14 +2365,15 @@ class BootstrapSyscallState:
                             or (allocation_inode is not None and allocation_inode != ino)
                             or logical < len(original) or new_size <= size):
                         return unsupported()
-                    leaf = new_leaves.get(ino, self.snapshot_disk_index_leaves.get(ino))
+                    leaf = staged_roots.get(ino, self.snapshot_disk_index_leaves.get(ino))
                     rightmost_key = 0
                     if isinstance(leaf, tuple):
                         if not 2 <= len(leaf) <= 4:
                             return unsupported()
                         keys = [key for key, _ in leaf]
+                        staged = resize_plan[ino][1]
                         if keys != sorted(set(keys)) or any(
-                                key < 0 or key >= len(original) or original[key] is None for key in keys):
+                                key < 0 or key >= len(staged) or staged[key] is None for key in keys):
                             return bad()
                         if any(p is not None for p in original[:keys[0]]):
                             return bad()
@@ -2395,9 +2397,10 @@ class BootstrapSyscallState:
                                (i == rightmost_key or updated[i - 1] is None or updated[i - 1] + 1 != p)
                                for i, p in enumerate(updated) if i >= rightmost_key)
                     if runs > (340 if leaf is not None else 4):
-                        if leaf is not None:
+                        # One new metadata block per transaction; a full
+                        # depth-one root still cannot grow another level.
+                        if ino in new_leaves or len(children) == 4:
                             return unsupported()
-                        # A full inline root needs one additional free block.
                         candidates = available - {block}
                         if not candidates:
                             return -LINUX_ENOSPC
@@ -2406,6 +2409,13 @@ class BootstrapSyscallState:
                                 metadata in self.snapshot_disk_blocks):
                             return bad()
                         new_leaves[ino] = metadata
+                        if leaf is None:
+                            staged_roots[ino] = metadata
+                        elif isinstance(leaf, tuple):
+                            staged_roots[ino] = leaf + ((logical, metadata),)
+                        else:
+                            first = next(i for i, p in enumerate(updated) if p is not None)
+                            staged_roots[ino] = ((first, leaf), (logical, metadata))
                         allocations.add(metadata)
                         leaf_blocks.add(metadata)
                     allocation_inode = ino
@@ -2436,7 +2446,7 @@ class BootstrapSyscallState:
             for ino, leaf in new_leaves.items():
                 # Model the reserved metadata block and published topology.
                 self.snapshot_disk_blocks[leaf] = bytes(block_size)
-                self.snapshot_disk_index_leaves[ino] = leaf
+                self.snapshot_disk_index_leaves[ino] = staged_roots[ino]
             ino = allocation_inode
             self._publish_snapshot_file(replace(self.namespace[ino],
                                                 blocks=self.namespace[ino].blocks + 8 * len(allocations)),

@@ -6320,10 +6320,15 @@ ext4_alloc_prepare:
     movzx eax, word [r8 + 4]
     cmp r9d, eax
     jb .append_slot
-    ; Promote a full inline root into one newly allocated external leaf.
-    ; Existing external leaf overflow is still unsupported.
-    cmp qword [rel ext4_alloc_leaf_block], 0
+    ; Promote an inline root or add a rightmost indexed child. Bound each
+    ; append transaction to one new metadata block.
+    cmp byte [rel ext4_alloc_new_leaf], 0
     jne .unsupported
+    cmp qword [rel ext4_alloc_leaf_block], 0
+    je .new_leaf_space
+    cmp word [rel ext4_alloc_leaf + 2], EXT4_EXTENT_ROOT_MAX
+    jae .unsupported
+.new_leaf_space:
     ; The current free candidate is data. Reserve another free block for
     ; the leaf, respecting the reserved pool and the inode sector limit.
     mov eax, [rbp + EXT4_SB_RESERVED_BLOCKS_LO]
@@ -6355,11 +6360,14 @@ ext4_alloc_prepare:
     ; The ordinary alias preflight also checks the newly reserved leaf.
     bts dword [rdi], r10d
     jc .bad
-    mov [rel ext4_alloc_leaf_block], r10
-    mov [rel ext4_alloc_index_blocks], r10
+    mov byte [rel ext4_alloc_new_leaf], 1
     dec word [r12 + EXT4_BG_FREE_BLOCKS_LO]
     dec dword [rbp + EXT4_SB_FREE_BLOCKS_LO]
     inc dword [rel ext4_alloc_count]
+    cmp qword [rel ext4_alloc_leaf_block], 0
+    jne .grow_index
+    mov [rel ext4_alloc_leaf_block], r10
+    mov [rel ext4_alloc_index_blocks], r10
     ; Initialize the complete new metadata block, then copy the old leaf.
     lea rdi, [rel ext4_alloc_external]
     xor eax, eax
@@ -6389,6 +6397,34 @@ ext4_alloc_prepare:
     mov ecx, 8
     call ext4_crc32c
     mov [rel ext4_alloc_leaf_seed], eax
+    jmp .new_leaf_ready
+.grow_index:
+    ; Keep the old full leaf, including any staged appends in this sync.
+    ; Its first key is unchanged; the new rightmost index starts at R13.
+    mov rax, [rel ext4_alloc_leaf_block]
+    mov [rel ext4_alloc_previous_leaf_block], rax
+    mov [rel ext4_alloc_leaf_block], r10
+    lea rsi, [rel ext4_alloc_external]
+    lea rdi, [rel ext4_alloc_previous_external]
+    mov ecx, 4096 / 8
+    cld
+    rep movsq
+    movzx ecx, word [rel ext4_alloc_leaf + 2]
+    lea rdi, [rel ext4_alloc_index_blocks]
+    mov [rdi + rcx * 8], r10
+    imul ecx, EXT4_EXTENT_SIZE
+    lea rdi, [rel ext4_alloc_leaf + EXT4_EXT_HEADER_SIZE]
+    mov [rdi + rcx], r13d
+    mov [rdi + rcx + 4], r10d
+    mov dword [rdi + rcx + 8], 0
+    inc word [rel ext4_alloc_leaf + 2]
+    lea rdi, [rel ext4_alloc_external]
+    xor eax, eax
+    mov ecx, 4096 / 8
+    rep stosq
+    mov word [rel ext4_alloc_external], EXT4_EXT_MAGIC
+    mov word [rel ext4_alloc_external + 4], 340
+.new_leaf_ready:
     lea rdi, [rel ext4_alloc_bitmap]
     lea r8, [rel ext4_alloc_external]
     movzx r9d, word [r8 + 2]
@@ -6595,6 +6631,20 @@ ext4_alloc_write_verify:
 ; Publish a staged external leaf and verify every byte of its readback.
 ext4_alloc_leaf_publish:
     sub rsp, 8
+    ; If append created a new sibling, publish the saved full leaf first.
+    cmp qword [rel ext4_alloc_previous_leaf_block], 0
+    je .current_leaf
+    mov eax, [rel ext4_alloc_leaf_seed]
+    lea rdi, [rel ext4_alloc_previous_external]
+    mov ecx, 4092
+    call ext4_crc32c
+    mov [rel ext4_alloc_previous_external + 4092], eax
+    lea rdi, [rel ext4_alloc_previous_external]
+    mov rsi, [rel ext4_alloc_previous_leaf_block]
+    call ext4_alloc_write_verify
+    test eax, eax
+    jnz .return
+.current_leaf:
     ; An emptied leaf is unlinked by the inode, not written back empty.
     cmp byte [rel ext4_alloc_leaf_collapsed], 0
     jne .none
@@ -6668,6 +6718,8 @@ ext4_snapshot_sync:
     mov dword [rel ext4_alloc_count], 0
     mov dword [rel ext4_alloc_row], -1
     mov qword [rel ext4_alloc_leaf_block], 0
+    mov qword [rel ext4_alloc_previous_leaf_block], 0
+    mov byte [rel ext4_alloc_new_leaf], 0
     mov byte [rel ext4_alloc_leaf_collapsed], 0
     lea rdi, [rel ext4_alloc_index_blocks]
     xor eax, eax
@@ -19789,8 +19841,12 @@ ext4_alloc_row:
     resd 1
 ext4_alloc_leaf_block:
     resq 1
+ext4_alloc_previous_leaf_block:
+    resq 1
 ext4_alloc_leaf_seed:
     resd 1
+ext4_alloc_new_leaf:
+    resb 1
 ext4_alloc_leaf_collapsed:
     resb 1
 alignb 8
@@ -19890,6 +19946,8 @@ ext4_alloc_gdt:
 ext4_alloc_bitmap:
     resb 4096
 ext4_alloc_external:
+    resb 4096
+ext4_alloc_previous_external:
     resb 4096
 alignb 4096
 ext4_root_dir_block:
