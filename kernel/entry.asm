@@ -8903,6 +8903,13 @@ ext4_snapshot_unlink:
     mov qword [rsi + EXT4_NODE.entry], 0
 .dirty:
     mov byte [rel kernel_user_snapshot_dirty], 1
+    ; Save the detached target across the parent timestamp update.
+    push rsi
+    call ext4_snapshot_touch_data_times
+    pop rdi
+    sub rsp, 8
+    call ext4_snapshot_touch_ctime
+    add rsp, 8
     xor eax, eax
     ret
 .notdir:
@@ -9131,6 +9138,10 @@ ext4_snapshot_link:
     inc dword [r14 + EXT4_NODE.nlink]
     inc dword [r14 + EXT4_NODE.references]
     mov byte [rel kernel_user_snapshot_dirty], 1
+    mov rdi, r15
+    call ext4_snapshot_touch_data_times
+    mov rdi, r14
+    call ext4_snapshot_touch_ctime
     xor eax, eax
     jmp .done
 .path_error:
@@ -9480,6 +9491,19 @@ ext4_snapshot_rename:
     cld
     rep movsb
     mov byte [rel kernel_user_snapshot_dirty], 1
+    mov rdi, r12
+    call ext4_snapshot_touch_data_times
+    cmp r12, r15
+    je .touch_source
+    mov rdi, r15
+    call ext4_snapshot_touch_data_times
+.touch_source:
+    mov rdi, r13
+    call ext4_snapshot_touch_ctime
+    mov rdi, [rsp + 16]
+    test rdi, rdi
+    jz .success
+    call ext4_snapshot_touch_ctime
 .success:
     xor eax, eax
     jmp .done
@@ -10085,6 +10109,12 @@ ext4_snapshot_create:
     mov rax, r8
 .publish_created:
     mov byte [rel kernel_user_snapshot_dirty], 1
+    mov r15, rax                    ; retain the returned row
+    mov rdi, r13
+    call ext4_snapshot_touch_data_times
+    mov rdi, r15
+    call ext4_snapshot_touch_new_times
+    mov rax, r15
     jmp .done
 .detached:
     mov rax, -LINUX_ENOENT
@@ -11771,6 +11801,10 @@ ext4_snapshot_touch_ctime:
 ; M466: mtime and ctime share a single realtime sample.
 ext4_snapshot_touch_data_times:
     mov r10d, 1
+    jmp ext4_snapshot_touch_times
+; M467: newly created inodes start with all three times.
+ext4_snapshot_touch_new_times:
+    mov r10d, 2
 ext4_snapshot_touch_times:
     mov r8, [rel kernel_boot_epoch_seconds]
     test r8, r8
@@ -11802,6 +11836,10 @@ ext4_snapshot_touch_times:
     jz .mark_ctime
     mov [rdx + rcx + 16], r8
     mov [rdx + rcx + 24], rax
+    cmp r10d, 2
+    jne .mark_ctime
+    mov [rdx + rcx], r8
+    mov [rdx + rcx + 8], rax
 .mark_ctime:
     cmp byte [rel kernel_user_snapshot_dirty], 2
     jne .done
