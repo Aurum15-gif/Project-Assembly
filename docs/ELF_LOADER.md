@@ -85,7 +85,10 @@ the test process image. User-stack setup and CPL3 entry remain later work.
 
 ## Accepted image ABI
 
-- ELF class: ELF64, little-endian, current version, System V ABI.
+- ELF class: ELF64, little-endian, current version. `EI_OSABI` is System V (0)
+  or, since M471, GNU (3), which static glibc sets on executables that use
+  IFUNC symbols, the pinned BusyBox among them. Linux ignores the byte.
+  `EI_ABIVERSION` must be 0.
 - Machine and type: x86-64 `ET_EXEC`; relocatable objects, shared objects,
   dynamic executables, and other machine types are rejected.
 - Header sizes must match the ELF64 ABI. The program-header table must be

@@ -15,6 +15,8 @@ ELF64_MAX_LOAD_SEGMENTS = 16
 ELF64_ET_EXEC = 2
 ELF64_EM_X86_64 = 62
 ELF64_EV_CURRENT = 1
+ELF64_OSABI_SYSV = 0
+ELF64_OSABI_GNU = 3  # M471: static glibc marks IFUNC users as GNU
 ELF64_PT_LOAD = 1
 ELF64_PT_DYNAMIC = 2
 ELF64_PT_INTERP = 3
@@ -156,7 +158,11 @@ def build_load_plan(image: bytes | bytearray | memoryview) -> LoadPlan:
         raise ElfPlanError(ELF64_STATUS_BOUNDS, "truncated ELF64 header")
     if bytes(data[:4]) != b"\x7fELF":
         raise ElfPlanError(ELF64_STATUS_INVALID, "bad ELF magic")
-    if bytes(data[4:9]) != bytes((2, 1, 1, 0, 0)):
+    if (
+        bytes(data[4:7]) != bytes((2, 1, 1))
+        or data[7] not in (ELF64_OSABI_SYSV, ELF64_OSABI_GNU)
+        or data[8] != 0
+    ):
         raise ElfPlanError(ELF64_STATUS_INVALID, "unsupported ELF identity")
 
     (

@@ -23,7 +23,8 @@ org 0x400000
 %define HEAP_BYTES       0x100000     ; ELF64_PROCESS_HEAP_PAGE_COUNT pages
 
 ehdr:
-    db 0x7F, 'E', 'L', 'F', 2, 1, 1, 0
+    ; M471: EI_OSABI 3 (GNU), as static glibc marks executables with IFUNCs.
+    db 0x7F, 'E', 'L', 'F', 2, 1, 1, 3
     dq 0
     dw 2, 62                          ; ET_EXEC, EM_X86_64
     dd 1

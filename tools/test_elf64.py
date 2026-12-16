@@ -322,6 +322,7 @@ from elf64_model import (
     ELF64_PT_INTERP,
     ELF64_PT_LOAD,
     ELF64_PT_TLS,
+    ELF64_OSABI_GNU,
     ELF64_STATUS_BOUNDS,
     ELF64_STATUS_CAPACITY,
     ELF64_STATUS_INVALID,
@@ -901,6 +902,21 @@ class Elf64LoadPlanTests(unittest.TestCase):
         self.assert_status(image, ELF64_STATUS_INVALID)
         image = make_elf()
         image[5] = 2
+        self.assert_status(image, ELF64_STATUS_INVALID)
+
+    def test_gnu_osabi_is_accepted_like_system_v(self) -> None:
+        # M471: static glibc sets EI_OSABI to GNU when it uses IFUNC symbols,
+        # as the pinned BusyBox does; Linux runs both.
+        image = make_elf()
+        image[7] = ELF64_OSABI_GNU
+        self.assertEqual(build_load_plan(image), build_load_plan(make_elf()))
+        for offset, value in ((7, 9), (7, 2), (7, 0x61), (8, 1), (6, 0)):
+            image = make_elf()
+            image[offset] = value
+            with self.subTest(offset=offset, value=value):
+                self.assert_status(image, ELF64_STATUS_INVALID)
+        image = make_elf()
+        image[7], image[8] = ELF64_OSABI_GNU, 1
         self.assert_status(image, ELF64_STATUS_INVALID)
 
     def test_ehdr_size_field_must_match_the_64_byte_header(self) -> None:

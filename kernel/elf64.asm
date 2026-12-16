@@ -124,8 +124,13 @@ kernel_elf64_build_plan:
     jne .invalid
     cmp byte [rbx + 6], 1            ; EI_VERSION
     jne .invalid
-    cmp byte [rbx + 7], 0            ; System V ABI
+    ; M471: EI_OSABI is System V or GNU. Static glibc marks executables that
+    ; use IFUNC symbols as GNU; Linux ignores the byte for both.
+    cmp byte [rbx + 7], ELF64_OSABI_SYSV
+    je .osabi_accepted
+    cmp byte [rbx + 7], ELF64_OSABI_GNU
     jne .invalid
+.osabi_accepted:
     cmp byte [rbx + 8], 0            ; ABI version
     jne .invalid
     cmp word [rbx + ELF64_EHDR_TYPE], ELF64_ET_EXEC
