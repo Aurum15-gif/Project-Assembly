@@ -322,3 +322,19 @@ row pointers and directory cookies remain stable. The old backing reservation
 is still charged to the monotonic arena, so this milestone reclaims inode
 slots, not backing bytes. This supports repeated creation and deletion of
 empty files beyond the 128-row limit without exhausting the inode table.
+
+## M409 detached backing reuse
+
+When M408 selects an unpinned detached inode, its block-rounded backing
+reservation (including spare capacity after truncation) stays with the
+replacement row instead of being abandoned. A replacement regular file
+starts at logical length zero; growth clears every newly exposed byte,
+including holes. A replacement directory initializes a fresh dot/dot-dot
+block within the retained reservation when possible. Its capacity remains
+available for later directory growth. Creation preflights the additional
+bytes actually needed by the child and any parent relocation before
+publishing either. A pinned detached inode is still ineligible for reuse.
+This supports repeated nonempty file creation and deletion without consuming
+new arena space for each cycle. The arena high-water mark is unchanged by
+reuse; superseded relocation ranges and general free-space allocation are
+not yet reclaimed. All mutations remain volatile.

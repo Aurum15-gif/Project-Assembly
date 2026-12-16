@@ -3768,9 +3768,9 @@ kernel_elf64_test_image:
     syscall
     cmp rax, -LINUX_ENOENT
     jne .bad_growth
-    ; M408: exceed the node-table limit with repeated create/close/unlink
-    ; of a single empty file. Detached rows must be reused.
-    mov r12d, 140                    ; exceeds the 128-node snapshot limit
+    ; M409: 600 cycles of 8 KiB growth exceed the 4 MiB arena without
+    ; reuse of detached backing. Also exceeds M408's node-table limit.
+    mov r12d, 600
 .reuse_loop:
     lea rdi, [rel .mkdir_path]
     mov esi, 0o600
@@ -3778,7 +3778,14 @@ kernel_elf64_test_image:
     syscall
     test eax, eax
     js .bad_growth
+    mov r14d, eax
     mov edi, eax
+    mov esi, 8192
+    mov eax, LINUX_SYS_FTRUNCATE
+    syscall
+    test eax, eax
+    jnz .bad_growth
+    mov edi, r14d
     mov eax, LINUX_SYS_CLOSE
     syscall
     test eax, eax

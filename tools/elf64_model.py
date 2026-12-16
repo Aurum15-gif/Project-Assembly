@@ -2273,7 +2273,10 @@ class BootstrapSyscallState:
         if used is None:
             used = sum((len(row.data) + block - 1) // block * block
                        for row in self.namespace.values())
-        if is_dir and (used + block > EXT4_CACHE_BYTES or parent.nlink == 0xFFFFFFFF):
+        retained = 0 if reusable is None else self.snapshot_capacities.get(
+            reusable, (len(self.namespace[reusable].data) + block - 1) // block * block)
+        child_cost = block if is_dir and retained < block else 0
+        if is_dir and (used + child_cost > EXT4_CACHE_BYTES or parent.nlink == 0xFFFFFFFF):
             return -LINUX_ENOSPC
         directory = bytearray(parent.data)
         needed = (len(name) + 11) & ~3
@@ -2297,7 +2300,9 @@ class BootstrapSyscallState:
             size = entry + length
             if size > EXT4_DIRECTORY_MAX_BLOCKS * length:
                 return -LINUX_ENOSPC
-            if is_dir and used + size + block > EXT4_CACHE_BYTES:
+            parent_capacity = self.snapshot_capacities.get(parent_inode, len(parent.data))
+            parent_cost = size if size > parent_capacity else 0
+            if is_dir and used + parent_cost + child_cost > EXT4_CACHE_BYTES:
                 return -LINUX_ENOSPC
             error = self._resize_snapshot_file(parent_inode, size)
             if error:
@@ -2305,11 +2310,11 @@ class BootstrapSyscallState:
             parent = self.namespace[parent_inode]
             directory = bytearray(parent.data)
         if reusable is not None:
-            # The superseded backing is still charged to the arena even
-            # after the inode row is overwritten.
+            # Keep the reservation attached to the reused row. The new
+            # logical contents are empty (or a freshly initialized directory).
             if self.snapshot_used is None:
                 self.snapshot_used = used
-            self.snapshot_capacities.pop(reusable, None)
+            self.snapshot_capacities[reusable] = retained
         kind = 2 if is_dir else 1
         filetype = kind if self.root_dirent_has_filetype else 0
         struct.pack_into("<IHBB", directory, entry, inode, length, len(name), filetype)
@@ -2324,7 +2329,8 @@ class BootstrapSyscallState:
             struct.pack_into("<IHBB", child, 12, parent_inode, block - 12, 2, filetype)
             child[20:22] = b".."
             data = bytes(child)
-            self.snapshot_used = (self.snapshot_used if self.snapshot_used is not None else used) + block
+            self.snapshot_used = (self.snapshot_used if self.snapshot_used is not None else used) + child_cost
+            self.snapshot_capacities[inode] = max(retained, block)
         node = Ext4Node(inode, parent_inode, name, (0o040000 if is_dir else 0o100000) | (mode & ~self.umask & 0o777),
                         self.fsids[0], self.fsids[1], 2 if is_dir else 1, len(data) // 512, data)
         self._publish_snapshot_file(node)
