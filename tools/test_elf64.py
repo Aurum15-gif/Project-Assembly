@@ -3158,6 +3158,8 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.namespace[13].ctime, (1700000000, 123456789))
         self.assertEqual(state.namespace[14].ctime, (1700000002, 987654321))
         # A compatible data write and automatic ctime can share a transaction.
+        # Data writes now also update mtime, requiring mtime_extra.
+        state.snapshot_disk_time_extra_isize[13] = 12
         self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=fd, arg1=0o644), 0)
         self.assertEqual(call(LINUX_SYS_WRITE, arg0=fd, arg1=0x2000, arg2=1,
                               readable_ranges=((0x2000, 0x2001),), user_memory={0x2000: b"X"}), 1)
@@ -3237,11 +3239,14 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=3), 0)
         self.assertEqual(state.namespace[13].mtime, third)
         self.assertFalse(state.snapshot_dirty)
+        # Truncation to zero releases the last mapped block; provide a bitmap.
+        state.snapshot_disk_free_blocks = {80}
         self.assertGreaterEqual(op(0x202), 0)
         fourth = (1700000004, 5)
         self.assertEqual(call(LINUX_SYS_SYNC), 0)
         self.assertEqual(state.snapshot_disk_times[13], (old.atime, fourth, fourth))
         self.assertEqual(state.snapshot_disk_files[13][0], 0)
+        self.assertEqual(state.snapshot_disk_free_blocks, {20, 80})
         for extra, xattr in ((8, False), (32, True)):
             state = mounted()
             state.snapshot_disk_time_extra_isize[13] = extra
