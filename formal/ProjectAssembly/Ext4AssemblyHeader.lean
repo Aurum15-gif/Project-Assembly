@@ -52,7 +52,7 @@ theorem legacyChecksumWord_eq_iff (bytes : Ext4Bytes) (offset : Nat) :
         256 * byteAt bytes (offset + 5) = 12 := by omega
     have hLow : byteAt bytes (offset + 6) = 0 := by omega
     have hHigh : byteAt bytes (offset + 7) = 0xDE := by omega
-    exact ⟨by simpa [readLE16] using hRec, hLow, hHigh⟩
+    exact ⟨by simpa [readLE16, hIndex1] using hRec, hLow, hHigh⟩
   · rintro ⟨hRecLen, hLow, hHigh⟩
     have hRec : byteAt bytes (offset + 4) +
         256 * byteAt bytes (offset + 5) = 12 := by
