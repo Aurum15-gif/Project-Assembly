@@ -39,3 +39,12 @@ CPL3 demand discovery. All eleven stale inodes=6 assertions now expect two;
 the subsequent disk-image checks continue to verify that nested payload rows
 were discovered and their extent tree was correctly collapsed. The failed
 run is not counted as validation; rerun required.
+
+Follow-up run 49901475716: the root-only expectation correction made every
+indexed extent QEMU fixture pass through M445. The remaining failure was the
+large-directory 'sparse-regular-rows' fixture, whose comment and expected
+count still described the pre-M501 sparse retry. The kernel now calls the
+demand-metadata builder directly, so that mount also starts with only root
+and /hello.txt (two rows), regardless of the 150 additional regular entries.
+The test now asserts two and documents the root-only behavior. Fresh native
+and QEMU validation is required.

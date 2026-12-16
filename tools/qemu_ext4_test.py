@@ -885,8 +885,8 @@ def main() -> None:
         subprocess.run(["e2fsck", "-fn", str(multi_growth_disk)], check=True, timeout=30, capture_output=True)
         print("M445 multiple-parent leaf growth, preserved earlier indexes, checksums, counts and e2fsck passed")
         # More original regular files than the fixed row table can hold.
-        # Keep the ordinary root and hello probe; the sparse retry must
-        # reach READY and publish only the two directory rows and hello.
+        # The M501 demand mount must still reach READY with only the root
+        # and bootstrap hello row; all other metadata stays undiscovered.
         with tempfile.TemporaryDirectory(prefix="assembly-ext4-sparse-") as large:
             volume = prepare_nvme_image(Path(large))
             commands = "".join(f"write /dev/null /extra-{i:03d}\n" for i in range(150))
@@ -894,7 +894,7 @@ def main() -> None:
                            text=True, check=True, capture_output=True, timeout=30)
             subprocess.run(["e2fsck", "-fn", str(volume)], check=True,
                            capture_output=True, timeout=30)
-            boot(volume, "sparse-regular-rows", inodes=3)
+            boot(volume, "sparse-regular-rows", inodes=2)
         if args.writeback_only:
             return
         with image.open("r+b") as stream:
