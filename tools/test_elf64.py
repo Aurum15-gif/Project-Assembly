@@ -972,7 +972,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x87F)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x4F1)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x5B5)
         exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
         self.assertEqual(exited.exit_status, 42)
         self.assertTrue(state.exited)
@@ -2507,6 +2507,49 @@ class BootstrapSyscallTests(unittest.TestCase):
         for n in (LINUX_SYS_STAT, LINUX_SYS_LSTAT):
             self.assertEqual(self._dispatch(state, syscall_number=n, arg0=0x1000, arg1=0x1800, **mem).return_value, -LINUX_ENOENT)
             self.assertEqual(self._dispatch(state, syscall_number=n, arg0=0x9000, arg1=0x1800, **mem).return_value, -LINUX_EFAULT)
+
+    def test_path_stat_resolves_snapshot(self) -> None:
+        # M397: stat-family paths walk the mounted ext4 snapshot.
+        from ext4_model import ext4_build_namespace
+        from test_ext4_lookup import tree
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+        state.root_block_size = 4096
+
+        def call(number, path, *, flags=0):
+            mem = dict(readable_ranges=((0x1000, 0x2000),), user_memory={0x1000: path + b"\0"},
+                       writable_ranges=((0x3000, 0x3200),))
+            if number in (LINUX_SYS_STAT, LINUX_SYS_LSTAT):
+                result = self._dispatch(state, syscall_number=number, arg0=0x1000, arg1=0x3000, **mem)
+            elif number == LINUX_SYS_NEWFSTATAT:
+                result = self._dispatch(state, syscall_number=number, arg0=-100, arg1=0x1000,
+                                        arg2=0x3000, arg3=flags, **mem)
+            else:
+                result = self._dispatch(state, syscall_number=number, arg0=-100, arg1=0x1000,
+                                        arg2=flags, arg3=0x7FF, arg4=0x3000, **mem)
+            return result.return_value, result.output
+
+        rv, out = call(LINUX_SYS_STAT, b"/bin/sh")
+        self.assertEqual((rv, int.from_bytes(out[8:16], "little")), (0, 13))
+        self.assertEqual(int.from_bytes(out[48:56], "little"), 5)
+        self.assertEqual(int.from_bytes(out[24:28], "little") & 0o170000, 0o100000)
+        rv, out = call(LINUX_SYS_LSTAT, b"/bin/sh")
+        self.assertEqual(int.from_bytes(out[8:16], "little"), 14)
+        self.assertEqual(int.from_bytes(out[24:28], "little") & 0o170000, 0o120000)
+        rv, out = call(LINUX_SYS_NEWFSTATAT, b"usr/sh", flags=0x100)
+        self.assertEqual(int.from_bytes(out[8:16], "little"), 14)
+        rv, out = call(LINUX_SYS_NEWFSTATAT, b"usr/sh")
+        self.assertEqual(int.from_bytes(out[8:16], "little"), 13)
+        rv, out = call(LINUX_SYS_STATX, b"/tests/../tests/run.sh")
+        self.assertEqual((rv, int.from_bytes(out[32:40], "little")), (0, 15))
+        self.assertEqual(int.from_bytes(out[40:48], "little"), 3)
+        rv, out = call(LINUX_SYS_STATX, b"/usr", flags=0x100)
+        self.assertEqual(int.from_bytes(out[32:40], "little"), 16)
+        self.assertEqual(call(LINUX_SYS_STAT, b"/bin/busybox/")[0], -LINUX_ENOTDIR)
+        self.assertEqual(call(LINUX_SYS_STAT, b"/loop")[0], -40)
+        self.assertEqual(call(LINUX_SYS_LSTAT, b"/bin/dangling")[0], 0)
+        self.assertEqual(call(LINUX_SYS_STAT, b"/bin/dangling")[0], -LINUX_ENOENT)
 
     def test_getitimer_reads_disarmed(self) -> None:
         state = BootstrapSyscallState()

@@ -44,6 +44,7 @@ EXTERN ext4_map_extent_block
 EXTERN ext4_validate_directory
 EXTERN ext4_namespace_build
 EXTERN ext4_namespace_find
+EXTERN ext4_namespace_lookup
 EXTERN page_allocator_allocate
 EXTERN page_allocator_release
 EXTERN page_allocator_mapping_resolve_direct_alias
@@ -6381,11 +6382,11 @@ ext4_read_hello:
     add rsp, 8
     ret
 
-; ext4_root_path_lookup(RDI=path, ESI=signed dirfd) resolves against the
-; cached root-only namespace. EAX=inode on success with EDX=0; EDX=1 means
-; malformed ext4 directory data (-EIO); EDX=2 means EAX already holds -errno.
-; Absolute paths ignore dirfd. Only inode 2 and the cached regular-file inode
-; are exposed; nested directory traversal is deliberately not implied.
+; ext4_root_path_lookup(RDI=user path, ESI=signed dirfd, EDX=1 to follow a
+; final symlink) resolves through the M395 snapshot (M397). RAX=snapshot row
+; with EDX=0; EDX=1 means malformed ext4 directory data (-EIO); EDX=2 means
+; RAX already holds -errno. Absolute paths ignore dirfd. Directory fds
+; still name only the root, so relative paths start there.
 ext4_root_path_lookup:
     ; Five pushes preserve callee-saved registers and align nested calls.
     push rbx
@@ -6393,6 +6394,7 @@ ext4_root_path_lookup:
     push r13
     push r14
     push r15
+    mov ebx, edx
     mov r13, rdi
     movsxd r15, esi
     xor r14d, r14d
@@ -6441,61 +6443,33 @@ ext4_root_path_lookup:
     cmp qword [rcx + LINUX_EXT4_FD_OFFSET], EXT4_ROOT_INODE
     jne .ext4_path_enotdir
 .ext4_path_walk:
-    xor r12d, r12d
-.ext4_path_skip_slashes:
-    cmp r12d, r14d
-    jae .ext4_path_root
-    cmp byte [r13 + r12], '/'
-    jne .ext4_path_component_start
-    inc r12d
-    jmp .ext4_path_skip_slashes
-.ext4_path_component_start:
-    mov r9d, r12d
-.ext4_path_component_scan:
-    cmp r12d, r14d
-    jae .ext4_path_component_ready
-    cmp byte [r13 + r12], '/'
-    je .ext4_path_component_ready
-    inc r12d
-    jmp .ext4_path_component_scan
-.ext4_path_component_ready:
-    mov ecx, r12d
-    sub ecx, r9d
-    cmp ecx, LINUX_NAME_MAX
-    ja .ext4_path_toolong
-    cmp ecx, 1
-    jne .ext4_path_check_dotdot
-    cmp byte [r13 + r9], '.'
-    je .ext4_path_root_component
-.ext4_path_check_dotdot:
-    cmp ecx, 2
-    jne .ext4_path_lookup
-    cmp word [r13 + r9], 0x2E2E
-    je .ext4_path_root_component
-.ext4_path_lookup:
-    lea rdi, [r13 + r9]
-    mov esi, ecx
-    call ext4_root_lookup
-    test edx, edx
-    jnz .ext4_path_corrupt
+    cmp dword [rel ext4_namespace + EXT4_NAMESPACE.count], 0
+    je .ext4_path_enoent
+    lea rdi, [rel ext4_path_buffer]
+    mov rsi, r13
+    lea ecx, [r14 + 1]
+    cld
+    rep movsb
+    sub rsp, 16
+    lea rdi, [rel ext4_namespace]
+    lea rsi, [rdi + EXT4_NAMESPACE.nodes]
+    lea rdx, [rel ext4_path_buffer]
+    mov ecx, ebx
+    lea r8, [rel ext4_path_scratch]
+    mov r9, rsp
+    call ext4_namespace_lookup
+    mov rcx, [rsp]
+    add rsp, 16
+    cmp eax, LINUX_EIO
+    je .ext4_path_corrupt
     test eax, eax
-    jz .ext4_path_enoent
-    cmp eax, EXT4_ROOT_INODE
-    je .ext4_path_root_component
-    cmp eax, [rel ext4_file_inode_num]
-    jne .ext4_path_enoent
-    cmp r12d, r14d
-    jne .ext4_path_enotdir
+    jnz .ext4_path_errno
+    mov rax, rcx
     xor edx, edx
     jmp .ext4_path_done
-.ext4_path_root_component:
-    cmp r12d, r14d
-    je .ext4_path_root
-    inc r12d
-    jmp .ext4_path_skip_slashes
-.ext4_path_root:
-    mov eax, EXT4_ROOT_INODE
-    xor edx, edx
+.ext4_path_errno:
+    neg rax
+    mov edx, 2
     jmp .ext4_path_done
 .ext4_path_corrupt:
     xor eax, eax
@@ -8210,7 +8184,7 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_STAT
     je .sys_stat_path
     cmp rax, LINUX_SYS_LSTAT
-    je .sys_stat_path
+    je .sys_lstat_path
     ; M381: creat(path, mode) = open(path, O_CREAT|O_WRONLY|O_TRUNC).
     cmp rax, LINUX_SYS_CREAT
     je .sys_path_rdi_enoent
@@ -10853,6 +10827,9 @@ kernel_user_exit_handler:
 .sys_statx_nonempty_path:
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
     mov esi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    xor edx, edx
+    test dword [rbx + IRQ_FRAME_RDX_OFFSET], LINUX_AT_SYMLINK_NOFOLLOW
+    setz dl
     call ext4_root_path_lookup
     test edx, edx
     jz .sys_statx_path_inode
@@ -10862,16 +10839,14 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 .sys_statx_path_inode:
-    cmp eax, EXT4_ROOT_INODE
-    je .sys_statx_path_directory
-    cmp eax, [rel ext4_file_inode_num]
-    jne .sys_ret_enoent
-    mov r15d, LINUX_FD_EXT4_READ
-    jmp .sys_statx_path_buffer
-.sys_statx_path_directory:
-    mov r15d, LINUX_FD_EXT4_DIR
-.sys_statx_path_buffer:
+    mov r14, rax
     mov r13, [rbx + IRQ_FRAME_R8_OFFSET]
+    mov rdi, r13
+    mov esi, LINUX_STATX_SIZE
+    call kernel_user_range_writable
+    test eax, eax
+    jz .sys_misc_efault
+    jmp .sys_statx_node
 .sys_statx_buffer:
     mov rdi, r13
     mov esi, LINUX_STATX_SIZE
@@ -10945,6 +10920,11 @@ kernel_user_exit_handler:
 
 .sys_stat_path:
     ; stat/lstat(path, statbuf): resolve the path from AT_FDCWD (root).
+    mov edx, 1
+    jmp .sys_stat_path_lookup
+.sys_lstat_path:
+    xor edx, edx
+.sys_stat_path_lookup:
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov esi, LINUX_AT_FDCWD
     call ext4_root_path_lookup
@@ -10960,22 +10940,65 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_stat_path_inode:
-    cmp eax, EXT4_ROOT_INODE
-    je .sys_stat_path_directory
-    cmp eax, [rel ext4_file_inode_num]
-    jne .sys_ret_enoent
-    mov r15d, LINUX_FD_EXT4_READ
-    jmp .sys_stat_path_buffer
-.sys_stat_path_directory:
-    mov r15d, LINUX_FD_EXT4_DIR
-.sys_stat_path_buffer:
+    mov r14, rax
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
     mov esi, LINUX_STAT_SIZE
     call kernel_user_range_writable
     test eax, eax
     jz .sys_misc_efault
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    jmp .sys_fstat_store_rdi
+    jmp .sys_stat_node
+
+; M397: RDI=writable user struct stat, R14=ext4 snapshot row.
+.sys_stat_node:
+    mov r13, rdi
+    xor eax, eax
+    mov ecx, LINUX_STAT_SIZE
+    cld
+    rep stosb
+    mov eax, [r14 + EXT4_NODE.inode]
+    mov [r13 + LINUX_STAT_INO_OFFSET], rax
+    mov eax, [r14 + EXT4_NODE.nlink]
+    mov [r13 + LINUX_STAT_NLINK_OFFSET], rax
+    mov eax, [r14 + EXT4_NODE.mode]
+    mov [r13 + LINUX_STAT_MODE_OFFSET], eax
+    mov eax, [r14 + EXT4_NODE.uid]
+    mov [r13 + LINUX_STAT_UID_OFFSET], eax
+    mov eax, [r14 + EXT4_NODE.gid]
+    mov [r13 + LINUX_STAT_GID_OFFSET], eax
+    mov eax, [r14 + EXT4_NODE.size]
+    mov [r13 + LINUX_STAT_SIZE_OFFSET], rax
+    mov eax, [rel ext4_block_size]
+    mov [r13 + LINUX_STAT_BLKSIZE_OFFSET], eax
+    mov rax, [r14 + EXT4_NODE.blocks]
+    mov [r13 + LINUX_STAT_BLOCKS_OFFSET], rax
+    jmp .sys_ret_zero
+
+; M397: R13=user struct statx (checked writable), R14=ext4 snapshot row.
+.sys_statx_node:
+    mov rdi, r13
+    xor eax, eax
+    mov ecx, LINUX_STATX_SIZE
+    cld
+    rep stosb
+    mov dword [r13], LINUX_STATX_BASIC_STATS
+    mov eax, [rel ext4_block_size]
+    mov [r13 + 4], eax
+    mov eax, [r14 + EXT4_NODE.nlink]
+    mov [r13 + 16], eax
+    mov eax, [r14 + EXT4_NODE.uid]
+    mov [r13 + 20], eax
+    mov eax, [r14 + EXT4_NODE.gid]
+    mov [r13 + 24], eax
+    mov eax, [r14 + EXT4_NODE.mode]
+    mov [r13 + 28], ax
+    mov eax, [r14 + EXT4_NODE.inode]
+    mov [r13 + 32], rax
+    mov eax, [r14 + EXT4_NODE.size]
+    mov [r13 + 40], rax
+    mov rax, [r14 + EXT4_NODE.blocks]
+    mov [r13 + 48], rax
+    jmp .sys_ret_zero
 
 .sys_newfstatat:
     ; M270/M388: empty-path AT_EMPTY_PATH is fstat(dirfd); nonempty paths
@@ -11000,6 +11023,9 @@ kernel_user_exit_handler:
     je .sys_newfstatat_empty
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
     mov esi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    xor edx, edx
+    test dword [rbx + IRQ_FRAME_R10_OFFSET], LINUX_AT_SYMLINK_NOFOLLOW
+    setz dl
     call ext4_root_path_lookup
     test edx, edx
     jz .sys_newfstatat_path_inode
@@ -11009,15 +11035,7 @@ kernel_user_exit_handler:
     xor eax, eax
     jmp .user_exit_return
 .sys_newfstatat_path_inode:
-    cmp eax, EXT4_ROOT_INODE
-    je .sys_newfstatat_path_directory
-    cmp eax, [rel ext4_file_inode_num]
-    jne .sys_ret_enoent
-    mov r15d, LINUX_FD_EXT4_READ
-    jmp .sys_newfstatat_path_buffer
-.sys_newfstatat_path_directory:
-    mov r15d, LINUX_FD_EXT4_DIR
-.sys_newfstatat_path_buffer:
+    mov r14, rax
     mov r13, [rbx + IRQ_FRAME_RDX_OFFSET]
     mov rdi, r13
     mov esi, LINUX_STAT_SIZE
@@ -11025,7 +11043,7 @@ kernel_user_exit_handler:
     test eax, eax
     jz .sys_misc_efault
     mov rdi, r13
-    jmp .sys_fstat_store_rdi
+    jmp .sys_stat_node
 .sys_newfstatat_empty:
     test dword [rbx + IRQ_FRAME_R10_OFFSET], LINUX_AT_EMPTY_PATH
     jz .sys_ret_enoent
@@ -15694,6 +15712,10 @@ ext4_block_count:
 alignb 8
 ext4_namespace:
     resb EXT4_NAMESPACE_size
+ext4_path_buffer:
+    resb LINUX_PATH_MAX
+ext4_path_scratch:
+    resb 2 * LINUX_PATH_MAX
 ext4_namespace_physical:
     resq 1
 ext4_hello_cached:

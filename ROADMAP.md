@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (updated after M396)
+## Stage 6 status and next steps (updated after M397)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
 runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
@@ -202,7 +202,8 @@ directory and shares byte cookies between duplicated descriptors. M395 snapshots
 nested directories, files and symlinks in verified driver-owned memory.
 The CPL3 read uses the snapshot, while path syscalls still expose only
 the root and one file. M396 adds `ext4_namespace_lookup`, a Linux-style path
-walk over the snapshot with dot components, parents and symlinks.
+walk over the snapshot with dot components, parents and symlinks. M397
+routes the stat-family path syscalls through it.
 The BusyBox test reports `BUSYBOX_NOT_RUN` pending path traversal and
 ext4-backed execution.
 
@@ -234,8 +235,9 @@ done-when test. Work on the real gaps, in this order:
    `/hello.txt`, preserving `AT_EMPTY_PATH` for open descriptors. M391 adds root directory
    descriptors, `openat` relative to them, root-path stat and single-block
    `getdents64`. M393 adds indexed extent lookup. M394 implements multi-block
-   directory iteration. M395 builds the bounded ext4 namespace. M396 resolves paths against it.
-   Next route the path syscalls and directory descriptors through it.
+   directory iteration. M395 builds the bounded ext4 namespace. M396 resolves paths against it
+   and M397 uses it for stat-family syscalls. Next open regular files and
+   directories at any snapshot path, with descriptors for nested directories.
    Add the remaining
    `write`/`creat`/`unlink`/`mkdir` behavior BusyBox needs. Keep a per-process
    cwd.

@@ -2942,6 +2942,48 @@ kernel_elf64_test_image:
     db 0x25, 0x00, 0xF0, 0x00, 0x00
     db 0x3D, 0x00, 0x40, 0x00, 0x00     ; S_IFDIR
     db 0x74, 0x02, 0x0F, 0x0B
+    ; M397: path syscalls resolve below the root. Every image has lost+found.
+    ; Keep stx_size for the directory walk below.
+    mov rax, [rsp + 0x28]
+    mov [rsp + 0xF8], rax
+    mov rax, 'lost+fou'
+    mov [rsp + 0xA0], rax
+    mov dword [rsp + 0xA8], 'nd'          ; "nd" and NUL padding
+    lea rdi, [rsp + 0xA0]
+    mov rsi, rsp
+    mov eax, LINUX_SYS_STAT
+    syscall
+    test eax, eax
+    jnz .nested_bad
+    mov eax, [rsp + 0x18]                 ; st_mode
+    and eax, 0xF000
+    cmp eax, 0x4000                       ; S_IFDIR
+    jne .nested_bad
+    cmp qword [rsp + 0x08], 2             ; a real child, not the root
+    jbe .nested_bad
+    mov dword [rsp + 0xAA], '/..'         ; "lost+found/.." NUL
+    lea rdi, [rsp + 0xA0]
+    mov rsi, rsp
+    mov eax, LINUX_SYS_LSTAT
+    syscall
+    test eax, eax
+    jnz .nested_bad
+    cmp qword [rsp + 0x08], 2
+    jne .nested_bad
+    mov rax, 'hello.tx'
+    mov [rsp + 0xA0], rax
+    mov dword [rsp + 0xA8], 't/'          ; "hello.txt/" NUL
+    lea rdi, [rsp + 0xA0]
+    mov rsi, rsp
+    mov eax, LINUX_SYS_STAT
+    syscall
+    cmp eax, -LINUX_ENOTDIR
+    je .nested_ok
+.nested_bad:
+    ud2
+.nested_ok:
+    mov rax, [rsp + 0xF8]
+    mov [rsp + 0x28], rax
     ; M388: exercise getdents64 from CPL3 on the cached root directory.
     db 0x4C, 0x89, 0xEF                   ; mov rdi,r13
     db 0x48, 0x8D, 0x74, 0x24, 0x60     ; lea rsi,[rsp+0x60] (disp8 0x80 would be -128)
