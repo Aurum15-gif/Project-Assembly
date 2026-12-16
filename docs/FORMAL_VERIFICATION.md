@@ -225,3 +225,14 @@ NASM and x86-64 ISA semantics remain trusted. Machine-code encoding,
 active inode/type/name-byte checks, cursor/scan control flow, pointer/buffer
 safety, reference accounting, reclamation and the rest of the kernel remain
 unverified. Whole-kernel formal verification is not achieved.
+
+M506's exact-head Lean 4.37.0 build with warnings as errors, record-length
+geometry and unsigned comparison theorems, axiom audit, negative unchecked-
+proof fixture, 46,774-case native macro fixture, and UEFI/QEMU workflow all
+passed; PR #432 was automatically merged. M507 extends the parser refinement
+to the name-byte scanning loop, including its nonempty-name precondition and
+rejection of NUL and slash bytes. Remaining obligations include active
+inode/type checks, parser cursor/scan control flow, machine-code/source
+correspondence, pointer/buffer safety, and M502's reference-update, complete-
+scan, pin-map and reclamation-loop obligations. Whole-kernel formal
+verification remains unachieved.
