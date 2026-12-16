@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (updated after M391)
+## Stage 6 status and next steps (updated after M392)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
 runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
@@ -193,7 +193,9 @@ sparse holes. M390 adds path-based `stat`, `lstat`, and nonempty-path
 works for open descriptors and accepts a NULL pathname. M391 opens the root
 directory as a reference-counted fd, resolves `openat` relative to it,
 generalizes path `stat`/`newfstatat`/`statx` over the cached root block, and
-adds `getdents64` and directory `lseek` for that single block.
+adds `getdents64` and directory `lseek` for that single block. It also resolves
+`AT_EMPTY_PATH` on `AT_FDCWD` to the root cwd. M392 restores the QEMU 10
+NVMe boot path and the static BusyBox fixture build with current Linux headers.
 These are bounded bootstrap slices, not general filesystem path resolution. The BusyBox test still reports `BUSYBOX_NOT_RUN`:
 indexed extents, multi-block directory walking, general path traversal and
 `execve` are not implemented, so Stage 6 remains incomplete.
@@ -223,8 +225,7 @@ done-when test. Work on the real gaps, in this order:
    generalizes logical block lookup across initialized extents in an inline
    depth-zero extent leaf; indexed extent trees remain unsupported. M390
    resolves `stat`/`lstat` and nonempty-path `newfstatat` for cached
-   `/hello.txt`, preserving `AT_EMPTY_PATH` for open descriptors (the
-   `AT_FDCWD` form remains unsupported). M391 adds root directory
+   `/hello.txt`, preserving `AT_EMPTY_PATH` for open descriptors. M391 adds root directory
    descriptors, `openat` relative to them, root-path stat and single-block
    `getdents64`. Next implement indexed extent-tree walking and multi-block
    directory iteration, then path-component resolution below the root. Add the remaining

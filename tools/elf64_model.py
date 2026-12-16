@@ -43,7 +43,7 @@ ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT = b"hello\r\n"
 ELF64_BOOTSTRAP_TEST_HELLO_BUFFER = ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT + b"\x00"
 ELF64_BOOTSTRAP_TEST_HELLO_LENGTH = len(ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
 ELF64_BOOTSTRAP_TEST_EXIT_SYSCALL = 60
-ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x4A8
+ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP = ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x4EC
 ELF64_BOOTSTRAP_TEST_EXIT_CODE = 42
 ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES = 8
 ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA = b"Overwritten in place by the Project Assembly OS.\n"
@@ -1417,7 +1417,9 @@ def linux_ext4_validate_nvme_namespace(
     ):
         return -LINUX_EIO
     namespace_features = identify_data[24]
-    if namespace_features & 0xE0:  # NVMe 1.4 reserved NSFEAT bits
+    # Accept the legacy hint and OPTPERF_ALL, keeping the other high
+    # feature bits outside the bootstrap driver's supported subset.
+    if namespace_features & 0xC0 or namespace_features & 0x30 == 0x20:
         return -LINUX_EIO
     if not (namespace_features & 0x01) and namespace_capacity != namespace_size:
         return -LINUX_EIO

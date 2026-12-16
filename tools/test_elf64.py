@@ -972,7 +972,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0x57F)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x4A8)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x4EC)
         exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
         self.assertEqual(exited.exit_status, 42)
         self.assertTrue(state.exited)
@@ -4003,11 +4003,11 @@ class BootstrapSyscallTests(unittest.TestCase):
             data_size_shift: int = 9,
             reserved_bits: int = 0,
             thin_provisioning: bool = False,
-            reserved_namespace_features: int = 0,
+            namespace_features: int = 0,
         ) -> bytes:
             data = bytearray(4096)
             struct.pack_into("<QQQ", data, 0, nsze, ncap, nuse)
-            data[24] = int(thin_provisioning) | (reserved_namespace_features & 0xE0)
+            data[24] = int(thin_provisioning) | namespace_features
             data[25] = maximum_format
             flbas = format_index & 0x0F
             if extended_metadata:
@@ -4019,6 +4019,11 @@ class BootstrapSyscallTests(unittest.TestCase):
             return bytes(data)
 
         self.assertEqual(linux_ext4_validate_nvme_namespace(namespace(), 4096, 8), 32768)
+        # QEMU 10 reports DAE | OPTPERF_ALL (0x34) even with VS=1.4.
+        for features in (0x14, 0x34):
+            identify = namespace(nuse=32768, maximum_format=7, namespace_features=features)
+            self.assertEqual(linux_ext4_validate_nvme_namespace(identify, 4096, 8), 32768)
+            self.assertEqual(linux_ext4_validate_nvme_namespace(identify, 4097, 8), -LINUX_EIO)
         self.assertEqual(
             linux_ext4_validate_nvme_namespace(
                 namespace(nsze=32768, ncap=16000, thin_provisioning=True), 2000, 8
@@ -4086,9 +4091,12 @@ class BootstrapSyscallTests(unittest.TestCase):
             namespace(reserved_bits=0x20),
             namespace(reserved_bits=0x40),
             namespace(reserved_bits=0x80),
-            namespace(reserved_namespace_features=0x20),
-            namespace(reserved_namespace_features=0x40),
-            namespace(reserved_namespace_features=0x80),
+            namespace(namespace_features=0x20),
+            namespace(namespace_features=0x40),
+            namespace(namespace_features=0x80),
+            namespace(namespace_features=0x34, ncap=32767),
+            namespace(namespace_features=0x34, data_size_shift=12),
+            namespace(namespace_features=0x34, metadata_size=8),
             namespace(metadata_size=8),
             namespace(data_size_shift=12),
         )

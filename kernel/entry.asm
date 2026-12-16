@@ -3453,9 +3453,15 @@ kernel_idle:
     mov rdx, [rel nvme_identify_buffer + NVME_NS_NUSE]
     cmp rdx, rcx
     ja .nvme_admin_failed
-    ; NSFEAT[7:5] are reserved. A smaller NCAP is legal only with THINP.
-    test byte [rel nvme_identify_buffer + NVME_NS_NSFEAT], 0xE0
+    ; Accept the original optimization hint and OPTPERF_ALL (bits 5:4
+    ; both set by QEMU 10). Neither changes the active LBA format.
+    movzx edx, byte [rel nvme_identify_buffer + NVME_NS_NSFEAT]
+    test edx, 0xC0
     jnz .nvme_admin_failed
+    and edx, 0x30
+    cmp edx, 0x20                              ; unsupported hint encoding
+    je .nvme_admin_failed
+    ; A smaller NCAP is legal only with THINP.
     test byte [rel nvme_identify_buffer + NVME_NS_NSFEAT], 0x01
     jnz .nvme_namespace_thin_ok
     cmp rcx, rax
@@ -3696,9 +3702,12 @@ kernel_idle:
     call arch_serial_write
     jmp .nvme_registers_done
 .ext4_read_failed:
+    sub rsp, 16
+    mov [rsp], eax                         ; UART polling clobbers AL
     lea rdi, [rel serial_ext4_file_failed]
     call arch_serial_write
-    mov edi, eax
+    mov edi, [rsp]
+    add rsp, 16
     call arch_serial_write_hex64
     jmp .nvme_registers_done
 .ext4_superblock_invalid:

@@ -4,13 +4,9 @@ An x86-64 operating-system project targeting the HP Pavilion Gaming Desktop TG01
 
 ## Current status
 
-**Stage 6 — Linux syscall ABI core.** The filesystem progress recorded here reaches M391; the static BusyBox shell completion test remains outstanding.
+**Stage 6 — Linux syscall ABI core, through M392.** Stages 0–5 are complete. The kernel boots under QEMU, reads and overwrites `/hello.txt` on ext4, and runs an embedded CPL3 program that opens the root directory, enumerates an entry, and reads the file. The [ext4 reader](docs/EXT4.md) currently caches one directory block and one file.
 
-Stages 0–5 are complete. Stage 6 is not: the kernel has a SYSCALL entry and dispatcher, but much of the syscall surface is still argument validation and error returns. The completion test is a static BusyBox shell running its scripted commands under QEMU.
-
-M384 added a pinned static BusyBox fixture and a separate ext4 NVMe test image. M385–M387 added bounded CPL3 open/read, regular-file seeking, and inode metadata through `fstat` for ext4 `/hello.txt`. M388 validates the root inode type and every record in the first directory block before accepting a dirent. M389 maps logical blocks across multiple initialized extents in an inline depth-zero extent leaf, including sparse holes. M390 adds path-based `stat`, `lstat`, and nonempty-path `newfstatat` for the cached `/hello.txt` inode, including root-relative and absolute spellings. `AT_EMPTY_PATH` works for open descriptors and accepts a NULL pathname; its `AT_FDCWD` form is not implemented. M391 adds a reference-counted root directory descriptor, `openat` relative to it, root-path `stat`/`newfstatat`/`statx`, and `getdents64` and directory `lseek` over the first root block.
-
-**The BusyBox test is not passing yet.** `make busybox-test` must continue to report `BUSYBOX_NOT_RUN` until the kernel can resolve the BusyBox executable and script paths and execute the program. Multi-block directory walking, indexed extent trees, path-component traversal below the root, `execve`, process creation/reaping, and signal delivery remain outstanding.
+The Stage 6 completion test requires a static BusyBox shell to run its script. The pinned BusyBox 1.37.0 image boots through kernel readiness. `make busybox-test` still reports `BUSYBOX_NOT_RUN` because nested path resolution and ext4-backed execution are missing. Indexed extents, multi-block directories, process creation and reaping, and signal delivery remain open.
 
 ## Where to look
 
