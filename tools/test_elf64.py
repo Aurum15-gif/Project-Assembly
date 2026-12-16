@@ -3407,6 +3407,8 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(mode(2), 0o040755)
         # Keep search available while testing ownership of the final inode.
         self.assertEqual(chmod(b"/bin", 0o751), 0)
+        # The alias-removal case also needs write/search on its parent.
+        self.assertEqual(chmod(b"/tests", 0o777), 0)
         state.fsids = [1001, 3000]
         state.cap_effective = 0
         state.snapshot_dirty = False
