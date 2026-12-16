@@ -39,7 +39,6 @@ default rel
 global kernel_entry
 global kernel_elf64_build_process_kernel_mappings
 global kernel_user_exit_handler
-global ext4_node_permission
 EXTERN kernel_elf64_build_plan
 EXTERN ext4_map_extent_block
 EXTERN ext4_validate_directory
@@ -6514,6 +6513,8 @@ ext4_root_path_lookup:
     or ebx, 1
 .ext4_path_resolve:
     sub rsp, 16
+    lea rax, [rel ext4_node_permission]
+    mov [rsp], rax                  ; seventh argument: search callback
     lea rdi, [rel ext4_namespace]
     mov rsi, r12
     lea rdx, [rel ext4_path_buffer]
@@ -6521,9 +6522,9 @@ ext4_root_path_lookup:
     and ecx, 9                      ; follow and real-ID flags
     or ecx, 4                       ; enforce search
     lea r8, [rel ext4_path_scratch]
-    mov r9, rsp
+    lea r9, [rsp + 8]
     call ext4_namespace_lookup
-    mov r12, [rsp]
+    mov r12, [rsp + 8]
     add rsp, 16
     cmp eax, LINUX_EIO
     je .ext4_path_corrupt

@@ -5,7 +5,6 @@ default rel
 %include "include/ext4_info.inc"
 
 extern ext4_validate_directory
-extern ext4_node_permission
 global ext4_namespace_find
 global ext4_namespace_build
 global ext4_namespace_lookup
@@ -35,7 +34,9 @@ ext4_namespace_find:
 ; RDI=namespace, RSI=start directory row (relative paths), RDX=path,
 ; ECX=flags (bit 0 follows a final symlink; bit 2 checks search permission,
 ; bit 3 selects real credentials for that check), R8=8 KiB scratch for symlink
-; expansion, R9=receives the row. EAX=0 or a positive Linux errno:
+; expansion, R9=receives the row. When bit 2 is set, the seventh SysV
+; argument is a callback (RDI=row, ESI=1, EDX=real-ID flag), returning
+; RAX=0 or negative errno. EAX=0 or a positive Linux errno:
 ; ENOENT 2, EIO 5, EACCES 13, EFAULT 14, ENOTDIR 20, EINVAL 22,
 ; ENAMETOOLONG 36, ELOOP 40.
 ; A trailing slash requires a directory and always follows a final symlink.
@@ -46,7 +47,7 @@ ext4_namespace_lookup:
     push r13
     push r14
     push r15
-    sub rsp, 24                 ; [rsp]=out, [rsp+8]=component length
+    sub rsp, 24                 ; [rsp]=out, +8=length, +16=callback
     mov [rsp], r9
     mov r12, rdi
     mov r13, rsi
@@ -63,6 +64,13 @@ ext4_namespace_lookup:
     jz .einval
     test ecx, ~13
     jnz .einval
+    test ebp, 4
+    jz .geometry
+    mov rax, [rsp + 80]          ; seventh argument, only read in checked mode
+    test rax, rax
+    jz .einval
+    mov [rsp + 16], rax
+.geometry:
     cmp dword [r12 + EXT4_NAMESPACE.count], 0
     je .eio
     test r14, r14
@@ -103,7 +111,7 @@ ext4_namespace_lookup:
     xor edx, edx
     test ebp, 8
     setnz dl
-    call ext4_node_permission
+    call [rsp + 16]
     test rax, rax
     jz .scan_component
     neg eax
