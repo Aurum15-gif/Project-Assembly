@@ -7215,7 +7215,7 @@ ext4_snapshot_sync:
     cmp eax, EXT4_CACHE_BYTES
     ja .bad
     lea rdx, [rel ext4_snapshot_dirty_rows]
-    test byte [rdx + r12], 6
+    test byte [rdx + r12], 14
     jz .size_compare
     ; Sticky/setgid directories and removal of regular-file set-ID bits.
     cmp dword [rbp + EXT4_NODE.kind], 2
@@ -7231,6 +7231,18 @@ ext4_snapshot_sync:
     test dword [rbp + EXT4_NODE.mode], 0o4000
     jnz .unsupported_saved
 .metadata_mode_checked:
+    ; M462: timestamp publication is metadata-only on ordinary regular files.
+    test byte [rdx + r12], 8
+    jz .metadata_size_checked
+    cmp dword [rbp + EXT4_NODE.kind], 1
+    jne .unsupported_saved
+    test byte [rdx + r12], 1
+    jnz .unsupported_saved
+    test word [r14 + EXT4_INODE_MODE], 0o7000
+    jnz .unsupported_saved
+    cmp eax, [rbp + EXT4_NODE.size]
+    jne .unsupported_saved
+.metadata_size_checked:
     cmp eax, [rbp + EXT4_NODE.size]
     je .resize_checksum
     cmp dword [rbp + EXT4_NODE.kind], 2
@@ -7347,9 +7359,31 @@ ext4_snapshot_sync:
     test eax, 3
     jnz .unsupported_saved
     lea rdx, [rel ext4_snapshot_dirty_rows]
-    test byte [rdx + r12], 6
+    test byte [rdx + r12], 8
+    jz .timestamp_preflight_done
+    ; All three extra words must fit the declared extra-isize.
+    cmp eax, 16
+    jb .unsupported_saved
+    imul ecx, r12d, EXT4_NODE_TIMES_SIZE
+    lea r8, [rel ext4_namespace + EXT4_NAMESPACE.times]
+    add r8, rcx
+    mov ecx, 3
+.timestamp_preflight:
+    mov r9, [r8]
+    cmp r9, -2147483648
+    jl .unsupported_saved
+    mov r10, 15032385535
+    cmp r9, r10
+    jg .unsupported_saved
+    cmp qword [r8 + 8], 999999999
+    ja .unsupported_saved
+    add r8, 16
+    dec ecx
+    jnz .timestamp_preflight
+.timestamp_preflight_done:
+    test byte [rdx + r12], 14
     jz .verify_inode_checksum
-    ; Permission/ownership changes must not leave stale ACL or capability xattrs.
+    ; Metadata changes exclude ACL, capability and other xattrs.
     ; i_file_acl_lo (104), i_file_acl_high (118), then inline xattr header.
     cmp dword [r14 + 104], 0
     jne .unsupported_saved
@@ -7794,6 +7828,39 @@ ext4_snapshot_sync:
     shr eax, 16
     mov [r14 + EXT4_INODE_GID_HI], ax
 .inode_owner_ready:
+    test byte [rdx + r12], 8
+    jz .inode_times_ready
+    imul ecx, r12d, EXT4_NODE_TIMES_SIZE
+    lea r8, [rel ext4_namespace + EXT4_NAMESPACE.times]
+    add r8, rcx
+    mov rax, [r8 + 0]
+    mov [r14 + EXT4_INODE_ATIME], eax
+    movsxd rcx, eax
+    sub rax, rcx
+    shr rax, 32
+    mov ecx, [r8 + 8]
+    shl ecx, 2
+    or eax, ecx
+    mov [r14 + EXT4_INODE_ATIME_EXTRA], eax
+    mov rax, [r8 + 16]
+    mov [r14 + EXT4_INODE_MTIME], eax
+    movsxd rcx, eax
+    sub rax, rcx
+    shr rax, 32
+    mov ecx, [r8 + 24]
+    shl ecx, 2
+    or eax, ecx
+    mov [r14 + EXT4_INODE_MTIME_EXTRA], eax
+    mov rax, [r8 + 32]
+    mov [r14 + EXT4_INODE_CTIME], eax
+    movsxd rcx, eax
+    sub rax, rcx
+    shr rax, 32
+    mov ecx, [r8 + 40]
+    shl ecx, 2
+    or eax, ecx
+    mov [r14 + EXT4_INODE_CTIME_EXTRA], eax
+.inode_times_ready:
     cmp r12d, [rel ext4_alloc_row]
     jne .inode_checksum
     ; The staged root records every removed index even when the final
@@ -17026,6 +17093,21 @@ kernel_user_exit_handler:
 .sys_utimens_ctime:
     mov [r15 + 32], r8
     mov [r15 + 40], r9
+    cmp byte [rel kernel_user_snapshot_dirty], 1
+    je .sys_utimens_volatile
+    cmp dword [r14 + EXT4_NODE.kind], 1
+    jne .sys_utimens_volatile
+    test dword [r14 + EXT4_NODE.mode], 0o7000
+    jnz .sys_utimens_volatile
+    lea rax, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    mov rdx, r14
+    sub rdx, rax
+    shr rdx, 6
+    lea rax, [rel ext4_snapshot_dirty_rows]
+    or byte [rax + rdx], 8
+    mov byte [rel kernel_user_snapshot_dirty], 2
+    jmp .sys_ret_zero
+.sys_utimens_volatile:
     mov byte [rel kernel_user_snapshot_dirty], 1
     jmp .sys_ret_zero
 .sys_mkdirat:

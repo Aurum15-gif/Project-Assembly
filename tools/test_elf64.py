@@ -2869,6 +2869,71 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(update(LINUX_SYS_UTIMES), -LINUX_EACCES)
         self.assertEqual(call(LINUX_SYS_SYNC).return_value, -LINUX_EOPNOTSUPP)
 
+    def test_snapshot_durable_regular_timestamps(self) -> None:
+        from elf64_model import LINUX_SYS_SYNC
+        from ext4_model import ext4_build_namespace
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        def mounted():
+            state = BootstrapSyscallState(monotonic_ns=123456789, boot_epoch_seconds=1700000000)
+            state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+            state.snapshot_disk_files = {13: (5, (20,)), 15: (3, (21,))}
+            state.snapshot_disk_blocks = {20: blocks[13, 0], 21: blocks[15, 0]}
+            return state
+
+        def call(number, **kw):
+            return self._dispatch(state, syscall_number=number, **kw).return_value
+
+        def update(path, values):
+            return call(LINUX_SYS_UTIMENSAT, arg0=LINUX_AT_FDCWD, arg1=0x1000, arg2=0x2000,
+                        readable_ranges=((0x1000, 0x2000), (0x2000, 0x2020)),
+                        user_memory={0x1000: path + b"\0", 0x2000: struct.pack("<qqqq", *values)})
+
+        def op(path):
+            return call(LINUX_SYS_OPENAT, arg0=LINUX_AT_FDCWD, arg1=0x1000, arg2=2,
+                        readable_ranges=((0x1000, 0x2000),), user_memory={0x1000: path + b"\0"})
+
+        state = mounted()
+        original = state.snapshot_disk_blocks.copy()
+        mappings = state.snapshot_disk_files.copy()
+        values = (-2147483648, 999999999, 15032385535, 42)
+        expected = ((values[0], values[1]), (values[2], values[3]), (1700000000, 123456789))
+        fd = op(b"/bin/sh")
+        self.assertGreaterEqual(fd, 0)
+        self.assertEqual(update(b"/bin/sh", values), 0)
+        self.assertEqual(state.snapshot_disk_times[13], ((0, 0), (0, 0), (0, 0)))
+        self.assertEqual(state.snapshot_time_dirty_inodes, {13})
+        self.assertEqual(state.snapshot_data_dirty_inodes, set())
+        self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=fd, arg1=0o600), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_times[13], expected)
+        self.assertEqual(state.snapshot_disk_modes[13], 0o100600)
+        self.assertEqual(state.snapshot_disk_files, mappings)
+        self.assertEqual(state.snapshot_disk_blocks, original)
+        self.assertFalse(state.snapshot_dirty)
+        self.assertEqual(state.snapshot_time_dirty_inodes, set())
+        # A rejected second inode must not publish the first.
+        for bad_time, extra, xattr in ((-2147483649, 32, False), (15032385536, 32, False),
+                                       (1, 12, False), (1, 32, True)):
+            state = mounted()
+            state.snapshot_disk_time_extra_isize[15] = extra
+            if xattr:
+                state.snapshot_disk_xattr_inodes.add(15)
+            self.assertEqual(update(b"/bin/sh", values), 0)
+            self.assertEqual(update(b"/tests/run.sh", (bad_time, 0, 0, 0)), 0)
+            self.assertEqual(call(LINUX_SYS_SYNC), -LINUX_EOPNOTSUPP)
+            self.assertEqual(state.snapshot_disk_times[13], ((0, 0), (0, 0), (0, 0)))
+            self.assertEqual(state.snapshot_disk_blocks, original)
+        state = mounted()
+        fd = op(b"/bin/sh")
+        self.assertEqual(update(b"/bin/sh", values), 0)
+        self.assertEqual(call(LINUX_SYS_WRITE, arg0=fd, arg1=0x2000, arg2=1,
+                              readable_ranges=((0x2000, 0x2001),), user_memory={0x2000: b"X"}), 1)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), -LINUX_EOPNOTSUPP)
+        self.assertEqual(state.snapshot_disk_blocks, original)
+        self.assertEqual(state.snapshot_disk_times[13], ((0, 0), (0, 0), (0, 0)))
+
     def test_snapshot_bounded_writes(self) -> None:
         from ext4_model import ext4_build_namespace
         from test_ext4_lookup import tree

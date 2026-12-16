@@ -1114,3 +1114,18 @@ Legacy paths follow symlinks; futimesat supports directory-relative
 paths and its NULL-path descriptor form. Keep existing authorization,
 shared ctime sampling, and volatile sync rejection. Automatic timestamp
 updates and durable timestamp writeback remain deferred.
+
+## M462 durable regular-file timestamps
+
+Track an independent timestamp-dirty bit for original ordinary regular
+files. For a 256-byte CRC32C inode with valid extra-isize covering all
+three timestamp extensions, no xattrs, unchanged size and no same-inode
+data changes, preflight all three signed seconds and nanosecond values.
+The representable seconds range is -2147483648 through 15032385535;
+encode the low signed word and the two epoch bits separately from
+nanoseconds. Publish atime, mtime and ctime with the existing checksum,
+FUA and full inode-table-block readback. Compatible mode/owner changes
+may share the transaction. Reject unsupported layouts before any writes.
+Directory, symlink, newly created inode and mixed same-inode data/timestamp
+changes remain volatile. Automatic timestamps and crash atomicity remain
+unfinished.
