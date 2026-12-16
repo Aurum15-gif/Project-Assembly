@@ -9,6 +9,8 @@ global ext4_namespace_find
 global ext4_namespace_build
 global ext4_namespace_lookup
 global ext4_read_file_range
+global ext4_read_original_range
+global ext4_read_uses_disk
 
 section .text progbits alloc exec nowrite align=16
 
@@ -844,6 +846,73 @@ ext4_read_file_range:
     ret
 .empty:
     xor eax, eax
+    ret
+.invalid:
+    mov rax, -5
+    ret
+
+; EDI=snapshot dirty state, ESI=latched writeback failure.
+; Any unsynchronized mutation or uncertain writeback forces the RAM view.
+ext4_read_uses_disk:
+    xor eax, eax
+    or edi, esi
+    setz al
+    ret
+
+; RDI=namespace, RSI=stable regular-file row, RDX=offset,
+; RCX=count, R8=kernel destination. Resolve the original disk inode
+; and check its type and full size before issuing range reads.
+ext4_read_original_range:
+    test rdi, rdi
+    jz .invalid
+    test rsi, rsi
+    jz .invalid
+    cmp dword [rsi + EXT4_NODE.kind], 1
+    jne .invalid
+    cmp qword [rdi + EXT4_NAMESPACE.read_inode], 0
+    je .invalid
+    push r12
+    push r13
+    push r14
+    push r15
+    push rbp
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov r15, rcx
+    mov rbp, r8
+    mov edi, [r13 + EXT4_NODE.inode]
+    test edi, edi
+    jz .failed
+    cmp edi, [r12 + EXT4_NAMESPACE.inode_count]
+    ja .failed
+    call [r12 + EXT4_NAMESPACE.read_inode]
+    test rax, rax
+    jz .failed
+    movzx edx, word [rax + EXT4_INODE_MODE]
+    and edx, EXT4_S_IFMT
+    cmp edx, EXT4_S_IFREG
+    jne .failed
+    cmp dword [rax + EXT4_INODE_SIZE_HI], 0
+    jne .failed
+    mov edx, [r13 + EXT4_NODE.size]
+    cmp [rax + EXT4_INODE_SIZE_LO], edx
+    jne .failed
+    mov rdi, r12
+    mov rsi, rax
+    mov rdx, r14
+    mov rcx, r15
+    mov r8, rbp
+    call ext4_read_file_range
+    jmp .done
+.failed:
+    mov rax, -5
+.done:
+    pop rbp
+    pop r15
+    pop r14
+    pop r13
+    pop r12
     ret
 .invalid:
     mov rax, -5

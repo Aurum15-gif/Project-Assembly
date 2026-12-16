@@ -42,6 +42,8 @@ global kernel_user_exit_handler
 EXTERN kernel_elf64_build_plan
 EXTERN ext4_map_extent_block
 EXTERN ext4_read_inode_record
+EXTERN ext4_read_original_range
+EXTERN ext4_read_uses_disk
 EXTERN ext4_read_cached_block
 EXTERN ext4_validate_directory
 EXTERN ext4_directory_stream_lookup
@@ -8228,6 +8230,100 @@ ext4_namespace_read_inode:
     push rbx
     mov rbx, [rel nvme_info_record + PCI_NVME_INFO.bar0_physical]
     call ext4_load_inode
+    pop rbx
+    ret
+
+; RDI=stable regular-file row, RSI=offset, RDX=clipped count,
+; RCX=already-validated user destination. RAX=bytes copied or -EIO.
+; Preserve the dirty snapshot's RAM view. Clean reads use the kernel
+; root for NVMe MMIO and copy only after restoring the process root.
+ext4_user_read_range:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 8
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov r15, rcx
+    xor ebp, ebp
+    test r14, r14
+    jz .return_count
+    movzx edi, byte [rel kernel_user_snapshot_dirty]
+    movzx esi, byte [rel ext4_writeback_failed]
+    call ext4_read_uses_disk
+    test eax, eax
+    jnz .next_chunk
+    mov rsi, [r12 + EXT4_NODE.data]
+    add rsi, r13
+    mov rdi, r15
+    mov rcx, r14
+    cld
+    rep movsb
+    mov rbp, r14
+    jmp .return_count
+.next_chunk:
+    mov rax, 4096
+    cmp r14, rax
+    cmovb rax, r14
+    mov [rsp], rax
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
+    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
+    lea rcx, [rel inactive_root_smoke_space_info]
+    mov r8, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    call paging_root_set_switch_active_root
+    test eax, eax
+    jnz kernel_halt
+    lea rdi, [rel ext4_namespace]
+    mov rsi, r12
+    mov rdx, r13
+    mov rcx, [rsp]
+    lea r8, [rel ext4_user_read_bounce]
+    call ext4_read_original_range
+    mov rbx, rax
+    ; Restore the process root even on read failure.
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
+    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
+    mov rcx, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    lea r8, [rel inactive_root_smoke_space_info]
+    call paging_root_set_switch_active_root
+    test eax, eax
+    jnz kernel_halt
+    test rbx, rbx
+    js .failed
+    jz .return_count
+    cmp rbx, [rsp]
+    ja .failed
+    lea rsi, [rel ext4_user_read_bounce]
+    mov rdi, r15
+    mov rcx, rbx
+    cld
+    rep movsb
+    add rbp, rbx
+    add r13, rbx
+    add r15, rbx
+    sub r14, rbx
+    jz .return_count
+    cmp rbx, [rsp]
+    je .next_chunk
+    jmp .return_count
+.failed:
+    test rbp, rbp
+    jnz .return_count
+    mov rbp, -LINUX_EIO
+.return_count:
+    mov rax, rbp
+    add rsp, 8
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
     pop rbx
     ret
 
@@ -17072,8 +17168,8 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_read_ext4:
-    ; M398: read from the descriptor's pinned ext4 snapshot row, using
-    ; its shared open-file offset. No device I/O occurs here.
+    ; M479: read through the stable row, using the shared file offset.
+    ; Clean files use inode-backed I/O; dirty snapshots retain RAM data.
     mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
     and eax, LINUX_FD_PIPE_INDEX_MASK
     imul eax, eax, LINUX_EXT4_FD_SIZE
@@ -17100,13 +17196,15 @@ kernel_user_exit_handler:
     call kernel_user_range_writable
     test eax, eax
     jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rdi, [r13 + LINUX_EXT4_FD_NODE]
     mov rsi, [r13 + LINUX_EXT4_FD_OFFSET]
-    mov rdx, [r13 + LINUX_EXT4_FD_NODE]
-    add rsi, [rdx + EXT4_NODE.data]
-    mov rcx, r14
-    cld
-    rep movsb
+    mov rdx, r14
+    mov rcx, [rbx + IRQ_FRAME_RSI_OFFSET]
+    call ext4_user_read_range
+    test rax, rax
+    js .sys_open_error
+    jz .sys_ret_zero
+    mov r14, rax
     add [r13 + LINUX_EXT4_FD_OFFSET], r14
     mov rdi, [r13 + LINUX_EXT4_FD_NODE]
     call ext4_snapshot_touch_atime
@@ -18690,12 +18788,15 @@ kernel_user_exit_handler:
     call kernel_user_range_writable
     test eax, eax
     jz .sys_misc_efault
-    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    mov rsi, [r13 + EXT4_NODE.data]
-    add rsi, r15
-    mov rcx, r14
-    cld
-    rep movsb
+    mov rdi, r13
+    mov rsi, r15
+    mov rdx, r14
+    mov rcx, [rbx + IRQ_FRAME_RSI_OFFSET]
+    call ext4_user_read_range
+    test rax, rax
+    js .sys_open_error
+    jz .sys_ret_zero
+    mov r14, rax
     mov rdi, r13
     call ext4_snapshot_touch_atime
     mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
@@ -21628,6 +21729,8 @@ ext4_gdt_block:
 ext4_inode_block:
     resb 4096
 ext4_data_block:
+    resb 4096
+ext4_user_read_bounce:
     resb 4096
 ext4_alloc_super:
     resb 4096

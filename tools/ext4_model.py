@@ -447,3 +447,23 @@ class Ext4ReadCache:
         self.data[index] = bytes(data)
         self.tags[index] = block
         return self.data[index]
+
+
+def ext4_read_uses_disk(dirty_state, writeback_failed):
+    """Never bypass unsynchronized snapshot data or uncertain writeback."""
+    return not (dirty_state or writeback_failed)
+
+
+def ext4_read_original_range(inode, kind, row_size, offset, count, *,
+                             inode_count, block_size, read_inode, read_block):
+    """Resolve and check the original inode before reading clean data."""
+    if kind != 1 or not 1 <= inode <= inode_count:
+        raise OSError("invalid row")
+    raw = read_inode(inode)
+    if (raw is None or len(raw) < 128
+            or struct.unpack_from("<H", raw)[0] & 0xF000 != 0x8000
+            or struct.unpack_from("<I", raw, 108)[0]
+            or struct.unpack_from("<I", raw, 4)[0] != row_size):
+        raise OSError("disk inode disagrees with row")
+    return ext4_read_file_range(raw, offset, count, block_size=block_size,
+                                read_block=read_block)

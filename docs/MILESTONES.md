@@ -565,3 +565,4 @@ Notes:
 | M476 | Stream bootstrap ext4 directory lookup through a single block | [progress note](progress/assembly-m476-progress-info.txt) |
 | M477 | Cache demand-read ext4 blocks with write invalidation | [progress note](progress/assembly-m477-progress-info.txt) |
 | M478 | Read regular-file byte ranges from inode-backed blocks | [progress note](progress/assembly-m478-progress-info.txt) |
+| M479 | Route clean regular-file read and pread64 through inode-backed I/O | [progress note](progress/assembly-m479-progress-info.txt) |

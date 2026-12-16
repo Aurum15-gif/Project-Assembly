@@ -88,6 +88,29 @@ entire file to be read successfully before publishing the mount. It
 zeroes the final block's unused tail. This is a step toward direct
 syscall reads; it does not yet remove the snapshot's arena or row limits.
 
+## Clean-file syscall reads (M479)
+
+The regular-file `read` and `pread64` paths use the same inode-backed
+range reader when the snapshot has no unsynchronized changes and no
+latched writeback failure. The stable row's inode number is resolved
+again, and its regular-file type and full on-disk size must agree with
+the row before reading. Dirty snapshots use their pinned RAM data,
+including namespace changes, truncation and unsynchronized writes.
+This conservative whole-snapshot policy never exposes stale disk data
+instead of newer RAM contents.
+
+The user range is validated under the process root before I/O. The
+process root excludes NVMe MMIO, so each at-most-4-KiB chunk switches
+to the kernel root through the tracked root inventory, reads into a
+supervisor bounce page, restores the process root, and only then copies
+to the user buffer. No user address is dereferenced under the kernel
+root. A failed first read returns EIO without advancing the descriptor;
+later failure returns the completed byte count. Only sequential reads
+advance the shared offset, and only positive reads update volatile
+atime. These syscalls still require the eagerly populated metadata
+and RAM backing for mutations; lazy mount and eviction are not yet
+implemented.
+
 ## Read-only namespace
 
 After the write/readback check, the BSP claims 1,024 contiguous driver
