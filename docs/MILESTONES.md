@@ -469,3 +469,5 @@ Notes:
 | M424 | Persist size changes within existing mapped file blocks and update inode CRC32C | [progress note](progress/assembly-m424-progress-info.txt) |
 
 | M425 | Persist sparse zero-filled growth without allocating disk blocks | [progress note](progress/assembly-m425-progress-info.txt) |
+
+| M426 | Allocate one initialized appended extent block and publish checksummed allocation metadata | [progress note](progress/assembly-m426-progress-info.txt) |

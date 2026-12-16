@@ -3291,7 +3291,7 @@ kernel_elf64_test_image:
     jnz .bad_nested_file
     cmp qword [rsp + 0x30], 12291
     jne .bad_nested_file
-    ; Read across the boundary of the unmapped final block, clipping at EOF.
+    ; Read across the new extent boundary, clipping at EOF.
     mov edi, r14d
     mov rsi, -5
     mov edx, LINUX_SEEK_END
@@ -3308,7 +3308,7 @@ kernel_elf64_test_image:
     jne .bad_nested_file
     cmp dword [rsp], 0
     jne .bad_nested_file
-    cmp byte [rsp + 4], 0
+    cmp byte [rsp + 4], 'X'
     jne .bad_nested_file
     mov edi, r14d
     mov eax, LINUX_SYS_CLOSE
@@ -3534,8 +3534,7 @@ kernel_elf64_test_image:
     db 'X'
 .write_original:
     db 'O'
-    ; M425: extend the nested payload into a sparse logical block, then
-    ; close its descriptor before global sync to exercise dirty inode state.
+    ; M426: append nonzero data in a new logical block and close before sync.
 .verify_mapped_writeback:
     lea rdi, [rel .nested_link_path]
     mov esi, LINUX_O_RDWR
@@ -3547,11 +3546,13 @@ kernel_elf64_test_image:
     js .bad_snapshot_write
     mov r12d, eax
     mov edi, eax
-    mov esi, 12291
-    mov eax, LINUX_SYS_FTRUNCATE
+    lea rsi, [rel .write_byte]
+    mov edx, 1
+    mov r10d, 12290
+    mov eax, LINUX_SYS_PWRITE64
     syscall
-    test eax, eax
-    jnz .bad_snapshot_write
+    cmp eax, 1
+    jne .bad_snapshot_write
     mov edi, r12d
     mov eax, LINUX_SYS_CLOSE
     syscall

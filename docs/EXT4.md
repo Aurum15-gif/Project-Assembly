@@ -630,3 +630,24 @@ QEMU fixture grows the payload by one filesystem block, reads across the hole
 boundary, and verifies exact persisted contents, unchanged existing mappings,
 an unmapped new logical block and clean e2fsck on the disk copy. This is still
 not journaled or crash-atomic.
+
+## M426 initialized extent allocation
+
+One appended nonzero logical block may be allocated per global sync on a clean
+single-group 4 KiB ext4 image with 64-byte group descriptors, metadata_csum,
+256-byte inodes and room in an inline depth-zero extent leaf. Only growth
+beyond the old logical allocation boundary qualifies; interior holes and
+multiple nonzero new blocks remain unsupported. Verify the primary superblock,
+group descriptor and block bitmap CRC32C and compare counted free bits with
+both counters. Check known metadata reservations, reject data/metadata aliases
+in the dirty plan, and preserve reserved-block capacity. Stage one free bit,
+updated counters and checksums in private buffers before writing anything.
+Initialize the full new block (including bytes beyond EOF) using FUA and
+readback. Publish bitmap, group descriptor and superblock with FUA and full
+readback before appending the extent and updating i_blocks, i_size and inode
+checksum. The existing trusted disposable-image contract applies; this is not
+a full metadata validator or journal. Interruption can leak a block; I/O
+errors latch EIO, and exhausted eligible free space returns ENOSPC. General
+allocation, extent merging, indexed tree mutation and block release are not
+implemented. The nested QEMU fixture verifies persisted bytes, original
+mappings, new physical block, free-block count, zero tail and e2fsck.
