@@ -236,6 +236,86 @@ class NamespaceTests(unittest.TestCase):
         self.assertEqual(lookup(context, root, b"/f210", 32, scratch, c.byref(out), None), 5)
         self.assertEqual(HEADER.unpack_from(context)[-2], 2)
 
+    def test_streamed_regular_reference_accounting(self):
+        for size in (1024, 2048, 4096):
+            records = {2: inode(0o040755, 2 * size),
+                       11: inode(0o040755, size), 12: inode(0o100644, 5)}
+            second = bytearray(size)
+            struct.pack_into("<IHBB", second, 0, 12, size, 5, 1)
+            second[8:13] = b"alias"
+            blocks = {(2, 0): directory(2, 2, (11, b"dir", 2), size=size),
+                      (2, 1): bytes(second),
+                      (11, 0): directory(11, 2, (12, b"file", 1), size=size)}
+            nodes = self.mount(records, blocks, size=size, sparse=True)
+            nodes[2] = replace(nodes[2], data=None, logical_size=2 * size)
+            trace = []
+            def read_block(number, logical):
+                trace.append((number, logical))
+                if (number, logical) not in blocks:
+                    raise OSError
+                return blocks[number, logical]
+            kwargs = dict(block_size=size, read_inode=records.get, read_block=read_block)
+            self.assertTrue(ext4_namespace_inode_referenced(nodes, 12, **kwargs))
+            self.assertFalse(ext4_namespace_inode_referenced(nodes, 13, **kwargs))
+            found = ext4_discover_regular_row(nodes, 11, 12, **kwargs)
+            self.assertEqual((found.parent, found.name, found.entry_cookie),
+                             (2, b"alias", size + 1))
+            self.assertTrue(all(number == 2 for number, _ in trace))
+            if self.native is not None:
+                buffers = {ino: c.create_string_buffer(raw) for ino, raw in records.items()}
+                by_address = {c.addressof(buf): ino for ino, buf in buffers.items()}
+                native_trace = []
+                @READ_INODE
+                def load(number):
+                    return c.addressof(buffers[number]) if number in buffers else None
+                @COPY_BLOCK
+                def transfer(pointer, logical, dest):
+                    key = (by_address[pointer], logical)
+                    native_trace.append(key)
+                    if key not in blocks:
+                        return -1
+                    if blocks[key] is None:
+                        return 1
+                    c.memmove(dest, blocks[key], size)
+                    return 0
+                context = c.create_string_buffer(CONTEXT_SIZE)
+                arena = c.create_string_buffer(size * 3)
+                HEADER.pack_into(context, 0, c.addressof(arena), size * 3, 0, size,
+                                 100, 1, 0, c.cast(load, c.c_void_p).value,
+                                 c.cast(transfer, c.c_void_p).value, 0, 128)
+                build = self.library.ext4_namespace_build_sparse
+                build.argtypes = [c.c_void_p]
+                build.restype = c.c_int
+                self.assertEqual(build(context), 0)
+                root = c.addressof(context) + HEADER.size
+                directory_row = root + ROW.size
+                c.c_uint64.from_address(root + 32).value = 0
+                referenced = self.library.ext4_namespace_inode_referenced
+                referenced.argtypes = [c.c_void_p, c.c_uint32]
+                referenced.restype = c.c_int
+                discover = self.library.ext4_discover_regular_row
+                discover.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32]
+                discover.restype = c.c_void_p
+                native_trace.clear()
+                self.assertEqual(referenced(context, 12), 1)
+                self.assertEqual(referenced(context, 13), 0)
+                self.assertTrue(all(number == 2 for number, _ in native_trace))
+            for broken in (None, bytes(size)):
+                saved = blocks[2, 1]
+                blocks[2, 1] = broken
+                self.assertTrue(ext4_namespace_inode_referenced(nodes, 13, **kwargs))
+                self.assertIsNone(ext4_discover_regular_row(nodes, 11, 12, **kwargs))
+                if self.native is not None:
+                    self.assertEqual(referenced(context, 13), 1)
+                    self.assertIsNone(discover(context, directory_row, 12))
+                    self.assertEqual(HEADER.unpack_from(context)[-2], 2)
+                blocks[2, 1] = saved
+            if self.native is not None:
+                pointer = discover(context, directory_row, 12)
+                self.assertTrue(pointer)
+                row = ROW.unpack(c.string_at(pointer, ROW.size))
+                self.assertEqual((row[8], row[9], row[11]), (root, size + 1, 2))
+
     def test_reclaim_unbacked_rows_preserves_live_slots(self):
         size = 4096
         children = [(i, f"f{i}".encode(), 1) for i in range(11, 141)]

@@ -202,7 +202,17 @@ record boundary and child inode at that cookie. No RAM directory backing
 is needed. Clean getcwd uses this reader under a tracked kernel-root
 switch and consumes the private record after restoring the process root.
 Dirty or uncertain writeback state continues to resolve the RAM cookie;
-mount still reserves directory backing pending streamed reference scans.
+mount still reserves directory backing.
+
+## Streamed directory reference accounting (M490)
+
+Regular-row discovery and volatile inode-number exclusion share a bounded
+block scanner. Materialized directories use the authoritative RAM view;
+unbacked original directories are validated one block at a time under the
+kernel root. Discovery counts all aliases and preserves the first absolute
+cookie plus one and its parent; any malformed or unreadable block prevents
+publication. Inode-number exclusion treats uncertain results as occupied.
+Mount queueing and sparse validation still require materialized directories.
 
 ## Path lookup
 

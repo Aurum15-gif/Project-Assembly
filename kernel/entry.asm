@@ -9469,6 +9469,40 @@ ext4_user_find_row:
     pop r12
     ret
 
+; RDI=namespace, ESI=inode. Check references in RAM and original
+; directories under the tracked kernel root. Uncertain records are occupied.
+ext4_user_inode_referenced:
+    push r12
+    push r13
+    push r14
+    mov r12, rdi
+    mov r13d, esi
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
+    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
+    lea rcx, [rel inactive_root_smoke_space_info]
+    mov r8, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    call paging_root_set_switch_active_root
+    test eax, eax
+    jnz kernel_halt
+    mov rdi, r12
+    mov esi, r13d
+    call ext4_namespace_inode_referenced
+    mov r14d, eax
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
+    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
+    mov rcx, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    lea r8, [rel inactive_root_smoke_space_info]
+    call paging_root_set_switch_active_root
+    test eax, eax
+    jnz kernel_halt
+    mov eax, r14d
+    pop r14
+    pop r13
+    pop r12
+    ret
+
 ; Same six arguments as ext4_namespace_lookup, flags=0. Internal
 ; create/rmdir basename walks must distinguish an absent row from
 ; an absent name, even after volatile changes. No user pointers here.
@@ -10463,7 +10497,7 @@ ext4_snapshot_create:
     je .find_record
     mov rdi, r12
     mov esi, r15d
-    call ext4_namespace_inode_referenced
+    call ext4_user_inode_referenced
     test eax, eax
     jz .find_record
 .inode_occupied:
