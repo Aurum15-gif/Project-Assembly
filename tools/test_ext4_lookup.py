@@ -4,7 +4,7 @@ import ctypes as c
 import unittest
 
 from ext4_model import (ext4_build_namespace, ext4_namespace_lookup,
-                        ext4_original_directory_lookup)
+                        ext4_original_directory_lookup, ext4_discover_regular_row)
 from test_ext4_namespace import COPY_BLOCK, CONTEXT_SIZE, HEADER, READ_INODE, ROW, directory, inode
 
 
@@ -159,6 +159,64 @@ class LookupTests(unittest.TestCase):
         check(b"/unknown", -5)
         self.records[2] = inode(0o040755, 8192)
         check(b"/unknown", -5)
+
+    def test_discover_missing_regular_row_without_data_reads(self):
+        # The fixture's final queued row is /tests/run.sh. Keep the
+        # directory and its reference, but simulate an absent metadata row.
+        self.assertEqual(list(self.nodes)[-1], 15)
+        original = self.nodes.pop(15)
+        if self.native is not None:
+            c.c_uint32.from_buffer(self.context, 48).value -= 1
+            expected_pointer = self.rows[15]
+            self.inodes.pop(expected_pointer)
+        reads = []
+
+        def read_inode(number):
+            reads.append(number)
+            return self.records.get(number)
+
+        def lookup(node, name):
+            return ext4_original_directory_lookup(
+                node, name, block_size=4096, inode_count=0xFFFFFFFF,
+                has_filetype=True, read_inode=self.records.get,
+                read_block=lambda ino, logical: self.blocks.get((ino, logical)))
+
+        def discover(parent, number):
+            return ext4_discover_regular_row(
+                self.nodes, parent, number, read_inode=read_inode)
+
+        def walk(expected):
+            self.assertEqual(ext4_namespace_lookup(
+                self.nodes, 2, b"/tests/run.sh", disk_lookup=lookup,
+                discover=discover), expected)
+            if self.native is not None:
+                scratch = c.create_string_buffer(8192)
+                out = c.c_uint64()
+                status = self.native(self.context, self.rows[2], b"/tests/run.sh",
+                                     16, scratch, c.byref(out), None)
+                self.assertEqual(status, 0 if expected == 15 else 5)
+                self.assertEqual(out.value, expected_pointer if expected == 15 else 0)
+                self.assertEqual(c.c_uint32.from_buffer(self.context, 48).value,
+                                 len(self.nodes))
+                if expected == 15:
+                    row = ROW.unpack(c.string_at(out.value, ROW.size))
+                    self.assertEqual(row[:8], (15, original.mode, original.uid,
+                                     original.gid, original.nlink, len(original.data),
+                                     original.blocks, 0))
+                    self.assertEqual(row[8], self.rows[12])
+                    self.assertEqual(row[10:], (1, 1))
+
+        # A corrupt inode must not publish a row. Retry the same slot.
+        saved = self.records[15]
+        self.records[15] = inode(0o040755, 4096)
+        walk(-5)
+        self.assertNotIn(15, self.nodes)
+        self.records[15] = saved
+        walk(15)
+        self.assertIsNone(self.nodes[15].data)
+        self.assertEqual(self.nodes[15].logical_size, len(original.data))
+        walk(15)
+        self.assertEqual(reads, [15, 15])
 
     def test_components_dots_and_slashes(self):
         for path, ino in ((b"/", 2), (b"//bin//busybox", 13), (b"bin/./busybox", 13),

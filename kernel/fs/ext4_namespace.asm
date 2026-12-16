@@ -196,11 +196,21 @@ ext4_namespace_lookup:
     inc eax
     jmp .compare
 .match:
+    mov [rsp + 8], edi
     mov esi, edi
     mov rdi, r12
     call ext4_namespace_find
     test rax, rax
+    jnz .row_ready
+    test ebp, 16
     jz .eio
+    mov rdi, r12
+    mov rsi, r13
+    mov edx, [rsp + 8]
+    call ext4_discover_regular_row
+    test rax, rax
+    jz .eio
+.row_ready:
     ; Classify the rest: final component, with or without trailing slash.
     mov rdx, r14
     xor ecx, ecx                ; 1 when a slash follows
@@ -369,110 +379,14 @@ ext4_namespace_build_impl:
     test rax, rax
     jz .inode
     mov r14, rax
-    movzx eax, word [r14 + EXT4_INODE_MODE]
-    mov [r13 + EXT4_NODE.mode], eax
-    and eax, EXT4_S_IFMT
-    mov edx, 1
-    cmp eax, EXT4_S_IFREG
-    je .check_kind
-    mov edx, 7
-    cmp eax, EXT4_S_IFLNK
-    je .check_kind
-    cmp eax, EXT4_S_IFDIR
-    jne .inode
-    cmp dword [r13 + EXT4_NODE.references], 1
-    jne .directory
-    mov edx, 2
-.check_kind:
-    cmp dword [r13 + EXT4_NODE.kind], 0
-    je .kind
-    cmp [r13 + EXT4_NODE.kind], edx
-    jne .inode
-.kind:
-    mov [r13 + EXT4_NODE.kind], edx
-    movzx eax, word [r14 + EXT4_INODE_LINKS]
+    mov rdi, r12
+    mov rsi, r13
+    mov rdx, r14
+    call ext4_decode_row_metadata
     test eax, eax
-    jz .inode
-    mov [r13 + EXT4_NODE.nlink], eax
-    movzx eax, word [r14 + EXT4_INODE_UID_HI]
-    shl eax, 16
-    mov ax, [r14 + EXT4_INODE_UID_LO]
-    mov [r13 + EXT4_NODE.uid], eax
-    movzx eax, word [r14 + EXT4_INODE_GID_HI]
-    shl eax, 16
-    mov ax, [r14 + EXT4_INODE_GID_LO]
-    mov [r13 + EXT4_NODE.gid], eax
-    ; Keep timestamps in a parallel table so stable 64-byte rows do not move.
-    ; Low seconds are signed; the low two extra bits extend the epoch.
-    imul r8d, ebx, EXT4_NODE_TIMES_SIZE
-    lea r8, [r12 + EXT4_NAMESPACE.times + r8]
-    movsxd rax, dword [r14 + EXT4_INODE_ATIME]
-    xor r9d, r9d
-    cmp dword [r12 + EXT4_NAMESPACE.inode_size], EXT4_INODE_ATIME_EXTRA + 4
-    jb .atime_ready
-    cmp word [r14 + EXT4_INODE_EXTRA_ISIZE], EXT4_INODE_ATIME_EXTRA + 4 - 128
-    jb .atime_ready
-    mov r9d, [r14 + EXT4_INODE_ATIME_EXTRA]
-    mov r10d, r9d
-    and r10d, 3
-    shl r10, 32
-    add rax, r10
-    shr r9d, 2
-    cmp r9d, 999999999
-    ja .inode
-.atime_ready:
-    mov [r8 + 0], rax
-    mov [r8 + 8], r9
-    movsxd rax, dword [r14 + EXT4_INODE_MTIME]
-    xor r9d, r9d
-    cmp dword [r12 + EXT4_NAMESPACE.inode_size], EXT4_INODE_MTIME_EXTRA + 4
-    jb .mtime_ready
-    cmp word [r14 + EXT4_INODE_EXTRA_ISIZE], EXT4_INODE_MTIME_EXTRA + 4 - 128
-    jb .mtime_ready
-    mov r9d, [r14 + EXT4_INODE_MTIME_EXTRA]
-    mov r10d, r9d
-    and r10d, 3
-    shl r10, 32
-    add rax, r10
-    shr r9d, 2
-    cmp r9d, 999999999
-    ja .inode
-.mtime_ready:
-    mov [r8 + 16], rax
-    mov [r8 + 24], r9
-    movsxd rax, dword [r14 + EXT4_INODE_CTIME]
-    xor r9d, r9d
-    cmp dword [r12 + EXT4_NAMESPACE.inode_size], EXT4_INODE_CTIME_EXTRA + 4
-    jb .ctime_ready
-    cmp word [r14 + EXT4_INODE_EXTRA_ISIZE], EXT4_INODE_CTIME_EXTRA + 4 - 128
-    jb .ctime_ready
-    mov r9d, [r14 + EXT4_INODE_CTIME_EXTRA]
-    mov r10d, r9d
-    and r10d, 3
-    shl r10, 32
-    add rax, r10
-    shr r9d, 2
-    cmp r9d, 999999999
-    ja .inode
-.ctime_ready:
-    mov [r8 + 32], rax
-    mov [r8 + 40], r9
-    movzx eax, word [r14 + EXT4_INODE_BLOCKS_HI]
-    shl rax, 32
-    mov ecx, [r14 + EXT4_INODE_BLOCKS_LO]
-    or rax, rcx
-    test dword [r14 + EXT4_INODE_FLAGS], EXT4_INODE_HUGE_FILE_FL
-    jz .blocks
-    test dword [r12 + EXT4_NAMESPACE.ro_compat], EXT4_FEATURE_RO_COMPAT_HUGE_FILE
-    jz .inode
-    imul rax, r15
-    shr rax, 9
-.blocks:
-    mov [r13 + EXT4_NODE.blocks], rax
-    cmp dword [r14 + EXT4_INODE_SIZE_HI], 0
-    jne .capacity
-    mov eax, [r14 + EXT4_INODE_SIZE_LO]
-    mov [r13 + EXT4_NODE.size], eax
+    jnz .failed
+    mov eax, [r13 + EXT4_NODE.size]
+    mov edx, [r13 + EXT4_NODE.kind]
     cmp dword [rsp], 0
     je .eager_size
     cmp dword [r13 + EXT4_NODE.kind], 1
@@ -544,6 +458,277 @@ ext4_namespace_build_impl:
     pop r14
     pop r13
     pop r12
+    pop rbx
+    ret
+
+; RDI=namespace, RSI=private row within its row table, RDX=raw inode.
+; Decode only metadata, with the same validation for mount and discovery.
+; The caller publishes the row only on success. EAX=mount status.
+ext4_decode_row_metadata:
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov r15d, [r12 + EXT4_NAMESPACE.block_size]
+    movzx eax, word [r14 + EXT4_INODE_MODE]
+    mov [r13 + EXT4_NODE.mode], eax
+    and eax, EXT4_S_IFMT
+    mov edx, 1
+    cmp eax, EXT4_S_IFREG
+    je .check_kind
+    mov edx, 7
+    cmp eax, EXT4_S_IFLNK
+    je .check_kind
+    cmp eax, EXT4_S_IFDIR
+    jne .inode
+    cmp dword [r13 + EXT4_NODE.references], 1
+    jne .directory
+    mov edx, 2
+.check_kind:
+    cmp dword [r13 + EXT4_NODE.kind], 0
+    je .kind
+    cmp [r13 + EXT4_NODE.kind], edx
+    jne .inode
+.kind:
+    mov [r13 + EXT4_NODE.kind], edx
+    movzx eax, word [r14 + EXT4_INODE_LINKS]
+    test eax, eax
+    jz .inode
+    mov [r13 + EXT4_NODE.nlink], eax
+    movzx eax, word [r14 + EXT4_INODE_UID_HI]
+    shl eax, 16
+    mov ax, [r14 + EXT4_INODE_UID_LO]
+    mov [r13 + EXT4_NODE.uid], eax
+    movzx eax, word [r14 + EXT4_INODE_GID_HI]
+    shl eax, 16
+    mov ax, [r14 + EXT4_INODE_GID_LO]
+    mov [r13 + EXT4_NODE.gid], eax
+    ; Keep timestamps in a parallel table so stable 64-byte rows do not move.
+    ; Low seconds are signed; the low two extra bits extend the epoch.
+    mov r8, r13
+    lea rax, [r12 + EXT4_NAMESPACE.nodes]
+    sub r8, rax
+    shr r8, 6
+    imul r8d, EXT4_NODE_TIMES_SIZE
+    lea r8, [r12 + EXT4_NAMESPACE.times + r8]
+    movsxd rax, dword [r14 + EXT4_INODE_ATIME]
+    xor r9d, r9d
+    cmp dword [r12 + EXT4_NAMESPACE.inode_size], EXT4_INODE_ATIME_EXTRA + 4
+    jb .atime_ready
+    cmp word [r14 + EXT4_INODE_EXTRA_ISIZE], EXT4_INODE_ATIME_EXTRA + 4 - 128
+    jb .atime_ready
+    mov r9d, [r14 + EXT4_INODE_ATIME_EXTRA]
+    mov r10d, r9d
+    and r10d, 3
+    shl r10, 32
+    add rax, r10
+    shr r9d, 2
+    cmp r9d, 999999999
+    ja .inode
+.atime_ready:
+    mov [r8 + 0], rax
+    mov [r8 + 8], r9
+    movsxd rax, dword [r14 + EXT4_INODE_MTIME]
+    xor r9d, r9d
+    cmp dword [r12 + EXT4_NAMESPACE.inode_size], EXT4_INODE_MTIME_EXTRA + 4
+    jb .mtime_ready
+    cmp word [r14 + EXT4_INODE_EXTRA_ISIZE], EXT4_INODE_MTIME_EXTRA + 4 - 128
+    jb .mtime_ready
+    mov r9d, [r14 + EXT4_INODE_MTIME_EXTRA]
+    mov r10d, r9d
+    and r10d, 3
+    shl r10, 32
+    add rax, r10
+    shr r9d, 2
+    cmp r9d, 999999999
+    ja .inode
+.mtime_ready:
+    mov [r8 + 16], rax
+    mov [r8 + 24], r9
+    movsxd rax, dword [r14 + EXT4_INODE_CTIME]
+    xor r9d, r9d
+    cmp dword [r12 + EXT4_NAMESPACE.inode_size], EXT4_INODE_CTIME_EXTRA + 4
+    jb .ctime_ready
+    cmp word [r14 + EXT4_INODE_EXTRA_ISIZE], EXT4_INODE_CTIME_EXTRA + 4 - 128
+    jb .ctime_ready
+    mov r9d, [r14 + EXT4_INODE_CTIME_EXTRA]
+    mov r10d, r9d
+    and r10d, 3
+    shl r10, 32
+    add rax, r10
+    shr r9d, 2
+    cmp r9d, 999999999
+    ja .inode
+.ctime_ready:
+    mov [r8 + 32], rax
+    mov [r8 + 40], r9
+    movzx eax, word [r14 + EXT4_INODE_BLOCKS_HI]
+    shl rax, 32
+    mov ecx, [r14 + EXT4_INODE_BLOCKS_LO]
+    or rax, rcx
+    test dword [r14 + EXT4_INODE_FLAGS], EXT4_INODE_HUGE_FILE_FL
+    jz .blocks
+    test dword [r12 + EXT4_NAMESPACE.ro_compat], EXT4_FEATURE_RO_COMPAT_HUGE_FILE
+    jz .inode
+    imul rax, r15
+    shr rax, 9
+.blocks:
+    mov [r13 + EXT4_NODE.blocks], rax
+    cmp dword [r14 + EXT4_INODE_SIZE_HI], 0
+    jne .capacity
+    mov eax, [r14 + EXT4_INODE_SIZE_LO]
+    mov [r13 + EXT4_NODE.size], eax
+    xor eax, eax
+    jmp .done
+.inode:
+    mov eax, 2
+    jmp .done
+.capacity:
+    mov eax, 3
+    jmp .done
+.directory:
+    mov eax, 5
+.done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    ret
+
+; RDI=namespace, RSI=containing directory, EDX=streamed inode number.
+; Resolve an absent regular row using the pinned directory entries for
+; reference accounting. No backing is allocated. Publish count last.
+; RAX=stable row or zero. Caller already selected the clean disk walk.
+ext4_discover_regular_row:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 40
+    mov r12, rdi
+    mov r13, rsi
+    mov r14d, edx
+    test r14d, r14d
+    jz .bad
+    cmp r14d, [r12 + EXT4_NAMESPACE.inode_count]
+    ja .bad
+    cmp dword [r13 + EXT4_NODE.kind], 2
+    jne .bad
+    mov esi, r14d
+    call ext4_namespace_find
+    test rax, rax
+    jnz .return
+    mov ebp, [r12 + EXT4_NAMESPACE.count]
+    cmp ebp, EXT4_CACHE_MAX_NODES
+    jae .bad
+    mov [rsp], rbp                 ; unpublished slot index
+    mov qword [rsp + 8], 0         ; canonical entry
+    mov qword [rsp + 16], 0        ; canonical parent
+    mov dword [rsp + 24], 0        ; references
+    mov dword [rsp + 28], 0        ; present in containing directory
+    lea r15, [r12 + EXT4_NAMESPACE.nodes]
+.row:
+    test ebp, ebp
+    jz .scanned
+    cmp dword [r15 + EXT4_NODE.kind], 2
+    jne .next_row
+    mov r8, [r15 + EXT4_NODE.data]
+    test r8, r8
+    jz .bad
+    mov r9d, [r15 + EXT4_NODE.size]
+    lea r9, [r8 + r9]
+.record:
+    cmp r8, r9
+    jae .next_row
+    mov rax, r9
+    sub rax, r8
+    cmp rax, 8
+    jb .bad
+    movzx ecx, word [r8 + 4]
+    cmp ecx, 8
+    jb .bad
+    test ecx, 3
+    jnz .bad
+    cmp rcx, rax
+    ja .bad
+    cmp [r8], r14d
+    jne .advance
+    cmp byte [r8 + 7], 0
+    je .reference
+    cmp byte [r8 + 7], 1
+    jne .bad
+.reference:
+    inc dword [rsp + 24]
+    cmp qword [rsp + 8], 0
+    jne .canonical
+    mov [rsp + 8], r8
+    mov [rsp + 16], r15
+.canonical:
+    cmp r15, r13
+    jne .advance
+    mov dword [rsp + 28], 1
+.advance:
+    add r8, rcx
+    jmp .record
+.next_row:
+    add r15, EXT4_NODE_size
+    dec ebp
+    jmp .row
+.scanned:
+    cmp dword [rsp + 28], 1
+    jne .bad
+    cmp qword [r12 + EXT4_NAMESPACE.read_inode], 0
+    je .bad
+    mov edi, r14d
+    call [r12 + EXT4_NAMESPACE.read_inode]
+    test rax, rax
+    jz .bad
+    mov rbx, rax
+    ; Do not discover directory/symlink rows until their backing and
+    ; parent/target contracts are demand-capable.
+    movzx edx, word [rbx + EXT4_INODE_MODE]
+    and edx, EXT4_S_IFMT
+    cmp edx, EXT4_S_IFREG
+    jne .bad
+    mov rax, [rsp]
+    shl rax, 6
+    lea r15, [r12 + EXT4_NAMESPACE.nodes + rax]
+    mov rdi, r15
+    xor eax, eax
+    mov ecx, EXT4_NODE_size / 8
+    cld
+    rep stosq
+    mov [r15 + EXT4_NODE.inode], r14d
+    mov rax, [rsp + 8]
+    mov [r15 + EXT4_NODE.entry], rax
+    mov rax, [rsp + 16]
+    mov [r15 + EXT4_NODE.parent], rax
+    mov eax, [rsp + 24]
+    mov [r15 + EXT4_NODE.references], eax
+    mov dword [r15 + EXT4_NODE.kind], 1
+    mov rdi, r12
+    mov rsi, r15
+    mov rdx, rbx
+    call ext4_decode_row_metadata
+    test eax, eax
+    jnz .bad
+    inc dword [r12 + EXT4_NAMESPACE.count]
+    mov rax, r15
+    jmp .return
+.bad:
+    xor eax, eax
+.return:
+    add rsp, 40
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
     pop rbx
     ret
 

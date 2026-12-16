@@ -264,6 +264,7 @@ def ext4_namespace_lookup(
     block_size: int = 4096,
     search_permission: Callable[[Ext4Node], int] | None = None,
     disk_lookup: Callable[[Ext4Node, bytes], int] | None = None,
+    discover: Callable[[int, int], Ext4Node | None] | None = None,
 ) -> int:
     """Resolve path; optional search callback returns zero or negative errno."""
     if len(path) >= EXT4_PATH_MAX:
@@ -314,7 +315,12 @@ def ext4_namespace_lookup(
             if not number:
                 return -ENOENT
             if number not in nodes:
-                return -5
+                if disk_lookup is None or discover is None:
+                    return -5
+                new_node = discover(current, number)
+                if new_node is None:
+                    return -5
+                nodes[number] = new_node
             rest = b"/".join(parts[index:])
             final = not rest.strip(b"/")
             trailing = index < len(parts)
@@ -511,3 +517,53 @@ def ext4_original_directory_lookup(node, name, *, block_size, inode_count,
     return ext4_stream_directory_lookup(
         raw, name, block_size=block_size, inode_count=inode_count,
         has_filetype=has_filetype, read_block=lambda logical: read_block(node.inode, logical))
+
+
+def ext4_discover_regular_row(nodes, parent, number, *, read_inode,
+                              block_size=4096, inode_count=0xFFFFFFFF,
+                              ro_compat=0, has_filetype=True):
+    """Find all pinned directory references and decode an absent regular inode."""
+    if number in nodes:
+        return nodes[number]
+    if (len(nodes) >= EXT4_CACHE_MAX_NODES or not 1 <= number <= inode_count
+            or parent not in nodes or nodes[parent].kind != 2):
+        return None
+    canonical = None
+    in_parent = False
+    try:
+        for node in nodes.values():
+            if node.kind != 2:
+                continue
+            for _, ino, dtype, name in ext4_directory_records(
+                    node.data, len(node.data), block_size=block_size,
+                    has_filetype=has_filetype, inode_count=inode_count):
+                if ino != number:
+                    continue
+                if dtype not in (0, 1):
+                    return None
+                if canonical is None:
+                    canonical = node.inode, name
+                in_parent |= node.inode == parent
+        if not in_parent:
+            return None
+        raw = read_inode(number)
+        if raw is None or len(raw) < 128:
+            return None
+        mode, uid, size = struct.unpack_from("<HHI", raw)
+        gid, nlink, blocks, flags = struct.unpack_from("<HHII", raw, 24)
+        high_blocks, _, high_uid, high_gid = struct.unpack_from("<HHHH", raw, 116)
+        if mode & 0o170000 != 0o100000 or not nlink or struct.unpack_from("<I", raw, 108)[0]:
+            return None
+        blocks |= high_blocks << 32
+        if flags & 0x40000:
+            if not ro_compat & 8:
+                return None
+            blocks *= block_size // 512
+        atime = ext4_inode_time(raw, 8, 0x8C)
+        mtime = ext4_inode_time(raw, 16, 0x88)
+        ctime = ext4_inode_time(raw, 12, 0x84)
+        return Ext4Node(number, canonical[0], canonical[1], mode,
+                        uid | high_uid << 16, gid | high_gid << 16, nlink,
+                        blocks, None, atime, mtime, ctime, size)
+    except (ValueError, OSError):
+        return None

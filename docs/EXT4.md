@@ -162,7 +162,16 @@ published namespace. Absolute paths start at inode 2; relative paths
 start at a caller-supplied directory row. Repeated slashes and `.` are
 skipped, `..` moves to the row's recorded parent and stays at the root.
 Each ordinary component maps its directory entry's inode to a stable
-row; a missing row returns EIO.
+row. M483 lets a clean disk walk discover a missing regular-file row
+when its inode is referenced by the containing pinned directory.
+The discovery routine counts all aliases in pinned directory records,
+keeps the first canonical entry and parent, and decodes the inode with
+the same metadata decoder as mount. Conflicting directory-entry types,
+invalid inode metadata, missing references and row exhaustion fail
+without publishing a new row. New rows initially have no data backing.
+Repeated lookups reuse the same stable row. Dirty RAM walks still require
+an existing row. The mount still populates all rows; the discovery path
+is groundwork for deferring that population, not removal of the row cap.
 
 M482 adds lookup flag bit 4 for streaming original directory blocks.
 The original inode must still have directory type and the row's size.
