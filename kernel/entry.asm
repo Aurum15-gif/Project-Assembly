@@ -5651,19 +5651,39 @@ nvme_io_transfer_lba:
 
 ; ext4_read_block(RDI=buffer, RSI=filesystem block) -> EAX=0 on success.
 ext4_read_block:
+    ; Reject filesystem blocks outside s_blocks_count and prevent the
+    ; filesystem-block to 512-byte NVMe LBA shift from wrapping.
+    cmp rsi, [rel ext4_block_count]
+    jae .read_block_bad
     mov ecx, [rel ext4_lba_shift]
+    mov rax, -1
+    shr rax, cl
+    cmp rsi, rax
+    ja .read_block_bad
     shl rsi, cl
     mov edx, [rel ext4_lbas_per_block]
     dec edx
     jmp nvme_io_read_lba
+.read_block_bad:
+    mov eax, 1
+    ret
 
 ; ext4_write_block(RDI=buffer, RSI=filesystem block) -> EAX=0 on success.
 ext4_write_block:
+    cmp rsi, [rel ext4_block_count]
+    jae .write_block_bad
     mov ecx, [rel ext4_lba_shift]
+    mov rax, -1
+    shr rax, cl
+    cmp rsi, rax
+    ja .write_block_bad
     shl rsi, cl
     mov edx, [rel ext4_lbas_per_block]
     dec edx
     jmp nvme_io_write_lba
+.write_block_bad:
+    mov eax, 1
+    ret
 
 ; ext4_load_inode(EDI=inode number) -> RAX=pointer to the inode inside
 ; ext4_inode_block, or zero. Only inodes described by the cached group
@@ -5710,24 +5730,125 @@ ext4_load_inode:
     add rsp, 8
     ret
 
-; ext4_inode_first_block(RAX=inode) -> RAX=physical block of logical block
-; 0 for a depth-0 extent tree, or zero.
-ext4_inode_first_block:
-    test dword [rax + EXT4_INODE_FLAGS], EXT4_EXTENTS_FL
-    jz .first_fail
-    lea rcx, [rax + EXT4_INODE_BLOCK]
-    cmp word [rcx + 0], EXT4_EXT_MAGIC
-    jne .first_fail
-    cmp word [rcx + 2], 0                       ; eh_entries
-    je .first_fail
-    cmp word [rcx + 6], 0                       ; eh_depth: leaf only
-    jne .first_fail
-    cmp dword [rcx + 12], 0                     ; ee_block of extent 0
-    jne .first_fail
-    movzx eax, word [rcx + 18]                  ; ee_start_hi
+; ext4_inode_map_leaf_block(RDI=inode pointer, RSI=logical block)
+; -> RAX=physical block, zero for a valid sparse hole, -1 for corrupt or
+; unsupported metadata. Callers must not treat a negative result as a hole.
+; Only the inline depth-zero extent root is supported (at most four extents).
+; Every extent is validated and ordered before the requested mapping is used.
+ext4_inode_map_leaf_block:
+    test rdi, rdi
+    jz .map_bad
+    mov rax, rsi
+    shr rax, 32
+    test eax, eax                            ; ext4 logical block numbers are u32
+    jnz .map_bad
+    test dword [rdi + EXT4_INODE_FLAGS], EXT4_EXTENTS_FL
+    jz .map_bad
+    lea r8, [rdi + EXT4_INODE_BLOCK]
+    cmp word [r8], EXT4_EXT_MAGIC
+    jne .map_bad
+    movzx r11d, word [r8 + 2]                 ; eh_entries
+    ; An empty depth-zero inline leaf is valid for an empty file and maps
+    ; every logical block as a sparse hole. eh_max is still checked below.
+    cmp r11d, EXT4_EXTENT_ROOT_MAX
+    ja .map_bad
+    movzx eax, word [r8 + 4]                  ; eh_max
+    test eax, eax
+    jz .map_bad
+    cmp eax, EXT4_EXTENT_ROOT_MAX
+    ja .map_bad
+    cmp r11d, eax
+    ja .map_bad
+    cmp word [r8 + 6], 0                     ; eh_depth: inline leaf only
+    jne .map_bad
+
+    add r8, EXT4_EXT_HEADER_SIZE
+    xor r9d, r9d                             ; extent index
+    xor r10d, r10d                           ; previous logical end
+    xor edi, edi                             ; mapped physical block, if any
+    push r12
+.map_loop:
+    cmp r9d, r11d
+    jae .map_done
+    mov eax, [r8]                            ; ee_block
+    mov r12, rax                             ; preserve this extent's logical start
+    movzx ecx, word [r8 + 4]                 ; ee_len
+    test ecx, ecx
+    jz .map_corrupt
+    cmp ecx, EXT4_EXTENT_INITIALIZED_MAX
+    ja .map_corrupt                          ; unwritten extents are not readable
+    mov rdx, r12
+    add rdx, rcx                             ; exclusive logical end
+    mov rax, 0x100000000
+    cmp rdx, rax
+    ja .map_corrupt                          ; logical extent exceeds 32-bit space
+    test r9d, r9d
+    jz .map_ordered
+    cmp r12, r10
+    jb .map_corrupt                          ; overlap or out-of-order extents
+.map_ordered:
+    mov r10, rdx
+
+    ; Validate the whole physical range, even when this isn't the requested
+    ; extent. The range must fit both the 48-bit extent field and s_blocks_count.
+    movzx edx, word [r8 + 6]                 ; ee_start_hi
+    shl rdx, 32
+    mov eax, [r8 + 8]                        ; ee_start_lo
+    or rdx, rax
+    test rdx, rdx
+    jz .map_corrupt                          ; filesystem block zero is reserved
+    mov rax, rdx
+    add rax, rcx                             ; exclusive physical end
+    jc .map_corrupt
+    cmp rax, [rel ext4_block_count]
+    ja .map_corrupt
+    dec rax                                  ; inclusive final physical block
+    mov rdx, 0xFFFFFFFFFFFF
+    cmp rax, rdx
+    ja .map_corrupt
+
+    cmp rsi, r12
+    jb .map_next
+    cmp rsi, r10
+    jae .map_next
+    movzx eax, word [r8 + 6]
     shl rax, 32
-    mov edx, [rcx + 20]                         ; ee_start_lo
+    mov edx, [r8 + 8]
     or rax, rdx
+    mov rcx, rsi
+    sub rcx, r12
+    add rax, rcx
+    mov rdi, rax
+.map_next:
+    add r8, EXT4_EXTENT_SIZE
+    inc r9d
+    jmp .map_loop
+.map_done:
+    mov rax, rdi
+    pop r12
+    ret
+.map_corrupt:
+    mov rax, -1
+    pop r12
+    ret
+.map_bad:
+    mov rax, -1
+    ret
+
+; ext4_inode_first_block(RAX=inode) -> RAX=physical block of logical block 0.
+; This bootstrap helper requires a mapped block, so holes and mapper errors
+; both fail closed as zero. General callers use ext4_inode_map_leaf_block
+; directly and distinguish zero (hole) from -1 (corrupt/unsupported).
+ext4_inode_first_block:
+    test rax, rax
+    jz .first_fail
+    mov rdi, rax
+    xor esi, esi
+    sub rsp, 8                                  ; align the nested call
+    call ext4_inode_map_leaf_block
+    add rsp, 8
+    test rax, rax
+    jle .first_fail
     ret
 .first_fail:
     xor eax, eax
@@ -5831,6 +5952,18 @@ ext4_read_hello:
     mov edx, 1
     shl edx, cl
     mov [rel ext4_lbas_per_block], edx
+    ; Cache s_blocks_count before any filesystem metadata reads. The high
+    ; word is meaningful only when the 64BIT incompat feature is enabled.
+    mov eax, [rsi + EXT4_SB_BLOCKS_COUNT_LO]
+    mov [rel ext4_block_count], eax
+    mov dword [rel ext4_block_count + 4], 0
+    test dword [rsi + EXT4_SB_FEATURE_INCOMPAT], EXT4_FEATURE_INCOMPAT_64BIT
+    jz .hello_block_count_ready
+    mov eax, [rsi + EXT4_SB_BLOCKS_COUNT_HI]
+    mov [rel ext4_block_count + 4], eax
+.hello_block_count_ready:
+    cmp qword [rel ext4_block_count], 0
+    je .hello_fail_1
     ; The group descriptor table follows the superblock's block.
     mov esi, [rsi + EXT4_SB_FIRST_DATA_BLOCK]
     inc esi
@@ -14308,6 +14441,9 @@ ext4_lbas_per_block:
     resd 1
 ext4_inode_offset:
     resd 1
+alignb 8
+ext4_block_count:
+    resq 1
 ext4_dir_size:
     resd 1
 ext4_file_size:

@@ -226,6 +226,8 @@ from elf64_model import (
     ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE,
     BootstrapSyscallState,
     rtc_to_epoch,
+    ext4_map_extent_leaf_block,
+    ext4_filesystem_block_to_lba,
     ext4_lookup_dirent_inode,
     ELF64_BOOTSTRAP_TEST_STDOUT_FD,
     LINUX_EBADF,
@@ -3056,6 +3058,136 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertFalse(self._dispatch(state).accepted)
 
 
+class Ext4ExtentLeafMappingTests(unittest.TestCase):
+    @staticmethod
+    def _leaf(entries, *, maximum: int = 4, depth: int = 0, magic: int = 0xF30A) -> bytes:
+        data = bytearray(60)
+        struct.pack_into("<HHHHI", data, 0, magic, len(entries), maximum, depth, 0)
+        for index, (logical, length, physical_hi, physical_lo) in enumerate(entries):
+            struct.pack_into("<IHHI", data, 12 + index * 12, logical, length, physical_hi, physical_lo)
+        return bytes(data)
+
+    def test_maps_blocks_from_multiple_leaf_extents_and_holes(self) -> None:
+        leaf = self._leaf(((0, 2, 0, 100), (5, 3, 1, 20)))
+        self.assertEqual(ext4_map_extent_leaf_block(leaf, 0), 100)
+        self.assertEqual(ext4_map_extent_leaf_block(leaf, 1), 101)
+        self.assertIsNone(ext4_map_extent_leaf_block(leaf, 2))
+        self.assertIsNone(ext4_map_extent_leaf_block(leaf, 4))
+        self.assertEqual(ext4_map_extent_leaf_block(leaf, 5), (1 << 32) + 20)
+        self.assertEqual(ext4_map_extent_leaf_block(leaf, 7), (1 << 32) + 22)
+        self.assertIsNone(ext4_map_extent_leaf_block(leaf, 8))
+
+    def test_maps_final_32_bit_logical_block_to_final_48_bit_physical_block(self) -> None:
+        # A maximum-sized initialized extent may end exactly at 2^32 logical
+        # blocks and at the final representable 48-bit physical block.
+        leaf = self._leaf(((0xFFFF8000, 0x8000, 0xFFFF, 0xFFFF8000),))
+        self.assertEqual(ext4_map_extent_leaf_block(leaf, 0xFFFF8000), 0xFFFFFFFF8000)
+        self.assertEqual(ext4_map_extent_leaf_block(leaf, 0xFFFFFFFF), 0xFFFFFFFFFFFF)
+
+    def test_empty_inline_extent_tree_is_a_sparse_hole(self) -> None:
+        empty_leaf = self._leaf(())
+        self.assertIsNone(ext4_map_extent_leaf_block(empty_leaf, 0))
+        self.assertIsNone(ext4_map_extent_leaf_block(empty_leaf, 0xFFFFFFFF))
+
+    def test_filesystem_block_to_lba_checks_bounds_and_overflow(self) -> None:
+        self.assertEqual(ext4_filesystem_block_to_lba(101, 102, 3), 808)
+        self.assertEqual(ext4_filesystem_block_to_lba(0, 1, 0), 0)
+
+        for count in (0, -1, True, 1 << 64):
+            with self.subTest(count=count):
+                with self.assertRaises(ValueError):
+                    ext4_filesystem_block_to_lba(0, count, 0)
+
+        for block in (-1, 102, True):
+            with self.subTest(block=block):
+                with self.assertRaises(ValueError):
+                    ext4_filesystem_block_to_lba(block, 102, 0)
+
+        for shift in (-1, 4, True):
+            with self.subTest(shift=shift):
+                with self.assertRaises(ValueError):
+                    ext4_filesystem_block_to_lba(0, 102, shift)
+
+        overflowing_block = (0xFFFFFFFFFFFFFFFF >> 3) + 1
+        with self.assertRaises(ValueError):
+            ext4_filesystem_block_to_lba(overflowing_block, 0xFFFFFFFFFFFFFFFF, 3)
+
+    def test_filesystem_block_count_bounds_complete_extent_ranges(self) -> None:
+        # The exclusive end may equal s_blocks_count; the final included block
+        # is then the last addressable filesystem block.
+        leaf = self._leaf(((0, 2, 0, 100),))
+        self.assertEqual(
+            ext4_map_extent_leaf_block(leaf, 1, filesystem_block_count=102),
+            101,
+        )
+        with self.assertRaises(ValueError):
+            ext4_map_extent_leaf_block(leaf, 0, filesystem_block_count=101)
+
+        # A requested early mapping must not hide a later extent that exceeds
+        # the filesystem's declared block count.
+        trailing = self._leaf(((0, 1, 0, 100), (4, 2, 0, 200)))
+        with self.assertRaises(ValueError):
+            ext4_map_extent_leaf_block(
+                trailing, 0, filesystem_block_count=201,
+            )
+        self.assertEqual(
+            ext4_map_extent_leaf_block(
+                trailing, 0, filesystem_block_count=202,
+            ),
+            100,
+        )
+
+    def test_rejects_invalid_filesystem_block_counts(self) -> None:
+        leaf = self._leaf(((0, 1, 0, 100),))
+        for count in (0, -1, True, 1 << 64):
+            with self.subTest(count=count):
+                with self.assertRaises(ValueError):
+                    ext4_map_extent_leaf_block(
+                        leaf, 0, filesystem_block_count=count,
+                    )
+
+    def test_rejects_invalid_inline_extent_headers(self) -> None:
+        cases = (
+            ("bad magic", self._leaf(((0, 1, 0, 10),), magic=0)),
+            ("zero maximum capacity", self._leaf((), maximum=0)),
+            ("entries exceed maximum", self._leaf(((0, 1, 0, 10), (1, 1, 0, 20)), maximum=1)),
+            ("maximum exceeds inline capacity", self._leaf(((0, 1, 0, 10),), maximum=5)),
+            ("indexed extent tree", self._leaf(((0, 1, 0, 10),), depth=1)),
+        )
+        for label, leaf in cases:
+            with self.subTest(label=label):
+                with self.assertRaises(ValueError):
+                    ext4_map_extent_leaf_block(leaf, 0)
+
+    def test_rejects_corrupt_or_unsupported_extent_entries(self) -> None:
+        cases = (
+            ("zero length", ((0, 0, 0, 10),)),
+            ("unwritten extent", ((0, 0x8001, 0, 10),)),
+            ("logical overflow", ((0xFFFFFFFF, 2, 0, 10),)),
+            ("overlap", ((0, 3, 0, 10), (2, 2, 0, 20))),
+            ("out of order", ((5, 1, 0, 10), (3, 1, 0, 20))),
+            ("physical block zero", ((0, 1, 0, 0),)),
+            ("physical overflow", ((0, 2, 0xFFFF, 0xFFFFFFFF),)),
+        )
+        for label, entries in cases:
+            with self.subTest(label=label):
+                with self.assertRaises(ValueError):
+                    ext4_map_extent_leaf_block(self._leaf(entries), 0)
+
+    def test_valid_match_does_not_hide_corrupt_trailing_extent(self) -> None:
+        leaf = self._leaf(((0, 1, 0, 100), (1, 0, 0, 200)))
+        with self.assertRaises(ValueError):
+            ext4_map_extent_leaf_block(leaf, 0)
+
+    def test_rejects_bad_input_bounds(self) -> None:
+        for logical in (-1, 0x100000000, True):
+            with self.subTest(logical=logical):
+                with self.assertRaises(ValueError):
+                    ext4_map_extent_leaf_block(self._leaf(((0, 1, 0, 100),)), logical)
+        with self.assertRaises(ValueError):
+            ext4_map_extent_leaf_block(bytes(59), 0)
+        with self.assertRaises(ValueError):
+            ext4_map_extent_leaf_block(bytes(61), 0)
 class Ext4PathStatTests(unittest.TestCase):
     PROCESS_ROOT_PA = 0x900000
 
