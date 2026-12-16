@@ -36,7 +36,7 @@ theorem ext4NameBytesValidReverse_eq_spec
   | zero => simp [ext4NameBytesValidReverse, nameBytesValid]
   | succ length ih =>
       simp [ext4NameBytesValidReverse, nameBytesValid,
-        List.range_succ, List.all_append, ih]
+        List.range_succ, List.all_append, ih, Bool.and_assoc, Bool.and_left_comm, Bool.and_comm]
 
 theorem ext4NameByteScanFuel_refines
     (bytes : Ext4Bytes) (start remaining fuel : Nat)
@@ -54,10 +54,9 @@ theorem ext4NameByteScanFuel_refines
           by_cases hZero : byteAt bytes (start + remaining) = 0
           · simp [ext4NameByteScanFuel, ext4NameBytesValidReverse, hZero]
           · by_cases hSlash : byteAt bytes (start + remaining) = 47
+            · simp [ext4NameByteScanFuel, ext4NameBytesValidReverse, hSlash]
             · simp [ext4NameByteScanFuel, ext4NameBytesValidReverse,
-                hZero, hSlash]
-            · simp [ext4NameByteScanFuel, ext4NameBytesValidReverse,
-                hZero, hSlash, ih fuel hFuel']
+                ih fuel hFuel']
 
 /--
 The complete assembly name validator rejects empty names and otherwise
@@ -76,8 +75,9 @@ theorem ext4ValidateNameBytesInstructions_refines
       (decide (0 < length) && nameBytesValid bytes start length) := by
   by_cases hLength : length = 0
   · simp [ext4ValidateNameBytesInstructions, hLength, nameBytesValid]
-  · have hScan := ext4NameByteScanFuel_refines bytes start length fuel hFuel
-    simp [ext4ValidateNameBytesInstructions, hLength, hScan,
+  · have hPositive : 0 < length := by omega
+    have hScan := ext4NameByteScanFuel_refines bytes start length fuel hFuel
+    simp [ext4ValidateNameBytesInstructions, hLength, hPositive, hScan,
       ext4NameBytesValidReverse_eq_spec]
 
 end ProjectAssembly.Ext4
