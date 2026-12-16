@@ -1023,3 +1023,12 @@ mode bits or xattrs, and identical original and snapshot target bytes.
 Use the checked 256-byte inode checksum and existing FUA/readback path;
 never follow the symlink for lchown, change its target, or rewrite data.
 Block-backed links, namespace changes and crash atomicity remain unsupported.
+
+## M454 durable block-backed symlink ownership
+
+Extend M453 to ordinary extent-backed symlinks longer than 60 bytes and
+no longer than one filesystem block. Require a single initialized inline
+extent at logical block zero, exactly one allocated block, unchanged size,
+ordinary modes and no xattrs. Compare target bytes read from the mapped
+block against the snapshot before any write. Publish only the checksummed
+inode ownership, never the target block. Other link layouts remain unsupported.

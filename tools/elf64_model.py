@@ -2304,11 +2304,25 @@ class BootstrapSyscallState:
                         or ino in self.snapshot_mode_dirty_inodes
                         or ino in self.snapshot_data_dirty_inodes):
                     return unsupported()
-                target = self.snapshot_disk_inline_symlinks.get(ino)
-                if (target is None or not 1 <= len(target) <= 60
-                        or (self.snapshot_disk_modes[ino] | node.mode) & 0o7000
+                if ((self.snapshot_disk_modes[ino] | node.mode) & 0o7000
                         or ino in self.snapshot_disk_xattr_inodes):
                     return unsupported()
+                target = self.snapshot_disk_inline_symlinks.get(ino)
+                if target is not None:
+                    if not 1 <= len(target) <= 60:
+                        return unsupported()
+                else:
+                    mapping = self.snapshot_disk_files.get(ino)
+                    if mapping is None:
+                        return unsupported()
+                    size, physical = mapping
+                    if (not 60 < size <= block_size or len(physical) != 1
+                            or not physical[0] or node.blocks != block_size // 512):
+                        return unsupported()
+                    block = self.snapshot_disk_blocks.get(physical[0])
+                    if block is None or len(block) != block_size:
+                        return bad()
+                    target = block[:size]
                 if target != node.data:
                     return bad()
                 continue
@@ -2735,7 +2749,8 @@ class BootstrapSyscallState:
                 mode &= ~0o2000
         if (uid, gid, mode) != (node.uid, node.gid, node.mode):
             eligible = (((inode in self.snapshot_disk_files and node.kind in (1, 2))
-                         or (inode in self.snapshot_disk_inline_symlinks and node.kind == 7))
+                         or (node.kind == 7 and (inode in self.snapshot_disk_inline_symlinks
+                                                or inode in self.snapshot_disk_files)))
                         and not (node.mode | mode) & 0o7000
                         and (not self.snapshot_dirty or self.snapshot_data_only))
             if eligible:

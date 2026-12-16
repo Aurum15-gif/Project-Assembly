@@ -2963,6 +2963,39 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(LINUX_SYS_SYNC), -LINUX_EOPNOTSUPP)
         self.assertEqual(state.snapshot_disk_owners[14], (0x12345678, 1000))
         self.assertEqual(state.snapshot_disk_blocks, original)
+        # M454: block-backed symlink ownership never rewrites target data.
+        old_record = records[14]
+        target = b"./" * 32 + b"busybox"
+        records[14] = inode(0o120777, len(target), blocks=8)
+        blocks[14, 0] = target.ljust(4096, b"\0")
+        state = mounted()
+        records[14] = old_record
+        del blocks[14, 0]
+        state.snapshot_disk_files[14] = (len(target), (91,))
+        state.snapshot_disk_blocks[91] = target.ljust(4096, b"\0")
+        fd = op(b"/bin/busybox")
+        original = state.snapshot_disk_blocks.copy()
+        self.assertEqual(call(LINUX_SYS_LCHOWN, arg0=0x1000, arg1=0x12345678,
+                              arg2=0x87654321, **link_mem), 0)
+        self.assertEqual(call(LINUX_SYS_SYNC), 0)
+        self.assertEqual(state.snapshot_disk_owners[14], (0x12345678, 0x87654321))
+        self.assertEqual(state.snapshot_disk_blocks, original)
+        self.assertEqual(state.namespace[14].data, target)
+        self.assertEqual(call(LINUX_SYS_LCHOWN, arg0=0x1000, arg1=-1,
+                              arg2=1000, **link_mem), 0)
+        self.assertEqual(write(fd, b"K"), 1)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_owners[14], (0x12345678, 1000))
+        self.assertEqual(state.snapshot_disk_blocks[91], original[91])
+        self.assertEqual(state.snapshot_disk_blocks[20][:1], b"K")
+        state.snapshot_disk_blocks[91] = b"!" + original[91][1:]
+        original = state.snapshot_disk_blocks.copy()
+        self.assertEqual(call(LINUX_SYS_LCHOWN, arg0=0x1000, arg1=1001,
+                              arg2=-1, **link_mem), 0)
+        self.assertEqual(write(fd, b"J"), 1)
+        self.assertEqual(call(LINUX_SYS_SYNC), -LINUX_EIO)
+        self.assertEqual(state.snapshot_disk_owners[14], (0x12345678, 1000))
+        self.assertEqual(state.snapshot_disk_blocks, original)
         # M426: allocate one block beyond old EOF, preserving prior mappings,
         # zeroing stale tail bytes, and consuming precisely one free bit.
         state = mounted()
