@@ -203,7 +203,10 @@ def main() -> None:
         leaf, sectors, root = inode_info(indexed)
         if sectors != 32 or not allocated(indexed, leaf):
             raise RuntimeError("indexed fixture must have three data blocks and one leaf")
-        boot(indexed, "indexed-payload", inodes=6)
+        # Every indexed-payload derivative starts from the same demand-mounted
+        # root: the initial mount marker counts root + /hello.txt only. The
+        # nested directory/file/symlink rows are discovered during CPL3 walks.
+        boot(indexed, "indexed-payload", inodes=2)
         indexed_disk = nvme_image_path(BUILD / "ext4-test" / "indexed-payload")
         empty_root = struct.pack("<HHHHI", 0xF30A, 0, 4, 0, 0) + bytes(48)
         if inode_info(indexed_disk) != (0, 0, empty_root):
@@ -298,7 +301,7 @@ def main() -> None:
         struct.pack_into("<I", data, sb + 0x3fc, crc32c(0xFFFFFFFF, data[sb:sb + 0x3fc]))
         multi.write_bytes(data)
         subprocess.run(["e2fsck", "-fn", str(multi)], check=True, timeout=30, capture_output=True)
-        boot(multi, "multi-child-payload", inodes=6)
+        boot(multi, "multi-child-payload", inodes=2)
         multi_disk = nvme_image_path(BUILD / "ext4-test" / "multi-child-payload")
         final = multi_disk.read_bytes()
         retained_root = bytearray(data[pos + 0x28:pos + 0x28 + 60])
@@ -365,7 +368,7 @@ def main() -> None:
         struct.pack_into("<I", data, sb + 0x3fc, crc32c(0xFFFFFFFF, data[sb:sb + 0x3fc]))
         triple.write_bytes(data)
         subprocess.run(["e2fsck", "-fn", str(triple)], check=True, timeout=30, capture_output=True)
-        boot(triple, "three-child-payload", inodes=6)
+        boot(triple, "three-child-payload", inodes=2)
         triple_disk = nvme_image_path(BUILD / "ext4-test" / "three-child-payload")
         appended = [b for b in range(2, total)
                     if not data[bitmap_start + b // 8] & (1 << (b % 8))][:2]
@@ -421,7 +424,7 @@ def main() -> None:
         struct.pack_into("<H", data, gd + 0x1e, checksum & 0xffff)
         promote.write_bytes(data)
         subprocess.run(["e2fsck", "-fn", str(promote)], check=True, timeout=30, capture_output=True)
-        boot(promote, "promote-inline-payload", inodes=6)
+        boot(promote, "promote-inline-payload", inodes=2)
         promoted_disk = nvme_image_path(BUILD / "ext4-test" / "promote-inline-payload")
         final = promoted_disk.read_bytes()
         # The probe sees 48 sectors after promotion, shrinks the indexed
@@ -474,7 +477,7 @@ def main() -> None:
         struct.pack_into("<I", data, sb + 0x3fc, crc32c(0xFFFFFFFF, data[sb:sb + 0x3fc]))
         grow.write_bytes(data)
         subprocess.run(["e2fsck", "-fn", str(grow)], check=True, timeout=30, capture_output=True)
-        boot(grow, "full-external-payload", inodes=6)
+        boot(grow, "full-external-payload", inodes=2)
         grown = nvme_image_path(BUILD / "ext4-test" / "full-external-payload")
         final = grown.read_bytes()
         allocated_now = [b for b in range(2, total)
@@ -546,7 +549,7 @@ def main() -> None:
         struct.pack_into("<I", data, sb + 0x3fc, crc32c(0xFFFFFFFF, data[sb:sb + 0x3fc]))
         promote_root.write_bytes(data)
         subprocess.run(["e2fsck", "-fn", str(promote_root)], check=True, timeout=30, capture_output=True)
-        boot(promote_root, "full-indexed-root-payload", inodes=6)
+        boot(promote_root, "full-indexed-root-payload", inodes=2)
         promoted = nvme_image_path(BUILD / "ext4-test" / "full-indexed-root-payload")
         final = promoted.read_bytes()
         first_data, second_data, sibling, parent = available[:4]
@@ -588,7 +591,7 @@ def main() -> None:
             fixture[block * BLOCK_SIZE:(block + 1) * BLOCK_SIZE] = final[block * BLOCK_SIZE:(block + 1) * BLOCK_SIZE]
         depth_two.write_bytes(fixture)
         subprocess.run(["e2fsck", "-fn", str(depth_two)], check=True, timeout=30, capture_output=True)
-        boot(depth_two, "depth-two-append-payload", inodes=6)
+        boot(depth_two, "depth-two-append-payload", inodes=2)
         appended_disk = nvme_image_path(BUILD / "ext4-test" / "depth-two-append-payload")
         appended_final = appended_disk.read_bytes()
         appended_block = next(b for b in range(2, total)
@@ -657,7 +660,7 @@ def main() -> None:
         struct.pack_into("<I", data, sb + 0x3fc, crc32c(0xFFFFFFFF, data[sb:sb + 0x3fc]))
         growth.write_bytes(data)
         subprocess.run(["e2fsck", "-fn", str(growth)], check=True, timeout=30, capture_output=True)
-        boot(growth, "depth-two-growth-payload", inodes=6)
+        boot(growth, "depth-two-growth-payload", inodes=2)
         growth_disk = nvme_image_path(BUILD / "ext4-test" / "depth-two-growth-payload")
         durable = growth_disk.read_bytes()
         data1, data2, leaf6 = pool[:3]
@@ -726,7 +729,7 @@ def main() -> None:
             struct.pack_into("<I", data, sb + 0x3fc, crc32c(0xFFFFFFFF, data[sb:sb + 0x3fc]))
             release_image.write_bytes(data)
             subprocess.run(["e2fsck", "-fn", str(release_image)], check=True, timeout=30, capture_output=True)
-            boot(release_image, f"depth-two-release-{count}", inodes=6)
+            boot(release_image, f"depth-two-release-{count}", inodes=2)
             released_disk = nvme_image_path(BUILD / "ext4-test" / f"depth-two-release-{count}")
             durable = released_disk.read_bytes()
             if count == 2:
@@ -793,7 +796,7 @@ def main() -> None:
         struct.pack_into("<I", data, sb + 0x3fc, crc32c(0xFFFFFFFF, data[sb:sb + 0x3fc]))
         multi_parent.write_bytes(data)
         subprocess.run(["e2fsck", "-fn", str(multi_parent)], check=True, timeout=30, capture_output=True)
-        boot(multi_parent, "multiple-parent-append-payload", inodes=6)
+        boot(multi_parent, "multiple-parent-append-payload", inodes=2)
         multi_parent_disk = nvme_image_path(BUILD / "ext4-test" / "multiple-parent-append-payload")
         durable = multi_parent_disk.read_bytes()
         new_data = next(b for b in range(2, total)
@@ -851,7 +854,7 @@ def main() -> None:
         struct.pack_into("<I", data, sb + 0x3fc, crc32c(0xFFFFFFFF, data[sb:sb + 0x3fc]))
         multi_growth.write_bytes(data)
         subprocess.run(["e2fsck", "-fn", str(multi_growth)], check=True, timeout=30, capture_output=True)
-        boot(multi_growth, "multiple-parent-growth-payload", inodes=6)
+        boot(multi_growth, "multiple-parent-growth-payload", inodes=2)
         multi_growth_disk = nvme_image_path(BUILD / "ext4-test" / "multiple-parent-growth-payload")
         durable = multi_growth_disk.read_bytes()
         data1, data2, leaf6 = pool[:3]

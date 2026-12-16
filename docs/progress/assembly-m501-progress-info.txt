@@ -29,3 +29,13 @@ Reference-model and native regression coverage:
 Validation: pending the repository's Native build and UEFI boot validation
 workflow on the self-hosted runner. Debian login-shell baseline remains
 unmeasured; M501 does not complete Stage 7.
+
+Native validation run 49900753369: the native assembly/link and base UEFI
+boot succeeded, but qemu_ext4_test.py stopped at indexed-payload because the
+test still expected six eager-mount namespace rows. The earlier nested fixture
+on the same root tree emitted the root-only count of two; the indexed fixtures
+are copies of that same directory tree and the mount marker is emitted before
+CPL3 demand discovery. All eleven stale inodes=6 assertions now expect two;
+the subsequent disk-image checks continue to verify that nested payload rows
+were discovered and their extent tree was correctly collapsed. The failed
+run is not counted as validation; rerun required.
