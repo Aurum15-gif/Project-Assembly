@@ -225,6 +225,7 @@ from elf64_model import (
     ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE,
     BootstrapSyscallState,
     rtc_to_epoch,
+    ext4_lookup_dirent_inode,
     ELF64_BOOTSTRAP_TEST_STDOUT_FD,
     LINUX_EBADF,
     LINUX_EFAULT,
@@ -3052,6 +3053,62 @@ class BootstrapSyscallTests(unittest.TestCase):
         state = BootstrapSyscallState()
         self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=0)
         self.assertFalse(self._dispatch(state).accepted)
+
+
+class Ext4DirectoryEntryTests(unittest.TestCase):
+    @staticmethod
+    def _entry(inode: int, name: bytes, rec_len: int | None = None) -> bytes:
+        minimum = (8 + len(name) + 3) & ~3
+        length = minimum if rec_len is None else rec_len
+        return struct.pack("<IHBB", inode, length, len(name), 1) + name + bytes(length - 8 - len(name))
+
+    def test_finds_exact_name_after_unrelated_and_deleted_entries(self) -> None:
+        block = b"".join((
+            self._entry(2, b"."),
+            self._entry(2, b".."),
+            self._entry(0, b"stale.txt"),
+            self._entry(17, b"hello.txt.bak"),
+            self._entry(23, b"hello.txt"),
+        ))
+        self.assertEqual(ext4_lookup_dirent_inode(block, b"hello.txt"), 23)
+        self.assertIsNone(ext4_lookup_dirent_inode(block, b"missing"))
+        self.assertIsNone(ext4_lookup_dirent_inode(self._entry(0, b"hello.txt"), b"hello.txt"))
+
+    def test_valid_size_limits_the_visible_directory_bytes(self) -> None:
+        first = self._entry(2, b".")
+        second = self._entry(9, b"target")
+        block = first + second
+        self.assertIsNone(ext4_lookup_dirent_inode(block, b"target", valid_size=len(first)))
+        self.assertEqual(ext4_lookup_dirent_inode(block, b"target"), 9)
+
+    def test_rejects_malformed_record_chains(self) -> None:
+        malformed = (
+            ("zero record length", struct.pack("<IHBB", 4, 0, 1, 1) + b"x" + bytes(8), 16),
+            ("short record length", struct.pack("<IHBB", 4, 4, 0, 1) + bytes(8), 12),
+            ("record shorter than ext4 minimum", struct.pack("<IHBB", 4, 8, 0, 1), 8),
+            ("unaligned record length", struct.pack("<IHBB", 4, 10, 1, 1) + b"x" + bytes(1), 10),
+            ("record beyond directory size", self._entry(4, b"x", rec_len=16), 12),
+            ("name beyond record", struct.pack("<IHBB", 4, 12, 5, 1) + b"abcde" + bytes(3), 12),
+            ("truncated header", bytes(7), 7),
+            ("trailing fragment", self._entry(4, b"x") + bytes(3), 15),
+        )
+        for label, block, valid_size in malformed:
+            with self.subTest(label=label):
+                with self.assertRaises(ValueError):
+                    ext4_lookup_dirent_inode(block, b"x", valid_size=valid_size)
+
+    def test_rejects_invalid_component_names_and_sizes(self) -> None:
+        block = self._entry(3, b"file")
+        for name in (b"", b"with/slash", b"nul\0byte", b"x" * 256):
+            with self.subTest(name=name):
+                with self.assertRaises(ValueError):
+                    ext4_lookup_dirent_inode(block, name)
+        for size in (0, -1, len(block) + 1):
+            with self.subTest(size=size):
+                with self.assertRaises(ValueError):
+                    ext4_lookup_dirent_inode(block, b"file", valid_size=size)
+        with self.assertRaises(ValueError):
+            ext4_lookup_dirent_inode(bytes(4097), b"file")
 
 
 if __name__ == "__main__":

@@ -1150,6 +1150,54 @@ def linux_fifo_statx_bytes() -> bytes:
     return bytes(buf)
 
 
+def ext4_lookup_dirent_inode(
+    directory_block: bytes | bytearray | memoryview,
+    name: bytes,
+    valid_size: int | None = None,
+) -> int | None:
+    """Return the first matching inode, None if absent, or raise on corruption.
+
+    The entire bounded record chain is validated before a match is returned.
+    This mirrors the kernel parser for FILETYPE entries in blocks up to 4 KiB.
+    """
+    if not isinstance(directory_block, (bytes, bytearray, memoryview)):
+        raise ValueError("directory block must be bytes-like")
+    data = bytes(directory_block)
+    if not data or len(data) > 4096:
+        raise ValueError("directory block must contain 1..4096 bytes")
+    if (
+        not isinstance(name, bytes)
+        or not name
+        or len(name) > 255
+        or b"\0" in name
+        or b"/" in name
+    ):
+        raise ValueError("directory name must be one nonempty ext4 component")
+    limit = len(data) if valid_size is None else valid_size
+    if not isinstance(limit, int) or limit <= 0 or limit > len(data):
+        raise ValueError("valid directory size is outside the supplied block")
+    offset = 0
+    found_inode = None
+    while offset < limit:
+        remaining = limit - offset
+        if remaining < 8:
+            raise ValueError("truncated ext4 directory entry header")
+        inode, rec_len, name_len, _file_type = struct.unpack_from("<IHBB", data, offset)
+        if rec_len < 12 or rec_len & 3 or rec_len > remaining:
+            raise ValueError("invalid ext4 directory record length")
+        if 8 + name_len > rec_len:
+            raise ValueError("ext4 directory name exceeds its record")
+        if (
+            found_inode is None
+            and inode
+            and name_len == len(name)
+            and data[offset + 8:offset + 8 + name_len] == name
+        ):
+            found_inode = inode
+        offset += rec_len
+    return found_inode
+
+
 @dataclass
 class BootstrapRegularFile:
     data: bytes
