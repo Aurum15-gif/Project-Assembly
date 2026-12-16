@@ -582,3 +582,4 @@ Notes:
 | M493 | Mixed-view directory reads | [progress note](progress/assembly-m493-progress-info.txt) |
 | M494 | Enable deferred directory backing at kernel mount | [progress note](progress/assembly-m494-progress-info.txt) |
 | M495 | Demand directory metadata discovery | [progress note](progress/assembly-m495-progress-info.txt) |
+| M496 | Bounded exhaustive verification of demand directory discovery | [progress note](progress/assembly-m496-progress-info.txt) |

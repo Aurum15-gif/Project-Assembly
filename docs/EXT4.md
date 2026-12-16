@@ -279,6 +279,21 @@ mode is exercised by native/model tests but is not yet selected by the
 kernel mount: symlink targets, global reference accounting beyond pinned
 parents and safe metadata reclamation remain prerequisites.
 
+## Bounded demand-directory verification (M496)
+
+The namespace test enumerates all 16 rooted trees on four fixed directory
+inode identities, and all 36 parent-first discovery orders per 1/2/4 KiB
+block geometry. Each prefix checks the generated parent/name/cookie oracle,
+metadata publication, no data reservation, and preservation of already
+published rows and timestamps in the native implementation. The reference
+model is checked at every transition, including when the native toolchain is
+unavailable. This yields 108 traces and 324 successful discovery transitions
+across the three geometries, not an unbounded proof of the assembly code.
+The domain is typed, well-formed, single-block directories; it does not
+establish global alias accounting, concurrent correctness, reclamation,
+symlink behavior or Debian boot readiness. No kernel path or latency policy
+changes.
+
 ## Path lookup
 
 `ext4_namespace_lookup` resolves a NUL-terminated path against the
