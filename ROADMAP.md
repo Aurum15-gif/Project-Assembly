@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M508)
+## Stage 7 status and next steps (M509)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -251,11 +251,15 @@ Debian userland needs much more, in roughly this order:
    working set rather than a mount-time filesystem-size limit. Materialized
    data and the 4 MiB arena remain bounded; the Debian login-shell baseline
    is still unmeasured. Next continue process/exec support and measure the
-   Debian fixture; Stage 7 is not complete. M502 adds the pinned Lean 4.37.0 abstract reference/reclamation model and the mandatory exact-head proof gate. M503 is merged: it adds a byte-level Lean specification for ext4 directory records, with machine-checked coverage, record-validity, fail-closed scan, cursor, and parsed-reference theorems. Its exact-head Lean build/axiom audit and native UEFI/QEMU validation passed. M503 still proves the specification, not the NASM parser. M504 is merged: its Lean 4.37.0 theorem models 32-bit truncation, AND, SUB, unsigned CMP and CMOVA for the block-remaining arithmetic shared by the production validator and its native fixture. The exact-head proof build, warnings-as-errors, axiom audit, unchecked-proof rejection fixture, native build, and UEFI/QEMU validation all passed. This is one instruction-fragment proof with a manually reviewed macro-to-model correspondence; it does not verify the complete parser or kernel. M505 is merged: its Lean 4.37.0 name-length/checksum-tail refinement, axiom audit, unchecked-proof rejection fixture, native macro fixture, and exact-head native UEFI/QEMU workflow all passed. The proof covers FILETYPE and legacy name-length acceptance under the 255-byte bound; the macro-to-model correspondence remains manually reviewed, and NASM/x86-64 semantics remain trusted. M506 is merged: its Lean 4.37.0 record-length refinement, unsigned CMP/JB/JA proofs, axiom audit, unchecked-proof rejection fixture, 46,774-case native macro fixture, and exact-head native UEFI/QEMU workflow all passed. The proof covers the minimum header size, 4-byte alignment, remaining-span bound, and name-length-plus-header bound under explicit operand-width assumptions; the macro-to-model correspondence remains manually reviewed and NASM/x86-64 semantics remain trusted. M507 is merged: its Lean 4.37.0 fuel-bounded reverse-scan theorem, equality with M503's list-based name predicate, axiom audit, unchecked-proof rejection fixture, native name-byte macro fixture, and exact-head native UEFI/QEMU workflow all passed. The theorem covers nonempty names and rejects NUL and slash bytes; the macro-to-model correspondence remains manually reviewed, and NASM/x86-64 semantics and valid pointer ranges remain trusted. M508 proves the active-entry inode-number and file-type bounds against the production NASM guards and native fixture. Continue with parser cursor/scan control-flow refinement, then close M502's remaining reference-update, complete-scan, pin-map, and reclamation-loop obligations. Stage 7 remains incomplete; the Debian login-shell acceptance test is still unmeasured.
-   The M508 follow-up composes all the individual record checks into
-   `ext4DirentInstructions_refines`. Use its progress bound to prove the
-   complete scan, including malformed tails after a matching cursor. Check
-   the instruction correspondence against the linked binary.
+   Debian fixture; Stage 7 is not complete.
+   M502 established the abstract reference/reclamation model and mandatory
+   proof checks. M503 specifies directory validation. M504–M508 prove the
+   component checks and compose them for one record. M509 connects those
+   components to the entry guards and whole scan. The loop checks every
+   record after a cursor match and rejects malformed tails.
+   Next link that refinement to the bytes of `ext4_validate_directory` in
+   the kernel, verify caller buffer obligations, and continue the reference
+   scan, reference updates, pin map and reclamation loop proofs.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
    spaces and descriptor tables; `execve` from a running process, reusing
    `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,
@@ -504,6 +508,11 @@ not a passing BusyBox shell test.
 | 15 | Target PC: HP Pavilion TG01-2260xt (see docs/VISION.md), installer | Installs from USB and boots to the desktop on that PC | |
 | 16 | **1.0** | Aim Lab runs on the target PC | |
 
-M508 and later milestones remain responsible for connecting the ext4 specification to all active-entry and parser implementation paths. M504–M507 have machine-checked fragment refinements for block-remaining arithmetic, FILETYPE/legacy name-length decoding, record-length geometry, and the reverse name-byte scan. M508 addresses active inode-number and file-type guards. Remaining implementation obligations include cursor/scan control flow, machine-code/source correspondence, valid pointer and buffer ranges, M502's inode reference updates, complete pin map, and row reclamation loop. The bounded path lookup also needs path-depth-aware metadata reservation before discovery: syscall-entry reclamation currently guarantees only a small fixed reserve, so deep paths or multi-path operations can exhaust the 128-row table before the next clean boundary.
+## Stage 7 verification obligations
 
-Formal verification follow-on (M508): the Lean model specifies ext4 directory-record decoding, block-local bounds, active name/inode/type constraints, legacy checksum tails, complete directory coverage, and cursor semantics. The existing fragment proofs do not yet establish the whole NASM parser's refinement or whole-kernel correctness. The kernel is not yet formally verified.
+The [formal contract](docs/FORMAL_VERIFICATION.md) tracks assumptions and
+proof gaps. The instruction models still require a mechanical connection
+to the implementation. Also address path-depth-aware metadata reservation
+before discovery. Syscall-entry reclamation provides only a small fixed
+reserve, so a deep path or multi-path operation can exhaust the 128-row
+table before the next clean boundary.

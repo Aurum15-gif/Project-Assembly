@@ -296,3 +296,35 @@ assembly-to-model correspondence still relies on review and on the stated
 x86 semantics. Arithmetic bounds alone do not establish readable physical
 memory. Cursor and end-of-directory control flow, the binary connection,
 caller obligations, reference accounting and reclamation remain open.
+
+## Complete directory scan (M509)
+
+`Ext4AssemblyScan.lean` models `.record`, `.check_end`, `.next`, `.bad`
+and `.done` in `ext4_validate_directory_impl`. The state consists of R10's
+offset and EBP's current result. It never constructs a list of records.
+`ext4ScanInstructions_refines` relates an arbitrary reachable suffix to
+M503's list parser, including a match in an earlier record. It uses M508's
+length, alignment and no-wrap proofs. The comparison with R9 precedes the
+end check. A later malformed record overrides a match. The outer `none`
+means exhaustion of proof fuel and differs from returning 1.
+
+`ext4ScanInstructions_complete` proves equality to `validateDirectory` with
+`size / 8 + 1` visits, including the empty directory. The specification
+uses its own `size + 1` fuel. Neither proof assumes a valid input layout.
+
+`Ext4AssemblyValidator.lean` covers the entry checks. The range and
+power-of-two test accepts exactly 1024, 2048 and 4096. The ADD carry guard
+rejects a wrapping exclusive end. `ext4EntryGuard_address` proves that
+every in-range byte address is representable. The ABI specification extends
+M503 with null base, wrapping end and invalid raw FILETYPE flag rejection.
+Theorem `ext4ValidatorInstructions_refines` gives the exact return code.
+`ext4ValidatorInstructions_success_iff` requires a successful parse covering
+the entire directory and a matching record start or EOF.
+
+Inputs represent unsigned 64-bit RDI and RSI, 32-bit EDX, ECX and R8D,
+and a natural-number cursor including all 64-bit R9 values. Only inputs
+passing the entry guard require the declared buffer length. The proof
+assumes stable readable bytes and uses the x86 effects modeled in Lean.
+The axiom allowlist is unchanged. NASM-to-model correspondence still relies
+on manual review. Code bytes, stack and register preservation, physical
+mapping, callers, reference accounting and reclamation need separate proofs.

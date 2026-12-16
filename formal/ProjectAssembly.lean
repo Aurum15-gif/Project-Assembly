@@ -7,3 +7,5 @@ import ProjectAssembly.Ext4AssemblyNameBytes
 import ProjectAssembly.Ext4AssemblyActiveMetadata
 import ProjectAssembly.Ext4AssemblyActive
 import ProjectAssembly.Ext4AssemblyRecord
+import ProjectAssembly.Ext4AssemblyScan
+import ProjectAssembly.Ext4AssemblyValidator

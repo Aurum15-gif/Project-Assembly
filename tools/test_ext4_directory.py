@@ -94,6 +94,36 @@ class DirectoryTests(unittest.TestCase):
             data = struct.pack("<IHBB4x", inode, 12, 0, 0xde)
             self.check(data, 1024, 0, 1 if inode else 0, False)
 
+    def test_validator_entry_guards_and_full_width_cookies(self):
+        if self.native is None:
+            self.skipTest("NASM/LLD x86-64 native fixture is unavailable")
+        self.assertEqual(self.native(None, 0, 1024, 0, 0, 0), 1)
+        # Zero size isolates the input guards from the record checks.
+        for block in range(4098):
+            result = 0 if block in (1024, 2048, 4096) else 1
+            self.assertEqual(self.native(b"", 0, block, 0, 1, 0), result, block)
+        for flag in (2, 0x80000000, 0xffffffff):
+            self.assertEqual(self.native(b"", 0, 4096, 0, flag, 0), 1)
+        for cursor in (0, 1, 1 << 32, (1 << 64) - 1):
+            self.check(b"", 1024, cursor, 0 if cursor == 0 else 2)
+        for length in range(1, 8):
+            for cursor in (0, 8, 8 + length):
+                self.check(struct.pack("<IHBB", 0, 8, 0, 0) + bytes(length),
+                           1024, cursor, 1)
+
+    def test_maximum_record_count_and_last_record_rejection(self):
+        if self.native is None:
+            self.skipTest("NASM/LLD x86-64 native fixture is unavailable")
+        # 524,288 minimum-size records require one more iteration to see EOF.
+        size = 4 * 1024 * 1024
+        valid = struct.pack("<IHBB", 0, 8, 0, 0) * (size // 8)
+        malformed = valid[:-8] + bytes(8)
+        for block in (1024, 2048, 4096):
+            for cursor in (0, 4, size - 8, size, size + 1, (1 << 32) + 8):
+                expected = 0 if cursor <= size and cursor % 8 == 0 else 2
+                self.assertEqual(self.native(valid, size, block, 0, 1, cursor), expected)
+                self.assertEqual(self.native(malformed, size, block, 0, 1, cursor), 1)
+
     def test_assembly_block_remainder_instruction_sequence(self):
         if self.native is None:
             self.skipTest("NASM/LLD x86-64 native fixture is unavailable")
