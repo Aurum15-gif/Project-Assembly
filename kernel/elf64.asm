@@ -3277,7 +3277,7 @@ kernel_elf64_test_image:
     syscall
     test eax, eax
     jnz .bad_nested_file
-    cmp qword [rsp + 0x30], 8195
+    cmp qword [rsp + 0x30], 8196
     jne .bad_nested_file
     ; NULL pathname + AT_EMPTY_PATH must write the descriptor's actual stat.
     mov edi, r14d
@@ -3289,11 +3289,11 @@ kernel_elf64_test_image:
     syscall
     test eax, eax
     jnz .bad_nested_file
-    cmp qword [rsp + 0x30], 8195
+    cmp qword [rsp + 0x30], 8196
     jne .bad_nested_file
     ; Read across the final block boundary, clipping the request at EOF.
     mov edi, r14d
-    mov rsi, -5
+    mov rsi, -6
     mov edx, LINUX_SEEK_END
     mov eax, LINUX_SYS_LSEEK
     syscall
@@ -3304,11 +3304,11 @@ kernel_elf64_test_image:
     mov edx, 8
     xor eax, eax
     syscall
-    cmp eax, 5
+    cmp eax, 6
     jne .bad_nested_file
-    cmp dword [rsp], 'BBen'
+    cmp dword [rsp], 'XY12'
     jne .bad_nested_file
-    cmp byte [rsp + 4], 'd'
+    cmp word [rsp + 4], '34'
     jne .bad_nested_file
     mov edi, r14d
     mov eax, LINUX_SYS_CLOSE
