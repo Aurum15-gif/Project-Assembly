@@ -178,18 +178,22 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (updated after M388)
+## Stage 6 status and next steps (updated after M390)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
 runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
 `open`/`openat(AT_FDCWD)` and a byte-for-byte CPL3 read of ext4 `/hello.txt`.
 M386 adds `lseek` for that regular-file descriptor and verifies a seek-to-start
 reread from CPL3. M387 adds `fstat` using the cached ext4 inode metadata. M388
-replaces the boot-time root scan with a shared bounded dirent parser, validates
-the root inode's directory type, and rejects malformed record chains before
-accepting `/hello.txt`'s inode. This is still a first-block lookup, not recursive
-path traversal. The BusyBox test continues to report `BUSYBOX_NOT_RUN`: general
-path traversal and `execve` are not implemented, so Stage 6 remains incomplete.
+validates inode 2 as a directory and parses every dirent in the first root
+block, rejecting malformed record chains. M389 maps logical blocks through
+multiple initialized extents in an inline depth-zero extent leaf, including
+sparse holes. M390 adds path-based `stat`, `lstat`, and nonempty-path
+`newfstatat` for `/hello.txt` (or root-relative `hello.txt`); `AT_EMPTY_PATH`
+works for open descriptors and accepts a NULL pathname, but its `AT_FDCWD` form remains unsupported.
+These are bounded bootstrap slices, not general filesystem path resolution. The BusyBox test still reports `BUSYBOX_NOT_RUN`:
+indexed extents, multi-block directory walking, general path traversal and
+`execve` are not implemented, so Stage 6 remains incomplete.
 
 What exists: the SYSCALL entry (M227) and a dispatcher in
 `kernel/entry.asm` (`.sys_*` handlers) mirrored by
@@ -212,12 +216,17 @@ done-when test. Work on the real gaps, in this order:
 2. **Files from ext4.** M385 opens and reads only `/hello.txt` through a cached
    one-file path, with shared open-file offsets and descriptor lifetime. M386
    adds `SEEK_SET`/`SEEK_CUR`/`SEEK_END` and M387 adds `fstat` metadata for that
-   file. M388 hardens the first-block directory-entry parser and validates the
-   root inode. Next extend lookup across directory extents and path components,
-   then implement `openat` relative to directory fds; add path-based
-   `stat`/`newfstatat`, `getdents64`, and
-   the remaining `write`/`creat`/`unlink`/`mkdir` behavior BusyBox needs. Keep a
-   per-process cwd.
+   file. M388 validates the root inode and first-block dirent chain. M389
+   generalizes logical block lookup across initialized extents in an inline
+   depth-zero extent leaf; indexed extent trees remain unsupported. M390
+   resolves `stat`/`lstat` and nonempty-path `newfstatat` for cached
+   `/hello.txt`, preserving `AT_EMPTY_PATH` for open descriptors (the
+   `AT_FDCWD` form remains unsupported). Next implement
+   indexed extent-tree walking and multi-block directory iteration, then
+   general path-component resolution, directory descriptors, `openat`
+   relative to directory fds and `getdents64`. Add the remaining
+   `write`/`creat`/`unlink`/`mkdir` behavior BusyBox needs. Keep a per-process
+   cwd.
 3. **Processes.** `fork`/`vfork`/`clone` (copy or COW address space, fd table),
    `execve` of a static ELF from ext4 (reuse the Stage 4 loader), `wait4`/
    `waitid`, `exit_group` reaping, real pids, `getppid`.
