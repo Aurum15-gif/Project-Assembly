@@ -2257,7 +2257,7 @@ class BootstrapSyscallState:
         staged_roots = {}
         released = set()
         changed_roots = {}
-        removed_parents = set()
+        changed_parents = {}
         seen = set()
         block_size = self.root_block_size
         leaf_addresses = [
@@ -2319,8 +2319,6 @@ class BootstrapSyscallState:
                             if any(sum(lo <= key < hi for key in leaf_keys) > 340
                                    for lo, hi in zip(parent_keys, parent_keys[1:] + [len(physical)])):
                                 return unsupported()
-                            if tail and blocks <= parent_keys[-1]:
-                                return unsupported()
                         if any(b <= 1 or b in physical or b in leaf_addresses
                                or b not in self.snapshot_disk_blocks
                                or (self.snapshot_disk_free_blocks is not None
@@ -2380,11 +2378,21 @@ class BootstrapSyscallState:
                         if emptied:
                             if parent is not None:
                                 changed_roots[ino] = remaining or None
-                                if not remaining:
+                                if multi_parent:
+                                    surviving_parents = tuple((key, b) for key, b in parent if key < blocks)
+                                    for key, b in parent:
+                                        if key >= blocks:
+                                            if b in seen or b in released:
+                                                return bad()
+                                            released.add(b)
+                                    if len(surviving_parents) != len(parent):
+                                        changed_parents[ino] = (surviving_parents if len(surviving_parents) > 1 else
+                                                                surviving_parents[0][1] if surviving_parents else None)
+                                elif not remaining:
                                     if parent in seen or parent in released:
                                         return bad()
                                     released.add(parent)
-                                    removed_parents.add(ino)
+                                    changed_parents[ino] = None
                             else:
                                 changed_roots[ino] = (remaining if len(remaining) > 1 else
                                                       remaining[0][1] if remaining else None)
@@ -2551,8 +2559,11 @@ class BootstrapSyscallState:
                     del self.snapshot_disk_index_leaves[ino]
                 else:
                     self.snapshot_disk_index_leaves[ino] = root
-            for ino in removed_parents:
-                del self.snapshot_disk_index_parents[ino]
+            for ino, parent in changed_parents.items():
+                if parent is None:
+                    del self.snapshot_disk_index_parents[ino]
+                else:
+                    self.snapshot_disk_index_parents[ino] = parent
             self.snapshot_disk_free_blocks.update(released)
             for block in released:
                 del self.snapshot_disk_blocks[block]

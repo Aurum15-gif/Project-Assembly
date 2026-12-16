@@ -3407,12 +3407,46 @@ class BootstrapSyscallTests(unittest.TestCase):
             self.assertEqual(state.snapshot_disk_free_blocks, {31, 80, 82, 62})
             self.assertTrue(all(state.snapshot_disk_blocks[b] == before[b]
                                 for _, b in parents + children[:2]))
-            # Removing an entire parent remains unsupported and must not publish.
+            # M447: remove the entire final parent, retaining the earlier
+            # parent, and then collapse the remaining single-parent tree.
             self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=4096), 0)
-            before = state.snapshot_disk_blocks.copy()
-            self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), -LINUX_EOPNOTSUPP)
-            self.assertEqual(state.snapshot_disk_blocks, before)
-            self.assertEqual(state.snapshot_disk_free_blocks, {31, 80, 82, 62})
+            self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+            self.assertEqual(state.snapshot_disk_files[13], (4096, (20,)))
+            self.assertEqual(state.snapshot_disk_index_leaves, {13: children[:1]})
+            self.assertEqual(state.snapshot_disk_index_parents, {13: 66})
+            self.assertEqual(state.namespace[13].blocks, 24)
+            self.assertEqual(state.snapshot_disk_free_blocks, {31, 80, 82, 62, 42, 61, 67})
+            self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=0), 0)
+            self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+            self.assertFalse(state.snapshot_disk_index_leaves)
+            self.assertFalse(state.snapshot_disk_index_parents)
+            self.assertEqual(state.namespace[13].blocks, 0)
+        # M447: cross two parent boundaries in a single transaction.
+        for target in (4096, 0):
+            state = mounted()
+            children = ((0, 60), (1, 61), (2, 62))
+            parents = ((0, 66), (1, 67), (2, 68))
+            state.namespace[13] = replace(state.namespace[13], blocks=72)
+            state.snapshot_disk_index_leaves = {13: children}
+            state.snapshot_disk_index_parents = {13: parents}
+            state.snapshot_disk_blocks.update({b: bytes(4096) for _, b in parents + children})
+            state.snapshot_disk_free_blocks = {80, 82}
+            fd = op(b"/bin/busybox")
+            self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=target), 0)
+            self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+            freed = {80, 82, 42, 31, 61, 62, 67, 68}
+            if target:
+                self.assertEqual(state.snapshot_disk_files[13], (4096, (20,)))
+                self.assertEqual(state.snapshot_disk_index_leaves, {13: children[:1]})
+                self.assertEqual(state.snapshot_disk_index_parents, {13: 66})
+                self.assertEqual(state.namespace[13].blocks, 24)
+            else:
+                freed.update({20, 60, 66})
+                self.assertEqual(state.snapshot_disk_files[13], (0, ()))
+                self.assertFalse(state.snapshot_disk_index_leaves)
+                self.assertFalse(state.snapshot_disk_index_parents)
+                self.assertEqual(state.namespace[13].blocks, 0)
+            self.assertEqual(state.snapshot_disk_free_blocks, freed)
         # M445: grow the rightmost parent by one leaf, preserving earlier
         # parents; include an append after the new leaf is staged.
         for free, expected in (({1000, 1002, 1004, 1006}, 0),

@@ -955,3 +955,13 @@ earlier parents; reject aliases to any original extent metadata. Publish
 the surviving leaf and shortened parent before releasing bitmap bits.
 Removing an entire parent, full-parent splitting and crash atomicity remain
 unsupported.
+
+## M447 whole-parent release
+
+Remove a suffix of emptied external parents from a depth-two inode root.
+Reload the new rightmost parent and leaf when the next mapped tail block
+requires it; verify their checksums. Count surviving metadata reservations
+using the staged bitmap and keep all original addresses for alias checks.
+Publish surviving references before releasing data, leaf and parent bits.
+A completely empty tree collapses into the empty inline extent root.
+Full-parent growth and crash atomicity remain unsupported.
