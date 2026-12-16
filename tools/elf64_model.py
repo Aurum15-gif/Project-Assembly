@@ -55,7 +55,7 @@ ELF64_BOOTSTRAP_TEST_FILE_MARKER = b"Project Assembly: CPL3 ext4 open/read verif
 ELF64_BOOTSTRAP_TEST_FILE_VA = ELF64_BOOTSTRAP_TEST_HELLO_VA + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11
 ELF64_BOOTSTRAP_TEST_FILE_MARKER_VA = ELF64_BOOTSTRAP_TEST_FILE_VA + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH
 ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH = len(ELF64_BOOTSTRAP_TEST_FILE_MARKER)
-ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x800 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11 + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH + ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH
+ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x800 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11 + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH + ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH + 0x100
 
 ELF64_PAGE_PLAN_FLAG_VALID = 1
 ELF64_PAGE_MAP_USER = 1 << 0
@@ -1948,15 +1948,15 @@ class BootstrapSyscallState:
     root_dirent_has_filetype: bool = True
     root_inode_count: int = 0xFFFFFFFF
 
-    def _root_directory_source(self) -> tuple[bytes, int]:
+    def _directory_source(self, inode: int) -> tuple[bytes, int]:
         if self.namespace is not None:
-            data = self.namespace[2].data
+            data = self.namespace[inode].data
             return data, len(data)
         return self.root_directory_block, self.root_directory_size
 
-    def _root_directory(self, status_flags: int = 0) -> BootstrapDirectory:
+    def _root_directory(self, status_flags: int = 0, *, inode: int = 2) -> BootstrapDirectory:
         if self.namespace is not None:
-            node = self.namespace[2]
+            node = self.namespace[inode]
             return BootstrapDirectory(
                 inode=node.inode, mode=node.mode, uid=node.uid, gid=node.gid,
                 nlink=node.nlink, size=len(node.data), blocks=node.blocks,
@@ -2124,15 +2124,15 @@ class BootstrapSyscallState:
             return -LINUX_ENAMETOOLONG
         if not path:
             return -LINUX_ENOENT
+        start_inode = 2
         if not path.startswith(b"/") and dirfd != LINUX_AT_FDCWD:
             if dirfd < 0 or dirfd >= LINUX_NOFILE_LIMIT or dirfd not in self.fds:
                 return -LINUX_EBADF
             base_kind = self.fd_kind[dirfd]
             if base_kind == "console" or base_kind[0] != "d":
                 return -LINUX_ENOTDIR
-            if self.directories[base_kind[1]].inode != 2:
-                return -LINUX_ENOTDIR
-        inode = ext4_namespace_lookup(self.namespace, 2, bytes(path), follow=follow,
+            start_inode = self.directories[base_kind[1]].inode
+        inode = ext4_namespace_lookup(self.namespace, start_inode, bytes(path), follow=follow,
                                       block_size=self.root_block_size)
         if inode < 0:
             return inode
@@ -2229,7 +2229,7 @@ class BootstrapSyscallState:
             if kind == "console" or kind[0] != "d":
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
             opened = self.directories[kind[1]]
-            data, size = self._root_directory_source()
+            data, size = self._directory_source(opened.inode)
             try:
                 entries = linux_ext4_dirent64_entries(
                     data, size,
@@ -2306,6 +2306,7 @@ class BootstrapSyscallState:
             if not path_bytes:
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
             absolute = path_bytes.startswith(b"/")
+            start_inode = 2
             if syscall_number == LINUX_SYS_OPENAT and not absolute:
                 if dirfd != LINUX_AT_FDCWD:
                     if dirfd < 0 or dirfd >= LINUX_NOFILE_LIMIT or dirfd not in self.fds:
@@ -2313,11 +2314,10 @@ class BootstrapSyscallState:
                     base_kind = self.fd_kind[dirfd]
                     if base_kind == "console" or base_kind[0] != "d":
                         return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
-                    if self.directories[base_kind[1]].inode != 2:
-                        return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
+                    start_inode = self.directories[base_kind[1]].inode
             node = None
             if self.namespace is not None:
-                inode = ext4_namespace_lookup(self.namespace, 2, path_bytes,
+                inode = ext4_namespace_lookup(self.namespace, start_inode, path_bytes,
                                               follow=not bool(flags & LINUX_O_NOFOLLOW),
                                               block_size=self.root_block_size)
                 if inode < 0:
@@ -2326,11 +2326,9 @@ class BootstrapSyscallState:
                 if node.kind == 7:
                     error = LINUX_ENOTDIR if flags & LINUX_O_DIRECTORY else LINUX_ELOOP
                     return BootstrapSyscallResult(True, return_value=-error)
-                if node.kind == 2 and inode != 2:
-                    return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
                 if node.kind not in (1, 2):
                     return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
-                is_root = inode == 2
+                is_root = node.kind == 2
             else:
                 # The bounded root walker folds repeated separators and root
                 # "."/".." components, but never traverses beneath a real entry.
@@ -2384,7 +2382,7 @@ class BootstrapSyscallState:
                 if handle is None:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
                 status_flags = LINUX_O_LARGEFILE | (flags & (LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW))
-                self.directories[handle] = self._root_directory(status_flags)
+                self.directories[handle] = self._root_directory(status_flags, inode=node.inode if node is not None else 2)
                 self._fd_open(fd, ("d", handle), bool(flags & LINUX_O_CLOEXEC))
                 return BootstrapSyscallResult(True, return_value=fd)
             if node is None and component != b"hello.txt":
@@ -3840,7 +3838,8 @@ class BootstrapSyscallState:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             if self.fd_kind[arg0][0] == "d":
-                return BootstrapSyscallResult(True, return_value=0)
+                opened = self.directories[self.fd_kind[arg0][1]]
+                return BootstrapSyscallResult(True, return_value=0 if opened.inode == 2 else -LINUX_EOPNOTSUPP)
             return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
         if syscall_number == LINUX_SYS_FTRUNCATE:
             # M290: no descriptor names a regular file, so -EINVAL.
@@ -4072,7 +4071,7 @@ class BootstrapSyscallState:
 
             if kind[0] == "d":
                 opened = self.directories[kind[1]]
-                data, size = self._root_directory_source()
+                data, size = self._directory_source(opened.inode)
                 try:
                     records = ext4_directory_records(
                         data, size,

@@ -6417,6 +6417,9 @@ ext4_root_path_lookup:
     jz .ext4_path_enoent
     cmp dword [rel ext4_root_mode], 0
     je .ext4_path_enoent
+    cmp dword [rel ext4_namespace + EXT4_NAMESPACE.count], 0
+    je .ext4_path_enoent
+    lea r12, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
     cmp byte [r13], '/'
     je .ext4_path_walk
     cmp r15, LINUX_AT_FDCWD
@@ -6440,8 +6443,7 @@ ext4_root_path_lookup:
     add rcx, rax
     cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
     jne .ext4_path_ebadf
-    cmp qword [rcx + LINUX_EXT4_FD_OFFSET], EXT4_ROOT_INODE
-    jne .ext4_path_enotdir
+    mov r12, [rcx + LINUX_EXT4_FD_DIR_NODE]
 .ext4_path_walk:
     cmp dword [rel ext4_namespace + EXT4_NAMESPACE.count], 0
     je .ext4_path_enoent
@@ -6452,7 +6454,7 @@ ext4_root_path_lookup:
     rep movsb
     sub rsp, 16
     lea rdi, [rel ext4_namespace]
-    lea rsi, [rdi + EXT4_NAMESPACE.nodes]
+    mov rsi, r12
     lea rdx, [rel ext4_path_buffer]
     mov ecx, ebx
     lea r8, [rel ext4_path_scratch]
@@ -6507,6 +6509,16 @@ ext4_validate_root_directory:
     mov r9, rdi
     lea rdi, [rel ext4_root_dir_block]
     mov esi, [rel ext4_dir_size]
+    mov edx, [rel ext4_block_size]
+    mov ecx, [rel ext4_inode_count]
+    movzx r8d, byte [rel ext4_dirent_has_filetype]
+    jmp ext4_validate_directory
+
+; RDI=byte cookie, RSI=pinned directory row. Same validator as root.
+ext4_validate_fd_directory:
+    mov r9, rdi
+    mov rdi, [rsi + EXT4_NODE.data]
+    mov esi, [rsi + EXT4_NODE.size]
     mov edx, [rel ext4_block_size]
     mov ecx, [rel ext4_inode_count]
     movzx r8d, byte [rel ext4_dirent_has_filetype]
@@ -10073,9 +10085,7 @@ kernel_user_exit_handler:
 .sys_open_not_link:
     cmp dword [r13 + EXT4_NODE.kind], 2
     jne .sys_open_regular
-    cmp dword [r13 + EXT4_NODE.inode], EXT4_ROOT_INODE
-    jne .sys_ret_enoent                 ; nested directory fds are next
-    jmp .sys_open_root
+    jmp .sys_open_directory
 .sys_open_regular:
     cmp dword [r13 + EXT4_NODE.kind], 1
     jne .sys_ret_enoent
@@ -10090,8 +10100,8 @@ kernel_user_exit_handler:
     test r15d, ~(LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW)
     jnz .sys_dup_einval
     jmp .sys_open_allocate_file
-.sys_open_root:
-    ; Opening "/" creates a reference-counted directory descriptor for inode 2.
+.sys_open_directory:
+    ; M399: directory rows pin the selected snapshot node and a shared cookie.
     cmp dword [rel ext4_root_mode], 0
     je .sys_ret_enoent
     mov eax, r15d
@@ -10119,7 +10129,7 @@ kernel_user_exit_handler:
     jmp .sys_open_dir_slot_scan
 .sys_open_dir_slot_found:
     mov r12d, eax
-    mov qword [rcx + LINUX_EXT4_FD_OFFSET], EXT4_ROOT_INODE
+    mov [rcx + LINUX_EXT4_FD_DIR_NODE], r13
     mov qword [rcx + LINUX_EXT4_FD_DIR_POS], 0
     mov dword [rcx + LINUX_EXT4_FD_REFS], 0
     mov dword [rcx + LINUX_EXT4_FD_IN_USE], 1
@@ -10521,7 +10531,16 @@ kernel_user_exit_handler:
     test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
     jnz .sys_fchdir_notdir
     test eax, LINUX_FD_EXT4_DIR
-    jnz .sys_ret_zero
+    jz .sys_fchdir_notdir
+    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea rcx, [rel kernel_user_ext4_files]
+    add rcx, rax
+    mov rcx, [rcx + LINUX_EXT4_FD_DIR_NODE]
+    cmp dword [rcx + EXT4_NODE.inode], EXT4_ROOT_INODE
+    je .sys_ret_zero
+    ; Changing cwd is the next slice; do not report a false success.
+    jmp .sys_landlock
 .sys_fchdir_notdir:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOTDIR
     xor eax, eax
@@ -10807,24 +10826,22 @@ kernel_user_exit_handler:
     mov word [r13 + 28], LINUX_ANON_INODE_MODE
     jmp .sys_ret_zero
 .sys_statx_ext4_dir:
-    mov eax, [rel ext4_root_nlink]
-    mov [r13 + 16], eax
-    mov eax, [rel ext4_root_uid]
-    mov [r13 + 20], eax
-    mov eax, [rel ext4_root_gid]
-    mov [r13 + 24], eax
-    mov eax, [rel ext4_root_mode]
-    mov [r13 + 28], ax
-    mov dword [r13 + 128], 0
-    mov eax, EXT4_ROOT_INODE
-    mov [r13 + 32], rax
-    mov eax, [rel ext4_dir_size]
-    mov [r13 + 40], rax
-    mov rax, [rel ext4_root_blocks]
-    mov [r13 + 48], rax
-    mov eax, [rel ext4_block_size]
-    mov [r13 + 4], eax
-    jmp .sys_ret_zero
+    ; AT_FDCWD has no open-description slot; cwd is still root.
+    cmp dword [rbx + IRQ_FRAME_RDI_OFFSET], LINUX_AT_FDCWD
+    je .sys_statx_root_node
+    mov eax, r15d
+    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea rcx, [rel kernel_user_ext4_files]
+    add rcx, rax
+    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
+    jne .sys_ret_ebadf
+    mov r14, [rcx + LINUX_EXT4_FD_DIR_NODE]
+    jmp .sys_statx_node
+.sys_statx_root_node:
+    lea r14, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    jmp .sys_statx_node
+
 .sys_statx_ext4_file:
     mov eax, r15d
     and eax, LINUX_FD_PIPE_INDEX_MASK
@@ -11048,23 +11065,22 @@ kernel_user_exit_handler:
     mov rdi, r13
     jmp .sys_stat_node
 .sys_fstat_ext4_dir:
-    mov eax, EXT4_ROOT_INODE
-    mov [r13 + LINUX_STAT_INO_OFFSET], rax
-    mov eax, [rel ext4_root_nlink]
-    mov [r13 + LINUX_STAT_NLINK_OFFSET], rax
-    mov eax, [rel ext4_root_mode]
-    mov [r13 + LINUX_STAT_MODE_OFFSET], eax
-    mov eax, [rel ext4_root_uid]
-    mov [r13 + LINUX_STAT_UID_OFFSET], eax
-    mov eax, [rel ext4_root_gid]
-    mov [r13 + LINUX_STAT_GID_OFFSET], eax
-    mov eax, [rel ext4_dir_size]
-    mov [r13 + LINUX_STAT_SIZE_OFFSET], rax
-    mov eax, [rel ext4_block_size]
-    mov [r13 + LINUX_STAT_BLKSIZE_OFFSET], eax
-    mov rax, [rel ext4_root_blocks]
-    mov [r13 + LINUX_STAT_BLOCKS_OFFSET], rax
-    jmp .sys_ret_zero
+    cmp dword [rbx + IRQ_FRAME_RDI_OFFSET], LINUX_AT_FDCWD
+    je .sys_fstat_root_node
+    mov eax, r15d
+    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea rcx, [rel kernel_user_ext4_files]
+    add rcx, rax
+    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
+    jne .sys_ret_ebadf
+    mov r14, [rcx + LINUX_EXT4_FD_DIR_NODE]
+    mov rdi, r13
+    jmp .sys_stat_node
+.sys_fstat_root_node:
+    lea r14, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    mov rdi, r13
+    jmp .sys_stat_node
 
 .sys_clock_getres:
     ; M255: clock_getres reports 1 ns for every clock clock_gettime serves
@@ -11866,22 +11882,23 @@ kernel_user_exit_handler:
     add r13, rax
     cmp dword [r13 + LINUX_EXT4_FD_IN_USE], 1
     jne .sys_ret_ebadf
-    cmp qword [r13 + LINUX_EXT4_FD_OFFSET], EXT4_ROOT_INODE
-    jne .sys_ret_ebadf
     mov r12, [r13 + LINUX_EXT4_FD_DIR_POS]
     mov r14, [rbx + IRQ_FRAME_RSI_OFFSET]
     mov r15d, [rbx + IRQ_FRAME_RDX_OFFSET]  ; unsigned-int count
     mov rdi, r12
-    call ext4_validate_root_directory
+    mov rsi, [r13 + LINUX_EXT4_FD_DIR_NODE]
+    call ext4_validate_fd_directory
     xor r10d, r10d                            ; output byte count
     test eax, eax
     jnz .sys_getdents64_eio
-    mov r11d, [rel ext4_dir_size]
+    mov r11, [r13 + LINUX_EXT4_FD_DIR_NODE]
+    mov r11d, [r11 + EXT4_NODE.size]
 
 .sys_getdents64_emit:
     cmp r12, r11
     jae .sys_getdents64_done
-    lea r8, [rel ext4_root_dir_block]
+    mov r8, [r13 + LINUX_EXT4_FD_DIR_NODE]
+    mov r8, [r8 + EXT4_NODE.data]
     add r8, r12
     mov eax, [r8]                            ; inode number
     movzx ecx, word [r8 + 4]                 ; source ext4 rec_len
@@ -11943,7 +11960,8 @@ kernel_user_exit_handler:
     call kernel_user_range_writable
     test eax, eax
     jz .sys_getdents64_fault
-    lea r8, [rel ext4_root_dir_block]
+    mov r8, [r13 + LINUX_EXT4_FD_DIR_NODE]
+    mov r8, [r8 + EXT4_NODE.data]
     add r8, r12
     mov eax, [r8]
     mov [r14], rax                          ; d_ino, zero-extended
@@ -11954,7 +11972,8 @@ kernel_user_exit_handler:
 .sys_getdents64_cookie_scan:
     cmp r9, r11
     jae .sys_getdents64_cookie_ready
-    lea r8, [rel ext4_root_dir_block]
+    mov r8, [r13 + LINUX_EXT4_FD_DIR_NODE]
+    mov r8, [r8 + EXT4_NODE.data]
     add r8, r9
     cmp dword [r8], 0
     jne .sys_getdents64_cookie_ready
@@ -11963,7 +11982,8 @@ kernel_user_exit_handler:
     jmp .sys_getdents64_cookie_scan
 .sys_getdents64_cookie_ready:
     mov [r14 + 8], r9                      ; d_off: next live entry or EOF
-    lea r8, [rel ext4_root_dir_block]
+    mov r8, [r13 + LINUX_EXT4_FD_DIR_NODE]
+    mov r8, [r8 + EXT4_NODE.data]
     add r8, r12
     movzx edx, byte [r8 + 6]
     cmp byte [rel ext4_dirent_has_filetype], 0
@@ -13028,8 +13048,6 @@ kernel_user_exit_handler:
     add r13, rax
     cmp dword [r13 + LINUX_EXT4_FD_IN_USE], 1
     jne .sys_ret_ebadf
-    cmp qword [r13 + LINUX_EXT4_FD_OFFSET], EXT4_ROOT_INODE
-    jne .sys_ret_ebadf
     mov r15d, [rbx + IRQ_FRAME_RDX_OFFSET]
     cmp r15, LINUX_SEEK_SET
     je .sys_lseek_dir_set
@@ -13037,7 +13055,8 @@ kernel_user_exit_handler:
     je .sys_lseek_dir_cur
     cmp r15, LINUX_SEEK_END
     jne .sys_dup_einval
-    mov eax, [rel ext4_dir_size]
+    mov rax, [r13 + LINUX_EXT4_FD_DIR_NODE]
+    mov eax, [rax + EXT4_NODE.size]
     jmp .sys_lseek_dir_add
 .sys_lseek_dir_set:
     xor eax, eax
@@ -13052,7 +13071,8 @@ kernel_user_exit_handler:
     js .sys_dup_einval
     mov r14, rax
     mov rdi, r14
-    call ext4_validate_root_directory
+    mov rsi, [r13 + LINUX_EXT4_FD_DIR_NODE]
+    call ext4_validate_fd_directory
     cmp eax, 1
     je .sys_lseek_dir_eio
     test eax, eax

@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (M398 regular-file descriptors)
+## Stage 6 status and next steps (M399 directory descriptors)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
 runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
@@ -238,8 +238,9 @@ done-when test. Work on the real gaps, in this order:
    directory iteration. M395 builds the bounded ext4 namespace. M396 resolves paths against it
    and M397 uses it for stat-family syscalls. M398 opens regular files at any
    snapshot path with per-description row pointers, including positional reads.
-   The native build and boot workflow passed for a191830. Next open
-   directories at any snapshot path, with descriptors for nested directories.
+   The native build and boot workflow passed for M398. M399 opens
+   nested directories with independent open descriptions, shared dup cookies,
+   relative lookup, enumeration and stat. Next implement per-process cwd.
    Add the remaining
    `write`/`creat`/`unlink`/`mkdir` behavior BusyBox needs. Keep a per-process
    cwd.
