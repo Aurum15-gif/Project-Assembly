@@ -2667,6 +2667,68 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(reopened, binary)
         self.assertEqual(read(reopened, 5), (5, b"ELF!!"))
 
+    def test_snapshot_root_fd_uses_mounted_directory(self) -> None:
+        from ext4_model import ext4_build_namespace
+        from test_ext4_lookup import tree
+        from test_ext4_namespace import directory, inode
+
+        records, blocks = tree()
+        # Keep the default legacy fixture deliberately different from the
+        # mounted root: real ownership, mode, and two directory blocks.
+        records[2] = inode(0o040750, 8192, blocks=16)
+        blocks[2, 0] = directory(2, 2, (11, b"bin", 2), (16, b"usr", 7),
+                                  (17, b"loop", 7))
+        blocks[2, 1] = (struct.pack("<IHBB", 12, 4096, 5, 2) + b"tests").ljust(4096, b"\0")
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+        path = dict(readable_ranges=((0x1000, 0x2000),), user_memory={0x1000: b"/\0"})
+        writable = ((0x3000, 0x3400),)
+
+        def call(number, **kwargs):
+            return self._dispatch(state, syscall_number=number, **kwargs)
+
+        root = call(LINUX_SYS_OPEN, arg0=0x1000, arg1=LINUX_O_DIRECTORY, **path).return_value
+        self.assertEqual(root, 3)
+        fdstat = call(LINUX_SYS_FSTAT, arg0=root, arg1=0x3000, writable_ranges=writable)
+        pathstat = call(LINUX_SYS_STAT, arg0=0x1000, arg1=0x3000,
+                        writable_ranges=writable, **path)
+        self.assertEqual((fdstat.return_value, fdstat.output), (0, pathstat.output))
+        self.assertEqual(struct.unpack_from("<Q", fdstat.output, 48)[0], 8192)
+        self.assertEqual(struct.unpack_from("<Q", fdstat.output, 64)[0], 16)
+        for dirfd in (root, LINUX_AT_FDCWD):
+            empty = call(LINUX_SYS_NEWFSTATAT, arg0=dirfd, arg1=0, arg2=0x3000,
+                         arg3=LINUX_AT_EMPTY_PATH, writable_ranges=writable)
+            self.assertEqual((empty.return_value, empty.output), (0, pathstat.output))
+
+        def seek(fd, offset, whence):
+            return call(LINUX_SYS_LSEEK, arg0=fd, arg1=offset, arg2=whence).return_value
+
+        def dents(fd, count=512):
+            return call(LINUX_SYS_GETDENTS64, arg0=fd, arg1=0x3000, arg2=count,
+                        writable_ranges=writable)
+
+        self.assertEqual(seek(root, 0, 2), 8192)
+        self.assertEqual(seek(root, 0, 0), 0)
+        self.assertEqual(dents(root, 24).return_value, 24)
+        duplicate = call(LINUX_SYS_DUP, arg0=root).return_value
+        self.assertEqual(seek(duplicate, 0, 1), 12)
+        result = dents(duplicate)
+        names = []
+        at = 0
+        while at < len(result.output):
+            _, cookie, reclen, dtype = struct.unpack_from("<QqHB", result.output, at)
+            name = result.output[at + 19:at + reclen].split(b"\0", 1)[0]
+            names.append((name, dtype))
+            at += reclen
+        self.assertGreater(result.return_value, 0)
+        self.assertEqual(names, [(b"..", 4), (b"bin", 4), (b"usr", 10),
+                                 (b"loop", 10), (b"tests", 4)])
+        self.assertEqual(cookie, 8192)
+        self.assertEqual(seek(root, 0, 1), 8192)
+        self.assertEqual(dents(root).return_value, 0)
+        self.assertEqual(seek(root, 4096, 0), 4096)
+        self.assertEqual(dents(root).output[19:25], b"tests\0")
+
     def test_path_stat_resolves_snapshot(self) -> None:
         # M397: stat-family paths walk the mounted ext4 snapshot.
         from ext4_model import ext4_build_namespace

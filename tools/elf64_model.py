@@ -1948,7 +1948,20 @@ class BootstrapSyscallState:
     root_dirent_has_filetype: bool = True
     root_inode_count: int = 0xFFFFFFFF
 
+    def _root_directory_source(self) -> tuple[bytes, int]:
+        if self.namespace is not None:
+            data = self.namespace[2].data
+            return data, len(data)
+        return self.root_directory_block, self.root_directory_size
+
     def _root_directory(self, status_flags: int = 0) -> BootstrapDirectory:
+        if self.namespace is not None:
+            node = self.namespace[2]
+            return BootstrapDirectory(
+                inode=node.inode, mode=node.mode, uid=node.uid, gid=node.gid,
+                nlink=node.nlink, size=len(node.data), blocks=node.blocks,
+                block_size=self.root_block_size, status_flags=status_flags,
+            )
         return BootstrapDirectory(size=self.root_directory_size, block_size=self.root_block_size,
                                   blocks=(self.root_directory_size + 511) // 512,
                                   status_flags=status_flags)
@@ -2216,9 +2229,10 @@ class BootstrapSyscallState:
             if kind == "console" or kind[0] != "d":
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
             opened = self.directories[kind[1]]
+            data, size = self._root_directory_source()
             try:
                 entries = linux_ext4_dirent64_entries(
-                    self.root_directory_block, self.root_directory_size,
+                    data, size,
                     has_filetype=self.root_dirent_has_filetype,
                     inode_count=self.root_inode_count, block_size=self.root_block_size,
                     cursor=opened.offset,
@@ -2257,7 +2271,7 @@ class BootstrapSyscallState:
                 output.extend(record)
                 next_offset = entry_next
             if not stopped_early:
-                next_offset = self.root_directory_size
+                next_offset = size
             opened.offset = next_offset
             return BootstrapSyscallResult(True, return_value=len(output), output=bytes(output))
         if syscall_number in (LINUX_SYS_OPEN, LINUX_SYS_OPENAT):
@@ -4038,27 +4052,28 @@ class BootstrapSyscallState:
 
             if kind[0] == "d":
                 opened = self.directories[kind[1]]
+                data, size = self._root_directory_source()
                 try:
                     records = ext4_directory_records(
-                        self.root_directory_block, self.root_directory_size,
+                        data, size,
                         has_filetype=self.root_dirent_has_filetype,
                         inode_count=self.root_inode_count, block_size=self.root_block_size,
                     )
                 except ValueError:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EIO)
-                boundaries = {row[0] for row in records} | {self.root_directory_size}
+                boundaries = {row[0] for row in records} | {size}
                 if whence == LINUX_SEEK_SET:
                     base = 0
                 elif whence == LINUX_SEEK_CUR:
                     base = opened.offset
                 else:
-                    base = self.root_directory_size
+                    base = size
                 position = base + offset
                 if position < 0:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
                 if position >= (1 << 63):
                     return BootstrapSyscallResult(True, return_value=-LINUX_EOVERFLOW)
-                if position > self.root_directory_size:
+                if position > size:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
 
                 # Directory cookies are record-boundary positions. Include

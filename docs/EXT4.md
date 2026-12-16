@@ -153,3 +153,10 @@ closing a console descriptor. Independent opens through different names of
 the same inode retain independent offsets, while dup shares the original
 open description. A read rejected for an unwritable buffer leaves its offset
 unchanged.
+
+With a mounted namespace, the host reference model uses the snapshot's root
+inode metadata and logical directory bytes for root open descriptions,
+getdents64 and directory seek cookies; its synthetic hello.txt root remains
+only the fallback for older tests without a mounted snapshot. This mirrors
+the kernel's verified root directory cache. Nested directory descriptors
+are still deferred.

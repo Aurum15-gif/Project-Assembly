@@ -50,3 +50,14 @@ this change with stubbed lookup and descriptor state; verified source
 fingerprints, reproduced the old behavior, and passed 9 targeted assertions.
 This is not the full repository regression. git ls-remote still fails DNS;
 NASM and QEMU are absent. Required build and boot validation remains blocked.
+
+Continuation: make root directory metadata, enumeration and seek cookies in
+the reference model use the mounted root snapshot instead of its legacy
+hello.txt fixture. Add a full-model regression with a two-block root,
+non-default metadata, shared duplicate cursor, and fd/path stat agreement.
+Local validation: ran exact fingerprint-verified excerpts of the changed
+model methods and repository directory parser with a minimal descriptor
+state and real byte records. All 7 source fingerprints matched and all 23
+targeted assertions passed, including the legacy fallback. The full
+repository regression was not run; DNS prevents cloning and NASM and QEMU
+are unavailable. No build or boot validation is claimed.
