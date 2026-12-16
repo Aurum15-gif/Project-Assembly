@@ -10,7 +10,8 @@ import tempfile
 import unittest
 
 from ext4_model import (Ext4MountError, ext4_build_namespace, ext4_read_file_range,
-                        ext4_read_original_range, ext4_read_uses_disk)
+                        ext4_read_original_range, ext4_read_uses_disk,
+                        ext4_materialize_original)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -69,7 +70,7 @@ class NamespaceTests(unittest.TestCase):
         cls.native.restype = c.c_int
 
     def mount(self, records, blocks, expected=0, *, size=4096, capacity=65536,
-              filetype=True, ro_compat=0):
+              filetype=True, ro_compat=0, lazy=False):
         history = []
 
         def read(ino, logical):
@@ -82,7 +83,7 @@ class NamespaceTests(unittest.TestCase):
         try:
             nodes = ext4_build_namespace(records.get, read, block_size=size,
                                          has_filetype=filetype, capacity=capacity,
-                                         ro_compat=ro_compat)
+                                         ro_compat=ro_compat, lazy_regular=lazy)
             status = 0
         except Ext4MountError as exc:
             status = exc.status
@@ -118,24 +119,116 @@ class NamespaceTests(unittest.TestCase):
                          filetype, ro_compat, c.cast(get_inode, c.c_void_p).value,
                          c.cast(transfer, c.c_void_p).value, 0,
                          min((len(raw) for raw in records.values()), default=128))
-        self.assertEqual(self.native(context), expected)
+        build = self.native
+        if lazy:
+            build = self.library.ext4_namespace_build_lazy
+            build.argtypes = [c.c_void_p]
+            build.restype = c.c_int
+        self.assertEqual(build(context), expected)
         self.assertEqual(history, trace)
         header = HEADER.unpack_from(context)
         self.assertEqual(header[-2], len(nodes))
-        used = sum((len(n.data) + size - 1) // size * size for n in nodes.values())
+        used = sum((len(n.data) + size - 1) // size * size
+                   for n in nodes.values() if n.data is not None)
         self.assertEqual(header[2], used)
         for index, node in enumerate(nodes.values()):
             row = ROW.unpack_from(context, HEADER.size + ROW.size * index)
             self.assertEqual(row[:7], (node.inode, node.mode, node.uid, node.gid,
-                                       node.nlink, len(node.data), node.blocks))
+                                       node.nlink, node.logical_size if node.data is None else len(node.data), node.blocks))
             self.assertEqual(row[10], node.kind)
             self.assertEqual(TIMES.unpack_from(context, HEADER.size + 128 * ROW.size + TIMES.size * index),
                              (*node.atime, *node.mtime, *node.ctime))
             self.assertEqual(c.c_uint32.from_address(row[8]).value, node.parent)
-            self.assertEqual(c.string_at(row[7], len(node.data)), node.data)
+            if node.data is None:
+                self.assertEqual(row[7], 0)
+            else:
+                self.assertEqual(c.string_at(row[7], len(node.data)), node.data)
             if node.name:
                 self.assertEqual(c.string_at(row[9] + 8, len(node.name)), node.name)
         return nodes
+
+    def test_lazy_mount_skips_large_and_unreadable_regular_data(self):
+        size = 1024
+        records = {2: inode(0o040755, size), 7: inode(0o100644, 8 * 1024 * 1024),
+                   8: inode(0o100644, 5), 9: inode(0o120777, 1, link=b"x", blocks=0)}
+        blocks = {(2, 0): directory(2, 2, (7, b"large", 1), (8, b"bad", 1),
+                                     (7, b"alias", 1), (9, b"link", 7), size=size)}
+        nodes = self.mount(records, blocks, size=size, capacity=2 * size, lazy=True)
+        self.assertIsNone(nodes[7].data)
+        self.assertEqual(nodes[7].logical_size, 8 * 1024 * 1024)
+        self.assertIsNone(nodes[8].data)
+        self.assertEqual(nodes[9].data, b"x")
+
+    def test_lazy_materialization_publishes_only_complete_fill(self):
+        size = 1024
+        raw = inode(0o100644, size + 3)
+        data = {0: b"A" * size, 1: b"B" * size}
+        reads = []
+
+        def read_inode(number):
+            return raw if number == 7 else None
+
+        def read_block(logical):
+            reads.append(logical)
+            if logical not in data:
+                raise OSError("failed read")
+            return data[logical]
+
+        if self.native is not None:
+            native = self.library.ext4_materialize_original
+            native.argtypes = [c.c_void_p, c.c_void_p, c.c_void_p, c.c_uint64]
+            native.restype = c.c_int64
+            record = c.create_string_buffer(raw)
+            native_reads = []
+
+            @READ_INODE
+            def load(number):
+                return c.addressof(record) if number == 7 else None
+
+            @COPY_BLOCK
+            def transfer(pointer, logical, dest):
+                native_reads.append(logical)
+                if logical not in data:
+                    c.memset(dest, 0xCC, size)
+                    return -1
+                c.memmove(dest, data[logical], size)
+                return 0
+
+            context = c.create_string_buffer(CONTEXT_SIZE)
+            HEADER.pack_into(context, 0, 0, 0, 0, size, 100, 1, 0,
+                             c.cast(load, c.c_void_p).value,
+                             c.cast(transfer, c.c_void_p).value, 0, 128)
+
+        def check(capacity, expected, trace):
+            reads.clear()
+            args = (7, 1, size + 3, capacity)
+            kwargs = dict(inode_count=100, block_size=size,
+                          read_inode=read_inode, read_block=read_block)
+            if expected is None:
+                with self.assertRaises(OSError):
+                    ext4_materialize_original(*args, **kwargs)
+            else:
+                self.assertEqual(ext4_materialize_original(*args, **kwargs), expected)
+            self.assertEqual(reads, trace)
+            if self.native is not None:
+                native_reads.clear()
+                row = c.create_string_buffer(ROW.pack(
+                    7, 0o100644, 0, 0, 1, size + 3, 0, 0, 0, 0, 1, 1))
+                dest = c.create_string_buffer(b"\xA5" * (capacity + 16))
+                self.assertEqual(native(context, row, dest, capacity),
+                                 -5 if expected is None else 0)
+                self.assertEqual(native_reads, trace)
+                self.assertEqual(ROW.unpack_from(row)[7],
+                                 0 if expected is None else c.addressof(dest))
+                if expected is not None:
+                    self.assertEqual(dest.raw[:capacity], expected)
+                self.assertEqual(dest.raw[capacity:capacity + 16], b"\xA5" * 16)
+
+        check(size, None, [])
+        saved = data.pop(1)
+        check(2 * size, None, [0, 1])
+        data[1] = saved
+        check(2 * size, b"A" * size + b"BBB" + bytes(size - 3), [0, 1])
 
     def test_clean_file_reads_verify_original_inode_and_dirty_policy(self):
         size = 1024

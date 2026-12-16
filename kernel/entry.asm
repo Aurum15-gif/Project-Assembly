@@ -47,7 +47,8 @@ EXTERN ext4_read_uses_disk
 EXTERN ext4_read_cached_block
 EXTERN ext4_validate_directory
 EXTERN ext4_directory_stream_lookup
-EXTERN ext4_namespace_build
+EXTERN ext4_namespace_build_lazy
+EXTERN ext4_materialize_original
 EXTERN ext4_namespace_find
 EXTERN ext4_namespace_lookup
 EXTERN page_allocator_allocate
@@ -7229,6 +7230,17 @@ ext4_snapshot_sync:
     test eax, eax
     jz .load_original
     mov rdx, [rbp + EXT4_NODE.data]
+    test rdx, rdx
+    jnz .preflight_backed
+    ; Only unmodified regular data may be absent; metadata sync does
+    ; not need a RAM copy. A data-dirty lazy row is an invariant failure.
+    cmp dword [rbp + EXT4_NODE.kind], 1
+    jne .bad
+    lea rdx, [rel ext4_snapshot_dirty_rows]
+    test byte [rdx + r12], 1
+    jnz .bad
+    jmp .load_original
+.preflight_backed:
     cmp rdx, [rel ext4_namespace + EXT4_NAMESPACE.arena]
     jb .bad
     sub rdx, [rel ext4_namespace + EXT4_NAMESPACE.arena]
@@ -8164,7 +8176,7 @@ ext4_namespace_mount:
     lea rax, [rel ext4_namespace_copy_block]
     mov [r12 + EXT4_NAMESPACE.copy_block], rax
     mov rdi, r12
-    call ext4_namespace_build
+    call ext4_namespace_build_lazy
     mov ebx, eax
     test eax, eax
     jnz .discard
@@ -8186,6 +8198,15 @@ ext4_namespace_mount:
     jne .discard
     cmp dword [rax + EXT4_NODE.size], ext4_new_text_len
     jne .discard
+    sub rsp, 16
+    mov [rsp], rax
+    mov rdi, rax
+    call ext4_materialize_row
+    mov rdx, [rsp]
+    add rsp, 16
+    test rax, rax
+    jnz .discard
+    mov rax, rdx
     mov rsi, [rax + EXT4_NODE.data]
     lea rdi, [rel ext4_new_text]
     mov ecx, ext4_new_text_len
@@ -8233,6 +8254,144 @@ ext4_namespace_read_inode:
     pop rbx
     ret
 
+; RDI=stable regular-file row. Kernel root active. Allocate and fill only
+; if no RAM backing exists. Failed fills release their reservation without
+; publishing a pointer; the free map can reuse that range.
+ext4_materialize_row:
+    cmp qword [rdi + EXT4_NODE.data], 0
+    jne .ready
+    cmp dword [rdi + EXT4_NODE.kind], 1
+    jne .invalid
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    lea r15, [rel ext4_namespace]
+    mov r13d, [r12 + EXT4_NODE.size]
+    cmp r13d, EXT4_CACHE_BYTES
+    ja .full
+    mov ecx, [r15 + EXT4_NAMESPACE.block_size]
+    lea r13d, [r13 + rcx - 1]
+    neg ecx
+    and r13d, ecx
+    mov r14, [r15 + EXT4_NAMESPACE.arena]
+    test r13d, r13d
+    jz .fill
+    mov edi, r13d
+    call ext4_snapshot_allocate_growth
+    test rax, rax
+    jz .full
+    mov r14, rax
+.fill:
+    mov rdi, r15
+    mov rsi, r12
+    mov rdx, r14
+    mov ecx, r13d
+    call ext4_materialize_original
+    mov rbx, rax
+    test rax, rax
+    jz .return
+    test r13d, r13d
+    jz .return
+    ; The failed reservation has no published owner. Mark its whole
+    ; block run free, including when it extended the arena high-water.
+    sub r14, [r15 + EXT4_NAMESPACE.arena]
+    bsf ecx, [r15 + EXT4_NAMESPACE.block_size]
+    shr r14, cl
+    shr r13d, cl
+    lea rdi, [rel ext4_snapshot_free_blocks]
+    add rdi, r14
+    mov ecx, r13d
+    mov al, 1
+    cld
+    rep stosb
+    jmp .return
+.full:
+    mov rbx, -LINUX_ENOSPC
+.return:
+    mov rax, rbx
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.ready:
+    xor eax, eax
+    ret
+.invalid:
+    mov rax, -LINUX_EIO
+    ret
+
+; RDI=row in syscall context. No user address is touched while using
+; the kernel root. The original process root is restored on all results.
+ext4_user_materialize_row:
+    cmp qword [rdi + EXT4_NODE.data], 0
+    jne .ready
+    push r12
+    push r13
+    push r14
+    mov r12, rdi
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
+    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
+    lea rcx, [rel inactive_root_smoke_space_info]
+    mov r8, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    call paging_root_set_switch_active_root
+    test eax, eax
+    jnz kernel_halt
+    mov rdi, r12
+    call ext4_materialize_row
+    mov r13, rax
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
+    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
+    mov rcx, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    lea r8, [rel inactive_root_smoke_space_info]
+    call paging_root_set_switch_active_root
+    test eax, eax
+    jnz kernel_halt
+    mov rax, r13
+    pop r14
+    pop r13
+    pop r12
+    ret
+.ready:
+    xor eax, eax
+    ret
+
+; RDI=regular row, RSI=new size. The existing RAM resize algorithm
+; requires materialized backing, including for a shrink.
+ext4_user_resize_file:
+    cmp rsi, EXT4_CACHE_BYTES
+    ja .full
+    cmp esi, [rdi + EXT4_NODE.size]
+    je .ready
+    push r12
+    push r13
+    push r14
+    mov r12, rdi
+    mov r13, rsi
+    call ext4_user_materialize_row
+    test rax, rax
+    jnz .done
+    mov rdi, r12
+    mov rsi, r13
+    call ext4_snapshot_resize
+.done:
+    pop r14
+    pop r13
+    pop r12
+    ret
+.full:
+    mov rax, -LINUX_ENOSPC
+    ret
+.ready:
+    xor eax, eax
+    ret
+
 ; RDI=stable regular-file row, RSI=offset, RDX=clipped count,
 ; RCX=already-validated user destination. RAX=bytes copied or -EIO.
 ; Preserve the dirty snapshot's RAM view. Clean reads use the kernel
@@ -8252,6 +8411,11 @@ ext4_user_read_range:
     xor ebp, ebp
     test r14, r14
     jz .return_count
+    ; A lazy original cannot have unsynchronized data changes: all
+    ; mutation paths materialize it first. Even a dirty namespace can
+    ; read that original directly until the row is reused.
+    cmp qword [r12 + EXT4_NODE.data], 0
+    je .next_chunk
     movzx edi, byte [rel kernel_user_snapshot_dirty]
     movzx esi, byte [rel ext4_writeback_failed]
     call ext4_read_uses_disk
@@ -9921,6 +10085,9 @@ ext4_snapshot_create:
     mov edx, [rcx + rdx * 4]
     test edx, edx
     jnz .save_capacity
+    ; An unmaterialized detached row owns no arena reservation.
+    cmp qword [rax + EXT4_NODE.data], 0
+    je .save_capacity
     mov edx, [rax + EXT4_NODE.size]
     mov ecx, [r12 + EXT4_NAMESPACE.block_size]
     lea edx, [rdx + rcx - 1]
@@ -11507,6 +11674,14 @@ kernel_run_init:
     neg eax
     jmp .init_failed_status
 .init_executable:
+    mov ebx, 0xB00
+    mov rdi, r12
+    call ext4_materialize_row
+    test rax, rax
+    jz .init_backed
+    neg eax
+    jmp .init_failed_status
+.init_backed:
 
     ; M472: argv is {"/init"}, unless /init is a #! script. Then its
     ; interpreter, which must be an ELF executable, runs with argv
@@ -11553,6 +11728,13 @@ kernel_run_init:
     neg eax
     jmp .init_failed_status
 .init_interpreter_executable:
+    mov rdi, r12
+    call ext4_materialize_row
+    test rax, rax
+    jz .init_interpreter_backed
+    neg eax
+    jmp .init_failed_status
+.init_interpreter_backed:
     ; One level only: an interpreter that is itself a script is refused.
     mov eax, LINUX_ENOEXEC
     cmp dword [r12 + EXT4_NODE.size], 2
@@ -15075,7 +15257,9 @@ kernel_user_exit_handler:
     jz .sys_open_file_init
     mov rdi, r13
     xor esi, esi
-    call ext4_snapshot_resize
+    call ext4_user_resize_file
+    test rax, rax
+    js .sys_open_error
     mov eax, r12d
     imul eax, eax, LINUX_EXT4_FD_SIZE
     lea rcx, [rel kernel_user_ext4_files]
@@ -15338,7 +15522,7 @@ kernel_user_exit_handler:
     mov rdi, [rcx + LINUX_EXT4_FD_NODE]
 .sys_resize_file:
     mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
-    call ext4_snapshot_resize
+    call ext4_user_resize_file
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
@@ -18704,6 +18888,10 @@ kernel_user_exit_handler:
     call kernel_user_range_readable
     test eax, eax
     jz .sys_misc_efault
+    mov rdi, r12
+    call ext4_user_materialize_row
+    test rax, rax
+    js .sys_open_error
     lea rsi, [r15 + r14]
     cmp esi, [r12 + EXT4_NODE.size]
     jbe .sys_write_ext4_copy

@@ -7,6 +7,8 @@ default rel
 extern ext4_validate_directory
 global ext4_namespace_find
 global ext4_namespace_build
+global ext4_namespace_build_lazy
+global ext4_materialize_original
 global ext4_namespace_lookup
 global ext4_read_file_range
 global ext4_read_original_range
@@ -288,11 +290,20 @@ ext4_namespace_lookup:
 ; Process the queue breadth first. Publish only on success. EAX=0 success,
 ; 1 bad geometry, 2 inode, 3 capacity, 4 data, 5 directory, 6 link.
 ext4_namespace_build:
+    xor esi, esi
+    jmp ext4_namespace_build_impl
+; The kernel mount uses the lazy variant. Keep the eager entry for the
+; existing reference-model regression suite and explicit eager clients.
+ext4_namespace_build_lazy:
+    mov esi, 1
+ext4_namespace_build_impl:
     push rbx
     push r12
     push r13
     push r14
     push r15
+    sub rsp, 16
+    mov [rsp], esi
     mov r12, rdi
     mov dword [r12 + EXT4_NAMESPACE.count], 0
     mov dword [r12 + EXT4_NAMESPACE.used], 0
@@ -444,9 +455,17 @@ ext4_namespace_build:
     cmp dword [r14 + EXT4_INODE_SIZE_HI], 0
     jne .capacity
     mov eax, [r14 + EXT4_INODE_SIZE_LO]
+    mov [r13 + EXT4_NODE.size], eax
+    cmp dword [rsp], 0
+    je .eager_size
+    cmp dword [r13 + EXT4_NODE.kind], 1
+    jne .eager_size
+    ; No regular-file reservation and no data reads at mount.
+    ; A null data pointer identifies the original disk-backed row.
+    jmp .next
+.eager_size:
     cmp eax, [r12 + EXT4_NAMESPACE.capacity]
     ja .capacity
-    mov [r13 + EXT4_NODE.size], eax
     cmp edx, 2
     jne .reserve
     test eax, eax
@@ -506,6 +525,7 @@ ext4_namespace_build:
     mov dword [r12 + EXT4_NAMESPACE.count], 0
     mov dword [r12 + EXT4_NAMESPACE.used], 0
 .return:
+    add rsp, 16
     pop r15
     pop r14
     pop r13
@@ -913,6 +933,72 @@ ext4_read_original_range:
     pop r14
     pop r13
     pop r12
+    ret
+.invalid:
+    mov rax, -5
+    ret
+
+; RDI=namespace, RSI=unmaterialized row, RDX=reserved destination,
+; RCX=reservation size. RAX=0 or -EIO. Caller owns the reservation.
+; Publish only after a complete original-inode read and zeroed tail.
+ext4_materialize_original:
+    test rdi, rdi
+    jz .invalid
+    test rsi, rsi
+    jz .invalid
+    test rdx, rdx
+    jz .invalid
+    cmp qword [rsi + EXT4_NODE.data], 0
+    jne .invalid
+    cmp dword [rsi + EXT4_NODE.kind], 1
+    jne .invalid
+    mov eax, [rdi + EXT4_NAMESPACE.block_size]
+    cmp eax, 1024
+    jb .invalid
+    cmp eax, 4096
+    ja .invalid
+    lea r9d, [rax - 1]
+    test eax, r9d
+    jnz .invalid
+    mov r10d, [rsi + EXT4_NODE.size]
+    lea rax, [r10 + r9]
+    not r9
+    and rax, r9
+    cmp rcx, rax
+    jb .invalid
+    add rax, rdx
+    jc .invalid
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, r10
+    mov r15, rcx
+    mov rcx, r14
+    xor edx, edx
+    mov r8, r13
+    call ext4_read_original_range
+    cmp rax, r14
+    jne .failed
+    lea rdi, [r13 + r14]
+    mov rcx, r15
+    sub rcx, r14
+    xor eax, eax
+    cld
+    rep stosb
+    mov [r12 + EXT4_NODE.data], r13
+    jmp .done
+.failed:
+    mov rax, -5
+.done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
     ret
 .invalid:
     mov rax, -5

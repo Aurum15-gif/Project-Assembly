@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M479)
+## Stage 7 status and next steps (M480)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -203,8 +203,11 @@ Debian userland needs much more, in roughly this order:
    sparse holes, EOF clipping and 64-bit offsets, used by the existing
    regular-file snapshot fill. M479 routes clean regular-file read/pread64
    through the inode-backed reader using tracked kernel-root switches and
-   a bounded bounce page; dirty snapshots retain their RAM view. The mount
-   still eagerly materializes every file; remove that requirement next.
+   a bounded bounce page. M480 mounts regular-file metadata without data
+   reservations and reads unmaterialized files directly even after other
+   RAM mutations. Writes, resize and executable loading materialize only
+   their selected file. The 128-row and eager directory/symlink limits
+   remain; demand-backed namespace lookup is next.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
    spaces and descriptor tables; `execve` from a running process, reusing
    `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,

@@ -80,10 +80,11 @@ class Ext4Node:
     gid: int
     nlink: int
     blocks: int
-    data: bytes
+    data: bytes | None
     atime: tuple[int, int] = (0, 0)
     mtime: tuple[int, int] = (0, 0)
     ctime: tuple[int, int] = (0, 0)
+    logical_size: int | None = None
 
     @property
     def kind(self) -> int:
@@ -150,6 +151,7 @@ def ext4_build_namespace(
     has_filetype: bool = True,
     ro_compat: int = 0,
     capacity: int = EXT4_CACHE_BYTES,
+    lazy_regular: bool = False,
 ) -> dict[int, Ext4Node]:
     """Build a complete snapshot. A missing data block denotes a sparse hole."""
     if (block_size not in (1024, 2048, 4096) or not 2 <= inode_count <= 0xFFFFFFFF
@@ -176,11 +178,16 @@ def ext4_build_namespace(
         if not kind or not nlink or expected_kind[ino] not in (0, kind):
             raise Ext4MountError(2)
         expected_kind[ino] = kind
-        if int.from_bytes(raw[108:112], "little") or size > capacity:
+        if int.from_bytes(raw[108:112], "little") or (size > capacity and not (lazy_regular and kind == 1)):
             raise Ext4MountError(3)
         atime = ext4_inode_time(raw, 8, 0x8C)
         mtime = ext4_inode_time(raw, 16, 0x88)
         ctime = ext4_inode_time(raw, 12, 0x84)
+        if lazy_regular and kind == 1:
+            result[ino] = Ext4Node(ino, parent, name, mode, uid | high_uid << 16,
+                                   gid | high_gid << 16, nlink, blocks, None,
+                                   atime, mtime, ctime, size)
+            continue
         count = (size + block_size - 1) // block_size
         if kind == 2 and (links[ino] != 1 or size % block_size or not 1 <= count <= 16):
             raise Ext4MountError(5)
@@ -467,3 +474,19 @@ def ext4_read_original_range(inode, kind, row_size, offset, count, *,
         raise OSError("disk inode disagrees with row")
     return ext4_read_file_range(raw, offset, count, block_size=block_size,
                                 read_block=read_block)
+
+
+def ext4_materialize_original(inode, kind, row_size, capacity, *,
+                              inode_count, block_size, read_inode, read_block):
+    """Fill a private reservation; callers publish only on complete success."""
+    if block_size not in (1024, 2048, 4096):
+        raise OSError("invalid geometry")
+    rounded = (row_size + block_size - 1) // block_size * block_size
+    if capacity < rounded:
+        raise OSError("reservation too small")
+    data = ext4_read_original_range(inode, kind, row_size, 0, row_size,
+                                    inode_count=inode_count, block_size=block_size,
+                                    read_inode=read_inode, read_block=read_block)
+    if len(data) != row_size:
+        raise OSError("incomplete materialization")
+    return data + bytes(capacity - row_size)
