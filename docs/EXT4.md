@@ -261,3 +261,19 @@ retain their byte cookies, including old EOF at the new block boundary;
 stat reports the new size and logical block allocation. The superseded
 reservation is not reclaimed. Changes remain volatile, without on-disk
 allocation or checksum updates. Unlink and mkdir remain deferred.
+
+## M405 volatile file unlink
+
+`unlink` and `unlinkat` with zero flags remove one non-directory name
+from the snapshot. Relative dirfd paths use the existing directory lookup.
+The final symlink is not followed (ordinary non-trailing-slash paths); an
+intermediate symlink is resolved normally. The actual parent and name
+identify the directory record, not the inode's canonical entry, so other
+hard links remain intact. Directory removal is deferred. The deleted
+record's inode and name/type fields are cleared while its record length
+and other directory cookies remain valid. Its space can be reused by
+creation. Link count and snapshot references decrement; an open regular
+file still pins its node and can read, write, truncate or report zero links
+via fstat. Recreating the name allocates a distinct node. Unlinked nodes and
+backing reservations are retained even after the last descriptor closes;
+there is no reclamation or disk writeback yet. AT_REMOVEDIR remains deferred.

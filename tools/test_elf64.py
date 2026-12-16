@@ -2790,6 +2790,70 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.namespace[ino].data, b"")
         self.assertTrue(state.snapshot_dirty)
 
+    def test_snapshot_unlink_lifetime_and_aliases(self) -> None:
+        from ext4_model import ext4_build_namespace, ext4_namespace_lookup
+        from test_ext4_lookup import tree
+        from test_ext4_namespace import directory
+
+        records, blocks = tree()
+        blocks[(12, 0)] = directory(12, 2, (15, b"run.sh", 1), (13, b"alias", 1))
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+
+        def call(number, **kwargs):
+            return self._dispatch(state, syscall_number=number, **kwargs)
+
+        def mem(path):
+            return dict(readable_ranges=((0x1000, 0x2000),),
+                        user_memory={0x1000: path + b"\0"})
+
+        def op(path, flags=0, dirfd=LINUX_AT_FDCWD):
+            return call(LINUX_SYS_OPENAT, arg0=dirfd, arg1=0x1000, arg2=flags,
+                        arg3=0o600, **mem(path)).return_value
+
+        def unlink(path, dirfd=LINUX_AT_FDCWD, flags=0):
+            return call(LINUX_SYS_UNLINKAT, arg0=dirfd, arg1=0x1000,
+                        arg2=flags, **mem(path)).return_value
+
+        def stat(fd):
+            result = call(LINUX_SYS_FSTAT, arg0=fd, arg1=0x3000,
+                          writable_ranges=((0x3000, 0x4000),))
+            self.assertEqual(result.return_value, 0)
+            return struct.unpack_from("<QQ", result.output, 8)
+
+        def lookup(path):
+            return ext4_namespace_lookup(state.namespace, 2, path, follow=False)
+
+        d = op(b"/tests", 0x10000)
+        fd = op(b"alias", 2, d)
+        self.assertEqual(stat(fd), (13, 2))
+        self.assertEqual(unlink(b"alias", d), 0)
+        self.assertEqual(lookup(b"/tests/alias"), -LINUX_ENOENT)
+        self.assertEqual(lookup(b"/bin/busybox"), 13)
+        self.assertEqual(stat(fd), (13, 1))
+        self.assertEqual(unlink(b"/bin/sh"), 0)
+        self.assertEqual(lookup(b"/bin/sh"), -LINUX_ENOENT)
+        self.assertEqual(stat(fd), (13, 1))
+        self.assertEqual(unlink(b"/bin/busybox/"), -LINUX_ENOTDIR)
+        self.assertEqual(unlink(b"/tests"), -LINUX_EISDIR)
+        self.assertEqual(unlink(b"alias", d, 1), -LINUX_EINVAL)
+        self.assertEqual(unlink(b"alias", d), -LINUX_ENOENT)
+        self.assertEqual(call(LINUX_SYS_UNLINK, arg0=0x1000, **mem(b"/bin/busybox")).return_value, 0)
+        self.assertEqual(stat(fd), (13, 0))
+        result = call(LINUX_SYS_READ, arg0=fd, arg1=0x3000, arg2=5,
+                      writable_ranges=((0x3000, 0x4000),))
+        self.assertEqual((result.return_value, result.output), (5, b"ELF!!"))
+        new = op(b"alias", 0xC2, d)
+        self.assertGreaterEqual(new, 0)
+        self.assertNotEqual(stat(new)[0], 13)
+        self.assertEqual(stat(new)[1], 1)
+        self.assertEqual(call(LINUX_SYS_WRITE, arg0=fd, arg1=0x2000, arg2=1,
+                              readable_ranges=((0x2000, 0x2001),),
+                              user_memory={0x2000: b"!"}).return_value, 1)
+        self.assertEqual(state.namespace[13].data, b"ELF!!!")
+        self.assertEqual(state.namespace[stat(new)[0]].data, b"")
+        self.assertTrue(state.snapshot_dirty)
+
     def test_snapshot_directory_growth(self) -> None:
         from ext4_model import EXT4_CACHE_BYTES, ext4_build_namespace, ext4_namespace_lookup
         from test_ext4_lookup import tree

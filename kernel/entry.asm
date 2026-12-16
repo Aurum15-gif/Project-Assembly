@@ -6563,6 +6563,70 @@ ext4_validate_fd_directory:
     movzx r8d, byte [rel ext4_dirent_has_filetype]
     jmp ext4_validate_directory
 
+; M405: RDI=parent row, RSI=target row, private basename already validated.
+; Delete only this directory entry. Preserve record length and node identity;
+; even a zero-link row is retained so pinned descriptions remain usable.
+ext4_snapshot_unlink:
+    cmp dword [rdi + EXT4_NODE.kind], 2
+    jne .notdir
+    cmp dword [rsi + EXT4_NODE.kind], 2
+    je .isdir
+    cmp dword [rsi + EXT4_NODE.nlink], 0
+    je .corrupt
+    cmp dword [rsi + EXT4_NODE.references], 0
+    je .corrupt
+    mov r9, [rdi + EXT4_NODE.data]
+    mov r8d, [rdi + EXT4_NODE.size]
+    add r8, r9
+    lea r11, [rel ext4_create_name]
+    mov ecx, [rel ext4_create_name_length]
+.record:
+    cmp r9, r8
+    jae .missing
+    movzx r10d, word [r9 + 4]
+    mov eax, [rsi + EXT4_NODE.inode]
+    cmp [r9], eax
+    jne .next
+    movzx eax, byte [r9 + 6]
+    cmp eax, ecx
+    jne .next
+    xor eax, eax
+.compare:
+    cmp eax, ecx
+    je .remove
+    mov dl, [r11 + rax]
+    cmp dl, [r9 + rax + 8]
+    jne .next
+    inc eax
+    jmp .compare
+.next:
+    add r9, r10
+    jmp .record
+.remove:
+    mov dword [r9], 0
+    mov word [r9 + 6], 0
+    dec dword [rsi + EXT4_NODE.nlink]
+    dec dword [rsi + EXT4_NODE.references]
+    cmp [rsi + EXT4_NODE.entry], r9
+    jne .dirty
+    mov qword [rsi + EXT4_NODE.entry], 0
+.dirty:
+    mov byte [rel kernel_user_snapshot_dirty], 1
+    xor eax, eax
+    ret
+.notdir:
+    mov rax, -LINUX_ENOTDIR
+    ret
+.isdir:
+    mov rax, -LINUX_EISDIR
+    ret
+.corrupt:
+    mov rax, -LINUX_EIO
+    ret
+.missing:
+    mov rax, -LINUX_ENOENT
+    ret
+
 ; M403: RDI=parent directory, ESI=creation mode, basename in private buffer.
 ; Return pinned new regular-file row, or negative errno. Only existing
 ; record slack is reused first; expansion preserves rows and byte cookies.
@@ -8531,7 +8595,7 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_LINK
     je .sys_path_rdi_enoent
     cmp rax, LINUX_SYS_UNLINK
-    je .sys_path_rdi_enoent
+    je .sys_unlink
     cmp rax, LINUX_SYS_CHMOD
     je .sys_path_rdi_enoent
     cmp rax, LINUX_SYS_CHOWN
@@ -12877,10 +12941,48 @@ kernel_user_exit_handler:
     jz .sys_ret_ebadf
     jmp .sys_ret_zero
 .sys_unlinkat:
-    ; M378: only AT_REMOVEDIR.
+    ; AT_REMOVEDIR is reserved for the later directory-removal slice.
     test dword [rbx + IRQ_FRAME_RDX_OFFSET], ~0x200
     jnz .sys_dup_einval
-    jmp .sys_path_rsi_enoent
+    test dword [rbx + IRQ_FRAME_RDX_OFFSET], 0x200
+    jnz .sys_path_rsi_enoent
+    mov r12d, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r15, [rbx + IRQ_FRAME_RSI_OFFSET]
+    jmp .sys_unlink_common
+.sys_unlink:
+    mov r12d, LINUX_AT_FDCWD
+    mov r15, [rbx + IRQ_FRAME_RDI_OFFSET]
+.sys_unlink_common:
+    ; Resolve without following the final symlink; reject directory removal.
+    mov rdi, r15
+    mov esi, r12d
+    xor edx, edx
+    call ext4_root_path_lookup
+    test edx, edx
+    jz .sys_unlink_node
+    cmp edx, 1
+    je .sys_ret_eio
+    jmp .sys_open_error
+.sys_unlink_node:
+    mov r13, rax
+    cmp dword [r13 + EXT4_NODE.kind], 2
+    je .sys_read_isdir
+    ; Resolve the actual parent and basename, not the inode's canonical
+    ; entry: multiple hard links can name the same pinned regular-file row.
+    mov rdi, r15
+    mov esi, r12d
+    mov edx, 3
+    call ext4_root_path_lookup
+    test edx, edx
+    jz .sys_unlink_parent
+    cmp edx, 1
+    je .sys_ret_eio
+    jmp .sys_open_error
+.sys_unlink_parent:
+    mov rdi, rax
+    mov rsi, r13
+    call ext4_snapshot_unlink
+    jmp .sys_open_error
 .sys_renameat2:
     ; M378: RENAME_NOREPLACE|EXCHANGE|WHITEOUT; NOREPLACE with EXCHANGE is invalid.
     mov rcx, [rbx + IRQ_FRAME_R8_OFFSET]
