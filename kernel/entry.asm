@@ -7145,13 +7145,13 @@ ext4_snapshot_sync:
     cmp dword [rbp + EXT4_NODE.kind], 7
     jne .bad
     lea rax, [rel ext4_snapshot_dirty_rows]
-    test byte [rax + r12], 0xf3         ; symlinks accept owner/time bits only
+    test byte [rax + r12], 0xe3         ; symlinks accept owner/time/ctime bits only
     jnz .unsupported_saved
     jmp .preflight_kind_ready
 .preflight_directory_kind:
     lea rax, [rel ext4_snapshot_dirty_rows]
-    test byte [rax + r12], 0xf1
-    jnz .unsupported_saved             ; directories accept mode/owner/time bits
+    test byte [rax + r12], 0xe1
+    jnz .unsupported_saved             ; directories accept metadata bits only
 .preflight_kind_ready:
     mov eax, [rbp + EXT4_NODE.size]
     cmp eax, EXT4_CACHE_BYTES
@@ -7361,7 +7361,18 @@ ext4_snapshot_sync:
     jnz .unsupported_saved
     lea rdx, [rel ext4_snapshot_dirty_rows]
     test byte [rdx + r12], 8
+    jnz .timestamp_all_preflight
+    test byte [rdx + r12], 16
     jz .timestamp_preflight_done
+    ; Automatic ctime needs only its own extension.
+    cmp eax, 8
+    jb .unsupported_saved
+    imul ecx, r12d, EXT4_NODE_TIMES_SIZE
+    lea r8, [rel ext4_namespace + EXT4_NAMESPACE.times]
+    lea r8, [r8 + rcx + 32]
+    mov ecx, 1
+    jmp .timestamp_preflight
+.timestamp_all_preflight:
     ; All three extra words must fit the declared extra-isize.
     cmp eax, 16
     jb .unsupported_saved
@@ -7382,7 +7393,7 @@ ext4_snapshot_sync:
     dec ecx
     jnz .timestamp_preflight
 .timestamp_preflight_done:
-    test byte [rdx + r12], 14
+    test byte [rdx + r12], 30
     jz .verify_inode_checksum
     ; Metadata changes exclude ACL, capability and other xattrs.
     ; i_file_acl_lo (104), i_file_acl_high (118), then inline xattr header.
@@ -7829,11 +7840,13 @@ ext4_snapshot_sync:
     shr eax, 16
     mov [r14 + EXT4_INODE_GID_HI], ax
 .inode_owner_ready:
-    test byte [rdx + r12], 8
+    test byte [rdx + r12], 24
     jz .inode_times_ready
     imul ecx, r12d, EXT4_NODE_TIMES_SIZE
     lea r8, [rel ext4_namespace + EXT4_NAMESPACE.times]
     add r8, rcx
+    test byte [rdx + r12], 8
+    jz .inode_ctime_only
     mov rax, [r8 + 0]
     mov [r14 + EXT4_INODE_ATIME], eax
     movsxd rcx, eax
@@ -7852,6 +7865,7 @@ ext4_snapshot_sync:
     shl ecx, 2
     or eax, ecx
     mov [r14 + EXT4_INODE_MTIME_EXTRA], eax
+.inode_ctime_only:
     mov rax, [r8 + 32]
     mov [r14 + EXT4_INODE_CTIME], eax
     movsxd rcx, eax
@@ -11720,6 +11734,43 @@ ext4_node_permission:
     xor eax, eax
     ret
 
+; M465: update change time after a successful mode/ownership mutation.
+; rdi = shared inode row. No clock means retain the prior timestamp.
+; No calls; preserve all nonvolatile registers.
+ext4_snapshot_touch_ctime:
+    mov r8, [rel kernel_boot_epoch_seconds]
+    test r8, r8
+    jz .done
+    mov r9, [rel kernel_tsc_hz]
+    test r9, r9
+    jz .done
+    rdtsc
+    shl rdx, 32
+    or rax, rdx
+    sub rax, [rel kernel_tsc_base]
+    jc .done
+    xor edx, edx
+    div r9
+    add r8, rax
+    jc .done
+    mov rax, rdx
+    mov ecx, LINUX_NSEC_PER_SEC
+    mul rcx
+    div r9
+    lea rcx, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    sub rdi, rcx
+    shr rdi, 6
+    imul ecx, edi, EXT4_NODE_TIMES_SIZE
+    lea rdx, [rel ext4_namespace + EXT4_NAMESPACE.times]
+    mov [rdx + rcx + 32], r8
+    mov [rdx + rcx + 40], rax
+    cmp byte [rel kernel_user_snapshot_dirty], 2
+    jne .done
+    lea rdx, [rel ext4_snapshot_dirty_rows]
+    or byte [rdx + rdi], 16
+.done:
+    ret
+
 kernel_user_caps_load:
     mov rcx, (LINUX_CAP_HIGH_ALL << 32) | LINUX_CAP_LOW_ALL
     mov rax, rcx
@@ -13908,10 +13959,13 @@ kernel_user_exit_handler:
     lea rax, [rel ext4_snapshot_dirty_rows]
     or byte [rax + rdx], 2
     mov byte [rel kernel_user_snapshot_dirty], 2
-    jmp .sys_ret_zero
+    jmp .sys_chmod_touch
 .sys_chmod_volatile:
     mov [r14 + EXT4_NODE.mode], eax
     mov byte [rel kernel_user_snapshot_dirty], 1
+.sys_chmod_touch:
+    mov rdi, r14
+    call ext4_snapshot_touch_ctime
     jmp .sys_ret_zero
 .sys_sysfs:
     ; M340: sysfs(option, arg1, arg2) with no filesystem types registered.
@@ -17454,12 +17508,15 @@ kernel_user_exit_handler:
     lea rax, [rel ext4_snapshot_dirty_rows]
     or byte [rax + rdx], cl
     mov byte [rel kernel_user_snapshot_dirty], 2
-    jmp .sys_ret_zero
+    jmp .sys_chown_touch
 .sys_chown_volatile:
     mov [r14 + EXT4_NODE.uid], r12d
     mov [r14 + EXT4_NODE.gid], r13d
     mov [r14 + EXT4_NODE.mode], eax
     mov byte [rel kernel_user_snapshot_dirty], 1
+.sys_chown_touch:
+    mov rdi, r14
+    call ext4_snapshot_touch_ctime
     jmp .sys_ret_zero
 .sys_symlink:
     mov r12d, LINUX_AT_FDCWD

@@ -2050,6 +2050,7 @@ class BootstrapSyscallState:
     snapshot_disk_owners: dict[int, tuple[int, int]] = field(default_factory=dict)
     snapshot_disk_xattr_inodes: set[int] = field(default_factory=set)
     snapshot_time_dirty_inodes: set[int] = field(default_factory=set)
+    snapshot_ctime_dirty_inodes: set[int] = field(default_factory=set)
     snapshot_disk_times: dict[int, tuple[tuple[int, int], tuple[int, int], tuple[int, int]]] = field(default_factory=dict)
     snapshot_disk_time_extra_isize: dict[int, int] = field(default_factory=dict)
     snapshot_disk_inline_symlinks: dict[int, bytes] = field(default_factory=dict)
@@ -2237,6 +2238,7 @@ class BootstrapSyscallState:
             self.snapshot_mode_dirty_inodes.clear()
             self.snapshot_owner_dirty_inodes.clear()
             self.snapshot_time_dirty_inodes.clear()
+            self.snapshot_ctime_dirty_inodes.clear()
         self.snapshot_data_only = data_only and (not self.snapshot_dirty or self.snapshot_data_only)
         if self.snapshot_data_only:
             self.snapshot_dirty_inodes.add(node.inode)
@@ -2309,6 +2311,12 @@ class BootstrapSyscallState:
             node = self.namespace.get(ino) if self.namespace else None
             if node is None or node.kind not in (1, 2, 7):
                 return bad()
+            if ino in self.snapshot_ctime_dirty_inodes:
+                extra = self.snapshot_disk_time_extra_isize.get(ino, 32)
+                sec, ns = node.ctime
+                if (not 8 <= extra <= 128 or extra % 4
+                        or not -2147483648 <= sec <= 15032385535 or not 0 <= ns <= 999999999):
+                    return unsupported()
             if ino in self.snapshot_time_dirty_inodes:
                 extra = self.snapshot_disk_time_extra_isize.get(ino, 32)
                 if (not 16 <= extra <= 128 or extra % 4
@@ -2674,6 +2682,9 @@ class BootstrapSyscallState:
         for ino in self.snapshot_time_dirty_inodes:
             node = self.namespace[ino]
             self.snapshot_disk_times[ino] = (node.atime, node.mtime, node.ctime)
+        for ino in self.snapshot_ctime_dirty_inodes:
+            atime, mtime, _ = self.snapshot_disk_times[ino]
+            self.snapshot_disk_times[ino] = (atime, mtime, self.namespace[ino].ctime)
         self.snapshot_dirty = False
         self.snapshot_data_only = False
         self.snapshot_dirty_inodes.clear()
@@ -2681,6 +2692,7 @@ class BootstrapSyscallState:
         self.snapshot_mode_dirty_inodes.clear()
         self.snapshot_owner_dirty_inodes.clear()
         self.snapshot_time_dirty_inodes.clear()
+        self.snapshot_ctime_dirty_inodes.clear()
         return 0
 
     def _unlink_snapshot_file(self, address, dirfd, readable_ranges, user_memory, *, is_dir=False):
@@ -2798,6 +2810,7 @@ class BootstrapSyscallState:
             self._publish_snapshot_file(replace(node, uid=uid, gid=gid, mode=mode),
                                         data_only=eligible, owner_only=eligible,
                                         mode_only=eligible and mode != node.mode)
+            self._touch_snapshot_ctime(node)
         return 0
 
     def _chmod_snapshot_file(self, address, dirfd, mode, flags, readable_ranges, user_memory, *, direct=False):
@@ -2848,7 +2861,19 @@ class BootstrapSyscallState:
                 self.snapshot_disk_modes.setdefault(inode, node.mode)
             self._publish_snapshot_file(replace(node, mode=mode),
                                         data_only=eligible, mode_only=eligible)
+            self._touch_snapshot_ctime(node)
         return 0
+
+    def _touch_snapshot_ctime(self, previous):
+        """Automatically stamp a real metadata change without marking atime/mtime."""
+        if not self.boot_epoch_seconds or self.monotonic_ns is None or self.monotonic_ns < 0:
+            return
+        seconds, nanos = divmod(self.monotonic_ns, 1_000_000_000)
+        ino = previous.inode
+        self.namespace[ino] = replace(self.namespace[ino], ctime=(self.boot_epoch_seconds + seconds, nanos))
+        if self.snapshot_data_only:
+            self.snapshot_disk_times.setdefault(ino, (previous.atime, previous.mtime, previous.ctime))
+            self.snapshot_ctime_dirty_inodes.add(ino)
 
     def _access_snapshot_file(self, address, dirfd, mode, flags, readable_ranges, user_memory):
         """Check final snapshot inode permissions under selected credentials."""
