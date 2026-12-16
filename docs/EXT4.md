@@ -1040,3 +1040,14 @@ ownership updates on sticky directories, via the existing metadata-only
 inode plan. Retain rejection of set-ID modes, unsupported flags and xattrs;
 regular-file and symlink special-mode restrictions are unchanged. Directory
 contents and allocations are not written. Namespace changes remain volatile.
+
+## M456 durable removal of regular-file set-ID bits
+
+Allow existing regular-file set-user-ID and executable set-group-ID bits to
+be removed by authorized chmod or chown through the checked inode metadata
+plan. The resulting mode must have no special bits, and an originally set-ID
+inode must have a mode dirty bit, unchanged size and no pending data writes.
+Chown marks the mode dirty as well as ownership when it strips privilege bits.
+Reject xattrs, unsupported flags, remaining or newly set privilege bits and
+mixed data changes on that inode before publication. Directory and symlink
+set-ID restrictions remain unchanged. No file data or allocation is changed.
