@@ -417,3 +417,5 @@ Notes:
 | M398 | Open regular files at nested snapshot paths; descriptor-specific read, seek, stat and positional read | [progress note](progress/assembly-m398-progress-info.txt) |
 
 | M399 | Open nested snapshot directories; directory-relative path lookup, metadata, enumeration and seek | [progress note](progress/assembly-m399-progress-info.txt) |
+
+| M400 | Track bootstrap process cwd; chdir, fchdir, getcwd and cwd-relative open/stat | [progress note](progress/assembly-m400-progress-info.txt) |

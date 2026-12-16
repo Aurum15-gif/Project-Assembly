@@ -6423,7 +6423,12 @@ ext4_root_path_lookup:
     cmp byte [r13], '/'
     je .ext4_path_walk
     cmp r15, LINUX_AT_FDCWD
-    je .ext4_path_walk
+    jne .ext4_path_dirfd
+    mov rax, [rel kernel_user_cwd_node]
+    test rax, rax
+    cmovnz r12, rax
+    jmp .ext4_path_walk
+.ext4_path_dirfd:
     mov rdi, r15
     call kernel_user_fd_state
     test eax, eax
@@ -9933,79 +9938,23 @@ kernel_user_exit_handler:
     mov [rel kernel_user_clear_child_tid], rax
     jmp .sys_ret_one
 .sys_chdir:
-    ; M388: the mounted tree currently exposes only inode 2 as a directory.
-    ; Resolve root, "." and ".."; the cached hello.txt inode is not a directory.
-    ; Read the complete path first, matching open/path syscall EFAULT precedence.
-    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
-    xor r14d, r14d
-.sys_chdir_scan_byte:
-    cmp r14d, LINUX_PATH_MAX
-    jae .sys_path_scan_toolong
-    lea rdi, [r13 + r14]
-    cmp rdi, r13
-    jb .sys_misc_efault
-    mov esi, 1
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    cmp byte [r13 + r14], 0
-    je .sys_chdir_path_ready
-    inc r14d
-    jmp .sys_chdir_scan_byte
-.sys_chdir_path_ready:
-    test r14d, r14d
-    jz .sys_ret_enoent
-    cmp dword [rel ext4_root_mode], 0
-    je .sys_ret_enoent
-    xor r8d, r8d
-.sys_chdir_skip_slashes:
-    cmp r8d, r14d
-    jae .sys_ret_zero
-    cmp byte [r13 + r8], '/'
-    jne .sys_chdir_component_start
-    inc r8d
-    jmp .sys_chdir_skip_slashes
-.sys_chdir_component_start:
-    mov r9d, r8d
-.sys_chdir_component_scan:
-    cmp r8d, r14d
-    jae .sys_chdir_component_ready
-    cmp byte [r13 + r8], '/'
-    je .sys_chdir_component_ready
-    inc r8d
-    jmp .sys_chdir_component_scan
-.sys_chdir_component_ready:
-    mov ecx, r8d
-    sub ecx, r9d
-    cmp ecx, LINUX_NAME_MAX
-    ja .sys_path_scan_toolong
-    cmp ecx, 1
-    jne .sys_chdir_check_dotdot
-    cmp byte [r13 + r9], '.'
-    je .sys_chdir_root_component
-.sys_chdir_check_dotdot:
-    cmp ecx, 2
-    jne .sys_chdir_lookup
-    cmp word [r13 + r9], 0x2E2E
-    je .sys_chdir_root_component
-.sys_chdir_lookup:
-    lea rdi, [r13 + r9]
-    mov esi, ecx
-    call ext4_root_lookup
+    ; M400: follow the same checked snapshot walk as open/stat.
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov esi, LINUX_AT_FDCWD
+    mov edx, 1
+    call ext4_root_path_lookup
     test edx, edx
-    jnz .sys_ret_eio
-    test eax, eax
-    jz .sys_ret_enoent
-    cmp eax, [rel ext4_file_inode_num]
-    je .sys_ret_enotdir
-    ; Other inodes may be present in the root dirent cache, but their inode
-    ; data is not yet traversable in this bounded single-file implementation.
-    jmp .sys_ret_enoent
-.sys_chdir_root_component:
-    cmp r8d, r14d
-    je .sys_ret_zero
-    inc r8d
-    jmp .sys_chdir_skip_slashes
+    jz .sys_chdir_node
+    cmp edx, 1
+    je .sys_ret_eio
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+.sys_chdir_node:
+    cmp dword [rax + EXT4_NODE.kind], 2
+    jne .sys_ret_enotdir
+    mov [rel kernel_user_cwd_node], rax
+    jmp .sys_ret_zero
 
 .sys_path_rdi_enoent:
     ; M309: open/access/chdir/readlink read their path (RDI) first.
@@ -10516,8 +10465,7 @@ kernel_user_exit_handler:
     jmp .sys_ret_zero
 
 .sys_fchdir:
-    ; The only directory currently mounted is ext4 root, already the cwd.
-    ; Accept its directory fd; regular files/console/pipes remain -ENOTDIR.
+    ; M400: the pinned directory node survives closing its descriptor.
     ; fd is an unsigned-int syscall argument.
     mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
@@ -10536,11 +10484,11 @@ kernel_user_exit_handler:
     imul eax, eax, LINUX_EXT4_FD_SIZE
     lea rcx, [rel kernel_user_ext4_files]
     add rcx, rax
+    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
+    jne .sys_ret_ebadf
     mov rcx, [rcx + LINUX_EXT4_FD_DIR_NODE]
-    cmp dword [rcx + EXT4_NODE.inode], EXT4_ROOT_INODE
-    je .sys_ret_zero
-    ; Changing cwd is the next slice; do not report a false success.
-    jmp .sys_landlock
+    mov [rel kernel_user_cwd_node], rcx
+    jmp .sys_ret_zero
 .sys_fchdir_notdir:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOTDIR
     xor eax, eax
@@ -10840,6 +10788,9 @@ kernel_user_exit_handler:
     jmp .sys_statx_node
 .sys_statx_root_node:
     lea r14, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    mov rax, [rel kernel_user_cwd_node]
+    test rax, rax
+    cmovnz r14, rax
     jmp .sys_statx_node
 
 .sys_statx_ext4_file:
@@ -11079,6 +11030,9 @@ kernel_user_exit_handler:
     jmp .sys_stat_node
 .sys_fstat_root_node:
     lea r14, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    mov rax, [rel kernel_user_cwd_node]
+    test rax, rax
+    cmovnz r14, rax
     mov rdi, r13
     jmp .sys_stat_node
 
@@ -14230,26 +14184,67 @@ kernel_user_exit_handler:
     jmp .sys_ret_zero
 
 .sys_getcwd:
-    ; M244: getcwd(buf, size). There is no filesystem yet, so the working
-    ; directory is always "/"; returns the length including the NUL.
-    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], 2
-    jae .sys_getcwd_size_ok
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ERANGE
-    xor eax, eax
-    jmp .user_exit_return
-.sys_getcwd_size_ok:
+    ; M400: prepend each verified parent entry into the bounded scratch
+    ; buffer, including the NUL. A zero cwd pointer denotes initial root.
+    lea r12, [rel ext4_path_buffer]
+    lea r13, [r12 + LINUX_PATH_MAX - 1]
+    mov byte [r13], 0
+    mov r14, [rel kernel_user_cwd_node]
+    mov r15d, EXT4_CACHE_MAX_NODES
+    test r14, r14
+    jz .sys_getcwd_root
+.sys_getcwd_component:
+    cmp dword [r14 + EXT4_NODE.inode], EXT4_ROOT_INODE
+    je .sys_getcwd_root
+    dec r15d
+    jz .sys_ret_eio
+    mov rsi, [r14 + EXT4_NODE.entry]
+    test rsi, rsi
+    jz .sys_ret_eio
+    movzx ecx, byte [rsi + 6]
+    test ecx, ecx
+    jz .sys_ret_eio
+    mov rax, r13
+    sub rax, r12
+    lea edx, [ecx + 1]
+    cmp rax, rdx
+    jb .sys_path_scan_toolong
+    sub r13, rdx
+    mov byte [r13], '/'
+    lea rdi, [r13 + 1]
+    add rsi, 8
+    cld
+    rep movsb
+    mov r14, [r14 + EXT4_NODE.parent]
+    test r14, r14
+    jz .sys_ret_eio
+    jmp .sys_getcwd_component
+.sys_getcwd_root:
+    lea rax, [r12 + LINUX_PATH_MAX - 1]
+    cmp r13, rax
+    jne .sys_getcwd_length
+    dec r13
+    mov byte [r13], '/'
+.sys_getcwd_length:
+    lea r14, [r12 + LINUX_PATH_MAX]
+    sub r14, r13
+    cmp [rbx + IRQ_FRAME_RSI_OFFSET], r14
+    jb .sys_getcwd_range
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov esi, 2
+    mov rsi, r14
     call kernel_user_range_writable
     test eax, eax
-    jnz .sys_getcwd_store
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_EFAULT
+    jz .sys_misc_efault
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rsi, r13
+    mov rcx, r14
+    cld
+    rep movsb
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
     xor eax, eax
     jmp .user_exit_return
-.sys_getcwd_store:
-    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
-    mov word [rdi], '/'
-    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], 2
+.sys_getcwd_range:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ERANGE
     xor eax, eax
     jmp .user_exit_return
 
@@ -15601,6 +15596,7 @@ kernel_user_pipes: resb LINUX_PIPE_COUNT * LINUX_PIPE_SIZE
 kernel_user_eventfds: resb LINUX_EVENTFD_COUNT * LINUX_EVENTFD_SIZE
 alignb 16
 kernel_user_ext4_files: resb LINUX_EXT4_FD_COUNT * LINUX_EXT4_FD_SIZE
+kernel_user_cwd_node: resq 1 ; zero denotes root until first chdir
 kernel_user_ioprio: resd 1
 kernel_user_ids: resd 6
 kernel_user_group_count: resd 1

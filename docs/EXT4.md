@@ -180,3 +180,18 @@ statx, `getdents64` and seek use the selected row. Dup shares its cookie;
 independent opens do not. `AT_FDCWD` still names root. Non-root `fchdir`
 returns EOPNOTSUPP until cwd support is implemented. The normal CPL3 boot
 probe opens lost+found, checks its dot entry and opens its parent via dirfd.
+
+## M400 working directory
+
+The single bootstrap process stores a pinned cwd node pointer (zero means
+initial root). `chdir` follows snapshot symlinks and only commits a new
+node for a directory; `fchdir` uses the selected directory description.
+Closing the fd does not change cwd. Relative open and stat paths, including
+AT_FDCWD and empty-path cwd stat, use this node; absolute paths still start
+at root and explicit dirfds retain their own base. `getcwd` reconstructs
+canonical directory names by following the immutable parent/entry chain,
+including the NUL in its return length. It bounds traversal to the snapshot
+row count limit and output to PATH_MAX. Too-small buffers return ERANGE,
+unwritable buffers EFAULT, overlong paths ENAMETOOLONG; failed chdir leaves
+cwd unchanged. Directory mutation, permission enforcement and per-task
+state for multiple processes remain future work.
