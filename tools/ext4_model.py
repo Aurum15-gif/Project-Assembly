@@ -805,6 +805,15 @@ def ext4_reclaim_regular_rows(nodes, protected, desired=2, *, capacity=EXT4_CACH
     return capacity - len(nodes)
 
 
+def ext4_symlink_metadata_target_valid(node, original):
+    """Writeback preflight: unchanged valid original target, backed or not."""
+    if node is None or node.kind != 7 or original is None:
+        return False
+    size = node.logical_size if node.data is None else len(node.data)
+    return (0 < size < 4096 and len(original) == size and b"\x00" not in original
+            and (node.data is None or node.data == original))
+
+
 def ext4_original_symlink_target(node, *, block_size, inode_count, read_inode, read_block):
     """Read an original target without publishing a backing pointer."""
     size = node.logical_size if node.data is None else len(node.data)

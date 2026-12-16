@@ -48,12 +48,13 @@ EXTERN ext4_directory_uses_disk
 EXTERN ext4_read_cached_block
 EXTERN ext4_validate_directory
 EXTERN ext4_directory_stream_lookup
-EXTERN ext4_namespace_build_lazy_directories
-EXTERN ext4_namespace_build_deferred_directories
+EXTERN ext4_namespace_build_metadata
+EXTERN ext4_namespace_build_sparse_metadata
 EXTERN ext4_discover_regular_row
 EXTERN ext4_reclaim_regular_rows
 EXTERN ext4_original_directory_block
 EXTERN ext4_original_symlink_target
+EXTERN ext4_symlink_metadata_target_valid
 EXTERN ext4_original_directory_validate
 EXTERN ext4_namespace_inode_referenced
 EXTERN ext4_materialize_snapshot_row
@@ -7244,13 +7245,9 @@ ext4_snapshot_sync:
     mov rdx, [rbp + EXT4_NODE.data]
     test rdx, rdx
     jnz .preflight_backed
-    ; Metadata-only sync does not need directory or regular backing.
+    ; All admitted metadata-only rows may be unbacked. The kind-specific
+    ; masks above still reject unsupported symlink/directory dirty bits.
     ; Any data-dirty unbacked row remains an invariant failure.
-    cmp dword [rbp + EXT4_NODE.kind], 1
-    je .preflight_unbacked
-    cmp dword [rbp + EXT4_NODE.kind], 2
-    jne .bad
-.preflight_unbacked:
     lea rdx, [rel ext4_snapshot_dirty_rows]
     test byte [rdx + r12], 1
     jnz .bad
@@ -7395,11 +7392,10 @@ ext4_snapshot_sync:
     test word [r14 + EXT4_INODE_MODE], 0o7000
     jnz .unsupported_saved
     lea rsi, [r14 + EXT4_INODE_BLOCK]
-    mov rdi, [rbp + EXT4_NODE.data]
-    mov ecx, eax
-    cld
-    repe cmpsb
-    jne .bad
+    mov rdi, rbp
+    call ext4_symlink_metadata_target_valid
+    test eax, eax
+    jz .bad
     jmp .resize_checksum
 .preflight_block_link:
     ; One initialized extent covering exactly logical block zero.
@@ -7441,11 +7437,10 @@ ext4_snapshot_sync:
     test eax, eax
     jnz .bad
     lea rsi, [rel ext4_data_block]
-    mov rdi, [rbp + EXT4_NODE.data]
-    mov ecx, [rbp + EXT4_NODE.size]
-    cld
-    repe cmpsb
-    jne .bad
+    mov rdi, rbp
+    call ext4_symlink_metadata_target_valid
+    test eax, eax
+    jz .bad
 .resize_checksum:
     ; Restrict inode writes to the verified 256-byte CRC32C layout.
     test dword [rel ext4_feature_ro_compat], EXT4_FEATURE_RO_COMPAT_METADATA_CSUM
@@ -8192,11 +8187,11 @@ ext4_namespace_mount:
     mov [r12 + EXT4_NAMESPACE.copy_block], rax
     mov rdi, r12
     mov byte [rel ext4_namespace_sparse], 0
-    call ext4_namespace_build_lazy_directories
+    call ext4_namespace_build_metadata
     cmp eax, 3
     jne .mount_result
     mov rdi, r12
-    call ext4_namespace_build_deferred_directories
+    call ext4_namespace_build_sparse_metadata
     test eax, eax
     jnz .mount_result
     mov byte [rel ext4_namespace_sparse], 1
@@ -8204,8 +8199,10 @@ ext4_namespace_mount:
     mov ebx, eax
     test eax, eax
     jnz .discard
-    ; A successful boot must actually have deferred every original directory.
+    ; A successful boot must have deferred all original data reservations.
     mov ebx, 5
+    cmp dword [r12 + EXT4_NAMESPACE.used], 0
+    jne .discard
     mov ecx, [r12 + EXT4_NAMESPACE.count]
     test ecx, ecx
     jz .discard
@@ -8213,11 +8210,8 @@ ext4_namespace_mount:
     cmp dword [rax + EXT4_NODE.kind], 2
     jne .discard
 .verify_deferred:
-    cmp dword [rax + EXT4_NODE.kind], 2
-    jne .verify_next
     cmp qword [rax + EXT4_NODE.data], 0
     jne .discard
-.verify_next:
     add rax, EXT4_NODE_size
     dec ecx
     jnz .verify_deferred
@@ -21616,7 +21610,7 @@ serial_kernel_elf64_page_plan_failed:
 serial_ext4_namespace_ready:
     db 'Project Assembly: ext4 namespace loaded, unique inodes (hex): ', 0
 serial_ext4_directories_deferred:
-    db 'Project Assembly: ext4 original directory backing deferred at mount', 13, 10, 0
+    db 'Project Assembly: ext4 original directory backing deferred at mount; symlink backing also deferred', 13, 10, 0
 serial_ext4_namespace_failed:
     db 'Project Assembly: ext4 namespace rejected, status (hex): ', 0
 serial_kernel_elf64_backing_ready:
