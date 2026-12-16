@@ -1483,8 +1483,8 @@ class BootstrapSyscallState:
             if syscall_number == LINUX_SYS_OPEN:
                 path_address, flags = arg0, arg1 & 0xFFFFFFFF
             else:
-                at_fdcwd = LINUX_AT_FDCWD & ((1 << 64) - 1)
-                if (arg0 & ((1 << 64) - 1)) != at_fdcwd:
+                # dirfd is a 32-bit int: compare only the low 32 bits.
+                if (arg0 & 0xFFFFFFFF) != (LINUX_AT_FDCWD & 0xFFFFFFFF):
                     return BootstrapSyscallResult(
                         True,
                         return_value=-LINUX_EBADF if arg0 not in self.fds else -LINUX_ENOTDIR,

@@ -393,12 +393,13 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_ap_dispatch_ready",
             "serial_scheduler_ready",
         )
-        # The user program, not the kernel, prints ELF64_USER_HELLO_OUTPUT.
+        # The user program, not the kernel, prints ELF64_USER_HELLO_OUTPUT and
+        # ELF64_USER_EXT4_READ_MARKER (M385).
         # The NVMe LBA 0 marker ends with the image signature the disk returns;
         # the kernel itself prints only the prefix.
         kernel_markers = tuple(
             {NVME_LBA0_MARKER: NVME_LBA0_PREFIX, EXT4_SUPERBLOCK_MARKER: EXT4_SUPERBLOCK_PREFIX, EXT4_FILE_MARKER: EXT4_FILE_PREFIX, EXT4_WRITE_MARKER: EXT4_WRITE_PREFIX}.get(m, m)
-            for m in BOOT_PROGRESS_MARKERS if m != ELF64_USER_HELLO_OUTPUT
+            for m in BOOT_PROGRESS_MARKERS if m not in (ELF64_USER_HELLO_OUTPUT, ELF64_USER_EXT4_READ_MARKER)
         )
         self.assertEqual(len(serial_labels), len(kernel_markers))
         call_positions = []
@@ -933,9 +934,9 @@ class QemuBootHarnessTests(unittest.TestCase):
                 required_followup_markers=("PA_FAKE_FOLLOWUP_OK",),
                 followup_timeout_seconds=0.5,
             )
-        self.assertTrue(result.success, result.detail)
-        self.assertEqual(result.status, "READY")
-        self.assertIn("PA_FAKE_FOLLOWUP_OK", result.serial_log.read_text(encoding="utf-8"))
+            self.assertTrue(result.success, result.detail)
+            self.assertEqual(result.status, "READY")
+            self.assertIn("PA_FAKE_FOLLOWUP_OK", result.serial_log.read_text(encoding="utf-8"))
 
     def test_fake_qemu_reports_ready_when_followup_marker_never_arrives(self):
         with tempfile.TemporaryDirectory() as temporary:
