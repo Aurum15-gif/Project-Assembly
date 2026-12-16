@@ -503,6 +503,80 @@ def main() -> None:
             raise RuntimeError("external leaf growth data mismatch")
         subprocess.run(["e2fsck", "-fn", str(grown)], check=True, timeout=30, capture_output=True)
         print("M439 external leaf growth, retained mappings, checksums, counts and e2fsck passed")
+        # M440: fill all four inline indexes, keeping 339 runs in the
+        # rightmost leaf. The same two-block append now needs a new parent.
+        promote_root = image.with_name("full-indexed-root-payload.img")
+        data = bytearray(grow.read_bytes())
+        available = [b for b in range(2, total)
+                     if not data[bitmap_start + b // 8] & (1 << (b % 8))]
+        # Leave the first four free candidates for the two appended data
+        # blocks, new sibling and parent; take the fixture blocks above them.
+        extra = available[12:18:2]
+        siblings = available[20:23]
+        expanded = mapped + extra
+        if len(extra) != 3 or len(siblings) != 3 or any(
+                b == a + 1 for a, b in zip(expanded[3:], expanded[4:])):
+            raise RuntimeError("cannot build full indexed root")
+        for block in extra + siblings:
+            data[bitmap_start + block // 8] |= 1 << (block % 8)
+        for block in extra:
+            data[block * BLOCK_SIZE:(block + 1) * BLOCK_SIZE] = b"A" * BLOCK_SIZE
+        children = [(0, siblings[0]), (1, siblings[1]), (2, siblings[2]), (3, leaf)]
+        for key, block in children[:3]:
+            make_leaf(block, [(key, expanded[key])])
+        make_leaf(leaf, list(enumerate(expanded[3:], 3)))
+        struct.pack_into("<HHHHI", data, pos + 0x28, 0xF30A, 4, 4, 1, 0)
+        for slot, (key, block) in enumerate(children):
+            struct.pack_into("<IIHH", data, pos + 0x28 + 12 + slot * 12, key, block, 0, 0)
+        struct.pack_into("<I", data, pos + 4, 342 * BLOCK_SIZE)
+        struct.pack_into("<I", data, pos + 0x1c, 346 * 8)
+        struct.pack_into("<H", data, pos + 0x7c, 0)
+        struct.pack_into("<H", data, pos + 0x82, 0)
+        checksum = crc32c(inode_seed, data[pos:pos + inode_size])
+        struct.pack_into("<H", data, pos + 0x7c, checksum & 0xffff)
+        struct.pack_into("<H", data, pos + 0x82, checksum >> 16)
+        checksum = crc32c(seed, data[bitmap_start:bitmap_start + group_blocks // 8])
+        struct.pack_into("<H", data, gd + 0x18, checksum & 0xffff)
+        struct.pack_into("<H", data, gd + 0x38, checksum >> 16)
+        struct.pack_into("<H", data, gd + 0x0c, struct.unpack_from("<H", data, gd + 0x0c)[0] - 6)
+        struct.pack_into("<H", data, gd + 0x1e, 0)
+        checksum = crc32c(crc32c(seed, bytes(4)), data[gd:gd + 64])
+        struct.pack_into("<H", data, gd + 0x1e, checksum & 0xffff)
+        struct.pack_into("<I", data, sb + 0x0c, free_blocks(grow) - 6)
+        struct.pack_into("<I", data, sb + 0x3fc, crc32c(0xFFFFFFFF, data[sb:sb + 0x3fc]))
+        promote_root.write_bytes(data)
+        subprocess.run(["e2fsck", "-fn", str(promote_root)], check=True, timeout=30, capture_output=True)
+        boot(promote_root, "full-indexed-root-payload", inodes=6)
+        promoted = nvme_image_path(BUILD / "ext4-test" / "full-indexed-root-payload")
+        final = promoted.read_bytes()
+        first_data, second_data, sibling, parent = available[:4]
+        root = final[pos + 0x28:pos + 0x28 + 60]
+        index = final[parent * BLOCK_SIZE:(parent + 1) * BLOCK_SIZE]
+        previous = final[leaf * BLOCK_SIZE:(leaf + 1) * BLOCK_SIZE]
+        new = final[sibling * BLOCK_SIZE:(sibling + 1) * BLOCK_SIZE]
+        if (struct.unpack_from("<HHHH", root) != (0xF30A, 1, 4, 2)
+                or struct.unpack_from("<IIHH", root, 12) != (0, parent, 0, 0)
+                or struct.unpack_from("<HHHH", index) != (0xF30A, 5, 340, 1)
+                or [struct.unpack_from("<IIHH", index, 12 + 12 * i) for i in range(5)]
+                != [(key, block, 0, 0) for key, block in children + [(343, sibling)]]
+                or struct.unpack_from("<HHHH", previous) != (0xF30A, 340, 340, 0)
+                or struct.unpack_from("<IHHI", previous, 12 + 339 * 12) != (342, 1, 0, first_data)
+                or struct.unpack_from("<HHHH", new) != (0xF30A, 1, 340, 0)
+                or struct.unpack_from("<IHHI", new, 12) != (343, 1, 0, second_data)
+                or any(struct.unpack_from("<I", block, 4092)[0] != crc32c(inode_seed, block[:4092])
+                       for block in (index, previous, new))
+                or any(final[b * BLOCK_SIZE:(b + 1) * BLOCK_SIZE] != data[b * BLOCK_SIZE:(b + 1) * BLOCK_SIZE]
+                       for b in siblings)
+                or struct.unpack_from("<I", final, pos + 0x1c)[0] != 350 * 8
+                or free_blocks(promoted) != free_blocks(promote_root) - 4
+                or not all(allocated(promoted, b) for b in expanded + siblings + [leaf] + available[:4])):
+            raise RuntimeError("indexed root promotion topology, checksum or allocation mismatch")
+        result = subprocess.run(["debugfs", "-R", f"cat {path}", str(promoted)],
+                                check=True, capture_output=True, timeout=15)
+        if result.stdout != b"A" * (342 * BLOCK_SIZE) + bytes(4094) + b"XY12":
+            raise RuntimeError("indexed root promotion data mismatch")
+        subprocess.run(["e2fsck", "-fn", str(promoted)], check=True, timeout=30, capture_output=True)
+        print("M440 indexed root promotion, preserved children, checksums, counts and e2fsck passed")
         if args.writeback_only:
             return
         with image.open("r+b") as stream:

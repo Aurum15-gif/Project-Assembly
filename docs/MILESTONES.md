@@ -497,3 +497,5 @@ Notes:
 | M438 | Promote a full inline extent root into a newly allocated checksummed external leaf | [progress note](progress/assembly-m438-progress-info.txt) |
 
 | M439 | Add a rightmost indexed child when an external extent leaf fills | [progress note](progress/assembly-m439-progress-info.txt) |
+
+| M440 | Promote a full depth-one extent root to depth two on fifth-child append | [progress note](progress/assembly-m440-progress-info.txt) |

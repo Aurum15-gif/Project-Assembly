@@ -2037,6 +2037,7 @@ class BootstrapSyscallState:
     # Existing single-child depth-one trees, represented by their leaf block.
     # A single physical leaf, or ordered (logical key, physical leaf) pairs.
     snapshot_disk_index_leaves: dict[int, int | tuple[tuple[int, int], ...]] = field(default_factory=dict)
+    snapshot_disk_index_parents: dict[int, int] = field(default_factory=dict)
     snapshot_dirty_inodes: set[int] = field(default_factory=set)
     snapshot_writeback_failed: bool = False
     snapshot_used: int | None = None
@@ -2252,6 +2253,7 @@ class BootstrapSyscallState:
         allocation_inode = None
         allocations = set()
         new_leaves = {}
+        new_parents = {}
         staged_roots = {}
         released = set()
         changed_roots = {}
@@ -2261,7 +2263,7 @@ class BootstrapSyscallState:
             block for leaves in self.snapshot_disk_index_leaves.values()
             for block in ((leaves,) if isinstance(leaves, int) else tuple(b for _, b in leaves))
         ]
-        leaf_blocks = set(leaf_addresses)
+        leaf_blocks = set(leaf_addresses) | set(self.snapshot_disk_index_parents.values())
 
         def bad():
             self.snapshot_writeback_failed = True
@@ -2288,6 +2290,8 @@ class BootstrapSyscallState:
                     return unsupported()
                 blocks = (new_size + block_size - 1) // block_size
                 if blocks < len(physical):
+                    if ino in self.snapshot_disk_index_parents:
+                        return unsupported()
                     # Skip holes; only mapped blocks consume a release slot.
                     tail = tuple(p for p in physical[blocks:] if p is not None)
                     leaf = self.snapshot_disk_index_leaves.get(ino)
@@ -2361,14 +2365,14 @@ class BootstrapSyscallState:
                     # coalescing only consecutive logical and physical blocks.
                     original = mapping[1]
                     if (self.snapshot_disk_free_blocks is None or block_size != 4096
-                            or released
+                            or released or ino in self.snapshot_disk_index_parents
                             or (allocation_inode is not None and allocation_inode != ino)
                             or logical < len(original) or new_size <= size):
                         return unsupported()
                     leaf = staged_roots.get(ino, self.snapshot_disk_index_leaves.get(ino))
                     rightmost_key = 0
                     if isinstance(leaf, tuple):
-                        if not 2 <= len(leaf) <= 4:
+                        if not 2 <= len(leaf) <= (5 if ino in new_parents else 4):
                             return unsupported()
                         keys = [key for key, _ in leaf]
                         staged = resize_plan[ino][1]
@@ -2397,9 +2401,9 @@ class BootstrapSyscallState:
                                (i == rightmost_key or updated[i - 1] is None or updated[i - 1] + 1 != p)
                                for i, p in enumerate(updated) if i >= rightmost_key)
                     if runs > (340 if leaf is not None else 4):
-                        # One new metadata block per transaction; a full
-                        # depth-one root still cannot grow another level.
-                        if ino in new_leaves or len(children) == 4:
+                        # At most one new leaf and, when promoting a
+                        # full depth-one root, one external parent.
+                        if ino in new_leaves:
                             return unsupported()
                         candidates = available - {block}
                         if not candidates:
@@ -2408,6 +2412,17 @@ class BootstrapSyscallState:
                         if (metadata <= 1 or metadata in leaf_blocks or
                                 metadata in self.snapshot_disk_blocks):
                             return bad()
+                        if len(children) == 4:
+                            remaining = candidates - {metadata}
+                            if not remaining:
+                                return -LINUX_ENOSPC
+                            parent = min(remaining)
+                            if (parent <= 1 or parent in leaf_blocks or
+                                    parent in self.snapshot_disk_blocks):
+                                return bad()
+                            new_parents[ino] = parent
+                            allocations.add(parent)
+                            leaf_blocks.add(parent)
                         new_leaves[ino] = metadata
                         if leaf is None:
                             staged_roots[ino] = metadata
@@ -2447,6 +2462,9 @@ class BootstrapSyscallState:
                 # Model the reserved metadata block and published topology.
                 self.snapshot_disk_blocks[leaf] = bytes(block_size)
                 self.snapshot_disk_index_leaves[ino] = staged_roots[ino]
+            for ino, parent in new_parents.items():
+                self.snapshot_disk_blocks[parent] = bytes(block_size)
+                self.snapshot_disk_index_parents[ino] = parent
             ino = allocation_inode
             self._publish_snapshot_file(replace(self.namespace[ino],
                                                 blocks=self.namespace[ino].blocks + 8 * len(allocations)),
