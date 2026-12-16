@@ -8034,6 +8034,8 @@ ext4_namespace_mount:
     mov [r12 + EXT4_NAMESPACE.has_filetype], eax
     mov eax, [rel ext4_feature_ro_compat]
     mov [r12 + EXT4_NAMESPACE.ro_compat], eax
+    mov eax, [rel ext4_inode_size]
+    mov [r12 + EXT4_NAMESPACE.inode_size], eax
     lea rax, [rel ext4_namespace_read_inode]
     mov [r12 + EXT4_NAMESPACE.read_inode], rax
     lea rax, [rel ext4_namespace_copy_block]
@@ -9844,6 +9846,20 @@ ext4_snapshot_create:
     lea rax, [r12 + EXT4_NAMESPACE.nodes + rax]
     inc dword [r12 + EXT4_NAMESPACE.count]
 .initialize_row:
+    ; Fresh or reused rows must never expose the previous inode's timestamps.
+    mov rdx, rax
+    lea rcx, [r12 + EXT4_NAMESPACE.nodes]
+    sub rdx, rcx
+    shr rdx, 6
+    imul edx, EXT4_NODE_TIMES_SIZE
+    lea rdx, [r12 + EXT4_NAMESPACE.times + rdx]
+    xor ecx, ecx
+    mov [rdx], rcx
+    mov [rdx + 8], rcx
+    mov [rdx + 16], rcx
+    mov [rdx + 24], rcx
+    mov [rdx + 32], rcx
+    mov [rdx + 40], rcx
     mov [rax + EXT4_NODE.inode], r15d
     mov edx, [rel kernel_user_umask_xor]
     xor edx, LINUX_DEFAULT_UMASK
@@ -15154,6 +15170,25 @@ kernel_user_exit_handler:
     mov [r13 + LINUX_STAT_BLKSIZE_OFFSET], eax
     mov rax, [r14 + EXT4_NODE.blocks]
     mov [r13 + LINUX_STAT_BLOCKS_OFFSET], rax
+    mov rdx, r14
+    lea rcx, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    sub rdx, rcx
+    shr rdx, 6
+    imul edx, EXT4_NODE_TIMES_SIZE
+    lea rcx, [rel ext4_namespace + EXT4_NAMESPACE.times]
+    add rdx, rcx
+    mov rax, [rdx + 0]
+    mov [r13 + 72], rax
+    mov rax, [rdx + 8]
+    mov [r13 + 80], rax
+    mov rax, [rdx + 16]
+    mov [r13 + 88], rax
+    mov rax, [rdx + 24]
+    mov [r13 + 96], rax
+    mov rax, [rdx + 32]
+    mov [r13 + 104], rax
+    mov rax, [rdx + 40]
+    mov [r13 + 112], rax
     jmp .sys_ret_zero
 
 ; M397: R13=user struct statx (checked writable), R14=ext4 snapshot row.
@@ -15180,6 +15215,25 @@ kernel_user_exit_handler:
     mov [r13 + 40], rax
     mov rax, [r14 + EXT4_NODE.blocks]
     mov [r13 + 48], rax
+    mov rdx, r14
+    lea rcx, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    sub rdx, rcx
+    shr rdx, 6
+    imul edx, EXT4_NODE_TIMES_SIZE
+    lea rcx, [rel ext4_namespace + EXT4_NAMESPACE.times]
+    add rdx, rcx
+    mov rax, [rdx + 0]
+    mov [r13 + 64], rax
+    mov rax, [rdx + 8]
+    mov [r13 + 72], rax
+    mov rax, [rdx + 16]
+    mov [r13 + 112], rax
+    mov rax, [rdx + 24]
+    mov [r13 + 120], rax
+    mov rax, [rdx + 32]
+    mov [r13 + 96], rax
+    mov rax, [rdx + 40]
+    mov [r13 + 104], rax
     jmp .sys_ret_zero
 
 .sys_newfstatat:

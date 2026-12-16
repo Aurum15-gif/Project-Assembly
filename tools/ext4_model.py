@@ -81,6 +81,9 @@ class Ext4Node:
     nlink: int
     blocks: int
     data: bytes
+    atime: tuple[int, int] = (0, 0)
+    mtime: tuple[int, int] = (0, 0)
+    ctime: tuple[int, int] = (0, 0)
 
     @property
     def kind(self) -> int:
@@ -91,6 +94,19 @@ class Ext4MountError(ValueError):
     def __init__(self, status: int):
         super().__init__(f"ext4 mount failed at stage {status}")
         self.status = status
+
+
+def ext4_inode_time(raw: bytes, offset: int, extra: int) -> tuple[int, int]:
+    """Decode signed seconds and optional ext4 epoch/nanosecond extension."""
+    seconds = struct.unpack_from("<i", raw, offset)[0]
+    nanos = 0
+    if len(raw) >= extra + 4 and struct.unpack_from("<H", raw, 128)[0] >= extra + 4 - 128:
+        packed = struct.unpack_from("<I", raw, extra)[0]
+        seconds += (packed & 3) << 32
+        nanos = packed >> 2
+        if nanos >= 1_000_000_000:
+            raise Ext4MountError(2)
+    return seconds, nanos
 
 
 def ext4_build_namespace(
@@ -130,6 +146,9 @@ def ext4_build_namespace(
         expected_kind[ino] = kind
         if int.from_bytes(raw[108:112], "little") or size > capacity:
             raise Ext4MountError(3)
+        atime = ext4_inode_time(raw, 8, 0x8C)
+        mtime = ext4_inode_time(raw, 16, 0x88)
+        ctime = ext4_inode_time(raw, 12, 0x84)
         count = (size + block_size - 1) // block_size
         if kind == 2 and (links[ino] != 1 or size % block_size or not 1 <= count <= 16):
             raise Ext4MountError(5)
@@ -156,7 +175,7 @@ def ext4_build_namespace(
         if kind == 7 and b"\x00" in data:
             raise Ext4MountError(6)
         result[ino] = Ext4Node(ino, parent, name, mode, uid | high_uid << 16,
-                               gid | high_gid << 16, nlink, blocks, data)
+                               gid | high_gid << 16, nlink, blocks, data, atime, mtime, ctime)
         if kind != 2:
             continue
         try:

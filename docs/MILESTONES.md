@@ -535,3 +535,5 @@ Notes:
 | M457 | Inherit group and setgid from parent directories | [progress note](progress/assembly-m457-progress-info.txt) |
 
 | M458 | Persist setgid directory permissions | [progress note](progress/assembly-m458-progress-info.txt) |
+
+| M459 | Expose snapshot inode timestamps | [progress note](progress/assembly-m459-progress-info.txt) |
