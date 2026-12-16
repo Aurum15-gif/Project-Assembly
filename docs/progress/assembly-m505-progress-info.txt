@@ -25,7 +25,4 @@ record-length/alignment checks, active inode/type/name-byte validation,
 cursor/scan control flow, reference accounting, reclamation or the rest of
 the kernel. No whole-kernel formal-verification claim is made.
 
-Validation on this branch is pending. Required exact-head evidence is the
-pinned Lean 4.37.0 build with warnings as errors and axiom audit, the native
-ext4 differential and macro fixture, source/ABI audits, and full UEFI/QEMU
-validation.
+Validation passed on exact PR head c34334082ce078d36255ba944f3e62d0f2dcf4f6. The pinned Lean 4.37.0 project built with --wfail; the name-length refinement theorem, checksum dword decomposition theorem, axiom audit, and unchecked-proof rejection fixture passed. Native source/ABI/build-manifest audits, the 648-case assembly decoder fixture, firmware and memory reference tests, UEFI/kernel assembly/link, QEMU/OVMF boot, CPL3 rejection tests, NMI, machine-check and double-fault delivery all passed. PR #431 was automatically merged to main as fc9d7f20606b9d4e7f6a3e9c3ebf15b6edaee413. The proof remains a partial header-decoding refinement with manually reviewed macro correspondence; it does not verify the complete parser or kernel.
