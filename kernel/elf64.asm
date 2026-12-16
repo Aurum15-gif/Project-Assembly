@@ -3277,7 +3277,7 @@ kernel_elf64_test_image:
     syscall
     test eax, eax
     jnz .bad_nested_file
-    cmp qword [rsp + 0x30], 8196
+    cmp qword [rsp + 0x30], 12291
     jne .bad_nested_file
     ; NULL pathname + AT_EMPTY_PATH must write the descriptor's actual stat.
     mov edi, r14d
@@ -3289,26 +3289,26 @@ kernel_elf64_test_image:
     syscall
     test eax, eax
     jnz .bad_nested_file
-    cmp qword [rsp + 0x30], 8196
+    cmp qword [rsp + 0x30], 12291
     jne .bad_nested_file
-    ; Read across the final block boundary, clipping the request at EOF.
+    ; Read across the boundary of the unmapped final block, clipping at EOF.
     mov edi, r14d
-    mov rsi, -6
+    mov rsi, -5
     mov edx, LINUX_SEEK_END
     mov eax, LINUX_SYS_LSEEK
     syscall
-    cmp rax, 8190
+    cmp rax, 12286
     jne .bad_nested_file
     mov edi, r14d
     mov rsi, rsp
     mov edx, 8
     xor eax, eax
     syscall
-    cmp eax, 6
+    cmp eax, 5
     jne .bad_nested_file
-    cmp dword [rsp], 'XY12'
+    cmp dword [rsp], 0
     jne .bad_nested_file
-    cmp word [rsp + 4], '34'
+    cmp byte [rsp + 4], 0
     jne .bad_nested_file
     mov edi, r14d
     mov eax, LINUX_SYS_CLOSE
@@ -3534,9 +3534,8 @@ kernel_elf64_test_image:
     db 'X'
 .write_original:
     db 'O'
-    ; M423: the nested fixture has a multi-block payload. Dirty it before
-    ; synchronizing the already-dirty hello inode. Close its descriptor
-    ; first to prove that the writeback state belongs to the inode.
+    ; M425: extend the nested payload into a sparse logical block, then
+    ; close its descriptor before global sync to exercise dirty inode state.
 .verify_mapped_writeback:
     lea rdi, [rel .nested_link_path]
     mov esi, LINUX_O_RDWR
@@ -3548,21 +3547,17 @@ kernel_elf64_test_image:
     js .bad_snapshot_write
     mov r12d, eax
     mov edi, eax
-    lea rsi, [rel .mapped_changed]
-    mov edx, 6
-    mov r10d, 8190
-    mov eax, LINUX_SYS_PWRITE64
+    mov esi, 12291
+    mov eax, LINUX_SYS_FTRUNCATE
     syscall
-    cmp eax, 6
-    jne .bad_snapshot_write
+    test eax, eax
+    jnz .bad_snapshot_write
     mov edi, r12d
     mov eax, LINUX_SYS_CLOSE
     syscall
     test eax, eax
     jnz .bad_snapshot_write
     jmp .sync_snapshot_write
-.mapped_changed:
-    db 'XY1234'
     ; M402: write beyond the original block reservation, verify a zero
     ; gap through another descriptor, then restore the original size.
 .verify_resize:

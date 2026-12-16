@@ -467,3 +467,5 @@ Notes:
 | M423 | Synchronize multiple mapped regular files through a bounded preflight and NVMe FUA plan | [progress note](progress/assembly-m423-progress-info.txt) |
 
 | M424 | Persist size changes within existing mapped file blocks and update inode CRC32C | [progress note](progress/assembly-m424-progress-info.txt) |
+
+| M425 | Persist sparse zero-filled growth without allocating disk blocks | [progress note](progress/assembly-m425-progress-info.txt) |

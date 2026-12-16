@@ -2800,10 +2800,28 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=8198), 0)
         self.assertEqual(call(LINUX_SYS_SYNCFS, arg0=fd), 0)
         self.assertEqual(state.snapshot_disk_blocks[31][:6], b"12\0\0\0\0")
+        # Grow beyond EOF without allocating disk blocks. The old partial
+        # block must be zero-filled and every new logical block stays a hole.
+        original_blocks = set(state.snapshot_disk_blocks)
+        original_count = state.namespace[13].blocks
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=16387), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_files[13], (16387, (20, 42, 31, None, None)))
+        self.assertEqual(set(state.snapshot_disk_blocks), original_blocks)
+        self.assertEqual(state.namespace[13].blocks, original_count)
+        self.assertEqual(state.snapshot_disk_blocks[31], b"12" + b"\0" * 4094)
+        self.assertEqual(state.namespace[13].data[8194:], b"\0" * (16387 - 8194))
+        # Zero writes in a hole require no allocation, but nonzero writes do.
+        self.assertEqual(write(fd, b"\0", 12288), 1)
+        self.assertEqual(call(LINUX_SYS_FDATASYNC, arg0=fd), 0)
+        original = state.snapshot_disk_blocks.copy()
         self.assertEqual(write(fd, b"G", 12288), 1)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), -LINUX_EOPNOTSUPP)
+        self.assertEqual(state.snapshot_disk_blocks, original)
+        self.assertTrue(state.snapshot_dirty)
         self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=8198), 0)
         self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), -LINUX_EOPNOTSUPP)
-        self.assertEqual(state.snapshot_disk_files[13], (8198, (20, 42, 31)))
+        self.assertEqual(state.snapshot_disk_files[13], (16387, (20, 42, 31, None, None)))
 
         for mapping, expected in (
             ((20, 42, None), -LINUX_EOPNOTSUPP),
