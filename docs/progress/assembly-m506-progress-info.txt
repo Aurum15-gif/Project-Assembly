@@ -23,6 +23,4 @@ validation, name-byte contents, cursor/scan control flow, pointer/buffer
 safety, reference accounting, reclamation or the rest of the kernel.
 No whole-kernel formal-verification claim is made.
 
-Validation on this branch is pending. Required exact-head evidence is the
-pinned Lean 4.37.0 build with warnings as errors and axiom audit, the native
-record-length macro fixture, source/ABI audits, and full UEFI/QEMU validation.
+Validation passed on exact PR head c5c55444fd94028154058ff7562426272faf144a. The pinned Lean 4.37.0 project built with --wfail; the record-length refinement theorem, unsigned CMP/JB/JA lemmas, axiom audit, and unchecked-proof rejection fixture passed. Native source/ABI/build-manifest audits, the 46,774-case record-length macro fixture, firmware and memory reference tests, UEFI/kernel assembly/link, QEMU/OVMF boot, CPL3 rejection tests, NMI, machine-check and double-fault delivery all passed. PR #432 was automatically merged to main as 26c85d5671eabaff1aa7dc6ab114eafbb9b02739. The proof remains a partial geometry refinement with manually reviewed macro correspondence; it does not verify the complete parser or kernel.
