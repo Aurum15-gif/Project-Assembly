@@ -475,3 +475,5 @@ Notes:
 | M427 | Stage multiple appended initialized blocks and coalesce adjacent inline extents | [progress note](progress/assembly-m427-progress-info.txt) |
 
 | M428 | Persist a one-block tail release with checked allocation metadata and inode-before-free ordering | [progress note](progress/assembly-m428-progress-info.txt) |
+
+| M429 | Persist multiple mapped tail-block releases in one staged transaction | [progress note](progress/assembly-m429-progress-info.txt) |

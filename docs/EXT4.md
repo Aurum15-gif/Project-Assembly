@@ -694,3 +694,20 @@ allocates two adjacent blocks, then truncates across one boundary; it checks
 size and sector counts in CPL3 and verifies the surviving data, bitmap,
 free counts and e2fsck on the host. The model covers coalesced and singleton
 extent release, reuse, and preflight rejection.
+
+## M429 multi-block release
+
+Supersedes M428's single-block limit. Nonzero shrink may remove a contiguous
+logical suffix of initialized mapped blocks from one inline extent inode on
+the same supported single-group image. Preflight walks removed logical blocks
+backwards, shortening or deleting successive private leaf entries. It reuses
+the staged allocation buffers, checks the cumulative sector decrement, and
+records every released physical block for data and inode-table alias checks.
+A corrupt bit, duplicate physical block, unsupported sparse tail or mixed
+allocation/release fails before disk writes. Retained data and the shortened
+inode are published before the staged free bits and checksums. The model
+covers coalesced and fragmented suffixes and failure after a staged release;
+the nested CPL3 fixture allocates two blocks, releases both in one sync, and
+checks the resulting size, sectors, retained bytes, free bits and e2fsck.
+Zero-length transitions, sparse-tail release, indexed mutation and crash
+atomicity remain unsupported.

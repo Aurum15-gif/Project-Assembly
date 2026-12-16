@@ -2866,6 +2866,15 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.snapshot_disk_files[13], (16386, (20, 42, 31, 80, 81)))
         self.assertEqual(state.snapshot_disk_blocks[81], b"\0R" + b"\0" * 4094)
         self.assertEqual(state.snapshot_disk_free_blocks, {90})
+        # M429: drop both coalesced tail blocks in one synchronization.
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=8194), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_files[13], (8194, (20, 42, 31)))
+        self.assertEqual(state.snapshot_disk_free_blocks, {80, 81, 90})
+        self.assertEqual(state.snapshot_disk_blocks[31], b"en" + b"\0" * 4094)
+        self.assertEqual(state.namespace[13].blocks, count)
+        self.assertNotIn(80, state.snapshot_disk_blocks)
+        self.assertNotIn(81, state.snapshot_disk_blocks)
         # The second reservation may fail: neither data nor free bits are
         # published on ENOSPC or when the fragmented run needs a fifth slot.
         for free, second_hole, error in ((set(), False, -LINUX_ENOSPC),
@@ -2900,9 +2909,16 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.snapshot_disk_files[13], (16384, (20, 21, 22, 80)))
         self.assertEqual(state.snapshot_disk_free_blocks, {82})
         self.assertNotIn(82, state.snapshot_disk_blocks)
-        # Reject inconsistent allocation metadata and multi-block release
-        # before any disk writes. The original mappings and bytes survive.
-        for size, free, error in ((4096, {80}, -LINUX_EOPNOTSUPP),
+        # Reallocate the singleton, then remove it and its predecessor
+        # together across a fragmented physical extent boundary.
+        self.assertEqual(write(fd, b"Y", 16384), 1)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=8195), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_files[13], (8195, (20, 21, 22)))
+        self.assertEqual(state.snapshot_disk_free_blocks, {80, 82})
+        # Reject a corrupt bitmap even after a prior staged release.
+        for size, free, error in ((4096, {42, 80}, -LINUX_EIO),
                                   (8192, {31, 80}, -LINUX_EIO)):
             state = mounted()
             state.snapshot_disk_free_blocks = free.copy()
