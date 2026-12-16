@@ -13,7 +13,7 @@ structure Row where
   inode : Nat
   kind : NodeKind
   links : Nat
-  directoryReferences : Nat
+  references : Nat
   hasPrivateData : Bool
   deriving DecidableEq, Repr
 
@@ -21,17 +21,16 @@ structure Row where
 def reclaimable (row : Row) (pinned : Bool) : Prop :=
   11 ≤ row.inode ∧
   row.kind = NodeKind.regular ∧
-  0 < row.links ∧
-  0 < row.directoryReferences ∧
+  row.links = row.references ∧
   row.hasPrivateData = false ∧
   pinned = false
 
-/-- Executable form of the decidable eligibility predicate. -/
+/-- Executable form of the assembly's equality-based eligibility predicate.
+    Zero-link detached rows are eligible when both counts are zero. -/
 def reclaimableB (row : Row) (pinned : Bool) : Bool :=
   decide (11 ≤ row.inode) &&
   decide (row.kind = NodeKind.regular) &&
-  decide (0 < row.links) &&
-  decide (0 < row.directoryReferences) &&
+  decide (row.links = row.references) &&
   decide (row.hasPrivateData = false) &&
   decide (pinned = false)
 
@@ -111,19 +110,18 @@ theorem complete_global_scan_proves_absence
   exact complete_scan_proves_absence h
 
 def referenceCountConsistent (row : Row) (directories : List (List Nat)) : Prop :=
-  row.directoryReferences = globalReferenceCount row.inode directories
+  row.references = globalReferenceCount row.inode directories
 
-theorem reclaimable_row_has_directory_entry
-    {row : Row} {pinned : Bool} {directories : List (List Nat)}
+theorem positive_reference_count_has_directory_entry
+    {row : Row} {directories : List (List Nat)}
     (hConsistent : referenceCountConsistent row directories)
-    (hEligible : reclaimable row pinned) :
+    (hPositive : 0 < row.references) :
     row.inode ∈ directories.flatten := by
-  rcases hEligible with ⟨_, _, _, hReferences, _, _⟩
-  have hPositive : 0 < globalReferenceCount row.inode directories := by
+  have hGlobalPositive : 0 < globalReferenceCount row.inode directories := by
     unfold referenceCountConsistent at hConsistent
     rw [← hConsistent]
-    exact hReferences
-  exact (globalReferenceCount_positive_iff_mem row.inode directories).1 hPositive
+    exact hPositive
+  exact (globalReferenceCount_positive_iff_mem row.inode directories).1 hGlobalPositive
 
 abbrev Slot := Option (Row × Bool)
 
@@ -339,14 +337,20 @@ theorem nonregular_row_not_reclaimable
     ¬ reclaimable row pinned := by
   simp [reclaimable, h]
 
-theorem unlinked_row_not_reclaimable
-    {row : Row} {pinned : Bool} (h : row.links = 0) :
+theorem reference_count_mismatch_not_reclaimable
+    {row : Row} {pinned : Bool} (h : row.links ≠ row.references) :
     ¬ reclaimable row pinned := by
   simp [reclaimable, h]
 
-theorem unreferenced_row_not_reclaimable
-    {row : Row} {pinned : Bool} (h : row.directoryReferences = 0) :
-    ¬ reclaimable row pinned := by
-  simp [reclaimable, h]
+theorem detached_zero_count_row_reclaimable
+    {row : Row}
+    (hInode : 11 ≤ row.inode)
+    (hKind : row.kind = NodeKind.regular)
+    (hLinks : row.links = 0)
+    (hReferences : row.references = 0)
+    (hNoData : row.hasPrivateData = false) :
+    reclaimable row false := by
+  unfold reclaimable
+  exact ⟨hInode, hKind, by omega, hNoData, rfl⟩
 
 end ProjectAssembly.Ext4

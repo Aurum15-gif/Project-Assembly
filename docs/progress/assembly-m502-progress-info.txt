@@ -9,8 +9,12 @@ The model proves:
   in the validated directory-entry list(s).
 - Incomplete scans fail closed as occupied; complete scans agree with the
   modeled reference predicate.
-- Assuming EXT4_NODE.references equals the global directory-entry count, an
-  eligible row remains named by a directory entry.
+- Assuming EXT4_NODE.references equals the complete global directory-entry
+  count, a positive reference count implies a directory entry names the inode.
+- The regular-row eligibility guard matches assembly's inode>=11,
+  regular-kind, nlink==references, no-private-data and unpinned checks.
+  Detached rows with both counts zero are also eligible, matching NASM.
+- A zero-reference detached row is not claimed to have a directory entry.
 - The reclamation sweep preserves slot order and count, clears only eligible
   rows, and clears no more than desired - free rows.
 - Reclamation is disabled unless the sparse-mount, clean-namespace,
@@ -57,3 +61,16 @@ self-referential test_check_groups.py invocation in check-audit to be counted
 as a test script. The test now keeps the five bounded test groups separate
 and explicitly asserts that formal-check precedes them in the aggregate
 target. Fresh full validation is required.
+
+Fourth M502 validation run 49908060662 passed on the merged PR #425
+head: Native build, assembly/link, all ext4 and UEFI/QEMU fixtures, CPL3
+negative tests, NMI, machine-check, double-fault, Lean build and axiom audit
+all succeeded. The Auto-merge workflow required the formal check on the exact
+PR head and automatically merged PR #425.
+
+A follow-up review found two precision gaps not covered by that merged head:
+the Lean regular-row predicate must match the assembly's nlink==references
+equality guard (which permits detached zero-count rows), and the local
+workflow tests should exercise make check behavior rather than inspect YAML
+text. The follow-up branch now makes those corrections. M503 remains focused
+on NASM refinement and path-depth-aware reservation under cache pressure.

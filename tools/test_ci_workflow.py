@@ -2,6 +2,9 @@
 """Guard the native-validation workflow against losing critical build gates."""
 from __future__ import annotations
 
+import os
+import subprocess
+import tempfile
 import unittest
 from pathlib import Path
 
@@ -181,19 +184,36 @@ class NativeValidationWorkflowTests(unittest.TestCase):
             with self.subTest(token=token):
                 self.assertNotIn(token, self.source)
 
-    def test_formal_verification_job_is_part_of_the_native_gate(self) -> None:
-        proof_job = self.source.split("  formal-verification:", 1)[1]
-        self.assertIn("name: Machine-checked Lean proofs and axiom audit", proof_job)
-        self.assertIn("runs-on: self-hosted", proof_job)
-        self.assertIn("leanprover/lean-action@ba3fdfe5c4476c925da13bf11a005ddb47e47aee", proof_job)
-        self.assertIn('build-args: "--wfail"', proof_job)
-        self.assertIn("axiom-audit: true", proof_job)
-        self.assertIn("axiom-audit-root: ProjectAssembly", proof_job)
-
-    def test_standard_check_includes_formal_verification(self) -> None:
-        makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
-        check_line = next(line for line in makefile.splitlines() if line.startswith("check:"))
-        self.assertIn("formal-check", check_line)
+    def test_standard_check_executes_formal_build_and_propagates_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fake_lake = Path(directory) / "lake"
+            call_log = Path(directory) / "lake-args.txt"
+            stubs = Path(directory) / "stub-prerequisites.mk"
+            fake_lake.write_text(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$LAKE_CALL_LOG\"\n"
+                "exit \"$LAKE_EXIT\"\n",
+                encoding="utf-8",
+            )
+            fake_lake.chmod(0o755)
+            stubs.write_text(
+                ".PHONY: check-audit check-boot check-build-transaction "
+                "check-firmware check-memory\n"
+                "check-audit check-boot check-build-transaction "
+                "check-firmware check-memory:\n\t@:\n",
+                encoding="utf-8",
+            )
+            environment = os.environ.copy()
+            environment["PATH"] = directory + os.pathsep + environment.get("PATH", "")
+            environment["LAKE_CALL_LOG"] = str(call_log)
+            environment["LAKE_EXIT"] = "17"
+            result = subprocess.run(
+                ["make", "--no-print-directory", "-f", str(ROOT / "Makefile"),
+                 "-f", str(stubs), "check"],
+                cwd=ROOT, env=environment, capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(call_log.read_text(encoding="utf-8").strip(),
+                             "build ProjectAssembly")
 
     def test_formal_sources_forbid_unchecked_proof_shortcuts(self) -> None:
         formal_sources = (
@@ -205,9 +225,6 @@ class NativeValidationWorkflowTests(unittest.TestCase):
             for forbidden in ("sorry", "admit", "native_decide"):
                 with self.subTest(path=path.name, forbidden=forbidden):
                     self.assertNotIn(forbidden, source)
-
-    def test_auto_merge_token_can_read_required_check_runs(self) -> None:
-        self.assertIn("  checks: read", self.auto_merge_source)
 
     def test_auto_merge_uses_python_rest_api_without_gh_cli(self) -> None:
         self.assertIn("python3 .github/scripts/auto_merge.py", self.auto_merge_source)

@@ -47,9 +47,17 @@ ProjectAssembly.Ext4Reclaim machine-checks the following abstract results:
   scan agrees with the global reference-presence predicate.
   incomplete_scan_is_occupied and incomplete_global_scan_is_occupied prove
   fail-closed behavior.
-- reclaimable_row_has_directory_entry: assuming the stored
+- positive_reference_count_has_directory_entry: assuming the stored
   EXT4_NODE.references abstraction equals the count across all directory
-  entries, an eligible row remains named by a directory entry.
+  entries, a positive reference count implies that some directory entry names
+  the inode. Zero-reference detached rows are not claimed to have a name.
+- reclaimableB_eq_true_iff and reference_count_mismatch_not_reclaimable:
+  the executable and propositional regular-row guards require inode >= 11,
+  regular kind, nlink == references, no private data, and an unpinned row.
+  Detached rows with both counts zero are permitted, matching the assembly
+  equality check.
+- detached_zero_count_row_reclaimable: the model explicitly proves that an
+  otherwise eligible unlinked row with both counts zero may be reclaimed.
 - reclaimUntil_refines: each input slot stays at the same position and is
   either retained unchanged or cleared only if all reclaimability guards hold.
 - reclaimUntil_cleared_count_le_budget: newly cleared slots never exceed
@@ -62,7 +70,8 @@ ProjectAssembly.Ext4Reclaim machine-checks the following abstract results:
 
 The abstract row fields correspond to EXT4_NODE.inode, kind, nlink,
 references, and data; the pin bit abstracts the syscall-boundary protection
-map. The initial free-slot count is supplied to the model, matching the
+map. The assembly equality guard permits detached rows with zero nlink and
+zero references; such rows need not have a directory entry. The initial free-slot count is supplied to the model, matching the
 assembly loop's input after it counts unused capacity and existing holes.
 
 ## Explicit proof boundary
