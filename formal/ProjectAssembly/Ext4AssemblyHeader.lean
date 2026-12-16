@@ -133,7 +133,7 @@ theorem ext4DecodeNameLengthInstructions_refines
           have hTailSpec12 : legacyChecksumTail bytes offset 12 = true := by
             simpa [hRemaining] using hTailSpec
           simp [ext4DecodeNameLengthInstructions, recordNameLength,
-            low, high, hTailSpec12, hTailAsm, hLowZero, hHighDE, hRemaining]
+            low, high, hTailSpec12, hTailAsm, hLowZero, hHighDE]
         · have hTailAsmFalse : ¬ (readLE32 bytes offset = 0 ∧
               readLE32 bytes (offset + 4) = 0xDE00000C ∧ remaining = 12) := by
             intro h
