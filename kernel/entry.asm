@@ -6565,7 +6565,7 @@ ext4_validate_fd_directory:
 
 ; M403: RDI=parent directory, ESI=creation mode, basename in private buffer.
 ; Return pinned new regular-file row, or negative errno. Only existing
-; record slack is consumed; all old row and directory-entry pointers stay valid.
+; record slack is reused first; expansion preserves rows and byte cookies.
 ext4_snapshot_create:
     push rbx
     push r12
@@ -6618,7 +6618,7 @@ ext4_snapshot_create:
     add r8, r9
 .record:
     cmp r9, r8
-    jae .full
+    jae .grow_directory
     movzx r10d, word [r9 + 4]
     xor r11d, r11d
     cmp dword [r9], 0
@@ -6638,9 +6638,28 @@ ext4_snapshot_create:
 .next:
     add r9, r10
     jmp .record
+.grow_directory:
+    ; M404: append exactly one block, subject to the directory and arena caps.
+    ; No further allocation or failure is possible after successful resize.
+    mov eax, [r13 + EXT4_NODE.size]
+    mov [rsp + 8], rax
+    mov ecx, [r12 + EXT4_NAMESPACE.block_size]
+    mov edx, ecx
+    imul edx, EXT4_DIRECTORY_MAX_BLOCKS
+    lea esi, [rax + rcx]
+    cmp esi, edx
+    ja .full
+    mov rdi, r13
+    call ext4_snapshot_resize
+    test rax, rax
+    jnz .done
+    mov r9, [r13 + EXT4_NODE.data]
+    add r9, [rsp + 8]
+    mov eax, [r12 + EXT4_NAMESPACE.block_size]
+    xor r11d, r11d
 .insert:
     ; All resource and name checks succeeded. Publish an empty inode and
-    ; split/reuse the selected directory record without moving other entries.
+    ; split/reuse the selected record or initialize the new block.
     test r11d, r11d
     jz .new_record
     mov [r9 + 4], r11w
@@ -6695,7 +6714,8 @@ ext4_snapshot_create:
     pop rbx
     ret
 
-; M402: RDI=pinned regular-file node, RSI=new logical size (unsigned).
+; M402/M404: RDI=pinned node, RSI=new logical size (unsigned).
+; Directories are grown only by the creation routine, which initializes the new record.
 ; Return RAX=0 or -ENOSPC. Leaf routine, preserves all callee-saved registers.
 ; Initial reservations are block-rounded. Track their capacity separately
 ; from logical size; relocations consume the bounded arena monotonically.
@@ -6743,7 +6763,26 @@ ext4_snapshot_resize:
     mov ecx, [r8 + EXT4_NODE.size]
     cld
     rep movsb
-    jmp .zero_growth
+    cmp dword [r8 + EXT4_NODE.kind], 2
+    jne .zero_growth
+    ; A directory can relocate, but all node rows and byte offsets remain
+    ; stable. Rebase each child's canonical dirent pointer, including cwd.
+    mov rdx, rdi
+    sub rdx, rsi
+    mov ecx, [r11 + EXT4_NAMESPACE.count]
+    lea rax, [r11 + EXT4_NAMESPACE.nodes]
+.rebase_entry:
+    test ecx, ecx
+    jz .zero_growth
+    cmp [rax + EXT4_NODE.parent], r8
+    jne .rebase_next
+    cmp qword [rax + EXT4_NODE.entry], 0
+    je .rebase_next
+    add [rax + EXT4_NODE.entry], rdx
+.rebase_next:
+    add rax, EXT4_NODE_size
+    dec ecx
+    jmp .rebase_entry
 .reuse:
     mov [r10], ecx
 .zero_growth:

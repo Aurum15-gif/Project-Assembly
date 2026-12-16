@@ -3618,9 +3618,102 @@ kernel_elf64_test_image:
     syscall
     test eax, eax
     jnz .bad_snapshot_write
-    jmp .verify_nested
+    jmp .verify_directory_growth
 .create_path:
     db '/lost+found/m403', 0
+    ; M404: on the standard one-block root, create enough long names to
+    ; force relocation. Other fixture layouts keep their original probe.
+.verify_directory_growth:
+    sub rsp, 288
+    mov edi, r13d
+    mov rsi, rsp
+    mov eax, LINUX_SYS_FSTAT
+    syscall
+    test eax, eax
+    jnz .bad_growth
+    cmp qword [rsp + 48], 4096
+    jne .growth_done
+    mov rdi, rsp
+    mov al, 'g'
+    mov ecx, 255
+    cld
+    rep stosb
+    mov byte [rsp + 255], 0
+    xor r12d, r12d
+.growth_create:
+    mov eax, r12d
+    add al, 'A'
+    mov [rsp], al
+    mov edi, r13d
+    mov rsi, rsp
+    mov edx, LINUX_O_CREAT | LINUX_O_EXCL | 1
+    mov r10d, 0o600
+    mov eax, LINUX_SYS_OPENAT
+    syscall
+    test eax, eax
+    js .bad_growth
+    mov edi, eax
+    mov eax, LINUX_SYS_CLOSE
+    syscall
+    test eax, eax
+    jnz .bad_growth
+    inc r12d
+    cmp r12d, 16
+    jb .growth_create
+    mov edi, r13d
+    mov rsi, rsp
+    mov eax, LINUX_SYS_FSTAT
+    syscall
+    test eax, eax
+    jnz .bad_growth
+    cmp qword [rsp + 48], 8192
+    jne .bad_growth
+    ; The original root descriptor was at EOF. Its cookie is unchanged
+    ; and now names the appended block, which must be enumerable.
+    mov edi, r13d
+    xor esi, esi
+    mov edx, LINUX_SEEK_CUR
+    mov eax, LINUX_SYS_LSEEK
+    syscall
+    cmp rax, 4096
+    jne .bad_growth
+    mov edi, r13d
+    mov rsi, rsp
+    mov edx, 288
+    mov eax, LINUX_SYS_GETDENTS64
+    syscall
+    cmp eax, 280
+    jne .bad_growth
+    cmp word [rsp + 16], 280
+    jne .bad_growth
+    ; Verify canonical child dirent rebasing through getcwd.
+    lea rdi, [rel .cwd_expected]
+    mov eax, LINUX_SYS_CHDIR
+    syscall
+    test eax, eax
+    jnz .bad_growth
+    mov rdi, rsp
+    mov esi, 12
+    mov eax, LINUX_SYS_GETCWD
+    syscall
+    cmp eax, 12
+    jne .bad_growth
+    mov rdi, rsp
+    lea rsi, [rel .cwd_expected]
+    mov ecx, 12
+    cld
+    repe cmpsb
+    jne .bad_growth
+    mov edi, r13d
+    mov eax, LINUX_SYS_FCHDIR
+    syscall
+    test eax, eax
+    jnz .bad_growth
+.growth_done:
+    add rsp, 288
+    jmp .verify_nested
+.bad_growth:
+    ud2
     times (ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE - ($ - kernel_elf64_test_image - 0x1000)) db 0
 kernel_elf64_test_image_end:
 

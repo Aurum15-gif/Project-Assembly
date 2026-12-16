@@ -972,7 +972,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertTrue(written.accepted)
         self.assertEqual(written.return_value, ELF64_BOOTSTRAP_TEST_HELLO_LENGTH)
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0xD7F)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0xF7F)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x5B5)
         exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
@@ -2789,6 +2789,53 @@ class BootstrapSyscallTests(unittest.TestCase):
                                        user_memory={0x1000: b"/tests/created\0"}).return_value, 4)
         self.assertEqual(state.namespace[ino].data, b"")
         self.assertTrue(state.snapshot_dirty)
+
+    def test_snapshot_directory_growth(self) -> None:
+        from ext4_model import EXT4_CACHE_BYTES, ext4_build_namespace, ext4_namespace_lookup
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+
+        def call(number, **kwargs):
+            return self._dispatch(state, syscall_number=number, **kwargs)
+
+        def op(path, flags=0, dirfd=LINUX_AT_FDCWD):
+            return call(LINUX_SYS_OPENAT, arg0=dirfd, arg1=0x1000, arg2=flags,
+                        arg3=0o600, readable_ranges=((0x1000, 0x2000),),
+                        user_memory={0x1000: path + b"\0"}).return_value
+
+        directory = op(b"/tests", 0x10000)
+        dup = call(LINUX_SYS_DUP, arg0=directory).return_value
+        self.assertEqual(call(LINUX_SYS_LSEEK, arg0=directory, arg1=0, arg2=2).return_value, 4096)
+        names = [bytes([65+i]) + b"x"*254 for i in range(16)]
+        for name in names[:15]:
+            fd = op(name, 0xC1, directory)
+            self.assertGreaterEqual(fd, 0)
+            self.assertEqual(call(LINUX_SYS_CLOSE, arg0=fd).return_value, 0)
+        self.assertEqual(len(state.namespace[12].data), 4096)
+        before = state.namespace.copy()
+        state.snapshot_used = EXT4_CACHE_BYTES
+        self.assertEqual(op(names[15], 0xC1, directory), -LINUX_ENOSPC)
+        self.assertEqual(state.namespace, before)
+        self.assertEqual(state.snapshot_used, EXT4_CACHE_BYTES)
+        state.snapshot_used = None
+        fd = op(names[15], 0xC1, directory)
+        self.assertGreaterEqual(fd, 0)
+        self.assertEqual(len(state.namespace[12].data), 8192)
+        self.assertEqual(ext4_namespace_lookup(state.namespace, 2, b"/tests/run.sh"), 15)
+        self.assertGreater(ext4_namespace_lookup(state.namespace, 12, names[15]), 0)
+        self.assertEqual(call(LINUX_SYS_LSEEK, arg0=dup, arg1=0, arg2=1).return_value, 4096)
+        result = call(LINUX_SYS_GETDENTS64, arg0=dup, arg1=0x3000, arg2=288,
+                      writable_ranges=((0x3000, 0x4000),))
+        self.assertEqual(result.return_value, 280)
+        self.assertEqual(result.output[19:274], names[15])
+        self.assertEqual(call(LINUX_SYS_LSEEK, arg0=directory, arg1=0, arg2=1).return_value, 8192)
+        stat = call(LINUX_SYS_FSTAT, arg0=directory, arg1=0x3000,
+                    writable_ranges=((0x3000, 0x4000),))
+        self.assertEqual(struct.unpack_from("<Q", stat.output, 48)[0], 8192)
+        self.assertEqual(struct.unpack_from("<Q", stat.output, 64)[0], 16)
 
     def test_snapshot_resize_and_truncate(self) -> None:
         from ext4_model import EXT4_CACHE_BYTES, ext4_build_namespace

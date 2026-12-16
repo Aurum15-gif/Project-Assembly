@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 import struct
 
-from ext4_model import EXT4_CACHE_BYTES, EXT4_CACHE_MAX_NODES, Ext4Node, ext4_directory_records, ext4_namespace_lookup
+from ext4_model import EXT4_CACHE_BYTES, EXT4_CACHE_MAX_NODES, EXT4_DIRECTORY_MAX_BLOCKS, Ext4Node, ext4_directory_records, ext4_namespace_lookup
 
 ELF64_EHDR_SIZE = 64
 ELF64_PHDR_SIZE = 56
@@ -55,7 +55,7 @@ ELF64_BOOTSTRAP_TEST_FILE_MARKER = b"Project Assembly: CPL3 ext4 open/read verif
 ELF64_BOOTSTRAP_TEST_FILE_VA = ELF64_BOOTSTRAP_TEST_HELLO_VA + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11
 ELF64_BOOTSTRAP_TEST_FILE_MARKER_VA = ELF64_BOOTSTRAP_TEST_FILE_VA + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH
 ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH = len(ELF64_BOOTSTRAP_TEST_FILE_MARKER)
-ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x800 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11 + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH + ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH + 0x500
+ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x800 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11 + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH + ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH + 0x700
 
 ELF64_PAGE_PLAN_FLAG_VALID = 1
 ELF64_PAGE_MAP_USER = 1 << 0
@@ -2172,6 +2172,10 @@ class BootstrapSyscallState:
             if description.inode == node.inode:
                 description.data = node.data
                 description.blocks = node.blocks
+        for description in self.directories.values():
+            if description.inode == node.inode:
+                description.size = len(node.data)
+                description.blocks = node.blocks
         self.snapshot_dirty = True
 
     def _create_snapshot_file(self, parent_inode, name, mode):
@@ -2198,15 +2202,27 @@ class BootstrapSyscallState:
             if minimum:
                 struct.pack_into("<H", directory, offset + 4, minimum)
             entry = offset + minimum
-            struct.pack_into("<IHBB", directory, entry, inode, length - minimum, len(name),
-                             int(self.root_dirent_has_filetype))
-            directory[entry + 8:entry + 8 + len(name)] = name
-            self.namespace[parent_inode] = replace(parent, data=bytes(directory))
-            node = Ext4Node(inode, parent_inode, name, 0o100000 | (mode & ~self.umask & 0o777),
-                            self.fsids[0], self.fsids[1], 1, 0, b"")
-            self._publish_snapshot_file(node)
-            return inode
-        return -LINUX_ENOSPC
+            length -= minimum
+            break
+        else:
+            entry = len(directory)
+            length = self.root_block_size
+            size = entry + length
+            if size > EXT4_DIRECTORY_MAX_BLOCKS * length:
+                return -LINUX_ENOSPC
+            error = self._resize_snapshot_file(parent_inode, size)
+            if error:
+                return error
+            parent = self.namespace[parent_inode]
+            directory = bytearray(parent.data)
+        struct.pack_into("<IHBB", directory, entry, inode, length, len(name),
+                         int(self.root_dirent_has_filetype))
+        directory[entry + 8:entry + 8 + len(name)] = name
+        self.namespace[parent_inode] = replace(parent, data=bytes(directory))
+        node = Ext4Node(inode, parent_inode, name, 0o100000 | (mode & ~self.umask & 0o777),
+                        self.fsids[0], self.fsids[1], 1, 0, b"")
+        self._publish_snapshot_file(node)
+        return inode
 
     def _resize_snapshot_file(self, inode, size):
         if not 0 <= size <= EXT4_CACHE_BYTES:
