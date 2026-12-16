@@ -443,3 +443,5 @@ Notes:
 | M411 | Integrate directory creation with reclaimed backing and transactional parent/child allocation planning | [progress note](progress/assembly-m411-progress-info.txt) |
 
 | M412 | Rename regular-file and symlink names while preserving open inode descriptions | [progress note](progress/assembly-m412-progress-info.txt) |
+
+| M413 | Rename directories with ancestry checks, parent link updates and retained descriptors | [progress note](progress/assembly-m413-progress-info.txt) |
