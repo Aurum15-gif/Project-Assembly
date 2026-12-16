@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (M446 multiple-parent tail release)
+## Stage 6 status and next steps (M447 whole-parent removal)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
 runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
@@ -313,7 +313,8 @@ done-when test. Work on the real gaps, in this order:
    validating all parent and leaf reservations. M445 adds one new rightmost
    leaf to the last existing parent when it has room. M446 releases
    mapped tails within the last parent while retaining all parents.
-   Next advance full-parent removal and full-parent growth.
+   M447 removes emptied external parents, reloading the preceding parent
+   as necessary and collapsing the tree when empty. Next advance full-parent growth.
 3. **Processes.** `fork`/`vfork`/`clone` (copy or COW address space, fd table),
    `execve` of a static ELF from ext4 (reuse the Stage 4 loader), `wait4`/
    `waitid`, `exit_group` reaping, real pids, `getppid`.

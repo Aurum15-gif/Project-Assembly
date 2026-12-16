@@ -6142,7 +6142,7 @@ ext4_alloc_prepare:
     je .indexed_ready
     cmp word [rdi + 6], 2
     jne .unsupported
-    ; Earlier parents remain intact during tail release.
+    ; Tail release may remove whole parents from the staged root.
 .indexed_ready:
     cmp word [rdi + 2], 0
     je .bad
@@ -6168,7 +6168,7 @@ ext4_alloc_prepare:
     test eax, eax
     jg .unsupported
     neg eax
-    cmp eax, EXT4_CACHE_BYTES / 4096 + 341
+    cmp eax, EXT4_CACHE_BYTES / 4096 + 1364
     jae .unsupported
     inc eax
     shl eax, 3
@@ -6185,19 +6185,23 @@ ext4_alloc_prepare:
     jne .release_metadata_sectors
     cmp dword [rel ext4_alloc_count], 0
     je .release_metadata_sectors
-    movzx ecx, word [rel ext4_alloc_parent + 2]
+    ; Count all surviving original metadata using the staged bitmap.
+    ; Retain the full original address array for alias checks.
+    xor ecx, ecx
+    lea r8, [rel ext4_alloc_index_blocks]
+    lea r10, [rel ext4_alloc_bitmap]
+    mov r9d, 1364
+.release_remaining_count:
+    mov edx, [r8]
+    test edx, edx
+    jz .release_remaining_next
+    bt dword [r10], edx
+    jnc .release_remaining_next
     inc ecx
-    ; Account for every unchanged earlier parent and its children.
-    lea r8, [rel ext4_alloc_index_blocks + 341 * 8]
-    mov r9d, 1023
-.release_earlier_count:
-    cmp qword [r8], 0
-    je .release_earlier_next
-    inc ecx
-.release_earlier_next:
+.release_remaining_next:
     add r8, 8
     dec r9d
-    jnz .release_earlier_count
+    jnz .release_remaining_count
 .release_metadata_sectors:
     lea eax, [rax + rcx * 8]
 .release_sectors:
@@ -6213,6 +6217,26 @@ ext4_alloc_prepare:
     lea rdi, [rel ext4_alloc_leaf]
     cmp word [rdi + 6], 2
     jne .reload_child
+    ; If the last parent emptied, reload the new rightmost parent.
+    cmp word [rel ext4_alloc_parent + 2], 0
+    jne .reload_parent_ready
+    movzx eax, word [rdi + 2]
+    test eax, eax
+    jz .bad
+    dec eax
+    imul eax, EXT4_EXTENT_SIZE
+    mov esi, [rdi + EXT4_EXT_HEADER_SIZE + rax + 4]
+    lea rdi, [rel ext4_alloc_parent]
+    call ext4_read_block
+    test eax, eax
+    jnz .bad
+    mov eax, [rel ext4_alloc_leaf_seed]
+    lea rdi, [rel ext4_alloc_parent]
+    mov ecx, 4092
+    call ext4_crc32c
+    cmp eax, [rel ext4_alloc_parent + 4092]
+    jne .bad
+.reload_parent_ready:
     lea rdi, [rel ext4_alloc_parent]
 .reload_child:
     movzx eax, word [rdi + 2]
@@ -6810,16 +6834,26 @@ ext4_alloc_prepare:
     lea r8, [rel ext4_alloc_parent + EXT4_EXT_HEADER_SIZE]
     mov qword [r8 + rcx], 0
     mov dword [r8 + rcx + 8], 0
-    mov rcx, [rel ext4_alloc_index_blocks + 340 * 8]
+    ; Identify the current parent through the staged root, not the
+    ; original last-parent reservation slot.
+    movzx ecx, word [rel ext4_alloc_leaf + 2]
+    dec ecx
+    imul ecx, EXT4_EXTENT_SIZE
+    lea r8, [rel ext4_alloc_leaf + EXT4_EXT_HEADER_SIZE]
+    mov ecx, [r8 + rcx + 4]
     mov [rel ext4_alloc_parent_block], rcx
     jmp .checksum_metadata
 .release_empty_parent:
-    ; Removing an entire parent in a multiple-parent tree is deferred.
-    cmp word [rel ext4_alloc_leaf + 2], 1
-    jne .unsupported
     ; No child remains: release the parent only after the inline root is
     ; durable. The parent and all children remain in alias checks.
-    mov rcx, [rel ext4_alloc_index_blocks + 340 * 8]
+    movzx ecx, word [rel ext4_alloc_leaf + 2]
+    test ecx, ecx
+    jz .bad
+    dec ecx
+    imul ecx, EXT4_EXTENT_SIZE
+    lea r8, [rel ext4_alloc_leaf + EXT4_EXT_HEADER_SIZE]
+    add r8, rcx
+    mov ecx, [r8 + 4]
     test rcx, rcx
     jz .bad
     btr dword [rdi], ecx
@@ -6829,6 +6863,12 @@ ext4_alloc_prepare:
     inc word [r12 + EXT4_BG_FREE_BLOCKS_LO]
     inc dword [rbp + EXT4_SB_FREE_BLOCKS_LO]
     mov qword [rel ext4_alloc_parent_block], 0
+    ; Remove the root slot. A later release reloads the preceding parent
+    ; from disk; if none remains, collapse to an empty inline root.
+    mov qword [r8], 0
+    mov dword [r8 + 8], 0
+    dec word [rel ext4_alloc_leaf + 2]
+    jnz .checksum_metadata
 .empty_inline_root:
     push rdi
     lea rdi, [rel ext4_alloc_leaf]
@@ -20163,7 +20203,7 @@ ext4_read_index_blocks:
 ext4_alloc_index_blocks:
     resq 1364
 ext4_release_blocks:
-    resq EXT4_CACHE_BYTES / 4096 + 341
+    resq EXT4_CACHE_BYTES / 4096 + 1364
 ext4_alloc_leaf:
     resb EXT4_EXT_HEADER_SIZE + EXT4_EXTENT_ROOT_MAX * EXT4_EXTENT_SIZE
 ext4_snapshot_free_blocks:

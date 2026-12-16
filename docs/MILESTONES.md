@@ -511,3 +511,5 @@ Notes:
 | M445 | Grow the last existing parent in a multiple-parent depth-two extent tree | [progress note](progress/assembly-m445-progress-info.txt) |
 
 | M446 | Release mapped tails within the last external parent while retaining all parents | [progress note](progress/assembly-m446-progress-info.txt) |
+
+| M447 | Release emptied external parents and collapse a multiple-parent extent tree | [progress note](progress/assembly-m447-progress-info.txt) |
