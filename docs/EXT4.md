@@ -191,8 +191,18 @@ rename update or clear the cookie using both the parent and offset, so equal
 cookies in distinct directories do not alias. Directory relocation copies
 bytes without rebasing child rows. `ext4_canonical_entry` resolves a cookie
 against current RAM backing, checking bounds, inode and record/name length;
-`getcwd` uses it. Unbacked parents still need a streamed canonical-name reader
-before directory mount backing can be deferred.
+`getcwd` uses it for dirty namespaces.
+
+## Streamed canonical names (M489)
+
+`ext4_original_canonical_entry` reads just the original parent's block
+containing a canonical cookie into a caller-owned aligned bounce page.
+It verifies geometry, inode identity, the whole block's records and the
+record boundary and child inode at that cookie. No RAM directory backing
+is needed. Clean getcwd uses this reader under a tracked kernel-root
+switch and consumes the private record after restoring the process root.
+Dirty or uncertain writeback state continues to resolve the RAM cookie;
+mount still reserves directory backing pending streamed reference scans.
 
 ## Path lookup
 

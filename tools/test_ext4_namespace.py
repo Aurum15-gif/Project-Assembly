@@ -15,7 +15,7 @@ from ext4_model import (Ext4MountError, ext4_build_namespace, ext4_read_file_ran
                         ext4_materialize_original, ext4_namespace_inode_referenced,
                         ext4_discover_regular_row, ext4_namespace_lookup, ext4_reclaim_regular_rows,
                         ext4_original_directory_block, ext4_original_directory_validate,
-                        ext4_materialize_directory, ext4_canonical_entry)
+                        ext4_materialize_directory, ext4_canonical_entry, ext4_original_canonical_entry)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -379,6 +379,89 @@ class NamespaceTests(unittest.TestCase):
             check(0, 1, [0, 1, 2])
             del blocks[1]
             check(0, 1, [0, 1])
+
+    def test_streamed_canonical_entry(self):
+        from ext4_model import Ext4Node
+        for size in (1024, 2048, 4096):
+            raw = inode(0o040755, size * 2)
+            block = bytearray(size)
+            struct.pack_into("<IHBB", block, 0, 0, 12, 0, 0)
+            struct.pack_into("<IHBB", block, 12, 11, size - 12, 5, 2)
+            block[20:25] = b"child"
+            blocks = {1: bytes(block)}
+            parent = Ext4Node(2, 2, b"", 0o040755, 0, 0, 2, 8, None,
+                              logical_size=size * 2)
+            child = Ext4Node(11, 2, b"child", 0o040755, 0, 0, 2, 8, None,
+                             logical_size=size, entry_cookie=size + 13)
+            trace = []
+            def read_block(number, logical):
+                trace.append(logical)
+                if logical not in blocks:
+                    raise OSError
+                return blocks[logical]
+            kwargs = dict(block_size=size, inode_count=100, has_filetype=True,
+                          read_inode=lambda number: raw if number == 2 else None,
+                          read_block=read_block)
+            if self.native is not None:
+                record = c.create_string_buffer(raw)
+                native_trace = []
+                @READ_INODE
+                def load(number):
+                    return c.addressof(record) if number == 2 else None
+                @COPY_BLOCK
+                def transfer(pointer, logical, dest):
+                    native_trace.append(logical)
+                    if logical not in blocks:
+                        return -1
+                    if blocks[logical] is None:
+                        return 1
+                    c.memmove(dest, blocks[logical], size)
+                    return 0
+                context = c.create_string_buffer(CONTEXT_SIZE)
+                HEADER.pack_into(context, 0, 0, 0, 0, size, 100, 1, 0,
+                                 c.cast(load, c.c_void_p).value,
+                                 c.cast(transfer, c.c_void_p).value, 0, 128)
+                native_parent = c.create_string_buffer(ROW.pack(
+                    2, 0o040755, 0, 0, 2, size * 2, 8, 0, 0, 0, 2, 1))
+                native = self.library.ext4_original_canonical_entry
+                native.argtypes = [c.c_void_p, c.c_void_p, c.c_void_p]
+                native.restype = c.c_void_p
+                scratch = c.create_string_buffer(8192)
+                dest = (c.addressof(scratch) + 4095) & ~4095
+
+            def check(node, expected, reads):
+                trace.clear()
+                self.assertEqual(ext4_original_canonical_entry(
+                    {2: parent}, node, **kwargs), expected)
+                self.assertEqual(trace, reads)
+                if self.native is not None:
+                    native_trace.clear()
+                    row = c.create_string_buffer(ROW.pack(
+                        node.inode, node.mode, 0, 0, 2, size, 8, 0,
+                        c.addressof(native_parent), node.entry_cookie, 2, 1))
+                    pointer = native(context, row, dest)
+                    self.assertEqual(native_trace, reads)
+                    if expected is None:
+                        self.assertIsNone(pointer)
+                    else:
+                        self.assertEqual(pointer, dest + 12)
+                        self.assertEqual(c.string_at(pointer + 8, len(expected)), expected)
+
+            check(child, b"child", [1])
+            # A stale RAM view is not used by the original-entry reader.
+            parent = replace(parent, data=bytes(size * 2))
+            check(child, b"child", [1])
+            check(replace(child, inode=12), None, [1])
+            check(replace(child, entry_cookie=size + 17), None, [1])
+            check(replace(child, entry_cookie=0), None, [])
+            check(replace(child, entry_cookie=size * 2 + 1), None, [])
+            check(replace(child, entry_cookie=size + 1), None, [1])
+            blocks[1] = bytes(size)
+            check(child, None, [1])
+            blocks[1] = None
+            check(child, None, [1])
+            del blocks[1]
+            check(child, None, [1])
 
     def test_directory_materialization_is_transactional(self):
         for size in (1024, 2048, 4096):

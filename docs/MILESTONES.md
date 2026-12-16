@@ -575,3 +575,4 @@ Notes:
 | M486 | Stream clean directory enumeration and seek validation | [progress note](progress/assembly-m486-progress-info.txt) |
 | M487 | Transactional original directory materialization | [progress note](progress/assembly-m487-progress-info.txt) |
 | M488 | Parent-relative canonical directory entry cookies | [progress note](progress/assembly-m488-progress-info.txt) |
+| M489 | Stream clean canonical directory names for getcwd | [progress note](progress/assembly-m489-progress-info.txt) |
