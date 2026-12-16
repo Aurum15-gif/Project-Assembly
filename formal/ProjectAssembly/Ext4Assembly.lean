@@ -55,7 +55,8 @@ theorem and32_of_mask_lt (left right : Nat)
     (hRight : right < word32Modulus) :
     and32 left right = left &&& right := by
   unfold and32 truncate32 word32Modulus
-  exact Nat.mod_eq_of_lt (Nat.and_lt_two_pow left (by simpa [word32Modulus] using hRight))
+  change right < 2 ^ 32 at hRight
+  exact Nat.mod_eq_of_lt (Nat.and_lt_two_pow left hRight)
 
 theorem sub32_of_no_borrow {left right : Nat}
     (hLeft : left < word32Modulus)
@@ -71,11 +72,12 @@ theorem sub32_of_no_borrow {left right : Nat}
 
 theorem cmovaAfterUnsignedCompare_eq_min (destination source : Nat) :
     cmovaAfterUnsignedCompare destination source = min destination source := by
-  unfold cmovaAfterUnsignedCompare
   by_cases h : destination > source
-  · rw [if_pos h, Nat.min_eq_right (by omega)]
+  · have hMin : min destination source = source := Nat.min_eq_right (by omega)
+    simp [cmovaAfterUnsignedCompare, h, hMin]
   · have hLe : destination ≤ source := by omega
-    rw [if_neg h, Nat.min_eq_left hLe]
+    have hMin : min destination source = destination := Nat.min_eq_left hLe
+    simp [cmovaAfterUnsignedCompare, h, hMin]
 
 theorem supportedDirectoryMask_eq_mod (offset blockSize : Nat)
     (hBlock : blockSize = 1024 ∨ blockSize = 2048 ∨ blockSize = 4096) :
@@ -106,8 +108,12 @@ theorem ext4RemainingInBlockInstructions_refines
   have hBlockLt : blockSize < word32Modulus := by
     rcases hBlock with h | h | h <;> omega
   have hMaskLt : blockSize - 1 < word32Modulus := by omega
-  have hDirectoryLt : directorySize < word32Modulus := by omega
-  have hOffsetLt : offset < word32Modulus := by omega
+  have hDirectoryLt : directorySize < word32Modulus := by
+    change directorySize < 4294967296
+    omega
+  have hOffsetLt : offset < word32Modulus := by
+    change offset < 4294967296
+    omega
   have hMask := supportedDirectoryMask_eq_mod offset blockSize hBlock
   have hAnd : and32 (blockSize - 1) offset = offset % blockSize := by
     rw [and32_of_mask_lt (blockSize - 1) offset hOffsetLt]
