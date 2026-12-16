@@ -213,7 +213,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
             )
             self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(call_log.read_text(encoding="utf-8").strip(),
-                             "build ProjectAssembly")
+                             "build --wfail ProjectAssembly")
 
     def test_formal_check_runs_unchecked_proof_fixture_after_build(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
@@ -241,7 +241,7 @@ class NativeValidationWorkflowTests(unittest.TestCase):
             self.assertEqual(result.returncode, 0, result.stdout + result.stderr)
             self.assertEqual(
                 call_log.read_text(encoding="utf-8").splitlines(),
-                ["lake build ProjectAssembly", "python3 tools/formal_audit_fixture.py"],
+                ["lake build --wfail ProjectAssembly", "python3 tools/formal_audit_fixture.py"],
             )
 
     def test_formal_project_root_imports_ext4_dirent_and_sources_have_no_shortcuts(self) -> None:

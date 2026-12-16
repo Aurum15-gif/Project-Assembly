@@ -594,3 +594,4 @@ Notes:
 | M505 | Prove ext4 FILETYPE and legacy name-length decoding refinement | [progress note](progress/assembly-m505-progress-info.txt) |
 | M506 | Prove ext4 record-length geometry refinement | [progress note](progress/assembly-m506-progress-info.txt) |
 | M507 | Prove ext4 name-byte scanning refinement | [progress note](progress/assembly-m507-progress-info.txt) |
+| M508 | Prove active inode/type guards and compose the one-record validator | [progress note](progress/assembly-m508-progress-info.txt) |
