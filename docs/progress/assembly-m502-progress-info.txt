@@ -42,3 +42,10 @@ entire sequence of mocked API responses as one queue item rather than separate
 responses. The script correctly made the additional check-runs request; the
 test fixtures now enqueue pull-request, proof-check, and merge responses
 separately. Fresh full validation is required.
+
+Second M502 CI run 49906959753: Lean build and axiom audit passed; the
+native build, all host regression groups, UEFI/QEMU boot, ext4, init-script,
+CPL3, NMI, machine-check, and double-fault checks passed. The aggregate-check
+test then failed because tools/test_check_groups.py still expected only the
+five pre-formal groups. Its expected prerequisite list now includes
+formal-check. A fresh full run is required.
