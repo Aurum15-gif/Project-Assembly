@@ -8558,11 +8558,14 @@ kernel_user_exit_handler:
     test eax, eax
     jz .sys_ret_ebadf
     and eax, LINUX_FD_TYPE_MASK
-    test eax, LINUX_FD_EXT4_READ | LINUX_FD_EXT4_DIR
+    test eax, LINUX_FD_EXT4_READ
     jnz .sys_fadvise64_ext4
+    test eax, LINUX_FD_EVENTFD
+    jnz .sys_dup_einval
     test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jnz .sys_positional_io_espipe
+    test eax, LINUX_FD_EXT4_DIR
     jz .sys_dup_einval
-    jmp .sys_lseek
 .sys_fadvise64_ext4:
     mov rax, [rbx + IRQ_FRAME_RSI_OFFSET]
     test rax, rax
@@ -10152,7 +10155,13 @@ kernel_user_exit_handler:
     test eax, eax
     jz .sys_ret_ebadf
     and eax, LINUX_FD_TYPE_MASK
-    test eax, LINUX_FD_EXT4_READ | LINUX_FD_EXT4_DIR
+    test eax, LINUX_FD_EXT4_READ
+    jnz .sys_ret_zero
+    test eax, LINUX_FD_EVENTFD
+    jnz .sys_dup_einval
+    test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jnz .sys_dup_einval
+    test eax, LINUX_FD_EXT4_DIR
     jnz .sys_ret_zero
     jmp .sys_dup_einval
 
@@ -10285,8 +10294,15 @@ kernel_user_exit_handler:
     test eax, eax
     jz .sys_ret_ebadf
     and eax, LINUX_FD_TYPE_MASK
+    test eax, LINUX_FD_EXT4_READ
+    jnz .sys_fchdir_notdir
+    test eax, LINUX_FD_EVENTFD
+    jnz .sys_fchdir_notdir
+    test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jnz .sys_fchdir_notdir
     test eax, LINUX_FD_EXT4_DIR
     jnz .sys_ret_zero
+.sys_fchdir_notdir:
     mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOTDIR
     xor eax, eax
     jmp .user_exit_return
@@ -12144,8 +12160,13 @@ kernel_user_exit_handler:
     test eax, eax
     jz .sys_ret_ebadf
     and eax, LINUX_FD_TYPE_MASK
-    test eax, LINUX_FD_EXT4_READ | LINUX_FD_EXT4_DIR
+    test eax, LINUX_FD_EXT4_READ
     jnz .sys_fchown_rofs
+    test eax, LINUX_FD_EVENTFD | LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jnz .sys_fchown_not_ext4
+    test eax, LINUX_FD_EXT4_DIR
+    jnz .sys_fchown_rofs
+.sys_fchown_not_ext4:
     mov eax, [rbx + IRQ_FRAME_RSI_OFFSET]
     and eax, [rbx + IRQ_FRAME_RDX_OFFSET]
     cmp eax, -1
@@ -12158,7 +12179,11 @@ kernel_user_exit_handler:
     test eax, eax
     jz .sys_ret_ebadf
     and eax, LINUX_FD_TYPE_MASK
-    test eax, LINUX_FD_EXT4_READ | LINUX_FD_EXT4_DIR
+    test eax, LINUX_FD_EXT4_READ
+    jnz .sys_fchown_rofs
+    test eax, LINUX_FD_EVENTFD | LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jnz .sys_getrlimit_eperm
+    test eax, LINUX_FD_EXT4_DIR
     jnz .sys_fchown_rofs
     jmp .sys_getrlimit_eperm
 .sys_fchown_rofs:
