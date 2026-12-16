@@ -4,3 +4,4 @@ import ProjectAssembly.Ext4Assembly
 import ProjectAssembly.Ext4AssemblyHeader
 import ProjectAssembly.Ext4AssemblyRecordLength
 import ProjectAssembly.Ext4AssemblyNameBytes
+import ProjectAssembly.Ext4AssemblyActiveMetadata
