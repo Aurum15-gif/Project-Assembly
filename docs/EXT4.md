@@ -790,3 +790,19 @@ an actual checksummed two-child fixture, appends beyond a hole, and checks
 root and earlier leaf bytes, mapping, data, bitmap, counts and e2fsck.
 Multi-child release, deeper mutation, tree splits, unwritten extents and
 crash atomicity remain unsupported.
+
+## M435 multi-child indexed tail release
+
+A checked depth-one root with multiple children now supports cross-block
+shrink when the rightmost leaf's first mapped block remains. Authenticate
+all children and their EOF bounds, stage only the rightmost leaf, check all
+child reservations and aliases with released or retained data and inode
+blocks, and account for every leaf in inode sector bounds. The existing
+inode/leaf-before-free publication order applies; earlier leaves and the
+root remain byte-identical. Reject shrinking past the rightmost key before
+any publication. The model covers sparse/fragmented release, hole-only
+shrink, rejection of child removal, and malformed reservations. The QEMU
+two-child fixture appends across a hole then shrinks to two data blocks,
+checking retained bytes, zero tail, rightmost checksum, sibling/root,
+sector/free counts, bitmap and e2fsck. Child removal, deeper mutations,
+tree splits, unwritten extents and crash atomicity remain unsupported.

@@ -2289,25 +2289,37 @@ class BootstrapSyscallState:
                     # Skip holes; only mapped blocks consume a release slot.
                     tail = tuple(p for p in physical[blocks:] if p is not None)
                     leaf = self.snapshot_disk_index_leaves.get(ino)
+                    rightmost_key = 0
                     if isinstance(leaf, tuple):
-                        return unsupported()
+                        if not 2 <= len(leaf) <= 4:
+                            return unsupported()
+                        keys = [key for key, _ in leaf]
+                        if keys != sorted(set(keys)) or any(
+                                key < 0 or key >= len(physical) or physical[key] is None for key in keys):
+                            return bad()
+                        if any(p is not None for p in physical[:keys[0]]):
+                            return bad()
+                        rightmost_key = keys[-1]
+                        if blocks <= rightmost_key:
+                            return unsupported()
+                        children = tuple(b for _, b in leaf)
+                    else:
+                        children = () if leaf is None else (leaf,)
                     if (block_size != 4096 or
                             (tail and (self.snapshot_disk_free_blocks is None
                                        or allocation_inode is not None))):
                         return unsupported()
-                    if leaf is not None:
-                        if (leaf <= 1 or leaf in physical or not any(p is not None for p in physical)
-                                or leaf_addresses.count(leaf) != 1
-                                or leaf not in self.snapshot_disk_blocks
-                                or (self.snapshot_disk_free_blocks is not None
-                                    and leaf in self.snapshot_disk_free_blocks)):
-                            return bad()
+                    if any(b <= 1 or b in physical or not any(p is not None for p in physical)
+                           or leaf_addresses.count(b) != 1 or b not in self.snapshot_disk_blocks
+                           or (self.snapshot_disk_free_blocks is not None
+                               and b in self.snapshot_disk_free_blocks) for b in children):
+                        return bad()
                     runs = sum(p is not None and
-                               (i == 0 or physical[i - 1] is None or physical[i - 1] + 1 != p)
-                               for i, p in enumerate(physical))
+                               (i == rightmost_key or physical[i - 1] is None or physical[i - 1] + 1 != p)
+                               for i, p in enumerate(physical) if i >= rightmost_key)
                     if runs > (340 if leaf is not None else 4):
                         return unsupported()
-                    if node.blocks < 8 * (len(tail) + (leaf is not None)):
+                    if node.blocks < 8 * (len(tail) + len(children)):
                         return bad()
                     for block in reversed(tail):
                         if (block <= 1 or block in self.snapshot_disk_free_blocks
@@ -2316,7 +2328,7 @@ class BootstrapSyscallState:
                                 or block in released):
                             return bad()
                         released.add(block)
-                    if leaf is not None and not any(p is not None for p in physical[:blocks]):
+                    if isinstance(leaf, int) and not any(p is not None for p in physical[:blocks]):
                         if leaf in seen or leaf in released:
                             return bad()
                         released.add(leaf)

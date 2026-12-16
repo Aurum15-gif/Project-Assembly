@@ -303,23 +303,37 @@ def main() -> None:
         final = multi_disk.read_bytes()
         if (final[pos + 0x28:pos + 0x28 + 60] != data[pos + 0x28:pos + 0x28 + 60]
                 or final[leaf * BLOCK_SIZE:(leaf + 1) * BLOCK_SIZE] != data[leaf * BLOCK_SIZE:(leaf + 1) * BLOCK_SIZE]
-                or struct.unpack_from("<I", final, pos + 0x1c)[0] != 56):
-            raise RuntimeError("multi-child append changed the root, earlier leaf or sector accounting")
+                or struct.unpack_from("<I", final, pos + 0x1c)[0] != 32):
+            raise RuntimeError("multi-child release changed the root, earlier leaf or sector accounting")
         result = subprocess.run(["debugfs", "-R", f"cat {path}", str(multi_disk)],
                                 check=True, capture_output=True, timeout=15)
-        expected = (b"A" * BLOCK_SIZE + b"B" * BLOCK_SIZE + b"end").ljust(20478, b"\0") + b"XY12"
+        expected = b"A" * BLOCK_SIZE + b"BB"
         if result.stdout != expected:
-            raise RuntimeError("multi-child append data mismatch")
-        added = [mapping(multi_disk, i) for i in (4, 5)]
-        if ([mapping(multi_disk, i) for i in range(3)] != old_blocks
-                or mapping(multi_disk, 3) or not all(added)
+            raise RuntimeError("multi-child release data mismatch")
+        added = [b for b in range(2, total)
+                 if not data[bitmap_start + b // 8] & (1 << (b % 8))][:2]
+        if ([mapping(multi_disk, i) for i in range(2)] != old_blocks[:2]
+                or any(mapping(multi_disk, i) for i in range(2, 6))
+                or len(added) != 2
                 or len(set(added + old_blocks + [leaf, second])) != 7
-                or any(allocated(multi, b) or not allocated(multi_disk, b) for b in added)
-                or not all(allocated(multi_disk, b) for b in [leaf, second])
-                or free_blocks(multi_disk) != free_blocks(multi) - 2):
-            raise RuntimeError("multi-child append mapping or allocation metadata mismatch")
+                or any(allocated(multi_disk, b) for b in added + old_blocks[2:])
+                or not all(allocated(multi_disk, b) for b in old_blocks[:2] + [leaf, second])
+                or free_blocks(multi_disk) != free_blocks(multi) + 1):
+            raise RuntimeError("multi-child release mapping or allocation metadata mismatch")
+        right = final[second * BLOCK_SIZE:(second + 1) * BLOCK_SIZE]
+        if (struct.unpack_from("<HHHH", right) != (0xF30A, 1, 340, 0)
+                or struct.unpack_from("<IHHI", right, 12) != (1, 1, 0, old_blocks[1])
+                or struct.unpack_from("<I", right, 4092)[0] != crc32c(inode_seed, right[:4092])):
+            raise RuntimeError("rightmost retained leaf mapping or checksum mismatch")
+        with multi_disk.open("rb") as stream:
+            for block, contents in ((added[0], b"\0" * (BLOCK_SIZE - 2) + b"XY"),
+                                    (added[1], b"12" + b"\0" * (BLOCK_SIZE - 2)),
+                                    (old_blocks[1], b"BB" + b"\0" * (BLOCK_SIZE - 2))):
+                stream.seek(block * BLOCK_SIZE)
+                if stream.read(BLOCK_SIZE) != contents:
+                    raise RuntimeError("multi-child append initialization or retained tail mismatch")
         subprocess.run(["e2fsck", "-fn", str(multi_disk)], check=True, timeout=30, capture_output=True)
-        print("M434 multi-child rightmost append, preserved sibling, bitmap, counters and filesystem check passed")
+        print("M435 multi-child rightmost append and release, preserved sibling, bitmap, counters and filesystem check passed")
         if args.writeback_only:
             return
         with image.open("r+b") as stream:
