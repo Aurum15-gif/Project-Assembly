@@ -7,6 +7,7 @@ default rel
 extern ext4_validate_directory
 extern ext4_directory_stream_lookup
 global ext4_namespace_find
+global ext4_canonical_entry
 global ext4_namespace_build
 global ext4_namespace_build_lazy
 global ext4_namespace_build_sparse
@@ -43,6 +44,54 @@ ext4_namespace_find:
 .miss:
     xor eax, eax
 .found:
+    ret
+
+; RDI=row. Resolve its canonical entry against the current parent backing.
+; RAX=record address or zero. The cookie is independent of the arena address;
+; only this RAM consumer needs backing. Root and detached names have no cookie.
+ext4_canonical_entry:
+    mov rax, [rdi + EXT4_NODE.entry_cookie]
+    test rax, rax
+    jz .bad
+    dec rax
+    test eax, 3
+    jnz .bad
+    mov rdx, [rdi + EXT4_NODE.parent]
+    test rdx, rdx
+    jz .bad
+    cmp dword [rdx + EXT4_NODE.kind], 2
+    jne .bad
+    mov ecx, [rdx + EXT4_NODE.size]
+    sub rcx, rax
+    jc .bad
+    cmp rcx, 8
+    jb .bad
+    mov rdx, [rdx + EXT4_NODE.data]
+    test rdx, rdx
+    jz .bad
+    add rax, rdx
+    jc .bad
+    mov edx, [rdi + EXT4_NODE.inode]
+    test edx, edx
+    jz .bad
+    cmp [rax], edx
+    jne .bad
+    movzx edx, word [rax + 4]
+    cmp edx, 8
+    jb .bad
+    test edx, 3
+    jnz .bad
+    cmp rdx, rcx
+    ja .bad
+    sub edx, 8
+    movzx ecx, byte [rax + 6]
+    test ecx, ecx
+    jz .bad
+    cmp ecx, edx
+    ja .bad
+    ret
+.bad:
+    xor eax, eax
     ret
 
 ; Resolve a NUL-terminated path against a published namespace.
@@ -709,7 +758,10 @@ ext4_discover_regular_row:
     inc dword [rsp + 24]
     cmp qword [rsp + 8], 0
     jne .canonical
-    mov [rsp + 8], r8
+    mov rax, r8
+    sub rax, [r15 + EXT4_NODE.data]
+    inc rax
+    mov [rsp + 8], rax
     mov [rsp + 16], r15
 .canonical:
     cmp r15, r13
@@ -748,7 +800,7 @@ ext4_discover_regular_row:
     rep stosq
     mov [r15 + EXT4_NODE.inode], r14d
     mov rax, [rsp + 8]
-    mov [r15 + EXT4_NODE.entry], rax
+    mov [r15 + EXT4_NODE.entry_cookie], rax
     mov rax, [rsp + 16]
     mov [r15 + EXT4_NODE.parent], rax
     mov eax, [rsp + 24]
@@ -1044,7 +1096,10 @@ ext4_namespace_queue:
     mov edx, [r14]
     mov [rax + EXT4_NODE.inode], edx
     mov [rax + EXT4_NODE.parent], r13
-    mov [rax + EXT4_NODE.entry], r14
+    mov rdx, r14
+    sub rdx, [r13 + EXT4_NODE.data]
+    inc rdx
+    mov [rax + EXT4_NODE.entry_cookie], rdx
     mov [rax + EXT4_NODE.kind], ebx
     mov dword [rax + EXT4_NODE.references], 1
     jmp .next

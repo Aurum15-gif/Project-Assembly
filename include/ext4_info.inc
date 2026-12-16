@@ -138,7 +138,7 @@ struc EXT4_NODE
     .blocks:         resq 1
     .data:           resq 1
     .parent:         resq 1    ; root points to itself
-    .entry:          resq 1    ; first dirent, NULL for root
+    .entry_cookie:   resq 1    ; canonical parent-relative byte offset + 1; 0 absent
     .kind:           resd 1    ; ext4 type, verified against i_mode
     .references:     resd 1    ; directory entries, excluding dot and dot-dot
 endstruc

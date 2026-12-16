@@ -84,6 +84,7 @@ class Ext4Node:
     mtime: tuple[int, int] = (0, 0)
     ctime: tuple[int, int] = (0, 0)
     logical_size: int | None = None
+    entry_cookie: int = 0  # parent-relative byte offset + 1, or no canonical name
 
     @property
     def kind(self) -> int:
@@ -157,12 +158,12 @@ def ext4_build_namespace(
     if (block_size not in (1024, 2048, 4096) or not 2 <= inode_count <= 0xFFFFFFFF
             or not 0 <= capacity <= EXT4_CACHE_BYTES or not isinstance(has_filetype, bool)):
         raise Ext4MountError(1)
-    queue = [(2, 2, b"")]
+    queue = [(2, 2, b"", 0)]
     expected_kind = {2: 2}
     links = {2: 1}
     result = {}
     used = 0
-    for ino, parent, name in queue:
+    for ino, parent, name, cookie in queue:
         raw = read_inode(ino)
         if raw is None or len(raw) < 128:
             raise Ext4MountError(2)
@@ -186,7 +187,7 @@ def ext4_build_namespace(
         if (lazy_regular or sparse_regular) and kind == 1:
             result[ino] = Ext4Node(ino, parent, name, mode, uid | high_uid << 16,
                                    gid | high_gid << 16, nlink, blocks, None,
-                                   atime, mtime, ctime, size)
+                                   atime, mtime, ctime, size, cookie)
             continue
         count = (size + block_size - 1) // block_size
         if kind == 2 and (links[ino] != 1 or size % block_size or count < 1):
@@ -224,7 +225,8 @@ def ext4_build_namespace(
         if kind == 7 and b"\x00" in data:
             raise Ext4MountError(6)
         result[ino] = Ext4Node(ino, parent, name, mode, uid | high_uid << 16,
-                               gid | high_gid << 16, nlink, blocks, data, atime, mtime, ctime)
+                               gid | high_gid << 16, nlink, blocks, data, atime, mtime, ctime,
+                               entry_cookie=cookie)
         if kind != 2:
             continue
         try:
@@ -235,7 +237,7 @@ def ext4_build_namespace(
         if (len(rows) < 2 or rows[0][1::2] != (ino, b".") or rows[1][1::2] != (parent, b"..")
                 or rows[0][2] not in (0, 2) or rows[1][2] not in (0, 2)):
             raise Ext4MountError(5)
-        for _, number, dtype, child in rows[2:]:
+        for offset, number, dtype, child in rows[2:]:
             if number == 0:
                 continue
             if child in (b".", b".."):
@@ -254,7 +256,7 @@ def ext4_build_namespace(
                     raise Ext4MountError(3)
             if len(queue) == EXT4_CACHE_MAX_NODES:
                 raise Ext4MountError(3)
-            queue.append((number, ino, child))
+            queue.append((number, ino, child, offset + 1))
             expected_kind[number] = dtype
             links[number] = 1
     if sparse_regular:
@@ -272,6 +274,20 @@ def ext4_build_namespace(
                 elif dtype and dtype != result[number].kind:
                     raise Ext4MountError(5)
     return result
+
+
+def ext4_canonical_entry(nodes, node):
+    """Resolve a canonical cookie against the current RAM parent."""
+    parent = nodes.get(node.parent)
+    offset = node.entry_cookie - 1
+    if (parent is None or parent.kind != 2 or parent.data is None
+            or offset < 0 or offset & 3 or offset + 8 > len(parent.data)):
+        return None
+    ino, length, name_length, _ = struct.unpack_from("<IHBB", parent.data, offset)
+    if (not ino or ino != node.inode or length < 8 or length & 3
+            or offset + length > len(parent.data) or not 0 < name_length <= length - 8):
+        return None
+    return parent.data[offset + 8:offset + 8 + name_length]
 
 
 def ext4_namespace_inode_referenced(nodes, number, *, block_size=4096):
@@ -595,7 +611,7 @@ def ext4_discover_regular_row(nodes, parent, number, *, read_inode,
         for node in nodes.values():
             if node.kind != 2:
                 continue
-            for _, ino, dtype, name in ext4_directory_records(
+            for offset, ino, dtype, name in ext4_directory_records(
                     node.data, len(node.data), block_size=block_size,
                     has_filetype=has_filetype, inode_count=inode_count):
                 if ino != number:
@@ -603,7 +619,7 @@ def ext4_discover_regular_row(nodes, parent, number, *, read_inode,
                 if dtype not in (0, 1):
                     return None
                 if canonical is None:
-                    canonical = node.inode, name
+                    canonical = node.inode, name, offset + 1
                 in_parent |= node.inode == parent
         if not in_parent:
             return None
@@ -625,7 +641,7 @@ def ext4_discover_regular_row(nodes, parent, number, *, read_inode,
         ctime = ext4_inode_time(raw, 12, 0x84)
         return Ext4Node(number, canonical[0], canonical[1], mode,
                         uid | high_uid << 16, gid | high_gid << 16, nlink,
-                        blocks, None, atime, mtime, ctime, size)
+                        blocks, None, atime, mtime, ctime, size, canonical[2])
     except (ValueError, OSError):
         return None
 

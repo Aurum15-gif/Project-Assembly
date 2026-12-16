@@ -1,6 +1,7 @@
 """Load raw inode records using the model and the kernel's NASM builder."""
 
 import ctypes as c
+from dataclasses import replace
 from pathlib import Path
 import platform
 import shutil
@@ -14,7 +15,7 @@ from ext4_model import (Ext4MountError, ext4_build_namespace, ext4_read_file_ran
                         ext4_materialize_original, ext4_namespace_inode_referenced,
                         ext4_discover_regular_row, ext4_namespace_lookup, ext4_reclaim_regular_rows,
                         ext4_original_directory_block, ext4_original_directory_validate,
-                        ext4_materialize_directory)
+                        ext4_materialize_directory, ext4_canonical_entry)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -150,8 +151,31 @@ class NamespaceTests(unittest.TestCase):
                 self.assertEqual(row[7], 0)
             else:
                 self.assertEqual(c.string_at(row[7], len(node.data)), node.data)
+            self.assertEqual(row[9], node.entry_cookie)
+            self.assertEqual(ext4_canonical_entry(nodes, node), node.name or None)
+            canonical = self.library.ext4_canonical_entry
+            canonical.argtypes = [c.c_void_p]
+            canonical.restype = c.c_void_p
+            pointer = c.addressof(context) + HEADER.size + ROW.size * index
+            entry = canonical(pointer)
             if node.name:
-                self.assertEqual(c.string_at(row[9] + 8, len(node.name)), node.name)
+                self.assertEqual(c.string_at(entry + 8, len(node.name)), node.name)
+                # Relocate the parent's bytes without modifying child metadata.
+                parent = row[8]
+                old = c.c_uint64.from_address(parent + 32)
+                parent_size = c.c_uint32.from_address(parent + 20).value
+                relocated = c.create_string_buffer(c.string_at(old.value, parent_size))
+                previous = old.value
+                old.value = c.addressof(relocated)
+                try:
+                    self.assertEqual(canonical(pointer), old.value + row[9] - 1)
+                    self.assertEqual(c.string_at(canonical(pointer) + 8, len(node.name)), node.name)
+                    old.value = 0
+                    self.assertIsNone(canonical(pointer))
+                finally:
+                    old.value = previous
+            else:
+                self.assertIsNone(entry)
         return nodes
 
     def test_sparse_mount_more_regular_inodes_than_rows(self):
@@ -204,7 +228,10 @@ class NamespaceTests(unittest.TestCase):
         scratch = c.create_string_buffer(8192)
         out = c.c_uint64()
         self.assertEqual(lookup(context, root, b"/f11", 32, scratch, c.byref(out), None), 0)
-        self.assertEqual(ROW.unpack(c.string_at(out.value, ROW.size))[0], 11)
+        discovered = ROW.unpack(c.string_at(out.value, ROW.size))
+        self.assertEqual(discovered[0], 11)
+        self.assertEqual(discovered[9], nodes[11].entry_cookie)
+        self.assertEqual(discovered[9], 25)
         self.assertEqual(HEADER.unpack_from(context)[-2], 2)
         self.assertEqual(lookup(context, root, b"/f210", 32, scratch, c.byref(out), None), 5)
         self.assertEqual(HEADER.unpack_from(context)[-2], 2)
@@ -667,6 +694,22 @@ class NamespaceTests(unittest.TestCase):
             struct.pack_into("<I", raw, 108, limit >> 32)
             check(limit - 1, 3, None, [])
             check(limit, 1, None, [])
+
+    def test_canonical_cookie_invalid_and_parent_relative(self):
+        for size in (1024, 2048, 4096):
+            records = {2: inode(0o040755, size), 11: inode(0o040755, size),
+                       12: inode(0o100644, 0)}
+            blocks = {(2, 0): directory(2, 2, (11, b"dir", 2), size=size),
+                      (11, 0): directory(11, 2, (12, b"file", 1), size=size)}
+            nodes = self.mount(records, blocks, size=size, lazy=True)
+            self.assertEqual(nodes[11].entry_cookie, nodes[12].entry_cookie)
+            self.assertEqual(ext4_canonical_entry(nodes, nodes[12]), b"file")
+            for cookie in (0, 2, size + 1):
+                self.assertIsNone(ext4_canonical_entry(
+                    nodes, replace(nodes[12], entry_cookie=cookie)))
+            self.assertIsNone(ext4_canonical_entry(nodes, replace(nodes[12], parent=2)))
+            self.assertIsNone(ext4_canonical_entry(
+                {**nodes, 11: replace(nodes[11], data=None)}, nodes[12]))
 
     def test_nested_sparse_hard_links_and_fast_symlink(self):
         for size in (1024, 2048, 4096):
