@@ -7232,7 +7232,9 @@ ext4_snapshot_sync:
     jnz .bad
     jmp .resize_checksum
 .preflight_inline_link:
-    ; Only an ordinary fast symlink, with its original target intact.
+    ; Ordinary fast or single-block extent-backed symlink, target intact.
+    cmp dword [r14 + EXT4_INODE_FLAGS], EXT4_EXTENTS_FL
+    je .preflight_block_link
     cmp dword [r14 + EXT4_INODE_FLAGS], 0
     jne .unsupported_saved
     cmp dword [r14 + EXT4_INODE_BLOCKS_LO], 0
@@ -7255,6 +7257,52 @@ ext4_snapshot_sync:
     lea rsi, [r14 + EXT4_INODE_BLOCK]
     mov rdi, [rbp + EXT4_NODE.data]
     mov ecx, eax
+    cld
+    repe cmpsb
+    jne .bad
+    jmp .resize_checksum
+.preflight_block_link:
+    ; One initialized extent covering exactly logical block zero.
+    cmp word [r14 + EXT4_INODE_BLOCK + 6], 0
+    jne .unsupported_saved
+    cmp word [r14 + EXT4_INODE_BLOCK + 2], 1
+    jne .unsupported_saved
+    cmp dword [r14 + EXT4_INODE_BLOCK + 12], 0
+    jne .unsupported_saved
+    cmp word [r14 + EXT4_INODE_BLOCK + 16], 1
+    jne .unsupported_saved
+    cmp word [r14 + EXT4_INODE_BLOCKS_HI], 0
+    jne .unsupported_saved
+    mov eax, [rel ext4_block_size]
+    shr eax, 9
+    cmp [r14 + EXT4_INODE_BLOCKS_LO], eax
+    jne .unsupported_saved
+    cmp dword [r14 + EXT4_INODE_SIZE_HI], 0
+    jne .bad
+    mov eax, [r14 + EXT4_INODE_SIZE_LO]
+    cmp eax, 60
+    jbe .unsupported_saved
+    cmp eax, [rel ext4_block_size]
+    ja .unsupported_saved
+    cmp eax, [rbp + EXT4_NODE.size]
+    jne .bad
+    test word [r14 + EXT4_INODE_MODE], 0o7000
+    jnz .unsupported_saved
+    test dword [rbp + EXT4_NODE.mode], 0o7000
+    jnz .unsupported_saved
+    mov rdi, r14
+    xor esi, esi
+    call ext4_inode_map_block
+    test rax, rax
+    jle .bad
+    mov rsi, rax
+    lea rdi, [rel ext4_data_block]
+    call ext4_read_block
+    test eax, eax
+    jnz .bad
+    lea rsi, [rel ext4_data_block]
+    mov rdi, [rbp + EXT4_NODE.data]
+    mov ecx, [rbp + EXT4_NODE.size]
     cld
     repe cmpsb
     jne .bad

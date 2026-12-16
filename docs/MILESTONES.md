@@ -525,3 +525,5 @@ Notes:
 | M452 | Persist ordinary directory ownership | [progress note](progress/assembly-m452-progress-info.txt) |
 
 | M453 | Persist inline symlink ownership | [progress note](progress/assembly-m453-progress-info.txt) |
+
+| M454 | Persist single-block symlink ownership | [progress note](progress/assembly-m454-progress-info.txt) |
