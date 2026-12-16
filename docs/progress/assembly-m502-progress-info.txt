@@ -74,3 +74,21 @@ equality guard (which permits detached zero-count rows), and the local
 workflow tests should exercise make check behavior rather than inspect YAML
 text. The follow-up branch now makes those corrections. M503 remains focused
 on NASM refinement and path-depth-aware reservation under cache pressure.
+
+The latest review also rejected the remaining source-token scan for
+`sorry`/ `admit`/ `native_decide`. It has been replaced with an executable
+negative fixture: Lean compiles a temporary theorem using `sorry`, emits
+`sorryAx`, and the formal-check policy must reject that output. The fixture
+runs after the real project build in both `make formal-check` and the required
+Lean workflow job. A new validation run is required.
+
+Fifth M502 validation run 49909087573 passed on the rebased follow-up
+head: native build/link, all UEFI/QEMU and ext4 fixtures, CPL3 negative tests,
+NMI, machine-check, double-fault, Lean build and the 220-declaration axiom
+audit all succeeded. PR #426 was automatically merged.
+
+Sixth M502 run 49909884355 did not dispatch jobs: the new negative-fixture
+step had been inserted before the Lean action's `with` block, making the
+workflow YAML invalid. No native or Lean tests ran on that push. The action's
+configuration is now correctly nested under its own step, and the negative
+fixture step follows it. PR #427 will run the complete validation again.
