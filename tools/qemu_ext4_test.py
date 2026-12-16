@@ -130,13 +130,13 @@ def main() -> None:
         # READY requires that probe to return normally as well as mount success.
         boot(image, "nested", inodes=6)
         # Inspect the QEMU-owned disk copy, not the original fixture. The
-        # CPL3 appends one initialized block and publishes its allocation.
+        # CPL3 appends two initialized blocks in a single sync.
         disk = nvme_image_path(BUILD / "ext4-test" / "nested")
         result = subprocess.run(
             ["debugfs", "-R", "cat /lost+found/nested/payload", str(disk)],
             check=True, capture_output=True, timeout=15,
         )
-        expected = b"A" * BLOCK_SIZE + b"B" * BLOCK_SIZE + b"end" + b"\0" * (BLOCK_SIZE - 1) + b"X"
+        expected = b"A" * BLOCK_SIZE + b"B" * BLOCK_SIZE + b"end" + b"\0" * (2 * BLOCK_SIZE - 5) + b"XY12"
         if result.stdout != expected:
             raise RuntimeError("nested mapped-file disk readback differs from expected bytes")
         path = "/lost+found/nested/payload"
@@ -148,21 +148,27 @@ def main() -> None:
             return int(result.stdout)
         if [mapping(disk, i) for i in range(3)] != [mapping(image, i) for i in range(3)]:
             raise RuntimeError("sparse growth changed the original physical mapping")
-        new_block = mapping(disk, 3)
-        if new_block <= 0 or mapping(image, 3) != 0:
-            raise RuntimeError("initialized extent allocation missing")
+        new_blocks = [mapping(disk, i) for i in (3, 4)]
+        if min(new_blocks) <= 0 or len(set(new_blocks)) != 2 or any(mapping(image, i) for i in (3, 4)):
+            raise RuntimeError("two distinct initialized extent allocations missing")
         def free_blocks(volume):
             with volume.open("rb") as stream:
                 stream.seek(1024 + 12)
                 return struct.unpack("<I", stream.read(4))[0]
-        if free_blocks(disk) != free_blocks(image) - 1:
-            raise RuntimeError("allocation did not consume exactly one free block")
+        if free_blocks(disk) != free_blocks(image) - 2:
+            raise RuntimeError("allocation did not consume exactly two free blocks")
         with disk.open("rb") as stream:
-            stream.seek(new_block * BLOCK_SIZE)
-            if stream.read(BLOCK_SIZE) != b"\0\0X" + b"\0" * (BLOCK_SIZE - 3):
-                raise RuntimeError("new block was not initialized through its tail")
+            for block, contents in zip(new_blocks, (b"\0" * (BLOCK_SIZE - 2) + b"XY",
+                                                     b"12" + b"\0" * (BLOCK_SIZE - 2))):
+                stream.seek(block * BLOCK_SIZE)
+                if stream.read(BLOCK_SIZE) != contents:
+                    raise RuntimeError("new block was not initialized through its tail")
+        # The fixture's first free blocks are consecutive; debugfs exposes
+        # their physical mapping and e2fsck verifies the published extent leaf.
+        if new_blocks[1] != new_blocks[0] + 1:
+            raise RuntimeError("fixture did not exercise adjacent allocation")
         subprocess.run(["e2fsck", "-fn", str(disk)], check=True, timeout=30, capture_output=True)
-        print("M426 initialized extent allocation, counters, zero tail and filesystem check passed")
+        print("M427 multi-block allocation, counters, initialized tails and filesystem check passed")
         if args.writeback_only:
             return
         with image.open("r+b") as stream:

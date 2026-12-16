@@ -3277,7 +3277,7 @@ kernel_elf64_test_image:
     syscall
     test eax, eax
     jnz .bad_nested_file
-    cmp qword [rsp + 0x30], 12291
+    cmp qword [rsp + 0x30], 16386
     jne .bad_nested_file
     ; NULL pathname + AT_EMPTY_PATH must write the descriptor's actual stat.
     mov edi, r14d
@@ -3289,7 +3289,7 @@ kernel_elf64_test_image:
     syscall
     test eax, eax
     jnz .bad_nested_file
-    cmp qword [rsp + 0x30], 12291
+    cmp qword [rsp + 0x30], 16386
     jne .bad_nested_file
     ; Read across the new extent boundary, clipping at EOF.
     mov edi, r14d
@@ -3297,7 +3297,7 @@ kernel_elf64_test_image:
     mov edx, LINUX_SEEK_END
     mov eax, LINUX_SYS_LSEEK
     syscall
-    cmp rax, 12286
+    cmp rax, 16381
     jne .bad_nested_file
     mov edi, r14d
     mov rsi, rsp
@@ -3306,9 +3306,9 @@ kernel_elf64_test_image:
     syscall
     cmp eax, 5
     jne .bad_nested_file
-    cmp dword [rsp], 0
+    cmp dword [rsp], 0x31595800
     jne .bad_nested_file
-    cmp byte [rsp + 4], 'X'
+    cmp byte [rsp + 4], '2'
     jne .bad_nested_file
     mov edi, r14d
     mov eax, LINUX_SYS_CLOSE
@@ -3534,7 +3534,7 @@ kernel_elf64_test_image:
     db 'X'
 .write_original:
     db 'O'
-    ; M426: append nonzero data in a new logical block and close before sync.
+    ; M427: append across two new logical blocks and close before sync.
 .verify_mapped_writeback:
     lea rdi, [rel .nested_link_path]
     mov esi, LINUX_O_RDWR
@@ -3546,12 +3546,12 @@ kernel_elf64_test_image:
     js .bad_snapshot_write
     mov r12d, eax
     mov edi, eax
-    lea rsi, [rel .write_byte]
-    mov edx, 1
-    mov r10d, 12290
+    lea rsi, [rel .allocated_bytes]
+    mov edx, 4
+    mov r10d, 16382
     mov eax, LINUX_SYS_PWRITE64
     syscall
-    cmp eax, 1
+    cmp eax, 4
     jne .bad_snapshot_write
     mov edi, r12d
     mov eax, LINUX_SYS_CLOSE
@@ -3559,6 +3559,8 @@ kernel_elf64_test_image:
     test eax, eax
     jnz .bad_snapshot_write
     jmp .sync_snapshot_write
+.allocated_bytes:
+    db 'XY12'
     ; M402: write beyond the original block reservation, verify a zero
     ; gap through another descriptor, then restore the original size.
 .verify_resize:
