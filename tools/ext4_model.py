@@ -1,0 +1,187 @@
+"""Reference model for the read-only ext4 boot namespace."""
+
+from __future__ import annotations
+
+from collections.abc import Callable
+from dataclasses import dataclass
+import struct
+
+
+EXT4_DIRECTORY_MAX_BLOCKS = 16
+
+
+def ext4_directory_records(
+    directory_block: bytes,
+    directory_size: int,
+    *,
+    has_filetype: bool = True,
+    inode_count: int | None = None,
+    block_size: int = 4096,
+) -> list[tuple[int, int, int, bytes]]:
+    """Validate all blocks and return (offset, inode, file_type, name), including holes."""
+    if (
+        not isinstance(directory_block, bytes)
+        or isinstance(directory_size, bool)
+        or not isinstance(directory_size, int)
+        or block_size not in (1024, 2048, 4096)
+        or not isinstance(block_size, int)
+        or not 0 <= directory_size <= len(directory_block)
+        or len(directory_block) > EXT4_DIRECTORY_MAX_BLOCKS * block_size
+    ):
+        raise ValueError("ext4 directory bounds are invalid")
+    if inode_count is not None and (
+        isinstance(inode_count, bool)
+        or not isinstance(inode_count, int)
+        or not 0 <= inode_count <= 0xFFFFFFFF
+    ):
+        raise ValueError("ext4 inode count is invalid")
+    if not isinstance(has_filetype, bool):
+        raise ValueError("FILETYPE feature state must be boolean")
+
+    offset = 0
+    records = []
+    while offset < directory_size:
+        remaining = min(directory_size - offset, block_size - offset % block_size)
+        if remaining < 8:
+            raise ValueError("truncated ext4 directory header")
+        inode, length, name_length, file_type = struct.unpack_from("<IHBB", directory_block, offset)
+        if not has_filetype:
+            if (inode, length, name_length, file_type, remaining) != (0, 12, 0, 0xDE, 12):
+                name_length |= file_type << 8
+            file_type = 0
+        if (
+            length < 8 or length & 3 or length > remaining
+            or name_length > 255 or name_length > length - 8
+        ):
+            raise ValueError("malformed ext4 directory record")
+        name = directory_block[offset + 8:offset + 8 + name_length]
+        if inode and (
+            not name or b"\0" in name or b"/" in name
+            or (inode_count is not None and inode > inode_count)
+            or file_type > 7
+        ):
+            raise ValueError("malformed active ext4 directory entry")
+        records.append((offset, inode, file_type, name))
+        offset += length
+    return records
+
+
+EXT4_CACHE_BYTES = 4 * 1024 * 1024
+EXT4_CACHE_MAX_NODES = 128
+
+
+@dataclass(frozen=True)
+class Ext4Node:
+    inode: int
+    parent: int
+    name: bytes
+    mode: int
+    uid: int
+    gid: int
+    nlink: int
+    blocks: int
+    data: bytes
+
+    @property
+    def kind(self) -> int:
+        return {0o100000: 1, 0o040000: 2, 0o120000: 7}[self.mode & 0o170000]
+
+
+class Ext4MountError(ValueError):
+    def __init__(self, status: int):
+        super().__init__(f"ext4 mount failed at stage {status}")
+        self.status = status
+
+
+def ext4_build_namespace(
+    read_inode: Callable[[int], bytes | None],
+    read_block: Callable[[int, int], bytes | None],
+    *,
+    block_size: int = 4096,
+    inode_count: int = 0xFFFFFFFF,
+    has_filetype: bool = True,
+    ro_compat: int = 0,
+    capacity: int = EXT4_CACHE_BYTES,
+) -> dict[int, Ext4Node]:
+    """Build a complete snapshot. A missing data block denotes a sparse hole."""
+    if (block_size not in (1024, 2048, 4096) or not 2 <= inode_count <= 0xFFFFFFFF
+            or not 0 <= capacity <= EXT4_CACHE_BYTES or not isinstance(has_filetype, bool)):
+        raise Ext4MountError(1)
+    queue = [(2, 2, b"")]
+    expected_kind = {2: 2}
+    links = {2: 1}
+    result = {}
+    used = 0
+    for ino, parent, name in queue:
+        raw = read_inode(ino)
+        if raw is None or len(raw) < 128:
+            raise Ext4MountError(2)
+        mode, uid, size = struct.unpack_from("<HHI", raw)
+        gid, nlink, blocks, flags = struct.unpack_from("<HHII", raw, 24)
+        high_blocks, _, high_uid, high_gid = struct.unpack_from("<HHHH", raw, 116)
+        blocks |= high_blocks << 32
+        if flags & 0x40000:
+            if not ro_compat & 8:
+                raise Ext4MountError(2)
+            blocks *= block_size // 512
+        kind = {0o100000: 1, 0o040000: 2, 0o120000: 7}.get(mode & 0o170000)
+        if not kind or not nlink or expected_kind[ino] not in (0, kind):
+            raise Ext4MountError(2)
+        expected_kind[ino] = kind
+        if int.from_bytes(raw[108:112], "little") or size > capacity:
+            raise Ext4MountError(3)
+        count = (size + block_size - 1) // block_size
+        if kind == 2 and (links[ino] != 1 or size % block_size or not 1 <= count <= 16):
+            raise Ext4MountError(5)
+        used += count * block_size
+        if used > capacity:
+            raise Ext4MountError(3)
+        if kind == 7 and (size == 0 or size >= 4096 or (not blocks and size > 60)):
+            raise Ext4MountError(6)
+        if kind == 7 and not blocks:
+            data = raw[40:40 + size]
+        else:
+            body = bytearray()
+            for index in range(count):
+                try:
+                    block = read_block(ino, index)
+                except OSError as exc:
+                    raise Ext4MountError(4) from exc
+                if block is None and kind == 1:
+                    block = bytes(block_size)
+                if block is None or len(block) != block_size:
+                    raise Ext4MountError(4)
+                body.extend(block)
+            data = bytes(body[:size])
+        if kind == 7 and b"\x00" in data:
+            raise Ext4MountError(6)
+        result[ino] = Ext4Node(ino, parent, name, mode, uid | high_uid << 16,
+                               gid | high_gid << 16, nlink, blocks, data)
+        if kind != 2:
+            continue
+        try:
+            rows = ext4_directory_records(data, size, block_size=block_size,
+                                         inode_count=inode_count, has_filetype=has_filetype)
+        except ValueError as exc:
+            raise Ext4MountError(5) from exc
+        if (len(rows) < 2 or rows[0][1::2] != (ino, b".") or rows[1][1::2] != (parent, b"..")
+                or rows[0][2] not in (0, 2) or rows[1][2] not in (0, 2)):
+            raise Ext4MountError(5)
+        for _, number, dtype, child in rows[2:]:
+            if number == 0:
+                continue
+            if child in (b".", b".."):
+                raise Ext4MountError(5)
+            if number in expected_kind:
+                old = expected_kind[number]
+                if 2 in (old, dtype) or (dtype and old and old != dtype):
+                    raise Ext4MountError(5)
+                expected_kind[number] = dtype or old
+                links[number] += 1
+                continue
+            if len(queue) == EXT4_CACHE_MAX_NODES:
+                raise Ext4MountError(3)
+            queue.append((number, ino, child))
+            expected_kind[number] = dtype
+            links[number] = 1
+    return result

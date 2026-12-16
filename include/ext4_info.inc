@@ -54,3 +54,47 @@
 %define EXT4_EXTENT_ROOT_MAX     4
 %define EXT4_EXTENT_MAX_DEPTH    5
 %define EXT4_EXTENT_INITIALIZED_MAX 0x8000
+
+; Boot-time, read-only namespace. The arena is a supervisor-only direct
+; alias of driver-owned frames. Rows never move once added to the queue.
+%define EXT4_S_IFREG              0x8000
+%define EXT4_S_IFLNK              0xA000
+%define EXT4_CACHE_MAX_NODES      128
+%define EXT4_CACHE_PAGE_COUNT     1024
+%define EXT4_CACHE_BYTES          (EXT4_CACHE_PAGE_COUNT * 4096)
+
+struc EXT4_NODE
+    .inode:          resd 1
+    .mode:           resd 1
+    .uid:            resd 1
+    .gid:            resd 1
+    .nlink:          resd 1
+    .size:           resd 1
+    .blocks:         resq 1
+    .data:           resq 1
+    .parent:         resq 1    ; root points to itself
+    .entry:          resq 1    ; first dirent, NULL for root
+    .kind:           resd 1    ; ext4 type, verified against i_mode
+    .references:     resd 1    ; directory entries, excluding dot and dot-dot
+endstruc
+%if EXT4_NODE_size != 64
+    %error "EXT4_NODE layout changed"
+%endif
+
+struc EXT4_NAMESPACE
+    .arena:          resq 1
+    .capacity:       resd 1
+    .used:           resd 1
+    .block_size:     resd 1
+    .inode_count:    resd 1
+    .has_filetype:   resd 1
+    .ro_compat:      resd 1
+    .read_inode:     resq 1
+    .copy_block:     resq 1
+    .count:          resd 1
+    .reserved:       resd 1
+    .nodes:          resb EXT4_CACHE_MAX_NODES * EXT4_NODE_size
+endstruc
+%if EXT4_NAMESPACE_size != 56 + EXT4_CACHE_MAX_NODES * EXT4_NODE_size
+    %error "EXT4_NAMESPACE layout changed"
+%endif

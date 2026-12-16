@@ -6,6 +6,8 @@ from collections.abc import Callable
 from dataclasses import dataclass, field
 import struct
 
+from ext4_model import ext4_directory_records
+
 ELF64_EHDR_SIZE = 64
 ELF64_PHDR_SIZE = 56
 ELF64_MAX_PHDRS = 32
@@ -1661,65 +1663,6 @@ def linux_ext4_inode_location(
     if physical_block >= filesystem_block_count:
         return -LINUX_EIO
     return physical_block, within_block
-
-
-EXT4_DIRECTORY_MAX_BLOCKS = 16
-
-
-def ext4_directory_records(
-    directory_block: bytes,
-    directory_size: int,
-    *,
-    has_filetype: bool = True,
-    inode_count: int | None = None,
-    block_size: int = 4096,
-) -> list[tuple[int, int, int, bytes]]:
-    """Validate all blocks and return (offset, inode, file_type, name), including holes."""
-    if (
-        not isinstance(directory_block, bytes)
-        or isinstance(directory_size, bool)
-        or not isinstance(directory_size, int)
-        or block_size not in (1024, 2048, 4096)
-        or not isinstance(block_size, int)
-        or not 0 <= directory_size <= len(directory_block)
-        or len(directory_block) > EXT4_DIRECTORY_MAX_BLOCKS * block_size
-    ):
-        raise ValueError("ext4 directory bounds are invalid")
-    if inode_count is not None and (
-        isinstance(inode_count, bool)
-        or not isinstance(inode_count, int)
-        or not 0 <= inode_count <= 0xFFFFFFFF
-    ):
-        raise ValueError("ext4 inode count is invalid")
-    if not isinstance(has_filetype, bool):
-        raise ValueError("FILETYPE feature state must be boolean")
-
-    offset = 0
-    records = []
-    while offset < directory_size:
-        remaining = min(directory_size - offset, block_size - offset % block_size)
-        if remaining < 8:
-            raise ValueError("truncated ext4 directory header")
-        inode, length, name_length, file_type = struct.unpack_from("<IHBB", directory_block, offset)
-        if not has_filetype:
-            if (inode, length, name_length, file_type, remaining) != (0, 12, 0, 0xDE, 12):
-                name_length |= file_type << 8
-            file_type = 0
-        if (
-            length < 8 or length & 3 or length > remaining
-            or name_length > LINUX_NAME_MAX or name_length > length - 8
-        ):
-            raise ValueError("malformed ext4 directory record")
-        name = directory_block[offset + 8:offset + 8 + name_length]
-        if inode and (
-            not name or b"\0" in name or b"/" in name
-            or (inode_count is not None and inode > inode_count)
-            or file_type > 7
-        ):
-            raise ValueError("malformed active ext4 directory entry")
-        records.append((offset, inode, file_type, name))
-        offset += length
-    return records
 
 
 def linux_ext4_dirent64_entries(

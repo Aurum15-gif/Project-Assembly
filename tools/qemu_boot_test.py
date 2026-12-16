@@ -83,6 +83,8 @@ NVME_LBA0_PREFIX = "Project Assembly: NVMe read LBA 0 of namespace 1: "
 NVME_LBA0_MARKER = NVME_LBA0_PREFIX + NVME_IMAGE_SIGNATURE.decode()
 EXT4_SUPERBLOCK_PREFIX = "Project Assembly: ext4 superblock valid on NVMe namespace 1; volume label: "
 EXT4_SUPERBLOCK_MARKER = EXT4_SUPERBLOCK_PREFIX + "PA-STAGE5; block size (hex): 0000000000001000"
+EXT4_NAMESPACE_PREFIX = "Project Assembly: ext4 namespace loaded, unique inodes (hex): "
+EXT4_NAMESPACE_FAILED = "Project Assembly: ext4 namespace rejected, status (hex): "
 EXT4_FILE_PREFIX = "Project Assembly: ext4 read /hello.txt: "
 EXT4_FILE_MARKER = EXT4_FILE_PREFIX + "Hello from the Project Assembly ext4 test image."
 EXT4_WRITE_PREFIX = "Project Assembly: ext4 rewrote /hello.txt and read back: "
@@ -133,6 +135,7 @@ BOOT_PROGRESS_MARKERS = (
     EXT4_WRITE_MARKER,
     ELF64_PLAN_READY_MARKER,
     ELF64_PAGE_PLAN_READY_MARKER,
+    EXT4_NAMESPACE_PREFIX,
     ELF64_BACKING_READY_MARKER,
     ELF64_INITIAL_STACK_READY_MARKER,
     ELF64_PROCESS_MAP_READY_MARKER,
@@ -172,6 +175,7 @@ FATAL_MARKERS = (
     "Project Assembly: AP startup resource mapping or initialization failed",
     ELF64_PLAN_FAILED_MARKER,
     ELF64_PAGE_PLAN_FAILED_MARKER,
+    EXT4_NAMESPACE_FAILED,
     ELF64_BACKING_FAILED_MARKER,
     ELF64_INITIAL_STACK_FAILED_MARKER,
     ELF64_PROCESS_MAP_FAILED_MARKER,

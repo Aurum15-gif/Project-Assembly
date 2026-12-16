@@ -411,3 +411,4 @@ Notes:
 | M392 | Restore NVMe boot on QEMU 10 and build the pinned BusyBox ext4 fixture on current Linux headers | [progress note](progress/assembly-m392-progress-info.txt) |
 | M393 | Walk indexed ext4 extent trees and validate the selected path against parent keys and physical bounds | [progress note](progress/assembly-m393-progress-info.txt) |
 | M394 | Read multi-block ext4 root directories with validated lookup, shared getdents64 cookies and directory seeks | [progress note](progress/assembly-m394-progress-info.txt) |
+| M395 | Snapshot nested ext4 directories, sparse files and symbolic links in verified driver-owned memory | [progress note](progress/assembly-m395-progress-info.txt) |

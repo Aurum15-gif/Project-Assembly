@@ -372,6 +372,7 @@ class QemuBootHarnessTests(unittest.TestCase):
             "serial_ext4_file_written",
             "serial_kernel_elf64_plan_ready",
             "serial_kernel_elf64_page_plan_ready",
+            "serial_ext4_namespace_ready",
             "serial_kernel_elf64_backing_ready",
             "serial_kernel_elf64_initial_stack_ready",
             "serial_kernel_elf64_process_map_ready",
