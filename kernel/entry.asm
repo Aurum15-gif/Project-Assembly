@@ -7250,7 +7250,12 @@ ext4_snapshot_sync:
     je .bad                            ; directory size must be unchanged
 .size_compare:
     cmp eax, [rbp + EXT4_NODE.size]
-    je .size_ready
+    jne .size_changed
+    ; Automatic data timestamps require an inode transaction even in place.
+    test byte [rdx + r12], 32
+    jnz .resize_checksum
+    jmp .size_ready
+.size_changed:
     ; An empty original inode must have a validated empty inline leaf;
     ; never turn preallocated blocks beyond EOF into initialized data.
     test eax, eax
@@ -7362,6 +7367,17 @@ ext4_snapshot_sync:
     lea rdx, [rel ext4_snapshot_dirty_rows]
     test byte [rdx + r12], 8
     jnz .timestamp_all_preflight
+    test byte [rdx + r12], 32
+    jz .timestamp_ctime_preflight
+    ; Automatic data changes need mtime_extra and ctime_extra.
+    cmp eax, 12
+    jb .unsupported_saved
+    imul ecx, r12d, EXT4_NODE_TIMES_SIZE
+    lea r8, [rel ext4_namespace + EXT4_NAMESPACE.times]
+    lea r8, [r8 + rcx + 16]
+    mov ecx, 2
+    jmp .timestamp_preflight
+.timestamp_ctime_preflight:
     test byte [rdx + r12], 16
     jz .timestamp_preflight_done
     ; Automatic ctime needs only its own extension.
@@ -7393,7 +7409,7 @@ ext4_snapshot_sync:
     dec ecx
     jnz .timestamp_preflight
 .timestamp_preflight_done:
-    test byte [rdx + r12], 30
+    test byte [rdx + r12], 62
     jz .verify_inode_checksum
     ; Metadata changes exclude ACL, capability and other xattrs.
     ; i_file_acl_lo (104), i_file_acl_high (118), then inline xattr header.
@@ -7840,13 +7856,17 @@ ext4_snapshot_sync:
     shr eax, 16
     mov [r14 + EXT4_INODE_GID_HI], ax
 .inode_owner_ready:
-    test byte [rdx + r12], 24
+    test byte [rdx + r12], 56
     jz .inode_times_ready
     imul ecx, r12d, EXT4_NODE_TIMES_SIZE
     lea r8, [rel ext4_namespace + EXT4_NAMESPACE.times]
     add r8, rcx
     test byte [rdx + r12], 8
-    jz .inode_ctime_only
+    jnz .inode_atime
+    test byte [rdx + r12], 32
+    jnz .inode_mtime
+    jmp .inode_ctime_only
+.inode_atime:
     mov rax, [r8 + 0]
     mov [r14 + EXT4_INODE_ATIME], eax
     movsxd rcx, eax
@@ -7856,6 +7876,7 @@ ext4_snapshot_sync:
     shl ecx, 2
     or eax, ecx
     mov [r14 + EXT4_INODE_ATIME_EXTRA], eax
+.inode_mtime:
     mov rax, [r8 + 16]
     mov [r14 + EXT4_INODE_MTIME], eax
     movsxd rcx, eax
@@ -10349,7 +10370,7 @@ ext4_snapshot_resize:
     lea rax, [rel ext4_snapshot_dirty_rows]
     or byte [rax + rdx], 1
     mov byte [rel kernel_user_snapshot_dirty], 2
-    jmp .unchanged
+    jmp .touch_resize
 .volatile_resize:
     mov [r8 + EXT4_NODE.size], r9d
     mov ecx, [r11 + EXT4_NAMESPACE.block_size]
@@ -10359,6 +10380,13 @@ ext4_snapshot_resize:
     shr eax, 9                         ; synthetic RAM allocation in 512B units
     mov [r8 + EXT4_NODE.blocks], rax
     mov byte [rel kernel_user_snapshot_dirty], 1
+.touch_resize:
+    cmp dword [r8 + EXT4_NODE.kind], 1
+    jne .unchanged
+    mov rdi, r8
+    sub rsp, 8
+    call ext4_snapshot_touch_data_times
+    add rsp, 8
 .unchanged:
     xor eax, eax
     ret
@@ -11738,6 +11766,12 @@ ext4_node_permission:
 ; rdi = shared inode row. No clock means retain the prior timestamp.
 ; No calls; preserve all nonvolatile registers.
 ext4_snapshot_touch_ctime:
+    xor r10d, r10d
+    jmp ext4_snapshot_touch_times
+; M466: mtime and ctime share a single realtime sample.
+ext4_snapshot_touch_data_times:
+    mov r10d, 1
+ext4_snapshot_touch_times:
     mov r8, [rel kernel_boot_epoch_seconds]
     test r8, r8
     jz .done
@@ -11764,10 +11798,18 @@ ext4_snapshot_touch_ctime:
     lea rdx, [rel ext4_namespace + EXT4_NAMESPACE.times]
     mov [rdx + rcx + 32], r8
     mov [rdx + rcx + 40], rax
+    test r10d, r10d
+    jz .mark_ctime
+    mov [rdx + rcx + 16], r8
+    mov [rdx + rcx + 24], rax
+.mark_ctime:
     cmp byte [rel kernel_user_snapshot_dirty], 2
     jne .done
     lea rdx, [rel ext4_snapshot_dirty_rows]
     or byte [rdx + rdi], 16
+    test r10d, r10d
+    jz .done
+    or byte [rdx + rdi], 32
 .done:
     ret
 
@@ -18100,6 +18142,8 @@ kernel_user_exit_handler:
     or byte [rax + rdx], 1
     mov byte [rel kernel_user_snapshot_dirty], 2
 .sys_write_ext4_dirty_done:
+    mov rdi, r12
+    call ext4_snapshot_touch_data_times
     cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_PWRITE64
     je .sys_write_ext4_done
     add [r13 + LINUX_EXT4_FD_OFFSET], r14

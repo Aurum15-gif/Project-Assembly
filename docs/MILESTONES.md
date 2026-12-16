@@ -549,3 +549,5 @@ Notes:
 | M464 | Persist symlink timestamps | [progress note](progress/assembly-m464-progress-info.txt) |
 
 | M465 | Automatically update metadata ctime | [progress note](progress/assembly-m465-progress-info.txt) |
+
+| M466 | Automatic regular-file data timestamps | [progress note](progress/assembly-m466-progress-info.txt) |
