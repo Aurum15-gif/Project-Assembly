@@ -1549,3 +1549,32 @@ Automatic atime is RAM-only and does not mark dirty rows or prevent existing
 data synchronization; explicit pending timestamp transactions may still
 publish the current atime. Durable automatic atime, relatime and O_NOATIME
 are deferred.
+
+
+## M502 machine-checked reference and reclamation model
+
+The Lean 4.37.0 module `ProjectAssembly.Ext4Reclaim` machine-checks an
+abstract model of global inode-reference accounting and bounded metadata
+reclamation. Its theorems establish:
+
+- A reference count over validated directory-entry lists is positive exactly
+  when the inode occurs in the list; the global version applies this to all
+  modeled directories.
+- Complete scans detect references and prove absence, while incomplete scans
+  fail closed as occupied.
+- Assuming the stored `EXT4_NODE.references` abstraction equals the global
+  directory-entry multiplicity, an eligible cache row remains named.
+- The sweep retains each row in its original slot or clears it only when all
+  eligibility guards hold; it never moves rows or changes slot count.
+- The sweep clears no more occupied slots than `desired - free`.
+- Reclamation is disabled outside a sparse, clean, writeback-successful,
+  near-capacity syscall boundary.
+
+This is a machine-checked proof of the abstract model, not of the NASM
+implementation. It assumes the stored reference count matches all actual
+directory links and that the protection map includes dirty rows, reservations,
+open descriptors, cwd, and live parent chains. M503 must connect those
+assumptions to the ext4 record parser, assembly reference updates, pin-map
+construction, pointer arithmetic, and reclaim loop. No whole-kernel formal
+verification claim is permitted until those refinement obligations are
+discharged.

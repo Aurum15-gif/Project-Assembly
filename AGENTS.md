@@ -52,6 +52,26 @@ Read this file at the start of every task. Follow the owner's decisions in
   Choose a reasonable implementation when details are underspecified and
   continue, unless genuinely blocked.
 
+## Formal verification claim discipline
+
+- Keep regression tests, bounded exhaustive testing, model checking,
+  machine-checked model proofs, and implementation refinement proofs distinct.
+  M497/M499 are bounded exhaustive tests, not mathematical proofs.
+- A machine-checked proof claim requires proof-assistant source, a pinned
+  toolchain, a successful proof build with warnings treated as errors, and an
+  axiom audit. Do not use project axioms, sorry, admit, native_decide, or
+  other unchecked proof shortcuts.
+- A theorem about an abstract model proves only that model. Do not describe
+  the NASM kernel or Project Assembly as formally verified until a
+  machine-checked refinement argument connects the actual implementation to
+  the specification and states all assumptions and trusted components.
+- The Lean proof job is mandatory in the Native build and UEFI boot validation
+  workflow. Auto-merge independently requires the named proof check to be
+  completed successfully on the exact PR head SHA; missing, skipped, stale,
+  queued, or failed proof checks block merging.
+- Update docs/FORMAL_VERIFICATION.md and the milestone progress note whenever
+  theorem scope, assumptions, axiom dependencies, or refinement gaps change.
+
 ## Repository map
 
 - `boot/` — UEFI bootloader and boot information block.
@@ -105,15 +125,16 @@ Read this file at the start of every task. Follow the owner's decisions in
   and any validation limitations. PR titles should identify the milestone
   (for example, `M388: validate ext4 directory entries`).
 - Do not merge PRs yourself. The repository's Auto-merge workflow
-  squash-merges a ready, non-draft PR once its "Native build and UEFI boot
-  validation" check passes. Do not ask the owner whether to merge.
+  squash-merges a ready, non-draft PR only when the Native build and UEFI boot
+  validation workflow and the exact-head machine-checked Lean proof check both
+  pass. Do not ask the owner whether to merge.
 - After every push, wait for that check on your PR. If it fails, read the
   log, fix the branch, and push again before starting any new milestone. A
   red PR never merges and blocks later work.
 
 ## Validation commands
 
-Run these before merging when the environment has the required tools:
+Run these before merging when the environment has the required tools. The standard `make check` target includes the pinned Lean `formal-check`:
 
 ```sh
 make check
