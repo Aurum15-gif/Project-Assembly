@@ -545,3 +545,5 @@ Notes:
 | M462 | Persist regular-file timestamps | [progress note](progress/assembly-m462-progress-info.txt) |
 
 | M463 | Persist directory timestamps | [progress note](progress/assembly-m463-progress-info.txt) |
+
+| M464 | Persist symlink timestamps | [progress note](progress/assembly-m464-progress-info.txt) |
