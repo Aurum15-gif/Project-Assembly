@@ -2734,7 +2734,7 @@ class BootstrapSyscallTests(unittest.TestCase):
 
     def test_snapshot_utimensat(self) -> None:
         from dataclasses import replace
-        from elf64_model import LINUX_SYS_SYNC
+        from elf64_model import LINUX_SYS_SYNC, LINUX_EACCES
         from ext4_model import ext4_build_namespace
         from test_ext4_lookup import tree
 
