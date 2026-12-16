@@ -741,3 +741,21 @@ fixture uses a debugfs-created external leaf and checks disk data, mapping,
 root preservation, sector/free counts, bitmap and e2fsck. Indexed release,
 multiple children, tree growth/splits, unwritten extents and crash atomicity
 remain unsupported.
+
+## M432 indexed extent tail release
+
+The bounded single-child depth-one tree now supports cross-block shrink
+provided at least its first mapped block remains. Authenticate the external
+leaf in scratch before testing the old EOF and retained index key; stage
+mapped tail blocks in reverse logical order, skipping holes and rejecting
+preallocation beyond EOF, aliasing the leaf block, or insufficient inode
+sectors (including the leaf's eight sectors). The unchanged root continues
+pointing to a nonempty leaf. After retained-data readback, publish the new
+inode size and sectors, then the shortened checksummed leaf and finally the
+free bitmap and counters. The append order is unchanged. The reference
+model checks fragmented/sparse release, pure-hole shrink, leaf retention
+and corrupt reservations. The QEMU indexed fixture appends two data blocks
+beyond a hole and releases them plus an original block, verifying retained
+bytes, zeroed tail, leaf/root, sector/free counts, bitmap and e2fsck.
+Empty-leaf collapse, multiple children, tree splits, unwritten extents and
+crash atomicity remain unsupported.

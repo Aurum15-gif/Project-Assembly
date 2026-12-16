@@ -3554,19 +3554,19 @@ kernel_elf64_test_image:
     syscall
     test eax, eax
     jnz .bad_snapshot_write
-    ; Indexed fixture has one extra metadata block; retain its appended data.
+    ; Indexed fixture retains two data blocks and its external leaf.
     mov edi, r12d
     mov rsi, rsp
     mov eax, LINUX_SYS_FSTAT
     syscall
     test eax, eax
     jnz .bad_snapshot_write
-    cmp qword [rsp + 0x40], 48
-    je .close_mapped_writeback
-    cmp qword [rsp + 0x40], 40
-    jne .bad_snapshot_write
-    mov edi, r12d
     xor esi, esi
+    cmp qword [rsp + 0x40], 48
+    jne .truncate_mapped
+    mov esi, 4097
+.truncate_mapped:
+    mov edi, r12d
     mov eax, LINUX_SYS_FTRUNCATE
     syscall
     test eax, eax

@@ -177,7 +177,7 @@ def main() -> None:
         subprocess.run(["e2fsck", "-fn", str(disk)], check=True, timeout=30, capture_output=True)
         print("M430 zero-length sparse release, bitmap, counters and filesystem check passed")
 
-        # Repeat the append using an existing single-child external leaf.
+        # Append and release using an existing single-child external leaf.
         indexed = image.with_name("indexed-payload.img")
         indexed.write_bytes(image.read_bytes())
         subprocess.run(["debugfs", "-w", str(indexed)],
@@ -203,24 +203,35 @@ def main() -> None:
             raise RuntimeError("indexed fixture must have three data blocks and one leaf")
         boot(indexed, "indexed-payload", inodes=6)
         indexed_disk = nvme_image_path(BUILD / "ext4-test" / "indexed-payload")
-        if inode_info(indexed_disk) != (leaf, 48, root):
-            raise RuntimeError("indexed append changed root or incorrect sector count")
+        if inode_info(indexed_disk) != (leaf, 24, root):
+            raise RuntimeError("indexed release changed root or incorrect sector count")
         result = subprocess.run(["debugfs", "-R", f"cat {path}", str(indexed_disk)],
                                 check=True, capture_output=True, timeout=15)
-        expected = b"A" * BLOCK_SIZE + b"B" * BLOCK_SIZE + b"end"
-        expected = expected.ljust(20478, b"\0") + b"XY12"
+        expected = b"A" * BLOCK_SIZE + b"B"
         if result.stdout != expected:
-            raise RuntimeError("indexed append disk readback differs from expected bytes")
-        if [mapping(indexed_disk, i) for i in range(3)] != old_blocks or mapping(indexed_disk, 3):
-            raise RuntimeError("indexed append changed original mappings or sparse hole")
-        new_blocks = [mapping(indexed_disk, i) for i in (4, 5)]
-        if (not all(new_blocks) or len(set(new_blocks + old_blocks + [leaf])) != 6
-                or any(allocated(indexed, b) or not allocated(indexed_disk, b) for b in new_blocks)
-                or not allocated(indexed_disk, leaf)
-                or free_blocks(indexed_disk) != free_blocks(indexed) - 2):
-            raise RuntimeError("indexed append allocation metadata mismatch")
+            raise RuntimeError("indexed release disk readback differs from expected bytes")
+        if ([mapping(indexed_disk, i) for i in range(2)] != old_blocks[:2]
+                or any(mapping(indexed_disk, i) for i in range(2, 6))):
+            raise RuntimeError("indexed release retained wrong mappings")
+        original_indexed = indexed.read_bytes()
+        bitmap_indexed, = struct.unpack_from("<I", original_indexed, BLOCK_SIZE)
+        new_blocks = [b for b in range(2, total)
+                      if not original_indexed[bitmap_indexed * BLOCK_SIZE + b // 8]
+                      & (1 << (b % 8))][:2]
+        if (len(new_blocks) != 2 or len(set(new_blocks + old_blocks + [leaf])) != 6
+                or any(allocated(indexed_disk, b) for b in new_blocks + old_blocks[2:])
+                or not all(allocated(indexed_disk, b) for b in old_blocks[:2] + [leaf])
+                or free_blocks(indexed_disk) != free_blocks(indexed) + 1):
+            raise RuntimeError("indexed release allocation metadata mismatch")
+        with indexed_disk.open("rb") as stream:
+            for block, contents in ((new_blocks[0], b"\0" * (BLOCK_SIZE - 2) + b"XY"),
+                                    (new_blocks[1], b"12" + b"\0" * (BLOCK_SIZE - 2)),
+                                    (old_blocks[1], b"B" + b"\0" * (BLOCK_SIZE - 1))):
+                stream.seek(block * BLOCK_SIZE)
+                if stream.read(BLOCK_SIZE) != contents:
+                    raise RuntimeError("indexed append initialization or retained tail mismatch")
         subprocess.run(["e2fsck", "-fn", str(indexed_disk)], check=True, timeout=30, capture_output=True)
-        print("M431 indexed append, leaf checksum, bitmap, counters and filesystem check passed")
+        print("M432 indexed append and tail release, leaf checksum, bitmap, counters and filesystem check passed")
         if args.writeback_only:
             return
         with image.open("r+b") as stream:
