@@ -613,6 +613,80 @@ def main() -> None:
             raise RuntimeError("depth-two append data mismatch")
         subprocess.run(["e2fsck", "-fn", str(appended_disk)], check=True, timeout=30, capture_output=True)
         print("M441 existing depth-two append, unchanged indexes, checksum, counts and e2fsck passed")
+        # M442: make an existing depth-two parent with five children and
+        # 339 runs in its last leaf, leaving the first three free candidates
+        # fragmented for the two data blocks and new sixth leaf.
+        growth = image.with_name("depth-two-growth-payload.img")
+        data = bytearray(promote_root.read_bytes())
+        pool = [b for b in range(2, total)
+                if not data[bitmap_start + b // 8] & (1 << (b % 8))]
+        parent_block, extra_leaf, extra_data = pool[8:11]
+        expanded_growth = expanded + [extra_data]
+        if any(b == a + 1 for a, b in zip(expanded_growth[4:], expanded_growth[5:])):
+            raise RuntimeError("cannot construct fragmented rightmost depth-two leaf")
+        for block in (parent_block, extra_leaf, extra_data):
+            data[bitmap_start + block // 8] |= 1 << (block % 8)
+        data[extra_data * BLOCK_SIZE:(extra_data + 1) * BLOCK_SIZE] = b"A" * BLOCK_SIZE
+        growth_children = children[:3] + [(3, extra_leaf), (4, leaf)]
+        make_leaf(extra_leaf, [(3, expanded_growth[3])])
+        make_leaf(leaf, list(enumerate(expanded_growth[4:], 4)))
+        parent_bytes = bytearray(BLOCK_SIZE)
+        struct.pack_into("<HHHHI", parent_bytes, 0, 0xF30A, 5, 340, 1, 0)
+        for slot, (key, block) in enumerate(growth_children):
+            struct.pack_into("<IIHH", parent_bytes, 12 + slot * 12, key, block, 0, 0)
+        struct.pack_into("<I", parent_bytes, 4092, crc32c(inode_seed, parent_bytes[:4092]))
+        data[parent_block * BLOCK_SIZE:(parent_block + 1) * BLOCK_SIZE] = parent_bytes
+        data[pos + 0x28:pos + 0x28 + 60] = bytes(60)
+        struct.pack_into("<HHHHI", data, pos + 0x28, 0xF30A, 1, 4, 2, 0)
+        struct.pack_into("<IIHH", data, pos + 0x28 + 12, 0, parent_block, 0, 0)
+        struct.pack_into("<I", data, pos + 4, 343 * BLOCK_SIZE)
+        struct.pack_into("<I", data, pos + 0x1c, 349 * 8)
+        struct.pack_into("<H", data, pos + 0x7c, 0)
+        struct.pack_into("<H", data, pos + 0x82, 0)
+        checksum = crc32c(inode_seed, data[pos:pos + inode_size])
+        struct.pack_into("<H", data, pos + 0x7c, checksum & 0xffff)
+        struct.pack_into("<H", data, pos + 0x82, checksum >> 16)
+        checksum = crc32c(seed, data[bitmap_start:bitmap_start + group_blocks // 8])
+        struct.pack_into("<H", data, gd + 0x18, checksum & 0xffff)
+        struct.pack_into("<H", data, gd + 0x38, checksum >> 16)
+        struct.pack_into("<H", data, gd + 0x0c, struct.unpack_from("<H", data, gd + 0x0c)[0] - 3)
+        struct.pack_into("<H", data, gd + 0x1e, 0)
+        checksum = crc32c(crc32c(seed, bytes(4)), data[gd:gd + 64])
+        struct.pack_into("<H", data, gd + 0x1e, checksum & 0xffff)
+        struct.pack_into("<I", data, sb + 0x0c, free_blocks(promote_root) - 3)
+        struct.pack_into("<I", data, sb + 0x3fc, crc32c(0xFFFFFFFF, data[sb:sb + 0x3fc]))
+        growth.write_bytes(data)
+        subprocess.run(["e2fsck", "-fn", str(growth)], check=True, timeout=30, capture_output=True)
+        boot(growth, "depth-two-growth-payload", inodes=6)
+        growth_disk = nvme_image_path(BUILD / "ext4-test" / "depth-two-growth-payload")
+        durable = growth_disk.read_bytes()
+        data1, data2, leaf6 = pool[:3]
+        parent_after = durable[parent_block * BLOCK_SIZE:(parent_block + 1) * BLOCK_SIZE]
+        prior = durable[leaf * BLOCK_SIZE:(leaf + 1) * BLOCK_SIZE]
+        newest = durable[leaf6 * BLOCK_SIZE:(leaf6 + 1) * BLOCK_SIZE]
+        if (durable[pos + 0x28:pos + 0x28 + 60] != data[pos + 0x28:pos + 0x28 + 60]
+                or struct.unpack_from("<HHHH", parent_after) != (0xF30A, 6, 340, 1)
+                or [struct.unpack_from("<IIHH", parent_after, 12 + 12 * i) for i in range(6)]
+                != [(key, block, 0, 0) for key, block in growth_children + [(344, leaf6)]]
+                or struct.unpack_from("<HHHH", prior) != (0xF30A, 340, 340, 0)
+                or struct.unpack_from("<IHHI", prior, 12 + 339 * 12) != (343, 1, 0, data1)
+                or prior[12:12 + 339 * 12] != data[leaf * BLOCK_SIZE + 12:leaf * BLOCK_SIZE + 12 + 339 * 12]
+                or struct.unpack_from("<HHHH", newest) != (0xF30A, 1, 340, 0)
+                or struct.unpack_from("<IHHI", newest, 12) != (344, 1, 0, data2)
+                or any(struct.unpack_from("<I", block, 4092)[0] != crc32c(inode_seed, block[:4092])
+                       for block in (parent_after, prior, newest))
+                or any(durable[b * BLOCK_SIZE:(b + 1) * BLOCK_SIZE] != data[b * BLOCK_SIZE:(b + 1) * BLOCK_SIZE]
+                       for _, b in growth_children[:-1])
+                or struct.unpack_from("<I", durable, pos + 0x1c)[0] != 352 * 8
+                or free_blocks(growth_disk) != free_blocks(growth) - 3
+                or not all(allocated(growth_disk, b) for b in pool[:3] + [parent_block])):
+            raise RuntimeError("depth-two leaf growth topology, checksum or allocation mismatch")
+        result = subprocess.run(["debugfs", "-R", f"cat {path}", str(growth_disk)],
+                                check=True, capture_output=True, timeout=15)
+        if result.stdout != b"A" * (343 * BLOCK_SIZE) + bytes(4094) + b"XY12":
+            raise RuntimeError("depth-two leaf growth data mismatch")
+        subprocess.run(["e2fsck", "-fn", str(growth_disk)], check=True, timeout=30, capture_output=True)
+        print("M442 depth-two leaf growth, retained parent, six children, checksums, counts and e2fsck passed")
         if args.writeback_only:
             return
         with image.open("r+b") as stream:
