@@ -204,7 +204,9 @@ class LookupTests(unittest.TestCase):
                                      original.gid, original.nlink, len(original.data),
                                      original.blocks, 0))
                     self.assertEqual(row[8], self.rows[12])
-                    self.assertEqual(row[10:], (1, 1))
+                    # i_links_count is global: this inode has one visible entry
+                    # here but nlink=2, so an undiscovered hardlink stays accounted.
+                    self.assertEqual(row[10:], (1, 2))
 
         # A corrupt inode must not publish a row. Retry the same slot.
         saved = self.records[15]

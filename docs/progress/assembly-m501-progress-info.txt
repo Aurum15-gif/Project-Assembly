@@ -58,3 +58,13 @@ interpreter symlink was therefore reported as EIO (stage 0xB05). Both /init
 and interpreter lookups now use flags 165, enabling the already-validated
 demand discovery path for symlink and directory components. The QEMU init
 script test must pass in a fresh run before validation can be claimed.
+
+Follow-up run 49902717703: the native build, all ext4 QEMU fixtures, the init
+script/symlink interpreter test, CPL3 failure tests, NMI, machine-check, and
+double-fault delivery all passed. The host lookup regression suite then found
+one stale assertion: the synthetic /tests/run.sh inode has i_links_count=2
+while only one of its hardlink entries is visible to the bounded cache. The
+NASM discovery routine correctly stores the global nlink count (2), not the
+observed cache-scan count (1), preserving an undiscovered alias. The test now
+asserts (kind=regular, references=2) and documents why. Fresh full validation
+is required.
