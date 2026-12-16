@@ -2262,6 +2262,36 @@ class BootstrapSyscallState:
                 inode, (len(node.data) + block - 1) // block * block)
         return offsets
 
+    def _snapshot_allocate_range(self, used, free_blocks, size):
+        """Reserve a contiguous free run or tail; failure changes neither."""
+        block = self.root_block_size
+        needed = size // block
+        run = 0
+        for index in range(used // block):
+            run = run + 1 if index in free_blocks else 0
+            if run == needed:
+                start = index + 1 - needed
+                free_blocks.difference_update(range(start, start + needed))
+                return start * block, used
+        if used + size > EXT4_CACHE_BYTES:
+            return None
+        return used, used + size
+
+    def _snapshot_plan_directory(self, parent_inode, size, child_cost, used):
+        # Simulate parent relocation followed by child allocation on a copy.
+        block = self.root_block_size
+        capacity = self.snapshot_capacities.get(parent_inode,
+                                                 len(self.namespace[parent_inode].data))
+        free = self.snapshot_free_blocks.copy()
+        if size > capacity:
+            result = self._snapshot_allocate_range(used, free, size)
+            if result is None:
+                return False
+            _, used = result
+            old = self._snapshot_layout()[parent_inode] // block
+            free.update(range(old, old + capacity // block))
+        return not child_cost or self._snapshot_allocate_range(used, free, child_cost) is not None
+
     def _create_snapshot_file(self, parent_inode, name, mode, *, is_dir=False):
         parent = self.namespace[parent_inode]
         if parent.kind != 2:
@@ -2292,7 +2322,7 @@ class BootstrapSyscallState:
         retained = 0 if reusable is None else self.snapshot_capacities.get(
             reusable, (len(self.namespace[reusable].data) + block - 1) // block * block)
         child_cost = block if is_dir and retained < block else 0
-        if is_dir and (used + child_cost > EXT4_CACHE_BYTES or parent.nlink == 0xFFFFFFFF):
+        if is_dir and parent.nlink == 0xFFFFFFFF:
             return -LINUX_ENOSPC
         directory = bytearray(parent.data)
         needed = (len(name) + 11) & ~3
@@ -2316,15 +2346,20 @@ class BootstrapSyscallState:
             size = entry + length
             if size > EXT4_DIRECTORY_MAX_BLOCKS * length:
                 return -LINUX_ENOSPC
-            parent_capacity = self.snapshot_capacities.get(parent_inode, len(parent.data))
-            parent_cost = size if size > parent_capacity else 0
-            if is_dir and used + parent_cost + child_cost > EXT4_CACHE_BYTES:
+            if is_dir and not self._snapshot_plan_directory(parent_inode, size, child_cost, used):
                 return -LINUX_ENOSPC
             error = self._resize_snapshot_file(parent_inode, size)
             if error:
                 return error
             parent = self.namespace[parent_inode]
             directory = bytearray(parent.data)
+        child_offset = None
+        if child_cost:
+            current_used = self.snapshot_used if self.snapshot_used is not None else used
+            reservation = self._snapshot_allocate_range(current_used, self.snapshot_free_blocks, child_cost)
+            if reservation is None:
+                return -LINUX_ENOSPC
+            child_offset, self.snapshot_used = reservation
         self.snapshot_offsets = self._snapshot_layout()
         if reusable is None or not retained:
             self.snapshot_offsets[inode] = 0
@@ -2348,10 +2383,10 @@ class BootstrapSyscallState:
             struct.pack_into("<IHBB", child, 12, parent_inode, block - 12, 2, filetype)
             child[20:22] = b".."
             data = bytes(child)
-            tail = self.snapshot_used if self.snapshot_used is not None else used
-            if child_cost:
-                self.snapshot_offsets[inode] = tail
-            self.snapshot_used = tail + child_cost
+            if child_offset is not None:
+                self.snapshot_offsets[inode] = child_offset
+            if self.snapshot_used is None:
+                self.snapshot_used = used
             self.snapshot_capacities[inode] = max(retained, block)
         node = Ext4Node(inode, parent_inode, name, (0o040000 if is_dir else 0o100000) | (mode & ~self.umask & 0o777),
                         self.fsids[0], self.fsids[1], 2 if is_dir else 1, len(data) // 512, data)
@@ -2372,23 +2407,11 @@ class BootstrapSyscallState:
         capacity = self.snapshot_capacities.get(inode, rounded(len(node.data)))
         if size > capacity:
             new_capacity = rounded(size)
-            needed = new_capacity // block
-            start = None
-            run = 0
-            for index in range(used // block):
-                run = run + 1 if index in self.snapshot_free_blocks else 0
-                if run == needed:
-                    start = index + 1 - needed
-                    break
-            if start is None and used + new_capacity > EXT4_CACHE_BYTES:
+            reservation = self._snapshot_allocate_range(used, self.snapshot_free_blocks, new_capacity)
+            if reservation is None:
                 return -LINUX_ENOSPC
+            destination, used = reservation
             offsets = self._snapshot_layout()
-            if start is None:
-                destination = used
-                used += new_capacity
-            else:
-                destination = start * block
-                self.snapshot_free_blocks.difference_update(range(start, start + needed))
             if capacity:
                 old = offsets[inode] // block
                 self.snapshot_free_blocks.update(range(old, old + capacity // block))

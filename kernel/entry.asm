@@ -6830,7 +6830,8 @@ ext4_snapshot_create:
     push r13
     push r14
     push r15
-    sub rsp, 32
+    sub rsp, 48
+    mov qword [rsp + 32], 0           ; new child backing (if needed)
     lea r12, [rel ext4_namespace]
     mov r13, rdi
     mov r14d, esi
@@ -6897,13 +6898,6 @@ ext4_snapshot_create:
     mov dword [rsp], 2
     cmp dword [r13 + EXT4_NODE.nlink], -1
     je .full
-    mov ecx, [r12 + EXT4_NAMESPACE.block_size]
-    cmp [rsp + 24], ecx
-    jae .scan_inode_start
-    mov eax, [r12 + EXT4_NAMESPACE.used]
-    add eax, ecx
-    cmp eax, [r12 + EXT4_NAMESPACE.capacity]
-    ja .full
 .scan_inode_start:
     mov rax, [rsp + 16]
     test rax, rax
@@ -6965,25 +6959,19 @@ ext4_snapshot_create:
     ja .full
     cmp dword [rsp], 2
     jne .resize_parent
-    ; Preflight the combined parent and child reservations. A previously
-    ; reused directory may already own spare capacity.
-    mov rdx, r13
-    lea rax, [r12 + EXT4_NAMESPACE.nodes]
-    sub rdx, rax
-    shr rdx, 6
-    lea rax, [rel ext4_snapshot_capacities]
-    mov edx, [rax + rdx * 4]
-    mov eax, [r12 + EXT4_NAMESPACE.used]
-    cmp esi, edx
-    jbe .child_cost
-    add eax, esi
-.child_cost:
+    ; Plan parent growth, then a new child block if needed. Simulate on
+    ; the free map and restore it before any namespace change.
+    xor edx, edx
     cmp [rsp + 24], ecx
-    jae .check_combined
-    add eax, ecx
-.check_combined:
-    cmp eax, [r12 + EXT4_NAMESPACE.capacity]
-    ja .full
+    jae .plan_growth
+    mov edx, ecx
+.plan_growth:
+    mov [rsp + 40], rsi
+    mov rdi, r13
+    call ext4_snapshot_plan_directory
+    test eax, eax
+    jz .full
+    mov rsi, [rsp + 40]
 .resize_parent:
     mov rdi, r13
     call ext4_snapshot_resize
@@ -6994,6 +6982,26 @@ ext4_snapshot_create:
     mov eax, [r12 + EXT4_NAMESPACE.block_size]
     xor r11d, r11d
 .insert:
+    ; For mkdir, allocate the child before inserting its name. In the
+    ; growth case the plan guarantees this succeeds after parent resize.
+    cmp dword [rsp], 2
+    jne .insert_ready
+    mov edi, [r12 + EXT4_NAMESPACE.block_size]
+    cmp [rsp + 24], edi
+    jae .insert_ready
+    push rax
+    push r9
+    push r11
+    sub rsp, 8
+    call ext4_snapshot_allocate_growth
+    add rsp, 8
+    mov [rsp + 56], rax              ; original rsp + 32
+    pop r11
+    pop r9
+    pop rax
+    cmp qword [rsp + 32], 0
+    je .full
+.insert_ready:
     ; All resource and name checks succeeded. Publish an empty inode and
     ; split/reuse the selected record or initialize the new block.
     test r11d, r11d
@@ -7074,10 +7082,7 @@ ext4_snapshot_create:
     mov rdi, [r8 + EXT4_NODE.data]
     cmp [rsp + 24], ecx
     jae .child_backing_ready
-    mov edx, [r12 + EXT4_NAMESPACE.used]
-    add [r12 + EXT4_NAMESPACE.used], ecx
-    mov rdi, [r12 + EXT4_NAMESPACE.arena]
-    add rdi, rdx
+    mov rdi, [rsp + 32]
     mov [r8 + EXT4_NODE.data], rdi
 .child_backing_ready:
     mov r9, rdi
@@ -7112,7 +7117,7 @@ ext4_snapshot_create:
 .full:
     mov rax, -LINUX_ENOSPC
 .done:
-    add rsp, 32
+    add rsp, 48
     pop r15
     pop r14
     pop r13
@@ -7172,6 +7177,88 @@ ext4_snapshot_allocate_growth:
     ret
 .full:
     xor eax, eax
+    ret
+
+; M411: RDI=parent row, ESI=new size, EDX=child reservation bytes or 0.
+; Simulate the real allocation order on the live map, then restore every
+; byte and the high-water mark. Single bootstrap process, no concurrent
+; arena mutation. No namespace row or data is written during the plan.
+; EAX=1 if both reservations fit, 0 otherwise.
+ext4_snapshot_plan_directory:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 16
+    mov r12, rdi
+    mov r13d, esi
+    mov r14d, edx
+    lea r15, [rel ext4_namespace]
+    mov ebx, [r15 + EXT4_NAMESPACE.used]
+    lea rsi, [rel ext4_snapshot_free_blocks]
+    lea rdi, [rel ext4_snapshot_plan_blocks]
+    mov ecx, EXT4_CACHE_BYTES / 1024
+    cld
+    rep movsb
+    mov rax, r12
+    lea rcx, [r15 + EXT4_NAMESPACE.nodes]
+    sub rax, rcx
+    shr rax, 6
+    lea rcx, [rel ext4_snapshot_capacities]
+    mov eax, [rcx + rax * 4]
+    test eax, eax
+    jnz .capacity
+    mov eax, [r12 + EXT4_NODE.size] ; directory size is block-aligned
+.capacity:
+    mov [rsp], eax
+    cmp r13d, eax
+    jbe .child
+    mov edi, r13d
+    call ext4_snapshot_allocate_growth
+    test rax, rax
+    jz .fail
+    ; Actual parent relocation releases its old backing before the child
+    ; allocation. Include that newly available range in the simulation.
+    mov eax, [rsp]
+    test eax, eax
+    jz .child
+    mov rdx, [r12 + EXT4_NODE.data]
+    sub rdx, [r15 + EXT4_NAMESPACE.arena]
+    bsf ecx, [r15 + EXT4_NAMESPACE.block_size]
+    shr eax, cl
+    shr rdx, cl
+    lea rdi, [rel ext4_snapshot_free_blocks]
+    add rdi, rdx
+    mov ecx, eax
+    mov al, 1
+    rep stosb
+.child:
+    test r14d, r14d
+    jz .success
+    mov edi, r14d
+    call ext4_snapshot_allocate_growth
+    test rax, rax
+    jz .fail
+.success:
+    mov r14d, 1
+    jmp .restore
+.fail:
+    xor r14d, r14d
+.restore:
+    mov [r15 + EXT4_NAMESPACE.used], ebx
+    lea rsi, [rel ext4_snapshot_plan_blocks]
+    lea rdi, [rel ext4_snapshot_free_blocks]
+    mov ecx, EXT4_CACHE_BYTES / 1024
+    cld
+    rep movsb
+    mov eax, r14d
+    add rsp, 16
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
     ret
 
 ; M402/M404/M410: RDI=pinned node, RSI=new logical size (unsigned).
@@ -16787,6 +16874,8 @@ alignb 4
 ext4_snapshot_capacities:
     resd EXT4_CACHE_MAX_NODES
 ext4_snapshot_free_blocks:
+    resb EXT4_CACHE_BYTES / 1024
+ext4_snapshot_plan_blocks:
     resb EXT4_CACHE_BYTES / 1024
 alignb 8
 ext4_namespace_physical:

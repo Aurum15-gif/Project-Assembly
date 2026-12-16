@@ -354,3 +354,18 @@ reset on mount and indexed by filesystem block (1024–4096 bytes).
 Directory creation's initial-block and combined parent/child preflight
 remain conservative tail checks; general allocation/compaction and
 persistent storage remain deferred. Detached backing still follows M409.
+
+## M411 directory allocation integration
+
+New directory blocks use the same first-fit reclaimed-range allocator as
+file and directory growth. When the parent needs relocation, simulate the
+parent allocation, release of its old backing, and child allocation in
+that order before changing the namespace. Restore the complete free map
+and high-water mark after the simulation. The serialized bootstrap path
+then executes the proven sequence, including reuse of the old parent
+range for the child when suitable. Existing retained child and parent
+capacity is respected. An infeasible plan returns ENOSPC with no change
+to the parent, namespace, backing data or allocator state. When parent
+growth is unnecessary, reserve the child before publishing its name.
+The scratch map uses 4096 bytes; this relies on the single-process,
+nonconcurrent snapshot mutation contract. No compaction or persistence.

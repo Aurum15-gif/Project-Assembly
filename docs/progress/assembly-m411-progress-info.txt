@@ -1,0 +1,17 @@
+M411 — Directory allocation integration
+========================================
+
+Allocate initial directory blocks from abandoned ranges or the unused
+arena tail. Before relocating a parent for mkdir, simulate both allocations
+and the release of the old parent range, restoring allocator state before
+publishing changes. Existing retained capacity is respected.
+
+Reference regressions cover exhausted-tail creation, reuse of a reclaimed
+contiguous range for parent growth, reuse of the released parent block
+for the child, and unchanged state on insufficient capacity. Existing
+native boot fixtures continue to exercise directory creation and growth.
+The plan assumes the existing single-process mutation contract.
+
+Validation: local NASM and QEMU unavailable; authoritative self-hosted
+validation required. Persistence, general compaction and BusyBox execution
+remain outstanding.
