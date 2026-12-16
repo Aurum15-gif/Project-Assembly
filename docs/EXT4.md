@@ -107,9 +107,9 @@ to the user buffer. No user address is dereferenced under the kernel
 root. A failed first read returns EIO without advancing the descriptor;
 later failure returns the completed byte count. Only sequential reads
 advance the shared offset, and only positive reads update volatile
-atime. These syscalls still require the eagerly populated metadata
-and RAM backing for mutations; lazy mount and eviction are not yet
-implemented.
+atime. These syscalls still require eagerly populated namespace metadata. M480
+allows original regular files with no RAM backing to use inode-backed
+reads even when unrelated rows are dirty.
 
 ## Read-only namespace
 
@@ -122,9 +122,13 @@ and halts startup. The completed snapshot remains pinned during user mode.
 
 The reader visits directories breadth first from inode 2. A fixed queue
 holds up to 128 unique inodes. Each row keeps the inode metadata, data
-address, parent and first directory entry. The arena holds 4 MiB, charging
-whole filesystem blocks per inode. Regular hard links reuse their inode
-and data. The reader zero-fills sparse regular-file holes, accepts inline
+address, parent and first directory entry. The arena holds 4 MiB, charging whole filesystem blocks for directories,
+symlinks and materialized regular files. M480's kernel mount initially
+publishes regular-file metadata only: a zero data pointer means the
+original disk inode is still the sole backing. Such files consume no
+arena reservation, may exceed 4 MiB (up to the 32-bit row size limit),
+and do not issue data reads during traversal. Hard links reuse one row.
+The reader zero-fills sparse regular-file holes, accepts inline
 symlinks up to 60 bytes and reads longer targets from mapped blocks.
 Targets must have 1 through 4,095 bytes and contain no NUL.
 
@@ -132,7 +136,21 @@ Each directory must hold between one and 16 mapped blocks, start with
 dot and dot-dot, and have a unique parent. The reader checks dirent types
 against inode modes when a type is present. Unsupported special files,
 cycles, bad references and capacity exhaustion fail the complete mount.
-No partial namespace is published. Status codes identify geometry (1),
+No partial namespace is published. The boot readback check materializes
+/hello.txt explicitly. Executable loading materializes only /init and
+its interpreter; writes and resize materialize the selected original
+file before changing its bytes. The allocator reserves a complete
+block-rounded range, and the materializer publishes its pointer only
+after a complete inode-backed read with zeroed tail. Failed fills release
+the reservation for reuse. Newly created/reused rows always have RAM
+backing (an empty file may point at the arena base); they never read an
+unrelated original disk inode. Metadata-only synchronization does not
+require regular-file RAM backing. Mutation and executable materialization
+still require the full file to fit the bounded arena; the row-size
+and eager directory/symlink limits remain. Invalid regular-file data
+is now detected when read or materialized rather than at mount.
+
+Status codes identify geometry (1),
 inode (2), capacity (3), block transfer (4), directory (5), symlink (6),
 allocation or alias (7), file readback (8) and rollback failure (9).
 
