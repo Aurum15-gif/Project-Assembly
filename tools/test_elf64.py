@@ -972,7 +972,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertTrue(written.accepted)
         self.assertEqual(written.return_value, ELF64_BOOTSTRAP_TEST_HELLO_LENGTH)
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0xC7F)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0xD7F)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x5B5)
         exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
@@ -2736,6 +2736,59 @@ class BootstrapSyscallTests(unittest.TestCase):
         stat = call(LINUX_SYS_FSTAT, arg0=reopened, arg1=buf, writable_ranges=writable)
         self.assertEqual((stat.return_value, struct.unpack_from("<Q", stat.output, 48)[0]), (0, 7))
         self.assertEqual(state.namespace[13].data, b"Qb12345")
+
+    def test_snapshot_create_regular_file(self) -> None:
+        from ext4_model import ext4_build_namespace, ext4_namespace_lookup
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+
+        def op(path, flags=0, dirfd=LINUX_AT_FDCWD, mode=0o666):
+            return self._dispatch(state, syscall_number=LINUX_SYS_OPENAT, arg0=dirfd,
+                                  arg1=0x1000, arg2=flags, arg3=mode,
+                                  readable_ranges=((0x1000, 0x2000),),
+                                  user_memory={0x1000: path + b"\0"}).return_value
+
+        def close(fd):
+            return self._dispatch(state, syscall_number=LINUX_SYS_CLOSE, arg0=fd).return_value
+
+        def lookup(path):
+            return ext4_namespace_lookup(state.namespace, 2, path, follow=True)
+
+        directory = op(b"/tests", 0x10000)
+        self.assertEqual(directory, 3)
+        self.assertEqual(op(b"missing/x", 0x42, directory), -LINUX_ENOENT)
+        self.assertEqual(op(b"/bin/dangling", 0x42), -LINUX_ENOENT)
+        self.assertEqual(op(b"/bin/dangling", 0xC2), -17)
+        writer = op(b"created", 0xC2, directory)
+        self.assertEqual(writer, 4)
+        ino = lookup(b"/tests/created")
+        self.assertGreater(ino, 0)
+        self.assertEqual(state.namespace[ino].mode, 0o100644)
+        self.assertEqual(state.namespace[ino].data, b"")
+        self.assertEqual(op(b"created", 0xC2, directory), -17)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_WRITE, arg0=writer,
+                                       arg1=0x2000, arg2=3,
+                                       readable_ranges=((0x2000, 0x2003),),
+                                       user_memory={0x2000: b"new"}).return_value, 3)
+        self.assertEqual(close(writer), 0)
+        reader = op(b"/tests/created")
+        self.assertEqual(reader, writer)
+        self.assertEqual(state.namespace[ino].data, b"new")
+        other = [op(b"/tests/created") for _ in range(3)]
+        self.assertTrue(all(fd >= 0 for fd in other))
+        self.assertEqual(op(b"/tests/no-slot", 0x42), -LINUX_EMFILE)
+        self.assertEqual(lookup(b"/tests/no-slot"), -LINUX_ENOENT)
+        for fd in other + [reader]:
+            self.assertEqual(close(fd), 0)
+        self.assertEqual(self._dispatch(state, syscall_number=LINUX_SYS_CREAT,
+                                       arg0=0x1000, arg1=0o600,
+                                       readable_ranges=((0x1000, 0x2000),),
+                                       user_memory={0x1000: b"/tests/created\0"}).return_value, 4)
+        self.assertEqual(state.namespace[ino].data, b"")
+        self.assertTrue(state.snapshot_dirty)
 
     def test_snapshot_resize_and_truncate(self) -> None:
         from ext4_model import EXT4_CACHE_BYTES, ext4_build_namespace

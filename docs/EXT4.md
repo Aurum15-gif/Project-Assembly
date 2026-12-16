@@ -230,3 +230,20 @@ on regrowth prevents exposure of truncated bytes. Resized nodes report
 block-rounded logical RAM allocation in st_blocks, not on-disk allocation.
 Dirty state still rejects durability operations; no on-disk writes, inode
 creation, append, permission enforcement or deletion are added here.
+
+## M403 bounded regular-file creation
+
+`open` and `openat` with O_CREAT, and `creat`, can create an empty
+regular file in an existing snapshot directory, including relative dirfd
+paths. O_CREAT|O_EXCL rejects an existing entry, including symlinks. New
+files receive an unused snapshot inode number, one link, filesystem IDs,
+and ordinary permission bits masked by umask. The inode is published only
+after fd, open-description, node and directory-record space are available.
+An active record may be split or a deleted record reused; checksum tails
+are retained and existing record addresses remain stable. No directory
+blocks are added. A full node table, inode-number range or directory block
+chain returns ENOSPC. Creation through a dangling symlink is deferred;
+existing resolvable symlinks retain normal open semantics. File contents
+use the M402 bounded resize path. This remains volatile and does not
+allocate on-disk ext4 inodes or update ext4 checksums. No unlink, mkdir or
+permission enforcement is introduced.

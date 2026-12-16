@@ -6,7 +6,7 @@ from collections.abc import Callable
 from dataclasses import dataclass, field, replace
 import struct
 
-from ext4_model import EXT4_CACHE_BYTES, Ext4Node, ext4_directory_records, ext4_namespace_lookup
+from ext4_model import EXT4_CACHE_BYTES, EXT4_CACHE_MAX_NODES, Ext4Node, ext4_directory_records, ext4_namespace_lookup
 
 ELF64_EHDR_SIZE = 64
 ELF64_PHDR_SIZE = 56
@@ -55,7 +55,7 @@ ELF64_BOOTSTRAP_TEST_FILE_MARKER = b"Project Assembly: CPL3 ext4 open/read verif
 ELF64_BOOTSTRAP_TEST_FILE_VA = ELF64_BOOTSTRAP_TEST_HELLO_VA + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11
 ELF64_BOOTSTRAP_TEST_FILE_MARKER_VA = ELF64_BOOTSTRAP_TEST_FILE_VA + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH
 ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH = len(ELF64_BOOTSTRAP_TEST_FILE_MARKER)
-ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x800 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11 + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH + ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH + 0x400
+ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x800 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11 + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH + ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH + 0x500
 
 ELF64_PAGE_PLAN_FLAG_VALID = 1
 ELF64_PAGE_MAP_USER = 1 << 0
@@ -1812,6 +1812,9 @@ LINUX_F_SETFD = 2
 LINUX_F_GETFL = 3
 LINUX_O_RDWR = 2
 LINUX_O_TRUNC = 0x200
+LINUX_O_CREAT = 0x40
+LINUX_O_EXCL = 0x80
+LINUX_EEXIST = 17
 LINUX_SYS_UMASK = 95
 LINUX_RUSAGE_SIZE = 144
 LINUX_RUSAGE_WHO = (0, (1 << 64) - 1, 1)  # SELF, CHILDREN (-1), THREAD
@@ -2171,6 +2174,40 @@ class BootstrapSyscallState:
                 description.blocks = node.blocks
         self.snapshot_dirty = True
 
+    def _create_snapshot_file(self, parent_inode, name, mode):
+        parent = self.namespace[parent_inode]
+        if parent.kind != 2:
+            return -LINUX_ENOTDIR
+        if len(self.namespace) >= EXT4_CACHE_MAX_NODES:
+            return -LINUX_ENOSPC
+        inode = next((i for i in range(11, min(self.root_inode_count + 1, 11 + EXT4_CACHE_MAX_NODES))
+                      if i not in self.namespace), None)
+        if inode is None:
+            return -LINUX_ENOSPC
+        directory = bytearray(parent.data)
+        needed = (len(name) + 11) & ~3
+        for offset, old_inode, _, old_name in ext4_directory_records(
+                parent.data, len(parent.data), block_size=self.root_block_size,
+                inode_count=self.root_inode_count, has_filetype=self.root_dirent_has_filetype):
+            length = struct.unpack_from("<H", directory, offset + 4)[0]
+            if not old_inode and directory[offset + 7] == 0xDE:
+                continue
+            minimum = (len(old_name) + 11) & ~3 if old_inode else 0
+            if length - minimum < needed:
+                continue
+            if minimum:
+                struct.pack_into("<H", directory, offset + 4, minimum)
+            entry = offset + minimum
+            struct.pack_into("<IHBB", directory, entry, inode, length - minimum, len(name),
+                             int(self.root_dirent_has_filetype))
+            directory[entry + 8:entry + 8 + len(name)] = name
+            self.namespace[parent_inode] = replace(parent, data=bytes(directory))
+            node = Ext4Node(inode, parent_inode, name, 0o100000 | (mode & ~self.umask & 0o777),
+                            self.fsids[0], self.fsids[1], 1, 0, b"")
+            self._publish_snapshot_file(node)
+            return inode
+        return -LINUX_ENOSPC
+
     def _resize_snapshot_file(self, inode, size):
         if not 0 <= size <= EXT4_CACHE_BYTES:
             return -LINUX_ENOSPC
@@ -2357,13 +2394,19 @@ class BootstrapSyscallState:
                 next_offset = size
             opened.offset = next_offset
             return BootstrapSyscallResult(True, return_value=len(output), output=bytes(output))
-        if syscall_number in (LINUX_SYS_OPEN, LINUX_SYS_OPENAT):
+        if syscall_number in (LINUX_SYS_OPEN, LINUX_SYS_OPENAT, LINUX_SYS_CREAT):
             # M398: regular files resolve through the snapshot when mounted;
             # openat directory descriptors still name only the root.
-            if syscall_number == LINUX_SYS_OPEN:
-                path_address, flags = arg0, arg1 & 0xFFFFFFFF
+            if syscall_number == LINUX_SYS_CREAT:
+                if self.namespace is None:
+                    return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))
+                path_address, flags, mode = arg0, LINUX_O_CREAT | 1 | LINUX_O_TRUNC, arg1
+                dirfd = LINUX_AT_FDCWD
+            elif syscall_number == LINUX_SYS_OPEN:
+                path_address, flags, mode = arg0, arg1 & 0xFFFFFFFF, arg2
                 dirfd = LINUX_AT_FDCWD
             else:
+                mode = arg3
                 path_address, flags = arg1, arg2 & 0xFFFFFFFF
                 dirfd = arg0 & 0xFFFFFFFF
                 if dirfd & 0x80000000:
@@ -2399,19 +2442,38 @@ class BootstrapSyscallState:
                         return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
                     start_inode = self.directories[base_kind[1]].inode
             node = None
+            create_parent = None
             if self.namespace is not None:
+                exclusive = flags & (LINUX_O_CREAT | LINUX_O_EXCL) == (LINUX_O_CREAT | LINUX_O_EXCL)
                 inode = ext4_namespace_lookup(self.namespace, start_inode, path_bytes,
-                                              follow=not bool(flags & LINUX_O_NOFOLLOW),
+                                              follow=not exclusive and not bool(flags & LINUX_O_NOFOLLOW),
                                               block_size=self.root_block_size)
-                if inode < 0:
+                if inode == -LINUX_ENOENT and flags & LINUX_O_CREAT:
+                    prefix, _, name = path_bytes.rpartition(b"/")
+                    if not name:
+                        return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+                    parent_path = prefix or (b"/" if absolute else b".")
+                    create_parent = ext4_namespace_lookup(self.namespace, start_inode, parent_path,
+                                                          follow=True, block_size=self.root_block_size)
+                    if create_parent < 0:
+                        return BootstrapSyscallResult(True, return_value=create_parent)
+                    if self.namespace[create_parent].kind != 2:
+                        return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
+                    if len(name) > LINUX_NAME_MAX:
+                        return BootstrapSyscallResult(True, return_value=-LINUX_ENAMETOOLONG)
+                    is_root = False
+                elif inode < 0:
                     return BootstrapSyscallResult(True, return_value=inode)
-                node = self.namespace[inode]
-                if node.kind == 7:
-                    error = LINUX_ENOTDIR if flags & LINUX_O_DIRECTORY else LINUX_ELOOP
-                    return BootstrapSyscallResult(True, return_value=-error)
-                if node.kind not in (1, 2):
-                    return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
-                is_root = node.kind == 2
+                else:
+                    if exclusive:
+                        return BootstrapSyscallResult(True, return_value=-LINUX_EEXIST)
+                    node = self.namespace[inode]
+                    if node.kind == 7:
+                        error = LINUX_ENOTDIR if flags & LINUX_O_DIRECTORY else LINUX_ELOOP
+                        return BootstrapSyscallResult(True, return_value=-error)
+                    if node.kind not in (1, 2):
+                        return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+                    is_root = node.kind == 2
             else:
                 # The bounded root walker folds repeated separators and root
                 # "."/".." components, but never traverses beneath a real entry.
@@ -2449,6 +2511,8 @@ class BootstrapSyscallState:
                     break
                 is_root = component is None
             if is_root:
+                if self.namespace is not None and flags & LINUX_O_CREAT:
+                    return BootstrapSyscallResult(True, return_value=-LINUX_EISDIR)
                 access = flags & 3
                 if access == 3:
                     return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
@@ -2468,18 +2532,20 @@ class BootstrapSyscallState:
                 self.directories[handle] = self._root_directory(status_flags, inode=node.inode if node is not None else 2)
                 self._fd_open(fd, ("d", handle), bool(flags & LINUX_O_CLOEXEC))
                 return BootstrapSyscallResult(True, return_value=fd)
-            if node is None and component != b"hello.txt":
+            if node is None and create_parent is None and component != b"hello.txt":
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
             if flags & LINUX_O_DIRECTORY:
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
             access = flags & 3
             if access == 3:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
-            if access and node is None:
+            if access and node is None and create_parent is None:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EROFS)
-            if flags & LINUX_O_TRUNC and (not access or node is None):
+            if flags & LINUX_O_TRUNC and (not access or (node is None and create_parent is None)):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             allowed = LINUX_O_TRUNC | 3 | LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW
+            if self.namespace is not None:
+                allowed |= LINUX_O_CREAT | LINUX_O_EXCL
             if flags & ~allowed:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             fd = next((candidate for candidate in range(LINUX_NOFILE_LIMIT) if candidate not in self.fds), None)
@@ -2493,6 +2559,15 @@ class BootstrapSyscallState:
             if handle is None:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
             status_flags = LINUX_O_LARGEFILE | (flags & (3 | LINUX_O_NONBLOCK | LINUX_O_NOFOLLOW))
+            if create_parent is not None:
+                present = ext4_namespace_lookup(self.namespace, create_parent, name, follow=False,
+                                                block_size=self.root_block_size)
+                if present != -LINUX_ENOENT:
+                    return BootstrapSyscallResult(True, return_value=present if present < 0 else -LINUX_ENOENT)
+                inode = self._create_snapshot_file(create_parent, name, mode)
+                if inode < 0:
+                    return BootstrapSyscallResult(True, return_value=inode)
+                node = self.namespace[inode]
             if node is None:
                 opened = BootstrapRegularFile(
                     ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA, status_flags=status_flags,
@@ -2879,9 +2954,6 @@ class BootstrapSyscallState:
                 if start <= arg1 and arg1 + LINUX_STAT_SIZE <= limit:
                     return BootstrapSyscallResult(True, return_value=0, output=stat)
             return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
-        if syscall_number == LINUX_SYS_CREAT:
-            # M381: like open with O_CREAT: there is nowhere to create files.
-            return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))
         if syscall_number in (LINUX_SYS_FCHMOD, LINUX_SYS_FCHOWN):
             # M388: ext4 descriptors refer to the read-only mounted filesystem.
             if arg0 not in self.fds:

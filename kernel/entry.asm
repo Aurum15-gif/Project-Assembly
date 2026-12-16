@@ -6457,6 +6457,40 @@ ext4_root_path_lookup:
     lea ecx, [r14 + 1]
     cld
     rep movsb
+    ; Parent lookup for creation: preserve the final name separately.
+    test ebx, 2
+    jz .ext4_path_resolve
+    lea r8, [rel ext4_path_buffer]
+    mov ecx, r14d
+    cmp byte [r8 + rcx - 1], '/'
+    je .ext4_path_enoent
+.ext4_path_basename:
+    test ecx, ecx
+    jz .ext4_path_name
+    cmp byte [r8 + rcx - 1], '/'
+    je .ext4_path_name
+    dec ecx
+    jmp .ext4_path_basename
+.ext4_path_name:
+    mov r9d, r14d
+    sub r9d, ecx
+    cmp r9d, 255
+    ja .ext4_path_toolong
+    mov [rel ext4_create_name_length], r9d
+    mov r10d, ecx
+    lea rsi, [r8 + rcx]
+    lea rdi, [rel ext4_create_name]
+    lea ecx, [r9 + 1]
+    rep movsb
+    test r10d, r10d
+    jnz .ext4_path_parent_prefix
+    mov word [r8], '.'
+    jmp .ext4_path_parent_ready
+.ext4_path_parent_prefix:
+    mov byte [r8 + r10], 0
+.ext4_path_parent_ready:
+    mov ebx, 1
+.ext4_path_resolve:
     sub rsp, 16
     lea rdi, [rel ext4_namespace]
     mov rsi, r12
@@ -6528,6 +6562,138 @@ ext4_validate_fd_directory:
     mov ecx, [rel ext4_inode_count]
     movzx r8d, byte [rel ext4_dirent_has_filetype]
     jmp ext4_validate_directory
+
+; M403: RDI=parent directory, ESI=creation mode, basename in private buffer.
+; Return pinned new regular-file row, or negative errno. Only existing
+; record slack is consumed; all old row and directory-entry pointers stay valid.
+ext4_snapshot_create:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 16
+    lea r12, [rel ext4_namespace]
+    mov r13, rdi
+    mov r14d, esi
+    cmp dword [r13 + EXT4_NODE.kind], 2
+    jne .notdir
+    cmp dword [r12 + EXT4_NAMESPACE.count], EXT4_CACHE_MAX_NODES
+    jae .full
+    ; Do not duplicate a final dangling symlink (target creation is deferred).
+    mov rdi, r12
+    mov rsi, r13
+    lea rdx, [rel ext4_create_name]
+    xor ecx, ecx
+    lea r8, [rel ext4_path_scratch]
+    mov r9, rsp
+    call ext4_namespace_lookup
+    cmp eax, LINUX_ENOENT
+    je .find_inode
+    test eax, eax
+    jnz .lookup_error
+    mov eax, LINUX_ENOENT
+.lookup_error:
+    neg rax
+    jmp .done
+.find_inode:
+    mov r15d, 11
+.inode_scan:
+    cmp r15d, [r12 + EXT4_NAMESPACE.inode_count]
+    ja .full
+    mov rdi, r12
+    mov esi, r15d
+    call ext4_namespace_find
+    test rax, rax
+    jz .find_record
+    inc r15d
+    jnz .inode_scan
+    jmp .full
+.find_record:
+    mov ebx, [rel ext4_create_name_length]
+    lea edx, [rbx + 11]
+    and edx, -4
+    mov r9, [r13 + EXT4_NODE.data]
+    mov r8d, [r13 + EXT4_NODE.size]
+    add r8, r9
+.record:
+    cmp r9, r8
+    jae .full
+    movzx r10d, word [r9 + 4]
+    xor r11d, r11d
+    cmp dword [r9], 0
+    jne .active
+    cmp byte [r9 + 7], 0xDE
+    je .next
+    jmp .space
+.active:
+    movzx r11d, byte [r9 + 6]
+    add r11d, 11
+    and r11d, -4
+.space:
+    mov eax, r10d
+    sub eax, r11d
+    cmp eax, edx
+    jae .insert
+.next:
+    add r9, r10
+    jmp .record
+.insert:
+    ; All resource and name checks succeeded. Publish an empty inode and
+    ; split/reuse the selected directory record without moving other entries.
+    test r11d, r11d
+    jz .new_record
+    mov [r9 + 4], r11w
+    add r9, r11
+.new_record:
+    mov [r9], r15d
+    mov [r9 + 4], ax
+    mov [r9 + 6], bl
+    mov al, [r12 + EXT4_NAMESPACE.has_filetype]
+    mov [r9 + 7], al
+    lea rdi, [r9 + 8]
+    lea rsi, [rel ext4_create_name]
+    mov ecx, ebx
+    cld
+    rep movsb
+    mov eax, [r12 + EXT4_NAMESPACE.count]
+    shl rax, 6
+    lea rax, [r12 + EXT4_NAMESPACE.nodes + rax]
+    mov [rax + EXT4_NODE.inode], r15d
+    mov edx, [rel kernel_user_umask_xor]
+    xor edx, LINUX_DEFAULT_UMASK
+    not edx
+    and r14d, edx
+    and r14d, 0o777
+    or r14d, EXT4_S_IFREG
+    mov [rax + EXT4_NODE.mode], r14d
+    mov rdx, [rel kernel_user_fsids]
+    mov [rax + EXT4_NODE.uid], rdx
+    mov dword [rax + EXT4_NODE.nlink], 1
+    mov dword [rax + EXT4_NODE.size], 0
+    mov qword [rax + EXT4_NODE.blocks], 0
+    mov rdx, [r12 + EXT4_NAMESPACE.arena]
+    mov [rax + EXT4_NODE.data], rdx
+    mov [rax + EXT4_NODE.parent], r13
+    mov [rax + EXT4_NODE.entry], r9
+    mov dword [rax + EXT4_NODE.kind], 1
+    mov dword [rax + EXT4_NODE.references], 1
+    inc dword [r12 + EXT4_NAMESPACE.count]
+    mov byte [rel kernel_user_snapshot_dirty], 1
+    jmp .done
+.notdir:
+    mov rax, -LINUX_ENOTDIR
+    jmp .done
+.full:
+    mov rax, -LINUX_ENOSPC
+.done:
+    add rsp, 16
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
 
 ; M402: RDI=pinned regular-file node, RSI=new logical size (unsigned).
 ; Return RAX=0 or -ENOSPC. Leaf routine, preserves all callee-saved registers.
@@ -8282,7 +8448,7 @@ kernel_user_exit_handler:
     je .sys_lstat_path
     ; M381: creat(path, mode) = open(path, O_CREAT|O_WRONLY|O_TRUNC).
     cmp rax, LINUX_SYS_CREAT
-    je .sys_path_rdi_enoent
+    je .sys_creat
     ; M380: attribute changes on fds.
     cmp rax, LINUX_SYS_FCHMOD
     je .sys_fchmod
@@ -10083,23 +10249,63 @@ kernel_user_exit_handler:
     mov r12, LINUX_AT_FDCWD
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov r15, [rbx + IRQ_FRAME_RSI_OFFSET]
+    jmp .sys_open_common
+.sys_creat:
+    mov r12, LINUX_AT_FDCWD
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov r15d, LINUX_O_CREAT | 1 | LINUX_O_TRUNC
 .sys_open_common:
+    mov r15d, r15d
     ; M398: resolve the entire path against the pinned namespace. Directory
     ; descriptors still name only inode 2; regular files may live anywhere.
     mov esi, r12d
     xor edx, edx
     test r15d, LINUX_O_NOFOLLOW
     setz dl
+    mov eax, r15d
+    and eax, LINUX_O_CREAT | LINUX_O_EXCL
+    cmp eax, LINUX_O_CREAT | LINUX_O_EXCL
+    jne .sys_open_lookup
+    xor edx, edx
+.sys_open_lookup:
     call ext4_root_path_lookup
     test edx, edx
     jz .sys_open_node
     cmp edx, 1
     je .sys_ret_eio
+    cmp rax, -LINUX_ENOENT
+    jne .sys_open_error
+    test r15d, LINUX_O_CREAT
+    jz .sys_open_error
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_OPENAT
+    cmove rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, r12d
+    mov edx, 3
+    call ext4_root_path_lookup
+    test edx, edx
+    jz .sys_open_create_parent
+    cmp edx, 1
+    je .sys_ret_eio
+.sys_open_error:
     mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
     xor eax, eax
     jmp .user_exit_return
+.sys_open_create_parent:
+    mov r13, rax
+    cmp dword [r13 + EXT4_NODE.kind], 2
+    jne .sys_ret_enotdir
+    bts r15, 63
+    jmp .sys_open_regular_flags
 .sys_open_node:
     mov r13, rax
+    mov eax, r15d
+    and eax, LINUX_O_CREAT | LINUX_O_EXCL
+    cmp eax, LINUX_O_CREAT | LINUX_O_EXCL
+    jne .sys_open_existing
+    mov rax, -LINUX_EEXIST
+    jmp .sys_open_error
+.sys_open_existing:
     ; A final unfollowed symlink is not an openable regular file. Linux
     ; reports ENOTDIR instead when O_DIRECTORY is also present.
     cmp dword [r13 + EXT4_NODE.kind], 7
@@ -10116,13 +10322,14 @@ kernel_user_exit_handler:
 .sys_open_regular:
     cmp dword [r13 + EXT4_NODE.kind], 1
     jne .sys_ret_enoent
+.sys_open_regular_flags:
     test r15d, LINUX_O_DIRECTORY
     jnz .sys_ret_enotdir
     mov eax, r15d
     and eax, 3
     cmp eax, 3
     jae .sys_dup_einval
-    test r15d, ~(3 | LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW | LINUX_O_TRUNC)
+    test r15d, ~(3 | LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW | LINUX_O_TRUNC | LINUX_O_CREAT | LINUX_O_EXCL)
     jnz .sys_dup_einval
     test r15d, LINUX_O_TRUNC
     jz .sys_open_allocate_file
@@ -10130,6 +10337,8 @@ kernel_user_exit_handler:
     jz .sys_dup_einval
     jmp .sys_open_allocate_file
 .sys_open_directory:
+    test r15d, LINUX_O_CREAT
+    jnz .sys_open_dir_access
     ; M399: directory rows pin the selected snapshot node and a shared cookie.
     cmp dword [rel ext4_root_mode], 0
     je .sys_ret_enoent
@@ -10198,6 +10407,29 @@ kernel_user_exit_handler:
     jmp .sys_open_slot_scan
 .sys_open_slot_found:
     mov r12d, eax
+    bt r15, 63
+    jnc .sys_open_maybe_truncate
+    mov esi, [rbx + IRQ_FRAME_RDX_OFFSET]
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_OPENAT
+    jne .sys_open_create_not_at
+    mov esi, [rbx + IRQ_FRAME_R10_OFFSET]
+    jmp .sys_open_create
+.sys_open_create_not_at:
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_CREAT
+    jne .sys_open_create
+    mov esi, [rbx + IRQ_FRAME_RSI_OFFSET]
+.sys_open_create:
+    mov rdi, r13
+    call ext4_snapshot_create
+    test rax, rax
+    js .sys_open_error
+    mov r13, rax
+    mov eax, r12d
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea rcx, [rel kernel_user_ext4_files]
+    add rcx, rax
+    jmp .sys_open_file_init
+.sys_open_maybe_truncate:
     ; Only truncate after both fd and description slot are available.
     test r15d, LINUX_O_TRUNC
     jz .sys_open_file_init
@@ -15922,6 +16154,11 @@ ext4_path_buffer:
     resb LINUX_PATH_MAX
 ext4_path_scratch:
     resb 2 * LINUX_PATH_MAX
+ext4_create_name:
+    resb 256
+alignb 4
+ext4_create_name_length:
+    resd 1
 alignb 4
 ext4_snapshot_capacities:
     resd EXT4_CACHE_MAX_NODES
