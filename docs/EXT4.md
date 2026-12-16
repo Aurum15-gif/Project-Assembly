@@ -247,3 +247,17 @@ existing resolvable symlinks retain normal open semantics. File contents
 use the M402 bounded resize path. This remains volatile and does not
 allocate on-disk ext4 inodes or update ext4 checksums. No unlink, mkdir or
 permission enforcement is introduced.
+
+## M404 bounded directory expansion
+
+When no existing directory record has enough room, regular-file creation
+appends one filesystem block, subject to the 16-block per-directory limit
+and the shared 4 MiB arena. The resize path reserves the entire enlarged
+backing before modifying state, copies old blocks unchanged and initializes
+the new block as a single valid dirent. If allocation fails, no inode or
+directory changes. The directory node remains stable, and all canonical
+child dirent pointers are rebased if backing moves. Directory descriptors
+retain their byte cookies, including old EOF at the new block boundary;
+stat reports the new size and logical block allocation. The superseded
+reservation is not reclaimed. Changes remain volatile, without on-disk
+allocation or checksum updates. Unlink and mkdir remain deferred.

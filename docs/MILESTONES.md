@@ -425,3 +425,5 @@ Notes:
 | M402 | Grow and truncate volatile snapshot files with bounded arena backing, zero-filled gaps and O_TRUNC | [progress note](progress/assembly-m402-progress-info.txt) |
 
 | M403 | Bounded volatile regular-file creation via open/openat and creat with O_EXCL, umask and stable directory records | [progress note](progress/assembly-m403-progress-info.txt) |
+
+| M404 | Grow full snapshot directories by a block, preserving directory cookies and rebasing child entries | [progress note](progress/assembly-m404-progress-info.txt) |
