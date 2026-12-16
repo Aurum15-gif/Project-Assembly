@@ -16,7 +16,8 @@ from ext4_model import (Ext4MountError, ext4_build_namespace, ext4_read_file_ran
                         ext4_discover_regular_row, ext4_namespace_lookup, ext4_reclaim_regular_rows,
                         ext4_original_directory_block, ext4_original_directory_validate,
                         ext4_materialize_directory, ext4_canonical_entry, ext4_original_canonical_entry,
-                        ext4_materialize_snapshot_row)
+                        ext4_materialize_snapshot_row, ext4_directory_uses_disk,
+                        ext4_original_directory_lookup)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -210,6 +211,103 @@ class NamespaceTests(unittest.TestCase):
             # A deferred regular reference to a directory discovered later is invalid.
             conflict = {**blocks, (2, 0): directory(2, 2, (11, b"alias", 1), size=size)}
             self.mount(records, conflict, 5, size=size, capacity=0, deferred=True)
+
+    def test_mixed_directory_reads_preserve_ram_edits(self):
+        for size in (1024, 2048, 4096):
+            records = {2: inode(0o040755, size), 11: inode(0o040755, size),
+                       12: inode(0o100644, 0)}
+            blocks = {(2, 0): directory(2, 2, (11, b"old", 2), size=size),
+                      (11, 0): directory(11, 2, (12, b"file", 1), size=size)}
+            nodes = self.mount(records, blocks, size=size, capacity=0, deferred=True)
+            edited = directory(2, 2, (11, b"new", 2), size=size)
+            nodes[2] = replace(nodes[2], data=edited)
+            trace = []
+            def read_block(number, logical):
+                trace.append((number, logical))
+                return blocks[number, logical]
+            kwargs = dict(block_size=size, inode_count=100, has_filetype=True,
+                          read_inode=records.get, read_block=read_block)
+            def disk_lookup(node, name):
+                return ext4_original_directory_lookup(node, name, **kwargs)
+            def discover(parent, number):
+                return ext4_discover_regular_row(nodes, parent, number, **kwargs)
+            def lookup(path, mixed):
+                return ext4_namespace_lookup(nodes, 2, path, block_size=size,
+                                             disk_lookup=disk_lookup, discover=discover,
+                                             mixed=mixed)
+            self.assertEqual(lookup(b"/new/file", True), 12)
+            self.assertTrue(trace and all(ino == 11 for ino, _ in trace))
+            trace.clear()
+            self.assertEqual(lookup(b"/old/file", True), -2)
+            self.assertFalse(trace)
+            self.assertEqual(lookup(b"/old/file", False), 12)
+            self.assertEqual(ext4_namespace_lookup(nodes, 2, b"/new/file",
+                                                   block_size=size), -5)
+            for dirty, failed in ((0, 0), (1, 0), (2, 0), (0, 1)):
+                self.assertEqual(ext4_directory_uses_disk(nodes[2], dirty, failed),
+                                 not (dirty or failed))
+                self.assertTrue(ext4_directory_uses_disk(nodes[11], dirty, failed))
+                self.assertFalse(ext4_directory_uses_disk(nodes[12], dirty, failed))
+            if self.native is None:
+                continue
+            buffers = {ino: c.create_string_buffer(raw) for ino, raw in records.items()}
+            by_address = {c.addressof(buf): ino for ino, buf in buffers.items()}
+            native_trace = []
+            @READ_INODE
+            def load(number):
+                return c.addressof(buffers[number]) if number in buffers else None
+            @COPY_BLOCK
+            def transfer(pointer, logical, dest):
+                key = (by_address[pointer], logical)
+                native_trace.append(key)
+                if key not in blocks or blocks[key] is None:
+                    return -1
+                c.memmove(dest, blocks[key], size)
+                return 0
+            context = c.create_string_buffer(CONTEXT_SIZE)
+            arena = c.create_string_buffer(size)
+            HEADER.pack_into(context, 0, c.addressof(arena), size, 0, size, 100, 1, 0,
+                             c.cast(load, c.c_void_p).value,
+                             c.cast(transfer, c.c_void_p).value, 0, 128)
+            build = self.library.ext4_namespace_build_deferred_directories
+            build.argtypes = [c.c_void_p]
+            build.restype = c.c_int
+            self.assertEqual(build(context), 0)
+            root = c.addressof(context) + HEADER.size
+            child = root + ROW.size
+            c.memmove(arena, edited, size)
+            c.c_uint64.from_address(root + 32).value = c.addressof(arena)
+            native = self.library.ext4_namespace_lookup
+            native.argtypes = [c.c_void_p, c.c_void_p, c.c_char_p, c.c_uint32,
+                               c.c_void_p, c.POINTER(c.c_uint64), c.c_void_p]
+            native.restype = c.c_int
+            scratch = c.create_string_buffer(8192)
+            out = c.c_uint64()
+            native_trace.clear()
+            self.assertEqual(native(context, root, b"/new/file", 32,
+                                    scratch, c.byref(out), None), 0)
+            file_row = out.value
+            self.assertEqual(ROW.unpack(c.string_at(file_row, ROW.size))[0], 12)
+            self.assertTrue(native_trace and all(ino == 11 for ino, _ in native_trace))
+            native_trace.clear()
+            self.assertEqual(native(context, root, b"/old/file", 32,
+                                    scratch, c.byref(out), None), 2)
+            self.assertFalse(native_trace)
+            self.assertEqual(native(context, root, b"/old/file", 16,
+                                    scratch, c.byref(out), None), 0)
+            self.assertEqual(native(context, root, b"/new/file", 0,
+                                    scratch, c.byref(out), None), 5)
+            policy = self.library.ext4_directory_uses_disk
+            policy.argtypes = [c.c_void_p, c.c_uint32, c.c_uint32]
+            policy.restype = c.c_int
+            for dirty, failed in ((0, 0), (1, 0), (2, 0), (0, 1)):
+                self.assertEqual(policy(root, dirty, failed), int(not (dirty or failed)))
+                self.assertEqual(policy(child, dirty, failed), 1)
+                self.assertEqual(policy(file_row, dirty, failed), 0)
+            # A failed original read must not become an absent name.
+            blocks[11, 0] = None
+            self.assertEqual(native(context, root, b"/new/file", 32,
+                                    scratch, c.byref(out), None), 5)
 
     def test_sparse_mount_more_regular_inodes_than_rows(self):
         size = 4096

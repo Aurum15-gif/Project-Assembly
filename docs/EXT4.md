@@ -236,8 +236,20 @@ unlink, link, rename and rmdir ensure RAM backing before scanning or editing
 mutable directory records, including moved/replaced directories. Allocation
 alone changes no directory entry, link count or dirty namespace state; a
 successful materialization may remain cached after a later mutation error.
-Existing backed rows take the fast path. Mixed-view reads remain the next
-prerequisite before selecting metadata-only directory mount in the kernel.
+Existing backed rows take the fast path.
+
+## Mixed-view directory reads (M493)
+
+Clean namespaces continue to stream original directory records. In a dirty
+or uncertain namespace, backed directories use current RAM records, whereas
+unbacked original directories still stream from disk: mutation requires
+materialization before any record edit. Lookup flag bit 5 authorizes
+kernel-root I/O for discovery and unbacked components; a RAM-only walk
+without that authorization rejects an unbacked component. Enumeration and
+seek choose the view of the descriptor's directory, and getcwd chooses the
+view of each canonical parent. Existing root-switch and bounce-page
+protocols remain unchanged. The kernel mount selector is unchanged until
+an end-to-end deferred-mount regression covers these paths.
 
 ## Path lookup
 

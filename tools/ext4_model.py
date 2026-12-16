@@ -358,6 +358,7 @@ def ext4_namespace_lookup(
     search_permission: Callable[[Ext4Node], int] | None = None,
     disk_lookup: Callable[[Ext4Node, bytes], int] | None = None,
     discover: Callable[[int, int], Ext4Node | None] | None = None,
+    mixed: bool = False,
 ) -> int:
     """Resolve path; optional search callback returns zero or negative errno."""
     if len(path) >= EXT4_PATH_MAX:
@@ -399,12 +400,15 @@ def ext4_namespace_lookup(
             if name == b"..":
                 current = nodes[current].parent
                 continue
-            if disk_lookup is None:
-                number = child(current, name)
-            else:
-                number = disk_lookup(nodes[current], name)
+            directory = nodes[current]
+            if disk_lookup is not None and (not mixed or directory.data is None):
+                number = disk_lookup(directory, name)
                 if number < 0:
                     return -5
+            elif directory.data is None:
+                return -5
+            else:
+                number = child(current, name)
             if not number:
                 return -ENOENT
             if number not in nodes:
@@ -565,6 +569,12 @@ class Ext4ReadCache:
 def ext4_read_uses_disk(dirty_state, writeback_failed):
     """Never bypass unsynchronized snapshot data or uncertain writeback."""
     return not (dirty_state or writeback_failed)
+
+
+def ext4_directory_uses_disk(node, dirty_state, writeback_failed):
+    """Unbacked originals always stream; backed rows follow snapshot policy."""
+    return (node is not None and node.kind == 2 and
+            (node.data is None or ext4_read_uses_disk(dirty_state, writeback_failed)))
 
 
 def ext4_read_original_range(inode, kind, row_size, offset, count, *,
