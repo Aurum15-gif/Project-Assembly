@@ -26,3 +26,5 @@ No whole-kernel formal-verification claim is made.
 Validation on this branch is pending. Required exact-head evidence is the
 pinned Lean 4.37.0 build with warnings as errors and axiom audit, the native
 record-length macro fixture, source/ABI audits, and full UEFI/QEMU validation.
+
+Final validation passed on exact PR head c5c55444fd94028154058ff7562426272faf144a (workflow 49926206806). The pinned Lean proof build, axiom audit, negative fixture, native build and UEFI/QEMU validation passed; PR #432 automatically merged. The macro-to-model mapping remains manually reviewed.

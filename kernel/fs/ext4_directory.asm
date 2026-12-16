@@ -52,6 +52,28 @@ GLOBAL ext4_directory_stream_lookup
     ja %1
 %endmacro
 
+; M507: active-entry validation and reverse name scan semantics are modelled
+; in formal/ProjectAssembly/Ext4AssemblyActiveEntry.lean.
+%macro EXT4_VALIDATE_ACTIVE_ENTRY 1
+    cmp dword [r11], 0
+    je %%done
+    cmp [r11], ecx
+    ja %1
+    cmp byte [r11 + 7], 7
+    ja %1
+    test eax, eax
+    jz %1
+%%name_byte:
+    dec eax
+    cmp byte [r11 + rax + 8], 0
+    je %1
+    cmp byte [r11 + rax + 8], '/'
+    je %1
+    test eax, eax
+    jnz %%name_byte
+%%done:
+%endmacro
+
 ; RDI=cache, RSI=valid bytes, EDX=block size, ECX=inode count,
 ; R8D=FILETYPE flag, R9=requested byte cookie (including EOF).
 ; EAX=0 valid, 1 malformed, 2 valid directory but invalid cookie.
@@ -98,23 +120,7 @@ ext4_validate_directory_impl:
     lea r11, [rdi + r10]
     EXT4_DECODE_NAME_LENGTH .bad
     EXT4_VALIDATE_DIRENT_LENGTH .bad
-.name:
-    cmp dword [r11], 0
-    je .next
-    cmp [r11], ecx
-    ja .bad
-    cmp byte [r11 + 7], 7
-    ja .bad
-    test eax, eax
-    jz .bad
-.name_byte:
-    dec eax
-    cmp byte [r11 + rax + 8], 0
-    je .bad
-    cmp byte [r11 + rax + 8], '/'
-    je .bad
-    test eax, eax
-    jnz .name_byte
+    EXT4_VALIDATE_ACTIVE_ENTRY .bad
 .next:
     add r10d, r12d
     jmp .record
@@ -183,6 +189,19 @@ ext4_test_validate_dirent_length:
     mov eax, 1
     pop r12
     pop rbx
+    ret
+GLOBAL ext4_test_validate_active_entry
+; SysV test ABI: RDI=readable header and name, ESI=inode count,
+; EDX=decoded name length (0..255). EAX=0 accepted, 1 rejected.
+ext4_test_validate_active_entry:
+    mov r11, rdi
+    mov ecx, esi
+    mov eax, edx
+    EXT4_VALIDATE_ACTIVE_ENTRY .bad
+    xor eax, eax
+    ret
+.bad:
+    mov eax, 1
     ret
 %endif
 

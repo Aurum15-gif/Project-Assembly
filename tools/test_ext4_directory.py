@@ -50,6 +50,11 @@ class DirectoryTests(unittest.TestCase):
                                                ctypes.c_uint32,
                                                ctypes.POINTER(ctypes.c_uint32)]
 
+        cls.validate_active_entry = cls.library.ext4_test_validate_active_entry
+        cls.validate_active_entry.restype = ctypes.c_int
+        cls.validate_active_entry.argtypes = [ctypes.c_void_p, ctypes.c_uint32,
+                                             ctypes.c_uint32]
+
     def check(self, data, block, cursor, expected, filetype=True):
         data = bytes(data)
         try:
@@ -142,6 +147,35 @@ class DirectoryTests(unittest.TestCase):
                                      (rec_len, name_len, remaining))
                     if expected:
                         self.assertEqual(out_rec_len.value, rec_len)
+
+    def test_assembly_active_entry_matches_specification(self):
+        if self.native is None:
+            self.skipTest("NASM/LLD x86-64 native fixture is unavailable")
+
+        def check_active(inode, count, filetype, name):
+            header = struct.pack("<IHBB", inode, 8 + len(name), len(name), filetype)
+            raw = ctypes.create_string_buffer(header + name)
+            expected = inode == 0 or (
+                inode <= count and filetype <= 7 and bool(name) and
+                all(value not in (0, 47) for value in name)
+            )
+            self.assertEqual(self.validate_active_entry(raw, count, len(name)),
+                             0 if expected else 1,
+                             (inode, count, filetype, name))
+
+        for inode in (0, 1, 42, 43, 0x80000000, 0xFFFFFFFF):
+            for count in (0, 1, 42, 0x80000000, 0xFFFFFFFF):
+                for filetype in range(256):
+                    for name in (b"", b"x", b"x/y", b"x\\x00y"):
+                        check_active(inode, count, filetype, name)
+        # Every possible byte at the first, middle and last positions of
+        # short and maximum-size names, including non-ASCII bytes.
+        for length in (1, 2, 17, 255):
+            for index in {0, length // 2, length - 1}:
+                for value in range(256):
+                    name = bytearray(b"x" * length)
+                    name[index] = value
+                    check_active(1, 42, 1, bytes(name))
 
     def test_streaming_lookup_beyond_old_cache_limit(self):
         read_type = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p,

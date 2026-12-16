@@ -592,3 +592,4 @@ Notes:
 | M503 | Machine-checked byte-level ext4 directory parser specification | [progress note](progress/assembly-m503-progress-info.txt) |
 | M504 | Prove NASM ext4 directory block-bound arithmetic refinement | [progress note](progress/assembly-m504-progress-info.txt) |
 | M505 | Prove ext4 FILETYPE and legacy name-length decoding refinement | [progress note](progress/assembly-m505-progress-info.txt) |
+| M506 | Prove ext4 record-length geometry refinement | [progress note](progress/assembly-m506-progress-info.txt) |

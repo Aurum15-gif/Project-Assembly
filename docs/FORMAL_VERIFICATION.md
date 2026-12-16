@@ -225,3 +225,26 @@ NASM and x86-64 ISA semantics remain trusted. Machine-code encoding,
 active inode/type/name-byte checks, cursor/scan control flow, pointer/buffer
 safety, reference accounting, reclamation and the rest of the kernel remain
 unverified. Whole-kernel formal verification is not achieved.
+
+
+M506's exact-head Lean and native validation passed (PR #432, workflow 49926206806).
+
+## M507: active directory-entry validation
+
+M507 models the active-entry validation macro: deleted entries bypass the
+active checks; live entries require an unsigned in-range inode, raw type at
+most seven, a nonempty name, and no NUL or slash in the name. The Lean proof
+relates the raw legacy type byte to the decoded specification under a
+successful active-entry decoder result. It proves equivalence of the
+decrement-before-load reverse scan to the specification's forward byte
+predicate and proves each decrement is exact and its resulting index is
+inside the name for lengths at most 255.
+
+The same NASM macro is used by the production validator and native fixture.
+The fixture enumerates byte values, unsigned inode boundaries, type values
+and name positions, including maximum-length names. Runtime tests are not
+proofs. The correspondence of the macro instructions to the Lean model
+remains manually reviewed; the ISA, assembler and readable immutable buffer
+preconditions are trusted. This does not establish emitted-byte equivalence,
+whole-parser pointer safety, cursor/scan control flow, caller preconditions,
+reference accounting, reclamation or whole-kernel verification.
