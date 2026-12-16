@@ -5224,6 +5224,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(lookup(b"/tests/alias"), -LINUX_ENOENT)
         self.assertEqual(lookup(b"/bin/busybox"), 13)
         self.assertEqual(stat(fd), (13, 1))
+        self.assertEqual(state.namespace[13].references, 1)
         self.assertEqual(unlink(b"/bin/sh"), 0)
         self.assertEqual(lookup(b"/bin/sh"), -LINUX_ENOENT)
         self.assertEqual(stat(fd), (13, 1))
@@ -5233,6 +5234,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(unlink(b"alias", d), -LINUX_ENOENT)
         self.assertEqual(call(LINUX_SYS_UNLINK, arg0=0x1000, **mem(b"/bin/busybox")).return_value, 0)
         self.assertEqual(stat(fd), (13, 0))
+        self.assertEqual(state.namespace[13].references, 0)
         result = call(LINUX_SYS_READ, arg0=fd, arg1=0x3000, arg2=5,
                       writable_ranges=((0x3000, 0x4000),))
         self.assertEqual((result.return_value, result.output), (5, b"ELF!!"))
@@ -5287,7 +5289,9 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(lookup(b"/tests/run.sh"), 13)
         self.assertEqual(lookup(b"/tests/alias"), 13)
         self.assertEqual(state.namespace[13].nlink, 2)
+        self.assertEqual(state.namespace[13].references, 2)
         self.assertEqual(state.namespace[15].nlink, 0)
+        self.assertEqual(state.namespace[15].references, 0)
         result = self._dispatch(state, syscall_number=LINUX_SYS_READ, arg0=fd, arg1=0x3000, arg2=5,
                                 writable_ranges=((0x3000, 0x4000),))
         self.assertEqual((result.return_value, result.output), (5, b"ELF!!"))
