@@ -2282,16 +2282,25 @@ class BootstrapSyscallState:
                 if blocks < len(physical):
                     # Skip holes; only mapped blocks consume a release slot.
                     tail = tuple(p for p in physical[blocks:] if p is not None)
-                    if (block_size != 4096 or ino in self.snapshot_disk_index_leaves or
+                    leaf = self.snapshot_disk_index_leaves.get(ino)
+                    if (block_size != 4096 or
                             (tail and (self.snapshot_disk_free_blocks is None
                                        or allocation_inode is not None))):
                         return unsupported()
+                    if leaf is not None:
+                        if not any(p is not None for p in physical[:blocks]):
+                            return unsupported()
+                        if (leaf <= 1 or leaf in physical
+                                or leaf not in self.snapshot_disk_blocks
+                                or (self.snapshot_disk_free_blocks is not None
+                                    and leaf in self.snapshot_disk_free_blocks)):
+                            return bad()
                     runs = sum(p is not None and
                                (i == 0 or physical[i - 1] is None or physical[i - 1] + 1 != p)
                                for i, p in enumerate(physical))
-                    if runs > 4:
+                    if runs > (340 if leaf is not None else 4):
                         return unsupported()
-                    if node.blocks < 8 * len(tail):
+                    if node.blocks < 8 * (len(tail) + (leaf is not None)):
                         return bad()
                     for block in reversed(tail):
                         if (block <= 1 or block in self.snapshot_disk_free_blocks

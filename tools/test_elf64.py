@@ -2924,8 +2924,37 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.snapshot_disk_free_blocks, set())
         self.assertEqual(state.snapshot_disk_blocks[80][-2:], b"XY")
         self.assertEqual(state.snapshot_disk_blocks[82][:2], b"12")
+        # M432: release across sparse and fragmented extents, retain the leaf.
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=4097), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_files[13], (4097, (20, 42)))
+        self.assertEqual(state.namespace[13].blocks, 24)
+        self.assertEqual(state.snapshot_disk_index_leaves, {13: 60})
+        self.assertEqual(state.snapshot_disk_free_blocks, {31, 80, 82})
+        self.assertEqual(state.snapshot_disk_blocks[42], b"B" + b"\0" * 4095)
+        self.assertTrue(all(b not in state.snapshot_disk_blocks for b in (31, 80, 82)))
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=16384), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=4097), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_free_blocks, {31, 80, 82})
+        # Collapsing the last external leaf is a separate transaction.
         self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=0), 0)
         self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), -LINUX_EOPNOTSUPP)
+        self.assertEqual(state.snapshot_disk_files[13], (4097, (20, 42)))
+        # Reject a free external leaf or a free tail block before publishing.
+        for free in ({60, 80}, {31, 80}):
+            state = mounted()
+            state.namespace[13] = replace(state.namespace[13], blocks=32)
+            state.snapshot_disk_index_leaves = {13: 60}
+            state.snapshot_disk_blocks[60] = b"L" * 4096
+            state.snapshot_disk_free_blocks = free
+            fd = op(b"/bin/busybox")
+            self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=4097), 0)
+            before = state.snapshot_disk_blocks.copy()
+            self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), -LINUX_EIO)
+            self.assertEqual(state.snapshot_disk_blocks, before)
+            self.assertEqual(state.snapshot_disk_files[13], (8195, (20, 42, 31)))
         # A free or aliased external leaf fails before any disk mutation.
         for leaf, free in ((60, {60, 80}), (20, {80, 82})):
             state = mounted()
