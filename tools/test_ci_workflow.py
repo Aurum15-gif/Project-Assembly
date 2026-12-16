@@ -94,10 +94,36 @@ class NativeValidationWorkflowTests(unittest.TestCase):
                 workflow = workflow_run_conclusion(native, formal)
                 self.assertEqual(auto_merge_eligible(workflow), expected)
 
-    def test_standard_check_includes_formal_verification(self) -> None:
-        makefile = (ROOT / "Makefile").read_text(encoding="utf-8")
-        check_line = next(line for line in makefile.splitlines() if line.startswith("check:"))
-        self.assertIn("formal-check", check_line)
+    def test_standard_check_executes_formal_build_and_propagates_failure(self) -> None:
+        with tempfile.TemporaryDirectory() as directory:
+            fake_lake = Path(directory) / "lake"
+            call_log = Path(directory) / "lake-args.txt"
+            stubs = Path(directory) / "stub-prerequisites.mk"
+            fake_lake.write_text(
+                "#!/bin/sh\nprintf '%s\\n' \"$*\" > \"$LAKE_CALL_LOG\"\n"
+                "exit \"$LAKE_EXIT\"\n",
+                encoding="utf-8",
+            )
+            fake_lake.chmod(0o755)
+            stubs.write_text(
+                ".PHONY: check-audit check-boot check-build-transaction "
+                "check-firmware check-memory\n"
+                "check-audit check-boot check-build-transaction "
+                "check-firmware check-memory:\n\t@:\n",
+                encoding="utf-8",
+            )
+            environment = os.environ.copy()
+            environment["PATH"] = directory + os.pathsep + environment.get("PATH", "")
+            environment["LAKE_CALL_LOG"] = str(call_log)
+            environment["LAKE_EXIT"] = "17"
+            result = subprocess.run(
+                ["make", "--no-print-directory", "-f", str(ROOT / "Makefile"),
+                 "-f", str(stubs), "check"],
+                cwd=ROOT, env=environment, capture_output=True, text=True, check=False,
+            )
+            self.assertNotEqual(result.returncode, 0, result.stdout + result.stderr)
+            self.assertEqual(call_log.read_text(encoding="utf-8").strip(),
+                             "build ProjectAssembly")
 
     def test_formal_check_executes_the_project_library_and_propagates_build_failure(self) -> None:
         with tempfile.TemporaryDirectory() as directory:
