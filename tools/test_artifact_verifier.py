@@ -12,6 +12,7 @@ from unittest.mock import patch
 
 from test_relocations import _elf_fixture
 from verify_artifacts import (
+    EXT4_VALIDATOR_HEX,
     KERNEL_MAGIC,
     main as verify_main,
     validate_ap_trampoline,
@@ -46,6 +47,18 @@ def make_ap_trampoline() -> bytes:
     return bytes(image)
 
 
+def with_validator(image: bytearray, map_text: str) -> tuple[bytes, str]:
+    validator = bytes.fromhex(EXT4_VALIDATOR_HEX.read_text(encoding="ascii"))
+    start = 0x1010
+    end = start + len(validator)
+    image[start:end] = validator
+    return bytes(image), map_text + (
+        f"{start:x} {start:x} 0 1 ext4_validate_directory\n"
+        f"{start:x} {start:x} 0 1 ext4_validate_directory_impl\n"
+        f"{end:x} {end:x} 0 1 ext4_directory_stream_lookup\n"
+    )
+
+
 def make_kernel_and_map(entry: int = 0x1000) -> tuple[bytes, str]:
     image = bytearray(0x3008)
     struct.pack_into("<QIIQQ", image, 0, KERNEL_MAGIC, 1, 32, entry, 0x5000)
@@ -54,7 +67,7 @@ def make_kernel_and_map(entry: int = 0x1000) -> tuple[bytes, str]:
                0                0       20     1 .kernel_header
                0                0        0     1         __kernel_header_start = .
               20               20        0     1         __kernel_header_end = .
-            1000             1000        1     4 .text
+            1000             1000      200     4 .text
             1000             1000        0     1                 kernel_entry
             2000             2000        8     1 .rodata
             3000             3000        8     1 .data
@@ -62,7 +75,7 @@ def make_kernel_and_map(entry: int = 0x1000) -> tuple[bytes, str]:
             4000             4000     1000    16 .bss
             5000             5000        0     1 __kernel_memory_size = __kernel_memory_end - __image_start
 """
-    return bytes(image), map_text
+    return with_validator(image, map_text)
 
 
 class ArtifactVerifierTests(unittest.TestCase):
@@ -129,6 +142,26 @@ class ArtifactVerifierTests(unittest.TestCase):
         self.assertEqual(info["memory_size"], 0x5000)
         self.assertEqual(info["bss_offset"], 0x4000)
 
+    def test_validator_rejects_changes_anywhere_in_linked_code(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for i in range(len(bytes.fromhex(EXT4_VALIDATOR_HEX.read_text(encoding="ascii")))):
+            changed = bytearray(kernel)
+            changed[0x1010 + i] ^= 1
+            with self.subTest(offset=i), self.assertRaisesRegex(ValueError, "certificate"):
+                validate_kernel(bytes(changed), map_text)
+
+    def test_validator_requires_unique_consistent_text_symbols(self) -> None:
+        kernel, map_text = make_kernel_and_map()
+        for bad in (
+            map_text.replace("ext4_validate_directory_impl", "missing"),
+            map_text + "1010 1010 0 1 ext4_validate_directory\n",
+            map_text.replace("1010 1010 0 1 ext4_validate_directory_impl",
+                             "1011 1011 0 1 ext4_validate_directory_impl"),
+            map_text.replace("200     4 .text", "100     4 .text"),
+        ):
+            with self.assertRaisesRegex(ValueError, "symbol"):
+                validate_kernel(kernel, bad)
+
     def test_empty_aligned_data_uses_final_elf_file_end_symbol(self) -> None:
         image = bytearray(0x2008)
         struct.pack_into("<QIIQQ", image, 0, KERNEL_MAGIC, 1, 32, 0x1000, 0x4000)
@@ -137,7 +170,7 @@ class ArtifactVerifierTests(unittest.TestCase):
                0                0       20     1 .kernel_header
                0                0        0     1         __kernel_header_start = .
               20               20        0     1         __kernel_header_end = .
-            1000             1000       10    16 .text
+            1000             1000      200    16 .text
             1000             1000        0     1                 kernel_entry
             2000             2000        8     8 .rodata
             3000             3000        0     8 .data
@@ -145,7 +178,7 @@ class ArtifactVerifierTests(unittest.TestCase):
             3000             3000     1000  4096 .bss
             4000             4000        0     1 __kernel_memory_size = __kernel_memory_end - __image_start
 """
-        info = validate_kernel(bytes(image), map_text, _elf_fixture())
+        info = validate_kernel(*with_validator(image, map_text), _elf_fixture())
         self.assertEqual(info["file_size"], 0x2008)
         self.assertEqual(info["file_end"], 0x2008)
         self.assertEqual(info["bss_offset"], 0x3000)

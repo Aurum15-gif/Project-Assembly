@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M509)
+## Stage 7 status and next steps (M510)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -257,9 +257,10 @@ Debian userland needs much more, in roughly this order:
    component checks and compose them for one record. M509 connects those
    components to the entry guards and whole scan. The loop checks every
    record after a cursor match and rejects malformed tails.
-   Next link that refinement to the bytes of `ext4_validate_directory` in
-   the kernel, verify caller buffer obligations, and continue the reference
-   scan, reference updates, pin map and reclamation loop proofs.
+   M510 ties the linked bytes of `ext4_validate_directory` to a typed listing
+   and checks jumps and stack layout. Next prove that executing that listing
+   implements M509, verify caller buffer obligations, and continue the
+   reference scan, reference updates, pin map and reclamation loop proofs.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
    spaces and descriptor tables; `execve` from a running process, reusing
    `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,
@@ -511,8 +512,8 @@ not a passing BusyBox shell test.
 ## Stage 7 verification obligations
 
 The [formal contract](docs/FORMAL_VERIFICATION.md) tracks assumptions and
-proof gaps. The instruction models still require a mechanical connection
-to the implementation. Also address path-depth-aware metadata reservation
+proof gaps. Execution semantics still need to connect the instruction
+models to the linked validator. Also address path-depth-aware metadata reservation
 before discovery. Syscall-entry reclamation provides only a small fixed
 reserve, so a deep path or multi-path operation can exhaust the 128-row
 table before the next clean boundary.

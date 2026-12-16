@@ -11,6 +11,7 @@ from check_relocations import RelocationAuditError, audit_elf
 
 ROOT = Path(__file__).resolve().parents[1]
 DEFAULT_BUILD_DIR = ROOT / "build"
+EXT4_VALIDATOR_HEX = ROOT / "formal" / "ProjectAssembly" / "Ext4Validator.hex"
 MAX_KERNEL_BYTES = 4 * 1024 * 1024
 PAGE_SIZE = 4096
 KERNEL_MAGIC = 0x314E52454B534150
@@ -114,12 +115,26 @@ def validate_pe(pe: bytes) -> dict[str, int]:
 
 def _map_value(map_text: str, symbol: str) -> int:
     pattern = re.compile(
-        rf"(?m)^\s*([0-9A-Fa-f]+)\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+\d+\s+{re.escape(symbol)}(?:\s|$)"
+        rf"(?m)^\s*([0-9A-Fa-f]+)\s+[0-9A-Fa-f]+\s+[0-9A-Fa-f]+\s+\d+\s+{re.escape(symbol)}(?=\s|$)"
     )
-    match = pattern.search(map_text)
-    if match is None:
+    matches = pattern.findall(map_text)
+    if not matches:
         fail(f"linker map is missing symbol {symbol}")
-    return int(match.group(1), 16)
+    if len(matches) != 1:
+        fail(f"linker map has ambiguous symbol {symbol}")
+    return int(matches[0], 16)
+
+
+def validate_ext4_validator(kernel: bytes, map_text: str, text_start: int, text_end: int) -> None:
+    """Bind the validator actually shipped in the ESP to Lean's encoding certificate."""
+    start = _map_value(map_text, "ext4_validate_directory")
+    impl = _map_value(map_text, "ext4_validate_directory_impl")
+    end = _map_value(map_text, "ext4_directory_stream_lookup")
+    if not text_start <= start == impl < end <= text_end:
+        fail("invalid ext4 validator symbol range in .text")
+    expected = bytes.fromhex(EXT4_VALIDATOR_HEX.read_text(encoding="ascii"))
+    if end - start != len(expected) or kernel[start:end] != expected:
+        fail("linked ext4 validator differs from its Lean encoding certificate")
 
 
 def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None = None) -> dict[str, int]:
@@ -189,6 +204,7 @@ def validate_kernel(kernel: bytes, map_text: str, relocation_elf: bytes | None =
         fail("BSS starts outside the declared runtime image footprint")
     if map_file_end > addresses[-1]:
         fail("file-backed kernel bytes extend into the BSS output section")
+    validate_ext4_validator(kernel, map_text, text_address, text_address + text_size)
 
     return {
         "file_size": len(kernel),
