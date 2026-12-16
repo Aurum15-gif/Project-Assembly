@@ -39,6 +39,11 @@ class DirectoryTests(unittest.TestCase):
         cls.remaining = cls.library.ext4_test_remaining_in_block
         cls.remaining.restype = ctypes.c_uint32
         cls.remaining.argtypes = [ctypes.c_uint64, ctypes.c_uint64, ctypes.c_uint64]
+        cls.decode_name_length = cls.library.ext4_test_decode_name_length
+        cls.decode_name_length.restype = ctypes.c_int
+        cls.decode_name_length.argtypes = [ctypes.c_void_p, ctypes.c_uint32,
+                                           ctypes.c_uint32,
+                                           ctypes.POINTER(ctypes.c_uint32)]
 
     def check(self, data, block, cursor, expected, filetype=True):
         data = bytes(data)
@@ -73,6 +78,40 @@ class DirectoryTests(unittest.TestCase):
                 expected = min(large_size - offset, block - offset % block)
                 self.assertEqual(self.remaining(large_size, block, offset), expected,
                                  (large_size, block, offset))
+
+    def test_assembly_name_length_decoder_matches_specification(self):
+        if self.native is None:
+            self.skipTest("NASM/LLD x86-64 native fixture is unavailable")
+        for has_filetype in (0, 1):
+            for inode in (0, 1, 42):
+                for rec_len in (8, 12, 16):
+                    for low in (0, 1, 255):
+                        for high in (0, 1, 0xDE):
+                            for remaining in (8, 11, 12, 13):
+                                header = bytearray(8)
+                                struct.pack_into("<IHBB", header, 0,
+                                                 inode, rec_len, low, high)
+                                checksum_tail = (
+                                    inode == 0 and rec_len == 12 and
+                                    low == 0 and high == 0xDE and remaining == 12
+                                )
+                                if has_filetype:
+                                    model_length = low
+                                elif checksum_tail:
+                                    model_length = 0
+                                else:
+                                    model_length = low + 256 * high
+                                valid = model_length <= 255
+                                raw = ctypes.create_string_buffer(bytes(header), 8)
+                                out_length = ctypes.c_uint32(0xFFFFFFFF)
+                                status = self.decode_name_length(
+                                    raw, has_filetype, remaining,
+                                    ctypes.byref(out_length))
+                                self.assertEqual(status, 0 if valid else 1,
+                                                 (has_filetype, inode, rec_len,
+                                                  low, high, remaining))
+                                if valid:
+                                    self.assertEqual(out_length.value, model_length)
 
     def test_streaming_lookup_beyond_old_cache_limit(self):
         read_type = ctypes.CFUNCTYPE(ctypes.c_int, ctypes.c_void_p,
