@@ -12,6 +12,7 @@ global ext4_original_canonical_entry
 global ext4_namespace_build
 global ext4_namespace_build_lazy
 global ext4_namespace_build_sparse
+global ext4_namespace_build_deferred_directories
 global ext4_discover_regular_row
 global ext4_reclaim_regular_rows
 global ext4_namespace_inode_referenced
@@ -387,6 +388,10 @@ ext4_namespace_build_lazy:
 ; Spare regular rows only for explicitly typed directory records.
 ext4_namespace_build_sparse:
     mov esi, 3
+    jmp ext4_namespace_build_impl
+; Explicit metadata-only directory mount; syscall integration follows.
+ext4_namespace_build_deferred_directories:
+    mov esi, 7
 ext4_namespace_build_impl:
     push rbx
     push r12
@@ -459,6 +464,11 @@ ext4_namespace_build_impl:
     ; A null data pointer identifies the original disk-backed row.
     jmp .next
 .eager_size:
+    cmp edx, 2
+    jne .backed_size
+    test dword [rsp], 4
+    jnz .queue_directory
+.backed_size:
     cmp eax, [r12 + EXT4_NAMESPACE.capacity]
     ja .capacity
     cmp edx, 2
@@ -497,6 +507,7 @@ ext4_namespace_build_impl:
     call ext4_materialize_directory
     test eax, eax
     jnz .failed
+.queue_directory:
     mov rdi, r12
     mov rsi, r13
     mov edx, [rsp]
@@ -984,29 +995,113 @@ ext4_namespace_copy:
     pop rbx
     ret
 
-; RDI=namespace, RSI=directory row. Check dot and dot-dot at the start
-; and enqueue each new inode once. Regular hard links share the data.
-ext4_namespace_queue:
+; RDI=namespace, RSI=directory, EDX=absolute block offset.
+; RAX=validated block pointer or zero. Unbacked originals use one shared
+; scratch page, valid until the next block read; callers must not retain it.
+ext4_namespace_directory_block:
     push rbx
     push r12
     push r13
     push r14
     push r15
-    sub rsp, 16
-    mov [rsp], edx
     mov r12, rdi
     mov r13, rsi
-    mov r14, [r13 + EXT4_NODE.data]
-    mov rdi, r14
-    mov esi, [r13 + EXT4_NODE.size]
-    lea r15, [r14 + rsi]
-    mov edx, [r12 + EXT4_NAMESPACE.block_size]
+    mov r14d, edx
+    cmp dword [r13 + EXT4_NODE.kind], 2
+    jne .bad
+    mov ebx, [r12 + EXT4_NAMESPACE.block_size]
+    cmp ebx, 1024
+    jb .bad
+    cmp ebx, 4096
+    ja .bad
+    lea eax, [rbx - 1]
+    test ebx, eax
+    jnz .bad
+    test r14d, eax
+    jnz .bad
+    mov edx, [r13 + EXT4_NODE.size]
+    test edx, eax
+    jnz .bad
+    cmp r14d, edx
+    jae .bad
+    mov r15, [r13 + EXT4_NODE.data]
+    test r15, r15
+    jz .disk
+    add r15, r14
+    jc .bad
+    mov rdi, r15
+    mov esi, ebx
+    mov edx, ebx
     mov ecx, [r12 + EXT4_NAMESPACE.inode_count]
     mov r8d, [r12 + EXT4_NAMESPACE.has_filetype]
     xor r9d, r9d
     call ext4_validate_directory
+    jmp .checked
+.disk:
+    mov eax, r14d
+    xor edx, edx
+    div ebx
+    mov edx, eax
+    mov rdi, r12
+    mov rsi, r13
+    lea r15, [rel ext4_range_scratch]
+    mov rcx, r15
+    xor r8d, r8d
+    call ext4_original_directory_block
+.checked:
     test eax, eax
     jnz .bad
+    mov rax, r15
+    jmp .done
+.bad:
+    xor eax, eax
+.done:
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+
+; RDI=namespace, RSI=directory row, EDX=mount flags.
+; Check dot/dotdot and enqueue each new inode once, in record order.
+ext4_namespace_queue:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 24
+    mov [rsp], edx
+    mov dword [rsp + 8], 0          ; number of leading dot records
+    mov r12, rdi
+    mov r13, rsi
+    xor ebp, ebp
+    cmp dword [r13 + EXT4_NODE.size], 0
+    je .bad
+.block:
+    cmp ebp, [r13 + EXT4_NODE.size]
+    jae .done
+    mov rdi, r12
+    mov rsi, r13
+    mov edx, ebp
+    call ext4_namespace_directory_block
+    test rax, rax
+    jz .bad
+    mov [rsp + 16], rax
+    mov r14, rax
+    mov r15d, [r12 + EXT4_NAMESPACE.block_size]
+    add r15, r14
+.record:
+    cmp r14, r15
+    jae .advance_block
+    cmp dword [rsp + 8], 0
+    je .check_dot
+    cmp dword [rsp + 8], 1
+    je .check_parent
+    jmp .ordinary
+.check_dot:
     cmp byte [r14 + 7], 0
     je .dot
     cmp byte [r14 + 7], 2
@@ -1019,10 +1114,9 @@ ext4_namespace_queue:
     mov eax, [r13 + EXT4_NODE.inode]
     cmp [r14], eax
     jne .bad
-    movzx eax, word [r14 + 4]
-    add r14, rax
-    cmp r14, r15
-    jae .bad
+    inc dword [rsp + 8]
+    jmp .next
+.check_parent:
     cmp byte [r14 + 7], 0
     je .parent
     cmp byte [r14 + 7], 2
@@ -1033,14 +1127,14 @@ ext4_namespace_queue:
     cmp word [r14 + 8], '..'
     jne .bad
     mov rax, [r13 + EXT4_NODE.parent]
+    test rax, rax
+    jz .bad
     mov eax, [rax + EXT4_NODE.inode]
     cmp [r14], eax
     jne .bad
-.next:
-    movzx eax, word [r14 + 4]
-    add r14, rax
-    cmp r14, r15
-    jae .done
+    inc dword [rsp + 8]
+    jmp .next
+.ordinary:
     mov esi, [r14]
     test esi, esi
     jz .next
@@ -1063,7 +1157,7 @@ ext4_namespace_queue:
     cmp ebx, 1
     je .next
     test ebx, ebx
-    jz .capacity                  ; unknown type cannot be deferred
+    jz .capacity
 .queue_row:
     mov eax, [r12 + EXT4_NAMESPACE.count]
     cmp eax, EXT4_CACHE_MAX_NODES
@@ -1075,7 +1169,8 @@ ext4_namespace_queue:
     mov [rax + EXT4_NODE.inode], edx
     mov [rax + EXT4_NODE.parent], r13
     mov rdx, r14
-    sub rdx, [r13 + EXT4_NODE.data]
+    sub rdx, [rsp + 16]
+    add rdx, rbp
     inc rdx
     mov [rax + EXT4_NODE.entry_cookie], rdx
     mov [rax + EXT4_NODE.kind], ebx
@@ -1096,8 +1191,17 @@ ext4_namespace_queue:
     mov [rax + EXT4_NODE.kind], ebx
 .alias:
     inc dword [rax + EXT4_NODE.references]
-    jmp .next
+.next:
+    movzx eax, word [r14 + 4]
+    add r14, rax
+    jmp .record
+.advance_block:
+    add ebp, [r12 + EXT4_NAMESPACE.block_size]
+    jc .bad
+    jmp .block
 .done:
+    cmp dword [rsp + 8], 2
+    jne .bad
     xor eax, eax
     jmp .return
 .capacity:
@@ -1106,11 +1210,12 @@ ext4_namespace_queue:
 .bad:
     mov eax, 5
 .return:
-    add rsp, 16
+    add rsp, 24
     pop r15
     pop r14
     pop r13
     pop r12
+    pop rbp
     pop rbx
     ret
 
@@ -1150,34 +1255,13 @@ ext4_directory_reference_scan:
 .block:
     cmp r15d, [r13 + EXT4_NODE.size]
     jae .success
-    mov rax, [r13 + EXT4_NODE.data]
-    test rax, rax
-    jz .disk
-    add rax, r15
-    mov [rsp + 16], rax
-    mov rdi, rax
-    mov esi, ebp
-    mov edx, ebp
-    mov ecx, [r12 + EXT4_NAMESPACE.inode_count]
-    mov r8d, [r12 + EXT4_NAMESPACE.has_filetype]
-    xor r9d, r9d
-    call ext4_validate_directory
-    jmp .validated
-.disk:
-    mov eax, r15d
-    xor edx, edx
-    div ebp
-    mov edx, eax
     mov rdi, r12
     mov rsi, r13
-    lea rcx, [rel ext4_range_scratch]
-    mov [rsp + 16], rcx
-    xor r8d, r8d
-    call ext4_original_directory_block
-.validated:
-    test eax, eax
-    jnz .bad
-    mov r8, [rsp + 16]
+    mov edx, r15d
+    call ext4_namespace_directory_block
+    test rax, rax
+    jz .bad
+    mov r8, rax
     xor r9d, r9d
 .record:
     cmp r9d, ebp
@@ -1269,10 +1353,12 @@ ext4_namespace_inode_referenced:
 ; Only absent type-1 references are permitted in the sparse mount.
 ext4_validate_sparse_rows:
     push rbx
+    push rbp
     push r12
     push r13
     push r14
     push r15
+    sub rsp, 8
     mov r12, rdi
     mov ebx, [r12 + EXT4_NAMESPACE.count]
     lea r13, [r12 + EXT4_NAMESPACE.nodes]
@@ -1281,12 +1367,24 @@ ext4_validate_sparse_rows:
     jz .ok
     cmp dword [r13 + EXT4_NODE.kind], 2
     jne .next_row
-    mov r14, [r13 + EXT4_NODE.data]
-    mov r15d, [r13 + EXT4_NODE.size]
+    xor ebp, ebp
+    cmp dword [r13 + EXT4_NODE.size], 0
+    je .bad
+.block:
+    cmp ebp, [r13 + EXT4_NODE.size]
+    jae .next_row
+    mov rdi, r12
+    mov rsi, r13
+    mov edx, ebp
+    call ext4_namespace_directory_block
+    test rax, rax
+    jz .bad
+    mov r14, rax
+    mov r15d, [r12 + EXT4_NAMESPACE.block_size]
     add r15, r14
 .record:
     cmp r14, r15
-    jae .next_row
+    jae .advance_block
     mov esi, [r14]
     test esi, esi
     jz .advance
@@ -1307,6 +1405,10 @@ ext4_validate_sparse_rows:
     movzx eax, word [r14 + 4]
     add r14, rax
     jmp .record
+.advance_block:
+    add ebp, [r12 + EXT4_NAMESPACE.block_size]
+    jc .bad
+    jmp .block
 .next_row:
     add r13, EXT4_NODE_size
     dec ebx
@@ -1317,10 +1419,12 @@ ext4_validate_sparse_rows:
 .bad:
     mov eax, 5
 .done:
+    add rsp, 8
     pop r15
     pop r14
     pop r13
     pop r12
+    pop rbp
     pop rbx
     ret
 

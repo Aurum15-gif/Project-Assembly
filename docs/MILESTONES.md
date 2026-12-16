@@ -577,3 +577,4 @@ Notes:
 | M488 | Parent-relative canonical directory entry cookies | [progress note](progress/assembly-m488-progress-info.txt) |
 | M489 | Stream clean canonical directory names for getcwd | [progress note](progress/assembly-m489-progress-info.txt) |
 | M490 | Stream directory reference accounting | [progress note](progress/assembly-m490-progress-info.txt) |
+| M491 | Stream mount queue and sparse validation | [progress note](progress/assembly-m491-progress-info.txt) |

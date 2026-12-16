@@ -74,7 +74,7 @@ class NamespaceTests(unittest.TestCase):
         cls.native.restype = c.c_int
 
     def mount(self, records, blocks, expected=0, *, size=4096, capacity=65536,
-              filetype=True, ro_compat=0, lazy=False, sparse=False):
+              filetype=True, ro_compat=0, lazy=False, sparse=False, deferred=False):
         history = []
 
         def read(ino, logical):
@@ -87,7 +87,8 @@ class NamespaceTests(unittest.TestCase):
         try:
             nodes = ext4_build_namespace(records.get, read, block_size=size,
                                          has_filetype=filetype, capacity=capacity,
-                                         ro_compat=ro_compat, lazy_regular=lazy, sparse_regular=sparse)
+                                         ro_compat=ro_compat, lazy_regular=lazy, sparse_regular=sparse,
+                                         deferred_directories=deferred)
             status = 0
         except Ext4MountError as exc:
             status = exc.status
@@ -124,7 +125,11 @@ class NamespaceTests(unittest.TestCase):
                          c.cast(transfer, c.c_void_p).value, 0,
                          min((len(raw) for raw in records.values()), default=128))
         build = self.native
-        if sparse:
+        if deferred:
+            build = self.library.ext4_namespace_build_deferred_directories
+            build.argtypes = [c.c_void_p]
+            build.restype = c.c_int
+        elif sparse:
             build = self.library.ext4_namespace_build_sparse
             build.argtypes = [c.c_void_p]
             build.restype = c.c_int
@@ -152,13 +157,14 @@ class NamespaceTests(unittest.TestCase):
             else:
                 self.assertEqual(c.string_at(row[7], len(node.data)), node.data)
             self.assertEqual(row[9], node.entry_cookie)
-            self.assertEqual(ext4_canonical_entry(nodes, node), node.name or None)
+            self.assertEqual(ext4_canonical_entry(nodes, node),
+                             (node.name or None) if nodes[node.parent].data is not None else None)
             canonical = self.library.ext4_canonical_entry
             canonical.argtypes = [c.c_void_p]
             canonical.restype = c.c_void_p
             pointer = c.addressof(context) + HEADER.size + ROW.size * index
             entry = canonical(pointer)
-            if node.name:
+            if node.name and nodes[node.parent].data is not None:
                 self.assertEqual(c.string_at(entry + 8, len(node.name)), node.name)
                 # Relocate the parent's bytes without modifying child metadata.
                 parent = row[8]
@@ -177,6 +183,32 @@ class NamespaceTests(unittest.TestCase):
             else:
                 self.assertIsNone(entry)
         return nodes
+
+    def test_deferred_directory_mount_queue_and_sparse_validation(self):
+        for size in (1024, 2048, 4096):
+            records = {2: inode(0o040755, 2 * size), 11: inode(0o040755, size)}
+            late = bytearray(size)
+            struct.pack_into("<IHBB", late, 0, 11, size, 3, 2)
+            late[8:11] = b"dir"
+            blocks = {(2, 0): directory(2, 2, size=size), (2, 1): bytes(late),
+                      (11, 0): directory(11, 2, (12, b"file", 1), size=size)}
+            self.mount(records, blocks, 3, size=size, capacity=0, sparse=True)
+            nodes = self.mount(records, blocks, size=size, capacity=0, deferred=True)
+            self.assertEqual(list(nodes), [2, 11])
+            self.assertTrue(all(node.data is None for node in nodes.values()))
+            self.assertEqual(nodes[11].entry_cookie, size + 1)
+            kwargs = dict(block_size=size, inode_count=0xFFFFFFFF, has_filetype=True,
+                          read_inode=records.get, read_block=lambda i, n: blocks[i, n])
+            self.assertEqual(ext4_original_canonical_entry(nodes, nodes[11], **kwargs), b"dir")
+            # A later corrupt or unreadable block must unpublish all queued rows.
+            for broken in (None, bytes(size)):
+                self.mount(records, {**blocks, (2, 1): broken}, 5,
+                           size=size, capacity=0, deferred=True)
+            self.mount(records, {**blocks, (11, 0): directory(11, 11, size=size)}, 5,
+                       size=size, capacity=0, deferred=True)
+            # A deferred regular reference to a directory discovered later is invalid.
+            conflict = {**blocks, (2, 0): directory(2, 2, (11, b"alias", 1), size=size)}
+            self.mount(records, conflict, 5, size=size, capacity=0, deferred=True)
 
     def test_sparse_mount_more_regular_inodes_than_rows(self):
         size = 4096
