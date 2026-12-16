@@ -36,7 +36,7 @@ theorem ext4NameBytesValidReverse_eq_spec
   | zero => simp [ext4NameBytesValidReverse, nameBytesValid]
   | succ length ih =>
       simp [ext4NameBytesValidReverse, nameBytesValid,
-        List.range_succ, List.all_append, ih, Bool.and_assoc, Bool.and_left_comm, Bool.and_comm]
+        List.range_succ, List.all_append, ih, Bool.and_assoc, Bool.and_comm]
 
 theorem ext4NameByteScanFuel_refines
     (bytes : Ext4Bytes) (start remaining fuel : Nat)
