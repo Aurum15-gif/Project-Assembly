@@ -932,3 +932,16 @@ rejects invalid earlier-parent reservations and aliases. QEMU verifies
 append to a two-parent tree, unchanged indexes, data, counts and e2fsck.
 Multiple-parent leaf growth and release, deeper mutation and crash
 atomicity remain unsupported.
+
+## M445 multiple-parent leaf growth
+
+When the rightmost leaf fills and its authenticated external parent has
+room, add one new leaf to that parent, including in trees with two to
+four parents. The staged address array reserves the last parent's child
+slots separately from all earlier metadata; retain earlier parents and
+leaf blocks unchanged. Publish the old and new leaves before the changed
+parent and inode. The model checks capacity per parent and subsequent
+appends to a staged leaf; tests cover ENOSPC without publication. QEMU
+checks a two-parent growth fixture, preserved metadata, checksums, counts,
+contents and e2fsck. Full-parent splitting, multiple-parent release and
+crash atomicity remain unsupported.
