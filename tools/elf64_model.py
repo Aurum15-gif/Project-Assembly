@@ -910,7 +910,8 @@ LINUX_WRITE_MAX_BYTES = 4096
 LINUX_SYS_PRLIMIT64 = 302
 LINUX_SYS_GETCWD = 79
 LINUX_ENOENT = 2
-LINUX_NO_FS_PATH_SYSCALLS = (2, 21, 80, 89, 257, 267, 269)  # open access chdir readlink openat readlinkat faccessat
+LINUX_SYS_CHDIR = 80
+LINUX_NO_FS_PATH_SYSCALLS = (2, 21, 89, 257, 267, 269)  # open access readlink openat readlinkat faccessat
 LINUX_SYS_FCHDIR = 81
 LINUX_SYS_SCHED_RR_GET_INTERVAL = 148
 LINUX_SYS_IOPRIO_SET = 251
@@ -1875,6 +1876,57 @@ class BootstrapSyscallState:
             if byte == 0:
                 return -LINUX_ENOENT
         return -LINUX_ENAMETOOLONG
+
+    def _chdir_path_result(self, address, readable_ranges, user_memory):
+        # M388: the only traversable directory is ext4 inode 2 (the cwd).
+        path = bytearray()
+        terminated = False
+        for offset in range(LINUX_PATH_MAX):
+            pointer = address + offset
+            for low, high in readable_ranges:
+                if low <= pointer < high:
+                    segment = (user_memory or {}).get(low, bytes(high - low))
+                    byte = segment[pointer - low] if pointer - low < len(segment) else 0
+                    break
+            else:
+                return -LINUX_EFAULT
+            if byte == 0:
+                terminated = True
+                break
+            path.append(byte)
+        if not terminated:
+            return -LINUX_ENAMETOOLONG
+        if not path:
+            return -LINUX_ENOENT
+
+        cursor = 0
+        while cursor < len(path):
+            while cursor < len(path) and path[cursor] == ord("/"):
+                cursor += 1
+            if cursor == len(path):
+                break
+            start = cursor
+            while cursor < len(path) and path[cursor] != ord("/"):
+                cursor += 1
+            component = bytes(path[start:cursor])
+            if len(component) > LINUX_NAME_MAX:
+                return -LINUX_ENAMETOOLONG
+            if component in (b".", b".."):
+                continue
+            inode = linux_ext4_root_lookup(
+                self.root_directory_block,
+                self.root_directory_size,
+                component,
+                has_filetype=self.root_dirent_has_filetype,
+                inode_count=self.root_inode_count,
+            )
+            if inode < 0:
+                return inode
+            if inode == 12:
+                return -LINUX_ENOTDIR
+            # Directory inodes beyond the root are not yet traversable.
+            return -LINUX_ENOENT
+        return 0
 
     def dispatch(
         self,
@@ -2956,6 +3008,11 @@ class BootstrapSyscallState:
             if ELF64_BOOTSTRAP_HEAP_BASE <= arg0 <= ELF64_BOOTSTRAP_HEAP_LIMIT:
                 self.current_break = arg0
             return BootstrapSyscallResult(True, return_value=self.current_break)
+        if syscall_number == LINUX_SYS_CHDIR:
+            return BootstrapSyscallResult(
+                True,
+                return_value=self._chdir_path_result(arg0, readable_ranges, user_memory),
+            )
         if syscall_number in LINUX_NO_FS_PATH_SYSCALLS:
             # M309: the path is read to its NUL first (EFAULT/ENAMETOOLONG).
             path = arg1 if syscall_number in (257, 267, 269) else arg0

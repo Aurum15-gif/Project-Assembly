@@ -7809,8 +7809,8 @@ kernel_user_exit_handler:
     je .sys_open
     cmp rax, LINUX_SYS_ACCESS
     je .sys_path_rdi_enoent
-    cmp rax, LINUX_SYS_CHDIR            ; M291: no filesystem yet
-    je .sys_path_rdi_enoent
+    cmp rax, LINUX_SYS_CHDIR            ; M388: root-only cwd resolution
+    je .sys_chdir
     cmp rax, LINUX_SYS_FCHDIR
     je .sys_fchdir
     cmp rax, LINUX_SYS_SCHED_RR_GET_INTERVAL
@@ -9624,6 +9624,81 @@ kernel_user_exit_handler:
     mov rax, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov [rel kernel_user_clear_child_tid], rax
     jmp .sys_ret_one
+.sys_chdir:
+    ; M388: the mounted tree currently exposes only inode 2 as a directory.
+    ; Resolve root, "." and ".."; the cached hello.txt inode is not a directory.
+    ; Read the complete path first, matching open/path syscall EFAULT precedence.
+    mov r13, [rbx + IRQ_FRAME_RDI_OFFSET]
+    xor r14d, r14d
+.sys_chdir_scan_byte:
+    cmp r14d, LINUX_PATH_MAX
+    jae .sys_path_scan_toolong
+    lea rdi, [r13 + r14]
+    cmp rdi, r13
+    jb .sys_misc_efault
+    mov esi, 1
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    cmp byte [r13 + r14], 0
+    je .sys_chdir_path_ready
+    inc r14d
+    jmp .sys_chdir_scan_byte
+.sys_chdir_path_ready:
+    test r14d, r14d
+    jz .sys_ret_enoent
+    cmp dword [rel ext4_root_mode], 0
+    je .sys_ret_enoent
+    xor r8d, r8d
+.sys_chdir_skip_slashes:
+    cmp r8d, r14d
+    jae .sys_ret_zero
+    cmp byte [r13 + r8], '/'
+    jne .sys_chdir_component_start
+    inc r8d
+    jmp .sys_chdir_skip_slashes
+.sys_chdir_component_start:
+    mov r9d, r8d
+.sys_chdir_component_scan:
+    cmp r8d, r14d
+    jae .sys_chdir_component_ready
+    cmp byte [r13 + r8], '/'
+    je .sys_chdir_component_ready
+    inc r8d
+    jmp .sys_chdir_component_scan
+.sys_chdir_component_ready:
+    mov ecx, r8d
+    sub ecx, r9d
+    cmp ecx, LINUX_NAME_MAX
+    ja .sys_path_scan_toolong
+    cmp ecx, 1
+    jne .sys_chdir_check_dotdot
+    cmp byte [r13 + r9], '.'
+    je .sys_chdir_root_component
+.sys_chdir_check_dotdot:
+    cmp ecx, 2
+    jne .sys_chdir_lookup
+    cmp word [r13 + r9], 0x2E2E
+    je .sys_chdir_root_component
+.sys_chdir_lookup:
+    lea rdi, [r13 + r9]
+    mov esi, ecx
+    call ext4_root_lookup
+    test edx, edx
+    jnz .sys_ret_eio
+    test eax, eax
+    jz .sys_ret_enoent
+    cmp eax, [rel ext4_file_inode_num]
+    je .sys_ret_enotdir
+    ; Other inodes may be present in the root dirent cache, but their inode
+    ; data is not yet traversable in this bounded single-file implementation.
+    jmp .sys_ret_enoent
+.sys_chdir_root_component:
+    cmp r8d, r14d
+    je .sys_ret_zero
+    inc r8d
+    jmp .sys_chdir_skip_slashes
+
 .sys_path_rdi_enoent:
     ; M309: open/access/chdir/readlink read their path (RDI) first.
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]

@@ -13,6 +13,9 @@ from elf64_model import (
     LINUX_SYS_FCHMOD,
     LINUX_SYS_FCHOWN,
     LINUX_SYS_FCHDIR,
+    LINUX_SYS_CHDIR,
+    LINUX_ENOTDIR,
+    LINUX_ENAMETOOLONG,
     LINUX_SYS_FSYNC,
     LINUX_SYS_FDATASYNC,
     LINUX_SYS_SYNCFS,
@@ -3458,6 +3461,66 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(closed_again.return_value, -LINUX_EBADF)
         self.assertEqual(
             self._dispatch(state, syscall_number=LINUX_SYS_FSTAT, arg0=high_fd, arg1=0x70001000, writable_ranges=stack).return_value,
+            -LINUX_EBADF,
+        )
+
+    def test_ext4_chdir_root_path_semantics(self) -> None:
+        base = 0x70000000
+        stack = ((base, base + 0x6000),)
+        memory = bytearray(0x6000)
+        paths = {
+            0x00: b"/\0",
+            0x10: b".\0",
+            0x20: b"..\0",
+            0x30: b"////\0",
+            0x40: b"hello.txt\0",
+            0x60: b"hello.txt/\0",
+            0x80: b"missing\0",
+            0xA0: b"missing/..\0",
+            0xC0: b"\0",
+            0xE0: b"x" * (LINUX_NAME_MAX + 1) + b"\0",
+        }
+        for offset, path in paths.items():
+            memory[offset:offset + len(path)] = path
+        memory[0x200:0x200 + LINUX_PATH_MAX] = b"x" * LINUX_PATH_MAX
+        user_memory = {base: bytes(memory)}
+        state = BootstrapSyscallState()
+
+        def chdir(offset):
+            return self._dispatch(
+                state, syscall_number=LINUX_SYS_CHDIR, arg0=base + offset,
+                readable_ranges=stack, user_memory=user_memory,
+            ).return_value
+
+        self.assertEqual(chdir(0x00), 0)
+        self.assertEqual(chdir(0x10), 0)
+        self.assertEqual(chdir(0x20), 0)
+        self.assertEqual(chdir(0x30), 0)
+        self.assertEqual(chdir(0x40), -LINUX_ENOTDIR)
+        self.assertEqual(chdir(0x60), -LINUX_ENOTDIR)
+        self.assertEqual(chdir(0x80), -LINUX_ENOENT)
+        self.assertEqual(chdir(0xA0), -LINUX_ENOENT)
+        self.assertEqual(chdir(0xC0), -LINUX_ENOENT)
+        self.assertEqual(chdir(0xE0), -LINUX_ENAMETOOLONG)
+        self.assertEqual(
+            self._dispatch(
+                state, syscall_number=LINUX_SYS_CHDIR, arg0=0x71000000,
+                readable_ranges=stack, user_memory=user_memory,
+            ).return_value,
+            -LINUX_EFAULT,
+        )
+        self.assertEqual(
+            self._dispatch(
+                BootstrapSyscallState(root_directory_block=bytes(4096)),
+                syscall_number=LINUX_SYS_CHDIR, arg0=base + 0x80,
+                readable_ranges=stack, user_memory=user_memory,
+            ).return_value,
+            -LINUX_EIO,
+        )
+        self.assertEqual(
+            self._dispatch(
+                state, syscall_number=LINUX_SYS_FCHDIR, arg0=3,
+            ).return_value,
             -LINUX_EBADF,
         )
 
