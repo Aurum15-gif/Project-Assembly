@@ -20,13 +20,14 @@ Read this file at the start of every task. Follow the owner's decisions in
 
 - Read `ROADMAP.md` and work on the earliest unfinished **stage**. Stage order,
   not milestone number, determines priority.
-- **Current stage: Stage 6 (Linux syscall ABI core).** The latest milestone on
-  `main` is M471; the next is M472. The done-when test is that a static BusyBox shell runs its
-  scripted commands under QEMU. Read "Stage 6 status and next steps" in
-  `ROADMAP.md` before choosing work; it records the current baseline, missing
-  functionality, and implementation order.
+- **Current stage: Stage 7 (dynamic linking, `/proc`, `/sys`, `/dev`).** The
+  latest milestone on `main` is M472; the next is M473. The done-when test is
+  that an unmodified Debian userland boots to a login shell under QEMU; that
+  test does not exist yet, so it comes first. Read "Stage 7 status and next
+  steps" in `ROADMAP.md` before choosing work; it records the current
+  baseline, missing functionality, and implementation order.
 - **Do not add more error-only syscall stubs.** Implement the real filesystem,
-  process, signal, and thread behavior needed by the BusyBox test.
+  process, signal, and thread behavior needed by the Stage 7 test.
 - Do not treat an open PR or a source-level stub as a completed milestone.
   A stage is complete only when its stated done-when test passes.
 - If the current stage needs an earlier missing capability, implement it as

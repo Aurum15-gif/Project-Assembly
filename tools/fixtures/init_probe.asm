@@ -2,7 +2,10 @@
 ; the ext4 snapshot. Assemble with `nasm -f bin`. It checks the Linux entry
 ; stack (argv, envp, auxv) and the brk, mmap, arch_prctl and prlimit64
 ; behavior of its process layout, prints PA_INIT_PROBE_OK and exits with
-; status 7. A failed check prints PA_INIT_PROBE_FAIL and exits with its number.
+; status 6 + argc. Started as /init, argv is {"/init"} (status 7). M472: as
+; the interpreter of the script "#!/init-link -x  y", argv is
+; {"/init-link", "-x  y", "/init"} (status 9). A failed check prints
+; PA_INIT_PROBE_FAIL and exits with its number.
 bits 64
 default rel
 org 0x400000
@@ -50,32 +53,53 @@ _start:
     test rsp, 15
     jnz fail
     mov edi, 2
-    cmp qword [r15], 1                ; argc
+    mov rax, [r15]                    ; argc
+    cmp rax, 1
+    je .argv_direct
+    cmp rax, 3
     jne fail
+    mov edi, 3
+    mov rsi, [r15 + 8]
+    lea rdx, [str_interpreter]
+    call streq
+    jne fail
+    mov rsi, [r15 + 16]
+    lea rdx, [str_argument]
+    call streq
+    jne fail
+    mov rsi, [r15 + 24]
+    lea rdx, [str_init]
+    call streq
+    jne fail
+    jmp .argv_done
+.argv_direct:
     mov edi, 3
     mov rsi, [r15 + 8]
     lea rdx, [str_init]
     call streq
     jne fail
+.argv_done:
+    mov rax, [r15]
+    lea r14, [r15 + 8 + rax * 8]      ; argv[argc]
     mov edi, 4
-    cmp qword [r15 + 16], 0
+    cmp qword [r14], 0
     jne fail
     mov edi, 5
-    mov rsi, [r15 + 24]
+    mov rsi, [r14 + 8]
     lea rdx, [str_home]
     call streq
     jne fail
     mov edi, 6
-    mov rsi, [r15 + 32]
+    mov rsi, [r14 + 16]
     lea rdx, [str_term]
     call streq
     jne fail
     mov edi, 7
-    cmp qword [r15 + 40], 0
+    cmp qword [r14 + 24], 0
     jne fail
 
     ; Record every auxv entry; types must be small Linux AT_* values.
-    lea rbx, [r15 + 48]
+    lea rbx, [r14 + 32]
 .aux:
     mov rax, [rbx]
     test rax, rax
@@ -240,7 +264,8 @@ _start:
     mov edx, msg_ok_len
     mov eax, SYS_WRITE
     syscall
-    mov edi, 7
+    mov rdi, [r15]
+    add edi, 6                        ; 7 as /init, 9 as an interpreter
     mov eax, SYS_EXIT_GROUP
     syscall
     ud2
@@ -277,6 +302,8 @@ streq:
     ret
 
 str_init: db '/init', 0
+str_interpreter: db '/init-link', 0
+str_argument: db '-x  y', 0
 str_home: db 'HOME=/', 0
 str_term: db 'TERM=linux', 0
 str_platform: db 'x86_64', 0

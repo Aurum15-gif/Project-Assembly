@@ -160,6 +160,10 @@ jobs:
             build/init-test-probe.qemu.stderr.log
             build/init-test-not-executable.serial.log
             build/init-test-not-executable.qemu.stderr.log
+            build/init-test-script.serial.log
+            build/init-test-script.qemu.stderr.log
+            build/init-test-missing-interpreter.serial.log
+            build/init-test-missing-interpreter.qemu.stderr.log
             build/native-validation-report.json
             build/native-validation-report.md
           if-no-files-found: ignore

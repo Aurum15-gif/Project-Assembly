@@ -19,22 +19,28 @@ from elf64_model import (
     build_load_plan,
     build_page_plan,
     materialize_page_backing,
+    parse_script_interpreter,
     phdr_address,
     process_syscall_state,
+    script_argv,
 )
 from qemu_boot_test import INIT_EXITED_MARKER, INIT_FAILED_MARKER, INIT_SKIPPED_MARKER
 from qemu_init_test import (
     CASES,
+    MISSING_INTERPRETER_SCRIPT,
+    MISSING_INTERPRETER_STATUS,
     NOT_EXECUTABLE_STATUS,
     PROBE_EXIT_STATUS,
     PROBE_FAIL,
     PROBE_OK,
+    SCRIPT,
+    SCRIPT_EXIT_STATUS,
     build_probe,
     check_case,
     reported_value,
 )
 
-PROBE_CASE, REFUSED_CASE = CASES
+PROBE_CASE, REFUSED_CASE, SCRIPT_CASE, MISSING_CASE = CASES
 
 
 def exited(status: int) -> str:
@@ -50,6 +56,22 @@ class InitVerdictTests(unittest.TestCase):
         self.assertEqual((PROBE_CASE.mode, PROBE_CASE.exit_status), (0o100755, PROBE_EXIT_STATUS))
         self.assertEqual((REFUSED_CASE.mode, REFUSED_CASE.failure_status), (0o100644, NOT_EXECUTABLE_STATUS))
         self.assertEqual(NOT_EXECUTABLE_STATUS, 0x20D)  # execute-permission stage, EACCES
+
+    def test_script_cases_follow_the_binfmt_script_model(self) -> None:
+        # The probe exits with 6 + argc; as the script's interpreter its argv
+        # is the one Linux builds, which it compares string by string.
+        argv = script_argv(*parse_script_interpreter(SCRIPT_CASE.script), b"/init")
+        self.assertEqual(argv, (b"/init-link", b"-x  y", b"/init"))
+        self.assertEqual(SCRIPT_EXIT_STATUS, 6 + len(argv))
+        self.assertEqual(PROBE_EXIT_STATUS, 6 + 1)
+        self.assertEqual((SCRIPT_CASE.mode, SCRIPT_CASE.exit_status), (0o100755, SCRIPT_EXIT_STATUS))
+        self.assertEqual(parse_script_interpreter(MISSING_INTERPRETER_SCRIPT), (b"/missing/sh", None))
+        self.assertEqual(MISSING_CASE.failure_status, MISSING_INTERPRETER_STATUS)
+        self.assertEqual(MISSING_INTERPRETER_STATUS, 0xB02)  # interpreter stage, ENOENT
+        self.assertIsNone(check_case(SCRIPT_CASE, f"{PROBE_OK}\n" + exited(9), "READY"))
+        self.assertIn("exit status", check_case(SCRIPT_CASE, f"{PROBE_OK}\n" + exited(7), "READY"))
+        self.assertIsNone(check_case(MISSING_CASE, failed(0xB02), "FATAL"))
+        self.assertIn("failure status", check_case(MISSING_CASE, failed(0x102), "FATAL"))
 
     def test_reported_value_reads_the_hex_word_after_a_marker(self) -> None:
         self.assertEqual(reported_value("x\r\n" + exited(7), INIT_EXITED_MARKER), 7)

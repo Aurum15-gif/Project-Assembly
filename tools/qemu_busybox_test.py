@@ -118,8 +118,8 @@ def run_busybox_test(
         (
             "kernel reached its normal READY marker with the BusyBox ext4 image, "
             + detail
-            + "; current bootstrap only executes its embedded ELF fixture and "
-              "has no ext4-backed execve path yet"
+            + "; the image's /init script did not run to completion under "
+              "BusyBox sh (see the kernel's init: lines in the serial log)"
         ),
         boot.serial_log,
         boot.stderr_log,

@@ -178,10 +178,44 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (M471 GNU OS/ABI executables)
+## Stage 7 status and next steps (M472)
 
-Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
-runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
+Stage 7 is the current stage. Its done-when test is **an unmodified Debian
+userland boots to a login shell** under QEMU. Stage 6 ended with one static
+process: the kernel starts `/init` (an ELF or a `#!` script) from a bounded
+ext4 snapshot, and BusyBox `sh` runs a script made of shell builtins. A
+Debian userland needs much more, in roughly this order:
+
+1. **Add the Stage 7 test first.** Build a pinned, reproducible minimal
+   Debian root filesystem image and a QEMU test that boots it, waits for a
+   `login:` prompt on the serial console, logs in and checks a shell command's
+   output. Record its baseline; like `make busybox-test`, it passes only when
+   the whole sequence works.
+2. **Storage at Debian scale.** The ext4 snapshot is a 4 MiB arena with at
+   most 128 nodes; a minimal Debian root has thousands of files. Replace it
+   with on-demand inode, directory and block reads behind a page cache.
+3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
+   spaces and descriptor tables; `execve` from a running process, reusing
+   `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,
+   `exit_group` reaping, real PIDs and `getppid`; user processes on the
+   scheduler.
+4. **Dynamic linking.** `PT_INTERP`: map `ld-linux-x86-64.so.2` and pass
+   `AT_BASE`; file-backed `mmap` (`MAP_PRIVATE` and `MAP_SHARED`,
+   `PROT_EXEC`), `mprotect`, and `munmap` that frees pages.
+5. **Signals and terminals.** Delivery with a signal frame and
+   `rt_sigreturn`, `SIGCHLD`, `SIGINT`/`SIGTSTP` from the console, process
+   groups, sessions and a controlling terminal for the login shell.
+6. **`/dev`, `/proc` and `/sys`.** Console, tty, `null`, `zero`, `urandom`
+   and `ptmx` devices; `/proc/self`, per-PID directories, `mounts`, `cpuinfo`,
+   `meminfo` and `stat`; a minimal `/sys`; and `mount` for them.
+7. **Threads and futex.** `clone` with `CLONE_VM`/`CLONE_THREAD`/`CLONE_SETTLS`,
+   real futex wait and wake, and `set_tid_address` clearing on exit.
+
+## Stage 6 record (done in M472)
+
+Stage 6 is done: M472 passed its done-when test, **a static BusyBox shell
+runs scripted commands** under QEMU. This section records how it got there;
+current work is in "Stage 7 status and next steps" above. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
 `open`/`openat(AT_FDCWD)` and a byte-for-byte CPL3 read of ext4 `/hello.txt`.
 M386 adds `lseek` for that regular-file descriptor and verifies a seek-to-start
 reread from CPL3. M387 adds `fstat` using the cached ext4 inode metadata. M388
@@ -226,9 +260,9 @@ done-when test. Work on the real gaps, in this order:
    slice should make the shell run further, and the test must not be treated
    as passing until all script markers appear. The script uses only the ash
    builtins `echo` and `test`, so the shell itself needs no `fork` or
-   `execve`. Since M470 the kernel starts `/init` from the snapshot; the
-   blocker is now an `/init` in the BusyBox image that runs `/bin/sh` on the
-   script.
+   `execve`. M470 starts `/init` from the snapshot, M471 accepts BusyBox's
+   GNU OS/ABI byte, and M472 adds `#!` scripts and gives the image an `/init`
+   that runs the test script; the test passes.
 2. **Files from ext4.** M385 opens and reads only `/hello.txt` through a cached
    one-file path, with shared open-file offsets and descriptor lifetime. M386
    adds `SEEK_SET`/`SEEK_CUR`/`SEEK_END` and M387 adds `fstat` metadata for that
@@ -364,8 +398,8 @@ done-when test. Work on the real gaps, in this order:
    `AT_EXECFN`); a probe executable checks them under QEMU. M471 accepts
    the GNU `EI_OSABI` byte of the pinned BusyBox, which the loader had
    refused. Started directly with argv `{"/bin/sh", "/tests/busybox.sh"}` in
-   a local experiment, BusyBox then ran the whole test script. Next let
-   `/init` be a `#!` script and give the BusyBox image an `/init` that runs
+   a local experiment, BusyBox then ran the whole test script. M472 lets
+   `/init` be a `#!` script and gives the BusyBox image an `/init` that runs
    the test script, so `make busybox-test` passes.
 4. **Signals.** `rt_sigaction`/`rt_sigprocmask`/`kill` delivery with a signal
    frame and `rt_sigreturn`; SIGCHLD; SIGINT from the console.
@@ -396,7 +430,7 @@ not a passing BusyBox shell test.
 | 3 | Multicore (AP startup, per-CPU state, TLB shootdown) | All QEMU vCPUs report online and run threads | done (M204) |
 | 4 | User mode, processes, ELF loader | A static ELF prints "hello" and exits | done (M217) |
 | 5 | Storage: virtio-blk/NVMe, ext4 read/write | Reads and writes a file on an ext4 image | done (M226; in-place overwrite, size-changing writes deferred) |
-| 6 | Linux syscall ABI, core (files, memory, signals, `fork`/`execve`, futex, threads) | Static BusyBox shell runs scripted commands | |
+| 6 | Linux syscall ABI, core (files, memory, signals, `fork`/`execve`, futex, threads) | Static BusyBox shell runs scripted commands | done (M472; the script uses only shell builtins, so `fork`, `execve`, signals and threads move to Stage 7) |
 | 7 | Dynamic linking: glibc/musl, `/proc`, `/sys`, `/dev` | Unmodified Debian userland boots to a login shell | |
 | 8 | Input and framebuffer: xHCI + USB HID (SK-8165 keyboard, AW720M mouse), `/dev/input`, DRM dumb buffers | Wayland compositor (cage/weston) shows a window | |
 | 9 | Networking: virtio-net, then the target PC's Realtek RTL8168 (`10ec:8168`); TCP/IP, sockets, DNS, TLS-capable | `curl https://example.com` succeeds | |

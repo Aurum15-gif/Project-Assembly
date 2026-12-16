@@ -4,9 +4,16 @@ starts it from the ext4 snapshot as a Linux process (M470).
 
 The probe (tools/fixtures/init_probe.asm) checks its own entry stack and the
 brk, mmap, arch_prctl and prlimit64 behavior of its address-space layout from
-CPL3, prints PA_INIT_PROBE_OK and exits with status 7. A second boot stores
-the same file without execute permission, which the kernel must refuse with
-EACCES before mapping anything.
+CPL3, prints PA_INIT_PROBE_OK and exits with status 6 + argc. The boots:
+
+- probe: /init is the probe; it exits with status 7.
+- not-executable: /init is the probe without execute permission, which the
+  kernel must refuse with EACCES before mapping anything.
+- script (M472): /init is "#!/init-link -x  y", and /init-link is a symlink
+  to the probe, which runs with argv {"/init-link", "-x  y", "/init"} and
+  exits with status 9.
+- missing-interpreter (M472): /init names an interpreter that does not
+  exist, which the kernel must refuse with ENOENT.
 """
 from __future__ import annotations
 
@@ -33,8 +40,13 @@ PROBE_SOURCE = ROOT / "tools" / "fixtures" / "init_probe.asm"
 PROBE_OK = "PA_INIT_PROBE_OK"
 PROBE_FAIL = "PA_INIT_PROBE_FAIL"
 PROBE_EXIT_STATUS = 7
+SCRIPT_EXIT_STATUS = 9
 # Stage 2 of kernel_run_init (execute permission) with EACCES (13).
 NOT_EXECUTABLE_STATUS = 0x200 | 13
+# Stage 0xB (the #! interpreter) with ENOENT (2).
+MISSING_INTERPRETER_STATUS = 0xB00 | 2
+SCRIPT = b"#!/init-link -x  y \nthe probe ignores this line\n"
+MISSING_INTERPRETER_SCRIPT = b"#!/missing/sh\n"
 
 
 @dataclass(frozen=True)
@@ -43,11 +55,14 @@ class InitCase:
     mode: int
     exit_status: int | None
     failure_status: int | None
+    script: bytes | None = None
 
 
 CASES = (
     InitCase("probe", 0o100755, PROBE_EXIT_STATUS, None),
     InitCase("not-executable", 0o100644, None, NOT_EXECUTABLE_STATUS),
+    InitCase("script", 0o100755, SCRIPT_EXIT_STATUS, None, SCRIPT),
+    InitCase("missing-interpreter", 0o100755, None, MISSING_INTERPRETER_STATUS, MISSING_INTERPRETER_SCRIPT),
 )
 
 
@@ -60,16 +75,31 @@ def build_probe(directory: Path) -> Path:
     return probe
 
 
-def make_image(directory: Path, probe: Path, mode: int) -> Path:
-    """Copy the boot fixture and store the probe as /init, owned by root."""
+def make_image(directory: Path, probe: Path, case: InitCase) -> Path:
+    """Copy the boot fixture and store the case's /init, owned by root. A
+    script case stores the probe as /init-probe, behind the /init-link
+    symlink, and the script as /init."""
     image = directory / "nvme-ext4-init.img"
     image.write_bytes(gzip.decompress(NVME_EXT4_FIXTURE.read_bytes()))
-    commands = (
-        f"write {probe} init",
+    mode = case.mode
+    if case.script is None:
+        commands = [f"write {probe} init"]
+    else:
+        script = directory / "init.sh"
+        script.write_bytes(case.script)
+        commands = [
+            f"write {probe} init-probe",
+            "set_inode_field /init-probe mode 0100755",
+            "set_inode_field /init-probe uid 0",
+            "set_inode_field /init-probe gid 0",
+            "symlink init-link init-probe",
+            f"write {script} init",
+        ]
+    commands += [
         f"set_inode_field /init mode 0{mode:o}",
         "set_inode_field /init uid 0",
         "set_inode_field /init gid 0",
-    )
+    ]
     subprocess.run(
         ["debugfs", "-w", str(image)], input="\n".join(commands) + "\n",
         check=True, capture_output=True, text=True,
@@ -129,7 +159,7 @@ def main() -> int:
         for case in CASES:
             case_dir = Path(work) / case.name
             case_dir.mkdir()
-            image = make_image(case_dir, probe, case.mode)
+            image = make_image(case_dir, probe, case)
             serial_log = BUILD / f"init-test-{case.name}.serial.log"
             result = run_boot_test(
                 qemu=args.qemu,
