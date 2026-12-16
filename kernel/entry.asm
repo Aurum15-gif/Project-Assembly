@@ -7139,7 +7139,13 @@ ext4_snapshot_sync:
     lea rax, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
     add rbp, rax
     cmp dword [rbp + EXT4_NODE.kind], 1
+    je .preflight_kind_ready
+    cmp dword [rbp + EXT4_NODE.kind], 2
     jne .bad
+    lea rax, [rel ext4_snapshot_dirty_rows]
+    cmp byte [rax + r12], 2
+    jne .unsupported_saved
+.preflight_kind_ready:
     mov eax, [rbp + EXT4_NODE.size]
     cmp eax, EXT4_CACHE_BYTES
     ja .bad
@@ -7162,7 +7168,12 @@ ext4_snapshot_sync:
     mov r14, rax
     movzx eax, word [r14 + EXT4_INODE_MODE]
     and eax, EXT4_S_IFMT
-    cmp eax, EXT4_S_IFREG
+    mov edx, EXT4_S_IFREG
+    cmp dword [rbp + EXT4_NODE.kind], 1
+    je .preflight_disk_kind
+    mov edx, 0o040000
+.preflight_disk_kind:
+    cmp eax, edx
     jne .bad
     ; Refuse special inode semantics (including immutable, journaled,
     ; encrypted or verity files) and set-ID files in this bounded slice.
@@ -7185,6 +7196,8 @@ ext4_snapshot_sync:
     jnz .unsupported_saved
     cmp eax, [rbp + EXT4_NODE.size]
     je .resize_checksum
+    cmp dword [rbp + EXT4_NODE.kind], 2
+    je .bad                            ; directory size must be unchanged
 .size_compare:
     cmp eax, [rbp + EXT4_NODE.size]
     je .size_ready
@@ -7221,9 +7234,9 @@ ext4_snapshot_sync:
     test eax, 3
     jnz .unsupported_saved
     lea rdx, [rel ext4_snapshot_dirty_rows]
-    test byte [rdx + r12], 4
+    test byte [rdx + r12], 6
     jz .verify_inode_checksum
-    ; Ownership changes must not leave file capabilities or ACL xattrs.
+    ; Permission/ownership changes must not leave stale ACL or capability xattrs.
     ; i_file_acl_lo (104), i_file_acl_high (118), then inline xattr header.
     cmp dword [r14 + 104], 0
     jne .unsupported_saved
@@ -13658,7 +13671,10 @@ kernel_user_exit_handler:
     cmp byte [rel kernel_user_snapshot_dirty], 1
     je .sys_chmod_volatile
     cmp dword [r14 + EXT4_NODE.kind], 1
+    je .sys_chmod_kind_ready
+    cmp dword [r14 + EXT4_NODE.kind], 2
     jne .sys_chmod_volatile
+.sys_chmod_kind_ready:
     mov edx, [r14 + EXT4_NODE.mode]
     or edx, eax
     test edx, 0o7000

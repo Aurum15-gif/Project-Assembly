@@ -995,3 +995,13 @@ and composes with mode, data and size updates. Reject original or requested
 special mode bits, external xattr blocks and nonempty inline xattr headers;
 this slice does not implement capability or ACL removal. Namespace changes,
 directory ownership and crash atomicity remain unsupported.
+
+## M451 durable directory permissions
+
+Permit mode-only synchronization on original directories with ordinary
+extent flags, unchanged size and no special mode bits. Require matching
+on-disk directory type and the verified CRC32C inode layout; no directory
+entry or allocation changes are published. Reject extended attributes for
+permission updates on both files and directories to avoid stale ACLs.
+Directory ownership, special bits, namespace mutations and crash atomicity
+remain outside this slice.
