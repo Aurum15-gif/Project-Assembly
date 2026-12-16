@@ -7176,9 +7176,9 @@ ext4_snapshot_sync:
     cmp eax, EXT4_CACHE_BYTES
     ja .bad
     lea rdx, [rel ext4_snapshot_dirty_rows]
-    test byte [rdx + r12], 2
+    test byte [rdx + r12], 6
     jz .size_compare
-    ; Only ordinary permission bits may change in this slice.
+    ; Only ordinary permissions and ownership may change in this slice.
     test word [r14 + EXT4_INODE_MODE], 0o7000
     jnz .unsupported_saved
     test dword [rbp + EXT4_NODE.mode], 0o7000
@@ -7220,6 +7220,20 @@ ext4_snapshot_sync:
     ja .unsupported_saved
     test eax, 3
     jnz .unsupported_saved
+    lea rdx, [rel ext4_snapshot_dirty_rows]
+    test byte [rdx + r12], 4
+    jz .verify_inode_checksum
+    ; Ownership changes must not leave file capabilities or ACL xattrs.
+    ; i_file_acl_lo (104), i_file_acl_high (118), then inline xattr header.
+    cmp dword [r14 + 104], 0
+    jne .unsupported_saved
+    cmp word [r14 + 118], 0
+    jne .unsupported_saved
+    cmp eax, 128
+    je .verify_inode_checksum
+    cmp dword [r14 + rax + 128], 0
+    jne .unsupported_saved
+.verify_inode_checksum:
     mov rdi, r14
     mov esi, [rbp + EXT4_NODE.inode]
     call ext4_inode_checksum
@@ -7643,6 +7657,17 @@ ext4_snapshot_sync:
     mov ax, [rbp + EXT4_NODE.mode]
     mov [r14 + EXT4_INODE_MODE], ax
 .inode_mode_ready:
+    test byte [rdx + r12], 4
+    jz .inode_owner_ready
+    mov eax, [rbp + EXT4_NODE.uid]
+    mov [r14 + EXT4_INODE_UID_LO], ax
+    shr eax, 16
+    mov [r14 + EXT4_INODE_UID_HI], ax
+    mov eax, [rbp + EXT4_NODE.gid]
+    mov [r14 + EXT4_INODE_GID_LO], ax
+    shr eax, 16
+    mov [r14 + EXT4_INODE_GID_HI], ax
+.inode_owner_ready:
     cmp r12d, [rel ext4_alloc_row]
     jne .inode_checksum
     ; The staged root records every removed index even when the final
@@ -16845,6 +16870,26 @@ kernel_user_exit_handler:
     cmp eax, [r14 + EXT4_NODE.mode]
     je .sys_ret_zero
 .sys_chown_store:
+    cmp byte [rel kernel_user_snapshot_dirty], 1
+    je .sys_chown_volatile
+    cmp dword [r14 + EXT4_NODE.kind], 1
+    jne .sys_chown_volatile
+    mov edx, [r14 + EXT4_NODE.mode]
+    or edx, eax
+    test edx, 0o7000
+    jnz .sys_chown_volatile
+    mov [r14 + EXT4_NODE.uid], r12d
+    mov [r14 + EXT4_NODE.gid], r13d
+    mov [r14 + EXT4_NODE.mode], eax
+    lea rax, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    mov rdx, r14
+    sub rdx, rax
+    shr rdx, 6
+    lea rax, [rel ext4_snapshot_dirty_rows]
+    or byte [rax + rdx], 4
+    mov byte [rel kernel_user_snapshot_dirty], 2
+    jmp .sys_ret_zero
+.sys_chown_volatile:
     mov [r14 + EXT4_NODE.uid], r12d
     mov [r14 + EXT4_NODE.gid], r13d
     mov [r14 + EXT4_NODE.mode], eax

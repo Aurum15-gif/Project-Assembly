@@ -2042,6 +2042,9 @@ class BootstrapSyscallState:
     snapshot_data_dirty_inodes: set[int] = field(default_factory=set)
     snapshot_mode_dirty_inodes: set[int] = field(default_factory=set)
     snapshot_disk_modes: dict[int, int] = field(default_factory=dict)
+    snapshot_owner_dirty_inodes: set[int] = field(default_factory=set)
+    snapshot_disk_owners: dict[int, tuple[int, int]] = field(default_factory=dict)
+    snapshot_disk_xattr_inodes: set[int] = field(default_factory=set)
     snapshot_writeback_failed: bool = False
     snapshot_used: int | None = None
     snapshot_capacities: dict[int, int] = field(default_factory=dict)
@@ -2219,16 +2222,19 @@ class BootstrapSyscallState:
         self.cwd_inode = inode
         return 0
 
-    def _publish_snapshot_file(self, node, *, data_only=False, mode_only=False):
+    def _publish_snapshot_file(self, node, *, data_only=False, mode_only=False, owner_only=False):
         if not self.snapshot_dirty:
             self.snapshot_dirty_inodes.clear()
             self.snapshot_data_dirty_inodes.clear()
             self.snapshot_mode_dirty_inodes.clear()
+            self.snapshot_owner_dirty_inodes.clear()
         self.snapshot_data_only = data_only and (not self.snapshot_dirty or self.snapshot_data_only)
         if self.snapshot_data_only:
             self.snapshot_dirty_inodes.add(node.inode)
             if mode_only:
                 self.snapshot_mode_dirty_inodes.add(node.inode)
+            elif owner_only:
+                self.snapshot_owner_dirty_inodes.add(node.inode)
             else:
                 self.snapshot_data_dirty_inodes.add(node.inode)
         self.namespace[node.inode] = node
@@ -2300,8 +2306,10 @@ class BootstrapSyscallState:
                     or len(physical) != (size + block_size - 1) // block_size):
                 return bad()
             new_size = len(node.data)
-            if ino in self.snapshot_mode_dirty_inodes:
+            if ino in self.snapshot_mode_dirty_inodes or ino in self.snapshot_owner_dirty_inodes:
                 if (self.snapshot_disk_modes[ino] | node.mode) & 0o7000:
+                    return unsupported()
+                if ino in self.snapshot_owner_dirty_inodes and ino in self.snapshot_disk_xattr_inodes:
                     return unsupported()
                 if ino not in self.snapshot_data_dirty_inodes:
                     if new_size != size:
@@ -2595,11 +2603,15 @@ class BootstrapSyscallState:
                                         data_only=True)
         for ino in self.snapshot_mode_dirty_inodes:
             self.snapshot_disk_modes[ino] = self.namespace[ino].mode
+        for ino in self.snapshot_owner_dirty_inodes:
+            node = self.namespace[ino]
+            self.snapshot_disk_owners[ino] = (node.uid, node.gid)
         self.snapshot_dirty = False
         self.snapshot_data_only = False
         self.snapshot_dirty_inodes.clear()
         self.snapshot_data_dirty_inodes.clear()
         self.snapshot_mode_dirty_inodes.clear()
+        self.snapshot_owner_dirty_inodes.clear()
         return 0
 
     def _unlink_snapshot_file(self, address, dirfd, readable_ranges, user_memory, *, is_dir=False):
@@ -2704,7 +2716,14 @@ class BootstrapSyscallState:
             if mode & 0o010:
                 mode &= ~0o2000
         if (uid, gid, mode) != (node.uid, node.gid, node.mode):
-            self._publish_snapshot_file(replace(node, uid=uid, gid=gid, mode=mode))
+            eligible = (inode in self.snapshot_disk_files and node.kind == 1
+                        and not (node.mode | mode) & 0o7000
+                        and (not self.snapshot_dirty or self.snapshot_data_only))
+            if eligible:
+                self.snapshot_disk_modes.setdefault(inode, node.mode)
+                self.snapshot_disk_owners.setdefault(inode, (node.uid, node.gid))
+            self._publish_snapshot_file(replace(node, uid=uid, gid=gid, mode=mode),
+                                        data_only=eligible, owner_only=eligible)
         return 0
 
     def _chmod_snapshot_file(self, address, dirfd, mode, flags, readable_ranges, user_memory, *, direct=False):

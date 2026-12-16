@@ -517,3 +517,5 @@ Notes:
 | M448 | Append a new external parent when the previous parent is full | [progress note](progress/assembly-m448-progress-info.txt) |
 
 | M449 | Persist ordinary regular-file permission changes | [progress note](progress/assembly-m449-progress-info.txt) |
+
+| M450 | Persist ordinary regular-file ownership | [progress note](progress/assembly-m450-progress-info.txt) |

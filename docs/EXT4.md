@@ -985,3 +985,13 @@ permission-only sync from data or size updates. Publish the inode mode with
 its checksum using FUA and full inode-table-block readback. Permission-only
 sync does not rewrite file data or change allocation. Ownership, directory
 permissions, special mode bits, timestamps and crash atomicity remain open.
+
+## M450 durable regular-file ownership
+
+Persist the low and high UID/GID words of original ordinary regular files
+using the existing checked inode-table writeback plan. A distinct ownership
+dirty bit permits owner-only synchronization without rewriting file data,
+and composes with mode, data and size updates. Reject original or requested
+special mode bits, external xattr blocks and nonempty inline xattr headers;
+this slice does not implement capability or ACL removal. Namespace changes,
+directory ownership and crash atomicity remain unsupported.
