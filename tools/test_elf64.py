@@ -2670,8 +2670,14 @@ class BootstrapSyscallTests(unittest.TestCase):
     def test_snapshot_pread64_preserves_shared_offset(self) -> None:
         from ext4_model import ext4_build_namespace
         from test_ext4_lookup import tree
+        from test_ext4_namespace import directory, inode
 
         records, blocks = tree()
+        records[20] = inode(0o100644, 8195, blocks=16)
+        blocks[12, 0] = directory(12, 2, (15, b"run.sh", 1), (20, b"sparse", 1))
+        blocks[20, 0] = b"A" * 4096
+        # Logical block one is a sparse hole; block two is only three bytes.
+        blocks[20, 2] = b"end".ljust(4096, b"\0")
         state = BootstrapSyscallState()
         state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
 
@@ -2688,6 +2694,8 @@ class BootstrapSyscallTests(unittest.TestCase):
         dup = call(LINUX_SYS_DUP, arg0=fd).return_value
         root = op(b"/", LINUX_O_DIRECTORY)
         script = op(b"/tests/run.sh")
+        sparse = op(b"/tests/sparse")
+        self.assertGreaterEqual(sparse, 3)
 
         def pread(fd, offset, count, writable=True):
             result = call(LINUX_SYS_PREAD64, arg0=fd, arg1=0x3000,
@@ -2714,7 +2722,10 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(pread(1, 0, 1)[0], -LINUX_ESPIPE)
         self.assertEqual(pread(root, 0, 1)[0], -LINUX_EISDIR)
         self.assertEqual(pread(fd | (1 << 32), 0, 1), (1, b"E"))
-        self.assertEqual((tell(fd), tell(dup), tell(script)), (2, 2, 0))
+        self.assertEqual(pread(sparse, 4094, 6), (6, b"AA" + bytes(4)))
+        self.assertEqual(pread(sparse, 8190, 8), (5, bytes(2) + b"end"))
+        self.assertEqual(pread(sparse, 8195, 1), (0, b""))
+        self.assertEqual((tell(fd), tell(dup), tell(script), tell(sparse)), (2, 2, 0, 0))
         read = call(LINUX_SYS_READ, arg0=dup, arg1=0x3000, arg2=8,
                     writable_ranges=((0x3000, 0x3010),))
         self.assertEqual((read.return_value, read.output), (3, b"F!!"))

@@ -4,9 +4,9 @@ An x86-64 operating-system project targeting the HP Pavilion Gaming Desktop TG01
 
 ## Current status
 
-**Stage 6 — Linux syscall ABI core, through M397; M398 candidate pending validation.** Stages 0–5 are complete. The kernel boots in QEMU, reads and overwrites `/hello.txt`, and loads a [bounded ext4 snapshot](docs/EXT4.md). An embedded CPL3 program enumerates the root through a duplicated descriptor and reads the file from the snapshot.
+**Stage 6 — Linux syscall ABI core, through M398 (regular-file snapshot descriptors).** Stages 0–5 are complete. The kernel boots in QEMU, reads and overwrites `/hello.txt`, and loads a [bounded ext4 snapshot](docs/EXT4.md). An embedded CPL3 program enumerates the root through a duplicated descriptor and reads the file from the snapshot.
 
-The pinned BusyBox 1.37.0 image loads all eight inodes, including the shell binary and script. The stat-family syscalls resolve nested paths and symbolic links in the snapshot. M398 proposes read-only regular-file opens at nested snapshot paths; nested directory descriptors, `chdir` and execution remain to be implemented. The Stage 6 completion test, `make busybox-test`, reports `BUSYBOX_NOT_RUN` until nested lookup and execution from disk work. Process creation, reaping and signal delivery remain open.
+The pinned BusyBox 1.37.0 image loads all eight inodes, including the shell binary and script. The stat-family syscalls resolve nested paths and symbolic links in the snapshot. M398 implements read-only regular-file opens and positional reads at nested snapshot paths; nested directory descriptors, `chdir` and execution remain to be implemented. The Stage 6 completion test, `make busybox-test`, reports `BUSYBOX_NOT_RUN` until nested lookup and execution from disk work. Process creation, reaping and signal delivery remain open.
 
 ## Where to look
 
@@ -21,4 +21,4 @@ The boot information block is defined in `boot/uefi/bootinfo.inc`; the bootloade
 
 ## Build and validation
 
-Use `make doctor` to inspect local prerequisites. The main validation targets are `make check` and `make native-build`; the Stage 6 shell target is `make busybox-test`. Use `make qemu-ext4-test` with e2fsprogs to boot a valid indexed directory and check rejection of a damaged index. A test is complete only when its actual local result satisfies the target's stated assertions.
+Use `make doctor` to inspect local prerequisites. The main validation targets are `make check` and `make native-build`; the Stage 6 shell target is `make busybox-test`. Use `make qemu-ext4-test` with e2fsprogs to boot a valid indexed directory and check rejection of a damaged index. The authoritative PR gate is the self-hosted Native build and UEFI boot validation workflow. A test is complete only when an actual run satisfies the target's stated assertions.

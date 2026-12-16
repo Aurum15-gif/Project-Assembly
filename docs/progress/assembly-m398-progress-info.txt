@@ -1,4 +1,4 @@
-M398 — Snapshot regular-file descriptors (pending validation)
+M398 — Snapshot regular-file descriptors
 =============================================================
 
 The candidate routes open/openat through ext4_namespace_lookup via the
@@ -79,3 +79,14 @@ synthetic interrupt frame, descriptor table, pinned node and a stubbed
 user-range check: contents, EOF, invalid positions/fds, nonseekable and
 directory errors, 32-bit fd width and unchanged shared offset. This is not
 the repository NASM build, model suite or QEMU validation.
+
+Self-hosted validation: Native build and UEFI boot validation run 49713281707
+passed at a191830310323630708120e0d03f1702468563a4. The job log confirms
+all five new snapshot reference tests, native assembly/link, standard QEMU
+OVMF boot and exception-delivery checks passed. This run did not execute
+make busybox-test or the separate nested QEMU ext4 test. Stage 6 remains
+unfinished. The PR was made ready for review under the updated AGENTS.md;
+the Auto-merge workflow, not the agent, owns merging. This follow-up adds
+sparse-file pread64 regression coverage across both logical block boundaries
+and EOF and records the new validation policy. The new head requires its
+own validation result.
