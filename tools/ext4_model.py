@@ -151,6 +151,7 @@ def ext4_build_namespace(
     ro_compat: int = 0,
     capacity: int = EXT4_CACHE_BYTES,
     lazy_regular: bool = False,
+    sparse_regular: bool = False,
 ) -> dict[int, Ext4Node]:
     """Build a complete snapshot. A missing data block denotes a sparse hole."""
     if (block_size not in (1024, 2048, 4096) or not 2 <= inode_count <= 0xFFFFFFFF
@@ -177,12 +178,12 @@ def ext4_build_namespace(
         if not kind or not nlink or expected_kind[ino] not in (0, kind):
             raise Ext4MountError(2)
         expected_kind[ino] = kind
-        if int.from_bytes(raw[108:112], "little") or (size > capacity and not (lazy_regular and kind == 1)):
+        if int.from_bytes(raw[108:112], "little") or (size > capacity and not ((lazy_regular or sparse_regular) and kind == 1)):
             raise Ext4MountError(3)
         atime = ext4_inode_time(raw, 8, 0x8C)
         mtime = ext4_inode_time(raw, 16, 0x88)
         ctime = ext4_inode_time(raw, 12, 0x84)
-        if lazy_regular and kind == 1:
+        if (lazy_regular or sparse_regular) and kind == 1:
             result[ino] = Ext4Node(ino, parent, name, mode, uid | high_uid << 16,
                                    gid | high_gid << 16, nlink, blocks, None,
                                    atime, mtime, ctime, size)
@@ -242,12 +243,37 @@ def ext4_build_namespace(
                 expected_kind[number] = dtype or old
                 links[number] += 1
                 continue
+            if sparse_regular:
+                if dtype == 1:
+                    continue
+                if dtype == 0:
+                    raise Ext4MountError(3)
             if len(queue) == EXT4_CACHE_MAX_NODES:
                 raise Ext4MountError(3)
             queue.append((number, ino, child))
             expected_kind[number] = dtype
             links[number] = 1
+    if sparse_regular:
+        for node in result.values():
+            if node.kind != 2:
+                continue
+            for _, number, dtype, _ in ext4_directory_records(
+                    node.data, len(node.data), block_size=block_size,
+                    inode_count=inode_count, has_filetype=has_filetype):
+                if not number:
+                    continue
+                if number not in result:
+                    if dtype != 1:
+                        raise Ext4MountError(5)
+                elif dtype and dtype != result[number].kind:
+                    raise Ext4MountError(5)
     return result
+
+
+def ext4_namespace_inode_referenced(nodes, number, *, block_size=4096):
+    return any(ino == number for node in nodes.values() if node.kind == 2
+               for _, ino, _, _ in ext4_directory_records(
+                   node.data, len(node.data), block_size=block_size))
 
 
 EXT4_PATH_MAX = 4096
@@ -315,7 +341,7 @@ def ext4_namespace_lookup(
             if not number:
                 return -ENOENT
             if number not in nodes:
-                if disk_lookup is None or discover is None:
+                if discover is None:
                     return -5
                 new_node = discover(current, number)
                 if new_node is None:

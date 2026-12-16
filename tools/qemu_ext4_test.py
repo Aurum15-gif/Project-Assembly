@@ -881,6 +881,17 @@ def main() -> None:
             raise RuntimeError("multiple-parent leaf growth data mismatch")
         subprocess.run(["e2fsck", "-fn", str(multi_growth_disk)], check=True, timeout=30, capture_output=True)
         print("M445 multiple-parent leaf growth, preserved earlier indexes, checksums, counts and e2fsck passed")
+        # More original regular files than the fixed row table can hold.
+        # Keep the ordinary root and hello probe; the sparse retry must
+        # reach READY and publish only the two directory rows and hello.
+        with tempfile.TemporaryDirectory(prefix="assembly-ext4-sparse-") as large:
+            volume = prepare_nvme_image(Path(large))
+            commands = "".join(f"write /dev/null /extra-{i:03d}\n" for i in range(150))
+            subprocess.run(["debugfs", "-w", str(volume)], input=commands + "quit\n",
+                           text=True, check=True, capture_output=True, timeout=30)
+            subprocess.run(["e2fsck", "-fn", str(volume)], check=True,
+                           capture_output=True, timeout=30)
+            boot(volume, "sparse-regular-rows", inodes=3)
         if args.writeback_only:
             return
         with image.open("r+b") as stream:

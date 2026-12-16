@@ -570,3 +570,4 @@ Notes:
 | M481 | Remove the fixed 16-block directory ceiling from the mounted namespace | [progress note](progress/assembly-m481-progress-info.txt) |
 | M482 | Stream clean namespace path-component lookup from original directory inodes | [progress note](progress/assembly-m482-progress-info.txt) |
 | M483 | Share inode metadata decoding with demand regular-row discovery | [progress note](progress/assembly-m483-progress-info.txt) |
+| M484 | Retry capacity-limited mounts with deferred regular-file rows | [progress note](progress/assembly-m484-progress-info.txt) |

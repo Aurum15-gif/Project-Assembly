@@ -48,6 +48,9 @@ EXTERN ext4_read_cached_block
 EXTERN ext4_validate_directory
 EXTERN ext4_directory_stream_lookup
 EXTERN ext4_namespace_build_lazy
+EXTERN ext4_namespace_build_sparse
+EXTERN ext4_discover_regular_row
+EXTERN ext4_namespace_inode_referenced
 EXTERN ext4_materialize_original
 EXTERN ext4_namespace_find
 EXTERN ext4_namespace_lookup
@@ -8176,7 +8179,16 @@ ext4_namespace_mount:
     lea rax, [rel ext4_namespace_copy_block]
     mov [r12 + EXT4_NAMESPACE.copy_block], rax
     mov rdi, r12
+    mov byte [rel ext4_namespace_sparse], 0
     call ext4_namespace_build_lazy
+    cmp eax, 3
+    jne .mount_result
+    mov rdi, r12
+    call ext4_namespace_build_sparse
+    test eax, eax
+    jnz .mount_result
+    mov byte [rel ext4_namespace_sparse], 1
+.mount_result:
     mov ebx, eax
     test eax, eax
     jnz .discard
@@ -8193,7 +8205,14 @@ ext4_namespace_mount:
     mov esi, [rel ext4_file_inode_num]
     call ext4_namespace_find
     test rax, rax
+    jnz .hello_row
+    mov rdi, r12
+    lea rsi, [r12 + EXT4_NAMESPACE.nodes]
+    mov edx, [rel ext4_file_inode_num]
+    call ext4_discover_regular_row
+    test rax, rax
     jz .discard
+.hello_row:
     cmp dword [rax + EXT4_NODE.kind], 1
     jne .discard
     cmp dword [rax + EXT4_NODE.size], ext4_new_text_len
@@ -9024,8 +9043,14 @@ ext4_root_path_lookup:
     movzx esi, byte [rel ext4_writeback_failed]
     call ext4_read_uses_disk
     test eax, eax
-    jz .ext4_path_walk_ready
+    jnz .ext4_path_clean
+    cmp byte [rel ext4_namespace_sparse], 0
+    je .ext4_path_walk_ready
+    mov r15d, 32
+    jmp .ext4_path_switch
+.ext4_path_clean:
     mov r15d, 16
+.ext4_path_switch:
     mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
     mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
     mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
@@ -9227,6 +9252,97 @@ ext4_snapshot_unlink:
 
 ; M412: find the private basename's active directory record. Validate
 ; the directory first. RAX=record, 0 on miss, or negative errno.
+; RDI=parent row, ESI=inode. Resolve a missing original from a
+; pinned directory in sparse mode, with the tracked kernel root active.
+ext4_user_find_row:
+    push r12
+    push r13
+    push r14
+    mov r12, rdi
+    mov r13d, esi
+    lea rdi, [rel ext4_namespace]
+    call ext4_namespace_find
+    test rax, rax
+    jnz .done
+    cmp byte [rel ext4_namespace_sparse], 0
+    je .done
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
+    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
+    lea rcx, [rel inactive_root_smoke_space_info]
+    mov r8, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    call paging_root_set_switch_active_root
+    test eax, eax
+    jnz kernel_halt
+    lea rdi, [rel ext4_namespace]
+    mov rsi, r12
+    mov edx, r13d
+    call ext4_discover_regular_row
+    mov r14, rax
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
+    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
+    mov rcx, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    lea r8, [rel inactive_root_smoke_space_info]
+    call paging_root_set_switch_active_root
+    test eax, eax
+    jnz kernel_halt
+    mov rax, r14
+.done:
+    pop r14
+    pop r13
+    pop r12
+    ret
+
+; Same six arguments as ext4_namespace_lookup, flags=0. Internal
+; create/rmdir basename walks must distinguish an absent row from
+; an absent name, even after volatile changes. No user pointers here.
+ext4_user_private_lookup:
+    cmp byte [rel ext4_namespace_sparse], 0
+    jne .sparse
+    jmp ext4_namespace_lookup
+.sparse:
+    push r12
+    push r13
+    push r14
+    push r15
+    push rbx
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, r8
+    mov r15, r9
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical]
+    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
+    lea rcx, [rel inactive_root_smoke_space_info]
+    mov r8, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    call paging_root_set_switch_active_root
+    test eax, eax
+    jnz kernel_halt
+    lea rdi, [rel ext4_namespace]
+    mov rsi, r12
+    mov rdx, r13
+    mov ecx, 32
+    mov r8, r14
+    mov r9, r15
+    call ext4_namespace_lookup
+    mov ebx, eax
+    mov rdi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_set]
+    mov rsi, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.root_physical]
+    mov rdx, [rdi + PAGING_ROOT_SET_INFO.generation]
+    mov rcx, [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.space_info]
+    lea r8, [rel inactive_root_smoke_space_info]
+    call paging_root_set_switch_active_root
+    test eax, eax
+    jnz kernel_halt
+    mov eax, ebx
+    pop rbx
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    ret
+
 ext4_snapshot_rename_find:
     push r12
     mov r12, rdi
@@ -9512,8 +9628,8 @@ ext4_snapshot_rename:
     mov r14, rax
     sub r14, [r12 + EXT4_NODE.data]
     mov esi, [rax]
-    lea rdi, [rel ext4_namespace]
-    call ext4_namespace_find
+    mov rdi, r12
+    call ext4_user_find_row
     test rax, rax
     jz .corrupt
     mov r13, rax
@@ -9597,8 +9713,8 @@ ext4_snapshot_rename:
     jne .exists
     mov [rsp + 24], rax              ; destination record
     mov esi, [rax]
-    lea rdi, [rel ext4_namespace]
-    call ext4_namespace_find
+    mov rdi, r15
+    call ext4_user_find_row
     test rax, rax
     jz .corrupt
     cmp rax, r13                     ; hard-link aliases: successful no-op
@@ -9900,7 +10016,7 @@ ext4_snapshot_rmdir:
     xor ecx, ecx
     lea r8, [rel ext4_path_scratch]
     mov r9, rsp
-    call ext4_namespace_lookup
+    call ext4_user_private_lookup
     test eax, eax
     jnz .lookup_error
     mov r13, [rsp]
@@ -10081,7 +10197,7 @@ ext4_snapshot_create:
     xor ecx, ecx
     lea r8, [rel ext4_path_scratch]
     mov r9, rsp
-    call ext4_namespace_lookup
+    call ext4_user_private_lookup
     cmp eax, LINUX_ENOENT
     je .find_inode
     test eax, eax
@@ -10151,7 +10267,15 @@ ext4_snapshot_create:
     mov esi, r15d
     call ext4_namespace_find
     test rax, rax
+    jnz .inode_occupied
+    cmp byte [rel ext4_namespace_sparse], 0
+    je .find_record
+    mov rdi, r12
+    mov esi, r15d
+    call ext4_namespace_inode_referenced
+    test eax, eax
     jz .find_record
+.inode_occupied:
     inc r15d
     jnz .inode_scan
     jmp .full
@@ -11678,7 +11802,7 @@ kernel_run_init:
     lea rdi, [rel ext4_namespace]
     lea rsi, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
     lea rdx, [rel ext4_path_buffer]
-    mov ecx, 5                      ; follow a final symlink, check search
+    mov ecx, 37                     ; follow, check search, allow RAM discovery
     lea r8, [rel ext4_path_scratch]
     lea r9, [rsp + 8]
     call ext4_namespace_lookup
@@ -11738,7 +11862,7 @@ kernel_run_init:
     lea rdi, [rel ext4_namespace]
     lea rsi, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
     lea rdx, [rel ext4_path_buffer]
-    mov ecx, 5                      ; follow a final symlink, check search
+    mov ecx, 37                     ; follow, check search, allow RAM discovery
     lea r8, [rel ext4_path_scratch]
     lea r9, [rsp + 8]
     call ext4_namespace_lookup
@@ -21877,6 +22001,9 @@ ext4_hello_cached:
     resq 1
 ext4_namespace_error:
     resd 1
+ext4_namespace_sparse:
+    resb 1
+alignb 4
 ext4_inode_count:
     resd 1
 ext4_dirent_has_filetype:
