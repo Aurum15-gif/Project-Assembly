@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M482)
+## Stage 7 status and next steps (M483)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -210,8 +210,10 @@ Debian userland needs much more, in roughly this order:
    record validation and mutation; the shared arena is still bounded.
    M482 resolves clean path components directly through streamed directory
    blocks, switching to the kernel root for the walk. Dirty namespace
-   lookup retains the RAM view. The 128-row and eager directory/symlink
-   requirements remain; demand-backed row discovery is next.
+   lookup retains the RAM view. M483 shares the inode metadata decoder
+   with a clean-walk missing regular-row discovery path, including
+   canonical dirent and alias accounting. Mount still builds the full
+   row table; defer regular-row population and adapt mutation next.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
    spaces and descriptor tables; `execve` from a running process, reusing
    `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,
