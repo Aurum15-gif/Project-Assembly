@@ -7,6 +7,7 @@ default rel
 extern ext4_validate_directory
 global ext4_namespace_find
 global ext4_namespace_build
+global ext4_namespace_lookup
 
 section .text progbits alloc exec nowrite align=16
 
@@ -27,6 +28,228 @@ ext4_namespace_find:
 .miss:
     xor eax, eax
 .found:
+    ret
+
+; Resolve a NUL-terminated path against a published snapshot without I/O.
+; RDI=namespace, RSI=start directory row (relative paths), RDX=path,
+; ECX=flags (bit 0 follows a final symlink), R8=8 KiB scratch for symlink
+; expansion, R9=receives the row. EAX=0 or a positive Linux errno:
+; ENOENT 2, EIO 5, EFAULT 14, ENOTDIR 20, EINVAL 22, ENAMETOOLONG 36, ELOOP 40.
+; A trailing slash requires a directory and always follows a final symlink.
+ext4_namespace_lookup:
+    push rbx
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 24                 ; [rsp]=out, [rsp+8]=component length
+    mov [rsp], r9
+    mov r12, rdi
+    mov r13, rsi
+    mov r14, rdx
+    mov r15, r8
+    mov ebp, ecx
+    and ebp, 1                  ; bit 0 follow, bit 1 scratch half
+    xor ebx, ebx                ; symlink expansions
+    test r12, r12
+    jz .einval
+    test r9, r9
+    jz .einval
+    test r15, r15
+    jz .einval
+    test ecx, ~1
+    jnz .einval
+    cmp dword [r12 + EXT4_NAMESPACE.count], 0
+    je .eio
+    test r14, r14
+    jz .efault
+    xor eax, eax
+.length:
+    cmp byte [r14 + rax], 0
+    je .measured
+    inc eax
+    cmp eax, EXT4_PATH_MAX
+    jb .length
+    jmp .toolong
+.measured:
+    test eax, eax
+    jz .enoent
+    test r13, r13
+    jz .enotdir
+    cmp dword [r13 + EXT4_NODE.kind], 2
+    jne .enotdir
+.restart:
+    cmp byte [r14], '/'
+    jne .component
+    lea r13, [r12 + EXT4_NAMESPACE.nodes]
+.component:
+    cmp byte [r14], '/'
+    jne .start
+    inc r14
+    jmp .component
+.start:
+    cmp byte [r14], 0
+    je .found_dir
+    mov rsi, r14
+.scan_name:
+    mov al, [r14]
+    test al, al
+    jz .named
+    cmp al, '/'
+    je .named
+    inc r14
+    jmp .scan_name
+.named:
+    mov rcx, r14
+    sub rcx, rsi
+    cmp rcx, 255
+    ja .toolong
+    mov [rsp + 8], rcx
+    cmp ecx, 1
+    jne .not_dot
+    cmp byte [rsi], '.'
+    je .component
+.not_dot:
+    cmp ecx, 2
+    jne .search
+    cmp word [rsi], '..'
+    jne .search
+    mov r13, [r13 + EXT4_NODE.parent]
+    jmp .component
+.search:
+    ; RSI=name, RCX=length; walk every record chain of the directory.
+    mov r8, [r13 + EXT4_NODE.data]
+    mov r10d, [r13 + EXT4_NODE.size]
+    xor r9d, r9d
+.record:
+    cmp r9, r10
+    jae .enoent
+    lea r11, [r8 + r9]
+    movzx edx, word [r11 + 4]
+    cmp edx, 8
+    jb .eio
+    add r9, rdx
+    cmp r9, r10
+    ja .eio
+    mov edi, [r11]
+    test edi, edi
+    jz .record
+    movzx eax, byte [r11 + 6]
+    cmp eax, ecx
+    jne .record
+    xor eax, eax
+.compare:
+    cmp eax, ecx
+    je .match
+    mov dl, [r11 + 8 + rax]
+    cmp dl, [rsi + rax]
+    jne .record
+    inc eax
+    jmp .compare
+.match:
+    mov esi, edi
+    mov rdi, r12
+    call ext4_namespace_find
+    test rax, rax
+    jz .eio
+    ; Classify the rest: final component, with or without trailing slash.
+    mov rdx, r14
+    xor ecx, ecx                ; 1 when a slash follows
+.trail:
+    cmp byte [rdx], '/'
+    jne .trailed
+    mov ecx, 1
+    inc rdx
+    jmp .trail
+.trailed:
+    cmp dword [rax + EXT4_NODE.kind], 7
+    jne .not_link
+    cmp byte [rdx], 0
+    jne .expand
+    test ecx, ecx
+    jnz .expand
+    test ebp, 1
+    jz .return_row
+.expand:
+    inc ebx
+    cmp ebx, EXT4_SYMLINK_MAX
+    ja .eloop
+    ; target + rest (rest keeps its leading slashes) into the idle half.
+    mov ecx, [rax + EXT4_NODE.size]
+    xor edx, edx
+.rest:
+    cmp byte [r14 + rdx], 0
+    je .sized
+    inc edx
+    jmp .rest
+.sized:
+    lea r8d, [rcx + rdx]
+    cmp r8d, EXT4_PATH_MAX
+    jae .toolong
+    xor ebp, 2
+    mov rdi, r15
+    test ebp, 2
+    jz .half
+    add rdi, EXT4_PATH_MAX
+.half:
+    mov r8, rdi
+    mov rsi, [rax + EXT4_NODE.data]
+    cld
+    rep movsb
+    mov rsi, r14
+    lea ecx, [rdx + 1]
+    rep movsb
+    mov r14, r8
+    jmp .restart
+.not_link:
+    cmp byte [rdx], 0
+    jne .descend
+    test ecx, ecx
+    jz .return_row
+    cmp dword [rax + EXT4_NODE.kind], 2
+    jne .enotdir
+    jmp .return_row
+.descend:
+    cmp dword [rax + EXT4_NODE.kind], 2
+    jne .enotdir
+    mov r13, rax
+    jmp .component
+.found_dir:
+    mov rax, r13
+.return_row:
+    mov rdx, [rsp]
+    mov [rdx], rax
+    xor eax, eax
+    jmp .done
+.enoent:
+    mov eax, 2
+    jmp .done
+.eio:
+    mov eax, 5
+    jmp .done
+.efault:
+    mov eax, 14
+    jmp .done
+.enotdir:
+    mov eax, 20
+    jmp .done
+.einval:
+    mov eax, 22
+    jmp .done
+.toolong:
+    mov eax, 36
+    jmp .done
+.eloop:
+    mov eax, 40
+.done:
+    add rsp, 24
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    pop rbx
     ret
 
 ; RDI=private namespace with geometry, arena and two synchronous callbacks:

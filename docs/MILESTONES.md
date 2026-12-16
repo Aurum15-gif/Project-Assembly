@@ -412,3 +412,4 @@ Notes:
 | M393 | Walk indexed ext4 extent trees and validate the selected path against parent keys and physical bounds | [progress note](progress/assembly-m393-progress-info.txt) |
 | M394 | Read multi-block ext4 root directories with validated lookup, shared getdents64 cookies and directory seeks | [progress note](progress/assembly-m394-progress-info.txt) |
 | M395 | Snapshot nested ext4 directories, sparse files and symbolic links in verified driver-owned memory | [progress note](progress/assembly-m395-progress-info.txt) |
+| M396 | Resolve paths through the ext4 snapshot: dot components, parents, symlink expansion and Linux path errors, checked against a reference model | [progress note](progress/assembly-m396-progress-info.txt) |
