@@ -2903,13 +2903,13 @@ class BootstrapSyscallTests(unittest.TestCase):
         close(duplicate)
         used = state.snapshot_used
         for _ in range(EXT4_CACHE_MAX_NODES + 10):
-            fd = op(b"/loop", 0xC2)
+            fd = op(b"/m408-reuse", 0xC2)
             self.assertGreaterEqual(fd, 0)
-            self.assertEqual(lookup(b"/loop"), old)
+            self.assertEqual(lookup(b"/m408-reuse"), old)
             self.assertEqual(state.namespace[old].data, b"")
             self.assertNotIn(old, state.snapshot_capacities)
             close(fd)
-            self.assertEqual(remove(b"/loop"), 0)
+            self.assertEqual(remove(b"/m408-reuse"), 0)
         self.assertEqual(state.snapshot_used, used)
         self.assertEqual(lookup(b"/new"), new)
 
