@@ -2268,24 +2268,28 @@ class BootstrapSyscallState:
                 return bad()
             new_size = len(node.data)
             if new_size != size:
-                if not new_size or (new_size - 1) // block_size != (size - 1) // block_size:
+                if not new_size or (new_size < size and
+                                    (new_size - 1) // block_size != (size - 1) // block_size):
                     return unsupported()
+                blocks = (new_size + block_size - 1) // block_size
+                physical = physical + (None,) * (blocks - len(physical))
                 resize_plan[ino] = (new_size, physical)
             for logical, block in enumerate(physical):
+                start = logical * block_size
+                data = node.data[start:start + block_size]
                 if block is None:
-                    return unsupported()
+                    if any(data):
+                        return unsupported()
+                    continue
                 if block <= 0 or block in seen:
                     return bad()
                 seen.add(block)
-                start = logical * block_size
-                data = node.data[start:start + block_size]
                 if new_size < size and logical == len(physical) - 1:
                     data = data.ljust(block_size, b"\0")
                 plan.append((block, data))
                 if len(plan) > EXT4_CACHE_BYTES // 1024:
                     return bad()
-        if not plan:
-            return bad()
+        # All-zero holes require no data transfer, including wholly sparse files.
         # A transfer error can follow earlier successful writes. Retain all
         # dirty state and latch EIO; this is not a crash-atomic transaction.
         for block, data in plan:
@@ -2970,7 +2974,7 @@ class BootstrapSyscallState:
         self.snapshot_capacities[inode] = capacity
         eligible = (inode in self.snapshot_disk_files and node.kind == 1
                     and size > 0 and len(node.data) > 0
-                    and rounded(size) == rounded(len(node.data)))
+                    and (size > len(node.data) or rounded(size) == rounded(len(node.data))))
         self._publish_snapshot_file(replace(node, data=node.data[:size].ljust(size, b"\0"),
                                             blocks=node.blocks if eligible and (not self.snapshot_dirty or self.snapshot_data_only)
                                             else rounded(size) // 512),

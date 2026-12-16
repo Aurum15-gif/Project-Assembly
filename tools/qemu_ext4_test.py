@@ -130,17 +130,28 @@ def main() -> None:
         # READY requires that probe to return normally as well as mount success.
         boot(image, "nested", inodes=6)
         # Inspect the QEMU-owned disk copy, not the original fixture. The
-        # CPL3 extends the file by one byte in its allocated final block.
+        # CPL3 grows the file into a new logical hole without disk allocation.
         disk = nvme_image_path(BUILD / "ext4-test" / "nested")
         result = subprocess.run(
             ["debugfs", "-R", "cat /lost+found/nested/payload", str(disk)],
             check=True, capture_output=True, timeout=15,
         )
-        expected = b"A" * BLOCK_SIZE + b"B" * (BLOCK_SIZE - 2) + b"XY1234"
+        expected = b"A" * BLOCK_SIZE + b"B" * BLOCK_SIZE + b"end" + b"\0" * BLOCK_SIZE
         if result.stdout != expected:
             raise RuntimeError("nested mapped-file disk readback differs from expected bytes")
+        path = "/lost+found/nested/payload"
+        def mapping(volume, logical):
+            result = subprocess.run(
+                ["debugfs", "-R", f"bmap {path} {logical}", str(volume)],
+                check=True, capture_output=True, timeout=15,
+            )
+            return int(result.stdout)
+        if [mapping(disk, i) for i in range(3)] != [mapping(image, i) for i in range(3)]:
+            raise RuntimeError("sparse growth changed the original physical mapping")
+        if mapping(disk, 3) != 0:
+            raise RuntimeError("sparse growth allocated a disk block")
         subprocess.run(["e2fsck", "-fn", str(disk)], check=True, timeout=30, capture_output=True)
-        print("M424 nested tail-resize persistence and filesystem check passed")
+        print("M425 sparse growth persistence, unchanged mappings and filesystem check passed")
         if args.writeback_only:
             return
         with image.open("r+b") as stream:

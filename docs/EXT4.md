@@ -612,3 +612,21 @@ disk before size publication. The nested QEMU probe grows the file by one byte
 across the final block boundary of the write (not allocation), and host debugfs
 checks the exact new length/content; e2fsck checks consistency. General block
 allocation, freeing, zero-length truncation and timestamps remain deferred.
+
+## M425 sparse file growth
+
+Extends M424 to nonempty regular files that grow across logical block
+boundaries. Snapshot growth zero-fills newly exposed bytes and preserves
+original disk block accounting while eligible for synchronization. The
+preflight mapper distinguishes initialized blocks and holes. A hole whose
+logical bytes are all zero requires no data transfer; a nonzero hole rejects
+the entire sync with EOPNOTSUPP before any writes. Existing initialized blocks
+use the same FUA/readback path and inode size is published with verified
+CRC32C after the data phase, even when no mapped data needs transfer. Sparse
+logical growth does not modify extent trees, allocation bitmaps or counters.
+Shrink across block boundaries and zero-length transitions remain volatile;
+actual allocation for nonzero holes and block release are deferred. The nested
+QEMU fixture grows the payload by one filesystem block, reads across the hole
+boundary, and verifies exact persisted contents, unchanged existing mappings,
+an unmapped new logical block and clean e2fsck on the disk copy. This is still
+not journaled or crash-atomic.

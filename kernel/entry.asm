@@ -5842,9 +5842,9 @@ ext4_inode_checksum:
     pop r12
     ret
 
-; M424: preflight original regular files; allow a nonzero size change only
-; inside the existing final allocated block. Data before inode publication.
-; State 1 is unsupported; 2 is eligible data or tail-resize. EIO latches.
+; M425: preflight original regular files, including zero-filled sparse growth.
+; Data before inode publication. State 1 is unsupported; 2 is eligible data
+; or resize. EIO latches.
 ; Data plan records: physical block, snapshot source, u32 length, zero-tail flag.
 ; Inode plan records (indexed by row): inode-table block, old size, new size.
 ext4_snapshot_sync:
@@ -5924,11 +5924,15 @@ ext4_snapshot_sync:
     mov eax, [r14 + EXT4_INODE_SIZE_LO]
     cmp eax, [rbp + EXT4_NODE.size]
     je .size_ready
-    ; No allocation/free, sparse conversion or zero-length transition.
+    ; M425: growth may cross logical block boundaries without allocation.
+    ; Every hole must contain only zeros at preflight. Block-removing shrink
+    ; and zero-length transitions still need extent/bitmap transactions.
     test eax, eax
     jz .unsupported_saved
     cmp eax, EXT4_CACHE_BYTES
     ja .bad
+    cmp eax, [rbp + EXT4_NODE.size]
+    jb .resize_checksum
     mov edx, [rel ext4_block_size]
     dec eax
     mov ecx, [rbp + EXT4_NODE.size]
@@ -5938,6 +5942,7 @@ ext4_snapshot_sync:
     and ecx, edx
     cmp eax, ecx
     jne .unsupported_saved
+.resize_checksum:
     ; Restrict inode writes to the verified 256-byte CRC32C layout.
     test dword [rel ext4_feature_ro_compat], EXT4_FEATURE_RO_COMPAT_METADATA_CSUM
     jz .unsupported_saved
@@ -5975,8 +5980,6 @@ ext4_snapshot_sync:
 .preflight_block:
     cmp r15d, [rbp + EXT4_NODE.size]
     jae .next_row
-    cmp r13d, EXT4_CACHE_BYTES / 1024
-    jae .bad
     mov rdi, r14
     mov esi, r15d
     bsf ecx, [rel ext4_block_size]
@@ -5984,7 +5987,25 @@ ext4_snapshot_sync:
     call ext4_inode_map_block
     test rax, rax
     js .bad
-    jz .unsupported_saved             ; sparse allocation is not supported
+    jnz .mapped_block
+    ; An unmapped logical block is already durable as zeros. Never allocate
+    ; or publish a size that would expose nonzero bytes in an unbacked hole.
+    mov rdi, [rbp + EXT4_NODE.data]
+    add rdi, r15
+    mov ecx, [rbp + EXT4_NODE.size]
+    sub ecx, r15d
+    mov edx, [rel ext4_block_size]
+    cmp ecx, edx
+    cmova ecx, edx
+    xor eax, eax
+    cld
+    repe scasb
+    jne .unsupported_saved
+    add r15d, edx
+    jmp .preflight_block
+.mapped_block:
+    cmp r13d, EXT4_CACHE_BYTES / 1024
+    jae .bad
     ; Reject physical aliases within the entire dirty writeback plan.
     lea rdx, [rel ext4_writeback_plan]
     xor ecx, ecx
@@ -6027,7 +6048,7 @@ ext4_snapshot_sync:
     jmp .preflight_row
 .preflight_done:
     test r13d, r13d
-    jz .bad
+    jz .metadata_start                 ; a wholly sparse file needs no data I/O
     ; A data block must not alias any inode-table block in the resize plan.
     lea rdx, [rel ext4_resize_plan]
     mov r15d, EXT4_CACHE_MAX_NODES
@@ -6112,6 +6133,7 @@ ext4_snapshot_sync:
     jnz .write_block
     ; Publish each changed inode only after every data block has read back.
     ; Reload the table block for each inode: multiple inodes may share it.
+.metadata_start:
     xor r12d, r12d
 .metadata_row:
     cmp r12d, [rel ext4_namespace + EXT4_NAMESPACE.count]
@@ -8548,8 +8570,9 @@ ext4_snapshot_resize:
     cld
     rep stosb
 .publish:
-    ; A same-block-count regular-file resize is eligible for on-disk
-    ; publication. All allocation-changing/namespace mutations stay volatile.
+    ; Growth may leave new logical blocks sparse; preflight checks their
+    ; actual mappings and contents. Shrink across a block boundary and
+    ; namespace mutations remain volatile.
     cmp byte [rel kernel_user_snapshot_dirty], 1
     je .volatile_resize
     cmp dword [r8 + EXT4_NODE.kind], 1
@@ -8559,6 +8582,8 @@ ext4_snapshot_resize:
     jz .volatile_resize
     test r9d, r9d
     jz .volatile_resize
+    cmp r9d, eax
+    ja .eligible_resize
     mov ecx, [r11 + EXT4_NAMESPACE.block_size]
     neg ecx
     dec eax
@@ -8567,6 +8592,7 @@ ext4_snapshot_resize:
     and edx, ecx
     cmp eax, edx
     jne .volatile_resize
+.eligible_resize:
     mov [r8 + EXT4_NODE.size], r9d
     lea rax, [r11 + EXT4_NAMESPACE.nodes]
     mov rdx, r8
