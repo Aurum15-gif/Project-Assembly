@@ -491,3 +491,5 @@ Notes:
 | M435 | Release data from the rightmost multi-child indexed leaf without removing it | [progress note](progress/assembly-m435-progress-info.txt) |
 
 | M436 | Unlink an emptied rightmost indexed child and release its metadata block | [progress note](progress/assembly-m436-progress-info.txt) |
+
+| M437 | Release initialized tail blocks across multiple indexed extent leaves in one sync | [progress note](progress/assembly-m437-progress-info.txt) |

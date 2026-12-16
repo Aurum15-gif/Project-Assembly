@@ -3555,7 +3555,8 @@ kernel_elf64_test_image:
     syscall
     test eax, eax
     jnz .bad_snapshot_write
-    ; Multi-child fixture shrinks then removes its rightmost child.
+    ; Three-child fixture removes all leaves in one sync; retain the
+    ; earlier two-child fixture's sequential shrink coverage.
     mov edi, r12d
     mov rsi, rsp
     push byte LINUX_SYS_FSTAT
@@ -3565,6 +3566,8 @@ kernel_elf64_test_image:
     jnz .bad_snapshot_write
     xor esi, esi
     cmp byte [rsp + 0x40], 40
+    je .truncate_mapped
+    cmp byte [rsp + 0x40], 64
     je .truncate_mapped
     mov si, 4097
     cmp byte [rsp + 0x40], 48

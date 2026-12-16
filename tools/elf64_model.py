@@ -2300,10 +2300,6 @@ class BootstrapSyscallState:
                         if any(p is not None for p in physical[:keys[0]]):
                             return bad()
                         rightmost_key = keys[-1]
-                        # Only one external leaf may be modified or removed.
-                        if blocks <= rightmost_key and any(
-                                p is not None for p in physical[blocks:rightmost_key]):
-                            return unsupported()
                         children = tuple(b for _, b in leaf)
                     else:
                         children = () if leaf is None else (leaf,)
@@ -2330,16 +2326,22 @@ class BootstrapSyscallState:
                                 or block in released):
                             return bad()
                         released.add(block)
-                    if children and not any(p is not None for p in physical[rightmost_key:blocks]):
-                        emptied = children[-1]
-                        if emptied in seen or emptied in released:
-                            return bad()
-                        released.add(emptied)
+                    if children:
+                        # Every index key denotes its first mapped block.
+                        # Descending EOF removes a suffix of the children.
                         if isinstance(leaf, tuple):
-                            remaining = leaf[:-1]
-                            changed_roots[ino] = remaining[0][1] if len(remaining) == 1 else remaining
+                            remaining = tuple((key, b) for key, b in leaf if key < blocks)
+                            emptied = tuple(b for key, b in leaf if key >= blocks)
                         else:
-                            changed_roots[ino] = None
+                            remaining = ((0, leaf),) if any(p is not None for p in physical[:blocks]) else ()
+                            emptied = () if remaining else children
+                        for b in emptied:
+                            if b in seen or b in released:
+                                return bad()
+                            released.add(b)
+                        if emptied:
+                            changed_roots[ino] = (remaining if len(remaining) > 1 else
+                                                  remaining[0][1] if remaining else None)
                     if tail:
                         allocation_inode = ino
                     physical = physical[:blocks]
