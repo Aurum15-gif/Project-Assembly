@@ -20,7 +20,8 @@ structure GuardState where
   deriving DecidableEq, Repr
 
 def initialGuardState (base size : Nat) : GuardState :=
-  { rdi := base, rsi := size, rax := 0, carry := false, zero := false }
+  { rdi := base % word64Modulus, rsi := size % word64Modulus,
+    rax := 0, carry := false, zero := false }
 
 /-- The condition-code interpretation used by the encoded Jcc instructions. -/
 def guardBranchTaken (condition : Condition) (state : GuardState) : Bool :=
@@ -98,26 +99,27 @@ listing; it is not a separately written Boolean guard model.
 -/
 theorem nullGuardExecution_exact (base size : Nat) :
     nullGuardExecution base size =
-      some (if base = 0 then 0x110 else 0x09,
+      some (if base % word64Modulus = 0 then 0x110 else 0x09,
         { initialGuardState base size with
-          carry := false, zero := decide (base = 0) }) := by
+          carry := false, zero := decide (base % word64Modulus = 0) }) := by
   simp [nullGuardExecution, executeGuardAt, fetch_test_rdi, fetch_null_je,
     executeGuardScalar, guardBranchTaken, initialGuardState,
-    Line.after, Line.bytes, Op.encode]
+    Line.after, Line.bytes, Op.encode, little32, displacement, Distance.modulus]
 
-theorem nullGuardExecution_refines (base size : Nat) :
+theorem nullGuardExecution_refines (base size : Nat)
+    (hbase : base < word64Modulus) :
     (nullGuardExecution base size).map Prod.fst =
       some (if base = 0 then 0x110 else 0x09) := by
-  simp [nullGuardExecution_exact]
+  simp [nullGuardExecution_exact, Nat.mod_eq_of_lt hbase]
 
 /--
 ADD RAX,RSI sets CF exactly when the unsigned 64-bit exclusive end wraps.
 This is the same carry predicate used by M509's entry-guard specification.
 -/
-theorem addCarry64_machine_flag (base size : Nat)
-    (hbase : base < word64Modulus) (hsize : size < word64Modulus) :
-    addCarry64 base size = decide (word64Modulus ≤ base + size) := by
-  simp [addCarry64, Nat.mod_eq_of_lt hbase, Nat.mod_eq_of_lt hsize]
+theorem addCarry64_machine_flag (base size : Nat) :
+    addCarry64 base size =
+      decide (word64Modulus ≤ base % word64Modulus + size % word64Modulus) := by
+  rfl
 
 /--
 The linked MOV/ADD/JC sequence rejects exactly the wrapping exclusive-end
@@ -125,21 +127,22 @@ case. The resulting RAX is the architectural low 64-bit sum.
 -/
 theorem endAddressGuardExecution_exact (base size : Nat) :
     endAddressGuardExecution base size =
-      some (if word64Modulus ≤ base + size then 0x110 else 0x45,
+      some (if word64Modulus ≤ base % word64Modulus + size % word64Modulus
+          then 0x110 else 0x45,
         { initialGuardState base size with
-          rax := (base + size) % word64Modulus
-          carry := decide (word64Modulus ≤ base + size)
-          zero := decide ((base + size) % word64Modulus = 0) }) := by
+          rax := (base % word64Modulus + size % word64Modulus) % word64Modulus
+          carry := decide (word64Modulus ≤ base % word64Modulus + size % word64Modulus)
+          zero := decide ((base % word64Modulus + size % word64Modulus) %
+            word64Modulus = 0) }) := by
   simp [endAddressGuardExecution, executeGuardAt, fetch_move_base,
     fetch_add_size, fetch_add_jc, executeGuardScalar, guardBranchTaken,
-    initialGuardState, Line.after, Line.bytes, Op.encode]
+    initialGuardState, Line.after, Line.bytes, Op.encode, little32,
+    displacement, Distance.modulus]
 
-theorem endAddressGuardExecution_refines (base size : Nat)
-    (hbase : base < word64Modulus) (hsize : size < word64Modulus) :
+theorem endAddressGuardExecution_refines (base size : Nat) :
     (endAddressGuardExecution base size).map Prod.fst =
       some (if addCarry64 base size then 0x110 else 0x45) := by
-  simp only [endAddressGuardExecution_exact, Option.map_some, Prod.fst]
-  rw [← addCarry64_machine_flag base size hbase hsize]
+  simp [endAddressGuardExecution_exact, addCarry64]
 
 /--
 The linked-byte premise from M510 applies to each instruction executed above.
