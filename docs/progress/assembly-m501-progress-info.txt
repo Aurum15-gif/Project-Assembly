@@ -48,3 +48,13 @@ demand-metadata builder directly, so that mount also starts with only root
 and /hello.txt (two rows), regardless of the 150 additional regular entries.
 The test now asserts two and documents the root-only behavior. Fresh native
 and QEMU validation is required.
+
+Follow-up run 49901969113: native build and all ext4 indexed/demand-row fixtures
+passed, including the corrected two-row oversized-directory case. The init
+script fixture then exposed a real M501 integration omission: kernel_run_init
+used lookup flags 37, which permit regular-file discovery but omit bit 7,
+the explicit demand-directory/symlink discovery permission. The /init-link
+interpreter symlink was therefore reported as EIO (stage 0xB05). Both /init
+and interpreter lookups now use flags 165, enabling the already-validated
+demand discovery path for symlink and directory components. The QEMU init
+script test must pass in a fresh run before validation can be claimed.

@@ -12148,7 +12148,7 @@ kernel_run_init:
     lea rdi, [rel ext4_namespace]
     lea rsi, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
     lea rdx, [rel ext4_path_buffer]
-    mov ecx, 37                     ; follow, check search, allow mixed discovery
+    mov ecx, 165                    ; follow, search, mixed and demand symlink/directory discovery
     lea r8, [rel ext4_path_scratch]
     lea r9, [rsp + 8]
     call ext4_namespace_lookup
@@ -12208,7 +12208,7 @@ kernel_run_init:
     lea rdi, [rel ext4_namespace]
     lea rsi, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
     lea rdx, [rel ext4_path_buffer]
-    mov ecx, 37                     ; follow, check search, allow mixed discovery
+    mov ecx, 165                    ; follow, search, mixed and demand symlink/directory discovery
     lea r8, [rel ext4_path_scratch]
     lea r9, [rsp + 8]
     call ext4_namespace_lookup
