@@ -3229,6 +3229,11 @@ class BootstrapSyscallTests(unittest.TestCase):
             state.snapshot_disk_blocks[70] = bytes(4096)
             state.snapshot_disk_free_blocks = free.copy()
             fd = op(b"/bin/busybox")
+            # Reserve the complete RAM backing once: repeated large-file
+            # relocations would exhaust the bounded snapshot before fsync.
+            if not expected:
+                self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd,
+                                      arg1=len(payload) + 8193), 0)
             self.assertEqual(write(fd, b"XY12", len(payload) + 4094), 4)
             if not expected:
                 self.assertEqual(write(fd, b"Z", len(payload) + 8192), 1)
