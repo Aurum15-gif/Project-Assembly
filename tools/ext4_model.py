@@ -185,3 +185,78 @@ def ext4_build_namespace(
             expected_kind[number] = dtype
             links[number] = 1
     return result
+
+
+EXT4_PATH_MAX = 4096
+EXT4_SYMLINK_MAX = 40
+ENOENT, EIO, ENOTDIR, ENAMETOOLONG, ELOOP = 2, 5, 20, 36, 40
+
+
+def ext4_namespace_lookup(
+    nodes: dict[int, Ext4Node],
+    start: int,
+    path: bytes,
+    *,
+    follow: bool = False,
+    block_size: int = 4096,
+) -> int:
+    """Resolve path like Linux path walk; return an inode or a negative errno."""
+    if len(path) >= EXT4_PATH_MAX:
+        return -ENAMETOOLONG
+    if not path:
+        return -ENOENT
+    if nodes[start].kind != 2:
+        return -ENOTDIR
+
+    def child(directory: int, name: bytes) -> int | None:
+        node = nodes[directory]
+        for _, number, _, entry in ext4_directory_records(
+                node.data, len(node.data), block_size=block_size):
+            if number and entry == name:
+                return number
+        return None
+
+    current = start
+    links = 0
+    while True:
+        if path.startswith(b"/"):
+            current = 2
+        parts = path.split(b"/")
+        index = 0
+        restart = False
+        while index < len(parts):
+            name = parts[index]
+            index += 1
+            if not name or name == b".":
+                continue
+            if len(name) > 255:
+                return -ENAMETOOLONG
+            if name == b"..":
+                current = nodes[current].parent
+                continue
+            number = child(current, name)
+            if number is None:
+                return -ENOENT
+            rest = b"/".join(parts[index:])
+            final = not rest.strip(b"/")
+            trailing = index < len(parts)
+            node = nodes[number]
+            if node.kind == 7 and (not final or trailing or follow):
+                links += 1
+                if links > EXT4_SYMLINK_MAX:
+                    return -ELOOP
+                suffix = b"/" + rest if index < len(parts) else b""
+                if len(node.data) + len(suffix) >= EXT4_PATH_MAX:
+                    return -ENAMETOOLONG
+                path = node.data + suffix
+                restart = True
+                break
+            if final:
+                if trailing and node.kind != 2:
+                    return -ENOTDIR
+                return number
+            if node.kind != 2:
+                return -ENOTDIR
+            current = number
+        if not restart:
+            return current

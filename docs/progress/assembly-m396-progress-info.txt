@@ -1,0 +1,33 @@
+M396 — Resolve paths through the ext4 snapshot
+==============================================
+
+ext4_namespace_lookup walks a NUL-terminated path over the published
+M395 snapshot with no device I/O. It handles absolute and relative
+starts, repeated slashes, dot and dot-dot (clamped at the root), and
+symbolic links: intermediate links always, a final link on request or
+before a trailing slash. Expansion uses two halves of an 8 KiB caller
+scratch buffer. Errors follow Linux: ENOENT, ENOTDIR, ENAMETOOLONG
+(4,096-byte paths/expansions, 256-byte components), ELOOP after 40 links,
+and EIO for a dirent whose inode has no snapshot row.
+
+tools/ext4_model.py adds the reference walk. tools/test_ext4_lookup.py
+builds one snapshot with both the model and the NASM builder, then
+checks the model and the NASM lookup against the same expected inode or
+errno for dots, parents, relative starts, trailing slashes, dangling,
+absolute, relative and looping links, and length limits.
+
+The path syscalls do not call the routine yet; that is the next slice.
+
+The BusyBox fixture script now falls back to Ubuntu's byte-identical
+busybox_1.37.0.orig.tar.bz2 when busybox.net is unreachable (the pinned
+SHA-256 is still verified), and no longer fails with SIGPIPE when
+`grep -q` closes the `busybox --list` pipe early under pipefail.
+
+Local validation
+- make check passed.
+- make native-build passed.
+- make boot-test (default QEMU boot) passed.
+- make qemu-ext4-test passed (indexed READY, invalid-depth FATAL).
+- make busybox-test built the fixture and returned BUSYBOX_NOT_RUN, the
+  current Stage 6 baseline.
+- No physical hardware tests.

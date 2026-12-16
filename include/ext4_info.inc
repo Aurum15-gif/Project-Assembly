@@ -60,6 +60,8 @@
 %define EXT4_S_IFREG              0x8000
 %define EXT4_S_IFLNK              0xA000
 %define EXT4_CACHE_MAX_NODES      128
+%define EXT4_PATH_MAX             4096   ; Linux PATH_MAX, including the NUL
+%define EXT4_SYMLINK_MAX          40     ; Linux MAXSYMLINKS
 %define EXT4_CACHE_PAGE_COUNT     1024
 %define EXT4_CACHE_BYTES          (EXT4_CACHE_PAGE_COUNT * 4096)
 

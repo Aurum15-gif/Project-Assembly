@@ -14,9 +14,22 @@ mkdir -p "$CACHE"
 if [[ ! -f "$ARCHIVE" ]]; then
     temporary="$ARCHIVE.part"
     rm -f "$temporary"
-    curl --fail --location --retry 2 --connect-timeout 15 --max-time 120 \
-        --output "$temporary" \
-        "https://www.busybox.net/downloads/busybox-$VERSION.tar.bz2"
+    # The upstream release and Ubuntu's byte-identical orig tarball are both
+    # accepted; the pinned SHA-256 below is checked either way.
+    downloaded=0
+    for url in \
+        "https://www.busybox.net/downloads/busybox-$VERSION.tar.bz2" \
+        "http://archive.ubuntu.com/ubuntu/pool/main/b/busybox/busybox_$VERSION.orig.tar.bz2"; do
+        if curl --fail --location --retry 2 --connect-timeout 15 --max-time 120 \
+            --output "$temporary" "$url"; then
+            downloaded=1
+            break
+        fi
+    done
+    if [[ "$downloaded" -ne 1 ]]; then
+        printf 'Unable to download BusyBox %s from any source.\n' "$VERSION" >&2
+        exit 1
+    fi
     mv "$temporary" "$ARCHIVE"
 fi
 printf '%s  %s\n' "$SHA256" "$ARCHIVE" | sha256sum --check
@@ -41,9 +54,9 @@ tar -xjf "$ARCHIVE" --strip-components=1 -C "$SOURCE"
     make -j"$jobs" busybox
 )
 
-"$SOURCE/busybox" --list | grep -qx 'sh'
-"$SOURCE/busybox" --list | grep -qx 'test'
-"$SOURCE/busybox" --list | grep -qx 'echo'
+"$SOURCE/busybox" --list | grep -x 'sh' >/dev/null
+"$SOURCE/busybox" --list | grep -x 'test' >/dev/null
+"$SOURCE/busybox" --list | grep -x 'echo' >/dev/null
 readelf -h "$SOURCE/busybox" | grep -Eq 'Class:[[:space:]]+ELF64'
 readelf -h "$SOURCE/busybox" | grep -Eq 'Machine:[[:space:]]+Advanced Micro Devices X86-64'
 if readelf -l "$SOURCE/busybox" | grep -q 'INTERP'; then

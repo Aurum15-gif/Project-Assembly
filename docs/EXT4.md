@@ -73,6 +73,28 @@ No partial namespace is published. Status codes identify geometry (1),
 inode (2), capacity (3), block transfer (4), directory (5), symlink (6),
 allocation or alias (7), file readback (8) and rollback failure (9).
 
+## Path lookup
+
+`ext4_namespace_lookup` resolves a NUL-terminated path against the
+published snapshot without device I/O. Absolute paths start at inode 2;
+relative paths start at a caller-supplied directory row. Repeated slashes
+and `.` are skipped, `..` moves to the row's recorded parent and stays at
+the root. Each component scans every live record of its directory and
+maps the inode back to a row; a missing row returns EIO.
+
+Intermediate symbolic links are always followed. A final link is
+followed only when the caller sets bit 0, or when a trailing slash
+follows it. Expansion writes the target and the unresolved remainder
+into alternating halves of an 8 KiB caller scratch buffer, restarting
+from the root for absolute targets and from the link's directory
+otherwise. Errors match Linux: ENOENT for an empty path or missing
+name, ENOTDIR for a non-directory in the middle or before a trailing
+slash, ENAMETOOLONG for a path or expansion of 4,096 bytes or a
+component over 255 bytes, and ELOOP after 40 expansions.
+`tools/ext4_model.py` holds the reference walk; `tools/test_ext4_lookup.py`
+checks the model and the NASM routine against the same built snapshot.
+The syscall layer does not call it yet.
+
 ## File access
 
 The initial root probe caches up to 16 filesystem blocks in logical order.
