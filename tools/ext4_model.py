@@ -343,3 +343,37 @@ class Ext4InodeReader:
             return None
         self.disk_block, self.inode_offset = block, offset
         return data[offset:offset + i]
+
+
+def ext4_stream_directory_lookup(raw, name, *, block_size, inode_count,
+                                 has_filetype, read_block):
+    """Scan one block at a time; return first inode, miss, or -1/-2/-3."""
+    mode, = struct.unpack_from("<H", raw)
+    size, = struct.unpack_from("<I", raw, 4)
+    high, = struct.unpack_from("<I", raw, 108)
+    if (not 1 <= len(name) <= 255 or mode & 0xF000 != 0x4000
+            or block_size not in (1024, 2048, 4096)
+            or has_filetype not in (0, 1) or high or not size
+            or size % block_size):
+        return -1
+    found = 0
+    for logical in range(size // block_size):
+        try:
+            block = read_block(logical)
+        except OSError:
+            return -2
+        if block is None:
+            return -1
+        if len(block) != block_size:
+            return -2
+        try:
+            rows = ext4_directory_records(block, block_size,
+                                          block_size=block_size,
+                                          inode_count=inode_count,
+                                          has_filetype=bool(has_filetype))
+        except ValueError:
+            return -3
+        for _, inode, _, entry in rows:
+            if inode and entry == name and not found:
+                found = inode
+    return found

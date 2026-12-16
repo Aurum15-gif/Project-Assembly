@@ -65,6 +65,19 @@ endstruc
 %if EXT4_INODE_READER_size != 56
     %error "EXT4_INODE_READER layout changed"
 %endif
+; Streaming lookup parameters: read callback returns 0, 1 (bad mapping),
+; or -1 (I/O error); scratch is a separate page-aligned buffer.
+struc EXT4_DIRECTORY_STREAM
+    .block_size:  resd 1
+    .inode_count: resd 1
+    .has_filetype: resd 1
+    .reserved:    resd 1
+    .read_block:  resq 1
+    .scratch:     resq 1
+endstruc
+%if EXT4_DIRECTORY_STREAM_size != 32
+    %error "EXT4_DIRECTORY_STREAM layout changed"
+%endif
 ; Inode fields.
 %define EXT4_DIRECTORY_MAX_BLOCKS 16
 %define EXT4_DIRECTORY_CACHE_BYTES (EXT4_DIRECTORY_MAX_BLOCKS * 4096)
