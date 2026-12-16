@@ -1699,3 +1699,25 @@ correspondence is manually reviewed; NASM and x86-64 ISA semantics remain
 trusted. Active inode/type bounds, parser cursor/scan control flow,
 pointer/buffer safety, reference accounting, reclamation and the rest of the
 kernel remain unverified.
+
+
+## Active-entry metadata bounds (M508)
+
+The production parser factors the active-entry inode-number and file-type
+upper-bound checks into EXT4_VALIDATE_ACTIVE_DIRENT_METADATA. It rejects an
+inode number greater than the filesystem inode count and a file-type byte
+greater than 7. The preceding zero-inode deleted-entry skip remains a
+separate control-flow condition.
+
+formal/ProjectAssembly/Ext4AssemblyActiveMetadata.lean models the unsigned
+32-bit inode CMP/JA and unsigned 8-bit file-type CMP/JA conditions. Under
+explicit 32-bit inode/count and 8-bit file-type assumptions, it proves that
+the macro accepts exactly inode <= inode_count and file_type <= 7. The native
+fixture exhausts all 256 file-type byte values over inode/count boundary
+cases using the same production macro.
+
+This is a partial active-metadata guard refinement only. The macro-to-Lean
+correspondence is manually reviewed; NASM and x86-64 ISA semantics remain
+trusted. The zero-inode branch, complete active-entry predicate, parser
+cursor/scan control flow, pointer/buffer safety, reference accounting,
+reclamation and the rest of the kernel remain unverified.
