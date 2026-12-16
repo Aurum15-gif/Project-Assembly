@@ -3747,7 +3747,20 @@ class BootstrapSyscallState:
             if first is None:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             if first != 0:
-                return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg1, readable_ranges, user_memory))
+                raw_dirfd = arg0 & 0xFFFFFFFF
+                dirfd = raw_dirfd - 0x100000000 if raw_dirfd & 0x80000000 else raw_dirfd
+                inode = self._root_path_inode(arg1, dirfd, readable_ranges, user_memory)
+                if inode < 0:
+                    return BootstrapSyscallResult(True, return_value=inode)
+                statx = (
+                    linux_ext4_dir_statx_bytes(BootstrapDirectory())
+                    if inode == 2
+                    else linux_ext4_file_statx_bytes(BootstrapRegularFile(ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA))
+                )
+                for start, limit in writable_ranges:
+                    if start <= arg4 and arg4 + LINUX_STATX_SIZE <= limit:
+                        return BootstrapSyscallResult(True, return_value=0, output=statx)
+                return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             if not flags & LINUX_AT_EMPTY_PATH:
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
             raw_dirfd = arg0 & 0xFFFFFFFF

@@ -202,8 +202,8 @@ This remains a one-block, one-file bootstrap, not general path resolution.
 `stat`/`lstat` and nonempty `newfstatat` now return metadata for `/` and the
 cached `/hello.txt` entry; absolute paths ignore `dirfd`, relative paths accept
 `AT_FDCWD` or the cached root-directory fd, and `AT_EMPTY_PATH` on `AT_FDCWD`
-reports the root cwd. `chdir`/`fchdir` are root-only. `statx` remains limited to
-`AT_EMPTY_PATH`. The BusyBox test still reports `BUSYBOX_NOT_RUN`: nested
+reports the root cwd. `chdir`/`fchdir` are root-only. `statx` also resolves `/` and `/hello.txt` through the same bounded root
+path walker. The BusyBox test still reports `BUSYBOX_NOT_RUN`: nested
 directory traversal, arbitrary inode-backed reads, executable lookup/loading,
 `execve`, and process creation/reaping are not implemented; `getdents64` only
 enumerates the cached root block, so Stage 6 remains incomplete.

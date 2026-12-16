@@ -3553,6 +3553,14 @@ class BootstrapSyscallTests(unittest.TestCase):
         )
         self.assertEqual(statx_cwd.return_value, 0)
         self.assertEqual(int.from_bytes(statx_cwd.output[32:40], "little"), 2)
+        statx_relative_file = self._dispatch(
+            state, syscall_number=LINUX_SYS_STATX,
+            arg0=3, arg1=base + 0x10, arg2=0, arg3=0x7FF, arg4=base + 0x2000,
+            readable_ranges=stack, writable_ranges=stack, user_memory=user_memory,
+        )
+        self.assertEqual(statx_relative_file.return_value, 0)
+        self.assertEqual(int.from_bytes(statx_relative_file.output[32:40], "little"), 12)
+        self.assertEqual(int.from_bytes(statx_relative_file.output[28:30], "little") & 0o170000, 0o100000)
 
         absolute_bad_dirfd = self._dispatch(
             state, syscall_number=LINUX_SYS_NEWFSTATAT,

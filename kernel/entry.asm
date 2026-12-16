@@ -10661,7 +10661,7 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
     cmp byte [rdi], 0
-    jne .sys_path_scan_enoent
+    jne .sys_statx_nonempty_path
     test dword [rbx + IRQ_FRAME_RDX_OFFSET], LINUX_AT_EMPTY_PATH
     jz .sys_ret_enoent
     movsxd rdi, dword [rbx + IRQ_FRAME_RDI_OFFSET]
@@ -10677,6 +10677,30 @@ kernel_user_exit_handler:
     mov r15d, LINUX_FD_EXT4_DIR
 .sys_statx_empty_type_ready:
     mov r13, [rbx + IRQ_FRAME_R8_OFFSET]
+    jmp .sys_statx_buffer
+.sys_statx_nonempty_path:
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov esi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call ext4_root_path_lookup
+    test edx, edx
+    jz .sys_statx_path_inode
+    cmp edx, 1
+    je .sys_ret_eio
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+.sys_statx_path_inode:
+    cmp eax, EXT4_ROOT_INODE
+    je .sys_statx_path_directory
+    cmp eax, [rel ext4_file_inode_num]
+    jne .sys_ret_enoent
+    mov r15d, LINUX_FD_EXT4_READ
+    jmp .sys_statx_path_buffer
+.sys_statx_path_directory:
+    mov r15d, LINUX_FD_EXT4_DIR
+.sys_statx_path_buffer:
+    mov r13, [rbx + IRQ_FRAME_R8_OFFSET]
+.sys_statx_buffer:
     mov rdi, r13
     mov esi, LINUX_STATX_SIZE
     call kernel_user_range_writable
