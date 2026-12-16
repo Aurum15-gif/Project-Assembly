@@ -593,3 +593,14 @@ def ext4_discover_regular_row(nodes, parent, number, *, read_inode,
                         blocks, None, atime, mtime, ctime, size)
     except (ValueError, OSError):
         return None
+
+
+def ext4_reclaim_regular_rows(nodes, protected, desired=2, *, capacity=EXT4_CACHE_MAX_NODES):
+    """Evict clean linked unmaterialized regular rows only at a safe boundary."""
+    for number, node in list(nodes.items()):
+        if capacity - len(nodes) >= desired:
+            break
+        if (number >= 11 and number not in protected and node.kind == 1
+                and node.nlink and node.data is None):
+            del nodes[number]
+    return capacity - len(nodes)

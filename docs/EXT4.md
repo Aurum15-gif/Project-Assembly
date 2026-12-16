@@ -181,8 +181,16 @@ rename and internal creation/rmdir lookups. Creation checks both the row
 table and pinned directory references before choosing an unused volatile
 inode number. Deferred inode metadata is validated at first access.
 The 128-row limit now bounds discovered/pinned rows rather than the total
-number of typed regular files in a sparse mount; eviction is not yet
-implemented.
+number of typed regular files in a sparse mount. M485 reserves up to two
+free slots at syscall entry when the table approaches exhaustion. Only
+clean, linked, unbacked regular rows without open descriptions or retained
+capacity are eligible, and reclamation is disabled for dirty namespaces
+or uncertain writeback. It clears the row and timestamps; volatile atime
+may be lost on eviction. A zero inode denotes a hole beneath the table's
+high-water count. Discovery and creation reuse holes without moving other
+rows, and failed discovery leaves the slot unpublished. Two slots cover
+the existing multi-name operations without eviction inside a syscall.
+If all candidates are pinned, further discovery can still fail.
 
 M482 adds lookup flag bit 4 for streaming original directory blocks.
 The original inode must still have directory type and the row's size.
