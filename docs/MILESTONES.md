@@ -483,3 +483,5 @@ Notes:
 | M431 | Append initialized blocks to an existing single-child depth-one extent tree | [progress note](progress/assembly-m431-progress-info.txt) |
 
 | M432 | Release indexed tail data while retaining a nonempty external leaf | [progress note](progress/assembly-m432-progress-info.txt) |
+
+| M433 | Collapse an emptied single-child external extent leaf into an inline root | [progress note](progress/assembly-m433-progress-info.txt) |

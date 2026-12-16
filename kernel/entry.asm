@@ -6242,7 +6242,7 @@ ext4_alloc_prepare:
     jmp .checksum_metadata
 .release_extent:
     ; The removed logical block must be the final initialized extent block.
-    ; No empty external leaf, unwritten extents or preallocation past EOF.
+    ; No unwritten extents or preallocation past EOF.
     lea r8, [rel ext4_alloc_leaf]
     cmp qword [rel ext4_alloc_leaf_block], 0
     je .release_leaf_ready
@@ -6286,14 +6286,6 @@ ext4_alloc_prepare:
     je .bad
     cmp r15, [rel ext4_alloc_leaf_block]
     je .bad
-    ; The final external entry cannot disappear without collapsing the tree.
-    cmp qword [rel ext4_alloc_leaf_block], 0
-    je .release_bit
-    cmp r9d, 1
-    jne .release_bit
-    cmp word [rdx + 4], 1
-    je .unsupported
-.release_bit:
     btr dword [rdi], r15d
     jnc .bad
     dec word [rdx + 4]
@@ -6310,6 +6302,30 @@ ext4_alloc_prepare:
     lea rdx, [rel ext4_release_blocks]
     mov [rdx + rax * 8], r15
     dec dword [rel ext4_alloc_count]
+    ; An empty external leaf must not remain reachable. Record its physical
+    ; block separately in the release plan and stage an empty inline root.
+    ; Keep leaf_block for the preflight alias checks, even after collapse.
+    cmp word [r8 + 2], 0
+    jne .checksum_metadata
+    mov rcx, [rel ext4_alloc_leaf_block]
+    test rcx, rcx
+    jz .checksum_metadata
+    btr dword [rdi], ecx
+    jnc .bad
+    mov [rdx + rax * 8 + 8], rcx
+    dec dword [rel ext4_alloc_count]
+    inc word [r12 + EXT4_BG_FREE_BLOCKS_LO]
+    inc dword [rbp + EXT4_SB_FREE_BLOCKS_LO]
+    mov byte [rel ext4_alloc_leaf_collapsed], 1
+    push rdi
+    lea rdi, [rel ext4_alloc_leaf]
+    xor eax, eax
+    mov ecx, (EXT4_EXT_HEADER_SIZE + EXT4_EXTENT_ROOT_MAX * EXT4_EXTENT_SIZE) / 4
+    cld
+    rep stosd
+    pop rdi
+    mov word [rel ext4_alloc_leaf], EXT4_EXT_MAGIC
+    mov word [rel ext4_alloc_leaf + 4], EXT4_EXTENT_ROOT_MAX
 .checksum_metadata:
     ; Recompute checksums over all staged allocation metadata.
     mov eax, [rel ext4_checksum_seed]
@@ -6392,6 +6408,9 @@ ext4_alloc_write_verify:
 ; Publish a staged external leaf and verify every byte of its readback.
 ext4_alloc_leaf_publish:
     sub rsp, 8
+    ; A collapsed leaf is unlinked by the inode, not written back empty.
+    cmp byte [rel ext4_alloc_leaf_collapsed], 0
+    jne .none
     cmp qword [rel ext4_alloc_leaf_block], 0
     je .none
     mov eax, [rel ext4_alloc_leaf_seed]
@@ -6462,6 +6481,7 @@ ext4_snapshot_sync:
     mov dword [rel ext4_alloc_count], 0
     mov dword [rel ext4_alloc_row], -1
     mov qword [rel ext4_alloc_leaf_block], 0
+    mov byte [rel ext4_alloc_leaf_collapsed], 0
     lea rdi, [rel ext4_resize_plan]
     xor eax, eax
     mov ecx, EXT4_CACHE_MAX_NODES * 2
@@ -6606,12 +6626,7 @@ ext4_snapshot_sync:
     test rax, rax
     jle .bad
     lea rdi, [rel ext4_data_block]
-    ; Retain the first mapped logical block (and its original index key).
-    mov eax, [rbp + EXT4_NODE.size]
-    add eax, 4095
-    shr eax, 12
-    cmp eax, [rdi + EXT4_EXT_HEADER_SIZE]
-    jbe .unsupported_saved
+    ; The last mapped block may be removed, even with a retained sparse prefix.
     movzx ecx, word [rdi + 2]
 .shrink_leaf_ready:
     test ecx, ecx
@@ -6960,7 +6975,10 @@ ext4_snapshot_sync:
     cmp r12d, [rel ext4_alloc_row]
     jne .inode_checksum
     cmp qword [rel ext4_alloc_leaf_block], 0
-    jne .update_sectors
+    je .copy_inline_root
+    cmp byte [rel ext4_alloc_leaf_collapsed], 0
+    je .update_sectors
+.copy_inline_root:
     lea rdi, [r14 + EXT4_INODE_BLOCK]
     lea rsi, [rel ext4_alloc_leaf]
     mov ecx, (EXT4_EXT_HEADER_SIZE + EXT4_EXTENT_ROOT_MAX * EXT4_EXTENT_SIZE) / 4
@@ -19572,9 +19590,11 @@ ext4_alloc_leaf_block:
     resq 1
 ext4_alloc_leaf_seed:
     resd 1
+ext4_alloc_leaf_collapsed:
+    resb 1
 alignb 8
 ext4_release_blocks:
-    resq EXT4_CACHE_BYTES / 4096
+    resq EXT4_CACHE_BYTES / 4096 + 1
 ext4_alloc_leaf:
     resb EXT4_EXT_HEADER_SIZE + EXT4_EXTENT_ROOT_MAX * EXT4_EXTENT_SIZE
 ext4_snapshot_free_blocks:
