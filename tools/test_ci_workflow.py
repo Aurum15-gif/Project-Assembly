@@ -244,6 +244,19 @@ class NativeValidationWorkflowTests(unittest.TestCase):
                 ["lake build ProjectAssembly", "python3 tools/formal_audit_fixture.py"],
             )
 
+    def test_formal_project_root_imports_ext4_dirent_and_sources_have_no_shortcuts(self) -> None:
+        root_source = (ROOT / "formal" / "ProjectAssembly.lean").read_text(encoding="utf-8")
+        self.assertIn("import ProjectAssembly.Ext4Dirent", root_source)
+        formal_sources = (
+            ROOT / "formal" / "ProjectAssembly" / "Ext4Reclaim.lean",
+            ROOT / "formal" / "ProjectAssembly" / "Ext4Dirent.lean",
+        )
+        for path in formal_sources:
+            source = path.read_text(encoding="utf-8").lower()
+            for forbidden in ("sorry", "admit", "native_decide"):
+                with self.subTest(path=path.name, forbidden=forbidden):
+                    self.assertNotIn(forbidden, source)
+
     def test_auto_merge_uses_python_rest_api_without_gh_cli(self) -> None:
         self.assertIn("python3 .github/scripts/auto_merge.py", self.auto_merge_source)
         self.assertIn("GITHUB_TOKEN: ${{ github.token }}", self.auto_merge_source)
