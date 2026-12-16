@@ -34,7 +34,8 @@ theorem x86Ja_cmp32_eq (left right : Nat)
   simp only [Nat.mod_eq_of_lt hLeft, Nat.mod_eq_of_lt hRight]
   by_cases hBelow : left < right
   · have hNotAbove : ¬ right < left := by omega
-    simp [hBelow, hNotAbove]
+    have hNotEqual : left ≠ right := by omega
+    simp [hBelow, hNotAbove, hNotEqual]
   · by_cases hEqual : left = right
     · simp [hBelow, hEqual]
     · have hAbove : right < left := by omega
@@ -67,13 +68,19 @@ theorem ext4RecordLengthMacroAccepts_refines
       recLen % 4 = 0 ∧
       recLen ≤ remaining ∧
       nameLen + 8 ≤ recLen := by
-  have hRec32 : recLen < word32Modulus := by omega
-  have hNameEnd32 : nameLen + 8 < word32Modulus := by omega
-  have hEight32 : 8 < word32Modulus := by omega
+  have hRec32 : recLen < word32Modulus := by
+    change recLen < 4294967296
+    omega
+  have hNameEnd32 : nameLen + 8 < word32Modulus := by
+    change nameLen + 8 < 4294967296
+    omega
+  have hEight32 : 8 < word32Modulus := by
+    change 8 < 4294967296
+    omega
   have hJb := x86Jb_cmp32_eq recLen 8 hRec32 hEight32
   have hJaRemaining := x86Ja_cmp32_eq recLen remaining hRec32 hRemaining
   have hJaName := x86Ja_cmp32_eq (nameLen + 8) recLen hNameEnd32 hRec32
   simp [ext4RecordLengthMacroAccepts, hJb, hJaRemaining, hJaName,
-    Bool.and_eq_true_iff, beq_iff_eq]
+    Bool.and_eq_true_iff, beq_iff_eq, and_assoc, and_left_comm, and_comm]
 
 end ProjectAssembly.Ext4
