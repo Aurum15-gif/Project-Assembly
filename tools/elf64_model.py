@@ -3,7 +3,7 @@
 from __future__ import annotations
 
 from collections.abc import Callable
-from dataclasses import dataclass, field
+from dataclasses import dataclass, field, replace
 import struct
 
 from ext4_model import Ext4Node, ext4_directory_records, ext4_namespace_lookup
@@ -55,7 +55,7 @@ ELF64_BOOTSTRAP_TEST_FILE_MARKER = b"Project Assembly: CPL3 ext4 open/read verif
 ELF64_BOOTSTRAP_TEST_FILE_VA = ELF64_BOOTSTRAP_TEST_HELLO_VA + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11
 ELF64_BOOTSTRAP_TEST_FILE_MARKER_VA = ELF64_BOOTSTRAP_TEST_FILE_VA + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH
 ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH = len(ELF64_BOOTSTRAP_TEST_FILE_MARKER)
-ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x800 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11 + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH + ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH + 0x200
+ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE = 0x800 + ELF64_BOOTSTRAP_TEST_HELLO_FILE_BYTES + 11 + ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH + ELF64_BOOTSTRAP_TEST_FILE_MARKER_LENGTH + 0x300
 
 ELF64_PAGE_PLAN_FLAG_VALID = 1
 ELF64_PAGE_MAP_USER = 1 << 0
@@ -2015,6 +2015,7 @@ class BootstrapSyscallState:
     # None keeps the root-and-hello.txt view used by older fixtures.
     namespace: dict[int, Ext4Node] | None = None
     cwd_inode: int = 2
+    snapshot_dirty: bool = False
 
     @staticmethod
     def _nonempty_path_error(address, readable_ranges, user_memory):
@@ -2158,6 +2159,32 @@ class BootstrapSyscallState:
             return -LINUX_ENOTDIR
         self.cwd_inode = inode
         return 0
+
+    def _write_snapshot_file(self, opened, address, count, offset, readable_ranges, user_memory):
+        # The legacy synthetic fixture remains read-only. Mounted nodes share
+        # contents across all descriptions, including hard-link aliases.
+        if not opened.status_flags & 3:
+            return -LINUX_EBADF
+        if count == 0:
+            return 0
+        count = min(count, max(0, len(opened.data) - offset))
+        if count == 0:
+            return -LINUX_ENOSPC
+        for low, high in readable_ranges:
+            if low <= address and address + count <= high:
+                raw = (user_memory or {}).get(low, b"")
+                data = raw[address-low:address-low+count].ljust(count, b"\0")
+                break
+        else:
+            return -LINUX_EFAULT
+        node = self.namespace[opened.inode]
+        updated = node.data[:offset] + data + node.data[offset+count:]
+        self.namespace[opened.inode] = replace(node, data=updated)
+        for description in self.regular_files.values():
+            if description.inode == opened.inode:
+                description.data = updated
+        self.snapshot_dirty = True
+        return count
 
     def _cwd_path(self):
         if self.namespace is None or self.cwd_inode == 2:
@@ -2416,9 +2443,9 @@ class BootstrapSyscallState:
             access = flags & 3
             if access == 3:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
-            if access:
+            if access and node is None:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EROFS)
-            allowed = LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW
+            allowed = 3 | LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW
             if flags & ~allowed:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
             fd = next((candidate for candidate in range(LINUX_NOFILE_LIMIT) if candidate not in self.fds), None)
@@ -2431,7 +2458,7 @@ class BootstrapSyscallState:
             ) if candidate not in used_handles), None)
             if handle is None:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
-            status_flags = LINUX_O_LARGEFILE | (flags & (LINUX_O_NONBLOCK | LINUX_O_NOFOLLOW))
+            status_flags = LINUX_O_LARGEFILE | (flags & (3 | LINUX_O_NONBLOCK | LINUX_O_NOFOLLOW))
             if node is None:
                 opened = BootstrapRegularFile(
                     ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA, status_flags=status_flags,
@@ -2451,6 +2478,13 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             kind = self.fd_kind[arg0]
             if kind != "console":
+                if kind[0] == "f":
+                    opened = self.regular_files[kind[1]]
+                    count = self._write_snapshot_file(opened, arg1, arg2, opened.offset,
+                                                      readable_ranges, user_memory)
+                    if count > 0:
+                        opened.offset += count
+                    return BootstrapSyscallResult(True, return_value=count)
                 # M286: write into a pipe (short when nearly full).
                 if kind[0] != "w":
                     return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
@@ -3074,6 +3108,8 @@ class BootstrapSyscallState:
             if kind[0] == "d":
                 return BootstrapSyscallResult(True, return_value=-LINUX_EISDIR)
             opened = self.regular_files[kind[1]]
+            if opened.status_flags & 3 == 1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             count = min(arg2, max(0, len(opened.data) - arg3))
             if count == 0:
                 return BootstrapSyscallResult(True, return_value=0)
@@ -3081,10 +3117,20 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             return BootstrapSyscallResult(True, return_value=count, output=opened.data[arg3:arg3 + count])
         if syscall_number == LINUX_SYS_PWRITE64:
-            if arg0 not in self.fds:
+            if not 0 <= arg3 < (1 << 63):
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            fd = arg0 & 0xFFFFFFFF
+            if fd not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
-            kind = self.fd_kind[arg0]
-            return BootstrapSyscallResult(True, return_value=-LINUX_EOPNOTSUPP if kind != "console" and kind[0] == "f" else -LINUX_ESPIPE)
+            kind = self.fd_kind[fd]
+            if kind == "console" or kind[0] not in ("f", "d"):
+                return BootstrapSyscallResult(True, return_value=-LINUX_ESPIPE)
+            if kind[0] == "d":
+                return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
+            opened = self.regular_files[kind[1]]
+            count = self._write_snapshot_file(opened, arg1, arg2, arg3,
+                                              readable_ranges, user_memory)
+            return BootstrapSyscallResult(True, return_value=count)
         if syscall_number == LINUX_SYS_READV:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
@@ -3550,8 +3596,10 @@ class BootstrapSyscallState:
             kind = self.fd_kind[arg0]
             if kind != "console":
                 if kind[0] == "f":
-                    # M385: regular-file reads advance a shared open description.
+                    # Regular-file reads advance a shared open description.
                     opened = self.regular_files[kind[1]]
+                    if opened.status_flags & 3 == 1:
+                        return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
                     if arg2 == 0:
                         return BootstrapSyscallResult(True, return_value=0)
                     count = min(arg2, max(0, len(opened.data) - opened.offset))
@@ -3689,7 +3737,7 @@ class BootstrapSyscallState:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
             if self.fd_kind[arg0] != "console" and self.fd_kind[arg0][0] in ("f", "d"):
-                return BootstrapSyscallResult(True, return_value=0)
+                return BootstrapSyscallResult(True, return_value=-LINUX_EOPNOTSUPP if self.snapshot_dirty else 0)
             return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
         if syscall_number == LINUX_SYS_RSEQ:
             # M300: rseq(ptr, len, flags, sig) registers one 32-byte-aligned
@@ -3887,11 +3935,11 @@ class BootstrapSyscallState:
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOMEM)
             return BootstrapSyscallResult(True, return_value=0, output=b"\x01" * pages)
         if syscall_number == LINUX_SYS_SYNC:
-            return BootstrapSyscallResult(True, return_value=0)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EOPNOTSUPP if self.snapshot_dirty else 0)
         if syscall_number == LINUX_SYS_SYNCFS:
             if arg0 not in self.fds:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EBADF)
-            return BootstrapSyscallResult(True, return_value=0)
+            return BootstrapSyscallResult(True, return_value=-LINUX_EOPNOTSUPP if self.snapshot_dirty else 0)
         if syscall_number == LINUX_SYS_FLOCK:
             # M289: one process, so every lock is granted at once. The
             # operation is LOCK_SH 1, LOCK_EX 2 or LOCK_UN 8, plus LOCK_NB 4.

@@ -3438,11 +3438,93 @@ kernel_elf64_test_image:
     jne .bad_cwd
     cmp word [rsp], '/'
     jne .bad_cwd
-    jmp .verify_nested
+    jmp .verify_snapshot_write
 .bad_cwd:
     ud2
 .cwd_expected:
     db '/lost+found', 0
+    ; M401: modify one byte of hello.txt, observe it through an
+    ; independent open and restore it. All changes stay in the snapshot.
+.verify_snapshot_write:
+    lea rdi, [rel .write_path]
+    mov esi, LINUX_O_RDWR
+    mov eax, LINUX_SYS_OPEN
+    syscall
+    cmp eax, 4
+    jne .bad_snapshot_write
+    mov r14d, eax
+    lea rdi, [rel .write_path]
+    xor esi, esi
+    mov eax, LINUX_SYS_OPEN
+    syscall
+    cmp eax, 5
+    jne .bad_snapshot_write
+    mov r15d, eax
+    mov edi, r14d
+    lea rsi, [rel .write_byte]
+    mov edx, 1
+    mov eax, LINUX_SYS_WRITE
+    syscall
+    cmp eax, 1
+    jne .bad_snapshot_write
+    mov edi, r15d
+    mov rsi, rsp
+    mov edx, 1
+    xor eax, eax
+    syscall
+    cmp eax, 1
+    jne .bad_snapshot_write
+    cmp byte [rsp], 'X'
+    jne .bad_snapshot_write
+    mov edi, r14d
+    lea rsi, [rel .write_original]
+    mov edx, 1
+    xor r10d, r10d
+    mov eax, LINUX_SYS_PWRITE64
+    syscall
+    cmp eax, 1
+    jne .bad_snapshot_write
+    mov edi, r14d
+    xor esi, esi
+    mov edx, LINUX_SEEK_CUR
+    mov eax, LINUX_SYS_LSEEK
+    syscall
+    cmp eax, 1
+    jne .bad_snapshot_write
+    mov edi, r15d
+    mov rsi, rsp
+    mov edx, 1
+    xor r10d, r10d
+    mov eax, LINUX_SYS_PREAD64
+    syscall
+    cmp eax, 1
+    jne .bad_snapshot_write
+    cmp byte [rsp], 'O'
+    jne .bad_snapshot_write
+    mov edi, r14d
+    mov eax, LINUX_SYS_FSYNC
+    syscall
+    cmp rax, -LINUX_EOPNOTSUPP
+    jne .bad_snapshot_write
+    mov edi, r15d
+    mov eax, LINUX_SYS_CLOSE
+    syscall
+    test eax, eax
+    jnz .bad_snapshot_write
+    mov edi, r14d
+    mov eax, LINUX_SYS_CLOSE
+    syscall
+    test eax, eax
+    jnz .bad_snapshot_write
+    jmp .verify_nested
+.bad_snapshot_write:
+    ud2
+.write_path:
+    db '/hello.txt', 0
+.write_byte:
+    db 'X'
+.write_original:
+    db 'O'
     times (ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE - ($ - kernel_elf64_test_image - 0x1000)) db 0
 kernel_elf64_test_image_end:
 

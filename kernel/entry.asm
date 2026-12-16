@@ -8170,7 +8170,7 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_PREAD64
     je .sys_pread64
     cmp rax, LINUX_SYS_PWRITE64
-    je .sys_positional_io
+    je .sys_pwrite64
     cmp rax, LINUX_SYS_PREADV2
     je .sys_preadv2
     cmp rax, LINUX_SYS_EPOLL_CREATE
@@ -8434,7 +8434,7 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_FDATASYNC
     je .sys_fsync
     cmp rax, LINUX_SYS_SYNC
-    je .sys_ret_zero
+    je .sys_snapshot_sync
     cmp rax, LINUX_SYS_SYNCFS
     je .sys_syncfs
     cmp rax, LINUX_SYS_FLOCK
@@ -10044,9 +10044,7 @@ kernel_user_exit_handler:
     and eax, 3
     cmp eax, 3
     jae .sys_dup_einval
-    test eax, eax
-    jnz .sys_open_rofs
-    test r15d, ~(LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW)
+    test r15d, ~(3 | LINUX_O_CLOEXEC | LINUX_O_LARGEFILE | LINUX_O_NOCTTY | LINUX_O_NONBLOCK | LINUX_O_DIRECTORY | LINUX_O_NOFOLLOW)
     jnz .sys_dup_einval
     jmp .sys_open_allocate_file
 .sys_open_directory:
@@ -10123,7 +10121,7 @@ kernel_user_exit_handler:
     mov dword [rcx + LINUX_EXT4_FD_REFS], 0
     mov dword [rcx + LINUX_EXT4_FD_IN_USE], 1
     mov eax, r15d
-    and eax, LINUX_O_NONBLOCK | LINUX_O_NOFOLLOW
+    and eax, 3 | LINUX_O_NONBLOCK | LINUX_O_NOFOLLOW
     or eax, LINUX_O_LARGEFILE
     mov [rcx + LINUX_EXT4_FD_FLAGS], eax
     mov esi, r12d
@@ -10327,7 +10325,7 @@ kernel_user_exit_handler:
 
 .sys_fsync:
     ; fsync/fdatasync accept the cached ext4 file and directory descriptors.
-    ; ext4_sync_file returns success for a read-only superblock.
+    ; A modified volatile snapshot cannot be synchronized to disk.
     ; fd is an unsigned-int syscall argument.
     mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
     call kernel_user_fd_state
@@ -10335,13 +10333,13 @@ kernel_user_exit_handler:
     jz .sys_ret_ebadf
     and eax, LINUX_FD_TYPE_MASK
     test eax, LINUX_FD_EXT4_READ
-    jnz .sys_ret_zero
+    jnz .sys_snapshot_sync
     test eax, LINUX_FD_EVENTFD
     jnz .sys_dup_einval
     test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
     jnz .sys_dup_einval
     test eax, LINUX_FD_EXT4_DIR
-    jnz .sys_ret_zero
+    jnz .sys_snapshot_sync
     jmp .sys_dup_einval
 
 .sys_mincore:
@@ -10501,6 +10499,10 @@ kernel_user_exit_handler:
     call kernel_user_fd_state
     test eax, eax
     jz .sys_ret_ebadf
+    jmp .sys_snapshot_sync
+.sys_snapshot_sync:
+    cmp byte [rel kernel_user_snapshot_dirty], 0
+    jne .sys_landlock
     jmp .sys_ret_zero
 
 .sys_flock:
@@ -12076,14 +12078,18 @@ kernel_user_exit_handler:
     ; M398: read from the descriptor's pinned ext4 snapshot row, using
     ; its shared open-file offset. No device I/O occurs here.
     mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
-    test r14, r14
-    jz .sys_ret_zero
     and eax, LINUX_FD_PIPE_INDEX_MASK
     imul eax, eax, LINUX_EXT4_FD_SIZE
     lea r13, [rel kernel_user_ext4_files]
     add r13, rax
     cmp dword [r13 + LINUX_EXT4_FD_IN_USE], 1
     jne .sys_ret_ebadf
+    mov eax, [r13 + LINUX_EXT4_FD_FLAGS]
+    and eax, 3
+    cmp eax, 1
+    je .sys_ret_ebadf
+    test r14, r14
+    jz .sys_ret_zero
     mov rax, [r13 + LINUX_EXT4_FD_OFFSET]
     mov rdx, [r13 + LINUX_EXT4_FD_NODE]
     mov edx, [rdx + EXT4_NODE.size]
@@ -12135,6 +12141,8 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_write_pipe:
+    test eax, LINUX_FD_EXT4_READ
+    jnz .sys_write_ext4
     ; M286: write to a pipe write end (a read end is -EBADF). With no
     ; reader left this raises SIGPIPE: the default action ends the process
     ; (status 128+13); an ignored or handled SIGPIPE gives -EPIPE. A full
@@ -12909,6 +12917,71 @@ kernel_user_exit_handler:
     cmp qword [rbx + IRQ_FRAME_R10_OFFSET], 0
     jl .sys_dup_einval
     jmp .sys_positional_io
+.sys_pwrite64:
+    ; Explicit position is signed; unlike write, never advance the OFD.
+    cmp qword [rbx + IRQ_FRAME_R10_OFFSET], 0
+    jl .sys_dup_einval
+    mov edi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    call kernel_user_fd_state
+    test eax, eax
+    jz .sys_ret_ebadf
+    and eax, LINUX_FD_TYPE_MASK
+    test eax, LINUX_FD_EXT4_READ
+    jnz .sys_write_ext4
+    test eax, LINUX_FD_EVENTFD | LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
+    jnz .sys_positional_io_espipe
+    test eax, LINUX_FD_EXT4_DIR
+    jnz .sys_ret_ebadf
+    jmp .sys_positional_io_espipe
+
+.sys_write_ext4:
+    ; M401: mutate only bytes within a pinned regular file's logical size.
+    ; Snapshot writes are volatile. Never modify ext4 metadata or issue DMA.
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea r13, [rel kernel_user_ext4_files]
+    add r13, rax
+    cmp dword [r13 + LINUX_EXT4_FD_IN_USE], 1
+    jne .sys_ret_ebadf
+    test dword [r13 + LINUX_EXT4_FD_FLAGS], 3
+    jz .sys_ret_ebadf
+    mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
+    test r14, r14
+    jz .sys_ret_zero
+    mov r15, [r13 + LINUX_EXT4_FD_OFFSET]
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_PWRITE64
+    cmove r15, [rbx + IRQ_FRAME_R10_OFFSET]
+    mov r12, [r13 + LINUX_EXT4_FD_NODE]
+    mov edx, [r12 + EXT4_NODE.size]
+    cmp r15, rdx
+    jae .sys_write_ext4_full
+    sub rdx, r15
+    cmp r14, rdx
+    cmova r14, rdx
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rsi, r14
+    call kernel_user_range_readable
+    test eax, eax
+    jz .sys_misc_efault
+    mov rdi, [r12 + EXT4_NODE.data]
+    add rdi, r15
+    mov rsi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov rcx, r14
+    cld
+    rep movsb
+    mov byte [rel kernel_user_snapshot_dirty], 1
+    cmp qword [rbx + IRQ_FRAME_RAX_OFFSET], LINUX_SYS_PWRITE64
+    je .sys_write_ext4_done
+    add [r13 + LINUX_EXT4_FD_OFFSET], r14
+.sys_write_ext4_done:
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], r14
+    xor eax, eax
+    jmp .user_exit_return
+.sys_write_ext4_full:
+    mov qword [rbx + IRQ_FRAME_RAX_OFFSET], -LINUX_ENOSPC
+    xor eax, eax
+    jmp .user_exit_return
+
 .sys_pread64:
     ; M398: read a regular file at a signed 64-bit position without
     ; modifying its shared open description. Keep the read hot path intact.
@@ -12934,6 +13007,10 @@ kernel_user_exit_handler:
     add r13, rax
     cmp dword [r13 + LINUX_EXT4_FD_IN_USE], 1
     jne .sys_ret_ebadf
+    mov eax, [r13 + LINUX_EXT4_FD_FLAGS]
+    and eax, 3
+    cmp eax, 1
+    je .sys_ret_ebadf
     mov r13, [r13 + LINUX_EXT4_FD_NODE]
     mov edx, [r13 + EXT4_NODE.size]
     cmp r15, rdx
@@ -15597,6 +15674,8 @@ kernel_user_eventfds: resb LINUX_EVENTFD_COUNT * LINUX_EVENTFD_SIZE
 alignb 16
 kernel_user_ext4_files: resb LINUX_EXT4_FD_COUNT * LINUX_EXT4_FD_SIZE
 kernel_user_cwd_node: resq 1 ; zero denotes root until first chdir
+kernel_user_snapshot_dirty: resb 1
+alignb 4
 kernel_user_ioprio: resd 1
 kernel_user_ids: resd 6
 kernel_user_group_count: resd 1
