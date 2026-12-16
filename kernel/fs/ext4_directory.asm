@@ -52,6 +52,21 @@ GLOBAL ext4_directory_stream_lookup
     ja %1
 %endmacro
 
+; M507: the reverse name-byte scan is modelled in
+; formal/ProjectAssembly/Ext4AssemblyNameBytes.lean.
+%macro EXT4_VALIDATE_NAME_BYTES 2
+    test eax, eax
+    jz %1
+%%loop:
+    dec eax
+    cmp byte [r11 + rax + %2], 0
+    je %1
+    cmp byte [r11 + rax + %2], '/'
+    je %1
+    test eax, eax
+    jnz %%loop
+%endmacro
+
 ; RDI=cache, RSI=valid bytes, EDX=block size, ECX=inode count,
 ; R8D=FILETYPE flag, R9=requested byte cookie (including EOF).
 ; EAX=0 valid, 1 malformed, 2 valid directory but invalid cookie.
@@ -105,16 +120,7 @@ ext4_validate_directory_impl:
     ja .bad
     cmp byte [r11 + 7], 7
     ja .bad
-    test eax, eax
-    jz .bad
-.name_byte:
-    dec eax
-    cmp byte [r11 + rax + 8], 0
-    je .bad
-    cmp byte [r11 + rax + 8], '/'
-    je .bad
-    test eax, eax
-    jnz .name_byte
+    EXT4_VALIDATE_NAME_BYTES .bad, 8
 .next:
     add r10d, r12d
     jmp .record
@@ -183,6 +189,17 @@ ext4_test_validate_dirent_length:
     mov eax, 1
     pop r12
     pop rbx
+    ret
+GLOBAL ext4_test_validate_name_bytes
+; SysV test ABI: RDI=name-byte buffer, ESI=length. EAX=0 valid, 1 invalid.
+ext4_test_validate_name_bytes:
+    mov r11, rdi
+    mov eax, esi
+    EXT4_VALIDATE_NAME_BYTES .bad, 0
+    xor eax, eax
+    ret
+.bad:
+    mov eax, 1
     ret
 %endif
 
