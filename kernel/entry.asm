@@ -40,6 +40,7 @@ global kernel_entry
 global kernel_elf64_build_process_kernel_mappings
 global kernel_user_exit_handler
 EXTERN kernel_elf64_build_plan
+EXTERN ext4_map_extent_block
 EXTERN kernel_elf64_build_page_plan
 EXTERN kernel_elf64_materialize_backing
 EXTERN kernel_elf64_prepare_initial_stack
@@ -5819,114 +5820,17 @@ ext4_load_inode:
     add rsp, 8
     ret
 
-; ext4_inode_map_leaf_block(RDI=inode pointer, RSI=logical block)
-; -> RAX=physical block, zero for a valid sparse hole, -1 for corrupt or
-; unsupported metadata. Callers must not treat a negative result as a hole.
-; Only the inline depth-zero extent root is supported (at most four extents).
-; Every extent is validated and ordered before the requested mapping is used.
-ext4_inode_map_leaf_block:
-    test rdi, rdi
-    jz .map_bad
-    mov rax, rsi
-    shr rax, 32
-    test eax, eax                            ; ext4 logical block numbers are u32
-    jnz .map_bad
-    test dword [rdi + EXT4_INODE_FLAGS], EXT4_EXTENTS_FL
-    jz .map_bad
-    lea r8, [rdi + EXT4_INODE_BLOCK]
-    cmp word [r8], EXT4_EXT_MAGIC
-    jne .map_bad
-    movzx r11d, word [r8 + 2]                 ; eh_entries
-    ; An empty depth-zero inline leaf is valid for an empty file and maps
-    ; every logical block as a sparse hole. eh_max is still checked below.
-    cmp r11d, EXT4_EXTENT_ROOT_MAX
-    ja .map_bad
-    movzx eax, word [r8 + 4]                  ; eh_max
-    test eax, eax
-    jz .map_bad
-    cmp eax, EXT4_EXTENT_ROOT_MAX
-    ja .map_bad
-    cmp r11d, eax
-    ja .map_bad
-    cmp word [r8 + 6], 0                     ; eh_depth: inline leaf only
-    jne .map_bad
-
-    add r8, EXT4_EXT_HEADER_SIZE
-    xor r9d, r9d                             ; extent index
-    xor r10d, r10d                           ; previous logical end
-    xor edi, edi                             ; mapped physical block, if any
-    push r12
-.map_loop:
-    cmp r9d, r11d
-    jae .map_done
-    mov eax, [r8]                            ; ee_block
-    mov r12, rax                             ; preserve this extent's logical start
-    movzx ecx, word [r8 + 4]                 ; ee_len
-    test ecx, ecx
-    jz .map_corrupt
-    cmp ecx, EXT4_EXTENT_INITIALIZED_MAX
-    ja .map_corrupt                          ; unwritten extents are not readable
-    mov rdx, r12
-    add rdx, rcx                             ; exclusive logical end
-    mov rax, 0x100000000
-    cmp rdx, rax
-    ja .map_corrupt                          ; logical extent exceeds 32-bit space
-    test r9d, r9d
-    jz .map_ordered
-    cmp r12, r10
-    jb .map_corrupt                          ; overlap or out-of-order extents
-.map_ordered:
-    mov r10, rdx
-
-    ; Validate the whole physical range, even when this isn't the requested
-    ; extent. The range must fit both the 48-bit extent field and s_blocks_count.
-    movzx edx, word [r8 + 6]                 ; ee_start_hi
-    shl rdx, 32
-    mov eax, [r8 + 8]                        ; ee_start_lo
-    or rdx, rax
-    test rdx, rdx
-    jz .map_corrupt                          ; filesystem block zero is reserved
-    mov rax, rdx
-    add rax, rcx                             ; exclusive physical end
-    jc .map_corrupt
-    cmp rax, [rel ext4_block_count]
-    ja .map_corrupt
-    dec rax                                  ; inclusive final physical block
-    mov rdx, 0xFFFFFFFFFFFF
-    cmp rax, rdx
-    ja .map_corrupt
-
-    cmp rsi, r12
-    jb .map_next
-    cmp rsi, r10
-    jae .map_next
-    movzx eax, word [r8 + 6]
-    shl rax, 32
-    mov edx, [r8 + 8]
-    or rax, rdx
-    mov rcx, rsi
-    sub rcx, r12
-    add rax, rcx
-    mov rdi, rax
-.map_next:
-    add r8, EXT4_EXTENT_SIZE
-    inc r9d
-    jmp .map_loop
-.map_done:
-    mov rax, rdi
-    pop r12
-    ret
-.map_corrupt:
-    mov rax, -1
-    pop r12
-    ret
-.map_bad:
-    mov rax, -1
-    ret
+; ext4_inode_map_block(RDI=inode, RSI=logical block, RBX=NVMe BAR0).
+; The BSP owns the NVMe queue and the mapper scratch page during boot.
+ext4_inode_map_block:
+    mov rdx, [rel ext4_block_count]
+    mov ecx, [rel ext4_block_size]
+    lea r8, [rel ext4_read_block]
+    jmp ext4_map_extent_block
 
 ; ext4_inode_first_block(RAX=inode) -> RAX=physical block of logical block 0.
 ; This bootstrap helper requires a mapped block, so holes and mapper errors
-; both fail closed as zero. General callers use ext4_inode_map_leaf_block
+; both fail closed as zero. General callers use ext4_inode_map_block
 ; directly and distinguish zero (hole) from -1 (corrupt/unsupported).
 ext4_inode_first_block:
     test rax, rax
@@ -5934,7 +5838,7 @@ ext4_inode_first_block:
     mov rdi, rax
     xor esi, esi
     sub rsp, 8                                  ; align the nested call
-    call ext4_inode_map_leaf_block
+    call ext4_inode_map_block
     add rsp, 8
     test rax, rax
     jle .first_fail

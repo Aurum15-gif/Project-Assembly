@@ -21,12 +21,34 @@ Use disposable test images.
   checksums. It rejects `BIGALLOC` and inodes outside the cached descriptor
   block.
 
-## File access
+## Logical block lookup
 
-The inline extent leaf holds up to four initialized extents. Lookup checks all
-entries for ordering, overlap and physical and logical range bounds. A sparse
-hole is distinguishable from an invalid tree. Both the root directory and
-`/hello.txt` require a mapped logical block zero.
+`ext4_map_extent_block` accepts the inode, logical block, filesystem block
+count, block size and a synchronous read callback. It returns a positive
+physical block for a mapping, zero for a sparse hole and -1 on corruption,
+unsupported metadata or I/O failure. The root directory and `/hello.txt`
+require a mapped block zero.
+
+The 60-byte inode root holds up to four entries. An empty inline leaf denotes
+a sparse file. An index chooses the last key at or below the requested
+logical block. Requests before the first root key are holes. Each external
+child must be nonempty, start at the selected key, have one less level and
+stay below the next key or the inherited upper bound.
+
+The walker checks every entry of each visited node, including entries after
+a match. Keys increase strictly, sibling block addresses must be distinct,
+and a link cannot revisit an ancestor. Initialized extents must fit the
+logical interval, the 48-bit physical address range and the filesystem.
+They cannot cover a metadata block on the current path. Unwritten extents
+are unsupported. Lookup does not check the contents of unselected subtrees.
+
+Inline lookups do no device I/O. Indexed lookups issue at most one read per
+level, up to five, into one dedicated page. The BSP serializes use of that
+page and the NVMe queue during boot. `make qemu-ext4-test` uses e2fsprogs to
+grow the root twice in a private fixture. It checks normal startup and a
+wrong-depth child rejected at E404.
+
+## File access
 
 The root directory cache holds one block. The syscall path resolves root and
 the cached regular file, including relative `openat` through a root fd.
