@@ -3191,13 +3191,95 @@ class BootstrapSyscallTests(unittest.TestCase):
             self.assertEqual(call(LINUX_SYS_CLOSE, arg0=fd).return_value, 0)
         name = b"z"*255
         snapshot = state.namespace.copy()
-        state.snapshot_used = EXT4_CACHE_BYTES - 8192
+        state.snapshot_used = EXT4_CACHE_BYTES - 4096
         self.assertEqual(mkdir(name, parent), -LINUX_ENOSPC)
         self.assertEqual(state.namespace, snapshot)
-        self.assertEqual(state.snapshot_used, EXT4_CACHE_BYTES - 8192)
-        state.snapshot_used = EXT4_CACHE_BYTES - 12288
+        self.assertEqual(state.snapshot_used, EXT4_CACHE_BYTES - 4096)
+        # The old parent block becomes the child's first block after growth.
+        state.snapshot_used = EXT4_CACHE_BYTES - 8192
         self.assertEqual(mkdir(name, parent), 0)
         self.assertEqual(len(state.namespace[12].data), 8192)
+        self.assertEqual(state.snapshot_used, EXT4_CACHE_BYTES)
+
+    def test_snapshot_mkdir_reuses_abandoned_ranges_transactionally(self) -> None:
+        from ext4_model import EXT4_CACHE_BYTES, ext4_build_namespace, ext4_namespace_lookup
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+
+        def call(number, **kwargs):
+            return self._dispatch(state, syscall_number=number, **kwargs)
+
+        def mem(path):
+            return dict(readable_ranges=((0x1000, 0x2000),),
+                        user_memory={0x1000: path + b"\0"})
+
+        def op(path, flags=0xC2, dirfd=LINUX_AT_FDCWD):
+            fd = call(LINUX_SYS_OPENAT, arg0=dirfd, arg1=0x1000, arg2=flags,
+                      arg3=0o600, **mem(path)).return_value
+            self.assertGreaterEqual(fd, 0)
+            return fd
+
+        def mkdir(path, dirfd=LINUX_AT_FDCWD):
+            return call(LINUX_SYS_MKDIRAT, arg0=dirfd, arg1=0x1000, arg2=0o755,
+                        **mem(path)).return_value
+
+        def close(fd):
+            self.assertEqual(call(LINUX_SYS_CLOSE, arg0=fd).return_value, 0)
+
+        def lookup(path):
+            return ext4_namespace_lookup(state.namespace, 2, path, follow=False)
+
+        # Leave an abandoned 8 KiB run while retaining the relocated file.
+        fd = op(b"/m411-backing")
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=8192).return_value, 0)
+        backing = lookup(b"/m411-backing")
+        original = state.snapshot_offsets[backing]
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=16384).return_value, 0)
+        close(fd)
+        parent = op(b"/tests", 0x10000)
+        for i in range(15):
+            close(op(bytes([65+i]) + b"x"*254, 0xC1, parent))
+        old_parent = state.snapshot_offsets[12]
+        state.snapshot_used = EXT4_CACHE_BYTES
+        # A single free block cannot satisfy the 8 KiB parent reservation.
+        state.snapshot_free_blocks.remove(original // 4096 + 1)
+        before = (state.namespace.copy(), state.snapshot_offsets.copy(),
+                  state.snapshot_capacities.copy(), state.snapshot_free_blocks.copy())
+        name = b"z"*255
+        self.assertEqual(mkdir(name, parent), -LINUX_ENOSPC)
+        self.assertEqual((state.namespace, state.snapshot_offsets,
+                          state.snapshot_capacities, state.snapshot_free_blocks), before)
+        self.assertEqual(state.snapshot_used, EXT4_CACHE_BYTES)
+        # Restoring the adjacent block lets the parent move into the run;
+        # its released old block is then used for the child.
+        state.snapshot_free_blocks.add(original // 4096 + 1)
+        self.assertEqual(mkdir(name, parent), 0)
+        child = lookup(b"/tests/" + name)
+        self.assertEqual(state.snapshot_offsets[12], original)
+        self.assertEqual(state.snapshot_offsets[child], old_parent)
+        self.assertEqual(state.namespace[child].nlink, 2)
+        self.assertEqual(lookup(b"/tests/" + name + b"/.."), 12)
+        self.assertEqual(state.snapshot_used, EXT4_CACHE_BYTES)
+        self.assertFalse(state.snapshot_free_blocks)
+        self.assertEqual(state.namespace[backing].data, bytes(16384))
+        self.assertEqual(mkdir(b"/no-space"), -LINUX_ENOSPC)
+
+        # A separate relocation makes one block available to a mkdir
+        # whose parent needs no growth, even with the tail exhausted.
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+        fd = op(b"/m411-single")
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=4096).return_value, 0)
+        original = state.snapshot_offsets[lookup(b"/m411-single")]
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=8192).return_value, 0)
+        close(fd)
+        state.snapshot_used = EXT4_CACHE_BYTES
+        self.assertEqual(mkdir(b"/m411-child"), 0)
+        self.assertEqual(state.snapshot_offsets[lookup(b"/m411-child")], original)
+        self.assertFalse(state.snapshot_free_blocks)
         self.assertEqual(state.snapshot_used, EXT4_CACHE_BYTES)
 
     def test_snapshot_directory_growth(self) -> None:
