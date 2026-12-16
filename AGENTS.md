@@ -103,10 +103,12 @@ Read this file at the start of every task. Follow the owner's decisions in
 - Fill in the PR template. Describe the behavior change, tests actually run,
   and any validation limitations. PR titles should identify the milestone
   (for example, `M388: validate ext4 directory entries`).
-- After reviewing the diff and available validation, merge completed PRs
-  yourself using squash merge. Do not ask the owner whether to merge. Do not
-  merge work known to be failing or whose required validation has not been
-  performed.
+- Do not merge PRs yourself. The repository's Auto-merge workflow
+  squash-merges a ready, non-draft PR once its "Native build and UEFI boot
+  validation" check passes. Do not ask the owner whether to merge.
+- After every push, wait for that check on your PR. If it fails, read the
+  log, fix the branch, and push again before starting any new milestone. A
+  red PR never merges and blocks later work.
 
 ## Validation commands
 
@@ -127,10 +129,12 @@ Use `make doctor` to inspect prerequisites. On Debian/Ubuntu,
 `make bootstrap-toolchain` prints the guarded package-install command;
 `sudo tools/bootstrap_toolchain.sh --apply` applies it.
 
-**GitHub Actions is not a validation mechanism for this repository. Do not wait
-for Actions or CI.** Run checks locally where possible, review their actual
-results, and clearly report any checks that could not be run. Do not infer
-success from a PR being open, ready, or merged.
+**GitHub Actions is the authoritative validation for this repository.** Every
+workflow runs on the owner's self-hosted runner, which has NASM, OVMF and QEMU,
+and builds and boots every PR. If your own environment lacks these tools, push
+and rely on the PR's check result; never report the build or QEMU tests as
+passing unless that check (or a local run) actually passed. If the check stays
+queued, the owner's runner is offline: say so and stop rather than merging.
 
 ## Documentation
 
