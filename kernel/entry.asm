@@ -10033,7 +10033,7 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_openat:
-    ; M388: absolute paths ignore dirfd; relative paths may use the ext4 root
+    ; M398: absolute paths ignore dirfd; relative paths may use the ext4 root
     ; directory descriptor (or AT_FDCWD, whose current directory is root).
     ; dirfd is a signed 32-bit Linux syscall argument.
     movsxd r12, dword [rbx + IRQ_FRAME_RDI_OFFSET]
@@ -10045,114 +10045,28 @@ kernel_user_exit_handler:
     mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
     mov r15, [rbx + IRQ_FRAME_RSI_OFFSET]
 .sys_open_common:
-    ; Read the complete path before interpreting it; bad bytes are EFAULT.
-    mov r13, rdi
-    xor r14d, r14d
-.sys_open_scan_byte:
-    cmp r14d, LINUX_PATH_MAX
-    jae .sys_path_scan_toolong
-    lea rdi, [r13 + r14]
-    cmp rdi, r13
-    jb .sys_misc_efault
-    mov esi, 1
-    call kernel_user_range_readable
-    test eax, eax
-    jz .sys_misc_efault
-    cmp byte [r13 + r14], 0
-    je .sys_open_path_ready
-    inc r14d
-    jmp .sys_open_scan_byte
-.sys_open_path_ready:
-    test r14d, r14d
-    jz .sys_ret_enoent
-    ; Absolute paths start at inode 2 and ignore dirfd. The bounded walker
-    ; also folds repeated separators and root-relative "."/".." components.
-    cmp byte [r13], '/'
-    jne .sys_open_relative
-    jmp .sys_open_component
-.sys_open_relative:
-    cmp r12, LINUX_AT_FDCWD
-    je .sys_open_component
-    mov rdi, r12
-    call kernel_user_fd_state
-    test eax, eax
-    jz .sys_ret_ebadf
-    and eax, LINUX_FD_TYPE_MASK
-    test eax, LINUX_FD_EXT4_READ
-    jnz .sys_ret_enotdir
-    test eax, LINUX_FD_EVENTFD
-    jnz .sys_ret_enotdir
-    test eax, LINUX_FD_PIPE_READ | LINUX_FD_PIPE_WRITE
-    jnz .sys_ret_enotdir
-    test eax, LINUX_FD_EXT4_DIR
-    jz .sys_ret_enotdir
-    and eax, LINUX_FD_EXT4_DIR_INDEX_MASK
-    imul eax, eax, LINUX_EXT4_FD_SIZE
-    lea rcx, [rel kernel_user_ext4_files]
-    add rcx, rax
-    cmp qword [rcx + LINUX_EXT4_FD_OFFSET], EXT4_ROOT_INODE
-    jne .sys_ret_enotdir
-.sys_open_component:
-    xor r8d, r8d
-.sys_open_skip_slashes:
-    cmp r8d, r14d
-    jae .sys_open_root
-    cmp byte [r13 + r8], '/'
-    jne .sys_open_component_scan_start
-    inc r8d
-    jmp .sys_open_skip_slashes
-.sys_open_component_scan_start:
-    mov r9d, r8d
-.sys_open_component_scan:
-    cmp r8d, r14d
-    jae .sys_open_component_ready
-    cmp byte [r13 + r8], '/'
-    je .sys_open_component_ready
-    inc r8d
-    jmp .sys_open_component_scan
-.sys_open_component_ready:
-    mov ecx, r8d
-    sub ecx, r9d
-    ; ext4 names are limited to 255 bytes; report the VFS name-length error
-    ; before attempting the bounded root-directory lookup.
-    cmp ecx, LINUX_NAME_MAX
-    ja .sys_path_scan_toolong
-    ; A "." or ".." component stays at the cached root; consume separators
-    ; and continue so "./hello.txt" and "../hello.txt" resolve there too.
-    cmp ecx, 1
-    jne .sys_open_check_dotdot
-    cmp byte [r13 + r9], '.'
-    je .sys_open_root_component
-.sys_open_check_dotdot:
-    cmp ecx, 2
-    jne .sys_open_file
-    cmp word [r13 + r9], 0x2E2E
-    je .sys_open_root_component
-.sys_open_file:
-    ; Validate every root component before deciding whether its inode is
-    ; available in the one-file cache. Otherwise a corrupt directory could
-    ; be misreported as ENOENT for every name except hello.txt.
-    mov r10d, r8d
-    lea rdi, [r13 + r9]
-    mov esi, ecx
-    call ext4_root_lookup
-    jmp .sys_open_lookup_done
-.sys_open_root_component:
-    cmp r8d, r14d
-    je .sys_open_root
-    inc r8d
-    jmp .sys_open_skip_slashes
-.sys_open_lookup_done:
+    ; M398: resolve the entire path against the pinned namespace. Directory
+    ; descriptors still name only inode 2; regular files may live anywhere.
+    mov esi, r12d
+    mov edx, 1
+    call ext4_root_path_lookup
     test edx, edx
-    jnz .sys_ret_eio
-    test eax, eax
-    jz .sys_ret_enoent
-    cmp eax, [rel ext4_file_inode_num]
+    jz .sys_open_node
+    cmp edx, 1
+    je .sys_ret_eio
+    mov [rbx + IRQ_FRAME_RAX_OFFSET], rax
+    xor eax, eax
+    jmp .user_exit_return
+.sys_open_node:
+    mov r13, rax
+    cmp dword [r13 + EXT4_NODE.kind], 2
+    jne .sys_open_regular
+    cmp dword [r13 + EXT4_NODE.inode], EXT4_ROOT_INODE
+    jne .sys_ret_enoent                 ; nested directory fds are next
+    jmp .sys_open_root
+.sys_open_regular:
+    cmp dword [r13 + EXT4_NODE.kind], 1
     jne .sys_ret_enoent
-    ; The cached regular file cannot be used as a path prefix.
-    cmp r10d, r14d
-    jne .sys_ret_enotdir
-    ; O_DIRECTORY on a regular file is -ENOTDIR.
     test r15d, LINUX_O_DIRECTORY
     jnz .sys_ret_enotdir
     mov eax, r15d
@@ -10233,6 +10147,7 @@ kernel_user_exit_handler:
     jmp .sys_open_slot_scan
 .sys_open_slot_found:
     mov r12d, eax
+    mov [rcx + LINUX_EXT4_FD_NODE], r13
     mov qword [rcx + LINUX_EXT4_FD_OFFSET], 0
     mov dword [rcx + LINUX_EXT4_FD_REFS], 0
     mov dword [rcx + LINUX_EXT4_FD_IN_USE], 1
@@ -10899,24 +10814,15 @@ kernel_user_exit_handler:
     mov [r13 + 4], eax
     jmp .sys_ret_zero
 .sys_statx_ext4_file:
-    mov eax, [rel ext4_file_nlink]
-    mov [r13 + 16], eax
-    mov eax, [rel ext4_file_uid]
-    mov [r13 + 20], eax
-    mov eax, [rel ext4_file_gid]
-    mov [r13 + 24], eax
-    mov eax, [rel ext4_file_mode]
-    mov [r13 + 28], ax
-    mov dword [r13 + 128], 0
-    mov eax, [rel ext4_file_inode_num]
-    mov [r13 + 32], rax
-    mov eax, [rel ext4_file_size]
-    mov [r13 + 40], rax
-    mov rax, [rel ext4_file_blocks]
-    mov [r13 + 48], rax
-    mov eax, [rel ext4_block_size]
-    mov [r13 + 4], eax
-    jmp .sys_ret_zero
+    mov eax, r15d
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea rcx, [rel kernel_user_ext4_files]
+    add rcx, rax
+    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
+    jne .sys_ret_ebadf
+    mov r14, [rcx + LINUX_EXT4_FD_NODE]
+    jmp .sys_statx_node
 
 .sys_stat_path:
     ; stat/lstat(path, statbuf): resolve the path from AT_FDCWD (root).
@@ -11065,7 +10971,7 @@ kernel_user_exit_handler:
     call kernel_user_range_writable
     test eax, eax
     jz .sys_misc_efault
-    mov rdi, r12
+    mov rdi, r13
     jmp .sys_fstat_store_rdi
 
 .sys_fstat:
@@ -11119,23 +11025,16 @@ kernel_user_exit_handler:
 .sys_fstat_ext4:
     test r15d, LINUX_FD_EXT4_READ
     jz .sys_fstat_ext4_dir
-    mov eax, [rel ext4_file_inode_num]
-    mov [r13 + LINUX_STAT_INO_OFFSET], rax
-    mov eax, [rel ext4_file_nlink]
-    mov [r13 + LINUX_STAT_NLINK_OFFSET], rax
-    mov eax, [rel ext4_file_mode]
-    mov [r13 + LINUX_STAT_MODE_OFFSET], eax
-    mov eax, [rel ext4_file_uid]
-    mov [r13 + LINUX_STAT_UID_OFFSET], eax
-    mov eax, [rel ext4_file_gid]
-    mov [r13 + LINUX_STAT_GID_OFFSET], eax
-    mov eax, [rel ext4_file_size]
-    mov [r13 + LINUX_STAT_SIZE_OFFSET], rax
-    mov eax, [rel ext4_block_size]
-    mov [r13 + LINUX_STAT_BLKSIZE_OFFSET], eax
-    mov rax, [rel ext4_file_blocks]
-    mov [r13 + LINUX_STAT_BLOCKS_OFFSET], rax
-    jmp .sys_ret_zero
+    mov eax, r15d
+    and eax, LINUX_FD_PIPE_INDEX_MASK
+    imul eax, eax, LINUX_EXT4_FD_SIZE
+    lea rcx, [rel kernel_user_ext4_files]
+    add rcx, rax
+    cmp dword [rcx + LINUX_EXT4_FD_IN_USE], 1
+    jne .sys_ret_ebadf
+    mov r14, [rcx + LINUX_EXT4_FD_NODE]
+    mov rdi, r13
+    jmp .sys_stat_node
 .sys_fstat_ext4_dir:
     mov eax, EXT4_ROOT_INODE
     mov [r13 + LINUX_STAT_INO_OFFSET], rax
@@ -12188,8 +12087,8 @@ kernel_user_exit_handler:
     jmp .user_exit_return
 
 .sys_read_ext4:
-    ; M385: read from the cached ext4 file data block with a shared open-file
-    ; offset. Data lives in the verified read-only namespace snapshot.
+    ; M398: read from the descriptor's pinned ext4 snapshot row, using
+    ; its shared open-file offset. No device I/O occurs here.
     mov r14, [rbx + IRQ_FRAME_RDX_OFFSET]
     test r14, r14
     jz .sys_ret_zero
@@ -12200,7 +12099,8 @@ kernel_user_exit_handler:
     cmp dword [r13 + LINUX_EXT4_FD_IN_USE], 1
     jne .sys_ret_ebadf
     mov rax, [r13 + LINUX_EXT4_FD_OFFSET]
-    mov edx, [rel ext4_file_size]
+    mov rdx, [r13 + LINUX_EXT4_FD_NODE]
+    mov edx, [rdx + EXT4_NODE.size]
     cmp rax, rdx
     jae .sys_ret_zero
     sub rdx, rax
@@ -12213,7 +12113,7 @@ kernel_user_exit_handler:
     jz .sys_misc_efault
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
     mov rsi, [r13 + LINUX_EXT4_FD_OFFSET]
-    mov rdx, [rel ext4_hello_cached]
+    mov rdx, [r13 + LINUX_EXT4_FD_NODE]
     add rsi, [rdx + EXT4_NODE.data]
     mov rcx, r14
     cld
@@ -13119,7 +13019,8 @@ kernel_user_exit_handler:
     je .sys_lseek_cur
     cmp r15, LINUX_SEEK_END
     jne .sys_dup_einval
-    mov eax, [rel ext4_file_size]
+    mov rax, [r13 + LINUX_EXT4_FD_NODE]
+    mov eax, [rax + EXT4_NODE.size]
     jmp .sys_lseek_add
 .sys_lseek_set:
     xor eax, eax

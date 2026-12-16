@@ -2259,8 +2259,8 @@ class BootstrapSyscallState:
             opened.offset = next_offset
             return BootstrapSyscallResult(True, return_value=len(output), output=bytes(output))
         if syscall_number in (LINUX_SYS_OPEN, LINUX_SYS_OPENAT):
-            # M388: the cached ext4 root can be opened, then used as openat's
-            # directory base for its existing /hello.txt regular-file entry.
+            # M398: regular files resolve through the snapshot when mounted;
+            # openat directory descriptors still name only the root.
             if syscall_number == LINUX_SYS_OPEN:
                 path_address, flags = arg0, arg1 & 0xFFFFFFFF
                 dirfd = LINUX_AT_FDCWD
@@ -2299,41 +2299,54 @@ class BootstrapSyscallState:
                         return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
                     if self.directories[base_kind[1]].inode != 2:
                         return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
-            # The bounded root walker folds repeated separators and root
-            # "."/".." components, but never traverses beneath a real entry.
-            component = None
-            cursor = 0
-            while cursor < len(path_bytes):
-                while cursor < len(path_bytes) and path_bytes[cursor] == ord("/"):
-                    cursor += 1
-                if cursor == len(path_bytes):
-                    break
-                start = cursor
-                while cursor < len(path_bytes) and path_bytes[cursor] != ord("/"):
-                    cursor += 1
-                part = path_bytes[start:cursor]
-                if len(part) > LINUX_NAME_MAX:
-                    return BootstrapSyscallResult(True, return_value=-LINUX_ENAMETOOLONG)
-                if part in (b".", b".."):
-                    continue
-                # Scan the directory even for names outside the one-inode
-                # cache, so malformed dirents take precedence over ENOENT.
-                inode = linux_ext4_root_lookup(
-                    self.root_directory_block,
-                    self.root_directory_size,
-                    part,
-                    has_filetype=self.root_dirent_has_filetype,
-                    inode_count=self.root_inode_count, block_size=self.root_block_size,
-                )
+            node = None
+            if self.namespace is not None:
+                inode = ext4_namespace_lookup(self.namespace, 2, path_bytes, follow=True,
+                                              block_size=self.root_block_size)
                 if inode < 0:
                     return BootstrapSyscallResult(True, return_value=inode)
-                if inode != 12:
+                node = self.namespace[inode]
+                if node.kind == 2 and inode != 2:
                     return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
-                if cursor < len(path_bytes):
-                    return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
-                component = part
-                break
-            is_root = component is None
+                if node.kind not in (1, 2):
+                    return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+                is_root = inode == 2
+            else:
+                # The bounded root walker folds repeated separators and root
+                # "."/".." components, but never traverses beneath a real entry.
+                component = None
+                cursor = 0
+                while cursor < len(path_bytes):
+                    while cursor < len(path_bytes) and path_bytes[cursor] == ord("/"):
+                        cursor += 1
+                    if cursor == len(path_bytes):
+                        break
+                    start = cursor
+                    while cursor < len(path_bytes) and path_bytes[cursor] != ord("/"):
+                        cursor += 1
+                    part = path_bytes[start:cursor]
+                    if len(part) > LINUX_NAME_MAX:
+                        return BootstrapSyscallResult(True, return_value=-LINUX_ENAMETOOLONG)
+                    if part in (b".", b".."):
+                        continue
+                    # Scan the directory even for names outside the one-inode
+                    # cache, so malformed dirents take precedence over ENOENT.
+                    inode = linux_ext4_root_lookup(
+                        self.root_directory_block,
+                        self.root_directory_size,
+                        part,
+                        has_filetype=self.root_dirent_has_filetype,
+                        inode_count=self.root_inode_count, block_size=self.root_block_size,
+                    )
+                    if inode < 0:
+                        return BootstrapSyscallResult(True, return_value=inode)
+                    if inode != 12:
+                        return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
+                    if cursor < len(path_bytes):
+                        return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
+                    component = part
+                    break
+                is_root = component is None
             if is_root:
                 access = flags & 3
                 if access == 3:
@@ -2354,7 +2367,7 @@ class BootstrapSyscallState:
                 self.directories[handle] = self._root_directory(status_flags)
                 self._fd_open(fd, ("d", handle), bool(flags & LINUX_O_CLOEXEC))
                 return BootstrapSyscallResult(True, return_value=fd)
-            if component != b"hello.txt":
+            if node is None and component != b"hello.txt":
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOENT)
             if flags & LINUX_O_DIRECTORY:
                 return BootstrapSyscallResult(True, return_value=-LINUX_ENOTDIR)
@@ -2377,10 +2390,17 @@ class BootstrapSyscallState:
             if handle is None:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EMFILE)
             status_flags = LINUX_O_LARGEFILE | (flags & LINUX_O_NONBLOCK)
-            self.regular_files[handle] = BootstrapRegularFile(
-                ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA,
-                status_flags=status_flags,
-            )
+            if node is None:
+                opened = BootstrapRegularFile(
+                    ELF64_BOOTSTRAP_TEST_EXT4_FILE_DATA, status_flags=status_flags,
+                )
+            else:
+                opened = BootstrapRegularFile(
+                    node.data, inode=node.inode, mode=node.mode, uid=node.uid,
+                    gid=node.gid, nlink=node.nlink, blocks=node.blocks,
+                    block_size=self.root_block_size, status_flags=status_flags,
+                )
+            self.regular_files[handle] = opened
             self._fd_open(fd, ("f", handle), bool(flags & LINUX_O_CLOEXEC))
             return BootstrapSyscallResult(True, return_value=fd)
 

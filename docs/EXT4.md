@@ -97,16 +97,24 @@ Since M397, `stat`, `lstat`, nonempty-path `newfstatat` and `statx`
 resolve through it and report the row's inode, mode, owner, links, size
 and blocks. `stat` follows a final link; `lstat` and `AT_SYMLINK_NOFOLLOW`
 do not. The user path is copied into a kernel buffer first. Directory
-descriptors still name only the root; `open`, `chdir` and execution still
-use the root-only view.
+descriptors still name only the root; `chdir` and execution still use the
+root-only view.
 
 ## File access
 
 The initial root probe caches up to 16 filesystem blocks in logical order.
 The reader requires a positive whole-block inode size, rejects holes, and
 uses a page-aligned scratch buffer for each transfer. The syscall path
-resolves the root and the cached regular file, including relative `openat`
-through a root fd. File reads use the snapshot and perform no device I/O.
+resolves the root and any regular file in the published snapshot, including
+nested paths and symbolic links, with relative `openat` through a root fd.
+M398 stores a stable snapshot row pointer in each regular-file open
+description (sharing the field used for directory cookies by directory
+descriptions). `read`, `lseek(SEEK_END)`, `fstat` and empty-path fd stat
+operations use that row rather than global hello.txt metadata. Duplicates
+share a row and offset; independent opens have independent offsets. The
+snapshot stays pinned and file reads perform no device I/O. Nested directory
+descriptors and write access remain unsupported. This adds no allocation or
+device access to the read hot path.
 
 Each block contains its own aligned record chain. Lookup, `getdents64` and
 directory `lseek` validate the whole cache, even after an early hit.

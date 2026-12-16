@@ -1,0 +1,19 @@
+M398 — Snapshot regular-file descriptors (pending validation)
+=============================================================
+
+The candidate routes open/openat through ext4_namespace_lookup via the
+existing checked user-path helper. Regular-file open descriptions retain
+a pinned namespace row pointer using the directory-cookie slot. Reads,
+SEEK_END and descriptor stat/statx use the specific row. The root-directory
+descriptor remains supported; nested directory descriptors are deferred.
+AT_EMPTY_PATH newfstatat forwards the checked output buffer instead of R12.
+
+The reference model opens regular files from its optional snapshot and
+retains the previous fixture-only fallback. The new executable model test
+covers nested paths, symlinks, distinct file content and sizes, shared
+duplicate offsets, descriptor metadata, error paths and slot reuse.
+
+Validation: pending. The local environment could not resolve github.com
+for cloning and lacks NASM and QEMU; make check, native-build and
+busybox-test were not run. No physical hardware tests. Do not merge
+until the required checks run successfully. Stage 6 remains unfinished.

@@ -579,6 +579,7 @@ endstruc
 %define LINUX_EXT4_FD_SIZE     32
 %define LINUX_EXT4_FD_OFFSET   0
 %define LINUX_EXT4_FD_DIR_POS  24
+%define LINUX_EXT4_FD_NODE     24 ; regular file only; overlaps directory cookie
 %define LINUX_EXT4_FD_REFS     8
 %define LINUX_EXT4_FD_IN_USE   12
 %define LINUX_EXT4_FD_FLAGS    16

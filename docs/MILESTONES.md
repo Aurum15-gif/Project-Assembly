@@ -414,3 +414,4 @@ Notes:
 | M395 | Snapshot nested ext4 directories, sparse files and symbolic links in verified driver-owned memory | [progress note](progress/assembly-m395-progress-info.txt) |
 | M396 | Resolve paths through the ext4 snapshot: dot components, parents, symlink expansion and Linux path errors, checked against a reference model | [progress note](progress/assembly-m396-progress-info.txt) |
 | M397 | Route `stat`, `lstat`, `newfstatat` and `statx` paths through the ext4 snapshot with Linux symlink-follow rules; CPL3 nested-path regression | [progress note](progress/assembly-m397-progress-info.txt) |
+| M398 | Open regular files at nested snapshot paths; descriptor-specific read, seek and stat (pending validation) | [progress note](progress/assembly-m398-progress-info.txt) |
