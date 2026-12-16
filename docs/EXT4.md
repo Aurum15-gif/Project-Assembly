@@ -1051,3 +1051,15 @@ Chown marks the mode dirty as well as ownership when it strips privilege bits.
 Reject xattrs, unsupported flags, remaining or newly set privilege bits and
 mixed data changes on that inode before publication. Directory and symlink
 set-ID restrictions remain unchanged. No file data or allocation is changed.
+
+## M457 setgid directory inheritance
+
+In the shared snapshot creation path, a parent directory with set-group-ID
+set supplies the full 32-bit GID of newly created regular files, directories
+and symbolic links, regardless of the caller's filesystem group or group
+membership. New subdirectories also inherit set-group-ID independently of
+umask. Ordinary permission bits still respect umask; symlink mode remains
+0777 and regular files do not inherit set-group-ID. The caller's filesystem
+UID remains the new inode owner. With an ordinary parent, the filesystem GID
+is used as before. Existing entries are not changed. Creation remains
+volatile and durable setgid directory mode changes are not yet supported.

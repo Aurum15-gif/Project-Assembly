@@ -3896,6 +3896,69 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.namespace[ino].data, b"")
         self.assertTrue(state.snapshot_dirty)
 
+    def test_snapshot_setgid_parent_creation(self) -> None:
+        from dataclasses import replace
+        from elf64_model import LINUX_SYS_SYNC
+        from ext4_model import ext4_build_namespace, ext4_namespace_lookup
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+        state.namespace[12] = replace(state.namespace[12], mode=0o042777, gid=0x12345678)
+        state.namespace[11] = replace(state.namespace[11], mode=0o040777, gid=0x12345678)
+        state.fsids = [1001, 2002]
+        state.cap_effective = 0
+        state.groups = []
+        state.umask = 0o027
+
+        def call(number, **kw):
+            return self._dispatch(state, syscall_number=number, **kw).return_value
+
+        def mem(path):
+            return dict(readable_ranges=((0x1000, 0x2000),),
+                        user_memory={0x1000: path + b"\0"})
+
+        def create(path):
+            fd = call(LINUX_SYS_OPENAT, arg0=LINUX_AT_FDCWD, arg1=0x1000,
+                      arg2=0xC2, arg3=0o666, **mem(path))
+            self.assertGreaterEqual(fd, 0)
+            self.assertEqual(call(LINUX_SYS_CLOSE, arg0=fd), 0)
+
+        def mkdir(path):
+            self.assertEqual(call(LINUX_SYS_MKDIR, arg0=0x1000, arg1=0o777, **mem(path)), 0)
+
+        def symlink(path):
+            self.assertEqual(call(LINUX_SYS_SYMLINK, arg0=0x1000, arg1=0x2000,
+                                  readable_ranges=((0x1000, 0x2000), (0x2000, 0x3000)),
+                                  user_memory={0x1000: b"missing\0", 0x2000: path + b"\0"}), 0)
+
+        def metadata(path):
+            ino = ext4_namespace_lookup(state.namespace, 2, path, follow=False)
+            self.assertGreater(ino, 0)
+            node = state.namespace[ino]
+            return node.uid, node.gid, node.mode
+
+        create(b"/tests/inherited")
+        mkdir(b"/tests/sub")
+        create(b"/tests/sub/nested")
+        mkdir(b"/tests/sub/deeper")
+        symlink(b"/tests/link")
+        create(b"/bin/ordinary")
+        mkdir(b"/bin/sub")
+        symlink(b"/bin/link")
+        self.assertEqual(metadata(b"/tests/inherited"), (1001, 0x12345678, 0o100640))
+        self.assertEqual(metadata(b"/tests/sub"), (1001, 0x12345678, 0o042750))
+        self.assertEqual(metadata(b"/tests/sub/nested"), (1001, 0x12345678, 0o100640))
+        self.assertEqual(metadata(b"/tests/sub/deeper"), (1001, 0x12345678, 0o042750))
+        self.assertEqual(metadata(b"/tests/link"), (1001, 0x12345678, 0o120777))
+        self.assertEqual(metadata(b"/bin/ordinary"), (1001, 2002, 0o100640))
+        self.assertEqual(metadata(b"/bin/sub"), (1001, 2002, 0o040750))
+        self.assertEqual(metadata(b"/bin/link"), (1001, 2002, 0o120777))
+        self.assertEqual(state.namespace[12].mode, 0o042777)
+        self.assertTrue(state.snapshot_dirty)
+        self.assertEqual(call(LINUX_SYS_SYNC), -LINUX_EOPNOTSUPP)
+
     def test_snapshot_unlink_lifetime_and_aliases(self) -> None:
         from ext4_model import ext4_build_namespace, ext4_namespace_lookup
         from test_ext4_lookup import tree

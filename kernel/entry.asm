@@ -9860,6 +9860,16 @@ ext4_snapshot_create:
     mov [rax + EXT4_NODE.mode], r14d
     mov rdx, [rel kernel_user_fsids]
     mov [rax + EXT4_NODE.uid], rdx
+    ; Linux grpid inheritance for a set-group-ID parent. The new directory
+    ; inherits the bit independently of the caller's group or umask.
+    test dword [r13 + EXT4_NODE.mode], 0o2000
+    jz .creation_owner_ready
+    mov edx, [r13 + EXT4_NODE.gid]
+    mov [rax + EXT4_NODE.gid], edx
+    cmp dword [rsp], 2
+    jne .creation_owner_ready
+    or dword [rax + EXT4_NODE.mode], 0o2000
+.creation_owner_ready:
     mov dword [rax + EXT4_NODE.nlink], 1
     mov dword [rax + EXT4_NODE.size], 0
     mov qword [rax + EXT4_NODE.blocks], 0

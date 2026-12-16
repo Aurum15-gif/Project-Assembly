@@ -3311,8 +3311,12 @@ class BootstrapSyscallState:
             data = symlink_target
         node_mode = 0o120777 if symlink_target is not None else (
             (0o040000 if is_dir else 0o100000) | (mode & ~self.umask & 0o777))
+        inherited_group = bool(parent.mode & 0o2000)
+        gid = parent.gid if inherited_group else self.fsids[1]
+        if is_dir and inherited_group:
+            node_mode |= 0o2000
         node = Ext4Node(inode, parent_inode, name, node_mode,
-                        self.fsids[0], self.fsids[1], 2 if is_dir else 1, child_capacity // 512, data)
+                        self.fsids[0], gid, 2 if is_dir else 1, child_capacity // 512, data)
         self._publish_snapshot_file(node)
         return inode
 
