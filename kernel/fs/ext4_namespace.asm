@@ -11,6 +11,7 @@ global ext4_namespace_build
 global ext4_namespace_build_lazy
 global ext4_namespace_build_sparse
 global ext4_discover_regular_row
+global ext4_reclaim_regular_rows
 global ext4_namespace_inode_referenced
 global ext4_materialize_original
 global ext4_namespace_lookup
@@ -22,6 +23,8 @@ section .text progbits alloc exec nowrite align=16
 
 ; RDI=namespace, ESI=inode. RAX=stable row address or zero.
 ext4_namespace_find:
+    test esi, esi
+    jz .miss
     mov ecx, [rdi + EXT4_NAMESPACE.count]
     cmp ecx, EXT4_CACHE_MAX_NODES
     ja .miss
@@ -641,8 +644,22 @@ ext4_discover_regular_row:
     jnz .return
     mov ebp, [r12 + EXT4_NAMESPACE.count]
     cmp ebp, EXT4_CACHE_MAX_NODES
+    ja .bad
+    xor eax, eax
+    lea r8, [r12 + EXT4_NAMESPACE.nodes]
+.slot:
+    cmp eax, ebp
+    jae .append
+    cmp dword [r8 + EXT4_NODE.inode], 0
+    je .slot_ready
+    add r8, EXT4_NODE_size
+    inc eax
+    jmp .slot
+.append:
+    cmp eax, EXT4_CACHE_MAX_NODES
     jae .bad
-    mov [rsp], rbp                 ; unpublished slot index
+.slot_ready:
+    mov [rsp], rax                 ; unpublished slot index
     mov qword [rsp + 8], 0         ; canonical entry
     mov qword [rsp + 16], 0        ; canonical parent
     mov dword [rsp + 24], 0        ; references
@@ -732,8 +749,16 @@ ext4_discover_regular_row:
     mov rdx, rbx
     call ext4_decode_row_metadata
     test eax, eax
-    jnz .bad
+    jz .valid_metadata
+    ; A failed decode must not leave a visible inode in a reused hole.
+    mov dword [r15 + EXT4_NODE.inode], 0
+    jmp .bad
+.valid_metadata:
+    mov eax, [rsp]
+    cmp eax, [r12 + EXT4_NAMESPACE.count]
+    jb .published
     inc dword [r12 + EXT4_NAMESPACE.count]
+.published:
     mov rax, r15
     jmp .return
 .bad:
@@ -745,6 +770,81 @@ ext4_discover_regular_row:
     pop r13
     pop r12
     pop rbp
+    pop rbx
+    ret
+
+; RDI=namespace, RSI=128-byte protection map (nonzero pins), EDX=desired
+; free slots. Caller guarantees clean namespace and a syscall boundary.
+; Return free-slot count. Keep all live row addresses stable; count is a
+; high-water mark and inode zero represents an unpublished hole.
+ext4_reclaim_regular_rows:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    mov r12, rdi
+    mov r13, rsi
+    mov r14d, edx
+    mov r15d, [r12 + EXT4_NAMESPACE.count]
+    cmp r15d, EXT4_CACHE_MAX_NODES
+    ja .invalid
+    mov ebx, EXT4_CACHE_MAX_NODES
+    sub ebx, r15d
+    xor r8d, r8d
+    lea r9, [r12 + EXT4_NAMESPACE.nodes]
+.count:
+    cmp r8d, r15d
+    jae .reclaim
+    cmp dword [r9 + EXT4_NODE.inode], 0
+    jne .count_next
+    inc ebx
+.count_next:
+    add r9, EXT4_NODE_size
+    inc r8d
+    jmp .count
+.reclaim:
+    xor r8d, r8d
+    lea r9, [r12 + EXT4_NAMESPACE.nodes]
+.next:
+    cmp ebx, r14d
+    jae .done
+    cmp r8d, r15d
+    jae .done
+    cmp byte [r13 + r8], 0
+    jne .advance
+    cmp dword [r9 + EXT4_NODE.inode], 11
+    jb .advance
+    cmp dword [r9 + EXT4_NODE.kind], 1
+    jne .advance
+    cmp dword [r9 + EXT4_NODE.nlink], 0
+    je .advance
+    cmp dword [r9 + EXT4_NODE.references], 0
+    je .advance
+    cmp qword [r9 + EXT4_NODE.data], 0
+    jne .advance
+    mov rdi, r9
+    xor eax, eax
+    mov ecx, EXT4_NODE_size / 8
+    cld
+    rep stosq
+    imul edi, r8d, EXT4_NODE_TIMES_SIZE
+    lea rdi, [r12 + EXT4_NAMESPACE.times + rdi]
+    mov ecx, EXT4_NODE_TIMES_SIZE / 8
+    rep stosq
+    inc ebx
+.advance:
+    add r9, EXT4_NODE_size
+    inc r8d
+    jmp .next
+.invalid:
+    xor ebx, ebx
+.done:
+    mov eax, ebx
+    pop r15
+    pop r14
+    pop r13
+    pop r12
     pop rbx
     ret
 

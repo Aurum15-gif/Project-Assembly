@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M484)
+## Stage 7 status and next steps (M485)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -215,8 +215,10 @@ Debian userland needs much more, in roughly this order:
    canonical dirent and alias accounting. M484 retries capacity-limited
    mounts with typed regular-file rows deferred, discovers them for
    clean and dirty walks, and checks pinned dirents before volatile inode
-   allocation. Directory/symlink rows remain eager; live row eviction
-   and a demand-backed directory mount are still needed.
+   allocation. M485 reclaims clean unbacked regular rows at syscall
+   boundaries while retaining open-file rows and reusing stable holes.
+   Dirty/materialized rows and directory/symlink rows remain pinned;
+   a demand-backed directory mount is still needed.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
    spaces and descriptor tables; `execve` from a running process, reusing
    `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,

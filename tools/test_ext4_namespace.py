@@ -12,7 +12,7 @@ import unittest
 from ext4_model import (Ext4MountError, ext4_build_namespace, ext4_read_file_range,
                         ext4_read_original_range, ext4_read_uses_disk,
                         ext4_materialize_original, ext4_namespace_inode_referenced,
-                        ext4_discover_regular_row, ext4_namespace_lookup)
+                        ext4_discover_regular_row, ext4_namespace_lookup, ext4_reclaim_regular_rows)
 
 
 ROOT = Path(__file__).resolve().parents[1]
@@ -206,6 +206,76 @@ class NamespaceTests(unittest.TestCase):
         self.assertEqual(HEADER.unpack_from(context)[-2], 2)
         self.assertEqual(lookup(context, root, b"/f210", 32, scratch, c.byref(out), None), 5)
         self.assertEqual(HEADER.unpack_from(context)[-2], 2)
+
+    def test_reclaim_unbacked_rows_preserves_live_slots(self):
+        size = 4096
+        children = [(i, f"f{i}".encode(), 1) for i in range(11, 141)]
+        records = {2: inode(0o040755, size)}
+        records.update({i: inode(0o100644, 3) for i in range(11, 141)})
+        block = directory(2, 2, *children, size=size)
+        nodes = ext4_build_namespace(records.get, lambda i, n: block,
+                                     sparse_regular=True)
+        def discover(parent, number):
+            return ext4_discover_regular_row(nodes, parent, number,
+                                             read_inode=records.get)
+        for number in range(11, 138):
+            nodes[number] = discover(2, number)
+        self.assertEqual(len(nodes), 128)
+        self.assertEqual(ext4_reclaim_regular_rows(nodes, {11}), 2)
+        self.assertIn(11, nodes)
+        self.assertNotIn(12, nodes)
+        self.assertNotIn(13, nodes)
+        self.assertIsNotNone(discover(2, 140))
+        if self.native is None:
+            return
+        buffers = {ino: c.create_string_buffer(raw) for ino, raw in records.items()}
+        @READ_INODE
+        def load(number):
+            return c.addressof(buffers[number]) if number in buffers else None
+        @COPY_BLOCK
+        def transfer(pointer, logical, dest):
+            if pointer != c.addressof(buffers[2]) or logical:
+                return -1
+            c.memmove(dest, block, size)
+            return 0
+        arena = c.create_string_buffer(size)
+        context = c.create_string_buffer(CONTEXT_SIZE)
+        HEADER.pack_into(context, 0, c.addressof(arena), size, 0, size,
+                         0xFFFFFFFF, 1, 0, c.cast(load, c.c_void_p).value,
+                         c.cast(transfer, c.c_void_p).value, 0, 128)
+        build = self.library.ext4_namespace_build_sparse
+        build.argtypes = [c.c_void_p]
+        build.restype = c.c_int
+        self.assertEqual(build(context), 0)
+        root = c.addressof(context) + HEADER.size
+        resolve = self.library.ext4_discover_regular_row
+        resolve.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32]
+        resolve.restype = c.c_void_p
+        pointers = {i: resolve(context, root, i) for i in range(11, 138)}
+        self.assertTrue(all(pointers.values()))
+        self.assertFalse(resolve(context, root, 140))
+        pins = (c.c_uint8 * 128)()
+        pins[1] = 1
+        reclaim = self.library.ext4_reclaim_regular_rows
+        reclaim.argtypes = [c.c_void_p, c.c_void_p, c.c_uint32]
+        reclaim.restype = c.c_uint32
+        self.assertEqual(reclaim(context, pins, 2), 2)
+        self.assertEqual(HEADER.unpack_from(context)[-2], 128)
+        self.assertEqual(resolve(context, root, 11), pointers[11])
+        self.assertEqual(c.c_uint32.from_address(pointers[12]).value, 0)
+        self.assertEqual(c.c_uint32.from_address(pointers[13]).value, 0)
+        self.assertEqual(resolve(context, root, 140), pointers[12])
+        # Bad inode decode must leave a reused hole unpublished.
+        saved = records[139]
+        bad = inode(0o100644, 3)
+        bad = bytearray(bad)
+        struct.pack_into("<H", bad, 26, 0)
+        c.memmove(buffers[139], bytes(bad), len(bad))
+        self.assertFalse(resolve(context, root, 139))
+        self.assertEqual(c.c_uint32.from_address(pointers[13]).value, 0)
+        c.memmove(buffers[139], saved, len(saved))
+        self.assertEqual(resolve(context, root, 139), pointers[13])
+        self.assertEqual(resolve(context, root, 14), pointers[14])
 
     def test_lazy_mount_skips_large_and_unreadable_regular_data(self):
         size = 1024

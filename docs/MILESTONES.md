@@ -571,3 +571,4 @@ Notes:
 | M482 | Stream clean namespace path-component lookup from original directory inodes | [progress note](progress/assembly-m482-progress-info.txt) |
 | M483 | Share inode metadata decoding with demand regular-row discovery | [progress note](progress/assembly-m483-progress-info.txt) |
 | M484 | Retry capacity-limited mounts with deferred regular-file rows | [progress note](progress/assembly-m484-progress-info.txt) |
+| M485 | Reclaim clean unbacked regular metadata rows at syscall boundaries | [progress note](progress/assembly-m485-progress-info.txt) |

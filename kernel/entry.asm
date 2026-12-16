@@ -50,6 +50,7 @@ EXTERN ext4_directory_stream_lookup
 EXTERN ext4_namespace_build_lazy
 EXTERN ext4_namespace_build_sparse
 EXTERN ext4_discover_regular_row
+EXTERN ext4_reclaim_regular_rows
 EXTERN ext4_namespace_inode_referenced
 EXTERN ext4_materialize_original
 EXTERN ext4_namespace_find
@@ -10099,6 +10100,8 @@ ext4_snapshot_reusable_row:
 .row:
     test r9d, r9d
     jz .none
+    cmp dword [r8 + EXT4_NODE.inode], 0
+    je .found                         ; reclaimed unbacked slot
     cmp dword [r8 + EXT4_NODE.inode], 11
     jb .next
     cmp dword [r8 + EXT4_NODE.nlink], 0
@@ -10257,7 +10260,8 @@ ext4_snapshot_create:
     test rax, rax
     jz .fresh_inode
     mov r15d, [rax + EXT4_NODE.inode]
-    jmp .find_record
+    test r15d, r15d
+    jnz .find_record
 .fresh_inode:
     mov r15d, 11
 .inode_scan:
@@ -12800,6 +12804,62 @@ kernel_user_range_writable:
 ; RDI=normalized IRQ_FRAME *. Accept the one fixed stdout write and exit
 ; sequence from the static fixture. The write reads only its verified RX buffer;
 ; the exit rewrites IRETQ to the DPL0 root-restoration continuation.
+; Reclaim at the boundary, never during a multi-row syscall. No I/O.
+; Keep two slots available for source/destination lookup or creation.
+; Dirty or uncertain namespaces must retain their volatile metadata.
+ext4_reclaim_at_syscall_boundary:
+    cmp byte [rel ext4_namespace_sparse], 1
+    jne .done
+    cmp byte [rel kernel_user_snapshot_dirty], 0
+    jne .done
+    cmp byte [rel ext4_writeback_failed], 0
+    jne .done
+    cmp dword [rel ext4_namespace + EXT4_NAMESPACE.count], EXT4_CACHE_MAX_NODES - 1
+    jb .done
+    push r12
+    lea r12, [rel ext4_reclaim_protected]
+    lea r8, [rel ext4_snapshot_dirty_rows]
+    lea r9, [rel ext4_snapshot_capacities]
+    xor ecx, ecx
+.protect:
+    xor eax, eax
+    cmp byte [r8 + rcx], 0
+    setne al
+    cmp dword [r9 + rcx * 4], 0
+    setne dl
+    or al, dl
+    mov [r12 + rcx], al
+    inc ecx
+    cmp ecx, EXT4_CACHE_MAX_NODES
+    jb .protect
+    lea r8, [rel ext4_namespace + EXT4_NAMESPACE.nodes]
+    lea r9, [rel kernel_user_ext4_files]
+    mov ecx, LINUX_EXT4_DIR_FD_COUNT
+    ; Directories cannot be evicted. Skip their descriptor partition.
+    imul ecx, LINUX_EXT4_FD_SIZE
+    add r9, rcx
+    mov ecx, LINUX_EXT4_FILE_FD_COUNT
+.fd:
+    cmp dword [r9 + LINUX_EXT4_FD_IN_USE], 0
+    je .next_fd
+    mov rax, [r9 + LINUX_EXT4_FD_NODE]
+    sub rax, r8
+    shr rax, 6
+    cmp rax, EXT4_CACHE_MAX_NODES
+    jae .next_fd
+    mov byte [r12 + rax], 1
+.next_fd:
+    add r9, LINUX_EXT4_FD_SIZE
+    dec ecx
+    jnz .fd
+    lea rdi, [rel ext4_namespace]
+    mov rsi, r12
+    mov edx, 2
+    call ext4_reclaim_regular_rows
+    pop r12
+.done:
+    ret
+
 kernel_user_exit_handler:
     test rdi, rdi
     jz .user_exit_invalid_nostack
@@ -12838,6 +12898,8 @@ kernel_user_exit_handler:
     je .user_exit_invalid
     cmp qword [rel kernel_elf64_process_state + ELF64_PROCESS_STATE.kernel_root_physical], 0
     je .user_exit_invalid
+
+    call ext4_reclaim_at_syscall_boundary
 
     ; M228: Linux x86-64 system-call table. RAX = number; arguments in RDI,
     ; RSI, RDX, R10, R8, R9; the result (or -errno) returns in RAX.
@@ -21957,6 +22019,8 @@ alignb 4
 ext4_snapshot_capacities:
     resd EXT4_CACHE_MAX_NODES
 ext4_snapshot_dirty_rows:
+    resb EXT4_CACHE_MAX_NODES
+ext4_reclaim_protected:
     resb EXT4_CACHE_MAX_NODES
 alignb 8
 ext4_writeback_plan:
