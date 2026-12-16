@@ -705,6 +705,7 @@ LINUX_SYS_ARCH_PRCTL = 158
 LINUX_ARCH_SET_FS = 0x1002
 LINUX_ARCH_GET_FS = 0x1003
 LINUX_EPERM = 1
+LINUX_EACCES = 13
 LINUX_E2BIG = 7
 LINUX_EXDEV = 18
 LINUX_EINVAL = 22
@@ -894,6 +895,7 @@ LINUX_SYS_LSM_GET_SELF_ATTR = 459
 LINUX_SYS_LSM_LIST_MODULES = 461
 LINUX_SYS_NAME_TO_HANDLE_AT = 303
 LINUX_SYS_OPEN_BY_HANDLE_AT = 304
+LINUX_CAP_DAC_OVERRIDE = 1
 LINUX_CAP_DAC_READ_SEARCH = 2
 LINUX_ESTALE = 116
 LINUX_SYS_PIDFD_SEND_SIGNAL = 424
@@ -2251,6 +2253,56 @@ class BootstrapSyscallState:
                 self._publish_snapshot_file(replace(node, nlink=0 if is_dir else node.nlink - 1))
                 return 0
         return -LINUX_ENOENT
+
+    def _access_snapshot_file(self, address, dirfd, mode, flags, readable_ranges, user_memory):
+        """Check final snapshot inode permissions under selected credentials."""
+        if flags & 0x1000:
+            for low, high in readable_ranges:
+                if low <= address < high:
+                    segment = (user_memory or {}).get(low, bytes(high - low))
+                    first = segment[address - low] if address - low < len(segment) else 0
+                    break
+            else:
+                return -LINUX_EFAULT
+            if first == 0:
+                if dirfd == LINUX_AT_FDCWD:
+                    inode = self.cwd_inode
+                elif dirfd not in self.fds:
+                    return -LINUX_EBADF
+                else:
+                    kind = self.fd_kind[dirfd]
+                    if kind == "console" or kind[0] not in ("d", "f"):
+                        return -LINUX_EOPNOTSUPP
+                    inode = (self.directories if kind[0] == "d" else self.regular_files)[kind[1]].inode
+            else:
+                inode = self._snapshot_path_inode(address, dirfd, not flags & 0x100,
+                                                  readable_ranges, user_memory)
+        else:
+            inode = self._snapshot_path_inode(address, dirfd, not flags & 0x100,
+                                              readable_ranges, user_memory)
+        if inode < 0:
+            return inode
+        node = self.namespace.get(inode)
+        if node is None:
+            return -LINUX_EIO
+        if not mode:
+            return 0
+        if flags & 0x200:
+            uid, gid = self.fsids
+            caps = self.cap_effective
+        else:
+            uid, gid = self.uids[0], self.gids[0]
+            caps = self.cap_permitted if uid == 0 else 0
+        shift = 6 if uid == node.uid else 3 if gid == node.gid or node.gid in self.groups else 0
+        if not mode & ~(node.mode >> shift):
+            return 0
+        if caps & (1 << LINUX_CAP_DAC_OVERRIDE):
+            if node.kind == 2 or not mode & 1 or node.mode & 0o111:
+                return 0
+        if caps & (1 << LINUX_CAP_DAC_READ_SEARCH):
+            if (node.kind == 2 and not mode & 2) or (node.kind != 2 and mode == 4):
+                return 0
+        return -LINUX_EACCES
 
     def _link_snapshot_file(self, old, oldfd, new, newfd, flags, readable_ranges, user_memory):
         """Publish another directory entry for an existing inode, not a copy."""
@@ -4047,6 +4099,20 @@ class BootstrapSyscallState:
             if not any(low <= buffer and buffer + len(data) <= high for low, high in writable_ranges):
                 return BootstrapSyscallResult(True, return_value=-LINUX_EFAULT)
             return BootstrapSyscallResult(True, return_value=len(data), output=data)
+        if syscall_number in (21, 269, LINUX_SYS_FACCESSAT2) and self.namespace is not None:
+            if syscall_number == 21:
+                address, dirfd, mode, flags = arg0, LINUX_AT_FDCWD, arg1, 0
+            else:
+                address, mode = arg1, arg2
+                flags = (arg3 & 0xFFFFFFFF) if syscall_number == LINUX_SYS_FACCESSAT2 else 0
+                dirfd = arg0 & 0xFFFFFFFF
+                if dirfd & 0x80000000:
+                    dirfd -= 0x100000000
+            mode &= 0xFFFFFFFF
+            if mode & ~7 or flags & ~0x1300:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            return BootstrapSyscallResult(True, return_value=self._access_snapshot_file(
+                address, dirfd, mode, flags, readable_ranges, user_memory))
         if syscall_number in LINUX_NO_FS_PATH_SYSCALLS:
             # M309: the path is read to its NUL first (EFAULT/ENAMETOOLONG).
             path = arg1 if syscall_number in (257, 267, 269) else arg0

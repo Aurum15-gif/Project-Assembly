@@ -333,6 +333,7 @@ endstruc
 %define LINUX_ARCH_SET_FS      0x1002
 %define LINUX_ARCH_GET_FS      0x1003
 %define LINUX_EPERM            1
+%define LINUX_EACCES          13
 %define LINUX_EIO              5
 %define LINUX_EROFS            30
 %define LINUX_E2BIG            7
@@ -798,6 +799,7 @@ endstruc
 %define LINUX_SYS_LSM_LIST_MODULES 461
 %define LINUX_SYS_NAME_TO_HANDLE_AT 303
 %define LINUX_SYS_OPEN_BY_HANDLE_AT 304
+%define LINUX_CAP_DAC_OVERRIDE 1
 %define LINUX_CAP_DAC_READ_SEARCH 2
 %define LINUX_ESTALE           116
 %define LINUX_SYS_PIDFD_SEND_SIGNAL 424

@@ -3006,6 +3006,94 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(cwd().output, b"/bin/back/child\0")
         self.assertEqual(lookup(b"..", moving), 11)
 
+    def test_snapshot_access_credentials_and_descriptors(self) -> None:
+        from dataclasses import replace
+        from elf64_model import LINUX_EACCES, LINUX_CAP_DAC_OVERRIDE, LINUX_CAP_DAC_READ_SEARCH
+        from ext4_model import ext4_build_namespace
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+        state.namespace[13] = replace(state.namespace[13], uid=1000, gid=2000, mode=0o100640)
+        state.namespace[11] = replace(state.namespace[11], uid=1000, gid=2000, mode=0o040000)
+
+        def call(n, **kw):
+            return self._dispatch(state, syscall_number=n, **kw).return_value
+        def mem(path):
+            return dict(readable_ranges=((0x1000, 0x2000),),
+                        user_memory={0x1000: path + b"\0"})
+        def access(path, mode=0, dirfd=None, flags=None):
+            if dirfd is None and flags is None:
+                return call(21, arg0=0x1000, arg1=mode, **mem(path))
+            dirfd = LINUX_AT_FDCWD if dirfd is None else dirfd
+            return call(269 if flags is None else LINUX_SYS_FACCESSAT2,
+                        arg0=dirfd, arg1=0x1000, arg2=mode, arg3=flags or 0, **mem(path))
+
+        fd = call(LINUX_SYS_OPENAT, arg0=LINUX_AT_FDCWD, arg1=0x1000,
+                  arg2=0, **mem(b"/bin/busybox"))
+        directory = call(LINUX_SYS_OPENAT, arg0=LINUX_AT_FDCWD, arg1=0x1000,
+                         arg2=0x10000, **mem(b"/bin"))
+        self.assertGreaterEqual(min(fd, directory), 0)
+        before = dict(state.namespace)
+        self.assertEqual(access(b"/bin/busybox", 6), 0)
+        self.assertEqual(access(b"/bin/busybox", 1), -LINUX_EACCES)
+        self.assertEqual(access(b"/bin", 7), 0)
+        self.assertEqual(access(b"/bin/sh", 4), 0)
+        self.assertEqual(access(b"/bin/sh", 1), -LINUX_EACCES)
+        self.assertEqual(access(b"/bin/sh", 1, flags=0x100), 0)
+        self.assertEqual(access(b"/bin/absent"), -LINUX_ENOENT)
+        self.assertEqual(access(b"/bin/busybox", 8), -LINUX_EINVAL)
+        self.assertEqual(access(b"/bin/busybox", flags=0x400), -LINUX_EINVAL)
+        self.assertEqual(access(b"/bin/busybox", dirfd=-1), 0)
+        self.assertEqual(access(b"busybox", dirfd=-1), -LINUX_EBADF)
+        self.assertEqual(access(b"busybox", dirfd=fd), -LINUX_ENOTDIR)
+        self.assertEqual(access(b"busybox", dirfd=directory), 0)
+        self.assertEqual(access(b"", dirfd=fd), -LINUX_ENOENT)
+        self.assertEqual(access(b"", 4, fd, 0x1000), 0)
+        self.assertEqual(access(b"", 1, directory, 0x1000), 0)
+        self.assertEqual(access(b"", 0, LINUX_AT_FDCWD, 0x1000), 0)
+        self.assertEqual(access(b"", 0, -1, 0x1000), -LINUX_EBADF)
+        self.assertEqual(call(LINUX_SYS_FACCESSAT2, arg0=fd, arg1=0x9000,
+                              arg2=4, arg3=0x1000), -LINUX_EFAULT)
+
+        # Real IDs ignore effective DAC caps for a nonroot real UID.
+        state.uids[0], state.gids[0] = 1000, 3000
+        self.assertEqual(access(b"/bin/busybox", 6), 0)
+        self.assertEqual(access(b"/bin/busybox", 1), -LINUX_EACCES)
+        state.uids[0], state.gids[0] = 1001, 2000
+        self.assertEqual(access(b"/bin/busybox", 4), 0)
+        self.assertEqual(access(b"/bin/busybox", 2), -LINUX_EACCES)
+        state.gids[0] = 3000
+        self.assertEqual(access(b"/bin/busybox", 4), -LINUX_EACCES)
+        state.groups = [2000]
+        self.assertEqual(access(b"/bin/busybox", 4), 0)
+        self.assertEqual(access(b"/bin/busybox", 2), -LINUX_EACCES)
+
+        # AT_EACCESS uses filesystem IDs and effective capabilities.
+        state.fsids = [1000, 3000]
+        state.cap_effective = 0
+        self.assertEqual(access(b"/bin/busybox", 2, flags=0x200), 0)
+        self.assertEqual(access(b"/bin/busybox", 2), -LINUX_EACCES)
+        state.fsids = [1001, 3000]
+        state.groups = []
+        self.assertEqual(access(b"/bin/busybox", 4, flags=0x200), -LINUX_EACCES)
+        state.cap_effective = 1 << LINUX_CAP_DAC_READ_SEARCH
+        self.assertEqual(access(b"/bin/busybox", 4, flags=0x200), 0)
+        self.assertEqual(access(b"/bin/busybox", 2, flags=0x200), -LINUX_EACCES)
+        self.assertEqual(access(b"/bin", 5, flags=0x200), 0)
+        self.assertEqual(access(b"/bin", 2, flags=0x200), -LINUX_EACCES)
+        state.cap_effective = 1 << LINUX_CAP_DAC_OVERRIDE
+        self.assertEqual(access(b"/bin/busybox", 6, flags=0x200), 0)
+        self.assertEqual(access(b"/bin/busybox", 1, flags=0x200), -LINUX_EACCES)
+        state.uids[0] = 0
+        state.cap_permitted = 0
+        self.assertEqual(access(b"/bin/busybox", 4), -LINUX_EACCES)
+        state.cap_permitted = 1 << LINUX_CAP_DAC_OVERRIDE
+        self.assertEqual(access(b"/bin/busybox", 4), 0)
+        self.assertEqual(state.namespace, before)
+        self.assertFalse(state.snapshot_dirty)
+
     def test_snapshot_symlink_create_read_and_resolve(self) -> None:
         from ext4_model import ext4_build_namespace, ext4_namespace_lookup
         from test_ext4_lookup import tree
