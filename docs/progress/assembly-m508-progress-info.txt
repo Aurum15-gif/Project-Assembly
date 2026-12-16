@@ -48,3 +48,6 @@ the negative fixture, make check, make native-build and QEMU/OVMF boot.
 Five root-only bootstrap tests skipped locally. The production validator
 passed 4,110 additional differential cases. The flat kernel matched the
 M507 image byte for byte. The required CI jobs check the PR commit.
+
+The follow-up passed both CI jobs on 5c1a1f656240de834a7f2ce207ebceb7f4b157dc
+(run 49930787153). PR #436 merged as cf7297a36cb3634a0c2d0ef6fcb561cb4f0fa9b2.

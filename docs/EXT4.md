@@ -1735,3 +1735,20 @@ The [one-record proof](FORMAL_VERIFICATION.md#one-record-from-header-to-advance)
 covers all these branches together. The native test calls the production
 validator in both layouts over every high byte, including signed-boundary
 inode numbers, empty names, forbidden characters and fake checksum tails.
+
+## Complete directory scan (M509)
+
+`ext4_validate_directory` accepts 1, 2 and 4 KiB blocks, up to 4 MiB of
+contiguous data, a 32-bit inode count and a FILETYPE flag of 0 or 1. The
+caller supplies a non-null readable buffer, even for the empty directory.
+The validator rejects an unsigned wrap of the exclusive end address.
+
+The scan starts at offset zero with status 2. At each record and at EOF
+it compares the zero-extended offset with the full 64-bit cookie. A match
+sets status 0. The scan continues to EOF, so malformed input always returns
+1, including a truncated header following a matched record. Deleted records
+still define boundaries. Zero is the sole valid cookie for an empty directory.
+
+The [Lean proof](FORMAL_VERIFICATION.md#complete-directory-scan-m509)
+derives a maximum of 524,289 loop visits including the final check. This is
+a proof bound. The production loop has no fuel counter.
