@@ -2823,6 +2823,25 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), -LINUX_EOPNOTSUPP)
         self.assertEqual(state.snapshot_disk_files[13], (16387, (20, 42, 31, None, None)))
 
+        # M449: ordinary permission-only and combined data/permission sync.
+        state = mounted()
+        fd = op(b"/bin/busybox")
+        original = state.snapshot_disk_blocks.copy()
+        self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=fd, arg1=0o640), 0)
+        self.assertEqual(state.snapshot_disk_modes[13], 0o100755)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_modes[13], 0o100640)
+        self.assertEqual(state.snapshot_disk_blocks, original)
+        self.assertEqual(state.snapshot_disk_files[13], (8195, (20, 42, 31)))
+        self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=fd, arg1=0o600), 0)
+        self.assertEqual(write(fd, b"Z"), 1)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_modes[13], 0o100600)
+        self.assertEqual(state.snapshot_disk_blocks[20][:1], b"Z")
+        self.assertFalse(state.snapshot_dirty)
+        self.assertEqual(call(LINUX_SYS_FCHMOD, arg0=fd, arg1=0o4600), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), -LINUX_EOPNOTSUPP)
+        self.assertEqual(state.snapshot_disk_modes[13], 0o100600)
         # M426: allocate one block beyond old EOF, preserving prior mappings,
         # zeroing stale tail bytes, and consuming precisely one free bit.
         state = mounted()

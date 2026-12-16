@@ -2039,6 +2039,9 @@ class BootstrapSyscallState:
     snapshot_disk_index_leaves: dict[int, int | tuple[tuple[int, int], ...]] = field(default_factory=dict)
     snapshot_disk_index_parents: dict[int, int | tuple[tuple[int, int], ...]] = field(default_factory=dict)
     snapshot_dirty_inodes: set[int] = field(default_factory=set)
+    snapshot_data_dirty_inodes: set[int] = field(default_factory=set)
+    snapshot_mode_dirty_inodes: set[int] = field(default_factory=set)
+    snapshot_disk_modes: dict[int, int] = field(default_factory=dict)
     snapshot_writeback_failed: bool = False
     snapshot_used: int | None = None
     snapshot_capacities: dict[int, int] = field(default_factory=dict)
@@ -2216,12 +2219,18 @@ class BootstrapSyscallState:
         self.cwd_inode = inode
         return 0
 
-    def _publish_snapshot_file(self, node, *, data_only=False):
+    def _publish_snapshot_file(self, node, *, data_only=False, mode_only=False):
         if not self.snapshot_dirty:
             self.snapshot_dirty_inodes.clear()
+            self.snapshot_data_dirty_inodes.clear()
+            self.snapshot_mode_dirty_inodes.clear()
         self.snapshot_data_only = data_only and (not self.snapshot_dirty or self.snapshot_data_only)
         if self.snapshot_data_only:
             self.snapshot_dirty_inodes.add(node.inode)
+            if mode_only:
+                self.snapshot_mode_dirty_inodes.add(node.inode)
+            else:
+                self.snapshot_data_dirty_inodes.add(node.inode)
         self.namespace[node.inode] = node
         for description in self.regular_files.values():
             if description.inode == node.inode:
@@ -2291,6 +2300,13 @@ class BootstrapSyscallState:
                     or len(physical) != (size + block_size - 1) // block_size):
                 return bad()
             new_size = len(node.data)
+            if ino in self.snapshot_mode_dirty_inodes:
+                if (self.snapshot_disk_modes[ino] | node.mode) & 0o7000:
+                    return unsupported()
+                if ino not in self.snapshot_data_dirty_inodes:
+                    if new_size != size:
+                        return bad()
+                    continue
             if new_size != size:
                 if not size and block_size != 4096:
                     return unsupported()
@@ -2577,9 +2593,13 @@ class BootstrapSyscallState:
             self._publish_snapshot_file(replace(self.namespace[ino],
                                                 blocks=self.namespace[ino].blocks - 8 * len(released)),
                                         data_only=True)
+        for ino in self.snapshot_mode_dirty_inodes:
+            self.snapshot_disk_modes[ino] = self.namespace[ino].mode
         self.snapshot_dirty = False
         self.snapshot_data_only = False
         self.snapshot_dirty_inodes.clear()
+        self.snapshot_data_dirty_inodes.clear()
+        self.snapshot_mode_dirty_inodes.clear()
         return 0
 
     def _unlink_snapshot_file(self, address, dirfd, readable_ranges, user_memory, *, is_dir=False):
@@ -2726,7 +2746,13 @@ class BootstrapSyscallState:
             mode &= ~0o2000
         mode |= node.mode & ~0o7777
         if mode != node.mode:
-            self._publish_snapshot_file(replace(node, mode=mode))
+            eligible = (inode in self.snapshot_disk_files and node.kind == 1
+                        and not (node.mode | mode) & 0o7000
+                        and (not self.snapshot_dirty or self.snapshot_data_only))
+            if eligible:
+                self.snapshot_disk_modes.setdefault(inode, node.mode)
+            self._publish_snapshot_file(replace(node, mode=mode),
+                                        data_only=eligible, mode_only=eligible)
         return 0
 
     def _access_snapshot_file(self, address, dirfd, mode, flags, readable_ranges, user_memory):
