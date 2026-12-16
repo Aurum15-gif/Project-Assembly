@@ -6,6 +6,15 @@ import struct
 import unittest
 
 from elf64_model import (
+    LINUX_SYS_PREAD64,
+    LINUX_SYS_FCNTL,
+    LINUX_SYS_DUP,
+    LINUX_SYS_DUP2,
+    LINUX_SYS_DUP3,
+    LINUX_O_CLOEXEC,
+    LINUX_SYS_IOCTL,
+    LINUX_SYS_CLOSE,
+    LINUX_EXT4_ROOT_DIRECTORY_SIZE,
     LINUX_SYS_GETITIMER,
     LINUX_SYS_STAT,
     LINUX_SYS_LSTAT,

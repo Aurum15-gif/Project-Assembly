@@ -198,11 +198,15 @@ returned flags and `O_NONBLOCK` updates on both the root directory and the
 opened regular file. A duplicated directory fd also verifies that `F_SETFL` updates the shared open description. The fixture then closes the directory fd while retaining the file fd.
 The directory descriptor also supports bounded `getdents64` enumeration of the same cached root block, with duplicate fds sharing its cursor.
 `lseek` supports the cached root directory's record-boundary cookies and shares that position across duplicated descriptors.
-This remains a one-block, one-entry bootstrap, not general
-path resolution. The BusyBox test still reports
-`BUSYBOX_NOT_RUN`: nested traversal, arbitrary inode-backed reads,
-path-based stat and `execve` are not implemented; `getdents64` now enumerates only the cached root block, so Stage 6
-remains incomplete.
+This remains a one-block, one-file bootstrap, not general path resolution.
+`stat`/`lstat` and nonempty `newfstatat` now return metadata for `/` and the
+cached `/hello.txt` entry; absolute paths ignore `dirfd`, relative paths accept
+`AT_FDCWD` or the cached root-directory fd, and `AT_EMPTY_PATH` on `AT_FDCWD`
+reports the root cwd. `chdir`/`fchdir` are root-only. `statx` remains limited to
+`AT_EMPTY_PATH`. The BusyBox test still reports `BUSYBOX_NOT_RUN`: nested
+directory traversal, arbitrary inode-backed reads, executable lookup/loading,
+`execve`, and process creation/reaping are not implemented; `getdents64` only
+enumerates the cached root block, so Stage 6 remains incomplete.
 
 What exists: the SYSCALL entry (M227) and a dispatcher in
 `kernel/entry.asm` (`.sys_*` handlers) mirrored by
