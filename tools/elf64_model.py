@@ -2126,7 +2126,7 @@ class BootstrapSyscallState:
             return linux_ext4_node_statx_bytes(node, self.root_block_size)
         return linux_ext4_node_stat_bytes(node, self.root_block_size)
 
-    def _snapshot_path_inode(self, address, dirfd, follow, readable_ranges, user_memory, *, parent=False, trim=False):
+    def _snapshot_path_inode(self, address, dirfd, follow, readable_ranges, user_memory, *, parent=False, trim=False, with_trailing=False):
         path = bytearray()
         for offset in range(LINUX_PATH_MAX):
             pointer = address + offset
@@ -2153,6 +2153,7 @@ class BootstrapSyscallState:
                 return -LINUX_ENOTDIR
             start_inode = self.directories[base_kind[1]].inode
         if parent:
+            trailing = path.endswith(b"/")
             if trim:
                 path = path.rstrip(b"/")
                 if not path:
@@ -2165,7 +2166,9 @@ class BootstrapSyscallState:
             parent_path = prefix or (b"/" if path.startswith(b"/") else b".")
             inode = ext4_namespace_lookup(self.namespace, start_inode, parent_path, follow=True,
                                           block_size=self.root_block_size)
-            return inode if inode < 0 else (inode, name)
+            if inode < 0:
+                return inode
+            return (inode, name, trailing) if with_trailing else (inode, name)
         return ext4_namespace_lookup(self.namespace, start_inode, bytes(path), follow=follow,
                                       block_size=self.root_block_size)
 
@@ -2247,6 +2250,120 @@ class BootstrapSyscallState:
                 self._publish_snapshot_file(replace(node, nlink=0 if is_dir else node.nlink - 1))
                 return 0
         return -LINUX_ENOENT
+
+    def _rename_snapshot_file(self, old, oldfd, new, newfd, flags, readable_ranges, user_memory):
+        """Move a regular-file or symlink name without changing inode identity."""
+        def parent_name(address, dirfd):
+            result = self._snapshot_path_inode(address, dirfd, True, readable_ranges, user_memory,
+                                               parent=True, trim=True, with_trailing=True)
+            return -LINUX_EBUSY if result == -LINUX_EEXIST else result
+
+        def records(node):
+            return ext4_directory_records(node.data, len(node.data), block_size=self.root_block_size,
+                                          inode_count=self.root_inode_count,
+                                          has_filetype=self.root_dirent_has_filetype)
+
+        def find(parent, name):
+            if parent.kind != 2:
+                return -LINUX_ENOTDIR
+            if not parent.nlink:
+                return -LINUX_ENOENT
+            try:
+                return next(((offset, inode) for offset, inode, _, entry in records(parent)
+                             if inode and entry == name), None)
+            except ValueError:
+                return -LINUX_EIO
+
+        source = parent_name(old, oldfd)
+        if isinstance(source, int):
+            return source
+        old_parent, old_name, trailing = source
+        if old_name in (b".", b".."):
+            return -LINUX_EBUSY
+        found = find(self.namespace[old_parent], old_name)
+        if isinstance(found, int):
+            return found
+        if found is None:
+            return -LINUX_ENOENT
+        old_offset, inode = found
+        node = self.namespace.get(inode)
+        if node is None or not node.nlink:
+            return -LINUX_EIO
+        if node.kind == 2:
+            return -LINUX_EOPNOTSUPP
+        if trailing:
+            return -LINUX_ENOTDIR
+        destination = parent_name(new, newfd)
+        if isinstance(destination, int):
+            return destination
+        new_parent, new_name, trailing = destination
+        if new_name in (b".", b".."):
+            return -LINUX_EBUSY
+        if trailing:
+            return -LINUX_ENOTDIR
+        parent = self.namespace[new_parent]
+        found = find(parent, new_name)
+        if isinstance(found, int):
+            return found
+        replaced = None
+        directory = bytearray(parent.data)
+        if found is not None:
+            if flags:
+                return -LINUX_EEXIST
+            entry, replaced_inode = found
+            if replaced_inode == inode:
+                return 0
+            replaced = self.namespace.get(replaced_inode)
+            if replaced is None or not replaced.nlink:
+                return -LINUX_EIO
+            if replaced.kind == 2:
+                return -LINUX_EISDIR
+            length = struct.unpack_from("<H", directory, entry + 4)[0]
+        else:
+            needed = (len(new_name) + 11) & ~3
+            if old_parent == new_parent and struct.unpack_from("<H", directory, old_offset + 4)[0] >= needed:
+                entry = old_offset
+                length = struct.unpack_from("<H", directory, entry + 4)[0]
+            else:
+                for offset, number, _, name in records(parent):
+                    length = struct.unpack_from("<H", directory, offset + 4)[0]
+                    if not number and directory[offset + 7] == 0xDE:
+                        continue
+                    minimum = (len(name) + 11) & ~3 if number else 0
+                    if length - minimum < needed:
+                        continue
+                    if minimum:
+                        struct.pack_into("<H", directory, offset + 4, minimum)
+                    entry = offset + minimum
+                    length -= minimum
+                    break
+                else:
+                    entry = len(directory)
+                    length = self.root_block_size
+                    size = entry + length
+                    if size > EXT4_DIRECTORY_MAX_BLOCKS * length:
+                        return -LINUX_ENOSPC
+                    error = self._resize_snapshot_file(new_parent, size)
+                    if error:
+                        return error
+                    parent = self.namespace[new_parent]
+                    directory = bytearray(parent.data)
+        # No further allocation or rejection is possible.
+        struct.pack_into("<IHBB", directory, entry, inode, length, len(new_name),
+                         node.kind if self.root_dirent_has_filetype else 0)
+        directory[entry + 8:entry + 8 + len(new_name)] = new_name
+        old_directory = directory if old_parent == new_parent else bytearray(self.namespace[old_parent].data)
+        if old_parent != new_parent or old_offset != entry:
+            struct.pack_into("<I", old_directory, old_offset, 0)
+            struct.pack_into("<H", old_directory, old_offset + 6, 0)
+        self._publish_snapshot_file(replace(parent, data=bytes(directory)))
+        if old_parent != new_parent:
+            self._publish_snapshot_file(replace(self.namespace[old_parent], data=bytes(old_directory)))
+        if replaced is not None:
+            self._publish_snapshot_file(replace(replaced, nlink=replaced.nlink - 1))
+        if node.parent == old_parent and node.name == old_name:
+            self._publish_snapshot_file(replace(node, parent=new_parent, name=new_name))
+        return 0
 
     def _snapshot_layout(self):
         # Mount reservations are contiguous in namespace insertion order.
@@ -3168,6 +3285,21 @@ class BootstrapSyscallState:
                 address, dirfd = arg0, LINUX_AT_FDCWD
             return BootstrapSyscallResult(True, return_value=self._unlink_snapshot_file(
                 address, dirfd, readable_ranges, user_memory, is_dir=is_dir))
+        if syscall_number in (LINUX_SYS_RENAME, LINUX_SYS_RENAMEAT, LINUX_SYS_RENAMEAT2) and self.namespace is not None:
+            flags = (arg4 & 0xFFFFFFFF) if syscall_number == LINUX_SYS_RENAMEAT2 else 0
+            if flags & ~7 or flags & 3 == 3:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
+            if flags & ~1:
+                return BootstrapSyscallResult(True, return_value=-LINUX_EOPNOTSUPP)
+            def signed_fd(value):
+                value &= 0xFFFFFFFF
+                return value - 0x100000000 if value & 0x80000000 else value
+            if syscall_number == LINUX_SYS_RENAME:
+                old, oldfd, new, newfd = arg0, LINUX_AT_FDCWD, arg1, LINUX_AT_FDCWD
+            else:
+                old, oldfd, new, newfd = arg1, signed_fd(arg0), arg3, signed_fd(arg2)
+            return BootstrapSyscallResult(True, return_value=self._rename_snapshot_file(
+                old, oldfd, new, newfd, flags, readable_ranges, user_memory))
         if syscall_number in (LINUX_SYS_RENAME, LINUX_SYS_MKDIR, LINUX_SYS_RMDIR, LINUX_SYS_LINK, LINUX_SYS_UNLINK, LINUX_SYS_CHMOD, LINUX_SYS_CHOWN, LINUX_SYS_LCHOWN):
             # M377: legacy path-mutating calls; their path (first) does not resolve.
             return BootstrapSyscallResult(True, return_value=self._nonempty_path_error(arg0, readable_ranges, user_memory))

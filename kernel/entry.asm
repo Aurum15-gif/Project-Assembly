@@ -6468,6 +6468,7 @@ ext4_root_path_lookup:
     jz .ext4_path_resolve
     lea r8, [rel ext4_path_buffer]
     mov ecx, r14d
+    mov byte [rel ext4_create_trailing], 0
     test ebx, 4                       ; mkdir accepts trailing separators
     jz .ext4_path_no_trim
 .ext4_path_trim:
@@ -6475,6 +6476,7 @@ ext4_root_path_lookup:
     jz .ext4_path_exists
     cmp byte [r8 + rcx - 1], '/'
     jne .ext4_path_trimmed
+    mov byte [rel ext4_create_trailing], 1
     dec ecx
     jmp .ext4_path_trim
 .ext4_path_trimmed:
@@ -6660,6 +6662,296 @@ ext4_snapshot_unlink:
     ret
 .missing:
     mov rax, -LINUX_ENOENT
+    ret
+
+; M412: find the private basename's active directory record. Validate
+; the directory first. RAX=record, 0 on miss, or negative errno.
+ext4_snapshot_rename_find:
+    push r12
+    mov r12, rdi
+    cmp dword [r12 + EXT4_NODE.kind], 2
+    jne .notdir
+    cmp dword [r12 + EXT4_NODE.nlink], 0
+    je .detached
+    mov rsi, r12
+    xor edi, edi
+    call ext4_validate_fd_directory
+    test eax, eax
+    jnz .corrupt
+    mov r8, [r12 + EXT4_NODE.data]
+    mov r9d, [r12 + EXT4_NODE.size]
+    add r9, r8
+    mov ecx, [rel ext4_create_name_length]
+    lea r11, [rel ext4_create_name]
+.record:
+    cmp r8, r9
+    jae .missing
+    cmp dword [r8], 0
+    je .next
+    movzx eax, byte [r8 + 6]
+    cmp eax, ecx
+    jne .next
+    xor eax, eax
+.compare:
+    cmp eax, ecx
+    je .found
+    mov dl, [r11 + rax]
+    cmp dl, [r8 + rax + 8]
+    jne .next
+    inc eax
+    jmp .compare
+.next:
+    movzx eax, word [r8 + 4]
+    add r8, rax
+    jmp .record
+.found:
+    mov rax, r8
+    jmp .done
+.missing:
+    xor eax, eax
+    jmp .done
+.notdir:
+    mov rax, -LINUX_ENOTDIR
+    jmp .done
+.detached:
+    mov rax, -LINUX_ENOENT
+    jmp .done
+.corrupt:
+    mov rax, -LINUX_EIO
+.done:
+    pop r12
+    ret
+
+; M412: rename a regular file or symlink without following its final name.
+; RDI=old path, ESI=old dirfd, RDX=new path, ECX=new dirfd, R8D=NOREPLACE.
+; Check both names before mutation. Retain the old record as a byte offset
+; across a possible relocation of its parent.
+ext4_snapshot_rename:
+    push rbx
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 48
+    mov [rsp], rdx
+    mov [rsp + 8], ecx
+    mov [rsp + 12], r8d
+    mov qword [rsp + 16], 0          ; replaced row, if any
+    mov edx, 7
+    call ext4_root_path_lookup
+    test edx, edx
+    jnz .path_error
+    mov r12, rax
+    call .reject_dots
+    test eax, eax
+    jnz .busy
+    mov rdi, r12
+    call ext4_snapshot_rename_find
+    test rax, rax
+    js .done
+    jz .missing
+    mov r14, rax
+    sub r14, [r12 + EXT4_NODE.data]
+    mov esi, [rax]
+    lea rdi, [rel ext4_namespace]
+    call ext4_namespace_find
+    test rax, rax
+    jz .corrupt
+    mov r13, rax
+    cmp dword [r13 + EXT4_NODE.kind], 2
+    je .unsupported
+    cmp byte [rel ext4_create_trailing], 0
+    jne .notdir
+    cmp dword [r13 + EXT4_NODE.nlink], 0
+    je .corrupt
+    cmp dword [r13 + EXT4_NODE.references], 0
+    je .corrupt
+    mov rdi, [rsp]
+    mov esi, [rsp + 8]
+    mov edx, 7
+    call ext4_root_path_lookup
+    test edx, edx
+    jnz .path_error
+    mov r15, rax
+    call .reject_dots
+    test eax, eax
+    jnz .busy
+    cmp byte [rel ext4_create_trailing], 0
+    jne .notdir
+    mov rdi, r15
+    call ext4_snapshot_rename_find
+    test rax, rax
+    js .done
+    jz .find_space
+    cmp dword [rsp + 12], 0
+    jne .exists
+    mov [rsp + 24], rax              ; destination record
+    mov esi, [rax]
+    lea rdi, [rel ext4_namespace]
+    call ext4_namespace_find
+    test rax, rax
+    jz .corrupt
+    cmp rax, r13                     ; hard-link aliases: successful no-op
+    je .success
+    cmp dword [rax + EXT4_NODE.kind], 2
+    je .isdir
+    cmp dword [rax + EXT4_NODE.nlink], 0
+    je .corrupt
+    cmp dword [rax + EXT4_NODE.references], 0
+    je .corrupt
+    mov [rsp + 16], rax
+    mov r9, [rsp + 24]
+    jmp .publish
+.find_space:
+    mov ebx, [rel ext4_create_name_length]
+    lea edx, [rbx + 11]
+    and edx, -4
+    cmp r12, r15
+    jne .scan_start
+    mov r9, [r12 + EXT4_NODE.data]
+    add r9, r14
+    movzx eax, word [r9 + 4]
+    cmp eax, edx
+    jae .publish                    ; rename in place if the record fits
+.scan_start:
+    mov r9, [r15 + EXT4_NODE.data]
+    mov r8d, [r15 + EXT4_NODE.size]
+    add r8, r9
+.record:
+    cmp r9, r8
+    jae .grow
+    movzx r10d, word [r9 + 4]
+    xor r11d, r11d
+    cmp dword [r9], 0
+    jne .active
+    cmp byte [r9 + 7], 0xDE
+    je .next
+    jmp .space
+.active:
+    movzx r11d, byte [r9 + 6]
+    add r11d, 11
+    and r11d, -4
+.space:
+    mov eax, r10d
+    sub eax, r11d
+    cmp eax, edx
+    jae .insert
+.next:
+    add r9, r10
+    jmp .record
+.grow:
+    mov eax, [r15 + EXT4_NODE.size]
+    mov [rsp + 32], rax
+    mov ecx, [rel ext4_namespace + EXT4_NAMESPACE.block_size]
+    mov edx, ecx
+    imul edx, EXT4_DIRECTORY_MAX_BLOCKS
+    lea esi, [rax + rcx]
+    cmp esi, edx
+    ja .full
+    mov rdi, r15
+    call ext4_snapshot_resize
+    test rax, rax
+    jnz .done
+    mov r9, [r15 + EXT4_NODE.data]
+    add r9, [rsp + 32]
+    mov eax, [rel ext4_namespace + EXT4_NAMESPACE.block_size]
+    xor r11d, r11d
+.insert:
+    ; All checks succeeded. Initialize a split/reused record or new block.
+    test r11d, r11d
+    jz .record_length
+    mov [r9 + 4], r11w
+    add r9, r11
+.record_length:
+    mov [r9 + 4], ax
+.publish:
+    mov rsi, [r12 + EXT4_NODE.data]
+    add rsi, r14
+    mov r10, [rsp + 16]
+    test r10, r10
+    jz .publish_source
+    dec dword [r10 + EXT4_NODE.nlink]
+    dec dword [r10 + EXT4_NODE.references]
+    cmp [r10 + EXT4_NODE.entry], r9
+    jne .publish_source
+    mov qword [r10 + EXT4_NODE.entry], 0
+.publish_source:
+    mov eax, [r13 + EXT4_NODE.inode]
+    mov [r9], eax
+    mov ecx, [rel ext4_create_name_length]
+    mov [r9 + 6], cl
+    mov eax, [r13 + EXT4_NODE.kind]
+    imul eax, [rel ext4_namespace + EXT4_NAMESPACE.has_filetype]
+    mov [r9 + 7], al
+    cmp [r13 + EXT4_NODE.entry], rsi
+    je .canonical
+    cmp qword [r13 + EXT4_NODE.entry], 0
+    jne .clear_old
+.canonical:
+    mov [r13 + EXT4_NODE.parent], r15
+    mov [r13 + EXT4_NODE.entry], r9
+.clear_old:
+    cmp rsi, r9
+    je .copy_name
+    mov dword [rsi], 0
+    mov word [rsi + 6], 0
+.copy_name:
+    lea rdi, [r9 + 8]
+    lea rsi, [rel ext4_create_name]
+    cld
+    rep movsb
+    mov byte [rel kernel_user_snapshot_dirty], 1
+.success:
+    xor eax, eax
+    jmp .done
+.path_error:
+    cmp edx, 1
+    je .corrupt
+    cmp rax, -LINUX_EEXIST          ; all-slash parent lookup
+    je .busy
+    jmp .done
+.missing:
+    mov rax, -LINUX_ENOENT
+    jmp .done
+.notdir:
+    mov rax, -LINUX_ENOTDIR
+    jmp .done
+.isdir:
+    mov rax, -LINUX_EISDIR
+    jmp .done
+.busy:
+    mov rax, -LINUX_EBUSY
+    jmp .done
+.exists:
+    mov rax, -LINUX_EEXIST
+    jmp .done
+.unsupported:
+    mov rax, -LINUX_EOPNOTSUPP
+    jmp .done
+.corrupt:
+    mov rax, -LINUX_EIO
+    jmp .done
+.full:
+    mov rax, -LINUX_ENOSPC
+.done:
+    add rsp, 48
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbx
+    ret
+.reject_dots:
+    xor eax, eax
+    cmp word [rel ext4_create_name], '.'
+    je .dot
+    cmp word [rel ext4_create_name], '..'
+    jne .not_dot
+    cmp byte [rel ext4_create_name + 2], 0
+    jne .not_dot
+.dot:
+    inc eax
+.not_dot:
     ret
 
 ; M407: resolve the private basename without following its final symlink,
@@ -9088,7 +9380,7 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_FCHMODAT
     je .sys_path_rsi_enoent
     cmp rax, LINUX_SYS_RENAMEAT
-    je .sys_path_rsi_enoent
+    je .sys_renameat
     cmp rax, LINUX_SYS_UNLINKAT
     je .sys_unlinkat
     cmp rax, LINUX_SYS_RENAMEAT2
@@ -9103,7 +9395,7 @@ kernel_user_exit_handler:
     cmp rax, LINUX_SYS_TRUNCATE
     je .sys_truncate
     cmp rax, LINUX_SYS_RENAME
-    je .sys_path_rdi_enoent
+    je .sys_rename
     cmp rax, LINUX_SYS_MKDIR
     je .sys_mkdir
     cmp rax, LINUX_SYS_RMDIR
@@ -13551,15 +13843,37 @@ kernel_user_exit_handler:
     xor edx, edx
     call ext4_snapshot_unlink
     jmp .sys_open_error
+.sys_rename:
+    mov rdi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov esi, LINUX_AT_FDCWD
+    mov rdx, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov ecx, LINUX_AT_FDCWD
+    xor r8d, r8d
+    jmp .sys_rename_common
 .sys_renameat2:
-    ; M378: RENAME_NOREPLACE|EXCHANGE|WHITEOUT; NOREPLACE with EXCHANGE is invalid.
-    mov rcx, [rbx + IRQ_FRAME_R8_OFFSET]
-    test ecx, ~7
+    mov r8d, [rbx + IRQ_FRAME_R8_OFFSET]
+    test r8d, ~7
     jnz .sys_dup_einval
-    and ecx, 3
-    cmp ecx, 3
+    mov eax, r8d
+    and eax, 3
+    cmp eax, 3
     je .sys_dup_einval
-    jmp .sys_path_rsi_enoent
+    test r8d, ~1
+    jnz .sys_rename_unsupported
+    jmp .sys_renameat_args
+.sys_renameat:
+    xor r8d, r8d
+.sys_renameat_args:
+    mov esi, [rbx + IRQ_FRAME_RDI_OFFSET]
+    mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
+    mov ecx, [rbx + IRQ_FRAME_RDX_OFFSET]
+    mov rdx, [rbx + IRQ_FRAME_R10_OFFSET]
+.sys_rename_common:
+    call ext4_snapshot_rename
+    jmp .sys_open_error
+.sys_rename_unsupported:
+    mov rax, -LINUX_EOPNOTSUPP
+    jmp .sys_open_error
 .sys_linkat:
     ; M378: AT_SYMLINK_FOLLOW|AT_EMPTY_PATH.
     test dword [rbx + IRQ_FRAME_R8_OFFSET], ~0x1400
@@ -16870,6 +17184,8 @@ ext4_create_name:
 alignb 4
 ext4_create_name_length:
     resd 1
+ext4_create_trailing:
+    resb 1
 alignb 4
 ext4_snapshot_capacities:
     resd EXT4_CACHE_MAX_NODES

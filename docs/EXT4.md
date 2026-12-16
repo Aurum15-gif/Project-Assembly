@@ -369,3 +369,20 @@ to the parent, namespace, backing data or allocator state. When parent
 growth is unnecessary, reserve the child before publishing its name.
 The scratch map uses 4096 bytes; this relies on the single-process,
 nonconcurrent snapshot mutation contract. No compaction or persistence.
+
+## M412 file renaming
+
+`rename`, `renameat` and `renameat2` (zero flags or `RENAME_NOREPLACE`) move
+regular-file and symlink names in the volatile snapshot. Each parent is resolved
+relative to its own dirfd, or cwd; final symlinks are not followed. Existing
+non-directory destinations can be replaced without invalidating pinned open
+inode rows. Renaming aliases of the same inode is a no-op (NOREPLACE instead
+returns EEXIST). The source link count does not change. Directory sources and
+EXCHANGE/WHITEOUT remain unsupported.
+
+Both parents and destination are checked before mutation. An existing record
+or slack is reused first, otherwise the destination grows by one block through
+the reclaimed-range allocator. Source record offsets remain stable through
+relocation; insufficient capacity leaves the namespace unchanged. Existing
+directory cookies are not shifted. As with other snapshot mutations, this
+requires serialized access and is not persistent.

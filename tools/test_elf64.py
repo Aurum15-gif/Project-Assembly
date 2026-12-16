@@ -214,6 +214,7 @@ from elf64_model import (
     LINUX_SYS_SETDOMAINNAME,
     LINUX_SYS_UNAME,
     LINUX_EINVAL,
+    LINUX_EEXIST,
     LINUX_ENOSPC,
     LINUX_SYS_PKEY_ALLOC,
     LINUX_SYS_PKEY_FREE,
@@ -2855,6 +2856,99 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(state.namespace[13].data, b"ELF!!!")
         self.assertEqual(state.namespace[stat(new)[0]].data, b"")
         self.assertTrue(state.snapshot_dirty)
+
+    def test_snapshot_rename_names_and_open_inode_lifetime(self) -> None:
+        from ext4_model import ext4_build_namespace, ext4_namespace_lookup
+        from test_ext4_lookup import tree
+        from test_ext4_namespace import directory
+
+        records, blocks = tree()
+        blocks[(12, 0)] = directory(12, 2, (15, b"run.sh", 1), (13, b"alias", 1))
+        record = bytearray(records[15])
+        struct.pack_into("<H", record, 26, 1)
+        records[15] = bytes(record)
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+        def call(n, **kw):
+            return self._dispatch(state, syscall_number=n, **kw).return_value
+        def op(path, flags=0, dirfd=LINUX_AT_FDCWD):
+            return call(LINUX_SYS_OPENAT, arg0=dirfd, arg1=0x1000, arg2=flags, arg3=0o600,
+                        readable_ranges=((0x1000, 0x1100),), user_memory={0x1000: path + b"\0"})
+        def rename(old, new, oldfd=LINUX_AT_FDCWD, newfd=LINUX_AT_FDCWD, flags=None, legacy=False):
+            mem = dict(readable_ranges=((0x1000, 0x1100), (0x2000, 0x2100)),
+                       user_memory={0x1000: old + b"\0", 0x2000: new + b"\0"})
+            if legacy:
+                return call(LINUX_SYS_RENAME, arg0=0x1000, arg1=0x2000, **mem)
+            return call(LINUX_SYS_RENAMEAT if flags is None else LINUX_SYS_RENAMEAT2,
+                        arg0=oldfd, arg1=0x1000, arg2=newfd, arg3=0x2000, arg4=flags or 0, **mem)
+        def lookup(path):
+            return ext4_namespace_lookup(state.namespace, 2, path, follow=False)
+
+        fd = op(b"/bin/busybox")
+        replaced = op(b"/tests/run.sh")
+        d1 = op(b"/bin", 0x10000)
+        d2 = op(b"/tests", 0x10000)
+        self.assertGreaterEqual(min(fd, replaced, d1, d2), 0)
+        self.assertEqual(rename(b"busybox", b"alias", d1, d2), 0)
+        self.assertFalse(state.snapshot_dirty)
+        self.assertEqual(rename(b"busybox", b"run.sh", d1, d2, flags=1), -LINUX_EEXIST)
+        self.assertEqual(rename(b"busybox", b"run.sh", d1, d2), 0)
+        self.assertEqual(lookup(b"/bin/busybox"), -LINUX_ENOENT)
+        self.assertEqual(lookup(b"/tests/run.sh"), 13)
+        self.assertEqual(lookup(b"/tests/alias"), 13)
+        self.assertEqual(state.namespace[13].nlink, 2)
+        self.assertEqual(state.namespace[15].nlink, 0)
+        result = self._dispatch(state, syscall_number=LINUX_SYS_READ, arg0=fd, arg1=0x3000, arg2=5,
+                                writable_ranges=((0x3000, 0x4000),))
+        self.assertEqual((result.return_value, result.output), (5, b"ELF!!"))
+        result = self._dispatch(state, syscall_number=LINUX_SYS_FSTAT, arg0=replaced, arg1=0x3000,
+                                writable_ranges=((0x3000, 0x4000),))
+        self.assertEqual(struct.unpack_from("<QQ", result.output, 8), (15, 0))
+        self.assertEqual(rename(b"/bin/sh", b"/tests/moved", legacy=True), 0)
+        self.assertEqual(lookup(b"/bin/sh"), -LINUX_ENOENT)
+        self.assertEqual(state.namespace[lookup(b"/tests/moved")].kind, 7)
+        self.assertEqual(rename(b"/tests/moved", b"/tests/renamed", flags=0), 0)
+        self.assertEqual(lookup(b"/tests/moved"), -LINUX_ENOENT)
+        self.assertEqual(state.namespace[lookup(b"/tests/renamed")].kind, 7)
+        before = dict(state.namespace)
+        self.assertEqual(rename(b"/tests/alias", b"/bin"), -LINUX_EISDIR)
+        self.assertEqual(rename(b"/tests/alias", b"/tests/alias/"), -LINUX_ENOTDIR)
+        self.assertEqual(rename(b"/tests", b"/elsewhere"), -LINUX_EOPNOTSUPP)
+        self.assertEqual(rename(b"/tests/alias", b"/missing/alias"), -LINUX_ENOENT)
+        self.assertEqual(rename(b"alias", b"new", d2, -1), -LINUX_EBADF)
+        self.assertEqual(state.namespace, before)
+
+    def test_snapshot_rename_growth_and_enospc(self) -> None:
+        from ext4_model import EXT4_CACHE_BYTES, ext4_build_namespace, ext4_namespace_lookup
+        from test_ext4_lookup import tree
+        from test_ext4_namespace import directory
+
+        records, blocks = tree()
+        # Fill the destination directory with long hard-link names.
+        record = bytearray(records[15])
+        struct.pack_into("<H", record, 26, 15)
+        records[15] = bytes(record)
+        entries = [(15, bytes([65 + i]) * 255, 1) for i in range(15)]
+        blocks[(12, 0)] = directory(12, 2, *entries)
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+        def move(name):
+            return self._dispatch(state, syscall_number=LINUX_SYS_RENAME, arg0=0x1000, arg1=0x2000,
+                                  readable_ranges=((0x1000, 0x1100), (0x2000, 0x2200)),
+                                  user_memory={0x1000: b"/bin/busybox\0",
+                                               0x2000: b"/tests/" + name + b"\0"}).return_value
+        name = b"z" * 255
+        state.snapshot_used = EXT4_CACHE_BYTES
+        before = dict(state.namespace)
+        self.assertEqual(move(name), -LINUX_ENOSPC)
+        self.assertEqual(state.namespace, before)
+        self.assertEqual(state.snapshot_used, EXT4_CACHE_BYTES)
+        self.assertFalse(state.snapshot_dirty)
+        state.snapshot_used = None
+        self.assertEqual(move(name), 0)
+        self.assertEqual(len(state.namespace[12].data), 8192)
+        self.assertEqual(ext4_namespace_lookup(state.namespace, 2, b"/tests/" + name), 13)
+        self.assertEqual(ext4_namespace_lookup(state.namespace, 2, b"/bin/busybox"), -LINUX_ENOENT)
 
     def test_snapshot_reclaims_adjacent_relocation_ranges(self) -> None:
         from ext4_model import EXT4_CACHE_BYTES, ext4_build_namespace, ext4_namespace_lookup

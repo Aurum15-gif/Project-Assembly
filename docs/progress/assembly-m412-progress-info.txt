@@ -1,0 +1,15 @@
+M412 — File renaming
+====================
+
+Implement rename/renameat and renameat2 with zero flags or NOREPLACE for
+regular files and symlinks. Resolve each parent separately; preserve the
+source inode, open descriptions and existing byte cookies. Replace an
+existing non-directory destination or reuse slack, growing the directory
+through the reclaimed allocator only if necessary. A failed allocation
+leaves the source and destination unchanged.
+
+Reference regressions exercise aliases, replacement with pinned descriptors,
+symlink moves, independent dirfds, failure paths and bounded growth.
+Directory moves, EXCHANGE/WHITEOUT, persistence and BusyBox execution remain
+outstanding. Local native build and QEMU are unavailable; required validation
+runs on the owner's self-hosted runner.
