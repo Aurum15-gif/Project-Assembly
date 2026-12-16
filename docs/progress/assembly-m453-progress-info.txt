@@ -1,0 +1,8 @@
+M453 — Durable inline symlink ownership
+======================================
+
+Persist owner-only updates on original fast symlinks. Validate original target,
+size, flags, sector count, xattrs and checksum before inode publication.
+Model regression checks lchown rather than target ownership, full IDs,
+combined file writes, omitted UID, and xattr rejection. Native validation
+pending; no dedicated new QEMU symlink-ownership fixture.

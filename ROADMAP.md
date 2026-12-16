@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (M452 durable directory ownership)
+## Stage 6 status and next steps (M453 durable inline symlink ownership)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
 runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
@@ -321,8 +321,9 @@ done-when test. Work on the real gaps, in this order:
    rejecting xattrs and special modes. M451 persists ordinary directory modes
    without rewriting directory entries, rejecting xattrs for all mode changes.
    M452 persists ordinary directory ownership with unchanged directory data,
-   including combined mode and owner changes. Next advance other metadata
-   writeback and crash consistency.
+   including combined mode and owner changes. M453 persists ownership of
+   original inline symlinks without changing their target bytes. Next advance
+   other metadata writeback and crash consistency.
 3. **Processes.** `fork`/`vfork`/`clone` (copy or COW address space, fd table),
    `execve` of a static ELF from ext4 (reuse the Stage 4 loader), `wait4`/
    `waitid`, `exit_group` reaping, real pids, `getppid`.

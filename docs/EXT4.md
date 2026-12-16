@@ -1014,3 +1014,12 @@ Preserve full 32-bit IDs, size, directory data and allocation. Directory
 writeback rejects data dirty bits, unsupported extent flags, special modes
 and xattrs before publishing any planned writes. Namespace mutations and
 crash atomicity remain unsupported.
+
+## M453 durable inline symlink ownership
+
+Permit ownership-only publication on original fast symlinks with no flags,
+no allocated sectors, a nonempty target of at most 60 bytes, no special
+mode bits or xattrs, and identical original and snapshot target bytes.
+Use the checked 256-byte inode checksum and existing FUA/readback path;
+never follow the symlink for lchown, change its target, or rewrite data.
+Block-backed links, namespace changes and crash atomicity remain unsupported.
