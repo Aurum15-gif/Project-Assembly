@@ -178,7 +178,7 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 7 status and next steps (M500)
+## Stage 7 status and next steps (M501)
 
 Stage 7 is the current stage. Its done-when test is **an unmodified Debian
 userland boots to a login shell** under QEMU. Stage 6 ended with one static
@@ -239,8 +239,19 @@ Debian userland needs much more, in roughly this order:
    absent symlink rows. M499 expands bounded directory verification to
    five inodes (1,728 traces, 6,912 transitions across block sizes).
    M500 enables metadata-only kernel mounts and unbacked symlink metadata
-   writeback. Next tackle global reference accounting and reclamation for
-   bounded demand mounts.
+   writeback. M501 mounts only the root metadata row, discovers regular,
+   directory and symlink rows on demand, and treats inode i_links_count as
+   the global reference count for non-directory aliases even when their
+   parent rows are not cached. Discovery rejects observed aliases exceeding
+   that count; directory rows retain one canonical parent and validate dot
+   and dot-dot. At clean syscall boundaries the kernel reclaims unbacked
+   regular/symlink rows, then leaf directories, while pinning cwd, both
+   descriptor classes, materialized/dirty rows and every live parent chain.
+   Row addresses remain stable and the 128-entry table becomes a bounded
+   working set rather than a mount-time filesystem-size limit. Materialized
+   data and the 4 MiB arena remain bounded; the Debian login-shell baseline
+   is still unmeasured. Next continue process/exec support and measure the
+   Debian fixture; Stage 7 is not complete.
 3. **Processes.** `fork`/`vfork`/`clone` with copied or copy-on-write address
    spaces and descriptor tables; `execve` from a running process, reusing
    `kernel_run_init`'s pipeline and `#!` handling; `wait4`/`waitid`,

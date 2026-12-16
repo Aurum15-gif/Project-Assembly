@@ -269,15 +269,16 @@ Symlink backing and the pinned metadata limit remain.
 
 `ext4_discover_directory_row` uses the shared metadata decoder and bounded
 reference scanner. It excludes dot entries from ordinary directory alias
-counts, requires exactly one reference among currently pinned directories
-in the requested parent, and checks the child's complete original record
-chain, leading dot/dotdot and absence of duplicate dot or self entries.
+counts, requires the requested parent to contain the entry, and checks the
+child's complete original record chain, leading dot/dotdot and absence of
+duplicate dot or self entries. A directory row retains exactly one
+canonical parent; a second discovered parent is rejected by parent identity.
 The unpublished row has no data reservation; failed validation clears its
 slot before returning. Lookup bit 7 permits directory discovery and checks
 that an already-pinned directory has the requested parent. This explicit
-mode is exercised by native/model tests but is not yet selected by the
-kernel mount: symlink targets, global reference accounting beyond pinned
-parents and safe metadata reclamation remain prerequisites.
+mode was initially gated at kernel mount. M501 selects it for the root-only
+metadata mount and adds global non-directory link accounting plus safe row
+reclamation.
 
 ## Original symlink target reads (M496)
 
@@ -297,9 +298,11 @@ Explicit complete-row and sparse-regular metadata builders validate original
 symlink targets using bounded scratch, retaining inode metadata and canonical
 cookies without any arena reservation for targets. Invalid target sizes,
 missing blocks and embedded NULs still reject the private mount. Demand
-lookup bit 7 also permits absent symlink discovery: the shared reference
-scanner accepts symlink or untyped references among pinned parents, retains
-the first canonical cookie and validates the target before publication.
+lookup bit 7 also permits absent symlink discovery. The parent scanner
+finds the canonical cookie and verifies the requested parent; M501 stores
+the inode's global i_links_count rather than treating the currently pinned
+parent subset as the complete alias count, and validates the target before
+publication.
 Existing symlink alias semantics and backed mount variants are preserved.
 The active kernel mount continues to use the previous variants pending
 unbacked symlink metadata writeback integration.
@@ -346,6 +349,32 @@ bounded and NUL-free. A backed symlink additionally requires exact target
 byte equality; an unbacked symlink has no private target edits. No target
 bytes are written. Demand directory/symlink row discovery remains gated;
 full metadata capacity and global reference accounting remain bounded.
+
+## Global inode references and metadata reclamation (M501)
+
+The active kernel mount starts with only the root directory's metadata row.
+Clean and mixed path walks discover missing regular-file, directory and
+symlink rows from the containing directory; discovered directories validate
+their original dot/dot-dot chain without queuing descendants. Non-directory
+EXT4_NODE.references stores the inode's global i_links_count, not merely
+the number of aliases found in cached parents. Discovery rejects an observed
+cached-parent count greater than that global count. Volatile inode allocation
+scans pinned RAM/original directories and then reads i_links_count, so a
+linked inode remains occupied even when all of its parent directory rows have
+been evicted. Directory rows keep one canonical parent; their parent pointers
+are retained while any live row, cwd or directory descriptor still depends
+on them.
+
+At clean syscall boundaries, the metadata reclaimer first drops unbacked
+regular-file and symlink rows whose reference count agrees with i_links_count,
+then removes leaf directory rows only after all child rows are gone. It repeats
+the leaf pass to reclaim parent chains without moving any surviving row.
+Root/reserved rows, dirty or materialized rows, rows with arena reservations,
+open file/directory descriptions, cwd and every live parent ancestry remain
+pinned. Reclamation is disabled while the namespace is dirty or writeback has
+failed. This makes the 128-row table a bounded working set instead of a
+mount-time directory-count ceiling; materialized data and the 4 MiB arena
+remain bounded. The Debian login-shell baseline remains unmeasured.
 
 ## Path lookup
 
