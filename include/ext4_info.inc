@@ -49,6 +49,22 @@
 %define EXT4_BG_FREE_BLOCKS_HI   0x2C
 %define EXT4_BG_BLOCK_CSUM_HI    0x38
 %define EXT4_BG_BLOCK_UNINIT     0x02
+; Demand inode reader geometry and descriptor cache state.
+struc EXT4_INODE_READER
+    .block_count:       resq 1
+    .gdt_start:         resq 1
+    .cached_gdt:        resq 1    ; zero = invalid
+    .disk_block:        resq 1    ; zero = no successful inode read
+    .inode_count:       resd 1
+    .inodes_per_group:  resd 1
+    .block_size:        resd 1
+    .inode_size:        resd 1
+    .desc_size:         resd 1
+    .inode_offset:      resd 1
+endstruc
+%if EXT4_INODE_READER_size != 56
+    %error "EXT4_INODE_READER layout changed"
+%endif
 ; Inode fields.
 %define EXT4_DIRECTORY_MAX_BLOCKS 16
 %define EXT4_DIRECTORY_CACHE_BYTES (EXT4_DIRECTORY_MAX_BLOCKS * 4096)

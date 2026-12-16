@@ -5,6 +5,7 @@ default rel
 %include "include/ext4_info.inc"
 
 global ext4_map_extent_block
+global ext4_read_inode_record
 
 ; A single scratch page suffices because all keys and child addresses in the
 ; current node are checked before following an index. Only the BSP uses it.
@@ -19,6 +20,146 @@ global ext4_map_extent_block
 %endif
 
 section .text progbits alloc exec nowrite align=16
+
+; EDI=inode, RSI=EXT4_INODE_READER, RDX=read callback,
+; RCX=descriptor scratch page, R8=inode scratch page. RBX unchanged.
+; RAX points into the inode page or is zero. Geometry and I/O are checked.
+ext4_read_inode_record:
+    push rbp
+    push r12
+    push r13
+    push r14
+    push r15
+    sub rsp, 16
+    test rsi, rsi
+    jz .bad
+    mov r12, rsi
+    mov r13, rdx
+    mov r14, rcx
+    mov r15, r8
+    mov qword [r12 + EXT4_INODE_READER.disk_block], 0
+    mov dword [r12 + EXT4_INODE_READER.inode_offset], 0
+    test r13, r13
+    jz .bad
+    test r14, r14
+    jz .bad
+    test r15, r15
+    jz .bad
+    cmp r14, r15
+    je .bad
+    mov eax, r14d
+    or eax, r15d
+    test eax, 4095
+    jnz .bad
+    test edi, edi
+    jz .bad
+    cmp edi, [r12 + EXT4_INODE_READER.inode_count]
+    ja .bad
+    mov r8d, [r12 + EXT4_INODE_READER.block_size]
+    cmp r8d, 1024
+    jb .bad
+    cmp r8d, 4096
+    ja .bad
+    lea eax, [r8 - 1]
+    test eax, r8d
+    jnz .bad
+    mov ecx, [r12 + EXT4_INODE_READER.inode_size]
+    cmp ecx, 128
+    jb .bad
+    mov eax, r8d
+    xor edx, edx
+    div ecx
+    test edx, edx
+    jnz .bad
+    mov ecx, [r12 + EXT4_INODE_READER.inodes_per_group]
+    cmp ecx, eax
+    jb .bad
+    lea eax, [r8 * 8]
+    cmp ecx, eax
+    ja .bad
+    mov ecx, [r12 + EXT4_INODE_READER.desc_size]
+    cmp ecx, 32
+    je .desc_size_ok
+    cmp ecx, 64
+    jb .bad
+    cmp ecx, 1024
+    ja .bad
+.desc_size_ok:
+    mov eax, r8d
+    xor edx, edx
+    div ecx
+    test edx, edx
+    jnz .bad
+    lea eax, [rdi - 1]
+    xor edx, edx
+    div dword [r12 + EXT4_INODE_READER.inodes_per_group]
+    mov ebp, edx
+    imul rax, rcx
+    xor edx, edx
+    div r8
+    mov [rsp], rdx
+    mov rcx, [r12 + EXT4_INODE_READER.gdt_start]
+    test rcx, rcx
+    jz .bad
+    add rax, rcx
+    jc .bad
+    cmp rax, [r12 + EXT4_INODE_READER.block_count]
+    jae .bad
+    cmp rax, [r12 + EXT4_INODE_READER.cached_gdt]
+    je .descriptor_ready
+    mov [rsp + 8], rax
+    mov qword [r12 + EXT4_INODE_READER.cached_gdt], 0
+    mov rdi, r14
+    mov rsi, rax
+    call r13
+    test eax, eax
+    jnz .bad
+    mov rax, [rsp + 8]
+    mov [r12 + EXT4_INODE_READER.cached_gdt], rax
+.descriptor_ready:
+    mov rcx, [rsp]
+    mov esi, [r14 + rcx + EXT4_BG_INODE_TABLE_LO]
+    cmp dword [r12 + EXT4_INODE_READER.desc_size], 64
+    jb .table_ready
+    mov eax, [r14 + rcx + EXT4_BG_INODE_TABLE_HI]
+    shl rax, 32
+    or rsi, rax
+.table_ready:
+    test rsi, rsi
+    jz .bad
+    mov eax, ebp
+    mov ecx, [r12 + EXT4_INODE_READER.inode_size]
+    imul rax, rcx
+    xor edx, edx
+    mov ecx, [r12 + EXT4_INODE_READER.block_size]
+    div rcx
+    add rsi, rax
+    jc .bad
+    cmp rsi, [r12 + EXT4_INODE_READER.block_count]
+    jae .bad
+    mov [rsp], rdx
+    mov [rsp + 8], rsi
+    mov rdi, r15
+    call r13
+    test eax, eax
+    jnz .bad
+    mov rax, [rsp + 8]
+    mov [r12 + EXT4_INODE_READER.disk_block], rax
+    mov edx, [rsp]
+    mov [r12 + EXT4_INODE_READER.inode_offset], edx
+    lea rax, [r15 + rdx]
+    jmp .done
+.bad:
+    xor eax, eax
+.done:
+    add rsp, 16
+    pop r15
+    pop r14
+    pop r13
+    pop r12
+    pop rbp
+    ret
+
 
 ; RDI = inode, RSI = logical block, RDX = filesystem block count,
 ; ECX = block size, R8 = read_block(RDI=page, RSI=physical block).

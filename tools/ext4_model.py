@@ -286,3 +286,60 @@ def ext4_namespace_lookup(
             current = number
         if not restart:
             return current
+
+
+class Ext4InodeReader:
+    """Demand inode reads with a single cached primary descriptor block."""
+
+    def __init__(self, *, blocks, gdt_start, inode_count, inodes_per_group,
+                 block_size, inode_size, desc_size, read_block):
+        self.blocks = blocks
+        self.gdt_start = gdt_start
+        self.inode_count = inode_count
+        self.inodes_per_group = inodes_per_group
+        self.block_size = block_size
+        self.inode_size = inode_size
+        self.desc_size = desc_size
+        self.read_block = read_block
+        self.cached_gdt = 0
+        self.descriptor = b""
+        self.disk_block = self.inode_offset = 0
+
+    def read(self, inode):
+        self.disk_block = self.inode_offset = 0
+        b, i, d, g = (self.block_size, self.inode_size, self.desc_size,
+                      self.inodes_per_group)
+        if (not 1 <= inode <= self.inode_count or b not in (1024, 2048, 4096)
+                or i < 128 or b % i or not b // i <= g <= b * 8
+                or not (d == 32 or 64 <= d <= 1024) or b % d
+                or not self.gdt_start):
+            return None
+        group, index = divmod(inode - 1, g)
+        block, offset = divmod(group * d, b)
+        block += self.gdt_start
+        if block >= self.blocks:
+            return None
+        try:
+            if block != self.cached_gdt:
+                self.cached_gdt = 0
+                data = self.read_block(block)
+                if len(data) != b:
+                    return None
+                self.descriptor = data
+                self.cached_gdt = block
+            table = struct.unpack_from("<I", self.descriptor, offset + 8)[0]
+            if d >= 64:
+                table |= struct.unpack_from("<I", self.descriptor, offset + 40)[0] << 32
+            if not table:
+                return None
+            relative, offset = divmod(index * i, b)
+            block = table + relative
+            if block >= self.blocks:
+                return None
+            data = self.read_block(block)
+            if len(data) != b:
+                return None
+        except (OSError, KeyError):
+            return None
+        self.disk_block, self.inode_offset = block, offset
+        return data[offset:offset + i]
