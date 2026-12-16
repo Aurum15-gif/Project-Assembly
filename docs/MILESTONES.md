@@ -479,3 +479,5 @@ Notes:
 | M429 | Persist multiple mapped tail-block releases in one staged transaction | [progress note](progress/assembly-m429-progress-info.txt) |
 
 | M430 | Persist zero-length and sparse-tail release and grow from an empty inline extent root | [progress note](progress/assembly-m430-progress-info.txt) |
+
+| M431 | Append initialized blocks to an existing single-child depth-one extent tree | [progress note](progress/assembly-m431-progress-info.txt) |

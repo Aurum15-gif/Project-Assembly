@@ -176,6 +176,51 @@ def main() -> None:
                     raise RuntimeError("allocated block initialization or shrink tail mismatch")
         subprocess.run(["e2fsck", "-fn", str(disk)], check=True, timeout=30, capture_output=True)
         print("M430 zero-length sparse release, bitmap, counters and filesystem check passed")
+
+        # Repeat the append using an existing single-child external leaf.
+        indexed = image.with_name("indexed-payload.img")
+        indexed.write_bytes(image.read_bytes())
+        subprocess.run(["debugfs", "-w", str(indexed)],
+                       input=f"extent_open {path}\nroot\nsplit\nextent_close\nquit\n",
+                       text=True, check=True, capture_output=True, timeout=15)
+        subprocess.run(["e2fsck", "-fn", str(indexed)], check=True, timeout=30, capture_output=True)
+        def inode_info(volume):
+            stat = subprocess.run(["debugfs", "-R", f"stat {path}", str(volume)],
+                                  text=True, check=True, capture_output=True, timeout=15)
+            ino = int(stat.stdout.split()[1])
+            data = volume.read_bytes()
+            inode_size, = struct.unpack_from("<H", data, 1024 + 0x58)
+            table, = struct.unpack_from("<I", data, BLOCK_SIZE + 8)
+            pos = table * BLOCK_SIZE + (ino - 1) * inode_size
+            sectors, = struct.unpack_from("<I", data, pos + 0x1c)
+            magic, count, _, depth = struct.unpack_from("<HHHH", data, pos + 0x28)
+            key, lo, hi = struct.unpack_from("<IIH", data, pos + 0x28 + 12)
+            if (magic, count, depth, key, hi) != (0xF30A, 1, 1, 0, 0) or not lo:
+                raise RuntimeError("expected a single-child depth-one payload")
+            return lo, sectors, data[pos + 0x28:pos + 0x28 + 60]
+        leaf, sectors, root = inode_info(indexed)
+        if sectors != 32 or not allocated(indexed, leaf):
+            raise RuntimeError("indexed fixture must have three data blocks and one leaf")
+        boot(indexed, "indexed-payload", inodes=6)
+        indexed_disk = nvme_image_path(BUILD / "ext4-test" / "indexed-payload")
+        if inode_info(indexed_disk) != (leaf, 48, root):
+            raise RuntimeError("indexed append changed root or incorrect sector count")
+        result = subprocess.run(["debugfs", "-R", f"cat {path}", str(indexed_disk)],
+                                check=True, capture_output=True, timeout=15)
+        expected = b"A" * BLOCK_SIZE + b"B" * BLOCK_SIZE + b"end"
+        expected = expected.ljust(20478, b"\0") + b"XY12"
+        if result.stdout != expected:
+            raise RuntimeError("indexed append disk readback differs from expected bytes")
+        if [mapping(indexed_disk, i) for i in range(3)] != old_blocks or mapping(indexed_disk, 3):
+            raise RuntimeError("indexed append changed original mappings or sparse hole")
+        new_blocks = [mapping(indexed_disk, i) for i in (4, 5)]
+        if (not all(new_blocks) or len(set(new_blocks + old_blocks + [leaf])) != 6
+                or any(allocated(indexed, b) or not allocated(indexed_disk, b) for b in new_blocks)
+                or not allocated(indexed_disk, leaf)
+                or free_blocks(indexed_disk) != free_blocks(indexed) - 2):
+            raise RuntimeError("indexed append allocation metadata mismatch")
+        subprocess.run(["e2fsck", "-fn", str(indexed_disk)], check=True, timeout=30, capture_output=True)
+        print("M431 indexed append, leaf checksum, bitmap, counters and filesystem check passed")
         if args.writeback_only:
             return
         with image.open("r+b") as stream:

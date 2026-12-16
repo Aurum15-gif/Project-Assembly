@@ -2034,6 +2034,8 @@ class BootstrapSyscallState:
     snapshot_disk_blocks: dict[int, bytes] = field(default_factory=dict)
     # None = unsupported allocator layout; a set models verified free bits.
     snapshot_disk_free_blocks: set[int] | None = None
+    # Existing single-child depth-one trees, represented by their leaf block.
+    snapshot_disk_index_leaves: dict[int, int] = field(default_factory=dict)
     snapshot_dirty_inodes: set[int] = field(default_factory=set)
     snapshot_writeback_failed: bool = False
     snapshot_used: int | None = None
@@ -2251,6 +2253,7 @@ class BootstrapSyscallState:
         released = set()
         seen = set()
         block_size = self.root_block_size
+        leaf_blocks = set(self.snapshot_disk_index_leaves.values())
 
         def bad():
             self.snapshot_writeback_failed = True
@@ -2279,7 +2282,7 @@ class BootstrapSyscallState:
                 if blocks < len(physical):
                     # Skip holes; only mapped blocks consume a release slot.
                     tail = tuple(p for p in physical[blocks:] if p is not None)
-                    if (block_size != 4096 or
+                    if (block_size != 4096 or ino in self.snapshot_disk_index_leaves or
                             (tail and (self.snapshot_disk_free_blocks is None
                                        or allocation_inode is not None))):
                         return unsupported()
@@ -2292,7 +2295,7 @@ class BootstrapSyscallState:
                         return bad()
                     for block in reversed(tail):
                         if (block <= 1 or block in self.snapshot_disk_free_blocks
-                                or block not in self.snapshot_disk_blocks
+                                or block in leaf_blocks or block not in self.snapshot_disk_blocks
                                 or block in physical[:blocks] or block in seen
                                 or block in released):
                             return bad()
@@ -2318,24 +2321,29 @@ class BootstrapSyscallState:
                             or (allocation_inode is not None and allocation_inode != ino)
                             or logical < len(original) or new_size <= size):
                         return unsupported()
+                    leaf = self.snapshot_disk_index_leaves.get(ino)
+                    if leaf is not None and (leaf <= 1 or leaf in original
+                            or leaf not in self.snapshot_disk_blocks
+                            or leaf in self.snapshot_disk_free_blocks):
+                        return bad()
                     available = self.snapshot_disk_free_blocks - allocations
                     if not available:
                         return -LINUX_ENOSPC
                     block = min(available)
-                    if block <= 1 or block in self.snapshot_disk_blocks:
+                    if block <= 1 or block in leaf_blocks or block in self.snapshot_disk_blocks:
                         return bad()
                     updated = list(resize_plan[ino][1])
                     updated[logical] = block
                     runs = sum(p is not None and
                                (i == 0 or updated[i - 1] is None or updated[i - 1] + 1 != p)
                                for i, p in enumerate(updated))
-                    if runs > 4:
+                    if runs > (340 if leaf is not None else 4):
                         return unsupported()
                     allocation_inode = ino
                     allocations.add(block)
                     resize_plan[ino] = (new_size, tuple(updated))
                     data = data.ljust(block_size, b"\0")
-                if block <= 0 or block in seen or block in released:
+                if block <= 0 or block in seen or block in released or block in leaf_blocks:
                     return bad()
                 seen.add(block)
                 if new_size < size and logical == len(physical) - 1:

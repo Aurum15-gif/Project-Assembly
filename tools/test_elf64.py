@@ -2907,6 +2907,37 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
         self.assertEqual(state.snapshot_disk_files[13], (0, ()))
         self.assertEqual(state.namespace[13].blocks, 0)
+        # M431: an existing single external leaf permits a fifth run,
+        # preserves its metadata block and charges only appended data.
+        from dataclasses import replace
+        state = mounted()
+        state.namespace[13] = replace(state.namespace[13], blocks=32)
+        state.snapshot_disk_index_leaves = {13: 60}
+        state.snapshot_disk_blocks[60] = b"L" * 4096
+        state.snapshot_disk_free_blocks = {80, 82}
+        fd = op(b"/bin/busybox")
+        self.assertEqual(write(fd, b"XY12", 20478), 4)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), 0)
+        self.assertEqual(state.snapshot_disk_files[13], (20482, (20, 42, 31, None, 80, 82)))
+        self.assertEqual(state.namespace[13].blocks, 48)
+        self.assertEqual(state.snapshot_disk_index_leaves, {13: 60})
+        self.assertEqual(state.snapshot_disk_free_blocks, set())
+        self.assertEqual(state.snapshot_disk_blocks[80][-2:], b"XY")
+        self.assertEqual(state.snapshot_disk_blocks[82][:2], b"12")
+        self.assertEqual(call(LINUX_SYS_FTRUNCATE, arg0=fd, arg1=0), 0)
+        self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), -LINUX_EOPNOTSUPP)
+        # A free or aliased external leaf fails before any disk mutation.
+        for leaf, free in ((60, {60, 80}), (20, {80, 82})):
+            state = mounted()
+            state.snapshot_disk_index_leaves = {13: leaf}
+            state.snapshot_disk_blocks.setdefault(leaf, b"L" * 4096)
+            state.snapshot_disk_free_blocks = free
+            fd = op(b"/bin/busybox")
+            self.assertEqual(write(fd, b"XY12", 20478), 4)
+            before = state.snapshot_disk_blocks.copy()
+            self.assertEqual(call(LINUX_SYS_FSYNC, arg0=fd), -LINUX_EIO)
+            self.assertEqual(state.snapshot_disk_blocks, before)
+            self.assertEqual(state.snapshot_disk_free_blocks, free)
         # The second reservation may fail: neither data nor free bits are
         # published on ENOSPC or when the fragmented run needs a fifth slot.
         for free, second_hole, error in ((set(), False, -LINUX_ENOSPC),

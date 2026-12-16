@@ -726,3 +726,18 @@ multiple allocating/releasing inodes and crash atomicity remain unsupported.
 The nested CPL3 test writes beyond a hole then truncates to zero, checking
 EOF, size, sectors, disk allocation bits, counters and e2fsck. Model tests
 also cover hole-only shrink, empty-file allocation and wholly sparse files.
+
+## M431 indexed extent append
+
+The append transaction also accepts an existing depth-one root with one
+external initialized leaf on the supported 4 KiB single-group image. The
+leaf is staged independently, with its inode/generation-seeded CRC32C verified
+at byte 4092 and its bitmap reservation and data/inode aliases checked. The
+same append/coalesce logic uses its 340-slot capacity. Data is written and
+read back before allocation metadata, then the checksummed external leaf,
+then the inode size and sector count. The inline root index remains unchanged.
+The model abstracts the existing leaf reservation and capacity; the QEMU
+fixture uses a debugfs-created external leaf and checks disk data, mapping,
+root preservation, sector/free counts, bitmap and e2fsck. Indexed release,
+multiple children, tree growth/splits, unwritten extents and crash atomicity
+remain unsupported.
