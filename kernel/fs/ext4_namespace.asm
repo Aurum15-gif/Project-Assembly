@@ -11,6 +11,7 @@ global ext4_canonical_entry
 global ext4_original_canonical_entry
 global ext4_namespace_build
 global ext4_namespace_build_lazy
+global ext4_namespace_build_lazy_directories
 global ext4_namespace_build_sparse
 global ext4_namespace_build_deferred_directories
 global ext4_discover_regular_row
@@ -102,7 +103,8 @@ ext4_canonical_entry:
 ; RDI=namespace, RSI=start directory row (relative paths), RDX=path,
 ; ECX=flags (bit 0 follows a final symlink; bit 2 checks search permission,
 ; bit 3 selects real credentials, bit 4 streams clean disk directories,
-; bit 5 permits discovery and unbacked directory I/O during a mixed walk),
+; bit 5 permits discovery and unbacked directory I/O during a mixed walk,
+; bit 6 permits unbacked directory I/O without missing-row discovery),
 ; R8=8 KiB scratch for symlink
 ; expansion, R9=receives the row. When bit 2 is set, the seventh SysV
 ; argument is a callback (RDI=row, ESI=1, EDX=real-ID flag), returning
@@ -124,7 +126,7 @@ ext4_namespace_lookup:
     mov r14, rdx
     mov r15, r8
     mov ebp, ecx
-    and ebp, 61                 ; follow, scratch half, DAC, disk directory
+    and ebp, 125                ; follow, DAC, disk and mixed directory modes
     xor ebx, ebx                ; symlink expansions
     test r12, r12
     jz .einval
@@ -132,7 +134,7 @@ ext4_namespace_lookup:
     jz .einval
     test r15, r15
     jz .einval
-    test ecx, ~61
+    test ecx, ~125
     jnz .einval
     test ebp, 4
     jz .geometry
@@ -220,7 +222,7 @@ ext4_namespace_lookup:
     jnz .search_disk
     cmp qword [r13 + EXT4_NODE.data], 0
     jne .search_ram
-    test ebp, 32
+    test ebp, 96
     jz .eio
 .search_disk:
     mov rdx, rsi
@@ -396,7 +398,11 @@ ext4_namespace_build_lazy:
 ext4_namespace_build_sparse:
     mov esi, 3
     jmp ext4_namespace_build_impl
-; Explicit metadata-only directory mount; syscall integration follows.
+; Defer directory bytes and regular bytes, retaining complete inode metadata.
+ext4_namespace_build_lazy_directories:
+    mov esi, 5
+    jmp ext4_namespace_build_impl
+; Metadata-only directory mount with sparse regular rows.
 ext4_namespace_build_deferred_directories:
     mov esi, 7
 ext4_namespace_build_impl:

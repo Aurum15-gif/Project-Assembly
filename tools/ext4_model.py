@@ -154,12 +154,15 @@ def ext4_build_namespace(
     lazy_regular: bool = False,
     sparse_regular: bool = False,
     deferred_directories: bool = False,
+    deferred_lazy: bool = False,
 ) -> dict[int, Ext4Node]:
     """Build a complete snapshot. A missing data block denotes a sparse hole."""
     if (block_size not in (1024, 2048, 4096) or not 2 <= inode_count <= 0xFFFFFFFF
             or not 0 <= capacity <= EXT4_CACHE_BYTES or not isinstance(has_filetype, bool)):
         raise Ext4MountError(1)
     sparse_regular |= deferred_directories
+    deferred_directories |= deferred_lazy
+    lazy_regular |= deferred_lazy
     queue = [(2, 2, b"", 0)]
     expected_kind = {2: 2}
     links = {2: 1}

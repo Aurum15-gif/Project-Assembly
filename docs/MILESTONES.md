@@ -580,3 +580,4 @@ Notes:
 | M491 | Stream mount queue and sparse validation | [progress note](progress/assembly-m491-progress-info.txt) |
 | M492 | On-demand directory mutation backing | [progress note](progress/assembly-m492-progress-info.txt) |
 | M493 | Mixed-view directory reads | [progress note](progress/assembly-m493-progress-info.txt) |
+| M494 | Enable deferred directory backing at kernel mount | [progress note](progress/assembly-m494-progress-info.txt) |

@@ -89,6 +89,7 @@ EXT4_SUPERBLOCK_PREFIX = "Project Assembly: ext4 superblock valid on NVMe namesp
 EXT4_SUPERBLOCK_MARKER = EXT4_SUPERBLOCK_PREFIX + "PA-STAGE5; block size (hex): 0000000000001000"
 EXT4_NAMESPACE_PREFIX = "Project Assembly: ext4 namespace loaded, unique inodes (hex): "
 EXT4_NAMESPACE_FAILED = "Project Assembly: ext4 namespace rejected, status (hex): "
+EXT4_DIRECTORIES_DEFERRED_MARKER = "Project Assembly: ext4 original directory backing deferred at mount"
 EXT4_FILE_PREFIX = "Project Assembly: ext4 read /hello.txt: "
 EXT4_FILE_MARKER = EXT4_FILE_PREFIX + "Hello from the Project Assembly ext4 test image."
 EXT4_WRITE_PREFIX = "Project Assembly: ext4 rewrote /hello.txt and read back: "
@@ -140,6 +141,7 @@ BOOT_PROGRESS_MARKERS = (
     ELF64_PLAN_READY_MARKER,
     ELF64_PAGE_PLAN_READY_MARKER,
     EXT4_NAMESPACE_PREFIX,
+    EXT4_DIRECTORIES_DEFERRED_MARKER,
     ELF64_BACKING_READY_MARKER,
     ELF64_INITIAL_STACK_READY_MARKER,
     ELF64_PROCESS_MAP_READY_MARKER,
