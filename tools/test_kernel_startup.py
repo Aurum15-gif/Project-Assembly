@@ -633,7 +633,7 @@ class KernelStartupContractTests(unittest.TestCase):
         self.assertIn("ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP", ELF64_ABI)
         self.assertIn("ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP", ELF64_ABI)
         self.assertRegex(ELF64_ABI, r"ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP\s+\(ELF64_BOOTSTRAP_TEST_ENTRY_VA \+ 0x4A8\)")
-        self.assertIn("cmp qword [rel kernel_user_write_count], 1", SOURCE)
+        self.assertIn("cmp qword [rel kernel_user_write_count], 2", SOURCE)
         self.assertIn("serial_kernel_elf64_user_hello_ready", SOURCE)
 
     def test_private_gdt_clears_inherited_fs_gs_selectors(self) -> None:

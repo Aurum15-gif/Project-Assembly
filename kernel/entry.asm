@@ -5810,47 +5810,196 @@ ext4_load_inode:
     add rsp, 8
     ret
 
-; ext4_inode_first_block(RAX=inode) -> RAX=physical block of logical block
-; 0 for a depth-0 extent tree, or zero.
-ext4_inode_first_block:
-    test dword [rax + EXT4_INODE_FLAGS], EXT4_EXTENTS_FL
-    jz .first_fail
-    lea rcx, [rax + EXT4_INODE_BLOCK]
-    cmp word [rcx + 0], EXT4_EXT_MAGIC
-    jne .first_fail
-    movzx edx, word [rcx + 2]                   ; eh_entries
-    test edx, edx
-    jz .first_fail
-    movzx eax, word [rcx + 4]                   ; eh_max
-    cmp eax, 4                                  ; inode i_block holds at most four
-    ja .first_fail
-    cmp edx, eax
-    ja .first_fail
-    cmp word [rcx + 6], 0                       ; eh_depth: inline leaf only
-    jne .first_fail
-    cmp dword [rcx + 12], 0                     ; ee_block of first extent
-    jne .first_fail
-    movzx edx, word [rcx + 16]                  ; ee_len
-    test edx, edx
-    jz .first_fail                              ; no block zero coverage
-    cmp edx, 0x8000
-    ja .first_fail                              ; unwritten extent not readable here
-    movzx eax, word [rcx + 18]                  ; ee_start_hi
-    shl rax, 32
-    mov r8d, [rcx + 20]                         ; ee_start_lo
-    or rax, r8
-    test rax, rax
-    jz .first_fail                              ; block zero is not file data
-    ; Require the complete extent range to fit within s_blocks_count.
-    mov r8, rax
-    add rax, rdx                                ; exclusive end block
-    jc .first_fail
+; ext4_inode_map_leaf_block(RDI=inode pointer, RSI=logical block)
+; -> RAX=physical block, zero for a valid sparse hole, -1 for corrupt or
+; unsupported metadata. Callers must not treat a negative result as a hole.
+; Only the inline depth-zero extent root is supported (at most four extents).
+; Every extent is validated and ordered before the requested mapping is used.
+ext4_inode_map_leaf_block:
+    test rdi, rdi
+    jz .map_bad
+    mov rax, rsi
+    shr rax, 32
+    test eax, eax                            ; ext4 logical block numbers are u32
+    jnz .map_bad
+    test dword [rdi + EXT4_INODE_FLAGS], EXT4_EXTENTS_FL
+    jz .map_bad
+    lea r8, [rdi + EXT4_INODE_BLOCK]
+    cmp word [r8], EXT4_EXT_MAGIC
+    jne .map_bad
+    movzx r11d, word [r8 + 2]                 ; eh_entries
+    ; An empty depth-zero inline leaf is valid for an empty file and maps
+    ; every logical block as a sparse hole. eh_max is still checked below.
+    cmp r11d, EXT4_EXTENT_ROOT_MAX
+    ja .map_bad
+    movzx eax, word [r8 + 4]                  ; eh_max
+    test eax, eax
+    jz .map_bad
+    cmp eax, EXT4_EXTENT_ROOT_MAX
+    ja .map_bad
+    cmp r11d, eax
+    ja .map_bad
+    cmp word [r8 + 6], 0                     ; eh_depth: inline leaf only
+    jne .map_bad
+
+    add r8, EXT4_EXT_HEADER_SIZE
+    xor r9d, r9d                             ; extent index
+    xor r10d, r10d                           ; previous logical end
+    xor edi, edi                             ; mapped physical block, if any
+    push r12
+.map_loop:
+    cmp r9d, r11d
+    jae .map_done
+    mov eax, [r8]                            ; ee_block
+    mov r12, rax                             ; preserve this extent's logical start
+    movzx ecx, word [r8 + 4]                 ; ee_len
+    test ecx, ecx
+    jz .map_corrupt
+    cmp ecx, EXT4_EXTENT_INITIALIZED_MAX
+    ja .map_corrupt                          ; unwritten extents are not readable
+    mov rdx, r12
+    add rdx, rcx                             ; exclusive logical end
+    mov rax, 0x100000000
+    cmp rdx, rax
+    ja .map_corrupt                          ; logical extent exceeds 32-bit space
+    test r9d, r9d
+    jz .map_ordered
+    cmp r12, r10
+    jb .map_corrupt                          ; overlap or out-of-order extents
+.map_ordered:
+    mov r10, rdx
+
+    ; Validate the whole physical range, even when this isn't the requested
+    ; extent. The range must fit both the 48-bit extent field and s_blocks_count.
+    movzx edx, word [r8 + 6]                 ; ee_start_hi
+    shl rdx, 32
+    mov eax, [r8 + 8]                        ; ee_start_lo
+    or rdx, rax
+    test rdx, rdx
+    jz .map_corrupt                          ; filesystem block zero is reserved
+    mov rax, rdx
+    add rax, rcx                             ; exclusive physical end
+    jc .map_corrupt
     cmp rax, [rel ext4_block_count]
-    ja .first_fail
-    mov rax, r8                                 ; return first physical block
+    ja .map_corrupt
+    dec rax                                  ; inclusive final physical block
+    mov rdx, 0xFFFFFFFFFFFF
+    cmp rax, rdx
+    ja .map_corrupt
+
+    cmp rsi, r12
+    jb .map_next
+    cmp rsi, r10
+    jae .map_next
+    movzx eax, word [r8 + 6]
+    shl rax, 32
+    mov edx, [r8 + 8]
+    or rax, rdx
+    mov rcx, rsi
+    sub rcx, r12
+    add rax, rcx
+    mov rdi, rax
+.map_next:
+    add r8, EXT4_EXTENT_SIZE
+    inc r9d
+    jmp .map_loop
+.map_done:
+    mov rax, rdi
+    pop r12
+    ret
+.map_corrupt:
+    mov rax, -1
+    pop r12
+    ret
+.map_bad:
+    mov rax, -1
+    ret
+
+; ext4_inode_first_block(RAX=inode) -> RAX=physical block of logical block 0.
+; This bootstrap helper requires a mapped block, so holes and mapper errors
+; both fail closed as zero. General callers use ext4_inode_map_leaf_block
+; directly and distinguish zero (hole) from -1 (corrupt/unsupported).
+ext4_inode_first_block:
+    test rax, rax
+    jz .first_fail
+    mov rdi, rax
+    xor esi, esi
+    sub rsp, 8                                  ; align the nested call
+    call ext4_inode_map_leaf_block
+    add rsp, 8
+    test rax, rax
+    jle .first_fail
     ret
 .first_fail:
     xor eax, eax
+    ret
+
+; ext4_find_dirent(RDI=name, ESI=name length, EDX=valid bytes in ext4_data_block)
+; -> EAX=inode number, zero when absent, -1 for a malformed record chain.
+; The caller supplies at most one block, so every record remains in the
+; bounded 4-KiB scratch buffer used by the NVMe reader.
+ext4_find_dirent:
+    test rdi, rdi
+    jz .dirent_bad
+    test esi, esi
+    jz .dirent_bad
+    test edx, edx
+    jz .dirent_bad
+    cmp edx, [rel ext4_block_size]
+    ja .dirent_bad
+    push r12
+    xor r12d, r12d                           ; first matching inode, retained until validation ends
+    xor r9d, r9d
+.dirent_loop:
+    cmp r9d, edx
+    jae .dirent_done
+    mov eax, edx
+    sub eax, r9d
+    cmp eax, 8
+    jb .dirent_corrupt
+    lea r8, [rel ext4_data_block]
+    add r8, r9
+    movzx r10d, word [r8 + 4]                ; rec_len
+    cmp r10d, 12                            ; minimum ext4 directory record size
+    jb .dirent_corrupt
+    test r10d, 3                             ; ext4 dirents are 4-byte aligned
+    jnz .dirent_corrupt
+    cmp r10d, eax                            ; record must fit the valid bytes
+    ja .dirent_corrupt
+    movzx r11d, byte [r8 + 6]                ; name_len (FILETYPE format)
+    mov eax, r11d
+    add eax, 8
+    cmp eax, r10d                            ; header and name must fit rec_len
+    ja .dirent_corrupt
+    cmp dword [r8], 0                        ; deleted entries are skipped
+    je .dirent_next
+    cmp r11d, esi
+    jne .dirent_next
+    push rdi
+    push rsi
+    mov ecx, esi
+    lea rsi, [r8 + 8]
+    mov rdi, [rsp + 8]
+    repe cmpsb
+    pop rsi
+    pop rdi
+    jne .dirent_next
+    test r12d, r12d
+    jnz .dirent_next
+    mov r12d, [r8]                           ; remember, but validate trailing records too
+.dirent_next:
+    add r9d, r10d
+    jmp .dirent_loop
+.dirent_done:
+    mov eax, r12d
+    pop r12
+    ret
+.dirent_corrupt:
+    mov eax, -1
+    pop r12
+    ret
+.dirent_bad:
+    mov eax, -1
     ret
 
 ; ext4_read_hello -> EAX=0 and ext4_file_text filled with /hello.txt (up to
@@ -10812,6 +10961,12 @@ kernel_user_exit_handler:
     mov eax, [rbx + IRQ_FRAME_R10_OFFSET]
     test eax, ~LINUX_NEWFSTATAT_VALID_FLAGS
     jnz .sys_dup_einval
+    ; M390: with AT_EMPTY_PATH, Linux treats a NULL pathname as empty.
+    cmp qword [rbx + IRQ_FRAME_RSI_OFFSET], 0
+    jne .sys_newfstatat_read_path
+    test dword [rbx + IRQ_FRAME_R10_OFFSET], LINUX_AT_EMPTY_PATH
+    jnz .sys_newfstatat_empty
+.sys_newfstatat_read_path:
     mov rdi, [rbx + IRQ_FRAME_RSI_OFFSET]
     mov esi, 1
     call kernel_user_range_readable
@@ -10869,7 +11024,7 @@ kernel_user_exit_handler:
     call kernel_user_range_writable
     test eax, eax
     jz .sys_misc_efault
-    mov rdi, r13
+    mov rdi, r12
     jmp .sys_fstat_store_rdi
 
 .sys_fstat:
@@ -15610,13 +15765,13 @@ ext4_lbas_per_block:
     resd 1
 ext4_inode_offset:
     resd 1
+alignb 8
+ext4_block_count:
+    resq 1
 ext4_dir_size:
     resd 1
 ext4_inode_count:
     resd 1
-alignb 8
-ext4_block_count:
-    resq 1
 ext4_dirent_has_filetype:
     resd 1
 ext4_feature_ro_compat:

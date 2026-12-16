@@ -1189,6 +1189,153 @@ def linux_fifo_statx_bytes() -> bytes:
     return bytes(buf)
 
 
+EXT4_EXT_MAGIC = 0xF30A
+EXT4_EXT_HEADER_SIZE = 12
+EXT4_EXTENT_SIZE = 12
+EXT4_EXTENT_ROOT_MAX = 4
+EXT4_EXTENT_INITIALIZED_MAX = 0x8000
+EXT4_BLOCK_NUMBER_MAX = 0x0000FFFFFFFFFFFF
+
+
+def ext4_filesystem_block_to_lba(
+    filesystem_block: int,
+    filesystem_block_count: int,
+    lba_shift: int,
+) -> int:
+    """Convert a bounded ext4 filesystem block to its first 512-byte NVMe LBA."""
+    if (
+        isinstance(filesystem_block_count, bool)
+        or not isinstance(filesystem_block_count, int)
+        or not 0 < filesystem_block_count <= 0xFFFFFFFFFFFFFFFF
+    ):
+        raise ValueError("filesystem block count must be a nonzero unsigned 64-bit integer")
+    if (
+        isinstance(filesystem_block, bool)
+        or not isinstance(filesystem_block, int)
+        or not 0 <= filesystem_block <= 0xFFFFFFFFFFFFFFFF
+        or filesystem_block >= filesystem_block_count
+    ):
+        raise ValueError("filesystem block is outside s_blocks_count")
+    if isinstance(lba_shift, bool) or not isinstance(lba_shift, int) or not 0 <= lba_shift <= 3:
+        raise ValueError("ext4 block-to-LBA shift must be between zero and three")
+    if filesystem_block > (0xFFFFFFFFFFFFFFFF >> lba_shift):
+        raise ValueError("filesystem block to NVMe LBA conversion overflows")
+    return filesystem_block << lba_shift
+
+
+def ext4_map_extent_leaf_block(
+    inode_i_block: bytes | bytearray | memoryview,
+    logical_block: int,
+    *,
+    filesystem_block_count: int | None = None,
+) -> int | None:
+    """Map a logical block through an inline ext4 depth-zero extent leaf.
+
+    Every extent entry is validated, ordered, initialized, and physically
+    bounded before a matching mapping is returned. When supplied,
+    filesystem_block_count bounds all physical ranges to the filesystem.
+    Indexed extent trees and unwritten extents are intentionally unsupported.
+    """
+    if not isinstance(inode_i_block, (bytes, bytearray, memoryview)):
+        raise ValueError("inode extent root must be bytes-like")
+    data = bytes(inode_i_block)
+    if len(data) != 60:
+        raise ValueError("inode i_block extent root must be exactly 60 bytes")
+    if (
+        isinstance(logical_block, bool)
+        or not isinstance(logical_block, int)
+        or not 0 <= logical_block <= 0xFFFFFFFF
+    ):
+        raise ValueError("logical block must be an unsigned 32-bit integer")
+    if filesystem_block_count is not None and (
+        isinstance(filesystem_block_count, bool)
+        or not isinstance(filesystem_block_count, int)
+        or not 0 < filesystem_block_count <= 0xFFFFFFFFFFFFFFFF
+    ):
+        raise ValueError("filesystem block count must be a nonzero unsigned 64-bit integer")
+
+    magic, entries, maximum, depth, _generation = struct.unpack_from("<HHHHI", data, 0)
+    if magic != EXT4_EXT_MAGIC or depth != 0:
+        raise ValueError("unsupported or invalid ext4 extent header")
+    if not 1 <= maximum <= EXT4_EXTENT_ROOT_MAX or entries > maximum:
+        raise ValueError("invalid inline ext4 extent count")
+    # Linux ext4 permits an empty depth-zero inline leaf for an empty file.
+    # With no extents, every logical block is a valid sparse hole.
+
+    previous_end = 0
+    mapped_block = None
+    for index in range(entries):
+        logical_start, length, physical_hi, physical_lo = struct.unpack_from(
+            "<IHHI", data, EXT4_EXT_HEADER_SIZE + index * EXT4_EXTENT_SIZE
+        )
+        if not 1 <= length <= EXT4_EXTENT_INITIALIZED_MAX:
+            raise ValueError("zero-length or unwritten ext4 extent")
+        logical_end = logical_start + length
+        if logical_end > 0x100000000:
+            raise ValueError("logical extent exceeds the 32-bit block space")
+        if index and logical_start < previous_end:
+            raise ValueError("ext4 extents overlap or are out of order")
+        previous_end = logical_end
+
+        physical_start = (physical_hi << 32) | physical_lo
+        if physical_start == 0:
+            raise ValueError("ext4 extent points at reserved physical block zero")
+        physical_end = physical_start + length
+        if physical_end - 1 > EXT4_BLOCK_NUMBER_MAX:
+            raise ValueError("physical extent exceeds the 48-bit block space")
+        if filesystem_block_count is not None and physical_end > filesystem_block_count:
+            raise ValueError("physical extent exceeds the filesystem block count")
+        if logical_start <= logical_block < logical_end:
+            mapped_block = physical_start + logical_block - logical_start
+    return mapped_block
+def ext4_lookup_dirent_inode(
+    directory_block: bytes | bytearray | memoryview,
+    name: bytes,
+    valid_size: int | None = None,
+) -> int | None:
+    """Return the first matching inode, None if absent, or raise on corruption.
+
+    The entire bounded record chain is validated before a match is returned.
+    This mirrors the kernel parser for FILETYPE entries in blocks up to 4 KiB.
+    """
+    if not isinstance(directory_block, (bytes, bytearray, memoryview)):
+        raise ValueError("directory block must be bytes-like")
+    data = bytes(directory_block)
+    if not data or len(data) > 4096:
+        raise ValueError("directory block must contain 1..4096 bytes")
+    if (
+        not isinstance(name, bytes)
+        or not name
+        or len(name) > 255
+        or b"\0" in name
+        or b"/" in name
+    ):
+        raise ValueError("directory name must be one nonempty ext4 component")
+    limit = len(data) if valid_size is None else valid_size
+    if not isinstance(limit, int) or limit <= 0 or limit > len(data):
+        raise ValueError("valid directory size is outside the supplied block")
+    offset = 0
+    found_inode = None
+    while offset < limit:
+        remaining = limit - offset
+        if remaining < 8:
+            raise ValueError("truncated ext4 directory entry header")
+        inode, rec_len, name_len, _file_type = struct.unpack_from("<IHBB", data, offset)
+        if rec_len < 12 or rec_len & 3 or rec_len > remaining:
+            raise ValueError("invalid ext4 directory record length")
+        if 8 + name_len > rec_len:
+            raise ValueError("ext4 directory name exceeds its record")
+        if (
+            found_inode is None
+            and inode
+            and name_len == len(name)
+            and data[offset + 8:offset + 8 + name_len] == name
+        ):
+            found_inode = inode
+        offset += rec_len
+    return found_inode
+
+
 @dataclass
 class BootstrapRegularFile:
     data: bytes
@@ -3788,8 +3935,10 @@ class BootstrapSyscallState:
             flags = arg3 & 0xFFFFFFFF
             if flags & ~LINUX_NEWFSTATAT_VALID_FLAGS:
                 return BootstrapSyscallResult(True, return_value=-LINUX_EINVAL)
-            first = None
-            for low, high in readable_ranges:
+            # M390: Linux treats a NULL pathname like an empty string when
+            # AT_EMPTY_PATH is set.
+            first = 0 if arg1 == 0 and flags & LINUX_AT_EMPTY_PATH else None
+            for low, high in readable_ranges if first is None else ():
                 if low <= arg1 < high:
                     first = (user_memory or {}).get(low, bytes(high - low))[arg1 - low:arg1 - low + 1].ljust(1, b"\0")[0]
                     break

@@ -4,6 +4,7 @@
 %define EXT4_SUPER_MAGIC         0xEF53
 %define EXT4_SB_INODES_COUNT     0x00
 %define EXT4_SB_BLOCKS_COUNT_LO  0x04
+%define EXT4_SB_BLOCKS_COUNT_HI  0x150
 %define EXT4_SB_LOG_BLOCK_SIZE   0x18
 %define EXT4_SB_MAGIC            0x38
 %define EXT4_SB_VOLUME_NAME      0x78
@@ -43,5 +44,11 @@
 %define EXT4_INODE_FLAGS         0x20
 %define EXT4_INODE_BLOCK         0x28
 %define EXT4_INODE_SIZE_HI       0x6C
+%define EXT4_S_IFMT              0xF000
+%define EXT4_S_IFDIR             0x4000
 %define EXT4_EXTENTS_FL          0x00080000
 %define EXT4_EXT_MAGIC           0xF30A
+%define EXT4_EXT_HEADER_SIZE     12
+%define EXT4_EXTENT_SIZE         12
+%define EXT4_EXTENT_ROOT_MAX     4
+%define EXT4_EXTENT_INITIALIZED_MAX 0x8000

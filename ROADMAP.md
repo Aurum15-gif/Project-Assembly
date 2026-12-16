@@ -178,35 +178,25 @@ status-42 exit guard independently from the M214 bad-write-count check.
 Stage 4 remains incomplete until the automated QEMU boot test confirms that a
 static ELF prints "hello" and exits.
 
-## Stage 6 status and next steps (updated after M388)
+## Stage 6 status and next steps (updated after M391)
 
 Stage 6 is the current stage. Its done-when test is **a static BusyBox shell
 runs scripted commands** under QEMU. M384 adds the pinned BusyBox source/build and ext4 NVMe image. M385 adds read-only
 `open`/`openat(AT_FDCWD)` and a byte-for-byte CPL3 read of ext4 `/hello.txt`.
 M386 adds `lseek` for that regular-file descriptor and verifies a seek-to-start
 reread from CPL3. M387 adds `fstat` using the cached ext4 inode metadata. M388
-opens the cached ext4 root directory as a reference-counted fd, resolves
-`hello.txt` relative to it with `openat` (folding repeated slashes and
-root-relative `.`/`..` components), and reports cached ext4 file/directory
-metadata—including full 32-bit Linux UID/GID after validating `s_creator_os`, plus 48-bit `i_blocks` with `HUGE_FILE` filesystem-block-to-512-byte-sector conversion—through `fstat`/`statx(AT_EMPTY_PATH)`
-and shared ext4 open-description status flags through `fcntl(F_GETFL/F_SETFL)`. It
-requires `EXTENTS`, rejects unsupported incompat features and `BIGALLOC`
-(cluster-addressed extent layouts), and permits `CSUM_SEED` only when
-`METADATA_CSUM` is also set; metadata-checksum verification remains
-unimplemented. The CPL3 check verifies the
-returned flags and `O_NONBLOCK` updates on both the root directory and the
-opened regular file. A duplicated directory fd also verifies that `F_SETFL` updates the shared open description. The fixture then closes the directory fd while retaining the file fd.
-The directory descriptor also supports bounded `getdents64` enumeration of the same cached root block, with duplicate fds sharing its cursor.
-`lseek` supports the cached root directory's record-boundary cookies and shares that position across duplicated descriptors.
-This remains a one-block, one-file bootstrap, not general path resolution.
-`stat`/`lstat` and nonempty `newfstatat` now return metadata for `/` and the
-cached `/hello.txt` entry; absolute paths ignore `dirfd`, relative paths accept
-`AT_FDCWD` or the cached root-directory fd, and `AT_EMPTY_PATH` on `AT_FDCWD`
-reports the root cwd. `chdir`/`fchdir` are root-only. `statx` also resolves `/` and `/hello.txt` through the same bounded root
-path walker. The BusyBox test still reports `BUSYBOX_NOT_RUN`: nested
-directory traversal, arbitrary inode-backed reads, executable lookup/loading,
-`execve`, and process creation/reaping are not implemented; `getdents64` only
-enumerates the cached root block, so Stage 6 remains incomplete.
+validates inode 2 as a directory and parses every dirent in the first root
+block, rejecting malformed record chains. M389 maps logical blocks through
+multiple initialized extents in an inline depth-zero extent leaf, including
+sparse holes. M390 adds path-based `stat`, `lstat`, and nonempty-path
+`newfstatat` for `/hello.txt` (or root-relative `hello.txt`); `AT_EMPTY_PATH`
+works for open descriptors and accepts a NULL pathname. M391 opens the root
+directory as a reference-counted fd, resolves `openat` relative to it,
+generalizes path `stat`/`newfstatat`/`statx` over the cached root block, and
+adds `getdents64` and directory `lseek` for that single block.
+These are bounded bootstrap slices, not general filesystem path resolution. The BusyBox test still reports `BUSYBOX_NOT_RUN`:
+indexed extents, multi-block directory walking, general path traversal and
+`execve` are not implemented, so Stage 6 remains incomplete.
 
 What exists: the SYSCALL entry (M227) and a dispatcher in
 `kernel/entry.asm` (`.sys_*` handlers) mirrored by
@@ -229,14 +219,17 @@ done-when test. Work on the real gaps, in this order:
 2. **Files from ext4.** M385 opens and reads only `/hello.txt` through a cached
    one-file path, with shared open-file offsets and descriptor lifetime. M386
    adds `SEEK_SET`/`SEEK_CUR`/`SEEK_END` and M387 adds `fstat` metadata for that
-   file. M388 adds a cached root-directory descriptor, relative
-   `openat(rootfd, "hello.txt")`, and cached ext4 object metadata through `fstat`/`statx`;
-   it still only resolves that one root entry from a single cached directory
-   block. `getdents64` enumerates that one cached block. Next generalize
-   inode-backed reads and nested directory traversal, then add path-based
-   `stat`/`newfstatat` and the remaining
-   `write`/`creat`/`unlink`/`mkdir` behavior BusyBox needs. Keep a
-   per-process cwd.
+   file. M388 validates the root inode and first-block dirent chain. M389
+   generalizes logical block lookup across initialized extents in an inline
+   depth-zero extent leaf; indexed extent trees remain unsupported. M390
+   resolves `stat`/`lstat` and nonempty-path `newfstatat` for cached
+   `/hello.txt`, preserving `AT_EMPTY_PATH` for open descriptors (the
+   `AT_FDCWD` form remains unsupported). M391 adds root directory
+   descriptors, `openat` relative to them, root-path stat and single-block
+   `getdents64`. Next implement indexed extent-tree walking and multi-block
+   directory iteration, then path-component resolution below the root. Add the remaining
+   `write`/`creat`/`unlink`/`mkdir` behavior BusyBox needs. Keep a per-process
+   cwd.
 3. **Processes.** `fork`/`vfork`/`clone` (copy or COW address space, fd table),
    `execve` of a static ELF from ext4 (reuse the Stage 4 loader), `wait4`/
    `waitid`, `exit_group` reaping, real pids, `getppid`.
@@ -245,14 +238,15 @@ done-when test. Work on the real gaps, in this order:
 5. **Threads and futex** as BusyBox or the test needs them (`clone` with
    CLONE_VM/CLONE_THREAD, `set_tid_address`, real futex wait/wake).
 
-Mark Stage 6 done in this file only in the PR whose CI run passes the BusyBox
-test.
+Mark Stage 6 done only in the PR where the automated QEMU `make busybox-test`
+passes locally. GitHub Actions is not a validation mechanism for this repository.
 
 ## Rules for every stage
 
 - Work on the **earliest unfinished stage** only.
-- A stage is done only when its **automated test** passes in CI (QEMU unless the
-  stage says real hardware). Never mark a stage done on reasoning alone.
+- A stage is done only when its stated **automated test** passes in the required
+  environment (QEMU unless the stage says real hardware). Record the actual
+  local result; do not infer success from an open PR, a merge, or GitHub Actions.
 - Mark a stage done here in the same PR that adds its passing test.
 
 ## Stages
