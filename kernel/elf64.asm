@@ -3506,6 +3506,8 @@ kernel_elf64_test_image:
     syscall
     cmp rax, -LINUX_EOPNOTSUPP
     jne .bad_snapshot_write
+    jmp .verify_resize
+.close_snapshot_write:
     mov edi, r15d
     mov eax, LINUX_SYS_CLOSE
     syscall
@@ -3525,6 +3527,49 @@ kernel_elf64_test_image:
     db 'X'
 .write_original:
     db 'O'
+    ; M402: write beyond the original block reservation, verify a zero
+    ; gap through another descriptor, then restore the original size.
+.verify_resize:
+    mov edi, r14d
+    lea rsi, [rel .write_byte]
+    mov edx, 1
+    mov r10d, 4097
+    mov eax, LINUX_SYS_PWRITE64
+    syscall
+    cmp eax, 1
+    jne .bad_snapshot_write
+    mov edi, r15d
+    mov rsi, rsp
+    mov edx, 4
+    mov r10d, 4094
+    mov eax, LINUX_SYS_PREAD64
+    syscall
+    cmp eax, 4
+    jne .bad_snapshot_write
+    cmp dword [rsp], 0x58000000
+    jne .bad_snapshot_write
+    mov edi, r15d
+    mov rsi, rsp
+    mov eax, LINUX_SYS_FSTAT
+    syscall
+    test eax, eax
+    jnz .bad_snapshot_write
+    cmp qword [rsp + 48], 4098
+    jne .bad_snapshot_write
+    mov edi, r14d
+    mov esi, ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH
+    mov eax, LINUX_SYS_FTRUNCATE
+    syscall
+    test eax, eax
+    jnz .bad_snapshot_write
+    mov edi, r15d
+    xor esi, esi
+    mov edx, LINUX_SEEK_END
+    mov eax, LINUX_SYS_LSEEK
+    syscall
+    cmp eax, ELF64_BOOTSTRAP_TEST_EXT4_FILE_LENGTH
+    jne .bad_snapshot_write
+    jmp .close_snapshot_write
     times (ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE - ($ - kernel_elf64_test_image - 0x1000)) db 0
 kernel_elf64_test_image_end:
 

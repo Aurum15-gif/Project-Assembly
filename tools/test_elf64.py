@@ -972,7 +972,7 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertTrue(written.accepted)
         self.assertEqual(written.return_value, ELF64_BOOTSTRAP_TEST_HELLO_LENGTH)
         self.assertEqual(written.output, ELF64_BOOTSTRAP_TEST_HELLO_OUTPUT)
-        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0xB7F)
+        self.assertEqual(ELF64_BOOTSTRAP_TEST_TEXT_FILE_SIZE, 0xC7F)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_WRITE_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x16)
         self.assertEqual(ELF64_BOOTSTRAP_TEST_EXIT_RETURN_RIP, ELF64_BOOTSTRAP_TEST_ENTRY_VA + 0x5B5)
         exited = self._dispatch(state, syscall_number=LINUX_SYS_EXIT, arg0=ELF64_BOOTSTRAP_TEST_EXIT_CODE)
@@ -2716,26 +2716,103 @@ class BootstrapSyscallTests(unittest.TestCase):
         self.assertEqual(write(duplicate, b"ab"), 2)
         self.assertEqual(tell(writer), 2)
         self.assertEqual(pread(reader, 0, 5), (5, b"abF!!"))
-        self.assertEqual(write(writer, b"XYZ", 4), 1)
+        self.assertEqual(write(writer, b"XYZ", 4), 3)
         self.assertEqual(tell(duplicate), 2)
-        self.assertEqual(write(writer, b"12345"), 3)
-        self.assertEqual(tell(duplicate), 5)
-        self.assertEqual(write(writer, b"!", 5), -LINUX_ENOSPC)
+        self.assertEqual(write(writer, b"12345"), 5)
+        self.assertEqual(tell(duplicate), 7)
+        self.assertEqual(write(writer, b"!", 1 << 22), -LINUX_ENOSPC)
         self.assertEqual(write(writer, b""), 0)
         self.assertEqual(write(writer, b"!", (1 << 64) - 1), -LINUX_EINVAL)
-        self.assertEqual(pread(reader, 0, 9), (5, b"ab123"))
+        self.assertEqual(pread(reader, 0, 9), (7, b"ab12345"))
         self.assertEqual(write(only, b"Q", 0), 1)
-        self.assertEqual(pread(reader, 0, 9), (5, b"Qb123"))
+        self.assertEqual(pread(reader, 0, 9), (7, b"Qb12345"))
         self.assertEqual(tell(only), 0)
         self.assertEqual(call(LINUX_SYS_FSYNC, arg0=reader).return_value, -LINUX_EOPNOTSUPP)
         self.assertEqual(call(LINUX_SYS_SYNCFS, arg0=writer).return_value, -LINUX_EOPNOTSUPP)
         self.assertEqual(call(LINUX_SYS_CLOSE, arg0=only).return_value, 0)
         reopened = op(b"/bin/sh")
         self.assertEqual(reopened, only)
-        self.assertEqual(pread(reopened, 0, 5), (5, b"Qb123"))
+        self.assertEqual(pread(reopened, 0, 9), (7, b"Qb12345"))
         stat = call(LINUX_SYS_FSTAT, arg0=reopened, arg1=buf, writable_ranges=writable)
-        self.assertEqual((stat.return_value, struct.unpack_from("<Q", stat.output, 48)[0]), (0, 5))
-        self.assertEqual(state.namespace[13].data, b"Qb123")
+        self.assertEqual((stat.return_value, struct.unpack_from("<Q", stat.output, 48)[0]), (0, 7))
+        self.assertEqual(state.namespace[13].data, b"Qb12345")
+
+    def test_snapshot_resize_and_truncate(self) -> None:
+        from ext4_model import EXT4_CACHE_BYTES, ext4_build_namespace
+        from test_ext4_lookup import tree
+
+        records, blocks = tree()
+        state = BootstrapSyscallState()
+        state.namespace = ext4_build_namespace(records.get, lambda i, n: blocks.get((i, n)))
+        buf = 0x3000
+        writable = ((buf, buf + 512),)
+
+        def call(number, **kwargs):
+            return self._dispatch(state, syscall_number=number, **kwargs)
+
+        def mem(path):
+            return dict(readable_ranges=((0x1000, 0x2000),),
+                        user_memory={0x1000: path + b"\0"})
+
+        def op(path, flags=0):
+            return call(LINUX_SYS_OPENAT, arg0=LINUX_AT_FDCWD, arg1=0x1000,
+                        arg2=flags, **mem(path)).return_value
+
+        def trunc(fd, size):
+            return call(77, arg0=fd, arg1=size).return_value
+
+        def pwrite(fd, pos, data, valid=True):
+            return call(18, arg0=fd, arg1=buf, arg2=len(data), arg3=pos,
+                        readable_ranges=((buf, buf+len(data)),) if valid else (),
+                        user_memory={buf: data}).return_value
+
+        def pread(fd, pos, count):
+            result = call(LINUX_SYS_PREAD64, arg0=fd, arg1=buf, arg2=count,
+                          arg3=pos, writable_ranges=writable)
+            return result.return_value, result.output
+
+        def seek(fd, pos=0, whence=1):
+            return call(LINUX_SYS_LSEEK, arg0=fd, arg1=pos, arg2=whence).return_value
+
+        writer = op(b"/bin/sh", 2)
+        reader = op(b"/bin/busybox")
+        self.assertEqual((writer, reader), (3, 4))
+        self.assertEqual(seek(writer, 20, 0), 20)
+        self.assertEqual(trunc(reader, 2), -LINUX_EINVAL)
+        self.assertEqual(trunc(writer, (1 << 64) - 1), -LINUX_EINVAL)
+        self.assertEqual(pwrite(writer, 4097, b"X", False), -LINUX_EFAULT)
+        self.assertEqual(pread(reader, 0, 10), (5, b"ELF!!"))
+        self.assertEqual(pwrite(writer, 4097, b"X"), 1)
+        self.assertEqual(pread(reader, 4094, 8), (4, b"\0\0\0X"))
+        self.assertEqual(seek(writer), 20)
+        self.assertEqual(seek(reader, 0, 2), 4098)
+        used = state.snapshot_used
+        self.assertEqual(trunc(writer, EXT4_CACHE_BYTES), -LINUX_ENOSPC)
+        self.assertEqual(state.snapshot_used, used)
+        self.assertEqual(pread(reader, 4097, 1), (1, b"X"))
+        self.assertEqual(trunc(writer, 2), 0)
+        self.assertEqual(seek(writer), 20)
+        self.assertEqual(pread(reader, 0, 8), (2, b"EL"))
+        self.assertEqual(trunc(writer, 4098), 0)
+        self.assertEqual(state.snapshot_used, used)
+        self.assertEqual(pread(reader, 4094, 8), (4, bytes(4)))
+        self.assertEqual(call(LINUX_SYS_TRUNCATE, arg0=0x1000, arg1=3,
+                              **mem(b"/usr/busybox")).return_value, 0)
+        self.assertEqual(pread(reader, 0, 8), (3, b"EL\0"))
+        extra = op(b"/tests/run.sh", 2)
+        last = op(b"/bin/busybox")
+        self.assertEqual(op(b"/bin/sh", 0x202), -LINUX_EMFILE)
+        self.assertEqual(pread(reader, 0, 8), (3, b"EL\0"))
+        self.assertEqual(call(LINUX_SYS_CLOSE, arg0=last).return_value, 0)
+        self.assertEqual(op(b"/bin/sh", 0x202), last)
+        self.assertEqual(pread(reader, 0, 8), (0, b""))
+        self.assertEqual(seek(writer), 20)
+        self.assertEqual(call(LINUX_SYS_FCNTL, arg0=last, arg1=LINUX_F_GETFL).return_value & 0x203, 2)
+        self.assertEqual(trunc(extra, 0), 0)
+        self.assertEqual(pwrite(extra, 3, b"Z"), 1)
+        self.assertEqual(pread(extra, 0, 8), (4, b"\0\0\0Z"))
+        stat = call(LINUX_SYS_FSTAT, arg0=reader, arg1=buf, writable_ranges=writable)
+        self.assertEqual(struct.unpack_from("<Q", stat.output, 48)[0], 0)
 
     def test_snapshot_pread64_preserves_shared_offset(self) -> None:
         from ext4_model import ext4_build_namespace
